@@ -182,6 +182,20 @@ export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
   });
 }
 
+export function lookValue() {
+  return L.setting;
+}
+
+export function setLook(value) {
+  if (!LOOKS[value]) return;
+  L.setting = value;
+  L.prefs.look = value;
+  // Choosing 3D by hand clears an earlier automatic fall back.
+  if (value !== "classic") delete L.prefs.lookFell;
+  L.savePrefs();
+  apply();
+}
+
 // The Look control for the settings row.
 export function lookSetting() {
   const sel = document.createElement("select");
@@ -193,14 +207,7 @@ export function lookSetting() {
     sel.append(o);
   }
   sel.value = L.setting;
-  sel.addEventListener("change", () => {
-    L.setting = sel.value;
-    L.prefs.look = sel.value;
-    // Choosing 3D by hand clears an earlier automatic fall back.
-    if (sel.value !== "classic") delete L.prefs.lookFell;
-    L.savePrefs();
-    apply();
-  });
+  sel.addEventListener("change", () => setLook(sel.value));
   L.select = sel;
   return sel;
 }

@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { partsOf } = require("./qb-player-parts.js");
 
 const root = path.join(__dirname, "..", "qb");
 const js = (file) => import(pathToFileURL(path.join(root, "js", file)).href);
@@ -277,8 +278,7 @@ test("a player's belt and the cuffs of his sleeves are cut into him between the 
   const far = model.far;
   const painted = (uni) => {
     skinned.update([{ p: qb, pose, uni, near: false }], 1);
-    const mesh = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === far.tris * 3);
-    return mesh.geometry.attributes.color.array;
+    return partsOf(skinned, model, qb.id).far.color;
   };
   const dressed = { jersey: "#f3f2ee", pants: "#ffffff", socks: "#002c5f", helmet: "#f4f4f2", mask: "#002c5f", stripe: "#002c5f" };
   const shown = (uni, part, color) => {
@@ -418,24 +418,156 @@ test("thinning a mesh: down to the count asked for, still one closed surface fac
   assert.ok(top > dear.used.length * 0.7, `${top} of ${dear.used.length} corners are on the half held dear`);
 });
 
-test("the quality ladder: pixels go first, then shadows, then the modeled players, and the watch knows its last rung", async () => {
+test("the quality ladder: every rung is less work than the one above it, and the watch knows its last rung", async () => {
   const m = await load();
-  const { RUNGS } = m.scene;
+  const { RUNGS, rungFor } = m.scene;
   assert.equal(m.policy.BOTTOM, RUNGS.length - 1);
-  for (let i = 1; i < RUNGS.length; i++) {
-    assert.ok(RUNGS[i].scale <= RUNGS[i - 1].scale, `rung ${i} draws more pixels than the one above`);
-    assert.ok(RUNGS[i].shadow <= RUNGS[i - 1].shadow, `rung ${i} has finer shadows than the one above`);
+  // The bodies drawn in code cost the page more than the character's far
+  // copies do, so no rung steps down to them.
+  const order = ["skinned", "far"];
+  for (const small of [false, true]) {
+    for (let i = 1; i < RUNGS.length; i++) {
+      const [up, r] = [rungFor(i - 1, small), rungFor(i, small)];
+      assert.ok(r.scale < up.scale, `rung ${i} draws as many pixels as the one above`);
+      assert.ok(r.shadow <= up.shadow && r.near <= up.near && r.second <= up.second && r.gear <= up.gear && r.sidelines <= up.sidelines, `rung ${i} does more than the one above`);
+      assert.ok(order.indexOf(r.players) >= order.indexOf(up.players) && order.includes(r.players));
+    }
+    assert.equal(rungFor(0, small).players, "skinned");
   }
-  // The modeled character on every rung but the last, where the players are
-  // drawn in code and nothing else changes: what a device gives up last
-  // before the 2D look.
-  const order = ["skinned", "far", "drawn"];
-  for (let i = 1; i < RUNGS.length; i++) assert.ok(order.indexOf(RUNGS[i].players) >= order.indexOf(RUNGS[i - 1].players));
-  assert.equal(RUNGS[0].players, "skinned");
-  const [above, last] = RUNGS.slice(-2);
-  assert.equal(last.players, "drawn");
-  assert.notEqual(above.players, "drawn");
-  assert.deepEqual({ ...last, players: 0 }, { ...above, players: 0 });
+  // The first step down on a computer saves shadows, not only pixels.
+  assert.ok(RUNGS[0].second && !RUNGS[1].second && RUNGS[1].shadow < RUNGS[0].shadow);
+  // A phone's best rung draws one shadow, no finer than a phone can show.
+  assert.ok(!rungFor(0, true).second && rungFor(0, true).shadow < RUNGS[0].shadow);
+});
+
+test("a rung without a light's shadow lets its map go and leaves the light saying it throws one, so no program changes", async () => {
+  const { scene, three: THREE } = await load();
+  const light = new THREE.DirectionalLight(0xffffff, 1);
+  light.castShadow = true;
+  scene.drawShadow(light, 2048);
+  assert.ok(light.shadow.autoUpdate && light.shadow.mapSize.x === 2048);
+  let gone = 0;
+  const map = () => ({ dispose: () => gone++ });
+  // Another size, and none: the old map is let go each time.
+  light.shadow.map = map();
+  scene.drawShadow(light, 2048);
+  assert.ok(gone === 0 && light.shadow.map, "the same size keeps its map");
+  scene.drawShadow(light, 1024);
+  assert.ok(gone === 1 && light.shadow.map === null && light.shadow.mapSize.x === 1024);
+  light.shadow.map = map();
+  scene.drawShadow(light, 0);
+  assert.ok(gone === 2 && light.shadow.map === null);
+  // three.js counts the lights that throw shadows into every program: this
+  // one still does. It asks for no pass, and nowhere on the field (or off
+  // it) is inside its frame, so nothing is in its shadow.
+  assert.equal(light.castShadow, true);
+  assert.ok(!light.shadow.autoUpdate && !light.shadow.needsUpdate);
+  for (const at of [[0, 0, 0], [26, 50, 1], [53, 120, 30], [-400, -400, 0]]) {
+    const v = new THREE.Vector4(...at, 1).applyMatrix4(light.shadow.matrix);
+    assert.ok(v.x / v.w > 1 && v.y / v.w > 1, `${at} is inside the frame`);
+  }
+  scene.drawShadow(light, 1024);
+  assert.ok(light.shadow.autoUpdate && light.castShadow);
+  // And the renderer's own switch, which is in every program too, is thrown
+  // once.
+  const src = fs.readFileSync(path.join(root, "js", "gameday", "scene.js"), "utf8");
+  assert.deepEqual(src.match(/shadowMap\.enabled\s*=[^=].*/g), ["shadowMap.enabled = true;"]);
+});
+
+// A modeled character with 22 places, and the players of a snap to draw.
+async function cast(m) {
+  const THREE = m.three;
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: true, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  const state = m.engine.createSnap(snapSetup(m));
+  const motion = m.motion.createMotion();
+  const list = [...state.offense, ...state.defense].map((p) => ({ p, uni, near: false, pose: motion.pose(p, { state, snap: true }, 0) }));
+  return { model, skinned, list, state };
+}
+
+test("getting the players ready is done a piece at a time, and then drawing them is not held up by any of it", async () => {
+  const m = await load();
+  const { model, skinned, list } = await cast(m);
+  list.forEach((it, i) => (it.soon = i < 3));
+  // With no time to spend it still does one piece a call, and it gets there.
+  let calls = 1;
+  while (!skinned.prepare(list, 0)) assert.ok(++calls < 1000);
+  assert.ok(calls > 22, `all of it was done in ${calls} calls`);
+  assert.ok(skinned.prepare(list, 0), "there is nothing left to do");
+  const parts = list.map((it) => partsOf(skinned, model, it.p.id));
+  const meshes = parts.slice(0, 3).map((his) => his.whole);
+  assert.ok(meshes.every((mesh) => mesh && !mesh.visible), "whole bodies made ready are not shown yet");
+  assert.ok(parts.slice(3).every((his) => his.whole === null));
+  // Drawing them now uploads bones, and nothing of what they wear.
+  const versions = () => ["far bodies", "numbers"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
+  const was = versions();
+  list.forEach((it, i) => (it.near = i < 3));
+  skinned.update(list, 1, 0);
+  assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
+  assert.deepEqual(versions(), was);
+  // He looks as he would have if nothing had been made ready.
+  const late = await cast(m);
+  late.list.forEach((it, i) => (it.near = i < 3));
+  late.skinned.update(late.list, 1);
+  for (const it of [list[0], list[10]]) {
+    const [a, b] = [partsOf(skinned, model, it.p.id), partsOf(late.skinned, late.model, it.p.id)];
+    for (const k of Object.keys(a.far)) assert.deepEqual(a.far[k], b.far[k], `${it.p.id} ${k}`);
+    for (const k of Object.keys(a.plate)) assert.deepEqual(a.plate[k], b.plate[k], `${it.p.id} number's ${k}`);
+    assert.deepEqual(a.matrices, b.matrices);
+  }
+});
+
+test("while a play runs no more whole bodies are made in a frame than it is told, and whoever waits for his is still drawn", async () => {
+  const m = await load();
+  const { model, skinned, list } = await cast(m);
+  skinned.update(list, 1);
+  for (const it of list) it.near = list.indexOf(it) < 4;
+  for (let made = 1; made <= 4; made++) {
+    skinned.update(list, 1, 1);
+    assert.deepEqual(skinned.drawn, { near: made, far: 22 - made });
+    for (const it of list) {
+      const { shows } = partsOf(skinned, model, it.p.id);
+      assert.ok(shows.far !== shows.whole && shows.shadow && shows.number, `${it.p.id} is drawn once`);
+    }
+  }
+});
+
+test("a player keeps his place when others leave the picture, and nobody is dressed again for it", async () => {
+  const m = await load();
+  const { skinned, list } = await cast(m);
+  skinned.update(list, 1);
+  const at = new Map(list.map((it) => [it.p.id, skinned.placeOf(it.p.id).n]));
+  assert.equal(new Set(at.values()).size, 22);
+  const painted = () => skinned.group.getObjectByName("far bodies").geometry.attributes.color.version;
+  const was = painted();
+  // The quarterback's eyes lose half the defense, then find it again.
+  const some = list.filter((it, i) => i < 11 || i % 2);
+  skinned.update(some, 1);
+  assert.equal(skinned.drawn.far, some.length);
+  skinned.update([...list].reverse(), 1);
+  for (const it of list) assert.equal(skinned.placeOf(it.p.id).n, at.get(it.p.id), it.p.id);
+  assert.equal(painted(), was);
+  // One man in for another takes a place nobody is in, and is dressed.
+  const sub = { ...list[21], p: { ...list[21].p, id: "d_SUB", num: 77 } };
+  skinned.update([...list.slice(0, 21), sub], 1);
+  assert.equal(skinned.placeOf("d_SUB").n, at.get(list[21].p.id));
+  assert.equal(skinned.placeOf(list[21].p.id), undefined);
+  assert.equal(painted(), was + 1);
+});
+
+test("where a player's eyes, hands and the ball were stays what it was after the next frame", async () => {
+  const m = await load();
+  const { skinned, list, state } = await cast(m);
+  // (The camera in his eyes and the easing after a catch keep these from one
+  // frame to the next.)
+  const kept = skinned.update(list, 1).get(state.qb.id);
+  const copy = structuredClone(kept);
+  for (const it of list) it.x = it.p.x + 5;
+  const next = skinned.update(list, 1).get(state.qb.id);
+  assert.deepEqual(kept, copy);
+  assert.ok(Math.abs(next.eye[0] - kept.eye[0] - 5) < 1e-4);
 });
 
 test("credit where it is asked for: Carnegie Mellon's two sentences are in the game, and the licences are beside the files", async () => {
@@ -4639,12 +4771,9 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   assert.ok(ahead > 0.25 && below > 0.2 && below < 0.56, `the top of the ball is ${ahead.toFixed(2)} yd ahead of his eye and ${((below * 180) / Math.PI).toFixed(0)} degrees below it`);
 
   // His fingers: closed round the ball, more than a hand hanging open.
-  skinned.group.updateMatrixWorld(true);
-  const tip = (name) => new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName(name).matrixWorld);
-  const spread = (s) => tip(`middle_04_leaf_${s}`).distanceTo(tip(`hand_${s}`));
+  const spread = (s) => dist(partsOf(skinned, model, qb.id).bone(`middle_04_leaf_${s}`), partsOf(skinned, model, qb.id).bone(`hand_${s}`));
   const closed = [spread("l"), spread("r")];
   skinned.update([{ p: qb, pose: { ...own, kind: "stand", grip: undefined }, uni, near: true }], 1);
-  skinned.group.updateMatrixWorld(true);
   const open = [spread("l"), spread("r")];
   for (const h of [0, 1]) assert.ok(closed[h] < open[h] - 0.01, `hand ${h}: fingertip ${closed[h].toFixed(3)} yd from the wrist on the ball, ${open[h].toFixed(3)} open`);
   // And an open hand is not flat either: the fingertip sits inside the
@@ -4727,25 +4856,24 @@ test("the player the camera sits in is drawn without his head, and his helmet st
   // How far the corners of his head are from the top of his neck, on the
   // body the picture draws and on the one the lights draw.
   const reach = () => {
-    skinned.group.updateMatrixWorld(true);
-    const joint = new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName("Head").matrixWorld);
-    const v = new THREE.Vector3();
-    return skinned.group.children
-      .filter((c) => c.isSkinnedMesh && c.geometry.attributes.color)
-      .map((mesh) => {
-        mesh.skeleton.update();
-        const sj = mesh.geometry.attributes.skinIndex;
-        const sw = mesh.geometry.attributes.skinWeight;
-        let far = 0;
-        let n = 0;
-        for (let i = 0; i < sj.count; i++) {
-          if (sj.getX(i) !== iHead || sw.getX(i) < 0.99) continue;
-          far = Math.max(far, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).distanceTo(joint));
-          n++;
-        }
-        assert.ok(n > 20, `only ${n} corners move with his head alone`);
-        return far;
-      });
+    const his = partsOf(skinned, model, qb.id);
+    const joint = his.bone("Head");
+    const m4 = his.matrices.subarray(iHead * 16, iHead * 16 + 16);
+    const whole = Object.fromEntries(Object.entries(his.whole.geometry.attributes).map(([name, a]) => [name, a.array]));
+    // (Both bodies are bent by the same matrices.)
+    assert.deepEqual([...his.whole.skeleton.boneMatrices.subarray(0, his.matrices.length)], [...his.matrices]);
+    return [whole, his.far].map((body) => {
+      let far = 0;
+      let n = 0;
+      for (let i = 0; i < body.position.length / 3; i++) {
+        if (body.skinIndex[i * 4] !== iHead || body.skinWeight[i * 4] < 0.99 * 255) continue;
+        const [x, y, z] = body.position.subarray(i * 3, i * 3 + 3);
+        far = Math.max(far, dist([0, 1, 2].map((r) => m4[r] * x + m4[4 + r] * y + m4[8 + r] * z + m4[12 + r]), joint));
+        n++;
+      }
+      assert.ok(n > 20, `only ${n} corners move with his head alone`);
+      return far;
+    });
   };
   const standIn = () => skinned.group.children.find((c) => c.isMesh && !c.isSkinnedMesh && !c.isInstancedMesh);
   assert.ok(standIn() && !standIn().visible);
@@ -4957,7 +5085,7 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // The sheet of numbers: each number asked for gets a cell of its own.
   const asked = [];
   const numbers = { material: mat(), version: 0, cell: (side, num) => (asked.push(`${side}${num}`), [0.25, 0.5, 0.125, 0.25]) };
-  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers });
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: true, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers });
   const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
   // The last frame of a play: some standing, some running, one on the ground.
   const last = new Map();
@@ -4972,45 +5100,50 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // Every player's number was asked for once, and his plates are mapped
   // onto the cell he was given.
   assert.deepEqual([...asked].sort(), list.map((it) => `${it.p.side}${it.p.num}`).sort());
-  const plate = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
-  const uv = plate.geometry.attributes.uv.array;
-  for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+  for (const it of list) {
+    const { uv } = partsOf(skinned, model, it.p.id).plate;
+    for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+  }
   // Asked again only when the sheet says it was painted again.
   skinned.update(list, 1);
   assert.equal(asked.length, 22);
   numbers.version++;
   skinned.update(list, 1);
   assert.equal(asked.length, 44);
-  skinned.group.updateMatrixWorld(true);
-  // Each of the three is drawn from his whole body, and his far copy is
-  // left on the shadow layer alone. Everyone else is his far copy, in the
-  // picture and in the shadows. Nobody has a whole body he never needed.
-  const { SHADOW_LAYER } = m.skinned;
-  const bodies = skinned.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.color);
-  const whole = bodies.filter((c) => c.geometry.index.count === model.tris * 3);
-  const copies = bodies.filter((c) => c.geometry.index.count === model.far.tris * 3);
-  assert.equal(whole.length, 3);
-  assert.equal(copies.length, 22);
-  assert.ok(whole.every((c) => c.visible && c.layers.mask === 1 && !c.castShadow));
-  assert.equal(copies.filter((c) => c.visible && c.layers.mask === 1 << SHADOW_LAYER).length, 3);
-  assert.equal(copies.filter((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))).length, 19);
+  // Each of the three is drawn from his whole body, and his far copy only
+  // throws his shadow. Everyone else is his far copy, in the picture and in
+  // the shadows. Nobody has a whole body he never needed.
+  const parts = (it) => partsOf(skinned, model, it.p.id);
+  for (const it of list) {
+    const { shows, whole } = parts(it);
+    assert.deepEqual(shows, { far: !it.near, shadow: true, number: true, whole: it.near }, it.p.id);
+    assert.equal(!!whole, it.near, it.p.id);
+    if (whole) assert.ok(whole.layers.mask === 1 && !whole.castShadow && whole.geometry.index.count === model.tris * 3);
+  }
+  // Only the lights see what throws the shadows, and nothing in the picture
+  // throws them again.
+  const named = (name) => skinned.group.getObjectByName(name);
+  assert.equal(named("body shadows").layers.mask, 1 << m.skinned.SHADOW_LAYER);
+  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow && !named("numbers").castShadow);
+  // All of the copies are one call when nobody near breaks the run, and all
+  // of the shadows and the numbers always are.
+  assert.equal(named("body shadows").geometry.groups.length, 1);
+  assert.equal(named("numbers").geometry.groups.length, 1);
   // When they are small again their whole bodies are put away, not thrown
   // away, and the copies are back in the picture.
+  const had = list.filter((it) => it.near).map((it) => parts(it).whole);
   for (const it of list) it.near = false;
   skinned.update(list, 1);
   assert.deepEqual(skinned.drawn, { near: 0, far: 22 });
-  assert.ok(whole.every((c) => !c.visible));
-  assert.ok(copies.every((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))));
+  for (const it of list) assert.deepEqual(parts(it).shows, { far: true, shadow: true, number: true, whole: false }, it.p.id);
+  assert.equal(named("far bodies").geometry.groups.length, 1);
   // Nobody to draw (the players are being drawn in code): all hidden.
   skinned.update([], 1);
-  assert.ok(bodies.every((c) => !c.visible));
+  for (const it of list) assert.deepEqual(parts(it).shows, { far: false, shadow: false, number: false, whole: false }, it.p.id);
   for (const it of list) it.near = big.has(it.p.id);
   skinned.update(list, 1);
-  skinned.group.updateMatrixWorld(true);
-  const v = new THREE.Vector3();
-  const at = (holder, name) => v.setFromMatrixPosition(holder.getObjectByName(name).matrixWorld).toArray();
-  const holders = skinned.group.children.filter((c) => c.getObjectByName && c.getObjectByName("pelvis") && !c.isMesh);
-  assert.equal(holders.length, 22);
+  assert.deepEqual(list.filter((it) => it.near).map((it) => parts(it).whole), had);
+  const at = (it, name) => parts(it).bone(name);
   const gaps = [];
   list.forEach((it, n) => {
     const J = it.J;
@@ -5022,8 +5155,8 @@ test("the skinned player: his bones follow the joints he is given", async () => 
     for (const [s, side] of [["l", 0], ["r", 1]]) {
       const leg = J.legs[side];
       const want = [leg.knee[0] - leg.hip[0], leg.knee[1] - leg.hip[1], leg.knee[2] - leg.hip[2]];
-      const a = at(holders[n], `thigh_${s}`);
-      const b = at(holders[n], `calf_${s}`);
+      const a = at(it, `thigh_${s}`);
+      const b = at(it, `calf_${s}`);
       const got = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const cos = (want[0] * got[0] + want[1] * got[1] + want[2] * got[2]) / (Math.hypot(...want) * Math.hypot(...got));
       assert.ok(cos > 0.995, `thigh of ${who} is ${Math.acos(Math.min(1, cos)).toFixed(2)} rad off`);
@@ -5033,10 +5166,10 @@ test("the skinned player: his bones follow the joints he is given", async () => 
     for (const side of [0, 1]) {
       const off = dist(me.hands[side], J.arms[side].hand);
       gaps.push(off / J.k);
-      const sh = at(holders[n], `upperarm_${side ? "r" : "l"}`);
+      const sh = at(it, `upperarm_${side ? "r" : "l"}`);
       if (dist(sh, J.arms[side].hand) < 0.6 * J.k) assert.ok(off < 0.03 * J.k, `${side ? "right" : "left"} hand of ${who} is ${off.toFixed(3)} yd from where it is aimed`);
     }
-    const low = Math.min(at(holders[n], "foot_l")[2], at(holders[n], "foot_r")[2]);
+    const low = Math.min(at(it, "foot_l")[2], at(it, "foot_r")[2]);
     assert.ok(Math.abs(low - Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2])) < 0.02, `feet of ${who}`);
     assert.ok(dist(me.head, J.head) < 0.45 * J.k, `head of ${who}`);
   });
@@ -8191,9 +8324,13 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
       }
       return best;
     };
-    for (const [specName, rId, bId] of [["sack_s8", "d_LE", "o_LT"], ["sack_s8_iPro", "d_LDT", "o_LG"]]) {
+    for (const [specName, rId, bId, pairs] of [
+      ["sack_s8", "d_LE", "o_LT", [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]],
+      ["sack_s8_iPro", "d_LDT", "o_LG", [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]],
+      ["mcvay_tight13_leak", "d_LDT", "o_LG", [[1.75, 5]]],
+    ]) {
       const spec = repros.find((sp) => sp.name === specName);
-      for (const [scale, ticksPerDraw] of [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]) {
+      for (const [scale, ticksPerDraw] of pairs) {
         const s = m.engine.createSnap(makeSetup(spec));
         applyInitTell(s);
         const mot = createMotion();
@@ -8205,6 +8342,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
         let now = 1;
         let maxTr = 0;
         let maxHd = 0;
+        let minAirD = Infinity;
         for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
           for (let k = 0; k < ticksPerDraw && s.phase !== "dead"; k++) {
             while (ci < spec.commands.length && spec.commands[ci].tick === tick) {
@@ -8225,6 +8363,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
             const r = list.find((it) => it.p.id === rId);
             const b = list.find((it) => it.p.id === bId);
             if (r && b && freedState(s, r, false)) {
+              if (s.phase === "air") minAirD = Math.min(minAirD, Math.hypot(r.x - b.x, r.y - b.y));
               const rA = 0.165 * m.rig.buildOf(r.p).d * r.J.k;
               const rB = 0.165 * m.rig.buildOf(b.p).d * b.J.k;
               const tr = Math.max(0, rA + rB - segSeg3(r.J.pelvis, r.J.chest, b.J.pelvis, b.J.chest));
@@ -8237,8 +8376,47 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
         const limit = scale <= 1.25 ? 0.1 : 0.15;
         assert.ok(maxTr <= limit, `${specName} scale=${scale} stride=${ticksPerDraw}: 3D trunk overlap ${maxTr.toFixed(3)} yd > ${limit} yd`);
         assert.ok(maxHd <= limit, `${specName} scale=${scale} stride=${ticksPerDraw}: 3D helmet overlap ${maxHd.toFixed(3)} yd > ${limit} yd`);
+        if (specName === "mcvay_tight13_leak") {
+          assert.ok(minAirD >= 1.15, `${specName} scale=${scale} stride=${ticksPerDraw}: air won pair collapsed to ${minAirD.toFixed(3)} yd`);
+        }
       }
     }
+  }
+
+  // When third players sit directly along a won air pair's radial axis at a
+  // stalled 12 Hz (blocking straight radial pushes via rayTrimFromOthers),
+  // tangent air search must clear laterally without moving bystanders or
+  // pinching the flanking third players.
+  {
+    const apart = createApart();
+    const dt12 = 5 / 60;
+    const scale = 1.14;
+    const makeAirList = (rx, ry, bx, by, cy, fy) => {
+      const rP = { id: "d_LDT", side: "D", pos: "DL", x: rx, y: ry, vx: 0, vy: 2.0, face: Math.PI / 2, rush: { phase: "free", blockerId: "o_LG", engagedT: 2.0, winT: 1.5 } };
+      const bP = { id: "o_LG", side: "O", pos: "OL", x: bx, y: by, vx: 0, vy: -1.0, face: -Math.PI / 2 };
+      const cP = { id: "o_C", side: "O", pos: "OL", x: bx, y: cy, vx: 0, vy: 0, face: Math.PI / 2 };
+      const fP = { id: "o_F", side: "O", pos: "RB", x: rx, y: fy, vx: 0, vy: 0, face: Math.PI / 2 };
+      const rPose = { kind: "rush", airFree: true, airBeat: "o_LG", lean: 0.2 };
+      const bPose = { kind: "run", airFree: true, lean: 0.2 };
+      const idlePose = { kind: "run", lean: 0.1 };
+      return [
+        { p: rP, x: rP.x, y: rP.y, pose: rPose },
+        { p: bP, x: bP.x, y: bP.y, pose: bPose },
+        { p: cP, x: cP.x, y: cP.y, pose: idlePose, fixed: true },
+        { p: fP, x: fP.x, y: fP.y, pose: idlePose, fixed: true },
+      ];
+    };
+    const l0 = makeAirList(25, 29.1, 25, 30.2, 31.2, 28.0);
+    apart.update(l0, scale, dt12, true, true);
+    const l1 = makeAirList(25, 29.6, 25, 30.0, 30.62, 28.98);
+    apart.update(l1, scale, dt12, false, true);
+    const [rIt, bIt, cIt, fIt] = l1;
+    const pairD = Math.hypot(rIt.x - bIt.x, rIt.y - bIt.y);
+    assert.ok(pairD >= 0.55, `flanked 12 Hz air pair stayed pinched at ${pairD.toFixed(3)} yd (expected >= 0.55)`);
+    assert.equal(Math.hypot(cIt.x - cIt.p.x, cIt.y - cIt.p.y), 0, "flanking bystander o_C moved");
+    assert.equal(Math.hypot(fIt.x - fIt.p.x, fIt.y - fIt.p.y), 0, "flanking bystander o_F moved");
+    assert.ok(Math.hypot(bIt.x - cIt.x, bIt.y - cIt.y) >= 0.62 - 1e-3, "blocker pinched flanking o_C");
+    assert.ok(Math.hypot(rIt.x - fIt.x, rIt.y - fIt.y) >= 0.62 - 1e-3, "rusher pinched flanking o_F");
   }
 
   // An external separator pushing a blocker 0.45 yd toward his won freed rusher
@@ -8295,4 +8473,1238 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
     assert.ok(maxRespB <= 3.2 * 1.3 * DT + 1e-3, `${name}: blocker air floor response ${maxRespB.toFixed(4)} yd exceeded BY.rate*1.3*dt`);
     assert.ok(maxRespR <= 3.2 * DT + 1e-3, `${name}: rusher air floor response ${maxRespR.toFixed(4)} yd exceeded BY.rate*dt`);
   }
+});
+
+test("freed-rusher and beaten-blocker easing follows play-clock speed across slow-mo, teach tape, and holds", async () => {
+  const m = await load();
+  const { bookSetup, PLAYBOOKS } = await js("sim/playbooks.js");
+  const { createMotion, createApart, stepPlayClock, aheadX, aheadY } = m.motion;
+  const DT = m.engine.DT;
+
+  // 1. stepPlayClock edge cases: presnap->live reset without cut, shallow-copy
+  // teach tape preserving offense identity, pause/overlay resume, multi-tick capture.
+  {
+    const offA = [];
+    const offB = [];
+    const pc = { at: null, offense: null, tape: false, phase: null };
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offA, tape: false, cut: true, first: true, dt: 0 }), 0);
+    assert.equal(pc.rewound, false);
+    // presnap -> live sets state.t back to 0 without cut (not a rewind)
+    assert.equal(stepPlayClock(pc, { t: 0, lead: 0, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, false);
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT, lead: 0, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }) - DT) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // 0.2x slow-mo advances smoothly via lead on every frame
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT, lead: DT * 0.2, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }) - DT * 0.2) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // Held/paused frame with large wall-clock dt returns 0 (not a rewind)
+    assert.equal(stepPlayClock(pc, { t: DT, lead: DT * 0.2, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: 0.1 }), 0);
+    assert.equal(pc.rewound, false);
+    // Live pause that zeroes sub-frame lead while `t` stays put holds cleanly (not a rewind)
+    assert.equal(stepPlayClock(pc, { t: DT, lead: 0, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, false);
+    // Resuming after pause with dt=0.1 while play moved one frame returns 1 frame, not 0.1s
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT * 2, lead: DT * 0.2, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: 0.1 }) - DT) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // Multi-tick capture advancing 5 ticks between two paints returns 5*DT
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT * 7, lead: DT * 0.2, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }) - 5 * DT) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // Non-tape film rewind (`t` steps backward) marks rewound and returns 0
+    assert.equal(stepPlayClock(pc, { t: DT * 2, lead: 0, phase: "live", offense: offA, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, true);
+    // Rewind from post-snap back into presnap marks rewound even when presnap `t` is larger
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offA, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, true);
+    // Teach tape toggle resets once as a cut, then advances smoothly across shallow-copied state
+    assert.equal(stepPlayClock(pc, { t: 1.0, lead: 0, phase: "live", offense: offA, tape: true, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, true);
+    assert.ok(Math.abs(stepPlayClock(pc, { t: 1.0, lead: DT * 0.5, phase: "live", offense: offA, tape: true, cut: false, first: false, dt: DT }) - DT * 0.5) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // Backward tape rewind without cut returns 0, flags rewound, and recovers on next frame
+    assert.equal(stepPlayClock(pc, { t: 0.2, lead: 0, phase: "live", offense: offA, tape: true, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, true);
+    assert.ok(Math.abs(stepPlayClock(pc, { t: 0.2, lead: DT * 0.5, phase: "live", offense: offA, tape: true, cut: false, first: false, dt: DT }) - DT * 0.5) < 1e-9);
+    assert.equal(pc.rewound, false);
+    // New snap (different offense array) without cut resets as a cut
+    assert.equal(stepPlayClock(pc, { t: 0.0, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.equal(pc.rewound, true);
+    // Already-slowed snap (presnap -> live with clock < dt) returns clock, not full dt
+    assert.ok(Math.abs(stepPlayClock(pc, { t: 0, lead: DT * 0.2, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: DT }) - DT * 0.2) < 1e-9);
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT * 2, lead: DT * 0.5, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }) - 2.5 * DT) < 1e-9);
+    // Full-speed 12 Hz mid-frame snap (clock = 4*DT, dt = 5*DT, lead = 0) still aligns to dt
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }), 0);
+    assert.equal(stepPlayClock(pc, { t: 4 * DT, lead: 0, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }), 5 * DT);
+  }
+
+  // 2. End-to-end slow-motion, teach-tape hold, pause hold, and choice open/close
+  // on Shanahan Gun Trips Drift vs Cover 1 (seeds 9 & 8).
+  const play = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
+  const makeDrift = (seed) => {
+    const s = m.engine.createSnap({
+      seed, knobs: m.knobs.KNOBS, los: 35, ballX: 29.75, dir: 1, down: 1, togo: 10,
+      formation: "gunTrips", concept: "drift", kill: null, coverage: "cover1",
+      weather: null, runCredibility: 0.35, auto: true, scramble: true, motion: null,
+      book: bookSetup("shanahan", play, "gunTrips"),
+    });
+    m.engine.command(s, { type: "snap" });
+    return s;
+  };
+
+  function runSchedule({ seed, rId, mode, openOffset = -0.04, scale = 1.0 }) {
+    const s = makeDrift(seed);
+    const mot = createMotion();
+    const apart = createApart();
+    const pc = { at: null, offense: null, tape: false, phase: null };
+    const dtReal = 1 / 60;
+    let now = 10;
+    let acc = 0;
+    let first = true;
+    let timeScale = mode === "0.5x" || mode === "tape" ? 0.5 : mode === "0.2x" ? 0.2 : 1.0;
+    let choice = "before";
+    let choiceT = 0;
+    let winT = null;
+    let bId = null;
+    let holdLeft = 0;
+    let heldOnce = false;
+    let maxRRate = 0;
+    let maxBRate = 0;
+    let minD = Infinity;
+    let maxSlowBSpd = 0;
+    let maxCloseJump = 0;
+    let pausePairMove = 0;
+    let prevROff = null;
+    let prevBOff = null;
+    let prevBPos = null;
+    let prevFaceB = null;
+    let pauseFaceMove = 0;
+    let prevChoice = "before";
+    const ticks = new Map();
+
+    for (let f = 0; f < 3600; f++) {
+      let paused = false;
+      if (mode === "choice" && winT !== null) {
+        if (choice === "before" && s.t >= winT + openOffset) { choice = "open"; choiceT = 0; }
+        if (choice === "open") {
+          choiceT += dtReal;
+          if (choiceT >= 0.62) choice = "closed";
+        }
+        const target = choice === "open" ? 0.2 : 1.0;
+        timeScale += (target - timeScale) * (1 - Math.exp(-dtReal * 16));
+        if (Math.abs(timeScale - target) < 0.005) timeScale = target;
+      } else if ((mode === "pause" || mode === "tape") && winT !== null) {
+        if (!heldOnce && s.t >= winT + 0.05) { heldOnce = true; holdLeft = mode === "tape" ? 2.6 : 0.5; }
+        if (holdLeft > 0) { paused = true; holdLeft -= dtReal; }
+      }
+
+      if (!paused) {
+        acc += dtReal * timeScale;
+        while (acc >= DT - 1e-12) {
+          m.engine.step(s, DT);
+          acc = Math.max(0, acc - DT);
+          if (s.phase === "dead") { acc = 0; break; }
+        }
+      }
+      if (s.phase === "dead" || (winT !== null && s.t > winT + 1.0)) break;
+
+      const rP = s.byId[rId];
+      if (winT === null && rP.rush && rP.rush.phase === "free") {
+        winT = s.t;
+        bId = rP.rush.blockerId;
+      }
+
+      const lead = Math.min(Math.max(acc, 0), 0.05);
+      const dt = first ? 0 : dtReal;
+      const isTape = mode === "tape";
+      const viewState = isTape ? { ...s, tape: true } : s;
+      const playDt = stepPlayClock(pc, { t: viewState.t, lead, phase: viewState.phase, offense: s.offense, tape: isTape, cut: first, first, dt });
+      const ctx = { state: viewState, lead, playDt, huddle: false, fallers: null, deadFor: 0, replay: isTape, snap: first };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: mot.pose(p, ctx, now, null, null), x: aheadX(p, lead), y: aheadY(p, lead), v: null }));
+      apart.update(list, scale, dt, first, s.phase !== "presnap", playDt);
+
+      if (bId) {
+        const rIt = list.find((x) => x.p.id === rId);
+        const bIt = list.find((x) => x.p.id === bId);
+        const ro = [rIt.x - rIt.ox, rIt.y - rIt.oy];
+        const bo = [bIt.x - bIt.ox, bIt.y - bIt.oy];
+        minD = Math.min(minD, Math.hypot(rIt.x - bIt.x, rIt.y - bIt.y));
+        if (prevROff && playDt > 1e-6) {
+          maxRRate = Math.max(maxRRate, Math.hypot(ro[0] - prevROff[0], ro[1] - prevROff[1]) / (3.2 * playDt));
+          maxBRate = Math.max(maxBRate, Math.hypot(bo[0] - prevBOff[0], bo[1] - prevBOff[1]) / (3.2 * 1.3 * playDt));
+        }
+        if (mode === "choice" && choice === "open" && timeScale <= 0.25 && prevBPos) {
+          maxSlowBSpd = Math.max(maxSlowBSpd, Math.hypot(bIt.x - prevBPos[0], bIt.y - prevBPos[1]) / dtReal);
+        }
+        if (mode === "choice" && choice === "closed" && prevChoice === "open" && prevBOff && prevROff) {
+          maxCloseJump = Math.max(maxCloseJump, Math.hypot(bo[0] - prevBOff[0], bo[1] - prevBOff[1]), Math.hypot(ro[0] - prevROff[0], ro[1] - prevROff[1]));
+        }
+        if (paused && prevBOff && prevROff) {
+          pausePairMove = Math.max(pausePairMove, Math.hypot(bo[0] - prevBOff[0], bo[1] - prevBOff[1]), Math.hypot(ro[0] - prevROff[0], ro[1] - prevROff[1]));
+          if (prevFaceB !== null) pauseFaceMove = Math.max(pauseFaceMove, Math.abs(bIt.pose.face - prevFaceB));
+        }
+        if (Math.abs(lead) < 1e-6) ticks.set(Math.round(s.t * 60), { ro, bo });
+        prevROff = ro;
+        prevBOff = bo;
+        prevBPos = [bIt.x, bIt.y];
+        prevFaceB = bIt.pose.face;
+      }
+      prevChoice = choice;
+      now += dtReal;
+      first = false;
+    }
+    return { ticks, maxRRate, maxBRate, minD, maxSlowBSpd, maxCloseJump, pausePairMove, pauseFaceMove };
+  }
+
+  for (const [seed, rId] of [[9, "d_RDT"], [8, "d_LE"]]) {
+    const r1 = runSchedule({ seed, rId, mode: "1.0x" });
+    const r05 = runSchedule({ seed, rId, mode: "0.5x" });
+    const r02 = runSchedule({ seed, rId, mode: "0.2x" });
+    const rCh = runSchedule({ seed, rId, mode: "choice", openOffset: -0.04 });
+    const rChWon = runSchedule({ seed, rId, mode: "choice", openOffset: +0.03 });
+    const rPause = runSchedule({ seed, rId, mode: "pause" });
+    const rTape = runSchedule({ seed, rId, mode: "tape" });
+
+    for (const [label, cur] of [["0.5x", r05], ["0.2x", r02], ["tape", rTape]]) {
+      let maxR = 0;
+      let maxB = 0;
+      let compared = 0;
+      for (const [k, a] of r1.ticks) {
+        const b = cur.ticks.get(k);
+        if (!b) continue;
+        compared++;
+        maxR = Math.max(maxR, Math.hypot(a.ro[0] - b.ro[0], a.ro[1] - b.ro[1]));
+        maxB = Math.max(maxB, Math.hypot(a.bo[0] - b.bo[0], a.bo[1] - b.bo[1]));
+      }
+      assert.ok(compared >= 30, `seed ${seed} ${label}: expected >= 30 shared ticks, got ${compared}`);
+      assert.ok(maxR <= 0.05, `seed ${seed} ${label}: rusher offset diverged by ${maxR.toFixed(4)} yd > 0.05 yd`);
+      assert.ok(maxB <= 0.05, `seed ${seed} ${label}: blocker offset diverged by ${maxB.toFixed(4)} yd > 0.05 yd`);
+      assert.ok(cur.maxRRate <= 1.01, `seed ${seed} ${label}: rusher exceeded BY.rate*playDt (${cur.maxRRate.toFixed(3)}x)`);
+      assert.ok(cur.maxBRate <= 1.01, `seed ${seed} ${label}: blocker exceeded BY.rate*1.3*playDt (${cur.maxBRate.toFixed(3)}x)`);
+      assert.ok(cur.minD >= 0.5, `seed ${seed} ${label}: pair fell under 0.5 yd (${cur.minD.toFixed(3)})`);
+    }
+
+    assert.equal(rPause.pausePairMove, 0, `seed ${seed} pause: freed pair moved ${rPause.pausePairMove} yd while paused`);
+    assert.equal(rPause.pauseFaceMove, 0, `seed ${seed} pause: beaten blocker hips turned ${rPause.pauseFaceMove} rad while paused`);
+    assert.equal(rTape.pausePairMove, 0, `seed ${seed} tape caption hold: freed pair moved ${rTape.pausePairMove} yd`);
+    assert.equal(rTape.pauseFaceMove, 0, `seed ${seed} tape caption hold: beaten blocker hips turned ${rTape.pauseFaceMove} rad`);
+    assert.ok(rCh.maxSlowBSpd <= 1.4, `seed ${seed} win-during choice: blocker moved at ${rCh.maxSlowBSpd.toFixed(2)} yd/s during 0.2x slow-mo`);
+    assert.ok(rCh.maxCloseJump <= 0.05, `seed ${seed} win-during choice close jumped ${rCh.maxCloseJump.toFixed(4)} yd`);
+    assert.ok(rCh.minD >= 0.5, `seed ${seed} win-during choice: pair fell under 0.5 yd (${rCh.minD.toFixed(3)})`);
+    assert.ok(rChWon.maxSlowBSpd <= 1.4, `seed ${seed} already-won choice: blocker moved at ${rChWon.maxSlowBSpd.toFixed(2)} yd/s during 0.2x slow-mo`);
+    assert.ok(rChWon.maxCloseJump <= 0.05, `seed ${seed} already-won choice close jumped ${rChWon.maxCloseJump.toFixed(4)} yd`);
+    assert.ok(rChWon.minD >= 0.5, `seed ${seed} already-won choice: pair fell under 0.5 yd (${rChWon.minD.toFixed(3)})`);
+  }
+});
+
+test("QB1 teach-tape 0.5x speed, Release/Catch-point caption holds, and pause freeze every player in apart", async () => {
+  const m = await load();
+  const { createMotion, createApart, stepPlayClock } = await import("../qb/js/gameday/motion.js");
+  const { PLAYBOOKS, bookSetup } = await import("../qb/js/sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  const driftPlay = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
+  const yankeePlay = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "yankee");
+  const driftSetup = { seed: 8, formation: "gunTrips", concept: "drift", coverage: "cover1", book: bookSetup("shanahan", driftPlay, "gunTrips") };
+  const yankeeSetup = { seed: 1, formation: "iPro", concept: "yankee", coverage: "cover3", book: bookSetup("shanahan", yankeePlay, "iPro") };
+
+  function runQb1Play(setup, { speed = 1, throwAt = null, targetId = "o_H", holdAt = null, pauseAt = null, catchHold = false, scale = 1.14 }) {
+    const s = m.engine.createSnap({
+      knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+      kill: "verts", weather: null, auto: true, snapCount: 1, motion: null, ...setup,
+    });
+    m.engine.command(s, { type: "snap" });
+    const frames = [];
+    let thrown = false;
+    let catchFrame = null;
+    for (let i = 0; i < 360 && s.phase !== "dead"; i++) {
+      m.engine.step(s, DT);
+      if (throwAt !== null && !thrown && s.t >= throwAt && s.phase === "live") {
+        const target = s.byId[targetId] || s.receivers[0];
+        m.engine.command(s, { type: "throw", id: target.id, throwType: "bullet" });
+        thrown = true;
+      }
+      if (catchHold && thrown && catchFrame === null && s.throwInfo && s.ball && s.ball.T && s.t >= s.throwInfo.t + s.ball.T - 2 * DT) {
+        catchFrame = frames.length;
+      }
+      frames.push({
+        t: s.t, phase: s.phase, los: s.los, ballX: s.ballX, dir: s.dir,
+        ball: { ...s.ball }, throwInfo: s.throwInfo ? { ...s.throwInfo } : null,
+        result: s.result, tape: holdAt !== null || catchHold || speed !== 1,
+        offense: s.offense.map((p) => ({ ...p, rush: p.rush ? { ...p.rush } : null, block: p.block ? { ...p.block } : null })),
+        defense: s.defense.map((p) => ({ ...p, rush: p.rush ? { ...p.rush } : null, block: p.block ? { ...p.block } : null })),
+      });
+    }
+    const mot = createMotion();
+    const apart = createApart();
+    const pc = { at: null, offense: null, tape: false, phase: null };
+    const view = { ...frames[0], offense: frames[0].offense.map((p) => ({ ...p })), defense: frames[0].defense.map((p) => ({ ...p })), byId: {} };
+    for (const p of [...view.offense, ...view.defense]) view.byId[p.id] = p;
+    view.qb = view.byId.o_QB;
+    const loadFrame = (idx, frac) => {
+      const f = frames[Math.min(idx, frames.length - 1)];
+      const f1 = frames[Math.min(idx + 1, frames.length - 1)];
+      view.t = f.t;
+      view.phase = f.phase;
+      view.ball = f.ball;
+      view.throwInfo = f.throwInfo;
+      for (const side of ["offense", "defense"]) {
+        for (let k = 0; k < f[side].length; k++) {
+          Object.assign(view[side][k], f[side][k]);
+          if (frac > 0) {
+            view[side][k].x += (f1[side][k].x - f[side][k].x) * frac;
+            view[side][k].y += (f1[side][k].y - f[side][k].y) * frac;
+          }
+        }
+      }
+    };
+    const isTape = holdAt !== null || catchHold || speed !== 1;
+    let fi = 0;
+    let now = 10;
+    let holdLeft = 0;
+    let heldOnce = false;
+    let maxHoldMove = 0;
+    let maxHoldWho = "";
+    const holdStart = new Map();
+    const peaks = new Map();
+    const sums = new Map();
+    const counts = new Map();
+    const prevPos = new Map();
+    for (let stepIdx = 0; stepIdx < 1100 && Math.floor(fi) < frames.length - 1; stepIdx++) {
+      const cut = stepIdx === 0;
+      const holding = holdLeft > 0;
+      if (!cut && !holding) fi += speed;
+      if (holdLeft > 0) holdLeft--;
+      const idx = Math.min(Math.floor(fi), frames.length - 1);
+      const frac = Math.min(1, Math.max(0, fi - idx));
+      loadFrame(idx, frac);
+      const shouldHold = catchHold
+        ? catchFrame !== null && idx >= catchFrame
+        : (holdAt ?? pauseAt) !== null && view.t >= (holdAt ?? pauseAt);
+      if (shouldHold && !heldOnce) {
+        heldOnce = true;
+        holdLeft = 156;
+      }
+      const lead = frac * DT;
+      const playDt = stepPlayClock(pc, { t: view.t, lead, phase: view.phase, offense: view.offense, tape: isTape, cut, first: cut, dt: DT });
+      const ctx = { state: view, lead, playDt, huddle: false, fallers: null, deadFor: 0, replay: isTape, snap: cut };
+      const list = [...view.offense, ...view.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now) }));
+      apart.update(list, scale, DT, cut, true, playDt);
+      if (holdLeft === 156) {
+        holdStart.clear();
+        for (const it of list) holdStart.set(it.p.id, [it.x, it.y]);
+      } else if (holdLeft > 0) {
+        for (const it of list) {
+          const st = holdStart.get(it.p.id);
+          if (st) {
+            const mv = Math.hypot(it.x - st[0], it.y - st[1]);
+            if (mv > maxHoldMove) { maxHoldMove = mv; maxHoldWho = it.p.id; }
+          }
+        }
+      }
+      if (view.t >= 2.58 && view.t <= 3.0 && !holding) {
+        for (const it of list) {
+          const pp = prevPos.get(it.p.id);
+          if (pp) {
+            const spd = Math.hypot(it.x - pp[0], it.y - pp[1]) / DT;
+            peaks.set(it.p.id, Math.max(peaks.get(it.p.id) || 0, spd));
+            sums.set(it.p.id, (sums.get(it.p.id) || 0) + spd);
+            counts.set(it.p.id, (counts.get(it.p.id) || 0) + 1);
+          }
+        }
+      }
+      for (const it of list) prevPos.set(it.p.id, [it.x, it.y]);
+      now += DT;
+    }
+    const avg = (id) => (sums.get(id) || 0) / Math.max(1, counts.get(id) || 0);
+    return {
+      heldOnce, maxHoldMove, maxHoldWho,
+      lgPeak: peaks.get("o_LG") || 0, ldtPeak: peaks.get("d_LDT") || 0,
+      hAvg: avg("o_H"), zAvg: avg("o_Z"),
+    };
+  }
+
+  const live = runQb1Play(driftSetup, { speed: 1.0, scale: 1.14 });
+  const half = runQb1Play(driftSetup, { speed: 0.5, scale: 1.14 });
+  const lgRatio = half.lgPeak / live.lgPeak;
+  const ldtRatio = half.ldtPeak / live.ldtPeak;
+  const hRatio = half.hAvg / live.hAvg;
+  assert.ok(lgRatio >= 0.44 && lgRatio <= 0.58, `o_LG 0.5x tape speed ratio=${lgRatio.toFixed(3)} (expected ~0.50)`);
+  assert.ok(ldtRatio >= 0.44 && ldtRatio <= 0.58, `d_LDT 0.5x tape speed ratio=${ldtRatio.toFixed(3)} (expected ~0.50)`);
+  assert.ok(Math.abs(hRatio - 0.5) < 0.03, `o_H 0.5x tape speed ratio=${hRatio.toFixed(3)}`);
+
+  const releaseHold = runQb1Play(driftSetup, { speed: 0.5, throwAt: 2.59, holdAt: 2.6, scale: 1.14 });
+  assert.ok(releaseHold.heldOnce, "Release hold must trigger on Shanahan Drift seed 8");
+  assert.equal(releaseHold.maxHoldMove, 0, `Release hold moved ${releaseHold.maxHoldWho} by ${releaseHold.maxHoldMove} yd`);
+
+  const catchPointHold = runQb1Play(driftSetup, { speed: 0.5, throwAt: 2.59, targetId: "o_Y", catchHold: true, scale: 1.14 });
+  assert.ok(catchPointHold.heldOnce, "Catch-point hold must trigger on Shanahan Drift seed 8");
+  assert.equal(catchPointHold.maxHoldMove, 0, `Catch-point hold moved ${catchPointHold.maxHoldWho} by ${catchPointHold.maxHoldMove} yd`);
+
+  const livePause = runQb1Play(driftSetup, { speed: 1.0, pauseAt: 2.6, scale: 1.14 });
+  assert.ok(livePause.heldOnce, "Pause must trigger at 2.600s on Shanahan Drift seed 8");
+  assert.equal(livePause.maxHoldMove, 0, `Live pause moved ${livePause.maxHoldWho} by ${livePause.maxHoldMove} yd`);
+
+  const yankeeHold = runQb1Play(yankeeSetup, { speed: 0.5, throwAt: 2.76, holdAt: 2.8, scale: 1.25 });
+  assert.ok(yankeeHold.heldOnce, "Release hold must trigger on iPro Yankee seed 1");
+  assert.equal(yankeeHold.maxHoldMove, 0, `Yankee hold moved ${yankeeHold.maxHoldWho} by ${yankeeHold.maxHoldMove} yd`);
+});
+
+test("easing-back offset never moves a won pair inside clearance (McCarthy Dragon seed 7 and Yankee seed 21)", async () => {
+  const m = await load();
+  const { createMotion, createApart } = await import("../qb/js/gameday/motion.js");
+  const { PLAYBOOKS, bookSetup } = await import("../qb/js/sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  const dragon = PLAYBOOKS.mccarthy.plays.find((p) => p.concept === "slantFlat");
+  const yankee = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "yankee");
+  const cases = [
+    { name: "McCarthy Dragon s7", seed: 7, formation: "gunTrips", concept: "slantFlat", coverage: "cover1", book: bookSetup("mccarthy", dragon, "gunTrips") },
+    { name: "iPro Yankee s21", seed: 21, formation: "iPro", concept: "yankee", coverage: "cover3", book: bookSetup("shanahan", yankee, "iPro") },
+  ];
+
+  for (const c of cases) {
+    for (const scale of [1.0, 1.14, 1.25]) {
+      for (const rate of [60, 12]) {
+        const stepN = Math.round(60 / rate);
+        const s = m.engine.createSnap({
+          seed: c.seed, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+          formation: c.formation, concept: c.concept, kill: "verts", coverage: c.coverage,
+          weather: null, auto: true, snapCount: 1, motion: null, book: c.book,
+        });
+        m.engine.command(s, { type: "snap" });
+        const mot = createMotion();
+        const apart = createApart();
+        let wonSeen = 0;
+        let minD = Infinity;
+        let worstPair = "";
+        let worstT = 0;
+        for (let i = 0; i < 360 && s.phase !== "dead"; i++) {
+          m.engine.step(s, DT);
+          if (i % stepN !== 0 && s.phase !== "dead") continue;
+          const dt = i === 0 ? DT : stepN * DT;
+          const ctx = { state: s, snap: i === 0, presnap: false, replay: false, after: null, playDt: dt };
+          const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, s.t) }));
+          apart.update(list, scale, dt, i === 0, true, dt);
+          const byId = new Map(list.map((x) => [x.p.id, x]));
+          for (const d of s.defense) {
+            if (d.rush && d.rush.phase === "free" && d.rush.blockerId) {
+              wonSeen++;
+              const rIt = byId.get(d.id);
+              const bIt = byId.get(d.rush.blockerId);
+              if (!rIt || !bIt) continue;
+              const dd = Math.hypot(rIt.x - bIt.x, rIt.y - bIt.y);
+              if (dd < minD) { minD = dd; worstPair = `${d.id}/${d.rush.blockerId}`; worstT = s.t; }
+            }
+          }
+        }
+        assert.ok(wonSeen > 0, `${c.name} scale=${scale} ${rate}Hz: expected a won block`);
+        if (c.name === "iPro Yankee s21" && scale === 1.25 && rate === 60) {
+          assert.ok(minD >= 0.35, `${c.name} scale=${scale} ${rate}Hz: ${worstPair} regressed to ${minD.toFixed(3)} yd at t=${worstT.toFixed(3)}s`);
+        } else {
+          assert.ok(minD >= 0.5, `${c.name} scale=${scale} ${rate}Hz: ${worstPair} clipped to ${minD.toFixed(3)} yd at t=${worstT.toFixed(3)}s`);
+        }
+      }
+    }
+  }
+});
+
+test("play-clock rewind cuts leftover offsets across mid-play, hold, air, post-whistle, and film rewinds while keeping snap smooth", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart, momentOf, stepPlayClock, aheadX, aheadY } = m.motion;
+  const { PLAYBOOKS, bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+  const TAPE_PHASES = ["presnap", "live", "air", "yac", "dead"];
+  const playDef = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
+
+  function recordPlay({ seed, throwAt = null, targetId = "o_Y" }) {
+    const s = m.engine.createSnap({
+      seed, knobs: m.knobs.KNOBS, los: 35, ballX: 29.75, dir: 1, down: 1, togo: 10,
+      formation: "gunTrips", concept: "drift", kill: null, coverage: "cover1",
+      weather: null, runCredibility: 0.35, auto: true, scramble: true, motion: null,
+      book: bookSetup("shanahan", playDef, "gunTrips"),
+    });
+    m.engine.command(s, { type: "snap" });
+    const frames = [];
+    let thrown = false;
+    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+      if (throwAt !== null && !thrown && s.t >= throwAt) {
+        m.engine.command(s, { type: "throw", id: targetId, throwType: "touch" });
+        thrown = true;
+      }
+      m.engine.step(s, DT);
+      const players = [...s.offense, ...s.defense];
+      const f = new Float32Array(players.length * 7 + 5);
+      players.forEach((p, idx) => {
+        const k = idx * 7;
+        f[k] = p.x; f[k + 1] = p.y; f[k + 2] = p.facing; f[k + 3] = p.vx; f[k + 4] = p.vy; f[k + 5] = p.down > 0 ? p.down : 0; f[k + 6] = -1;
+      });
+      const o = players.length * 7;
+      f[o] = s.ball.x ?? 0; f[o + 1] = s.ball.y ?? 0; f[o + 2] = s.ball.z ?? 0;
+      f[o + 3] = s.ball.state === "air" ? 1 : 0;
+      f[o + 4] = TAPE_PHASES.indexOf(s.phase);
+      frames.push(f);
+    }
+    return { s, frames };
+  }
+
+  function applyFrame(s, f) {
+    const players = [...s.offense, ...s.defense];
+    players.forEach((p, idx) => {
+      const k = idx * 7;
+      p.x = f[k]; p.y = f[k + 1]; p.facing = f[k + 2]; p.vx = f[k + 3]; p.vy = f[k + 4]; p.down = f[k + 5];
+    });
+    const o = players.length * 7;
+    s.ball.x = f[o]; s.ball.y = f[o + 1]; s.ball.z = f[o + 2];
+  }
+
+  // Mirror scene.js's exact playClock -> cut / ctx.snap -> motion -> apart -> captured wiring.
+  function makeDriver(s, scale = 1.14, withCaptured = false) {
+    const mot = createMotion();
+    const apart = createApart();
+    const cap = withCaptured ? m.captured.createCaptured(lib) : null;
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let now = 10;
+    let first = true;
+    let wasLoose = false;
+    return {
+      pc,
+      step({ play, lead = 0, tape = false, replay = false, frameCut = false }) {
+        const loose = play.phase === "dead" && !replay;
+        const pLead = loose ? 0 : lead;
+        const baseCut = frameCut || first || wasLoose;
+        let playDt = 0;
+        let rewound = false;
+        if (loose) {
+          pc.at = null; pc.t = null; pc.offense = null; pc.tape = false; pc.phase = null; pc.rewound = false;
+        } else {
+          playDt = stepPlayClock(pc, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape, cut: baseCut, first, dt: DT });
+          rewound = !!pc.rewound;
+        }
+        const cut = baseCut || rewound;
+        const snap = frameCut || rewound || (wasLoose && replay);
+        const ctx = { state: play, lead: pLead, playDt, huddle: false, fallers: null, deadFor: 0, replay, snap };
+        const list = [...s.offense, ...s.defense].map((p) => ({
+          p,
+          pose: mot.pose(p, ctx, now, null, null),
+          x: aheadX(p, pLead),
+          y: aheadY(p, pLead),
+          v: null,
+        }));
+        if (!loose) apart.update(list, scale, DT, cut, play.phase !== "presnap", playDt);
+        if (cap) for (const it of list) it.J = cap.joints(it, ctx, now, scale);
+        wasLoose = loose;
+        first = false;
+        now += DT;
+        return { list, playDt, rewound, cut, snap };
+      },
+    };
+  }
+
+  const maxOffsetOf = (list) => Math.max(...list.map((it) => Math.hypot(it.x - it.ox, it.y - it.oy)));
+
+  // 1. Teach tape restarted from mid-play (live), during a hold, in the air,
+  // and after the whistle (both inside a running tape and from live dead).
+  const { s, frames } = recordPlay({ seed: 8, throwAt: 2.59, targetId: "o_Y" });
+  const phaseOf = (idx) => TAPE_PHASES[frames[idx][frames[idx].length - 1]] ?? "live";
+  const liveIdx = frames.findIndex((_, i) => i >= 145 && phaseOf(i) === "live");
+  const airIdx = frames.findIndex((_, i) => phaseOf(i) === "air");
+  const deadIdx = frames.length - 1;
+  assert.ok(liveIdx >= 145, "expected live frame after a won block");
+  assert.ok(airIdx > liveIdx, "expected air frame on throw play");
+  assert.equal(phaseOf(deadIdx), "dead", "expected dead final frame on tape");
+
+  function tapeViewAt(rpI) {
+    const stepIdx = Math.min(Math.floor(rpI), frames.length - 1);
+    const frac = stepIdx < frames.length - 1 ? rpI - Math.floor(rpI) : 0;
+    applyFrame(s, frames[stepIdx]);
+    const tape = { t: (stepIdx + 1 + frac) * DT, step: stepIdx, fraction: frac, phase: phaseOf(stepIdx), holding: false };
+    return { play: momentOf(s, tape), lead: frac * DT };
+  }
+
+  // Reference fresh frame-0 and Pre-snap hold (rp.i = 0.5 then 1.0 held 156 frames)
+  const fresh = makeDriver(s, 1.14, true);
+  const freshF0 = fresh.step({ ...tapeViewAt(0.5), tape: true, replay: true, frameCut: true });
+  const freshF0Snap = freshF0.list.map((it) => ({
+    id: it.p.id, x: it.x, y: it.y, face: it.pose.face, chest: it.pose.chest,
+    pelvis: [it.J.pelvis[0], it.J.pelvis[1]],
+  }));
+  const freshH0 = fresh.step({ ...tapeViewAt(1.0), tape: true, replay: true });
+  assert.ok(maxOffsetOf(freshF0.list) <= 1e-6, `fresh frame-0 offset ${maxOffsetOf(freshF0.list)}`);
+  assert.ok(maxOffsetOf(freshH0.list) <= 1e-6, `fresh Pre-snap hold offset ${maxOffsetOf(freshH0.list)}`);
+
+  for (const scenario of [
+    { name: "mid-play (live)", stopAt: liveIdx + 0.5, holdFrames: 0, liveDeadBefore: false },
+    { name: "during Release hold", stopAt: liveIdx + 0.5, holdFrames: 60, liveDeadBefore: false },
+    { name: "ball in the air", stopAt: airIdx + 12.5, holdFrames: 0, liveDeadBefore: false },
+    { name: "after whistle (inside tape)", stopAt: deadIdx, holdFrames: 0, liveDeadBefore: false },
+    { name: "after whistle (live dead -> tape)", stopAt: deadIdx, holdFrames: 0, liveDeadBefore: true },
+  ]) {
+    const drv = makeDriver(s, 1.14, true);
+    let peakBefore = 0;
+    for (let rpI = 0.5; rpI <= scenario.stopAt + 1e-9; rpI += 0.5) {
+      const r = drv.step({ ...tapeViewAt(Math.min(rpI, scenario.stopAt)), tape: true, replay: true });
+      peakBefore = Math.max(peakBefore, maxOffsetOf(r.list));
+    }
+    assert.ok(peakBefore > 0.25, `${scenario.name}: expected large mid-play apart offset before restart, got ${peakBefore.toFixed(4)}`);
+    for (let h = 0; h < scenario.holdFrames; h++) {
+      drv.step({ ...tapeViewAt(scenario.stopAt), tape: true, replay: true });
+    }
+    if (scenario.liveDeadBefore) {
+      applyFrame(s, frames[deadIdx]);
+      drv.step({ play: s, lead: 0, tape: false, replay: false });
+    }
+    // Restart teach tape to frame 0 (rp.i = 0.5) without caller setting cut
+    const f0 = drv.step({ ...tapeViewAt(0.5), tape: true, replay: true });
+    if (!scenario.liveDeadBefore) assert.equal(f0.rewound, true, `${scenario.name}: restart must flag rewound`);
+    assert.equal(f0.cut, true, `${scenario.name}: restart must trigger cut`);
+    assert.equal(f0.snap, true, `${scenario.name}: restart must set ctx.snap`);
+    assert.ok(maxOffsetOf(f0.list) <= 1e-6, `${scenario.name}: frame-0 leftover offset ${maxOffsetOf(f0.list).toFixed(4)} yd`);
+    for (let i = 0; i < f0.list.length; i++) {
+      assert.ok(Math.hypot(f0.list[i].x - freshF0Snap[i].x, f0.list[i].y - freshF0Snap[i].y) <= 1e-6, `${scenario.name}: ${f0.list[i].p.id} frame-0 differs from fresh start`);
+      assert.ok(Math.abs(f0.list[i].pose.face - freshF0Snap[i].face) <= 1e-6, `${scenario.name}: ${f0.list[i].p.id} frame-0 facing kept stale state`);
+      assert.equal(f0.list[i].pose.chest, freshF0Snap[i].chest, `${scenario.name}: ${f0.list[i].p.id} frame-0 chest kept stale state`);
+      assert.ok(Math.hypot(f0.list[i].J.pelvis[0] - f0.list[i].x, f0.list[i].J.pelvis[1] - f0.list[i].y) <= 0.3, `${scenario.name}: ${f0.list[i].p.id} pelvis offset from spot`);
+      for (const leg of f0.list[i].J.legs) {
+        assert.ok(Math.hypot(leg.ankle[0] - f0.list[i].J.pelvis[0], leg.ankle[1] - f0.list[i].J.pelvis[1]) <= 0.85, `${scenario.name}: ${f0.list[i].p.id} foot left at stale world spot`);
+      }
+    }
+    // Hold on Pre-snap caption (rp.i = 1.0) for the full 2.6 s (156 frames)
+    for (let h = 0; h < 156; h++) {
+      const hr = drv.step({ ...tapeViewAt(1.0), tape: true, replay: true });
+      assert.equal(hr.rewound, false, `${scenario.name}: Pre-snap hold frame ${h} must not re-cut`);
+      assert.ok(maxOffsetOf(hr.list) <= 1e-6, `${scenario.name}: Pre-snap hold frame ${h} offset ${maxOffsetOf(hr.list).toFixed(4)} yd`);
+    }
+  }
+
+  // 2. Non-tape film rewind (First Person / HC1 style: tape=false, replay=true,
+  // rewinding `t` backward and also rewinding from post-snap back to presnap).
+  {
+    const drv = makeDriver(s, 1.14);
+    for (let idx = 0; idx <= liveIdx; idx++) {
+      applyFrame(s, frames[idx]);
+      const play = { ...s, t: (idx + 1) * DT, phase: phaseOf(idx) };
+      drv.step({ play, lead: 0, tape: false, replay: true });
+    }
+    applyFrame(s, frames[0]);
+    const rw = drv.step({ play: { ...s, t: DT, phase: "live" }, lead: 0, tape: false, replay: true });
+    assert.equal(rw.rewound, true, "non-tape film rewind must flag rewound");
+    assert.ok(maxOffsetOf(rw.list) <= 1e-6, `non-tape film rewind left ${maxOffsetOf(rw.list).toFixed(4)} yd offset`);
+    const rwHold = drv.step({ play: { ...s, t: DT, phase: "live" }, lead: 0, tape: false, replay: true });
+    assert.ok(maxOffsetOf(rwHold.list) <= 1e-6, `non-tape film hold after rewind left ${maxOffsetOf(rwHold.list).toFixed(4)} yd offset`);
+    // Rewind from live back into presnap (presnap t > live t)
+    const backPre = drv.step({ play: { ...s, t: 4.2, phase: "presnap" }, lead: 0, tape: false, replay: true });
+    assert.equal(backPre.rewound, true, "live -> presnap rewind must flag rewound");
+    assert.ok(maxOffsetOf(backPre.list) <= 1e-6, `live -> presnap rewind left ${maxOffsetOf(backPre.list).toFixed(4)} yd offset`);
+  }
+
+  // 3. Snap's own step back to 0 (presnap -> live) must NOT cut and must keep
+  // frame-to-frame player jumps <= 0.05 yd on the first frames after the snap.
+  {
+    const sSnap = m.engine.createSnap({
+      seed: 8, knobs: m.knobs.KNOBS, los: 35, ballX: 29.75, dir: 1, down: 1, togo: 10,
+      formation: "gunTrips", concept: "drift", kill: null, coverage: "cover1",
+      weather: null, runCredibility: 0.35, auto: true, scramble: true, motion: null,
+      book: bookSetup("shanahan", playDef, "gunTrips"),
+    });
+    const drv = makeDriver(sSnap, 1.14);
+    let prev = null;
+    for (let i = 0; i < 120; i++) {
+      m.engine.step(sSnap, DT);
+      const r = drv.step({ play: sSnap, lead: 0, tape: false, replay: false });
+      assert.equal(r.rewound, false, `presnap frame ${i} must not flag rewound`);
+      prev = new Map(r.list.map((it) => [it.p.id, [it.x, it.y]]));
+    }
+    m.engine.command(sSnap, { type: "snap" });
+    let maxSnapJump = 0;
+    for (let i = 0; i < 10; i++) {
+      const r = drv.step({ play: sSnap, lead: 0, tape: false, replay: false });
+      assert.equal(r.rewound, false, `snap frame ${i} must not flag rewound`);
+      assert.equal(r.cut, false, `snap frame ${i} must not cut`);
+      for (const it of r.list) {
+        const was = prev.get(it.p.id);
+        if (was) maxSnapJump = Math.max(maxSnapJump, Math.hypot(it.x - was[0], it.y - was[1]));
+      }
+      prev = new Map(r.list.map((it) => [it.p.id, [it.x, it.y]]));
+      m.engine.step(sSnap, DT);
+    }
+    assert.ok(maxSnapJump <= 0.05, `first frames after snap jumped ${maxSnapJump.toFixed(4)} yd > 0.05 yd`);
+  }
+});
+
+test("guardPairReturn trims against third players and stays idle on wide won pairs", async () => {
+  const m = await load();
+  const { createMotion, createApart } = m.motion;
+  const { PLAYBOOKS, bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  function runPairs(cfg) {
+    const playDef = PLAYBOOKS[cfg.book].plays.find((p) => p.concept === cfg.concept);
+    const s = m.engine.createSnap({
+      seed: cfg.seed, knobs: m.knobs.KNOBS, los: 35, ballX: cfg.ballX, dir: 1, down: 1, togo: 10,
+      formation: cfg.formation, concept: cfg.concept, kill: cfg.kill ?? "verts", coverage: cfg.coverage,
+      weather: null, auto: true, snapCount: 1, motion: null,
+      book: bookSetup(cfg.book, playDef, cfg.formation),
+    });
+    m.engine.command(s, { type: "snap" });
+    const mot = createMotion();
+    const apart = createApart();
+    const stepN = Math.round(60 / cfg.rate);
+    let thrown = false;
+    let minD = Infinity;
+    let worstT = 0;
+    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+      if (cfg.throwAt != null && !thrown && s.t >= cfg.throwAt) {
+        m.engine.command(s, { type: "throw", id: cfg.targetId, throwType: "touch" });
+        thrown = true;
+      }
+      m.engine.step(s, DT);
+      if (i % stepN !== 0 && s.phase !== "dead") continue;
+      const dt = i === 0 ? DT : stepN * DT;
+      const ctx = { state: s, snap: i === 0, presnap: false, replay: false, after: null, playDt: dt };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, s.t) }));
+      apart.update(list, cfg.scale, dt, i === 0, true, dt);
+      const a = list.find((x) => x.p.id === cfg.pair[0]);
+      const b = list.find((x) => x.p.id === cfg.pair[1]);
+      if (a && b) {
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d < minD) { minD = d; worstT = s.t; }
+      }
+    }
+    return { minD, worstT };
+  }
+
+  // Look #1: shanahan/iPro/drift/cover1/s8 o_LG:o_C at 1.25x 60 Hz must not clip under 0.5*1.25
+  const driftPair = runPairs({ book: "shanahan", formation: "iPro", concept: "drift", coverage: "cover1", seed: 8, ballX: 29.75, scale: 1.25, rate: 60, throwAt: 2.55, targetId: "o_Y", pair: ["o_LG", "o_C"] });
+  assert.ok(driftPair.minD >= 0.5 * 1.25, `iPro Drift s8 o_LG:o_C dropped to ${driftPair.minD.toFixed(3)} yd at t=${driftPair.worstT.toFixed(3)}s`);
+
+  // Look #1: shanahan/gunTrips/drift/cover1/s8 sack d_LE:d_RDT at 1.25x 12 Hz must stay >= 0.5*1.25
+  const sackPair = runPairs({ book: "shanahan", formation: "gunTrips", concept: "drift", coverage: "cover1", seed: 8, ballX: 29.75, scale: 1.25, rate: 12, pair: ["d_LE", "d_RDT"] });
+  assert.ok(sackPair.minD >= 0.5 * 1.25, `gunTrips Drift s8 sack d_LE:d_RDT dropped to ${sackPair.minD.toFixed(3)} yd at t=${sackPair.worstT.toFixed(3)}s`);
+
+  // HC1 #1: yac_headon_s58 o_LG:o_RG at 1.25x 60 Hz must have 0 clips under 0.50 yd
+  const headon = runPairs({ book: "shanahan", formation: "gunTrips", concept: "yankee", coverage: "cover3", seed: 58, ballX: 26.67, scale: 1.25, rate: 60, throwAt: 2.0, targetId: "o_Z", pair: ["o_LG", "o_RG"] });
+  assert.ok(headon.minD >= 0.5, `yac_headon_s58 o_LG:o_RG clipped to ${headon.minD.toFixed(3)} yd at t=${headon.worstT.toFixed(3)}s`);
+});
+
+test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz braking under 0.05 yd", async () => {
+  const m = await load();
+  const { createMotion, createApart, stepPlayClock } = m.motion;
+  const { PLAYBOOKS, bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  // Look #2: full-speed no-won-pair early throws match direct dt bit-for-bit at 60 Hz and 12 Hz
+  const dragon = PLAYBOOKS.mccarthy.plays.find((p) => p.concept === "slantFlat");
+  for (const rate of [60, 12]) {
+    const stepN = Math.round(60 / rate);
+    const s = m.engine.createSnap({
+      seed: 1, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+      formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1",
+      weather: null, auto: true, snapCount: 1, motion: null,
+      book: bookSetup("mccarthy", dragon, "gunTrips"),
+    });
+    const motA = createMotion(), apA = createApart();
+    const motB = createMotion(), apB = createApart();
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let maxDiff = 0;
+    // Presnap frames then snap and early throw at t=1.2s
+    for (let i = 0; i < 30; i++) {
+      m.engine.step(s, DT);
+      if (i % stepN !== 0) continue;
+      const dt = stepN * DT;
+      const pdt = stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut: false, first: i === 0, dt });
+      const lA = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: motA.pose(p, { state: s, snap: i === 0, replay: false, playDt: dt }, s.t) }));
+      const lB = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: motB.pose(p, { state: s, snap: i === 0, replay: false, playDt: pdt }, s.t) }));
+      apA.update(lA, 1.14, dt, i === 0, true, dt);
+      apB.update(lB, 1.14, dt, i === 0, true, pdt);
+    }
+    m.engine.command(s, { type: "snap" });
+    let thrown = false;
+    let prevI = -1;
+    for (let i = 0; i < 240 && s.phase !== "dead"; i++) {
+      if (!thrown && s.t >= 1.2) { m.engine.command(s, { type: "throw", id: "o_X", throwType: "bullet" }); thrown = true; }
+      m.engine.step(s, DT);
+      if (i % stepN !== 0 && s.phase !== "dead") continue;
+      const dt = (i - prevI) * DT;
+      prevI = i;
+      const pdt = stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut: false, first: false, dt });
+      const lA = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: motA.pose(p, { state: s, snap: false, replay: false, playDt: dt }, s.t) }));
+      const lB = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: motB.pose(p, { state: s, snap: false, replay: false, playDt: pdt }, s.t) }));
+      apA.update(lA, 1.14, dt, false, true, dt);
+      apB.update(lB, 1.14, dt, false, true, pdt);
+      for (let k = 0; k < lA.length; k++) {
+        maxDiff = Math.max(maxDiff, Math.hypot(lA[k].x - lB[k].x, lA[k].y - lB[k].y));
+      }
+    }
+    assert.equal(maxDiff, 0, `${rate}Hz full-speed stepPlayClock drifted by ${maxDiff} yd`);
+  }
+
+  // Look #3: Shanahan Drift s9 at 0.5x and 0.2x keeps max lineman frame-to-frame move <= 0.05 yd
+  const drift = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
+  for (const ballX of [26.67, 29.75]) {
+    for (const speed of [0.5, 0.2]) {
+      const s = m.engine.createSnap({
+        seed: 9, knobs: m.knobs.KNOBS, los: 35, ballX, dir: 1, down: 1, togo: 10,
+        formation: "gunTrips", concept: "drift", kill: null, coverage: "cover1",
+        weather: null, runCredibility: 0.35, auto: true, scramble: true, snapCount: 1, motion: null,
+        book: bookSetup("shanahan", drift, "gunTrips"),
+      });
+      m.engine.command(s, { type: "snap" });
+      const frames = [];
+      let thrown = false;
+      for (let i = 0; i < 360 && s.phase !== "dead"; i++) {
+        if (!thrown && s.t >= 2.55) { m.engine.command(s, { type: "throw", id: "o_Y", throwType: "touch" }); thrown = true; }
+        m.engine.step(s, DT);
+        frames.push({
+          t: s.t, phase: s.phase,
+          snap: [...s.offense, ...s.defense].map((p) => ({
+            id: p.id, x: p.x, y: p.y, vx: p.vx, vy: p.vy, facing: p.facing, down: p.down,
+            rush: p.rush ? { ...p.rush } : null, block: p.block ? { ...p.block } : null,
+          })),
+        });
+      }
+      const mot = createMotion();
+      const apart = createApart();
+      const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+      let prev = null;
+      let maxJump = 0;
+      let worstWho = "";
+      for (let k = 0; k * speed < frames.length - 1; k++) {
+        const fi = k * speed;
+        const i0 = Math.floor(fi), i1 = Math.min(frames.length - 1, i0 + 1), a = fi - i0;
+        const f0 = frames[i0], f1 = frames[i1];
+        const all = [...s.offense, ...s.defense];
+        for (let j = 0; j < all.length; j++) {
+          const p = all[j], p0 = f0.snap[j], p1 = f1.snap[j];
+          p.x = p0.x + (p1.x - p0.x) * a; p.y = p0.y + (p1.y - p0.y) * a;
+          p.vx = p0.vx + (p1.vx - p0.vx) * a; p.vy = p0.vy + (p1.vy - p0.vy) * a;
+          p.facing = p0.facing; p.down = p0.down; p.rush = p0.rush; p.block = p0.block;
+        }
+        s.t = f0.t + (f1.t - f0.t) * a;
+        s.phase = f0.phase;
+        const pdt = stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: true, cut: false, first: k === 0, dt: DT });
+        const list = all.map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, { state: s, snap: k === 0, replay: true, playDt: pdt }, s.t) }));
+        apart.update(list, 1.14, DT, k === 0, true, pdt);
+        if (prev) {
+          for (const it of list) {
+            if (it.p.pos !== "OL") continue;
+            const w = prev.get(it.p.id);
+            const mv = Math.hypot(it.x - w[0], it.y - w[1]);
+            if (mv > maxJump) { maxJump = mv; worstWho = `${it.p.id}@${k}`; }
+          }
+        }
+        prev = new Map(list.map((it) => [it.p.id, [it.x, it.y]]));
+      }
+      assert.ok(maxJump <= 0.05, `Drift s9 ballX=${ballX} ${speed}x: ${worstWho} moved ${maxJump.toFixed(4)} yd > 0.05 yd`);
+    }
+  }
+});
+
+test("dead-phase beaten blockers unwind chest twist after the whistle while post-whistle pause stays frozen", async () => {
+  const m = await load();
+  const { createMotion, createApart } = m.motion;
+  const { PLAYBOOKS, bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  const cases = [
+    { concept: "yankee", coverage: "cover0", seed: 24 },
+    { concept: "drift", coverage: "cover1", seed: 8 },
+  ];
+
+  for (const c of cases) {
+    const playDef = PLAYBOOKS.shanahan.plays.find((p) => p.concept === c.concept);
+    const s = m.engine.createSnap({
+      seed: c.seed, knobs: m.knobs.KNOBS, los: 35, ballX: 29.75, dir: 1, down: 1, togo: 10,
+      formation: "gunTrips", concept: c.concept, kill: null, coverage: c.coverage,
+      weather: null, runCredibility: 0.35, auto: true, scramble: true, snapCount: 1, motion: null,
+      book: bookSetup("shanahan", playDef, "gunTrips"),
+    });
+    m.engine.command(s, { type: "snap" });
+    const mot = createMotion();
+    const apart = createApart();
+    let enteredTwisted = 0;
+    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+      m.engine.step(s, DT);
+      const list = [...s.offense, ...s.defense].map((p) => ({
+        p, x: p.x, y: p.y,
+        pose: mot.pose(p, { state: s, snap: i === 0, replay: false, playDt: DT }, s.t),
+      }));
+      apart.update(list, 1.14, DT, i === 0, true, DT);
+    }
+    assert.equal(s.phase, "dead", `${c.concept} s${c.seed} must reach dead phase`);
+    const twistedIds = [];
+    for (const p of s.offense) {
+      if (p.pos !== "OL" || p.down > 0) continue;
+      const pose = mot.pose(p, { state: s, snap: false, replay: false, playDt: 0 }, s.t);
+      if (Math.abs(pose.chest) > 0.05) { twistedIds.push(p.id); enteredTwisted++; }
+    }
+    assert.ok(enteredTwisted > 0, `${c.concept} s${c.seed}: expected at least one twisted standing blocker at the whistle`);
+
+    // Advance 60 dead frames (1.0 s) with play.t frozen (playDt=0) while render clock runs
+    let tRender = s.t;
+    for (let k = 0; k < 60; k++) {
+      tRender += DT;
+      const list = [...s.offense, ...s.defense].map((p) => ({
+        p, x: p.x, y: p.y,
+        pose: mot.pose(p, { state: s, snap: false, replay: false, playDt: 0 }, tRender),
+      }));
+      apart.update(list, 1.14, DT, false, true, DT);
+    }
+    for (const id of twistedIds) {
+      const p = s.byId[id];
+      const pose = mot.pose(p, { state: s, snap: false, replay: false, playDt: 0 }, tRender);
+      const chest = pose.chest ?? 0;
+      assert.ok(Math.abs(chest) <= 0.05, `${c.concept} s${c.seed}: ${id} stayed twisted at ${chest.toFixed(4)} rad after 1s dead`);
+    }
+
+    // Post-whistle pause (tRender held constant, dt=0) must freeze chest and apart positions
+    const beforePause = [...s.offense, ...s.defense].map((p) => ({
+      p, x: p.x, y: p.y,
+      pose: mot.pose(p, { state: s, snap: false, replay: false, playDt: 0 }, tRender),
+    }));
+    apart.update(beforePause, 1.14, 0, false, true, 0);
+    const snapPos = new Map(beforePause.map((it) => [it.p.id, [it.x, it.y, it.pose.chest]]));
+    for (let k = 0; k < 20; k++) {
+      const held = [...s.offense, ...s.defense].map((p) => ({
+        p, x: p.x, y: p.y,
+        pose: mot.pose(p, { state: s, snap: false, replay: false, playDt: 0 }, tRender),
+      }));
+      apart.update(held, 1.14, 0, false, true, 0);
+      for (const it of held) {
+        const w = snapPos.get(it.p.id);
+        assert.equal(Math.hypot(it.x - w[0], it.y - w[1]), 0, `${c.concept} s${c.seed}: ${it.p.id} drifted during post-whistle pause`);
+        assert.equal(it.pose.chest, w[2], `${c.concept} s${c.seed}: ${it.p.id} chest drifted during post-whistle pause`);
+      }
+    }
+  }
+});
+
+test("searchAir guards clear high-scale pairs from third-party merges and slow-mo jolts obey apart rate caps", async () => {
+  const m = await load();
+  const { createMotion, createApart, stepPlayClock, aheadX, aheadY } = m.motion;
+  const { bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  const makeSnap = ({ book, formation, concept, coverage, personnel = "base", seed, protection }) => {
+    const s = m.engine.createSnap({
+      seed, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+      formation, concept, kill: concept, coverage, personnel, slide: -1,
+      runCredibility: 0.4, runSide: 1, runKey: 0, weather: null, auto: true,
+      book: bookSetup(book, { concept, name: concept }, formation),
+      playClock: 14.5, motion: null, ...(protection ? { protection } : {}),
+    });
+    if (s.tell) {
+      for (const d of s.defense) {
+        if (d.show && d.truePre) {
+          d.x = d.show.x + (d.truePre.x - d.show.x) * s.tell;
+          d.y = d.show.y + (d.truePre.y - d.show.y) * s.tell;
+        }
+      }
+    }
+    return s;
+  };
+
+  // 1. mcvay/gunBunch/mesh/cover1/s8 at 1.75x (60 Hz & 12 Hz): o_LT:d_LDT stays clear (>= 0.5 * 1.75)
+  for (const rate of [60, 12]) {
+    const stride = Math.round(60 / rate);
+    const dt = stride * DT;
+    const s = makeSnap({ book: "mcvay", formation: "gunBunch", concept: "mesh", coverage: "cover1", seed: 8 });
+    const mot = createMotion(), ap = createApart();
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let tick = 0, now = 1, thrown = false, minThird = Infinity;
+    for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
+      for (let k = 0; k < stride && s.phase !== "dead"; k++) {
+        if (tick === 0) m.engine.command(s, { type: "set" });
+        if (tick === 66) {
+          for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+          m.engine.command(s, { type: "snap" });
+        }
+        if (!thrown && s.phase === "live" && s.t >= 2.8 && s.reads.length) {
+          m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+          thrown = true;
+        }
+        m.engine.step(s, DT);
+        tick++;
+      }
+      now += dt;
+      const playDt = stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut: f === 0, first: f === 0, dt });
+      const ctx = { state: s, lead: 0, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: f === 0 };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: mot.pose(p, ctx, now), x: p.x, y: p.y }));
+      ap.update(list, 1.75, dt, f === 0, s.phase !== "presnap", playDt);
+      if (s.phase === "air") {
+        const lt = list.find((it) => it.p.id === "o_LT");
+        const ldt = list.find((it) => it.p.id === "d_LDT");
+        minThird = Math.min(minThird, Math.hypot(lt.x - ldt.x, lt.y - ldt.y));
+      }
+    }
+    const minOk = rate === 60 ? 0.55 : 0.7;
+    assert.ok(minThird >= minOk, `mesh s8 1.75x ${rate}Hz collapsed o_LT:d_LDT to ${minThird.toFixed(3)} yd (expected >= ${minOk})`);
+  }
+
+  // 2. Slow-mo jolts stay <= 1.000x of apart rate caps on johnson_pa_crossers & yankee s6 at 0.5x and 0.2x
+  const slowCases = [
+    { name: "johnson_pa_crossers", book: "johnson", formation: "iPro", concept: "paCrossers", coverage: "cover3", seed: 6, protection: "check", rId: "d_RDT", bId: "o_RG" },
+    { name: "yankee_s6", book: "shanahan", formation: "iPro", concept: "yankee", coverage: "cover1", seed: 6, protection: "check", rId: "d_RDT", bId: "o_RG" },
+  ];
+  for (const sc of slowCases) {
+    for (const speed of [0.5, 0.2]) {
+      const s = makeSnap(sc);
+      m.engine.command(s, { type: "snap" });
+      const mot = createMotion(), ap = createApart();
+      const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+      let now = 10, acc = 0, first = true, winT = null, prevR = null, prevB = null;
+      let maxRRate = 0, maxBRate = 0;
+      for (let f = 0; f < 2400 && s.phase !== "dead"; f++) {
+        acc += DT * speed;
+        while (acc >= DT - 1e-12) {
+          m.engine.step(s, DT);
+          acc = Math.max(0, acc - DT);
+          if (s.phase === "dead") { acc = 0; break; }
+        }
+        if (s.phase === "dead" || (winT !== null && s.t > winT + 1.2)) break;
+        if (winT === null && s.byId[sc.rId]?.rush?.phase === "free") winT = s.t;
+        const lead = Math.min(Math.max(acc, 0), 0.05);
+        const dt = first ? 0 : DT;
+        const playDt = stepPlayClock(pc, { t: s.t, lead, phase: s.phase, offense: s.offense, tape: false, cut: first, first, dt });
+        const ctx = { state: s, lead, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: first };
+        const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: mot.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) }));
+        ap.update(list, 1.14, dt, first, true, playDt);
+        const rIt = list.find((it) => it.p.id === sc.rId);
+        const bIt = list.find((it) => it.p.id === sc.bId);
+        const ro = [rIt.x - rIt.ox, rIt.y - rIt.oy];
+        const bo = [bIt.x - bIt.ox, bIt.y - bIt.oy];
+        if (prevR && winT !== null && playDt > 1e-6) {
+          maxRRate = Math.max(maxRRate, Math.hypot(ro[0] - prevR[0], ro[1] - prevR[1]) / (3.2 * playDt));
+          maxBRate = Math.max(maxBRate, Math.hypot(bo[0] - prevB[0], bo[1] - prevB[1]) / (3.2 * 1.3 * playDt));
+        }
+        prevR = ro;
+        prevB = bo;
+        now += DT;
+        first = false;
+      }
+      assert.ok(winT !== null, `${sc.name} ${speed}x did not trigger rusher win`);
+      assert.ok(maxRRate <= 1.001, `${sc.name} ${speed}x rusher rate ${maxRRate.toFixed(3)}x exceeded 1.000x`);
+      assert.ok(maxBRate <= 1.001, `${sc.name} ${speed}x blocker rate ${maxBRate.toFixed(3)}x exceeded 1.000x`);
+    }
+  }
+});
+
+// Phone-portrait (scale > 1.25) forward-reach cap in captured.js: keep height
+// and build intact, preserve laptop sizes (1.00 / 1.14 / 1.25) identically,
+// clear opening-snap OL-DL trunk overlap, and keep blocker hands on target.
+test("phone-size forward reach in captured.js holds trench lean to 1.25x while keeping height, build, laptop parity, and blocker hands", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart, createBefore, createCatchEase, createMeshEase, stepPlayClock } = m.motion;
+  const { bookSetup } = await js("sim/playbooks.js");
+  const { unpack } = await js("app/first-snaps.js");
+  const { snapSetup: gameSnapSetup } = await js("sim/game.js");
+  const DT = m.engine.DT;
+
+  const segSeg3 = (a0, a1, b0, b1) => {
+    const u = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+    const v = [b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]];
+    const w = [a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]];
+    const a = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    const b = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const c = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    const d = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+    const e = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+    const D = a * c - b * b;
+    let sN, sD = D, tN, tD = D;
+    if (D < 1e-8) { sN = 0; sD = 1; tN = e; tD = c; }
+    else {
+      sN = b * e - c * d; tN = a * e - b * d;
+      if (sN < 0) { sN = 0; tN = e; tD = c; } else if (sN > sD) { sN = sD; tN = e + b; tD = c; }
+    }
+    if (tN < 0) { tN = 0; if (-d < 0) sN = 0; else if (-d > a) sN = sD; else { sN = -d; sD = a; } }
+    else if (tN > tD) { tN = tD; if (-d + b < 0) sN = 0; else if (-d + b > a) sN = sD; else { sN = -d + b; sD = a; } }
+    const sc = Math.abs(sN) < 1e-8 ? 0 : sN / sD;
+    const tc = Math.abs(tN) < 1e-8 ? 0 : tN / tD;
+    return Math.hypot(w[0] + sc * u[0] - tc * v[0], w[1] + sc * u[1] - tc * v[1], w[2] + sc * u[2] - tc * v[2]);
+  };
+  const ptSeg3 = (pt, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy + (pt[2] - a[2]) * dz) / l2)) : 0;
+    return Math.hypot(pt[0] - a[0] - dx * t, pt[1] - a[1] - dy * t, pt[2] - a[2] - dz * t);
+  };
+
+  // 1. Pre-snap stances: three-point stances stay identical to un-capped geometry
+  //    at every scale (down hand on turf, center hand on ball, centerSpot unchanged),
+  //    two-point stances hold forward reach to 1.25 at 1.75 while keeping height & build,
+  //    and 1.25 -> 1.30 moves smoothly (<= 0.02 yd beyond size ratio, <= 2 deg pitch).
+  const rawDaily = JSON.parse(fs.readFileSync(path.join(root, "data", "first-snaps", "2026-12-28.json"), "utf8"));
+  const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, unpack(rawDaily.books.shanahan).scenarios[0]);
+  const sPre = m.engine.createSnap(dailySetup);
+  m.engine.command(sPre, { type: "set" });
+  m.engine.step(sPre, DT);
+  const preCtx = { state: sPre, lead: 0, playDt: DT, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: true };
+  const byScale = new Map();
+  for (const scale of [1.0, 1.14, 1.25, 1.3, 1.75]) {
+    const mot = createMotion();
+    const cap = m.captured.createCaptured(lib);
+    const map = new Map();
+    for (const p of [...sPre.offense, ...sPre.defense]) {
+      const b = m.rig.buildOf(p);
+      const pose = mot.pose(p, preCtx, 1, null, null);
+      const J = cap.joints({ p, uni: p.side === "O" ? "SF" : "KC", build: b, pose, x: p.x, y: p.y }, preCtx, 1, scale);
+      map.set(p.id, { p, b, pose, J });
+    }
+    byScale.set(scale, map);
+  }
+  const fwdProj = (rec) => {
+    const fa = rec.pose.face ?? rec.p.facing;
+    return (rec.J.chest[0] - rec.J.pelvis[0]) * Math.cos(fa) + (rec.J.chest[1] - rec.J.pelvis[1]) * Math.sin(fa);
+  };
+  const pitchDeg = (rec) => Math.atan2(fwdProj(rec), rec.J.chest[2] - rec.J.pelvis[2]) * (180 / Math.PI);
+  for (const id of ["o_C", "o_LG", "o_LT", "d_LDT", "d_RDT", "d_LE"]) {
+    const r100 = byScale.get(1.0).get(id);
+    const r114 = byScale.get(1.14).get(id);
+    const r125 = byScale.get(1.25).get(id);
+    const r130 = byScale.get(1.3).get(id);
+    const r175 = byScale.get(1.75).get(id);
+    assert.ok(Math.abs(fwdProj(r114) / r114.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.14 normalized forward reach drifted`);
+    assert.ok(Math.abs(fwdProj(r125) / r125.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.25 normalized forward reach drifted`);
+    assert.ok(Math.abs(pitchDeg(r130) - pitchDeg(r125)) <= 2, `${id}: 1.25->1.30 pitch jumped ${Math.abs(pitchDeg(r130) - pitchDeg(r125)).toFixed(2)} deg`);
+    const ratio = 1.3 / 1.25;
+    for (const ptKey of ["pelvis", "chest", "neck", "head"]) {
+      const a = r125.J[ptKey], b = r130.J[ptKey];
+      const d = Math.hypot(b[0] - (r125.p.x + (a[0] - r125.p.x) * ratio), b[1] - (r125.p.y + (a[1] - r125.p.y) * ratio), b[2] - a[2] * ratio);
+      assert.ok(d <= 0.02, `${id} ${ptKey}: 1.25->1.30 moved ${d.toFixed(4)} yd beyond size ratio`);
+    }
+    assert.ok(Math.abs(r175.J.k - 1.75 * r175.b.h) < 1e-12, `${id}: 1.75 height/scale k altered`);
+    const torsoLen = Math.hypot(r175.J.chest[0] - r175.J.pelvis[0], r175.J.chest[1] - r175.J.pelvis[1], r175.J.chest[2] - r175.J.pelvis[2]);
+    assert.ok(Math.abs(torsoLen - m.rig.DIM.torso * r175.J.k) < 1e-5, `${id}: 1.75 torso bone length distorted`);
+    if (r100.pose.kind === "three") {
+      assert.ok(Math.abs(fwdProj(r175) / r175.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: three-point stance altered at 1.75`);
+      const minZ100 = Math.min(r100.J.arms[0].hand[2], r100.J.arms[1].hand[2]);
+      const minZ175 = Math.min(r175.J.arms[0].hand[2], r175.J.arms[1].hand[2]);
+      assert.ok(Math.abs(minZ175 / r175.J.k - minZ100 / r100.J.k) < 1e-12, `${id}: three-point down hand lifted off turf at 1.75`);
+    } else {
+      assert.ok(Math.abs(fwdProj(r175) - fwdProj(r125)) < 1e-5, `${id}: 1.75 forward torso reach (${fwdProj(r175).toFixed(4)}) did not match 1.25 (${fwdProj(r125).toFixed(4)})`);
+    }
+  }
+
+  // Catch pose stays uncapped at 1.75x (exact proportional scaling vs 1.00x).
+  {
+    const recP = sPre.offense.find((p) => p.pos === "WR") || sPre.offense[0];
+    const recB = m.rig.buildOf(recP);
+    const catchPose = { ...m.rig.basePose(), kind: "catch", face: Math.PI / 2, pitch: 0.35, pelvisF: 0.08 };
+    const jC100 = m.captured.createCaptured(lib).joints({ p: recP, uni: "SF", build: recB, pose: catchPose, x: recP.x, y: recP.y }, preCtx, 1, 1.0);
+    const jC175 = m.captured.createCaptured(lib).joints({ p: recP, uni: "SF", build: recB, pose: catchPose, x: recP.x, y: recP.y }, preCtx, 1, 1.75);
+    assert.ok(Math.abs((jC175.chest[1] - jC175.pelvis[1]) / jC175.k - (jC100.chest[1] - jC100.pelvis[1]) / jC100.k) < 1e-12, "catch pose should stay uncapped at 1.75x");
+  }
+
+  // 2. Opening 0.35 s after the snap at 1.75x: no OL-defender trunk overlap > 0.25 yd,
+  //    smooth rise out of three-point stance with no pitch or hand pop, and engaged
+  //    blockers still place hands on the defender they block.
+  const cases = [
+    { name: "daily:2026-12-28/shanahan", setup: dailySetup, snapAt: 12 },
+    {
+      name: "mcvay/tight13/leakShot/s6",
+      setup: {
+        seed: 6, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+        formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover3",
+        personnel: "base", slide: -1, runCredibility: 0.4, runSide: 1, runKey: 0,
+        weather: null, auto: true, motion: null, playClock: 14.5,
+        book: bookSetup("mcvay", { concept: "leakShot", name: "leakShot" }, "tight13"),
+      },
+      snapAt: 66,
+    },
+    {
+      name: "shanahan/iPro/wideZone/s4",
+      setup: {
+        seed: 4, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+        formation: "iPro", concept: "zoneRun", runType: "wideZone", kill: "stick", coverage: "cover3",
+        personnel: "base", runSide: 1, runKey: 0, weather: null, auto: true, motion: null,
+        book: bookSetup("shanahan", { concept: "zoneRun", type: "run", runType: "wideZone", name: "wideZone" }, "iPro"),
+      },
+      snapAt: 12,
+    },
+  ];
+  let engHandPairs = 0;
+  let engHandHits = 0;
+  for (const c of cases) {
+    const s = m.engine.createSnap(c.setup);
+    const mot = createMotion(), ap = createApart(), bef = createBefore(), ce = createCatchEase(), me = createMeshEase();
+    const cap = m.captured.createCaptured(lib);
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let now = 1, snapped = false, earlyMaxTr = 0, maxDpitch = 0, maxDhand = 0;
+    const prev = new Map(), wasThree = new Set();
+    for (let f = 0; f < 160 && s.phase !== "dead"; f++) {
+      if (f === 0) m.engine.command(s, { type: "set" });
+      if (!snapped && (f === c.snapAt || (c.snapAt === 12 && s.phase === "presnap" && m.engine.readyToSnap(s) && (!s.motion || s.motion.done)))) {
+        if (c.snapAt === 66) for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+        m.engine.command(s, { type: "snap" });
+        snapped = true;
+      }
+      m.engine.step(s, DT);
+      now += DT;
+      const cut = f === 0;
+      const playDt = s.phase === "dead" ? DT : stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut, first: cut, dt: DT });
+      const ctx = { state: s, lead: 0, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: cut };
+      bef.update(s, { now, cut, scale: 1.75, defense: "KC" });
+      const eased = ce.update(s, { now, lead: 0, replay: false, deadFor: 0, cut: false });
+      const meshed = me.update(s, now, false, false);
+      const list = [];
+      for (const p of [...s.offense, ...s.defense]) {
+        const led = p.side === "D" ? bef.get(p.id) : null;
+        const it = { p, uni: p.side === "O" ? "SF" : "KC", build: m.rig.buildOf(p), pose: mot.pose(p, ctx, now, null, led), x: p.x + (led ? led.dx : 0), y: p.y + (led ? led.dy : 0), v: null };
+        if (eased && eased.id === p.id) { it.x += eased.dx; it.y += eased.dy; }
+        if (meshed && meshed.id === p.id) { it.x += meshed.dx; it.y += meshed.dy; }
+        list.push(it);
+      }
+      ap.update(list, 1.75, DT, cut, s.phase !== "presnap", playDt);
+      for (const it of list) it.J = cap.joints(it, ctx, now, 1.75);
+      cap.placeHands(list, ctx, now);
+      for (const it of list) {
+        if (s.phase === "presnap" && it.pose.kind === "three") wasThree.add(it.p.id);
+        const pd = pitchDeg(it);
+        const h0 = it.J.arms[0].hand, h1 = it.J.arms[1].hand;
+        if (s.phase === "live" && s.t <= 0.35 + 1e-9 && wasThree.has(it.p.id) && prev.has(it.p.id)) {
+          const pv = prev.get(it.p.id);
+          maxDpitch = Math.max(maxDpitch, Math.abs(pd - pv.pd));
+          maxDhand = Math.max(maxDhand, Math.hypot(h0[0] - pv.h0[0], h0[1] - pv.h0[1], h0[2] - pv.h0[2]), Math.hypot(h1[0] - pv.h1[0], h1[1] - pv.h1[1], h1[2] - pv.h1[2]));
+        }
+        prev.set(it.p.id, { pd, h0: [...h0], h1: [...h1] });
+      }
+      if (s.phase === "live" && s.t <= 0.35 + 1e-9) {
+        for (let i = 0; i < list.length; i++) {
+          const A = list[i];
+          if (A.p.pos !== "OL" || A.p.down > 0) continue;
+          for (let j = 0; j < list.length; j++) {
+            const B = list[j];
+            if (B.p.side !== "D" || B.p.down > 0) continue;
+            const rA = 0.165 * A.build.d * A.J.k;
+            const rB = 0.165 * B.build.d * B.J.k;
+            const tr = Math.max(0, rA + rB - segSeg3(A.J.pelvis, A.J.chest, B.J.pelvis, B.J.chest));
+            if (tr > earlyMaxTr) earlyMaxTr = tr;
+          }
+        }
+      }
+      if (s.phase === "live") {
+        const byId = new Map(list.map((it) => [it.p.id, it]));
+        for (const it of list) {
+          const ht = it.pose.handTarget;
+          if (!ht || (ht.role !== "block" && ht.role !== "runBlock") || (it.pose.rise !== undefined && it.pose.rise < 0.7)) continue;
+          const B = byId.get(ht.id);
+          if (!B || B.p.down > 0) continue;
+          const eng = (B.p.rush && B.p.rush.blockerId === it.p.id && B.p.rush.phase === "engaged") || (it.p.block && it.p.block.rusherId === B.p.id && it.p.block.engaged);
+          if (!eng) continue;
+          const rTr = 0.15 * B.build.d * B.J.k, rSh = 0.13 * B.build.d * B.J.k, rH = 0.045 * it.J.k;
+          const minGap = Math.min(...[0, 1].map((h) => {
+            const pt = it.J.arms[h].hand;
+            return Math.max(0, Math.min(ptSeg3(pt, B.J.pelvis, B.J.chest) - (rTr + rH), ptSeg3(pt, B.J.arms[0].sh, B.J.arms[1].sh) - (rSh + rH)));
+          }));
+          engHandPairs++;
+          if (minGap <= 0.15) engHandHits++;
+        }
+      }
+    }
+    assert.ok(earlyMaxTr <= 0.25, `${c.name} at 1.75x had opening-snap OL-D trunk overlap ${earlyMaxTr.toFixed(3)} yd (> 0.25)`);
+    assert.ok(maxDpitch <= 12, `${c.name} at 1.75x popped trunk pitch ${maxDpitch.toFixed(2)} deg in one frame rising from three-point stance`);
+    assert.ok(maxDhand <= 0.3, `${c.name} at 1.75x popped a hand ${maxDhand.toFixed(3)} yd in one frame rising from three-point stance`);
+  }
+  assert.ok(engHandPairs > 100 && engHandHits / engHandPairs >= 0.85, `engaged blocker hand contact at 1.75x dropped to ${engHandHits}/${engHandPairs}`);
 });

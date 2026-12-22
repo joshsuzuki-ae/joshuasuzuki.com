@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
-import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
+import { situationClockTools, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
+import { situationList } from "../qb/js/broadcast.js";
+import { ALL as SITUATION_ROWS, GROUPS as SITUATION_GROUPS } from "../qb/js/situation-words.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
 import { applyPlay, playDuration } from "../qb/js/sim/series.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
@@ -320,14 +322,32 @@ function withFakeDom(fn) {
       this.attrs = {};
       this.style = { setProperty() {} };
       this.dataset = {};
+      this.scrollTop = 0;
+      this.isConnected = true;
+      this.classList = {
+        add: (...cls) => {
+          this.className = [this.className, ...cls].filter(Boolean).join(" ");
+        },
+      };
     }
+    get firstChild() { return this.children[0] || null; }
     setAttribute(k, v) { this.attrs[k] = v; }
-    addEventListener() {}
+    addEventListener(ev, handler) { this[`on${ev}`] = handler; }
     append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    scrollIntoView() {}
+    focus() {}
+    closest(sel) {
+      const m = sel.match(/^\.tv-row\[data-id="([^"]+)"\]$/);
+      if (m && String(this.className || "").includes("tv-row") && this.dataset.id === m[1]) return this;
+      return null;
+    }
   }
   const prevDoc = globalThis.document;
   const prevNode = globalThis.Node;
+  const prevMM = globalThis.matchMedia;
   globalThis.Node = FakeNode;
+  globalThis.matchMedia = () => ({ matches: false });
   globalThis.document = {
     createElement: (tag) => new FakeNode(tag),
     createTextNode: (t) => new FakeNode("#text", t),
@@ -345,6 +365,8 @@ function withFakeDom(fn) {
   } finally {
     globalThis.document = prevDoc;
     globalThis.Node = prevNode;
+    if (prevMM === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = prevMM;
   }
 }
 
@@ -514,8 +536,33 @@ test("Situations playtest regressions: neutral-site crowdNoise, quick kneels, FG
     gWin.sitGame.over = { status: "tie", achieved: false, us: 17, them: 17, reason: "Finished tied 17-17, short of the win.", drives: [] };
     assert.match(allText(situationSummaryModal(gWin, {})), /Tied — Short of Win/);
 
-    // Picker backLabel customization (Confusing #10).
-    assert.match(allText(situationPickerModal({ onPick() {}, onBack() {}, backLabel: "Back to game" })), /Back to game/);
+    // Broadcast Situations scoreboard picker: all 30 situations with scores, clock, need, Back, Play, and arrow keys.
+    assert.equal(SITUATION_ROWS.length, SITUATIONS.length);
+    assert.equal(SITUATION_GROUPS.length, 3);
+    for (const row of SITUATION_ROWS) {
+      assert.ok(row.us.code && Number.isFinite(row.us.score), `${row.id} has us team & score`);
+      assert.ok(row.them.code && Number.isFinite(row.them.score), `${row.id} has them team & score`);
+      assert.ok(row.clock && row.quarter && row.need, `${row.id} has clock, quarter, and need`);
+    }
+    let pickedSit = null;
+    let backed = 0;
+    const list = situationList({ play: (s) => (pickedSit = s), back: () => backed++, preview: () => {} });
+    list.shown();
+    const listText = allText(list.el);
+    assert.match(listText, /Back/);
+    assert.match(listText, /Two-minute/);
+    assert.match(listText, /Hold the lead/);
+    assert.match(listText, /Comebacks/);
+    assert.match(listText, /Play/);
+    // ArrowDown moves to the next row; ArrowRight switches group; go() plays picked situation.
+    const noOpEv = { preventDefault() {}, repeat: false, target: { closest: () => null } };
+    assert.equal(list.keys(noOpEv, "ArrowDown"), true);
+    assert.equal(list.keys(noOpEv, "ArrowRight"), true);
+    list.go();
+    assert.equal(pickedSit.category, "run-out", "ArrowRight advances from two-minute to run-out group");
+    const board = list.el.children[0];
+    board.children[0].children[0].onclick();
+    assert.equal(backed, 1, "Back button invokes back callback");
   });
 });
 

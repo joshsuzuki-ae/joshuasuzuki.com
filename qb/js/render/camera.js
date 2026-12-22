@@ -73,10 +73,14 @@ export function cameraGoal(cam, state, aspect, replay = false, opts = {}) {
   const pts = framePoints(state, !!opts.huddle);
   // The caption card covers the bottom of the screen during the huddle:
   // `opts.cardTop` is its top edge as a fraction of the screen height.
-  const safe = opts.huddle ? { ...SAFE, bottom: Math.max(0.45, Math.min(SAFE.bottom, Math.floor(((opts.cardTop ?? 1) - 0.05) * 20) / 20)) } : SAFE;
+  const safe = opts.safe
+    ? { ...SAFE, ...opts.safe }
+    : opts.huddle
+      ? { ...SAFE, bottom: Math.max(0.45, Math.min(SAFE.bottom, Math.floor(((opts.cardTop ?? 1) - 0.05) * 20) / 20)) }
+      : SAFE;
   // Most shots hold still (huddle, line, the pocket): solve only when what
   // has to be in the shot, or the screen, changes.
-  let key = `${aspect.toFixed(3)}|${fov}|${elev}|${opts.figScale}|${safe.bottom.toFixed(3)}`;
+  let key = `${aspect.toFixed(3)}|${fov}|${elev}|${opts.figScale}|${safe.left.toFixed(3)}|${safe.right.toFixed(3)}|${safe.top.toFixed(3)}|${safe.bottom.toFixed(3)}`;
   for (const [x, y, z] of pts) key += `|${Math.round(x * 4)},${Math.round(y * 4)},${Math.round((z || 0) * 4)}`;
   if (key !== solved.key) {
     solved.key = key;
@@ -182,8 +186,9 @@ function fitShot(pts, aspect, fov, elev, headZ, minD, SAFE) {
     y0 = Math.min(y0, y);
     y1 = Math.max(y1, y);
   }
-  const cx = Math.max(4, Math.min(FIELD_WIDTH - 4, (x0 + x1) / 2));
+  let cx = Math.max(4, Math.min(FIELD_WIDTH - 4, (x0 + x1) / 2));
   let ly = (y0 + y1) / 2;
+  const asymmetricX = Math.abs(SAFE.left + SAFE.right - 1) > 0.01;
   const cosE = Math.cos(elev);
   const sinE = Math.sin(elev);
   const place = (D) => {
@@ -219,7 +224,7 @@ function fitShot(pts, aspect, fov, elev, headZ, minD, SAFE) {
     return e && e.a >= SAFE.left * aspect && e.b <= SAFE.right * aspect && e.top >= SAFE.top && e.bottom <= SAFE.bottom;
   };
   let D = 110;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     let lo = minD;
     let hi = 110;
     if (fits(lo)) hi = lo;
@@ -230,14 +235,16 @@ function fitShot(pts, aspect, fov, elev, headZ, minD, SAFE) {
         else lo = mid;
       }
     D = hi;
-    // Center the shot vertically in the safe area, then fit again.
+    // Center the shot in the safe area, then fit again.
     place(D);
     const e = extent();
     if (!e) break;
+    const offX = asymmetricX ? (e.a + e.b) / 2 - ((SAFE.left + SAFE.right) / 2) * aspect : 0;
     const off = (e.top + e.bottom) / 2 - (SAFE.top + SAFE.bottom) / 2;
-    if (Math.abs(off) < 0.01) break;
-    const g = unproject(shot, aspect / 2, 0.5 + off);
+    if (Math.abs(off) < 0.01 && Math.abs(offX) < 0.01) break;
+    const g = unproject(shot, aspect / 2 + offX, 0.5 + off);
     if (!g) break;
+    if (asymmetricX) cx = g.x;
     ly = g.y;
   }
   place(D);

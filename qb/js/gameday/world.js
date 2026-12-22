@@ -4,7 +4,7 @@
 // do either. One stadium, one set of players, one way of moving; each game
 // brings its camera, its inputs and its own page.
 //
-//   import { createWorld } from "/qb/js/gameday/world.js";
+//   import { createWorld } from "./js/gameday/world.js";
 //   const world = createWorld(canvas);
 //   const camera = world.camera({ fov: 62, near: 0.08 });
 //   // every frame:

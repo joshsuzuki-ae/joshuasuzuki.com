@@ -230,6 +230,7 @@ export function assignCoverage(callKey, roster, numbering) {
     if (!a) a = d.pos === "DL" || d.pos === "EDGE" ? { t: "rush", gap: "line" } : { t: "zone", zone: "hookMid" };
     out[d.role] = { ...a };
   }
+  if (strong < 0 && callKey === "cover6") [out.LCB, out.RCB] = [out.RCB, out.LCB];
   // Man targets that do not exist in this formation (no #3, no back) become
   // either a rush ("hug") or a robber.
   const used = new Set();

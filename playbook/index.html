@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Playbook Designer — All-22 Tactical Lab</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#09111a" />
+    <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
+    <!-- One module a line, in the order they are imported. -->
+    <script
+      src="/dir-boot.js?v=1"
+      data-css="./styles.css"
+      data-main="./js/app/main.js"
+      data-preload="
+        ../qb/js/sim/defense.js
+        ../qb/js/sim/field.js
+        ../qb/js/sim/geom.js
+        ../qb/js/sim/math.js
+        ../qb/js/sim/offense.js
+        ../qb/js/sim/routes.js
+        ../qb/js/sim/concept-beats.js
+        ./js/sim/schema.js
+        ./js/sim/nfl-rules.js
+        ./js/sim/runner.js
+        ../qb/js/sim/rng.js
+        ../qb/js/sim/knobs.js
+        ../qb/js/sim/players.js
+        ../qb/js/sim/coverage.js
+        ../qb/js/sim/rush.js
+        ../qb/js/sim/ball.js
+        ./js/sim/custom-routes.js
+        ./js/sim/run-blocking.js
+        ./js/sim/ball-carrier.js
+        ./js/sim/pass-play.js
+        ./js/sim/passer-ai.js
+        ./js/sim/ball-steps.js
+        ./js/sim/ball-path.js
+        ./js/sim/option-reads.js
+        ./js/sim/loose-ball.js
+        ./js/sim/option-check.js
+        ./js/render/board.js
+        ./js/render/viewport.js
+        ./js/render/field.js
+        ./js/app/grid.js
+        ./js/render/chalk.js
+        ./js/render/tokens.js
+        ./js/render/ball-marks.js
+        ./js/app/ball-panel.js
+        ./js/app/film-words.js
+        ./js/app/pitch-tool.js
+        ./js/app/assign.js
+        ./js/app/library.js
+        ./js/app/playback.js
+        ./js/app/inspector.js
+        ./js/app/state.js
+        ./js/app/plays.js
+        ./js/app/pointer.js
+      "
+    ></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand-group">
+          <span class="brand-badge" aria-hidden="true">PB</span>
+          <div class="brand-copy">
+            <span class="brand-title">Playbook Designer</span>
+            <span class="brand-sub">All-22 Lab</span>
+          </div>
+          <label class="sr-only" for="play-select">Play</label>
+          <select id="play-select" class="ctrl-select play-picker" data-play-select></select>
+          <button type="button" class="btn btn-ghost" data-new-play>+ New<span class="wide"> Play</span></button>
+          <button type="button" class="btn btn-ghost" data-mirror-play title="Mirror left and right (M)">Mirror<span class="wide"> L/R</span></button>
+          <div class="menu">
+            <button type="button" class="btn btn-ghost" data-menu-open aria-haspopup="true" aria-expanded="false" aria-controls="play-menu">More</button>
+            <div class="menu-list" id="play-menu" data-menu hidden>
+              <button type="button" class="menu-item" data-revert>
+                <span>Revert changes</span><small>Back to how it was when you opened it</small>
+              </button>
+              <button type="button" class="menu-item" data-restore-starter>
+                <span>Restore starter</span><small data-restore-note></small>
+              </button>
+              <button type="button" class="menu-item" data-rename-play><span>Rename</span></button>
+              <button type="button" class="menu-item" data-duplicate-play><span>Duplicate</span></button>
+              <button type="button" class="menu-item is-danger" data-delete-play><span>Delete play</span></button>
+              <hr />
+              <button type="button" class="menu-item" data-export-play><span>Export</span><small>Copy this play as text to share or back up</small></button>
+              <button type="button" class="menu-item" data-import-play><span>Import</span><small>Add a play from text</small></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="legality-strip" data-legality-strip role="status" aria-live="polite">
+          <span class="legality-label">NFL Rules</span>
+          <div class="legality-pills" data-legality-pills></div>
+        </div>
+        <span class="saved" data-saved role="status"></span>
+      </header>
+
+      <p class="save-warning" data-save-warning role="alert" hidden></p>
+
+      <main class="workspace">
+        <section class="stage-col">
+          <div class="tool-bar">
+            <div class="mode-group" role="group" aria-label="Board tool">
+              <button type="button" class="tool-btn is-active" data-tool="select" title="Move players and dots (1)">Move</button>
+              <button type="button" class="tool-btn" data-tool="route" title="Click the field to draw a route (2)"><span class="wide">Draw </span>Route</button>
+              <button type="button" class="tool-btn" data-tool="motion" title="Click the field to draw pre-snap motion (3)"><span class="wide">Draw </span>Motion</button>
+              <button type="button" class="tool-btn" data-tool="run" title="Click the field to draw the ball carrier's path (4)">Run Path</button>
+              <button type="button" class="tool-btn" data-tool="pitch" title="Click where the ball leaves a man, then who gets it (5)">Pitch</button>
+            </div>
+            <div class="tool-side">
+              <button type="button" class="btn btn-quiet" data-undo title="Undo the last change (Ctrl or Cmd + Z)" disabled>Undo</button>
+              <button type="button" class="btn btn-quiet wide" data-revert title="Back to how this play was when you opened it" disabled>Revert changes</button>
+            </div>
+          </div>
+
+          <div class="stage-wrap" data-stage-wrap data-mode="design">
+            <canvas class="chalk-canvas" data-canvas tabindex="0" role="application" aria-label="Football field. Arrow keys move the selected player one yard. Left and right brackets pick another player."></canvas>
+            <div class="result-banner" data-result-banner role="status" hidden></div>
+            <div class="canvas-hint" data-canvas-hint></div>
+          </div>
+
+          <div class="dock">
+            <div class="dock-row" data-design-controls>
+              <div class="dock-lead">
+                <button type="button" class="btn btn-run" data-run-play>Run Play<span class="wide"> (Space)</span></button>
+              </div>
+              <div class="dock-rest">
+                <select class="ctrl-select cov-select" data-cov-select aria-label="Coverage"></select>
+                <div class="seg-group" role="group" aria-label="Rules">
+                  <button type="button" class="seg-btn is-active" data-rules="strict" aria-pressed="true" title="An illegal play draws the flag it would in the NFL">Strict NFL</button>
+                  <button type="button" class="seg-btn is-backyard" data-rules="none" data-noflags-toggle aria-pressed="false" title="Sandbox only: anything goes">No Flags</button>
+                </div>
+                <select class="ctrl-select" data-def-pers aria-label="Defensive personnel">
+                  <option value="auto">Matches my personnel</option>
+                  <option value="base">Base 4-3</option>
+                  <option value="nickel">Nickel 4-2-5</option>
+                  <option value="dime">Dime 4-1-6</option>
+                </select>
+                <label class="field-inline" title="How much the defense expects a run">
+                  <span>Expects run</span>
+                  <input type="range" min="15" max="85" value="50" data-box-tilt />
+                  <span class="mono-val" data-box-tilt-val>50%</span>
+                </label>
+                <label class="toggle-chip">
+                  <input type="checkbox" data-preview-def />
+                  <span>Show defense</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="dock-row" data-replay-controls hidden>
+              <div class="dock-lead">
+                <button type="button" class="btn btn-reset" data-reset-play title="Put everyone back at his spot, ready to edit (R)">Reset<span class="wide"> (R)</span></button>
+                <button type="button" class="btn btn-again" data-rerun-play>Run Again</button>
+              </div>
+              <div class="dock-rest">
+                <button type="button" class="btn btn-primary replay-play" data-replay-play>Play</button>
+                <button type="button" class="btn btn-ghost" data-replay-step="-1" aria-label="Back one frame">&lt;</button>
+                <button type="button" class="btn btn-ghost" data-replay-step="1" aria-label="Forward one frame">&gt;</button>
+                <input type="range" class="replay-scrubber" min="0" max="100" step="any" value="0" data-replay-scrub aria-label="Replay timeline" />
+                <span class="mono-val replay-time" data-replay-time>0.0s</span>
+                <label class="toggle-chip toggle-reveal">
+                  <input type="checkbox" checked data-coverage-reveal />
+                  <span>Coverage<span class="wide"> Reveal</span></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="seg-group speed" role="group" aria-label="Playback speed">
+              <button type="button" class="seg-btn" data-speed="0.5">0.5x</button>
+              <button type="button" class="seg-btn" data-speed="0.75">0.75x</button>
+              <button type="button" class="seg-btn" data-speed="1">1x</button>
+            </div>
+          </div>
+        </section>
+
+        <aside class="inspector" data-inspector aria-label="Play and player settings">
+          <section class="panel-card status-card" data-status-card>
+            <div data-legality-card>
+              <h2 class="panel-title" data-legality-title>Formation</h2>
+              <ul class="legality-list" data-legality-list></ul>
+            </div>
+            <div data-film-card hidden>
+              <h2 class="panel-title">Post-Play Film</h2>
+              <div class="film-summary" data-film-summary></div>
+            </div>
+          </section>
+
+          <section class="panel-card" data-ball-card>
+            <h2 class="panel-title">Ball</h2>
+            <p class="ball-summary" data-ball-line></p>
+            <button type="button" class="btn btn-ghost btn-sm" data-ball-option>Add an option or RPO</button>
+            <ol class="ball-list" data-ball-list></ol>
+            <p class="ball-note">Use the Pitch button to add a handoff, pitch or lateral.</p>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">Play Setup</h2>
+            <div class="form-grid">
+              <label class="field-block span-2">
+                <span>Play Name</span>
+                <input type="text" class="ctrl-input" data-play-name maxlength="48" autocomplete="off" />
+              </label>
+              <label class="field-block span-2">
+                <span>Personnel (starts the formation over)</span>
+                <select class="ctrl-select" data-personnel-select></select>
+              </label>
+              <label class="field-block is-long">
+                <span>Play Type</span>
+                <select class="ctrl-select" data-play-type>
+                  <option value="pass">Pass</option>
+                  <option value="run">Run</option>
+                </select>
+              </label>
+              <label class="field-block is-long">
+                <span>Snap</span>
+                <select class="ctrl-select" data-snap-kind>
+                  <option value="gun">Shotgun</option>
+                  <option value="pistol">Pistol</option>
+                  <option value="under">Under Center</option>
+                </select>
+              </label>
+              <label class="field-block is-long">
+                <span>QB Drop</span>
+                <select class="ctrl-select" data-drop-style></select>
+              </label>
+              <div class="field-block is-long">
+                <span>Line Slide</span>
+                <div class="seg-row" role="group" aria-label="Line slide">
+                  <button type="button" class="seg-btn" data-slide="-1">Left</button>
+                  <button type="button" class="seg-btn" data-slide="1">Right</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-card" data-player-card>
+            <div class="panel-head">
+              <h2 class="panel-title" data-player-heading>Player Inspector</h2>
+              <span class="elig-badge" data-player-elig>Eligible</span>
+            </div>
+
+            <div class="form-grid">
+              <label class="field-block">
+                <span>Label</span>
+                <input type="text" class="ctrl-input" data-p-label maxlength="6" autocomplete="off" />
+              </label>
+              <label class="field-block">
+                <span>Position</span>
+                <select class="ctrl-select" data-p-pos></select>
+              </label>
+              <label class="field-block is-long">
+                <span>Jersey #</span>
+                <input type="number" class="ctrl-input" min="0" max="99" data-p-num />
+              </label>
+              <label class="field-block is-long">
+                <span>Assignment</span>
+                <select class="ctrl-select" data-p-role>
+                  <option value="route">Pass Route</option>
+                  <option value="block">Block</option>
+                  <option value="runner">Ball Carrier</option>
+                  <option value="passer">Passer</option>
+                </select>
+              </label>
+              <label class="check-row span-2">
+                <input type="checkbox" data-p-onlos />
+                <span>On Line of Scrimmage (LOS)</span>
+              </label>
+              <label class="check-row span-2">
+                <input type="checkbox" data-p-reported />
+                <span>Report Eligible (#50–79 Tackle-Eligible)</span>
+              </label>
+            </div>
+
+            <div class="sub-section" data-dot-section hidden>
+              <div class="vertex-box">
+                <span class="vertex-label" data-vertex-label>Point 1</span>
+                <select class="ctrl-select" data-vertex-action aria-label="What he does at this point">
+                  <option value="run">Run Through</option>
+                  <option value="cut">Sharp Cut</option>
+                  <option value="sit">Sit / Settle vs Zone</option>
+                  <option value="stemFake">Stem Fake</option>
+                </select>
+                <button type="button" class="btn btn-danger-ghost" data-vertex-del>Delete point</button>
+              </div>
+            </div>
+
+            <div class="sub-section" data-route-section>
+              <div class="sub-head">
+                <span>Read Order</span>
+                <div class="read-btns" role="group" aria-label="Read order">
+                  <button type="button" class="mini-btn" data-read="1">1</button>
+                  <button type="button" class="mini-btn" data-read="2">2</button>
+                  <button type="button" class="mini-btn" data-read="3">3</button>
+                  <button type="button" class="mini-btn" data-read="4">4</button>
+                  <button type="button" class="mini-btn" data-read="0">Off</button>
+                </div>
+              </div>
+              <label class="field-block">
+                <span>Chip / Release Delay (<span data-delay-val>0.0s</span>)</span>
+                <input type="range" min="0" max="12" step="1" value="0" data-p-delay />
+              </label>
+              <div class="stamp-grid" data-route-stamps></div>
+              <div class="action-row">
+                <button type="button" class="btn btn-ghost btn-sm" data-clear-route>Clear Route</button>
+              </div>
+            </div>
+
+            <div class="sub-section" data-block-section hidden>
+              <label class="field-block">
+                <span>Block Scheme</span>
+                <select class="ctrl-select" data-p-block-kind></select>
+              </label>
+            </div>
+
+            <div class="sub-section" data-motion-section>
+              <div class="sub-head">
+                <span>Pre-Snap Motion</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-clear-motion>Clear</button>
+              </div>
+              <label class="field-block">
+                <span>Motion Trigger</span>
+                <select class="ctrl-select" data-motion-trigger>
+                  <option value="snapAtEnd">Set Before Snap</option>
+                  <option value="snapOnCross">Snap in Motion (Jet)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+        </aside>
+
+        <div class="toast" data-toast role="status" hidden>
+          <span class="toast-text" data-toast-text></span>
+          <button type="button" class="btn btn-toast" data-toast-action hidden></button>
+          <button type="button" class="btn btn-quiet toast-close" data-toast-close aria-label="Close this note">&times;</button>
+        </div>
+      </main>
+    </div>
+
+    <dialog class="modal-box" data-json-modal aria-labelledby="json-title">
+      <div class="modal-head">
+        <h2 id="json-title" data-json-title>Export</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-json-close>Close</button>
+      </div>
+      <textarea class="json-area" data-json-text spellcheck="false" aria-label="Play as text"></textarea>
+      <div class="modal-foot">
+        <span class="json-status" data-json-status role="status"></span>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" data-json-copy>Copy</button>
+          <button type="button" class="btn btn-primary" data-json-import>Add Play</button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

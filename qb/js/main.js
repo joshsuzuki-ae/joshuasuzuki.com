@@ -7,25 +7,28 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookSetting, CREDITS } from "./look.js";
-import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, CREDITS } from "./look.js";
+import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { rhythmBar } from "./ui/rhythm-bar.js";
-import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, routeName, weatherLabel, keysTable, recallBlock, wristBlock } from "./ui/panels.js";
+import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, routeName, weatherLabel, recallBlock, wristBlock } from "./ui/panels.js";
 import { createOracle } from "./app/oracle-client.js";
 import { createAudio } from "./ui/audio.js";
-import { createGameEvents } from "./app/game-events.js";
+import { createGameEvents, EV } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
 import { MAX_FG_DIST, fieldGoal } from "./sim/series.js";
+import { SITUATIONS } from "./sim/situations.js";
 import { createSituationsController } from "./app/situations-flow.js";
-import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "./ui/situations-ui.js";
+import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationSummaryModal } from "./ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "./app/first-snaps.js";
 import { BRAND } from "./brand.js";
+import * as tv from "./broadcast.js";
+import { teamLook, byId as situationWords } from "./situation-words.js";
 import { visionFor, updateMemory } from "./sim/vision.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb } from "./sim/playbooks.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER } from "./sim/playbooks.js";
 import { createTendencies } from "./app/tendencies.js";
 import { codeFor } from "./sim/audible-codes.js";
 import { comparisonSection } from "./ui/comparison.js";
@@ -125,11 +128,12 @@ let quality = (window.devicePixelRatio || 1) >= 2 && Math.min(screen.width, scre
 function resize() {
   const r = stage.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2) * QUALITY[quality];
-  canvas.width = Math.round(r.width * dpr);
-  canvas.height = Math.round(r.height * dpr);
+  // Never zero: a stage with no size yet would leave the picture a canvas it can't draw from.
+  app.W = Math.max(1, r.width);
+  app.H = Math.max(1, r.height);
+  canvas.width = Math.max(1, Math.round(app.W * dpr));
+  canvas.height = Math.max(1, Math.round(app.H * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  app.W = r.width;
-  app.H = r.height;
   app.dpr = dpr;
 }
 window.addEventListener("resize", resize);
@@ -186,13 +190,9 @@ const flow = createSnapFlow({
     closeMenu: () => closeMenu(),
     loading: (text) => showLoading(text),
     loaded: () => closeOverlay(),
-    gameReady: (game) => {
-      app.theme = themeFor(game);
-      prepareTheme(app.theme);
-      closeOverlay();
-      buildDots();
-    },
+    gameReady: (game) => gameReady(game),
     summary: () => showSummary(),
+    shareText: (game) => shareText(game),
     snapStarting: () => {
       hudCenter.hidden = true;
       tapeCaption.hidden = true;
@@ -236,12 +236,7 @@ const sitCtrl = createSituationsController({
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
-    gameReady: (game) => {
-      app.theme = themeFor(game);
-      prepareTheme(app.theme);
-      closeOverlay();
-      buildDots();
-    },
+    gameReady: (game) => gameReady(game),
     bark: (text) => showBark(text),
     banner: (text, tone) => showBanner(text, tone),
     lowerThird: (entry) => showLowerThird(entry),
@@ -271,8 +266,78 @@ function themeFor(game) {
   return resolveTheme({ team: prefs.team, playbook: currentBook(), seedKey: game.seedKey, kickoff: prefs.kickoff, weather: game.weather, road: !!game.road });
 }
 
+const showTag = () => h("b", { text: BRAND.wordmark });
+const ourLook = (theme) => teamLook(theme.road ? theme.away : theme.home);
+
+function previewGame() {
+  return createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
+}
+
+function refreshPreview() {
+  const pg = previewGame();
+  const preview = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: currentBook() });
+  app.preview = startSnap(pg, preview);
+  if (!app.game) {
+    app.theme = themeFor(pg);
+    prepareTheme(app.theme);
+  }
+}
+
+function previewSituation(sit) {
+  if (!sit) {
+    app.sitPreview = null;
+    app.sitTheme = null;
+    if (app.theme) prepareTheme(app.theme);
+    return;
+  }
+  const pg = previewGame();
+  const st = sit.start;
+  const preview = buildScenario(createRng(sit.id), { down: st.down, togo: st.togo, los: st.los, ballX: CENTER_X }, KNOBS, { book: currentBook() });
+  app.sitPreview = startSnap(pg, preview);
+  // Keep the day's light while browsing so Gameday doesn't recompile shaders between rows.
+  app.sitTheme = resolveTheme({
+    team: sit.offense,
+    opponent: sit.defense,
+    playbook: currentBook(),
+    seedKey: sit.id,
+    kickoff: app.theme ? app.theme.time : prefs.kickoff,
+    road: situationRoad(sit),
+  });
+  prepareTheme(app.sitTheme);
+}
+
+function gameReady(game) {
+  if (!prefs.seenIntro) {
+    prefs.seenIntro = true;
+    savePrefs();
+  }
+  app.theme = themeFor(game);
+  prepareTheme(app.theme);
+  coached = prefs.coach && (prefs.coachedGames || 0) < COACHED_GAMES ? { game, snapped: false } : null;
+  closeOverlay();
+  buildDots();
+}
+
+const SLOW_BUILD_MS = 10000;
+let slowTimer = null;
 function showLoading(text) {
-  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)));
+  clearTimeout(slowTimer);
+  const graphic = tv.loading({ tag: showTag(), text });
+  openOverlay(tv.page(app.theme ? tv.wear(graphic, ourLook(app.theme)) : graphic), { name: "loading", onClose: null });
+  slowTimer = setTimeout(() => app.overlayName === "loading" && showSlowBuild(text), SLOW_BUILD_MS);
+}
+
+// The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
+function showSlowBuild(text) {
+  const again = h("button", { class: "tv-slow-primary", type: "button", onclick: () => (oracle.drawHere(), showLoading(text)) }, "Try again");
+  const sheet = tv.sheet(
+    "Taking a while",
+    () => showMenu(),
+    h("p", { class: "tv-slow-copy", text: `${text} It starts by itself when ready. Try again, or go back to the menu.` }),
+    h("div", { class: "tv-slow-actions" }, again, h("button", { type: "button", onclick: () => showMenu() }, "Menu"))
+  );
+  openOverlay(tv.page(sheet), { name: "slow", onClose: () => showMenu() });
+  again.focus({ preventScroll: true });
 }
 
 // The broadcast lower third: what just happened, without scrolling.
@@ -438,6 +503,19 @@ function driveCard() {
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
 
+// The snap button at this moment. The button, the tip over it and the key line all read it here, so they say the same thing.
+function snapCue(s) {
+  // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
+  const keying = flow.keyPending() ? app.keying : null;
+  // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
+  const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
+  if (armed) return { armed, huts: 0, label: keying ? "Snap armed: reading your call" : "Snap armed: after the motion", tip: keying ? "The snap is armed. It goes when your call is in." : "The snap is armed. It goes when the motion is done." };
+  const huts = s.snapCount - s.huts - (keying ? keying.huts : s.queuedHuts || 0);
+  const label = s.silent ? "Snap (silent count)" : huts > 1 ? "Hut (on two)" : s.snapCount === 2 ? "Hut: snap it" : "Snap";
+  const tip = huts > 1 ? "Count the safeties, find the pressure, then hut twice." : s.snapCount === 2 ? "One more hut and the ball is snapped." : "Count the safeties, find the pressure, then snap.";
+  return { armed, huts, label: keying ? "Reading your call…" : label, tip };
+}
+
 function refreshActions(changed) {
   const s = app.state;
   if (!s) return;
@@ -469,12 +547,8 @@ function refreshActions(changed) {
       if (huddleBtns[1]) out.push(h("div", { class: "tools" }, huddleBtns[1]));
     }
   } else if (s.phase === "presnap") {
-    // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
-    // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
-    const keying = flow.keyPending() ? app.keying : null;
-    const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
-    const snapLabel = keying ? (armed ? "Snap armed: reading your call" : "Reading your call…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    const snapBtn = btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
+    const { label, armed } = snapCue(s);
+    const snapBtn = btn(label, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
     const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${conceptLabel(s, s.killConcept)}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
@@ -540,7 +614,7 @@ function openMoreTools(ev) {
   add("Hear the call again", "the play clock keeps running", () => replayTheCall(), "R");
   add("Hot route", "for the man you're looking at", () => openHotRoute(), "F");
   add(s.maxProtect ? "Back to the called protection" : "Max protect", "backs and tight ends stay in", () => act({ type: "maxProtect" }), "P");
-  items.push(h("b", { text: "Click a receiver for a hot route." }));
+  items.push(h("b", { text: `${touchOnly() ? "Tap" : "Click"} a receiver on the field for a hot route.` }));
   placeMenu(h("div", { class: "menu" }, items), ev);
 }
 
@@ -548,6 +622,10 @@ function openMoreTools(ev) {
 function placeMenu(m, ev, atPointer = false) {
   const r = stage.getBoundingClientRect();
   stage.append(m);
+  // Under the score and clock bugs when they are along the top; a list with no room there scrolls.
+  const roof = Math.max(2, ...(app.hud || []).filter((b) => b.y1 < r.height / 2).map((b) => b.y1)) + 6;
+  m.style.maxHeight = `${Math.max(160, r.height - roof - 12)}px`;
+  m.style.overflowY = "auto";
   const mw = m.offsetWidth;
   const mh = m.offsetHeight;
   const touch = !!ev && (ev.pointerType === "touch" || ev.pointerType === "pen");
@@ -560,7 +638,7 @@ function placeMenu(m, ev, atPointer = false) {
     y = touch ? (py - mh - 24 >= 8 ? py - mh - 24 : py + 40) : py + 8;
   }
   m.style.left = `${Math.max(8, Math.min(x - mw / 2, r.width - mw - 8))}px`;
-  m.style.top = `${Math.max(8, Math.min(y, r.height - mh - 8))}px`;
+  m.style.top = `${Math.max(roof, Math.min(y, r.height - mh - 8))}px`;
   if (touch) {
     // The lift that opened the menu must not also pick from it.
     const opened = performance.now();
@@ -578,37 +656,65 @@ function placeMenu(m, ev, atPointer = false) {
   app.menu = m;
 }
 
+// A new player's first two snaps of a game come with coaching, for the first three games he snaps the ball in.
+const COACHED_GAMES = 3;
+let coached = null;
+const coaching = () => !!coached && coached.game === app.game && app.game.snaps.length < 2;
+events.on(EV.SNAP, () => {
+  if (!coached || coached.snapped || coached.game !== app.game) return;
+  coached.snapped = true;
+  prefs.coachedGames = (prefs.coachedGames || 0) + 1;
+  savePrefs();
+});
+const touchOnly = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 // One short line of guidance: what matters right now.
 function refreshStrip() {
   const s = app.state;
   if (!s) return;
   let text = "";
+  const touch = touchOnly();
   const sitInfo = isSituation() ? sitCtrl.availableActions() : null;
   if (sitInfo && sitInfo.recap) {
-    text = "Press Space to take the field for the next possession.";
+    text = touch ? "Take the field for the next possession." : "Press Space to take the field for the next possession.";
   } else if (sitInfo && sitInfo.pendingTry) {
-    text = "Touchdown! Press 1 for the PAT or 2 to go for two.";
+    text = touch ? "Touchdown! Kick the PAT, or go for two." : "Touchdown! Press 1 for the PAT or 2 to go for two.";
   } else if (sitInfo && sitInfo.series && sitInfo.series.over) {
-    text = sitInfo.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
+    if (touch) text = sitInfo.canOnside ? "Kick it deep, or declare an onside kick." : "Tap Continue when you're ready.";
+    else text = sitInfo.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
   } else if (sitInfo && app.game.over) {
-    text = "Final whistle. Press Space to see your summary.";
+    text = touch ? "Final whistle. See your summary." : "Final whistle. Press Space to see your summary.";
   } else if (s.phase === "presnap") {
     const f = app.flow;
-    const touch = matchMedia("(hover: none)").matches;
     if (app.huddle && f.stage === "call") text = f.replaying ? "Hearing it again. The play clock holds." : touch ? "The call is coming in. Tap Skip once you have it." : "The call is coming in. Space skips to the line; R plays it again.";
     else if (app.huddle && f.stage === "relay") text = touch ? "Your QB gives it to the huddle. Tap Skip to break it now." : "Your QB gives it to the huddle. Space breaks it now; R plays the call again.";
     else if (app.huddle && f.stage === "recall") text = app.recall ? "Relay the call to the huddle: tap the words in order." : `Find ${app.wristband.num} on your wristband.`;
     else if (app.huddle) text = "Ready, break! Heading to the line.";
-    else if (f && f.stage === "call" && !app.plan.huddle) text = touch ? "No huddle: the call comes in at the line. Snap whenever you're ready." : "No huddle: the call comes in at the line. Space snaps whenever you're ready.";
-    else text = "Count the safeties, find the pressure, then snap.";
+    else if (f && f.stage === "call" && !app.plan.huddle) {
+      const twice = snapCue(s).huts > 1;
+      text = `No huddle: the call comes in at the line. ${touch ? (twice ? "Hut twice" : "Snap") : twice ? "Press Space twice" : "Space snaps"} whenever you're ready.`;
+    } else {
+      const cue = snapCue(s);
+      const firstDailyLine = !isSituation() && coaching() && !(prefs.coachedGames > 0) && app.game.snaps.length === 0 && !cue.armed && cue.huts === s.snapCount && s.reads.length > 0;
+      if (firstDailyLine) {
+        const snapHow = touch ? (cue.huts > 1 ? "tap Hut twice to snap" : "tap Snap") : cue.huts > 1 ? "press Space twice to snap" : "Space snaps";
+        const throwHow = touch ? "tap a receiver or his button to throw" : `${s.reads.length > 1 ? `press 1–${s.reads.length}` : "press 1"} or click a receiver to throw`;
+        text = `Read the defense, ${snapHow} (your QB drops and reads on his own), then ${throwHow}.`;
+      } else {
+        text = cue.tip;
+      }
+    }
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
+    else if (coaching() && s.reads.length && !s.noPass && s.ball.state === "held") text = touch ? "Tap a receiver, or his button, to throw." : "Press a receiver's number, or click him, to throw.";
   } else if (s.phase === "dead") {
     if (sitInfo) {
       if (sitInfo.nextRunoff && sitInfo.nextRunoff.expires && sitInfo.timeout) {
-        text = "Clock runs out before the next snap — press O for timeout!";
+        text = touch ? "The clock runs out before the next snap: call timeout!" : "Clock runs out before the next snap — press O for timeout!";
+      } else if (touch) {
+        text = sitInfo.timeout || sitInfo.spike ? "Go to the next snap, or stop the clock first." : "Go to the next snap when you're ready.";
       } else {
         const opts = ["Space for the next snap"];
         if (sitInfo.timeout) opts.push("O for timeout");
@@ -619,12 +725,12 @@ function refreshStrip() {
       }
     } else if (app.lastEntry) {
       if (app.game.over) text = "That's your five. See your day.";
-      else text = matchMedia("(hover: none)").matches ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
+      else text = touch ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
     }
   }
   strip.textContent = text;
   refreshKeyline();
-  const coachActive = !!prefs.coach && app.game && app.game.snaps.length < 2 && s.phase !== "dead" && !(sitInfo && (sitInfo.recap || sitInfo.pendingTry || (sitInfo.series && sitInfo.series.over)));
+  const coachActive = coaching() && s.phase !== "dead" && !(sitInfo && (sitInfo.recap || sitInfo.pendingTry || (sitInfo.series && sitInfo.series.over)));
   strip.classList.toggle("coach", coachActive);
 }
 
@@ -649,7 +755,8 @@ function refreshKeyline() {
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
     if (sitInfo && sitInfo.timeout) k(["O"], "timeout");
   } else if (s.phase === "presnap") {
-    k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
+    const { armed, huts } = snapCue(s);
+    if (!armed) k(["Space"], huts > 1 ? "hut" : "snap");
     k(["R"], "hear the call again");
     k(["?"], "all keys");
   } else if (s.phase === "live") {
@@ -878,17 +985,31 @@ function closeMenu() {
 }
 
 window.addEventListener("keydown", (ev) => {
-  if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) return;
+  const tag = ev.target && ev.target.tagName;
   const code = ev.code;
   if (!overlay.hidden) {
     if (code === "Escape") {
-      if (app.overlayOnEscape) app.overlayOnEscape();
-      else if (app.game) closeOverlay();
+      if (closeSheet) return closeSheet();
+      if (overlayEsc) return overlayEsc();
+      return;
+    }
+    if ((code === "Slash" || ev.key === "?") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && tag !== "INPUT" && tag !== "SELECT") {
+      if (app.overlayName === "help" && closeSheet) return closeSheet();
+      if (app.overlayName !== "loading" && !closeSheet && overlay.querySelector(".tv")) return showHelp();
+      return;
+    }
+    if (closeSheet) return;
+    if (overlayKeys && overlayKeys(ev, code)) return;
+    if ((code === "Space" || code === "Enter") && !ev.repeat && overlayGo) {
+      if (ev.target && ev.target.closest("button, a, select, input, textarea, summary")) return;
+      ev.preventDefault();
+      overlayGo();
     }
     return;
   }
+  if (tag === "INPUT" || tag === "SELECT") return;
   const s = app.state;
-  if (!s) return;
+  if (!s) return idleKey(ev);
   if (code === "Space") ev.preventDefault();
   if (code === "KeyV") return toggleView();
   if (code === "Slash" || ev.key === "?") return showHelp();
@@ -1012,49 +1133,170 @@ function toggleView() {
 $("[data-view-toggle]").addEventListener("click", toggleView);
 const soundBtn = $("[data-sound]");
 function syncSound() {
-  soundBtn.textContent = audio.enabled ? "Sound on" : "Sound off";
+  const text = audio.enabled ? "Sound on" : "Sound off";
+  $("[data-sound-label]").textContent = text;
+  soundBtn.title = text;
+  soundBtn.setAttribute("aria-pressed", String(audio.enabled));
 }
-if (prefs.sound === false) audio.setEnabled(false);
-syncSound();
-soundBtn.addEventListener("click", () => {
-  audio.setEnabled(!audio.enabled);
+function setSound(on) {
+  audio.setEnabled(on);
   prefs.sound = audio.enabled;
   savePrefs();
   syncSound();
-});
+}
+if (prefs.sound === false) audio.setEnabled(false);
+syncSound();
+soundBtn.addEventListener("click", () => setSound(!audio.enabled));
 for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
-$("[data-help]").addEventListener("click", () => showHelp());
-$("[data-situations]").addEventListener("click", () => showSituationPicker());
-$("[data-menu]").addEventListener("click", () => showMenu());
+// The top bar stays up over an open sheet, so the button that opened one also puts it away.
+for (const [name, open] of [["help", showHelp], ["situations", showSituationPicker], ["menu", showMenu]]) {
+  $(`[data-${name}]`).addEventListener("click", () => {
+    // A game on its way in takes the field when it is ready, whatever was opened over it.
+    if (app.overlayName === "loading") return;
+    if (app.overlayName === name && app.dismissOverlay) app.dismissOverlay();
+    else open();
+  });
+}
 
 // ---------------------------------------------------------------- overlays
 
+// A slow build he has left doesn't take the field from what he does next.
+function leaveSlowBuild() {
+  if (app.overlayName === "slow") flow.stopWaiting();
+}
+
+let overlayGo = null;
+let overlayEsc = null;
+let overlayKeys = null;
+let closeSheet = null;
+
+function syncMore() {
+  if (overlay.hidden) return;
+  for (const el of overlay.querySelectorAll(".tv-sheet")) {
+    el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
+  }
+}
+for (const evName of ["scroll", "click", "toggle"]) overlay.addEventListener(evName, syncMore, { capture: evName !== "click", passive: true });
+window.addEventListener("resize", syncMore);
+
+function syncStageSize() {
+  const r = stage.getBoundingClientRect();
+  if (Math.round(r.width) !== Math.round(app.W) || Math.round(r.height) !== Math.round(app.H)) resize();
+}
+
 function closeOverlay() {
+  leaveSlowBuild();
+  app.sitPickerOpen = false;
+  previewSituation(null);
   overlay.hidden = true;
-  app.overlayOnEscape = null;
+  overlayGo = overlayEsc = overlayKeys = closeSheet = null;
+  app.dismissOverlay = null;
+  app.overlayName = null;
   clear(overlay);
-  if (app.state) app.paused = false;
+  syncStageSize();
+  if (app.state) {
+    app.paused = false;
+    easeCamera(app.cam, camGoal(app.state, app.huddle), 0, true);
+  } else if (!app.game) {
+    showIdle();
+  }
 }
 
-function openOverlay(node, { onEscape } = {}) {
+// onClose: what Esc and the close button do. Left out, both go back to the game under the overlay, when there is one.
+function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : null, go = null, keys = null } = {}) {
+  if (name !== "loading") leaveSlowBuild();
+  if (name !== "situations") previewSituation(null);
+  app.dismissOverlay = onClose;
+  app.overlayName = name;
+  overlayGo = go;
+  overlayEsc = onClose;
+  overlayKeys = keys;
+  closeSheet = null;
+  const isTv = node.classList && node.classList.contains("tv");
+  if (onClose && !isTv) {
+    // First in the sheet and stuck to its top edge, so it stays in reach however far the sheet is scrolled.
+    node.prepend(h("div", { class: "modal-bar" }, h("button", { class: "modal-close", type: "button", "data-overlay-close": "", "aria-label": "Close", title: "Close (Esc)", onclick: () => onClose() }, h("span", { "aria-hidden": "true", text: "\u00d7" }))));
+  }
   clear(overlay).append(node);
-  app.overlayOnEscape = onEscape || null;
   overlay.hidden = false;
+  syncStageSize();
+  requestAnimationFrame(syncMore);
   app.paused = true;
+  const s = app.sitPreview || app.state || app.preview;
+  if (s && isTv) easeCamera(app.cam, camGoal(s, false), 0, true);
 }
 
-// First visit: one screen that says what this is and gets you playing.
+// Settings or controls, over the broadcast menu or over the game.
+function openSheet(title, body, { name = null, closed = null } = {}) {
+  let under = overlay.hidden ? null : overlay.querySelector(".tv");
+  const alone = !under;
+  const prevName = app.overlayName;
+  if (alone) openOverlay((under = tv.page()), { name, onClose: () => (app.game ? closeOverlay() : showMenu()) });
+  else if (name) app.overlayName = name;
+  const from = document.activeElement;
+  const covered = [...under.children];
+  const done = () => {
+    closeSheet = null;
+    if (alone) return app.game ? closeOverlay() : showMenu();
+    el.remove();
+    for (const x of covered) x.inert = false;
+    app.overlayName = prevName;
+    if (closed) closed();
+    if (from && from.isConnected) from.focus({ preventScroll: true });
+  };
+  closeSheet = done;
+  const el = tv.sheet(title, done, ...body);
+  for (const x of covered) x.inert = true;
+  under.append(el);
+  requestAnimationFrame(syncMore);
+  el.focus({ preventScroll: true });
+}
+overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv") && closeSheet());
+
+// Another game ends the one he is in, so he is asked first, once there is a play in it to lose.
+function leaveGameFor(label, start) {
+  const g = app.game;
+  const over = g && (g.over || (g.sitGame && g.sitGame.over));
+  const played = g && !over && (g.snaps.length > 0 || g.snapSeq > 1 || app.state.phase !== "presnap");
+  if (!played) return start();
+  const keep = btn("Keep playing", null, () => closeOverlay(), "primary");
+  openOverlay(
+    h(
+      "div",
+      { class: "modal ask-modal" },
+      h("h1", { text: "End this game?" }),
+      h("p", { class: "lede", text: "Once another one starts, you can't come back to this one." }),
+      h("div", { class: "cta" }, keep, btn(label, null, start))
+    ),
+    { name: "ask", onClose: closeOverlay }
+  );
+  keep.focus();
+}
+
+// A sheet closed before any game has started: the field, and one button that starts today's five.
+function showIdle() {
+  scheduleDailyWarm(250);
+  gameEl.classList.add("broadcast");
+  strip.textContent = "Today's five snaps are ready when you are.";
+  clear(keyline).append(h("span", {}, kbd("Space"), "play"), h("span", {}, kbd("Esc"), "menu"), h("span", {}, kbd("?"), "controls"));
+  clear(actions).append(btn("Play today's five", ["Space"], () => newGame(), "primary"));
+}
+
+function idleKey(ev) {
+  if (ev.repeat) return;
+  if (ev.code === "Space") {
+    ev.preventDefault();
+    newGame();
+  } else if (ev.code === "Escape") showMenu();
+  else if (ev.code === "Slash" || ev.key === "?") showHelp();
+}
+
 let dailyWarmTimer = null;
 function cancelDailyWarm() {
   if (dailyWarmTimer) {
     clearTimeout(dailyWarmTimer);
     dailyWarmTimer = null;
   }
-}
-function warmDailyNow() {
-  cancelDailyWarm();
-  buildDaily(dateKey);
-  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
 }
 function scheduleDailyWarm(delayMs = 250) {
   cancelDailyWarm();
@@ -1066,138 +1308,245 @@ function scheduleDailyWarm(delayMs = 250) {
   }, delayMs);
 }
 
-function showIntro() {
-  app.sitPickerOpen = false;
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: BRAND.wordmark }),
-      h("p", { class: "lede", text: "You're the quarterback. Get the call, read the defense, and throw it on time to the right man." }),
-      h(
-        "ol",
-        { class: "steps" },
-        h("li", {}, h("b", { text: "1. Read" }), "Count the safeties and find the pressure before the snap."),
-        h("li", {}, h("b", { text: "2. Snap" }), "Press Space (or tap Snap). Your QB drops on the beat."),
-        h("li", {}, h("b", { text: "3. Throw" }), "Your eyes work the reads on their own. Press a number, or click or tap a receiver, on time.")
-      ),
+const activeGame = () => {
+  const g = app.game;
+  if (!g || g.over || (g.sitGame && g.sitGame.over)) return null;
+  return g;
+};
+
+function updateThemeLive() {
+  const g = activeGame();
+  app.theme = themeFor(g || previewGame());
+  prepareTheme(app.theme);
+}
+
+function pastDays() {
+  return Array.from({ length: 21 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - i - 1);
+    return { d, key: todayKey(d) };
+  }).filter(({ key }) => dailyNumber(key) >= 1);
+}
+
+function showSettings(closed = null) {
+  const choices = [
+    { label: "Sound", value: audio.enabled ? "on" : "off", options: [["on", "On"], ["off", "Off"]], set: (v) => setSound(v === "on") },
+    { label: "Look", value: lookValue(), options: [["auto", "Auto"], ["gameday", "3D"], ["classic", "2D"]], set: setLook },
+    { label: "Camera", value: app.cam.mode, options: [["broadcast", "Broadcast"], ["all22", "All-22"]], set: (v) => app.cam.mode !== v && toggleView() },
+    { label: "Huddle", value: prefs.huddleStyle || "standard", options: [["standard", "Radio call"], ["recall", "Recall"], ["wristband", "Wristband"]], set: (v) => ((prefs.huddleStyle = v), savePrefs()) },
+    {
+      label: "Play calls",
+      value: prefs.terminology || "book",
+      options: [["book", "Playbook"], ...Object.entries(TERMINOLOGIES).map(([v, t]) => [v, v === "coryell" ? "Coryell" : t.name])],
+      set: (v) => ((prefs.terminology = v), savePrefs()),
+    },
+    { label: "QB vision", value: prefs.vision === false ? "off" : "on", options: [["on", "QB's eyes"], ["off", "Whole field"]], set: (v) => ((prefs.vision = v === "on"), savePrefs()) },
+    {
+      label: "Kickoff",
+      value: KICKOFFS[prefs.kickoff] ? prefs.kickoff : "",
+      options: [["", "Any"], ["day", "Day"], ["dusk", "Dusk"], ["night", "Night"]],
+      set: (v) => ((prefs.kickoff = v || undefined), savePrefs(), updateThemeLive()),
+    },
+  ];
+  const bookTeam = TEAMS[PLAYBOOK_TEAMS[currentBook()]];
+  const teamSel = h(
+    "select",
+    {
+      "aria-label": "Team colors",
+      onchange: (e) => {
+        prefs.team = e.target.value || undefined;
+        savePrefs();
+        updateThemeLive();
+      },
+    },
+    h("option", { value: "", text: `Playbook's team (${bookTeam.label})`, selected: !TEAMS[prefs.team] }),
+    TEAM_KEYS.map((k) => h("option", { value: k, text: TEAMS[k].label, selected: prefs.team === k }))
+  );
+  const past = pastDays();
+  const pastSel = past.length
+    ? h(
+        "select",
+        {
+          "aria-label": "Past dailies",
+          onchange: ({ target }) => {
+            const day = target.value;
+            target.value = "";
+            if (!day) return;
+            leaveGameFor(`End it and play No. ${dailyNumber(day)}`, () => newGame({ dateKey: day }));
+          },
+        },
+        h("option", { value: "", text: "Replay a past daily…" }),
+        past.map(({ d, key }) => {
+          const done = prefs.daily && prefs.daily[key];
+          return h("option", {
+            value: key,
+            text: `No. ${dailyNumber(key)} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${done && done.grade != null ? ` · ${done.grade.toFixed(1)}` : ""}`,
+          });
+        })
+      )
+    : null;
+  openSheet(
+    "Settings",
+    [
+      ...choices.map(tv.choice),
+      h("label", { class: "tv-select-row" }, h("span", { text: "Team colors" }), teamSel),
+      pastSel ? h("label", { class: "tv-select-row" }, h("span", { text: "Past daily" }), pastSel) : null,
+      h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line })))),
       h(
         "div",
-        { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), warmDailyNow(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
-        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showSituationPicker()) }, "Situations · 30 NFL games"),
-        h("button", { class: "btn ghost", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Menu & settings")
+        { class: "tv-about" },
+        h("span", { text: "Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL." }),
+        h("a", { href: "/" }, "joshuasuzuki.com")
       ),
-    )
+    ],
+    { name: "settings", closed }
   );
+}
+
+// The menu's main button: where he stands, and what pressing it does.
+function menuLead() {
+  const g = activeGame();
+  const bookChanged = !!g && g.options.playbook !== currentBook();
+  if (g && isSituation()) {
+    const sit = g.situation;
+    const b = situationWords(sit.id);
+    const over = "Situation in progress";
+    const title = b ? b.name : sit.title;
+    if (bookChanged) return { over, title, say: "New playbook: this starts it again.", act: "Restart", go: () => leaveGameFor("End it and restart", () => sitCtrl.start(sit)) };
+    return { over, title, say: b ? b.event : sit.game, act: "Resume", go: () => closeOverlay() };
+  }
+  if (g) {
+    const day = (g.options && g.options.dateKey) || dateKey;
+    const isPast = day !== dateKey;
+    const over = isPast ? "Past daily" : `Daily No. ${dailyNumber(day)}`;
+    const title = isPast ? `Daily No. ${dailyNumber(day)}` : "Today's five";
+    if (bookChanged) {
+      return { over, title, say: "New playbook: this starts a new five.", act: "Start", go: () => leaveGameFor(`End it and play ${isPast ? `No. ${dailyNumber(day)}` : "today's five"}`, () => newGame({ dateKey: day })) };
+    }
+    const n = Math.min(g.total, g.snaps.length + 1);
+    const rating = g.snaps.length ? ` · ${passerRating(g.stats).toFixed(1)} rating` : "";
+    return { over, title, say: `Snap ${n} of ${g.total}${rating}`, act: "Resume", go: () => closeOverlay() };
+  }
+  const five = { over: `Daily No. ${dailyNumber(dateKey)}`, title: "Today's five", go: () => newGame() };
+  const today = prefs.daily && prefs.daily[dateKey];
+  if (today && today.done) {
+    return {
+      ...five,
+      say: today.grade != null ? `Your grade today: ${today.grade.toFixed(1)}` : `Played today · ${today.rating.toFixed(1)} rating`,
+      act: "Play again",
+    };
+  }
+  const { home, away } = themeFor(previewGame());
+  return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
 }
 
 function showMenu() {
   app.sitPickerOpen = false;
-  const today = prefs.daily && prefs.daily[dateKey];
   scheduleDailyWarm(250);
-  const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
-  const dailyBlurb = () => (today ? `Played: ${today.grade != null ? `grade ${today.grade.toFixed(1)}, ` : ""}rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded 0 to 100.`);
-  const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame(), true);
-  const sitChoice = choice("Situations · 30 real NFL games", "Two-minute drills, four-minute run-outs, and fourth-quarter comebacks (1999–2026) with real NFL clock rules.", () => showSituationPicker(), false);
-  const pastSel = h(
+  const g = activeGame();
+  const inGame = !!g;
+  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
+  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
+  const backToGame = extra("Back to game", () => closeOverlay());
+  const sound = small("", () => {
+    setSound(!audio.enabled);
+    sync();
+  });
+  const book = h(
     "select",
-    { "aria-label": "Past dailies", onchange: (e) => e.target.value && newGame({ dateKey: e.target.value }) },
-    h("option", { value: "", text: "Replay a past daily…" }),
-    Array.from({ length: 21 }, (_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - i - 1);
-      return { d, key: todayKey(d) };
-    })
-      .filter(({ key }) => dailyNumber(key) >= 1)
-      .map(({ d, key }) => {
-        const done = prefs.daily && prefs.daily[key];
-        return h("option", { value: key, text: `No. ${dailyNumber(key)} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${done && done.grade != null ? ` · ${done.grade.toFixed(1)}` : ""}` });
-      })
-  );
-  const huddleSel = h(
-    "select",
-    { "aria-label": "Huddle style", onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
-    [["standard", "Huddle: radio call"], ["recall", "Huddle: recall challenge"], ["wristband", "Huddle: wristband"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.huddleStyle || "standard") === v }))
-  );
-  const bookTeam = TEAMS[PLAYBOOK_TEAMS[currentBook()]];
-  const teamSel = h(
-    "select",
-    { "aria-label": "Team colors", onchange: (e) => ((prefs.team = e.target.value || undefined), savePrefs(), app.game && (app.theme = themeFor(app.game))) },
-    h("option", { value: "", text: `Colors: playbook's team (${bookTeam.label})`, selected: !TEAMS[prefs.team] }),
-    TEAM_KEYS.map((k) => h("option", { value: k, text: `Colors: ${TEAMS[k].label}`, selected: prefs.team === k }))
-  );
-  const kickSel = h(
-    "select",
-    { "aria-label": "Kickoff", onchange: (e) => ((prefs.kickoff = e.target.value || undefined), savePrefs(), app.game && (app.theme = themeFor(app.game))) },
-    h("option", { value: "", text: "Kickoff: any time", selected: !KICKOFFS[prefs.kickoff] }),
-    Object.entries(KICKOFFS).map(([k, t]) => h("option", { value: k, text: `Kickoff: ${t}`, selected: prefs.kickoff === k }))
-  );
-  const visionSel = h(
-    "select",
-    { "aria-label": "QB vision", onchange: (e) => ((prefs.vision = e.target.value === "on"), savePrefs()) },
-    [["on", "Vision: the QB's eyes"], ["off", "Vision: whole field"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.vision === false ? "off" : "on") === v }))
-  );
-  const termSel = h(
-    "select",
-    { "aria-label": "Play-call language", onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
-    [h("option", { value: "book", text: "Calls: the playbook's own", selected: (prefs.terminology || "book") === "book" }), ...Object.entries(TERMINOLOGIES).map(([v, t]) => h("option", { value: v, text: `Calls: ${t.name}`, selected: prefs.terminology === v }))]
-  );
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: BRAND.wordmark }),
-      h("p", { class: "lede", text: "Today's five snaps, the same for everyone: pick your playbook, then play." }),
-      h("h2", { text: "Playbook" }),
-      playbookCards(() => {
+    {
+      "aria-label": "Playbook",
+      onchange: () => {
+        prefs.playbook = book.value;
+        savePrefs();
         buildDaily(dateKey);
-        dailyChoice.querySelector("small").textContent = dailyBlurb();
-      }),
-      h("div", { class: "choices" }, dailyChoice, sitChoice),
-      h("details", { class: "fold" }, h("summary", { text: "Replay a past daily" }), h("div", { class: "row" }, pastSel)),
-      h(
-        "details",
-        { class: "fold" },
-        h("summary", { text: "Settings: huddle style, play-call language, team colors" }),
-        h("div", { class: "row" }, huddleSel, termSel, visionSel, teamSel, kickSel, lookSetting()),
-        h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
-      ),
-      app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
-    )
+        if (!inGame) refreshPreview();
+        sync();
+      },
+    },
+    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === currentBook() }))
   );
+  const showDailyExtra = inGame && (isSituation() || (g.options && g.options.dateKey && g.options.dateKey !== dateKey));
+  const third = tv.lowerThird({
+    tag: showTag(),
+    lead: tv.leadButton(menuLead()),
+    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
+    strip: [
+      h("label", {}, h("span", { text: "Playbook" }), book),
+      showDailyExtra ? extra("Today's five", () => leaveGameFor("End it and play today's five", () => newGame())) : null,
+      backToGame,
+      sound,
+      small("Settings", () => showSettings(sync)),
+      small("Controls", () => showHelp()),
+    ],
+  });
+  function sync() {
+    const active = activeGame();
+    const t = active ? app.theme : themeFor(previewGame());
+    tv.wear(third, ourLook(t));
+    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
+    backToGame.hidden = !(active && active.options.playbook !== currentBook());
+    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
+  }
+  sync();
+  openOverlay(tv.page(third), { name: "menu", go: () => menuLead().go(), onClose: inGame ? closeOverlay : null });
 }
 
+const TOUCH_CONTROLS = [
+  ["Tap a receiver at the line", "Hot route"],
+  ["Tap a receiver, or his button", "Throw to him"],
+  ["Snap / Next snap", "Skip huddle, hut, or advance"],
+  ["Adjust / More", "Kill, audible, hard count, max protect"],
+  ["Check down / Throw away", "Under the field while live"],
+  ["Give / Keep", "On an RPO or zone read"],
+  ["Teach tape", "Watch the play back after the whistle"],
+  ["Timeout / Spike / Kneel / FG", "Clock buttons in Situations"],
+];
+
+const KEY_CONTROLS = [
+  [
+    "Before the snap",
+    [
+      [["Space"], "Skip huddle / Hut / Snap"],
+      [["R"], "Hear the call again"],
+      [["K", "A"], "Kill to second play / Audible (1–4)"],
+      [["F", "Click"], "Hot route on a receiver"],
+      [["H", "D"], "Hard count / Dummy call"],
+      [["P"], "Max protect"],
+    ],
+  ],
+  [
+    "After the snap & camera",
+    [
+      [["1–5", "Click"], "Throw to a read or receiver"],
+      [["C", "T"], "Check down / Throw it away"],
+      [["G", "Space"], "Give or keep on RPO / zone read"],
+      [["R"], "Watch the teach tape"],
+      [["V"], "Switch Broadcast / All-22 camera"],
+      [["Esc", "?"], "Menu / Controls"],
+    ],
+  ],
+  [
+    "Situations (pre-snap & dead ball)",
+    [
+      [["O"], "Timeout / Onside kick after score"],
+      [["X", "N"], "Spike / Kneel (when tied or ahead)"],
+      [["G", "U"], `Field goal (≤ ${MAX_FG_DIST} yd) / Punt (4th down)`],
+      [["M", "1", "2"], "Hurry or huddle tempo · PAT / 2-pt try"],
+    ],
+  ],
+];
+
 function showHelp() {
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: "How to play" }),
-      h("p", { class: "lede", text: "The mental side of the position: hear the call, read the defense, and get the ball to the right man on time." }),
-      h("h2", { text: "Before the snap" }),
-      h("ul", {}, [
-        "The coordinator's call comes in over the radio while the 40-second clock runs. You reach the line with about 20 left.",
-        "The call runs itself: the formation lines up, and any shift or motion in the call happens before the snap.",
-        "Read the defense from how it lines up: how many safeties are deep, how the corners play your receivers, who walks up.",
-        "Snap with Space (or tap Snap). On two, the ball comes on the second hut. Zero on the play clock is delay of game.",
-        "Optional: kill to the second play, audible, hot routes (click a receiver), hard count, max protect.",
-      ].map((t) => h("li", { text: t }))),
-      h("h2", { text: "After the snap" }),
-      h("ul", {}, [
-        "Your QB drops and sets on his own, and his eyes work the progression on their own: read 1 through the drop, then 2, 3 and the checkdown on the beats.",
-        "Throw with one press: a number key, or a click or tap on the receiver. Throwing away from his eyes costs the time it takes to turn his head.",
-        "Zone defenders drift where his eyes go. Hold the ball too long and the pocket closes.",
-        "T throws it away out of bounds. On a zone read, keep it (Space) or give it (G); on an RPO, throw or let it ride.",
-      ].map((t) => h("li", { text: t }))),
-      h("h2", { text: "Scoring" }),
-      h("p", { text: "Each snap gets a play grade from −2 to +2 in half points, for what you did, not what happened after the ball left: 0 is the expected play, +0.5 moves the chains through the air or fits the ball into a narrow window, +1 and up is a dime downfield, and −1 and below is a danger play, a ball a defender can take. A drop doesn't cost you; a dropped pick still counts. The day gets a grade from 0 to 100: a day of nothing but expected plays is 70, the 90s take dimes, a minus play costs more than a plus play earns, and a danger play keeps you out of the 90s. The end screen shows the best grade the day's answers allowed. After every snap, the grade card shows the answer and the odds for every receiver, found by simulating each one." }),
-      h("h2", { text: "Keys" }),
-      keysTable(),
-      h("h2", { text: "Credits" }),
-      h("ul", { class: "credits" }, CREDITS.map((t) => h("li", { text: t }))),
-      h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : showMenu()), "primary"))
-    )
+  if (app.overlayName === "loading") return;
+  const lead = h("p", {
+    class: "tv-help-lead",
+    text: "Your QB drops and works his reads on his own. Read the defense before the snap, snap it, and throw on time.",
+  });
+  openSheet(
+    "Controls",
+    [lead, ...(touchOnly() ? [tv.controlList(null, TOUCH_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)))],
+    { name: "help" }
   );
 }
 
@@ -1208,22 +1557,18 @@ const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minu
 function showSituationPicker() {
   cancelDailyWarm();
   app.sitPickerOpen = true;
-  const inGame = !!app.game;
-  const back = () => {
-    app.sitPickerOpen = false;
-    return inGame ? closeOverlay() : showMenu();
-  };
-  openOverlay(
-    situationPickerModal({
-      onPick: (sit) => {
-        app.sitPickerOpen = false;
-        sitCtrl.start(sit);
-      },
-      onBack: back,
-      backLabel: inGame ? "Back to game" : "Back to menu",
-    }),
-    { onEscape: back }
-  );
+  const back = () => (activeGame() ? closeOverlay() : showMenu());
+  const list = tv.situationList({
+    play: (sit) => {
+      app.sitPickerOpen = false;
+      previewSituation(null);
+      leaveGameFor("End it and start this one", () => sitCtrl.start(sit));
+    },
+    back,
+    preview: previewSituation,
+  });
+  openOverlay(list.el, { name: "situations", go: list.go, onClose: back, keys: list.keys });
+  list.shown();
 }
 
 function showSituationSummary() {
@@ -1239,30 +1584,42 @@ function showSituationSummary() {
   );
 }
 
+// What "Copy result" copies for a finished Daily.
+function shareText(g) {
+  const grade = gameGrade(g);
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
+  const line = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
+  const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
+  const comp = tendencies.report(g);
+  return `${shareTitle(g)}${bookName}\n${shareMarks(g.snaps.map((x) => mark(x.grade.play)))}\n${line}${passerRating(g.stats).toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+}
+const shareTitle = (g) => `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}`;
+const shareMarks = (marks) => marks.map((m) => SHARE_MARKS[m]).join("");
+// A replay's game copies the day's kept result. (A day finished before its text was kept: the result without the playbook.)
+const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks)}\n${g.kept.grade == null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${g.kept.rating.toFixed(1)} rating`;
+
 function showSummary() {
   const g = app.game;
   const s = g.stats;
   const rating = passerRating(s);
   const grade = gameGrade(g);
   const day = dayCeiling(g.snaps.map((x) => x.grade));
-  const headline = grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded";
+  const graded = (v) => (v != null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
   // A perfect day can land anywhere from the 70s to the 90s (it depends on
   // how hard the day's answers were), so the ceiling is said beside the grade.
   const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
-  const shareGrade = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
-  const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
-  const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
   const comp = tendencies.report(g);
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${shareGrade}${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+  const share = g.kept ? keptText(g) : shareText(g);
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
       "div",
       { class: "modal summary" },
-      h("h1", { text: headline }),
+      h("h1", { text: `${g.kept ? "Replay: " : ""}${graded(grade)}` }),
+      g.kept ? h("p", { class: "lede", text: `The day's result is still ${graded(g.kept.grade)}. Copy result copies that one.` }) : null,
       ceiling ? h("p", { class: "sub", text: ceiling }) : null,
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
-      h("p", { class: "marks", text: marks }),
+      h("p", { class: "marks", text: shareMarks(g.snaps.map((x) => mark(x.grade.play))) }),
       list,
       comparisonSection(comp),
       h(
@@ -1284,11 +1641,36 @@ function figScale() {
   return app.cam.mode === "all22" ? 1 : app.W < 600 ? 1.6 : 1.25;
 }
 
+function tvSafe() {
+  if (overlay.hidden || !app.W || !app.H) return null;
+  const third = overlay.querySelector(".tv-third");
+  if (third) {
+    const r = third.getBoundingClientRect();
+    if (r.height > 10) return { left: 0.05, right: 0.95, top: 0.08, bottom: Math.max(0.36, Math.min(0.88, (r.top - 14) / app.H)) };
+  }
+  const board = overlay.querySelector(".tv-board");
+  if (board) {
+    const br = board.getBoundingClientRect();
+    const detail = overlay.querySelector(".tv-detail");
+    const dr = detail ? detail.getBoundingClientRect() : null;
+    if (br.width > app.W * 0.85) return null;
+    return {
+      left: Math.min(0.68, (br.right + 16) / app.W),
+      right: 0.96,
+      top: 0.08,
+      bottom: dr && dr.height > 10 ? Math.max(0.34, Math.min(0.88, (dr.top - 14) / app.H)) : 0.88,
+    };
+  }
+  return null;
+}
+
 // In the huddle the shot keeps every player above the caption card (the
-// coach's call, then the QB's relay).
+// coach's call, then the QB's relay). While a broadcast overlay (.tv) is up,
+// the stadium stays framed clear of it.
 function camGoal(state, huddle = false) {
   const cardTop = huddle && !radio.hidden && app.H ? radio.offsetTop / app.H : 1;
-  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay, { huddle, figScale: figScale(), cardTop });
+  const safe = tvSafe();
+  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay, safe ? { huddle: false, figScale: figScale(), safe, holdBottom: true } : { huddle, figScale: figScale(), cardTop });
 }
 
 function huddleCenter(state) {
@@ -1359,55 +1741,6 @@ function visionView(s, now) {
   return { v, mem: app.mem, now };
 }
 
-// The five playbooks as cards: pick one, and it carries over to every Daily.
-function playbookCards(onPick) {
-  const wrap = h("div", { class: "pb-cards", role: "radiogroup", "aria-label": "Playbook" });
-  const bar = (label, v) => h("div", { class: "pb-bar" }, h("span", { text: label }), h("i", {}, h("b", { style: { width: `${Math.round(v * 100)}%` } })), h("em", { text: `${Math.round(v * 100)}%` }));
-  for (const id of PLAYBOOK_ORDER) {
-    const b = PLAYBOOKS[id];
-    const el = h(
-      "button",
-      { class: `pb-card${currentBook() === id ? " on" : ""}`, type: "button", role: "radio", "aria-checked": String(currentBook() === id), title: b.mechanics.map(mechanicBlurb).join(" "), vars: { "--pb1": b.colors.primary, "--pb2": b.colors.secondary } },
-      h("strong", { text: b.displayName }),
-      h("small", { text: b.identity }),
-      bar("Under center", b.tendencies.underCenter),
-      bar("Play-action", b.tendencies.playAction),
-      bar("Motion", b.tendencies.motion),
-      h("div", { class: "pb-meta" }, h("span", { class: "pb-tag", text: b.qbStyle }), h("span", { class: "pb-pips", "aria-label": `Complexity ${b.difficulty} of 3`, text: "●".repeat(b.difficulty) + "○".repeat(3 - b.difficulty) }))
-    );
-    el.addEventListener("click", () => {
-      prefs.playbook = id;
-      savePrefs();
-      wrap.querySelectorAll(".pb-card").forEach((c) => {
-        c.classList.toggle("on", c === el);
-        c.setAttribute("aria-checked", String(c === el));
-      });
-      if (onPick) onPick(id);
-    });
-    wrap.append(el);
-  }
-  return wrap;
-}
-
-// First run: pick a book, then straight into today's five.
-function showPlaybookPick(then) {
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: "Pick your playbook" }),
-      h("p", { class: "lede", text: "Each one plays differently: its own calls, formations, play-action and signature tricks. You can switch anytime from the menu." }),
-      playbookCards(),
-      h(
-        "div",
-        { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => then() }, "Play today's five"),
-        h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations · 30 NFL games")
-      )
-    )
-  );
-}
-
 function routesForView(state) {
   if (app.routeCache && app.routeCache.key === routeKey(state)) return app.routeCache.list;
   const list = [];
@@ -1453,6 +1786,8 @@ function routeKey(state) {
 }
 
 let last = performance.now();
+// Time spent with the game held under a menu, taken out of the clock the picture animates on.
+let heldMs = 0;
 let hudTimer = 0;
 // Frame intervals over the last few seconds. A step down needs a quarter of
 // recent frames to miss (a few long frames at load or a snap don't); a step
@@ -1484,11 +1819,15 @@ function adaptQuality(dtMs, now) {
 }
 
 function frame(now) {
-  const dtReal = Math.min(0.1, (now - last) / 1000);
+  const gap = now - last;
+  const dtReal = Math.min(0.1, gap / 1000);
   last = now;
   if (!document.hidden) adaptQuality(dtReal * 1000, now);
   const t0 = app.perfLog ? performance.now() : 0;
-  const s = app.state || app.preview;
+  const s = app.sitPreview || app.state || app.preview;
+  const activeTheme = app.sitTheme || app.theme;
+  if (s && s === app.state && app.paused) heldMs += gap;
+  const pictureNow = (now - heldMs) / 1000;
   if (s && s === app.state && !app.paused) {
     flow.tick(dtReal, now);
     hudTimer += dtReal;
@@ -1514,7 +1853,7 @@ function frame(now) {
       // lines up. Live, the RPO or option conflict defender stays ringed.
       keyDefender: s === app.state && s.conflictId && s.phase === "live" ? s.conflictId : null,
       huddle: huddleK < 1,
-      vision: visionView(s, now / 1000),
+      vision: visionView(s, pictureNow),
       focusId: s !== app.state ? null : presnap ? app.hoverId : s.qbEyes && s.qbEyes.id,
       knownRoutes: s === app.state && !presnap ? knownRoutesFor(s) : null,
       // Defenders' roles only on the film after the play: before it, you
@@ -1523,7 +1862,7 @@ function frame(now) {
       reveal: s.phase === "dead",
       tele: app.replay ? app.replay.tele : null,
       quality,
-      theme: app.theme,
+      theme: activeTheme,
       replay: !!app.replay,
       figScale: figScale(),
       shake: app.shake,
@@ -1540,7 +1879,7 @@ function frame(now) {
       ctx.translate((Math.random() - 0.5) * app.shake * 10, (Math.random() - 0.5) * app.shake * 7);
       app.shake = app.shake < 0.03 ? 0 : app.shake * Math.exp(-dtReal * 7);
     }
-    render(ctx, app.cam, s, view, app.W, app.H, now / 1000);
+    render(ctx, app.cam, s, view, app.W, app.H, pictureNow);
     ctx.restore();
     if (saved) restorePlayers(saved);
     if (app.replay) s.ball.state = app.replay.ballState;
@@ -1566,21 +1905,16 @@ const params = new URLSearchParams(location.search);
 if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, audio, events };
 {
   // A field to look at behind the first screen (no answer key needed).
-  const previewGame = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
-  const preview = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: currentBook() });
-  app.preview = startSnap(previewGame, preview);
-  app.theme = themeFor(previewGame);
-  easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
+  refreshPreview();
+  easeCamera(app.cam, camGoal(app.preview, false), 0, true);
+  // A new player gets the coaching however he starts: from the first screen, the field, or a link to a situation.
+  if (!prefs.seenIntro) prefs.coach = true;
   const sitParam = params.get("situation");
   if (sitParam && sitCtrl.start(sitParam)) {
     // Deep-linked directly into a verified real NFL situation: skip Daily Five
     // worker builds so the situation loads without background contention.
   } else {
-    // On first visit, wait until the player chooses Daily vs Situations so
-    // opening the Situations picker from Intro never contends with Daily warm-up.
-    // Returning visitors land on Menu, which schedules Daily warm-up smoothly.
-    if (!prefs.seenIntro) showIntro();
-    else showMenu();
+    showMenu();
   }
 }
 requestAnimationFrame(frame);

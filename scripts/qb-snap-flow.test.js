@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
-import { createGame, addDailySnap, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
+import { createGame, addDailySnap, snapSetup, replaceSnap, dailyNumber, gameGrade } from "../qb/js/sim/game.js";
+import { passerRating, bandOf, playText, dayCeiling } from "../qb/js/sim/grading.js";
 import { analyzeSnap, callsChangePlay } from "../qb/js/sim/oracle.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
@@ -51,6 +52,7 @@ function harness(prefs = {}, daily = null) {
       loaded: () => seen.loaded++,
       gameReady: () => seen.gameReady++,
       summary: () => seen.summary++,
+      shareText: (g) => `${g.snaps.length} snaps, ${g.stats.att} thrown`,
       snapStarting() {},
       snapStarted() {},
       bark: (t) => seen.barks.push(t),
@@ -123,6 +125,107 @@ test("snap flow: a whole Daily with no DOM, from the call to the summary", async
   assert.equal(seen.lowerThirds, 5);
   const names = new Set(events.log.map((e) => e.name));
   for (const ev of [EV.DOWN_START, EV.CALL_START, EV.AT_LINE, EV.SNAP, EV.THROW, EV.WHISTLE, EV.RESULT]) assert.ok(names.has(ev), `emitted ${ev}`);
+});
+
+test("snap flow: the day keeps its first finished result: playing it again changes nothing, left after one snap or finished", async () => {
+  const day = "2026-12-10";
+  const prefs = { playbook: "shanahan" };
+  const h = harness(prefs);
+  const now = { t: 0 };
+  const play = async (snaps) => {
+    await h.flow.newGame();
+    while (h.app.game.snaps.length < snaps) {
+      if (playSnap(h, now).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+      else if (h.app.game.snaps.length < snaps) h.flow.nextSnap();
+    }
+  };
+  await play(1);
+  assert.deepEqual([prefs.daily[day].marks.length, prefs.daily[day].done, prefs.daily[day].share], [1, false, undefined], "a day under way is saved snap by snap");
+  await play(5);
+  const finished = structuredClone(prefs.daily[day]);
+  assert.deepEqual([finished.marks.length, finished.done], [5, true], "and a day he left unfinished can still be finished");
+  assert.equal(finished.share, `5 snaps, ${h.app.game.stats.att} thrown`, "with the text to share kept");
+  assert.equal(h.app.game.kept, undefined, "the game that finished it is no replay");
+  for (const snaps of [1, 5]) {
+    await play(snaps);
+    assert.deepEqual(prefs.daily[day], finished, `played again for ${snaps}`);
+    assert.deepEqual(h.app.game.kept, finished, "a replay's end screen has the day's result to show");
+  }
+  assert.equal(h.saves(), 6);
+});
+
+test("snap flow: a day saved with no grade in it (the Dec 10-11 builds) stays the day's result, and a replay's end screen opens on it", async () => {
+  const day = "2026-12-10";
+  const old = { score: 3, rating: 79.2, marks: ["ok", "meh", "ok", "bad", "dime"], done: true };
+  const prefs = { playbook: "shanahan", daily: { [day]: { ...old } } };
+  const h = harness(prefs);
+  const now = { t: 0 };
+  await h.flow.newGame();
+  while (h.app.game.snaps.length < 5) {
+    if (playSnap(h, now).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+    else if (h.app.game.snaps.length < 5) h.flow.nextSnap();
+  }
+  assert.deepEqual([prefs.daily[day], h.app.game.kept], [old, old]);
+
+  // The page's own end screen, lifted out of main.js and run with no DOM.
+  const main = readFileSync(new URL("../qb/js/main.js", import.meta.url), "utf8");
+  const lift = (re) => (main.match(re) || assert.fail(`main.js has no ${re}`))[0];
+  const page = {
+    app: h.app,
+    dateKey: day,
+    BRAND: { name: "QB1" },
+    PLAYBOOKS: {},
+    tendencies: { report: () => ({ share: "" }) },
+    comparisonSection: () => null,
+    h: (tag, props, ...kids) => ({ tag, ...props, kids: kids.flat() }),
+    mark,
+    dailyNumber,
+    gameGrade,
+    passerRating,
+    bandOf,
+    playText,
+    dayCeiling,
+  };
+  let sheet = null;
+  let copied = null;
+  page.openOverlay = (node) => (sheet = node);
+  page.navigator = { clipboard: { writeText: async (text) => (copied = text) } };
+  const code = `${lift(/const SHARE_MARKS = .*;/)}\n${lift(/function shareText\(g\) \{[^]*?\nfunction showSummary\(\) \{[^]*?\n\}\n/)}\nshowSummary();`;
+  new Function(...Object.keys(page), code)(...Object.values(page));
+  const all = (n) => (n && n.kids ? [n, ...n.kids.flatMap(all)] : []);
+  const text = (tag) => all(sheet).find((n) => n.tag === tag).text;
+  assert.match(text("h1"), /^Replay: \d/, "the replay has its own grade");
+  assert.equal(text("p"), "The day's result is still Not graded. Copy result copies that one.");
+  all(sheet).find((n) => n.text === "Copy result").onclick({ target: {} });
+  assert.match(copied, /^QB1 No\. \d+\n.*\n79\.2 rating$/, "the day's rating is copied, with no grade made up for it");
+});
+
+test("snap flow: a wait for a slow build that he has left doesn't start its game or its snap when the build lands; asked for again, they start", async () => {
+  const settle = () => new Promise((r) => setTimeout(r));
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "johnson", firstOnly: true });
+  const first = { scenarios: g.scenarios.slice(), weather: g.weather };
+  while (g.scenarios.length < g.total) addDailySnap(g);
+  let landFirst, landAll;
+  const h = harness({ playbook: "johnson" }, (knobs, options, { onFirst }) => ((landFirst = onFirst), new Promise((r) => (landAll = r))));
+  const { app, flow, seen } = h;
+  flow.newGame();
+  assert.equal(seen.loading, 1);
+  flow.stopWaiting();
+  landFirst(first);
+  await settle();
+  assert.deepEqual([app.game, seen.gameReady], [undefined, 0], "left, the game doesn't start");
+  await flow.newGame();
+  assert.equal(seen.gameReady, 1, "asked for again, it does");
+  while (playSnap(h, { t: 0 }).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+  const s = app.state;
+  flow.nextSnap();
+  assert.equal(seen.loading, 3, "the next snap isn't built yet");
+  flow.stopWaiting();
+  landAll({ scenarios: g.scenarios, weather: g.weather });
+  await settle();
+  assert.deepEqual([app.state === s, seen.loaded], [true, 0], "left, the snap doesn't start");
+  flow.nextSnap();
+  assert.ok(app.state !== s && app.state.phase === "presnap", "asked for again, it does");
 });
 
 test("snap flow: a cached Daily starts without building, and the teach tape replays the frames", async () => {
@@ -936,6 +1039,16 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed");
   }
+  // A sheet he has opened in the meantime (Menu) holds it back until it is closed.
+  {
+    const { h, s } = await delayed();
+    h.app.paused = true;
+    for (let i = 0; i < 50; i++) h.clock.advance(100);
+    assert.ok(h.app.state === s && h.app.paused, "nothing starts under the open sheet");
+    h.app.paused = false;
+    run(h, () => false, 90);
+    assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed once it is closed");
+  }
   // He presses for the next snap first: that is the replay, and it stays his.
   {
     const { h } = await delayed();
@@ -961,6 +1074,45 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.equal(h.app.state, mine, "the new game's snap, not another started over it");
   }
+});
+
+test("snap flow: huts given while his call is being keyed don't snap the ball under an open sheet: the key waits for it to close", async () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const book = "shanahan";
+  const call = { type: "maxProtect", at: 0 };
+  let dateKey, day;
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
+    dateKey = f.slice(0, 10);
+    day = unpack(JSON.parse(readFileSync(new URL(f, dir), "utf8")).books[book]);
+    if (callsChangePlay(snapSetup(createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: day }), day.scenarios[0]), [call])) break;
+  }
+  let land;
+  const h = await flowFor({ daily: day, dateKey, book, keys: { analyze: () => new Promise((r) => (land = r)) } });
+  const { app, flow, clock } = h;
+  const tick = (n) => {
+    for (let i = 0; i < n; i++) {
+      clock.advance(1000 * DT);
+      if (!app.paused) flow.tick(DT, clock.now());
+    }
+  };
+  for (let i = 0; i < 60 * 40 && !(app.flow && app.flow.stage === "line"); i++) {
+    if (app.huddle) flow.skipAhead();
+    tick(1);
+  }
+  const s = app.state;
+  flow.act({ type: "maxProtect" });
+  for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+  tick(10);
+  assert.ok(land && app.keying && s.phase === "presnap", "the ball waits on the key");
+  app.paused = true;
+  land(day.scenarios[0].analysis);
+  await new Promise((r) => setTimeout(r));
+  tick(60);
+  assert.ok(app.paused && s.phase === "presnap" && !s.huts, "nothing moves under the open sheet");
+  app.paused = false;
+  tick(60);
+  assert.equal(app.state, s);
+  assert.notEqual(s.phase, "presnap", "closed, the ball is snapped on his huts");
 });
 
 test("the rhythm bar paints each beat's band from the snap's own window, the one the card reads: 0.15 s either side in McCarthy's book, not the base 0.25 s", () => {

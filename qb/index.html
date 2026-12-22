@@ -13,45 +13,33 @@
     <meta name="description" content="Play quarterback: get the call, read the shell, set the protection, beat the blitz and throw it on time." />
     <meta property="og:title" content="QB1" />
     <meta property="og:description" content="Play quarterback: get the call, read the shell, set the protection, beat the blitz and throw it on time." />
-    <meta property="og:url" content="https://joshuasuzuki.com/qb/" />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
-    <link rel="stylesheet" href="/qb/styles.css?v=2" />
-    <link rel="modulepreload" href="/qb/js/main.js?v=2" />
-    <link rel="modulepreload" href="/qb/js/sim/engine.js" />
-    <link rel="modulepreload" href="/qb/js/sim/game.js" />
-    <link rel="modulepreload" href="/qb/js/sim/offense.js" />
-    <link rel="modulepreload" href="/qb/js/sim/defense.js" />
-    <link rel="modulepreload" href="/qb/js/sim/coverage.js" />
-    <link rel="modulepreload" href="/qb/js/sim/rush.js" />
-    <link rel="modulepreload" href="/qb/js/sim/ball.js" />
-    <link rel="modulepreload" href="/qb/js/sim/routes.js" />
-    <link rel="modulepreload" href="/qb/js/sim/players.js" />
-    <link rel="modulepreload" href="/qb/js/sim/grading.js" />
-    <link rel="modulepreload" href="/qb/js/sim/oracle.js" />
-    <link rel="modulepreload" href="/qb/js/render/renderer.js" />
-    <link rel="modulepreload" href="/qb/js/render/camera.js" />
-    <link rel="modulepreload" href="/qb/js/render/teams.js" />
-    <link rel="modulepreload" href="/qb/js/render/assets.js" />
-    <link rel="modulepreload" href="/qb/js/render/surface.js" />
-    <link rel="modulepreload" href="/qb/js/render/turf.js" />
-    <link rel="modulepreload" href="/qb/js/render/stadium.js" />
-    <link rel="modulepreload" href="/qb/js/render/figures.js" />
-    <link rel="modulepreload" href="/qb/js/ui/broadcast.js" />
-    <link rel="modulepreload" href="/qb/js/ui/panels.js" />
-    <link rel="modulepreload" href="/qb/js/render/read-colors.js" />
-    <link rel="modulepreload" href="/qb/js/app/snap-flow.js" />
+    <script
+      src="/dir-boot.js?v=2"
+      data-css="./styles.css?v=3 ./broadcast.css?v=1"
+      data-font-preload="./fonts/barlow-condensed-latin-600-normal.woff2 ./fonts/barlow-condensed-latin-700-normal.woff2 ./fonts/barlow-condensed-latin-800-normal.woff2"
+      data-main="./js/main.js?v=3"
+      data-preload="./js/main.js?v=3 ./js/broadcast.js ./js/situation-words.js ./js/look.js ./js/sim/engine.js ./js/sim/game.js ./js/sim/offense.js ./js/sim/defense.js ./js/sim/coverage.js ./js/sim/rush.js ./js/sim/ball.js ./js/sim/routes.js ./js/sim/players.js ./js/sim/grading.js ./js/sim/oracle.js ./js/sim/situations.js ./js/sim/situations-data.js ./js/sim/series.js ./js/render/renderer.js ./js/render/camera.js ./js/render/teams.js ./js/render/assets.js ./js/render/surface.js ./js/render/turf.js ./js/render/stadium.js ./js/render/figures.js ./js/ui/broadcast.js ./js/ui/panels.js ./js/render/read-colors.js ./js/app/snap-flow.js"
+    ></script>
   </head>
   <body>
     <div class="app">
       <header class="topbar">
-        <a class="brand" href="/qb/" data-brand-link>
+        <a class="brand" href="./" data-brand-link>
           <span class="brand-mark" aria-hidden="true" data-brand-mark>1</span>
           <span class="brand-name" data-brand-name>QB1</span>
         </a>
         <div class="progress" data-dots aria-label="Snaps"></div>
         <div class="top-actions">
           <span class="rating" data-rating hidden><b data-rating-val>0.0</b> rating</span>
-          <button class="icon-btn" type="button" data-sound aria-label="Sound">Sound</button>
+          <button class="icon-btn sound-btn" type="button" data-sound aria-label="Sound" aria-pressed="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+              <path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor" />
+              <path class="sound-waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <path class="sound-mute" d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <span data-sound-label>Sound</span>
+          </button>
           <button class="icon-btn hide-phone" type="button" data-view-toggle title="Broadcast or all-22 camera (V)">All-22</button>
           <button class="icon-btn" type="button" data-help aria-label="How to play">?</button>
           <button class="icon-btn" type="button" data-situations>Situations</button>
@@ -86,13 +74,18 @@
       </main>
     </div>
 
-    <div class="overlay" data-overlay hidden></div>
+    <div class="overlay" data-overlay>
+      <div class="tv">
+        <div class="tv-third tv-loading" role="status">
+          <p class="tv-tag"><b>QB1</b></p>
+          <p class="tv-wait">Setting the field…</p>
+        </div>
+      </div>
+    </div>
 
     <footer class="foot">
-      Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL or qbdimes.io.
+      Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL.
       <a href="/">joshuasuzuki.com</a>
     </footer>
-
-    <script type="module" src="/qb/js/main.js?v=2"></script>
   </body>
 </html>

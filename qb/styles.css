@@ -93,7 +93,7 @@ kbd {
 }
 
 @media (hover: none) {
-  kbd {
+  kbd:not(.tv kbd) {
     display: none;
   }
 }
@@ -195,9 +195,12 @@ kbd {
 }
 
 .icon-btn {
+  position: relative;
+  flex: none;
   min-width: 40px;
   height: 36px;
   padding: 0 var(--s3);
+  white-space: nowrap;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -208,6 +211,16 @@ kbd {
 
 .icon-btn:hover {
   background: var(--surface-2);
+}
+
+/* Sound: words where there is room, a speaker on a phone. */
+.sound-btn svg {
+  display: none;
+}
+
+.sound-btn[aria-pressed="true"] .sound-mute,
+.sound-btn[aria-pressed="false"] .sound-waves {
+  display: none;
 }
 
 /* ------------------------------------------------------------ layout */
@@ -296,6 +309,11 @@ kbd {
 .scorebug span:last-child,
 .clockbug span:last-child {
   border-right: 0;
+}
+
+.scorebug:empty,
+.clockbug:empty {
+  display: none;
 }
 
 .scorebug .dd {
@@ -391,8 +409,9 @@ kbd {
 .toast {
   position: absolute;
   left: 50%;
-  top: 52px;
+  top: 88px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: 80%;
   padding: 8px 14px;
   border-radius: 999px;
@@ -710,6 +729,11 @@ kbd {
   outline-offset: 2px;
 }
 
+/* Nothing to say: no empty box, but its line is kept so the buttons under it don't jump. */
+.hint:empty {
+  visibility: hidden;
+}
+
 .hint b {
   color: var(--text);
   font-weight: 600;
@@ -929,12 +953,19 @@ kbd {
   color: var(--muted);
 }
 
+/* A popover has the room at the foot of the field to itself. */
+.stage:has(> .menu) .radio {
+  visibility: hidden;
+}
+
 /* ------------------------------------------------------------ side panel */
 .side {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
   min-width: 0;
+  /* Its column slides open: what is in it is wider than that until it has. */
+  overflow-x: clip;
   transition: opacity 0.2s linear;
 }
 
@@ -1324,21 +1355,200 @@ details.card[open] > summary {
 }
 
 /* ------------------------------------------------------------ overlays */
+/* The top bar stays up over an open summary or confirm modal, which starts
+   under it. The broadcast menu (.tv) runs edge to edge over the stadium. */
+.app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 22;
+}
+
 .overlay {
+  --top: 64px;
   position: fixed;
   inset: 0;
   z-index: 20;
   display: grid;
   place-items: center;
-  padding: var(--s4);
+  padding: calc(var(--top) + 8px) var(--s4) var(--s4);
   background: rgba(4, 8, 14, 0.72);
   backdrop-filter: blur(6px);
   animation: fade-in 0.16s both;
 }
 
+.overlay:has(> .tv) {
+  top: 0;
+  z-index: 60;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: none;
+  backdrop-filter: none;
+  animation: none;
+}
+
+body:has(> .overlay:not([hidden]) > .tv) {
+  overflow: hidden;
+}
+
+body:has(> .overlay:not([hidden]) > .tv) .topbar,
+body:has(> .overlay:not([hidden]) > .tv) .hint,
+body:has(> .overlay:not([hidden]) > .tv) .keyline,
+body:has(> .overlay:not([hidden]) > .tv) .dock,
+body:has(> .overlay:not([hidden]) > .tv) .side,
+body:has(> .overlay:not([hidden]) > .tv) .foot,
+body:has(> .overlay:not([hidden]) > .tv) .stage > :not(canvas, .gameday-view) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  min-height: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: 1;
+}
+
+/* QB1-only controls inside broadcast.css's .tv-sheet (team colors, past
+   dailies, attribution link, slow-build fallback), immediate loading paint,
+   and a metric-matched fallback so font-display: swap never jumps the menu. */
+@font-face {
+  font-family: "Barlow Condensed Fallback";
+  src: local("Arial Bold"), local("Helvetica Neue Bold"), local("Liberation Sans Bold"), local("Roboto Bold"), local("DejaVu Sans Bold"), local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+  font-weight: 600 800;
+  size-adjust: 73%;
+  ascent-override: 137%;
+  descent-override: 27%;
+  line-gap-override: 0%;
+}
+
+.overlay .tv {
+  --face: "Barlow Condensed", "Barlow Condensed Fallback", "Arial Narrow", sans-serif;
+}
+
+.tv-loading,
+.tv-loading .tv-tag {
+  font-family: var(--font);
+}
+
+.tv-help-lead {
+  grid-column: 1 / -1;
+  margin: 0 0 8px;
+  color: #3a424d;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.tv-select-row {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.tv-select-row select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 36px 0 12px;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  cursor: pointer;
+  color: var(--dark);
+  font-weight: 700;
+  background-color: #e1e4e8;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dark) 50%), linear-gradient(-45deg, transparent 50%, var(--dark) 50%);
+  background-position: right 18px center, right 11px center;
+  background-size: 7px 7px;
+  background-repeat: no-repeat;
+}
+
+.tv-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.3;
+  color: #3a424d;
+}
+
+.tv-about > span {
+  flex: 1 1 260px;
+}
+
+.tv-about a {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--dark);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tv-slow-copy {
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--line);
+  font-size: 19px;
+  line-height: 1.35;
+}
+
+.tv-slow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tv-slow-actions button {
+  flex: 1 1 140px;
+  min-height: 48px;
+  padding: 0 16px;
+  background: #e1e4e8;
+  color: var(--dark);
+  font-weight: 700;
+  text-align: center;
+}
+
+.tv-slow-actions button.tv-slow-primary {
+  background: var(--dark);
+  color: #fff;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .tv-select-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+    border: 0;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .tv-select-row {
+    padding: 2px 0;
+  }
+
+  .tv-select-row select {
+    min-height: 44px;
+  }
+}
+
 .modal {
   width: min(760px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - var(--top) - 24px);
+  max-height: calc(100dvh - var(--top) - 24px);
   overflow: auto;
   padding: var(--s5) var(--s5) var(--s4);
   border-radius: 20px;
@@ -1352,6 +1562,46 @@ details.card[open] > summary {
   margin: 0 0 var(--s2);
   font: 900 var(--t-2xl) / 1 var(--font);
   letter-spacing: -0.03em;
+}
+
+/* The way out of every sheet. The bar has no height, so the sheet's first
+   line sits where it would without it; it is stuck to the sheet's top edge,
+   so the button never scrolls away. */
+.modal-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+  height: 0;
+}
+
+.modal-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text);
+  font: 500 28px / 1 var(--font);
+  transition: background 0.12s;
+}
+
+.modal-close:hover {
+  background: #2a3a5e;
+}
+
+.modal-bar ~ h1 {
+  margin-right: 44px;
+}
+
+.ask-modal {
+  width: min(560px, 100%);
 }
 
 .modal h2 {
@@ -1373,130 +1623,11 @@ details.card[open] > summary {
   margin: 0 0 var(--s4);
 }
 
-.steps {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--s3);
-  margin: var(--s4) 0;
-  padding: 0;
-  list-style: none;
-}
-
-.steps li {
-  padding: var(--s3);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  font-size: var(--t-sm);
-}
-
-.steps b {
-  display: block;
-  margin-bottom: 4px;
-  font-size: var(--t-md);
-}
-
 .cta {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
   margin-top: var(--s4);
-}
-
-.choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--s2);
-}
-
-.choice {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-height: 92px;
-  padding: var(--s3) var(--s4);
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  text-align: left;
-  transition: border-color 0.12s, background 0.12s, transform 0.06s;
-}
-
-.choice:hover {
-  border-color: var(--line-2);
-  background: var(--surface-3);
-}
-
-.choice:active {
-  transform: scale(0.99);
-}
-
-.choice strong {
-  font-size: var(--t-md);
-}
-
-.choice small {
-  color: var(--muted);
-  font-size: var(--t-sm);
-  line-height: 1.35;
-}
-
-.choice.featured {
-  border-color: rgba(245, 78, 0, 0.6);
-  background: linear-gradient(160deg, rgba(245, 78, 0, 0.16), var(--surface-2) 60%);
-}
-
-.choice.sel {
-  border-color: var(--accent);
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  align-items: center;
-}
-
-.row select {
-  min-height: 40px;
-  padding: 0 var(--s3);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-}
-
-.keys {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px var(--s3);
-  align-items: center;
-  font-size: var(--t-sm);
-}
-
-.keys .k {
-  display: flex;
-  gap: 4px;
-}
-
-.loading {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  color: var(--muted);
-}
-
-.spinner {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid var(--line-2);
-  border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .marks {
@@ -1541,7 +1672,17 @@ details.card[open] > summary {
   }
   .topbar {
     height: 52px;
-    gap: var(--s2);
+    gap: 6px;
+    margin: 0 calc(-1 * var(--s2));
+    padding: 0 var(--s2);
+  }
+  .top-actions {
+    gap: 2px;
+    min-width: 0;
+  }
+  .brand,
+  .progress {
+    flex: none;
   }
   .brand-name {
     font-size: var(--t-lg);
@@ -1550,9 +1691,12 @@ details.card[open] > summary {
     width: 30px;
     height: 30px;
   }
+  .progress {
+    gap: 4px;
+  }
   .progress span {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
   .rating {
     display: none;
@@ -1561,9 +1705,33 @@ details.card[open] > summary {
     display: none;
   }
   .icon-btn {
-    height: 34px;
-    min-width: 34px;
-    padding: 0 10px;
+    height: 44px;
+    min-width: 0;
+    padding: 0 7px;
+  }
+  /* The gaps around them count as the button. */
+  .icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px -1px;
+  }
+  /* The two with one mark each are a thumb wide, and give up a few pixels where the bar is full. */
+  .icon-btn.sound-btn,
+  .icon-btn[data-help] {
+    flex: 0 1 auto;
+    width: 44px;
+    min-width: 32px;
+  }
+  .sound-btn {
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+  .sound-btn svg {
+    display: block;
+  }
+  .sound-btn [data-sound-label] {
+    display: none;
   }
   .stage {
     aspect-ratio: 4 / 5;
@@ -1576,19 +1744,30 @@ details.card[open] > summary {
     top: var(--s2);
     font-size: 11px;
   }
+  /* The two bugs share the row: the clock keeps its number, and the coverage
+     is on the card under the picture. */
   .scorebug {
     left: var(--s2);
-    max-width: calc(100% - 110px);
+    max-width: calc(100% - 74px);
   }
   .clockbug {
     right: var(--s2);
   }
-  .scorebug span,
+  .clockbug .soft,
+  .clockbug:not(:has(.playclock)) {
+    display: none;
+  }
+  .scorebug span {
+    padding: 7px 6px;
+  }
   .clockbug span {
-    padding: 7px 8px;
+    padding: 7px 4px;
   }
   .hint {
     font-size: var(--t-sm);
+  }
+  .hint:empty {
+    display: none;
   }
   .radio {
     bottom: 10px;
@@ -1630,123 +1809,62 @@ details.card[open] > summary {
   .rcv {
     min-height: 72px;
   }
-  .steps {
-    grid-template-columns: 1fr;
+  .app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .topbar {
+    background: var(--bg);
+  }
+  .overlay:not(:has(> .tv)) {
+    --top: 52px;
+    top: var(--top);
+    place-items: start center;
+    padding: var(--s2);
   }
   .modal {
+    max-height: calc(100vh - var(--top) - 16px);
+    max-height: calc(100dvh - var(--top) - 16px);
     padding: var(--s4);
     border-radius: var(--r-lg);
   }
   .modal h1 {
-    font-size: 32px;
+    font-size: 30px;
+  }
+  .modal h2 {
+    margin-top: var(--s3);
+  }
+  .modal-close {
+    top: -10px;
+    right: -10px;
+  }
+  .lede {
+    margin-bottom: var(--s3);
+    font-size: var(--t-md);
+    line-height: 1.4;
   }
   .foot {
     padding: var(--s3) var(--s3) var(--s5);
   }
 }
 
-/* ------------------------------------------------------------ playbooks */
-.pb-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: var(--s2);
-  margin: var(--s2) 0 var(--s3);
+/* The summaries keep their buttons in view whatever the screen's height. */
+.summary {
+  --sheet: var(--surface);
 }
 
-.pb-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--s3);
-  border: 1px solid var(--line-2);
-  border-top: 4px solid var(--pb1);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  transition: transform 0.12s var(--ease), border-color 0.12s linear;
-}
-
-.pb-card:hover {
-  transform: translateY(-2px);
-}
-
-.pb-card.on {
-  border-color: var(--pb2);
-  box-shadow: 0 0 0 2px var(--pb2) inset;
-}
-
-.pb-card strong {
-  font-size: var(--t-md);
-}
-
-.pb-card small {
-  color: var(--muted);
-  font-size: var(--t-xs);
-  line-height: 1.35;
-}
-
-.pb-bar {
-  display: grid;
-  grid-template-columns: 80px 1fr 32px;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.pb-bar i {
-  display: block;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-
-.pb-bar b {
-  display: block;
-  height: 100%;
-  background: var(--pb2);
-}
-
-.pb-bar em {
-  font-style: normal;
-  text-align: right;
-}
-
-.pb-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 2px;
-  font-size: var(--t-xs);
-}
-
-.pb-tag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--pb1);
-  color: #fff;
-  font-weight: 700;
-}
-
-.pb-pips {
-  color: var(--pb2);
-  letter-spacing: 2px;
-}
-
-@media (max-width: 680px) {
-  .pb-cards {
-    grid-template-columns: 1fr;
-    gap: 6px;
+@media (max-width: 680px), (max-height: 520px) {
+  .summary .cta {
+    position: sticky;
+    bottom: calc(-1 * var(--s4));
+    z-index: 2;
+    margin: 0 0 calc(-1 * var(--s4));
+    padding: 10px 0 var(--s4);
+    background: var(--sheet);
   }
-  .pb-card {
-    padding: var(--s2) var(--s3);
-  }
-  .pb-bar {
-    display: none;
+}
+
+@media (max-height: 520px) {
+  .summary .cta .btn {
+    flex: 1 1 auto;
+    padding: 0 10px;
+    font-size: var(--t-md);
   }
 }
 
@@ -1804,68 +1922,6 @@ details.card[open] > summary {
   box-shadow: 0 0 6px var(--good);
 }
 
-.sit-modal {
-  display: flex;
-  flex-direction: column;
-  max-width: 920px;
-  width: min(94vw, 920px);
-  max-height: min(86vh, 760px);
-  overflow: hidden;
-}
-
-.sit-tabs {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  margin: var(--s3) 0;
-}
-
-.sit-tab {
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line-2);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--t-sm);
-  font-weight: 600;
-}
-
-.sit-tab.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.sit-grid {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3);
-  overflow-y: auto;
-  padding-right: 4px;
-  margin-bottom: var(--s3);
-}
-
-.sit-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: var(--s3);
-  border-radius: var(--r-md);
-  border: 1px solid var(--line-2);
-  background: var(--surface-2);
-  text-align: left;
-  transition: transform 0.12s var(--ease), border-color 0.12s linear;
-}
-
-.sit-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent-2);
-}
-
-.sit-card-top,
 .sit-card-head {
   display: flex;
   justify-content: space-between;
@@ -1873,12 +1929,6 @@ details.card[open] > summary {
   gap: var(--s2);
 }
 
-.sit-card-game {
-  font-size: var(--t-xs);
-  color: var(--muted);
-}
-
-.sit-card-line,
 .sit-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -1886,18 +1936,6 @@ details.card[open] > summary {
   font-size: var(--t-xs);
   font-family: var(--mono);
   color: var(--text);
-}
-
-.sit-card small {
-  font-size: var(--t-xs);
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-.sit-pips {
-  margin-left: auto;
-  color: var(--warn);
-  letter-spacing: 1px;
 }
 
 .sit-pill {
@@ -2094,8 +2132,110 @@ html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
   margin-right: 4px;
 }
 
-@media (max-width: 680px) {
-  .sit-grid {
-    grid-template-columns: 1fr;
+/* A phone on its side: a summary modal gives its height to what is in it. */
+@media (max-height: 520px) {
+  .modal {
+    padding-top: 14px;
+  }
+  .modal h1 {
+    font-size: 30px;
+  }
+  .modal-close {
+    top: -8px;
+  }
+}
+
+/* A thumb's height for what is smaller under a mouse. */
+@media (hover: none) {
+  .fold > summary {
+    min-height: 44px;
+  }
+}
+
+@media (hover: none) and (min-width: 681px) {
+  .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
+@media (hover: none) and (min-height: 600px) {
+  .menu button {
+    min-height: 44px;
+  }
+}
+
+/* The 2D look on a phone on its side: the field, the tip and one row of
+   buttons fill the screen, so the snap is never below the fold. */
+@media (min-width: 681px) and (max-height: 520px) {
+  html:not([data-look="gameday"]) .app {
+    padding: 0 var(--s3);
+  }
+  html:not([data-look="gameday"]) .topbar {
+    height: 48px;
+  }
+  html:not([data-look="gameday"]) .overlay {
+    --top: 48px;
+  }
+  html:not([data-look="gameday"]) .stage-col,
+  html:not([data-look="gameday"]) .game.is-situation .stage-col {
+    gap: 6px;
+  }
+  /* One line is all the room between the field and the buttons. */
+  html:not([data-look="gameday"]) .hint.coach,
+  html:not([data-look="gameday"]) .game.is-situation .hint.coach {
+    padding: 2px 10px;
+    font-size: var(--t-sm);
+    line-height: 1.3;
+  }
+  html:not([data-look="gameday"]) .stage,
+  html:not([data-look="gameday"]) .game.is-situation .stage {
+    aspect-ratio: auto;
+    height: calc(100svh - 142px);
+    min-height: 170px;
+    max-height: none;
+  }
+  html:not([data-look="gameday"]) .dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    flex-wrap: nowrap;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+  html:not([data-look="gameday"]) .dock .tools,
+  html:not([data-look="gameday"]) .dock .dock-main {
+    flex-wrap: nowrap;
+    width: auto;
+  }
+  html:not([data-look="gameday"]) .dock .dock-main {
+    flex: 1 1 auto;
+  }
+  html:not([data-look="gameday"]) .dock .btn {
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  html:not([data-look="gameday"]) .dock .btn.primary {
+    flex-basis: auto;
+  }
+  html:not([data-look="gameday"]) .rcv {
+    min-height: 48px;
+  }
+}
+
+/* The narrowest phones: the bar keeps its buttons and gives up the name. */
+@media (max-width: 389px) {
+  .brand-name {
+    display: none;
+  }
+}
+
+@media (max-width: 345px) {
+  .icon-btn:not(.sound-btn) {
+    padding: 0 6px;
+  }
+  .progress span {
+    width: 8px;
+    height: 8px;
   }
 }

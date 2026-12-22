@@ -17,6 +17,7 @@ import { createRng } from "../qb/js/sim/rng.js";
 import { situationCard, callCard, progressionCard, wristBlock, snapPlayName as panelSnapPlayName } from "../qb/js/ui/panels.js";
 import { createSnapFlow, snapPlayName, wristbandRows } from "../qb/js/app/snap-flow.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
+import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { RAW_SITUATIONS } from "../qb/js/sim/situations-data.js";
 import { getSituation, startSituation } from "../qb/js/sim/situations.js";
@@ -776,64 +777,72 @@ test("every surface including the wristband takes the play name from what the sn
     const files = fs.readdirSync(firstSnapDir).filter((f) => f.endsWith(".json")).sort();
     assert.ok(files.length >= 45, `expected >= 45 shipped first-snap dates, got ${files.length}`);
 
+    const dec19First = files.includes("2026-12-19.json")
+      ? unpack(JSON.parse(fs.readFileSync(path.join(firstSnapDir, "2026-12-19.json"), "utf8")).books.johnson)
+      : drawFirst("2026-12-19", "johnson");
+
+    const checkDailyFirst = (dateKey, bookId, sc) => {
+      const req = dailyRequest(dateKey, bookId);
+      for (const terminology of terminologyKeys) {
+        const fakeGame = {
+          mode: "daily",
+          knobs: req.knobs,
+          options: { ...req.options, terminology },
+          stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
+          snaps: [],
+          index: 0,
+          total: 5,
+          runCred: sc.runCredibility ?? 0.5,
+          formationsUsed: {},
+          used: {},
+        };
+        const s = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
+        const actualShift = !!(s.motionMan && s.motionType === "shift");
+        firstSnapsChecked++;
+        if (actualShift) shiftingFirstSnaps++;
+
+        const wb = assertAllSurfaces(`daily ${dateKey} ${bookId} ${terminology}`, bookId, fakeGame, sc, s);
+
+        if (dateKey === "2026-12-19" && bookId === "johnson") {
+          sawDec19Johnson++;
+          assert.equal(s.formation, "gunTrips");
+          assert.equal(s.concept, "slantFlat");
+          assert.equal(actualShift, true, "Dec 19 Johnson should shift Y");
+          assert.equal(snapPlayName(s, sc), "Shift Slant-Flat");
+          assert.equal(wb.rows.find((r) => r.real).name, "Shift Slant-Flat");
+          assert.match(callText(s.call), /\bY-Shift\b/);
+        }
+
+        if (bookId === "reid" && s.concept === "bubbleScreen" && s.motionMan && s.motionType === "jet") {
+          sawReidJetBubble++;
+          assert.equal(snapPlayName(s, sc), "Bubble Screen");
+          assert.equal(wb.rows.find((r) => r.real).name, "Bubble Screen");
+        }
+
+        // Checks at the line drop pre-snap Shift on the situation card while keeping call surfaces accurate.
+        if (actualShift && terminology === "book") {
+          const sKill = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
+          if (command(sKill, { type: "kill" })) {
+            const killLabel = expectedPlayLabel(bookId, sc, sKill);
+            assert.ok(!hasShift(killLabel), `daily ${dateKey} ${bookId} kill kept Shift: ${killLabel}`);
+            assert.equal(snapPlayName(sKill, sc), killLabel);
+            assert.equal(situationCard({ state: sKill, scenario: sc, game: fakeGame, callTyped: true }).findTag("b").textContent, killLabel);
+          }
+          s.result = { kind: "incomplete", yards: 0 };
+          const rec = recordSnap(fakeGame, sc, s);
+          assert.ok(!hasShift(rec.concept), `daily ${dateKey} ${bookId} recordSnap leaked Shift: ${rec.concept}`);
+        }
+      }
+    };
+
     for (const fn of files) {
       const data = JSON.parse(fs.readFileSync(path.join(firstSnapDir, fn), "utf8"));
       for (const bookId of PLAYBOOK_ORDER) {
         const { scenarios } = unpack(data.books[bookId]);
-        const sc = scenarios[0];
-        const req = dailyRequest(data.date, bookId);
-        for (const terminology of terminologyKeys) {
-          const fakeGame = {
-            mode: "daily",
-            knobs: req.knobs,
-            options: { ...req.options, terminology },
-            stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
-            snaps: [],
-            index: 0,
-            total: 5,
-            runCred: sc.runCredibility ?? 0.5,
-            formationsUsed: {},
-            used: {},
-          };
-          const s = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
-          const actualShift = !!(s.motionMan && s.motionType === "shift");
-          firstSnapsChecked++;
-          if (actualShift) shiftingFirstSnaps++;
-
-          const wb = assertAllSurfaces(`daily ${data.date} ${bookId} ${terminology}`, bookId, fakeGame, sc, s);
-
-          if (data.date === "2026-12-19" && bookId === "johnson") {
-            sawDec19Johnson++;
-            assert.equal(s.formation, "gunTrips");
-            assert.equal(s.concept, "slantFlat");
-            assert.equal(actualShift, true, "Dec 19 Johnson should shift Y");
-            assert.equal(snapPlayName(s, sc), "Shift Slant-Flat");
-            assert.equal(wb.rows.find((r) => r.real).name, "Shift Slant-Flat");
-            assert.match(callText(s.call), /\bY-Shift\b/);
-          }
-
-          if (bookId === "reid" && s.concept === "bubbleScreen" && s.motionMan && s.motionType === "jet") {
-            sawReidJetBubble++;
-            assert.equal(snapPlayName(s, sc), "Bubble Screen");
-            assert.equal(wb.rows.find((r) => r.real).name, "Bubble Screen");
-          }
-
-          // Checks at the line drop pre-snap Shift on the situation card while keeping call surfaces accurate.
-          if (actualShift && terminology === "book") {
-            const sKill = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
-            if (command(sKill, { type: "kill" })) {
-              const killLabel = expectedPlayLabel(bookId, sc, sKill);
-              assert.ok(!hasShift(killLabel), `daily ${data.date} ${bookId} kill kept Shift: ${killLabel}`);
-              assert.equal(snapPlayName(sKill, sc), killLabel);
-              assert.equal(situationCard({ state: sKill, scenario: sc, game: fakeGame, callTyped: true }).findTag("b").textContent, killLabel);
-            }
-            s.result = { kind: "incomplete", yards: 0 };
-            const rec = recordSnap(fakeGame, sc, s);
-            assert.ok(!hasShift(rec.concept), `daily ${data.date} ${bookId} recordSnap leaked Shift: ${rec.concept}`);
-          }
-        }
+        checkDailyFirst(data.date, bookId, scenarios[0]);
       }
     }
+    if (!files.includes("2026-12-19.json")) checkDailyFirst("2026-12-19", "johnson", dec19First.scenarios[0]);
 
     // 2. Every real NFL Situation opening across all 30 situations x all 5 playbooks x 3 reps x all 4 terminologies.
     for (const rawSit of RAW_SITUATIONS) {
@@ -908,7 +917,6 @@ test("every surface including the wristband takes the play name from what the sn
 
     // 3. End-to-end through createSnapFlow's real setupHuddle in wristband mode on Dec 19 Johnson
     //    and Reid Bubble Screen with jet motion across all 4 terminology settings.
-    const dec19 = JSON.parse(fs.readFileSync(path.join(firstSnapDir, "2026-12-19.json"), "utf8"));
     const noopUi = {
       refresh() {}, closeMenu() {}, loading() {}, loaded() {}, gameReady() {}, summary() {},
       snapStarting() {}, snapStarted() {}, bark() {}, banner() {}, shake() {}, cheer() {},
@@ -929,7 +937,7 @@ test("every surface including the wristband takes the play name from what the sn
         dateKey: "2026-12-19",
         ui: noopUi,
         clock: noopClock,
-        shippedFirst: () => unpack(dec19.books.johnson),
+        shippedFirst: () => structuredClone(dec19First),
       });
       await flow.newGame("daily");
       const cardName = situationCard({ ...app, callTyped: true }).findTag("b").textContent;
