@@ -273,7 +273,7 @@ function themeFor(game) {
 }
 
 function showLoading(text) {
-  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)), { closeButton: false });
+  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)), { name: "loading", closeButton: false });
 }
 
 // The broadcast lower third: what just happened, without scrolling.
@@ -439,6 +439,19 @@ function driveCard() {
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
 
+// The snap button at this moment. The button, the tip over it and the key line all read it here, so they say the same thing.
+function snapCue(s) {
+  // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
+  const keying = flow.keyPending() ? app.keying : null;
+  // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
+  const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
+  if (armed) return { armed, huts: 0, label: keying ? "Snap armed: reading your call" : "Snap armed: after the motion", tip: keying ? "The snap is armed. It goes when your call is in." : "The snap is armed. It goes when the motion is done." };
+  const huts = s.snapCount - s.huts - (keying ? keying.huts : s.queuedHuts || 0);
+  const label = s.silent ? "Snap (silent count)" : huts > 1 ? "Hut (on two)" : s.snapCount === 2 ? "Hut: snap it" : "Snap";
+  const tip = huts > 1 ? "Count the safeties, find the pressure, then hut twice." : s.snapCount === 2 ? "One more hut and the ball is snapped." : "Count the safeties, find the pressure, then snap.";
+  return { armed, huts, label: keying ? "Reading your call…" : label, tip };
+}
+
 function refreshActions(changed) {
   const s = app.state;
   if (!s) return;
@@ -470,12 +483,8 @@ function refreshActions(changed) {
       if (huddleBtns[1]) out.push(h("div", { class: "tools" }, huddleBtns[1]));
     }
   } else if (s.phase === "presnap") {
-    // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
-    // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
-    const keying = flow.keyPending() ? app.keying : null;
-    const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
-    const snapLabel = keying ? (armed ? "Snap armed: reading your call" : "Reading your call…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    const snapBtn = btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
+    const { label, armed } = snapCue(s);
+    const snapBtn = btn(label, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
     const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${conceptLabel(s, s.killConcept)}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
@@ -583,7 +592,7 @@ function placeMenu(m, ev, atPointer = false) {
   app.menu = m;
 }
 
-// His first two snaps come with coaching.
+// A new player's first two snaps of a game come with coaching.
 const coaching = () => !!prefs.coach && !!app.game && app.game.snaps.length < 2;
 const touchOnly = () => matchMedia("(hover: none)").matches;
 
@@ -609,8 +618,10 @@ function refreshStrip() {
     else if (app.huddle && f.stage === "relay") text = touch ? "Your QB gives it to the huddle. Tap Skip to break it now." : "Your QB gives it to the huddle. Space breaks it now; R plays the call again.";
     else if (app.huddle && f.stage === "recall") text = app.recall ? "Relay the call to the huddle: tap the words in order." : `Find ${app.wristband.num} on your wristband.`;
     else if (app.huddle) text = "Ready, break! Heading to the line.";
-    else if (f && f.stage === "call" && !app.plan.huddle) text = touch ? "No huddle: the call comes in at the line. Snap whenever you're ready." : "No huddle: the call comes in at the line. Space snaps whenever you're ready.";
-    else text = "Count the safeties, find the pressure, then snap.";
+    else if (f && f.stage === "call" && !app.plan.huddle) {
+      const twice = snapCue(s).huts > 1;
+      text = `No huddle: the call comes in at the line. ${touch ? (twice ? "Hut twice" : "Snap") : twice ? "Press Space twice" : "Space snaps"} whenever you're ready.`;
+    } else text = snapCue(s).tip;
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
@@ -662,7 +673,8 @@ function refreshKeyline() {
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
     if (sitInfo && sitInfo.timeout) k(["O"], "timeout");
   } else if (s.phase === "presnap") {
-    k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
+    const { armed, huts } = snapCue(s);
+    if (!armed) k(["Space"], huts > 1 ? "hut" : "snap");
     k(["R"], "hear the call again");
     k(["?"], "all keys");
   } else if (s.phase === "live") {
@@ -894,7 +906,9 @@ window.addEventListener("keydown", (ev) => {
   if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) return;
   const code = ev.code;
   if (!overlay.hidden) {
-    if (code === "Escape" && app.dismissOverlay) app.dismissOverlay();
+    // ? opened Help, so it puts it away too.
+    const out = code === "Escape" || ((code === "Slash" || ev.key === "?") && app.overlayName === "help");
+    if (out && app.dismissOverlay) app.dismissOverlay();
     return;
   }
   const s = app.state;
@@ -1036,12 +1050,28 @@ soundBtn.addEventListener("click", () => {
   syncSound();
 });
 for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
-// On a phone the top bar stays up over an open sheet, so the button that opened one also puts it away.
-for (const [name, open] of [["help", showHelp], ["situations", showSituationPicker], ["menu", showMenu]]) $(`[data-${name}]`).addEventListener("click", () => (!overlay.hidden && app.overlayName === name && app.dismissOverlay ? app.dismissOverlay() : open()));
+// The top bar stays up over an open sheet, so the button that opened one also puts it away.
+for (const [name, open] of [["help", showHelp], ["situations", showSituationPicker], ["menu", showMenu]]) {
+  $(`[data-${name}]`).addEventListener("click", () => {
+    // A game on its way in takes the field when it is ready, whatever was opened over it.
+    if (app.overlayName === "loading") return;
+    if (app.overlayName === name && app.dismissOverlay) app.dismissOverlay();
+    else open();
+  });
+}
 
 // ---------------------------------------------------------------- overlays
 
+// The first screen is seen once it is left, whichever way that is.
+function leaveIntro() {
+  if (app.overlayName !== "intro") return;
+  prefs.seenIntro = true;
+  savePrefs();
+}
+
 function closeOverlay() {
+  leaveIntro();
+  app.sitPickerOpen = false;
   overlay.hidden = true;
   app.dismissOverlay = null;
   app.overlayName = null;
@@ -1052,6 +1082,7 @@ function closeOverlay() {
 
 // onClose: what Esc and the close button do. Left out, both go back to the game under the overlay, when there is one.
 function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : null, closeButton = true } = {}) {
+  leaveIntro();
   app.dismissOverlay = onClose;
   app.overlayName = name;
   if (onClose && closeButton) {
@@ -1063,8 +1094,9 @@ function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : nu
   app.paused = true;
 }
 
-// The Menu closed before any game has started: the field, and one button that starts today's five.
+// A sheet closed before any game has started: the field, and one button that starts today's five.
 function showIdle() {
+  scheduleDailyWarm(250);
   gameEl.classList.add("broadcast");
   strip.textContent = "Today's five snaps are ready when you are.";
   clear(keyline).append(h("span", {}, kbd("Space"), "play"), h("span", {}, kbd("Esc"), "menu"), h("span", {}, kbd("?"), "how to play"));
@@ -1108,24 +1140,25 @@ function showIntro() {
   openOverlay(
     h(
       "div",
-      { class: "modal" },
+      { class: "modal intro-modal" },
       h("h1", { text: BRAND.wordmark }),
       h("p", { class: "lede", text: "You're the quarterback. Get the call, read the defense, and throw it on time to the right man." }),
       h(
         "ol",
         { class: "steps" },
         h("li", {}, h("b", { text: "1. Read" }), "Count the safeties and find the pressure before the snap."),
-        h("li", {}, h("b", { text: "2. Snap" }), "Press Space (or tap Snap). Your QB drops on the beat."),
+        h("li", {}, h("b", { text: "2. Snap" }), "Press Space (or tap Snap). If the button says Hut, press it twice."),
         h("li", {}, h("b", { text: "3. Throw" }), "Your eyes work the reads on their own. Press a number, or click or tap a receiver, on time.")
       ),
       h(
         "div",
         { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), warmDailyNow(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
-        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showSituationPicker()) }, "Situations · 30 NFL games"),
-        h("button", { class: "btn ghost", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Menu & settings")
-      ),
-    )
+        h("button", { class: "btn primary", type: "button", onclick: () => (warmDailyNow(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
+        h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations · 30 NFL games"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => showMenu() }, "Menu & settings")
+      )
+    ),
+    { name: "intro", onClose: closeOverlay }
   );
 }
 
@@ -1221,7 +1254,7 @@ function showHelp() {
         "The coordinator's call comes in over the radio while the 40-second clock runs. You reach the line with about 20 left.",
         "The call runs itself: the formation lines up, and any shift or motion in the call happens before the snap.",
         "Read the defense from how it lines up: how many safeties are deep, how the corners play your receivers, who walks up.",
-        "Snap with Space (or tap Snap). On two, the ball comes on the second hut. Zero on the play clock is delay of game.",
+        "Snap with Space (or tap Snap). On two, the button says Hut and the ball comes on the second one. Zero on the play clock is delay of game.",
         "Optional: kill to the second play, audible, hot routes (click a receiver), hard count, max protect.",
       ].map((t) => h("li", { text: t }))),
       h("h2", { text: "After the snap" }),
@@ -1239,7 +1272,7 @@ function showHelp() {
       h("ul", { class: "credits" }, CREDITS.map((t) => h("li", { text: t }))),
       h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : newGame()), "primary"))
     ),
-    { name: "help", onClose: app.game ? closeOverlay : showMenu }
+    { name: "help", onClose: closeOverlay }
   );
 }
 
@@ -1250,22 +1283,20 @@ const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minu
 function showSituationPicker() {
   cancelDailyWarm();
   app.sitPickerOpen = true;
-  const inGame = !!app.game;
-  const back = () => {
-    app.sitPickerOpen = false;
-    return inGame ? closeOverlay() : showMenu();
-  };
-  openOverlay(
-    situationPickerModal({
-      onPick: (sit) => {
-        app.sitPickerOpen = false;
-        sitCtrl.start(sit);
-      },
-      onBack: back,
-      backLabel: inGame ? "Back to game" : "Back to menu",
-    }),
-    { name: "situations", onClose: back }
-  );
+  const sheet = situationPickerModal({
+    onPick: (sit) => {
+      app.sitPickerOpen = false;
+      sitCtrl.start(sit);
+    },
+    onBack: closeOverlay,
+    backLabel: app.game ? "Back to game" : "Back to the field",
+  });
+  openOverlay(sheet, { name: "situations", onClose: closeOverlay });
+  // On a phone the filters are one row to swipe: marked while there are more past its right edge.
+  const tabs = sheet.querySelector(".sit-tabs");
+  const markMore = () => tabs.classList.toggle("more", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 8);
+  tabs.addEventListener("scroll", markMore, { passive: true });
+  new ResizeObserver(markMore).observe(tabs);
 }
 
 function showSituationSummary() {
@@ -1447,7 +1478,7 @@ function showPlaybookPick(then) {
         h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations · 30 NFL games")
       )
     ),
-    { name: "picker", onClose: app.game ? closeOverlay : showMenu }
+    { name: "picker", onClose: closeOverlay }
   );
 }
 
@@ -1619,6 +1650,8 @@ if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, au
   app.preview = startSnap(previewGame, preview);
   app.theme = themeFor(previewGame);
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
+  // A new player gets the coaching however he starts: from the first screen, the field, or a link to a situation.
+  if (!prefs.seenIntro) prefs.coach = true;
   const sitParam = params.get("situation");
   if (sitParam && sitCtrl.start(sitParam)) {
     // Deep-linked directly into a verified real NFL situation: skip Daily Five
