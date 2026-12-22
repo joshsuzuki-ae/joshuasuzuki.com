@@ -55,12 +55,16 @@ const DEF_JERSEYS = {
 
 // Build defensive receiver numbering including any legally eligible player
 // (including tackle-eligible OL or split-out QB!) so assignCoverage covers them.
-function numberCustomReceivers(offense, ballX, passActorId, noFlags) {
+// On a direct snap to a non-QB, a quarterback aligned tight behind the line
+// inside the tackle box (as if audibling, e.g. Philly Special) isn't treated
+// as a pre-snap man-coverage receiver.
+function numberCustomReceivers(offense, ballX, passActorId, noFlags, los = 30) {
   const L = [];
   const R = [];
   const backs = [];
   for (const p of offense) {
     if (p.id === passActorId) continue;
+    if (p.pos === "QB" && Math.abs(p.x - ballX) <= 4.2 && p.y >= los - 2.2) continue;
     const isRouteOrSkill = p.pos !== "OL" || p.reportedEligible || p.role === "route";
     if (!isRouteOrSkill) continue;
     if (!noFlags && !p.eligible && p.pos === "OL") continue;
@@ -90,8 +94,48 @@ function numberCustomReceivers(offense, ballX, passActorId, noFlags) {
   return { map, strong, L, R, backs };
 }
 
+function applyShortYardageAlignment(pos, d, state, a) {
+  const { ballX, los, goalLine } = state;
+  const manTarget = a.t === "man" && a.targetId ? state.byId[a.targetId] : null;
+  const manWide = !!(manTarget && Math.abs(manTarget.x - ballX) > 6.5);
+  const strong = state.numbering?.strong || 1;
+  if (d.role === "LDT" || d.role === "RDT") {
+    const shade = d.role === "LDT" ? -1.85 : 1.85;
+    pos.x = ballX + shade;
+    pos.y = los + 0.95;
+  } else if (d.role === "LE" || d.role === "RE") {
+    const edge = goalLine ? 3.8 : 3.5;
+    pos.x = ballX + (d.role === "LE" ? -edge : edge);
+    pos.y = los + 1.0;
+  } else if (d.role === "MIKE") {
+    if (!manWide) pos.x = ballX;
+    pos.y = los + (goalLine ? 2.85 : 2.95);
+  } else if (d.role === "WILL") {
+    if (!manWide) pos.x = ballX - strong * (goalLine ? 2.95 : 4.5);
+    pos.y = los + (goalLine ? 2.35 : 2.45);
+  } else if (d.role === "SAM") {
+    if (!manWide) pos.x = ballX + strong * (goalLine ? 3.15 : 4.6);
+    pos.y = los + (goalLine ? 2.35 : 2.45);
+  } else if (d.role === "NB") {
+    if (!manWide) pos.x = goalLine ? clamp(pos.x, ballX - 5.2, ballX + 5.2) : ballX + strong * 4.7;
+    pos.y = Math.min(pos.y, los + (goalLine ? 2.2 : 2.5));
+  } else if (d.role === "SS") {
+    if (!manWide) {
+      const ssSide = state.defPersonnel === "base" ? -strong : strong;
+      pos.x = ballX + ssSide * (goalLine ? 4.5 : 3.4);
+    }
+    pos.y = los + (goalLine ? 3.1 : 3.45);
+  } else if (d.role === "FS") {
+    pos.y = Math.min(pos.y, END_LINE_OPP - 1.8, los + (goalLine ? 5.2 : 11.5));
+  } else if (d.pos === "CB") {
+    const cbSide = d.role === "LCB" ? -1 : 1;
+    if (!goalLine && !manWide && Math.abs(pos.x - ballX) < 5.2) pos.x = ballX + cbSide * 5.6;
+    pos.y = Math.min(pos.y, los + (goalLine ? 2.1 : 4.5));
+  }
+}
+
 function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
-  const numbering = numberCustomReceivers(state.offense, state.ballX, state.qb.id, state.noFlags);
+  const numbering = numberCustomReceivers(state.offense, state.ballX, state.qb.id, state.noFlags, state.los);
   state.numbering = numbering;
   state.zones = buildZones(state.ballX, numbering.strong);
   if (state.los > GOAL_OPP - 18) {
@@ -100,6 +144,16 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
       z.ld = Math.min(z.ld, maxDepth);
       z.d1 = Math.min(z.d1, maxDepth);
       z.d0 = Math.min(z.d0, Math.max(0, z.d1 - 1));
+    }
+  }
+  if (state.shortYardage) {
+    const underCap = state.goalLine ? 4.5 : 6.0;
+    for (const z of Object.values(state.zones)) {
+      if (z.kind !== "deep") {
+        z.ld = Math.min(z.ld, state.goalLine ? 3.2 : 4.5);
+        z.d1 = Math.min(z.d1, underCap);
+        z.d0 = Math.min(z.d0, Math.max(0, z.d1 - 1.5));
+      }
     }
   }
 
@@ -130,7 +184,9 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
   const assigns = assignCoverage(state.coverageKey, state.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id })), numbering);
   const disguised = state.shownShell !== call.shell;
   state.disguised = disguised;
-  state.press = state.rng.chance(call.family === "C0" ? 0.65 : call.family === "C2" ? 0.35 : 0.22);
+  state.press = state.shortYardage
+    ? state.rng.chance(state.goalLine ? 0.85 : call.family === "C0" ? 0.78 : 0.55)
+    : state.rng.chance(call.family === "C0" ? 0.65 : call.family === "C2" ? 0.35 : 0.22);
 
   // Box tilt subtly adjusts LB/SS starting depth (expecting run tightens box).
   const boxShift = (runCred - 0.5) * -1.8;
@@ -142,6 +198,10 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
     if (d.pos === "LB" || (d.pos === "S" && d.role === "SS" && call.shell === "oneHigh")) {
       truePos.y = Math.max(state.los + 1.4, truePos.y + boxShift);
       showPos.y = Math.max(state.los + 1.4, showPos.y + boxShift);
+    }
+    if (state.shortYardage) {
+      applyShortYardageAlignment(truePos, d, state, a);
+      applyShortYardageAlignment(showPos, d, state, a);
     }
     d.ai = {
       assign: a,
@@ -280,6 +340,9 @@ export function createSandboxPlay(rawSpec, options = {}) {
     ballX,
     down,
     togo,
+    situationDefense: !!options.situationDefense,
+    shortYardage: !!options.shortYardage,
+    goalLine: !!options.goalLine,
     dir: spec.drop?.bootDir || 1,
     t: 0,
     presnapT: 0,
@@ -470,6 +533,8 @@ function beginLivePlay(state) {
   // Fallback runner on a run play if user switched playType to run without assigning a runner.
   if (state.isRunPlay && !state.runner) {
     state.runner = state.offense.find((p) => p.pos === "RB" || p.pos === "FB") || state.qb;
+    state.blockers = state.blockers.filter((b) => b !== state.runner);
+    state.runner.status = "live";
     state.runner.runPath = [
       { x: clamp(state.ballX + 1.6, 2, FIELD_WIDTH - 2), y: state.los + 0.5 },
       { x: clamp(state.ballX + 2.4, 2, FIELD_WIDTH - 2), y: state.los + 8 },

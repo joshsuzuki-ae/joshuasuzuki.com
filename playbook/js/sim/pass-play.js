@@ -2,7 +2,7 @@
 // defense does at the snap, and how receivers, blockers, rushers and cover men
 // move. Coverage and the rush themselves are qb/js/sim; this fills in the
 // state they expect from a play that somebody drew.
-import { FIELD_WIDTH, END_LINE_OPP } from "../../../qb/js/sim/field.js";
+import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "../../../qb/js/sim/field.js";
 import { clamp, lerp } from "../../../qb/js/sim/geom.js";
 import { hypot, exp, sin, cos } from "../../../qb/js/sim/math.js";
 import { steer, brake, moveDir } from "../../../qb/js/sim/players.js";
@@ -468,7 +468,14 @@ function planCarry(state) {
 // On his inside hip, stride for stride.
 function carry(state, d, r, dt) {
   d.faceTarget = null;
-  steer(d, r.x + r.vx * 0.3 + (r.x < state.ballX ? 0.7 : -0.7), Math.max(r.y, d.y) + r.vy * 0.3, dt, { arrive: false });
+  let ty = Math.max(r.y, d.y) + r.vy * 0.3;
+  if (state.situationDefense) {
+    if (state.los >= GOAL_OPP - 12 && (r.status === "settled" || r.vy < 2.2) && r.y >= state.los + 2) {
+      ty = r.y + 0.5;
+    }
+    ty = Math.min(ty, END_LINE_OPP - 1.4);
+  }
+  steer(d, r.x + r.vx * 0.3 + (r.x < state.ballX ? 0.7 : -0.7), ty, dt, { arrive: false });
 }
 
 const PAST = 1.2; // yards past him a man can be and still be ridden stride for stride
@@ -506,7 +513,10 @@ const UP_CLOSE = 3; // yards: a man this near his receiver at the snap has to tu
 const TURNS_IN = 0.6; // the share of his reaction time it takes him, a move he expects
 
 // Up on the line he is running a beat after the receiver comes off it.
+// At the goal line the back of the end zone caps vertical threats, so a corner
+// stays tight in phase rather than turning and sprinting out the back line.
 function turnsNow(state, d, r) {
+  if (state.situationDefense && state.goalLine) return false;
   return r.status === "route" && r.vy > 1 && r.vy > Math.abs(r.vx) && r.y > state.los - 1.5 && r.y < state.los + 5 && r.y > d.y - UP_CLOSE && r.y < d.y + PAST && state.t > r.route.delay + TURNS_IN * d.ai.react;
 }
 
@@ -534,6 +544,8 @@ function rallies(state, d, dt) {
   if (ball.throwaway || gone < d.ai.ballReact + (d.faceTarget ? 0 : 0.18)) return false;
   const left = Math.max(0.05, ball.T - gone);
   const { x, y } = ball.target;
+  // In the end zone there is no post-catch YAC — play the catch point directly.
+  if (state.situationDefense && y >= GOAL_OPP) return false;
   if (hypot(x - d.x, y - d.y) < d.attrs.speed * left + 1.5) return false;
   const at = cutOff(d, x, y, 0, AFTER_CATCH, left);
   d.faceTarget = null;
@@ -566,6 +578,7 @@ export function stepPassDefender(state, d, dt) {
     else if (state.split?.d === d) splitThem(state, d, dt);
     else if (state.phase === "live" && state.carryPlan.has(d)) carry(state, d, state.carryPlan.get(d), dt);
     else coverageStep(state, d, dt);
+    if (state.situationDefense && d.y > END_LINE_OPP - 1.0 && d.vy > 0) d.vy = 0;
     return;
   }
   if (state.phase !== "air") {

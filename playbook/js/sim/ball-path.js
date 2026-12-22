@@ -234,11 +234,13 @@ const EYES = { DL: 0.12, EDGE: 0.14, LB: 0.2, CB: 0.3, S: 0.26 };
 
 function see(state, id, { fake = false, wide = 0 } = {}) {
   const { dice, t } = state;
+  const fooledChance = state.shortYardage ? 0.3 : FOOLED;
   for (const d of state.defense) {
     const far = clamp((dist2(d, state.byId[id]) - 5) / 60, 0, 0.2);
-    const slow = fake && dice.chance(FOOLED) ? dice.range(0.2, 0.65) : 0;
+    const slow = fake && dice.chance(fooledChance) ? dice.range(0.15, state.shortYardage ? 0.35 : 0.65) : 0;
     const slowBy = d.alley?.step.to.id === id ? 0 : wide;
-    d.next = { id, at: Math.max(d.stuck || 0, t + (EYES[d.pos] ?? 0.25) + far + slow + slowBy + dice.range(0, 0.15)) };
+    const eyes = state.shortYardage ? (EYES[d.pos] ?? 0.25) * 0.65 : (EYES[d.pos] ?? 0.25);
+    d.next = { id, at: Math.max(d.stuck || 0, t + eyes + far + slow + slowBy + dice.range(0, state.shortYardage ? 0.08 : 0.15)) };
   }
 }
 

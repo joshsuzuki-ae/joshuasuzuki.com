@@ -26,6 +26,7 @@ function place(players, spots) {
     if (!s) continue;
     p.align = { dx: s.dx, dy: s.dy, onLos: s.dy === 0 };
     if (s.label) p.label = s.label;
+    if (s.pos) p.pos = s.pos;
     if (s.num !== undefined) p.num = s.num;
     if (s.archetype) p.archetype = s.archetype;
   }
@@ -74,20 +75,21 @@ function buildSb49Play() {
 }
 
 // 2. Super Bowl LII — PHI vs NE, 4th & Goal at NE 1, 0:38 Q2 ("Philly Special")
+// Verified 12 personnel: Foles (#9), Clement (#30), Burton (#88), Ertz (#86), Torrey Smith (#82), Alshon Jeffery (#17).
 function buildSb52PhillySpecial() {
-  const players = place(buildPersonnelPlayers("11", "gun"), {
+  const players = place(buildPersonnelPlayers("12", "gun"), {
     p5: { dx: 2, dy: -1, num: 9, archetype: "starterQb" },
     p6: { dx: 0, dy: -5, num: 30, archetype: "balancedBack" },
     p7: { dx: -5, dy: -2, num: 88, archetype: "moveTe" },
-    p8: { dx: -12, dy: 0, num: 82, archetype: "speedWr" },
-    p9: { dx: 14, dy: 0, num: 17, archetype: "possessionWr" },
-    p10: { dx: -8, dy: -1, num: 13, archetype: "possessionWr" },
+    p8: { dx: -8, dy: -1, num: 86, archetype: "blockingTe" },
+    p9: { dx: -12, dy: 0, num: 82, archetype: "speedWr" },
+    p10: { dx: 14, dy: 0, num: 17, archetype: "possessionWr" },
   });
   return normalizePlay({
     id: "coach_sb52_philly_special",
     name: "Philly Special (PHI)",
     tags: ["situation", "goal-line", "trick", "pass"],
-    personnel: "11",
+    personnel: "12",
     playType: "pass",
     drop: { style: "quick", bootDir: 1 },
     protection: { slide: 1 },
@@ -98,9 +100,9 @@ function buildSb52PhillySpecial() {
       p5: route([[5, 1, "run"], [11, 5, "sit"]], 0.35),
       p6: carry([[-2, -5], [-6, -4], [-9, -1]]),
       p7: carry([[-3, -6], [2, -6], [7, -5]]),
-      p8: route([[-10, 4, "cut"], [-1, 7, "sit"]]),
-      p9: route([[13, 3, "cut"], [6, 8, "run"]]),
-      p10: block("passPro"),
+      p8: block("passPro"),
+      p9: route([[-10, 4, "cut"], [-1, 7, "sit"]]),
+      p10: route([[13, 3, "cut"], [6, 8, "run"]]),
     },
     ballGraph: {
       snapTo: "p6",
@@ -108,7 +110,7 @@ function buildSb52PhillySpecial() {
       entryNode: "b1",
       nodes: [
         give("b1", "pitch", "p6", "p7", 1),
-        { id: "n_pass", actorId: "p7", kind: "pass", reads: ["p5", "p8", "p9"], hotId: "p5", checkdownId: "p8" },
+        { id: "n_pass", actorId: "p7", kind: "pass", reads: ["p5", "p9", "p10"], hotId: "p5", checkdownId: "p9" },
       ],
       edges: [],
     },
@@ -116,10 +118,11 @@ function buildSb52PhillySpecial() {
 }
 
 // 3. Super Bowl LVIII — KC vs SF, 1st & Goal at SF 3, 0:06 OT ("Tom & Jerry")
+// Verified Tiger 12 personnel: Mahomes (#15), McKinnon (#1), Kelce (#87), Gray (#83), Rice (#4), Hardman (#12).
 function buildSb58TomAndJerry() {
   const players = place(buildPersonnelPlayers("12", "gun"), {
     p5: { dx: 0, dy: -5, num: 15, archetype: "dualThreatQb" },
-    p6: { dx: 2, dy: -5, num: 10, archetype: "balancedBack" },
+    p6: { dx: 2, dy: -5, num: 1, archetype: "balancedBack" },
     p7: { dx: 4, dy: 0, num: 87, archetype: "moveTe" },
     p8: { dx: 6, dy: -1, num: 83, archetype: "moveTe" },
     p9: { dx: -13, dy: 0, num: 4, archetype: "speedWr" },
@@ -165,14 +168,15 @@ function buildSb58TomAndJerry() {
 }
 
 // 4. Super Bowl XXXIV — TEN vs STL, 1st & Goal at STL 10, 0:06 Q4 ("One Yard Short")
+// Wycheck (#89) clears the middle seam to open the quick slant behind him for Kevin Dyson (#87).
 function buildSb34OneYardShort() {
   const players = place(buildPersonnelPlayers("11", "gun"), {
     p5: { dx: 0, dy: -5, num: 9, archetype: "dualThreatQb" },
     p6: { dx: -2, dy: -5, num: 27, archetype: "powerBack" },
-    p7: { dx: 4, dy: -1, num: 89, archetype: "moveTe" },
+    p7: { dx: 4.5, dy: -1, num: 89, archetype: "moveTe" },
     p8: { dx: -9, dy: -1, num: 85, archetype: "speedWr" },
     p9: { dx: -16, dy: 0, num: 81, archetype: "possessionWr" },
-    p10: { dx: 15, dy: 0, num: 87, archetype: "speedWr" },
+    p10: { dx: 11.5, dy: 0, num: 87, archetype: "speedWr" },
   });
   return normalizePlay({
     id: "coach_sb34_one_yard_short",
@@ -180,7 +184,7 @@ function buildSb34OneYardShort() {
     tags: ["situation", "last-seconds", "pass"],
     personnel: "11",
     playType: "pass",
-    drop: { style: "quick", bootDir: 1 },
+    drop: { style: "3step", bootDir: 1 },
     protection: { slide: 1 },
     players,
     presnap: [],
@@ -188,22 +192,24 @@ function buildSb34OneYardShort() {
       ...line("passPro"),
       p5: { role: "passer" },
       p6: block("passPro"),
-      p7: route([[5, 6, "cut"], [11, 13, "run"]]),
-      p8: route([[-8, 6, "cut"], [-3, 12, "sit"]]),
-      p9: route([[-15, 8, "cut"], [-13, 14, "sit"]]),
-      p10: route([[13, 4, "cut"], [4, 9, "run"], [0, 12, "run"]]),
+      p7: route([[4.5, 5, "run"], [5.5, 11.5, "run"]]),
+      p8: route([[-9, 6, "run"], [-4, 12, "run"]]),
+      p9: route([[-16, 6, "run"], [-15, 12, "run"]]),
+      p10: route([[10.5, 3.2, "cut"], [4.5, 7.2, "run"], [-1, 9.8, "run"]]),
     },
     ballGraph: {
       snapTo: "p5",
       snapKind: "gun",
       entryNode: "n_pass",
-      nodes: [{ id: "n_pass", actorId: "p5", kind: "pass", reads: ["p10", "p7", "p8", "p9"], hotId: "p10", checkdownId: "p8" }],
+      nodes: [{ id: "n_pass", actorId: "p5", kind: "pass", reads: ["p10", "p7", "p8", "p9"], hotId: "p10", checkdownId: "p7" }],
       edges: [],
     },
   });
 }
 
-// 5. Super Bowl XVII — WAS vs MIA, 4th & 1 at MIA 43, 10:28 Q4 ("70 Chip")
+// 5. Super Bowl XVII — WAS vs MIA, 4th & 1 at MIA 43, 10:10 Q4 ("I-Left Tight Wing 70 Chip")
+// Verified 3-TE heavy goal-line (23) personnel: Theismann (#7), Riggins (#44), Wonsley (#39),
+// Don Warren (#85, backside right TE), Clint Didier (#86, motion wing TE), Rick "Doc" Walker (#88, play-side left TE).
 function buildSb17SeventyChip() {
   const players = place(buildPersonnelPlayers("22", "under"), {
     p5: { dx: 0, dy: -1, num: 7, archetype: "starterQb" },
@@ -211,11 +217,11 @@ function buildSb17SeventyChip() {
     p7: { dx: 0, dy: -4, num: 39, archetype: "powerBack" },
     p8: { dx: 3, dy: 0, num: 85, archetype: "blockingTe" },
     p9: { dx: -4, dy: -1, num: 86, archetype: "blockingTe" },
-    p10: { dx: -14, dy: 0, num: 87, archetype: "possessionWr" },
+    p10: { dx: -3, dy: 0, pos: "TE", label: "W", num: 88, archetype: "blockingTe" },
   });
   return normalizePlay({
     id: "coach_sb17_70_chip",
-    name: "I-Right 70 Chip (WAS)",
+    name: "I-Left Tight Wing 70 Chip (WAS)",
     tags: ["situation", "4th-short", "run"],
     personnel: "22",
     playType: "run",
@@ -236,11 +242,11 @@ function buildSb17SeventyChip() {
     assignments: {
       ...line("runDrive", -1),
       p5: { role: "passer" },
-      p6: carry([[-2, -4], [-4, 0], [-6, 12]]),
+      p6: carry([[-3.5, -4], [-5.5, 0], [-7, 12]]),
       p7: block("pullLead", -1),
       p8: block("runDrive", -1),
       p9: block("runDrive", -1),
-      p10: block("stalk", 0),
+      p10: block("runDrive", -1),
     },
     ballGraph: {
       snapTo: "p5",
@@ -248,7 +254,7 @@ function buildSb17SeventyChip() {
       entryNode: "n_handoff",
       nodes: [
         { id: "n_handoff", actorId: "p5", kind: "transfer", mode: "handoff", toId: "p6", timing: { afterSec: 0.36 } },
-        { id: "n_run", actorId: "p6", kind: "run", runPath: [{ dx: -4, dy: 0 }, { dx: -6, dy: 12 }] },
+        { id: "n_run", actorId: "p6", kind: "run", runPath: [{ dx: -5.5, dy: 0 }, { dx: -7, dy: 12 }] },
       ],
       edges: [{ from: "n_handoff", to: "n_run", on: "complete" }],
     },
@@ -445,7 +451,7 @@ export const REAL_SITUATIONS = [
       callName: "Philly Special",
       worked: true,
       realSummary: "Direct snap to RB Corey Clement, reverse pitch to TE Trey Burton, and a 1-yard TD pass to a wide-open QB Nick Foles (PHI led 22–12 at half and won 41–33).",
-      drawingNote: "Defensive coverage and pre-snap alignment (Nick Foles starts set behind RT rather than walking up mid-shift).",
+      drawingNote: "12 personnel (Ertz #86, Burton #88, Smith #82, Jeffery #17, Clement #30, Foles #9); Foles starts set behind RT rather than walking up mid-shift.",
       play: buildSb52PhillySpecial(),
     },
   },
@@ -481,7 +487,7 @@ export const REAL_SITUATIONS = [
       callName: "Tom & Jerry (Corndog Motion)",
       worked: true,
       realSummary: "Mecole Hardman zipped inside then whipped back to the right flat at the snap, catching a 3-yard walk-off TD from Patrick Mahomes at 0:03 OT (KC won 25–22).",
-      drawingNote: "Backside route and San Francisco's red-zone man coverage.",
+      drawingNote: "Tiger 12 personnel (McKinnon #1, Kelce #87, Gray #83, Hardman #12), backside route, and San Francisco's red-zone man coverage.",
       play: buildSb58TomAndJerry(),
     },
   },
@@ -532,7 +538,7 @@ export const REAL_SITUATIONS = [
     offenseScore: 13,
     defenseScore: 17,
     quarter: "Q4",
-    clock: "10:28",
+    clock: "10:10",
     down: 4,
     togo: 1,
     los: 57,
@@ -550,10 +556,10 @@ export const REAL_SITUATIONS = [
     },
     coach: {
       name: "Joe Gibbs",
-      callName: "I-Right 70 Chip",
+      callName: "I-Left Tight Wing 70 Chip",
       worked: true,
       realSummary: "After TE Clint Didier's return motion sealed the edge, John Riggins broke CB Don McNeal's tackle off left tackle for a 43-yard go-ahead TD (WAS won 27–17).",
-      drawingNote: "Backside blocks and Miami's heavy run front (modeled here as Base 4-3 Cover 1).",
+      drawingNote: "3-TE heavy goal-line package (23 personnel: Warren #85, Walker #88, Didier #86, Wonsley #39, Riggins #44) against Miami's stacked run front.",
       play: buildSb17SeventyChip(),
     },
   },
@@ -616,7 +622,7 @@ export const REAL_SITUATIONS = [
     defSetup: {
       coverageKey: "cover1",
       defPersonnel: "nickel",
-      runCred: 0.65,
+      runCred: 0.74,
       disguise: "none",
       lookNote: "Tight nickel box braced for short-yardage.",
     },
@@ -652,7 +658,7 @@ export const REAL_SITUATIONS = [
     defSetup: {
       coverageKey: "cover1",
       defPersonnel: "nickel",
-      runCred: 0.55,
+      runCred: 0.7,
       disguise: "none",
       lookNote: "Four-man rush nickel alignment with tight coverage near the sticks.",
     },
@@ -672,6 +678,8 @@ export function situationById(id) {
 }
 
 export function situationRunOptions(situation, seed) {
+  const goalLine = situation.los >= 96;
+  const shortYardage = situation.togo <= 2 || goalLine;
   return {
     seed,
     los: situation.los,
@@ -683,6 +691,9 @@ export function situationRunOptions(situation, seed) {
     disguise: situation.defSetup.disguise || "none",
     runCred: situation.defSetup.runCred,
     noFlags: false,
+    situationDefense: true,
+    shortYardage,
+    goalLine,
   };
 }
 

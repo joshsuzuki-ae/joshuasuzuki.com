@@ -5,7 +5,8 @@ import { COVERAGES } from "../qb/js/sim/defense.js";
 import { END_LINE_OPP, GOAL_OPP } from "../qb/js/sim/field.js";
 import { teamByCode } from "../qb/js/render/teams.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
-import { parsePlay, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { createBlankPlay, parsePlay, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { giveBall, matchPlayType } from "../playbook/js/app/assign.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { renderPlayFieldSvg, renderTeamChipSvg } from "../playbook/js/render/compare-svg.js";
 import {
@@ -297,4 +298,94 @@ test("runSituationMatchup runs both plays on identical seeds and defense determi
   assert.ok(a.coach.wins >= 0 && a.coach.wins <= 8);
   assert.ok(Number.isFinite(a.player.avgYards) && Number.isFinite(a.coach.avgYards));
   assert.ok(a.verdict && typeof a.verdict.summary === "string" && ["player", "coach", "tie"].includes(a.verdict.winner));
+});
+
+test("primary-source historical personnel, clocks, and play fidelity match verified game records", () => {
+  // Philly Special: 12 personnel (#9, #30, #88, #86, #82, #17 — no #13 Agholor), Foles uncovered at snap and primary target
+  const philly = situationById("sb52-philly-special");
+  assert.equal(philly.coach.play.personnel, "12");
+  const phillyNums = new Set(philly.coach.play.players.filter((p) => p.pos !== "OL").map((p) => p.num));
+  for (const num of [9, 30, 88, 86, 82, 17]) assert.ok(phillyNums.has(num), `Philly Special missing #${num}`);
+  assert.equal(phillyNums.has(13), false, "Philly Special should not include #13 Agholor");
+  const phillyState = createSandboxPlay(philly.coach.play, situationRunOptions(philly, 701));
+  const folesManDefenders = phillyState.defense.filter((d) => d.ai?.assign?.t === "man" && d.ai?.assign?.targetId === "p5");
+  assert.equal(folesManDefenders.length, 0, "Foles lined up behind RT should not draw pre-snap man coverage");
+  let folesTargets = 0, phillyThrows = 0;
+  for (const s of comparisonSeeds(40)) {
+    const out = runSandboxPlay(philly.coach.play, { ...situationRunOptions(philly, s), recordTape: false });
+    if (out.throwInfo) {
+      phillyThrows++;
+      if (out.throwInfo.targetId === "p5") folesTargets++;
+    }
+  }
+  assert.ok(phillyThrows > 0 && folesTargets / phillyThrows >= 0.75, `expected Foles to get >=75% of Philly Special throws, got ${folesTargets}/${phillyThrows}`);
+
+  // Tom & Jerry: Tiger 12 with RB #1 Jerick McKinnon
+  const tj = situationById("sb58-tom-and-jerry");
+  assert.equal(tj.coach.play.personnel, "12");
+  const tjRb = tj.coach.play.players.find((p) => p.pos === "RB");
+  assert.equal(tjRb?.num, 1, "Tom & Jerry RB must be #1 Jerick McKinnon");
+
+  // 70 Chip: 10:10 Q4, "I-Left Tight Wing 70 Chip", 3-TE heavy (23 personnel: #85, #88, #86, #39, #44)
+  const chip = situationById("sb17-70-chip");
+  assert.equal(chip.clock, "10:10");
+  assert.equal(chip.coach.callName, "I-Left Tight Wing 70 Chip");
+  const chipSkill = chip.coach.play.players.filter((p) => p.pos !== "OL");
+  assert.equal(chipSkill.filter((p) => p.pos === "TE").length, 3, "70 Chip should align 3 tight ends");
+  const chipNums = new Set(chipSkill.map((p) => p.num));
+  for (const num of [7, 44, 39, 85, 86, 88]) assert.ok(chipNums.has(num), `70 Chip missing #${num}`);
+
+  // SB34 One Yard Short: Kevin Dyson (#87, p10) is clearly the primary target
+  const sb34 = situationById("sb34-one-yard-short");
+  const counts = {};
+  let sb34Throws = 0;
+  for (const s of comparisonSeeds(60)) {
+    const out = runSandboxPlay(sb34.coach.play, { ...situationRunOptions(sb34, s), recordTape: false });
+    if (out.throwInfo?.targetId) {
+      sb34Throws++;
+      counts[out.throwInfo.targetId] = (counts[out.throwInfo.targetId] || 0) + 1;
+    }
+  }
+  assert.ok((counts.p10 || 0) / sb34Throws >= 0.45, `expected Dyson (p10) >=45% of SB34 throws, got ${JSON.stringify(counts)}`);
+});
+
+test("short-yardage defense gives realistic NFL rates: QB Sneak beats blank run and Smash does not dominate at the 1", () => {
+  const seeds = comparisonSeeds(100);
+  const blank = createBlankPlay({ name: "Blank 22 UC Run", personnel: "22", snapKind: "under" });
+  blank.playType = "run";
+  const qbSneak = createBlankPlay({ name: "QB Sneak", personnel: "22", snapKind: "under" });
+  qbSneak.playType = "run";
+  matchPlayType(qbSneak);
+  const qb = qbSneak.players.find((p) => p.pos === "QB");
+  giveBall(qbSneak, qb);
+  qbSneak.assignments[qb.id] = { role: "runner", run: { pts: [{ dx: 0, dy: 0.4 }, { dx: 0, dy: 2.5 }] } };
+
+  const winRate = (sit, play) => {
+    let w = 0;
+    for (const s of seeds) {
+      const out = runSandboxPlay(play, { ...situationRunOptions(sit, s), recordTape: false });
+      if (judgeSituationPlay(sit, out.result).won) w++;
+    }
+    return w;
+  };
+
+  for (const id of ["sb49-at-the-one", "sb52-philly-special", "sb17-70-chip", "2020-div-henne-4th-and-1", "sb56-4th-and-1"]) {
+    const sit = situationById(id);
+    const sneakPct = winRate(sit, qbSneak);
+    const blankPct = winRate(sit, blank);
+    assert.ok(sneakPct >= 60 && sneakPct <= 88, `${id}: QB Sneak ${sneakPct}% outside realistic 60..88%`);
+    assert.ok(blankPct <= 50, `${id}: Blank 22 UC Run ${blankPct}% too high`);
+    assert.ok(sneakPct - blankPct >= 20, `${id}: QB Sneak (${sneakPct}%) must clearly beat Blank Run (${blankPct}%)`);
+  }
+
+  // Goal-line Smash at sb49 stays realistic (not 81%)
+  const smash = starterPlays().find((p) => p.name === "Gun Doubles Smash");
+  const smashPct = winRate(situationById("sb49-at-the-one"), smash);
+  assert.ok(smashPct <= 60, `Gun Doubles Smash at sb49 ${smashPct}% too high`);
+
+  // Free Lab default runner never activates situationDefense flags
+  const freeState = createSandboxPlay(smash, { seed: 701, coverage: "cover1" });
+  assert.equal(freeState.situationDefense, false);
+  assert.equal(freeState.shortYardage, false);
+  assert.equal(freeState.goalLine, false);
 });
