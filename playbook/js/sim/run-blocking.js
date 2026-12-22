@@ -10,6 +10,18 @@ import { pursue } from "./ball-carrier.js";
 
 const ENGAGE = 1.1; // yards apart when a block locks up
 const PULLERS_MAX = 3; // more in-line pullers than this and the line is reaching, not pulling
+const PULL_FROM = 1.6; // yards from the hole a man on the line has to be to pull to it, not just lead into it
+const PULL_DEPTH = 1.3; // how far behind the line he runs, to clear the men who stay
+const PULL_SPEED = 6.2; // yards a second, so that he can still turn
+const LEAD_BOOST = 0.35; // a blocker on the move hits harder
+const DOWN_BOOST = 0.8; // and one blocking down has the angle on his man
+const TURN_UP = 0.3; // seconds short of the hole he turns up into it
+const PULL_SEES = 3; // yards from his man he stops running flat and goes at him
+const PULL_HIT = 1.4; // and hits him from: both are on the move, so it is a longer reach
+const PULL_BEHIND = 13; // yards behind the hole a linebacker can be and still be his to meet there
+const PULL_LINEMAN = 4; // and a lineman
+const KICK_IN = 0.5; // how far inside the hole
+const KICK_OUT = 3.6; // and outside it the end he kicks out can be lined up
 
 // How a rep goes on average: `push` is yards a second the blocker drives his
 // man (negative: gets driven back), `hold` is seconds before the man sheds.
@@ -120,19 +132,21 @@ const CHASE = 0.8; // what each yard he has to make up on a man already past him
 // Order-preserving match of the men on the line to the men in the box, so no
 // blocker crosses another's face and the defender left free is the one
 // furthest from the play.
-function matchLine(line, box, hit) {
+function matchLine(line, box, hit, kick) {
   const n = line.length;
   const m = box.length;
   const cost = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
   const how = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
   cost[0][0] = 0;
   const freeCost = (d) => {
+    if (d === kick) return 0;
     const off = Math.abs(d.x - hit.x);
     if (d.fit.level !== "front") return Math.max(1.6, 6.2 - 0.5 * off);
     // The end away from the play is the lineman to leave: he has the furthest to come.
     return (d.x - hit.x) * hit.side > -1 ? 10 : Math.max(2.8, 9 - 0.9 * off);
   };
   const pairCost = (L, d) => {
+    if (d === kick) return Infinity;
     const dx = Math.abs(d.x - L.lane);
     if (d.fit.level === "front") {
       // A man already between him and the hole has the block; one who has to
@@ -194,6 +208,18 @@ function tradeUp(state, line) {
   }
 }
 
+// With a man pulling to the hole the rest block down: the one with the angle,
+// on the hole side of a lineman, takes him from the one he would beat across.
+function blockDown(state, line) {
+  const { side } = state.hit;
+  for (const own of line) {
+    const d = own.job && state.byId[own.job.id];
+    if (!d || d.fit.level !== "front" || (d.x - own.x) * side < 0.2) continue;
+    const angle = line.find((b) => (b.x - d.x) * side > 0.2 && (b.x - d.x) * side < 1.6 && !(b.job && state.byId[b.job.id].fit.level === "front"));
+    if (angle) [own.job, angle.job] = [angle.job, own.job];
+  }
+}
+
 export function planRunBlocks(state) {
   const { los, ballX, runner } = state;
   const cross = crossingPoint(runner.runPath, los + 1, runner);
@@ -229,20 +255,38 @@ export function planRunBlocks(state) {
   const reaching = pullers.length > PULLERS_MAX;
   if (reaching) line.push(...pullers.splice(0));
 
+  // Men who pull get there nearest first. The end just outside the hole is
+  // left for the first of them to kick out.
+  const { side } = state.hit;
+  const away = (b) => (cross.x - b.x) * side;
+  pullers.sort((a, b) => away(a) - away(b));
+  let kick = null;
+  if (pullers.some((b) => away(b) > PULL_FROM)) {
+    for (const d of state.defense) {
+      const out = (d.x - cross.x) * side;
+      if (d.fit.level === "front" && !d.fit.blitz && out > -KICK_IN && out < KICK_OUT && (!kick || out > (kick.x - cross.x) * side)) kick = d;
+    }
+  }
+
+  state.gap = !!kick;
   const box = state.defense.filter((d) => d.fit.level === "front" || d.fit.level === "second");
   box.sort((a, b) => a.x - b.x);
   const lanes = line.map((b) => ({ b, lane: b.x + dirOf(b) * (reaching ? 1.2 : 0.6), edge: b.pos !== "OL" || b.label === "LT" || b.label === "RT" }));
   lanes.sort((a, b) => a.lane - b.lane);
-  for (const [b, d] of matchLine(lanes, box, state.hit)) give(b, d);
+  for (const [b, d] of matchLine(lanes, box, state.hit, kick)) give(b, d);
   tradeUp(state, line);
+  if (kick) blockDown(state, line);
 
   // Pullers and lead blockers take who is left, nearest the hole first.
   const loose = state.defense.filter((d) => !taken.has(d.id) && d.fit.level !== "deep");
   loose.sort((a, b) => Math.abs(a.x - cross.x) + 0.3 * (a.y - los) - (Math.abs(b.x - cross.x) + 0.3 * (b.y - los)));
+  if (kick) loose.unshift(...loose.splice(loose.indexOf(kick), 1));
   for (const b of [...leads, ...pullers]) {
-    const d = loose.shift() || null;
-    give(b, d && Math.abs(d.x - cross.x) < 9 ? d : null);
     b.lead = true;
+    b.pulling = b.y > los - 2 && away(b) > PULL_FROM;
+    const his = (d) => (b.pulling ? d.fit.level !== "wide" && (d.x - cross.x) * side > -(d.fit.level === "front" ? PULL_LINEMAN : PULL_BEHIND) : Math.abs(d.x - cross.x) < 9);
+    const i = loose.findIndex(his);
+    give(b, i < 0 ? null : loose.splice(i, 1)[0]);
   }
   // Receivers take the nearest man off the line, closest pair first: the corner
   // over them, or a linebacker nobody else has.
@@ -305,6 +349,38 @@ function nextMan(state, b, c) {
   return best;
 }
 
+// Pulling: a step back, flat behind the line to the hole, then up through it.
+// Whoever has come through in his way is the man he blocks.
+function pull(state, b, d, c, dt) {
+  const { side } = state.hit;
+  let meet = null;
+  let md = PULL_SEES;
+  for (const o of state.defense) {
+    if (o.engagedBy || o.down > 0 || (o !== d && ((o.x - b.x) * side < 0.2 || o.y > state.los + 0.3))) continue;
+    const dist = hypot(o.x - b.x, o.y - b.y);
+    if (dist < PULL_HIT) {
+      b.pulling = false;
+      const pair = engage(state, b, o, { runHeavy: state.runCred, boost: LEAD_BOOST });
+      if ((o.x - state.hit.x) * side > -KICK_OUT) pair.kick = side;
+      return;
+    }
+    if (dist < md) {
+      md = dist;
+      meet = o;
+    }
+  }
+  if (meet) {
+    const lead = Math.min(0.4, md / 8);
+    steer(b, meet.x + meet.vx * lead, meet.y + meet.vy * lead, dt, { arrive: false });
+    return;
+  }
+  if ((state.hit.x - b.x) * side < TURN_UP * b.vx * side || ((c.x - b.x) * side > 0.5 && c.y > state.los - 2)) {
+    b.pulling = false;
+    b.lookAt = 0;
+  }
+  steer(b, b.x + side * 1.8, state.los - PULL_DEPTH, dt, { speedFrac: Math.min(1, PULL_SPEED / b.attrs.speed), arrive: false });
+}
+
 export function stepRunBlocker(state, b, c, dt) {
   if (b.pair) return; // stepPairs moves him
   if (b.recoverAt && state.t < b.recoverAt) {
@@ -312,6 +388,10 @@ export function stepRunBlocker(state, b, c, dt) {
     return;
   }
   let d = b.job && state.byId[b.job.id];
+  if (b.pulling) {
+    pull(state, b, d, c, dt);
+    return;
+  }
   const gone = !d || d.down > 0 || (d.engagedBy && d.engagedBy !== b.id) || (b.beatenBy === d.id) || hypot(d.x - c.x, d.y - c.y) + 0.5 < hypot(d.x - b.x, d.y - b.y);
   if (gone && state.t > (b.lookAt || 0)) {
     b.lookAt = state.t + 0.2;
@@ -333,15 +413,10 @@ export function stepRunBlocker(state, b, c, dt) {
   }
   const dist = hypot(d.x - b.x, d.y - b.y);
   if (dist < ENGAGE && !d.engagedBy) {
-    engage(state, b, d, { runHeavy: state.runCred, boost: b.lead ? 0.35 : 0 });
+    engage(state, b, d, { runHeavy: state.runCred, boost: b.lead ? LEAD_BOOST : state.gap && (b.x - d.x) * state.hit.side > 0 ? DOWN_BOOST : 0 });
     return;
   }
   const crack = b.pos === "WR" && d.fit.level !== "wide";
-  if (b.lead && b.y < state.los - 0.2 && Math.abs(b.x - state.hit.x) > 1.6 && b.pos === "OL") {
-    // Pulling: flat behind the line to the hole, then up through it.
-    steer(b, state.hit.x, Math.min(state.los - 0.9, b.y), dt, { arrive: false });
-    return;
-  }
   if (crack && c.y < state.los) {
     // The man is on his way to the hole, so that is where to hit him.
     steer(b, (d.x + state.hit.x) / 2, (d.y + state.los + d.fit.fill) / 2, dt, { arrive: false });
@@ -374,7 +449,8 @@ export function stepPairs(state, c, dt) {
     const toLane = clamp(laneX - d.x, -1, 1);
     const past = c.y > d.y + 0.5;
     const flow = (b.assignSpec?.block?.dir || 0) * (b.pos === "WR" ? 0 : past ? 0 : 0.7);
-    const wantX = flow + toLane * (0.45 - 0.3 * clamp(p.push, -1, 1));
+    // One who is kicked out goes away from the hole, not toward it.
+    const wantX = p.kick && c.y < state.los + 2 ? p.kick * (0.5 + 0.4 * clamp(p.push, -1, 1)) : flow + toLane * (0.45 - 0.3 * clamp(p.push, -1, 1));
     const wantY = past ? 0.4 : p.push;
     const ease = Math.min(1, dt * 7);
     d.vx += (wantX - d.vx) * ease;
@@ -405,7 +481,32 @@ const BUMP = 1.5; // how fast that takes away the speed he is running into the m
 // back slides off his own blockers and the men they hold instead of running
 // through them. A free defender on the back is a tackle, not a bump.
 export function makeRoom(state, c, dt) {
-  const men = state.inTheWay || (state.inTheWay = [...state.offense.filter((o) => o !== state.qb || o === c), ...state.defense]);
+  apart(state.inTheWay || (state.inTheWay = [...state.offense.filter((o) => o !== state.qb || o === c), ...state.defense]), c, dt);
+}
+
+const POCKET = 5; // yards either side of the ball a man leaving the backfield still has linemen to get around
+
+// On a pass that goes for the men in the pocket and, apart from them, for the
+// men in coverage, but not for receivers who cross.
+export function makePocketRoom(state, dt) {
+  const men = state.pocket || (state.pocket = []);
+  men.length = 0;
+  for (const b of state.blockers) {
+    const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
+    b.goTo = r && r.rush.phase === "approach" ? r.x : null;
+    men.push(b);
+  }
+  for (const r of state.receivers) if (r.status === "check" || (r.y < state.los && Math.abs(r.x - state.ballX) < POCKET)) men.push(r);
+  for (const d of state.rushers) men.push(d);
+  apart(men, null, dt);
+  men.length = 0;
+  for (const d of state.defense) if (!d.rush) men.push(d);
+  apart(men, null, dt);
+}
+
+const locked = (b, d) => (b.pair ? b.pair === d.pair : !!d.rush && d.rush.phase === "engaged" && d.rush.blockerId === b.id);
+
+function apart(men, c, dt) {
   for (let i = 0; i < men.length; i++) {
     const a = men[i];
     if (a.down > 0) continue;
@@ -417,11 +518,17 @@ export function makeRoom(state, c, dt) {
       const d2 = dx * dx + dy * dy;
       const back = a === c || b === c;
       const room = back ? BACK : BODY;
-      if (d2 >= room * room || (a.pair && a.pair === b.pair)) continue;
+      if (d2 >= room * room || (a.side !== b.side && locked(a, b))) continue;
       if (back && a.side !== b.side && !(a === c ? b : a).pair) continue;
       const dist = Math.sqrt(d2);
-      const nx = dist > 0.02 ? dx / dist : 1;
-      const ny = dist > 0.02 ? dy / dist : 0;
+      let nx = dist > 0.02 ? dx / dist : 1;
+      let ny = dist > 0.02 ? dy / dist : 0;
+      // Two blockers in each other's way go by toward their own men.
+      const order = a.goTo == null && b.goTo == null ? 0 : (b.goTo ?? b.x) - (a.goTo ?? a.x);
+      if (order * dx < 0) {
+        nx = -Math.sign(dx);
+        ny = 0;
+      }
       const give = Math.min(room - dist, (back ? BACK_GIVES : GIVES) * dt);
       const mine = !back ? 0.5 : a === c ? 0.75 : 0.25;
       a.x -= nx * give * mine;

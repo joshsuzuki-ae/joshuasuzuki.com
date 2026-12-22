@@ -28,7 +28,7 @@ import { checkPlayLegality, checkLivePassLegality } from "./nfl-rules.js";
 import { compileCustomRoute } from "./custom-routes.js";
 import { createPasserAi, passerAiStep } from "./passer-ai.js";
 import { startCarry, stepCarrier, tryTackles, pursue, outOrScored } from "./ball-carrier.js";
-import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, escort } from "./run-blocking.js";
+import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, makePocketRoom, escort } from "./run-blocking.js";
 import { setUpDefense, setUpDrop, stepPassDefender, stepReceiver, stepPassBlocker, stepDropback } from "./pass-play.js";
 
 export const DT = 1 / 60;
@@ -581,6 +581,10 @@ function exchange(state, dt) {
   state.ball.state = "carried";
 }
 
+// How closely the back keeps to his path: as drawn in the backfield, less
+// once he picks his hole, and hardly at all once he is through it.
+const PATH = { back: 5, hole: 2.4, through: 0.5 };
+
 // Live 60 Hz physics for run plays: the exchange, the blocks, the fits, and the
 // back reading his lane off all of it.
 function stepLiveRun(state, dt) {
@@ -595,7 +599,7 @@ function stepLiveRun(state, dt) {
     while (runner.runIdx < path.length - 1 && (hypot(path[runner.runIdx].x - runner.x, path[runner.runIdx].y - runner.y) < 1.2 || runner.y > path[runner.runIdx].y + 0.2)) runner.runIdx += 1;
     const wp = path[runner.runIdx];
     const through = runner.y > state.los + 0.8;
-    const guide = through && runner.y > wp.y ? null : { x: wp.x, y: Math.max(wp.y, runner.y + 0.5), w: through ? 0.5 : 2.4 };
+    const guide = through && runner.y > wp.y ? null : { x: wp.x, y: Math.max(wp.y, runner.y + 0.5), w: through ? PATH.through : wp.y < state.los - 0.5 ? PATH.back : PATH.hole };
     // He is patient to the line and hits it once he is there.
     runWithIt(state, runner, dt, { guide, pace: runner.y < state.los - 2 ? 0.86 : 1 });
     if (state.phase === "dead") return;
@@ -656,6 +660,7 @@ function stepLivePass(state, dt) {
     stepPassDefender(state, d, dt);
     integrate(d, dt);
   }
+  makePocketRoom(state, dt);
   state.pressure = pressureRead(state);
 
   if (state.phase === "live") {
@@ -762,6 +767,7 @@ function stepYac(state, dt) {
     else pursue(state, d, c, dt);
     integrate(d, dt);
   }
+  makeRoom(state, c, dt);
   tryTackles(state, c);
 }
 

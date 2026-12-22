@@ -339,6 +339,59 @@ test("Runs: nobody runs through his own men", () => {
   }
 });
 
+// A counter to the right: a guard and a tight end pull, everybody else blocks down.
+function counterRight() {
+  const play = createBlankPlay({ personnel: "12", snapKind: "gun" });
+  const at = (label) => play.players.find((p) => p.label === label);
+  play.playType = "run";
+  for (const p of play.players) if (p.pos !== "QB") play.assignments[p.id] = { role: "block", block: p.pos === "WR" ? { kind: "stalk", dir: 0 } : { kind: "runDrive", dir: -1 } };
+  for (const label of ["LG", "U"]) play.assignments[at(label).id] = { role: "block", block: { kind: "pullLead", dir: 1 } };
+  play.assignments[at("RB").id] = { role: "runner", run: { pts: [[-3, -4], [1, -2.5], [3.5, 0.5], [4.5, 9]].map(([dx, dy]) => ({ dx, dy })) } };
+  return play;
+}
+
+test("Runs: men on Pull & Lead leave the line and get to the hole, and the run still gains", () => {
+  const play = counterRight();
+  for (const coverage of COVERAGE_KEYS) {
+    const st = createSandboxPlay(play, { coverage, seed: 1003 });
+    const pullers = st.offense.filter((p) => play.assignments[p.id].block?.kind === "pullLead");
+    const far = new Map(pullers.map((p) => [p, 0]));
+    while (st.phase !== "dead" && st.t < 1.5) {
+      stepSandboxPlay(st);
+      for (const p of pullers) far.set(p, Math.max(far.get(p), p.x - p.home.x));
+    }
+    for (const [p, yards] of far) assert.ok(yards > 2, `${coverage}: ${p.label} goes ${yards.toFixed(1)} yards toward the hole`);
+  }
+  const yards = snaps(play, 15).map((s) => s.result.yards);
+  assert.ok(mean(yards) > 3 && mean(yards) < 5.5, `average ${mean(yards)}`);
+});
+
+test("Passes: no two pass blockers stand on one spot for a second", () => {
+  let both = 0;
+  let all = 0;
+  for (const play of [...PASS_STARTERS, createBlankPlay({ personnel: "11" })]) {
+    for (const st of snaps(play, 2)) {
+      const ids = new Set(st.blockers.map((b) => b.id));
+      const run = {};
+      let longest = 0;
+      for (const f of st.tape) {
+        if (f.phase === "presnap") continue;
+        const men = f.offense.filter((o) => ids.has(o.id));
+        for (let i = 0; i < men.length; i++) {
+          for (let j = i + 1; j < men.length; j++) {
+            const pair = men[i].id + men[j].id;
+            run[pair] = Math.hypot(men[i].x - men[j].x, men[i].y - men[j].y) < 0.5 ? (run[pair] || 0) + 1 : 0;
+            longest = Math.max(longest, run[pair]);
+          }
+        }
+      }
+      all += 1;
+      if (longest >= 30) both += 1;
+    }
+  }
+  assert.ok(both / all < 0.03, `${both} of ${all} snaps`);
+});
+
 test("Passes: an untouched New Play is playable: go routes hit some coverages, lose to others, and he is not sacked all day", () => {
   const list = snaps(createBlankPlay({ personnel: "11" }), 9);
   const kind = (from, k) => share(from, (s) => s.result.kind === k);
