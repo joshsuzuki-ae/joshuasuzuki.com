@@ -46,7 +46,7 @@ export function wirePlays({ library, show }) {
   const starters = new Map(starterPlays().map((p) => [p.id, p]));
   let toastTimer = 0;
   let toastAction = null;
-  let clashNote = "";
+  let kept = null;
   let retry = 0;
   const late = new Set();
 
@@ -63,29 +63,32 @@ export function wirePlays({ library, show }) {
 
   function say(text, { label = "", action = null, ms = NOTE_MS } = {}) {
     clearTimeout(toastTimer);
-    if (clashNote && !action) [label, action] = ["OK", hideToast];
+    if (kept && !action) [label, action] = kept.action ? ["Bring it back", kept.action] : ["OK", hideToast];
     toastAction = action;
-    setText(dom.toastText, clashNote && text !== clashNote ? `${clashNote} ${text}` : text);
+    setText(dom.toastText, kept ? `${kept.text} ${text}`.trim() : text);
     setText(dom.toastAction, label);
     dom.toastAction.hidden = !action;
     dom.toast.hidden = false;
-    toastTimer = setTimeout(hideToast, clashNote ? UNDO_MS : ms);
+    toastTimer = setTimeout(hideToast, kept ? UNDO_MS : ms);
   }
 
-  // Two versions of a play being kept is never lost under the next small note.
-  function sayClash(text) {
-    clashNote = clashNote ? `${clashNote} ${text}` : text;
-    say(clashNote);
+  // Says something the next small note is added to and does not replace: that
+  // two versions of a play were kept, or with `action`, that a play is gone and
+  // can be brought back. Only the last play gone has the button.
+  function sayAndKeep(text, action = null) {
+    const joins = kept && !(action && kept.action);
+    kept = { text: joins ? `${kept.text} ${text}` : text, action: action || kept?.action || null };
+    say("");
   }
 
   function hideToast() {
     // Nobody has read it yet if the tab is behind another one.
-    if (clashNote && document.hidden) {
+    if (kept && document.hidden) {
       toastTimer = setTimeout(hideToast, UNDO_MS);
       return;
     }
     clearTimeout(toastTimer);
-    clashNote = "";
+    kept = null;
     toastAction = null;
     dom.toast.hidden = true;
   }
@@ -136,8 +139,8 @@ export function wirePlays({ library, show }) {
   // Everything needed to put a play back exactly as it is now.
   const snapshot = () => ({ id: app.playId, spec: clonePlay(app.spec), changed: app.changed, entry: library.get(app.playId) });
 
-  // `kept` is what Undo can still bring back once this play is open.
-  function open(ids, kept = []) {
+  // `gone` is what Undo can still bring back once this play is open.
+  function open(ids, gone = []) {
     const id = ids.find((i) => library.has(i) || starters.has(i));
     const source = library.get(id)?.play || starters.get(id) || starters.values().next().value;
     app.playId = source.id;
@@ -145,7 +148,7 @@ export function wirePlays({ library, show }) {
     app.changed = false;
     current = opened = snapshot();
     past.length = future.length = 0;
-    past.push(...kept);
+    past.push(...gone);
     lastMerge = "";
     library.rememberPlay(source.id);
     renderList();
@@ -186,7 +189,7 @@ export function wirePlays({ library, show }) {
     }
     remember(merge);
     // Its Undo button was about the step before this one.
-    if (toastAction === undo) hideToast();
+    if (toastAction === undo) kept ? say("") : hideToast();
     if (said) say(said);
     syncButtons();
   }
@@ -237,10 +240,10 @@ export function wirePlays({ library, show }) {
 
   // A play has left the list and another one is open. Undo brings it back in its
   // turn, after anything done since, and the button in the note does at any time.
-  function offerBack(entry, text, label) {
+  function offerBack(entry, text) {
     const step = { gone: entry };
     past.push(step);
-    say(text, { label, ms: UNDO_MS, action: () => bringBack(step) });
+    sayAndKeep(text, () => bringBack(step));
     syncButtons();
   }
 
@@ -252,6 +255,7 @@ export function wirePlays({ library, show }) {
     library.flush();
     if (last) {
       open([step.gone.id], goneSteps());
+      say(`"${step.gone.play.name}" is back.`);
       return;
     }
     renderList();
@@ -313,7 +317,7 @@ export function wirePlays({ library, show }) {
     const { before, after } = shown;
     if (!after) {
       open([library.list().at(-1)?.id, before.from], goneSteps());
-      offerBack(before, `"${before.play.name}" was deleted in another tab.`, "Bring it back");
+      offerBack(before, `"${before.play.name}" was deleted in another tab.`);
       return;
     }
     const same = after.play.name === app.spec.name && sameDrawing(after.play, app.spec);
@@ -326,20 +330,20 @@ export function wirePlays({ library, show }) {
     syncButtons();
     if (same) return;
     show({});
-    if (!document.hidden && !toastAction && !clashNote) say("Updated with the changes from your other tab.");
+    if (!document.hidden && !toastAction) say("Updated with the changes from your other tab.");
   }
 
   // The play on screen goes on as the copy, with everything that can be undone.
   function takeClash({ id, name, copy, deleted }) {
     if (!copy) {
-      sayClash(`"${name}" was changed in another tab, so it was not deleted.`);
+      sayAndKeep(`"${name}" was changed in another tab, so it was not deleted.`);
     } else {
       const copyName = copy.play.name;
       if (id === app.playId) {
         relabel(id, name, { id: copy.id, name: copyName });
         library.rememberPlay(copy.id);
       }
-      sayClash(
+      sayAndKeep(
         deleted
           ? `"${name}" was deleted in another tab. Your version is kept as a new play, "${copyName}".`
           : `"${name}" was also changed in another tab, so both are kept. Your version is now "${copyName}".`
@@ -364,7 +368,7 @@ export function wirePlays({ library, show }) {
 
   // The tab is in front again: it may have slept through what others saved.
   function wake() {
-    if (clashNote) {
+    if (kept) {
       clearTimeout(toastTimer);
       toastTimer = setTimeout(hideToast, UNDO_MS);
     }
@@ -400,7 +404,7 @@ export function wirePlays({ library, show }) {
     library.flush();
     if (library.has(entry.id)) return open([entry.id]);
     open([next?.id, entry.from], goneSteps());
-    offerBack(entry, `Deleted "${entry.play.name}".`, "Undo");
+    offerBack(entry, `Deleted "${entry.play.name}".`);
   }
 
   function setMenu(on) {
@@ -425,17 +429,21 @@ export function wirePlays({ library, show }) {
 
   function importPlay() {
     let play = null;
+    let moved = 0;
     try {
-      play = snapPlay(parsePlay(dom.modalText.value));
+      const read = parsePlay(dom.modalText.value);
+      const spots = read.players.map((p) => `${p.align.dx},${p.align.dy}`);
+      play = snapPlay(read);
+      moved = play.players.filter((p, i) => `${p.align.dx},${p.align.dy}` !== spots[i]).length;
     } catch (err) {
       dom.modalStatus.classList.add("is-trouble");
       setText(dom.modalStatus, `${err.message} Nothing was changed.`);
       return;
     }
-    play.name = uniqueName(play.name, library.names());
+    play.name = uniqueName(play.name, new Set([...library.names(), ...[...starters.values()].map((s) => s.name)]));
     dom.modal.close();
     addOwn(play);
-    say(`Imported "${play.name}".`);
+    say(`Imported "${play.name}".${moved ? ` Players stand on whole yards here, so ${moved === 1 ? "one of them" : `${moved} of them`} moved to the nearest one.` : ""}`);
   }
 
   async function copyPlay() {
@@ -451,9 +459,9 @@ export function wirePlays({ library, show }) {
 
   dom.select.addEventListener("change", () => {
     const id = dom.select.value;
-    hideToast();
+    if (!kept) hideToast();
     library.flush();
-    open([id]);
+    open([id], goneSteps());
   });
   $("[data-new-play]").addEventListener("click", newPlay);
   dom.undo.addEventListener("click", undo);
