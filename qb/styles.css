@@ -1844,6 +1844,29 @@ html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
   }
 }
 
+@media (max-width: 680px) and (min-height: 460px) {
+  .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) {
+    height: calc(100svh - 52px);
+    gap: 6px;
+  }
+  .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .stage {
+    flex: 1 1 0;
+    aspect-ratio: auto;
+    height: auto;
+    min-height: 180px;
+    max-height: none;
+  }
+  .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .hint.coach {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    line-height: 1.3;
+  }
+  .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .keyline,
+  .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .dock {
+    flex: 0 0 auto;
+  }
+}
+
 /* The summaries keep their buttons in view whatever the screen's height. */
 .summary {
   --sheet: var(--surface);

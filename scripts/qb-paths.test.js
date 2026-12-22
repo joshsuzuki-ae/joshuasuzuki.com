@@ -259,6 +259,7 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
   assert.doesNotMatch(bCss, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "broadcast.css depends on no game-specific classes");
   assert.deepEqual([...bJs.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["./ui/dom.js", "./situation-words.js"]);
   assert.match(bJs, /el\.tabIndex = -1[\s\S]*el\.focus\(\{ preventScroll: true \}\)/, "opening Situations focuses the list container");
+  assert.match(bCss, /\.tv-back:focus-visible\s*\{[^}]*outline-offset:\s*-8px/, "Back button focus ring stays clear of the paper beside it");
 
   const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
@@ -300,6 +301,11 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   assert.match(mainSrc, /const back = \(\) => \(activeGame\(\) \? closeOverlay\(\) : showMenu\(\)\);/, "Situations Back returns to an active game directly");
   assert.match(mainSrc, /\["scroll", "click", "toggle"\]/, "More cue updates on scroll, click, and Credits details toggle");
   assert.match(mainSrc, /your QB drops and reads on his own/, "first Daily snap explains snap, auto-drop/reads, and throw at the line");
+  assert.match(mainSrc, /RPO: \$\{snapHow\}, then read the ringed defender/, "RPO first snap tells the player to read the ringed defender");
+  assert.match(mainSrc, /Shovel option: \$\{snapHow\}, then read the ringed defender/, "shovel first snap tells the player to read the ringed defender");
+  assert.match(mainSrc, /Option: \$\{snapHow\}, then read the ringed defender/, "option first snap tells the player to read the ringed defender");
+  assert.match(styles, /\.stage-col:where\(:has\(> \.hint\.coach:not\(:empty\)\)/, "2D portrait phones keep the coached hint above the sticky dock");
+  assert.match(fs.readFileSync(path.join(QB_DIR, "gameday.css"), "utf8"), /\.stage-col:where\(:has\(> \.hint\.coach:not\(:empty\)\)/, "3D portrait phones keep the coached hint above the sticky dock");
   assert.match(mainSrc, /tv-help-lead/, "Controls sheet keeps the orientation line on auto-drop and reads");
   assert.match(mainSrc, /function showSummary\([\s\S]*?class: "modal summary"/, "Daily summary stays a modal");
   assert.match(mainSrc, /function showSituationSummary\(/, "Situation summary stays intact");

@@ -1633,6 +1633,33 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 }
 
+/* While a coached hint is shown on a portrait phone, size the picture from the
+   room left above the hint and dock so the sticky dock never covers the hint. */
+@media (max-width: 680px) and (min-height: 460px) {
+  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) {
+    height: 100svh;
+    gap: 6px;
+  }
+
+  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .stage {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 220px;
+  }
+
+  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .hint.coach {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-size: 16px;
+    line-height: 1.18;
+  }
+
+  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .keyline,
+  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .dock {
+    flex: 0 0 auto;
+  }
+}
+
 /* While the broadcast menu (.tv) is up, the open stadium fills the whole screen on phones too. */
 html[data-look="gameday"] body:has(> .overlay:not([hidden]) > .tv) .game .stage,
 html[data-look="gameday"] body:has(> .overlay:not([hidden]) > .tv) .is-situation .stage {
