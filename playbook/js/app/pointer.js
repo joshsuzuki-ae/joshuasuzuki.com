@@ -7,6 +7,8 @@ import { carryRoutes, nearestSpot, placePlayer, routeStarts, stepSpot, takenSpot
 import { app, BALL_X, LOS, motionStep, pathPoints, selectedPlayer } from "./state.js";
 
 const REACH = { mouse: { player: 16, dot: 13, drag: 3 }, touch: { player: 26, dot: 24, drag: 7 } };
+const OTHER_MAN = 14;
+const PAST_LINE = 0.5;
 const MARK_MS = 700;
 
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -30,14 +32,14 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   };
   const reach = () => (app.touch ? REACH.touch : REACH.mouse);
 
-  function nearestPlayer(pt, limit) {
+  function nearestPlayer(pt, limitFor) {
     let best = null;
-    let bestD = limit;
+    let bestD = Infinity;
     app.spec.players.forEach((p, i) => {
       const x = app.mode === "design" ? BALL_X + p.align.dx : scene.x[i];
       const y = app.mode === "design" ? LOS + p.align.dy : scene.y[i];
       const d = Math.hypot(screenX(vp, x) - pt.x, screenY(vp, y) - pt.y);
-      if (d <= bestD) {
+      if (d <= bestD && d < limitFor(p)) {
         bestD = d;
         best = { playerId: p.id, d };
       }
@@ -45,11 +47,11 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     return best;
   }
 
-  function nearestDot(pt, limit) {
+  function nearestDot(pt, limit, kinds) {
     const { id } = selectedPlayer();
     let best = null;
     let bestD = limit;
-    for (const kind of ["route", "run", "motion"]) {
+    for (const kind of kinds) {
       (pathPoints(id, kind) || []).forEach((q, idx) => {
         const d = Math.hypot(screenX(vp, BALL_X + q.dx) - pt.x, screenY(vp, LOS + q.dy) - pt.y);
         if (d <= bestD) {
@@ -63,12 +65,34 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
 
   const isDrawing = () => !!app.drawing && app.drawing.playerId === app.selectedId && app.drawing.kind === app.tool;
 
-  // While a path is being clicked out, only a press right on a player means that
-  // player. Otherwise the nearest thing within reach wins.
+  // With a path tool, how near a press must be to a man to mean him and not a
+  // point of the path. A finger's usual reach is several yards of a small board,
+  // so it only counts where the path is not likely to go: at or behind the line,
+  // before the first point or once the path has gone past the line.
+  function reachWhileDrawing(p, y) {
+    const close = Math.max(8, vp.scale * 0.6);
+    if (p.id === app.selectedId) return close;
+    const far = Math.max(close, Math.min(reach().player, OTHER_MAN));
+    const inside = p.pos === "OL" || p.pos === "QB";
+    if (isDrawing()) {
+      const last = pathPoints(app.selectedId, app.tool).at(-1);
+      if (y < PAST_LINE && last?.dy >= PAST_LINE) return far;
+      return inside ? 0 : vp.scale * 0.6;
+    }
+    if (y >= PAST_LINE) return vp.scale * 0.6;
+    // A back's path, and any motion, may go right over the men in the middle.
+    if (inside) return app.tool === "motion" || selectedPlayer().align.dy <= -2 ? 0 : close;
+    return app.tool === "route" ? far : close;
+  }
+
+  // What a press means. With Move, the nearest thing within reach. With a path
+  // tool, a point of the path unless it is right on a man or on a dot of the path
+  // being drawn. The dots of the path it replaces do not count.
   function under(pt) {
-    const r = reach();
-    const player = nearestPlayer(pt, isDrawing() ? Math.min(r.player, Math.max(8, vp.scale * 0.6)) : r.player);
-    const dot = nearestDot(pt, r.dot);
+    const moving = app.tool === "select";
+    const y = fieldY(vp, pt.y) - LOS;
+    const player = nearestPlayer(pt, moving ? () => reach().player : (p) => reachWhileDrawing(p, y));
+    const dot = moving ? nearestDot(pt, reach().dot, ["route", "run", "motion"]) : isDrawing() ? nearestDot(pt, Math.max(8, Math.min(reach().dot, vp.scale * 0.9)), [app.tool]) : null;
     if (dot && (!player || dot.d <= player.d)) return { dot };
     return player ? { player } : null;
   }
@@ -163,7 +187,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const pt = at(ev);
 
     if (app.mode === "replay") {
-      const hit = nearestPlayer(pt, reach().player);
+      const hit = nearestPlayer(pt, () => reach().player);
       if (!hit) return;
       reset();
       app.selectedId = hit.playerId;
@@ -176,7 +200,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const hit = under(pt);
     if (hit?.dot) {
       const { playerId, kind, idx } = hit.dot;
-      press(ev, { kind: "dot", playerId, pathKind: kind, idx, wasDrawing: isDrawing(), starts: kind === "motion" ? routeStarts(app.spec) : null }, pt);
+      press(ev, { kind: "dot", playerId, pathKind: kind, idx, starts: kind === "motion" ? routeStarts(app.spec) : null }, pt);
       app.vertex = { playerId, kind, idx };
       select();
     } else if (hit?.player) {
@@ -256,8 +280,8 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       const p = app.spec.players.find((q) => q.id === g.playerId);
       g.moved = p.align.dx !== g.fromDx || p.align.dy !== g.fromDy;
     } else if (!g.moved && app.tool === g.pathKind && g.idx === pathPoints(g.playerId, g.pathKind).length - 1) {
-      // A click on the last dot picks the path up again, or ends it.
-      app.drawing = g.wasDrawing ? null : { playerId: g.playerId, kind: g.pathKind };
+      // A click on the last dot ends the path.
+      app.drawing = null;
       select();
     }
     if (g.moved) commit({ note: g.note });

@@ -55,7 +55,7 @@ const library = createLibrary({
   // Nothing changes under a drag, and the play on screen also waits for a path
   // being drawn or a play being watched.
   isHeld: (id) => !!app.gesture || (id === app.playId && (!!app.drawing || app.mode !== "design")),
-  onOutside: (changes) => plays.takeOutside(changes),
+  onOutside: (changes, renamed) => plays.takeOutside(changes, renamed),
   onClash: (clash) => plays.takeClash(clash),
 });
 
@@ -193,7 +193,7 @@ function syncHint() {
   dom.hint.classList.toggle("is-basic", app.tool === "select");
   if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
   else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
-  else setText(dom.hint, `Click the field to draw ${label} a new ${name}. Click its last dot to add to the one he has, or click another player.`);
+  else setText(dom.hint, `Click the field to draw ${label} a new ${name}, or click another player.`);
 }
 
 // ---- running and watching ------------------------------------------------------
