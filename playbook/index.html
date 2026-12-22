@@ -11,49 +11,56 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#09111a" />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
-    <link rel="stylesheet" href="styles.css" />
-    <link rel="modulepreload" href="../qb/js/sim/defense.js" />
-    <link rel="modulepreload" href="../qb/js/sim/field.js" />
-    <link rel="modulepreload" href="../qb/js/sim/geom.js" />
-    <link rel="modulepreload" href="../qb/js/sim/math.js" />
-    <link rel="modulepreload" href="../qb/js/sim/offense.js" />
-    <link rel="modulepreload" href="../qb/js/sim/routes.js" />
-    <link rel="modulepreload" href="../qb/js/sim/concept-beats.js" />
-    <link rel="modulepreload" href="js/sim/schema.js" />
-    <link rel="modulepreload" href="js/sim/nfl-rules.js" />
-    <link rel="modulepreload" href="js/sim/runner.js" />
-    <link rel="modulepreload" href="../qb/js/sim/rng.js" />
-    <link rel="modulepreload" href="../qb/js/sim/knobs.js" />
-    <link rel="modulepreload" href="../qb/js/sim/players.js" />
-    <link rel="modulepreload" href="../qb/js/sim/coverage.js" />
-    <link rel="modulepreload" href="../qb/js/sim/rush.js" />
-    <link rel="modulepreload" href="../qb/js/sim/ball.js" />
-    <link rel="modulepreload" href="js/sim/custom-routes.js" />
-    <link rel="modulepreload" href="js/sim/run-blocking.js" />
-    <link rel="modulepreload" href="js/sim/ball-carrier.js" />
-    <link rel="modulepreload" href="js/sim/pass-play.js" />
-    <link rel="modulepreload" href="js/sim/passer-ai.js" />
-    <link rel="modulepreload" href="js/sim/ball-steps.js" />
-    <link rel="modulepreload" href="js/sim/ball-path.js" />
-    <link rel="modulepreload" href="js/sim/option-reads.js" />
-    <link rel="modulepreload" href="js/sim/loose-ball.js" />
-    <link rel="modulepreload" href="js/render/board.js" />
-    <link rel="modulepreload" href="js/render/viewport.js" />
-    <link rel="modulepreload" href="js/render/field.js" />
-    <link rel="modulepreload" href="js/app/grid.js" />
-    <link rel="modulepreload" href="js/render/chalk.js" />
-    <link rel="modulepreload" href="js/render/tokens.js" />
-    <link rel="modulepreload" href="js/render/ball-marks.js" />
-    <link rel="modulepreload" href="js/app/ball-panel.js" />
-    <link rel="modulepreload" href="js/app/film-words.js" />
-    <link rel="modulepreload" href="js/app/pitch-tool.js" />
-    <link rel="modulepreload" href="js/app/assign.js" />
-    <link rel="modulepreload" href="js/app/library.js" />
-    <link rel="modulepreload" href="js/app/playback.js" />
-    <link rel="modulepreload" href="js/app/inspector.js" />
-    <link rel="modulepreload" href="js/app/state.js" />
-    <link rel="modulepreload" href="js/app/plays.js" />
-    <link rel="modulepreload" href="js/app/pointer.js" />
+    <!-- One module a line, in the order they are imported. -->
+    <script
+      src="/dir-boot.js?v=1"
+      data-css="./styles.css"
+      data-main="./js/app/main.js"
+      data-preload="
+        ../qb/js/sim/defense.js
+        ../qb/js/sim/field.js
+        ../qb/js/sim/geom.js
+        ../qb/js/sim/math.js
+        ../qb/js/sim/offense.js
+        ../qb/js/sim/routes.js
+        ../qb/js/sim/concept-beats.js
+        ./js/sim/schema.js
+        ./js/sim/nfl-rules.js
+        ./js/sim/runner.js
+        ../qb/js/sim/rng.js
+        ../qb/js/sim/knobs.js
+        ../qb/js/sim/players.js
+        ../qb/js/sim/coverage.js
+        ../qb/js/sim/rush.js
+        ../qb/js/sim/ball.js
+        ./js/sim/custom-routes.js
+        ./js/sim/run-blocking.js
+        ./js/sim/ball-carrier.js
+        ./js/sim/pass-play.js
+        ./js/sim/passer-ai.js
+        ./js/sim/ball-steps.js
+        ./js/sim/ball-path.js
+        ./js/sim/option-reads.js
+        ./js/sim/loose-ball.js
+        ./js/render/board.js
+        ./js/render/viewport.js
+        ./js/render/field.js
+        ./js/app/grid.js
+        ./js/render/chalk.js
+        ./js/render/tokens.js
+        ./js/render/ball-marks.js
+        ./js/app/ball-panel.js
+        ./js/app/film-words.js
+        ./js/app/pitch-tool.js
+        ./js/app/assign.js
+        ./js/app/library.js
+        ./js/app/playback.js
+        ./js/app/inspector.js
+        ./js/app/state.js
+        ./js/app/plays.js
+        ./js/app/pointer.js
+      "
+    ></script>
   </head>
   <body>
     <div class="app">
@@ -350,7 +357,5 @@
         </div>
       </div>
     </dialog>
-
-    <script type="module" src="js/app/main.js"></script>
   </body>
 </html>

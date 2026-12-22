@@ -220,6 +220,7 @@ function syncHint() {
   if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
   else if (app.tool === "pitch") setText(dom.hint, app.pitch ? `Now press the man who gets it from ${app.spec.players.find((p) => p.id === app.pitch.actorId).label}, or the spot on his path where he gets it.` : `Press the spot where the ball leaves ${carriersOf(app.spec)}. Drag a numbered mark to move it.`);
   else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
+  else if (pointer.hasBegun()) setText(dom.hint, `Click the field to draw ${label} a new ${name} from that dot, or drag it.`);
   else if (pointer.isLive()) setText(dom.hint, `Click the last dot to add to it, or the field to draw ${label} a new ${name}.`);
   else setText(dom.hint, `Click the field to draw ${label} a new ${name}, or click another player.`);
 }

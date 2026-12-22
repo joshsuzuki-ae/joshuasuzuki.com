@@ -19,7 +19,8 @@ import { giveBall, makeOption, matchPlayType, runnerOf, setReads, tidyReads } fr
 import { createBoard } from "../playbook/js/render/board.js";
 import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
 import { wirePointer } from "../playbook/js/app/pointer.js";
-import { app, BALL_X, LOS } from "../playbook/js/app/state.js";
+import { wirePlays } from "../playbook/js/app/plays.js";
+import { app, BALL_X, LOS, pathPoints } from "../playbook/js/app/state.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
@@ -403,6 +404,76 @@ test("Drawing: a finished route stays until the next one is started, and its las
     click(9);
     click(14);
     assert.deepEqual(ups(), [9, 14], "the dots of an older route do not catch the first click");
+  }
+});
+
+test("Drawing: a path drawn right over a finished one keeps the breaks it shares with it", (t) => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [768, 620, "touch"], [900, 640, "mouse"]]) {
+    const { tap, drag, pointer } = openPointer(t, width, height);
+    for (const [label, tool, sign] of [["H", "route", 1], ["H", "motion", -1], ["RB", "run", 1]]) {
+      const id = createBlankPlay().players.find((p) => p.label === label).id;
+      const spots = () => pathPoints(id, tool).map((q) => [q.dx, q.dy]);
+      const click = ([dx, dy]) => {
+        clock += 2000;
+        tap(dx, dy, pointerType);
+      };
+      const is = (want, what) => {
+        const got = spots();
+        assert.ok(got.length === want.length && got.every((q, i) => Math.hypot(q[0] - want[i][0], q[1] - want[i][1]) < 0.1), `${tool}, ${pointerType} at ${width}x${height}: ${what}, wanted ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+      };
+      const at = (dx, dy) => [dx, sign < 0 ? -dy / 2 - 2 : dy];
+      const [low, high, out, inside] = [at(-9, 5), at(-9, 10), at(-16, 10), at(-2, 10)];
+      const draw = (...points) => {
+        app.spec = createBlankPlay();
+        app.drawing = app.vertex = null;
+        app.tool = tool;
+        app.selectedId = id;
+        points.forEach(click);
+        click(points.at(-1));
+        assert.equal(pointer.isDrawing(), false);
+      };
+
+      draw(high, out);
+      click(high);
+      is([high, out], "a click on a dot alone changes nothing");
+      assert.equal(pointer.hasBegun(), true);
+      click(inside);
+      is([high, inside], "the break is where it was clicked");
+      assert.equal(pointer.isDrawing(), true);
+      if (tool === "route") assert.deepEqual(app.spec.assignments[id].route.pts.map((q) => q.action), ["cut", "run"]);
+
+      draw(low, high, out);
+      click(low);
+      click(high);
+      click(inside);
+      is([low, high, inside], "two shared breaks");
+
+      draw(low, high, out);
+      click(high);
+      click(low);
+      click(inside);
+      is([low, inside], "going back down the path starts over");
+
+      draw(high, out);
+      drag(high, [high[0] - 3, high[1]], pointerType);
+      is([[high[0] - 3, high[1]], out], "a drag still moves the dot");
+      click(inside);
+      is([inside], "a new path after a drag starts where it is clicked");
+
+      draw(high, out);
+      click(high);
+      click(out);
+      click(inside);
+      is([high, out, inside], "the last dot still picks the path up again");
+
+      draw(high, out);
+      click(high);
+      app.vertex = null;
+      click(inside);
+      is([inside], "a dot that is no longer picked starts nothing");
+    }
   }
 });
 
@@ -807,6 +878,159 @@ test("Tabs: a play brought back in another tab keeps its name", () => {
   }
 });
 
+test("Names: a play brought back takes the next number when a newer one has its name", () => {
+  const storage = createStorage();
+  const a = openLibrary(storage).library;
+  for (const [name, next] of [["My Gun Doubles Smash", "My Gun Doubles Smash 2"], ["My Play 1", "My Play 2"]]) {
+    const gone = a.remove(a.add(createBlankPlay({ name })).id);
+    assert.equal(a.bringBack(gone).play.name, name, "nothing else has its name");
+    assert.equal(a.bringBack(gone).play.name, name, "it is not a second one of itself");
+    a.remove(gone.id);
+    const { id } = a.add(createBlankPlay({ name }));
+    assert.equal(a.bringBack(gone).play.name, next);
+    a.flush();
+    const after = openLibrary(storage).library;
+    assert.deepEqual([gone.id, id].map((i) => after.get(i).play.name), [next, name]);
+  }
+});
+
+// The page's list of plays in one tab, with stand-ins for its controls.
+function openPage(t, storage, options) {
+  const controls = new Map();
+  const control = () => ({
+    hidden: false, disabled: false, textContent: "", value: "", options: [],
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener(type, fn) { this[type] = fn; },
+    append() {}, replaceChildren() {}, setAttribute() {},
+  });
+  const find = (sel) => controls.get(sel) || controls.set(sel, control()).get(sel);
+  globalThis.document = { hidden: false, querySelector: find, querySelectorAll: (sel) => [find(sel)], createElement: control, addEventListener() {} };
+  t.after(() => delete globalThis.document);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let plays = null;
+  const { library } = openLibrary(storage, { ...options, onOutside: (...args) => plays.takeOutside(...args), onClash: (clash) => plays.takeClash(clash) });
+  plays = wirePlays({ library, show() {} });
+  plays.start();
+  return {
+    library, plays,
+    press: (sel) => find(sel).click(),
+    pick(id) {
+      find("[data-play-select]").value = id;
+      find("[data-play-select]").change();
+    },
+    // What the button in the note says, if there is one.
+    offer: () => (find("[data-toast]").hidden || find("[data-toast-action]").hidden ? "" : find("[data-toast-action]").textContent),
+    canUndo: () => !find("[data-undo]").disabled,
+    says: () => find("[data-toast-text]").textContent,
+    edit(dx) {
+      app.spec.players[7].align.dx = dx;
+      plays.commit();
+      library.flush();
+    },
+  };
+}
+
+test("Tabs: bringing a play back, Undo and Redo never replace newer work of another tab", (t) => {
+  const NOTE = "[data-toast-action]", UNDO = "[data-undo]";
+  // The page and another tab on one play, which is at -20 in both.
+  const open = () => {
+    t.mock.timers.reset();
+    const storage = createStorage();
+    let clock = 0;
+    const options = { now: () => ++clock };
+    const first = openTab(storage, options).library;
+    const { id } = first.add(createBlankPlay({ name: "Mesh" }));
+    first.flush();
+    first.rememberPlay(id);
+    const page = openPage(t, storage, options);
+    page.edit(-20);
+    const other = openTab(storage, options).library;
+    const change = (dx) => (other.update(id, moved(other, id, dx)), other.flush());
+    const saved = () => openTab(storage, options).library.list().map((e) => [e.play.name, e.play.players[7].align.dx]);
+    return { id, page, other, change, saved };
+  };
+
+  for (const button of [NOTE, UNDO]) {
+    for (const deletedHere of [false, true]) {
+      for (const told of [false, true]) {
+        const { id, page, other, change, saved } = open();
+        const gone = deletedHere ? other.get(id) : other.remove(id);
+        if (deletedHere) page.press("[data-delete-play]");
+        else other.flush();
+        page.plays.sync();
+        other.sync();
+        assert.deepEqual([page.offer(), page.canUndo()], ["Bring it back", true]);
+        other.bringBack(gone);
+        other.flush();
+        if (told) {
+          page.plays.sync();
+          assert.deepEqual([page.offer(), page.canUndo()], ["", false], "nothing to bring back once it is there");
+          assert.equal(page.says(), '"Mesh" is back in the list.');
+        }
+        change(-15);
+        if (told) page.plays.sync();
+        else {
+          page.press(button);
+          assert.equal(app.playId, id);
+          assert.equal(app.spec.players[7].align.dx, -15, "the newer one is shown");
+        }
+        assert.deepEqual(saved(), [["Mesh", -15]]);
+      }
+    }
+  }
+
+  for (const asleep of [false, true]) {
+    const { page, other, id, change, saved } = open();
+    page.edit(-19);
+    page.press("[data-delete-play]");
+    const older = other.get(id);
+    other.sync();
+    other.bringBack(older);
+    other.flush();
+    if (!asleep) page.plays.sync();
+    change(-15);
+    page.plays.sync();
+    assert.equal(page.offer(), "Bring it back", "the other tab brought back an older one");
+    page.press(NOTE);
+    assert.deepEqual(new Map(saved()), new Map([["Mesh", -15], ["Mesh 2", -19]]));
+  }
+
+  for (const told of [false, true]) {
+    const { page, other, saved } = open();
+    page.pick("starter_gun_smash");
+    page.edit(-14);
+    const copy = app.playId;
+    other.sync();
+    const gone = other.get(copy);
+    page.press(UNDO);
+    page.library.flush();
+    assert.equal(app.playId, "starter_gun_smash");
+    other.sync();
+    other.bringBack(gone);
+    other.flush();
+    if (told) page.plays.sync();
+    other.update(copy, moved(other, copy, -11));
+    other.flush();
+    if (told) page.plays.sync();
+    page.plays.redo();
+    page.library.flush();
+    assert.deepEqual([app.playId, app.spec.players[7].align.dx], [copy, -11], "Redo shows the newer one");
+    assert.deepEqual(saved(), [["Mesh", -20], ["My Gun Doubles Smash", -11]]);
+  }
+
+  const { page, other, change, saved } = open();
+  page.edit(-19);
+  page.press("[data-revert]");
+  assert.equal(page.offer(), "Undo");
+  page.library.flush();
+  other.sync();
+  change(-15);
+  page.plays.sync();
+  assert.equal(page.offer(), "", "that Undo was about the step before");
+  page.press(NOTE);
+  assert.deepEqual(saved(), [["Mesh", -15]]);
+});
+
 test("Tabs: every tab lists the plays in the same order, oldest first", () => {
   const storage = createStorage();
   let clock = 0;
@@ -891,11 +1115,17 @@ test("Assignments: a run has one man with the ball and he is a back unless told 
   assert.equal(runnerOf(play), null);
 });
 
+// The page's <script src="/dir-boot.js"> tag, and what it is told to load.
+function bootTag(html) {
+  const tag = html.match(/<script\b[^>]*\bsrc="\/dir-boot\.js[^>]*>/)[0];
+  const list = (name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))[1].trim().split(/\s+/);
+  return { tag, css: list("data-css"), main: list("data-main"), preload: list("data-preload") };
+}
+
 test("Page: every module the page needs is loaded early, and nothing else", () => {
-  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const { main, preload } = bootTag(fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8"));
   const at = (href) => path.resolve(ROOT, "playbook", href);
-  const listed = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => at(m[1]));
-  const entry = at(html.match(/<script type="module" src="([^"]+)"/)[1]);
+  const entry = at(main[0]);
   const needed = new Set();
   const visit = (file) => {
     if (needed.has(file)) return;
@@ -905,5 +1135,22 @@ test("Page: every module the page needs is loaded early, and nothing else", () =
   visit(entry);
   needed.delete(entry);
   const names = (files) => [...files].map((f) => path.relative(ROOT, f)).sort();
-  assert.deepEqual(names(listed), names(needed));
+  assert.deepEqual(names(preload.map(at)), names(needed));
+});
+
+test("Page: opens at any address, with or without the slash", () => {
+  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const { tag, css, main, preload } = bootTag(html.slice(0, html.indexOf("</head>")));
+  assert.ok(!/\s(?:async|defer|type)\b/.test(tag), "the loader has to run before the page is painted");
+  assert.deepEqual([css.length, main.length], [1, 1]);
+  for (const href of [...css, ...main, ...preload]) {
+    assert.match(href, /^\.\.?\//);
+    assert.ok(fs.existsSync(path.resolve(ROOT, "playbook", href)), href);
+  }
+  // Without the slash a browser would look for these one folder up, before the loader can stop it.
+  for (const [, url] of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) assert.match(url, /^\/(?!playbook|qb)/, url);
+  for (const file of fs.readdirSync(path.join(ROOT, "playbook"), { recursive: true })) {
+    if (!/\.(?:html|css|js)$/.test(file)) continue;
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "playbook", file), "utf8"), /["'`(]\/(?:playbook|qb)\b/, file);
+  }
 });
