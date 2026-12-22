@@ -79,5 +79,9 @@ export function createPicture(canvas, { antialias = true, players, motion, calmC
     screen(x, y, z) {
       return world.screen(camera, x, y, z);
     },
+    // The point on the turf under a CSS pixel, or null above the horizon.
+    ground(sx, sy) {
+      return world.ground(camera, sx, sy);
+    },
   };
 }

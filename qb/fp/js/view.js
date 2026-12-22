@@ -235,6 +235,7 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //                last frame, or null
 //   deadFor      seconds since the whistle
 //   calm         no head bob or shake (reduced motion)
+//   aspect       the picture's width over its height, for the film camera
 function goal(view, s, ctx, out) {
   const eye = ctx.eye;
   out.x = eye ? eye[0] : ctx.qbX;
@@ -427,18 +428,49 @@ const H = { yaw: 0, pitch: 0 };
 
 // High All-22 film camera: elevated behind the offense so all 22 players,
 // backfield, routes, and coverage shells stay cleanly above the bottom replay bar.
-function skyGoal(s, out) {
+//
+// `half` is what has to fit either side of the ball at the line: both
+// sidelines and a step past them. A wide window has that from the camera's
+// own place. A narrower one (a tablet, a phone held upright) gets it from a
+// wider lens first, up to `lens` times, and then from further back and
+// higher, so the men on the outside and the yard numbers are never cut off.
+export const SKY = Object.freeze({ back: 27, height: 21, ahead: 35, fov: 50, half: FIELD_WIDTH / 2 + 1, lens: 1.6, climb: 0.16, steepest: 1.05 });
+
+const DEG = Math.PI / 180;
+const SKY_LENS = Math.tan((SKY.fov * DEG) / 2);
+const SKY_REACH = Math.hypot(SKY.back, SKY.height);
+const SKY_RISE = Math.atan2(SKY.height, SKY.back); // the camera's angle over the line, from the line
+const SKY_DROP = SKY_RISE - Math.atan2(SKY.height, SKY.ahead); // how far under the middle of the picture the line sits
+
+// Where the film camera stands for a picture `aspect` (width over height)
+// wide: yards behind the line, its height, how far ahead of itself it looks,
+// its lens, and how many times wider that is than the wide window's.
+export function skyFrame(aspect) {
+  const seen = SKY_REACH * Math.cos(SKY_DROP) * SKY_LENS * (aspect > 0 ? aspect : 16 / 9);
+  const wider = Math.max(1, SKY.half / seen);
+  if (wider === 1) return { back: SKY.back, height: SKY.height, ahead: SKY.ahead, fov: SKY.fov, wider };
+  const lens = Math.min(SKY.lens, Math.sqrt(wider));
+  const drop = Math.atan(Math.tan(SKY_DROP) * lens);
+  const reach = (SKY_REACH * Math.cos(SKY_DROP) * wider) / lens / Math.cos(drop);
+  const rise = Math.min(SKY.steepest, SKY_RISE + SKY.climb * (wider - 1));
+  const height = reach * Math.sin(rise);
+  return { back: reach * Math.cos(rise), height, ahead: height / Math.tan(rise - drop), fov: (2 * Math.atan(SKY_LENS * lens)) / DEG, wider };
+}
+
+function skyGoal(s, ctx, out) {
+  const f = skyFrame(ctx.aspect);
   const focusY = s.ball && Number.isFinite(s.ball.y) && s.phase !== "presnap" ? clamp(s.ball.y, s.los - 4, s.los + 30) : s.los + 10;
   const follow = Math.max(0, focusY - (s.los + 14));
-  const camY = Math.max(-34, s.los - 27 + follow * 0.45);
-  const targetY = clamp(s.los + 8 + follow * 0.55, camY + 14, 112);
-  out.x = CENTER_X + (s.ballX - CENTER_X) * 0.25;
+  // Behind his own end zone it can stand further back the higher it is, over the seats.
+  const camY = Math.max(-34 - (f.height - SKY.height) * 0.5, s.los - f.back + follow * 0.45);
+  const targetY = clamp(camY + f.ahead + follow * 0.1, camY + 14, 112);
+  out.x = CENTER_X + ((s.ballX - CENTER_X) * 0.25) / f.wider;
   out.y = camY;
-  out.z = 21;
+  out.z = f.height;
   out.yaw = DOWNFIELD;
-  out.pitch = clamp(Math.atan2(-out.z, Math.max(14, targetY - camY)), -0.78, -0.44);
+  out.pitch = clamp(Math.atan2(-out.z, Math.max(14, targetY - camY)), f.wider > 1 ? -1.1 : -0.78, -0.44);
   out.roll = 0;
-  out.fov = 50;
+  out.fov = f.fov;
   out.k = 6;
   return out;
 }
@@ -452,6 +484,28 @@ export function inVisionCone(viewYaw, qbX, qbY, px, py, pt, width, height) {
   if (pt.y < 54 || pt.y > height - 64) return false;
   const bearing = Math.atan2(py - qbY, px - qbX);
   return Math.abs(angleDiff(viewYaw, bearing)) <= VISION_CONE_HALF;
+}
+
+// The film camera sees the whole field, so every receiver in front of it can
+// be thrown to: his chip sits over his head, held inside the picture when he
+// is at its edge. `pt` is his head on the screen, or null behind the camera.
+export const SKY_EDGE = Object.freeze({ x: 20, top: 62, bottom: 76 });
+export function skyMark(pt, width, height) {
+  if (!pt || !(width > 0) || !(height > 0)) return null;
+  return { x: clamp(pt.x, SKY_EDGE.x, Math.max(SKY_EDGE.x, width - SKY_EDGE.x)), y: clamp(pt.y, SKY_EDGE.top, Math.max(SKY_EDGE.top, height - SKY_EDGE.bottom)) };
+}
+
+// The mark nearest a point of the screen, within `reach` pixels, or null.
+export function nearestMark(marks, x, y, reach) {
+  let best = null;
+  let bd = reach;
+  for (const m of marks) {
+    const d = Math.hypot(m.x - x, m.y - y);
+    if (!(d < bd)) continue;
+    bd = d;
+    best = m;
+  }
+  return best;
 }
 
 // Drag-off cancellation for floating receiver throw chips: keep a stationary
@@ -479,7 +533,7 @@ export function updateView(view, s, ctx, dt) {
   } else if (view.sackYaw === null) {
     view.sackYaw = view.yaw;
   }
-  const g = sky ? skyGoal(s, G) : goal(view, s, ctx, G);
+  const g = sky ? skyGoal(s, ctx, G) : goal(view, s, ctx, G);
   const px = view.x;
   const py = view.y;
   // In the helmet the camera is his eyes, wherever the world put them; only
@@ -738,9 +792,12 @@ export function createStateOverlay() {
 }
 
 // Overlay a Situation series' next down, distance and spot onto a dead-ball
-// snap without allocating a fresh state object on every paint.
+// snap without allocating a fresh state object on every paint. A down that
+// died before the ball was snapped (a delay of game, a clock that ran out)
+// keeps its own line: both teams are still standing at it, and the new one
+// comes with the snap that lines up there.
 export function seriesDeadState(s, ser, replay, overlay) {
-  if (!ser || s.phase !== "dead" || replay) return s;
+  if (!ser || s.phase !== "dead" || replay || !s.result || s.result.kind === "delay") return s;
   const patch = { down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99) };
   return overlay ? overlay(s, patch) : { ...s, ...patch };
 }
