@@ -639,6 +639,43 @@ test("Options: the page draws its own paths again when the men line up elsewhere
   }
 });
 
+test("Options: a pitch mark somebody moved stays there when the pitch man moves over, as long as it still works", () => {
+  const move = (play, label, dx) => {
+    const again = redrawerOf(play);
+    play.players.find((p) => p.label === label).align.dx += dx;
+    again();
+  };
+  for (const snapKind of ["gun", "pistol", "under"]) for (const [dive, catches] of [[null, false], [null, true], ["RB", false]]) {
+    const name = `${snapKind}${dive ? " after a dive" : ""}${catches ? ", catch moved too" : ""}`;
+    const made = (dx = 0) => {
+      const { play, pitch } = undrawn("H", 1, { from: snapKind, snapKind, dive });
+      play.players.find((p) => p.label === "H").align.dx += dx;
+      return { play, step: pitch() };
+    };
+    const { play, step } = made();
+    const at = step.at + 0.2;
+    const toAt = catches ? step.toAt + 0.05 : undefined;
+    addStep(play, { actorId: "p5", toId: idOf(play, "H"), at, toAt });
+    const was = clonePlay(play);
+    for (const dx of [-1, 1, 1, -1]) {
+      const { assignments } = clonePlay(play);
+      move(play, "H", dx);
+      assert.notDeepEqual(play.assignments, assignments, `${name}: his path is drawn again`);
+      assert.deepEqual([step.at, step.toAt], [at, toAt], name);
+      assert.equal(troubleWith(play, step), null, name);
+    }
+    assert.deepEqual(play, was, name);
+
+    const { play: usual } = made();
+    move(usual, "H", -1);
+    const { play: there } = made(-1);
+    assert.deepEqual([usual.assignments, stepsOf(usual)], [there.assignments, stepsOf(there)], `${name}: a mark nobody moved is where the page puts it`);
+
+    move(play, "H", 20);
+    assert.notDeepEqual([step.at, step.toAt], [at, toAt], `${name}: no use once he starts on the other side`);
+  }
+});
+
 test("Options: the warning about the pitch man goes by what happens, also next to a path drawn by hand", () => {
   for (const [snapKind, shape, works] of [["gun", "wide and flat", true], ["under", "tight", false]]) {
     const { play, step, id } = tripleTo("H", 1, QB_PATHS[shape], { snapKind });
