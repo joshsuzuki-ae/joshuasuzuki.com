@@ -4,10 +4,10 @@
 // Uses qb/js/sim/math.js for cross-engine determinism.
 import { FIELD_WIDTH, CENTER_X, GOAL_OPP, END_LINE_OPP } from "../../../qb/js/sim/field.js";
 import { clamp } from "../../../qb/js/sim/geom.js";
-import { hypot, atan2, cos, sin } from "../../../qb/js/sim/math.js";
+import { hypot } from "../../../qb/js/sim/math.js";
 import { createRng } from "../../../qb/js/sim/rng.js";
 import { KNOBS } from "../../../qb/js/sim/knobs.js";
-import { createPlayer, steer, brake, integrate, recordTrail } from "../../../qb/js/sim/players.js";
+import { createPlayer, steer, brake, integrate, recordTrail, speedOf } from "../../../qb/js/sim/players.js";
 import {
   COVERAGES,
   defenseRoster,
@@ -20,19 +20,29 @@ import {
   matchPersonnel,
   fakeRead,
 } from "../../../qb/js/sim/defense.js";
-import { coverageStep, contactStep, reactToBall } from "../../../qb/js/sim/coverage.js";
-import { initRush, rushStep, blockStep, pressureRead } from "../../../qb/js/sim/rush.js";
+import { contactStep } from "../../../qb/js/sim/coverage.js";
+import { pressureRead } from "../../../qb/js/sim/rush.js";
 import { ballStep, inFlightContest, resolveCatch } from "../../../qb/js/sim/ball.js";
 import { ARCHETYPES, DROP_STYLES, normalizePlay } from "./schema.js";
 import { checkPlayLegality, checkLivePassLegality } from "./nfl-rules.js";
-import { compileCustomRoute, stepCustomRoute } from "./custom-routes.js";
+import { compileCustomRoute } from "./custom-routes.js";
 import { createPasserAi, passerAiStep } from "./passer-ai.js";
+import { startCarry, stepCarrier, tryTackles, pursue, outOrScored } from "./ball-carrier.js";
+import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, makePocketRoom, escort } from "./run-blocking.js";
+import { setUpDefense, setUpDrop, stepPassDefender, stepReceiver, stepPassBlocker, stepDropback } from "./pass-play.js";
 
 export const DT = 1 / 60;
 const TAPE_STRIDE = 2; // 30 fps replay tape
-const SACK_DIST = 0.95;
-const TACKLE_DIST = 1.05;
+const SACK_DIST = 0.9;
 const MAX_PLAY_T = 11.5;
+const HAND_REACH = 1.3; // yards apart at which the back can take a handoff
+const PITCH_AFTER = 0.5; // seconds: a back still out of reach by now gets a pitch
+const PITCH_SPEED = 13; // yards a second
+const SLIDE_ROOM = 2.4; // yards from a tackler at which a scrambling quarterback gives himself up
+const EASE_CATCH = 0.12; // seconds the picture takes to bring a ball caught at arm's length into his hands
+
+// Seconds behind what a receiver does that a man on him is.
+const REACT = { CB: 0.19, S: 0.21, LB: 0.24 };
 
 const DEF_JERSEYS = {
   LE: 97, LDT: 95, RDT: 91, RE: 99,
@@ -107,6 +117,10 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
   else state.shownShell = chooseShownShell(state.coverageKey, state.rng, state.knobs.disguiseRate);
 
   const assigns = assignCoverage(state.coverageKey, state.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id })), numbering);
+  // A call names its corners' zones for strength to the right. With strength to
+  // the left they trade, so neither starts across the field from his zone.
+  const [left, right] = [assigns.LCB, assigns.RCB];
+  if (left?.t === "zone" && right?.t === "zone" && state.zones[left.zone].lx > state.zones[right.zone].lx) Object.assign(assigns, { LCB: right, RCB: left });
   const disguised = state.shownShell !== call.shell;
   state.disguised = disguised;
   state.press = state.rng.chance(call.family === "C0" ? 0.65 : call.family === "C2" ? 0.35 : 0.22);
@@ -124,7 +138,7 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
     }
     d.ai = {
       assign: a,
-      react: (0.3 - 0.15 * d.attrs.cover) * state.knobs.defReact,
+      react: (REACT[d.pos] ?? 0.24) * state.knobs.defReact,
       ballReact: (0.26 + state.rng.range(-0.04, 0.06)) * state.knobs.defReact,
       bias: state.rng.range(-0.5, 0.5),
       eyeTrust: d.pos === "S" ? 1 : d.pos === "LB" ? 0.85 : 0.45,
@@ -279,17 +293,9 @@ export function createSandboxPlay(rawSpec, options = {}) {
     pocketCollapse: 0,
     scramble: null,
     slide: spec.protection?.slide === 1 ? 1 : -1,
-    drop: {
-      style: spec.drop?.style || "3step",
-      setDepth: dropCfg.depth,
-      dur: dropCfg.dur,
-      boot: dropCfg.boot,
-      fake: dropCfg.fake,
-      run: isRunPlay,
-    },
+    drop: setUpDrop(spec.drop?.style || "3step", dropCfg, isRunPlay),
     bootSide: dropCfg.boot ? spec.drop?.bootDir || 1 : 0,
     fake: dropCfg.fake ? fakeRead(runCred) : null,
-    teamPaBite: dropCfg.fake ? clamp(runCred * 0.85, 0.15, 0.85) : 0,
     runCred,
     runBlocking: isRunPlay,
     stunt: null,
@@ -307,27 +313,15 @@ export function createSandboxPlay(rawSpec, options = {}) {
     tape: [],
     coverageReveal: null,
     passerAi: null,
-    addOns: [],
-    deepMen: null,
-    deepPlan: null,
+    // The rest of what qb/js/sim/coverage.js keeps on the state (its plans, who
+    // has whom, the middle safety) it works out for itself on first use.
+    addOns: 0,
     deepPlanT: -1,
-    zoneMatch: null,
+    split: null,
     zoneMatchT: -1,
-    helpCount: null,
-    helpCountT: -1,
-    helpSit: new Set(),
-    helpSitFlat: new Set(),
     helpSitT: -1,
-    helpTaken: new Set(),
-    plaster: null,
-    plasterSpare: null,
     plasterT: -1,
-    blockRob: new Map(),
-    blockRobDeep: new Map(),
     blockRobT: -1,
-    seamCarried: new Set(),
-    middleSafety: null,
-    lastBeat: null,
   };
 
   // Build 11 offensive players from PlaySpec.
@@ -347,7 +341,9 @@ export function createSandboxPlay(rawSpec, options = {}) {
     });
     p.attrs.speed *= arch.speed;
     p.attrs.hands = clamp(p.attrs.hands + arch.hands, 0.25, 0.97);
+    if (ps.reportedEligible) p.attrs.hands = Math.max(p.attrs.hands, 0.62); // the lineman a team throws to is one who can catch
     p.blockSkill = arch.block;
+    p.power = ps.archetype === "powerBack" ? 1.18 : p.pos === "TE" ? 1.08 : 1;
     p.reportedEligible = !!ps.reportedEligible;
     p.eligible = !!legality.playerStatus[ps.id]?.eligible;
     p.onLos = !!legality.playerStatus[ps.id]?.onLos;
@@ -392,7 +388,13 @@ export function createSandboxPlay(rawSpec, options = {}) {
     state.motionDone = true;
   }
 
-  state.passerAi = createPasserAi(createRng(`${seed}:passer`));
+  // The luck of a snap is its own in each coverage: the same block doesn't break
+  // down at the same moment against all of them. Blocks and tackles, and the
+  // passer, each have a stream, so one never moves another's dice.
+  const luck = `${seed}:${options.coverage || "cover3"}`;
+  state.rng = createRng(`${luck}:snap`);
+  state.dice = createRng(`${luck}:contact`);
+  state.passerAi = createPasserAi(createRng(`${luck}:passer`));
   captureFrame(state);
   return state;
 }
@@ -419,13 +421,7 @@ function beginLivePlay(state) {
   state.phase = "live";
   state.t = 0;
 
-  // Move disguised defenders off their show spot smoothly via coverageStep; set drop target.
   const qb = state.qb;
-  const dropDepth = Math.max(state.los - qb.y, state.drop.setDepth);
-  state.dropTarget = {
-    x: clamp(qb.x + (state.drop.boot ? state.bootSide * 7.5 : 0), 5, FIELD_WIDTH - 5),
-    y: clamp(state.los - dropDepth, 1, state.los - 1.5),
-  };
 
   // Partition offense into receivers, blockers, and runner.
   state.receivers = [];
@@ -443,10 +439,9 @@ function beginLivePlay(state) {
       }));
       p.runPath = runPts.length ? runPts : [{ x: state.ballX + 1.8, y: state.los + 0.5 }, { x: state.ballX + 2.5, y: state.los + 8 }];
       p.runIdx = 0;
-    } else if (!state.isRunPlay && asgn.role === "route") {
+    } else if (!state.isRunPlay && asgn.role === "route" && asgn.route?.pts?.length) {
       p.route = compileCustomRoute(p, asgn.route, state.ballX, state.los);
       p.routeKey = p.route.key;
-      p.status = p.route.delay > 0 ? "blocking" : "route";
       state.receivers.push(p);
     } else if (p.id !== qb.id) {
       p.status = "blocking";
@@ -466,10 +461,10 @@ function beginLivePlay(state) {
     state.runner.runIdx = 0;
   }
 
-  // Collect pass rushers from defense assignments and initialize rush/protection.
-  state.rushers = state.defense.filter((d) => d.ai.assign.t === "rush" || d.ai.assign.t === "blitz");
-  if (!state.isRunPlay) {
-    initRush(state, state.rng);
+  if (state.isRunPlay) {
+    planRunBlocks(state);
+  } else {
+    setUpDefense(state);
   }
 }
 
@@ -511,338 +506,274 @@ function finishPlay(state, result) {
   captureFrame(state);
 }
 
-// Live 60 Hz physics for run plays (handoff mesh, pulling/drive/stalk blocks, lane vision, pursuit & tackle).
-function stepLiveRun(state, dt) {
-  const qb = state.qb;
-  const runner = state.runner;
-  const meshT = 0.36;
+const gainOf = (state, c) => Math.round((Math.min(c.y, GOAL_OPP) - state.los) * 10) / 10 || 0;
+const signed = (yards) => `${yards >= 0 ? "+" : ""}${yards.toFixed(1)}`;
 
-  if (!state.handoffDone) {
-    const mx = (qb.x + runner.x) * 0.5;
-    const my = (qb.y + runner.y) * 0.5;
-    steer(qb, mx, my, dt, { speedFrac: 0.6, arrive: true });
-    steer(runner, runner.runPath[0].x, Math.min(state.los - 0.6, runner.runPath[0].y), dt, { speedFrac: 0.85, arrive: false });
-    integrate(qb, dt);
-    integrate(runner, dt);
-    state.ball.x = qb.x;
-    state.ball.y = qb.y;
-    if (state.t >= meshT || hypot(qb.x - runner.x, qb.y - runner.y) < 1.2) {
-      state.handoffDone = true;
-      state.carrier = runner.id;
-      state.ball.state = "carried";
+// The carrier is down, out or in: the result is where he is.
+function endCarry(state, c, how, by = null) {
+  const yards = gainOf(state, c);
+  const td = how === "td";
+  const oob = how === "oob";
+  const tackler = by ? state.byId[by] : null;
+  const kind = state.isRunPlay ? "run" : c === state.qb ? "scramble" : "complete";
+  const end = td ? "" : oob ? " out of bounds" : "";
+  const tail = tackler ? ` (tackled by ${tackler.role})` : how === "slide" ? " and slides" : "";
+  let note;
+  if (kind === "run") note = td ? `TOUCHDOWN! ${c.label} runs it in (${yards.toFixed(1)} yds).` : `${c.label} run${end} for ${signed(yards)} yds${tail}.`;
+  else if (kind === "scramble") {
+    if (!td && yards < 0) {
+      finishPlay(state, { kind: "sack", yards, by, carrierId: c.id, note: tackler ? `SACKED by ${tackler.role} for ${yards.toFixed(1)} yds.` : `SACKED for ${yards.toFixed(1)} yds.` });
+      return;
+    }
+    note = td ? `TOUCHDOWN! ${c.label} scrambles in (${yards.toFixed(1)} yds).` : `${c.label} scrambles${end} for ${signed(yards)} yds${tail}.`;
+  } else note = td ? `TOUCHDOWN! ${state.qb.label} to ${c.label} (${yards.toFixed(1)} yds).` : `COMPLETE to ${c.label}${end} for ${signed(yards)} yds${tail}.`;
+  finishPlay(state, { kind, yards, td, oob, by, carrierId: c.id, note });
+}
+
+function carryBall(state, c) {
+  const e = state.catchEase;
+  const k = e ? clamp((state.t - e.t) / EASE_CATCH, 0, 1) : 1;
+  state.ball.x = e ? e.x + (c.x - e.x) * k : c.x;
+  state.ball.y = e ? e.y + (c.y - e.y) * k : c.y;
+  state.ball.z = 1.3;
+}
+
+// Move the carrier, let the defense at him, and call it if he is down.
+function runWithIt(state, c, dt, opts) {
+  const down = stepCarrier(state, c, dt, opts);
+  integrate(c, dt);
+  carryBall(state, c);
+  const at = outOrScored(c);
+  if (at) return endCarry(state, c, at);
+  if (down) return endCarry(state, c, "tackle", down.by);
+}
+
+function exchange(state, dt) {
+  const { qb, runner } = state;
+  if (runner === qb) {
+    state.handoffDone = true;
+    startCarry(state, runner, "run");
+    state.ball.state = "carried";
+    return;
+  }
+  const first = runner.runPath[0];
+  const pitch = state.pitch;
+  steer(qb, (qb.x * 2 + runner.x) / 3, (qb.y * 2 + runner.y) / 3, dt, { speedFrac: 0.6, arrive: true });
+  steer(runner, first.x, Math.min(state.los - 0.6, first.y), dt, { speedFrac: 0.85, arrive: false });
+  integrate(qb, dt);
+  integrate(runner, dt);
+  if (pitch) {
+    const left = hypot(runner.x - state.ball.x, runner.y - state.ball.y);
+    const step = PITCH_SPEED * dt;
+    if (left > step + 0.3) {
+      state.ball.x += ((runner.x - state.ball.x) / left) * step;
+      state.ball.y += ((runner.y - state.ball.y) / left) * step;
+      return;
     }
   } else {
-    brake(qb, dt);
-    integrate(qb, dt);
-    // Runner follows custom run path with live avoidance of nearest unblocked defender.
-    const wp = runner.runPath[Math.min(runner.runIdx, runner.runPath.length - 1)];
-    let tx = wp.x;
-    let ty = wp.y;
-    if (runner.runIdx >= runner.runPath.length - 1 && hypot(wp.x - runner.x, wp.y - runner.y) < 1.2) {
-      ty = GOAL_OPP + 2;
-    } else if (runner.runIdx < runner.runPath.length - 1 && hypot(wp.x - runner.x, wp.y - runner.y) < 1.1) {
-      runner.runIdx += 1;
-    }
-    // Simple runner vision: nudge laterally away from an unblocked defender directly ahead.
-    for (const d of state.defense) {
-      if ((d.blockedUntil || 0) > state.t) continue;
-      const dist = hypot(d.x - runner.x, d.y - runner.y);
-      if (dist < 2.8 && d.y > runner.y - 0.4) {
-        const push = (2.8 - dist) * 0.7;
-        tx = clamp(tx + (runner.x >= d.x ? push : -push), 1.4, FIELD_WIDTH - 1.4);
+    state.ball.x = qb.x;
+    state.ball.y = qb.y;
+    if (hypot(qb.x - runner.x, qb.y - runner.y) >= HAND_REACH) {
+      if (state.t >= PITCH_AFTER) {
+        state.pitch = true;
+        state.ball.state = "pitch";
       }
-    }
-    steer(runner, tx, ty, dt, { speedFrac: 1.0, arrive: false });
-    integrate(runner, dt);
-    state.ball.x = runner.x;
-    state.ball.y = runner.y;
-  }
-
-  // Run blockers engage nearest defender in their zone / pull lane.
-  for (const b of state.blockers) {
-    const kind = b.assignSpec?.block?.kind || "runDrive";
-    const dir = b.assignSpec?.block?.dir || 0;
-    let targetDef = null;
-    let bestD = kind === "stalk" ? 9.5 : 5.5;
-    for (const d of state.defense) {
-      const dd = hypot(d.x - (b.x + dir * 1.4), d.y - (b.y + 1.4));
-      if (dd < bestD) {
-        bestD = dd;
-        targetDef = d;
-      }
-    }
-    if (targetDef) {
-      steer(b, targetDef.x, targetDef.y - 0.35, dt, { speedFrac: kind === "pullLead" ? 0.9 : 0.72, arrive: false });
-      if (hypot(targetDef.x - b.x, targetDef.y - b.y) < 1.25) {
-        const hold = 0.25 * (b.blockSkill || 1);
-        targetDef.blockedUntil = Math.max(targetDef.blockedUntil || 0, state.t + hold);
-      }
-    } else {
-      steer(b, b.x + dir * 1.5, b.y + 2.5, dt, { speedFrac: 0.65, arrive: false });
-    }
-    integrate(b, dt);
-  }
-
-  // Defenders react based on runCred and pursue the runner.
-  const reactT = 0.42 - state.runCred * 0.28;
-  for (const d of state.defense) {
-    if ((d.blockedUntil || 0) > state.t) {
-      brake(d, dt);
-      steer(d, runner.x, runner.y, dt, { speedFrac: 0.25, arrive: false });
-    } else if (state.t < reactT && d.pos !== "DL" && d.pos !== "EDGE") {
-      steer(d, d.x, d.y + 0.5, dt, { speedFrac: 0.35, arrive: true });
-    } else {
-      const leadX = runner.x + runner.vx * 0.25;
-      const leadY = runner.y + runner.vy * 0.25;
-      steer(d, leadX, leadY, dt, { speedFrac: 0.96, arrive: false });
-    }
-    integrate(d, dt);
-    if (state.handoffDone && hypot(d.x - runner.x, d.y - runner.y) < TACKLE_DIST) {
-      const yards = Math.round((runner.y - state.los) * 10) / 10;
-      finishPlay(state, { kind: "run", yards, by: d.id, carrierId: runner.id, td: runner.y >= GOAL_OPP, note: `${runner.label} run for ${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds (tackled by ${d.role}).` });
       return;
     }
   }
+  state.handoffDone = true;
+  startCarry(state, runner, "run");
+  state.ball.state = "carried";
+}
 
-  if (runner.y >= GOAL_OPP) {
-    const yards = Math.round((GOAL_OPP - state.los) * 10) / 10;
-    finishPlay(state, { kind: "run", yards, td: true, carrierId: runner.id, note: `TOUCHDOWN! ${runner.label} runs it in (${yards.toFixed(1)} yds).` });
-  } else if (runner.x <= 0.4 || runner.x >= FIELD_WIDTH - 0.4) {
-    const yards = Math.round((runner.y - state.los) * 10) / 10;
-    finishPlay(state, { kind: "run", yards, oob: true, carrierId: runner.id, note: `${runner.label} run out of bounds for ${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds.` });
+// How closely the back keeps to his path: as drawn in the backfield, less
+// once he picks his hole, and hardly at all once he is through it.
+const PATH = { back: 5, hole: 2.4, through: 0.5 };
+
+// Live 60 Hz physics for run plays: the exchange, the blocks, the fits, and the
+// back reading his lane off all of it.
+function stepLiveRun(state, dt) {
+  const { qb, runner } = state;
+  if (!state.handoffDone) exchange(state, dt);
+  else {
+    if (runner !== qb) {
+      brake(qb, dt);
+      integrate(qb, dt);
+    }
+    const path = runner.runPath;
+    while (runner.runIdx < path.length - 1 && (hypot(path[runner.runIdx].x - runner.x, path[runner.runIdx].y - runner.y) < 1.2 || runner.y > path[runner.runIdx].y + 0.2)) runner.runIdx += 1;
+    const wp = path[runner.runIdx];
+    const through = runner.y > state.los + 0.8;
+    const guide = through && runner.y > wp.y ? null : { x: wp.x, y: Math.max(wp.y, runner.y + 0.5), w: through ? PATH.through : wp.y < state.los - 0.5 ? PATH.back : PATH.hole };
+    // He is patient to the line and hits it once he is there.
+    runWithIt(state, runner, dt, { guide, pace: runner.y < state.los - 2 ? 0.86 : 1 });
+    if (state.phase === "dead") return;
   }
+
+  for (const b of state.blockers) {
+    stepRunBlocker(state, b, runner, dt);
+    if (!b.pair) integrate(b, dt);
+  }
+  stepPairs(state, runner, dt);
+  for (const d of state.defense) {
+    if (d.pair) continue;
+    stepRunDefender(state, d, runner, dt);
+    integrate(d, dt);
+  }
+  makeRoom(state, runner, dt);
+  if (state.handoffDone) tryTackles(state, runner);
 }
 
 function stepLivePass(state, dt) {
   const qb = state.qb;
+  state.pocketCollapse = state.t > state.lastBeat + 0.35 ? clamp((state.t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
 
-  // 1. Step QB dropback or scramble.
-  if (state.phase === "live") {
-    if (state.qbRunner) {
-      let tx = qb.x + (qb.x < FIELD_WIDTH / 2 ? -2.5 : 2.5);
-      let ty = GOAL_OPP + 2;
-      for (const d of state.defense) {
-        const dist = hypot(d.x - qb.x, d.y - qb.y);
-        if (dist < 3.0 && d.y > qb.y - 0.5) {
-          tx = clamp(qb.x + (qb.x >= d.x ? 3.5 : -3.5), 1.5, FIELD_WIDTH - 1.5);
-        }
-      }
-      steer(qb, tx, ty, dt, { speedFrac: 0.96, arrive: false });
-      integrate(qb, dt);
-      state.ball.x = qb.x;
-      state.ball.y = qb.y;
-    } else {
-      const distDrop = hypot(state.dropTarget.x - qb.x, state.dropTarget.y - qb.y);
-      if (distDrop > 0.35 && state.t < state.drop.dur + 0.3) {
-        steer(qb, state.dropTarget.x, state.dropTarget.y, dt, { speedFrac: state.drop.boot ? 0.85 : 0.72, arrive: true });
-      } else {
-        state.qbSet = true;
-        brake(qb, dt);
-      }
-      qb.faceTarget = state.qbEyes ? { x: qb.x + cos(state.qbEyes.angle) * 10, y: qb.y + sin(state.qbEyes.angle) * 10 } : { x: qb.x, y: state.los + 12 };
-      integrate(qb, dt);
+  if (state.qbRunner) {
+    if (!state.carry) {
+      state.scramble = { t0: state.t };
+      state.qbEyes = null;
+      startCarry(state, qb, "scramble");
+      qb.faceTarget = null;
+    }
+    if (qb.y > state.los + 1 && !state.carry.wrap) {
+      state.ball.state = "carried";
+      if (qb.y > state.los + 2 && tacklerNear(state, qb, SLIDE_ROOM)) return endCarry(state, qb, "slide");
+    }
+    runWithIt(state, qb, dt, { pace: 0.97 });
+    if (state.phase === "dead") return;
+  } else {
+    stepDropback(state, dt);
+    integrate(qb, dt);
+    if (state.phase === "live") {
       state.ball.x = qb.x;
       state.ball.y = qb.y;
     }
-  } else {
-    brake(qb, dt);
-    integrate(qb, dt);
   }
 
-  // 2. Step custom waypoint routes + record trail (needed by qb/js/sim/coverage.js delayedState).
   for (const r of state.receivers) {
-    if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
-      steer(r, state.ball.target.x, state.ball.target.y, dt, { speedFrac: 1.0, arrive: true });
-    } else {
-      stepCustomRoute(state, r, dt);
-    }
+    stepReceiver(state, r, dt);
     integrate(r, dt);
     recordTrail(r, state.t);
     contactStep(state, r);
   }
-
-  // 3. Step pass blockers and pass rushers using qb/js/sim/rush.js.
   for (const b of state.blockers) {
-    const bk = b.assignSpec?.block?.kind || "passPro";
-    if (bk === "runDrive" || bk === "pullLead") {
-      steer(b, b.x + (b.assignSpec?.block?.dir || 0) * 1.4, state.los + 3.2, dt, { speedFrac: 0.72, arrive: false });
-      integrate(b, dt);
-    } else {
-      blockStep(state, b, dt);
-      integrate(b, dt);
-      // Pass-pro linemen keep legal pocket depth (never accidentally drifting >1 yd downfield).
-      if (b.y > state.los + 0.8) {
-        b.y = state.los + 0.8;
-        if (b.vy > 0) b.vy = 0;
+    stepPassBlocker(state, b, dt);
+    integrate(b, dt);
+  }
+  for (const d of state.defense) {
+    if (d.pair) continue;
+    stepPassDefender(state, d, dt);
+    integrate(d, dt);
+  }
+  makePocketRoom(state, dt);
+  state.pressure = pressureRead(state);
+
+  if (state.phase === "live") {
+    if (state.qbRunner) tryTackles(state, qb);
+    else {
+      if (sacked(state)) return;
+      passerAiStep(state.passerAi, state, dt);
+      // A pass thrown past the line, or with a lineman downfield, draws a flag if it is caught.
+      if (state.phase === "air" && !state.noFlags && !state.ball.throwaway) {
+        state.livePenaltyPending = checkLivePassLegality(state, { passer: qb, targetY: state.ball.target.y });
       }
     }
   }
-  for (const d of state.defense) {
-    if (d.rush) {
-      rushStep(state, d, dt);
-    } else {
-      coverageStep(state, d, dt);
-    }
-    integrate(d, dt);
-  }
-  state.pressure = pressureRead(state);
+  if (state.phase === "air") stepFlight(state, dt);
+}
 
-  // 4. Check sack / scramble tackle.
-  if (state.phase === "live") {
-    for (const d of state.defense) {
-      const dist = hypot(d.x - qb.x, d.y - qb.y);
-      if (dist < (state.qbRunner ? TACKLE_DIST : SACK_DIST)) {
-        const yards = Math.round((qb.y - state.los) * 10) / 10;
-        if (state.qbRunner && qb.y >= state.los) {
-          finishPlay(state, { kind: "scramble", yards, by: d.id, carrierId: qb.id, note: `${qb.label} scrambles for +${yards.toFixed(1)} yds (tackled by ${d.role}).` });
-        } else {
-          finishPlay(state, { kind: "sack", yards, by: d.id, note: `SACKED by ${d.role} for ${yards.toFixed(1)} yds.` });
-        }
+function tacklerNear(state, c, room) {
+  for (const d of state.defense) {
+    if (d.down > 0 || (d.rush && d.rush.phase === "engaged")) continue;
+    if (hypot(d.x - c.x, d.y - c.y) < room) return d;
+  }
+  return null;
+}
+
+function sacked(state) {
+  const qb = state.qb;
+  for (const d of state.defense) {
+    if (d.down > 0 || (d.rush && d.rush.phase === "engaged") || hypot(d.x - qb.x, d.y - qb.y) > SACK_DIST) continue;
+    // A quarterback on the move can make the first man miss.
+    if (!d.missedQb && speedOf(qb) > 3 && state.dice.chance(0.25)) {
+      d.missedQb = true;
+      d.down = 0.5;
+      continue;
+    }
+    const yards = Math.min(0, gainOf(state, qb));
+    finishPlay(state, { kind: "sack", yards, by: d.id, note: `SACKED by ${d.role} for ${yards.toFixed(1)} yds.` });
+    return true;
+  }
+  return false;
+}
+
+function stepFlight(state, dt) {
+  const qb = state.qb;
+  const flight = ballStep(state, dt);
+  const mid = inFlightContest(state, state.rng);
+  if (mid) {
+    state.ball.state = "dead";
+    const who = state.byId[mid.by]?.role || "defense";
+    if (mid.kind === "int") finishPlay(state, { kind: "int", yards: 0, turnover: true, by: mid.by, note: `INTERCEPTED in flight by ${who}!` });
+    else finishPlay(state, { kind: "incomplete", yards: 0, by: mid.by, why: mid.kind, note: `Pass ${mid.kind} by ${who}.` });
+    return;
+  }
+  if (flight !== "arrived") return;
+  const res = resolveCatch(state, state.rng);
+  if (res.kind === "complete" && res.rec) {
+    const c = res.rec;
+    if (!state.noFlags) {
+      const pen = state.livePenaltyPending || checkLivePassLegality(state, { passer: null, targetY: state.los, catcherId: c.id });
+      if (pen) {
+        state.penalty = pen;
+        finishPlay(state, { kind: "penalty", yards: -pen.yards, penalty: pen, penalties: [pen], note: `FLAG: ${pen.rule} (${pen.yards} yds) — ${pen.summary}` });
         return;
       }
     }
-    if (state.qbRunner && qb.y >= GOAL_OPP) {
-      const yards = Math.round((GOAL_OPP - state.los) * 10) / 10;
-      finishPlay(state, { kind: "scramble", yards, td: true, carrierId: qb.id, note: `TOUCHDOWN! ${qb.label} scrambles in (${yards.toFixed(1)} yds).` });
-      return;
-    }
-    if (state.qbRunner && (qb.x <= 0.4 || qb.x >= FIELD_WIDTH - 0.4)) {
-      const yards = Math.round((qb.y - state.los) * 10) / 10;
-      finishPlay(state, { kind: "scramble", yards, oob: true, carrierId: qb.id, note: `${qb.label} scrambles out of bounds (${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds).` });
-      return;
-    }
-    // Let autonomous AI passer make read & throw decision.
-    passerAiStep(state.passerAi, state);
-    // Live pass legality check at release (e.g. Illegal Forward Pass past LOS or IMD).
-    if (state.phase === "air" && !state.noFlags && !state.ball.throwaway) {
-      const livePen = checkLivePassLegality(state, { passer: qb, targetY: state.ball.target.y });
-      if (livePen) {
-        state.livePenaltyPending = livePen;
-      }
-    }
+    state.phase = "yac";
+    state.ball.state = "carried";
+    state.catchEase = { x: state.ball.x, y: state.ball.y, t: state.t };
+    state.yacStart = state.t;
+    // Caught on the run across the field, or reaching back for it, he has to gather before he turns up.
+    const across = Math.abs(c.vx) > 1.5 * Math.abs(c.vy);
+    const behind = (state.ball.x - c.x) * c.vx + (state.ball.y - c.y) * c.vy < -0.4 * (speedOf(c) + 0.01);
+    const keep = behind ? 0.45 : across ? 0.65 : 0.9;
+    c.vx *= keep;
+    c.vy *= keep;
+    startCarry(state, c, "catch");
+    if (res.toeTap) endCarry(state, c, "oob");
+    else if (c.y >= GOAL_OPP) endCarry(state, c, "td");
+    return;
   }
-
-  // 5. Step ball flight & resolve catch via qb/js/sim/ball.js.
-  if (state.phase === "air") {
-    const flight = ballStep(state, dt);
-    const mid = inFlightContest(state, state.rng);
-    if (mid) {
-      state.ball.state = "dead";
-      if (mid.kind === "int") {
-        finishPlay(state, { kind: "int", yards: 0, turnover: true, by: mid.by, note: `INTERCEPTED in flight by ${state.byId[mid.by]?.role || "defense"}!` });
-      } else {
-        finishPlay(state, { kind: "incomplete", yards: 0, by: mid.by, why: mid.kind, note: `Pass ${mid.kind} by ${state.byId[mid.by]?.role || "defense"}.` });
-      }
-      return;
-    }
-    if (flight === "arrived") {
-      const res = resolveCatch(state, state.rng);
-      if (res.kind === "complete" && res.rec) {
-        if (!state.noFlags) {
-          const touchPen = state.livePenaltyPending || checkLivePassLegality(state, { passer: qb, targetY: res.P.y, catcherId: res.rec.id });
-          if (touchPen) {
-            state.penalty = touchPen;
-            finishPlay(state, {
-              kind: "penalty",
-              yards: -touchPen.yards,
-              penalty: touchPen,
-              penalties: [touchPen],
-              note: `FLAG: ${touchPen.rule} (${touchPen.yards} yds) — ${touchPen.summary}`,
-            });
-            return;
-          }
-        }
-        state.phase = "yac";
-        state.carrier = res.rec.id;
-        state.ball.state = "carried";
-        state.ball.x = res.rec.x;
-        state.ball.y = res.rec.y;
-        state.yacStart = state.t;
-        if (res.rec.y >= GOAL_OPP) {
-          const yards = Math.round((GOAL_OPP - state.los) * 10) / 10;
-          finishPlay(state, { kind: "complete", yards, td: true, carrierId: res.rec.id, note: `TOUCHDOWN! ${qb.label} to ${res.rec.label} (${yards.toFixed(1)} yds).` });
-        }
-      } else if (res.kind === "int") {
-        state.ball.state = "dead";
-        finishPlay(state, { kind: "int", yards: 0, turnover: true, by: res.def?.id || null, note: `INTERCEPTED by ${res.def?.role || "defense"}!` });
-      } else {
-        state.ball.state = "dead";
-        const why = res.kind === "pbu" ? `broken up by ${res.def?.role || "defense"}` : res.why || "incomplete";
-        finishPlay(state, { kind: "incomplete", yards: 0, by: res.def?.id || null, why, note: `Incomplete (${why}).` });
-      }
-    }
+  state.ball.state = "dead";
+  const by = res.def?.id || null;
+  const who = res.def?.role || "defense";
+  if (res.kind === "int") finishPlay(state, { kind: "int", yards: 0, turnover: true, by, note: `INTERCEPTED by ${who}!` });
+  else {
+    const why = res.kind === "pbu" ? `broken up by ${who}` : res.why || "incomplete";
+    finishPlay(state, { kind: "incomplete", yards: 0, by: res.kind === "pbu" ? by : null, why, note: `Incomplete (${why}).` });
   }
 }
 
-// Live YAC after catch: carrier runs upfield avoiding nearest defenders, defense rallies to tackle.
+// After the catch: he finds a lane, his teammates find somebody to block, and
+// everybody else runs to cut him off.
 function stepYac(state, dt) {
   const c = state.byId[state.carrier];
-  if (!c) {
-    finishPlay(state, { kind: "incomplete", yards: 0, note: "Play ended." });
-    return;
-  }
-  let tx = c.x;
-  let ty = GOAL_OPP + 2;
+  runWithIt(state, c, dt);
+  if (state.phase === "dead") return;
+  brake(state.qb, dt);
+  integrate(state.qb, dt);
+  escort(state, c, dt);
+  for (const o of state.offense) if (o.id !== c.id && o.id !== state.qb.id && !o.pair) integrate(o, dt);
+  stepPairs(state, c, dt);
   for (const d of state.defense) {
-    const dist = hypot(d.x - c.x, d.y - c.y);
-    if (dist < 4.0 && d.y >= c.y - 0.5) {
-      tx = clamp(c.x + (c.x >= d.x ? 3.2 : -3.2), 1.4, FIELD_WIDTH - 1.4);
-    }
-  }
-  steer(c, tx, ty, dt, { speedFrac: 1.0, arrive: false });
-  integrate(c, dt);
-  state.ball.x = c.x;
-  state.ball.y = c.y;
-
-  // Teammates jog/escort toward nearest defender.
-  for (const o of state.offense) {
-    if (o.id === c.id) continue;
-    if (o.pos === "WR" || o.pos === "TE" || o.pos === "RB") {
-      let nearest = null;
-      let bd = 6.5;
-      for (const d of state.defense) {
-        const dd = hypot(d.x - o.x, d.y - o.y);
-        if (dd < bd) {
-          bd = dd;
-          nearest = d;
-        }
-      }
-      if (nearest) {
-        steer(o, nearest.x, nearest.y - 0.3, dt, { speedFrac: 0.78, arrive: false });
-        if (bd < 1.15) nearest.blockedUntil = Math.max(nearest.blockedUntil || 0, state.t + 0.18);
-      } else brake(o, dt);
-    } else brake(o, dt);
-    integrate(o, dt);
-  }
-
-  for (const d of state.defense) {
-    const slowed = (d.blockedUntil || 0) > state.t;
-    steer(d, c.x + c.vx * 0.25, c.y + c.vy * 0.25, dt, { speedFrac: slowed ? 0.35 : 0.98, arrive: false });
+    if (d.pair) continue;
+    if (d.rush && d.rush.phase === "engaged" && state.t < state.ball.releaseT + 0.7) brake(d, dt);
+    else pursue(state, d, c, dt);
     integrate(d, dt);
-    if (hypot(d.x - c.x, d.y - c.y) < TACKLE_DIST) {
-      const yards = Math.round((c.y - state.los) * 10) / 10;
-      const td = c.y >= GOAL_OPP;
-      finishPlay(state, {
-        kind: "complete",
-        yards: td ? Math.round((GOAL_OPP - state.los) * 10) / 10 : yards,
-        td,
-        by: d.id,
-        carrierId: c.id,
-        note: td
-          ? `TOUCHDOWN! ${state.qb.label} to ${c.label} (${(GOAL_OPP - state.los).toFixed(1)} yds).`
-          : `COMPLETE to ${c.label} for ${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds (tackled by ${d.role}).`,
-      });
-      return;
-    }
   }
-
-  if (c.y >= GOAL_OPP) {
-    const yards = Math.round((GOAL_OPP - state.los) * 10) / 10;
-    finishPlay(state, { kind: "complete", yards, td: true, carrierId: c.id, note: `TOUCHDOWN! ${state.qb.label} to ${c.label} (${yards.toFixed(1)} yds).` });
-  } else if (c.x <= 0.35 || c.x >= FIELD_WIDTH - 0.35) {
-    const yards = Math.round((c.y - state.los) * 10) / 10;
-    finishPlay(state, { kind: "complete", yards, oob: true, carrierId: c.id, note: `COMPLETE to ${c.label} out of bounds for ${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds.` });
-  }
+  makeRoom(state, c, dt);
+  tryTackles(state, c);
 }
 
 export function stepSandboxPlay(state, dt = DT) {
@@ -861,9 +792,10 @@ export function stepSandboxPlay(state, dt = DT) {
       stepLivePass(state, dt);
     }
     if (state.phase !== "dead" && state.t >= MAX_PLAY_T) {
-      const c = state.carrier ? state.byId[state.carrier] : state.qb;
-      const yards = Math.round(((c ? c.y : state.los) - state.los) * 10) / 10;
-      finishPlay(state, { kind: state.isRunPlay ? "run" : "complete", yards, note: `Whistle after ${yards >= 0 ? "+" : ""}${yards.toFixed(1)} yds.` });
+      const c = state.byId[state.carrier] || state.qb;
+      const yards = gainOf(state, c);
+      const kind = state.isRunPlay ? "run" : c === state.qb ? "sack" : "complete";
+      finishPlay(state, { kind, yards, note: `Whistle after ${signed(yards)} yds.` });
     }
   }
 
