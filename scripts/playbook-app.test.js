@@ -1,0 +1,348 @@
+// Headless tests for what the Playbook Designer page does around the
+// simulation: the whole-yard grid, playback speed, saving, reading plays that
+// come from outside, the read order, and the list of files it loads early.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
+import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
+import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
+import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
+import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
+import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
+const passOf = (play) => play.ballGraph.nodes.find((n) => n.kind === "pass");
+const onGrid = (play) => play.players.every((p) => Number.isInteger(p.align.dx) && Number.isInteger(p.align.dy)) && takenSpots(play).size === 11;
+
+test("Grid: every starter and new play lines up legally on whole-yard spots of its own", () => {
+  const plays = [...starterPlays(), ...Object.keys(PERSONNEL_PRESETS).map((personnel) => createBlankPlay({ personnel }))];
+  for (const play of plays) {
+    assert.ok(onGrid(play), `${play.name} is on the grid`);
+    assert.equal(checkPlayLegality(play).legal, true, `${play.name} is legal`);
+    assert.deepEqual(snapPlay(clonePlay(play)), play, `${play.name} does not move when snapped again`);
+    assert.ok(onGrid(mirrorPlay(play)));
+  }
+});
+
+test("Grid: a pointer anywhere finds the nearest open spot, and a taken one is never given out", () => {
+  const taken = new Set();
+  const play = starterPlays()[0];
+  const mover = play.players[7];
+  const others = takenSpots(play, mover.id);
+  for (let x = -30; x <= 30; x += 0.37) {
+    for (let y = -14; y <= 5; y += 0.41) {
+      const free = nearestSpot(x, y, taken);
+      assert.ok(Math.abs(free.dx - Math.max(MIN_DX, Math.min(MAX_DX, x))) <= 0.5 + 1e-9 && Math.abs(free.dy - Math.max(MIN_DY, Math.min(MAX_DY, y))) <= 0.5 + 1e-9);
+      const spot = nearestSpot(x, y, others);
+      assert.ok(!play.players.some((p) => p !== mover && p.align.dx === spot.dx && p.align.dy === spot.dy));
+    }
+  }
+  assert.deepEqual(nearestSpot(3.52, 0, taken, { held: { dx: 3, dy: 0 } }), { dx: 3, dy: 0 }, "a hand resting between two spots does not make him chatter");
+  assert.deepEqual(stepSpot({ dx: -3, dy: 0 }, 1, 0, takenSpots(play)), { dx: 4, dy: 0 }, "an arrow key steps past the men in the way");
+  assert.equal(stepSpot({ dx: MAX_DX, dy: -1 }, 1, 0, taken), null);
+});
+
+test("Grid: a route goes where its man goes, by hand or by motion, and comes back exactly", () => {
+  const play = createBlankPlay();
+  const h = play.players.find((p) => p.label === "H");
+  const { pts } = play.assignments[h.id].route;
+  pts.splice(0, pts.length, { dx: -9.3, dy: 7 }, { dx: -3.4, dy: 14 });
+  const before = clonePlay(play);
+  const shift = () => pts.map((pt, i) => Math.round((pt.dx - before.assignments[h.id].route.pts[i].dx) * 10) / 10);
+
+  const home = { ...h.align };
+  placePlayer(play, h, { dx: home.dx + 3, dy: -2 });
+  assert.deepEqual(shift(), [3, 3]);
+  placePlayer(play, h, home);
+  assert.deepEqual(play.assignments, before.assignments);
+
+  let starts = routeStarts(play);
+  play.presnap = [{ kind: "motion", playerId: h.id, trigger: "snapAtEnd", path: [{ dx: home.dx + 12, dy: -3 }] }];
+  carryRoutes(play, starts);
+  assert.deepEqual(shift(), [12, 12]);
+  placePlayer(play, h, { dx: home.dx - 2, dy: -1 });
+  assert.deepEqual(shift(), [12, 12], "his spot is not where the route begins while he has motion");
+  placePlayer(play, h, home);
+  starts = routeStarts(play);
+  play.presnap = [];
+  carryRoutes(play, starts);
+  assert.deepEqual(play.assignments, before.assignments);
+});
+
+test("Playback: the same play ends the same way at every speed and on every screen", () => {
+  assert.equal(DEFAULT_SPEED, 0.75);
+  assert.ok(SPEEDS.includes(0.5) && SPEEDS.includes(1));
+  for (const play of starterPlays()) {
+    const options = { ...SETUP, seed: 1002 };
+    const { result, tickCount, tape } = runSandboxPlay(play, options);
+    const lasted = {};
+    for (const speed of SPEEDS) {
+      for (const hz of [30, 59.94, 60, 120, 144]) {
+        const state = createSandboxPlay(play, options);
+        const run = createLiveRun(state);
+        let shown = 0;
+        while (!advanceLive(run, 1 / hz, speed)) shown += 1;
+        assert.deepEqual(state.result, result);
+        assert.equal(state.tickCount, tickCount);
+        assert.equal(JSON.stringify(state.tape), JSON.stringify(tape));
+        lasted[speed] = shown / hz;
+      }
+    }
+    assert.ok(lasted[0.5] > lasted[0.75] && lasted[0.75] > lasted[1]);
+  }
+});
+
+test("Playback: every picture is new, and the replay passes through each taped frame", () => {
+  const state = createSandboxPlay(starterPlays()[0], { ...SETUP, seed: 1002 });
+  const run = createLiveRun(state);
+  const scene = createScene();
+  let last = null;
+  let same = 0;
+  while (!advanceLive(run, 1 / 120, 0.75)) {
+    liveScene(run, scene);
+    const now = `${scene.x.join()}|${scene.y.join()}|${scene.ballX}`;
+    if (state.t > 0 && now === last) same += 1;
+    last = now;
+  }
+  assert.equal(same, 0, "no picture is shown twice once the ball is snapped");
+
+  const end = state.tape.length - 1;
+  for (const i of [0, 5, end]) {
+    replayScene(state, i, scene);
+    assert.equal(scene.x[3], state.tape[i].offense[3].x);
+    assert.equal(scene.y[3], state.tape[i].offense[3].y);
+  }
+  let at = 0;
+  let steps = 0;
+  while (at < end) {
+    const next = advanceReplay(state, at, 1 / 60, 1);
+    assert.ok(next > at);
+    at = next;
+    steps += 1;
+  }
+  assert.equal(at, end);
+  assert.ok(steps > 60);
+});
+
+test("Reading a play: anything broken is refused with a sentence and nothing half read", () => {
+  const good = JSON.parse(serializePlay(starterPlays()[2]));
+  const routeId = good.players.find((p) => good.assignments[p.id].role === "route").id;
+  const breakIt = {
+    "a point that is null": (p) => { p.assignments[routeId].route.pts = [null]; },
+    "a point that is text": (p) => { p.assignments[routeId].route.pts = [{ dx: "4", dy: 5 }]; },
+    "a point far off the field": (p) => { p.assignments[routeId].route.pts[0].dx = 1e9; },
+    "a null pre-snap step": (p) => { p.presnap = [null]; },
+    "a pre-snap list that is not one": (p) => { p.presnap = {}; },
+    "motion for nobody": (p) => { p.presnap = [{ kind: "motion", playerId: "p99", path: [] }]; },
+    "a null pass step": (p) => { p.ballGraph.nodes = [null]; },
+    "no ball steps": (p) => { delete p.ballGraph; },
+    "reads given as text": (p) => { passOf(p).reads = "p7"; },
+    "a read for nobody": (p) => { passOf(p).reads = ["p99"]; },
+    "a hot man who is not there": (p) => { passOf(p).hotId = "p99"; },
+    "ten men": (p) => { p.players.pop(); },
+    "two men with one id": (p) => { p.players[1].id = "p0"; },
+    "an id that reaches the prototype": (p) => { p.players[1].id = "__proto__"; },
+    "a man with no spot": (p) => { delete p.players[3].align; },
+    "a missing assignment": (p) => { delete p.assignments[routeId]; },
+    "an unknown assignment": (p) => { p.assignments[routeId] = { role: "kicker" }; },
+    "a newer version": (p) => { p.schemaVersion = 99; },
+  };
+  for (const [what, change] of Object.entries(breakIt)) {
+    const bad = clonePlay(good);
+    change(bad);
+    assert.throws(() => parsePlay(JSON.stringify(bad)), (err) => err.constructor === Error && /^[A-Z].*\.$/.test(err.message) && !/undefined|null|\[object/.test(err.message), what);
+  }
+  for (const text of ["", "{", "null", "[]", "7", '"play"']) assert.throws(() => parsePlay(text), Error);
+  for (const play of [...starterPlays(), createBlankPlay(), mirrorPlay(starterPlays()[1])]) assert.deepEqual(JSON.parse(serializePlay(parsePlay(serializePlay(play)))), JSON.parse(serializePlay(play)));
+});
+
+test("Reading a play: one drawn before the grid is moved onto it", () => {
+  const old = createBlankPlay();
+  old.players.forEach((p) => {
+    if (p.pos === "OL") p.align = { dx: p.align.dx * 1.3, dy: -0.35, onLos: true };
+    else if (p.align.dy === 0) p.align = { dx: p.align.dx + 0.3, dy: -0.35, onLos: true };
+    else p.align = { dx: p.align.dx + 0.2, dy: p.align.dy - 0.3, onLos: false };
+  });
+  const play = snapPlay(parsePlay(JSON.stringify(old)));
+  assert.ok(onGrid(play));
+  assert.equal(checkPlayLegality(play).legal, true);
+});
+
+// A stand-in for the browser's storage, with a size limit in characters.
+function createStorage(limit = Infinity) {
+  const data = new Map();
+  return {
+    data,
+    limit,
+    get length() { return data.size; },
+    key: (i) => [...data.keys()][i] ?? null,
+    getItem: (k) => data.get(k) ?? null,
+    removeItem: (k) => void data.delete(k),
+    setItem(k, v) {
+      const used = [...data].reduce((sum, [key, value]) => sum + (key === k ? 0 : key.length + value.length), 0);
+      if (used + k.length + v.length > this.limit) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+      data.set(k, v);
+    },
+  };
+}
+
+function openLibrary(storage) {
+  const heard = [];
+  let waiting = null;
+  const library = createLibrary({
+    openStorage: () => storage,
+    schedule: (fn) => (waiting = fn),
+    cancel: () => { waiting = null; },
+    onStatus: (s) => heard.push(s),
+  });
+  library.load();
+  return { library, heard, tick: () => { const fn = waiting; waiting = null; fn?.(); }, isWaiting: () => !!waiting };
+}
+
+test("Library: plays save by themselves after the drag, and come back on reload", () => {
+  const storage = createStorage();
+  const a = openLibrary(storage);
+  const play = createBlankPlay({ name: "Mine" });
+  const { id } = a.library.add(play, { from: "starter_gun_smash" });
+  a.library.setBusy(true);
+  play.players[7].align.dx = 5;
+  a.library.update(id, play);
+  a.tick();
+  assert.equal(storage.data.size, 0, "nothing is written while a player is being dragged");
+  a.library.setBusy(false);
+  assert.ok(a.isWaiting());
+  a.tick();
+  assert.equal(a.library.status, "saved");
+  a.library.saveSetting("lastPlay", id);
+
+  const b = openLibrary(storage);
+  assert.equal(b.library.list().length, 1);
+  assert.equal(b.library.get(id).play.players[7].align.dx, 5);
+  assert.equal(b.library.get(id).from, "starter_gun_smash");
+  assert.equal(b.library.setting("lastPlay"), id);
+
+  const gone = b.library.remove(id);
+  b.library.flush();
+  assert.equal(openLibrary(storage).library.list().length, 0);
+  b.library.restore(gone);
+  b.library.flush();
+  assert.equal(openLibrary(storage).library.get(id).play.name, "Mine");
+});
+
+test("Library: broken, newer, full and missing storage lose nothing and stop nothing", () => {
+  const storage = createStorage();
+  const first = openLibrary(storage);
+  const { id } = first.library.add(createBlankPlay({ name: "Good" }));
+  first.library.flush();
+  const newer = JSON.stringify({ version: 2, play: {} });
+  storage.setItem(`${PLAY_PREFIX}torn`, '{"version":1,"play":{"pl');
+  storage.setItem(`${PLAY_PREFIX}empty`, JSON.stringify({ version: 1, play: { players: [null] } }));
+  storage.setItem(`${PLAY_PREFIX}later`, newer);
+  storage.setItem(SETTINGS_KEY, "[[");
+  storage.setItem("someone.else", "kept");
+  const { library } = openLibrary(storage);
+  assert.deepEqual(library.list().map((e) => e.id), [id]);
+  assert.equal(library.unreadable, 2);
+  assert.equal(library.newer, 1);
+  assert.equal(storage.getItem(`${BAD_PREFIX}torn`), '{"version":1,"play":{"pl', "an unreadable play is set aside, not thrown away");
+  assert.equal(storage.getItem(`${PLAY_PREFIX}later`), newer);
+  assert.equal(storage.getItem("someone.else"), "kept");
+  assert.equal(openLibrary(storage).library.unreadable, 0, "and is mentioned once");
+
+  const small = createStorage(400);
+  const full = openLibrary(small);
+  const kept = full.library.add(createBlankPlay({ name: "Too big" }));
+  full.library.flush();
+  assert.equal(full.library.status, "full");
+  assert.equal(full.library.get(kept.id).play.name, "Too big");
+  small.limit = Infinity;
+  full.library.update(kept.id, createBlankPlay({ name: "Fits now" }));
+  full.library.flush();
+  assert.equal(full.library.status, "saved");
+  assert.equal(openLibrary(small).library.get(kept.id).play.name, "Fits now");
+
+  for (const openStorage of [() => { throw new Error("denied"); }, () => null]) {
+    const library2 = createLibrary({ openStorage, schedule: () => 0, cancel: () => {} });
+    library2.load();
+    library2.add(createBlankPlay());
+    library2.flush();
+    assert.equal(library2.status, "blocked");
+    assert.equal(library2.list().length, 1);
+  }
+});
+
+test("Library: a play that could not be read back is never written", () => {
+  const storage = createStorage();
+  const { library } = openLibrary(storage);
+  const play = createBlankPlay();
+  const { id } = library.add(play);
+  library.flush();
+  const stored = storage.getItem(PLAY_PREFIX + id);
+  play.assignments.p7 = { role: "route", route: { pts: [null] } };
+  library.update(id, play);
+  library.flush();
+  assert.notEqual(library.status, "saved");
+  assert.equal(storage.getItem(PLAY_PREFIX + id), stored);
+});
+
+test("Names: a second play of the same name gets a number and stays short", () => {
+  const long = "A".repeat(60);
+  assert.equal(uniqueName("Mesh", new Set()), "Mesh");
+  assert.equal(uniqueName("Mesh", new Set(["Mesh", "Mesh 2"])), "Mesh 3");
+  assert.equal(uniqueName(long, new Set([long.slice(0, 48)])).length, 48);
+  const play = starterPlays()[0];
+  assert.equal(mirrorPlay(mirrorPlay(play)).name, play.name);
+});
+
+test("Assignments: the hot throw follows the reads, and nobody without a route is in them", () => {
+  const play = starterPlays()[2];
+  const node = passOf(play);
+  const [first, ...rest] = node.reads;
+  setReads(play, rest);
+  assert.ok(![...node.reads, node.hotId, node.checkdownId].includes(first));
+  assert.equal(node.hotId, rest[0]);
+  play.assignments[rest[0]] = { role: "block", block: { kind: "passPro", dir: 0 } };
+  play.assignments[rest[1]].route.pts = [];
+  tidyReads(play);
+  assert.ok(![...node.reads, node.hotId, node.checkdownId].some((id) => id === rest[0] || id === rest[1]));
+  setReads(play, []);
+  assert.equal(node.hotId, null);
+  assert.equal(node.checkdownId, null);
+});
+
+test("Assignments: a run has one man with the ball and he is a back unless told otherwise", () => {
+  const play = starterPlays()[0];
+  play.playType = "run";
+  assert.equal(matchPlayType(play).pos, "RB");
+  const h = play.players.find((p) => p.label === "H");
+  giveBall(play, h);
+  assert.equal(runnerOf(play), h);
+  assert.equal(Object.values(play.assignments).filter((a) => a.role === "runner").length, 1);
+  assert.equal(runSandboxPlay(play, { ...SETUP, seed: 1002 }).result.carrierId, h.id);
+  play.playType = "pass";
+  assert.equal(matchPlayType(play), null);
+  assert.equal(runnerOf(play), null);
+});
+
+test("Page: every module the page needs is loaded early, and nothing else", () => {
+  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const at = (href) => path.resolve(ROOT, "playbook", href);
+  const listed = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => at(m[1]));
+  const entry = at(html.match(/<script type="module" src="([^"]+)"/)[1]);
+  const needed = new Set();
+  const visit = (file) => {
+    if (needed.has(file)) return;
+    needed.add(file);
+    for (const m of fs.readFileSync(file, "utf8").matchAll(/^(?:import|export)[^;]*?from "(\.[^"]+)";/gm)) visit(path.resolve(path.dirname(file), m[1]));
+  };
+  visit(entry);
+  needed.delete(entry);
+  const names = (files) => [...files].map((f) => path.relative(ROOT, f)).sort();
+  assert.deepEqual(names(listed), names(needed));
+});

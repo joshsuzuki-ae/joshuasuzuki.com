@@ -58,101 +58,104 @@ export const ARCHETYPES = {
   olStarter: { label: "O-Lineman", speed: 1.0, hands: 0, block: 1.0, arm: 0.5 },
 };
 
-// Default base OL + QB + skill alignments per personnel preset.
-function olLine() {
-  return [
-    { id: "p0", label: "LT", pos: "OL", num: 71, reportedEligible: false, archetype: "olStarter", align: { dx: -2.6, dy: -0.3, onLos: true } },
-    { id: "p1", label: "LG", pos: "OL", num: 65, reportedEligible: false, archetype: "olStarter", align: { dx: -1.3, dy: -0.25, onLos: true } },
-    { id: "p2", label: "C", pos: "OL", num: 52, reportedEligible: false, archetype: "olStarter", align: { dx: 0.0, dy: -0.15, onLos: true } },
-    { id: "p3", label: "RG", pos: "OL", num: 64, reportedEligible: false, archetype: "olStarter", align: { dx: 1.3, dy: -0.25, onLos: true } },
-    { id: "p4", label: "RT", pos: "OL", num: 74, reportedEligible: false, archetype: "olStarter", align: { dx: 2.6, dy: -0.3, onLos: true } },
-  ];
+// Every man lines up on a whole-yard spot: dx yards right of the ball, dy yards
+// from the line of scrimmage, 0 being on the line. Linemen stand one yard apart,
+// the closest whole yard to an NFL split.
+export const QB_DEPTH = { under: -1, pistol: -4, gun: -5 };
+
+const PEOPLE = {
+  LT: ["OL", 71, "olStarter"],
+  LG: ["OL", 65, "olStarter"],
+  C: ["OL", 52, "olStarter"],
+  RG: ["OL", 64, "olStarter"],
+  RT: ["OL", 74, "olStarter"],
+  T6: ["OL", 70, "olStarter"],
+  QB: ["QB", 15, "starterQb"],
+};
+
+function man(id, label, dx, dy, [pos, num, archetype] = PEOPLE[label]) {
+  return { id, label, pos, num, reportedEligible: label === "T6", archetype, align: { dx, dy, onLos: dy === 0 } };
 }
 
+// Backs stand beside a shotgun quarterback and behind one under center or in the pistol.
+function backSpot(snapKind, back) {
+  if (snapKind === "gun") return back === "FB" ? [2, -5] : [-2, -5];
+  if (back === "FB") return snapKind === "pistol" ? [2, -4] : [0, -4];
+  return [0, -7];
+}
+
+const TE_MOVE = ["TE", 87, "moveTe"];
+const TE_BLOCK = ["TE", 87, "blockingTe"];
+const WR_X = ["WR", 11, "speedWr"];
+const WR_Z = ["WR", 17, "possessionWr"];
+const WR_H = ["WR", 8, "speedWr"];
+
 export function buildPersonnelPlayers(personnel = "11", snapKind = "gun") {
-  const qbDy = snapKind === "under" ? -1.15 : snapKind === "pistol" ? -3.8 : -4.8;
-  const qb = { id: "p5", label: "QB", pos: "QB", num: 15, reportedEligible: false, archetype: "starterQb", align: { dx: 0, dy: qbDy, onLos: false } };
-  const base = [...olLine(), qb];
+  const base = [
+    man("p0", "LT", -2, 0),
+    man("p1", "LG", -1, 0),
+    man("p2", "C", 0, 0),
+    man("p3", "RG", 1, 0),
+    man("p4", "RT", 2, 0),
+    man("p5", "QB", 0, QB_DEPTH[snapKind] ?? QB_DEPTH.gun),
+  ];
+  const rb = (archetype) => man("p6", "RB", ...backSpot(snapKind, "RB"), ["RB", 22, archetype]);
+  const fb = () => man("p7", "FB", ...backSpot(snapKind, "FB"), ["FB", 44, "powerBack"]);
 
   if (personnel === "12") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "balancedBack", align: { dx: -1.6, dy: qbDy - 0.6, onLos: false } },
-      { id: "p7", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "moveTe", align: { dx: 3.9, dy: -0.35, onLos: true } },
-      { id: "p8", label: "U", pos: "TE", num: 81, reportedEligible: false, archetype: "blockingTe", align: { dx: -4.1, dy: -1.25, onLos: false } },
-      { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -15.5, dy: -0.35, onLos: true } },
-      { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 14.5, dy: -1.3, onLos: false } },
-    ];
+    return [...base, rb("balancedBack"),
+      man("p7", "Y", 3, 0, TE_MOVE),
+      man("p8", "U", -3, -1, ["TE", 81, "blockingTe"]),
+      man("p9", "X", -15, 0, WR_X),
+      man("p10", "Z", 15, -1, WR_Z)];
   }
   if (personnel === "13") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "powerBack", align: { dx: 0, dy: qbDy - 2.3, onLos: false } },
-      { id: "p7", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "moveTe", align: { dx: 3.9, dy: -0.35, onLos: true } },
-      { id: "p8", label: "U", pos: "TE", num: 81, reportedEligible: false, archetype: "blockingTe", align: { dx: 5.2, dy: -1.35, onLos: false } },
-      { id: "p9", label: "F", pos: "TE", num: 84, reportedEligible: false, archetype: "blockingTe", align: { dx: -3.9, dy: -0.35, onLos: true } },
-      { id: "p10", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -14.5, dy: -1.3, onLos: false } },
-    ];
+    return [...base, rb("powerBack"),
+      man("p7", "Y", 3, 0, TE_MOVE),
+      man("p8", "U", 4, -1, ["TE", 81, "blockingTe"]),
+      man("p9", "F", -3, 0, ["TE", 84, "blockingTe"]),
+      man("p10", "X", -15, -1, WR_X)];
   }
   if (personnel === "21") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "balancedBack", align: { dx: 0, dy: qbDy - 3.6, onLos: false } },
-      { id: "p7", label: "FB", pos: "FB", num: 44, reportedEligible: false, archetype: "powerBack", align: { dx: 0, dy: qbDy - 1.9, onLos: false } },
-      { id: "p8", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "moveTe", align: { dx: 3.9, dy: -0.35, onLos: true } },
-      { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -15.5, dy: -0.35, onLos: true } },
-      { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 14.5, dy: -1.3, onLos: false } },
-    ];
+    return [...base, rb("balancedBack"), fb(),
+      man("p8", "Y", 3, 0, TE_MOVE),
+      man("p9", "X", -15, 0, WR_X),
+      man("p10", "Z", 15, -1, WR_Z)];
   }
   if (personnel === "22") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "powerBack", align: { dx: 0, dy: qbDy - 3.6, onLos: false } },
-      { id: "p7", label: "FB", pos: "FB", num: 44, reportedEligible: false, archetype: "powerBack", align: { dx: 1.4, dy: qbDy - 1.9, onLos: false } },
-      { id: "p8", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "blockingTe", align: { dx: 3.9, dy: -0.35, onLos: true } },
-      { id: "p9", label: "U", pos: "TE", num: 81, reportedEligible: false, archetype: "moveTe", align: { dx: -3.9, dy: -0.35, onLos: true } },
-      { id: "p10", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -14.5, dy: -1.3, onLos: false } },
-    ];
+    return [...base, rb("powerBack"), fb(),
+      man("p8", "Y", 3, 0, TE_BLOCK),
+      man("p9", "U", -3, 0, ["TE", 81, "moveTe"]),
+      man("p10", "X", -15, -1, WR_X)];
   }
   if (personnel === "10") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "balancedBack", align: { dx: -1.8, dy: qbDy - 0.3, onLos: false } },
-      { id: "p7", label: "H", pos: "WR", num: 8, reportedEligible: false, archetype: "speedWr", align: { dx: -8.5, dy: -1.25, onLos: false } },
-      { id: "p8", label: "Y", pos: "WR", num: 14, reportedEligible: false, archetype: "possessionWr", align: { dx: 8.5, dy: -1.25, onLos: false } },
-      { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -16.2, dy: -0.35, onLos: true } },
-      { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 16.2, dy: -0.35, onLos: true } },
-    ];
+    return [...base, rb("balancedBack"),
+      man("p7", "H", -8, -1, WR_H),
+      man("p8", "Y", 8, -1, ["WR", 14, "possessionWr"]),
+      man("p9", "X", -16, 0, WR_X),
+      man("p10", "Z", 16, 0, WR_Z)];
   }
   if (personnel === "00") {
-    return [
-      ...base,
-      { id: "p6", label: "F", pos: "WR", num: 4, reportedEligible: false, archetype: "speedWr", align: { dx: 5.5, dy: -1.35, onLos: false } },
-      { id: "p7", label: "H", pos: "WR", num: 8, reportedEligible: false, archetype: "speedWr", align: { dx: -8.2, dy: -1.3, onLos: false } },
-      { id: "p8", label: "Y", pos: "WR", num: 14, reportedEligible: false, archetype: "possessionWr", align: { dx: 11.2, dy: -1.25, onLos: false } },
-      { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -16.5, dy: -0.35, onLos: true } },
-      { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 16.8, dy: -0.35, onLos: true } },
-    ];
+    return [...base,
+      man("p6", "F", 6, -1, ["WR", 4, "speedWr"]),
+      man("p7", "H", -8, -1, WR_H),
+      man("p8", "Y", 11, -1, ["WR", 14, "possessionWr"]),
+      man("p9", "X", -16, 0, WR_X),
+      man("p10", "Z", 17, 0, WR_Z)];
   }
   if (personnel === "heavy") {
-    return [
-      ...base,
-      { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "powerBack", align: { dx: 0, dy: qbDy - 2.6, onLos: false } },
-      { id: "p7", label: "T6", pos: "OL", num: 70, reportedEligible: true, archetype: "olStarter", align: { dx: 3.9, dy: -0.35, onLos: true } },
-      { id: "p8", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "blockingTe", align: { dx: -3.9, dy: -0.35, onLos: true } },
-      { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -14.2, dy: -1.35, onLos: false } },
-      { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 13.5, dy: -1.35, onLos: false } },
-    ];
+    return [...base, rb("powerBack"),
+      man("p7", "T6", 3, 0),
+      man("p8", "Y", -3, 0, TE_BLOCK),
+      man("p9", "X", -14, -1, WR_X),
+      man("p10", "Z", 14, -1, WR_Z)];
   }
   // Default: 11 personnel (1 RB, 1 TE, 3 WR)
-  return [
-    ...base,
-    { id: "p6", label: "RB", pos: "RB", num: 22, reportedEligible: false, archetype: "balancedBack", align: { dx: -1.8, dy: qbDy - 0.3, onLos: false } },
-    { id: "p7", label: "Y", pos: "TE", num: 87, reportedEligible: false, archetype: "moveTe", align: { dx: 3.9, dy: -0.35, onLos: true } },
-    { id: "p8", label: "H", pos: "WR", num: 8, reportedEligible: false, archetype: "speedWr", align: { dx: -8.2, dy: -1.25, onLos: false } },
-    { id: "p9", label: "X", pos: "WR", num: 11, reportedEligible: false, archetype: "speedWr", align: { dx: -16.0, dy: -0.35, onLos: true } },
-    { id: "p10", label: "Z", pos: "WR", num: 17, reportedEligible: false, archetype: "possessionWr", align: { dx: 15.2, dy: -1.3, onLos: false } },
-  ];
+  return [...base, rb("balancedBack"),
+    man("p7", "Y", 3, 0, TE_MOVE),
+    man("p8", "H", -8, -1, WR_H),
+    man("p9", "X", -16, 0, WR_X),
+    man("p10", "Z", 15, -1, WR_Z)];
 }
 
 export function defaultAssignmentsFor(players) {
@@ -189,13 +192,22 @@ export function defaultAssignmentsFor(players) {
   return out;
 }
 
+const READ_ORDER = { WR: 0, TE: 1 };
+
+// Receivers first, then tight ends, then backs.
+export function defaultReads(players, assignments) {
+  const rank = (p) => READ_ORDER[p.pos] ?? 2;
+  return players
+    .filter((p) => assignments[p.id]?.role === "route")
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 4)
+    .map((p) => p.id);
+}
+
 export function createBlankPlay({ name = "New Custom Play", personnel = "11", snapKind = "gun" } = {}) {
   const players = buildPersonnelPlayers(personnel, snapKind);
   const assignments = defaultAssignmentsFor(players);
-  const reads = players
-    .filter((p) => p.pos !== "OL" && p.pos !== "QB" && assignments[p.id]?.role === "route")
-    .slice(0, 3)
-    .map((p) => p.id);
+  const reads = defaultReads(players, assignments);
   return {
     schemaVersion: SCHEMA_VERSION,
     id: `play_custom_${Date.now().toString(36)}`,
@@ -219,7 +231,7 @@ export function createBlankPlay({ name = "New Custom Play", personnel = "11", sn
           kind: "pass",
           reads,
           hotId: reads[0] || null,
-          checkdownId: "p6",
+          checkdownId: reads[reads.length - 1] || null,
         },
       ],
       edges: [],
@@ -236,7 +248,7 @@ export function mirrorPlay(play) {
   if (m.name) {
     if (/\bRight\b/.test(m.name)) m.name = m.name.replace(/\bRight\b/, "Left");
     else if (/\bLeft\b/.test(m.name)) m.name = m.name.replace(/\bLeft\b/, "Right");
-    else if (!/\(Flipped\)$/.test(m.name)) m.name = `${m.name} (Flipped)`;
+    else m.name = / \(Flipped\)$/.test(m.name) ? m.name.replace(/ \(Flipped\)$/, "") : `${m.name} (Flipped)`;
   }
   if (m.drop && m.drop.bootDir) m.drop.bootDir = -m.drop.bootDir;
   if (m.protection && m.protection.slide) m.protection.slide = -m.protection.slide;
@@ -315,7 +327,7 @@ export function normalizePlay(raw) {
     archetype: ARCHETYPES[p.archetype] ? p.archetype : p.pos === "OL" ? "olStarter" : p.pos === "QB" ? "starterQb" : "balancedBack",
     align: {
       dx: round2(Number(p.align?.dx) || 0),
-      dy: round2(Number(p.align?.dy) || -0.35),
+      dy: Number.isFinite(Number(p.align?.dy ?? NaN)) ? round2(Number(p.align.dy)) : 0,
       onLos: Boolean(p.align?.onLos),
     },
   }));
@@ -338,9 +350,141 @@ export function serializePlay(play) {
   return JSON.stringify(normalizePlay(play), null, 2);
 }
 
+const PLAYER_ID = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+export const MAX_POINTS = 24;
+const MAX_JSON = 64 * 1024;
+const ROLES = ["route", "block", "runner", "passer"];
+const NODE_KINDS = ["pass", "transfer", "run"];
+const MOTION_TRIGGERS = ["snapAtEnd", "snapOnCross"];
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isBetween = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
+const isUnset = (v) => v === undefined || v === null;
+
+function must(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+function checkPoints(pts, what, min = 0) {
+  must(Array.isArray(pts), `${what} is not a list of points.`);
+  must(pts.length >= min, `${what} has no points.`);
+  must(pts.length <= MAX_POINTS, `${what} has more than ${MAX_POINTS} points.`);
+  pts.forEach((pt, i) => {
+    const where = `${what}, point ${i + 1}`;
+    must(isObject(pt), `${where} is not a point.`);
+    must(isBetween(pt.dx, -54, 54) && isBetween(pt.dy, -40, 110), `${where} has no usable dx and dy.`);
+    must(isUnset(pt.pace) || isBetween(pt.pace, 0.1, 2), `${where} has a bad pace.`);
+    must(isUnset(pt.speedFrac) || isBetween(pt.speedFrac, 0.1, 2), `${where} has a bad speed.`);
+    must(isUnset(pt.action) || Object.hasOwn(WAYPOINT_ACTIONS, pt.action), `${where} has an unknown action.`);
+  });
+}
+
+function checkAssignment(a, who) {
+  must(isObject(a), `${who} has no assignment.`);
+  must(ROLES.includes(a.role), `${who} has an unknown assignment.`);
+  if (a.role === "route") {
+    must(isObject(a.route), `${who} has a route assignment and no route.`);
+    checkPoints(a.route.pts, `${who}'s route`);
+    must(isUnset(a.route.releaseDelay) || isBetween(a.route.releaseDelay, 0, 10), `${who}'s route has a bad release delay.`);
+  } else if (a.role === "runner") {
+    must(isObject(a.run), `${who} carries the ball and has no run path.`);
+    checkPoints(a.run.pts, `${who}'s run path`);
+  } else if (a.role === "block") {
+    must(isObject(a.block) && Object.hasOwn(BLOCK_KINDS, a.block.kind), `${who} has an unknown block.`);
+    must(isUnset(a.block.dir) || [-1, 0, 1].includes(a.block.dir), `${who}'s block has a bad direction.`);
+    if (!isUnset(a.block.pts)) checkPoints(a.block.pts, `${who}'s block path`);
+  }
+}
+
+function checkPresnap(step, i, ids) {
+  const where = `Pre-snap step ${i + 1}`;
+  must(isObject(step), `${where} is not a step.`);
+  if (step.kind === "motion") {
+    must(ids.has(step.playerId), `${where} moves a player who is not in the play.`);
+    must(isUnset(step.trigger) || MOTION_TRIGGERS.includes(step.trigger), `${where} has an unknown trigger.`);
+    checkPoints(step.path, `${where}'s path`);
+  } else if (step.kind === "shift") {
+    must(Array.isArray(step.moves) && step.moves.length <= 11, `${where} is not a list of moves.`);
+    must(isUnset(step.setPause) || isBetween(step.setPause, 0, 60), `${where} has a bad pause.`);
+    for (const mv of step.moves) {
+      must(isObject(mv) && ids.has(mv.playerId), `${where} moves a player who is not in the play.`);
+      checkPoints(mv.path, `${where}'s path`);
+    }
+  } else {
+    must(false, `${where} is an unknown kind.`);
+  }
+}
+
+function checkBallGraph(graph, ids) {
+  must(isObject(graph), "The play does not say who gets the ball.");
+  must(ids.has(graph.snapTo), "The snap goes to a player who is not in the play.");
+  must(isUnset(graph.snapKind) || SNAP_KINDS.includes(graph.snapKind), "The play has an unknown snap.");
+  must(Array.isArray(graph.nodes) && graph.nodes.length <= 12, "The play's ball steps are not a list.");
+  must(isUnset(graph.edges) || (Array.isArray(graph.edges) && graph.edges.every(isObject)), "The play's ball steps are not joined up.");
+  graph.nodes.forEach((n, i) => {
+    const where = `Ball step ${i + 1}`;
+    must(isObject(n), `${where} is not a step.`);
+    must(NODE_KINDS.includes(n.kind), `${where} is an unknown kind.`);
+    for (const key of ["actorId", "toId", "hotId", "checkdownId"]) {
+      must((isUnset(n[key]) && key !== "actorId") || ids.has(n[key]), `${where} names a player who is not in the play.`);
+    }
+    if (!isUnset(n.reads) || n.kind === "pass") {
+      must(Array.isArray(n.reads) && n.reads.length <= 11 && n.reads.every((id) => ids.has(id)), `${where} has a bad read order.`);
+    }
+    if (!isUnset(n.runPath)) checkPoints(n.runPath, `${where}'s run path`);
+    must(isUnset(n.timing) || (isObject(n.timing) && (isUnset(n.timing.afterSec) || isBetween(n.timing.afterSec, 0, 20))), `${where} has bad timing.`);
+    for (const key of ["drop", "fakeTell"]) must(isUnset(n[key]) || isObject(n[key]), `${where} has a bad ${key}.`);
+  });
+}
+
+// Reads a play that came from outside the running page: an import, or the
+// browser's storage. All of it is checked before any of it is used, and the
+// first thing wrong is thrown as a sentence a coach can read.
 export function parsePlay(json) {
-  const parsed = typeof json === "string" ? JSON.parse(json) : json;
-  return normalizePlay(parsed);
+  let raw = json;
+  if (typeof json === "string") {
+    must(json.length <= MAX_JSON, "That is too long to be one play.");
+    try {
+      raw = JSON.parse(json);
+    } catch {
+      throw new Error("That is not valid JSON.");
+    }
+  }
+  must(isObject(raw), "That is not a play.");
+  must(isUnset(raw.schemaVersion) || typeof raw.schemaVersion === "number", "The play has a bad version number.");
+  must(isUnset(raw.schemaVersion) || raw.schemaVersion <= SCHEMA_VERSION, "That play was made by a newer version of the Playbook Designer.");
+  must(isUnset(raw.name) || typeof raw.name === "string", "The play's name is not text.");
+  must(isUnset(raw.tags) || (Array.isArray(raw.tags) && raw.tags.length <= 24 && raw.tags.every((t) => typeof t === "string")), "The play's tags are not a list of words.");
+  must(isUnset(raw.personnel) || Object.hasOwn(PERSONNEL_PRESETS, raw.personnel), "The play has an unknown personnel group.");
+  must(isUnset(raw.playType) || raw.playType === "pass" || raw.playType === "run", "The play is neither a pass nor a run.");
+  must(isUnset(raw.drop) || (isObject(raw.drop) && (isUnset(raw.drop.style) || Object.hasOwn(DROP_STYLES, raw.drop.style))), "The play has an unknown quarterback drop.");
+  must(isUnset(raw.protection) || isObject(raw.protection), "The play has a bad line slide.");
+
+  must(Array.isArray(raw.players), "The play has no players.");
+  must(raw.players.length === 11, `A play needs 11 players. This one has ${raw.players.length}.`);
+  const ids = new Set();
+  raw.players.forEach((p, i) => {
+    const who = `Player ${i + 1}`;
+    must(isObject(p), `${who} is not a player.`);
+    must(typeof p.id === "string" && PLAYER_ID.test(p.id) && !ids.has(p.id), `${who} has a missing or repeated id.`);
+    must(typeof p.label === "string" && p.label.trim() !== "", `${who} has no label.`);
+    must(POSITIONS.includes(p.pos), `${who} has an unknown position.`);
+    must(isBetween(p.num, 0, 99), `${who} has a bad jersey number.`);
+    must(isObject(p.align) && isBetween(p.align.dx, -27, 27) && isBetween(p.align.dy, -29, 5), `${who} has no usable spot on the field.`);
+    ids.add(p.id);
+  });
+
+  must(isObject(raw.assignments), "The play has no assignments.");
+  for (const p of raw.players) checkAssignment(Object.hasOwn(raw.assignments, p.id) ? raw.assignments[p.id] : null, p.label);
+  must(Object.keys(raw.assignments).every((id) => ids.has(id)), "The play gives an assignment to a player who is not in it.");
+  must(isUnset(raw.presnap) || (Array.isArray(raw.presnap) && raw.presnap.length <= 12), "The play's pre-snap steps are not a list.");
+  (raw.presnap || []).forEach((step, i) => checkPresnap(step, i, ids));
+  checkBallGraph(raw.ballGraph, ids);
+
+  const play = normalizePlay(raw);
+  play.name = play.name.trim().slice(0, 48) || "Untitled Play";
+  for (const p of play.players) p.label = p.label.trim().slice(0, 6);
+  return play;
 }
 
 // Editable M1 Starter Plays: clean NFL concepts + motion + run + tackle-eligible.
@@ -419,7 +563,7 @@ function buildSmashPlay() {
         route: {
           releaseDelay: 0,
           pts: [
-            { dx: 15.2, dy: 6.0, pace: 1.0, action: "sit" },
+            { dx: 15.0, dy: 6.0, pace: 1.0, action: "sit" },
           ],
         },
       },
@@ -438,11 +582,10 @@ function buildSmashPlay() {
 
 function buildTripsMeshPlay() {
   const players = buildPersonnelPlayers("11", "gun");
-  // Trips right: X solo left, Y inline right, H slot right, Z wide right
-  players[7].align = { dx: 3.9, dy: -0.35, onLos: true }; // Y
-  players[8].align = { dx: 9.2, dy: -1.25, onLos: false }; // H
-  players[9].align = { dx: -16.0, dy: -0.35, onLos: true }; // X
-  players[10].align = { dx: 16.0, dy: -1.25, onLos: false }; // Z (off LOS so Y stays uncovered? Wait: if Y is on LOS and Z is off LOS, Y is right end! Legal!)
+  // Trips right: X alone on the left, Y inline, H in the slot, and Z wide and off
+  // the line so that Y stays the end man on the right and eligible.
+  players[8].align = { dx: 9, dy: -1, onLos: false };
+  players[10].align = { dx: 16, dy: -1, onLos: false };
   return normalizePlay({
     id: "starter_trips_mesh",
     name: "Trips Mesh Rail",
@@ -656,7 +799,7 @@ function buildPaCrossPlay() {
         route: {
           releaseDelay: 0,
           pts: [
-            { dx: 14.5, dy: 13.0, pace: 1.0, action: "cut" },
+            { dx: 15.0, dy: 13.0, pace: 1.0, action: "cut" },
             { dx: 4.0, dy: 27.0, pace: 1.0, action: "run" },
           ],
         },
@@ -767,7 +910,7 @@ function buildTackleEligiblePlay() {
         route: {
           releaseDelay: 0,
           pts: [
-            { dx: 13.5, dy: 11.0, pace: 1.0, action: "cut" },
+            { dx: 14.0, dy: 11.0, pace: 1.0, action: "cut" },
             { dx: 2.0, dy: 21.0, pace: 1.0, action: "run" },
           ],
         },
