@@ -327,6 +327,11 @@
   font-weight: 700;
 }
 
+/* (Further in: at its edge a white ring would run into the paper beside it.) */
+.tv-back:focus-visible {
+  outline-offset: -8px;
+}
+
 .tv-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
