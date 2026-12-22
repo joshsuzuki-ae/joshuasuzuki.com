@@ -409,7 +409,7 @@ export const REAL_SITUATIONS = [
       callName: "Quick Slant-Flat Pick",
       worked: false,
       realSummary: "Russell Wilson threw the quick slant to Ricardo Lockette; Malcolm Butler jumped the route at the goal line for a game-sealing interception (NE won 28–24).",
-      drawingNote: "Our drawing of the backside routes and New England's heavy 4-4-3 goal-line man look (modeled here as Base 4-3 Cover 0).",
+      drawingNote: "Backside routes and New England's heavy 4-4-3 goal-line man look (modeled here as Base 4-3 Cover 0).",
       play: buildSb49Play(),
     },
   },
@@ -445,7 +445,7 @@ export const REAL_SITUATIONS = [
       callName: "Philly Special",
       worked: true,
       realSummary: "Direct snap to RB Corey Clement, reverse pitch to TE Trey Burton, and a 1-yard TD pass to a wide-open QB Nick Foles (PHI led 22–12 at half and won 41–33).",
-      drawingNote: "Our drawing of the defensive coverage and pre-snap alignment (Nick Foles starts set behind RT rather than walking up mid-shift).",
+      drawingNote: "Defensive coverage and pre-snap alignment (Nick Foles starts set behind RT rather than walking up mid-shift).",
       play: buildSb52PhillySpecial(),
     },
   },
@@ -481,7 +481,7 @@ export const REAL_SITUATIONS = [
       callName: "Tom & Jerry (Corndog Motion)",
       worked: true,
       realSummary: "Mecole Hardman zipped inside then whipped back to the right flat at the snap, catching a 3-yard walk-off TD from Patrick Mahomes at 0:03 OT (KC won 25–22).",
-      drawingNote: "Our drawing of the backside route and San Francisco's red-zone man coverage.",
+      drawingNote: "Backside route and San Francisco's red-zone man coverage.",
       play: buildSb58TomAndJerry(),
     },
   },
@@ -517,7 +517,7 @@ export const REAL_SITUATIONS = [
       callName: "Slant Behind Seam Decoy",
       worked: false,
       realSummary: "Steve McNair hit Kevin Dyson on the slant after Frank Wycheck cleared the seam, but LB Mike Jones tackled Dyson 1 yard short as time expired (STL won 23–16).",
-      drawingNote: "Our drawing of the weakside routes and St. Louis's '77 Blast' combo zone (modeled here as Nickel Cover 3 Sky).",
+      drawingNote: "Weakside routes and St. Louis's '77 Blast' combo zone (modeled here as Nickel Cover 3 Sky).",
       play: buildSb34OneYardShort(),
     },
   },
@@ -553,7 +553,7 @@ export const REAL_SITUATIONS = [
       callName: "I-Right 70 Chip",
       worked: true,
       realSummary: "After TE Clint Didier's return motion sealed the edge, John Riggins broke CB Don McNeal's tackle off left tackle for a 43-yard go-ahead TD (WAS won 27–17).",
-      drawingNote: "Our drawing of the backside blocks and Miami's heavy run front (modeled here as Base 4-3 Cover 1).",
+      drawingNote: "Backside blocks and Miami's heavy run front (modeled here as Base 4-3 Cover 1).",
       play: buildSb17SeventyChip(),
     },
   },
@@ -589,7 +589,7 @@ export const REAL_SITUATIONS = [
       callName: "Spread Quick Out to Faulk",
       worked: false,
       realSummary: "Tom Brady motioned Kevin Faulk out to the slot and hit him near the 30, but Faulk bobbled it and Melvin Bullitt drove him back for 1 yard; IND scored to win 35–34.",
-      drawingNote: "Our drawing of the complementary weakside routes and Indianapolis's pressure coverage (modeled here as Nickel Cover 1 Blitz).",
+      drawingNote: "Complementary weakside routes and Indianapolis's pressure coverage (modeled here as Nickel Cover 1 Blitz).",
       play: build2009FourthAndTwo(),
     },
   },
@@ -625,7 +625,7 @@ export const REAL_SITUATIONS = [
       callName: "Sprint-Out Quick Out to Hill",
       worked: true,
       realSummary: "With backup QB Chad Henne in for Patrick Mahomes, KC motioned RB Darrel Williams into the backfield and Henne rolled right to hit Tyreek Hill for 5 yards to ice a 22–17 win.",
-      drawingNote: "Our drawing of the backside routes and Cleveland's short-yardage man look (modeled here as Nickel Cover 1).",
+      drawingNote: "Backside routes and Cleveland's short-yardage man look (modeled here as Nickel Cover 1).",
       play: build2020HenneFourthAndOne(),
     },
   },
@@ -661,7 +661,7 @@ export const REAL_SITUATIONS = [
       callName: "Gun Spread Go & Flat",
       worked: false,
       realSummary: "Aaron Donald blew past the interior line and spun Joe Burrow down; his desperation throw toward Samaje Perine fell incomplete, sealing a 23–20 Rams win.",
-      drawingNote: "Our drawing of the intermediate route stems and Los Angeles's four-man rush man coverage (modeled here as Nickel Cover 1).",
+      drawingNote: "Intermediate route stems and Los Angeles's four-man rush man coverage (modeled here as Nickel Cover 1).",
       play: buildSb56FourthAndOne(),
     },
   },
@@ -714,7 +714,13 @@ export function judgeSituationPlay(situation, result, { actor = "player" } = {})
     };
   }
   if (result.kind === "incomplete") {
-    return { won: false, badge: "INCOMPLETE", reason: "Pass fell incomplete — failed to convert." };
+    return {
+      won: false,
+      badge: "INCOMPLETE",
+      reason: situation.winKind === "td"
+        ? "Pass fell incomplete — no score."
+        : "Pass fell incomplete — failed to convert.",
+    };
   }
   if (result.kind === "sack") {
     const loss = Math.abs(Number(result.yards) || 0).toFixed(1);
@@ -757,10 +763,15 @@ export function judgeSituationPlay(situation, result, { actor = "player" } = {})
     };
   }
   const shortBy = Math.max(0.1, situation.togo - yards);
+  const lead = yards < -0.05
+    ? `Lost ${Math.abs(yards).toFixed(1)} yds`
+    : Math.abs(yards) < 0.05
+      ? "No gain"
+      : `Gained ${yards.toFixed(1)} yds`;
   return {
     won: false,
     badge: "SHORT",
-    reason: `Gained ${yards.toFixed(1)} yds — stopped ${shortBy.toFixed(1)} yds short of the sticks.`,
+    reason: `${lead} — stopped ${shortBy.toFixed(1)} yds short of the sticks.`,
   };
 }
 
@@ -875,15 +886,22 @@ export function compareMatchup(playerSummary, coachSummary) {
   const winner = clear ? (playerOnly > coachOnly ? "player" : "coach") : "tie";
   const snaps = n || playerSummary?.snaps || 0;
 
+  const allFlagged = playerSummary?.legal === false && pWins === 0;
   let summary;
-  if (winner === "player") {
-    summary = `Your play had the edge over ${snaps} snaps (${pWins} to ${cWins}).`;
+  if (allFlagged) {
+    summary = cWins > 0
+      ? `Your play drew a flag on every snap (${pWins} to ${cWins}).`
+      : `Your play drew a flag on every snap (0 to 0).`;
+  } else if (winner === "player") {
+    summary = `Your play had the edge over ${snaps} snaps (${pWins} to ${cWins}) — on snaps where the two differed, yours won ${playerOnly} to ${coachOnly}.`;
   } else if (winner === "coach") {
-    summary = `The coach's call had the edge over ${snaps} snaps (${cWins} to ${pWins}).`;
+    summary = `The coach's call had the edge over ${snaps} snaps (${pWins} to ${cWins}) — on snaps where the two differed, theirs won ${coachOnly} to ${playerOnly}.`;
   } else if (diff === 0) {
-    summary = `Dead even over ${snaps} snaps (${pWins} each) — too close to call.`;
+    summary = discordant === 0
+      ? `Tied over ${snaps} snaps (${pWins} each) — both plays matched snap for snap.`
+      : `Tied over ${snaps} snaps (${pWins} each) — each play won ${playerOnly} snaps the other lost.`;
   } else {
-    summary = `Too close to call over ${snaps} snaps (${pWins} to ${cWins} is within luck).`;
+    summary = `Too close to call over ${snaps} snaps (${pWins} to ${cWins}) — each play won snaps the other lost (${playerOnly} vs ${coachOnly}), still within luck.`;
   }
 
   return {

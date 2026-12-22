@@ -89,6 +89,12 @@ test("judgeSituationPlay scores TD and 1st-down goals accurately", () => {
   assert.equal(judgeSituationPlay(fdSit, { kind: "fumble", yards: 3.0, td: false, turnover: true }).won, false);
   assert.equal(judgeSituationPlay(fdSit, { kind: "sack", yards: -6, td: false, turnover: false }).won, false);
   assert.equal(judgeSituationPlay(fdSit, { kind: "incomplete", yards: 0, td: false, turnover: false }).won, false);
+  assert.match(judgeSituationPlay(tdSit, { kind: "incomplete", yards: 0, td: false, turnover: false }).reason, /no score/i);
+  assert.match(judgeSituationPlay(fdSit, { kind: "run", yards: -1.1, td: false, turnover: false }).reason, /^Lost 1\.1 yds/);
+  assert.match(judgeSituationPlay(fdSit, { kind: "run", yards: 0, td: false, turnover: false }).reason, /^No gain —/);
+  for (const sit of REAL_SITUATIONS) {
+    assert.doesNotMatch(sit.coach.drawingNote || "", /^Our drawing\b/i, `${sit.id}: duplicate Our drawing prefix`);
+  }
 });
 
 test("every situation runs its exact configured coverage and keeps goal-line defenders in bounds", () => {
@@ -141,13 +147,13 @@ test("compareMatchup calls close results too close to call and names a winner on
   assert.match(v24.summary, /too close to call/i);
   assert.doesNotMatch(v24.summary, /had the edge/i);
 
-  // Dead even 50 vs 50 out of 100 -> too close to call
+  // Dead even 50 vs 50 out of 100 -> tied
   const pEven = Array.from({ length: 100 }, (_, i) => i < 50);
   const cEven = Array.from({ length: 100 }, (_, i) => i >= 25 && i < 75);
   const vEven = compareMatchup(makeSummary(50, 100, pEven), makeSummary(50, 100, cEven));
   assert.equal(vEven.winner, "tie");
   assert.equal(vEven.tooClose, true);
-  assert.match(vEven.summary, /too close to call/i);
+  assert.match(vEven.summary, /Tied over 100 snaps \(50 each\)/i);
 
   // 53 vs 48 out of 100 with 41 discordant snaps -> within luck
   const pClose = Array.from({ length: 100 }, (_, i) => i < 53);
@@ -165,13 +171,30 @@ test("compareMatchup calls close results too close to call and names a winner on
   assert.equal(vWin.tooClose, false);
   assert.match(vWin.summary, /Your play had the edge/i);
 
-  // 38 vs 66 out of 100 -> clear coach edge
+  // 38 vs 66 out of 100 -> clear coach edge, player's number FIRST (38 to 66)
   const pLose = Array.from({ length: 100 }, (_, i) => i < 38);
   const cWin = Array.from({ length: 100 }, (_, i) => i < 66);
   const vCoach = compareMatchup(makeSummary(38, 100, pLose), makeSummary(66, 100, cWin));
   assert.equal(vCoach.winner, "coach");
   assert.equal(vCoach.tooClose, false);
   assert.match(vCoach.summary, /coach's call had the edge/i);
+  assert.match(vCoach.summary, /\(38 to 66\)/);
+  assert.match(vCoach.summary, /28 to 0/);
+
+  // Illegal player play never says "within luck"
+  const illegalPlayer = { ...makeSummary(0, 100, Array(100).fill(false)), legal: false, penalties: 100 };
+  const cFew = makeSummary(4, 100, Array.from({ length: 100 }, (_, i) => i < 4));
+  const vIllegal = compareMatchup(illegalPlayer, cFew);
+  assert.match(vIllegal.summary, /flag on every snap \(0 to 4\)/i);
+
+  // B4: Non-TD plays at los=99 never round gain up to +1.0 yds (los + yards must stay < 100).
+  const atOne = situationById("sb49-at-the-one");
+  for (const seed of comparisonSeeds(60)) {
+    const out = runSandboxPlay(atOne.coach.play, { ...situationRunOptions(atOne, seed), recordTape: false });
+    if (out.result && !out.result.td) {
+      assert.ok(atOne.los + out.result.yards < 100, `seed ${seed}: non-TD rounded to goal line (${out.result.yards})`);
+    }
+  }
 });
 
 test("compare-svg draws routes above turf stripes/end zone, separates same-color teams, and meets WCAG AA chip contrast", () => {

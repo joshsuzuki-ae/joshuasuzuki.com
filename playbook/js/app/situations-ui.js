@@ -433,6 +433,9 @@ export function createSituationsUi({
       el("span", "", `TDs: ${summary.tds}`),
       el("span", "", `TOs: ${summary.turnovers}`)
     );
+    if (summary.penalties > 0 || summary.legal === false) {
+      meta.append(el("span", "cmp-stat-flags", `Flags: ${summary.penalties || 0}`));
+    }
 
     container.replaceChildren(headline, barWrap, meta);
   }
@@ -455,7 +458,7 @@ export function createSituationsUi({
     const complete = !!cmp?.complete;
     const winner = complete ? cmp?.verdict?.winner || "tie" : "pending";
     const playerTone = winner === "player" ? "win" : "player";
-    const coachTone = winner === "coach" ? "win" : "coach";
+    const coachTone = winner === "coach" ? "coach-win" : "coach";
 
     renderStatsBlock(dom.cmpPlayerStats, cmp?.player, playerTone, cmp?.done || 0, COMPARISON_SNAPS);
     renderStatsBlock(dom.cmpCoachStats, cmp?.coach, coachTone, cmp?.done || 0, COMPARISON_SNAPS);

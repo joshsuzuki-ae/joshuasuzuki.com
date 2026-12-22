@@ -1974,10 +1974,16 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 11.5px;
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.cmp-stat-flags {
+  color: #fca5a5;
+  font-weight: 700;
 }
 
 .cmp-real-card {

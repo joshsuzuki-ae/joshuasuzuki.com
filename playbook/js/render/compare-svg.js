@@ -113,7 +113,7 @@ export function renderTeamChipSvg(code, team) {
 
 export function renderRateBarSvg(pct, tone = "player") {
   const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-  const fill = tone === "coach" ? "#f59e0b" : tone === "win" ? "#4ade80" : "#38bdf8";
+  const fill = tone === "coach-win" ? "#fbbf24" : tone === "coach" ? "#f59e0b" : tone === "win" ? "#4ade80" : "#38bdf8";
   const svg = el("svg", {
     class: "cmp-bar-svg",
     viewBox: "0 0 100 10",

@@ -526,14 +526,22 @@ function finishPlay(state, result) {
   captureFrame(state);
 }
 
-const gainOf = (state, c) => Math.round((Math.min(c.y, GOAL_OPP) - state.los) * 10) / 10 || 0;
+const gainOf = (state, c, td = false) => {
+  const raw = Math.min(c.y, GOAL_OPP) - state.los;
+  let yards = Math.round(raw * 10) / 10 || 0;
+  // Never round a non-TD tackle/catch at 99.96 up to reaching the goal line.
+  if (!td && state.los + yards >= GOAL_OPP) {
+    yards = Math.floor((GOAL_OPP - state.los - 0.05) * 10) / 10;
+  }
+  return yards;
+};
 const signed = (yards) => `${yards >= 0 ? "+" : ""}${yards.toFixed(1)}`;
 
 // The carrier is down, out or in: the result is where he is.
 function endCarry(state, c, how, by = null) {
-  const yards = gainOf(state, c);
-  if (state.way?.pass || state.way?.log.length) return finishPlay(state, endOfWay(state, c, how, by, yards));
   const td = how === "td";
+  const yards = gainOf(state, c, td);
+  if (state.way?.pass || state.way?.log.length) return finishPlay(state, endOfWay(state, c, how, by, yards));
   const oob = how === "oob";
   const tackler = by ? state.byId[by] : null;
   const kind = state.isRunPlay ? "run" : c === state.qb ? "scramble" : "complete";
