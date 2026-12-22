@@ -272,6 +272,8 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   assert.match(mainSrc, /ev\.target\.closest\("button, a, select, input, textarea, summary"\)/, "Space/Enter does not hijack focused menu controls");
   assert.match(mainSrc, /const back = \(\) => \(activeGame\(\) \? closeOverlay\(\) : showMenu\(\)\);/, "Situations Back returns to an active game directly");
   assert.match(mainSrc, /list\.el\.querySelector\('\.tv-row\[aria-current="true"\]'\)/, "opening Situations puts keyboard focus inside the list");
+  assert.match(mainSrc, /your QB drops and reads on his own/, "first Daily snap explains snap, auto-drop/reads, and throw at the line");
+  assert.match(mainSrc, /tv-help-lead/, "Controls sheet keeps the orientation line on auto-drop and reads");
   assert.match(mainSrc, /function showSummary\([\s\S]*?class: "modal summary"/, "Daily summary stays a modal");
   assert.match(mainSrc, /function showSituationSummary\(/, "Situation summary stays intact");
 

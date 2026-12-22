@@ -1423,6 +1423,14 @@ html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
   font-family: var(--font);
 }
 
+.tv-help-lead {
+  grid-column: 1 / -1;
+  margin: 0 0 8px;
+  color: #3a424d;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
 .tv-select-row {
   display: grid;
   grid-template-columns: 150px 1fr;

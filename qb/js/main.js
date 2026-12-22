@@ -693,7 +693,17 @@ function refreshStrip() {
     else if (f && f.stage === "call" && !app.plan.huddle) {
       const twice = snapCue(s).huts > 1;
       text = `No huddle: the call comes in at the line. ${touch ? (twice ? "Hut twice" : "Snap") : twice ? "Press Space twice" : "Space snaps"} whenever you're ready.`;
-    } else text = snapCue(s).tip;
+    } else {
+      const cue = snapCue(s);
+      const firstDailyLine = !isSituation() && coaching() && !(prefs.coachedGames > 0) && app.game.snaps.length === 0 && !cue.armed && cue.huts === s.snapCount && s.reads.length > 0;
+      if (firstDailyLine) {
+        const snapHow = touch ? (cue.huts > 1 ? "tap Hut twice to snap" : "tap Snap") : cue.huts > 1 ? "press Space twice to snap" : "Space snaps";
+        const throwHow = touch ? "tap a receiver or his button to throw" : `${s.reads.length > 1 ? `press 1–${s.reads.length}` : "press 1"} or click a receiver to throw`;
+        text = `Read the defense, ${snapHow} (your QB drops and reads on his own), then ${throwHow}.`;
+      } else {
+        text = cue.tip;
+      }
+    }
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
@@ -1529,9 +1539,13 @@ const KEY_CONTROLS = [
 
 function showHelp() {
   if (app.overlayName === "loading") return;
+  const lead = h("p", {
+    class: "tv-help-lead",
+    text: "Your QB drops and works his reads on his own. Read the defense before the snap, snap it, and throw on time.",
+  });
   openSheet(
     "Controls",
-    touchOnly() ? [tv.controlList(null, TOUCH_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)),
+    [lead, ...(touchOnly() ? [tv.controlList(null, TOUCH_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)))],
     { name: "help" }
   );
 }
