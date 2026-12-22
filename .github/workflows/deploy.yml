@@ -59,6 +59,7 @@ jobs:
       SAM_ARTIFACT_BUCKET: rosterlab-deploy-artifacts-545095759709-us-east-1
       SOURCE_ENDPOINT: ${{ vars.ROSTERLAB_SOURCE_ENDPOINT }}
       ENABLE_FANTASY_INSIGHTS: ${{ vars.ROSTERLAB_FIRECRAWL_ENABLED || 'true' }}
+      GAMES_UNLISTED_PREFIX: ${{ vars.GAMES_UNLISTED_PREFIX }}
 
     steps:
       - name: Checkout
@@ -194,6 +195,15 @@ jobs:
 
       - name: Sync to S3
         run: |
+          set -euo pipefail
+          GAMES_PREFIX="${GAMES_UNLISTED_PREFIX:-p/7k4m9x2v}"
+          GAMES_PREFIX="${GAMES_PREFIX#/}"
+          GAMES_PREFIX="${GAMES_PREFIX%/}"
+          if [[ -z "${GAMES_PREFIX}" ]]; then
+            echo "ERROR: GAMES_PREFIX is empty." >&2
+            exit 1
+          fi
+          # Excluded keys are not uploaded and are also skipped by --delete.
           aws s3 sync . s3://${S3_BUCKET} \
             --delete \
             --exclude ".git/*" \
@@ -222,7 +232,15 @@ jobs:
             --exclude "scripts/*" \
             --exclude "permissions-policy.json" \
             --exclude "permissions-policy-expanded.json" \
-            --exclude "trust-policy.json"
+            --exclude "trust-policy.json" \
+            --exclude "qb" \
+            --exclude "qb/*" \
+            --exclude "hc" \
+            --exclude "hc/*" \
+            --exclude "playbook" \
+            --exclude "playbook/*" \
+            --exclude "${GAMES_PREFIX}" \
+            --exclude "${GAMES_PREFIX}/*"
 
       - name: Purge repo-internal files from the public bucket
         run: |
@@ -243,6 +261,50 @@ jobs:
             --include "package.json" \
             --include "package-lock.json" \
             --include "dist/*"
+
+      - name: Publish unlisted games
+        run: |
+          set -euo pipefail
+          GAMES_PREFIX="${GAMES_UNLISTED_PREFIX:-p/7k4m9x2v}"
+          GAMES_PREFIX="${GAMES_PREFIX#/}"
+          GAMES_PREFIX="${GAMES_PREFIX%/}"
+          if [[ -z "${GAMES_PREFIX}" ]]; then
+            echo "ERROR: GAMES_PREFIX is empty." >&2
+            exit 1
+          fi
+
+          # sync --delete does not remove excluded keys, so drop public copies.
+          for game in qb hc playbook; do
+            aws s3 rm "s3://${S3_BUCKET}/${game}" >/dev/null 2>&1 || true
+            aws s3 rm "s3://${S3_BUCKET}/${game}/" --recursive >/dev/null 2>&1 || true
+            if [[ -d "${game}" ]]; then
+              aws s3 sync "${game}" "s3://${S3_BUCKET}/${GAMES_PREFIX}/${game}/" --delete
+            fi
+          done
+
+          publish_game_alias() {
+            local body="$1"
+            shift
+            [[ -f "${body}" ]] || return 0
+            local key
+            for key in "$@"; do
+              aws s3api put-object \
+                --bucket "${S3_BUCKET}" \
+                --key "${key}" \
+                --body "${body}" \
+                --cache-control "no-cache, no-store, must-revalidate" \
+                --content-type "text/html; charset=utf-8" >/dev/null
+            done
+          }
+
+          publish_game_alias "qb/index.html" \
+            "${GAMES_PREFIX}/qb" "${GAMES_PREFIX}/qb/"
+          publish_game_alias "qb/fp/index.html" \
+            "${GAMES_PREFIX}/qb/fp" "${GAMES_PREFIX}/qb/fp/"
+          publish_game_alias "hc/index.html" \
+            "${GAMES_PREFIX}/hc" "${GAMES_PREFIX}/hc/"
+          publish_game_alias "playbook/index.html" \
+            "${GAMES_PREFIX}/playbook" "${GAMES_PREFIX}/playbook/"
 
       - name: Publish RosterLab route and config
         run: |

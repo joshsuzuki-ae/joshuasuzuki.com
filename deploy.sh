@@ -10,6 +10,13 @@ AWS_REGION="${AWS_REGION:-us-east-1}"
 SOURCE_ENDPOINT="${SOURCE_ENDPOINT:-}"
 SECONDARY_SOURCE_ENDPOINT="${SECONDARY_SOURCE_ENDPOINT:-}"
 RESEARCH_ENDPOINT="${RESEARCH_ENDPOINT:-}"
+GAMES_PREFIX="${GAMES_UNLISTED_PREFIX:-p/7k4m9x2v}"
+GAMES_PREFIX="${GAMES_PREFIX#/}"
+GAMES_PREFIX="${GAMES_PREFIX%/}"
+if [[ -z "${GAMES_PREFIX}" ]]; then
+  echo "ERROR: GAMES_PREFIX is empty." >&2
+  exit 1
+fi
 
 if [[ ! -f "index.html" ]]; then
   echo "ERROR: index.html not found. Run from repo root."
@@ -84,6 +91,14 @@ aws s3 sync . "s3://${S3_BUCKET}" \
   --exclude "permissions-policy.json" \
   --exclude "permissions-policy-expanded.json" \
   --exclude "trust-policy.json" \
+  --exclude "qb" \
+  --exclude "qb/*" \
+  --exclude "hc" \
+  --exclude "hc/*" \
+  --exclude "playbook" \
+  --exclude "playbook/*" \
+  --exclude "${GAMES_PREFIX}" \
+  --exclude "${GAMES_PREFIX}/*" \
   --profile "${AWS_PROFILE}" \
   --region "${AWS_REGION}"
 
@@ -108,6 +123,48 @@ aws s3 rm "s3://${S3_BUCKET}/" --recursive \
   --include "dist/*" \
   --profile "${AWS_PROFILE}" \
   --region "${AWS_REGION}"
+
+# sync --delete does not remove excluded keys, so drop public copies.
+for game in qb hc playbook; do
+  aws s3 rm "s3://${S3_BUCKET}/${game}" \
+    --profile "${AWS_PROFILE}" \
+    --region "${AWS_REGION}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${S3_BUCKET}/${game}/" --recursive \
+    --profile "${AWS_PROFILE}" \
+    --region "${AWS_REGION}" >/dev/null 2>&1 || true
+  if [[ -d "${game}" ]]; then
+    aws s3 sync "${game}" "s3://${S3_BUCKET}/${GAMES_PREFIX}/${game}/" \
+      --delete \
+      --profile "${AWS_PROFILE}" \
+      --region "${AWS_REGION}"
+  fi
+done
+
+publish_game_alias() {
+  local body="$1"
+  shift
+  [[ -f "${body}" ]] || return 0
+  local key
+  for key in "$@"; do
+    aws s3api put-object \
+      --bucket "${S3_BUCKET}" \
+      --key "${key}" \
+      --body "${body}" \
+      --cache-control "no-cache, no-store, must-revalidate" \
+      --content-type "text/html; charset=utf-8" \
+      --profile "${AWS_PROFILE}" \
+      --region "${AWS_REGION}" >/dev/null
+  done
+}
+
+publish_game_alias "qb/index.html" \
+  "${GAMES_PREFIX}/qb" "${GAMES_PREFIX}/qb/"
+publish_game_alias "qb/fp/index.html" \
+  "${GAMES_PREFIX}/qb/fp" "${GAMES_PREFIX}/qb/fp/"
+publish_game_alias "hc/index.html" \
+  "${GAMES_PREFIX}/hc" "${GAMES_PREFIX}/hc/"
+publish_game_alias "playbook/index.html" \
+  "${GAMES_PREFIX}/playbook" "${GAMES_PREFIX}/playbook/"
 
 aws s3 cp "${FANTASY_CONFIG_FILE}" "s3://${S3_BUCKET}/fantasy/config.js" \
   --cache-control "no-cache, no-store, must-revalidate" \
