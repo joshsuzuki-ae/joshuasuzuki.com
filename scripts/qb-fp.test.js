@@ -3516,15 +3516,432 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.match(mainSrc, /function settlePostPlay\(pp\) \{[\s\S]*clearBark\(\);/, "settling post-play clears any lingering live bark before showing the result banner");
 });
 
-test("first-person modals stay isolated from shared styles.css and first-touch menu controls do not shift under the finger", () => {
-  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+test("first-person dock, buttons, and sheets stay isolated from shared styles.css across all phone and laptop viewports, and first-touch menu controls do not shift", () => {
+  const stylesCss = fs.readFileSync(path.join(ROOT, "qb", "styles.css"), "utf8");
+  const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
 
-  assert.match(css, /\.fp \.overlay \{[\s\S]*?padding: var\(--s4\);/, "overlay overrides QB1 topbar offset padding");
-  assert.match(css, /\.fp \.modal\.sit-modal \.cta \{\s*display: flex;\s*\}/, "Situations Back button stays visible on short sideways screens where First Person has no × close button");
-  assert.match(css, /\.fp \.modal\.sit-modal \.sit-tabs \{[\s\S]*?flex-wrap: wrap;[\s\S]*?margin-left: 0;[\s\S]*?margin-right: 0;/, "Situations tabs wrap cleanly without clipping on narrow phones");
-  assert.match(css, /\.fp \.modal\.sit-summary \.cta \{[\s\S]*?position: static;[\s\S]*?background: transparent;/, "Situation Summary footer stays pinned by flex layout instead of QB1's sticky override");
+  // Lightweight CSS cascade evaluator for styles.css + fp.css: parses rules,
+  // evaluates @media queries, matches selectors (including :not/:has/:is and
+  // descendant/child combinators), and resolves specificity + source order.
+  const splitTop = (str, sep) => {
+    const out = [];
+    let cur = "", depth = 0, sq = 0, quote = "";
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (quote) { cur += ch; if (ch === quote && str[i - 1] !== "\\") quote = ""; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      else if (ch === "[") sq++;
+      else if (ch === "]") sq--;
+      if (ch === sep && depth === 0 && sq === 0) { out.push(cur.trim()); cur = ""; }
+      else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+
+  const expandDecl = (prop, val) => {
+    const p = prop.toLowerCase().trim();
+    const v = val.trim();
+    const four = (s) => {
+      const parts = [];
+      let cur = "", d = 0;
+      for (const ch of s) {
+        if (ch === "(") d++;
+        else if (ch === ")") d--;
+        if (/\s/.test(ch) && d === 0) { if (cur) { parts.push(cur); cur = ""; } }
+        else cur += ch;
+      }
+      if (cur) parts.push(cur);
+      if (parts.length === 1) return [parts[0], parts[0], parts[0], parts[0]];
+      if (parts.length === 2) return [parts[0], parts[1], parts[0], parts[1]];
+      if (parts.length === 3) return [parts[0], parts[1], parts[2], parts[1]];
+      return parts.slice(0, 4);
+    };
+    if (p === "padding" || p === "margin") {
+      const [t, r, b, l] = four(v);
+      return [[`${p}-top`, t], [`${p}-right`, r], [`${p}-bottom`, b], [`${p}-left`, l]];
+    }
+    if (p === "flex") {
+      if (v === "none") return [["flex-grow", "0"], ["flex-shrink", "0"], ["flex-basis", "auto"]];
+      const parts = v.split(/\s+/);
+      if (parts.length === 3) return [["flex-grow", parts[0]], ["flex-shrink", parts[1]], ["flex-basis", parts[2]]];
+      if (parts.length === 1 && /^\d+(\.\d+)?$/.test(parts[0])) return [["flex-grow", parts[0]], ["flex-shrink", "1"], ["flex-basis", "0%"]];
+      return [[p, v]];
+    }
+    if (p === "overflow") {
+      const parts = v.split(/\s+/);
+      return [["overflow-x", parts[0]], ["overflow-y", parts[1] || parts[0]]];
+    }
+    if (p === "background") return [["background", v], ["background-color", v]];
+    return [[p, v]];
+  };
+
+  const parseCss = (text, sourceIndex) => {
+    const clean = text.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [];
+    let order = 0;
+    const walk = (src, mediaStack) => {
+      let i = 0;
+      while (i < src.length) {
+        while (i < src.length && /\s/.test(src[i])) i++;
+        if (i >= src.length) break;
+        const brace = src.indexOf("{", i);
+        const semi = src.indexOf(";", i);
+        if (brace === -1) break;
+        if (semi !== -1 && semi < brace) { i = semi + 1; continue; }
+        const header = src.slice(i, brace).trim();
+        let depth = 1, j = brace + 1;
+        while (j < src.length && depth > 0) {
+          if (src[j] === "{") depth++;
+          else if (src[j] === "}") depth--;
+          j++;
+        }
+        const body = src.slice(brace + 1, j - 1);
+        if (header.startsWith("@media")) {
+          walk(body, [...mediaStack, header.slice(6).trim()]);
+        } else if (header.startsWith("@")) {
+          // Skip @keyframes, @font-face, @supports, etc.
+        } else {
+          const decls = [];
+          for (const item of splitTop(body, ";")) {
+            const col = item.indexOf(":");
+            if (col === -1) continue;
+            for (const pair of expandDecl(item.slice(0, col), item.slice(col + 1))) decls.push(pair);
+          }
+          for (const sel of splitTop(header, ",")) {
+            rules.push({ sel, media: mediaStack, decls, sourceIndex, order: ++order });
+          }
+        }
+        i = j;
+      }
+    };
+    walk(clean, []);
+    return rules;
+  };
+
+  const matchMediaList = (mediaQuery, env) => {
+    return splitTop(mediaQuery, ",").some((branch) => {
+      const conds = [...branch.matchAll(/\(\s*([a-z-]+)\s*:\s*([^)]+)\)/gi)];
+      if (!conds.length) return true;
+      return conds.every(([, feat, rawVal]) => {
+        const f = feat.toLowerCase(), v = rawVal.trim().toLowerCase();
+        const px = Number.parseFloat(v);
+        if (f === "max-width") return env.w <= px;
+        if (f === "min-width") return env.w >= px;
+        if (f === "max-height") return env.h <= px;
+        if (f === "min-height") return env.h >= px;
+        if (f === "hover") return v === (env.touch ? "none" : "hover");
+        if (f === "pointer") return v === (env.touch ? "coarse" : "fine");
+        if (f === "prefers-reduced-motion") return false;
+        return false;
+      });
+    });
+  };
+
+  const parseCompound = (raw) => {
+    const out = { tag: null, classes: [], attrs: [], pseudos: [] };
+    let i = 0;
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === ".") {
+        const m = /^\.([a-zA-Z0-9_-]+)/.exec(raw.slice(i));
+        if (!m) return null;
+        out.classes.push(m[1]);
+        i += m[0].length;
+      } else if (ch === "[") {
+        const end = raw.indexOf("]", i);
+        if (end === -1) return null;
+        const inner = raw.slice(i + 1, end).trim();
+        const eq = inner.indexOf("=");
+        if (eq === -1) out.attrs.push({ name: inner, val: null });
+        else out.attrs.push({ name: inner.slice(0, eq).trim(), val: inner.slice(eq + 1).trim().replace(/^["']|["']$/g, "") });
+        i = end + 1;
+      } else if (ch === ":") {
+        if (raw[i + 1] === ":") return null; // pseudo-element
+        const m = /^:([a-zA-Z0-9_-]+)/.exec(raw.slice(i));
+        if (!m) return null;
+        i += m[0].length;
+        let arg = null;
+        if (raw[i] === "(") {
+          let d = 1, j = i + 1;
+          while (j < raw.length && d > 0) { if (raw[j] === "(") d++; else if (raw[j] === ")") d--; j++; }
+          arg = raw.slice(i + 1, j - 1).trim();
+          i = j;
+        }
+        out.pseudos.push({ name: m[1].toLowerCase(), arg });
+      } else if (ch === "*") {
+        i++;
+      } else if (ch === "#") {
+        return null;
+      } else {
+        const m = /^[a-zA-Z][a-zA-Z0-9_-]*/.exec(raw.slice(i));
+        if (!m) return null;
+        out.tag = m[0].toLowerCase();
+        i += m[0].length;
+      }
+    }
+    return out;
+  };
+
+  const splitSelectorParts = (sel) => {
+    const tokens = [];
+    let cur = "", d = 0, sq = 0;
+    const flush = () => { if (cur.trim()) { tokens.push({ type: "compound", text: cur.trim() }); cur = ""; } };
+    for (let i = 0; i < sel.length; i++) {
+      const ch = sel[i];
+      if (ch === "(") d++;
+      else if (ch === ")") d--;
+      else if (ch === "[") sq++;
+      else if (ch === "]") sq--;
+      if (d === 0 && sq === 0 && (ch === ">" || ch === "+" || ch === "~")) {
+        flush();
+        tokens.push({ type: "comb", text: ch });
+      } else if (d === 0 && sq === 0 && /\s/.test(ch)) {
+        flush();
+        if (tokens.length && tokens[tokens.length - 1].type === "compound") tokens.push({ type: "comb", text: " " });
+      } else {
+        cur += ch;
+      }
+    }
+    flush();
+    while (tokens.length && tokens[tokens.length - 1].type === "comb") tokens.pop();
+    // Collapse redundant spaces around explicit combinators.
+    const clean = [];
+    for (const t of tokens) {
+      if (t.type === "comb" && t.text === " " && clean.length && clean[clean.length - 1].type === "comb") continue;
+      if (t.type === "comb" && t.text !== " " && clean.length && clean[clean.length - 1].type === "comb" && clean[clean.length - 1].text === " ") clean.pop();
+      clean.push(t);
+    }
+    return clean;
+  };
+
+  const specificity = (sel) => {
+    let a = 0, b = 0, c = 0;
+    const parts = splitSelectorParts(sel);
+    for (const p of parts) {
+      if (p.type !== "compound") continue;
+      const cmp = parseCompound(p.text);
+      if (!cmp) return [0, 0, 0];
+      if (cmp.tag) c++;
+      b += cmp.classes.length + cmp.attrs.length;
+      for (const ps of cmp.pseudos) {
+        if (ps.name === "where") continue;
+        if ((ps.name === "not" || ps.name === "is" || ps.name === "has") && ps.arg) {
+          let best = [0, 0, 0];
+          for (const sub of splitTop(ps.arg, ",")) {
+            const sp = specificity(sub);
+            if (sp[0] > best[0] || (sp[0] === best[0] && (sp[1] > best[1] || (sp[1] === best[1] && sp[2] > best[2])))) best = sp;
+          }
+          a += best[0]; b += best[1]; c += best[2];
+        } else {
+          b++;
+        }
+      }
+    }
+    return [a, b, c];
+  };
+
+  const cmpSpec = (x, y) => (x[0] - y[0]) || (x[1] - y[1]) || (x[2] - y[2]);
+
+  const matchCompound = (cmp, node) => {
+    if (!cmp) return false;
+    if (cmp.tag && cmp.tag !== node.tag) return false;
+    for (const cl of cmp.classes) if (!node.classes.includes(cl)) return false;
+    for (const at of cmp.attrs) {
+      if (!(at.name in node.attrs)) return false;
+      if (at.val !== null && node.attrs[at.name] !== at.val) return false;
+    }
+    for (const ps of cmp.pseudos) {
+      if (ps.name === "not" && ps.arg) {
+        if (splitTop(ps.arg, ",").some((sub) => matchSelector(sub, node))) return false;
+      } else if (ps.name === "is" || ps.name === "where") {
+        if (!splitTop(ps.arg || "", ",").some((sub) => matchSelector(sub, node))) return false;
+      } else if (ps.name === "has" && ps.arg) {
+        const descendants = [];
+        const collect = (n) => { for (const ch of n.children || []) { descendants.push(ch); collect(ch); } };
+        collect(node);
+        if (!splitTop(ps.arg, ",").some((sub) => descendants.some((d) => matchSelector(sub, d)))) return false;
+      } else {
+        // State pseudo-classes (:hover, :active, :focus, :empty, etc.) do not apply at rest.
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const matchSelector = (sel, targetNode) => {
+    const tokens = splitSelectorParts(sel);
+    if (!tokens.length) return false;
+    const matchAt = (ti, node) => {
+      const tok = tokens[ti];
+      if (!node || !tok || tok.type !== "compound") return false;
+      if (!matchCompound(parseCompound(tok.text), node)) return false;
+      if (ti === 0) return true;
+      const comb = tokens[ti - 1].text;
+      if (comb === ">") return matchAt(ti - 2, node.parent);
+      if (comb === " ") {
+        let p = node.parent;
+        while (p) { if (matchAt(ti - 2, p)) return true; p = p.parent; }
+        return false;
+      }
+      return false;
+    };
+    return matchAt(tokens.length - 1, targetNode);
+  };
+
+  const allRules = [...parseCss(stylesCss, 0), ...parseCss(fpCss, 1)];
+  const computeStyle = (node, env) => {
+    const best = new Map();
+    for (const r of allRules) {
+      if (!r.media.every((m) => matchMediaList(m, env))) continue;
+      if (!matchSelector(r.sel, node)) continue;
+      const sp = specificity(r.sel);
+      for (const [prop, val] of r.decls) {
+        const prev = best.get(prop);
+        const cmp = prev ? cmpSpec(sp, prev.sp) : 1;
+        if (!prev || cmp > 0 || (cmp === 0 && (r.sourceIndex > prev.sourceIndex || (r.sourceIndex === prev.sourceIndex && r.order >= prev.order)))) {
+          best.set(prop, { val, sp, sourceIndex: r.sourceIndex, order: r.order, sel: r.sel });
+        }
+      }
+    }
+    const out = {};
+    for (const [k, v] of best) out[k] = v.val;
+    return out;
+  };
+
+  const mk = (tag, classes = [], attrs = {}, children = []) => {
+    const node = { tag, classes, attrs, children, parent: null };
+    for (const ch of children) ch.parent = node;
+    return node;
+  };
+
+  const buildTree = ({ touch, withSitTools = false }) => {
+    const camBtn = mk("button", ["btn", "fp-cam"]);
+    const snapBtn = mk("button", ["btn", "primary"]);
+    const adjBtn = mk("button", ["btn"]);
+    const sitTools = mk("div", ["tools", "sit-tools"], {}, [mk("button", ["btn"])]);
+    const dock = mk("div", ["dock"], {}, withSitTools ? [camBtn, snapBtn, adjBtn, sitTools] : [camBtn, snapBtn, adjBtn]);
+    const bottom = mk("div", ["fp-bottom"], {}, [dock]);
+    const toast = mk("div", ["toast"]);
+    const stage = mk("div", ["fp-stage"], {}, [bottom, toast]);
+
+    const menuH1 = mk("h1");
+    const menuH2 = mk("h2");
+    const menuLede = mk("p", ["lede"]);
+    const progDot = mk("span");
+    const progress = mk("div", ["progress"], {}, [progDot]);
+    const menuStatus = mk("div", ["fp-menu-status"], {}, [progress]);
+    const menuModal = mk("div", ["modal"], {}, [menuH1, menuH2, menuLede, menuStatus]);
+
+    const sitH1 = mk("h1");
+    const sitLede = mk("p", ["lede"]);
+    const sitTab = mk("button", ["sit-tab"]);
+    const sitTabs = mk("div", ["sit-tabs"], {}, [sitTab]);
+    const sitGrid = mk("div", ["sit-grid"]);
+    const sitCta = mk("div", ["cta"], {}, [mk("button", ["btn"])]);
+    const sitModal = mk("div", ["modal", "sit-modal"], {}, [sitH1, sitLede, sitTabs, sitGrid, sitCta]);
+
+    const sumBtn = mk("button", ["btn"]);
+    const sumPri = mk("button", ["btn", "primary"]);
+    const sumCta = mk("div", ["cta"], {}, [sumPri, sumBtn]);
+    const sumModal = mk("div", ["modal", "summary", "sit-summary"], {}, [mk("h1"), sumCta]);
+
+    const overlay = mk("div", ["overlay"], {}, [menuModal, sitModal, sumModal]);
+    const body = mk("body", touch ? ["fp", "touch"] : ["fp"], {}, [stage, overlay]);
+    mk("html", [], {}, [body]);
+    return { dock, camBtn, snapBtn, adjBtn, sitTools, toast, overlay, menuModal, menuH1, menuH2, menuLede, progress, progDot, sitModal, sitH1, sitLede, sitTabs, sitTab, sitGrid, sitCta, sumModal, sumCta, sumBtn, sumPri };
+  };
+
+  // Every size from the playtest matrix: portrait phones, sideways phones, full & short laptops.
+  const viewports = [
+    { w: 390, h: 844, touch: true },
+    { w: 360, h: 640, touch: true },
+    { w: 430, h: 932, touch: true },
+    { w: 844, h: 390, touch: true },
+    { w: 932, h: 430, touch: true },
+    { w: 740, h: 360, touch: true },
+    { w: 844, h: 390, touch: false },
+    { w: 1280, h: 800, touch: false },
+    { w: 1280, h: 500, touch: false },
+  ];
+
+  for (const vp of viewports) {
+    const tag = `${vp.w}x${vp.h} (${vp.touch ? "touch" : "mouse"})`;
+    for (const withSitTools of [false, true]) {
+      const t = buildTree({ touch: vp.touch, withSitTools });
+      const dock = computeStyle(t.dock, vp);
+      assert.equal(dock.position, "static", `${tag}: dock must stay static (never sticky slab)`);
+      assert.equal(dock["flex-wrap"], "wrap", `${tag}: dock must wrap so Situation tools never push Snap off-screen`);
+      assert.equal(dock.background, "none", `${tag}: dock must have no solid background strip`);
+      assert.equal(dock["padding-bottom"], "0", `${tag}: dock must have zero bottom padding`);
+
+      const btn = computeStyle(t.adjBtn, vp);
+      assert.equal(btn["white-space"], "normal", `${tag}: dock buttons undo QB1's nowrap leak`);
+      assert.equal(btn["flex-grow"], "0", `${tag}: dock buttons stay pill-sized`);
+      const expectedPad = vp.touch ? "14px" : withSitTools ? "10px" : "13px";
+      assert.equal(btn["padding-left"], expectedPad, `${tag} (sit=${withSitTools}): dock button padding stays intact`);
+
+      const pri = computeStyle(t.snapBtn, vp);
+      assert.equal(pri["flex-grow"], "0", `${tag}: primary dock button stays pill-sized`);
+      assert.equal(pri["flex-basis"], "auto", `${tag}: primary dock button never expands to full row`);
+
+      if (withSitTools) {
+        const tools = computeStyle(t.sitTools, vp);
+        assert.equal(tools["flex-wrap"], "wrap", `${tag}: sit-tools wraps onto its own row`);
+        assert.equal(tools["flex-basis"], "100%", `${tag}: sit-tools occupies full row below Snap/Adjust/Play`);
+        assert.equal(tools.width, "100%", `${tag}: sit-tools width stays 100% (beats styles.css width: auto)`);
+      }
+
+      if (vp.touch) {
+        const cam = computeStyle(t.camBtn, vp);
+        assert.equal(cam.width, "54px", `${tag}: touch Film cam button keeps 54px tile width`);
+        assert.equal(cam["margin-right"], "auto", `${tag}: touch Film cam stays pinned to the left edge`);
+      }
+    }
+
+    const t = buildTree({ touch: vp.touch });
+    const ov = computeStyle(t.overlay, vp);
+    assert.equal(ov.top, "0", `${tag}: overlay stays full-screen (never offset by QB1 topbar)`);
+    assert.equal(ov["place-items"], "center", `${tag}: overlay centers sheets`);
+    assert.equal(ov["padding-top"], vp.touch ? "max(14px, env(safe-area-inset-top))" : vp.w <= 680 ? "var(--s2)" : "var(--s4)", `${tag}: overlay padding isolated from QB1 --top`);
+
+    const mod = computeStyle(t.menuModal, vp);
+    assert.equal(mod["padding-top"], "20px", `${tag}: modal padding-top never shrinks to QB1's 14px leak`);
+    assert.equal(computeStyle(t.menuH1, vp)["font-size"], vp.w <= 680 ? "32px" : "var(--t-2xl)", `${tag}: modal h1 keeps 41daa115 size`);
+    assert.equal(computeStyle(t.menuH2, vp)["margin-top"], "var(--s5)", `${tag}: modal h2 keeps var(--s5) margin`);
+    assert.equal(computeStyle(t.menuLede, vp)["font-size"], "var(--t-lg)", `${tag}: modal lede keeps var(--t-lg) size`);
+    assert.equal(computeStyle(t.progress, vp).gap, "6px", `${tag}: menu progress dots keep 6px gap`);
+    if (vp.w <= 680) assert.equal(computeStyle(t.progDot, vp).width, "11px", `${tag}: narrow menu progress dots keep 11px size`);
+
+    const sit = computeStyle(t.sitModal, vp);
+    assert.equal(sit.height, "auto", `${tag}: Situations sheet keeps height: auto`);
+    assert.equal(computeStyle(t.sitCta, vp).display, "flex", `${tag}: Situations Back button stays visible (First Person has no × close bar)`);
+    assert.equal(computeStyle(t.sitLede, vp).display, vp.touch && vp.h <= 720 ? "none" : "block", `${tag}: Situations lede visibility matches 41daa115`);
+    const tabs = computeStyle(t.sitTabs, vp);
+    assert.equal(tabs["flex-wrap"], "wrap", `${tag}: Situations tabs wrap cleanly`);
+    assert.equal(tabs["overflow-x"], "visible", `${tag}: Situations tabs do not clip or horizontal-scroll`);
+    assert.equal(tabs["margin-left"], "0", `${tag}: Situations tabs have no negative side bleed`);
+    assert.equal(computeStyle(t.sitTab, vp)["min-height"], vp.touch ? "44px" : "0", `${tag}: Situations tab min-height isolated to touch`);
+    assert.equal(computeStyle(t.sitGrid, vp).gap, "var(--s3)", `${tag}: Situations grid keeps var(--s3) gap`);
+
+    const sumCta = computeStyle(t.sumCta, vp);
+    assert.equal(sumCta.position, "static", `${tag}: Situation Summary footer stays pinned by flex layout, not sticky`);
+    assert.equal(sumCta.background, "transparent", `${tag}: Situation Summary footer keeps transparent background`);
+    const sumBtn = computeStyle(t.sumBtn, vp);
+    assert.equal(sumBtn["padding-left"], "var(--s4)", `${tag}: Situation Summary buttons keep var(--s4) padding`);
+    assert.equal(sumBtn["flex-grow"], vp.w <= 680 ? "1" : "0", `${tag}: Situation Summary button flex matches 41daa115`);
+    const sumPri = computeStyle(t.sumPri, vp);
+    assert.equal(sumPri["font-size"], "var(--t-lg)", `${tag}: Situation Summary primary CTA keeps var(--t-lg)`);
+
+    const toast = computeStyle(t.toast, vp);
+    assert.equal(toast.top, vp.h <= 520 ? "calc(46px + clamp(20px, 7vh, 32px) + 12px)" : "max(134px, 26vh)", `${tag}: bark toast keeps First Person clearance (not QB1's 88px)`);
+    assert.equal(toast.width, vp.touch ? "max-content" : "auto", `${tag}: bark toast width matches 41daa115`);
+  }
+
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
   assert.match(html, /data-css="\.\.\/styles\.css\?v=3 \.\/fp\.css\?v=7"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=6"/, "main.js cache-bust query string bumped once for this PR");
