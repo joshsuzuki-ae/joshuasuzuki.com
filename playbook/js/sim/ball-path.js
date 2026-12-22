@@ -1035,13 +1035,26 @@ function tell(state) {
 
 // The result of a carry in a play with steps: who had it on the way, and how far.
 export function endOfWay(state, c, how, by, yards) {
+  const w = state.way;
+  // An end-zone or toe-tap catch finishes inside stepFlight before stepWay gets
+  // to call catchIt; record the throw and mark caught so it is not scored as a run.
+  if (state.carry?.kind === "catch" && !w.caught) {
+    const e = [...w.log].reverse().find((o) => o.kind === "throw");
+    if (e) {
+      e.to = c.label;
+      e.toId = c.id;
+    } else {
+      w.log.push({ t: Math.round(state.t * 100) / 100, kind: "throw", from: state.qb.label, to: c.label, fromId: state.qb.id, toId: c.id });
+    }
+    w.caught = true;
+  }
   const td = how === "td";
   const tackler = by ? state.byId[by] : null;
   const signed = `${yards >= 0 ? "+" : ""}${yards.toFixed(1)}`;
   const end = how === "oob" ? " out of bounds" : "";
   const tail = tackler ? ` (tackled by ${tackler.role})` : how === "slide" ? " and slides" : "";
   // A passer brought down before he gets to throw is sacked, also on his way to a pitch.
-  const { pass, ready, late, caught } = state.way;
+  const { pass, ready, late, caught } = w;
   const passer = pass && !caught && c === state.qb && (ready || !late);
   const runs = passer && ready;
   const story = `${tell(state)}${runs ? `, ${c.label} runs` : ""}`;

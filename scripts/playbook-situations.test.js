@@ -241,6 +241,21 @@ test("compare-svg draws routes above turf stripes/end zone, separates same-color
   }
 });
 
+test("end-zone trick pass catches (Philly Special) classify as complete passes and log the throw", () => {
+  const sit = situationById("sb52-philly-special");
+  const seeds = comparisonSeeds(40);
+  let tds = 0;
+  for (const seed of seeds) {
+    const out = runSandboxPlay(sit.coach.play, { ...situationRunOptions(sit, seed), recordTape: false });
+    if (out.result?.td) {
+      tds++;
+      assert.equal(out.result.kind, "complete", `seed ${seed}: expected complete, got ${out.result.kind}`);
+      assert.match(out.result.note, /throws to QB/, `seed ${seed}: missing throw log in ${out.result.note}`);
+    }
+  }
+  assert.ok(tds > 0, "expected at least one Philly Special touchdown catch");
+});
+
 test("runSituationMatchup runs both plays on identical seeds and defense deterministically", () => {
   const sit = situationById("sb58-tom-and-jerry");
   const playerPlay = starterPlays()[0];
