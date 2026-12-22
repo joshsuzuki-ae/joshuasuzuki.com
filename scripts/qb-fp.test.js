@@ -1635,8 +1635,37 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
   const files = [html, fs.readFileSync(path.join(dir, "fp.css"), "utf8"), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
-  for (const [, src] of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(src.startsWith("/") || src.startsWith("#"), `${src} is a same-site path`);
-  for (const [, href] of html.matchAll(/(?:modulepreload|stylesheet)" href="([^"?]+)/g)) assert.ok(fs.existsSync(path.join(ROOT, href)), `${href} exists`);
+
+  const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
+  assert.ok(headMatch, "qb/fp/index.html has a <head>");
+  const bootTag = headMatch[1].match(/<script\b[^>]*\bsrc="\/dir-boot\.js(?:\?[^"]*)?"[^>]*>/i);
+  assert.ok(bootTag, "qb/fp/index.html loads /dir-boot.js inside <head>");
+  assert.ok(!/\b(?:async|defer)\b/i.test(bootTag[0]), "/dir-boot.js is synchronous so written stylesheets block rendering");
+  assert.ok(!/\btype="module"/i.test(bootTag[0]), "/dir-boot.js is a classic script so document.write works");
+
+  const bootList = (name) => {
+    const m = bootTag[0].match(new RegExp(`\\b${name}="([^"]+)"`, "i"));
+    return m ? m[1].trim().split(/\s+/).filter(Boolean) : [];
+  };
+  const css = bootList("data-css");
+  const preload = bootList("data-preload");
+  const entry = bootList("data-main");
+  assert.ok(css.length > 0, "data-css lists stylesheets");
+  assert.ok(preload.length > 0, "data-preload lists preloaded modules");
+  assert.equal(entry.length, 1, "data-main names one entry module");
+  for (const rel of [...css, ...preload, ...entry]) {
+    assert.ok(rel.startsWith("./") || rel.startsWith("../"), `${rel} is a relative path`);
+    const resolved = path.resolve(dir, rel.split(/[?#]/)[0]);
+    assert.ok(resolved.startsWith(path.join(ROOT, "qb") + path.sep), `${rel} stays inside qb/`);
+    assert.ok(fs.existsSync(resolved), `${rel} exists`);
+  }
+
+  assert.ok(!/<link\b[^>]*\brel="(?:stylesheet|modulepreload)"/i.test(html), "no static stylesheet or modulepreload tags outside /dir-boot.js");
+  assert.ok(!/<script\b[^>]*\btype="module"/i.test(html), "no static module script outside /dir-boot.js");
+  for (const [, src] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    assert.ok(src.startsWith("/") || src.startsWith("#") || src.startsWith("./") || src.startsWith("../"), `${src} is a same-site path`);
+    assert.ok(!/^\/qb(?:\/|$|\?|#)/i.test(src), `${src} does not hardcode /qb/`);
+  }
 });
 
 test("first-person Situations forwards SNAP_OPTIONS, keeps clock grading on read/decision, and plays two-minute, run-out, and comeback (2-pt try + onside kick) to the final whistle", async () => {
