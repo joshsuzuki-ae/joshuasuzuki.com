@@ -219,3 +219,83 @@ test("dir-boot.js redirects slashless URLs without painting and writes parser-bl
   assert.equal(fallback.appended[3].type, "module");
   assert.equal(fallback.appended[3].src, "./js/main.js?v=2");
 });
+
+test("shared broadcast menu files stand on their own and cover all 30 situations", async () => {
+  const bCss = fs.readFileSync(path.join(QB_DIR, "broadcast.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const bJs = fs.readFileSync(path.join(QB_DIR, "js", "broadcast.js"), "utf8");
+  const styles = fs.readFileSync(path.join(QB_DIR, "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const mainSrc = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(QB_DIR, "index.html"), "utf8");
+
+  const fonts = [...bCss.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(QB_DIR, m[1]));
+  assert.equal(fonts.length, 3, "broadcast.css loads the three local Barlow Condensed font faces");
+  for (const f of fonts) assert.ok(fs.existsSync(f), `missing font: ${path.relative(ROOT, f)}`);
+  assert.doesNotMatch(bCss, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "broadcast.css depends on no game-specific classes");
+  assert.deepEqual([...bJs.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["./ui/dom.js", "./situation-words.js"]);
+
+  const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
+  const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
+  drawn.delete("tv-loading");
+  assert.deepEqual([...drawn].filter((c) => !styled.has(c)), [], "every drawn tv-* class has CSS rules");
+  assert.deepEqual([...styled].filter((c) => !drawn.has(c)), [], "no orphaned tv-* CSS rules");
+
+  const { ALL, GROUPS, SHORT_NAMES, byId } = await import("../qb/js/situation-words.js");
+  const { SITUATIONS } = await import("../qb/js/sim/situations.js");
+  assert.deepEqual(ALL.map((s) => s.id), SITUATIONS.map((s) => s.id));
+  assert.deepEqual(Object.keys(SHORT_NAMES).sort(), SITUATIONS.map((s) => s.id).sort());
+  assert.equal(new Set(Object.values(SHORT_NAMES)).size, ALL.length);
+  for (const s of ALL) {
+    assert.ok(s.name.length <= 30, `${s.name} fits its line`);
+    assert.ok(GROUPS.some((g) => g.id === s.group));
+    assert.deepEqual([s.us.score, s.them.score], [s.sit.start.us, s.sit.start.them]);
+    const behind = s.them.score - s.us.score;
+    if (s.need === "Three scores") assert.ok(behind > 16, `${s.id}: down ${behind}`);
+    if (s.need === "Two scores") assert.ok(behind > 8 && behind <= 16, `${s.id}: down ${behind}`);
+    if (/to tie$/.test(s.need)) assert.equal(behind, { F: 3, T: /two/.test(s.need) ? 8 : 7 }[s.need[0]], `${s.id}: ${s.need}`);
+    if (/to win$/.test(s.need)) assert.ok(behind >= 0 && behind < (s.need[0] === "F" ? 3 : 7), `${s.id}: ${s.need}`);
+  }
+  assert.equal(byId("sb51-patriots-down-19-falcons").need, "Three scores");
+  assert.equal(byId("2003-mnf-colts-down-21-bucs").need, "Three scores");
+});
+
+test("QB1 menu keeps every mode, setting, link and after-game modal while removing old menu code", async () => {
+  const html = fs.readFileSync(path.join(QB_DIR, "index.html"), "utf8");
+  const styles = fs.readFileSync(path.join(QB_DIR, "styles.css"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
+
+  assert.match(html, /data-css="\.\/styles\.css\?v=\d+ \.\/broadcast\.css\?v=\d+"/);
+  assert.match(html, /<div class="overlay" data-overlay>\s*<div class="tv">\s*<div class="tv-third tv-loading" role="status">[\s\S]*?<p class="tv-wait">Setting the field…<\/p>/);
+
+  for (const label of ["Sound", "Look", "Camera", "Huddle", "Play calls", "QB vision", "Kickoff", "Team colors", "Past daily", "Credits"]) {
+    assert.ok(mainSrc.includes(`"${label}"`), `Settings keeps "${label}"`);
+  }
+  assert.match(mainSrc, /href: "\/"[\s\S]*?joshuasuzuki\.com/, "Settings keeps site home link");
+  assert.match(mainSrc, /ev\.target\.closest\("button, a, select, input, textarea, summary"\)/, "Space/Enter does not hijack focused menu controls");
+  assert.match(mainSrc, /function showSummary\([\s\S]*?class: "modal summary"/, "Daily summary stays a modal");
+  assert.match(mainSrc, /function showSituationSummary\(/, "Situation summary stays intact");
+
+  for (const gone of ["function showIntro(", "function showPlaybookPick(", "function playbookCards(", "function leaveIntro("]) {
+    assert.ok(!mainSrc.includes(gone), `removed unused menu helper: ${gone}`);
+  }
+  for (const goneCss of [".intro-modal", ".menu-modal", ".picker-modal", ".slow-modal", ".sit-modal", ".pb-cards"]) {
+    assert.ok(!styles.includes(goneCss), `removed unused menu CSS: ${goneCss}`);
+  }
+  assert.match(styles, /\.stage > :not\(canvas, \.gameday-view\)/, "full-bleed menu keeps both 2D canvas and 3D gameday-view visible");
+
+  // 2D Classic camera respects opts.safe for both bottom lower-third and left Situations board.
+  const { createCamera, cameraGoal, updateBasis, project } = await import("../qb/js/render/camera.js");
+  const { createGame, buildScenario, startSnap } = await import("../qb/js/sim/game.js");
+  const { createRng } = await import("../qb/js/sim/rng.js");
+  const { KNOBS } = await import("../qb/js/sim/knobs.js");
+  const { CENTER_X } = await import("../qb/js/sim/field.js");
+  const game = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: "shanahan" });
+  const snap = startSnap(game, buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: "shanahan" }));
+  const cam = createCamera();
+  const safeBoard = { left: 0.42, right: 0.96, top: 0.08, bottom: 0.65 };
+  const goal = cameraGoal(cam, snap, 1440 / 900, false, { huddle: false, figScale: 1, safe: safeBoard });
+  Object.assign(cam, goal);
+  updateBasis(cam, 1440, 900);
+  const qbPt = project(cam, snap.qb.x, snap.qb.y, 0);
+  assert.ok(qbPt && qbPt.x >= 1440 * 0.42 && qbPt.x <= 1440 * 0.96, `2D Situations framing places QB inside open right pane (got x=${qbPt && Math.round(qbPt.x)})`);
+  assert.ok(qbPt.y >= 900 * 0.08 && qbPt.y <= 900 * 0.65, `2D Situations framing places QB above detail card (got y=${Math.round(qbPt.y)})`);
+});
