@@ -451,6 +451,48 @@ body.fp {
   margin-bottom: var(--s3);
 }
 
+/* A window too short for the title, the tabs, the list and the way back one
+   under the other leaves the list no height: laid out as on a phone's side. */
+@media (max-height: 480px) {
+  .fp:not(.touch) .modal.sit-modal {
+    display: grid;
+    grid-template: "title title" auto "tabs back" auto "list list" minmax(0, 1fr) / minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 12px 16px;
+  }
+
+  .fp:not(.touch) .modal.sit-modal h1 {
+    grid-area: title;
+    margin: 0;
+    font-size: var(--t-lg);
+  }
+
+  .fp:not(.touch) .modal.sit-modal .lede {
+    display: none;
+  }
+
+  .fp:not(.touch) .modal.sit-modal .sit-tabs {
+    grid-area: tabs;
+    margin: 0;
+  }
+
+  .fp:not(.touch) .modal.sit-modal .cta {
+    grid-area: back;
+    align-self: start;
+    margin: 0;
+  }
+
+  .fp:not(.touch) .modal.sit-modal .cta .btn {
+    min-height: 0;
+    height: 36px;
+  }
+
+  .fp:not(.touch) .modal.sit-modal .sit-grid {
+    grid-area: list;
+    margin: 0;
+  }
+}
+
 .fp .modal.sit-summary {
   display: flex;
   flex-direction: column;
