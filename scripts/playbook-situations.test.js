@@ -7,6 +7,7 @@ import { teamByCode } from "../qb/js/render/teams.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { parsePlay, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
+import { renderPlayFieldSvg, renderTeamChipSvg } from "../playbook/js/render/compare-svg.js";
 import {
   COMPARISON_SNAPS,
   REAL_SITUATIONS,
@@ -171,6 +172,73 @@ test("compareMatchup calls close results too close to call and names a winner on
   assert.equal(vCoach.winner, "coach");
   assert.equal(vCoach.tooClose, false);
   assert.match(vCoach.summary, /coach's call had the edge/i);
+});
+
+test("compare-svg draws routes above turf stripes/end zone, separates same-color teams, and meets WCAG AA chip contrast", () => {
+  const prevDoc = globalThis.document;
+  function makeNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      children: [],
+      textContent: "",
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(c) { this.children.push(c); return c; },
+    };
+  }
+  globalThis.document = { createElementNS: (_ns, tag) => makeNode(tag) };
+  try {
+    const relLum = (hex) => {
+      const n = parseInt(hex.slice(1), 16);
+      const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const cr = (a, b) => {
+      const [hi, lo] = [relLum(a), relLum(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+
+    for (const sit of REAL_SITUATIONS) {
+      for (const code of [sit.offense, sit.defense]) {
+        const chip = renderTeamChipSvg(code, teamByCode(code));
+        const bg = chip.children.find((c) => c.tag === "rect").attrs.fill;
+        const fg = chip.children.find((c) => c.tag === "text").attrs.fill;
+        assert.ok(cr(bg, fg) >= 4.5, `${code} chip contrast ${cr(bg, fg).toFixed(2)} < 4.5 (${fg} on ${bg})`);
+      }
+
+      const state = createSandboxPlay(sit.coach.play, { ...situationRunOptions(sit, 701), noFlags: true });
+      const svg = renderPlayFieldSvg({
+        spec: sit.coach.play,
+        shellDefense: state.defense.map((d) => ({ x: d.x, y: d.y, pos: d.pos, role: d.role })),
+        los: sit.los,
+        togo: sit.togo,
+        ballX: sit.ballX,
+        offenseTeam: teamByCode(sit.offense),
+        defenseTeam: teamByCode(sit.defense),
+      });
+      const routeIdx = svg.children.findIndex((c) => c.attrs["data-routes-layer"] === "true");
+      assert.ok(routeIdx > 0, `${sit.id}: missing routes layer`);
+      // No background stripe or end-zone rect may be painted after the routes layer (only OL 10x10 squares appear later).
+      for (let i = routeIdx + 1; i < svg.children.length; i++) {
+        const c = svg.children[i];
+        if (c.tag === "rect") {
+          assert.ok(Number(c.attrs.width) <= 12, `${sit.id}: large rect painted over routes layer (width=${c.attrs.width})`);
+        }
+      }
+      if (sit.id === "sb49-at-the-one" || sit.id === "sb58-tom-and-jerry") {
+        const circles = svg.children.filter((c) => c.tag === "circle");
+        const fills = new Set(circles.map((c) => c.attrs.fill));
+        assert.ok(fills.has("#f8fafc"), `${sit.id}: expected contrasting away-white defense tokens`);
+        assert.ok(fills.size >= 2, `${sit.id}: offense and defense tokens share the same color`);
+      }
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
 
 test("runSituationMatchup runs both plays on identical seeds and defense deterministically", () => {

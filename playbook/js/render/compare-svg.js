@@ -39,15 +39,42 @@ function arrowHead(x1, y1, x2, y2, size, color) {
   return el("polygon", { points: `${p1} ${p2} ${p3}`, fill: color });
 }
 
-function readableOn(hex) {
+function parseHex(hex) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  if (!m) return "#ffffff";
+  if (!m) return null;
   const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return lum > 0.62 ? "#0b1220" : "#ffffff";
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function relLuminance(rgb) {
+  const [r, g, b] = rgb.map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(rgbA, rgbB) {
+  const la = relLuminance(rgbA);
+  const lb = relLuminance(rgbB);
+  const hi = Math.max(la, lb);
+  const lo = Math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function colorDistance(hexA, hexB) {
+  const a = parseHex(hexA);
+  const b = parseHex(hexB);
+  if (!a || !b) return 255;
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function readableOn(hex) {
+  const rgb = parseHex(hex);
+  if (!rgb) return "#ffffff";
+  const white = [255, 255, 255];
+  const dark = [11, 18, 32];
+  return contrastRatio(rgb, white) >= contrastRatio(rgb, dark) ? "#ffffff" : "#0b1220";
 }
 
 export function renderTeamChipSvg(code, team) {
@@ -139,9 +166,6 @@ export function renderPlayFieldSvg({
 
   svg.appendChild(el("rect", { x: 0, y: 0, width: VIEW_W, height: VIEW_H, rx: 8, fill: "#11281b" }));
   svg.appendChild(el("rect", { x: PAD_X, y: PAD_Y, width: innerW, height: innerH, fill: "#163322" }));
-
-  const layer = el("g", { "clip-path": `url(#${clipId})` });
-  svg.appendChild(layer);
 
   // Alternating 5-yard bands
   const bandStart = Math.floor(yMin / 5) * 5;
@@ -244,10 +268,19 @@ export function renderPlayFieldSvg({
     }, toGain >= GOAL_OPP ? "GOAL" : "1ST"));
   }
 
-  // Pre-snap defensive alignment
-  const defFill = defenseTeam?.primary || "#7f1d1d";
-  const defStroke = defenseTeam?.secondary || "#fca5a5";
-  const defInk = readableOn(defFill);
+  // Clipped route/motion layer sits above field stripes & end zone and below player tokens.
+  const layer = el("g", { "clip-path": `url(#${clipId})`, "data-routes-layer": "true" });
+  svg.appendChild(layer);
+
+  // Pre-snap defensive alignment (switch to away white when both teams share a color)
+  const offFill = offenseTeam?.primary || "#1d4ed8";
+  const offStroke = offenseTeam?.secondary || "#ffffff";
+  const offInk = readableOn(offFill);
+  const defPrimary = defenseTeam?.primary || "#7f1d1d";
+  const clash = colorDistance(offFill, defPrimary) < 120;
+  const defFill = clash ? "#f8fafc" : defPrimary;
+  const defStroke = clash ? defPrimary : defenseTeam?.secondary || "#fca5a5";
+  const defInk = clash ? defPrimary : readableOn(defFill);
   for (const d of shellDefense) {
     if (d.y < yMin - 1 || d.y > yMax + 1) continue;
     const cx = sx(d.x);
@@ -258,8 +291,8 @@ export function renderPlayFieldSvg({
       r: 5.5,
       fill: defFill,
       stroke: defStroke,
-      "stroke-width": "1.1",
-      opacity: "0.86",
+      "stroke-width": clash ? "1.6" : "1.1",
+      opacity: clash ? "0.95" : "0.86",
     }));
     svg.appendChild(el("text", {
       x: fmt(cx),
@@ -366,9 +399,6 @@ export function renderPlayFieldSvg({
     }
 
     // Offensive tokens
-    const offFill = offenseTeam?.primary || "#1d4ed8";
-    const offStroke = offenseTeam?.secondary || "#ffffff";
-    const offInk = readableOn(offFill);
     for (const p of spec.players) {
       const cx = sx(ballX + p.align.dx);
       const cy = sy(los + p.align.dy);
