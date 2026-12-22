@@ -1,5 +1,5 @@
 import test from "node:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -13,6 +13,7 @@ import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
+import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
@@ -1148,7 +1149,8 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
   const dateKey = "2026-12-31";
   const book = "johnson";
-  const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
+  const snapUrl = new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url);
+  const day = existsSync(snapUrl) ? unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]) : drawFirst(dateKey, book);
 
   const runSack = async (useMaxProtect) => {
     const banners = [];
@@ -1227,12 +1229,14 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
 });
 
 test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD follow-through completes", async () => {
-  const raw = JSON.parse(readFileSync(new URL("../qb/data/first-snaps/2026-12-17.json", import.meta.url), "utf8"));
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const raw = JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8"));
   const daily = unpack(raw.books.shanahan);
   const sc = daily.scenarios[0];
 
   const run = (withDefer) => {
-    const g = createGame("daily", KNOBS, { dateKey: "2026-12-17", playbook: "shanahan", prebuilt: daily });
+    const g = createGame("daily", KNOBS, { dateKey, playbook: "shanahan", prebuilt: daily });
     const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
     const events = createGameEvents();
     const noop = () => {};
@@ -1256,7 +1260,7 @@ test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD 
       prefs: { playbook: "shanahan" },
       savePrefs: noop,
       tendencies: { observe: noop, finishDaily: noop },
-      dateKey: "2026-12-17",
+      dateKey,
       clock: { now: () => 0, later: () => 0, cancel: noop },
       ui,
     });
@@ -1268,7 +1272,8 @@ test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD 
     let threw = false;
     for (let i = 0; i < 500 && app.state.phase !== "dead"; i++) {
       if (!threw && app.state.phase === "live" && app.state.t >= (app.state.beats[0] || 0.9)) {
-        flow.throwTo(app.state.reads[1].id, "bullet");
+        const target = app.state.reads[1] || app.state.reads[0];
+        if (target) flow.throwTo(target.id, "bullet");
         threw = true;
       }
       flow.tick(1 / 60, (300 + i) * 16.7);

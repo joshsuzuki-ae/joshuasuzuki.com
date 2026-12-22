@@ -878,10 +878,16 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.match(main, /app\.eyesWatch = createEyesWatch\(\);/, "a new watch each snap");
 });
 
-// The Daily's shipped first snaps for a date (qb/data/first-snaps), as the page reads them.
+// The Daily's shipped first snaps for a date (qb/data/first-snaps), falling back
+// to drawing the date directly if it has rolled out of the shipped window.
 async function shippedFirstOf(dateKey, book) {
-  const { unpack } = await load("js/app/first-snaps.js");
-  return unpack(JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8")).books[book]);
+  const file = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
+  if (fs.existsSync(file)) {
+    const { unpack } = await load("js/app/first-snaps.js");
+    return unpack(JSON.parse(fs.readFileSync(file, "utf8")).books[book]);
+  }
+  const { drawFirst } = await import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "build-first-snaps.mjs")).href);
+  return drawFirst(dateKey, book);
 }
 
 test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
@@ -3119,8 +3125,7 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
   assert.deepEqual(Object.keys(verdicts.replacements || {}), verdicts.replaced, "each replaced first snap has a packed replacement");
 
   // 4. Pre-snap defense reads during continuous realignment on Jan 20 McCarthy Dragon (Gun Trips vs Cover 1, across motion)
-  const jan20 = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", "2027-01-20.json"), "utf8"));
-  const sc20 = unpack(jan20.books.mccarthy).scenarios[0];
+  const sc20 = (await shippedFirstOf("2027-01-20", "mccarthy")).scenarios[0];
   const s20 = createSnap(snapSetup(fpGame, sc20));
   command(s20, { type: "set" });
   const before20 = createBefore();
