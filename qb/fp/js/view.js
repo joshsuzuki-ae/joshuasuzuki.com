@@ -521,6 +521,200 @@ export function shouldCancelHoldThrow({ downX, downY, x, y, rect = null, moveThr
   return x < rect.left - pad || x > rect.right + pad || y < rect.top - pad || y > rect.bottom + pad;
 }
 
+// Playing with thumbs. A press that lifts within `tap` ms without wandering
+// `slop` pixels is a tap; past that it is turning his head and is never
+// anything else. `sweep` is the drag that takes his head from downfield to as
+// far as it turns, `tilt` the one from level to as far as it nods, and
+// `reach` how far from a receiver's chip a tap still means that man.
+export const THUMB = Object.freeze({ slop: 12, tap: 450, sweep: 180, tilt: 150, nod: 0.28, reach: 42 });
+
+export const thumbDown = (x, y, at = 0) => ({ x0: x, y0: y, x, y, at, turning: false });
+
+// How far the thumb has turned his head since its last move, or null while it
+// is still a press. The slop is taken off the first move, so the view starts
+// from rest and a quick flick isn't lost.
+export function thumbMove(t, x, y) {
+  let dx = x - t.x;
+  let dy = y - t.y;
+  if (!t.turning) {
+    const far = Math.hypot(x - t.x0, y - t.y0);
+    if (!(far > THUMB.slop)) return null;
+    t.turning = true;
+    const past = 1 - THUMB.slop / far;
+    dx = (x - t.x0) * past;
+    dy = (y - t.y0) * past;
+  }
+  t.x = x;
+  t.y = y;
+  return { dx, dy };
+}
+
+export const isTap = (t, at = 0) => !t.turning && at - t.at <= THUMB.tap;
+
+// His head goes the way the thumb does: right to look right, up to look up.
+export function turnHead(look, dx, dy) {
+  look.yaw = clamp(look.yaw - (dx / THUMB.sweep) * LOOK_LIMIT, -LOOK_LIMIT, LOOK_LIMIT);
+  look.pitch = clamp(look.pitch - (dy / THUMB.tilt) * THUMB.nod, -THUMB.nod, THUMB.nod);
+  return look;
+}
+
+// Which edge of the picture a man is past: -1 left, 1 right, 0 when he is in
+// it. `pt` is his head on the screen (null behind him), `off` how far round
+// from the middle of the view he is, and `box` the part of the picture the
+// notch, the score and the buttons leave free.
+export function edgeSide(pt, off, box) {
+  if (pt && Math.abs(off) < Math.PI / 2 && pt.x >= box.left && pt.x <= box.right) return 0;
+  return off > 0 ? -1 : 1;
+}
+
+// The same, from the edge he was last at. He is back in the picture only once
+// he is well inside it, and right behind him a man doesn't change sides: a man
+// running along an edge would have his chip hop back and forth.
+const WELL_INSIDE = 24;
+const BEHIND = 2.2;
+export function sideOfEdge(prev, pt, off, box) {
+  const side = edgeSide(pt, off, box);
+  if (!prev || side === prev) return side;
+  if (!side) return (prev < 0 ? pt.x < box.left + WELL_INSIDE : pt.x > box.right - WELL_INSIDE) ? prev : 0;
+  return Math.abs(off) > BEHIND ? prev : side;
+}
+
+// The men past one edge, a column down it in the order given, starting level
+// with the men in view and held inside the box.
+export function edgeColumn(marks, side, box, level, gap) {
+  const x = side < 0 ? box.left : box.right;
+  const step = marks.length > 1 ? Math.min(gap, (box.bottom - box.top) / (marks.length - 1)) : gap;
+  const top = Math.max(box.top, Math.min(level, box.bottom - (marks.length - 1) * step));
+  marks.forEach((m, i) => {
+    m.x = x;
+    m.y = top + i * step;
+  });
+  return marks;
+}
+
+// Where the throw chips go on a phone. `marks` are the men in read order, each
+// with the `side` he is past (0 for in the picture) and his own spot, `rx` and
+// `ry`; `places` remembers where each man's chip is from one frame to the next.
+// - A chip at an edge stays put for as long as he is past it. The men who are
+//   there first are a column down it, and a man who joins them stays as near
+//   as he can to where he left the picture.
+// - A chip in the picture is on its man, or as little above or below him as
+//   keeps it off the others.
+// - When a chip has to go somewhere else it slides there, `CHIP_SLIDE` seconds
+//   for two thirds of the way, so it can be followed.
+const CHIP_SLIDE = 0.07;
+const CHIP_JUMP = 8; // pixels in a frame, over and above its man's own
+const CHIP_FLIP = 16; // how much nearer the other side of a man has to be before a chip changes to it
+export function placeChips(places, marks, box, gap, level, dt) {
+  const set = [];
+  const free = (x, want, was = 0) => {
+    const spots = [want];
+    for (const o of set) {
+      const dx = Math.abs(o.x - x);
+      if (dx < gap) spots.push(o.y - Math.sqrt(gap * gap - dx * dx), o.y + Math.sqrt(gap * gap - dx * dx));
+    }
+    let best = null;
+    let bc = Infinity;
+    for (const y of spots) {
+      if (y < box.top || y > box.bottom || set.some((o) => Math.hypot(o.x - x, o.y - y) < gap - 0.5)) continue;
+      const cost = Math.abs(y - want) + ((y - want) * was < 0 ? CHIP_FLIP : 0);
+      if (cost < bc) {
+        bc = cost;
+        best = y;
+      }
+    }
+    return best;
+  };
+  for (const side of [-1, 1]) {
+    const x = side < 0 ? box.left : box.right;
+    const men = marks.filter((m) => m.side === side);
+    const there = men.filter((m) => {
+      const p = places.get(m.id);
+      return p && p.side === side && p.by >= box.top && p.by <= box.bottom;
+    });
+    for (const m of there) {
+      m.x = x;
+      m.y = places.get(m.id).by;
+      set.push(m);
+    }
+    const others = men.filter((m) => !there.includes(m));
+    if (!there.length && others.every((m) => !places.has(m.id))) {
+      set.push(...edgeColumn(others, side, box, level, gap));
+      continue;
+    }
+    for (const m of others) {
+      const p = places.get(m.id);
+      const y = free(x, clamp(p ? p.y : level, box.top, box.bottom));
+      if (y === null) {
+        for (const o of men) if (set.includes(o)) set.splice(set.indexOf(o), 1);
+        set.push(...edgeColumn(men, side, box, level, gap));
+        break;
+      }
+      m.x = x;
+      m.y = y;
+      set.push(m);
+    }
+  }
+  for (const m of marks) {
+    if (m.side) continue;
+    const p = places.get(m.id);
+    const y = free(m.rx, m.ry, p && !p.side ? p.off : 0);
+    m.x = m.rx;
+    m.y = y === null ? m.ry : y;
+    set.push(m);
+  }
+  const keep = Math.exp(-dt / CHIP_SLIDE);
+  for (const m of marks) {
+    const off = m.side ? m.y : m.y - m.ry;
+    let p = places.get(m.id);
+    if (!p) places.set(m.id, (p = { side: m.side, off, bx: m.x, by: m.y, sx: 0, sy: 0, x: m.x, y: m.y }));
+    else if (p.side !== m.side || Math.abs(off - p.off) > CHIP_JUMP) {
+      p.sx += p.bx - m.x;
+      p.sy += p.by - m.y;
+    }
+    p.sx *= keep;
+    p.sy *= keep;
+    p.side = m.side;
+    p.off = off;
+    p.bx = m.x;
+    p.by = m.y;
+    p.x = m.x += p.sx;
+    p.y = m.y += p.sy;
+  }
+  return marks;
+}
+
+// Who a tap is for, or null. A thumb takes a fifth of a second or more from
+// setting off to landing, and a chip can move in that time. So it's for the
+// man whose chip comes nearest the tap, where it is now or where it was as the
+// thumb set off. `trail` is where the chips have been, a frame at a time,
+// oldest first, and `at` when the thumb landed.
+const TAP_AIM = Object.freeze({ from: 350, to: 130 });
+export function tappedMan(trail, at, x, y, reach = THUMB.reach) {
+  let who = null;
+  let best = reach;
+  const near = (f) => {
+    for (const m of f.marks) {
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d < best) {
+        best = d;
+        who = m.id;
+      }
+    }
+  };
+  let last = null;
+  for (let i = 0; i < trail.length; i++) {
+    const f = trail[i];
+    if (f.at > at && last) break;
+    last = f;
+    // (Each frame is on the screen until the next one.)
+    const gone = trail[i + 1] ? at - trail[i + 1].at : 0;
+    if (at - f.at >= TAP_AIM.to && gone <= TAP_AIM.from) near(f);
+  }
+  if (last) near(last);
+  return who;
+}
+
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 
 export function updateView(view, s, ctx, dt) {
@@ -620,8 +814,24 @@ function standTall(view, s, ctx, sky, cut, dt) {
   view.over = Math.max(0, TALL.height * view.tall * view.room - view.lift);
 }
 
-// The camera to render with: the eased view plus bob and shake.
-export function cameraOf(view, time, out) {
+// The lens for a picture taller than it is wide (a phone held upright). His
+// lens is measured top to bottom, so there the same one shows him a third of
+// what a wide window does from side to side. It is widened until the pocket's view is `across`
+// degrees from side to side, every other lens of his by as much, and never
+// past `most` top to bottom, where the men at the edges start to stretch.
+export const UPRIGHT = Object.freeze({ across: 54, most: 98 });
+export function lensFor(fov, aspect) {
+  if (!(aspect > 0) || aspect >= 1) return fov;
+  const half = (deg) => Math.tan((deg * DEG) / 2);
+  const wider = half(UPRIGHT.across) / (half(FOV.live) * aspect);
+  if (wider <= 1) return fov;
+  return Math.max(fov, Math.min(UPRIGHT.most, (2 * Math.atan(half(fov) * wider)) / DEG));
+}
+
+// The camera to render with: the eased view plus bob and shake. With the
+// picture's `aspect` (width over height), through the lens that shape needs;
+// the film camera's own is already worked out for it (skyFrame).
+export function cameraOf(view, time, out, aspect = 0) {
   const b = view.stride || 0;
   const sh = view.shake;
   out.x = view.x;
@@ -630,7 +840,7 @@ export function cameraOf(view, time, out) {
   out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
   out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
   out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;
-  out.fov = view.fov;
+  out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
   return out;
 }
 
