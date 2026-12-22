@@ -1259,6 +1259,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   return {
     currentBook,
     buildDaily,
+    drawHere: () => oracle && oracle.drawHere && oracle.drawHere(),
     stopWaiting: () => (waiting = null),
     warmBooks,
     // Whether the key under his calls at the line is still being made (the snap waits for it).

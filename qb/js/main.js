@@ -11,6 +11,7 @@ import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, 
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
+import { SLOW_BUILD_MS, loadingRow, slowBuildModal } from "./ui/slow-build.js";
 import { rhythmBar } from "./ui/rhythm-bar.js";
 import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, routeName, weatherLabel, keysTable, recallBlock, wristBlock } from "./ui/panels.js";
 import { createOracle } from "./app/oracle-client.js";
@@ -271,8 +272,6 @@ function gameReady(game) {
   buildDots();
 }
 
-const loadingRow = (text) => h("div", { class: "loading" }, h("span", { class: "spinner" }), text);
-const SLOW_BUILD_MS = 10000;
 let slowTimer = null;
 function showLoading(text) {
   openOverlay(h("div", { class: "modal" }, loadingRow(text)), { name: "loading", onClose: null });
@@ -282,18 +281,8 @@ function showLoading(text) {
 
 // The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
 function showSlowBuild(text) {
-  const again = btn("Try again", null, () => (oracle.drawHere(), showLoading(text)), "primary");
-  openOverlay(
-    h(
-      "div",
-      { class: "modal ask-modal slow-modal" },
-      h("h1", { text: "Taking a while" }),
-      h("p", { class: "lede", text: "It starts by itself when it's ready. If it doesn't, try again, or play something else from the Menu." }),
-      loadingRow(text),
-      h("div", { class: "cta" }, again, btn("Menu", null, () => showMenu()))
-    ),
-    { name: "slow", onClose: closeOverlay }
-  );
+  const { node, again } = slowBuildModal({ text, onTryAgain: () => (oracle.drawHere(), showLoading(text)), onMenu: () => showMenu() });
+  openOverlay(node, { name: "slow", onClose: closeOverlay });
   again.focus();
 }
 
