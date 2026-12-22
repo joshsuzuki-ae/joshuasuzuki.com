@@ -2860,6 +2860,7 @@ function openOverlay(node, go = null, esc = null, keys = null) {
 // over the stadium covers grass and stands and not the line of scrimmage. The
 // camera behind the first screen turns that much.
 const previewAim = { x: 0, y: 0 };
+let gameViewDrawn = false;
 function aimPreview() {
   const css = getComputedStyle(overlay.firstElementChild || overlay);
   previewAim.x = parseFloat(css.getPropertyValue("--aim-x")) || 0;
@@ -3647,6 +3648,16 @@ function frame(now, paint = true) {
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
     updateView(view, app.preview, viewCtx, 0);
+    // The first time, the game's own view is drawn too, under the turned one:
+    // what only that shows would otherwise hold up the first frames after Play.
+    if (!gameViewDrawn) {
+      gameViewDrawn = true;
+      const { x, y } = previewAim;
+      previewAim.x = previewAim.y = 0;
+      draw(app.preview, now, { labels: false, dt: 0, preview: true });
+      Object.assign(previewAim, { x, y });
+      app.cut = true;
+    }
     draw(app.preview, now, { labels: false, dt: 0, preview: true });
   }
   if (s && picture) {

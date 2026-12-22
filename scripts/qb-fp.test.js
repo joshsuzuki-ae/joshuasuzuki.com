@@ -3973,6 +3973,12 @@ test("Enter and Space on one of an overlay's own buttons press that button, neve
   assert.match(branch, /if \(overlay\.contains\(ev\.target\) && ev\.target\.closest\("button, a, summary"\)\) return;\s*ev\.preventDefault\(\);/);
 });
 
+test("the view the game starts from is drawn once behind the menu, before the menu's own turned one", () => {
+  const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const drawn = "draw\\(app\\.preview, now, \\{ labels: false, dt: 0, preview: true \\}\\);";
+  assert.match(src, new RegExp(`if \\(!gameViewDrawn\\) \\{\\s*gameViewDrawn = true;[^}]*\\} = previewAim;\\s*previewAim\\.x = previewAim\\.y = 0;\\s*${drawn}\\s*Object\\.assign\\(previewAim, \\{ x, y \\}\\);\\s*app\\.cut = true;\\s*\\}\\s*${drawn}`));
+});
+
 test("Situations opened during a game goes back to the game, and otherwise to the menu", () => {
   const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const picker = src.slice(src.indexOf("function showSituationPicker()"), src.indexOf("function showSituationSummary()"));
