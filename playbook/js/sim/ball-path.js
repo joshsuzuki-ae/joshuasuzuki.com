@@ -21,7 +21,7 @@ import { startCarry, tryTackles, pursue, isHeld } from "./ball-carrier.js";
 import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, escort } from "./run-blocking.js";
 import { setUpDefense, stepPassDefender, stepReceiver, stepPassBlocker } from "./pass-play.js";
 import { stepsOf, rpoOf, holdersOf, isBack, isOurs, meetingOf, ACROSS_FAR, ACROSS_SOME, PITCH_FAR } from "./ball-steps.js";
-import { planReads, stepOptionMan, takesTheGive } from "./option-reads.js";
+import { planReads, stepOptionMan, takesTheGive, isTurning } from "./option-reads.js";
 import { leadFor, coveredAt, startPitch, stepPitch, startLoose, stepLoose } from "./loose-ball.js";
 
 const HAND_REACH = 1.3; // yards apart at which one man can hand it to another
@@ -50,6 +50,7 @@ const WELL_OUT = 5; // yards outside him from which a man is there in time on th
 const ACROSS = 4; // yards to the other side of him from which he has to come across
 const INSIDE = -0.5; // yards outside of him at which he is still on his way across
 const WAITS = 0.6; // how much the quarterback slows down for him then
+const TURNS = [0.8, 3.5]; // yards he starts away from the pitch and still turns back for it; from farther out he pitches it from there
 
 const dist2 = (a, b) => hypot(a.x - b.x, a.y - b.y);
 
@@ -80,6 +81,14 @@ function leftTo(p, i, track, at) {
   let d = dist2(p, track.pts[i]);
   for (let k = i; k < idx - 1; k++) d += dist2(track.pts[k], track.pts[k + 1]);
   return d + dist2(track.pts[idx - 1], spot);
+}
+
+// Where on his path a quarterback who starts away from the pitch turns back for it, or 0.
+function turnOf({ actor: { track }, at }, side) {
+  const away = (i) => (track.pts[0].x - track.pts[i].x) * side;
+  let turn = 0;
+  for (let i = 1; i < at && i < track.pts.length; i++) if (away(i) > away(turn)) turn = i;
+  return away(turn) > TURNS[0] && away(turn) < TURNS[1] ? turn : 0;
 }
 
 export function beginWay(state) {
@@ -139,6 +148,8 @@ export function beginWay(state) {
     s.trails = s.mode === "pitch" && !s.forward && s.actor === state.qb && !!w.steps[0].read && (s.spot.x - state.qb.x) * side > 0 && !(s.ours && (isBack(spec, s.toId) || (w.steps.length === 1 && across < -WELL_OUT)));
     s.crosses = s.trails && across > ACROSS;
     s.seen = s.trails && s.ours && across > ACROSS_SOME; // they can all see him come from the other side
+    s.turns = s.trails && s.ours ? turnOf(s, side) : 0;
+    s.side = side;
     s.alone = s.crosses && s.ours && across > ACROSS_FAR + 0.05; // he doesn't wait for a man who can't make it
   }
   for (const d of state.defense) d.lined = { x: d.x, y: d.y };
@@ -612,7 +623,7 @@ function holdForStep(state, step, dt, hands) {
   const out = (to.x - c.x) * (step.meet.x >= step.spot.x ? 1 : -1);
   const wide = out >= 1;
   const set = to.track.pts.length === 1 ? dist2(to, step.meet) < 0.6 : dist2(to, step.meet) < 1.6 || toGo < 0.8;
-  if (t >= SNAP_TIME) {
+  if (t >= SNAP_TIME && !isTurning(step)) {
     if (step.man) {
       if (there || chased || (dist2(step.man, c) < READ_FROM && (set || (wide && p.lead.dist > 3.2)))) {
         if (step.crosses && out < INSIDE) return keep(state, step, "inside");
@@ -635,9 +646,10 @@ function holdForStep(state, step, dt, hands) {
   if (!there) {
     // He doesn't outrun the man he is going to pitch it to.
     const pace = w.late ? 1 : step.alone ? 0.9 : 0.9 * clamp((left / c.attrs.speed) / Math.max(0.1, toGo / (to.attrs.speed * 0.92)), 0.6, 1);
-    if (step.crosses && !step.alone && !wide && c.y < state.los - 1) {
+    const waits = step.crosses && !step.alone && !wide;
+    if ((waits || step.turns) && c.y < state.los - 1) {
       // Nor does he cut up while that man is still on his way across.
-      follow(c, dt, pace * WAITS);
+      follow(c, dt, waits ? pace * WAITS : pace);
       integrate(c, dt);
       return ballAt(state, c.x, c.y);
     }

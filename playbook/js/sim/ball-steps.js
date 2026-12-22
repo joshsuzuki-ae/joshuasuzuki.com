@@ -330,13 +330,15 @@ const OPTION_WIDE = [[6, -5], [10, -4], [11, 2], [11, 12]];
 const OPTION_LOOP = [[10, -5], [12, 1], [12, 10]]; // for a man who comes in from the outside
 const OPTION_AT = 2;
 // When the pitch man has to come across from the other side, the quarterback starts
-// that way himself and comes back, so that they get to the end together.
+// that way himself and turns back, so that they get to the pitch together. He lets it
+// go early, just past where he lined up, or the defense has all day to get there.
 export const ACROSS_SOME = 1; // yards to the other side of him
 const ACROSS_AFTER = 5; // the same once he has faked a handoff, which takes time too
 export const ACROSS_FAR = 12; // and from here nobody makes it
-const OPTION_COUNTER = [[-6, -3.5], [5, -4], [6, 3], [7, 12]];
-const COUNTER_UNDER = [[-5, -3.5], ...OPTION_COUNTER.slice(1)];
-const COUNTER_AFTER = [[-4, -5], [4, -4.5], [6, 1], [7, 9]];
+const OPTION_BACK = [[1.5, -4], [5, 1], [7, 10]];
+const BACK_DEPTH = -4;
+const startsAway = (across) => Math.min(-2, -1.2 - 0.15 * across); // yards: the farther the man has to come, the more time it has to take
+const CATCHES = 6.5; // yards past the pitch at which that man gets it
 const OUTSIDE = 2; // yards the runner has to be outside him for the pitch
 const optionPts = (dots, side) => dots.map(([dx, dy]) => ({ dx: dx * side, dy }));
 const sideRead = (key) => ({ L: -1, R: 1 })[key?.slice(-1)] || 0;
@@ -398,50 +400,54 @@ function lastBehind(line) {
 
 // The man outside him for the pitch. A path he drew stays, and when only the
 // mark is in the wrong place, only the mark moves.
-function layPitch(spec, step, side, moved) {
+function layPitch(spec, step, side, moved, goesBack) {
   const { actorId, toId } = step;
   const from = startOf(spec, manOf(spec, actorId));
-  const usual = optionOf(spec)[0] === step ? OPTION_AT : lastBehind(lineOf(spec, actorId));
+  const own = optionOf(spec);
+  const line = lineOf(spec, actorId);
+  // The first pitch goes from a dot of its own, unless it follows a fake.
+  const dot = own[0] === step || (goesBack && own.find((s) => s.mode === "pitch") === step);
+  const usual = dot ? Math.max(OPTION_AT, line.length - OPTION_BACK.length) : lastBehind(line);
   const back = isBack(spec, toId);
   let redrawn = moved;
   if (isOurs(spec, toId)) {
     if (isOurs(spec, actorId)) redrawn = setPath(spec, toId, optionPts(back ? OPTION_WIDE : OPTION_LOOP, side).map((pt) => ({ ...pt, dx: round1(clamp(pt.dx + from.dx, -25, 25)) }))) || moved;
-    else {
-      // Around the path the quarterback has, from the last place he can pitch it.
-      const line = lineOf(spec, actorId);
-      redrawn = setPath(spec, toId, pathTo(spec, { ...step, at: lastBehind(line) })) || moved;
-    }
+    // Around the path the quarterback has, from the last place he can pitch it.
+    else redrawn = setPath(spec, toId, pathTo(spec, { ...step, at: lastBehind(line) })) || moved;
   }
   if (!redrawn && pitchesFrom(spec, step, step.at, side)) return;
   if (isOurs(spec, actorId) && isOurs(spec, toId)) {
     // One who starts on the far side is as near on his way across, so say where.
     step.at = usual;
     step.toAt = back ? 2 : 1;
+    if (goesBack && !back) {
+      const [start, turn] = lineOf(spec, toId);
+      step.toAt = clamp(Math.round(((spotOf(spec, step).dx + side * CATCHES - start.dx) / (turn.dx - start.dx)) * 100) / 100, 0.1, 1);
+    }
     return;
   }
-  for (let at = lineOf(spec, actorId).length - 1; at >= 0.5; at -= 0.25) {
+  for (let at = line.length - 1; at >= 0.5; at -= 0.25) {
     if (!pitchesFrom(spec, { ...step, toAt: undefined }, at, side)) continue;
     step.at = at;
     delete step.toAt;
     return;
   }
-  if (step.at < 0.5) step.at = Math.min(usual, lineOf(spec, actorId).length - 1);
+  if (step.at < 0.5) step.at = Math.min(usual, line.length - 1);
 }
 
-// Whether the page has the quarterback start away from the side he is going to, for a
-// pitch man who comes across from there.
+// How far a pitch man has to come across from the other side, when the page has the
+// quarterback start away from the side he is going to for him, and 0 otherwise.
 function counters(spec, own, side) {
-  const wide = own.find((s) => s.mode === "pitch" && isOurs(spec, s.toId) && !isBack(spec, s.toId));
-  if (!wide) return false;
-  const across = round1((startOf(spec, manOf(spec, wide.actorId)).dx - startOf(spec, manOf(spec, wide.toId)).dx) * side);
-  return across > (own[0].mode === "handoff" ? ACROSS_AFTER : ACROSS_SOME) && across <= ACROSS_FAR;
+  const from = startOf(spec, manOf(spec, spec.ballGraph.snapTo)).dx;
+  const across = own.filter((s) => s.mode === "pitch" && isOurs(spec, s.toId) && !isBack(spec, s.toId)).map((s) => round1((from - startOf(spec, manOf(spec, s.toId)).dx) * side));
+  return Math.max(0, ...across.filter((yards) => yards > (own[0].mode === "handoff" ? ACROSS_AFTER : ACROSS_SOME) && yards <= ACROSS_FAR));
 }
 
 // The quarterback's own path in an option, past the men he may give it to.
 function keeperPts(own, from, side, goesBack) {
   const dives = own[0].mode === "handoff";
   if (dives && !goesBack) return keepPts(from, side);
-  const dots = !goesBack ? OPTION_RUN : dives ? COUNTER_AFTER : from.dy > -3 ? COUNTER_UNDER : OPTION_COUNTER;
+  const dots = goesBack ? [[startsAway(goesBack), BACK_DEPTH], ...OPTION_BACK] : OPTION_RUN;
   return optionPts(dots, side).map((pt) => ({ ...pt, dx: round1(pt.dx + from.dx) }));
 }
 
@@ -456,7 +462,7 @@ function layOption(spec, { straight = false } = {}) {
   const side = optionSide(spec, own);
   const [first] = own;
   const dives = first.mode === "handoff" && isOurs(spec, first.toId) && isBack(spec, first.toId);
-  const goesBack = !straight && counters(spec, own, side);
+  const goesBack = straight ? 0 : counters(spec, own, side);
   const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId, goesBack) : from.dy;
   const drops = depth < from.dy;
   if (dives) setPath(spec, first.toId, divePts(-side, depth));
@@ -464,7 +470,7 @@ function layOption(spec, { straight = false } = {}) {
   if (isOurs(spec, qb)) moved = setPath(spec, qb, [...(drops ? [{ dx: from.dx, dy: depth }] : []), ...keeperPts(own, { dx: from.dx, dy: depth }, side, goesBack)]);
   if (moved && first.mode === "handoff") first.at = drops ? 1 : 0;
   for (const step of own) {
-    if (step.mode === "pitch") layPitch(spec, step, side, moved);
+    if (step.mode === "pitch") layPitch(spec, step, side, moved, goesBack);
     else if (step !== first && (moved || step.at <= first.at)) {
       // He has carried out the first fake by then, and is on his way.
       step.at = Math.min(first.at + 1, lastBehind(lineOf(spec, qb)));
