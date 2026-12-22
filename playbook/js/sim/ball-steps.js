@@ -451,13 +451,16 @@ function drawTo(spec, step) {
   runHim(spec, step, pathTo(spec, step));
 }
 
-// Has the page draw the paths of a step, over any that were drawn by hand. In an
-// option it draws over as few of them as it can.
+// Has the page draw the paths of a step, over any that were drawn by hand. A man who
+// is only too far away is the only one drawn again. When the paths of an option don't
+// work together, it draws over as few of them as it can.
 export function sendTo(spec, step) {
-  if (!isOption(spec, step) && troubleWith(spec, step)?.kind !== "option") return drawTo(spec, step);
+  const redraw = troubleWith(spec, step)?.kind === "option";
+  if (!isOption(spec, step) && !redraw) return drawTo(spec, step);
   const { actorId, toId } = step;
+  const works = () => (redraw ? !troubleWith(spec, step) : !gapIn(spec, step) && pitchesFrom(spec, step, step.at, optionSide(spec, optionOf(spec))));
   const before = JSON.stringify([spec.assignments, stepsOf(spec).before.map(({ at, toAt }) => ({ at, toAt }))]);
-  for (const ids of [[toId], [actorId], [actorId, toId], optionOf(spec).flatMap((s) => [s.actorId, s.toId])]) {
+  for (const ids of redraw ? [[toId], [actorId], [actorId, toId], optionOf(spec).flatMap((s) => [s.actorId, s.toId])] : [[toId]]) {
     const [assignments, spots] = JSON.parse(before);
     spec.assignments = assignments;
     stepsOf(spec).before.forEach((s, i) => {
@@ -468,7 +471,7 @@ export function sendTo(spec, step) {
     step.at = 0;
     delete step.toAt;
     layOption(spec);
-    if (!troubleWith(spec, step)) return;
+    if (works()) return;
   }
 }
 

@@ -1,6 +1,6 @@
 // The Ball card: the ball's way through the play as a short list. Each row is one
 // step, and changing a row changes the play.
-import { changeTo, describeBall, hasSteps, holdersOf, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, writeHandoff } from "../sim/ball-steps.js";
+import { changeTo, describeBall, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, writeHandoff } from "../sim/ball-steps.js";
 import { canCarry, makeOption, matchPlayType, setRpo } from "./assign.js";
 import { $, app, setHidden, setText } from "./state.js";
 
@@ -34,6 +34,7 @@ function button(key, className, text, label, press) {
   return b;
 }
 
+const listOf = (names, joint) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} ${joint} ${names[names.length - 1]}` : names[0]);
 const nameOf = (id) => app.spec.players.find((p) => p.id === id)?.label || "?";
 const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).map((p) => [p.id, p.label]);
 
@@ -81,6 +82,26 @@ export function wireBallPanel({ edit }) {
     change(app.spec, (late ? steps.after : steps.before)[i]);
   }, options);
 
+  // Says whose paths the button drew, whose it left alone, and what is still wrong.
+  function fix(late, i) {
+    const options = {};
+    onStep(late, i, (play, step) => {
+      const path = (id) => JSON.stringify(dotsOf(play, id));
+      const was = play.players.map((p) => path(p.id));
+      const own = !isOurs(play, step.actorId);
+      const wrong = troubleWith(play, step);
+      sendTo(play, step);
+      const fresh = play.players.filter((p, k) => path(p.id) !== was[k]);
+      const by = nameOf(step.actorId);
+      const left = troubleWith(play, step);
+      const notes = [];
+      if (fresh.length) notes.push(`${listOf(fresh.map((p) => p.label), "and")} ${fresh.length > 1 ? "have new paths" : "has a new path"}.`);
+      if (own && !fresh.some((p) => p.id === step.actorId)) notes.push(`${by} keeps the one you drew.`);
+      if (left) notes.push(left.kind === wrong?.kind ? `${left.text} Try the ball mark somewhere else on ${by}'s path.` : left.text);
+      options.note = notes.join(" ");
+    }, options);
+  }
+
   // What a man does when his read says not to give it up.
   function nextFor(step) {
     const mine = stepsOf(app.spec).before.filter((s) => s.actorId === step.actorId);
@@ -118,7 +139,7 @@ export function wireBallPanel({ edit }) {
       const warn = el("div", `ball-warn${trouble.illegal ? " is-illegal" : ""}`);
       warn.append(el("span", "", trouble.text));
       if (trouble.kind === "read") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", `Read the ${READS[trouble.read].toLowerCase()}`, "", () => onStep(late, i, (play, s) => setRead(play, s, trouble.read))));
-      else if (trouble.kind !== "twice" && trouble.kind !== "never") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => onStep(late, i, sendTo)));
+      else if (trouble.kind !== "twice" && trouble.kind !== "never") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => fix(late, i)));
       row.append(warn);
     }
     return row;
@@ -224,5 +245,5 @@ export function carriersOf(spec) {
   const { early, catchers } = holdersOf(spec);
   const names = [...early].map((id) => spec.players.find((p) => p.id === id)?.label);
   if (catchers.size) names.push("a receiver");
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+  return listOf(names, "or");
 }

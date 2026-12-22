@@ -7,6 +7,13 @@ export function whyHeThrew(why, sep) {
   return { hot: "a quick throw against a free rusher", pressure: "hurried by the rush", checkdown: "his checkdown", lateRead: "late, after his reads were covered", lateForced: "late, and forced" }[why] || (sep < 1.5 ? "with a man close by" : "an open man");
 }
 
+// What became of a pass that nobody caught, as in "Incomplete, broken up by NB".
+export function whyIncomplete({ why, by }, run) {
+  if (!why) return "Incomplete";
+  const d = by && run.byId[by];
+  return `Incomplete, ${why}${d && !why.includes(" by ") ? ` by ${d.role}` : ""}`;
+}
+
 // Why the throw behind a run went nowhere.
 const NO_THROW = {
   rushed: (by) => `${by} was on him`,
@@ -30,9 +37,9 @@ export function whatHeSaw(run, res) {
       if (because) lines.push(["Pitch", `${from} kept it${because}`]);
       return;
     }
-    const home = read.drops ? "dropping back" : `staying with ${from}`;
+    const home = read.drops ? "staying back" : `staying with ${from}`;
     const looked = kind === "keep" && why === "read" ? `going for ${to}` : home;
-    const took = { give: `went for ${to}`, keep: read.drops ? "dropped back" : `stayed with ${from}` }[read.took] || `waited between them but looked to be ${looked}`;
+    const took = { give: `went for ${to}`, keep: read.drops ? `didn't come up for ${to}` : `stayed with ${from}` }[read.took] || `waited between them but looked to be ${looked}`;
     const next = log[i + 1]?.fromId === fromId && log[i + 1].read ? log[i + 1] : null;
     const did = kind === "handoff" ? `handed it to ${to}` : kind === "pitch" ? `pitched it to ${to}` : next ? `pulled it and went on to ${next.to}` : run.throwInfo || log.some((e) => e.kind === "run") ? "pulled it to throw" : "kept it";
     const wrong = read.took === "give" ? kind === "handoff" || kind === "pitch" : read.took === "keep" && kind === "keep" && why === "read";

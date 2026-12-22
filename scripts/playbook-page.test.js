@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 
 import { scrollPast } from "../playbook/js/app/ball-panel.js";
 import { app } from "../playbook/js/app/state.js";
+import { addStep, setRead } from "../playbook/js/sim/ball-steps.js";
+import { createBlankPlay } from "../playbook/js/sim/schema.js";
 
 function anything(known = {}) {
   return new Proxy(() => {}, {
@@ -117,6 +119,23 @@ test("Page: the film says so when the quarterback read his man wrong, and only t
   assert.ok(seen.true > 0 && seen.false > 0, JSON.stringify(seen));
 });
 
+test("Page: the film says why a pass was incomplete as well as why it was thrown", () => {
+  openPlay("starter_gun_smash");
+  let seen = 0;
+  for (let i = 0; i < 40; i++) {
+    said.length = 0;
+    click("[data-run-play]");
+    playOut();
+    if (app.run.result.kind === "incomplete") {
+      seen += 1;
+      assert.ok(said.some((v) => /^Incomplete, [a-z ]+.* \(\+0\.0 yds\)$/.test(v)), said.join(" | "));
+      if (!app.run.throwInfo.throwaway) assert.ok(said.some((v) => /yd from the nearest defender$/.test(v)), said.join(" | "));
+    }
+    click("[data-reset-play]");
+  }
+  assert.ok(seen > 3, `${seen}`);
+});
+
 test("Page: when a play breaks the simulation it stops once, says so, and the drawing is as it was", () => {
   openPlay("starter_speed_option");
   const drawing = JSON.stringify(app.spec);
@@ -187,6 +206,41 @@ test("Page: the option button works when the quarterback is the one with the bal
     click("[data-ball-option]");
     assert.match(element("[data-ball-line]").textContent, /^Snap to QB, hand to RB, or keep$/);
     assert.match(note(), /This is an option now\..* QB has a new path for it\./);
+    click("[data-run-play]");
+    playOut();
+    assert.equal(app.mode, "replay");
+    click("[data-reset-play]");
+  }
+});
+
+test("Page: bringing a man to the pitch says who moved and that the drawn path was kept", (t) => {
+  const make = document.createElement;
+  t.after(() => (document.createElement = make));
+  const made = [];
+  document.createElement = () => {
+    const on = {};
+    made.push(anything({ on, dataset: {}, textContent: "", addEventListener: (type, act) => (on[type] = act) }));
+    return made.at(-1);
+  };
+  for (const side of [1, -1]) {
+    click("[data-new-play]");
+    const play = createBlankPlay({ personnel: "21" });
+    const fb = play.players.find((p) => p.label === "FB").id;
+    const away = side > 0 ? "L" : "R";
+    setRead(play, addStep(play, { actorId: "p5", toId: "p6", at: 0 }).step, `end${away}`);
+    setRead(play, addStep(play, { actorId: "p5", toId: fb, at: 1 }).step, `lb${away}`);
+    const drawn = [{ dx: 3 * side, dy: -4 }, { dx: 6 * side, dy: -2 }, { dx: 8 * side, dy: 6 }];
+    play.assignments.p5 = { role: "runner", run: { pts: drawn } };
+    Object.assign(app.spec, { players: play.players, assignments: play.assignments, ballGraph: play.ballGraph });
+    made.length = 0;
+    element("[data-play-type]").value = "run";
+    element("[data-play-type]").on.change({});
+    const bring = made.findLast((el) => el.textContent === "Bring FB to it");
+    assert.ok(bring, "the button is there");
+    bring.on.click();
+    const over = side > 0 ? "right" : "left";
+    assert.match(element("[data-toast-text]").textContent, new RegExp(`FB (has a new path|have new paths)\\. QB keeps the one you drew\\. QB goes ${over}, away from the`));
+    assert.deepEqual(app.spec.assignments.p5.run.pts, drawn);
     click("[data-run-play]");
     playOut();
     assert.equal(app.mode, "replay");

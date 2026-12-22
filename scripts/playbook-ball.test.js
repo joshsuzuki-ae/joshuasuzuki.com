@@ -8,7 +8,7 @@ import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, serializePlay, start
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, tidySteps, troubleWith } from "../playbook/js/sim/ball-steps.js";
-import { whatHeSaw } from "../playbook/js/app/film-words.js";
+import { whatHeSaw, whyIncomplete } from "../playbook/js/app/film-words.js";
 import { isOut, joinReads, matchPlayType, readFirst, setReads, setRpo } from "../playbook/js/app/assign.js";
 
 const NAMES = ["Flea Flicker", "Hook and Ladder", "Zone Read", "Speed Option", "RPO"];
@@ -389,6 +389,37 @@ test("Building: the quarterback goes to the side of the man he reads, wherever t
   assert.equal(goes(own), -1);
 });
 
+test("Building: bringing a man to the pitch moves him and keeps the path the quarterback was drawn, on either side", () => {
+  for (const side of [1, -1]) for (const snapKind of ["gun", "under"]) for (const mine of [false, true]) {
+    const play = createBlankPlay({ personnel: "21", snapKind });
+    const fb = idOf(play, "FB");
+    const [away, over] = side > 0 ? ["L", "right"] : ["R", "left"];
+    const { step: first } = addStep(play, { actorId: "p5", toId: "p6", at: 0 });
+    setRead(play, first, `end${away}`);
+    const { step } = addStep(play, { actorId: "p5", toId: fb, at: 1 });
+    setRead(play, step, `lb${away}`);
+    const dive = [{ dx: -side, dy: 1 }, { dx: -3 * side, dy: 7 }];
+    if (mine) play.assignments.p6 = { role: "runner", run: { pts: dive } };
+    const drawn = [{ dx: 3 * side, dy: -4 }, { dx: 6 * side, dy: -2 }, { dx: 8 * side, dy: 6 }];
+    play.assignments.p5 = { role: "runner", run: { pts: drawn } };
+    const was = play.assignments[fb].run.pts;
+    assert.match(troubleWith(play, step).text, /^FB only gets within \d+ yards/);
+
+    sendTo(play, step);
+    const name = `${over} from ${snapKind}${mine ? ", with RB's path drawn too" : ""}`;
+    assert.deepEqual(play.assignments.p5, { role: "runner", run: { pts: drawn } }, name);
+    if (mine) assert.deepEqual(play.assignments.p6.run.pts, dive, name);
+    assert.notDeepEqual(play.assignments[fb].run.pts, was, name);
+    assert.ok(play.assignments[fb].run.pts.every((pt) => pt.dx * side > 6), `${name}: he goes outside him`);
+    assert.match(troubleWith(play, step).text, new RegExp(`^QB goes ${over}, away from`), `${name}: what is left is who he reads`);
+    setRead(play, first, `end${away === "L" ? "R" : "L"}`);
+    setRead(play, step, `lb${away === "L" ? "R" : "L"}`);
+    if (troubleWith(play, first)?.kind === "far") sendTo(play, first);
+    assert.deepEqual([first, step].map((s) => troubleWith(play, s)), [null, null], name);
+    assert.deepEqual(play.assignments.p5, { role: "runner", run: { pts: drawn } }, `${name}: and still his path`);
+  }
+});
+
 test("Reverse: the defense reacts to a man coming back the other way, and it is still a play worth calling", () => {
   for (const [options, at] of [[{}, 0], [{}, 0.5], [{}, 1], [{ snapKind: "under" }, 1]]) {
     const play = createBlankPlay(options);
@@ -444,9 +475,10 @@ test("Film: it names the man who was read, what he did, and why the ball went wh
       assert.ok(!words.some((w) => /undefined|null|NaN/.test(w)), words.join(" | "));
       for (const e of run.way.log) {
         if (e.read) assert.ok(words.some((w) => w.startsWith(`${e.from} read ${e.read.role}, who `)));
+        if (e.read?.drops && e.read.took === "keep") assert.ok(words.some((w) => w.includes(`who didn't come up for ${e.to}.`)), words.join(" | "));
         if (e.read?.took === "both") {
           seen.add("both");
-          assert.ok(words.some((w) => /waited between them but looked to be (going for|staying with|dropping back)/.test(w)), words.join(" | "));
+          assert.ok(words.some((w) => /waited between them but looked to be (going for|staying with|staying back)/.test(w)), words.join(" | "));
         }
         if (e.kind !== "throwaway" && e.kind !== "run") continue;
         seen.add(e.kind);
@@ -667,4 +699,16 @@ test("Playing: the same snap ends the same way twice, and no trick play takes lo
   const each = (performance.now() - t0) / ticks;
   assert.ok(each < 2, `${each.toFixed(3)} ms a step of the simulation, of the 16.7 a frame has`);
   assert.ok(holdersOf(starter("Zone Read")).early.has("p6"));
+});
+
+test("Film: a pass nobody caught says why, once", () => {
+  const seen = new Set();
+  for (const name of ["Smash", "RPO"]) {
+    for (const run of snaps(starter(name), 25).filter((r) => r.result.kind === "incomplete")) {
+      const text = whyIncomplete(run.result, run);
+      assert.match(text, /^Incomplete, (dropped|overthrown|uncatchable|contested|off target|out of bounds|thrown away|(broken up|tipped|batted) by [A-Z0-9]+)$/);
+      seen.add(text.split(" by ")[0]);
+    }
+  }
+  assert.ok(seen.size >= 4, [...seen].join(" | "));
 });

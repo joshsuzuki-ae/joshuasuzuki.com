@@ -9,7 +9,7 @@ import { createBoard } from "../render/board.js";
 import { screenX, screenY } from "../render/viewport.js";
 import { canCarry, likelyRunner, tidyReads } from "./assign.js";
 import { carriersOf, wireBallPanel } from "./ball-panel.js";
-import { whatHeSaw, whyHeThrew } from "./film-words.js";
+import { whatHeSaw, whyHeThrew, whyIncomplete } from "./film-words.js";
 import { createLibrary, PLAY_PREFIX } from "./library.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, replayScene, SPEEDS } from "./playback.js";
 import { wireInspector } from "./inspector.js";
@@ -320,7 +320,7 @@ function showResult() {
 
   const { coverageName, disguised, shownShell } = run.coverageReveal;
   const defense = ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`];
-  const result = ["Result", `${res.td ? "TOUCHDOWN" : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
+  const result = ["Result", `${res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
   // The banner has the result too, so what only the film can say goes first.
   const lines = [];
   lines.push(...whatHeSaw(run, res));
