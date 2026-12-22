@@ -157,6 +157,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   const building = new Map();
   let acc = 0;
 
+  // Nothing starts under an open sheet: what comes up by itself waits for it to close.
+  function whenClear(fn) {
+    if (app.paused) clock.later(() => whenClear(fn), 100);
+    else fn();
+  }
+
   // ------------------------------------------------------------ the Daily
 
   function currentBook() {
@@ -483,13 +489,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // The replay comes up by itself, unless he has moved on first (the next
     // snap, a new game): then what he started stays his.
     const s = app.state;
-    clock.later(() => app.state === s && !app.replay && nextSnap(), 1200);
+    clock.later(() => whenClear(() => app.state === s && !app.replay && nextSnap()), 1200);
   }
 
+  // The first five he finishes on a day are the day's result: a replay leaves it alone.
   function saveDaily() {
     const g = app.game;
+    const day = g.options.dateKey || dateKey;
     prefs.daily = prefs.daily || {};
-    prefs.daily[g.options.dateKey || dateKey] = { grade: gameGrade(g), rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.play)), done: g.over };
+    if (prefs.daily[day] && prefs.daily[day].done) return;
+    prefs.daily[day] = { grade: gameGrade(g), rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.play)), done: g.over };
     savePrefs();
   }
 
@@ -817,11 +826,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const wait = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
       s.queuedHuts = 0;
       app.keying = wait;
-      sc.analysisPromise.then(() => {
-        if (app.keying !== wait || app.state !== s) return;
-        app.keying = { want: null, huts: wait.huts };
-        keyUnderCalls();
-      });
+      sc.analysisPromise.then(() =>
+        whenClear(() => {
+          if (app.keying !== wait || app.state !== s) return;
+          app.keying = { want: null, huts: wait.huts };
+          keyUnderCalls();
+        })
+      );
       return;
     }
     const put = (key) => {
@@ -845,9 +856,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // (Huts already waiting on a motion wait on the key as well.)
     s.queuedHuts = 0;
     app.keying = ask;
-    oracle.analyze({ ...setup, callsMade: calls }, { latestOnly: true }).then((a) => {
-      if (a && app.keying === ask && app.state === s) put(a);
-    });
+    // (With his huts in, the key snaps the ball.)
+    oracle.analyze({ ...setup, callsMade: calls }, { latestOnly: true }).then((a) => whenClear(() => a && app.keying === ask && app.state === s && put(a)));
   }
 
   // Space is a "hut". The ball comes on the count from the huddle.
