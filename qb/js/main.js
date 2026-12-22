@@ -189,6 +189,7 @@ const flow = createSnapFlow({
     loaded: () => closeOverlay(),
     gameReady: (game) => gameReady(game),
     summary: () => showSummary(),
+    shareText: (game) => shareText(game),
     snapStarting: () => {
       hudCenter.hidden = true;
       tapeCaption.hidden = true;
@@ -270,8 +271,30 @@ function gameReady(game) {
   buildDots();
 }
 
+const loadingRow = (text) => h("div", { class: "loading" }, h("span", { class: "spinner" }), text);
+const SLOW_BUILD_MS = 10000;
+let slowTimer = null;
 function showLoading(text) {
-  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)), { name: "loading", onClose: null });
+  openOverlay(h("div", { class: "modal" }, loadingRow(text)), { name: "loading", onClose: null });
+  clearTimeout(slowTimer);
+  slowTimer = setTimeout(() => app.overlayName === "loading" && showSlowBuild(text), SLOW_BUILD_MS);
+}
+
+// The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
+function showSlowBuild(text) {
+  const again = btn("Try again", null, () => (oracle.drawHere(), showLoading(text)), "primary");
+  openOverlay(
+    h(
+      "div",
+      { class: "modal ask-modal" },
+      h("h1", { text: "Taking a while" }),
+      h("p", { class: "lede", text: "It starts by itself when it's ready. If it doesn't, try again, or play something else from the Menu." }),
+      loadingRow(text),
+      h("div", { class: "cta" }, again, btn("Menu", null, () => showMenu()))
+    ),
+    { name: "slow", onClose: closeOverlay }
+  );
+  again.focus();
 }
 
 // The broadcast lower third: what just happened, without scrolling.
@@ -1068,6 +1091,11 @@ for (const [name, open] of [["help", showHelp], ["situations", showSituationPick
 
 // ---------------------------------------------------------------- overlays
 
+// A slow build he has left doesn't take the field from what he does next.
+function leaveSlowBuild() {
+  if (app.overlayName === "slow") flow.stopWaiting();
+}
+
 // The first screen is seen once it is left, whichever way that is.
 function leaveIntro() {
   if (app.overlayName !== "intro") return;
@@ -1077,6 +1105,7 @@ function leaveIntro() {
 
 function closeOverlay() {
   leaveIntro();
+  leaveSlowBuild();
   app.sitPickerOpen = false;
   overlay.hidden = true;
   app.dismissOverlay = null;
@@ -1089,6 +1118,7 @@ function closeOverlay() {
 // onClose: what Esc and the close button do. Left out, both go back to the game under the overlay, when there is one.
 function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : null } = {}) {
   leaveIntro();
+  if (name !== "loading") leaveSlowBuild();
   app.dismissOverlay = onClose;
   app.overlayName = name;
   if (onClose) {
@@ -1345,30 +1375,42 @@ function showSituationSummary() {
   );
 }
 
+// What "Copy result" copies for a finished Daily.
+function shareText(g) {
+  const grade = gameGrade(g);
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
+  const line = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
+  const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
+  const comp = tendencies.report(g);
+  return `${shareTitle(g)}${bookName}\n${shareMarks(g.snaps.map((x) => mark(x.grade.play)))}\n${line}${passerRating(g.stats).toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+}
+const shareTitle = (g) => `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}`;
+const shareMarks = (marks) => marks.map((m) => SHARE_MARKS[m]).join("");
+// A replay's game copies the day's kept result. (A day finished before its text was kept: the result without the playbook.)
+const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks)}\n${g.kept.grade === null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${g.kept.rating.toFixed(1)} rating`;
+
 function showSummary() {
   const g = app.game;
   const s = g.stats;
   const rating = passerRating(s);
   const grade = gameGrade(g);
   const day = dayCeiling(g.snaps.map((x) => x.grade));
-  const headline = grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded";
+  const graded = (v) => (v !== null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
   // A perfect day can land anywhere from the 70s to the 90s (it depends on
   // how hard the day's answers were), so the ceiling is said beside the grade.
   const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
-  const shareGrade = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
-  const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
-  const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
   const comp = tendencies.report(g);
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${shareGrade}${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+  const share = g.kept ? keptText(g) : shareText(g);
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
       "div",
       { class: "modal summary" },
-      h("h1", { text: headline }),
+      h("h1", { text: `${g.kept ? "Replay: " : ""}${graded(grade)}` }),
+      g.kept ? h("p", { class: "lede", text: `The day's result is still ${graded(g.kept.grade)}. Copy result copies that one.` }) : null,
       ceiling ? h("p", { class: "sub", text: ceiling }) : null,
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
-      h("p", { class: "marks", text: marks }),
+      h("p", { class: "marks", text: shareMarks(g.snaps.map((x) => mark(x.grade.play))) }),
       list,
       comparisonSection(comp),
       h(

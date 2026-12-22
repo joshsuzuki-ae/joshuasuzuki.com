@@ -51,6 +51,7 @@ function harness(prefs = {}, daily = null) {
       loaded: () => seen.loaded++,
       gameReady: () => seen.gameReady++,
       summary: () => seen.summary++,
+      shareText: (g) => `${g.snaps.length} snaps, ${g.stats.att} thrown`,
       snapStarting() {},
       snapStarted() {},
       bark: (t) => seen.barks.push(t),
@@ -138,15 +139,46 @@ test("snap flow: the day keeps its first finished result: playing it again chang
     }
   };
   await play(1);
-  assert.deepEqual([prefs.daily[day].marks.length, prefs.daily[day].done], [1, false], "a day under way is saved snap by snap");
+  assert.deepEqual([prefs.daily[day].marks.length, prefs.daily[day].done, prefs.daily[day].share], [1, false, undefined], "a day under way is saved snap by snap");
   await play(5);
   const finished = structuredClone(prefs.daily[day]);
   assert.deepEqual([finished.marks.length, finished.done], [5, true], "and a day he left unfinished can still be finished");
+  assert.equal(finished.share, `5 snaps, ${h.app.game.stats.att} thrown`, "with the text to share kept");
+  assert.equal(h.app.game.kept, undefined, "the game that finished it is no replay");
   for (const snaps of [1, 5]) {
     await play(snaps);
     assert.deepEqual(prefs.daily[day], finished, `played again for ${snaps}`);
+    assert.deepEqual(h.app.game.kept, finished, "a replay's end screen has the day's result to show");
   }
   assert.equal(h.saves(), 6);
+});
+
+test("snap flow: a wait for a slow build that he has left doesn't start its game or its snap when the build lands; asked for again, they start", async () => {
+  const settle = () => new Promise((r) => setTimeout(r));
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "johnson", firstOnly: true });
+  const first = { scenarios: g.scenarios.slice(), weather: g.weather };
+  while (g.scenarios.length < g.total) addDailySnap(g);
+  let landFirst, landAll;
+  const h = harness({ playbook: "johnson" }, (knobs, options, { onFirst }) => ((landFirst = onFirst), new Promise((r) => (landAll = r))));
+  const { app, flow, seen } = h;
+  flow.newGame();
+  assert.equal(seen.loading, 1);
+  flow.stopWaiting();
+  landFirst(first);
+  await settle();
+  assert.deepEqual([app.game, seen.gameReady], [undefined, 0], "left, the game doesn't start");
+  await flow.newGame();
+  assert.equal(seen.gameReady, 1, "asked for again, it does");
+  while (playSnap(h, { t: 0 }).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+  const s = app.state;
+  flow.nextSnap();
+  assert.equal(seen.loading, 3, "the next snap isn't built yet");
+  flow.stopWaiting();
+  landAll({ scenarios: g.scenarios, weather: g.weather });
+  await settle();
+  assert.deepEqual([app.state === s, seen.loaded], [true, 0], "left, the snap doesn't start");
+  flow.nextSnap();
+  assert.ok(app.state !== s && app.state.phase === "presnap", "asked for again, it does");
 });
 
 test("snap flow: a cached Daily starts without building, and the teach tape replays the frames", async () => {
