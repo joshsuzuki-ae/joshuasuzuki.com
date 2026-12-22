@@ -14,7 +14,7 @@ const FAINT = 0.3;
 const ACCENT = "#38bdf8";
 const NO_DASH = [];
 const PEN_DASH = [6, 6];
-const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null };
+const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null, asLast: true };
 
 export function createBoard(canvas, { ballX, los, togo }) {
   const vp = createViewport(los);

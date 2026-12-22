@@ -1,7 +1,8 @@
 // The Pitch tool: press the spot where the ball leaves a man, then the man who
 // gets it. Dragging from one to the other does the same, and a mark that is
 // already there slides along the path it is on.
-import { addStep, holdersOf, isOurs, lineOf, meetingOf, nearestOn, passOf, READS, stepsOf, troubleWith } from "../sim/ball-steps.js";
+import { addStep, holdersOf, isOurs, lineOf, meetingOf, nearestOn, passOf, READS, stepsOf } from "../sim/ball-steps.js";
+import { troubleWith } from "../sim/option-check.js";
 import { markPlace } from "../render/ball-marks.js";
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
 import { app, BALL_X, LOS } from "./state.js";

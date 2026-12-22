@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
-import { describeBall, hasSteps, stepsOf, troubleWith } from "../playbook/js/sim/ball-steps.js";
+import { addStep, describeBall, hasSteps, setMode, setRead, stepsOf } from "../playbook/js/sim/ball-steps.js";
+import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
@@ -219,7 +220,7 @@ test("Board: one canvas, grass drawn only when the view moves, and Reset puts th
 });
 
 // The board under a finger or a mouse, at a size, with nothing drawn on it.
-function openPointer(t, width, height) {
+function openPointer(t, width, height, preview = () => {}) {
   globalThis.document = { createElement: fakeCanvas };
   globalThis.window = { matchMedia: () => ({ matches: false }), addEventListener() {} };
   t.after(() => {
@@ -236,7 +237,7 @@ function openPointer(t, width, height) {
   const board = createBoard(canvas, { ballX: BALL_X, los: LOS, togo: 10 });
   board.resize(width, height, 1);
   const nothing = () => {};
-  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
+  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
   const tap = (dx, dy, pointerType, off = 0) => {
     const ev = { button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx) + off, clientY: screenY(board.vp, LOS + dy) + off };
     heard.pointerdown(ev);
@@ -266,6 +267,25 @@ test("Pitching: a tap a little off on a small phone still starts with the man wh
     press("H");
     assert.match(describeBall(app.spec), /^Snap to QB, (hand|pitch) to H/, `${across} across, ${up} up`);
   }
+});
+
+test("Dragging: a man who starts closer gets a new path from the page, and the warning about him goes", (t) => {
+  const seen = [];
+  const { drag } = openPointer(t, 900, 640, () => seen.push(app.gesture ? "held" : "let go"));
+  app.tool = "select";
+  app.spec = createBlankPlay();
+  const z = app.spec.players.find((p) => p.label === "Z");
+  const { step } = addStep(app.spec, { actorId: "p5", toId: z.id, at: 0 });
+  setMode(app.spec, step, "pitch");
+  setRead(app.spec, step, z.align.dx > 0 ? "endL" : "endR");
+  assert.match(troubleWith(app.spec, step).text, /^Z starts too far away .* Start him closer/);
+  const was = JSON.stringify(app.spec.assignments.p5);
+  const { dx, dy } = z.align;
+  drag([dx, dy], [Math.sign(dx) * 9, dy], "mouse");
+  assert.equal(Math.abs(z.align.dx), 9);
+  assert.notEqual(JSON.stringify(app.spec.assignments.p5), was);
+  assert.equal(troubleWith(app.spec, step), null);
+  assert.equal(seen.at(-1), "let go", "the card is brought up to date once he is put down");
 });
 
 test("Drawing: a press on the quarterback picks him and leaves the picked back's path alone", (t) => {
@@ -324,6 +344,30 @@ test("Drawing: a keeper drawn with Run Path still becomes an option, on the path
   for (const p of alone.players) if (p.pos !== "QB") p.pos = "OL";
   assert.match(makeOption(alone), /^Nobody else on this play can take the ball from QB\./);
   assert.equal(hasSteps(alone), false);
+});
+
+test("Drawing: a path drawn over one that starts the other way first gets its marks where a straight one has them", (t) => {
+  t.after(() => (app.tool = "select"));
+  const { tap } = openPointer(t, 900, 640);
+  for (const [snapKind, marks] of [["gun", [0, 1.5]], ["under", [1, 2.25]]]) {
+    app.spec = createBlankPlay({ snapKind });
+    app.drawing = app.vertex = null;
+    app.tool = "run";
+    const [qb, rb, h] = ["QB", "RB", "H"].map((l) => app.spec.players.find((p) => p.label === l));
+    const end = h.align.dx < 0 ? "R" : "L";
+    const over = Math.sign(-h.align.dx);
+    const { step: first } = addStep(app.spec, { actorId: qb.id, toId: rb.id, at: 0 });
+    setRead(app.spec, first, `end${end}`);
+    const { step } = addStep(app.spec, { actorId: qb.id, toId: h.id, at: 1 });
+    setRead(app.spec, step, `lb${end}`);
+    assert.ok(app.spec.assignments[qb.id].run.pts.some((pt) => pt.dx * over < 0), "the page has him start the other way");
+
+    app.selectedId = qb.id;
+    const drawn = [[4, -4.5], [8, -3], [10, 6]].map(([dx, dy]) => ({ dx: dx * over, dy }));
+    for (const { dx, dy } of drawn) tap(dx, dy, "mouse");
+    assert.equal(app.spec.assignments[qb.id].run.pts.length, 3);
+    assert.deepEqual([first.at, step.at], marks, snapKind);
+  }
 });
 
 test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {

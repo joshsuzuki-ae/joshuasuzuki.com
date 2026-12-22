@@ -1,7 +1,7 @@
 // NFL Rule Legality Checker (live Designer validator + pre-snap & live referee).
 // Pure simulation logic — zero DOM dependencies, uses qb/js/sim/math.js only.
 import { hypot } from "../../../qb/js/sim/math.js";
-import { hasSteps, isStep, troubleWith } from "./ball-steps.js";
+import { drawnWrong, hasSteps, isStep } from "./ball-steps.js";
 
 export const LOS_BAND = 0.95; // yards behind LOS that still counts as "on the line"
 export const SHIFT_SET_MIN = 1.0; // NFL Rule 7-4-7: 1 full second set after a shift
@@ -285,7 +285,7 @@ export function checkPlayLegality(spec) {
   if (hasSteps(spec)) {
     const name = (id) => players.find((p) => p.id === id).label;
     for (const n of spec.ballGraph.nodes) {
-      const trouble = isStep(n) && troubleWith(spec, n);
+      const trouble = isStep(n) && drawnWrong(spec, n);
       if (trouble && trouble.illegal) addWarning("forwardLateral", "Illegal Forward Pass", `${name(n.actorId)} sends it forward to ${name(n.toId)}, who is ahead of him.`);
     }
   }

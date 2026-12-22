@@ -1,6 +1,7 @@
 // The ball's way through the play, drawn over the paths: a numbered mark where
 // each man gives it up and a line to where the next one gets it.
-import { holdersOf, lineOf, meetingOf, pointOn, rpoOf, spotOf, stepsOf, troubleWith } from "../sim/ball-steps.js";
+import { holdersOf, lineOf, meetingOf, pointOn, rpoOf, spotOf, stepsOf } from "../sim/ball-steps.js";
+import { troubleWith } from "../sim/option-check.js";
 import { screenX, screenY } from "./viewport.js";
 
 const GOLD = "#fbbf24";
@@ -66,7 +67,7 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
     const meet = meetingOf(spec, step);
     const a = markPlace(vp, spec, step, ballX, los);
     const b = at(meet);
-    const color = troubleWith(spec, step) ? BAD : GOLD;
+    const color = troubleWith(spec, step, ui) ? BAD : GOLD;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len > r + 6) {
       const ux = (b.x - a.x) / len;

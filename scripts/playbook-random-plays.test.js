@@ -9,7 +9,8 @@ import { COVERAGES } from "../qb/js/sim/defense.js";
 import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { runSandboxPlay } from "../playbook/js/sim/runner.js";
-import { addStep, changeTo, describeBall, holdersOf, lineOf, READS, removeStep, sendTo, setMode, setRead, stepsOf, tidySteps, troubleWith } from "../playbook/js/sim/ball-steps.js";
+import { addStep, changeTo, describeBall, holdersOf, lineOf, READS, removeStep, sendTo, setMode, setRead, stepsOf, tidySteps } from "../playbook/js/sim/ball-steps.js";
+import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { canCarry, matchPlayType, setRpo, tidyReads } from "../playbook/js/app/assign.js";
 
 const PLAYS = 1500;
