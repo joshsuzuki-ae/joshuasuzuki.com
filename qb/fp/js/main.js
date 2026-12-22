@@ -31,7 +31,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -2397,19 +2397,18 @@ let turningThumb = null;
 // A browser makes a click of a touch only when it is the one finger down, so
 // with a thumb on the field the buttons over it would do nothing. They are
 // pressed here instead, as the finger lifts, and the click that a lone finger
-// still brings after it is dropped, whatever it lands on by then. (Not in the
-// windows over the game: they scroll under a finger, and need only the one.)
+// still brings after it is dropped, whatever it lands on by then. (In the
+// windows over the game, which scroll under a finger and need only the one,
+// that goes just for the touch that brings in the thumb layout.)
 const buttonAt = (el) => {
   const b = el && el.closest ? el.closest("button") : null;
-  return b && stage.contains(b) && !marksEl.contains(b) ? b : null;
+  return b && !marksEl.contains(b) ? b : null;
 };
 let pressed = null;
 function pressButton(t, ev) {
-  // (The buttons are drawn again when the play changes: the same one, by its name, will do.)
-  const b = buttonAt(document.elementFromPoint(t.x0, t.y0));
-  if (!b || b.disabled || (b !== t.button && b.textContent !== t.button.textContent)) return;
   pressed = { at: ev.timeStamp, x: ev.clientX, y: ev.clientY };
-  b.click();
+  const b = pressedButton(t, (x, y) => buttonAt(document.elementFromPoint(x, y)), [...document.querySelectorAll("button")]);
+  if (b && !b.disabled) b.click();
 }
 window.addEventListener(
   "click",
@@ -2436,10 +2435,12 @@ window.addEventListener(
   "pointerdown",
   (ev) => {
     if (!byThumb(ev)) return;
+    const first = !app.touch;
     setTouch(true);
     pressed = null;
     app.lookSource = "touch";
-    const button = buttonAt(ev.target);
+    const over = buttonAt(ev.target);
+    const button = over && (first || stage.contains(over)) ? over : null;
     if (button || ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas, button });
   },
   { capture: true }

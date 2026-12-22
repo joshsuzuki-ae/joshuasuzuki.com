@@ -3284,6 +3284,45 @@ test("P25-1 drag-off cancel on floating receiver chip aborts bullet and lob whil
   assert.match(mainSrc, /if \(pick\) return beginHoldThrow\(pick\.id, pick\.el, ev\);/, "near-chip canvas pointerdown forwards event to beginHoldThrow");
 });
 
+test("a finger presses the button it came down on, wherever the thumb layout or a change of play has put it by the time it lifts", async () => {
+  const { pressedButton, thumbDown } = await fp("view.js");
+  const make = (name, x) => ({ textContent: name, isConnected: true, x, y: 750, getBoundingClientRect: () => ({ left: x - 30, top: 735, width: 60, height: 30 }) });
+  // The bar at 1280 wide: in the middle for a mouse, along the right for a thumb.
+  const bar = (shift = 0) => ["Snap", "Adjust", "Play"].map((name, i) => make(name, 560 + i * 80 + shift));
+  const showing = (buttons, cover = null) => (x, y) =>
+    cover || buttons.find((b) => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height; }) || null;
+  const press = (button) => ({ ...thumbDown(button.x, button.y), button });
+
+  let buttons = bar();
+  for (const b of buttons) assert.equal(pressedButton(press(b), showing(buttons), buttons), b, `${b.textContent}: nothing moved`);
+
+  // The first touch after a mouse moves the bar before the finger lifts.
+  for (const shift of [500, 80, -80]) {
+    for (const was of bar()) {
+      const t = press(was);
+      const moved = bar(shift).map((b) => (b.textContent === was.textContent ? Object.assign(was, { getBoundingClientRect: b.getBoundingClientRect }) : b));
+      assert.equal(pressedButton(t, showing(moved), moved), was, `${was.textContent} ${shift} px away, never the one that took its place`);
+    }
+  }
+
+  // Drawn again as well as moved: the one of the same name.
+  const old = bar();
+  for (const b of old) b.isConnected = false;
+  buttons = bar(500);
+  old.forEach((b, i) => assert.equal(pressedButton(press(b), showing(buttons), buttons), buttons[i], `${b.textContent} drawn again`));
+  const live = ["Scramble", "Throw away"].map((name, i) => make(name, 560 + i * 80));
+  assert.equal(pressedButton(press(old[0]), showing(live), live), null, "Snap is gone once the ball is, and what took its place isn't pressed");
+  buttons = bar();
+  assert.equal(pressedButton(press(buttons[0]), showing(buttons, make("Got it", 560)), buttons), null, "nor is a button with a window over it by then");
+
+  // The page: one press for each touch, and never the browser's own click as well.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const body = mainSrc.slice(mainSrc.indexOf("function pressButton("), mainSrc.indexOf("function setTouch("));
+  assert.match(body, /^function pressButton\(t, ev\) \{\s*pressed = [^\n]*\n\s*const b = pressedButton\(t, /, "the click that follows is dropped whether or not the button is still there");
+  assert.equal(body.match(/b\.click\(\)/g).length, 1);
+  assert.match(mainSrc, /const first = !app\.touch;\s*setTouch\(true\);[\s\S]*?const button = over && \(first \|\| stage\.contains\(over\)\) \? over : null;/, "the touch that brings in the layout presses its button in the windows over the game too");
+});
+
 test("first-person vibrant realistic color scheme: opt-in vibrant world flag, cohesive broadcast HUD, and QB1 default isolation", () => {
   const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
   const gamedayIndexSrc = fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "index.js"), "utf8");
