@@ -23,8 +23,14 @@ const QUICK_DEEP = 28; // the farthest downfield he can get it to with no time t
 const FORCES = 0.9; // the share of snaps he gives a covered man a chance at it, with only deep routes to pick from
 const SHORT = 8; // yards downfield, or less, that make a read a short one
 const CONTESTED = -0.5; // the least room he has to think he sees for that, in yards
-const ESCAPES = 0.4; // the chance, each time he looks with a rusher on him, that he slips out of the pocket
-const DIRTS = 0.5; // the chance, when he does not, that he gets it to the ground before he is hit
+const ESCAPES = 0.45; // the chance that he slips out of the pocket away from a rusher who is on him
+const DIRTS = 0.6; // the chance, when he does not, that he gets it to the ground before he is hit; once he has held it past his last hitch he is ready to
+const SPOTS = 0.68; // the share of rushers in front of him he sees come free
+const BLIND = 0.36; // and of those who come from behind his eyes, or who showed something else before the snap
+const IN_HIS_FACE = 3; // yards: a rusher loose this near him is why he threw it
+const UNSEEN = 0.8; // the soonest he feels one he did not see, as a share of how soon he feels one he did; often it is too late
+const HOT_FROM = 0.75; // how much of his drop he takes before anything makes him throw
+const BLIND_FROM = 1.05; // radians off where he is looking that a rusher is behind his eyes
 const DIRT_REACH = 14; // the farthest receiver, in yards, whose feet he can put it at
 const RUN_ROOM = 3.5; // yards he has to picture ahead of him before he tucks it
 
@@ -57,6 +63,9 @@ export function createPasserAi(dice, profile = DEFAULT_PASSER_PROFILE) {
     windup: null,
     bias: {},
     shot: {},
+    spots: {},
+    slips: {},
+    dirts: dice.chance(DIRTS),
     threw: null,
     log: [],
     // How soon he feels the rush, how long he will hold it with nobody open and
@@ -235,18 +244,29 @@ function cock(ai, state, id, why, quick = false) {
   ai.windup = { id, why, at: state.t + (quick ? 0.6 : 1) * ai.profile.windup };
 }
 
-function letGo(ai, state) {
+const gapTo = (men, p) => men.reduce((m, d) => Math.min(m, hypot(d.x - p.x, d.y - p.y)), Infinity);
+
+// Why he threw it, as anybody watching would say it: the rush only counts when
+// somebody is on him. Otherwise it went to whichever read that man is.
+function reason(ai, state) {
   const { id, why } = ai.windup;
+  if (why === "hot" || (why === "pressure" && (state.escape || gapTo(state.rushers.filter((d) => d.rush.phase !== "engaged"), state.qb) < IN_HIS_FACE))) return why;
+  return why === "pressure" ? `read${ai.order.indexOf(id) + 1}` : why;
+}
+
+function letGo(ai, state) {
+  const { id } = ai.windup;
   const { qb, pressure } = state;
   const r = state.byId[id];
   const w = evaluateWindow(state, r);
   const moving = !!state.escape || speedOf(qb) > 2.5;
+  const why = reason(ai, state);
   // Where he puts it.
   const off = ai.profile.placement * (0.7 + w.dist / 16) * (ai.dice.chance(ai.profile.misses) ? 2.6 : 1);
   const aim = { x: clamp(w.P.x + ai.dice.gauss(0, off), 0.6, FIELD_WIDTH - 0.6), y: w.P.y + ai.dice.gauss(0, off) };
   launch(state, aim, w.type, { targetId: id, pressure: pressure.level, hit: pressure.ttc < 0.22, platform: moving ? "moving" : state.qbSet ? "set" : "dropping", eyeAngle: state.qbEyes.angle }, state.rng);
   state.phase = "air";
-  state.throwInfo = { t: state.t, targetId: id, type: w.type, aim, open: w.sep, sep: w.sep, depth: w.depth, why, throwaway: false };
+  state.throwInfo = { t: state.t, targetId: id, type: w.type, aim, open: w.sep, sep: gapTo(state.defense, r), depth: w.depth, why, throwaway: false };
   ai.windup = null;
   ai.threw = { id, t: state.t, why, type: w.type };
   ai.log.push({ t: state.t, kind: "throw", targetId: id, why, open: w.sep });
@@ -347,6 +367,24 @@ function fiftyFifty(ai, state, order) {
   return best;
 }
 
+// How much of his feel for the rush he has for this man: all of it when he sees
+// him coming. Decided once, when that man is nearly on his way.
+function spotted(ai, state, d) {
+  if (ai.spots[d.id] === undefined) {
+    const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(d.y - state.qb.y, d.x - state.qb.x)));
+    const seen = ai.dice.chance(off > BLIND_FROM || d.ai.rotateDelay > 0 ? BLIND : SPOTS);
+    ai.spots[d.id] = seen ? 1 : ai.dice.range(0, UNSEEN);
+  }
+  return ai.spots[d.id];
+}
+
+// Whether he can get away from this one.
+function slips(ai, d) {
+  const id = d ? d.id : "none";
+  if (ai.slips[id] === undefined) ai.slips[id] = ai.dice.chance(ESCAPES);
+  return ai.slips[id];
+}
+
 // With somebody in his face there is no time for the whole list: his first
 // read (the hot man when it is a blitz), the man he is on, the next one, and
 // the checkdown.
@@ -377,8 +415,9 @@ export function passerAiStep(ai, state, dt) {
   // A rusher nobody has: the hot man first, then down the list, whoever is open now.
   const free = pressure.rusherId ? state.byId[pressure.rusherId] : null;
   const unblocked = free && free.rush.phase === "free" && !free.rush.blockerId && !free.rush.contain && !free.rush.chaseFake;
-  const hot = unblocked && pressure.ttc < ai.feels + 0.5;
-  if (t > Math.max(0.4, drop.fake + 0.15) && (hot || pressure.ttc < ai.feels)) {
+  const hot = unblocked && pressure.ttc < ai.feels + 0.5 && spotted(ai, state, free) === 1;
+  const feels = free && pressure.ttc < ai.feels + 0.5 ? ai.feels * spotted(ai, state, free) : ai.feels;
+  if (t > Math.max(drop.setTime * HOT_FROM, drop.fake + 0.15) && (hot || pressure.ttc < feels)) {
     for (const id of quickList(ai, order, node, hot)) {
       const r = state.byId[id];
       if (r.status === "check") continue;
@@ -387,14 +426,14 @@ export function passerAiStep(ai, state, dt) {
     }
     const open = pickBest(ai, state, order, profile.hotBar + GLIMPSE);
     if (open) return cock(ai, state, open.id, "pressure", true);
-    if (pressure.ttc < ai.feels) {
+    if (pressure.ttc < feels) {
       if (outside(state, state.qb)) return throwAway(ai, state, "pressure");
       const contested = ai.forces && fiftyFifty(ai, state, order);
       if (contested) return cock(ai, state, contested, "pressure", true);
       if (t > 1.1 && findLane(state, state.qb).gain > RUN_ROOM + 1) return takeOff(ai, state);
-      if (ai.dice.chance(ESCAPES)) return getOut(ai, state);
+      if (slips(ai, free)) return getOut(ai, state);
       const near = pressure.ttc < 0.45 && nearest(state, order);
-      if (near && ai.dice.chance(DIRTS)) return throwAway(ai, state, "pressure", near);
+      if (near && (ai.dirts || t > state.lastBeat)) return throwAway(ai, state, "pressure", near);
     }
   }
   if (t < earliest) return;

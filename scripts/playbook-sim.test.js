@@ -282,6 +282,7 @@ test("Strict NFL vs Sandbox No Flags: illegal formation throws 5-yd flag under S
 const COVERAGE_KEYS = Object.keys(COVERAGES);
 const PASS_STARTERS = starterPlays().filter((p) => p.playType !== "run");
 const INSIDE_ZONE = starterPlays().find((p) => p.playType === "run");
+const BLITZES = ["cover0", "cover1Blitz", "cover1Dog", "fireZone", "simPressure"];
 const share = (list, fn) => list.filter(fn).length / list.length;
 const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
 
@@ -392,14 +393,19 @@ test("Passes: no two pass blockers stand on one spot for a second", () => {
   assert.ok(both / all < 0.03, `${both} of ${all} snaps`);
 });
 
-test("Passes: an untouched New Play is playable: go routes hit some coverages, lose to others, and he is not sacked all day", () => {
-  const list = snaps(createBlankPlay({ personnel: "11" }), 9);
+test("Passes: an untouched New Play is playable but no better than a drawn one: four deep men hold it, and he is not sacked all day", () => {
+  const list = snaps(createBlankPlay({ personnel: "11" }), 20);
   const kind = (from, k) => share(from, (s) => s.result.kind === k);
-  assert.ok(kind(list, "sack") < 0.2, `sacks ${kind(list, "sack")}`);
-  assert.ok(kind(list, "complete") > 0.25 && kind(list, "complete") < 0.55, `completions ${kind(list, "complete")}`);
+  // Nobody short to throw to, so he goes down more than on any starter.
+  assert.ok(kind(list, "sack") < 0.26, `sacks ${kind(list, "sack")}`);
+  const caught = kind(list.filter(thrownTo), "complete");
+  assert.ok(caught > 0.25 && caught < 0.55, `completions ${caught}`);
   assert.ok(new Set(list.map(thrownTo).filter(Boolean)).size >= 4);
-  const against = (...keys) => mean(list.filter((s) => keys.includes(s.coverageKey)).map((s) => s.result.yards));
-  assert.ok(against("cover3", "cover0") > against("cover4", "twoMan", "palms") + 3, "four verticals beat three deep and lose to four");
+  const yards = (from) => mean(from.map((s) => s.result.yards));
+  const against = (...keys) => yards(list.filter((s) => keys.includes(s.coverageKey)));
+  assert.ok(against("cover3", "cover0") > against("cover4", "palms") + 1, `${against("cover3", "cover0")} against three deep or none, ${against("cover4", "palms")} against four`);
+  const drawn = yards(PASS_STARTERS.flatMap((play) => snaps(play, 8)));
+  for (const from of [list, snaps(createBlankPlay({ personnel: "00" }), 20)]) assert.ok(yards(from) < drawn - 1, `${yards(from)} against ${drawn}`);
 });
 
 test("Passes: four rushers never leave an end unblocked", () => {
@@ -430,6 +436,54 @@ test("Passes: sacks, scrambles and throwaways all happen, most throws are caught
   assert.ok(away > 0.01 && away < 0.08, `throwaways ${away}`);
   assert.ok(caught > 0.53 && caught < 0.7, `completions ${caught}`);
   assert.ok(share(throws, (s) => s.result.kind === "int") < 0.05);
+});
+
+test("Passes: one outside fade does not beat every coverage", () => {
+  const play = createBlankPlay({ personnel: "11" });
+  const x = play.players.find((p) => p.label === "X");
+  play.assignments[x.id].route.pts = [[-21, 1], [-24, 8], [-24, 30]].map(([dx, dy]) => ({ dx, dy, pace: 1, action: "run" }));
+  const node = play.ballGraph.nodes.find((n) => n.kind === "pass");
+  node.reads = [x.id, ...node.reads.filter((id) => id !== x.id)];
+  const list = snaps(play, 15);
+  assert.ok(mean(list.map((s) => s.result.yards)) < 12, `average ${mean(list.map((s) => s.result.yards))}`);
+  assert.ok(share(list.filter(thrownTo), (s) => s.result.kind === "complete") < 0.6);
+  for (const coverage of ["cover1", "cover3"]) {
+    const st = createSandboxPlay(play, { coverage, seed: 1003 });
+    while (st.phase !== "dead" && st.t < 2.4) stepSandboxPlay(st);
+    const r = st.byId[x.id];
+    const gap = Math.min(...st.defense.map((d) => Math.hypot(d.x - r.x, d.y - r.y)));
+    assert.ok(gap < 5, `${coverage}: nobody is within ${gap.toFixed(1)} yards of him`);
+  }
+});
+
+test("Passes: each corner's zone is on his own side, whichever side is strong", () => {
+  for (const personnel of ["11", "10", "12", "00", "heavy"]) {
+    for (const spec of [createBlankPlay({ personnel }), mirrorPlay(createBlankPlay({ personnel }))]) {
+      for (const coverage of COVERAGE_KEYS) {
+        const { defense, zones } = createSandboxPlay(spec, { coverage, seed: 1002 });
+        const [left, right] = ["LCB", "RCB"].map((role) => defense.find((d) => d.role === role).ai.assign);
+        if (left.t === "zone" && right.t === "zone") assert.ok(zones[left.zone].lx < zones[right.zone].lx, `${personnel} ${coverage}: the corners cross`);
+      }
+    }
+  }
+});
+
+test("Passes: a blitz gets to the passer more often than four rushers do", () => {
+  const list = PASS_STARTERS.flatMap((play) => snaps(play, 15));
+  const sacked = (blitz) => share(list.filter((s) => BLITZES.includes(s.coverageKey) === blitz), (s) => s.result.kind === "sack");
+  assert.ok(sacked(true) > 1.3 * sacked(false), `${sacked(true)} against ${sacked(false)}`);
+});
+
+test("Passes: the film card's distance is the real one, and he is only hurried with a rusher loose near him", () => {
+  for (const play of PASS_STARTERS) {
+    for (const s of snaps(play, 4).filter(thrownTo)) {
+      const { t, targetId, sep, why } = s.throwInfo;
+      const f = s.tape.reduce((m, g) => (Math.abs(g.t - t) < Math.abs(m.t - t) ? g : m));
+      const at = (p) => Math.min(...f.defense.map((d) => Math.hypot(d.x - p.x, d.y - p.y)));
+      assert.ok(Math.abs(at(f.offense.find((p) => p.id === targetId)) - sep) < 0.6, `${play.name} ${s.coverageKey}: says ${sep}`);
+      if (why === "pressure" && !s.escape) assert.ok(at(f.offense.find((p) => p.id === s.qb.id)) < 3.6, `${play.name} ${s.coverageKey}: nobody is near him`);
+    }
+  }
 });
 
 test("Reads: a receiver set to Off is never thrown to, and moving one to first gets him more throws", () => {

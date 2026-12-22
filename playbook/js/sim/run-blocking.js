@@ -605,6 +605,17 @@ export function stepRunDefender(state, d, c, dt) {
   pursue(state, d, c, dt);
 }
 
+const JOG = 0.55; // share of his top speed a man with nobody to block follows the ball at
+const ALONGSIDE = 5; // yards from the ball carrier he keeps
+
+// Nobody to block, or too far off to help: he jogs after the play.
+function tagAlong(state, o, c, dt) {
+  const gap = hypot(o.x - c.x, o.y - c.y);
+  if (o === state.qb || gap < ALONGSIDE) return brake(o, dt);
+  o.faceTarget = null;
+  steer(o, c.x + ((o.x - c.x) / gap) * ALONGSIDE, c.y + ((o.y - c.y) / gap) * ALONGSIDE + 2, dt, { arrive: false, speedFrac: o.pos === "OL" ? JOG * 0.8 : JOG });
+}
+
 // Downfield after a catch or on a scramble: the nearest teammates in front of
 // the carrier find somebody to block.
 export function escort(state, c, dt) {
@@ -615,7 +626,7 @@ export function escort(state, c, dt) {
       continue;
     }
     if (hypot(o.x - c.x, o.y - c.y) > 16 || o.y < c.y - 3) {
-      brake(o, dt);
+      tagAlong(state, o, c, dt);
       continue;
     }
     let near = null;
@@ -629,7 +640,7 @@ export function escort(state, c, dt) {
       }
     }
     if (!near) {
-      brake(o, dt);
+      tagAlong(state, o, c, dt);
       continue;
     }
     if (bd < ENGAGE) {

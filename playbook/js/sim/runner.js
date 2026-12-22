@@ -117,6 +117,10 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
   else state.shownShell = chooseShownShell(state.coverageKey, state.rng, state.knobs.disguiseRate);
 
   const assigns = assignCoverage(state.coverageKey, state.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id })), numbering);
+  // A call names its corners' zones for strength to the right. With strength to
+  // the left they trade, so neither starts across the field from his zone.
+  const [left, right] = [assigns.LCB, assigns.RCB];
+  if (left?.t === "zone" && right?.t === "zone" && state.zones[left.zone].lx > state.zones[right.zone].lx) Object.assign(assigns, { LCB: right, RCB: left });
   const disguised = state.shownShell !== call.shell;
   state.disguised = disguised;
   state.press = state.rng.chance(call.family === "C0" ? 0.65 : call.family === "C2" ? 0.35 : 0.22);
@@ -313,6 +317,7 @@ export function createSandboxPlay(rawSpec, options = {}) {
     // has whom, the middle safety) it works out for itself on first use.
     addOns: 0,
     deepPlanT: -1,
+    split: null,
     zoneMatchT: -1,
     helpSitT: -1,
     plasterT: -1,

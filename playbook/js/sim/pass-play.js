@@ -6,7 +6,7 @@ import { FIELD_WIDTH, END_LINE_OPP } from "../../../qb/js/sim/field.js";
 import { clamp, lerp } from "../../../qb/js/sim/geom.js";
 import { hypot, exp, sin, cos } from "../../../qb/js/sim/math.js";
 import { steer, brake, moveDir } from "../../../qb/js/sim/players.js";
-import { fakeRead } from "../../../qb/js/sim/defense.js";
+import { COVERAGES, fakeRead } from "../../../qb/js/sim/defense.js";
 import { coverageStep } from "../../../qb/js/sim/coverage.js";
 import { initRush, rushStep, blockStep, blockSkill } from "../../../qb/js/sim/rush.js";
 import { stepCustomRoute } from "./custom-routes.js";
@@ -36,6 +36,7 @@ const PRESS_REACH = 2.4; // yards: a corner this close at the snap gets his hand
 const SAFETY_FIT = 0.6; // how much a quarters safety has to believe the fake to come up for it
 
 const PICKED_UP = 3; // seconds, before the shares above, that a man picked up late is held
+const COMES = 0.5; // the share of blitzes on which the end a boot leaves alone goes straight for the passer
 const KICK_REACH = 5; // yards out a lineman with nobody goes to get an end
 
 // An end lined up outside a tight end who runs a route is still the tackle's.
@@ -102,6 +103,7 @@ export function setUpDefense(state) {
     }
   }
   initRush(state, rng);
+  if (COVERAGES[state.coverageKey].pressure && state.dice.chance(COMES)) for (const d of state.rushers) d.rush.contain = d.rush.chaseFake = false;
   kickOut(state);
 
   // No two snaps are played alike: a rusher wins at once or not at all, a
@@ -251,7 +253,27 @@ function addToRush(state, d) {
 
 const DEEP_FROM = 10; // yards downfield, a second from now, that make a route a deep man's
 const DEEP_KEEP = 3; // yards deeper another route has to be before he leaves the one he has
+const SHOWS_BY = 2.5; // seconds by which a receiver has shown whether he is going deep
 const DEEP_LEND = 5; // yards past his zone a deep man with nobody goes to help
+
+const OUTSIDE = 20; // yards across: a deep zone on the sideline narrower than this is a corner's
+
+// The widest receiver in a corner's part of the field is his while he is going
+// deep or may still be: somebody inside him never draws the corner away.
+function cornersMan(state, d) {
+  const z = state.zones[d.ai.assign.zone];
+  const left = z.x0 <= 5;
+  if ((!left && z.x1 < FIELD_WIDTH - 5) || z.x1 - z.x0 > OUTSIDE) return null;
+  let r = null;
+  for (const o of state.receivers) {
+    if (o.status !== "blocking" && o.status !== "check" && o.x > z.x0 && o.x < z.x1 && (!r || (left ? o.x < r.x : o.x > r.x))) r = o;
+  }
+  if (!r || r.status !== "route" || r.y < state.los - 1.5) return null;
+  const x = r.x + r.vx;
+  const deep = r.y + r.vy - state.los;
+  if (deep >= DEEP_FROM) return r.vy > 2 && x > z.x0 - 1.5 && x < z.x1 ? r : null;
+  return state.t < SHOWS_BY && !r.route.finished && r.vy > -1 ? r : null;
+}
 
 // Who the deep men have. Each takes the deepest route coming into his own part
 // of the field and a spare one leans to help next door, so two safeties never
@@ -272,6 +294,13 @@ function planDeep(state) {
   if (!routes.length) return;
   routes.sort((a, b) => b.deep - a.deep);
   const taken = new Set();
+  for (const d of men) {
+    const r = cornersMan(state, d);
+    if (!r) continue;
+    plan.set(d.id, r);
+    d.ai.deepId = r.id;
+    taken.add(r.id);
+  }
   const pick = (d, pad, spare) => {
     const z = state.zones[d.ai.assign.zone];
     let best = null;
@@ -289,14 +318,43 @@ function planDeep(state) {
     d.ai.deepId = best.id;
     taken.add(best.id);
   };
-  for (const d of men) pick(d, 0.5, false);
+  for (const d of men) if (!plan.has(d.id)) pick(d, 0.5, false);
   for (const d of men) if (!plan.has(d.id)) pick(d, DEEP_LEND, true);
+}
+
+const BETWEEN = 4; // yards over the deeper of two seams the middle safety stays
+const EYES_LEAN = 0.25; // how much of the way from the middle to one of them the passer's eyes take him
+
+// The one man in the middle with two routes running up either side of him stays
+// between them until the ball is thrown, and leans where the passer looks.
+function planSplit(state) {
+  state.split = null;
+  if (state.phase !== "live") return;
+  const d = state.defense.find((m) => !m.rush && m.ai.assign.t === "zone" && m.ai.assign.zone === "thirdM");
+  if (!d) return;
+  const z = state.zones.thirdM;
+  const others = new Set([...state.deepPlan].filter(([id]) => id !== d.id).map(([, r]) => r));
+  const up = state.receivers.filter((r) => straightUp(r) && !others.has(r) && r.y + r.vy - state.los >= DEEP_FROM && r.x > z.x0 - 2 && r.x < z.x1 + 2).sort((a, b) => a.x - b.x);
+  if (up.length < 2) return;
+  const a = up[0];
+  const b = up[up.length - 1];
+  let x = (a.x + b.x) / 2;
+  const seen = state.qbEyes && up.find((r) => r.id === state.qbEyes.targetId);
+  if (seen) x = lerp(x, seen.x, EYES_LEAN);
+  state.split = { d, x, y: Math.max(a.y, b.y) + Math.max(a.vy, b.vy) * 0.8 + BETWEEN };
+}
+
+function splitThem(state, d, dt) {
+  const { x, y } = state.split;
+  d.faceTarget = { x: state.qb.x, y: state.qb.y };
+  steer(d, x, Math.max(y, state.los + state.zones.thirdM.ld - 2), dt, { arrive: false });
 }
 
 const CARRY_FROM = 1.5; // yards downfield a man has to be, going straight up, before an underneath man runs with him
 const CARRY_TO = 20; // and where he is let go
 const CARRY_REACH = 5; // yards to either side an underneath man will go to get on him
 const TURNS_AT = 4.5; // yards short of him the man is when he turns to run
+const TURNS_EARLY = 7; // and when two or more of them have no deep man: then he turns as they come off the line
 const SHORT = 9; // yards downfield within which another route is reason enough to stay home
 
 const straightUp = (r) => r.status === "route" && r.vy > 3.5 && r.vy > 1.6 * Math.abs(r.vx);
@@ -306,19 +364,22 @@ const straightUp = (r) => r.status === "route" && r.vy > 3.5 && r.vy > 1.6 * Mat
 function planCarry(state) {
   const { los } = state;
   const had = new Set(state.deepPlan.values());
+  if (state.split) had.delete(state.deepPlan.get(state.split.d.id));
   const plan = new Map();
   state.carryPlan = plan;
   const under = state.defense.filter((d) => !d.rush && d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone]?.kind === "under" && !(d.ai.paBite && state.t < d.ai.addOnAt));
   const manned = new Set(state.defense.filter((d) => !d.rush && d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
+  const flooded = state.receivers.filter((r) => straightUp(r) && r.home.y > los - 2.5 && !manned.has(r.id)).length > state.deepMen + 1;
+  const turnsAt = flooded ? TURNS_EARLY : TURNS_AT;
   for (const r of state.receivers) {
     const deep = r.y - los;
-    if (!straightUp(r) || had.has(r) || manned.has(r.id) || deep < CARRY_FROM || deep > CARRY_TO) continue;
+    if (!straightUp(r) || had.has(r) || manned.has(r.id) || deep < (flooded ? -1 : CARRY_FROM) || deep > CARRY_TO) continue;
     let best = null;
     let least = CARRY_REACH;
     for (const d of under) {
       if (plan.has(d)) continue;
       const kept = d.ai.carryId === r.id;
-      if (!kept && (r.y > d.y + 2.5 || r.y < d.y - TURNS_AT)) continue;
+      if (!kept && (r.y > d.y + 2.5 || r.y < d.y - turnsAt)) continue;
       const wide = Math.abs(r.x - d.x) - (kept ? 3 : 0);
       if (wide >= least || (!kept && state.receivers.some((o) => o !== r && o.status !== "blocking" && o.y > los - 1 && o.y < los + SHORT && !straightUp(o) && hypot(o.x - d.x, o.y - d.y) < CARRY_REACH))) continue;
       least = wide;
@@ -343,6 +404,36 @@ const PAST = 1.2; // yards past him a man can be and still be ridden stride for 
 function ridesUp(state, d, r) {
   if (r.status !== "route" || r.y < state.los - 1.5 || r.vy < 1.5 * Math.abs(r.vx)) return false;
   return r.y < d.y - 0.6 || (straightUp(r) && r.y < d.y + PAST);
+}
+
+const WIDE_FROM = 8; // yards from the ball a receiver lined up at that make him one of the wide men
+const OVER_HIM = 2.5; // yards a man stays above one who runs for the sideline before he turns up
+
+// A wide receiver who starts for the sideline may still turn up it, so his man,
+// or the corner with the flat there, slides along above him and does not come down.
+function flatsMan(state, d) {
+  const z = d.ai.assign.t === "zone" ? state.zones[d.ai.assign.zone] : null;
+  if (!z || !z.flat) return null;
+  return state.receivers.reduce((m, r) => (r.x > z.x0 && r.x < z.x1 && r.status === "route" && (!m || Math.abs(r.x - state.ballX) > Math.abs(m.x - state.ballX)) ? r : m), null);
+}
+
+function slidesOut(state, d, r) {
+  const out = r.x < state.ballX ? -1 : 1;
+  return r.status === "route" && Math.abs(r.home.x - state.ballX) > WIDE_FROM && r.vx * out > 1.5 && r.y > state.los - 1.5 && r.y < state.los + 6 && r.y < d.y + 0.5;
+}
+
+function slideOut(state, d, r, dt) {
+  const over = r.y + Math.min(OVER_HIM, Math.max(0.8, d.y - r.y));
+  d.faceTarget = null;
+  steer(d, clamp(r.x + r.vx * 0.25, 0.8, FIELD_WIDTH - 0.8), over + Math.max(0, r.vy) * 0.35, dt, { arrive: false });
+}
+
+const UP_CLOSE = 3; // yards: a man this near his receiver at the snap has to turn with him at once
+const TURNS_IN = 0.6; // the share of his reaction time it takes him, a move he expects
+
+// Up on the line he is running a beat after the receiver comes off it.
+function turnsNow(state, d, r) {
+  return r.status === "route" && r.vy > 1 && r.vy > Math.abs(r.vx) && r.y > state.los - 1.5 && r.y < state.los + 5 && r.y > d.y - UP_CLOSE && r.y < d.y + PAST && state.t > r.route.delay + TURNS_IN * d.ai.react;
 }
 
 function letHimCome(state, d, r, dt) {
@@ -379,6 +470,7 @@ function rallies(state, d, dt) {
 export function stepPassDefender(state, d, dt) {
   if (state.deepPlanT !== state.t) {
     planDeep(state);
+    planSplit(state);
     planCarry(state);
   }
   if (d.ai.rushConvert && !d.rush) addToRush(state, d);
@@ -392,8 +484,12 @@ export function stepPassDefender(state, d, dt) {
     if (state.phase === "air" && rallies(state, d, dt)) return;
     const a = d.ai.assign;
     const man = a.t === "man" && (state.phase === "live" || state.t - state.ball.releaseT < d.ai.ballReact) ? state.byId[a.targetId] : null;
+    const wide = man || (state.phase === "live" ? flatsMan(state, d) : null);
     if (man && man.status === "route" && man.y < state.los - 0.3 && man.home.y < state.los - 2.5 && state.t > man.route.delay + d.ai.react) meetBack(state, d, man, dt);
+    else if (man && turnsNow(state, d, man)) carry(state, d, man, dt);
     else if (man && (a.trail || a.press) && ridesUp(state, d, man)) letHimCome(state, d, man, dt);
+    else if (wide && slidesOut(state, d, wide)) slideOut(state, d, wide, dt);
+    else if (state.split?.d === d) splitThem(state, d, dt);
     else if (state.phase === "live" && state.carryPlan.has(d)) carry(state, d, state.carryPlan.get(d), dt);
     else coverageStep(state, d, dt);
     return;
