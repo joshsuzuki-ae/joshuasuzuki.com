@@ -867,7 +867,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     s.queuedHuts = 0;
     app.keying = ask;
     // (With his huts in, the key snaps the ball.)
-    oracle.analyze({ ...setup, callsMade: calls }, { latestOnly: true }).then((a) => whenClear(() => a && app.keying === ask && app.state === s && put(a)));
+    ask.ready = oracle.analyze({ ...setup, callsMade: calls }, { latestOnly: true });
+    ask.ready.then((a) => whenClear(() => a && app.keying === ask && app.state === s && put(a)));
   }
 
   // Space is a "hut". The ball comes on the count from the huddle.
@@ -1175,6 +1176,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   return {
     currentBook,
     buildDaily,
+    drawHere: () => oracle && oracle.drawHere && oracle.drawHere(),
     stopWaiting: () => (waiting = null),
     warmBooks,
     // Whether the key under his calls at the line is still being made (the snap waits for it).
