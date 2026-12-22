@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /qb/
+Disallow: /hc/
+Disallow: /playbook/
+Disallow: /p/
