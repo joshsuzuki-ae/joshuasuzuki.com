@@ -28,7 +28,8 @@ export function createGameday(stage, opts = {}) {
   // (?bodyshadows=on is the scene's own: scene.js, bodyShadowsAsked.)
   const q = new URLSearchParams(location.search);
   // Multisampling where pixels are large; dense screens don't need it.
-  const scene = createScene({ canvas, antialias: (window.devicePixelRatio || 1) < 2, small, strict: !!opts.strict, players: q.get("players") === "drawn" ? "drawn" : "skinned", motion: q.get("motion") === "eased" ? "eased" : "captured" });
+  const antialias = (window.devicePixelRatio || 1) < 2;
+  const scene = createScene({ canvas, antialias, finePoles: !antialias, small, strict: !!opts.strict, players: q.get("players") === "drawn" ? "drawn" : "skinned", motion: q.get("motion") === "eased" ? "eased" : "captured" });
   stage.querySelector("[data-canvas]").after(host);
   let disposed = false;
   canvas.addEventListener("webglcontextlost", (ev) => {

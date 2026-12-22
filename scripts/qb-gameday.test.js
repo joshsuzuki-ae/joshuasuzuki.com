@@ -6,6 +6,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -2426,6 +2427,83 @@ test("the overlay: defensive tags avoid collisions and stay inside the viewport"
   }
 });
 
+test("what a play brings in is drawn ahead of it, shrunk to a point, until the play has brought it in", async () => {
+  const m = await load();
+  const [THREE, { createBodies }, { createFirstDraws }] = await Promise.all(["vendor/three.module.min.js", "bodies.js", "first-draw.js"].map((f) => js(`gameday/${f}`)));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const ghosts = createBodies({ capacity: 11, ghost: true, materials: { body: mat(), helmet: mat(), skin: mat(), shoe: mat() } });
+  // As the ball is: himself in sight, his streak not, and that one placed by
+  // its matrix.
+  const ball = new THREE.Group();
+  const football = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), mat());
+  football.position.set(20, 30, 1);
+  const streak = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat());
+  streak.matrixAutoUpdate = false;
+  streak.matrix.makeTranslation(5, 6, 7);
+  streak.visible = false;
+  ball.add(football, streak);
+  const scene = new THREE.Scene();
+  scene.add(ghosts.group, ball);
+
+  const meshes = [...ghosts.group.children, football, streak];
+  const look = () => {
+    scene.updateMatrixWorld();
+    return meshes.map((o) => [o.parent.visible, o.visible, o.frustumCulled, o.matrixAutoUpdate, o.count, o.renderOrder, o.geometry.drawRange.count, o.boundingSphere, o.geometry.boundingSphere, ...o.matrixWorld.elements]);
+  };
+  const drawn = (o) => o.parent.visible && o.visible && o.geometry.drawRange.count >= 3 && (!o.isInstancedMesh || o.count >= 1);
+  const point = (o) => [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => o.matrixWorld.elements[i] === 0);
+  // One frame: what is in it, what of that is only a point, and nothing left
+  // changed by it.
+  const first = createFirstDraws([ghosts.group, ball]);
+  let orders = [];
+  const frame = () => {
+    const was = look();
+    first.before();
+    orders.push(ghosts.group.children.map((o) => o.renderOrder));
+    scene.updateMatrixWorld();
+    const out = meshes.map((o) => (!drawn(o) ? "-" : point(o) ? "point" : "seen")).join(" ");
+    first.after();
+    assert.deepEqual(look(), was, "the frame left something changed");
+    return out;
+  };
+  const men = ghosts.group.children.length;
+  const all = (what) => Array(men).fill(what).join(" ");
+
+  ghosts.update([], 1);
+  assert.equal(frame(), `${all("-")} seen -`, "nothing is added before anything has been compiled");
+  first.again();
+  orders = [];
+  for (let i = 0; i < 4; i++) assert.equal(frame(), `${all("point")} seen point`);
+  // (From the first to the last in one frame, from the last to the first in
+  // the next, and never so far apart that something else comes between.)
+  const sorted = (list) => list.map((_, i) => i).sort((a, b) => list[a] - list[b]);
+  const forth = Array.from({ length: men }, (_, i) => i);
+  assert.deepEqual([...new Set(orders.map((o) => sorted(o).join()))].sort(), [forth.join(), [...forth].reverse().join()]);
+  assert.deepEqual(orders[0], orders[2]);
+  for (const o of orders.flat()) assert.ok(Math.abs(o) < 0.5, `drawn at ${o}`);
+  // The ball itself is out of the picture (a runner has it).
+  ball.visible = false;
+  assert.equal(frame(), `${all("point")} point point`);
+  ball.visible = true;
+
+  // The passer loses sight of a man, then sees him again.
+  const state = m.engine.createSnap(snapSetup(m));
+  const p = state.defense[0];
+  const ghost = { p, uni: { jersey: "#888888", pants: "#888888", helmet: "#888888" }, alpha: 0.4, pose: m.motion.createMotion().pose(p, { state, snap: true }, 0) };
+  ghosts.update([ghost], 1);
+  assert.equal(frame(), `${all("seen")} seen point`);
+  ghosts.update([], 1);
+  assert.equal(frame(), `${all("-")} seen point`, "he is added again after he has been seen");
+  // The throw.
+  streak.visible = true;
+  assert.equal(frame(), `${all("-")} seen seen`);
+  streak.visible = false;
+  assert.equal(frame(), `${all("-")} seen -`);
+  // New lights: from the start.
+  first.again();
+  assert.equal(frame(), `${all("point")} seen point`);
+});
+
 test("the frame watch: recovers rungs after a transient hitch and locks ceiling so borderline GPUs never flap", async () => {
   const { createWatch, screenPace, BOTTOM } = (await load()).policy;
 
@@ -2496,6 +2574,56 @@ test("the frame watch: recovers rungs after a transient hitch and locks ceiling 
   const qbBase = sim(createWatch(), () => 16.7, 20000, { base: 1 });
   assert.equal(qbBase.rung, 1);
   assert.deepEqual(qbBase.events, []);
+});
+
+test("QB1's goalposts and aisle handrails: strips a pixel wide or more where antialiasing is off, part of the building where it is on", async () => {
+  const [THREE, { createStadium }] = await Promise.all([js("gameday/vendor/three.module.min.js"), js("gameday/stadium.js")]);
+  const index = fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", "index.js"), "utf8");
+  assert.match(index, /const antialias = \(window\.devicePixelRatio \|\| 1\) < 2;\n\s*const scene = createScene\(\{ canvas, antialias, finePoles: !antialias, small,/);
+
+  const build = (opts) => {
+    const was = globalThis.document;
+    const ctx = new Proxy(
+      { createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), measureText: (t) => ({ width: String(t || "").length * 8 }) },
+      { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+    );
+    globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+    try {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, small: true, ...opts });
+      const wearing = (name) => scene.children.filter((o) => o.isMesh && o.geometry.attributes[name]);
+      return { stadium, meshes: scene.children.length, building: wearing("look")[0], strips: wearing("strip") };
+    } finally {
+      if (was === undefined) delete globalThis.document;
+      else globalThis.document = was;
+    }
+  };
+  const plain = build({});
+  const fine = build({ finePoles: true });
+  assert.equal(plain.strips.length, 0);
+  assert.equal(fine.strips.length, 1, "one more draw call, for all of them");
+  assert.equal(fine.meshes, plain.meshes + 1);
+  // (Two goalposts of five ten-sided poles, and 32 handrails.)
+  assert.equal(plain.building.geometry.index.count - fine.building.geometry.index.count, 2 * 5 * 40 * 3 + 32 * 12 * 3, "none of them is drawn twice");
+
+  // From behind the offense the far goalpost is drawn whole, uprights and
+  // crossbar, and the one behind the camera isn't.
+  const { geometry } = fine.strips[0];
+  const at = geometry.attributes.position;
+  fine.stadium.update(-20);
+  const poles = new Map();
+  for (let i = geometry.drawRange.start; i < geometry.drawRange.start + geometry.drawRange.count; i++) {
+    const v = geometry.index.getX(i);
+    const pole = Math.floor(v / 14);
+    poles.set(pole, [...(poles.get(pole) || []), [at.getX(v) - 80 / 3, at.getY(v), at.getZ(v)]]);
+  }
+  const spans = [...poles.values()].map((p) => [0, 1, 2].map((k) => [Math.min(...p.map((v) => v[k])), Math.max(...p.map((v) => v[k]))]));
+  const onLine = (y) => spans.filter(([x, along]) => Math.abs(along[0] - y) < 1e-3 && Math.abs(along[1] - y) < 1e-3 && Math.max(Math.abs(x[0]), Math.abs(x[1])) < 3.2);
+  const uprights = onLine(110).filter(([, , z]) => z[0] < 3.4 && z[1] > 14.9);
+  const crossbar = onLine(110).filter(([x]) => x[0] < -3 && x[1] > 3);
+  assert.equal(uprights.length, 2);
+  assert.equal(crossbar.length, 1);
+  assert.equal(onLine(-10).length, 0);
 });
 
 test("stadium videoboard: defaults to down/distance/spot and displays score/status when snap.board is passed", async () => {

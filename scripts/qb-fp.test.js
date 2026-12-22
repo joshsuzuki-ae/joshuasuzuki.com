@@ -878,10 +878,16 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.match(main, /app\.eyesWatch = createEyesWatch\(\);/, "a new watch each snap");
 });
 
-// The Daily's shipped first snaps for a date (qb/data/first-snaps), as the page reads them.
+// The Daily's shipped first snaps for a date (qb/data/first-snaps), falling back
+// to drawing the date directly if it has rolled out of the shipped window.
 async function shippedFirstOf(dateKey, book) {
-  const { unpack } = await load("js/app/first-snaps.js");
-  return unpack(JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8")).books[book]);
+  const file = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
+  if (fs.existsSync(file)) {
+    const { unpack } = await load("js/app/first-snaps.js");
+    return unpack(JSON.parse(fs.readFileSync(file, "utf8")).books[book]);
+  }
+  const { drawFirst } = await import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "build-first-snaps.mjs")).href);
+  return drawFirst(dateKey, book);
 }
 
 test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
@@ -2727,16 +2733,17 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
   command(stUcShift, { type: "audible", concept: "mesh" });
   assert.equal(playDiagram(stUcShift, { play: slantFlat, book: "johnson" }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
 
-  // Sweep all 45 shipped Daily first snaps for Johnson: card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
+  // Sweep all 45 shipped Daily first snaps for Johnson (plus 2026-12-19 if rolled out of the window): card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
   const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
-  const dates = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  const shipped = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  const dates = shipped.includes("2026-12-19") ? shipped : ["2026-12-19", ...shipped];
   let jan3Checked = false;
   let dec19Checked = false;
   for (const date of dates) {
-    const file = JSON.parse(fs.readFileSync(path.join(snapsDir, `${date}.json`), "utf8"));
-    const day = unpack(file.books.johnson);
     const { knobs, options } = dailyRequest(date, "johnson");
-    const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, prebuilt: day });
+    const snapPath = path.join(snapsDir, `${date}.json`);
+    const day = fs.existsSync(snapPath) ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books.johnson) : null;
+    const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, ...(day ? { prebuilt: day } : {}) });
     const sc = g.scenarios[0];
     const st = createSnap(snapSetup(g, sc));
     const actualShift = !!(st.motionMan && st.motionType === "shift");
@@ -3108,15 +3115,14 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
 
   // 3. First-snap verdicts match SIM_ID and shipped window
   const verdicts = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "fp", "data", "first-snap-verdicts.json"), "utf8"));
+  const shipped = fs.readdirSync(path.join(ROOT, "qb", "data", "first-snaps")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
   assert.equal(verdicts.simId, SIM_ID, "first-snap verdicts match current SIM_ID");
-  assert.equal(verdicts.dates[0], "2026-12-15");
-  assert.equal(verdicts.dates[verdicts.dates.length - 1], "2027-01-28");
+  assert.deepEqual(verdicts.dates, shipped, "first-snap verdicts cover the shipped first-snaps window");
   assert.equal(verdicts.dates.length, 45);
-  assert.deepEqual(verdicts.replaced, ["2026-12-17:mccarthy", "2027-01-01:reid", "2027-01-08:mcvay"]);
+  assert.deepEqual(Object.keys(verdicts.replacements || {}), verdicts.replaced, "each replaced first snap has a packed replacement");
 
   // 4. Pre-snap defense reads during continuous realignment on Jan 20 McCarthy Dragon (Gun Trips vs Cover 1, across motion)
-  const jan20 = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", "2027-01-20.json"), "utf8"));
-  const sc20 = unpack(jan20.books.mccarthy).scenarios[0];
+  const sc20 = (await shippedFirstOf("2027-01-20", "mccarthy")).scenarios[0];
   const s20 = createSnap(snapSetup(fpGame, sc20));
   command(s20, { type: "set" });
   const before20 = createBefore();
@@ -3328,7 +3334,7 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
 
   assert.match(picSrc, /small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false/, "first person opts into calmCrowd/vibrant, keeps sidelines on by default, and skips standing-crowd textures it never shows");
   assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
-  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b|\bfinePoles\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines/finePoles overrides");
+  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
@@ -3408,8 +3414,10 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   //    deferSettle holds whistle/result on catches until tackle/OOB/TD finishes,
   //    and sacks settle immediately without deferring.
   const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false } = {}) => {
-    const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8"));
-    const daily = unpack(raw.books[book]);
+    const snapPath = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
+    const daily = fs.existsSync(snapPath)
+      ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books[book])
+      : createGame("daily", KNOBS, { dateKey, playbook: book, asyncAnalyze: true });
     const sc = daily.scenarios[0];
     const g = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: daily, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
     const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
