@@ -13,8 +13,8 @@
     <meta name="theme-color" content="#0b162a" />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <link rel="stylesheet" href="/qb/styles.css?v=2" />
-    <link rel="stylesheet" href="/qb/fp/fp.css?v=4" />
-    <link rel="modulepreload" href="/qb/fp/js/main.js?v=3" />
+    <link rel="stylesheet" href="/qb/fp/fp.css?v=5" />
+    <link rel="modulepreload" href="/qb/fp/js/main.js?v=4" />
     <link rel="modulepreload" href="/qb/fp/js/picture.js" />
     <link rel="modulepreload" href="/qb/fp/js/view.js" />
     <link rel="modulepreload" href="/qb/fp/js/line.js" />
@@ -52,21 +52,24 @@
       <!-- Labels over players' helmets. -->
       <div class="fp-marks" data-marks aria-hidden="true"></div>
 
-      <!-- The inside of his helmet: the brow, the ear pads and two facemask bars. The upper bar runs below
-           his tackles' knees at the line, and the pads are thin, so neither sits on the men at the edges. -->
+      <!-- The inside of his helmet: the brow and the ear pads (shading, in fp.css) and two facemask bars. The
+           upper bar runs below his tackles' knees at the line, and the pads are thin, so neither sits on the
+           men at the edges. The bars are too near his eyes to be sharp, so each is drawn a few times,
+           thinner and darker toward its middle: no filter, which would be worked out again over every frame. -->
       <svg class="fp-helmet" data-helmet viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <defs>
-          <filter id="fp-soft" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="0.35 0.7" /></filter>
-          <filter id="fp-softer" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="0.6 1.1" /></filter>
+          <g id="fp-bar">
+            <path d="M-4,77 Q50,85 104,77" />
+            <path d="M-4,85.8 Q50,99.6 104,85.8" />
+          </g>
         </defs>
-        <g filter="url(#fp-softer)" class="fp-shell">
-          <path d="M-5,-5 H105 V8 Q50,-1.5 -5,8 Z" />
-          <path d="M-5,-5 H2.2 Q-0.4,50 2.2,105 H-5 Z" />
-          <path d="M105,-5 H97.8 Q100.4,50 97.8,105 H105 Z" />
-        </g>
-        <g filter="url(#fp-soft)" class="fp-bars">
-          <path d="M-2,75.5 Q50,83 102,75.5 V79 Q50,86.5 -2,79 Z" />
-          <path d="M-2,84 Q50,97 102,84 V88.5 Q50,101.5 -2,88.5 Z" />
+        <g class="fp-bars">
+          <use class="b1" href="#fp-bar" />
+          <use class="b2" href="#fp-bar" />
+          <use class="b3" href="#fp-bar" />
+          <use class="b4" href="#fp-bar" />
+          <use class="b5" href="#fp-bar" />
+          <use class="shine" href="#fp-bar" y="-0.7" />
         </g>
       </svg>
 
@@ -106,6 +109,6 @@
       <div class="modal"><div class="loading"><span class="spinner"></span>Setting the field…</div></div>
     </div>
 
-    <script type="module" src="/qb/fp/js/main.js?v=3"></script>
+    <script type="module" src="/qb/fp/js/main.js?v=4"></script>
   </body>
 </html>

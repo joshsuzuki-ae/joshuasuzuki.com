@@ -1,5 +1,7 @@
 /* First-person HUD: minimal floating chrome so the 3D football field owns
-   the viewport across pre-snap, live pocket, and post-play All-22 replay. */
+   the viewport across pre-snap, live pocket, and post-play All-22 replay.
+   Panels are dark glass without a backdrop blur: over a picture that changes
+   every frame a blur is worked out again every frame. */
 
 html,
 body.fp {
@@ -27,9 +29,9 @@ body.fp {
 /* ------------------------------------------------------------ minimal top strip */
 .fp-topbar {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 12px;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
   z-index: 6;
   display: flex;
   align-items: center;
@@ -64,11 +66,10 @@ body.fp {
   right: auto;
   max-width: none;
   height: 28px;
-  background: rgba(9, 17, 34, 0.78);
+  background: rgba(9, 17, 34, 0.86);
   border: 1px solid rgba(168, 206, 255, 0.2);
   box-shadow: 0 4px 14px rgba(3, 9, 22, 0.36);
   border-radius: 8px;
-  backdrop-filter: blur(8px);
   font: 600 12px / 1 var(--font);
   pointer-events: auto;
 }
@@ -128,11 +129,10 @@ body.fp {
   padding: 0 11px;
   border-radius: 8px;
   border: 1px solid rgba(168, 206, 255, 0.22);
-  background: rgba(9, 17, 34, 0.78);
+  background: rgba(9, 17, 34, 0.86);
   color: #eef5ff;
   font: 600 12px / 1 var(--font);
   box-shadow: 0 4px 14px rgba(3, 9, 22, 0.36);
-  backdrop-filter: blur(8px);
   white-space: nowrap;
   flex-shrink: 0;
   transition: background 0.12s, border-color 0.12s;
@@ -146,7 +146,7 @@ body.fp {
 /* ------------------------------------------------------------ banner + toast */
 .fp .banner {
   position: absolute;
-  inset: 0;
+  inset: env(safe-area-inset-top) 0 0;
   display: grid;
   place-items: start center;
   padding-top: 56px;
@@ -157,10 +157,9 @@ body.fp {
   font-size: clamp(24px, min(4.6vw, 6.5vh), 44px);
   padding: 6px 18px;
   border-radius: 12px;
-  background: rgba(9, 17, 34, 0.86);
+  background: rgba(9, 17, 34, 0.9);
   border: 1px solid rgba(168, 206, 255, 0.24);
   box-shadow: 0 10px 28px rgba(3, 8, 20, 0.48);
-  backdrop-filter: blur(8px);
 }
 
 .fp .banner .big.bad {
@@ -218,7 +217,6 @@ body.fp {
   background: rgba(8, 12, 20, 0.9);
   border-color: rgba(52, 210, 123, 0.42);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
   animation: none;
 }
 
@@ -277,7 +275,6 @@ body.fp {
   background: rgba(8, 12, 20, 0.92);
   border-color: rgba(255, 255, 255, 0.18);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(8px);
 }
 
 .fp .lower-third.enter {
@@ -307,7 +304,11 @@ body.fp {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* (Placed from the middle, it would otherwise only get half the screen before its buttons wrap.) */
+  width: max-content;
   max-width: calc(100vw - 24px);
+  /* Clear of a phone's home bar. As padding, so what sits on top of the dock (--fp-bot) clears it too. */
+  padding-bottom: max(0px, env(safe-area-inset-bottom) - 12px);
   pointer-events: none;
 }
 
@@ -325,23 +326,29 @@ body.fp {
   opacity: 0.96;
 }
 
+/* The main game's narrow layout turns its dock into a slab across the bottom
+   with full-width buttons; here it stays a row of floating ones. */
 .fp-bottom .dock {
+  position: static;
   justify-content: center;
   gap: 6px;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
   pointer-events: auto;
 }
 
 .fp-bottom .btn {
+  flex: 0 0 auto;
   min-height: 34px;
   padding: 0 13px;
   border-radius: 999px;
   font-size: 13px;
-  background: rgba(9, 17, 34, 0.8);
+  background: rgba(9, 17, 34, 0.88);
   border: 1px solid rgba(168, 206, 255, 0.22);
   color: #f1f6ff;
   box-shadow: 0 4px 14px rgba(3, 8, 20, 0.36);
-  backdrop-filter: blur(8px);
 }
 
 .fp-bottom .btn:hover {
@@ -561,6 +568,7 @@ body.fp {
 }
 
 .fp-side-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -568,12 +576,18 @@ body.fp {
 }
 
 .fp-side-actions .btn {
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: 8px;
-  font-size: 12px;
-  background: rgba(18, 34, 62, 0.94);
-  border-color: rgba(164, 204, 255, 0.24);
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  background: rgba(18, 34, 62, 0.96);
+  border-color: rgba(164, 204, 255, 0.36);
+  box-shadow: 0 6px 18px rgba(3, 8, 20, 0.5);
+}
+
+.fp-side-actions .btn:hover {
+  background: rgba(28, 48, 86, 0.98);
+  border-color: rgba(188, 218, 255, 0.5);
 }
 
 .fp-side .tag {
@@ -658,8 +672,9 @@ body.fp {
 
 .fp-side-more {
   flex: 0 0 auto;
-  align-self: center;
-  padding: 5px 14px;
+  margin-right: auto;
+  min-height: 30px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   background: rgba(8, 12, 20, 0.94);
@@ -778,6 +793,11 @@ body.fp {
   white-space: pre;
 }
 
+.fp .overlay {
+  background: rgba(4, 8, 14, 0.8);
+  backdrop-filter: none;
+}
+
 .fp .modal {
   padding: 20px 24px;
   gap: 10px;
@@ -855,19 +875,52 @@ a.btn {
   width: 100%;
   height: 100%;
   pointer-events: none;
+  /* The brow, lower at the sides than in the middle, over the ear pads. */
+  background:
+    radial-gradient(164% 100% at 50% 103.2%, rgba(5, 6, 8, 0) 97.4%, rgba(5, 6, 8, 0.22) 98.7%, rgba(5, 6, 8, 0.6) 99.9%, rgba(5, 6, 8, 0.9) 101.1%, #050608 102.4%),
+    radial-gradient(49.2% 218% at 50% 50%, rgba(5, 6, 8, 0) 97.2%, rgba(5, 6, 8, 0.22) 98.6%, rgba(5, 6, 8, 0.6) 100%, rgba(5, 6, 8, 0.9) 101.3%, #050608 102.6%);
+  /* Drawn once onto a layer of its own, then only laid over the picture. */
+  will-change: transform;
 }
 
 .fp-helmet.off {
   display: none;
 }
 
-.fp-shell {
-  fill: #050608;
+.fp-bars {
+  fill: none;
+  stroke: #0b0d11;
 }
 
-.fp-bars {
-  fill: #101216;
-  opacity: 0.94;
+.fp-bars .b1 {
+  stroke-width: 5.2;
+  opacity: 0.12;
+}
+
+.fp-bars .b2 {
+  stroke-width: 4.5;
+  opacity: 0.2;
+}
+
+.fp-bars .b3 {
+  stroke-width: 3.8;
+  opacity: 0.32;
+}
+
+.fp-bars .b4 {
+  stroke-width: 3.1;
+  opacity: 0.5;
+}
+
+.fp-bars .b5 {
+  stroke-width: 2.4;
+  opacity: 0.72;
+}
+
+.fp-bars .shine {
+  stroke: #b4c4de;
+  stroke-width: 0.5;
+  opacity: 0.09;
 }
 
 /* ------------------------------------------------------------ floating field markers */
@@ -966,6 +1019,21 @@ a.btn {
   box-shadow: 0 0 0 3px var(--c, #ff6b1a), 0 0 14px color-mix(in srgb, var(--c, #ff6b1a) 50%, transparent), 0 5px 16px rgba(3, 9, 22, 0.6);
 }
 
+/* From the film camera the men are small and close together, and so are their chips. */
+.fp-mark.fp-target.sky {
+  width: 27px;
+  height: 27px;
+  margin: -33px 0 0 -13.5px;
+}
+
+.fp-mark.fp-target.sky::after {
+  height: 7px;
+}
+
+.fp-mark.fp-target.sky .fp-tgt-lbl {
+  font-size: 11px;
+}
+
 .fp-mark.fp-target.far {
   opacity: 0.68;
   border-style: dashed;
@@ -1038,10 +1106,9 @@ a.btn {
   max-width: min(460px, calc(100vw - 24px));
   padding: 9px 11px;
   border-radius: 12px;
-  background: rgba(9, 17, 34, 0.94);
+  background: rgba(9, 17, 34, 0.96);
   border: 1px solid rgba(168, 206, 255, 0.24);
   box-shadow: 0 16px 36px rgba(3, 8, 20, 0.62);
-  backdrop-filter: blur(10px);
 }
 
 .fp-drawer-sec {
@@ -1113,12 +1180,11 @@ a.btn {
   width: min(720px, calc(100vw - 24px));
   display: grid;
   gap: 7px;
-  padding: 9px 13px 10px;
+  padding: 9px 13px calc(10px + max(0px, env(safe-area-inset-bottom) - 12px));
   border-radius: 14px;
-  background: rgba(9, 17, 34, 0.88);
+  background: rgba(9, 17, 34, 0.93);
   border: 1px solid rgba(168, 206, 255, 0.22);
   box-shadow: 0 12px 32px rgba(3, 8, 20, 0.52);
-  backdrop-filter: blur(10px);
 }
 
 .fp-all22-top {
@@ -1186,6 +1252,20 @@ a.btn {
   background: rgba(239, 68, 68, 0.28);
   border-color: rgba(255, 120, 115, 0.6);
   color: #ffd5d5;
+}
+
+.fp-all22-grade.grading {
+  color: #b6cae6;
+  animation: fp-grading 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes fp-grading {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.55;
+  }
 }
 
 .fp-all22-actions {
@@ -1313,10 +1393,9 @@ a.btn {
   gap: 4px;
   padding: 5px 6px 6px;
   border-radius: 10px;
-  background: rgba(9, 17, 34, 0.84);
+  background: rgba(9, 17, 34, 0.92);
   border: 1px solid rgba(164, 206, 255, 0.24);
   box-shadow: 0 10px 26px rgba(3, 8, 20, 0.48);
-  backdrop-filter: blur(8px);
   color: #f4f8ff;
 }
 
@@ -1389,10 +1468,14 @@ a.btn {
 }
 
 /* ------------------------------------------------------------ responsive */
-@media (max-width: 960px) {
+/* Adjust and the audible menu open over the middle of the field, where on
+   anything but a wide window the play card already is. It steps out while
+   they are up. By visibility: the card's own entrance animation ends holding
+   its opacity, and would win over an opacity set here. */
+@media (max-width: 1000px) {
   .fp-stage:has(.fp-drawer) .fp-play,
   .fp-stage:has(.fp-menu) .fp-play {
-    opacity: 0;
+    visibility: hidden;
     pointer-events: none;
   }
 }
@@ -1410,9 +1493,9 @@ a.btn {
   }
 
   .fp-topbar {
-    top: 8px;
-    left: 8px;
-    right: 8px;
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
   }
 
   .fp .scorebug,
@@ -1451,11 +1534,37 @@ a.btn {
   .fp-all22 {
     bottom: 8px;
     width: calc(100vw - 16px);
-    padding: 8px 10px;
+    padding: 8px 10px calc(8px + max(0px, env(safe-area-inset-bottom) - 8px));
   }
 
   .fp-all22-outcome {
     font-size: 13.5px;
+  }
+}
+
+/* On a phone a situation's scores and clock fill the row: down, distance and
+   spot go under them instead of being cut off. */
+@media (max-width: 480px) {
+  .fp-stage:has(.scorebug .sit-team) .fp-topbar {
+    align-items: flex-start;
+  }
+
+  .fp .scorebug:has(.sit-team) {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    height: auto;
+  }
+
+  .fp .scorebug[hidden] {
+    display: none;
+  }
+
+  .fp .scorebug:has(.sit-team) > span {
+    height: 24px;
+  }
+
+  .fp-stage:has(.scorebug .sit-team) .banner:not(.below-board) {
+    padding-top: 72px;
   }
 }
 
@@ -1564,7 +1673,8 @@ a.btn {
 
 @media (prefers-reduced-motion: reduce) {
   .fp-side,
-  .fp-play {
+  .fp-play,
+  .fp-all22-grade.grading {
     animation: none;
   }
 
