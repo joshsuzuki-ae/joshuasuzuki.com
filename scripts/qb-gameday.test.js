@@ -6,6 +6,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -2573,6 +2574,56 @@ test("the frame watch: recovers rungs after a transient hitch and locks ceiling 
   const qbBase = sim(createWatch(), () => 16.7, 20000, { base: 1 });
   assert.equal(qbBase.rung, 1);
   assert.deepEqual(qbBase.events, []);
+});
+
+test("QB1's goalposts and aisle handrails: strips a pixel wide or more where antialiasing is off, part of the building where it is on", async () => {
+  const [THREE, { createStadium }] = await Promise.all([js("gameday/vendor/three.module.min.js"), js("gameday/stadium.js")]);
+  const index = fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", "index.js"), "utf8");
+  assert.match(index, /const antialias = \(window\.devicePixelRatio \|\| 1\) < 2;\n\s*const scene = createScene\(\{ canvas, antialias, finePoles: !antialias, small,/);
+
+  const build = (opts) => {
+    const was = globalThis.document;
+    const ctx = new Proxy(
+      { createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), measureText: (t) => ({ width: String(t || "").length * 8 }) },
+      { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+    );
+    globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+    try {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, small: true, ...opts });
+      const wearing = (name) => scene.children.filter((o) => o.isMesh && o.geometry.attributes[name]);
+      return { stadium, meshes: scene.children.length, building: wearing("look")[0], strips: wearing("strip") };
+    } finally {
+      if (was === undefined) delete globalThis.document;
+      else globalThis.document = was;
+    }
+  };
+  const plain = build({});
+  const fine = build({ finePoles: true });
+  assert.equal(plain.strips.length, 0);
+  assert.equal(fine.strips.length, 1, "one more draw call, for all of them");
+  assert.equal(fine.meshes, plain.meshes + 1);
+  // (Two goalposts of five ten-sided poles, and 32 handrails.)
+  assert.equal(plain.building.geometry.index.count - fine.building.geometry.index.count, 2 * 5 * 40 * 3 + 32 * 12 * 3, "none of them is drawn twice");
+
+  // From behind the offense the far goalpost is drawn whole, uprights and
+  // crossbar, and the one behind the camera isn't.
+  const { geometry } = fine.strips[0];
+  const at = geometry.attributes.position;
+  fine.stadium.update(-20);
+  const poles = new Map();
+  for (let i = geometry.drawRange.start; i < geometry.drawRange.start + geometry.drawRange.count; i++) {
+    const v = geometry.index.getX(i);
+    const pole = Math.floor(v / 14);
+    poles.set(pole, [...(poles.get(pole) || []), [at.getX(v) - 80 / 3, at.getY(v), at.getZ(v)]]);
+  }
+  const spans = [...poles.values()].map((p) => [0, 1, 2].map((k) => [Math.min(...p.map((v) => v[k])), Math.max(...p.map((v) => v[k]))]));
+  const onLine = (y) => spans.filter(([x, along]) => Math.abs(along[0] - y) < 1e-3 && Math.abs(along[1] - y) < 1e-3 && Math.max(Math.abs(x[0]), Math.abs(x[1])) < 3.2);
+  const uprights = onLine(110).filter(([, , z]) => z[0] < 3.4 && z[1] > 14.9);
+  const crossbar = onLine(110).filter(([x]) => x[0] < -3 && x[1] > 3);
+  assert.equal(uprights.length, 2);
+  assert.equal(crossbar.length, 1);
+  assert.equal(onLine(-10).length, 0);
 });
 
 test("stadium videoboard: defaults to down/distance/spot and displays score/status when snap.board is passed", async () => {
