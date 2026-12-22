@@ -685,6 +685,7 @@
 }
 
 .tv-controls li > span:last-child {
+  flex-shrink: 0;
   display: flex;
   gap: 4px;
 }
@@ -700,6 +701,7 @@
   background: var(--dark);
   color: #fff;
   font: 700 17px / 1 var(--face);
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------- smaller screens */
@@ -846,6 +848,14 @@
   }
 }
 
+/* The keys in one column, before two would squeeze them. */
+@media (max-width: 760px) {
+  .tv-sheet:has(.tv-controls ~ .tv-controls),
+  .tv-controls:nth-of-type(3) ul {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* A phone held upright: one slab on the next. */
 @media (max-width: 640px) and (orientation: portrait) {
   .tv-third {
@@ -928,11 +938,6 @@
 
   .tv-choice legend {
     float: none;
-  }
-
-  .tv-sheet:has(.tv-controls ~ .tv-controls),
-  .tv-controls:nth-of-type(3) ul {
-    grid-template-columns: 1fr;
   }
 }
 
