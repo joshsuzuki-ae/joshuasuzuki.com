@@ -166,7 +166,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 318px;
+  grid-template-columns: minmax(0, 1fr) 344px;
   gap: 10px;
   padding: 10px 12px;
 }
@@ -375,6 +375,7 @@ body {
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 2px;
 }
 
@@ -456,7 +457,7 @@ body {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 7px;
 }
 
@@ -468,6 +469,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
   font-size: 11px;
   font-weight: 700;
   color: var(--muted);
@@ -484,12 +486,19 @@ body {
 
 .ctrl-input,
 .ctrl-select {
+  min-width: 0;
+  max-width: 100%;
   background: var(--panel-alt);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 5px 7px;
   font: 600 12px/1.25 inherit;
+}
+
+.field-block .ctrl-input,
+.field-block .ctrl-select {
+  width: 100%;
 }
 
 .ctrl-input:focus,

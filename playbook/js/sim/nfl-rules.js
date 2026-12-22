@@ -126,12 +126,13 @@ export function checkPlayLegality(spec) {
   const backfieldList = players.filter((p) => !playerStatus[p.id].onLos);
   const losOk = onLosList.length >= 7 && backfieldList.length <= 4;
   if (onLosList.length < 7) {
+    const offBallNonQb = backfieldList.filter((p) => p.pos !== "QB").map((p) => p.id);
     addError(
       "illegalFormationLos",
       "Illegal Formation",
       5,
       `Only ${onLosList.length} on the line of scrimmage (NFL requires at least 7).`,
-      backfieldList.map((p) => p.id)
+      offBallNonQb.length ? offBallNonQb : backfieldList.map((p) => p.id)
     );
   }
 
