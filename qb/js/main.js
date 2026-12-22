@@ -286,7 +286,7 @@ function showSlowBuild(text) {
   openOverlay(
     h(
       "div",
-      { class: "modal ask-modal" },
+      { class: "modal ask-modal slow-modal" },
       h("h1", { text: "Taking a while" }),
       h("p", { class: "lede", text: "It starts by itself when it's ready. If it doesn't, try again, or play something else from the Menu." }),
       loadingRow(text),
@@ -1387,7 +1387,7 @@ function shareText(g) {
 const shareTitle = (g) => `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}`;
 const shareMarks = (marks) => marks.map((m) => SHARE_MARKS[m]).join("");
 // A replay's game copies the day's kept result. (A day finished before its text was kept: the result without the playbook.)
-const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks)}\n${g.kept.grade === null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${g.kept.rating.toFixed(1)} rating`;
+const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks)}\n${g.kept.grade == null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${g.kept.rating.toFixed(1)} rating`;
 
 function showSummary() {
   const g = app.game;
@@ -1395,7 +1395,7 @@ function showSummary() {
   const rating = passerRating(s);
   const grade = gameGrade(g);
   const day = dayCeiling(g.snaps.map((x) => x.grade));
-  const graded = (v) => (v !== null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
+  const graded = (v) => (v != null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
   // A perfect day can land anywhere from the 70s to the 90s (it depends on
   // how hard the day's answers were), so the ceiling is said beside the grade.
   const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;

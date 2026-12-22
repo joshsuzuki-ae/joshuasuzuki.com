@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
-import { createGame, addDailySnap, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
+import { createGame, addDailySnap, snapSetup, replaceSnap, dailyNumber, gameGrade } from "../qb/js/sim/game.js";
+import { passerRating, bandOf, playText, dayCeiling } from "../qb/js/sim/grading.js";
 import { analyzeSnap, callsChangePlay } from "../qb/js/sim/oracle.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
@@ -151,6 +152,52 @@ test("snap flow: the day keeps its first finished result: playing it again chang
     assert.deepEqual(h.app.game.kept, finished, "a replay's end screen has the day's result to show");
   }
   assert.equal(h.saves(), 6);
+});
+
+test("snap flow: a day saved with no grade in it (the Dec 10-11 builds) stays the day's result, and a replay's end screen opens on it", async () => {
+  const day = "2026-12-10";
+  const old = { score: 3, rating: 79.2, marks: ["ok", "meh", "ok", "bad", "dime"], done: true };
+  const prefs = { playbook: "shanahan", daily: { [day]: { ...old } } };
+  const h = harness(prefs);
+  const now = { t: 0 };
+  await h.flow.newGame();
+  while (h.app.game.snaps.length < 5) {
+    if (playSnap(h, now).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+    else if (h.app.game.snaps.length < 5) h.flow.nextSnap();
+  }
+  assert.deepEqual([prefs.daily[day], h.app.game.kept], [old, old]);
+
+  // The page's own end screen, lifted out of main.js and run with no DOM.
+  const main = readFileSync(new URL("../qb/js/main.js", import.meta.url), "utf8");
+  const lift = (re) => (main.match(re) || assert.fail(`main.js has no ${re}`))[0];
+  const page = {
+    app: h.app,
+    dateKey: day,
+    BRAND: { name: "QB1" },
+    PLAYBOOKS: {},
+    tendencies: { report: () => ({ share: "" }) },
+    comparisonSection: () => null,
+    h: (tag, props, ...kids) => ({ tag, ...props, kids: kids.flat() }),
+    mark,
+    dailyNumber,
+    gameGrade,
+    passerRating,
+    bandOf,
+    playText,
+    dayCeiling,
+  };
+  let sheet = null;
+  let copied = null;
+  page.openOverlay = (node) => (sheet = node);
+  page.navigator = { clipboard: { writeText: async (text) => (copied = text) } };
+  const code = `${lift(/const SHARE_MARKS = .*;/)}\n${lift(/function shareText\(g\) \{[^]*?\nfunction showSummary\(\) \{[^]*?\n\}\n/)}\nshowSummary();`;
+  new Function(...Object.keys(page), code)(...Object.values(page));
+  const all = (n) => (n && n.kids ? [n, ...n.kids.flatMap(all)] : []);
+  const text = (tag) => all(sheet).find((n) => n.tag === tag).text;
+  assert.match(text("h1"), /^Replay: \d/, "the replay has its own grade");
+  assert.equal(text("p"), "The day's result is still Not graded. Copy result copies that one.");
+  all(sheet).find((n) => n.text === "Copy result").onclick({ target: {} });
+  assert.match(copied, /^QB1 No\. \d+\n.*\n79\.2 rating$/, "the day's rating is copied, with no grade made up for it");
 });
 
 test("snap flow: a wait for a slow build that he has left doesn't start its game or its snap when the build lands; asked for again, they start", async () => {
