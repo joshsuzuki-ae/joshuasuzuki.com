@@ -1543,17 +1543,20 @@ const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minu
 function showSituationPicker() {
   cancelDailyWarm();
   app.sitPickerOpen = true;
+  const back = () => (activeGame() ? closeOverlay() : showMenu());
   const list = tv.situationList({
     play: (sit) => {
       app.sitPickerOpen = false;
       previewSituation(null);
       leaveGameFor("End it and start this one", () => sitCtrl.start(sit));
     },
-    back: () => showMenu(),
+    back,
     preview: previewSituation,
   });
-  openOverlay(list.el, { name: "situations", go: list.go, onClose: () => showMenu(), keys: list.keys });
+  openOverlay(list.el, { name: "situations", go: list.go, onClose: back, keys: list.keys });
   list.shown();
+  const focusEl = list.el.querySelector('.tv-row[aria-current="true"]') || list.el.querySelector(".tv-back");
+  if (focusEl) focusEl.focus({ preventScroll: true });
 }
 
 function showSituationSummary() {

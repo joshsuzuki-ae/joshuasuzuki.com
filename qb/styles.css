@@ -1417,7 +1417,12 @@ html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
 }
 
 /* QB1-only controls inside broadcast.css's .tv-sheet (team colors, past
-   dailies, attribution link, slow-build fallback). */
+   dailies, attribution link, slow-build fallback) and immediate loading paint. */
+.tv-loading,
+.tv-loading .tv-tag {
+  font-family: var(--font);
+}
+
 .tv-select-row {
   display: grid;
   grid-template-columns: 150px 1fr;

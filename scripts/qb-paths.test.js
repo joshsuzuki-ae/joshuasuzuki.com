@@ -235,7 +235,6 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
 
   const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
-  drawn.delete("tv-loading");
   assert.deepEqual([...drawn].filter((c) => !styled.has(c)), [], "every drawn tv-* class has CSS rules");
   assert.deepEqual([...styled].filter((c) => !drawn.has(c)), [], "no orphaned tv-* CSS rules");
 
@@ -271,6 +270,8 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   }
   assert.match(mainSrc, /href: "\/"[\s\S]*?joshuasuzuki\.com/, "Settings keeps site home link");
   assert.match(mainSrc, /ev\.target\.closest\("button, a, select, input, textarea, summary"\)/, "Space/Enter does not hijack focused menu controls");
+  assert.match(mainSrc, /const back = \(\) => \(activeGame\(\) \? closeOverlay\(\) : showMenu\(\)\);/, "Situations Back returns to an active game directly");
+  assert.match(mainSrc, /list\.el\.querySelector\('\.tv-row\[aria-current="true"\]'\)/, "opening Situations puts keyboard focus inside the list");
   assert.match(mainSrc, /function showSummary\([\s\S]*?class: "modal summary"/, "Daily summary stays a modal");
   assert.match(mainSrc, /function showSituationSummary\(/, "Situation summary stays intact");
 
