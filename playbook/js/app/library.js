@@ -15,6 +15,8 @@ const SAVE_DELAY = 250;
 
 const isFull = (err) => err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22);
 
+const inOrder = (a, b) => a.made - b.made || (a.id < b.id ? -1 : 1);
+
 let serial = 0;
 export function newPlayId() {
   serial += 1;
@@ -145,7 +147,7 @@ export function createLibrary({
         setAside(key, text);
       }
     }
-    found.sort((a, b) => a.made - b.made || (a.id < b.id ? -1 : 1));
+    found.sort(inOrder);
     for (const e of found) entries.set(e.id, e);
     readSettings();
   }
@@ -348,7 +350,8 @@ export function createLibrary({
     flush,
     sync,
     lastPlays,
-    list: () => [...entries.values()],
+    // Oldest first, so every tab lists them the same way.
+    list: () => [...entries.values()].sort(inOrder),
     get: (id) => entries.get(id) || null,
     has: (id) => entries.has(id),
     names,

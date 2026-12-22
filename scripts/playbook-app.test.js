@@ -664,6 +664,19 @@ test("Tabs: two new plays that took the same name end up with two names, the sam
   assert.equal(b.library.get(id).play.name, "Mesh", "a name a coach typed is left alone");
 });
 
+test("Tabs: every tab lists the plays in the same order, oldest first", () => {
+  const storage = createStorage();
+  let clock = 0;
+  const [a, b] = [openTab(storage, { now: () => ++clock }), openTab(storage, { now: () => ++clock })];
+  const ids = [a, b, a, b].map((t, i) => t.library.add(createBlankPlay({ name: `Play ${i}` })).id);
+  b.library.flush();
+  a.library.flush();
+  for (const t of [a, b]) t.library.sync();
+  const back = a.library.remove(ids[1]);
+  a.library.restore(back);
+  for (const t of [a, b, openTab(storage)]) assert.deepEqual(t.library.list().map((e) => e.id), ids);
+});
+
 test("Names: flipping or copying a play with a long name keeps all of it, now and after a reload", () => {
   const storage = createStorage();
   const { library } = openLibrary(storage);
