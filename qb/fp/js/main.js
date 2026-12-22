@@ -31,7 +31,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, THUMB, thumbDown, thumbMove, isTap, turnHead, edgeSide, edgeColumn } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -1295,12 +1295,15 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
   cancelHoldThrow();
   if (chipEl) chipEl.classList.add("holding");
   const thumb = byThumb(ev);
+  // (A slow phone hands the press over late: the wait for the lob starts when the thumb came down.)
+  const late = thumb ? lateBy(ev) : 0;
   const rec = {
     id,
     el: chipEl,
     pointerId: ev && ev.pointerId != null ? ev.pointerId : null,
     downX: ev && Number.isFinite(ev.clientX) ? ev.clientX : null,
     downY: ev && Number.isFinite(ev.clientY) ? ev.clientY : null,
+    downAt: ev ? ev.timeStamp : 0,
     fired: false,
     lob: false,
     timer: later(() => {
@@ -1314,7 +1317,7 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
       if (rec.el) rec.el.classList.remove("holding");
       holdThrow = null;
       throwTo(id, "lob");
-    }, thumb ? THUMB_LOB_HOLD_MS : LOB_HOLD_MS),
+    }, thumb ? Math.max(0, THUMB_LOB_HOLD_MS - late) : LOB_HOLD_MS),
   };
   holdThrow = rec;
   return true;
@@ -1341,7 +1344,8 @@ function finishHoldThrow(ev = null) {
   cancel(rec.timer);
   if (rec.el) rec.el.classList.remove("holding");
   holdThrow = null;
-  if (rec.lob) throwTo(rec.id, "lob");
+  // (By how long the thumb was down, not by whether a slow frame has got round to saying so.)
+  if (byThumb(ev) ? ev.timeStamp - rec.downAt >= THUMB_LOB_HOLD_MS : rec.lob) throwTo(rec.id, "lob");
   else throwTo(rec.id, "bullet");
   return true;
 }
@@ -2386,8 +2390,38 @@ window.addEventListener("blur", () => {
 // nothing under a thumb happens until it lifts: only then is it known not to
 // be a drag. One thumb turns his head at a time, so the other can throw.
 const byThumb = (ev) => !!ev && (ev.pointerType === "touch" || ev.pointerType === "pen");
+const lateBy = (ev) => clamp(performance.now() - ev.timeStamp, 0, 500);
 const thumbs = new Map();
 let turningThumb = null;
+
+// A browser makes a click of a touch only when it is the one finger down, so
+// with a thumb on the field the buttons over it would do nothing. They are
+// pressed here instead, as the finger lifts, and the click that a lone finger
+// still brings after it is dropped, whatever it lands on by then. (Not in the
+// windows over the game: they scroll under a finger, and need only the one.)
+const buttonAt = (el) => {
+  const b = el && el.closest ? el.closest("button") : null;
+  return b && stage.contains(b) && !marksEl.contains(b) ? b : null;
+};
+let pressed = null;
+function pressButton(t, ev) {
+  // (The buttons are drawn again when the play changes: the same one, by its name, will do.)
+  const b = buttonAt(document.elementFromPoint(t.x0, t.y0));
+  if (!b || b.disabled || (b !== t.button && b.textContent !== t.button.textContent)) return;
+  pressed = { at: ev.timeStamp, x: ev.clientX, y: ev.clientY };
+  b.click();
+}
+window.addEventListener(
+  "click",
+  (ev) => {
+    if (!ev.isTrusted || ev.pointerType === "mouse" || !pressed) return;
+    if (ev.timeStamp - pressed.at > 700 || Math.hypot(ev.clientX - pressed.x, ev.clientY - pressed.y) > 24) return;
+    pressed = null;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+  },
+  { capture: true }
+);
 
 function setTouch(on) {
   if (app.touch === on) return;
@@ -2403,8 +2437,10 @@ window.addEventListener(
   (ev) => {
     if (!byThumb(ev)) return;
     setTouch(true);
+    pressed = null;
     app.lookSource = "touch";
-    if (ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas });
+    const button = buttonAt(ev.target);
+    if (button || ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas, button });
   },
   { capture: true }
 );
@@ -2414,7 +2450,7 @@ window.addEventListener(
   (ev) => {
     const t = thumbs.get(ev.pointerId);
     const by = t && thumbMove(t, ev.clientX, ev.clientY);
-    if (!by) return;
+    if (!by || t.button) return;
     if (holdThrow && holdThrow.pointerId === ev.pointerId) cancelHoldThrow();
     if (!thumbs.has(turningThumb)) turningThumb = ev.pointerId;
     if (turningThumb !== ev.pointerId || !app.state || app.paused || app.pocket.mode === "choose") return;
@@ -2431,7 +2467,9 @@ function liftThumb(ev) {
 }
 window.addEventListener("pointerup", (ev) => {
   const t = liftThumb(ev);
-  if (t && t.field && isTap(t, ev.timeStamp)) tapField(ev);
+  if (!t) return;
+  if (t.button) return t.turning ? undefined : pressButton(t, ev);
+  if (t.field && isTap(t, ev.timeStamp)) tapField();
 });
 window.addEventListener("pointercancel", liftThumb);
 
@@ -2466,6 +2504,8 @@ marksEl.addEventListener("pointerdown", (ev) => {
   if (!chip) return;
   ev.preventDefault();
   ev.stopPropagation();
+  const his = byThumb(ev) && chipUnder(ev);
+  if (his) return beginHoldThrow(his.id, his.el, ev);
   beginHoldThrow(chip.dataset.targetId, chip, ev);
 });
 
@@ -2482,7 +2522,7 @@ window.addEventListener("pointercancel", (ev) => {
 // live; left-click/hold near a visible receiver chip (or aimed receiver) fires
 // bullet/lob, or advances huddle/run-film/slide/sideline.
 canvas.addEventListener("pointerdown", (ev) => {
-  if (byThumb(ev)) return; // (tapField, when it lifts)
+  if (byThumb(ev)) return pressField(ev);
   const s = app.state;
   if (!s || app.paused || app.pocket.mode === "choose") return;
   if (app.sitSnap) {
@@ -2531,10 +2571,27 @@ function pressSideline(hold) {
   if (!hold.pendingTry && !hold.canOnside && (hold.recap || app.sideline)) primary();
 }
 
-// A thumb's tap on the open field: the same as a click, except that it only
-// throws to a man whose chip it is on. Where he is looking never throws, so a
-// tap that misses costs nothing.
-function tapField(ev) {
+// The man whose chip a thumb has come down on, or as near as makes no difference.
+function chipUnder(ev) {
+  const r = canvas.getBoundingClientRect();
+  const id = tappedMan(chips.trail, clock.now() - lateBy(ev), ev.clientX - r.left, ev.clientY - r.top);
+  return (id && app.visibleTargets.find((t) => t.id === id)) || null;
+}
+
+// A thumb down on the field beside a chip is a thumb on the chip: tapped, held
+// or dragged. Anywhere else it waits to see (tapField, when it lifts).
+function pressField(ev) {
+  const s = app.state;
+  if (!live(s) || app.pocket.mode === "choose" || app.sitSnap || app.drawer || app.menu || app.runFilm || situationHold()) return;
+  if (pocketMoves(s).slide || (s.drop.option && !s.qbPulled)) return;
+  const his = chipUnder(ev);
+  const t = thumbs.get(ev.pointerId);
+  if (his && t && beginHoldThrow(his.id, his.el, ev)) t.field = false;
+}
+
+// A thumb's tap on the open field: the same as a click, except that it never
+// throws, wherever he is looking, so a tap that misses costs nothing.
+function tapField() {
   const s = app.state;
   if (!s || app.paused || app.pocket.mode === "choose") return;
   if (app.sitSnap) return finishSitSnap();
@@ -2549,11 +2606,7 @@ function tapField(ev) {
   if (app.runFilm) return flow.skipFilm();
   if (s.phase !== "live") return;
   if (pocketMoves(s).slide) return pocketMove("slide");
-  if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
-  if (!canPass(s)) return;
-  const r = canvas.getBoundingClientRect();
-  const pick = nearestMark(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, THUMB.reach);
-  if (pick) throwTo(pick.id, "bullet");
+  if (s.drop.option && !s.qbPulled) act({ type: "keep" });
 }
 
 // The scramble choice's buttons (the same moves as the arrow keys).
@@ -2715,12 +2768,21 @@ function overlayGo() {
   if (overlayAction) overlayAction();
 }
 
+// A window with more of it below the screen's edge says so (fp.css), on a phone.
+function syncMore() {
+  if (overlay.hidden) return;
+  for (const el of overlay.querySelectorAll(".modal, .sit-grid, .sit-summary-body")) el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
+}
+for (const evName of ["scroll", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName === "scroll", passive: true });
+window.addEventListener("resize", syncMore);
+
 // `go` is what Space or Enter does while the overlay is up.
 function openOverlay(node, go = null, esc = null) {
   pendingCloseOverlay = false;
   revealWait = 0;
   clear(overlay).append(node);
   overlay.hidden = false;
+  requestAnimationFrame(syncMore);
   overlayAction = go;
   overlayEsc = esc;
   if (go) overlay.dataset.go = "1";
@@ -3220,7 +3282,17 @@ const CHIP_UP_PX = { helmet: 25, sky: 20 };
 // Under thumbs: chips big enough to hit, further apart, and none out of reach
 // (the men he can't see are at the edge they are past).
 const THUMB_UP_PX = { helmet: 30, sky: 22 };
-const THUMB_CHIP = { half: 22, gap: 48, edge: 32, over: 56 };
+const THUMB_CHIP = { gap: 48, edge: 32, over: 56 };
+// Where each man's chip is, and has been for the last third of a second, while
+// this play is seen from this camera on a screen this size.
+const chips = { of: null, mode: "", w: 0, h: 0, at: 0, places: new Map(), trail: [] };
+function chipsFor(s, w, h) {
+  if (chips.of !== s || chips.mode !== view.mode || chips.w !== w || chips.h !== h) {
+    Object.assign(chips, { of: s, mode: view.mode, w, h, at: clock.now(), trail: [] });
+    chips.places.clear();
+  }
+  return chips;
+}
 const chipUp = () => (app.touch ? THUMB_UP_PX : CHIP_UP_PX)[view.mode === "sky" ? "sky" : "helmet"];
 function placeMarks(s, players) {
   let n = 0;
@@ -3274,24 +3346,24 @@ function placeMarks(s, players) {
       const box = app.touch
         ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
         : null;
-      const past = { "-1": [], 1: [] };
+      const rack = box && chipsFor(s, w, hStage);
       const pushTarget = (p, readTag, color) => {
         const at = players.get(p.id);
         const head = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.52);
         // Half a yard over the helmet of a man beside him is most of the way up the picture: held near the helmet.
         const crown = head && !sky && picture.screen(at.head[0], at.head[1], at.head[2] + 0.04);
         if (crown) head.y = Math.max(head.y, crown.y - CHIP_LIFT_PX);
-        const side = box && at && !sky ? edgeSide(head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
+        const was = box && rack.places.get(p.id);
+        const side = box && at && !sky ? sideOfEdge(was ? was.side : 0, head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
         const pt = sky ? skyMark(head, w, hStage) : head;
         if (!side && (!pt || (!sky && !box && !inVisionCone(view.yaw, s.qb.x, s.qb.y, p.x, p.y, pt, w, hStage)))) return;
         const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
         const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
         const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}`;
-        const mark = { id: p.id, label: p.label, readTag, color, cls, x: 0, y: 0 };
-        if (side) past[side].push(mark);
-        else {
-          mark.x = box ? clamp(pt.x, box.left, box.right) : pt.x;
-          mark.y = box ? clamp(pt.y, box.top, box.bottom) : pt.y;
+        const mark = { id: p.id, label: p.label, readTag, color, cls, side, rx: 0, ry: 0, x: 0, y: 0 };
+        if (!side) {
+          mark.x = mark.rx = box ? clamp(pt.x, box.left, box.right) : pt.x;
+          mark.y = mark.ry = box ? clamp(pt.y, box.top, box.bottom) : pt.y;
         }
         targets.push(mark);
       };
@@ -3305,9 +3377,11 @@ function placeMarks(s, players) {
         // Level with a man far downfield, whose helmet is about as high as his own eyes.
         const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
         const level = (far ? far.y : hStage / 2) - CHIP_LIFT_PX;
-        edgeColumn(past[-1], -1, box, level, THUMB_CHIP.gap);
-        edgeColumn(past[1], 1, box, level, THUMB_CHIP.gap);
-        separateMarks(targets, { minY: box.top, maxY: box.bottom, gapX: THUMB_CHIP.gap, gapY: THUMB_CHIP.gap });
+        const at = clock.now();
+        placeChips(rack.places, targets, box, THUMB_CHIP.gap, level, Math.max(0, at - rack.at) / 1000);
+        rack.at = at;
+        rack.trail.push({ at, marks: targets.map((t) => ({ id: t.id, x: t.x, y: t.y - chipUp() })) });
+        while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
       } else separateMarks(targets, sky ? { minY: 56, maxY, gapX: 32, gapY: 32 } : { minY: 56, maxY, gapX: 42, gapY: 40 });
     }
     if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
@@ -3492,7 +3566,7 @@ function frame(now, paint = true) {
     if (k === 1 && app.touch && !prefs.thumbsShown && atTheLine(s) && !s.noPass) {
       prefs.thumbsShown = true;
       savePrefs();
-      showBark("Drag to look around. Tap a receiver's tag to throw.", 4500);
+      showBark("Drag to look. Tap a receiver's tag to throw, hold to lob.", 5000);
     }
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;

@@ -567,17 +567,152 @@ export function edgeSide(pt, off, box) {
   return off > 0 ? -1 : 1;
 }
 
+// The same, from the edge he was last at. He is back in the picture only once
+// he is well inside it, and right behind him a man doesn't change sides: a man
+// running along an edge would have his chip hop back and forth.
+const WELL_INSIDE = 24;
+const BEHIND = 2.2;
+export function sideOfEdge(prev, pt, off, box) {
+  const side = edgeSide(pt, off, box);
+  if (!prev || side === prev) return side;
+  if (!side) return (prev < 0 ? pt.x < box.left + WELL_INSIDE : pt.x > box.right - WELL_INSIDE) ? prev : 0;
+  return Math.abs(off) > BEHIND ? prev : side;
+}
+
 // The men past one edge, a column down it in the order given, starting level
-// with the men in view and held inside the box: the same man is always in the
-// same place, so he can be thrown to without looking for him.
+// with the men in view and held inside the box.
 export function edgeColumn(marks, side, box, level, gap) {
   const x = side < 0 ? box.left : box.right;
-  const top = Math.max(box.top, Math.min(level, box.bottom - (marks.length - 1) * gap));
+  const step = marks.length > 1 ? Math.min(gap, (box.bottom - box.top) / (marks.length - 1)) : gap;
+  const top = Math.max(box.top, Math.min(level, box.bottom - (marks.length - 1) * step));
   marks.forEach((m, i) => {
     m.x = x;
-    m.y = top + i * gap;
+    m.y = top + i * step;
   });
   return marks;
+}
+
+// Where the throw chips go on a phone. `marks` are the men in read order, each
+// with the `side` he is past (0 for in the picture) and his own spot, `rx` and
+// `ry`; `places` remembers where each man's chip is from one frame to the next.
+// - A chip at an edge stays put for as long as he is past it. The men who are
+//   there first are a column down it, and a man who joins them stays as near
+//   as he can to where he left the picture.
+// - A chip in the picture is on its man, or as little above or below him as
+//   keeps it off the others.
+// - When a chip has to go somewhere else it slides there, `CHIP_SLIDE` seconds
+//   for two thirds of the way, so it can be followed.
+const CHIP_SLIDE = 0.07;
+const CHIP_JUMP = 8; // pixels in a frame, over and above its man's own
+const CHIP_FLIP = 16; // how much nearer the other side of a man has to be before a chip changes to it
+export function placeChips(places, marks, box, gap, level, dt) {
+  const set = [];
+  const free = (x, want, was = 0) => {
+    const spots = [want];
+    for (const o of set) {
+      const dx = Math.abs(o.x - x);
+      if (dx < gap) spots.push(o.y - Math.sqrt(gap * gap - dx * dx), o.y + Math.sqrt(gap * gap - dx * dx));
+    }
+    let best = null;
+    let bc = Infinity;
+    for (const y of spots) {
+      if (y < box.top || y > box.bottom || set.some((o) => Math.hypot(o.x - x, o.y - y) < gap - 0.5)) continue;
+      const cost = Math.abs(y - want) + ((y - want) * was < 0 ? CHIP_FLIP : 0);
+      if (cost < bc) {
+        bc = cost;
+        best = y;
+      }
+    }
+    return best;
+  };
+  for (const side of [-1, 1]) {
+    const x = side < 0 ? box.left : box.right;
+    const men = marks.filter((m) => m.side === side);
+    const there = men.filter((m) => {
+      const p = places.get(m.id);
+      return p && p.side === side && p.by >= box.top && p.by <= box.bottom;
+    });
+    for (const m of there) {
+      m.x = x;
+      m.y = places.get(m.id).by;
+      set.push(m);
+    }
+    const others = men.filter((m) => !there.includes(m));
+    if (!there.length && others.every((m) => !places.has(m.id))) {
+      set.push(...edgeColumn(others, side, box, level, gap));
+      continue;
+    }
+    for (const m of others) {
+      const p = places.get(m.id);
+      const y = free(x, clamp(p ? p.y : level, box.top, box.bottom));
+      if (y === null) {
+        for (const o of men) if (set.includes(o)) set.splice(set.indexOf(o), 1);
+        set.push(...edgeColumn(men, side, box, level, gap));
+        break;
+      }
+      m.x = x;
+      m.y = y;
+      set.push(m);
+    }
+  }
+  for (const m of marks) {
+    if (m.side) continue;
+    const p = places.get(m.id);
+    const y = free(m.rx, m.ry, p && !p.side ? p.off : 0);
+    m.x = m.rx;
+    m.y = y === null ? m.ry : y;
+    set.push(m);
+  }
+  const keep = Math.exp(-dt / CHIP_SLIDE);
+  for (const m of marks) {
+    const off = m.side ? m.y : m.y - m.ry;
+    let p = places.get(m.id);
+    if (!p) places.set(m.id, (p = { side: m.side, off, bx: m.x, by: m.y, sx: 0, sy: 0, x: m.x, y: m.y }));
+    else if (p.side !== m.side || Math.abs(off - p.off) > CHIP_JUMP) {
+      p.sx += p.bx - m.x;
+      p.sy += p.by - m.y;
+    }
+    p.sx *= keep;
+    p.sy *= keep;
+    p.side = m.side;
+    p.off = off;
+    p.bx = m.x;
+    p.by = m.y;
+    p.x = m.x += p.sx;
+    p.y = m.y += p.sy;
+  }
+  return marks;
+}
+
+// Who a tap is for, or null. A thumb takes a fifth of a second or more from
+// setting off to landing, and a chip can move in that time. So it's for the
+// man whose chip comes nearest the tap, where it is now or where it was as the
+// thumb set off. `trail` is where the chips have been, a frame at a time,
+// oldest first, and `at` when the thumb landed.
+const TAP_AIM = Object.freeze({ from: 350, to: 130 });
+export function tappedMan(trail, at, x, y, reach = THUMB.reach) {
+  let who = null;
+  let best = reach;
+  const near = (f) => {
+    for (const m of f.marks) {
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d < best) {
+        best = d;
+        who = m.id;
+      }
+    }
+  };
+  let last = null;
+  for (let i = 0; i < trail.length; i++) {
+    const f = trail[i];
+    if (f.at > at && last) break;
+    last = f;
+    // (Each frame is on the screen until the next one.)
+    const gone = trail[i + 1] ? at - trail[i + 1].at : 0;
+    if (at - f.at >= TAP_AIM.to && gone <= TAP_AIM.from) near(f);
+  }
+  if (last) near(last);
+  return who;
 }
 
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };

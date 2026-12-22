@@ -1690,6 +1690,12 @@ a.btn {
   -webkit-tap-highlight-color: transparent;
 }
 
+.fp.touch .toast {
+  width: max-content;
+  max-width: calc(100% - 32px);
+  text-wrap: balance;
+}
+
 .fp.touch .fp-menu-btn {
   height: 44px;
   min-width: 58px;
@@ -1706,11 +1712,18 @@ a.btn {
   transform: none;
   align-items: stretch;
   opacity: 1;
+  /* (Between the buttons is field, and turns his head like the rest of it.) */
+  pointer-events: none;
+}
+
+.fp.touch .fp-bottom .btn {
+  pointer-events: auto;
 }
 
 .fp.touch .fp-bottom .dock {
   justify-content: flex-end;
   gap: 8px;
+  pointer-events: none;
 }
 
 .fp.touch .fp-bottom .sit-tools {
@@ -1901,7 +1914,8 @@ a.btn {
 }
 
 .fp.touch .fp-side-more,
-.fp.touch .fp-side-actions .btn {
+.fp.touch .fp-side-actions .btn,
+.fp.touch .fp-side summary {
   min-height: 44px;
 }
 
@@ -1927,6 +1941,34 @@ a.btn {
   max-height: calc(100dvh - max(14px, env(safe-area-inset-top)) - max(14px, env(safe-area-inset-bottom)));
 }
 
+.fp.touch .modal.sit-modal {
+  width: min(100%, 920px);
+}
+
+/* More of a window below the edge of the screen (main.js): it says so there. */
+.fp.touch .overlay .more::after {
+  content: "More ↓";
+  flex: none;
+  grid-column: 1 / -1;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  place-items: end center;
+  height: 44px;
+  margin-top: -44px;
+  padding-bottom: 6px;
+  background: linear-gradient(transparent, var(--surface) 62%);
+  color: var(--text);
+  font: 700 var(--t-sm) / 1 var(--font);
+  pointer-events: none;
+}
+
+/* (A window that scrolls itself has padding under what it holds.) */
+.fp.touch .overlay .modal.more::after {
+  bottom: -20px;
+}
+
 /* (Under 16px a phone zooms the page in on a list it opens.) */
 .fp.touch .fp-opts select {
   height: 44px;
@@ -1942,6 +1984,37 @@ a.btn {
   min-height: 44px;
 }
 
+/* On a short screen the menu keeps its buttons in view, and the list of
+   situations gets what height there is. */
+@media (max-height: 720px) {
+  .fp.touch .fp-opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fp.touch .fp-opts select {
+    padding: 0 0 0 8px;
+    text-overflow: ellipsis;
+  }
+
+  .fp.touch .modal.sit-modal {
+    padding: 12px 16px;
+  }
+
+  .fp.touch .sit-modal h1 {
+    font-size: var(--t-lg);
+  }
+
+  .fp.touch .sit-modal .lede {
+    display: none;
+  }
+
+  .fp.touch .sit-modal .sit-tabs,
+  .fp.touch .sit-modal .sit-grid,
+  .fp.touch .sit-modal .cta {
+    margin: 0;
+  }
+}
+
 .fp-help-thumbs {
   gap: 10px;
   font-size: var(--t-md);
@@ -1952,8 +2025,10 @@ a.btn {
 }
 
 @media (max-height: 520px) {
-  /* Sideways there is no room for the call over the play card: it goes beside it. */
+  /* Sideways there is no room for the call over the play card: it goes beside
+     it, up under the board, clear of the MIKE tag. A hint goes under the call. */
   .fp.touch .fp-stage:has(.fp-play:not([hidden])) .radio {
+    top: calc(max(10px, env(safe-area-inset-top)) + 48px);
     left: calc(max(12px, env(safe-area-inset-left)) + 256px);
     right: max(12px, env(safe-area-inset-right));
     width: auto;
@@ -1961,8 +2036,45 @@ a.btn {
     transform: none;
   }
 
+  .fp.touch .fp-stage:has(.fp-play:not([hidden])):has(.radio:not([hidden])) .toast {
+    top: calc(max(10px, env(safe-area-inset-top)) + 114px);
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    transform: none;
+    animation: none;
+  }
+
   .fp.touch .fp-opts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* (And the way back goes beside the tabs.) */
+  .fp.touch .modal.sit-modal {
+    display: grid;
+    grid-template: "title title" auto "tabs back" auto "list list" minmax(0, 1fr) / minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+
+  .fp.touch .sit-modal h1 {
+    grid-area: title;
+    margin: 0;
+  }
+
+  .fp.touch .sit-modal .sit-tabs {
+    grid-area: tabs;
+  }
+
+  .fp.touch .sit-modal .cta {
+    grid-area: back;
+    align-self: start;
+  }
+
+  .fp.touch .sit-modal .cta .btn {
+    min-height: 44px;
+  }
+
+  .fp.touch .sit-modal .sit-grid {
+    grid-area: list;
   }
 
   .fp-help-thumbs {
