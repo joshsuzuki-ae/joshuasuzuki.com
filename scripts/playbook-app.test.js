@@ -10,11 +10,12 @@ import { fileURLToPath } from "node:url";
 
 import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
+import { describeBall, hasSteps, stepsOf, troubleWith } from "../playbook/js/sim/ball-steps.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
 import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
-import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
+import { giveBall, makeOption, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
 import { createBoard } from "../playbook/js/render/board.js";
 import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
 import { wirePointer } from "../playbook/js/app/pointer.js";
@@ -249,6 +250,81 @@ function openPointer(t, width, height) {
   };
   return { board, tap, drag, pointer };
 }
+
+test("Pitching: a tap a little off on a small phone still starts with the man who has the ball", (t) => {
+  const { tap } = openPointer(t, 510, 184);
+  app.tool = "pitch";
+  t.after(() => (app.tool = "select"));
+  for (const [across, up] of [[-1.2, 0], [1.2, 0], [-0.8, 0.8], [-0.8, -0.8], [0, 1.2]]) {
+    app.spec = createBlankPlay();
+    app.pitch = null;
+    const press = (label) => {
+      const { dx, dy } = app.spec.players.find((p) => p.label === label).align;
+      tap(dx + across, dy + up, "touch");
+    };
+    press("QB");
+    press("H");
+    assert.match(describeBall(app.spec), /^Snap to QB, (hand|pitch) to H/, `${across} across, ${up} up`);
+  }
+});
+
+test("Drawing: a press on the quarterback picks him and leaves the picked back's path alone", (t) => {
+  t.after(() => (app.tool = "select"));
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [900, 640, "mouse"]]) {
+    const { tap } = openPointer(t, width, height);
+    for (const snapKind of ["gun", "under", "pistol"]) for (const tool of ["run", "route"]) {
+      app.spec = createBlankPlay({ snapKind });
+      app.drawing = app.vertex = null;
+      app.tool = tool;
+      const [qb, rb] = ["QB", "RB"].map((l) => app.spec.players.find((p) => p.label === l));
+      const before = JSON.stringify(app.spec.assignments);
+      app.selectedId = rb.id;
+      tap(qb.align.dx, qb.align.dy, pointerType, 2);
+      const name = `${tool} from ${snapKind} at ${width}x${height}`;
+      assert.equal(app.selectedId, qb.id, name);
+      assert.equal(JSON.stringify(app.spec.assignments), before, name);
+
+      // Once his path is under way it can still go over the quarterback.
+      app.selectedId = rb.id;
+      tap(rb.align.dx, rb.align.dy - 2, pointerType);
+      tap(qb.align.dx, qb.align.dy, pointerType);
+      assert.equal(app.selectedId, rb.id, name);
+    }
+  }
+});
+
+test("Drawing: a keeper drawn with Run Path still becomes an option, on the path that was drawn", (t) => {
+  t.after(() => (app.tool = "select"));
+  const { tap } = openPointer(t, 374, 420);
+  for (const [side, over] of [["right", 1], ["left", -1]]) {
+    for (const snapKind of ["gun", "under"]) {
+      app.spec = createBlankPlay({ snapKind });
+      app.drawing = app.vertex = null;
+      app.tool = "run";
+      const [qb, rb] = ["QB", "RB"].map((l) => app.spec.players.find((p) => p.label === l));
+      app.selectedId = rb.id;
+      tap(qb.align.dx, qb.align.dy, "touch", 2);
+      for (const [dx, dy] of [[5 * over, -3], [8 * over, 2], [8 * over, 9]]) tap(dx, dy, "touch");
+      assert.equal(runnerOf(app.spec), qb);
+      const drawn = JSON.stringify(app.spec.assignments[qb.id].run.pts);
+      assert.equal(JSON.parse(drawn).length, 3);
+
+      const name = `${side} from ${snapKind}`;
+      const said = makeOption(app.spec);
+      assert.equal(describeBall(app.spec), "Snap to QB, hand to RB, or keep", name);
+      assert.equal(JSON.stringify(app.spec.assignments[qb.id].run.pts), drawn, name);
+      assert.match(said, /QB keeps it on the path you drew\.$/, name);
+      const [step] = stepsOf(app.spec).before;
+      assert.equal(step.read, over > 0 ? "endR" : "endL", `${name}: he reads the end he runs at`);
+      assert.equal(troubleWith(app.spec, step), null, name);
+    }
+  }
+
+  const alone = createBlankPlay();
+  for (const p of alone.players) if (p.pos !== "QB") p.pos = "OL";
+  assert.match(makeOption(alone), /^Nobody else on this play can take the ball from QB\./);
+  assert.equal(hasSteps(alone), false);
+});
 
 test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
   const tree = {

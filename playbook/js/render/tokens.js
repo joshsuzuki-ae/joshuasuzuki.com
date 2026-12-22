@@ -252,6 +252,20 @@ export function drawEyes(ctx, vp, x, y, angle) {
   ctx.fill();
 }
 
+export function drawReadMan(ctx, vp, x, y) {
+  const r = tokenRadius(vp) + 4;
+  ring(ctx, x, y, r, "#fbbf24", 2.6);
+  ctx.font = `800 9px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath();
+  ctx.roundRect(x - 16, y - r - 14, 32, 13, 4);
+  ctx.fill();
+  ctx.fillStyle = "#0b141d";
+  ctx.fillText("READ", x, y - r - 7);
+}
+
 const FLIGHT_DASH = [4, 4];
 
 export function drawBall(ctx, vp, scene) {
@@ -263,7 +277,8 @@ export function drawBall(ctx, vp, scene) {
   const grow = (1 + Math.min(0.85, lift * 0.14)) * size;
   let angle = -0.4;
 
-  if (ball.state === "air" && ball.from && ball.target) {
+  if (ball.state === "loose") ring(ctx, x, y, 13 * size, "#f87171", 2.6);
+  if ((ball.state === "air" || ball.state === "pitch") && ball.from && ball.target) {
     const ax = screenX(vp, ball.from.x);
     const ay = screenY(vp, ball.from.y);
     const bx = screenX(vp, ball.target.x);

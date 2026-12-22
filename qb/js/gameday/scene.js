@@ -662,7 +662,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       l.intensity = cfg.intensity;
     };
     set(key, atm.sun, true, rung.shadow > 0);
-    set(second, atm.second, true, rung.shadow > 0 && rung.second);
+    // (A small screen draws no shadow of the second light on any rung, and
+    // stays small for as long as this scene lasts: its programs do without.)
+    set(second, atm.second, !small, rung.shadow > 0 && rung.second);
     set(rim, atm.rim, false, false);
     dirs[0].set(...atm.sun.dir).normalize();
     if (atm.second) dirs[1].set(...atm.second.dir).normalize();

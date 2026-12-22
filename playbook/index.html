@@ -34,13 +34,24 @@
         ../qb/js/sim/rush.js
         ../qb/js/sim/ball.js
         ./js/sim/custom-routes.js
+        ./js/sim/run-blocking.js
+        ./js/sim/ball-carrier.js
+        ./js/sim/pass-play.js
         ./js/sim/passer-ai.js
+        ./js/sim/ball-steps.js
+        ./js/sim/ball-path.js
+        ./js/sim/option-reads.js
+        ./js/sim/loose-ball.js
         ./js/render/board.js
         ./js/render/viewport.js
         ./js/render/field.js
         ./js/app/grid.js
         ./js/render/chalk.js
         ./js/render/tokens.js
+        ./js/render/ball-marks.js
+        ./js/app/ball-panel.js
+        ./js/app/film-words.js
+        ./js/app/pitch-tool.js
         ./js/app/assign.js
         ./js/app/library.js
         ./js/app/playback.js
@@ -100,6 +111,7 @@
               <button type="button" class="tool-btn" data-tool="route" title="Click the field to draw a route (2)"><span class="wide">Draw </span>Route</button>
               <button type="button" class="tool-btn" data-tool="motion" title="Click the field to draw pre-snap motion (3)"><span class="wide">Draw </span>Motion</button>
               <button type="button" class="tool-btn" data-tool="run" title="Click the field to draw the ball carrier's path (4)">Run Path</button>
+              <button type="button" class="tool-btn" data-tool="pitch" title="Click where the ball leaves a man, then who gets it (5)">Pitch</button>
             </div>
             <div class="tool-side">
               <button type="button" class="btn btn-quiet" data-undo title="Undo the last change (Ctrl or Cmd + Z)" disabled>Undo</button>
@@ -178,6 +190,14 @@
               <h2 class="panel-title">Post-Play Film</h2>
               <div class="film-summary" data-film-summary></div>
             </div>
+          </section>
+
+          <section class="panel-card" data-ball-card>
+            <h2 class="panel-title">Ball</h2>
+            <p class="ball-summary" data-ball-line></p>
+            <button type="button" class="btn btn-ghost btn-sm" data-ball-option>Add an option or RPO</button>
+            <ol class="ball-list" data-ball-list></ol>
+            <p class="ball-note">Use the Pitch button to add a handoff, pitch or lateral.</p>
           </section>
 
           <section class="panel-card">
