@@ -291,24 +291,6 @@ export function receiverButtons(app, onThrow) {
   );
 }
 
-export function keysTable() {
-  const row = (keys, text) => [h("div", { class: "k" }, kbd(...keys)), h("div", { text })];
-  return h(
-    "div",
-    { class: "keys" },
-    row(["Space"], "Skip the rest of the call; snap (each press is a hut); next snap; keep it on a zone read"),
-    row(["R"], "Before the snap: hear the call again. After the play: teach tape"),
-    row(["K", "A"], "Kill to the second play; audible (then 1–4)"),
-    row(["F", "H", "D", "P"], "Hot route (pick a receiver, then a route); hard count; dummy call; max protect"),
-    row(["1", "–", "5"], "Throw to that read"),
-    row(["C", "T", "G"], "Check down; throw it away; give on an RPO or zone read"),
-    row(["V", "Esc", "?"], "Camera; menu; this help"),
-    row(["O", "X", "N"], "Situations: timeout (or onside kick); spike; kneel"),
-    row(["G", "U", "M"], "Situations: field goal; punt; hurry/huddle tempo (1 PAT / 2 two-pt after TD)"),
-    row(["Click"], "A receiver: hot route at the line, throw after the snap")
-  );
-}
-
 export function familyName(f) {
   return FAMILY_NAMES[f] || f;
 }

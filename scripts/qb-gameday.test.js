@@ -2624,6 +2624,9 @@ test("QB1's goalposts and aisle handrails: strips a pixel wide or more where ant
   assert.equal(uprights.length, 2);
   assert.equal(crossbar.length, 1);
   assert.equal(onLine(-10).length, 0);
+  const stand = spans.find(([, , z]) => z[0] < 0.01);
+  const neck = spans.find(([, along, z]) => along[1] - along[0] > 1.6 && z[1] - z[0] < 0.01);
+  assert.ok(stand[2][1] > neck[2][0] + 0.03, "the stand reaches past the neck's middle, so no gap shows between their strips");
 });
 
 test("stadium videoboard: defaults to down/distance/spot and displays score/status when snap.board is passed", async () => {
