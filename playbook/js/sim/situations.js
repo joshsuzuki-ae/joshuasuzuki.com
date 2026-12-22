@@ -699,7 +699,8 @@ export function formatDownDistance(down, togo, los) {
 }
 
 // Judge a single completed play result against a situation's win criterion.
-export function judgeSituationPlay(situation, result) {
+export function judgeSituationPlay(situation, result, { actor = "player" } = {}) {
+  const isCoach = actor === "coach";
   if (!result) return { won: false, badge: "NO PLAY", reason: "No play result recorded." };
   if (result.kind === "penalty") {
     const rule = result.penalty?.rule || "Offensive Flag";
@@ -723,7 +724,13 @@ export function judgeSituationPlay(situation, result) {
   const yards = Number(result.yards) || 0;
   if (situation.winKind === "td") {
     if (result.td) {
-      return { won: true, badge: "TOUCHDOWN", reason: `Touchdown (${yards.toFixed(1)} yds) — you won the down.` };
+      return {
+        won: true,
+        badge: "TOUCHDOWN",
+        reason: isCoach
+          ? `Touchdown (${yards.toFixed(1)} yds) — coach's call scored.`
+          : `Touchdown (${yards.toFixed(1)} yds) — you won the down.`,
+      };
     }
     const shortBy = Math.max(0.1, 100 - (situation.los + yards));
     return {
@@ -734,10 +741,20 @@ export function judgeSituationPlay(situation, result) {
   }
 
   if (result.td) {
-    return { won: true, badge: "TOUCHDOWN", reason: `Touchdown (${yards.toFixed(1)} yds) — converted and scored.` };
+    return {
+      won: true,
+      badge: "TOUCHDOWN",
+      reason: isCoach
+        ? `Touchdown (${yards.toFixed(1)} yds) — coach's call scored.`
+        : `Touchdown (${yards.toFixed(1)} yds) — converted and scored.`,
+    };
   }
   if (yards >= situation.togo) {
-    return { won: true, badge: "1ST DOWN", reason: `Gained ${yards.toFixed(1)} yds — converted on ${formatDownDistance(situation.down, situation.togo, situation.los)}.` };
+    return {
+      won: true,
+      badge: "1ST DOWN",
+      reason: `Gained ${yards.toFixed(1)} yds — converted on ${formatDownDistance(situation.down, situation.togo, situation.los)}.`,
+    };
   }
   const shortBy = Math.max(0.1, situation.togo - yards);
   return {

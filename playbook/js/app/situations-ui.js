@@ -133,6 +133,16 @@ export function createSituationsUi({
   let openTimer = 0;
   const triedIds = new Set();
 
+  let coachAttempt = 0;
+  let suppressCmpFocus = false;
+  let pickerFocusBoard = false;
+
+  function focusBoard() {
+    const target = $("[data-canvas]") || $("[data-stage-wrap]");
+    if (!target || typeof target.focus !== "function") return;
+    target.focus({ preventScroll: true });
+  }
+
   function active() {
     return activeId ? situationById(activeId) : null;
   }
@@ -257,6 +267,7 @@ export function createSituationsUi({
 
         card.append(top, scoreLine, spotLine, stakes);
         card.addEventListener("click", () => {
+          pickerFocusBoard = true;
           enterSituation(sit.id);
           closeDialog(dom.pickerModal, "picker");
         });
@@ -670,15 +681,19 @@ export function createSituationsUi({
     const sit = active();
     if (!sit) return null;
 
-    const verdict = judgeSituationPlay(sit, run?.result);
     if (app.watchingCoach) {
+      const verdict = judgeSituationPlay(sit, run?.result, { actor: "coach" });
       return {
-        bannerText: `Coach's call (${sit.coach.callName}): ${verdict.won ? "CONVERTED" : "STOPPED"} — ${verdict.reason}`,
+        bannerText: `Coach's call (${sit.coach.callName}): ${verdict.badge} — ${verdict.reason}`,
+        filmLabel: verdict.won
+          ? (run?.result?.td ? "Coach's call scored" : "Coach's call converted")
+          : "Defense stopped coach's call",
         tone: verdict.won ? " is-good" : " is-bad",
         verdict,
       };
     }
 
+    const verdict = judgeSituationPlay(sit, run?.result, { actor: "player" });
     triedIds.add(sit.id);
     const data = {
       sitId: sit.id,
@@ -701,9 +716,24 @@ export function createSituationsUi({
 
     return {
       bannerText: `${verdict.badge} — ${verdict.reason}`,
+      filmLabel: verdict.won ? (run?.result?.td ? "You scored" : "Won the down") : "Defense held",
       tone: verdict.won ? " is-good" : " is-bad",
       verdict,
     };
+  }
+
+  function rerunCoach() {
+    const sit = active();
+    if (!sit || !app.watchingCoach) return false;
+    coachAttempt += 1;
+    const seed = ((lastLiveSeed || baseSeedFor(sit)) + coachAttempt * 7919) >>> 0;
+    app.coachSpec = structuredClone(sit.coach.play);
+    app.coachLegality = checkPlayLegality(app.coachSpec);
+    app.showReveal = true;
+    board.specChanged();
+    startCoachRun(app.coachSpec, situationRunOptions(sit, seed));
+    redraw();
+    return true;
   }
 
   function onBeforeReset() {
@@ -769,6 +799,10 @@ export function createSituationsUi({
   dom.pickerExit.addEventListener("click", exitSituation);
   dom.pickerModal.addEventListener("close", () => {
     pickerOpen = false;
+    if (pickerFocusBoard) {
+      pickerFocusBoard = false;
+      requestAnimationFrame(focusBoard);
+    }
   });
   dom.pickerModal.addEventListener("click", (ev) => {
     if (ev.target === dom.pickerModal) closeDialog(dom.pickerModal, "picker");
@@ -782,6 +816,11 @@ export function createSituationsUi({
       clearTimeout(openTimer);
       openTimer = 0;
     }
+    if (suppressCmpFocus) {
+      suppressCmpFocus = false;
+      return;
+    }
+    requestAnimationFrame(focusBoard);
   });
   dom.cmpModal.addEventListener("click", (ev) => {
     if (ev.target === dom.cmpModal) closeDialog(dom.cmpModal, "compare");
@@ -793,6 +832,7 @@ export function createSituationsUi({
   });
 
   dom.cmpSwitch.addEventListener("click", () => {
+    suppressCmpFocus = true;
     closeDialog(dom.cmpModal, "compare");
     openPicker();
   });
@@ -802,6 +842,7 @@ export function createSituationsUi({
     if (!sit) return;
     cancelJobs();
     closeDialog(dom.cmpModal, "compare");
+    coachAttempt = 0;
     app.watchingCoach = true;
     app.coachSpec = structuredClone(sit.coach.play);
     app.coachLegality = checkPlayLegality(app.coachSpec);
@@ -826,6 +867,7 @@ export function createSituationsUi({
     onRunFinished,
     onBeforeReset,
     onPlayChanged,
+    rerunCoach,
     isModalOpen,
     closeAll,
     debugState,

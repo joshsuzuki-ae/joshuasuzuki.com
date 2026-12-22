@@ -255,6 +255,12 @@ function setMode(mode) {
 }
 
 function toDesign() {
+  if (app.watchingCoach) {
+    app.watchingCoach = false;
+    app.coachSpec = null;
+    app.coachLegality = null;
+    board.specChanged();
+  }
   app.run = null;
   app.live = null;
   app.playing = false;
@@ -289,6 +295,12 @@ function runPlay() {
   library.flush();
   plays.clearNote();
   safely(startRun);
+}
+
+function rerunPlay() {
+  if (app.gesture) return;
+  if (app.watchingCoach && situations?.rerunCoach()) return;
+  runPlay();
 }
 
 function startRunWith(spec, opts) {
@@ -347,7 +359,7 @@ function showResult() {
   const result = ["Result", `${res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
   // The banner has the result too, so what only the film can say goes first.
   const lines = [];
-  if (sitOutcome) lines.push(["Situation", sitOutcome.verdict.won ? "Won the down" : "Defense held"]);
+  if (sitOutcome) lines.push(["Situation", sitOutcome.filmLabel]);
   lines.push(...whatHeSaw(run, res));
   if (run.throwInfo && !run.throwInfo.throwaway) {
     const { type, targetId, why, sep } = run.throwInfo;
@@ -595,7 +607,7 @@ for (const b of dom.rules) {
   });
 }
 $("[data-run-play]").addEventListener("click", runPlay);
-$("[data-rerun-play]").addEventListener("click", runPlay);
+$("[data-rerun-play]").addEventListener("click", rerunPlay);
 $("[data-reset-play]").addEventListener("click", reset);
 dom.replayPlay.addEventListener("click", togglePlaying);
 for (const b of dom.steps) b.addEventListener("click", () => stepReplay(Number(b.dataset.replayStep)));
