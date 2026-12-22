@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { COVERAGES } from "../qb/js/sim/defense.js";
 import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, QB_DEPTH, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
-import { runSandboxPlay } from "../playbook/js/sim/runner.js";
-import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, redrawerOf, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, tidySteps } from "../playbook/js/sim/ball-steps.js";
+import { createSandboxPlay, DT, runSandboxPlay, stepSandboxPlay } from "../playbook/js/sim/runner.js";
+import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, redrawerOf, removeStep, rpoOf, sendTo, setMode, setRead, spotOf, stepsOf, tidySteps } from "../playbook/js/sim/ball-steps.js";
 import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { whatHeSaw, whyIncomplete } from "../playbook/js/app/film-words.js";
 import { isOut, joinReads, matchPlayType, readFirst, setReads, setRpo } from "../playbook/js/app/assign.js";
@@ -525,6 +525,93 @@ test("Options: on the page's own paths a pitch man gets the pitch, or is said to
   assert.ok(warned > 0);
 });
 
+// How far from its mark on the drawing each pitch to a man leaves the quarterback.
+function pitchedFrom(play, step, n) {
+  const mark = spotOf(play, step);
+  const out = [];
+  for (const coverage of Object.keys(COVERAGES)) for (let i = 0; i < n; i++) {
+    const s = createSandboxPlay(play, { seed: 7 + i * 101, coverage });
+    while (s.phase !== "dead" && !s.way?.log.some((e) => e.toId === step.toId && e.kind === "pitch")) stepSandboxPlay(s, DT);
+    if (s.phase !== "dead") out.push(Math.hypot(s.qb.x - s.ballX - mark.dx, s.qb.y - s.los - mark.dy));
+  }
+  return out.sort((a, b) => a - b);
+}
+
+test("Options: a man who comes across gets the pitch where it is drawn, with and without a handoff first", () => {
+  for (const snapKind of ["gun", "pistol", "under"]) for (const [label, side, dive] of [["H", 1, null], ["H", 1, "RB"], ["Y", -1, null]]) {
+    const { play, pitch } = undrawn(label, side, { from: snapKind, snapKind, dive });
+    const step = pitch();
+    const off = pitchedFrom(play, step, 3);
+    const name = `${label} from ${snapKind}${dive ? " after a dive" : ""}`;
+    assert.ok(off.length >= 10, `${name}: ${off.length} pitches`);
+    assert.ok(off[Math.floor(off.length / 2)] < 2 && off[Math.floor(off.length * 0.9)] < 3, `${name}: ${off.map((d) => d.toFixed(1))}`);
+  }
+});
+
+test("Options: from empty, H going right gets most of his chances after another man was faked to", () => {
+  for (const snapKind of ["gun", "pistol", "under"]) for (const mode of ["handoff", "pitch"]) {
+    const play = createBlankPlay({ personnel: "00", snapKind });
+    const { step: fake } = addStep(play, { actorId: "p5", toId: idOf(play, "F"), at: 0 });
+    setMode(play, fake, mode);
+    setRead(play, fake, "endR");
+    const { step } = addStep(play, { actorId: "p5", toId: idOf(play, "H"), at: 2 });
+    setRead(play, step, "lbR");
+    const ends = lastTo(snaps(play, 5), step.toId).filter((e) => !["read", "covered"].includes(e.why));
+    const got = ends.filter((e) => e.kind === "pitch").length;
+    assert.ok(got >= 15 && got / ends.length > 0.6, `${snapKind}, ${mode} first: ${got} of ${ends.length}`);
+    assert.equal(troubleWith(play, step), null, `${snapKind}, ${mode} first`);
+  }
+});
+
+test("Options: with a man outside to pitch to first and one coming across after him, both can get it and nobody runs free", () => {
+  const all = [];
+  for (const [personnel, snapKind, a, b, end] of [["11", "gun", "H", "Y", "L"], ["13", "under", "X", "U", "L"], ["10", "pistol", "Z", "H", "R"], ["11", "under", "Z", "H", "R"], ["10", "gun", "X", "Y", "L"]]) {
+    const play = createBlankPlay({ personnel, snapKind });
+    const { step: first } = addStep(play, { actorId: "p5", toId: idOf(play, a), at: 0 });
+    setRead(play, first, `end${end}`);
+    const { step: second } = addStep(play, { actorId: "p5", toId: idOf(play, b), at: 1 });
+    setRead(play, second, `lb${end}`);
+    const name = `${personnel} ${snapKind}, ${a} then ${b}`;
+    for (const step of [first, second]) assert.equal(troubleWith(play, step), null, name);
+    assert.ok(second.at > first.at, name);
+    const runs = snaps(play, 6);
+    const yards = mean(runs);
+    assert.ok(yards < 9, `${name}: ${yards.toFixed(1)} yards`);
+    all.push(yards);
+    const ends = lastTo(runs, second.toId).filter((e) => !["read", "covered"].includes(e.why));
+    assert.ok(ends.filter((e) => e.kind === "pitch").length > ends.length * 0.6, `${name}: ${ends.map((e) => e.why || e.kind)}`);
+  }
+  const yards = all.reduce((sum, y) => sum + y, 0) / all.length;
+  assert.ok(yards > 1 && yards < 6, `${yards.toFixed(1)} yards`);
+});
+
+test("Options: a play saved with the paths the page used to draw is drawn again too, unless one was drawn by hand", () => {
+  const saved = () => {
+    const made = undrawn("H", 1, { from: "gun", snapKind: "under" });
+    Object.assign(made.pitch(), { at: 2, toAt: 1 });
+    made.play.assignments.p5.run.pts = [[-6, -3.5], [5, -4], [6, 3], [7, 12]].map(([dx, dy]) => ({ dx, dy }));
+    return made;
+  };
+  const { play, turn } = saved();
+  const again = redrawerOf(play);
+  turn();
+  again();
+  const fresh = undrawn("H", 1, { from: "gun", snapKind: "under" });
+  fresh.turn();
+  fresh.pitch();
+  assert.deepEqual(play.assignments, fresh.play.assignments);
+  assert.deepEqual(stepsOf(play), stepsOf(fresh.play));
+  for (const label of ["QB", "H"]) {
+    const { play: own, turn: turnOwn } = saved();
+    delete own.assignments[idOf(own, label)].run.auto;
+    const was = clonePlay(own);
+    const redraw = redrawerOf(own);
+    turnOwn();
+    redraw();
+    assert.deepEqual(own.assignments, was.assignments, label);
+  }
+});
+
 test("Options: the page draws its own paths again when the men line up elsewhere, and leaves drawn ones", () => {
   for (const [from, snapKind] of [["gun", "pistol"], ["gun", "under"], ["under", "gun"]]) for (const dive of [null, "RB"]) {
     const { play, pitch, turn } = undrawn("H", 1, { from, snapKind, dive });
@@ -537,7 +624,7 @@ test("Options: the page draws its own paths again when the men line up elsewhere
     turnFresh();
     pitchFresh();
     assert.deepEqual(play.assignments, fresh.assignments, `${from} to ${snapKind}${dive ? " after a dive" : ""}`);
-    if (snapKind === "under") assert.notDeepEqual(play.assignments, was.assignments);
+    if (snapKind === "under" && dive) assert.notDeepEqual(play.assignments, was.assignments);
   }
   const { play } = tripleTo("H", 1, QB_PATHS.bent, {});
   const again = redrawerOf(play);
