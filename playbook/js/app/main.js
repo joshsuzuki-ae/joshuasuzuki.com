@@ -15,6 +15,7 @@ import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, repl
 import { wireInspector } from "./inspector.js";
 import { wirePlays } from "./plays.js";
 import { wirePointer } from "./pointer.js";
+import { createSituationsUi } from "./situations-ui.js";
 import { $, $$, app, BALL_X, LOS, selectedPlayer, setHidden, setText, TOGO } from "./state.js";
 
 const dom = {
@@ -52,6 +53,7 @@ const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: n
 const view = { mode: "design", spec: null, legality: null, shell: null, showShell: false, run: null, scene, reveal: false, ui };
 
 let plays = null;
+let situations = null;
 const library = createLibrary({
   openStorage: () => window.localStorage,
   openTabStorage: () => window.sessionStorage,
@@ -76,8 +78,8 @@ function redraw() {
 
 function paint(now) {
   view.mode = app.mode;
-  view.spec = app.spec;
-  view.legality = app.legality;
+  view.spec = app.watchingCoach && app.coachSpec ? app.coachSpec : app.spec;
+  view.legality = app.watchingCoach && app.coachLegality ? app.coachLegality : app.legality;
   view.shell = app.shell;
   view.showShell = app.showShell;
   view.run = app.run;
@@ -131,7 +133,8 @@ function fitBoard() {
 
 // ---- changing the play -------------------------------------------------------
 
-const defenseOptions = () => ({ coverage: app.coverage, defPersonnel: app.defPersonnel, runCred: app.runCred, los: LOS, ballX: BALL_X });
+const defenseOptions = () =>
+  situations?.defenseOptions() || { coverage: app.coverage, defPersonnel: app.defPersonnel, runCred: app.runCred, los: LOS, ballX: BALL_X };
 
 function refreshShell() {
   // The defense is also lined up when a play reads one of its men, to show who.
@@ -139,7 +142,8 @@ function refreshShell() {
   app.shell = null;
   // A defense that can't be lined up must not get in the way of saving the change.
   try {
-    if (app.showShell || reads) app.shell = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: 1 });
+    const seed = situations?.shellSeed() ?? 1;
+    if (app.showShell || reads) app.shell = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed });
   } catch (err) {
     console.error(err);
   }
@@ -260,6 +264,7 @@ function toDesign() {
 // Puts everyone back where the play has them. Running a play never changes it,
 // so its routes, motion, blocks, reads and the defense are all as they were.
 function reset() {
+  situations?.onBeforeReset();
   if (app.mode === "design") return;
   toDesign();
   syncHint();
@@ -284,9 +289,8 @@ function runPlay() {
   safely(startRun);
 }
 
-function startRun() {
-  app.runSeed += 1;
-  app.run = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: app.noFlags, seed: 1000 + app.runSeed, down: 1, togo: TOGO });
+function startRunWith(spec, opts) {
+  app.run = createSandboxPlay(spec, opts);
   app.live = createLiveRun(app.run);
   app.playing = false;
   pointer.endPath();
@@ -299,6 +303,19 @@ function startRun() {
   setText(dom.time, "0.0s");
   board.runChanged();
   redraw();
+}
+
+function startRun() {
+  if (app.watchingCoach) {
+    app.watchingCoach = false;
+    app.coachSpec = null;
+    app.coachLegality = null;
+    board.specChanged();
+  }
+  app.runSeed += 1;
+  const sitOpts = situations?.runOptions();
+  const opts = sitOpts || { ...defenseOptions(), noFlags: app.noFlags, seed: 1000 + app.runSeed, down: 1, togo: TOGO };
+  startRunWith(app.spec, opts);
 }
 
 function finishRun() {
@@ -316,8 +333,11 @@ const SHELL_WORDS = { 0: "no deep safety", 1: "one deep safety", 2: "two deep sa
 function showResult() {
   const { run } = app;
   const res = run.result || { kind: "incomplete", yards: 0, note: "Play ended." };
-  setText(dom.banner, res.note);
-  const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" || res.turnover ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
+  const sitOutcome = situations?.onRunFinished(run, app.spec) || null;
+  setText(dom.banner, sitOutcome ? sitOutcome.bannerText : res.note);
+  const tone = sitOutcome
+    ? sitOutcome.tone
+    : res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" || res.turnover ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
   dom.banner.className = `result-banner${tone}`;
 
   const { coverageName, disguised, shownShell } = run.coverageReveal;
@@ -325,6 +345,7 @@ function showResult() {
   const result = ["Result", `${res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
   // The banner has the result too, so what only the film can say goes first.
   const lines = [];
+  if (sitOutcome) lines.push(["Situation", sitOutcome.verdict.won ? "Won the down" : "Defense held"]);
   lines.push(...whatHeSaw(run, res));
   if (run.throwInfo && !run.throwInfo.throwaway) {
     const { type, targetId, why, sep } = run.throwInfo;
@@ -412,6 +433,29 @@ const pointer = wirePointer({
 const inspector = wireInspector({ edit });
 const ballPanel = wireBallPanel({ edit });
 plays = wirePlays({ library, show: showPlay });
+situations = createSituationsUi({
+  board,
+  refresh,
+  reset,
+  startCoachRun: (coachSpec, opts) => {
+    dom.reveal.checked = app.showReveal;
+    safely(() => startRunWith(coachSpec, opts));
+  },
+  syncHint,
+  syncDefenseControls: () => {
+    dom.coverage.value = app.coverage;
+    dom.defPersonnel.value = app.defPersonnel;
+    dom.boxTilt.value = String(Math.round(app.runCred * 100));
+    setText(dom.boxTiltVal, `${Math.round(app.runCred * 100)}%`);
+    dom.shell.checked = app.showShell;
+    for (const b of dom.rules) {
+      const active = (b.dataset.rules === "none") === app.noFlags;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-pressed", String(active));
+    }
+  },
+  redraw,
+});
 
 // A control reached with the Tab key keeps its own keys. One just clicked with
 // the mouse does not, so Space still runs the play after a click on the board's
@@ -449,7 +493,7 @@ const TOOL_KEYS = { 1: "select", 2: "route", 3: "motion", 4: "run", 5: "pitch" }
 
 function onKey(ev) {
   if (ev.key === "Tab") byKeyboard = true;
-  if (dom.modal.open || (ev.key === "Escape" && plays.dismiss())) return;
+  if (dom.modal.open || situations?.isModalOpen() || (ev.key === "Escape" && plays.dismiss())) return;
   if (isTyping(ev.target, ev.code) || app.gesture || ev.altKey) return;
   const design = app.mode === "design";
   const key = ev.key.toLowerCase();
@@ -598,9 +642,14 @@ window.__playbookDebug = {
     showCoverageReveal: app.showReveal,
   }),
   getPlay: () => clonePlay(app.spec),
+  getSituation: () => situations.debugState(),
+  enterSituation: (id) => situations.enterSituation(id),
+  exitSituation: () => situations.exitSituation(),
+  openSituations: () => situations.openPicker(),
+  openCompare: () => situations.openCompare(),
   fieldToCanvasPoint: (dx, dy) => {
     const rect = dom.canvas.getBoundingClientRect();
-    return { x: rect.left + screenX(board.vp, BALL_X + dx), y: rect.top + screenY(board.vp, LOS + dy) };
+    return { x: rect.left + screenX(board.vp, app.ballX + dx), y: rect.top + screenY(board.vp, app.los + dy) };
   },
 };
 

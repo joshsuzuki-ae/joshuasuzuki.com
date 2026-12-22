@@ -1,0 +1,716 @@
+import { teamByCode } from "../../../qb/js/render/teams.js";
+import { checkPlayLegality } from "../sim/nfl-rules.js";
+import { createSandboxPlay, runSandboxPlay } from "../sim/runner.js";
+import {
+  COMPARISON_SEED_BASE,
+  COMPARISON_SNAPS,
+  REAL_SITUATIONS,
+  comparisonSeeds,
+  formatDownDistance,
+  judgeSituationPlay,
+  situationById,
+  situationCoverageName,
+  situationRunOptions,
+  summarizeResults,
+} from "../sim/situations.js";
+import { renderPlayFieldSvg, renderRateBarSvg, renderTeamChipSvg } from "../render/compare-svg.js";
+import { $, app, BALL_X, LOS, TOGO, setHidden, setText } from "./state.js";
+
+const CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "goal-line", label: "Goal Line" },
+  { id: "4th-short", label: "4th & Short" },
+  { id: "last-seconds", label: "Last Seconds" },
+];
+
+const CATEGORY_LABEL = {
+  "goal-line": "Goal Line",
+  "4th-short": "4th & Short",
+  "last-seconds": "Last Seconds",
+};
+
+const PERSONNEL_LABEL = {
+  base: "Base 4-3",
+  nickel: "Nickel (5 DB)",
+  dime: "Dime (6 DB)",
+};
+
+function el(tag, className = "", text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null) node.textContent = String(text);
+  return node;
+}
+
+function pct(rate) {
+  return Math.round((Number(rate) || 0) * 100);
+}
+
+function signedYds(y) {
+  const n = Number(y) || 0;
+  return `${n >= 0 ? "+" : ""}${n.toFixed(1)} yds`;
+}
+
+function shortGoal(sit) {
+  return sit.winKind === "td" ? "Need: TD" : `Need: 1st Down (${sit.togo}+ yds)`;
+}
+
+function baseSeedFor(sit) {
+  const idx = REAL_SITUATIONS.findIndex((s) => s.id === sit.id);
+  return COMPARISON_SEED_BASE + (idx >= 0 ? idx * 1009 : 0);
+}
+
+export function createSituationsUi({
+  board,
+  refresh,
+  reset,
+  startCoachRun,
+  syncHint,
+  syncDefenseControls,
+  redraw,
+}) {
+  const dom = {
+    shell: $(".app"),
+    openBtn: $("[data-situations-btn]"),
+    bar: $("[data-sit-bar]"),
+    barTeams: $("[data-sit-bar-teams]"),
+    barClock: $("[data-sit-bar-clock]"),
+    barSpot: $("[data-sit-bar-spot]"),
+    barGoal: $("[data-sit-bar-goal]"),
+    barSwitch: $("[data-sit-switch]"),
+    barCompare: $("[data-sit-open-cmp]"),
+    barExit: $("[data-sit-exit]"),
+    defHint: $("[data-sit-def-hint]"),
+    replayCompare: $("[data-sit-compare]"),
+    pickerModal: $("[data-sit-modal]"),
+    pickerClose: $("[data-sit-modal-close]"),
+    pickerTabs: $("[data-sit-tabs]"),
+    pickerGrid: $("[data-sit-grid]"),
+    pickerExit: $("[data-sit-modal-exit]"),
+    cmpModal: $("[data-cmp-modal]"),
+    cmpClose: $("[data-cmp-close]"),
+    cmpTitle: $("[data-cmp-title]"),
+    cmpMeta: $("[data-cmp-meta]"),
+    cmpVerdict: $("[data-cmp-verdict]"),
+    cmpDefReveal: $("[data-cmp-def-reveal]"),
+    cmpPlayerName: $("[data-cmp-player-name]"),
+    cmpPlayerField: $("[data-cmp-player-field]"),
+    cmpPlayerSnap: $("[data-cmp-player-snap]"),
+    cmpPlayerStats: $("[data-cmp-player-stats]"),
+    cmpCoachName: $("[data-cmp-coach-name]"),
+    cmpCoachField: $("[data-cmp-coach-field]"),
+    cmpCoachNote: $("[data-cmp-coach-note]"),
+    cmpCoachStats: $("[data-cmp-coach-stats]"),
+    cmpRealBadge: $("[data-cmp-real-badge]"),
+    cmpRealMeta: $("[data-cmp-real-meta]"),
+    cmpRealSummary: $("[data-cmp-real-summary]"),
+    cmpSimProgress: $("[data-cmp-progress]"),
+    cmpTweak: $("[data-cmp-tweak]"),
+    cmpWatchCoach: $("[data-cmp-watch-coach]"),
+    cmpSwitch: $("[data-cmp-switch]"),
+    cmpDone: $("[data-cmp-done]"),
+  };
+
+  let activeId = null;
+  let activeCategory = "all";
+  let freeLabBackup = null;
+  let pickerOpen = false;
+  let compareOpen = false;
+  let attemptCount = 0;
+  let lastLiveSeed = 0;
+  let lastRunData = null; // { sitId, playerSpec, run, verdict, comparison }
+  let compareJobId = 0;
+  let compareRaf = 0;
+  let openTimer = 0;
+  const triedIds = new Set();
+
+  function active() {
+    return activeId ? situationById(activeId) : null;
+  }
+
+  function cancelJobs() {
+    if (openTimer) {
+      clearTimeout(openTimer);
+      openTimer = 0;
+    }
+    if (compareRaf) {
+      cancelAnimationFrame(compareRaf);
+      compareRaf = 0;
+    }
+    compareJobId += 1;
+  }
+
+  function showDialog(modal, kind) {
+    if (!modal) return;
+    if (kind === "picker") pickerOpen = true;
+    else compareOpen = true;
+    try {
+      if (typeof modal.showModal === "function") modal.showModal();
+    } catch (_) {
+      // Already open or stubbed DOM in tests
+    }
+  }
+
+  function closeDialog(modal, kind) {
+    if (kind === "picker") pickerOpen = false;
+    else compareOpen = false;
+    try {
+      if (typeof modal?.close === "function") modal.close();
+    } catch (_) {
+      // Stubbed DOM
+    }
+  }
+
+  function buildMatchupHeader(sit, compact = false) {
+    const offTeam = teamByCode(sit.offense);
+    const defTeam = teamByCode(sit.defense);
+    const wrap = el("span", compact ? "sit-score-inline" : "sit-score-row");
+    wrap.append(
+      renderTeamChipSvg(sit.offense, offTeam),
+      el("span", "sit-score-num", String(sit.offenseScore)),
+      el("span", "sit-score-dash", "–"),
+      el("span", "sit-score-num", String(sit.defenseScore)),
+      renderTeamChipSvg(sit.defense, defTeam)
+    );
+    return wrap;
+  }
+
+  function renderPickerTabs() {
+    const counts = { all: REAL_SITUATIONS.length };
+    for (const s of REAL_SITUATIONS) {
+      for (const c of s.categories || []) counts[c] = (counts[c] || 0) + 1;
+    }
+    dom.pickerTabs.replaceChildren(
+      ...CATEGORIES.map((cat) => {
+        const btn = el("button", `sit-tab${activeCategory === cat.id ? " is-active" : ""}`, `${cat.label} (${counts[cat.id] || 0})`);
+        btn.type = "button";
+        btn.dataset.sitCat = cat.id;
+        btn.setAttribute("aria-pressed", String(activeCategory === cat.id));
+        btn.addEventListener("click", () => {
+          activeCategory = cat.id;
+          renderPickerTabs();
+          renderPickerGrid();
+        });
+        return btn;
+      })
+    );
+  }
+
+  function renderPickerGrid() {
+    const list = activeCategory === "all"
+      ? REAL_SITUATIONS
+      : REAL_SITUATIONS.filter((s) => (s.categories || []).includes(activeCategory));
+
+    dom.pickerGrid.replaceChildren(
+      ...list.map((sit) => {
+        const card = el("button", `sit-card${sit.id === activeId ? " is-current" : ""}`);
+        card.type = "button";
+        card.dataset.sitId = sit.id;
+
+        const top = el("div", "sit-card-top");
+        top.append(el("span", "sit-card-game", `${sit.game} · ${sit.date}`));
+        for (const c of sit.categories || []) {
+          top.append(el("span", "sit-card-cat", CATEGORY_LABEL[c] || c));
+        }
+        if (triedIds.has(sit.id)) top.append(el("span", "sit-card-tried", "Played"));
+
+        const scoreLine = el("div", "sit-card-scoreline");
+        scoreLine.append(
+          buildMatchupHeader(sit, false),
+          el("span", "sit-card-clock", `${sit.quarter} · ${sit.clock}`)
+        );
+
+        const spotLine = el("div", "sit-card-spotline");
+        spotLine.append(
+          el("strong", "sit-card-down", `${formatDownDistance(sit.down, sit.togo, sit.los)} · ${sit.spotLabel}`),
+          el("span", "sit-card-goal", shortGoal(sit))
+        );
+
+        const stakes = el("p", "sit-card-stakes", sit.stakes);
+
+        card.append(top, scoreLine, spotLine, stakes);
+        card.addEventListener("click", () => {
+          enterSituation(sit.id);
+          closeDialog(dom.pickerModal, "picker");
+        });
+        return card;
+      })
+    );
+    setHidden(dom.pickerExit, !activeId);
+  }
+
+  function syncHud() {
+    const sit = active();
+    const inSit = !!sit;
+    dom.shell.classList.toggle("is-situation", inSit);
+    dom.openBtn.classList.toggle("is-active", inSit);
+    setHidden(dom.bar, !inSit);
+    setHidden(dom.defHint, !inSit);
+
+    if (!sit) {
+      setHidden(dom.barCompare, true);
+      setHidden(dom.replayCompare, true);
+      return;
+    }
+
+    dom.barTeams.replaceChildren(buildMatchupHeader(sit, true));
+    setText(dom.barClock, `${sit.quarter} ${sit.clock}`);
+    setText(dom.barSpot, `${formatDownDistance(sit.down, sit.togo, sit.los)} · ${sit.spotLabel}`);
+    setText(dom.barGoal, shortGoal(sit));
+
+    const persText = PERSONNEL_LABEL[sit.defSetup.defPersonnel] || sit.defSetup.defPersonnel;
+    setText(dom.defHint, `${persText} lined up · Call hidden · Strict NFL`);
+
+    const hasResult = !!(lastRunData && lastRunData.sitId === sit.id);
+    setHidden(dom.barCompare, !hasResult);
+    setHidden(dom.replayCompare, !hasResult);
+  }
+
+  function enterSituation(id) {
+    const sit = situationById(id);
+    if (!sit) return;
+    cancelJobs();
+
+    if (!activeId) {
+      freeLabBackup = {
+        coverage: app.coverage,
+        defPersonnel: app.defPersonnel,
+        runCred: app.runCred,
+        noFlags: app.noFlags,
+        showShell: app.showShell,
+      };
+    }
+
+    activeId = sit.id;
+    attemptCount = 0;
+    lastRunData = null;
+    app.situationId = sit.id;
+    app.watchingCoach = false;
+    app.coachSpec = null;
+    app.coachLegality = null;
+    app.los = sit.los;
+    app.togo = sit.togo;
+    app.down = sit.down;
+    app.ballX = sit.ballX;
+    app.showShell = true;
+    app.noFlags = false;
+
+    reset();
+    board.setSpot({ ballX: sit.ballX, los: sit.los, togo: sit.togo });
+    syncHud();
+    refresh();
+    syncHint();
+  }
+
+  function exitSituation() {
+    if (!activeId) return;
+    cancelJobs();
+    closeDialog(dom.pickerModal, "picker");
+    closeDialog(dom.cmpModal, "compare");
+
+    activeId = null;
+    lastRunData = null;
+    app.situationId = null;
+    app.watchingCoach = false;
+    app.coachSpec = null;
+    app.coachLegality = null;
+    app.los = LOS;
+    app.togo = TOGO;
+    app.down = 1;
+    app.ballX = BALL_X;
+
+    if (freeLabBackup) {
+      app.coverage = freeLabBackup.coverage;
+      app.defPersonnel = freeLabBackup.defPersonnel;
+      app.runCred = freeLabBackup.runCred;
+      app.noFlags = freeLabBackup.noFlags;
+      app.showShell = freeLabBackup.showShell;
+      freeLabBackup = null;
+      syncDefenseControls();
+    }
+
+    reset();
+    board.setSpot({ ballX: BALL_X, los: LOS, togo: TOGO });
+    syncHud();
+    refresh();
+    syncHint();
+  }
+
+  function defenseOptions() {
+    const sit = active();
+    if (!sit) return null;
+    return {
+      coverage: sit.defSetup.coverageKey,
+      defPersonnel: sit.defSetup.defPersonnel,
+      disguise: sit.defSetup.disguise || "none",
+      runCred: sit.defSetup.runCred,
+      los: sit.los,
+      ballX: sit.ballX,
+    };
+  }
+
+  function runOptions() {
+    const sit = active();
+    if (!sit) return null;
+    attemptCount += 1;
+    lastLiveSeed = (baseSeedFor(sit) + (attemptCount - 1) * 9973) >>> 0;
+    return situationRunOptions(sit, lastLiveSeed);
+  }
+
+  function renderStatsBlock(container, summary, tone, doneCount, totalCount) {
+    if (!summary || !doneCount) {
+      container.replaceChildren(el("div", "cmp-stat-pending", `Running ${totalCount}-snap matchup…`));
+      return;
+    }
+    const ratePct = pct(summary.winRate);
+    const headline = el("div", "cmp-stat-head");
+    headline.append(
+      el("span", "cmp-stat-pct", `${ratePct}%`),
+      el("span", "cmp-stat-frac", `${summary.wins} / ${summary.snaps} snaps won`)
+    );
+
+    const barWrap = el("div", "cmp-stat-bar");
+    barWrap.append(renderRateBarSvg(ratePct, tone));
+
+    const meta = el("div", "cmp-stat-meta");
+    meta.append(
+      el("span", "", `Avg: ${signedYds(summary.avgYards)}`),
+      el("span", "", `TDs: ${summary.tds}`),
+      el("span", "", `TOs: ${summary.turnovers}`)
+    );
+
+    container.replaceChildren(headline, barWrap, meta);
+  }
+
+  function buildShellDefenders(sit, spec) {
+    try {
+      const preview = createSandboxPlay(spec, { ...situationRunOptions(sit, baseSeedFor(sit)), noFlags: true });
+      return (preview.defense || []).map((d) => ({
+        x: d.show?.x ?? d.x,
+        y: d.show?.y ?? d.y,
+        pos: d.pos || d.role,
+        role: d.role,
+      }));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function populateComparisonModal(data) {
+    const sit = situationById(data.sitId);
+    if (!sit) return;
+    const offTeam = teamByCode(sit.offense);
+    const defTeam = teamByCode(sit.defense);
+    const covName = situationCoverageName(sit);
+
+    setText(dom.cmpTitle, sit.title);
+    dom.cmpMeta.replaceChildren(
+      buildMatchupHeader(sit, true),
+      el("span", "cmp-meta-sep", "·"),
+      el("span", "", `${sit.quarter} ${sit.clock}`),
+      el("span", "cmp-meta-sep", "·"),
+      el("span", "", `${formatDownDistance(sit.down, sit.togo, sit.los)} at ${sit.spotLabel}`),
+      el("span", "cmp-meta-sep", "·"),
+      el("span", "cmp-meta-goal", sit.winLabel)
+    );
+
+    dom.cmpVerdict.className = `cmp-verdict ${data.verdict.won ? "is-win" : "is-loss"}`;
+    setText(dom.cmpVerdict, `${data.verdict.badge} — ${data.verdict.reason}`);
+
+    dom.cmpDefReveal.replaceChildren(
+      el("strong", "", "Defense revealed: "),
+      document.createTextNode(covName),
+      el("span", "cmp-drawing-note", `· ${sit.defSetup.lookNote}`)
+    );
+
+    const playerDef = buildShellDefenders(sit, data.playerSpec);
+    const coachDef = buildShellDefenders(sit, sit.coach.play);
+
+    setText(dom.cmpPlayerName, `Your Play · ${data.playerSpec.name || "Untitled Play"}`);
+    dom.cmpPlayerField.replaceChildren(
+      renderPlayFieldSvg({
+        spec: data.playerSpec,
+        shellDefense: playerDef,
+        los: sit.los,
+        togo: sit.togo,
+        ballX: sit.ballX,
+        offenseTeam: offTeam,
+        defenseTeam: defTeam,
+        title: `Your play diagram: ${data.playerSpec.name || "Untitled Play"}`,
+      })
+    );
+    setText(dom.cmpPlayerSnap, `Your live snap: ${data.verdict.reason}`);
+
+    setText(dom.cmpCoachName, `${sit.coach.name} · ${sit.coach.callName}`);
+    dom.cmpCoachField.replaceChildren(
+      renderPlayFieldSvg({
+        spec: sit.coach.play,
+        shellDefense: coachDef,
+        los: sit.los,
+        togo: sit.togo,
+        ballX: sit.ballX,
+        offenseTeam: offTeam,
+        defenseTeam: defTeam,
+        title: `Coach's real call diagram: ${sit.coach.callName}`,
+      })
+    );
+
+    if (sit.coach.drawingNote) {
+      dom.cmpCoachNote.replaceChildren(
+        el("span", "cmp-drawing-tag", "Our drawing"),
+        el("span", "cmp-drawing-note", sit.coach.drawingNote)
+      );
+      setHidden(dom.cmpCoachNote, false);
+    } else {
+      dom.cmpCoachNote.replaceChildren();
+      setHidden(dom.cmpCoachNote, true);
+    }
+
+    dom.cmpRealBadge.className = `cmp-real-badge ${sit.coach.worked ? "is-worked" : "is-failed"}`;
+    setText(dom.cmpRealBadge, sit.coach.worked ? "WORKED IN REAL LIFE" : "FAILED IN REAL LIFE");
+    setText(dom.cmpRealMeta, `${sit.date} · ${sit.game} · ${sit.coach.name}`);
+    setText(dom.cmpRealSummary, sit.coach.realSummary);
+
+    const cmp = data.comparison;
+    renderStatsBlock(dom.cmpPlayerStats, cmp?.player, cmp?.player?.winRate >= (cmp?.coach?.winRate || 0) ? "win" : "player", cmp?.done || 0, COMPARISON_SNAPS);
+    renderStatsBlock(dom.cmpCoachStats, cmp?.coach, "coach", cmp?.done || 0, COMPARISON_SNAPS);
+    if (cmp?.complete) {
+      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
+    } else {
+      setText(dom.cmpSimProgress, `Simulating ${cmp?.done || 0} / ${COMPARISON_SNAPS} snaps against ${covName}…`);
+    }
+  }
+
+  function startComparisonBatch(data) {
+    const sit = situationById(data.sitId);
+    if (!sit) return;
+    cancelJobs();
+    const jobId = compareJobId;
+    const seeds = comparisonSeeds(COMPARISON_SNAPS);
+    const playerRuns = [];
+    const coachRuns = [];
+    const playerLegal = checkPlayLegality(data.playerSpec).legal;
+    let idx = 0;
+
+    data.comparison = {
+      snaps: COMPARISON_SNAPS,
+      done: 0,
+      complete: false,
+      player: null,
+      coach: null,
+    };
+
+    const step = () => {
+      if (jobId !== compareJobId) return;
+      const chunkEnd = Math.min(seeds.length, idx + 2);
+      for (; idx < chunkEnd; idx++) {
+        const seed = seeds[idx];
+        const opts = situationRunOptions(sit, seed);
+        playerRuns.push({ ...runSandboxPlay(data.playerSpec, opts), seed });
+        coachRuns.push({ ...runSandboxPlay(sit.coach.play, opts), seed });
+      }
+      const playerSummary = summarizeResults(sit, playerRuns, playerLegal);
+      const coachSummary = summarizeResults(sit, coachRuns, true);
+      data.comparison = {
+        snaps: COMPARISON_SNAPS,
+        done: idx,
+        complete: idx >= seeds.length,
+        player: playerSummary,
+        coach: coachSummary,
+      };
+
+      if (compareOpen && lastRunData === data) {
+        const covName = situationCoverageName(sit);
+        renderStatsBlock(
+          dom.cmpPlayerStats,
+          playerSummary,
+          playerSummary.winRate >= coachSummary.winRate ? "win" : "player",
+          idx,
+          COMPARISON_SNAPS
+        );
+        renderStatsBlock(dom.cmpCoachStats, coachSummary, "coach", idx, COMPARISON_SNAPS);
+        setText(
+          dom.cmpSimProgress,
+          data.comparison.complete
+            ? `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`
+            : `Simulating ${idx} / ${COMPARISON_SNAPS} snaps against ${covName}…`
+        );
+      }
+
+      if (!data.comparison.complete) {
+        compareRaf = requestAnimationFrame(step);
+      } else {
+        compareRaf = 0;
+      }
+    };
+
+    compareRaf = requestAnimationFrame(step);
+  }
+
+  function openCompare() {
+    if (!lastRunData) return;
+    populateComparisonModal(lastRunData);
+    showDialog(dom.cmpModal, "compare");
+    if (!lastRunData.comparison || !lastRunData.comparison.complete) {
+      startComparisonBatch(lastRunData);
+    }
+  }
+
+  function openPicker() {
+    renderPickerTabs();
+    renderPickerGrid();
+    showDialog(dom.pickerModal, "picker");
+  }
+
+  function onRunFinished(run, spec) {
+    const sit = active();
+    if (!sit) return null;
+
+    const verdict = judgeSituationPlay(sit, run?.result);
+    if (app.watchingCoach) {
+      return {
+        bannerText: `Coach's call (${sit.coach.callName}): ${verdict.won ? "CONVERTED" : "STOPPED"} — ${verdict.reason}`,
+        tone: verdict.won ? " is-good" : " is-bad",
+        verdict,
+      };
+    }
+
+    triedIds.add(sit.id);
+    const data = {
+      sitId: sit.id,
+      playerSpec: structuredClone(spec),
+      run,
+      verdict,
+      comparison: null,
+    };
+    lastRunData = data;
+    syncHud();
+    startComparisonBatch(data);
+
+    openTimer = setTimeout(() => {
+      openTimer = 0;
+      if (activeId === sit.id && app.mode === "replay" && !app.watchingCoach && lastRunData === data) {
+        populateComparisonModal(data);
+        showDialog(dom.cmpModal, "compare");
+      }
+    }, 620);
+
+    return {
+      bannerText: `${verdict.badge} — ${verdict.reason}`,
+      tone: verdict.won ? " is-good" : " is-bad",
+      verdict,
+    };
+  }
+
+  function onBeforeReset() {
+    if (openTimer) {
+      clearTimeout(openTimer);
+      openTimer = 0;
+    }
+    if (app.watchingCoach) {
+      app.watchingCoach = false;
+      app.coachSpec = null;
+      app.coachLegality = null;
+      board.specChanged();
+    }
+  }
+
+  function isModalOpen() {
+    return pickerOpen || compareOpen;
+  }
+
+  function closeAll() {
+    if (pickerOpen) closeDialog(dom.pickerModal, "picker");
+    if (compareOpen) closeDialog(dom.cmpModal, "compare");
+  }
+
+  function debugState() {
+    const sit = active();
+    return {
+      situationId: activeId,
+      title: sit?.title || null,
+      los: app.los,
+      togo: app.togo,
+      down: app.down,
+      pickerOpen,
+      compareOpen,
+      watchingCoach: app.watchingCoach,
+      lastVerdict: lastRunData?.verdict || null,
+      comparison: lastRunData?.comparison
+        ? {
+            snaps: lastRunData.comparison.snaps,
+            done: lastRunData.comparison.done,
+            complete: lastRunData.comparison.complete,
+            player: lastRunData.comparison.player,
+            coach: lastRunData.comparison.coach,
+          }
+        : null,
+    };
+  }
+
+  dom.openBtn.addEventListener("click", openPicker);
+  dom.barSwitch.addEventListener("click", openPicker);
+  dom.barCompare.addEventListener("click", openCompare);
+  dom.barExit.addEventListener("click", exitSituation);
+  dom.replayCompare.addEventListener("click", openCompare);
+
+  dom.pickerClose.addEventListener("click", () => closeDialog(dom.pickerModal, "picker"));
+  dom.pickerExit.addEventListener("click", exitSituation);
+  dom.pickerModal.addEventListener("close", () => {
+    pickerOpen = false;
+  });
+  dom.pickerModal.addEventListener("click", (ev) => {
+    if (ev.target === dom.pickerModal) closeDialog(dom.pickerModal, "picker");
+  });
+
+  dom.cmpClose.addEventListener("click", () => closeDialog(dom.cmpModal, "compare"));
+  dom.cmpDone.addEventListener("click", () => closeDialog(dom.cmpModal, "compare"));
+  dom.cmpModal.addEventListener("close", () => {
+    compareOpen = false;
+  });
+  dom.cmpModal.addEventListener("click", (ev) => {
+    if (ev.target === dom.cmpModal) closeDialog(dom.cmpModal, "compare");
+  });
+
+  dom.cmpTweak.addEventListener("click", () => {
+    closeDialog(dom.cmpModal, "compare");
+    reset();
+  });
+
+  dom.cmpSwitch.addEventListener("click", () => {
+    closeDialog(dom.cmpModal, "compare");
+    openPicker();
+  });
+
+  dom.cmpWatchCoach.addEventListener("click", () => {
+    const sit = active();
+    if (!sit) return;
+    closeDialog(dom.cmpModal, "compare");
+    app.watchingCoach = true;
+    app.coachSpec = structuredClone(sit.coach.play);
+    app.coachLegality = checkPlayLegality(app.coachSpec);
+    app.showReveal = true;
+    board.specChanged();
+    const opts = situationRunOptions(sit, lastLiveSeed || baseSeedFor(sit));
+    startCoachRun(app.coachSpec, opts);
+    redraw();
+  });
+
+  syncHud();
+
+  return {
+    active,
+    shellSeed: () => (active() ? baseSeedFor(active()) : 1),
+    defenseOptions,
+    runOptions,
+    openPicker,
+    openCompare,
+    enterSituation,
+    exitSituation,
+    onRunFinished,
+    onBeforeReset,
+    isModalOpen,
+    closeAll,
+    debugState,
+  };
+}

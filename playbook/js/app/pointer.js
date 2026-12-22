@@ -6,7 +6,7 @@ import { hasSteps, holdersOf, keepAsDrawn, pointOn, lineOf, redrawerOf } from ".
 import { canCarry, giveBall, isOut, joinReads, runnerOf } from "./assign.js";
 import { wirePitch } from "./pitch-tool.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, stepSpot, takenSpots } from "./grid.js";
-import { app, BALL_X, LOS, motionStep, pathPoints, selectedPlayer } from "./state.js";
+import { app, motionStep, pathPoints, selectedPlayer } from "./state.js";
 
 const REACH = { mouse: { player: 16, dot: 13, drag: 3 }, touch: { player: 26, dot: 24, drag: 7 } };
 const OTHER_MAN = 14;
@@ -44,8 +44,8 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     let best = null;
     let bestD = Infinity;
     app.spec.players.forEach((p, i) => {
-      const x = app.mode === "design" ? BALL_X + p.align.dx : scene.x[i];
-      const y = app.mode === "design" ? LOS + p.align.dy : scene.y[i];
+      const x = app.mode === "design" ? app.ballX + p.align.dx : scene.x[i];
+      const y = app.mode === "design" ? app.los + p.align.dy : scene.y[i];
       const d = Math.hypot(screenX(vp, x) - pt.x, screenY(vp, y) - pt.y);
       if (d <= bestD && d < limitFor(p)) {
         bestD = d;
@@ -61,7 +61,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     let bestD = limit;
     for (const kind of kinds) {
       (pathPoints(id, kind) || []).forEach((q, idx) => {
-        const d = Math.hypot(screenX(vp, BALL_X + q.dx) - pt.x, screenY(vp, LOS + q.dy) - pt.y);
+        const d = Math.hypot(screenX(vp, app.ballX + q.dx) - pt.x, screenY(vp, app.los + q.dy) - pt.y);
         if (d <= bestD) {
           bestD = d;
           best = { playerId: id, kind, idx, d };
@@ -111,7 +111,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   // just drawn. The dots of an older path, which it replaces, do not count.
   function under(pt) {
     const moving = app.tool === "select";
-    const y = fieldY(vp, pt.y) - LOS;
+    const y = fieldY(vp, pt.y) - app.los;
     const player = nearestPlayer(pt, moving ? () => reach().player : (p) => reachWhileDrawing(p, y));
     const dot = moving ? nearestDot(pt, reach().dot, ["route", "run", "motion"]) : isLive() ? nearestDot(pt, Math.max(8, Math.min(reach().dot, vp.scale * 0.9)), [app.tool]) : null;
     if (dot && (!player || dot.d <= player.d)) return { dot };
@@ -141,8 +141,8 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       {
         kind: "player",
         playerId,
-        grabX: fieldX(vp, pt.x) - BALL_X - p.align.dx,
-        grabY: fieldY(vp, pt.y) - LOS - p.align.dy,
+        grabX: fieldX(vp, pt.x) - app.ballX - p.align.dx,
+        grabY: fieldY(vp, pt.y) - app.los - p.align.dy,
         fromDx: p.align.dx,
         fromDy: p.align.dy,
         starts: routeStarts(app.spec),
@@ -172,9 +172,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   }
 
   function fieldPoint(pt, kind) {
-    const dx = round1(clamp(fieldX(vp, pt.x) - BALL_X, -25, 25));
-    const dy = round1(fieldY(vp, pt.y) - LOS);
-    return kind === "motion" ? { dx, dy: clamp(dy, -11, -0.8) } : { dx, dy: clamp(dy, -10, Math.min(60, vp.yMax - LOS - 0.5)) };
+    const dx = round1(clamp(fieldX(vp, pt.x) - app.ballX, -25, 25));
+    const dy = round1(fieldY(vp, pt.y) - app.los);
+    const maxDy = Math.min(60, Math.min(109.2, vp.yMax) - app.los - 0.5);
+    return kind === "motion" ? { dx, dy: clamp(dy, -11, -0.8) } : { dx, dy: clamp(dy, -10, maxDy) };
   }
 
   function newPoint(kind, spot, first) {
@@ -290,7 +291,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (g.kind === "player") {
       const p = app.spec.players.find((q) => q.id === g.playerId);
       app.movingId = p.id;
-      const spot = nearestSpot(fieldX(vp, g.x) - BALL_X - g.grabX, fieldY(vp, g.y) - LOS - g.grabY, g.taken, { held: p.align });
+      const spot = nearestSpot(fieldX(vp, g.x) - app.ballX - g.grabX, fieldY(vp, g.y) - app.los - g.grabY, g.taken, { held: p.align });
       if (!spot || (spot.dx === p.align.dx && spot.dy === p.align.dy)) return;
       board.startGlide(p, now);
       placePlayer(app.spec, p, spot, g.starts);

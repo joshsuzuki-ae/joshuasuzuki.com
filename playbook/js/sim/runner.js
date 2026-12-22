@@ -94,6 +94,14 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
   const numbering = numberCustomReceivers(state.offense, state.ballX, state.qb.id, state.noFlags);
   state.numbering = numbering;
   state.zones = buildZones(state.ballX, numbering.strong);
+  if (state.los > GOAL_OPP - 18) {
+    const maxDepth = Math.max(4, END_LINE_OPP - 1.5 - state.los);
+    for (const z of Object.values(state.zones)) {
+      z.ld = Math.min(z.ld, maxDepth);
+      z.d1 = Math.min(z.d1, maxDepth);
+      z.d0 = Math.min(z.d0, Math.max(0, z.d1 - 1));
+    }
+  }
 
   const rosterSpec = defenseRoster(defPersonnel);
   state.defense = [];
@@ -159,11 +167,14 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
   const trueItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.truePre.x, y: d.truePre.y }));
   separateDefenders(showItems, { ballX: state.ballX, los: state.los });
   separateDefenders(trueItems, { ballX: state.ballX, los: state.los });
+  const maxDefY = state.los > GOAL_OPP - 18 ? END_LINE_OPP - 1.2 : Infinity;
   for (let i = 0; i < state.defense.length; i++) {
-    state.defense[i].show = { x: showItems[i].x, y: showItems[i].y };
-    state.defense[i].truePre = { x: trueItems[i].x, y: trueItems[i].y };
+    const sy = Math.min(showItems[i].y, maxDefY);
+    const ty = Math.min(trueItems[i].y, maxDefY);
+    state.defense[i].show = { x: showItems[i].x, y: sy };
+    state.defense[i].truePre = { x: trueItems[i].x, y: ty };
     state.defense[i].x = showItems[i].x;
-    state.defense[i].y = showItems[i].y;
+    state.defense[i].y = sy;
   }
   if (disguised) separateTellPaths(state.defense, { ballX: state.ballX, los: state.los, fake: !!call.fake });
 
@@ -250,7 +261,7 @@ export function createSandboxPlay(rawSpec, options = {}) {
   const spec = normalizePlay(rawSpec);
   const seed = options.seed ?? 101;
   const rng = createRng(seed);
-  const los = clamp(options.los ?? 30, 5, GOAL_OPP - 5);
+  const los = clamp(options.los ?? 30, 5, GOAL_OPP - 1);
   const ballX = clamp(options.ballX ?? CENTER_X, 14, FIELD_WIDTH - 14);
   const down = options.down ?? 1;
   const togo = Math.min(options.togo ?? 10, GOAL_OPP - los);
