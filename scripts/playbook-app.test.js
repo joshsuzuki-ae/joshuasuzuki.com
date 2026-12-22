@@ -1,6 +1,7 @@
 // Headless tests for what the Playbook Designer page does around the
-// simulation: the whole-yard grid, playback speed, saving, reading plays that
-// come from outside, the read order, and the list of files it loads early.
+// simulation: the whole-yard grid, playback speed, how much the board redraws,
+// saving, reading plays that come from outside, the read order, and the list of
+// files it loads early.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,6 +15,8 @@ import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, 
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
 import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
 import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
+import { createBoard } from "../playbook/js/render/board.js";
+import { fieldY, screenY } from "../playbook/js/render/viewport.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
@@ -128,6 +131,67 @@ test("Playback: every picture is new, and the replay passes through each taped f
   }
   assert.equal(at, end);
   assert.ok(steps > 60);
+});
+
+// A canvas that only counts the pictures and the big rectangles put on it.
+function fakeCanvas() {
+  const calls = { drawImage: 0, fillRect: 0 };
+  const plain = { measureText: (text) => ({ width: text.length * 6 }) };
+  const ctx = new Proxy(plain, {
+    get: (t, k) => (k in t ? t[k] : k in calls ? () => void calls[k]++ : () => {}),
+    set: (t, k, v) => ((t[k] = v), true),
+  });
+  const canvas = { width: 0, height: 0, style: {}, calls, getContext: () => ctx };
+  plain.canvas = canvas;
+  return canvas;
+}
+
+test("Board: one canvas, grass drawn only when the view moves, and Reset puts the view back at once", (t) => {
+  const made = [];
+  globalThis.document = { createElement: () => (made.push(fakeCanvas()), made[made.length - 1]) };
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const top = fakeCanvas();
+  const board = createBoard(top, { ballX: 26.65, los: 30, togo: 10 });
+  const back = made[0];
+  const spec = starterPlays()[0];
+  const ui = { selectedId: spec.players[7].id, vertex: null, armed: null, pen: null, movingId: null, touch: false };
+  const scene = createScene();
+  const view = { mode: "design", spec, legality: checkPlayLegality(spec), shell: null, run: null, scene, reveal: false, ui };
+  board.resize(1000, 700, 2);
+  board.draw(view, 0);
+  const grass = back.calls.fillRect;
+  assert.ok(grass > 0);
+
+  ui.movingId = ui.selectedId;
+  for (let i = 1; i <= 5; i++) {
+    board.startGlide(spec.players[7], i * 100);
+    spec.players[7].align.dx -= 1;
+    board.specChanged();
+    board.draw(view, i * 100 + 20);
+  }
+  assert.equal(back.calls.fillRect, grass, "moving a man does not redraw the grass");
+
+  ui.movingId = null;
+  const run = createSandboxPlay(spec, { ...SETUP, coverage: "cover1", seed: 3 });
+  const live = createLiveRun(run);
+  Object.assign(view, { mode: "live", run });
+  board.runChanged();
+  liveScene(live, scene);
+  board.draw(view, 1000);
+  const rest = screenY(board.vp, 30);
+  scene.ballY = 75;
+  board.draw(view, 1016);
+  assert.ok(screenY(board.vp, 30) > rest + 100, "the view follows a long gain");
+  board.runChanged();
+  assert.equal(screenY(board.vp, 30), rest);
+  assert.ok(Math.abs(fieldY(board.vp, rest) - 30) < 1e-9, "a press before the next frame lands where it looks");
+
+  const html = fs.readFileSync(path.join(ROOT, "playbook/index.html"), "utf8");
+  assert.equal(html.match(/<canvas/g).length, 1, "every canvas on the page costs time in every frame");
 });
 
 test("Reading a play: anything broken is refused with a sentence and nothing half read", () => {

@@ -42,10 +42,7 @@ const dom = {
   modal: $("[data-json-modal]"),
 };
 
-const board = createBoard(
-  { field: $("[data-layer-field]"), under: $("[data-layer-under]"), chalk: $("[data-layer-chalk]"), top: dom.canvas },
-  { ballX: BALL_X, los: LOS, togo: TOGO }
-);
+const board = createBoard(dom.canvas, { ballX: BALL_X, los: LOS, togo: TOGO });
 const scene = createScene();
 const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, touch: false };
 const view = { mode: "design", spec: null, legality: null, shell: null, run: null, scene, reveal: false, ui };
@@ -86,7 +83,6 @@ function paint(now) {
   ui.pen = app.pen;
   ui.movingId = app.movingId;
   ui.touch = app.touch;
-  dom.stage.classList.toggle("is-moving", !!app.movingId);
   return board.draw(view, now);
 }
 
@@ -155,7 +151,6 @@ function edit(change, options = {}) {
 // The selection or the drawing state changed, the play did not.
 function select() {
   inspector.syncPlayer();
-  board.chalkChanged();
   syncHint();
   redraw();
 }
@@ -507,7 +502,6 @@ dom.scrub.addEventListener("input", () => {
 });
 dom.reveal.addEventListener("change", () => {
   app.showReveal = dom.reveal.checked;
-  dom.stage.classList.toggle("is-revealed", app.showReveal);
   redraw();
 });
 window.addEventListener("keydown", onKey);
@@ -545,6 +539,8 @@ window.__playbookDebug = {
     result: app.run?.result || null,
     tapeLen: app.run?.tape.length || 0,
     replayIdx: Math.round(app.replayAt),
+    seed: app.run ? 1000 + app.runSeed : null,
+    phase: app.run ? scene.phase : null,
     showCoverageReveal: app.showReveal,
   }),
   getPlay: () => clonePlay(app.spec),

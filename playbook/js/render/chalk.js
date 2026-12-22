@@ -104,7 +104,8 @@ function paintBlock(ctx, vp, x, y, block) {
 
 // `ui.selectedId` shows that player's dots; `ui.armed` ("route", "run" or
 // "motion") means his next click replaces that path, so it is drawn faint.
-export function paintChalk(ctx, vp, spec, ballX, los, ui) {
+// `fade` under 1 shows the whole play faint, as it is under a running play.
+export function paintChalk(ctx, vp, spec, ballX, los, ui, fade = 1) {
   const reads = passReads(spec);
   const small = vp.scale < 9;
   const thin = small ? 0.75 : 1;
@@ -112,6 +113,7 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui) {
   const isActive = (id, kind, idx) => ui.vertex?.playerId === id && ui.vertex.kind === kind && ui.vertex.idx === idx;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  ctx.globalAlpha = fade;
 
   for (const p of spec.players) {
     const a = spec.assignments[p.id];
@@ -124,7 +126,7 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui) {
     if (!mover) continue;
     const selected = ui.selectedId === mover.id;
     const pts = [at(mover.align), ...step.path.map(at)];
-    ctx.globalAlpha = selected && ui.armed === "motion" ? 0.3 : 1;
+    ctx.globalAlpha = selected && ui.armed === "motion" ? 0.3 : fade;
     ctx.setLineDash([7, 5]);
     strokePath(ctx, pts, MOTION_COLOR, 2.6 * thin);
     ctx.setLineDash([]);
@@ -132,7 +134,7 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui) {
     if (selected) step.path.forEach((_, i) => handle(ctx, pts[i + 1].x, pts[i + 1].y, MOTION_COLOR, isActive(mover.id, "motion", i), "run", small));
     const last = pts[pts.length - 1];
     tag(ctx, step.trigger === "snapOnCross" ? "JET SNAP" : "MOTION", last.x, last.y + 16, MOTION_COLOR, "800 10px system-ui, -apple-system, sans-serif", 15);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = fade;
   }
 
   for (const p of spec.players) {
@@ -147,9 +149,9 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui) {
     const pts = [at(motion ? motion.path[motion.path.length - 1] : p.align), ...drawn.map(at)];
     const delay = isRun ? 0 : a.route.releaseDelay || 0;
 
-    ctx.globalAlpha = selected ? (ui.armed === "route" || ui.armed === "run" ? 0.3 : 1) : ui.selectedId ? 0.72 : 1;
+    ctx.globalAlpha = selected ? (ui.armed === "route" || ui.armed === "run" ? 0.3 : 1) : ui.selectedId ? 0.72 : fade;
     if (delay > 0.05) ctx.setLineDash([7, 5]);
-    strokePath(ctx, pts, EDGE, (selected ? 6.2 : 5) * thin);
+    if (fade === 1) strokePath(ctx, pts, EDGE, (selected ? 6.2 : 5) * thin);
     strokePath(ctx, pts, color, (selected ? 3.6 : isRun ? 3.2 : 2.6) * thin);
     ctx.setLineDash([]);
 
@@ -174,6 +176,7 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui) {
         if (!isRun) tag(ctx, `${Math.round(pt.dy)}y`, s.x + 23, s.y, "#f8fafc", "700 10px ui-monospace, SFMono-Regular, Menlo, monospace", 15);
       });
     }
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = fade;
   }
+  ctx.globalAlpha = 1;
 }

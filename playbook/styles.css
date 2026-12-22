@@ -349,31 +349,11 @@ body {
   overflow: hidden;
 }
 
-/* The board: grass, dots or zones, the drawn play, then players. */
-.layer {
+.chalk-canvas {
   position: absolute;
   top: 0;
   left: 0;
   display: block;
-  pointer-events: none;
-}
-
-.layer-under {
-  opacity: 0;
-}
-
-.stage-wrap.is-moving .layer-under,
-.stage-wrap[data-mode="replay"].is-revealed .layer-under {
-  opacity: 1;
-}
-
-.stage-wrap[data-mode="live"] .layer-chalk,
-.stage-wrap[data-mode="replay"] .layer-chalk {
-  opacity: 0.3;
-}
-
-.chalk-canvas {
-  pointer-events: auto;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
