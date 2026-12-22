@@ -7,7 +7,7 @@ import { createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
 import { createBoard } from "../render/board.js";
 import { screenX, screenY } from "../render/viewport.js";
 import { canCarry, likelyRunner, tidyReads } from "./assign.js";
-import { createLibrary } from "./library.js";
+import { createLibrary, PLAY_PREFIX } from "./library.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, replayScene, SPEEDS } from "./playback.js";
 import { wireInspector } from "./inspector.js";
 import { wirePlays } from "./plays.js";
@@ -51,7 +51,16 @@ const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: n
 const view = { mode: "design", spec: null, legality: null, shell: null, run: null, scene, reveal: false, ui };
 
 let plays = null;
-const library = createLibrary({ openStorage: () => window.localStorage, onStatus: (s) => plays?.renderStatus(s) });
+const library = createLibrary({
+  openStorage: () => window.localStorage,
+  openTabStorage: () => window.sessionStorage,
+  onStatus: (s) => plays?.renderStatus(s),
+  // Nothing changes under a drag, and the play on screen also waits for a path
+  // being drawn or a play being watched.
+  isHeld: (id) => !!app.gesture || (id === app.playId && (!!app.drawing || app.mode !== "design")),
+  onOutside: (changes) => plays.takeOutside(changes),
+  onClash: (clash) => plays.takeClash(clash),
+});
 
 // ---- drawing ---------------------------------------------------------------
 
@@ -350,6 +359,7 @@ const pointer = wirePointer({
     inspector.syncPlay();
     syncHint();
   },
+  release: () => library.setBusy(false),
   select,
   reset,
   say: (text) => plays.say(text),
@@ -508,6 +518,16 @@ window.addEventListener("pointerdown", () => {
 window.addEventListener("pagehide", () => library.flush());
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") library.flush();
+  else plays.wake();
+});
+// The browser says when another tab saves, but not to a tab that is asleep, so
+// one that wakes looks for itself.
+window.addEventListener("pageshow", (ev) => {
+  if (ev.persisted) plays.wake();
+});
+window.addEventListener("storage", (ev) => {
+  if (ev.key === null) plays.sync();
+  else if (ev.key.startsWith(PLAY_PREFIX)) plays.sync([ev.key.slice(PLAY_PREFIX.length)]);
 });
 
 // For automated playtests; the page itself never reads it.

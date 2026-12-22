@@ -14,8 +14,9 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // preview  the play changed on screen, mid-gesture
 // commit   the gesture is over and the play should be saved, with a note to show if any
+// release  the gesture is over and nothing changed
 // select   the selection or the drawing state changed
-export function wirePointer({ canvas, board, scene, redraw, preview, commit, select, reset, say }) {
+export function wirePointer({ canvas, board, scene, redraw, preview, commit, release, select, reset, say }) {
   const { vp } = board;
   let rect = null;
   let markTimer = 0;
@@ -260,6 +261,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, sel
       select();
     }
     if (g.moved) commit({ note: g.note });
+    else release();
     redraw();
   }
 

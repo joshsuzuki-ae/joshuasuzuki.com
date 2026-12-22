@@ -8,6 +8,7 @@ import { $, $$, app, setHidden, setText, setValue } from "./state.js";
 const UNDO_MS = 20000;
 const NOTE_MS = 6000;
 const MERGE_MS = 1500;
+const RETRY_MS = 300;
 const MAX_UNDO = 100;
 
 const WARNINGS = {
@@ -45,6 +46,9 @@ export function wirePlays({ library, show }) {
   const starters = new Map(starterPlays().map((p) => [p.id, p]));
   let toastTimer = 0;
   let toastAction = null;
+  let clashNote = "";
+  let retry = 0;
+  const late = new Set();
 
   // Undo: the play before each change, the play now, and the ones undone.
   const past = [];
@@ -59,16 +63,28 @@ export function wirePlays({ library, show }) {
   function say(text, { label = "", action = null, ms = NOTE_MS } = {}) {
     clearTimeout(toastTimer);
     toastAction = action;
-    setText(dom.toastText, text);
+    setText(dom.toastText, clashNote && text !== clashNote ? `${clashNote} ${text}` : text);
     setText(dom.toastAction, label);
     dom.toastAction.hidden = !action;
     dom.toast.hidden = false;
     dom.undo.disabled = !past.length && !action;
-    toastTimer = setTimeout(hideToast, ms);
+    toastTimer = setTimeout(hideToast, clashNote ? UNDO_MS : ms);
+  }
+
+  // Two versions of a play being kept is never lost under the next small note.
+  function sayClash(text) {
+    clashNote = clashNote ? `${clashNote} ${text}` : text;
+    say(clashNote);
   }
 
   function hideToast() {
+    // Nobody has read it yet if the tab is behind another one.
+    if (clashNote && document.hidden) {
+      toastTimer = setTimeout(hideToast, UNDO_MS);
+      return;
+    }
     clearTimeout(toastTimer);
+    clashNote = "";
     toastAction = null;
     dom.toast.hidden = true;
     dom.undo.disabled = !past.length;
@@ -120,7 +136,8 @@ export function wirePlays({ library, show }) {
   // Everything needed to put a play back exactly as it is now.
   const snapshot = () => ({ id: app.playId, spec: clonePlay(app.spec), changed: app.changed, entry: library.get(app.playId) });
 
-  function open(id) {
+  function open(...ids) {
+    const id = ids.find((i) => library.has(i) || starters.has(i));
     const source = library.get(id)?.play || starters.get(id) || starters.values().next().value;
     app.playId = source.id;
     app.spec = clonePlay(source);
@@ -128,7 +145,7 @@ export function wirePlays({ library, show }) {
     current = opened = snapshot();
     past.length = future.length = 0;
     lastMerge = "";
-    library.saveSetting("lastPlay", source.id);
+    library.rememberPlay(source.id);
     renderList();
     syncButtons();
     show({ opened: true });
@@ -160,7 +177,7 @@ export function wirePlays({ library, show }) {
       if (!renamed) app.spec.name = uniqueName(`My ${app.spec.name}`, library.names());
       const entry = library.add(app.spec, { from });
       app.playId = app.spec.id = entry.id;
-      library.saveSetting("lastPlay", entry.id);
+      library.rememberPlay(entry.id);
       renderList();
       if (!renamed) setValue(dom.name, app.spec.name);
       said = `${note} Saved as "${app.spec.name}". The starter play is unchanged.`.trim();
@@ -184,7 +201,7 @@ export function wirePlays({ library, show }) {
     app.changed = to.changed;
     current = to;
     lastMerge = "";
-    library.saveSetting("lastPlay", to.id);
+    library.rememberPlay(to.id);
     renderList();
     syncButtons();
     show({});
@@ -226,6 +243,91 @@ export function wirePlays({ library, show }) {
     goToNew({ id: own.id, spec, changed: true, entry: own }, `"${own.play.name}" is the original "${starter.name}" again.`);
   }
 
+  // Other tabs changed the list. When it is the play on screen, it is shown as
+  // they left it, and one Undo shows it as it was here.
+  function takeOutside(changes) {
+    const shown = changes.find((c) => c.id === app.playId);
+    if (!shown) {
+      renderList();
+      syncButtons();
+      return;
+    }
+    const { before, after } = shown;
+    if (!after) {
+      open(library.list().at(-1)?.id, before.from);
+      say(`"${before.play.name}" was deleted in another tab.`, {
+        label: "Bring it back",
+        ms: UNDO_MS,
+        action: () => {
+          library.restore(before);
+          library.flush();
+          open(before.id);
+        },
+      });
+      return;
+    }
+    const same = after.play.name === app.spec.name && sameDrawing(after.play, app.spec);
+    app.spec = clonePlay(after.play);
+    if (!same) {
+      app.changed = true;
+      remember("another tab");
+    }
+    renderList();
+    syncButtons();
+    if (same) return;
+    show({});
+    if (!document.hidden && !toastAction && !clashNote) say("Updated with the changes from your other tab.");
+  }
+
+  // The play on screen goes on as the copy, with everything that can be undone.
+  function takeClash({ id, name, copy, deleted }) {
+    if (!copy) {
+      sayClash(`"${name}" was changed in another tab, so it was not deleted.`);
+    } else {
+      const copyName = copy.play.name;
+      if (id === app.playId) {
+        const move = (s) =>
+          s.id !== id ? s : { ...s, id: copy.id, spec: { ...s.spec, id: copy.id, name: s.spec.name === name ? copyName : s.spec.name }, entry: s.entry && { ...s.entry, id: copy.id } };
+        for (const steps of [past, future]) steps.forEach((s, i) => (steps[i] = move(s)));
+        current = move(current);
+        opened = move(opened);
+        app.playId = app.spec.id = copy.id;
+        app.spec.name = copyName;
+        setValue(dom.name, copyName);
+        library.rememberPlay(copy.id);
+      }
+      sayClash(
+        deleted
+          ? `"${name}" was deleted in another tab. Your version is kept as a new play, "${copyName}".`
+          : `"${name}" was also changed in another tab, so both are kept. Your version is now "${copyName}".`
+      );
+    }
+    renderList();
+    syncButtons();
+  }
+
+  // Looks at what other tabs have saved, and again a little later for a play
+  // that is being drawn or watched here.
+  function sync(ids) {
+    for (const id of library.sync(ids)) late.add(id);
+    if (!late.size || retry) return;
+    retry = setTimeout(() => {
+      const again = [...late];
+      retry = 0;
+      late.clear();
+      sync(again);
+    }, RETRY_MS);
+  }
+
+  // The tab is in front again: it may have slept through what others saved.
+  function wake() {
+    if (clashNote) {
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(hideToast, UNDO_MS);
+    }
+    sync();
+  }
+
   function addOwn(play, from = null) {
     const entry = library.add(play, { from });
     open(entry.id);
@@ -253,7 +355,8 @@ export function wirePlays({ library, show }) {
     const next = list[i + 1] || list[i - 1];
     const entry = library.remove(app.playId);
     library.flush();
-    open(next?.id || entry.from || "");
+    if (library.has(entry.id)) return open(entry.id);
+    open(next?.id, entry.from);
     say(`Deleted "${entry.play.name}".`, {
       label: "Undo",
       ms: UNDO_MS,
@@ -312,9 +415,10 @@ export function wirePlays({ library, show }) {
   }
 
   dom.select.addEventListener("change", () => {
-    library.flush();
+    const id = dom.select.value;
     hideToast();
-    open(dom.select.value);
+    library.flush();
+    open(id);
   });
   $("[data-new-play]").addEventListener("click", newPlay);
   dom.undo.addEventListener("click", undo);
@@ -322,6 +426,9 @@ export function wirePlays({ library, show }) {
   dom.restore.addEventListener("click", restoreStarter);
   $("[data-duplicate-play]").addEventListener("click", duplicate);
   dom.toastAction.addEventListener("click", runToast);
+  dom.toast.addEventListener("click", (ev) => {
+    if (ev.target !== dom.toastAction) hideToast();
+  });
   dom.menuButton.addEventListener("click", () => setMenu(dom.menu.hidden));
   document.addEventListener("pointerdown", (ev) => {
     if (!dom.menu.hidden && !ev.target.closest(".menu")) setMenu(false);
@@ -344,7 +451,7 @@ export function wirePlays({ library, show }) {
 
   function start() {
     library.load();
-    open(library.setting("lastPlay") || "");
+    open(...library.lastPlays());
     const lost = library.unreadable;
     if (lost) say(`${lost === 1 ? "One saved play" : `${lost} saved plays`} could not be read and ${lost === 1 ? "was" : "were"} left out of the list.`, { ms: UNDO_MS });
     else if (library.newer) say("Some of your plays were saved by a newer version of this page. Reload to see them.", { ms: UNDO_MS });
@@ -358,5 +465,5 @@ export function wirePlays({ library, show }) {
     return true;
   }
 
-  return { start, commit, undo, redo, say, dismiss, renderStatus };
+  return { start, commit, undo, redo, say, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
 }
