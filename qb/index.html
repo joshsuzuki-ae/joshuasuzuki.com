@@ -51,7 +51,14 @@
         <div class="progress" data-dots aria-label="Snaps"></div>
         <div class="top-actions">
           <span class="rating" data-rating hidden><b data-rating-val>0.0</b> rating</span>
-          <button class="icon-btn" type="button" data-sound aria-label="Sound">Sound</button>
+          <button class="icon-btn sound-btn" type="button" data-sound aria-label="Sound" aria-pressed="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+              <path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor" />
+              <path class="sound-waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <path class="sound-mute" d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <span data-sound-label>Sound</span>
+          </button>
           <button class="icon-btn hide-phone" type="button" data-view-toggle title="Broadcast or all-22 camera (V)">All-22</button>
           <button class="icon-btn" type="button" data-help aria-label="How to play">?</button>
           <button class="icon-btn" type="button" data-situations>Situations</button>
@@ -89,7 +96,7 @@
     <div class="overlay" data-overlay hidden></div>
 
     <footer class="foot">
-      Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL or qbdimes.io.
+      Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL.
       <a href="/">joshuasuzuki.com</a>
     </footer>
 

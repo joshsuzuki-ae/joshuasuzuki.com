@@ -125,11 +125,12 @@ let quality = (window.devicePixelRatio || 1) >= 2 && Math.min(screen.width, scre
 function resize() {
   const r = stage.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2) * QUALITY[quality];
-  canvas.width = Math.round(r.width * dpr);
-  canvas.height = Math.round(r.height * dpr);
+  // Never zero: a stage with no size yet would leave the picture a canvas it can't draw from.
+  app.W = Math.max(1, r.width);
+  app.H = Math.max(1, r.height);
+  canvas.width = Math.max(1, Math.round(app.W * dpr));
+  canvas.height = Math.max(1, Math.round(app.H * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  app.W = r.width;
-  app.H = r.height;
   app.dpr = dpr;
 }
 window.addEventListener("resize", resize);
@@ -272,7 +273,7 @@ function themeFor(game) {
 }
 
 function showLoading(text) {
-  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)));
+  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)), { closeButton: false });
 }
 
 // The broadcast lower third: what just happened, without scrolling.
@@ -540,7 +541,7 @@ function openMoreTools(ev) {
   add("Hear the call again", "the play clock keeps running", () => replayTheCall(), "R");
   add("Hot route", "for the man you're looking at", () => openHotRoute(), "F");
   add(s.maxProtect ? "Back to the called protection" : "Max protect", "backs and tight ends stay in", () => act({ type: "maxProtect" }), "P");
-  items.push(h("b", { text: "Click a receiver for a hot route." }));
+  items.push(h("b", { text: `${touchOnly() ? "Tap" : "Click"} a receiver on the field for a hot route.` }));
   placeMenu(h("div", { class: "menu" }, items), ev);
 }
 
@@ -548,6 +549,10 @@ function openMoreTools(ev) {
 function placeMenu(m, ev, atPointer = false) {
   const r = stage.getBoundingClientRect();
   stage.append(m);
+  // Under the score and clock bugs when they are along the top; a list with no room there scrolls.
+  const roof = Math.max(2, ...(app.hud || []).filter((b) => b.y1 < r.height / 2).map((b) => b.y1)) + 6;
+  m.style.maxHeight = `${Math.max(160, r.height - roof - 12)}px`;
+  m.style.overflowY = "auto";
   const mw = m.offsetWidth;
   const mh = m.offsetHeight;
   const touch = !!ev && (ev.pointerType === "touch" || ev.pointerType === "pen");
@@ -560,7 +565,7 @@ function placeMenu(m, ev, atPointer = false) {
     y = touch ? (py - mh - 24 >= 8 ? py - mh - 24 : py + 40) : py + 8;
   }
   m.style.left = `${Math.max(8, Math.min(x - mw / 2, r.width - mw - 8))}px`;
-  m.style.top = `${Math.max(8, Math.min(y, r.height - mh - 8))}px`;
+  m.style.top = `${Math.max(roof, Math.min(y, r.height - mh - 8))}px`;
   if (touch) {
     // The lift that opened the menu must not also pick from it.
     const opened = performance.now();
@@ -578,23 +583,28 @@ function placeMenu(m, ev, atPointer = false) {
   app.menu = m;
 }
 
+// His first two snaps come with coaching.
+const coaching = () => !!prefs.coach && !!app.game && app.game.snaps.length < 2;
+const touchOnly = () => matchMedia("(hover: none)").matches;
+
 // One short line of guidance: what matters right now.
 function refreshStrip() {
   const s = app.state;
   if (!s) return;
   let text = "";
+  const touch = touchOnly();
   const sitInfo = isSituation() ? sitCtrl.availableActions() : null;
   if (sitInfo && sitInfo.recap) {
-    text = "Press Space to take the field for the next possession.";
+    text = touch ? "Take the field for the next possession." : "Press Space to take the field for the next possession.";
   } else if (sitInfo && sitInfo.pendingTry) {
-    text = "Touchdown! Press 1 for the PAT or 2 to go for two.";
+    text = touch ? "Touchdown! Kick the PAT, or go for two." : "Touchdown! Press 1 for the PAT or 2 to go for two.";
   } else if (sitInfo && sitInfo.series && sitInfo.series.over) {
-    text = sitInfo.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
+    if (touch) text = sitInfo.canOnside ? "Kick it deep, or declare an onside kick." : "Tap Continue when you're ready.";
+    else text = sitInfo.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
   } else if (sitInfo && app.game.over) {
-    text = "Final whistle. Press Space to see your summary.";
+    text = touch ? "Final whistle. See your summary." : "Final whistle. Press Space to see your summary.";
   } else if (s.phase === "presnap") {
     const f = app.flow;
-    const touch = matchMedia("(hover: none)").matches;
     if (app.huddle && f.stage === "call") text = f.replaying ? "Hearing it again. The play clock holds." : touch ? "The call is coming in. Tap Skip once you have it." : "The call is coming in. Space skips to the line; R plays it again.";
     else if (app.huddle && f.stage === "relay") text = touch ? "Your QB gives it to the huddle. Tap Skip to break it now." : "Your QB gives it to the huddle. Space breaks it now; R plays the call again.";
     else if (app.huddle && f.stage === "recall") text = app.recall ? "Relay the call to the huddle: tap the words in order." : `Find ${app.wristband.num} on your wristband.`;
@@ -605,10 +615,13 @@ function refreshStrip() {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
+    else if (coaching() && s.reads.length && !s.noPass && s.ball.state === "held") text = touch ? "Tap a receiver, or his button, to throw." : "Press a receiver's number, or click him, to throw.";
   } else if (s.phase === "dead") {
     if (sitInfo) {
       if (sitInfo.nextRunoff && sitInfo.nextRunoff.expires && sitInfo.timeout) {
-        text = "Clock runs out before the next snap — press O for timeout!";
+        text = touch ? "The clock runs out before the next snap: call timeout!" : "Clock runs out before the next snap — press O for timeout!";
+      } else if (touch) {
+        text = sitInfo.timeout || sitInfo.spike ? "Go to the next snap, or stop the clock first." : "Go to the next snap when you're ready.";
       } else {
         const opts = ["Space for the next snap"];
         if (sitInfo.timeout) opts.push("O for timeout");
@@ -619,12 +632,12 @@ function refreshStrip() {
       }
     } else if (app.lastEntry) {
       if (app.game.over) text = "That's your five. See your day.";
-      else text = matchMedia("(hover: none)").matches ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
+      else text = touch ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
     }
   }
   strip.textContent = text;
   refreshKeyline();
-  const coachActive = !!prefs.coach && app.game && app.game.snaps.length < 2 && s.phase !== "dead" && !(sitInfo && (sitInfo.recap || sitInfo.pendingTry || (sitInfo.series && sitInfo.series.over)));
+  const coachActive = coaching() && s.phase !== "dead" && !(sitInfo && (sitInfo.recap || sitInfo.pendingTry || (sitInfo.series && sitInfo.series.over)));
   strip.classList.toggle("coach", coachActive);
 }
 
@@ -881,14 +894,11 @@ window.addEventListener("keydown", (ev) => {
   if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) return;
   const code = ev.code;
   if (!overlay.hidden) {
-    if (code === "Escape") {
-      if (app.overlayOnEscape) app.overlayOnEscape();
-      else if (app.game) closeOverlay();
-    }
+    if (code === "Escape" && app.dismissOverlay) app.dismissOverlay();
     return;
   }
   const s = app.state;
-  if (!s) return;
+  if (!s) return idleKey(ev);
   if (code === "Space") ev.preventDefault();
   if (code === "KeyV") return toggleView();
   if (code === "Slash" || ev.key === "?") return showHelp();
@@ -1012,7 +1022,10 @@ function toggleView() {
 $("[data-view-toggle]").addEventListener("click", toggleView);
 const soundBtn = $("[data-sound]");
 function syncSound() {
-  soundBtn.textContent = audio.enabled ? "Sound on" : "Sound off";
+  const text = audio.enabled ? "Sound on" : "Sound off";
+  $("[data-sound-label]").textContent = text;
+  soundBtn.title = text;
+  soundBtn.setAttribute("aria-pressed", String(audio.enabled));
 }
 if (prefs.sound === false) audio.setEnabled(false);
 syncSound();
@@ -1023,24 +1036,48 @@ soundBtn.addEventListener("click", () => {
   syncSound();
 });
 for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
-$("[data-help]").addEventListener("click", () => showHelp());
-$("[data-situations]").addEventListener("click", () => showSituationPicker());
-$("[data-menu]").addEventListener("click", () => showMenu());
+// On a phone the top bar stays up over an open sheet, so the button that opened one also puts it away.
+for (const [name, open] of [["help", showHelp], ["situations", showSituationPicker], ["menu", showMenu]]) $(`[data-${name}]`).addEventListener("click", () => (!overlay.hidden && app.overlayName === name && app.dismissOverlay ? app.dismissOverlay() : open()));
 
 // ---------------------------------------------------------------- overlays
 
 function closeOverlay() {
   overlay.hidden = true;
-  app.overlayOnEscape = null;
+  app.dismissOverlay = null;
+  app.overlayName = null;
   clear(overlay);
   if (app.state) app.paused = false;
+  else if (!app.game) showIdle();
 }
 
-function openOverlay(node, { onEscape } = {}) {
+// onClose: what Esc and the close button do. Left out, both go back to the game under the overlay, when there is one.
+function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : null, closeButton = true } = {}) {
+  app.dismissOverlay = onClose;
+  app.overlayName = name;
+  if (onClose && closeButton) {
+    // First in the sheet and stuck to its top edge, so it stays in reach however far the sheet is scrolled.
+    node.prepend(h("div", { class: "modal-bar" }, h("button", { class: "modal-close", type: "button", "data-overlay-close": "", "aria-label": "Close", title: "Close (Esc)", onclick: () => onClose() }, h("span", { "aria-hidden": "true", text: "\u00d7" }))));
+  }
   clear(overlay).append(node);
-  app.overlayOnEscape = onEscape || null;
   overlay.hidden = false;
   app.paused = true;
+}
+
+// The Menu closed before any game has started: the field, and one button that starts today's five.
+function showIdle() {
+  gameEl.classList.add("broadcast");
+  strip.textContent = "Today's five snaps are ready when you are.";
+  clear(keyline).append(h("span", {}, kbd("Space"), "play"), h("span", {}, kbd("Esc"), "menu"), h("span", {}, kbd("?"), "how to play"));
+  clear(actions).append(btn("Play today's five", ["Space"], () => newGame(), "primary"));
+}
+
+function idleKey(ev) {
+  if (ev.repeat) return;
+  if (ev.code === "Space") {
+    ev.preventDefault();
+    newGame();
+  } else if (ev.code === "Escape") showMenu();
+  else if (ev.code === "Slash" || ev.key === "?") showHelp();
 }
 
 // First visit: one screen that says what this is and gets you playing.
@@ -1143,10 +1180,12 @@ function showMenu() {
     { "aria-label": "Play-call language", onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
     [h("option", { value: "book", text: "Calls: the playbook's own", selected: (prefs.terminology || "book") === "book" }), ...Object.entries(TERMINOLOGIES).map(([v, t]) => h("option", { value: v, text: `Calls: ${t.name}`, selected: prefs.terminology === v }))]
   );
+  // Room for every setting under the cards (a laptop): they start open.
+  const roomy = matchMedia("(min-width: 1000px) and (min-height: 760px)").matches;
   openOverlay(
     h(
       "div",
-      { class: "modal" },
+      { class: "modal menu-modal" },
       h("h1", { text: BRAND.wordmark }),
       h("p", { class: "lede", text: "Today's five snaps, the same for everyone: pick your playbook, then play." }),
       h("h2", { text: "Playbook" }),
@@ -1158,17 +1197,19 @@ function showMenu() {
       h("details", { class: "fold" }, h("summary", { text: "Replay a past daily" }), h("div", { class: "row" }, pastSel)),
       h(
         "details",
-        { class: "fold" },
-        h("summary", { text: "Settings: huddle style, play-call language, team colors" }),
-        h("div", { class: "row" }, huddleSel, termSel, visionSel, teamSel, kickSel, lookSetting()),
+        { class: "fold", open: roomy },
+        h("summary", { text: "Settings: 2D or 3D look, huddle style, play-call language, team colors" }),
+        h("div", { class: "row" }, lookSetting(), huddleSel, termSel, visionSel, teamSel, kickSel),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
-    )
+    ),
+    { name: "menu", onClose: closeOverlay }
   );
 }
 
 function showHelp() {
+  app.sitPickerOpen = false;
   openOverlay(
     h(
       "div",
@@ -1196,8 +1237,9 @@ function showHelp() {
       keysTable(),
       h("h2", { text: "Credits" }),
       h("ul", { class: "credits" }, CREDITS.map((t) => h("li", { text: t }))),
-      h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : showMenu()), "primary"))
-    )
+      h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : newGame()), "primary"))
+    ),
+    { name: "help", onClose: app.game ? closeOverlay : showMenu }
   );
 }
 
@@ -1222,7 +1264,7 @@ function showSituationPicker() {
       onBack: back,
       backLabel: inGame ? "Back to game" : "Back to menu",
     }),
-    { onEscape: back }
+    { name: "situations", onClose: back }
   );
 }
 
@@ -1394,7 +1436,7 @@ function showPlaybookPick(then) {
   openOverlay(
     h(
       "div",
-      { class: "modal" },
+      { class: "modal picker-modal" },
       h("h1", { text: "Pick your playbook" }),
       h("p", { class: "lede", text: "Each one plays differently: its own calls, formations, play-action and signature tricks. You can switch anytime from the menu." }),
       playbookCards(),
@@ -1404,7 +1446,8 @@ function showPlaybookPick(then) {
         h("button", { class: "btn primary", type: "button", onclick: () => then() }, "Play today's five"),
         h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations · 30 NFL games")
       )
-    )
+    ),
+    { name: "picker", onClose: app.game ? closeOverlay : showMenu }
   );
 }
 
@@ -1453,6 +1496,8 @@ function routeKey(state) {
 }
 
 let last = performance.now();
+// Time spent with the game held under a menu, taken out of the clock the picture animates on.
+let heldMs = 0;
 let hudTimer = 0;
 // Frame intervals over the last few seconds. A step down needs a quarter of
 // recent frames to miss (a few long frames at load or a snap don't); a step
@@ -1484,11 +1529,14 @@ function adaptQuality(dtMs, now) {
 }
 
 function frame(now) {
-  const dtReal = Math.min(0.1, (now - last) / 1000);
+  const gap = now - last;
+  const dtReal = Math.min(0.1, gap / 1000);
   last = now;
   if (!document.hidden) adaptQuality(dtReal * 1000, now);
   const t0 = app.perfLog ? performance.now() : 0;
   const s = app.state || app.preview;
+  if (s && s === app.state && app.paused) heldMs += gap;
+  const pictureNow = (now - heldMs) / 1000;
   if (s && s === app.state && !app.paused) {
     flow.tick(dtReal, now);
     hudTimer += dtReal;
@@ -1514,7 +1562,7 @@ function frame(now) {
       // lines up. Live, the RPO or option conflict defender stays ringed.
       keyDefender: s === app.state && s.conflictId && s.phase === "live" ? s.conflictId : null,
       huddle: huddleK < 1,
-      vision: visionView(s, now / 1000),
+      vision: visionView(s, pictureNow),
       focusId: s !== app.state ? null : presnap ? app.hoverId : s.qbEyes && s.qbEyes.id,
       knownRoutes: s === app.state && !presnap ? knownRoutesFor(s) : null,
       // Defenders' roles only on the film after the play: before it, you
@@ -1540,7 +1588,7 @@ function frame(now) {
       ctx.translate((Math.random() - 0.5) * app.shake * 10, (Math.random() - 0.5) * app.shake * 7);
       app.shake = app.shake < 0.03 ? 0 : app.shake * Math.exp(-dtReal * 7);
     }
-    render(ctx, app.cam, s, view, app.W, app.H, now / 1000);
+    render(ctx, app.cam, s, view, app.W, app.H, pictureNow);
     ctx.restore();
     if (saved) restorePlayers(saved);
     if (app.replay) s.ball.state = app.replay.ballState;
