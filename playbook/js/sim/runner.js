@@ -29,12 +29,15 @@ import { compileCustomRoute } from "./custom-routes.js";
 import { createPasserAi, passerAiStep } from "./passer-ai.js";
 import { startCarry, stepCarrier, tryTackles, pursue, outOrScored } from "./ball-carrier.js";
 import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, makePocketRoom, escort } from "./run-blocking.js";
+import { beginWay, stepWay, endOfWay } from "./ball-path.js";
+import { hasSteps } from "./ball-steps.js";
 import { setUpDefense, setUpDrop, stepPassDefender, stepReceiver, stepPassBlocker, stepDropback } from "./pass-play.js";
 
 export const DT = 1 / 60;
 const TAPE_STRIDE = 2; // 30 fps replay tape
 const SACK_DIST = 0.9;
 const MAX_PLAY_T = 11.5;
+const MAX_WAY_T = 18; // and for one whose ball may go through several hands before a slow man runs all the way
 const HAND_REACH = 1.3; // yards apart at which the back can take a handoff
 const PITCH_AFTER = 0.5; // seconds: a back still out of reach by now gets a pitch
 const PITCH_SPEED = 13; // yards a second
@@ -420,6 +423,10 @@ function beginLivePlay(state) {
 
   state.phase = "live";
   state.t = 0;
+  if (hasSteps(state.spec)) {
+    beginWay(state);
+    return;
+  }
 
   const qb = state.qb;
 
@@ -512,6 +519,7 @@ const signed = (yards) => `${yards >= 0 ? "+" : ""}${yards.toFixed(1)}`;
 // The carrier is down, out or in: the result is where he is.
 function endCarry(state, c, how, by = null) {
   const yards = gainOf(state, c);
+  if (state.way?.pass || state.way?.log.length) return finishPlay(state, endOfWay(state, c, how, by, yards));
   const td = how === "td";
   const oob = how === "oob";
   const tackler = by ? state.byId[by] : null;
@@ -776,6 +784,9 @@ function stepYac(state, dt) {
   tryTackles(state, c);
 }
 
+// What ball-path.js needs from here to play a snap whose ball changes hands.
+const HANDS = { finishPlay, runWithIt, stepLivePass, stepFlight };
+
 export function stepSandboxPlay(state, dt = DT) {
   if (state.phase === "dead") return true;
   state.tickCount += 1;
@@ -784,14 +795,16 @@ export function stepSandboxPlay(state, dt = DT) {
     stepPresnap(state, dt);
   } else {
     state.t += dt;
-    if (state.phase === "yac") {
+    if (state.way) {
+      stepWay(state, dt, HANDS);
+    } else if (state.phase === "yac") {
       stepYac(state, dt);
     } else if (state.isRunPlay) {
       stepLiveRun(state, dt);
     } else {
       stepLivePass(state, dt);
     }
-    if (state.phase !== "dead" && state.t >= MAX_PLAY_T) {
+    if (state.phase !== "dead" && state.t >= (state.way ? MAX_WAY_T : MAX_PLAY_T)) {
       const c = state.byId[state.carrier] || state.qb;
       const yards = gainOf(state, c);
       const kind = state.isRunPlay ? "run" : c === state.qb ? "sack" : "complete";

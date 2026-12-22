@@ -2,8 +2,9 @@
 // rules strip above them.
 import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
+import { dropDot, isStep, keepAsDrawn } from "../sim/ball-steps.js";
 import { motionOf, passReads } from "../render/chalk.js";
-import { giveBall, matchPlayType, passNode, setReads } from "./assign.js";
+import { giveBall, isOut, joinReads, matchPlayType, passNode, setReads } from "./assign.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, takenSpots } from "./grid.js";
 import { $, $$, app, motionStep, pathPoints, selectedPlayer, setClass, setHidden, setText, setValue } from "./state.js";
 
@@ -98,7 +99,7 @@ export function wireInspector({ edit }) {
       ...legality.errors.map((e) => ["is-err", `${e.rule} (-${e.yards} yd): ${e.summary}`]),
       ...legality.warnings.map((w) => ["is-warn", `${w.rule}: ${w.summary}`]),
     ];
-    setText(dom.title, legality.errors.length ? "Illegal: this draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation");
+    setText(dom.title, legality.errors.length ? "Illegal: this draws a flag" : legality.checks.passes.warn ? "This lateral draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation");
     dom.card.classList.toggle("is-illegal", legality.errors.length > 0);
     if (!lines.length) lines.push(["is-ok", "Seven or more on the line, everyone else back, and nobody covered."]);
     const key = lines.join("\n");
@@ -181,6 +182,7 @@ export function wireInspector({ edit }) {
     spec.assignments = defaultAssignmentsFor(spec.players);
     spec.presnap = [];
     setReads(spec, defaultReads(spec.players, spec.assignments));
+    spec.ballGraph.nodes = spec.ballGraph.nodes.filter((n) => !isStep(n));
     matchPlayType(spec);
     app.selectedId = spec.players[7].id;
     app.vertex = null;
@@ -235,7 +237,9 @@ export function wireInspector({ edit }) {
     const { assignments } = app.spec;
     const role = dom.role.value;
     if (role === "route") {
-      assignments[p.id] = { role, route: { releaseDelay: 0, pts: [{ dx: p.align.dx, dy: 8, pace: 1, action: "cut" }] } };
+      const out = isOut(app.spec, p.id);
+      assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: p.align.dx, dy: 8, pace: 1, action: "cut" }] } };
+      joinReads(app.spec, p.id, out);
     } else if (role === "block") {
       assignments[p.id] = { role, block: { kind: "passPro", dir: 0 } };
     } else if (role === "runner") {
@@ -284,7 +288,9 @@ export function wireInspector({ edit }) {
         action: pt.action || "run",
       }));
       const releaseDelay = app.spec.assignments[p.id]?.route?.releaseDelay || 0;
+      const out = isOut(app.spec, p.id);
       app.spec.assignments[p.id] = { role: "route", route: { releaseDelay, pts } };
+      joinReads(app.spec, p.id, out);
       app.vertex = { playerId: p.id, idx: pts.length - 1, kind: "route" };
       app.drawing = { playerId: p.id, kind: "route", done: true };
     });
@@ -294,6 +300,7 @@ export function wireInspector({ edit }) {
     const pt = app.vertex?.kind === "route" ? pathPoints(app.vertex.playerId, "route")?.[app.vertex.idx] : null;
     if (pt) edit(() => {
       pt.action = dom.dotAction.value;
+      keepAsDrawn(app.spec, app.vertex.playerId);
     });
   });
   const dropMotion = (id) => {
@@ -308,6 +315,10 @@ export function wireInspector({ edit }) {
     edit(() => {
       const starts = routeStarts(app.spec);
       pts.splice(v.idx, 1);
+      if (v.kind !== "motion") {
+        dropDot(app.spec, v.playerId, v.idx);
+        keepAsDrawn(app.spec, v.playerId);
+      }
       if (v.kind === "motion") {
         if (!pts.length) dropMotion(v.playerId);
         carryRoutes(app.spec, starts);

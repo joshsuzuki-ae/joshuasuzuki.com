@@ -2,11 +2,14 @@
 // chosen defense, watch it again, and go straight back to drawing.
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
 import { clonePlay, mirrorPlay } from "../sim/schema.js";
+import { hasSteps, holdersOf, isStep, tidySteps } from "../sim/ball-steps.js";
 import { checkPlayLegality } from "../sim/nfl-rules.js";
 import { createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
 import { createBoard } from "../render/board.js";
 import { screenX, screenY } from "../render/viewport.js";
 import { canCarry, likelyRunner, tidyReads } from "./assign.js";
+import { carriersOf, wireBallPanel } from "./ball-panel.js";
+import { whatHeSaw, whyHeThrew, whyIncomplete } from "./film-words.js";
 import { createLibrary, PLAY_PREFIX } from "./library.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, replayScene, SPEEDS } from "./playback.js";
 import { wireInspector } from "./inspector.js";
@@ -37,6 +40,7 @@ const dom = {
   reveal: $("[data-coverage-reveal]"),
   rulesCard: $("[data-legality-card]"),
   filmCard: $("[data-film-card]"),
+  settings: $("[data-inspector]"),
   statusCard: $("[data-status-card]"),
   film: $("[data-film-summary]"),
   modal: $("[data-json-modal]"),
@@ -44,8 +48,8 @@ const dom = {
 
 const board = createBoard(dom.canvas, { ballX: BALL_X, los: LOS, togo: TOGO });
 const scene = createScene();
-const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, touch: false };
-const view = { mode: "design", spec: null, legality: null, shell: null, run: null, scene, reveal: false, ui };
+const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, touch: false, pitching: false, pitch: null };
+const view = { mode: "design", spec: null, legality: null, shell: null, showShell: false, run: null, scene, reveal: false, ui };
 
 let plays = null;
 const library = createLibrary({
@@ -75,6 +79,7 @@ function paint(now) {
   view.spec = app.spec;
   view.legality = app.legality;
   view.shell = app.shell;
+  view.showShell = app.showShell;
   view.run = app.run;
   view.reveal = app.mode === "replay" && app.showReveal;
   ui.selectedId = app.selectedId;
@@ -83,6 +88,9 @@ function paint(now) {
   ui.pen = app.pen;
   ui.movingId = app.movingId;
   ui.touch = app.touch;
+  ui.pitching = app.tool === "pitch";
+  ui.pitch = app.pitch;
+  if (ui.pitching) ui.armed = null;
   return board.draw(view, now);
 }
 
@@ -96,9 +104,11 @@ function frame(now) {
   try {
     pointer.step(now);
     if (app.mode === "live") {
-      const over = advanceLive(app.live, seconds, app.speed);
-      liveScene(app.live, scene);
-      if (over) finishRun();
+      safely(() => {
+        const over = advanceLive(app.live, seconds, app.speed);
+        liveScene(app.live, scene);
+        if (over) finishRun();
+      });
     } else if (app.playing) {
       moveReplay(advanceReplay(app.run, app.replayAt, seconds, app.speed));
       if (app.replayAt >= app.run.tape.length - 1) setPlaying(false);
@@ -113,7 +123,7 @@ function frame(now) {
 
 function fitBoard() {
   const W = Math.max(200, Math.round(dom.stage.clientWidth));
-  const H = Math.max(160, Math.round(dom.stage.clientHeight));
+  const H = Math.max(100, Math.round(dom.stage.clientHeight));
   pointer.forgetRect();
   if (board.resize(W, H, Math.min(window.devicePixelRatio || 1, 2))) paint(performance.now());
 }
@@ -123,7 +133,15 @@ function fitBoard() {
 const defenseOptions = () => ({ coverage: app.coverage, defPersonnel: app.defPersonnel, runCred: app.runCred, los: LOS, ballX: BALL_X });
 
 function refreshShell() {
-  app.shell = app.showShell ? createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: 1 }) : null;
+  // The defense is also lined up when a play reads one of its men, to show who.
+  const reads = app.spec.ballGraph.nodes.some((n) => isStep(n) && n.read);
+  app.shell = null;
+  // A defense that can't be lined up must not get in the way of saving the change.
+  try {
+    if (app.showShell || reads) app.shell = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: 1 });
+  } catch (err) {
+    console.error(err);
+  }
   redraw();
 }
 
@@ -132,6 +150,7 @@ function refresh() {
   app.legality = checkPlayLegality(app.spec);
   inspector.syncRules();
   inspector.syncPlayer();
+  ballPanel.sync();
   board.specChanged();
   refreshShell();
 }
@@ -140,8 +159,11 @@ function refresh() {
 // drawing first, so the film on screen is always of the play it shows.
 function edit(change, options = {}) {
   if (!options.renamed) reset();
+  app.pitch = null;
   change();
   tidyReads(app.spec);
+  const lost = tidySteps(app.spec);
+  if (lost.length && !options.note) options.note = "A pitch went with it, because the man who had the ball no longer gets it.";
   refresh();
   inspector.syncPlay();
   plays.commit(options);
@@ -157,6 +179,8 @@ function select() {
 
 function showPlay({ opened = false, drawing = null }) {
   if (opened || !app.spec.players.some((p) => p.id === app.selectedId)) app.selectedId = app.spec.players[7].id;
+  if (opened) scrolledTo = dom.settings.scrollTop = 0;
+  app.pitch = null;
   app.vertex = null;
   app.drawing = drawing;
   app.pen = null;
@@ -169,6 +193,7 @@ function showPlay({ opened = false, drawing = null }) {
 function setTool(tool) {
   app.tool = tool;
   app.drawing = null;
+  app.pitch = null;
   app.pen = null;
   for (const b of dom.tools) {
     b.classList.toggle("is-active", b.dataset.tool === tool);
@@ -177,7 +202,8 @@ function setTool(tool) {
   dom.canvas.classList.toggle("is-drawing", tool !== "select");
   // The ball goes to a back unless another man already has it or is picked next.
   if (tool === "run") {
-    const runner = likelyRunner(app.spec);
+    const { early, last } = holdersOf(app.spec);
+    const runner = hasSteps(app.spec) ? app.spec.players.find((p) => p.id === (early.has(app.selectedId) ? app.selectedId : last)) : likelyRunner(app.spec);
     if (runner) app.selectedId = runner.id;
     else if (!canCarry(selectedPlayer())) app.selectedId = app.spec.players.find(canCarry).id;
     app.vertex = null;
@@ -192,6 +218,7 @@ function syncHint() {
   const name = PATH_NAME[app.tool];
   dom.hint.classList.toggle("is-basic", app.tool === "select");
   if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
+  else if (app.tool === "pitch") setText(dom.hint, app.pitch ? `Now press the man who gets it from ${app.spec.players.find((p) => p.id === app.pitch.actorId).label}, or the spot on his path where he gets it.` : `Press the spot where the ball leaves ${carriersOf(app.spec)}. Drag a numbered mark to move it.`);
   else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
   else if (pointer.isLive()) setText(dom.hint, `Click the last dot to add to it, or the field to draw ${label} a new ${name}.`);
   else setText(dom.hint, `Click the field to draw ${label} a new ${name}, or click another player.`);
@@ -199,7 +226,11 @@ function syncHint() {
 
 // ---- running and watching ------------------------------------------------------
 
+let scrolledTo = 0; // where the settings were before the film took their place
+
 function setMode(mode) {
+  const filmed = app.mode === "replay";
+  if (mode === "replay" && !filmed) scrolledTo = dom.settings.scrollTop;
   app.mode = mode;
   dom.stage.dataset.mode = mode;
   dom.designRow.hidden = mode !== "design";
@@ -209,6 +240,8 @@ function setMode(mode) {
   setHidden(dom.filmCard, mode !== "replay");
   setHidden(dom.rulesCard, mode === "replay");
   dom.statusCard.classList.toggle("is-film", mode === "replay");
+  if (mode === "replay") dom.settings.scrollTop = 0;
+  else if (filmed) dom.settings.scrollTop = scrolledTo;
   dom.replayPlay.disabled = dom.scrub.disabled = mode !== "replay";
   for (const b of dom.steps) b.disabled = mode !== "replay";
 }
@@ -230,15 +263,33 @@ function reset() {
   syncHint();
 }
 
+// Runs a part of the simulation. If it breaks, the play stops there and the board
+// goes back to the drawing, which running a play never changes.
+function safely(act) {
+  try {
+    act();
+  } catch (err) {
+    console.error(err);
+    reset();
+    plays.sayAndKeep("This play hit a problem and had to stop. Your drawing is safe and nothing was lost. Try changing who gets the ball or who is read, then run it again.");
+  }
+}
+
 function runPlay() {
   if (app.gesture) return;
   library.flush();
+  plays.clearNote();
+  safely(startRun);
+}
+
+function startRun() {
   app.runSeed += 1;
   app.run = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: app.noFlags, seed: 1000 + app.runSeed, down: 1, togo: TOGO });
   app.live = createLiveRun(app.run);
   app.playing = false;
   pointer.endPath();
   app.vertex = null;
+  app.pitch = null;
   lastFrame = 0;
   setMode("live");
   setText(dom.replayPlay, "Play");
@@ -257,37 +308,32 @@ function finishRun() {
   showResult();
 }
 
-const FINISH = { penalty: "Penalty", int: "Intercepted", sack: "Sack", incomplete: "Incomplete", complete: "Complete", run: "Run", scramble: "Quarterback run" };
+const FINISH = { penalty: "Penalty", int: "Intercepted", sack: "Sack", incomplete: "Incomplete", complete: "Complete", run: "Run", scramble: "Quarterback run", fumble: "Fumble lost" };
 const SHELL_WORDS = { 0: "no deep safety", 1: "one deep safety", 2: "two deep safeties" };
-const NTH = ["first", "second", "third", "fourth", "fifth"];
-
-function whyHeThrew(why) {
-  const nth = /^read(\d+)$/.exec(why)?.[1];
-  if (nth) return `his ${NTH[nth - 1] || `number ${nth}`} read`;
-  return { hot: "a quick throw against a free rusher", pressure: "hurried by the rush", checkdown: "his checkdown", lateRead: "late, after his reads were covered", lateForced: "late, and forced" }[why] || "an open man";
-}
 
 function showResult() {
   const { run } = app;
   const res = run.result || { kind: "incomplete", yards: 0, note: "Play ended." };
   setText(dom.banner, res.note);
-  const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
+  const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" || res.turnover ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
   dom.banner.className = `result-banner${tone}`;
 
   const { coverageName, disguised, shownShell } = run.coverageReveal;
-  const lines = [
-    ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`],
-    ["Result", `${res.td ? "TOUCHDOWN" : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`],
-  ];
+  const defense = ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`];
+  const result = ["Result", `${res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
+  // The banner has the result too, so what only the film can say goes first.
+  const lines = [];
+  lines.push(...whatHeSaw(run, res));
   if (run.throwInfo && !run.throwInfo.throwaway) {
     const { type, targetId, why, sep } = run.throwInfo;
-    lines.push(["Throw", `${type} to ${run.byId[targetId]?.label || "a receiver"}, ${whyHeThrew(why)}, ${sep.toFixed(1)} yd from the nearest defender`]);
+    lines.push(["Throw", `${type} to ${run.byId[targetId]?.label || "a receiver"}, ${whyHeThrew(why, sep)}, ${sep.toFixed(1)} yd from the nearest defender`]);
   }
   if (res.kind === "penalty" && res.penalty) {
     lines.push(["Penalty", `${res.penalty.rule} (-${res.penalty.yards} yds): ${res.penalty.summary}`]);
   } else if (run.ignoredFlags?.length) {
     lines.push(["No Flags", `Let go: ${run.ignoredFlags.map((f) => f.rule).join(", ")}`]);
   }
+  lines.push(result, defense);
   dom.film.replaceChildren(
     ...lines.map(([k, v]) => {
       const row = document.createElement("div");
@@ -346,6 +392,7 @@ const pointer = wirePointer({
   redraw,
   preview: () => {
     library.setBusy(true);
+    tidySteps(app.spec);
     refresh();
   },
   commit: (options) => {
@@ -353,6 +400,7 @@ const pointer = wirePointer({
     library.setBusy(false);
     inspector.syncPlay();
     syncHint();
+    if (app.tool === "run") ballPanel.drawn();
   },
   release: () => library.setBusy(false),
   select,
@@ -360,6 +408,7 @@ const pointer = wirePointer({
   say: (text) => plays.say(text),
 });
 const inspector = wireInspector({ edit });
+const ballPanel = wireBallPanel({ edit });
 plays = wirePlays({ library, show: showPlay });
 
 // A control reached with the Tab key keeps its own keys. One just clicked with
@@ -394,7 +443,7 @@ function onKeyUp(ev) {
 }
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-const TOOL_KEYS = { 1: "select", 2: "route", 3: "motion", 4: "run" };
+const TOOL_KEYS = { 1: "select", 2: "route", 3: "motion", 4: "run", 5: "pitch" };
 
 function onKey(ev) {
   if (ev.key === "Tab") byKeyboard = true;
@@ -433,6 +482,10 @@ function onKey(ev) {
   } else if (design && pointer.isDrawing() && (ev.key === "Enter" || ev.key === "Escape")) {
     if (ownsKey(ev.target)) return;
     pointer.endPath();
+    select();
+  } else if (design && app.pitch && ev.key === "Escape") {
+    app.pitch = null;
+    app.pen = null;
     select();
   } else if (design && (ev.key === "Delete" || ev.key === "Backspace")) {
     if (!inspector.removeDot()) return;
@@ -563,6 +616,15 @@ function warmUp() {
   let left = 3;
   let state = null;
   const slice = (deadline) => {
+    try {
+      warm(deadline);
+    } catch (err) {
+      console.error(err);
+      return;
+    }
+    if (left > 0) idle(slice);
+  };
+  const warm = (deadline) => {
     while (left > 0 && isRolling() === false && deadline.timeRemaining() > 2) {
       if (!state) state = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: left });
       for (let i = 0; i < 4 && state.phase !== "dead"; i++) stepSandboxPlay(state);
@@ -571,7 +633,6 @@ function warmUp() {
         left -= 1;
       }
     }
-    if (left > 0) idle(slice);
   };
   idle(slice);
 }

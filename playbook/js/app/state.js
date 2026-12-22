@@ -16,7 +16,8 @@ export const app = {
   playId: null, // the starter or saved play being shown
   changed: false, // since it was opened
 
-  tool: "select", // "select" | "route" | "motion" | "run"
+  tool: "select", // "select" | "route" | "motion" | "run" | "pitch"
+  pitch: null, // the spot picked for a pitch that has nobody to go to yet: { actorId, at }
   selectedId: "p7",
   vertex: null, // { playerId, kind: "route" | "run" | "motion", idx }
   // The path being drawn click by click: { playerId, kind, done }. Once it is

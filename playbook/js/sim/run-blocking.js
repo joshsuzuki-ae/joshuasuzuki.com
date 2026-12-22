@@ -264,12 +264,13 @@ export function planRunBlocks(state) {
   if (pullers.some((b) => away(b) > PULL_FROM)) {
     for (const d of state.defense) {
       const out = (d.x - cross.x) * side;
-      if (d.fit.level === "front" && !d.fit.blitz && out > -KICK_IN && out < KICK_OUT && (!kick || out > (kick.x - cross.x) * side)) kick = d;
+      if (!d.leave && d.fit.level === "front" && !d.fit.blitz && out > -KICK_IN && out < KICK_OUT && (!kick || out > (kick.x - cross.x) * side)) kick = d;
     }
   }
 
   state.gap = !!kick;
-  const box = state.defense.filter((d) => d.fit.level === "front" || d.fit.level === "second");
+  // The man an option reads is left alone (d.leave).
+  const box = state.defense.filter((d) => !d.leave && (d.fit.level === "front" || d.fit.level === "second"));
   box.sort((a, b) => a.x - b.x);
   const lanes = line.map((b) => ({ b, lane: b.x + dirOf(b) * (reaching ? 1.2 : 0.6), edge: b.pos !== "OL" || b.label === "LT" || b.label === "RT" }));
   lanes.sort((a, b) => a.lane - b.lane);
@@ -278,7 +279,7 @@ export function planRunBlocks(state) {
   if (kick) blockDown(state, line);
 
   // Pullers and lead blockers take who is left, nearest the hole first.
-  const loose = state.defense.filter((d) => !taken.has(d.id) && d.fit.level !== "deep");
+  const loose = state.defense.filter((d) => !d.leave && !taken.has(d.id) && d.fit.level !== "deep");
   loose.sort((a, b) => Math.abs(a.x - cross.x) + 0.3 * (a.y - los) - (Math.abs(b.x - cross.x) + 0.3 * (b.y - los)));
   if (kick) loose.unshift(...loose.splice(loose.indexOf(kick), 1));
   for (const b of [...leads, ...pullers]) {
@@ -293,7 +294,7 @@ export function planRunBlocks(state) {
   const pairs = [];
   for (const b of stalkers) {
     for (const d of state.defense) {
-      if (d.fit.level === "front") continue;
+      if (d.leave || d.fit.level === "front") continue;
       const k = hypot(d.x - b.x, d.y - b.y) + (d.pos === "LB" ? 1.5 : 0) + (d.fit.level === "deep" ? 2 : 0);
       if (k < 13) pairs.push({ b, d, k });
     }
@@ -338,7 +339,7 @@ function nextMan(state, b, c) {
   let best = null;
   let bd = 6;
   for (const d of state.defense) {
-    if (d.engagedBy || d.down > 0 || d.id === b.beatenBy) continue;
+    if (d.engagedBy || d.leave || d.down > 0 || d.id === b.beatenBy) continue;
     if (d.y < b.y - 1.2 && b.y > c.y) continue;
     const dd = hypot(d.x - b.x, d.y - b.y) + 0.35 * hypot(d.x - c.x, d.y - c.y);
     if (dd < bd) {
@@ -617,10 +618,10 @@ function tagAlong(state, o, c, dt) {
 }
 
 // Downfield after a catch or on a scramble: the nearest teammates in front of
-// the carrier find somebody to block.
-export function escort(state, c, dt) {
+// the carrier find somebody to block. Anyone in `busy` has something else to do.
+export function escort(state, c, dt, busy = null) {
   for (const o of state.offense) {
-    if (o.id === c.id || o.pair) continue;
+    if (o.id === c.id || o.pair || busy?.has(o)) continue;
     if (o.recoverAt && state.t < o.recoverAt) {
       brake(o, dt);
       continue;

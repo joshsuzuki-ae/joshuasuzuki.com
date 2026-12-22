@@ -94,6 +94,11 @@ export function wirePlays({ library, show }) {
     dom.toast.hidden = true;
   }
 
+  // A note that offers nothing is out of the way once a play runs.
+  function clearNote() {
+    if (!toastAction && !kept) hideToast();
+  }
+
   function runToast() {
     const act = toastAction;
     hideToast();
@@ -509,5 +514,5 @@ export function wirePlays({ library, show }) {
     return true;
   }
 
-  return { start, commit, undo, redo, say, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
+  return { start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
 }

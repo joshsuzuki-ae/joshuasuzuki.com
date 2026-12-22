@@ -1,6 +1,7 @@
 // NFL Rule Legality Checker (live Designer validator + pre-snap & live referee).
 // Pure simulation logic — zero DOM dependencies, uses qb/js/sim/math.js only.
 import { hypot } from "../../../qb/js/sim/math.js";
+import { hasSteps, isStep, troubleWith } from "./ball-steps.js";
 
 export const LOS_BAND = 0.95; // yards behind LOS that still counts as "on the line"
 export const SHIFT_SET_MIN = 1.0; // NFL Rule 7-4-7: 1 full second set after a shift
@@ -280,6 +281,17 @@ export function checkPlayLegality(spec) {
     );
   }
 
+  // A lateral drawn forward is only a foul if it leaves his hand that way.
+  if (hasSteps(spec)) {
+    const name = (id) => players.find((p) => p.id === id).label;
+    for (const n of spec.ballGraph.nodes) {
+      const trouble = isStep(n) && troubleWith(spec, n);
+      if (trouble && trouble.illegal) addWarning("forwardLateral", "Illegal Forward Pass", `${name(n.actorId)} sends it forward to ${name(n.toId)}, who is ahead of him.`);
+    }
+  }
+
+  const forwardLateral = warnings.some((w) => w.code === "forwardLateral");
+
   const eligOk = !errors.some(
     (e) => e.code === "coveredReportedEligible" || e.code === "coveredReceiverRoute" || e.code === "ineligibleNumberRoute"
   );
@@ -298,7 +310,7 @@ export function checkPlayLegality(spec) {
         label: eligOk ? (warnings.some((w) => w.code === "coveredReceiver") ? "Covered WR" : "Eligible OK") : "Ineligible",
       },
       motion: { ok: motionOk && shiftOk, label: motionOk && shiftOk ? "Motion OK" : "Illegal Motion" },
-      passes: { ok: passesOk, label: passesOk ? "1 Pass Max" : "2+ Passes" },
+      passes: { ok: passesOk, warn: passesOk && forwardLateral, label: !passesOk ? "2+ Passes" : forwardLateral ? "Forward Lateral" : "1 Pass Max" },
     },
     playerStatus,
   };
@@ -306,6 +318,15 @@ export function checkPlayLegality(spec) {
 
 // Runtime live-play check when a forward pass is thrown or caught.
 export function checkLivePassLegality(state, { passer, targetY, catcherId = null }) {
+  if (passer && state.way?.forward > 0) {
+    return {
+      code: "secondForwardPass",
+      rule: "Illegal Forward Pass",
+      yards: 5,
+      summary: `${passer.label} threw the second forward pass of the play.`,
+      playerIds: [passer.id],
+    };
+  }
   if (passer && passer.y > state.los + 0.5) {
     return {
       code: "illegalForwardPassPastLos",
