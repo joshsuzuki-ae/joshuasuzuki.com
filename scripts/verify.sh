@@ -10,11 +10,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-# QB_SUITES says which of QB1's heavy suites to run. With nothing set this
-# script runs everything, in the order below. CI runs it as three jobs
+# QB_SUITES says which of the heavy suites to run. With nothing set this
+# script runs everything, in the order below. CI runs it as four jobs
 # (.github/workflows/ci.yml), since one job running everything was within a
 # minute of its ten-minute limit:
-#   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
+#   QB_SUITES=skip          everything but the heavy suites: the syntax
 #                           check, the site's and RosterLab's tests, QB1's
 #                           small suites (state dice, the simulation's math,
 #                           audio), the ESPN connector
@@ -26,12 +26,15 @@ fi
 #                           split into two shards via QB_FLOW_SHARDS) and
 #                           the Gameday and players suites (world); either
 #                           may be given alone
+#   QB_SUITES=hc            only HC1's suite (the head coach's game, on
+#                           QB1's simulation, split into two shards via
+#                           QB_HC_SHARDS)
 QB_SUITES="${QB_SUITES:-}"
 for suite in ${QB_SUITES}; do
   case "${suite}" in
-    skip | sim | flow | world) ;;
+    skip | sim | flow | world | hc) ;;
     *)
-      echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world)." >&2
+      echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world, hc)." >&2
       exit 2
       ;;
   esac
@@ -60,12 +63,23 @@ for shard in ${QB_FLOW_SHARDS}; do
       ;;
   esac
 done
+# QB_HC_SHARDS: which of HC1's two shards an hc run takes (both if unset).
+QB_HC_SHARDS="${QB_HC_SHARDS:-0 1}"
+for shard in ${QB_HC_SHARDS}; do
+  case "${shard}" in
+    0 | 1) ;;
+    *)
+      echo "ERROR: QB_HC_SHARDS has no \"${shard}\" (0 or 1)." >&2
+      exit 2
+      ;;
+  esac
+done
 if [[ " ${QB_SUITES} " == *" skip "* && "${QB_SUITES}" != "skip" ]]; then
   echo "ERROR: QB_SUITES=skip goes alone." >&2
   exit 2
 fi
 # wants <part>: whether this run includes it. "rest" is everything that is
-# not one of QB1's heavy suites.
+# not one of the heavy suites.
 wants() {
   if [ -z "${QB_SUITES}" ]; then return 0; fi
   if [ "$1" = "rest" ]; then [ "${QB_SUITES}" = "skip" ]; return; fi
@@ -99,7 +113,7 @@ node --check dir-boot.js
 node --check script.js
 node --check home.js
 node --check space.js
-for f in $(git ls-files 'qb/*.js' 'qb/**/*.js'); do
+for f in $(git ls-files 'qb/*.js' 'qb/**/*.js' 'hc/*.js' 'hc/**/*.js'); do
   node --check "${f}"
 done
 for f in $(git ls-files 'playbook/*.js' 'playbook/**/*.js'); do
@@ -228,6 +242,33 @@ rm -f "${keys_log}"
 if [ "${keys_failed}" -ne 0 ]; then
   echo "ERROR: the concept keys' test failed (see above)." >&2
   exit 1
+fi
+fi
+
+if wants hc; then
+hc_shards=(${QB_HC_SHARDS})
+if [ "${#hc_shards[@]}" -eq 1 ]; then
+  HC_SIM_SHARD="${hc_shards[0]}/2" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js
+else
+  hc_logs=()
+  hc_pids=()
+  for shard in "${hc_shards[@]}"; do
+    log="$(mktemp)"
+    hc_logs+=("${log}")
+    HC_SIM_SHARD="${shard}/2" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js >"${log}" 2>&1 &
+    hc_pids+=("$!")
+  done
+  hc_failed=0
+  for k in "${!hc_shards[@]}"; do
+    wait "${hc_pids[$k]}" || hc_failed=1
+    echo "==> HC1 suite, shard ${hc_shards[$k]} of 2"
+    cat "${hc_logs[$k]}"
+    rm -f "${hc_logs[$k]}"
+  done
+  if [ "${hc_failed}" -ne 0 ]; then
+    echo "ERROR: an HC1 suite shard failed (see above)." >&2
+    exit 1
+  fi
 fi
 fi
 
