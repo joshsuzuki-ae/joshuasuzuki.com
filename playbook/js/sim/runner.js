@@ -58,13 +58,13 @@ const DEF_JERSEYS = {
 // On a direct snap to a non-QB, a quarterback aligned tight behind the line
 // inside the tackle box (as if audibling, e.g. Philly Special) isn't treated
 // as a pre-snap man-coverage receiver.
-function numberCustomReceivers(offense, ballX, passActorId, noFlags, los = 30) {
+function numberCustomReceivers(offense, ballX, passActorId, noFlags, los = 30, situationDefense = false) {
   const L = [];
   const R = [];
   const backs = [];
   for (const p of offense) {
     if (p.id === passActorId) continue;
-    if (p.pos === "QB" && Math.abs(p.x - ballX) <= 4.2 && p.y >= los - 2.2) continue;
+    if (situationDefense && p.pos === "QB" && Math.abs(p.x - ballX) <= 4.2 && p.y >= los - 2.2) continue;
     const isRouteOrSkill = p.pos !== "OL" || p.reportedEligible || p.role === "route";
     if (!isRouteOrSkill) continue;
     if (!noFlags && !p.eligible && p.pos === "OL") continue;
@@ -135,7 +135,7 @@ function applyShortYardageAlignment(pos, d, state, a) {
 }
 
 function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
-  const numbering = numberCustomReceivers(state.offense, state.ballX, state.qb.id, state.noFlags, state.los);
+  const numbering = numberCustomReceivers(state.offense, state.ballX, state.qb.id, state.noFlags, state.los, state.situationDefense);
   state.numbering = numbering;
   state.zones = buildZones(state.ballX, numbering.strong);
   if (state.los > GOAL_OPP - 18) {
@@ -533,8 +533,10 @@ function beginLivePlay(state) {
   // Fallback runner on a run play if user switched playType to run without assigning a runner.
   if (state.isRunPlay && !state.runner) {
     state.runner = state.offense.find((p) => p.pos === "RB" || p.pos === "FB") || state.qb;
-    state.blockers = state.blockers.filter((b) => b !== state.runner);
-    state.runner.status = "live";
+    if (state.situationDefense) {
+      state.blockers = state.blockers.filter((b) => b !== state.runner);
+      state.runner.status = "live";
+    }
     state.runner.runPath = [
       { x: clamp(state.ballX + 1.6, 2, FIELD_WIDTH - 2), y: state.los + 0.5 },
       { x: clamp(state.ballX + 2.4, 2, FIELD_WIDTH - 2), y: state.los + 8 },

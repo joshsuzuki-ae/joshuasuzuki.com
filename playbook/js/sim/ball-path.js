@@ -237,7 +237,9 @@ function see(state, id, { fake = false, wide = 0 } = {}) {
   const fooledChance = state.shortYardage ? 0.3 : FOOLED;
   for (const d of state.defense) {
     const far = clamp((dist2(d, state.byId[id]) - 5) / 60, 0, 0.2);
-    const slow = fake && dice.chance(fooledChance) ? dice.range(0.15, state.shortYardage ? 0.35 : 0.65) : 0;
+    const slow = fake && dice.chance(fooledChance)
+      ? dice.range(state.shortYardage ? 0.15 : 0.2, state.shortYardage ? 0.35 : 0.65)
+      : 0;
     const slowBy = d.alley?.step.to.id === id ? 0 : wide;
     const eyes = state.shortYardage ? (EYES[d.pos] ?? 0.25) * 0.65 : (EYES[d.pos] ?? 0.25);
     d.next = { id, at: Math.max(d.stuck || 0, t + eyes + far + slow + slowBy + dice.range(0, state.shortYardage ? 0.08 : 0.15)) };
@@ -1057,9 +1059,9 @@ function tell(state) {
 // The result of a carry in a play with steps: who had it on the way, and how far.
 export function endOfWay(state, c, how, by, yards) {
   const w = state.way;
-  // An end-zone or toe-tap catch finishes inside stepFlight before stepWay gets
+  // An end-zone or toe-tap pass catch finishes inside stepFlight before stepWay gets
   // to call catchIt; record the throw and mark caught so it is not scored as a run.
-  if (state.carry?.kind === "catch" && !w.caught) {
+  if (state.throwInfo && state.carry?.kind === "catch" && !w.caught) {
     const e = [...w.log].reverse().find((o) => o.kind === "throw");
     if (e) {
       e.to = c.label;

@@ -182,10 +182,12 @@ test("compareMatchup calls close results too close to call and names a winner on
   assert.match(vCoach.summary, /\(38 to 66\)/);
   assert.match(vCoach.summary, /28 to 0/);
 
-  // Illegal player play never says "within luck"
+  // Illegal player play never says "within luck" and awards coach when coach wins >= 1 snap
   const illegalPlayer = { ...makeSummary(0, 100, Array(100).fill(false)), legal: false, penalties: 100 };
   const cFew = makeSummary(4, 100, Array.from({ length: 100 }, (_, i) => i < 4));
   const vIllegal = compareMatchup(illegalPlayer, cFew);
+  assert.equal(vIllegal.winner, "coach");
+  assert.equal(vIllegal.tooClose, false);
   assert.match(vIllegal.summary, /flag on every snap \(0 to 4\)/i);
 
   // B4: Non-TD plays at los=99 never round gain up to +1.0 yds (los + yards must stay < 100).
@@ -196,6 +198,218 @@ test("compareMatchup calls close results too close to call and names a winner on
       assert.ok(atOne.los + out.result.yards < 100, `seed ${seed}: non-TD rounded to goal line (${out.result.yards})`);
     }
   }
+});
+
+test("compareMatchup prints true, grammatical sentences across all win, tie, flag, and small-lead cases", () => {
+  const buildPair = (snaps, bothWon, playerOnly, coachOnly, { playerLegal = true } = {}) => {
+    const bothLost = snaps - bothWon - playerOnly - coachOnly;
+    assert.ok(bothLost >= 0, `invalid counts: ${bothWon}+${playerOnly}+${coachOnly} > ${snaps}`);
+    const pMask = [];
+    const cMask = [];
+    for (let i = 0; i < bothWon; i++) { pMask.push(true); cMask.push(true); }
+    for (let i = 0; i < playerOnly; i++) { pMask.push(true); cMask.push(false); }
+    for (let i = 0; i < coachOnly; i++) { pMask.push(false); cMask.push(true); }
+    for (let i = 0; i < bothLost; i++) { pMask.push(false); cMask.push(false); }
+    const pWins = bothWon + playerOnly;
+    const cWins = bothWon + coachOnly;
+    return [
+      {
+        snaps,
+        wins: pWins,
+        winRate: snaps ? pWins / snaps : 0,
+        legal: playerLegal,
+        penalties: playerLegal ? 0 : snaps,
+        outcomes: pMask.map((won, i) => ({ seed: 701 + i * 37, won })),
+      },
+      {
+        snaps,
+        wins: cWins,
+        winRate: snaps ? cWins / snaps : 0,
+        legal: true,
+        penalties: 0,
+        outcomes: cMask.map((won, i) => ({ seed: 701 + i * 37, won })),
+      },
+    ];
+  };
+
+  const assertSentenceValid = (label, v, { snaps, pWins, cWins, playerOnly, coachOnly, allFlagged }) => {
+    const s = v.summary;
+    const discordant = playerOnly + coachOnly;
+    assert.doesNotMatch(s, /\b1 snaps\b/i, `${label}: plural '1 snaps' in "${s}"`);
+    assert.doesNotMatch(s, /\b(?:0|[2-9]\d*|1\d+) snap\b/i, `${label}: singular 'N snap' in "${s}"`);
+
+    if (s.includes("each play won snaps the other lost")) {
+      assert.ok(playerOnly >= 2 && coachOnly >= 2, `${label}: false 'each play won snaps' for (${playerOnly} vs ${coachOnly}): "${s}"`);
+    }
+    if (s.includes("matched snap for snap")) {
+      assert.equal(discordant, 0, `${label}: false 'matched snap for snap' when discordant=${discordant}: "${s}"`);
+    }
+    if (s.includes("only ")) {
+      assert.ok(playerOnly === 0 || coachOnly === 0, `${label}: unexpected 'only' when both won discordant snaps: "${s}"`);
+      assert.ok(s.includes(`only ${discordant} ${discordant === 1 ? "snap" : "snaps"} differed`), `${label}: wrong differed count in "${s}"`);
+    }
+    if (allFlagged) {
+      assert.equal(v.tooClose, false, `${label}: allFlagged must not be tooClose`);
+      assert.equal(v.winner, cWins > 0 ? "coach" : "tie", `${label}: wrong winner for allFlagged cWins=${cWins}`);
+      assert.doesNotMatch(s, /within luck|too close to call/i, `${label}: allFlagged must not cite luck: "${s}"`);
+      assert.ok(s.includes(`(0 to ${cWins})`), `${label}: missing score (0 to ${cWins}) in "${s}"`);
+      if (cWins > 0) {
+        assert.ok(s.includes(`won ${cWins} ${cWins === 1 ? "snap" : "snaps"}`), `${label}: wrong coach snap wording in "${s}"`);
+      }
+      return;
+    }
+
+    if (v.winner === "player") {
+      assert.equal(v.tooClose, false);
+      assert.ok(pWins > cWins && playerOnly > coachOnly, `${label}: player winner inconsistent`);
+      assert.ok(s.includes(`(${pWins} to ${cWins})`) && s.includes(`${playerOnly} to ${coachOnly}`), `${label}: "${s}"`);
+    } else if (v.winner === "coach") {
+      assert.equal(v.tooClose, false);
+      assert.ok(cWins > pWins && coachOnly > playerOnly, `${label}: coach winner inconsistent`);
+      assert.ok(s.includes(`(${pWins} to ${cWins})`) && s.includes(`${coachOnly} to ${playerOnly}`), `${label}: "${s}"`);
+    } else {
+      assert.equal(v.tooClose, true);
+      if (pWins === cWins) {
+        assert.ok(s.includes(`(${pWins} each)`), `${label}: missing '(${pWins} each)' in "${s}"`);
+        if (discordant > 0) {
+          assert.ok(
+            s.includes(`each play won ${playerOnly} ${playerOnly === 1 ? "snap" : "snaps"} the other lost`),
+            `${label}: bad tie discordant phrasing in "${s}"`
+          );
+        }
+      } else {
+        assert.ok(s.includes(`(${pWins} to ${cWins})`) && s.includes(`(${playerOnly} vs ${coachOnly})`), `${label}: "${s}"`);
+      }
+    }
+    assert.ok(s.includes(`over ${snaps} ${snaps === 1 ? "snap" : "snaps"}`), `${label}: missing snap count in "${s}"`);
+  };
+
+  // Exhaustively walk small-count grid (snaps = 0, 1, 2, 10, 48, 100)
+  const cases = [
+    [0, 0, 0, 0],
+    [1, 0, 0, 0], [1, 1, 0, 0], [1, 0, 1, 0], [1, 0, 0, 1],
+    [2, 0, 1, 1], [2, 1, 1, 0], [2, 1, 0, 1],
+    [48, 38, 0, 3], [48, 26, 1, 1], [48, 20, 1, 2], [48, 20, 2, 1], [48, 20, 2, 3],
+    [100, 64, 0, 0], [100, 63, 1, 1], [100, 60, 2, 2], [100, 25, 25, 25],
+    [100, 80, 0, 1], [100, 80, 1, 0], [100, 50, 0, 2], [100, 50, 0, 3], [100, 50, 0, 5], [100, 50, 5, 0],
+    [100, 50, 1, 2], [100, 50, 2, 1], [100, 50, 1, 5], [100, 50, 5, 1], [100, 50, 1, 6], [100, 50, 6, 1],
+    [100, 30, 17, 25], [100, 30, 25, 17],
+    [100, 40, 6, 0], [100, 40, 0, 6], [100, 40, 10, 1], [100, 40, 1, 10],
+    [100, 40, 28, 0], [100, 38, 0, 28], [100, 30, 35, 12], [100, 30, 12, 35],
+  ];
+  for (const [snaps, bothWon, playerOnly, coachOnly] of cases) {
+    const [p, c] = buildPair(snaps, bothWon, playerOnly, coachOnly);
+    const v = compareMatchup(p, c);
+    assertSentenceValid(`legal(${snaps},${bothWon},${playerOnly},${coachOnly})`, v, {
+      snaps, pWins: p.wins, cWins: c.wins, playerOnly, coachOnly, allFlagged: false,
+    });
+  }
+
+  // Walk every small and large coach lead with player flagged on every snap
+  for (const cWins of [0, 1, 2, 3, 4, 5, 6, 40, 100]) {
+    const [p, c] = buildPair(100, 0, 0, cWins, { playerLegal: false });
+    const v = compareMatchup(p, c);
+    assertSentenceValid(`flagged(cWins=${cWins})`, v, {
+      snaps: 100, pWins: 0, cWins, playerOnly: 0, coachOnly: cWins, allFlagged: true,
+    });
+  }
+});
+
+test("Free Lab results match game-branch baseline for all starters, undrawn runs, and direct-snap tight-QB pass at LOS 30 and 35", () => {
+  const startersByName = new Map(starterPlays().map((p) => [p.name, p]));
+  assert.equal(startersByName.size, 11, "expected all 11 starter plays");
+
+  const blank22 = createBlankPlay({ name: "Undrawn Blank Run", personnel: "22", snapKind: "under" });
+  blank22.playType = "run";
+  const blank11 = createBlankPlay({ name: "Blank 11 Gun Run", personnel: "11", snapKind: "gun" });
+  blank11.playType = "run";
+
+  const directSnapTightQb = createBlankPlay({ name: "Direct Snap Tight QB Pass", personnel: "11", snapKind: "gun" });
+  directSnapTightQb.playType = "pass";
+  const dQb = directSnapTightQb.players.find((x) => x.pos === "QB");
+  const dRb = directSnapTightQb.players.find((x) => x.pos === "RB");
+  const dWr = directSnapTightQb.players.find((x) => x.pos === "WR");
+  dQb.align = { dx: 2.6, dy: -1.4, onLos: false };
+  dRb.align = { dx: 0, dy: -4.8, onLos: false };
+  directSnapTightQb.ballGraph = {
+    snapTo: dRb.id,
+    snapKind: "gun",
+    nodes: [{ id: "n_pass", actorId: dRb.id, kind: "pass", reads: [dQb.id, dWr.id], hotId: dQb.id, checkdownId: dWr.id }],
+  };
+  directSnapTightQb.assignments[dQb.id] = { role: "route", route: { pts: [{ dx: 3.5, dy: 2 }, { dx: 8, dy: 6 }] } };
+  directSnapTightQb.assignments[dWr.id] = { role: "route", route: { pts: [{ dx: dWr.align.dx, dy: 5 }, { dx: dWr.align.dx - 4, dy: 10 }] } };
+
+  const playsByName = new Map([
+    ...startersByName,
+    [blank22.name, blank22],
+    [blank11.name, blank11],
+    [directSnapTightQb.name, directSnapTightQb],
+  ]);
+
+  // Fixed expected results recorded on origin/cursor/qb-dimes-game-c206 (6e34b04).
+  const expected = [
+    // LOS 30 — all 11 starters + undrawn runs + direct-snap tight-QB pass + regression seeds
+    ["Gun Doubles Smash", 30, "cover0", 101, "complete", 11.4, "d_NB"],
+    ["Trips Mesh Rail", 30, "cover0", 101, "complete", 7.8, "d_FS"],
+    ["Jet Motion Flood Right", 30, "cover0", 101, "complete", 15.2, "d_FS"],
+    ["12 Personnel PA Deep Cross", 30, "cover0", 101, "complete", 27.8, "d_RCB"],
+    ["Gun Inside Zone Right", 30, "cover0", 101, "run", 2.4, "d_NB"],
+    ["Heavy #70 Eligible Leak", 30, "cover0", 101, "incomplete", 0, null],
+    ["Flea Flicker", 30, "cover0", 101, "run", -9.6, null],
+    ["Flea Flicker", 30, "cover3", 582, "run", -7.2, "d_MIKE"],
+    ["Hook and Ladder", 30, "cover0", 101, "complete", 11.8, "d_SS"],
+    ["Zone Read", 30, "cover0", 101, "run", 7.2, "d_LCB"],
+    ["Zone Read", 30, "cover0", 780, "run", 2.7, "d_FS"],
+    ["Zone Read", 30, "cover3", 303, "run", 3.2, "d_LE"],
+    ["Speed Option", 30, "cover0", 101, "run", 15.2, "d_RCB"],
+    ["Speed Option", 30, "cover2", 582, "run", 2.8, "d_SS"],
+    ["Inside Zone RPO Slant", 30, "cover0", 101, "run", 6.1, "d_NB"],
+    ["Undrawn Blank Run", 30, "cover0", 101, "run", 4.1, "d_FS"],
+    ["Undrawn Blank Run", 30, "cover0", 202, "run", 2, "d_RDT"],
+    ["Blank 11 Gun Run", 30, "cover0", 101, "run", 2.5, "d_NB"],
+    ["Blank 11 Gun Run", 30, "cover0", 202, "run", 2.9, "d_NB"],
+    ["Direct Snap Tight QB Pass", 30, "cover0", 101, "incomplete", 0, null],
+    ["Direct Snap Tight QB Pass", 30, "cover1", 138, "complete", 24.2, null],
+
+    // LOS 35 — all 11 starters + undrawn runs + direct-snap tight-QB pass + regression seeds
+    ["Gun Doubles Smash", 35, "cover0", 101, "complete", 11.4, "d_NB"],
+    ["Trips Mesh Rail", 35, "cover0", 101, "complete", 7.9, "d_FS"],
+    ["Jet Motion Flood Right", 35, "cover0", 101, "complete", 15.2, "d_FS"],
+    ["12 Personnel PA Deep Cross", 35, "cover0", 101, "complete", 27.8, "d_RCB"],
+    ["Gun Inside Zone Right", 35, "cover0", 101, "run", 2.4, "d_NB"],
+    ["Heavy #70 Eligible Leak", 35, "cover0", 101, "incomplete", 0, null],
+    ["Flea Flicker", 35, "cover0", 101, "run", -9.6, null],
+    ["Flea Flicker", 35, "cover3", 582, "run", -7.2, "d_MIKE"],
+    ["Hook and Ladder", 35, "cover0", 101, "complete", 11.8, "d_SS"],
+    ["Zone Read", 35, "cover0", 101, "run", 7.2, "d_LCB"],
+    ["Zone Read", 35, "cover0", 780, "run", 2.7, "d_FS"],
+    ["Zone Read", 35, "cover3", 303, "run", 3.2, "d_LE"],
+    ["Speed Option", 35, "cover0", 101, "run", 15.2, "d_RCB"],
+    ["Speed Option", 35, "cover2", 582, "run", 2.8, "d_SS"],
+    ["Inside Zone RPO Slant", 35, "cover0", 101, "run", 6.1, "d_NB"],
+    ["Undrawn Blank Run", 35, "cover0", 101, "run", 4.1, "d_FS"],
+    ["Undrawn Blank Run", 35, "cover0", 202, "run", 2, "d_RDT"],
+    ["Blank 11 Gun Run", 35, "cover0", 101, "run", 2.5, "d_NB"],
+    ["Blank 11 Gun Run", 35, "cover0", 202, "run", 2.9, "d_NB"],
+    ["Direct Snap Tight QB Pass", 35, "cover0", 101, "incomplete", 0, null],
+    ["Direct Snap Tight QB Pass", 35, "cover1", 138, "complete", 24.2, null],
+  ];
+
+  for (const [name, los, coverage, seed, kind, yards, by] of expected) {
+    const play = playsByName.get(name);
+    assert.ok(play, `missing play fixture: ${name}`);
+    const out = runSandboxPlay(play, { seed, coverage, los });
+    assert.equal(out.result.kind, kind, `${name} LOS=${los} ${coverage} seed=${seed} kind`);
+    assert.equal(out.result.yards, yards, `${name} LOS=${los} ${coverage} seed=${seed} yards`);
+    assert.equal(out.result.by ?? null, by, `${name} LOS=${los} ${coverage} seed=${seed} by`);
+  }
+
+  // In Free Lab (situationDefense=false), a tight QB on a direct-snap pass stays in defensive receiver numbering.
+  const freeDirectState = createSandboxPlay(directSnapTightQb, { seed: 101, coverage: "cover0", los: 30 });
+  assert.ok(
+    freeDirectState.defense.some((d) => d.ai?.assign?.t === "man" && d.ai?.assign?.targetId === dQb.id),
+    "Free Lab should keep tight QB in pre-snap man coverage numbering"
+  );
 });
 
 test("compare-svg draws routes above turf stripes/end zone, separates same-color teams, and meets WCAG AA chip contrast", () => {

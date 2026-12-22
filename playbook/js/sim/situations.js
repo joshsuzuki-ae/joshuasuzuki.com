@@ -893,31 +893,38 @@ export function compareMatchup(playerSummary, coachSummary) {
   const pWins = playerSummary?.wins || 0;
   const cWins = coachSummary?.wins || 0;
   const diff = pWins - cWins;
-  const clear = discordant > 0 && pValue < MATCHUP_ALPHA;
-  const winner = clear ? (playerOnly > coachOnly ? "player" : "coach") : "tie";
-  const snaps = n || playerSummary?.snaps || 0;
-
   const allFlagged = playerSummary?.legal === false && pWins === 0;
+  const clear = discordant > 0 && pValue < MATCHUP_ALPHA;
+  const winner = allFlagged
+    ? (cWins > 0 ? "coach" : "tie")
+    : (clear ? (playerOnly > coachOnly ? "player" : "coach") : "tie");
+  const snaps = n || playerSummary?.snaps || 0;
+  const snapWord = snaps === 1 ? "snap" : "snaps";
+
   let summary;
   if (allFlagged) {
     summary = cWins > 0
-      ? `Your play drew a flag on every snap (${pWins} to ${cWins}).`
+      ? `Your play drew a flag on every snap (0 to ${cWins}) — the coach's call won ${cWins} ${cWins === 1 ? "snap" : "snaps"}.`
       : `Your play drew a flag on every snap (0 to 0).`;
   } else if (winner === "player") {
-    summary = `Your play had the edge over ${snaps} snaps (${pWins} to ${cWins}) — on snaps where the two differed, yours won ${playerOnly} to ${coachOnly}.`;
+    summary = `Your play had the edge over ${snaps} ${snapWord} (${pWins} to ${cWins}) — on snaps where the two differed, yours won ${playerOnly} to ${coachOnly}.`;
   } else if (winner === "coach") {
-    summary = `The coach's call had the edge over ${snaps} snaps (${pWins} to ${cWins}) — on snaps where the two differed, theirs won ${coachOnly} to ${playerOnly}.`;
+    summary = `The coach's call had the edge over ${snaps} ${snapWord} (${pWins} to ${cWins}) — on snaps where the two differed, theirs won ${coachOnly} to ${playerOnly}.`;
   } else if (diff === 0) {
     summary = discordant === 0
-      ? `Tied over ${snaps} snaps (${pWins} each) — both plays matched snap for snap.`
-      : `Tied over ${snaps} snaps (${pWins} each) — each play won ${playerOnly} snaps the other lost.`;
+      ? `Tied over ${snaps} ${snapWord} (${pWins} each) — both plays matched snap for snap.`
+      : `Tied over ${snaps} ${snapWord} (${pWins} each) — each play won ${playerOnly} ${playerOnly === 1 ? "snap" : "snaps"} the other lost.`;
+  } else if (playerOnly === 0 || coachOnly === 0) {
+    summary = `Too close to call over ${snaps} ${snapWord} (${pWins} to ${cWins}) — only ${discordant} ${discordant === 1 ? "snap" : "snaps"} differed (${playerOnly} vs ${coachOnly}), still within luck.`;
+  } else if (playerOnly === 1 || coachOnly === 1) {
+    summary = `Too close to call over ${snaps} ${snapWord} (${pWins} to ${cWins}) — ${discordant} snaps differed (${playerOnly} vs ${coachOnly}), still within luck.`;
   } else {
-    summary = `Too close to call over ${snaps} snaps (${pWins} to ${cWins}) — each play won snaps the other lost (${playerOnly} vs ${coachOnly}), still within luck.`;
+    summary = `Too close to call over ${snaps} ${snapWord} (${pWins} to ${cWins}) — each play won snaps the other lost (${playerOnly} vs ${coachOnly}), still within luck.`;
   }
 
   return {
     winner,
-    tooClose: winner === "tie",
+    tooClose: !allFlagged && winner === "tie",
     snaps,
     diff,
     bothWon,
