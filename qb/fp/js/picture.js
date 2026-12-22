@@ -28,7 +28,7 @@ const DOWN = new THREE.Vector3();
 export function createPicture(canvas, { antialias = true, small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false } = {}) {
   let world;
   try {
-    world = createWorld(canvas, { antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd });
+    world = createWorld(canvas, { antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias });
   } catch {
     return null;
   }

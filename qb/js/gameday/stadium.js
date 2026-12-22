@@ -860,6 +860,21 @@ function splice(source, at, text, after = false) {
   return source.replace(at, () => (after ? `${at}\n${text}` : text));
 }
 
+// The light on a side that faces `inView` (`inWorld` in the world).
+const LIT = `
+  uniform samplerCube uAround;
+  uniform vec2 uAroundAmt; // How bright, and which of its levels is the blurred one.
+  vec3 lit(vec3 inView, vec3 inWorld) {
+    vec3 light = ambientLightColor + PI * uAroundAmt.x * textureLod(uAround, inWorld, uAroundAmt.y).rgb;
+    #if NUM_HEMI_LIGHTS > 0
+      for (int i = 0; i < NUM_HEMI_LIGHTS; i++) light += getHemisphereLightIrradiance(hemisphereLights[i], inView);
+    #endif
+    #if NUM_DIR_LIGHTS > 0
+      for (int i = 0; i < NUM_DIR_LIGHTS; i++) light += saturate(dot(inView, directionalLights[i].direction)) * directionalLights[i].color;
+    #endif
+    return light * RECIPROCAL_PI;
+  }`;
+
 // The building fills half of a phone's screen, so each of its pixels is one
 // picture read, toned and hazed like the rest of the frame, and no more. Its
 // light is worked out at its corners, the way three.js does it for each pixel
@@ -887,18 +902,7 @@ function bowlMaterial(uniforms, clothSteps) {
       uniform vec3 uCloth[${clothSteps}];
       uniform float uRooms;
       uniform vec3 uCanopyEmissive;
-      uniform samplerCube uAround;
-      uniform vec2 uAroundAmt; // How bright, and which of its levels is the blurred one.
-      vec3 lit(vec3 inView, vec3 inWorld) {
-        vec3 light = ambientLightColor + PI * uAroundAmt.x * textureLod(uAround, inWorld, uAroundAmt.y).rgb;
-        #if NUM_HEMI_LIGHTS > 0
-          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) light += getHemisphereLightIrradiance(hemisphereLights[i], inView);
-        #endif
-        #if NUM_DIR_LIGHTS > 0
-          for (int i = 0; i < NUM_DIR_LIGHTS; i++) light += saturate(dot(inView, directionalLights[i].direction)) * directionalLights[i].color;
-        #endif
-        return light * RECIPROCAL_PI;
-      }
+      ${LIT}
       void main() {
         vec3 transformed = position;
         if (look.w > 0.5) transformed += uCloth[int(look.w + 0.5) - 1];
@@ -996,22 +1000,121 @@ function createBatch() {
   };
 }
 
-// The parts of a goalpost, where they stand.
-function goalpost(far) {
+// The parts of a goalpost, where they stand: each a pole along its own z.
+function goalpoles(far) {
   const back = far ? 1 : -1;
   const y = far ? 110 : -10;
-  const m = new THREE.Matrix4();
-  const pole = (r, len, at, rx = 0, ry = 0) => {
-    const g = new THREE.CylinderGeometry(r, r, len, 10).rotateX(Math.PI / 2);
-    m.makeRotationFromEuler(new THREE.Euler(rx, ry, 0)).setPosition(...at);
-    return g.applyMatrix4(m);
-  };
+  const pole = (r, len, at, rx = 0, ry = 0) => ({ r, len, m: new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, 0)).setPosition(...at) });
   return [
     pole(0.11, 3.2, [CENTER_X, y + back * 1.6, 1.6]),
     pole(0.1, 1.7, [CENTER_X, y + back * 0.8, 3.26], Math.PI / 2),
     pole(0.09, 6.17, [CENTER_X, y, 3.33], 0, Math.PI / 2),
     ...[-1, 1].map((s) => pole(0.07, 11.6, [CENTER_X + s * 3.085, y, 3.33 + 5.8])),
   ];
+}
+const goalpost = (far) => goalpoles(far).map(({ r, len, m }) => new THREE.CylinderGeometry(r, r, len, 10).rotateX(Math.PI / 2).applyMatrix4(m));
+
+// Poles for a picture drawn without antialiasing. A goalpost seen from
+// midfield is thinner than a pixel there: whole stretches of it fall between
+// pixels, and others as he turns his head. So each pole is a strip turned to
+// the camera, never drawn thinner than a pixel, with an edge that fades over
+// the next one: however it lies across the pixels, as much of it shows.
+const STRIP = [-1, -0.8, -0.45, 0, 0.45, 0.8, 1];
+function createPoles() {
+  const position = [];
+  const along = [];
+  const strip = [];
+  const index = { rails: [], far: [], near: [] };
+  return {
+    // From `a` to `b`, `r` thick from its middle. `of`: the handrails, or
+    // which goalpost.
+    add(a, b, r, surface, of) {
+      const first = position.length / 3;
+      const way = b.clone().sub(a).normalize();
+      for (const end of [a, b])
+        for (const u of STRIP) {
+          position.push(end.x, end.y, end.z);
+          along.push(way.x, way.y, way.z);
+          strip.push(u, r, SURFACE_NAMES.indexOf(surface));
+        }
+      const n = STRIP.length;
+      for (let i = first; i < first + n - 1; i++) index[of].push(i, i + 1, i + n, i + n, i + 1, i + n + 1);
+    },
+    // The mesh, and `show(far, near)` for the goalposts to draw.
+    mesh(uniforms) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+      g.setAttribute("along", new THREE.Float32BufferAttribute(along, 3));
+      g.setAttribute("strip", new THREE.Float32BufferAttribute(strip, 3));
+      // (They blend with what is behind them, so the handrails, which stand
+      // behind both goalposts, come first whichever of the two is drawn.)
+      const { rails, far, near } = index;
+      g.setIndex([...rails, ...far, ...near, ...rails, ...near]);
+      const show = (seeFar, seeNear) => {
+        const first = seeFar ? 0 : rails.length + far.length + near.length;
+        g.setDrawRange(first, rails.length + (seeFar ? far.length : 0) + (seeNear ? near.length : 0));
+      };
+      const uTall = { value: 1 };
+      const mesh = new THREE.Mesh(g, poleMaterial({ ...uniforms, uTall }));
+      const port = new THREE.Vector4();
+      mesh.onBeforeRender = (renderer) => {
+        uTall.value = renderer.getCurrentViewport(port).w;
+      };
+      return { mesh, show };
+    },
+  };
+}
+
+// Lit and hazed as the building is.
+function poleMaterial(uniforms) {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    lights: true,
+    fog: true,
+    uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog]), ...uniforms },
+    vertexShader: `
+      #include <common>
+      #include <fog_pars_vertex>
+      #include <lights_pars_begin>
+      attribute vec3 along;
+      attribute vec3 strip; // How far across it (-1 to 1), its radius and its surface.
+      uniform vec3 uTint[${SURFACE_NAMES.length}];
+      uniform float uTall; // The picture's height in pixels.
+      varying vec3 vColor;
+      varying float vAcross;
+      ${LIT}
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vec3 way = normalize(normalMatrix * along);
+        vec3 side = normalize(cross(way, -mvPosition.xyz));
+        vec3 front = cross(side, way);
+        float pixel = 2.0 * max(-mvPosition.z, 0.0) / (projectionMatrix[1][1] * uTall);
+        float wide = max(strip.y, 0.5 * pixel) + 0.5 * pixel;
+        float across = clamp(strip.x * wide / strip.y, -1.0, 1.0);
+        vec3 inView = side * across + front * sqrt(1.0 - across * across);
+        vColor = uTint[int(strip.z + 0.5)] * lit(inView, inverseTransformDirection(inView, viewMatrix));
+        vAcross = strip.x;
+        mvPosition.xyz += side * strip.x * wide;
+        // (As much nearer as it is wider, so what it stands against doesn't cut into it.)
+        mvPosition.xyz *= 1.0 - min(0.5, wide / max(length(mvPosition.xyz), 0.001));
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      #include <common>
+      #include <fog_pars_fragment>
+      varying vec3 vColor;
+      varying float vAcross;
+      void main() {
+        float a = (1.0 - abs(vAcross)) / max(length(vec2(dFdx(vAcross), dFdy(vAcross))), 1e-5);
+        gl_FragColor = vec4(vColor, min(a, 1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
 }
 
 const CLOTH_STEPS = 5;
@@ -1750,7 +1853,7 @@ function columnOf(people, n) {
   };
 }
 
-export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true }) {
+export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false }) {
   const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -1832,8 +1935,11 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
 
   // The goalpost behind the camera isn't drawn (see `update`), so the far
   // one comes first in the index and the near one last.
+  const poles = finePoles ? createPoles() : null;
+  const end = (m, z) => new THREE.Vector3(0, 0, z).applyMatrix4(m);
   const post = (far) => {
-    for (const g of goalpost(far)) batch.add(g, "post");
+    if (poles) for (const { r, len, m } of goalpoles(far)) poles.add(end(m, -len / 2), end(m, len / 2), r, "post", far ? "far" : "near");
+    else for (const g of goalpost(far)) batch.add(g, "post");
     streamerSpots(far).forEach(cloth);
   };
   post(true);
@@ -1927,6 +2033,11 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const slopePitch = Math.atan2(13.3, 27.2);
   for (let i = 0; i < AISLES; i++) {
     const pt = pathAt(path, i / AISLES);
+    if (poles) {
+      const at = (k) => new THREE.Vector3(pt.x + pt.nx * (14.2 + 13.6 * k), pt.y + pt.ny * (14.2 + 13.6 * k), 8.65 + 6.65 * k);
+      poles.add(at(-0.96), at(0.96), 0.07, "rail", "rails");
+      continue;
+    }
     const yaw = Math.atan2(pt.ny, pt.nx) - Math.PI / 2;
     batch.box({
       x: pt.x + pt.nx * 14.2,
@@ -2082,6 +2193,12 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   bowl.frustumCulled = false;
   bowl.renderOrder = 1;
   scene.add(bowl);
+  const fine = poles && poles.mesh({ uTint: bowlU.uTint, uAround: bowlU.uAround, uAroundAmt: bowlU.uAroundAmt });
+  if (fine) {
+    fine.mesh.frustumCulled = false;
+    fine.mesh.renderOrder = 1;
+    scene.add(fine.mesh);
+  }
   // (And the sky last of all, where nothing hides it.)
   const sky = new THREE.Mesh(skyBall(), skyMat);
   sky.position.set(CENTER_X, 50, 0);
@@ -2347,6 +2464,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       const far = camY < 106;
       const from = far ? 0 : farPostEnd;
       bowl.geometry.setDrawRange(from, (near ? batch.length : nearPostStart) - from);
+      if (fine) fine.show(far, near);
       farPostShade.on = far;
       nearPostShade.on = near;
       blow(wind, now);
