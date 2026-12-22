@@ -494,14 +494,50 @@ test("Film: it names the man who was read, what he did, and why the ball went wh
   assert.deepEqual(film([e("keep", "RB", "keep", { why: "covered", by: "FS" })]), ["QB read LE, who stayed with QB. QB kept it, because FS had RB covered"]);
 });
 
-test("RPO: he doesn't throw it away with an open man in front of him", () => {
+// New Play with the hand-off read and a throw to H, who has nothing drawn.
+function rpoToH() {
   const play = createBlankPlay();
   const { step } = addStep(play, { actorId: "p5", toId: "p6", at: 0 });
   setRead(play, step, "endL");
   setRpo(play, idOf(play, "H"));
-  const away = snaps(play, 30).map((r) => r.way.log.find((e) => e.kind === "throwaway")).filter(Boolean);
-  for (const e of away) assert.ok(e.why !== "late" && e.by, JSON.stringify(e));
-  assert.ok(away.length <= 6, `${away.length} thrown away`);
+  return play;
+}
+const logged = (r, ...what) => r.way.log.find((e) => what.includes(e.kind));
+// How far H is from the man assigned to him, or null when it is zone.
+function offH(r, t) {
+  const h = r.offense.find((p) => p.label === "H").id;
+  const i = r.defense.findIndex((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === h);
+  if (i < 0) return null;
+  const f = r.tape.reduce((best, g) => (Math.abs(g.t - t) < Math.abs(best.t - t) ? g : best));
+  const at = f.offense.find((p) => p.id === h);
+  return Math.hypot(f.defense[i].x - at.x, f.defense[i].y - at.y);
+}
+
+test("RPO: the man covering H stays with him while the throw may come, though he lines up close to the line", () => {
+  const runs = snaps(rpoToH(), 30);
+  const thrown = runs.filter((r) => logged(r, "throw", "throwaway")).map((r) => offH(r, logged(r, "throw", "throwaway").t)).filter((d) => d !== null);
+  assert.ok(thrown.length > 50);
+  assert.ok(thrown.every((d) => d < 4), `${Math.max(...thrown).toFixed(1)} yards off him`);
+  assert.ok(thrown.filter((d) => d < 2.5).length > thrown.length * 0.9);
+  const cover1 = mean(runs.filter((r) => r.coverage === "cover1"));
+  assert.ok(cover1 > 1 && cover1 < 8, `${cover1.toFixed(1)} yards in Cover 1`);
+});
+
+test("RPO: he throws it away only when the throw is covered and the run is gone", () => {
+  const runs = snaps(rpoToH(), 30);
+  const away = runs.filter((r) => logged(r, "throwaway"));
+  for (const r of away) {
+    const e = logged(r, "throwaway");
+    assert.ok(e.why !== "late" && e.by, JSON.stringify(e));
+    assert.ok(e.t - logged(r, "keep").t > 0.4, "RB went by long ago");
+    const off = offH(r, e.t);
+    if (off !== null) assert.ok(e.why === "covered" && off < 2.5, `${r.coverage}: ${e.why}, ${off.toFixed(1)} yards off H`);
+  }
+  // H is the only man this play lets him throw to. In man coverage somebody is on
+  // him from the snap, so the ball goes away more often than it does against a zone.
+  const zone = away.filter((r) => offH(r, 1) === null);
+  assert.ok(zone.length <= 6, `${zone.length} thrown away against a zone`);
+  assert.ok(away.length < runs.length * 0.1, `${away.length} of ${runs.length} thrown away`);
 });
 
 test("Reads: turned off by hand they stay off through a run and an RPO, and a play that never had any gets them", () => {
@@ -625,10 +661,14 @@ test("Reads: whoever he reads and wherever the back runs, he gets it wrong now a
   assert.ok(wrong(starter("Zone Read")) > 0.02, "but he is no machine");
 });
 
+// The slant of the starter is gone before the line gets downfield. H goes deep, so
+// the quarterback sometimes has to wait for him.
 test("RPO: a slow throw can catch a lineman downfield, and most don't", () => {
-  const runs = snaps(starter("RPO"), 60).filter((r) => r.way.log.some((e) => e.kind === "throw"));
+  const runs = snaps(rpoToH(), 60).filter((r) => logged(r, "throw"));
   const flags = runs.filter((r) => r.result.penalty?.code === "ineligibleDownfield");
   assert.ok(flags.length > 0 && flags.length < runs.length * 0.05, `${flags.length} of ${runs.length}`);
+  assert.ok(flags.every((r) => logged(r, "throw").t > 1), "only when he held it");
+  assert.ok(flags.some((r) => (offH(r, logged(r, "throw").t) ?? Infinity) < 2.5), "also with a man on H");
 });
 
 test("Tricks: they work often enough to call, never always, and the coverage decides a lot of it", () => {

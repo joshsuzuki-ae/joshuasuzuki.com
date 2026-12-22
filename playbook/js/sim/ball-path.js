@@ -138,6 +138,7 @@ export function beginWay(state) {
     state.runner.runPath = pts.length > 1 ? pts.slice(1) : [{ x: state.runner.x, y: state.los + 8 }];
     planReads(state, w.steps);
     planRunBlocks(state);
+    if (rpo) mindThrow(state);
   }
   const first = w.steps[0];
   // A play drawn to lateral after the catch is thrown to the man who laterals it
@@ -347,6 +348,13 @@ function letGo(state, p) {
     p.lead = false;
     state.blockers.push(p);
   }
+}
+
+// Somebody near the line has to mind the throw while it can still come.
+function mindThrow(state) {
+  const { to } = state.way.rpo;
+  const man = state.defense.find((d) => !d.option && d.ai.assign.t === "man" && d.ai.assign.targetId === to.id);
+  if (man) man.minds = true;
 }
 
 // The run is on: the men in coverage find out a beat later than the front does.
@@ -790,7 +798,7 @@ function stepRunDefense(state, dt) {
     else if (d.alley && !d.alley.step.resolved && state.t > d.alley.from) steer(d, d.alley.x, state.los + ALLEY_DEEP, dt, { speedFrac: 0.92 });
     else if (d.top && c.y < state.los + 2) steer(d, c.x + clamp(c.vx, -7, 7) * 0.8, Math.max(d.y, state.los + TOP_DEEP), dt, { speedFrac: 0.92 });
     else if (d.alley?.step.to === w.holder) pursue(state, d, w.holder, dt); // he never took his eyes off him
-    else if ((w.rpo || state.t < d.coverTil) && d.fit.level !== "front" && d.fit.level !== "second") stepPassDefender(state, d, dt);
+    else if ((w.rpo || state.t < d.coverTil) && (d.minds || (d.fit.level !== "front" && d.fit.level !== "second"))) stepPassDefender(state, d, dt);
     else stepRunDefender(state, d, c, dt);
     integrate(d, dt);
   }
