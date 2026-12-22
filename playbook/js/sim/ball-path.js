@@ -20,7 +20,7 @@ import { evaluateWindow, DEFAULT_PASSER_PROFILE } from "./passer-ai.js";
 import { startCarry, tryTackles, pursue, isHeld } from "./ball-carrier.js";
 import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, escort } from "./run-blocking.js";
 import { setUpDefense, stepPassDefender, stepReceiver, stepPassBlocker } from "./pass-play.js";
-import { stepsOf, rpoOf, holdersOf, isOurs, meetingOf, PITCH_FAR } from "./ball-steps.js";
+import { stepsOf, rpoOf, holdersOf, isBack, isOurs, meetingOf, ACROSS_FAR, ACROSS_SOME, PITCH_FAR } from "./ball-steps.js";
 import { planReads, stepOptionMan, takesTheGive } from "./option-reads.js";
 import { leadFor, coveredAt, startPitch, stepPitch, startLoose, stepLoose } from "./loose-ball.js";
 
@@ -46,6 +46,7 @@ const TRAIL = 0.4; // yards behind the quarterback that the man he may pitch to 
 const AHEAD = 0.3; // seconds a pitch to him takes, about
 const REACH_BACK = 0.7; // yards behind where he will be that he can still take it
 const TRAIL_WIDE = [4, 7]; // and yards outside of him
+const WELL_OUT = 5; // yards outside him from which a man is there in time on the page's own paths
 const ACROSS = 4; // yards to the other side of him from which he has to come across
 const INSIDE = -0.5; // yards outside of him at which he is still on his way across
 const WAITS = 0.6; // how much the quarterback slows down for him then
@@ -129,11 +130,16 @@ export function beginWay(state) {
   };
   w.steps = w.steps.map(make);
   w.after = before.length ? w.after.map(make) : w.steps;
-  // Next to a path drawn by hand the pitch man goes by where the quarterback is.
+  // The pitch man goes by where the quarterback is. The page's own paths already get a
+  // back there, and a man who starts well outside when nobody else gets it first.
   for (const s of w.steps) {
     const side = s.meet.x >= s.spot.x ? 1 : -1;
-    s.trails = s.mode === "pitch" && !s.forward && s.actor === state.qb && !!w.steps[0].read && (s.spot.x - state.qb.x) * side > 0 && !(isOurs(spec, s.actorId) && isOurs(spec, s.toId));
-    s.crosses = s.trails && (state.qb.x - s.to.x) * side > ACROSS;
+    const across = (state.qb.x - s.to.x) * side;
+    s.ours = isOurs(spec, s.actorId) && isOurs(spec, s.toId);
+    s.trails = s.mode === "pitch" && !s.forward && s.actor === state.qb && !!w.steps[0].read && (s.spot.x - state.qb.x) * side > 0 && !(s.ours && (isBack(spec, s.toId) || (w.steps.length === 1 && across < -WELL_OUT)));
+    s.crosses = s.trails && across > ACROSS;
+    s.seen = s.trails && s.ours && across > ACROSS_SOME; // they can all see him come from the other side
+    s.alone = s.crosses && s.ours && across > ACROSS_FAR + 0.05; // he doesn't wait for a man who can't make it
   }
   for (const d of state.defense) d.lined = { x: d.x, y: d.y };
 
@@ -253,7 +259,10 @@ function activate(state) {
   if (!step) return;
   w.cursor = w.steps.indexOf(step);
   step.from = state.t;
-  if (step === w.steps[0]) return;
+  if (step === w.steps[0]) {
+    if (step.seen) coverPitch(state, step);
+    return;
+  }
   if (w.steps[0].read && step.actor === w.steps[0].actor) coverPitch(state, step);
   else if (!w.pass && !w.late) stayHome(state, step);
 }
@@ -293,7 +302,8 @@ function stayHome(state, step) {
 // the ball leave the back and get out there. When nobody is being read for him, or
 // he comes back inside for it, there is one more of them, and they don't wait.
 function coverPitch(state, step) {
-  const more = step.man && step.mode === "pitch" ? 0 : 1;
+  const more = !step.man || step.mode !== "pitch";
+  const near = step.seen && !step.crosses; // he doesn't come far, so fewer of them see it in time
   const x = crossingOf(state, step);
   const side = Math.sign(x - step.to.x) || 1;
   const free = state.defense.filter((d) => d !== step.man && !d.pair && !d.alley && d.fit && d.fit.level !== "front");
@@ -301,7 +311,7 @@ function coverPitch(state, step) {
   const last = free.sort((a, b) => b.y - a.y).shift();
   if (last) last.top = true;
   // One of them keeps outside him, so he can't run around them all.
-  for (const place of [x + side * FORCE, x, x - side * FORCE].slice(0, 2 + more)) {
+  for (const place of [x + side * FORCE, x, x - side * FORCE].slice(0, more ? 3 : near ? 1 : 2)) {
     const from = (d) => hypot(d.x - place, d.y - state.los - ALLEY_DEEP);
     const d = free.sort((a, b) => from(a) - from(b)).shift();
     if (d) d.alley = { step, x: clamp(place, 1, FIELD_WIDTH - 1), from: state.t + state.dice.range(0.1, more ? 0.2 : 0.5) };
@@ -445,13 +455,13 @@ function follow(p, dt, pace) {
 
 // The man a quarterback may still pitch to stays outside and a little behind him,
 // also where his path would take him in front.
-function keepsBehind({ actor, to, spot, meet, meetAt }, left, eta, dt) {
+function keepsBehind({ actor, to, spot, meet, meetAt, ours }, left, eta, dt) {
   const { track } = to;
   const next = left < 0.8 || track.i > meetAt ? meet : track.pts[track.i];
   const side = meet.x >= spot.x ? 1 : -1;
   const out = (to.x - actor.x) * side;
   let top = actor.y - TRAIL - Math.max(0, actor.vy) * AHEAD;
-  if (out >= 1) top = Math.min(top, next.y);
+  if (ours || out >= 1) top = Math.min(top, next.y);
   if (next.y <= top && to.y <= top && out + to.vx * side * AHEAD <= TRAIL_WIDE[1]) return false;
   const x = clamp(side * clamp(side * next.x, side * actor.x + TRAIL_WIDE[0], side * actor.x + TRAIL_WIDE[1]), 1, FIELD_WIDTH - 1);
   const pace = out < TRAIL_WIDE[0] ? 0.94 : clamp(dist2(to, { x, y: top }) / (to.attrs.speed * Math.max(0.3, eta)), 0.4, 0.94);
@@ -624,8 +634,8 @@ function holdForStep(state, step, dt, hands) {
   }
   if (!there) {
     // He doesn't outrun the man he is going to pitch it to.
-    const pace = w.late ? 1 : 0.9 * clamp((left / c.attrs.speed) / Math.max(0.1, toGo / (to.attrs.speed * 0.92)), 0.6, 1);
-    if (step.crosses && !wide && c.y < state.los - 1) {
+    const pace = w.late ? 1 : step.alone ? 0.9 : 0.9 * clamp((left / c.attrs.speed) / Math.max(0.1, toGo / (to.attrs.speed * 0.92)), 0.6, 1);
+    if (step.crosses && !step.alone && !wide && c.y < state.los - 1) {
       // Nor does he cut up while that man is still on his way across.
       follow(c, dt, pace * WAITS);
       integrate(c, dt);

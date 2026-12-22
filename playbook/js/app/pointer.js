@@ -2,7 +2,7 @@
 // spot, drawing paths click by click, and moving a path's dots.
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
 import { MAX_POINTS } from "../sim/schema.js";
-import { hasSteps, holdersOf, keepAsDrawn, pointOn, lineOf } from "../sim/ball-steps.js";
+import { hasSteps, holdersOf, keepAsDrawn, pointOn, lineOf, redrawerOf } from "../sim/ball-steps.js";
 import { canCarry, giveBall, isOut, joinReads, runnerOf } from "./assign.js";
 import { wirePitch } from "./pitch-tool.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, stepSpot, takenSpots } from "./grid.js";
@@ -147,6 +147,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
         fromDy: p.align.dy,
         starts: routeStarts(app.spec),
         taken: takenSpots(app.spec, playerId),
+        redrawPaths: redrawerOf(app.spec),
       },
       pt
     );
@@ -319,14 +320,14 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (g.pitching) {
       app.pen = null;
       pitching.up(g);
-      if (g.moved) commit({ note: g.note });
-      else release();
+      settle(g);
       select();
       return;
     }
     if (g.kind === "player") {
       const p = app.spec.players.find((q) => q.id === g.playerId);
       g.moved = p.align.dx !== g.fromDx || p.align.dy !== g.fromDy;
+      if (g.moved) g.redrawPaths();
     } else if (!g.moved && app.tool === g.pathKind && g.idx < pathPoints(g.playerId, g.pathKind).length - 1) {
       if (app.drawing.done) clicked = [...g.begun.filter((d) => d.vertex.idx < g.idx), { vertex: app.vertex, spot: fieldPoint({ x: g.downX, y: g.downY }, g.pathKind) }];
       select();
@@ -340,9 +341,15 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       } else if (now - endedAt > DOUBLE_MS) app.drawing.done = false;
       select();
     }
-    if (g.moved) commit({ note: g.note });
-    else release();
+    settle(g);
     redraw();
+  }
+
+  // What is said about the play is worked out again once nothing is held.
+  function settle(g) {
+    if (!g.moved) return release();
+    preview();
+    commit({ note: g.note });
   }
 
   function onLeave() {
@@ -357,8 +364,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const spot = stepSpot(p.align, stepX, stepY, takenSpots(app.spec, p.id));
     if (!spot) return;
     clicked = [];
+    const redrawPaths = redrawerOf(app.spec);
     board.startGlide(p, performance.now());
     placePlayer(app.spec, p, spot);
+    redrawPaths();
     app.movingId = p.id;
     app.pen = null;
     clearTimeout(markTimer);

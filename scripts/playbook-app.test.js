@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
-import { describeBall, hasSteps, stepsOf, troubleWith } from "../playbook/js/sim/ball-steps.js";
+import { addStep, describeBall, hasSteps, setMode, setRead, stepsOf } from "../playbook/js/sim/ball-steps.js";
+import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
@@ -219,7 +220,7 @@ test("Board: one canvas, grass drawn only when the view moves, and Reset puts th
 });
 
 // The board under a finger or a mouse, at a size, with nothing drawn on it.
-function openPointer(t, width, height) {
+function openPointer(t, width, height, preview = () => {}) {
   globalThis.document = { createElement: fakeCanvas };
   globalThis.window = { matchMedia: () => ({ matches: false }), addEventListener() {} };
   t.after(() => {
@@ -236,7 +237,7 @@ function openPointer(t, width, height) {
   const board = createBoard(canvas, { ballX: BALL_X, los: LOS, togo: 10 });
   board.resize(width, height, 1);
   const nothing = () => {};
-  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
+  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
   const tap = (dx, dy, pointerType, off = 0) => {
     const ev = { button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx) + off, clientY: screenY(board.vp, LOS + dy) + off };
     heard.pointerdown(ev);
@@ -266,6 +267,25 @@ test("Pitching: a tap a little off on a small phone still starts with the man wh
     press("H");
     assert.match(describeBall(app.spec), /^Snap to QB, (hand|pitch) to H/, `${across} across, ${up} up`);
   }
+});
+
+test("Dragging: a man who starts closer gets a new path from the page, and the warning about him goes", (t) => {
+  const seen = [];
+  const { drag } = openPointer(t, 900, 640, () => seen.push(app.gesture ? "held" : "let go"));
+  app.tool = "select";
+  app.spec = createBlankPlay();
+  const z = app.spec.players.find((p) => p.label === "Z");
+  const { step } = addStep(app.spec, { actorId: "p5", toId: z.id, at: 0 });
+  setMode(app.spec, step, "pitch");
+  setRead(app.spec, step, z.align.dx > 0 ? "endL" : "endR");
+  assert.match(troubleWith(app.spec, step).text, /^Z starts too far away .* Start him closer/);
+  const was = JSON.stringify(app.spec.assignments.p5);
+  const { dx, dy } = z.align;
+  drag([dx, dy], [Math.sign(dx) * 9, dy], "mouse");
+  assert.equal(Math.abs(z.align.dx), 9);
+  assert.notEqual(JSON.stringify(app.spec.assignments.p5), was);
+  assert.equal(troubleWith(app.spec, step), null);
+  assert.equal(seen.at(-1), "let go", "the card is brought up to date once he is put down");
 });
 
 test("Drawing: a press on the quarterback picks him and leaves the picked back's path alone", (t) => {

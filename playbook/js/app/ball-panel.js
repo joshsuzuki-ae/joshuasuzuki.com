@@ -1,6 +1,7 @@
 // The Ball card: the ball's way through the play as a short list. Each row is one
 // step, and changing a row changes the play.
-import { changeTo, describeBall, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, writeHandoff } from "../sim/ball-steps.js";
+import { changeTo, describeBall, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, writeHandoff } from "../sim/ball-steps.js";
+import { troubleWith } from "../sim/option-check.js";
 import { canCarry, makeOption, matchPlayType, setRpo } from "./assign.js";
 import { $, app, setHidden, setText } from "./state.js";
 
@@ -134,7 +135,7 @@ export function wireBallPanel({ edit }) {
       row.append(reads);
       if (step.read) row.append(el("p", "ball-note", `If he goes for ${nameOf(step.toId)}, ${name} ${nextFor(step)}.`));
     }
-    const trouble = plain ? null : troubleWith(spec, step);
+    const trouble = plain ? null : troubleWith(spec, step, { asLast: !!app.gesture });
     if (trouble) {
       const warn = el("div", `ball-warn${trouble.illegal ? " is-illegal" : ""}`);
       warn.append(el("span", "", trouble.text));
@@ -228,7 +229,7 @@ export function wireBallPanel({ edit }) {
       spec.players.map((p) => [p.label, p.pos === "OL" && !p.reportedEligible]),
       [...holdersOf(spec).early],
       rpoOf(spec),
-      [...before, null, ...after].map((s) => s && [s.id, s.mode, s.actorId, s.toId, s.read, troubleWith(spec, s)?.text]),
+      [...before, null, ...after].map((s) => s && [s.id, s.mode, s.actorId, s.toId, s.read, troubleWith(spec, s, { asLast: !!app.gesture })?.text]),
     ]);
     if (key === shown) return;
     shown = key;

@@ -2,7 +2,7 @@
 // rules strip above them.
 import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
-import { dropDot, isStep, keepAsDrawn } from "../sim/ball-steps.js";
+import { dropDot, isStep, keepAsDrawn, redrawerOf } from "../sim/ball-steps.js";
 import { motionOf, passReads } from "../render/chalk.js";
 import { giveBall, isOut, joinReads, matchPlayType, passNode, setReads } from "./assign.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, takenSpots } from "./grid.js";
@@ -208,7 +208,9 @@ export function wireInspector({ edit }) {
     const qb = spec.players.find((p) => p.pos === "QB");
     if (!qb) return;
     const depth = QB_DEPTH[dom.snapKind.value];
+    const redrawPaths = redrawerOf(spec);
     placePlayer(spec, qb, nearestSpot(0, depth, takenSpots(spec, qb.id)));
+    redrawPaths();
   }));
 
   dom.drop.addEventListener("change", () => edit(() => {
@@ -254,7 +256,10 @@ export function wireInspector({ edit }) {
   dom.onLos.addEventListener("change", () => player((p) => {
     const row = dom.onLos.checked ? 0 : -1;
     const spot = nearestSpot(p.align.dx, row, takenSpots(app.spec, p.id), { row });
-    if (spot) placePlayer(app.spec, p, spot);
+    if (!spot) return;
+    const redrawPaths = redrawerOf(app.spec);
+    placePlayer(app.spec, p, spot);
+    redrawPaths();
   }));
 
   dom.reported.addEventListener("change", () => player((p) => {

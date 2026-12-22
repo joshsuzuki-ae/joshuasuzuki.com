@@ -48,7 +48,7 @@ const dom = {
 
 const board = createBoard(dom.canvas, { ballX: BALL_X, los: LOS, togo: TOGO });
 const scene = createScene();
-const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, touch: false, pitching: false, pitch: null };
+const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, asLast: false, touch: false, pitching: false, pitch: null };
 const view = { mode: "design", spec: null, legality: null, shell: null, showShell: false, run: null, scene, reveal: false, ui };
 
 let plays = null;
@@ -87,6 +87,7 @@ function paint(now) {
   ui.armed = app.tool !== "select" && !pointer.isLive() ? app.tool : null;
   ui.pen = app.pen;
   ui.movingId = app.movingId;
+  ui.asLast = !!app.gesture;
   ui.touch = app.touch;
   ui.pitching = app.tool === "pitch";
   ui.pitch = app.pitch;

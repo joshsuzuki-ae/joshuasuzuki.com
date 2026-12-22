@@ -68,7 +68,7 @@ export function stepsOf(spec) {
   return { before, after };
 }
 
-const manOf = (spec, id) => spec.players.find((p) => p.id === id) || null;
+export const manOf = (spec, id) => spec.players.find((p) => p.id === id) || null;
 
 // ---- paths -------------------------------------------------------------------
 
@@ -239,10 +239,11 @@ function headingAt(line, at) {
 }
 
 // How deep the quarterback is when he hands it to this man and reads somebody:
-// from under center he drops to meet a back who stands well behind him.
-function meshDepth(spec, id) {
+// from under center he drops to meet a back who stands well behind him, and also when
+// he needs the time for what comes after.
+function meshDepth(spec, id, waits) {
   const { dy } = startOf(spec, manOf(spec, spec.ballGraph.snapTo));
-  return dy > -3 && startOf(spec, manOf(spec, id)).dy <= -6 ? -4 : dy;
+  return dy > -3 && (waits || startOf(spec, manOf(spec, id)).dy <= -6) ? -4 : dy;
 }
 
 // A back's way through the line: past the quarterback, then up on this side.
@@ -251,7 +252,7 @@ function divePts(side, dy) {
 }
 
 // Behind the line and close to the man who takes the snap.
-function isBack(spec, id) {
+export function isBack(spec, id) {
   const p = startOf(spec, manOf(spec, id));
   return p.dy <= -3 && Math.abs(p.dx - startOf(spec, manOf(spec, spec.ballGraph.snapTo)).dx) <= 5;
 }
@@ -328,6 +329,14 @@ const OPTION_RUN = [[3, -4], [5, -2], [6, 3], [7, 12]];
 const OPTION_WIDE = [[6, -5], [10, -4], [11, 2], [11, 12]];
 const OPTION_LOOP = [[10, -5], [12, 1], [12, 10]]; // for a man who comes in from the outside
 const OPTION_AT = 2;
+// When the pitch man has to come across from the other side, the quarterback starts
+// that way himself and comes back, so that they get to the end together.
+export const ACROSS_SOME = 1; // yards to the other side of him
+const ACROSS_AFTER = 5; // the same once he has faked a handoff, which takes time too
+export const ACROSS_FAR = 12; // and from here nobody makes it
+const OPTION_COUNTER = [[-6, -3.5], [5, -4], [6, 3], [7, 12]];
+const COUNTER_UNDER = [[-5, -3.5], ...OPTION_COUNTER.slice(1)];
+const COUNTER_AFTER = [[-4, -5], [4, -4.5], [6, 1], [7, 9]];
 const OUTSIDE = 2; // yards the runner has to be outside him for the pitch
 const optionPts = (dots, side) => dots.map(([dx, dy]) => ({ dx: dx * side, dy }));
 const sideRead = (key) => ({ L: -1, R: 1 })[key?.slice(-1)] || 0;
@@ -342,7 +351,7 @@ function optionOf(spec) {
   return own.some((s) => s.read) ? own : [];
 }
 
-const isOption = (spec, step) => step.mode === "pitch" && optionOf(spec).includes(step);
+export const isOption = (spec, step) => step.mode === "pitch" && optionOf(spec).includes(step);
 const comesNext = (spec, step) => optionOf(spec).indexOf(step) > 0;
 
 // Which side of the ball a path ends up on, or 0 for up the middle.
@@ -419,9 +428,26 @@ function layPitch(spec, step, side, moved) {
   if (step.at < 0.5) step.at = Math.min(usual, lineOf(spec, actorId).length - 1);
 }
 
+// Whether the page has the quarterback start away from the side he is going to, for a
+// pitch man who comes across from there.
+function counters(spec, own, side) {
+  const wide = own.find((s) => s.mode === "pitch" && isOurs(spec, s.toId) && !isBack(spec, s.toId));
+  if (!wide) return false;
+  const across = round1((startOf(spec, manOf(spec, wide.actorId)).dx - startOf(spec, manOf(spec, wide.toId)).dx) * side);
+  return across > (own[0].mode === "handoff" ? ACROSS_AFTER : ACROSS_SOME) && across <= ACROSS_FAR;
+}
+
+// The quarterback's own path in an option, past the men he may give it to.
+function keeperPts(own, from, side, goesBack) {
+  const dives = own[0].mode === "handoff";
+  if (dives && !goesBack) return keepPts(from, side);
+  const dots = !goesBack ? OPTION_RUN : dives ? COUNTER_AFTER : from.dy > -3 ? COUNTER_UNDER : OPTION_COUNTER;
+  return optionPts(dots, side).map((pt) => ({ ...pt, dx: round1(pt.dx + from.dx) }));
+}
+
 // Draws the paths an option needs out of who gets it and who is read, whatever
 // order they were picked in. Paths somebody drew are kept, and what does not
-// work with them is for troubleWith to say.
+// work with them is for drawnWrong to say.
 function layOption(spec) {
   const own = optionOf(spec);
   if (!own.length) return;
@@ -430,11 +456,12 @@ function layOption(spec) {
   const side = optionSide(spec, own);
   const [first] = own;
   const dives = first.mode === "handoff" && isOurs(spec, first.toId) && isBack(spec, first.toId);
-  const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId) : from.dy;
+  const goesBack = counters(spec, own, side);
+  const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId, goesBack) : from.dy;
   const drops = depth < from.dy;
   if (dives) setPath(spec, first.toId, divePts(-side, depth));
   let moved = false;
-  if (isOurs(spec, qb)) moved = setPath(spec, qb, first.mode === "handoff" ? [...(drops ? [{ dx: from.dx, dy: depth }] : []), ...keepPts({ dx: from.dx, dy: depth }, side)] : optionPts(OPTION_RUN, side).map((pt) => ({ ...pt, dx: pt.dx + from.dx })));
+  if (isOurs(spec, qb)) moved = setPath(spec, qb, [...(drops ? [{ dx: from.dx, dy: depth }] : []), ...keeperPts(own, { dx: from.dx, dy: depth }, side, goesBack)]);
   if (moved && first.mode === "handoff") first.at = drops ? 1 : 0;
   for (const step of own) {
     if (step.mode === "pitch") layPitch(spec, step, side, moved);
@@ -449,6 +476,17 @@ function layOption(spec) {
 function drawTo(spec, step) {
   delete step.toAt;
   runHim(spec, step, pathTo(spec, step));
+}
+
+// An option the page drew by itself is drawn again when the men in it line up
+// somewhere else. Ask for this before they move, and call it after.
+export function redrawerOf(spec) {
+  const own = optionOf(spec);
+  const drawn = (play) => JSON.stringify(optionOf(play).map((s) => [s, ...[s.actorId, s.toId].map((id) => dotsOf(play, id).map(({ dx, dy }) => [dx, dy]))]));
+  const play = JSON.parse(JSON.stringify(spec));
+  layOption(play);
+  const asDrawn = own.length > 0 && own.every((s) => isOurs(spec, s.actorId) && isOurs(spec, s.toId)) && drawn(play) === drawn(spec);
+  return asDrawn ? () => layOption(spec) : () => {};
 }
 
 // Has the page draw the paths of a step, over any that were drawn by hand. A man who
@@ -629,10 +667,7 @@ function givenAlready(spec, step, own) {
   return first !== step && !before.slice(before.indexOf(first), before.indexOf(step)).some((s) => s.toId === step.actorId);
 }
 
-// What is wrong with a step, for the list and the rules strip.
-export const troubleWith = (spec, step) => drawnWrong(spec, step) || tooLate(spec, step);
-
-// What is wrong with how it is drawn, which other paths may put right.
+// What is wrong with how a step is drawn, which other paths may put right.
 export function drawnWrong(spec, step) {
   const own = optionOf(spec);
   if (givenAlready(spec, step, own)) return { kind: "twice", illegal: false, text: `${manOf(spec, step.toId).label} already gets it above. Pick somebody else here.` };
@@ -654,22 +689,6 @@ export function drawnWrong(spec, step) {
   if (sideOfPath(spec, step.toId) && sideOfPath(spec, step.toId) !== side) return { kind: "option", illegal: false, text: `${by} goes ${words[side]} and ${to}'s path goes ${words[-side]}, so he can't pitch it to him.` };
   if (!pitchesFrom(spec, step, step.at, side)) return { kind: "option", illegal: false, text: `${to} isn't outside ${by} here, so ${by} will mostly keep it.` };
   return null;
-}
-
-// A man who lines up this far to the other side of the quarterback is not outside
-// him yet when he has to decide. A longer way there gives him little more time.
-const ACROSS_FAR = 9.3;
-function tooLate(spec, step) {
-  const { actorId, toId } = step;
-  if (!isOption(spec, step) || (isOurs(spec, actorId) && isOurs(spec, toId))) return null;
-  const spot = spotOf(spec, step);
-  const side = meetingOf(spec, step).dx < spot.dx ? -1 : 1;
-  const from = startOf(spec, manOf(spec, actorId)).dx;
-  const across = (from - startOf(spec, manOf(spec, toId)).dx) * side;
-  if (across + 0.2 * (spot.dx - from) * side <= ACROSS_FAR) return null;
-  const to = manOf(spec, toId).label;
-  const by = manOf(spec, actorId).label;
-  return { kind: "late", illegal: false, text: `${to} starts too far away to get outside ${by} in time, so ${by} will mostly keep it. Start him closer, or pick somebody else.` };
 }
 
 function gapIn(spec, step) {

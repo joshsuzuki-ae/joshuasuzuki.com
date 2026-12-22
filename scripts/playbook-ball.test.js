@@ -4,10 +4,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { COVERAGES } from "../qb/js/sim/defense.js";
-import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, QB_DEPTH, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { runSandboxPlay } from "../playbook/js/sim/runner.js";
-import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, tidySteps, troubleWith } from "../playbook/js/sim/ball-steps.js";
+import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, redrawerOf, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, tidySteps } from "../playbook/js/sim/ball-steps.js";
+import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { whatHeSaw, whyIncomplete } from "../playbook/js/app/film-words.js";
 import { isOut, joinReads, matchPlayType, readFirst, setReads, setRpo } from "../playbook/js/app/assign.js";
 
@@ -481,6 +482,84 @@ test("Options: a man who starts too far away for the pitch is said to be, before
   h.align.dx = 8;
   sendTo(play, step);
   assert.equal(troubleWith(play, step), null, "nor from the side it goes to");
+});
+
+// An option from New Play with nothing drawn. Switching the snap, as the page does it,
+// moves the quarterback and leaves everybody else where he was.
+function undrawn(label, side, { from, snapKind, dive }) {
+  const play = createBlankPlay({ snapKind: from });
+  const end = side > 0 ? "R" : "L";
+  const pitch = () => {
+    if (dive) setRead(play, addStep(play, { actorId: "p5", toId: idOf(play, dive), at: 0 }).step, `end${end}`);
+    const { step } = addStep(play, { actorId: "p5", toId: idOf(play, label), at: dive ? 1 : 0 });
+    setMode(play, step, "pitch");
+    setRead(play, step, `${dive ? "lb" : "end"}${end}`);
+    return step;
+  };
+  const turn = () => {
+    play.ballGraph.snapKind = snapKind;
+    play.players.find((p) => p.id === "p5").align.dy = QB_DEPTH[snapKind];
+  };
+  return { play, id: idOf(play, label), pitch, turn };
+}
+
+test("Options: on the page's own paths a pitch man gets the pitch, or is said to start too far away", () => {
+  let warned = 0;
+  const men = createBlankPlay().players.filter((p) => p.pos !== "QB" && p.pos !== "OL").map((p) => p.label);
+  for (const snapKind of ["gun", "pistol", "under"]) for (const side of [1, -1]) for (const label of men) for (const dive of label === "RB" ? [null] : [null, "RB"]) {
+    const { play, id, pitch, turn } = undrawn(label, side, { from: "gun", snapKind, dive });
+    turn();
+    const step = pitch();
+    const name = `${label} going ${side > 0 ? "right" : "left"} from ${snapKind}${dive ? " after a dive" : ""}`;
+    const trouble = troubleWith(play, step);
+    const ends = lastTo(snaps(play, 5), id);
+    const got = ends.filter((e) => e.kind === "pitch").length / ends.length;
+    if (!trouble) {
+      assert.ok(got >= 0.25, `${name}: ${got}`);
+      continue;
+    }
+    warned += 1;
+    assert.match(trouble.text, new RegExp(`^${label} starts too far away to get outside QB in time`), name);
+    assert.ok(got < 0.25 && ["X", "Z"].includes(label), `${name}: ${got}`);
+  }
+  assert.ok(warned > 0);
+});
+
+test("Options: the page draws its own paths again when the men line up elsewhere, and leaves drawn ones", () => {
+  for (const [from, snapKind] of [["gun", "pistol"], ["gun", "under"], ["under", "gun"]]) for (const dive of [null, "RB"]) {
+    const { play, pitch, turn } = undrawn("H", 1, { from, snapKind, dive });
+    pitch();
+    const was = clonePlay(play);
+    const again = redrawerOf(play);
+    turn();
+    again();
+    const { play: fresh, pitch: pitchFresh, turn: turnFresh } = undrawn("H", 1, { from, snapKind, dive });
+    turnFresh();
+    pitchFresh();
+    assert.deepEqual(play.assignments, fresh.assignments, `${from} to ${snapKind}${dive ? " after a dive" : ""}`);
+    if (snapKind === "under") assert.notDeepEqual(play.assignments, was.assignments);
+  }
+  const { play } = tripleTo("H", 1, QB_PATHS.bent, {});
+  const again = redrawerOf(play);
+  play.players.find((p) => p.label === "H").align.dx = -8;
+  const was = clonePlay(play);
+  again();
+  assert.deepEqual(play, was);
+  for (const starter of starterPlays()) {
+    const same = clonePlay(starter);
+    redrawerOf(same)();
+    assert.deepEqual(same, starter, starter.name);
+  }
+});
+
+test("Options: the warning about the pitch man goes by what happens, also next to a path drawn by hand", () => {
+  for (const [snapKind, shape, works] of [["gun", "wide and flat", true], ["under", "tight", false]]) {
+    const { play, step, id } = tripleTo("H", 1, QB_PATHS[shape], { snapKind });
+    const ends = lastTo(snaps(play, 6), id);
+    const got = ends.filter((e) => e.kind === "pitch").length / ends.length;
+    assert.equal(got > 0.25, works, `${snapKind}, ${shape}: ${got}`);
+    assert.equal(troubleWith(play, step)?.kind, works ? undefined : "late", `${snapKind}, ${shape}`);
+  }
 });
 
 test("Reverse: the defense reacts to a man coming back the other way, and it is still a play worth calling", () => {
