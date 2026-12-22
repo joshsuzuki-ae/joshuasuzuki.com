@@ -32,6 +32,15 @@ export function uniqueName(name, taken) {
   }
 }
 
+// A play this tab can still bring back is in the list again, as `back`, because
+// another tab did that. Returns what is left to bring back here: nothing, or, when
+// the other tab started from an older version, this one as a play of its own.
+export function leftToBring(gone, back) {
+  if (back.backAt >= gone.at) return null;
+  const id = newPlayId();
+  return { ...gone, id, play: { ...gone.play, id } };
+}
+
 // The next free number after the one a name has: "My Play 3" makes "My Play 4".
 function nextName(name, taken) {
   const [, stem, n] = /^(.*\S) (\d{1,3})$/.exec(name) || [name, name, 1];
@@ -65,6 +74,8 @@ export function createLibrary({
   onOutside = () => {},
   onClash = () => {},
 }) {
+  // { id, play, made, at, backAt, from }: when it was made and last changed, the
+  // same `at` of the version it was last brought back from, and its starter.
   const entries = new Map();
   const unsaved = new Set();
   // The text each play had in storage when this tab last read or wrote it.
@@ -93,7 +104,9 @@ export function createLibrary({
     const play = snapPlay(parsePlay(rec.play));
     play.id = id;
     const made = Number.isFinite(rec.made) ? rec.made : 0;
-    return { id, play, made, from: typeof rec.from === "string" ? rec.from : null };
+    const at = Number.isFinite(rec.at) ? rec.at : made;
+    const backAt = Number.isFinite(rec.backAt) ? rec.backAt : made;
+    return { id, play, made, at, backAt, from: typeof rec.from === "string" ? rec.from : null };
   }
 
   const storedText = (id) => storage.getItem(PLAY_PREFIX + id);
@@ -165,7 +178,7 @@ export function createLibrary({
   // The text to store for a play, and the play as a reload would read it back,
   // so one that could not be opened again is never what gets stored.
   function pack(e) {
-    const text = JSON.stringify({ version: VERSION, made: e.made, from: e.from, play: e.play });
+    const text = JSON.stringify({ version: VERSION, made: e.made, at: e.at, backAt: e.backAt, from: e.from, play: e.play });
     return { text, play: readEntry(PLAY_PREFIX + e.id, text).play };
   }
 
@@ -375,7 +388,7 @@ export function createLibrary({
     add(play, { from = null, id = newPlayId(), made = now(), named = false } = {}) {
       const kept = clonePlay(play);
       kept.id = id;
-      entries.set(id, { id, play: kept, made, from });
+      entries.set(id, { id, play: kept, made, at: made, backAt: made, from });
       if (!named) namedHere.add(id);
       touch(id);
       return entries.get(id);
@@ -386,6 +399,7 @@ export function createLibrary({
       if (play.name !== e.play.name) namedHere.delete(id);
       e.play = clonePlay(play);
       e.play.id = id;
+      e.at = now();
       touch(id);
     },
     remove(id) {
@@ -396,15 +410,18 @@ export function createLibrary({
       return e;
     },
     restore(entry) {
-      entries.set(entry.id, entry);
+      const at = now();
+      entries.set(entry.id, { ...entry, at, backAt: at });
       touch(entry.id);
     },
-    // Restores a play deleted a while ago and returns it. A play made since may
-    // have its name, and then it takes the next number.
+    // Restores a play deleted a while ago and returns it. One that is in the list
+    // again stays as it is, since it may be newer. A play made since may have its
+    // name, and then it takes the next number.
     bringBack(entry) {
+      if (entries.has(entry.id)) return entries.get(entry.id);
       const { name } = entry.play;
-      const taken = new Set([...entries.values()].filter((e) => e.id !== entry.id).map((e) => e.play.name));
-      const back = taken.has(name) ? { ...entry, play: { ...entry.play, name: nextName(name, taken) } } : entry;
+      const taken = names();
+      const back = { ...entry, backAt: entry.at, play: taken.has(name) ? { ...entry.play, name: nextName(name, taken) } : entry.play };
       entries.set(back.id, back);
       touch(back.id);
       return back;

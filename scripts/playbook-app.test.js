@@ -18,6 +18,7 @@ import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playb
 import { createBoard } from "../playbook/js/render/board.js";
 import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
 import { wirePointer } from "../playbook/js/app/pointer.js";
+import { wirePlays } from "../playbook/js/app/plays.js";
 import { app, BALL_X, LOS, pathPoints } from "../playbook/js/app/state.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -815,6 +816,143 @@ test("Names: a play brought back takes the next number when a newer one has its 
     const after = openLibrary(storage).library;
     assert.deepEqual([gone.id, id].map((i) => after.get(i).play.name), [next, name]);
   }
+});
+
+// The page's list of plays in one tab, with stand-ins for its controls.
+function openPage(t, storage, options) {
+  const controls = new Map();
+  const control = () => ({
+    hidden: false, disabled: false, textContent: "", value: "", options: [],
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener(type, fn) { this[type] = fn; },
+    append() {}, replaceChildren() {}, setAttribute() {},
+  });
+  const find = (sel) => controls.get(sel) || controls.set(sel, control()).get(sel);
+  globalThis.document = { hidden: false, querySelector: find, querySelectorAll: (sel) => [find(sel)], createElement: control, addEventListener() {} };
+  t.after(() => delete globalThis.document);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let plays = null;
+  const { library } = openLibrary(storage, { ...options, onOutside: (...args) => plays.takeOutside(...args), onClash: (clash) => plays.takeClash(clash) });
+  plays = wirePlays({ library, show() {} });
+  plays.start();
+  return {
+    library, plays,
+    press: (sel) => find(sel).click(),
+    pick(id) {
+      find("[data-play-select]").value = id;
+      find("[data-play-select]").change();
+    },
+    // What the button in the note says, if there is one.
+    offer: () => (find("[data-toast]").hidden || find("[data-toast-action]").hidden ? "" : find("[data-toast-action]").textContent),
+    canUndo: () => !find("[data-undo]").disabled,
+    says: () => find("[data-toast-text]").textContent,
+    edit(dx) {
+      app.spec.players[7].align.dx = dx;
+      plays.commit();
+      library.flush();
+    },
+  };
+}
+
+test("Tabs: bringing a play back, Undo and Redo never replace newer work of another tab", (t) => {
+  const NOTE = "[data-toast-action]", UNDO = "[data-undo]";
+  // The page and another tab on one play, which is at -20 in both.
+  const open = () => {
+    t.mock.timers.reset();
+    const storage = createStorage();
+    let clock = 0;
+    const options = { now: () => ++clock };
+    const first = openTab(storage, options).library;
+    const { id } = first.add(createBlankPlay({ name: "Mesh" }));
+    first.flush();
+    first.rememberPlay(id);
+    const page = openPage(t, storage, options);
+    page.edit(-20);
+    const other = openTab(storage, options).library;
+    const change = (dx) => (other.update(id, moved(other, id, dx)), other.flush());
+    const saved = () => openTab(storage, options).library.list().map((e) => [e.play.name, e.play.players[7].align.dx]);
+    return { id, page, other, change, saved };
+  };
+
+  for (const button of [NOTE, UNDO]) {
+    for (const deletedHere of [false, true]) {
+      for (const told of [false, true]) {
+        const { id, page, other, change, saved } = open();
+        const gone = deletedHere ? other.get(id) : other.remove(id);
+        if (deletedHere) page.press("[data-delete-play]");
+        else other.flush();
+        page.plays.sync();
+        other.sync();
+        assert.deepEqual([page.offer(), page.canUndo()], ["Bring it back", true]);
+        other.bringBack(gone);
+        other.flush();
+        if (told) {
+          page.plays.sync();
+          assert.deepEqual([page.offer(), page.canUndo()], ["", false], "nothing to bring back once it is there");
+          assert.equal(page.says(), '"Mesh" is back in the list.');
+        }
+        change(-15);
+        if (told) page.plays.sync();
+        else {
+          page.press(button);
+          assert.equal(app.playId, id);
+          assert.equal(app.spec.players[7].align.dx, -15, "the newer one is shown");
+        }
+        assert.deepEqual(saved(), [["Mesh", -15]]);
+      }
+    }
+  }
+
+  for (const asleep of [false, true]) {
+    const { page, other, id, change, saved } = open();
+    page.edit(-19);
+    page.press("[data-delete-play]");
+    const older = other.get(id);
+    other.sync();
+    other.bringBack(older);
+    other.flush();
+    if (!asleep) page.plays.sync();
+    change(-15);
+    page.plays.sync();
+    assert.equal(page.offer(), "Bring it back", "the other tab brought back an older one");
+    page.press(NOTE);
+    assert.deepEqual(new Map(saved()), new Map([["Mesh", -15], ["Mesh 2", -19]]));
+  }
+
+  for (const told of [false, true]) {
+    const { page, other, saved } = open();
+    page.pick("starter_gun_smash");
+    page.edit(-14);
+    const copy = app.playId;
+    other.sync();
+    const gone = other.get(copy);
+    page.press(UNDO);
+    page.library.flush();
+    assert.equal(app.playId, "starter_gun_smash");
+    other.sync();
+    other.bringBack(gone);
+    other.flush();
+    if (told) page.plays.sync();
+    other.update(copy, moved(other, copy, -11));
+    other.flush();
+    if (told) page.plays.sync();
+    page.plays.redo();
+    page.library.flush();
+    assert.deepEqual([app.playId, app.spec.players[7].align.dx], [copy, -11], "Redo shows the newer one");
+    assert.deepEqual(saved(), [["Mesh", -20], ["My Gun Doubles Smash", -11]]);
+  }
+
+  const { page, other, change, saved } = open();
+  page.edit(-19);
+  page.press("[data-revert]");
+  assert.equal(page.offer(), "Undo");
+  page.library.flush();
+  other.sync();
+  change(-15);
+  page.plays.sync();
+  assert.equal(page.offer(), "", "that Undo was about the step before");
+  page.press(NOTE);
+  assert.deepEqual(saved(), [["Mesh", -15]]);
 });
 
 test("Tabs: every tab lists the plays in the same order, oldest first", () => {

@@ -2,7 +2,7 @@
 // itself, undoing, naming, deleting, and passing one in or out as text.
 import { clonePlay, createBlankPlay, nameWith, parsePlay, serializePlay, starterPlays } from "../sim/schema.js";
 import { snapPlay } from "./grid.js";
-import { uniqueName } from "./library.js";
+import { leftToBring, uniqueName } from "./library.js";
 import { $, $$, app, setHidden, setText, setValue } from "./state.js";
 
 const UNDO_MS = 20000;
@@ -18,6 +18,7 @@ const WARNINGS = {
 
 // Two plays drawn the same, whatever they are called.
 const sameDrawing = (a, b) => serializePlay({ ...a, id: "x", name: "x" }) === serializePlay({ ...b, id: "x", name: "x" });
+const samePlay = (a, b) => a.name === b.name && sameDrawing(a, b);
 
 export function wirePlays({ library, show }) {
   const dom = {
@@ -47,6 +48,8 @@ export function wirePlays({ library, show }) {
   const starters = new Map(starterPlays().map((p) => [p.id, p]));
   let toastTimer = 0;
   let toastAction = null;
+  // Notes that stay for a while, or null: [{ text, step }], where `step` is the
+  // play that the button brings back.
   let kept = null;
   let retry = 0;
   const late = new Set();
@@ -64,9 +67,10 @@ export function wirePlays({ library, show }) {
 
   function say(text, { label = "", action = null, ms = NOTE_MS } = {}) {
     clearTimeout(toastTimer);
-    if (kept?.action && !action) [label, action] = ["Bring it back", kept.action];
+    const step = kept?.find((n) => n.step)?.step;
+    if (step && !action) [label, action] = ["Bring it back", () => bringBack(step)];
     toastAction = action;
-    setText(dom.toastText, kept ? `${kept.text} ${text}`.trim() : text);
+    setText(dom.toastText, [...(kept || []).map((n) => n.text), text].join(" ").trim());
     setText(dom.toastAction, label);
     dom.toastAction.hidden = !action;
     dom.toast.hidden = false;
@@ -74,11 +78,11 @@ export function wirePlays({ library, show }) {
   }
 
   // Says something the next small note is added to and does not replace: that
-  // two versions of a play were kept, or with `action`, that a play is gone and
-  // can be brought back. Only the last play gone has the button.
-  function sayAndKeep(text, action = null) {
-    const joins = kept && !(action && kept.action);
-    kept = { text: joins ? `${kept.text} ${text}` : text, action: action || kept?.action || null };
+  // two versions of a play were kept, or with `step`, that a play is gone and can
+  // be brought back. Only the last play gone has the button.
+  function sayAndKeep(text, step = null) {
+    const joins = kept && !(step && kept.some((n) => n.step));
+    kept = [...(joins ? kept : []), { text, step }];
     say("");
   }
 
@@ -98,6 +102,11 @@ export function wirePlays({ library, show }) {
     const act = toastAction;
     hideToast();
     act?.();
+  }
+
+  // An Undo button in the note is about the last step, and there is a newer one.
+  function dropUndoNote() {
+    if (toastAction === undo) kept ? say("") : hideToast();
   }
 
   function renderList() {
@@ -191,8 +200,7 @@ export function wirePlays({ library, show }) {
       said = `${note} Saved as "${app.spec.name}". The starter play is unchanged.`.trim();
     }
     remember(merge);
-    // Its Undo button was about the step before this one.
-    if (toastAction === undo) kept ? say("") : hideToast();
+    dropUndoNote();
     if (said) say(said);
     syncButtons();
   }
@@ -232,8 +240,18 @@ export function wirePlays({ library, show }) {
   }
 
   function redo() {
-    const to = future.pop();
+    let to = future.pop();
     if (!to) return;
+    // Undo had taken this play off the list. If another tab has brought it back
+    // and gone on with it, that version is the one to show.
+    if (to.entry && to.id !== app.playId) {
+      library.sync([to.id]);
+      const there = library.get(to.id);
+      if (there && !samePlay(there.play, to.spec)) {
+        to = { ...to, spec: clonePlay(there.play), entry: there };
+        future.length = 0;
+      }
+    }
     past.push(current);
     hideToast();
     goTo(to);
@@ -246,26 +264,45 @@ export function wirePlays({ library, show }) {
   function offerBack(entry, text) {
     const step = { gone: entry };
     past.push(step);
-    sayAndKeep(text, () => bringBack(step));
+    sayAndKeep(text, step);
     syncButtons();
+  }
+
+  // Other tabs have brought back plays that this one still offers.
+  function dropOffers(changes) {
+    for (const { id, before, after } of changes) {
+      const step = !before && after && past.find((s) => s.gone?.id === id);
+      if (!step) continue;
+      const left = leftToBring(step.gone, after);
+      if (left) {
+        step.gone = left;
+        continue;
+      }
+      past.splice(past.indexOf(step), 1);
+      if (!kept?.some((n) => n.step === step)) continue;
+      const rest = kept.filter((n) => n.step !== step);
+      kept = rest.length ? rest : null;
+      say(`"${after.play.name}" is back in the list.`);
+    }
   }
 
   function bringBack(step) {
     const last = step === past.at(-1);
+    // Another tab may have done it a moment ago, and gone on with the play.
+    library.sync([step.gone.id]);
     const i = past.indexOf(step);
     if (i >= 0) past.splice(i, 1);
-    const { name } = step.gone.play;
+    const { id, play: { name } } = step.gone;
+    const already = library.has(id);
     const back = library.bringBack(step.gone);
-    const as = back.play.name === name ? "" : ` as "${back.play.name}"`;
     library.flush();
-    if (last) {
-      open([back.id], goneSteps());
-      say(`"${name}" is back${as}.`);
-      return;
+    if (last) open([back.id], goneSteps());
+    else {
+      renderList();
+      syncButtons();
     }
-    renderList();
-    syncButtons();
-    say(`"${name}" is back in the list${as}.`);
+    if (already) say(`"${back.play.name}" was already brought back in your other tab.`);
+    else say(`"${name}" is back${last ? "" : " in the list"}${back.play.name === name ? "" : ` as "${back.play.name}"`}.`);
   }
 
   function goToNew(to, text) {
@@ -308,6 +345,7 @@ export function wirePlays({ library, show }) {
   // Other tabs changed the list. When it is the play on screen, it is shown as
   // they left it, and one Undo shows it as it was here.
   function takeOutside(changes, renamed) {
+    dropOffers(changes);
     for (const { id, from, to } of renamed) {
       if (id !== app.playId) continue;
       relabel(id, from, { id, name: to });
@@ -325,11 +363,12 @@ export function wirePlays({ library, show }) {
       offerBack(before, `"${before.play.name}" was deleted in another tab.`);
       return;
     }
-    const same = after.play.name === app.spec.name && sameDrawing(after.play, app.spec);
+    const same = samePlay(after.play, app.spec);
     app.spec = clonePlay(after.play);
     if (!same) {
       app.changed = true;
       remember("another tab");
+      dropUndoNote();
     }
     renderList();
     syncButtons();
