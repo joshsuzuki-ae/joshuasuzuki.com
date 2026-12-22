@@ -415,11 +415,25 @@ body.fp {
   overflow: hidden;
 }
 
+/* First Person has no × close bar on sheets, so keep Back visible sideways too. */
+.fp .modal.sit-modal .cta {
+  display: flex;
+}
+
+.fp .modal.sit-modal .sit-tabs {
+  flex-wrap: wrap;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0;
+  overflow: visible;
+}
+
 .fp .modal.sit-summary {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: calc(100vh - 28px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
 }
 
@@ -438,8 +452,12 @@ body.fp {
 }
 
 .fp .modal.sit-summary .cta {
+  position: static;
+  bottom: auto;
   flex: none;
-  margin-top: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  background: transparent;
 }
 
 .fp-stage.sideline .banner {
@@ -796,6 +814,7 @@ body.fp {
 .fp .overlay {
   top: 0;
   place-items: center;
+  padding: var(--s4);
   background: rgba(4, 8, 14, 0.8);
   backdrop-filter: none;
 }
@@ -803,7 +822,8 @@ body.fp {
 .fp .modal {
   padding: 20px 24px;
   gap: 10px;
-  max-height: calc(100vh - 28px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
 }
 

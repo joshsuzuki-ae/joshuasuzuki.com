@@ -2423,23 +2423,85 @@ window.addEventListener(
 );
 
 function setTouch(on) {
+  cancelTouchLater();
   if (app.touch === on) return;
   app.touch = on;
   document.body.classList.toggle("touch", on);
   // (Not under the press that did it: that would take the button it is on away.)
   later(refreshAll, 300);
 }
+
+// Native controls (select, label, link, summary) rely on the browser's own
+// tap handling, so hold off on switching into the taller touch layout until
+// the first tap after a mouse lands on them.
+let touchLater = null;
+function cancelTouchLater() {
+  if (!touchLater) return;
+  touchLater.cancel();
+  touchLater = null;
+}
+function deferTouch(target) {
+  cancelTouchLater();
+  const label = target.closest && target.closest("label");
+  const field = (target.closest && target.closest("select")) || (label && label.control && label.control.tagName === "SELECT" ? label.control : null);
+  let timer = 0;
+  const done = () => {
+    if (!touchLater) return;
+    cancelTouchLater();
+    setTouch(true);
+  };
+  const finish = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (field && document.activeElement === field) return;
+      done();
+    }, 400);
+  };
+  const onClick = () => {
+    if (field) return;
+    clearTimeout(timer);
+    timer = setTimeout(done, 0);
+  };
+  window.addEventListener("pointerup", finish, { once: true });
+  window.addEventListener("pointercancel", finish, { once: true });
+  window.addEventListener("click", onClick);
+  if (field) {
+    field.addEventListener("change", done, { once: true });
+    field.addEventListener("blur", done, { once: true });
+  }
+  touchLater = {
+    cancel() {
+      clearTimeout(timer);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("click", onClick);
+      if (field) {
+        field.removeEventListener("change", done);
+        field.removeEventListener("blur", done);
+      }
+    },
+  };
+}
 if (matchMedia("(hover: none) and (pointer: coarse)").matches) setTouch(true);
 
 window.addEventListener(
   "pointerdown",
   (ev) => {
-    if (!byThumb(ev)) return;
+    if (!byThumb(ev)) {
+      cancelTouchLater();
+      return;
+    }
+    const over = buttonAt(ev.target);
+    if (!app.touch && !over && ev.target && ev.target.closest && ev.target.closest("select, label, a, summary")) {
+      pressed = null;
+      app.lookSource = "touch";
+      deferTouch(ev.target);
+      return;
+    }
     const first = !app.touch;
     setTouch(true);
     pressed = null;
     app.lookSource = "touch";
-    const over = buttonAt(ev.target);
     const button = over && (first || stage.contains(over)) ? over : null;
     if (button || ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas, button });
   },

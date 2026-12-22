@@ -3515,3 +3515,18 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.match(mainSrc, /function tickPostPlay\(s, dtReal, now\)/, "frame loop advances post-play follow-through timer cleanly");
   assert.match(mainSrc, /function settlePostPlay\(pp\) \{[\s\S]*clearBark\(\);/, "settling post-play clears any lingering live bark before showing the result banner");
 });
+
+test("first-person modals stay isolated from shared styles.css and first-touch menu controls do not shift under the finger", () => {
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+
+  assert.match(css, /\.fp \.overlay \{[\s\S]*?padding: var\(--s4\);/, "overlay overrides QB1 topbar offset padding");
+  assert.match(css, /\.fp \.modal\.sit-modal \.cta \{\s*display: flex;\s*\}/, "Situations Back button stays visible on short sideways screens where First Person has no × close button");
+  assert.match(css, /\.fp \.modal\.sit-modal \.sit-tabs \{[\s\S]*?flex-wrap: wrap;[\s\S]*?margin-left: 0;[\s\S]*?margin-right: 0;/, "Situations tabs wrap cleanly without clipping on narrow phones");
+  assert.match(css, /\.fp \.modal\.sit-summary \.cta \{[\s\S]*?position: static;[\s\S]*?background: transparent;/, "Situation Summary footer stays pinned by flex layout instead of QB1's sticky override");
+  assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=3 \.\/fp\.css\?v=7"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=6"/, "main.js cache-bust query string bumped once for this PR");
+});
+
