@@ -171,3 +171,23 @@ test("Page: one button makes an untouched play an option, and a route from the b
   element("[data-route-stamps]").on.click({ target: { closest: () => ({ dataset: { stamp: "slant" } }) } });
   assert.deepEqual(app.spec.ballGraph.nodes.find((n) => n.kind === "pass").reads, [app.selectedId]);
 });
+
+test("Page: the option button works when the quarterback is the one with the ball, and says what became of his path", () => {
+  const note = () => element("[data-toast-text]").textContent;
+  for (const start of [() => click("[data-new-play]"), () => openPlay("starter_inside_zone"), () => openPlay("starter_gun_smash")]) {
+    start();
+    const { snapTo } = app.spec.ballGraph;
+    app.selectedId = snapTo;
+    element("[data-p-role]").value = "runner";
+    element("[data-p-role]").on.change({});
+    assert.match(element("[data-ball-line]").textContent, /^Snap to QB, run$/);
+    assert.equal(element("[data-ball-option]").hidden, false);
+    click("[data-ball-option]");
+    assert.match(element("[data-ball-line]").textContent, /^Snap to QB, hand to RB, or keep$/);
+    assert.match(note(), /This is an option now\..* QB has a new path for it\./);
+    click("[data-run-play]");
+    playOut();
+    assert.equal(app.mode, "replay");
+    click("[data-reset-play]");
+  }
+});

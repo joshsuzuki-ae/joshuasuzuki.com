@@ -1,7 +1,7 @@
 // Who does what on a play: the read order and who carries the ball.
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
 import { defaultReads } from "../sim/schema.js";
-import { dotsOf, hasSteps, holdersOf, passOf, startOf, tidySteps } from "../sim/ball-steps.js";
+import { addStep, dotsOf, hasSteps, holdersOf, isOurs, mirrorRead, passOf, setRead, startOf, stepsOf, tidySteps, troubleWith, usualRead, writeHandoff } from "../sim/ball-steps.js";
 import { MAX_DX, MIN_DX } from "./grid.js";
 
 export const CARRIERS = ["RB", "FB"];
@@ -106,6 +106,42 @@ export function matchPlayType(spec) {
   const next = likelyRunner(spec);
   if (next) giveBall(spec, next);
   return next;
+}
+
+// Who gets the ball first when a play is made an option: the man who carries it now,
+// a back, or whoever is nearest. When the passer carries it, he needs somebody else.
+function optionMan(spec) {
+  const { snapTo } = spec.ballGraph;
+  const from = startOf(spec, spec.players.find((p) => p.id === snapTo)).dx;
+  const others = spec.players.filter((p) => p.id !== snapTo && canCarry(p)).sort((a, b) => Math.abs(a.align.dx - from) - Math.abs(b.align.dx - from));
+  const runner = runnerOf(spec);
+  return others.find((p) => p === runner) || others.find((p) => p.pos === "RB") || others.find((p) => p.pos === "FB") || others[0] || null;
+}
+
+// A handoff with a defender to read. Returns what to tell whoever pressed for it.
+export function makeOption(spec) {
+  const { snapTo } = spec.ballGraph;
+  const by = spec.players.find((p) => p.id === snapTo).label;
+  const to = optionMan(spec);
+  if (!to) return `Nobody else on this play can take the ball from ${by}. Make one of the linemen eligible first.`;
+  const drawn = !isOurs(spec, snapTo);
+  const had = JSON.stringify(dotsOf(spec, snapTo));
+  writeHandoff(spec);
+  const step = stepsOf(spec).before[0] || addStep(spec, { actorId: snapTo, toId: to.id, at: 0 })?.step;
+  if (!step) return `${by} can't give the ball to ${to.label} on this play.`;
+  // The man he runs at when his own path takes him to the other side.
+  const usual = usualRead(spec, step);
+  for (const key of [usual, mirrorRead(usual), usual]) {
+    setRead(spec, step, key);
+    if (!troubleWith(spec, step)) break;
+  }
+
+  const notes = [`This is an option now. In the Ball list, pick who ${by} reads and what he does when he keeps it.`];
+  if (JSON.stringify(dotsOf(spec, snapTo)) !== had && had !== "[]") notes.push(`${by} has a new path for it.`);
+  else if (drawn) notes.push(`${by} keeps it on the path you drew.`);
+  const trouble = troubleWith(spec, step);
+  if (trouble) notes.push(trouble.text);
+  return notes.join(" ");
 }
 
 // Who the quarterback throws to when he pulls the ball on a run, or null to run

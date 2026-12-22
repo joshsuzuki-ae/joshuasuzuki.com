@@ -1,7 +1,7 @@
 // The Ball card: the ball's way through the play as a short list. Each row is one
 // step, and changing a row changes the play.
-import { addStep, changeTo, describeBall, hasSteps, holdersOf, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, usualRead, writeHandoff } from "../sim/ball-steps.js";
-import { canCarry, likelyRunner, matchPlayType, setRpo } from "./assign.js";
+import { changeTo, describeBall, hasSteps, holdersOf, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, writeHandoff } from "../sim/ball-steps.js";
+import { canCarry, makeOption, matchPlayType, setRpo } from "./assign.js";
 import { $, app, setHidden, setText } from "./state.js";
 
 const NOBODY = "";
@@ -154,17 +154,9 @@ export function wireBallPanel({ edit }) {
     return out;
   }
 
-  // A handoff and a defender to read, for the back or the man nearest the ball.
   add.addEventListener("click", () => {
-    const { snapTo } = app.spec.ballGraph;
-    const from = app.spec.players.find((p) => p.id === snapTo).align.dx;
-    const near = app.spec.players.filter((p) => p.id !== snapTo && canCarry(p)).sort((a, b) => Math.abs(a.align.dx - from) - Math.abs(b.align.dx - from))[0];
-    const { id } = likelyRunner(app.spec) || near;
-    edit(() => {
-      writeHandoff(app.spec);
-      const step = stepsOf(app.spec).before[0] || addStep(app.spec, { actorId: snapTo, toId: id, at: 0 }).step;
-      setRead(app.spec, step, usualRead(app.spec, step));
-    }, { note: `This is an option now. In the Ball list, pick who ${nameOf(snapTo)} reads and what he does when he keeps it.` });
+    const options = {};
+    edit(() => (options.note = makeOption(app.spec)), options);
     list.querySelector("[data-ball$='read']")?.focus();
   });
 
