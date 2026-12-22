@@ -18,7 +18,7 @@ import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playb
 import { createBoard } from "../playbook/js/render/board.js";
 import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
 import { wirePointer } from "../playbook/js/app/pointer.js";
-import { app, BALL_X, LOS } from "../playbook/js/app/state.js";
+import { app, BALL_X, LOS, pathPoints } from "../playbook/js/app/state.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
@@ -327,6 +327,76 @@ test("Drawing: a finished route stays until the next one is started, and its las
     click(9);
     click(14);
     assert.deepEqual(ups(), [9, 14], "the dots of an older route do not catch the first click");
+  }
+});
+
+test("Drawing: a path drawn right over a finished one keeps the breaks it shares with it", (t) => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [768, 620, "touch"], [900, 640, "mouse"]]) {
+    const { tap, drag, pointer } = openPointer(t, width, height);
+    for (const [label, tool, sign] of [["H", "route", 1], ["H", "motion", -1], ["RB", "run", 1]]) {
+      const id = createBlankPlay().players.find((p) => p.label === label).id;
+      const spots = () => pathPoints(id, tool).map((q) => [q.dx, q.dy]);
+      const click = ([dx, dy]) => {
+        clock += 2000;
+        tap(dx, dy, pointerType);
+      };
+      const is = (want, what) => {
+        const got = spots();
+        assert.ok(got.length === want.length && got.every((q, i) => Math.hypot(q[0] - want[i][0], q[1] - want[i][1]) < 0.1), `${tool}, ${pointerType} at ${width}x${height}: ${what}, wanted ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+      };
+      const at = (dx, dy) => [dx, sign < 0 ? -dy / 2 - 2 : dy];
+      const [low, high, out, inside] = [at(-9, 5), at(-9, 10), at(-16, 10), at(-2, 10)];
+      const draw = (...points) => {
+        app.spec = createBlankPlay();
+        app.drawing = app.vertex = null;
+        app.tool = tool;
+        app.selectedId = id;
+        points.forEach(click);
+        click(points.at(-1));
+        assert.equal(pointer.isDrawing(), false);
+      };
+
+      draw(high, out);
+      click(high);
+      is([high, out], "a click on a dot alone changes nothing");
+      assert.equal(pointer.hasBegun(), true);
+      click(inside);
+      is([high, inside], "the break is where it was clicked");
+      assert.equal(pointer.isDrawing(), true);
+      if (tool === "route") assert.deepEqual(app.spec.assignments[id].route.pts.map((q) => q.action), ["cut", "run"]);
+
+      draw(low, high, out);
+      click(low);
+      click(high);
+      click(inside);
+      is([low, high, inside], "two shared breaks");
+
+      draw(low, high, out);
+      click(high);
+      click(low);
+      click(inside);
+      is([low, inside], "going back down the path starts over");
+
+      draw(high, out);
+      drag(high, [high[0] - 3, high[1]], pointerType);
+      is([[high[0] - 3, high[1]], out], "a drag still moves the dot");
+      click(inside);
+      is([inside], "a new path after a drag starts where it is clicked");
+
+      draw(high, out);
+      click(high);
+      click(out);
+      click(inside);
+      is([high, out, inside], "the last dot still picks the path up again");
+
+      draw(high, out);
+      click(high);
+      app.vertex = null;
+      click(inside);
+      is([inside], "a dot that is no longer picked starts nothing");
+    }
   }
 });
 

@@ -24,6 +24,9 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   let rect = null;
   let markTimer = 0;
   let endedAt = 0;
+  // The dots of a finished path clicked last, along the path: { vertex, spot },
+  // where `spot` is the click itself, which may be up to a yard from the dot.
+  let clicked = [];
 
   const at = (ev) => {
     if (!rect) rect = canvas.getBoundingClientRect();
@@ -69,6 +72,11 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   const isLive = () => !!app.drawing && app.drawing.playerId === app.selectedId && app.drawing.kind === app.tool;
   const isDrawing = () => isLive() && !app.drawing.done;
 
+  // The first points of a new path drawn over a finished one, when they were
+  // clicked right on its dots. Such a click also just picks the dot, so the new
+  // path only starts with the next click on the field.
+  const begun = () => (isLive() && !isDrawing() && app.vertex && clicked.at(-1)?.vertex === app.vertex ? clicked : []);
+
   function endPath() {
     if (app.drawing) app.drawing.done = true;
     app.pen = null;
@@ -110,7 +118,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (app.tool === "select" || app.mode !== "design" || app.touch) return null;
     const p = selectedPlayer();
     const pts = isDrawing() ? pathPoints(p.id, app.tool) : null;
-    const from = pts?.length ? pts[pts.length - 1] : app.tool === "motion" ? p.align : board.routeStart(app.spec, p);
+    const from = pts?.length ? pts[pts.length - 1] : begun().at(-1)?.spot || (app.tool === "motion" ? p.align : board.routeStart(app.spec, p));
     return { from, x: pt.x, y: pt.y };
   }
 
@@ -163,6 +171,11 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     return kind === "motion" ? { dx, dy: clamp(dy, -11, -0.8) } : { dx, dy: clamp(dy, -10, Math.min(60, vp.yMax - LOS - 0.5)) };
   }
 
+  function newPoint(kind, spot, first) {
+    if (kind === "route") return { ...spot, pace: 1, action: first ? "cut" : "run" };
+    return kind === "motion" ? { ...spot, speedFrac: 0.88 } : spot;
+  }
+
   function addPoint(ev, pt) {
     const p = selectedPlayer();
     const kind = app.tool;
@@ -172,15 +185,13 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     }
     const wasRun = app.spec.playType === "run" && runnerOf(app.spec)?.id === p.id;
     const starts = kind === "motion" ? routeStarts(app.spec) : null;
+    const spots = [...begun().map((d) => d.spot), fieldPoint(pt, kind)];
     const pts = (isDrawing() && pathPoints(p.id, kind)) || startPath(p, kind);
     if (pts.length >= MAX_POINTS) {
       say(`A path can have ${MAX_POINTS} points.`);
       return;
     }
-    const spot = fieldPoint(pt, kind);
-    if (kind === "route") pts.push({ ...spot, pace: 1, action: pts.length === 0 ? "cut" : "run" });
-    else if (kind === "motion") pts.push({ ...spot, speedFrac: 0.88 });
-    else pts.push(spot);
+    for (const spot of spots) pts.push(newPoint(kind, spot, !pts.length));
     app.vertex = { playerId: p.id, kind, idx: pts.length - 1 };
     if (starts) carryRoutes(app.spec, starts);
     press(ev, { ...app.vertex, kind: "dot", pathKind: kind, starts }, pt);
@@ -209,7 +220,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const hit = under(pt);
     if (hit?.dot) {
       const { playerId, kind, idx } = hit.dot;
-      press(ev, { kind: "dot", playerId, pathKind: kind, idx, starts: kind === "motion" ? routeStarts(app.spec) : null }, pt);
+      press(ev, { kind: "dot", playerId, pathKind: kind, idx, starts: kind === "motion" ? routeStarts(app.spec) : null, begun: begun() }, pt);
       app.vertex = { playerId, kind, idx };
       select();
     } else if (hit?.player) {
@@ -288,7 +299,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (g.kind === "player") {
       const p = app.spec.players.find((q) => q.id === g.playerId);
       g.moved = p.align.dx !== g.fromDx || p.align.dy !== g.fromDy;
-    } else if (!g.moved && app.tool === g.pathKind && g.idx === pathPoints(g.playerId, g.pathKind).length - 1) {
+    } else if (!g.moved && app.tool === g.pathKind && g.idx < pathPoints(g.playerId, g.pathKind).length - 1) {
+      if (app.drawing.done) clicked = [...g.begun.filter((d) => d.vertex.idx < g.idx), { vertex: app.vertex, spot: fieldPoint({ x: g.downX, y: g.downY }, g.pathKind) }];
+      select();
+    } else if (!g.moved && app.tool === g.pathKind) {
       // A click on the last dot ends the path, and a later one picks it up again.
       // The second click of a double click does neither.
       const now = performance.now();
@@ -314,6 +328,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const p = selectedPlayer();
     const spot = stepSpot(p.align, stepX, stepY, takenSpots(app.spec, p.id));
     if (!spot) return;
+    clicked = [];
     board.startGlide(p, performance.now());
     placePlayer(app.spec, p, spot);
     app.movingId = p.id;
@@ -337,5 +352,5 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
   window.addEventListener("resize", forgetRect);
 
-  return { step, nudge, forgetRect, isDrawing, isLive, endPath };
+  return { step, nudge, forgetRect, isDrawing, isLive, hasBegun: () => begun().length > 0, endPath };
 }
