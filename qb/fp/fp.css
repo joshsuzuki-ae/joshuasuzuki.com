@@ -1673,6 +1673,438 @@ a.btn {
   margin: var(--s2) 0;
 }
 
+/* ------------------------------------------------------------ played with thumbs */
+/* `touch` is on the page on a phone or a tablet, or once a screen has been
+   touched (main.js). There, whatever a thumb presses is at least 44px each
+   way, and the buttons run along the bottom: the camera under the left thumb,
+   the play under the right, clear of the notch and the home bar. */
+:root:has(.fp.touch),
+.fp.touch {
+  overscroll-behavior: none;
+}
+
+.fp.touch kbd {
+  display: none;
+}
+
+.fp.touch .fp-stage {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fp.touch .toast {
+  width: max-content;
+  max-width: calc(100% - 32px);
+  text-wrap: balance;
+}
+
+.fp.touch .fp-menu-btn {
+  height: 44px;
+  min-width: 58px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.fp.touch .fp-bottom {
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  width: auto;
+  max-width: none;
+  transform: none;
+  align-items: stretch;
+  opacity: 1;
+  /* (Between the buttons is field, and turns his head like the rest of it.) */
+  pointer-events: none;
+}
+
+.fp.touch .fp-bottom .btn {
+  pointer-events: auto;
+}
+
+.fp.touch .fp-bottom .dock {
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.fp.touch .fp-bottom .sit-tools {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fp.touch .fp-stage .fp-bottom .btn {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.fp.touch .fp-stage .fp-bottom .btn.primary {
+  min-width: 104px;
+}
+
+.fp.touch .fp-stage .fp-bottom.fp-live .btn:not(.primary, .on) {
+  background: rgba(9, 17, 34, 0.8);
+  border-color: rgba(168, 206, 255, 0.28);
+}
+
+/* The camera switch: a film camera, over the name of the view it goes to. */
+.fp.touch .fp-stage .btn.fp-cam {
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  width: 54px;
+  min-height: 44px;
+  margin-right: auto;
+  padding: 0;
+  border-radius: 12px;
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.fp-cam i {
+  position: relative;
+  width: 14px;
+  height: 11px;
+  margin-right: 7px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.fp-cam i::after {
+  content: "";
+  position: absolute;
+  left: calc(100% - 2px);
+  top: 1px;
+  border: 4.5px solid transparent;
+  border-right: 7px solid currentColor;
+  border-left: 0;
+}
+
+.fp.touch .fp-all22 .fp-cam {
+  margin-right: 0;
+  background: rgba(18, 32, 58, 0.9);
+  border-color: rgba(164, 204, 255, 0.24);
+  color: #f1f6ff;
+}
+
+/* A press on a chip is a throw or a turn of the head, never a scroll. */
+.fp.touch .fp-marks,
+.fp.touch .fp-target {
+  touch-action: none;
+}
+
+/* (Moved with the picture, with no slide: one thumb turns his head while the other taps.) */
+.fp.touch .fp-mark.fp-target {
+  width: 44px;
+  height: 44px;
+  margin: -52px 0 0 -22px;
+  transition: background-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.fp.touch .fp-tgt-lbl {
+  font-size: 15px;
+}
+
+.fp.touch .fp-tgt-num {
+  min-width: 17px;
+  height: 17px;
+  font-size: 11px;
+}
+
+/* From the film camera a chip looks its own size and is pressed at 44px. */
+.fp.touch .fp-mark.fp-target.sky {
+  width: 30px;
+  height: 30px;
+  margin: -37px 0 0 -15px;
+}
+
+.fp.touch .fp-mark.fp-target.sky::before {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+}
+
+.fp.touch .fp-mark.fp-target.sky .fp-tgt-lbl {
+  font-size: 12px;
+}
+
+.fp.touch .fp-mark.fp-target.sky .fp-tgt-num {
+  min-width: 14px;
+  height: 14px;
+  font-size: 9.5px;
+}
+
+/* A man past the edge of the picture: his chip waits there, pointing at him. */
+.fp-mark.fp-target.edge::after {
+  top: 50%;
+  width: 0;
+  height: 0;
+  margin: -7px 0 0;
+  background: none;
+  border: 7px solid transparent;
+}
+
+.fp-mark.fp-target.edge.left::after {
+  left: auto;
+  right: calc(100% + 4px);
+  border-left-width: 0;
+  border-right: 8px solid var(--c, #fff);
+}
+
+.fp-mark.fp-target.edge.right::after {
+  left: calc(100% + 4px);
+  border-right-width: 0;
+  border-left: 8px solid var(--c, #fff);
+}
+
+.fp.touch .fp-mark.fp-target.holding {
+  animation-duration: 0.26s;
+}
+
+.fp-mark.fp-pill.lob {
+  margin-top: -20px;
+}
+
+.fp.touch .fp-drawer .btn {
+  min-height: 44px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.fp.touch .fp-menu {
+  max-height: calc(100dvh - var(--fp-bot, 48px) - 90px);
+  overflow-y: auto;
+}
+
+.fp.touch .fp-menu button {
+  min-height: 44px;
+}
+
+.fp.touch .fp-play {
+  left: max(12px, env(safe-area-inset-left));
+  bottom: calc(var(--fp-bot, 48px) + 18px);
+}
+
+.fp.touch .fp-play-close {
+  width: 44px;
+  height: 44px;
+  margin: -5px -6px -4px 0;
+  border-color: transparent;
+  background: none;
+  font-size: 20px;
+}
+
+.fp.touch .fp-all22 {
+  width: min(720px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+
+.fp.touch .fp-all22 .btn {
+  min-height: 44px;
+}
+
+.fp.touch .fp-all22-toggle {
+  width: 44px;
+  height: 44px;
+  font-size: 14px;
+}
+
+.fp.touch .fp-all22-range {
+  height: 44px;
+  margin: 0;
+}
+
+.fp.touch .fp-side-more,
+.fp.touch .fp-side-actions .btn,
+.fp.touch .fp-side summary {
+  min-height: 44px;
+}
+
+.fp.touch .lower-third {
+  left: max(12px, env(safe-area-inset-left));
+}
+
+/* The scramble choice, under his thumbs and below the men in the picture. */
+.fp.touch .fp-choice .left,
+.fp.touch .fp-choice .right {
+  top: 64%;
+}
+
+.fp.touch .fp-choice .down {
+  min-height: 46px;
+}
+
+.fp.touch .overlay {
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+
+.fp.touch .overlay .modal {
+  max-height: calc(100dvh - max(14px, env(safe-area-inset-top)) - max(14px, env(safe-area-inset-bottom)));
+}
+
+.fp.touch .modal.sit-modal {
+  width: min(100%, 920px);
+}
+
+/* More of a window below the edge of the screen (main.js): it says so there. */
+.fp.touch .overlay .more::after {
+  content: "More ↓";
+  flex: none;
+  grid-column: 1 / -1;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  place-items: end center;
+  height: 44px;
+  margin-top: -44px;
+  padding-bottom: 6px;
+  background: linear-gradient(transparent, var(--surface) 62%);
+  color: var(--text);
+  font: 700 var(--t-sm) / 1 var(--font);
+  pointer-events: none;
+}
+
+/* (A window that scrolls itself has padding under what it holds.) */
+.fp.touch .overlay .modal.more::after {
+  bottom: -20px;
+}
+
+/* (Under 16px a phone zooms the page in on a list it opens.) */
+.fp.touch .fp-opts select {
+  height: 44px;
+  font-size: 16px;
+}
+
+.fp.touch .fp-credits summary {
+  align-items: center;
+  min-height: 44px;
+}
+
+.fp.touch .sit-tab {
+  min-height: 44px;
+}
+
+/* On a short screen the menu keeps its buttons in view, and the list of
+   situations gets what height there is. */
+@media (max-height: 720px) {
+  .fp.touch .fp-opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fp.touch .fp-opts select {
+    padding: 0 0 0 8px;
+    text-overflow: ellipsis;
+  }
+
+  .fp.touch .modal.sit-modal {
+    padding: 12px 16px;
+  }
+
+  .fp.touch .sit-modal h1 {
+    font-size: var(--t-lg);
+  }
+
+  .fp.touch .sit-modal .lede {
+    display: none;
+  }
+
+  .fp.touch .sit-modal .sit-tabs,
+  .fp.touch .sit-modal .sit-grid,
+  .fp.touch .sit-modal .cta {
+    margin: 0;
+  }
+}
+
+.fp-help-thumbs {
+  gap: 10px;
+  font-size: var(--t-md);
+}
+
+.fp-help-thumbs b {
+  text-align: right;
+}
+
+@media (max-height: 520px) {
+  /* Sideways there is no room for the call over the play card: it goes beside
+     it, up under the board, clear of the MIKE tag. A hint goes under the call. */
+  .fp.touch .fp-stage:has(.fp-play:not([hidden])) .radio {
+    top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+    left: calc(max(12px, env(safe-area-inset-left)) + 256px);
+    right: max(12px, env(safe-area-inset-right));
+    width: auto;
+    max-width: 480px;
+    transform: none;
+  }
+
+  .fp.touch .fp-stage:has(.fp-play:not([hidden])):has(.radio:not([hidden])) .toast {
+    top: calc(max(10px, env(safe-area-inset-top)) + 114px);
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    transform: none;
+    animation: none;
+  }
+
+  .fp.touch .fp-opts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* (And the way back goes beside the tabs.) */
+  .fp.touch .modal.sit-modal {
+    display: grid;
+    grid-template: "title title" auto "tabs back" auto "list list" minmax(0, 1fr) / minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+
+  .fp.touch .sit-modal h1 {
+    grid-area: title;
+    margin: 0;
+  }
+
+  .fp.touch .sit-modal .sit-tabs {
+    grid-area: tabs;
+  }
+
+  .fp.touch .sit-modal .cta {
+    grid-area: back;
+    align-self: start;
+  }
+
+  .fp.touch .sit-modal .cta .btn {
+    min-height: 44px;
+  }
+
+  .fp.touch .sit-modal .sit-grid {
+    grid-area: list;
+  }
+
+  .fp-help-thumbs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 28px;
+  }
+
+  .fp.touch .fp-choice .left,
+  .fp.touch .fp-choice .right {
+    top: 56%;
+  }
+
+  .fp.touch .fp-choice .left {
+    left: calc(max(12px, env(safe-area-inset-left)) + 64px);
+  }
+
+  .fp.touch .fp-choice .right {
+    right: calc(max(12px, env(safe-area-inset-right)) + 64px);
+  }
+}
+
+@media (min-width: 761px) {
+  .fp.touch .fp-side {
+    top: calc(max(10px, env(safe-area-inset-top)) + 50px);
+    right: max(12px, env(safe-area-inset-right));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fp-side,
   .fp-play,
