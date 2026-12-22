@@ -1129,6 +1129,49 @@ test("Names: a second play of the same name gets a number and stays short", () =
   assert.equal(mirrorPlay(mirrorPlay(play)).name, play.name);
 });
 
+test("Situations: edits save a separate play named for the moment and Free Lab restores the original play and undo history", (t) => {
+  const storage = createStorage();
+  const page = openPage(t, storage);
+  page.edit(-19);
+  page.edit(-17);
+  const freeLabId = app.playId;
+  const freeLabDx = app.spec.players[7].align.dx;
+  const countBefore = page.library.list().length;
+  assert.equal(page.canUndo(), true);
+
+  // Entering and leaving without changing anything adds nothing to the library.
+  const snap = page.plays.captureSession();
+  page.plays.enterSituationPlay({ sitId: "sb52-philly-special", sitTitle: "Philly Special", basePlayId: snap.playId, baseSpec: snap.spec });
+  page.plays.restoreSession(snap);
+  assert.equal(page.library.list().length, countBefore);
+  assert.equal(app.playId, freeLabId);
+  assert.equal(app.spec.players[7].align.dx, freeLabDx);
+
+  // Editing inside a situation saves a separate play named for the moment without overwriting the Free Lab play.
+  const snap2 = page.plays.captureSession();
+  page.plays.enterSituationPlay({ sitId: "sb52-philly-special", sitTitle: "Philly Special", basePlayId: snap2.playId, baseSpec: snap2.spec });
+  page.edit(-11);
+  const sitPlayId = app.playId;
+  assert.notEqual(sitPlayId, freeLabId);
+  assert.equal(app.spec.name, "Philly Special");
+  assert.equal(page.library.get(freeLabId).play.players[7].align.dx, freeLabDx);
+
+  // Returning to Free Lab restores the exact play and undo stack.
+  page.plays.restoreSession(snap2);
+  assert.equal(app.playId, freeLabId);
+  assert.equal(app.spec.players[7].align.dx, freeLabDx);
+  assert.equal(page.canUndo(), true);
+  page.press("[data-undo]");
+  assert.equal(app.spec.players[7].align.dx, -19);
+
+  // Returning to the situation brings back the saved moment play.
+  const snap3 = page.plays.captureSession();
+  page.plays.enterSituationPlay({ sitId: "sb52-philly-special", sitTitle: "Philly Special", basePlayId: snap3.playId, baseSpec: snap3.spec });
+  assert.equal(app.playId, sitPlayId);
+  assert.equal(app.spec.name, "Philly Special");
+  assert.equal(app.spec.players[7].align.dx, -11);
+});
+
 test("Assignments: the hot throw follows the reads, and nobody without a route is in them", () => {
   const play = starterPlays()[2];
   const node = passOf(play);

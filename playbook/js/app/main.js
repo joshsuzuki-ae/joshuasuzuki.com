@@ -172,6 +172,7 @@ function edit(change, options = {}) {
   refresh();
   inspector.syncPlay();
   plays.commit(options);
+  if (!options.renamed) situations?.onPlayChanged();
   syncHint();
 }
 
@@ -189,6 +190,7 @@ function showPlay({ opened = false, drawing = null }) {
   app.vertex = null;
   app.drawing = drawing;
   app.pen = null;
+  situations?.onPlayChanged();
   toDesign();
   refresh();
   inspector.syncPlay();
@@ -420,6 +422,7 @@ const pointer = wirePointer({
   },
   commit: (options) => {
     plays.commit(options);
+    situations?.onPlayChanged();
     library.setBusy(false);
     inspector.syncPlay();
     syncHint();
@@ -435,6 +438,7 @@ const ballPanel = wireBallPanel({ edit });
 plays = wirePlays({ library, show: showPlay });
 situations = createSituationsUi({
   board,
+  plays,
   refresh,
   reset,
   startCoachRun: (coachSpec, opts) => {
@@ -442,6 +446,9 @@ situations = createSituationsUi({
     safely(() => startRunWith(coachSpec, opts));
   },
   syncHint,
+  syncReveal: () => {
+    dom.reveal.checked = app.showReveal;
+  },
   syncDefenseControls: () => {
     dom.coverage.value = app.coverage;
     dom.defPersonnel.value = app.defPersonnel;

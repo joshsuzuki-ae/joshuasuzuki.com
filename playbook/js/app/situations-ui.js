@@ -65,11 +65,13 @@ function baseSeedFor(sit) {
 
 export function createSituationsUi({
   board,
+  plays,
   refresh,
   reset,
   startCoachRun,
   syncHint,
   syncDefenseControls,
+  syncReveal,
   redraw,
 }) {
   const dom = {
@@ -127,6 +129,7 @@ export function createSituationsUi({
   let compareRaf = 0;
   let compareWorker = null;
   let compareWorkerBusy = false;
+  let workerBroken = false;
   let openTimer = 0;
   const triedIds = new Set();
 
@@ -171,7 +174,13 @@ export function createSituationsUi({
 
   function closeDialog(modal, kind) {
     if (kind === "picker") pickerOpen = false;
-    else compareOpen = false;
+    else {
+      compareOpen = false;
+      if (openTimer) {
+        clearTimeout(openTimer);
+        openTimer = 0;
+      }
+    }
     try {
       if (typeof modal?.close === "function") modal.close();
     } catch (_) {
@@ -296,6 +305,8 @@ export function createSituationsUi({
         runCred: app.runCred,
         noFlags: app.noFlags,
         showShell: app.showShell,
+        showReveal: app.showReveal,
+        session: plays?.captureSession ? plays.captureSession() : null,
       };
     }
 
@@ -315,6 +326,14 @@ export function createSituationsUi({
 
     reset();
     board.setSpot({ ballX: sit.ballX, los: sit.los, togo: sit.togo });
+    if (plays?.enterSituationPlay) {
+      plays.enterSituationPlay({
+        sitId: sit.id,
+        sitTitle: sit.title,
+        basePlayId: freeLabBackup?.session?.playId ?? app.playId,
+        baseSpec: freeLabBackup?.session?.spec ?? app.spec,
+      });
+    }
     syncHud();
     refresh();
     syncHint();
@@ -323,6 +342,7 @@ export function createSituationsUi({
   function exitSituation() {
     if (!activeId) return;
     cancelJobs();
+    dropWorker();
     closeDialog(dom.pickerModal, "picker");
     closeDialog(dom.cmpModal, "compare");
 
@@ -337,18 +357,24 @@ export function createSituationsUi({
     app.down = 1;
     app.ballX = BALL_X;
 
-    if (freeLabBackup) {
-      app.coverage = freeLabBackup.coverage;
-      app.defPersonnel = freeLabBackup.defPersonnel;
-      app.runCred = freeLabBackup.runCred;
-      app.noFlags = freeLabBackup.noFlags;
-      app.showShell = freeLabBackup.showShell;
-      freeLabBackup = null;
+    const saved = freeLabBackup;
+    freeLabBackup = null;
+    if (saved) {
+      app.coverage = saved.coverage;
+      app.defPersonnel = saved.defPersonnel;
+      app.runCred = saved.runCred;
+      app.noFlags = saved.noFlags;
+      app.showShell = saved.showShell;
+      app.showReveal = saved.showReveal;
       syncDefenseControls();
+      syncReveal?.();
     }
 
     reset();
     board.setSpot({ ballX: BALL_X, los: LOS, togo: TOGO });
+    if (saved?.session && plays?.restoreSession) {
+      plays.restoreSession(saved.session);
+    }
     syncHud();
     refresh();
     syncHint();
@@ -574,7 +600,7 @@ export function createSituationsUi({
       verdict: null,
     };
 
-    if (typeof Worker !== "undefined") {
+    if (typeof Worker !== "undefined" && !workerBroken) {
       try {
         if (!compareWorker) {
           compareWorker = new Worker(new URL("../sim/situations-worker.js", import.meta.url), { type: "module" });
@@ -598,6 +624,7 @@ export function createSituationsUi({
           }
         };
         compareWorker.onerror = () => {
+          workerBroken = true;
           dropWorker();
           if (jobId === compareJobId && !data.comparison?.complete) {
             runComparisonMainThread(data, sit, jobId, covName);
@@ -611,6 +638,7 @@ export function createSituationsUi({
         });
         return;
       } catch (_) {
+        workerBroken = true;
         dropWorker();
       }
     }
@@ -620,6 +648,10 @@ export function createSituationsUi({
 
   function openCompare() {
     if (!lastRunData) return;
+    if (openTimer) {
+      clearTimeout(openTimer);
+      openTimer = 0;
+    }
     populateComparisonModal(lastRunData);
     showDialog(dom.cmpModal, "compare");
     const cmp = lastRunData.comparison;
@@ -675,15 +707,21 @@ export function createSituationsUi({
   }
 
   function onBeforeReset() {
-    if (openTimer) {
-      clearTimeout(openTimer);
-      openTimer = 0;
-    }
+    cancelJobs();
     if (app.watchingCoach) {
       app.watchingCoach = false;
       app.coachSpec = null;
       app.coachLegality = null;
       board.specChanged();
+    }
+  }
+
+  function onPlayChanged() {
+    if (!activeId) return;
+    cancelJobs();
+    if (lastRunData) {
+      lastRunData = null;
+      syncHud();
     }
   }
 
@@ -740,6 +778,10 @@ export function createSituationsUi({
   dom.cmpDone.addEventListener("click", () => closeDialog(dom.cmpModal, "compare"));
   dom.cmpModal.addEventListener("close", () => {
     compareOpen = false;
+    if (openTimer) {
+      clearTimeout(openTimer);
+      openTimer = 0;
+    }
   });
   dom.cmpModal.addEventListener("click", (ev) => {
     if (ev.target === dom.cmpModal) closeDialog(dom.cmpModal, "compare");
@@ -758,6 +800,7 @@ export function createSituationsUi({
   dom.cmpWatchCoach.addEventListener("click", () => {
     const sit = active();
     if (!sit) return;
+    cancelJobs();
     closeDialog(dom.cmpModal, "compare");
     app.watchingCoach = true;
     app.coachSpec = structuredClone(sit.coach.play);
@@ -782,6 +825,7 @@ export function createSituationsUi({
     exitSituation,
     onRunFinished,
     onBeforeReset,
+    onPlayChanged,
     isModalOpen,
     closeAll,
     debugState,
