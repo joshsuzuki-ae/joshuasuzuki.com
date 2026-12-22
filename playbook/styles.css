@@ -50,10 +50,6 @@ body {
   overflow: hidden;
 }
 
-.narrow {
-  display: none;
-}
-
 .btn:focus-visible,
 .tool-btn:focus-visible,
 .seg-btn:focus-visible,
@@ -1063,9 +1059,6 @@ body {
   .legality-label,
   .wide {
     display: none;
-  }
-  .narrow {
-    display: block;
   }
   .topbar {
     gap: 6px 8px;

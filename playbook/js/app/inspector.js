@@ -1,6 +1,6 @@
 // The panels beside the board: the play's setup, the selected player, and the
 // rules strip above them.
-import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
+import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
 import { motionOf, passReads } from "../render/chalk.js";
 import { giveBall, matchPlayType, passNode, setReads } from "./assign.js";
@@ -171,10 +171,7 @@ export function wireInspector({ edit }) {
     spec.players = buildPersonnelPlayers(spec.personnel, spec.ballGraph.snapKind || "gun");
     spec.assignments = defaultAssignmentsFor(spec.players);
     spec.presnap = [];
-    setReads(spec, spec.players
-      .filter((p) => spec.assignments[p.id].role === "route")
-      .slice(0, 3)
-      .map((p) => p.id));
+    setReads(spec, defaultReads(spec.players, spec.assignments));
     matchPlayType(spec);
     app.selectedId = spec.players[7].id;
     app.vertex = null;

@@ -192,13 +192,22 @@ export function defaultAssignmentsFor(players) {
   return out;
 }
 
+const READ_ORDER = { WR: 0, TE: 1 };
+
+// Receivers first, then tight ends, then backs.
+export function defaultReads(players, assignments) {
+  const rank = (p) => READ_ORDER[p.pos] ?? 2;
+  return players
+    .filter((p) => assignments[p.id]?.role === "route")
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 4)
+    .map((p) => p.id);
+}
+
 export function createBlankPlay({ name = "New Custom Play", personnel = "11", snapKind = "gun" } = {}) {
   const players = buildPersonnelPlayers(personnel, snapKind);
   const assignments = defaultAssignmentsFor(players);
-  const reads = players
-    .filter((p) => p.pos !== "OL" && p.pos !== "QB" && assignments[p.id]?.role === "route")
-    .slice(0, 3)
-    .map((p) => p.id);
+  const reads = defaultReads(players, assignments);
   return {
     schemaVersion: SCHEMA_VERSION,
     id: `play_custom_${Date.now().toString(36)}`,
@@ -222,7 +231,7 @@ export function createBlankPlay({ name = "New Custom Play", personnel = "11", sn
           kind: "pass",
           reads,
           hotId: reads[0] || null,
-          checkdownId: "p6",
+          checkdownId: reads[reads.length - 1] || null,
         },
       ],
       edges: [],
