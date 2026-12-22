@@ -264,7 +264,8 @@ function stayHome(state, step) {
   const end = free.filter((d) => d.fit.level === "front" && (d.x - state.ballX) * side > 0).sort((a, b) => (b.x - a.x) * side)[0];
   if (end && dice.chance(STAYS_HOME)) end.stays = { step, x: end.x };
   const off = free.filter((d) => !d.pair && d.fit.level !== "front").sort((a, b) => Math.abs(a.x - x) + a.y * 0.3 - Math.abs(b.x - x) - b.y * 0.3);
-  const his = off.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === step.to.id);
+  // Whoever covers him goes with him, however close to the line he lined up.
+  const his = free.find((d) => d !== end && !d.pair && d.ai.assign.t === "man" && d.ai.assign.targetId === step.to.id);
   const men = [his, ...off.filter((d) => d !== his)].filter(Boolean);
   // One keeps outside of him and the other fills in behind.
   men.splice(0, 2).forEach((d, i) => {

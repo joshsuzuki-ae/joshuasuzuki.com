@@ -403,6 +403,31 @@ test("Reverse: the defense reacts to a man coming back the other way, and it is 
   }
 });
 
+const reverseTo = (label, at, options) => {
+  const play = createBlankPlay(options);
+  addStep(play, { actorId: "p5", toId: "p6", at: 0 });
+  addStep(play, { actorId: "p6", toId: idOf(play, label), at });
+  return play;
+};
+const coverage = (play, name, n) => Array.from({ length: n }, (_, i) => runSandboxPlay(play, { seed: 7 + i * 101, coverage: name }));
+
+test("Reverse: the man covering him goes with him in Cover 0, though he lines up close to the line", () => {
+  const runs = coverage(reverseTo("H", 0), "cover0", 150);
+  assert.ok(mean(runs) < 11, `${mean(runs).toFixed(1)} yards`);
+  assert.ok(runs.some((r) => r.result.yards >= 15), "and he still gets away now and then");
+});
+
+test("Reverse: to a wide receiver it is a gamble that often loses yards, sometimes goes a long way and pays on average", () => {
+  for (const [options, at] of [[{}, 0], [{}, 1], [{ snapKind: "under" }, 1]]) {
+    const runs = snaps(reverseTo("Z", at, options), 40);
+    const share = (test) => runs.filter((r) => test(r.result.yards)).length / runs.length;
+    const name = `${JSON.stringify(options)} at ${at}: ${mean(runs).toFixed(1)} yards, loses ${share((y) => y < 0).toFixed(2)}, long ${share((y) => y >= 15).toFixed(2)}`;
+    assert.ok(mean(runs) > 2.2, name);
+    assert.ok(share((y) => y < 0) > 0.3 && share((y) => y < 0) < 0.6, name);
+    assert.ok(share((y) => y >= 15) > 0.04, name);
+  }
+});
+
 test("Film: it names the man who was read, what he did, and why the ball went where it did", () => {
   const seen = new Set();
   const plays = ["Zone Read", "Speed Option", "RPO"].map(starter);
