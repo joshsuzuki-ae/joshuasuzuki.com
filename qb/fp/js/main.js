@@ -31,7 +31,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, THUMB, thumbDown, thumbMove, isTap, turnHead, edgeSide, edgeColumn } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -66,13 +66,25 @@ const choiceEl = $("[data-choice]");
 const all22El = $("[data-all22]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
 const bottomEl = $("[data-bottom]");
+const topbarEl = $(".fp-topbar");
 let previewDirty = true;
 
+// What the top strip and the buttons take off each side of the picture, on a
+// phone (the strip is inside the notch already): the throw chips stay clear.
+const clearOf = { left: 12, right: 12, top: 54, bottom: 76 };
 function syncBottomClearance() {
   const active = all22El && !all22El.hidden ? all22El : bottomEl;
   if (!active) return;
-  const h = Math.ceil(active.getBoundingClientRect().height);
+  const at = active.getBoundingClientRect();
+  const h = Math.ceil(at.height);
   if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
+  if (!app.touch) return;
+  const bar = topbarEl.getBoundingClientRect();
+  const all = stage.getBoundingClientRect();
+  clearOf.left = bar.left - all.left;
+  clearOf.right = all.right - bar.right;
+  clearOf.top = bar.bottom - all.top;
+  if (h > 0) clearOf.bottom = all.bottom - at.top;
 }
 if (typeof ResizeObserver === "function") {
   const ro = new ResizeObserver(syncBottomClearance);
@@ -211,11 +223,14 @@ const app = {
   qbHidden: false,
   eyeOff: null,
   cut: true,
+  // Played with thumbs: a phone or a tablet, or a screen that has been touched.
+  touch: false,
 };
 
 // Unified first-person controls: free mouse look + click/hold receiver throwing
 // alongside full keyboard hotkeys (retiring the split keys/mouse schemes).
 const LOB_HOLD_MS = 190;
+const THUMB_LOB_HOLD_MS = 260;
 let holdThrow = null;
 let all22Dragging = false;
 
@@ -1272,6 +1287,7 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
   if (!s || !canPass(s) || !eligible(s, s.byId[id])) return false;
   cancelHoldThrow();
   if (chipEl) chipEl.classList.add("holding");
+  const thumb = byThumb(ev);
   const rec = {
     id,
     el: chipEl,
@@ -1279,13 +1295,19 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
     downX: ev && Number.isFinite(ev.clientX) ? ev.clientX : null,
     downY: ev && Number.isFinite(ev.clientY) ? ev.clientY : null,
     fired: false,
+    lob: false,
     timer: later(() => {
       if (holdThrow !== rec || rec.fired) return;
+      // A thumb resting on a chip may be about to turn his head: its lob is ready now, and goes when it lifts.
+      if (thumb) {
+        rec.lob = true;
+        return;
+      }
       rec.fired = true;
       if (rec.el) rec.el.classList.remove("holding");
       holdThrow = null;
       throwTo(id, "lob");
-    }, LOB_HOLD_MS),
+    }, thumb ? THUMB_LOB_HOLD_MS : LOB_HOLD_MS),
   };
   holdThrow = rec;
   return true;
@@ -1312,7 +1334,8 @@ function finishHoldThrow(ev = null) {
   cancel(rec.timer);
   if (rec.el) rec.el.classList.remove("holding");
   holdThrow = null;
-  throwTo(rec.id, "bullet");
+  if (rec.lob) throwTo(rec.id, "lob");
+  else throwTo(rec.id, "bullet");
   return true;
 }
 
@@ -1389,7 +1412,8 @@ function steerEyes(s) {
     return;
   }
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
-  const aimed = aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
+  // (A thumb turns his head from the film camera too, where the view's own pitch says nothing about his.)
+  const aimed = app.lookSource === "touch" && view.mode === "sky" ? aimedReceiver(s, yaw, s.qb.x, s.qb.y) : aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
   app.aimId = aimed ? aimed.id : null;
   if (aimed) command(s, { type: "look", id: aimed.id });
   // (The simulation's own cos and sin: the point his eyes are sent to is the same on every engine.)
@@ -1858,7 +1882,7 @@ function refreshAll22Bar() {
       },
     });
     const timeEl = h("span", { class: "fp-all22-time", dataset: { all22Time: "" }, text: `${Math.min(dur, lt.t).toFixed(1)} / ${dur.toFixed(1)} s` });
-    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, range, timeEl);
+    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, range, timeEl, camBtn());
   }
 
   let sitRow = null;
@@ -1892,10 +1916,22 @@ function syncAll22Scrubber() {
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
 
+// What V does, for a screen with no keys: the other camera, by its name.
+function camBtn() {
+  if (!app.touch) return null;
+  const sky = view.mode === "sky";
+  return h(
+    "button",
+    { class: `btn fp-cam${sky ? " on" : ""}`, type: "button", "aria-label": sky ? "Switch to the helmet camera" : "Switch to the film camera", onclick: () => toggleCam() },
+    h("i", { "aria-hidden": "true" }),
+    h("span", { text: sky ? "Helmet" : "Film" })
+  );
+}
+
 function refreshActions() {
   const s = app.state;
   if (!s) return;
-  const out = [];
+  const out = [camBtn()].filter(Boolean);
   const sit = isSituation();
   const hold = situationHold();
   const liveDock = s.phase === "live" && !hold && !app.runFilm && !app.replay && !app.sitSnap && !app.postPlay;
@@ -1911,6 +1947,7 @@ function refreshActions() {
     return;
   }
   if (hold) {
+    out.length = 0; // (on his own sideline there is one camera)
     const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
     if (tools) out.push(...tools);
     if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", null, () => flow.startReplay()));
@@ -2080,11 +2117,11 @@ function clearBark() {
   bark.hidden = true;
 }
 
-function showBark(text) {
+function showBark(text, ms = 1500) {
   bark.textContent = text;
   bark.hidden = false;
   cancel(barkTimer);
-  barkTimer = later(() => (bark.hidden = true), 1500);
+  barkTimer = later(() => (bark.hidden = true), ms);
 }
 
 function showBanner(text, tone, { persist = false, belowBoard = false } = {}) {
@@ -2331,7 +2368,67 @@ window.addEventListener("blur", () => {
   for (const k of Object.keys(app.held)) app.held[k] = false;
   holdPlayCard(false);
   cancelHoldThrow();
+  thumbs.clear();
 });
+
+// Thumbs. A screen with no pointer over it has no free mouse look, so a drag
+// anywhere on the field, or off a throw chip, turns his head instead, and
+// nothing under a thumb happens until it lifts: only then is it known not to
+// be a drag. One thumb turns his head at a time, so the other can throw.
+const byThumb = (ev) => !!ev && (ev.pointerType === "touch" || ev.pointerType === "pen");
+const thumbs = new Map();
+let turningThumb = null;
+
+function setTouch(on) {
+  if (app.touch === on) return;
+  app.touch = on;
+  document.body.classList.toggle("touch", on);
+  // (Not under the press that did it: that would take the button it is on away.)
+  later(refreshAll, 300);
+}
+if (matchMedia("(hover: none) and (pointer: coarse)").matches) setTouch(true);
+
+window.addEventListener(
+  "pointerdown",
+  (ev) => {
+    if (!byThumb(ev)) return;
+    setTouch(true);
+    app.lookSource = "touch";
+    if (ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas });
+  },
+  { capture: true }
+);
+
+window.addEventListener(
+  "pointermove",
+  (ev) => {
+    const t = thumbs.get(ev.pointerId);
+    const by = t && thumbMove(t, ev.clientX, ev.clientY);
+    if (!by) return;
+    if (holdThrow && holdThrow.pointerId === ev.pointerId) cancelHoldThrow();
+    if (!thumbs.has(turningThumb)) turningThumb = ev.pointerId;
+    if (turningThumb !== ev.pointerId || !app.state || app.paused || app.pocket.mode === "choose") return;
+    turnHead(app.look, by.dx, by.dy);
+  },
+  { capture: true }
+);
+
+function liftThumb(ev) {
+  const t = thumbs.get(ev.pointerId);
+  thumbs.delete(ev.pointerId);
+  if (turningThumb === ev.pointerId) turningThumb = null;
+  return t;
+}
+window.addEventListener("pointerup", (ev) => {
+  const t = liftThumb(ev);
+  if (t && t.field && isTap(t, ev.timeStamp)) tapField(ev);
+});
+window.addEventListener("pointercancel", liftThumb);
+
+// The browser's own idea of a drag (scroll, go back, pull to refresh) and of a
+// long press (select, a menu) has no place on the field.
+canvas.addEventListener("touchstart", (ev) => ev.preventDefault(), { passive: false });
+marksEl.addEventListener("contextmenu", (ev) => app.touch && ev.preventDefault());
 
 // Cancel a pending chip hold-throw immediately in capture phase if dragged off
 // the chip, restoring free mouse look on that same pointermove.
@@ -2341,6 +2438,7 @@ window.addEventListener("pointermove", checkHoldDrag, { capture: true });
 // the play card, drawers, or All-22 scrubber never whips the helmet around).
 stage.addEventListener("pointermove", (ev) => {
   if (ev.pointerType !== "mouse" || holdThrow) return;
+  setTouch(false);
   if (ev.target && ev.target.closest && ev.target.closest(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay")) return;
   // In the helmet a chip under the pointer holds his head still; from the film camera the pointer is his eyes either way.
   if (view.mode === "helmet" && ev.target && ev.target.closest && ev.target.closest(".fp-target")) return;
@@ -2374,6 +2472,7 @@ window.addEventListener("pointercancel", (ev) => {
 // live; left-click/hold near a visible receiver chip (or aimed receiver) fires
 // bullet/lob, or advances huddle/run-film/slide/sideline.
 canvas.addEventListener("pointerdown", (ev) => {
+  if (byThumb(ev)) return; // (tapField, when it lifts)
   const s = app.state;
   if (!s || app.paused || app.pocket.mode === "choose") return;
   if (app.sitSnap) {
@@ -2388,7 +2487,7 @@ canvas.addEventListener("pointerdown", (ev) => {
   }
   const hold = situationHold();
   if (hold) {
-    if (ev.button === 0 && !hold.pendingTry && !hold.canOnside && (hold.recap || app.sideline)) primary();
+    if (ev.button === 0) pressSideline(hold);
     return;
   }
   if (ev.button === 2) {
@@ -2418,6 +2517,35 @@ canvas.addEventListener("pointerdown", (ev) => {
 });
 canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
+function pressSideline(hold) {
+  if (!hold.pendingTry && !hold.canOnside && (hold.recap || app.sideline)) primary();
+}
+
+// A thumb's tap on the open field: the same as a click, except that it only
+// throws to a man whose chip it is on. Where he is looking never throws, so a
+// tap that misses costs nothing.
+function tapField(ev) {
+  const s = app.state;
+  if (!s || app.paused || app.pocket.mode === "choose") return;
+  if (app.sitSnap) return finishSitSnap();
+  if (app.drawer || app.menu) {
+    closeDrawer();
+    closeMenu();
+    return refreshAll();
+  }
+  const hold = situationHold();
+  if (hold) return pressSideline(hold);
+  if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
+  if (app.runFilm) return flow.skipFilm();
+  if (s.phase !== "live") return;
+  if (pocketMoves(s).slide) return pocketMove("slide");
+  if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
+  if (!canPass(s)) return;
+  const r = canvas.getBoundingClientRect();
+  const pick = nearestMark(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, THUMB.reach);
+  if (pick) throwTo(pick.id, "bullet");
+}
+
 // The scramble choice's buttons (the same moves as the arrow keys).
 for (const b of choiceEl.querySelectorAll("[data-move]")) b.addEventListener("click", () => pocketMove(b.dataset.move));
 
@@ -2425,7 +2553,7 @@ for (const b of choiceEl.querySelectorAll("[data-move]")) b.addEventListener("cl
 // available pre-snap until the mouse moves again.
 function updateLook(dt) {
   const look = app.look;
-  if (app.pocket.mode === "choose") return;
+  if (app.pocket.mode === "choose" || app.lookSource === "touch") return;
   if (app.lookSource === "mouse") {
     look.yaw = -app.mouse.nx * LOOK_LIMIT;
     look.pitch = -app.mouse.ny * 0.28;
@@ -2437,7 +2565,8 @@ function updateLook(dt) {
 }
 
 if (prefs.sound === false || params.get("sound") === "0") audio.setEnabled(false);
-for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { passive: true });
+// (A phone lets sound start only once the finger is up again.)
+for (const evName of ["pointerdown", "touchend", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { passive: true });
 $("[data-menu]").addEventListener("click", () => showMenu());
 
 // ---------------------------------------------------------------- overlays
@@ -2480,6 +2609,22 @@ function closeOverlay() {
   if (app.state) app.paused = false;
 }
 
+function thumbsHelp() {
+  const say = (press, does) => h("li", {}, h("span", { text: press }), h("b", { text: does }));
+  return h(
+    "ul",
+    { class: "fp-help-list fp-help-thumbs" },
+    say("Drag on the field", "Turn his head"),
+    say("Tap a receiver's tag", "Throw a bullet"),
+    say("Hold the tag, then let go", "Lob it"),
+    say("Tag with an arrow, at the edge", "He's past that side"),
+    say("Film / Helmet", "Switch cameras"),
+    say("Tap the field", "Skip the huddle, or slide"),
+    say("Adjust", "Mike, slide, audible, kill"),
+    say("Scramble", "Step up, get out or run")
+  );
+}
+
 function showHelp() {
   const row = (keys, desc) => h("li", {}, h("span", { text: desc }), h("span", {}, ...keys.map((k) => kbd(k))));
   const close = () => (app.game ? closeOverlay() : showMenu());
@@ -2488,6 +2633,7 @@ function showHelp() {
       "div",
       { class: "modal" },
       h("h1", { text: "Controls" }),
+      ...(app.touch ? [thumbsHelp()] : [
       h(
         "div",
         { class: "fp-help-grid" },
@@ -2543,7 +2689,8 @@ function showHelp() {
           row(["G", "U"], `Field goal (≤ ${MAX_FG_DIST} yd) / Punt (4th down)`),
           row(["T", "1", "2"], "Hurry or huddle tempo · PAT / 2-pt try")
         )
-      ),
+      )
+      ]),
       h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: close }, app.game ? "Back to the game" : "Back to menu", kbd("Esc")))
     ),
     close,
@@ -2913,6 +3060,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (app.sitSnap) {
     const ss = app.sitSnap;
     sitSnapCamera(ss.kind, ss.t, ss.los, ss.ballX, cam);
+    cam.fov = lensFor(cam.fov, picture.size.w / picture.size.h);
     picture.aim(cam);
     hidden.clear();
     if (cam.y < ss.state.qb.y - 0.25) hidden.add(ss.state.qb.id);
@@ -2976,7 +3124,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
-  cameraOf(view, now / 1000, cam);
+  cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
   picture.aim(cam);
   // (The world is told how far over his eyes the view is carried, so the
   // ball he holds comes up with it: nothing, unless the page was asked for
@@ -3059,6 +3207,11 @@ const targetPool = [];
 const CHIP_LIFT_PX = 22;
 // How far over its point a chip's middle is drawn (its margins in fp.css): what a press or the pointer is near.
 const CHIP_UP_PX = { helmet: 25, sky: 20 };
+// Under thumbs: chips big enough to hit, further apart, and none out of reach
+// (the men he can't see are at the edge they are past).
+const THUMB_UP_PX = { helmet: 30, sky: 22 };
+const THUMB_CHIP = { half: 22, gap: 48, edge: 32, over: 56 };
+const chipUp = () => (app.touch ? THUMB_UP_PX : CHIP_UP_PX)[view.mode === "sky" ? "sky" : "helmet"];
 function placeMarks(s, players) {
   let n = 0;
   let tn = 0;
@@ -3108,17 +3261,29 @@ function placeMarks(s, players) {
     if (s.phase === "live" && s.conflictId && s.ball.state === "held") put(s.conflictId, "fp-mark key", "READ");
     if (canPass(s)) {
       const focusId = app.aimId;
+      const box = app.touch
+        ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
+        : null;
+      const past = { "-1": [], 1: [] };
       const pushTarget = (p, readTag, color) => {
         const at = players.get(p.id);
         const head = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.52);
         // Half a yard over the helmet of a man beside him is most of the way up the picture: held near the helmet.
         const crown = head && !sky && picture.screen(at.head[0], at.head[1], at.head[2] + 0.04);
         if (crown) head.y = Math.max(head.y, crown.y - CHIP_LIFT_PX);
+        const side = box && at && !sky ? edgeSide(head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
         const pt = sky ? skyMark(head, w, hStage) : head;
-        if (!pt || (!sky && !inVisionCone(view.yaw, s.qb.x, s.qb.y, p.x, p.y, pt, w, hStage))) return;
+        if (!side && (!pt || (!sky && !box && !inVisionCone(view.yaw, s.qb.x, s.qb.y, p.x, p.y, pt, w, hStage)))) return;
         const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
-        const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${occluded(pt) ? " far" : ""}${holding ? " holding" : ""}`;
-        targets.push({ id: p.id, label: p.label, readTag, color, cls, x: pt.x, y: pt.y });
+        const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
+        const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}`;
+        const mark = { id: p.id, label: p.label, readTag, color, cls, x: 0, y: 0 };
+        if (side) past[side].push(mark);
+        else {
+          mark.x = box ? clamp(pt.x, box.left, box.right) : pt.x;
+          mark.y = box ? clamp(pt.y, box.top, box.bottom) : pt.y;
+        }
+        targets.push(mark);
       };
       for (const r of s.reads) {
         const p = s.byId[r.id];
@@ -3126,12 +3291,21 @@ function placeMarks(s, players) {
       }
       const back = checkdownBack(s);
       if (back && !back.readNum) pushTarget(back, "C", "#6b7890");
-      separateMarks(targets, sky ? { minY: 56, maxY, gapX: 32, gapY: 32 } : { minY: 56, maxY, gapX: 42, gapY: 40 });
+      if (box) {
+        // Level with a man far downfield, whose helmet is about as high as his own eyes.
+        const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
+        const level = (far ? far.y : hStage / 2) - CHIP_LIFT_PX;
+        edgeColumn(past[-1], -1, box, level, THUMB_CHIP.gap);
+        edgeColumn(past[1], 1, box, level, THUMB_CHIP.gap);
+        separateMarks(targets, { minY: box.top, maxY: box.bottom, gapX: THUMB_CHIP.gap, gapY: THUMB_CHIP.gap });
+      } else separateMarks(targets, sky ? { minY: 56, maxY, gapX: 32, gapY: 32 } : { minY: 56, maxY, gapX: 42, gapY: 40 });
     }
     if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
       put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
     }
     separateMarks(items, { minY: 56, maxY, gapX: 28, gapY: 28 });
+    const lob = holdThrow && holdThrow.lob && targets.find((t) => t.id === holdThrow.id);
+    if (lob) pushItem("fp-mark fp-pill lob", "Let go to lob", "#f5b83c", clamp(lob.x, 56, w - 56), Math.max(62, lob.y - THUMB_CHIP.over));
   }
   for (const item of items) {
     let el = markPool[n];
@@ -3165,7 +3339,7 @@ function placeMarks(s, players) {
     el.style.setProperty("--c", t.color || "");
     el.style.transform = `translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px)`;
     el.hidden = false;
-    app.visibleTargets.push({ id: t.id, label: t.label, x: t.x, y: t.y - (view.mode === "sky" ? CHIP_UP_PX.sky : CHIP_UP_PX.helmet), el });
+    app.visibleTargets.push({ id: t.id, label: t.label, x: t.x, y: t.y - chipUp(), el });
   }
   for (let i = tn; i < targetPool.length; i++) targetPool[i].hidden = true;
 }
@@ -3305,6 +3479,11 @@ function frame(now, paint = true) {
       app.eyeOff = null;
     }
     prevLineK = k;
+    if (k === 1 && app.touch && !prefs.thumbsShown && atTheLine(s) && !s.noPass) {
+      prefs.thumbsShown = true;
+      savePrefs();
+      showBark("Drag to look around. Tap a receiver's tag to throw.", 4500);
+    }
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;

@@ -521,6 +521,65 @@ export function shouldCancelHoldThrow({ downX, downY, x, y, rect = null, moveThr
   return x < rect.left - pad || x > rect.right + pad || y < rect.top - pad || y > rect.bottom + pad;
 }
 
+// Playing with thumbs. A press that lifts within `tap` ms without wandering
+// `slop` pixels is a tap; past that it is turning his head and is never
+// anything else. `sweep` is the drag that takes his head from downfield to as
+// far as it turns, `tilt` the one from level to as far as it nods, and
+// `reach` how far from a receiver's chip a tap still means that man.
+export const THUMB = Object.freeze({ slop: 12, tap: 450, sweep: 180, tilt: 150, nod: 0.28, reach: 42 });
+
+export const thumbDown = (x, y, at = 0) => ({ x0: x, y0: y, x, y, at, turning: false });
+
+// How far the thumb has turned his head since its last move, or null while it
+// is still a press. The slop is taken off the first move, so the view starts
+// from rest and a quick flick isn't lost.
+export function thumbMove(t, x, y) {
+  let dx = x - t.x;
+  let dy = y - t.y;
+  if (!t.turning) {
+    const far = Math.hypot(x - t.x0, y - t.y0);
+    if (!(far > THUMB.slop)) return null;
+    t.turning = true;
+    const past = 1 - THUMB.slop / far;
+    dx = (x - t.x0) * past;
+    dy = (y - t.y0) * past;
+  }
+  t.x = x;
+  t.y = y;
+  return { dx, dy };
+}
+
+export const isTap = (t, at = 0) => !t.turning && at - t.at <= THUMB.tap;
+
+// His head goes the way the thumb does: right to look right, up to look up.
+export function turnHead(look, dx, dy) {
+  look.yaw = clamp(look.yaw - (dx / THUMB.sweep) * LOOK_LIMIT, -LOOK_LIMIT, LOOK_LIMIT);
+  look.pitch = clamp(look.pitch - (dy / THUMB.tilt) * THUMB.nod, -THUMB.nod, THUMB.nod);
+  return look;
+}
+
+// Which edge of the picture a man is past: -1 left, 1 right, 0 when he is in
+// it. `pt` is his head on the screen (null behind him), `off` how far round
+// from the middle of the view he is, and `box` the part of the picture the
+// notch, the score and the buttons leave free.
+export function edgeSide(pt, off, box) {
+  if (pt && Math.abs(off) < Math.PI / 2 && pt.x >= box.left && pt.x <= box.right) return 0;
+  return off > 0 ? -1 : 1;
+}
+
+// The men past one edge, a column down it in the order given, starting level
+// with the men in view and held inside the box: the same man is always in the
+// same place, so he can be thrown to without looking for him.
+export function edgeColumn(marks, side, box, level, gap) {
+  const x = side < 0 ? box.left : box.right;
+  const top = Math.max(box.top, Math.min(level, box.bottom - (marks.length - 1) * gap));
+  marks.forEach((m, i) => {
+    m.x = x;
+    m.y = top + i * gap;
+  });
+  return marks;
+}
+
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 
 export function updateView(view, s, ctx, dt) {
@@ -620,8 +679,24 @@ function standTall(view, s, ctx, sky, cut, dt) {
   view.over = Math.max(0, TALL.height * view.tall * view.room - view.lift);
 }
 
-// The camera to render with: the eased view plus bob and shake.
-export function cameraOf(view, time, out) {
+// The lens for a picture taller than it is wide (a phone held upright). His
+// lens is measured top to bottom, so there the same one shows him a third of
+// what a wide window does from side to side. It is widened until the pocket's view is `across`
+// degrees from side to side, every other lens of his by as much, and never
+// past `most` top to bottom, where the men at the edges start to stretch.
+export const UPRIGHT = Object.freeze({ across: 54, most: 98 });
+export function lensFor(fov, aspect) {
+  if (!(aspect > 0) || aspect >= 1) return fov;
+  const half = (deg) => Math.tan((deg * DEG) / 2);
+  const wider = half(UPRIGHT.across) / (half(FOV.live) * aspect);
+  if (wider <= 1) return fov;
+  return Math.max(fov, Math.min(UPRIGHT.most, (2 * Math.atan(half(fov) * wider)) / DEG));
+}
+
+// The camera to render with: the eased view plus bob and shake. With the
+// picture's `aspect` (width over height), through the lens that shape needs;
+// the film camera's own is already worked out for it (skyFrame).
+export function cameraOf(view, time, out, aspect = 0) {
   const b = view.stride || 0;
   const sh = view.shake;
   out.x = view.x;
@@ -630,7 +705,7 @@ export function cameraOf(view, time, out) {
   out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
   out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
   out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;
-  out.fov = view.fov;
+  out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
   return out;
 }
 
