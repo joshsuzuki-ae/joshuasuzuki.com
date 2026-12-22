@@ -399,6 +399,16 @@ export function createLibrary({
       entries.set(entry.id, entry);
       touch(entry.id);
     },
+    // Restores a play deleted a while ago and returns it. A play made since may
+    // have its name, and then it takes the next number.
+    bringBack(entry) {
+      const { name } = entry.play;
+      const taken = new Set([...entries.values()].filter((e) => e.id !== entry.id).map((e) => e.play.name));
+      const back = taken.has(name) ? { ...entry, play: { ...entry.play, name: nextName(name, taken) } } : entry;
+      entries.set(back.id, back);
+      touch(back.id);
+      return back;
+    },
     setting: (key) => settings[key],
     rememberPlay(id) {
       try {

@@ -254,16 +254,18 @@ export function wirePlays({ library, show }) {
     const last = step === past.at(-1);
     const i = past.indexOf(step);
     if (i >= 0) past.splice(i, 1);
-    library.restore(step.gone);
+    const { name } = step.gone.play;
+    const back = library.bringBack(step.gone);
+    const as = back.play.name === name ? "" : ` as "${back.play.name}"`;
     library.flush();
     if (last) {
-      open([step.gone.id], goneSteps());
-      say(`"${step.gone.play.name}" is back.`);
+      open([back.id], goneSteps());
+      say(`"${name}" is back${as}.`);
       return;
     }
     renderList();
     syncButtons();
-    say(`"${step.gone.play.name}" is back in the list.`);
+    say(`"${name}" is back in the list${as}.`);
   }
 
   function goToNew(to, text) {

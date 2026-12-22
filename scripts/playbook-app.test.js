@@ -801,6 +801,22 @@ test("Tabs: a play brought back in another tab keeps its name", () => {
   }
 });
 
+test("Names: a play brought back takes the next number when a newer one has its name", () => {
+  const storage = createStorage();
+  const a = openLibrary(storage).library;
+  for (const [name, next] of [["My Gun Doubles Smash", "My Gun Doubles Smash 2"], ["My Play 1", "My Play 2"]]) {
+    const gone = a.remove(a.add(createBlankPlay({ name })).id);
+    assert.equal(a.bringBack(gone).play.name, name, "nothing else has its name");
+    assert.equal(a.bringBack(gone).play.name, name, "it is not a second one of itself");
+    a.remove(gone.id);
+    const { id } = a.add(createBlankPlay({ name }));
+    assert.equal(a.bringBack(gone).play.name, next);
+    a.flush();
+    const after = openLibrary(storage).library;
+    assert.deepEqual([gone.id, id].map((i) => after.get(i).play.name), [next, name]);
+  }
+});
+
 test("Tabs: every tab lists the plays in the same order, oldest first", () => {
   const storage = createStorage();
   let clock = 0;
