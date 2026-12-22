@@ -1633,29 +1633,28 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 }
 
-/* While a coached hint is shown on a portrait phone, size the picture from the
-   room left above the hint and dock so the sticky dock never covers the hint. */
+/* While a coached hint is shown at the line on a portrait phone, let the
+   picture shrink only as far as needed so the sticky dock never covers it. */
 @media (max-width: 680px) and (min-height: 460px) {
-  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) {
-    height: 100svh;
+  html[data-look="gameday"] .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) {
+    max-height: 100svh;
     gap: 6px;
   }
 
-  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .stage {
-    flex: 1 1 0;
-    height: auto;
-    min-height: 220px;
+  html[data-look="gameday"] .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .stage {
+    flex: 0 1 auto;
+    min-height: 180px;
   }
 
-  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .hint.coach {
+  html[data-look="gameday"] .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .hint.coach {
     flex: 0 0 auto;
     padding: 6px 10px;
     font-size: 16px;
     line-height: 1.18;
   }
 
-  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .keyline,
-  html[data-look="gameday"] .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay))) > .dock {
+  html[data-look="gameday"] .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .keyline,
+  html[data-look="gameday"] .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .dock {
     flex: 0 0 auto;
   }
 }

@@ -338,3 +338,92 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   assert.ok(qbPt && qbPt.x >= 1440 * 0.42 && qbPt.x <= 1440 * 0.96, `2D Situations framing places QB inside open right pane (got x=${qbPt && Math.round(qbPt.x)})`);
   assert.ok(qbPt.y >= 900 * 0.08 && qbPt.y <= 900 * 0.65, `2D Situations framing places QB above detail card (got y=${Math.round(qbPt.y)})`);
 });
+
+test("portrait-phone hint rule matches at the line with a hidden huddle relay and stays off during the huddle", () => {
+  // Evaluate the portrait-phone .stage-col selector against concrete DOM states,
+  // including the lingering div.radio.relay[hidden] left by hideRadio() after a coached huddle.
+  function extractHintBlock(css, file) {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const m = clean.match(/@media\s*\(max-width:\s*680px\)\s*and\s*\(min-height:\s*460px\)\s*\{([\s\S]*?)\n\}/);
+    assert.ok(m, `${file} defines the portrait-phone coached-hint @media block`);
+    return m[1];
+  }
+
+  function extractCall(str, prefix) {
+    const start = str.indexOf(prefix);
+    if (start === -1) return null;
+    let depth = 0;
+    const bodyStart = start + prefix.length;
+    for (let i = start; i < str.length; i++) {
+      if (str[i] === "(") depth++;
+      else if (str[i] === ")") {
+        depth--;
+        if (depth === 0) return str.slice(bodyStart, i - 1);
+      }
+    }
+    return null;
+  }
+
+  function selectorMatches(selector, state) {
+    if (selector.includes('html:not([data-look="gameday"])') && state.look === "gameday") return false;
+    if (selector.includes('html[data-look="gameday"]') && state.look !== "gameday") return false;
+    if (/\.game\.broadcast\b/.test(selector) && !state.broadcast) return false;
+    if (selector.includes(":has(> .hint.coach:not(:empty))") && !state.hintCoachNonEmpty) return false;
+    const relayInner = extractCall(selector, ":not(:has(");
+    if (relayInner && relayInner.includes(".relay")) {
+      const excludesHidden = relayInner.includes(":not([hidden])");
+      const hasMatchingRelay = state.relays.some((r) => (excludesHidden ? !r.hidden : true));
+      if (hasMatchingRelay) return false;
+    }
+    return true;
+  }
+
+  // Sanity check: the old bare :not(:has(.relay)) selector is blocked by a hidden relay.
+  assert.equal(
+    selectorMatches(".game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay)))", {
+      look: "classic",
+      broadcast: true,
+      hintCoachNonEmpty: true,
+      relays: [{ hidden: true }],
+    }),
+    false
+  );
+
+  for (const [file, look] of [["styles.css", "classic"], ["gameday.css", "gameday"]]) {
+    const block = extractHintBlock(fs.readFileSync(path.join(QB_DIR, file), "utf8"), file);
+    const colRule = block.match(/([^{}]+stage-col[^{}]*)\{([^}]*)\}/);
+    const stageRule = block.match(/([^{}]+stage-col[^{}]*>\s*\.stage)\s*\{([^}]*)\}/);
+    assert.ok(colRule, `${file} has portrait-phone .stage-col rule`);
+    assert.ok(stageRule, `${file} has portrait-phone > .stage rule`);
+    const sel = colRule[1].trim();
+    const colDecl = colRule[2];
+    const stageDecl = stageRule[2];
+
+    assert.equal(
+      selectorMatches(sel, { look, broadcast: true, hintCoachNonEmpty: true, relays: [{ hidden: true }] }),
+      true,
+      `${file}: hidden div.radio.relay[hidden] after coached huddle must not block the hint rule`
+    );
+    assert.equal(
+      selectorMatches(sel, { look, broadcast: true, hintCoachNonEmpty: true, relays: [{ hidden: false }] }),
+      false,
+      `${file}: visible .relay must still exclude the hint rule`
+    );
+    assert.equal(
+      selectorMatches(sel, { look, broadcast: false, hintCoachNonEmpty: true, relays: [] }),
+      false,
+      `${file}: coached huddle call stage (not broadcast) must not trigger the hint rule`
+    );
+    assert.equal(
+      selectorMatches(sel, { look, broadcast: false, hintCoachNonEmpty: true, relays: [{ hidden: false }] }),
+      false,
+      `${file}: coached huddle relay stage must not trigger the hint rule`
+    );
+    assert.match(colDecl, /\bmax-height\s*:/, `${file}: .stage-col caps height with max-height instead of forcing growth`);
+    assert.doesNotMatch(colDecl, /(?:^|[\s;])height\s*:/, `${file}: .stage-col must not set a fixed height that stretches the field`);
+    assert.match(stageDecl, /\bflex\s*:\s*0\s+1\s+auto\b/, `${file}: .stage only shrinks when needed (flex-grow: 0)`);
+  }
+
+  const stylesBlock = extractHintBlock(fs.readFileSync(path.join(QB_DIR, "styles.css"), "utf8"), "styles.css");
+  assert.match(stylesBlock, /html:not\(\[data-look="gameday"\]\)/, "2D portrait-phone rule is scoped away from 3D Gameday");
+});
