@@ -4,6 +4,8 @@
 //   dy: yards downfield from los (negative = backfield, positive = downfield)
 // All simulation modules use qb/js/sim/math.js for cross-engine determinism.
 
+import { mirrorRead, READS, MAX_STEPS } from "./ball-steps.js";
+
 export const SCHEMA_VERSION = 1;
 
 export const POSITIONS = ["OL", "QB", "RB", "FB", "WR", "TE"];
@@ -169,6 +171,7 @@ export function defaultAssignmentsFor(players) {
       out[p.id] = {
         role: "route",
         route: {
+          auto: true,
           releaseDelay: 0.4,
           pts: [
             { dx: p.align.dx + (p.align.dx <= 0 ? -3.5 : 3.5), dy: 1.5, pace: 0.85, action: "run" },
@@ -180,6 +183,7 @@ export function defaultAssignmentsFor(players) {
       out[p.id] = {
         role: "route",
         route: {
+          auto: true,
           releaseDelay: 0,
           pts: [
             { dx: p.align.dx, dy: 8.0, pace: 1.0, action: "run" },
@@ -294,6 +298,7 @@ export function mirrorPlay(play) {
   }
   if (m.ballGraph && Array.isArray(m.ballGraph.nodes)) {
     for (const node of m.ballGraph.nodes) {
+      if (node.read) node.read = mirrorRead(node.read);
       if (node.drop && node.drop.dir) node.drop.dir = -node.drop.dir;
       if (node.fakeTell && node.fakeTell.dir) node.fakeTell.dir = -node.fakeTell.dir;
       if (Array.isArray(node.runPath)) {
@@ -393,10 +398,12 @@ function checkAssignment(a, who) {
   if (a.role === "route") {
     must(isObject(a.route), `${who} has a route assignment and no route.`);
     checkPoints(a.route.pts, `${who}'s route`);
+    must(isUnset(a.route.auto) || typeof a.route.auto === "boolean", `${who}'s route is broken.`);
     must(isUnset(a.route.releaseDelay) || isBetween(a.route.releaseDelay, 0, 10), `${who}'s route has a bad release delay.`);
   } else if (a.role === "runner") {
     must(isObject(a.run), `${who} carries the ball and has no run path.`);
     checkPoints(a.run.pts, `${who}'s run path`);
+    must(isUnset(a.run.auto) || typeof a.run.auto === "boolean", `${who}'s run path is broken.`);
   } else if (a.role === "block") {
     must(isObject(a.block) && Object.hasOwn(BLOCK_KINDS, a.block.kind), `${who} has an unknown block.`);
     must(isUnset(a.block.dir) || [-1, 0, 1].includes(a.block.dir), `${who}'s block has a bad direction.`);
@@ -427,7 +434,7 @@ function checkBallGraph(graph, ids) {
   must(isObject(graph), "The play does not say who gets the ball.");
   must(ids.has(graph.snapTo), "The snap goes to a player who is not in the play.");
   must(isUnset(graph.snapKind) || SNAP_KINDS.includes(graph.snapKind), "The play has an unknown snap.");
-  must(Array.isArray(graph.nodes) && graph.nodes.length <= 12, "The play's ball steps are not a list.");
+  must(Array.isArray(graph.nodes) && graph.nodes.length <= 2 * MAX_STEPS + 3, "The play's ball steps are not a list.");
   must(isUnset(graph.edges) || (Array.isArray(graph.edges) && graph.edges.every(isObject)), "The play's ball steps are not joined up.");
   graph.nodes.forEach((n, i) => {
     const where = `Ball step ${i + 1}`;
@@ -439,6 +446,14 @@ function checkBallGraph(graph, ids) {
     if (!isUnset(n.reads) || n.kind === "pass") {
       must(Array.isArray(n.reads) && n.reads.length <= 11 && n.reads.every((id) => ids.has(id)), `${where} has a bad read order.`);
     }
+    if (n.kind === "transfer" && !isUnset(n.at)) {
+      must(isBetween(n.at, 0, MAX_POINTS), `${where} has no usable spot.`);
+      if (!isUnset(n.toAt)) must(isBetween(n.toAt, 0, MAX_POINTS), `${where} has no usable place to get it.`);
+      must(ids.has(n.toId) && n.toId !== n.actorId, `${where} does not say who gets the ball.`);
+      must(n.mode === "handoff" || n.mode === "pitch", `${where} is neither a handoff nor a pitch.`);
+      must(isUnset(n.read) || Object.hasOwn(READS, n.read), `${where} reads an unknown defender.`);
+    }
+    if (!isUnset(n.rpo)) must(isObject(n.rpo) && ids.has(n.rpo.toId) && (isUnset(n.rpo.orRun) || typeof n.rpo.orRun === "boolean"), `${where} has a bad throw off the run.`);
     if (!isUnset(n.runPath)) checkPoints(n.runPath, `${where}'s run path`);
     must(isUnset(n.timing) || (isObject(n.timing) && (isUnset(n.timing.afterSec) || isBetween(n.timing.afterSec, 0, 20))), `${where} has bad timing.`);
     for (const key of ["drop", "fakeTell"]) must(isUnset(n[key]) || isObject(n[key]), `${where} has a bad ${key}.`);
@@ -498,14 +513,22 @@ export function parsePlay(json) {
 // Editable M1 Starter Plays: clean NFL concepts + motion + run + tackle-eligible.
 // M2 expands this into the full 10-12 play Andy Reid trick-play Starter Kit.
 export function starterPlays() {
-  return [
+  const plays = [
     buildSmashPlay(),
     buildTripsMeshPlay(),
     buildMotionFloodPlay(),
     buildPaCrossPlay(),
     buildInsideZonePlay(),
     buildTackleEligiblePlay(),
+    buildFleaFlickerPlay(),
+    buildHookAndLadderPlay(),
+    buildZoneReadPlay(),
+    buildSpeedOptionPlay(),
+    buildRpoSlantPlay(),
   ];
+  // Nobody drew these by hand, so the page may draw them again.
+  for (const play of plays) for (const a of Object.values(play.assignments)) if (a.route || a.run) (a.route || a.run).auto = true;
+  return plays;
 }
 
 function buildSmashPlay() {
@@ -933,5 +956,141 @@ function buildTackleEligiblePlay() {
       ],
       edges: [],
     },
+  });
+}
+
+const block = (kind, dir = 0) => ({ role: "block", block: { kind, dir } });
+const route = (pts, releaseDelay = 0) => ({ role: "route", route: { releaseDelay, pts: pts.map(([dx, dy, action = "run", pace = 1]) => ({ dx, dy, pace, action })) } });
+const carry = (pts) => ({ role: "runner", run: { pts: pts.map(([dx, dy]) => ({ dx, dy })) } });
+const line = (kind, dir) => Object.fromEntries(["p0", "p1", "p2", "p3", "p4"].map((id) => [id, block(kind, dir)]));
+const give = (id, mode, actorId, toId, at, read) => ({ id, kind: "transfer", mode, actorId, toId, at, ...(read ? { read } : {}) });
+
+function buildBallPlay({ id, name, tags, playType, drop = "quick", back = null, assignments, nodes }) {
+  const players = buildPersonnelPlayers("11", "gun");
+  if (back) Object.assign(players[6].align, back);
+  return normalizePlay({
+    id,
+    name,
+    tags,
+    personnel: "11",
+    playType,
+    drop: { style: drop, bootDir: 1 },
+    protection: { slide: 1 },
+    players,
+    presnap: [],
+    assignments,
+    ballGraph: { snapTo: "p5", snapKind: "gun", entryNode: nodes[0].id, nodes, edges: [] },
+  });
+}
+
+// The back takes the handoff to the line, turns and pitches it back.
+function buildFleaFlickerPlay() {
+  return buildBallPlay({
+    id: "starter_flea_flicker",
+    name: "Flea Flicker",
+    tags: ["trick", "shot", "pass"],
+    playType: "pass",
+    drop: "3step",
+    assignments: {
+      ...line("passPro"),
+      p5: { role: "passer" },
+      p6: carry([[0.5, -4], [1.5, -2]]),
+      p7: block("passPro"),
+      p8: route([[-8, 5, "cut"], [-1, 7, "sit"]], 0.9),
+      p9: route([[-15, 13, "cut"], [0, 27]]),
+      p10: route([[15, 16, "cut"], [16, 13, "sit"]]),
+    },
+    nodes: [
+      give("b1", "handoff", "p5", "p6", 0),
+      give("b2", "pitch", "p6", "p5", 2),
+      { id: "n_pass", actorId: "p5", kind: "pass", reads: ["p9", "p10", "p8"], hotId: "p8", checkdownId: "p8" },
+    ],
+  });
+}
+
+// X hooks up and laterals to H, who comes underneath him at full speed.
+function buildHookAndLadderPlay() {
+  return buildBallPlay({
+    id: "starter_hook_and_ladder",
+    name: "Hook and Ladder",
+    tags: ["trick", "pass"],
+    playType: "pass",
+    drop: "3step",
+    assignments: {
+      ...line("passPro"),
+      p5: { role: "passer" },
+      p6: block("passPro"),
+      p7: route([[4, 9, "cut"], [12, 10]]),
+      p8: route([[-8, 4, "cut"], [-14, 7], [-21, 12], [-22, 26]]),
+      p9: route([[-16, 12, "cut"], [-15, 10, "sit"]]),
+      p10: route([[15, 12, "cut"], [5, 14]]),
+    },
+    nodes: [
+      { id: "n_pass", actorId: "p5", kind: "pass", reads: ["p9", "p10", "p7"], hotId: "p9", checkdownId: "p7" },
+      give("b1", "pitch", "p9", "p8", 2),
+    ],
+  });
+}
+
+const stalk = () => block("stalk");
+
+function buildZoneReadPlay() {
+  return buildBallPlay({
+    id: "starter_zone_read",
+    name: "Zone Read",
+    tags: ["option", "run"],
+    playType: "run",
+    assignments: {
+      ...line("runDrive", 1),
+      p5: carry([[-4, -3], [-6, 1], [-7, 10]]),
+      p6: carry([[0.4, -3.2], [1.9, 0.6], [3.2, 8.5]]),
+      p7: block("runDrive", 1),
+      p8: stalk(),
+      p9: stalk(),
+      p10: stalk(),
+    },
+    nodes: [give("b1", "handoff", "p5", "p6", 0, "endL")],
+  });
+}
+
+function buildSpeedOptionPlay() {
+  return buildBallPlay({
+    id: "starter_speed_option",
+    name: "Speed Option",
+    tags: ["option", "run"],
+    playType: "run",
+    back: { dx: 2, dy: -5 },
+    assignments: {
+      ...line("runDrive", 1),
+      p5: carry([[3, -4], [5, -2], [6, 3], [7, 12]]),
+      p6: carry([[6, -5], [10, -4], [11, 2], [11, 12]]),
+      p7: block("runDrive", 1),
+      p8: stalk(),
+      p9: stalk(),
+      p10: stalk(),
+    },
+    nodes: [give("b1", "pitch", "p5", "p6", 2, "endR")],
+  });
+}
+
+function buildRpoSlantPlay() {
+  return buildBallPlay({
+    id: "starter_rpo_slant",
+    name: "Inside Zone RPO Slant",
+    tags: ["option", "rpo", "run"],
+    playType: "run",
+    assignments: {
+      ...line("runDrive", 1),
+      p5: { role: "passer" },
+      p6: carry([[0.4, -3.2], [1.9, 0.6], [3.2, 8.5]]),
+      p7: block("runDrive", 1),
+      p8: route([[-8, 2, "cut"], [-1, 6.5]]),
+      p9: stalk(),
+      p10: stalk(),
+    },
+    nodes: [
+      give("b1", "handoff", "p5", "p6", 0, "lbL"),
+      { id: "n_pass", actorId: "p5", kind: "pass", reads: ["p8"], hotId: "p8", checkdownId: "p8", rpo: { toId: "p8", orRun: false } },
+    ],
   });
 }

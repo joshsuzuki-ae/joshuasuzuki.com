@@ -3,8 +3,10 @@
 // that picture and draws the play and the players on it.
 import { cameraFor, createViewport, fitViewport, screenX, screenY } from "./viewport.js";
 import { paintDots, paintField } from "./field.js";
+import { findRead, stepsOf } from "../sim/ball-steps.js";
 import { motionOf, paintChalk, passReads } from "./chalk.js";
-import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
+import { paintBallMarks } from "./ball-marks.js";
+import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, drawReadMan, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
 import { describeSpot } from "../app/grid.js";
 
 const GLIDE_MS = 70;
@@ -12,7 +14,7 @@ const FAINT = 0.3;
 const ACCENT = "#38bdf8";
 const NO_DASH = [];
 const PEN_DASH = [6, 6];
-const NO_MARKS = { selectedId: null, vertex: null, armed: null };
+const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null };
 
 export function createBoard(canvas, { ballX, los, togo }) {
   const vp = createViewport(los);
@@ -31,6 +33,8 @@ export function createBoard(canvas, { ballX, los, togo }) {
   let penaltyOf = null;
   let links = [];
   let linksOf = null;
+  let readIdx = [];
+  let readsOf = null;
 
   function resize(W, H, nextDpr) {
     if (vp.W === W && vp.H === H && dpr === nextDpr) return false;
@@ -75,8 +79,10 @@ export function createBoard(canvas, { ballX, los, togo }) {
     top.setTransform(1, 0, 0, 1, 0, 0);
     top.drawImage(back.canvas, 0, 0);
     begin(top);
-    if (design) paintChalk(top, vp, view.spec, ballX, los, view.ui);
-    else paintChalk(top, vp, view.spec, ballX, los, NO_MARKS, FAINT);
+    const ui = design ? view.ui : NO_MARKS;
+    const fade = design ? 1 : FAINT;
+    paintChalk(top, vp, view.spec, ballX, los, ui, fade);
+    paintBallMarks(top, vp, view.spec, ballX, los, ui, fade);
   }
 
   function flaggedIds(list) {
@@ -194,13 +200,20 @@ export function createBoard(canvas, { ballX, los, togo }) {
     c.setLineDash(NO_DASH);
   }
 
+  // The defenders the play reads, each once.
+  const readMen = (spec, men) => [...new Set(stepsOf(spec).before.filter((s) => s.read).map((s) => findRead(men, s.read)))].filter(Boolean);
+
   function drawDesign(c, view, now) {
     const { spec, ui } = view;
     const shell = view.shell?.defense || null;
-    if (shell) {
+    if (shell && !view.showShell) {
+      if (defenseOf !== shell) buildDefense(shell, true);
+      for (const d of readMen(spec, shell)) tokens.draw(c, defense[shell.indexOf(d)], crisp(screenX(vp, d.x)), crisp(screenY(vp, d.y)));
+    } else if (shell) {
       if (defenseOf !== shell) buildDefense(shell, true);
       shell.forEach((d, i) => tokens.draw(c, defense[i], crisp(screenX(vp, d.x)), crisp(screenY(vp, d.y))));
     }
+    if (shell) for (const d of readMen(spec, shell)) drawReadMan(c, vp, screenX(vp, d.x), screenY(vp, d.y));
     const moving = ui.movingId ? spec.players.find((p) => p.id === ui.movingId) : null;
     if (moving) drawSpotMark(c, moving);
     if (ui.pen) drawPen(c, view);
@@ -245,6 +258,11 @@ export function createBoard(canvas, { ballX, los, togo }) {
       drawEyes(c, vp, scene.x[qb], scene.y[qb], scene.eyes);
     }
     for (let i = n; i < scene.count; i++) tokens.draw(c, defense[i - n], screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
+    if (readsOf !== run) {
+      readIdx = readMen(spec, run.defense).map((d) => n + run.defense.indexOf(d));
+      readsOf = run;
+    }
+    for (const i of readIdx) drawReadMan(c, vp, screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
     for (const i of order) {
       const x = screenX(vp, scene.x[i]);
       const y = screenY(vp, scene.y[i]);

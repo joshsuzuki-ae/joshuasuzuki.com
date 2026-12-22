@@ -1,0 +1,202 @@
+// The Ball card: the ball's way through the play as a short list. Each row is one
+// step, and changing a row changes the play.
+import { addStep, changeTo, describeBall, hasSteps, holdersOf, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, troubleWith, usualRead, writeHandoff } from "../sim/ball-steps.js";
+import { canCarry, likelyRunner, matchPlayType, setRpo } from "./assign.js";
+import { $, app, setHidden, setText } from "./state.js";
+
+const NOBODY = "";
+const VERBS = { handoff: "hands to", pitch: "pitches to" };
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function picker(key, label, entries, value, change) {
+  const select = el("select", "ctrl-select");
+  select.dataset.ball = key;
+  select.setAttribute("aria-label", label);
+  for (const [v, text] of entries) select.append(new Option(text, v, false, v === value));
+  select.addEventListener("change", () => change(select.value));
+  return select;
+}
+
+function button(key, className, text, label, press) {
+  const b = el("button", className, text);
+  b.type = "button";
+  b.dataset.ball = key;
+  if (label) b.setAttribute("aria-label", label);
+  b.addEventListener("click", press);
+  return b;
+}
+
+const nameOf = (id) => app.spec.players.find((p) => p.id === id)?.label || "?";
+const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).map((p) => [p.id, p.label]);
+
+// edit(change, options) runs a change, redraws from it and saves it.
+export function wireBallPanel({ edit }) {
+  const line = $("[data-ball-line]");
+  const list = $("[data-ball-list]");
+  const add = $("[data-ball-option]");
+  let shown = "";
+
+  // A row of a plain run stands for a step that is not written yet, so the change
+  // writes it first and then looks it up by its place.
+  const onStep = (late, i, change, options) => edit(() => {
+    writeHandoff(app.spec);
+    const steps = stepsOf(app.spec);
+    change(app.spec, (late ? steps.after : steps.before)[i]);
+  }, options);
+
+  // What a man does when his read says not to give it up.
+  function nextFor(step) {
+    const mine = stepsOf(app.spec).before.filter((s) => s.actorId === step.actorId);
+    const next = mine[mine.findIndex((s) => s.id === step.id) + 1];
+    const rpo = rpoOf(app.spec);
+    if (next) return `goes on to ${nameOf(next.toId)}`;
+    return rpo ? `throws to ${nameOf(rpo.toId)}` : "keeps it";
+  }
+
+  function stepRow(step, i, late, plain) {
+    const { spec } = app;
+    const at = `${late ? "after" : "before"}${i}`;
+    const name = nameOf(step.actorId);
+    const row = el("li", "ball-row");
+    const top = el("div", "ball-line");
+    top.append(el("span", "ball-who", name));
+    if (late) top.append(el("span", "", "laterals to"));
+    else top.append(picker(`${at}mode`, `How ${name} gives it up`, Object.entries(VERBS), step.mode, (mode) => onStep(late, i, (play, s) => setMode(play, s, mode))));
+    top.append(picker(`${at}to`, `Who gets it from ${name}`, menBut(step.actorId), step.toId, (id) => onStep(late, i, (play, s) => changeTo(play, s, id))));
+    if (!plain) top.append(button(`${at}remove`, "btn btn-ghost btn-sm ball-remove", "Remove", `Remove ${name} to ${nameOf(step.toId)}`, () => onStep(late, i, (play, s) => {
+      removeStep(play, s.id);
+      matchPlayType(play);
+    })));
+    row.append(top);
+
+    if (!late && step.actorId === spec.ballGraph.snapTo) {
+      const reads = el("label", "ball-line ball-sub");
+      reads.append(el("span", "", "Reads"));
+      reads.append(picker(`${at}read`, `Who ${name} reads`, [[NOBODY, "nobody"], ...Object.entries(READS).map(([k, v]) => [k, v.toLowerCase()])], step.read || NOBODY, (key) => onStep(late, i, (play, s) => setRead(play, s, key || null))));
+      row.append(reads);
+      if (step.read) row.append(el("p", "ball-note", `If he goes for ${nameOf(step.toId)}, ${name} ${nextFor(step)}.`));
+    }
+    const trouble = plain ? null : troubleWith(spec, step);
+    if (trouble) {
+      const warn = el("div", `ball-warn${trouble.illegal ? " is-illegal" : ""}`);
+      warn.append(el("span", "", trouble.text));
+      if (trouble.kind === "read") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", `Read the ${READS[trouble.read].toLowerCase()}`, "", () => onStep(late, i, (play, s) => setRead(play, s, trouble.read))));
+      else if (trouble.kind !== "twice" && trouble.kind !== "never") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => onStep(late, i, sendTo)));
+      row.append(warn);
+    }
+    return row;
+  }
+
+  // What happens when he has read a defender and still has the ball.
+  function keepRow(name) {
+    const { spec } = app;
+    const { early } = holdersOf(spec);
+    const rpo = rpoOf(spec);
+    const row = el("li", "ball-row");
+    const top = el("div", "ball-line");
+    top.append(el("span", "ball-who", name));
+    const men = spec.players.filter((p) => !early.has(p.id) && canCarry(p));
+    top.append(picker("keep", `What ${name} does when he keeps it`, [[NOBODY, "keeps it and runs"], ...men.map((p) => [p.id, `throws to ${p.label} (RPO)`])], rpo?.toId || NOBODY, (id) => edit(() => setRpo(app.spec, id, !!rpo?.orRun))));
+    row.append(top);
+    if (rpo) {
+      const or = el("label", "check-row");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = rpo.orRun;
+      box.dataset.ball = "orRun";
+      box.addEventListener("change", () => edit(() => setRpo(app.spec, rpo.toId, box.checked)));
+      or.append(box, el("span", "", `Runs if ${nameOf(rpo.toId)} is covered`));
+      row.append(or);
+    }
+    return row;
+  }
+
+  function endRow(id) {
+    const { spec } = app;
+    const row = el("li", "ball-row");
+    const top = el("div", "ball-line");
+    top.append(el("span", "ball-who", nameOf(id)));
+    top.append(picker("end", `What ${nameOf(id)} does with the ball`, [["run", "runs with it"], ["pass", "throws it"]], spec.playType, (type) => edit(() => {
+      app.spec.playType = type;
+      matchPlayType(app.spec);
+    })));
+    row.append(top);
+    return row;
+  }
+
+  function rows() {
+    const { spec } = app;
+    const { snapTo } = spec.ballGraph;
+    const { last } = holdersOf(spec);
+    const { before, after } = stepsOf(spec);
+    const out = [];
+    const start = el("li", "ball-row");
+    start.append(el("div", "ball-line", `Snap to ${nameOf(snapTo)}`));
+    out.push(start);
+    const plain = !hasSteps(spec) && spec.playType === "run" && last !== snapTo;
+    if (plain) out.push(stepRow({ actorId: snapTo, toId: last, mode: "handoff", at: 0 }, 0, false, true));
+    before.forEach((s, i) => out.push(stepRow(s, i, false, false)));
+    const mine = before.filter((s) => s.actorId === snapTo);
+    if (spec.playType === "run" && mine.length && mine[mine.length - 1].read && before.every((s) => s.toId !== snapTo)) out.push(keepRow(nameOf(snapTo)));
+    if (before.length && !before[before.length - 1].read) out.push(endRow(last));
+    else if (spec.playType === "pass") {
+      const row = el("li", "ball-row");
+      row.append(el("div", "ball-line", `${nameOf(last)} throws it`));
+      out.push(row);
+    }
+    after.forEach((s, i) => out.push(stepRow(s, i, true, false)));
+    return out;
+  }
+
+  // A handoff and a defender to read, for the back or the man nearest the ball.
+  add.addEventListener("click", () => {
+    const { snapTo } = app.spec.ballGraph;
+    const from = app.spec.players.find((p) => p.id === snapTo).align.dx;
+    const near = app.spec.players.filter((p) => p.id !== snapTo && canCarry(p)).sort((a, b) => Math.abs(a.align.dx - from) - Math.abs(b.align.dx - from))[0];
+    const { id } = likelyRunner(app.spec) || near;
+    edit(() => {
+      writeHandoff(app.spec);
+      const step = stepsOf(app.spec).before[0] || addStep(app.spec, { actorId: snapTo, toId: id, at: 0 }).step;
+      setRead(app.spec, step, usualRead(app.spec, step));
+    }, { note: `This is an option now. In the Ball list, pick who ${nameOf(snapTo)} reads and what he does when he keeps it.` });
+    list.querySelector("[data-ball$='read']")?.focus();
+  });
+
+  // Rebuilt only when what it says has changed, so a drag on the board is cheap.
+  function sync() {
+    const { spec } = app;
+    setText(line, describeBall(spec));
+    setHidden(add, hasSteps(spec));
+    const { before, after } = stepsOf(spec);
+    const key = JSON.stringify([
+      app.playId,
+      spec.playType,
+      spec.ballGraph.snapTo,
+      spec.players.map((p) => [p.label, p.pos === "OL" && !p.reportedEligible]),
+      [...holdersOf(spec).early],
+      rpoOf(spec),
+      [...before, null, ...after].map((s) => s && [s.id, s.mode, s.actorId, s.toId, s.read, troubleWith(spec, s)?.text]),
+    ]);
+    if (key === shown) return;
+    shown = key;
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.ball : null;
+    list.replaceChildren(...rows());
+    if (focused) list.querySelector(`[data-ball="${focused}"]`)?.focus();
+  }
+
+  return { sync };
+}
+
+// Everyone who has the ball at some point, by name, for the hint on the board.
+export function carriersOf(spec) {
+  const { early, catchers } = holdersOf(spec);
+  const names = [...early].map((id) => spec.players.find((p) => p.id === id)?.label);
+  if (catchers.size) names.push("a receiver");
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+}

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
+import { describeBall } from "../playbook/js/sim/ball-steps.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
@@ -242,6 +243,48 @@ function openPointer(t, width, height) {
   };
   return { board, tap };
 }
+
+test("Pitching: a tap a little off on a small phone still starts with the man who has the ball", (t) => {
+  const { tap } = openPointer(t, 510, 184);
+  app.tool = "pitch";
+  t.after(() => (app.tool = "select"));
+  for (const [across, up] of [[-1.2, 0], [1.2, 0], [-0.8, 0.8], [-0.8, -0.8], [0, 1.2]]) {
+    app.spec = createBlankPlay();
+    app.pitch = null;
+    const press = (label) => {
+      const { dx, dy } = app.spec.players.find((p) => p.label === label).align;
+      tap(dx + across, dy + up, "touch");
+    };
+    press("QB");
+    press("H");
+    assert.match(describeBall(app.spec), /^Snap to QB, (hand|pitch) to H/, `${across} across, ${up} up`);
+  }
+});
+
+test("Drawing: a press on the quarterback picks him and leaves the picked back's path alone", (t) => {
+  t.after(() => (app.tool = "select"));
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [900, 640, "mouse"]]) {
+    const { tap } = openPointer(t, width, height);
+    for (const snapKind of ["gun", "under", "pistol"]) for (const tool of ["run", "route"]) {
+      app.spec = createBlankPlay({ snapKind });
+      app.drawing = app.vertex = null;
+      app.tool = tool;
+      const [qb, rb] = ["QB", "RB"].map((l) => app.spec.players.find((p) => p.label === l));
+      const before = JSON.stringify(app.spec.assignments);
+      app.selectedId = rb.id;
+      tap(qb.align.dx, qb.align.dy, pointerType, 2);
+      const name = `${tool} from ${snapKind} at ${width}x${height}`;
+      assert.equal(app.selectedId, qb.id, name);
+      assert.equal(JSON.stringify(app.spec.assignments), before, name);
+
+      // Once his path is under way it can still go over the quarterback.
+      app.selectedId = rb.id;
+      tap(rb.align.dx, rb.align.dy - 2, pointerType);
+      tap(qb.align.dx, qb.align.dy, pointerType);
+      assert.equal(app.selectedId, rb.id, name);
+    }
+  }
+});
 
 test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
   const tree = {

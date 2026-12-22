@@ -242,7 +242,8 @@ test("Sandbox simulation: executes cleanly across all 14 NFL coverages, all 6 st
       assert.equal(st.phase, "dead", `${play.name}: completed`);
       assert.notEqual(st.result.kind, "penalty", `${play.name}: legal starter play should not draw a penalty`);
       if (play.playType === "run") {
-        assert.equal(st.result.kind, "run", `${play.name}: run play resolves as run`);
+        const threw = st.way?.log.some((e) => e.kind === "throw");
+        assert.ok(threw || st.result.kind === "run", `${play.name}: run play resolves as run unless he pulls it to throw`);
       }
       if (play.presnap.some((s) => s.kind === "motion")) {
         assert.ok(st.tape.some((f) => f.phase === "presnap"), `${play.name}: recorded presnap motion frames`);

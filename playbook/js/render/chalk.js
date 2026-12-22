@@ -1,5 +1,6 @@
 // The drawn play: routes, run paths, motion and blocks. Repainted only when the
 // play or the selection changes.
+import { rpoOf } from "../sim/ball-steps.js";
 import { screenX, screenY } from "./viewport.js";
 
 const READ_PALETTE = ["#ff5a36", "#38bdf8", "#facc15", "#c084fc", "#34d399"];
@@ -107,6 +108,7 @@ function paintBlock(ctx, vp, x, y, block) {
 // `fade` under 1 shows the whole play faint, as it is under a running play.
 export function paintChalk(ctx, vp, spec, ballX, los, ui, fade = 1) {
   const reads = passReads(spec);
+  const throwTo = rpoOf(spec)?.toId;
   const small = vp.scale < 9;
   const thin = small ? 0.75 : 1;
   const at = (pt) => ({ x: screenX(vp, ballX + pt.dx), y: screenY(vp, los + pt.dy) });
@@ -144,12 +146,13 @@ export function paintChalk(ctx, vp, spec, ballX, los, ui, fade = 1) {
     const isRun = a.role === "runner";
     const kind = isRun ? "run" : "route";
     const selected = ui.selectedId === p.id;
-    const color = isRun ? RUN_COLOR : readColor(reads.indexOf(p.id) + 1);
+    const color = isRun ? RUN_COLOR : readColor(reads.indexOf(p.id) + 1 || (p.id === throwTo ? 1 : 0));
     const motion = motionOf(spec, p.id);
     const pts = [at(motion ? motion.path[motion.path.length - 1] : p.align), ...drawn.map(at)];
     const delay = isRun ? 0 : a.route.releaseDelay || 0;
 
-    ctx.globalAlpha = selected ? (ui.armed === "route" || ui.armed === "run" ? 0.3 : 1) : ui.selectedId ? 0.72 : fade;
+    const rest = ui.selectedId && !ui.pitching ? 0.72 : fade;
+    ctx.globalAlpha = selected ? (ui.armed === "route" || ui.armed === "run" ? 0.3 : 1) : rest;
     if (delay > 0.05) ctx.setLineDash([7, 5]);
     if (fade === 1) strokePath(ctx, pts, EDGE, (selected ? 6.2 : 5) * thin);
     strokePath(ctx, pts, color, (selected ? 3.6 : isRun ? 3.2 : 2.6) * thin);
