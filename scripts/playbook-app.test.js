@@ -815,11 +815,17 @@ test("Assignments: a run has one man with the ball and he is a back unless told 
   assert.equal(runnerOf(play), null);
 });
 
+// The page's <script src="/dir-boot.js"> tag, and what it is told to load.
+function bootTag(html) {
+  const tag = html.match(/<script\b[^>]*\bsrc="\/dir-boot\.js[^>]*>/)[0];
+  const list = (name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))[1].trim().split(/\s+/);
+  return { tag, css: list("data-css"), main: list("data-main"), preload: list("data-preload") };
+}
+
 test("Page: every module the page needs is loaded early, and nothing else", () => {
-  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const { main, preload } = bootTag(fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8"));
   const at = (href) => path.resolve(ROOT, "playbook", href);
-  const listed = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => at(m[1]));
-  const entry = at(html.match(/<script type="module" src="([^"]+)"/)[1]);
+  const entry = at(main[0]);
   const needed = new Set();
   const visit = (file) => {
     if (needed.has(file)) return;
@@ -829,5 +835,22 @@ test("Page: every module the page needs is loaded early, and nothing else", () =
   visit(entry);
   needed.delete(entry);
   const names = (files) => [...files].map((f) => path.relative(ROOT, f)).sort();
-  assert.deepEqual(names(listed), names(needed));
+  assert.deepEqual(names(preload.map(at)), names(needed));
+});
+
+test("Page: opens at any address, with or without the slash", () => {
+  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const { tag, css, main, preload } = bootTag(html.slice(0, html.indexOf("</head>")));
+  assert.ok(!/\s(?:async|defer|type)\b/.test(tag), "the loader has to run before the page is painted");
+  assert.deepEqual([css.length, main.length], [1, 1]);
+  for (const href of [...css, ...main, ...preload]) {
+    assert.match(href, /^\.\.?\//);
+    assert.ok(fs.existsSync(path.resolve(ROOT, "playbook", href)), href);
+  }
+  // Without the slash a browser would look for these one folder up, before the loader can stop it.
+  for (const [, url] of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) assert.match(url, /^\/(?!playbook|qb)/, url);
+  for (const file of fs.readdirSync(path.join(ROOT, "playbook"), { recursive: true })) {
+    if (!/\.(?:html|css|js)$/.test(file)) continue;
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "playbook", file), "utf8"), /["'`(]\/(?:playbook|qb)\b/, file);
+  }
 });
