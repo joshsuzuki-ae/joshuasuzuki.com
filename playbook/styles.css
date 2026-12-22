@@ -1988,6 +1988,40 @@ body {
   border: 1px solid var(--border);
 }
 
+.cmp-matchup-call {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.08);
+  color: #e2e8f0;
+}
+
+.cmp-matchup-call.is-pending {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cmp-matchup-call.is-tie {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+}
+
+.cmp-matchup-call.is-player {
+  background: rgba(34, 197, 94, 0.13);
+  border-color: rgba(34, 197, 94, 0.38);
+  color: #bbf7d0;
+}
+
+.cmp-matchup-call.is-coach {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #fde68a;
+}
+
 .cmp-real-top {
   display: flex;
   align-items: center;

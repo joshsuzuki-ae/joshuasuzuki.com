@@ -5,13 +5,16 @@ import {
   COMPARISON_SEED_BASE,
   COMPARISON_SNAPS,
   REAL_SITUATIONS,
+  compareMatchup,
   comparisonSeeds,
+  createMatchupAcc,
   formatDownDistance,
   judgeSituationPlay,
+  recordMatchupSnap,
   situationById,
   situationCoverageName,
   situationRunOptions,
-  summarizeResults,
+  snapshotMatchupAcc,
 } from "../sim/situations.js";
 import { renderPlayFieldSvg, renderRateBarSvg, renderTeamChipSvg } from "../render/compare-svg.js";
 import { $, app, BALL_X, LOS, TOGO, setHidden, setText } from "./state.js";
@@ -104,6 +107,7 @@ export function createSituationsUi({
     cmpRealBadge: $("[data-cmp-real-badge]"),
     cmpRealMeta: $("[data-cmp-real-meta]"),
     cmpRealSummary: $("[data-cmp-real-summary]"),
+    cmpMatchupCall: $("[data-cmp-matchup-call]"),
     cmpSimProgress: $("[data-cmp-progress]"),
     cmpTweak: $("[data-cmp-tweak]"),
     cmpWatchCoach: $("[data-cmp-watch-coach]"),
@@ -121,11 +125,24 @@ export function createSituationsUi({
   let lastRunData = null; // { sitId, playerSpec, run, verdict, comparison }
   let compareJobId = 0;
   let compareRaf = 0;
+  let compareWorker = null;
+  let compareWorkerBusy = false;
   let openTimer = 0;
   const triedIds = new Set();
 
   function active() {
     return activeId ? situationById(activeId) : null;
+  }
+
+  function dropWorker() {
+    if (!compareWorker) return;
+    try {
+      compareWorker.terminate();
+    } catch (_) {
+      // Already closed
+    }
+    compareWorker = null;
+    compareWorkerBusy = false;
   }
 
   function cancelJobs() {
@@ -137,6 +154,7 @@ export function createSituationsUi({
       cancelAnimationFrame(compareRaf);
       compareRaf = 0;
     }
+    if (compareWorkerBusy) dropWorker();
     compareJobId += 1;
   }
 
@@ -396,6 +414,26 @@ export function createSituationsUi({
     }
   }
 
+  function renderComparisonReadout(cmp, covName) {
+    const complete = !!cmp?.complete;
+    const winner = complete ? cmp?.verdict?.winner || "tie" : "pending";
+    const playerTone = winner === "player" ? "win" : "player";
+    const coachTone = winner === "coach" ? "win" : "coach";
+
+    renderStatsBlock(dom.cmpPlayerStats, cmp?.player, playerTone, cmp?.done || 0, COMPARISON_SNAPS);
+    renderStatsBlock(dom.cmpCoachStats, cmp?.coach, coachTone, cmp?.done || 0, COMPARISON_SNAPS);
+
+    if (complete && cmp?.verdict) {
+      dom.cmpMatchupCall.className = `cmp-matchup-call is-${winner}`;
+      setText(dom.cmpMatchupCall, cmp.verdict.summary);
+      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
+    } else {
+      dom.cmpMatchupCall.className = "cmp-matchup-call is-pending";
+      setText(dom.cmpMatchupCall, `Counting ${cmp?.done || 0} / ${COMPARISON_SNAPS} snaps on identical seeds…`);
+      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
+    }
+  }
+
   function populateComparisonModal(data) {
     const sit = situationById(data.sitId);
     if (!sit) return;
@@ -471,73 +509,46 @@ export function createSituationsUi({
     setText(dom.cmpRealMeta, `${sit.date} · ${sit.game} · ${sit.coach.name}`);
     setText(dom.cmpRealSummary, sit.coach.realSummary);
 
-    const cmp = data.comparison;
-    renderStatsBlock(dom.cmpPlayerStats, cmp?.player, cmp?.player?.winRate >= (cmp?.coach?.winRate || 0) ? "win" : "player", cmp?.done || 0, COMPARISON_SNAPS);
-    renderStatsBlock(dom.cmpCoachStats, cmp?.coach, "coach", cmp?.done || 0, COMPARISON_SNAPS);
-    if (cmp?.complete) {
-      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
-    } else {
-      setText(dom.cmpSimProgress, `Simulating ${cmp?.done || 0} / ${COMPARISON_SNAPS} snaps against ${covName}…`);
-    }
+    renderComparisonReadout(data.comparison, covName);
   }
 
-  function startComparisonBatch(data) {
-    const sit = situationById(data.sitId);
-    if (!sit) return;
-    cancelJobs();
-    const jobId = compareJobId;
+  function runComparisonMainThread(data, sit, jobId, covName) {
     const seeds = comparisonSeeds(COMPARISON_SNAPS);
-    const playerRuns = [];
-    const coachRuns = [];
+    const playerAcc = createMatchupAcc();
+    const coachAcc = createMatchupAcc();
     const playerLegal = checkPlayLegality(data.playerSpec).legal;
     let idx = 0;
 
-    data.comparison = {
-      snaps: COMPARISON_SNAPS,
-      done: 0,
-      complete: false,
-      player: null,
-      coach: null,
-    };
-
     const step = () => {
       if (jobId !== compareJobId) return;
-      const chunkEnd = Math.min(seeds.length, idx + 2);
-      for (; idx < chunkEnd; idx++) {
+      const frameStart = performance.now();
+      do {
         const seed = seeds[idx];
-        const opts = situationRunOptions(sit, seed);
-        playerRuns.push({ ...runSandboxPlay(data.playerSpec, opts), seed });
-        coachRuns.push({ ...runSandboxPlay(sit.coach.play, opts), seed });
-      }
-      const playerSummary = summarizeResults(sit, playerRuns, playerLegal);
-      const coachSummary = summarizeResults(sit, coachRuns, true);
+        const opts = { ...situationRunOptions(sit, seed), recordTape: false };
+        recordMatchupSnap(playerAcc, sit, runSandboxPlay(data.playerSpec, opts), seed);
+        recordMatchupSnap(coachAcc, sit, runSandboxPlay(sit.coach.play, opts), seed);
+        idx++;
+      } while (idx < seeds.length && performance.now() - frameStart < 10);
+
+      const playerSummary = snapshotMatchupAcc(playerAcc, playerLegal);
+      const coachSummary = snapshotMatchupAcc(coachAcc, true);
+      const complete = idx >= seeds.length;
+      const verdict = complete ? compareMatchup(playerSummary, coachSummary) : null;
+
       data.comparison = {
         snaps: COMPARISON_SNAPS,
         done: idx,
-        complete: idx >= seeds.length,
+        complete,
         player: playerSummary,
         coach: coachSummary,
+        verdict,
       };
 
       if (compareOpen && lastRunData === data) {
-        const covName = situationCoverageName(sit);
-        renderStatsBlock(
-          dom.cmpPlayerStats,
-          playerSummary,
-          playerSummary.winRate >= coachSummary.winRate ? "win" : "player",
-          idx,
-          COMPARISON_SNAPS
-        );
-        renderStatsBlock(dom.cmpCoachStats, coachSummary, "coach", idx, COMPARISON_SNAPS);
-        setText(
-          dom.cmpSimProgress,
-          data.comparison.complete
-            ? `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`
-            : `Simulating ${idx} / ${COMPARISON_SNAPS} snaps against ${covName}…`
-        );
+        renderComparisonReadout(data.comparison, covName);
       }
 
-      if (!data.comparison.complete) {
+      if (!complete) {
         compareRaf = requestAnimationFrame(step);
       } else {
         compareRaf = 0;
@@ -547,11 +558,72 @@ export function createSituationsUi({
     compareRaf = requestAnimationFrame(step);
   }
 
+  function startComparisonBatch(data) {
+    const sit = situationById(data.sitId);
+    if (!sit) return;
+    cancelJobs();
+    const jobId = compareJobId;
+    const covName = situationCoverageName(sit);
+
+    data.comparison = {
+      snaps: COMPARISON_SNAPS,
+      done: 0,
+      complete: false,
+      player: null,
+      coach: null,
+      verdict: null,
+    };
+
+    if (typeof Worker !== "undefined") {
+      try {
+        if (!compareWorker) {
+          compareWorker = new Worker(new URL("../sim/situations-worker.js", import.meta.url), { type: "module" });
+        }
+        compareWorkerBusy = true;
+        compareWorker.onmessage = (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.jobId !== compareJobId) return;
+          const complete = msg.type === "done";
+          if (complete) compareWorkerBusy = false;
+          data.comparison = {
+            snaps: msg.snaps,
+            done: msg.done,
+            complete,
+            player: msg.player,
+            coach: msg.coach,
+            verdict: complete ? msg.verdict : null,
+          };
+          if (compareOpen && lastRunData === data) {
+            renderComparisonReadout(data.comparison, covName);
+          }
+        };
+        compareWorker.onerror = () => {
+          dropWorker();
+          if (jobId === compareJobId && !data.comparison?.complete) {
+            runComparisonMainThread(data, sit, jobId, covName);
+          }
+        };
+        compareWorker.postMessage({
+          jobId,
+          situationId: sit.id,
+          playerSpec: data.playerSpec,
+          snaps: COMPARISON_SNAPS,
+        });
+        return;
+      } catch (_) {
+        dropWorker();
+      }
+    }
+
+    runComparisonMainThread(data, sit, jobId, covName);
+  }
+
   function openCompare() {
     if (!lastRunData) return;
     populateComparisonModal(lastRunData);
     showDialog(dom.cmpModal, "compare");
-    if (!lastRunData.comparison || !lastRunData.comparison.complete) {
+    const cmp = lastRunData.comparison;
+    if (!cmp || (!cmp.complete && !compareWorkerBusy && !compareRaf)) {
       startComparisonBatch(lastRunData);
     }
   }
@@ -643,6 +715,7 @@ export function createSituationsUi({
             complete: lastRunData.comparison.complete,
             player: lastRunData.comparison.player,
             coach: lastRunData.comparison.coach,
+            verdict: lastRunData.comparison.verdict,
           }
         : null,
     };

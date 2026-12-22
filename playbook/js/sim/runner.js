@@ -205,6 +205,7 @@ function buildDefense(state, coverageKey, defPersonnel, disguise, runCred) {
 
 // Record one frame of replay tape (compact value objects for instant scrubbing).
 function captureFrame(state) {
+  if (!state.recordTape) return;
   const b = state.ball;
   state.tape.push({
     t: state.t,
@@ -324,6 +325,7 @@ export function createSandboxPlay(rawSpec, options = {}) {
     throwInfo: null,
     result: null,
     events: [],
+    recordTape: options.recordTape !== false,
     tape: [],
     coverageReveal: null,
     passerAi: null,

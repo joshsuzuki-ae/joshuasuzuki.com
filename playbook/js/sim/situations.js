@@ -6,9 +6,10 @@ import { buildPersonnelPlayers, clonePlay, normalizePlay } from "./schema.js";
 import { checkPlayLegality } from "./nfl-rules.js";
 import { runSandboxPlay } from "./runner.js";
 
-export const COMPARISON_SNAPS = 24;
+export const COMPARISON_SNAPS = 100;
 export const COMPARISON_SEED_BASE = 701;
 export const COMPARISON_SEED_STEP = 37;
+export const MATCHUP_ALPHA = 0.05;
 
 const block = (kind, dir = 0) => ({ role: "block", block: { kind, dir } });
 const route = (pts, releaseDelay = 0) => ({
@@ -584,7 +585,7 @@ export const REAL_SITUATIONS = [
       lookNote: "Aggressive nickel front walking up near the sticks.",
     },
     coach: {
-      name: "Bill Belichick (OC Bill O'Brien)",
+      name: "Bill Belichick (QB Coach Bill O'Brien)",
       callName: "Spread Quick Out to Faulk",
       worked: false,
       realSummary: "Tom Brady motioned Kevin Faulk out to the slot and hit him near the 30, but Faulk bobbled it and Melvin Bullitt drove him back for 1 yard; IND scored to win 35–34.",
@@ -752,45 +753,49 @@ export function comparisonSeeds(snaps = COMPARISON_SNAPS, base = COMPARISON_SEED
   return out;
 }
 
-export function summarizeResults(situation, runs, legal = true) {
-  let wins = 0;
-  let tds = 0;
-  let turnovers = 0;
-  let penalties = 0;
-  let totalYards = 0;
-  const outcomes = [];
+export function createMatchupAcc() {
+  return { wins: 0, tds: 0, turnovers: 0, penalties: 0, totalYards: 0, outcomes: [] };
+}
 
-  for (const out of runs) {
-    const res = out?.result;
-    const verdict = judgeSituationPlay(situation, res);
-    if (verdict.won) wins++;
-    if (res?.td && !res.turnover && res.kind !== "penalty") tds++;
-    if (res?.turnover || res?.kind === "int" || res?.kind === "fumble") turnovers++;
-    if (res?.kind === "penalty") penalties++;
-    totalYards += Number(res?.yards) || 0;
-    outcomes.push({
-      seed: out?.seed ?? 0,
-      won: verdict.won,
-      badge: verdict.badge,
-      kind: res?.kind || "unknown",
-      yards: Number(res?.yards) || 0,
-      td: !!res?.td,
-    });
-  }
+export function recordMatchupSnap(acc, situation, out, seed) {
+  const res = out?.result;
+  const verdict = judgeSituationPlay(situation, res);
+  if (verdict.won) acc.wins++;
+  if (res?.td && !res.turnover && res.kind !== "penalty") acc.tds++;
+  if (res?.turnover || res?.kind === "int" || res?.kind === "fumble") acc.turnovers++;
+  if (res?.kind === "penalty") acc.penalties++;
+  acc.totalYards += Number(res?.yards) || 0;
+  acc.outcomes.push({
+    seed: seed ?? out?.seed ?? 0,
+    won: verdict.won,
+    badge: verdict.badge,
+    kind: res?.kind || "unknown",
+    yards: Number(res?.yards) || 0,
+    td: !!res?.td,
+  });
+}
 
-  const snaps = runs.length || 1;
+export function snapshotMatchupAcc(acc, legal = true) {
+  const snaps = acc.outcomes.length;
+  const denom = snaps || 1;
   return {
-    snaps: runs.length,
-    wins,
-    winRate: wins / snaps,
-    winPct: Math.round((wins / snaps) * 100),
-    avgYards: Math.round((totalYards / snaps) * 10) / 10,
-    tds,
-    turnovers,
-    penalties,
+    snaps,
+    wins: acc.wins,
+    winRate: acc.wins / denom,
+    winPct: Math.round((acc.wins / denom) * 100),
+    avgYards: Math.round((acc.totalYards / denom) * 10) / 10,
+    tds: acc.tds,
+    turnovers: acc.turnovers,
+    penalties: acc.penalties,
     legal,
-    outcomes,
+    outcomes: acc.outcomes,
   };
+}
+
+export function summarizeResults(situation, runs, legal = true) {
+  const acc = createMatchupAcc();
+  for (const out of runs) recordMatchupSnap(acc, situation, out, out?.seed ?? 0);
+  return snapshotMatchupAcc(acc, legal);
 }
 
 export function summarizeBatch(situation, spec, seeds) {
@@ -798,22 +803,100 @@ export function summarizeBatch(situation, spec, seeds) {
   const legality = checkPlayLegality(cleanSpec);
   const runs = [];
   for (const seed of seeds) {
-    const out = runSandboxPlay(cleanSpec, situationRunOptions(situation, seed));
+    const out = runSandboxPlay(cleanSpec, { ...situationRunOptions(situation, seed), recordTape: false });
     runs.push({ ...out, seed });
   }
   return summarizeResults(situation, runs, legality.legal);
+}
+
+// Exact two-sided McNemar binomial tail P(X <= k or X >= m - k) for X ~ Binomial(m, 0.5).
+function exactSignTestP(b, c) {
+  const m = b + c;
+  if (m === 0) return 1;
+  const k = b < c ? b : c;
+  if (2 * k === m) return 1;
+  if (m > 500) {
+    const diff = b > c ? b - c : c - b;
+    const chi2 = ((diff - 1) * (diff - 1)) / m;
+    return chi2 >= 3.8414588 ? 0.049 : 0.1;
+  }
+  let term = 1;
+  for (let i = 0; i < m; i++) term *= 0.5;
+  let tail = term;
+  for (let i = 0; i < k; i++) {
+    term = (term * (m - i)) / (i + 1);
+    tail += term;
+  }
+  const twoSided = 2 * tail;
+  return twoSided > 1 ? 1 : twoSided;
+}
+
+// Paired comparison on the same seeds: only names a winner when the gap clears
+// random snap-to-snap luck (two-sided McNemar p < 0.05).
+export function compareMatchup(playerSummary, coachSummary) {
+  const pOut = playerSummary?.outcomes || [];
+  const cOut = coachSummary?.outcomes || [];
+  const n = pOut.length < cOut.length ? pOut.length : cOut.length;
+  let bothWon = 0;
+  let bothLost = 0;
+  let playerOnly = 0;
+  let coachOnly = 0;
+  for (let i = 0; i < n; i++) {
+    const pw = !!pOut[i]?.won;
+    const cw = !!cOut[i]?.won;
+    if (pw && cw) bothWon++;
+    else if (!pw && !cw) bothLost++;
+    else if (pw) playerOnly++;
+    else coachOnly++;
+  }
+  const discordant = playerOnly + coachOnly;
+  const pValue = exactSignTestP(playerOnly, coachOnly);
+  const pWins = playerSummary?.wins || 0;
+  const cWins = coachSummary?.wins || 0;
+  const diff = pWins - cWins;
+  const clear = discordant > 0 && pValue < MATCHUP_ALPHA;
+  const winner = clear ? (playerOnly > coachOnly ? "player" : "coach") : "tie";
+  const snaps = n || playerSummary?.snaps || 0;
+
+  let summary;
+  if (winner === "player") {
+    summary = `Your play had the edge over ${snaps} snaps (${pWins} to ${cWins}).`;
+  } else if (winner === "coach") {
+    summary = `The coach's call had the edge over ${snaps} snaps (${cWins} to ${pWins}).`;
+  } else if (diff === 0) {
+    summary = `Dead even over ${snaps} snaps (${pWins} each) — too close to call.`;
+  } else {
+    summary = `Too close to call over ${snaps} snaps (${pWins} to ${cWins} is within luck).`;
+  }
+
+  return {
+    winner,
+    tooClose: winner === "tie",
+    snaps,
+    diff,
+    bothWon,
+    bothLost,
+    playerOnly,
+    coachOnly,
+    discordant,
+    pValue,
+    summary,
+  };
 }
 
 // Run both the player's play and the coach's real play over the exact same
 // number of snaps, seeds, spot, and defense. Never tunes outcomes to history.
 export function runSituationMatchup(situation, playerSpec, snaps = COMPARISON_SNAPS) {
   const seeds = comparisonSeeds(snaps);
+  const player = summarizeBatch(situation, playerSpec, seeds);
+  const coach = summarizeBatch(situation, situation.coach.play, seeds);
   return {
     situationId: situation.id,
     snaps: seeds.length,
     seeds,
     defenseName: situationCoverageName(situation),
-    player: summarizeBatch(situation, playerSpec, seeds),
-    coach: summarizeBatch(situation, situation.coach.play, seeds),
+    player,
+    coach,
+    verdict: compareMatchup(player, coach),
   };
 }

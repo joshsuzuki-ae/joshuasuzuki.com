@@ -10,6 +10,7 @@ import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js"
 import {
   COMPARISON_SNAPS,
   REAL_SITUATIONS,
+  compareMatchup,
   comparisonSeeds,
   formatDownDistance,
   judgeSituationPlay,
@@ -103,9 +104,79 @@ test("every situation runs its exact configured coverage and keeps goal-line def
   }
 });
 
+test("coordinator titles match historical season titles", () => {
+  assert.match(situationById("2009-ne-ind-4th-and-2").coach.name, /QB Coach Bill O'Brien/);
+  assert.doesNotMatch(situationById("2009-ne-ind-4th-and-2").coach.name, /OC Bill O'Brien/);
+  assert.match(situationById("sb49-at-the-one").coach.name, /OC Darrell Bevell/);
+  assert.match(situationById("sb34-one-yard-short").coach.name, /OC Les Steckel/);
+  assert.match(situationById("2020-div-henne-4th-and-1").coach.name, /OC Eric Bieniemy/);
+});
+
+test("recordTape: false matches full replay results bit-for-bit", () => {
+  for (const sit of REAL_SITUATIONS) {
+    const opts = situationRunOptions(sit, 701);
+    const withTape = runSandboxPlay(sit.coach.play, opts);
+    const noTape = runSandboxPlay(sit.coach.play, { ...opts, recordTape: false });
+    assert.deepEqual(noTape.result, withTape.result, `${sit.id} result differed with recordTape: false`);
+    assert.ok(withTape.tape.length > 0);
+    assert.equal(noTape.tape.length, 0);
+  }
+});
+
+test("compareMatchup calls close results too close to call and names a winner only beyond luck", () => {
+  const makeSummary = (wins, total, winMask) => ({
+    snaps: total,
+    wins,
+    winRate: wins / total,
+    outcomes: winMask.map((won, i) => ({ seed: 701 + i * 37, won })),
+  });
+
+  // 12 vs 15 out of 24 (within luck even with minimal discordance) -> too close to call
+  const p24 = Array.from({ length: 24 }, (_, i) => i < 12);
+  const c24 = Array.from({ length: 24 }, (_, i) => i < 15);
+  const v24 = compareMatchup(makeSummary(12, 24, p24), makeSummary(15, 24, c24));
+  assert.equal(v24.winner, "tie");
+  assert.equal(v24.tooClose, true);
+  assert.match(v24.summary, /too close to call/i);
+  assert.doesNotMatch(v24.summary, /had the edge/i);
+
+  // Dead even 50 vs 50 out of 100 -> too close to call
+  const pEven = Array.from({ length: 100 }, (_, i) => i < 50);
+  const cEven = Array.from({ length: 100 }, (_, i) => i >= 25 && i < 75);
+  const vEven = compareMatchup(makeSummary(50, 100, pEven), makeSummary(50, 100, cEven));
+  assert.equal(vEven.winner, "tie");
+  assert.equal(vEven.tooClose, true);
+  assert.match(vEven.summary, /too close to call/i);
+
+  // 53 vs 48 out of 100 with 41 discordant snaps -> within luck
+  const pClose = Array.from({ length: 100 }, (_, i) => i < 53);
+  const cClose = Array.from({ length: 100 }, (_, i) => i >= 23 && i < 71);
+  const vClose = compareMatchup(makeSummary(53, 100, pClose), makeSummary(48, 100, cClose));
+  assert.equal(vClose.winner, "tie");
+  assert.equal(vClose.tooClose, true);
+  assert.match(vClose.summary, /too close to call/i);
+
+  // 68 vs 40 out of 100 -> clear player edge
+  const pWin = Array.from({ length: 100 }, (_, i) => i < 68);
+  const cLose = Array.from({ length: 100 }, (_, i) => i < 40);
+  const vWin = compareMatchup(makeSummary(68, 100, pWin), makeSummary(40, 100, cLose));
+  assert.equal(vWin.winner, "player");
+  assert.equal(vWin.tooClose, false);
+  assert.match(vWin.summary, /Your play had the edge/i);
+
+  // 38 vs 66 out of 100 -> clear coach edge
+  const pLose = Array.from({ length: 100 }, (_, i) => i < 38);
+  const cWin = Array.from({ length: 100 }, (_, i) => i < 66);
+  const vCoach = compareMatchup(makeSummary(38, 100, pLose), makeSummary(66, 100, cWin));
+  assert.equal(vCoach.winner, "coach");
+  assert.equal(vCoach.tooClose, false);
+  assert.match(vCoach.summary, /coach's call had the edge/i);
+});
+
 test("runSituationMatchup runs both plays on identical seeds and defense deterministically", () => {
   const sit = situationById("sb58-tom-and-jerry");
   const playerPlay = starterPlays()[0];
+  assert.equal(COMPARISON_SNAPS, 100);
   const seeds = comparisonSeeds(COMPARISON_SNAPS);
   assert.equal(seeds.length, COMPARISON_SNAPS);
   assert.equal(new Set(seeds).size, COMPARISON_SNAPS);
@@ -119,4 +190,5 @@ test("runSituationMatchup runs both plays on identical seeds and defense determi
   assert.ok(a.player.wins >= 0 && a.player.wins <= 8);
   assert.ok(a.coach.wins >= 0 && a.coach.wins <= 8);
   assert.ok(Number.isFinite(a.player.avgYards) && Number.isFinite(a.coach.avgYards));
+  assert.ok(a.verdict && typeof a.verdict.summary === "string" && ["player", "coach", "tie"].includes(a.verdict.winner));
 });
