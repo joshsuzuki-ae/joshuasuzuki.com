@@ -25,10 +25,10 @@ const DOWN = new THREE.Vector3();
 
 // players: "drawn" and motion: "eased" hold the players the world falls back
 // to (drawn in code, moved by eased poses), to compare them with.
-export function createPicture(canvas, { antialias = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false } = {}) {
+export function createPicture(canvas, { antialias = true, small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false } = {}) {
   let world;
   try {
-    world = createWorld(canvas, { antialias, players, motion, calmCrowd, vibrant, cheerCrowd });
+    world = createWorld(canvas, { antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd });
   } catch {
     return null;
   }

@@ -3410,8 +3410,12 @@ function initPicture({ preview = true } = {}) {
     clearTimeout(pictureTimer);
     pictureTimer = 0;
   }
+  const small = Math.min(window.innerWidth, window.innerHeight) < 600;
+  const aaParam = params.get("aa");
   picture = createPicture(canvas, {
-    antialias: params.get("aa") !== "0",
+    antialias: aaParam !== null ? aaParam !== "0" : (window.devicePixelRatio || 1) < 2,
+    small,
+    sidelines: true,
     players: params.get("players") === "drawn" ? "drawn" : undefined,
     motion: params.get("motion") === "eased" ? "eased" : undefined,
   });

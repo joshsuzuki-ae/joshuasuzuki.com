@@ -2726,3 +2726,96 @@ test("stadium cheerCrowd: false skips standing-crowd allocation, painting, and G
   assert.strictEqual(on.lowerOffCheer, on.seatedLower, "default cheerCrowd returns to seated lower crowd texture when cheer drops");
   assert.strictEqual(on.upperOffCheer, on.seatedUpper, "default cheerCrowd returns to seated upper crowd texture when cheer drops");
 });
+
+test("stadium sidelines switch: small defaults sidelines off (QB1 phone), small + sidelines: true keeps benches, people, and bench shadows (First Person phone), desktop stays unchanged", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+  const { rungFor } = await import("../qb/js/gameday/scene.js");
+  const { resolveTheme } = await import("../qb/js/render/teams.js");
+
+  const theme = resolveTheme({ playbook: "mccarthy", seedKey: "sidelines-switch", kickoff: "night" });
+
+  function inspect(opts) {
+    const origDocument = globalThis.document;
+    const makeCtx = () => {
+      const grad = { addColorStop() {} };
+      const noop = () => {};
+      return new Proxy(
+        {
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          measureText: (t) => ({ width: String(t || "").length * 8 }),
+        },
+        {
+          get(target, prop) {
+            return prop in target ? target[prop] : noop;
+          },
+          set(target, prop, value) {
+            target[prop] = value;
+            return true;
+          },
+        }
+      );
+    };
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const c = { width: 0, height: 0, _ctx: null, getContext: () => (c._ctx ||= makeCtx()) };
+        return c;
+      },
+    };
+    try {
+      const scene = new THREE.Scene();
+      const renderer = {
+        capabilities: { getMaxAnisotropy: () => 4 },
+        initTexture() {},
+      };
+      const stadium = createStadium({ scene, renderer, cheerCrowd: false, ...opts });
+      const casters = scene.children.find((o) => o.isMesh && o.castShadow && o.customDepthMaterial);
+      const chainGroup = scene.children.find((o) => o.isGroup && o.children.length === 1 && o.children[0].isMesh && o.children[0].renderOrder === -1);
+      assert.ok(casters, "shadow caster mesh added to scene");
+      assert.ok(chainGroup, "sidelines mesh added to scene");
+      const sidelinesMesh = chainGroup.children[0];
+      const sticksOnlyIndices = sidelinesMesh.geometry.index.count;
+
+      stadium.setTheme(theme, { key: "" });
+      stadium.setSnap({ los: 40, togo: 10, down: 1 });
+      const afterSnapIndices = sidelinesMesh.geometry.index.count;
+      return {
+        casterIndices: casters.geometry.index.count,
+        sticksOnlyIndices,
+        afterSnapIndices,
+      };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const desktop = inspect({ small: false });
+  const qb1Phone = inspect({ small: true });
+  const fpPhone = inspect({ small: true, sidelines: true });
+  const noSidelinesDesktop = inspect({ small: false, sidelines: false });
+
+  assert.equal(qb1Phone.afterSnapIndices, qb1Phone.sticksOnlyIndices, "QB1 phone (small: true, default sidelines) skips sideline benches and people");
+  assert.ok(qb1Phone.casterIndices < desktop.casterIndices, "QB1 phone skips bench shadow casters");
+  assert.equal(fpPhone.afterSnapIndices, desktop.afterSnapIndices, "First Person phone (small: true, sidelines: true) builds full sideline benches and people");
+  assert.ok(fpPhone.afterSnapIndices > fpPhone.sticksOnlyIndices, "First Person phone adds sideline benches and people beyond the sticks");
+  assert.equal(fpPhone.casterIndices, desktop.casterIndices, "First Person phone keeps bench shadow casters");
+  assert.equal(noSidelinesDesktop.afterSnapIndices, noSidelinesDesktop.sticksOnlyIndices, "explicit sidelines: false disables benches and people even when small: false");
+  assert.equal(noSidelinesDesktop.casterIndices, qb1Phone.casterIndices, "explicit sidelines: false skips bench shadow casters");
+
+  // Verify rung 0 phone vs desktop savings stay exact.
+  const desktopRung = rungFor(0, false);
+  const phoneRung = rungFor(0, true);
+  assert.equal(desktopRung.shadow, 2048);
+  assert.equal(desktopRung.second, true);
+  assert.equal(desktopRung.gear, true);
+  assert.equal(desktopRung.near, 8);
+  assert.equal(phoneRung.shadow, 1024);
+  assert.equal(phoneRung.second, false);
+  assert.equal(phoneRung.gear, false);
+  assert.equal(phoneRung.near, 4);
+  assert.equal(phoneRung.sidelines, true);
+});

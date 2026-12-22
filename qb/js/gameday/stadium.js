@@ -1750,7 +1750,7 @@ function columnOf(people, n) {
   };
 }
 
-export function createStadium({ scene, renderer, small, calmCrowd = false, vibrant = false, cheerCrowd = true }) {
+export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true }) {
   const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -2163,7 +2163,7 @@ export function createStadium({ scene, renderer, small, calmCrowd = false, vibra
   const pylonsAt = (far) => pylonBoxes.filter((b) => b.y > 50 === far).map(still);
   const farPostShade = castPart(postBox(110), goalpost(true).map((g) => [g, 0]));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, 99.9, 110.1, 0.5), pylonsAt(true));
-  if (!small) castPart(boxAround(benchX(-1) - 0.3, benchX(1) + 0.3, TEAM_AREA.from, TEAM_AREA.to, 0.6), [-1, 1].flatMap((side) => BENCHES.map((b) => still({ x: benchX(side), y: b.y, z: 0.5, sx: 0.42, sy: b.long, sz: 0.05 }))));
+  if (hasSidelines) castPart(boxAround(benchX(-1) - 0.3, benchX(1) + 0.3, TEAM_AREA.from, TEAM_AREA.to, 0.6), [-1, 1].flatMap((side) => BENCHES.map((b) => still({ x: benchX(side), y: b.y, z: 0.5, sx: 0.42, sy: b.long, sz: 0.05 }))));
   const stickShade = castPart(new THREE.Box3(), Object.entries({ back: "back", front: "front", nearFront: "front", marker: "marker", nearMarker: "marker" }).flatMap(([name, kind]) =>
     stickBoxes(kind).filter((b) => b[4]).map(([size, z]) => [new THREE.BoxGeometry(...size).translate(0, 0, z), STICK_SLOTS[name]])));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, -10.1, 0.1, 0.5), pylonsAt(false));
@@ -2363,7 +2363,7 @@ export function createStadium({ scene, renderer, small, calmCrowd = false, vibra
       const key = `${teamKey}|${snap.los}|${snap.togo}|${snap.down}`;
       if (key === snapKey) return;
       snapKey = key;
-      if (teams && !small) setPeople(snap);
+      if (teams && hasSidelines) setPeople(snap);
       const at = chainSpots(snap);
       sticks.back.position.set(at.x, at.back, 0);
       sticks.front.position.set(at.x, at.front, 0);
