@@ -436,6 +436,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         completeSnap(pending);
         return;
       }
+      if (ui.playPostFilmBeforeGrade && ui.createPostFilm) {
+        const postFilm = ui.createPostFilm(st, { missTapeT: app.frames.length * DT });
+        if (postFilm) {
+          completeSnap(pending, postFilm);
+          return;
+        }
+      }
       if (st && st.result && st.result.kind === "run" && st.run) st.runAwaitingFilm = true;
       pending.then(() => app.state === st && completeSnap());
       return;
@@ -443,7 +450,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     completeSnap();
   }
 
-  function completeSnap(pendingAnalysis = null) {
+  function completeSnap(pendingAnalysis = null, prebuiltPostFilm = null) {
     // A delay of game in Daily replays the down five yards back instead of
     // using up one of the five snaps (Situations enforces NFL delay rules via
     // situations-flow.js).
@@ -456,7 +463,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
     };
     const keyText = keyLine(s);
-    let postFilm = null;
+    let postFilm = prebuiltPostFilm;
     const settle = () => {
       const record = () => {
         const entry = recordSnap(app.game, app.scenario, s);
@@ -496,6 +503,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
           if (app.state !== s) return;
           if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
           settle();
+          ui.refresh();
         });
         return;
       }
@@ -509,8 +517,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       s.runAwaitingFilm = false;
       app.runFilm = createRunFilm(s);
       app.afterFilm = runSettle;
-    } else if (ui.createPostFilm) {
-      postFilm = ui.createPostFilm(s, { missTapeT: app.frames.length * DT });
+    } else if (postFilm || ui.createPostFilm) {
+      postFilm = postFilm || ui.createPostFilm(s, { missTapeT: app.frames.length * DT });
       if (postFilm) {
         app.runFilm = postFilm;
         app.afterFilm = runSettle;

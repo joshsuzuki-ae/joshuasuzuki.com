@@ -5712,5 +5712,365 @@ test("drawn ball in First Person incompletion replay stays with the pass and end
   }
 });
 
+test("First Person incompletion tail starts at the miss when the grade arrives before, during, or after the extra time", async () => {
+  const [
+    { createGame, startSnap, buildScenario, snapSetup },
+    { KNOBS },
+    { CENTER_X },
+    { createRng },
+    { DT, command, step, keyAtSnap },
+    { analyzeSnap },
+    { createGameEvents },
+    { createTendencies },
+    { createSnapFlow },
+    { INCOMPLETION_TAIL_SEC, createIncompleteTail },
+  ] = await Promise.all([
+    sim("game.js"),
+    sim("knobs.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("engine.js"),
+    sim("oracle.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+    load("js/app/snap-flow.js"),
+    fp("incompletion-tail.js"),
+  ]);
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  // Pick a deterministic seed that produces a clean downfield incompletion.
+  let chosen = null;
+  const throwTypes = ["bullet", "touch", "lob"];
+  for (let seed = 2000; seed < 2150 && !chosen; seed++) {
+    const g = createGame("daily", KNOBS, {
+      dateKey: "2026-12-23",
+      playbook: "reid",
+      asyncAnalyze: true,
+      prebuilt: { scenarios: [], weather: null },
+      snapOptions: OPTIONS,
+    });
+    const sc = buildScenario(createRng(seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+    const s = startSnap(g, sc);
+    command(s, { type: "set" });
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      step(s, DT);
+    }
+    if (s.phase !== "live") continue;
+    const rec = s.receivers.find((p) => p.readNum === (seed % 3) + 1) || s.receivers[seed % s.receivers.length];
+    if (!rec) continue;
+    const when = (s.drop.setTime || 0.9) + (seed % 3) * 0.25;
+    const throwType = throwTypes[seed % 3];
+    let acted = false;
+    for (let i = 0; i < 60 * 10 && s.phase !== "dead"; i++) {
+      if (!acted && s.phase === "live" && s.t >= when) {
+        acted = true;
+        command(s, { type: "look", x: rec.x, y: rec.y });
+        command(s, { type: "throw", id: rec.id, throwType });
+      }
+      step(s, DT);
+    }
+    if (s.phase === "dead" && s.result && s.result.kind === "incomplete" && s.ball && Math.hypot(s.ball.x - s.qb.x, s.ball.y - s.qb.y) > 6) {
+      const realAnalysis = analyzeSnap({ ...snapSetup(g, sc), playerEyes: false });
+      chosen = { seed, recId: rec.id, when, throwType, realAnalysis };
+    }
+  }
+  assert.ok(chosen, "found deterministic downfield incompletion seed");
+
+  async function runScenario(timing, { useCallsPromise = false, playPostFilmBeforeGrade = true } = {}) {
+    const game = createGame("daily", KNOBS, {
+      dateKey: "2026-12-23",
+      playbook: "reid",
+      asyncAnalyze: true,
+      prebuilt: { scenarios: [], weather: null },
+      snapOptions: OPTIONS,
+    });
+    const sc = buildScenario(createRng(chosen.seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+    let resolveGrade = null;
+    if (timing === "before") {
+      sc.analysis = chosen.realAnalysis;
+      sc.analysisPromise = null;
+    } else if (!useCallsPromise) {
+      sc.analysis = null;
+      sc.analysisPromise = new Promise((r) => {
+        resolveGrade = r;
+      });
+    } else {
+      sc.analysis = chosen.realAnalysis;
+      sc.analysisPromise = null;
+    }
+
+    const s = startSnap(game, sc);
+    if (useCallsPromise) {
+      s.callsAnalysisPromise = new Promise((r) => {
+        resolveGrade = r;
+      });
+    }
+
+    const app = {
+      game,
+      scenario: sc,
+      state: s,
+      recorded: false,
+      frames: [],
+      lastPhase: "presnap",
+      runFilm: null,
+      afterFilm: null,
+      replay: null,
+      loopReplay: null,
+      lastEntry: null,
+      huddle: false,
+      flow: null,
+      keying: false,
+      mem: null,
+    };
+
+    let createPostFilmCount = 0;
+    let onFilmEndCount = 0;
+    let onFilmEndEntry = undefined;
+    let onFilmEndSkipped = undefined;
+    let lowerThirdCount = 0;
+    let refreshAfterSettle = 0;
+    let settledSeen = false;
+    let clockMs = 0;
+    const clock = { now: () => clockMs, later: () => 0, cancel: () => {} };
+
+    const flow = createSnapFlow({
+      app,
+      events: createGameEvents(),
+      oracle: null,
+      prefs: {},
+      savePrefs: () => {},
+      tendencies: createTendencies(null),
+      dateKey: "2026-12-23",
+      clock,
+      ui: {
+        refresh: () => {
+          if (settledSeen) refreshAfterSettle++;
+        },
+        closeMenu: () => {},
+        loading: () => {},
+        loaded: () => {},
+        gameReady: () => {},
+        summary: () => {},
+        snapStarting: () => {},
+        snapStarted: () => {},
+        bark: () => {},
+        banner: () => {},
+        shake: () => {},
+        cheer: () => {},
+        lowerThird: () => {
+          lowerThirdCount++;
+          settledSeen = true;
+        },
+        dots: () => {},
+        playRunBeforeGrade: true,
+        playPostFilmBeforeGrade,
+        createPostFilm: (st, meta) => {
+          createPostFilmCount++;
+          return createIncompleteTail(st, meta);
+        },
+        onFilmEnd: (_st, skipped) => {
+          onFilmEndCount++;
+          onFilmEndEntry = app.lastEntry;
+          onFilmEndSkipped = skipped;
+        },
+      },
+    });
+
+    const deliverGrade = async () => {
+      if (!resolveGrade) return;
+      const done = resolveGrade;
+      resolveGrade = null;
+      if (useCallsPromise) {
+        s.calledKey = sc.analysis;
+        s.analysis = keyAtSnap(s, chosen.realAnalysis);
+        s.callsAnalysisPromise = null;
+      } else {
+        sc.analysis = chosen.realAnalysis;
+        s.analysis = keyAtSnap(s, chosen.realAnalysis);
+      }
+      done(chosen.realAnalysis);
+      await flushMicrotasks();
+    };
+
+    const tickOne = () => {
+      clockMs += DT * 1000;
+      flow.tick(DT, clockMs);
+    };
+
+    command(s, { type: "set" });
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      tickOne();
+    }
+    assert.equal(s.phase, "live", `${timing}: snap started`);
+    const rec = s.byId[chosen.recId];
+    assert.ok(rec, `${timing}: receiver exists`);
+    let thrown = false;
+    for (let i = 0; i < 60 * 10 && s.phase !== "dead"; i++) {
+      if (!thrown && s.phase === "live" && s.t >= chosen.when) {
+        thrown = true;
+        command(s, { type: "look", x: rec.x, y: rec.y });
+        command(s, { type: "throw", id: rec.id, throwType: chosen.throwType });
+      }
+      tickOne();
+    }
+
+    assert.equal(s.phase, "dead", `${timing}: snap reached miss`);
+    assert.equal(s.result.kind, "incomplete", `${timing}: snap is an incompletion`);
+    const missFrames = app.frames.length;
+    const missBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    const snapPos = (list) => list.map((p) => ({ id: p.id, x: p.x, y: p.y }));
+    const atMiss = {
+      runFilmActive: !!app.runFilm,
+      tailActive: !!(s.incompleteTail && s.incompleteTail.active),
+      createPostFilmCount,
+      onFilmEndCount,
+      hasEntry: !!app.lastEntry,
+    };
+
+    if (!playPostFilmBeforeGrade) {
+      return { atMiss, deliverGrade, tickOne, app, s, getCounts: () => ({ createPostFilmCount, onFilmEndCount, lowerThirdCount }) };
+    }
+
+    // Tail must start immediately at the miss for all 3 grade arrival timings.
+    assert.equal(atMiss.runFilmActive, true, `${timing}: tail film starts immediately at the miss`);
+    assert.equal(atMiss.tailActive, true, `${timing}: incompleteTail is active at the miss`);
+    assert.equal(atMiss.createPostFilmCount, 1, `${timing}: post-film created once at the miss`);
+    assert.equal(atMiss.onFilmEndCount, 0, `${timing}: does not cut to All-22 before the tail plays`);
+    assert.equal(atMiss.hasEntry, false, `${timing}: does not settle before the tail finishes`);
+
+    const tailStepsExpected = Math.round(INCOMPLETION_TAIL_SEC / DT);
+    let tailTicks = 0;
+    let prevBall = { ...missBall };
+    let maxStepJump = 0;
+    let gradeDeliveredDuring = false;
+
+    while (app.runFilm && tailTicks < 200) {
+      if (timing === "during" && tailTicks === 30) {
+        await deliverGrade();
+        gradeDeliveredDuring = true;
+        // Delivering the grade mid-tail must NOT restart the tail, cut early, or jump the ball back.
+        assert.equal(createPostFilmCount, 1, "during: grade arrival mid-tail does not recreate tail");
+        assert.equal(onFilmEndCount, 0, "during: grade arrival mid-tail does not cut to All-22 early");
+        assert.equal(!!app.runFilm, true, "during: tail keeps playing after mid-tail grade arrival");
+        assert.equal(app.lastEntry, null, "during: result waits for the tail to finish");
+      }
+      if (timing === "skip-after" && tailTicks === 20) {
+        assert.equal(flow.skipFilm(), true, "skip-after: skipFilm completes pending tail");
+        break;
+      }
+      tickOne();
+      tailTicks++;
+      const stepDist = Math.hypot(s.ball.x - prevBall.x, s.ball.y - prevBall.y, s.ball.z - prevBall.z);
+      if (stepDist > maxStepJump) maxStepJump = stepDist;
+      prevBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    }
+
+    assert.equal(app.runFilm, null, `${timing}: tail finished`);
+    assert.equal(s.incompleteTail.active, false, `${timing}: incompleteTail marked inactive after finish`);
+    assert.equal(createPostFilmCount, 1, `${timing}: post-film still created only once`);
+    assert.equal(onFilmEndCount, 1, `${timing}: onFilmEnd fires exactly once after tail`);
+    assert.equal(app.frames.length - missFrames, tailStepsExpected, `${timing}: recorded all ${tailStepsExpected} tail frames exactly once`);
+    if (timing === "during") assert.equal(gradeDeliveredDuring, true, "during: delivered grade mid-tail");
+    if (timing !== "skip-after") {
+      assert.equal(tailTicks, tailStepsExpected, `${timing}: tail ran full ${tailStepsExpected} ticks`);
+      assert.ok(maxStepJump < 1.2, `${timing}: ball carried on smoothly without jumping back (max step=${maxStepJump.toFixed(3)})`);
+    }
+
+    const endBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    const endOff = snapPos(s.offense);
+    const endDef = snapPos(s.defense);
+    const endFrames = app.frames.length;
+
+    if (timing === "before" || timing === "during") {
+      assert.ok(onFilmEndEntry, `${timing}: grade was already settled when All-22 opened`);
+      assert.ok(app.lastEntry, `${timing}: lastEntry populated immediately at tail end`);
+      assert.equal(lowerThirdCount, 1, `${timing}: lowerThird called once`);
+    } else {
+      assert.equal(onFilmEndEntry, null, `${timing}: waits for late grade after tail ends`);
+      assert.equal(app.lastEntry, null, `${timing}: lastEntry still null while awaiting late grade`);
+      assert.equal(onFilmEndSkipped, timing === "skip-after", `${timing}: onFilmEnd reports skipped flag accurately`);
+
+      // Wait ~0.33s while grade is still pending: ball & players stay put, no tail restart.
+      for (let i = 0; i < 20; i++) tickOne();
+      assert.equal(app.runFilm, null, `${timing}: no tail restart while awaiting grade`);
+      assert.equal(app.lastEntry, null, `${timing}: still awaiting late grade`);
+
+      // Now the late grade arrives after the tail has already ended.
+      await deliverGrade();
+      assert.ok(app.lastEntry, `${timing}: settles immediately when late grade resolves`);
+      assert.equal(app.runFilm, null, `${timing}: late grade arrival does NOT replay tail`);
+      assert.equal(createPostFilmCount, 1, `${timing}: late grade arrival does NOT recreate post-film`);
+      assert.equal(onFilmEndCount, 1, `${timing}: onFilmEnd does NOT fire a second time`);
+      assert.equal(lowerThirdCount, 1, `${timing}: lowerThird fires once`);
+      assert.ok(refreshAfterSettle >= 1, `${timing}: ui.refresh fires when late grade settles`);
+      assert.equal(app.frames.length, endFrames, `${timing}: no duplicate frames appended after late grade`);
+
+      // Ball and every player remain at their end-of-tail resting positions (no jump back to miss).
+      assert.ok(
+        Math.hypot(s.ball.x - endBall.x, s.ball.y - endBall.y, s.ball.z - endBall.z) < 1e-6,
+        `${timing}: ball stays on turf after late grade (no jump back to miss)`
+      );
+      for (let i = 0; i < endOff.length; i++) {
+        assert.ok(
+          Math.hypot(s.offense[i].x - endOff[i].x, s.offense[i].y - endOff[i].y) < 1e-6,
+          `${timing}: offense ${endOff[i].id} stays at end-of-tail spot`
+        );
+      }
+      for (let i = 0; i < endDef.length; i++) {
+        assert.ok(
+          Math.hypot(s.defense[i].x - endDef[i].x, s.defense[i].y - endDef[i].y) < 1e-6,
+          `${timing}: defense ${endDef[i].id} stays at end-of-tail spot`
+        );
+      }
+    }
+
+    return { entry: app.lastEntry, endBall, endOff, endDef, endFrames };
+  }
+
+  const resBefore = await runScenario("before");
+  const resDuring = await runScenario("during");
+  const resAfter = await runScenario("after");
+  const resSkipAfter = await runScenario("skip-after");
+  const resCallsAfter = await runScenario("after", { useCallsPromise: true });
+
+  // Every arrival timing must record the exact same grade, tape length, and resting ball/player state.
+  for (const [label, res] of [
+    ["during", resDuring],
+    ["after", resAfter],
+    ["skip-after", resSkipAfter],
+    ["calls-after", resCallsAfter],
+  ]) {
+    assert.equal(res.entry.grade.play, resBefore.entry.grade.play, `${label}: play grade matches pre-graded snap`);
+    assert.equal(res.entry.grade.label, resBefore.entry.grade.label, `${label}: grade label matches pre-graded snap`);
+    assert.equal(res.entry.result.kind, resBefore.entry.result.kind, `${label}: result kind matches`);
+    assert.equal(res.entry.result.why, resBefore.entry.result.why, `${label}: result why matches`);
+    assert.equal(res.entry.keyLine, resBefore.entry.keyLine, `${label}: keyLine matches`);
+    assert.equal(res.endFrames, resBefore.endFrames, `${label}: total taped frames match`);
+    assert.ok(
+      Math.hypot(res.endBall.x - resBefore.endBall.x, res.endBall.y - resBefore.endBall.y, res.endBall.z - resBefore.endBall.z) < 1e-6,
+      `${label}: resting turf ball position matches`
+    );
+  }
+
+  // Opt-in isolation: without playPostFilmBeforeGrade (QB1), pending analysis still waits before completeSnap.
+  const legacy = await runScenario("after", { playPostFilmBeforeGrade: false });
+  assert.equal(legacy.atMiss.runFilmActive, false, "without playPostFilmBeforeGrade, tail waits for pending analysis");
+  assert.equal(legacy.atMiss.createPostFilmCount, 0, "without playPostFilmBeforeGrade, post-film is not created early");
+  await legacy.deliverGrade();
+  assert.equal(legacy.getCounts().createPostFilmCount, 1, "legacy path creates post-film only after pending resolves");
+
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.ok(fpMain.includes("playPostFilmBeforeGrade: true"), "First Person opts into playPostFilmBeforeGrade");
+  assert.ok(!qb1Main.includes("playPostFilmBeforeGrade"), "QB1 does not opt into playPostFilmBeforeGrade");
+  assert.ok(!qb1Main.includes("createPostFilm"), "QB1 does not attach createPostFilm");
+});
+
 
 

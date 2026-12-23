@@ -431,6 +431,7 @@ const flow = createSnapFlow({
       } else showLowerThird(entry);
     },
     playRunBeforeGrade: true,
+    playPostFilmBeforeGrade: true,
     createPostFilm(s, meta) {
       return createIncompleteTail(s, meta);
     },
