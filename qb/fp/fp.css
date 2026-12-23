@@ -232,6 +232,10 @@ body.fp {
   white-space: nowrap;
 }
 
+.fp-yd-tag[hidden] {
+  display: none;
+}
+
 .fp-yardage[data-tone="first"] {
   --yd-accent: #ffd814;
 }

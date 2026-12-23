@@ -97,12 +97,9 @@ function buildOutput({ yards, rawYards, spotY, x, los, togo, final, kind, td, fi
     } else if (spotY >= GOAL_OPP) {
       tone = "td";
       tag = "2-PT GOOD";
-    } else if (yards < 0) {
-      tone = "loss";
-      tag = "LOSS";
-    } else if (yards === 0) {
+    } else if (yards <= 0) {
       tone = "neutral";
-      tag = "NO GAIN";
+      tag = "";
     }
   } else if (isTd) {
     tone = "td";
@@ -113,6 +110,9 @@ function buildOutput({ yards, rawYards, spotY, x, los, togo, final, kind, td, fi
   } else if (final && kind === "sack") {
     tone = "loss";
     tag = "SACK";
+  } else if (!final && yards <= 0) {
+    tone = "neutral";
+    tag = "";
   } else if (yards < 0) {
     tone = "loss";
     tag = "LOSS";

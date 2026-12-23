@@ -3385,7 +3385,7 @@ function showPreview() {
 const deadOverlay = createStateOverlay();
 const sidelineOverlay = createStateOverlay();
 
-const ydCache = { shown: false, theme: null, text: "", unit: "", tag: "", tone: "", final: false };
+const ydCache = { shown: false, theme: null, text: "", unit: "", tag: null, tone: "", final: false };
 
 function currentYardage(s, ds, isReplaying, activeTape) {
   if (!s || !overlay.hidden) return null;
@@ -3428,6 +3428,7 @@ function syncYardage(yd) {
   }
   if (ydCache.tag !== yd.tag) {
     ydTagEl.textContent = yd.tag;
+    ydTagEl.hidden = !yd.tag;
     ydCache.tag = yd.tag;
   }
   if (ydCache.tone !== yd.tone) {

@@ -4549,8 +4549,13 @@ test("First Person yardage counter: appears at catch or QB takeoff, climbs smoot
 
   const yacBack = yardageState(mkState({ phase: "yac", carrier: "o_X", wr: { x: 38, y: 23.0 } }));
   assert.equal(yacBack.text, "-2");
-  assert.equal(yacBack.tag, "LOSS");
-  assert.equal(yacBack.tone, "loss");
+  assert.equal(yacBack.tag, "");
+  assert.equal(yacBack.tone, "neutral");
+
+  const yacLossFinal = yardageState(mkState({ phase: "dead", carrier: "o_X", wr: { x: 38, y: 23.0 }, result: { kind: "complete", catcher: "o_X", yards: -2 } }));
+  assert.equal(yacLossFinal.text, "-2");
+  assert.equal(yacLossFinal.tag, "LOSS");
+  assert.equal(yacLossFinal.tone, "loss");
 
   const yacDead = yardageState(mkState({ phase: "dead", carrier: "o_X", wr: { x: 38, y: 36.4 }, result: { kind: "complete", catcher: "o_X", yards: 11.4 } }));
   assert.equal(yacDead.text, "+11");
@@ -4602,10 +4607,30 @@ test("First Person yardage counter: appears at catch or QB takeoff, climbs smoot
   assert.equal(scramLive.final, false);
 
   // Live called run (runFilm): clamps overshoot and reaches 0 cleanly on a 0-yard run (run-film stops at los - 0.5).
+  const runBack = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 25.0 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
+  assert.equal(runBack.text, "-5");
+  assert.equal(runBack.tag, "", "no GAIN or LOSS word while live runner is still behind LOS");
+  assert.equal(runBack.tone, "neutral", "plain color while live runner is still behind LOS");
+
+  const runCross = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 31.2 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
+  assert.equal(runCross.text, "+1");
+  assert.equal(runCross.tag, "GAIN", "GAIN tag appears once runner crosses LOS");
+  assert.equal(runCross.tone, "gain");
+
   const runZero = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 29.5 }, result: { kind: "run", yards: 0 } }), { runFilm: {} });
   assert.equal(runZero.text, "0");
-  assert.equal(runZero.tag, "NO GAIN");
+  assert.equal(runZero.tag, "");
   assert.equal(runZero.tone, "neutral");
+
+  const runZeroFinal = yardageState(mkState({ los: 30, phase: "dead", carrier: "o_RB", qb: { y: 26 }, rb: { y: 30 }, result: { kind: "run", yards: 0 } }));
+  assert.equal(runZeroFinal.text, "0");
+  assert.equal(runZeroFinal.tag, "NO GAIN");
+  assert.equal(runZeroFinal.tone, "neutral");
+
+  const runLossFinal = yardageState(mkState({ los: 30, phase: "dead", carrier: "o_RB", qb: { y: 26 }, rb: { y: 27 }, result: { kind: "run", yards: -3 } }));
+  assert.equal(runLossFinal.text, "-3");
+  assert.equal(runLossFinal.tag, "LOSS");
+  assert.equal(runLossFinal.tone, "loss");
 
   const runOvershoot = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 36.8 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
   assert.equal(runOvershoot.text, "+6", "clamps RB braking overshoot to exact run result");
@@ -4771,6 +4796,10 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
           film.step(DT);
           const yd = yardageState(s, { runFilm: film });
           assert.ok(yd, "yardage visible during runFilm");
+          if (yd.yards <= 0) {
+            assert.equal(yd.tone, "neutral", "live runner behind/at LOS uses plain neutral color");
+            assert.equal(yd.tag, "", "live runner behind/at LOS shows no GAIN or LOSS word");
+          }
           if (lastLive !== null) assert.ok(Math.abs(yd.yards - lastLive) <= 1, `runFilm yardage climbs without jumps (${lastLive} -> ${yd.yards})`);
           lastLive = yd.yards;
         }
