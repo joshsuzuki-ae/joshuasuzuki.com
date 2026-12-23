@@ -1,0 +1,245 @@
+/* The quarterback comparison on the Daily's summary screen. Loaded by
+   js/ui/comparison.js; uses the tokens from styles.css. */
+
+.modal.summary {
+  width: min(920px, 100%);
+}
+
+.comp {
+  margin-top: var(--s4);
+  padding-top: var(--s1);
+  border-top: 1px solid var(--line);
+}
+
+.comp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.comp-card {
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.modal .comp-card p {
+  margin: 0;
+  line-height: 1.35;
+}
+
+.comp-when {
+  color: var(--muted);
+  font: 700 var(--t-xs) / 1.2 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.comp-when span {
+  color: var(--faint);
+  letter-spacing: 0.04em;
+}
+
+.modal .comp-card .comp-name {
+  margin-top: var(--s1);
+  font: 900 var(--t-xl) / 1.1 var(--font);
+  letter-spacing: -0.02em;
+}
+
+.modal .comp-card .comp-why {
+  margin-top: var(--s1);
+  color: var(--text);
+  font-size: var(--t-sm);
+}
+
+.comp-grid.single {
+  grid-template-columns: 1fr;
+}
+
+.comp-grid.single .comp-key,
+.comp-grid.single .comp-rows {
+  max-width: 560px;
+}
+
+.modal .comp-start {
+  margin: var(--s2) 0 0;
+  color: var(--muted);
+  font-size: var(--t-sm);
+}
+
+.modal .comp-card .comp-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  margin-top: var(--s3);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.comp-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.comp-key .comp-dot {
+  position: static;
+  transform: none;
+  flex: none;
+}
+
+.comp-scale {
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.comp-rows {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+
+.modal .comp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(64px, 1fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: var(--s2);
+  padding: 3px 0;
+  font-size: var(--t-xs);
+  line-height: 1.25;
+}
+
+.modal .comp-row.lead {
+  margin-bottom: 4px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.comp-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-track {
+  position: relative;
+  height: 14px;
+}
+
+.comp-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--surface-3);
+}
+
+.comp-track::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 1px;
+  height: 8px;
+  background: var(--line-2);
+}
+
+.comp-dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.comp-dot.you {
+  background: var(--accent);
+  z-index: 1;
+}
+
+.comp-dot.you.none {
+  background: transparent;
+  border: 1px dashed var(--faint);
+}
+
+/* A ring, a little larger than the player's dot, so both show when they meet. */
+.comp-dot.qb {
+  width: 13px;
+  height: 13px;
+  background: transparent;
+  border: 2px solid var(--text);
+}
+
+.comp-facts {
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.comp-facts b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.comp-row.solo .comp-facts {
+  color: var(--faint);
+}
+
+.modal .comp-card .comp-next,
+.modal .comp-card .comp-note {
+  margin-top: var(--s2);
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+.comp-how p {
+  color: var(--muted);
+  font-size: var(--t-sm);
+  margin: 0 0 var(--s2);
+}
+
+.modal .comp-credit {
+  margin: var(--s2) 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* The summary is taller with the comparison in it: on a laptop the actions
+   stay in reach at the bottom while the rest scrolls. */
+@media (min-width: 761px) {
+  .modal.summary .cta {
+    position: sticky;
+    bottom: calc(-1 * var(--s4));
+    margin: var(--s3) calc(-1 * var(--s5)) calc(-1 * var(--s4));
+    padding: var(--s3) var(--s5) var(--s4);
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    z-index: 2;
+  }
+}
+
+@media (max-width: 760px) {
+  .comp-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 420px) {
+  .comp-card {
+    padding: var(--s3);
+  }
+  .modal .comp-row {
+    grid-template-columns: minmax(0, 1.1fr) minmax(52px, 0.7fr) minmax(0, 1.15fr);
+    gap: 6px;
+  }
+}

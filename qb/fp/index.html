@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; font-src 'self'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="robots" content="noindex" />
+    <title>QB1: first person</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b162a" />
+    <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
+    <script
+      src="/dir-boot.js?v=1"
+      data-css="../styles.css?v=4 ./fp.css?v=9 ./broadcast.css?v=1"
+      data-main="./js/main.js?v=7"
+      data-preload="./js/main.js?v=7 ./js/broadcast.js ./js/situation-words.js ./js/picture.js ./js/view.js ./js/line.js ./js/pocket.js ../js/app/snap-flow.js ../js/app/situations-flow.js ../js/ui/situations-ui.js ./js/perf.js ./js/eyes.js ./js/play-card.js ../js/gameday/world.js ../js/gameday/scene.js ../js/gameday/vendor/three.module.min.js ../js/sim/engine.js ../js/sim/game.js ../js/sim/offense.js ../js/sim/defense.js ../js/sim/coverage.js ../js/sim/rush.js ../js/sim/ball.js ../js/sim/routes.js ../js/sim/players.js ../js/sim/grading.js ../js/sim/oracle.js"
+    ></script>
+  </head>
+  <body class="fp">
+    <div class="fp-stage" data-stage>
+      <canvas data-canvas aria-label="The field from the quarterback's eyes"></canvas>
+
+      <!-- The rush at the edge of his vision. -->
+      <div class="fp-edge left" data-edge-left aria-hidden="true"></div>
+      <div class="fp-edge right" data-edge-right aria-hidden="true"></div>
+      <div class="fp-edge back" data-edge-back aria-hidden="true"></div>
+
+      <!-- Labels over players' helmets. -->
+      <div class="fp-marks" data-marks aria-hidden="true"></div>
+
+      <!-- The inside of his helmet: the brow and the ear pads (shading, in fp.css) and two facemask bars. The
+           upper bar runs below his tackles' knees at the line, and the pads are thin, so neither sits on the
+           men at the edges. The bars are too near his eyes to be sharp, so each is drawn a few times,
+           thinner and darker toward its middle: no filter, which would be worked out again over every frame. -->
+      <svg class="fp-helmet" data-helmet viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <g id="fp-bar">
+            <path d="M-4,77 Q50,85 104,77" />
+            <path d="M-4,85.8 Q50,99.6 104,85.8" />
+          </g>
+        </defs>
+        <g class="fp-bars">
+          <use class="b1" href="#fp-bar" />
+          <use class="b2" href="#fp-bar" />
+          <use class="b3" href="#fp-bar" />
+          <use class="b4" href="#fp-bar" />
+          <use class="b5" href="#fp-bar" />
+          <use class="shine" href="#fp-bar" y="-0.7" />
+        </g>
+      </svg>
+
+      <div class="fp-topbar">
+        <div class="scorebug" data-hud-tl hidden></div>
+        <div class="fp-top-right">
+          <div class="clockbug" data-hud-tr hidden></div>
+          <button class="fp-menu-btn" type="button" data-menu aria-label="Menu and settings">Menu</button>
+        </div>
+      </div>
+
+      <div class="banner" data-hud-center hidden></div>
+      <div class="toast" data-bark hidden></div>
+      <div class="fp-sideline-card" data-sit-board hidden aria-live="polite"></div>
+      <div class="fp-play" data-play hidden role="region" aria-label="Play diagram"></div>
+      <div class="fp-choice" data-choice hidden>
+        <button class="up" type="button" data-move="climb">Step up <kbd>↑</kbd></button>
+        <button class="left" type="button" data-move="left"><kbd>←</kbd> Left</button>
+        <button class="right" type="button" data-move="right">Right <kbd>→</kbd></button>
+        <button class="down" type="button" data-move="run">Run <kbd>R</kbd></button>
+      </div>
+      <div class="radio" data-radio hidden aria-live="polite">
+        <span class="radio-src"><span class="radio-dot" aria-hidden="true"></span><span data-radio-meta>Coordinator</span></span>
+        <p class="radio-text" data-radio-text></p>
+      </div>
+      <div class="tape-caption" data-tape hidden></div>
+      <div class="lower-third" data-lower hidden></div>
+      <aside class="fp-side" data-panel hidden></aside>
+      <div class="fp-all22" data-all22 hidden role="region" aria-label="Post-play All-22 replay"></div>
+      <div class="fp-bottom" data-bottom>
+        <div class="dock" data-actions></div>
+      </div>
+      <pre class="fp-perf" data-perf hidden></pre>
+    </div>
+
+    <div class="overlay" data-overlay>
+      <div class="tv">
+        <div class="tv-third tv-loading" role="status">
+          <p class="tv-tag"><b>QB1</b> First Person</p>
+          <p class="tv-wait">Setting the field…</p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "protectionCalls": [
+    ["mcvay", "2026-12-03", "leakShot"],
+    ["mcvay", "2026-12-13", "leakShot"],
+    ["johnson", "2026-12-17", "paBoot"]
+  ],
+  "differentMike": ["mcvay", "2026-12-03", "leakShot"],
+  "firstPersonKeyless": ["2026-12-23", "2027-01-28"],
+  "parityDays": ["2026-12-01", "2026-12-02"],
+  "audibleUnstudied": ["johnson", "2026-12-01",3,"verts"],
+  "failsUnderOptions": [
+    ["2026-12-12", "johnson",0],
+    ["2026-12-11", "shanahan",4]
+  ]
+}

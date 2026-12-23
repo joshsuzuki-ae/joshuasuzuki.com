@@ -13,6 +13,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# scripts/verify.sh, run as several jobs (its QB_SUITES says which part,
+# QB_SIM_SHARDS which of the simulation suite's four shards, and
+# QB_FLOW_SHARDS which of the flow suite's two shards): all of it in one job
+# was within a minute of the ten-minute limit, and so were the four simulation
+# shards in one or the full flow suite on a slow runner.
 jobs:
   verify:
     name: verify
@@ -29,3 +34,112 @@ jobs:
 
       - name: Verify
         run: ./scripts/verify.sh
+        env:
+          QB_SUITES: skip
+
+  simulation:
+    name: simulation ${{ matrix.shard }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: ./scripts/verify.sh
+        env:
+          QB_SUITES: sim
+          QB_SIM_SHARDS: ${{ matrix.shard }}
+
+  flow:
+    name: flow ${{ matrix.shard }} of 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: ./scripts/verify.sh
+        env:
+          QB_SUITES: flow
+          QB_FLOW_SHARDS: ${{ matrix.shard }}
+
+  world:
+    name: world
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: ./scripts/verify.sh
+        env:
+          QB_SUITES: world
+
+  # The Daily's shipped first snaps (qb/data/first-snaps): every date drawn
+  # again and compared, byte for byte and read back, against this
+  # simulation. verify.sh checks a spread of three.
+  first-snaps:
+    name: first snaps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Check every shipped date (four shards at once)
+        run: |
+          set -euo pipefail
+          pids=()
+          for k in 0 1 2 3; do
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "${k}/4" &
+            pids+=("$!")
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "${p}" || failed=1; done
+          exit "${failed}"
+
+      # First person's verdicts on those first snaps (qb/fp/data/first-snap-verdicts.json):
+      # which are replaced under its options, keyed again on every date, and each
+      # replacement drawn again and compared byte for byte.
+      - name: Check first person's verdicts on every shipped date (four shards at once)
+        run: |
+          set -euo pipefail
+          pids=()
+          for k in 0 1 2 3; do
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs --check --shard "${k}/4" &
+            pids+=("$!")
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "${p}" || failed=1; done
+          exit "${failed}"
