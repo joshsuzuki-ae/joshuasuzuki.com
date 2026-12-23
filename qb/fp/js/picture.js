@@ -39,6 +39,7 @@ export function createPicture(canvas, { antialias = true, small = false, sidelin
     gpu,
     software: isSoftwareRenderer(gpu),
     stats: () => world.stats(),
+    retryPlayers: () => world.retryPlayers(),
     onLost: (fn) => world.onLost(fn),
     get size() {
       return size;

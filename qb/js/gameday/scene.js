@@ -376,6 +376,104 @@ function patchVision(material, U, detail = null, dress = false) {
   return material;
 }
 
+// Loads the modeled character (player.bin) and recorded motion (mocap.bin),
+// each once, with no automatic retries. retry() aborts only an in-flight
+// request for a file that has not arrived yet and asks for each still-missing
+// file once more, never re-requesting a file that already loaded.
+export function createPlayerAssets({
+  wantClips = true,
+  wantModel = true,
+  fetchClips,
+  fetchModel,
+  onClips,
+  onModel,
+  onError = (e) => console.warn("The players' model or motion could not load; drawing them in code.", e),
+  now = () => performance.now(),
+} = {}) {
+  const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
+  const slots = [
+    { key: "clips", need: wantClips, run: fetchClips, apply: onClips, state: wantClips ? "idle" : "loaded", error: "", ctrl: null, seq: 0 },
+    { key: "model", need: wantModel, run: fetchModel, apply: onModel, state: wantModel ? "idle" : "loaded", error: "", ctrl: null, seq: 0 },
+  ];
+  let startedAt = now();
+  let disposed = false;
+
+  function sync() {
+    let pending = false;
+    const errs = [];
+    for (const s of slots) {
+      if (!s.need) continue;
+      if (s.state === "idle" || s.state === "loading") pending = true;
+      else if (s.state === "failed" && s.error) errs.push(s.error);
+    }
+    loading.error = errs.join("; ");
+    loading.ready = !pending;
+    if (!pending) loading.loadMs = now() - startedAt;
+  }
+
+  function startMissing(retry) {
+    if (disposed) return;
+    const missing = slots.filter((s) => s.need && s.state !== "loaded");
+    if (!missing.length) {
+      sync();
+      return;
+    }
+    startedAt = now();
+    for (const s of missing) {
+      if (s.ctrl) {
+        s.ctrl.abort();
+        s.ctrl = null;
+      }
+      const seq = ++s.seq;
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      s.ctrl = ctrl;
+      s.state = "loading";
+      s.error = "";
+      const opts = retry
+        ? { ...(ctrl ? { signal: ctrl.signal } : {}), cache: "no-store" }
+        : (ctrl ? { signal: ctrl.signal } : undefined);
+      Promise.resolve()
+        .then(() => s.run(opts))
+        .then((val) => {
+          if (disposed || s.seq !== seq) return;
+          if (s.apply) s.apply(val);
+          s.ctrl = null;
+          s.state = "loaded";
+          if (val && typeof val.bytes === "number") loading.bytes += val.bytes;
+          sync();
+        })
+        .catch((e) => {
+          if (disposed || s.seq !== seq) return;
+          s.ctrl = null;
+          s.state = "failed";
+          s.error = String((e && e.message) || e);
+          if (onError) onError(e);
+          sync();
+        });
+    }
+    sync();
+  }
+
+  startMissing(false);
+
+  return {
+    loading,
+    retry() {
+      startMissing(true);
+    },
+    dispose() {
+      disposed = true;
+      for (const s of slots) {
+        s.seq++;
+        if (s.ctrl) {
+          s.ctrl.abort();
+          s.ctrl = null;
+        }
+      }
+    },
+  };
+}
+
 // opts: { canvas, antialias, small, strict, players, motion }. players:
 // "skinned" (the modeled character, the default) or "drawn" (the bodies
 // swept in code, always). motion: "captured" (recorded strides, throw and
@@ -552,49 +650,36 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let compiling = false;
   let compiled = false;
   let fitted = false;
-  const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
-  {
-    const t0 = performance.now();
-    const jobs = [];
-    if (moves === "captured")
-      jobs.push(
-        loadClips(new URL("./assets/mocap.bin", import.meta.url).href).then((lib) => {
-          captured = createCaptured(lib);
-          loading.bytes += lib.bytes;
-        })
-      );
-    if (players === "skinned")
-      jobs.push(
-        loadModel(new URL("./assets/player.bin", import.meta.url).href).then((model) => {
-          skinned = createSkinned({
-            model,
-            capacity: 22,
-            shadows: true,
-            materials: {
-              body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: vibrant ? 0.74 : 0.82, metalness: 0 }), U, null, true),
-              helmet: std(helmetOpts),
-              stripe: std(stripeOpts),
-              mask: std(maskOpts),
-              ...gearMaterials,
-            },
-            numbers: plates,
-          });
-          skinned.group.visible = false;
-          skinned.gearShadows(rung.gear);
-          scene.add(skinned.group);
-          loading.bytes += model.bytes;
-        })
-      );
-    Promise.all(jobs)
-      .catch((e) => {
-        loading.error = String(e.message || e);
-        console.warn("The players' model or motion could not load; drawing them in code.", e);
-      })
-      .finally(() => {
-        loading.ready = true;
-        loading.loadMs = performance.now() - t0;
+  const clipsUrl = new URL("./assets/mocap.bin", import.meta.url).href;
+  const modelUrl = new URL("./assets/player.bin", import.meta.url).href;
+  const playerAssets = createPlayerAssets({
+    wantClips: moves === "captured",
+    wantModel: players === "skinned",
+    fetchClips: (opts) => loadClips(clipsUrl, opts),
+    fetchModel: (opts) => loadModel(modelUrl, opts),
+    onClips: (lib) => {
+      captured = createCaptured(lib);
+    },
+    onModel: (model) => {
+      skinned = createSkinned({
+        model,
+        capacity: 22,
+        shadows: true,
+        materials: {
+          body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: vibrant ? 0.74 : 0.82, metalness: 0 }), U, null, true),
+          helmet: std(helmetOpts),
+          stripe: std(stripeOpts),
+          mask: std(maskOpts),
+          ...gearMaterials,
+        },
+        numbers: plates,
       });
-  }
+      skinned.group.visible = false;
+      skinned.gearShadows(rung.gear);
+      scene.add(skinned.group);
+    },
+  });
+  const loading = playerAssets.loading;
   // A player's build doesn't change while he is out there.
   const builds = new WeakMap();
   function built(p, uni) {
@@ -1243,12 +1328,16 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         players: { as: drawnAs, near: drawnAs === "drawn" ? 0 : skinned.drawn.near, motion: captured ? "captured" : "eased", ...loading },
       };
     },
+    retryPlayers() {
+      playerAssets.retry();
+    },
     gpu() {
       const gl = renderer.getContext();
       const ext = gl.getExtension("WEBGL_debug_renderer_info");
       return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
     },
     dispose() {
+      playerAssets.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

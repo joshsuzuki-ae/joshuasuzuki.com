@@ -4147,3 +4147,329 @@ test("Daily summary: first finish shows the grade alone, and a replay says the d
   assert.match(oldKept.h1, /^Replay: \d+\.\d · /);
   assert.equal(oldKept.ps[0], "The day's result is still Not graded.", "an older kept day without a numeric grade still renders cleanly");
 });
+
+test("First Person asset slow-load and fallback: hangs show Taking a while with Try again, outright failures start with simpler players, and Menu while hanging never draws early", async () => {
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const lift = (re) => (main.match(re) || assert.fail(`qb/fp/js/main.js has no ${re}`))[0];
+  const paintGate = lift(/else if \(paint && [^\n]+\)/);
+  const code = [
+    lift(/let slowTimer = null;[\s\S]*?function showAssetSlowBuild\(text\) \{[\s\S]*?\n\}\n/),
+    lift(/let firstFrameState = null;[\s\S]*?function closeOverlay\(\) \{[\s\S]*?\n\}\n/),
+    lift(/function openOverlay\([\s\S]*?\n\}\n/),
+    `let drawCalls = 0;
+    return {
+      showLoading,
+      closeOverlay,
+      openOverlay,
+      playersReady,
+      stageReady,
+      showAssetSlowBuild,
+      getState: () => ({
+        overlayName,
+        pendingCloseOverlay,
+        pendingAssetText,
+        firstFrameState,
+        hudState,
+        paused: app.paused,
+        overlayHidden: overlay.hidden,
+        overlayNode: overlay.node,
+        overlayGo,
+        overlayEsc,
+        drawCalls,
+      }),
+      tickFrame(paint = true) {
+        if (pendingCloseOverlay && revealWait > 0) {
+          revealWait--;
+        } ${paintGate} {
+          previewDirty = false;
+          drawCalls++;
+          if (app.state && playersReady()) firstFrameState = app.state;
+          hudState = app.state;
+          if (pendingCloseOverlay && stageReady()) closeOverlay();
+        }
+      },
+    };`,
+  ].join("\n");
+
+  const makeHarness = () => {
+    let now = 0;
+    let nextTimerId = 1;
+    const timers = new Map();
+    const setTimeoutMock = (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    };
+    const clearTimeoutMock = (id) => timers.delete(id);
+    const advance = (ms) => {
+      now += ms;
+      for (const [id, t] of [...timers.entries()]) {
+        if (t.at <= now) {
+          timers.delete(id);
+          t.fn();
+        }
+      }
+    };
+
+    const playerStats = { ready: false, error: "" };
+    let retryPlayersCalls = 0;
+    let drawHereCalls = 0;
+    let stopWaitingCalls = 0;
+    let menuCalls = 0;
+    let lastSheet = null;
+    const overlay = {
+      hidden: true,
+      node: null,
+      querySelector(sel) {
+        if (sel === ".tv-loading" && this.node && this.node.kind === "loading") return this.node;
+        return null;
+      },
+    };
+    const app = {
+      game: { mode: "daily", index: 2, total: 5, snaps: [{ grade: { play: 88 } }, { grade: { play: 76 } }] },
+      state: { snapId: "snap-3" },
+      theme: null,
+      paused: true,
+    };
+    let overlayName = null;
+    let onLeaveSlow = null;
+    let overlayGo = null;
+    let overlayEsc = null;
+    let overlayKeys = null;
+    let closeSheet = null;
+    let previewDirty = false;
+
+    const env = {
+      SLOW_BUILD_MS: 10000,
+      setTimeout: setTimeoutMock,
+      clearTimeout: clearTimeoutMock,
+      requestAnimationFrame: () => {},
+      clock: { manual: false, now: () => now },
+      app,
+      ui: { dirty: false },
+      flushUI() {},
+      flow: {
+        drawHere: () => drawHereCalls++,
+        stopWaiting: () => stopWaitingCalls++,
+      },
+      picture: {
+        stats: () => ({ players: { ...playerStats } }),
+        retryPlayers: () => {
+          retryPlayersCalls++;
+          playerStats.ready = false;
+          playerStats.error = "";
+        },
+      },
+      tv: {
+        loading: ({ text }) => ({ kind: "loading", text }),
+        page: (node) => node,
+        wear: (node) => node,
+      },
+      showTag: () => "QB1 First Person",
+      ourLook: () => ({}),
+      slowBuildSheet: ({ text, onTryAgain, onMenu, onClose }) => {
+        lastSheet = { kind: "slow", text, onTryAgain, onMenu, onClose };
+        return { sheet: lastSheet, again: { focus() {} } };
+      },
+      showMenu: () => {
+        menuCalls++;
+        h.openOverlay({ kind: "menu" }, null, null, null, null);
+      },
+      overlay,
+      clear: (el) => ({ append: (node) => (el.node = node) }),
+      aimPreview() {
+        previewDirty = true;
+      },
+      syncMore() {},
+      get overlayName() { return overlayName; },
+      set overlayName(v) { overlayName = v; },
+      get onLeaveSlow() { return onLeaveSlow; },
+      set onLeaveSlow(v) { onLeaveSlow = v; },
+      get overlayGo() { return overlayGo; },
+      set overlayGo(v) { overlayGo = v; },
+      get overlayEsc() { return overlayEsc; },
+      set overlayEsc(v) { overlayEsc = v; },
+      get overlayKeys() { return overlayKeys; },
+      set overlayKeys(v) { overlayKeys = v; },
+      get closeSheet() { return closeSheet; },
+      set closeSheet(v) { closeSheet = v; },
+      get previewDirty() { return previewDirty; },
+      set previewDirty(v) { previewDirty = v; },
+    };
+    const h = new Function(...Object.keys(env), code)(...Object.values(env));
+    return {
+      h,
+      app,
+      playerStats,
+      advance,
+      getLastSheet: () => lastSheet,
+      counts: () => ({ retryPlayersCalls, drawHereCalls, stopWaitingCalls, menuCalls, activeTimers: timers.size }),
+    };
+  };
+
+  // 1. Daily hang: "Building today's five…" -> Taking a while at 10s -> Try again retries player assets (not flow.drawHere) -> starts with Daily and prior grades intact.
+  {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.advance(1500);
+    t.h.closeOverlay();
+    t.h.closeOverlay(); // snap-flow calls gameReady then loaded
+    assert.equal(t.h.getState().overlayName, "loading");
+    assert.equal(t.h.getState().overlayNode.text, "Building today's five…");
+    assert.equal(t.h.getState().pendingCloseOverlay, true);
+
+    t.advance(8499);
+    assert.equal(t.h.getState().overlayName, "loading", "does not fire before SLOW_BUILD_MS");
+    t.advance(1);
+    assert.equal(t.h.getState().overlayName, "slow", "Taking a while replaces Building today's five… at SLOW_BUILD_MS");
+    assert.equal(t.getLastSheet().text, "Building today's five…");
+    assert.equal(t.counts().retryPlayersCalls, 0, "no automatic retry before Try again");
+
+    t.getLastSheet().onTryAgain();
+    assert.equal(t.counts().retryPlayersCalls, 1, "Try again requests missing asset once");
+    assert.equal(t.counts().drawHereCalls, 0, "asset retry does not trigger oracle drawHere");
+    assert.equal(t.counts().stopWaitingCalls, 0, "asset retry does not drop the Daily flow");
+    assert.equal(t.h.getState().overlayName, "loading");
+
+    t.playerStats.ready = true;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, "overlay closes once asset arrives and first frame draws");
+    assert.equal(t.h.getState().paused, false, "play unpauses");
+    assert.equal(t.app.game.index, 2, "Daily snap index preserved");
+    assert.equal(t.app.game.snaps.length, 2, "Daily grades so far preserved");
+  }
+
+  // 2. Situation hang: shows "Setting the field…" -> Taking a while -> slow file arrives while box is up -> auto-clears box and starts play without pressing Try again.
+  {
+    const t = makeHarness();
+    t.app.game = { mode: "situation", situation: { id: "sb43" } };
+    t.h.closeOverlay();
+    assert.equal(t.h.getState().overlayName, "loading");
+    assert.equal(t.h.getState().overlayNode.text, "Setting the field…");
+
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+    assert.equal(t.getLastSheet().text, "Setting the field…");
+
+    t.playerStats.ready = true;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.counts().retryPlayersCalls, 0, "slow arrival clears box without extra fetch");
+    assert.equal(t.h.getState().overlayHidden, true, "box clears automatically when slow file arrives");
+    assert.equal(t.h.getState().paused, false);
+  }
+
+  // 3. Outright failures (403, 500, dropped connection): start straight away with simpler players (no box, no auto-retry) in Daily, Situations, second play, and second mode.
+  for (const error of ["player model: 403", "player model: 500", "Failed to fetch"]) {
+    const t = makeHarness();
+    t.playerStats.ready = true;
+    t.playerStats.error = error;
+
+    // Daily snap 1
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    assert.equal(t.h.getState().overlayName, "loading", `no Taking a while box on ${error}`);
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Daily starts immediately with simpler players on ${error}`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 0, `zero automatic retry on ${error}`);
+
+    // Second play in Daily
+    t.app.state = { snapId: "snap-4" };
+    t.h.closeOverlay();
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `second Daily snap starts without box on ${error}`);
+    assert.equal(t.h.getState().paused, false);
+
+    // Switch mode to Situations
+    t.app.game = { mode: "situation", situation: { id: "sb43" } };
+    t.app.state = { snapId: "sit-1" };
+    t.h.closeOverlay();
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Situation starts immediately with simpler players on ${error}`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 0, `still zero automatic retries across modes on ${error}`);
+    t.advance(15000);
+    assert.equal(t.h.getState().overlayHidden, true, `no delayed Taking a while box after ${error}`);
+  }
+
+  // 4. Hang -> Taking a while -> Try again -> outright failure (403, 500, dropped connection): starts immediately with simpler players and no box.
+  for (const error of ["player model: 403", "motion clips: 500", "Failed to fetch"]) {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+
+    t.getLastSheet().onTryAgain();
+    assert.equal(t.counts().retryPlayersCalls, 1);
+    t.playerStats.ready = true;
+    t.playerStats.error = error;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Try again failure (${error}) starts play with simpler players`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 1, `no automatic retry after Try again failure (${error})`);
+    t.advance(15000);
+    assert.equal(t.h.getState().overlayHidden, true, `no delayed box after Try again failure (${error})`);
+  }
+
+  // 5. Box -> Menu -> other mode -> Try again: never draws behind Menu while hanging, so the first draw happens only once assets arrive (preventing a mid-play drawn->skinned swap).
+  {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+    assert.equal(t.h.getState().drawCalls, 0);
+
+    // Back to Menu while still hanging: aimPreview sets previewDirty, but frame() must not draw while !playersReady().
+    t.getLastSheet().onClose();
+    assert.equal(t.counts().menuCalls, 1);
+    assert.equal(t.h.getState().pendingCloseOverlay, false);
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().drawCalls, 0, "Menu while hanging never draws code-drawn players early");
+
+    // Switch to Situation -> Taking a while -> Try again -> file arrives -> very first draw occurs now.
+    t.app.game = { mode: "situation", situation: { id: "sb43" } };
+    t.app.state = { snapId: "sit-1" };
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+    t.getLastSheet().onTryAgain();
+    assert.equal(t.h.getState().drawCalls, 0, "still zero draws before retried asset arrives");
+    t.playerStats.ready = true;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.h.getState().drawCalls, 1, "first draw happens only once modeled players are ready");
+    assert.equal(t.h.getState().overlayHidden, true);
+    assert.equal(t.h.getState().paused, false);
+  }
+
+  // 6. Menu during hang: if file arrives while user stays on Menu, Menu stays open (does not start behind Menu).
+  {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    t.getLastSheet().onClose();
+    assert.equal(t.h.getState().pendingCloseOverlay, false);
+    t.playerStats.ready = true;
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, false, "Menu stays open when file arrives while on Menu");
+    assert.equal(t.app.game.snaps.length, 2, "grades preserved on Menu");
+  }
+
+  // Wiring check across scene -> world -> picture -> main.
+  const worldSrc = fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "world.js"), "utf8");
+  const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
+  assert.match(worldSrc, /retryPlayers:\s*\(\)\s*=>\s*scene\.retryPlayers\(\)/);
+  assert.match(picSrc, /retryPlayers:\s*\(\)\s*=>\s*world\.retryPlayers\(\)/);
+  assert.match(main, /picture\.retryPlayers\(\)/);
+  assert.doesNotMatch(main, /\bplayersFailed\b/, "outright failures no longer route to Taking a while");
+});
+

@@ -214,6 +214,7 @@ export function createWorld(canvas, opts = {}) {
     // { calls, triangles, rung, scale, shadow } for the last frame, and the
     // graphics card's name.
     stats: () => scene.stats(),
+    retryPlayers: () => scene.retryPlayers(),
     gpu: () => scene.gpu(),
     dispose() {
       disposed = true;
