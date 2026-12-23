@@ -2642,3 +2642,384 @@ test("stadium videoboard: defaults to down/distance/spot and displays score/stat
     sub: "FIELD GOAL GOOD",
   });
 });
+
+test("stadium crowdTone: default broadcast look is unchanged; calmCrowd desaturates and darkens stands for first person", async () => {
+  const { crowdTone } = await import("../qb/js/gameday/stadium.js");
+  const { atmosphereFor } = await import("../qb/js/gameday/atmosphere.js");
+  for (const time of ["day", "dusk", "night"]) {
+    const atm = atmosphereFor({ time, weather: "clear" });
+    const base = crowdTone(atm, false);
+    const calm = crowdTone(atm, true);
+    assert.equal(base.lower, atm.crowd, `${time}: default lower crowd keeps exact atm.crowd`);
+    assert.equal(base.shirtWash, 0, `${time}: default crowd keeps full team saturation`);
+    assert.equal(base.washAlpha, 0, `${time}: default crowd adds no slate wash`);
+    assert.ok(calm.lower < base.lower, `${time}: calmCrowd darkens lower stands (${calm.lower} < ${base.lower})`);
+    assert.ok(calm.upper < base.upper, `${time}: calmCrowd darkens upper stands (${calm.upper} < ${base.upper})`);
+    assert.ok(calm.ribbon < base.ribbon, `${time}: calmCrowd tones down ribbon board`);
+    assert.ok(calm.wall < base.wall, `${time}: calmCrowd tones down field wall`);
+    assert.ok(calm.shirtWash >= 0.6 && calm.washAlpha >= 0.15 && calm.blurLower > base.blurLower, `${time}: calmCrowd desaturates and softens crowd noise`);
+  }
+});
+
+test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm stands, and architectural tones leave default broadcast unchanged", async () => {
+  const { atmosphereFor } = await import("../qb/js/gameday/atmosphere.js");
+  const { PALETTES } = await import("../qb/js/gameday/field-paint.js");
+  const { crowdTone, stadiumPalette } = await import("../qb/js/gameday/stadium.js");
+
+  // 1. Default broadcast palettes & atmospheres stay exact.
+  assert.deepEqual(PALETTES.day, { a: "#4e8d3a", b: "#437c33", apron: "#3a6b2e", line: "#f4f5f0", noise: 0.1 });
+  assert.deepEqual(PALETTES.night, { a: "#39853f", b: "#317538", apron: "#27592d", line: "#ffffff", noise: 0.08 });
+  assert.equal(atmosphereFor({ time: "day", weather: "clear" }).palette, "day");
+  assert.equal(atmosphereFor({ time: "dusk", weather: "clear" }).palette, "day");
+  assert.equal(atmosphereFor({ time: "night", weather: "clear" }).palette, "night");
+
+  // 2. Vibrant first-person palettes are rich emerald with distinct mowed stripe contrast and crisp white lines.
+  const hexRgb = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  for (const key of ["fpDay", "fpDusk", "fpNight"]) {
+    const p = PALETTES[key];
+    assert.ok(p, `${key} turf palette exists`);
+    const [ar, ag, ab] = hexRgb(p.a);
+    const [br, bg, bb] = hexRgb(p.b);
+    assert.ok(ag > ar * 1.8 && ag > ab * 1.8, `${key}: light stripe is natural emerald green (${p.a})`);
+    assert.ok(bg > br * 1.8 && bg > bb * 1.8, `${key}: dark stripe is natural emerald green (${p.b})`);
+    assert.ok(ag - bg >= 20, `${key}: mowed stripes have crisp contrast (${ag} vs ${bg})`);
+    assert.ok(/^#fff/i.test(p.line), `${key}: yard lines are bright white (${p.line})`);
+  }
+
+  // 3. Vibrant atmospheres lift exposure, clear distance fog, warm golden-hour dusk sky, and preserve weather distinctions.
+  for (const time of ["day", "dusk", "night"]) {
+    for (const weather of ["clear", "rain", "snow"]) {
+      const def = atmosphereFor({ time, weather });
+      const vib = atmosphereFor({ time, weather }, { vibrant: true });
+      assert.ok(vib.key.endsWith("|v") && !def.key.endsWith("|v"), `${time}/${weather}: distinct cache key`);
+      assert.ok(vib.fog.near > def.fog.near, `${time}/${weather}: vibrant pushes haze back (${vib.fog.near} > ${def.fog.near})`);
+      assert.ok(vib.exposure > def.exposure, `${time}/${weather}: vibrant lifts exposure (${vib.exposure} > ${def.exposure})`);
+      assert.ok(PALETTES[vib.palette], `${time}/${weather}: vibrant references valid turf palette ${vib.palette}`);
+    }
+  }
+  const vDay = atmosphereFor({ time: "day", weather: "clear" }, { vibrant: true });
+  const vDusk = atmosphereFor({ time: "dusk", weather: "clear" }, { vibrant: true });
+  const vNight = atmosphereFor({ time: "night", weather: "clear" }, { vibrant: true });
+  assert.ok(vDay.rim && vDusk.rim, "day and dusk vibrant lighting include soft sky-bounce fill for dark uniforms");
+  assert.ok(vDusk.sky.mid[0] > vDusk.sky.mid[2], "dusk mid-sky above stadium rim carries warm golden-hour glow");
+  assert.ok(vNight.banks === 1 && vNight.pool && vNight.crowd < vDay.crowd, "night keeps bright field lights with darker atmospheric bowl");
+
+  // 4. Vibrant calm stands stay smooth/calm while eliminating the dark grey slate crush, and canopy soffit gets neutral emissive.
+  for (const time of ["day", "dusk", "night"]) {
+    const defAtm = atmosphereFor({ time, weather: "clear" });
+    const vibAtm = atmosphereFor({ time, weather: "clear" }, { vibrant: true });
+    const base = crowdTone(defAtm, false, false);
+    const legacyCalm = crowdTone(defAtm, true, false);
+    const vibCalm = crowdTone(vibAtm, true, true);
+    assert.ok(vibCalm.blurLower > base.blurLower && vibCalm.blurUpper > base.blurUpper, `${time}: vibrant calm keeps soft blur to prevent confetti shimmer`);
+    assert.ok(vibCalm.shirtWash < legacyCalm.shirtWash && vibCalm.washAlpha < legacyCalm.washAlpha, `${time}: vibrant calm removes heavy dark slate wash`);
+    assert.ok(vibCalm.ribbon > legacyCalm.ribbon && vibCalm.wall > legacyCalm.wall, `${time}: vibrant calm restores crisp ribbon and field wall contrast`);
+    if (time !== "night") {
+      assert.ok(vibCalm.lower > legacyCalm.lower && vibCalm.lower < base.lower, `${time}: vibrant calm sits cleanly between crushed grey and raw broadcast`);
+    }
+    const defSp = stadiumPalette(defAtm, false);
+    const vibSp = stadiumPalette(vibAtm, true);
+    assert.equal(defSp.canopyEmissive, 0, `${time}: default stadium canopy has no emissive override`);
+    assert.ok(vibSp.canopyEmissive > 0, `${time}: vibrant stadium canopy soffit stays neutral architectural steel instead of green grass bounce`);
+    if (time !== "night") {
+      const r = (vibSp.concrete >> 16) & 255;
+      const b = vibSp.concrete & 255;
+      assert.ok(r > b, `${time}: vibrant sunlit architectural concrete leans warm stone instead of cold grey`);
+    }
+  }
+});
+
+test("stadium cheerCrowd: false skips standing-crowd allocation, painting, and GPU upload on start and team change; default keeps cheering intact", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+
+  const makeTheme = (homeKey, awayKey, primary, secondary) => ({
+    homeKey,
+    awayKey,
+    road: false,
+    home: { abbr: homeKey, label: homeKey, primary, secondary },
+    away: { abbr: awayKey, label: awayKey, primary: "#1d4ed8", secondary: "#93c5fd" },
+  });
+  const themeA = makeTheme("PHI", "DAL", "#004c54", "#a5acaf");
+  const themeB = makeTheme("KC", "BUF", "#e31837", "#ffb81c");
+
+  function runWith(opts) {
+    const canvases = [];
+    const initTextures = [];
+    const origDocument = globalThis.document;
+    const makeCtx = () => {
+      const grad = { addColorStop() {} };
+      const noop = () => {};
+      return new Proxy(
+        {
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          measureText: (t) => ({ width: String(t || "").length * 8 }),
+        },
+        {
+          get(target, prop) {
+            return prop in target ? target[prop] : noop;
+          },
+          set(target, prop, value) {
+            target[prop] = value;
+            return true;
+          },
+        }
+      );
+    };
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const c = { width: 0, height: 0, _ctx: null, getContext: () => (c._ctx ||= makeCtx()) };
+        canvases.push(c);
+        return c;
+      },
+    };
+    try {
+      const scene = new THREE.Scene();
+      const renderer = {
+        capabilities: { getMaxAnisotropy: () => 4 },
+        initTexture(tex) {
+          initTextures.push(tex);
+        },
+      };
+      const stadium = createStadium({ scene, renderer, small: false, ...opts });
+      const createdCrowdCanvases = canvases.filter((c) => c.width === 1024 && c.height === 512).length;
+
+      const bowl = scene.children.find((o) => o.material && o.material.isShaderMaterial && o.material.uniforms && o.material.uniforms.u_crowd);
+      assert.ok(bowl, "bowl mesh added to scene");
+      const { uniforms } = bowl.material;
+      assert.ok(uniforms.uCanopyEmissive && bowl.material.vertexShader.includes("uCanopyEmissive"), "canopy glow uniform wired into the building shader");
+      const seatedLower = uniforms.u_crowd.value;
+      const seatedUpper = uniforms.u_upper.value;
+
+      // Initial theme (just after game starts).
+      stadium.setTheme(themeA, { key: "" });
+      const afterThemeACanvases = canvases.length;
+      for (let i = 0; i < 60; i++) stadium.update(20, 0, i * 0.016);
+      const updateCanvasesA = canvases.length - afterThemeACanvases;
+      const initAfterA = initTextures.length;
+      // Check cheering beat: cheer > 0.25 and Math.floor(now * 7) % 2 === 1.
+      stadium.update(20, 1, 1 / 7);
+      const lowerOnCheer = uniforms.u_crowd.value;
+      const upperOnCheer = uniforms.u_upper.value;
+      stadium.update(20, 0, 1 / 7);
+      const lowerOffCheer = uniforms.u_crowd.value;
+      const upperOffCheer = uniforms.u_upper.value;
+
+      // Team change.
+      stadium.setTheme(themeB, { key: "" });
+      const afterThemeBCanvases = canvases.length;
+      for (let i = 0; i < 60; i++) stadium.update(20, 0, i * 0.016);
+      const updateCanvasesB = canvases.length - afterThemeBCanvases;
+      const initAfterB = initTextures.length;
+
+      return {
+        createdCrowdCanvases,
+        updateCanvasesA,
+        updateCanvasesB,
+        initAfterA,
+        initAfterB,
+        seatedLower,
+        seatedUpper,
+        lowerOnCheer,
+        upperOnCheer,
+        lowerOffCheer,
+        upperOffCheer,
+      };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const off = runWith({ cheerCrowd: false });
+  assert.equal(off.createdCrowdCanvases, 2, "cheerCrowd: false only allocates the two seated crowd canvases");
+  assert.equal(off.updateCanvasesA, 0, "cheerCrowd: false paints no standing-crowd canvases after game start");
+  assert.equal(off.updateCanvasesB, 0, "cheerCrowd: false paints no standing-crowd canvases after team change");
+  assert.equal(off.initAfterA, 0, "cheerCrowd: false uploads no standing-crowd textures after game start");
+  assert.equal(off.initAfterB, 0, "cheerCrowd: false uploads no standing-crowd textures after team change");
+  assert.strictEqual(off.lowerOnCheer, off.seatedLower, "cheerCrowd: false keeps seated lower crowd texture even when cheer > 0.25");
+  assert.strictEqual(off.upperOnCheer, off.seatedUpper, "cheerCrowd: false keeps seated upper crowd texture even when cheer > 0.25");
+
+  const on = runWith({});
+  assert.equal(on.createdCrowdCanvases, 4, "default cheerCrowd allocates seated and standing canvases for both tiers");
+  assert.equal(on.updateCanvasesA, 2, "default cheerCrowd paints both standing-crowd canvases after game start");
+  assert.equal(on.updateCanvasesB, 2, "default cheerCrowd repaints both standing-crowd canvases after team change");
+  assert.equal(on.initAfterA, 2, "default cheerCrowd uploads both standing-crowd textures after game start");
+  assert.equal(on.initAfterB, 4, "default cheerCrowd re-uploads both standing-crowd textures after team change");
+  assert.notStrictEqual(on.lowerOnCheer, on.seatedLower, "default cheerCrowd swaps to standing lower crowd texture on cheer beat");
+  assert.notStrictEqual(on.upperOnCheer, on.seatedUpper, "default cheerCrowd swaps to standing upper crowd texture on cheer beat");
+  assert.strictEqual(on.lowerOffCheer, on.seatedLower, "default cheerCrowd returns to seated lower crowd texture when cheer drops");
+  assert.strictEqual(on.upperOffCheer, on.seatedUpper, "default cheerCrowd returns to seated upper crowd texture when cheer drops");
+});
+
+test("stadium finePoles: the goalposts and aisle handrails leave the building for one mesh of strips that are never under a pixel wide; without it nothing changes", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+
+  function build(opts) {
+    const origDocument = globalThis.document;
+    const ctx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop() {} }),
+        createRadialGradient: () => ({ addColorStop() {} }),
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        measureText: (t) => ({ width: String(t || "").length * 8 }),
+      },
+      { get: (target, prop) => (prop in target ? target[prop] : () => {}), set: () => true }
+    );
+    globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+    try {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, ...opts });
+      const wearing = (name) => scene.children.filter((o) => o.isMesh && o.geometry.attributes[name]);
+      return { stadium, meshes: scene.children.length, bowl: wearing("look")[0], poles: wearing("strip"), casters: scene.children.find((o) => o.castShadow && o.customDepthMaterial) };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const plain = build({});
+  const off = build({ finePoles: false });
+  const fine = build({ finePoles: true });
+  assert.equal(plain.poles.length, 0, "no strips unless a game asks");
+  assert.equal(off.meshes, plain.meshes);
+  assert.deepEqual(off.bowl.geometry.index.array, plain.bowl.geometry.index.array);
+
+  assert.equal(fine.poles.length, 1, "one more draw call, for all of them");
+  assert.equal(fine.meshes, plain.meshes + 1);
+  const GOALPOST = 5 * 40 * 3; // Five poles, ten-sided and closed.
+  const HANDRAILS = 32 * 12 * 3;
+  assert.equal(plain.bowl.geometry.index.count - fine.bowl.geometry.index.count, 2 * GOALPOST + HANDRAILS, "and none of them is drawn twice");
+  assert.equal(fine.casters.geometry.index.count, plain.casters.geometry.index.count, "the goalposts still throw their shadows");
+  const strip = 6 * 2 * 3;
+  const mesh = fine.poles[0];
+
+  // The two ends of each strip are where the pole's ends are.
+  const at = mesh.geometry.attributes.position;
+  const upright = [];
+  for (let i = 0; i < at.count; i += 7) if (Math.abs(at.getY(i) - 110) < 1e-3 && Math.abs(at.getX(i) - (80 / 3 + 3.085)) < 1e-3) upright.push(at.getZ(i));
+  assert.ok(Math.min(...upright) < 3.4 && Math.max(...upright) > 14.9, "an upright runs from the crossbar to its top");
+
+  // As with the building, the goalpost behind the camera isn't drawn.
+  // The handrails come first: they blend, and stand behind it.
+  const drawn = (camY) => {
+    fine.stadium.update(camY);
+    const { start, count } = mesh.geometry.drawRange;
+    const order = [];
+    for (let i = start; i < start + count; i += strip) {
+      const y = at.getY(mesh.geometry.index.getX(i));
+      const x = Math.abs(at.getX(mesh.geometry.index.getX(i)) - 80 / 3);
+      order.push(x < 3.2 && y > 109 && y < 114 ? "far" : x < 3.2 && y < -9 && y > -14 ? "near" : "rail");
+    }
+    return order;
+  };
+  const rails = Array(32).fill("rail");
+  const five = (name) => Array(5).fill(name);
+  assert.deepEqual(drawn(50), [...rails, ...five("far"), ...five("near")]);
+  assert.deepEqual(drawn(-20), [...rails, ...five("far")]);
+  assert.deepEqual(drawn(108), [...rails, ...five("near")]);
+
+  // Its size in pixels follows the picture's.
+  mesh.onBeforeRender({ getCurrentViewport: (v) => v.set(0, 0, 640, 360) });
+  assert.equal(mesh.material.uniforms.uTall.value, 360);
+});
+
+test("stadium sidelines switch: small defaults sidelines off (QB1 phone), small + sidelines: true keeps benches, people, and bench shadows (First Person phone), desktop stays unchanged", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+  const { rungFor } = await import("../qb/js/gameday/scene.js");
+  const { resolveTheme } = await import("../qb/js/render/teams.js");
+
+  const theme = resolveTheme({ playbook: "mccarthy", seedKey: "sidelines-switch", kickoff: "night" });
+
+  function inspect(opts) {
+    const origDocument = globalThis.document;
+    const makeCtx = () => {
+      const grad = { addColorStop() {} };
+      const noop = () => {};
+      return new Proxy(
+        {
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          measureText: (t) => ({ width: String(t || "").length * 8 }),
+        },
+        {
+          get(target, prop) {
+            return prop in target ? target[prop] : noop;
+          },
+          set(target, prop, value) {
+            target[prop] = value;
+            return true;
+          },
+        }
+      );
+    };
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const c = { width: 0, height: 0, _ctx: null, getContext: () => (c._ctx ||= makeCtx()) };
+        return c;
+      },
+    };
+    try {
+      const scene = new THREE.Scene();
+      const renderer = {
+        capabilities: { getMaxAnisotropy: () => 4 },
+        initTexture() {},
+      };
+      const stadium = createStadium({ scene, renderer, cheerCrowd: false, ...opts });
+      const casters = scene.children.find((o) => o.isMesh && o.castShadow && o.customDepthMaterial);
+      const chainGroup = scene.children.find((o) => o.isGroup && o.children.length === 1 && o.children[0].isMesh && o.children[0].renderOrder === -1);
+      assert.ok(casters, "shadow caster mesh added to scene");
+      assert.ok(chainGroup, "sidelines mesh added to scene");
+      const sidelinesMesh = chainGroup.children[0];
+      const sticksOnlyIndices = sidelinesMesh.geometry.index.count;
+
+      stadium.setTheme(theme, { key: "" });
+      stadium.setSnap({ los: 40, togo: 10, down: 1 });
+      const afterSnapIndices = sidelinesMesh.geometry.index.count;
+      return {
+        casterIndices: casters.geometry.index.count,
+        sticksOnlyIndices,
+        afterSnapIndices,
+      };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const desktop = inspect({ small: false });
+  const qb1Phone = inspect({ small: true });
+  const fpPhone = inspect({ small: true, sidelines: true });
+  const noSidelinesDesktop = inspect({ small: false, sidelines: false });
+
+  assert.equal(qb1Phone.afterSnapIndices, qb1Phone.sticksOnlyIndices, "QB1 phone (small: true, default sidelines) skips sideline benches and people");
+  assert.ok(qb1Phone.casterIndices < desktop.casterIndices, "QB1 phone skips bench shadow casters");
+  assert.equal(fpPhone.afterSnapIndices, desktop.afterSnapIndices, "First Person phone (small: true, sidelines: true) builds full sideline benches and people");
+  assert.ok(fpPhone.afterSnapIndices > fpPhone.sticksOnlyIndices, "First Person phone adds sideline benches and people beyond the sticks");
+  assert.equal(fpPhone.casterIndices, desktop.casterIndices, "First Person phone keeps bench shadow casters");
+  assert.equal(noSidelinesDesktop.afterSnapIndices, noSidelinesDesktop.sticksOnlyIndices, "explicit sidelines: false disables benches and people even when small: false");
+  assert.equal(noSidelinesDesktop.casterIndices, qb1Phone.casterIndices, "explicit sidelines: false skips bench shadow casters");
+
+  // Verify rung 0 phone vs desktop savings stay exact.
+  const desktopRung = rungFor(0, false);
+  const phoneRung = rungFor(0, true);
+  assert.equal(desktopRung.shadow, 2048);
+  assert.equal(desktopRung.second, true);
+  assert.equal(desktopRung.gear, true);
+  assert.equal(desktopRung.near, 8);
+  assert.equal(phoneRung.shadow, 1024);
+  assert.equal(phoneRung.second, false);
+  assert.equal(phoneRung.gear, false);
+  assert.equal(phoneRung.near, 4);
+  assert.equal(phoneRung.sidelines, true);
+});
