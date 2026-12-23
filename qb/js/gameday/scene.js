@@ -1245,6 +1245,32 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         } else if (d.rush) art.disc(d.x, d.y, 0.9, "#ff3c3c", 0.35);
       }
     }
+    if (view.gainMark) {
+      const g = view.gainMark;
+      const fromY = Math.max(0, Math.min(100, g.fromY));
+      const toY = Math.max(0, Math.min(100, g.toY));
+      const span = Math.abs(toY - fromY);
+      const cx = Math.max(2, Math.min(FIELD_WIDTH - 2, Number.isFinite(g.x) ? g.x : s.ballX));
+      const bandCol = g.band || g.color || "#58c8ff";
+      const lineCol = g.line || g.color || "#7cd6ff";
+      const arrowCol = g.arrow || "#ffffff";
+      if (span >= 0.12) {
+        art.rect(0.4, fromY, FIELD_WIDTH - 0.4, toY, bandCol, 0.16, 0.34);
+        art.line([{ x: 0.55, y: fromY }, { x: 0.55, y: toY }], lineCol, 0.34, 0.94);
+        art.line([{ x: FIELD_WIDTH - 0.55, y: fromY }, { x: FIELD_WIDTH - 0.55, y: toY }], lineCol, 0.34, 0.94);
+      }
+      art.line([{ x: 0.3, y: toY }, { x: FIELD_WIDTH - 0.3, y: toY }], "#0c1016", 0.44, 0.42);
+      art.line([{ x: 0.3, y: toY }, { x: FIELD_WIDTH - 0.3, y: toY }], lineCol, 0.24, 0.94);
+      if (span >= 0.35) {
+        const head = span >= 1.4 ? Math.min(1.45, Math.max(0.85, span * 0.28)) : 0;
+        art.line([{ x: cx, y: fromY }, { x: cx, y: toY }], "#0c1016", 0.54, 0.42, null, head ? head + 0.18 : 0);
+        art.line([{ x: cx, y: fromY }, { x: cx, y: toY }], arrowCol, 0.32, 0.94, null, head);
+        art.disc(cx, fromY, 0.38, "#0c1016", 0.45, 14);
+        art.disc(cx, fromY, 0.24, lineCol, 0.95, 14);
+      }
+      art.disc(cx, toY, 0.52, "#0c1016", 0.4, 16);
+      art.ring(cx, toY, 0.62, 0.16, arrowCol, 0.95, 24);
+    }
     if (view.tele) for (const m of view.tele) {
       if (m.fill) art.disc(m.x, m.y, m.r || 1.6, m.color || "#ffd84a", 0.18);
       art.ring(m.x, m.y, m.r || 1.6, 0.16, m.color || "#ffd84a", 0.95);

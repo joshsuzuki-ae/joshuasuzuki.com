@@ -1197,7 +1197,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -3925,8 +3925,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=9 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=7"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=10 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=8"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
@@ -4472,4 +4472,357 @@ test("First Person asset slow-load and fallback: hangs show Taking a while with 
   assert.match(main, /picture\.retryPlayers\(\)/);
   assert.doesNotMatch(main, /\bplayersFailed\b/, "outright failures no longer route to Taking a while");
 });
+
+test("First Person yardage counter: appears at catch or QB takeoff, climbs smoothly without jumps, handles losses/TD/1st/2-pt, hides on no-yardage plays, and tracks replay scrubbing", async () => {
+  const { yardageState, quantizeYards, roundResultYards, formatYards, yardsUnit, qbTookOff, NO_YARDAGE_KINDS } = await fp("yardage.js");
+
+  // Formatting stays ASCII (+/-) for Barlow Condensed broadcast font subset and normalizes -0.
+  assert.equal(formatYards(0), "0");
+  assert.equal(formatYards(-0), "0");
+  assert.equal(formatYards(12), "+12");
+  assert.equal(formatYards(-7), "-7");
+  assert.equal(yardsUnit(1), "YD");
+  assert.equal(yardsUnit(-1), "YD");
+  assert.equal(yardsUnit(0), "YDS");
+  assert.equal(yardsUnit(14), "YDS");
+  assert.equal(quantizeYards(4.46), Math.round(Math.round(4.46 * 10) / 10));
+  assert.equal(quantizeYards(-0.04), 0);
+  assert.equal(roundResultYards(-0.2), 0);
+
+  const mkState = (over = {}) => {
+    const qb = { id: "o_QB", side: "O", x: 26.65, y: 20, vx: 0, vy: 0, ...(over.qb || {}) };
+    const wr = { id: "o_X", side: "O", x: 38, y: 31, vx: 0, vy: 0, ...(over.wr || {}) };
+    const rb = { id: "o_RB", side: "O", x: 26.65, y: 21, vx: 0, vy: 0, ...(over.rb || {}) };
+    const cb = { id: "d_CB1", side: "D", x: 38, y: 35, vx: 0, vy: 0, ...(over.cb || {}) };
+    const byId = { [qb.id]: qb, [wr.id]: wr, [rb.id]: rb, [cb.id]: cb };
+    return {
+      phase: "live",
+      t: 1.5,
+      los: 25,
+      togo: 10,
+      ballX: 26.65,
+      qb,
+      ball: { state: "held", x: qb.x, y: qb.y, z: 1.5 },
+      carrier: null,
+      qbRunner: false,
+      tucked: 0,
+      scramble: null,
+      optionKeep: false,
+      catchKind: null,
+      result: null,
+      byId,
+      byRole: { rb },
+      ...over,
+    };
+  };
+
+  // Hidden pre-snap, during plain dropback, while ball is in the air, during INT return, and on sitSnap / sideline.
+  assert.equal(yardageState(mkState({ phase: "presnap" })), null, "hidden pre-snap");
+  assert.equal(yardageState(mkState({ phase: "live" })), null, "hidden during pocket dropback");
+  assert.equal(yardageState(mkState({ phase: "live", scramble: { t0: 1.1 }, qb: { y: 23 } })), null, "hidden when rolling behind LOS without tucking");
+  assert.equal(yardageState(mkState({ phase: "air", ball: { state: "air", x: 35, y: 33, z: 2 } })), null, "hidden while pass is in flight");
+  assert.equal(yardageState(mkState({ phase: "yac", catchKind: "int", carrier: "d_CB1" })), null, "hidden during interception return");
+  assert.equal(yardageState(mkState({ phase: "yac", carrier: "o_X" }), { sitSnap: { kind: "spike" } }), null, "hidden during spike/kneel snap");
+  assert.equal(yardageState(mkState({ phase: "dead", result: { kind: "complete", yards: 8 } }), { sideline: { kind: "opp" } }), null, "hidden on sideline view");
+
+  // Every no-yardage outcome suppresses both the big number and the field mark.
+  for (const kind of NO_YARDAGE_KINDS) {
+    assert.equal(yardageState(mkState({ phase: "dead", result: { kind, yards: kind === "delay" ? -5 : 0 } })), null, `no yardage on ${kind}`);
+  }
+  assert.equal(yardageState(mkState({ phase: "dead", result: { kind: "complete", yards: 6, penalty: true } })), null, "no yardage on penalty flag");
+  assert.equal(yardageState(mkState({ phase: "dead", result: { kind: "incomplete", yards: 0, spike: true } })), null, "no yardage on spike flag");
+
+  // Live catch + YAC climbs with carrier spot, flips to 1ST DOWN crossing the sticks, and holds at end with field mark.
+  const yac1 = yardageState(mkState({ phase: "yac", carrier: "o_X", wr: { x: 38, y: 31.2 } }));
+  assert.equal(yac1.text, "+6");
+  assert.equal(yac1.unit, "YDS");
+  assert.equal(yac1.tag, "GAIN");
+  assert.equal(yac1.tone, "gain");
+  assert.equal(yac1.final, false);
+  assert.equal(yac1.mark, null, "no turf gain mark clutter during live play");
+
+  const yacFirst = yardageState(mkState({ phase: "yac", carrier: "o_X", wr: { x: 38, y: 36.4 } }));
+  assert.equal(yacFirst.text, "+11");
+  assert.equal(yacFirst.tag, "1ST DOWN");
+  assert.equal(yacFirst.tone, "first");
+  assert.equal(yacFirst.firstDown, true);
+
+  const yacBack = yardageState(mkState({ phase: "yac", carrier: "o_X", wr: { x: 38, y: 23.0 } }));
+  assert.equal(yacBack.text, "-2");
+  assert.equal(yacBack.tag, "LOSS");
+  assert.equal(yacBack.tone, "loss");
+
+  const yacDead = yardageState(mkState({ phase: "dead", carrier: "o_X", wr: { x: 38, y: 36.4 }, result: { kind: "complete", catcher: "o_X", yards: 11.4 } }));
+  assert.equal(yacDead.text, "+11");
+  assert.equal(yacDead.tag, "1ST DOWN");
+  assert.equal(yacDead.tone, "first");
+  assert.equal(yacDead.final, true);
+  assert.ok(yacDead.mark, "post-play dead ball draws the field gain mark");
+  assert.equal(yacDead.mark.fromY, 25);
+  assert.equal(yacDead.mark.toY, 36.4);
+
+  // Touchdown & goal-to-go rules: goal-to-go short of goal line never says 1ST DOWN; crossing goal line says TOUCHDOWN.
+  const goalShort = yardageState(mkState({ los: 94, togo: 6, phase: "dead", carrier: "o_X", wr: { y: 99 }, result: { kind: "complete", yards: 5 } }));
+  assert.equal(goalShort.text, "+5");
+  assert.equal(goalShort.tag, "GAIN", "goal-to-go does not falsely say 1ST DOWN");
+  assert.equal(goalShort.firstDown, false);
+
+  const tdPlay = yardageState(mkState({ los: 82, togo: 10, phase: "dead", carrier: "o_X", wr: { y: 100 }, result: { kind: "complete", yards: 18, td: true } }));
+  assert.equal(tdPlay.text, "+18");
+  assert.equal(tdPlay.tag, "TOUCHDOWN");
+  assert.equal(tdPlay.tone, "td");
+  assert.equal(tdPlay.td, true);
+  assert.equal(tdPlay.mark.fromY, 82);
+  assert.equal(tdPlay.mark.toY, 100);
+
+  // 2-point tries say 2-PT GOOD / 2-PT NO GOOD (never TOUCHDOWN or 1ST DOWN).
+  const twoGood = yardageState(mkState({ los: 98, togo: 2, phase: "dead", result: { kind: "complete", yards: 2, td: true } }), { isTwoPt: true, isSituation: true });
+  assert.equal(twoGood.tag, "2-PT GOOD");
+  assert.equal(twoGood.tone, "td");
+  assert.equal(twoGood.td, false);
+  const twoFail = yardageState(mkState({ los: 98, togo: 2, phase: "dead", result: { kind: "complete", yards: 1 } }), { isTwoPt: true, isSituation: true });
+  assert.equal(twoFail.tag, "2-PT NO GOOD");
+  assert.equal(twoFail.tone, "loss");
+
+  // Sack shows minus yards + SACK and crimson turf mark from LOS back to sack spot.
+  const sackDead = yardageState(mkState({ los: 35, phase: "dead", qb: { x: 25, y: 28 }, result: { kind: "sack", yards: -7.2 } }));
+  assert.equal(sackDead.text, "-7");
+  assert.equal(sackDead.unit, "YDS");
+  assert.equal(sackDead.tag, "SACK");
+  assert.equal(sackDead.tone, "loss");
+  assert.equal(sackDead.mark.fromY, 35);
+  assert.equal(sackDead.mark.toY, 27.8);
+
+  // QB takeoff: triggers on tuck, qbRunner, or crossing LOS while scrambling.
+  assert.equal(qbTookOff(mkState({ phase: "live", tucked: 1.3 })), true);
+  assert.equal(qbTookOff(mkState({ phase: "live", qbRunner: true })), true);
+  assert.equal(qbTookOff(mkState({ phase: "live", scramble: { t0: 1.0 }, qb: { y: 25.5 } })), true);
+  const scramLive = yardageState(mkState({ phase: "live", tucked: 1.2, qb: { x: 30, y: 29.2 } }));
+  assert.equal(scramLive.text, "+4");
+  assert.equal(scramLive.final, false);
+
+  // Live called run (runFilm): clamps overshoot and reaches 0 cleanly on a 0-yard run (run-film stops at los - 0.5).
+  const runZero = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 29.5 }, result: { kind: "run", yards: 0 } }), { runFilm: {} });
+  assert.equal(runZero.text, "0");
+  assert.equal(runZero.tag, "NO GAIN");
+  assert.equal(runZero.tone, "neutral");
+
+  const runOvershoot = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 36.8 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
+  assert.equal(runOvershoot.text, "+6", "clamps RB braking overshoot to exact run result");
+
+  // Replay slider scrubbing: moves BOTH number and turf mark with tape.step, and ignores intermediate handoff dead frame.
+  const catchReplayBase = mkState({ los: 25, togo: 10, phase: "dead", carrier: "o_X", wr: { x: 36, y: 29 }, result: { kind: "complete", catcher: "o_X", yards: 12.2 } });
+  assert.equal(yardageState(catchReplayBase, { view: { ...catchReplayBase, phase: "live" }, replay: true, tape: { step: 5, t: 0.4, phase: "live" }, frameCount: 60 }), null, "replay hidden before catch");
+  assert.equal(yardageState(catchReplayBase, { view: { ...catchReplayBase, phase: "air" }, replay: true, tape: { step: 20, t: 1.2, phase: "air" }, frameCount: 60 }), null, "replay hidden in air");
+  const rMid1 = yardageState(catchReplayBase, { view: { ...catchReplayBase, phase: "yac" }, replay: true, tape: { step: 35, t: 2.0, phase: "yac" }, frameCount: 60 });
+  assert.equal(rMid1.text, "+4");
+  assert.equal(rMid1.mark.fromY, 25);
+  assert.equal(rMid1.mark.toY, 29);
+  catchReplayBase.byId.o_X.y = 35.2;
+  const rMid2 = yardageState(catchReplayBase, { view: { ...catchReplayBase, phase: "yac" }, replay: true, tape: { step: 48, t: 2.6, phase: "yac" }, frameCount: 60 });
+  assert.equal(rMid2.text, "+10");
+  assert.equal(rMid2.tag, "1ST DOWN");
+  assert.equal(rMid2.mark.toY, 35.2);
+  const rEnd = yardageState(catchReplayBase, { view: { ...catchReplayBase, phase: "dead" }, replay: true, tape: { step: 59, t: 3.1, phase: "dead" }, frameCount: 60 });
+  assert.equal(rEnd.text, "+12");
+  assert.equal(rEnd.final, true);
+  assert.equal(rEnd.mark.toY, 37.2);
+
+  // Intermediate handoff dead frame in called-run replay must NOT prematurely jump to final yards.
+  const runReplayBase = mkState({ los: 25, togo: 10, phase: "dead", carrier: "o_RB", handoffT: 0.45, qb: { y: 21 }, rb: { y: 23 }, result: { kind: "run", yards: 9 } });
+  const rHandoff = yardageState(runReplayBase, { view: { ...runReplayBase, phase: "dead" }, replay: true, tape: { step: 27, t: 0.45, phase: "dead" }, frameCount: 120 });
+  assert.equal(rHandoff.final, false, "intermediate handoff frame stays live");
+  assert.equal(rHandoff.text, "-2", "shows RB real spot at handoff instead of jumping to +9");
+
+  // Situations first-down parity with series.js Math.round(r.yards) >= togo.
+  const sitFirst = yardageState(mkState({ los: 40, togo: 10, phase: "dead", result: { kind: "complete", yards: 9.6 } }), { isSituation: true });
+  assert.equal(sitFirst.text, "+10");
+  assert.equal(sitFirst.firstDown, true, "Situations counts Math.round(9.6) === 10 as 1st down");
+  const dailyNotFirst = yardageState(mkState({ los: 40, togo: 10, phase: "dead", result: { kind: "complete", yards: 9.6 } }), { isSituation: false });
+  assert.equal(dailyNotFirst.firstDown, false, "Daily matches engine r.yards >= togo");
+});
+
+test("First Person yardage end-to-end against real engine snaps: zero jump into dead ball, exact bar parity, skyGoal tracks carrier, and HTML/CSS/reduced-motion wired", async () => {
+  const [{ KNOBS }, { createSnap, step, command, DT }, { createRunFilm }, { yardageState }, viewMod] = await Promise.all([
+    sim("knobs.js"),
+    sim("engine.js"),
+    sim("run-film.js"),
+    fp("yardage.js"),
+    fp("view.js"),
+  ]);
+
+  let sawCatchYac = false;
+  let sawSack = false;
+  let sawIncomplete = false;
+  let sawScramble = false;
+  let sawRun = false;
+
+  const mkSnap = (seed, over = {}) =>
+    createSnap({
+      seed,
+      knobs: KNOBS,
+      los: 25,
+      ballX: 26.65,
+      dir: 1,
+      down: 1,
+      togo: 10,
+      formation: "gunDoubles",
+      concept: "curlFlat",
+      kill: "smash",
+      coverage: "cover3",
+      auto: true,
+      protectionCalls: true,
+      scramble: true,
+      ...over,
+    });
+
+  for (let seed = 1; seed <= 40 && !(sawCatchYac && sawSack && sawIncomplete && sawScramble && sawRun); seed++) {
+    // 1. Throw to read 1 on passing plays to exercise catches + YAC and incompletions.
+    if (!sawCatchYac || !sawIncomplete) {
+      const s = mkSnap(seed, { concept: seed % 2 ? "curlFlat" : "mesh", coverage: seed % 3 ? "cover3" : "cover2" });
+      command(s, { type: "snap" });
+      let threw = false;
+      let lastLiveYards = null;
+      let yacSteps = 0;
+      for (let i = 0; i < 60 * 14 && s.phase !== "dead"; i++) {
+        step(s, DT);
+        if (!threw && s.phase === "live" && s.t >= (s.drop.setTime || 0.9) + 0.35 && s.reads && s.reads[0]) {
+          command(s, { type: "throw", id: s.reads[0].id, lob: false });
+          threw = true;
+        }
+        const yd = yardageState(s);
+        if (s.phase === "yac" && s.catchKind !== "int") {
+          assert.ok(yd, "yardage appears immediately during YAC");
+          if (lastLiveYards !== null) assert.ok(Math.abs(yd.yards - lastLiveYards) <= 1, `live YAC step never jumps (${lastLiveYards} -> ${yd.yards})`);
+          lastLiveYards = yd.yards;
+          yacSteps++;
+        }
+      }
+      if (s.result && s.result.kind === "complete") {
+        const finalYd = yardageState(s);
+        assert.ok(finalYd && finalYd.final, "final yardage holds when complete play ends");
+        assert.equal(finalYd.yards, Math.round(s.result.yards), "final yardage equals post-play bar Math.round(r.yards)");
+        if (yacSteps >= 10 && lastLiveYards !== null) {
+          assert.ok(Math.abs(finalYd.yards - lastLiveYards) <= 1, `final yardage does not jump from last live YAC tick (${lastLiveYards} -> ${finalYd.yards})`);
+          sawCatchYac = true;
+        }
+      } else if (s.result && (s.result.kind === "incomplete" || s.result.kind === "int")) {
+        assert.equal(yardageState(s), null, "incomplete/INT shows no yardage");
+        sawIncomplete = true;
+      }
+    }
+
+    // 2. Hold the ball in pocket to exercise sack loss.
+    if (!sawSack) {
+      const s = mkSnap(seed + 100);
+      command(s, { type: "snap" });
+      for (let i = 0; i < 60 * 11 && s.phase !== "dead"; i++) {
+        step(s, DT);
+        if (s.phase !== "dead") assert.equal(yardageState(s), null, "no yardage shown while simply holding ball in pocket");
+      }
+      if (s.result && s.result.kind === "sack") {
+        const finalYd = yardageState(s);
+        assert.ok(finalYd && finalYd.final && finalYd.tag === "SACK" && finalYd.tone === "loss", "sack shows loss + SACK");
+        assert.equal(finalYd.yards, Math.round(s.result.yards), "sack yardage equals post-play bar");
+        assert.ok(finalYd.yards <= 0, "sack yardage is non-positive");
+        sawSack = true;
+      }
+    }
+
+    // 3. Tuck and scramble downfield to exercise QB takeoff.
+    if (!sawScramble) {
+      const s = mkSnap(seed + 200);
+      command(s, { type: "snap" });
+      let tucked = false;
+      let sawLiveScramble = false;
+      let lastLive = null;
+      for (let i = 0; i < 60 * 12 && s.phase !== "dead"; i++) {
+        step(s, DT);
+        if (!tucked && s.phase === "live" && s.t >= (s.drop.setTime || 0.8) + 0.15) {
+          command(s, { type: "run" });
+          command(s, { type: "move", x: 0.35, y: 1 });
+          tucked = true;
+        }
+        const yd = yardageState(s);
+        if (s.phase === "live" && s.tucked) {
+          assert.ok(yd, "yardage appears as soon as QB tucks to run");
+          sawLiveScramble = true;
+          lastLive = yd.yards;
+        }
+      }
+      if (sawLiveScramble && s.result && s.result.kind === "scramble") {
+        const finalYd = yardageState(s);
+        assert.ok(finalYd && finalYd.final, "scramble holds final gain when play ends");
+        assert.equal(finalYd.yards, Math.round(s.result.yards), "scramble final yardage equals bar");
+        assert.ok(Math.abs(finalYd.yards - lastLive) <= 1, "scramble does not jump at whistle");
+        sawScramble = true;
+      }
+    }
+
+    // 4. Called run through createRunFilm: climbs smoothly to final run result with zero jump.
+    if (!sawRun) {
+      const s = mkSnap(seed + 300, { formation: "iPro", concept: "zoneRun", runType: "insideZone" });
+      command(s, { type: "snap" });
+      for (let i = 0; i < 60 * 4 && s.phase !== "dead"; i++) step(s, DT);
+      if (s.result && s.result.kind === "run" && s.run) {
+        const film = createRunFilm(s);
+        let lastLive = null;
+        for (let i = 0; i < 60 * 10 && !film.done; i++) {
+          film.step(DT);
+          const yd = yardageState(s, { runFilm: film });
+          assert.ok(yd, "yardage visible during runFilm");
+          if (lastLive !== null) assert.ok(Math.abs(yd.yards - lastLive) <= 1, `runFilm yardage climbs without jumps (${lastLive} -> ${yd.yards})`);
+          lastLive = yd.yards;
+        }
+        s.phase = "dead";
+        const finalYd = yardageState(s);
+        assert.ok(finalYd && finalYd.final, "run holds final gain at whistle");
+        assert.equal(finalYd.yards, Math.round(s.result.yards), "run final yardage equals post-play bar");
+        if (lastLive !== null) assert.ok(Math.abs(finalYd.yards - lastLive) <= 1, `run end does not jump (${lastLive} -> ${finalYd.yards})`);
+        sawRun = true;
+      }
+    }
+  }
+  assert.ok(sawCatchYac, "exercised real catch + YAC snap");
+  assert.ok(sawSack, "exercised real sack snap");
+  assert.ok(sawIncomplete, "exercised real incomplete/INT snap");
+  assert.ok(sawScramble, "exercised real QB scramble snap");
+  assert.ok(sawRun, "exercised real called run snap through runFilm");
+
+  // Sky camera tracks carrier past los + 30 on big gains (never stalls at frozen ball.y).
+  const v = viewMod.createView();
+  v.mode = "sky";
+  v.snapped = true;
+  const bigPlay = {
+    phase: "yac",
+    los: 25,
+    ballX: 26.65,
+    carrier: "o_X",
+    qb: { id: "o_QB", x: 26.65, y: 20 },
+    ball: { x: 26.65, y: 26, z: 1.5, state: "carried" },
+    byId: { o_X: { id: "o_X", x: 30, y: 78 } },
+    result: null,
+  };
+  viewMod.updateView(v, bigPlay, { aspect: 16 / 10, deadFor: 0, calm: false }, 0);
+  const farCamY = v.y;
+  bigPlay.byId.o_X.y = 35;
+  v.snapped = true;
+  viewMod.updateView(v, bigPlay, { aspect: 16 / 10, deadFor: 0, calm: false }, 0);
+  assert.ok(farCamY > v.y + 10, `skyGoal advances with deep carrier (${farCamY.toFixed(1)} > ${v.y.toFixed(1)} + 10)`);
+
+  // Verify HTML, CSS (including reduced-motion & all viewport breakpoints) and main.js wiring.
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(html, /class="fp-yardage"[^>]*data-yardage/, "index.html renders the First Person yardage element");
+  assert.match(html, /\.\/js\/yardage\.js/, "index.html preloads yardage.js");
+  assert.match(fpCss, /\.fp-yardage\s*\{[\s\S]*Barlow Condensed/, "yardage HUD uses Broadcast Barlow Condensed typography");
+  assert.match(fpCss, /@media \(max-height: 520px\)[\s\S]*\.fp-yardage\s*\{[\s\S]*flex-direction:\s*row/, "landscape phone collapses yardage to a single low row");
+  assert.match(fpCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.fp-yardage[\s\S]*animation:\s*none/, "reduced motion disables yardage animations");
+  assert.match(mainSrc, /import \{ yardageState \} from "\.\/yardage\.js";/, "main.js imports yardageState");
+  assert.match(mainSrc, /function holdReplayEnd\(/, "main.js holds All-22 replay on final spot for yardage-bearing plays");
+  assert.match(mainSrc, /gainMark:\s*yd\s*\?\s*yd\.mark\s*:\s*null/, "main.js passes field gainMark to draw()");
+  assert.match(mainSrc, /oninput:\s*\(ev\)\s*=>\s*\{[\s\S]*syncYardage\(/, "replay slider moves yardage synchronously on input");
+});
+
 

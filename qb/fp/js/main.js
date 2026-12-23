@@ -33,6 +33,7 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
 import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { yardageState } from "./yardage.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -70,27 +71,39 @@ const all22El = $("[data-all22]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
 const bottomEl = $("[data-bottom]");
 const topbarEl = $(".fp-topbar");
+const yardageEl = $("[data-yardage]");
+const ydNumEl = h("span", { class: "fp-yd-num" });
+const ydUnitEl = h("span", { class: "fp-yd-unit" });
+const ydTagEl = h("div", { class: "fp-yd-tag" });
+if (yardageEl) yardageEl.append(h("div", { class: "fp-yd-main" }, ydNumEl, ydUnitEl), ydTagEl);
 let previewDirty = true;
 
 // What the top strip and the buttons take off each side of the picture, on a
 // phone (the strip is inside the notch already): the throw chips stay clear.
 const clearOf = { left: 12, right: 12, top: 54, bottom: 76 };
 function syncBottomClearance() {
+  const all = stage ? stage.getBoundingClientRect() : null;
+  if (topbarEl && all) {
+    const bar = topbarEl.getBoundingClientRect();
+    const topH = Math.ceil(bar.bottom - all.top);
+    if (topH > 0) stage.style.setProperty("--fp-top", `${topH}px`);
+    if (app.touch) {
+      clearOf.left = bar.left - all.left;
+      clearOf.right = all.right - bar.right;
+      clearOf.top = bar.bottom - all.top;
+    }
+  }
   const active = all22El && !all22El.hidden ? all22El : bottomEl;
-  if (!active) return;
+  if (!active || !all) return;
   const at = active.getBoundingClientRect();
   const h = Math.ceil(at.height);
   if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
   if (!app.touch) return;
-  const bar = topbarEl.getBoundingClientRect();
-  const all = stage.getBoundingClientRect();
-  clearOf.left = bar.left - all.left;
-  clearOf.right = all.right - bar.right;
-  clearOf.top = bar.bottom - all.top;
   if (h > 0) clearOf.bottom = all.bottom - at.top;
 }
 if (typeof ResizeObserver === "function") {
   const ro = new ResizeObserver(syncBottomClearance);
+  if (topbarEl) ro.observe(topbarEl, { box: "border-box" });
   if (bottomEl) ro.observe(bottomEl, { box: "border-box" });
   if (all22El) ro.observe(all22El, { box: "border-box" });
 }
@@ -497,8 +510,23 @@ function enterPostPlayAll22(s) {
   app.cut = true;
   helmetEl.classList.add("off");
   if (awaitsGrade(s)) app.gradeWait = { state: s, waited: 0 };
-  else if (!app.replay && app.frames.length > 0) flow.startLoopReplay({ speed: 1 });
+  else if (!app.replay && app.frames.length > 0) {
+    flow.startLoopReplay({ speed: 1 });
+    holdReplayEnd(s);
+  }
   syncCamButton();
+}
+
+// Start the All-22 replay held on the play's end spot for yardage-bearing
+// plays so the final yardage and turf mark stay visible without jumping back
+// to t=0 on cutover (crucial on sacks and fast plays that cut right to All-22).
+function holdReplayEnd(s) {
+  const lp = app.loopReplay;
+  const r = s && s.result;
+  if (!lp || !r || !app.frames.length) return;
+  if (r.kind !== "complete" && r.kind !== "run" && r.kind !== "scramble" && r.kind !== "sack") return;
+  flow.setLoopTime(lp.duration);
+  lp.hold = r.kind === "sack" ? 1.5 : 1.1;
 }
 
 // A quick throw or a sack right after a call at the line can be over before
@@ -535,7 +563,10 @@ function tickGradeWait(s, dtReal) {
   }
   app.gradeWait = null;
   if (w.state !== s || s.phase !== "dead" || app.replay || app.runFilm || app.sitSnap || app.sideline) return;
-  if (app.frames.length > 0) flow.startLoopReplay({ speed: 1 });
+  if (app.frames.length > 0) {
+    flow.startLoopReplay({ speed: 1 });
+    holdReplayEnd(s);
+  }
   refreshAll();
 }
 
@@ -1957,6 +1988,12 @@ function refreshAll22Bar() {
       oninput: (ev) => {
         flow.setLoopTime(Number(ev.target.value));
         syncAll22Scrubber();
+        previewDirty = true;
+        const st = app.state;
+        if (st && flow.loopTape) {
+          const ds = replayViewState(st, flow.loopTape, replayOverlay);
+          syncYardage(currentYardage(st, ds, true, flow.loopTape));
+        }
       },
       onchange: () => {
         all22Dragging = false;
@@ -2140,6 +2177,7 @@ function refreshHud() {
   }
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
+  syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
   stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay));
   syncPlayCard();
@@ -3333,9 +3371,76 @@ function showPreview() {
 const deadOverlay = createStateOverlay();
 const sidelineOverlay = createStateOverlay();
 
+const ydCache = { shown: false, theme: null, text: "", unit: "", tag: "", tone: "", final: false };
+
+function currentYardage(s, ds, isReplaying, activeTape) {
+  if (!s || !overlay.hidden) return null;
+  return yardageState(s, {
+    view: ds,
+    entry: app.lastEntry,
+    replay: isReplaying,
+    tape: activeTape,
+    frameCount: app.frames.length,
+    runFilm: app.runFilm,
+    sitSnap: app.sitSnap,
+    sideline: app.sideline,
+    isTwoPt: !!(app.scenario && app.scenario.isTwoPt) || !!(app.lastEntry && app.lastEntry.twoPt),
+    isSituation: isSituation(),
+  });
+}
+
+function syncYardage(yd) {
+  if (!yardageEl) return;
+  if (!yd) {
+    if (ydCache.shown) {
+      yardageEl.hidden = true;
+      yardageEl.classList.remove("pop");
+      ydCache.shown = false;
+      ydCache.final = false;
+    }
+    return;
+  }
+  if (app.theme && ydCache.theme !== app.theme) {
+    tv.wear(yardageEl, ourLook(app.theme));
+    ydCache.theme = app.theme;
+  }
+  if (ydCache.text !== yd.text) {
+    ydNumEl.textContent = yd.text;
+    ydCache.text = yd.text;
+  }
+  if (ydCache.unit !== yd.unit) {
+    ydUnitEl.textContent = yd.unit;
+    ydCache.unit = yd.unit;
+  }
+  if (ydCache.tag !== yd.tag) {
+    ydTagEl.textContent = yd.tag;
+    ydCache.tag = yd.tag;
+  }
+  if (ydCache.tone !== yd.tone) {
+    yardageEl.dataset.tone = yd.tone;
+    ydCache.tone = yd.tone;
+  }
+  const wasShown = ydCache.shown;
+  if (!wasShown) {
+    yardageEl.hidden = false;
+    ydCache.shown = true;
+  }
+  if (yd.final && !ydCache.final) {
+    ydCache.final = true;
+    if (wasShown && !reduceMotion.matches) {
+      yardageEl.classList.remove("pop");
+      void yardageEl.offsetWidth;
+      yardageEl.classList.add("pop");
+    }
+  } else if (!yd.final && ydCache.final) {
+    ydCache.final = false;
+    yardageEl.classList.remove("pop");
+  }
+}
+
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
-function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false } = {}) {
+function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false, gainMark = null } = {}) {
   const ser = !app.postPlay && isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
@@ -3441,7 +3546,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const drawState = seriesDeadState(s, ser, replay, deadOverlay);
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
-  const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
+  const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || s.phase !== "live") nearLensMem.clear();
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
@@ -3708,6 +3813,7 @@ function frame(now, paint = true) {
         view.snapped = true;
         app.cut = true;
         flow.startLoopReplay({ speed: 1 });
+        holdReplayEnd(s);
         syncCamButton();
       }
       refreshAll();
@@ -3774,6 +3880,7 @@ function frame(now, paint = true) {
     }
   }
   s = app.state;
+  if (!s) syncYardage(null);
   if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
     previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;
@@ -3841,11 +3948,13 @@ function frame(now, paint = true) {
     }
     const held = app.paused || pendingCloseOverlay;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    const yd = currentYardage(s, ds, isReplaying, activeTape);
+    syncYardage(yd);
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      draw(ds, now, { ahead, huddle: k < 1, replay: isReplaying, tape: activeTape, dt: held ? 0 : dtReal });
+      draw(ds, now, { ahead, huddle: k < 1, replay: isReplaying, tape: activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();
@@ -3894,6 +4003,14 @@ if (params.has("debug")) {
     meter,
     events,
     startSituation: (id) => startSituationGame(id),
+    yardage: () => {
+      const s = app.state;
+      if (!s) return null;
+      const activeTape = app.replay ? flow.tape : flow.loopTape;
+      const isReplaying = !!(app.replay || flow.loopTape);
+      const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;
+      return currentYardage(s, ds, isReplaying, activeTape);
+    },
     // Frame-by-frame mode for captures and tests: stop the display loop and
     // advance the game `ms` at a time.
     manual() {
