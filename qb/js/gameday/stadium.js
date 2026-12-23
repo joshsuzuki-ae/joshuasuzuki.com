@@ -1006,7 +1006,8 @@ function goalpoles(far) {
   const y = far ? 110 : -10;
   const pole = (r, len, at, rx = 0, ry = 0) => ({ r, len, m: new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, 0)).setPosition(...at) });
   return [
-    pole(0.11, 3.2, [CENTER_X, y + back * 1.6, 1.6]),
+    // (Up into the neck: drawn as flat strips, two that only touch show a gap.)
+    pole(0.11, 3.3, [CENTER_X, y + back * 1.6, 1.65]),
     pole(0.1, 1.7, [CENTER_X, y + back * 0.8, 3.26], Math.PI / 2),
     pole(0.09, 6.17, [CENTER_X, y, 3.33], 0, Math.PI / 2),
     ...[-1, 1].map((s) => pole(0.07, 11.6, [CENTER_X + s * 3.085, y, 3.33 + 5.8])),

@@ -15,10 +15,11 @@
     <meta property="og:description" content="Play quarterback: get the call, read the shell, set the protection, beat the blitz and throw it on time." />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <script
-      src="/dir-boot.js?v=1"
-      data-css="./styles.css?v=2"
-      data-main="./js/main.js?v=2"
-      data-preload="./js/main.js?v=2 ./js/sim/engine.js ./js/sim/game.js ./js/sim/offense.js ./js/sim/defense.js ./js/sim/coverage.js ./js/sim/rush.js ./js/sim/ball.js ./js/sim/routes.js ./js/sim/players.js ./js/sim/grading.js ./js/sim/oracle.js ./js/render/renderer.js ./js/render/camera.js ./js/render/teams.js ./js/render/assets.js ./js/render/surface.js ./js/render/turf.js ./js/render/stadium.js ./js/render/figures.js ./js/ui/broadcast.js ./js/ui/panels.js ./js/render/read-colors.js ./js/app/snap-flow.js"
+      src="/dir-boot.js?v=2"
+      data-css="./styles.css?v=3 ./broadcast.css?v=1"
+      data-font-preload="./fonts/barlow-condensed-latin-600-normal.woff2 ./fonts/barlow-condensed-latin-700-normal.woff2 ./fonts/barlow-condensed-latin-800-normal.woff2"
+      data-main="./js/main.js?v=3"
+      data-preload="./js/main.js?v=3 ./js/broadcast.js ./js/situation-words.js ./js/look.js ./js/sim/engine.js ./js/sim/game.js ./js/sim/offense.js ./js/sim/defense.js ./js/sim/coverage.js ./js/sim/rush.js ./js/sim/ball.js ./js/sim/routes.js ./js/sim/players.js ./js/sim/grading.js ./js/sim/oracle.js ./js/sim/situations.js ./js/sim/situations-data.js ./js/sim/series.js ./js/render/renderer.js ./js/render/camera.js ./js/render/teams.js ./js/render/assets.js ./js/render/surface.js ./js/render/turf.js ./js/render/stadium.js ./js/render/figures.js ./js/ui/broadcast.js ./js/ui/panels.js ./js/render/read-colors.js ./js/app/snap-flow.js"
     ></script>
   </head>
   <body>
@@ -73,7 +74,14 @@
       </main>
     </div>
 
-    <div class="overlay" data-overlay hidden></div>
+    <div class="overlay" data-overlay>
+      <div class="tv">
+        <div class="tv-third tv-loading" role="status">
+          <p class="tv-tag"><b>QB1</b></p>
+          <p class="tv-wait">Setting the field…</p>
+        </div>
+      </div>
+    </div>
 
     <footer class="foot">
       Original simulation informed by public coaching material and quarterbacks in their own words. Not affiliated with the NFL.

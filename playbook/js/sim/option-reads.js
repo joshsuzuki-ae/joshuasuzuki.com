@@ -21,6 +21,10 @@ const TACKLE_AT = 0.85;
 const COMES_AT = 0.5; // yards a second up to the line that say a man off the ball is playing the run
 const THROWS_AT = 0.1; // with a throw behind him, any step up will do
 
+const ALONG = { keep: -0.3, give: 3, both: 1.2 }; // yards outside the quarterback he stays, by who he will take
+const SHUFFLES = 1.2; // yards an end goes after a quarterback who starts away from him
+const COMES_FROM = 7; // yards at which a man who stayed home goes for one of the two
+
 export function planReads(state, steps) {
   const lean = (state.runCred - 0.5) * 0.7;
   const manned = COVERAGES[state.coverageKey].family === "C1" || COVERAGES[state.coverageKey].family === "C0";
@@ -50,6 +54,9 @@ function pitchGoesTo({ actor, to, spot, meet }, lead) {
   return (to.x - actor.x) * side < 1 ? meet : { x: to.x + to.vx * lead, y: to.y + to.vy * lead };
 }
 
+// Whether the man with the ball is still on his way away from where he will pitch it.
+export const isTurning = ({ actor, turns, side }) => turns > 0 && (actor.track.i <= turns || actor.vx * side <= 0);
+
 // How he plays it until the ball has gone one way or the other.
 export function stepOptionMan(state, d, dt) {
   const { step, takes, front, from } = d.option;
@@ -63,6 +70,20 @@ export function stepOptionMan(state, d, dt) {
   }
   if (step.mode === "pitch") {
     const side = step.meet.x >= step.spot.x ? 1 : -1;
+    if (step.turns && (isTurning(step) || (front && hypot(keeper.x - d.x, keeper.y - d.y) > COMES_FROM))) {
+      // The quarterback starts away from him: his job is to stay home until he comes back.
+      d.faceTarget = { x: keeper.x, y: keeper.y };
+      // An end shuffles down the line after him at first, and back out as he turns.
+      const down = front && keeper.track.i <= step.turns ? -side * SHUFFLES : 0;
+      steer(d, d.lined.x + down, front ? los - 0.4 : d.lined.y, dt, { speedFrac: 0.35 });
+      return;
+    }
+    if (step.waits && (taker.x - keeper.x) * side < 1) {
+      // Until that man is around him he goes along with the quarterback.
+      d.faceTarget = { x: keeper.x, y: keeper.y };
+      steer(d, keeper.x + side * ALONG[takes], los + 1.5, dt, { speedFrac: 0.7 });
+      return;
+    }
     d.faceTarget = null;
     if (takes === "keep") steer(d, keeper.x + keeper.vx * 0.12, keeper.y + 0.2, dt, { arrive: false });
     else if (takes === "give") steer(d, clamp(pitchGoesTo(step, 0.35).x, 1, FIELD_WIDTH - 1), Math.max(los - 0.5, taker.y + 2.5), dt, { speedFrac: 0.88, arrive: false });

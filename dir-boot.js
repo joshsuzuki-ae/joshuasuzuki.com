@@ -24,6 +24,7 @@
   };
 
   var sheets = list("data-css");
+  var fonts = list("data-font-preload");
   var preloads = list("data-preload");
   var mains = list("data-main");
 
@@ -38,6 +39,9 @@
     var out = "";
     for (var i = 0; i < sheets.length; i++) {
       out += '<link rel="stylesheet" href="' + esc(sheets[i]) + '">';
+    }
+    for (var f = 0; f < fonts.length; f++) {
+      out += '<link rel="preload" as="font" type="font/woff2" href="' + esc(fonts[f]) + '" crossorigin>';
     }
     for (var j = 0; j < preloads.length; j++) {
       out += '<link rel="modulepreload" href="' + esc(preloads[j]) + '">';
@@ -77,6 +81,16 @@
     css.addEventListener("load", done, { once: true });
     css.addEventListener("error", done, { once: true });
     head.appendChild(css);
+  }
+
+  for (var fp = 0; fp < fonts.length; fp++) {
+    var fontPre = document.createElement("link");
+    fontPre.rel = "preload";
+    fontPre.as = "font";
+    fontPre.type = "font/woff2";
+    fontPre.href = fonts[fp];
+    fontPre.crossOrigin = "anonymous";
+    head.appendChild(fontPre);
   }
 
   for (var r = 0; r < preloads.length; r++) {

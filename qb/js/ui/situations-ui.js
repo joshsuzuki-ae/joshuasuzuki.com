@@ -1,17 +1,9 @@
-import { h, kbd, clear } from "./dom.js";
-import { SITUATIONS } from "../sim/situations.js";
+import { h, kbd } from "./dom.js";
 import { clockText, spotText } from "../sim/series.js";
 import { downLabel } from "../sim/field.js";
 import { gameGrade } from "../sim/game.js";
 import { passerRating, bandOf, playText, tierOf } from "../sim/grading.js";
 import { teamByCode } from "../render/teams.js";
-
-const CAT_LABELS = [
-  ["all", "All (30)"],
-  ["two-minute", "Two-Minute (10)"],
-  ["run-out", "Run Out (10)"],
-  ["comeback", "Comebacks (10)"],
-];
 
 const NEED_LABEL = {
   td: "Need TD",
@@ -272,77 +264,6 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
   }
   tools.push(btn(info.tempo ? "Tempo: Hurry" : "Tempo: Huddle", tempoKey ? [tempoKey] : null, () => sitCtrl.toggleTempo(), "ghost"));
   return tools.length ? [h("div", { class: "tools sit-tools" }, tools)] : null;
-}
-
-// Situation picker modal with category filter tabs (All / Two-Minute / Run Out / Comebacks).
-export function situationPickerModal({ onPick, onBack, backLabel = "Back to menu" }) {
-  let activeCat = "all";
-  const grid = h("div", { class: "sit-grid" });
-  const tabs = h("div", { class: "sit-tabs", role: "tablist", "aria-label": "Situation type" });
-
-  function renderCards() {
-    const list = activeCat === "all" ? SITUATIONS : SITUATIONS.filter((s) => s.category === activeCat);
-    clear(grid).append(
-      ...list.map((sit) => {
-        const st = sit.start;
-        const dd = `${downLabel(st.down)} & ${st.los + st.togo >= 100 ? "Goal" : st.togo}`;
-        const pips = "●".repeat(sit.difficulty) + "○".repeat(Math.max(0, 5 - sit.difficulty));
-        return h(
-          "button",
-          { class: "sit-card", type: "button", onclick: () => onPick(sit) },
-          h(
-            "div",
-            { class: "sit-card-top" },
-            h("strong", { text: sit.title }),
-            h("span", { class: `sit-pill sit-${sit.category}`, text: NEED_LABEL[sit.need] || sit.need })
-          ),
-          h("div", { class: "sit-card-game", text: `${sit.game}${sit.date ? ` · ${sit.date.slice(0, 4)}` : ""}` }),
-          h(
-            "div",
-            { class: "sit-card-line" },
-            h("span", { text: `${sit.offense} ${st.us}–${st.them} ${sit.defense}` }),
-            h("span", { text: `Q${st.quarter} ${clockText(st.clock)}` }),
-            h("span", { text: `TO ${st.timeouts}–${st.oppTimeouts}` }),
-            h("span", { text: `${dd} · ${spotText(st.los)}` }),
-            h("span", { class: "sit-pips", "aria-label": `Difficulty ${sit.difficulty} of 5`, text: pips })
-          ),
-          h("small", { text: sit.brief })
-        );
-      })
-    );
-  }
-
-  function renderTabs() {
-    clear(tabs).append(
-      ...CAT_LABELS.map(([id, label]) =>
-        h("button", {
-          class: `sit-tab${activeCat === id ? " on" : ""}`,
-          type: "button",
-          role: "tab",
-          "aria-selected": String(activeCat === id),
-          text: label,
-          onclick: () => {
-            activeCat = id;
-            renderTabs();
-            renderCards();
-          },
-        })
-      )
-    );
-  }
-
-  renderTabs();
-  renderCards();
-
-  return h(
-    "div",
-    { class: "modal sit-modal" },
-    h("h1", { text: "Real NFL Situations" }),
-    h("p", { class: "lede", text: "30 verified late-game scenarios from 1999 to 2026. Real NFL clock rules, live timeouts, spikes, kneels, and multi-possession comebacks." }),
-    tabs,
-    grid,
-    h("div", { class: "cta" }, btn(backLabel, ["Esc"], onBack, "ghost"))
-  );
 }
 
 // Final whistle summary modal: game verdict, QB read & clock grade, drive log,
