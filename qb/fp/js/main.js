@@ -430,6 +430,7 @@ const flow = createSnapFlow({
         refreshAll();
       } else showLowerThird(entry);
     },
+    playRunBeforeGrade: true,
     createPostFilm(s, meta) {
       return createIncompleteTail(s, meta);
     },
@@ -1885,6 +1886,7 @@ function refreshPanel() {
 function outcomeSummary(s, entry) {
   const r = (entry && entry.result) || s.result;
   if (!r) return { what: "Play over", yards: "" };
+  if (r.kind === "run" && s.run && s.runAwaitingFilm && !entry) return { what: "Run", yards: "" };
   const tgt = s.throwInfo && s.throwInfo.targetId ? s.byId[s.throwInfo.targetId] : null;
   const what = entry && entry.twoPt
     ? entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good"

@@ -288,8 +288,10 @@ export function yardageState(
 
   // Dead ball (live post-play follow-through or static All-22 before replay):
   // hold at the exact final gain and draw the full field mark from LOS to end.
+  // Never spoil an unplayed handoff's final gain before run-film runs.
   if (s.phase === "dead") {
     if (!r) return null;
+    if (r.kind === "run" && s.run && s.runAwaitingFilm && !entry) return null;
     return finalResult(s, r, { entry, isTwoPt: twoPt, isSituation, showMark: true });
   }
 

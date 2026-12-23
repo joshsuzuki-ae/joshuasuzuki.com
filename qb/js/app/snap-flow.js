@@ -432,18 +432,25 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const isRun = !!(st && st.drop && st.drop.run);
     const pending = isRun ? null : st && st.callsAnalysisPromise ? st.callsAnalysisPromise : sc.analysisPromise && !sc.analysis ? sc.analysisPromise : null;
     if (pending) {
+      if (ui.playRunBeforeGrade && st && st.result && st.result.kind === "run" && st.run) {
+        completeSnap(pending);
+        return;
+      }
+      if (st && st.result && st.result.kind === "run" && st.run) st.runAwaitingFilm = true;
       pending.then(() => app.state === st && completeSnap());
       return;
     }
     completeSnap();
   }
 
-  function completeSnap() {
+  function completeSnap(pendingAnalysis = null) {
     // A delay of game in Daily replays the down five yards back instead of
     // using up one of the five snaps (Situations enforces NFL delay rules via
     // situations-flow.js).
     if (app.state.result.kind === "delay" && app.game.mode !== "situation") return replayDown();
     const s = app.state;
+    let pendingDone = !pendingAnalysis;
+    if (pendingAnalysis) pendingAnalysis.then(() => { pendingDone = true; });
     const snapMeta = {
       t: s.t,
       endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
@@ -484,6 +491,14 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       if (app.game.mode === "daily") saveDaily();
     };
     const runSettle = (skipped = false) => {
+      if (!pendingDone && pendingAnalysis) {
+        pendingAnalysis.then(() => {
+          if (app.state !== s) return;
+          if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
+          settle();
+        });
+        return;
+      }
       if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
       settle();
     };
@@ -491,6 +506,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // for the picture and the tape; it changes nothing that was recorded.
     // Nothing of the play's result shows or sounds until the run ends or is skipped.
     if (s.result.kind === "run" && s.run) {
+      s.runAwaitingFilm = false;
       app.runFilm = createRunFilm(s);
       app.afterFilm = runSettle;
     } else if (ui.createPostFilm) {

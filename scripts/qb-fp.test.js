@@ -5207,5 +5207,154 @@ test("first-person incompletion tail runs live and replay for ~1s across every i
   assert.match(fpHtml, /\.\/js\/incompletion-tail\.js/, "First Person preloads incompletion-tail.js");
 });
 
+test("Situations quick RPO handoff plays run-film immediately even while grade analysis is pending, never spoiling final gain before the run", async () => {
+  const [
+    { yardageState },
+    { DT, command },
+    { createGame, buildScenario, startSnap },
+    { CENTER_X },
+    { createRng },
+    { KNOBS },
+    { createSnapFlow },
+    { createGameEvents },
+    { createTendencies },
+  ] = await Promise.all([
+    fp("yardage.js"),
+    sim("engine.js"),
+    sim("game.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("knobs.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+  ]);
+
+  // Build a real RPO scenario that gains positive yards on a quick give.
+  const game = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", asyncAnalyze: true, prebuilt: { scenarios: [], weather: null }, snapOptions: OPTIONS });
+  game.mode = "situation";
+  let chosen = null;
+  for (let seed = 3000; seed < 3120; seed++) {
+    const sc = buildScenario(createRng(seed), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: "reid", concept: "rpoSlant" });
+    const probe = startSnap(game, sc);
+    if (!probe.drop || !probe.drop.rpo) continue;
+    chosen = { seed, sc };
+    break;
+  }
+  assert.ok(chosen, "found an RPO scenario");
+
+  // Hold analysisPromise back (simulating a quick snap/handoff before grade analysis finishes).
+  let resolveAnalysis;
+  chosen.sc.analysis = null;
+  chosen.sc.analysisPromise = new Promise((resolve) => { resolveAnalysis = resolve; });
+
+  const s = startSnap(game, chosen.sc);
+  const app = {
+    game,
+    scenario: chosen.sc,
+    state: s,
+    frames: [],
+    recorded: false,
+    lastPhase: "presnap",
+    runFilm: null,
+    afterFilm: null,
+    replay: null,
+    loopReplay: null,
+    lastEntry: null,
+    huddle: false,
+    flow: null,
+    keying: false,
+    mem: null,
+  };
+  let ms = 0;
+  const noop = () => {};
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: null,
+    prefs: {},
+    savePrefs: noop,
+    tendencies: createTendencies(null),
+    dateKey: "2026-12-23",
+    clock: { now: () => ms, later: () => 0, cancel: noop },
+    ui: {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+      lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      playRunBeforeGrade: true,
+      deferSettle: () => false,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    },
+  });
+
+  command(s, { type: "set" });
+  for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+    command(s, { type: "hut" });
+    ms += DT * 1000;
+    flow.tick(DT, ms);
+  }
+  assert.equal(s.phase, "live", "RPO snap goes live");
+
+  // Immediately hand off while sc.analysisPromise is still unresolved.
+  let gave = false;
+  let sawRunFilm = false;
+  let firstYd = null;
+  for (let i = 0; i < 60 * 6; i++) {
+    if (!gave && s.phase === "live" && s.t >= 0.15) {
+      gave = command(s, { type: "give" });
+    }
+    ms += DT * 1000;
+    flow.tick(DT, ms);
+    const yd = yardageState(s, { entry: app.lastEntry, runFilm: app.runFilm, isSituation: true });
+    if (s.result && s.result.kind === "run") {
+      if (!sawRunFilm) {
+        // Must enter runFilm immediately (phase="yac"), NEVER dead with final gain before the run plays.
+        assert.ok(app.runFilm, "runFilm starts immediately on RPO give even while grade analysis is pending");
+        assert.equal(s.phase, "yac", "phase stays yac while run plays out");
+        assert.ok(yd && !yd.final, "yardage does not jump to final gain before run plays");
+        if (yd.yards <= 0) {
+          assert.equal(yd.tone, "neutral", "opening behind-LOS yardage is plain neutral");
+          assert.equal(yd.tag, "", "opening behind-LOS yardage has no LOSS word");
+        }
+        firstYd = yd;
+        sawRunFilm = true;
+      }
+      if (app.runFilm) {
+        assert.equal(app.lastEntry, null, "result does not settle while runFilm is still playing");
+      }
+    }
+    if (sawRunFilm && !app.runFilm) break;
+  }
+  assert.equal(gave, true, "executed RPO handoff");
+  assert.equal(sawRunFilm, true, "runFilm played immediately while analysis was held back");
+  assert.ok(firstYd && firstYd.yards < Math.round(s.result.yards), `first live yardage (${firstYd.yards}) opens behind final result (${Math.round(s.result.yards)})`);
+  assert.equal(app.lastEntry, null, "still awaits pending analysis after runFilm ends");
+
+  // Resolve delayed analysis and verify snap settles cleanly.
+  resolveAnalysis(null);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(app.lastEntry, "snap settles once pending analysis resolves");
+  assert.equal(app.lastEntry.result.kind, "run");
+
+  // Defense-in-depth: an unplayed run marked runAwaitingFilm hides yardage and bar yards.
+  const unplayedRun = {
+    phase: "dead",
+    los: 35,
+    togo: 10,
+    ballX: CENTER_X,
+    run: { yards: 6 },
+    runAwaitingFilm: true,
+    result: { kind: "run", yards: 6 },
+    byId: {},
+  };
+  assert.equal(yardageState(unplayedRun, { isSituation: true }), null, "yardageState stays hidden when runAwaitingFilm is true");
+
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.ok(!qb1Main.includes("playRunBeforeGrade"), "QB1 does not opt into playRunBeforeGrade");
+  assert.match(fpMain, /playRunBeforeGrade:\s*true/, "First Person opts into playRunBeforeGrade");
+  assert.match(fpMain, /r\.kind === "run" && s\.run && s\.runAwaitingFilm && !entry/, "All-22 bar suppresses unplayed run yards");
+});
+
 
 
