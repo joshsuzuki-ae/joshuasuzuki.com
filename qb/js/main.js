@@ -697,11 +697,21 @@ function refreshStrip() {
       text = `No huddle: the call comes in at the line. ${touch ? (twice ? "Hut twice" : "Snap") : twice ? "Press Space twice" : "Space snaps"} whenever you're ready.`;
     } else {
       const cue = snapCue(s);
-      const firstDailyLine = !isSituation() && coaching() && !(prefs.coachedGames > 0) && app.game.snaps.length === 0 && !cue.armed && cue.huts === s.snapCount && s.reads.length > 0;
+      const firstDailyLine = !isSituation() && coaching() && !(prefs.coachedGames > 0) && app.game.snaps.length === 0 && !cue.armed && cue.huts === s.snapCount && (s.reads.length > 0 || s.drop.option);
       if (firstDailyLine) {
         const snapHow = touch ? (cue.huts > 1 ? "tap Hut twice to snap" : "tap Snap") : cue.huts > 1 ? "press Space twice to snap" : "Space snaps";
         const throwHow = touch ? "tap a receiver or his button to throw" : `${s.reads.length > 1 ? `press 1–${s.reads.length}` : "press 1"} or click a receiver to throw`;
-        text = `Read the defense, ${snapHow} (your QB drops and reads on his own), then ${throwHow}.`;
+        if (s.drop.option) {
+          const keepHow = touch ? "tap Keep it" : "press Space to keep it";
+          text = `Option: ${snapHow}, then read the ringed defender — he crashes, ${keepHow}; he sits, let it hand off.`;
+        } else if (s.drop.shovel) {
+          const flipHow = touch ? "tap the receiver or his button to flip it" : "press 1 or click the receiver to flip it";
+          text = `Shovel option: ${snapHow}, then read the ringed defender — he chases the back, ${flipHow}; he sits, let it hand off.`;
+        } else if (s.drop.rpo && !s.drop.run) {
+          text = `RPO: ${snapHow}, then read the ringed defender — he steps up, ${throwHow}; he drops, let it hand off.`;
+        } else {
+          text = `Read the defense, ${snapHow} (your QB drops and reads on his own), then ${throwHow}.`;
+        }
       } else {
         text = cue.tip;
       }

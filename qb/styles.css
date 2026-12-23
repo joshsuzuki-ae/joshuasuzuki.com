@@ -1844,6 +1844,28 @@ html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
   }
 }
 
+@media (max-width: 680px) and (min-height: 460px) {
+  html:not([data-look="gameday"]) .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) {
+    max-height: calc(100svh - 52px);
+    gap: 6px;
+  }
+  html:not([data-look="gameday"]) .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .stage {
+    flex: 0 1 auto;
+    width: 100%;
+    min-height: 180px;
+    max-height: max(300px, calc(100svh - 300px));
+  }
+  html:not([data-look="gameday"]) .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .hint.coach {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    line-height: 1.3;
+  }
+  html:not([data-look="gameday"]) .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .keyline,
+  html:not([data-look="gameday"]) .game.broadcast .stage-col:where(:has(> .hint.coach:not(:empty)):not(:has(.relay:not([hidden])))) > .dock {
+    flex: 0 0 auto;
+  }
+}
+
 /* The summaries keep their buttons in view whatever the screen's height. */
 .summary {
   --sheet: var(--surface);
