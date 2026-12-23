@@ -1209,24 +1209,56 @@ const showTag = () => [h("b", { text: BRAND.wordmark }), " First Person"];
 const ourLook = (theme) => teamLook(theme.road ? theme.away : theme.home);
 
 let slowTimer = null;
+let loadingText = "";
+let loadingShownAt = null;
+let pendingAssetText = null;
 function showLoading(text, build = false) {
+  loadingText = text;
   const graphic = tv.loading({ tag: showTag(), text });
   openOverlay(tv.page(app.theme ? tv.wear(graphic, ourLook(app.theme)) : graphic), null, null, null, "loading");
+  loadingShownAt = clock.now();
   if (build) slowTimer = setTimeout(() => overlayName === "loading" && showSlowBuild(text), SLOW_BUILD_MS);
 }
 
 // The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
-function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting() } = {}) {
+function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = null, drawHere = true } = {}) {
   const retry = () => {
-    flow.drawHere();
+    if (drawHere) flow.drawHere();
     if (onRetry) onRetry();
     else showLoading(text, true);
   };
-  const leave = () => (app.state ? closeOverlay() : showMenu());
+  const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
   const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
   openOverlay(tv.page(sheet), retry, leave, null, "slow");
   onLeaveSlow = onLeave;
   again.focus({ preventScroll: true });
+}
+
+function armAssetSlow(text) {
+  const elapsed = loadingShownAt != null ? Math.max(0, clock.now() - loadingShownAt) : 0;
+  slowTimer = setTimeout(() => {
+    if (pendingCloseOverlay && overlayName === "loading" && !playersReady()) showAssetSlowBuild(text);
+  }, Math.max(0, SLOW_BUILD_MS - elapsed));
+}
+
+function showAssetSlowBuild(text) {
+  showSlowBuild(text, {
+    drawHere: false,
+    onLeave: null,
+    onClose: () => showMenu(),
+    onRetry: () => {
+      if (picture) picture.retryPlayers();
+      showLoading(text);
+      revealWait = 1;
+      pendingCloseOverlay = true;
+      pendingAssetText = text;
+      previewDirty = true;
+      armAssetSlow(text);
+    },
+  });
+  pendingCloseOverlay = true;
+  pendingAssetText = text;
+  previewDirty = true;
 }
 
 async function hasShippedForDate(day) {
@@ -2743,7 +2775,13 @@ let revealWait = 0;
 function playersReady() {
   if (!picture) return false;
   const st = picture.stats();
-  return !!(st && st.players && st.players.ready);
+  return !!(st && st.players && st.players.ready && !st.players.error);
+}
+
+function playersFailed() {
+  if (!picture) return false;
+  const st = picture.stats();
+  return !!(st && st.players && st.players.ready && st.players.error);
 }
 
 function stageReady() {
@@ -2760,19 +2798,50 @@ function leaveSlowBuild() {
 function closeOverlay() {
   clearTimeout(slowTimer);
   slowTimer = null;
-  leaveSlowBuild();
+  const wasAssetSlow = overlayName === "slow" && !!pendingAssetText;
+  const wasSlow = overlayName === "slow";
+  if (!wasAssetSlow) leaveSlowBuild();
   if (app.state && ui.dirty) flushUI();
   if (picture && !clock.manual && !stageReady()) {
+    if (!playersReady()) {
+      const text = pendingAssetText || (overlayName === "loading" && loadingText) || "Setting the field…";
+      if (wasAssetSlow) {
+        pendingCloseOverlay = true;
+        pendingAssetText = text;
+        previewDirty = true;
+        app.paused = true;
+        return;
+      }
+      if (wasSlow || playersFailed()) {
+        showAssetSlowBuild(text);
+        return;
+      }
+      const showingLoading = !overlay.hidden && !!overlay.querySelector(".tv-loading");
+      if (!showingLoading) {
+        showLoading(text);
+        revealWait = 1;
+      }
+      pendingCloseOverlay = true;
+      pendingAssetText = text;
+      previewDirty = true;
+      app.paused = true;
+      armAssetSlow(text);
+      return;
+    }
     const showingLoading = !overlay.hidden && !!overlay.querySelector(".tv-loading");
     if (!showingLoading) {
       showLoading("Setting the field…");
       revealWait = 1;
     }
     pendingCloseOverlay = true;
+    pendingAssetText = null;
     previewDirty = true;
+    app.paused = true;
     return;
   }
   pendingCloseOverlay = false;
+  pendingAssetText = null;
+  loadingShownAt = null;
   revealWait = 0;
   overlayName = null;
   overlay.hidden = true;
@@ -2889,6 +2958,8 @@ function openOverlay(node, go = null, esc = null, keys = null, name = null) {
   onLeaveSlow = null;
   overlayName = name;
   pendingCloseOverlay = false;
+  pendingAssetText = null;
+  if (name !== "loading") loadingShownAt = null;
   revealWait = 0;
   clear(overlay).append(node);
   overlay.hidden = false;
@@ -3776,7 +3847,9 @@ function frame(now, paint = true) {
     }
     const held = app.paused || pendingCloseOverlay;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
-    if (pendingCloseOverlay && revealWait > 0) {
+    if (pendingCloseOverlay && overlayName === "loading" && playersFailed()) {
+      showAssetSlowBuild(pendingAssetText || "Setting the field…");
+    } else if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (!pendingCloseOverlay || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
