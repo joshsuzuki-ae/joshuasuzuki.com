@@ -2775,13 +2775,7 @@ let revealWait = 0;
 function playersReady() {
   if (!picture) return false;
   const st = picture.stats();
-  return !!(st && st.players && st.players.ready && !st.players.error);
-}
-
-function playersFailed() {
-  if (!picture) return false;
-  const st = picture.stats();
-  return !!(st && st.players && st.players.ready && st.players.error);
+  return !!(st && st.players && st.players.ready);
 }
 
 function stageReady() {
@@ -2812,7 +2806,7 @@ function closeOverlay() {
         app.paused = true;
         return;
       }
-      if (wasSlow || playersFailed()) {
+      if (wasSlow) {
         showAssetSlowBuild(text);
         return;
       }
@@ -3847,11 +3841,9 @@ function frame(now, paint = true) {
     }
     const held = app.paused || pendingCloseOverlay;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
-    if (pendingCloseOverlay && overlayName === "loading" && playersFailed()) {
-      showAssetSlowBuild(pendingAssetText || "Setting the field…");
-    } else if (pendingCloseOverlay && revealWait > 0) {
+    if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
-    } else if (paint && (!pendingCloseOverlay || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
+    } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
       draw(ds, now, { ahead, huddle: k < 1, replay: isReplaying, tape: activeTape, dt: held ? 0 : dtReal });
       if (pendingCloseOverlay) {

@@ -4148,19 +4148,20 @@ test("Daily summary: first finish shows the grade alone, and a replay says the d
   assert.equal(oldKept.ps[0], "The day's result is still Not graded.", "an older kept day without a numeric grade still renders cleanly");
 });
 
-test("First Person asset slow-load and failure: hang and 403/500/network errors show Taking a while in Daily and Situation, Try again retries only missing files with no auto-retry, and slow arrival clears the box", async () => {
+test("First Person asset slow-load and fallback: hangs show Taking a while with Try again, outright failures start with simpler players, and Menu while hanging never draws early", async () => {
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const lift = (re) => (main.match(re) || assert.fail(`qb/fp/js/main.js has no ${re}`))[0];
+  const paintGate = lift(/else if \(paint && [^\n]+\)/);
   const code = [
     lift(/let slowTimer = null;[\s\S]*?function showAssetSlowBuild\(text\) \{[\s\S]*?\n\}\n/),
     lift(/let firstFrameState = null;[\s\S]*?function closeOverlay\(\) \{[\s\S]*?\n\}\n/),
     lift(/function openOverlay\([\s\S]*?\n\}\n/),
-    `return {
+    `let drawCalls = 0;
+    return {
       showLoading,
       closeOverlay,
       openOverlay,
       playersReady,
-      playersFailed,
       stageReady,
       showAssetSlowBuild,
       getState: () => ({
@@ -4174,14 +4175,15 @@ test("First Person asset slow-load and failure: hang and 403/500/network errors 
         overlayNode: overlay.node,
         overlayGo,
         overlayEsc,
+        drawCalls,
       }),
-      markFrameDrawn() {
-        if (pendingCloseOverlay && overlayName === "loading" && playersFailed()) {
-          showAssetSlowBuild(pendingAssetText || "Setting the field…");
-          return;
-        }
-        if (playersReady()) {
-          firstFrameState = app.state;
+      tickFrame(paint = true) {
+        if (pendingCloseOverlay && revealWait > 0) {
+          revealWait--;
+        } ${paintGate} {
+          previewDirty = false;
+          drawCalls++;
+          if (app.state && playersReady()) firstFrameState = app.state;
           hudState = app.state;
           if (pendingCloseOverlay && stageReady()) closeOverlay();
         }
@@ -4275,7 +4277,9 @@ test("First Person asset slow-load and failure: hang and 403/500/network errors 
       },
       overlay,
       clear: (el) => ({ append: (node) => (el.node = node) }),
-      aimPreview() {},
+      aimPreview() {
+        previewDirty = true;
+      },
       syncMore() {},
       get overlayName() { return overlayName; },
       set overlayName(v) { overlayName = v; },
@@ -4328,7 +4332,8 @@ test("First Person asset slow-load and failure: hang and 403/500/network errors 
     assert.equal(t.h.getState().overlayName, "loading");
 
     t.playerStats.ready = true;
-    t.h.markFrameDrawn();
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
     assert.equal(t.h.getState().overlayHidden, true, "overlay closes once asset arrives and first frame draws");
     assert.equal(t.h.getState().paused, false, "play unpauses");
     assert.equal(t.app.game.index, 2, "Daily snap index preserved");
@@ -4348,53 +4353,115 @@ test("First Person asset slow-load and failure: hang and 403/500/network errors 
     assert.equal(t.getLastSheet().text, "Setting the field…");
 
     t.playerStats.ready = true;
-    t.h.markFrameDrawn();
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
     assert.equal(t.counts().retryPlayersCalls, 0, "slow arrival clears box without extra fetch");
     assert.equal(t.h.getState().overlayHidden, true, "box clears automatically when slow file arrives");
     assert.equal(t.h.getState().paused, false);
   }
 
-  // 3. Outright failures (403, 500, dropped connection): show Taking a while immediately with zero auto-retry, retry once per click, and Menu/Done exits cleanly without starting behind Menu.
-  {
+  // 3. Outright failures (403, 500, dropped connection): start straight away with simpler players (no box, no auto-retry) in Daily, Situations, second play, and second mode.
+  for (const error of ["player model: 403", "player model: 500", "Failed to fetch"]) {
     const t = makeHarness();
     t.playerStats.ready = true;
-    t.playerStats.error = "player model: 403";
+    t.playerStats.error = error;
+
+    // Daily snap 1
     t.h.showLoading("Building today's five…", true);
     t.h.closeOverlay();
-    assert.equal(t.h.getState().overlayName, "slow", "403 immediately shows Taking a while");
-    assert.equal(t.counts().retryPlayersCalls, 0, "zero automatic retry on 403");
+    assert.equal(t.h.getState().overlayName, "loading", `no Taking a while box on ${error}`);
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Daily starts immediately with simpler players on ${error}`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 0, `zero automatic retry on ${error}`);
 
-    // Duplicate closeOverlay keeps the sheet intact and paused even if beginSnap unpaused in between.
-    t.app.paused = false;
+    // Second play in Daily
+    t.app.state = { snapId: "snap-4" };
     t.h.closeOverlay();
-    assert.equal(t.h.getState().overlayName, "slow");
-    assert.equal(t.h.getState().paused, true);
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `second Daily snap starts without box on ${error}`);
+    assert.equal(t.h.getState().paused, false);
 
-    // Try again -> fails with 500 -> returns to Taking a while with no automatic retry.
+    // Switch mode to Situations
+    t.app.game = { mode: "situation", situation: { id: "sb43" } };
+    t.app.state = { snapId: "sit-1" };
+    t.h.closeOverlay();
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Situation starts immediately with simpler players on ${error}`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 0, `still zero automatic retries across modes on ${error}`);
+    t.advance(15000);
+    assert.equal(t.h.getState().overlayHidden, true, `no delayed Taking a while box after ${error}`);
+  }
+
+  // 4. Hang -> Taking a while -> Try again -> outright failure (403, 500, dropped connection): starts immediately with simpler players and no box.
+  for (const error of ["player model: 403", "motion clips: 500", "Failed to fetch"]) {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+
     t.getLastSheet().onTryAgain();
     assert.equal(t.counts().retryPlayersCalls, 1);
     t.playerStats.ready = true;
-    t.playerStats.error = "player model: 500";
-    t.h.markFrameDrawn();
-    assert.equal(t.h.getState().overlayName, "slow", "500 returns to Taking a while");
-    assert.equal(t.counts().retryPlayersCalls, 1, "no automatic retry after 500");
+    t.playerStats.error = error;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.h.getState().overlayHidden, true, `Try again failure (${error}) starts play with simpler players`);
+    assert.equal(t.h.getState().paused, false);
+    assert.equal(t.counts().retryPlayersCalls, 1, `no automatic retry after Try again failure (${error})`);
+    t.advance(15000);
+    assert.equal(t.h.getState().overlayHidden, true, `no delayed box after Try again failure (${error})`);
+  }
 
-    // Try again -> dropped connection -> returns to Taking a while.
-    t.getLastSheet().onTryAgain();
-    assert.equal(t.counts().retryPlayersCalls, 2);
-    t.playerStats.ready = true;
-    t.playerStats.error = "Failed to fetch";
-    t.h.markFrameDrawn();
-    assert.equal(t.h.getState().overlayName, "slow", "dropped connection returns to Taking a while");
+  // 5. Box -> Menu -> other mode -> Try again: never draws behind Menu while hanging, so the first draw happens only once assets arrive (preventing a mid-play drawn->skinned swap).
+  {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+    assert.equal(t.h.getState().drawCalls, 0);
 
-    // Going back to Menu via Done / Menu clears pendingCloseOverlay so a later arrival does not start behind Menu.
+    // Back to Menu while still hanging: aimPreview sets previewDirty, but frame() must not draw while !playersReady().
     t.getLastSheet().onClose();
     assert.equal(t.counts().menuCalls, 1);
     assert.equal(t.h.getState().pendingCloseOverlay, false);
-    assert.equal(t.app.game.snaps.length, 2, "grades preserved on Menu");
-    t.playerStats.error = "";
-    t.h.markFrameDrawn();
+    t.h.tickFrame();
+    t.h.tickFrame();
+    assert.equal(t.h.getState().drawCalls, 0, "Menu while hanging never draws code-drawn players early");
+
+    // Switch to Situation -> Taking a while -> Try again -> file arrives -> very first draw occurs now.
+    t.app.game = { mode: "situation", situation: { id: "sb43" } };
+    t.app.state = { snapId: "sit-1" };
+    t.h.closeOverlay();
+    t.advance(10000);
+    assert.equal(t.h.getState().overlayName, "slow");
+    t.getLastSheet().onTryAgain();
+    assert.equal(t.h.getState().drawCalls, 0, "still zero draws before retried asset arrives");
+    t.playerStats.ready = true;
+    t.h.tickFrame(); // revealWait 1 -> 0
+    t.h.tickFrame();
+    assert.equal(t.h.getState().drawCalls, 1, "first draw happens only once modeled players are ready");
+    assert.equal(t.h.getState().overlayHidden, true);
+    assert.equal(t.h.getState().paused, false);
+  }
+
+  // 6. Menu during hang: if file arrives while user stays on Menu, Menu stays open (does not start behind Menu).
+  {
+    const t = makeHarness();
+    t.h.showLoading("Building today's five…", true);
+    t.h.closeOverlay();
+    t.advance(10000);
+    t.getLastSheet().onClose();
+    assert.equal(t.h.getState().pendingCloseOverlay, false);
+    t.playerStats.ready = true;
+    t.h.tickFrame();
     assert.equal(t.h.getState().overlayHidden, false, "Menu stays open when file arrives while on Menu");
+    assert.equal(t.app.game.snaps.length, 2, "grades preserved on Menu");
   }
 
   // Wiring check across scene -> world -> picture -> main.
@@ -4403,5 +4470,6 @@ test("First Person asset slow-load and failure: hang and 403/500/network errors 
   assert.match(worldSrc, /retryPlayers:\s*\(\)\s*=>\s*scene\.retryPlayers\(\)/);
   assert.match(picSrc, /retryPlayers:\s*\(\)\s*=>\s*world\.retryPlayers\(\)/);
   assert.match(main, /picture\.retryPlayers\(\)/);
+  assert.doesNotMatch(main, /\bplayersFailed\b/, "outright failures no longer route to Taking a while");
 });
 
