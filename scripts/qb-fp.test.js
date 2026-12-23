@@ -3925,7 +3925,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=10 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=11 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=9"/, "main.js cache-bust query string bumped once for this PR");
 });
 
@@ -4846,6 +4846,7 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
   assert.match(html, /class="fp-yardage"[^>]*data-yardage/, "index.html renders the First Person yardage element");
   assert.match(html, /\.\/js\/yardage\.js/, "index.html preloads yardage.js");
   assert.match(fpCss, /\.fp-yardage\s*\{[\s\S]*Barlow Condensed/, "yardage HUD uses Broadcast Barlow Condensed typography");
+  assert.match(fpCss, /\.fp-yardage\[data-tone="gain"\]\s+\.fp-yd-tag\s*\{\s*background:\s*#146394;\s*color:\s*#ffffff;\s*\}/, "GAIN tag uses dedicated non-red broadcast blue across all teams including KC");
   assert.match(fpCss, /@media \(max-height: 520px\)[\s\S]*\.fp-yardage\s*\{[\s\S]*flex-direction:\s*row/, "landscape phone collapses yardage to a single low row");
   assert.match(fpCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.fp-yardage[\s\S]*animation:\s*none/, "reduced motion disables yardage animations");
   assert.match(mainSrc, /import \{ yardageState \} from "\.\/yardage\.js";/, "main.js imports yardageState");
