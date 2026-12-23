@@ -144,6 +144,156 @@ body.fp {
   border-color: rgba(186, 218, 255, 0.42);
 }
 
+/* ------------------------------------------------------------ broadcast live yardage */
+/* Matches the Broadcast menu and score graphics (broadcast.css): sharp solid
+   slabs, Barlow Condensed 700/800, team colors (--us / --us-trim), anchored
+   below the top-left scorebug so it never overlaps receivers, the ball, the
+   breakdown drawer, or the bottom controls. */
+.fp-yardage {
+  --yd-face: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --yd-dark: #0c1016;
+  --yd-accent: var(--us-trim, #58c8ff);
+  position: absolute;
+  top: calc(var(--fp-top, 42px) + 8px);
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 6;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 118px;
+  pointer-events: none;
+  font-family: var(--yd-face);
+  border-left: 5px solid var(--yd-accent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 10px 26px rgba(0, 0, 0, 0.62);
+  animation: fp-yd-in 0.12s ease-out both;
+}
+
+.fp-yardage[hidden],
+.fp-stage:has(.overlay:not([hidden])) .fp-yardage {
+  display: none;
+}
+
+.fp-yardage.pop {
+  animation: fp-yd-pop 0.2s ease-out both;
+}
+
+@keyframes fp-yd-in {
+  from {
+    transform: translateY(-5px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes fp-yd-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.fp-yd-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 6px 14px 5px 11px;
+  background: var(--yd-dark);
+  color: #ffffff;
+}
+
+.fp-yd-num {
+  font: 800 50px / 0.86 var(--yd-face);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+
+.fp-yd-unit {
+  font: 700 18px / 1 var(--yd-face);
+  letter-spacing: 0.04em;
+  color: #cfd5dd;
+  text-transform: uppercase;
+}
+
+.fp-yd-tag {
+  padding: 4px 12px 4px 11px;
+  background: var(--us, #1d2633);
+  color: var(--us-ink, #ffffff);
+  font: 800 15px / 1 var(--yd-face);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.fp-yardage[data-tone="first"] {
+  --yd-accent: #ffd814;
+}
+
+.fp-yardage[data-tone="first"] .fp-yd-num {
+  color: #ffe44d;
+}
+
+.fp-yardage[data-tone="first"] .fp-yd-tag {
+  background: #ffd814;
+  color: #0c1016;
+}
+
+.fp-yardage[data-tone="td"] {
+  --yd-accent: #ffd814;
+}
+
+.fp-yardage[data-tone="td"] .fp-yd-main {
+  background: var(--us, #0c1016);
+  color: var(--us-ink, #ffffff);
+}
+
+.fp-yardage[data-tone="td"] .fp-yd-num,
+.fp-yardage[data-tone="td"] .fp-yd-unit {
+  color: var(--us-ink, #ffffff);
+}
+
+.fp-yardage[data-tone="td"] .fp-yd-unit {
+  opacity: 0.85;
+}
+
+.fp-yardage[data-tone="td"] .fp-yd-tag {
+  background: #ffd814;
+  color: #0c1016;
+}
+
+.fp-yardage[data-tone="loss"] {
+  --yd-accent: #ff4d4d;
+}
+
+.fp-yardage[data-tone="loss"] .fp-yd-num {
+  color: #ff6e66;
+}
+
+.fp-yardage[data-tone="loss"] .fp-yd-tag {
+  background: #d92d20;
+  color: #ffffff;
+}
+
+.fp-yardage[data-tone="neutral"] {
+  --yd-accent: #d3d7dc;
+}
+
+.fp-yardage[data-tone="neutral"] .fp-yd-num {
+  color: #f4f5f6;
+}
+
+.fp-yardage[data-tone="neutral"] .fp-yd-tag {
+  background: #232a34;
+  color: #f4f5f6;
+}
+
 /* ------------------------------------------------------------ banner + toast */
 .fp .banner {
   position: absolute;
@@ -1477,6 +1627,64 @@ a.btn {
   .fp-all22-outcome {
     font-size: 13.5px;
   }
+
+  .fp-yardage {
+    top: calc(var(--fp-top, 38px) + 6px);
+    left: max(8px, env(safe-area-inset-left));
+    min-width: 100px;
+    border-left-width: 4px;
+  }
+
+  .fp-yd-main {
+    padding: 5px 11px 4px 9px;
+    gap: 4px;
+  }
+
+  .fp-yd-num {
+    font-size: 42px;
+  }
+
+  .fp-yd-unit {
+    font-size: 16px;
+  }
+
+  .fp-yd-tag {
+    padding: 4px 10px 3px 9px;
+    font-size: 14px;
+  }
+}
+
+/* Keep the centered callout banner clear of the top-left yardage slab on
+   narrow portrait phones. */
+@media (max-width: 639px) {
+  .fp-stage:has(.fp-yardage:not([hidden])) .banner:not(.below-board) {
+    justify-items: end;
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+}
+
+@media (max-width: 360px) {
+  .fp-yardage {
+    min-width: 88px;
+  }
+
+  .fp-yd-main {
+    padding: 4px 9px 3px 8px;
+    gap: 3px;
+  }
+
+  .fp-yd-num {
+    font-size: 34px;
+  }
+
+  .fp-yd-unit {
+    font-size: 13px;
+  }
+
+  .fp-yd-tag {
+    padding: 3px 9px 3px 8px;
+    font-size: 12.5px;
+  }
 }
 
 /* On a phone a situation's scores and clock fill the row: down, distance and
@@ -1935,6 +2143,37 @@ a.btn {
   .fp.touch .fp-choice .right {
     right: calc(max(12px, env(safe-area-inset-right)) + 64px);
   }
+
+  /* Landscape phone: keep the yardage slab in one low horizontal strip
+     tucked under the top-left scorebug so it stays above the field horizon. */
+  .fp-yardage {
+    top: calc(var(--fp-top, 38px) + 5px);
+    left: max(8px, env(safe-area-inset-left));
+    flex-direction: row;
+    align-items: stretch;
+    min-width: 0;
+    border-left-width: 4px;
+  }
+
+  .fp-yd-main {
+    padding: 4px 10px 3px 8px;
+    gap: 4px;
+  }
+
+  .fp-yd-num {
+    font-size: 30px;
+  }
+
+  .fp-yd-unit {
+    font-size: 13px;
+  }
+
+  .fp-yd-tag {
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    font-size: 13px;
+  }
 }
 
 @media (min-width: 761px) {
@@ -1947,7 +2186,9 @@ a.btn {
 @media (prefers-reduced-motion: reduce) {
   .fp-side,
   .fp-play,
-  .fp-all22-grade.grading {
+  .fp-all22-grade.grading,
+  .fp-yardage,
+  .fp-yardage.pop {
     animation: none;
   }
 

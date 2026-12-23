@@ -459,7 +459,20 @@ export function skyFrame(aspect) {
 
 function skyGoal(s, ctx, out) {
   const f = skyFrame(ctx.aspect);
-  const focusY = s.ball && Number.isFinite(s.ball.y) && s.phase !== "presnap" ? clamp(s.ball.y, s.los - 4, s.los + 30) : s.los + 10;
+  const carrier = s.carrier && s.byId && s.byId[s.carrier];
+  const ballY =
+    s.phase === "presnap"
+      ? s.los + 10
+      : carrier && Number.isFinite(carrier.y)
+        ? carrier.y
+        : (s.qbRunner || s.scramble) && s.qb && Number.isFinite(s.qb.y)
+          ? s.qb.y
+          : s.phase === "dead" && s.result && Number.isFinite(s.result.yards)
+            ? s.los + s.result.yards
+            : s.ball && Number.isFinite(s.ball.y)
+              ? s.ball.y
+              : s.los + 10;
+  const focusY = clamp(ballY, s.los - 8, Math.min(100, Math.max(s.los + 30, ballY)));
   const follow = Math.max(0, focusY - (s.los + 14));
   // Behind his own end zone it can stand further back the higher it is, over the seats.
   const camY = Math.max(-34 - (f.height - SKY.height) * 0.5, s.los - f.back + follow * 0.45);

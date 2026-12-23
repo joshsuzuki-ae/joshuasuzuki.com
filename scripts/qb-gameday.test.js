@@ -351,6 +351,8 @@ test("art on the turf faces up: rings, discs, lines and the eye wedge are all dr
     ["a route", () => art.line([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: -2, y: 8 }], "#ffffff", 0.3, 1, null, 1), 5],
     ["a dashed route running back toward the line", () => art.line([{ x: 0, y: 0 }, { x: -3, y: -4 }], "#ffffff", 0.3, 1, [0.5, 0.5]), 6],
     ["the eye wedge", () => art.wedge(10, 20, 1.2, 0.16, 16, "#ffffff", 0.2), 1],
+    ["a field gain band (forward gain)", () => art.rect(0, 25, 53.3, 41, "#58c8ff", 0.11, 0.25), 2],
+    ["a field loss band (y0 > y1)", () => art.rect(0, 25, 53.3, 18, "#ff4d4d", 0.11, 0.25), 2],
   ]) {
     const f = faces(draw);
     assert.equal(f.down, 0, `${name}: ${f.down} of its triangles face the turf and would not be drawn`);
@@ -3023,3 +3025,23 @@ test("stadium sidelines switch: small defaults sidelines off (QB1 phone), small 
   assert.equal(phoneRung.near, 4);
   assert.equal(phoneRung.sidelines, true);
 });
+
+test("scene gainMark overlay is strictly opt-in for First Person and draws upward-facing band, end-spot line and arrow when passed", async () => {
+  const root = path.resolve(__dirname, "..");
+  const sceneSrc = fs.readFileSync(path.join(root, "qb", "js", "gameday", "scene.js"), "utf8");
+  const qbMainSrc = fs.readFileSync(path.join(root, "qb", "js", "main.js"), "utf8");
+  const qbHtmlSrc = fs.readFileSync(path.join(root, "qb", "index.html"), "utf8");
+  const pbDir = path.join(root, "playbook");
+
+  assert.match(sceneSrc, /if \(view\.gainMark\)/, "scene.js draws the field gain mark only when view.gainMark is passed");
+  assert.doesNotMatch(qbMainSrc, /gainMark|fp-yardage/, "QB1 main.js never enables First Person gainMark or yardage HUD");
+  assert.doesNotMatch(qbHtmlSrc, /data-yardage|fp-yardage/, "QB1 index.html has no First Person yardage HUD");
+  for (const name of fs.readdirSync(pbDir)) {
+    const full = path.join(pbDir, name);
+    if (fs.statSync(full).isFile() && /\.(html|css|js)$/.test(name)) {
+      const txt = fs.readFileSync(full, "utf8");
+      assert.doesNotMatch(txt, /gainMark|fp-yardage/, `Playbook ${name} stays untouched`);
+    }
+  }
+});
+

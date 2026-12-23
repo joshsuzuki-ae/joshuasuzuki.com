@@ -150,6 +150,29 @@ export function createTurfArt(maxVerts = 9000) {
       idx[ni++] = v0 + 1;
       idx[ni++] = v0 + 2;
     },
+    // An axis-aligned rectangle on the turf, optionally fading in alpha from
+    // y0 to y1 (used by First Person's post-play and replay gain mark).
+    rect(x0, y0, x1, y1, color, alpha0 = 1, alpha1 = alpha0) {
+      if (!room(6)) return;
+      const loX = Math.min(x0, x1);
+      const hiX = Math.max(x0, x1);
+      const loY = Math.min(y0, y1);
+      const hiY = Math.max(y0, y1);
+      if (hiX - loX < 1e-4 || hiY - loY < 1e-4) return;
+      const aLo = y0 <= y1 ? alpha0 : alpha1;
+      const aHi = y0 <= y1 ? alpha1 : alpha0;
+      c.set(color);
+      const v0 = vert(loX, loY, aLo);
+      vert(hiX, loY, aLo);
+      vert(loX, hiY, aHi);
+      vert(hiX, hiY, aHi);
+      idx[ni++] = v0;
+      idx[ni++] = v0 + 1;
+      idx[ni++] = v0 + 2;
+      idx[ni++] = v0 + 1;
+      idx[ni++] = v0 + 3;
+      idx[ni++] = v0 + 2;
+    },
     // Sends the GPU what was drawn, and nothing on a frame without art (the
     // buffers are 306 KB, and most huddles draw none).
     end() {
