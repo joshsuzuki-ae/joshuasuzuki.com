@@ -449,11 +449,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
     };
     const keyText = keyLine(s);
+    let postFilm = null;
     const settle = () => {
-      const entry = recordSnap(app.game, app.scenario, s);
-      entry.keyLine = keyText;
-      entry.snapMeta = snapMeta;
-      tendencies.observe(entry, app.state);
+      const record = () => {
+        const entry = recordSnap(app.game, app.scenario, s);
+        entry.keyLine = keyText;
+        entry.snapMeta = snapMeta;
+        tendencies.observe(entry, app.state);
+        return entry;
+      };
+      const entry = postFilm && postFilm.withOrigin ? postFilm.withOrigin(record) : record();
       if (app.game.over && app.game.mode === "daily") tendencies.finishDaily(app.game);
       app.lastEntry = entry;
       if (app.game.mode === "situation" && sitHooks && sitHooks.onSnapCompleted) {
@@ -488,6 +493,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (s.result.kind === "run" && s.run) {
       app.runFilm = createRunFilm(s);
       app.afterFilm = runSettle;
+    } else if (ui.createPostFilm) {
+      postFilm = ui.createPostFilm(s, { missTapeT: app.frames.length * DT });
+      if (postFilm) {
+        app.runFilm = postFilm;
+        app.afterFilm = runSettle;
+      } else runSettle();
     } else runSettle();
     ui.refresh();
   }
@@ -1020,12 +1031,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (done) endFilm();
   }
   function endFilm(skipped = false) {
+    const film = app.runFilm;
     app.runFilm = null;
     acc = 0;
+    if (film && film.finish) film.finish();
     if (app.state) app.state.phase = "dead";
     const show = app.afterFilm;
     app.afterFilm = null;
     if (show) show(skipped);
+    if (ui.onFilmEnd) ui.onFilmEnd(app.state, skipped, film);
     ui.refresh();
   }
   // The player skipped the run: it's played to its end at once (and taped).

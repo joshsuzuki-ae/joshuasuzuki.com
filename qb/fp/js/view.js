@@ -341,6 +341,17 @@ function goal(view, s, ctx, out) {
     tz = Math.min(ctx.ball[2], 2.4) * 0.4 + 0.75;
     out.fov = FOV.air;
     out.k = 12;
+  } else if (s.incompleteTail && s.incompleteTail.active && ctx.ball) {
+    // Follow the incomplete pass down to the turf as it lands and bounces.
+    const bx = ctx.ball[0];
+    const by = ctx.ball[1];
+    const bz = ctx.ball[2];
+    const hasTgt = !!(s.ball && s.ball.target);
+    tx = hasTgt ? bx * 0.75 + s.ball.target.x * 0.25 : bx;
+    ty = hasTgt ? by * 0.75 + s.ball.target.y * 0.25 : by;
+    tz = Math.max(0.25, Math.min(bz, 2.4)) * 0.65 + 0.45;
+    out.fov = FOV.air;
+    out.k = 6;
   } else if (s.carrier && s.byId[s.carrier] && s.carrier !== s.qb.id) {
     const c = s.byId[s.carrier];
     tx = c.x;
@@ -467,7 +478,7 @@ function skyGoal(s, ctx, out) {
         ? carrier.y
         : (s.qbRunner || s.scramble) && s.qb && Number.isFinite(s.qb.y)
           ? s.qb.y
-          : s.phase === "dead" && s.result && Number.isFinite(s.result.yards)
+          : s.phase === "dead" && s.result && s.result.kind !== "incomplete" && Number.isFinite(s.result.yards)
             ? s.los + s.result.yards
             : s.ball && Number.isFinite(s.ball.y)
               ? s.ball.y

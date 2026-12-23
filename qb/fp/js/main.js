@@ -34,6 +34,7 @@ import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
 import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { yardageState } from "./yardage.js";
+import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -429,7 +430,17 @@ const flow = createSnapFlow({
         refreshAll();
       } else showLowerThird(entry);
     },
+    createPostFilm(s, meta) {
+      return createIncompleteTail(s, meta);
+    },
+    onFilmEnd(s) {
+      if (!s || !s.incompleteTail) return;
+      app.deadAt = clock.now();
+      deadPhaseAt = app.deadAt;
+      enterPostPlayAll22(s);
+    },
     deferSettle(s, settle) {
+      if (s && s.incompleteTail) return false;
       if (app.sitSnap || app.sideline || app.replay || app.loopReplay || app.lastEntry || gradePending(s)) return false;
       const timing = postPlayTiming(s);
       if (!(timing.replay > 0)) return false;
@@ -485,6 +496,10 @@ const flow = createSnapFlow({
 let suppressSitBarkAudio = false;
 let suppressSitBannerAudio = false;
 let deadPhaseAt = -1000;
+
+function incompletionTailActive(s = app.state) {
+  return !!(app.runFilm && s && s.incompleteTail && s.incompleteTail.active);
+}
 
 function enterPostPlayAll22(s) {
   if (!s || app.sitSnap || app.sideline || app.runFilm) return;
@@ -1485,6 +1500,7 @@ function primary(throwType = "bullet") {
   if (app.sitSnap) return finishSitSnap();
   if (app.replay) return stopTeachTape();
   if (app.postPlay) return finishPostPlay();
+  if (app.runFilm) return flow.skipFilm();
   if (gradePending(s)) return;
   if (isSituation()) {
     const info = sitCtrl.availableActions();
@@ -1492,8 +1508,6 @@ function primary(throwType = "bullet") {
     if (info && info.pendingTry) return;
     if (info && info.series && info.series.over) return triggerSitAdvance({ onside: false });
   }
-  // After a give the flow plays the back's run; the result waits for it.
-  if (app.runFilm) return flow.skipFilm();
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
   // (Not before the snap's key is there: the button says so for the moment it takes.)
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
@@ -1815,7 +1829,7 @@ function postPlayAll22Active(s = app.state) {
 function refreshPanel() {
   const s = app.state;
   if (!s) return;
-  if (app.postPlay) {
+  if (app.postPlay || incompletionTailActive(s)) {
     clear(panelScroll);
     panel.hidden = true;
     syncPanelScroll();
@@ -2055,7 +2069,7 @@ function refreshActions() {
   const liveDock = s.phase === "live" && !hold && !app.runFilm && !app.replay && !app.sitSnap && !app.postPlay;
   bottomEl.classList.toggle("fp-live", liveDock);
   bottomEl.classList.remove("has-primary");
-  if (app.sitSnap || app.postPlay || postPlayAll22Active(s)) {
+  if (app.sitSnap || app.postPlay || incompletionTailActive(s) || postPlayAll22Active(s)) {
     clear(actions);
     return;
   }
@@ -2166,7 +2180,7 @@ function refreshHud() {
   clear(hudTl).append(...parts);
   hudTl.hidden = !parts.length;
   const right = [];
-  if (hold && !app.postPlay) {
+  if (hold && !app.postPlay && !incompletionTailActive(s)) {
     if (hold.recap) lowerThird.hidden = true;
   } else if (s.phase === "presnap") {
     if (sitMode && app.game.pendingTwoPt) {
@@ -2179,7 +2193,7 @@ function refreshHud() {
   hudTr.hidden = !right.length;
   syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
-  stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay));
+  stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay || incompletionTailActive(s)));
   syncPlayCard();
   // The scramble choice.
   const choosing = app.pocket.mode === "choose" && s.phase === "live";
@@ -2385,7 +2399,7 @@ window.addEventListener("keydown", (ev) => {
     if (code === "Space") return finishSitSnap();
     return;
   }
-  if (isSituation() && !app.replay && !app.postPlay && !gradePending(s)) {
+  if (isSituation() && !app.replay && !app.postPlay && !incompletionTailActive(s) && !gradePending(s)) {
     const info = sitCtrl.availableActions();
     if (info && info.recap) {
       if (code === "Space") return triggerSitNext();
@@ -3441,7 +3455,7 @@ function syncYardage(yd) {
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false, gainMark = null } = {}) {
-  const ser = !app.postPlay && isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
+  const ser = !app.postPlay && !incompletionTailActive(s) && isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
     sitSnapCamera(ss.kind, ss.t, ss.los, ss.ballX, cam);
@@ -3539,7 +3553,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       }
     }
   }
-  if (helmet && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && !!app.postPlay && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
+  if (helmet && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && (!!app.postPlay || incompletionTailActive(s)) && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
@@ -3847,7 +3861,7 @@ function frame(now, paint = true) {
         deadPhaseAt = now;
         if (app.postPlay && app.postPlay.state === s) {
           // Hold the live helmet view through the tackle, OOB step, TD, or incomplete drop.
-        } else if (!app.lastEntry && !app.sitSnap && !app.sideline && !app.runFilm && postPlayTiming(s).replay > 0) {
+        } else if (!app.lastEntry && !app.sitSnap && !app.sideline && !app.runFilm && !(s && s.incompleteTail) && postPlayTiming(s).replay > 0) {
           const timing = postPlayTiming(s);
           app.postPlay = {
             state: s,

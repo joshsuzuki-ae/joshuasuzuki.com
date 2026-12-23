@@ -171,6 +171,7 @@ export function createBall(material) {
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const m = new THREE.Matrix4();
+  const tailWrap = { ball: null, result: { why: "" }, t: 0 };
   return {
     group,
     // state: the sim state; held: [x, y, z] of the ball in a carrier's hands
@@ -189,6 +190,8 @@ export function createBall(material) {
       let z;
       let flying = false;
       let down = null;
+      const tail = state.incompleteTail || null;
+      let tailSince = 0;
       const inEyes = !!(snap && snap.inEyes);
       const sn = snap ? snapBall(state, snap.from, held, lead, { huddle: !!snap.huddle, qbHeld: snap.qbHeld !== false }) : null;
       // How far along its flight it is drawn, and how much of the way from
@@ -203,10 +206,25 @@ export function createBall(material) {
         y = sn.y;
         z = sn.z;
       } else if (b.state === "dead") {
-        down = deadBall(state, deadFor);
-        x = down.x;
-        y = down.y;
-        z = down.z;
+        if (tail) {
+          tailSince = tail.active
+            ? Math.max(0, tail.elapsed + lead)
+            : snap && snap.replay
+              ? Math.max(0, (state.t ?? tail.missTapeT) - tail.missTapeT)
+              : tail.duration + Math.max(0, deadFor);
+          tailWrap.ball = tail;
+          tailWrap.result.why = tail.why || "";
+          tailWrap.t = tail.missT;
+          down = deadBall(tailWrap, tailSince);
+          x = down.x;
+          y = down.y;
+          z = Math.max(0.12, down.z);
+        } else {
+          down = deadBall(state, deadFor);
+          x = down.x;
+          y = down.y;
+          z = down.z;
+        }
       } else if (b.state === "air") {
         x = b.x;
         y = b.y;
@@ -277,7 +295,7 @@ export function createBall(material) {
         mesh.rotateX(down.tumble);
       } else if (down && b.T) {
         // Missed and still on its way down: nose first, as it flew.
-        const fell = Math.min(state.t - b.releaseT, b.T) + deadFor;
+        const fell = Math.min((tail ? tail.missT : state.t) - b.releaseT, b.T) + (tail ? tailSince : deadFor);
         v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * fell).normalize();
         q.setFromUnitVectors(up, v);
         mesh.quaternion.copy(q);
