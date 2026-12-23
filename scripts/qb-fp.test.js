@@ -4014,3 +4014,136 @@ test("the broadcast graphics stand on their own: every class drawn has its rules
   assert.doesNotMatch(css, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "no rule needs a class of fp.css");
   assert.deepEqual([...js.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["../../js/ui/dom.js", "./situation-words.js"]);
 });
+
+test("Taking a while sheet: shared with QB1 via Broadcast tv.sheet and wired to slow builds, post-play grading waits, and pre-snap key waits", async () => {
+  const { SLOW_BUILD_MS, slowBuildSheet } = await import(pathToFileURL(path.join(ROOT, "qb", "js", "ui", "slow-build.js")).href);
+  const tv = await fp("broadcast.js");
+  assert.equal(SLOW_BUILD_MS, 10000);
+
+  const hadDoc = globalThis.document;
+  const hadNode = globalThis.Node;
+  class MockNode {}
+  class MockEl extends MockNode {
+    constructor(tag) {
+      super();
+      this.tag = tag;
+      this.className = "";
+      this.textContent = "";
+      this.children = [];
+      this.attrs = {};
+      this.listeners = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
+    }
+    append(...kids) { this.children.push(...kids); }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(e, fn) { (this.listeners[e] ||= []).push(fn); }
+  }
+  globalThis.Node = MockNode;
+  globalThis.document = {
+    createElement: (tag) => new MockEl(tag),
+    createTextNode: (t) => ({ tag: "#text", textContent: String(t), children: [] }),
+  };
+  try {
+    let retries = 0;
+    let menus = 0;
+    let closes = 0;
+    const { sheet, again } = slowBuildSheet({
+      tv,
+      text: "Building today's five…",
+      onTryAgain: () => retries++,
+      onMenu: () => menus++,
+      onClose: () => closes++,
+    });
+    const all = (n) => (n && n.children ? [n, ...n.children.flatMap(all)] : [n]);
+    const nodes = all(sheet);
+    assert.equal(sheet.className, "tv-sheet");
+    assert.equal(nodes.find((n) => n.tag === "h2").textContent, "Taking a while");
+    assert.ok(nodes.some((n) => n.className === "tv-slow-copy" && n.textContent.startsWith("Building today's five…")));
+    const textOf = (n) => (n.textContent || "") + (n.children || []).map(textOf).join("");
+    const buttons = nodes.filter((n) => n.tag === "button");
+    assert.deepEqual(buttons.map(textOf), ["Done", "Try again", "Menu"]);
+    assert.equal(again, buttons[1]);
+    for (const fn of buttons[0].listeners.click || []) fn();
+    for (const fn of buttons[1].listeners.click || []) fn();
+    for (const fn of buttons[2].listeners.click || []) fn();
+    assert.deepEqual([closes, retries, menus], [1, 1, 1]);
+  } finally {
+    globalThis.document = hadDoc;
+    globalThis.Node = hadNode;
+  }
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /import \{ SLOW_BUILD_MS, slowBuildSheet \} from "\.\.\/\.\.\/js\/ui\/slow-build\.js";/);
+  assert.match(mainSrc, /loading:\s*\(text\)\s*=>\s*showLoading\(text,\s*true\)/);
+  assert.match(mainSrc, /if \(build\) slowTimer = setTimeout\(\(\) => overlayName === "loading" && showSlowBuild\(text\), SLOW_BUILD_MS\);/);
+  assert.match(mainSrc, /flow\.drawHere\(\);/);
+  assert.match(mainSrc, /onLeave = \(\) => flow\.stopWaiting\(\)/);
+  assert.match(mainSrc, /if \(name !== "loading"\) leaveSlowBuild\(\);/);
+  assert.match(mainSrc, /showSlowBuild\("Still grading…"/);
+  assert.match(mainSrc, /showSlowBuild\("Reading the defense…"/);
+  assert.match(mainSrc, /if \(overlayName === "slow" && gradePending\(app\.state\)\) closeOverlay\(\);/);
+  assert.match(mainSrc, /else if \(app\.game && overlayName !== "loading"\) closeOverlay\(\);/);
+});
+
+test("Daily summary: first finish shows the grade alone, and a replay says the day's first grade was kept", async () => {
+  const { gameGrade } = await sim("game.js");
+  const { passerRating, bandOf, playText, dayCeiling } = await sim("grading.js");
+  const { mark } = await import(pathToFileURL(path.join(ROOT, "qb", "js", "app", "snap-flow.js")).href);
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const lift = (re) => (main.match(re) || assert.fail(`qb/fp/js/main.js has no ${re}`))[0];
+  const code = `${lift(/const SHARE_MARKS = .*;/)}\n${lift(/function showSummary\(\) \{[\s\S]*?\n\}\n/)}\nshowSummary();`;
+
+  const runSummary = (kept) => {
+    let sheet = null;
+    const snap = {
+      grade: { play: 0, label: "Throwaway", bestValue: 0.9 },
+      result: { kind: "incomplete" },
+      concept: "Stick",
+      coverage: "Cover 1",
+    };
+    const g = {
+      stats: { comp: 0, att: 5, yds: 0, td: 0, ints: 0 },
+      snaps: [snap, snap, snap, snap, snap],
+      kept,
+    };
+    const page = {
+      app: { game: g },
+      prefs: {},
+      dateKey: "2026-12-26",
+      clearDailyResume() {},
+      savePrefs() {},
+      newGame() {},
+      showMenu() {},
+      openOverlay: (node) => (sheet = node),
+      h: (tag, props, ...kids) => ({ tag, ...props, kids: kids.flat().filter(Boolean) }),
+      kbd: (t) => ({ tag: "kbd", text: t, kids: [] }),
+      mark,
+      gameGrade,
+      passerRating,
+      bandOf,
+      playText,
+      dayCeiling,
+    };
+    new Function(...Object.keys(page), code)(...Object.values(page));
+    const all = (n) => (n && n.kids ? [n, ...n.kids.flatMap(all)] : [n]);
+    const nodes = all(sheet);
+    return {
+      h1: nodes.find((n) => n.tag === "h1").text,
+      ps: nodes.filter((n) => n.tag === "p").map((n) => n.text),
+    };
+  };
+
+  const first = runSummary(undefined);
+  assert.doesNotMatch(first.h1, /^Replay:/, "first finish has no Replay prefix");
+  assert.ok(!first.ps.some((t) => /The day's result is still/.test(t)), "first finish has no kept-result line");
+
+  const replayed = runSummary({ grade: 55.0, rating: 62.5, marks: ["even", "even", "even", "even", "even"], done: true });
+  assert.match(replayed.h1, /^Replay: \d+\.\d · /, "replay headline starts with Replay: and shows the replay grade");
+  assert.equal(replayed.ps[0], "The day's result is still 55.0 · Below average.", "replay says the day's first grade was kept");
+  assert.ok(!replayed.ps.some((t) => /Copy result/.test(t)), "does not mention Copy result since First Person has no Copy result button");
+
+  const oldKept = runSummary({ rating: 79.2, marks: ["ok", "meh", "ok", "bad", "dime"], done: true });
+  assert.match(oldKept.h1, /^Replay: \d+\.\d · /);
+  assert.equal(oldKept.ps[0], "The day's result is still Not graded.", "an older kept day without a numeric grade still renders cleanly");
+});

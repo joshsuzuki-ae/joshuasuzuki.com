@@ -18,6 +18,7 @@ import { resolveTheme, situationRoad } from "../../js/render/teams.js";
 import { readColor } from "../../js/render/read-colors.js";
 import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
+import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
 import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents } from "../../js/app/game-events.js";
@@ -204,6 +205,7 @@ const app = {
   deadAt: null,
   postPlay: null,
   gradeWait: null,
+  keyWait: 0,
   look: { yaw: 0, pitch: 0 },
   lookSource: "mouse",
   held: { left: false, right: false, up: false, down: false },
@@ -343,7 +345,7 @@ const flow = createSnapFlow({
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
-    loading: (text) => showLoading(text),
+    loading: (text) => showLoading(text, true),
     loaded: () => closeOverlay(),
     gameReady(game) {
       // A first snap known to keep its place starts at once and is keyed
@@ -370,6 +372,7 @@ const flow = createSnapFlow({
       app.deadAt = null;
       app.postPlay = null;
       app.gradeWait = null;
+      app.keyWait = 0;
       catchPlayedFor = null;
       app.aimId = null;
       app.aimMikeId = null;
@@ -407,6 +410,7 @@ const flow = createSnapFlow({
     },
     cheer() {},
     lowerThird: (entry) => {
+      if (overlayName === "slow" && gradePending(app.state)) closeOverlay();
       if (app.state && app.state.phase === "dead" && !app.sitSnap && !app.sideline && !app.replay) {
         lowerThird.hidden = true;
         refreshAll();
@@ -518,6 +522,14 @@ function tickGradeWait(s, dtReal) {
     if (!w.long && w.waited >= GRADE_WAIT_LONG) {
       w.long = true;
       refreshAll22Bar();
+    }
+    if (!isSituation() && !w.slowShown && w.waited >= SLOW_BUILD_MS / 1000) {
+      w.slowShown = true;
+      const reset = () => {
+        w.waited = 0;
+        w.slowShown = false;
+      };
+      showSlowBuild("Still grading…", { onRetry: () => (reset(), closeOverlay()), onLeave: reset });
     }
     return;
   }
@@ -1196,9 +1208,25 @@ function startSituationGame(situationOrId) {
 const showTag = () => [h("b", { text: BRAND.wordmark }), " First Person"];
 const ourLook = (theme) => teamLook(theme.road ? theme.away : theme.home);
 
-function showLoading(text) {
+let slowTimer = null;
+function showLoading(text, build = false) {
   const graphic = tv.loading({ tag: showTag(), text });
-  openOverlay(tv.page(app.theme ? tv.wear(graphic, ourLook(app.theme)) : graphic));
+  openOverlay(tv.page(app.theme ? tv.wear(graphic, ourLook(app.theme)) : graphic), null, null, null, "loading");
+  if (build) slowTimer = setTimeout(() => overlayName === "loading" && showSlowBuild(text), SLOW_BUILD_MS);
+}
+
+// The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
+function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting() } = {}) {
+  const retry = () => {
+    flow.drawHere();
+    if (onRetry) onRetry();
+    else showLoading(text, true);
+  };
+  const leave = () => (app.state ? closeOverlay() : showMenu());
+  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
+  openOverlay(tv.page(sheet), retry, leave, null, "slow");
+  onLeaveSlow = onLeave;
+  again.focus({ preventScroll: true });
 }
 
 async function hasShippedForDate(day) {
@@ -2234,7 +2262,7 @@ window.addEventListener("keydown", (ev) => {
     if (overlayKeys && overlayKeys(ev, code)) return;
     if (code === "Escape") {
       if (overlayEsc) overlayEsc();
-      else if (app.game) closeOverlay();
+      else if (app.game && overlayName !== "loading") closeOverlay();
     } else if ((code === "Space" || code === "Enter") && overlayGo && !ev.repeat) {
       // On one of the overlay's own buttons they press that one.
       if (overlay.contains(ev.target) && ev.target.closest("button, a, summary")) return;
@@ -2722,7 +2750,17 @@ function stageReady() {
   return !!app.state && firstFrameState === app.state && hudState === app.state && playersReady();
 }
 
+function leaveSlowBuild() {
+  if (overlayName !== "slow") return;
+  const fn = onLeaveSlow;
+  onLeaveSlow = null;
+  if (fn) fn();
+}
+
 function closeOverlay() {
+  clearTimeout(slowTimer);
+  slowTimer = null;
+  leaveSlowBuild();
   if (app.state && ui.dirty) flushUI();
   if (picture && !clock.manual && !stageReady()) {
     const showingLoading = !overlay.hidden && !!overlay.querySelector(".tv-loading");
@@ -2736,6 +2774,7 @@ function closeOverlay() {
   }
   pendingCloseOverlay = false;
   revealWait = 0;
+  overlayName = null;
   overlay.hidden = true;
   overlayGo = overlayEsc = overlayKeys = closeSheet = null;
   clear(overlay);
@@ -2767,7 +2806,7 @@ function openSheet(title, body, closed = null) {
 overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv") && closeSheet());
 
 function showHelp() {
-  if (!overlay.hidden && overlay.querySelector(".tv-loading")) return;
+  if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
   openSheet("Controls", app.touch ? [tv.controlList(null, THUMB_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)));
 }
 
@@ -2832,6 +2871,8 @@ let overlayGo = null;
 let overlayEsc = null;
 let overlayKeys = null;
 let closeSheet = null;
+let overlayName = null;
+let onLeaveSlow = null;
 
 // A window with more of it below the screen's edge says so (fp.css), on a phone.
 function syncMore() {
@@ -2841,7 +2882,12 @@ function syncMore() {
 for (const evName of ["scroll", "toggle", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName !== "click", passive: true });
 window.addEventListener("resize", syncMore);
 
-function openOverlay(node, go = null, esc = null, keys = null) {
+function openOverlay(node, go = null, esc = null, keys = null, name = null) {
+  clearTimeout(slowTimer);
+  slowTimer = null;
+  if (name !== "loading") leaveSlowBuild();
+  onLeaveSlow = null;
+  overlayName = name;
   pendingCloseOverlay = false;
   revealWait = 0;
   clear(overlay).append(node);
@@ -3042,6 +3088,7 @@ function showSummary() {
   const s = g.stats;
   const rating = passerRating(s);
   const grade = gameGrade(g);
+  const graded = (v) => (v != null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
   const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
   // A perfect day can land anywhere from the 70s to the 90s, so the day's ceiling is said under the grade.
   const day = dayCeiling(g.snaps.map((x) => x.grade));
@@ -3053,7 +3100,8 @@ function showSummary() {
     h(
       "div",
       { class: "modal" },
-      h("h1", { text: grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded" }),
+      h("h1", { text: `${g.kept ? "Replay: " : ""}${graded(grade)}` }),
+      g.kept ? h("p", { class: "lede", text: `The day's result is still ${graded(g.kept.grade)}.` }) : null,
       ceiling ? h("p", { class: "sub", text: ceiling }) : null,
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
@@ -3559,8 +3607,27 @@ function frame(now, paint = true) {
         refreshAll();
       }
       const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
+      const waitSec = Math.min(1, gap / 1000);
       flow.tick(dt, now);
-      tickGradeWait(app.state, dtReal);
+      tickGradeWait(app.state, waitSec);
+      if (!isSituation() && app.state && app.state.phase === "presnap" && !keyIsHere(app, flow)) {
+        app.keyWait = (app.keyWait || 0) + waitSec;
+        if (!app.huddle && app.keyWait >= SLOW_BUILD_MS / 1000) {
+          app.keyWait = 0;
+          const st = app.state;
+          const sc = app.scenario;
+          const ask = app.keying;
+          showSlowBuild("Reading the defense…", { onRetry: () => closeOverlay(), onLeave: () => (app.keyWait = 0) });
+          if (sc && sc.analysisPromise && !sc.analysis) {
+            sc.analysisPromise.then(() => overlayName === "slow" && app.state === st && keyIsHere(app, flow) && closeOverlay());
+          }
+          if (ask && ask.ready) {
+            ask.ready.then((a) => a && overlayName === "slow" && app.state === st && keyIsHere(app, flow) && closeOverlay());
+          }
+        }
+      } else {
+        app.keyWait = 0;
+      }
       if (s.phase === "live" && s.bootPlanted && !s.scramble && !s.tucked && s.moveInput && s.moveInput.y < 0 && s.t >= s.drop.setTime + 1.8) {
         command(s, { type: "move", x: 0, y: 0 });
       }
