@@ -210,7 +210,7 @@ export function createBall(material) {
           tailSince = tail.active
             ? Math.max(0, tail.elapsed + lead)
             : snap && snap.replay
-              ? Math.max(0, (state.t ?? tail.missTapeT) - tail.missTapeT)
+              ? Math.max(0, (state.t ?? tail.missTapeT) + lead - tail.missTapeT)
               : tail.duration + Math.max(0, deadFor);
           tailWrap.ball = tail;
           tailWrap.result.why = tail.why || "";

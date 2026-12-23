@@ -341,7 +341,7 @@ function goal(view, s, ctx, out) {
     tz = Math.min(ctx.ball[2], 2.4) * 0.4 + 0.75;
     out.fov = FOV.air;
     out.k = 12;
-  } else if (s.incompleteTail && s.incompleteTail.active && ctx.ball) {
+  } else if (s.incompleteTail && (s.incompleteTail.active || s.phase === "dead") && ctx.ball) {
     // Follow the incomplete pass down to the turf as it lands and bounces.
     const bx = ctx.ball[0];
     const by = ctx.ball[1];
