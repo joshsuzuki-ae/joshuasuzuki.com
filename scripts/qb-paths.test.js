@@ -264,7 +264,8 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
   assert.match(bCss, /\.tv-controls kbd\s*\{[^}]*white-space:\s*nowrap/, "control keycaps do not wrap");
   assert.match(bCss, /@media\s*\(max-width:\s*760px\)\s*\{[^}]*\.tv-sheet:has\(\.tv-controls ~ \.tv-controls\)/, "control lists stack to one column at <= 760px in either orientation");
 
-  const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
+  const slowBuildJs = fs.readFileSync(path.join(QB_DIR, "js", "ui", "slow-build.js"), "utf8");
+  const drawn = new Set((bJs + mainSrc + slowBuildJs + html).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
   assert.deepEqual([...drawn].filter((c) => !styled.has(c)), [], "every drawn tv-* class has CSS rules");
   assert.deepEqual([...styled].filter((c) => !drawn.has(c)), [], "no orphaned tv-* CSS rules");
@@ -337,6 +338,80 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   const qbPt = project(cam, snap.qb.x, snap.qb.y, 0);
   assert.ok(qbPt && qbPt.x >= 1440 * 0.42 && qbPt.x <= 1440 * 0.96, `2D Situations framing places QB inside open right pane (got x=${qbPt && Math.round(qbPt.x)})`);
   assert.ok(qbPt.y >= 900 * 0.08 && qbPt.y <= 900 * 0.65, `2D Situations framing places QB above detail card (got y=${Math.round(qbPt.y)})`);
+});
+
+test("shared slowBuildSheet builds the Taking a while sheet and QB1 wires it to slow builds and line-call key waits", async () => {
+  const { SLOW_BUILD_MS, slowBuildSheet } = await import("../qb/js/ui/slow-build.js");
+  assert.equal(SLOW_BUILD_MS, 10000);
+  const hadDoc = globalThis.document;
+  const hadNode = globalThis.Node;
+  class MockNode {}
+  class MockEl extends MockNode {
+    constructor(tag) {
+      super();
+      this.tag = tag;
+      this.className = "";
+      this.textContent = "";
+      this.children = [];
+      this.attrs = {};
+      this.listeners = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
+    }
+    append(...kids) { this.children.push(...kids); }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(e, fn) { (this.listeners[e] ||= []).push(fn); }
+  }
+  globalThis.Node = MockNode;
+  globalThis.document = {
+    createElement: (tag) => new MockEl(tag),
+    createTextNode: (t) => ({ tag: "#text", textContent: String(t), children: [] }),
+  };
+  try {
+    let retries = 0;
+    let menus = 0;
+    let closes = 0;
+    let titleSeen = null;
+    let onCloseSeen = null;
+    const fakeTv = {
+      sheet(title, close, ...body) {
+        titleSeen = title;
+        onCloseSeen = close;
+        const sec = new MockEl("section");
+        sec.className = "tv-sheet";
+        sec.append(...body);
+        return sec;
+      },
+    };
+    const { sheet, again } = slowBuildSheet({
+      tv: fakeTv,
+      text: "Reading the defense…",
+      onTryAgain: () => retries++,
+      onMenu: () => menus++,
+      onClose: () => closes++,
+    });
+    assert.equal(titleSeen, "Taking a while");
+    const all = (n) => (n && n.children ? [n, ...n.children.flatMap(all)] : [n]);
+    const textOf = (n) => (n.textContent || "") + (n.children || []).map(textOf).join("");
+    const nodes = all(sheet);
+    const copy = nodes.find((n) => n.className === "tv-slow-copy");
+    assert.equal(copy.textContent, "Reading the defense… It starts by itself when ready. Try again, or go back to the menu.");
+    const buttons = nodes.filter((n) => n.tag === "button");
+    assert.deepEqual(buttons.map(textOf), ["Try again", "Menu"]);
+    assert.equal(again, buttons[0]);
+    for (const fn of buttons[0].listeners.click || []) fn();
+    for (const fn of buttons[1].listeners.click || []) fn();
+    onCloseSeen();
+    assert.deepEqual([retries, menus, closes], [1, 1, 1]);
+  } finally {
+    globalThis.document = hadDoc;
+    globalThis.Node = hadNode;
+  }
+
+  const mainSrc = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
+  assert.match(mainSrc, /import \{ SLOW_BUILD_MS, slowBuildSheet \} from "\.\/ui\/slow-build\.js";/);
+  assert.match(mainSrc, /flow\.drawHere\(\);/);
+  assert.match(mainSrc, /showSlowBuild\("Reading the defense…"/);
 });
 
 test("portrait-phone hint rule matches at the line with a hidden huddle relay and stays off during the huddle", () => {
