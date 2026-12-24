@@ -10,8 +10,30 @@ export function wireSound(events, audio) {
   const on = (name, fn) => events.on(name, fn);
   let home = true;
   let qbLine = null;
+  let lineToken = 0;
+
+  const quiet = () => {
+    lineToken++;
+    clearTimeout(qbLine);
+    qbLine = null;
+  };
+  const stopRadioAndRelay = () => {
+    if (typeof audio.stopCall === "function") audio.stopCall("stopped");
+    else if (audio.calling && typeof audio.cutRadio === "function") audio.cutRadio();
+    if (typeof audio.stopRelay === "function") audio.stopRelay("stopped");
+    else if (audio.relaying && typeof audio.cutRelay === "function") audio.cutRelay();
+  };
+  const supersedePlayCall = () => {
+    quiet();
+    if (typeof audio.stopPlayCall === "function") audio.stopPlayCall();
+    else {
+      stopRadioAndRelay();
+      if (typeof audio.stopVoice === "function") audio.stopVoice();
+    }
+  };
 
   on(EV.DOWN_START, (d) => {
+    supersedePlayCall();
     home = d.offenseHome;
     audio.setSituation({
       down: d.down,
@@ -36,8 +58,16 @@ export function wireSound(events, audio) {
       const c = audio.playCall(tokens, { down, togo, goal });
       return {
         duration: c.duration,
-        stop() {
-          if (audio.calling) audio.cutRadio();
+        stop(opts) {
+          if (opts && opts.cut) {
+            if (audio.calling) audio.cutRadio();
+          } else if (c && typeof c.stop === "function") {
+            c.stop();
+          } else if (typeof audio.stopCall === "function") {
+            audio.stopCall("stopped");
+          } else if (audio.calling) {
+            audio.cutRadio();
+          }
         },
       };
     },
@@ -54,6 +84,7 @@ export function wireSound(events, audio) {
           duration: r && r.duration,
           stop() {
             if (r && r.stop) r.stop();
+            else if (typeof audio.stopRelay === "function") audio.stopRelay("stopped");
           },
         };
       },
@@ -61,29 +92,50 @@ export function wireSound(events, audio) {
   }
 
   // The count and "Ready, break!" close out his relay.
-  on(EV.HUDDLE_BREAK, (d) => audio.qb.breakHuddle(d.count));
+  on(EV.HUDDLE_BREAK, (d) => {
+    quiet();
+    audio.qb.breakHuddle(d.count);
+  });
   // The QB at the line: he still IDs the Mike and sets the slide himself.
   on(EV.AT_LINE, (d) => {
-    clearTimeout(qbLine);
+    quiet();
+    const token = lineToken;
     qbLine = setTimeout(() => {
+      if (token !== lineToken) return;
       const dur = d.mikeNum ? audio.qb.mike(d.mikeNum) : 0;
-      qbLine = setTimeout(() => audio.qb.slide(d.slide), (dur + 0.25) * 1000);
+      if (token !== lineToken) return;
+      qbLine = setTimeout(() => {
+        if (token !== lineToken) return;
+        audio.qb.slide(d.slide);
+      }, (dur + 0.25) * 1000);
     }, 700);
   });
-  const quiet = () => clearTimeout(qbLine);
   on(EV.HUT, (d) => {
-    quiet();
+    supersedePlayCall();
     // A snap with the play clock nearly out gets the max tier.
     audio.setSituation({ playClock: d.playClock ?? null });
     audio.qb.hut({ first: d.n === 1 });
   });
   // At the line he says codes, never the play: the kill word, a check code,
   // or a dead code (one of the playbook's spares).
-  on(EV.KILL, (d) => audio.qb.killWord(d.code));
-  on(EV.AUDIBLE, (d) => audio.qb.code(d.code));
-  on(EV.DUMMY, (d) => audio.qb.code(d.code));
-  on(EV.HARD_COUNT, (d) => audio.qb.hardCount(d.text));
+  on(EV.KILL, (d) => {
+    supersedePlayCall();
+    audio.qb.killWord(d.code);
+  });
+  on(EV.AUDIBLE, (d) => {
+    supersedePlayCall();
+    audio.qb.code(d.code);
+  });
+  on(EV.DUMMY, (d) => {
+    supersedePlayCall();
+    audio.qb.code(d.code);
+  });
+  on(EV.HARD_COUNT, (d) => {
+    supersedePlayCall();
+    audio.qb.hardCount(d.text);
+  });
   on(EV.MIKE, (d) => {
+    quiet();
     if (/^Max protect/.test(d.text)) audio.qb.maxProtect(true);
     else if (/^Back to the called/.test(d.text)) audio.qb.maxProtect(false);
   });
@@ -92,6 +144,7 @@ export function wireSound(events, audio) {
   // The field.
   on(EV.SNAP, () => {
     quiet();
+    stopRadioAndRelay();
     audio.sfx("snap");
   });
   on(EV.THROW, () => audio.sfx("throw"));
@@ -100,7 +153,10 @@ export function wireSound(events, audio) {
   on(EV.TACKLE_MISS, () => audio.sfx("hit"));
   on(EV.SACK, () => audio.sfx("sack"));
   for (const name of [EV.HITCH, EV.BEAT]) on(name, () => audio.sfx("tick"));
-  on(EV.WHISTLE, () => audio.sfx("whistle"));
+  on(EV.WHISTLE, () => {
+    quiet();
+    audio.sfx("whistle");
+  });
 
   // The crowd.
   on(EV.RESULT, (d) => {
