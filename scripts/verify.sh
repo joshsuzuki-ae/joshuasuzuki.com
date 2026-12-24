@@ -128,6 +128,7 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-app.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-random-plays.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-page.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-situations.test.js
 fi
 
 if wants sim; then

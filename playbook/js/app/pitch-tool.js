@@ -5,15 +5,15 @@ import { addStep, holdersOf, isOurs, lineOf, meetingOf, nearestOn, passOf, READS
 import { troubleWith } from "../sim/option-check.js";
 import { markPlace } from "../render/ball-marks.js";
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
-import { app, BALL_X, LOS } from "./state.js";
+import { app } from "./state.js";
 import { readFirst } from "./assign.js";
 import { carriersOf } from "./ball-panel.js";
 
 const FINGER = 8; // pixels a tap can be off
 
 export function wirePitch({ vp, reach, preview, say }) {
-  const screenOf = (pt) => ({ x: screenX(vp, BALL_X + pt.dx), y: screenY(vp, LOS + pt.dy) });
-  const fieldOf = (pt) => [fieldX(vp, pt.x) - BALL_X, fieldY(vp, pt.y) - LOS];
+  const screenOf = (pt) => ({ x: screenX(vp, app.ballX + pt.dx), y: screenY(vp, app.los + pt.dy) });
+  const fieldOf = (pt) => [fieldX(vp, pt.x) - app.ballX, fieldY(vp, pt.y) - app.los];
   const nameOf = (id) => app.spec.players.find((p) => p.id === id).label;
 
   // The man under the pointer. Linemen stand shoulder to shoulder and hardly ever
@@ -57,7 +57,7 @@ export function wirePitch({ vp, reach, preview, say }) {
     const { before, after } = stepsOf(app.spec);
     let best = null;
     for (const s of [...before, ...after]) {
-      for (const [end, spot] of [["at", markPlace(vp, app.spec, s, BALL_X, LOS)], ["toAt", screenOf(meetingOf(app.spec, s))]]) {
+      for (const [end, spot] of [["at", markPlace(vp, app.spec, s, app.ballX, app.los)], ["toAt", screenOf(meetingOf(app.spec, s))]]) {
         const d = Math.hypot(spot.x - pt.x, spot.y - pt.y);
         if (d <= reach().dot && (!best || d < best.d)) best = { stepId: s.id, end, d };
       }
