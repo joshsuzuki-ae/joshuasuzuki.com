@@ -1,4 +1,5 @@
 import { DT, command, step, autoThrowType, keyAtSnap, callsFor } from "../sim/engine.js";
+import { GOAL_OPP } from "../sim/field.js";
 import { callsChangePlay } from "../sim/oracle.js";
 import { keyHasAnswer } from "../sim/key-answer.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
@@ -67,6 +68,26 @@ const TAPE_PHASES = ["live", "air", "yac", "dead"];
 const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
 // The engine's play log, as game events ("hut" is emitted by the snap control).
 const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
+
+// A play that ends at or past the goal line on a tackle, sideline shove,
+// toe-tap, or slide still scores a touchdown and counts yards to the line
+// only, leaving the simulation and its answer keys untouched.
+export function scoreGoalLine(s) {
+  if (!s || s.phase !== "dead" || !s.result) return;
+  const r = s.result;
+  if (r.turnover || r.fumble) return;
+  if (r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run") return;
+  if (!Number.isFinite(r.yards) || s.los + r.yards < GOAL_OPP - 1e-9) return;
+  const toGoal = Math.round((GOAL_OPP - s.los) * 10) / 10;
+  r.td = true;
+  r.yards = toGoal;
+  if (r.kind === "run") {
+    if (s.run) s.run.yards = toGoal;
+    if (typeof r.note === "string" && r.note.startsWith("Handed off:")) {
+      r.note = `Handed off: ${toGoal >= 0 ? `+${toGoal}` : toGoal}.`;
+    }
+  }
+}
 
 // A snap's play grade as a mark: the dots, the share text, the lower third.
 export function mark(play) {
@@ -789,8 +810,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const s = app.state;
     if (!s || app.paused) return;
     if (s.phase === "presnap" && app.huddle && cmd.type !== "look") return;
+    const prevPhase = s.phase;
     const pcBefore = s.playClock;
     const ok = command(s, cmd);
+    if (ok && prevPhase !== "dead" && s.phase === "dead") scoreGoalLine(s);
     if (ok && s.phase === "presnap") {
       if (app.game && app.game.mode === "situation" && sitHooks && sitHooks.applyCommandCost) {
         const delta = Math.max(0, pcBefore - s.playClock);
@@ -1023,6 +1046,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         while (acc >= DT) {
           const prevPhase = s.phase;
           step(s, DT);
+          if (prevPhase !== "dead" && s.phase === "dead") scoreGoalLine(s);
           if (prevPhase === "presnap" && s.phase === "live" && sitHooks && sitHooks.onBeforeSnap) sitHooks.onBeforeSnap();
           // The play's key defender and his moves, kept for the card (it
           // only reads the snap: concept-keys.js).
