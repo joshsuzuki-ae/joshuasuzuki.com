@@ -311,6 +311,7 @@ body.fp {
 .fp .banner {
   position: absolute;
   inset: env(safe-area-inset-top) 0 0;
+  z-index: 6;
   display: grid;
   place-items: start center;
   padding-top: 56px;
@@ -347,6 +348,7 @@ body.fp {
 
 .fp .toast {
   top: max(134px, 26vh);
+  z-index: 6;
   width: auto;
   padding: 6px 12px;
   font-size: 12.5px;
@@ -377,6 +379,7 @@ body.fp {
 /* ------------------------------------------------------------ radio + captions */
 .fp .radio {
   bottom: calc(var(--fp-bot, 52px) + 16px);
+  z-index: 6;
   max-width: min(480px, calc(100vw - 32px));
   padding: 6px 11px 7px;
   background: rgba(8, 12, 20, 0.9);
@@ -437,6 +440,7 @@ body.fp {
 .fp .lower-third {
   left: 12px;
   bottom: calc(var(--fp-bot, 52px) + 16px);
+  z-index: 6;
   background: rgba(8, 12, 20, 0.92);
   border-color: rgba(255, 255, 255, 0.18);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
@@ -457,6 +461,7 @@ body.fp {
 
 .fp .tape-caption {
   bottom: calc(var(--fp-bot, 56px) + 16px);
+  z-index: 6;
 }
 
 /* ------------------------------------------------------------ floating bottom controls */
@@ -906,6 +911,7 @@ body.fp {
   position: absolute;
   left: 12px;
   top: 46px;
+  z-index: 6;
   margin: 0;
   padding: 8px 10px;
   border-radius: var(--r-sm);
@@ -1772,6 +1778,7 @@ a.btn {
 .fp-choice {
   position: absolute;
   inset: 0;
+  z-index: 6;
   pointer-events: none;
 }
 

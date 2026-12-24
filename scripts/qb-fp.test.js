@@ -6308,5 +6308,177 @@ test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HU
   assert.match(fpCss, /\.fp-tgt-num\[hidden\],\s*\.fp-tgt-num:empty\s*\{\s*display:\s*none;\s*\}/, "empty target read badge stays hidden");
 });
 
+test("First Person scramble choice and every HUD overlay layer strictly above .fp-marks", () => {
+  const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const zOf = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = fpCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{[^}]*z-index:\\s*(\\d+);`));
+    assert.ok(m, `${selector} declares an explicit numeric z-index in qb/fp/fp.css`);
+    return Number(m[1]);
+  };
+  const marksZ = zOf(".fp-marks");
+  assert.ok(marksZ > 0, ".fp-marks sits above unlayered canvas/helmet elements");
+
+  // Interactive scramble choice (.fp-choice) and every HUD/overlay control that can
+  // appear while receiver chips are live must layer strictly above .fp-marks so
+  // taps on buttons like "Step up" never fall through to receiver chips underneath.
+  const choiceZ = zOf(".fp-choice");
+  assert.ok(choiceZ > marksZ, `.fp-choice (z-index ${choiceZ}) layers strictly above .fp-marks (${marksZ})`);
+
+  for (const selector of [
+    ".fp-topbar",
+    ".fp-yardage",
+    ".fp .banner",
+    ".fp .toast",
+    ".fp-sideline-card",
+    ".fp-play",
+    ".fp-choice",
+    ".fp .radio",
+    ".fp .tape-caption",
+    ".fp .lower-third",
+    ".fp-side",
+    ".fp-all22",
+    ".fp-bottom",
+    ".fp-perf",
+    ".fp-drawer",
+    ".fp-menu",
+  ]) {
+    const z = zOf(selector);
+    assert.ok(z > marksZ, `${selector} (z-index ${z}) layers strictly above .fp-marks (${marksZ})`);
+  }
+});
+
+test("First Person and QB1 audible/kill calls immediately supersede active and queued playcall audio", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [{ createSnapFlow }, { createGameEvents, EV }, { wireSound }, { buildScenario }, { KNOBS }, { createRng }, { CENTER_X }] = await Promise.all([
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+    load("js/app/sound-wiring.js"),
+    sim("game.js"),
+    sim("knobs.js"),
+    sim("rng.js"),
+    sim("field.js"),
+  ]);
+
+  const log = [];
+  const audio = {
+    calling: false,
+    relaying: false,
+    setSituation() {},
+    playCall() {
+      this.calling = true;
+      log.push("playCall");
+      return {
+        duration: 5.5,
+        stop: () => {
+          this.calling = false;
+          log.push("stopCall");
+        },
+      };
+    },
+    stopCall() {
+      if (this.calling) {
+        this.calling = false;
+        log.push("stopCall");
+      }
+    },
+    cutRadio() {
+      this.calling = false;
+      log.push("cutRadio");
+    },
+    stopRelay() {
+      this.relaying = false;
+    },
+    stopVoice() {
+      log.push("stopVoice");
+    },
+    stopPlayCall() {
+      this.stopCall();
+      this.stopRelay();
+      this.stopVoice();
+    },
+    react() {},
+    sfx(name) { log.push(`sfx:${name}`); },
+    qb: {
+      breakHuddle() { log.push("breakHuddle"); return 2.2; },
+      mike(n) { log.push(`mike:${n}`); return 1.4; },
+      slide(d) { log.push(`slide:${d}`); return 1.1; },
+      hut() { log.push("hut"); },
+      killWord(w) { log.push(`kill:${w}`); },
+      code(w) { log.push(`code:${w}`); },
+      hardCount() { log.push("hardCount"); },
+      maxProtect() { log.push("maxProtect"); },
+      bark() {},
+    },
+  };
+
+  const events = createGameEvents();
+  wireSound(events, audio);
+  const radioHidden = [];
+  const app = { paused: false, frames: [], replay: null, eventsSeen: 0 };
+  const clock = { t: 0, now() { return this.t; }, later: () => 1, cancel() {} };
+  const ui = {
+    refresh() {}, closeMenu() {}, loading() {}, loaded() {}, gameReady() {}, summary() {},
+    snapStarting() {}, snapStarted() {}, bark() {}, banner() {}, shake() {}, cheer() {},
+    lowerThird() {}, dots() {}, replayStarted() {}, tape() {},
+    radio: { call() {}, relay() {}, said() {}, cut() {}, hide: () => radioHidden.push(true) },
+  };
+  const flow = createSnapFlow({
+    app,
+    events,
+    oracle: { analyze: async () => null, daily: async () => null },
+    prefs: { playbook: "shanahan", terminology: "book", huddleStyle: "standard", fullCall: true, showCall: true },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-19",
+    ui,
+    clock,
+  });
+
+  const game = {
+    mode: "situation",
+    knobs: KNOBS,
+    options: { playbook: "shanahan", terminology: "book", analyze: true, snapOptions: OPTIONS },
+    stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
+    snaps: [], index: 0, total: Infinity, runCred: 0.5, formationsUsed: {}, used: {},
+  };
+  app.game = game;
+  const sc = buildScenario(createRng("fp-audible-supersedes"), { down: 2, togo: 8, los: 40, ballX: CENTER_X, quarter: "Q4", clock: "1:10", score: -3 }, KNOBS, { book: "shanahan" });
+
+  // First Person no-huddle snap: coach radio is playing and AT_LINE queued Mike -> Slide.
+  flow.startPreparedSnap(game, sc, { huddle: false, playClock: 30 });
+  assert.equal(audio.calling, true);
+  assert.equal(app.flow.stage, "call");
+  assert.equal(flow.act({ type: "audible", concept: app.state.audibles[0] }), true);
+  assert.equal(audio.calling, false, "First Person audible stops coach radio immediately");
+  assert.equal(app.flow.stage, "line", "First Person flow moves to line immediately");
+  assert.equal(radioHidden.length, 1, "radio caption hidden immediately");
+  assert.ok(log.includes("stopCall"), "stopped cleanly via stopCall");
+  assert.equal(log.includes("cutRadio"), false, "no cutRadio squelch on audible");
+  assert.equal(log.at(-1), `code:${app.state.audibleCode}`, "audible code plays immediately after stopping playcall");
+
+  // Pending Mike/Slide timers from AT_LINE must never fire afterwards.
+  t.mock.timers.tick(5000);
+  assert.equal(log.some((x) => x.startsWith("mike:") || x.startsWith("slide:")), false, "queued Mike/Slide cancelled");
+
+  // Line replay (R) in First Person interrupted by Kill (K / drawer button).
+  flow.replayTheCall();
+  assert.equal(audio.calling, true);
+  assert.equal(flow.act({ type: "kill" }), true);
+  assert.equal(audio.calling, false, "kill stops line replay immediately");
+  assert.equal(app.flow.lineReplay, false);
+  assert.equal(log.includes("cutRadio"), false, "no cutRadio squelch on kill");
+  assert.match(log.at(-1), /^kill:/, "kill word plays immediately");
+
+  // Every audible/kill UI and keyboard entry point in both First Person and QB1 routes through flow.act().
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  assert.match(fpMain, /function act\(cmd\)\s*\{\s*return !!flow\.act\(cmd\);\s*\}/, "FP act forwards to flow.act");
+  assert.match(fpMain, /function pickAudible[\s\S]*?act\(\{ type: "audible", concept: k \}\)/, "FP audible menu routes through act");
+  assert.match(fpMain, /code === "KeyK"[\s\S]*?act\(\{ type: "kill" \}\)/, "FP KeyK routes through act");
+  assert.match(qb1Main, /function pickAudible[\s\S]*?act\(\{ type: "audible", concept: k \}\)/, "QB1 audible menu routes through act");
+  assert.match(qb1Main, /code === "KeyK"[\s\S]*?act\(\{ type: "kill" \}\)/, "QB1 KeyK routes through act");
+});
+
 
 
