@@ -232,6 +232,19 @@ body.fp {
   white-space: nowrap;
 }
 
+.fp-yd-tag[hidden] {
+  display: none;
+}
+
+.fp-yardage[data-tone="gain"] {
+  --yd-accent: #58c8ff;
+}
+
+.fp-yardage[data-tone="gain"] .fp-yd-tag {
+  background: #146394;
+  color: #ffffff;
+}
+
 .fp-yardage[data-tone="first"] {
   --yd-accent: #ffd814;
 }

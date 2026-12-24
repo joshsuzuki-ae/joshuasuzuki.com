@@ -1197,7 +1197,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -3516,7 +3516,7 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.match(mainSrc, /if \(was === "air" && \(s\.phase === "yac" \|\| \(s\.phase === "dead" && s\.result && \(s\.result\.kind === "complete" \|\| s\.result\.kind === "int"\)\)\)\) \{\s*if \(audio\.enabled\) audio\.sfx\("catch"\);/, "catch SFX fires at the catch instead of waiting for the whistle");
   assert.match(mainSrc, /function postPlayAll22Active\(s = app\.state\) \{\s*if \(!s \|\| s\.phase !== "dead" \|\| app\.postPlay/, "All-22 bar stays hidden while live post-play follow-through is running");
   assert.match(mainSrc, /if \(app\.postPlay\) return finishPostPlay\(\);/, "Space during post-play finishes into All-22 instead of skipping to the next snap");
-  assert.match(mainSrc, /const ser = !app\.postPlay && isSituation\(\)/, "Situation LOS and first-down lines stay steady until post-play follow-through completes");
+  assert.match(mainSrc, /const ser = !app\.postPlay && !incompletionTailActive\(s\) && isSituation\(\)/, "Situation LOS and first-down lines stay steady until post-play follow-through completes");
   assert.match(mainSrc, /function tickPostPlay\(s, dtReal, now\)/, "frame loop advances post-play follow-through timer cleanly");
   assert.match(mainSrc, /function settlePostPlay\(pp\) \{[\s\S]*clearBark\(\);/, "settling post-play clears any lingering live bark before showing the result banner");
 });
@@ -3925,8 +3925,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=10 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=8"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=11 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=9"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
@@ -4549,8 +4549,13 @@ test("First Person yardage counter: appears at catch or QB takeoff, climbs smoot
 
   const yacBack = yardageState(mkState({ phase: "yac", carrier: "o_X", wr: { x: 38, y: 23.0 } }));
   assert.equal(yacBack.text, "-2");
-  assert.equal(yacBack.tag, "LOSS");
-  assert.equal(yacBack.tone, "loss");
+  assert.equal(yacBack.tag, "");
+  assert.equal(yacBack.tone, "neutral");
+
+  const yacLossFinal = yardageState(mkState({ phase: "dead", carrier: "o_X", wr: { x: 38, y: 23.0 }, result: { kind: "complete", catcher: "o_X", yards: -2 } }));
+  assert.equal(yacLossFinal.text, "-2");
+  assert.equal(yacLossFinal.tag, "LOSS");
+  assert.equal(yacLossFinal.tone, "loss");
 
   const yacDead = yardageState(mkState({ phase: "dead", carrier: "o_X", wr: { x: 38, y: 36.4 }, result: { kind: "complete", catcher: "o_X", yards: 11.4 } }));
   assert.equal(yacDead.text, "+11");
@@ -4602,10 +4607,30 @@ test("First Person yardage counter: appears at catch or QB takeoff, climbs smoot
   assert.equal(scramLive.final, false);
 
   // Live called run (runFilm): clamps overshoot and reaches 0 cleanly on a 0-yard run (run-film stops at los - 0.5).
+  const runBack = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 25.0 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
+  assert.equal(runBack.text, "-5");
+  assert.equal(runBack.tag, "", "no GAIN or LOSS word while live runner is still behind LOS");
+  assert.equal(runBack.tone, "neutral", "plain color while live runner is still behind LOS");
+
+  const runCross = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 31.2 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
+  assert.equal(runCross.text, "+1");
+  assert.equal(runCross.tag, "GAIN", "GAIN tag appears once runner crosses LOS");
+  assert.equal(runCross.tone, "gain");
+
   const runZero = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 29.5 }, result: { kind: "run", yards: 0 } }), { runFilm: {} });
   assert.equal(runZero.text, "0");
-  assert.equal(runZero.tag, "NO GAIN");
+  assert.equal(runZero.tag, "");
   assert.equal(runZero.tone, "neutral");
+
+  const runZeroFinal = yardageState(mkState({ los: 30, phase: "dead", carrier: "o_RB", qb: { y: 26 }, rb: { y: 30 }, result: { kind: "run", yards: 0 } }));
+  assert.equal(runZeroFinal.text, "0");
+  assert.equal(runZeroFinal.tag, "NO GAIN");
+  assert.equal(runZeroFinal.tone, "neutral");
+
+  const runLossFinal = yardageState(mkState({ los: 30, phase: "dead", carrier: "o_RB", qb: { y: 26 }, rb: { y: 27 }, result: { kind: "run", yards: -3 } }));
+  assert.equal(runLossFinal.text, "-3");
+  assert.equal(runLossFinal.tag, "LOSS");
+  assert.equal(runLossFinal.tone, "loss");
 
   const runOvershoot = yardageState(mkState({ los: 30, phase: "yac", carrier: "o_RB", qb: { y: 26 }, rb: { y: 36.8 }, result: { kind: "run", yards: 6 } }), { runFilm: {} });
   assert.equal(runOvershoot.text, "+6", "clamps RB braking overshoot to exact run result");
@@ -4771,6 +4796,10 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
           film.step(DT);
           const yd = yardageState(s, { runFilm: film });
           assert.ok(yd, "yardage visible during runFilm");
+          if (yd.yards <= 0) {
+            assert.equal(yd.tone, "neutral", "live runner behind/at LOS uses plain neutral color");
+            assert.equal(yd.tag, "", "live runner behind/at LOS shows no GAIN or LOSS word");
+          }
           if (lastLive !== null) assert.ok(Math.abs(yd.yards - lastLive) <= 1, `runFilm yardage climbs without jumps (${lastLive} -> ${yd.yards})`);
           lastLive = yd.yards;
         }
@@ -4817,6 +4846,7 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
   assert.match(html, /class="fp-yardage"[^>]*data-yardage/, "index.html renders the First Person yardage element");
   assert.match(html, /\.\/js\/yardage\.js/, "index.html preloads yardage.js");
   assert.match(fpCss, /\.fp-yardage\s*\{[\s\S]*Barlow Condensed/, "yardage HUD uses Broadcast Barlow Condensed typography");
+  assert.match(fpCss, /\.fp-yardage\[data-tone="gain"\]\s+\.fp-yd-tag\s*\{\s*background:\s*#146394;\s*color:\s*#ffffff;\s*\}/, "GAIN tag uses dedicated non-red broadcast blue across all teams including KC");
   assert.match(fpCss, /@media \(max-height: 520px\)[\s\S]*\.fp-yardage\s*\{[\s\S]*flex-direction:\s*row/, "landscape phone collapses yardage to a single low row");
   assert.match(fpCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.fp-yardage[\s\S]*animation:\s*none/, "reduced motion disables yardage animations");
   assert.match(mainSrc, /import \{ yardageState \} from "\.\/yardage\.js";/, "main.js imports yardageState");
@@ -4824,5 +4854,1223 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
   assert.match(mainSrc, /gainMark:\s*yd\s*\?\s*yd\.mark\s*:\s*null/, "main.js passes field gainMark to draw()");
   assert.match(mainSrc, /oninput:\s*\(ev\)\s*=>\s*\{[\s\S]*syncYardage\(/, "replay slider moves yardage synchronously on input");
 });
+
+test("first-person incompletion tail runs live and replay for ~1s across every incompletion kind without jumps, turf clipping, or result/QB1 changes", async () => {
+  const [
+    tailMod,
+    viewMod,
+    { DT, command },
+    { createGame, buildScenario, startSnap },
+    { CENTER_X },
+    { createRng },
+    { KNOBS },
+    { createSnapFlow },
+    { createGameEvents, EV },
+    { createTendencies },
+  ] = await Promise.all([
+    fp("incompletion-tail.js"),
+    fp("view.js"),
+    sim("engine.js"),
+    sim("game.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("knobs.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+  ]);
+
+  const { INCOMPLETION_TAIL_SEC, BALL_TURF_Z, createIncompleteTail, sampleTailBall } = tailMod;
+  assert.ok(INCOMPLETION_TAIL_SEC >= 0.8 && INCOMPLETION_TAIL_SEC <= 1.5, `single tail constant is about a second (${INCOMPLETION_TAIL_SEC}s)`);
+  const expectedSteps = Math.round(INCOMPLETION_TAIL_SEC / DT);
+  const expectedDur = expectedSteps * DT;
+
+  // Non-incompletion results return null and never attach incompleteTail.
+  for (const kind of ["complete", "int", "sack", "scramble", "run", "delay"]) {
+    const dummy = { result: { kind }, offense: [], defense: [], ball: { x: 26, y: 30, z: 1.5, state: "dead" }, t: 2 };
+    assert.equal(createIncompleteTail(dummy), null, `${kind} gets no incompletion tail`);
+    assert.equal(dummy.incompleteTail, undefined, `${kind} has no incompleteTail metadata`);
+  }
+
+  // Run one deterministic snap through createSnapFlow with or without createPostFilm.
+  function runThroughFlow(seed, { withTail, action, throwAfter = 1.0, skipMidTail = false }) {
+    const game = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", asyncAnalyze: true, prebuilt: { scenarios: [], weather: null }, snapOptions: OPTIONS });
+    const scenario = buildScenario(createRng(seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+    const app = {
+      game,
+      scenario,
+      state: startSnap(game, scenario),
+      frames: [],
+      recorded: false,
+      lastPhase: "presnap",
+      runFilm: null,
+      afterFilm: null,
+      replay: null,
+      loopReplay: null,
+      lastEntry: null,
+      huddle: false,
+      flow: null,
+      keying: false,
+      mem: null,
+    };
+    let clockMs = 0;
+    const clock = { now: () => clockMs, later: () => 0, cancel: () => {} };
+    const events = createGameEvents();
+    let whistleAtFrame = null;
+    let resultAtFrame = null;
+    events.on(EV.WHISTLE, () => { whistleAtFrame = app.frames.length; });
+    events.on(EV.RESULT, () => { resultAtFrame = app.frames.length; });
+
+    let filmEndedCount = 0;
+    let deferCalledAfterTail = false;
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: null,
+      prefs: {},
+      savePrefs: () => {},
+      tendencies: createTendencies(null),
+      dateKey: "2026-12-23",
+      clock,
+      ui: {
+        refresh: () => {},
+        closeMenu: () => {},
+        loading: () => {},
+        loaded: () => {},
+        gameReady: () => {},
+        summary: () => {},
+        snapStarting: () => {},
+        snapStarted: () => {},
+        bark: () => {},
+        banner: () => {},
+        shake: () => {},
+        cheer: () => {},
+        lowerThird: () => {},
+        dots: () => {},
+        replayStarted: () => {},
+        tape: () => {},
+        createPostFilm: withTail ? (s, meta) => createIncompleteTail(s, meta) : undefined,
+        onFilmEnd: withTail ? (s) => { if (s && s.incompleteTail) filmEndedCount += 1; } : undefined,
+        deferSettle: (s) => {
+          if (s && s.incompleteTail) {
+            deferCalledAfterTail = true;
+            return false;
+          }
+          return false;
+        },
+        radio: { call: () => {}, relay: () => {}, said: () => {}, cut: () => {}, hide: () => {} },
+      },
+    });
+
+    const s = app.state;
+    command(s, { type: "set" });
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      clockMs += DT * 1000;
+      flow.tick(DT, clockMs);
+    }
+
+    let acted = false;
+    let missFrameCount = null;
+    let sawLiveTail = false;
+    let entryDuringTail = null;
+    let tailTicks = 0;
+    const when = typeof throwAfter === "function" ? throwAfter(s) : throwAfter;
+    for (let i = 0; i < 60 * 14; i++) {
+      if (!acted && s.phase === "live" && s.t >= when) {
+        acted = true;
+        if (action.type === "throwAway") {
+          command(s, { type: "throwAway" });
+        } else {
+          const rec = s.receivers.find((p) => p.readNum === action.readNum) || s.receivers[action.recIdx % s.receivers.length];
+          if (rec) {
+            command(s, { type: "look", x: rec.x, y: rec.y });
+            command(s, { type: "throw", id: rec.id, throwType: action.throwType || "bullet" });
+          }
+        }
+      }
+      clockMs += DT * 1000;
+      flow.tick(DT, clockMs);
+      if (s.phase === "dead" && missFrameCount === null) {
+        missFrameCount = app.frames.length;
+      }
+      if (app.runFilm && s.incompleteTail && s.incompleteTail.active) {
+        sawLiveTail = true;
+        tailTicks += 1;
+        if (app.lastEntry) entryDuringTail = app.lastEntry;
+        if (skipMidTail && tailTicks === 20) {
+          assert.equal(flow.skipFilm(), true, "skipFilm skips active incompletion tail");
+          break;
+        }
+      }
+      if (app.lastEntry && !app.runFilm) break;
+    }
+    return { app, flow, s, game, missFrameCount, sawLiveTail, entryDuringTail, whistleAtFrame, resultAtFrame, filmEndedCount, deferCalledAfterTail };
+  }
+
+  // Gather real incompletions spanning every kind (drop, PBU/contested, overthrow/off-target/OOB/uncatchable, throwaway, batted/tipped).
+  const cases = [];
+  const counts = { dropped: 0, pbu: 0, overthrow: 0, throwaway: 0, batted: 0 };
+  const bucketOf = (why) => {
+    if (why === "dropped") return "dropped";
+    if (why === "broken up" || why === "contested") return "pbu";
+    if (why === "thrown away") return "throwaway";
+    if (why === "batted at the line" || why === "tipped") return "batted";
+    if (why === "overthrown" || why === "off target" || why === "uncatchable" || why === "out of bounds") return "overthrow";
+    return null;
+  };
+
+  // Probe throwaways first (skipping called run plays).
+  for (let k = 0; k < 20 && counts.throwaway < 6; k++) {
+    const cfg = { action: { type: "throwAway" }, throwAfter: 0.9 + (k % 3) * 0.35 };
+    const r = runThroughFlow(9100 + k, { withTail: true, ...cfg });
+    if (r.s.result && r.s.result.kind === "incomplete" && r.s.result.why === "thrown away") {
+      counts.throwaway += 1;
+      cases.push({ seed: 9100 + k, cfg, r, bucket: "throwaway" });
+    }
+  }
+
+  // Probe throws across many seeds, timings, and throw types to collect plenty of each kind.
+  const throwTypes = ["bullet", "touch", "lob"];
+  for (let seed = 2000; seed < 2450; seed++) {
+    const done = counts.dropped >= 4 && counts.pbu >= 6 && counts.overthrow >= 6 && counts.batted >= 3;
+    if (done) break;
+    const cfg = {
+      action: { type: "throw", readNum: (seed % 3) + 1, recIdx: seed % 5, throwType: throwTypes[seed % 3] },
+      throwAfter: (st) => (seed % 5 === 0 ? 0.55 : (st.drop.setTime || 0.9) + (seed % 3) * 0.25),
+    };
+    const r = runThroughFlow(seed, { withTail: true, ...cfg });
+    if (!r.s.result || r.s.result.kind !== "incomplete") continue;
+    const b = bucketOf(r.s.result.why);
+    if (!b || counts[b] >= 8) continue;
+    counts[b] += 1;
+    cases.push({ seed, cfg, r, bucket: b });
+  }
+
+  assert.ok(counts.dropped >= 3, `covered multiple drops (got ${counts.dropped})`);
+  assert.ok(counts.pbu >= 5, `covered multiple broken up / contested passes (got ${counts.pbu})`);
+  assert.ok(counts.overthrow >= 5, `covered multiple overthrows / off-target / OOB passes (got ${counts.overthrow})`);
+  assert.ok(counts.throwaway >= 5, `covered multiple throwaways (got ${counts.throwaway})`);
+  assert.ok(counts.batted >= 2, `covered batted / tipped passes (got ${counts.batted})`);
+
+  const FRAME_SLOTS = 7;
+  let checkedSkip = 0;
+
+  for (const { seed, cfg, r, bucket } of cases) {
+    const { app, flow, s } = r;
+    const tail = s.incompleteTail;
+    assert.ok(tail, `seed ${seed} (${bucket}): incompleteTail metadata present`);
+    assert.equal(tail.active, false, `seed ${seed}: tail ended cleanly`);
+    assert.ok(Math.abs(tail.duration - expectedDur) < 1e-9, `seed ${seed}: tail duration matches INCOMPLETION_TAIL_SEC`);
+    assert.equal(r.sawLiveTail, true, `seed ${seed}: live tail ran before settling`);
+    assert.equal(r.entryDuringTail, null, `seed ${seed}: result card did not settle during live tail`);
+    assert.equal(r.filmEndedCount, 1, `seed ${seed}: onFilmEnd fired once`);
+    assert.equal(r.deferCalledAfterTail, true, `seed ${seed}: deferSettle did not double-wait after tail`);
+
+    const missIdx = r.missFrameCount - 1;
+    const tailFrames = app.frames.length - r.missFrameCount;
+    assert.equal(tailFrames, expectedSteps, `seed ${seed} (${bucket}): recorded exact ${expectedSteps} tail frames`);
+    assert.equal(r.whistleAtFrame, app.frames.length, `seed ${seed}: whistle fired at end of tail`);
+    assert.equal(r.resultAtFrame, app.frames.length, `seed ${seed}: result fired at end of tail`);
+
+    // 1. Ball carries on, lands/bounces, and NEVER goes through the turf (at 60 Hz frames AND 240 Hz sub-steps).
+    const players = [...s.offense, ...s.defense];
+    const ballOff = players.length * FRAME_SLOTS;
+    const missBallX = app.frames[missIdx][ballOff];
+    const missBallY = app.frames[missIdx][ballOff + 1];
+    const missBallZ = app.frames[missIdx][ballOff + 2];
+    let minBallZ = Infinity;
+    let maxBallMove = 0;
+    let hitTurf = false;
+    for (let k = missIdx; k < app.frames.length; k++) {
+      const f = app.frames[k];
+      const bx = f[ballOff];
+      const by = f[ballOff + 1];
+      const bz = f[ballOff + 2];
+      assert.ok(Number.isFinite(bx) && Number.isFinite(by) && Number.isFinite(bz), `seed ${seed}: finite ball coords`);
+      assert.ok(bz >= Math.fround(BALL_TURF_Z) - 1e-7, `seed ${seed} (${bucket}): ball z=${bz} never goes through turf`);
+      if (bz < minBallZ) minBallZ = bz;
+      if (bz <= BALL_TURF_Z + 0.03) hitTurf = true;
+      const move = Math.hypot(bx - missBallX, by - missBallY);
+      if (move > maxBallMove) maxBallMove = move;
+    }
+    for (let sub = 0; sub <= expectedSteps * 4; sub++) {
+      const t = (sub / 4) * DT;
+      const sb = sampleTailBall(tail, t);
+      assert.ok(sb.z >= BALL_TURF_Z - 1e-9, `seed ${seed}: sub-step z=${sb.z} >= ${BALL_TURF_Z}`);
+    }
+    if (missBallZ < 3.5) {
+      assert.equal(hitTurf, true, `seed ${seed} (${bucket}): ball reached turf during tail (minZ=${minBallZ.toFixed(3)})`);
+    }
+    assert.ok(maxBallMove > 0.05 || missBallZ - minBallZ > 0.3, `seed ${seed} (${bucket}): ball kept moving during tail`);
+
+    // 2. Players keep moving and decelerate smoothly, with ZERO position jumps across any frame.
+    let movers = 0;
+    let decelerators = 0;
+    const startFrame = app.frames[missIdx];
+    const endFrame = app.frames[app.frames.length - 1];
+    for (let pi = 0; pi < players.length; pi++) {
+      const off = pi * FRAME_SLOTS;
+      const sx = startFrame[off];
+      const sy = startFrame[off + 1];
+      const svx = startFrame[off + 3];
+      const svy = startFrame[off + 4];
+      const startSp = Math.hypot(svx, svy);
+      const ex = endFrame[off];
+      const ey = endFrame[off + 1];
+      const endSp = Math.hypot(endFrame[off + 3], endFrame[off + 4]);
+      const disp = Math.hypot(ex - sx, ey - sy);
+      if (startSp > 2.0 && startFrame[off + 5] === 0) {
+        if (disp > 0.25) movers += 1;
+        if (endSp < startSp * 0.75) decelerators += 1;
+      }
+      // Check step-to-step continuity from the frame BEFORE miss through the very last tail frame.
+      const firstCheck = Math.max(1, missIdx);
+      for (let k = firstCheck; k < app.frames.length; k++) {
+        const prev = app.frames[k - 1];
+        const cur = app.frames[k];
+        const stepDist = Math.hypot(cur[off] - prev[off], cur[off + 1] - prev[off + 1]);
+        assert.ok(stepDist <= 0.26, `seed ${seed} (${bucket}) player ${pi} frame ${k}: smooth motion without jump (step=${stepDist.toFixed(3)} yd)`);
+      }
+    }
+    assert.ok(movers >= 3, `seed ${seed} (${bucket}): players kept moving after incompletion (${movers} movers)`);
+    assert.ok(decelerators >= 3, `seed ${seed} (${bucket}): moving players eased up (${decelerators} decelerators)`);
+
+    // 3. Replay scrubber covers the extra second and scrubbing back/forth reproduces identical motion.
+    assert.equal(flow.startLoopReplay({ speed: 1 }), true, `seed ${seed}: All-22 loop replay starts`);
+    const lp = app.loopReplay;
+    const expectedTotalDur = app.frames.length * DT;
+    assert.ok(Math.abs(lp.duration - expectedTotalDur) < 1e-9, `seed ${seed}: replay duration includes extra tail`);
+    assert.ok(lp.duration >= r.missFrameCount * DT + expectedDur - 1e-6, `seed ${seed}: scrubber covers extra second`);
+
+    const probeTimes = [
+      (missIdx + 1) * DT,
+      (missIdx + 20) * DT,
+      (missIdx + expectedSteps - 1) * DT,
+    ];
+    const snapAt = (sec) => {
+      flow.setLoopTime(sec);
+      const tape = flow.loopTape;
+      const ds = viewMod.replayViewState(s, tape);
+      const frameSince = Math.max(0, (tape.step + 1) * DT - tail.missTapeT);
+      const sb = sampleTailBall(tail, frameSince);
+      const interp = sampleTailBall(tail, Math.max(0, ds.t - tail.missTapeT));
+      return {
+        bx: s.ball.x,
+        by: s.ball.y,
+        bz: s.ball.z,
+        sbx: sb.x,
+        sby: sb.y,
+        sbz: sb.z,
+        iz: interp.z,
+        px: players.map((p) => p.x),
+        py: players.map((p) => p.y),
+      };
+    };
+    const pass1 = probeTimes.map(snapAt);
+    flow.setLoopTime(0);
+    const pass2 = [...probeTimes].reverse().map(snapAt).reverse();
+    for (let pi = 0; pi < probeTimes.length; pi++) {
+      assert.deepEqual(pass2[pi], pass1[pi], `seed ${seed}: scrubbing backward & forward reproduces exact motion at t=${probeTimes[pi].toFixed(3)}`);
+      assert.ok(Math.abs(pass1[pi].bx - pass1[pi].sbx) < 1e-4 && Math.abs(pass1[pi].by - pass1[pi].sby) < 1e-4 && Math.abs(pass1[pi].bz - pass1[pi].sbz) < 1e-4, `seed ${seed}: replay ball matches sampleTailBall`);
+      assert.ok(pass1[pi].iz >= BALL_TURF_Z - 1e-9, `seed ${seed}: sub-frame interpolated replay ball stays on/above turf`);
+    }
+
+    // 4. Parity against baseline (281995a2 / QB1 without createPostFilm): identical result, grade, stats, and snapMeta!
+    const base = runThroughFlow(seed, { withTail: false, ...cfg });
+    assert.deepEqual(app.lastEntry.result, base.app.lastEntry.result, `seed ${seed} (${bucket}): result identical to baseline`);
+    assert.deepEqual(app.lastEntry.grade, base.app.lastEntry.grade, `seed ${seed} (${bucket}): grade identical to baseline`);
+    assert.deepEqual(app.lastEntry.snapMeta, base.app.lastEntry.snapMeta, `seed ${seed} (${bucket}): snapMeta/clock time identical to baseline`);
+    assert.equal(app.lastEntry.firstDown, base.app.lastEntry.firstDown, `seed ${seed} (${bucket}): firstDown identical to baseline`);
+    assert.deepEqual(r.game.stats, base.game.stats, `seed ${seed} (${bucket}): stats identical to baseline`);
+
+    // 5. Skip-ahead mid-tail settles immediately and still records the exact same full tail for replay.
+    if (checkedSkip < 5) {
+      checkedSkip += 1;
+      const skipped = runThroughFlow(seed, { withTail: true, ...cfg, skipMidTail: true });
+      assert.equal(skipped.app.runFilm, null, `seed ${seed}: skipFilm clears runFilm`);
+      assert.equal(skipped.s.incompleteTail.active, false, `seed ${seed}: skipFilm marks tail inactive`);
+      assert.ok(skipped.app.lastEntry, `seed ${seed}: skipFilm settles result immediately`);
+      assert.equal(skipped.filmEndedCount, 1, `seed ${seed}: skipFilm calls onFilmEnd once`);
+      assert.equal(skipped.app.frames.length, app.frames.length, `seed ${seed}: skipFilm preserves full tail frames for replay`);
+      assert.deepEqual(Array.from(skipped.app.frames[skipped.app.frames.length - 1]), Array.from(app.frames[app.frames.length - 1]), `seed ${seed}: skipped final frame matches full tail`);
+      assert.deepEqual(skipped.app.lastEntry.grade, base.app.lastEntry.grade, `seed ${seed}: skipped grade identical to baseline`);
+    }
+  }
+
+  // 6. QB1 isolation & First Person wiring checks.
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const fpHtml = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  assert.ok(!qb1Main.includes("createPostFilm") && !qb1Main.includes("incompleteTail") && !qb1Main.includes("incompletion-tail"), "QB1 does not wire the First Person incompletion tail");
+  assert.match(fpMain, /createPostFilm\(s, meta\)/, "First Person wires createPostFilm");
+  assert.match(fpMain, /onFilmEnd\(s\)/, "First Person transitions to All-22 when incompletion tail ends");
+  assert.match(fpHtml, /\.\/js\/incompletion-tail\.js/, "First Person preloads incompletion-tail.js");
+});
+
+test("Situations quick RPO handoff plays run-film immediately even while grade analysis is pending, never spoiling final gain before the run", async () => {
+  const [
+    { yardageState },
+    { DT, command },
+    { createGame, buildScenario, startSnap },
+    { CENTER_X },
+    { createRng },
+    { KNOBS },
+    { createSnapFlow },
+    { createGameEvents },
+    { createTendencies },
+  ] = await Promise.all([
+    fp("yardage.js"),
+    sim("engine.js"),
+    sim("game.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("knobs.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+  ]);
+
+  // Build a real RPO scenario that gains positive yards on a quick give.
+  const game = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", asyncAnalyze: true, prebuilt: { scenarios: [], weather: null }, snapOptions: OPTIONS });
+  game.mode = "situation";
+  let chosen = null;
+  for (let seed = 3000; seed < 3120; seed++) {
+    const sc = buildScenario(createRng(seed), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: "reid", concept: "rpoSlant" });
+    const probe = startSnap(game, sc);
+    if (!probe.drop || !probe.drop.rpo) continue;
+    chosen = { seed, sc };
+    break;
+  }
+  assert.ok(chosen, "found an RPO scenario");
+
+  // Hold analysisPromise back (simulating a quick snap/handoff before grade analysis finishes).
+  let resolveAnalysis;
+  chosen.sc.analysis = null;
+  chosen.sc.analysisPromise = new Promise((resolve) => { resolveAnalysis = resolve; });
+
+  const s = startSnap(game, chosen.sc);
+  const app = {
+    game,
+    scenario: chosen.sc,
+    state: s,
+    frames: [],
+    recorded: false,
+    lastPhase: "presnap",
+    runFilm: null,
+    afterFilm: null,
+    replay: null,
+    loopReplay: null,
+    lastEntry: null,
+    huddle: false,
+    flow: null,
+    keying: false,
+    mem: null,
+  };
+  let ms = 0;
+  const noop = () => {};
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: null,
+    prefs: {},
+    savePrefs: noop,
+    tendencies: createTendencies(null),
+    dateKey: "2026-12-23",
+    clock: { now: () => ms, later: () => 0, cancel: noop },
+    ui: {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+      lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      playRunBeforeGrade: true,
+      deferSettle: () => false,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    },
+  });
+
+  command(s, { type: "set" });
+  for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+    command(s, { type: "hut" });
+    ms += DT * 1000;
+    flow.tick(DT, ms);
+  }
+  assert.equal(s.phase, "live", "RPO snap goes live");
+
+  // Immediately hand off while sc.analysisPromise is still unresolved.
+  let gave = false;
+  let sawRunFilm = false;
+  let firstYd = null;
+  for (let i = 0; i < 60 * 6; i++) {
+    if (!gave && s.phase === "live" && s.t >= 0.15) {
+      gave = command(s, { type: "give" });
+    }
+    ms += DT * 1000;
+    flow.tick(DT, ms);
+    const yd = yardageState(s, { entry: app.lastEntry, runFilm: app.runFilm, isSituation: true });
+    if (s.result && s.result.kind === "run") {
+      if (!sawRunFilm) {
+        // Must enter runFilm immediately (phase="yac"), NEVER dead with final gain before the run plays.
+        assert.ok(app.runFilm, "runFilm starts immediately on RPO give even while grade analysis is pending");
+        assert.equal(s.phase, "yac", "phase stays yac while run plays out");
+        assert.ok(yd && !yd.final, "yardage does not jump to final gain before run plays");
+        if (yd.yards <= 0) {
+          assert.equal(yd.tone, "neutral", "opening behind-LOS yardage is plain neutral");
+          assert.equal(yd.tag, "", "opening behind-LOS yardage has no LOSS word");
+        }
+        firstYd = yd;
+        sawRunFilm = true;
+      }
+      if (app.runFilm) {
+        assert.equal(app.lastEntry, null, "result does not settle while runFilm is still playing");
+      }
+    }
+    if (sawRunFilm && !app.runFilm) break;
+  }
+  assert.equal(gave, true, "executed RPO handoff");
+  assert.equal(sawRunFilm, true, "runFilm played immediately while analysis was held back");
+  assert.ok(firstYd && firstYd.yards < Math.round(s.result.yards), `first live yardage (${firstYd.yards}) opens behind final result (${Math.round(s.result.yards)})`);
+  assert.equal(app.lastEntry, null, "still awaits pending analysis after runFilm ends");
+
+  // Resolve delayed analysis and verify snap settles cleanly.
+  resolveAnalysis(null);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(app.lastEntry, "snap settles once pending analysis resolves");
+  assert.equal(app.lastEntry.result.kind, "run");
+
+  // Defense-in-depth: an unplayed run marked runAwaitingFilm hides yardage and bar yards.
+  const unplayedRun = {
+    phase: "dead",
+    los: 35,
+    togo: 10,
+    ballX: CENTER_X,
+    run: { yards: 6 },
+    runAwaitingFilm: true,
+    result: { kind: "run", yards: 6 },
+    byId: {},
+  };
+  assert.equal(yardageState(unplayedRun, { isSituation: true }), null, "yardageState stays hidden when runAwaitingFilm is true");
+
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.ok(!qb1Main.includes("playRunBeforeGrade"), "QB1 does not opt into playRunBeforeGrade");
+  assert.match(fpMain, /playRunBeforeGrade:\s*true/, "First Person opts into playRunBeforeGrade");
+  assert.match(fpMain, /r\.kind === "run" && s\.run && s\.runAwaitingFilm && !entry/, "All-22 bar suppresses unplayed run yards");
+});
+
+test("drawn ball in First Person incompletion replay stays with the pass and ends on the turf across loops, scrubbing, and teach tape", async () => {
+  const [
+    { createGame, startSnap, buildScenario },
+    { KNOBS },
+    { CENTER_X },
+    { createRng },
+    { DT, command },
+    { createGameEvents },
+    { createTendencies },
+    { createSnapFlow },
+    { INCOMPLETION_TAIL_SEC, createIncompleteTail, sampleTailBall },
+    { replayViewState },
+    { momentOf, ballHolder },
+    { createBall },
+    THREE,
+  ] = await Promise.all([
+    sim("game.js"),
+    sim("knobs.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("engine.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+    load("js/app/snap-flow.js"),
+    fp("incompletion-tail.js"),
+    fp("view.js"),
+    load("js/gameday/motion.js"),
+    load("js/gameday/ball.js"),
+    load("js/gameday/vendor/three.module.min.js"),
+  ]);
+
+  // Minimal canvas stub so the real Three.js createBall() drawer runs headless.
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: "",
+            fillRect() {},
+            createRadialGradient() {
+              return { addColorStop() {} };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    const ball = createBall((opts) => new THREE.MeshStandardMaterial(opts));
+    const cam = new THREE.PerspectiveCamera(45, 1.6, 0.1, 200);
+    cam.position.set(26.6, 20, 18);
+    cam.lookAt(26.6, 40, 0);
+
+    // Find downfield incompletions where the miss lands well away from the QB's hand.
+    const checked = [];
+    const throwTypes = ["bullet", "touch", "lob"];
+    for (let seed = 2000; seed < 2150 && checked.length < 3; seed++) {
+      const game = createGame("daily", KNOBS, {
+        dateKey: "2026-12-23",
+        playbook: "reid",
+        asyncAnalyze: true,
+        prebuilt: { scenarios: [], weather: null },
+        snapOptions: OPTIONS,
+      });
+      const sc = buildScenario(createRng(seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+      const s = startSnap(game, sc);
+      const app = {
+        game,
+        scenario: sc,
+        state: s,
+        recorded: false,
+        frames: [],
+        lastPhase: "presnap",
+        runFilm: null,
+        afterFilm: null,
+        replay: null,
+        loopReplay: null,
+        lastEntry: null,
+        huddle: false,
+        flow: null,
+        keying: false,
+        mem: null,
+      };
+      let clockMs = 0;
+      const clock = { now: () => clockMs, later: () => 0, cancel: () => {} };
+      const flow = createSnapFlow({
+        app,
+        events: createGameEvents(),
+        oracle: null,
+        prefs: {},
+        savePrefs: () => {},
+        tendencies: createTendencies(null),
+        dateKey: "2026-12-23",
+        clock,
+        ui: {
+          refresh: () => {},
+          closeMenu: () => {},
+          loading: () => {},
+          loaded: () => {},
+          gameReady: () => {},
+          summary: () => {},
+          snapStarting: () => {},
+          snapStarted: () => {},
+          bark: () => {},
+          banner: () => {},
+          shake: () => {},
+          cheer: () => {},
+          lowerThird: () => {},
+          dots: () => {},
+          replayStarted: () => {},
+          tape: () => {},
+          createPostFilm: (st, meta) => createIncompleteTail(st, meta),
+          onFilmEnd: () => {},
+          deferSettle: () => false,
+          radio: { call: () => {}, relay: () => {}, said: () => {}, cut: () => {}, hide: () => {} },
+        },
+      });
+
+      command(s, { type: "set" });
+      for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+        command(s, { type: "hut" });
+        clockMs += DT * 1000;
+        flow.tick(DT, clockMs);
+      }
+      if (s.phase !== "live") continue;
+
+      const rec = s.receivers.find((p) => p.readNum === (seed % 3) + 1) || s.receivers[seed % s.receivers.length];
+      if (!rec) continue;
+      const when = (s.drop.setTime || 0.9) + (seed % 3) * 0.25;
+      let acted = false;
+      const liveDeadDrawn = [];
+      let missPoint = null;
+      for (let i = 0; i < 60 * 12; i++) {
+        if (!acted && s.phase === "live" && s.t >= when) {
+          acted = true;
+          command(s, { type: "look", x: rec.x, y: rec.y });
+          command(s, { type: "throw", id: rec.id, throwType: throwTypes[seed % 3] });
+        }
+        clockMs += DT * 1000;
+        flow.tick(DT, clockMs);
+        if (s.phase === "dead" && s.result && s.result.kind === "incomplete" && s.incompleteTail) {
+          if (!missPoint) missPoint = { x: s.incompleteTail.x, y: s.incompleteTail.y, z: s.incompleteTail.z };
+          const holder = ballHolder(s);
+          const held = [holder.x, holder.y, 1.45];
+          const drawn = ball.update(s, held, 1, cam, 0, 0, 0, null, {
+            from: { x: s.ballX, y: s.los - 0.055, z: 0.15, spotted: false },
+            huddle: false,
+            qbHeld: holder === s.qb,
+            inEyes: false,
+            replay: false,
+          });
+          liveDeadDrawn.push({ t: s.incompleteTail.elapsed, drawn });
+        }
+        if (app.lastEntry && !app.runFilm) break;
+      }
+
+      if (
+        !s.result ||
+        s.result.kind !== "incomplete" ||
+        !s.incompleteTail ||
+        !missPoint ||
+        Math.hypot(missPoint.x - s.qb.x, missPoint.y - s.qb.y) <= 8 ||
+        liveDeadDrawn.length < Math.floor(INCOMPLETION_TAIL_SEC / DT) - 5
+      ) {
+        continue;
+      }
+
+      const finished = app.state;
+      const tail = finished.incompleteTail;
+      assert.equal(tail.active, false, `seed ${seed}: tail settled once snap completed`);
+
+      const drawReplayFrame = (replayMeta) => {
+        const ds = replayViewState(finished, replayMeta);
+        const play = momentOf(ds, replayMeta);
+        const lead = Math.min(Math.max(replayMeta.fraction * DT, 0), 0.05);
+        const holder = ballHolder(play);
+        // Mirror scene.js: ballHolder(play) returns QB when carrier is null, giving held = QB hand.
+        const qbHand = [ds.qb.x, ds.qb.y, 1.45];
+        const held = holder ? [holder.x, holder.y, 1.45] : null;
+        const passerHand = play.ball.state === "air" && play.throwInfo ? qbHand : null;
+        const drawn = ball.update(play, held, 1, cam, 0, lead, 0, passerHand, {
+          from: { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false },
+          huddle: false,
+          qbHeld: holder === play.qb,
+          inEyes: false,
+          replay: true,
+        });
+        return { ds, play, drawn, lead };
+      };
+
+      const assertDeadStaysWithPass = (label, ds, play, drawn, lead = 0) => {
+        assert.equal(play.ball.state, "dead", `${label}: momentOf keeps ball.state === "dead" when replayViewState clears result`);
+        assert.ok(drawn, `${label}: ball.update draws the ball on dead tail frames`);
+        const expected = sampleTailBall(tail, Math.max(0, play.t + lead - tail.missTapeT));
+        assert.ok(
+          Math.hypot(drawn.x - expected.x, drawn.y - expected.y, drawn.z - expected.z) < 1e-5,
+          `${label}: drawn ball matches deterministic tail trajectory (${drawn.x.toFixed(2)},${drawn.y.toFixed(2)},${drawn.z.toFixed(2)} vs ${expected.x.toFixed(2)},${expected.y.toFixed(2)},${expected.z.toFixed(2)})`
+        );
+        assert.ok(
+          Math.hypot(drawn.x - ds.qb.x, drawn.y - ds.qb.y) > 4,
+          `${label}: drawn ball (${drawn.x.toFixed(2)}, ${drawn.y.toFixed(2)}) never jumps back to QB hand (${ds.qb.x.toFixed(2)}, ${ds.qb.y.toFixed(2)})`
+        );
+      };
+
+      const expectedEnd = sampleTailBall(tail, tail.duration);
+      assert.ok(expectedEnd.z <= 0.25, `seed ${seed}: live tail ends down on the turf (z=${expectedEnd.z.toFixed(3)})`);
+
+      // 1) First loop, second loop, and third loop of instant All-22 loopReplay.
+      assert.equal(flow.startLoopReplay({ speed: 1 }), true, `seed ${seed}: instant All-22 loopReplay starts`);
+      const loopEndPositions = [];
+      let loopsCompleted = 0;
+      let prevStep = -1;
+      let prevPhase = null;
+      let sawFirstDeadThisLoop = false;
+      let deadCountThisLoop = 0;
+      let minDeadZThisLoop = Infinity;
+      let lastDeadDrawnThisLoop = null;
+
+      for (let tick = 0; tick < 2000 && loopsCompleted < 3; tick++) {
+        const meta = flow.loopTape;
+        assert.ok(meta, `seed ${seed}: loopTape present during loopReplay`);
+        const step = meta.step;
+        if (prevStep > 10 && step < prevStep) {
+          assert.ok(deadCountThisLoop >= 60, `seed ${seed} loop ${loopsCompleted + 1}: replayed full dead tail (${deadCountThisLoop} frames)`);
+          assert.ok(minDeadZThisLoop <= 0.13, `seed ${seed} loop ${loopsCompleted + 1}: ball hits the turf (minZ=${minDeadZThisLoop.toFixed(3)})`);
+          assert.ok(lastDeadDrawnThisLoop, `seed ${seed} loop ${loopsCompleted + 1}: recorded final turf ball`);
+          assert.ok(lastDeadDrawnThisLoop.z <= 0.25, `seed ${seed} loop ${loopsCompleted + 1}: ends down on turf (z=${lastDeadDrawnThisLoop.z.toFixed(3)})`);
+          assert.ok(
+            Math.hypot(
+              lastDeadDrawnThisLoop.x - expectedEnd.x,
+              lastDeadDrawnThisLoop.y - expectedEnd.y,
+              lastDeadDrawnThisLoop.z - expectedEnd.z
+            ) < 1e-4,
+            `seed ${seed} loop ${loopsCompleted + 1}: final drawn ball matches live turf resting spot`
+          );
+          loopEndPositions.push(lastDeadDrawnThisLoop);
+          loopsCompleted++;
+          sawFirstDeadThisLoop = false;
+          deadCountThisLoop = 0;
+          minDeadZThisLoop = Infinity;
+          lastDeadDrawnThisLoop = null;
+          prevPhase = null;
+          if (loopsCompleted >= 3) break;
+        }
+        const { ds, play, drawn, lead } = drawReplayFrame(meta);
+        if (meta.phase === "dead") {
+          assertDeadStaysWithPass(`seed ${seed} loop ${loopsCompleted + 1} step ${step}`, ds, play, drawn, lead);
+          if (!sawFirstDeadThisLoop) {
+            sawFirstDeadThisLoop = true;
+            assert.equal(prevPhase, "air", `seed ${seed} loop ${loopsCompleted + 1}: enters dead directly from air`);
+            const jump = Math.hypot(drawn.x - missPoint.x, drawn.y - missPoint.y);
+            assert.ok(jump < 1.2, `seed ${seed} loop ${loopsCompleted + 1}: first dead frame stays with pass at miss point (dist=${jump.toFixed(2)})`);
+          }
+          const since = Math.max(0, ds.t - tail.missTapeT);
+          const liveIdx = Math.min(liveDeadDrawn.length - 1, Math.max(0, Math.round(since / DT) - 1));
+          const liveRef = liveDeadDrawn[liveIdx]?.drawn;
+          if (liveRef && liveIdx < liveDeadDrawn.length - 1) {
+            const drift = Math.hypot(drawn.x - liveRef.x, drawn.y - liveRef.y, drawn.z - liveRef.z);
+            assert.ok(drift < 0.6, `seed ${seed} loop ${loopsCompleted + 1} step ${step}: matches live tail ball (drift=${drift.toFixed(2)})`);
+          }
+          deadCountThisLoop++;
+          if (drawn.z < minDeadZThisLoop) minDeadZThisLoop = drawn.z;
+          lastDeadDrawnThisLoop = drawn;
+        }
+        prevPhase = meta.phase;
+        prevStep = step;
+        clockMs += DT * 1000;
+        flow.tick(DT, clockMs);
+      }
+
+      assert.equal(loopsCompleted, 3, `seed ${seed}: verified drawn ball through first loop and two subsequent loops`);
+      for (let k = 1; k < loopEndPositions.length; k++) {
+        assert.ok(
+          Math.hypot(
+            loopEndPositions[k].x - loopEndPositions[0].x,
+            loopEndPositions[k].y - loopEndPositions[0].y,
+            loopEndPositions[k].z - loopEndPositions[0].z
+          ) < 1e-6,
+          `seed ${seed} loop ${k + 1}: resting turf position matches loop 1 exactly`
+        );
+      }
+
+      // 2) Scrubbing back and forth across dead tail, air, live, and back into dead tail.
+      const dur = app.loopReplay.duration;
+      const missSec = tail.missTapeT;
+      const scrubTimes = [dur, missSec + 0.6, missSec + 0.1, Math.max(0, missSec - 0.35), 0.25, missSec + 0.05, missSec + 0.85, dur];
+      let scrubEnd = null;
+      for (const sec of scrubTimes) {
+        flow.setLoopTime(sec);
+        const meta = flow.loopTape;
+        const { ds, play, drawn, lead } = drawReplayFrame(meta);
+        if (meta.phase === "dead") {
+          assertDeadStaysWithPass(`seed ${seed} scrub t=${sec.toFixed(2)}`, ds, play, drawn, lead);
+          if (sec === dur) scrubEnd = drawn;
+        } else if (meta.phase === "air") {
+          assert.equal(play.ball.state, "air", `seed ${seed} scrub t=${sec.toFixed(2)}: draws air phase`);
+          assert.ok(drawn, `seed ${seed} scrub t=${sec.toFixed(2)}: draws ball in flight`);
+        } else {
+          assert.equal(play.ball.state, "held", `seed ${seed} scrub t=${sec.toFixed(2)}: draws held live phase`);
+          assert.ok(drawn, `seed ${seed} scrub t=${sec.toFixed(2)}: draws ball in live phase`);
+        }
+      }
+      assert.ok(scrubEnd && scrubEnd.z <= 0.25, `seed ${seed}: scrubbing back to end lands ball on turf`);
+      assert.ok(
+        Math.hypot(scrubEnd.x - loopEndPositions[0].x, scrubEnd.y - loopEndPositions[0].y, scrubEnd.z - loopEndPositions[0].z) < 1e-6,
+        `seed ${seed}: scrubbed end matches loop resting spot on turf`
+      );
+
+      // 3) Half-speed Teach Tape (startReplay) with fractional sub-frame lead.
+      flow.stopLoopReplay();
+      flow.startReplay();
+      let teachDeadFrames = 0;
+      let sawFractionalDead = false;
+      let teachMinDeadZ = Infinity;
+      let teachLastDead = null;
+      for (let tick = 0; tick < 2500 && app.replay; tick++) {
+        const meta = flow.tape;
+        if (meta && meta.phase === "dead") {
+          if (meta.fraction > 0.05 && meta.fraction < 0.95) sawFractionalDead = true;
+          const { ds, play, drawn, lead } = drawReplayFrame(meta);
+          assertDeadStaysWithPass(`seed ${seed} teach tape step ${meta.step}+${meta.fraction.toFixed(2)}`, ds, play, drawn, lead);
+          teachDeadFrames++;
+          if (drawn.z < teachMinDeadZ) teachMinDeadZ = drawn.z;
+          teachLastDead = drawn;
+        }
+        clockMs += app.replay.holdUntil ? 2700 : DT * 1000;
+        flow.tick(DT, clockMs);
+      }
+      assert.ok(teachDeadFrames >= 120, `seed ${seed}: teach tape stepped through full dead tail at half speed (${teachDeadFrames} frames)`);
+      assert.equal(sawFractionalDead, true, `seed ${seed}: teach tape exercised fractional sub-frame lead during dead tail`);
+      assert.ok(teachMinDeadZ <= 0.13, `seed ${seed}: teach tape ball hits the turf (minZ=${teachMinDeadZ.toFixed(3)})`);
+      assert.ok(teachLastDead && teachLastDead.z <= 0.25, `seed ${seed}: teach tape ends with ball on turf`);
+      assert.ok(
+        Math.hypot(teachLastDead.x - expectedEnd.x, teachLastDead.y - expectedEnd.y, teachLastDead.z - expectedEnd.z) < 0.05,
+        `seed ${seed}: teach tape ends at live turf resting spot`
+      );
+
+      // 4) QB1 isolation: without incompleteTail, momentOf preserves legacy "carried" fallback when result is null.
+      const qb1Like = { ...finished, incompleteTail: null, result: null };
+      const qb1Play = momentOf(qb1Like, { step: app.frames.length - 1, fraction: 0, phase: "dead" });
+      assert.equal(qb1Play.ball.state, "carried", `seed ${seed}: QB1 replay without incompleteTail keeps existing ball.state behavior`);
+
+      checked.push({ seed, why: s.result.why });
+    }
+
+    assert.equal(checked.length, 3, `verified drawn ball across 3 distinct downfield incompletions (got ${checked.length})`);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("First Person incompletion tail starts at the miss when the grade arrives before, during, or after the extra time", async () => {
+  const [
+    { createGame, startSnap, buildScenario, snapSetup },
+    { KNOBS },
+    { CENTER_X },
+    { createRng },
+    { DT, command, step, keyAtSnap },
+    { analyzeSnap },
+    { createGameEvents },
+    { createTendencies },
+    { createSnapFlow },
+    { INCOMPLETION_TAIL_SEC, createIncompleteTail },
+  ] = await Promise.all([
+    sim("game.js"),
+    sim("knobs.js"),
+    sim("field.js"),
+    sim("rng.js"),
+    sim("engine.js"),
+    sim("oracle.js"),
+    load("js/app/game-events.js"),
+    load("js/app/tendencies.js"),
+    load("js/app/snap-flow.js"),
+    fp("incompletion-tail.js"),
+  ]);
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  // Pick a deterministic seed that produces a clean downfield incompletion.
+  let chosen = null;
+  const throwTypes = ["bullet", "touch", "lob"];
+  for (let seed = 2000; seed < 2150 && !chosen; seed++) {
+    const g = createGame("daily", KNOBS, {
+      dateKey: "2026-12-23",
+      playbook: "reid",
+      asyncAnalyze: true,
+      prebuilt: { scenarios: [], weather: null },
+      snapOptions: OPTIONS,
+    });
+    const sc = buildScenario(createRng(seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+    const s = startSnap(g, sc);
+    command(s, { type: "set" });
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      step(s, DT);
+    }
+    if (s.phase !== "live") continue;
+    const rec = s.receivers.find((p) => p.readNum === (seed % 3) + 1) || s.receivers[seed % s.receivers.length];
+    if (!rec) continue;
+    const when = (s.drop.setTime || 0.9) + (seed % 3) * 0.25;
+    const throwType = throwTypes[seed % 3];
+    let acted = false;
+    for (let i = 0; i < 60 * 10 && s.phase !== "dead"; i++) {
+      if (!acted && s.phase === "live" && s.t >= when) {
+        acted = true;
+        command(s, { type: "look", x: rec.x, y: rec.y });
+        command(s, { type: "throw", id: rec.id, throwType });
+      }
+      step(s, DT);
+    }
+    if (s.phase === "dead" && s.result && s.result.kind === "incomplete" && s.ball && Math.hypot(s.ball.x - s.qb.x, s.ball.y - s.qb.y) > 6) {
+      const realAnalysis = analyzeSnap({ ...snapSetup(g, sc), playerEyes: false });
+      chosen = { seed, recId: rec.id, when, throwType, realAnalysis };
+    }
+  }
+  assert.ok(chosen, "found deterministic downfield incompletion seed");
+
+  async function runScenario(timing, { useCallsPromise = false, playPostFilmBeforeGrade = true } = {}) {
+    const game = createGame("daily", KNOBS, {
+      dateKey: "2026-12-23",
+      playbook: "reid",
+      asyncAnalyze: true,
+      prebuilt: { scenarios: [], weather: null },
+      snapOptions: OPTIONS,
+    });
+    const sc = buildScenario(createRng(chosen.seed), { down: 1, togo: 10, los: 30, ballX: CENTER_X }, KNOBS, { book: "reid" });
+    let resolveGrade = null;
+    if (timing === "before") {
+      sc.analysis = chosen.realAnalysis;
+      sc.analysisPromise = null;
+    } else if (!useCallsPromise) {
+      sc.analysis = null;
+      sc.analysisPromise = new Promise((r) => {
+        resolveGrade = r;
+      });
+    } else {
+      sc.analysis = chosen.realAnalysis;
+      sc.analysisPromise = null;
+    }
+
+    const s = startSnap(game, sc);
+    if (useCallsPromise) {
+      s.callsAnalysisPromise = new Promise((r) => {
+        resolveGrade = r;
+      });
+    }
+
+    const app = {
+      game,
+      scenario: sc,
+      state: s,
+      recorded: false,
+      frames: [],
+      lastPhase: "presnap",
+      runFilm: null,
+      afterFilm: null,
+      replay: null,
+      loopReplay: null,
+      lastEntry: null,
+      huddle: false,
+      flow: null,
+      keying: false,
+      mem: null,
+    };
+
+    let createPostFilmCount = 0;
+    let onFilmEndCount = 0;
+    let onFilmEndEntry = undefined;
+    let onFilmEndSkipped = undefined;
+    let lowerThirdCount = 0;
+    let refreshAfterSettle = 0;
+    let settledSeen = false;
+    let clockMs = 0;
+    const clock = { now: () => clockMs, later: () => 0, cancel: () => {} };
+
+    const flow = createSnapFlow({
+      app,
+      events: createGameEvents(),
+      oracle: null,
+      prefs: {},
+      savePrefs: () => {},
+      tendencies: createTendencies(null),
+      dateKey: "2026-12-23",
+      clock,
+      ui: {
+        refresh: () => {
+          if (settledSeen) refreshAfterSettle++;
+        },
+        closeMenu: () => {},
+        loading: () => {},
+        loaded: () => {},
+        gameReady: () => {},
+        summary: () => {},
+        snapStarting: () => {},
+        snapStarted: () => {},
+        bark: () => {},
+        banner: () => {},
+        shake: () => {},
+        cheer: () => {},
+        lowerThird: () => {
+          lowerThirdCount++;
+          settledSeen = true;
+        },
+        dots: () => {},
+        playRunBeforeGrade: true,
+        playPostFilmBeforeGrade,
+        createPostFilm: (st, meta) => {
+          createPostFilmCount++;
+          return createIncompleteTail(st, meta);
+        },
+        onFilmEnd: (_st, skipped) => {
+          onFilmEndCount++;
+          onFilmEndEntry = app.lastEntry;
+          onFilmEndSkipped = skipped;
+        },
+      },
+    });
+
+    const deliverGrade = async () => {
+      if (!resolveGrade) return;
+      const done = resolveGrade;
+      resolveGrade = null;
+      if (useCallsPromise) {
+        s.calledKey = sc.analysis;
+        s.analysis = keyAtSnap(s, chosen.realAnalysis);
+        s.callsAnalysisPromise = null;
+      } else {
+        sc.analysis = chosen.realAnalysis;
+        s.analysis = keyAtSnap(s, chosen.realAnalysis);
+      }
+      done(chosen.realAnalysis);
+      await flushMicrotasks();
+    };
+
+    const tickOne = () => {
+      clockMs += DT * 1000;
+      flow.tick(DT, clockMs);
+    };
+
+    command(s, { type: "set" });
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      tickOne();
+    }
+    assert.equal(s.phase, "live", `${timing}: snap started`);
+    const rec = s.byId[chosen.recId];
+    assert.ok(rec, `${timing}: receiver exists`);
+    let thrown = false;
+    for (let i = 0; i < 60 * 10 && s.phase !== "dead"; i++) {
+      if (!thrown && s.phase === "live" && s.t >= chosen.when) {
+        thrown = true;
+        command(s, { type: "look", x: rec.x, y: rec.y });
+        command(s, { type: "throw", id: rec.id, throwType: chosen.throwType });
+      }
+      tickOne();
+    }
+
+    assert.equal(s.phase, "dead", `${timing}: snap reached miss`);
+    assert.equal(s.result.kind, "incomplete", `${timing}: snap is an incompletion`);
+    const missFrames = app.frames.length;
+    const missBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    const snapPos = (list) => list.map((p) => ({ id: p.id, x: p.x, y: p.y }));
+    const atMiss = {
+      runFilmActive: !!app.runFilm,
+      tailActive: !!(s.incompleteTail && s.incompleteTail.active),
+      createPostFilmCount,
+      onFilmEndCount,
+      hasEntry: !!app.lastEntry,
+    };
+
+    if (!playPostFilmBeforeGrade) {
+      return { atMiss, deliverGrade, tickOne, app, s, getCounts: () => ({ createPostFilmCount, onFilmEndCount, lowerThirdCount }) };
+    }
+
+    // Tail must start immediately at the miss for all 3 grade arrival timings.
+    assert.equal(atMiss.runFilmActive, true, `${timing}: tail film starts immediately at the miss`);
+    assert.equal(atMiss.tailActive, true, `${timing}: incompleteTail is active at the miss`);
+    assert.equal(atMiss.createPostFilmCount, 1, `${timing}: post-film created once at the miss`);
+    assert.equal(atMiss.onFilmEndCount, 0, `${timing}: does not cut to All-22 before the tail plays`);
+    assert.equal(atMiss.hasEntry, false, `${timing}: does not settle before the tail finishes`);
+
+    const tailStepsExpected = Math.round(INCOMPLETION_TAIL_SEC / DT);
+    let tailTicks = 0;
+    let prevBall = { ...missBall };
+    let maxStepJump = 0;
+    let gradeDeliveredDuring = false;
+
+    while (app.runFilm && tailTicks < 200) {
+      if (timing === "during" && tailTicks === 30) {
+        await deliverGrade();
+        gradeDeliveredDuring = true;
+        // Delivering the grade mid-tail must NOT restart the tail, cut early, or jump the ball back.
+        assert.equal(createPostFilmCount, 1, "during: grade arrival mid-tail does not recreate tail");
+        assert.equal(onFilmEndCount, 0, "during: grade arrival mid-tail does not cut to All-22 early");
+        assert.equal(!!app.runFilm, true, "during: tail keeps playing after mid-tail grade arrival");
+        assert.equal(app.lastEntry, null, "during: result waits for the tail to finish");
+      }
+      if (timing === "skip-after" && tailTicks === 20) {
+        assert.equal(flow.skipFilm(), true, "skip-after: skipFilm completes pending tail");
+        break;
+      }
+      tickOne();
+      tailTicks++;
+      const stepDist = Math.hypot(s.ball.x - prevBall.x, s.ball.y - prevBall.y, s.ball.z - prevBall.z);
+      if (stepDist > maxStepJump) maxStepJump = stepDist;
+      prevBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    }
+
+    assert.equal(app.runFilm, null, `${timing}: tail finished`);
+    assert.equal(s.incompleteTail.active, false, `${timing}: incompleteTail marked inactive after finish`);
+    assert.equal(createPostFilmCount, 1, `${timing}: post-film still created only once`);
+    assert.equal(onFilmEndCount, 1, `${timing}: onFilmEnd fires exactly once after tail`);
+    assert.equal(app.frames.length - missFrames, tailStepsExpected, `${timing}: recorded all ${tailStepsExpected} tail frames exactly once`);
+    if (timing === "during") assert.equal(gradeDeliveredDuring, true, "during: delivered grade mid-tail");
+    if (timing !== "skip-after") {
+      assert.equal(tailTicks, tailStepsExpected, `${timing}: tail ran full ${tailStepsExpected} ticks`);
+      assert.ok(maxStepJump < 1.2, `${timing}: ball carried on smoothly without jumping back (max step=${maxStepJump.toFixed(3)})`);
+    }
+
+    const endBall = { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+    const endOff = snapPos(s.offense);
+    const endDef = snapPos(s.defense);
+    const endFrames = app.frames.length;
+
+    if (timing === "before" || timing === "during") {
+      assert.ok(onFilmEndEntry, `${timing}: grade was already settled when All-22 opened`);
+      assert.ok(app.lastEntry, `${timing}: lastEntry populated immediately at tail end`);
+      assert.equal(lowerThirdCount, 1, `${timing}: lowerThird called once`);
+    } else {
+      assert.equal(onFilmEndEntry, null, `${timing}: waits for late grade after tail ends`);
+      assert.equal(app.lastEntry, null, `${timing}: lastEntry still null while awaiting late grade`);
+      assert.equal(onFilmEndSkipped, timing === "skip-after", `${timing}: onFilmEnd reports skipped flag accurately`);
+
+      // Wait ~0.33s while grade is still pending: ball & players stay put, no tail restart.
+      for (let i = 0; i < 20; i++) tickOne();
+      assert.equal(app.runFilm, null, `${timing}: no tail restart while awaiting grade`);
+      assert.equal(app.lastEntry, null, `${timing}: still awaiting late grade`);
+
+      // Now the late grade arrives after the tail has already ended.
+      await deliverGrade();
+      assert.ok(app.lastEntry, `${timing}: settles immediately when late grade resolves`);
+      assert.equal(app.runFilm, null, `${timing}: late grade arrival does NOT replay tail`);
+      assert.equal(createPostFilmCount, 1, `${timing}: late grade arrival does NOT recreate post-film`);
+      assert.equal(onFilmEndCount, 1, `${timing}: onFilmEnd does NOT fire a second time`);
+      assert.equal(lowerThirdCount, 1, `${timing}: lowerThird fires once`);
+      assert.ok(refreshAfterSettle >= 1, `${timing}: ui.refresh fires when late grade settles`);
+      assert.equal(app.frames.length, endFrames, `${timing}: no duplicate frames appended after late grade`);
+
+      // Ball and every player remain at their end-of-tail resting positions (no jump back to miss).
+      assert.ok(
+        Math.hypot(s.ball.x - endBall.x, s.ball.y - endBall.y, s.ball.z - endBall.z) < 1e-6,
+        `${timing}: ball stays on turf after late grade (no jump back to miss)`
+      );
+      for (let i = 0; i < endOff.length; i++) {
+        assert.ok(
+          Math.hypot(s.offense[i].x - endOff[i].x, s.offense[i].y - endOff[i].y) < 1e-6,
+          `${timing}: offense ${endOff[i].id} stays at end-of-tail spot`
+        );
+      }
+      for (let i = 0; i < endDef.length; i++) {
+        assert.ok(
+          Math.hypot(s.defense[i].x - endDef[i].x, s.defense[i].y - endDef[i].y) < 1e-6,
+          `${timing}: defense ${endDef[i].id} stays at end-of-tail spot`
+        );
+      }
+    }
+
+    return { entry: app.lastEntry, endBall, endOff, endDef, endFrames };
+  }
+
+  const resBefore = await runScenario("before");
+  const resDuring = await runScenario("during");
+  const resAfter = await runScenario("after");
+  const resSkipAfter = await runScenario("skip-after");
+  const resCallsAfter = await runScenario("after", { useCallsPromise: true });
+
+  // Every arrival timing must record the exact same grade, tape length, and resting ball/player state.
+  for (const [label, res] of [
+    ["during", resDuring],
+    ["after", resAfter],
+    ["skip-after", resSkipAfter],
+    ["calls-after", resCallsAfter],
+  ]) {
+    assert.equal(res.entry.grade.play, resBefore.entry.grade.play, `${label}: play grade matches pre-graded snap`);
+    assert.equal(res.entry.grade.label, resBefore.entry.grade.label, `${label}: grade label matches pre-graded snap`);
+    assert.equal(res.entry.result.kind, resBefore.entry.result.kind, `${label}: result kind matches`);
+    assert.equal(res.entry.result.why, resBefore.entry.result.why, `${label}: result why matches`);
+    assert.equal(res.entry.keyLine, resBefore.entry.keyLine, `${label}: keyLine matches`);
+    assert.equal(res.endFrames, resBefore.endFrames, `${label}: total taped frames match`);
+    assert.ok(
+      Math.hypot(res.endBall.x - resBefore.endBall.x, res.endBall.y - resBefore.endBall.y, res.endBall.z - resBefore.endBall.z) < 1e-6,
+      `${label}: resting turf ball position matches`
+    );
+  }
+
+  // Opt-in isolation: without playPostFilmBeforeGrade (QB1), pending analysis still waits before completeSnap.
+  const legacy = await runScenario("after", { playPostFilmBeforeGrade: false });
+  assert.equal(legacy.atMiss.runFilmActive, false, "without playPostFilmBeforeGrade, tail waits for pending analysis");
+  assert.equal(legacy.atMiss.createPostFilmCount, 0, "without playPostFilmBeforeGrade, post-film is not created early");
+  await legacy.deliverGrade();
+  assert.equal(legacy.getCounts().createPostFilmCount, 1, "legacy path creates post-film only after pending resolves");
+
+  const qb1Main = fs.readFileSync(path.join(ROOT, "qb", "js", "main.js"), "utf8");
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.ok(fpMain.includes("playPostFilmBeforeGrade: true"), "First Person opts into playPostFilmBeforeGrade");
+  assert.ok(!qb1Main.includes("playPostFilmBeforeGrade"), "QB1 does not opt into playPostFilmBeforeGrade");
+  assert.ok(!qb1Main.includes("createPostFilm"), "QB1 does not attach createPostFilm");
+});
+
 
 

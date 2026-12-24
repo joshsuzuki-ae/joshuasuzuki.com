@@ -890,12 +890,13 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       fl = { deadAt: null, set: null };
       falls.set(s, fl);
     }
-    if (s.phase === "dead" && !view.replay) {
+    const tailActive = !!(play.incompleteTail && play.incompleteTail.active);
+    if (s.phase === "dead" && !view.replay && !tailActive) {
       if (fl.deadAt === null) {
         fl.deadAt = now;
         fl.set = whoFalls(s);
       }
-    } else if (s.phase !== "dead") {
+    } else if (s.phase !== "dead" || tailActive) {
       fl.deadAt = null;
       fl.set = null;
     }
@@ -950,7 +951,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     drawnAt = now;
 
     // (After the whistle the men keep off each other themselves.)
-    const loose = play.phase === "dead" && !ctx.replay;
+    const loose = play.phase === "dead" && !ctx.replay && !tailActive;
     const deadJump = shouldCutDeadJump({
       loose,
       wasLoose,
@@ -990,7 +991,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     } else {
       playDt = stepPlayClock(playClock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut, first, dt });
       rewound = !!playClock.rewound;
-      if (play.phase === "dead") playDt = dt;
+      if (play.phase === "dead" && !(play.incompleteTail && (ctx.replay || tailActive))) playDt = dt;
     }
     const cut = baseCut || rewound;
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
@@ -1006,7 +1007,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
+    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
     before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
@@ -1017,7 +1018,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       // facing and his speed are those of the man drawn. So does everyone
       // after the whistle, and a man coming in to the next snap.)
       const run = out.find((e) => e.id === p.id) || null;
-      const on = ctx.replay ? run : after.get(p.id) || run;
+      const on = ctx.replay || tailActive ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
       const it = { p, uni, cold, build: built(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
@@ -1170,7 +1171,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     else if (frame.cut || ctx.replay || !snapFrom || Math.hypot(snapFrom.x - play.ballX, snapFrom.y - play.los) > 1) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id });
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
 
     // Art on the turf.
     art.begin();
