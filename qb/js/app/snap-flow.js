@@ -629,9 +629,25 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     ui.refresh();
   }
 
-  function stopVoice() {
-    if (app.voice) app.voice.stop();
+  function stopVoice(opts) {
+    if (app.voice && app.voice.stop) app.voice.stop(opts);
     app.voice = null;
+  }
+
+  function interruptCall() {
+    const f = app.flow;
+    if (f && (f.stage === "call" || f.stage === "relay")) {
+      stopVoice({ cut: false });
+      f.stage = "line";
+      f.lineReplay = false;
+      f.replaying = false;
+      f.afterReplay = null;
+      clock.cancel(app.radioTimer);
+      hideRadio();
+      notePreStage();
+    } else if (app.voice) {
+      stopVoice({ cut: false });
+    }
   }
 
   // The QB relays the call to the huddle in his own voice. The relay voice's
@@ -639,7 +655,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function startRelay() {
     const s = app.state;
     const flow = app.flow;
-    stopVoice();
+    stopVoice({ cut: false });
     const v = events.relayVoice;
     const handle = v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: s.down, togo: s.togo }) : null;
     app.voice = handle;
@@ -658,12 +674,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const flow = app.flow;
     for (const o of outs) {
       if (o === "radioCut") {
-        stopVoice();
+        stopVoice({ cut: true });
         s.headsetCut = true;
         ui.bark("Radio's off at 15.");
         events.emit(EV.RADIO_CUT, { playClock: s.playClock, phase: "presnap" });
       } else if (o === "callSkip") {
-        stopVoice();
+        stopVoice({ cut: false });
         events.emit(EV.CALL_SKIP, { phase: "presnap" });
       } else if (o === "callEnd") {
         app.voice = null;
@@ -673,7 +689,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       } else if (o === "relayStart") {
         startRelay();
       } else if (o === "relayEnd" || o === "relaySkip") {
-        if (o === "relaySkip") stopVoice();
+        if (o === "relaySkip") stopVoice({ cut: false });
         else app.voice = null;
         events.emit(EV.RELAY_END, { skipped: o === "relaySkip", phase: "presnap" });
         hideCaptionSoon(flow);
@@ -805,6 +821,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // ------------------------------------------------------------ presses
 
+  const SUPERSEDE_CALL_CMDS = new Set(["audible", "kill", "dummy", "hardCount"]);
+
   // A command from the player. In the huddle only his eyes move.
   function act(cmd) {
     const s = app.state;
@@ -815,12 +833,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const ok = command(s, cmd);
     if (ok && prevPhase !== "dead" && s.phase === "dead") scoreGoalLine(s);
     if (ok && s.phase === "presnap") {
+      const supersedes = SUPERSEDE_CALL_CMDS.has(cmd.type);
+      if (supersedes) interruptCall();
       if (app.game && app.game.mode === "situation" && sitHooks && sitHooks.applyCommandCost) {
         const delta = Math.max(0, pcBefore - s.playClock);
         if (delta > 0) sitHooks.applyCommandCost(delta);
       }
       app.routeCache = null;
       keyUnderCalls();
+      if (supersedes) pumpEvents();
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
@@ -940,15 +961,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function doSnap() {
     const s = app.state;
     if (s.phase !== "presnap" || snapArmed(s)) return;
-    const f = app.flow;
     if (app.huddle) return skipAhead();
-    if (f && f.stage === "call") {
-      // Snapping over the call (no-huddle, or a replay at the line).
-      stopVoice();
-      f.stage = "line";
-      f.lineReplay = false;
-      hideRadio();
-    }
+    interruptCall();
     // Waiting on the key under his calls: the press is kept for it.
     if (app.keying) {
       if (app.keying.huts < s.snapCount - s.huts) app.keying.huts += 1;

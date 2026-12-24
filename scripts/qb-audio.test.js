@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, TERMINOLOGIES, MOTION_WORD, buildCall, sheetCall, fitPlayName, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
+import { createGameAudio } from "../qb/js/audio/engine.js";
+import { createGameEvents, EV } from "../qb/js/app/game-events.js";
+import { wireSound } from "../qb/js/app/sound-wiring.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, bookConceptName, pickBookPlay, formationWord } from "../qb/js/sim/playbooks.js";
@@ -1012,4 +1015,535 @@ test("every surface including the wristband takes the play name from what the sn
   assert.ok(shiftingSitOpenings >= 80, `expected >= 80 shifting situation-opening checks, got ${shiftingSitOpenings}`);
   assert.ok(sawGunTripsShiftSit, "shifting gunTrips Shift Slant-Flat situation opening must be exercised");
   assert.ok(sawUcDoublesShiftSitYes || sawUcDoublesShiftSitNo, "ucDoubles Shift Slant-Flat situation opening must be exercised");
+});
+
+// Faithful Web Audio harness so createGameAudio, wireSound, and createSnapFlow
+// run against the real manifest in Node and every BufferSource node can be
+// inspected for exact start/stop/disconnect ordering.
+function createAudioHarness({ skipSprites = new Set(), initialState = "running" } = {}) {
+  const spriteByUrl = new Map(Object.entries(manifest.sprites).map(([name, meta]) => [meta.url, name]));
+  const clipsBySprite = new Map();
+  for (const [id, c] of Object.entries(manifest.clips)) {
+    if (!clipsBySprite.has(c.sprite)) clipsBySprite.set(c.sprite, []);
+    clipsBySprite.get(c.sprite).push({ id, s: c.s, d: c.d });
+  }
+  const identifyClip = (sprite, offset, loop) => {
+    const list = clipsBySprite.get(sprite) || [];
+    let best = null;
+    let bestDiff = Infinity;
+    for (const item of list) {
+      if (loop && offset >= item.s - 1e-4 && offset <= item.s + item.d + 1e-4) return item.id;
+      const diff = Math.abs(offset - item.s);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = item.id;
+      }
+    }
+    return bestDiff < 0.02 ? best : `${sprite}@${offset.toFixed(3)}`;
+  };
+  const makeParam = (initial = 0) => {
+    const events = [];
+    return {
+      value: initial,
+      events,
+      cancelScheduledValues(t) { events.push({ kind: "cancel", t }); },
+      setValueAtTime(v, t) { this.value = v; events.push({ kind: "set", v, t }); },
+      setTargetAtTime(v, t, tc) { this.value = v; events.push({ kind: "target", v, t, tc }); },
+      exponentialRampToValueAtTime(v, t) { this.value = v; events.push({ kind: "exp", v, t }); },
+    };
+  };
+  const sources = [];
+  let ctx = null;
+  class FakeAudioContext {
+    constructor() {
+      ctx = this;
+      this.currentTime = 1.0;
+      this.state = initialState;
+      this.destination = { kind: "destination" };
+    }
+    createDynamicsCompressor() {
+      return { threshold: makeParam(), knee: makeParam(), ratio: makeParam(), attack: makeParam(), release: makeParam(), connect(d) { return d; } };
+    }
+    createGain() {
+      return { gain: makeParam(1), disconnected: false, connect(d) { return d; }, disconnect() { this.disconnected = true; } };
+    }
+    createBiquadFilter() {
+      return { type: "lowpass", frequency: makeParam(18000), connect(d) { return d; }, disconnect() {} };
+    }
+    createStereoPanner() {
+      return { pan: makeParam(0), connect(d) { return d; }, disconnect() {} };
+    }
+    createBuffer(ch, len, sr) {
+      return { sampleRate: sr, getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      const node = {
+        buffer: null,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        playbackRate: makeParam(1),
+        onended: null,
+        started: false,
+        startWhen: null,
+        offset: null,
+        dur: null,
+        stoppedAt: null,
+        stopCalls: [],
+        disconnected: false,
+        clipId: null,
+        dest: null,
+        connect(d) {
+          this.dest = d;
+          return d;
+        },
+        disconnect() {
+          this.disconnected = true;
+        },
+        start(when = 0, offset = 0, dur) {
+          this.started = true;
+          this.startWhen = when;
+          this.offset = offset;
+          this.dur = dur;
+          this.clipId = this.buffer && this.buffer._sprite ? identifyClip(this.buffer._sprite, offset, this.loop) : null;
+          sources.push(this);
+        },
+        stop(when = 0) {
+          this.stopCalls.push(when);
+          if (this.stoppedAt === null || when < this.stoppedAt) this.stoppedAt = when;
+        },
+        endNaturally() {
+          if (this.stoppedAt === null) this.stoppedAt = ctx.currentTime;
+          if (typeof this.onended === "function") this.onended();
+        },
+      };
+      return node;
+    }
+    decodeAudioData(ab) {
+      const sprite = ab._sprite;
+      const sr = 1000;
+      const data = new Float32Array(sr);
+      data[Math.floor((manifest.sprites[sprite].marker || 0.05) * sr)] = 0.5;
+      return Promise.resolve({ _sprite: sprite, sampleRate: sr, getChannelData: () => data });
+    }
+    suspend() { this.state = "suspended"; return Promise.resolve(); }
+    resume() { this.state = "running"; return Promise.resolve(); }
+  }
+
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const prevDoc = globalThis.document;
+  let resolveLate;
+  const lateDone = new Promise((r) => (resolveLate = r));
+  const lateNames = ["relay", "coach-hot", "qb-hot"].filter((n) => manifest.sprites[n]);
+  let lateSeen = 0;
+  globalThis.window = { AudioContext: FakeAudioContext };
+  globalThis.document = { hidden: false, addEventListener() {} };
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("manifest.json")) return { ok: true, json: async () => manifest };
+    const name = spriteByUrl.get(u.split("/").pop());
+    if (lateNames.includes(name) && ++lateSeen >= lateNames.length) setTimeout(resolveLate, 0);
+    if (!name || skipSprites.has(name)) return { ok: false, status: 503 };
+    return { ok: true, arrayBuffer: async () => ({ _sprite: name }) };
+  };
+
+  const audio = createGameAudio({ base: "https://example.test/qb/audio/" });
+  const loadAll = async () => {
+    await audio.load();
+    for (let i = 0; i < 16 && lateSeen < lateNames.length; i++) await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  const isActive = (s) => s.started && !s.disconnected && (s.stoppedAt === null || s.stoppedAt > ctx.currentTime);
+  const nonBedSources = () => sources.filter((s) => s.clipId && !s.clipId.startsWith("bed."));
+  const activeNonBed = () => nonBedSources().filter(isActive);
+  const hasClipOffset = (src, id) => {
+    const c = manifest.clips[id];
+    return !!(c && src.buffer && src.buffer._sprite === c.sprite && Math.abs(src.offset - c.s) < 1e-4);
+  };
+  const restore = () => {
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+  };
+  return { audio, loadAll, lateDone, hasClipOffset, get ctx() { return ctx; }, sources, nonBedSources, activeNonBed, isActive, restore };
+}
+
+test("audible and kill immediately supersede active coach radio playcall without squelch", async () => {
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+
+    // 1. Audible code supersedes active playCall mid-sentence.
+    const handle = h.audio.playCall(call, { down: 3, togo: 7, cutoffAfter: 0.6 });
+    assert.equal(handle.played, true);
+    assert.equal(h.audio.calling, true);
+    const playcallSources = h.nonBedSources().slice();
+    assert.ok(playcallSources.some((s) => s.clipId === "radio.open"), "radio.open started");
+    assert.ok(playcallSources.some((s) => s.clipId === "radio.static"), "radio.static started");
+    assert.ok(playcallSources.some((s) => s.clipId.startsWith("c.")), "coach call words scheduled");
+    assert.ok(playcallSources.some((s) => s.clipId === "radio.close"), "radio.close scheduled");
+
+    h.ctx.currentTime = 1.4;
+    const audDur = h.audio.qb.code("Denver");
+    assert.ok(audDur > 0, "audible code clip played");
+    assert.equal(h.audio.calling, false, "coach radio call cleared immediately");
+    assert.equal(await handle.ended, "stopped", "playCall promise resolves stopped, not cut or done");
+    for (const src of playcallSources) {
+      assert.equal(src.stoppedAt, 1.4, `${src.clipId} stopped immediately at currentTime`);
+      assert.equal(src.disconnected, true, `${src.clipId} disconnected immediately`);
+    }
+    assert.equal(h.nonBedSources().some((s) => s.clipId === "radio.cut"), false, "no radio.cut squelch played over audible");
+    assert.equal(h.audio.bus.helmet.frequency.events.at(-1).v, 18000, "helmet lowpass restored immediately");
+    assert.equal(h.audio.bus.helmet.frequency.events.at(-1).t, 1.4, "helmet lowpass restored at currentTime");
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.denver"], "only audible clip remains active");
+
+    // 2. Kill word supersedes active playCall mid-sentence.
+    h.ctx.currentTime = 3.0;
+    const handle2 = h.audio.playCall(call, { down: 1, togo: 10 });
+    const playcall2 = h.nonBedSources().slice(playcallSources.length + 1);
+    h.ctx.currentTime = 3.3;
+    const killDur = h.audio.qb.killWord("Can");
+    assert.ok(killDur > 0, "kill word clip played");
+    assert.equal(h.audio.calling, false);
+    assert.equal(await handle2.ended, "stopped");
+    for (const src of playcall2) {
+      assert.equal(src.stoppedAt, 3.3, `${src.clipId} stopped immediately on kill`);
+      assert.equal(src.disconnected, true, `${src.clipId} disconnected immediately on kill`);
+    }
+    assert.equal(h.nonBedSources().some((s) => s.clipId === "radio.cut"), false, "no radio.cut squelch on kill");
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.killword.can"], "only kill clip remains active");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("audible supersedes active relay, breakHuddle + scheduled teamclap, Mike/Slide, prior audible, recent radio cut, suspended queued call, and unready clip", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+
+    // 1. Active QB huddle relay.
+    const relayHandle = h.audio.playRelay(call);
+    assert.equal(relayHandle.played, true);
+    assert.equal(h.audio.relaying, true);
+    const relaySources = h.activeNonBed().slice();
+    assert.ok(relaySources.some((s) => s.clipId.startsWith("r.")), "relay clips scheduled");
+    h.ctx.currentTime = 1.3;
+    h.audio.qb.code("Denver");
+    assert.equal(h.audio.relaying, false);
+    assert.equal(await relayHandle.ended, "stopped");
+    for (const src of relaySources) {
+      assert.equal(src.stoppedAt, 1.3);
+      assert.equal(src.disconnected, true);
+    }
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.denver"]);
+
+    // 2. Active breakHuddle + future-scheduled sfx.teamclap.
+    h.ctx.currentTime = 2.0;
+    const bhDur = h.audio.qb.breakHuddle(2);
+    assert.ok(bhDur > 1.5);
+    const bhSources = h.activeNonBed().slice();
+    assert.deepEqual(bhSources.map((s) => s.clipId), ["q.break.two", "sfx.teamclap"]);
+    assert.ok(bhSources[1].startWhen > 2.0, "teamclap is queued in the future");
+    h.ctx.currentTime = 2.4;
+    h.audio.qb.code("Omaha");
+    for (const src of bhSources) {
+      assert.equal(src.stoppedAt, 2.4, `${src.clipId} cancelled immediately`);
+      assert.equal(src.disconnected, true, `${src.clipId} disconnected immediately`);
+    }
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.omaha"]);
+
+    // 3. Active Mike call -> superseded by audible; prior audible -> superseded by kill.
+    h.ctx.currentTime = 4.0;
+    h.audio.qb.mike(54);
+    const mikeSrc = h.activeNonBed()[0];
+    assert.equal(mikeSrc.clipId, "q.mike.54");
+    h.ctx.currentTime = 4.2;
+    h.audio.qb.code("Denver");
+    assert.equal(mikeSrc.stoppedAt, 4.2);
+    assert.equal(mikeSrc.disconnected, true);
+    const audSrc = h.activeNonBed()[0];
+    assert.equal(audSrc.clipId, "q.code.denver");
+    h.ctx.currentTime = 4.3;
+    h.audio.qb.killWord("Can");
+    assert.equal(audSrc.stoppedAt, 4.3);
+    assert.equal(audSrc.disconnected, true);
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.killword.can"]);
+
+    // 4. Recent 15s radio cut (0.3s squelch + trailing static) superseded immediately.
+    h.ctx.currentTime = 5.0;
+    h.audio.playCall(call, { down: 2, togo: 8 });
+    h.ctx.currentTime = 5.5;
+    h.audio.cutRadio();
+    const cutAndStatic = h.activeNonBed().slice();
+    const radioCutSrc = cutAndStatic.find((s) => s.clipId === "radio.cut");
+    const trailingStaticSrc = cutAndStatic.find((s) => s.clipId === "radio.static");
+    assert.ok(radioCutSrc, "radio.cut active after cutRadio");
+    assert.ok(trailingStaticSrc, "trailing static active after cutRadio");
+    h.ctx.currentTime = 5.55;
+    h.audio.qb.code("Denver");
+    assert.equal(radioCutSrc.stoppedAt, 5.55, "radio.cut stopped immediately at audible time");
+    assert.equal(trailingStaticSrc.stoppedAt, 5.55, "trailing static stopped immediately at audible time");
+    for (const src of cutAndStatic) {
+      assert.ok(src.stoppedAt <= 5.55, `${src.clipId} stopped at or before audible time`);
+      assert.equal(src.disconnected, true, `${src.clipId} disconnected immediately`);
+    }
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.denver"]);
+
+    // 5. Suspended AudioContext where wall-clock playCall timer already expired while sources stayed queued.
+    h.ctx.currentTime = 8.0;
+    h.ctx.state = "suspended";
+    const suspHandle = h.audio.playCall(call, { down: 1, togo: 10 });
+    const queuedCallSources = h.activeNonBed().slice();
+    assert.ok(queuedCallSources.length >= 4);
+    t.mock.timers.tick(Math.ceil(suspHandle.duration * 1000) + 100);
+    assert.equal(h.audio.calling, false, "wall-clock timer already cleared call handle");
+    assert.equal(await suspHandle.ended, "done");
+    h.ctx.state = "running";
+    h.ctx.currentTime = 8.05;
+    h.audio.qb.code("Denver");
+    for (const src of queuedCallSources) {
+      assert.equal(src.stoppedAt, 8.05, `queued suspended ${src.clipId} still stopped`);
+      assert.equal(src.disconnected, true, `queued suspended ${src.clipId} disconnected`);
+    }
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.denver"]);
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+
+  // 6. Even if qb sprite has not decoded yet, calling an audible still cancels active playCall.
+  const hNoQb = createAudioHarness({ skipSprites: new Set(["qb", "qb-hot", "relay"]) });
+  try {
+    await hNoQb.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    const c = hNoQb.audio.playCall(call, { down: 1, togo: 10 });
+    assert.equal(c.played, true);
+    hNoQb.ctx.currentTime = 1.25;
+    assert.equal(hNoQb.audio.qb.code("Denver"), 0, "audible returns 0 while qb sprite is unavailable");
+    assert.equal(hNoQb.audio.calling, false, "active playCall still stopped immediately");
+    assert.equal(await c.ended, "stopped");
+    assert.deepEqual(hNoQb.activeNonBed(), [], "no playCall audio left playing");
+  } finally {
+    hNoQb.audio.stopPlayCall();
+    hNoQb.restore();
+  }
+});
+
+test("wireSound: audible and kill cancel queued and chained AT_LINE Mike -> Slide timers and supersede active playcall", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const events = createGameEvents();
+    wireSound(events, h.audio);
+
+    // Case A: audible before 700ms AT_LINE timer fires prevents both Mike and Slide.
+    events.emit(EV.AT_LINE, { playClock: 20, mikeNum: 54, slide: 1, phase: "presnap" });
+    t.mock.timers.tick(200);
+    h.ctx.currentTime = 1.2;
+    events.emit(EV.AUDIBLE, { code: "Denver", text: "Denver! Denver!", phase: "presnap" });
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.code.denver"]);
+    t.mock.timers.tick(5000);
+    assert.equal(h.nonBedSources().some((s) => s.clipId.startsWith("q.mike.")), false, "queued Mike never started");
+    assert.equal(h.nonBedSources().some((s) => s.clipId.startsWith("q.slide.")), false, "chained Slide never started");
+
+    // Case B: kill mid-Mike stops Mike immediately and cancels the chained Slide timer.
+    h.ctx.currentTime = 3.0;
+    events.emit(EV.AT_LINE, { playClock: 20, mikeNum: 54, slide: -1, phase: "presnap" });
+    t.mock.timers.tick(700);
+    const mike = h.activeNonBed().find((s) => s.clipId === "q.mike.54");
+    assert.ok(mike, "Mike started at +700ms");
+    h.ctx.currentTime = 3.2;
+    events.emit(EV.KILL, { code: "Can", text: "Can, can!", phase: "presnap" });
+    assert.equal(mike.stoppedAt, 3.2, "active Mike stopped immediately on kill");
+    assert.equal(mike.disconnected, true, "active Mike disconnected immediately on kill");
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), ["q.killword.can"]);
+    t.mock.timers.tick(5000);
+    assert.equal(h.nonBedSources().some((s) => s.clipId.startsWith("q.slide.")), false, "chained Slide never started after kill");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("createSnapFlow + wireSound + createGameAudio: audible and kill supersede active, queued, and async-loading playcalls in no-huddle, line replay, and huddle break", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+
+    const makeFlowHarness = () => {
+      const radioEvents = [];
+      const app = {};
+      const events = createGameEvents();
+      wireSound(events, h.audio);
+      const clock = {
+        t: 0,
+        timers: [],
+        now() { return this.t; },
+        later(fn, ms) {
+          const item = { at: this.t + ms, fn };
+          this.timers.push(item);
+          return item;
+        },
+        cancel(item) { if (item) item.fn = null; },
+      };
+      const ui = {
+        refresh() {}, closeMenu() {}, loading() {}, loaded() {}, gameReady() {}, summary() {},
+        snapStarting() {}, snapStarted() {}, bark() {}, banner() {}, shake() {}, cheer() {},
+        lowerThird() {}, dots() {}, replayStarted() {}, tape() {},
+        radio: {
+          call: () => radioEvents.push("call"),
+          relay: () => radioEvents.push("relay"),
+          said() {},
+          cut: () => radioEvents.push("cut"),
+          hide: () => radioEvents.push("hide"),
+        },
+      };
+      const flow = createSnapFlow({
+        app,
+        events,
+        oracle: { analyze: async () => null, daily: async () => null },
+        prefs: { playbook: "shanahan", terminology: "book", huddleStyle: "standard", fullCall: false, showCall: true, showRead: false, autoThrow: false, showKeys: false },
+        savePrefs() {},
+        tendencies: { observe() {}, finishDaily() {} },
+        dateKey: "2026-12-19",
+        ui,
+        clock,
+      });
+      const game = {
+        mode: "situation",
+        knobs: KNOBS,
+        options: { playbook: "shanahan", terminology: "book", analyze: true },
+        stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
+        snaps: [], index: 0, total: Infinity, runCred: 0.5, formationsUsed: {}, used: {},
+      };
+      app.game = game;
+      const sc = buildScenario(createRng("audible-supersedes-flow"), { down: 2, togo: 7, los: 42, ballX: 160 / 6, quarter: "Q4", clock: "1:15", score: -3 }, KNOBS, { book: "shanahan" });
+      return { app, events, flow, game, sc, radioEvents, clock };
+    };
+
+    // 1. No-huddle / hurry-up Situations: coach radio playing + AT_LINE Mike/Slide queued.
+    const nh = makeFlowHarness();
+    nh.flow.startPreparedSnap(nh.game, nh.sc, { huddle: false, playClock: 30 });
+    assert.equal(nh.app.huddle, false);
+    assert.equal(nh.app.flow.stage, "call");
+    assert.equal(h.audio.calling, true, "coach radio playing at the line in no-huddle");
+    const nhRadioSources = h.activeNonBed().slice();
+    assert.ok(nhRadioSources.some((s) => s.clipId.startsWith("c.")));
+    const atLineBefore = nh.events.log.filter((e) => e.name === EV.AT_LINE).length;
+    assert.equal(atLineBefore, 1);
+
+    h.ctx.currentTime = 1.35;
+    const audConcept = nh.app.state.audibles[0];
+    assert.equal(nh.flow.act({ type: "audible", concept: audConcept }), true, "audible succeeds mid-playcall");
+    // Immediately inside act() — without waiting for next tickHud/pumpEvents:
+    assert.equal(h.audio.calling, false, "coach radio stopped immediately inside act()");
+    assert.equal(nh.app.flow.stage, "line", "flow transitioned immediately to line");
+    assert.equal(nh.app.radioShown, null, "radio caption state cleared");
+    assert.equal(nh.radioEvents.at(-1), "hide", "radio caption hidden immediately");
+    for (const src of nhRadioSources) {
+      assert.equal(src.stoppedAt, 1.35, `no-huddle ${src.clipId} stopped immediately`);
+      assert.equal(src.disconnected, true, `no-huddle ${src.clipId} disconnected immediately`);
+    }
+    const wantCodeClip = qbIds.code(nh.app.state.audibleCode);
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), [wantCodeClip], "only audible code clip is active");
+    assert.equal(h.nonBedSources().some((s) => s.clipId === "radio.cut"), false, "no radio.cut squelch");
+
+    // Advance both flow clock (past original call duration) and timers (past Mike/Slide delay).
+    const sourcesAfterAudible = h.nonBedSources().length;
+    for (let i = 0; i < 600; i++) {
+      nh.clock.t += 1000 / 60;
+      nh.flow.tick(1 / 60, nh.clock.t);
+      nh.flow.pumpEvents();
+    }
+    t.mock.timers.tick(8000);
+    assert.equal(h.nonBedSources().length, sourcesAfterAudible, "no delayed playcall, Mike, or Slide audio started later");
+    assert.equal(nh.events.log.filter((e) => e.name === EV.AT_LINE).length, atLineBefore, "no duplicate AT_LINE after audible");
+    assert.equal(nh.events.log.filter((e) => e.name === EV.CALL_END).length, 0, "no late CALL_END after audible");
+
+    // 2. Line replay (R) interrupted by Kill (K / button).
+    h.ctx.currentTime = 5.0;
+    nh.flow.replayTheCall();
+    assert.equal(nh.app.flow.stage, "call");
+    assert.equal(nh.app.flow.lineReplay, true);
+    assert.equal(h.audio.calling, true);
+    const replaySources = h.activeNonBed().slice();
+    h.ctx.currentTime = 5.25;
+    assert.equal(nh.flow.act({ type: "kill" }), true);
+    assert.equal(h.audio.calling, false);
+    assert.equal(nh.app.flow.stage, "line");
+    assert.equal(nh.app.flow.lineReplay, false);
+    assert.equal(nh.radioEvents.at(-1), "hide");
+    for (const src of replaySources) {
+      assert.equal(src.stoppedAt, 5.25);
+      assert.equal(src.disconnected, true);
+    }
+    const activeAfterKill = h.activeNonBed();
+    assert.equal(activeAfterKill.length, 1, "only kill clip active after line replay interrupted");
+    assert.ok(h.hasClipOffset(activeAfterKill[0], qbIds.killWord(killWord("shanahan"))), "active clip matches Shanahan kill word");
+
+    // 3. Standard huddle break -> atLine while breakHuddle + teamclap are still playing & Mike/Slide queued.
+    h.ctx.currentTime = 9.0;
+    const hud = makeFlowHarness();
+    hud.flow.startPreparedSnap(hud.game, hud.sc, { huddle: true, playClock: 40 });
+    hud.flow.skipAhead(); // emits huddleBreak -> starts breakHuddle (~2.2s) + teamclap
+    for (let i = 0; i < 120 && hud.app.huddle; i++) {
+      hud.clock.t += 1000 / 60;
+      hud.flow.tick(1 / 60, hud.clock.t);
+      hud.flow.pumpEvents();
+    }
+    assert.equal(hud.app.huddle, false, "arrived at the line after 1.6s jog");
+    const breakSources = h.activeNonBed().slice();
+    assert.ok(breakSources.some((s) => s.clipId.startsWith("q.break.")), "breakHuddle still playing at the line");
+    assert.ok(breakSources.some((s) => s.clipId === "sfx.teamclap"), "teamclap still queued at the line");
+    h.ctx.currentTime = 10.65;
+    assert.equal(hud.flow.act({ type: "audible", concept: hud.app.state.audibles[0] }), true);
+    for (const src of breakSources) {
+      assert.equal(src.stoppedAt, 10.65, `huddle ${src.clipId} cancelled by audible`);
+      assert.equal(src.disconnected, true, `huddle ${src.clipId} disconnected by audible`);
+    }
+    const wantHudCode = qbIds.code(hud.app.state.audibleCode);
+    assert.deepEqual(h.activeNonBed().map((s) => s.clipId), [wantHudCode]);
+    const countAfterHudAud = h.nonBedSources().length;
+    t.mock.timers.tick(5000);
+    assert.equal(h.nonBedSources().length, countAfterHudAud, "no queued Mike or Slide fired after huddle-break audible");
+
+    // 4. Async-loading callVoice handle (pending duration Promise) cancelled before resolving.
+    h.ctx.currentTime = 15.0;
+    const asyncH = makeFlowHarness();
+    let resolveDur;
+    const stopCalls = [];
+    asyncH.events.setCallVoice({
+      speakCall() {
+        return {
+          duration: new Promise((r) => (resolveDur = r)),
+          stop(opts) { stopCalls.push(opts); },
+        };
+      },
+    });
+    asyncH.flow.startPreparedSnap(asyncH.game, asyncH.sc, { huddle: false, playClock: 30 });
+    assert.equal(asyncH.app.flow.stage, "call");
+    assert.ok(asyncH.app.voice, "async voice handle active while loading");
+    const origSeconds = asyncH.app.flow.script.seconds;
+    assert.equal(asyncH.flow.act({ type: "audible", concept: asyncH.app.state.audibles[0] }), true);
+    assert.deepEqual(stopCalls, [{ cut: false }], "async voice handle stopped immediately with cut: false");
+    assert.equal(asyncH.app.voice, null, "voice reference cleared");
+    assert.equal(asyncH.app.flow.stage, "line", "stage moved to line immediately");
+    resolveDur(18.5);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(asyncH.app.flow.script.seconds, origSeconds, "late async duration resolution ignored");
+    assert.equal(asyncH.app.flow.stage, "line", "late async resolution does not restart call stage");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
 });
