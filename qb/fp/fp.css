@@ -1031,6 +1031,7 @@ a.btn {
 .fp-marks {
   position: absolute;
   inset: 0;
+  z-index: 5;
   overflow: hidden;
   pointer-events: none;
 }
@@ -1101,7 +1102,7 @@ a.btn {
   background: rgba(9, 19, 38, 0.78);
   color: #ffffff;
   box-shadow: 0 4px 12px rgba(3, 9, 22, 0.48), 0 0 0 2px color-mix(in srgb, var(--c, #fff) 85%, transparent);
-  transition: transform 0.06s linear, background-color 0.1s ease, box-shadow 0.1s ease;
+  transition: background-color 0.1s ease, box-shadow 0.1s ease;
 }
 
 .fp-mark.fp-target::after {
@@ -1181,6 +1182,11 @@ a.btn {
   font: 800 9.5px / 1 var(--font);
   font-style: normal;
   text-shadow: none;
+}
+
+.fp-tgt-num[hidden],
+.fp-tgt-num:empty {
+  display: none;
 }
 
 .fp-mark.fp-pill {
