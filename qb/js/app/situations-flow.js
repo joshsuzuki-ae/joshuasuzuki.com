@@ -424,8 +424,9 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
         game.stats.td += 1;
         game.rating = passerRating(game.stats);
       }
-      if (entry && entry.grade && Array.isArray(entry.grade.notes) && entry.grade.notes[0] !== "Touchdown!") {
-        entry.grade.notes.unshift("Touchdown!");
+      if (entry && entry.grade && Array.isArray(entry.grade.notes)) {
+        entry.grade.notes = entry.grade.notes.filter((n) => !/^Moves the chains\b/.test(n));
+        if (entry.grade.notes[0] !== "Touchdown!") entry.grade.notes.unshift("Touchdown!");
       }
     }
     game.needRunoff = !series.over && !series.pendingTry && series.running;
