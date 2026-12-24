@@ -6072,6 +6072,282 @@ test("First Person incompletion tail starts at the miss when the grade arrives b
   assert.ok(!qb1Main.includes("createPostFilm"), "QB1 does not attach createPostFilm");
 });
 
+test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HUD, and clickable across wide splits and viewports", async () => {
+  const [v, { KNOBS }, { createGame, startSnap, buildScenario }, { createRng }, { step, command, DT }, { PLAYBOOKS }, { SNAP_OPTIONS }, { createSnapFlow }, { createGameEvents }] =
+    await Promise.all([
+      fp("view.js"),
+      sim("knobs.js"),
+      sim("game.js"),
+      sim("rng.js"),
+      sim("engine.js"),
+      sim("playbooks.js"),
+      fp("options.js"),
+      load("js/app/snap-flow.js"),
+      load("js/app/game-events.js"),
+    ]);
+
+  // 1. Non-read route-running outside receivers are eligible, aimable, and throwable (bullet & lob),
+  //    while pass/screen/stalk/mesh blockers stay ineligible.
+  const outsideNonReadCases = [
+    ["mccarthy", "smash", "gunDoubles", "b1"],
+    ["mccarthy", "drive", "gunDoubles", "f1"],
+    ["mccarthy", "verts", "gunDoubles", "b1"],
+    ["reid", "allGoSpecial", "gunTrips", "b1"],
+    ["reid", "allGoSpecial", "gunTrips", "f1"],
+    ["shanahan", "daggerStick", "ucDoubles", "f1"],
+    ["shanahan", "burnerPost", "iPro", "b1"],
+    ["mcvay", "mesh", "gunDoubles", "b1"],
+    ["mcvay", "drift", "aceTwins", "b1"],
+    ["johnson", "stick", "gunDoubles", "f1"],
+    ["johnson", "paCrossers", "iPro", "f1"],
+  ];
+  for (const [bookId, conceptKey, formation, role] of outsideNonReadCases) {
+    for (const throwType of ["bullet", "lob"]) {
+      const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+      const noop = () => {};
+      const flow = createSnapFlow({
+        app,
+        events: createGameEvents(),
+        oracle: { analyze: async () => null, daily: async () => null },
+        prefs: { playbook: bookId },
+        savePrefs: noop,
+        tendencies: { observe: noop },
+        dateKey: "2026-12-23",
+        ui: { refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop, snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop, lowerThird: noop, dots: noop, replayStarted: noop, tape: noop, radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop } },
+      });
+      const sc = buildScenario(createRng(`outside:${bookId}:${conceptKey}:${role}:${throwType}`), { down: 1, togo: 10, los: 35, ballX: 26.67 }, KNOBS, {
+        book: PLAYBOOKS[bookId],
+        package: { formation, p1: conceptKey, p2: conceptKey },
+      });
+      const g = createGame("practice", KNOBS, {
+        playbook: bookId,
+        analyze: false,
+        prebuilt: { scenarios: [sc], weather: { wind: 0, windDir: 0, rain: 0, snow: 0, label: "Clear" } },
+        snapOptions: { ...SNAP_OPTIONS, playerEyes: true },
+      });
+      app.game = g;
+      flow.startPreparedSnap(g, sc, { huddle: false });
+      for (let i = 0; i < 600 && app.state.phase === "presnap"; i++) {
+        flow.doSnap();
+        flow.tick(DT, i * 16.7);
+      }
+      assert.equal(app.state.phase, "live", `${bookId} ${conceptKey}: snap is live`);
+      for (let i = 0; i < 45 && app.state.phase === "live"; i++) flow.tick(DT, (600 + i) * 16.7);
+      const s = app.state;
+      const rec = s.byRole[role];
+      assert.ok(rec, `${bookId} ${conceptKey} ${role}: receiver exists`);
+      assert.equal(rec.readNum, null, `${bookId} ${conceptKey} ${rec.label}: confirms non-read outside route runner`);
+      assert.equal(v.eligible(s, rec), true, `${bookId} ${conceptKey} ${rec.label}: non-read outside route runner is eligible`);
+      const bearing = Math.atan2(rec.y - s.qb.y, rec.x - s.qb.x);
+      assert.equal(v.aimedReceiver(s, bearing, s.qb.x, s.qb.y, 0.16), rec, `${bookId} ${conceptKey} ${rec.label}: aimedReceiver locks onto non-read outside receiver`);
+      flow.throwTo(rec.id, throwType);
+      for (let i = 0; i < 600 && app.state.phase !== "dead"; i++) flow.tick(DT, (660 + i) * 16.7);
+      assert.equal(app.state.phase, "dead", `${bookId} ${conceptKey} ${rec.label} (${throwType}): snap completes`);
+      assert.ok(app.state.throwInfo, `${bookId} ${conceptKey} ${rec.label} (${throwType}): throw released`);
+      assert.equal(app.state.throwInfo.targetId, rec.id, `${bookId} ${conceptKey} ${rec.label} (${throwType}): ball targets outside receiver`);
+      assert.equal(app.state.throwInfo.type, throwType, `${bookId} ${conceptKey} ${rec.label} (${throwType}): throw type preserved`);
+      await Promise.resolve();
+    }
+  }
+
+  for (const [ck, formation] of [
+    ["bubbleScreen", "gunDoubles"],
+    ["teScreen", "gunDoubles"],
+    ["rbScreen", "gunDoubles"],
+    ["rpoSlants", "gunDoubles"],
+    ["paBoot", "iPro"],
+  ]) {
+    const g = { mode: "practice", knobs: KNOBS, options: { snapOptions: { ...SNAP_OPTIONS, playerEyes: true } }, snaps: [] };
+    const sc = buildScenario(createRng(`blk:${ck}`), { down: 1, togo: 10, los: 35, ballX: 26.67 }, KNOBS, { package: { formation, p1: ck, p2: ck } });
+    const s = startSnap(g, sc);
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+      command(s, { type: "hut" });
+      step(s, DT);
+    }
+    for (let i = 0; i < 30 && s.phase === "live"; i++) step(s, DT);
+    for (const p of s.offense) {
+      const isBlocker =
+        p.pos === "OL" ||
+        p.pos === "QB" ||
+        p.status === "blocking" ||
+        !!p.screenBlock ||
+        p.routeKey === "block" ||
+        p.routeKey === "stalk" ||
+        p.routeKey === "mesh" ||
+        !!(p.route && (p.route.block || p.route.stalk || p.route.mesh));
+      assert.equal(v.eligible(s, p), !isBlocker, `${ck} ${p.label} (${p.routeKey}): eligibility matches route vs blocker`);
+    }
+  }
+
+  // 2. Wide splits across desktop, ultrawide, narrow desktop, and phone viewports stay inside
+  //    inVisionCone and directly reachable with mouse look (no chasing dead zone).
+  const project = (cam, W, H, x, y, z) => {
+    const dx = x - cam.x;
+    const dy = y - cam.y;
+    const dz = z - cam.z;
+    const cp = Math.cos(cam.pitch);
+    const sp = Math.sin(cam.pitch);
+    const cy = Math.cos(cam.yaw);
+    const sy = Math.sin(cam.yaw);
+    const depth = dx * cy * cp + dy * sy * cp + dz * sp;
+    if (depth < 0.06) return null;
+    const rx = dx * sy - dy * cy;
+    const ry = -dx * cy * sp - dy * sy * sp + dz * cp;
+    const tHalf = Math.tan((cam.fov * Math.PI) / 360);
+    const aspect = W / H;
+    return { x: ((rx / (depth * tHalf * aspect)) * 0.5 + 0.5) * W, y: (0.5 - (ry / (depth * tHalf)) * 0.5) * H, depth };
+  };
+  const viewports = [
+    { name: "390x844", w: 390, h: 844 },
+    { name: "640x800", w: 640, h: 800 },
+    { name: "1280x720", w: 1280, h: 720 },
+    { name: "1920x1080", w: 1920, h: 1080 },
+    { name: "2560x1080", w: 2560, h: 1080 },
+  ];
+  for (const [form, ck] of [
+    ["gunDoubles", "smash"],
+    ["gunTrips", "allGoSpecial"],
+    ["ucDoubles", "daggerStick"],
+    ["aceTwins", "paBoot"],
+    ["wing12", "curlFlat"],
+  ]) {
+    for (const ballX of [23.58, 29.75]) {
+      const g = { mode: "practice", knobs: KNOBS, options: { snapOptions: { ...SNAP_OPTIONS, playerEyes: true } }, snaps: [] };
+      const sc = buildScenario(createRng(`vp:${form}:${ck}:${ballX}`), { down: 1, togo: 10, los: 35, ballX }, KNOBS, { package: { formation: form, p1: ck, p2: ck } });
+      const s = startSnap(g, sc);
+      for (let i = 0; i < 60 && s.phase === "presnap"; i++) {
+        command(s, { type: "hut" });
+        step(s, DT);
+      }
+      const under = v.snapDuration(s) <= v.SNAP_TIME.center;
+      for (let k = 1; k <= 75 && s.phase === "live"; k++) {
+        step(s, DT);
+        if (k !== 24 && k !== 60) continue;
+        let camY = s.qb.y;
+        if (under && !s.qbSet) {
+          const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(camY, s.qb.y));
+          camY = Math.min(camY, s.los - v.UC_FRAMING.back - dropSoFar * 0.12);
+        }
+        for (const role of ["b1", "f1"]) {
+          const p = s.byRole[role];
+          if (!p || !v.eligible(s, p)) continue;
+          for (const vp of viewports) {
+            const fov = v.lensFor(66, vp.w / vp.h);
+            let reachable = false;
+            for (let i = -80; i <= 80; i++) {
+              const nx = i / 80;
+              const yaw = Math.PI / 2 - nx * v.LOOK_LIMIT;
+              const pt = project({ x: s.qb.x, y: camY, z: 1.85, yaw, pitch: -0.07, fov }, vp.w, vp.h, p.x, p.y, 2.35);
+              if (pt && v.inVisionCone(yaw, s.qb.x, camY, p.x, p.y, pt, vp.w, vp.h)) {
+                const cursorX = ((nx + 1) / 2) * vp.w;
+                if (Math.abs(cursorX - pt.x) <= 68) {
+                  reachable = true;
+                  break;
+                }
+              }
+            }
+            assert.equal(reachable, true, `${vp.name} ${form} ${ck} ballX=${ballX} t=${s.t.toFixed(2)} ${p.label}: outside receiver reachable by mouse look`);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Visible edge receivers on 16:9 / 21:9 & vertical glances stay inVisionCone, single-target clamping clears HUD,
+  //    and pickVisibleTarget falls back cleanly to a receiver's 3D body box.
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 44, 34, { x: 1120, y: 320 }, 1280, 720), true, "visible right-sideline receiver inside 16:9 FOV gets a chip");
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 26, 35, { x: 640, y: 24 }, 1280, 720), true, "glancing down does not drop visible receiver chip");
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 26, 35, { x: 640, y: 696 }, 1280, 720), true, "glancing up does not drop visible receiver chip");
+
+  const loneTop = [{ x: 100, y: 24 }];
+  v.separateMarks(loneTop, { minY: 94, maxY: 640, gapX: 42, gapY: 40 });
+  assert.equal(loneTop[0].y, 94, "single visible target still clamps below topbar");
+  const loneBot = [{ x: 1180, y: 700 }];
+  v.separateMarks(loneBot, { minY: 94, maxY: 640, gapX: 42, gapY: 40 });
+  assert.equal(loneBot[0].y, 640, "single visible target still clamps above live dock");
+
+  const vis = [
+    { id: "o_X", x: 240, y: 360, body: { x: 240, top: 410, bottom: 540, halfW: 36 } },
+    { id: "o_Z", x: 1620, y: 380, body: { x: 1620, top: 430, bottom: 560, halfW: 36 } },
+  ];
+  assert.equal(v.pickVisibleTarget(vis, 250, 370, 68).id, "o_X", "prefers floating chip within reach");
+  assert.equal(v.pickVisibleTarget(vis, 1628, 510, 68).id, "o_Z", "clicking 3D jersey/body >68px below chip picks that outside receiver");
+  assert.equal(v.pickVisibleTarget(vis, 960, 500, 68), null, "clicking open turf returns null");
+
+  // 4. Touch edge-chip layout handles all 5 eligible route runners (including non-read X and Z) cleanly on portrait & landscape phones.
+  for (const box of [
+    { left: 44, right: 346, top: 100, bottom: 740 },
+    { left: 44, right: 800, top: 94, bottom: 310 },
+  ]) {
+    const places = new Map();
+    const marks = [
+      { id: "o_H", side: 0, rx: 190, ry: 220, x: 190, y: 220 },
+      { id: "o_Y", side: 0, rx: 220, ry: 220, x: 220, y: 220 },
+      { id: "o_RB", side: -1, rx: 0, ry: 0, x: 0, y: 0 },
+      { id: "o_X", side: -1, rx: 0, ry: 0, x: 0, y: 0 },
+      { id: "o_Z", side: 1, rx: 0, ry: 0, x: 0, y: 0 },
+    ];
+    v.placeChips(places, marks, box, 48, 190, 0.016);
+    for (const m of marks) {
+      assert.ok(m.x >= box.left - 0.5 && m.x <= box.right + 0.5, `${m.id} chip stays inside horizontal safe box`);
+      assert.ok(m.y >= box.top - 0.5 && m.y <= box.bottom + 0.5, `${m.id} chip stays inside vertical safe box`);
+    }
+    const leftEdge = marks.filter((m) => m.side === -1);
+    assert.ok(Math.abs(leftEdge[0].y - leftEdge[1].y) >= 47, "left edge chips do not overlap");
+  }
+
+  // 5. Wiring checks: ID-keyed target elements, rendered camera cone args, HUD clearance, and zero transform-lag CSS.
+  const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.match(fpMain, /const targetEls = new Map\(\);/, "target chips are keyed by receiver ID so lob holds never shift across pool slots");
+  assert.match(fpMain, /inVisionCone\(cam\.yaw, cam\.x, cam\.y, at\.head\[0\], at\.head\[1\], pt, w, hStage\)/, "vision cone uses rendered camera pose");
+  assert.match(fpMain, /pickVisibleTarget\(app\.visibleTargets, cx, cy, 68\)/, "canvas click uses chip + 3D body picking");
+  assert.match(fpMain, /numEl\.hidden = !t\.readTag;/, "non-read route runners hide empty read-number badge");
+  assert.match(fpCss, /\.fp-marks\s*\{[^}]*z-index:\s*5;/, "floating marks layer sits above helmet shading and below menus/topbars");
+  assert.doesNotMatch(fpCss, /\.fp-mark\.fp-target\s*\{[^}]*transition:[^;]*transform/, "desktop receiver chips move immediately with the 3D picture without transform lag");
+  assert.match(fpCss, /\.fp-tgt-num\[hidden\],\s*\.fp-tgt-num:empty\s*\{\s*display:\s*none;\s*\}/, "empty target read badge stays hidden");
+});
+
+test("First Person scramble choice and every HUD overlay layer strictly above .fp-marks", () => {
+  const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const zOf = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = fpCss.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{[^}]*z-index:\\s*(\\d+);`));
+    assert.ok(m, `${selector} declares an explicit numeric z-index in qb/fp/fp.css`);
+    return Number(m[1]);
+  };
+  const marksZ = zOf(".fp-marks");
+  assert.ok(marksZ > 0, ".fp-marks sits above unlayered canvas/helmet elements");
+
+  // Interactive scramble choice (.fp-choice) and every HUD/overlay control that can
+  // appear while receiver chips are live must layer strictly above .fp-marks so
+  // taps on buttons like "Step up" never fall through to receiver chips underneath.
+  const choiceZ = zOf(".fp-choice");
+  assert.ok(choiceZ > marksZ, `.fp-choice (z-index ${choiceZ}) layers strictly above .fp-marks (${marksZ})`);
+
+  for (const selector of [
+    ".fp-topbar",
+    ".fp-yardage",
+    ".fp .banner",
+    ".fp .toast",
+    ".fp-sideline-card",
+    ".fp-play",
+    ".fp-choice",
+    ".fp .radio",
+    ".fp .tape-caption",
+    ".fp .lower-third",
+    ".fp-side",
+    ".fp-all22",
+    ".fp-bottom",
+    ".fp-perf",
+    ".fp-drawer",
+    ".fp-menu",
+  ]) {
+    const z = zOf(selector);
+    assert.ok(z > marksZ, `${selector} (z-index ${z}) layers strictly above .fp-marks (${marksZ})`);
+  }
+});
+
 test("First Person and QB1 audible/kill calls immediately supersede active and queued playcall audio", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const [{ createSnapFlow }, { createGameEvents, EV }, { wireSound }, { buildScenario }, { KNOBS }, { createRng }, { CENTER_X }] = await Promise.all([
