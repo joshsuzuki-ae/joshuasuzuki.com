@@ -278,12 +278,10 @@ function callReady(state) {
   const m = state.motion;
   if (!m) return false;
   if (m.done) {
-    if (m.type === "shift") {
-      const realigning = !!(state.realign && state.realign.active) && state.playClock > 1.5;
-      return m.doneT !== undefined && state.t - m.doneT >= SHIFT_SET_TIME && !realigning;
-    }
     if (m.type === "jet") return true;
-    return m.doneT !== undefined && state.t - m.doneT >= MOTION_SET_TIME;
+    const realigning = !!(state.realign && state.realign.active) && state.playClock > 1.5;
+    const hold = m.type === "shift" ? SHIFT_SET_TIME : MOTION_SET_TIME;
+    return m.doneT !== undefined && state.t - m.doneT >= hold && !realigning;
   }
   // Jet motion is snapped with him on the move, as he crosses the ball.
   const p = state.byId[m.id];
@@ -924,6 +922,13 @@ export function motionPath(state, p, type) {
   const qb = state.formDef?.qb ?? FORMATIONS[state.formation]?.qb;
   const clear = los - (qb === "center" ? 2.15 : 2.35);
   const edge = 2 * OL_SPACING + 1.4;
+  const boxOut = 2 * OL_SPACING + 0.85;
+  const startX =
+    Math.abs(p.x - state.ballX) > edge
+      ? state.ballX + side * edge
+      : Math.abs(p.x - state.ballX) > boxOut
+      ? state.ballX + side * boxOut
+      : p.x - side * 0.25;
   switch (type) {
     case "return": {
       const turnX = Math.abs(p.x - state.ballX) > edge + 1.2 ? state.ballX + side * (edge + 0.6) : state.ballX + side * edge;
@@ -931,7 +936,7 @@ export function motionPath(state, p, type) {
     }
     case "orbit":
       return [
-        { x: state.ballX + side * edge, y: los - 5.6 },
+        { x: startX, y: los - 5.6 },
         { x: state.ballX + side * 2.2, y: los - 7.4 },
         { x: state.ballX - side * 2.2, y: los - 7.4 },
         { x: state.ballX - side * edge, y: los - 5.2 },
@@ -944,12 +949,13 @@ export function motionPath(state, p, type) {
         { x: state.ballX - side * (2 * OL_SPACING + 3.95), y: los - 1.4 },
       ];
       const dest = spots.find((pt) => !state.offense.some((o) => o.id !== p.id && hypot(o.x - pt.x, o.y - pt.y) < 1.2)) || spots[spots.length - 1];
-      return [{ x: state.ballX + side * edge, y: clear }, { x: dest.x - side * 0.8, y: clear }, dest];
+      const exitX = Math.abs(dest.x - state.ballX) > boxOut + 0.5 ? dest.x + side * 0.8 : state.ballX - side * boxOut;
+      return [{ x: startX, y: clear }, { x: exitX, y: clear }, dest];
     }
     case "jet":
-      return [{ x: state.ballX + side * edge, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 11, y: clear }];
+      return [{ x: startX, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 11, y: clear }];
     default:
-      return [{ x: state.ballX + side * edge, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 6.2, y: los - 1.5 }];
+      return [{ x: startX, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 6.2, y: los - 1.5 }];
   }
 }
 
@@ -2711,6 +2717,22 @@ function postMotionTargets(state, m) {
   return liveItems;
 }
 
+function rotatePresnapFront(cur, target, losFace, maxStep) {
+  const d = angleDiff(cur, target);
+  if (Math.abs(d) <= maxStep) return target;
+  const toBack = angleDiff(cur, -losFace);
+  if (
+    Math.abs(d) > 2.1 &&
+    Math.abs(toBack) > 0.05 &&
+    Math.abs(angleDiff(cur, losFace)) > 0.25 &&
+    toBack * d > 0 &&
+    Math.abs(toBack) < Math.abs(d)
+  ) {
+    return cur - Math.sign(d) * maxStep;
+  }
+  return cur + Math.sign(d) * maxStep;
+}
+
 function updateMotion(state, dt) {
   const m = state.motion;
   if (!m || m.done) return;
@@ -2735,14 +2757,31 @@ function updateMotion(state, dt) {
       }
       d.vx = 0;
       d.vy = 0;
-      d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
+      d.facing = rotatePresnapFront(d.facing, -Math.PI / 2, -Math.PI / 2, 11.0 * dt);
     }
     if (!left) finishMotion(state);
     return;
   }
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
-  steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
+  const stopHere = last || (m.type === "return" && m.idx === 0);
+  let stopDist = hypot(wp.x - p.x, wp.y - p.y);
+  if (!stopHere) {
+    for (let i = m.idx; i < m.path.length - 1; i++) {
+      stopDist += hypot(m.path[i + 1].x - m.path[i].x, m.path[i + 1].y - m.path[i].y);
+    }
+  }
+  const brakeScale = m.type === "shift" ? 0.42 : 0.72;
+  const planDecel = p.attrs.decel * brakeScale;
+  const vNow = speedOf(p);
+  const brakeDist = (vNow * vNow) / (2 * planDecel) + 0.25;
+  const maxFrac = m.type === "across" ? 0.85 : 1;
+  let speedFrac = maxFrac;
+  if (!stopHere && stopDist < brakeDist + 0.4) {
+    const wantV = Math.sqrt(2 * planDecel * Math.max(0, stopDist - 0.05));
+    speedFrac = clamp(wantV / Math.max(p.attrs.speed, 1e-6), 0, maxFrac);
+  }
+  steer(p, wp.x, wp.y, dt, { speedFrac, arrive: stopHere, brakeScale });
   const startNearBall = Math.abs(m.from.x - state.ballX) < 1.0;
   const crossed = !startNearBall && (p.x - state.ballX) * m.dir >= 0;
   if ((m.type === "shift" || m.type === "across" || m.type === "orbit") && !m.realignStarted && (Math.abs(p.x - m.from.x) >= 1.5 || crossed || last)) {
@@ -2901,7 +2940,24 @@ function updateMotion(state, dt) {
     }
   }
   const dist = hypot(p.x - wp.x, p.y - wp.y);
-  if (!last && dist < 0.8) m.idx += 1;
+  if (!last) {
+    const passR = m.type === "orbit" ? 1.35 : m.type === "shift" ? 0.35 : 0.8;
+    let advance = dist < passR;
+    if (!advance && dist < 2.4 && !(m.type === "return" && m.idx === 0)) {
+      const prev = m.idx > 0 ? m.path[m.idx - 1] : m.from;
+      const next = m.path[m.idx + 1];
+      const inX = wp.x - prev.x;
+      const inY = wp.y - prev.y;
+      const outX = next.x - wp.x;
+      const outY = next.y - wp.y;
+      const inL = hypot(inX, inY);
+      const outL = hypot(outX, outY);
+      if (inL > 1e-4 && outL > 1e-4 && inX * outX + inY * outY > -0.2 * inL * outL) {
+        if ((p.x - wp.x) * inX + (p.y - wp.y) * inY >= 0) advance = true;
+      }
+    }
+    if (advance) m.idx += 1;
+  }
   if (last && dist < 0.3 && speedOf(p) < 0.6) {
     if (m.followerId) {
       const liveItems = postMotionTargets(state, m);
@@ -4123,20 +4179,66 @@ function presnapStep(state, dt) {
     }
   }
   stepShiftRealign(state, dt);
-  if (state.motion && !state.motion.done && state.motion.followerId) {
+  if (state.motion && !state.motion.done && !state.motion.settle && state.motion.followerId) {
     const f = state.byId[state.motion.followerId];
     if (f) {
       const p = state.byId[state.motion.id];
       const returning = state.motion.type === "return" && state.motion.idx >= 1;
-      const tx = returning ? tellSpot(state, f, state.tell || 0).x : (p ? p.x + (p.x < state.ballX ? 0.8 : -0.8) : f.x);
+      const retSpot = returning ? tellSpot(state, f, state.tell || 0) : null;
+      const tx = returning ? retSpot.x : (p ? p.x + (p.x < state.ballX ? 0.8 : -0.8) : f.x);
       const travelDir = Math.abs(tx - f.x) > 0.15 ? Math.sign(tx - f.x) : 0;
       const fPrev = { x: f.x, y: f.y };
+      const fPrevFace = f.facing;
       integrate(f, dt);
       projectSingleClear(state, f, MIN_DEFENDER_GAP, travelDir, fPrev, f.attrs.speed * dt);
+      const fSp = speedOf(f);
+      const fArriving =
+        (returning && hypot(retSpot.x - f.x, retSpot.y - f.y) < 0.9 && fSp < 3.5) ||
+        (state.motion.idx === state.motion.path.length - 1 && Math.abs(tx - f.x) < 0.9 && fSp < 3.2);
+      const fSteepBack = f.vy > 0 && f.vy > Math.abs(f.vx) * 0.85;
+      const fReversingX = returning && f.vx * (retSpot.x - f.x) < 0;
+      let fWant;
+      if (fArriving || (fSteepBack && (Math.abs(f.vx) < 2.2 || fReversingX || Math.abs(angleDiff(fPrevFace, -Math.PI / 2)) < 0.6))) {
+        fWant = -Math.PI / 2;
+      } else if (fSp > 0.6) {
+        fWant = atan2(f.vy, f.vx);
+        if (f.vy > 0 && Math.abs(fWant - Math.PI / 2) < 0.85) {
+          fWant = f.vx >= 0 ? Math.PI / 2 - 0.85 : Math.PI / 2 + 0.85;
+        }
+      } else if (returning) {
+        fWant = -Math.PI / 2;
+      }
+      if (fWant !== undefined) {
+        f.facing = rotatePresnapFront(fPrevFace, fWant, -Math.PI / 2, (fArriving ? 11 : 8.5) * dt);
+      } else {
+        f.facing = fPrevFace;
+      }
     }
   }
   for (const p of state.offense) {
-    if (state.motion && !state.motion.done && p.id === state.motion.id) integrate(p, dt);
+    if (state.motion && !state.motion.done && !state.motion.settle && p.id === state.motion.id) {
+      const m = state.motion;
+      const pPrevFace = p.facing;
+      integrate(p, dt);
+      const wp = m.path[m.idx];
+      const last = m.idx === m.path.length - 1;
+      const dEnd = hypot(wp.x - p.x, wp.y - p.y);
+      const pSp = speedOf(p);
+      const pArriving = last && dEnd < 0.95 && pSp < 3.8;
+      let pWant;
+      if (pArriving) pWant = Math.PI / 2;
+      else if (pSp > 0.6) {
+        pWant = atan2(p.vy, p.vx);
+        if (m.type !== "orbit" && p.vy < 0 && Math.abs(pWant + Math.PI / 2) < 0.85) {
+          pWant = m.dir >= 0 ? -Math.PI / 2 + 0.85 : -Math.PI / 2 - 0.85;
+        }
+      } else if (m.type === "return" && m.idx >= 1) pWant = Math.PI / 2;
+      if (pWant !== undefined) {
+        p.facing = rotatePresnapFront(pPrevFace, pWant, Math.PI / 2, 11 * dt);
+      } else {
+        p.facing = pPrevFace;
+      }
+    }
   }
   if (state.qbEyes && state.qbEyes.id) {
     const p = state.byId[state.qbEyes.id];

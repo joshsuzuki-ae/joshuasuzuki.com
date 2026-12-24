@@ -520,7 +520,7 @@ test("a game with its own options, started on a snap before its key is in: the f
     } else {
       assert.ok(!flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls && asked.length === 1, "with no play call, it is the key in force");
     }
-    for (let i = 0; i < 60 && s.phase === "presnap"; i++) frame();
+    for (let i = 0; i < 360 && s.phase === "presnap"; i++) frame();
     assert.equal(s.phase, "live", "and the count he pressed while it was out snaps the ball");
   }
 });
