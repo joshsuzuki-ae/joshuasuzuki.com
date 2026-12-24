@@ -730,6 +730,46 @@ test("what his feet can do follows the play: pocket, out of it, running", async 
   assert.deepEqual(Object.values(pocketMoves(plain)), [false, false, false, false, false]);
 });
 
+test("first person WASD: vector normalization, dropback/mesh gating, and live-only keybindings", async () => {
+  const { canManualMove, wasdVector } = await fp("pocket.js");
+  // 8-way vector math + opposite cancellation.
+  assert.deepEqual(wasdVector(null), { x: 0, y: 0 });
+  assert.deepEqual(wasdVector({ up: true, down: false, left: false, right: false }), { x: 0, y: 1 });
+  assert.deepEqual(wasdVector({ up: true, down: true, left: false, right: false }), { x: 0, y: 0 });
+  assert.deepEqual(wasdVector({ up: false, down: false, left: true, right: true }), { x: 0, y: 0 });
+  const diag = wasdVector({ up: true, down: false, left: false, right: true });
+  assert.ok(Math.abs(Math.hypot(diag.x, diag.y) - 1) < 1e-9 && diag.x > 0 && diag.y > 0, "diagonals are unit length");
+
+  // Dropback, mesh, and QB1 (scramble: false) gating.
+  const base = { phase: "live", ball: { state: "held" }, setup: { scramble: true }, qbRunner: false, blind: false, qbPulled: false, optionKeep: false, t: 1.0, drop: { setTime: 1.0, mesh: 0.6, run: false, option: false, rpo: false } };
+  assert.equal(canManualMove({ ...base, phase: "presnap" }), false, "never pre-snap");
+  assert.equal(canManualMove({ ...base, setup: { scramble: false } }), false, "never when scramble is off (QB1)");
+  assert.equal(canManualMove({ ...base, t: 0.4 }), false, "blocked during early dropback (< 0.6 * setTime)");
+  assert.equal(canManualMove({ ...base, blind: true }), false, "blocked while blind on play fake");
+  assert.equal(canManualMove(base), true, "allowed once past early dropback");
+  assert.equal(canManualMove({ ...base, drop: { ...base.drop, run: true } }), false, "blocked on called runs");
+  assert.equal(canManualMove({ ...base, drop: { ...base.drop, option: true } }), false, "blocked pre-keep on zone read");
+  assert.equal(canManualMove({ ...base, optionKeep: true, drop: { ...base.drop, option: true } }), true, "allowed after zone-read keep");
+  assert.equal(canManualMove({ ...base, t: 0.5, drop: { ...base.drop, rpo: true, mesh: 0.6 } }), false, "blocked pre-mesh on RPO");
+  assert.equal(canManualMove({ ...base, t: 0.7, drop: { ...base.drop, rpo: true, mesh: 0.6 } }), true, "allowed post-mesh on RPO");
+  assert.equal(canManualMove({ ...base, qbRunner: true, t: 0.1 }), true, "always allowed when qbRunner in open field");
+
+  // Keybindings in qb/fp/js/main.js: live-only WASD, pre-snap W/A/D kept, slow-mo scramble moved to E, W dropped from label throw, Space slides past LOS, Shift lob preserved.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /const WASD = \{ KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right" \};/);
+  assert.match(mainSrc, /if \(WASD\[code\] && s\.phase === "live"/, "WASD movement only captures live snaps");
+  assert.match(mainSrc, /code === "KeyW".*togglePlayCard\(\)/, "pre-snap W still toggles Play card");
+  assert.match(mainSrc, /code === "KeyA".*openAudibles\(\)/, "pre-snap A still opens Audibles");
+  assert.match(mainSrc, /code === "KeyD".*type: "dummy"/, "pre-snap D still fires Dummy call");
+  assert.match(mainSrc, /\/\^Key\(\[XZYHF\]\)\$\//, "W removed from live label-throw regex while X/Z/Y/H/F remain");
+  assert.match(mainSrc, /else if \(code === "KeyE"\) scramble\(\);/, "live slow-mo scramble opener moved from S to E");
+  assert.doesNotMatch(mainSrc, /else if \(code === "KeyS"\) scramble\(\);/, "S no longer opens slow-mo scramble");
+  assert.match(mainSrc, /const throwType = ev\.shiftKey \? "lob" : "bullet";/, "Shift stays lob throw");
+  assert.match(mainSrc, /if \(pocketMoves\(s\)\.slide\) return pocketMove\("slide"\);/, "Space slides past the LOS");
+  assert.match(mainSrc, /\["W", "A", "S", "D"\], "Move in pocket & scramble"/, "controls help documents WASD");
+  assert.match(mainSrc, /\["E"\], "Slow-mo scramble choice \/ Slide"/, "controls help documents E");
+});
+
 test("after the play, the protection line says what the calls did", async () => {
   const line = await fp("line.js");
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");
@@ -4281,6 +4321,7 @@ test("First Person asset slow-load and fallback: hangs show Taking a while with 
         previewDirty = true;
       },
       syncMore() {},
+      clearWasd() {},
       get overlayName() { return overlayName; },
       set overlayName(v) { overlayName = v; },
       get onLeaveSlow() { return onLeaveSlow; },

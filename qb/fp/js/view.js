@@ -1068,7 +1068,7 @@ export function replayViewState(s, tape, overlay = null) {
         ? !!scramble
         : tucked
           ? s.qb.y > s.los + 0.25
-          : s.qb.y > s.los + 0.5
+          : s.qb.y > s.los + 0.3
   );
   const patch = { phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
   const ballPatch = { state: ball };

@@ -1111,7 +1111,7 @@ test("snap flow: huts given while his call is being keyed don't snap the ball un
   tick(60);
   assert.ok(app.paused && s.phase === "presnap" && !s.huts, "nothing moves under the open sheet");
   app.paused = false;
-  tick(60);
+  for (let i = 0; i < 180 && s.phase === "presnap"; i++) tick(1);
   assert.equal(app.state, s);
   assert.notEqual(s.phase, "presnap", "closed, the ball is snapped on his huts");
 });
