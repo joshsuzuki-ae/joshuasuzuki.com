@@ -183,6 +183,7 @@ run_flow_shard() {
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-end-zone-scoring.test.js
       ;;
   esac
 }

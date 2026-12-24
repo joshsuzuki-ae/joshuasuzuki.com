@@ -1,4 +1,5 @@
 import { DT, command, step, autoThrowType, keyAtSnap, callsFor } from "../sim/engine.js";
+import { GOAL_OPP } from "../sim/field.js";
 import { callsChangePlay } from "../sim/oracle.js";
 import { keyHasAnswer } from "../sim/key-answer.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
@@ -67,6 +68,26 @@ const TAPE_PHASES = ["live", "air", "yac", "dead"];
 const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
 // The engine's play log, as game events ("hut" is emitted by the snap control).
 const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
+
+// A play that ends at or past the goal line on a tackle, sideline shove,
+// toe-tap, or slide still scores a touchdown and counts yards to the line
+// only, leaving the simulation and its answer keys untouched.
+export function scoreGoalLine(s) {
+  if (!s || s.phase !== "dead" || !s.result) return;
+  const r = s.result;
+  if (r.turnover || r.fumble) return;
+  if (r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run") return;
+  if (!Number.isFinite(r.yards) || s.los + r.yards < GOAL_OPP - 1e-9) return;
+  const toGoal = Math.round((GOAL_OPP - s.los) * 10) / 10;
+  r.td = true;
+  r.yards = toGoal;
+  if (r.kind === "run") {
+    if (s.run) s.run.yards = toGoal;
+    if (typeof r.note === "string" && r.note.startsWith("Handed off:")) {
+      r.note = `Handed off: ${toGoal >= 0 ? `+${toGoal}` : toGoal}.`;
+    }
+  }
+}
 
 // A snap's play grade as a mark: the dots, the share text, the lower third.
 export function mark(play) {
@@ -432,28 +453,47 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const isRun = !!(st && st.drop && st.drop.run);
     const pending = isRun ? null : st && st.callsAnalysisPromise ? st.callsAnalysisPromise : sc.analysisPromise && !sc.analysis ? sc.analysisPromise : null;
     if (pending) {
+      if (ui.playRunBeforeGrade && st && st.result && st.result.kind === "run" && st.run) {
+        completeSnap(pending);
+        return;
+      }
+      if (ui.playPostFilmBeforeGrade && ui.createPostFilm) {
+        const postFilm = ui.createPostFilm(st, { missTapeT: app.frames.length * DT });
+        if (postFilm) {
+          completeSnap(pending, postFilm);
+          return;
+        }
+      }
+      if (st && st.result && st.result.kind === "run" && st.run) st.runAwaitingFilm = true;
       pending.then(() => app.state === st && completeSnap());
       return;
     }
     completeSnap();
   }
 
-  function completeSnap() {
+  function completeSnap(pendingAnalysis = null, prebuiltPostFilm = null) {
     // A delay of game in Daily replays the down five yards back instead of
     // using up one of the five snaps (Situations enforces NFL delay rules via
     // situations-flow.js).
     if (app.state.result.kind === "delay" && app.game.mode !== "situation") return replayDown();
     const s = app.state;
+    let pendingDone = !pendingAnalysis;
+    if (pendingAnalysis) pendingAnalysis.then(() => { pendingDone = true; });
     const snapMeta = {
       t: s.t,
       endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
     };
     const keyText = keyLine(s);
+    let postFilm = prebuiltPostFilm;
     const settle = () => {
-      const entry = recordSnap(app.game, app.scenario, s);
-      entry.keyLine = keyText;
-      entry.snapMeta = snapMeta;
-      tendencies.observe(entry, app.state);
+      const record = () => {
+        const entry = recordSnap(app.game, app.scenario, s);
+        entry.keyLine = keyText;
+        entry.snapMeta = snapMeta;
+        tendencies.observe(entry, app.state);
+        return entry;
+      };
+      const entry = postFilm && postFilm.withOrigin ? postFilm.withOrigin(record) : record();
       if (app.game.over && app.game.mode === "daily") tendencies.finishDaily(app.game);
       app.lastEntry = entry;
       if (app.game.mode === "situation" && sitHooks && sitHooks.onSnapCompleted) {
@@ -479,6 +519,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       if (app.game.mode === "daily") saveDaily();
     };
     const runSettle = (skipped = false) => {
+      if (!pendingDone && pendingAnalysis) {
+        pendingAnalysis.then(() => {
+          if (app.state !== s) return;
+          if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
+          settle();
+          ui.refresh();
+        });
+        return;
+      }
       if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
       settle();
     };
@@ -486,8 +535,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // for the picture and the tape; it changes nothing that was recorded.
     // Nothing of the play's result shows or sounds until the run ends or is skipped.
     if (s.result.kind === "run" && s.run) {
+      s.runAwaitingFilm = false;
       app.runFilm = createRunFilm(s);
       app.afterFilm = runSettle;
+    } else if (postFilm || ui.createPostFilm) {
+      postFilm = postFilm || ui.createPostFilm(s, { missTapeT: app.frames.length * DT });
+      if (postFilm) {
+        app.runFilm = postFilm;
+        app.afterFilm = runSettle;
+      } else runSettle();
     } else runSettle();
     ui.refresh();
   }
@@ -573,9 +629,25 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     ui.refresh();
   }
 
-  function stopVoice() {
-    if (app.voice) app.voice.stop();
+  function stopVoice(opts) {
+    if (app.voice && app.voice.stop) app.voice.stop(opts);
     app.voice = null;
+  }
+
+  function interruptCall() {
+    const f = app.flow;
+    if (f && (f.stage === "call" || f.stage === "relay")) {
+      stopVoice({ cut: false });
+      f.stage = "line";
+      f.lineReplay = false;
+      f.replaying = false;
+      f.afterReplay = null;
+      clock.cancel(app.radioTimer);
+      hideRadio();
+      notePreStage();
+    } else if (app.voice) {
+      stopVoice({ cut: false });
+    }
   }
 
   // The QB relays the call to the huddle in his own voice. The relay voice's
@@ -583,7 +655,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function startRelay() {
     const s = app.state;
     const flow = app.flow;
-    stopVoice();
+    stopVoice({ cut: false });
     const v = events.relayVoice;
     const handle = v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: s.down, togo: s.togo }) : null;
     app.voice = handle;
@@ -602,12 +674,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const flow = app.flow;
     for (const o of outs) {
       if (o === "radioCut") {
-        stopVoice();
+        stopVoice({ cut: true });
         s.headsetCut = true;
         ui.bark("Radio's off at 15.");
         events.emit(EV.RADIO_CUT, { playClock: s.playClock, phase: "presnap" });
       } else if (o === "callSkip") {
-        stopVoice();
+        stopVoice({ cut: false });
         events.emit(EV.CALL_SKIP, { phase: "presnap" });
       } else if (o === "callEnd") {
         app.voice = null;
@@ -617,7 +689,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       } else if (o === "relayStart") {
         startRelay();
       } else if (o === "relayEnd" || o === "relaySkip") {
-        if (o === "relaySkip") stopVoice();
+        if (o === "relaySkip") stopVoice({ cut: false });
         else app.voice = null;
         events.emit(EV.RELAY_END, { skipped: o === "relaySkip", phase: "presnap" });
         hideCaptionSoon(flow);
@@ -749,20 +821,27 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // ------------------------------------------------------------ presses
 
+  const SUPERSEDE_CALL_CMDS = new Set(["audible", "kill", "dummy", "hardCount"]);
+
   // A command from the player. In the huddle only his eyes move.
   function act(cmd) {
     const s = app.state;
     if (!s || app.paused) return;
     if (s.phase === "presnap" && app.huddle && cmd.type !== "look") return;
+    const prevPhase = s.phase;
     const pcBefore = s.playClock;
     const ok = command(s, cmd);
+    if (ok && prevPhase !== "dead" && s.phase === "dead") scoreGoalLine(s);
     if (ok && s.phase === "presnap") {
+      const supersedes = SUPERSEDE_CALL_CMDS.has(cmd.type);
+      if (supersedes) interruptCall();
       if (app.game && app.game.mode === "situation" && sitHooks && sitHooks.applyCommandCost) {
         const delta = Math.max(0, pcBefore - s.playClock);
         if (delta > 0) sitHooks.applyCommandCost(delta);
       }
       app.routeCache = null;
       keyUnderCalls();
+      if (supersedes) pumpEvents();
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
@@ -882,15 +961,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function doSnap() {
     const s = app.state;
     if (s.phase !== "presnap" || snapArmed(s)) return;
-    const f = app.flow;
     if (app.huddle) return skipAhead();
-    if (f && f.stage === "call") {
-      // Snapping over the call (no-huddle, or a replay at the line).
-      stopVoice();
-      f.stage = "line";
-      f.lineReplay = false;
-      hideRadio();
-    }
+    interruptCall();
     // Waiting on the key under his calls: the press is kept for it.
     if (app.keying) {
       if (app.keying.huts < s.snapCount - s.huts) app.keying.huts += 1;
@@ -988,6 +1060,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         while (acc >= DT) {
           const prevPhase = s.phase;
           step(s, DT);
+          if (prevPhase !== "dead" && s.phase === "dead") scoreGoalLine(s);
           if (prevPhase === "presnap" && s.phase === "live" && sitHooks && sitHooks.onBeforeSnap) sitHooks.onBeforeSnap();
           // The play's key defender and his moves, kept for the card (it
           // only reads the snap: concept-keys.js).
@@ -1020,12 +1093,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (done) endFilm();
   }
   function endFilm(skipped = false) {
+    const film = app.runFilm;
     app.runFilm = null;
     acc = 0;
+    if (film && film.finish) film.finish();
     if (app.state) app.state.phase = "dead";
     const show = app.afterFilm;
     app.afterFilm = null;
     if (show) show(skipped);
+    if (ui.onFilmEnd) ui.onFilmEnd(app.state, skipped, film);
     ui.refresh();
   }
   // The player skipped the run: it's played to its end at once (and taped).

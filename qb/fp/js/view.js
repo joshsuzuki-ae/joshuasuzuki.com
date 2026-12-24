@@ -341,6 +341,17 @@ function goal(view, s, ctx, out) {
     tz = Math.min(ctx.ball[2], 2.4) * 0.4 + 0.75;
     out.fov = FOV.air;
     out.k = 12;
+  } else if (s.incompleteTail && (s.incompleteTail.active || s.phase === "dead") && ctx.ball) {
+    // Follow the incomplete pass down to the turf as it lands and bounces.
+    const bx = ctx.ball[0];
+    const by = ctx.ball[1];
+    const bz = ctx.ball[2];
+    const hasTgt = !!(s.ball && s.ball.target);
+    tx = hasTgt ? bx * 0.75 + s.ball.target.x * 0.25 : bx;
+    ty = hasTgt ? by * 0.75 + s.ball.target.y * 0.25 : by;
+    tz = Math.max(0.25, Math.min(bz, 2.4)) * 0.65 + 0.45;
+    out.fov = FOV.air;
+    out.k = 6;
   } else if (s.carrier && s.byId[s.carrier] && s.carrier !== s.qb.id) {
     const c = s.byId[s.carrier];
     tx = c.x;
@@ -459,7 +470,20 @@ export function skyFrame(aspect) {
 
 function skyGoal(s, ctx, out) {
   const f = skyFrame(ctx.aspect);
-  const focusY = s.ball && Number.isFinite(s.ball.y) && s.phase !== "presnap" ? clamp(s.ball.y, s.los - 4, s.los + 30) : s.los + 10;
+  const carrier = s.carrier && s.byId && s.byId[s.carrier];
+  const ballY =
+    s.phase === "presnap"
+      ? s.los + 10
+      : carrier && Number.isFinite(carrier.y)
+        ? carrier.y
+        : (s.qbRunner || s.scramble) && s.qb && Number.isFinite(s.qb.y)
+          ? s.qb.y
+          : s.phase === "dead" && s.result && s.result.kind !== "incomplete" && Number.isFinite(s.result.yards)
+            ? s.los + s.result.yards
+            : s.ball && Number.isFinite(s.ball.y)
+              ? s.ball.y
+              : s.los + 10;
+  const focusY = clamp(ballY, s.los - 8, Math.min(100, Math.max(s.los + 30, ballY)));
   const follow = Math.max(0, focusY - (s.los + 14));
   // Behind his own end zone it can stand further back the higher it is, over the seats.
   const camY = Math.max(-34 - (f.height - SKY.height) * 0.5, s.los - f.back + follow * 0.45);
@@ -475,13 +499,15 @@ function skyGoal(s, ctx, out) {
   return out;
 }
 
-// Clear vision cone half-angle (radians, ~39 deg matching helmet visor focus band)
+// Clear vision cone half-angle (radians, ~64 deg matching full helmet visor
+// horizontal FOV across 16:9, 21:9 ultrawide, and under-center 78 deg FOV)
 // for floating live receiver throw chips.
-export const VISION_CONE_HALF = 0.68;
+export const VISION_CONE_HALF = 1.12;
 export function inVisionCone(viewYaw, qbX, qbY, px, py, pt, width, height) {
   if (!pt || !(width > 0) || !(height > 0)) return false;
-  if (pt.x < width * 0.06 || pt.x > width * 0.94) return false;
-  if (pt.y < 54 || pt.y > height - 64) return false;
+  const edgeX = Math.min(18, width * 0.06);
+  if (pt.x < edgeX || pt.x > width - edgeX) return false;
+  if (pt.y < 16 || pt.y > height - 16) return false;
   const bearing = Math.atan2(py - qbY, px - qbX);
   return Math.abs(angleDiff(viewYaw, bearing)) <= VISION_CONE_HALF;
 }
@@ -504,6 +530,31 @@ export function nearestMark(marks, x, y, reach) {
     if (!(d < bd)) continue;
     bd = d;
     best = m;
+  }
+  return best;
+}
+
+// Pick the clicked receiver from visible targets: prefer the nearest floating
+// chip within `reach`, and otherwise fall back to a click landing directly on a
+// visible receiver's projected 3D body box (important for close outside
+// receivers on tall/high-res monitors where the jersey sits below chip reach).
+export function pickVisibleTarget(marks, x, y, reach) {
+  const chip = nearestMark(marks, x, y, reach);
+  if (chip) return chip;
+  let best = null;
+  let bestScore = Infinity;
+  for (const m of marks) {
+    const b = m.body;
+    if (!b) continue;
+    if (y < b.top || y > b.bottom) continue;
+    const dx = Math.abs(x - b.x);
+    if (dx > b.halfW) continue;
+    const cy = (b.top + b.bottom) * 0.5;
+    const score = dx + Math.abs(y - cy) * 0.25;
+    if (score < bestScore) {
+      bestScore = score;
+      best = m;
+    }
   }
   return best;
 }
@@ -893,9 +944,15 @@ export function checkdownBack(s) {
   return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
 }
 
-// Who he can throw to: the numbered reads and the checkdown.
+// Who he can throw to: every offensive skill player running a live route
+// (numbered reads, checkdown back, and non-read route runners such as backside
+// outside receivers), excluding pass/screen/stalk/mesh blockers.
 export function eligible(s, p) {
-  return !!p && p.side === "O" && p.pos !== "QB" && p.pos !== "OL" && p.routeKey !== "block" && p.status !== "blocking" && (!!p.readNum || p === checkdownBack(s));
+  if (!p || p.side !== "O" || p.pos === "QB" || p.pos === "OL") return false;
+  if (p.status === "blocking" || p.screenBlock) return false;
+  if (p.routeKey === "block" || p.routeKey === "stalk" || p.routeKey === "mesh") return false;
+  if (p.route && (p.route.block || p.route.stalk || p.route.mesh)) return false;
+  return !!(p.readNum || p.route || p.routeKey || p === checkdownBack(s));
 }
 
 // Mouse look: the eligible receiver he's looking at.
@@ -969,7 +1026,11 @@ export function sitSnapCamera(kind, t, los, ballX, out = {}) {
 // off-screen read numbers pinned along the left/right edges) while keeping
 // every mark inside [minY, maxY].
 export function separateMarks(marks, { minY = 106, maxY = 600, gapX = 28, gapY = 28 } = {}) {
-  if (!marks || marks.length < 2) return marks;
+  if (!marks || !marks.length) return marks;
+  if (marks.length === 1) {
+    marks[0].y = clamp(marks[0].y, minY, maxY);
+    return marks;
+  }
   const order = marks.map((m, i) => ({ m, i })).sort((a, b) => a.m.y - b.m.y || a.m.x - b.m.x || a.i - b.i);
   for (let i = 0; i < order.length; i++) {
     const a = order[i].m;
