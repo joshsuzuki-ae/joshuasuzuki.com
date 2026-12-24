@@ -68,3 +68,27 @@ export function pocketMoves(s) {
     slide: false,
   };
 }
+
+// Whether continuous WASD movement is open on this tick: gated past the early
+// dropback and clear of play-action blind frames, called runs, and pre-mesh
+// RPO/option handoffs (once kept or past the line, full open-field steering).
+export function canManualMove(s) {
+  if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble) return false;
+  if (s.qbRunner) return true;
+  if (!s.drop) return true;
+  if (s.drop.run) return false;
+  if (s.drop.option) return !!s.optionKeep;
+  if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) return false;
+  return s.t >= (s.drop.setTime || 0) * 0.6 && !s.blind;
+}
+
+// Normalized 8-way field-relative vector from held WASD keys (+y downfield,
+// +x right sideline). Opposite keys cancel cleanly to zero.
+export function wasdVector(held) {
+  if (!held) return { x: 0, y: 0 };
+  const x = (held.right ? 1 : 0) - (held.left ? 1 : 0);
+  const y = (held.up ? 1 : 0) - (held.down ? 1 : 0);
+  if (!x && !y) return { x: 0, y: 0 };
+  const inv = x && y ? Math.SQRT1_2 : 1;
+  return { x: x * inv, y: y * inv };
+}

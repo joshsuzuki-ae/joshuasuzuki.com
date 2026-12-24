@@ -41,6 +41,7 @@ const PLACED = [
   ["pre-snap continuous realignment", 2],
   ["throw error by distance and pressure:", 0],
   ["concept-beats builder passes check protection", 2],
+  ["scramble: manual WASD", 0],
 ];
 let order = 0;
 function test(name, fn) {
@@ -2408,6 +2409,118 @@ test("scramble: sacked in the pocket, the film room names the move he didn't mak
   assert.equal(s.result.kind, "sack");
   const g = m.grading.gradeSnap(s);
   assert.ok(g.notes.some((n) => /Step up inside it|Get out to the side away/.test(n)), g.notes.join(" | "));
+});
+
+test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers open field, clamps own end zone, and respects meshes", async () => {
+  const m = await load();
+  const { END_LINE_OWN } = await sim("field.js");
+  // 1. Pocket 8-way movement & platform reset without triggering scramble inside the tackle box.
+  const p = m.engine.createSnap(setup(m, { seed: 42, coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(p, { type: "snap" });
+  while (!p.qbSet) m.engine.step(p);
+  const startX = p.qb.x;
+  const startY = p.qb.y;
+  assert.ok(m.engine.command(p, { type: "move", x: 1, y: 0, manual: true }));
+  for (let i = 0; i < 24; i++) m.engine.step(p);
+  assert.ok(p.qb.x > startX + 0.5, "D moves QB right in pocket");
+  assert.equal(p.scramble, null, "small pocket slide stays on-schedule (no scramble drill)");
+  assert.ok(m.engine.command(p, { type: "move", x: -1, y: 0, manual: true }));
+  for (let i = 0; i < 40; i++) m.engine.step(p);
+  assert.ok(p.qb.x < startX + 0.1, "A slides QB back left");
+  assert.ok(m.engine.command(p, { type: "move", x: 0, y: -1, manual: true }));
+  for (let i = 0; i < 24; i++) m.engine.step(p);
+  assert.ok(p.qb.y < startY - 0.3, "S drifts QB deeper in pocket");
+  assert.ok(m.engine.command(p, { type: "move", x: 0, y: 0, manual: true }));
+  for (let i = 0; i < 36 && p.phase === "live"; i++) m.engine.step(p);
+  if (p.phase === "live") assert.equal(p.platform, "set", "releasing WASD brakes and resets feet");
+
+  // 2. Non-sprint straight-up LOS crossing flips scramble + qbRunner, supports manual open-field steering, AI fallback on release, and positive scramble yards / slide.
+  let crossed = null;
+  let steeredLeft = false;
+  let aiFallbackRan = false;
+  let slid = false;
+  for (let seed = 10; seed < 40 && !(crossed && steeredLeft && aiFallbackRan && slid); seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(s, { type: "snap" });
+    while (s.phase === "live" && !s.qbSet) m.engine.step(s);
+    // Walk straight up the middle with non-sprint manual W.
+    m.engine.command(s, { type: "move", x: 0, y: 1, manual: true });
+    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
+    if (!s.qbRunner || s.phase !== "live") continue;
+    crossed = s;
+    assert.ok(s.scramble, "crossing LOS without sprint still initializes state.scramble");
+    assert.ok(s.qb.y > s.los + 0.3, "qbRunner activates right across the LOS");
+    // Steer left manually past the LOS: AI runLane must not overwrite moveInput.
+    const xBefore = s.qb.x;
+    m.engine.command(s, { type: "move", x: -1, y: 0, manual: true });
+    for (let i = 0; i < 30 && s.phase === "live"; i++) m.engine.step(s);
+    if (s.phase !== "live") continue;
+    if (s.qb.x < xBefore - 1.0 && s.moveInput && s.moveInput.manual && s.moveInput.x === -1) steeredLeft = true;
+    // Release WASD: AI runLane resumes automatically downfield.
+    m.engine.command(s, { type: "move", x: 0, y: 0, manual: true });
+    const yBeforeFallback = s.qb.y;
+    for (let i = 0; i < 25 && s.phase === "live"; i++) m.engine.step(s);
+    if (s.phase === "live" && s.qb.y > yBeforeFallback + 1.0 && s.moveInput && !s.moveInput.manual) aiFallbackRan = true;
+    if (s.phase === "live" && s.qb.y > s.los + 1) {
+      assert.ok(m.engine.command(s, { type: "slide" }), "slide works after non-sprint LOS crossing");
+      assert.equal(s.result.kind, "scramble");
+      assert.ok(s.result.yards > 0, `positive scramble yards (${s.result.yards}), never 0-yd sack`);
+      slid = true;
+    }
+  }
+  assert.ok(crossed, "crossed LOS straight up with non-sprint manual W");
+  assert.ok(steeredLeft, "manual WASD steered left past LOS without AI runLane overwrite");
+  assert.ok(aiFallbackRan, "releasing WASD past LOS resumed AI runLane fallback");
+  assert.ok(slid, "non-sprint LOS crossing allowed clean positive-yard scramble slide");
+
+  // 3. Own-end-zone clamp when backed up on the 1-yard line holding S.
+  const backed = m.engine.createSnap(setup(m, { seed: 42, los: 1, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(backed, { type: "snap" });
+  while (backed.phase === "live" && !backed.qbSet) m.engine.step(backed);
+  m.engine.command(backed, { type: "move", x: 0, y: -1, manual: true });
+  for (let i = 0; i < 240 && backed.phase === "live"; i++) {
+    m.engine.step(backed);
+    assert.ok(backed.qb.y >= END_LINE_OWN + 0.49, `QB stayed inside own end line (y=${backed.qb.y})`);
+  }
+
+  // 4. Non-sprint crossing tackled in open field grades as positive scramble, never 0-yd sack; and R auto-run takes over cleanly.
+  let tackledPastLos = false;
+  for (let seed = 10; seed < 40 && !tackledPastLos; seed++) {
+    const t = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(t, { type: "snap" });
+    while (t.phase === "live" && !t.qbSet) m.engine.step(t);
+    m.engine.command(t, { type: "move", x: 0, y: 1, manual: true });
+    for (let i = 0; i < 400 && t.phase === "live"; i++) m.engine.step(t);
+    if (t.qbRunner && t.result && t.result.kind === "scramble" && t.result.yards > 0) tackledPastLos = true;
+  }
+  assert.ok(tackledPastLos, "non-sprint LOS crossing tackled downfield ends as positive-yard scramble, not 0-yd sack");
+
+  const autoRun = m.engine.createSnap(setup(m, { seed: 42, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(autoRun, { type: "snap" });
+  while (autoRun.phase === "live" && !autoRun.qbSet) m.engine.step(autoRun);
+  assert.ok(m.engine.command(autoRun, { type: "move", x: -1, y: 0, manual: true }));
+  for (let i = 0; i < 12; i++) m.engine.step(autoRun);
+  assert.ok(m.engine.command(autoRun, { type: "run" }), "R auto-run command succeeds after manual WASD");
+  assert.ok(autoRun.tucked && autoRun.moveInput && !autoRun.moveInput.manual, "R hands off to AI runLane");
+
+  // 5. Mesh gating: manual WASD does not break called run handoffs, auto-keep zone read, or auto-pull RPOs before mesh.
+  const runSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "iPro", concept: "zoneRun", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(runSnap, { type: "snap" });
+  m.engine.command(runSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 120 && runSnap.phase === "live"; i++) m.engine.step(runSnap);
+  assert.equal(runSnap.result && runSnap.result.kind, "run", "called run handed off cleanly despite held manual WASD");
+
+  const optSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "gunDoubles", concept: "zoneRead", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(optSnap, { type: "snap" });
+  m.engine.command(optSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 80 && optSnap.phase === "live"; i++) m.engine.step(optSnap);
+  assert.ok(!optSnap.optionKeep, "held manual WASD did not accidentally trigger zone-read keep");
+
+  const rpoSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "gunDoubles", concept: "rpoSlants", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(rpoSnap, { type: "snap" });
+  m.engine.command(rpoSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 80 && rpoSnap.phase === "live"; i++) m.engine.step(rpoSnap);
+  assert.ok(!rpoSnap.qbPulled, "held manual WASD did not accidentally pull RPO before mesh");
 });
 
 test("fullCall: the call names the back, the protection, every other route and the hot man, and all of it is on the field", async () => {
