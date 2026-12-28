@@ -299,8 +299,9 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
   }
   const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
   const h = cell * 0.72;
-  const w = h * 0.54;
-  const gap = w * 0.22;
+  // (Two digits are set a little narrower, to stay on his back.)
+  const w = h * (digits.length > 1 ? 0.48 : 0.54);
+  const gap = w * (digits.length > 1 ? 0.18 : 0.22);
   const total = digits.length * w + (digits.length - 1) * gap;
   // A varsity numeral: heavy strokes with cut corners, slab feet and the
   // diagonals a seven-segment figure lacks. Each stroke is a polygon in the
@@ -418,8 +419,9 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
           const n1x = (y - ay) / l1, n1y = -(x - ax) / l1;
           const n2x = (by - y) / l2, n2y = -(bx - x) / l2;
           const dot = Math.max(0.35, 1 + n1x * n2x + n1y * n2y);
-          x += ((n1x + n2x) / dot) * pad;
-          y += ((n1y + n2y) / dot) * pad;
+          // (Never past the digit's own box and its outline.)
+          x = Math.max(-pad, Math.min(w + pad, x + ((n1x + n2x) / dot) * pad));
+          y = Math.max(-pad, Math.min(h + pad, y + ((n1y + n2y) / dot) * pad));
         }
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);

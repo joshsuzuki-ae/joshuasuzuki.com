@@ -109,6 +109,11 @@ function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
   if (out[2] < floor && (hx !== 0 || hy !== 0 || hz !== 1)) ik(out, a, b, l1, l2, 0, 0, 1, floor);
 }
 
+const ease = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
 // Solves a pose into world-space joints. `scale` oversizes the figure about
 // its feet (small screens draw players a little beyond true size). `ox, oy`
 // place him somewhere other than where the simulation last put him (between
@@ -224,6 +229,30 @@ export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
       const s = t * t * (3 - 2 * t);
       const h2 = dir(-0.5, side * 0.5, -1.25);
       eh = [h1[0] + (h2[0] - h1[0]) * s, h1[1] + (h2[1] - h1[1]) * s, h1[2] + (h2[2] - h1[2]) * s];
+    }
+    // The quarterback's off hand across his chest on the ball: that elbow
+    // goes down and forward, round the front of him. Bent back as any
+    // other, the arm went through his chest and out of his back.
+    if (o.roundChest > 0 && !o.fall) {
+      const hf = hd[0] - cF;
+      const hr = hd[1] - cR;
+      const hz = hd[2] - cZ;
+      const across = -(hf * sF + hr * sR + hz * sZ) * side;
+      // (fF, fR, fZ point out of his back.)
+      const aF = -(fF * ct + rF * st);
+      const aR = -(fR * ct + rR * st);
+      const aZ = -(fZ * ct + rZ * st);
+      const ahead = hf * aF + hr * aR + hz * aZ;
+      const up = hf * tF + hr * tR + hz * tZ;
+      const t = ease(-0.2, 0.02, across) * ease(-0.2, 0.08, ahead) * ease(-0.55, -0.2, up) * (1 - ease(0.2, 0.5, up)) * ease(0, 1, o.roundChest);
+      if (t > 0) {
+        // (Round by way of straight down, so the elbow never passes
+        // through the line of the arm.)
+        const h3 = dir(aF + sF * side * 0.25 - tF * 1.1, aR + sR * side * 0.25 - tR * 1.1, aZ + sZ * side * 0.25 - tZ * 1.1);
+        const d0 = dir(sF * side * 0.3 - tF, sR * side * 0.3 - tR, sZ * side * 0.3 - tZ);
+        const [w0, w1, w2] = [(1 - t) * (1 - t), 2 * t * (1 - t), t * t];
+        eh = [0, 1, 2].map((j) => eh[j] * w0 + d0[j] * w1 + h3[j] * w2);
+      }
     }
     ik(elbow, sh, hand, DIM.upperArm * k, DIM.foreArm * k, eh[0], eh[1], eh[2], 0.05 * k);
     J.arms.push({ sh, elbow, hand });

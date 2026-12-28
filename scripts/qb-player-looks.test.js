@@ -1312,3 +1312,166 @@ test("drawn fallback watertightness: rendering every stance and live pose from h
     }
   }
 });
+
+test("one- and two-digit numbers stay whole on every build through the drop, the throw and the catch", async () => {
+  const { looks, rig, skinned, three: THREE, engine, knobs } = await load();
+  const [{ paintNumber }, motion, captured] = await Promise.all([js("gameday/field-paint.js"), js("gameday/motion.js"), js("gameday/captured.js")]);
+  // How far the ink of any number reaches in its cell, outline and all.
+  let half = 0;
+  let tall = 0;
+  let at = [0, 0];
+  const ctx = {
+    save() {}, restore() {}, scale() {}, beginPath() {}, closePath() {}, fill() {},
+    translate(x, y) { at = [x, y]; },
+    moveTo(x, y) { this.lineTo(x, y); },
+    lineTo(x, y) {
+      half = Math.max(half, Math.abs(at[0] + x - 0.5));
+      tall = Math.max(tall, Math.abs(at[1] - y - 0.5));
+    },
+  };
+  for (let n = 0; n < 100; n++) paintNumber(ctx, n, 0, 0, 1, "#ffffff", "#000000", 0.085, false);
+  assert.ok(half < 0.45 && tall < 0.42, `a number reaches ${half.toFixed(2)} by ${tall.toFixed(2)} of its cell`);
+
+  const model = skinned.parseModel(bytes("player.bin"));
+  const lib = captured.parseClips(bytes("mocap.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({ model, capacity: 2, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" };
+  const setup = { seed: 7, knobs: knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunEmpty", concept: "spacing", kill: "stick", coverage: "cover3" };
+  const names = model.head.bones.map((b) => b.name);
+  const chest = names.indexOf("spine_03") * 16;
+  const isArm = names.map((n) => /arm|hand/.test(n));
+  const { PRINT } = skinned;
+  const inside = (P, a, b, c, y, z) => {
+    const [ay, az, by, bz, cy, cz] = [P[a * 3 + 1], P[a * 3 + 2], P[b * 3 + 1], P[b * 3 + 2], P[c * 3 + 1], P[c * 3 + 2]];
+    const den = (bz - cz) * (ay - cy) + (cy - by) * (az - cz);
+    if (Math.abs(den) < 1e-12) return null;
+    const u = ((bz - cz) * (y - cy) + (cy - by) * (z - cz)) / den;
+    const v = ((cz - az) * (y - cy) + (ay - cy) * (z - cz)) / den;
+    return u >= 0 && v >= 0 && u + v <= 1 ? [u, v, 1 - u - v] : null;
+  };
+  const mix = (P, t, w, k) => w[0] * P[t[0] * 3 + k] + w[1] * P[t[1] * 3 + k] + w[2] * P[t[2] * 3 + k];
+  // The triangles of a body that carry each number, and the points of the
+  // number's box on them.
+  const printed = (m, A, side, mid) => {
+    const size = A.aPrint[2];
+    const tris = [];
+    for (let i = 0; i < m.index.length; i += 3) {
+      const t = [m.index[i], m.index[i + 1], m.index[i + 2]];
+      if (t.some((v) => Math.abs(A.position[v * 3 + 2] - mid) > size || Math.abs(A.position[v * 3 + 1]) > size)) continue;
+      tris.push(t);
+    }
+    const out = [];
+    for (let i = -3; i <= 3; i++)
+      for (let j = -2; j <= 2; j++) {
+        const y = (i / 3) * half * size;
+        const z = mid + (j / 2) * tall * size;
+        let hit = null;
+        for (const t of tris) {
+          const w = inside(A.position, t[0], t[1], t[2], y, z);
+          if (!w) continue;
+          const x = mix(A.position, t, w, 0);
+          const mask = (w[0] * A.aSurf[t[0] * 4 + 3] + w[1] * A.aSurf[t[1] * 4 + 3] + w[2] * A.aSurf[t[2] * 4 + 3]) / 255;
+          if (x >= PRINT.split !== side > 0 || mask < 0.8) continue;
+          if (!hit || x * side > hit.x * side) hit = { t, w, x };
+        }
+        out.push(hit);
+      }
+    return out;
+  };
+  const attrs = (P) => Object.fromEntries(Object.entries(P.whole.geometry.attributes).map(([k, v]) => [k, v.array]));
+  const buildFor = (p, group) => ({ ...looks.buildOf(p), ...looks.BUILD_GROUPS[group], group });
+
+  // Every build has room for the whole number, front and back, near and far.
+  const first = engine.createSnap(setup);
+  const builds = Object.keys(looks.BUILD_GROUPS).map((group) => buildFor(first.qb, group));
+  // (And the slimmest and shortest men drawn for each position.)
+  for (const pos of ["OL", "DL", "LB", "TE", "FB", "RB", "WR", "CB", "S"]) {
+    const drawn = Array.from({ length: 40 }, (_, i) => looks.buildOf({ id: `fit_${pos}_${i}`, pos }));
+    builds.push(drawn.reduce((a, b) => (b.w < a.w ? b : a)), drawn.reduce((a, b) => (b.h < a.h ? b : a)));
+  }
+  for (const build of builds) {
+    const p = first.qb;
+    const group = build.group;
+    sk.update([{ p, pose: rig.basePose(), uni, near: true, build }], 1);
+    const P = partsOf(sk, model, p.id);
+    for (const [m, A, which] of [[model, attrs(P), "near"], [model.far, P.far, "far"]])
+      for (const [side, mid] of [[1, PRINT.front], [-1, PRINT.back]]) {
+        const lost = printed(m, A, side, mid).filter((h) => !h).length;
+        assert.equal(lost, 0, `${group} ${which} ${side > 0 ? "front" : "back"}: ${lost} points of the number are off the jersey`);
+      }
+  }
+
+  // And no arm comes across the number on his back.
+  const covered = (id) => {
+    const P = partsOf(sk, model, id);
+    const m = model.far;
+    const A = P.far;
+    const M = P.matrices;
+    const k2 = M[chest] ** 2 + M[chest + 1] ** 2 + M[chest + 2] ** 2;
+    const W = new Float32Array(m.verts * 3);
+    const arm = new Float32Array(m.verts);
+    for (let v = 0; v < m.verts; v++) {
+      const [x, y, z] = [A.position[v * 3], A.position[v * 3 + 1], A.position[v * 3 + 2]];
+      const q = [0, 0, 0];
+      for (let j = 0; j < 4; j++) {
+        const w = A.skinWeight[v * 4 + j] / 255;
+        if (!w) continue;
+        const b = A.skinIndex[v * 4 + j];
+        if (isArm[b]) arm[v] += w;
+        const o = b * 16;
+        for (let c = 0; c < 3; c++) q[c] += (M[o + c] * x + M[o + 4 + c] * y + M[o + 8 + c] * z + M[o + 12 + c]) * w;
+      }
+      for (let c = 0; c < 3; c++) W[v * 3 + c] = (M[chest + c * 4] * (q[0] - M[chest + 12]) + M[chest + c * 4 + 1] * (q[1] - M[chest + 13]) + M[chest + c * 4 + 2] * (q[2] - M[chest + 14])) / k2;
+    }
+    const arms = [];
+    for (let i = 0; i < m.index.length; i += 3) {
+      const t = [m.index[i], m.index[i + 1], m.index[i + 2]];
+      if (arm[t[0]] + arm[t[1]] + arm[t[2]] >= 1.5) arms.push(t);
+    }
+    const pts = printed(m, A, -1, PRINT.back);
+    let n = 0;
+    for (const h of pts) {
+      const [x, y, z] = [0, 1, 2].map((c) => mix(W, h.t, h.w, c));
+      if (arms.some((t) => { const w = inside(W, t[0], t[1], t[2], y, z); return w && mix(W, t, w, 0) < x - 0.005; })) n++;
+    }
+    return n / pts.length;
+  };
+  for (const group of ["QB", "WR_SLOT", "TE", "FB_JUMBO"]) {
+    const state = engine.createSnap(setup);
+    const mo = motion.createMotion();
+    const ca = captured.createCaptured(lib);
+    const target = state.byId[state.reads[0].id];
+    const seen = { drop: 0, throw: 0, catch: 0 };
+    let now = 0;
+    let thrown = false;
+    const tick = (snap, look) => {
+      const c = { state, snap, playDt: 1 / 60 };
+      for (const p of [state.qb, target]) {
+        const it = { p, pose: mo.pose(p, c, now), x: p.x, y: p.y, uni, near: true, build: buildFor(p, group) };
+        it.J = ca.joints(it, c, now, 1);
+        if (!look) continue;
+        const b = state.ball;
+        let what = null;
+        if (p === state.qb && state.phase === "live") what = "drop";
+        else if (p === state.qb && state.phase === "air" && state.t - b.releaseT < 0.5) what = "throw";
+        else if (p === target && ((state.phase === "air" && b.T - (state.t - b.releaseT) < 0.4) || (state.phase === "yac" && state.carrier === p.id))) what = "catch";
+        if (!what) continue;
+        sk.update([it], 1);
+        const hid = covered(p.id);
+        assert.ok(hid <= 0.05, `${group}: an arm covers ${(hid * 100).toFixed(0)}% of his back number in the ${what} at ${state.t.toFixed(2)} s`);
+        seen[what]++;
+      }
+      now += 1 / 60;
+    };
+    for (let i = 0; i < 10; i++) tick(i === 0, false);
+    engine.command(state, { type: "snap" });
+    for (let i = 0; i < 400 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 1.85) thrown = engine.command(state, { type: "throw", id: target.id, throwType: engine.autoThrowType(state, target) }) || state.t > 2.5;
+      engine.step(state);
+      tick(false, i % 8 === 0);
+      if (state.phase === "yac" && state.t - state.yacStart > 0.4) break;
+    }
+    assert.ok(seen.drop && seen.throw && seen.catch, `${group}: saw ${JSON.stringify(seen)}`);
+  }
+});

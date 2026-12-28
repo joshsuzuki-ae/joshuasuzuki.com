@@ -92,7 +92,10 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
 // rising from the snap as his hands would. And where a throw leaves from:
 // in front of his eyes, so it is in the picture from the first frame.
 const EYE_HOLD = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
-const EYE_THROW = { out: 1.1, down: 0.2, side: 0.2, join: 0.25 };
+const EYE_THROW = { out: 2.6, down: 0.3, side: 0.3, join: 0.3 };
+// How large the ball may look from his own helmet, as its length over how
+// far it is from the lens: thrown, and coming back on the snap.
+const EYE_SIZE = { thrown: 0.11, snap: 0.24, held: 0.48 };
 const lookOf = new THREE.Vector3();
 export function eyeHold(state, camera, facing) {
   const f = Number.isFinite(facing) ? facing : Math.PI / 2;
@@ -101,13 +104,14 @@ export function eyeHold(state, camera, facing) {
   const c = camera.position;
   return [c.x + Math.cos(f) * EYE_HOLD.out, c.y + Math.sin(f) * EYE_HOLD.out, c.z - EYE_HOLD.down - low];
 }
-export function eyeThrow(camera) {
+export function eyeThrow(camera, out = EYE_THROW.out) {
   camera.getWorldDirection(lookOf);
   const c = camera.position;
   const l = Math.hypot(lookOf.x, lookOf.y) || 1;
   const rx = lookOf.y / l;
   const ry = -lookOf.x / l;
-  return [c.x + lookOf.x * EYE_THROW.out + rx * EYE_THROW.side, c.y + lookOf.y * EYE_THROW.out + ry * EYE_THROW.side, c.z + lookOf.z * EYE_THROW.out - EYE_THROW.down];
+  const k = out / EYE_THROW.out;
+  return [c.x + lookOf.x * out + rx * EYE_THROW.side * k, c.y + lookOf.y * out + ry * EYE_THROW.side * k, c.z + lookOf.z * out - EYE_THROW.down * k];
 }
 
 // A caught ball goes into his hands from where its flight ended, and stays
@@ -308,16 +312,19 @@ export function createBall(material) {
           if (snap && snap.fromEyes) {
             // From his own helmet it goes from in front of his eyes onto
             // its arc.
-            const from = eyeThrow(camera);
+            const c = camera.position;
+            // (A short throw leaves nearer, so it never starts past where
+            // it comes down.)
+            const reach = Math.min(EYE_THROW.out, 0.4 * Math.hypot(b.target.x - c.x, b.target.y - c.y));
+            const from = eyeThrow(camera, reach);
             out = smooth(clamp(since / Math.min(EYE_THROW.join, b.T * 0.5), 0, 1));
             x = from[0] + (x - from[0]) * out;
             y = from[1] + (y - from[1]) * out;
             z = from[2] + (z - from[2]) * out;
             // (Never nearer the lens than where it left.)
-            const c = camera.position;
             const d = Math.hypot(x - c.x, y - c.y, z - c.z);
-            if (d < EYE_THROW.out && d > 1e-6) {
-              const push = EYE_THROW.out / d;
+            if (d < reach && d > 1e-6) {
+              const push = reach / d;
               [x, y, z] = [c.x + (x - c.x) * push, c.y + (y - c.y) * push, c.z + (z - c.z) * push];
             }
           } else if (out < 1) {
@@ -337,8 +344,21 @@ export function createBall(material) {
       // (In a hand it is drawn smaller than in the air, and grows as it
       // leaves; a snap enters the hands smoothly from full size.)
       const heldK = inEyes ? 0.6 : 0.72;
-      const snapK = sn ? (sn.kind === "snap" ? 1 - (1 - heldK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1) : 1;
-      const s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
+      // (Held under the camera while he is left out of the picture, it is
+      // drawn a little smaller still.)
+      const standIn = inEyes && snap.standIn > 0 ? snap.standIn : 0;
+      const handK = heldK + (EYE_SIZE.held - heldK) * standIn;
+      const snapK = sn && sn.kind === "snap" ? 1 - (1 - handK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1;
+      let s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : handK);
+      if (flying && snap && snap.fromEyes) {
+        // Near the lens it is no bigger than a ball would look there; the
+        // size it is drawn at farther off comes in as it goes.
+        const c = camera.position;
+        s = Math.min(s, EYE_SIZE.thrown * Math.hypot(x - c.x, y - c.y, z - c.z));
+      } else if (inEyes && sn && sn.kind === "snap" && sn.under) {
+        const c = camera.position;
+        s = Math.min(s, Math.max(LENGTH * scale * handK, EYE_SIZE.snap * Math.hypot(x - c.x, y - c.y, z - c.z)));
+      }
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
       if (sn && sn.kind === "spot") {

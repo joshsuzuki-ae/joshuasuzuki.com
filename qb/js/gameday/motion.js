@@ -5855,6 +5855,14 @@ export function createMotion() {
       // from there.)
       if (ctx.state.phase === "presnap") r.under = p === ctx.state.qb && p.y > ctx.state.los - 2.2;
       const T = target(p, ctx, r, now);
+      // (His off arm goes round the front of his chest while he has the
+      // ball to throw: see rig.js.)
+      if (p === ctx.state.qb) {
+        const want = T.kind === "pocket" || T.kind === "load" || T.kind === "ride" ? 1 : 0;
+        const step = (ctx.playDt !== undefined && ctx.state.phase !== "presnap" ? Math.max(0, ctx.playDt) : dt) / 0.2;
+        r.roundChest = jump || ctx.snap || r.roundChest === undefined ? want : r.roundChest + clamp(want - r.roundChest, -step, step);
+        T.roundChest = r.roundChest;
+      }
       if (ctx.state.phase === "presnap") r.stanced = (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || p.pos === "TE") && (T.kind === "three" || T.kind === "two");
       T.walks = r.walks;
       T.face = r.face;
@@ -5966,6 +5974,7 @@ export function createMotion() {
       c.reach = (c.reach || 0) + (up > 0 ? Math.min(up, RISES * reachDt) : up);
       if (c.reach < 0.005) c.reach = 0;
       c.grip = T.grip;
+      if (T.roundChest !== undefined) c.roundChest = T.roundChest;
       c.role = T.role;
       c.engaged = T.engaged;
       c.handTarget = T.handTarget || null;

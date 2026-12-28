@@ -10020,6 +10020,12 @@ test("from his own helmet the ball is held under the camera and thrown from in f
     const from = { x: state.ballX, y: state.los - 0.055, z: 0.15, spotted: false };
     const snap = ball.update(state, hold, 1, cam, Math.PI / 2, 0, 0, null, { from, qbHeld: true, inEyes: true });
     assert.ok(snap && snap.snapping, "the under-center snap is drawn");
+    const looks = (at) => ball.group.children[0].scale.x / dist([at.x, at.y, at.z], cam.position.toArray());
+    for (let i = 0; i < 4; i++) {
+      m.engine.step(state);
+      const s = ball.update(state, eyeHold(state, cam, Math.PI / 2), 1, cam, Math.PI / 2, 0, 0, null, { from, qbHeld: true, inEyes: true });
+      if (s && s.snapping) assert.ok(looks(s) < 0.4, `the snap looks ${looks(s).toFixed(2)} of its distance long`);
+    }
     for (let i = 0; i < 100; i++) m.engine.step(state);
     m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
     for (let i = 0; i < 60 && state.ball.state !== "air"; i++) m.engine.step(state);
@@ -10030,6 +10036,13 @@ test("from his own helmet the ball is held under the camera and thrown from in f
     assert.ok(dist([out.x, out.y, out.z], e) < 0.1);
     const plain = ball.update(state, null, 1, cam, undefined, 0, 0, null, { from });
     assert.ok(dist([plain.x, plain.y, plain.z], e) > 0.1, "only from his eyes");
+    // Its first third of a second, drawn at first person's size.
+    for (let i = 0; i < 18 && state.ball.state === "air"; i++) {
+      const at = ball.update(state, null, 1.5, cam, undefined, 0, 0, null, { from, fromEyes: true });
+      if (i < 6) assert.ok(seen(at), `the throw is out of the picture ${i} frames after it left`);
+      assert.ok(looks(at) < 0.12, `the throw looks ${looks(at).toFixed(2)} of its distance long`);
+      m.engine.step(state);
+    }
   } finally {
     globalThis.document = prevDoc;
   }
