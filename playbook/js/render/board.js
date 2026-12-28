@@ -42,8 +42,9 @@ export function createBoard(canvas, spot) {
   // The depth the view is fitted to, or null for the usual one.
   let extent = null;
   const close = { zoom: 1, x: 0, y: 0 };
+  let away = false; // a play is running, so the close-up waits
   let burstAt = -1;
-  const fit = () => zoomViewport(fitViewport(vp, vp.W, vp.H, los, extent), close.zoom, close.x, close.y);
+  const fit = () => zoomViewport(fitViewport(vp, vp.W, vp.H, los, extent), away ? 1 : close.zoom, close.x, close.y);
   let trail = [];
   let trailOf = null;
 
@@ -407,10 +408,10 @@ export function createBoard(canvas, spot) {
     },
     // Fits the view to a play. `grow` only ever makes room, so the board holds
     // still while a play is being edited.
-    frame(spec, { wide = false, grow = false } = {}) {
+    frame(spec, { wide = false, grow = false, keep = false } = {}) {
       const next = { ...extentOf(spec), wide };
       if (grow && extent && extent.wide === wide) {
-        if (close.zoom > 1) {
+        if (close.zoom > 1 && !away) {
           extent.ahead = Math.max(next.ahead, extent.ahead);
           extent.back = Math.max(next.back, extent.back);
           return false;
@@ -422,13 +423,19 @@ export function createBoard(canvas, spot) {
       }
       const { scale, yMin, yMax } = vp;
       extent = next;
-      if (!grow) close.zoom = 1;
+      if (!grow && !keep) close.zoom = 1;
       fit();
       if (vp.scale === scale && vp.yMin === yMin && vp.yMax === yMax) return false;
       refit();
       return true;
     },
-    zoom: () => close.zoom,
+    zoom: () => (away ? 1 : close.zoom),
+    // A running play is watched whole. The close-up comes back afterwards.
+    stepBack(on) {
+      if (away === on) return;
+      away = on;
+      if (close.zoom > 1) refit();
+    },
     // Closes in around a point of the field, or goes back out at 1.
     zoomTo(zoom, x, y) {
       close.zoom = Math.max(1, Math.min(MOST_ZOOM, zoom));

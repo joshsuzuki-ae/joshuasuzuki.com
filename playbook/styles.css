@@ -826,6 +826,21 @@ input[type="range"] {
   flex: none;
 }
 .speed-home:empty { display: none; }
+.speed-side {
+  order: -2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 700 14px/1.2 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.speed-side .speed { flex: 1; }
+.speed-side .seg-btn { flex: 1; }
 .cov-select { width: 148px; flex: none; }
 .sit-def-hint {
   color: var(--muted);
@@ -1518,8 +1533,7 @@ input[type="range"] {
 }
 
 /* Narrower screens fold the defense settings into one menu. */
-@media (max-width: 1100px), (max-height: 520px) {
-  :root { --side: 300px; }
+@media (max-width: 1260px), (max-height: 520px) {
   .def-pop {
     display: none;
     position: absolute;
@@ -1548,6 +1562,10 @@ input[type="range"] {
   .def-close { display: inline-flex !important; flex: none; }
   .is-situation .def-open { display: inline-flex; }
   .def-open { min-width: 0; }
+}
+
+@media (max-width: 1100px), (max-height: 520px) {
+  :root { --side: 300px; }
   .stamp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .replay-time { display: none; }
   .dock .btn, .dock .toggle-chip { padding: 0 6px; }
@@ -1644,7 +1662,6 @@ input[type="range"] {
   [data-replay-controls] .dock-lead, [data-replay-controls] .dock-rest { flex: 1 1 100%; }
   [data-replay-controls] .dock-lead .btn { flex: 1; padding: 0 6px; }
   .app:not([data-mode="design"]) .dock { flex-wrap: wrap; }
-  .app:not([data-mode="design"]) .speed-home { display: none; }
   [data-replay-step] { display: none; }
   .app[data-mode="live"] [data-replay-step="1"] { display: inline-flex; }
   .coach-card { order: -1; }
@@ -1707,7 +1724,6 @@ input[type="range"] {
   [data-replay-controls] .dock-rest { gap: 4px; }
   .replay-play { min-width: 60px; padding: 0 6px; }
   .scrub-wrap { min-width: 60px; }
-  .app:not([data-mode="design"]) .speed-home { display: none; }
   .app:not([data-mode="design"]) .stage-wrap { top: 36px; }
   .result-banner, .result-banner.is-low { top: 0; height: 36px; }
   .rb-yards { padding-top: 8px; }

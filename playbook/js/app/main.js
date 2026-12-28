@@ -57,6 +57,7 @@ const dom = {
   speed: $(".speed"),
   speedHome: $("[data-speed-home]"),
   speedSlot: $("[data-speed-slot]"),
+  speedSide: $("[data-speed-side]"),
   ticks: $("[data-scrub-ticks]"),
   legend: $("[data-legend]"),
   coachCard: $("[data-coach-card]"),
@@ -196,8 +197,8 @@ function refresh() {
 }
 
 // The view fits the play when it opens and only grows while it is edited.
-function frameBoard(grow = false) {
-  board.frame(app.watchingCoach && app.coachSpec ? app.coachSpec : app.spec, { wide: app.wide, grow });
+function frameBoard(grow = false, keep = false) {
+  board.frame(app.watchingCoach && app.coachSpec ? app.coachSpec : app.spec, { wide: app.wide, grow, keep });
   syncZoom();
 }
 
@@ -341,6 +342,8 @@ function setMode(mode) {
   dom.replayRow.hidden = mode === "design";
   dom.hintBar.hidden = mode !== "design";
   for (const b of dom.zooms) setHidden(b, mode !== "design");
+  board.stepBack(mode !== "design");
+  syncZoom();
   setDefenseMenu(false);
   placeSpeed();
   syncCoach();
@@ -388,7 +391,7 @@ function toDesign() {
   app.run = null;
   app.live = null;
   app.playing = false;
-  if (coached) frameBoard();
+  if (coached) frameBoard(false, true);
   setMode("design");
   board.runChanged();
   redraw();
@@ -431,6 +434,8 @@ function rerunPlay() {
 function startRunWith(spec, opts) {
   app.run = createSandboxPlay(spec, opts);
   app.live = createLiveRun(app.run);
+  // Filled now, in case the play is held before its first frame.
+  liveScene(app.live, scene);
   app.playing = false;
   pointer.endPath();
   app.vertex = null;
@@ -628,7 +633,7 @@ situations = createSituationsUi({
   library,
   startCoachRun: (coachSpec, opts) => {
     dom.reveal.checked = app.showReveal;
-    frameBoard();
+    frameBoard(false, true);
     safely(() => startRunWith(coachSpec, opts));
   },
   syncHint,
@@ -655,7 +660,7 @@ function syncDefenseControls() {
 
 // ---- the settings folded away beside Run Play ------------------------------------
 
-const compact = window.matchMedia("(max-width: 1100px), (max-height: 520px)");
+const compact = window.matchMedia("(max-width: 1260px), (max-height: 520px)");
 
 function syncDefenseLabel() {
   const name = app.situationId ? "Speed" : compact.matches ? `${COVERAGES[app.coverage]?.name || "Defense"}${app.noFlags ? " · No flags" : ""}` : "More defense";
@@ -667,9 +672,12 @@ function setDefenseMenu(on) {
   dom.defOpen.setAttribute("aria-expanded", String(on));
 }
 
-// On small screens the speed sits with the other settings until a play runs.
+// On small screens the speed sits with the other settings until a play runs,
+// and then at the top of the panel, where the dock has no room for it.
 function placeSpeed() {
-  const home = compact.matches && app.mode === "design" ? dom.speedSlot : dom.speedHome;
+  const side = compact.matches && app.mode !== "design";
+  const home = side ? dom.speedSide : compact.matches ? dom.speedSlot : dom.speedHome;
+  setHidden(dom.speedSide, !side);
   if (dom.speed.parentNode !== home) home.append(dom.speed);
   syncDefenseLabel();
 }
@@ -752,6 +760,7 @@ function onKey(ev) {
   } else if (design && pointer.isDrawing() && (ev.key === "Enter" || ev.key === "Escape")) {
     if (ownsKey(ev.target)) return;
     pointer.endPath();
+    frameBoard(true);
     select();
   } else if (design && app.pitch && ev.key === "Escape") {
     app.pitch = null;

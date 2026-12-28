@@ -1292,6 +1292,31 @@ test("Board: the view holds every point of a play, also past the end line, and z
   }
 });
 
+test("Board: a zoomed-in board shows the whole play while it runs and comes back to the close-up", (t) => {
+  const { board } = openPointer(t, 390, 290);
+  const [spec, other] = starterPlays();
+  board.frame(spec);
+  const fitted = board.vp.scale;
+  board.zoomTo(1.8, BALL_X - 12, LOS + 2);
+  const near = { scale: board.vp.scale, ox: board.vp.ox, yMin: board.vp.yMin };
+  board.stepBack(true);
+  assert.equal(board.vp.scale, fitted);
+  assert.equal(board.zoom(), 1);
+  board.frame(other, { keep: true });
+  board.frame(spec, { keep: true });
+  board.stepBack(false);
+  assert.deepEqual({ scale: board.vp.scale, ox: board.vp.ox, yMin: board.vp.yMin }, near);
+});
+
+test("Page: the script and the styles fold the defense settings away at the same width", () => {
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+  const query = /const compact = window\.matchMedia\("([^"]+)"\)/.exec(read("playbook/js/app/main.js"))[1];
+  const css = read("playbook/styles.css");
+  const at = css.indexOf(`@media ${query} {`);
+  assert.ok(at > 0);
+  assert.match(css.slice(at, css.indexOf("\n}", at)), /\.def-pop\.is-open/);
+});
+
 test("Board: tags keep off each other and inside the board", () => {
   const layout = createLayout({ W: 400, H: 300 });
   take(layout, 390, 150, 20);
