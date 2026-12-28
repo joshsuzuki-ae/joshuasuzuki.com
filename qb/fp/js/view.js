@@ -475,7 +475,7 @@ export function skyFrame(aspect) {
 // The replay of a finished play on an upright screen. The whole width of the
 // field leaves the men specks there, so this camera frames the width the play
 // used (`half` yards either side at the least and most) and drifts after the ball.
-export const FILM = Object.freeze({ least: 11.5, most: 15, fov: 62, rise: 0.92, below: 0.2, follow: 0.6 });
+export const FILM = Object.freeze({ least: 11, most: 14, fov: 60, rise: 0.9, below: 0.3, follow: 0.7 });
 
 // The part of the field a recorded play used, from the flow's frames: each
 // holds seven numbers a man (x and y first) and ends with the ball's x, y, z,
@@ -556,7 +556,7 @@ function skyGoal(s, ctx, out) {
   out.yaw = DOWNFIELD;
   out.pitch = clamp(Math.atan2(-out.z, Math.max(14, targetY - camY)), f.wider > 1 ? -1.1 : -0.78, -0.44);
   // Room under the backfield for the result slab: `ctx.under` is the share of the picture's height it covers.
-  if (ctx.under > 0) out.pitch -= Math.atan(clamp((ctx.under - 0.1) * 1.1, 0, 0.3) * Math.tan((f.fov * DEG) / 2));
+  if (ctx.under > 0) out.pitch -= Math.atan(clamp((ctx.under - 0.08) * 1.3, 0, 0.32) * Math.tan((f.fov * DEG) / 2));
   out.roll = 0;
   out.fov = f.fov;
   out.k = 6;
@@ -1351,13 +1351,28 @@ export function uprightness(aspect) {
   return aspect > 0 ? clamp((0.95 - aspect) / 0.4, 0, 1) : 0;
 }
 
-// Radians added to his pitch on an upright screen.
-export const UPRIGHT_FRAME = { line: -0.1, live: 0.06, over: 0.1 };
+// Radians added to his pitch on an upright screen: less sky at the line.
+export const UPRIGHT_FRAME = { line: -0.12, live: 0 };
 
 // Half the width of what he sees in the pocket, in radians.
 export function halfAcross(aspect) {
   const a = aspect > 0 ? aspect : 16 / 9;
   return Math.atan(Math.tan((lensFor(FOV.live, a) * DEG) / 2) * a);
+}
+
+// The point `far` yards along a man's route.
+function alongRoute(p, far) {
+  let x = p.x;
+  let y = p.y;
+  const pts = (p.route && p.route.pts) || [];
+  for (let i = (p.route && p.route.idx) || 0; i < pts.length && far > 0; i++) {
+    const d = Math.hypot(pts[i].x - x, pts[i].y - y);
+    if (d >= far) return { x: x + ((pts[i].x - x) * far) / d, y: y + ((pts[i].y - y) * far) / d };
+    far -= d;
+    x = pts[i].x;
+    y = pts[i].y;
+  }
+  return { x, y };
 }
 
 // Which way a snap opens (radians off downfield), from the play's own
@@ -1368,20 +1383,17 @@ export function openingYaw(s, aspect) {
   if (!s || !s.reads || !s.reads.length || !s.qb || s.noPass) return 0;
   const men = s.reads.map((r) => s.byId[r.id]).filter((p) => p && eligible(s, p));
   if (!men.length) return 0;
-  const fromY = Math.min(s.qb.y, s.los - 6);
+  const fromY = Math.min(s.qb.y, s.los - 6.5);
   const bearing = (p) => {
-    const pts = p.route && p.route.pts;
-    const end = pts && pts.length ? pts[pts.length - 1] : p;
-    const x = p.x + (end.x - p.x) * 0.35;
-    const y = Math.max(s.los + 6, p.y + (end.y - p.y) * 0.35);
-    return angleDiff(DOWNFIELD, Math.atan2(y - fromY, x - s.qb.x));
+    const q = alongRoute(p, 7);
+    return angleDiff(DOWNFIELD, Math.atan2(Math.max(fromY + 5, q.y) - fromY, q.x - s.qb.x));
   };
   const half = halfAcross(aspect);
   const a = bearing(men[0]);
   if (uprightness(aspect) > 0.5) {
     const b = men[1] ? bearing(men[1]) : a;
-    const want = Math.abs(a - b) <= half * 1.5 ? (a + b) / 2 : a * 0.85;
-    return Math.abs(want) < 0.08 ? 0 : clamp(want, -0.9, 0.9);
+    const want = Math.abs(a - b) <= half * 1.4 ? (a + b) / 2 : a;
+    return Math.abs(want) < 0.1 ? 0 : clamp(want, -1.1, 1.1);
   }
   const c = CONCEPTS[s.concept];
   const quick = (s.drop && s.drop.rpo) || (c && c.family === "screen");
@@ -1418,3 +1430,14 @@ export function carrierBlocked(s, cam) {
 
 // Pressure from straight ahead is felt on both edges.
 export const frontalRush = (view, bearing) => Math.abs(angleDiff(view.yaw, bearing)) < 0.35;
+
+// A thrown ball is drawn half again its size so it can be followed. It grows
+// into that over the first part of its flight and is true size again as it arrives.
+export function flightScale(s, ahead = 0) {
+  const b = s && s.ball;
+  if (!b || b.state !== "air") return 1;
+  if (!(b.T > 0) || !Number.isFinite(b.releaseT)) return 1.5;
+  const t = s.t + ahead - b.releaseT;
+  const ramp = Math.min(0.25, b.T / 3);
+  return 1 + 0.5 * smooth(t / ramp) * smooth((b.T - t) / ramp);
+}

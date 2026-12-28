@@ -1927,7 +1927,19 @@ a.btn {
 
 .fp-play.wide {
   z-index: 7;
+  bottom: calc(var(--fp-bot, 48px) + var(--edge) + 8px);
   width: min(480px, calc(100vw - 24px));
+}
+
+.fp-stage:has(.fp-play.wide:not([hidden])) .radio {
+  visibility: hidden;
+}
+
+/* The call sits beside the card where centering it would run into the card. */
+@media (min-width: 1101px) and (min-height: 581px) {
+  .fp-stage:has(.fp-play:not([hidden])) .radio {
+    left: max(50%, calc(var(--edge) + 288px + 16px + 260px));
+  }
 }
 
 @keyframes fp-play-in {
@@ -2118,7 +2130,7 @@ a.btn {
 
 @media (max-width: 820px) {
   .fp-play {
-    width: min(272px, calc(100vw - 24px));
+    width: min(256px, calc(100vw - 24px));
   }
 }
 
@@ -3023,10 +3035,17 @@ a.btn {
 
 /* ------------------------------------------------------------ narrow screens */
 @media (max-width: 760px) {
-  .fp-all22-top {
-    flex-wrap: wrap;
-    display: grid;
+  .fp-all22 {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .fp-all22-top {
+    display: contents;
+  }
+
+  .fp-all22-scrub,
+  .fp-all22-sit {
+    grid-column: 1 / -1;
   }
 
   .fp-all22-grade {
@@ -3043,7 +3062,8 @@ a.btn {
 
   .fp-all22-say {
     grid-column: 1 / -1;
-    padding: 8px 10px;
+    padding: 6px 10px;
+    border-top: 3px solid var(--us-trim, var(--paper));
   }
 
   .fp-all22-grade + .fp-all22-say {
@@ -3056,8 +3076,7 @@ a.btn {
 
   .fp-all22-why {
     font-size: 13px;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    line-height: 1.25;
   }
 
   .fp-all22-outcome {
@@ -3173,6 +3192,18 @@ a.btn {
 
   .fp .radio .radio-text {
     font-size: 18px;
+  }
+}
+
+/* With the breakdown open the slab keeps to the open field and leaves the reason to the panel. */
+@media (min-width: 761px) and (min-height: 521px) {
+  .fp-stage:has(.fp-side:not([hidden])) .fp-all22 {
+    left: calc((100% - min(372px, 36vw) - var(--edge)) / 2);
+    width: min(880px, calc(100% - min(372px, 36vw) - var(--edge) * 3));
+  }
+
+  .fp-stage:has(.fp-side:not([hidden])) .fp-all22-why {
+    display: none;
   }
 }
 

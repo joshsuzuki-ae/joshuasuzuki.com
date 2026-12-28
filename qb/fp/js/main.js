@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, UPRIGHT_FRAME, playFootprint, carrierBlocked, frontalRush } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, UPRIGHT_FRAME, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -1793,7 +1793,7 @@ function syncPlayCard() {
       },
       onHear: hear ? hearCall : null,
       expanded,
-      size: expanded ? 1 : 1.3,
+      size: expanded ? 1.1 : 1.35,
     })
   );
 }
@@ -1912,7 +1912,7 @@ function syncPanelScroll() {
   if (!panel.hidden && stage.clientWidth) {
     const r = panel.getBoundingClientRect();
     if (r.width < stage.clientWidth * 0.6) sideRoom.x = (stage.clientWidth - r.left) / stage.clientWidth;
-    else sideRoom.y = Math.min(0.6, (stage.clientHeight - r.top) / stage.clientHeight);
+    else sideRoom.y = Math.min(0.45, Math.max(0, (r.height + 8) / stage.clientHeight));
   }
   if (panel.hidden) {
     panelMoreBtn.hidden = true;
@@ -3445,7 +3445,9 @@ function menuLead() {
   const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
   if (g && !bookChanged) return { ...five, say: `Snap ${Math.min(g.index + 1, g.total)} of ${g.total}${g.snaps.length ? ` · ${passerRating(g.stats).toFixed(1)} rating` : ""}`, act: "Resume", go: () => closeOverlay() };
   if (saved) return { ...five, say: `You're on snap ${saved.index + 1} of ${saved.total}`, act: "Resume" };
-  if (g || (today && !today.done)) return { ...five, say: "New playbook: this starts a new five.", act: "Start" };
+  const other = prefs.dailyResume && prefs.dailyResume[dateKey];
+  if (g || (today && !today.done && other && other.playbook !== flow.currentBook())) return { ...five, say: "New playbook: this starts a new five.", act: "Start" };
+  if (today && !today.done) return { ...five, say: "Start today's five again.", act: "Start" };
   if (today) return { ...five, say: today.grade != null ? `Your grade today: ${today.grade.toFixed(1)}` : "Played today", act: "Play again" };
   const { home, away } = themeFor(previewGame());
   return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
@@ -3850,7 +3852,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       eyes: ss.state.qb.id,
       hide: hidden.size ? hidden : undefined,
       lines: showLines(),
-      ballScale: ss.state.ball.state === "air" ? 1.5 : 1,
+      ballScale: ss.state.ball.state === "air" ? 1 + 0.5 * Math.sin(Math.PI * clamp((ss.t - 0.34) / 0.16, 0, 1)) : 1,
     });
     if (!preview && app.state && playersReady()) firstFrameState = app.state;
     ss.firstFrame = false;
@@ -3947,7 +3949,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art, coach: preview && !!previewAim.y });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y });
   } finally {
     restoreNearLens(nearShifts);
   }
