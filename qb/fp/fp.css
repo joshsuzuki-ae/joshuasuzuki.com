@@ -2575,7 +2575,7 @@ a.btn {
 
 .fp.touch .fp-play {
   left: max(12px, env(safe-area-inset-left));
-  bottom: calc(var(--fp-bot, 48px) + 20px);
+  bottom: calc(var(--fp-bot, 48px) + var(--edge) + 8px);
 }
 
 .fp.touch .fp-play-close,
