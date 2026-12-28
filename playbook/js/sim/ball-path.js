@@ -811,6 +811,13 @@ function moveBall(state, dt, hands) {
         return hands.finishPlay(state, { kind: "penalty", yards: -pen.yards, penalty: pen, penalties: [pen], note: `FLAG: ${pen.rule} (${pen.yards} yds) — ${pen.summary}` });
       }
       w.forward += 1;
+      // The one forward pass of the play: only an eligible man may catch it.
+      const touch = got === "caught" && !state.noFlags ? checkLivePassLegality(state, { passer: null, targetY: state.los, catcherId: to.id }) : null;
+      if (touch) {
+        state.penalty = touch;
+        state.events.push({ t: state.t, kind: "penalty", rule: touch.rule, summary: touch.summary });
+        return hands.finishPlay(state, { kind: "penalty", yards: -touch.yards, penalty: touch, penalties: [touch], note: `FLAG: ${touch.rule} (${touch.yards} yds) — ${touch.summary}` });
+      }
       if (got !== "caught") {
         state.ball.state = "dead";
         return hands.finishPlay(state, { kind: "incomplete", yards: 0, by: null, why: "dropped", note: `Incomplete: ${f.step.actor.label} threw it forward to ${to.label}, who couldn't hold on.` });
@@ -845,14 +852,16 @@ function chase(state, dt, hands) {
   const signed = `${yards >= 0 ? "+" : ""}${yards.toFixed(1)}`;
   const story = tell(state);
   const log = (e) => w.log.push({ t: Math.round(state.t * 100) / 100, kind: "recovered", ...e });
+  // After a catch it is still a completion, as endOfWay scores it.
+  const kept = w.caught ? "complete" : "run";
   if (got.out) {
     log({ to: "nobody", side: "O" });
-    return hands.finishPlay(state, { kind: "run", yards, oob: true, note: `${story}, and it rolls out of bounds. The offense keeps it at ${signed} yds.` });
+    return hands.finishPlay(state, { kind: kept, yards, oob: true, note: `${story}, and it rolls out of bounds. The offense keeps it at ${signed} yds.` });
   }
   const { by } = got;
   log({ to: by.side === "O" ? by.label : by.role, toId: by.id, side: by.side });
   if (by.side === "D") return hands.finishPlay(state, { kind: "fumble", yards, turnover: true, by: by.id, note: `${story}. ${by.role} RECOVERS IT for the defense!` });
-  if (!got.scoop) return hands.finishPlay(state, { kind: "run", yards, carrierId: by.id, note: `${story}. ${by.label} falls on it for ${signed} yds.` });
+  if (!got.scoop) return hands.finishPlay(state, { kind: kept, yards, carrierId: by.id, note: `${story}. ${by.label} falls on it for ${signed} yds.` });
   // Picked up on the run: from here it is every man for himself.
   goLate(state);
   w.cursor = w.steps.length;

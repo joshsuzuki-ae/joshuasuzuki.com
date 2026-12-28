@@ -10,7 +10,7 @@ import { createSandboxPlay, DT, runSandboxPlay, stepSandboxPlay } from "../playb
 import { addStep, changeTo, describeBall, dropDot, hasSteps, holdersOf, isStep, MAX_STEPS, mirrorRead, nearestOn, passOf, pointOn, READS, redrawerOf, removeStep, rpoOf, sendTo, setMode, setRead, spotOf, stepsOf, tidySteps } from "../playbook/js/sim/ball-steps.js";
 import { troubleWith } from "../playbook/js/sim/option-check.js";
 import { whatHeSaw, whyIncomplete } from "../playbook/js/app/film-words.js";
-import { isOut, joinReads, matchPlayType, readFirst, setReads, setRpo } from "../playbook/js/app/assign.js";
+import { giveBall, isOut, joinReads, matchPlayType, readFirst, setReads, setRpo } from "../playbook/js/app/assign.js";
 
 const NAMES = ["Flea Flicker", "Hook and Ladder", "Zone Read", "Speed Option", "RPO"];
 const starter = (name) => clonePlay(starterPlays().find((p) => p.name.includes(name)));
@@ -1021,4 +1021,50 @@ test("Film: a pass nobody caught says why, once", () => {
     }
   }
   assert.ok(seen.size >= 4, [...seen].join(" | "));
+});
+
+const byId = (id) => clonePlay(starterPlays().find((p) => p.id === id));
+const labOpts = (seed, more = {}) => ({ coverage: "cover3", defPersonnel: "auto", runCred: 0.5, los: 30, noFlags: false, seed, down: 1, togo: 10, recordTape: false, ...more });
+
+test("Rules: a forward pitch caught by an ineligible man is illegal touching", () => {
+  const play = byId("starter_inside_zone");
+  const rb = play.players.find((p) => p.label === "RB");
+  giveBall(play, rb, [{ dx: 4, dy: -1 }, { dx: 6, dy: 9 }]);
+  const { step } = addStep(play, { actorId: idOf(play, "QB"), toId: rb.id, at: 0, toAt: 1 });
+  setMode(play, step, "pitch");
+  tidySteps(play);
+  const fine = runSandboxPlay(play, labOpts(1002));
+  assert.equal(fine.way.forward, 1);
+  assert.equal(fine.result.kind, "run");
+  rb.num = 60;
+  const flagged = runSandboxPlay(play, labOpts(1002));
+  assert.equal(flagged.result.kind, "penalty");
+  assert.equal(flagged.result.penalty.code, "illegalTouching");
+  assert.notEqual(runSandboxPlay(play, labOpts(1002, { noFlags: true })).result.kind, "penalty");
+});
+
+test("Rules: an RPO to an ineligible receiver is illegal before the snap", () => {
+  const play = byId("starter_rpo_slant");
+  assert.ok(checkPlayLegality(play).legal);
+  const to = play.players.find((p) => p.id === rpoOf(play).toId);
+  to.num = 60;
+  assert.ok(checkPlayLegality(play).errors.some((e) => e.code === "ineligibleNumberRoute"));
+  // The same man on a plain run is no foul.
+  play.ballGraph.nodes = play.ballGraph.nodes.filter((n) => n.kind !== "pass");
+  assert.ok(!checkPlayLegality(play).errors.some((e) => e.code === "ineligibleNumberRoute"));
+
+  const covered = byId("starter_rpo_slant");
+  const z = covered.players.find((p) => p.label === "Z");
+  Object.assign(z.align, { dx: 15, dy: -0.35, onLos: true });
+  setRpo(covered, idOf(covered, "Y"));
+  tidySteps(covered);
+  const lg = checkPlayLegality(covered);
+  assert.ok(lg.playerStatus[idOf(covered, "Y")].covered);
+  assert.ok(lg.errors.some((e) => e.code === "coveredReceiverRoute"));
+});
+
+test("A lateral the offense recovers after a catch is still a completion", () => {
+  const r = runSandboxPlay(byId("starter_hook_and_ladder"), labOpts(1014));
+  assert.ok(r.way.caught && kinds(r).includes("recovered"), r.result.note);
+  assert.equal(r.result.kind, "complete");
 });

@@ -87,6 +87,14 @@ export function readClockInfo(state, rd, clockCtx) {
   );
 }
 
+// The last play of the half: throwing it away leaves no next snap, and
+// neither does any read short of a score, so no throw can be faulted for
+// running the clock out.
+function finalPlay(clockCtx, infos = []) {
+  if (!clockAssessment(clockCtx.series, { kind: "away", playTime: PLAY_TIME.pass }, clockCtx.goal).noNextSnap) return false;
+  return infos.every((info) => info.noNextSnap || info.playsNeeded === 0);
+}
+
 function reliableIcer(rd, info) {
   return !!(info && info.icesGame && (1 - (rd.comp ?? 0)) < RUN_OUT_HIGH_STOP);
 }
@@ -114,6 +122,38 @@ export function clockKeyView(state, an, baseView) {
   const infoMap = new Map();
   for (const rd of an.reads) infoMap.set(rd, readClockInfo(state, rd, clockCtx));
   const faultMap = new Map();
+
+  if (regime.mode === "hurry" && finalPlay(clockCtx, [...infoMap.values()])) {
+    // Only a score helps now: a read that gets there, else the deepest
+    // credible shot.
+    const credible = an.reads.filter((rd) => rd.int < SOUND_INT && caughtEnough(rd));
+    const scores = (rd) => !infoMap.get(rd).noNextSnap;
+    const scorers = credible.filter(scores).sort((a, b) => b.value - a.value);
+    const deepest = [...credible].sort((a, b) => (b.air ?? 0) - (a.air ?? 0))[0];
+    const kept = baseView.answers.filter(scores);
+    const answers = kept.length ? kept : scorers.length ? [scorers[0]] : deepest ? [deepest] : [];
+    const lead = answers[0] || baseView.lead;
+    const tag = (rd) => {
+      if (answers.includes(rd)) return "B";
+      if (baseView.tag(rd) === "T") return "T";
+      if (!answers.length || !credible.includes(rd)) return "C";
+      return scores(rd) || (!scores(lead) && rd.value >= SOUND_SHARE * lead.value) ? "A" : "C";
+    };
+    return {
+      answers,
+      lead,
+      isAnswer: (rd) => !!rd && answers.includes(rd),
+      tag,
+      top: answers.reduce((m, rd) => (!m || readWorth(state, rd).value > readWorth(state, m).value ? rd : m), null) || lead,
+      last: answers.reduce((m, rd) => (!m || rd.idealT > m.idealT ? rd : m), null) || lead,
+      credited: (rd) => tag(rd) === "B" || tag(rd) === "A",
+      clockMode: regime.mode,
+      clockInfo: (rd) => infoMap.get(rd) || null,
+      clockFault: () => null,
+      clockNoAnswer: false,
+      clockFinal: true,
+    };
+  }
 
   if (regime.mode === "hurry") {
     const legal = an.reads.filter((rd) => {
@@ -156,7 +196,9 @@ export function clockKeyView(state, an, baseView) {
     const tag = (rd) => {
       if (faultMap.has(rd)) return baseView.tag(rd) === "T" ? "T" : "C";
       if (answers.includes(rd)) return "B";
-      if (clockNoAnswer) return "C";
+      // The best of what was left is graded as that (0 at most), as on any
+      // key with no answer.
+      if (clockNoAnswer) return rd === lead && soundEligible.includes(rd) ? "B" : "C";
       if (baseView.tag(rd) === "T") return "T";
       return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
     };
@@ -165,7 +207,7 @@ export function clockKeyView(state, an, baseView) {
     return {
       answers,
       lead,
-      isAnswer,
+      isAnswer: clockNoAnswer ? (rd) => !!rd && rd === lead && soundEligible.includes(rd) : isAnswer,
       tag,
       top,
       last,
@@ -244,6 +286,7 @@ export function applyClockDecision(state, play, ctx, out) {
   const view = ctx.view;
   const hint = answerHint(state, view);
   const noTimeouts = (series.timeouts ?? 0) === 0;
+  const lastPlay = regime.mode === "hurry" && (view && view.clockMode ? !!view.clockFinal : finalPlay(clockCtx));
 
   if (ctx.kind === "delay") {
     const inTwoMin = (series.quarter === 2 || series.quarter === 4) && (series.twoMinute || series.clock <= 120);
@@ -281,6 +324,9 @@ export function applyClockDecision(state, play, ctx, out) {
       }
       return play;
     }
+    if (lastPlay) {
+      return out(Math.min(play.value, -1), `Threw it away on the last play with ${clockText(series.clock)} left. Give a receiver a chance.`);
+    }
     if (regime.mode === "hurry" && view && view.clockNoAnswer) {
       return out(0, "No clock-legal answer: throwing it away stops the clock for the next down.");
     }
@@ -293,7 +339,7 @@ export function applyClockDecision(state, play, ctx, out) {
     let info = rd && view && view.clockInfo ? view.clockInfo(rd) : null;
 
     // Unkeyed throw (e.g., off-schedule scramble throw): evaluate target route pre-dice.
-    if (!rd && state.throwInfo && state.throwInfo.targetId) {
+    if (!rd && state.throwInfo && state.throwInfo.targetId && !lastPlay) {
       const p = state.byId && state.byId[state.throwInfo.targetId];
       const aimY = state.ball && state.ball.aim ? state.ball.aim.y : p ? p.y : state.los;
       const proj = { id: state.throwInfo.targetId, air: Math.max(0, aimY - state.los), comp: 0.5, idealT: state.throwInfo.t ?? 2.0 };
@@ -356,7 +402,7 @@ export function applyClockDecision(state, play, ctx, out) {
           if (actual.runningAfter && info && info.oobStops) {
             return out(play.value, `${play.why} Tackled in bounds: the clock keeps running with ${clk} left.`);
           }
-        } else if (outOfBoundsStops(series) && play.value >= 0) {
+        } else if (outOfBoundsStops(series) && play.value >= 0 && !(view && view.clockFinal)) {
           return out(play.value, `${play.why} Out of bounds stops the clock.`);
         }
       } else if (regime.mode === "run-out" && res.oob && outOfBoundsStops(series)) {

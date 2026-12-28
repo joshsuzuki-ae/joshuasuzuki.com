@@ -167,12 +167,16 @@ export function compileCustomRoute(player, routeSpec, ballX, los) {
     const action = pt.action || "run";
     const x = clamp(ballX + pt.dx, 1.4, FIELD_WIDTH - 1.4);
     const y = clamp(los + pt.dy, 1, END_LINE_OPP - 1.2);
+    // A route that ends heading back toward the passer (a curl, a comeback)
+    // settles at its last point.
+    const fromY = i > 0 ? clamp(los + rawPts[i - 1].dy, 1, END_LINE_OPP - 1.2) : player.y;
+    const comesBack = isLast && y < fromY;
     return {
       x,
       y,
       pace: clamp(Number(pt.pace) || 1.0, 0.55, 1.0),
       action,
-      stop: action === "sit" || (isLast && action === "sit"),
+      stop: action === "sit" || comesBack,
       settleVsZone: action === "sit",
       stemFake: action === "stemFake",
       cut: action === "cut",
@@ -226,7 +230,8 @@ function settlePoint(state, wp, rec) {
   }
   return {
     x: clamp(sx, 2.0, FIELD_WIDTH - 2.0),
-    y: clamp(sy, state.los + 1.0, END_LINE_OPP - 1.5),
+    // (A spot drawn nearer than that, or behind the line, is kept.)
+    y: clamp(sy, Math.min(wp.y, state.los + 1.0), END_LINE_OPP - 1.5),
   };
 }
 

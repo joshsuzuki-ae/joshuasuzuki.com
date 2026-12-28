@@ -1,7 +1,7 @@
 // NFL Rule Legality Checker (live Designer validator + pre-snap & live referee).
 // Pure simulation logic — zero DOM dependencies, uses qb/js/sim/math.js only.
 import { hypot } from "../../../qb/js/sim/math.js";
-import { drawnWrong, hasSteps, isStep } from "./ball-steps.js";
+import { drawnWrong, hasSteps, isStep, rpoOf } from "./ball-steps.js";
 
 export const LOS_BAND = 0.95; // yards behind LOS that still counts as "on the line"
 export const SHIFT_SET_MIN = 1.0; // NFL Rule 7-4-7: 1 full second set after a shift
@@ -151,6 +151,8 @@ export function checkPlayLegality(spec) {
     }
   }
 
+  // On a run only the man an RPO throws to can catch a forward pass.
+  const rpo = rpoOf(spec);
   for (const p of players) {
     const st = playerStatus[p.id];
     const linemanNum = isLinemanNumber(p.num);
@@ -177,8 +179,9 @@ export function checkPlayLegality(spec) {
     const assign = spec.assignments?.[p.id];
     const routePts = assign?.role === "route" && assign.route?.pts ? assign.route.pts : [];
     const maxRouteDy = routePts.length ? Math.max(...routePts.map((pt) => pt.dy)) : 0;
+    const canCatch = spec.playType !== "run" || rpo?.toId === p.id;
     if (st.covered) {
-      if (assign?.role === "route" && maxRouteDy > IMD_LIMIT && spec.playType !== "run") {
+      if (assign?.role === "route" && maxRouteDy > IMD_LIMIT && canCatch) {
         addError(
           "coveredReceiverRoute",
           "Illegal Formation / Ineligible Downfield",
@@ -194,7 +197,7 @@ export function checkPlayLegality(spec) {
           [p.id]
         );
       }
-    } else if (!st.eligible && assign?.role === "route" && maxRouteDy > IMD_LIMIT && spec.playType !== "run") {
+    } else if (!st.eligible && assign?.role === "route" && maxRouteDy > IMD_LIMIT && canCatch) {
       if (linemanNum && !p.reportedEligible) {
         addError(
           "ineligibleNumberRoute",

@@ -377,3 +377,51 @@ test("stopClock holds the sideline paint and steps out of bounds, while clock cr
   assert.match(tackledInBounds.why, /tackled in bounds.*clock runs out/i, "clock-expiring in-bounds tackle never reads as a clean clock play");
   assert.match(steppedOut.why, /out of bounds stops the clock/i, "OOB finish notes the clock stop");
 });
+
+test("on the last play no throw is faulted for the clock, the deepest credible shot leads, and a throwaway costs", () => {
+  const reads = [
+    { id: "o_RB", route: "checkdown", routeName: "Checkdown", air: 3, oob: false, value: 0.8, comp: 0.9 },
+    { id: "o_X", route: "dig", routeName: "Dig", air: 15, oob: false, value: 0.6, comp: 0.7 },
+    { id: "o_Z", route: "go", routeName: "Go", air: 35, oob: true, value: -0.4, comp: 0.1 },
+  ];
+  let n = 0;
+  for (const clock of [0.5, 1, 2, 3, 4]) for (const timeouts of [0, 2]) for (const them of [23, 27]) {
+    const clockCtx = ctxFor({ quarter: 4, clock, los: 40, down: 2, togo: 8, us: 20, them, timeouts, twoMinute: true });
+    const at = { los: 40, down: 2, togo: 8, reads, clockCtx };
+    const g = gradeSnap(makeSnap({ ...at, throwTo: "o_X", result: { kind: "complete", yards: 15, t: 4 } }));
+    assert.equal(g.best.id, "o_X");
+    assert.ok(g.play > 0, g.why);
+    for (const r of reads) assert.doesNotMatch(gradeSnap(makeSnap({ ...at, throwTo: r.id, result: { kind: "incomplete", why: "dropped", yards: 0, t: 3 } })).why, /no time for another snap|Throw it away/);
+    for (const pressure of ["clean", "hot"]) {
+      const away = gradeSnap(makeSnap({ ...at, throwaway: true, pressure, result: { kind: "incomplete", why: "throwaway", yards: 0, t: 2 } }));
+      assert.equal(away.play, -1);
+      assert.match(away.why, /last play/);
+      assert.doesNotMatch(`${away.why} ${away.notes.join(" ")}`, /next down|Smart throwaway/);
+    }
+    n++;
+  }
+  assert.equal(n, 20);
+  // A read into the end zone leads over a more valuable one that falls short.
+  const clockCtx = ctxFor({ quarter: 4, clock: 3, los: 88, down: 2, togo: 8, us: 20, them: 27, timeouts: 0, twoMinute: true });
+  assert.equal(gradeSnap(makeSnap({ los: 88, down: 2, togo: 8, reads, clockCtx, throwTo: "o_X" })).best.id, "o_X");
+});
+
+test("with no clock answer the best of what was left grades 0 and is never named as its own better read", () => {
+  for (const clock of [8, 10, 12, 14, 16]) for (const value of [0.05, 0.15, 0.2]) for (const comp of [0.2, 0.6, 1]) {
+    const clockCtx = ctxFor({ quarter: 4, clock, los: 60, down: 1, togo: 10, us: 16, them: 23, timeouts: 0, twoMinute: true });
+    const reads = [
+      { id: "o_X", route: "dig", routeName: "Dig", air: 12, oob: false, value: 0.8, comp: 0.8 },
+      { id: "o_H", route: "out", routeName: "Out", air: 11, oob: true, value, comp },
+    ];
+    for (const result of [{ kind: "complete", yards: 11, oob: true, t: 3 }, { kind: "incomplete", why: "dropped", yards: 0, t: 3 }]) {
+      const g = gradeSnap(makeSnap({ los: 60, reads, clockCtx, throwTo: "o_H", result }));
+      assert.ok(g.best.none && g.best.id === "o_H");
+      assert.doesNotMatch(g.why, /H was the better read/);
+      if (comp >= 0.5) {
+        assert.equal(g.play, 0, g.why);
+        assert.match(g.why, /H was the best of what was left/);
+        assert.equal(g.gradedAsRead, null);
+      } else assert.equal(g.play, -0.5);
+    }
+  }
+});

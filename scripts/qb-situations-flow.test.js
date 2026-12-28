@@ -9,7 +9,7 @@ import { callProfile, createSituationsController } from "../qb/js/app/situations
 import { situationClockTools, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
 import { situationList } from "../qb/js/broadcast.js";
 import { ALL as SITUATION_ROWS, GROUPS as SITUATION_GROUPS } from "../qb/js/situation-words.js";
-import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
+import { SITUATIONS, startSituation, resolveOpponentPossession } from "../qb/js/sim/situations.js";
 import { applyPlay, playDuration } from "../qb/js/sim/series.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
 import { FORMATIONS, CONCEPTS, conceptRoutes, fitPlayName, sheetCall } from "../qb/js/sim/offense.js";
@@ -1407,4 +1407,167 @@ test("Daily Five play selection and snap count are untouched when situationCall/
     assert.equal("snapCount" in setup, false, "Daily snapSetup omits snapCount");
     assert.equal("motion" in setup, false, "Daily snapSetup omits motion");
   }
+});
+
+// A situation with no answer keys, and helpers to stage and end a snap.
+function staged(id, { book = "shanahan", seed = "audit", huddleStyle = "standard" } = {}) {
+  const h = makeHarness({ skipAnalyze: true });
+  h.prefs.huddleStyle = huddleStyle;
+  const game = h.sitCtrl.start(id, { seed, playbook: book, asyncAnalyze: false });
+  const ser = () => game.sitGame.series;
+  const tick = (sec, until = () => false) => {
+    for (let i = 0; i < sec * 30 && !until(); i++) h.flow.tick(1 / 30, i * 33);
+  };
+  // Up to the last frame of the huddle.
+  const huddle = () => tick(40, () => h.app.flow.stage === "break" && h.app.flow.breakT > 1.5);
+  const stage = (o) => {
+    Object.assign(ser(), o);
+    if ("running" in o) ser().clockStart = o.running ? "running" : "snap";
+    if ("clock" in o) ser().twoMinute = o.clock <= 120;
+    game.needRunoff = false;
+    h.sitCtrl.nextSnap();
+  };
+  const end = (result, notes = []) => {
+    const s = h.app.state;
+    Object.assign(s, { phase: "dead", t: 4, result: { t: 4, ...result } });
+    h.app.recorded = true;
+    const entry = { result: s.result, grade: { play: 0, notes }, firstDown: false };
+    h.sitCtrl.onSnapCompleted(entry);
+    return entry;
+  };
+  return { ...h, game, ser, tick, huddle, stage, end };
+}
+
+test("Situations: an interception gives the opponent the ball where the return ended", () => {
+  for (const [returnTo, spot] of [[81.4, 19], [30.2, 70], [104, 20]]) {
+    const h = staged("2023-mnf-titans-down-14-dolphins");
+    const s = h.ser();
+    h.end({ kind: "int", yards: 0, turnover: true, returnTo });
+    assert.equal(s.over.oppSpot, spot, `return ended at ${returnTo}`);
+  }
+});
+
+test("Situations: the next snap is spotted from where the carrier went down", () => {
+  const h = staged("2022-wk2-dolphins-down-21-ravens");
+  h.stage({ down: 1, togo: 10, los: 30 });
+  const s = h.app.state;
+  const c = s.byId[s.reads[0].id];
+  s.ball.x = 32;
+  c.x = 20;
+  h.end({ kind: "complete", catcher: c.id, yards: 5 });
+  assert.equal(h.ser().plays.at(-1).endX, 20);
+  assert.ok(h.ser().ballX < 26, `spotted at ${h.ser().ballX}`);
+  h.sitCtrl.nextSnap();
+  h.app.state.qb.x = 27;
+  h.end({ kind: "sack", yards: -5 });
+  assert.equal(h.ser().ballX, 27);
+});
+
+test("Situations: near the goal defenders line up and cover inside the end line", () => {
+  const coverages = ["cover0", "cover1", "cover2", "tampa2", "twoMan", "cover3", "cover4", "cover6", "cover3Match", "palms", "fireZone", "simPressure"];
+  coverages.forEach((coverage, i) => {
+    const los = [92, 97, 98, 99][i % 4];
+    const s = createSnap({ seed: 20 + i, knobs: KNOBS, los, ballX: 26.67, dir: 1, down: 1, togo: 100 - los, formation: "gunDoubles", concept: "smash", kill: "stick", coverage, auto: true });
+    for (const d of s.defense) assert.ok(d.y <= 109 && d.truePre.y <= 109, `${coverage} from ${los}: ${d.id} at ${d.y}`);
+    command(s, { type: "snap" });
+    let deepest = 0;
+    for (let k = 0; k < 240 && s.phase === "live"; k++) {
+      step(s);
+      for (const d of s.defense) deepest = Math.max(deepest, d.y);
+    }
+    assert.ok(deepest < 110, `${coverage} from ${los}: a defender reached ${deepest}`);
+  });
+});
+
+test("Situations: the huddle's cost is charged once and the clocks hold through the call, a replay and recall", () => {
+  const h = staged("2023-wc-lions-407-1to");
+  assert.ok(h.app.huddle);
+  const open = h.ser().playClock;
+  h.tick(2);
+  h.flow.replayTheCall();
+  h.huddle();
+  assert.equal(h.ser().playClock, open);
+  h.tick(1, () => !h.app.huddle);
+  assert.equal(h.app.huddle, false);
+  h.tick(1);
+  assert.ok(h.ser().playClock < open, "the clock runs at the line");
+  h.end({ kind: "complete", yards: 4 });
+  const before = h.ser().clock;
+  assert.equal(h.sitCtrl.availableActions().nextRunoff.seconds, 30);
+  h.sitCtrl.nextSnap();
+  h.huddle();
+  assert.equal(before - h.ser().clock, 30);
+  assert.equal(h.ser().playClock, 20);
+  assert.equal(h.app.state.playClock, 20);
+  // A short play clock doesn't cut the radio off.
+  h.stage({ playClock: 12 });
+  h.huddle();
+  assert.equal(h.app.state.headsetCut, false);
+  assert.equal(h.ser().playClock, 12);
+  const r = staged("2022-wc-bills-zero-def-to", { huddleStyle: "recall" });
+  r.tick(60);
+  assert.equal(r.app.flow.stage, "recall");
+  assert.equal(r.app.state.phase, "presnap");
+});
+
+test("Situations: tempo follows a change of clock regime and keeps the player's choice within one", () => {
+  const h = staged("2025-wc-bears-down-11-packers");
+  assert.equal(h.game.tempo, false);
+  h.stage({ clock: 200, timeouts: 1, los: 40, down: 1, togo: 10, running: false });
+  assert.equal(h.game.tempo, true);
+  assert.equal(h.app.huddle, false);
+  h.sitCtrl.toggleTempo();
+  h.end({ kind: "complete", yards: 5 });
+  h.sitCtrl.nextSnap();
+  assert.equal(h.game.tempo, false, "his choice stands in the same regime");
+  h.sitCtrl.toggleTempo();
+  h.stage({ us: h.ser().them + 1 });
+  assert.equal(h.game.tempo, false, "ahead, back to the huddle");
+});
+
+test("Situations: a timeout saves the game from a 10-second runoff that would end it", () => {
+  const delay = (o) => {
+    const h = staged("sb58-chiefs-regulation-tying-fg");
+    h.stage({ clock: 10, timeouts: 3, los: 70, down: 2, togo: 5, running: true, playClock: 2, ...o });
+    const s = h.ser();
+    h.sitCtrl.tickPresnap(2.5);
+    return { s, note: h.game.snaps.at(-1).result.note };
+  };
+  const saved = delay({});
+  assert.ok(!saved.s.over && saved.s.timeouts === 2);
+  assert.match(saved.note, /Timeout used to avoid the 10-second runoff \(2 left\)/);
+  assert.ok(delay({ timeouts: 0 }).s.over);
+  const earlier = delay({ clock: 60 });
+  assert.equal(earlier.s.timeouts, 3, "with time to spare the runoff is taken");
+});
+
+test("Situations: a gain rounded up to a first down is announced as one", () => {
+  const h = staged("2023-wc-lions-407-1to");
+  h.stage({ down: 3, togo: 10, los: 40 });
+  const e = h.end({ kind: "complete", yards: 9.8 }, ["Gain of 10.", "Short of the sticks on 3rd down. Throw it past the line to gain."]);
+  assert.equal(e.firstDown, true);
+  assert.deepEqual(e.grade.notes, ["Moves the chains: +10."]);
+});
+
+test("Situations: the spike preview promises the two-minute warning only when getting set reaches it", () => {
+  const h = staged("2023-wc-lions-407-1to");
+  h.stage({ clock: 133, running: true, playClock: 40 });
+  h.app.state.phase = "dead";
+  assert.equal(h.sitCtrl.availableActions().spikeRunoff.hitsTwoMin, false);
+  h.ser().clock = 130;
+  assert.equal(h.sitCtrl.availableActions().spikeRunoff.hitsTwoMin, true);
+});
+
+test("opponent drive notes: no takeover at the final whistle and plain counts", () => {
+  let over = 0;
+  for (let i = 0; i < 400; i++) {
+    const g = { quarter: 4, clock: [6, 12, 20, 90][i % 4], us: 20, them: [17, 23][i % 2], timeouts: 0, oppTimeouts: 0, twoMinute: true, endQuarter: 4, drives: [] };
+    const d = resolveOpponentPossession(g, [30, 60, 80, 97][(i >> 2) % 4], createRng(`n${i}`));
+    assert.doesNotMatch(d.note, /\b1 yards|drove 0 yards|went \d+ plays/);
+    if (d.endClock <= 0) {
+      over++;
+      assert.doesNotMatch(d.note, /take over|ball at|punted to|free kick to/);
+    }
+  }
+  assert.ok(over > 50);
 });

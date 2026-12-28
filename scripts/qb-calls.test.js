@@ -576,3 +576,41 @@ test("a game with its own options: a Daily snap whose key under them fails the D
   }
   assert.ok(found >= 2, `${found} of ${FAILS_UNDER_OPTIONS.length} pinned snaps still fail under the options: find them again`);
 });
+
+test("a kill or an audible clears the mark of an earlier bust; a late kill can still bust", () => {
+  const setup = { seed: 5, knobs: { ...KNOBS, crowdNoise: 20 }, los: 40, ballX: 26.67, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "smash", kill: "stick", coverage: "cover3", auto: true };
+  for (const cmd of [{ type: "kill" }, { type: "audible", concept: "mesh" }]) {
+    const s = createSnap({ ...setup, playClock: 20 });
+    command(s, { type: "set" });
+    command(s, { type: "dummy" });
+    assert.ok(s.busted, "the dummy call busted a man");
+    assert.ok(command(s, cmd));
+    assert.ok(!s.busted && !s.bustWhy && !s.offense.some((p) => p.busted));
+  }
+  const s = createSnap({ ...setup, knobs: { ...KNOBS, bustRate: 3 }, playClock: 20 });
+  command(s, { type: "set" });
+  s.playClock = 2;
+  command(s, { type: "kill" });
+  assert.ok(s.busted && s.byId[s.busted].busted);
+});
+
+test("a quarterback still running past the line at the play's time limit has scrambled, not been sacked", () => {
+  const setup = { seed: 5, knobs: KNOBS, los: 30, ballX: 26.67, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "smash", kill: "stick", coverage: "cover3", auto: true, scramble: true };
+  const end = (ahead) => {
+    const s = createSnap(setup);
+    command(s, { type: "snap" });
+    for (let i = 0; i < 90; i++) step(s);
+    if (ahead) {
+      s.scramble = { t0: s.t, dir: 1, pressure: "clean", ttc: 3 };
+      s.qb.y = s.los + 20;
+      s.qbRunner = true;
+    }
+    s.t = 9.01;
+    step(s);
+    return s.result;
+  };
+  const ran = end(true);
+  assert.equal(ran.kind, "scramble");
+  assert.ok(ran.yards > 15);
+  assert.equal(end(false).kind, "sack");
+});
