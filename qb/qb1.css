@@ -156,6 +156,8 @@ html .sheet-folds .fold > summary {
   white-space: nowrap;
 }
 .sheet-folds .fold[open] summary small { visibility: hidden; }
+/* The coverage's body only describes it, so its name stays. */
+.sheet-folds .fold[data-fold="coverage"][open] summary small { visibility: visible; color: var(--text); white-space: normal; text-align: right; }
 .sheet .codes { margin: 0; padding: 0; border: 0; }
 .sheet .codes-list { grid-template-columns: 1fr; }
 .sheet .codes-list b { min-width: 72px; }
