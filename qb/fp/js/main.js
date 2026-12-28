@@ -1887,6 +1887,7 @@ function refreshPanel() {
     if (!panel.contains(panelScroll)) clear(panel).append(panelScroll, panelFoot);
     panelScroll.append(...cards.filter(Boolean));
     panelScroll.scrollTop = 0;
+    syncPanelScroll();
     requestAnimationFrame(syncPanelScroll);
   } else {
     syncPanelScroll();
