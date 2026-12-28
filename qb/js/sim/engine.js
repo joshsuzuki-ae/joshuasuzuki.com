@@ -4150,10 +4150,7 @@ export function step(state, dt = DT) {
   if (state.phase === "yac") yacStep(state, dt);
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
-  if (state.phase === "live" && t > 9) {
-    if (state.qbRunner && state.qb.y > state.los) endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Down at the whistle." });
-    else endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
-  }
+  if (state.phase === "live" && t > 9) endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
 }
 
 function presnapStep(state, dt) {

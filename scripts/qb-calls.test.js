@@ -593,24 +593,3 @@ test("a kill or an audible clears the mark of an earlier bust; a late kill can s
   command(s, { type: "kill" });
   assert.ok(s.busted && s.byId[s.busted].busted);
 });
-
-test("a quarterback still running past the line at the play's time limit has scrambled, not been sacked", () => {
-  const setup = { seed: 5, knobs: KNOBS, los: 30, ballX: 26.67, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "smash", kill: "stick", coverage: "cover3", auto: true, scramble: true };
-  const end = (ahead) => {
-    const s = createSnap(setup);
-    command(s, { type: "snap" });
-    for (let i = 0; i < 90; i++) step(s);
-    if (ahead) {
-      s.scramble = { t0: s.t, dir: 1, pressure: "clean", ttc: 3 };
-      s.qb.y = s.los + 20;
-      s.qbRunner = true;
-    }
-    s.t = 9.01;
-    step(s);
-    return s.result;
-  };
-  const ran = end(true);
-  assert.equal(ran.kind, "scramble");
-  assert.ok(ran.yards > 15);
-  assert.equal(end(false).kind, "sack");
-});
