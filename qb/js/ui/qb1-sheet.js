@@ -162,8 +162,7 @@ function yourSide(state, entry) {
   const ti = state.throwInfo;
   const tgt = ti && ti.targetId && !ti.throwaway ? state.byId[ti.targetId] : null;
   const timing = timingOf(g, ti);
-  const row = tgt && g.everyThrow ? g.everyThrow.find((r) => r.id === tgt.id) : null;
-  const what = tgt ? [h("b", { text: tgt.label }), ` ${row ? row.route : routeOf(tgt)}`] : h("b", { text: ti ? "Throwaway" : entry.result.kind === "run" ? "Handoff" : outcomeText(entry) });
+  const what = tgt ? [h("b", { text: tgt.label }), ` ${routeOf(tgt)}`] : h("b", { text: ti ? "Throwaway" : entry.result.kind === "run" ? "Handoff" : outcomeText(entry) });
   return h(
     "div",
     { class: "vs-side" },
