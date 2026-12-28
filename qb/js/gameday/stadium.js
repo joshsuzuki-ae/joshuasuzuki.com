@@ -5,6 +5,7 @@ import { dressOf } from "./looks.js";
 import { sidelinePeople, cheering, chainSpots, BENCHES, CHAINS, CHEER, TEAM_AREA } from "./sideline.js";
 import { clothAt } from "./atmosphere.js";
 import { SHADOW_LAYER } from "./skinned.js";
+import { tileNoise } from "./field-paint.js";
 
 // Sideline sticks and down marker dimensions (field yards): 10-foot poles
 // that clear the sideline players, high-contrast targets and flip-box
@@ -119,7 +120,7 @@ function pathAt(path, frac) {
 // Builds a continuous ring mesh along `path`. Because `bowlPath` runs
 // counter-clockwise, UV u runs from (per - p.u) / tile so text and graphics
 // read left-to-right when viewed from inside the stadium.
-function band(path, d0, h0, d1, h1, tile, vRep = 1) {
+function band(path, d0, h0, d1, h1, tile, vRep = 1, v0 = 0) {
   const pos = [];
   const uv = [];
   const idx = [];
@@ -127,7 +128,7 @@ function band(path, d0, h0, d1, h1, tile, vRep = 1) {
   path.forEach((p, i) => {
     pos.push(p.x + p.nx * d0, p.y + p.ny * d0, h0, p.x + p.nx * d1, p.y + p.ny * d1, h1);
     const u = (per - p.u) / tile;
-    uv.push(u, 0, u, vRep);
+    uv.push(u, v0, u, vRep);
     if (i < path.length - 1) {
       const b = i * 2;
       idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
@@ -141,31 +142,37 @@ function band(path, d0, h0, d1, h1, tile, vRep = 1) {
   return g;
 }
 
+// The same path with every other point on its straight runs, where a
+// longer span changes nothing in its outline.
+function thinned(path) {
+  const out = path.filter((p, i) => {
+    if (i % 2 === 0 || i === path.length - 1) return true;
+    const [a, b] = [path[i - 1], path[i + 1]];
+    return a.nx !== p.nx || a.ny !== p.ny || b.nx !== p.nx || b.ny !== p.ny;
+  });
+  out.per = path.per;
+  return out;
+}
+
 // Padded field wall around the perimeter: pale concrete apron curb, cushioned
 // team-tinted wall panels with seams and subtle geometric stadium trim (no
 // logos or marks), topped with a weathered concrete coping ledge.
-function paintFieldWall(canvas, home, vibrant = false) {
+function paintFieldWall(canvas, home) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
 
   const darkTeam = luma(home.primary) < 0.16;
-  const padTone = vibrant
-    ? darkTeam
-      ? mixHex(home.primary, "#2d3c54", 0.28)
-      : mixHex(home.primary, "#1c2536", 0.14)
-    : darkTeam
-      ? mixHex(home.primary, "#465164", 0.56)
-      : mixHex(home.primary, "#333c4c", 0.34);
-  const padLight = mixHex(padTone, vibrant ? "#a4b3c9" : "#7f8aa0", 0.24);
-  const padDark = mixHex(padTone, "#141a24", 0.30);
-  const accent = mixHex(home.secondary, "#ffffff", vibrant ? 0.08 : 0.12);
+  const padTone = darkTeam ? mixHex(home.primary, "#3a465a", 0.42) : mixHex(home.primary, "#283040", 0.26);
+  const padLight = mixHex(padTone, "#929fb4", 0.22);
+  const padDark = mixHex(padTone, "#141a24", 0.3);
+  const accent = mixHex(home.secondary, "#8a8c90", 0.2);
 
   // Top weathered concrete coping ledge (y = 0 .. 0.20)
   const cope = g.createLinearGradient(0, 0, 0, H * 0.2);
-  cope.addColorStop(0, vibrant ? "#ded9cf" : "#b4bcc7");
-  cope.addColorStop(0.6, vibrant ? "#c2bcb2" : "#969fab");
-  cope.addColorStop(1, vibrant ? "#8c877f" : "#6b7380");
+  cope.addColorStop(0, "#c6c4bf");
+  cope.addColorStop(0.6, "#adaca8");
+  cope.addColorStop(1, "#7c7d80");
   g.fillStyle = cope;
   g.fillRect(0, 0, W, H * 0.2);
 
@@ -182,13 +189,13 @@ function paintFieldWall(canvas, home, vibrant = false) {
 
   // Crisp stadium horizontal trim stripes (team secondary + thin white accent)
   g.fillStyle = accent;
-  g.globalAlpha = vibrant ? 0.94 : 0.85;
+  g.globalAlpha = 0.9;
   g.fillRect(0, py + ph * 0.1, W, Math.max(3, ph * 0.09));
-  g.fillStyle = vibrant ? "#f7f9fc" : "#e8edf4";
-  g.globalAlpha = vibrant ? 0.56 : 0.42;
+  g.fillStyle = "#eef0f4";
+  g.globalAlpha = 0.4;
   g.fillRect(0, py + ph * 0.22, W, 2);
   g.fillStyle = accent;
-  g.globalAlpha = vibrant ? 0.62 : 0.45;
+  g.globalAlpha = 0.5;
   g.fillRect(0, py + ph * 0.84, W, Math.max(2, ph * 0.07));
   g.globalAlpha = 1;
 
@@ -216,9 +223,9 @@ function paintFieldWall(canvas, home, vibrant = false) {
   // Bottom pale concrete apron curb (y = 0.80 .. 1.0)
   const curbY = H * 0.8;
   const curb = g.createLinearGradient(0, curbY, 0, H);
-  curb.addColorStop(0, vibrant ? "#c9c4ba" : "#979faa");
-  curb.addColorStop(0.45, vibrant ? "#b2ada4" : "#838b96");
-  curb.addColorStop(1, vibrant ? "#8c8880" : "#666e7a");
+  curb.addColorStop(0, "#a8a8a6");
+  curb.addColorStop(0.45, "#94948f");
+  curb.addColorStop(1, "#66676a");
   g.fillStyle = curb;
   g.fillRect(0, curbY, W, H - curbY);
   for (let i = 0; i < panels; i++) {
@@ -227,152 +234,92 @@ function paintFieldWall(canvas, home, vibrant = false) {
   }
 }
 
-export function stadiumPalette(atm, vibrant = false) {
+// One set of architectural tones for every game. (`vibrant` is still taken.)
+export function stadiumPalette(atm) {
   const isNight = !!(atm && atm.time === "night");
   const isDusk = !!(atm && atm.time === "dusk");
-  if (!vibrant) {
-    return {
-      concrete: isNight ? 0x454e5d : isDusk ? 0x918b86 : 0x828b99,
-      steel: isNight ? 0x3b4454 : isDusk ? 0x7b7d85 : 0x717b8a,
-      canopy: isNight ? 0x3b4454 : isDusk ? 0x7b7d85 : 0x717b8a,
-      canopyEmissive: 0x000000,
-      rail: isNight ? 0x6c7788 : 0xbec6d2,
-      concourse: isNight ? 0xffd79e : isDusk ? 0xffe4b8 : 0xa3acb8,
-      board: 0.96,
-    };
-  }
+  const grey = !!(atm && (atm.rain || atm.snow));
   return {
-    concrete: isNight ? 0x4a586e : isDusk ? 0xcab69f : 0xbbb4a9,
-    steel: isNight ? 0x404e64 : isDusk ? 0xb4a496 : 0xa8b2c0,
-    // Downward-facing canopy soffit: subtle neutral architectural emissive keeps
-    // it clean shaded stadium steel instead of picking up green turf bounce.
-    canopy: isNight ? 0x263246 : isDusk ? 0x6f6860 : 0x6e7682,
-    canopyEmissive: isNight ? 0x162032 : isDusk ? 0x4c443c : 0x48505e,
-    rail: isNight ? 0x7b8ba3 : isDusk ? 0xe6d6bf : 0xd6dce5,
-    concourse: isNight ? 0xffdfaa : isDusk ? 0xffe8bf : 0xd9d2c5,
-    board: 1.0,
+    concrete: isNight ? 0x485264 : grey ? 0x9c9c9c : isDusk ? 0xb3a698 : 0xa9a59e,
+    steel: isNight ? 0x3e4a5c : isDusk && !grey ? 0x9a948f : 0x8f98a5,
+    // Downward-facing soffits: a neutral glow keeps them shaded steel
+    // instead of picking up the green bounce from the turf.
+    canopy: isNight ? 0x263040 : 0x5e626a,
+    canopyEmissive: isNight ? 0x141c2a : grey ? 0x3e434c : isDusk ? 0x4a4644 : 0x474e5a,
+    rail: isNight ? 0x6e7a8c : 0xa8acb2,
+    concourse: isNight ? 0xffdcaa : isDusk ? 0xffe6c8 : 0xffffff,
+    board: 0.96,
   };
 }
 
-export function crowdTone(atm, calm = false, vibrant = false) {
+// How the stands sit behind the players. Every crowd is toned down; `calm`
+// (eye level) tones it further. `life` is how much it stirs.
+export function crowdTone(atm, calm = false) {
   const isNight = !!(atm && atm.time === "night");
   const isDusk = !!(atm && atm.time === "dusk");
   const baseCrowd = atm ? atm.crowd : 1;
-  const baseUpper = isNight ? baseCrowd * 0.94 : baseCrowd;
-  const baseRibbon = isNight ? 0.9 : isDusk ? 0.98 : 0.92;
-  const baseWall = isNight ? 0.72 : 1;
+  const baseUpper = isNight ? baseCrowd * 0.9 : baseCrowd;
+  const baseRibbon = isNight ? 0.86 : isDusk ? 0.9 : 0.88;
+  const baseWall = isNight ? 0.74 : 1;
   if (!calm) {
-    return {
-      lower: baseCrowd,
-      upper: baseUpper,
-      ribbon: baseRibbon,
-      wall: baseWall,
-      blurLower: 1.9,
-      blurUpper: 2.4,
-      shirtWash: 0,
-      washAlpha: 0,
-    };
-  }
-  if (vibrant) {
-    // Calm soft-focus stands without flat battleship-grey crush: keeps high-
-    // frequency confetti noise suppressed so players pop cleanly while letting
-    // warm sunlit architecture, team crowd tones, and LED ribbons breathe.
-    return {
-      lower: baseCrowd * (isNight ? 0.84 : 0.82),
-      upper: baseUpper * (isNight ? 0.68 : 0.75),
-      ribbon: Math.min(1, baseRibbon * (isNight ? 1.06 : 0.94)),
-      wall: Math.min(1, baseWall * (isNight ? 1.08 : 0.96)),
-      blurLower: 3.1,
-      blurUpper: 3.6,
-      shirtWash: 0.34,
-      washAlpha: 0.08,
-    };
+    return { lower: baseCrowd, upper: baseUpper * 0.97, ribbon: baseRibbon, wall: baseWall, blurLower: 1.0, blurUpper: 1.3, shirtWash: 0.3, washAlpha: 0.05, life: 1 };
   }
   return {
-    lower: baseCrowd * (isNight ? 0.84 : 0.72),
-    upper: baseUpper * (isNight ? 0.80 : 0.66),
-    ribbon: baseRibbon * 0.64,
-    wall: baseWall * 0.78,
-    blurLower: 3.0,
-    blurUpper: 3.5,
-    shirtWash: 0.68,
-    washAlpha: 0.20,
+    lower: baseCrowd * 0.9,
+    upper: baseUpper * (isNight ? 0.8 : 0.83),
+    ribbon: baseRibbon * 0.9,
+    wall: baseWall * 0.95,
+    blurLower: 1.7,
+    blurUpper: 2.1,
+    shirtWash: 0.44,
+    washAlpha: 0.1,
+    life: 0,
   };
 }
 
-// Tiered seating sections with stepped concrete aisles, handrails, a concrete
-// cross-aisle concourse band, and soft rounded spectators in home colors.
-// Soft-blended to prevent shimmer during helmet head-turns. It stops after
-// each row (`paintCrowd` runs it to the end).
-function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 4242, calm = false, vibrant = false } = {}) {
+// Where the cross-aisle runs up each deck (0 at the front, 1 at the back).
+const CROWD_ROWS = { lower: { rows: 22, cols: 60, cross: 12 }, upper: { rows: 24, cols: 72, cross: 11 } };
+const crossAt = ({ rows, cross }) => 1 - (cross + 0.5) / rows;
+
+// Tiered seating sections with stepped concrete aisles, a cross-aisle, and
+// dense rows of spectators leaning to the home color. It stops after each
+// row (`paintCrowd` runs it to the end).
+function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 4242, calm = false } = {}) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
   g.filter = "none";
-
-  const bg = g.createLinearGradient(0, 0, 0, H);
-  if (vibrant && calm) {
-    bg.addColorStop(0, upper ? "#525760" : "#494f58");
-    bg.addColorStop(1, upper ? "#3f454e" : "#383e47");
-  } else {
-    bg.addColorStop(0, calm ? (upper ? "#343d4b" : "#2e3643") : upper ? "#4a5260" : "#414957");
-    bg.addColorStop(1, calm ? (upper ? "#28303c" : "#242b36") : upper ? "#383f4c" : "#343b47");
-  }
+  const bg = upper ? "#45474d" : "#404247";
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
 
   let seed = seed0;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
 
-  const toneCfg = crowdTone(null, calm, vibrant);
-  const washTarget = vibrant ? "#605d58" : "#303846";
-  const mute = (hex, amt = toneCfg.shirtWash) => (amt > 0 ? mixHex(hex, washTarget, amt) : hex);
-  const darkHome = luma(home.primary) < 0.16;
-  const h1 = mute(
-    vibrant
-      ? darkHome
-        ? mixHex(home.primary, "#4e596c", 0.28)
-        : mixHex(home.primary, "#4f5560", 0.14)
-      : darkHome
-        ? mixHex(home.primary, "#474f5e", 0.44)
-        : mixHex(home.primary, "#424a58", 0.24)
-  );
-  const h1d = mute(
-    vibrant
-      ? darkHome
-        ? mixHex(home.primary, "#3a4454", 0.34)
-        : mixHex(home.primary, "#333a44", 0.24)
-      : darkHome
-        ? mixHex(home.primary, "#363d4a", 0.52)
-        : mixHex(home.primary, "#2d3440", 0.36)
-  );
-  const h2 = mute(mixHex(home.secondary, vibrant ? "#6e6c67" : "#58606e", vibrant ? 0.22 : 0.34));
-  const aw = mute(mixHex(away.primary, vibrant ? "#5e646e" : "#4c5462", vibrant ? 0.24 : 0.32));
-  const shirts = vibrant
-    ? [
-        h1, h1, h1, h1, h1d, h1d,
-        h2, h2, h2,
-        mute("#c4c0b8"), mute("#b6b3ab"), mute("#b2bac6"), mute("#9fa8b6"),
-        mute("#596476"), mute("#687384"), mute("#4a5464"), mute("#768090"),
-        mute("#897766"), mute("#5f7086"), aw,
-      ]
-    : [
-        h1, h1, h1, h1, h1d, h1d,
-        h2, h2, h2,
-        mute("#b8c0cb"), mute("#a7b0bc"), mute("#c2c5be"), mute("#98a1ae"),
-        mute("#4c5565"), mute("#5a6475"), mute("#414958"), mute("#687283"),
-        mute("#7c6b5e"), mute("#56667a"), aw,
-      ];
-  const skins = ["#be977b", "#a1795e", "#7c5842", "#c9a88f", "#664838"].map((c) => mute(c, calm ? (vibrant ? 0.32 : 0.55) : 0));
-  const seatBack = mute(mixHex(home.primary, vibrant ? "#666b74" : "#4e5665", vibrant ? 0.66 : 0.76), calm ? (vibrant ? 0.26 : 0.55) : 0);
+  const toneCfg = crowdTone(null, calm);
+  const washTarget = "#5f5e5e";
+  const mute = (hex, amt = toneCfg.shirtWash) => mixHex(hex, washTarget, amt);
+  // A near-black home color is lifted so the stands keep some body.
+  const homeTone = luma(home.primary) < 0.16 ? mixHex(home.primary, "#566070", 0.35) : luma(home.primary) > 0.6 ? mixHex(home.primary, "#6a6660", 0.3) : mixHex(home.primary, "#4a4c54", 0.14);
+  const h1 = mute(homeTone);
+  const h1d = mute(mixHex(homeTone, "#2a2c32", 0.28));
+  const h1l = mute(mixHex(homeTone, "#8a8a90", 0.25));
+  const h2 = mute(mixHex(home.secondary, "#66666a", 0.4));
+  const aw = mute(mixHex(away.primary, "#5a5e66", 0.35));
+  const shirts = [
+    h1, h1, h1, h1, h1d, h1d, h1d, h1l,
+    h2, h2,
+    ...["#b9b5ad", "#aaa9a6", "#9da3ab", "#555d6b", "#687080", "#474e5b", "#7a818c", "#8c7b6a", "#5f6f86", "#7a675f", "#8d8a80"].map((c) => mute(c)),
+    aw,
+  ];
+  const skins = ["#bb967b", "#a07b63", "#7c5a45", "#c2a38c", "#684b3a"].map((c) => mute(c, toneCfg.shirtWash + 0.1));
+  const hairs = ["#3a332e", "#4a3d32", "#6e5c48", h1, "#a8a49c"].map((c) => mute(c, 0.3));
+  const seatBack = mute(mixHex(home.primary, "#5a5f68", 0.7), 0.3);
 
-  const rows = upper ? 22 : 18;
-  const cols = upper ? 76 : 68;
+  const { rows, cols, cross: crossRow } = upper ? CROWD_ROWS.upper : CROWD_ROWS.lower;
   const rh = H / rows;
   const cw = W / cols;
-
-  const crossRow = upper ? Math.floor(rows * 0.48) : Math.floor(rows * 0.56);
-  const aisleHalfPx = upper ? 16 : 19;
+  const aisleHalfPx = upper ? 15 : 20;
   const inAisle = (x) => x < aisleHalfPx || x > W - aisleHalfPx || Math.abs(x - W * 0.5) < aisleHalfPx;
 
   const fans = document.createElement("canvas");
@@ -384,12 +331,10 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
 
   for (let r = 0; r < rows; r++) {
     const ry = r * rh;
-    fg.fillStyle = vibrant ? "rgba(28,32,40,0.16)" : "rgba(22,26,34,0.2)";
-    fg.fillRect(0, ry + rh * 0.8, W, rh * 0.2);
-    fg.fillStyle = vibrant ? "rgba(225,222,214,0.12)" : "rgba(165,173,186,0.08)";
-    fg.fillRect(0, ry, W, Math.max(1.2, rh * 0.06));
+    // The riser of the row, in shade at its foot.
+    fg.fillStyle = "rgba(160,160,160,0.2)";
+    fg.fillRect(0, ry, W, rh * 0.5);
     if (r) yield;
-
     if (r === crossRow) continue;
 
     let clusterColor = null;
@@ -405,54 +350,49 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
       const rJitS = rnd();
       const rShade = rnd();
       if (inAisle(cx)) continue;
-
-      if (rEmpty < (upper ? 0.06 : 0.04)) {
+      if (rEmpty < (upper ? 0.05 : 0.025)) {
         fg.fillStyle = seatBack;
-        fg.fillRect(k * cw + 1, ry + rh * 0.36, cw - 2, rh * 0.42);
+        fg.fillRect(k * cw + 2, ry + rh * 0.4, cw - 4, rh * 0.4);
         continue;
       }
-
-      if (clusterLeft <= 0 && rEmpty > 0.78) {
-        clusterColor = shirts[Math.floor(rShirt * 11)];
-        clusterLeft = 2 + Math.floor(rJitS * 2);
+      if (clusterLeft <= 0 && rEmpty > 0.8) {
+        clusterColor = shirts[Math.floor(rShirt * shirts.length)];
+        clusterLeft = 2 + Math.floor(rJitS * 3);
       }
       const baseShirt = clusterLeft-- > 0 && clusterColor ? clusterColor : shirts[Math.floor(rShirt * shirts.length)];
-      const rowLum = upper ? 0.92 + (1 - r / rows) * 0.08 : 0.88 + (1 - r / rows) * 0.12;
-      const tone = shadeHex(baseShirt, rowLum * (0.9 + rShade * 0.18));
+      const lit = 0.86 + rShade * 0.26;
+      const tone = shadeHex(baseShirt, lit);
       const skin = skins[Math.floor(rSkin * skins.length)];
-
       const standing = up && rStand < 0.62;
-      const lift = standing ? rh * 0.22 : 0;
-      const jx = (rJitX - 0.5) * cw * 0.22;
-      const jy = (rJitY - 0.5) * rh * 0.12;
-      const sw = cw * (0.9 + rJitS * 0.2);
-      const sx = cx + jx;
-      const sy = ry + rh * 0.58 + jy - lift;
+      const lift = standing ? rh * 0.2 : rStand > 0.85 ? rh * 0.1 : 0;
+      const sw = cw * (0.95 + rJitS * 0.3);
+      const sx = cx + (rJitX - 0.5) * cw * 0.45;
+      const top = ry + rh * 0.34 + (rJitY - 0.5) * rh * 0.24 - lift;
+      const tall = rh * (standing ? 0.85 : 0.7);
+      const hw = cw * 0.24;
+      const hh = rh * 0.18;
 
+      // Shoulders and trunk, darker toward the lap.
+      // (Blocks: the blur that follows rounds them off.)
       fg.fillStyle = tone;
-      fg.beginPath();
-      fg.ellipse(sx, sy, sw * 0.6, rh * (standing ? 0.48 : 0.42), 0, 0, Math.PI * 2);
-      fg.fill();
-
-      fg.fillStyle = "rgba(18,22,30,0.12)";
-      fg.fillRect(sx - sw * 0.46, ry + rh * 0.72 + jy - lift * 0.4, sw * 0.92, rh * 0.18);
+      fg.fillRect(sx - sw * 0.34, top, sw * 0.68, rh * 0.1);
+      fg.fillRect(sx - sw * 0.46, top + rh * 0.08, sw * 0.92, tall - rh * 0.08);
+      fg.fillStyle = "rgba(16,18,24,0.22)";
+      fg.fillRect(sx - sw * 0.42, top + tall * 0.6, sw * 0.84, tall * 0.4);
 
       fg.fillStyle = skin;
       fg.beginPath();
-      fg.ellipse(sx, ry + rh * 0.26 + jy - lift, cw * 0.26, rh * 0.2, 0, 0, Math.PI * 2);
+      fg.ellipse(sx, top - hh * 0.75, hw, hh, 0, 0, Math.PI * 2);
       fg.fill();
-
-      if (rJitS > 0.35) {
-        fg.fillStyle = rJitS > 0.72 ? h1 : "#3a3836";
-        fg.beginPath();
-        fg.ellipse(sx, ry + rh * 0.18 + jy - lift, cw * 0.26, rh * 0.11, 0, Math.PI, Math.PI * 2);
-        fg.fill();
-      }
+      fg.fillStyle = hairs[Math.floor(rJitX * hairs.length)];
+      fg.beginPath();
+      fg.ellipse(sx, top - hh * 1.05, hw * 1.05, hh * 0.75, 0, Math.PI, Math.PI * 2);
+      fg.fill();
 
       if (standing) {
         fg.fillStyle = tone;
-        fg.fillRect(sx - sw * 0.54, ry + rh * 0.04 + jy - lift, cw * 0.2, rh * 0.46);
-        fg.fillRect(sx + sw * 0.34, ry + rh * 0.04 + jy - lift, cw * 0.2, rh * 0.46);
+        fg.fillRect(sx - sw * 0.56, top - rh * 0.42, cw * 0.16, rh * 0.55);
+        fg.fillRect(sx + sw * 0.56 - cw * 0.16, top - rh * 0.42, cw * 0.16, rh * 0.55);
       }
     }
   }
@@ -464,85 +404,70 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   g.filter = "none";
   yield;
 
-  if (toneCfg.washAlpha > 0) {
-    g.fillStyle = vibrant ? `rgba(38, 42, 52, ${toneCfg.washAlpha})` : `rgba(14, 20, 30, ${toneCfg.washAlpha})`;
-    g.fillRect(0, 0, W, H);
-  }
+  g.fillStyle = `rgba(56, 58, 64, ${toneCfg.washAlpha})`;
+  g.fillRect(0, 0, W, H);
 
-  if (upper) {
-    const haze = g.createLinearGradient(0, 0, 0, H * 0.48);
-    if (vibrant && calm) {
-      haze.addColorStop(0, "rgba(180,196,216,0.10)");
-      haze.addColorStop(1, "rgba(180,196,216,0)");
-    } else {
-      haze.addColorStop(0, calm ? "rgba(28,36,48,0.28)" : "rgba(125,142,168,0.16)");
-      haze.addColorStop(1, calm ? "rgba(28,36,48,0)" : "rgba(125,142,168,0)");
-    }
-    g.fillStyle = haze;
-    g.fillRect(0, 0, W, H * 0.48);
-  }
-
-  // Horizontal concrete cross-aisle walkway & front safety wall
+  const stone = (hex) => mixHex(hex, "#5c5e62", calm ? 0.4 : 0.15);
+  // Cross-aisle walkway and its front wall.
   const cy = crossRow * rh;
-  const ch = rh * 1.1;
-  g.fillStyle = vibrant ? "#8c877f" : calm ? "#4c5461" : "#8a929e";
+  const ch = rh;
+  g.fillStyle = stone("#8a8782");
   g.fillRect(0, cy, W, ch);
-  g.fillStyle = vibrant ? "#76716a" : calm ? "#3d4450" : "#727a87";
-  g.fillRect(0, cy + ch * 0.62, W, ch * 0.38);
-  g.fillStyle = vibrant ? "#4d4a46" : calm ? "#2a303a" : "#4d5562";
-  g.fillRect(0, cy, W, Math.max(2, ch * 0.14));
-  g.fillStyle = vibrant ? "#aca69d" : calm ? "#616a78" : "#adb6c3";
-  g.fillRect(0, cy + ch * 0.12, W, Math.max(1.5, ch * 0.09));
+  g.fillStyle = stone("#6f6d6a");
+  g.fillRect(0, cy + ch * 0.6, W, ch * 0.4);
+  g.fillStyle = stone("#4a4a4c");
+  g.fillRect(0, cy, W, Math.max(2, ch * 0.16));
 
-  // Stepped concrete vertical aisles (at x = 0, W/2, W so wrap is seamless).
-  // Kept low-contrast & softly filtered so stairs never cause pixel-crawl on pan.
+  // Stepped aisles (at x = 0, W/2, W so the wrap is seamless), kept low in
+  // contrast so the stairs don't crawl as the view turns.
   const drawAisle = (ax) => {
     const aw = aisleHalfPx * 2;
     const x0 = ax - aisleHalfPx;
-    g.fillStyle = vibrant ? "#837f77" : calm ? "#464e5a" : "#828a96";
-    g.fillRect(x0, 0, aw, H);
-    g.fillStyle = vibrant ? "#504d48" : calm ? "#2d333e" : "#4f5764";
-    g.fillRect(x0, 0, 3, H);
-    g.fillRect(x0 + aw - 3, 0, 3, H);
-    const steps = rows;
-    const sh = H / steps;
-    for (let s = 0; s < steps; s++) {
-      const sy = s * sh;
-      g.fillStyle = vibrant ? "#918c84" : calm ? "#4f5764" : "#8e96a3";
-      g.fillRect(x0 + 3, sy, aw - 6, sh * 0.48);
-      g.fillStyle = vibrant ? "#747069" : calm ? "#3e4551" : "#737b87";
-      g.fillRect(x0 + 3, sy + sh * 0.7, aw - 6, sh * 0.3);
+    fg.fillStyle = stone("#7e7c78");
+    fg.fillRect(x0, 0, aw, H);
+    fg.fillStyle = stone("#4c4c4e");
+    fg.fillRect(x0, 0, 3, H);
+    fg.fillRect(x0 + aw - 3, 0, 3, H);
+    for (let s = 0; s < rows; s++) {
+      const sy = s * rh;
+      fg.fillStyle = stone("#8a8883");
+      fg.fillRect(x0 + 3, sy, aw - 6, rh * 0.48);
+      fg.fillStyle = stone("#706e6b");
+      fg.fillRect(x0 + 3, sy + rh * 0.7, aw - 6, rh * 0.3);
     }
-    g.fillStyle = "rgba(32,36,44,0.24)";
-    g.fillRect(ax + 1, 0, 3, H);
-    g.fillStyle = vibrant ? "#c9b364" : calm ? "#70664a" : "#c8b262";
-    g.fillRect(ax - 1.5, 0, 3, H);
+    fg.fillStyle = stone("#a89a6a");
+    fg.fillRect(ax - 1.5, 0, 3, H);
   };
-  g.filter = "blur(0.7px)";
+  // (Painted plain and softened in one pass: a filter on each step is slow.)
+  fg.clearRect(0, 0, W, H);
   drawAisle(0);
   drawAisle(W * 0.5);
   drawAisle(W);
+  yield;
+  g.filter = "blur(0.8px)";
+  g.drawImage(fans, 0, 0);
   g.filter = "none";
-
-  g.fillStyle = vibrant ? "#78736c" : calm ? "#3e4551" : "#737a86";
-  g.fillRect(0, H - 5, W, 5);
 }
 
 function paintCrowd(...args) {
   for (const _ of crowdPainter(...args));
 }
 
+const SIGN = "'Barlow Condensed', 'Arial Narrow', 'Helvetica Neue', Arial, sans-serif";
+const sign = (px, weight = 800) => `${weight} ${px}px ${SIGN}`;
+// A team color deep enough to carry white lettering.
+const underWhite = (hex, t) => mixHex(hex, "#121722", luma(hex) > 0.5 ? Math.max(t, 0.5) : t);
+
 // Mid-deck LED ribbon board: rich dark base with team-colored geometric bars
 // and generic game-day stadium graphics (zero real team marks or sponsors).
-function paintRibbon(canvas, home, away, vibrant = false) {
+function paintRibbon(canvas, home, away) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  const darkBase = mixHex(home.primary, "#0d1118", vibrant ? 0.54 : 0.72);
-  g.fillStyle = darkBase;
+  g.fillStyle = mixHex(home.primary, "#0d1118", 0.64);
   g.fillRect(0, 0, W, H);
 
-  g.fillStyle = home.secondary;
+  g.fillStyle = mixHex(home.secondary, "#30343c", 0.3);
   g.fillRect(0, 0, W, 5);
   g.fillRect(0, H - 5, W, 5);
 
@@ -550,13 +475,10 @@ function paintRibbon(canvas, home, away, vibrant = false) {
   const pw = W / panels.length;
   for (let i = 0; i < panels.length; i++) {
     const x0 = i * pw;
-    g.fillStyle =
-      i % 2 === 0
-        ? mixHex(home.primary, "#141d2c", vibrant ? 0.12 : 0.22)
-        : mixHex(home.secondary, "#141c2a", vibrant ? 0.44 : 0.62);
+    g.fillStyle = i % 2 === 0 ? underWhite(home.primary, 0.2) : underWhite(home.secondary, 0.58);
     g.fillRect(x0 + 4, 8, pw - 8, H - 16);
 
-    g.fillStyle = home.secondary;
+    g.fillStyle = mixHex(home.secondary, "#6a6e76", 0.25);
     for (let c = 0; c < 3; c++) {
       const cx = x0 + 14 + c * 11;
       g.beginPath();
@@ -570,11 +492,11 @@ function paintRibbon(canvas, home, away, vibrant = false) {
       g.fill();
     }
 
-    g.fillStyle = vibrant ? "#ffffff" : "#f2f4f8";
-    g.font = "bold 26px sans-serif";
+    g.fillStyle = "#eceef2";
+    g.font = sign(34);
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.fillText(panels[i], x0 + pw * 0.56, H * 0.52);
+    g.fillText(panels[i], x0 + pw * 0.58, H * 0.54, pw * 0.7);
 
     g.fillStyle = "#0b0e14";
     g.fillRect(x0, 0, 4, H);
@@ -587,15 +509,15 @@ function paintRibbon(canvas, home, away, vibrant = false) {
 // Mid-deck luxury suite & press-box glass facade: tinted dark-blue/slate
 // windows separated by pale architectural concrete/steel mullions, with warm
 // interior booth/suite lighting that comes alive at dusk and night.
-function paintSuites(canvas, litAmt, vibrant = false) {
+function paintSuites(canvas, litAmt) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  g.fillStyle = vibrant ? "#9b9891" : "#626b7a";
+  g.fillStyle = "#83858a";
   g.fillRect(0, 0, W, H);
-  g.fillStyle = vibrant ? "#c2bdb4" : "#858e9e";
+  g.fillStyle = "#a3a4a6";
   g.fillRect(0, 0, W, 11);
-  g.fillStyle = vibrant ? "#6b6965" : "#454d5b";
+  g.fillStyle = "#5a5c62";
   g.fillRect(0, H - 9, W, 9);
 
   const bays = 8;
@@ -617,14 +539,10 @@ function paintSuites(canvas, litAmt, vibrant = false) {
       wg.addColorStop(0, `rgba(${Math.round(58 + 195 * a)},${Math.round(64 + 152 * a)},${Math.round(78 + 86 * a)},1)`);
       wg.addColorStop(0.35, `rgba(${Math.round(38 + 165 * a)},${Math.round(45 + 122 * a)},${Math.round(60 + 58 * a)},1)`);
       wg.addColorStop(1, `rgba(${Math.round(24 + 85 * a)},${Math.round(30 + 62 * a)},${Math.round(42 + 30 * a)},1)`);
-    } else if (vibrant) {
-      wg.addColorStop(0, "#7ea9d8");
-      wg.addColorStop(0.45, "#466a94");
-      wg.addColorStop(1, "#273d59");
     } else {
-      wg.addColorStop(0, "#5c7596");
-      wg.addColorStop(0.45, "#33465e");
-      wg.addColorStop(1, "#1e2a3a");
+      wg.addColorStop(0, "#6c8db4");
+      wg.addColorStop(0.45, "#3c5878");
+      wg.addColorStop(1, "#233348");
     }
     g.fillStyle = wg;
     g.fillRect(x0, y0, w, h);
@@ -634,7 +552,7 @@ function paintSuites(canvas, litAmt, vibrant = false) {
       g.fillRect(x0 + 4, y0 + 4, w - 8, 6);
     }
 
-    g.fillStyle = vibrant ? "rgba(225,240,255,0.22)" : "rgba(215,232,255,0.14)";
+    g.fillStyle = "rgba(220,236,255,0.16)";
     g.beginPath();
     g.moveTo(x0, y0);
     g.lineTo(x0 + w * 0.48, y0);
@@ -643,9 +561,19 @@ function paintSuites(canvas, litAmt, vibrant = false) {
     g.closePath();
     g.fill();
 
-    g.fillStyle = vibrant ? "#5e646e" : "#3f4754";
+    g.fillStyle = "#4e555f";
     g.fillRect(x0 + w * 0.33, y0, 2, h);
     g.fillRect(x0 + w * 0.67, y0, 2, h);
+    // People at the glass.
+    g.fillStyle = "rgba(18,20,26,0.55)";
+    for (let k = 0; k < 3; k++) {
+      const px = x0 + 8 + rnd() * (w - 16);
+      if (rnd() < 0.35) continue;
+      g.fillRect(px - 5, y0 + h * 0.56, 10, h * 0.44);
+      g.beginPath();
+      g.arc(px, y0 + h * 0.52, 4, 0, Math.PI * 2);
+      g.fill();
+    }
     g.fillStyle = "rgba(20,24,32,0.4)";
     g.fillRect(x0, y0 + h * 0.68, w, 4);
   }
@@ -738,12 +666,12 @@ export function boardLines(snap) {
 
 // End-zone stadium videoboard / scoreboard: crisp generic game-day graphics
 // with live down, distance, and yard line (or score/status after kicks).
-function paintBoard(canvas, home, away, snap, vibrant = false) {
+function paintBoard(canvas, home, away, snap) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
 
-  g.fillStyle = vibrant ? "#0b1322" : "#0b0f17";
+  g.fillStyle = "#0b0d11";
   g.fillRect(0, 0, W, H);
 
   g.fillStyle = home.primary;
@@ -756,8 +684,8 @@ function paintBoard(canvas, home, away, snap, vibrant = false) {
 
   const drawTeamWing = (x0, w, team, tag) => {
     const bg = g.createLinearGradient(x0, 32, x0, H - 20);
-    bg.addColorStop(0, mixHex(team.primary, "#1a2230", vibrant ? 0.12 : 0.28));
-    bg.addColorStop(1, mixHex(team.primary, "#0a0e16", vibrant ? 0.48 : 0.62));
+    bg.addColorStop(0, underWhite(team.primary, 0.2));
+    bg.addColorStop(1, underWhite(team.primary, 0.55));
     g.fillStyle = bg;
     g.fillRect(x0, 36, w, H - 56);
     g.fillStyle = team.secondary;
@@ -765,14 +693,14 @@ function paintBoard(canvas, home, away, snap, vibrant = false) {
     g.fillRect(x0 + w - 10, 36, 10, H - 56);
 
     g.fillStyle = "rgba(255,255,255,0.72)";
-    g.font = "bold 24px sans-serif";
+    g.font = sign(30, 700);
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(tag, x0 + w * 0.5, 76);
 
     g.fillStyle = "#f5f7fa";
-    g.font = "bold 96px sans-serif";
-    g.fillText(team.abbr || tag, x0 + w * 0.5, 168);
+    g.font = sign(128);
+    g.fillText(team.abbr || tag, x0 + w * 0.5, 172, w - 40);
 
     g.fillStyle = team.secondary;
     g.fillRect(x0 + 36, H - 56, w - 72, 10);
@@ -795,23 +723,51 @@ function paintBoard(canvas, home, away, snap, vibrant = false) {
   const lines = boardLines(snap);
 
   g.fillStyle = mixHex(home.secondary, "#ffd24d", 0.35);
-  g.font = "bold 24px sans-serif";
+  g.font = sign(30, 700);
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(lines.top, cx0 + cw * 0.5, 68);
+  g.fillText(lines.top, cx0 + cw * 0.5, 68, cw - 40);
 
   g.fillStyle = "#ffffff";
-  g.font = `bold ${lines.main.length > 10 ? 68 : 84}px sans-serif`;
-  g.fillText(lines.main, cx0 + cw * 0.5, 152);
+  g.font = sign(lines.main.length > 10 ? 88 : 112);
+  g.fillText(lines.main, cx0 + cw * 0.5, 150, cw - 36);
 
   g.fillStyle = "rgba(255,255,255,0.09)";
   g.fillRect(cx0 + 28, 212, cw - 56, 54);
   g.fillStyle = "#dce4f0";
-  g.font = `bold ${lines.sub.length > 20 ? 24 : 30}px sans-serif`;
-  g.fillText(lines.sub, cx0 + cw * 0.5, 240);
+  g.font = sign(lines.sub.length > 20 ? 30 : 38, 700);
+  g.fillText(lines.sub, cx0 + cw * 0.5, 241, cw - 72);
 
   g.fillStyle = "rgba(0,0,0,0.16)";
   for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
+}
+
+// Looking into a tunnel: walls, ceiling and floor running back into the
+// dark, with a strip of light overhead.
+function paintTunnel(canvas) {
+  const g = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  const [x0, x1, y0, y1] = [W * 0.3, W * 0.7, H * 0.3, H * 0.74];
+  const face = (pts, from, to, near, far) => {
+    const grad = g.createLinearGradient(...from, ...to);
+    grad.addColorStop(0, near);
+    grad.addColorStop(1, far);
+    g.fillStyle = grad;
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.fill();
+  };
+  face([[0, 0], [W, 0], [x1, y0], [x0, y0]], [0, 0], [0, y0], "#3a3d44", "#121419");
+  face([[0, H], [W, H], [x1, y1], [x0, y1]], [0, H], [0, y1], "#6a6c70", "#1c1e23");
+  face([[0, 0], [x0, y0], [x0, y1], [0, H]], [0, 0], [x0, 0], "#55585f", "#16181d");
+  face([[W, 0], [x1, y0], [x1, y1], [W, H]], [W, 0], [x1, 0], "#4a4d54", "#16181d");
+  g.fillStyle = "#101216";
+  g.fillRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+  g.fillStyle = "rgba(255,226,180,0.75)";
+  for (const [t, w] of [[0.25, 0.2], [0.55, 0.14], [0.8, 0.1]]) g.fillRect(W * (0.5 - w / 2), y0 * t, W * w, Math.max(2, 6 * (1 - t)));
+  g.fillStyle = "rgba(255,214,160,0.35)";
+  g.fillRect(W * 0.44, y0 + 8, W * 0.12, 3);
 }
 
 // --- ONE MESH FOR THE BUILDING ---
@@ -824,8 +780,10 @@ const PLAIN = 1; // Its own color, whatever the light.
 const AS_PAINTED = 2; // And not toned down with the rest of the picture.
 const NO_HAZE = 4;
 const ROOMS = 8; // Lit from inside once the lights are on.
-const CANOPY_GLOW = 16; // Optional neutral emissive on canopy soffit (vibrant first-person).
-const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp"];
+const CANOPY_GLOW = 16; // Neutral emissive on soffits.
+const CLOTH = 32;
+const FIGURE = 64; // A stand-in for a man on the sideline, in a color of his own.
+const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp", "tunnel"];
 const SURFACES = {
   wall: { picture: "wall" },
   crowd: { picture: "crowd" },
@@ -841,15 +799,17 @@ const SURFACES = {
   canopy: { color: 0x6c7585, light: CANOPY_GLOW },
   steelDark: { color: 0x2f3540 },
   rail: { color: 0xb8c0cc },
-  tunnel: { color: 0x0b0e14, light: PLAIN },
-  tunnelLamp: { color: 0xffe0b2, light: PLAIN | NO_HAZE },
+  tunnel: { picture: "tunnel", light: PLAIN },
   boardTrim: { color: 0x333333 },
-  flagPole: { color: 0x3a404c },
-  flagA: { light: PLAIN },
-  flagB: { light: PLAIN },
+  flagPole: { color: 0x8a9098 },
+  flagA: { light: CLOTH },
+  flagB: { light: CLOTH },
   streamer: { light: PLAIN },
-  post: { color: 0xf2c200 },
+  post: { color: 0xf0c20c },
+  pad: { color: 0x333333 },
+  padTrim: { color: 0xcccccc },
   pylon: { color: 0xff6a13 },
+  figure: { light: FIGURE },
 };
 const SURFACE_NAMES = Object.keys(SURFACES);
 
@@ -860,33 +820,45 @@ function splice(source, at, text, after = false) {
   return source.replace(at, () => (after ? `${at}\n${text}` : text));
 }
 
-// The light on a side that faces `inView` (`inWorld` in the world).
+// The light on a side that faces `inView` (`inWorld` in the world). `open`
+// is how much of the sky reaches it and `sunny` how much of the sun.
 const LIT = `
   uniform samplerCube uAround;
   uniform vec2 uAroundAmt; // How bright, and which of its levels is the blurred one.
-  vec3 lit(vec3 inView, vec3 inWorld) {
+  vec3 litBy(vec3 inView, vec3 inWorld, float open, float sunny) {
     vec3 light = ambientLightColor + PI * uAroundAmt.x * textureLod(uAround, inWorld, uAroundAmt.y).rgb;
     #if NUM_HEMI_LIGHTS > 0
       for (int i = 0; i < NUM_HEMI_LIGHTS; i++) light += getHemisphereLightIrradiance(hemisphereLights[i], inView);
     #endif
+    light *= open;
     #if NUM_DIR_LIGHTS > 0
-      for (int i = 0; i < NUM_DIR_LIGHTS; i++) light += saturate(dot(inView, directionalLights[i].direction)) * directionalLights[i].color;
+      for (int i = 0; i < NUM_DIR_LIGHTS; i++) light += saturate(dot(inView, directionalLights[i].direction)) * directionalLights[i].color * (i == 0 ? sunny : 1.0) * mix(1.0, open, 0.5);
     #endif
     return light * RECIPROCAL_PI;
-  }`;
+  }
+  vec3 lit(vec3 inView, vec3 inWorld) { return litBy(inView, inWorld, 1.0, 1.0); }`;
+
+// The bowl's outline (see bowlPath in createStadium) and the rim that throws
+// its shadow across the stands.
+const BOWL = { hw: FIELD_WIDTH / 2 + 12, hl: 75, rad: 20 };
+const RIM = { back: 46, top: 42 };
+const glf = (v) => v.toFixed(3);
 
 // The building fills half of a phone's screen, so each of its pixels is one
 // picture read, toned and hazed like the rest of the frame, and no more. Its
 // light is worked out at its corners, the way three.js does it for each pixel
-// of a Lambert material: every face is flat, or nearly, and no shadow falls
-// on it, so it comes to the same colors.
+// of a Lambert material, with the shade in its corners and the shadow its
+// own rim throws.
 function bowlMaterial(uniforms, clothSteps) {
   const shared = `
     varying vec2 vAt;
     varying vec3 vFront; // The color of the side that faces out, and of the other one.
     varying vec3 vBack;
     varying vec2 vLook; // Its picture, and 1 if that is shown as painted.
+    varying vec4 vSun; // The sun's share of each side's light (front, back), and how far over the rim the ray to it passes.
   `;
+  const crowdId = PICTURES.indexOf("crowd") + 1;
+  const upperId = PICTURES.indexOf("upper") + 1;
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     lights: true,
@@ -898,25 +870,72 @@ function bowlMaterial(uniforms, clothSteps) {
       #include <lights_pars_begin>
       ${shared}
       attribute vec4 look; // Its surface, that surface's picture and light, and the step of the cloth it hangs on (from 1).
+      attribute float open; // How much of the sky reaches this corner.
       uniform vec3 uTint[${SURFACE_NAMES.length}];
       uniform vec3 uCloth[${clothSteps}];
       uniform float uRooms;
       uniform vec3 uCanopyEmissive;
+      uniform vec4 uSunShade; // Toward the sun, and how dark the rim's shadow is.
       ${LIT}
+      // How far a ray from p along d runs before it leaves the rounded rim.
+      float toRim(vec2 p, vec2 d) {
+        vec2 inner = vec2(${glf(BOWL.hw - BOWL.rad)}, ${glf(BOWL.hl - BOWL.rad)});
+        float R = ${glf(BOWL.rad + RIM.back)};
+        vec2 s = vec2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);
+        vec2 q = p * s;
+        vec2 e = max(abs(d), vec2(1e-4));
+        vec2 t = (inner + R - q) / e;
+        float hit = min(t.x, t.y);
+        vec2 at = q + e * hit;
+        if (at.x > inner.x && at.y > inner.y) {
+          vec2 o = q - inner;
+          float b = dot(o, e);
+          hit = -b + sqrt(max(b * b - dot(o, o) + R * R, 0.0));
+        }
+        return max(hit, 0.0);
+      }
+      float overRim(vec3 p) {
+        if (uSunShade.w <= 0.0) return 10.0;
+        float run = length(uSunShade.xy);
+        return p.z + toRim(p.xy - vec2(${glf(CENTER_X)}, 50.0), uSunShade.xy / run) * uSunShade.z / run - ${glf(RIM.top)};
+      }
       void main() {
         vec3 transformed = position;
-        if (look.w > 0.5) transformed += uCloth[int(look.w + 0.5) - 1];
+        int light = int(look.z + 0.5);
+        bool figure = (light & ${FIGURE}) != 0;
+        if (look.w > 0.5 && !figure) transformed += uCloth[int(look.w + 0.5) - 1];
         vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        vec3 tint = uTint[int(look.x + 0.5)];
-        int light = int(look.z + 0.5);
+        vec3 tint = figure ? vec3(uv, look.w / 255.0) : uTint[int(look.x + 0.5)];
+        vSun = vec4(0.0, 0.0, 10.0, 0.0);
         if ((light & ${PLAIN}) != 0) {
-          vFront = vBack = tint;
+          vFront = vBack = tint * open;
+        } else if ((light & ${CLOTH}) != 0) {
+          // Cloth lets light through: lit from above and a little from the side, the same both ways.
+          vec3 up = normalize(vec3(0.3, -0.4, 0.86));
+          vFront = vBack = tint * lit(normalize(normalMatrix * up), up) * open;
         } else {
           vec3 inView = normalize(normalMatrix * normal);
+          float sunny = 1.0 - uSunShade.w;
           vec3 glow = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0) + ((light & ${CANOPY_GLOW}) != 0 ? uCanopyEmissive : vec3(0.0));
-          vFront = tint * lit(inView, normal) + glow;
-          vBack = tint * lit(-inView, -normal) + glow;
+          glow *= mix(1.0, open, 0.6);
+          vFront = tint * litBy(inView, normal, open, 1.0) + glow;
+          vBack = tint * litBy(-inView, -normal, open, 1.0) + glow;
+          if (uSunShade.w > 0.0) {
+            vec3 w = vec3(0.3, 0.59, 0.11);
+            vSun.x = 1.0 - dot(tint * litBy(inView, normal, open, sunny) + glow, w) / max(dot(vFront, w), 1e-4);
+            vSun.y = 1.0 - dot(tint * litBy(-inView, -normal, open, sunny) + glow, w) / max(dot(vBack, w), 1e-4);
+            vSun.z = overRim(position);
+          }
+          if ((light & ${CANOPY_GLOW}) != 0) {
+            // A soffit takes no green from below.
+            vFront = vec3(dot(vFront, vec3(0.3, 0.59, 0.11))) * vec3(0.96, 1.0, 1.08);
+            vBack = vec3(dot(vBack, vec3(0.3, 0.59, 0.11))) * vec3(0.96, 1.0, 1.08);
+          }
+          if (figure) {
+            vBack = vFront;
+            vSun.y = vSun.x;
+          }
         }
         vAt = uv;
         vLook = vec2(look.y, (light & ${AS_PAINTED}) != 0 ? 1.0 : 0.0);
@@ -932,10 +951,41 @@ function bowlMaterial(uniforms, clothSteps) {
       #include <fog_pars_fragment>
       ${shared}
       ${PICTURES.map((p) => `uniform sampler2D u_${p};`).join("\n")}
+      uniform vec3 uHome; // The home color, toned as the crowd's shirts are.
+      uniform vec2 uStir; // Seconds, and how far the crowd bobs (in rows).
+      // One section of seats: its own tone and share of home color, every
+      // other one mirrored, so the one painting doesn't show its repeat.
+      vec3 seats(sampler2D map, float rows, float aisle, float deck) {
+        float sec = floor(vAt.x * 2.0);
+        float f = fract(vAt.x * 2.0);
+        float h = fract(sin(sec * 12.9898 + deck * 78.233) * 43758.5453);
+        float h2 = fract(h * 17.31);
+        vec2 at = vec2((sec + (h2 > 0.5 ? 1.0 - f : f)) * 0.5, vAt.y);
+        vec2 dx = dFdx(vAt);
+        vec2 dy = dFdy(vAt);
+        float inside = smoothstep(aisle, aisle + 0.03, min(f, 1.0 - f));
+        if (uStir.y > 0.0) {
+          float group = floor(f * 7.0) + floor(vAt.y * rows / 3.0) * 3.7;
+          float ph = group * 2.4 + sec * 1.3;
+          float beat = uStir.y > 0.05 ? sin(uStir.x * 9.0 + ph) : sin(uStir.x * 1.8 + ph);
+          at.y -= max(beat, 0.0) * uStir.y * inside / rows;
+        }
+        vec3 c = textureGrad(map, at, dx, dy).rgb;
+        float l = dot(c, vec3(0.3, 0.59, 0.11));
+        vec3 home = uHome * (l / max(dot(uHome, vec3(0.3, 0.59, 0.11)), 0.02));
+        c = mix(c, home, inside * h * 0.22);
+        return c * mix(1.0, 0.88 + 0.22 * h2, inside);
+      }
       void main() {
         vec3 color = gl_FrontFacing ? vFront : vBack;
+        // In the rim's shadow only the cooler sky light is left.
+        float shaded = (gl_FrontFacing ? vSun.x : vSun.y) * (1.0 - smoothstep(-1.2, 1.2, vSun.z));
+        color *= (1.0 - shaded) * mix(vec3(1.0), vec3(0.9, 0.98, 1.14), shaded);
         int picture = int(vLook.x + 0.5);
-        ${PICTURES.map((p, i) => `if (picture == ${i + 1}) color *= texture2D(u_${p}, vAt).rgb;`).join("\n else ")}
+        ${PICTURES.map((p, i) =>
+          i + 1 === crowdId ? `if (picture == ${i + 1}) color *= seats(u_crowd, ${CROWD_ROWS.lower.rows}.0, 0.04, 1.0);`
+          : i + 1 === upperId ? `if (picture == ${i + 1}) color *= seats(u_upper, ${CROWD_ROWS.upper.rows}.0, 0.03, 2.0);`
+          : `if (picture == ${i + 1}) color *= texture2D(u_${p}, vAt).rgb;`).join("\n else ")}
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
         gl_FragColor.rgb = mix(gl_FragColor.rgb, color, vLook.y);
@@ -945,15 +995,20 @@ function bowlMaterial(uniforms, clothSteps) {
   });
 }
 
-// Gathers shapes into the arrays one mesh is drawn from.
+// Gathers shapes into the arrays one mesh is drawn from. `open` on each is
+// how much sky reaches it: a number, or a function of the corner's index
+// and height.
 function createBatch() {
   const position = [];
   const normal = [];
   const uv = [];
   const look = [];
+  const open = [];
   const index = [];
+  const lean = []; // What is drawn in its place on the low rungs.
+  let only = "";
   const place = new THREE.Object3D();
-  const add = (geo, surface, cloth = null) => {
+  const add = (geo, surface, cloth = null, sky = 1) => {
     const base = position.length / 3;
     const { picture, light = 0 } = SURFACES[surface];
     const id = SURFACE_NAMES.indexOf(surface);
@@ -963,27 +1018,62 @@ function createBatch() {
       normal.push(g.normal.getX(i), g.normal.getY(i), g.normal.getZ(i));
       uv.push(g.uv.getX(i), g.uv.getY(i));
       look.push(id, picture ? PICTURES.indexOf(picture) + 1 : 0, light, cloth ? cloth(i) : 0);
+      open.push(Math.round(255 * Math.max(0, Math.min(1, typeof sky === "function" ? sky(i, g.position.getZ(i)) : sky))));
     }
-    for (let i = 0; i < geo.index.count; i++) index.push(geo.index.getX(i) + base);
+    for (let i = 0; i < geo.index.count; i++) {
+      const v = geo.index.getX(i) + base;
+      if (only !== "lean") index.push(v);
+      if (only !== "full") lean.push(v);
+    }
     geo.dispose();
   };
   return {
     add,
-    // A box: where its middle is, how big it is, and how it is turned.
-    box(b, surface) {
+    // What `draw` adds is drawn on the high rungs only ("full") or the low ones ("lean").
+    only(which, draw) {
+      only = which;
+      draw();
+      only = "";
+    },
+    lean,
+    get points() {
+      return position.length / 3;
+    },
+    // Room for `count` corners to be filled in later.
+    room(count, surface) {
+      const id = SURFACE_NAMES.indexOf(surface);
+      for (let i = 0; i < count; i++) {
+        position.push(0, 0, 0);
+        normal.push(0, 0, 1);
+        uv.push(0, 0);
+        look.push(id, 0, SURFACES[surface].light, 0);
+        open.push(255);
+      }
+    },
+    // A box: where its middle is, how big it is, and how it is turned. Its
+    // underside, if `under` names a surface, is that surface.
+    box(b, surface, sky = 1, under = null) {
       place.position.set(b.x, b.y, b.z);
       place.rotation.set(b.rx || 0, b.ry || 0, b.rz || 0, b.order || "ZXY");
       place.scale.set(b.sx, b.sy, b.sz);
       place.updateMatrix();
-      add(new THREE.BoxGeometry(1, 1, 1).applyMatrix4(place.matrix), surface);
+      const geo = new THREE.BoxGeometry(1, 1, 1).applyMatrix4(place.matrix);
+      if (!under) return add(geo, surface, null, sky);
+      // (BoxGeometry's last six indices are its -z face.)
+      const all = Array.from(geo.index.array);
+      const low = geo.clone();
+      low.setIndex(all.slice(30));
+      geo.setIndex(all.slice(0, 30));
+      add(geo, surface, null, sky);
+      add(low, under, null, sky);
     },
     // A flat picture `w` by `h`, turned.
-    panel(w, h, at, turn, surface) {
+    panel(w, h, at, turn, surface, sky = 1) {
       place.position.set(...at);
       place.rotation.set(...turn, "ZXY");
       place.scale.set(1, 1, 1);
       place.updateMatrix();
-      add(new THREE.PlaneGeometry(w, h).applyMatrix4(place.matrix), surface);
+      add(new THREE.PlaneGeometry(w, h).applyMatrix4(place.matrix), surface, null, sky);
     },
     get length() {
       return index.length;
@@ -994,7 +1084,8 @@ function createBatch() {
       g.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
       g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute("look", new THREE.Uint8BufferAttribute(look, 4));
-      g.setIndex(index);
+      g.setAttribute("open", new THREE.Uint8BufferAttribute(open, 1, true));
+      g.setIndex(new THREE.BufferAttribute(position.length / 3 > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
       return g;
     },
   };
@@ -1013,6 +1104,7 @@ function goalpoles(far) {
     ...[-1, 1].map((s) => pole(0.07, 11.6, [CENTER_X + s * 3.085, y, 3.33 + 5.8])),
   ];
 }
+const PAD = { r: 0.34, tall: 2 };
 const goalpost = (far) => goalpoles(far).map(({ r, len, m }) => new THREE.CylinderGeometry(r, r, len, 10).rotateX(Math.PI / 2).applyMatrix4(m));
 
 // Poles for a picture drawn without antialiasing. A goalpost seen from
@@ -1225,6 +1317,7 @@ const MOVE_GLSL = `
   attribute vec4 limb;
   attribute vec3 cheerPosition;
   attribute vec3 cheerNormal;
+  uniform vec2 uCast; // How far a man's shade runs from his feet, away from the sun.
   uniform float uNow; uniform float uBall; uniform vec2 uCheer; // The side cheering (0 for none), and for how long.
   mat2 turned(float a) { float c = cos(a); float s = sin(a); return mat2(c, s, -s, c); }
   void move(inout vec3 p, inout vec3 n) {
@@ -1280,6 +1373,12 @@ const MOVE_GLSL = `
     if (who.z < 0.5) {
       mat2 facing = turned(at.z + turn);
       p.xy = facing * p.xy; n.xy = facing * n.xy;
+    }
+    else {
+      // The far half of his shade is drawn out along the sun's throw.
+      vec2 way = normalize(uCast + 1e-4);
+      float ahead = dot(p.xy, way);
+      p.xy += uCast * smoothstep(-0.3, 0.5, ahead);
     }
     p.xy += vec2(at.x, y);
   }
@@ -1665,7 +1764,7 @@ function paintDowns() {
     g.fillStyle = "#ff7a1c";
     g.fillRect(ox + 8, 8, 112, 16);
     g.fillStyle = "#ffffff";
-    g.font = "900 94px sans-serif";
+    g.font = sign(108);
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(String(d + 1), ox + 64, 76);
@@ -1676,9 +1775,27 @@ function paintDowns() {
 }
 
 const BENCH_BOXES = BENCHES.flatMap((b) => [
-  { y: b.y, z: 0.5, size: [0.42, b.long, 0.05], color: "#b9bec6", finish: "seat" },
-  ...[-0.4, 0, 0.4].map((a) => ({ y: b.y + a * b.long, z: 0.24, size: [0.36, 0.07, 0.48], color: "#3a3e45", finish: "frame" })),
+  { y: b.y, z: 0.5, size: [0.46, b.long, 0.08], color: "#aeb3ba", finish: "seat" },
+  { y: b.y, z: 0.78, back: 0.3, size: [0.07, b.long, 0.26], color: "#8f959d", finish: "seat" },
+  ...[-0.4, 0, 0.4].map((a) => ({ y: b.y + a * b.long, z: 0.23, size: [0.36, 0.07, 0.46], color: "#3a3e45", finish: "frame" })),
+  ...[-0.4, 0.4].map((a) => ({ y: b.y + a * b.long, z: 0.6, back: 0.3, size: [0.05, 0.07, 0.3], color: "#3a3e45", finish: "frame" })),
 ]);
+// What stands behind the benches, between them and the wall: a drinks
+// table with coolers and equipment trunks.
+const PROP_BOXES = [
+  ...[44, 56].flatMap((y) => [
+    { y, z: 0.8, back: 1.2, size: [0.8, 2.4, 0.08], color: "#d8dade", finish: "cloth" },
+    { y, z: 0.4, back: 1.2, size: [0.7, 2.3, 0.76], color: "team", finish: "cloth" },
+    ...[-0.6, 0.6].flatMap((a) => [
+      { y: y + a, z: 1.14, back: 1.2, size: [0.5, 0.5, 0.6], color: "#b8693a", finish: "cloth" },
+      { y: y + a, z: 1.48, back: 1.2, size: [0.54, 0.54, 0.08], color: "#e6e6e2", finish: "cloth" },
+    ]),
+  ]),
+  ...[32.6, 33.9, 67.4, 68.7].flatMap((y) => [
+    { y, z: 0.45, back: 1.3, size: [0.9, 1.15, 0.9], color: "#2c3038", finish: "frame" },
+    { y, z: 0.93, back: 1.3, size: [0.92, 1.17, 0.06], color: "#8d939c", finish: "frame" },
+  ]),
+];
 
 // The mesh of both sidelines: { geometry, parts }, the parts in the order
 // they are in its index: everyone and everything behind the home sideline,
@@ -1721,10 +1838,10 @@ function buildSidelines(people) {
     const around = 12;
     const position = [];
     const color = [];
-    for (const [rx, ry, dark] of [[0.36, 0.3, 0.3], [0.66, 0.56, 0]])
+    for (const [rx, ry, dark] of [[0.36, 0.34, 0.42], [0.66, 0.62, 0]])
       for (let i = 0; i < around; i++) {
         const w = (i / around) * Math.PI * 2;
-        position.push(0.1 + Math.cos(w) * rx, 0.12 + Math.sin(w) * ry, 0.02);
+        position.push(Math.cos(w) * rx, Math.sin(w) * ry, 0.02);
         color.push(0, 0, 0, dark);
       }
     const corners = [];
@@ -1747,7 +1864,8 @@ function buildSidelines(people) {
     const own = people.map((it, n) => [it, n]).filter(([it]) => sideOf(it) === side);
     for (const [, n] of own) shade(FIRST_MAN + n);
     for (const [it, n] of own) man(it, n);
-    for (const b of BENCH_BOXES) shape(new THREE.BoxGeometry(...b.size).translate(benchX(side), b.y, b.z), 0, b.color, b.finish);
+    const team = teamColor(own);
+    for (const b of [...BENCH_BOXES, ...PROP_BOXES]) shape(new THREE.BoxGeometry(...b.size).translate(benchX(side) + side * (b.back || 0), b.y, b.z), 0, b.color === "team" ? team : b.color, b.finish);
   };
   const parted = [];
   const part = (name, draw) => {
@@ -1784,6 +1902,58 @@ function buildSidelines(people) {
   attribute("who", 4, Uint8Array);
   g.setIndex(index);
   return { geometry: g, parts: parted };
+}
+
+const teamColor = (own) => {
+  const one = own.find(([it]) => it.role === "player") || own[0];
+  return one ? mixHex(one[0].uni.jersey, "#2e323a", 0.5) : "#3a3e46";
+};
+
+// Stand-ins for the sideline on the low rungs, drawn with the bowl so that
+// they cost no draw of their own: three crossed pairs of cards a man.
+const STAND_INS = COLUMNS - FIRST_MAN;
+const MAN_CARDS = 6;
+const BENCH_CARDS = 2 * BENCHES.length;
+const CARD_INDEX = [0, 1, 2, 2, 1, 3];
+
+// Writes the cards for `people` into `g` from corner `first` on, and
+// returns how many there are.
+function writeStandIns(g, first, people) {
+  const { position, normal, uv, look, open } = g.attributes;
+  const tint = new THREE.Color();
+  let n = 0;
+  // A card from height z0 to z1, `w0` and `w1` half as wide along (ax, ay).
+  const card = (x, y, ax, ay, z0, z1, w0, w1, color, facing, low) => {
+    tint.set(color);
+    for (let k = 0; k < 4; k++) {
+      const v = first + n * 4 + k;
+      const [s, top] = [k & 1 ? 1 : -1, k >> 1];
+      const w = (top ? w1 : w0) * s;
+      position.setXYZ(v, x + ax * w, y + ay * w, top ? z1 : z0);
+      normal.setXYZ(v, facing * 0.7, 0, 0.714);
+      uv.setXY(v, tint.r, tint.g);
+      look.setW(v, Math.round(tint.b * 255));
+      open.setX(v, top ? 1 : low);
+    }
+    n++;
+  };
+  for (const it of people.slice(0, STAND_INS)) {
+    const st = it.pose.stance;
+    const k = st === "sit" || st === "sitBack" || st === "kneel" || st === "knees" ? 0.72 : 1;
+    const facing = -sideOf(it);
+    for (const [z0, z1, w0, w1, color, low] of [[0, 1.0, 0.17, 0.2, it.uni.pants, 0.6], [0.98, 1.62, 0.2, 0.3, it.uni.jersey, 0.8], [1.62, 1.94, 0.12, 0.12, it.head ? "#8a6a55" : it.uni.helmet, 0.9]])
+      for (const s of [-1, 1]) card(it.p.x, it.p.y, 0.6 * s, 0.8, z0 * k, z1 * k, w0, w1, color, facing, low);
+  }
+  for (const side of [-1, 1]) {
+    const team = teamColor(people.filter((it) => sideOf(it) === side).map((it) => [it]));
+    for (const b of BENCHES) card(benchX(side), b.y, 0, 1, 0.05, 0.55, b.long / 2, b.long / 2, team, -side, 0.6);
+  }
+  for (const a of [position, normal, uv, look, open]) {
+    a.clearUpdateRanges();
+    a.addUpdateRange(first * a.itemSize, n * 4 * a.itemSize);
+    a.needsUpdate = true;
+  }
+  return n;
 }
 
 const STOOD = { x: 0, y: 0, facing: 0 };
@@ -1854,30 +2024,75 @@ function columnOf(people, n) {
   };
 }
 
+// Cloud cover for the sky: r the shapes, g a finer layer that breaks them up.
+function cloudTexture() {
+  const S = 256;
+  const a = tileNoise(S, 4, 6, 41);
+  const b = tileNoise(S, 8, 4, 77);
+  const data = new Uint8Array(S * S * 4);
+  for (let i = 0; i < S * S; i++) {
+    data[i * 4] = a[i] * 255;
+    data[i * 4 + 1] = b[i] * 255;
+    data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+// The colors of the lit and the shaded side of a cloud under this sky.
+function cloudTones(atm) {
+  const { zenith, mid, horizon } = atm.sky;
+  const lerp = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t);
+  if (atm.time === "night") return { lit: horizon.map((v) => v * 1.5), dark: zenith.map((v) => v * 1.2) };
+  if (atm.rain || atm.snow) return { lit: lerp(horizon, [1, 1, 1], 0.15), dark: zenith.map((v) => v * 0.82) };
+  if (atm.time === "dusk") return { lit: [1.0, 0.82, 0.62], dark: lerp(lerp(zenith, mid, 0.6), [0.66, 0.52, 0.5], 0.55) };
+  return { lit: [0.98, 0.98, 0.97], dark: lerp(mid, [0.72, 0.76, 0.82], 0.6) };
+}
+
 export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false }) {
-  const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 } };
+  const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 }, uWarm: { value: 0 }, uClouds: { value: cloudTexture() }, uCloud: { value: new THREE.Vector2() }, uCloudLit: { value: new THREE.Vector3() }, uCloudDark: { value: new THREE.Vector3() } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: skyU,
     vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-    fragmentShader: `varying vec3 vDir; uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uGlow; uniform float uGlowAmt;
+    fragmentShader: `varying vec3 vDir; uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uGlow; uniform float uGlowAmt; uniform float uWarm;
+      uniform sampler2D uClouds; uniform vec2 uCloud; uniform vec3 uCloudLit; uniform vec3 uCloudDark;
       void main(){
         vec3 d = normalize(vDir);
         float h = clamp(d.z, 0.0, 1.0);
-        vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
-        c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
+        // The warm band reaches higher on the sun's side of the sky.
+        float toward = dot(normalize(d.xy + 1e-5), normalize(uSun.xy + 1e-5)) * 0.5 + 0.5;
+        float reach = 0.3 + uWarm * (0.26 + 0.24 * toward * toward);
+        vec3 low = mix(uHorizon, mix(uHorizon, uMid, 0.2), uWarm * (1.0 - toward));
+        vec3 c = mix(low, uMid, smoothstep(0.02 + uWarm * 0.16, reach, h));
+        c = mix(c, uZenith, smoothstep(reach * 0.85, 1.0, h));
         float s = max(dot(d, uSun), 0.0);
-        c += uGlow * uGlowAmt * (pow(s, 18.0) + pow(s, 400.0) * 8.0);
+        c += uGlow * uGlowAmt * (pow(s, 6.0) * 0.35 + pow(s, 24.0) * 0.6);
+        // One soft layer of cloud on a flattened dome, fading into the haze.
+        vec2 at = d.xy / (h + 0.16);
+        vec2 n = texture2D(uClouds, at * vec2(0.2, 0.28) + 0.13).rg;
+        float fine = texture2D(uClouds, at * 0.83 + 0.4).g;
+        float body = n.r * 0.68 + fine * 0.32;
+        float edge = 1.0 - uCloud.x;
+        float cover = smoothstep(edge - 0.08, edge + 0.22, body) * smoothstep(0.05, 0.25, h);
+        float lit = smoothstep(0.25, 0.75, 1.0 - n.g * 0.6 - (body - edge) * 1.2);
+        c = mix(c, mix(uCloudDark, uCloudLit, lit), cover * uCloud.y);
+        c += uGlow * uGlowAmt * pow(s, 1400.0) * 6.0 * (1.0 - cover * 0.6);
         if (d.z < 0.0) c = mix(uHorizon * 0.8, uHorizon * 0.25, smoothstep(0.0, -0.2, d.z));
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
-  const skyBall = () => new THREE.SphereGeometry(1300, 32, 20);
+  const skyBall = () => new THREE.SphereGeometry(1300, 24, 16);
 
   // --- THE MULTI-TIER BOWL ---
-  const path = bowlPath(FIELD_WIDTH / 2 + 12, 60 + 15, 20, 96);
+  const path = bowlPath(BOWL.hw, BOWL.hl, BOWL.rad, 96);
   const per = path.per;
 
   const maxAniso = renderer && renderer.capabilities && renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
@@ -1903,6 +2118,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const [suiteCanvas, suiteTex] = mkTex(512, 128, true, 1);
   const [boardCanvas, boardTex] = mkTex(1024, 320, false, 1);
   const [lampCanvas, lampTex] = mkTex(256, 128, false, 1);
+  const [tunnelCanvas, tunnelTex] = mkTex(128, 128, false, 1);
+  paintTunnel(tunnelCanvas);
 
   const batch = createBatch();
   const tints = new Float32Array(SURFACE_NAMES.length * 3).fill(1);
@@ -1911,27 +2128,25 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     tint.set(color).multiplyScalar(times).toArray(tints, SURFACE_NAMES.indexOf(surface) * 3);
   };
   for (const [name, s] of Object.entries(SURFACES)) if (s.color !== undefined) setTint(name, s.color);
-  if (vibrant) setTint("post", 0xffd000);
 
-  // The flags along the far wall, and a streamer on top of each upright.
+  // Flags along the rim over the far end, clear of the videoboard, and a
+  // streamer on top of each upright.
   const UPRIGHT_TOP = 3.33 + 11.6;
-  const FLAGS = 7;
-  const FLAG_Z = 1.7;
-  const POLE = 6.2;
-  const straight = FIELD_WIDTH / 2 + 12 - 20;
+  const FLAG_Z = 42.6;
+  const POLE = 6.5;
   const flagSpots = [];
-  for (let i = 0; i < FLAGS; i++) {
-    const x = CENTER_X - 31 + (i * 62) / (FLAGS - 1);
-    const dx = Math.abs(x - CENTER_X);
-    const y = dx <= straight ? 125 : 105 + Math.sqrt(20 * 20 - (dx - straight) ** 2);
-    flagSpots.push({ x, y: y + 0.4, z: FLAG_Z + POLE, len: 3.6, tall: 2, phase: i * 1.7, quick: 1, surface: i % 2 ? "flagB" : "flagA" });
-  }
+  // (Between the videoboard and the light towers on either corner.)
+  for (const s of [-1, 1])
+    [0.22, 0.36, 0.5].forEach((a, i) => {
+      const R = BOWL.rad + 45;
+      flagSpots.push({ x: CENTER_X + s * (BOWL.hw - BOWL.rad + Math.sin(a) * R), y: 50 + BOWL.hl - BOWL.rad + Math.cos(a) * R, z: FLAG_Z + POLE, len: 4.2, tall: 2.6, phase: i * 1.7 + s, quick: 0.8, surface: i % 2 ? "flagB" : "flagA" });
+    });
   const streamerSpots = (far) => [-1, 1].map((side) => ({ x: CENTER_X + side * 3.085, y: far ? 110 : -10, z: UPRIGHT_TOP, len: 2.2, tall: 0.26, phase: side + (far ? 0 : 2), quick: 2, surface: "streamer" }));
   const cloths = [];
   const cloth = (spot) => {
     const [geo, step] = clothShape(spot, cloths.length * CLOTH_STEPS + 1);
     cloths.push(spot);
-    batch.add(geo, spot.surface, step);
+    batch.add(geo, spot.surface, step, (i) => ((i % CLOTH_STEPS) % 2 ? 0.82 : 1));
   };
 
   // The goalpost behind the camera isn't drawn (see `update`), so the far
@@ -1941,6 +2156,13 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const post = (far) => {
     if (poles) for (const { r, len, m } of goalpoles(far)) poles.add(end(m, -len / 2), end(m, len / 2), r, "post", far ? "far" : "near");
     else for (const g of goalpost(far)) batch.add(g, "post");
+    // The padded base, six feet tall, with a band of the second color.
+    const y = far ? 111.6 : -11.6;
+    const sleeve = (r0, r1, z0, z1, surface) => batch.add(new THREE.CylinderGeometry(r1, r0, z1 - z0, 12, 1, true).rotateX(Math.PI / 2).translate(CENTER_X, y, (z0 + z1) / 2), surface, null, (_, z) => 0.7 + 0.3 * Math.min(1, z / 1.2));
+    sleeve(PAD.r, PAD.r, 0, 1.45, "pad");
+    sleeve(PAD.r, PAD.r, 1.45, 1.7, "padTrim");
+    sleeve(PAD.r, PAD.r, 1.7, PAD.tall - 0.12, "pad");
+    sleeve(PAD.r, 0.1, PAD.tall - 0.12, PAD.tall, "pad");
     streamerSpots(far).forEach(cloth);
   };
   post(true);
@@ -1951,30 +2173,72 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const ribbonTile = per / 12;
   const suiteTile = per / 18;
 
+  const lean = thinned(path);
+  // A ring whose sky light runs from `a` at its first edge to `b` at its second.
+  const ring = (d0, h0, d1, h1, surface, a = 1, b = a, tile = wallTile, v0 = 0, v1 = 1) => batch.add(band(lean, d0, h0, d1, h1, tile, v1, v0), surface, null, (i) => (i & 1 ? b : a));
+  // A deck of seats on the line from (d0, h0) to (d1, h1), broken by a
+  // level cross-aisle and the wall behind it. `stops` are [share up the
+  // deck, sky light]; the aisle sits astride the line, so the profile holds.
+  const deck = (d0, h0, d1, h1, surface, aisle, stops) => {
+    const D = (t) => d0 + (d1 - d0) * t;
+    const Z = (t) => h0 + (h1 - h0) * t;
+    const half = 0.75 / (d1 - d0);
+    const [ta, tb] = [aisle - half, aisle + half];
+    const za = Z(aisle) - 0.15;
+    const all = [...stops, [ta, 1], [tb, 0.75]].sort((p, q) => p[0] - q[0]);
+    const zAt = (t) => (t === ta ? za : Z(t));
+    for (let i = 0; i < all.length - 1; i++) {
+      const [[t0, o0], [t1, o1]] = [all[i], all[i + 1]];
+      if (t0 === ta) {
+        ring(D(ta), za, D(tb), za, "concrete", 0.6, 0.45);
+        ring(D(tb), za, D(tb), Z(tb), "concrete", 0.45, 0.7);
+      } else ring(D(t0), zAt(t0), D(t1), zAt(t1), surface, o0, o1, crowdTile, t0, t1);
+    }
+  };
+  // On the low rungs the deck is one slope, and its cross-aisle the painted one.
+  const seats = (d0, h0, d1, h1, surface, aisle, stops) => {
+    if (!hasSidelines) return deck(d0, h0, d1, h1, surface, aisle, stops);
+    batch.only("full", () => deck(d0, h0, d1, h1, surface, aisle, stops));
+    batch.only("lean", () => {
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [[t0, o0], [t1, o1]] = [stops[i], stops[i + 1]];
+        ring(d0 + (d1 - d0) * t0, h0 + (h1 - h0) * t0, d0 + (d1 - d0) * t1, h0 + (h1 - h0) * t1, surface, o0, o1, crowdTile, t0, t1);
+      }
+    });
+  };
+  // Fine detail that the low rungs leave out.
+  const fineOnly = (draw) => (hasSidelines ? batch.only("full", draw) : draw());
+
   // Lower padded field wall + thin front safety rail
-  batch.add(band(path, 0, 0, 0, 1.78, wallTile, 1), "wall");
-  batch.add(band(path, 0.25, 1.78, 0.25, 2.02, wallTile, 1), "rail");
-  // Lower seating tier
-  batch.add(band(path, 0.4, 1.7, 28, 15, crowdTile, 1), "crowd");
+  ring(0, 0, 0, 1.78, "wall", 0.72, 1);
+  ring(0, 1.78, 0.4, 1.78, "concrete", 0.8);
+  fineOnly(() => ring(0.25, 1.78, 0.25, 2.02, "rail", 0.9));
+  // Lower seating tier, falling into shade under the deck above.
+  seats(0.4, 1.7, 28, 15, "crowd", crossAt(CROWD_ROWS.lower), [[0, 0.92], [0.75, 1], [1, 0.45]]);
   // Mid-tier LED ribbon & club/suite glass
-  batch.add(band(path, 27.95, 15.75, 27.95, 16.95, ribbonTile, 1), "ribbon");
-  batch.add(band(path, 27.7, 16.95, 27.7, 18.55, suiteTile, 1), "suite");
-  // Upper seating tier
-  batch.add(band(path, 26.5, 19.2, 52, 38, crowdTile, 1.05), "upper");
+  ring(27.95, 15.75, 27.95, 16.95, "ribbon", 1, 1, ribbonTile);
+  fineOnly(() => ring(27.95, 16.95, 27.7, 16.95, "concrete", 0.7));
+  ring(27.7, 16.95, 27.7, 18.55, "suite", 1, 0.6, suiteTile);
+  // The soffit that closes the gap under the upper deck.
+  ring(27.7, 18.55, 26.5, 18.55, "canopy", 0.6, 0.9);
+  // Upper seating tier, shaded under the canopy.
+  seats(26.5, 19.2, 52, 38, "upper", crossAt(CROWD_ROWS.upper), [[0, 1], [0.7, 1], [1, 0.5]]);
   // Concrete architectural fascia (mid overhang, upper lip, upper parapet, canopy lip)
-  batch.add(band(path, 28, 15, 28, 15.75, wallTile, 1), "concrete");
-  batch.add(band(path, 26.5, 18.55, 26.5, 19.25, wallTile, 1), "concrete");
-  batch.add(band(path, 52, 38, 52, 40.9, wallTile, 1), "concrete");
-  batch.add(band(path, 44.2, 42.3, 44.2, 42.9, wallTile, 1), "concrete");
+  ring(28, 15, 28, 15.75, "concrete", 0.5, 0.75);
+  ring(26.5, 18.55, 26.5, 19.25, "concrete", 0.85, 1);
+  ring(52, 38, 52, 40.9, "concrete", 0.4, 0.3);
+  ring(44.2, 42.3, 44.2, 42.9, "concrete", 1);
   // Upper structural steel canopy overhang & exterior concrete skirt
-  batch.add(band(path, 52, 40.9, 44.2, 42.3, wallTile, 1), "canopy");
-  batch.add(band(path, 52.1, 0, 52.1, 41.2, wallTile, 1), "concreteDark");
+  ring(52, 40.9, 44.2, 42.3, "canopy", 0.5, 1);
+  ring(44.2, 42.9, 52.1, 41.2, "steel", 1);
+  ring(52.1, 0, 52.1, 41.2, "concreteDark");
 
   // --- 3D ARCHITECTURAL LANDMARKS ---
+  // A mouth into the dark, facing the field from `at`.
+  const mouth = (at, w, h, z, yaw) => batch.panel(w, h, [at.x, at.y, z], [Math.PI / 2, 0, yaw], "tunnel");
 
   // 1) Six field-level player/access tunnels cutting cleanly down to ground
-  // level (z = 0) through the padded field wall and recessed into the lower
-  // bowl (framed cleanly between the end-zone flags at CENTER_X ± 15.5).
+  // level (z = 0) through the padded field wall and recessed into the lower bowl.
   const fieldTunnels = [
     { x: CENTER_X - 15.5, y: 125, nx: 0, ny: 1 },
     { x: CENTER_X + 15.5, y: 125, nx: 0, ny: 1 },
@@ -1983,6 +2247,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     { x: -12, y: 8, nx: -1, ny: 0 },
     { x: FIELD_WIDTH + 12, y: 92, nx: 1, ny: 0 },
   ];
+  const footed = (top) => (_, z) => 0.65 + 0.35 * Math.min(1, Math.max(0, z / top));
   for (const t of fieldTunnels) {
     const yaw = Math.atan2(t.ny, t.nx) - Math.PI / 2;
     const tx = -t.ny;
@@ -1990,41 +2255,35 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const w = 5.0;
     const h = 3.25;
     const off = (along, depth) => ({ x: t.x + tx * along + t.nx * depth, y: t.y + ty * along + t.ny * depth });
-    const m = off(0, 1.85);
-    batch.box({ x: m.x, y: m.y, z: h * 0.48, sx: w - 0.72, sy: 3.85, sz: h - 0.25, rz: yaw }, "tunnel");
-    const gl = off(0, 1.25);
-    batch.box({ x: gl.x, y: gl.y, z: h - 0.42, sx: w - 1.2, sy: 1.9, sz: 0.2, rz: yaw }, "tunnelLamp");
-    const top = off(0, 1.85);
-    batch.box({ x: top.x, y: top.y, z: h + 0.25, sx: w + 0.85, sy: 4.1, sz: 0.6, rz: yaw }, "concrete");
+    mouth(off(0, -0.06), w - 0.1, h, h / 2, yaw);
+    const top = off(0, 2.2);
+    batch.box({ x: top.x, y: top.y, z: h + 0.25, sx: w + 0.85, sy: 4.8, sz: 0.6, rz: yaw }, "concrete", 0.95, "canopy");
     for (const s of [-1, 1]) {
-      const pier = off(s * (w * 0.5 + 0.2), 1.8);
-      batch.box({ x: pier.x, y: pier.y, z: h * 0.5, sx: 0.52, sy: 4.0, sz: h, rz: yaw }, "concrete");
+      const pier = off(s * (w * 0.5 + 0.2), 2.2);
+      batch.box({ x: pier.x, y: pier.y, z: h * 0.5, sx: 0.52, sy: 4.8, sz: h, rz: yaw }, "concrete", footed(h));
     }
     const hr = off(0, -0.1);
     batch.box({ x: hr.x, y: hr.y, z: h + 0.88, sx: w + 0.75, sy: 0.14, sz: 0.16, rz: yaw }, "rail");
   }
 
-  // 2) Sixteen low-profile mid-bowl vomitories nestled cleanly along the lower
-  // bowl's cross-aisle (d = 12.54, z = 7.55).
+  // 2) Sixteen low-profile vomitories opening onto the lower bowl's cross-aisle.
   const VOMS = 16;
+  const vomAt = 0.4 + 27.6 * crossAt(CROWD_ROWS.lower) + 0.7;
   for (let i = 0; i < VOMS; i++) {
     const pt = pathAt(path, (i + 0.25) / VOMS);
     const yaw = Math.atan2(pt.ny, pt.nx) - Math.PI / 2;
     const tx = -pt.ny;
     const ty = pt.nx;
-    const zBase = 7.55;
+    const zBase = 1.7 + 13.3 * crossAt(CROWD_ROWS.lower) - 0.2;
     const w = 3.8;
-    const h = 2.05;
-    const at = (along, depth) => ({ x: pt.x + tx * along + pt.nx * depth, y: pt.y + ty * along + pt.ny * depth });
-    const vp = at(0, 14.5);
-    batch.box({ x: vp.x, y: vp.y, z: zBase + h * 0.48, sx: w - 0.58, sy: 3.9, sz: h - 0.22, rz: yaw }, "tunnel");
-    const gp = at(0, 13.8);
-    batch.box({ x: gp.x, y: gp.y, z: zBase + h - 0.3, sx: w - 1.0, sy: 1.5, sz: 0.16, rz: yaw }, "tunnelLamp");
-    const cap = at(0, 15.2);
-    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.16, sx: w + 0.55, sy: 3.5, sz: 0.36, rz: yaw }, "concrete");
+    const h = 1.8;
+    const at = (along, depth) => ({ x: pt.x + tx * along + pt.nx * (vomAt + depth), y: pt.y + ty * along + pt.ny * (vomAt + depth) });
+    mouth(at(0, 0.3), w - 0.1, h, zBase + h / 2, yaw);
+    const cap = at(0, 2.0);
+    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.14, sx: w + 0.55, sy: 3.8, sz: 0.32, rz: yaw }, "concrete", 0.55, "canopy");
     for (const s of [-1, 1]) {
-      const sideP = at(s * (w * 0.5 + 0.08), 14.8);
-      batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.48, sx: 0.34, sy: 3.8, sz: h, rz: yaw }, "concrete");
+      const sideP = at(s * (w * 0.5 + 0.08), 2.0);
+      fineOnly(() => batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.4, sx: 0.34, sy: 3.8, sz: h * 1.2, rz: yaw }, "concrete", (_, z) => (z < zBase + 0.5 ? 0.55 : 0.8)));
     }
   }
 
@@ -2068,18 +2327,24 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       rx: -0.17,
       rz: yaw,
       order: "ZYX",
-    }, "steel");
+    }, "canopy", 0.7);
   }
 
   // 5) Home Sideline Press Box projecting inward over the upper bowl canopy
   // edge (front glass wall at x = -54.2 facing +X) and distinct lower-profile
   // Visitor Sideline Luxury Suite Terrace (front glass wall at x = FIELD_WIDTH + 54.4).
   const pressFrontX = -54.2;
+  // Height of the upper seats `d` back from the wall.
+  const upperAt = (d) => 19.2 + ((d - 26.5) * 18.8) / 25.5;
+  const strut = (x, y, d, top, w) => {
+    const foot = upperAt(d) - 0.5;
+    batch.box({ x, y, z: (foot + top) / 2, sx: w, sy: w, sz: top - foot }, "canopy", (_, z) => (z < top - 1 ? 0.6 : 0.85));
+  };
   batch.box({ x: pressFrontX - 4.2, y: 50, z: 44.6, sx: 8.0, sy: 62, sz: 6.4 }, "concrete");
-  batch.box({ x: pressFrontX - 1.5, y: 50, z: 41.2, sx: 9.8, sy: 64, sz: 0.9 }, "concrete");
-  batch.box({ x: pressFrontX - 0.8, y: 50, z: 48.1, sx: 11.4, sy: 66, sz: 1.05 }, "steel");
+  batch.box({ x: pressFrontX - 1.5, y: 50, z: 41.2, sx: 9.8, sy: 64, sz: 0.9 }, "concrete", 1, "canopy");
+  batch.box({ x: pressFrontX - 0.8, y: 50, z: 48.1, sx: 11.4, sy: 66, sz: 1.05 }, "steel", 1, "canopy");
   for (let y = 21; y <= 79; y += 9.6) {
-    batch.box({ x: pressFrontX - 0.8, y, z: 39.0, sx: 0.75, sy: 0.75, sz: 4.4 }, "steelDark");
+    strut(pressFrontX - 0.8, y, 43, 41, 0.75);
     if (y > 28 && y < 72) {
       batch.box({ x: pressFrontX - 3.0, y, z: 49.4, sx: 2.6, sy: 3.6, sz: 1.6 }, "steelDark");
     }
@@ -2088,11 +2353,9 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
 
   const visFrontX = FIELD_WIDTH + 54.4;
   batch.box({ x: visFrontX + 4.0, y: 50, z: 43.4, sx: 7.4, sy: 54, sz: 4.6 }, "concrete");
-  batch.box({ x: visFrontX + 1.4, y: 50, z: 40.9, sx: 8.8, sy: 56, sz: 0.8 }, "concrete");
-  batch.box({ x: visFrontX + 0.8, y: 50, z: 46.1, sx: 10.4, sy: 58, sz: 0.9 }, "steel");
-  for (let y = 25; y <= 75; y += 10) {
-    batch.box({ x: visFrontX + 0.8, y, z: 39.1, sx: 0.7, sy: 0.7, sz: 3.8 }, "steelDark");
-  }
+  batch.box({ x: visFrontX + 1.4, y: 50, z: 40.9, sx: 8.8, sy: 56, sz: 0.8 }, "concrete", 1, "canopy");
+  batch.box({ x: visFrontX + 0.8, y: 50, z: 46.1, sx: 10.4, sy: 58, sz: 0.9 }, "steel", 1, "canopy");
+  for (let y = 25; y <= 75; y += 10) strut(visFrontX + 0.8, y, 43.2, 40.7, 0.7);
   batch.panel(52, 3.8, [visFrontX + 0.05, 50, 43.5], [Math.PI / 2, -Math.PI / 2, 0], "suite");
 
   // 6) Far & Near End-Zone Hero Videoboards / Scoreboards rising above the
@@ -2139,7 +2402,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       batch.box({ x: tx, y: ty, z: cz, sx: 10.2, sy: 0.72, sz: 0.72, rz: yaw }, "steel");
     }
     for (const [cz, rotY] of [[43.2, 0.62], [43.2, -0.62], [50.5, 0.62], [50.5, -0.62]]) {
-      batch.box({ x: tx, y: ty, z: cz, sx: 11.0, sy: 0.36, sz: 0.36, ry: rotY, rz: yaw, order: "ZYX" }, "steelDark");
+      fineOnly(() => batch.box({ x: tx, y: ty, z: cz, sx: 11.0, sy: 0.36, sz: 0.36, ry: rotY, rz: yaw, order: "ZYX" }, "steelDark"));
     }
 
     const hx = tx + fx * 1.1;
@@ -2162,7 +2425,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   scene.add(glare);
 
   for (const f of flagSpots) {
-    batch.box({ x: f.x, y: f.y, z: FLAG_Z + POLE / 2, sx: 0.16, sy: 0.16, sz: POLE }, "flagPole");
+    batch.box({ x: f.x, y: f.y, z: FLAG_Z + POLE / 2, sx: 0.3, sy: 0.3, sz: POLE }, "flagPole");
     cloth(f);
   }
   const pylonBoxes = [];
@@ -2170,7 +2433,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     for (const x of [0, FIELD_WIDTH]) pylonBoxes.push({ x: x + (x ? 0.07 : -0.07), y, z: 0.25, sx: 0.14, sy: 0.14, sz: 0.5 });
   for (const b of pylonBoxes) batch.box(b, "pylon");
   const nearPostStart = batch.length;
+  const leanBody = batch.lean.slice(farPostEnd);
   post(false);
+  const figures = batch.points;
+  if (hasSidelines) batch.room((STAND_INS * MAN_CARDS + BENCH_CARDS) * 4, "figure");
 
   const clothAts = new Float32Array(cloths.length * CLOTH_STEPS * 3);
   const bowlU = {
@@ -2187,6 +2453,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     u_suite: { value: suiteTex },
     u_board: { value: boardTex },
     u_lamp: { value: lampTex },
+    u_tunnel: { value: tunnelTex },
+    uSunShade: { value: new THREE.Vector4(0, 0, 1, 0) },
+    uHome: { value: new THREE.Color(0.2, 0.2, 0.2) },
+    uStir: { value: new THREE.Vector2() },
   };
   const bowl = new THREE.Mesh(batch.geometry(), bowlMaterial(bowlU, cloths.length * CLOTH_STEPS));
   // (All round every camera, so never out of the picture; drawn after the
@@ -2194,6 +2464,39 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   bowl.frustumCulled = false;
   bowl.renderOrder = 1;
   scene.add(bowl);
+
+  // The low rungs' order of the same corners, written over the full one:
+  // a plainer bowl and the sideline's stand-ins between the two goalposts.
+  const order = bowl.geometry.index;
+  const fullOrder = hasSidelines ? order.array.slice() : null;
+  let bodyEnd = nearPostStart;
+  let orderEnd = batch.length;
+  let lastCamY = 0;
+  let standIns = null; // The people, until their stand-ins are written.
+  let cards = 0;
+  const showRange = () => {
+    const from = lastCamY < 106 ? 0 : farPostEnd;
+    bowl.geometry.setDrawRange(from, (lastCamY > -6 ? orderEnd : bodyEnd) - from);
+  };
+  const layOut = () => {
+    if (!fullOrder) return;
+    if (shown) {
+      order.array.set(fullOrder);
+      bodyEnd = nearPostStart;
+    } else {
+      if (standIns) {
+        cards = writeStandIns(bowl.geometry, figures, standIns);
+        standIns = null;
+      }
+      order.array.set(leanBody, farPostEnd);
+      bodyEnd = farPostEnd + leanBody.length;
+      for (let c = 0; c < cards; c++) for (const i of CARD_INDEX) order.array[bodyEnd++] = figures + c * 4 + i;
+      order.array.set(fullOrder.subarray(nearPostStart), bodyEnd);
+    }
+    orderEnd = bodyEnd + batch.length - nearPostStart;
+    order.needsUpdate = true;
+    showRange();
+  };
   const fine = poles && poles.mesh({ uTint: bowlU.uTint, uAround: bowlU.uAround, uAroundAmt: bowlU.uAroundAmt });
   if (fine) {
     fine.mesh.frustumCulled = false;
@@ -2207,11 +2510,18 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   sky.renderOrder = 2;
   scene.add(sky);
   const way = [0, 0, 0];
+  // Up on the rim the air is never quite still.
+  const aloft = { x: 0, y: 0 };
   const blow = (wind, t) => {
     let o = 0;
+    const [wx, wy] = wind ? [wind.x || 0, wind.y || 0] : [0, 0];
+    const sp = Math.hypot(wx, wy);
+    if (sp >= 2.6) [aloft.x, aloft.y] = [wx, wy];
+    else if (sp > 0.2) [aloft.x, aloft.y] = [(wx / sp) * 2.6, (wy / sp) * 2.6];
+    else [aloft.x, aloft.y] = [2.6, 0];
     for (const s of cloths)
       for (let k = 0; k < CLOTH_STEPS; k++, o += 3) {
-        clothAt(way, k / (CLOTH_STEPS - 1), s.len, wind, t, s.phase, s.quick);
+        clothAt(way, k / (CLOTH_STEPS - 1), s.len, s.surface === "streamer" ? wind : aloft, t, s.phase, s.quick);
         clothAts.set(way, o);
       }
   };
@@ -2222,7 +2532,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   whoTex.needsUpdate = true;
   const setRow = (slot, row, values) => who.set(values, (row * COLUMNS + slot) * 4);
   const downTex = paintDowns();
-  const lineU = { uWho: { value: whoTex }, uDigits: { value: downTex }, uDown: { value: 0 }, uNow: { value: 0 }, uBall: { value: 50 }, uCheer: { value: new THREE.Vector2() } };
+  const lineU = { uWho: { value: whoTex }, uDigits: { value: downTex }, uDown: { value: 0 }, uNow: { value: 0 }, uBall: { value: 50 }, uCheer: { value: new THREE.Vector2() }, uCast: { value: new THREE.Vector2() } };
   const chainGroup = new THREE.Group();
   const sidelines = new THREE.Mesh(new THREE.BufferGeometry(), sidelineMaterial(lineU));
   sidelines.renderOrder = -1;
@@ -2247,8 +2557,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     unseen = true;
     showPeople();
   };
-  // (The benches and everyone round them go on a slow machine; the sticks
-  // never do.)
+  // (On a slow machine stand-ins in the bowl take the people's place; the
+  // sticks never go.)
   const showPeople = () => {
     for (const p of sideParts) if (p.name === "home" || p.name === "away") p.on = shown && p.end > p.start;
   };
@@ -2279,13 +2589,14 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const still = (b) => [new THREE.BoxGeometry(b.sx, b.sy, b.sz).translate(b.x, b.y, b.z), 0];
   const postBox = (y) => boxAround(CENTER_X - 3.3, CENTER_X + 3.3, y - 3.5, y + 3.5, UPRIGHT_TOP);
   const pylonsAt = (far) => pylonBoxes.filter((b) => b.y > 50 === far).map(still);
-  const farPostShade = castPart(postBox(110), goalpost(true).map((g) => [g, 0]));
+  const postCasters = (far) => [...goalpost(far).map((g) => [g, 0]), still({ x: CENTER_X, y: far ? 111.6 : -11.6, z: PAD.tall / 2, sx: 0.6, sy: 0.6, sz: PAD.tall })];
+  const farPostShade = castPart(postBox(110), postCasters(true));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, 99.9, 110.1, 0.5), pylonsAt(true));
   if (hasSidelines) castPart(boxAround(benchX(-1) - 0.3, benchX(1) + 0.3, TEAM_AREA.from, TEAM_AREA.to, 0.6), [-1, 1].flatMap((side) => BENCHES.map((b) => still({ x: benchX(side), y: b.y, z: 0.5, sx: 0.42, sy: b.long, sz: 0.05 }))));
   const stickShade = castPart(new THREE.Box3(), Object.entries({ back: "back", front: "front", nearFront: "front", marker: "marker", nearMarker: "marker" }).flatMap(([name, kind]) =>
     stickBoxes(kind).filter((b) => b[4]).map(([size, z]) => [new THREE.BoxGeometry(...size).translate(0, 0, z), STICK_SLOTS[name]])));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, -10.1, 0.1, 0.5), pylonsAt(false));
-  const nearPostShade = castPart(postBox(-10), goalpost(false).map((g) => [g, 0]));
+  const nearPostShade = castPart(postBox(-10), postCasters(false));
   const castGeo = new THREE.BufferGeometry();
   castGeo.setAttribute("position", new THREE.Float32BufferAttribute(casting.position, 3));
   castGeo.setAttribute("who", new THREE.Uint8BufferAttribute(casting.who, 4));
@@ -2331,7 +2642,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   let risen = false;
   function* paintRise({ home, away }) {
     for (const [canvas, tex, upper, seed0] of [[riseCanvas, riseTex, false, 4242], [upperRiseCanvas, upperRiseTex, true, 9173]]) {
-      yield* crowdPainter(canvas, home, away, { up: true, upper, seed0, calm: !!calmCrowd, vibrant: !!vibrant });
+      yield* crowdPainter(canvas, home, away, { up: true, upper, seed0, calm: !!calmCrowd });
       tex.needsUpdate = true;
       yield;
       renderer.initTexture(tex);
@@ -2353,7 +2664,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const bk = `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}|${b}` : "0"}`;
     if (bk === boardKey) return;
     boardKey = bk;
-    paintBoard(boardCanvas, teams.home, teams.away, snap, !!vibrant);
+    paintBoard(boardCanvas, teams.home, teams.away, snap);
     boardTex.needsUpdate = true;
   };
 
@@ -2372,20 +2683,42 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     people.forEach((it, n) => setRow(FIRST_MAN + n, COLUMN.at, [it.p.x, it.p.y, it.p.facing, it.pose.headYaw || 0]));
     for (const [name, side] of [["home", -1], ["away", 1]]) {
       const box = sideParts.find((p) => p.name === name).box;
-      box.copy(boxAround(benchX(side) - 0.3, benchX(side) + 0.3, TEAM_AREA.from + 4, TEAM_AREA.to - 4, REACH));
+      box.copy(boxAround(benchX(side) - 0.3, benchX(side) + 0.3, TEAM_AREA.from + 2, TEAM_AREA.to, REACH));
       // (An arm's length round him, and as far as he paces.)
       for (const it of people) if (sideOf(it) === side) box.union(boxAround(it.p.x - 1, it.p.x + 1, it.p.y - 1 - PACES, it.p.y + 1 + PACES, REACH));
+    }
+    const had = cards;
+    standIns = people;
+    if (!shown) {
+      if (had === Math.min(people.length, STAND_INS) * MAN_CARDS + BENCH_CARDS) {
+        writeStandIns(bowl.geometry, figures, people);
+        standIns = null;
+      } else layOut();
     }
   };
 
   let clothDim = 1;
   const paintCloth = () => {
     if (teams) {
-      setTint("flagA", teams.home.primary, clothDim);
-      setTint("flagB", teams.home.secondary, clothDim);
+      setTint("flagA", mixHex(teams.home.primary, "#8a8c90", 0.15), clothDim);
+      setTint("flagB", mixHex(teams.home.secondary, "#8a8c90", 0.2), clothDim);
     }
-    setTint("streamer", 0xe3262b, clothDim);
+    setTint("streamer", 0xd8322e, Math.min(1, clothDim * 1.15));
   };
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const life = reduced ? 0 : crowdTone(null, !!calmCrowd).life;
+
+  // Signage painted before the page's type arrived is painted again with it.
+  const fonts = typeof document !== "undefined" && document.fonts;
+  if (fonts && fonts.load && !(fonts.check && fonts.check(sign(40)))) {
+    fonts.load(sign(40)).then((got) => {
+      if (!got || !got.length || !teams) return;
+      paintRibbon(ribbonCanvas, teams.home, teams.away);
+      ribbonTex.needsUpdate = true;
+      boardKey = "";
+      paintBoardFor(lastSnap);
+    }, () => {});
+  }
 
   return {
     setTheme(theme, atm) {
@@ -2393,17 +2726,20 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       if (tk !== teamKey) {
         teamKey = tk;
         teams = theme;
-        paintFieldWall(wallCanvas, theme.home, !!vibrant);
+        paintFieldWall(wallCanvas, theme.home);
         wallTex.needsUpdate = true;
-        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242, calm: !!calmCrowd, vibrant: !!vibrant });
+        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242, calm: !!calmCrowd });
         crowdTex.needsUpdate = true;
-        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173, calm: !!calmCrowd, vibrant: !!vibrant });
+        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173, calm: !!calmCrowd });
         upperTex.needsUpdate = true;
         risen = false;
         rising = cheerCrowd ? paintRise(theme) : null;
-        paintRibbon(ribbonCanvas, theme.home, theme.away, !!vibrant);
+        paintRibbon(ribbonCanvas, theme.home, theme.away);
         ribbonTex.needsUpdate = true;
         setTint("boardTrim", theme.home.primary);
+        setTint("pad", luma(theme.home.primary) < 0.1 ? mixHex(theme.home.primary, "#3a4250", 0.4) : theme.home.primary);
+        setTint("padTrim", theme.home.secondary);
+        bowlU.uHome.value.set(mixHex(theme.home.primary, "#6c6a68", 0.4));
         paintCloth();
         boardKey = "";
         paintBoardFor(lastSnap);
@@ -2417,6 +2753,17 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         skyU.uHorizon.value.set(...atm.sky.horizon);
         skyU.uGlow.value.set(...atm.sky.glow);
         skyU.uGlowAmt.value = atm.sky.glowAmt;
+        const grey = !!(atm.rain || atm.snow);
+        skyU.uWarm.value = atm.time === "dusk" && !grey ? 1 : 0;
+        const clouds = cloudTones(atm);
+        skyU.uCloud.value.set(...(atm.sky.cloud || [0, 0]));
+        skyU.uCloudLit.value.set(...clouds.lit);
+        skyU.uCloudDark.value.set(...clouds.dark);
+        const toSun = skyU.uSun.value;
+        bowlU.uSunShade.value.set(toSun.x, toSun.y, toSun.z, atm.shade || 0);
+        // How far a standing man's shade runs from his feet.
+        const run = Math.min(2.4, 1.6 / toSun.z) * (grey && atm.time !== "night" ? 0.4 : atm.time === "night" ? 0.6 : 1);
+        lineU.uCast.value.set(-toSun.x * run, -toSun.y * run);
 
         const isNight = atm.time === "night";
         const isDusk = atm.time === "dusk";
@@ -2424,24 +2771,24 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         setTint("crowd", 0xffffff, tone.lower);
         setTint("upper", 0xffffff, tone.upper);
         setTint("wall", 0xffffff, tone.wall);
-        clothDim = Math.min(1, atm.crowd * 1.15);
+        clothDim = Math.min(1, atm.crowd * 1.3);
         paintCloth();
 
         const sp = stadiumPalette(atm, !!vibrant);
         setTint("concrete", sp.concrete);
         setTint("steel", sp.steel);
         setTint("canopy", sp.canopy);
-        bowlU.uCanopyEmissive.value.setHex(sp.canopyEmissive).multiplyScalar(sp.canopyEmissive ? 0.75 : 0);
+        bowlU.uCanopyEmissive.value.setHex(sp.canopyEmissive).multiplyScalar(0.75);
         setTint("rail", sp.rail);
 
         setTint("ribbon", 0xffffff, tone.ribbon);
         setTint("board", 0xffffff, sp.board);
 
-        const suiteLit = isNight ? 0.96 : isDusk ? 0.72 : 0.14;
-        paintSuites(suiteCanvas, suiteLit, !!vibrant);
+        const suiteLit = isNight ? 0.96 : isDusk || grey ? 0.66 : 0.14;
+        paintSuites(suiteCanvas, suiteLit);
         suiteTex.needsUpdate = true;
-        bowlU.uRooms.value = isNight ? 0.85 : isDusk ? 0.45 : 0;
-        setTint("tunnelLamp", sp.concourse);
+        bowlU.uRooms.value = isNight ? 0.85 : isDusk || grey ? 0.45 : 0;
+        setTint("tunnel", sp.concourse, isNight ? 0.6 : 0.9);
 
         paintLampBank(lampCanvas, isNight ? 1 : isDusk ? 0.55 : 0);
         lampTex.needsUpdate = true;
@@ -2463,8 +2810,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     update(camY, cheer = 0, now = 0, wind = null, ballY = undefined) {
       const near = camY > -6;
       const far = camY < 106;
-      const from = far ? 0 : farPostEnd;
-      bowl.geometry.setDrawRange(from, (near ? batch.length : nearPostStart) - from);
+      lastCamY = camY;
+      showRange();
       if (fine) fine.show(far, near);
       farPostShade.on = far;
       nearPostShade.on = near;
@@ -2473,6 +2820,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       const up = cheerCrowd && risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
       bowlU.u_crowd.value = up ? riseTex : crowdTex;
       bowlU.u_upper.value = up ? upperRiseTex : upperTex;
+      const roar = cheerCrowd && cheer > 0.25 ? Math.min(1, cheer) : 0;
+      bowlU.uStir.value.set(now % 1000, shown ? life * (0.025 + roar * 0.16) : 0);
       lineU.uNow.value = now;
       lineU.uBall.value = ballY !== undefined ? ballY : lastSnap ? lastSnap.los : 50;
     },
@@ -2506,8 +2855,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       lineU.uCheer.value.set(side || 0, since || 0);
     },
     setDetail(detail) {
+      const was = shown;
       shown = !!detail;
       showPeople();
+      if (shown !== was) layOut();
     },
   };
 }
