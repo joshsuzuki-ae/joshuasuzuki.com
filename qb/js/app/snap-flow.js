@@ -67,7 +67,7 @@ const TAPE_PHASES = ["live", "air", "yac", "dead"];
 // Play-log kinds shown as a bark.
 const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
 // The engine's play log, as game events ("hut" is emitted by the snap control).
-const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
+const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS, catch: EV.BALL_CAUGHT, int: EV.BALL_CAUGHT };
 
 // A play that ends at or past the goal line on a tackle, sideline shove,
 // toe-tap, or slide still scores a touchdown and counts yards to the line
@@ -352,7 +352,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.mem = new Map();
     // Home or road comes with the day's Daily (see createGame).
     const noise = game.knobs.crowdNoise ?? 0;
-    events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), offenseHome: !game.road, noise, phase: "presnap" });
+    events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), ...tempoOf(app.scenario), offenseHome: !game.road, noise, phase: "presnap" });
     startCall(false);
     ui.snapStarted();
     ui.refresh();
@@ -400,7 +400,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.preStage = null;
     app.mem = new Map();
     const noise = game.knobs.crowdNoise ?? 0;
-    events.emit(EV.DOWN_START, { down: sc.down, togo: sc.togo, los: sc.los, lateClose: lateClose(sc), offenseHome: !game.road, noise, phase: "presnap" });
+    events.emit(EV.DOWN_START, { down: sc.down, togo: sc.togo, los: sc.los, lateClose: lateClose(sc), ...tempoOf(sc), offenseHome: !game.road, noise, phase: "presnap" });
     startCall(false);
     if (!huddle) onFlow(["atLine"]);
     ui.snapStarted();
@@ -448,6 +448,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   function finishSnap() {
     app.recorded = true;
+    pumpEvents();
+    if (!(app.state.result.kind === "run" && app.state.run)) playEnd(app.state);
     const sc = app.scenario;
     const st = app.state;
     const isRun = !!(st && st.drop && st.drop.run);
@@ -538,7 +540,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (s.result.kind === "run" && s.run) {
       s.runAwaitingFilm = false;
       app.runFilm = createRunFilm(s);
-      app.afterFilm = runSettle;
+      app.afterFilm = (skipped) => {
+        playEnd(s);
+        runSettle(skipped);
+      };
     } else if (postFilm || ui.createPostFilm) {
       postFilm = postFilm || ui.createPostFilm(s, { missTapeT: app.frames.length * DT });
       if (postFilm) {
@@ -823,7 +828,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // ------------------------------------------------------------ presses
 
-  const SUPERSEDE_CALL_CMDS = new Set(["audible", "kill", "dummy", "hardCount"]);
+  const SUPERSEDE_CALL_CMDS = new Set(["audible", "kill", "dummy", "hardCount", "maxProtect", "mike", "slide"]);
 
   // A command from the player. In the huddle only his eyes move.
   function act(cmd) {
@@ -1014,7 +1019,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       // What he says at the line is a code: the kill word, a check code, or a dead one.
       const code = ev.kind === "kill" ? killWord(s.book && s.book.id) : ev.kind === "audible" ? s.audibleCode : ev.kind === "dummy" ? ev.text.split("!")[0] : undefined;
       const conceptName = fitPlayName((s.book && s.book.conceptNames && s.book.conceptNames[s.concept]) || CONCEPTS[s.concept].name, { formation: s.formation });
-      if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: conceptName, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
+      if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: conceptName, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined, int: ev.kind === "int" || undefined });
     }
     tickRadio();
   }
@@ -1344,7 +1349,18 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     applyFrame(app.frames[i]);
   }
 
+  function tempoOf(sc) {
+    const [m, sec] = String(sc.clock || "").split(":").map(Number);
+    const late = (sc.quarter === "Q2" || sc.quarter === "Q4") && m * 60 + (sec || 0) <= 120;
+    return { twoMinute: late || sc.situationCall?.mode === "twoMin", hurryUp: !app.plan.huddle };
+  }
+  function playEnd(s) {
+    const r = s.result;
+    events.emit(EV.PLAY_END, { kind: r.kind, td: !!r.td, oob: !!r.oob, pick6: !!r.pick6, slide: r.kind === "scramble" && !r.by, why: r.why, ballZ: s.ball.z, phase: "dead" });
+  }
+
   return {
+    events,
     currentBook,
     buildDaily,
     drawHere: () => oracle && oracle.drawHere && oracle.drawHere(),

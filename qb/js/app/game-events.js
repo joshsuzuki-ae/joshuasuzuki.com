@@ -23,6 +23,9 @@
 //   first-down     { los }            penalty { kind, yards, note }
 //   phase          { from, to }       (engine phases and the pre-snap stages: call, recall, relay, break, line)
 //   whistle {}
+//   ball:caught    { text, int }      (the moment a pass is caught or picked)
+//   play:end       { kind, td, oob, pick6, slide, why, ballZ }   (the play dies, before grading)
+//   situation      { kind, ... }      (Situations clock and special teams; see sound-wiring.js)
 //
 // The call voice decides how long the call phase lasts. A voice is
 //   { speakCall({ tokens, speech, short }) → { duration: number | Promise<number>, stop() } }
@@ -67,6 +70,9 @@ export const EV = Object.freeze({
   PENALTY: "penalty",
   PHASE: "phase",
   WHISTLE: "whistle",
+  BALL_CAUGHT: "ball:caught",
+  PLAY_END: "play:end",
+  SITUATION: "situation",
 });
 
 export function createGameEvents() {

@@ -36,6 +36,7 @@ import {
 import { PLAYBOOKS, DEFAULT_PLAYBOOK, isClockStatic } from "../sim/playbooks.js";
 import { KNOBS, ROAD_CROWD_NOISE } from "../sim/knobs.js";
 import { situationRoad, situationNeutralSite } from "../render/teams.js";
+import { EV } from "./game-events.js";
 
 // Pure, DOM-free controller for QB1 Situations mode (30 verified real NFL
 // two-minute, run-out, and comeback games). Keeps Daily Five untouched while
@@ -103,6 +104,16 @@ function runoffPreview(series, burn) {
 }
 
 export function createSituationsController({ app, flow, prefs, ui, snapOptions: defaultSnapOptions }) {
+  // Clock and special-teams moments for sound-wiring.js.
+  function emit(kind, detail = {}) {
+    if (flow && flow.events) flow.events.emit(EV.SITUATION, { kind, phase: app.state ? app.state.phase : "dead", ...detail });
+  }
+  function finalSound(game) {
+    if (game.finalSounded) return;
+    game.finalSounded = true;
+    emit("final", { achieved: !!(game.sitGame.over && game.sitGame.over.achieved) });
+  }
+
   function currentBook() {
     return PLAYBOOKS[prefs.playbook] ? prefs.playbook : DEFAULT_PLAYBOOK;
   }
@@ -238,6 +249,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (!game) return;
     if (game.over || game.sitGame.over) {
       game.over = true;
+      finalSound(game);
       return ui.situationSummary();
     }
     // Dismiss between-possessions recap card and start our new possession.
@@ -245,6 +257,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       game.recap = null;
       if (game.sitGame.over || !game.sitGame.series) {
         game.over = true;
+        finalSound(game);
         return ui.situationSummary();
       }
       launchSnap(game, game.sitGame.series);
@@ -254,6 +267,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const series = game.sitGame.series;
     if (!series) {
       game.over = true;
+      finalSound(game);
       return ui.situationSummary();
     }
     if (series.pendingTry && !game.pendingTwoPt) {
@@ -273,6 +287,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       if (series.running) {
         const burn = game.tempo ? SPIKE_SET_TIME : HUDDLE_RUNOFF;
         const ev = runoff(series, burn);
+        if (ev) emit(ev);
         if (ev === "twoMinute") {
           twoMinHit = true;
           ui.bark("Two-minute warning — clock stopped.");
@@ -292,6 +307,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
 
   function handleClockEvent(game, series, ev) {
     if (!ev) return false;
+    if (ev !== "delay") emit(ev);
     if (ev === "twoMinute") {
       refreshClockCtx();
       ui.banner("2:00 Warning", "good");
@@ -346,6 +362,10 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
         entry.playName = snapPlayName(app.state, app.scenario);
         app.lastEntry = entry;
         app.recorded = true;
+        if (flow && flow.events) {
+          flow.events.emit(EV.WHISTLE, { phase: "dead" });
+          flow.events.emit(EV.PENALTY, { kind: "delay", yards: -yds, note, phase: "dead" });
+        }
         ui.banner("Delay of game", "bad");
         ui.bark(note);
         ui.lowerThird(entry);
@@ -434,9 +454,11 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     game.needRunoff = !series.over && !series.pendingTry && series.running;
 
     if (playEntry && playEntry.clockEvent === "twoMinute") {
+      emit("twoMinute", { afterPlay: true });
       ui.bark("Two-minute warning — clock stopped.");
     } else if (!series.over && !series.pendingTry && maybeDefenseTimeout(series)) {
       game.needRunoff = false;
+      emit("timeout", { by: "defense", afterPlay: true });
       ui.bark(`Defense calls timeout (${series.oppTimeouts} left).`);
     }
 
@@ -456,6 +478,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     game.needRunoff = false;
     if (app.state) app.state.playClock = series.playClock;
     refreshClockCtx();
+    emit("timeout", { by: "offense" });
     ui.bark(
       wasRunning
         ? `Timeout called — clock stopped (${series.timeouts} left).`
@@ -474,6 +497,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (!res) return false;
     game.needRunoff = false;
     if (res.beforeSnap) {
+      emit(res.kind);
       if (res.kind === "expired") {
         advancePossessionStep({ onside: false });
         return true;
@@ -490,6 +514,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       return true;
     }
     // NFL Rule 8-2-1 Item 3: a spike is an incomplete pass attempt.
+    emit("spike");
     game.stats.att += 1;
     game.rating = passerRating(game.stats);
     ui.bark(series.over ? series.over.note : `Spiked it — clock stopped at ${clockText(series.clock)}.`);
@@ -511,6 +536,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (series.running && series.playClock > 2) {
       const bleed = Math.max(0, series.playClock - 2);
       const pre = runoff(series, bleed);
+      if (pre) emit(pre);
       if (pre === "twoMinute") {
         ui.bark("Two-minute warning — clock stopped before the kneel.");
         refreshClockCtx();
@@ -527,7 +553,9 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const ok = kneel(series);
     if (!ok) return false;
     game.needRunoff = false;
+    emit("kneel");
     if (!series.over && maybeDefenseTimeout(series)) {
+      emit("timeout", { by: "defense", afterPlay: true });
       ui.bark(`Knelt it — defense calls timeout (${series.oppTimeouts} left).`);
     } else {
       ui.bark(series.over ? series.over.note : `Victory formation — knelt at ${clockText(series.clock)}.`);
@@ -542,6 +570,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
 
   function handleKickPreStop(game, series, beforeQuarter, unitName) {
     if (series.over) {
+      emit("expired");
       ui.bark(`Clock expired before the ${unitName} could get set!`);
       advancePossessionStep({ onside: false });
       return true;
@@ -551,6 +580,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       ? "Two-minute warning — clock stopped before the kick."
       : `End of Q${series.quarter - 1} — clock stopped before the kick.`;
     refreshClockCtx();
+    emit(hitTwoMin ? "twoMinute" : "quarter");
     if (app.state && app.state.phase === "dead") {
       launchSnap(game, series, { noHuddle: true });
     } else {
@@ -578,6 +608,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       app.state.phase = "dead";
       app.recorded = true;
     }
+    emit("fieldGoal", { good: !!good });
     ui.banner(good ? `${fg.dist}-yd FG GOOD!` : `${fg.dist}-yd FG Missed`, good ? "good" : "bad");
     ui.bark(series.over.note);
     ui.refresh();
@@ -599,6 +630,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       app.state.phase = "dead";
       app.recorded = true;
     }
+    emit("punt");
     ui.bark(series.over.note);
     advancePossessionStep({ onside: false });
     return true;
@@ -617,6 +649,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       return true;
     }
     const res = applyTry(series, "pat", game.sitDice);
+    emit("pat", { good: !!(res && res.good) });
     ui.banner(res && res.good ? "PAT Good" : "PAT Missed", res && res.good ? "good" : "bad");
     ui.bark(res ? res.note : "Extra point complete.");
     ui.refresh();
@@ -635,6 +668,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function advancePossessionStep({ onside = false } = {}) {
     const game = activeGame();
     if (!game || !game.sitGame) return null;
+    const prev = game.sitGame.series && game.sitGame.series.over ? game.sitGame.series.over.kind : null;
     const step = advancePossession(game.sitGame, game.sitDice, { onside });
     game.needRunoff = false;
     app.lastEntry = null;
@@ -649,10 +683,12 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (step.kind === "final") {
       game.over = true;
       game.recap = null;
+      finalSound(game);
       ui.refresh();
       ui.situationSummary();
       return step;
     }
+    emit("possession", { step: step.kind, onside: !!onside, kickoff: !!step.kickoff, scored: !!(step.opponentDrive && step.opponentDrive.points > 0), prev });
     if (step.kind === "onsideRecovered") {
       game.recap = step;
       ui.banner("ONSIDE RECOVERED!", "good");

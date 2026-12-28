@@ -36,7 +36,7 @@ import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
 const events = createGameEvents();
-wireSound(events, audio);
+const gameSound = wireSound(events, audio);
 document.title = `${BRAND.name}: ${BRAND.tagline}`;
 document.querySelector("[data-brand-name]").textContent = BRAND.wordmark;
 document.querySelector("[data-brand-mark]").textContent = BRAND.mark;
@@ -690,7 +690,7 @@ function openMoreTools(ev) {
   add("Dummy call", "can make them show the real look", () => act({ type: "dummy" }), "D");
   add("Hear the call again", "the play clock keeps running", () => replayTheCall(), "R");
   add("Hot route", "pick a receiver, then his route", (e) => openHotRoute(e), "F");
-  add(s.maxProtect ? "Back to the called protection" : "Max protect", "backs and tight ends stay in", () => act({ type: "maxProtect" }), "P");
+  add(s.maxProtect ? "Back to the called protection" : "Max protect", "backs and tight ends stay in", () => maxProtect(), "P");
   items.push(h("b", { text: `${touchOnly() ? "Tap" : "Click"} a receiver on the field for a hot route.` }));
   placeMenu(h("div", { class: "menu" }, items), ev);
 }
@@ -1240,7 +1240,7 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyD") act({ type: "dummy" });
     else if (code === "KeyK" && !s.headsetCut) act({ type: "kill" });
     else if (code === "KeyH") act({ type: "hardCount" });
-    else if (code === "KeyP") act({ type: "maxProtect" });
+    else if (code === "KeyP") maxProtect();
     else if (code === "KeyF") openHotRoute();
     return;
   }
@@ -1297,6 +1297,9 @@ if (prefs.camera === "all22") {
   syncView();
 }
 $("[data-view-toggle]").addEventListener("click", toggleView);
+function maxProtect() {
+  if (act({ type: "maxProtect" })) gameSound.lineCall("maxProtect", app.state.maxProtect);
+}
 const soundBtn = $("[data-sound]");
 function syncSound() {
   const text = audio.enabled ? "Sound on" : "Sound off";
@@ -1313,7 +1316,7 @@ function setSound(on) {
 if (prefs.sound === false) audio.setEnabled(false);
 syncSound();
 soundBtn.addEventListener("click", () => setSound(!audio.enabled));
-for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
+for (const evName of ["pointerdown", "touchend", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
 // The top bar stays up over an open sheet, so the button that opened one also puts it away.
 for (const [name, open] of [["help", showHelp], ["situations", showSituationPicker], ["menu", showMenu]]) {
   $(`[data-${name}]`).addEventListener("click", () => {
@@ -1366,6 +1369,7 @@ function closeOverlay() {
   clear(overlay);
   holdBehind(false);
   syncStageSize();
+  gameSound.resume();
   if (app.state) {
     app.paused = false;
     easeCamera(app.cam, camGoal(app.state, app.huddle), 0, true);
@@ -1418,6 +1422,9 @@ function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : nu
   syncStageSize();
   requestAnimationFrame(syncMore);
   app.paused = true;
+  const g = app.game;
+  if (name && g && app.state && !g.over && !(g.sitGame && g.sitGame.over)) gameSound.pause();
+  else gameSound.resume();
   const s = app.sitPreview || app.state || app.preview;
   if (s && isTv) easeCamera(app.cam, camGoal(s, false), 0, true);
 }
