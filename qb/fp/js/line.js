@@ -45,3 +45,30 @@ export function protectionLine(s) {
           : "a four-man rush, blocked";
   return `Mike ${name(rv.mikeId)}, slide ${rv.slide < 0 ? "Lion" : "Ram"} (${rv.changed ? "your call" : "the center's"}): ${free}.`;
 }
+
+// Whether the engine would take a throwaway now. The same limits as its
+// throwAway (qb/js/sim/engine.js), so the button is off until it would.
+export function throwAwayOpen(s) {
+  if (!s || s.phase !== "live" || s.ball.state !== "held" || s.qbDown || s.blind) return false;
+  const d = s.drop;
+  const minT = Math.max(d.fake || 0, d.rpo && !d.run ? 0.3 : 0, Math.min(0.42, (d.setTime || 0.5) * 0.55));
+  return !(s.qb.y > s.los + 0.3) && s.t >= minT;
+}
+
+// The grade as first person's card shows it: the throws he has (bullet or
+// lob), and the hot receiver by his letter. A copy; the grade is untouched.
+const FLAME = "Throw hot to the flame route.";
+export function fpGrade(g, s) {
+  if (!g) return g;
+  const ball = (r) => (r && r.type === "touch" ? { ...r, type: "bullet" } : r);
+  let best = g.best;
+  if (best) {
+    best = ball(best);
+    if (best.second && best.second.type === "touch") best = { ...best, second: ball(best.second) };
+  }
+  const hot = s && s.hotId && s.byId && s.byId[s.hotId];
+  const notes = Array.isArray(g.notes) && g.notes.some((n) => typeof n === "string" && n.includes(FLAME))
+    ? g.notes.map((n) => (typeof n === "string" ? n.replace(FLAME, hot && hot.label ? `Throw hot to ${hot.label}.` : "Throw hot.") : n))
+    : g.notes;
+  return best === g.best && notes === g.notes ? g : { ...g, best, notes };
+}

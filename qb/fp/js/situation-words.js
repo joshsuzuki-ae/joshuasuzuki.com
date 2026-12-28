@@ -98,3 +98,25 @@ function describe(sit) {
 
 export const ALL = SITUATIONS.map(describe);
 export const byId = (id) => ALL.find((s) => s.id === id);
+
+// What is still needed from the score as it stands.
+export function liveNeed(sit, us, them) {
+  const margin = us - them;
+  if (sit.need === "run-out") return margin > 0 ? "Run out the clock" : "Get the lead back";
+  if (sit.start && sit.start.quarter === 2 && sit.goal && sit.goal.kind === "score_half") return needOf(sit);
+  if (margin > 0) return `Up ${margin}`;
+  if (margin === 0) return "Tied";
+  const down = -margin;
+  if (down <= 3) return `Down ${down}: a field goal ${down === 3 ? "ties" : "takes the lead"}`;
+  if (down <= 8) return `Down ${down}: a touchdown ${down < 7 ? "takes the lead" : down === 7 ? "ties" : "and two ties"}`;
+  return `Down ${down}: ${down > 16 ? "three" : "two"} scores needed`;
+}
+
+// The try after a touchdown: the score now and what each choice makes it.
+export function tryLine(us, them) {
+  const after = (n) => {
+    const m = us + n - them;
+    return m > 0 ? `up ${m}` : m === 0 ? "tied" : `down ${-m}`;
+  };
+  return `Kick to be ${after(1)}, or go for two to be ${after(2)}.`;
+}

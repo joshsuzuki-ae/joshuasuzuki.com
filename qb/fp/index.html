@@ -14,9 +14,9 @@
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <script
       src="/dir-boot.js?v=1"
-      data-css="../styles.css?v=4 ./fp.css?v=11 ./broadcast.css?v=1"
-      data-main="./js/main.js?v=9"
-      data-preload="./js/main.js?v=9 ./js/broadcast.js ./js/situation-words.js ./js/picture.js ./js/view.js ./js/yardage.js ./js/incompletion-tail.js ./js/line.js ./js/pocket.js ../js/app/snap-flow.js ../js/app/situations-flow.js ../js/ui/situations-ui.js ./js/perf.js ./js/eyes.js ./js/play-card.js ../js/gameday/world.js ../js/gameday/scene.js ../js/gameday/vendor/three.module.min.js ../js/sim/engine.js ../js/sim/game.js ../js/sim/offense.js ../js/sim/defense.js ../js/sim/coverage.js ../js/sim/rush.js ../js/sim/ball.js ../js/sim/routes.js ../js/sim/players.js ../js/sim/grading.js ../js/sim/oracle.js"
+      data-css="../styles.css?v=4 ./fp.css?v=12 ./broadcast.css?v=2"
+      data-main="./js/main.js?v=10"
+      data-preload="./js/main.js?v=10 ./js/broadcast.js ./js/situation-words.js ./js/picture.js ./js/view.js ./js/yardage.js ./js/incompletion-tail.js ./js/line.js ./js/pocket.js ../js/app/snap-flow.js ../js/app/situations-flow.js ../js/ui/situations-ui.js ./js/perf.js ./js/eyes.js ./js/play-card.js ../js/gameday/world.js ../js/gameday/scene.js ../js/gameday/vendor/three.module.min.js ../js/sim/engine.js ../js/sim/game.js ../js/sim/offense.js ../js/sim/defense.js ../js/sim/coverage.js ../js/sim/rush.js ../js/sim/ball.js ../js/sim/routes.js ../js/sim/players.js ../js/sim/grading.js ../js/sim/oracle.js"
     ></script>
   </head>
   <body class="fp">
@@ -66,9 +66,10 @@
       <div class="fp-sideline-card" data-sit-board hidden aria-live="polite"></div>
       <div class="fp-play" data-play hidden role="region" aria-label="Play diagram"></div>
       <div class="fp-choice" data-choice hidden>
+        <span class="fp-choice-head" aria-hidden="true"><b>Pocket</b><i data-choice-timer></i></span>
         <button class="up" type="button" data-move="climb">Step up <kbd>↑</kbd></button>
-        <button class="left" type="button" data-move="left"><kbd>←</kbd> Left</button>
-        <button class="right" type="button" data-move="right">Right <kbd>→</kbd></button>
+        <button class="left" type="button" data-move="left"><kbd>←</kbd> Escape left</button>
+        <button class="right" type="button" data-move="right">Escape right <kbd>→</kbd></button>
         <button class="down" type="button" data-move="run">Run <kbd>R</kbd></button>
       </div>
       <div class="radio" data-radio hidden aria-live="polite">

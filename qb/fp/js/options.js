@@ -24,3 +24,6 @@ export function linesShown(mode, pref, param) {
   if (mode !== "helmet") return true;
   return pref === true;
 }
+
+// The camera a snap starts in, as Settings keeps it.
+export const cameraPref = (pref) => (pref === "sky" ? "sky" : "helmet");
