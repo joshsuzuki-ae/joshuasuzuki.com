@@ -203,28 +203,71 @@ function shellAt(x, y, z, out = 1) {
   const k = r > 1e-6 ? 1 + (Math.max(r, BACK[1]) / r - 1) * low * behind : 1;
   return [x * k * SHELL[0] * out, y * SHELL[1] * out, z * k * SHELL[2] * out];
 }
-export function helmetShell() {
-  const g = new THREE.SphereGeometry(1, 20, 14);
-  const pos = g.attributes.position;
-  const src = g.index.array;
-  const keep = [];
-  for (let i = 0; i < src.length; i += 3) {
-    let x = 0;
-    let y = 0;
-    let z = 0;
-    for (let k = 0; k < 3; k++) {
-      x += pos.getX(src[i + k]) / 3;
-      y += pos.getY(src[i + k]) / 3;
-      z += pos.getZ(src[i + k]) / 3;
+// The shell's lower edge: how high it is (on the unit ball) at `a` radians
+// round from straight ahead. Level over the brow, round the corner of the
+// eye opening, down the jaw flap and on round the nape.
+const EDGE = [[0, 0.25], [0.42, 0.25], [0.62, 0.22], [0.74, 0.13], [0.82, -0.06], [0.88, -0.36], [0.95, -0.62], [1.06, -0.75], [1.3, -0.8], [1.75, -0.84], [Math.PI, BACK[2]]];
+function edgeAt(a) {
+  const t = Math.min(Math.PI, Math.abs(a));
+  for (let i = 1; i < EDGE.length; i++)
+    if (t <= EDGE[i][0]) {
+      const [a0, y0] = EDGE[i - 1];
+      const [a1, y1] = EDGE[i];
+      return y0 + ((y1 - y0) * (t - a0)) / (a1 - a0);
     }
-    const face = z > 0.36 && y < 0.2 && y > -1 && Math.abs(x) < 0.66;
-    // (Open underneath: to the jaw at the front, lower at the back.)
-    const neck = y < (z < -0.05 ? BACK[2] : -0.74);
-    if (!face && !neck) keep.push(src[i], src[i + 1], src[i + 2]);
+  return BACK[2];
+}
+// The way the shell faces at a point of the unit ball.
+function shellNormal(x, y, z) {
+  const e = 0.01;
+  const l = Math.hypot(x, z);
+  const [tx, tz] = l > 1e-4 ? [-z / l, x / l] : [1, 0];
+  // (Up the meridian: across x out.)
+  const [ux, uy, uz] = [y * tz, z * tx - x * tz, -y * tx];
+  const on = (dx, dy, dz) => {
+    const q = [x + dx, y + dy, z + dz];
+    const n = Math.hypot(...q);
+    return shellAt(q[0] / n, q[1] / n, q[2] / n);
+  };
+  const [p0, p1, p2, p3] = [on(-tx * e, 0, -tz * e), on(tx * e, 0, tz * e), on(-ux * e, -uy * e, -uz * e), on(ux * e, uy * e, uz * e)];
+  const u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+  const v = [p3[0] - p2[0], p3[1] - p2[1], p3[2] - p2[2]];
+  let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const len = (Math.hypot(...n) || 1) * (n[0] * x + n[1] * y + n[2] * z < 0 ? -1 : 1);
+  n = n.map((c) => c / len);
+  return n;
+}
+// Built in meridians from the crown down to the edge itself, so the face
+// opening and the rim are one smooth line.
+export function helmetShell() {
+  const half = [0, 0.3, 0.55, 0.7, 0.8, 0.88, 0.97, 1.1, 1.35, 1.7, 2.1, 2.6, Math.PI];
+  const cols = [...half, ...half.slice(1, -1).reverse().map((a) => -a)];
+  const rows = 9;
+  const pos = [...shellAt(0, 1, 0)];
+  const nor = [0, 1, 0];
+  const idx = [];
+  const top = 0.3;
+  for (const a of cols) {
+    const end = Math.acos(edgeAt(a));
+    for (let r = 0; r < rows; r++) {
+      // (Closer together low down, where the shell turns under.)
+      const t = r / (rows - 1);
+      const th = top + (end - top) * (1 - (1 - t) ** 1.25);
+      const q = [Math.sin(th) * Math.sin(a), Math.cos(th), Math.sin(th) * Math.cos(a)];
+      pos.push(...shellAt(...q));
+      nor.push(...shellNormal(...q));
+    }
   }
-  g.setIndex(keep);
-  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, ...shellAt(pos.getX(i), pos.getY(i), pos.getZ(i)));
-  g.computeVertexNormals();
+  for (let c = 0; c < cols.length; c++) {
+    const i = 1 + c * rows;
+    const j = 1 + ((c + 1) % cols.length) * rows;
+    idx.push(0, i, j);
+    for (let r = 0; r < rows - 1; r++) idx.push(i + r, i + r + 1, j + r, j + r, i + r + 1, j + r + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
   return mirrored(g);
 }
 
@@ -250,7 +293,7 @@ export function helmetMask() {
   for (const [y, half, push] of rows) {
     const pts = [];
     for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
-    bars.push(arcTube(pts, 0.055, 10));
+    bars.push(arcTube(pts, 0.055, 8));
   }
   for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.06], [x * 1.02, -0.34, 1.12], [x, -0.64, 1.12]], 0.05, 2));
   for (const side of [-1, 1]) bars.push(arcTube(rows.map(([y, half, push]) => at(side * half, y, push)), 0.05, 2));
@@ -269,7 +312,7 @@ function onShell(points, across, out) {
     row.forEach((q) => {
       const n = Math.hypot(q[0], q[1], q[2]);
       pos.push(...shellAt(q[0] / n, q[1] / n, q[2] / n, out));
-      nor.push(q[0] / n, q[1] / n, q[2] / n);
+      nor.push(...shellNormal(q[0] / n, q[1] / n, q[2] / n));
     });
     if (i < points.length - 1)
       for (let j = 0; j < across - 1; j++) {
@@ -295,8 +338,8 @@ function onShell(points, across, out) {
 // forward, showed none of it. The back bumper is the pad along the bottom
 // edge at the nape; the front one sits over the brow.
 export function helmetStripe() {
-  const n = 16;
-  const half = 0.115;
+  const n = 14;
+  const half = 0.1;
   const stripe = [];
   for (let i = 0; i <= n; i++) {
     const a = 0.3 + (i / n) * (Math.PI + 0.62);
@@ -307,15 +350,20 @@ export function helmetStripe() {
     for (const y of [y0, y1]) {
       const r = Math.sqrt(1 - y * y);
       const row = [];
-      for (let j = 0; j <= 6; j++) {
-        const a = -wide + (2 * wide * j) / 6;
+      for (let j = 0; j <= 4; j++) {
+        const a = -wide + (2 * wide * j) / 4;
         row.push([Math.sin(a) * r * front, y, Math.cos(a) * r * front]);
       }
       rows.push(row);
     }
     return rows;
   };
-  return mirrored(mergeGeoms([onShell(stripe, 2, 1.012), onShell(band(-1, -0.6, -0.8, 0.42), 7, 1.03), onShell(band(1, 0.24, 0.4, 0.34), 7, 1.025)]));
+  const parts = [onShell(stripe, 2, 1.022), onShell(band(-1, -0.72, -0.82, 0.4), 5, 1.03), onShell(band(1, 0.255, 0.33, 0.3), 5, 1.025)];
+  const g = mergeGeoms(parts);
+  // (Which points are a bumper's: player-shade.js draws them as dark rubber.)
+  const pad = new Float32Array(g.attributes.position.count).fill(1, parts[0].attributes.position.count);
+  g.setAttribute("aPad", new THREE.BufferAttribute(pad, 1));
+  return mirrored(g);
 }
 
 // A piece of a rigid part: a sphere stretched to `r` and moved to `at`.
@@ -798,7 +846,7 @@ export function createBodies(opts) {
         stripe.setMatrixAt(n, M);
         stripe.setColorAt(n, tmpC.set(it.uni.stripe));
         chinstrap.setMatrixAt(n, M);
-        chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+        chinstrap.setColorAt(n, tmpC.set("#a9a8a2"));
         if (gearLayer && !hideBody) {
           const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
           gearLayer.add({

@@ -97,19 +97,19 @@ export function helmetChinstrap() {
   const parts = [];
   const cupPts = [];
   for (let i = 0; i <= 6; i++) {
-    const a = -0.50 + (1.0 * i) / 6;
-    cupPts.push([Math.sin(a) * 0.68, -0.78 - Math.cos(a) * 0.03, Math.cos(a) * 0.78]);
+    const a = -0.46 + (0.92 * i) / 6;
+    cupPts.push([Math.sin(a) * 0.68, -0.8 - Math.cos(a) * 0.04, Math.cos(a) * 0.76]);
   }
-  parts.push(arcTube(cupPts, 0.088, 6, 5));
+  parts.push(arcTube(cupPts, 0.07, 6, 5));
   for (const side of [-1, 1]) {
     parts.push(
       arcTube(
         [
-          [side * 0.32, -0.77, 0.7],
-          [side * 0.72, -0.46, 0.64],
-          [side * 0.94, -0.14, 0.4],
+          [side * 0.3, -0.8, 0.68],
+          [side * 0.62, -0.5, 0.6],
+          [side * 0.8, -0.16, 0.5],
         ],
-        0.034,
+        0.026,
         4,
         4
       )
@@ -117,11 +117,11 @@ export function helmetChinstrap() {
     parts.push(
       arcTube(
         [
-          [side * 0.32, -0.81, 0.66],
-          [side * 0.7, -0.7, 0.54],
-          [side * 0.93, -0.55, 0.32],
+          [side * 0.3, -0.83, 0.65],
+          [side * 0.55, -0.74, 0.5],
+          [side * 0.7, -0.6, 0.36],
         ],
-        0.032,
+        0.025,
         4,
         4
       )

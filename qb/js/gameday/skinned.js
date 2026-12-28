@@ -3,6 +3,7 @@ import { solve, buildOf, ballInHands } from "./rig.js";
 import { dressOf, gearOf } from "./looks.js";
 import { helmetShell, helmetStripe, basis } from "./bodies.js";
 import { helmetChinstrap, createGearLayer } from "./gear.js";
+import { shadeBody, shadeHelmet, shadeNumbers, surfOf } from "./player-shade.js";
 
 // The players as one skinned character each: a real modeled body bent by a
 // skeleton on the graphics card, where bodies.js sweeps its bodies in code.
@@ -352,6 +353,11 @@ export function createSkinned(opts) {
   base.setAttribute("skinIndex", new THREE.BufferAttribute(nearWeights.sj, 4));
   base.setAttribute("skinWeight", new THREE.BufferAttribute(nearWeights.sw, 4, true));
   base.setAttribute("aAlong", nearMeta.along);
+  base.setAttribute("aSurf", new THREE.BufferAttribute(surfOf(model), 4));
+  shadeBody(opts.materials.body);
+  shadeHelmet(opts.materials.helmet);
+  if (opts.materials.stripe && opts.materials.stripe !== opts.materials.helmet) shadeHelmet(opts.materials.stripe, true);
+  shadeNumbers(opts.numbers.material);
   base.setIndex(new THREE.BufferAttribute(model.index, 1));
 
   // The number plates' triangles.
@@ -441,6 +447,36 @@ export function createSkinned(opts) {
         acc[g + 2] += nz;
       }
     }
+    // Cloth over the seat and thighs: the small dents of the bare body
+    // under it are smoothed out of its normals.
+    if (weld.soft) {
+      const { edges, weight } = weld.soft;
+      for (let g = 0; g < acc.length; g += 3) {
+        const l = Math.hypot(acc[g], acc[g + 1], acc[g + 2]) || 1;
+        acc[g] /= l;
+        acc[g + 1] /= l;
+        acc[g + 2] /= l;
+      }
+      const sum = new Float32Array(acc.length);
+      for (let pass = 0; pass < weld.passes; pass++) {
+        sum.set(acc);
+        for (let e = 0; e < edges.length; e += 2) {
+          const a = edges[e] * 3;
+          const b = edges[e + 1] * 3;
+          for (let c = 0; c < 3; c++) {
+            sum[a + c] += acc[b + c];
+            sum[b + c] += acc[a + c];
+          }
+        }
+        for (let g = 0; g < weld.count; g++) {
+          const w = weight[g];
+          if (!w) continue;
+          const o = g * 3;
+          const l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1;
+          for (let c = 0; c < 3; c++) acc[o + c] += (sum[o + c] / l - acc[o + c]) * w;
+        }
+      }
+    }
     const out = new Int8Array(n * 3);
     for (let i = 0; i < n; i++) {
       if (sj[i * 4] === iHead || (zone && zone[i] === 6)) {
@@ -457,6 +493,30 @@ export function createSkinned(opts) {
     }
     return out;
   };
+  const soften = (weld, m, passes) => {
+    const weight = new Float32Array(weld.count);
+    for (let i = 0; i < m.verts; i++) {
+      const z = m.pos[i * 3 + 2];
+      if (m.zone[i] === 0) weight[weld.groups[i]] = ss(0.52, 0.62, z) * (1 - ss(1.0, 1.07, z));
+      else if (m.zone[i] === 2) weight[weld.groups[i]] = 0.6 * ss(1.12, 1.18, z) * (1 - ss(1.4, 1.5, z));
+    }
+    const seen = new Set();
+    const edges = [];
+    for (let t = 0; t < m.index.length; t += 3)
+      for (let c = 0; c < 3; c++) {
+        const a = weld.groups[m.index[t + c]];
+        const b = weld.groups[m.index[t + ((c + 1) % 3)]];
+        if (!weight[a] && !weight[b]) continue;
+        const key = Math.min(a, b) * weld.count + Math.max(a, b);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        edges.push(a, b);
+      }
+    weld.soft = { edges: Int32Array.from(edges), weight };
+    weld.passes = passes;
+  };
+  soften(nearWeld, model, 6);
+  soften(farWeld, model.far, 2);
   const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
     const count = PU * PV * 2;
     const pos = new Float32Array(count * 3);
@@ -783,6 +843,12 @@ export function createSkinned(opts) {
             if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.94 * seatZ * cleftMask;
           }
         }
+        // The ribs drawn in under the pads, so the pads stand off the
+        // torso as a shell does. (Less on a heavy middle.)
+        if (plateCount === 0 && z > 1.2 && z < 1.46 && ay < 0.3) {
+          const tuck = ss(1.2, 1.3, z) * (1 - ss(1.36, 1.45, z)) * ss(0.1, 0.17, ay) * (1 - ss(0.24, 0.3, ay));
+          ny -= sy * 0.016 * tuck * (1 - Math.min(0.6, belly));
+        }
         // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
         if (plateCount > 0) {
           const front = i < plateCount;
@@ -892,6 +958,8 @@ export function createSkinned(opts) {
     color: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
     aBand: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 2), 2),
     aBandCol: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    aSurf: new THREE.BufferAttribute(each(surfOf(model.far)), 4),
+    aTrim: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
   };
   const farBodies = crowd(farAttrs, farIndex, opts.materials.body);
   farBodies.name = "far bodies";
@@ -972,7 +1040,7 @@ export function createSkinned(opts) {
   // is large enough on the screen to need it, or before that by prepare().
   function nearBody(pl) {
     const geo = new THREE.BufferGeometry();
-    for (const name of ["skinIndex", "skinWeight", "aAlong"]) geo.setAttribute(name, base.attributes[name]);
+    for (const name of ["skinIndex", "skinWeight", "aAlong", "aSurf"]) geo.setAttribute(name, base.attributes[name]);
     geo.setIndex(base.index);
     const color = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
     const band = new THREE.BufferAttribute(new Float32Array(H.verts * 2), 2);
@@ -980,6 +1048,8 @@ export function createSkinned(opts) {
     geo.setAttribute("color", color);
     geo.setAttribute("aBand", band);
     geo.setAttribute("aBandCol", bandCol);
+    const trim = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    geo.setAttribute("aTrim", trim);
     const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
     mesh.name = "whole body";
     mesh.receiveShadow = farBodies.receiveShadow;
@@ -987,7 +1057,7 @@ export function createSkinned(opts) {
     still(mesh);
     mesh.visible = false;
     group.add(mesh);
-    return (pl.near = { mesh, color, band, bandCol, dressed: -1 });
+    return (pl.near = { mesh, color, band, bandCol, trim, dressed: -1 });
   }
 
   const tmpC = new THREE.Color();
@@ -1091,6 +1161,11 @@ export function createSkinned(opts) {
     }
   }
 
+  // The trim the shader draws the collar and the pants' stripe in.
+  function trimOn(it, m, arr, at) {
+    const c = rgbOf(it.uni.trim || it.uni.jersey);
+    for (let n = 0; n < m.verts; n++) arr.set(c, (at + n) * 3);
+  }
   // Whether a place already holds this player as he is dressed and built now.
   const LOOK = ["team", "jersey", "pants", "socks", "trim", "stripe", "shoe", "glove", "skin"];
   const BUILD = ["w", "d", "limb", "belly", "thigh", "pad", "h", "group"];
@@ -1115,7 +1190,8 @@ export function createSkinned(opts) {
     farAttrs.position.array.set(sh.far, n * FAR_V * 3);
     farAttrs.normal.array.set(sh.farNor, n * FAR_V * 3);
     wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V);
-    for (const name of ["position", "normal", "color", "aBand", "aBandCol"]) touch(farAttrs[name], n);
+    trimOn(it, model.far, farAttrs.aTrim.array, n * FAR_V);
+    for (const name of ["position", "normal", "color", "aBand", "aBandCol", "aTrim"]) touch(farAttrs[name], n);
     plateAttrs.position.array.set(sh.plate.pos, n * PLATE_V * 3);
     plateAttrs.normal.array.set(sh.plate.nor, n * PLATE_V * 3);
     onBones(plateAttrs.skinIndex.array, n, sh.plate.sj);
@@ -1136,6 +1212,8 @@ export function createSkinned(opts) {
     near.mesh.geometry.setAttribute("position", sh.body);
     near.mesh.geometry.setAttribute("normal", sh.bodyNor);
     wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0);
+    trimOn(it, model, near.trim.array, 0);
+    near.trim.needsUpdate = true;
     near.color.needsUpdate = true;
     near.band.needsUpdate = true;
     near.bandCol.needsUpdate = true;
@@ -1235,7 +1313,7 @@ export function createSkinned(opts) {
   for (let n = 0; n < cap; n++) {
     shell.setColorAt(n, tmpC.set("#ffffff"));
     stripe.setColorAt(n, tmpC);
-    chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+    chinstrap.setColorAt(n, tmpC.set("#a9a8a2"));
   }
 
   // The knee's or elbow's axis: square to the two bones where the joint is
@@ -1459,7 +1537,7 @@ export function createSkinned(opts) {
       // Hands: closed round the ball when he has it (the right, and the left
       // too when both are on it), hanging open otherwise.
       const has = HOLDS[it.pose.kind] ? 1 : 0;
-      grip[0] = has && it.pose.grip === "both" ? 1 : 0;
+      grip[0] = has ? (it.pose.tuck != null ? it.pose.tuck : it.pose.grip === "both" ? 1 : 0) : 0;
       grip[1] = has;
       up.fromArray(J.headUp);
       fw.fromArray(J.headFwd);
