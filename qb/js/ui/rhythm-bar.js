@@ -7,7 +7,7 @@ export function rhythmBar(s) {
   const w = s.knobs.rhythmWidth;
   return {
     span,
-    bands: s.beats.map((b, i) => ({ left: (b - w) / span, width: (2 * w) / span, at: b / span, label: i === 0 ? "plant" : String(i) })),
+    bands: s.beats.map((b, i) => ({ left: (b - w) / span, width: (2 * w) / span, at: b / span, label: i === 0 ? "plant" : `beat ${i + 1}` })),
     late: (s.lastBeat + w + 0.35) / span,
   };
 }

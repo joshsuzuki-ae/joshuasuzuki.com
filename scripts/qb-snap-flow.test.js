@@ -1,7 +1,7 @@
 import test from "node:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
-import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
+import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createGame, addDailySnap, snapSetup, replaceSnap, dailyNumber, gameGrade } from "../qb/js/sim/game.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../qb/js/sim/grading.js";
@@ -18,8 +18,10 @@ import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
-import { scoreBugScores } from "../qb/js/ui/broadcast.js";
-import { routeName } from "../qb/js/ui/panels.js";
+import { scoreBugScores, yardsText, cheerAfter } from "../qb/js/ui/broadcast.js";
+import { routeName, callGloss, throwTimeColor, weatherLabel } from "../qb/js/ui/panels.js";
+import { cameraGoal as rigGoal, easePose } from "../qb/js/gameday/rigs.js";
+import { createCamera, updateBasis, project } from "../qb/js/render/camera.js";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -28,7 +30,7 @@ async function wholeDaily(knobs, options) {
 
 // The snap flow runs a whole Daily with no DOM: the page's part is the ui
 // hooks, stubbed here to record what they were asked to show.
-function harness(prefs = {}, daily = null) {
+function harness(prefs = {}, daily = null, hooks = {}) {
   const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], captions: {}, summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const events = createGameEvents();
@@ -74,6 +76,7 @@ function harness(prefs = {}, daily = null) {
         cut: () => seen.cut++,
         hide: () => seen.radio.push(["hide"]),
       },
+      ...hooks,
     },
   });
   return { app, events, flow, seen, saves: () => saves };
@@ -1446,4 +1449,160 @@ test("snap flow: drawHere finishes a stalled line-call key inline and fires the 
   } finally {
     globalThis.Worker = hadWorker;
   }
+});
+
+// A Daily whose first snap is ready and whose others never come.
+const firstSnapOnly = (knobs, options, { onFirst } = {}) => {
+  const g = createGame("daily", knobs, { ...options, firstOnly: true });
+  onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+  return new Promise(() => {});
+};
+
+test("snap flow: the teach tape cuts to its first frame, says when it ends, and the loop scrubber reads back the time it was given", async () => {
+  const cuts = [];
+  let ended = 0;
+  const loading = [];
+  const h = harness({ playbook: "johnson" }, firstSnapOnly, {
+    loading: (text) => loading.push(text),
+    cutToTape: () => cuts.push([h.app.state.offense[0].x, h.app.state.offense[0].y]),
+    replayEnded: () => ended++,
+  });
+  const { app, flow, seen } = h;
+  await flow.newGame({ dateKey: "2026-12-08" });
+  assert.deepEqual(loading, [`Building Daily No. ${dailyNumber("2026-12-08")}…`]);
+  const s = playSnap(h, { t: 0 });
+  assert.equal(app.lastEntry.playName, snapPlayName(s, app.scenario), "the entry keeps the play's own name");
+  assert.ok(app.lastEntry.playName);
+
+  flow.startReplay();
+  assert.deepEqual(cuts, [[app.frames[0][0], app.frames[0][1]]], "the camera cuts on the tape's first frame");
+  const refreshed = seen.refreshed.length;
+  assert.equal(flow.stopReplay(), true);
+  assert.equal(ended, 1);
+  assert.ok(seen.refreshed.length > refreshed);
+  flow.startReplay();
+  for (let i = 0; i < 60 * 120 && app.replay; i++) {
+    flow.tick(1 / 60, 0);
+    if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
+  }
+  assert.equal(ended, 2, "a tape that runs out says so too");
+
+  assert.equal(flow.startLoopReplay(), true);
+  flow.toggleLoopPause(true);
+  flow.setLoopTime(0.5);
+  assert.ok(Math.abs(flow.loopTape.t - 0.5) < 1e-9);
+  const at = flow.loopTape.step;
+  flow.setLoopTime(Number(flow.loopTape.t.toFixed(3)) - 0.016);
+  assert.equal(flow.loopTape.step, at - 1, "one scrubber step back is one frame back");
+  flow.setLoopTime(Number(flow.loopTape.t.toFixed(3)) + 0.016);
+  assert.equal(flow.loopTape.step, at, "one step on is one frame on");
+  flow.setLoopTime(0);
+  assert.equal(flow.loopTape.step, 0);
+  flow.setLoopTime(flow.loopTape.duration);
+  assert.equal(flow.loopTape.step, app.frames.length - 1);
+  flow.stopLoopReplay();
+
+  // A free rusher on a handoff promises no hot throw.
+  s.protection = { ...(s.protection || {}), free: [s.defense[0].id] };
+  const kind = s.result.kind;
+  s.result.kind = "run";
+  flow.startReplay();
+  assert.match(app.replay.beats[0].text, /Your protection left a rusher free\.$/);
+  flow.stopReplay();
+  s.result.kind = kind;
+});
+
+test("presentation: yards, cheer, route names, call gloss and time to throw", () => {
+  assert.equal(yardsText(0), "0");
+  assert.equal(yardsText(-0.3), "−0.3");
+  assert.equal(yardsText(0.2), "+0.2");
+  assert.equal(yardsText(12.4), "+12");
+  assert.equal(yardsText(-7), "−7");
+  let fast = 1;
+  for (let i = 0; i < 120; i++) fast = cheerAfter(fast, 1 / 120);
+  let slow = 1;
+  for (let i = 0; i < 30; i++) slow = cheerAfter(slow, 1 / 30);
+  assert.ok(Math.abs(fast - slow) < 1e-9, "the cheer fades with time, not frames");
+  assert.equal(routeName("screen"), "Screen");
+  assert.equal(routeName("shovel"), "Shovel");
+  assert.equal(callGloss("Doubles (Doubles): two by two"), "Doubles: two by two");
+  assert.equal(callGloss("Trips (Trey): three"), "Trips (Trey): three");
+  assert.equal(weatherLabel({ kind: "rain", mph: 2, wind: { x: 0, y: 1 } }), "Rain");
+  assert.equal(throwTimeColor({ timeToThrow: 2, best: { t: 2 } }, { throwaway: true }), "var(--muted)");
+  assert.equal(throwTimeColor({ timeToThrow: 3.2, best: { t: 3.1 } }, {}), "var(--good)");
+  assert.equal(throwTimeColor({ timeToThrow: 1.5, best: { t: 3 } }, {}), "var(--bad)");
+});
+
+test("oracle: after Try again, later reads go to fresh workers", async () => {
+  const had = globalThis.Worker;
+  const made = [];
+  globalThis.Worker = class {
+    constructor() {
+      this.asked = [];
+      made.push(this);
+    }
+    postMessage(msg) {
+      this.asked.push(msg);
+      queueMicrotask(() => this.onmessage({ data: { id: msg.id, analysis: { from: made.indexOf(this) } } }));
+    }
+    terminate() {}
+  };
+  try {
+    const oracle = createOracle({ recover: true, patience: 1000 });
+    oracle.drawHere();
+    assert.equal(made.length, 2, "a fresh worker takes over");
+    const key = await oracle.analyze({});
+    assert.ok(key.from >= 1, "the read came from a new worker");
+    const line = await oracle.analyze({}, { latestOnly: true });
+    assert.ok(line.from >= 1);
+  } finally {
+    globalThis.Worker = had;
+  }
+});
+
+test("camera: QB1 keeps a deep ball in frame, eases into the throw and centers on the carrier", () => {
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", firstOnly: true });
+  const s = createSnap(snapSetup(g, g.scenarios[0]));
+  const shot = { aspect: 1.6, huddle: false, replay: false, routes: null, safe: { left: 0.03, right: 0.97, top: 0.1, bottom: 0.8 }, figScale: 1.14, follow: true };
+  const cam = createCamera();
+  easePose(cam, rigGoal("broadcast", s, shot), 0, true);
+  command(s, { type: "set" });
+  command(s, { type: "snap" });
+  let thrown = false;
+  let air = 0;
+  let top = 0;
+  for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+    step(s);
+    if (!thrown && s.t > 1.6 && s.reads.length) {
+      const r = [...s.reads].sort((a, b) => s.byId[b.id].y - s.byId[a.id].y)[0];
+      thrown = !!command(s, { type: "throw", id: r.id, throwType: "lob" });
+    }
+    const was = { x: cam.x, y: cam.y, z: cam.z };
+    easePose(cam, rigGoal("broadcast", s, shot), DT, false);
+    top = Math.max(top, Math.hypot(cam.x - was.x, cam.y - was.y, cam.z - was.z) / DT);
+    if (s.phase === "air") {
+      air++;
+      updateBasis(cam, shot.aspect, 1);
+      const q = project(cam, s.ball.x, s.ball.y, s.ball.z);
+      assert.ok(q && q.y >= 0 && q.y <= 1, `the ball is in the picture at ${s.t.toFixed(2)} s`);
+    }
+  }
+  assert.ok(air > 10, "a pass was thrown");
+  assert.ok(top <= 40.01, `the camera tops out at ${top.toFixed(1)} yd/s`);
+
+  const c = s.offense.find((p) => p.readNum);
+  s.phase = "yac";
+  s.carrier = c.id;
+  s.qbRunner = false;
+  for (const d of s.defense.slice(0, 4)) Object.assign(d, { x: c.x + 6, y: c.y + 1 });
+  const goal = rigGoal("broadcast", s, shot);
+  const still = Object.assign(createCamera(), goal);
+  updateBasis(still, shot.aspect, 1);
+  assert.ok(Math.abs(project(still, c.x, c.y, 0).x / shot.aspect - 0.5) < 0.02, "the carrier is in the middle");
+
+  const side = { ...shot, aspect: 844 / 390, safe: { left: 0.04, right: 0.96, top: 0.14, bottom: 0.8 } };
+  const dist = (p) => Math.hypot(p.ly - p.y, p.z);
+  const wide = rigGoal("all22", s, { ...side, follow: false });
+  const near = rigGoal("all22", s, { ...side, short: true, figScale: 1.6 });
+  assert.ok(near.ok && dist(near) < dist(wide), "All-22 on a sideways phone comes in closer");
 });

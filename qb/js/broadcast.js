@@ -40,8 +40,8 @@ export function leadButton({ over, title, say, act, go }) {
 }
 
 // The same graphic while something is made ready. (../index.html has it as text, for before this file is here.)
-export function loading({ tag, text }) {
-  return h("div", { class: "tv-third tv-loading", role: "status" }, h("p", { class: "tv-tag" }, tag), h("p", { class: "tv-wait", text }));
+export function loading({ tag, text, cancel = null }) {
+  return h("div", { class: "tv-third tv-loading", role: "status" }, h("p", { class: "tv-tag" }, tag), h("p", { class: "tv-wait", text }), cancel ? button({ class: "tv-cancel", onclick: cancel }, "Back") : null);
 }
 
 // Where he last was in the list, for as long as the page is open.
@@ -49,7 +49,8 @@ let lastId = ALL[0].id;
 
 // The situations as score rows, and the picked one's details with Play.
 // `preview` is told the picked situation once he stays on it.
-export function situationList({ play, back, preview }) {
+export function situationList({ play, back, preview, cleared = [] }) {
+  const won = new Set(cleared);
   let at = byId(lastId);
   let look = 0;
   // (Where the details go under the list it covers the stadium, so what is behind stays as it is.)
@@ -66,7 +67,7 @@ export function situationList({ play, back, preview }) {
       team(s.us),
       team(s.them),
       h("span", { class: "tv-clock" }, h("b", { text: s.clock }), h("span", { text: s.quarter })),
-      h("span", { class: "tv-need", text: s.need })
+      h("span", { class: "tv-need" }, s.need, won.has(s.id) ? h("span", { class: "tv-cleared", text: "Cleared" }) : null)
     );
   const fact = (label, value) => h("div", {}, h("dt", { text: label }), h("dd", { text: value }));
 
@@ -156,13 +157,36 @@ export function sheet(title, close, ...body) {
 }
 
 // One of a few, all of them in view. (Radio buttons, so the arrow keys move inside it.)
-export function choice({ label, value, options, set }) {
+// `note(value)`: a line under it about the one picked.
+export function choice({ label, value, options, set, note = null }) {
   const name = `tv-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  const said = note ? h("p", { class: "tv-note", text: note(value) || "" }) : null;
+  const pick = (v) => {
+    set(v);
+    if (said) said.textContent = note(v) || "";
+  };
   return h(
     "fieldset",
     { class: "tv-choice" },
     h("legend", { text: label }),
-    h("div", {}, options.map(([v, text]) => h("label", {}, h("input", { type: "radio", name, value: v, checked: v === value, onchange: () => set(v) }), h("span", { text }))))
+    h("div", {}, options.map(([v, text]) => h("label", {}, h("input", { type: "radio", name, value: v, checked: v === value, onchange: () => pick(v) }), h("span", { text })))),
+    said
+  );
+}
+
+// One card each for a few choices: { id, title, say, facts, color }.
+export function cardPicker({ label, value, cards, pick }) {
+  return h(
+    "div",
+    { class: "tv-picks", role: "group", "aria-label": label },
+    cards.map((c) =>
+      button(
+        { class: "tv-pick", "aria-pressed": String(c.id === value), vars: { "--c": c.color || "#ffd400" }, onclick: () => pick(c.id) },
+        h("b", { text: c.title }),
+        h("span", { class: "tv-pick-facts", text: c.facts }),
+        h("span", { class: "tv-pick-say", text: c.say })
+      )
+    )
   );
 }
 

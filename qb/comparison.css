@@ -5,6 +5,10 @@
   width: min(920px, 100%);
 }
 
+.modal.summary[data-postgame] {
+  width: min(1120px, 100%);
+}
+
 .comp {
   margin-top: var(--s4);
   padding-top: var(--s1);
@@ -19,9 +23,10 @@
 
 .comp-card {
   padding: var(--s3) var(--s4);
-  border-radius: var(--r-md);
+  border-radius: 2px;
   background: var(--surface-2);
   border: 1px solid var(--line);
+  border-top: 3px solid var(--team, var(--line-2));
   min-width: 0;
 }
 
@@ -44,8 +49,8 @@
 
 .modal .comp-card .comp-name {
   margin-top: var(--s1);
-  font: 900 var(--t-xl) / 1.1 var(--font);
-  letter-spacing: -0.02em;
+  font: 800 28px / 1.05 var(--display, var(--font));
+  text-transform: uppercase;
 }
 
 .modal .comp-card .comp-why {
@@ -61,6 +66,22 @@
 .comp-grid.single .comp-key,
 .comp-grid.single .comp-rows {
   max-width: 560px;
+}
+
+@media (min-width: 1000px) {
+  .comp-grid.single .comp-key,
+  .comp-grid.single .comp-rows {
+    max-width: none;
+  }
+  .comp-grid.single .comp-open {
+    grid-template-columns: minmax(0, 1fr) minmax(80px, 1.4fr) minmax(0, 1.4fr);
+    gap: var(--s4);
+  }
+  .comp-grid.single .comp-facts {
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 16px;
+  }
 }
 
 .modal .comp-start {
@@ -103,25 +124,50 @@
 }
 
 .modal .comp-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(64px, 1fr) minmax(0, 1.05fr);
-  align-items: center;
-  gap: var(--s2);
-  padding: 3px 0;
+  padding: 0;
   font-size: var(--t-xs);
   line-height: 1.25;
 }
 
+.comp-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(56px, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.comp-open:hover .comp-label {
+  text-decoration: underline;
+}
+
+.comp-more {
+  display: block;
+  padding: 2px 0 8px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.comp-more[hidden] {
+  display: none;
+}
+
 .modal .comp-row.lead {
   margin-bottom: 4px;
-  padding-bottom: 7px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--line);
 }
 
 .comp-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .comp-track {
@@ -178,12 +224,21 @@
 }
 
 .comp-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   color: var(--muted);
   text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.comp-facts small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .comp-facts b {
@@ -238,8 +293,19 @@
   .comp-card {
     padding: var(--s3);
   }
-  .modal .comp-row {
-    grid-template-columns: minmax(0, 1.1fr) minmax(52px, 0.7fr) minmax(0, 1.15fr);
-    gap: 6px;
+  .comp-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 4px 8px;
+    padding: 6px 0;
+  }
+  .comp-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (hover: none) {
+  .comp-open {
+    min-height: 40px;
   }
 }

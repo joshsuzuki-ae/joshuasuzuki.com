@@ -24,7 +24,8 @@ import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { RAW_SITUATIONS } from "../qb/js/sim/situations-data.js";
 import { getSituation, startSituation } from "../qb/js/sim/situations.js";
-import { callProfile } from "../qb/js/app/situations-flow.js";
+import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
+import { createAudio } from "../qb/js/ui/audio.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -1065,16 +1066,17 @@ function createAudioHarness({ skipSprites = new Set(), initialState = "running" 
       return { threshold: makeParam(), knee: makeParam(), ratio: makeParam(), attack: makeParam(), release: makeParam(), connect(d) { return d; } };
     }
     createGain() {
-      return { gain: makeParam(1), disconnected: false, connect(d) { return d; }, disconnect() { this.disconnected = true; } };
+      return { gain: makeParam(1), disconnected: false, connect(d) { this.dest = d; return d; }, disconnect() { this.disconnected = true; } };
     }
     createBiquadFilter() {
       return { type: "lowpass", frequency: makeParam(18000), connect(d) { return d; }, disconnect() {} };
     }
     createStereoPanner() {
-      return { pan: makeParam(0), connect(d) { return d; }, disconnect() {} };
+      return { pan: makeParam(0), connect(d) { this.dest = d; return d; }, disconnect() {} };
     }
     createBuffer(ch, len, sr) {
-      return { sampleRate: sr, getChannelData: () => new Float32Array(len) };
+      const data = new Float32Array(len);
+      return { sampleRate: sr, getChannelData: () => data };
     }
     createBufferSource() {
       const node = {
@@ -1546,4 +1548,499 @@ test("createSnapFlow + wireSound + createGameAudio: audible and kill supersede a
     h.audio.stopPlayCall();
     h.restore();
   }
+});
+
+// A recording stand-in for the audio engine, for the wiring's own choices.
+function recordingAudio() {
+  const log = [];
+  const say = (name) => (...args) => {
+    log.push([name, ...args]);
+    return 1;
+  };
+  const audio = {
+    log,
+    calling: false,
+    situation: {},
+    setSituation(s) { Object.assign(this.situation, s); },
+    playCall(_c, opts) { log.push(["playCall", opts]); return { duration: 2, stop() {} }; },
+    stopCall() {},
+    stopRelay() {},
+    stopVoice() {},
+    stopPlayCall() { log.push(["stopPlayCall"]); },
+    cutRadio() {},
+    react(kind) { log.push(["react", kind]); },
+    fadeReactions() { log.push(["fadeReactions"]); },
+    sfx(name, opts) { log.push(["sfx", name, opts]); },
+    pause() { log.push(["pause"]); },
+    resume() { log.push(["resume"]); },
+    setEnabled(on) { this.enabled = on; },
+    qb: Object.fromEntries(["breakHuddle", "mike", "slide", "hut", "killWord", "code", "hardCount", "maxProtect", "bark", "spike"].map((k) => [k, say(k)])),
+    named(name) { return log.filter((e) => e[0] === name); },
+    sounds() { return log.filter((e) => e[0] === "sfx").map((e) => e[1]); },
+  };
+  return audio;
+}
+
+function wired() {
+  const events = createGameEvents();
+  const audio = recordingAudio();
+  const sound = wireSound(events, audio);
+  return { events, audio, sound };
+}
+
+const DOWN = { down: 1, togo: 10, los: 30, offenseHome: true, noise: 0, phase: "presnap" };
+const LINE = { playClock: 20, mikeNum: 54, slide: -1, phase: "presnap" };
+
+function soundFlow(audio, extraUi = {}) {
+  const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const events = createGameEvents();
+  const sound = wireSound(events, audio);
+  const noop = () => {};
+  const ui = {
+    refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop, situationSummary: noop,
+    snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+    lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+    radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    ...extraUi,
+  };
+  const prefs = { playbook: "shanahan", terminology: "book", huddleStyle: "standard" };
+  let sitCtrl = null;
+  const flow = createSnapFlow({
+    app,
+    events,
+    oracle: { analyze: async () => null, daily: async () => null },
+    sitHooks: {
+      tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
+      applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
+      onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
+      onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+    },
+    prefs,
+    savePrefs: noop,
+    tendencies: { observe: noop, finishDaily: noop },
+    dateKey: "2026-12-19",
+    ui,
+    clock: { now: () => 0, later: () => 1, cancel: noop },
+  });
+  sitCtrl = createSituationsController({ app, flow, prefs, ui });
+  return { app, events, flow, sitCtrl, sound };
+}
+
+test("wireSound: no-huddle line calls wait for the coach and play once a snap", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const audio = recordingAudio();
+  const { app, events, sitCtrl, flow } = soundFlow(audio);
+  sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "audio-nh", asyncAnalyze: false });
+  assert.equal(app.huddle, false);
+  assert.equal(audio.situation.hurryUp, true);
+  assert.equal(audio.situation.twoMinute, true);
+  t.mock.timers.tick(1500);
+  assert.equal(audio.named("mike").length, 0, "no Mike call over the coach");
+  for (let i = 0; i < 900 && app.flow.stage !== "line"; i++) flow.tick(1 / 60, i * 16.7);
+  assert.equal(events.log.filter((e) => e.name === EV.AT_LINE).length, 2);
+  t.mock.timers.tick(1000);
+  t.mock.timers.tick(3000);
+  assert.equal(audio.named("mike").length, 1);
+  assert.equal(audio.named("slide").length, 1);
+});
+
+test("wireSound: a replayed call holds the unspoken line calls until it ends", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { events, audio } = wired();
+  events.emit(EV.DOWN_START, DOWN);
+  events.emit(EV.AT_LINE, LINE);
+  t.mock.timers.tick(700);
+  assert.equal(audio.named("mike").length, 1);
+  events.callVoice.speakCall({ tokens: [] });
+  events.emit(EV.CALL_START, { replay: true, atLine: true });
+  t.mock.timers.tick(5000);
+  assert.equal(audio.named("slide").length, 0, "slide waits out the replay");
+  events.emit(EV.CALL_END, {});
+  t.mock.timers.tick(1000);
+  assert.equal(audio.named("mike").length, 1, "Mike is not said again");
+  assert.deepEqual(audio.named("slide"), [["slide", -1]]);
+});
+
+test("wireSound: lineCall speaks the player's call and cancels the automatic ones", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { events, audio, sound } = wired();
+  events.emit(EV.DOWN_START, DOWN);
+  events.emit(EV.AT_LINE, LINE);
+  assert.equal(sound.lineCall("slide", 1), 1);
+  events.emit(EV.AT_LINE, LINE);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(audio.named("slide"), [["slide", 1]]);
+  assert.equal(audio.named("mike").length, 0);
+  assert.equal(sound.lineCall("mike", 52), 1);
+  assert.deepEqual(audio.named("mike"), [["mike", 52]]);
+  events.emit(EV.MIKE, { text: "Max protect: backs and tight ends stay in." });
+  assert.equal(sound.lineCall("maxProtect", true), 0, "the same max-protect call is said once");
+  assert.deepEqual(audio.named("maxProtect"), [["maxProtect", true]]);
+  assert.equal(sound.lineCall("maxProtect", false), 1);
+  assert.equal(sound.lineCall("shift", 1), 0);
+});
+
+test("max protect, Mike and slide interrupt a replayed call", async () => {
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    for (const speak of [() => h.audio.qb.maxProtect(true), () => h.audio.qb.mike(54), () => h.audio.qb.slide(1)]) {
+      h.audio.playCall(call, { down: 1, togo: 10 });
+      assert.equal(h.audio.calling, true);
+      assert.ok(speak() > 0);
+      assert.equal(h.audio.calling, false);
+    }
+    const { app, flow, sitCtrl } = soundFlow(h.audio);
+    sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "audio-max", asyncAnalyze: false });
+    assert.equal(app.flow.stage, "call");
+    assert.equal(flow.act({ type: "maxProtect" }), true);
+    assert.equal(app.flow.stage, "line");
+    assert.equal(h.audio.calling, false);
+    assert.ok(h.activeNonBed().some((s) => s.clipId.startsWith("q.max")));
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("wireSound: pause freezes line calls and resume continues them", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { events, audio, sound } = wired();
+  events.emit(EV.DOWN_START, DOWN);
+  events.emit(EV.AT_LINE, LINE);
+  t.mock.timers.tick(500);
+  sound.pause();
+  sound.pause();
+  t.mock.timers.tick(10000);
+  assert.equal(audio.named("mike").length, 0);
+  sound.resume();
+  sound.resume();
+  t.mock.timers.tick(199);
+  assert.equal(audio.named("mike").length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(audio.named("mike").length, 1);
+  assert.equal(audio.named("pause").length, 1);
+  assert.equal(audio.named("resume").length, 1);
+  sound.pause();
+  events.emit(EV.DOWN_START, DOWN);
+  assert.equal(audio.named("resume").length, 2, "a new snap resumes");
+});
+
+test("audio engine: pause suspends the context and holds the call's timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    const c = h.audio.playCall(call, { down: 1, togo: 10 });
+    t.mock.timers.tick(500);
+    h.audio.pause();
+    assert.equal(h.ctx.state, "suspended");
+    h.audio.unlock();
+    assert.equal(h.ctx.state, "suspended", "an unlock gesture leaves a paused game paused");
+    t.mock.timers.tick(20000);
+    assert.equal(h.audio.calling, true);
+    h.audio.resume();
+    assert.equal(h.ctx.state, "running");
+    t.mock.timers.tick(c.duration * 1000);
+    assert.equal(await c.ended, "done");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("audio engine: turning sound on unlocks it, and muting stops effects, reactions and line calls", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const h = createAudioHarness({ initialState: "suspended" });
+  try {
+    const audio = createAudio({ base: "https://example.test/qb/audio/" });
+    audio.setEnabled(false);
+    t.mock.timers.tick(3000);
+    assert.equal(audio.context, null);
+    audio.setEnabled(true);
+    assert.equal(audio.context.state, "running");
+    await audio.load();
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    const events = createGameEvents();
+    wireSound(events, audio);
+    events.emit(EV.DOWN_START, DOWN);
+    events.emit(EV.AT_LINE, LINE);
+    audio.sfx("whistle");
+    audio.react("td", { offenseHome: true });
+    const playing = h.activeNonBed();
+    assert.ok(playing.some((s) => s.clipId === "sfx.whistle"));
+    assert.ok(playing.some((s) => s.clipId === "react.td"));
+    audio.setEnabled(false);
+    for (const s of playing) assert.equal(s.disconnected, true, `${s.clipId} stopped on mute`);
+    audio.setEnabled(true);
+    t.mock.timers.tick(5000);
+    assert.equal(h.nonBedSources().some((s) => s.clipId.startsWith("q.mike.")), false);
+  } finally {
+    h.restore();
+  }
+});
+
+test("audio engine: the first call waits up to a second for prefetched clips", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const h = createAudioHarness();
+  try {
+    const fetched = [];
+    const inner = globalThis.fetch;
+    let release;
+    const gate = new Promise((r) => (release = r));
+    globalThis.fetch = async (url) => {
+      fetched.push(String(url).split("/").pop());
+      if (String(url).endsWith("coach.mp3")) await gate;
+      return inner(url);
+    };
+    const pre = h.audio.prefetch();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    assert.deepEqual(fetched, ["manifest.json", "sfx.mp3", "coach.mp3"]);
+    assert.equal(h.audio.context, null, "prefetch needs no AudioContext");
+    const loaded = h.audio.load();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    const c = h.audio.playCall(call, { down: 1, togo: 10 });
+    assert.ok(c.duration instanceof Promise);
+    assert.equal(h.audio.calling, true);
+    t.mock.timers.tick(300);
+    release();
+    await pre;
+    await loaded;
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    const seconds = await c.duration;
+    assert.equal(c.played, true);
+    assert.ok(seconds > h.audio.callDuration(call, { down: 1, togo: 10 }));
+    assert.equal(fetched.filter((f) => f === "coach.mp3").length, 1, "coach fetched once");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+
+  const slow = createAudioHarness();
+  try {
+    const inner = globalThis.fetch;
+    let release;
+    const gate = new Promise((r) => (release = r));
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("coach.mp3")) await gate;
+      return inner(url);
+    };
+    const loaded = slow.audio.load();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    const c = slow.audio.playCall(call, { down: 1, togo: 10 });
+    t.mock.timers.tick(1000);
+    assert.equal(await c.ended, "skipped");
+    assert.ok((await c.duration) > 0);
+    const again = slow.audio.playCall(call, { down: 1, togo: 10 });
+    assert.equal(typeof again.duration, "number", "only the first call waits");
+    release();
+    await loaded;
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+  } finally {
+    slow.restore();
+  }
+});
+
+test("audio engine: a failed late sprite decode is logged", async () => {
+  const h = createAudioHarness();
+  const warn = console.warn;
+  const warned = [];
+  try {
+    h.audio.unlock();
+    const decode = h.ctx.decodeAudioData.bind(h.ctx);
+    h.ctx.decodeAudioData = (ab) => (ab._sprite === "relay" ? Promise.reject(new Error("bad relay")) : decode(ab));
+    console.warn = (...args) => warned.push(args.join(" "));
+    await h.loadAll();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.ok(warned.some((w) => w.includes("bad relay")));
+  } finally {
+    console.warn = warn;
+    h.restore();
+  }
+});
+
+test("audio engine: crowd swell survives the dead ball and reactions fade", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const roar = h.sources.find((s) => s.clipId === "bed.roar");
+    assert.ok(roar);
+    const events = createGameEvents();
+    wireSound(events, h.audio);
+    events.emit(EV.DOWN_START, DOWN);
+    events.emit(EV.RESULT, { kind: "complete", yards: 25, td: false });
+    const big = h.activeNonBed().find((s) => s.clipId === "react.big");
+    assert.ok(big);
+    const bed = roar.dest.dest.gain;
+    assert.equal(bed.value, 0.8, "the roar bed swells");
+    events.emit(EV.PHASE, { from: "yac", to: "dead" });
+    assert.equal(bed.value, 0.8, "the dead ball leaves the swell alone");
+    t.mock.timers.tick(4000);
+    assert.ok(bed.value < 0.8, "the swell settles afterwards");
+    events.emit(EV.DOWN_START, DOWN);
+    assert.ok(big.stoppedAt > h.ctx.currentTime, "the reaction fades out on the next snap");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("audio engine: cadence follows the caption, line calls duck the crowd, and the beat is a footstep", async () => {
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const events = createGameEvents();
+    wireSound(events, h.audio);
+    events.emit(EV.HUT, { text: "Hut!", n: 1, playClock: 20 });
+    assert.match(h.activeNonBed()[0].clipId, /^q\.hut/);
+    events.emit(EV.HUT, { text: "Blue eighty, hut!", n: 1, playClock: 20 });
+    assert.equal(h.activeNonBed()[0].clipId, "q.cadence.blue80");
+    const duck = h.audio.bus.duck.gain.events.find((e) => e.kind === "target" && e.v < 1);
+    assert.ok(duck.v < 0.5, "crowd ducks about 7 dB");
+    h.audio.stopPlayCall();
+    const n = h.sources.length;
+    assert.ok(h.audio.sfx("tick") > 0);
+    const step = h.sources[n];
+    assert.ok(step.buffer.getChannelData(0).some((v) => v !== 0));
+    await h.lateDone;
+    h.audio.setSituation({ down: 3 });
+    h.audio.qb.slide(1);
+    const hot = h.activeNonBed().find((s) => s.clipId.startsWith("q.slide"));
+    assert.equal(hot.clipId, "q.slide.ram@1");
+    assert.ok(hot.dest.gain.value > 1.1, "hot takes are a little louder");
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("audio engine: relay words are leveled", async () => {
+  const h = createAudioHarness();
+  try {
+    h.audio.unlock();
+    const decode = h.ctx.decodeAudioData.bind(h.ctx);
+    h.ctx.decodeAudioData = async (ab) => {
+      if (ab._sprite !== "relay") return decode(ab);
+      const sr = 2000;
+      const clips = Object.values(manifest.clips).filter((c) => c.sprite === "relay");
+      const end = Math.max(...clips.map((c) => c.s + c.d));
+      const data = new Float32Array(Math.ceil(end * sr) + 1);
+      data[Math.floor(manifest.sprites.relay.marker * sr)] = 0.5;
+      clips.forEach((c, i) => {
+        const amp = i % 2 ? 0.05 : 0.4;
+        for (let k = Math.floor(c.s * sr); k < Math.floor((c.s + c.d) * sr); k++) data[k] = k % 2 ? amp : -amp;
+      });
+      return { _sprite: "relay", sampleRate: sr, getChannelData: () => data };
+    };
+    await h.loadAll();
+    const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast" });
+    h.audio.playRelay(call);
+    const gains = h.activeNonBed().filter((s) => s.clipId.startsWith("r.")).map((s) => s.dest.gain.value);
+    assert.ok(gains.length > 1);
+    assert.ok(gains.every((g) => g >= 0.5 && g <= 2.5));
+    assert.ok(gains.some((g) => g !== 1));
+  } finally {
+    h.audio.stopPlayCall();
+    h.restore();
+  }
+});
+
+test("wireSound: field sounds play when the play happens", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { events, audio } = wired();
+  events.emit(EV.DOWN_START, DOWN);
+  events.emit(EV.SNAP, {});
+  events.emit(EV.BALL_CAUGHT, { int: true });
+  events.emit(EV.BALL_CAUGHT, { int: true });
+  events.emit(EV.PLAY_END, { kind: "int" });
+  events.emit(EV.WHISTLE, {});
+  events.emit(EV.WHISTLE, {});
+  assert.deepEqual(audio.sounds(), ["snap", "lineClash", "catch", "hit", "whistle"]);
+
+  const after = (end) => {
+    events.emit(EV.DOWN_START, DOWN);
+    audio.log.length = 0;
+    events.emit(EV.PLAY_END, end);
+    return audio.sounds();
+  };
+  assert.deepEqual(after({ kind: "complete", td: true }), ["catch"]);
+  assert.deepEqual(after({ kind: "complete", oob: true }), ["catch"]);
+  assert.deepEqual(after({ kind: "incomplete", ballZ: 1.5 }), ["bounce"]);
+  assert.ok(audio.named("sfx")[0][2].delay > 0.3);
+  assert.deepEqual(after({ kind: "run" }), ["hit"]);
+  assert.deepEqual(after({ kind: "scramble", slide: true }), []);
+  assert.deepEqual(after({ kind: "sack" }), ["sack"]);
+  events.emit(EV.SACK, {});
+  assert.deepEqual(audio.sounds(), ["sack"]);
+});
+
+test("snap flow forwards the catch and the end of the play before the whistle", () => {
+  const audio = recordingAudio();
+  let held = null;
+  const { app, events, flow, sitCtrl } = soundFlow(audio, { deferSettle: (_s, settle) => ((held = settle), true) });
+  sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "audio-play", asyncAnalyze: false });
+  for (let i = 0; i < 300 && app.state.phase === "presnap"; i++) {
+    flow.doSnap();
+    flow.tick(1 / 60, i * 16.7);
+  }
+  const s = app.state;
+  s.events.push({ t: s.t, kind: "catch", text: "Caught by X.", phase: "yac" });
+  flow.pumpEvents();
+  assert.ok(audio.sounds().includes("catch"));
+  s.phase = "dead";
+  s.result = { kind: "complete", yards: 5, catcher: s.offense[1].id, by: s.defense[0].id, t: s.t };
+  flow.tick(1 / 60, 6000);
+  assert.ok(events.log.some((e) => e.name === EV.PLAY_END));
+  assert.ok(audio.sounds().includes("hit"));
+  assert.ok(!audio.sounds().includes("whistle"));
+  if (held) held();
+  assert.equal(audio.sounds().filter((n) => n === "catch").length, 1);
+});
+
+test("Situations clock and special-teams events are voiced by the wiring", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const audio = recordingAudio();
+  const { app, events, sitCtrl, sound } = soundFlow(audio);
+  const game = sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "test-delay", asyncAnalyze: false });
+  const s = game.sitGame.series;
+  s.clock = 50;
+  s.running = true;
+  s.twoMinute = true;
+  s.playClock = 2;
+  sitCtrl.tickPresnap(3);
+  assert.equal(app.state.result.kind, "delay");
+  assert.deepEqual(audio.sounds(), ["whistle"]);
+  assert.deepEqual(audio.named("react"), [["react", "penaltyOffense"]]);
+  t.mock.timers.tick(5000);
+  assert.equal(audio.named("mike").length, 0, "no line call after a delay");
+
+  s.running = true;
+  s.clock = 40;
+  audio.log.length = 0;
+  sitCtrl.doSpike();
+  assert.deepEqual(audio.sounds(), ["snap", "throw", "bounce", "whistleShort"]);
+  assert.equal(audio.named("spike").length, 1);
+  assert.ok(audio.named("playCall")[0][1].delay > 0.5, "the next call waits for the spike");
+
+  t.mock.timers.tick(3000);
+  s.running = true;
+  audio.log.length = 0;
+  assert.ok(sound.situationSnap("spike") > 0);
+  sitCtrl.doSpike();
+  assert.equal(audio.named("spike").length, 1, "an early spike is not voiced twice");
+
+  t.mock.timers.tick(3000);
+  s.los = 70;
+  s.clock = 4;
+  s.running = false;
+  audio.log.length = 0;
+  sitCtrl.doFieldGoal();
+  assert.deepEqual(audio.sounds(), ["hit"]);
+  sitCtrl.advancePossessionStep();
+  sitCtrl.nextSnap();
+  assert.equal(events.log.filter((e) => e.name === EV.SITUATION && e.detail.kind === "final").length, 1);
+  assert.ok(audio.sounds().includes("whistle"));
 });

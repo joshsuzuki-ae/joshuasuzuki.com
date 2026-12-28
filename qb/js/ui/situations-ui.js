@@ -1,5 +1,5 @@
 import { h, kbd } from "./dom.js";
-import { clockText, spotText } from "../sim/series.js";
+import { clockText, spotText, playDuration } from "../sim/series.js";
 import { downLabel } from "../sim/field.js";
 import { gameGrade } from "../sim/game.js";
 import { passerRating, bandOf, playText, tierOf } from "../sim/grading.js";
@@ -12,6 +12,27 @@ const NEED_LABEL = {
   "run-out": "Run out clock",
   "two-scores": "Two scores",
 };
+
+// What the drive needs now, from the live score and clock.
+export function situationNeed(sit, s) {
+  if (!s) return NEED_LABEL[sit.need] || sit.need;
+  const goal = sit.goal || {};
+  if (goal.kind === "score_half") {
+    const left = (goal.targetPoints || (sit.need === "fg" ? 3 : 6)) - (s.us - sit.start.us);
+    if (left <= 0) return "Target met";
+    return left <= 3 ? "Need FG" : "Need TD";
+  }
+  const margin = s.us - s.them;
+  if (margin > 0) return s.quarter >= 4 && s.clock <= 300 ? "Run out clock" : "Hold the lead";
+  const tieOk = goal.kind === "tie_or_win";
+  if (margin === 0) return tieOk ? "Tied: any score" : "Need FG";
+  const behind = -margin + (tieOk ? 0 : 1);
+  if (behind <= 3) return "Need FG";
+  if (behind <= 7) return "Need TD";
+  if (behind === 8) return "Need TD + 2";
+  if (behind <= 16) return "Two scores";
+  return behind <= 24 ? "Three scores" : "Four scores";
+}
 
 function timeoutPips(count) {
   const n = Math.max(0, Math.min(3, count ?? 0));
@@ -81,14 +102,18 @@ export function situationScorebug(game, theme = null) {
 }
 
 // Update the live ticking game clock text & dot in-place (60 Hz safe).
-export function updateSituationClockHud(hudTl, game, panelEl = null) {
+// `playT`: seconds into a live play, shown running off the clock until the series takes it at the whistle.
+export function updateSituationClockHud(hudTl, game, panelEl = null, playT = null) {
   const s = game && game.sitGame && game.sitGame.series;
   if (!s) return;
+  const live = playT !== null && !game.pendingTwoPt && !s.pendingTry && !s.over;
+  const clock = live ? Math.max(0, s.clock - Math.min(playT, playDuration(playT))) : s.clock;
+  const running = live || !!s.running;
   const el = hudTl && hudTl.querySelector("[data-sit-clock]");
   if (el) {
-    el.classList.toggle("running", !!s.running);
+    el.classList.toggle("running", running);
     const textNode = el.lastChild;
-    const next = `Q${s.quarter} ${clockText(s.clock)}`;
+    const next = `Q${s.quarter} ${clockText(clock)}`;
     if (textNode && textNode.nodeType === 3) {
       if (textNode.nodeValue !== next) textNode.nodeValue = next;
     } else {
@@ -97,7 +122,7 @@ export function updateSituationClockHud(hudTl, game, panelEl = null) {
   }
   const sideEl = panelEl && panelEl.querySelector("[data-sit-side-clock]");
   if (sideEl) {
-    const nextSide = `Q${s.quarter} ${clockText(s.clock)}${s.running ? " (running)" : " (stopped)"}`;
+    const nextSide = `Q${s.quarter} ${clockText(clock)}${running ? " (running)" : " (stopped)"}`;
     if (sideEl.textContent !== nextSide) sideEl.textContent = nextSide;
   }
 }
@@ -109,7 +134,7 @@ export function situationSideCard(game, { compact = false } = {}) {
   const s = sg.series;
   const grade = gameGrade(game);
   const stats = game.stats;
-  const needText = NEED_LABEL[sit.need] || sit.need;
+  const needText = situationNeed(sit, s);
   const metaRow = s
     ? h(
         "div",
@@ -191,10 +216,10 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
   }
   if (info.series && info.series.over) {
     if (info.canOnside) {
-      const trailing = info.series.us < info.series.them;
+      // The highlighted choice is the one Space takes.
       return [
-        btn("Kickoff", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), trailing ? "" : "primary"),
-        btn("Onside kick (7.5%)", ["O"], () => sitCtrl.advancePossessionStep({ onside: true }), trailing ? "primary" : ""),
+        btn("Kickoff", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), "primary"),
+        btn("Onside kick (7.5%)", ["O"], () => sitCtrl.advancePossessionStep({ onside: true })),
       ];
     }
     return [btn("Continue", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), "primary")];
@@ -268,7 +293,21 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
 
 // Final whistle summary modal: game verdict, QB read & clock grade, drive log,
 // and verified real-game outcome (excludes all unconfirmed archive claims).
-export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, onMenu }) {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "2013-01-12" as "Jan 12, 2013".
+export function gameDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  return m && MONTHS[Number(m[2]) - 1] ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}` : iso || "";
+}
+
+// "In the real game: Minnesota Vikings at Green Bay Packers, Week 2, Sep 16, 2018".
+export function realGameHead(sit) {
+  const what = String(sit.game || "").replace(/\s*\(([^()]+)\)\s*$/, ", $1");
+  return `In the real game: ${[what, gameDate(sit.date)].filter(Boolean).join(", ")}`;
+}
+
+// `board`: QB1's scoreboard and drive timeline, added beside the classes both games style.
+export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, onMenu, board = false }) {
   const sit = game.situation;
   const over = game.sitGame.over || { status: "loss", achieved: false, us: game.sitGame.us, them: game.sitGame.them, reason: "Final whistle.", drives: game.sitGame.drives || [] };
   const s = game.stats;
@@ -302,7 +341,7 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
             h("span", { class: `lt-grade g-${tierOf(x.grade.play)}`, text: playText(x.grade.play) }),
             " ",
             h("b", { text: x.grade.label || x.result.kind }),
-            ` · ${x.concept} vs ${x.coverage}`,
+            ` · ${x.playName || x.concept} vs ${x.coverage}`,
             x.grade.why ? h("small", { class: "sit-why", text: ` — ${x.grade.why}` }) : null
           )
         )
@@ -317,6 +356,11 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
           const desc = d.note || (d.over && (d.over.note || d.over.kind)) || d.outcome || d.kind || "Drive";
           const pts = d.points > 0 ? ` (+${d.points})` : d.points < 0 ? ` (${d.points})` : "";
           const ko = d.kickoff && d.kickoff.kind === "onside" ? ` — ${d.kickoff.note}` : "";
+          if (board) {
+            const code = d.side === "us" ? sit.offense : sit.defense;
+            const t = teamByCode(code);
+            return h("li", { class: d.side === "us" ? "ours" : "theirs", vars: { "--tc": t ? t.primary : "#555" } }, h("b", { text: code }), h("span", { text: `${desc}${ko}` }), d.points ? h("em", { text: d.points > 0 ? `+${d.points}` : String(d.points) }) : null);
+          }
           return h("li", {}, h("b", { text: d.side === "us" ? sit.offense : sit.defense }), ` · ${desc}${pts}${ko}`);
         })
       )
@@ -326,14 +370,15 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
     "div",
     { class: "modal summary sit-summary" },
     h("div", { class: `sit-verdict ${badgeClass}`, text: badgeText }),
+    board ? finalBoard(sit, over) : null,
     h("h1", { text: over.reason }),
-    h("p", { class: "lede", text: `${sit.title} · Final ${sit.offense} ${over.us}–${over.them} ${sit.defense}` }),
-    h("p", { class: "sub", text: `${gradeLine} (${s.comp}/${s.att}, ${Math.round(s.yds)} yds, ${s.td} TD, ${s.ints} INT).` }),
+    h("p", { class: "lede", text: board ? sit.title : `${sit.title} · ${sit.goal && sit.goal.kind === "score_half" ? "Halftime" : "Final"} ${sit.offense} ${over.us}–${over.them} ${sit.defense}` }),
+    h("p", { class: "sub", text: grade === null ? gradeLine : `${gradeLine} (${s.comp}/${s.att}, ${Math.round(s.yds)} yds, ${s.td} TD, ${s.ints} INT).` }),
     sit.outcome
       ? h(
           "div",
           { class: "sit-real" },
-          h("strong", { text: `In the real game (${sit.game}${sit.date ? `, ${sit.date}` : ""})` }),
+          h("strong", { text: realGameHead(sit) }),
           h("p", { text: sit.outcome })
         )
       : null,
@@ -350,4 +395,13 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
       btn("Menu", null, onMenu, "ghost")
     )
   );
+}
+
+function finalBoard(sit, over) {
+  const side = (code, score) => {
+    const t = teamByCode(code);
+    return h("span", { class: "fb-team", vars: { "--tc": t ? t.primary : "#333", "--ts": t ? t.secondary : "#999" } }, h("b", { text: code }), h("i", { text: String(score) }));
+  };
+  const when = sit.goal && sit.goal.kind === "score_half" ? "Halftime" : "Final";
+  return h("div", { class: "final-board", role: "img", "aria-label": `${when}: ${sit.offense} ${over.us}, ${sit.defense} ${over.them}` }, side(sit.offense, over.us), h("span", { class: "fb-when", text: when }), side(sit.defense, over.them));
 }

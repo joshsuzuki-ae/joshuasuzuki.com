@@ -52,6 +52,7 @@ export function createGameday(stage, opts = {}) {
   let lastNow = 0;
   let insets = { top: 0, bottom: 0, left: 0, right: 0 };
   let insetsAt = -1;
+  let boxes = [];
 
   // How much of the stage the graphics cover on each edge, in CSS pixels, so
   // the camera keeps the play clear of them. Measured a few times a second.
@@ -60,6 +61,7 @@ export function createGameday(stage, opts = {}) {
     insetsAt = now;
     const rect = stage.getBoundingClientRect();
     const out = { top: 0, bottom: 0, left: 0, right: 0 };
+    const seen = [];
     for (const sel of opts.hud || HUD) {
       const el = document.querySelector(sel);
       if (!el || el.hidden) continue;
@@ -72,6 +74,7 @@ export function createGameday(stage, opts = {}) {
       const y0 = Math.max(r.top, rect.top);
       const y1 = Math.min(r.bottom, rect.bottom);
       if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+      seen.push({ x1: x0 - rect.left, x2: x1 - rect.left, y1: y0 - rect.top, y2: y1 - rect.top });
       const wide = x1 - x0 > rect.width * 0.45;
       const tall = y1 - y0 > rect.height * 0.45;
       if (tall && !wide) {
@@ -81,6 +84,7 @@ export function createGameday(stage, opts = {}) {
       else out.bottom = Math.max(out.bottom, rect.bottom - y0);
     }
     insets = out;
+    boxes = seen;
   }
 
   // The game places its popovers (audible, hot routes, More) against the
@@ -98,12 +102,42 @@ export function createGameday(stage, opts = {}) {
         insetsAt = -1;
         measure(0);
         const sh = stage.clientHeight;
-        const floor = sh - insets.bottom - 10;
-        const ceil = insets.top + 8;
+        let floor = sh - insets.bottom - 10;
+        let ceil = insets.top + 8;
+        // On a sideways phone the hint sits at the top, above the stage's graphics.
+        const tip = !opts.hud && stage.parentElement.querySelector(":scope > .hint:not(:empty)");
+        const tb = tip && tip.getBoundingClientRect();
+        const st = tb ? stage.getBoundingClientRect().top : 0;
+        const tipEnd = tb && tb.height && tb.bottom > st && tb.top - st < sh / 2 ? tb.bottom - st + 6 : 0;
+        // A short screen: two columns, over the stage's own graphics but
+        // never under the bar and the dock that stand above the stage.
+        if (el.getAttribute("role") === "menu" && floor - ceil < el.scrollHeight) {
+          const r = stage.getBoundingClientRect();
+          const edge = (sel) => {
+            const o = document.querySelector(sel);
+            const b = o && o.getBoundingClientRect();
+            return b && b.height && b.bottom > r.top && b.top < r.bottom ? b : null;
+          };
+          const bar = edge(".topbar");
+          const dock = edge(".dock");
+          ceil = bar ? bar.bottom - r.top + 6 : 8;
+          floor = dock ? Math.min(sh - 8, dock.top - r.top - 6) : sh - 8;
+          if (floor - ceil < el.scrollHeight && r.width >= 480) el.classList.add("wide");
+        }
+        ceil = Math.max(ceil, tipEnd);
+        if (tipEnd && el.getAttribute("role") === "menu" && floor - ceil < el.scrollHeight && stage.clientWidth >= 480) el.classList.add("wide");
         el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
         el.style.overflowY = "auto";
         const top = parseFloat(el.style.top) || 0;
         el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
+        let left = parseFloat(el.style.left) || 0;
+        if (el.dataset.beside) {
+          const [bx, side] = el.dataset.beside.split(",").map(Number);
+          left = side > 0 ? bx : bx - el.offsetWidth;
+          el.style.left = `${Math.max(8, left)}px`;
+        }
+        const right = stage.clientWidth - insets.right - el.offsetWidth - 8;
+        if (right > insets.left + 8) el.style.left = `${Math.max(insets.left + 8, Math.min(left, right))}px`;
         if (lastPointer !== "mouse") {
           el.style.pointerEvents = "none";
           setTimeout(() => (el.style.pointerEvents = ""), 350);
@@ -117,7 +151,17 @@ export function createGameday(stage, opts = {}) {
   // in the band of stadium above the play (banner.js), clear of him and of
   // the man who got him, and follows if the camera brings them under it.
   const banner = stage.querySelector(".banner");
+  const toast = stage.querySelector(".toast");
   let bannerAt = null;
+  // The REPLAY bug goes under the toast while one is up.
+  function replayInsets() {
+    if (!toast || toast.hidden || !lastReplay) return insets;
+    const t = toast.getBoundingClientRect();
+    const r = stage.getBoundingClientRect();
+    const x1 = r.width - insets.right - 16;
+    if (t.right - r.left < x1 - 124 || t.left - r.left > x1) return insets;
+    return { ...insets, top: Math.max(insets.top, t.bottom - r.top) };
+  }
   function placeBanner(state, info, dt) {
     const big = banner && !banner.hidden ? banner.querySelector(".big") : null;
     if (!big) {
@@ -144,7 +188,17 @@ export function createGameday(stage, opts = {}) {
       const ys = pts.map((q) => q.y);
       keep.push({ top: Math.min(...ys) - pad, bottom: Math.max(...ys) + pad });
     }
-    const want = bannerY({ h: banner.clientHeight, top: insets.top, bottom: insets.bottom, size, keep });
+    let roof = insets.top;
+    if (toast && !toast.hidden) {
+      const t = toast.getBoundingClientRect();
+      const b = banner.getBoundingClientRect();
+      if (t.height && t.right > b.left + mid - wide / 2 && t.left < b.left + mid + wide / 2) {
+        const span = { top: t.top - b.top, bottom: t.bottom - b.top };
+        if (span.top < b.height / 2) roof = Math.max(roof, span.bottom);
+        else keep.push(span);
+      }
+    }
+    const want = bannerY({ h: banner.clientHeight, top: roof, bottom: insets.bottom, size, keep });
     bannerAt = bannerAt === null ? want : bannerAt + (want - bannerAt) * (1 - Math.exp(-dt * 10));
     banner.style.placeItems = "start center";
     big.style.marginTop = `${Math.round(bannerAt - size / 2)}px`;
@@ -153,6 +207,8 @@ export function createGameday(stage, opts = {}) {
   // Players are drawn a little beyond true size so they read at a glance;
   // more on a narrow screen, where the formation's width sets the scale.
   const figScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 ? 1.3 : 1.14);
+  const shortScreen = (w, h) => w > h && h <= 520;
+  const SHORT_ALL22 = 1.6;
 
   function resize(w, h, r) {
     W = w;
@@ -188,9 +244,11 @@ export function createGameday(stage, opts = {}) {
       // On the teach tape the game asks for the pocket, or the ball in the
       // air. The tape says what it is showing (as of the last frame), so the
       // run after a catch and a handoff's run are followed there too.
-      const tape = replay && lastView ? lastView.tape : null;
+      const tape = replay && o.tape ? o.tape : replay && lastView ? lastView.tape : null;
       const shown = tape && lastState && lastState.byId === state.byId ? momentOf(lastState, tape) : state;
-      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w), holdBottom: !!o.holdBottom });
+      const short = !!o.follow && shortScreen(w, h);
+      const mode = cam.mode === "all22" ? "all22" : "broadcast";
+      return rigGoal(mode, shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: mode === "all22" && short ? SHORT_ALL22 : figScale(aspect, w), holdBottom: !!o.holdBottom, follow: !!o.follow, short });
     },
     ease: easePose,
     project,
@@ -231,7 +289,7 @@ export function createGameday(stage, opts = {}) {
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld(true);
 
-      const scale = cam.mode === "all22" ? 1 : figScale(w / h, w);
+      const scale = cam.mode === "all22" ? (view.chips && shortScreen(w, h) ? SHORT_ALL22 : 1) : figScale(w / h, w);
       // view.lead: seconds since the simulation's last step, so the players
       // and the ball move on frames that fall between steps.
       const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
@@ -241,7 +299,15 @@ export function createGameday(stage, opts = {}) {
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600 });
+      drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600, hud: view.chips ? boxes : null, insets: view.chips ? replayInsets() : null });
+    },
+    // The box a player was drawn in on the last frame, in CSS pixels.
+    body(id) {
+      const at = lastInfo && lastInfo.get(id);
+      if (!at) return null;
+      const head = project(at.head[0], at.head[1], at.head[2] + 0.15);
+      const foot = project(at.chest[0], at.chest[1], 0);
+      return head && foot ? { head, foot } : null;
     },
     // What each player was drawn doing on the last frame (the pose's kind),
     // for tests and tools.
