@@ -80,10 +80,22 @@ function spawn() {
   return channel;
 }
 
-export function createOracle() {
-  const draws = spawn();
+// `recover`: after drawHere, later reads go to fresh workers, each given
+// `patience` ms before the page works the read out itself.
+export function createOracle({ recover = false, patience = 8000 } = {}) {
+  let draws = spawn();
   let keys;
   let lineKeys = null;
+  let recovered = false;
+  let retried = false;
+  const send = (channel, msg, resolve, onFirst) => {
+    if (!recovered) return channel.send(msg, resolve, onFirst);
+    const timer = setTimeout(() => {
+      recovered = false;
+      channel.giveUp();
+    }, msg.type === "daily" ? patience * 4 : patience);
+    channel.send(msg, (r) => (clearTimeout(timer), resolve(r)), onFirst);
+  };
   const keyChannel = () => {
     if (keys === undefined) keys = draws && draws.alive ? spawn() : null;
     return keys && keys.alive ? keys : draws && draws.alive ? draws : null;
@@ -99,13 +111,13 @@ export function createOracle() {
       if (!draws || !draws.alive) return inline(msg, resolve);
       cancelLine();
       if (!lineKeys || !lineKeys.alive) lineKeys = spawn();
-      if (lineKeys && lineKeys.alive) lineKeys.send(msg, resolve);
+      if (lineKeys && lineKeys.alive) send(lineKeys, msg, resolve);
       else inline(msg, resolve);
     });
   const call = (msg, onFirst) =>
     new Promise((resolve) => {
       const channel = msg.type === "daily" ? (draws && draws.alive ? draws : null) : keyChannel();
-      if (channel) channel.send(msg, resolve, onFirst);
+      if (channel) send(channel, msg, resolve, onFirst);
       else inline(msg, resolve, onFirst);
     });
   return {
@@ -123,6 +135,16 @@ export function createOracle() {
       if (draws) draws.giveUp();
       if (keys) keys.giveUp();
       if (lineKeys) lineKeys.giveUp();
+      if (recover && draws && !recovered && !retried) {
+        retried = true;
+        const fresh = spawn();
+        if (fresh) {
+          draws = fresh;
+          keys = undefined;
+          lineKeys = null;
+          recovered = true;
+        }
+      }
     },
   };
 }

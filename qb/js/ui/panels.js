@@ -20,14 +20,13 @@ export function situationLine(sc, game) {
 // "14 mph in your face", "9 mph, left to right"...
 export function weatherLabel(w) {
   if (!w) return "";
-  const icon = { clear: "", wind: "\u{1F32C}\uFE0F", rain: "\u{1F327}\uFE0F", snow: "\u2744\uFE0F" }[w.kind] || "";
-  const name = { clear: "Clear", wind: "Windy", rain: "Rain", snow: "Snow" }[w.kind];
-  if (w.mph < 5) return `${icon} ${name}`.trim();
+  const name = { clear: "Clear", wind: "Windy", rain: "Rain", snow: "Snow" }[w.kind] || "";
+  if (w.mph < 5) return name;
   const { x, y } = w.wind;
   let dir;
   if (Math.abs(y) >= Math.abs(x)) dir = y > 0 ? "at your back" : "in your face";
   else dir = x > 0 ? "left to right" : "right to left";
-  return `${icon} ${name}, ${w.mph} mph ${dir}`.trim();
+  return `${name}, ${w.mph} mph ${dir}`;
 }
 
 function scoreText(sc) {
@@ -56,6 +55,11 @@ export function situationCard(app) {
   );
 }
 
+// "Doubles (Doubles): …" says the name once.
+export function callGloss(text) {
+  return String(text || "").replace(/^([^(:]+?) \(([^()]+)\):/, (all, a, b) => (a.trim().toLowerCase() === b.trim().toLowerCase() ? `${a}:` : all));
+}
+
 export function callCard(app) {
   const { state, scenario } = app;
   const gloss = h("div", { class: "gloss", text: "Tap or hover a word to see what it tells you." });
@@ -66,7 +70,7 @@ export function callCard(app) {
     state.call.map((tk, i) => {
       const el = h("span", { class: `tok tok-${tk.kind}${typing ? " typing" : ""}`, text: tk.text, tabindex: "0" });
       if (typing) el.style.animationDelay = `${i * 0.12}s`;
-      const show = () => (gloss.textContent = tk.gloss);
+      const show = () => (gloss.textContent = callGloss(tk.gloss));
       el.addEventListener("mouseenter", show);
       el.addEventListener("focus", show);
       el.addEventListener("click", show);
@@ -85,7 +89,7 @@ export function callCard(app) {
   if (!state.headsetCut) body.push(codesBlock(state));
   if (app.recall && app.huddle && app.recall.hidden) body = [h("div", { class: "gloss", text: "The radio's quiet. Relay the call from memory with the words under the field." })];
   else if (app.wristband && !app.wristband.found && app.huddle) body = [h("p", {}, "Radio: ", h("b", { text: `“Wristband ${app.wristband.num}.”` })), h("div", { class: "gloss", text: "Find it on your wristband under the field." })];
-  return h("div", { class: "card" }, h("h3", { text: "The call" }), body, state.headsetCut || !scenario.tip ? null : h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })));
+  return h("div", { class: "card" }, h("h3", { text: "The call" }), body, state.headsetCut || !scenario.tip ? null : h("div", { class: "tip" }, h("span", { class: "tip-tag", text: "Coach" }), h("span", { text: scenario.tip })));
 }
 
 // What the defense likes here, folded away once you've seen a few snaps.
@@ -144,7 +148,7 @@ export function progressionCard(app) {
 }
 
 export function routeName(key) {
-  const map = { go: "Go", fade: "Fade", seam: "Seam", bendSeam: "Seam", slant: "Slant", quickOut: "Quick out", out: "Out", sail: "Sail", hitch: "Hitch", curl: "Curl", comeback: "Comeback", dig: "Dig", daggerDig: "Dig", shallow: "Shallow", meshHigh: "Mesh", meshLow: "Mesh", post: "Post", corner: "Corner", flat: "Flat", arrow: "Arrow", stick: "Stick", stickOut: "Stick", snag: "Snag", wheel: "Wheel", swing: "Swing", checkdown: "Checkdown", angle: "Angle", deepCross: "Cross", basic: "Dig", outUp: "Out & up", sluggo: "Slant-go", speedOut: "Speed out", whip: "Whip", block: "Block", glance: "Glance", bubble: "Bubble", stalk: "Stalk", mesh: "Mesh" };
+  const map = { go: "Go", fade: "Fade", seam: "Seam", bendSeam: "Seam", slant: "Slant", quickOut: "Quick out", out: "Out", sail: "Sail", hitch: "Hitch", curl: "Curl", comeback: "Comeback", dig: "Dig", daggerDig: "Dig", shallow: "Shallow", meshHigh: "Mesh", meshLow: "Mesh", post: "Post", corner: "Corner", flat: "Flat", arrow: "Arrow", stick: "Stick", stickOut: "Stick", snag: "Snag", wheel: "Wheel", swing: "Swing", checkdown: "Checkdown", angle: "Angle", deepCross: "Cross", basic: "Dig", outUp: "Out & up", sluggo: "Slant-go", speedOut: "Speed out", whip: "Whip", block: "Block", glance: "Glance", bubble: "Bubble", stalk: "Stalk", mesh: "Mesh", screen: "Screen", shovel: "Shovel" };
   return map[key] || key;
 }
 
@@ -183,6 +187,10 @@ export function resultCard(app, entry) {
   const g = entry.grade;
   const state = app.state;
   const color = TIER_COLOR[tierOf(g.play)];
+  // A snap that was never played shows its penalty and nothing of the defense.
+  if (entry.result && entry.result.kind === "delay") {
+    return h("div", { class: "card" }, h("span", { class: "tag", vars: { "--c": color }, text: g.label || "Flag" }), h("p", { text: entry.result.note || "Delay of game." }));
+  }
   const ti = state.throwInfo;
   const best = !g.best
     ? null
@@ -212,7 +220,7 @@ export function resultCard(app, entry) {
     h("div", { class: "result-score" }, h("b", { text: playText(g.play) }), h("span", { class: "muted", text: g.play === null ? "not graded" : "play grade, \u22122 to +2" })),
     h("p", { text: g.why }),
     h("p", { class: "sub", text: g.notes[0] || "" }),
-    g.timeToThrow ? h("p", { class: "sub" }, "Time to throw (snap to release) ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)" } })) : null,
+    g.timeToThrow ? h("p", { class: "sub" }, "Time to throw (snap to release) ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: throwTimeColor(g, ti) } })) : null,
     g.notes.length > 1 ? h("ul", { class: "notes" }, g.notes.slice(1, 5).map((n) => h("li", { text: n }))) : null,
     h(
       "div",
@@ -228,6 +236,17 @@ export function resultCard(app, entry) {
     ti && ti.readSnapshot ? h("details", { class: "fold" }, h("summary", { text: "Film room: how open each man was at release" }), filmRoom(ti, g)) : null
   );
 }
+
+// Time to throw against the answer's moment: on it is good, well off it is not.
+export function throwTimeColor(g, ti) {
+  if (ti && ti.throwaway) return "var(--muted)";
+  const at = g.best && Number.isFinite(g.best.t) ? g.best.t : null;
+  if (at === null) return g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)";
+  const off = Math.abs(g.timeToThrow - at);
+  return off <= 0.3 ? "var(--good)" : off <= 0.7 ? "var(--warn)" : "var(--bad)";
+}
+
+const thrownMark = () => h("span", { class: "thrown-mark", title: "Your throw", "aria-label": "your throw", text: "▲" });
 
 function everyThrowTable(g, state) {
   const ti = state.throwInfo;
@@ -253,7 +272,7 @@ function everyThrowTable(g, state) {
           h("td", { text: typeof r.ypa === "number" ? `${Math.round(r.ypa)}` : "" }),
           h("td", { text: pct(r.int) }),
           h("td", { text: `${r.idealT.toFixed(1)}s` }),
-          h("td", {}, h("span", { class: `grade g-${r.grade}`, text: gradeWord(r) }), ti && ti.targetId === r.id ? " \u{1F3C8}" : "")
+          h("td", {}, h("span", { class: `grade g-${r.grade}`, text: gradeWord(r) }), ti && ti.targetId === r.id ? thrownMark() : "")
         )
       )
     )
@@ -275,7 +294,7 @@ function filmRoom(ti, g) {
   return h(
     "div",
     { class: "film" },
-    rows.map((r) => h("div", { class: "film-row" }, h("b", { text: r.label }), h("div", { class: "meter" }, h("i", { style: { width: `${Math.round(r.fill * 100)}%` }, vars: { "--c": OPEN_COLOR[r.word] } })), h("span", { class: "muted", text: `${r.word}${r.thrown ? " \u{1F3C8}" : ""}` })))
+    rows.map((r) => h("div", { class: "film-row" }, h("b", { text: r.label }), h("div", { class: "meter" }, h("i", { style: { width: `${Math.round(r.fill * 100)}%` }, vars: { "--c": OPEN_COLOR[r.word] } })), h("span", { class: "muted" }, r.word, r.thrown ? thrownMark() : null)))
   );
 }
 

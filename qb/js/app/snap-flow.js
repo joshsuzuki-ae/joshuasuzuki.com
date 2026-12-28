@@ -2,7 +2,7 @@ import { DT, command, step, autoThrowType, keyAtSnap, callsFor } from "../sim/en
 import { GOAL_OPP } from "../sim/field.js";
 import { callsChangePlay } from "../sim/oracle.js";
 import { keyHasAnswer } from "../sim/key-answer.js";
-import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
+import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade, dailyNumber } from "../sim/game.js";
 import { CONCEPTS, PACKAGES, fitPlayName } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { passerRating, tierOf } from "../sim/grading.js";
@@ -260,7 +260,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.lastEntry = null;
     let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
-      ui.loading("Building today's five…");
+      ui.loading(options.dateKey === dateKey ? "Building today's five…" : `Building Daily No. ${dailyNumber(options.dateKey)}…`);
       const mine = (waiting = {});
       prebuilt = await startable(options.dateKey, options.playbook);
       if (waiting !== mine) return;
@@ -489,6 +489,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const record = () => {
         const entry = recordSnap(app.game, app.scenario, s);
         entry.keyLine = keyText;
+        entry.playName = snapPlayName(s, app.scenario);
         entry.snapMeta = snapMeta;
         tendencies.observe(entry, app.state);
         return entry;
@@ -555,6 +556,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     events.emit(EV.PENALTY, { kind: r.kind, yards: r.yards, note: r.note, phase: "dead" });
     ui.banner("Delay of game", "bad");
     ui.bark(`${r.note} Replay the down.`);
+    ui.refresh();
     // The replay comes up by itself, unless he has moved on first (the next
     // snap, a new game): then what he started stays his.
     const s = app.state;
@@ -1174,6 +1176,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.loopReplay = null;
     ui.replayStarted();
     app.replay = { i: 0, speed: 0.5, final: app.frames[app.frames.length - 1], ballState: app.state.ball.state, beats: tapeBeats(), holdUntil: 0, tele: null };
+    if (ui.cutToTape) {
+      applyFrame(app.frames[0]);
+      ui.cutToTape();
+    }
     ui.bark("Teach tape: half speed");
     ui.refresh();
   }
@@ -1183,6 +1189,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     applyFrame(app.replay.final);
     app.replay = null;
     ui.tape(null);
+    if (ui.replayEnded) ui.replayEnded();
     ui.refresh();
     return true;
   }
@@ -1210,7 +1217,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const lp = app.loopReplay;
     if (!lp || !app.frames.length) return false;
     const maxI = Math.max(0, app.frames.length - 1);
-    const clamped = Math.max(0, Math.min(maxI, Number(sec) / DT));
+    // The same clock loopTape.t reads: frame i is (i + 1) * DT after the snap.
+    // Rounded to a frame, so a scrubber's rounded step moves exactly one.
+    const clamped = Math.max(0, Math.min(maxI, Math.round(Number(sec) / DT) - 1));
     lp.i = clamped;
     lp.hold = 0;
     applyFrame(app.frames[Math.min(maxI, Math.floor(clamped))]);
@@ -1260,7 +1269,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     beats.push({
       t: 0.02,
       title: "Pre-snap",
-      text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? "Your protection left a rusher free: the hot throw was there." : "Count the safeties first."}`,
+      text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? (s.hotId && s.reads.length && !s.noPass && !(s.drop && s.drop.run) && s.result.kind !== "run" ? "Your protection left a rusher free: the hot throw was there." : "Your protection left a rusher free.") : "Count the safeties first."}`,
       tele: () => [...deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "deep" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
     });
     const firstSentence = COVERAGES[s.coverageKey].blurb.split(". ")[0].replace(/\.+$/, "");
@@ -1328,6 +1337,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       applyFrame(rp.final);
       app.replay = null;
       ui.tape(null);
+      if (ui.replayEnded) ui.replayEnded();
+      ui.refresh();
       return;
     }
     applyFrame(app.frames[i]);

@@ -29,3 +29,15 @@ export function quarterText(scenario, game) {
   if (game.mode !== "daily" || !scenario.quarter) return null;
   return `${scenario.quarter} ${scenario.clock}`;
 }
+
+// The yards on the lower third: whole yards, but a gain or loss under half
+// a yard keeps a decimal so it never reads as no gain.
+export function yardsText(y) {
+  if (!Number.isFinite(y) || Math.abs(y) < 0.05) return "0";
+  const r = Math.round(y);
+  if (r === 0) return `${y < 0 ? "−" : "+"}${Math.abs(y).toFixed(1)}`;
+  return `${r > 0 ? "+" : "−"}${Math.abs(r)}`;
+}
+
+// How loud the crowd still is after `dt` seconds: 0.995 of it every 60th of a second.
+export const cheerAfter = (level, dt) => level * Math.pow(0.995, Math.max(0, dt) * 60);

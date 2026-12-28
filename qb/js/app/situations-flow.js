@@ -2,6 +2,7 @@ import { FIELD_WIDTH } from "../sim/field.js";
 import { createRng } from "../sim/rng.js";
 import { buildScenario, createGame, recordSnap } from "../sim/game.js";
 import { passerRating } from "../sim/grading.js";
+import { snapPlayName } from "./snap-flow.js";
 import {
   SPIKE_SET_TIME,
   KICK_SET_TIME,
@@ -342,6 +343,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
         }
         app.state.result = { kind: "delay", yards: -yds, td: false, t: 0, note };
         const entry = recordSnap(game, app.scenario, app.state);
+        entry.playName = snapPlayName(app.state, app.scenario);
         app.lastEntry = entry;
         app.recorded = true;
         ui.banner("Delay of game", "bad");
@@ -439,7 +441,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     }
 
     if (series.pendingTry) {
-      ui.bark("Touchdown! Kick the PAT (1) or go for 2 (2).");
+      ui.bark("Touchdown! Kick the PAT or go for 2.");
     }
     ui.refresh();
   }
