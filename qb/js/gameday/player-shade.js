@@ -69,7 +69,6 @@ bool plBanded = false;
 {
   vec3 alb = diffuseColor.rgb;
   float rough = roughnessFactor;
-  // Trunk-wide occlusion: under the arms, between the legs.
   if (plZone == 2.0) {
     // Jersey: matte knit.
     rough = 0.9; plWrap = 0.28; plSpec = 0.55; plSheen = 0.5;
@@ -79,14 +78,14 @@ bool plBanded = false;
     // The lower edge of the shoulder pads, and the shade under it.
     float under = edgeZ - plP.z;
     float padShade = smoothstep(-0.01, 0.015, under) * (1.0 - smoothstep(0.0, 0.13, under));
-    plAo *= 1.0 - 0.3 * padShade * trunk;
+    plAo *= 1.0 - 0.36 * padShade * trunk;
     plAo *= 1.0 - 0.14 * smoothstep(-0.01, 0.015, under) * (1.0 - smoothstep(0.0, 0.24, under)) * trunk;
     // A panel of the trim down each flank, under the arm.
     float flank = abs(plP.x + 0.03 + 0.1 * (plP.z - 1.2));
     float faa = max(fwidth(flank), 0.003);
-    float panel = (1.0 - smoothstep(0.022 - faa, 0.022 + faa, flank)) * smoothstep(0.1, 0.12, plAy) * (1.0 - smoothstep(1.36, 1.42, plP.z)) * trunk;
+    float panel = (1.0 - smoothstep(0.028 - faa, 0.028 + faa, flank)) * smoothstep(0.1, 0.12, plAy) * (1.0 - smoothstep(1.36, 1.42, plP.z)) * trunk;
     alb = mix(alb, vTrim, panel);
-    plH += 0.01 * (1.0 - smoothstep(-0.015, 0.015, under)) * trunk;
+    plH += 0.014 * (1.0 - smoothstep(-0.015, 0.015, under)) * trunk;
     // The cap of the pad over the shoulder.
     float cap = plAy - 0.285;
     float capOn = smoothstep(1.47, 1.52, plP.z);
@@ -100,10 +99,12 @@ bool plBanded = false;
     float gather = 1.0 - smoothstep(1.12, 1.36, plP.z);
     float ribs = plBand(plP.z, 1.3, 0.05, 0.08) * smoothstep(0.08, 0.16, plAy);
     float sleeve = smoothstep(0.22, 0.28, plAy) * (1.0 - smoothstep(1.55, 1.62, plP.z));
-    float f = plFold(plP, 70.0);
     float amt = max(gather, ribs * 0.8) * trunk + sleeve * 0.7;
-    plH += 0.003 * f * amt * plNear;
-    plAo *= 1.0 - 0.12 * amt * smoothstep(0.2, -0.9, f) * plMid;
+    if (plMid > 0.0 && amt > 0.01) {
+      float f = plFold(plP, 70.0);
+      plH += 0.004 * f * amt * plNear;
+      plAo *= 1.0 - 0.16 * amt * smoothstep(0.2, -0.9, f) * plMid;
+    }
     // Fine mesh of the knit.
     float knit = sin(plP.y * 900.0 + plP.x * 900.0) * sin(plP.z * 900.0);
     alb *= 1.0 + 0.05 * knit * (1.0 - smoothstep(1.5, 4.0, plDist));
@@ -118,21 +119,23 @@ bool plBanded = false;
     float thigh = plBox(vec2(arc - 0.012, plP.z - 0.79), vec2(0.05, 0.08), 0.04);
     float knee = plBox(vec2(arc, plP.z - 0.585), vec2(0.042, 0.048), 0.04);
     float padD = min(thigh, knee);
-    plH += 0.006 * (1.0 - smoothstep(-0.03, 0.012, padD));
-    plAo *= 1.0 - 0.1 * plBand(padD, 0.012, 0.0, 0.02) * plMid;
+    plH += 0.009 * (1.0 - smoothstep(-0.03, 0.012, padD));
+    plAo *= 1.0 - 0.14 * plBand(padD, 0.012, 0.0, 0.02) * plMid;
     // Under the hem, inside the thighs, at the cuff.
     plAo *= 1.0 - 0.3 * smoothstep(1.02, 1.073, plP.z);
     plAo *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.08, plAy)) * (1.0 - smoothstep(0.86, 0.95, plP.z));
     plAo *= 1.0 - 0.18 * (1.0 - smoothstep(0.5, 0.53, plP.z));
     // Creases behind the knee and at the hip.
     float crease = max(plBand(plP.z, 0.6, 0.03, 0.06) * smoothstep(1.6, 2.4, abs(ang)), plBand(plP.z, 0.93, 0.02, 0.05) * (1.0 - smoothstep(0.06, 0.14, plAy)) * step(0.0, leg.x));
-    float f = plFold(plP, 90.0);
-    plH += 0.0025 * f * crease * plNear;
-    plAo *= 1.0 - 0.12 * crease * smoothstep(0.2, -0.9, f) * plMid;
+    if (plMid > 0.0 && crease > 0.01) {
+      float f = plFold(plP, 90.0);
+      plH += 0.003 * f * crease * plNear;
+      plAo *= 1.0 - 0.14 * crease * smoothstep(0.2, -0.9, f) * plMid;
+    }
     // A stripe down the outside seam.
     float seam = abs(ang - 1.62) * 0.09;
     float aa = max(fwidth(seam), 0.002);
-    float stripe = (1.0 - smoothstep(0.014 - aa, 0.014 + aa, seam)) * smoothstep(0.12, 0.16, plAy);
+    float stripe = (1.0 - smoothstep(0.018 - aa, 0.018 + aa, seam)) * smoothstep(0.12, 0.16, plAy);
     alb = mix(alb, vTrim, stripe);
   } else if (plZone == 1.0) {
     rough = 0.92; plWrap = 0.3; plSpec = 0.4; plSheen = 0.4;

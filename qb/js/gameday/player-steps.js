@@ -85,13 +85,16 @@ function seat(P, z) {
 // left.
 export function stepLegs(P, style, ph, sp, way, build, open = 0) {
   const S = STYLES[style];
-  const { cycle, down, lift } = stepsAt(style, sp);
-  const half = (cycle * down) / 2;
   const c = Math.cos(open);
   const s = Math.sin(open);
   const hipW = DIM.hipHalf * (0.9 + build.w * 0.1);
-  const lateral = Math.abs(way[1]);
-  // (Never so narrow that the feet meet.)
+  // (Going across his hips a foot travels less, and his base is never so
+  // narrow that the feet meet.)
+  const lateral = Math.abs(way[0] * s + way[1] * c);
+  const at = stepsAt(style, sp);
+  const { cycle, lift } = at;
+  const down = Math.min(at.down, 0.56 / Math.max(1e-3, cycle * lateral));
+  const half = (cycle * down) / 2;
   const wide = Math.max(S.wide, half * lateral + 0.07);
   const feet = [];
   for (let i = 0; i < 2; i++) {

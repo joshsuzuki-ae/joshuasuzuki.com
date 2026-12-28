@@ -3826,11 +3826,6 @@ function catchHop(state, p, was) {
   return near(was, cf) && near(p, state.catchPoint) ? hop : 0;
 }
 
-// Drawn, the receiver is eased onto the ball instead of jumping to it: for
-// a tenth of a second after the catch (longer for a long reach, so the ease
-// never moves him faster than 9 yd/s) he is drawn part of the way back
-// toward where his body was. One of these for each picture; call update once a
-// frame.
 // From when to when after a catch the ball goes from between both hands
 // into the carrying one (seconds).
 export const TUCKS = [0.06, 0.3];
@@ -3839,6 +3834,11 @@ export const TUCKS = [0.06, 0.3];
 const easedFor = new WeakMap();
 export const catchEased = (state) => (state && state.offense && easedFor.get(state.offense)) || null;
 
+// Drawn, the receiver is eased onto the ball instead of jumping to it: for
+// a tenth of a second after the catch (longer for a long reach, so the ease
+// never moves him faster than 9 yd/s) he is drawn part of the way back
+// toward where his body was. One of these for each picture; call update once a
+// frame.
 export function createCatchEase() {
   let wasAir = false;
   let shownAt = null;

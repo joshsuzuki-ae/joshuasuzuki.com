@@ -162,9 +162,9 @@ function taper() {
     for (let i = 0; i < W; i++) {
       const u = (i + 0.5) / W;
       const across = Math.abs((j + 0.5) / H - 0.5) * 2;
-      const half = 0.12 + 0.88 * Math.pow(u, 0.8);
-      const edge = 1 - smooth(clamp((across / half - 0.25) / 0.75, 0, 1));
-      const a = edge * Math.pow(u, 1.5);
+      const half = 0.2 + 0.8 * Math.pow(u, 0.7);
+      const edge = 1 - smooth(clamp((across / half - 0.4) / 0.6, 0, 1));
+      const a = edge * Math.pow(u, 1.1);
       const o = (j * W + i) * 4;
       data[o] = data[o + 1] = data[o + 2] = 255;
       data[o + 3] = Math.round(a * 255);
@@ -414,8 +414,8 @@ export function createBall(material) {
         const flown = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y) * (el / b.T);
         const len = Math.min(3.2, speed * f.streak, flown + 0.2) * out;
         streak.material.color.setHex(f.tint);
-        streak.material.opacity = f.alpha * 1.15 * out * sideOn;
-        m.makeBasis(along.copy(v).multiplyScalar(len), side.multiplyScalar(0.72 * s), nrm);
+        streak.material.opacity = f.alpha * 1.3 * out * sideOn;
+        m.makeBasis(along.copy(v).multiplyScalar(len), side.multiplyScalar(0.8 * s), nrm);
         // (Its head tucked in behind the ball's middle.)
         m.setPosition(x - v.x * 0.15 * s, y - v.y * 0.15 * s, z - v.z * 0.15 * s);
         streak.matrix.copy(m);

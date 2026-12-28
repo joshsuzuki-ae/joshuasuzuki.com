@@ -447,36 +447,15 @@ export function createSkinned(opts) {
         acc[g + 2] += nz;
       }
     }
-    // Cloth over the seat and thighs: the small dents of the bare body
-    // under it are smoothed out of its normals.
-    if (weld.soft) {
-      const { edges, weight } = weld.soft;
-      for (let g = 0; g < acc.length; g += 3) {
-        const l = Math.hypot(acc[g], acc[g + 1], acc[g + 2]) || 1;
-        acc[g] /= l;
-        acc[g + 1] /= l;
-        acc[g + 2] /= l;
+    const fix = weld.fix;
+    if (fix)
+      for (let k = 0; k < fix.at.length; k++) {
+        const g = fix.at[k];
+        const l = Math.sqrt(acc[g] * acc[g] + acc[g + 1] * acc[g + 1] + acc[g + 2] * acc[g + 2]) || 1;
+        acc[g] = acc[g] / l + fix.by[k * 3];
+        acc[g + 1] = acc[g + 1] / l + fix.by[k * 3 + 1];
+        acc[g + 2] = acc[g + 2] / l + fix.by[k * 3 + 2];
       }
-      const sum = new Float32Array(acc.length);
-      for (let pass = 0; pass < weld.passes; pass++) {
-        sum.set(acc);
-        for (let e = 0; e < edges.length; e += 2) {
-          const a = edges[e] * 3;
-          const b = edges[e + 1] * 3;
-          for (let c = 0; c < 3; c++) {
-            sum[a + c] += acc[b + c];
-            sum[b + c] += acc[a + c];
-          }
-        }
-        for (let g = 0; g < weld.count; g++) {
-          const w = weight[g];
-          if (!w) continue;
-          const o = g * 3;
-          const l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1;
-          for (let c = 0; c < 3; c++) acc[o + c] += (sum[o + c] / l - acc[o + c]) * w;
-        }
-      }
-    }
     const out = new Int8Array(n * 3);
     for (let i = 0; i < n; i++) {
       if (sj[i * 4] === iHead || (zone && zone[i] === 6)) {
@@ -493,27 +472,70 @@ export function createSkinned(opts) {
     }
     return out;
   };
+  // Cloth over the seat and thighs: the small dents of the bare body under
+  // it are smoothed out of its normals. What that turns each normal by is
+  // worked out once, on the unshaped body, and given to every build.
   const soften = (weld, m, passes) => {
-    const weight = new Float32Array(weld.count);
+    const { count, groups } = weld;
+    const weight = new Float32Array(count);
     for (let i = 0; i < m.verts; i++) {
       const z = m.pos[i * 3 + 2];
-      if (m.zone[i] === 0) weight[weld.groups[i]] = ss(0.52, 0.62, z) * (1 - ss(1.0, 1.07, z));
-      else if (m.zone[i] === 2) weight[weld.groups[i]] = 0.6 * ss(1.12, 1.18, z) * (1 - ss(1.4, 1.5, z));
+      if (m.zone[i] === 0) weight[groups[i]] = ss(0.52, 0.62, z) * (1 - ss(1.0, 1.07, z));
+      else if (m.zone[i] === 2) weight[groups[i]] = 0.6 * ss(1.12, 1.18, z) * (1 - ss(1.4, 1.5, z));
     }
-    const seen = new Set();
+    const unit = (v, o) => {
+      const l = Math.sqrt(v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2]) || 1;
+      v[o] /= l;
+      v[o + 1] /= l;
+      v[o + 2] /= l;
+    };
+    const raw = new Float32Array(count * 3);
     const edges = [];
-    for (let t = 0; t < m.index.length; t += 3)
+    const P = m.pos;
+    for (let t = 0; t < m.index.length; t += 3) {
+      const i0 = m.index[t] * 3;
+      const i1 = m.index[t + 1] * 3;
+      const i2 = m.index[t + 2] * 3;
+      const ax = P[i1] - P[i0], ay = P[i1 + 1] - P[i0 + 1], az = P[i1 + 2] - P[i0 + 2];
+      const bx = P[i2] - P[i0], by = P[i2 + 1] - P[i0 + 1], bz = P[i2 + 2] - P[i0 + 2];
       for (let c = 0; c < 3; c++) {
-        const a = weld.groups[m.index[t + c]];
-        const b = weld.groups[m.index[t + ((c + 1) % 3)]];
-        if (!weight[a] && !weight[b]) continue;
-        const key = Math.min(a, b) * weld.count + Math.max(a, b);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push(a, b);
+        const g = groups[m.index[t + c]];
+        const h = groups[m.index[t + ((c + 1) % 3)]];
+        raw[g * 3] += ay * bz - az * by;
+        raw[g * 3 + 1] += az * bx - ax * bz;
+        raw[g * 3 + 2] += ax * by - ay * bx;
+        if (weight[g]) edges.push(g * 3, h * 3);
       }
-    weld.soft = { edges: Int32Array.from(edges), weight };
-    weld.passes = passes;
+    }
+    for (let g = 0; g < count; g++) unit(raw, g * 3);
+    const acc = raw.slice();
+    const sum = new Float32Array(acc.length);
+    for (let pass = 0; pass < passes; pass++) {
+      sum.set(acc);
+      for (let e = 0; e < edges.length; e += 2) {
+        const g = edges[e];
+        const h = edges[e + 1];
+        sum[g] += acc[h];
+        sum[g + 1] += acc[h + 1];
+        sum[g + 2] += acc[h + 2];
+      }
+      for (let g = 0; g < count; g++) {
+        const w = weight[g];
+        if (!w) continue;
+        const o = g * 3;
+        unit(sum, o);
+        for (let c = o; c < o + 3; c++) acc[c] += (sum[c] - acc[c]) * w;
+      }
+    }
+    const at = [];
+    const by = [];
+    for (let g = 0; g < count; g++) {
+      if (!weight[g]) continue;
+      unit(acc, g * 3);
+      at.push(g * 3);
+      for (let c = g * 3; c < g * 3 + 3; c++) by.push(acc[c] - raw[c]);
+    }
+    weld.fix = { at: Int32Array.from(at), by: Float32Array.from(by) };
   };
   soften(nearWeld, model, 6);
   soften(farWeld, model.far, 2);
@@ -1161,10 +1183,22 @@ export function createSkinned(opts) {
     }
   }
 
-  // The trim the shader draws the collar and the pants' stripe in.
+  // The team color the shader draws the flank panels and the pants' stripes
+  // in: the first that stands off the cloth it is on.
   function trimOn(it, m, arr, at) {
-    const c = rgbOf(it.uni.trim || it.uni.jersey);
-    for (let n = 0; n < m.verts; n++) arr.set(c, (at + n) * 3);
+    const u = it.uni;
+    const on = (cloth, others) => {
+      const base = rgbOf(cloth);
+      for (const hex of [u.trim, ...others]) {
+        if (!hex) continue;
+        const c = rgbOf(hex);
+        if (Math.hypot(Math.sqrt(c[0]) - Math.sqrt(base[0]), Math.sqrt(c[1]) - Math.sqrt(base[1]), Math.sqrt(c[2]) - Math.sqrt(base[2])) > 0.3) return c;
+      }
+      return base;
+    };
+    const flank = on(u.jersey, [u.pants, u.stripe]);
+    const seam = on(u.pants, [u.jersey, u.socks, u.stripe]);
+    for (let n = 0; n < m.verts; n++) arr.set(m.zone[n] === 0 ? seam : flank, (at + n) * 3);
   }
   // Whether a place already holds this player as he is dressed and built now.
   const LOOK = ["team", "jersey", "pants", "socks", "trim", "stripe", "shoe", "glove", "skin"];

@@ -1318,3 +1318,47 @@ test("drawn fallback watertightness: rendering every stance and live pose from h
     }
   }
 });
+
+test("player shading chains onto the scene's own shader hook and gives every corner its part of the uniform", async () => {
+  const { skinned, rig, three: THREE } = await load();
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => {
+    const x = new THREE.MeshStandardMaterial();
+    x.onBeforeCompile = (s) => (s.fragmentShader = `// scene\n${s.fragmentShader}`);
+    x.customProgramCacheKey = () => "scene";
+    return x;
+  };
+  const materials = { body: mat(), helmet: mat(), stripe: mat(), mask: mat() };
+  const numbers = { material: mat(), version: 0, cell: () => [0, 0, 1, 1] };
+  const sk = skinned.createSkinned({ model, capacity: 2, shadows: false, materials, numbers });
+  const keys = new Set();
+  for (const x of [materials.body, materials.helmet, materials.stripe, numbers.material]) {
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+    x.onBeforeCompile(shader);
+    assert.ok(shader.fragmentShader.startsWith("// scene"));
+    assert.ok(shader.fragmentShader.includes("plKey"));
+    assert.ok(x.customProgramCacheKey().startsWith("scene|"));
+    keys.add(x.customProgramCacheKey());
+  }
+  assert.equal(keys.size, 4);
+  const p = { id: "o_X", side: "O", pos: "WR", label: "X", num: 11, x: 0, y: 0, facing: 0 };
+  const uni = { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" };
+  sk.update([{ p, pose: rig.basePose(), uni, near: true }], 1);
+  const parts = partsOf(sk, model, p.id);
+  assert.equal(parts.far.aSurf.length, model.far.verts * 4);
+  for (let v = 0; v < model.far.verts; v += 97) assert.equal(parts.far.aSurf[v * 4 + 3], model.far.zone[v]);
+  assert.equal(parts.whole.geometry.attributes.aSurf.count, model.verts);
+  assert.ok(Math.abs(parts.far.aTrim[0] - new THREE.Color(uni.trim).r) < 1e-6);
+});
+
+test("see-through bodies send only the bodies in use to the graphics card", async () => {
+  const { rig, three: THREE } = await load();
+  const { createBodies } = await js("gameday/bodies.js");
+  const mat = () => new THREE.MeshBasicMaterial();
+  const ghosts = createBodies({ capacity: 4, ghost: true, shadows: false, materials: { body: mat(), helmet: mat(), skin: mat(), shoe: mat() } });
+  const { position, normal } = ghosts.group.children.find((o) => o.isMesh && !o.isInstancedMesh).geometry.attributes;
+  const man = (i) => ({ p: { id: `d_${i}`, side: "D", pos: "CB", label: "CB", num: 20 + i, x: i * 3, y: 0, facing: 0 }, pose: rig.basePose(), uni: { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" } });
+  ghosts.update([man(0), man(1), man(2)], 1);
+  ghosts.update([man(0)], 1);
+  for (const a of [position, normal]) assert.deepEqual(a.updateRanges, [{ start: 0, count: a.array.length / 4 }]);
+});

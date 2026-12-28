@@ -902,9 +902,16 @@ export function createBodies(opts) {
     if (headShadow && !sawHeadless) headShadow.visible = false;
     const n = list.length;
     geo.setDrawRange(0, n * tris * 3);
-    // (With nobody to draw there is nothing new to send to the graphics card.)
-    aPos.needsUpdate = n > 0;
-    aNor.needsUpdate = n > 0;
+    // (Only the bodies in use are sent to the graphics card; with nobody to
+    // draw, nothing is.)
+    if (n > 0) {
+      const used = Math.min(n, cap) * VERTS * 3;
+      for (const a of [aPos, aNor]) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, used);
+        a.needsUpdate = true;
+      }
+    }
     for (const m of [shell, face, stripe, chinstrap]) {
       if (!m) continue;
       m.count = n;

@@ -569,13 +569,6 @@ function heldTo(J, was, x, y, dt, throwing, held = false) {
 // where the step began and where it lands, where the take had it from his
 // hips (along them and across) at each point of its stride] }.
 const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5, apart: 0.1, looks: 0.1, strides: [0.5, 1.3] };
-const KNEE_TURNS = 7;
-// How far a forward stride turns toward the way he goes (radians), and how
-// much of the pose's bank a free runner is given.
-const STRIDE_TURNS = 0.55;
-const BANKS = 0.8;
-// How far a quarterback's hips open to his throwing side in the drop.
-const DROP_OPENS = -0.5;
 function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false } = {}) {
   // (From the frame he sets: his feet are where they are. Not in protection
   // (strides: out in front of a screen, or run-blocking), his stride has
@@ -734,6 +727,15 @@ function handsTo(J, to, way, w) {
     [A.elbow, A.hand] = jointed(A.sh, end, pole, DIM.upperArm * k, DIM.foreArm * k);
   }
 }
+
+// How fast a planted leg's knee turns (radians a second).
+const KNEE_TURNS = 7;
+// How far a forward stride turns toward the way he goes (radians), and how
+// much of the pose's bank a free runner is given.
+const STRIDE_TURNS = 0.55;
+const BANKS = 0.8;
+// How far a quarterback's hips open to his throwing side in the drop.
+const DROP_OPENS = -0.5;
 
 const STILL = { stand: 1, wait: 1 };
 // The shuffle's stepping foot: how much higher it is carried (yards) at a
@@ -1266,6 +1268,7 @@ export function createCaptured(lib) {
     // (Where his hands go to meet the ball, and how far they have gone.)
     let meet = null;
     let stepped = false;
+    let restep = false;
     // (How much of an arm up for the ball is the pose's.)
     let hand = 0;
     let w = 0;
@@ -1545,7 +1548,7 @@ export function createCaptured(lib) {
         } else if (!r.way) r.way = [0];
         r.stepped = g;
         const way = r.way[0];
-        const own = ctx.eyes !== p.id && !close && !pose.walks && !pose.beaten && !TRENCH_MEN[p.pos] && state.phase !== "presnap";
+        const own = ctx.eyes !== p.id && !close && !pose.walks && !pose.beaten && !TRENCH_MEN[p.pos] && state.phase !== "presnap" && (state.phase !== "dead" || !!ctx.replay);
         if (g !== "fwd" && own) {
           const style = kind === "pocket" ? "drop" : g === "backLow" ? "pedal" : g === "back" ? "back" : "side";
           const sp = r.sp / k;
@@ -1554,8 +1557,11 @@ export function createCaptured(lib) {
           const open = style === "drop" ? DROP_OPENS * smooth(0.2, -0.6, Math.cos(way)) : 0;
           stepLegs(L, style, r.ph, sp, [Math.cos(way), -Math.sin(way)], build, open);
           stepped = true;
-        } else if (g !== "fwd") L = step(r, g, moved, scale, jump, B);
-        else {
+        } else if (g !== "fwd") {
+          L = step(r, g, moved, scale, jump, B);
+          // (Back on the take's legs after the whistle: eased over.)
+          if (r.onSteps && !jump) restep = true;
+        } else {
           const wantFast = smooth(3.4, 6.6, r.sp);
           r.fast = jump || r.fast === null || !close || wantFast >= r.fast ? wantFast : Math.max(wantFast, r.fast - 5 * dt);
           const fast = r.fast;
@@ -1693,6 +1699,13 @@ export function createCaptured(lib) {
     const nearZeroW = sameBase && ((riseBase(r.key) && riseGait(key) && w < 0.1) || (riseGait(r.key) && riseBase(key) && r.w < 0.1));
     const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
     const riseLegsOnly = pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
+    r.onSteps = stepped;
+    if (restep && key === r.key && r.has) {
+      for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
+      r.cross = false;
+      r.fade = 0;
+      r.over = BLEND;
+    }
     if (key !== r.key) {
       // (A fall starts from how he stood: there is nothing to ease.)
       if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth && !nearZeroW) {
@@ -1723,11 +1736,12 @@ export function createCaptured(lib) {
       r.fade = 1;
       r.cross = false;
     }
-    if (r.has && !jump && clocked && dt <= 0) {
+    if (r.has && !jump) {
       // (Held: what he was doing before the hold is kept.)
-    } else if (r.has && !jump) {
-      r.prev.set(r.out);
-      r.hasPrev = true;
+      if (!clocked || dt > 0) {
+        r.prev.set(r.out);
+        r.hasPrev = true;
+      }
     } else if (jump) r.hasPrev = false;
     if (r.fade < 1) {
       r.fade = Math.min(1, r.fade + dt / r.over);
