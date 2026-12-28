@@ -54,6 +54,7 @@ export const BOTTOM = 4;
 // interval, and the limits stretch with it, so a slow screen isn't taken
 // for a slow device.
 export const PACE_60 = 1000 / 60;
+const stretchOf = (ms) => (ms > 0 ? Math.min(3, Math.max(1, ms / PACE_60)) : 1);
 export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 110, fast = 20, raiseMs = 4500, probationMs = 4500 } = {}) {
   let log = [];
   let cool = 0;
@@ -90,7 +91,7 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
     // ms: the screen's frame interval with nothing heavy drawn, or 0 when
     // it isn't known.
     setPace(ms) {
-      stretch = ms > 0 ? Math.min(3, Math.max(1, ms / PACE_60)) : 1;
+      stretch = stretchOf(ms);
     },
     // dtMs: time since the last frame; rung: the quality rung in effect.
     // opts.canRaise: whether the caller still has boost > 0 to give back.
@@ -169,6 +170,41 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
         resetClean();
       }
       return "hold";
+    },
+  };
+}
+
+// The game's own scaler: one step down when frames keep running long, one
+// back up when there is headroom. `late` stretches with the screen's pace
+// as the watch's limits do; a pace of null means it is still being timed.
+// push() returns the step to draw at.
+export function createScaler({ steps = 4, start = 0, late = 21 } = {}) {
+  let log = [];
+  let level = start;
+  let best = 0;
+  let settleUntil = 0;
+  let raisedAt = -1e9;
+  return {
+    push(dtMs, now, pace = 0) {
+      if (pace === null || dtMs > 250 || now < settleUntil) return level;
+      log.push(dtMs);
+      if (log.length > 180) log.shift();
+      const limit = late * stretchOf(pace);
+      const missed = (list) => list.filter((d) => d > limit).length;
+      let next = level;
+      if (log.length >= 45 && level < steps - 1 && missed(log.slice(-45)) > 11) {
+        next = level + 1;
+        if (now - raisedAt < 5000) best = next;
+      } else if (log.length === 180 && level > best && missed(log) <= 4) {
+        next = level - 1;
+        raisedAt = now;
+      }
+      if (next !== level) {
+        level = next;
+        log = [];
+        settleUntil = now + 1000;
+      }
+      return level;
     },
   };
 }

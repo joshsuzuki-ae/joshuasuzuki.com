@@ -155,13 +155,15 @@ function tag(g, x, y, text, color = "#ffffff", bg = "rgba(10,12,16,0.74)", opts 
 // TV replay: a team-color wipe over the cut in and out, and a REPLAY bug
 // while it runs.
 const replayFx = { on: false, at: -9 };
-function replayGraphics(g, W, H, now, on, theme) {
+const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+function replayGraphics(g, W, H, now, on, theme, inset = 0) {
   if (on !== replayFx.on) {
     replayFx.on = on;
     replayFx.at = now;
   }
+  const calm = !!(still && still.matches);
   const k = now - replayFx.at;
-  if (k >= 0 && k < 0.5) {
+  if (!calm && k >= 0 && k < 0.5) {
     const u = Math.max(0, (k - 0.12) / 0.38);
     const e = u * u * (3 - 2 * u);
     const slant = H * 0.4;
@@ -189,16 +191,16 @@ function replayGraphics(g, W, H, now, on, theme) {
     g.textBaseline = "middle";
     g.fillText(on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase(), x + W / 2 - slant / 2, H / 2);
   }
-  if (!on || k < 0.3) return;
+  if (!on || (!calm && k < 0.3)) return;
   const w = 124;
   const h = 30;
-  const x0 = W - w - 20;
+  const x0 = W - inset - w - 20;
   const y0 = 64;
   g.fillStyle = "rgba(11,13,17,0.92)";
   g.fillRect(x0, y0, w, h);
   g.fillStyle = theme.home.primary;
   g.fillRect(x0, y0 + h - 4, w, 4);
-  g.fillStyle = (now * 2) % 2 < 1.3 ? "#ff3b30" : "rgba(255,59,48,0.25)";
+  g.fillStyle = calm || (now * 2) % 2 < 1.3 ? "#ff3b30" : "rgba(255,59,48,0.25)";
   g.beginPath();
   g.arc(x0 + 18, y0 + h / 2 - 1, 4.5, 0, Math.PI * 2);
   g.fill();
@@ -224,6 +226,7 @@ export function drawOverlay(o) {
 
   // Badges: the reads at the line; after the snap the man in focus (and the
   // read numbers when that aid is on).
+  if (view.clean) return;
   if (!view.huddle && (presnap || s.phase === "live")) {
     const items = [];
     for (const p of s.offense) {
@@ -241,6 +244,7 @@ export function drawOverlay(o) {
     for (const { p, sp, focus } of items) {
       const route = presnap && focus && view.routeNames && view.routeNames[p.id] ? ` ${view.routeNames[p.id]}` : "";
       chip(g, sp.x, sp.y, { num: p.readNum, text: `${p.label}${route}`, color: readColor(p.readNum), hot: s.hotId === p.id && presnap, focus, dim: vis && seen(vis.v, p.x, p.y) < 1 && !focus, placed, small: o.small, W, H });
+      if (view.chips) view.chips.push({ id: p.id, ...placed[placed.length - 1] });
     }
   }
   if (view.defLabels) {
@@ -250,6 +254,8 @@ export function drawOverlay(o) {
       const hi = info.get(d.id);
       if (!hi) continue;
       const sp = project(hi.head[0], hi.head[1], hi.head[2] + 0.2);
+      // A man out of the picture gets no label stacked on its edge.
+      if (sp && view.chips && (sp.x < 0 || sp.x > W - (o.insetRight || 0) || sp.y < 0 || sp.y > H)) continue;
       if (sp) defs.push({ d, sp });
     }
     defs.sort((a, b) => b.sp.y - a.sp.y || a.sp.x - b.sp.x);
@@ -294,5 +300,5 @@ export function drawOverlay(o) {
       g.fillRect(0, 0, W, H);
     }
   }
-  if (theme) replayGraphics(g, W, H, now, !!view.replay, theme);
+  if (theme) replayGraphics(g, W, H, now, !!view.replay, theme, o.insetRight || 0);
 }

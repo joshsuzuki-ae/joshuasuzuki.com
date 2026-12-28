@@ -7,7 +7,14 @@ import { createGameAudio } from "../audio/engine.js";
 export function createAudio(opts) {
   const a = createGameAudio(opts);
   const unlockContext = a.unlock;
+  const enable = a.setEnabled;
   return Object.assign(a, {
+    // Turning sound on is itself the gesture that unlocks it. (Through
+    // a.unlock, so a game that defers the download keeps deferring it.)
+    setEnabled(on) {
+      enable(on);
+      if (on) a.unlock();
+    },
     // The first tap or key after the menu is up unlocks audio and starts the
     // download, so the sprites never compete with the first page load.
     unlock() {

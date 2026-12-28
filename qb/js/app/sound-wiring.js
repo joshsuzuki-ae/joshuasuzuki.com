@@ -6,16 +6,32 @@ import { EV } from "./game-events.js";
 const PHASE = { call: "huddle", recall: "huddle", relay: "huddle", break: "huddle", line: "line", live: "live", air: "live", yac: "live", dead: "dead" };
 const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "penaltyOffense" };
 
-export function wireSound(events, audio) {
+// Options, all off by default (First Person plays its own catch and tackle):
+//   catchOnYac  the catch sounds on contact and a tackle has its hit
+//   getState    () => the snap's state, to tell a hut that snaps from one held for a motion
+//   getMood     () => ({ twoMinute, hurryUp }) for the voices' intensity
+// Returns { situationCue(kind) } for Situations actions, which have no events.
+export function wireSound(events, audio, { catchOnYac = false, getState = null, getMood = null } = {}) {
   const on = (name, fn) => events.on(name, fn);
   let home = true;
   let qbLine = null;
   let lineToken = 0;
+  let heldLine = null; // line calls waiting for the coach to finish
+  let count = null; // the snap count said in the huddle
+  let hutHeld = false; // the hut that snaps, to sound with the snap
+  let caught = false;
+  let ran = false;
+  let thrown = false;
+
+  const timed = typeof audio.after === "function" && typeof audio.cancelAfter === "function";
+  const after = (fn, ms) => (timed ? audio.after(fn, ms) : setTimeout(fn, ms));
+  const drop = (t) => (timed ? audio.cancelAfter(t) : clearTimeout(t));
 
   const quiet = () => {
     lineToken++;
-    clearTimeout(qbLine);
+    if (qbLine) drop(qbLine);
     qbLine = null;
+    heldLine = null;
   };
   const stopRadioAndRelay = () => {
     if (typeof audio.stopCall === "function") audio.stopCall("stopped");
@@ -35,6 +51,8 @@ export function wireSound(events, audio) {
   on(EV.DOWN_START, (d) => {
     supersedePlayCall();
     home = d.offenseHome;
+    count = null;
+    hutHeld = caught = ran = thrown = false;
     audio.setSituation({
       down: d.down,
       togo: d.togo,
@@ -45,11 +63,24 @@ export function wireSound(events, audio) {
       noise: d.noise,
       // The voices' intensity tier (qb/js/audio/plan.js intensityTier).
       playClock: null,
+      ...(getMood ? getMood() : null),
     });
   });
   on(EV.PHASE, (d) => {
     const phase = PHASE[d.to];
     if (phase) audio.setSituation({ phase });
+    // A kick, a punt or an expired clock ends the down before the snap.
+    if (d.from === "presnap" && d.to === "dead") {
+      hutHeld = false;
+      supersedePlayCall();
+    }
+    if (d.from === "air" && d.to === "yac") {
+      ran = true;
+      if (catchOnYac && !caught) {
+        caught = true;
+        audio.sfx("catch");
+      }
+    }
   });
 
   // The coordinator on the radio. Its length paces the call phase.
@@ -92,29 +123,64 @@ export function wireSound(events, audio) {
   }
 
   // The count and "Ready, break!" close out his relay.
+  on(EV.RELAY_START, (d) => (count = d.count ?? count));
   on(EV.HUDDLE_BREAK, (d) => {
     quiet();
+    count = d.count ?? count;
     audio.qb.breakHuddle(d.count);
   });
   // The QB at the line: he still IDs the Mike and sets the slide himself.
-  on(EV.AT_LINE, (d) => {
-    quiet();
-    const token = lineToken;
-    qbLine = setTimeout(() => {
-      if (token !== lineToken) return;
+  // In a hurry-up the coach is still talking when he gets there: he waits.
+  const lineCalls = (d, token, wait) => {
+    const then = (fn, ms) => {
+      qbLine = after(() => {
+        qbLine = null;
+        if (token !== lineToken) return;
+        if (audio.calling) heldLine = () => lineCalls(d, token, 300);
+        else fn();
+      }, ms);
+    };
+    then(() => {
       const dur = d.mikeNum ? audio.qb.mike(d.mikeNum) : 0;
       if (token !== lineToken) return;
-      qbLine = setTimeout(() => {
-        if (token !== lineToken) return;
-        audio.qb.slide(d.slide);
+      then(() => {
+        const said = audio.qb.slide(d.slide);
+        if (token !== lineToken || typeof audio.qb.leadIn !== "function" || count === "silent") return;
+        const s = getState && getState();
+        if (s && (s.silent || s.huts || s.queuedHuts)) return;
+        if (!s && count === null) return;
+        then(() => audio.qb.leadIn(), ((said || 0) + 0.6) * 1000);
       }, (dur + 0.25) * 1000);
-    }, 700);
+    }, wait);
+  };
+  on(EV.AT_LINE, (d) => {
+    quiet();
+    // After a skipped huddle the clap is still to come.
+    const left = Number(audio.voiceLeft) || 0;
+    lineCalls(d, lineToken, Math.max(700, Math.min(2500, left * 1000 + 100)));
   });
+  for (const name of [EV.CALL_END, EV.CALL_SKIP]) {
+    on(name, () => {
+      const go = heldLine;
+      heldLine = null;
+      if (go) go();
+    });
+  }
   on(EV.HUT, (d) => {
     supersedePlayCall();
     // A snap with the play clock nearly out gets the max tier.
     audio.setSituation({ playClock: d.playClock ?? null });
-    audio.qb.hut({ first: d.n === 1 });
+    const say = () => audio.qb.hut({ first: d.n === 1 });
+    const s = getState && getState();
+    if (s) {
+      // The flow takes the hut right after saying it.
+      queueMicrotask(() => {
+        if (getState() !== s) return;
+        if (s.phase === "presnap" && s.queuedHuts && s.queuedHuts >= s.snapCount - s.huts) hutHeld = true;
+        else say();
+      });
+    } else if (typeof count === "number" && d.n >= count) hutHeld = true;
+    else say();
   });
   // At the line he says codes, never the play: the kill word, a check code,
   // or a dead code (one of the playbook's spares).
@@ -145,23 +211,86 @@ export function wireSound(events, audio) {
   on(EV.SNAP, () => {
     quiet();
     stopRadioAndRelay();
+    if (hutHeld) audio.qb.hut({ first: false });
+    hutHeld = false;
     audio.sfx("snap");
+    audio.sfx("lineClash", { gainValue: 0.5, delay: 0.25 });
   });
-  on(EV.THROW, () => audio.sfx("throw"));
-  on(EV.THROWAWAY, () => audio.sfx("throw"));
-  on(EV.CATCH, () => audio.sfx("catch"));
+  for (const name of [EV.THROW, EV.THROWAWAY]) {
+    on(name, () => {
+      thrown = true;
+      audio.sfx("throw");
+    });
+  }
+  const contact = () => {
+    if (caught) return;
+    caught = true;
+    audio.sfx("catch");
+  };
+  on(EV.CATCH, contact);
+  if (catchOnYac) {
+    on(EV.INTERCEPTION, contact);
+    on(EV.TOUCHDOWN, (d) => (d.kind === "complete" || (thrown && d.kind === undefined)) && contact());
+  }
+  on(EV.INCOMPLETE, () => audio.sfx("bounce"));
   on(EV.TACKLE_MISS, () => audio.sfx("hit"));
   on(EV.SACK, () => audio.sfx("sack"));
-  for (const name of [EV.HITCH, EV.BEAT]) on(name, () => audio.sfx("tick"));
+  on(EV.HITCH, () => audio.sfx("tick"));
+  on(EV.BEAT, (d) => audio.sfx("tick", { accent: d.index === 0 }));
+  // The whistle comes just ahead of what happened: it waits a tick for that,
+  // then sounds a beat after the contact, short on an ordinary play.
+  let whistleDue = false;
+  const blow = (big) => {
+    if (!whistleDue) return;
+    whistleDue = false;
+    // (First Person's own whistle gate counts on no delay.)
+    audio.sfx(big ? "whistle" : "whistleShort", catchOnYac ? { delay: 0.2 } : undefined);
+  };
   on(EV.WHISTLE, () => {
     quiet();
-    audio.sfx("whistle");
+    whistleDue = true;
+    queueMicrotask(() => blow(false));
+  });
+  on(EV.PENALTY, () => {
+    blow(true);
+    audio.react("penaltyOffense", { offenseHome: home });
   });
 
   // The crowd.
   on(EV.RESULT, (d) => {
     const gain = d.kind === "complete" || d.kind === "run" || d.kind === "scramble";
     const kind = d.td ? "td" : gain ? (d.yards >= 20 ? "bigPlay" : d.firstDown ? "firstDown" : d.yards > 0 ? "complete" : "incomplete") : REACT[d.kind];
+    if (catchOnYac && !d.td && (ran || d.kind === "int" || d.kind === "run")) {
+      const s = getState && getState();
+      if (!(s && s.result && s.result.oob)) audio.sfx("hit");
+    }
+    blow(kind === "td" || kind === "bigPlay" || kind === "int" || kind === "sack" || kind === "penaltyOffense");
     if (kind) audio.react(kind, { offenseHome: home });
   });
+
+  const cheer = (kind, ms) => after(() => audio.react(kind, { offenseHome: home }), ms);
+  const kick = () => {
+    audio.sfx("snap");
+    audio.sfx("catch", { delay: 0.3 });
+  };
+  const CUES = {
+    whistle: () => audio.sfx("whistleShort", { delay: 0.35 }),
+    spike: () => {
+      audio.sfx("snap");
+      audio.sfx("bounce", { delay: 0.15 });
+      audio.sfx("whistleShort", { delay: 0.45 });
+    },
+    kneel: () => {
+      audio.sfx("snap");
+      audio.sfx("whistleShort", { delay: 0.5 });
+    },
+    punt: kick,
+    kickGood: () => (kick(), cheer("bigPlay", 900)),
+    patGood: () => (kick(), cheer("complete", 700)),
+    kickMissed: () => (kick(), cheer("incomplete", 900)),
+    recovered: () => cheer("bigPlay", 300),
+    won: () => (audio.sfx("whistle"), cheer("td", 300)),
+    lost: () => (audio.sfx("whistle"), cheer("sack", 300)),
+  };
+  return { situationCue: (kind) => CUES[kind] && CUES[kind]() };
 }

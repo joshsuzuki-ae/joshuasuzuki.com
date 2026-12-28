@@ -13,7 +13,7 @@
 // once. A game with its own camera mounts ./gameday/world.js instead.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
-import { LOOKS, BOTTOM, chooseLook, createWatch, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
+import { LOOKS, BOTTOM, chooseLook, createWatch, createScaler, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
 
 // The credit lines the players' model and motion ask for: show them
 // somewhere in the game (QB1's are on its How to play screen).
@@ -84,7 +84,7 @@ function skinOn(on) {
   if (on && !skin) {
     skin = document.createElement("link");
     skin.rel = "stylesheet";
-    skin.href = new URL("../gameday.css", import.meta.url).href;
+    skin.href = new URL("../gameday.css?v=2", import.meta.url).href;
     // Nothing is shown until the skin is in, so the page doesn't flash the
     // 2D look's styling first.
     const root = document.documentElement;
@@ -334,6 +334,12 @@ function togglePerf() {
   };
   paint();
   perfTimer = setInterval(paint, 500);
+}
+
+// The game's own quality scaler, judged against this screen's pace.
+export function qualityScaler(opts) {
+  const scaler = createScaler(opts);
+  return (dtMs, now) => scaler.push(dtMs, now, L.idle ? null : L.pace);
 }
 
 // For the bench page and tests.

@@ -1,5 +1,5 @@
 import { h, kbd } from "./dom.js";
-import { clockText, spotText } from "../sim/series.js";
+import { clockText, spotText, clockRegime } from "../sim/series.js";
 import { downLabel } from "../sim/field.js";
 import { gameGrade } from "../sim/game.js";
 import { passerRating, bandOf, playText, tierOf } from "../sim/grading.js";
@@ -11,6 +11,42 @@ const NEED_LABEL = {
   "td+2": "Need TD + 2",
   "run-out": "Run out clock",
   "two-scores": "Two scores",
+};
+
+// What he needs now, from the score and the clock as they stand.
+export function needNow(sit, s) {
+  const start = { text: NEED_LABEL[sit.need] || sit.need, kind: sit.category };
+  if (!s || !Number.isFinite(s.us) || !Number.isFinite(s.them)) return start;
+  const margin = s.us - s.them;
+  const regime = clockRegime({ ...s, over: null }, sit.goal);
+  if (s.quarter === 2 && regime.mode === "hurry") return { text: NEED_LABEL[regime.need], kind: "two-minute" };
+  if (margin > 0) return regime.mode === "run-out" ? { text: NEED_LABEL["run-out"], kind: "run-out" } : { text: `Up ${margin}`, kind: "run-out" };
+  if (margin < -16) return { text: "Three scores", kind: "comeback" };
+  if (margin < -8) return { text: NEED_LABEL["two-scores"], kind: "comeback" };
+  if (margin === -8) return { text: NEED_LABEL["td+2"], kind: sit.category === "run-out" ? "two-minute" : sit.category };
+  return { text: NEED_LABEL[margin <= -4 ? "td" : "fg"], kind: sit.category === "run-out" ? "two-minute" : sit.category };
+}
+
+// The clear late-game chart spots: two ties it, makes it a field-goal game,
+// or turns a one-point lead into a field goal.
+export function wantsTwo(s) {
+  if (!s || s.quarter !== 4 || s.clock > 600) return false;
+  const m = s.us - s.them;
+  return m === -2 || (s.clock <= 300 && (m === -5 || m === 1));
+}
+
+// An onside kick is the call only when there is no time to get the ball back.
+export function wantsOnside(s) {
+  if (!s || s.quarter !== 4) return false;
+  const behind = s.them - s.us;
+  if (behind <= 0) return false;
+  if (behind > 8) return s.clock <= 180;
+  return s.clock <= 60 || (s.clock <= 120 && !s.timeouts);
+}
+
+const after = (s, pts) => {
+  const m = s.us + pts - s.them;
+  return m === 0 ? "ties it" : m > 0 ? `up ${m}` : `down ${-m}`;
 };
 
 function timeoutPips(count) {
@@ -81,14 +117,19 @@ export function situationScorebug(game, theme = null) {
 }
 
 // Update the live ticking game clock text & dot in-place (60 Hz safe).
-export function updateSituationClockHud(hudTl, game, panelEl = null) {
+// liveElapsed: seconds since the snap while the play is live and until its
+// result is applied to the series; null otherwise.
+export function updateSituationClockHud(hudTl, game, panelEl = null, liveElapsed = null) {
   const s = game && game.sitGame && game.sitGame.series;
   if (!s) return;
+  const live = typeof liveElapsed === "number" && Number.isFinite(liveElapsed) && !game.pendingTwoPt && !s.pendingTry && !s.untimedDown;
+  const running = live || !!s.running;
+  const clock = clockText(live ? Math.max(0, s.clock - liveElapsed) : s.clock);
   const el = hudTl && hudTl.querySelector("[data-sit-clock]");
   if (el) {
-    el.classList.toggle("running", !!s.running);
+    el.classList.toggle("running", running);
     const textNode = el.lastChild;
-    const next = `Q${s.quarter} ${clockText(s.clock)}`;
+    const next = `Q${s.quarter} ${clock}`;
     if (textNode && textNode.nodeType === 3) {
       if (textNode.nodeValue !== next) textNode.nodeValue = next;
     } else {
@@ -97,7 +138,7 @@ export function updateSituationClockHud(hudTl, game, panelEl = null) {
   }
   const sideEl = panelEl && panelEl.querySelector("[data-sit-side-clock]");
   if (sideEl) {
-    const nextSide = `Q${s.quarter} ${clockText(s.clock)}${s.running ? " (running)" : " (stopped)"}`;
+    const nextSide = `Q${s.quarter} ${clock}${running ? " (running)" : " (stopped)"}`;
     if (sideEl.textContent !== nextSide) sideEl.textContent = nextSide;
   }
 }
@@ -109,7 +150,8 @@ export function situationSideCard(game, { compact = false } = {}) {
   const s = sg.series;
   const grade = gameGrade(game);
   const stats = game.stats;
-  const needText = NEED_LABEL[sit.need] || sit.need;
+  const need = needNow(sit, s);
+  const pill = h("span", { class: `sit-pill sit-${need.kind}`, text: need.text });
   const metaRow = s
     ? h(
         "div",
@@ -125,16 +167,19 @@ export function situationSideCard(game, { compact = false } = {}) {
     return h(
       "div",
       { class: "card sit-panel sit-panel-compact" },
-      h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), h("span", { class: `sit-pill sit-${sit.category}`, text: needText })),
+      h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), pill),
       metaRow
     );
   }
 
-  const parts = [
-    h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), h("span", { class: `sit-pill sit-${sit.category}`, text: needText })),
-    h("p", { class: "sub", text: `${sit.game}${sit.date ? ` · ${sit.date.slice(0, 4)}` : ""} · Possession ${sg.possession}` }),
+  // What just happened comes first; the opening brief only before the first snap.
+  const parts = [];
+  const opening = !game.snaps.length && !(game.snapSeq > 1) && !game.recap && !game.specialResult;
+  const status = [
+    h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), pill),
+    opening ? h("p", { class: "sub", text: `${sit.game}${sit.date ? ` · ${sit.date.slice(0, 4)}` : ""} · Possession ${sg.possession}` }) : null,
     metaRow,
-    h("p", { class: "sub", text: sit.brief }),
+    opening ? h("p", { class: "sub", text: sit.brief }) : null,
   ];
 
   if (game.specialResult) {
@@ -163,6 +208,7 @@ export function situationSideCard(game, { compact = false } = {}) {
     );
   }
 
+  parts.push(...status);
   if (game.snaps.length) {
     const line = `${stats.comp}/${stats.att}, ${Math.round(stats.yds)} yds, ${stats.td} TD, ${stats.ints} INT · rating ${passerRating(stats).toFixed(1)}`;
     parts.push(
@@ -184,17 +230,20 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
     return [btn("Take the field", ["Space"], () => sitCtrl.nextSnap(), "primary")];
   }
   if (info.pendingTry) {
+    const s = info.series;
+    const two = wantsTwo(s);
+    const scored = s && Number.isFinite(s.us) && Number.isFinite(s.them);
     return [
-      btn("Kick PAT (1 pt)", ["1"], () => sitCtrl.chooseTry("pat"), "primary"),
-      btn("Go for 2 (live snap)", ["2"], () => sitCtrl.chooseTry("two")),
+      btn(scored ? `Kick PAT · ${after(s, 1)}` : "Kick PAT (1 pt)", ["1"], () => sitCtrl.chooseTry("pat"), two ? "" : "primary"),
+      btn(scored ? `Go for 2 · ${after(s, 2)}` : "Go for 2 (live snap)", ["2"], () => sitCtrl.chooseTry("two"), two ? "primary" : ""),
     ];
   }
   if (info.series && info.series.over) {
     if (info.canOnside) {
-      const trailing = info.series.us < info.series.them;
+      const onside = wantsOnside(info.series);
       return [
-        btn("Kickoff", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), trailing ? "" : "primary"),
-        btn("Onside kick (7.5%)", ["O"], () => sitCtrl.advancePossessionStep({ onside: true }), trailing ? "primary" : ""),
+        btn("Kickoff", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), onside ? "" : "primary"),
+        btn("Onside kick (7.5%)", ["O"], () => sitCtrl.advancePossessionStep({ onside: true }), onside ? "primary" : ""),
       ];
     }
     return [btn("Continue", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), "primary")];
