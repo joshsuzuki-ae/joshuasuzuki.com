@@ -130,7 +130,12 @@ export function createGameday(stage, opts = {}) {
         el.style.overflowY = "auto";
         const top = parseFloat(el.style.top) || 0;
         el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
-        const left = parseFloat(el.style.left) || 0;
+        let left = parseFloat(el.style.left) || 0;
+        if (el.dataset.beside) {
+          const [bx, side] = el.dataset.beside.split(",").map(Number);
+          left = side > 0 ? bx : bx - el.offsetWidth;
+          el.style.left = `${Math.max(8, left)}px`;
+        }
         const right = stage.clientWidth - insets.right - el.offsetWidth - 8;
         if (right > insets.left + 8) el.style.left = `${Math.max(insets.left + 8, Math.min(left, right))}px`;
         if (lastPointer !== "mouse") {

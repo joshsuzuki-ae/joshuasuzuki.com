@@ -719,7 +719,12 @@ function placeMenu(m, ev, atPointer = false, beside = null) {
   if (body && r.width >= mw * 2 + 80) {
     // Beside the man it's for, so he stays in view.
     const right = body.head.x < r.width / 2;
-    x = right ? body.head.x + 40 + mw / 2 : body.head.x - 40 - mw / 2;
+    const chip = chips.find((c) => c.id === beside);
+    // His badge widens with his route once the menu is up.
+    const mid = chip ? (chip.x1 + chip.x2) / 2 : body.head.x;
+    const edge = right ? Math.max(body.head.x, mid) + 72 : Math.min(body.head.x, mid) - 72;
+    m.dataset.beside = `${edge},${right ? 1 : -1}`;
+    x = right ? edge + mw / 2 : edge - mw / 2;
     y = body.head.y - mh / 2;
   } else if (body && !ev) {
     y = body.head.y < r.height / 2 ? r.height - mh - 8 : roof;
