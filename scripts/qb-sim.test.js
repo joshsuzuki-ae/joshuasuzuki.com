@@ -41,6 +41,7 @@ const PLACED = [
   ["pre-snap continuous realignment", 2],
   ["throw error by distance and pressure:", 0],
   ["concept-beats builder passes check protection", 2],
+  ["pre-snap motion runs cleanly across the formation", 1],
 ];
 let order = 0;
 function test(name, fn) {
@@ -7577,6 +7578,109 @@ test("Cover 6: each corner's zone stays on his own side for both strengths, befo
       const got = assignCoverage(key, roster, s.numbering);
       assert.equal(got.LCB.zone, cov.roles.LCB.zone, `${key} dir=${dir}: LCB zone unchanged`);
       assert.equal(got.RCB.zone, cov.roles.RCB.zone, `${key} dir=${dir}: RCB zone unchanged`);
+    }
+  }
+});
+
+test("pre-snap motion runs cleanly across the formation without twirling, overshooting, or turning back to the line", async () => {
+  const m = await load();
+  const { angleDiff } = await sim("geom.js");
+  const forms = Object.keys(m.offense.FORMATIONS);
+  const hashes = [20.0, 26.67, 33.33];
+  const types = ["across", "return", "orbit", "jet", "shift"];
+  const covs = ["cover1", "cover3", "cover0"];
+  const deg = (r) => (r * 180) / Math.PI;
+  let checked = 0;
+
+  const verifyMotion = (opts, tag) => {
+    const s = m.engine.createSnap(setup(m, opts));
+    if (!s.motionMan || s.motionType !== opts.motion.type) return;
+    checked++;
+    const mt = opts.motion.type;
+    const mm = s.byId[s.motionMan];
+    m.engine.command(s, { type: "motion" });
+    const path = s.motion.path;
+    const dest = path[path.length - 1];
+    const side = s.motion.from.x < opts.ballX ? -1 : 1;
+    const f = s.motion.followerId ? s.byId[s.motion.followerId] : null;
+    let mPrev = mm.facing;
+    let mAbs = 0;
+    let mNet = 0;
+    let mMaxStep = 0;
+    let fPrev = f ? f.facing : 0;
+    let fActNet = 0;
+
+    for (let t = 0; t < 450; t++) {
+      const active = !s.motion.done;
+      const onLast = active && s.motion.idx === path.length - 1;
+      m.engine.step(s, m.engine.DT);
+      const md = angleDiff(mPrev, mm.facing);
+      mAbs += Math.abs(md);
+      mNet += md;
+      mMaxStep = Math.max(mMaxStep, Math.abs(md));
+      mPrev = mm.facing;
+      if (mt !== "orbit") {
+        assert.ok(
+          Math.abs(angleDiff(mm.facing, -Math.PI / 2)) >= 0.35,
+          `${tag} turned back to line at tick ${t} (facing=${deg(mm.facing).toFixed(1)} deg)`
+        );
+      }
+      if (mt !== "return" && mt !== "jet") {
+        const overX = (dest.x - mm.x) * side;
+        assert.ok(overX <= 0.25, `${tag} overshot dest.x by ${overX.toFixed(2)} yd at tick ${t}`);
+        if (onLast) {
+          const overY = mm.y - dest.y;
+          assert.ok(overY <= 0.25, `${tag} overshot dest.y by ${overY.toFixed(2)} yd at tick ${t}`);
+        }
+      }
+      if (f) {
+        const fd = angleDiff(fPrev, f.facing);
+        if (active) {
+          fActNet += fd;
+          assert.ok(
+            Math.abs(angleDiff(f.facing, Math.PI / 2)) >= 0.35,
+            `${tag} follower ${f.role} turned back to offense at tick ${t} (facing=${deg(f.facing).toFixed(1)} deg)`
+          );
+        }
+        fPrev = f.facing;
+      }
+      if (s.motion.done) break;
+    }
+
+    assert.ok(s.motion.done, `${tag} did not complete within 450 ticks`);
+    assert.ok(Math.abs(deg(mNet)) <= 5, `${tag} net yaw ${deg(mNet).toFixed(1)} deg indicates full twirl`);
+    const absCap = mt === "return" ? 365 : mt === "shift" ? 315 : 300;
+    assert.ok(deg(mAbs) <= absCap, `${tag} total yaw ${deg(mAbs).toFixed(1)} deg > ${absCap} deg`);
+    assert.ok(deg(mMaxStep) <= 15, `${tag} single-tick yaw jump ${deg(mMaxStep).toFixed(1)} deg > 15 deg`);
+    if (f) {
+      assert.ok(Math.abs(deg(fActNet)) <= 180, `${tag} follower ${f.role} spun ${deg(fActNet).toFixed(1)} deg`);
+    }
+  };
+
+  for (const mt of types) {
+    for (const fk of forms) {
+      if (!m.offense.motionAllowed(fk, mt)) continue;
+      for (const dir of [-1, 1]) {
+        for (const ballX of hashes) {
+          for (const ck of covs) {
+            verifyMotion(
+              { seed: 42, los: 35, ballX, dir, formation: fk, concept: "smash", kill: "stick", coverage: ck, motion: { type: mt } },
+              `${mt}/${fk}/${ck}/d${dir}/x${ballX}`
+            );
+          }
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 900, `expected broad motion matrix coverage, checked ${checked}`);
+
+  // Also verify reduced-traction snow weather does not reintroduce braking overshoot or twirls.
+  for (const [mt, fk] of [["shift", "gunDoubles"], ["orbit", "gunTrips"], ["across", "gunTrips"], ["return", "gunEmpty"], ["jet", "ucDoubles"]]) {
+    for (const dir of [-1, 1]) {
+      verifyMotion(
+        { seed: 42, los: 35, ballX: 26.67, dir, formation: fk, concept: "smash", kill: "stick", coverage: "cover1", motion: { type: mt }, weather: "snow" },
+        `snow/${mt}/${fk}/d${dir}`
+      );
     }
   }
 });
