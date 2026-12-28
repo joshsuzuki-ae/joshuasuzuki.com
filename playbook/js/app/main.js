@@ -517,8 +517,8 @@ function onBoard(el) {
 }
 
 function onKey(ev) {
-  if (ev.key === "Tab") byKeyboard = true;
   if (dom.sheet.open === true || (ev.key === "Escape" && closeDefense())) return;
+  if (ev.key === "Tab") byKeyboard = true;
   if (dom.modal.open || (ev.key === "Escape" && plays.dismiss())) return;
   if (isTyping(ev.target, ev.code) || app.gesture || ev.altKey) return;
   const design = app.mode === "design";
