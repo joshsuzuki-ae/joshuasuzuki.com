@@ -12,9 +12,9 @@ Make, mise, pnpm, or a framework unless a human asks.
 npm test
 ```
 
-No AWS credentials required. PR CI runs this script as four jobs
+No AWS credentials required. PR CI runs this script as five jobs
 (`.github/workflows/ci.yml`): **CI / verify**, **CI / simulation**,
-**CI / flow** and **CI / world**. Do not merge with any of them red.
+**CI / flow**, **CI / world** and **CI / hc**. Do not merge with any of them red.
 
 ## Deploy
 
