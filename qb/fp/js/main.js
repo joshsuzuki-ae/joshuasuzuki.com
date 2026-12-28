@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -79,19 +79,21 @@ const ydTagEl = h("div", { class: "fp-yd-tag" });
 if (yardageEl) yardageEl.append(h("div", { class: "fp-yd-main" }, ydNumEl, ydUnitEl), ydTagEl);
 let previewDirty = true;
 
-// What the top strip and the buttons take off each side of the picture, on a
-// phone (the strip is inside the notch already): the throw chips stay clear.
-const clearOf = { left: 12, right: 12, top: 54, bottom: 76 };
+// What the top strip and the buttons take off each side of the picture
+// (including safe-area insets on phones): the throw chips stay clear.
+const clearOf = { left: 12, right: 12, top: 44, bottom: 56 };
 function syncBottomClearance() {
   const all = stage ? stage.getBoundingClientRect() : null;
   if (topbarEl && all) {
     const bar = topbarEl.getBoundingClientRect();
     const topH = Math.ceil(bar.bottom - all.top);
-    if (topH > 0) stage.style.setProperty("--fp-top", `${topH}px`);
-    if (app.touch) {
-      clearOf.left = bar.left - all.left;
-      clearOf.right = all.right - bar.right;
-      clearOf.top = bar.bottom - all.top;
+    if (topH > 0) {
+      stage.style.setProperty("--fp-top", `${topH}px`);
+      clearOf.top = topH;
+    }
+    if (bar.width > 0) {
+      clearOf.left = Math.max(0, bar.left - all.left);
+      clearOf.right = Math.max(0, all.right - bar.right);
     }
   }
   const active = all22El && !all22El.hidden ? all22El : bottomEl;
@@ -99,8 +101,7 @@ function syncBottomClearance() {
   const at = active.getBoundingClientRect();
   const h = Math.ceil(at.height);
   if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
-  if (!app.touch) return;
-  if (h > 0) clearOf.bottom = all.bottom - at.top;
+  clearOf.bottom = h > 0 ? Math.max(0, all.bottom - at.top) : 12;
 }
 if (typeof ResizeObserver === "function") {
   const ro = new ResizeObserver(syncBottomClearance);
@@ -1379,10 +1380,22 @@ function act(cmd) {
   return !!flow.act(cmd);
 }
 
+function holdTargetEl(rec) {
+  if (!rec) return null;
+  return (rec.id && targetEls.get(rec.id)) || rec.el || null;
+}
+
+function clearHoldClass(rec) {
+  if (!rec) return;
+  const el = holdTargetEl(rec);
+  if (el) el.classList.remove("holding");
+  if (rec.el && rec.el !== el) rec.el.classList.remove("holding");
+}
+
 function cancelHoldThrow() {
   if (!holdThrow) return;
   cancel(holdThrow.timer);
-  if (holdThrow.el) holdThrow.el.classList.remove("holding");
+  clearHoldClass(holdThrow);
   holdThrow = null;
 }
 
@@ -1400,21 +1413,23 @@ function throwTo(id, throwType = "bullet") {
 }
 
 function holdTargetRect(rec) {
-  if (!rec || !rec.el || !rec.el.isConnected || rec.el.hidden) return null;
-  return rec.el.getBoundingClientRect();
+  const el = holdTargetEl(rec);
+  if (!el || !el.isConnected || el.hidden) return null;
+  return el.getBoundingClientRect();
 }
 
 function beginHoldThrow(id, chipEl = null, ev = null) {
   const s = app.state;
   if (!s || !canPass(s) || !eligible(s, s.byId[id])) return false;
   cancelHoldThrow();
-  if (chipEl) chipEl.classList.add("holding");
+  const el = targetEls.get(id) || chipEl;
+  if (el) el.classList.add("holding");
   const thumb = byThumb(ev);
   // (A slow phone hands the press over late: the wait for the lob starts when the thumb came down.)
   const late = thumb ? lateBy(ev) : 0;
   const rec = {
     id,
-    el: chipEl,
+    el,
     pointerId: ev && ev.pointerId != null ? ev.pointerId : null,
     downX: ev && Number.isFinite(ev.clientX) ? ev.clientX : null,
     downY: ev && Number.isFinite(ev.clientY) ? ev.clientY : null,
@@ -1429,7 +1444,7 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
         return;
       }
       rec.fired = true;
-      if (rec.el) rec.el.classList.remove("holding");
+      clearHoldClass(rec);
       holdThrow = null;
       throwTo(id, "lob");
     }, thumb ? Math.max(0, THUMB_LOB_HOLD_MS - late) : LOB_HOLD_MS),
@@ -1457,7 +1472,7 @@ function finishHoldThrow(ev = null) {
   if (checkHoldDrag(ev)) return false;
   rec.fired = true;
   cancel(rec.timer);
-  if (rec.el) rec.el.classList.remove("holding");
+  clearHoldClass(rec);
   holdThrow = null;
   // (By how long the thumb was down, not by whether a slow frame has got round to saying so.)
   if (byThumb(ev) ? ev.timeStamp - rec.downAt >= THUMB_LOB_HOLD_MS : rec.lob) throwTo(rec.id, "lob");
@@ -2746,7 +2761,7 @@ canvas.addEventListener("pointerdown", (ev) => {
       const r = canvas.getBoundingClientRect();
       const cx = ev.clientX - r.left;
       const cy = ev.clientY - r.top;
-      const pick = nearestMark(app.visibleTargets, cx, cy, 68);
+      const pick = pickVisibleTarget(app.visibleTargets, cx, cy, 68);
       if (pick) return beginHoldThrow(pick.id, pick.el, ev);
       const aimed = app.aimId && app.visibleTargets.find((t) => t.id === app.aimId);
       if (aimed) return beginHoldThrow(aimed.id, aimed.el, ev);
@@ -3613,7 +3628,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
 // the clear vision cone during live play, throw-type pill in flight, Mike at
 // the line, and Teach Tape telestration markers.
 const markPool = [];
-const targetPool = [];
+const targetEls = new Map();
 const CHIP_LIFT_PX = 22;
 // How far over its point a chip's middle is drawn (its margins in fp.css): what a press or the pointer is near.
 const CHIP_UP_PX = { helmet: 25, sky: 20 };
@@ -3634,12 +3649,11 @@ function chipsFor(s, w, h) {
 const chipUp = () => (app.touch ? THUMB_UP_PX : CHIP_UP_PX)[view.mode === "sky" ? "sky" : "helmet"];
 function placeMarks(s, players) {
   let n = 0;
-  let tn = 0;
   app.visibleTargets = [];
   const blockers = [];
   if (s && !app.replay && !app.loopReplay && view.mode === "helmet" && canPass(s)) {
     for (const p of [...s.defense, ...s.offense]) {
-      if (p === s.qb || p.readNum) continue;
+      if (p === s.qb || eligible(s, p)) continue;
       const at = players.get(p.id);
       if (!at) continue;
       const hd = picture.screen(at.head[0], at.head[1], at.head[2] - 0.35);
@@ -3681,6 +3695,10 @@ function placeMarks(s, players) {
     if (s.phase === "live" && s.conflictId && s.ball.state === "held") put(s.conflictId, "fp-mark key", "READ");
     if (canPass(s)) {
       const focusId = app.aimId;
+      const minTargetX = Math.min(20, w * 0.5);
+      const maxTargetX = Math.max(minTargetX, w - minTargetX);
+      const minTargetY = Math.ceil(clearOf.top + (sky ? 40 : 50));
+      const maxTargetY = Math.max(minTargetY + 20, hStage - Math.max(64, Math.ceil(clearOf.bottom + 14)));
       const box = app.touch
         ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
         : null;
@@ -3694,23 +3712,45 @@ function placeMarks(s, players) {
         const was = box && rack.places.get(p.id);
         const side = box && at && !sky ? sideOfEdge(was ? was.side : 0, head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
         const pt = sky ? skyMark(head, w, hStage) : head;
-        if (!side && (!pt || (!sky && !box && !inVisionCone(view.yaw, s.qb.x, s.qb.y, p.x, p.y, pt, w, hStage)))) return;
+        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) return;
         const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
         const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
         const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}`;
-        const mark = { id: p.id, label: p.label, readTag, color, cls, side, rx: 0, ry: 0, x: 0, y: 0 };
+        let body = null;
+        if (!side && !sky && at) {
+          const bodyTop = picture.screen(at.head[0], at.head[1], at.head[2] + 0.08);
+          const bodyBot = picture.screen(at.head[0], at.head[1], Math.max(0.35, at.head[2] - 1.35));
+          if (bodyTop && bodyBot && bodyBot.y > bodyTop.y) {
+            const bodyH = bodyBot.y - bodyTop.y;
+            body = { x: (bodyTop.x + bodyBot.x) * 0.5, top: bodyTop.y - 12, bottom: bodyBot.y + 12, halfW: clamp(bodyH * 0.34, 22, 54) };
+          }
+        }
+        const mark = { id: p.id, label: p.label, readTag, color, cls, side, rx: 0, ry: 0, x: 0, y: 0, body };
         if (!side) {
-          mark.x = mark.rx = box ? clamp(pt.x, box.left, box.right) : pt.x;
-          mark.y = mark.ry = box ? clamp(pt.y, box.top, box.bottom) : pt.y;
+          mark.x = mark.rx = box ? clamp(pt.x, box.left, box.right) : clamp(pt.x, minTargetX, maxTargetX);
+          mark.y = mark.ry = box ? clamp(pt.y, box.top, box.bottom) : clamp(pt.y, minTargetY, maxTargetY);
         }
         targets.push(mark);
       };
+      const seenIds = new Set();
       for (const r of s.reads) {
         const p = s.byId[r.id];
-        if (p && p.status !== "blocking") pushTarget(p, String(r.n), readColor(r.n));
+        if (p && eligible(s, p)) {
+          seenIds.add(p.id);
+          pushTarget(p, String(r.n), readColor(r.n));
+        }
       }
       const back = checkdownBack(s);
-      if (back && !back.readNum) pushTarget(back, "C", "#6b7890");
+      if (back && !seenIds.has(back.id) && eligible(s, back)) {
+        seenIds.add(back.id);
+        pushTarget(back, "C", "#6b7890");
+      }
+      for (const p of s.offense) {
+        if (!seenIds.has(p.id) && eligible(s, p)) {
+          seenIds.add(p.id);
+          pushTarget(p, "", "#7d93b2");
+        }
+      }
       if (box) {
         // Level with a man far downfield, whose helmet is about as high as his own eyes.
         const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
@@ -3720,7 +3760,7 @@ function placeMarks(s, players) {
         rack.at = at;
         rack.trail.push({ at, marks: targets.map((t) => ({ id: t.id, x: t.x, y: t.y - chipUp() })) });
         while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
-      } else separateMarks(targets, sky ? { minY: 56, maxY, gapX: 32, gapY: 32 } : { minY: 56, maxY, gapX: 42, gapY: 40 });
+      } else separateMarks(targets, sky ? { minY: minTargetY, maxY: maxTargetY, gapX: 32, gapY: 32 } : { minY: minTargetY, maxY: maxTargetY, gapX: 42, gapY: 40 });
     }
     if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
       put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
@@ -3744,26 +3784,32 @@ function placeMarks(s, players) {
   }
   for (let i = n; i < markPool.length; i++) markPool[i].hidden = true;
 
+  const activeIds = new Set();
   for (const t of targets) {
-    let el = targetPool[tn];
+    activeIds.add(t.id);
+    let el = targetEls.get(t.id);
     if (!el) {
-      el = targetPool[tn] = h("button", { type: "button", class: "fp-mark fp-target" }, h("span", { class: "fp-tgt-lbl" }), h("i", { class: "fp-tgt-num" }));
+      el = h("button", { type: "button", class: "fp-mark fp-target" }, h("span", { class: "fp-tgt-lbl" }), h("i", { class: "fp-tgt-num" }));
+      el.dataset.targetId = t.id;
       marksEl.append(el);
+      targetEls.set(t.id, el);
     }
-    tn++;
-    el.dataset.targetId = t.id;
+    if (el.dataset.targetId !== t.id) el.dataset.targetId = t.id;
     el.setAttribute("aria-label", `Throw to ${t.label} (click bullet, hold lob)`);
     if (el.className !== t.cls) el.className = t.cls;
     const lblEl = el.firstChild;
     const numEl = el.lastChild;
     if (lblEl.textContent !== t.label) lblEl.textContent = t.label;
     if (numEl.textContent !== t.readTag) numEl.textContent = t.readTag;
+    numEl.hidden = !t.readTag;
     el.style.setProperty("--c", t.color || "");
     el.style.transform = `translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px)`;
     el.hidden = false;
-    app.visibleTargets.push({ id: t.id, label: t.label, x: t.x, y: t.y - chipUp(), el });
+    app.visibleTargets.push({ id: t.id, label: t.label, x: t.x, y: t.y - chipUp(), el, body: t.body });
   }
-  for (let i = tn; i < targetPool.length; i++) targetPool[i].hidden = true;
+  for (const [id, el] of targetEls) {
+    if (!activeIds.has(id)) el.hidden = true;
+  }
 }
 
 // `paint` false advances the game without drawing (scripted runs).
