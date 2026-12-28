@@ -1958,7 +1958,7 @@ function outcomeSummary(s, entry) {
     ? entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good"
     : r.td
       ? "Touchdown"
-      : r.kind !== "int" && r.kind !== "incomplete" && r.kind !== "delay" && !r.turnover && s.los + r.yards <= 0
+      : isSituation() && !r.turnover && ["complete", "run", "scramble", "sack"].includes(r.kind) && s.los + Math.round(r.yards) <= 0
       ? "Safety"
       : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)} yd`;
