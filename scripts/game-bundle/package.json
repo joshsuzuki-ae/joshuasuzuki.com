@@ -1,0 +1,8 @@
+{
+  "name": "game-bundle",
+  "private": true,
+  "description": "Bundles the games' JavaScript at deploy time",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
