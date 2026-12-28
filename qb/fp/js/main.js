@@ -2401,6 +2401,7 @@ function refreshHud() {
     tv.wear(stage, ourLook(app.theme));
   }
   clear(hudTl).append(...parts);
+  if (sitMode) updateSituationClockHud(hudTl, app.game, panel, sitLiveElapsed(s));
   hudTl.hidden = !parts.length;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
@@ -4532,7 +4533,8 @@ function frame(now, paint = true) {
     const held = app.paused || pendingCloseOverlay;
     const slab = !all22El.hidden;
     viewCtx.frame = true;
-    viewCtx.film = slab && flow.loopTape ? footprintOf(s) : null;
+    // (The slab comes up a frame after the cut; the framing is there for the cut.)
+    viewCtx.film = postPlayAll22Active(s) ? footprintOf(s) : null;
     viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);

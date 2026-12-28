@@ -3328,7 +3328,7 @@ a.btn {
   .fp.touch .fp-side {
     top: max(8px, env(safe-area-inset-top));
     right: max(8px, env(safe-area-inset-right));
-    bottom: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
     left: auto;
     width: min(340px, 42vw);
     max-height: none;
@@ -3340,13 +3340,13 @@ a.btn {
   }
 
   .fp-stage:has(.fp-side:not([hidden])) .fp-topbar {
-    right: calc(min(340px, 42vw) + 20px);
+    right: calc(min(340px, 42vw) + max(8px, env(safe-area-inset-right)) + 12px);
   }
 
   .fp-stage:has(.fp-side:not([hidden])) .fp-all22 {
     left: max(8px, env(safe-area-inset-left));
     transform: none;
-    width: calc(100vw - min(340px, 42vw) - 28px - env(safe-area-inset-left));
+    width: calc(100vw - min(340px, 42vw) - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)) - 12px);
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
@@ -3367,7 +3367,7 @@ a.btn {
   }
 
   .fp-stage:has(.fp-side:not([hidden])) .fp-bottom {
-    right: calc(min(340px, 42vw) + 20px);
+    right: calc(min(340px, 42vw) + max(8px, env(safe-area-inset-right)) + 12px);
   }
 
   .fp .tape-caption {
