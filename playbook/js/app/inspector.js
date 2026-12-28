@@ -286,9 +286,10 @@ export function wireInspector({ edit }) {
     player((p) => {
       const motion = motionOf(app.spec, p.id);
       const dx = motion ? motion.path[motion.path.length - 1].dx : p.align.dx;
+      const maxDy = Math.min(34, Math.max(4, 108.5 - app.los));
       const pts = stamp.build(dx, dx >= 0 ? 1 : -1).map((pt) => ({
         dx: round1(clamp(pt.dx, -24.5, 24.5)),
-        dy: round1(clamp(pt.dy, -4, 34)),
+        dy: round1(clamp(pt.dy, -4, maxDy)),
         pace: pt.pace ?? 1,
         action: pt.action || "run",
       }));

@@ -92,7 +92,7 @@ export function paintField(ctx, vp, los, togo) {
   ctx.fillText("LOS", left + 6, losY - 3);
   if (showGain) {
     ctx.fillStyle = "#fde047";
-    ctx.fillText("1ST", left + 6, screenY(vp, toGain) - 3);
+    ctx.fillText(toGain >= GOAL_OPP ? "GOAL" : "1ST", left + 6, screenY(vp, toGain) - 3);
   }
   ctx.restore();
 

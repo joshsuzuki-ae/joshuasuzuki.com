@@ -16,6 +16,13 @@ export const app = {
   playId: null, // the starter or saved play being shown
   changed: false, // since it was opened
 
+  los: LOS,
+  togo: TOGO,
+  down: 1,
+  ballX: BALL_X,
+  situationId: null,
+  watchingCoach: false,
+
   tool: "select", // "select" | "route" | "motion" | "run" | "pitch"
   pitch: null, // the spot picked for a pitch that has nobody to go to yet: { actorId, at }
   selectedId: "p7",
