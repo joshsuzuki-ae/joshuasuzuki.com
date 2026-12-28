@@ -150,7 +150,9 @@ export function clockKeyView(state, an, baseView) {
       clockMode: regime.mode,
       clockInfo: (rd) => infoMap.get(rd) || null,
       clockFault: () => null,
-      clockNoAnswer: false,
+      // With no credible read nothing is an answer: the card shows the best
+      // of what was left and the ceiling is 0.
+      clockNoAnswer: !answers.length,
       clockFinal: true,
     };
   }
