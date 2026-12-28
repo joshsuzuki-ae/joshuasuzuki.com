@@ -16,7 +16,9 @@ import {
   situationRunOptions,
   snapshotMatchupAcc,
 } from "../sim/situations.js";
-import { renderPlayFieldSvg, renderRateBarSvg, renderTeamChipSvg } from "../render/compare-svg.js";
+import { boardTeams, renderPlayFieldSvg, renderRateBarSvg, renderTeamChipSvg } from "../render/compare-svg.js";
+import { ballWords } from "../render/ball-marks.js";
+import { resultWords } from "./film-words.js";
 import { $, app, BALL_X, LOS, TOGO, setHidden, setText } from "./state.js";
 
 const CATEGORIES = [
@@ -73,6 +75,7 @@ export function createSituationsUi({
   syncDefenseControls,
   syncReveal,
   redraw,
+  library = null,
 }) {
   const dom = {
     shell: $(".app"),
@@ -100,7 +103,13 @@ export function createSituationsUi({
     cmpDefReveal: $("[data-cmp-def-reveal]"),
     cmpPlayerName: $("[data-cmp-player-name]"),
     cmpPlayerField: $("[data-cmp-player-field]"),
-    cmpPlayerSnap: $("[data-cmp-player-snap]"),
+    cmpPlayerSide: $("[data-cmp-player-side]"),
+    cmpCoachSide: $("[data-cmp-coach-side]"),
+    coachName: $("[data-coach-name]"),
+    coachCall: $("[data-coach-call]"),
+    coachBall: $("[data-coach-ball]"),
+    coachStory: $("[data-coach-story]"),
+    coachBack: $("[data-coach-back]"),
     cmpPlayerStats: $("[data-cmp-player-stats]"),
     cmpCoachName: $("[data-cmp-coach-name]"),
     cmpCoachField: $("[data-cmp-coach-field]"),
@@ -132,6 +141,10 @@ export function createSituationsUi({
   let workerBroken = false;
   let openTimer = 0;
   const triedIds = new Set();
+  function loadTried() {
+    const saved = library?.setting("situationsPlayed");
+    if (Array.isArray(saved)) for (const id of saved) if (situationById(id)) triedIds.add(id);
+  }
 
   let coachAttempt = 0;
   let suppressCmpFocus = false;
@@ -298,6 +311,7 @@ export function createSituationsUi({
 
     const persText = PERSONNEL_LABEL[sit.defSetup.defPersonnel] || sit.defSetup.defPersonnel;
     setText(dom.defHint, `${persText} lined up · Call hidden · Strict NFL`);
+    dom.defHint.title = sit.stakes;
 
     const hasResult = !!(lastRunData && lastRunData.sitId === sit.id);
     setHidden(dom.barCompare, !hasResult);
@@ -336,7 +350,7 @@ export function createSituationsUi({
     app.noFlags = false;
 
     reset();
-    board.setSpot({ ballX: sit.ballX, los: sit.los, togo: sit.togo });
+    board.setSpot({ ballX: sit.ballX, los: sit.los, togo: sit.togo, teams: boardTeams(teamByCode(sit.offense), teamByCode(sit.defense)) });
     if (plays?.enterSituationPlay) {
       plays.enterSituationPlay({
         sitId: sit.id,
@@ -394,34 +408,30 @@ export function createSituationsUi({
   function defenseOptions() {
     const sit = active();
     if (!sit) return null;
-    return {
-      coverage: sit.defSetup.coverageKey,
-      defPersonnel: sit.defSetup.defPersonnel,
-      disguise: sit.defSetup.disguise || "none",
-      runCred: sit.defSetup.runCred,
-      los: sit.los,
-      ballX: sit.ballX,
-    };
+    // The same defense the next snap will face.
+    return situationRunOptions(sit, nextSeed(sit));
   }
+
+  const nextSeed = (sit) => (baseSeedFor(sit) + attemptCount * 9973) >>> 0;
 
   function runOptions() {
     const sit = active();
     if (!sit) return null;
+    lastLiveSeed = nextSeed(sit);
     attemptCount += 1;
-    lastLiveSeed = (baseSeedFor(sit) + (attemptCount - 1) * 9973) >>> 0;
     return situationRunOptions(sit, lastLiveSeed);
   }
 
   function renderStatsBlock(container, summary, tone, doneCount, totalCount) {
     if (!summary || !doneCount) {
-      container.replaceChildren(el("div", "cmp-stat-pending", `Running ${totalCount}-snap matchup…`));
+      container.replaceChildren(el("div", "cmp-stat-pending", `Running ${totalCount} snaps…`));
       return;
     }
     const ratePct = pct(summary.winRate);
     const headline = el("div", "cmp-stat-head");
     headline.append(
       el("span", "cmp-stat-pct", `${ratePct}%`),
-      el("span", "cmp-stat-frac", `${summary.wins} / ${summary.snaps} snaps won`)
+      el("span", "cmp-stat-frac", `${summary.wins} of ${summary.snaps} won`)
     );
 
     const barWrap = el("div", "cmp-stat-bar");
@@ -429,12 +439,12 @@ export function createSituationsUi({
 
     const meta = el("div", "cmp-stat-meta");
     meta.append(
-      el("span", "", `Avg: ${signedYds(summary.avgYards)}`),
-      el("span", "", `TDs: ${summary.tds}`),
-      el("span", "", `TOs: ${summary.turnovers}`)
+      el("span", "", `Avg ${signedYds(summary.avgYards)}`),
+      el("span", "", `${summary.tds} TD`),
+      el("span", "", `${summary.turnovers} TO`)
     );
     if (summary.penalties > 0 || summary.legal === false) {
-      meta.append(el("span", "cmp-stat-flags", `Flags: ${summary.penalties || 0}`));
+      meta.append(el("span", "cmp-stat-flags", `${summary.penalties || 0} flags`));
     }
 
     container.replaceChildren(headline, barWrap, meta);
@@ -466,12 +476,11 @@ export function createSituationsUi({
     if (complete && cmp?.verdict) {
       dom.cmpMatchupCall.className = `cmp-matchup-call is-${winner}`;
       setText(dom.cmpMatchupCall, cmp.verdict.summary);
-      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
     } else {
       dom.cmpMatchupCall.className = "cmp-matchup-call is-pending";
-      setText(dom.cmpMatchupCall, `Counting ${cmp?.done || 0} / ${COMPARISON_SNAPS} snaps on identical seeds…`);
-      setText(dom.cmpSimProgress, `Same ${COMPARISON_SNAPS} snaps against ${covName} (untuned simulation).`);
+      setText(dom.cmpMatchupCall, `Simulating ${cmp?.done || 0} of ${COMPARISON_SNAPS} snaps…`);
     }
+    setText(dom.cmpSimProgress, `Both calls were simulated ${COMPARISON_SNAPS} times against ${covName} under the same conditions.`);
   }
 
   function populateComparisonModal(data) {
@@ -493,7 +502,8 @@ export function createSituationsUi({
     );
 
     dom.cmpVerdict.className = `cmp-verdict ${data.verdict.won ? "is-win" : "is-loss"}`;
-    setText(dom.cmpVerdict, `${data.verdict.badge} — ${data.verdict.reason}`);
+    const words = resultWords(data.run);
+    setText(dom.cmpVerdict, `Your snap: ${words.head}${words.yards ? ` ${words.yards} yds` : ""}. ${outcomeWords(data.verdict, false)}.`);
 
     dom.cmpDefReveal.replaceChildren(
       el("strong", "", "Defense revealed: "),
@@ -504,7 +514,8 @@ export function createSituationsUi({
     const playerDef = buildShellDefenders(sit, data.playerSpec);
     const coachDef = buildShellDefenders(sit, sit.coach.play);
 
-    setText(dom.cmpPlayerName, `Your Play · ${data.playerSpec.name || "Untitled Play"}`);
+    setText(dom.cmpPlayerSide, "Your play");
+    setText(dom.cmpPlayerName, data.playerSpec.name || "Untitled Play");
     dom.cmpPlayerField.replaceChildren(
       renderPlayFieldSvg({
         spec: data.playerSpec,
@@ -517,9 +528,8 @@ export function createSituationsUi({
         title: `Your play diagram: ${data.playerSpec.name || "Untitled Play"}`,
       })
     );
-    setText(dom.cmpPlayerSnap, `Your live snap: ${data.verdict.reason}`);
-
-    setText(dom.cmpCoachName, `${sit.coach.name} · ${sit.coach.callName}`);
+    setText(dom.cmpCoachSide, sit.coach.name);
+    setText(dom.cmpCoachName, sit.coach.callName);
     dom.cmpCoachField.replaceChildren(
       renderPlayFieldSvg({
         spec: sit.coach.play,
@@ -675,29 +685,48 @@ export function createSituationsUi({
   }
 
   function openPicker() {
+    loadTried();
     renderPickerTabs();
     renderPickerGrid();
     showDialog(dom.pickerModal, "picker");
+  }
+
+  // What the snap meant for the situation, without saying the result twice.
+  function outcomeWords(verdict, coach) {
+    const short = /stopped ([\d.]+) yds short of the (goal line|sticks)/i.exec(verdict.reason);
+    if (short) return `${short[1]} yds short of the ${short[2]}`;
+    if (verdict.won) return coach ? "Coach's call wins the down" : "You win the down";
+    return coach ? "Defense stops the coach's call" : "Defense holds";
+  }
+
+  function outcome(verdict, coach) {
+    return {
+      head: { "1ST DOWN": "First down", SHORT: "Stopped short" }[verdict.badge] || "",
+      filmLabel: outcomeWords(verdict, coach),
+      tone: verdict.won ? "is-good" : "is-bad",
+      verdict,
+    };
+  }
+
+  function showCoach(sit) {
+    setText(dom.coachName, sit.coach.name);
+    setText(dom.coachCall, sit.coach.callName);
+    setText(dom.coachBall, ballWords(sit.coach.play));
+    setText(dom.coachStory, `${sit.coach.worked ? "Worked in real life." : "Failed in real life."} ${sit.coach.realSummary}`);
   }
 
   function onRunFinished(run, spec) {
     const sit = active();
     if (!sit) return null;
 
-    if (app.watchingCoach) {
-      const verdict = judgeSituationPlay(sit, run?.result, { actor: "coach" });
-      return {
-        bannerText: `Coach's call (${sit.coach.callName}): ${verdict.badge} — ${verdict.reason}`,
-        filmLabel: verdict.won
-          ? (run?.result?.td ? "Coach's call scored" : "Coach's call converted")
-          : "Defense stopped coach's call",
-        tone: verdict.won ? " is-good" : " is-bad",
-        verdict,
-      };
-    }
+    if (app.watchingCoach) return outcome(judgeSituationPlay(sit, run?.result, { actor: "coach" }), true);
 
     const verdict = judgeSituationPlay(sit, run?.result, { actor: "player" });
-    triedIds.add(sit.id);
+    loadTried();
+    if (!triedIds.has(sit.id)) {
+      triedIds.add(sit.id);
+      library?.saveSetting("situationsPlayed", [...triedIds]);
+    }
     const data = {
       sitId: sit.id,
       playerSpec: structuredClone(spec),
@@ -717,12 +746,7 @@ export function createSituationsUi({
       }
     }, 620);
 
-    return {
-      bannerText: `${verdict.badge} — ${verdict.reason}`,
-      filmLabel: verdict.won ? (run?.result?.td ? "You scored" : "Won the down") : "Defense held",
-      tone: verdict.won ? " is-good" : " is-bad",
-      verdict,
-    };
+    return outcome(verdict, false);
   }
 
   function rerunCoach() {
@@ -829,6 +853,11 @@ export function createSituationsUi({
     if (ev.target === dom.cmpModal) closeDialog(dom.cmpModal, "compare");
   });
 
+  dom.coachBack.addEventListener("click", () => {
+    reset();
+    focusBoard();
+  });
+
   dom.cmpTweak.addEventListener("click", () => {
     closeDialog(dom.cmpModal, "compare");
     reset();
@@ -850,6 +879,7 @@ export function createSituationsUi({
     app.coachSpec = structuredClone(sit.coach.play);
     app.coachLegality = checkPlayLegality(app.coachSpec);
     app.showReveal = true;
+    showCoach(sit);
     board.specChanged();
     const opts = situationRunOptions(sit, lastLiveSeed || baseSeedFor(sit));
     startCoachRun(app.coachSpec, opts);

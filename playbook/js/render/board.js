@@ -1,17 +1,17 @@
 // The board is one canvas. The grass, with the dots a player can stand on or the
 // zones after a play, is kept in a picture off the page (`back`). A frame copies
 // that picture and draws the play and the players on it.
-import { cameraFor, createViewport, fitViewport, screenX, screenY } from "./viewport.js";
-import { paintDots, paintField } from "./field.js";
+import { cameraFor, createViewport, extentOf, fitViewport, MOST_ZOOM, screenX, screenY, zoomViewport } from "./viewport.js";
+import { ACCENT, FONT, INK, LAB_TEAMS, paintDots, paintField, PAPER } from "./field.js";
 import { findRead, stepsOf } from "../sim/ball-steps.js";
-import { motionOf, paintChalk, passReads } from "./chalk.js";
+import { createLayout, drawTag, motionOf, paintChalk, passReads, take } from "./chalk.js";
 import { paintBallMarks } from "./ball-marks.js";
-import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, drawReadMan, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
+import { BAD, coverageOver, createTokens, drawActiveRead, drawBall, drawEyes, drawFlag, drawLinks, drawReadMan, GOOD, lineSize, linkReveal, paintZones, ring, tokenRadius, tokenTag, WARN } from "./tokens.js";
 import { describeSpot } from "../app/grid.js";
 
 const GLIDE_MS = 70;
 const FAINT = 0.3;
-const ACCENT = "#38bdf8";
+const BURST_MS = 700;
 const NO_DASH = [];
 const PEN_DASH = [6, 6];
 const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null, asLast: true };
@@ -38,11 +38,21 @@ export function createBoard(canvas, spot) {
   let linksOf = null;
   let readIdx = [];
   let readsOf = null;
+  let teams = LAB_TEAMS;
+  // The depth the view is fitted to, or null for the usual one.
+  let extent = null;
+  const close = { zoom: 1, x: 0, y: 0 };
+  let burstAt = -1;
+  const fit = () => zoomViewport(fitViewport(vp, vp.W, vp.H, los, extent), close.zoom, close.x, close.y);
+  let trail = [];
+  let trailOf = null;
 
   function resize(W, H, nextDpr) {
     if (vp.W === W && vp.H === H && dpr === nextDpr) return false;
     dpr = nextDpr;
-    fitViewport(vp, W, H, los);
+    vp.W = W;
+    vp.H = H;
+    fit();
     for (const c of [canvas, back.canvas]) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
@@ -61,31 +71,65 @@ export function createBoard(canvas, spot) {
     c.setLineDash(NO_DASH);
   }
 
+  function refit() {
+    fit();
+    tokens.reset(vp, dpr, teams);
+    stale.back = stale.tokens = true;
+    defenseOf = null;
+  }
+
   // Draws everything that is under the players.
   function drawGround(view) {
     const design = view.mode === "design";
     const cam = design ? 0 : crisp(cameraFor(vp, view.scene.ballY) * vp.scale) / vp.scale;
-    const nextUnder = design ? (view.ui.movingId ? "dots" : "") : view.reveal ? "zones" : "";
+    const nextUnder = design ? (view.ui.movingId ? "dots" : "") : view.reveal ? "zones" : "play";
     if (stale.back || cam !== vp.cam || (under && nextUnder !== under)) {
       vp.cam = cam;
       begin(back);
-      paintField(back, vp, los, togo);
+      paintField(back, vp, los, togo, teams);
       stale.back = false;
       under = "";
     }
     if (nextUnder !== under) {
       begin(back);
       if (nextUnder === "dots") paintDots(back, vp, ballX, los);
-      else paintZones(back, vp, view.run, los);
+      else if (nextUnder === "zones") paintZones(back, vp, view.run, los);
+      // Under a running play the drawing never changes, so it is kept with the grass.
+      if (!design) {
+        paintChalk(back, vp, view.spec, ballX, los, NO_MARKS, FAINT);
+        paintBallMarks(back, vp, view.spec, ballX, los, NO_MARKS, FAINT);
+      }
       under = nextUnder;
     }
     top.setTransform(1, 0, 0, 1, 0, 0);
     top.drawImage(back.canvas, 0, 0);
     begin(top);
-    const ui = design ? view.ui : NO_MARKS;
-    const fade = design ? 1 : FAINT;
-    paintChalk(top, vp, view.spec, ballX, los, ui, fade);
-    paintBallMarks(top, vp, view.spec, ballX, los, ui, fade);
+    if (!design) return;
+    const layout = createLayout(vp);
+    const r = tokenRadius(vp);
+    for (const p of view.spec.players) take(layout, screenX(vp, ballX + p.align.dx), screenY(vp, los + p.align.dy), r * 2 + 2);
+    paintIssues(layout, view);
+    for (const p of view.spec.players) {
+      const t = tokenTag(vp, p);
+      if (t) drawTag(top, layout, t.text, screenX(vp, ballX + p.align.dx), screenY(vp, los + p.align.dy), { ...t, side: "below", gap: r + 4 });
+    }
+    paintChalk(top, vp, view.spec, ballX, los, view.ui, 1, layout, r);
+    paintBallMarks(top, vp, view.spec, ballX, los, view.ui, 1, layout);
+  }
+
+  // One label for each rule broken, over the men it is about.
+  function paintIssues(layout, view) {
+    if (view.noFlags) return;
+    const r = tokenRadius(vp);
+    for (const [list, text, back] of [[view.legality.errors, "ILLEGAL", BAD], [view.legality.warnings, "COVERED", WARN]]) {
+      for (const e of list || []) {
+        const men = view.spec.players.filter((p) => e.playerIds?.includes(p.id));
+        if (!men.length) continue;
+        const dx = men.reduce((s, p) => s + p.align.dx, 0) / men.length;
+        const dy = Math.max(...men.map((p) => p.align.dy));
+        drawTag(top, layout, text, screenX(vp, ballX + dx), screenY(vp, los + dy), { color: INK, back, side: "above", gap: r + 8 });
+      }
+    }
   }
 
   function flaggedIds(list) {
@@ -98,8 +142,9 @@ export function createBoard(canvas, spot) {
     const { spec, legality } = view;
     const design = view.mode === "design";
     const reads = passReads(spec);
-    const errors = design ? flaggedIds(legality.errors) : flaggedIds(penaltyOf ? [penaltyOf] : []);
-    const warnings = design ? flaggedIds(legality.warnings) : errors;
+    const quiet = design && view.noFlags;
+    const errors = quiet ? new Set() : design ? flaggedIds(legality.errors) : flaggedIds(penaltyOf ? [penaltyOf] : []);
+    const warnings = quiet ? errors : design ? flaggedIds(legality.warnings) : errors;
     offense = spec.players.map((p) =>
       tokens.offense(p, {
         design,
@@ -146,7 +191,7 @@ export function createBoard(canvas, spot) {
   function drawSpotMark(c, p) {
     const x = crisp(screenX(vp, ballX + p.align.dx));
     const y = crisp(screenY(vp, los + p.align.dy));
-    c.strokeStyle = "rgba(56, 189, 248, 0.5)";
+    c.strokeStyle = "rgba(255, 212, 0, 0.45)";
     c.lineWidth = 1;
     c.beginPath();
     c.moveTo(screenX(vp, ballX - 25), y);
@@ -173,21 +218,18 @@ export function createBoard(canvas, spot) {
     const x = screenX(vp, ballX + p.align.dx);
     const y = screenY(vp, los + p.align.dy);
     const text = `${p.label}  ${describeSpot(p.align.dx, p.align.dy)}`;
-    c.font = "700 12px system-ui, -apple-system, sans-serif";
-    const w = c.measureText(text).width + 18;
+    c.font = `700 15px ${FONT}`;
+    const w = c.measureText(text).width + 22;
     const bx = Math.max(6, Math.min(vp.W - w - 6, x - w / 2));
     const by = Math.max(6, y - (touch ? 84 : 56));
-    c.fillStyle = "rgba(9,14,22,0.94)";
-    c.strokeStyle = ACCENT;
-    c.lineWidth = 1.2;
-    c.beginPath();
-    c.roundRect(bx, by, w, 24, 7);
-    c.fill();
-    c.stroke();
-    c.fillStyle = "#f8fafc";
+    c.fillStyle = "rgba(11,13,17,0.94)";
+    c.fillRect(bx, by, w, 26);
+    c.fillStyle = ACCENT;
+    c.fillRect(bx, by, 4, 26);
+    c.fillStyle = PAPER;
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.fillText(text, bx + w / 2, by + 12.5);
+    c.fillText(text, bx + w / 2 + 2, by + 13.5);
   }
 
   function drawPen(c, view) {
@@ -204,7 +246,7 @@ export function createBoard(canvas, spot) {
   }
 
   // The defenders the play reads, each once.
-  const readMen = (spec, men) => [...new Set(stepsOf(spec).before.filter((s) => s.read).map((s) => findRead(men, s.read)))].filter(Boolean);
+  const readMen = (spec, men) => (spec.playType !== "run" ? [] : [...new Set(stepsOf(spec).before.filter((s) => s.read).map((s) => findRead(men, s.read)))].filter(Boolean));
 
   function drawDesign(c, view, now) {
     const { spec, ui } = view;
@@ -239,13 +281,59 @@ export function createBoard(canvas, spot) {
       more = more || sliding;
       tokens.draw(c, offense[top], x, y);
       const r = p.pos === "OL" && !p.reportedEligible ? lineSize(vp) * 0.66 : tokenRadius(vp) + 2.5;
-      ring(c, x, y, r + 1, "#ffffff", 2.4);
+      ring(c, x, y, r + 1.5, INK, 4.5);
+      ring(c, x, y, r + 1.5, ACCENT, 2.6);
     }
     if (moving) drawReadout(c, moving, ui.touch);
     return more;
   }
 
-  function drawPlay(c, view) {
+  // Where the ball went once it was caught or handed off.
+  function trailFor(run) {
+    const out = [];
+    const res = run.result;
+    if (!res || res.turnover || !["complete", "run", "scramble"].includes(res.kind)) return out;
+    for (let i = run.tape.length - 1; i >= 0; i--) {
+      const f = run.tape[i];
+      if (f.ball.state !== "carried" && !(f.phase === "dead" && f.carrier)) break;
+      out.push(f.ball);
+    }
+    return out;
+  }
+
+  function drawEnd(c, view, now) {
+    const { run, scene } = view;
+    if (view.mode !== "replay" || scene.phase !== "dead") return false;
+    if (trailOf !== run) {
+      trail = trailFor(run);
+      trailOf = run;
+    }
+    if (trail.length > 1) {
+      c.strokeStyle = "rgba(255, 212, 0, 0.7)";
+      c.lineWidth = 3;
+      c.lineCap = c.lineJoin = "round";
+      c.beginPath();
+      for (let i = 0; i < trail.length; i += 2) c.lineTo(screenX(vp, trail[i].x), screenY(vp, trail[i].y));
+      c.stroke();
+    }
+    if (burstAt < 0) return false;
+    const t = (now - burstAt) / BURST_MS;
+    if (t >= 1 || t < 0) {
+      burstAt = -1;
+      return false;
+    }
+    const ease = 1 - (1 - t) ** 3;
+    c.globalAlpha = 1 - t;
+    const color = run.result?.td ? GOOD : BAD;
+    const x = screenX(vp, scene.ballX);
+    const y = screenY(vp, scene.ballY);
+    ring(c, x, y, tokenRadius(vp) + 6 + ease * 46, color, 4 - ease * 2.5);
+    ring(c, x, y, tokenRadius(vp) + 2 + ease * 26, PAPER, 2);
+    c.globalAlpha = 1;
+    return true;
+  }
+
+  function drawPlay(c, view, now) {
     const { run, scene, spec } = view;
     const n = run.offense.length;
     if (defenseOf !== run.defense) buildDefense(run.defense, false);
@@ -254,8 +342,9 @@ export function createBoard(canvas, spot) {
         links = linkReveal(run);
         linksOf = run;
       }
-      drawLinks(c, vp, links, scene, los);
+      drawLinks(c, vp, links, scene, los, coverageOver(run, scene));
     }
+    const more = drawEnd(c, view, now);
     if (scene.phase === "live" && Number.isFinite(scene.eyes)) {
       const qb = Math.max(0, spec.players.findIndex((p) => p.id === spec.ballGraph?.snapTo));
       drawEyes(c, vp, scene.x[qb], scene.y[qb], scene.eyes);
@@ -265,16 +354,18 @@ export function createBoard(canvas, spot) {
       readIdx = readMen(spec, run.defense).map((d) => n + run.defense.indexOf(d));
       readsOf = run;
     }
-    for (const i of readIdx) drawReadMan(c, vp, screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
+    if (scene.phase === "presnap" || (scene.phase === "live" && !scene.carrier) || (scene.phase === "live" && run.way && scene.carrier === run.qb.id)) for (const i of readIdx) drawReadMan(c, vp, screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
     for (const i of order) {
       const x = screenX(vp, scene.x[i]);
       const y = screenY(vp, scene.y[i]);
       tokens.draw(c, offense[i], x, y);
       const { id } = run.offense[i];
-      if (id === scene.carrier || id === scene.activeReadId) ring(c, x, y, tokenRadius(vp) + 3.5, "#ffffff", 2.4);
+      if (id === scene.carrier) ring(c, x, y, tokenRadius(vp) + 3.5, ACCENT, 2.8);
+      else if (id === scene.activeReadId && scene.phase === "live") drawActiveRead(c, x, y, tokenRadius(vp) + 4);
     }
     drawBall(c, vp, scene);
     if (scene.penalty) drawFlag(c, vp, ballX, los, scene.penalty);
+    return more;
   }
 
   // Paints whatever has changed. Returns true while something is still sliding.
@@ -291,8 +382,7 @@ export function createBoard(canvas, spot) {
     }
     drawGround(view);
     if (design) return drawDesign(top, view, now);
-    drawPlay(top, view);
-    return false;
+    return drawPlay(top, view, now);
   }
 
   return {
@@ -307,18 +397,60 @@ export function createBoard(canvas, spot) {
       // A press can land before the next frame, and is read with this view.
       vp.cam = 0;
       stale.back = stale.tokens = true;
-      linksOf = null;
+      linksOf = trailOf = null;
+      burstAt = -1;
+    },
+    // A short burst around the ball for a touchdown or a turnover.
+    burst(now) {
+      if (!calm.matches) burstAt = now;
+    },
+    // Fits the view to a play. `grow` only ever makes room, so the board holds
+    // still while a play is being edited.
+    frame(spec, { wide = false, grow = false } = {}) {
+      const next = { ...extentOf(spec), wide };
+      if (grow && extent && extent.wide === wide) {
+        if (close.zoom > 1) {
+          extent.ahead = Math.max(next.ahead, extent.ahead);
+          extent.back = Math.max(next.back, extent.back);
+          return false;
+        }
+        const roomy = los + next.ahead <= vp.yMax - 1 && los - next.back >= vp.yMin + 0.5;
+        if (roomy) return false;
+        next.ahead = Math.max(next.ahead, extent.ahead);
+        next.back = Math.max(next.back, extent.back);
+      }
+      const { scale, yMin, yMax } = vp;
+      extent = next;
+      if (!grow) close.zoom = 1;
+      fit();
+      if (vp.scale === scale && vp.yMin === yMin && vp.yMax === yMax) return false;
+      refit();
+      return true;
+    },
+    zoom: () => close.zoom,
+    // Closes in around a point of the field, or goes back out at 1.
+    zoomTo(zoom, x, y) {
+      close.zoom = Math.max(1, Math.min(MOST_ZOOM, zoom));
+      close.x = x;
+      close.y = y;
+      refit();
+      // Kept where the view really is, so panning back starts at once.
+      close.x = (vp.W / 2 - vp.ox) / vp.scale;
+      close.y = (vp.yMin + vp.yMax) / 2;
+    },
+    fontsReady() {
+      refit();
     },
     setSpot(next) {
-      if (next.ballX === ballX && next.los === los && next.togo === togo) return;
+      const colors = next.teams || LAB_TEAMS;
+      if (next.ballX === ballX && next.los === los && next.togo === togo && colors === teams) return;
       ballX = next.ballX;
       los = next.los;
       togo = next.togo;
+      teams = colors;
       vp.cam = 0;
-      fitViewport(vp, vp.W, vp.H, los);
-      tokens.reset(vp, dpr);
-      stale.back = stale.tokens = true;
-      defenseOf = linksOf = readsOf = null;
+      refit();
+      linksOf = readsOf = null;
     },
     routeStart(spec, player) {
       const motion = motionOf(spec, player.id);

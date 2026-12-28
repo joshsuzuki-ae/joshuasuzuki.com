@@ -1,16 +1,34 @@
 // The ball's way through the play, drawn over the paths: a numbered mark where
 // each man gives it up and a line to where the next one gets it.
-import { holdersOf, lineOf, meetingOf, pointOn, rpoOf, spotOf, stepsOf } from "../sim/ball-steps.js";
+import { describeBall, holdersOf, isStep, lineOf, meetingOf, pointOn, rpoOf, spotOf, stepsOf } from "../sim/ball-steps.js";
 import { troubleWith } from "../sim/option-check.js";
 import { screenX, screenY } from "./viewport.js";
+import { BALL_COLOR, createLayout, drawTag, take } from "./chalk.js";
+import { FONT, INK } from "./field.js";
 
-const GOLD = "#fbbf24";
-const BAD = "#f87171";
-const INK = "#0b141d";
-const FONT = "system-ui, -apple-system, sans-serif";
+const GOLD = BALL_COLOR;
+const BAD = "#ff5a4f";
+const LINK_DASH = [3, 5];
 const TAU = Math.PI * 2;
 
-const markSize = (vp) => (vp.scale < 9 ? 7 : 8.5);
+const markSize = (vp) => (vp.scale < 9 ? 7.5 : 9);
+
+// Reads are made on runs only. One left on a pass play stays saved for when it
+// is a run again, and is kept out of what the page says meanwhile.
+function asPlayed(spec) {
+  const nodes = spec.ballGraph?.nodes || [];
+  if (spec.playType === "run" || !nodes.some((n) => isStep(n) && n.read)) return spec;
+  return { ...spec, ballGraph: { ...spec.ballGraph, nodes: nodes.map((n) => (isStep(n) && n.read ? { ...n, read: undefined } : n)) } };
+}
+
+export const ballWords = (spec) => describeBall(asPlayed(spec));
+
+export function troubleOn(spec, step, options) {
+  const played = asPlayed(spec);
+  if (played === spec) return troubleWith(spec, step, options);
+  const trouble = troubleWith(played, played.ballGraph.nodes.find((n) => n.id === step.id) || step, options);
+  return trouble?.kind === "never" ? { ...trouble, text: trouble.text.replace(/ Pick who he reads.*$/, " Remove it, or make this a run to read a defender.") } : trouble;
+}
 
 // Where a step's number is drawn. One that would land on a man is set just below
 // him, so both can be seen and pressed.
@@ -26,7 +44,7 @@ export function markPlace(vp, spec, step, ballX, los) {
   return { x, y };
 }
 
-export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
+export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1, layout = createLayout(vp)) {
   ctx.globalAlpha = fade;
   const { before, after } = stepsOf(spec);
   const at = (pt) => ({ x: screenX(vp, ballX + pt.dx), y: screenY(vp, los + pt.dy) });
@@ -36,7 +54,7 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
   if (ui.pitching) {
     // The paths the ball can leave from.
     const { early, catchers } = holdersOf(spec);
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.4)";
+    ctx.strokeStyle = "rgba(255, 212, 0, 0.35)";
     ctx.lineWidth = small ? 9 : 12;
     for (const id of new Set([...early, ...catchers])) {
       const line = lineOf(spec, id).map(at);
@@ -48,33 +66,25 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
   }
 
   const rpo = rpoOf(spec);
-  if (rpo) {
+  if (rpo && fade === 1) {
     const line = lineOf(spec, rpo.toId);
     const p = at(line[line.length - 1]);
-    ctx.font = `800 9.5px ${FONT}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const w = ctx.measureText("OR THROW").width + 9;
-    ctx.fillStyle = "rgba(9,14,22,0.88)";
-    ctx.beginPath();
-    ctx.roundRect(p.x - w / 2, p.y - 23, w, 14, 4);
-    ctx.fill();
-    ctx.fillStyle = GOLD;
-    ctx.fillText("OR THROW", p.x, p.y - 15.5);
+    drawTag(ctx, layout, "OR THROW", p.x, p.y, { color: INK, back: GOLD, side: "above" });
   }
 
   [...before, ...after].forEach((step, i) => {
     const meet = meetingOf(spec, step);
     const a = markPlace(vp, spec, step, ballX, los);
     const b = at(meet);
-    const color = troubleWith(spec, step, ui) ? BAD : GOLD;
+    const color = troubleOn(spec, step, ui) ? BAD : GOLD;
+    take(layout, a.x, a.y, r * 2);
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len > r + 6) {
       const ux = (b.x - a.x) / len;
       const uy = (b.y - a.y) / len;
       ctx.lineWidth = 2.6;
       ctx.strokeStyle = color;
-      ctx.setLineDash([3, 5]);
+      ctx.setLineDash(LINK_DASH);
       ctx.beginPath();
       ctx.moveTo(a.x + ux * r, a.y + uy * r);
       ctx.lineTo(b.x - ux * 6, b.y - uy * 6);
@@ -96,7 +106,7 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = INK;
-    ctx.font = `900 ${small ? 9 : 11}px ${FONT}`;
+    ctx.font = `800 ${small ? 12 : 14}px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(i + 1), a.x, a.y + 0.5);
@@ -104,8 +114,8 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
 
   if (ui.pitch) {
     const p = at(pointOn(lineOf(spec, ui.pitch.actorId), ui.pitch.at));
-    ctx.fillStyle = GOLD;
-    ctx.strokeStyle = "#ffffff";
+    ctx.fillStyle = "#ffd400";
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r + 2, 0, TAU);

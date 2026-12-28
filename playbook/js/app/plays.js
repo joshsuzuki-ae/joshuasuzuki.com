@@ -6,7 +6,7 @@ import { leftToBring, uniqueName } from "./library.js";
 import { $, $$, app, setHidden, setText, setValue } from "./state.js";
 
 const UNDO_MS = 20000;
-const NOTE_MS = 6000;
+const NOTE_MS = 4500;
 const MERGE_MS = 1500;
 const RETRY_MS = 300;
 const MAX_UNDO = 100;
@@ -26,6 +26,7 @@ export function wirePlays({ library, show }) {
     saved: $("[data-saved]"),
     warning: $("[data-save-warning]"),
     undo: $("[data-undo]"),
+    redo: $("[data-redo]"),
     reverts: $$("[data-revert]"),
     restore: $("[data-restore-starter]"),
     restoreNote: $("[data-restore-note]"),
@@ -85,11 +86,17 @@ export function wirePlays({ library, show }) {
     const step = kept?.find((n) => n.step)?.step;
     if (step && !action) [label, action] = ["Bring it back", () => bringBack(step)];
     toastAction = action;
-    setText(dom.toastText, [...(kept || []).map((n) => n.text), text].join(" ").trim());
+    const all = (kept || []).map((n) => n.text).join(" ");
+    setText(dom.toastText, [all, text].join(" ").trim());
     setText(dom.toastAction, label);
     dom.toastAction.hidden = !action;
     dom.toast.hidden = false;
-    toastTimer = setTimeout(hideToast, kept ? UNDO_MS : ms);
+    // A small note beside a kept one goes at its usual time and leaves the kept one.
+    if (kept && text) toastTimer = setTimeout(() => {
+      setText(dom.toastText, all);
+      toastTimer = setTimeout(hideToast, UNDO_MS - ms);
+    }, ms);
+    else toastTimer = setTimeout(hideToast, kept ? UNDO_MS : ms);
   }
 
   // Says something the next small note is added to and does not replace: that
@@ -148,10 +155,12 @@ export function wirePlays({ library, show }) {
 
   function syncButtons() {
     dom.undo.disabled = !past.length;
+    dom.redo.disabled = !future.length;
     for (const b of dom.reverts) b.disabled = !app.changed;
     const own = canEditInPlace() ? library.get(app.playId) : null;
     const starter = own && starters.get(own.from);
     dom.rename.disabled = dom.remove.disabled = !own;
+    dom.rename.title = dom.remove.title = own ? "" : "Edit or duplicate this play to make it yours first";
     dom.restore.disabled = !starter || sameDrawing(own.play, starter);
     setText(dom.restoreNote, starter ? `Back to the original "${starter.name}"` : own ? "Only for a play made from a starter" : "This one is the original");
     renderStatus(library.status);
@@ -212,7 +221,7 @@ export function wirePlays({ library, show }) {
   // a draft copy saves a separate play named for the moment so the Free Lab
   // play is never overwritten. `merge` names a run of small changes, such as
   // typing a name, that one Undo takes back together.
-  function commit({ renamed = false, merge = "", note = "" } = {}) {
+  function commit({ renamed = false, merge = "", note = "", undoable = false } = {}) {
     app.changed = true;
     let said = note;
     if (canEditInPlace()) {
@@ -242,7 +251,8 @@ export function wirePlays({ library, show }) {
     }
     remember(merge);
     dropUndoNote();
-    if (said) say(said);
+    if (said && undoable && !kept) say(said, { label: "Undo", action: undo, ms: NOTE_MS * 2 });
+    else if (said) say(said);
     syncButtons();
   }
 
@@ -316,8 +326,8 @@ export function wirePlays({ library, show }) {
 
   // A play has left the list and another one is open. Undo brings it back in its
   // turn, after anything done since, and the button in the note does at any time.
-  function offerBack(entry, text) {
-    const step = { gone: entry };
+  function offerBack(entry, text, sitOwned = null) {
+    const step = { gone: entry, sitOwned };
     past.push(step);
     sayAndKeep(text, step);
     syncButtons();
@@ -351,6 +361,11 @@ export function wirePlays({ library, show }) {
     const already = library.has(id);
     const back = library.bringBack(step.gone);
     library.flush();
+    // The situation's own play is its own again, unless another has taken its place.
+    if (step.sitOwned && !library.has(situationMap()[step.sitOwned])) {
+      rememberSituationPlay(step.sitOwned, back.id);
+      if (sitContext?.sitId === step.sitOwned) sitContext.ownsPlayId = back.id;
+    }
     if (last) open([back.id], goneSteps());
     else {
       renderList();
@@ -511,14 +526,16 @@ export function wirePlays({ library, show }) {
     const i = list.findIndex((e) => e.id === app.playId);
     const next = list[i + 1] || list[i - 1];
     const entry = library.remove(app.playId);
+    let sitOwned = null;
     if (sitContext && sitContext.ownsPlayId === entry.id) {
+      sitOwned = sitContext.sitId;
       sitContext.ownsPlayId = null;
       rememberSituationPlay(sitContext.sitId, null);
     }
     library.flush();
     if (library.has(entry.id)) return open([entry.id]);
     open([next?.id, entry.from], goneSteps());
-    offerBack(entry, `Deleted "${entry.play.name}".`);
+    offerBack(entry, `Deleted "${entry.play.name}".`, sitOwned);
   }
 
   function setMenu(on) {
@@ -579,6 +596,7 @@ export function wirePlays({ library, show }) {
   });
   $("[data-new-play]").addEventListener("click", newPlay);
   dom.undo.addEventListener("click", undo);
+  dom.redo.addEventListener("click", redo);
   for (const b of dom.reverts) b.addEventListener("click", revert);
   dom.restore.addEventListener("click", restoreStarter);
   $("[data-duplicate-play]").addEventListener("click", duplicate);
@@ -591,6 +609,27 @@ export function wirePlays({ library, show }) {
   dom.menu.addEventListener("click", (ev) => {
     if (ev.target.closest("button")) setMenu(false);
   });
+  // The arrow keys walk the menu and never reach the man picked on the board.
+  function menuKey(ev) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (!step && ev.key !== "Home" && ev.key !== "End") return;
+    if (dom.menu.hidden) {
+      if (!step) return;
+      setMenu(true);
+    } else {
+      const items = [...dom.menu.querySelectorAll("button:not(:disabled)")];
+      const i = items.indexOf(document.activeElement);
+      const to = ev.key === "Home" ? 0 : ev.key === "End" ? items.length - 1 : (i + step + items.length) % items.length;
+      items[to]?.focus();
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  dom.menu.addEventListener("keydown", menuKey);
+  dom.menuButton.addEventListener("keydown", menuKey);
+  dom.menu.addEventListener("focusout", (ev) => {
+    if (ev.relatedTarget && ev.relatedTarget !== dom.menuButton && !dom.menu.contains(ev.relatedTarget)) setMenu(false);
+  });
   dom.rename.addEventListener("click", () => {
     dom.name.scrollIntoView({ block: "nearest" });
     dom.name.focus();
@@ -601,6 +640,9 @@ export function wirePlays({ library, show }) {
   $("[data-import-play]").addEventListener("click", () => openModal(true));
   $("[data-json-close]").addEventListener("click", () => dom.modal.close());
   dom.modal.addEventListener("close", () => dom.menuButton.focus());
+  dom.modal.addEventListener("click", (ev) => {
+    if (ev.target === dom.modal && dom.modalText.readOnly) dom.modal.close();
+  });
   dom.copy.addEventListener("click", copyPlay);
   dom.load.addEventListener("click", importPlay);
 
@@ -676,6 +718,13 @@ export function wirePlays({ library, show }) {
     opened = saved.opened && copyStep(saved.opened);
     lastMerge = saved.lastMerge;
     lastAt = saved.lastAt;
+    // The play was changed while it was away, inside the situation or in another
+    // tab. That is a step of its own, so Undo takes back only what came after it.
+    if (current && !samePlay(current.spec, app.spec)) {
+      app.changed = true;
+      app.drawing = null;
+      remember();
+    }
     library.rememberPlay(app.playId);
     renderList();
     syncButtons();
@@ -699,6 +748,7 @@ export function wirePlays({ library, show }) {
     sayAndKeep,
     clearNote,
     dismiss,
+    menuOpen: () => !dom.menu.hidden,
     renderStatus,
     sync,
     wake,

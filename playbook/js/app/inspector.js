@@ -2,23 +2,42 @@
 // rules strip above them.
 import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
-import { dropDot, isStep, keepAsDrawn, redrawerOf } from "../sim/ball-steps.js";
-import { motionOf, passReads } from "../render/chalk.js";
-import { giveBall, isOut, joinReads, matchPlayType, passNode, setReads } from "./assign.js";
+import { dropDot, isStep, keepAsDrawn, redrawerOf, startOf } from "../sim/ball-steps.js";
+import { blockDir, holeOf, motionOf, passReads } from "../render/chalk.js";
+import { stampIcon } from "../render/compare-svg.js";
+import { giveBall, isOut, joinReads, keepBall, matchPlayType, noRoutesNote, passerOf, passNode, runnerOf, setReads } from "./assign.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, takenSpots } from "./grid.js";
 import { $, $$, app, motionStep, pathPoints, selectedPlayer, setClass, setHidden, setText, setValue } from "./state.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const round1 = (v) => Math.round(v * 10) / 10;
 
-function fill(select, entries) {
-  for (const [value, label] of entries) {
-    const o = document.createElement("option");
-    o.value = value;
-    o.textContent = label;
-    select.append(o);
-  }
+function option(value, label) {
+  const o = document.createElement("option");
+  o.value = value;
+  o.textContent = label;
+  return o;
 }
+
+function fill(select, entries) {
+  for (const [value, label] of entries) select.append(option(value, label));
+}
+
+// A choice the simulation does nothing with is left out of its menu, unless the
+// man already has it from before.
+function spareChoice(select, value, label) {
+  const o = option(value, label);
+  let shown = false;
+  return (on) => {
+    if (on === shown) return;
+    shown = on;
+    if (on) select.append(o);
+    else o.remove();
+  };
+}
+
+const ROLES = [["route", "Pass Route"], ["block", "Block"], ["runner", "Ball Carrier"]];
+const POSITION_NAMES = { OL: "Lineman", QB: "Quarterback", RB: "Running back", FB: "Fullback", WR: "Receiver", TE: "Tight end" };
 
 // Which way the line slides. The men set to slide turn with it, so the board
 // and the play agree.
@@ -53,6 +72,7 @@ export function wireInspector({ edit }) {
     onLos: $("[data-p-onlos]"),
     reported: $("[data-p-reported]"),
     routeSection: $("[data-route-section]"),
+    routeMore: $("[data-route-more]"),
     reads: $$("[data-read]"),
     delay: $("[data-p-delay]"),
     delayVal: $("[data-delay-val]"),
@@ -64,27 +84,46 @@ export function wireInspector({ edit }) {
     blockKind: $("[data-p-block-kind]"),
     trigger: $("[data-motion-trigger]"),
     clearMotion: $("[data-clear-motion]"),
+    sub: $("[data-player-sub]"),
+    details: $("[data-player-details]"),
+    dropBox: $("[data-drop-box]"),
+    bootBox: $("[data-boot-box]"),
+    boots: $$("[data-boot]"),
+    dirBox: $("[data-block-dir-box]"),
+    dirs: $$("[data-block-dir]"),
+    blockNote: $("[data-block-note]"),
+    motionBox: $("[data-motion-box]"),
+    drawMotion: $("[data-draw-motion]"),
+    drawRun: $("[data-draw-run]"),
   };
 
   fill(dom.personnel, Object.entries(PERSONNEL_PRESETS).map(([k, v]) => [k, v.name]));
-  fill(dom.drop, Object.entries(DROP_STYLES).map(([k, v]) => [k, v.label]));
+  const drops = Object.fromEntries(Object.entries(DROP_STYLES).map(([k, v]) => [k, option(k, v.label)]));
+  dom.drop.append(...Object.values(drops));
   fill(dom.pos, POSITIONS.map((p) => [p, p]));
-  fill(dom.blockKind, Object.entries(BLOCK_KINDS));
+  fill(dom.blockKind, Object.entries(BLOCK_KINDS).filter(([k]) => k !== "chipRelease"));
+  const spareChip = spareChoice(dom.blockKind, "chipRelease", "Chip & Release (saved)");
+  fill(dom.role, ROLES);
+  const sparePasser = spareChoice(dom.role, "passer", "Passer");
   for (const [key, stamp] of Object.entries(ROUTE_STAMPS)) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "stamp-btn";
-    b.textContent = stamp.label;
+    const name = document.createElement("span");
+    name.textContent = stamp.label;
+    b.append(stampIcon(stamp.build(0, 1)), name);
     b.dataset.stamp = key;
     dom.stamps.append(b);
   }
 
   const pills = new Map();
-  let listed = "";
+  let listed = null;
+  let shownFor = "";
 
   function syncRules() {
-    const { legality } = app;
-    setClass(dom.strip, `legality-strip${legality.legal ? (legality.warnings.length ? " is-warn" : "") : " is-illegal"}`);
+    const legality = app.watchingCoach && app.coachLegality ? app.coachLegality : app.legality;
+    const off = app.noFlags;
+    setClass(dom.strip, `legality-strip${off ? " is-sandbox" : legality.legal ? (legality.warnings.length ? " is-warn" : "") : " is-illegal"}`);
     for (const [key, check] of Object.entries(legality.checks)) {
       let pill = pills.get(key);
       if (!pill) {
@@ -92,16 +131,27 @@ export function wireInspector({ edit }) {
         pills.set(key, pill);
         dom.pills.append(pill);
       }
-      setClass(pill, `l-pill ${check.ok ? (check.warn ? "warn" : "ok") : "err"}`);
+      const state = check.ok ? (check.warn ? "warn" : "ok") : "err";
+      setClass(pill, `l-pill ${off && state !== "ok" ? "off" : state}`);
       setText(pill, check.label);
     }
-    const lines = [
-      ...legality.errors.map((e) => ["is-err", `${e.rule} (-${e.yards} yd): ${e.summary}`]),
-      ...legality.warnings.map((w) => ["is-warn", `${w.rule}: ${w.summary}`]),
-    ];
-    setText(dom.title, legality.errors.length ? "Illegal: this draws a flag" : legality.checks.passes.warn ? "This lateral draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation");
-    dom.card.classList.toggle("is-illegal", legality.errors.length > 0);
-    if (!lines.length) lines.push(["is-ok", "Seven or more on the line, everyone else back, and nobody covered."]);
+    let lines;
+    let title;
+    if (off) {
+      const ignored = [...new Set(legality.errors.map((e) => e.rule))];
+      title = `Sandbox: flags off${ignored.length ? ` (${ignored.join(", ")} ignored)` : ""}`;
+      lines = [];
+    } else {
+      lines = [
+        ...legality.errors.map((e) => ["is-err", `${e.rule} (-${e.yards} yd): ${e.summary}`]),
+        ...legality.warnings.map((w) => ["is-warn", `${w.rule}: ${w.summary}`]),
+      ];
+      title = legality.errors.length ? "Illegal: this draws a flag" : legality.checks.passes.warn ? "This lateral draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation";
+    }
+    setText(dom.title, title);
+    dom.card.classList.toggle("is-illegal", !off && legality.errors.length > 0);
+    dom.card.classList.toggle("is-warn", !off && !legality.errors.length && legality.warnings.length > 0);
+    dom.card.classList.toggle("is-sandbox", off);
     const key = lines.join("\n");
     if (key === listed) return;
     listed = key;
@@ -121,34 +171,69 @@ export function wireInspector({ edit }) {
     setValue(dom.personnel, spec.personnel);
     setValue(dom.playType, spec.playType);
     setValue(dom.snapKind, spec.ballGraph.snapKind || "gun");
+    setText(drops["3step"], spec.ballGraph.snapKind === "under" ? "3-Step" : DROP_STYLES["3step"].label);
     setValue(dom.drop, spec.drop.style);
-    for (const b of dom.slides) b.classList.toggle("is-active", Number(b.dataset.slide) === spec.protection.slide);
+    setHidden(dom.dropBox, spec.playType === "run");
+    setHidden(dom.bootBox, spec.playType === "run" || !DROP_STYLES[spec.drop.style]?.boot);
+    light(dom.boots, "boot", spec.drop.bootDir === -1 ? -1 : 1);
+    light(dom.slides, "slide", spec.protection.slide);
+  }
+
+  function light(buttons, key, value) {
+    for (const b of buttons) {
+      const on = Number(b.dataset[key]) === value;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
   }
 
   function syncPlayer() {
     const p = selectedPlayer();
     const st = app.legality.playerStatus[p.id];
     const a = app.spec.assignments[p.id] || { role: "block", block: { kind: "passPro" } };
-    setText(dom.heading, `${p.label} (#${p.num}) Inspector`);
-    setText(dom.eligible, st?.covered ? "Covered (Inelig)" : st?.eligible ? "Eligible" : "Ineligible");
+    setText(dom.heading, p.label);
+    setText(dom.sub, `#${p.num} · ${POSITION_NAMES[p.pos] || p.pos}`);
+    setText(dom.eligible, st?.covered ? "Covered" : st?.eligible ? "Eligible" : "Ineligible");
     setClass(dom.eligible, `elig-badge${st?.covered ? " is-covered" : st?.eligible ? "" : " is-inelig"}`);
     if (document.activeElement !== dom.label) setValue(dom.label, p.label);
     if (document.activeElement !== dom.num) setValue(dom.num, String(p.num));
     setValue(dom.pos, p.pos);
+    sparePasser(a.role === "passer" || passerOf(app.spec) === p.id);
     setValue(dom.role, a.role);
+    setHidden(dom.drawRun, a.role !== "runner");
+    // A man who could be reported eligible has that choice in sight.
+    if (p.pos === "OL" && (a.role === "route" || p.reportedEligible) && shownFor !== `${p.id}${a.role}`) dom.details.open = true;
+    shownFor = `${p.id}${a.role}`;
     dom.onLos.checked = p.align.dy === 0;
     dom.reported.checked = !!p.reportedEligible;
     setHidden(dom.routeSection, a.role !== "route");
+    setHidden(dom.routeMore, a.role !== "route");
     setHidden(dom.blockSection, a.role !== "block");
 
     if (a.role === "route") {
+      dom.stamps.classList.toggle("is-left", startOf(app.spec, p).dx < 0);
       const read = passReads(app.spec).indexOf(p.id) + 1;
-      for (const b of dom.reads) b.classList.toggle("is-active", Number(b.dataset.read) === read);
+      for (const b of dom.reads) {
+        if (b.dataset.extra === undefined) continue;
+        setHidden(b, read < 5);
+        b.dataset.read = String(Math.max(5, read));
+        setText(b, String(Math.max(5, read)));
+      }
+      light(dom.reads, "read", read);
       const delay = Number(a.route.releaseDelay || 0);
       setValue(dom.delay, String(Math.round(delay * 10)));
       setText(dom.delayVal, `${delay.toFixed(1)}s`);
     } else if (a.role === "block") {
-      setValue(dom.blockKind, a.block?.kind || "passPro");
+      const kind = a.block?.kind || "passPro";
+      spareChip(kind === "chipRelease");
+      setValue(dom.blockKind, kind);
+      const follows = kind === "pullLead" && holeOf(app.spec) !== null;
+      const aimed = (kind === "runDrive" || kind === "pullLead") && !follows && (app.spec.playType === "run" || !!DROP_STYLES[app.spec.drop.style]?.fake);
+      setHidden(dom.dirBox, !aimed);
+      if (aimed) light(dom.dirs, "blockDir", blockDir(app.spec, p, a.block));
+      const note = follows ? "He pulls toward where the run hits the line." : kind === "chipRelease" ? "This plays as Pass Pro. For a delayed release, give him a Pass Route and set its delay." : "";
+      setText(dom.blockNote, note);
+      setHidden(dom.blockNote, !note);
     }
     const v = app.vertex?.playerId === p.id ? app.vertex : null;
     const dot = v && pathPoints(p.id, v.kind)?.[v.idx];
@@ -160,6 +245,9 @@ export function wireInspector({ edit }) {
     }
     const motion = motionStep(p.id);
     dom.trigger.disabled = dom.clearMotion.disabled = !motion;
+    setHidden(dom.motionBox, !motion);
+    setHidden(dom.clearMotion, !motion);
+    setText(dom.drawMotion, motion ? "Redraw" : "Draw");
     setValue(dom.trigger, motion?.trigger || "snapAtEnd");
   }
 
@@ -196,6 +284,7 @@ export function wireInspector({ edit }) {
       const runner = matchPlayType(app.spec);
       app.vertex = null;
       app.drawing = null;
+      options.note = noRoutesNote(app.spec);
       if (!runner) return;
       app.selectedId = runner.id;
       options.note = `${runner.label} carries the ball. Use Run Path to draw where he goes.`;
@@ -235,12 +324,66 @@ export function wireInspector({ edit }) {
   }, typing("num")));
   dom.num.addEventListener("blur", () => setValue(dom.num, String(selectedPlayer().num)));
 
-  dom.role.addEventListener("change", () => player((p) => {
-    const { assignments } = app.spec;
+  for (const b of dom.boots) b.addEventListener("click", () => edit(() => {
+    app.spec.drop.bootDir = Number(b.dataset.boot);
+  }));
+
+  dom.role.addEventListener("change", () => {
+    const options = {};
     const role = dom.role.value;
+    if (!role) return;
+    player((p) => {
+    }, options);
+  });
+
+  dom.snapKind.addEventListener("change", () => edit(() => {
+    const { spec } = app;
+    spec.ballGraph.snapKind = dom.snapKind.value;
+    const qb = spec.players.find((p) => p.pos === "QB");
+    if (!qb) return;
+    const depth = QB_DEPTH[dom.snapKind.value];
+    const redrawPaths = redrawerOf(spec);
+    placePlayer(spec, qb, nearestSpot(0, depth, takenSpots(spec, qb.id)));
+    redrawPaths();
+  }));
+
+  dom.drop.addEventListener("change", () => edit(() => {
+    app.spec.drop.style = dom.drop.value;
+  }));
+
+  for (const b of dom.slides) {
+    b.addEventListener("click", () => edit(() => {
+      slideLine(app.spec, Number(b.dataset.slide));
+    }));
+  }
+
+  dom.label.addEventListener("input", () => player((p) => {
+    p.label = dom.label.value.trim() || p.label;
+  }, typing("label")));
+  dom.label.addEventListener("blur", () => setValue(dom.label, selectedPlayer().label));
+  dom.pos.addEventListener("change", () => player((p) => {
+    p.pos = dom.pos.value;
+  }));
+  dom.num.addEventListener("input", () => player((p) => {
+    if (dom.num.value !== "") p.num = clamp(Math.round(Number(dom.num.value)) || 0, 0, 99);
+  }, typing("num")));
+  dom.num.addEventListener("blur", () => setValue(dom.num, String(selectedPlayer().num)));
+
+  for (const b of dom.boots) b.addEventListener("click", () => edit(() => {
+    app.spec.drop.bootDir = Number(b.dataset.boot);
+  }));
+
+  dom.role.addEventListener("change", () => {
+    const options = {};
+    const role = dom.role.value;
+    if (!role) return;
+    player((p) => {
+    const { assignments } = app.spec;
+    const carried = runnerOf(app.spec)?.id === p.id;
+    if (role === "passer" && passerOf(app.spec) !== p.id) return;
     if (role === "route") {
       const out = isOut(app.spec, p.id);
-      assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: p.align.dx, dy: 8, pace: 1, action: "cut" }] } };
+      assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: startOf(app.spec, p).dx, dy: 8, pace: 1, action: "cut" }] } };
       joinReads(app.spec, p.id, out);
     } else if (role === "block") {
       assignments[p.id] = { role, block: { kind: "passPro", dir: 0 } };
@@ -249,9 +392,12 @@ export function wireInspector({ edit }) {
     } else {
       assignments[p.id] = { role: "passer" };
     }
+    const next = carried && role !== "runner" ? keepBall(app.spec, p.id) : null;
+    if (next) options.note = next.id === app.spec.ballGraph.snapTo ? `${next.label} keeps the ball now. Use Run Path to give it to someone else.` : `${next.label} carries the ball now. Use Run Path to change that.`;
     app.vertex = null;
     app.drawing = null;
-  }));
+    }, options);
+  });
 
   dom.onLos.addEventListener("change", () => player((p) => {
     const row = dom.onLos.checked ? 0 : -1;
@@ -341,10 +487,19 @@ export function wireInspector({ edit }) {
     app.drawing = null;
   }));
 
-  dom.blockKind.addEventListener("change", () => player((p) => {
+  dom.blockKind.addEventListener("change", () => {
     const kind = dom.blockKind.value;
-    const dir = kind === "slideLeft" ? -1 : kind === "slideRight" || kind === "runDrive" || kind === "pullLead" ? 1 : 0;
-    app.spec.assignments[p.id] = { role: "block", block: { kind, dir } };
+    if (!kind) return;
+    player((p) => {
+      const hole = holeOf(app.spec);
+      const flow = hole !== null ? (hole >= 0 ? 1 : -1) : app.spec.protection.slide === -1 ? -1 : 1;
+      const dir = kind === "slideLeft" ? -1 : kind === "slideRight" ? 1 : kind === "runDrive" || kind === "pullLead" ? flow : 0;
+      app.spec.assignments[p.id] = { role: "block", block: { kind, dir } };
+    });
+  });
+  for (const b of dom.dirs) b.addEventListener("click", () => player((p) => {
+    const block = app.spec.assignments[p.id]?.block;
+    if (block) block.dir = Number(b.dataset.blockDir);
   }));
 
   dom.trigger.addEventListener("change", () => player((p) => {

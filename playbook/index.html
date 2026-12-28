@@ -9,12 +9,13 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>Playbook Designer — All-22 Tactical Lab</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#09111a" />
+    <meta name="theme-color" content="#0b0d11" />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <!-- One module a line, in the order they are imported. -->
     <script
       src="/dir-boot.js?v=1"
       data-css="./styles.css"
+      data-font-preload="../qb/fonts/barlow-condensed-latin-700-normal.woff2 ../qb/fonts/barlow-condensed-latin-800-normal.woff2"
       data-main="./js/app/main.js"
       data-preload="
         ../qb/js/sim/defense.js
@@ -68,22 +69,24 @@
     ></script>
   </head>
   <body>
-    <div class="app">
+    <button type="button" class="skip-link" data-skip>Skip to player controls</button>
+    <div class="app" data-shell data-mode="design">
       <header class="topbar">
         <div class="brand-group">
-          <span class="brand-badge" aria-hidden="true">PB</span>
-          <div class="brand-copy">
-            <span class="brand-title">Playbook Designer</span>
-            <span class="brand-sub">All-22 Lab</span>
+          <div class="brand">
+            <span class="brand-badge" aria-hidden="true">PB</span>
+            <span class="brand-title">Playbook<span class="brand-sub"> Designer</span></span>
           </div>
           <label class="sr-only" for="play-select">Play</label>
           <select id="play-select" class="ctrl-select play-picker" data-play-select></select>
-          <button type="button" class="btn btn-ghost" data-new-play>+ New<span class="wide"> Play</span></button>
-          <button type="button" class="btn btn-ghost" data-mirror-play title="Mirror left and right (M)">Mirror<span class="wide"> L/R</span></button>
+          <span class="coach-title" data-coach-title hidden></span>
+          <button type="button" class="btn btn-ghost" data-new-play aria-label="New play"><span>+<span class="new-word"> New</span><span class="wide"> Play</span></span></button>
+          <button type="button" class="btn btn-ghost mirror-btn" data-mirror-play title="Mirror left and right (M)">Mirror</button>
           <button type="button" class="btn btn-sit" data-situations-btn title="Play real high-stakes NFL situations and compare against the coach">Situations</button>
           <div class="menu">
             <button type="button" class="btn btn-ghost" data-menu-open aria-haspopup="true" aria-expanded="false" aria-controls="play-menu">More</button>
             <div class="menu-list" id="play-menu" data-menu hidden>
+              <button type="button" class="menu-item mirror-item" data-mirror-item><span>Mirror left and right</span></button>
               <button type="button" class="menu-item" data-revert>
                 <span>Revert changes</span><small>Back to how it was when you opened it</small>
               </button>
@@ -100,11 +103,11 @@
           </div>
         </div>
 
+        <span class="saved" data-saved role="status"></span>
         <div class="legality-strip" data-legality-strip role="status" aria-live="polite">
           <span class="legality-label">NFL Rules</span>
           <div class="legality-pills" data-legality-pills></div>
         </div>
-        <span class="saved" data-saved role="status"></span>
       </header>
 
       <p class="save-warning" data-save-warning role="alert" hidden></p>
@@ -129,57 +132,75 @@
         <section class="stage-col">
           <div class="tool-bar">
             <div class="mode-group" role="group" aria-label="Board tool">
-              <button type="button" class="tool-btn is-active" data-tool="select" title="Move players and dots (1)">Move</button>
-              <button type="button" class="tool-btn" data-tool="route" title="Click the field to draw a route (2)"><span class="wide">Draw </span>Route</button>
-              <button type="button" class="tool-btn" data-tool="motion" title="Click the field to draw pre-snap motion (3)"><span class="wide">Draw </span>Motion</button>
-              <button type="button" class="tool-btn" data-tool="run" title="Click the field to draw the ball carrier's path (4)">Run Path</button>
-              <button type="button" class="tool-btn" data-tool="pitch" title="Click where the ball leaves a man, then who gets it (5)">Pitch</button>
+              <button type="button" class="tool-btn is-active" data-tool="select" title="Move players and dots (1)"><kbd>1</kbd>Move</button>
+              <button type="button" class="tool-btn" data-tool="route" title="Click the field to draw a route (2)"><kbd>2</kbd><span class="wide">Draw </span>Route</button>
+              <button type="button" class="tool-btn" data-tool="motion" title="Click the field to draw pre-snap motion (3)"><kbd>3</kbd><span class="wide">Draw </span>Motion</button>
+              <button type="button" class="tool-btn" data-tool="run" title="Click the field to draw the ball carrier's path (4)"><kbd>4</kbd>Run Path</button>
+              <button type="button" class="tool-btn" data-tool="pitch" title="Click where the ball leaves a man, then who gets it (5)"><kbd>5</kbd>Pitch</button>
             </div>
             <div class="tool-side">
               <button type="button" class="btn btn-quiet" data-undo title="Undo the last change (Ctrl or Cmd + Z)" disabled>Undo</button>
-              <button type="button" class="btn btn-quiet wide" data-revert title="Back to how this play was when you opened it" disabled>Revert changes</button>
+              <button type="button" class="btn btn-quiet" data-redo title="Redo the change (Ctrl or Cmd + Shift + Z)" disabled>Redo</button>
             </div>
           </div>
 
           <div class="stage-wrap" data-stage-wrap data-mode="design">
-            <canvas class="chalk-canvas" data-canvas tabindex="0" role="application" aria-label="Football field. Arrow keys move the selected player one yard. Left and right brackets pick another player."></canvas>
-            <div class="result-banner" data-result-banner role="status" hidden></div>
-            <div class="canvas-hint" data-canvas-hint></div>
+            <canvas class="chalk-canvas" data-canvas tabindex="0" role="application" aria-label="Football field. Arrow keys move the selected player or point one yard. Left and right brackets pick another player."></canvas>
+            <div class="result-banner" data-result-banner role="status" hidden>
+              <span class="rb-yards" data-rb-yards><b data-rb-num></b><small>YDS</small></span>
+              <span class="rb-copy"><strong class="rb-head" data-rb-head></strong> <span class="rb-detail" data-rb-detail></span></span>
+            </div>
+            <button type="button" class="btn zoom-btn" data-zoom aria-pressed="false" title="Change how much of the field shows">Zoom out</button>
+            <div class="hint-bar" data-hint-bar>
+              <div class="canvas-hint" data-canvas-hint></div>
+              <select class="ctrl-select carrier-pick" data-carrier-pick aria-label="Who carries the ball" hidden></select>
+              <button type="button" class="btn btn-primary btn-sm" data-path-done hidden>Done</button>
+            </div>
           </div>
 
           <div class="dock">
             <div class="dock-row" data-design-controls>
               <div class="dock-lead">
-                <button type="button" class="btn btn-run" data-run-play>Run Play<span class="wide"> (Space)</span></button>
+                <button type="button" class="btn btn-run" data-run-play title="Run the play (Space)"><span>Run Play</span><kbd>Space</kbd></button>
               </div>
               <div class="dock-rest">
                 <span class="sit-def-hint" data-sit-def-hint hidden></span>
-                <select class="ctrl-select cov-select" data-cov-select aria-label="Coverage"></select>
-                <div class="seg-group" role="group" aria-label="Rules">
-                  <button type="button" class="seg-btn is-active" data-rules="strict" aria-pressed="true" title="An illegal play draws the flag it would in the NFL">Strict NFL</button>
-                  <button type="button" class="seg-btn is-backyard" data-rules="none" data-noflags-toggle aria-pressed="false" title="Sandbox only: anything goes">No Flags</button>
+                <button type="button" class="btn btn-ghost def-open" data-def-open aria-expanded="false" aria-controls="def-pop"><span data-def-label>Defense</span></button>
+                <div class="def-pop" id="def-pop" data-def-pop role="group" aria-label="Defense and playback settings">
+                  <div class="def-main">
+                    <select class="ctrl-select cov-select" data-cov-select aria-label="Coverage"></select>
+                    <div class="seg-group" role="group" aria-label="Rules">
+                      <button type="button" class="seg-btn is-active" data-rules="strict" aria-pressed="true" title="An illegal play draws the flag it would in the NFL">Strict NFL</button>
+                      <button type="button" class="seg-btn is-backyard" data-rules="none" data-noflags-toggle aria-pressed="false" title="Sandbox only: anything goes">No Flags</button>
+                    </div>
+                    <label class="toggle-chip">
+                      <input type="checkbox" data-preview-def />
+                      <span>Show defense</span>
+                    </label>
+                  </div>
+                  <div class="def-more" data-def-more>
+                    <label class="field-block def-only">
+                      <span>Defensive personnel</span>
+                      <select class="ctrl-select" data-def-pers aria-label="Defensive personnel">
+                        <option value="auto">Matches my personnel</option>
+                        <option value="base">Base 4-3</option>
+                        <option value="nickel">Nickel 4-2-5</option>
+                        <option value="dime">Dime 4-1-6</option>
+                      </select>
+                    </label>
+                    <label class="field-block def-only" title="How much the defense expects a run">
+                      <span>Expects run <span class="mono-val" data-box-tilt-val>50%</span></span>
+                      <input type="range" min="15" max="85" value="50" data-box-tilt />
+                    </label>
+                    <div class="field-block speed-slot" data-speed-slot><span>Playback speed</span></div>
+                  </div>
                 </div>
-                <select class="ctrl-select" data-def-pers aria-label="Defensive personnel">
-                  <option value="auto">Matches my personnel</option>
-                  <option value="base">Base 4-3</option>
-                  <option value="nickel">Nickel 4-2-5</option>
-                  <option value="dime">Dime 4-1-6</option>
-                </select>
-                <label class="field-inline" title="How much the defense expects a run">
-                  <span>Expects run</span>
-                  <input type="range" min="15" max="85" value="50" data-box-tilt />
-                  <span class="mono-val" data-box-tilt-val>50%</span>
-                </label>
-                <label class="toggle-chip">
-                  <input type="checkbox" data-preview-def />
-                  <span>Show defense</span>
-                </label>
               </div>
             </div>
 
             <div class="dock-row" data-replay-controls hidden>
               <div class="dock-lead">
-                <button type="button" class="btn btn-reset" data-reset-play title="Put everyone back at his spot, ready to edit (R)">Reset<span class="wide"> (R)</span></button>
+                <button type="button" class="btn btn-reset" data-reset-play title="Put everyone back at his spot, ready to edit (R)">Reset<kbd>R</kbd></button>
                 <button type="button" class="btn btn-again" data-rerun-play>Run Again</button>
                 <button type="button" class="btn btn-sit-cmp" data-sit-compare hidden>Compare</button>
               </div>
@@ -187,7 +208,10 @@
                 <button type="button" class="btn btn-primary replay-play" data-replay-play>Play</button>
                 <button type="button" class="btn btn-ghost" data-replay-step="-1" aria-label="Back one frame">&lt;</button>
                 <button type="button" class="btn btn-ghost" data-replay-step="1" aria-label="Forward one frame">&gt;</button>
-                <input type="range" class="replay-scrubber" min="0" max="100" step="any" value="0" data-replay-scrub aria-label="Replay timeline" />
+                <div class="scrub-wrap">
+                  <div class="scrub-ticks" data-scrub-ticks aria-hidden="true"></div>
+                  <input type="range" class="replay-scrubber" min="0" max="100" step="any" value="0" data-replay-scrub aria-label="Replay timeline" />
+                </div>
                 <span class="mono-val replay-time" data-replay-time>0.0s</span>
                 <label class="toggle-chip toggle-reveal">
                   <input type="checkbox" checked data-coverage-reveal />
@@ -196,10 +220,12 @@
               </div>
             </div>
 
-            <div class="seg-group speed" role="group" aria-label="Playback speed">
-              <button type="button" class="seg-btn" data-speed="0.5">0.5x</button>
-              <button type="button" class="seg-btn" data-speed="0.75">0.75x</button>
-              <button type="button" class="seg-btn" data-speed="1">1x</button>
+            <div class="speed-home" data-speed-home>
+              <div class="seg-group speed" role="group" aria-label="Playback speed">
+                <button type="button" class="seg-btn" data-speed="0.5">0.5x</button>
+                <button type="button" class="seg-btn" data-speed="0.75">0.75x</button>
+                <button type="button" class="seg-btn" data-speed="1">1x</button>
+              </div>
             </div>
           </div>
         </section>
@@ -210,96 +236,57 @@
               <h2 class="panel-title" data-legality-title>Formation</h2>
               <ul class="legality-list" data-legality-list></ul>
             </div>
-            <div data-film-card hidden>
+            <div class="film-card" data-film-card hidden>
               <h2 class="panel-title">Post-Play Film</h2>
-              <div class="film-summary" data-film-summary></div>
-            </div>
-          </section>
-
-          <section class="panel-card" data-ball-card>
-            <h2 class="panel-title">Ball</h2>
-            <p class="ball-summary" data-ball-line></p>
-            <button type="button" class="btn btn-ghost btn-sm" data-ball-option>Add an option or RPO</button>
-            <ol class="ball-list" data-ball-list></ol>
-            <p class="ball-note">Use the Pitch button to add a handoff, pitch or lateral.</p>
-          </section>
-
-          <section class="panel-card">
-            <h2 class="panel-title">Play Setup</h2>
-            <div class="form-grid">
-              <label class="field-block span-2">
-                <span>Play Name</span>
-                <input type="text" class="ctrl-input" data-play-name maxlength="48" autocomplete="off" />
-              </label>
-              <label class="field-block span-2">
-                <span>Personnel (starts the formation over)</span>
-                <select class="ctrl-select" data-personnel-select></select>
-              </label>
-              <label class="field-block is-long">
-                <span>Play Type</span>
-                <select class="ctrl-select" data-play-type>
-                  <option value="pass">Pass</option>
-                  <option value="run">Run</option>
-                </select>
-              </label>
-              <label class="field-block is-long">
-                <span>Snap</span>
-                <select class="ctrl-select" data-snap-kind>
-                  <option value="gun">Shotgun</option>
-                  <option value="pistol">Pistol</option>
-                  <option value="under">Under Center</option>
-                </select>
-              </label>
-              <label class="field-block is-long">
-                <span>QB Drop</span>
-                <select class="ctrl-select" data-drop-style></select>
-              </label>
-              <div class="field-block is-long">
-                <span>Line Slide</span>
-                <div class="seg-row" role="group" aria-label="Line slide">
-                  <button type="button" class="seg-btn" data-slide="-1">Left</button>
-                  <button type="button" class="seg-btn" data-slide="1">Right</button>
-                </div>
+              <div class="film-hero" data-film-hero>
+                <span class="film-yards" data-film-yards></span>
+                <div><strong class="film-head" data-film-head></strong><p class="film-detail" data-film-detail></p></div>
               </div>
+              <div class="film-summary" data-film-summary></div>
+              <ul class="legend" data-legend aria-label="Coverage legend"></ul>
             </div>
           </section>
 
-          <section class="panel-card" data-player-card>
-            <div class="panel-head">
-              <h2 class="panel-title" data-player-heading>Player Inspector</h2>
+          <section class="panel-card coach-card" data-coach-card hidden>
+            <h2 class="panel-title">Coach's call</h2>
+            <p class="coach-call" data-coach-call></p>
+            <p class="coach-name" data-coach-name></p>
+            <p class="ball-summary" data-coach-ball></p>
+            <p class="coach-story" data-coach-story></p>
+            <button type="button" class="btn btn-primary" data-coach-back>Back to my play</button>
+          </section>
+
+          <section class="panel-card player-card" data-player-card>
+            <div class="panel-head player-head">
+              <h2 class="player-name" data-player-heading>Player</h2>
+              <span class="player-sub" data-player-sub></span>
               <span class="elig-badge" data-player-elig>Eligible</span>
             </div>
 
-            <div class="form-grid">
+            <div class="role-row">
               <label class="field-block">
-                <span>Label</span>
-                <input type="text" class="ctrl-input" data-p-label maxlength="6" autocomplete="off" />
-              </label>
-              <label class="field-block">
-                <span>Position</span>
-                <select class="ctrl-select" data-p-pos></select>
-              </label>
-              <label class="field-block is-long">
-                <span>Jersey #</span>
-                <input type="number" class="ctrl-input" min="0" max="99" data-p-num />
-              </label>
-              <label class="field-block is-long">
                 <span>Assignment</span>
-                <select class="ctrl-select" data-p-role>
-                  <option value="route">Pass Route</option>
-                  <option value="block">Block</option>
-                  <option value="runner">Ball Carrier</option>
-                  <option value="passer">Passer</option>
-                </select>
+                <select class="ctrl-select" data-p-role></select>
               </label>
-              <label class="check-row span-2">
+              <label class="check-row">
                 <input type="checkbox" data-p-onlos />
-                <span>On Line of Scrimmage (LOS)</span>
+                <span>On the line</span>
               </label>
-              <label class="check-row span-2">
-                <input type="checkbox" data-p-reported />
-                <span>Report Eligible (#50–79 Tackle-Eligible)</span>
-              </label>
+            </div>
+
+            <div class="sub-section" data-route-section>
+              <div class="stamp-grid" data-route-stamps role="group" aria-label="Routes"></div>
+              <div class="sub-head">
+                <span>Read order</span>
+                <div class="read-btns" role="group" aria-label="Read order">
+                  <button type="button" class="mini-btn" data-read="1">1</button>
+                  <button type="button" class="mini-btn" data-read="2">2</button>
+                  <button type="button" class="mini-btn" data-read="3">3</button>
+                  <button type="button" class="mini-btn" data-read="4">4</button>
+                  <button type="button" class="mini-btn" data-read="5" data-extra hidden>5</button>
+                  <button type="button" class="mini-btn" data-read="0">Off</button>
+                </div>
+              </div>
             </div>
 
             <div class="sub-section" data-dot-section hidden>
@@ -311,49 +298,128 @@
                   <option value="sit">Sit / Settle vs Zone</option>
                   <option value="stemFake">Stem Fake</option>
                 </select>
-                <button type="button" class="btn btn-danger-ghost" data-vertex-del>Delete point</button>
+                <button type="button" class="btn btn-danger-ghost btn-sm" data-vertex-del>Delete</button>
               </div>
             </div>
 
-            <div class="sub-section" data-route-section>
-              <div class="sub-head">
-                <span>Read Order</span>
-                <div class="read-btns" role="group" aria-label="Read order">
-                  <button type="button" class="mini-btn" data-read="1">1</button>
-                  <button type="button" class="mini-btn" data-read="2">2</button>
-                  <button type="button" class="mini-btn" data-read="3">3</button>
-                  <button type="button" class="mini-btn" data-read="4">4</button>
-                  <button type="button" class="mini-btn" data-read="0">Off</button>
-                </div>
-              </div>
-              <label class="field-block">
-                <span>Chip / Release Delay (<span data-delay-val>0.0s</span>)</span>
-                <input type="range" min="0" max="12" step="1" value="0" data-p-delay />
-              </label>
-              <div class="stamp-grid" data-route-stamps></div>
-              <div class="action-row">
-                <button type="button" class="btn btn-ghost btn-sm" data-clear-route>Clear Route</button>
+            <div class="sub-section" data-route-more>
+              <div class="delay-row">
+                <label class="field-block">
+                  <span>Release delay <span class="mono-val" data-delay-val>0.0s</span></span>
+                  <input type="range" min="0" max="12" step="1" value="0" data-p-delay />
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" data-clear-route>Clear route</button>
               </div>
             </div>
 
             <div class="sub-section" data-block-section hidden>
               <label class="field-block">
-                <span>Block Scheme</span>
+                <span>Block scheme</span>
                 <select class="ctrl-select" data-p-block-kind></select>
               </label>
+              <div class="sub-head" data-block-dir-box hidden>
+                <span>Direction</span>
+                <div class="seg-row" role="group" aria-label="Block direction">
+                  <button type="button" class="seg-btn" data-block-dir="-1">Left</button>
+                  <button type="button" class="seg-btn" data-block-dir="1">Right</button>
+                </div>
+              </div>
+              <p class="ball-note" data-block-note hidden></p>
             </div>
+
+            <button type="button" class="btn btn-ghost btn-sm" data-draw-run hidden>Draw his run path</button>
 
             <div class="sub-section" data-motion-section>
               <div class="sub-head">
-                <span>Pre-Snap Motion</span>
-                <button type="button" class="btn btn-ghost btn-sm" data-clear-motion>Clear</button>
+                <span>Pre-snap motion</span>
+                <div class="action-row">
+                  <button type="button" class="btn btn-ghost btn-sm" data-draw-motion>Draw</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-clear-motion>Clear</button>
+                </div>
               </div>
-              <label class="field-block">
-                <span>Motion Trigger</span>
+              <label class="field-block" data-motion-box hidden>
+                <span>Motion trigger</span>
                 <select class="ctrl-select" data-motion-trigger>
                   <option value="snapAtEnd">Set Before Snap</option>
                   <option value="snapOnCross">Snap in Motion (Jet)</option>
                 </select>
+              </label>
+            </div>
+
+            <details class="details" data-player-details>
+              <summary>Details: label, number, eligibility</summary>
+              <div class="form-grid three">
+                <label class="field-block">
+                  <span>Label</span>
+                  <input type="text" class="ctrl-input" data-p-label maxlength="6" autocomplete="off" />
+                </label>
+                <label class="field-block">
+                  <span>Position</span>
+                  <select class="ctrl-select" data-p-pos></select>
+                </label>
+                <label class="field-block">
+                  <span>Jersey #</span>
+                  <input type="number" class="ctrl-input" min="0" max="99" data-p-num />
+                </label>
+                <label class="check-row span-all">
+                  <input type="checkbox" data-p-reported />
+                  <span>Report eligible (#50–79 tackle-eligible)</span>
+                </label>
+              </div>
+            </details>
+          </section>
+
+          <section class="panel-card edit-card" data-ball-card>
+            <h2 class="panel-title">Ball</h2>
+            <p class="ball-summary" data-ball-line></p>
+            <ol class="ball-list" data-ball-list></ol>
+            <button type="button" class="btn btn-ghost btn-sm" data-ball-option>Add an option or RPO</button>
+            <p class="ball-note">Use the Pitch tool to add a handoff, pitch or lateral.</p>
+          </section>
+
+          <section class="panel-card edit-card" data-setup-card>
+            <h2 class="panel-title">Play Setup</h2>
+            <div class="form-grid">
+              <label class="field-block">
+                <span>Play type</span>
+                <select class="ctrl-select" data-play-type>
+                  <option value="pass">Pass</option>
+                  <option value="run">Run</option>
+                </select>
+              </label>
+              <label class="field-block">
+                <span>Snap</span>
+                <select class="ctrl-select" data-snap-kind>
+                  <option value="gun">Shotgun</option>
+                  <option value="pistol">Pistol</option>
+                  <option value="under">Under Center</option>
+                </select>
+              </label>
+              <label class="field-block" data-drop-box>
+                <span>QB drop</span>
+                <select class="ctrl-select" data-drop-style></select>
+              </label>
+              <div class="field-block">
+                <span>Line slide</span>
+                <div class="seg-row" role="group" aria-label="Line slide">
+                  <button type="button" class="seg-btn" data-slide="-1">Left</button>
+                  <button type="button" class="seg-btn" data-slide="1">Right</button>
+                </div>
+              </div>
+              <div class="field-block span-all" data-boot-box hidden>
+                <span>Bootleg direction</span>
+                <div class="seg-row" role="group" aria-label="Bootleg direction">
+                  <button type="button" class="seg-btn" data-boot="-1">Left</button>
+                  <button type="button" class="seg-btn" data-boot="1">Right</button>
+                </div>
+              </div>
+              <label class="field-block span-all">
+                <span>Personnel (starts the formation over)</span>
+                <select class="ctrl-select" data-personnel-select></select>
+              </label>
+              <label class="field-block span-all">
+                <span>Play name</span>
+                <input type="text" class="ctrl-input" data-play-name maxlength="48" autocomplete="off" />
               </label>
             </div>
           </section>
@@ -406,35 +472,44 @@
         <button type="button" class="btn btn-ghost btn-sm" data-cmp-close>Close</button>
       </div>
       <div class="cmp-body">
-        <div class="cmp-verdict" data-cmp-verdict role="status"></div>
-        <div class="cmp-def-reveal" data-cmp-def-reveal></div>
+        <div class="cmp-duel">
+          <div class="cmp-side">
+            <span class="cmp-side-name" data-cmp-player-side>Your play</span>
+            <div class="cmp-stats" data-cmp-player-stats></div>
+          </div>
+          <div class="cmp-matchup-call is-pending" data-cmp-matchup-call role="status"></div>
+          <div class="cmp-side is-coach">
+            <span class="cmp-side-name" data-cmp-coach-side>Coach</span>
+            <div class="cmp-stats" data-cmp-coach-stats></div>
+          </div>
+        </div>
+        <div class="cmp-facts">
+          <div class="cmp-verdict" data-cmp-verdict role="status"></div>
+          <div class="cmp-def-reveal" data-cmp-def-reveal></div>
+        </div>
         <div class="cmp-grid">
           <section class="cmp-col">
             <h3 class="cmp-col-title" data-cmp-player-name>Your Play</h3>
             <div class="cmp-field-box" data-cmp-player-field></div>
-            <p class="cmp-snap-line" data-cmp-player-snap></p>
-            <div class="cmp-stats" data-cmp-player-stats></div>
           </section>
           <section class="cmp-col">
             <h3 class="cmp-col-title" data-cmp-coach-name>Coach's Real Call</h3>
             <div class="cmp-field-box" data-cmp-coach-field></div>
             <div class="cmp-coach-note" data-cmp-coach-note hidden></div>
-            <div class="cmp-stats" data-cmp-coach-stats></div>
           </section>
         </div>
-        <div class="cmp-matchup-call is-pending" data-cmp-matchup-call role="status"></div>
         <div class="cmp-real-card">
           <div class="cmp-real-top">
             <span class="cmp-real-badge" data-cmp-real-badge></span>
             <span class="cmp-real-meta" data-cmp-real-meta></span>
           </div>
           <p class="cmp-real-summary" data-cmp-real-summary></p>
-          <p class="cmp-progress" data-cmp-progress role="status"></p>
         </div>
+        <p class="cmp-progress" data-cmp-progress role="status"></p>
       </div>
       <div class="modal-foot cmp-foot">
         <div class="cmp-actions">
-          <button type="button" class="btn btn-run" data-cmp-tweak>Tweak &amp; Try Again</button>
+          <button type="button" class="btn btn-run" data-cmp-tweak><span>Tweak &amp; Try Again</span></button>
           <button type="button" class="btn btn-primary" data-cmp-watch-coach>Watch Coach's Play</button>
           <button type="button" class="btn btn-ghost" data-cmp-switch>Switch Situation</button>
           <button type="button" class="btn btn-quiet" data-cmp-done>Close</button>

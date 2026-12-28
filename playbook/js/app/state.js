@@ -48,6 +48,8 @@ export const app = {
   playing: false,
   speed: DEFAULT_SPEED,
   showReveal: true,
+  held: false, // a running play paused
+  wide: false, // the board shows more than the play needs
 };
 
 export const selectedPlayer = () => app.spec.players.find((p) => p.id === app.selectedId) || app.spec.players[0];

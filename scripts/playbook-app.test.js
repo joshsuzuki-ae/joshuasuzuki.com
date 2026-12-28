@@ -18,7 +18,13 @@ import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, 
 import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
 import { giveBall, makeOption, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
 import { createBoard } from "../playbook/js/render/board.js";
-import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
+import { createViewport, extentOf, fieldY, fitViewport, screenX, screenY, zoomViewport } from "../playbook/js/render/viewport.js";
+import { blockDir, createLayout, placeTag, take } from "../playbook/js/render/chalk.js";
+import { ballWords, troubleOn } from "../playbook/js/render/ball-marks.js";
+import { coverageOver, linkReveal, zoneName } from "../playbook/js/render/tokens.js";
+import { filmLines, resultWords, whatHeSaw } from "../playbook/js/app/film-words.js";
+import { COVERAGES } from "../qb/js/sim/defense.js";
+import { REAL_SITUATIONS, situationRunOptions } from "../playbook/js/sim/situations.js";
 import { wirePointer } from "../playbook/js/app/pointer.js";
 import { wirePlays } from "../playbook/js/app/plays.js";
 import { app, BALL_X, LOS, pathPoints } from "../playbook/js/app/state.js";
@@ -1240,4 +1246,127 @@ test("Page: opens at any address, with or without the slash", () => {
     if (!/\.(?:html|css|js)$/.test(file)) continue;
     assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "playbook", file), "utf8"), /["'`(]\/(?:playbook|qb)\b/, file);
   }
+});
+
+test("Situations: work done inside a situation on the Free Lab play survives Undo, and a deleted situation play comes back as its own", (t) => {
+  const page = openPage(t, createStorage());
+  const enter = () => {
+    const session = page.plays.captureSession();
+    page.plays.enterSituationPlay({ sitId: "s1", sitTitle: "Moment", basePlayId: session.playId, baseSpec: session.spec });
+    return session;
+  };
+  const dx = () => app.spec.players[7].align.dx;
+  let session = enter();
+  page.edit(-11);
+  const id = app.playId;
+  page.plays.restoreSession(session);
+  page.pick(id);
+  session = enter();
+  page.edit(-8);
+  page.plays.restoreSession(session);
+  page.edit(-5);
+  page.plays.undo();
+  assert.equal(dx(), -8);
+  assert.equal(page.library.get(id).play.players[7].align.dx, -8);
+
+  enter();
+  page.press("[data-delete-play]");
+  assert.notEqual(app.playId, id);
+  page.press("[data-toast-action]");
+  page.edit(-6);
+  assert.equal(app.playId, id);
+  assert.equal(page.library.list().length, 1);
+});
+
+test("Board: the view holds every point of a play, also past the end line, and zooming stays on the field", () => {
+  const spec = starterPlays()[0];
+  const extent = extentOf(spec);
+  for (const [W, H] of [[390, 290], [470, 338], [936, 568], [1520, 900]]) {
+    for (const los of [28, 57, 90, 99]) {
+      const vp = fitViewport(createViewport(los), W, H, los, extent);
+      assert.ok(screenY(vp, los + extent.ahead) > 5 && screenY(vp, los - extent.back) < H - 5, `${W}x${H} at ${los}`);
+      const near = zoomViewport({ ...vp }, 2, 0, los);
+      assert.ok(near.scale > vp.scale * 1.9);
+      assert.ok(Math.abs(fieldY(near, screenY(near, los)) - los) < 1e-9);
+    }
+  }
+});
+
+test("Board: tags keep off each other and inside the board", () => {
+  const layout = createLayout({ W: 400, H: 300 });
+  take(layout, 390, 150, 20);
+  const spots = [0, 1, 2, 3].map(() => placeTag(layout, 390, 150, 50, 16, 10));
+  for (const [i, a] of spots.entries()) {
+    assert.ok(a.x + 25 <= 400 && a.x >= 25);
+    for (const b of spots.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= 50 || Math.abs(a.y - b.y) >= 16);
+  }
+});
+
+test("Drawing: on a phone a tap among the men on the line starts the run path, and a press on a route picks its man", (t) => {
+  t.after(() => (app.tool = "select"));
+  const { tap } = openPointer(t, 390, 290);
+  app.spec = starterPlays().find((p) => p.id === "starter_trips_mesh");
+  app.drawing = app.vertex = null;
+  app.tool = "run";
+  app.selectedId = "p6";
+  tap(4, 0, "touch");
+  assert.equal(app.selectedId, "p6");
+  assert.equal(runnerOf(app.spec).id, "p6");
+
+  app.spec = starterPlays()[0];
+  app.tool = "select";
+  app.selectedId = "p7";
+  const x = app.spec.players.find((p) => p.label === "X");
+  const q = app.spec.assignments[x.id].route.pts[0];
+  tap((x.align.dx + q.dx) / 2, (x.align.dy + q.dy) / 2, "mouse");
+  assert.equal(app.selectedId, x.id, "a press on a route picks its man");
+});
+
+test("Reads: one kept on a pass play is neither promised nor lost", () => {
+  const play = starterPlays().find((p) => p.id === "starter_zone_read");
+  assert.match(ballWords(play), /or keep/);
+  play.playType = "pass";
+  matchPlayType(play);
+  const [step] = stepsOf(play).before;
+  assert.ok(step.read);
+  assert.doesNotMatch(ballWords(play), /or /);
+  assert.ok(!["read", "option", "late"].includes(troubleOn(play, step)?.kind));
+});
+
+test("Blocks: a puller is drawn going to the hole whatever side was saved", () => {
+  const play = starterPlays().find((p) => p.id === "starter_inside_zone");
+  play.assignments.p6.run = { pts: [{ dx: -5, dy: 0 }, { dx: -6, dy: 8 }] };
+  assert.equal(blockDir(play, play.players[3], { kind: "pullLead", dir: 1 }), -1);
+});
+
+test("Film: results and zones read plainly over hundreds of snaps", () => {
+  const codes = /\b(LE|RE|LDT|RDT|LCB|RCB|NB|FS|SS|MIKE|WILL|SAM|DIME)\b|undefined|null|NaN|yds|TOUCHDOWN|COMPLETE|RECOVERS|\.\.| ,/;
+  const kinds = new Set();
+  const check = (run) => {
+    const w = resultWords(run);
+    kinds.add(run.result.td ? "td" : run.result.kind);
+    assert.ok(w.head && w.detail, run.result.note);
+    assert.doesNotMatch(w.detail, codes, run.result.note);
+    assert.equal(w.yards === "", ["incomplete", "int", "fumble"].includes(run.result.kind));
+    for (const [, line] of filmLines(run, run.result)) {
+      assert.doesNotMatch(line, /\b(MIKE|WILL|SAM|LCB|RCB|LDT|RDT)\b|undefined|NaN/);
+      if (run.result.td) assert.doesNotMatch(line, /brought down/);
+    }
+    for (const d of run.coverageReveal.defenders) if (d.zoneKey) assert.doesNotMatch(zoneName(d.zoneKey, d.zone?.kind === "deep"), /zone$/, d.zoneKey);
+    linkReveal(run);
+  };
+  const covers = Object.keys(COVERAGES);
+  starterPlays().forEach((play, i) => covers.forEach((coverage, k) => {
+    check(runSandboxPlay(play, { ...SETUP, coverage, seed: 1000 + i * 31 + k * 7, recordTape: false }));
+  }));
+  const ladder = starterPlays().find((p) => p.id === "starter_hook_and_ladder");
+  for (const sit of REAL_SITUATIONS) for (let s = 0; s < 3; s++) for (const play of [sit.coach.play, ladder]) check(runSandboxPlay(play, { ...situationRunOptions(sit, 701 + s * 9973), recordTape: false }));
+  assert.ok(["td", "complete", "incomplete", "run"].every((k) => kinds.has(k)), [...kinds].join());
+
+  const run = runSandboxPlay(starterPlays()[0], { ...SETUP, seed: 3 });
+  assert.equal(coverageOver(run, { phase: "yac" }), true);
+  assert.equal(coverageOver(run, { phase: "air" }), false);
+  const way = { steps: [{ actor: { id: "a", label: "X" }, to: { label: "H" } }], cursor: 0, log: [], caught: true };
+  assert.deepEqual(whatHeSaw({ way }, { carrierId: "a", td: true }), []);
+  assert.match(whatHeSaw({ way }, { carrierId: "a", oob: true })[0][1], /went out of bounds/);
 });
