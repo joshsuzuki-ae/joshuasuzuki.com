@@ -1,6 +1,6 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
-import { stepsAt, stepLegs, turnStride, throwBase, plantFeet } from "./player-steps.js";
+import { cycleAt, stepLegs, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead } from "./motion.js";
 
 export { FALL };
@@ -268,16 +268,16 @@ function arms(to, from) {
 // `right` to his right about his hips, and turned `turn` to bring his
 // right shoulder forward: as rig.js leans and twists a pose.
 function lean(P, fwd, right, turn) {
-  const [cf, sf, cr, sr, ct, st] = [Math.cos(fwd), Math.sin(fwd), Math.cos(right), Math.sin(right), Math.cos(turn), Math.sin(turn)];
-  const [f0, r0, z0] = [P[PELVIS * 3], P[PELVIS * 3 + 1], P[PELVIS * 3 + 2]];
-  for (const i of UPPER) {
-    let f = P[i * 3] - f0;
-    let r = P[i * 3 + 1] - r0;
-    let z = P[i * 3 + 2] - z0;
-    [f, r] = [f * ct + r * st, -f * st + r * ct];
-    [f, z] = [f * cf + z * sf, -f * sf + z * cf];
-    [r, z] = [r * cr + z * sr, -r * sr + z * cr];
-    [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]] = [f0 + f, r0 + r, z0 + z];
+  const cf = Math.cos(fwd), sf = Math.sin(fwd), cr = Math.cos(right), sr = Math.sin(right), ct = Math.cos(turn), st = Math.sin(turn);
+  const f0 = P[PELVIS * 3], r0 = P[PELVIS * 3 + 1], z0 = P[PELVIS * 3 + 2];
+  for (let n = 0; n < UPPER.length; n++) {
+    const i = UPPER[n] * 3;
+    const f = P[i] - f0, r = P[i + 1] - r0, z = P[i + 2] - z0;
+    const f1 = f * ct + r * st, r1 = -f * st + r * ct;
+    const f2 = f1 * cf + z * sf, z1 = -f1 * sf + z * cf;
+    P[i] = f0 + f2;
+    P[i + 1] = r0 + (r1 * cr + z1 * sr);
+    P[i + 2] = z0 + (-r1 * sr + z1 * cr);
   }
   return P;
 }
@@ -358,6 +358,11 @@ const unit = (v) => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const subInto = (o, a, b) => {
+  o[0] = a[0] - b[0];
+  o[1] = a[1] - b[1];
+  o[2] = a[2] - b[2];
+};
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const along = (a, d, l) => [a[0] + d[0] * l, a[1] + d[1] * l, a[2] + d[2] * l];
 // `v` with what lies along unit `n` taken out.
@@ -419,15 +424,27 @@ export function place(P, x, y, face, k, build) {
   const cf = Math.cos(face);
   const sf = Math.sin(face);
   const W = (i) => [x + (P[i * 3] * cf + P[i * 3 + 1] * sf) * k, y + (P[i * 3] * sf - P[i * 3 + 1] * cf) * k, P[i * 3 + 2] * k];
+  // From point a to point b, on the field.
+  const D = (b, a) => {
+    const f = (P[b * 3] - P[a * 3]) * k, r = (P[b * 3 + 1] - P[a * 3 + 1]) * k;
+    return [f * cf + r * sf, f * sf - r * cf, (P[b * 3 + 2] - P[a * 3 + 2]) * k];
+  };
+  // A bone `l` long from `o`, the way point b is from point a.
+  const bone = (o, b, a, l) => {
+    const f = P[b * 3] - P[a * 3], r = P[b * 3 + 1] - P[a * 3 + 1];
+    const dx = (f * cf + r * sf) * k, dy = (f * sf - r * cf) * k, dz = (P[b * 3 + 2] - P[a * 3 + 2]) * k;
+    const n = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    return [o[0] + (dx / n) * l, o[1] + (dy / n) * l, o[2] + (dz / n) * l];
+  };
   const pelvis = W(PELVIS);
-  const T = unit(sub(W(CHEST), pelvis));
-  const hipRight = unit(sub(W(R_HIP), W(L_HIP)));
-  const right = square(sub(W(R_SH), W(L_SH)), T);
+  const T = unit(D(CHEST, PELVIS));
+  const hipRight = unit(D(R_HIP, L_HIP));
+  const right = square(D(R_SH, L_SH), T);
   const chest = along(pelvis, T, DIM.torso * k);
   const neck = along(chest, T, DIM.neck * k);
-  const headUp = unit(sub(W(HEAD_TOP), W(HEAD)));
+  const headUp = unit(D(HEAD_TOP, HEAD));
   const head = along(neck, headUp, DIM.head * k);
-  const headFwd = square(sub(W(HEAD_FRONT), W(HEAD)), headUp);
+  const headFwd = square(D(HEAD_FRONT, HEAD), headUp);
   const J = { pelvis, chest, neck, head, headUp, headFwd, spine: T, right, hipRight, legs: [], arms: [], k };
   const hipW = DIM.hipHalf * (0.9 + build.w * 0.1) * k;
   const shW = DIM.shHalf * build.w * k;
@@ -437,22 +454,34 @@ export function place(P, x, y, face, k, build) {
     const side = s ? 1 : -1;
     const b = s ? R_HIP : L_HIP;
     const hip = [pelvis[0] + hipRight[0] * side * hipW, pelvis[1] + hipRight[1] * side * hipW, pelvis[2] - 0.02 * k];
-    const knee = along(hip, unit(sub(W(b + 1), W(b))), DIM.thigh * k);
-    const ankle = along(knee, unit(sub(W(b + 2), W(b + 1))), DIM.shin * k);
-    const toe = along(ankle, unit(sub(W(b + 3), W(b + 2))), 0.16 * k);
+    const knee = bone(hip, b + 1, b, DIM.thigh * k);
+    const ankle = bone(knee, b + 2, b + 1, DIM.shin * k);
+    const toe = bone(ankle, b + 3, b + 2, 0.16 * k);
     J.legs.push({ hip, knee, ankle, toe });
     low = Math.min(low, ankle[2]);
     was = Math.min(was, P[(b + 2) * 3 + 2] * k);
     const a = s ? R_SH : L_SH;
     const sh = [chest[0] + right[0] * side * shW - T[0] * 0.03 * k, chest[1] + right[1] * side * shW - T[1] * 0.03 * k, chest[2] + right[2] * side * shW - T[2] * 0.03 * k];
-    const elbow = along(sh, unit(sub(W(a + 1), W(a))), DIM.upperArm * k);
-    const hand = along(elbow, unit(sub(W(a + 2), W(a + 1))), DIM.foreArm * k);
+    const elbow = bone(sh, a + 1, a, DIM.upperArm * k);
+    const hand = bone(elbow, a + 2, a + 1, DIM.foreArm * k);
     J.arms.push({ sh, elbow, hand });
   }
   const dz = Math.max(was, 0.05 * k) - low;
-  for (const p of [pelvis, chest, neck, head]) p[2] += dz;
-  for (const L of J.legs) for (const p of [L.hip, L.knee, L.ankle, L.toe]) p[2] = Math.max(0.03 * k, p[2] + dz);
-  for (const A of J.arms) for (const p of [A.sh, A.elbow, A.hand]) p[2] = Math.max(0.03 * k, p[2] + dz);
+  pelvis[2] += dz;
+  chest[2] += dz;
+  neck[2] += dz;
+  head[2] += dz;
+  const floor = 0.03 * k;
+  for (let s = 0; s < 2; s++) {
+    const L = J.legs[s], A = J.arms[s];
+    L.hip[2] = Math.max(floor, L.hip[2] + dz);
+    L.knee[2] = Math.max(floor, L.knee[2] + dz);
+    L.ankle[2] = Math.max(floor, L.ankle[2] + dz);
+    L.toe[2] = Math.max(floor, L.toe[2] + dz);
+    A.sh[2] = Math.max(floor, A.sh[2] + dz);
+    A.elbow[2] = Math.max(floor, A.elbow[2] + dz);
+    A.hand[2] = Math.max(floor, A.hand[2] + dz);
+  }
   return J;
 }
 
@@ -683,8 +712,8 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
     const wantA = Math.atan2(ca * 0.6 + (f.ty / tl) * 0.4 + sa * out, -sa * 0.6 + (f.tx / tl) * 0.4 + ca * out);
     f.bend = f.bend === undefined ? wantA : f.bend + clamp(angleDiff(wantA, f.bend), -KNEE_TURNS * dt, KNEE_TURNS * dt);
     const pole = [L.hip[0] + Math.cos(f.bend) * k, L.hip[1] + Math.sin(f.bend) * k, L.hip[2] + 0.1 * k];
-    const hint = [0, 1, 2].map((n) => L.knee[n] + (pole[n] - L.knee[n]) * F.hold);
-    const [mid, got] = jointed(L.hip, to, hint, DIM.thigh * k, DIM.shin * k);
+    for (let n = 0; n < 3; n++) pole[n] = L.knee[n] + (pole[n] - L.knee[n]) * F.hold;
+    const [mid, got] = jointed(L.hip, to, pole, DIM.thigh * k, DIM.shin * k);
     L.toe = [got[0] + w[2] + (f.tx - w[2]) * F.hold, got[1] + w[3] + (f.ty - w[3]) * F.hold, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
     [L.knee, L.ankle] = [mid, got];
   }
@@ -1219,15 +1248,15 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0, clock: 0, turnedAt: -9, way: 0, stepped: "", onSteps: false, bank: 0, met: null, plant: null };
       recs.set(p.id, r);
     }
     const wall = clamp(now - r.t, 0, 0.1);
     // (On the play's clock while it runs: a held frame holds every blend.)
     const clocked = onPlayClock(ctx);
-    const dt = animDt(ctx, wall);
+    const dt = !clocked ? wall : state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1);
     const ahead = playLead(ctx);
-    r.clock = (r.clock || 0) + dt;
+    r.clock += dt;
     const moved = Math.hypot(it.x - r.x, it.y - r.y);
     const jump = moved > 1.5 || ctx.snap;
     r.t = now;
@@ -1540,22 +1569,21 @@ export function createCaptured(lib) {
         let L;
         // (How much of his legs is the pushing take's: a man driving another.)
         let driven = 0;
-        // (Which way he goes against his facing, eased.)
-        const fresh = jump || !r.way || r.stepped !== g;
-        if (speed > 0.3) {
-          const ang = Math.atan2(-dR, dF);
-          r.way = fresh ? [ang] : [r.way[0] + angleDiff(ang, r.way[0]) * (1 - Math.exp(-dt * 14))];
-        } else if (!r.way) r.way = [0];
-        r.stepped = g;
-        const way = r.way[0];
         const own = ctx.eyes !== p.id && !close && !pose.walks && !pose.beaten && !TRENCH_MEN[p.pos] && state.phase !== "presnap" && (state.phase !== "dead" || !!ctx.replay);
+        // (Which way he goes against his facing, eased.)
+        if (own && speed > 0.3) {
+          const ang = Math.atan2(-dR, dF);
+          r.way = jump || r.stepped !== g ? ang : r.way + angleDiff(ang, r.way) * (1 - Math.exp(-dt * 14));
+        }
+        r.stepped = own ? g : "";
+        const way = r.way;
         if (g !== "fwd" && own) {
           const style = kind === "pocket" ? "drop" : g === "backLow" ? "pedal" : g === "back" ? "back" : "side";
           const sp = r.sp / k;
-          if (!jump) r.ph += moved / k / stepsAt(style, sp).cycle;
+          if (!jump) r.ph += moved / k / cycleAt(style, sp);
           L = sample(g, r.ph * clips[g].seconds, B);
           const open = style === "drop" ? DROP_OPENS * smooth(0.2, -0.6, Math.cos(way)) : 0;
-          stepLegs(L, style, r.ph, sp, [Math.cos(way), -Math.sin(way)], build, open);
+          stepLegs(L, style, r.ph, sp, way, build, open);
           stepped = true;
         } else if (g !== "fwd") {
           L = step(r, g, moved, scale, jump, B);
@@ -1622,7 +1650,8 @@ export function createCaptured(lib) {
         }
         // (Into a cut, a free runner banks as the pose asks.)
         const bank = own && g === "fwd" && !HELD[kind] && kind !== "catch" ? clamp((pose.roll || 0) * BANKS, -0.22, 0.22) : 0;
-        r.bank = jump ? bank : (r.bank || 0) + (bank - (r.bank || 0)) * (1 - Math.exp(-dt * 10));
+        if (jump) r.bank = bank;
+        else if (bank !== r.bank) r.bank += (bank - r.bank) * (1 - Math.exp(-dt * 10));
         if (Math.abs(r.bank) > 1e-3) lean(L, 0, r.bank, 0);
         mix(P, L, w);
         const kbMix = riseLow > 0 ? riseLow * 4 * w * (1 - w) : 0;
@@ -1891,11 +1920,11 @@ export function createCaptured(lib) {
     } else if (!meet) r.met = null;
     if (jump) r.plant = null;
     const runs = state.phase !== "dead" && state.phase !== "presnap";
-    const plants = runs && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && r.rise < 0 && /^(free|held):/.test(key) && r.sp > 1.5 && !(pose.rise < 1);
+    const plants = runs && r.sp > 1.5 && r.rise < 0 && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && !(pose.rise < 1) && (key.startsWith("free:") || key.startsWith("held:"));
     if (plants || r.plant) {
       if (!r.plant) r.plant = [];
-      plantFeet(J, r.plant, plants, runs ? dt : dt * 2, jointed);
-      if (!plants && r.plant.every((f) => Math.abs(f.ox) + Math.abs(f.oy) < 1e-3)) r.plant = null;
+      plantFeet(J, r.plant, plants, runs ? dt : dt * 2);
+      if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw", clocked);
     if (!rel) return J;
@@ -2417,14 +2446,36 @@ export function createCaptured(lib) {
     for (let i = 0; i < rushers.length; i++) processOne(rushers[i], true);
     for (let i = 0; i < rest.length; i++) processOne(rest[i], false);
     if (live)
-      for (const it of list)
-        if (it.J && !handState.has(it.p.id)) lastHands.set(it.p.id, { t: now, rel: it.J.arms.map((a) => sub(a.hand, a.sh)), el: it.J.arms.map((a) => sub(a.elbow, a.sh)) });
-    if (onPlayClock(ctx))
-      for (const group of [blockers, rushers, rest])
-        for (const it of group) {
-          const st = handState.get(it.p.id);
-          if (st) st.kept = it.J.arms.map((a) => [sub(a.elbow, a.sh), sub(a.hand, a.sh)]);
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (!it.J || handState.has(it.p.id)) continue;
+        let was = lastHands.get(it.p.id);
+        if (!was) lastHands.set(it.p.id, (was = { t: 0, rel: [[0, 0, 0], [0, 0, 0]], el: [[0, 0, 0], [0, 0, 0]] }));
+        was.t = now;
+        for (let h = 0; h < 2; h++) {
+          const a = it.J.arms[h];
+          subInto(was.rel[h], a.hand, a.sh);
+          subInto(was.el[h], a.elbow, a.sh);
         }
+      }
+    if (onPlayClock(ctx)) {
+      keepArms(blockers);
+      keepArms(rushers);
+      keepArms(rest);
+    }
+  }
+  function keepArms(group) {
+    for (let i = 0; i < group.length; i++) {
+      const it = group[i];
+      const st = handState.get(it.p.id);
+      if (!st) continue;
+      if (!st.kept) st.kept = [[[0, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 0, 0]]];
+      for (let h = 0; h < 2; h++) {
+        const a = it.J.arms[h];
+        subInto(st.kept[h][0], a.elbow, a.sh);
+        subInto(st.kept[h][1], a.hand, a.sh);
+      }
+    }
   }
 
   // made(id): what the man was made of on his last frame (for tests and

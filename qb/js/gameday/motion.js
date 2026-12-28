@@ -5637,7 +5637,9 @@ const LOOK_GOES = 12;
 // tape holds there.
 export function onPlayClock(ctx) {
   const s = ctx.state;
-  return ctx.playDt !== undefined && !!s && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && !!s.tapeHeld)) && (!ctx.replay || !!s.tape);
+  if (ctx.playDt === undefined || !s || (ctx.replay && !s.tape)) return false;
+  const ph = s.phase;
+  return ph === "live" || ph === "air" || ph === "yac" || (ph === "dead" && s.tapeHeld === true);
 }
 // Seconds of easing since the last frame, given `wall` seconds of the
 // picture's clock. (After the whistle the scene gives a tape the picture's
@@ -5674,15 +5676,16 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, faceV: 0, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, wasEng: false, jolt: null, handV: [[0, 0, 0], [0, 0, 0]] };
+        r = { t: now, x: px, y: py, facing: f, face: f, faceV: 0, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, wasEng: false, jolt: null, handV: [[0, 0, 0], [0, 0, 0]], beatAt: undefined };
         recs.set(p, r);
       }
       const wall = clamp(now - r.t, 0, 0.1);
-      const dt = animDt(ctx, wall);
+      const clocked = onPlayClock(ctx);
+      const dt = !clocked ? wall : ctx.state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1);
       // (The beat of a set man: the picture's clock, less what the play
       // has stood still or been slowed for.)
       if (ctx.state.phase === "presnap") r.beatAt = undefined;
-      else if (onPlayClock(ctx) || r.beatAt !== undefined) r.beatAt = (r.beatAt ?? r.t) + dt;
+      else if (clocked || r.beatAt !== undefined) r.beatAt = (r.beatAt ?? r.t) + dt;
       // The step the simulation puts a receiver on the ball is not ground
       // he ran: it doesn't count as a stride, or as a cut to a new shot.
       const moved = Math.max(0, Math.hypot(px - r.x, py - r.y) - catchHop(ctx.state, p, r));
@@ -5799,7 +5802,7 @@ export function createMotion() {
       } else {
         const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
         r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
-        if (dt > 0 || !onPlayClock(ctx)) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
+        if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       }
       // Track trench contact onset for the trunk impact jolt (carry-in on the
       // rusher, rock-back and quarter-second recovery on the blocker).
@@ -5957,7 +5960,7 @@ export function createMotion() {
         } else {
           if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
           else toward(c.hands[i], T.hands[i], b, arm);
-          if (dt > 0 || !onPlayClock(ctx)) r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
+          if (dt > 0 || !clocked) r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
         }
       }
       c.kind = T.kind;

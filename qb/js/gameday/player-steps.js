@@ -33,43 +33,43 @@ const STYLES = {
   drop: { hips: 0.955, wide: 0.15, cycle: [1.05, 0.3], down: [0.55, 0.36], most: 0.62, lift: [0.09, 0.15], bob: 0.012, ahead: 0 },
 };
 
-// How a style is stepped at `sp` yards a second (of his size).
-export function stepsAt(style, sp) {
+// Ground a cycle of a style covers at `sp` yards a second (of his size).
+export function cycleAt(style, sp) {
   const S = STYLES[style];
-  const q = smooth(1, 4.5, sp);
-  const cycle = Math.min(2.8, S.cycle[0] + S.cycle[1] * sp);
-  const down = Math.min(S.down[0] + (S.down[1] - S.down[0]) * q, S.most / cycle);
-  return { cycle, down, lift: S.lift[0] + (S.lift[1] - S.lift[0]) * q };
+  return Math.min(2.8, S.cycle[0] + S.cycle[1] * sp);
 }
 
-// One leg of the points: hip, ankle and the way the knee bends.
-function legTo(P, i, hip, ankle, pole, toeYaw, pitch) {
+// One leg of the points: hip (hf, hr, hz), ankle (af, ar, az) and the way
+// the knee bends (qf, qr, qz).
+function legTo(P, i, hf, hr, hz, af, ar, az, qf, qr, qz, toeYaw, pitch) {
   const b = i ? 10 : 6;
-  let dx = ankle[0] - hip[0];
-  let dy = ankle[1] - hip[1];
-  let dz = ankle[2] - hip[2];
-  const far = Math.hypot(dx, dy, dz) || 1e-6;
+  let dx = af - hf;
+  let dy = ar - hr;
+  let dz = az - hz;
+  const far = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
   const d = clamp(far, 0.2, LEG - 0.004);
   dx /= far;
   dy /= far;
   dz /= far;
   const on = (DIM.thigh * DIM.thigh - DIM.shin * DIM.shin + d * d) / (2 * d);
   const out = Math.sqrt(Math.max(0, DIM.thigh * DIM.thigh - on * on));
-  const dot = pole[0] * dx + pole[1] * dy + pole[2] * dz;
-  let px = pole[0] - dx * dot;
-  let py = pole[1] - dy * dot;
-  let pz = pole[2] - dz * dot;
-  const pl = Math.hypot(px, py, pz) || 1;
+  const dot = qf * dx + qr * dy + qz * dz;
+  let px = qf - dx * dot;
+  let py = qr - dy * dot;
+  let pz = qz - dz * dot;
+  const pl = Math.sqrt(px * px + py * py + pz * pz) || 1;
   px /= pl;
   py /= pl;
   pz /= pl;
-  const a = [hip[0] + dx * d, hip[1] + dy * d, hip[2] + dz * d];
-  set(P, b, hip[0], hip[1], hip[2]);
-  set(P, b + 1, hip[0] + dx * on + px * out, hip[1] + dy * on + py * out, hip[2] + dz * on + pz * out);
-  set(P, b + 2, a[0], a[1], a[2]);
+  const f = hf + dx * d;
+  const r = hr + dy * d;
+  const z = hz + dz * d;
+  set(P, b, hf, hr, hz);
+  set(P, b + 1, hf + dx * on + px * out, hr + dy * on + py * out, hz + dz * on + pz * out);
+  set(P, b + 2, f, r, z);
   // (toeYaw: radians to his left.)
   const c = Math.cos(pitch) * 0.16;
-  set(P, b + 3, a[0] + Math.cos(toeYaw) * c, a[1] - Math.sin(toeYaw) * c, a[2] - Math.sin(pitch) * 0.16);
+  set(P, b + 3, f + Math.cos(toeYaw) * c, r - Math.sin(toeYaw) * c, z - Math.sin(pitch) * 0.16);
 }
 
 // Moves the trunk so that the hips are drawn at height `z` (place() hangs
@@ -77,26 +77,32 @@ function legTo(P, i, hip, ankle, pole, toeYaw, pitch) {
 function seat(P, z) {
   const dz = z - P[2];
   P[2] = z;
-  for (const i of UPPER) P[i * 3 + 2] += dz;
+  for (let n = 0; n < UPPER.length; n++) P[UPPER[n] * 3 + 2] += dz;
 }
 
-// Puts stepping legs under the trunk of P. ph: cycles gone. way: [forward,
-// right] unit direction of travel. open: radians his hips are turned to his
+const FEET = [new Float64Array(4), new Float64Array(4)];
+
+// Puts stepping legs under the trunk of P. ph: cycles gone. way: radians
+// to his left that he travels. open: radians his hips are turned to his
 // left.
 export function stepLegs(P, style, ph, sp, way, build, open = 0) {
   const S = STYLES[style];
+  const wf = Math.cos(way);
+  const wr = -Math.sin(way);
   const c = Math.cos(open);
   const s = Math.sin(open);
   const hipW = DIM.hipHalf * (0.9 + build.w * 0.1);
+  const q = smooth(1, 4.5, sp);
+  const cycle = cycleAt(style, sp);
+  const lift = S.lift[0] + (S.lift[1] - S.lift[0]) * q;
   // (Going across his hips a foot travels less, and his base is never so
   // narrow that the feet meet.)
-  const lateral = Math.abs(way[0] * s + way[1] * c);
-  const at = stepsAt(style, sp);
-  const { cycle, lift } = at;
-  const down = Math.min(at.down, 0.56 / Math.max(1e-3, cycle * lateral));
+  const lateral = Math.abs(wf * s + wr * c);
+  const down = Math.min(S.down[0] + (S.down[1] - S.down[0]) * q, S.most / cycle, 0.56 / Math.max(1e-3, cycle * lateral));
   const half = (cycle * down) / 2;
   const wide = Math.max(S.wide, half * lateral + 0.07);
-  const feet = [];
+  let z = S.hips + S.bob * Math.cos(4 * Math.PI * (ph - down - (1 - down) / 2));
+  const reach = LEG * 0.985;
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
     const u = (((ph + i * 0.5) % 1) + 1) % 1;
@@ -112,28 +118,28 @@ export function stepLegs(P, style, ph, sp, way, build, open = 0) {
       // travels only once it is up.)
       const m = -0.6 * cycle * (1 - down);
       const e = t * t * (3 - 2 * t);
+      const arc = Math.sin(Math.PI * t);
       along = -half + 2 * half * e + m * t * (1 - t) * (1 - 2 * t);
-      up = lift * Math.pow(Math.sin(Math.PI * t), 0.7);
-      pitch += 0.25 * (1 - t) + 0.3 * Math.sin(Math.PI * t);
+      up = lift * Math.pow(arc, 0.7);
+      pitch += 0.25 * (1 - t) + 0.3 * arc;
     }
-    const bf = S.ahead;
+    const F = FEET[i];
     const br = side * wide;
-    feet.push({ f: bf * c + br * s + way[0] * along, r: -bf * s + br * c + way[1] * along, z: DIM.ankleZ + up, pitch, side });
-  }
-  let z = S.hips + S.bob * Math.cos(4 * Math.PI * (ph - down - (1 - down) / 2));
-  const hipAt = (side) => [P[0] + side * hipW * s, P[1] + side * hipW * c];
-  for (const F of feet) {
-    const [hf, hr] = hipAt(F.side);
-    const flat = Math.hypot(F.f - hf, F.r - hr);
-    const reach = LEG * 0.985;
-    z = Math.min(z, F.z + 0.02 + Math.sqrt(Math.max(0.2, reach * reach - flat * flat)));
+    F[0] = S.ahead * c + br * s + wf * along;
+    F[1] = -S.ahead * s + br * c + wr * along;
+    F[2] = DIM.ankleZ + up;
+    F[3] = pitch;
+    const df = F[0] - (P[0] + side * hipW * s);
+    const dr = F[1] - (P[1] + side * hipW * c);
+    z = Math.min(z, F[2] + 0.02 + Math.sqrt(Math.max(0.2, reach * reach - (df * df + dr * dr))));
   }
   seat(P, z);
-  feet.forEach((F, i) => {
-    const [hf, hr] = hipAt(F.side);
-    const out = F.side * (style === "side" ? 0.35 : 0.18);
-    legTo(P, i, [hf, hr, z - 0.02], [F.f, F.r, F.z], [c + out * s, -s + out * c, 0.15], open - F.side * 0.15, F.pitch);
-  });
+  for (let i = 0; i < 2; i++) {
+    const F = FEET[i];
+    const side = i ? 1 : -1;
+    const out = side * (style === "side" ? 0.35 : 0.18);
+    legTo(P, i, P[0] + side * hipW * s, P[1] + side * hipW * c, z - 0.02, F[0], F[1], F[2], c + out * s, -s + out * c, 0.15, open - side * 0.15, F[3]);
+  }
   return P;
 }
 
@@ -143,17 +149,17 @@ export function turnStride(P, a) {
   if (Math.abs(a) < 1e-3) return P;
   const c = Math.cos(a);
   const s = Math.sin(a);
-  for (const b of [6, 10]) {
-    const tf = P[(b + 3) * 3] - P[(b + 2) * 3];
-    const tr = P[(b + 3) * 3 + 1] - P[(b + 2) * 3 + 1];
-    for (const i of [b + 1, b + 2]) {
-      const f = P[i * 3] - P[b * 3];
-      const r = P[i * 3 + 1] - P[b * 3 + 1];
-      P[i * 3] = P[b * 3] + f * c + r * s;
-      P[i * 3 + 1] = P[b * 3 + 1] - f * s + r * c;
+  for (let b = 18; b <= 30; b += 12) {
+    const tf = P[b + 9] - P[b + 6];
+    const tr = P[b + 10] - P[b + 7];
+    for (let i = b + 3; i <= b + 6; i += 3) {
+      const f = P[i] - P[b];
+      const r = P[i + 1] - P[b + 1];
+      P[i] = P[b] + f * c + r * s;
+      P[i + 1] = P[b + 1] - f * s + r * c;
     }
-    P[(b + 3) * 3] = P[(b + 2) * 3] + tf;
-    P[(b + 3) * 3 + 1] = P[(b + 2) * 3 + 1] + tr;
+    P[b + 9] = P[b + 6] + tf;
+    P[b + 10] = P[b + 7] + tr;
   }
   return P;
 }
@@ -192,40 +198,63 @@ export function throwBase(P, t, build) {
   [front, back].forEach((F, i) => {
     const side = i ? 1 : -1;
     const yaw = i ? -1.0 + 0.9 * through : -0.15;
-    legTo(P, i, [P[0] + side * hipW * s, P[1] + side * hipW * c, z - 0.02], F, [c, -s + side * 0.15, 0.15], yaw, i ? 0.32 + 0.55 * shift * (1 - 0.6 * through) : 0.32);
+    legTo(P, i, P[0] + side * hipW * s, P[1] + side * hipW * c, z - 0.02, F[0], F[1], F[2], c, -s + side * 0.15, 0.15, yaw, i ? 0.32 + 0.55 * shift * (1 - 0.6 * through) : 0.32);
   });
   return P;
 }
 
 // A runner's foot that is down stays where it came down, for as long as
-// that is near where his stride has it. `st` is kept per man; `solve(hip,
-// ankle, knee, l1, l2)` bends the leg.
+// that is near where his stride has it. `st` is kept per man.
 const PLANT = { on: 0.1, off: 0.125, most: 0.22, lets: 14 };
-export function plantFeet(J, st, on, dt, solve) {
+export function plantFeet(J, st, on, dt) {
   const k = J.k;
+  const l1 = DIM.thigh * k;
+  const l2 = DIM.shin * k;
   for (let i = 0; i < 2; i++) {
     const L = J.legs[i];
+    const A = L.ankle, H = L.hip, K = L.knee;
     const F = st[i] || (st[i] = { held: false, x: 0, y: 0, ox: 0, oy: 0 });
-    const z = L.ankle[2] / k;
+    const z = A[2] / k;
     if (F.held) {
-      const ox = F.x - L.ankle[0];
-      const oy = F.y - L.ankle[1];
-      const far = Math.hypot(L.hip[0] - F.x, L.hip[1] - F.y, L.hip[2] - L.ankle[2]);
-      if (!on || z > PLANT.off || Math.hypot(ox, oy) > PLANT.most * k || far > (LEG - 0.005) * k) F.held = false;
-      else [F.ox, F.oy] = [ox, oy];
+      const ox = F.x - A[0];
+      const oy = F.y - A[1];
+      const hx = H[0] - F.x, hy = H[1] - F.y, hz = H[2] - A[2];
+      const most = PLANT.most * k, far = (LEG - 0.005) * k;
+      if (!on || z > PLANT.off || ox * ox + oy * oy > most * most || hx * hx + hy * hy + hz * hz > far * far) F.held = false;
+      else {
+        F.ox = ox;
+        F.oy = oy;
+      }
     } else {
-      const keep = Math.exp(-dt * PLANT.lets);
-      F.ox *= keep;
-      F.oy *= keep;
+      if (F.ox !== 0 || F.oy !== 0) {
+        const keep = Math.exp(-dt * PLANT.lets);
+        F.ox *= keep;
+        F.oy *= keep;
+      }
       if (on && dt > 0 && z < PLANT.on) {
         F.held = true;
-        F.x = L.ankle[0] + F.ox;
-        F.y = L.ankle[1] + F.oy;
+        F.x = A[0] + F.ox;
+        F.y = A[1] + F.oy;
       }
     }
     if (Math.abs(F.ox) + Math.abs(F.oy) < 1e-4) continue;
-    const [mid, got] = solve(L.hip, [L.ankle[0] + F.ox, L.ankle[1] + F.oy, L.ankle[2]], L.knee, DIM.thigh * k, DIM.shin * k);
-    L.toe = [L.toe[0] + got[0] - L.ankle[0], L.toe[1] + got[1] - L.ankle[1], Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
-    [L.knee, L.ankle] = [mid, got];
+    // The leg bent to the held spot, the knee on the side it was.
+    let ux = A[0] + F.ox - H[0], uy = A[1] + F.oy - H[1], uz = A[2] - H[2];
+    const far = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1e-6;
+    const d = clamp(far, Math.abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4);
+    ux /= far;
+    uy /= far;
+    uz /= far;
+    const mx = K[0] - H[0], my = K[1] - H[1], mz = K[2] - H[2];
+    const dot = mx * ux + my * uy + mz * uz;
+    const nx = mx - ux * dot, ny = my - uy * dot, nz = mz - uz * dot;
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (nl < 1e-5) continue;
+    const mid = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const out = Math.sqrt(Math.max(0, l1 * l1 - mid * mid)) / nl;
+    const gx = H[0] + ux * d, gy = H[1] + uy * d, gz = H[2] + uz * d;
+    L.toe = [L.toe[0] + gx - A[0], L.toe[1] + gy - A[1], Math.max(0.03 * k, L.toe[2] + gz - A[2])];
+    L.knee = [H[0] + ux * mid + nx * out, H[1] + uy * mid + ny * out, H[2] + uz * mid + nz * out];
+    L.ankle = [gx, gy, gz];
   }
 }
