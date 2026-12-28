@@ -641,10 +641,138 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
     return;
   }
   const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
-  const h = cell * 0.8;
-  const w = h * 0.58;
-  const gap = w * 0.16;
+  const h = cell * 0.72;
+  // (Two digits are set a little narrower, to stay on his back.)
+  const w = h * (digits.length > 1 ? 0.48 : 0.54);
+  const gap = w * (digits.length > 1 ? 0.18 : 0.22);
   const total = digits.length * w + (digits.length - 1) * gap;
+  // A varsity numeral: heavy strokes with cut corners, slab feet and the
+  // diagonals a seven-segment figure lacks. Each stroke is a polygon in the
+  // digit's box (y up), all wound the same way so one fill joins them.
+  const numeral = (d, pad) => {
+    const T = w * 0.27;
+    const B = h * 0.17;
+    const C = T * 0.62;
+    const mid = h * 0.5 - B * 0.5;
+    const parts = [];
+    const poly = (...pts) => {
+      const out = [];
+      for (let i = 0; i < pts.length; i += 2) {
+        const k = out.length;
+        if (k && Math.abs(out[k - 2] - pts[i]) < 1e-6 && Math.abs(out[k - 1] - pts[i + 1]) < 1e-6) continue;
+        out.push(pts[i], pts[i + 1]);
+      }
+      const k = out.length;
+      if (k > 2 && Math.abs(out[0] - out[k - 2]) < 1e-6 && Math.abs(out[1] - out[k - 1]) < 1e-6) out.length = k - 2;
+      parts.push(out);
+    };
+    const box = (x0, y0, x1, y1) => poly(x0, y0, x1, y0, x1, y1, x0, y1);
+    // A stroke from (ax, ay) to (bx, by), `t` thick, cut level at its ends.
+    const slant = (ax, ay, bx, by, t) => {
+      const half = (t * 0.5 * Math.hypot(bx - ax, by - ay)) / Math.abs(by - ay);
+      poly(ax - half, ay, ax + half, ay, bx + half, by, bx - half, by);
+    };
+    // The bars of a box, with the outer corners cut where asked.
+    const top = (cl, cr) => poly(0, h - B, w, h - B, w, h - (cr ? C : 0), w - (cr ? C : 0), h, cl ? C : 0, h, 0, h - (cl ? C : 0));
+    const bot = (cl, cr) => poly(cl ? C : 0, 0, w - (cr ? C : 0), 0, w, cr ? C : 0, w, B, 0, B, 0, cl ? C : 0);
+    const left = (y0, y1, cb, ct) => poly(0, y0 + (cb ? C : 0), cb ? C : 0, y0, T, y0, T, y1, ct ? C : 0, y1, 0, y1 - (ct ? C : 0));
+    const right = (y0, y1, cb, ct) => poly(w - T, y0, w - (cb ? C : 0), y0, w, y0 + (cb ? C : 0), w, y1 - (ct ? C : 0), w - (ct ? C : 0), y1, w - T, y1);
+    const bar = (y0) => box(T * 0.5, y0, w - T * 0.5, y0 + B);
+    // A slab foot or cap across the end of an upright.
+    const foot = (x, y, up) => box(x - T * 0.42, up ? y - B * 0.62 : y, x + T * 1.42, up ? y : y + B * 0.62);
+    // A short drop off the free end of a bar.
+    const drop = (x, y, down) => box(x, down ? y - B * 0.7 : y, x + T * 0.8, down ? y : y + B * 0.7);
+    switch (d) {
+      case 0:
+        top(1, 1); bot(1, 1); left(0, h, 1, 1); right(0, h, 1, 1);
+        break;
+      case 1: {
+        const x = w * 0.5 - T * 0.5;
+        poly(x, 0, x + T, 0, x + T, h, x + T * 0.35, h, x, h - C);
+        poly(x - T * 0.85, h - B * 1.9, x + T * 0.4, h - B * 1.2, x + T * 0.4, h, x - T * 0.85, h - B * 0.95);
+        foot(x, 0, false);
+        break;
+      }
+      case 2:
+        top(1, 1); right(h * 0.6, h, 0, 1); left(h - B * 1.75, h, 0, 1);
+        poly(0, B * 0.5, T * 1.25, B * 0.5, w, h * 0.6, w - T, h * 0.6 + B * 0.4);
+        bot(0, 0); drop(w - T * 0.8, B, false);
+        break;
+      case 3:
+        top(0, 1); drop(0, h - B, true); right(mid + B * 0.5, h, 1, 1);
+        box(w * 0.3, mid, w - T * 0.4, mid + B);
+        right(0, mid + B * 0.5, 1, 1); bot(1, 1); left(0, B * 1.75, 1, 0);
+        break;
+      case 4: {
+        const x = w * 0.56;
+        const y = h * 0.26;
+        box(x, 0, x + T, h);
+        slant(T * 0.5, y + B * 0.5, x + T * 0.45, h, T * 0.95);
+        box(0, y, w, y + B);
+        foot(x, 0, false);
+        break;
+      }
+      case 5:
+        top(0, 0); drop(w - T * 0.8, h - B, true); left(mid, h, 0, 0);
+        poly(0, mid + B * 0.2, w, mid + B * 0.2, w, mid + B * 1.2 - C, w - C, mid + B * 1.2, 0, mid + B * 1.2);
+        right(0, mid + B * 1.2, 1, 1); bot(1, 1); left(0, B * 1.75, 1, 0);
+        break;
+      case 6:
+        top(1, 1); right(h - B * 1.6, h, 0, 1); left(0, h, 1, 1);
+        poly(T * 0.5, mid, w, mid, w, mid + B - C, w - C, mid + B, T * 0.5, mid + B);
+        right(0, mid + B, 1, 1); bot(1, 1);
+        break;
+      case 7:
+        top(0, 0); drop(0, h - B, true);
+        poly(w * 0.2, 0, w * 0.2 + T * 1.1, 0, w, h - B, w - T * 1.15, h - B);
+        foot(w * 0.2 + T * 0.05, 0, false);
+        break;
+      case 8:
+        top(1, 1); bot(1, 1); left(mid + B * 0.5, h, 1, 1); right(mid + B * 0.5, h, 1, 1);
+        left(0, mid + B * 0.5, 1, 1); right(0, mid + B * 0.5, 1, 1); bar(mid);
+        break;
+      case 9:
+        top(1, 1); right(0, h, 1, 1); left(mid, h, 1, 1); bar(mid);
+        bot(1, 1); left(0, B * 1.6, 1, 0);
+        break;
+      default:
+        break;
+    }
+    ctx.beginPath();
+    for (const pts of parts) {
+      const m = pts.length / 2;
+      let area = 0;
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m;
+        area += pts[i * 2] * pts[j * 2 + 1] - pts[j * 2] * pts[i * 2 + 1];
+      }
+      if (Math.abs(area) < 1e-9) continue;
+      const at = (i) => {
+        const k = ((area > 0 ? i : m - 1 - i) % m + m) % m;
+        return [pts[k * 2], pts[k * 2 + 1]];
+      };
+      for (let i = 0; i < m; i++) {
+        let [x, y] = at(i);
+        if (pad > 0) {
+          // Grown outward along the corner's mitre.
+          const [ax, ay] = at(i - 1);
+          const [bx, by] = at(i + 1);
+          const l1 = Math.hypot(x - ax, y - ay) || 1;
+          const l2 = Math.hypot(bx - x, by - y) || 1;
+          const n1x = (y - ay) / l1, n1y = -(x - ax) / l1;
+          const n2x = (by - y) / l2, n2y = -(bx - x) / l2;
+          const dot = Math.max(0.35, 1 + n1x * n2x + n1y * n2y);
+          // (Never past the digit's own box and its outline.)
+          x = Math.max(-pad, Math.min(w + pad, x + ((n1x + n2x) / dot) * pad));
+          y = Math.max(-pad, Math.min(h + pad, y + ((n1y + n2y) / dot) * pad));
+        }
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+    ctx.fill();
+  };
   let x = cx + (cell - total) / 2;
   for (const d of digits) {
     ctx.save();
@@ -653,10 +781,10 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
     ctx.scale(1, -1);
     if (outline) {
       ctx.fillStyle = outline;
-      blockDigit(ctx, d, 0, 0, w, h, 0.295, w * outlineWeight);
+      numeral(d, w * outlineWeight);
     }
     ctx.fillStyle = fill;
-    blockDigit(ctx, d, 0, 0, w, h, 0.295, 0);
+    numeral(d, 0);
     ctx.restore();
     x += w + gap;
   }

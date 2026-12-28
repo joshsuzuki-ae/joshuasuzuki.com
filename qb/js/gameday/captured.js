@@ -229,7 +229,31 @@ function armOf(P) {
   return KEPT;
 }
 function armOn(to, kept, k) {
-  for (let i = 0; i < 9; i++) to[(R_SH + 1) * 3 + i] += (to[R_SH * 3 + (i % 3)] + kept[i] - to[(R_SH + 1) * 3 + i]) * k;
+  if (k >= 1) {
+    for (let i = 0; i < 9; i++) to[(R_SH + 1) * 3 + i] = to[R_SH * 3 + (i % 3)] + kept[i];
+    return to;
+  }
+  // (Each bone turns on an arc from one to the other: mixed straight
+  // across, an arm between the two was of nearly no length and its elbow
+  // swung round.)
+  const S = R_SH * 3;
+  let from = [to[S], to[S + 1], to[S + 2]];
+  let want = [0, 0, 0];
+  let at = from.slice();
+  for (let n = 0; n < 3; n++) {
+    const i = S + (n + 1) * 3;
+    const was = [to[i], to[i + 1], to[i + 2]];
+    const to2 = [kept[n * 3], kept[n * 3 + 1], kept[n * 3 + 2]];
+    const a = sub(was, from);
+    const b = sub(to2, want);
+    const la = Math.hypot(a[0], a[1], a[2]) || 1e-6;
+    const lb = Math.hypot(b[0], b[1], b[2]) || 1e-6;
+    const d = slerpDir([a[0] / la, a[1] / la, a[2] / la], [b[0] / lb, b[1] / lb, b[2] / lb], k, [0, 1, -0.5]);
+    at = along(at, d, la + (lb - la) * k);
+    [to[i], to[i + 1], to[i + 2]] = at;
+    from = was;
+    want = to2;
+  }
   return to;
 }
 // A defender's hand up for the ball (motion.js: pose.reach, how far up
@@ -566,7 +590,39 @@ function heldTo(J, was, x, y, dt, throwing) {
 // where the step began and where it lands, where the take had it from his
 // hips (along them and across) at each point of its stride] }.
 const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5, apart: 0.1, looks: 0.1, strides: [0.5, 1.3] };
-function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false } = {}) {
+// Which way a stepping leg's knee bends: the take's, kept within KNEE.most
+// radians of straight ahead of his hips, and turned from where it was at
+// no more than KNEE.turns radians a second.
+const KNEE = { most: 1.1, turns: 9 };
+function kneePole(f, L, to, a, k, dt, hold) {
+  const leg = unit(sub(to, L.hip));
+  const flat = (v) => {
+    const d = v[0] * leg[0] + v[1] * leg[1] + v[2] * leg[2];
+    return [v[0] - leg[0] * d, v[1] - leg[1] * d, v[2] - leg[2] * d];
+  };
+  // (a runs from his left hip to his right: ahead of him is a quarter turn on.)
+  const ahead = unit(flat([-Math.sin(a), Math.cos(a), 0.2]));
+  const off = flat(sub(L.knee, L.hip));
+  const far = Math.hypot(off[0], off[1], off[2]);
+  let want = far > 1e-4 ? [off[0] / far, off[1] / far, off[2] / far] : ahead;
+  // (A nearly straight leg says little about which way it bends.)
+  const sure = smooth(0.02 * k, 0.08 * k, far);
+  want = unit([ahead[0] + (want[0] - ahead[0]) * sure, ahead[1] + (want[1] - ahead[1]) * sure, ahead[2] + (want[2] - ahead[2]) * sure]);
+  const cosA = clamp(want[0] * ahead[0] + want[1] * ahead[1] + want[2] * ahead[2], -1, 1);
+  const ang = Math.acos(cosA);
+  if (ang > KNEE.most) want = slerpDir(ahead, want, KNEE.most / ang, leg);
+  if (f.pole) {
+    const was = unit(flat(f.pole));
+    const turn = Math.acos(clamp(was[0] * want[0] + was[1] * want[1] + was[2] * want[2], -1, 1));
+    const most = KNEE.turns * dt;
+    if (turn > most) want = slerpDir(was, want, most / turn, leg);
+  }
+  f.pole = want;
+  const raw = far > 1e-4 ? [off[0] / far, off[1] / far, off[2] / far] : want;
+  const n = unit([raw[0] + (want[0] - raw[0]) * hold, raw[1] + (want[1] - raw[1]) * hold, raw[2] + (want[2] - raw[2]) * hold]);
+  return along(L.hip, n, 0.3 * k);
+}
+function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, kneeDt = dt } = {}) {
   // (From the frame he sets: his feet are where they are. Not in protection
   // (strides: out in front of a screen, or run-blocking), his stride has
   // his legs once he goes faster than a man steps, and at once.)
@@ -672,10 +728,64 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
       if (f.t >= 1) f.t = -1;
     }
     const to = [w[0] + (f.x - w[0]) * F.hold, w[1] + (f.y - w[1]) * F.hold, L.ankle[2] + (DIM.ankleZ * k + up - L.ankle[2]) * F.hold];
-    const [mid, got] = jointed(L.hip, to, L.knee, DIM.thigh * k, DIM.shin * k);
+    // (The knee bends the way it was bending, turned toward where the take
+    // has it no faster than a knee turns: taken straight from the take, a
+    // change of take spun it round a planted foot.)
+    const pole = kneePole(f, L, to, a, k, kneeDt, F.hold);
+    const [mid, got] = jointed(L.hip, to, pole, DIM.thigh * k, DIM.shin * k);
     L.toe = [got[0] + w[2] + (f.tx - w[2]) * F.hold, got[1] + w[3] + (f.ty - w[3]) * F.hold, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
     [L.knee, L.ankle] = [mid, got];
   }
+}
+
+// A defender changing direction is part way from one take to another, and
+// the foot he stands on slid over the turf with him. A foot that is down
+// stays where it came down until the take lifts it or leaves it `far`
+// behind; let go, it comes back under the take in the air.
+const PLANT = { down: 0.112, up: 0.135, far: 0.22, back: 14 };
+function plantFeet(J, r, on, dt, jump) {
+  if (jump || (!on && !r.plant)) {
+    r.plant = null;
+    return;
+  }
+  const k = J.k;
+  if (!r.plant) r.plant = [0, 1].map(() => ({ at: null, off: [0, 0], spent: false }));
+  let any = false;
+  for (let i = 0; i < 2; i++) {
+    const L = J.legs[i];
+    const F = r.plant[i];
+    const z = L.ankle[2] / k;
+    const [ax, ay] = [L.ankle[0], L.ankle[1]];
+    if (dt > 0) {
+      if (z > PLANT.up) F.spent = false;
+      if (F.at && (!on || z > PLANT.up)) F.at = null;
+      if (!F.at && on && !F.spent && z < PLANT.down) F.at = [ax + F.off[0], ay + F.off[1]];
+      if (F.at) {
+        const ox = F.at[0] - ax;
+        const oy = F.at[1] - ay;
+        if (Math.hypot(ox, oy) > PLANT.far * k) {
+          F.at = null;
+          F.spent = true;
+        } else [F.off[0], F.off[1]] = [ox, oy];
+      }
+      if (!F.at) {
+        const e = Math.exp(-dt * PLANT.back);
+        F.off[0] *= e;
+        F.off[1] *= e;
+      }
+    }
+    const [ox, oy] = F.off;
+    const far = Math.hypot(ox, oy);
+    if (far < 1e-4) continue;
+    any = true;
+    // (Coming back to the take it is picked up off the turf.)
+    const lift = F.at ? 0 : Math.min(0.05 * k, far * 0.5);
+    const to = [ax + ox, ay + oy, L.ankle[2] + lift];
+    const [mid, got] = jointed(L.hip, to, L.knee, DIM.thigh * k, DIM.shin * k);
+    L.toe = [L.toe[0] + got[0] - ax, L.toe[1] + got[1] - ay, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
+    [L.knee, L.ankle] = [mid, got];
+  }
+  if (!on && !any) r.plant = null;
 }
 
 const STILL = { stand: 1, wait: 1 };
@@ -754,6 +864,63 @@ const TAKE_SWITCH = 0.16;
 const TUCK = [0.06, 0.3];
 const COCKED = 0.1;
 const FULL_REACH = 0.035;
+// Both hands to the ball he is about to catch: out in front of his chest
+// the way his shoulders are turned to it, toward where it comes down and
+// at its height, a ball's width apart. `at` is in his own space (forward,
+// right, up); `w` how much of the way there his hands are.
+const MEETS = { out: 0.36, far: 0.52, low: 0.75, high: 2.15, apart: 0.07 };
+function meetBall(J, at, turn, face, w) {
+  const k = J.k;
+  const a = face + turn;
+  const [ca, sa] = [Math.cos(a), Math.sin(a)];
+  const [cf, sf] = [Math.cos(face), Math.sin(face)];
+  const ox = (at.f * cf + at.r * sf) * k;
+  const oy = (at.f * sf - at.r * cf) * k;
+  // (Where it comes down, seen from his shoulders.)
+  let ahead = ox * ca + oy * sa;
+  let across = ox * sa - oy * ca;
+  ahead = clamp(ahead, MEETS.out * k, MEETS.far * k);
+  across = clamp(across, -0.22 * k, 0.22 * k);
+  const z = clamp(at.z, MEETS.low, MEETS.high) * k;
+  const mid = [J.chest[0] + ahead * ca + across * sa, J.chest[1] + ahead * sa - across * ca, z];
+  for (let s = 0; s < 2; s++) {
+    const A = J.arms[s];
+    const side = s ? 1 : -1;
+    const to = [mid[0] + side * MEETS.apart * k * sa, mid[1] - side * MEETS.apart * k * ca, mid[2]];
+    const hand = [0, 1, 2].map((i) => A.hand[i] + (to[i] - A.hand[i]) * w);
+    const pole = [A.elbow[0] + (A.sh[0] + J.right[0] * side * 0.3 * k - A.elbow[0]) * w, A.elbow[1] + (A.sh[1] + J.right[1] * side * 0.3 * k - A.elbow[1]) * w, A.elbow[2] + (A.sh[2] - 0.3 * k - A.elbow[2]) * w];
+    [A.elbow, A.hand] = jointed(A.sh, hand, pole, DIM.upperArm * k, DIM.foreArm * k);
+  }
+  return J;
+}
+// The recorded passer stands with his feet side by side. Drawn, he strides
+// into the throw: his front foot steps out toward his man as the arm comes
+// through, his hips come down into the stride and his weight goes over the
+// front foot, and the back foot follows through after the ball is gone.
+// `t`: seconds from the take's mark.
+const STRIDE = { front: 0.36, back: 0.2, sink: 0.07, lean: 0.12 };
+function strideInto(P, t, inEyes) {
+  const step = smooth(-COCKED - 0.04, 0.03, t);
+  const follow = smooth(0.12, 0.38, t);
+  const lift = Math.sin(Math.PI * clamp((t + COCKED + 0.04) / (COCKED + 0.07), 0, 1));
+  const drag = Math.sin(Math.PI * follow);
+  const [L, R] = LEGS;
+  const move = (leg, f, r, z) => {
+    for (const i of [leg[2], leg[3]]) {
+      P[i * 3] += f;
+      P[i * 3 + 1] += r;
+      P[i * 3 + 2] += z;
+    }
+  };
+  move(L, STRIDE.front * (0.25 + 0.75 * step), -0.04 * step, 0.05 * lift);
+  move(R, -STRIDE.back * (0.4 + 0.6 * step) + 0.3 * follow, 0.03 * step, 0.06 * drag);
+  // (His weight goes forward over the front foot.)
+  const over = 0.06 * step + 0.05 * follow;
+  for (const i of [PELVIS, L_HIP, R_HIP, ...UPPER]) P[i * 3] += over;
+  if (!inEyes) lean(P, STRIDE.lean * smooth(-0.02, 0.2, t), 0, 0);
+  crouch(P, STRIDE.sink * (0.5 + 0.5 * step) * (1 - 0.5 * follow));
+  return P;
+}
 // The arm is there before the ball leaves: a change to the throw is eased
 // in this quickly.
 // The recorded back-fall stands tall for its first 0.2 s before buckling;
@@ -1175,6 +1342,7 @@ export function createCaptured(lib) {
     const threw = r.key === "throw";
     r.ends = null;
     r.slid = null;
+    if (jump) r.meets = null;
     // How fast he is going, and which way. The simulation stops at the
     // whistle and leaves everyone the speed he had: drawn, he comes to a
     // stand in under half a second, as motion.js has him. A man the picture
@@ -1204,9 +1372,11 @@ export function createCaptured(lib) {
     // (How much of an arm up for the ball is the pose's.)
     let hand = 0;
     let w = 0;
+    let meets = 0;
 
     const ti = state.throwInfo;
     const k = scale * build.h;
+    const size = k;
     // A man down at the whistle: going down, lying there, getting up.
     const fell = kind === "down" && pose.role !== "floored" && !!ctx.fallers && ctx.fallers.has(p.id);
     // Where getting up has left him standing, the frame he is up: how far
@@ -1284,6 +1454,7 @@ export function createCaptured(lib) {
         at = since >= lag || jump ? c.mark + FULL_REACH + since - lag : c.mark - COCKED + (COCKED + FULL_REACH) * (since / lag);
       }
       sample("throw", at, P);
+      strideInto(P, at - c.mark, ctx.eyes === p.id);
       key = "throw";
     } else if (going) {
       // Going to the ground at the whistle, timed from it.
@@ -1532,6 +1703,14 @@ export function createCaptured(lib) {
       // the moment it arrives.
       const ball = state.ball;
       if (kind === "catch" && ball.state === "air" && ball.T) {
+        if (ti && ti.targetId === p.id && ball.target && Number.isFinite(ball.catchZ)) {
+          // His hands go to where it comes down, at its height.
+          const left = Math.max(0, ball.T - (state.t - ball.releaseT));
+          const dx = ball.target.x - (p.x + (p.vx || 0) * left);
+          const dy = ball.target.y - (p.y + (p.vy || 0) * left);
+          r.meets = { f: (dx * cf + dy * sf) / size, r: (dx * sf - dy * cf) / size, z: ball.catchZ / size };
+          meets = smooth(0.36, 0.06, left);
+        }
         const tta = ball.T - (state.t - ball.releaseT);
         const k = smooth(0, 1, 1 - (tta - 0.04) / 0.42);
         // (Toward where it was thrown from: the bearing of the ball itself
@@ -1557,8 +1736,11 @@ export function createCaptured(lib) {
         if (k > 0) {
           wear(P, sample("catch", clips.catch.mark + since, B), r.turn, k);
           key += ":catch";
-        }
-      }
+          if (r.meets) meets = k;
+        } else r.meets = null;
+      } else if (r.meets && ball.state === "air" && ball.T && ti && ti.targetId === p.id) {
+        meets = smooth(0.36, 0.06, ball.T - (state.t - ball.releaseT));
+      } else r.meets = null;
       if (up) armOn(P, up, (hand = smooth(ARM_BY[0], ARM_BY[1], pose.reach)));
     }
     // Back on his feet after being knocked off them: up through his knees
@@ -1765,8 +1947,10 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
+    if (meets > 0 && r.meets && !floored) meetBall(J, r.meets, r.turn, face, meets);
     const stepDt = (pose.beaten || it.glide) && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
-    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, stepDt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides });
+    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, stepDt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides, kneeDt: ctx.playDt !== undefined && state.phase !== "presnap" ? Math.max(0, ctx.playDt) : dt });
+    plantFeet(J, r, p.side === "D" && key.startsWith("free") && !floored && !going && r.rise < 0 && !r.feet && !it.v && ctx.eyes !== p.id && (state.phase === "live" || state.phase === "air" || state.phase === "yac"), ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt, jump);
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
     if (!rel) return J;
     J.release = rel;

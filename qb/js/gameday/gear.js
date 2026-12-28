@@ -234,43 +234,40 @@ export function towelGeom() {
   return g;
 }
 
-// Hinged functional lineman knee brace centered at the knee joint (y up along
-// limb, +z front of knee, ±x medial/lateral sides), sized to hug the knee.
+// Half of a hinged lineman knee brace: one cuff and the two struts that run
+// from it to the hinges at the knee. The knee joint is at the origin, y runs
+// along the limb away from it, +z is the front of the knee and ±x its sides.
+// Each brace is this piece twice, once up the thigh and once down the shin,
+// so both cuffs stay on their own limb however far the knee bends. Sized
+// for a leg of the model's own build.
+const BRACE = { wide: 0.084, deep: 0.1, at: 0.1 };
 export function kneeBraceGeom() {
   const parts = [];
-  const r = 0.068;
-  for (const [yc, rc] of [[0.095, r * 1.08], [-0.088, r * 0.95]]) {
+  const { wide, deep, at } = BRACE;
+  for (const [yc, grow, tube, span] of [[at, 1, 0.011, 2.2]]) {
     const pts = [];
     for (let i = 0; i <= 8; i++) {
-      const a = -2.2 + (4.4 * i) / 8;
-      pts.push([Math.sin(a) * rc, yc, Math.cos(a) * rc]);
+      const a = -span + (2 * span * i) / 8;
+      pts.push([Math.sin(a) * wide * grow, yc, Math.cos(a) * deep * grow]);
     }
-    parts.push(arcTube(pts, 0.011, 8, 4));
-  }
-  {
-    const pts = [];
-    for (let i = 0; i <= 6; i++) {
-      const a = -1.55 + (3.1 * i) / 6;
-      pts.push([Math.sin(a) * (r * 0.99), -0.048, Math.cos(a) * (r * 0.99)]);
-    }
-    parts.push(arcTube(pts, 0.0085, 6, 4));
+    parts.push(arcTube(pts, tube, 8, 4));
   }
   for (const side of [-1, 1]) {
     parts.push(
       arcTube(
         [
-          [side * r * 1.09, 0.105, 0.004],
-          [side * r * 1.04, 0.0, 0.004],
-          [side * r * 0.96, -0.095, 0.0],
+          [side * wide * 1.02, at + 0.01, 0],
+          [side * wide * 0.94, at * 0.5, 0],
+          [side * wide * 0.88, 0, 0],
         ],
-        0.0095,
-        3,
+        0.009,
+        2,
         4
       )
     );
-    const disc = new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8);
+    const disc = new THREE.CylinderGeometry(0.017, 0.017, 0.012, 8);
     disc.rotateZ(Math.PI / 2);
-    disc.translate(side * r * 1.06, 0, 0.004);
+    disc.translate(side * wide * 0.9, 0, 0);
     parts.push(disc);
   }
   return mergeGeoms(parts);
@@ -400,7 +397,7 @@ export function createGearLayer({ cap = 22, shadows = false, materials = {} }) {
     hairDreads: mk(helmetHair("dreads"), hairMat, cap, shadows),
     hairTuft: mk(helmetHair("tuft"), hairMat, cap, shadows),
     towel: mk(towelGeom(), clothMat, cap, shadows),
-    brace: mk(kneeBraceGeom(), braceMat, cap * 2, false),
+    brace: mk(kneeBraceGeom(), braceMat, cap * 4, false),
     backPlate: mk(backPlateGeom(), fallback, cap, false),
     wristband: mk(wristbandGeom(), clothMat, cap, false),
     handWarmer: mk(handWarmerGeom(), clothMat, cap, false),
@@ -478,23 +475,33 @@ export function createGearLayer({ cap = 22, shadows = false, materials = {} }) {
         push("handWarmer", M, gear.handWarmer.color);
       }
 
-      // Hinged knee braces on knees[0] (left) and knees[1] (right).
+      // Hinged knee braces on knees[0] (left) and knees[1] (right): a cuff
+      // up the thigh and one down the shin, each along its own bone and
+      // sized as that leg is built.
       if (knees && gear.braces) {
         const thigh = b.thigh ?? b.limb;
-        const rScale = k * (0.86 + 0.24 * (0.5 * thigh + 0.5 * b.limb));
+        const tW = k * (1 + (thigh - 1) * 0.78);
+        const tD = k * (1 + (thigh - 1) * 0.64);
+        const cS = k * 0.82 * (1 + (0.5 * b.limb + 0.5 * thigh - 1) * 0.72);
         for (let s = 0; s < 2; s++) {
           if (!gear.braces[s]) continue;
           const { hip, knee, ankle } = knees[s];
-          const uShin = norm([knee[0] - ankle[0], knee[1] - ankle[1], knee[2] - ankle[2]]);
+          const uShin = norm([ankle[0] - knee[0], ankle[1] - knee[1], ankle[2] - knee[2]]);
           const uThigh = norm([hip[0] - knee[0], hip[1] - knee[1], hip[2] - knee[2]]);
-          const bY = norm([uShin[0] * 0.8 + uThigh[0] * 0.2, uShin[1] * 0.8 + uThigh[1] * 0.2, uShin[2] * 0.8 + uThigh[2] * 0.2]);
           const bendHint = [knee[0] - (hip[0] + ankle[0]) * 0.5, knee[1] - (hip[1] + ankle[1]) * 0.5, knee[2] - (hip[2] + ankle[2]) * 0.5];
-          const hint = Math.hypot(...bendHint) > 0.04 ? norm(bendHint) : tFwd;
-          const dp = dot(hint, bY);
-          const bZ = norm([hint[0] - bY[0] * dp, hint[1] - bY[1] * dp, hint[2] - bY[2] * dp]);
-          const bX = norm(cross(bY, bZ));
-          setBasis(M, bX, bY, bZ, rScale, k, rScale, knee[0] + bZ[0] * 0.008 * k, knee[1] + bZ[1] * 0.008 * k, knee[2] + bZ[2] * 0.008 * k);
-          push("brace", M, "#1d2026");
+          const bent = Math.min(1, Math.hypot(...bendHint) / (0.08 * k));
+          const bh = norm(bendHint);
+          const hint = norm([tFwd[0] + (bh[0] - tFwd[0]) * bent, tFwd[1] + (bh[1] - tFwd[1]) * bent, tFwd[2] + (bh[2] - tFwd[2]) * bent]);
+          // (The calf sits behind the shin's bone: that cuff is set back
+          // from it, the hinge staying at the knee.)
+          for (const [axis, sw, sd, back] of [[uThigh, tW, tD * 1.06, -0.06], [uShin, cS, cS, 0.3 * cS / k]]) {
+            const dp = dot(hint, axis);
+            const bZ = norm([hint[0] - axis[0] * dp, hint[1] - axis[1] * dp, hint[2] - axis[2] * dp]);
+            const bX = norm(cross(axis, bZ));
+            const y = [axis[0] - bZ[0] * back, axis[1] - bZ[1] * back, axis[2] - bZ[2] * back];
+            setBasis(M, bX, y, bZ, sw, k, sd, knee[0], knee[1], knee[2]);
+            push("brace", M, "#1d2026");
+          }
         }
       }
 

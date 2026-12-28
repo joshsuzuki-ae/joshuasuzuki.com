@@ -7,10 +7,10 @@ import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./fiel
 import { createBodies } from "./bodies.js";
 import { buildOf } from "./rig.js";
 import { numberColorsFor } from "./looks.js";
-import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
+import { loadModel, createSkinned, polishHelmet, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
-import { createBall, centerSpot } from "./ball.js";
+import { createBall, centerSpot, caughtBall, eyeHold } from "./ball.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -624,19 +624,29 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   // on the field are painted, twice that size: each takes the next free cell
   // the first time it is asked for, and all are painted again when the
   // colors change.
+  // They are printed into the jersey by the body's own shader. The sheet is
+  // plain bytes, so the clear texels round a number keep its color and its
+  // edges stay clean at any distance.
   const PLATE = { cell: 128, across: 8, down: 4 };
   const plateCanvas = document.createElement("canvas");
-  plateCanvas.width = PLATE.cell * PLATE.across;
-  plateCanvas.height = PLATE.cell * PLATE.down;
-  const plateTex = new THREE.CanvasTexture(plateCanvas);
+  plateCanvas.width = plateCanvas.height = PLATE.cell;
+  const plateW = PLATE.cell * PLATE.across;
+  const plateH = PLATE.cell * PLATE.down;
+  const plateBytes = new Uint8Array(plateW * plateH * 4);
+  const plateTex = new THREE.DataTexture(plateBytes, plateW, plateH, THREE.RGBAFormat);
   plateTex.colorSpace = THREE.SRGBColorSpace;
+  plateTex.magFilter = THREE.LinearFilter;
+  plateTex.minFilter = THREE.LinearMipmapLinearFilter;
+  plateTex.generateMipmaps = true;
   plateTex.anisotropy = maxAniso;
-  const plateMat = std({ map: plateTex, emissive: 0xffffff, emissiveMap: plateTex, emissiveIntensity: 0.26, transparent: true, alphaTest: 0.42, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  plateTex.needsUpdate = true;
+  const plateEdge = new THREE.Color();
   const plateFill = { O: "#ffffff", D: "#ffffff" };
   const plateOutline = { O: null, D: null };
   const plateWeight = { O: 0.08, D: 0.08 };
   const plates = {
-    material: plateMat,
+    map: plateTex,
+    lift: 0.1,
     // Changes when every number has to be asked for again.
     version: 0,
     taken: new Map(),
@@ -651,9 +661,30 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         this.taken.set(key, at);
         const g = plateCanvas.getContext("2d", { willReadFrequently: true });
         const x = (at % PLATE.across) * PLATE.cell;
-        const y = Math.floor(at / PLATE.across) * PLATE.cell;
-        g.clearRect(x, y, PLATE.cell, PLATE.cell);
-        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, plateOutline[side] || null, plateWeight[side] || 0.08);
+        const y = (PLATE.down - 1 - Math.floor(at / PLATE.across)) * PLATE.cell;
+        const fill = plateFill[side] || plateFill.O;
+        const outline = plateOutline[side] || null;
+        g.clearRect(0, 0, PLATE.cell, PLATE.cell);
+        paintNumber(g, num, 0, 0, PLATE.cell, fill, outline, plateWeight[side] || 0.08, false);
+        const px = g.getImageData(0, 0, PLATE.cell, PLATE.cell).data;
+        const edge = plateEdge.set(outline || fill).getHex();
+        const er = (edge >> 16) & 255;
+        const eg = (edge >> 8) & 255;
+        const eb = edge & 255;
+        for (let r = 0; r < PLATE.cell; r++) {
+          const from = (PLATE.cell - 1 - r) * PLATE.cell * 4;
+          const to = ((y + r) * plateW + x) * 4;
+          for (let c = 0; c < PLATE.cell * 4; c += 4) {
+            const a = px[from + c + 3];
+            const k = a / 255;
+            // Faint edge texels lean on the edge color, which rounding spoils.
+            const mixK = a < 96 ? k / (96 / 255) : 1;
+            plateBytes[to + c] = er + (px[from + c] - er) * mixK;
+            plateBytes[to + c + 1] = eg + (px[from + c + 1] - eg) * mixK;
+            plateBytes[to + c + 2] = eb + (px[from + c + 2] - eb) * mixK;
+            plateBytes[to + c + 3] = a;
+          }
+        }
         plateTex.needsUpdate = true;
       }
       return [(at % PLATE.across) / PLATE.across, 1 - (Math.floor(at / PLATE.across) + 1) / PLATE.down, 1 / PLATE.across, 1 / PLATE.down];
@@ -708,6 +739,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const spots = new Map();
   const lying = [];
   const playClock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+  let eyeHeld = 0;
   let drawnAt = null;
   let wasDead = false;
   let wasHuddle = false;
@@ -747,7 +779,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         shadows: true,
         materials: {
           body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: vibrant ? 0.74 : 0.82, metalness: 0 }), U, null, true),
-          helmet: std(helmetOpts),
+          helmet: polishHelmet(std(helmetOpts)),
           stripe: std(stripeOpts),
           mask: std(maskOpts),
           ...gearMaterials,
@@ -872,7 +904,10 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
             ? 0.30
             : 0.26;
       numberMat.emissiveIntensity = numLift;
-      plateMat.emissiveIntensity = numLift;
+      // The printed numbers share the cloth's light; a little of this lift
+      // keeps them readable from the broadcast camera and at night.
+      plates.lift = numLift * (atm.time === "night" ? 0.6 : 0.35);
+      if (skinned) skinned.liftNumbers(plates.lift);
       U.uVisTint.value.set(atm.time === "night" ? "#020308" : "#141a26");
       U.uVisAmt.value.set(atm.time === "night" ? 0.66 : 0.5, 0.9);
       applyLights();
@@ -1247,9 +1282,23 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // The ball.
     const holder = ballHolder(play);
     const hi = holder && info.get(holder.id);
-    // While he is still easing onto it, the ball stays where it was caught
-    // and his hands come to it.
-    const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
+    const inHelmet = frame.eyes !== undefined && frame.eyes === play.qb.id;
+    // Caught, it goes from where its flight ended into his hands.
+    let held = !hi ? null : ctx.replay && !tape ? hi.ball : caughtBall(play, holder, hi.hands, hi.ball, pLead, tape ? 0 : ctx.deadFor);
+    // Left out of the picture from his own helmet, he still has the ball
+    // under the camera, and the snap comes back to it.
+    if (!hi && inHelmet && holder === play.qb && hide && hide.has(play.qb.id)) {
+      held = eyeHold(play, camera, play.qb.facing);
+      eyeHeld = 1;
+    } else if (eyeHeld > 0) {
+      // Back in the picture, the ball comes into his hands from there.
+      eyeHeld = inHelmet && hi && holder === play.qb && !cut ? Math.max(0, eyeHeld - playDt / 0.15) : 0;
+      if (eyeHeld > 0) {
+        const from = eyeHold(play, camera, play.qb.facing);
+        const u = eyeHeld * eyeHeld * (3 - 2 * eyeHeld);
+        held = held.map((v, i) => v + (from[i] - v) * u);
+      }
+    }
     // Before the snap the ball sits at the line under the center's hands;
     // remember where he had it so the snap flies from that spot even as he
     // comes out of his stance on the first live frame.
@@ -1257,7 +1306,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     else if (frame.cut || ctx.replay || !snapFrom || Math.hypot(snapFrom.x - play.ballX, snapFrom.y - play.los) > 1) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, fromEyes: inHelmet && play.ball.state === "air" && !!play.throwInfo, standIn: eyeHeld, replay: !!ctx.replay });
 
     // Art on the turf.
     art.begin();

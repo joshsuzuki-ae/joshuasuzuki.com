@@ -103,10 +103,244 @@ function frame(m, d, pole, e2, e3) {
   return m.makeBasis(d, e2, e3);
 }
 
+// Adds to what a material's shader is patched with, after any patch it has.
+function patchOver(material, name, patch) {
+  const before = material.onBeforeCompile;
+  const key = material.customProgramCacheKey;
+  material.onBeforeCompile = function (shader, renderer) {
+    before.call(this, shader, renderer);
+    patch(shader);
+  };
+  material.customProgramCacheKey = function () {
+    return `${key.call(this)}-${name}`;
+  };
+  return material;
+}
+
+// The weave of the uniform, made once: r is the fine mesh of the jersey,
+// g and b its slopes, a a broad soft mottle.
+let weaveTex = null;
+function weave() {
+  if (weaveTex) return weaveTex;
+  const N = 64;
+  const data = new Uint8Array(N * N * 4);
+  const hgt = new Float32Array(N * N);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+  const lat = Array.from({ length: 16 }, rnd);
+  const soft = (x, y) => {
+    const fx = (x / N) * 4;
+    const fy = (y / N) * 4;
+    const i = Math.floor(fx);
+    const j = Math.floor(fy);
+    const u = fx - i;
+    const v = fy - j;
+    const at = (a, b) => lat[((b + 4) % 4) * 4 + ((a + 4) % 4)];
+    const su = u * u * (3 - 2 * u);
+    const sv = v * v * (3 - 2 * v);
+    return (at(i, j) * (1 - su) + at(i + 1, j) * su) * (1 - sv) + (at(i, j + 1) * (1 - su) + at(i + 1, j + 1) * su) * sv;
+  };
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      // Eight stitches across, every other row half a stitch over.
+      const row = Math.floor(y / 8);
+      const cx = ((x + (row % 2) * 4) % 8) - 3.5;
+      const cy = (y % 8) - 3.5;
+      hgt[y * N + x] = Math.max(0, 1 - Math.hypot(cx, cy) / 4.2) * 0.8 + rnd() * 0.2;
+    }
+  const h = (x, y) => hgt[((y + N) % N) * N + ((x + N) % N)];
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const o = (y * N + x) * 4;
+      data[o] = h(x, y) * 255;
+      data[o + 1] = 128 + (h(x + 1, y) - h(x - 1, y)) * 200;
+      data[o + 2] = 128 + (h(x, y + 1) - h(x, y - 1)) * 200;
+      data[o + 3] = soft(x, y) * 255;
+    }
+  weaveTex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  weaveTex.wrapS = weaveTex.wrapT = THREE.RepeatWrapping;
+  weaveTex.magFilter = THREE.LinearFilter;
+  weaveTex.minFilter = THREE.LinearMipmapLinearFilter;
+  weaveTex.generateMipmaps = true;
+  weaveTex.anisotropy = 4;
+  weaveTex.needsUpdate = true;
+  return weaveTex;
+}
+
+// Where a number is printed on the jersey, in the bind pose: the side of the
+// square cell it is painted in, and the height of its middle on the chest
+// and on the back.
+export const PRINT = { size: 0.3, front: 1.42, back: 1.39, split: -0.02 };
+
+// What each part of the uniform is made of: how rough it is and how much of
+// the weave it shows. (Skin is the one with no weave and middling roughness.)
+const SURF = {
+  pants: [0.7, 0.55],
+  sock: [0.92, 0.7],
+  jersey: [0.9, 1],
+  skin: [0.56, 0],
+  shoe: [0.44, 0.12],
+  glove: [0.74, 0.6],
+  eye: [0.3, 0],
+  tape: [0.86, 0.8],
+  trim: [0.84, 0.9],
+  sleeve: [0.78, 0.6],
+};
+const ZONE_SURF = [SURF.pants, SURF.sock, SURF.jersey, SURF.skin, SURF.shoe, SURF.glove, SURF.eye, SURF.tape, SURF.trim, SURF.trim];
+
+// The body's material: each part of him with its own finish, the weave of
+// the cloth up close, and his number printed into the jersey itself, so it
+// bends with the cloth and takes the same light and shadow.
+function dressBody(material, numbers) {
+  const sheet = numbers.map || (numbers.material && numbers.material.map) || null;
+  const blank = sheet || new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+  if (!sheet) blank.needsUpdate = true;
+  const cell = { value: new THREE.Vector2(1, 1) };
+  const lift = { value: 0 };
+  patchOver(material, "body", (shader) => {
+    shader.uniforms.uPrint = { value: blank };
+    shader.uniforms.uPrintCell = cell;
+    shader.uniforms.uPrintLift = lift;
+    shader.uniforms.uWeave = { value: weave() };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec3 aPrint;\nattribute vec4 aSurf;\nvarying vec3 vPrint;\nvarying vec4 vSurf;\nvarying vec3 vBind;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPrint = aPrint; vSurf = aSurf; vBind = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform sampler2D uPrint;\nuniform vec2 uPrintCell;\nuniform float uPrintLift;\nuniform sampler2D uWeave;\nvarying vec3 vPrint;\nvarying vec4 vSurf;\nvarying vec3 vBind;")
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        float qbSkin = 1.0 - smoothstep( 0.0, 0.1, vSurf.y );
+        float qbRough = vSurf.x;
+        float qbCloth = vSurf.y;
+        #ifdef QB_BANDS
+        if ( vAlong >= vBand.x && vAlong <= vBand.y ) { qbRough = 0.8; qbCloth = 0.6; qbSkin = 0.0; }
+        #endif
+        vec3 qbInk = vec3( 0.0 );
+        float qbInked = 0.0;
+        {
+          float front = step( ${PRINT.split.toFixed(3)}, vBind.x );
+          float side = front * 2.0 - 1.0;
+          float mid = mix( ${PRINT.back.toFixed(3)}, ${PRINT.front.toFixed(3)}, front );
+          vec2 at = vec2( side * vBind.y, vBind.z - mid ) / vPrint.z + 0.5;
+          vec2 dx = dFdx( vec2( vBind.y, vBind.z ) ) / vPrint.z * uPrintCell;
+          vec2 dy = dFdy( vec2( vBind.y, vBind.z ) ) / vPrint.z * uPrintCell;
+          if ( vSurf.w > 0.01 && at.x > 0.0 && at.x < 1.0 && at.y > 0.0 && at.y < 1.0 ) {
+            vec4 ink = textureGrad( uPrint, vPrint.xy + at * uPrintCell, dx, dy );
+            qbInked = smoothstep( 0.12, 0.72, ink.a ) * smoothstep( 0.3, 0.8, vSurf.w );
+            qbInk = ink.rgb * mix( 1.0, vSurf.z, 0.8 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, qbInk, qbInked );
+          }
+        }
+        vec2 qbUv = vec2( vBind.y + vBind.x * 0.7, vBind.z + vBind.x * 0.3 );
+        float qbNear = 1.0 - smoothstep( 1.5, 7.0, length( vViewPosition ) );
+        vec4 qbW1 = vec4( 0.5 );
+        float qbFold = 0.0;
+        vec2 qbDx = dFdx( qbUv );
+        vec2 qbDy = dFdy( qbUv );
+        if ( qbNear > 0.0 ) {
+          qbW1 = textureGrad( uWeave, qbUv * 30.0, qbDx * 30.0, qbDy * 30.0 );
+          float mottle = textureGrad( uWeave, qbUv * 1.7, qbDx * 1.7, qbDy * 1.7 ).a - 0.5;
+          // Soft creases where the cloth gathers: over the belt and at the knees.
+          float g1 = ( vBind.z - 1.15 ) * 16.0;
+          float g2 = ( vBind.z - 0.6 ) * 14.0;
+          float gather = exp( -g1 * g1 ) + exp( -g2 * g2 ) * 0.8;
+          qbFold = sin( vBind.z * 120.0 + mottle * 9.0 + vBind.y * 18.0 ) * gather;
+          float amt = qbCloth * qbNear * ( 1.0 - 0.5 * qbInked );
+          diffuseColor.rgb *= 1.0 + amt * ( ( qbW1.r - 0.45 ) * 0.09 + mottle * 0.1 + qbFold * 0.08 );
+          diffuseColor.rgb *= 1.0 + qbSkin * qbNear * mottle * 0.06;
+          qbRough += amt * ( qbW1.r - 0.45 ) * 0.12;
+        }
+        // A cleat's sole and the collar round the ankle.
+        float qbShoe = 1.0 - smoothstep( 0.1, 0.13, vBind.z );
+        if ( qbShoe > 0.0 && vSurf.y < 0.3 ) {
+          float sole = 1.0 - smoothstep( 0.016, 0.021, vBind.z - max( 0.0, vBind.x ) * -0.04 );
+          float lum = dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) );
+          vec3 soleCol = lum > 0.3 ? vec3( 0.05 ) : vec3( 0.62 );
+          diffuseColor.rgb = mix( diffuseColor.rgb, soleCol * vSurf.z, sole * 0.85 );
+          float lace = step( 0.0, vBind.x ) * ( 1.0 - smoothstep( 0.05, 0.07, vBind.x ) ) * smoothstep( 0.045, 0.06, vBind.z );
+          float across = 1.0 - smoothstep( 0.012, 0.02, abs( abs( vBind.y ) - 0.13 ) );
+          diffuseColor.rgb *= 1.0 - lace * across * ( 0.18 + 0.12 * step( 0.5, fract( vBind.x * 70.0 ) ) );
+        }
+        roughnessFactor = clamp( qbRough * ( roughness / 0.8 ), 0.2, 1.0 );`
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+        if ( qbNear > 0.0 && qbCloth > 0.0 ) {
+          vec3 qbBump = vec3( qbW1.g - 0.5, qbW1.b - 0.5 + qbFold * 0.4, 0.0 );
+          normal = normalize( normal + qbBump * ( 0.1 * qbCloth * qbNear ) );
+        }`
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += qbInk * qbInked * uPrintLift;`
+      )
+      .replace(
+        "#include <lights_fragment_end>",
+        `#include <lights_fragment_end>
+        // Skin takes a warm, softer light; cloth a faint sheen at its edges.
+        float qbRim = pow( 1.0 - saturate( dot( normal, geometryViewDir ) ), 3.0 );
+        reflectedLight.directSpecular *= mix( 0.55, 0.7, qbSkin );
+        reflectedLight.indirectSpecular *= mix( 0.5, 0.6, qbSkin );
+        reflectedLight.indirectDiffuse += qbSkin * reflectedLight.indirectDiffuse * vec3( 0.08, 0.02, 0.0 );
+        reflectedLight.indirectDiffuse += qbCloth * qbRim * 0.05 * diffuseColor.rgb;`
+      );
+    if (shader.fragmentShader.includes("varying float vAlong;")) shader.fragmentShader = "#define QB_BANDS\n" + shader.fragmentShader;
+  });
+  return {
+    cell,
+    lift(v) {
+      lift.value = v;
+    },
+  };
+}
+
+// A helmet's shell: a soft broad highlight of its own, so it reads as
+// polished paint whatever the sky it mirrors gives it.
+export function polishHelmet(material, amount = 1) {
+  return patchOver(material, `helmet${amount}`, (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vShell;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShell = position;");
+    // An ear hole on each side, a vent over the crown and the dark trim
+    // along the shell's lower edge, painted on.
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vShell;")
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+      float qbHole;
+      {
+        vec3 q = vec3( abs( vShell.x ), vShell.y, vShell.z );
+        float ear = 1.0 - smoothstep( 0.07, 0.1, length( vec2( q.y + 0.22, q.z + 0.06 ) ) );
+        float vent = ( 1.0 - smoothstep( 0.03, 0.05, abs( q.x - 0.36 ) ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( q.z - 0.05 ) ) ) * step( 0.6, q.y );
+        float trim = 1.0 - smoothstep( -0.8, -0.72, q.y + 0.1 * step( -0.05, q.z ) );
+        qbHole = max( max( ear * step( 0.6, q.x ), vent ), trim * 0.7 );
+        diffuseColor.rgb *= 1.0 - 0.85 * qbHole;
+        roughnessFactor = mix( roughnessFactor, 0.8, qbHole );
+      }`
+      )
+      .replace(
+      "#include <lights_fragment_end>",
+      `#include <lights_fragment_end>
+      {
+        vec3 r = reflect( -geometryViewDir, normal );
+        vec3 upV = normalize( ( viewMatrix * vec4( 0.0, 0.0, 1.0, 0.0 ) ).xyz );
+        float sky = smoothstep( 0.15, 0.95, dot( r, upV ) );
+        float edge = pow( 1.0 - saturate( dot( normal, geometryViewDir ) ), 4.0 );
+        float lit = clamp( dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.33 ) ) / max( 0.04, dot( diffuseColor.rgb, vec3( 0.33 ) ) ), 0.0, 1.6 );
+        reflectedLight.indirectSpecular += ( sky * 0.07 + edge * 0.05 ) * lit * ${amount.toFixed(2)} * ( 1.0 - qbHole );
+      }`
+    );
+  });
+}
+
 // opts: { model, capacity, shadows, materials: { body, helmet, stripe, mask },
-// numbers: { material, version, cell(side, num) } }. numbers.cell says where
-// a player's number is on the material's sheet, as [u, v, width, height],
-// and numbers.version changes when the sheet has been painted again.
+// numbers: { map, lift, version, cell(side, num) } }. numbers.cell says where
+// a player's number is on the sheet `map`, as [u, v, width, height], and
+// numbers.version changes when the sheet has been painted again.
 export function createSkinned(opts) {
   const { model } = opts;
   const cap = opts.capacity || 22;
@@ -297,30 +531,79 @@ export function createSkinned(opts) {
     };
     const members = Array.from({ length: weld.count }, () => []);
     for (let i = 0; i < m.verts; i++) members[weld.groups[i]].push(i);
+    const iThighs = [B("thigh_l"), B("thigh_r")];
     for (let i = 0; i < m.verts; i++) {
       const x = m.pos[i * 3];
-      const ay = Math.abs(m.pos[i * 3 + 1]);
+      const y = m.pos[i * 3 + 1];
+      const ay = Math.abs(y);
       const z = m.pos[i * 3 + 2];
-      if (x >= -0.07 || z <= 0.88 || z >= 1.04 || ay >= 0.13) continue;
-      const zW = ss(0.88, 0.95, z) * (1 - ss(0.99, 1.04, z));
-      const yW = 1 - ss(0.04, 0.13, ay);
-      const xW = ss(-0.07, -0.11, x);
-      const wantPelvis = 0.92 * zW * yW * xW;
-      if (wantPelvis <= 0.01) continue;
+      if (x >= -0.03 || z <= 0.8 || z >= 1.1 || ay >= 0.2) continue;
+      // The seat hands over to the thighs gradually, from the tailbone down
+      // the back of each leg, so a crouch rounds it instead of folding it.
+      const reach = ss(-0.03, -0.09, x) * (1 - ss(0.12, 0.2, ay)) * ss(0.8, 0.86, z) * (1 - ss(1.05, 1.1, z));
+      const wantPelvis = 0.95 * ss(0.84, 1.02, z) * (1 - 0.35 * ss(0.04, 0.16, ay));
       const mix = new Map();
-      let curPelvis = 0;
+      let cur = 0;
       for (let k = 0; k < 4; k++) {
         const w = sw[i * 4 + k] / 255;
         if (!w) continue;
         const b = sj[i * 4 + k];
-        if (b === iPelvis) curPelvis += w;
-        else mix.set(b, (mix.get(b) || 0) + w);
+        if (iThighs.includes(b)) mix.set(b, (mix.get(b) || 0) + w);
+        else cur += w;
       }
-      if (wantPelvis <= curPelvis) continue;
-      const keep = (1 - wantPelvis) / Math.max(1e-4, 1 - curPelvis);
-      for (const [b, w] of mix) mix.set(b, w * keep);
-      mix.set(iPelvis, wantPelvis);
-      pack(i, mix);
+      const target = cur + (wantPelvis - cur) * reach;
+      const out = new Map();
+      for (let k = 0; k < 4; k++) {
+        const w = sw[i * 4 + k] / 255;
+        const b = sj[i * 4 + k];
+        if (w && !iThighs.includes(b)) out.set(b, (out.get(b) || 0) + (w / cur) * target);
+      }
+      if (cur <= 0) out.set(iPelvis, target);
+      const thighNow = 1 - cur;
+      if (thighNow > 1e-3) for (const [b, w] of mix) out.set(b, (w / thighNow) * (1 - target));
+      else {
+        const l = ss(-0.04, 0.04, y);
+        out.set(iThighs[0], l * (1 - target));
+        out.set(iThighs[1], (1 - l) * (1 - target));
+      }
+      pack(i, out);
+    }
+    // Then evened out over the seat's neighbors, so no two corners side by
+    // side follow different bones.
+    const near = Array.from({ length: weld.count }, () => new Set());
+    const inSeat = (g) => {
+      const i = members[g][0];
+      const z = m.pos[i * 3 + 2];
+      return m.pos[i * 3] < -0.02 && z > 0.78 && z < 1.12 && Math.abs(m.pos[i * 3 + 1]) < 0.2;
+    };
+    const seatSet = [];
+    for (let g = 0; g < weld.count; g++) if (inSeat(g)) seatSet.push(g);
+    for (let t = 0; t < m.index.length; t += 3) {
+      const a = weld.groups[m.index[t]];
+      const b = weld.groups[m.index[t + 1]];
+      const c = weld.groups[m.index[t + 2]];
+      near[a].add(b).add(c);
+      near[b].add(a).add(c);
+      near[c].add(a).add(b);
+    }
+    const read = (i) => {
+      const out = new Map();
+      for (let k = 0; k < 4; k++) if (sw[i * 4 + k]) out.set(sj[i * 4 + k], (out.get(sj[i * 4 + k]) || 0) + sw[i * 4 + k] / 255);
+      return out;
+    };
+    for (let pass = 0; pass < (m === model ? 6 : 3); pass++) {
+      const next = seatSet.map((g) => {
+        const acc = new Map();
+        const add = (i, f) => {
+          for (const [b, w] of read(i)) acc.set(b, (acc.get(b) || 0) + w * f);
+        };
+        add(members[g][0], 1);
+        for (const o of near[g]) add(members[o][0], 1 / near[g].size);
+        return acc;
+      });
+      seatSet.forEach((g, n) => {
+        for (const i of members[g]) pack(i, next[n]);
+      });
     }
     // Equalize skin weights across welded seam peers so coincident vertices
     // never diverge under any bone rotation.
@@ -353,45 +636,6 @@ export function createSkinned(opts) {
   base.setAttribute("skinWeight", new THREE.BufferAttribute(nearWeights.sw, 4, true));
   base.setAttribute("aAlong", nearMeta.along);
   base.setIndex(new THREE.BufferAttribute(model.index, 1));
-
-  // The number plates' triangles.
-  const PU = H.plate.u;
-  const PV = H.plate.v;
-  const pi = [];
-  for (let f = 0; f < 2; f++)
-    for (let y = 0; y < PV - 1; y++)
-      for (let x = 0; x < PU - 1; x++) {
-        const a = f * PU * PV + y * PU + x;
-        pi.push(a, a + 1, a + PU, a + 1, a + PU + 1, a + PU);
-      }
-  // Precompute jersey triangles and bind-space plate extents so each build's
-  // chest and back numbers keep an unwarped rectangular shape and constant
-  // physical size while hugging the reshaped torso.
-  const jerseyTris = [];
-  for (let t = 0; t < model.index.length; t += 3) {
-    const a = model.index[t];
-    const b = model.index[t + 1];
-    const c = model.index[t + 2];
-    if (model.zone[a] === 2 && model.zone[b] === 2 && model.zone[c] === 2) {
-      const dir = Math.sign(model.nor[a * 3] + model.nor[b * 3] + model.nor[c * 3]) || 1;
-      jerseyTris.push([a, b, c, dir]);
-    }
-  }
-  let pMinY = Infinity;
-  let pMaxY = -Infinity;
-  let pMinZ = Infinity;
-  let pMaxZ = -Infinity;
-  for (let i = 0; i < PU * PV * 2; i++) {
-    const py = model.plate.pos[i * 3 + 1];
-    const pz = model.plate.pos[i * 3 + 2];
-    if (py < pMinY) pMinY = py;
-    if (py > pMaxY) pMaxY = py;
-    if (pz < pMinZ) pMinZ = pz;
-    if (pz > pMaxZ) pMaxZ = pz;
-  }
-  const plateWide = pMaxY - pMinY;
-  const plateTall = pMaxZ - pMinZ;
-  const plateZMid = (pMinZ + pMaxZ) * 0.5;
 
   // Body types. There is one character, so each position's build reshapes
   // the trunk (barrel middles and wider hips on linemen and the jumbo
@@ -457,121 +701,23 @@ export function createSkinned(opts) {
     }
     return out;
   };
-  const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
-    const count = PU * PV * 2;
-    const pos = new Float32Array(count * 3);
-    const nor = new Int8Array(count * 3);
-    const sj = new Uint16Array(count * 4);
-    const sw = new Uint8Array(count * 4);
-    const h = hScale || 1;
-    const halfW = (plateWide * 0.5) / h;
-    const halfH = (plateTall * 0.5) / h;
-    // Filter jersey triangles to the torso region overlapping the number plate.
-    const front = [];
-    const back = [];
-    for (let t = 0; t < jerseyTris.length; t++) {
-      const [a, b, c, dir] = jerseyTris[t];
-      const ay = bodyArr[a * 3 + 1], by = bodyArr[b * 3 + 1], cy = bodyArr[c * 3 + 1];
-      if (Math.max(ay, by, cy) < -halfW - 0.02 || Math.min(ay, by, cy) > halfW + 0.02) continue;
-      const az = bodyArr[a * 3 + 2], bz = bodyArr[b * 3 + 2], cz = bodyArr[c * 3 + 2];
-      if (Math.max(az, bz, cz) < plateZMid - halfH - 0.02 || Math.min(az, bz, cz) > plateZMid + halfH + 0.02) continue;
-      (dir > 0 ? front : back).push([a, b, c]);
+  // Where on the jersey his number may be printed: the torso's cloth, and
+  // none of what follows his arms.
+  const printMask = (m, wts) => {
+    const out = new Float32Array(m.verts);
+    for (let i = 0; i < m.verts; i++) {
+      if (m.zone[i] !== 2) continue;
+      let arm = 0;
+      for (let k = 0; k < 4; k++) if (isArmBone[wts.sj[i * 4 + k]]) arm += wts.sw[i * 4 + k] / 255;
+      out[i] = 1 - ss(0.25, 0.6, arm);
     }
-    const mixW = new Map();
-    let idx = 0;
-    for (const dir of [1, -1]) {
-      const tris = dir > 0 ? front : back;
-      for (let rv = 0; rv < PV; rv++) {
-        const z = plateZMid + ((rv / (PV - 1)) * 2 - 1) * halfH;
-        for (let ru = 0; ru < PU; ru++) {
-          const y = ((ru / (PU - 1)) * 2 - 1) * halfW * dir;
-          let bestX = -Infinity;
-          let bestTri = null;
-          let bwa = 0, bwb = 0, bwc = 0;
-          for (let t = 0; t < tris.length; t++) {
-            const [a, b, c] = tris[t];
-            const ay = bodyArr[a * 3 + 1], az = bodyArr[a * 3 + 2];
-            const by = bodyArr[b * 3 + 1], bz = bodyArr[b * 3 + 2];
-            const cy = bodyArr[c * 3 + 1], cz = bodyArr[c * 3 + 2];
-            const den = (by - ay) * (cz - az) - (cy - ay) * (bz - az);
-            if (Math.abs(den) < 1e-12) continue;
-            const wb = ((y - ay) * (cz - az) - (cy - ay) * (z - az)) / den;
-            if (wb < -1e-5) continue;
-            const wc = ((by - ay) * (z - az) - (y - ay) * (bz - az)) / den;
-            if (wc < -1e-5) continue;
-            const wa = 1 - wb - wc;
-            if (wa < -1e-5) continue;
-            const x = bodyArr[a * 3] * wa + bodyArr[b * 3] * wb + bodyArr[c * 3] * wc;
-            if (x * dir > bestX) {
-              bestX = x * dir;
-              bestTri = [a, b, c];
-              bwa = wa;
-              bwb = wb;
-              bwc = wc;
-            }
-          }
-          if (bestTri) {
-            const [a, b, c] = bestTri;
-            const nx = bodyNor[a * 3] * bwa + bodyNor[b * 3] * bwb + bodyNor[c * 3] * bwc;
-            const ny = bodyNor[a * 3 + 1] * bwa + bodyNor[b * 3 + 1] * bwb + bodyNor[c * 3 + 1] * bwc;
-            const nz = bodyNor[a * 3 + 2] * bwa + bodyNor[b * 3 + 2] * bwb + bodyNor[c * 3 + 2] * bwc;
-            const nl = Math.hypot(nx, ny, nz) || 1;
-            const ux = nx / nl;
-            const uy = ny / nl;
-            const uz = nz / nl;
-            const off = Math.min(0.014, 0.008 / Math.max(0.55, Math.abs(ux)));
-            pos[idx * 3] = bestX * dir + dir * off;
-            pos[idx * 3 + 1] = y;
-            pos[idx * 3 + 2] = z;
-            nor[idx * 3] = Math.max(-127, Math.min(127, Math.round(ux * 127)));
-            nor[idx * 3 + 1] = Math.max(-127, Math.min(127, Math.round(uy * 127)));
-            nor[idx * 3 + 2] = Math.max(-127, Math.min(127, Math.round(uz * 127)));
-            mixW.clear();
-            const ws = [bwa, bwb, bwc];
-            for (let k = 0; k < 3; k++) {
-              const vi = bestTri[k];
-              const wk = ws[k];
-              for (let m = 0; m < 4; m++) {
-                const j = model.sj[vi * 4 + m];
-                if (partOf[j] !== TRUNK) continue;
-                const wv = (model.sw[vi * 4 + m] / 255) * wk;
-                if (wv > 0) mixW.set(j, (mixW.get(j) || 0) + wv);
-              }
-            }
-            if (mixW.size > 0) {
-              const top = [...mixW].sort((p, q) => q[1] - p[1]).slice(0, 4);
-              while (top.length < 4) top.push([top[0][0], 0]);
-              const sum = top.reduce((s, e) => s + e[1], 0) || 1;
-              let rem = 255;
-              for (let m = 0; m < 4; m++) {
-                sj[idx * 4 + m] = top[m][0];
-                const byte = m === 3 ? rem : Math.round((top[m][1] / sum) * 255);
-                sw[idx * 4 + m] = Math.max(0, Math.min(255, byte));
-                rem -= sw[idx * 4 + m];
-              }
-              if (rem !== 0) sw[idx * 4] = Math.max(0, Math.min(255, sw[idx * 4] + rem));
-            } else {
-              for (let m = 0; m < 4; m++) {
-                sj[idx * 4 + m] = model.plate.sj[idx * 4 + m];
-                sw[idx * 4 + m] = model.plate.sw[idx * 4 + m];
-              }
-            }
-          } else {
-            pos[idx * 3] = fallbackPos[idx * 3];
-            pos[idx * 3 + 1] = y;
-            pos[idx * 3 + 2] = z;
-            for (let m = 0; m < 3; m++) nor[idx * 3 + m] = model.plate.nor[idx * 3 + m];
-            for (let m = 0; m < 4; m++) {
-              sj[idx * 4 + m] = model.plate.sj[idx * 4 + m];
-              sw[idx * 4 + m] = model.plate.sw[idx * 4 + m];
-            }
-          }
-          idx++;
-        }
-      }
-    }
-    return { pos, nor, sj, sw };
+    return out;
   };
+  const nearMask = printMask(model, nearWeights);
+  const farMask = printMask(model.far, farWeights);
+  const bodyDress = dressBody(opts.materials.body, opts.numbers);
+  bodyDress.lift(opts.numbers.lift || 0);
+
   // Precompute smooth crew-neck collar Z targets for vertices on the zone-2/3
   // collar seam so jersey necklines read cleanly without triangle sawtooths.
   const collarTarget = (m) => {
@@ -602,8 +748,8 @@ export function createSkinned(opts) {
   const nearCollar = collarTarget(model);
   const farCollar = collarTarget(model.far);
 
-  // Each build, once: where the corners of both bodies are, how they face,
-  // and the plates laid on the chest and back. That is several milliseconds
+  // Each build, once: where the corners of both bodies are and how they
+  // face. That is several milliseconds
   // of work, so it is left in steps (sh.left) for prepare() to spread out;
   // wholeShape() does whatever is left of them.
   const shapes = new Map();
@@ -635,7 +781,136 @@ export function createSkinned(opts) {
     const deckZ = 1.576 + 0.024 * pad;
     const shYScale = wide + (pad - 0.6) * 0.2;
     const outSh = 0.145 * (shYScale - 1);
-    const bend = (src, sj, sw, n, plateCount = 0, zones = null, collar = null) => {
+    // After the reshaping: the trunk's outline evened out. On the big men
+    // the dips at the hip and the small of the back are filled to the
+    // barrel's own widest, never past it, and the pad caps drawn in a
+    // little. On everyone the cloth under the numbers is smoothed.
+    const heavy = ss(0.4, 0.8, belly);
+    const settle = (out, src, sj, sw, n, zones, weld, index) => {
+      const trunkW = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        let t = 0;
+        for (let k = 0; k < 4; k++) {
+          const part = partOf[sj[i * 4 + k]];
+          if (part === TRUNK || part === THIGH) t += sw[i * 4 + k] / 255;
+        }
+        trunkW[i] = t;
+      }
+      if (heavy > 0) {
+        // Half-width of the trunk in bands up it.
+        const Z0 = 0.84;
+        const STEP = 0.02;
+        const NB = 30;
+        const wideAt = new Float32Array(NB);
+        const backAt = new Float32Array(NB).fill(9);
+        let hipMax = 0;
+        let waistMax = 0;
+        for (let i = 0; i < n; i++) {
+          const x = out[i * 3];
+          const y = Math.abs(out[i * 3 + 1]);
+          const z = out[i * 3 + 2];
+          const zn = zones[i];
+          if (z >= 0.9 && z <= 1.12 && (zn === 0 || zn === 8)) hipMax = Math.max(hipMax, y);
+          if (z >= 1.18 && z <= 1.28) waistMax = Math.max(waistMax, y);
+          if (trunkW[i] < 0.5 || (zn !== 0 && zn !== 2 && zn !== 8)) continue;
+          const bi = Math.floor((z - Z0) / STEP);
+          if (bi < 0 || bi >= NB) continue;
+          wideAt[bi] = Math.max(wideAt[bi], y);
+          if (y < 0.08) backAt[bi] = Math.min(backAt[bi], x);
+        }
+        for (let i = 1; i < NB; i++) {
+          if (!wideAt[i]) wideAt[i] = wideAt[i - 1];
+          if (backAt[i] === 9) backAt[i] = backAt[i - 1];
+        }
+        const gain = new Float32Array(NB).fill(1);
+        const push = new Float32Array(NB);
+        const lowBack = Math.min(backAt[Math.floor((1.12 - Z0) / STEP)], backAt[Math.floor((1.1 - Z0) / STEP)]);
+        const upBack = backAt[Math.floor((1.34 - Z0) / STEP)];
+        for (let i = 0; i < NB; i++) {
+          const z = Z0 + (i + 0.5) * STEP;
+          const cap = z <= 1.12 ? hipMax : z >= 1.18 && z <= 1.28 ? waistMax : Math.max(hipMax, waistMax);
+          const want = Math.min(cap, Math.max(hipMax, waistMax) * (z < 1.0 ? 0.97 : 1));
+          const fade = ss(0.86, 0.94, z) * (1 - ss(1.3, 1.38, z));
+          if (wideAt[i] > 0 && wideAt[i] < want) gain[i] = 1 + (want / wideAt[i] - 1) * fade * heavy;
+          const t = ss(1.12, 1.34, z);
+          const line = lowBack + (upBack - lowBack) * t;
+          if (z > 1.1 && z < 1.36 && backAt[i] > line) push[i] = (line - backAt[i]) * 0.8 * heavy;
+        }
+        const sample = (arr, z) => {
+          const f = Math.max(0, Math.min(NB - 1.001, (z - Z0) / STEP - 0.5));
+          const i = Math.floor(f);
+          return arr[i] + (arr[i + 1] - arr[i]) * (f - i);
+        };
+        for (let i = 0; i < n; i++) {
+          const z = out[i * 3 + 2];
+          const y = out[i * 3 + 1];
+          const tw = trunkW[i];
+          if (tw > 0 && z > Z0 && z < Z0 + NB * STEP) {
+            let ny = y * (1 + (sample(gain, z) - 1) * tw);
+            const lim = z >= 0.9 && z <= 1.12 ? hipMax : z >= 1.18 && z <= 1.28 ? waistMax : Infinity;
+            if (Math.abs(ny) > lim && Math.abs(y) <= lim) ny = Math.sign(ny) * lim;
+            out[i * 3 + 1] = ny;
+            const x = out[i * 3];
+            if (x < -0.02) out[i * 3] = x + sample(push, z) * tw * ss(-0.02, -0.1, x);
+          }
+          // Pad caps drawn in toward the shoulder joint.
+          const ay = Math.abs(src[i * 3 + 1]);
+          if (ay > 0.2 && src[i * 3 + 2] > 1.3) {
+            const pull = 0.022 * heavy * ss(0.2, 0.32, ay);
+            out[i * 3 + 1] -= Math.sign(y) * pull;
+          }
+        }
+      }
+      // The seat's lower edge runs smoothly into the back of the thigh.
+      for (let i = 0; i < n; i++) {
+        const x = out[i * 3];
+        const z = out[i * 3 + 2];
+        if (x > -0.06 || z < 0.7 || z > 0.95) continue;
+        const seatRear = -(0.112 + 0.015 * deep + 0.014 * belly);
+        const lim = seatRear * (0.82 + 0.18 * ss(0.72, 0.92, z));
+        const k = ss(0.7, 0.8, z) * (1 - ss(0.92, 0.95, z));
+        if (x < lim) out[i * 3] = x + (lim - x) * 0.7 * k;
+      }
+      // Cloth lies flatter than the muscles under it where the numbers go.
+      const G = weld.groups;
+      const cnt = weld.count;
+      const gp = new Float32Array(cnt * 3);
+      const amt = new Float32Array(cnt);
+      for (let i = 0; i < n; i++) {
+        const g = G[i];
+        gp[g * 3] = out[i * 3];
+        gp[g * 3 + 1] = out[i * 3 + 1];
+        gp[g * 3 + 2] = out[i * 3 + 2];
+        if (zones[i] === 2) {
+          const z = out[i * 3 + 2];
+          const y = Math.abs(out[i * 3 + 1]);
+          amt[g] = Math.max(amt[g], ss(1.16, 1.26, z) * (1 - ss(1.5, 1.58, z)) * (1 - ss(0.12, 0.2, y)) * trunkW[i]);
+        }
+      }
+      const nb = new Array(cnt);
+      for (let t = 0; t < index.length; t += 3) {
+        const a = G[index[t]];
+        const b = G[index[t + 1]];
+        const c = G[index[t + 2]];
+        if (!amt[a] && !amt[b] && !amt[c]) continue;
+        (nb[a] || (nb[a] = new Set())).add(b).add(c);
+        (nb[b] || (nb[b] = new Set())).add(a).add(c);
+        (nb[c] || (nb[c] = new Set())).add(a).add(b);
+      }
+      const list = [];
+      for (let g = 0; g < cnt; g++) if (amt[g] > 0.01 && nb[g]) list.push(g);
+      const passes = n === H.verts ? 4 : 2;
+      for (let p = 0; p < passes; p++) {
+        const nx = list.map((g) => {
+          let s = 0;
+          for (const o of nb[g]) s += gp[o * 3];
+          return s / nb[g].size;
+        });
+        list.forEach((g, j) => (gp[g * 3] += (nx[j] - gp[g * 3]) * 0.5 * amt[g]));
+      }
+      for (let i = 0; i < n; i++) if (amt[G[i]] > 0.01) out[i * 3] = gp[G[i] * 3];
+    };
+    const bend = (src, sj, sw, n, zones = null, collar = null) => {
       const out = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
         let x = src[i * 3];
@@ -771,7 +1046,7 @@ export function createSkinned(opts) {
         // continuously so welded waistband seam peers move together with zero
         // gap: trim bulbous twin glute domes and bridge only the rear-facing
         // intergluteal cleft without pulling the lower crotch backward into a fin.
-        if (plateCount === 0 && nz > 0.82 && nz < 1.18 && nx < -0.05) {
+        if (nz > 0.82 && nz < 1.18 && nx < -0.05) {
           const seatZ = ss(0.82, 0.92, nz) * (1 - ss(1.075, 1.18, nz));
           if (seatZ > 0) {
             const halfW = 0.165 * wide * (1 + belly * 0.22);
@@ -783,25 +1058,20 @@ export function createSkinned(opts) {
             if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.94 * seatZ * cleftMask;
           }
         }
-        // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
-        if (plateCount > 0) {
-          const front = i < plateCount;
-          nx += (front ? 1 : -1) * (0.008 + 0.006 * belly);
-        }
         out[i * 3] = nx;
         out[i * 3 + 1] = ny;
         out[i * 3 + 2] = nz;
       }
+      if (zones) settle(out, src, sj, sw, n, zones, n === H.verts ? nearWeld : farWeld, n === H.verts ? model.index : model.far.index);
       return out;
     };
-    sh = { key, body: null, bodyNor: null, far: null, farNor: null, plate: null, left: null };
+    sh = { key, body: null, bodyNor: null, far: null, farNor: null, print: PRINT.size / hScale, left: null };
     const put = (arr, itemSize, normalized) => new THREE.BufferAttribute(arr, itemSize, normalized);
     sh.left = [
-      () => (sh.body = put(bend(model.pos, nearWeights.sj, nearWeights.sw, H.verts, 0, model.zone, nearCollar), 3)),
+      () => (sh.body = put(bend(model.pos, nearWeights.sj, nearWeights.sw, H.verts, model.zone, nearCollar), 3)),
       () => (sh.bodyNor = put(recomputeNormals(sh.body.array, model.index, nearWeld, model.nor, nearWeights.sj, model.zone, H.verts), 3, true)),
-      () => (sh.plate = projectPlates(sh.body.array, sh.bodyNor.array, hScale, bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV))),
       () => {
-        sh.far = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, 0, model.far.zone, farCollar);
+        sh.far = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, model.far.zone, farCollar);
         sh.farNor = recomputeNormals(sh.far, model.far.index, farWeld, model.far.nor, farWeights.sj, model.far.zone, model.far.verts);
       },
     ];
@@ -841,15 +1111,13 @@ export function createSkinned(opts) {
     group.add(headShadow);
   }
 
-  // Everyone's far copy is one mesh, everyone's numbers another, and what
-  // throws their shadows a third (the far copies again: the same corners
+  // Everyone's far copy is one mesh, and what throws their shadows another
+  // (the far copies again: the same corners
   // under another list of who is in it). Each player has a place in them:
   // his run of corners, on his run of bones. So the twenty-two are drawn in
   // a call or two where they took one each.
   const FAR_V = model.far.verts;
   const FAR_I = model.far.tris * 3;
-  const PLATE_V = PU * PV * 2;
-  const PLATE_I = pi.length;
   const bones = new BoneSheet(cap * nb);
   const each = (src) => {
     const out = new src.constructor(src.length * cap);
@@ -892,6 +1160,8 @@ export function createSkinned(opts) {
     color: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
     aBand: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 2), 2),
     aBandCol: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    aPrint: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    aSurf: new THREE.BufferAttribute(new Uint8Array(cap * FAR_V * 4), 4, true),
   };
   const farBodies = crowd(farAttrs, farIndex, opts.materials.body);
   farBodies.name = "far bodies";
@@ -903,16 +1173,6 @@ export function createSkinned(opts) {
     shades.layers.set(SHADOW_LAYER);
     shades.castShadow = true;
   }
-  const plateAttrs = {
-    position: new THREE.BufferAttribute(new Float32Array(cap * PLATE_V * 3), 3),
-    normal: new THREE.BufferAttribute(new Int8Array(cap * PLATE_V * 3), 3, true),
-    skinIndex: eachBones(model.plate.sj),
-    skinWeight: new THREE.BufferAttribute(each(model.plate.sw), 4, true),
-    uv: new THREE.BufferAttribute(new Float32Array(cap * PLATE_V * 2), 2),
-  };
-  const numbers = crowd(plateAttrs, eachIndex(pi, PLATE_V), opts.numbers.material);
-  numbers.name = "numbers";
-
   // Whose places a mesh draws: runs of neighbors, each one call.
   const drawRuns = (mesh, on, was, per) => {
     let same = true;
@@ -929,8 +1189,8 @@ export function createSkinned(opts) {
     }
     mesh.visible = geo.groups.length > 0;
   };
-  const show = { far: new Uint8Array(cap), shade: new Uint8Array(cap), number: new Uint8Array(cap) };
-  const shown = { far: new Uint8Array(cap), shade: new Uint8Array(cap), number: new Uint8Array(cap) };
+  const show = { far: new Uint8Array(cap), shade: new Uint8Array(cap) };
+  const shown = { far: new Uint8Array(cap), shade: new Uint8Array(cap) };
 
   // Uploads one player's part of an attribute everyone shares.
   const touch = (a, n) => {
@@ -980,6 +1240,10 @@ export function createSkinned(opts) {
     geo.setAttribute("color", color);
     geo.setAttribute("aBand", band);
     geo.setAttribute("aBandCol", bandCol);
+    const print = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    const surf = new THREE.BufferAttribute(new Uint8Array(H.verts * 4), 4, true);
+    geo.setAttribute("aPrint", print);
+    geo.setAttribute("aSurf", surf);
     const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
     mesh.name = "whole body";
     mesh.receiveShadow = farBodies.receiveShadow;
@@ -987,7 +1251,7 @@ export function createSkinned(opts) {
     still(mesh);
     mesh.visible = false;
     group.add(mesh);
-    return (pl.near = { mesh, color, band, bandCol, dressed: -1 });
+    return (pl.near = { mesh, color, band, bandCol, print, surf, dressed: -1 });
   }
 
   const tmpC = new THREE.Color();
@@ -1003,7 +1267,7 @@ export function createSkinned(opts) {
   };
   // His uniform and per-player dress on one of his bodies: the colors of its
   // corners, written from corner `at` on.
-  function wear(it, m, meta, arr, bArr, bcArr, at) {
+  function wear(it, m, meta, arr, bArr, bcArr, at, pl, sh, pArr, sArr, mask) {
     const u = it.uni;
     const dr = it.dress || (it.dress = dressOf(it.p, u, { cold: it.cold }));
     const trim = u.trim || u.jersey;
@@ -1088,6 +1352,20 @@ export function createSkinned(opts) {
       bcArr[o * 3] = bc[0] * lit;
       bcArr[o * 3 + 1] = bc[1] * lit;
       bcArr[o * 3 + 2] = bc[2] * lit;
+      let sf = ZONE_SURF[z] || SURF.trim;
+      if (t === 1 || t === 2) {
+        const left = t === 1;
+        if (z === 7) sf = (left ? dr.tapeL : dr.tapeR) ? SURF.tape : SURF.skin;
+        else if ((left ? dr.sleeveL : dr.sleeveR) === "full") sf = SURF.sleeve;
+      } else if (t === 5) sf = dr.gloveL ? SURF.glove : SURF.skin;
+      else if (t === 6) sf = dr.gloveR ? SURF.glove : SURF.skin;
+      sArr[o * 4] = sf[0] * 255;
+      sArr[o * 4 + 1] = sf[1] * 255;
+      sArr[o * 4 + 2] = lit * 255;
+      sArr[o * 4 + 3] = mask[n] * 255;
+      pArr[o * 3] = pl.cell[0];
+      pArr[o * 3 + 1] = pl.cell[1];
+      pArr[o * 3 + 2] = sh.print;
     }
   }
 
@@ -1114,28 +1392,20 @@ export function createSkinned(opts) {
     it.dress = dressOf(it.p, it.uni, { cold: it.cold });
     farAttrs.position.array.set(sh.far, n * FAR_V * 3);
     farAttrs.normal.array.set(sh.farNor, n * FAR_V * 3);
-    wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V);
-    for (const name of ["position", "normal", "color", "aBand", "aBandCol"]) touch(farAttrs[name], n);
-    plateAttrs.position.array.set(sh.plate.pos, n * PLATE_V * 3);
-    plateAttrs.normal.array.set(sh.plate.nor, n * PLATE_V * 3);
-    onBones(plateAttrs.skinIndex.array, n, sh.plate.sj);
-    plateAttrs.skinWeight.array.set(sh.plate.sw, n * PLATE_V * 4);
-    // His number's cell on the sheet, on both plates.
-    const [cu, cv, cw, ch] = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
-    let q = n * PLATE_V * 2;
-    for (let f = 0; f < 2; f++)
-      for (let y = 0; y < PV; y++)
-        for (let x = 0; x < PU; x++) {
-          plateAttrs.uv.array[q++] = cu + (x / (PU - 1)) * cw;
-          plateAttrs.uv.array[q++] = cv + (y / (PV - 1)) * ch;
-        }
-    for (const a of Object.values(plateAttrs)) touch(a, n);
+    // His number's cell on the sheet, printed on his chest and back.
+    const cell = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
+    pl.cell = cell;
+    bodyDress.cell.value.set(cell[2], cell[3]);
+    wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V, pl, sh, farAttrs.aPrint.array, farAttrs.aSurf.array, farMask);
+    for (const name of ["position", "normal", "color", "aBand", "aBandCol", "aPrint", "aSurf"]) touch(farAttrs[name], n);
   }
   function paintNear(pl, it, sh) {
     const near = pl.near;
     near.mesh.geometry.setAttribute("position", sh.body);
     near.mesh.geometry.setAttribute("normal", sh.bodyNor);
-    wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0);
+    wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0, pl, sh, near.print.array, near.surf.array, nearMask);
+    near.print.needsUpdate = true;
+    near.surf.needsUpdate = true;
     near.color.needsUpdate = true;
     near.band.needsUpdate = true;
     near.bandCol.needsUpdate = true;
@@ -1425,7 +1695,6 @@ export function createSkinned(opts) {
     if (headShadow) headShadow.visible = false;
     show.far.fill(0);
     show.shade.fill(0);
-    show.number.fill(0);
     for (const pl of places) if (pl.near) pl.near.mesh.visible = false;
     gearLayer.begin();
     seat(list);
@@ -1451,7 +1720,6 @@ export function createSkinned(opts) {
       }
       show.shade[pl.n] = 1;
       if (!hideBody) {
-        show.number[pl.n] = 1;
         if (!near) show.far[pl.n] = 1;
         drawn[near ? "near" : "far"]++;
       }
@@ -1532,7 +1800,6 @@ export function createSkinned(opts) {
     if (n) bones.boneTexture.needsUpdate = true;
     drawRuns(farBodies, show.far, shown.far, FAR_I);
     if (shades) drawRuns(shades, show.shade, shown.shade, FAR_I);
-    drawRuns(numbers, show.number, shown.number, PLATE_I);
     for (const m of [shell, stripe, chinstrap]) {
       m.count = n;
       m.instanceMatrix.needsUpdate = true;
@@ -1561,5 +1828,5 @@ export function createSkinned(opts) {
 
   // drawn: how many players the last update drew from each body. bones: how
   // many a player has; sheet: everyone's, as they are drawn.
-  return { group, update, prepare, takeShadows, gearShadows, info, drawn, triangles: H.tris, farTriangles: model.far.tris, bones: nb, sheet: bones, placeOf: (id) => placeOf.get(id) };
+  return { group, update, prepare, takeShadows, gearShadows, liftNumbers: bodyDress.lift, info, drawn, triangles: H.tris, farTriangles: model.far.tris, bones: nb, sheet: bones, placeOf: (id) => placeOf.get(id) };
 }

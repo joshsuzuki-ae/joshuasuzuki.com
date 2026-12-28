@@ -502,7 +502,7 @@ test("getting the players ready is done a piece at a time, and then drawing them
   assert.ok(meshes.every((mesh) => mesh && !mesh.visible), "whole bodies made ready are not shown yet");
   assert.ok(parts.slice(3).every((his) => his.whole === null));
   // Drawing them now uploads bones, and nothing of what they wear.
-  const versions = () => ["far bodies", "numbers"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
+  const versions = () => ["far bodies"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
   const was = versions();
   list.forEach((it, i) => (it.near = i < 3));
   skinned.update(list, 1, 0);
@@ -515,7 +515,6 @@ test("getting the players ready is done a piece at a time, and then drawing them
   for (const it of [list[0], list[10]]) {
     const [a, b] = [partsOf(skinned, model, it.p.id), partsOf(late.skinned, late.model, it.p.id)];
     for (const k of Object.keys(a.far)) assert.deepEqual(a.far[k], b.far[k], `${it.p.id} ${k}`);
-    for (const k of Object.keys(a.plate)) assert.deepEqual(a.plate[k], b.plate[k], `${it.p.id} number's ${k}`);
     assert.deepEqual(a.matrices, b.matrices);
   }
 });
@@ -5098,12 +5097,13 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   const info = skinned.update(list, 1);
   assert.equal(info.size, 22);
   assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
-  // Every player's number was asked for once, and his plates are mapped
-  // onto the cell he was given.
+  // Every player's number was asked for once, and both of his bodies print
+  // the cell he was given.
   assert.deepEqual([...asked].sort(), list.map((it) => `${it.p.side}${it.p.num}`).sort());
   for (const it of list) {
-    const { uv } = partsOf(skinned, model, it.p.id).plate;
-    for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+    const { far, whole } = partsOf(skinned, model, it.p.id);
+    for (const print of [far.aPrint, whole && whole.geometry.attributes.aPrint.array].filter(Boolean))
+      for (let i = 0; i < print.length; i += 3) assert.ok(Math.abs(print[i] - 0.25) < 1e-6 && Math.abs(print[i + 1] - 0.5) < 1e-6 && print[i + 2] > 0);
   }
   // Asked again only when the sheet says it was painted again.
   skinned.update(list, 1);
@@ -5125,11 +5125,11 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // throws them again.
   const named = (name) => skinned.group.getObjectByName(name);
   assert.equal(named("body shadows").layers.mask, 1 << m.skinned.SHADOW_LAYER);
-  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow && !named("numbers").castShadow);
+  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow);
   // All of the copies are one call when nobody near breaks the run, and all
-  // of the shadows and the numbers always are.
+  // of the shadows always are. The numbers are part of the bodies.
   assert.equal(named("body shadows").geometry.groups.length, 1);
-  assert.equal(named("numbers").geometry.groups.length, 1);
+  assert.equal(named("numbers"), undefined);
   // When they are small again their whole bodies are put away, not thrown
   // away, and the copies are back in the picture.
   const had = list.filter((it) => it.near).map((it) => parts(it).whole);
@@ -9925,3 +9925,179 @@ test("player asset loader: 403, 500, and dropped-connection failures do not auto
   assert.equal(assets.loading.bytes, 4600);
 });
 
+
+test("the quarterback strides into his throw, and the man it is thrown to has his hands at the ball's height", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const heights = {};
+  for (const throwType of ["bullet", "lob"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), concept: "verts", kill: "stick" });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    let now = 0;
+    let thrown = false;
+    let stride = 0;
+    let hand = null;
+    const frame = (ctx) => {
+      for (const p of state.offense) {
+        if (p !== state.qb && !(state.throwInfo && state.throwInfo.targetId === p.id) && !state.reads.some((r) => r.id === p.id)) continue;
+        const pose = motion.pose(p, ctx, now);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, 1);
+        if (p === state.qb && pose.kind === "throw") {
+          const f = pose.face ?? p.facing;
+          const along = (L) => (L.ankle[0] * Math.cos(f) + L.ankle[1] * Math.sin(f)) / J.k;
+          stride = Math.max(stride, along(J.legs[0]) - along(J.legs[1]));
+        }
+        const b = state.ball;
+        if (state.throwInfo && state.throwInfo.targetId === p.id && b.state === "air" && b.T - (state.t - b.releaseT) < 0.05) hand = (J.arms[0].hand[2] + J.arms[1].hand[2]) / 2 / J.k;
+      }
+      now += 1 / 60;
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 900 && state.phase !== "dead" && state.phase !== "yac"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 2.2 && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType });
+      m.engine.step(state);
+      frame({ state, snap: false });
+    }
+    assert.ok(stride > 0.4, `${throwType}: his front foot is ${stride.toFixed(2)} of his size ahead of his back foot`);
+    assert.ok(hand !== null, `${throwType}: the catch was drawn`);
+    heights[throwType] = hand;
+    assert.ok(Math.abs(hand - state.ball.catchZ) < 0.3, `${throwType}: his hands are at ${hand.toFixed(2)} for a ball at ${state.ball.catchZ}`);
+  }
+  assert.ok(heights.lob > heights.bullet + 0.25, JSON.stringify(heights));
+});
+
+test("a caught ball goes into his hands from where its flight ended, on the play's own clock", async () => {
+  const m = await load();
+  const { caughtBall } = await js("gameday/ball.js");
+  const setup = snapSetup(m);
+  const seed = seedFor(m, setup, 1, (st) => throwAt(m, st, 1.5), (st) => st.result.kind === "complete" && st.t - st.yacStart > 0.4);
+  const state = m.engine.createSnap({ ...setup, seed });
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  while (state.phase !== "yac") {
+    if (!thrown && state.phase === "live" && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+    m.engine.step(state);
+  }
+  const c = state.byId[state.carrier];
+  const hands = [[c.x - 0.1, c.y + 0.4, 1.5], [c.x + 0.1, c.y + 0.4, 1.5]];
+  const held = [c.x + 0.2, c.y + 0.1, 1.2];
+  const first = caughtBall(state, c, hands, held);
+  assert.ok(Math.hypot(first[0] - state.ball.target.x, first[1] - state.ball.target.y) < 0.05, "it starts where it came down");
+  assert.deepEqual(caughtBall(state, c, hands, held), first, "a held play holds it");
+  let was = first;
+  for (let i = 1; i <= 20; i++) {
+    const at = caughtBall(state, c, hands, held, i / 60);
+    assert.ok(dist(at, was) < 0.2, `frame ${i}: it moves ${dist(at, was).toFixed(2)} yd`);
+    was = at;
+  }
+  assert.equal(caughtBall(state, c, hands, held, 0.4), held);
+  assert.equal(caughtBall(state, state.qb, hands, held), held);
+});
+
+test("from his own helmet the ball is held under the camera and thrown from in front of his eyes", async () => {
+  const m = await load();
+  const { createBall, eyeHold, eyeThrow } = await js("gameday/ball.js");
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillStyle: "", fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }) }) }) };
+  try {
+    const ball = createBall((o) => new m.three.MeshStandardMaterial(o));
+    const state = m.engine.createSnap({ ...snapSetup(m), formation: "iPro", concept: "yankee", kill: "stick" });
+    const cam = new m.three.PerspectiveCamera(64, 1.6, 0.06, 500);
+    cam.up.set(0, 0, 1);
+    cam.position.set(state.qb.x, state.qb.y - 1, 1.9);
+    cam.lookAt(state.qb.x, state.qb.y + 10, 1.5);
+    cam.updateMatrixWorld(true);
+    const seen = (at) => {
+      const v = new m.three.Vector3(at.x, at.y, at.z).project(cam);
+      return Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z < 1;
+    };
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 4; i++) m.engine.step(state);
+    const hold = eyeHold(state, cam, Math.PI / 2);
+    assert.ok(hold[1] > cam.position.y && hold[2] < cam.position.z, "held in front of and under the camera");
+    const from = { x: state.ballX, y: state.los - 0.055, z: 0.15, spotted: false };
+    const snap = ball.update(state, hold, 1, cam, Math.PI / 2, 0, 0, null, { from, qbHeld: true, inEyes: true });
+    assert.ok(snap && snap.snapping, "the under-center snap is drawn");
+    const looks = (at) => ball.group.children[0].scale.x / dist([at.x, at.y, at.z], cam.position.toArray());
+    for (let i = 0; i < 4; i++) {
+      m.engine.step(state);
+      const s = ball.update(state, eyeHold(state, cam, Math.PI / 2), 1, cam, Math.PI / 2, 0, 0, null, { from, qbHeld: true, inEyes: true });
+      if (s && s.snapping) assert.ok(looks(s) < 0.4, `the snap looks ${looks(s).toFixed(2)} of its distance long`);
+    }
+    for (let i = 0; i < 100; i++) m.engine.step(state);
+    m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+    for (let i = 0; i < 60 && state.ball.state !== "air"; i++) m.engine.step(state);
+    assert.equal(state.ball.state, "air");
+    const out = ball.update(state, null, 1, cam, undefined, 0, 0, null, { from, fromEyes: true });
+    assert.ok(seen(out), "the throw starts in the picture");
+    const e = eyeThrow(cam);
+    assert.ok(dist([out.x, out.y, out.z], e) < 0.1);
+    const plain = ball.update(state, null, 1, cam, undefined, 0, 0, null, { from });
+    assert.ok(dist([plain.x, plain.y, plain.z], e) > 0.1, "only from his eyes");
+    // Its first third of a second, drawn at first person's size.
+    for (let i = 0; i < 18 && state.ball.state === "air"; i++) {
+      const at = ball.update(state, null, 1.5, cam, undefined, 0, 0, null, { from, fromEyes: true });
+      if (i < 6) assert.ok(seen(at), `the throw is out of the picture ${i} frames after it left`);
+      assert.ok(looks(at) < 0.12, `the throw looks ${looks(at).toFixed(2)} of its distance long`);
+      m.engine.step(state);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("a defender's hand comes up for the ball over several frames, his planted foot holds, and a teammate going with the catcher runs the way he faces", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  let rise = 0;
+  let slide = 0;
+  let down = 0;
+  let back = 0;
+  let escorts = 0;
+  for (const [concept, coverage, seed] of [["smash", "cover2", 6], ["verts", "cover3", 7], ["stick", "cover1", 3], ["mesh", "cover1", 2]]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation: "gunDoubles", concept, kill: "verts", coverage, auto: true });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const prev = new Map();
+    let now = 0;
+    let thrown = false;
+    const frame = (ctx) => {
+      for (const p of [...state.offense, ...state.defense]) {
+        const pose = motion.pose(p, ctx, now);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, 1);
+        const feet = J.legs.map((L) => [...L.ankle]);
+        const was = prev.get(p.id);
+        if (was && !ctx.snap) {
+          rise = Math.max(rise, (pose.reach || 0) - was.reach);
+          if (p.side === "D" && captured.made(p.id).startsWith("free:") && was.made === captured.made(p.id)) {
+            const i = feet[0][2] <= feet[1][2] ? 0 : 1;
+            if (feet[i][2] < 0.105 * J.k && was.feet[i][2] < 0.105 * J.k) {
+              slide += Math.hypot(feet[i][0] - was.feet[i][0], feet[i][1] - was.feet[i][1]) * 60;
+              down++;
+            }
+          }
+        }
+        const sp = Math.hypot(p.vx || 0, p.vy || 0);
+        if (state.phase === "yac" && p.side === "O" && (p.pos === "WR" || p.pos === "RB") && p.id !== state.carrier && p.status !== "blocking" && state.t - state.yacStart > 0.6 && sp > 4) {
+          escorts++;
+          const off = Math.abs(Math.atan2(Math.sin(Math.atan2(p.vy, p.vx) - pose.face), Math.cos(Math.atan2(p.vy, p.vx) - pose.face)));
+          if (off > 2.4) back++;
+        }
+        prev.set(p.id, { reach: pose.reach || 0, feet, made: captured.made(p.id) });
+      }
+      now += 1 / 60;
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 1.7 && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      m.engine.step(state);
+      frame({ state, snap: false });
+    }
+  }
+  assert.ok(rise > 0 && rise < 0.1, `a hand's reach rose ${rise.toFixed(2)} in a frame`);
+  assert.ok(down > 200 && slide / down < 0.5, `a free defender's planted foot slid ${(slide / down).toFixed(2)} yd/s over ${down} frames`);
+  assert.ok(escorts > 50 && back / escorts < 0.05, `teammates backpedaled at a run on ${back} of ${escorts} frames`);
+});

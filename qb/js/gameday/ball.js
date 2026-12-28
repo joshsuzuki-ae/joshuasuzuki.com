@@ -86,6 +86,60 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
   return null;
 }
 
+// Seen from his own helmet. Where the ball is held when he himself is left
+// out of the picture (as under center, with the camera set back from him):
+// out in front of the camera and below it, where his hands would carry it,
+// rising from the snap as his hands would. And where a throw leaves from:
+// in front of his eyes, so it is in the picture from the first frame.
+const EYE_HOLD = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
+const EYE_THROW = { out: 2.6, down: 0.3, side: 0.3, join: 0.3 };
+// How large the ball may look from his own helmet, as its length over how
+// far it is from the lens: thrown, and coming back on the snap.
+const EYE_SIZE = { thrown: 0.11, snap: 0.24, held: 0.48 };
+const lookOf = new THREE.Vector3();
+export function eyeHold(state, camera, facing) {
+  const f = Number.isFinite(facing) ? facing : Math.PI / 2;
+  const under = snapDuration(state) <= SNAP_TIME.center;
+  const low = under ? EYE_HOLD.low * (1 - smooth(clamp(((state.t || 0) - EYE_HOLD.rise[0]) / (EYE_HOLD.rise[1] - EYE_HOLD.rise[0]), 0, 1))) : 0;
+  const c = camera.position;
+  return [c.x + Math.cos(f) * EYE_HOLD.out, c.y + Math.sin(f) * EYE_HOLD.out, c.z - EYE_HOLD.down - low];
+}
+export function eyeThrow(camera, out = EYE_THROW.out) {
+  camera.getWorldDirection(lookOf);
+  const c = camera.position;
+  const l = Math.hypot(lookOf.x, lookOf.y) || 1;
+  const rx = lookOf.y / l;
+  const ry = -lookOf.x / l;
+  const k = out / EYE_THROW.out;
+  return [c.x + lookOf.x * out + rx * EYE_THROW.side * k, c.y + lookOf.y * out + ry * EYE_THROW.side * k, c.z + lookOf.z * out - EYE_THROW.down * k];
+}
+
+// A caught ball goes into his hands from where its flight ended, and stays
+// between both of them while he brings it in, before it is tucked under his
+// arm. `hands`: his two hands; `held`: where he carries it. Timed by the
+// play's own clock, so a paused or slowed play holds or slows it.
+const CATCH_IN = { meets: 0.12, both: [0.08, 0.3] };
+export function caughtBall(state, holder, hands, held, lead = 0, deadFor = 0) {
+  const b = state.ball;
+  const ti = state.throwInfo;
+  if (!held || !hands || !ti || ti.throwaway || b.state !== "carried" || !b.T || !b.target || !b.from || !Number.isFinite(b.vz0)) return held;
+  if (state.carrier !== holder.id || !Number.isFinite(state.yacStart)) return held;
+  const since = state.t - state.yacStart + lead + (state.phase === "dead" ? deadFor : 0);
+  if (!(since >= 0 && since < CATCH_IN.both[1])) return held;
+  const both = 1 - smooth(clamp((since - CATCH_IN.both[0]) / (CATCH_IN.both[1] - CATCH_IN.both[0]), 0, 1));
+  const into = smooth(clamp(since / CATCH_IN.meets, 0, 1));
+  const el = clamp(state.yacStart - b.releaseT, 0, b.T);
+  const u = el / b.T;
+  const end = [b.from.x + (b.target.x - b.from.x) * u, b.from.y + (b.target.y - b.from.y) * u, Math.max(0.12, ballHeightAt(b, el))];
+  const out = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const mid = (hands[0][i] + hands[1][i]) / 2 + (i === 2 ? 0.02 : 0);
+    const at = held[i] + (mid - held[i]) * both;
+    out[i] = end[i] + (at - end[i]) * into;
+  }
+  return out;
+}
+
 // How each kind of throw reads in the air, as in the 2D look: a bullet is a
 // tight, fast spiral with a long white streak; a touch throw turns slower;
 // a lob hangs, turns slowest, never quite stops wobbling and leaves a
@@ -123,12 +177,25 @@ function texture() {
     g.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.10)" : "rgba(255,200,150,0.07)";
     g.fillRect(rnd() * 256, rnd() * 256, 2, 2);
   }
-  g.fillStyle = "rgba(30,12,4,0.5)";
-  for (const u of [0, 64, 128, 192]) g.fillRect(u - 1, 0, 2, 256);
+  // Darker toward the tips, and a stitched seam down each panel's edge.
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = `rgba(20,8,2,${(0.28 * (1 - i / 8)).toFixed(3)})`;
+    g.fillRect(0, i * 5, 256, 5);
+    g.fillRect(0, 251 - i * 5, 256, 5);
+  }
+  for (const u of [0, 64, 128, 192]) {
+    g.fillStyle = "rgba(30,12,4,0.6)";
+    g.fillRect(u - 1, 0, 3, 256);
+    g.fillStyle = "rgba(255,210,170,0.16)";
+    for (let y = 8; y < 248; y += 8) g.fillRect(u + 3, y, 2, 4);
+  }
   // Stripes only half way around, so they flash as the ball turns.
   g.fillStyle = "#f3efe6";
   g.fillRect(64, 44, 128, 13);
   g.fillRect(64, 199, 128, 13);
+  g.fillStyle = "rgba(20,8,2,0.55)";
+  g.fillRect(114, 93, 28, 72);
+  g.fillStyle = "#f3efe6";
   g.fillRect(125, 92, 6, 72);
   for (let i = 0; i < 8; i++) g.fillRect(116, 95 + i * 9, 24, 4);
   const t = new THREE.CanvasTexture(c);
@@ -233,7 +300,7 @@ export function createBall(material) {
         if (flying) {
           const since = Math.min(state.t - b.releaseT + lead, b.T);
           el = since;
-          if (hand && !flip) {
+          if (hand && !flip && !(snap && snap.fromEyes)) {
             // Out of his hand a moment late, then along the same arc.
             el = drawnFlight(b, since);
             out = smooth(clamp((since - releaseLag(b)) / LEAVES, 0, 1));
@@ -242,7 +309,25 @@ export function createBall(material) {
           x = b.from.x + (b.target.x - b.from.x) * k;
           y = b.from.y + (b.target.y - b.from.y) * k;
           z = Math.max(0.12, ballHeightAt(b, el));
-          if (out < 1) {
+          if (snap && snap.fromEyes) {
+            // From his own helmet it goes from in front of his eyes onto
+            // its arc.
+            const c = camera.position;
+            // (A short throw leaves nearer, so it never starts past where
+            // it comes down.)
+            const reach = Math.min(EYE_THROW.out, 0.4 * Math.hypot(b.target.x - c.x, b.target.y - c.y));
+            const from = eyeThrow(camera, reach);
+            out = smooth(clamp(since / Math.min(EYE_THROW.join, b.T * 0.5), 0, 1));
+            x = from[0] + (x - from[0]) * out;
+            y = from[1] + (y - from[1]) * out;
+            z = from[2] + (z - from[2]) * out;
+            // (Never nearer the lens than where it left.)
+            const d = Math.hypot(x - c.x, y - c.y, z - c.z);
+            if (d < reach && d > 1e-6) {
+              const push = reach / d;
+              [x, y, z] = [c.x + (x - c.x) * push, c.y + (y - c.y) * push, c.z + (z - c.z) * push];
+            }
+          } else if (out < 1) {
             x = hand[0] + (x - hand[0]) * out;
             y = hand[1] + (y - hand[1]) * out;
             z = hand[2] + (z - hand[2]) * out;
@@ -259,8 +344,21 @@ export function createBall(material) {
       // (In a hand it is drawn smaller than in the air, and grows as it
       // leaves; a snap enters the hands smoothly from full size.)
       const heldK = inEyes ? 0.6 : 0.72;
-      const snapK = sn ? (sn.kind === "snap" ? 1 - (1 - heldK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1) : 1;
-      const s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
+      // (Held under the camera while he is left out of the picture, it is
+      // drawn a little smaller still.)
+      const standIn = inEyes && snap.standIn > 0 ? snap.standIn : 0;
+      const handK = heldK + (EYE_SIZE.held - heldK) * standIn;
+      const snapK = sn && sn.kind === "snap" ? 1 - (1 - handK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1;
+      let s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : handK);
+      if (flying && snap && snap.fromEyes) {
+        // Near the lens it is no bigger than a ball would look there; the
+        // size it is drawn at farther off comes in as it goes.
+        const c = camera.position;
+        s = Math.min(s, EYE_SIZE.thrown * Math.hypot(x - c.x, y - c.y, z - c.z));
+      } else if (inEyes && sn && sn.kind === "snap" && sn.under) {
+        const c = camera.position;
+        s = Math.min(s, Math.max(LENGTH * scale * handK, EYE_SIZE.snap * Math.hypot(x - c.x, y - c.y, z - c.z)));
+      }
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
       if (sn && sn.kind === "spot") {

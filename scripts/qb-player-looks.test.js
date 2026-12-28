@@ -176,7 +176,7 @@ test("builds: wider intra-group height and bulk spread with tall and heavy outli
   assert.ok(heavyOutliers.length >= 2, `only ${heavyOutliers.length} heavy NT outliers in 80 draws`);
 });
 
-test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs, valid normals and clean number plates", async () => {
+test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs, valid normals and numbers printed into the jersey", async () => {
   const { looks, skinned, three: THREE, engine, knobs } = await load();
   const model = skinned.parseModel(bytes("player.bin"));
   const mat = () => new THREE.MeshBasicMaterial();
@@ -254,47 +254,25 @@ test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs
   assert.ok(byId.d_RDT.waistY > byId.d_LDT.waistY + 0.015);
   assert.ok(byId.d_RDT.waistDepth > byId.d_LDT.waistDepth + 0.02);
 
-  // Number plates keep exact rectangular shape and constant physical size on
-  // every build (no horizontal stretch or trapezoid tilt on wide linemen),
-  // while staying proud of the deformed jersey surface.
-  const pu = model.head.plate.u;
-  const pv = model.head.plate.v;
-  const n = pu * pv;
-  const worldWidths = [];
-  const worldHeights = [];
+  // Numbers are printed into the jersey at one physical size on every
+  // build, and only onto the torso's cloth.
+  const sizes = [];
   sample.forEach((p, i) => {
     const b = looks.buildOf(p);
-    const pp = partsOf(sk, model, p.id).plate.position;
-    for (let f = 0; f < 2; f++) {
-      const base = f * n;
-      // Every grid column keeps constant y (no trapezoid flare/tilt).
-      for (let u = 0; u < pu; u++) {
-        const y0 = pp[(base + u) * 3 + 1];
-        for (let v = 1; v < pv; v++) {
-          const yv = pp[(base + v * pu + u) * 3 + 1];
-          assert.ok(Math.abs(yv - y0) < 1e-5, `${p.id} face ${f} col ${u} tilted: ${y0.toFixed(4)} vs ${yv.toFixed(4)}`);
-        }
+    const { far } = partsOf(sk, model, p.id);
+    const near = wholeMeshes[i].geometry.attributes;
+    for (const [m, print, surf] of [[model, near.aPrint.array, near.aSurf.array], [model.far, far.aPrint, far.aSurf]]) {
+      sizes.push(print[2] * b.h);
+      let printed = 0;
+      for (let v = 0; v < m.verts; v++) {
+        if (!surf[v * 4 + 3]) continue;
+        printed++;
+        assert.equal(m.zone[v], 2, `${p.id} number printed off the jersey`);
       }
-      // Every grid row keeps constant z.
-      for (let v = 0; v < pv; v++) {
-        const z0 = pp[(base + v * pu) * 3 + 2];
-        for (let u = 1; u < pu; u++) {
-          const zu = pp[(base + v * pu + u) * 3 + 2];
-          assert.ok(Math.abs(zu - z0) < 1e-5, `${p.id} face ${f} row ${v} skewed: ${z0.toFixed(4)} vs ${zu.toFixed(4)}`);
-        }
-      }
-      const wPhys = Math.abs(pp[(base + pu - 1) * 3 + 1] - pp[base * 3 + 1]) * b.h;
-      const hPhys = Math.abs(pp[(base + (pv - 1) * pu) * 3 + 2] - pp[base * 3 + 2]) * b.h;
-      worldWidths.push(wPhys);
-      worldHeights.push(hPhys);
-    }
-    for (let k = 0; k < n; k++) {
-      assert.ok(pp[k * 3] > 0.025, `${p.id} front plate ${k} x=${pp[k * 3].toFixed(3)}`);
-      assert.ok(pp[(n + k) * 3] < -0.02, `${p.id} back plate ${k} x=${pp[(n + k) * 3].toFixed(3)}`);
+      assert.ok(printed > 100, `${p.id} has ${printed} corners that take his number`);
     }
   });
-  assert.ok(Math.max(...worldWidths) - Math.min(...worldWidths) < 0.003, `number width varies across builds: ${worldWidths.map((v) => v.toFixed(4))}`);
-  assert.ok(Math.max(...worldHeights) - Math.min(...worldHeights) < 0.003, `number height varies across builds: ${worldHeights.map((v) => v.toFixed(4))}`);
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) < 0.003, `number size varies across builds: ${sizes.map((v) => v.toFixed(4))}`);
 });
 
 test("dress: position-weighted skin tones, varied sleeves, gloves, two-tone socks, spatting and cleat colours", async () => {
@@ -541,7 +519,7 @@ test("gear: 3 facemask cages, chinstraps, clear visors, hair, towels, knee brace
 });
 
 test("gear meshes and skinned gear layer: outward winding, headless safety, and full 22-player population", async () => {
-  const { skinned, three: THREE, engine, knobs } = await load();
+  const { looks, skinned, three: THREE, engine, knobs } = await load();
   const [gear, bodies] = await Promise.all([js("gameday/gear.js"), js("gameday/bodies.js")]);
 
   // Head-space parts wind outward under the head's mirrored basis matrix.
@@ -629,6 +607,17 @@ test("gear meshes and skinned gear layer: outward winding, headless safety, and 
   assert.ok(counts[4] + counts[5] > 0, "hair populated");
   assert.ok(counts[6] > 0, "towels populated");
   assert.ok(counts[7] >= 8, `knee braces populated (${counts[7]})`);
+  // Each brace is two halves, one along the thigh and one along the shin.
+  const braced = all.reduce((n, it) => n + looks.gearOf(it.p, uni).braces.filter(Boolean).length, 0);
+  assert.equal(counts[7], braced * 2);
+  {
+    const M = new THREE.Matrix4();
+    gearGroup.children[7].getMatrixAt(0, M);
+    const up = new THREE.Vector3().setFromMatrixColumn(M, 1).normalize();
+    gearGroup.children[7].getMatrixAt(1, M);
+    const dn = new THREE.Vector3().setFromMatrixColumn(M, 1).normalize();
+    assert.ok(up.z > 0.5 && dn.z < -0.5, `brace halves run ${up.z.toFixed(2)} and ${dn.z.toFixed(2)}`);
+  }
   assert.ok(counts[8] > 0, "back plates populated");
   assert.equal(counts[9], 1, "QB wristband populated");
 
@@ -637,7 +626,7 @@ test("gear meshes and skinned gear layer: outward winding, headless safety, and 
   for (const m of gearGroup.children) assert.equal(m.count, 0);
 });
 
-test("headless QB hides own body when down/dead, number plates bind only to trunk bones, and tan uniforms avoid bare-foot cleat color", async () => {
+test("headless QB hides own body when down/dead, numbers print only on the torso, and tan uniforms avoid bare-foot cleat color", async () => {
   const { looks, skinned, three: THREE, engine, knobs } = await load();
   const { TEAMS, uniform } = await js("render/teams.js");
   const model = skinned.parseModel(bytes("player.bin"));
@@ -674,14 +663,19 @@ test("headless QB hides own body when down/dead, number plates bind only to trun
   // shadow still is.
   assert.deepEqual(partsOf(sk, model, state.qb.id).shows, { far: false, shadow: true, number: false, whole: false });
 
-  // Nose tackle number plates bind purely to trunk bones (pelvis/spine), never clavicle/upperarm.
+  // The nose tackle's number is printed on his torso, never out on his arms.
   const standPose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
   sk.update([{ p: state.byId.d_RDT, pose: standPose, uni: sf, near: true }], 1);
-  const { skinIndex: sj, skinWeight: sw } = partsOf(sk, model, "d_RDT").plate;
-  for (let i = 0; i < sj.length; i++) {
-    if (sw[i] === 0) continue;
-    const bn = model.head.bones[sj[i]].name;
-    assert.match(bn, /^(pelvis|spine_0[123])$/, `number plate vertex bound to non-trunk bone ${bn}`);
+  const g = partsOf(sk, model, "d_RDT").whole.geometry.attributes;
+  const half = g.aPrint.array[2] / 2;
+  for (let v = 0; v < model.verts; v++) {
+    const y = g.position.array[v * 3 + 1];
+    const z = g.position.array[v * 3 + 2];
+    if (Math.abs(y) > half * 0.8 || Math.abs(z - skinned.PRINT.front) > half * 0.7) continue;
+    let arm = 0;
+    for (let k = 0; k < 4; k++) if (/^(upperarm|lowerarm)_/.test(model.head.bones[g.skinIndex.array[v * 4 + k]].name)) arm += g.skinWeight.array[v * 4 + k] / 255;
+    assert.ok(arm < 0.3, `number corner ${v} follows an arm by ${arm.toFixed(2)}`);
+    assert.ok(g.aSurf.array[v * 4 + 3] > 200, `number corner ${v} is masked out`);
   }
 });
 
@@ -1316,5 +1310,168 @@ test("drawn fallback watertightness: rendering every stance and live pose from h
         }
       }
     }
+  }
+});
+
+test("one- and two-digit numbers stay whole on every build through the drop, the throw and the catch", async () => {
+  const { looks, rig, skinned, three: THREE, engine, knobs } = await load();
+  const [{ paintNumber }, motion, captured] = await Promise.all([js("gameday/field-paint.js"), js("gameday/motion.js"), js("gameday/captured.js")]);
+  // How far the ink of any number reaches in its cell, outline and all.
+  let half = 0;
+  let tall = 0;
+  let at = [0, 0];
+  const ctx = {
+    save() {}, restore() {}, scale() {}, beginPath() {}, closePath() {}, fill() {},
+    translate(x, y) { at = [x, y]; },
+    moveTo(x, y) { this.lineTo(x, y); },
+    lineTo(x, y) {
+      half = Math.max(half, Math.abs(at[0] + x - 0.5));
+      tall = Math.max(tall, Math.abs(at[1] - y - 0.5));
+    },
+  };
+  for (let n = 0; n < 100; n++) paintNumber(ctx, n, 0, 0, 1, "#ffffff", "#000000", 0.085, false);
+  assert.ok(half < 0.45 && tall < 0.42, `a number reaches ${half.toFixed(2)} by ${tall.toFixed(2)} of its cell`);
+
+  const model = skinned.parseModel(bytes("player.bin"));
+  const lib = captured.parseClips(bytes("mocap.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({ model, capacity: 2, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" };
+  const setup = { seed: 7, knobs: knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunEmpty", concept: "spacing", kill: "stick", coverage: "cover3" };
+  const names = model.head.bones.map((b) => b.name);
+  const chest = names.indexOf("spine_03") * 16;
+  const isArm = names.map((n) => /arm|hand/.test(n));
+  const { PRINT } = skinned;
+  const inside = (P, a, b, c, y, z) => {
+    const [ay, az, by, bz, cy, cz] = [P[a * 3 + 1], P[a * 3 + 2], P[b * 3 + 1], P[b * 3 + 2], P[c * 3 + 1], P[c * 3 + 2]];
+    const den = (bz - cz) * (ay - cy) + (cy - by) * (az - cz);
+    if (Math.abs(den) < 1e-12) return null;
+    const u = ((bz - cz) * (y - cy) + (cy - by) * (z - cz)) / den;
+    const v = ((cz - az) * (y - cy) + (ay - cy) * (z - cz)) / den;
+    return u >= 0 && v >= 0 && u + v <= 1 ? [u, v, 1 - u - v] : null;
+  };
+  const mix = (P, t, w, k) => w[0] * P[t[0] * 3 + k] + w[1] * P[t[1] * 3 + k] + w[2] * P[t[2] * 3 + k];
+  // The triangles of a body that carry each number, and the points of the
+  // number's box on them.
+  const printed = (m, A, side, mid) => {
+    const size = A.aPrint[2];
+    const tris = [];
+    for (let i = 0; i < m.index.length; i += 3) {
+      const t = [m.index[i], m.index[i + 1], m.index[i + 2]];
+      if (t.some((v) => Math.abs(A.position[v * 3 + 2] - mid) > size || Math.abs(A.position[v * 3 + 1]) > size)) continue;
+      tris.push(t);
+    }
+    const out = [];
+    for (let i = -3; i <= 3; i++)
+      for (let j = -2; j <= 2; j++) {
+        const y = (i / 3) * half * size;
+        const z = mid + (j / 2) * tall * size;
+        let hit = null;
+        for (const t of tris) {
+          const w = inside(A.position, t[0], t[1], t[2], y, z);
+          if (!w) continue;
+          const x = mix(A.position, t, w, 0);
+          const mask = (w[0] * A.aSurf[t[0] * 4 + 3] + w[1] * A.aSurf[t[1] * 4 + 3] + w[2] * A.aSurf[t[2] * 4 + 3]) / 255;
+          if (x >= PRINT.split !== side > 0 || mask < 0.8) continue;
+          if (!hit || x * side > hit.x * side) hit = { t, w, x };
+        }
+        out.push(hit);
+      }
+    return out;
+  };
+  const attrs = (P) => Object.fromEntries(Object.entries(P.whole.geometry.attributes).map(([k, v]) => [k, v.array]));
+  const buildFor = (p, group) => ({ ...looks.buildOf(p), ...looks.BUILD_GROUPS[group], group });
+
+  // Every build has room for the whole number, front and back, near and far.
+  const first = engine.createSnap(setup);
+  const builds = Object.keys(looks.BUILD_GROUPS).map((group) => buildFor(first.qb, group));
+  // (And the slimmest and shortest men drawn for each position.)
+  for (const pos of ["OL", "DL", "LB", "TE", "FB", "RB", "WR", "CB", "S"]) {
+    const drawn = Array.from({ length: 40 }, (_, i) => looks.buildOf({ id: `fit_${pos}_${i}`, pos }));
+    builds.push(drawn.reduce((a, b) => (b.w < a.w ? b : a)), drawn.reduce((a, b) => (b.h < a.h ? b : a)));
+  }
+  for (const build of builds) {
+    const p = first.qb;
+    const group = build.group;
+    sk.update([{ p, pose: rig.basePose(), uni, near: true, build }], 1);
+    const P = partsOf(sk, model, p.id);
+    for (const [m, A, which] of [[model, attrs(P), "near"], [model.far, P.far, "far"]])
+      for (const [side, mid] of [[1, PRINT.front], [-1, PRINT.back]]) {
+        const lost = printed(m, A, side, mid).filter((h) => !h).length;
+        assert.equal(lost, 0, `${group} ${which} ${side > 0 ? "front" : "back"}: ${lost} points of the number are off the jersey`);
+      }
+  }
+
+  // And no arm comes across the number on his back.
+  const covered = (id) => {
+    const P = partsOf(sk, model, id);
+    const m = model.far;
+    const A = P.far;
+    const M = P.matrices;
+    const k2 = M[chest] ** 2 + M[chest + 1] ** 2 + M[chest + 2] ** 2;
+    const W = new Float32Array(m.verts * 3);
+    const arm = new Float32Array(m.verts);
+    for (let v = 0; v < m.verts; v++) {
+      const [x, y, z] = [A.position[v * 3], A.position[v * 3 + 1], A.position[v * 3 + 2]];
+      const q = [0, 0, 0];
+      for (let j = 0; j < 4; j++) {
+        const w = A.skinWeight[v * 4 + j] / 255;
+        if (!w) continue;
+        const b = A.skinIndex[v * 4 + j];
+        if (isArm[b]) arm[v] += w;
+        const o = b * 16;
+        for (let c = 0; c < 3; c++) q[c] += (M[o + c] * x + M[o + 4 + c] * y + M[o + 8 + c] * z + M[o + 12 + c]) * w;
+      }
+      for (let c = 0; c < 3; c++) W[v * 3 + c] = (M[chest + c * 4] * (q[0] - M[chest + 12]) + M[chest + c * 4 + 1] * (q[1] - M[chest + 13]) + M[chest + c * 4 + 2] * (q[2] - M[chest + 14])) / k2;
+    }
+    const arms = [];
+    for (let i = 0; i < m.index.length; i += 3) {
+      const t = [m.index[i], m.index[i + 1], m.index[i + 2]];
+      if (arm[t[0]] + arm[t[1]] + arm[t[2]] >= 1.5) arms.push(t);
+    }
+    const pts = printed(m, A, -1, PRINT.back);
+    let n = 0;
+    for (const h of pts) {
+      const [x, y, z] = [0, 1, 2].map((c) => mix(W, h.t, h.w, c));
+      if (arms.some((t) => { const w = inside(W, t[0], t[1], t[2], y, z); return w && mix(W, t, w, 0) < x - 0.005; })) n++;
+    }
+    return n / pts.length;
+  };
+  for (const group of ["QB", "WR_SLOT", "TE", "FB_JUMBO"]) {
+    const state = engine.createSnap(setup);
+    const mo = motion.createMotion();
+    const ca = captured.createCaptured(lib);
+    const target = state.byId[state.reads[0].id];
+    const seen = { drop: 0, throw: 0, catch: 0 };
+    let now = 0;
+    let thrown = false;
+    const tick = (snap, look) => {
+      const c = { state, snap, playDt: 1 / 60 };
+      for (const p of [state.qb, target]) {
+        const it = { p, pose: mo.pose(p, c, now), x: p.x, y: p.y, uni, near: true, build: buildFor(p, group) };
+        it.J = ca.joints(it, c, now, 1);
+        if (!look) continue;
+        const b = state.ball;
+        let what = null;
+        if (p === state.qb && state.phase === "live") what = "drop";
+        else if (p === state.qb && state.phase === "air" && state.t - b.releaseT < 0.5) what = "throw";
+        else if (p === target && ((state.phase === "air" && b.T - (state.t - b.releaseT) < 0.4) || (state.phase === "yac" && state.carrier === p.id))) what = "catch";
+        if (!what) continue;
+        sk.update([it], 1);
+        const hid = covered(p.id);
+        assert.ok(hid <= 0.05, `${group}: an arm covers ${(hid * 100).toFixed(0)}% of his back number in the ${what} at ${state.t.toFixed(2)} s`);
+        seen[what]++;
+      }
+      now += 1 / 60;
+    };
+    for (let i = 0; i < 10; i++) tick(i === 0, false);
+    engine.command(state, { type: "snap" });
+    for (let i = 0; i < 400 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 1.85) thrown = engine.command(state, { type: "throw", id: target.id, throwType: engine.autoThrowType(state, target) }) || state.t > 2.5;
+      engine.step(state);
+      tick(false, i % 8 === 0);
+      if (state.phase === "yac" && state.t - state.yacStart > 0.4) break;
+    }
+    assert.ok(seen.drop && seen.throw && seen.catch, `${group}: saw ${JSON.stringify(seen)}`);
   }
 });
