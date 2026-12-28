@@ -300,10 +300,9 @@ export function gameDate(iso) {
   return m && MONTHS[Number(m[2]) - 1] ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}` : iso || "";
 }
 
-// "In the real game: Super Bowl LI, Feb 5, 2017".
+// "In the real game: Minnesota Vikings at Green Bay Packers, Week 2, Sep 16, 2018".
 export function realGameHead(sit) {
-  const m = /\(([^()]+)\)\s*$/.exec(sit.game || "");
-  const what = m ? m[1] : sit.game;
+  const what = String(sit.game || "").replace(/\s*\(([^()]+)\)\s*$/, ", $1");
   return `In the real game: ${[what, gameDate(sit.date)].filter(Boolean).join(", ")}`;
 }
 

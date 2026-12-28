@@ -3090,6 +3090,12 @@ html[data-game="qb1"] .sit-summary .notes {
   list-style: none;
 }
 
+@media (min-width: 1081px) and (min-height: 521px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) body:not(:has(> .overlay:not([hidden]) > .tv)) .game:not(.is-situation) .stage {
+    max-height: calc(100vh - 310px);
+  }
+}
+
 @media (min-width: 1081px) {
   html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .side {
     height: 0;

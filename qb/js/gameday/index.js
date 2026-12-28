@@ -104,10 +104,20 @@ export function createGameday(stage, opts = {}) {
         const sh = stage.clientHeight;
         let floor = sh - insets.bottom - 10;
         let ceil = insets.top + 8;
-        // A short screen gives a popover the whole stage rather than a scrolling slot.
-        if (floor - ceil < Math.min(el.scrollHeight, 300)) {
-          ceil = Math.min(ceil, 8);
-          floor = sh - 8;
+        // A short screen: two columns, over the stage's own graphics but
+        // never under the bar and the dock that stand above the stage.
+        if (el.getAttribute("role") === "menu" && floor - ceil < el.scrollHeight) {
+          const r = stage.getBoundingClientRect();
+          const edge = (sel) => {
+            const o = document.querySelector(sel);
+            const b = o && o.getBoundingClientRect();
+            return b && b.height && b.bottom > r.top && b.top < r.bottom ? b : null;
+          };
+          const bar = edge(".topbar");
+          const dock = edge(".dock");
+          ceil = bar ? bar.bottom - r.top + 6 : 8;
+          floor = dock ? Math.min(sh - 8, dock.top - r.top - 6) : sh - 8;
+          if (floor - ceil < el.scrollHeight && r.width >= 480) el.classList.add("wide");
         }
         el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
         el.style.overflowY = "auto";

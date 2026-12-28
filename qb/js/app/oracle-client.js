@@ -92,7 +92,7 @@ export function createOracle({ recover = false, patience = 8000 } = {}) {
     if (!recovered) return channel.send(msg, resolve, onFirst);
     const timer = setTimeout(() => {
       recovered = false;
-      channel.giveUp();
+      for (const c of [channel, draws, keys, lineKeys]) if (c && c.alive) c.giveUp();
     }, msg.type === "daily" ? patience * 4 : patience);
     channel.send(msg, (r) => (clearTimeout(timer), resolve(r)), onFirst);
   };

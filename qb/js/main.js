@@ -8,9 +8,8 @@ import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
 import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, CREDITS, bodyOf, lookNote } from "./look.js";
-import { bannerY } from "./gameday/banner.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
-import { scoreBugTeams, quarterText, yardsText, cheerAfter } from "./ui/broadcast.js";
+import { scoreBugTeams, quarterText, yardsText, cheerAfter, bannerY } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "./ui/slow-build.js";
 import { rhythmBar } from "./ui/rhythm-bar.js";
@@ -184,10 +183,11 @@ const sitHooks = {
   onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
 };
 
+const oracle = createOracle({ recover: true });
 const flow = createSnapFlow({
   app,
   events,
-  oracle: createOracle({ recover: true }),
+  oracle,
   sitHooks,
   // The Daily's first snap shipped for the date (first-snaps.js): the game starts on it or on the worker's, whichever is first.
   shippedFirst: (day, book) => shippedFirstSnap(day, book),
@@ -431,7 +431,7 @@ function place2dBanner() {
     else keep.push({ top: b.y1, bottom: b.y2 });
   }
   const s = app.state;
-  for (const p of s.players) {
+  for (const p of [...s.offense, ...s.defense]) {
     if (Math.hypot(p.x - s.ball.x, p.y - s.ball.y) > 4) continue;
     const b = bodyOf(p.id);
     if (!b || b.head.x < x0 - 20 || b.head.x > x1 + 20) continue;
@@ -875,7 +875,8 @@ function refreshKeyline() {
       k(["G"], "give");
     } else if (!s.noPass) {
       if (s.reads.length) k(["1", "–", String(s.reads.length)], "throw");
-      if (checkdownBack(s)) k(["C"], "check down");
+      const back = checkdownBack(s);
+      if (back && !s.reads.some((r) => r.id === back.id)) k(["C"], "check down");
       k(["T"], "throw away");
     }
   } else if (s.phase === "dead") {
@@ -930,7 +931,8 @@ function refreshHud() {
 // Before a situation's first snap, what it's about, when there's no huddle to show it in.
 function refreshStrap(s) {
   const g = app.game;
-  const on = isSituation() && s.phase === "presnap" && !app.huddle && !g.snaps.length && !g.recap && !g.specialResult && !g.pendingTwoPt && !!g.situation && g.sitGame.possession <= 1;
+  if (app.huddle) app.huddled = s;
+  const on = isSituation() && s.phase === "presnap" && !app.huddle && app.huddled !== s && !g.snaps.length && !g.recap && !g.specialResult && !g.pendingTwoPt && !!g.situation && g.sitGame.possession <= 1;
   sitStrap.hidden = !on;
   if (!on) return;
   const w = situationWords(g.situation.id);
@@ -1079,7 +1081,6 @@ function openRouteMenu(p, ev) {
   placeMenu(h("div", { class: "menu" }, items), ev, true, p.id);
 }
 
-// The audible wheel: four checks for this formation and situation.
 // The audible wheel: four checks for this formation and situation.
 function openAudibles(ev) {
   const s = app.state;
@@ -1765,7 +1766,7 @@ function showHelp() {
     text: "Your QB drops and works his reads on his own. Read the defense before the snap, snap it, and throw on time.",
   });
   const how = h(
-    "section",
+    "div",
     { class: "tv-how" },
     h("h3", { text: "How it works" }),
     [
