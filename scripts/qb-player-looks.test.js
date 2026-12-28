@@ -519,7 +519,7 @@ test("gear: 3 facemask cages, chinstraps, clear visors, hair, towels, knee brace
 });
 
 test("gear meshes and skinned gear layer: outward winding, headless safety, and full 22-player population", async () => {
-  const { skinned, three: THREE, engine, knobs } = await load();
+  const { looks, skinned, three: THREE, engine, knobs } = await load();
   const [gear, bodies] = await Promise.all([js("gameday/gear.js"), js("gameday/bodies.js")]);
 
   // Head-space parts wind outward under the head's mirrored basis matrix.
@@ -607,6 +607,17 @@ test("gear meshes and skinned gear layer: outward winding, headless safety, and 
   assert.ok(counts[4] + counts[5] > 0, "hair populated");
   assert.ok(counts[6] > 0, "towels populated");
   assert.ok(counts[7] >= 8, `knee braces populated (${counts[7]})`);
+  // Each brace is two halves, one along the thigh and one along the shin.
+  const braced = all.reduce((n, it) => n + looks.gearOf(it.p, uni).braces.filter(Boolean).length, 0);
+  assert.equal(counts[7], braced * 2);
+  {
+    const M = new THREE.Matrix4();
+    gearGroup.children[7].getMatrixAt(0, M);
+    const up = new THREE.Vector3().setFromMatrixColumn(M, 1).normalize();
+    gearGroup.children[7].getMatrixAt(1, M);
+    const dn = new THREE.Vector3().setFromMatrixColumn(M, 1).normalize();
+    assert.ok(up.z > 0.5 && dn.z < -0.5, `brace halves run ${up.z.toFixed(2)} and ${dn.z.toFixed(2)}`);
+  }
   assert.ok(counts[8] > 0, "back plates populated");
   assert.equal(counts[9], 1, "QB wristband populated");
 

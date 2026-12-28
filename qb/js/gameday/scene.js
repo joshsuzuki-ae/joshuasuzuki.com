@@ -10,7 +10,7 @@ import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, polishHelmet, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
-import { createBall, centerSpot, eyeHold } from "./ball.js";
+import { createBall, centerSpot, caughtBall, eyeHold } from "./ball.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -659,6 +659,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const spots = new Map();
   const lying = [];
   const playClock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+  let eyeHeld = 0;
   let drawnAt = null;
   let wasDead = false;
   let wasHuddle = false;
@@ -1195,13 +1196,23 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // The ball.
     const holder = ballHolder(play);
     const hi = holder && info.get(holder.id);
-    // While he is still easing onto it, the ball stays where it was caught
-    // and his hands come to it.
     const inHelmet = frame.eyes !== undefined && frame.eyes === play.qb.id;
-    let held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
+    // Caught, it goes from where its flight ended into his hands.
+    let held = !hi ? null : ctx.replay && !tape ? hi.ball : caughtBall(play, holder, hi.hands, hi.ball, pLead, tape ? 0 : ctx.deadFor);
     // Left out of the picture from his own helmet, he still has the ball
     // under the camera, and the snap comes back to it.
-    if (!hi && inHelmet && holder === play.qb && hide && hide.has(play.qb.id)) held = eyeHold(play, camera, play.qb.facing);
+    if (!hi && inHelmet && holder === play.qb && hide && hide.has(play.qb.id)) {
+      held = eyeHold(play, camera, play.qb.facing);
+      eyeHeld = 1;
+    } else if (eyeHeld > 0) {
+      // Back in the picture, the ball comes into his hands from there.
+      eyeHeld = inHelmet && hi && holder === play.qb && !cut ? Math.max(0, eyeHeld - playDt / 0.15) : 0;
+      if (eyeHeld > 0) {
+        const from = eyeHold(play, camera, play.qb.facing);
+        const u = eyeHeld * eyeHeld * (3 - 2 * eyeHeld);
+        held = held.map((v, i) => v + (from[i] - v) * u);
+      }
+    }
     // Before the snap the ball sits at the line under the center's hands;
     // remember where he had it so the snap flies from that spot even as he
     // comes out of his stance on the first live frame.

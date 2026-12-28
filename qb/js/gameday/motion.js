@@ -2811,7 +2811,7 @@ function wantFace(p, state, was, replay) {
   // runs and looks back for it. At the whistle he stays as he was.
   const ti = state.throwInfo;
   if (ti && ti.targetId === p.id && !ti.throwaway && (phase === "air" || phase === "dead") && state.ball.T && state.ball.from) {
-    const w = clamp((5.5 - Math.hypot(p.vx || 0, p.vy || 0)) / 2, 0, 1);
+    const w = clamp((6.5 - Math.hypot(p.vx || 0, p.vy || 0)) / 3, 0, 1);
     if (w > 0) {
       const to = phase === "air" ? Math.atan2(state.ball.from.y - p.y, state.ball.from.x - p.x) : was;
       return p.facing + angleDiff(to, p.facing) * w;
@@ -2856,6 +2856,15 @@ function wantFace(p, state, was, replay) {
     if (man.free || (d < 7 && man.y > p.y - 1.5)) return Math.atan2(man.y - p.y, man.x - p.x);
   }
   return Math.PI / 2;
+}
+
+// Whether a ball in the air comes down beside a defender, where he will be
+// by then, within REACH_EARLY seconds.
+const REACH_EARLY = 0.45;
+function comesDownBy(p, ball, tta) {
+  if (!(tta < REACH_EARLY) || !ball.target || !Number.isFinite(ball.catchZ)) return false;
+  const left = Math.max(0, tta);
+  return Math.hypot(ball.target.x - (p.x + (p.vx || 0) * left), ball.target.y - (p.y + (p.vy || 0) * left)) < 1.7;
 }
 
 // Both hands reaching toward a point (body space), no farther than `reach`
@@ -3607,15 +3616,26 @@ function target(p, ctx, r, now) {
       o.headYaw = clamp(Math.atan2(br, Math.max(0.15, bf)), -1.2, 1.2) * k;
       o.headPitch = -0.25 * k;
       o.limbRate = 40;
-    } else if (p.side === "D" && tta < 0.3 && bd < 1.9 && !p.rush) {
+    } else if (p.side === "D" && !p.rush && ((tta < 0.3 && bd < 1.9) || comesDownBy(p, ball, tta))) {
       // A defender at the catch point gets a hand up: his right, the one
       // he carries the ball in if he takes it. reach: how far up it is, 0
       // to 1. captured.js puts that arm of the pose on whatever he is
       // made of: running, his stride's arms were over it, and it never
       // showed.
-      const k = smooth(clamp(1 - tta / 0.3, 0, 1));
+      // (He starts it sooner when it is coming down beside him, toward
+      // where it comes down: started only once the ball was by him, his
+      // arm was up in a frame.)
+      const early = comesDownBy(p, ball, tta);
+      const k = Math.max(early ? smooth(clamp(1 - tta / REACH_EARLY, 0, 1)) : 0, tta < 0.3 && bd < 1.9 ? smooth(clamp(1 - tta / 0.3, 0, 1)) : 0);
       const bz = clamp(ball.z || 1.5, 0.8, 2.6);
-      o.hands[1] = [o.hands[1][0] + (Math.max(0.1, bf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (br * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k];
+      let [hf, hr] = [bf, br];
+      if (early && bd > 1.2) {
+        const [lf, lr] = toBody(p, ball.target.x, ball.target.y, face);
+        const u = smooth(clamp((bd - 1.2) / 1.5, 0, 1));
+        hf += (lf - hf) * u;
+        hr += (lr - hr) * u;
+      }
+      o.hands[1] = [o.hands[1][0] + (Math.max(0.1, hf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (hr * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k];
       o.headPitch = -0.2 * k;
       o.reach = k;
     }
@@ -5523,6 +5543,8 @@ const LIMB = { hand: 20, arm: 36, foot: 22 };
 // A defender's hand that was up for the ball, coming down: eased at this
 // rate (a second), and no faster than this (yards a second).
 const LOWERS = [12, 9];
+// How fast a hand up for the ball is handed over to the pose (a second).
+const RISES = 4;
 // `at` moved `k` of the way to `to`, and no further than `most`.
 function toward(at, to, k, most) {
   const d = [(to[0] - at[0]) * k, (to[1] - at[1]) * k, (to[2] - at[2]) * k];
@@ -5535,6 +5557,7 @@ function toward(at, to, k, most) {
 const TURN = 14;
 // And a man walking back after the whistle.
 const TURN_EASY = 5;
+const TURN_CATCH = 8;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
 // seconds; [3] for a tackler with his arms round his man.
 const TURN_DOWN = [4.5, 1.2, 0.55, 3.5];
@@ -5658,7 +5681,11 @@ export function createMotion() {
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
       if (ctx.snap) r.way = null;
-      if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
+      // (So has a teammate going with the man who caught it: facing the
+      // way the simulation has him, he backpedaled at a run.)
+      const escorts = p.side === "O" && ctx.state.phase === "yac" && ctx.state.carrier !== p.id && !LINE[p.pos] && p.status !== "blocking" && !p.screenBlock && !(r.cur && (r.cur.sets || r.cur.pivots || r.cur.kind === "block"));
+      if ((p.side === "D" || escorts || (r.escort && ctx.state.phase === "dead")) && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
+        if (ctx.state.phase !== "dead") r.escort = escorts;
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
           if (r.way !== null) [looks, want] = [want, r.face];
@@ -5666,7 +5693,10 @@ export function createMotion() {
           looks = want;
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
         } else r.way = null;
-      } else r.way = null;
+      } else {
+        r.way = null;
+        r.escort = false;
+      }
       // A lineman in his set has his head on a free man he turns to, and
       // on one a little farther off before he turns to him (BY.sees):
       // from where he is drawn, given way or not.
@@ -5688,6 +5718,10 @@ export function createMotion() {
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
       const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
+      // (The man it is thrown to comes round to it, and away with it, as a
+      // receiver does: he turned most of the way round in a fifth of a
+      // second.)
+      const catches = !on && p.side === "O" && !!st.throwInfo && st.throwInfo.targetId === p.id && !st.throwInfo.throwaway && (st.phase === "air" || turning);
       // (However fast the simulation turns him, a body takes a quarter of
       // a second to turn right round.)
       // At the whistle the man hit turns the way he is going down, and the
@@ -5751,9 +5785,10 @@ export function createMotion() {
           }
         }
       } else {
-        const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
-        r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
-        r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
+        const tDt = catches && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
+        const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : catches ? TURN_CATCH : TURN) * tDt * riseG;
+        r.face += clamp(swing * (1 - Math.exp(-tDt * (want === p.facing && !turning && !on ? 30 : 9) * riseG)), -most, most);
+        r.faceV = tDt > 0 ? angleDiff(r.face, faced) / tDt : 0;
       }
       // Track trench contact onset for the trunk impact jolt (carry-in on the
       // rusher, rock-back and quarter-second recovery on the blocker).
@@ -5892,6 +5927,7 @@ export function createMotion() {
       // hand of a man who has taken it: that goes to the ball.)
       const lowers = (c.reach || 0) > (T.reach || 0) + 1e-6 && ctx.state.carrier !== p.id;
       const slow = lowers ? Math.min(b, e(LOWERS[0])) : b;
+      const reachDt = ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
       const dampHands = (T.kind === "block" || T.kind === "rush") && dt > 0 && !lowers;
       for (let i = 0; i < 2; i++) {
         toward(c.feet[i], T.feet[i], b, LIMB.foot * dt);
@@ -5910,6 +5946,7 @@ export function createMotion() {
           }
         } else {
           if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
+          else if (i === 1 && (T.reach || 0) > 0) toward(c.hands[i], T.hands[i], 1 - Math.exp(-reachDt * T.limbRate), Math.min(LIMB.hand, 14) * reachDt);
           else toward(c.hands[i], T.hands[i], b, arm);
           r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
         }
@@ -5923,7 +5960,10 @@ export function createMotion() {
       c.strides = T.strides;
       c.rise = T.rise;
       // (reach: his hand up for the ball, eased as his limbs are.)
-      c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
+      // (Going up, no faster than RISES a second: an arm handed over in a
+      // frame snapped overhead.)
+      const up = ((T.reach || 0) - (c.reach || 0)) * (lowers ? slow : 1 - Math.exp(-reachDt * T.limbRate));
+      c.reach = (c.reach || 0) + (up > 0 ? Math.min(up, RISES * reachDt) : up);
       if (c.reach < 0.005) c.reach = 0;
       c.grip = T.grip;
       c.role = T.role;

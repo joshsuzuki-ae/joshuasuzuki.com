@@ -301,7 +301,28 @@ function dressBody(material, numbers) {
 // polished paint whatever the sky it mirrors gives it.
 export function polishHelmet(material, amount = 1) {
   return patchOver(material, `helmet${amount}`, (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vShell;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShell = position;");
+    // An ear hole on each side, a vent over the crown and the dark trim
+    // along the shell's lower edge, painted on.
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vShell;")
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+      float qbHole;
+      {
+        vec3 q = vec3( abs( vShell.x ), vShell.y, vShell.z );
+        float ear = 1.0 - smoothstep( 0.07, 0.1, length( vec2( q.y + 0.22, q.z + 0.06 ) ) );
+        float vent = ( 1.0 - smoothstep( 0.03, 0.05, abs( q.x - 0.36 ) ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( q.z - 0.05 ) ) ) * step( 0.6, q.y );
+        float trim = 1.0 - smoothstep( -0.8, -0.72, q.y + 0.1 * step( -0.05, q.z ) );
+        qbHole = max( max( ear * step( 0.6, q.x ), vent ), trim * 0.7 );
+        diffuseColor.rgb *= 1.0 - 0.85 * qbHole;
+        roughnessFactor = mix( roughnessFactor, 0.8, qbHole );
+      }`
+      )
+      .replace(
       "#include <lights_fragment_end>",
       `#include <lights_fragment_end>
       {
@@ -310,7 +331,7 @@ export function polishHelmet(material, amount = 1) {
         float sky = smoothstep( 0.15, 0.95, dot( r, upV ) );
         float edge = pow( 1.0 - saturate( dot( normal, geometryViewDir ) ), 4.0 );
         float lit = clamp( dot( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3( 0.33 ) ) / max( 0.04, dot( diffuseColor.rgb, vec3( 0.33 ) ) ), 0.0, 1.6 );
-        reflectedLight.indirectSpecular += ( sky * 0.07 + edge * 0.05 ) * lit * ${amount.toFixed(2)};
+        reflectedLight.indirectSpecular += ( sky * 0.07 + edge * 0.05 ) * lit * ${amount.toFixed(2)} * ( 1.0 - qbHole );
       }`
     );
   });

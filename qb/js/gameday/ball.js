@@ -92,7 +92,7 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
 // rising from the snap as his hands would. And where a throw leaves from:
 // in front of his eyes, so it is in the picture from the first frame.
 const EYE_HOLD = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
-const EYE_THROW = { out: 0.75, down: 0.12, side: 0.12, join: 0.22 };
+const EYE_THROW = { out: 1.1, down: 0.2, side: 0.2, join: 0.25 };
 const lookOf = new THREE.Vector3();
 export function eyeHold(state, camera, facing) {
   const f = Number.isFinite(facing) ? facing : Math.PI / 2;
@@ -108,6 +108,32 @@ export function eyeThrow(camera) {
   const rx = lookOf.y / l;
   const ry = -lookOf.x / l;
   return [c.x + lookOf.x * EYE_THROW.out + rx * EYE_THROW.side, c.y + lookOf.y * EYE_THROW.out + ry * EYE_THROW.side, c.z + lookOf.z * EYE_THROW.out - EYE_THROW.down];
+}
+
+// A caught ball goes into his hands from where its flight ended, and stays
+// between both of them while he brings it in, before it is tucked under his
+// arm. `hands`: his two hands; `held`: where he carries it. Timed by the
+// play's own clock, so a paused or slowed play holds or slows it.
+const CATCH_IN = { meets: 0.12, both: [0.08, 0.3] };
+export function caughtBall(state, holder, hands, held, lead = 0, deadFor = 0) {
+  const b = state.ball;
+  const ti = state.throwInfo;
+  if (!held || !hands || !ti || ti.throwaway || b.state !== "carried" || !b.T || !b.target || !b.from || !Number.isFinite(b.vz0)) return held;
+  if (state.carrier !== holder.id || !Number.isFinite(state.yacStart)) return held;
+  const since = state.t - state.yacStart + lead + (state.phase === "dead" ? deadFor : 0);
+  if (!(since >= 0 && since < CATCH_IN.both[1])) return held;
+  const both = 1 - smooth(clamp((since - CATCH_IN.both[0]) / (CATCH_IN.both[1] - CATCH_IN.both[0]), 0, 1));
+  const into = smooth(clamp(since / CATCH_IN.meets, 0, 1));
+  const el = clamp(state.yacStart - b.releaseT, 0, b.T);
+  const u = el / b.T;
+  const end = [b.from.x + (b.target.x - b.from.x) * u, b.from.y + (b.target.y - b.from.y) * u, Math.max(0.12, ballHeightAt(b, el))];
+  const out = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const mid = (hands[0][i] + hands[1][i]) / 2 + (i === 2 ? 0.02 : 0);
+    const at = held[i] + (mid - held[i]) * both;
+    out[i] = end[i] + (at - end[i]) * into;
+  }
+  return out;
 }
 
 // How each kind of throw reads in the air, as in the 2D look: a bullet is a
@@ -147,12 +173,25 @@ function texture() {
     g.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.10)" : "rgba(255,200,150,0.07)";
     g.fillRect(rnd() * 256, rnd() * 256, 2, 2);
   }
-  g.fillStyle = "rgba(30,12,4,0.5)";
-  for (const u of [0, 64, 128, 192]) g.fillRect(u - 1, 0, 2, 256);
+  // Darker toward the tips, and a stitched seam down each panel's edge.
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = `rgba(20,8,2,${(0.28 * (1 - i / 8)).toFixed(3)})`;
+    g.fillRect(0, i * 5, 256, 5);
+    g.fillRect(0, 251 - i * 5, 256, 5);
+  }
+  for (const u of [0, 64, 128, 192]) {
+    g.fillStyle = "rgba(30,12,4,0.6)";
+    g.fillRect(u - 1, 0, 3, 256);
+    g.fillStyle = "rgba(255,210,170,0.16)";
+    for (let y = 8; y < 248; y += 8) g.fillRect(u + 3, y, 2, 4);
+  }
   // Stripes only half way around, so they flash as the ball turns.
   g.fillStyle = "#f3efe6";
   g.fillRect(64, 44, 128, 13);
   g.fillRect(64, 199, 128, 13);
+  g.fillStyle = "rgba(20,8,2,0.55)";
+  g.fillRect(114, 93, 28, 72);
+  g.fillStyle = "#f3efe6";
   g.fillRect(125, 92, 6, 72);
   for (let i = 0; i < 8; i++) g.fillRect(116, 95 + i * 9, 24, 4);
   const t = new THREE.CanvasTexture(c);
@@ -257,7 +296,7 @@ export function createBall(material) {
         if (flying) {
           const since = Math.min(state.t - b.releaseT + lead, b.T);
           el = since;
-          if (hand && !flip) {
+          if (hand && !flip && !(snap && snap.fromEyes)) {
             // Out of his hand a moment late, then along the same arc.
             el = drawnFlight(b, since);
             out = smooth(clamp((since - releaseLag(b)) / LEAVES, 0, 1));
@@ -274,6 +313,13 @@ export function createBall(material) {
             x = from[0] + (x - from[0]) * out;
             y = from[1] + (y - from[1]) * out;
             z = from[2] + (z - from[2]) * out;
+            // (Never nearer the lens than where it left.)
+            const c = camera.position;
+            const d = Math.hypot(x - c.x, y - c.y, z - c.z);
+            if (d < EYE_THROW.out && d > 1e-6) {
+              const push = EYE_THROW.out / d;
+              [x, y, z] = [c.x + (x - c.x) * push, c.y + (y - c.y) * push, c.z + (z - c.z) * push];
+            }
           } else if (out < 1) {
             x = hand[0] + (x - hand[0]) * out;
             y = hand[1] + (y - hand[1]) * out;
