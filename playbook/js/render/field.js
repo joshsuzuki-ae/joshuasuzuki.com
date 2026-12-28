@@ -18,51 +18,85 @@ const FACE = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
 const TURF = ["#2a5a2c", "#306331"];
 const END_ZONE = "#163f7d";
 
-// A gradient where the canvas can make one.
-function shade(ctx, x0, y0, x1, y1, stops, flat) {
-  const g = ctx.createLinearGradient?.(x0, y0, x1, y1);
-  if (!g?.addColorStop) return flat;
-  for (const [at, color] of stops) g.addColorStop(at, color);
-  return g;
+// Light across the field changes only from side to side, so each shaded color
+// is drawn once as a strip one pixel tall and stretched down the field.
+const strips = new Map();
+function strip(w, color, from, to, stops) {
+  const key = `${Math.round(w)}|${color}|${Math.round(from)}|${Math.round(to)}`;
+  let c = strips.get(key);
+  if (c) return c;
+  if (strips.size > 16) strips.clear();
+  c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w));
+  c.height = 1;
+  const g = c.getContext("2d", { alpha: false });
+  const grad = g.createLinearGradient?.(from, 0, to, 0);
+  if (!grad?.addColorStop) return null;
+  g.fillStyle = color;
+  g.fillRect(0, 0, c.width, 1);
+  for (const [at, tone] of stops) grad.addColorStop(at, tone);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, c.width, 1);
+  strips.set(key, c);
+  return c;
 }
+
+function band(ctx, c, color, x, y, w, h) {
+  if (w <= 0 || h <= 0) return;
+  if (c) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(c, x, y, w, h);
+    ctx.imageSmoothingEnabled = true;
+  } else {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+}
+
+const EDGE = [[0, "rgba(7,9,12,0.9)"], [1, "rgba(7,9,12,0.1)"]];
+const LIGHTS = [[0, "rgba(0,0,0,0.22)"], [0.5, "rgba(255,250,220,0.05)"], [1, "rgba(0,0,0,0.22)"]];
+const APRON = "#1a3620";
 
 // The apron and the benches beside the field.
 function paintSidelines(ctx, vp, left, right, top, bottom) {
   const { W, scale } = vp;
-  ctx.fillStyle = "#1a3620";
-  ctx.fillRect(0, top, W, bottom - top);
   const apron = Math.max(3, scale * 1.2);
-  ctx.fillStyle = "rgba(244, 245, 246, 0.16)";
+  const lw = left - apron;
+  const rw = W - right - apron;
+  ctx.fillStyle = "#3c5441";
   ctx.fillRect(left - apron, top, apron, bottom - top);
   ctx.fillRect(right, top, apron, bottom - top);
-  if (left < 40) return;
+  if (left < 40) {
+    ctx.fillStyle = APRON;
+    ctx.fillRect(0, top, Math.max(0, lw), bottom - top);
+    ctx.fillRect(right + apron, top, Math.max(0, rw), bottom - top);
+    return;
+  }
   const bench = Math.max(4, scale * 0.5);
   const y0 = screenY(vp, 70);
   const y1 = screenY(vp, 30);
   const gap = apron + scale * 2.5;
-  for (const [x, color] of [[left - gap - bench, "rgba(31, 95, 191, 0.55)"], [right + gap, "rgba(194, 65, 12, 0.5)"]]) {
-    ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+  band(ctx, strip(lw, APRON, 0, left, EDGE), APRON, 0, top, lw, bottom - top);
+  band(ctx, strip(rw, APRON, rw, -apron, EDGE), APRON, right + apron, top, rw, bottom - top);
+  for (const [x, color] of [[left - gap - bench, "rgba(31, 95, 191, 0.4)"], [right + gap, "rgba(194, 65, 12, 0.38)"]]) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.18)";
     ctx.fillRect(x - scale * 0.8, y0, bench + scale * 1.6, y1 - y0);
     ctx.fillStyle = color;
     for (let y = y0 + scale * 3; y < y1 - scale * 8; y += scale * 10) ctx.fillRect(x, y, bench, scale * 6);
   }
-  ctx.fillStyle = shade(ctx, 0, 0, left, 0, [[0, "rgba(7,9,12,0.9)"], [1, "rgba(7,9,12,0.1)"]], "rgba(7,9,12,0.4)");
-  ctx.fillRect(0, top, left - apron, bottom - top);
-  ctx.fillStyle = shade(ctx, W, 0, right, 0, [[0, "rgba(7,9,12,0.9)"], [1, "rgba(7,9,12,0.1)"]], "rgba(7,9,12,0.4)");
-  ctx.fillRect(right + apron, top, W - right - apron, bottom - top);
 }
 
 export function paintField(ctx, vp, los, togo) {
   const { W, H, cam } = vp;
   const yMin = Math.max(END_BACK, vp.yMin + cam);
   const yMax = Math.min(END_FAR, vp.yMax + cam);
-  ctx.fillStyle = "#0c1016";
-  ctx.fillRect(0, 0, W, H);
-
   const left = screenX(vp, 0);
   const right = screenX(vp, FIELD_WIDTH);
   const top = screenY(vp, yMax);
   const bottom = screenY(vp, yMin);
+  ctx.fillStyle = "#0c1016";
+  if (top > 0) ctx.fillRect(0, 0, W, top + 1);
+  if (bottom < H) ctx.fillRect(0, bottom - 1, W, H - bottom + 1);
   paintSidelines(ctx, vp, left, right, top, bottom);
 
   ctx.save();
@@ -70,15 +104,15 @@ export function paintField(ctx, vp, los, togo) {
   ctx.rect(left, top, right - left, bottom - top);
   ctx.clip();
 
+  // Broad light across the middle and darker edges, as under stadium lights.
+  const fw = right - left;
+  const lit = [TURF[0], TURF[1], END_ZONE].map((color) => strip(fw, color, 0, fw, LIGHTS));
   const first = Math.floor(yMin / 5) * 5;
   for (let y = first; y < yMax; y += 5) {
-    ctx.fillStyle = y >= GOAL_OPP || y < 0 ? END_ZONE : TURF[Math.floor(y / 5) % 2 === 0 ? 0 : 1];
+    const k = y >= GOAL_OPP || y < 0 ? 2 : Math.floor(y / 5) % 2 === 0 ? 0 : 1;
     const a = screenY(vp, y + 5);
-    ctx.fillRect(left, a, right - left, screenY(vp, y) - a + 0.6);
+    band(ctx, lit[k], k === 2 ? END_ZONE : TURF[k], left, a, fw, screenY(vp, y) - a + 0.6);
   }
-  // Broad light across the middle and darker edges, as under stadium lights.
-  ctx.fillStyle = shade(ctx, left, 0, right, 0, [[0, "rgba(0,0,0,0.22)"], [0.5, "rgba(255,250,220,0.05)"], [1, "rgba(0,0,0,0.22)"]], "rgba(0,0,0,0)");
-  ctx.fillRect(left, top, right - left, bottom - top);
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";

@@ -330,8 +330,9 @@ export function createBoard(canvas, { ballX, los, togo }) {
     },
     runChanged() {
       // A press can land before the next frame, and is read with this view.
+      if (vp.cam !== 0 || under) stale.back = true;
       vp.cam = 0;
-      stale.back = stale.tokens = true;
+      stale.tokens = true;
       linksOf = null;
     },
     routeStart(spec, player) {

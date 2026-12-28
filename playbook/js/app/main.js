@@ -47,6 +47,7 @@ const dom = {
   film: $("[data-film-summary]"),
   modal: $("[data-json-modal]"),
   app: $(".app"),
+  dock: $("[data-dock]"),
   filmYards: $("[data-film-yards]"),
   filmOutcome: $("[data-film-outcome]"),
   filmHead: $("[data-film-head]"),
@@ -270,7 +271,7 @@ function setMode(mode) {
   if (mode === "replay" && !filmed) scrolledTo = dom.settings.scrollTop;
   app.mode = mode;
   dom.stage.dataset.mode = mode;
-  dom.app.dataset.mode = mode;
+  dom.dock.dataset.mode = mode;
   held = false;
   setDefense(false);
   dom.designRow.hidden = mode !== "design";
