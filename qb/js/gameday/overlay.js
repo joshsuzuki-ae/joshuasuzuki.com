@@ -1,5 +1,4 @@
 import { seen } from "../sim/vision.js";
-import { drawWeather } from "../render/stadium.js";
 import { BRAND } from "../brand.js";
 import { readColor } from "./scene.js";
 import { LABEL_FONT, placeTagBox, chip, tag, anchorShown, fitFont } from "../render/renderer.js";
@@ -82,8 +81,6 @@ export function drawOverlay(o) {
   const presnap = s.phase === "presnap";
   const aids = view.aids || {};
   const theme = view.theme;
-
-  if (theme) drawWeather(g, s.weather, { W, H }, now, view.quality || 0, theme);
 
   // QB1 hands over the boxes its graphics cover; other callers keep the plain layout.
   const hud = o.hud || null;

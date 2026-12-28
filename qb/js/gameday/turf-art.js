@@ -41,6 +41,14 @@ export function createTurfArt(maxVerts = 9000) {
     attribute.addUpdateRange(0, count);
     attribute.needsUpdate = true;
   };
+  const head = (tip, tx, ty, dx, dy, arrow, alpha) => {
+    const v0 = vert(tip.x, tip.y, alpha);
+    vert(tx - dy * arrow * 0.55, ty + dx * arrow * 0.55, alpha);
+    vert(tx + dy * arrow * 0.55, ty - dx * arrow * 0.55, alpha);
+    idx[ni++] = v0;
+    idx[ni++] = v0 + 1;
+    idx[ni++] = v0 + 2;
+  };
   const api = {
     mesh,
     begin() {
@@ -50,8 +58,67 @@ export function createTurfArt(maxVerts = 9000) {
     // A ribbon through `pts` ({x,y}), `w` yards wide; dash: [on, off] yards;
     // arrow: length of the head in yards.
     line(pts, color, w, alpha = 1, dash = null, arrow = 0) {
-      if (pts.length < 2 || !room(pts.length * 40)) return;
+      if (pts.length < 2 || !room(dash ? pts.length * 40 : pts.length * 2 + 4)) return;
       const h = w / 2;
+      c.set(color);
+      if (!dash) {
+        // One ribbon with mitered bends, so no two pieces of it overlap.
+        const path = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+          const q = path[path.length - 1];
+          if (Math.hypot(pts[i].x - q.x, pts[i].y - q.y) >= 1e-4) path.push(pts[i]);
+        }
+        if (path.length < 2) return;
+        const n = path.length;
+        const tip = path[n - 1];
+        const prev = path[n - 2];
+        const L = Math.hypot(tip.x - prev.x, tip.y - prev.y);
+        const ux = (tip.x - prev.x) / L;
+        const uy = (tip.y - prev.y) / L;
+        const end = arrow ? Math.max(0, L - arrow * 0.8) : L;
+        const stop = { x: prev.x + ux * end, y: prev.y + uy * end };
+        let last = -1;
+        for (let i = 0; i < n; i++) {
+          const p = i === n - 1 ? stop : path[i];
+          const a = path[Math.max(0, i - 1)];
+          const b = path[Math.min(n - 1, i + 1)];
+          let dx = 0;
+          let dy = 0;
+          let mx = 0;
+          let my = 0;
+          if (i > 0) {
+            const l = Math.hypot(path[i].x - a.x, path[i].y - a.y);
+            dx = (path[i].x - a.x) / l;
+            dy = (path[i].y - a.y) / l;
+          }
+          if (i < n - 1) {
+            const l = Math.hypot(b.x - p.x, b.y - p.y);
+            mx = (b.x - p.x) / l;
+            my = (b.y - p.y) / l;
+          }
+          if (i === 0) [dx, dy] = [mx, my];
+          if (i === n - 1) [mx, my] = [dx, dy];
+          let tx = dx + mx;
+          let ty = dy + my;
+          const tl = Math.hypot(tx, ty);
+          if (tl < 1e-3) [tx, ty] = [mx, my];
+          else [tx, ty] = [tx / tl, ty / tl];
+          const k = h / Math.max(0.5, tx * mx + ty * my);
+          const v = vert(p.x - ty * k, p.y + tx * k, alpha);
+          vert(p.x + ty * k, p.y - tx * k, alpha);
+          if (last >= 0) {
+            idx[ni++] = last;
+            idx[ni++] = last + 1;
+            idx[ni++] = v;
+            idx[ni++] = last + 1;
+            idx[ni++] = v + 1;
+            idx[ni++] = v;
+          }
+          last = v;
+        }
+        if (arrow) head(tip, stop.x, stop.y, ux, uy, arrow, alpha);
+        return;
+      }
       let run = 0;
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i];
@@ -64,8 +131,11 @@ export function createTurfArt(maxVerts = 9000) {
         dy /= L;
         const last = i === pts.length - 2;
         const end = last && arrow ? Math.max(0, L - arrow * 0.8) : L;
-        c.set(color);
-        const seg = (s0, s1) => {
+        const period = dash[0] + dash[1];
+        for (let s = -(run % period); s < end; s += period) {
+          const s0 = Math.max(0, s);
+          const s1 = Math.min(end, s + dash[0]);
+          if (s1 <= s0) continue;
           const v0 = vert(a.x + dx * s0 - dy * h, a.y + dy * s0 + dx * h, alpha);
           vert(a.x + dx * s0 + dy * h, a.y + dy * s0 - dx * h, alpha);
           vert(a.x + dx * s1 - dy * h, a.y + dy * s1 + dx * h, alpha);
@@ -76,28 +146,23 @@ export function createTurfArt(maxVerts = 9000) {
           idx[ni++] = v0 + 1;
           idx[ni++] = v0 + 3;
           idx[ni++] = v0 + 2;
-        };
-        if (!dash) seg(0, end);
-        else {
-          const period = dash[0] + dash[1];
-          for (let s = -(run % period); s < end; s += period) {
-            const s0 = Math.max(0, s);
-            const s1 = Math.min(end, s + dash[0]);
-            if (s1 > s0) seg(s0, s1);
-          }
-          run += L;
         }
-        if (!dash && i > 0) api.disc(a.x, a.y, h, color, alpha, 8);
-        if (last && arrow) {
-          c.set(color);
-          const tx = a.x + dx * end;
-          const ty = a.y + dy * end;
-          const v0 = vert(b.x, b.y, alpha);
-          vert(tx - dy * arrow * 0.55, ty + dx * arrow * 0.55, alpha);
-          vert(tx + dy * arrow * 0.55, ty - dx * arrow * 0.55, alpha);
+        run += L;
+        if (last && arrow) head(b, a.x + dx * end, a.y + dy * end, dx, dy, arrow, alpha);
+      }
+    },
+    // A soft round shade on the turf, darkest in the middle.
+    shade(x, y, r, alpha, ry = r, n = 12) {
+      if (!room(n + 3)) return;
+      c.setRGB(0, 0, 0);
+      const v0 = vert(x, y, alpha);
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        vert(x + Math.cos(a) * r, y + Math.sin(a) * ry, 0);
+        if (i) {
           idx[ni++] = v0;
-          idx[ni++] = v0 + 1;
-          idx[ni++] = v0 + 2;
+          idx[ni++] = v0 + i;
+          idx[ni++] = v0 + i + 1;
         }
       }
     },

@@ -259,40 +259,71 @@ function visionUniforms() {
 }
 
 // Blades of grass, for the turf within a few yards of the camera, where the
-// field's own painting (about an inch to a texel) runs out. Grey: it scales
-// the turf's color.
+// field's own painting (about an inch to a texel) runs out. Red is how light
+// a blade is, green and blue which way it leans, and alpha a broad, soft
+// patchiness for wet grass. It repeats without a seam.
 function grassDetail() {
   const S = 256;
-  const c = document.createElement("canvas");
-  c.width = S;
-  c.height = S;
-  const g = c.getContext("2d");
-  g.fillStyle = "#808080";
-  g.fillRect(0, 0, S, S);
+  const height = new Float32Array(S * S);
   let seed = 31;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
-  g.lineCap = "round";
-  for (let i = 0; i < 5200; i++) {
+  const wrap = (i) => ((i % S) + S) % S;
+  for (let i = 0; i < 26000; i++) {
     const x = rnd() * S;
     const y = rnd() * S;
-    const a = rnd() * Math.PI * 2;
-    const len = 3 + rnd() * 6;
-    const v = Math.round(70 + rnd() * 130);
-    g.strokeStyle = `rgba(${v},${v},${v},0.55)`;
-    g.lineWidth = 0.8 + rnd() * 0.9;
-    for (const ox of [-S, 0, S])
-      for (const oy of [-S, 0, S]) {
-        if (x + ox < -12 || x + ox > S + 12 || y + oy < -12 || y + oy > S + 12) continue;
-        g.beginPath();
-        g.moveTo(x + ox, y + oy);
-        g.lineTo(x + ox + Math.cos(a) * len, y + oy + Math.sin(a) * len);
-        g.stroke();
+    // Mown grass leans mostly one way.
+    const a = Math.PI / 2 + (rnd() - 0.5) * 1.8;
+    const len = 3 + rnd() * 4;
+    const lift = 0.5 + rnd() * 0.5;
+    for (let t = 0; t <= len; t += 0.7) {
+      const px = Math.round(x + Math.cos(a) * t);
+      const py = Math.round(y + Math.sin(a) * t);
+      const v = lift * (0.35 + (0.65 * t) / len);
+      for (const [ox, k] of [[0, 1], [1, 0.5]]) {
+        const o = wrap(py) * S + wrap(px + ox);
+        if (v * k > height[o]) height[o] = v * k;
       }
+    }
   }
-  const t = new THREE.CanvasTexture(c);
+  const N = 8;
+  const cells = Float32Array.from({ length: N * N }, rnd);
+  const patch = (x, y) => {
+    const fx = (x / S) * N;
+    const fy = (y / S) * N;
+    const i = Math.floor(fx);
+    const j = Math.floor(fy);
+    const u = fx - i;
+    const v = fy - j;
+    const su = u * u * (3 - 2 * u);
+    const sv = v * v * (3 - 2 * v);
+    const c = (a, b) => cells[(b % N) * N + (a % N)];
+    const top = c(i, j) + (c(i + 1, j) - c(i, j)) * su;
+    const low = c(i, j + 1) + (c(i + 1, j + 1) - c(i, j + 1)) * su;
+    return top + (low - top) * sv;
+  };
+  const data = new Uint8Array(S * S * 4);
+  const h = (x, y) => height[wrap(y) * S + wrap(x)];
+  const mean = height.reduce((sum, v) => sum + v, 0) / height.length;
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const o = (y * S + x) * 4;
+      const soft = (h(x, y) * 2 + h(x + 1, y) + h(x - 1, y) + h(x, y + 1) + h(x, y - 1)) / 6;
+      data[o] = Math.max(0, Math.min(255, 128 + (soft - mean) * 170));
+      data[o + 1] = Math.max(0, Math.min(255, 128 + (h(x - 1, y) - h(x + 1, y)) * 110));
+      data[o + 2] = Math.max(0, Math.min(255, 128 + (h(x, y - 1) - h(x, y + 1)) * 110));
+      data[o + 3] = patch(x, y) * 255;
+    }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
   t.anisotropy = 8;
+  t.needsUpdate = true;
+  // How wet the grass is, how much snow lies on it, and how strong the
+  // blades are drawn.
+  t.userData.turf = { value: new THREE.Vector4(0, 0, 1, 0) };
   return t;
 }
 
@@ -301,7 +332,10 @@ function grassDetail() {
 function patchVision(material, U, detail = null, dress = false) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U);
-    if (detail) shader.uniforms.uDetail = { value: detail };
+    if (detail) {
+      shader.uniforms.uDetail = { value: detail };
+      shader.uniforms.uTurf = detail.userData.turf;
+    }
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -329,7 +363,7 @@ function patchVision(material, U, detail = null, dress = false) {
         uniform vec3 uVisTint;
         uniform vec2 uVisAmt;
         uniform vec4 uPool;
-        ${detail ? "uniform sampler2D uDetail;" : ""}
+        ${detail ? "uniform sampler2D uDetail;\nuniform vec4 uTurf;" : ""}
         ${dress ? "varying float vAlong;\nvarying vec2 vBand;\nvarying vec3 vBandCol;" : ""}`
       )
       .replace(
@@ -345,13 +379,58 @@ function patchVision(material, U, detail = null, dress = false) {
         "#include <map_fragment>",
         detail
           ? `#include <map_fragment>
+        vec4 qbBlade = vec4( 0.5 );
+        float qbWet = 0.0;
         {
-          // Two sizes of the same blades, so the pattern doesn't repeat in step.
-          float near = 1.0 - smoothstep( 5.0, 34.0, distance( cameraPosition, vQbW ) );
-          float d = texture2D( uDetail, vQbW.xy * 1.9 ).r * 0.6 + texture2D( uDetail, vQbW.yx * 0.47 + 0.31 ).r * 0.4;
-          diffuseColor.rgb *= mix( 1.0, 0.62 + d * 0.76, near );
+          float away = distance( cameraPosition, vQbW );
+          float near = ( 1.0 - smoothstep( 3.0, 22.0, away ) ) * uTurf.z * ( 1.0 - 0.6 * uTurf.y );
+          // Two sizes of the same blades, turned against each other so the
+          // pattern doesn't repeat in step.
+          vec4 fine = texture2D( uDetail, vQbW.xy * 1.6 );
+          vec4 coarse = texture2D( uDetail, mat2( 0.8, 0.6, -0.6, 0.8 ) * vQbW.xy * 0.53 + 0.31 );
+          qbBlade = mix( vec4( 0.5 ), fine * 0.65 + coarse * 0.35, near );
+          diffuseColor.rgb *= 1.0 + ( qbBlade.r - 0.5 ) * 0.4;
+          // A broader grain for the near field of a high camera. Each size
+          // fades out before it is finer than a few pixels, so it holds still.
+          float px = max( length( fwidth( vQbW.xy ) ), 1e-4 );
+          float g1 = texture2D( uDetail, mat2( 0.6, -0.8, 0.8, 0.6 ) * vQbW.xy * 0.17 + 0.53 ).r;
+          float g2 = texture2D( uDetail, mat2( 0.96, 0.28, -0.28, 0.96 ) * vQbW.xy * 0.06 + 0.11 ).r;
+          float k1 = ( 1.0 - smoothstep( 0.03, 0.09, px ) ) * smoothstep( 6.0, 16.0, away );
+          float k2 = ( 1.0 - smoothstep( 0.08, 0.24, px ) ) * smoothstep( 10.0, 24.0, away );
+          float grain = ( g1 - 0.5 ) * k1 * 0.55 + ( g2 - 0.5 ) * k2 * 0.45;
+          diffuseColor.rgb *= 1.0 + grain * uTurf.z * ( 1.0 - 0.7 * uTurf.y );
+          // Mown stripes: grass leaning away from the eye reads lighter.
+          if ( vQbW.x > 0.0 && vQbW.x < ${FIELD_WIDTH.toFixed(3)} && vQbW.y > 0.0 && vQbW.y < 100.0 ) {
+            float band = mod( floor( vQbW.y / 5.0 ), 2.0 ) * 2.0 - 1.0;
+            float look = normalize( vQbW.xy - cameraPosition.xy + 1e-4 ).x;
+            diffuseColor.rgb *= 1.0 + band * look * 0.08 * ( 1.0 - uTurf.y );
+          }
+          if ( uTurf.y > 0.0 ) {
+            // A faint texture in the snow close to the eye.
+            float lies = smoothstep( 0.4, 0.6, diffuseColor.b ) * ( 1.0 - smoothstep( 0.8, 0.92, diffuseColor.b ) ) * ( 1.0 - smoothstep( 6.0, 24.0, away ) );
+            diffuseColor.rgb *= 1.0 + ( coarse.a - 0.5 ) * 0.08 * lies;
+          }
+          if ( uTurf.x > 0.0 ) {
+            float pool = texture2D( uDetail, vQbW.xy * 0.045 ).a * 0.65 + texture2D( uDetail, vQbW.yx * 0.13 + 0.4 ).a * 0.35;
+            qbWet = uTurf.x * smoothstep( 0.42, 0.68, pool );
+            diffuseColor.rgb *= mix( 0.86, 0.74, qbWet );
+          }
         }`
           : "#include <map_fragment>"
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        detail
+          ? `#include <roughnessmap_fragment>
+        if ( uTurf.x > 0.0 ) roughnessFactor = mix( 0.8, 0.45, qbWet );`
+          : "#include <roughnessmap_fragment>"
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        detail
+          ? `#include <normal_fragment_maps>
+        normal = normalize( normal + ( viewMatrix * vec4( ( qbBlade.gb - 0.5 ) * 0.35, 0.0, 0.0 ) ).xyz );`
+          : "#include <normal_fragment_maps>"
       )
       .replace(
         "#include <tonemapping_fragment>",
@@ -501,7 +580,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const fieldTex = new THREE.CanvasTexture(fieldCanvas);
   fieldTex.colorSpace = THREE.SRGBColorSpace;
   fieldTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const fieldMat = patchVision(new THREE.MeshStandardMaterial({ map: fieldTex, roughness: 0.94, metalness: 0 }), U, grassDetail());
+  const blades = grassDetail();
+  const fieldMat = patchVision(new THREE.MeshStandardMaterial({ map: fieldTex, roughness: 0.94, metalness: 0 }), U, blades);
   const field = new THREE.Mesh(new THREE.PlaneGeometry(TEX.x1 - TEX.x0, TEX.y1 - TEX.y0), fieldMat);
   field.position.set((TEX.x0 + TEX.x1) / 2, (TEX.y0 + TEX.y1) / 2, 0);
   field.receiveShadow = true;
@@ -710,9 +790,9 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     l.shadow.camera.near = 10;
     l.shadow.camera.far = 260;
     Object.assign(l.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34 });
-    l.shadow.bias = -0.0006;
-    l.shadow.normalBias = 0.03;
-    l.shadow.radius = 3;
+    l.shadow.bias = -0.0004;
+    l.shadow.normalBias = 0.02;
+    l.shadow.radius = 2.5;
     // Shadows are also cast by what sits on the shadow layer alone: the far
     // copy of a player whose whole body is in the picture (skinned.js).
     l.shadow.camera.layers.enable(SHADOW_LAYER);
@@ -742,19 +822,24 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let uncompiled = true;
   function applyLights() {
     if (!atm) return;
-    const set = (l, cfg, casts, drawn) => {
+    const set = (l, cfg, casts, drawn, most = Infinity) => {
       if (l.visible !== !!cfg) uncompiled = true;
       l.visible = !!cfg;
       l.castShadow = !!cfg && casts;
-      drawShadow(l, l.castShadow && drawn ? rung.shadow : 0);
+      drawShadow(l, l.castShadow && drawn ? Math.min(rung.shadow, most) : 0);
       if (!cfg) return;
       l.color.set(cfg.color);
       l.intensity = cfg.intensity;
+      // Under cloud the shadows are faint.
+      const cloudy = atm.rain || atm.snow > 0;
+      l.shadow.intensity = cloudy && atm.time !== "night" ? 0.55 : 1;
     };
     set(key, atm.sun, true, rung.shadow > 0);
     // (A small screen draws no shadow of the second light on any rung, and
     // stays small for as long as this scene lasts: its programs do without.)
-    set(second, atm.second, !small, rung.shadow > 0 && rung.second);
+    // The second bank is the weaker one, so its softer shadow takes a
+    // smaller map.
+    set(second, atm.second, !small, rung.shadow > 0 && rung.second, 1024);
     set(rim, atm.rim, false, false);
     dirs[0].set(...atm.sun.dir).normalize();
     if (atm.second) dirs[1].set(...atm.second.dir).normalize();
@@ -774,6 +859,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       scene.fog.far = atm.fog.far;
       renderer.toneMappingExposure = atm.exposure;
       fieldMat.roughness = atm.turfRoughness;
+      blades.userData.turf.value.set(atm.rain ? 1 : 0, atm.snow, rung.shadow ? 1 : 0.6, 0);
       const numLift = vibrant
         ? atm.time === "night"
           ? 0.26
@@ -1175,7 +1261,13 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
 
     // Art on the turf.
     art.begin();
-    if (!rung.shadow) for (const it of list) art.disc(it.x + 0.1, it.y + 0.12, 0.5 * figScale, "#000000", 0.26, 14, 0.42 * figScale);
+    // A soft contact shade under every player grounds him on the turf; on
+    // rungs without shadow maps it is his whole shadow.
+    for (const it of list) {
+      if (it.hideBody) continue;
+      if (!rung.shadow) art.shade(it.x + 0.1, it.y + 0.12, 0.62 * figScale, 0.38, 0.52 * figScale);
+      else art.shade(it.x, it.y, 0.48 * figScale, atm.time === "night" ? 0.3 : 0.24, 0.42 * figScale);
+    }
     if (presnap && view.routes && !view.huddle) {
       // Every route of the called play: the reads in their badge colors, the
       // rest in white and a little thinner; the one in focus stands out.
@@ -1300,6 +1392,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const won = play.phase === "dead" && !ctx.replay ? wonBy(play) : null;
     stadium.react(won ? ((won === "O") === !(theme && theme.road) ? -1 : 1) : 0, ctx.deadFor);
     stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null, ballAt ? ballAt.y : s.los);
+    stadium.fall(camera, now, s.weather ? s.weather.wind : null);
     return { info, ballAt };
   }
 
@@ -1335,6 +1428,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       applySize();
       applyLights();
       stadium.setDetail(rung.sidelines);
+      stadium.setRung(k);
+      blades.userData.turf.value.z = rung.shadow ? 1 : 0.6;
     },
     get atmosphere() {
       return atm;
