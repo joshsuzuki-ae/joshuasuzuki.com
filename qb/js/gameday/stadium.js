@@ -783,6 +783,7 @@ const NO_HAZE = 4;
 const ROOMS = 8; // Lit from inside once the lights are on.
 const CANOPY_GLOW = 16; // Neutral emissive on soffits.
 const CLOTH = 32;
+const FIGURE = 64; // A stand-in for a man on the sideline, in a color of his own.
 const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp", "tunnel"];
 const SURFACES = {
   wall: { picture: "wall" },
@@ -809,6 +810,7 @@ const SURFACES = {
   pad: { color: 0x333333 },
   padTrim: { color: 0xcccccc },
   pylon: { color: 0xff6a13 },
+  figure: { light: FIGURE },
 };
 const SURFACE_NAMES = Object.keys(SURFACES);
 
@@ -900,11 +902,12 @@ function bowlMaterial(uniforms, clothSteps) {
       }
       void main() {
         vec3 transformed = position;
-        if (look.w > 0.5) transformed += uCloth[int(look.w + 0.5) - 1];
+        int light = int(look.z + 0.5);
+        bool figure = (light & ${FIGURE}) != 0;
+        if (look.w > 0.5 && !figure) transformed += uCloth[int(look.w + 0.5) - 1];
         vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        vec3 tint = uTint[int(look.x + 0.5)];
-        int light = int(look.z + 0.5);
+        vec3 tint = figure ? vec3(uv, look.w / 255.0) : uTint[int(look.x + 0.5)];
         vSun = vec4(0.0, 0.0, 10.0, 0.0);
         if ((light & ${PLAIN}) != 0) {
           vFront = vBack = tint * open;
@@ -929,6 +932,10 @@ function bowlMaterial(uniforms, clothSteps) {
             // A soffit takes no green from below.
             vFront = vec3(dot(vFront, vec3(0.3, 0.59, 0.11))) * vec3(0.96, 1.0, 1.08);
             vBack = vec3(dot(vBack, vec3(0.3, 0.59, 0.11))) * vec3(0.96, 1.0, 1.08);
+          }
+          if (figure) {
+            vBack = vFront;
+            vSun.y = vSun.x;
           }
         }
         vAt = uv;
@@ -999,6 +1006,8 @@ function createBatch() {
   const look = [];
   const open = [];
   const index = [];
+  const lean = []; // What is drawn in its place on the low rungs.
+  let only = "";
   const place = new THREE.Object3D();
   const add = (geo, surface, cloth = null, sky = 1) => {
     const base = position.length / 3;
@@ -1012,11 +1021,36 @@ function createBatch() {
       look.push(id, picture ? PICTURES.indexOf(picture) + 1 : 0, light, cloth ? cloth(i) : 0);
       open.push(Math.round(255 * Math.max(0, Math.min(1, typeof sky === "function" ? sky(i, g.position.getZ(i)) : sky))));
     }
-    for (let i = 0; i < geo.index.count; i++) index.push(geo.index.getX(i) + base);
+    for (let i = 0; i < geo.index.count; i++) {
+      const v = geo.index.getX(i) + base;
+      if (only !== "lean") index.push(v);
+      if (only !== "full") lean.push(v);
+    }
     geo.dispose();
   };
   return {
     add,
+    // What `draw` adds is drawn on the high rungs only ("full") or the low ones ("lean").
+    only(which, draw) {
+      only = which;
+      draw();
+      only = "";
+    },
+    lean,
+    get points() {
+      return position.length / 3;
+    },
+    // Room for `count` corners to be filled in later.
+    room(count, surface) {
+      const id = SURFACE_NAMES.indexOf(surface);
+      for (let i = 0; i < count; i++) {
+        position.push(0, 0, 0);
+        normal.push(0, 0, 1);
+        uv.push(0, 0);
+        look.push(id, 0, SURFACES[surface].light, 0);
+        open.push(255);
+      }
+    },
     // A box: where its middle is, how big it is, and how it is turned. Its
     // underside, if `under` names a surface, is that surface.
     box(b, surface, sky = 1, under = null) {
@@ -1052,7 +1086,7 @@ function createBatch() {
       g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute("look", new THREE.Uint8BufferAttribute(look, 4));
       g.setAttribute("open", new THREE.Uint8BufferAttribute(open, 1, true));
-      g.setIndex(index);
+      g.setIndex(new THREE.BufferAttribute(position.length / 3 > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
       return g;
     },
   };
@@ -1834,38 +1868,6 @@ function buildSidelines(people) {
     const team = teamColor(own);
     for (const b of [...BENCH_BOXES, ...PROP_BOXES]) shape(new THREE.BoxGeometry(...b.size).translate(benchX(side) + side * (b.back || 0), b.y, b.z), 0, b.color === "team" ? team : b.color, b.finish);
   };
-  const teamColor = (own) => {
-    const one = own.find(([it]) => it.role === "player") || own[0];
-    return one ? mixHex(one[0].uni.jersey, "#2e323a", 0.5) : "#3a3e46";
-  };
-  // A stand-in for the low rungs: tapered three-sided prisms, twenty-four
-  // triangles a man.
-  const standIn = (side) => {
-    if (!people) return;
-    const own = people.map((it, n) => [it, n]).filter(([it]) => sideOf(it) === side);
-    const card = (slot, x, z0, z1, w0, w1, color) => {
-      tint.set(color);
-      const position = [];
-      const normal = [];
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 + Math.PI / 2;
-        const [cx, cy] = [Math.cos(a), Math.sin(a)];
-        position.push(x + cx * w0, cy * w0 * 0.8, z0, x * 0.8 + cx * w1, cy * w1 * 0.8, z1);
-        normal.push(cx * 0.8, cy * 0.8, 0.6, cx * 0.8, cy * 0.8, 0.6);
-      }
-      put({ position, normal, color: same(6, [tint.r, tint.g, tint.b, 1]), finish: same(6, FINISH.cloth), limb: same(6, [0, 0, 0, 0]), who: same(6, [slot, 0, 0, 0]) }, [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 0, 5, 5, 0, 1]);
-    };
-    for (const [it, n] of own) {
-      const slot = FIRST_MAN + n;
-      const st = it.pose.stance;
-      const k = st === "sit" || st === "sitBack" || st === "kneel" || st === "knees" ? 0.72 : 1;
-      for (const s of [-1, 1]) card(slot, s * 0.15, 0, 1.0 * k, 0.09, 0.14, it.uni.pants);
-      card(slot, 0, 0.98 * k, 1.62 * k, 0.24, 0.36, it.uni.jersey);
-      card(slot, 0, 1.62 * k, 1.96 * k, 0.14, 0.15, it.head ? "#8a6a55" : it.uni.helmet);
-    }
-    const team = teamColor(own);
-    for (const b of BENCHES) shape(new THREE.PlaneGeometry(b.long, 0.5).rotateX(Math.PI / 2).rotateZ((-side * Math.PI) / 2).translate(benchX(side), b.y, 0.3), 0, team, "cloth");
-  };
   const parted = [];
   const part = (name, draw) => {
     const start = index.length;
@@ -1873,7 +1875,6 @@ function buildSidelines(people) {
     parted.push({ name, start, end: index.length, box: new THREE.Box3(), on: index.length > start });
   };
   part("home", () => crowd(-1));
-  part("homeLow", () => standIn(-1));
   part("homeSticks", () => {
     stick("nearFront", "front");
     stick("nearMarker", "marker");
@@ -1885,7 +1886,6 @@ function buildSidelines(people) {
     shape(new THREE.BoxGeometry(0.055, 10, 0.03).translate(0, 0, 0.03), STICK_SLOTS.chain, "#9aa0aa", "chain");
     shape(new THREE.BoxGeometry(0.12, 0.22, 0.08).translate(0, 0, 0.05), STICK_SLOTS.chain, ORANGE, "orange");
   });
-  part("awayLow", () => standIn(1));
   part("away", () => crowd(1));
 
   const g = new THREE.BufferGeometry();
@@ -1903,6 +1903,58 @@ function buildSidelines(people) {
   attribute("who", 4, Uint8Array);
   g.setIndex(index);
   return { geometry: g, parts: parted };
+}
+
+const teamColor = (own) => {
+  const one = own.find(([it]) => it.role === "player") || own[0];
+  return one ? mixHex(one[0].uni.jersey, "#2e323a", 0.5) : "#3a3e46";
+};
+
+// Stand-ins for the sideline on the low rungs, drawn with the bowl so that
+// they cost no draw of their own: three crossed pairs of cards a man.
+const STAND_INS = COLUMNS - FIRST_MAN;
+const MAN_CARDS = 6;
+const BENCH_CARDS = 2 * BENCHES.length;
+const CARD_INDEX = [0, 1, 2, 2, 1, 3];
+
+// Writes the cards for `people` into `g` from corner `first` on, and
+// returns how many there are.
+function writeStandIns(g, first, people) {
+  const { position, normal, uv, look, open } = g.attributes;
+  const tint = new THREE.Color();
+  let n = 0;
+  // A card from height z0 to z1, `w0` and `w1` half as wide along (ax, ay).
+  const card = (x, y, ax, ay, z0, z1, w0, w1, color, facing, low) => {
+    tint.set(color);
+    for (let k = 0; k < 4; k++) {
+      const v = first + n * 4 + k;
+      const [s, top] = [k & 1 ? 1 : -1, k >> 1];
+      const w = (top ? w1 : w0) * s;
+      position.setXYZ(v, x + ax * w, y + ay * w, top ? z1 : z0);
+      normal.setXYZ(v, facing * 0.7, 0, 0.714);
+      uv.setXY(v, tint.r, tint.g);
+      look.setW(v, Math.round(tint.b * 255));
+      open.setX(v, top ? 1 : low);
+    }
+    n++;
+  };
+  for (const it of people.slice(0, STAND_INS)) {
+    const st = it.pose.stance;
+    const k = st === "sit" || st === "sitBack" || st === "kneel" || st === "knees" ? 0.72 : 1;
+    const facing = -sideOf(it);
+    for (const [z0, z1, w0, w1, color, low] of [[0, 1.0, 0.17, 0.2, it.uni.pants, 0.6], [0.98, 1.62, 0.2, 0.3, it.uni.jersey, 0.8], [1.62, 1.94, 0.12, 0.12, it.head ? "#8a6a55" : it.uni.helmet, 0.9]])
+      for (const s of [-1, 1]) card(it.p.x, it.p.y, 0.6 * s, 0.8, z0 * k, z1 * k, w0, w1, color, facing, low);
+  }
+  for (const side of [-1, 1]) {
+    const team = teamColor(people.filter((it) => sideOf(it) === side).map((it) => [it]));
+    for (const b of BENCHES) card(benchX(side), b.y, 0, 1, 0.05, 0.55, b.long / 2, b.long / 2, team, -side, 0.6);
+  }
+  for (const a of [position, normal, uv, look, open]) {
+    a.clearUpdateRanges();
+    a.addUpdateRange(first * a.itemSize, n * 4 * a.itemSize);
+    a.needsUpdate = true;
+  }
+  return n;
 }
 
 const STOOD = { x: 0, y: 0, facing: 0 };
@@ -2144,21 +2196,34 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       } else ring(D(t0), zAt(t0), D(t1), zAt(t1), surface, o0, o1, crowdTile, t0, t1);
     }
   };
+  // On the low rungs the deck is one slope, and its cross-aisle the painted one.
+  const seats = (d0, h0, d1, h1, surface, aisle, stops) => {
+    if (!hasSidelines) return deck(d0, h0, d1, h1, surface, aisle, stops);
+    batch.only("full", () => deck(d0, h0, d1, h1, surface, aisle, stops));
+    batch.only("lean", () => {
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [[t0, o0], [t1, o1]] = [stops[i], stops[i + 1]];
+        ring(d0 + (d1 - d0) * t0, h0 + (h1 - h0) * t0, d0 + (d1 - d0) * t1, h0 + (h1 - h0) * t1, surface, o0, o1, crowdTile, t0, t1);
+      }
+    });
+  };
+  // Fine detail that the low rungs leave out.
+  const fineOnly = (draw) => (hasSidelines ? batch.only("full", draw) : draw());
 
   // Lower padded field wall + thin front safety rail
   ring(0, 0, 0, 1.78, "wall", 0.72, 1);
   ring(0, 1.78, 0.4, 1.78, "concrete", 0.8);
-  ring(0.25, 1.78, 0.25, 2.02, "rail", 0.9);
+  fineOnly(() => ring(0.25, 1.78, 0.25, 2.02, "rail", 0.9));
   // Lower seating tier, falling into shade under the deck above.
-  deck(0.4, 1.7, 28, 15, "crowd", crossAt(CROWD_ROWS.lower), [[0, 0.92], [0.75, 1], [1, 0.45]]);
+  seats(0.4, 1.7, 28, 15, "crowd", crossAt(CROWD_ROWS.lower), [[0, 0.92], [0.75, 1], [1, 0.45]]);
   // Mid-tier LED ribbon & club/suite glass
   ring(27.95, 15.75, 27.95, 16.95, "ribbon", 1, 1, ribbonTile);
-  ring(27.95, 16.95, 27.7, 16.95, "concrete", 0.7);
+  fineOnly(() => ring(27.95, 16.95, 27.7, 16.95, "concrete", 0.7));
   ring(27.7, 16.95, 27.7, 18.55, "suite", 1, 0.6, suiteTile);
   // The soffit that closes the gap under the upper deck.
   ring(27.7, 18.55, 26.5, 18.55, "canopy", 0.6, 0.9);
   // Upper seating tier, shaded under the canopy.
-  deck(26.5, 19.2, 52, 38, "upper", crossAt(CROWD_ROWS.upper), [[0, 1], [0.7, 1], [1, 0.5]]);
+  seats(26.5, 19.2, 52, 38, "upper", crossAt(CROWD_ROWS.upper), [[0, 1], [0.7, 1], [1, 0.5]]);
   // Concrete architectural fascia (mid overhang, upper lip, upper parapet, canopy lip)
   ring(28, 15, 28, 15.75, "concrete", 0.5, 0.75);
   ring(26.5, 18.55, 26.5, 19.25, "concrete", 0.85, 1);
@@ -2219,7 +2284,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.14, sx: w + 0.55, sy: 3.8, sz: 0.32, rz: yaw }, "concrete", 0.55, "canopy");
     for (const s of [-1, 1]) {
       const sideP = at(s * (w * 0.5 + 0.08), 2.0);
-      batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.4, sx: 0.34, sy: 3.8, sz: h * 1.2, rz: yaw }, "concrete", (_, z) => (z < zBase + 0.5 ? 0.55 : 0.8));
+      fineOnly(() => batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.4, sx: 0.34, sy: 3.8, sz: h * 1.2, rz: yaw }, "concrete", (_, z) => (z < zBase + 0.5 ? 0.55 : 0.8)));
     }
   }
 
@@ -2338,7 +2403,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       batch.box({ x: tx, y: ty, z: cz, sx: 10.2, sy: 0.72, sz: 0.72, rz: yaw }, "steel");
     }
     for (const [cz, rotY] of [[43.2, 0.62], [43.2, -0.62], [50.5, 0.62], [50.5, -0.62]]) {
-      batch.box({ x: tx, y: ty, z: cz, sx: 11.0, sy: 0.36, sz: 0.36, ry: rotY, rz: yaw, order: "ZYX" }, "steelDark");
+      fineOnly(() => batch.box({ x: tx, y: ty, z: cz, sx: 11.0, sy: 0.36, sz: 0.36, ry: rotY, rz: yaw, order: "ZYX" }, "steelDark"));
     }
 
     const hx = tx + fx * 1.1;
@@ -2369,7 +2434,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     for (const x of [0, FIELD_WIDTH]) pylonBoxes.push({ x: x + (x ? 0.07 : -0.07), y, z: 0.25, sx: 0.14, sy: 0.14, sz: 0.5 });
   for (const b of pylonBoxes) batch.box(b, "pylon");
   const nearPostStart = batch.length;
+  const leanBody = batch.lean.slice(farPostEnd);
   post(false);
+  const figures = batch.points;
+  if (hasSidelines) batch.room((STAND_INS * MAN_CARDS + BENCH_CARDS) * 4, "figure");
 
   const clothAts = new Float32Array(cloths.length * CLOTH_STEPS * 3);
   const bowlU = {
@@ -2397,6 +2465,39 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   bowl.frustumCulled = false;
   bowl.renderOrder = 1;
   scene.add(bowl);
+
+  // The low rungs' order of the same corners, written over the full one:
+  // a plainer bowl and the sideline's stand-ins between the two goalposts.
+  const order = bowl.geometry.index;
+  const fullOrder = hasSidelines ? order.array.slice() : null;
+  let bodyEnd = nearPostStart;
+  let orderEnd = batch.length;
+  let lastCamY = 0;
+  let standIns = null; // The people, until their stand-ins are written.
+  let cards = 0;
+  const showRange = () => {
+    const from = lastCamY < 106 ? 0 : farPostEnd;
+    bowl.geometry.setDrawRange(from, (lastCamY > -6 ? orderEnd : bodyEnd) - from);
+  };
+  const layOut = () => {
+    if (!fullOrder) return;
+    if (shown) {
+      order.array.set(fullOrder);
+      bodyEnd = nearPostStart;
+    } else {
+      if (standIns) {
+        cards = writeStandIns(bowl.geometry, figures, standIns);
+        standIns = null;
+      }
+      order.array.set(leanBody, farPostEnd);
+      bodyEnd = farPostEnd + leanBody.length;
+      for (let c = 0; c < cards; c++) for (const i of CARD_INDEX) order.array[bodyEnd++] = figures + c * 4 + i;
+      order.array.set(fullOrder.subarray(nearPostStart), bodyEnd);
+    }
+    orderEnd = bodyEnd + batch.length - nearPostStart;
+    order.needsUpdate = true;
+    showRange();
+  };
   const fine = poles && poles.mesh({ uTint: bowlU.uTint, uAround: bowlU.uAround, uAroundAmt: bowlU.uAroundAmt });
   if (fine) {
     fine.mesh.frustumCulled = false;
@@ -2457,13 +2558,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     unseen = true;
     showPeople();
   };
-  // (On a slow machine simple stand-ins take the people's place; the
+  // (On a slow machine stand-ins in the bowl take the people's place; the
   // sticks never go.)
   const showPeople = () => {
-    for (const p of sideParts) {
-      if (p.name === "home" || p.name === "away") p.on = shown && p.end > p.start;
-      if (p.name === "homeLow" || p.name === "awayLow") p.on = !shown && p.end > p.start;
-    }
+    for (const p of sideParts) if (p.name === "home" || p.name === "away") p.on = shown && p.end > p.start;
   };
   let shown = true;
   buildFor(null);
@@ -2589,7 +2687,14 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       box.copy(boxAround(benchX(side) - 0.3, benchX(side) + 0.3, TEAM_AREA.from + 2, TEAM_AREA.to, REACH));
       // (An arm's length round him, and as far as he paces.)
       for (const it of people) if (sideOf(it) === side) box.union(boxAround(it.p.x - 1, it.p.x + 1, it.p.y - 1 - PACES, it.p.y + 1 + PACES, REACH));
-      sideParts.find((p) => p.name === `${name}Low`).box.copy(box);
+    }
+    const had = cards;
+    standIns = people;
+    if (!shown) {
+      if (had === Math.min(people.length, STAND_INS) * MAN_CARDS + BENCH_CARDS) {
+        writeStandIns(bowl.geometry, figures, people);
+        standIns = null;
+      } else layOut();
     }
   };
 
@@ -2706,8 +2811,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     update(camY, cheer = 0, now = 0, wind = null, ballY = undefined) {
       const near = camY > -6;
       const far = camY < 106;
-      const from = far ? 0 : farPostEnd;
-      bowl.geometry.setDrawRange(from, (near ? batch.length : nearPostStart) - from);
+      lastCamY = camY;
+      showRange();
       if (fine) fine.show(far, near);
       farPostShade.on = far;
       nearPostShade.on = near;
@@ -2751,8 +2856,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       lineU.uCheer.value.set(side || 0, since || 0);
     },
     setDetail(detail) {
+      const was = shown;
       shown = !!detail;
       showPeople();
+      if (shown !== was) layOut();
     },
   };
 }

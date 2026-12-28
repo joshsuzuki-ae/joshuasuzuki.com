@@ -2835,11 +2835,34 @@ test("the bowl carries baked shade and a closed soffit; low rungs keep a cheap s
     const idle = stir.y;
     stadium.update(30, 1, 5);
     assert.ok(idle > 0 && stir.y > idle * 3, "a cheer lifts the crowd");
+    const high = bowl.geometry.drawRange.count;
+    const before = Array.from(bowl.geometry.index.array);
     stadium.setDetail(false);
-    const cheap = drawn();
-    assert.ok(cheap > 600 && cheap < full / 15, `stand-ins on low rungs (${cheap} of ${full})`);
+    const sticks = drawn();
+    assert.ok(sticks > 0 && sticks < 1500 && sticks < full / 15, `only the sticks are left in their own draw (${sticks} of ${full})`);
     stadium.update(30, 1, 5);
     assert.equal(stir.y, 0, "no stirring on low rungs");
+    const { look } = bowl.geometry.attributes;
+    const figures = () => {
+      const { start, count } = bowl.geometry.drawRange;
+      let n = 0;
+      for (let i = start; i < start + count; i++) {
+        const v = bowl.geometry.index.getX(i);
+        if (look.getZ(v) !== 64) continue;
+        assert.ok(position.getX(v) < 0 || position.getX(v) > 160 / 3, "stand-ins stand off the field");
+        n++;
+      }
+      return n / 3;
+    };
+    assert.ok(figures() > 300 && figures() < 800, `stand-ins drawn with the bowl (${figures()})`);
+    assert.ok(bowl.geometry.drawRange.count < high, "and the bowl as a whole is lighter");
+    stadium.update(-20, 0, 5);
+    const end = bowl.geometry.drawRange.start + bowl.geometry.drawRange.count;
+    assert.ok(position.getY(bowl.geometry.index.getX(end)) < 0, "the near goalpost still comes last");
+    stadium.setDetail(true);
+    stadium.update(30, 0, 5);
+    assert.deepEqual(Array.from(bowl.geometry.index.array), before, "the full bowl comes back");
+    assert.equal(drawn(), full);
 
     const still = build({ cheerCrowd: false, sidelines: false });
     still.stadium.update(30, 1, 5);

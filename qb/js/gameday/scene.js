@@ -909,8 +909,6 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   scene.add(ball.group);
   const art = createTurfArt();
   scene.add(art.mesh);
-  const falling = precipitation ? createFalling(small ? FALLS / 2 : FALLS) : null;
-  if (falling) scene.add(falling.mesh);
 
   // Light: the sun or the first bank (with shadows), a second bank and a rim
   // for night games, and the sky.
@@ -938,6 +936,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   scene.fog = new THREE.Fog(0xffffff, 170, 900);
 
   const stadium = createStadium({ scene, renderer, small, sidelines, calmCrowd, vibrant, cheerCrowd, finePoles });
+  const falling = precipitation ? createFalling(small ? FALLS / 2 : FALLS) : null;
+  if (falling) scene.add(falling.mesh);
   let atm = null;
   let rung = rungFor(0, small);
   let rungIndex = -1;
