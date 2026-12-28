@@ -502,7 +502,7 @@ test("getting the players ready is done a piece at a time, and then drawing them
   assert.ok(meshes.every((mesh) => mesh && !mesh.visible), "whole bodies made ready are not shown yet");
   assert.ok(parts.slice(3).every((his) => his.whole === null));
   // Drawing them now uploads bones, and nothing of what they wear.
-  const versions = () => ["far bodies", "numbers"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
+  const versions = () => ["far bodies"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
   const was = versions();
   list.forEach((it, i) => (it.near = i < 3));
   skinned.update(list, 1, 0);
@@ -515,7 +515,6 @@ test("getting the players ready is done a piece at a time, and then drawing them
   for (const it of [list[0], list[10]]) {
     const [a, b] = [partsOf(skinned, model, it.p.id), partsOf(late.skinned, late.model, it.p.id)];
     for (const k of Object.keys(a.far)) assert.deepEqual(a.far[k], b.far[k], `${it.p.id} ${k}`);
-    for (const k of Object.keys(a.plate)) assert.deepEqual(a.plate[k], b.plate[k], `${it.p.id} number's ${k}`);
     assert.deepEqual(a.matrices, b.matrices);
   }
 });
@@ -5098,12 +5097,13 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   const info = skinned.update(list, 1);
   assert.equal(info.size, 22);
   assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
-  // Every player's number was asked for once, and his plates are mapped
-  // onto the cell he was given.
+  // Every player's number was asked for once, and both of his bodies print
+  // the cell he was given.
   assert.deepEqual([...asked].sort(), list.map((it) => `${it.p.side}${it.p.num}`).sort());
   for (const it of list) {
-    const { uv } = partsOf(skinned, model, it.p.id).plate;
-    for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+    const { far, whole } = partsOf(skinned, model, it.p.id);
+    for (const print of [far.aPrint, whole && whole.geometry.attributes.aPrint.array].filter(Boolean))
+      for (let i = 0; i < print.length; i += 3) assert.ok(Math.abs(print[i] - 0.25) < 1e-6 && Math.abs(print[i + 1] - 0.5) < 1e-6 && print[i + 2] > 0);
   }
   // Asked again only when the sheet says it was painted again.
   skinned.update(list, 1);
@@ -5125,11 +5125,11 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // throws them again.
   const named = (name) => skinned.group.getObjectByName(name);
   assert.equal(named("body shadows").layers.mask, 1 << m.skinned.SHADOW_LAYER);
-  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow && !named("numbers").castShadow);
+  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow);
   // All of the copies are one call when nobody near breaks the run, and all
-  // of the shadows and the numbers always are.
+  // of the shadows always are. The numbers are part of the bodies.
   assert.equal(named("body shadows").geometry.groups.length, 1);
-  assert.equal(named("numbers").geometry.groups.length, 1);
+  assert.equal(named("numbers"), undefined);
   // When they are small again their whole bodies are put away, not thrown
   // away, and the copies are back in the picture.
   const had = list.filter((it) => it.near).map((it) => parts(it).whole);

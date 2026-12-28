@@ -86,6 +86,30 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
   return null;
 }
 
+// Seen from his own helmet. Where the ball is held when he himself is left
+// out of the picture (as under center, with the camera set back from him):
+// out in front of the camera and below it, where his hands would carry it,
+// rising from the snap as his hands would. And where a throw leaves from:
+// in front of his eyes, so it is in the picture from the first frame.
+const EYE_HOLD = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
+const EYE_THROW = { out: 0.75, down: 0.12, side: 0.12, join: 0.22 };
+const lookOf = new THREE.Vector3();
+export function eyeHold(state, camera, facing) {
+  const f = Number.isFinite(facing) ? facing : Math.PI / 2;
+  const under = snapDuration(state) <= SNAP_TIME.center;
+  const low = under ? EYE_HOLD.low * (1 - smooth(clamp(((state.t || 0) - EYE_HOLD.rise[0]) / (EYE_HOLD.rise[1] - EYE_HOLD.rise[0]), 0, 1))) : 0;
+  const c = camera.position;
+  return [c.x + Math.cos(f) * EYE_HOLD.out, c.y + Math.sin(f) * EYE_HOLD.out, c.z - EYE_HOLD.down - low];
+}
+export function eyeThrow(camera) {
+  camera.getWorldDirection(lookOf);
+  const c = camera.position;
+  const l = Math.hypot(lookOf.x, lookOf.y) || 1;
+  const rx = lookOf.y / l;
+  const ry = -lookOf.x / l;
+  return [c.x + lookOf.x * EYE_THROW.out + rx * EYE_THROW.side, c.y + lookOf.y * EYE_THROW.out + ry * EYE_THROW.side, c.z + lookOf.z * EYE_THROW.out - EYE_THROW.down];
+}
+
 // How each kind of throw reads in the air, as in the 2D look: a bullet is a
 // tight, fast spiral with a long white streak; a touch throw turns slower;
 // a lob hangs, turns slowest, never quite stops wobbling and leaves a
@@ -242,7 +266,15 @@ export function createBall(material) {
           x = b.from.x + (b.target.x - b.from.x) * k;
           y = b.from.y + (b.target.y - b.from.y) * k;
           z = Math.max(0.12, ballHeightAt(b, el));
-          if (out < 1) {
+          if (snap && snap.fromEyes) {
+            // From his own helmet it goes from in front of his eyes onto
+            // its arc.
+            const from = eyeThrow(camera);
+            out = smooth(clamp(since / Math.min(EYE_THROW.join, b.T * 0.5), 0, 1));
+            x = from[0] + (x - from[0]) * out;
+            y = from[1] + (y - from[1]) * out;
+            z = from[2] + (z - from[2]) * out;
+          } else if (out < 1) {
             x = hand[0] + (x - hand[0]) * out;
             y = hand[1] + (y - hand[1]) * out;
             z = hand[2] + (z - hand[2]) * out;

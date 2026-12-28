@@ -1,11 +1,11 @@
 "use strict";
 
 // What the players' tests look at on the modeled character (js/gameday/
-// skinned.js). Everyone's far copy is one mesh and everyone's numbers another,
-// so one player is a run of each: partsOf() cuts his out.
+// skinned.js). Everyone's far copy is one mesh, with his number printed into
+// it, so one player is a run of it: partsOf() cuts his out.
 
 // skinned: from createSkinned(); model: from parseModel(); id: the player's.
-//   far, plate: his part of each attribute, as { position, color, ... }, with
+//   far: his part of each attribute, as { position, color, ... }, with
 //     his bones counted from 0;
 //   whole: his whole body's mesh, or null while he has none;
 //   shows: { far, shadow, number, whole }, whether each is drawn;
@@ -34,12 +34,12 @@ function partsOf(skinned, model, id) {
   const names = model.head.bones.map((b) => b.name);
   return {
     far: cut(named("far bodies")),
-    plate: cut(named("numbers")),
     whole: place.near ? place.near.mesh : null,
     shows: {
       far: drawn(named("far bodies"), 0),
       shadow: drawn(named("body shadows"), 1),
-      number: drawn(named("numbers"), 0),
+      // Printed into whichever body of his is drawn.
+      number: drawn(named("far bodies"), 0) || (!!place.near && skinned.group.visible && place.near.mesh.visible),
       whole: !!place.near && skinned.group.visible && place.near.mesh.visible,
     },
     matrices: place.bones,
