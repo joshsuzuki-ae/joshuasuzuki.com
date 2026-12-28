@@ -1685,6 +1685,15 @@ html[data-game="qb1"][data-look="gameday"] .overlay:not(:has(> .tv)) {
   backdrop-filter: none;
 }
 
+html[data-game="qb1"][data-look="gameday"] .modal {
+  --modal-bg: #0b0d11;
+  background: #0b0d11;
+}
+
+html[data-game="qb1"][data-look="gameday"] .modal.summary .cta {
+  background: #0b0d11;
+}
+
 html[data-game="qb1"][data-look="gameday"] .overlay.modal-up:not(:has(> .tv)) {
   --top: 0px;
 }
@@ -1722,6 +1731,9 @@ html[data-game="qb1"][data-look="gameday"] .menu.wide {
   html[data-game="qb1"][data-look="gameday"] .game .lower-third,
   html[data-game="qb1"][data-look="gameday"] .game .tape-caption {
     bottom: max(136px, calc(102px + var(--tip-h, 0px)));
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-tape .dock {
+    bottom: 66px;
   }
 }
 
@@ -1907,5 +1919,18 @@ html[data-game="qb1"][data-look="gameday"] .menu.wide {
   }
   html[data-game="qb1"][data-look="gameday"] .scorebug .team.sit-team .to-pips i {
     font-size: 0;
+  }
+}
+
+/* A short phone after the whistle: the card below carries the grade, so the
+   field keeps its room. */
+@media (max-width: 680px) and (max-height: 700px) {
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .lower-third,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .scorebug .soft {
+    display: none;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .stage,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead.is-situation .stage {
+    height: 220px;
   }
 }

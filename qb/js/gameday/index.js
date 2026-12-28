@@ -104,6 +104,11 @@ export function createGameday(stage, opts = {}) {
         const sh = stage.clientHeight;
         let floor = sh - insets.bottom - 10;
         let ceil = insets.top + 8;
+        // On a sideways phone the hint sits at the top, above the stage's graphics.
+        const tip = !opts.hud && stage.parentElement.querySelector(":scope > .hint:not(:empty)");
+        const tb = tip && tip.getBoundingClientRect();
+        const st = tb ? stage.getBoundingClientRect().top : 0;
+        const tipEnd = tb && tb.height && tb.bottom > st && tb.top - st < sh / 2 ? tb.bottom - st + 6 : 0;
         // A short screen: two columns, over the stage's own graphics but
         // never under the bar and the dock that stand above the stage.
         if (el.getAttribute("role") === "menu" && floor - ceil < el.scrollHeight) {
@@ -119,6 +124,8 @@ export function createGameday(stage, opts = {}) {
           floor = dock ? Math.min(sh - 8, dock.top - r.top - 6) : sh - 8;
           if (floor - ceil < el.scrollHeight && r.width >= 480) el.classList.add("wide");
         }
+        ceil = Math.max(ceil, tipEnd);
+        if (tipEnd && el.getAttribute("role") === "menu" && floor - ceil < el.scrollHeight && stage.clientWidth >= 480) el.classList.add("wide");
         el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
         el.style.overflowY = "auto";
         const top = parseFloat(el.style.top) || 0;

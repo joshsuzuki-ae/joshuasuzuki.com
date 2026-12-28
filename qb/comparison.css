@@ -68,6 +68,22 @@
   max-width: 560px;
 }
 
+@media (min-width: 1000px) {
+  .comp-grid.single .comp-key,
+  .comp-grid.single .comp-rows {
+    max-width: none;
+  }
+  .comp-grid.single .comp-open {
+    grid-template-columns: minmax(0, 1fr) minmax(80px, 1.4fr) minmax(0, 1.4fr);
+    gap: var(--s4);
+  }
+  .comp-grid.single .comp-facts {
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 16px;
+  }
+}
+
 .modal .comp-start {
   margin: var(--s2) 0 0;
   color: var(--muted);
@@ -219,7 +235,7 @@
 
 .comp-facts small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;

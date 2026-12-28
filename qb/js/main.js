@@ -146,6 +146,7 @@ const hudBugs = [$("[data-hud-tl]"), $("[data-hud-tr]")];
 const hudOver = [...hudBugs, sitStrap, radio, lowerThird, tapeCaption, bark];
 function measureHud() {
   const st = stage.getBoundingClientRect();
+  stage.style.setProperty("--clock-w", `${Math.ceil(hudBugs[1].offsetWidth)}px`);
   app.hud = hudBugs
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.width && r.height)
@@ -934,14 +935,30 @@ function refreshStrap(s) {
   if (app.huddle) app.huddled = s;
   const on = isSituation() && s.phase === "presnap" && !app.huddle && app.huddled !== s && !g.snaps.length && !g.recap && !g.specialResult && !g.pendingTwoPt && !!g.situation && g.sitGame.possession <= 1;
   sitStrap.hidden = !on;
+  app.strapOn = false;
   if (!on) return;
   const w = situationWords(g.situation.id);
-  clear(sitStrap).append(h("b", { text: situationNeed(g.situation, g.sitGame && g.sitGame.series) }), h("span", { text: w ? `${w.name}: ${w.brief}` : g.situation.brief || "" }));
+  if (app.strapFor !== s) {
+    app.strapFor = s;
+    app.strapLeft = 4;
+    clear(sitStrap).append(h("b", { text: situationNeed(g.situation, g.sitGame && g.sitGame.series) }), h("span", { text: w ? `${w.name}: ${w.brief}` : g.situation.brief || "" }));
+  }
+  app.strapOn = true;
+  tickStrap(0);
 }
 
-function tickHud() {
+// A small field: the strap waits out the radio and clears once read.
+function tickStrap(dt) {
+  if (!app.strapOn || app.strapFor !== app.state) return;
+  if (app.W > 600 && app.H > 300) return;
+  if (radio.hidden) app.strapLeft -= dt;
+  sitStrap.hidden = !radio.hidden || app.strapLeft <= 0;
+}
+
+function tickHud(dt) {
   const s = app.state;
   if (!s) return;
+  tickStrap(dt);
   if (isSituation()) updateSituationClockHud(hudTl, app.game, panel, !app.replay && !app.runFilm && (s.phase === "live" || s.phase === "air" || s.phase === "yac") ? s.t : null);
   const pc = hudTr.querySelector("[data-playclock]");
   if (pc && s.phase === "presnap") {
@@ -976,6 +993,10 @@ function tickHud() {
       late.style.left = `${bar.late * 100}%`;
       late.style.right = "0";
       rhythmTrack.append(late);
+      // Beats close together on a narrow bar: the later ones keep only their number.
+      const labs = [...rhythmTrack.querySelectorAll("b")];
+      const crowded = labs.some((l, i) => i && (bar.bands[i].at - bar.bands[i - 1].at) * rhythm.clientWidth < (l.offsetWidth + labs[i - 1].offsetWidth) / 2 + 6);
+      if (crowded) labs.forEach((l, i) => i && (l.textContent = String(i + 1)));
       rhythm.dataset.built = String(s.setup.seed);
       rhythm.dataset.span = String(span);
     }
@@ -2143,14 +2164,20 @@ function frame(now) {
     }
     hudTimer += dtReal;
     if (hudTimer > 0.05) {
+      tickHud(hudTimer);
       hudTimer = 0;
-      tickHud();
     }
   }
   if (s) {
     // During the teach tape, frame the replayed moment, not the final whistle.
     const camState = app.replay ? { ...s, phase: s._replayBallAir ? "air" : "live", carrier: null, qbRunner: false } : s;
     const huddleK = s === app.state && app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
+    if (app.cutCam) {
+      // Cut on the stage the tape is shown on.
+      flushUI();
+      const r = stage.getBoundingClientRect();
+      if (Math.round(r.width) !== Math.round(app.W) || Math.round(r.height) !== Math.round(app.H)) resize();
+    }
     easeCamera(app.cam, camGoal(camState, huddleK < 1), dtReal, !!app.cutCam);
     app.cutCam = false;
     const aids = app.aids || KNOBS.readAids;

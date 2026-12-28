@@ -2278,7 +2278,7 @@ html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
 .thrown-mark {
   margin-left: 4px;
   color: var(--accent);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 html[data-game="qb1"] {
@@ -2383,6 +2383,18 @@ html[data-game="qb1"]:not([data-look="gameday"]) .clockbug {
   font: 700 16px / 1 var(--display);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* Wrapped onto two rows, only the cells are painted. */
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug {
+  max-width: calc(100% - var(--clock-w, 120px) - 32px);
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug > * {
+  background: var(--ink);
 }
 
 html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team {
@@ -2728,7 +2740,7 @@ html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .hint {
 html[data-game="qb1"] .scorebug [data-snapno] small {
   margin-right: 4px;
   color: var(--muted);
-  font-size: 0.7em;
+  font-size: max(11px, 0.7em);
   letter-spacing: 0.08em;
 }
 
@@ -3301,7 +3313,7 @@ html[data-game="qb1"] .sit-summary .notes {
     flex-wrap: nowrap;
     gap: 4px;
     padding-block: 8px;
-    bottom: -8px;
+    bottom: calc(-1 * var(--s4));
   }
   html[data-game="qb1"] .summary .cta .btn {
     flex: 1 1 0;
@@ -3323,6 +3335,7 @@ html[data-game="qb1"] .sit-summary .notes {
   html[data-game="qb1"] .modal-bar {
     top: -14px;
     margin-top: -14px;
+    margin-bottom: 0;
   }
   html[data-game="qb1"] .sit-strap {
     max-width: min(320px, 50%);
@@ -3355,5 +3368,34 @@ html[data-game="qb1"] .sit-summary .notes {
   html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead.is-situation .stage {
     height: calc(100svh - 170px);
     min-height: 140px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .hint {
+    display: none;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead.is-situation .stage {
+    height: calc(100svh - 180px);
+  }
+}
+
+/* A small 2D field after the whistle: the card carries the grade. */
+@media (max-width: 680px) and (max-height: 700px), (min-width: 681px) and (max-width: 1080px) and (max-height: 520px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .lower-third,
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .scorebug .soft {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team {
+    padding: 5px 6px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .sit-strap span {
+    padding: 6px 10px;
+  }
+}
+
+@media (max-width: 420px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .receivers:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
