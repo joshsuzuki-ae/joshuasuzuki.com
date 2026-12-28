@@ -1178,8 +1178,8 @@ test("the quality scaler steps down when frames run long and climbs back when th
   run(3000, 16.7);
   assert.equal(g.level, 0, "a steady 60 stays at full quality");
   assert.equal(g.tick(4000), false, "a tab switch is not a slow frame");
-  run(3000, 33.4);
-  assert.ok(g.level >= 2, `30 fps steps down (level ${g.level})`);
+  for (let t = 0; t < 3000; t += 33.4) g.tick(33.4 - 4 * g.level);
+  assert.ok(g.level >= 2, `30 fps steps down when that shortens frames (level ${g.level})`);
   const low = g.level;
   run(30000, 16.7);
   assert.ok(g.level < low, "a calm stretch steps back up");
@@ -6602,4 +6602,38 @@ test("keyboard, sound and menu wiring of the broadcast pass", async () => {
   const snap = { concept: "Slant-Flat", called: "Dragon", result: { kind: "complete", yards: 5 }, grade: { play: 0 } };
   const saved = snapshotDaily({ mode: "daily", index: 1, total: 5, snaps: [snap], options: { playbook: "mccarthy" } }, "2026-12-28");
   assert.equal(saved.snaps[0].called, "Dragon");
+});
+
+test("the quality scaler keeps a sharp picture on a capped frame rate and still steps down when that helps", async () => {
+  const { createGovernor } = await fp("perf.js");
+  const feed = (g, ms, gap) => {
+    for (let t = 0; t < ms; ) {
+      const d = typeof gap === "function" ? gap(g.level) : gap;
+      g.tick(d);
+      t += d;
+    }
+  };
+  for (const cap of [22.2, 33.3]) {
+    const g = createGovernor({ levels: 8 });
+    feed(g, 20000, cap);
+    assert.equal(g.level, 0, `frames held at ${cap} ms keep full quality`);
+    feed(g, 3000, 16.7);
+    feed(g, 4000, (l) => Math.max(16.7, 32 - 8 * l));
+    assert.equal(g.level, 2, "once the cap lifts, a costly picture is lowered again");
+  }
+  const vsync = createGovernor({ levels: 8 });
+  feed(vsync, 6000, (l) => (l < 2 ? 33.3 : 16.7));
+  assert.equal(vsync.level, 2, "a drop that pays off on its second step is kept");
+  const back = createGovernor({ levels: 8 });
+  feed(back, 2000, 16.7);
+  feed(back, 8000, 45);
+  assert.equal(back.level, 7);
+  feed(back, 20000, 16.7);
+  assert.equal(back.level, 0, "every level comes back within 20 s");
+  const crawl = createGovernor({ levels: 8 });
+  feed(crawl, 6000, 333);
+  assert.equal(crawl.level, 7, "a steady 3 fps is not mistaken for tab switches");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /picture\.onLost\(pictureLost\)/, "a lost context is not reported as a missing WebGL");
+  assert.doesNotMatch(main, /canvas\.addEventListener\("/, "canvas listeners follow the rebuilt canvas");
 });

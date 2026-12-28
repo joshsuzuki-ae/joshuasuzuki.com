@@ -1375,23 +1375,36 @@ function alongRoute(p, far) {
 }
 
 // Which way a snap opens (radians off downfield), from the play's own
-// progression and nothing else. On an upright screen: between the first two
-// reads when both fit, else toward the first. On a wide one only a run-pass
-// option or a screen to one side turns him, partway.
-export function openingYaw(s, aspect) {
+// progression and nothing else. On an upright screen: the look that keeps the
+// first read and the most of the others in view (`was`, the look it had a
+// moment ago, holds it steady). On a wide one only a run-pass option or a
+// screen to one side turns him, partway.
+export function openingYaw(s, aspect, ahead = 7, was = null) {
   if (!s || !s.reads || !s.reads.length || !s.qb || s.noPass) return 0;
   const men = s.reads.map((r) => s.byId[r.id]).filter((p) => p && eligible(s, p));
   if (!men.length) return 0;
-  const fromY = Math.min(s.qb.y, s.los - 6.5);
+  const fromY = was == null ? Math.min(s.qb.y, s.los - 6.5) : Math.min(s.qb.y, s.los - 6);
   const bearing = (p) => {
-    const q = alongRoute(p, 7);
+    const q = alongRoute(p, ahead);
     return angleDiff(DOWNFIELD, Math.atan2(Math.max(fromY + 5, q.y) - fromY, q.x - s.qb.x));
   };
   const half = halfAcross(aspect);
   const a = bearing(men[0]);
   if (uprightness(aspect) > 0.5) {
-    const b = men[1] ? bearing(men[1]) : a;
-    const want = Math.abs(a - b) <= half * 1.4 ? (a + b) / 2 : a;
+    const all = men.map(bearing);
+    const reach = half * 0.72;
+    let want = a;
+    let top = -1;
+    for (const other of was == null ? all : [was, ...all]) {
+      for (const c of [(a + other) / 2, a, other]) {
+        if (Math.abs(c - a) > reach) continue;
+        const held = all.reduce((t, v, i) => t + (Math.abs(v - c) <= reach ? 1 + (i < 2 ? 0.6 : 0) : 0), 0) - Math.abs(c) * 0.2 - (was == null ? 0 : Math.abs(c - was) * 1.5);
+        if (held > top + 1e-6) {
+          top = held;
+          want = c;
+        }
+      }
+    }
     return Math.abs(want) < 0.1 ? 0 : clamp(want, -1.1, 1.1);
   }
   const c = CONCEPTS[s.concept];

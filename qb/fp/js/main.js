@@ -49,7 +49,13 @@ import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
 const stage = $("[data-stage]");
-const canvas = $("[data-canvas]");
+let canvas = $("[data-canvas]");
+// What listens on the canvas moves with it when a lost picture gets a new one.
+const canvasListeners = [];
+function onCanvas(type, fn, opts) {
+  canvasListeners.push([type, fn, opts]);
+  canvas.addEventListener(type, fn, opts);
+}
 const panel = $("[data-panel]");
 const actions = $("[data-actions]");
 const overlay = $("[data-overlay]");
@@ -2568,6 +2574,7 @@ window.addEventListener("keydown", (ev) => {
   // Ctrl, Cmd and Alt chords belong to the browser.
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const code = (ev.code || ev.key || "").replace(/^Numpad(\d)$/, "Digit$1").replace(/^NumpadEnter$/, "Enter");
+  if (lostLayer) return;
   if (closeSheet && code === "Escape") return closeSheet();
   // The replay's scrubber keeps the arrows once it has been dragged; every other key is still the game's.
   if (ev.target && (ev.target.tagName === "SELECT" || (ev.target.tagName === "INPUT" && (ev.target.type !== "range" || (ARROWS[code] && !ev.target.hasAttribute("data-all22-range")))))) return;
@@ -2921,7 +2928,7 @@ window.addEventListener("pointercancel", liftThumb);
 
 // The browser's own idea of a drag (scroll, go back, pull to refresh) and of a
 // long press (select, a menu) has no place on the field.
-canvas.addEventListener("touchstart", (ev) => ev.preventDefault(), { passive: false });
+onCanvas("touchstart", (ev) => ev.preventDefault(), { passive: false });
 marksEl.addEventListener("contextmenu", (ev) => app.touch && ev.preventDefault());
 
 // Cancel a pending chip hold-throw immediately in capture phase if dragged off
@@ -2978,10 +2985,11 @@ function lookAtSnap(s) {
   app.ease = null;
   if (view.mode !== "helmet" || Math.abs(app.look.yaw) > 0.2) return;
   const to = openingYaw(s, aspectNow());
-  if (!to) return;
+  const follow = app.lookSource === "touch" && uprightness(aspectNow()) > 0.5;
+  if (!to && !follow) return;
   const quick = !!(s.drop && s.drop.rpo);
   // (The exchange itself is watched: the turn starts as the ball reaches him.)
-  app.ease = { to, from: quick ? 0.05 : snapDuration(s) * 0.8, rate: quick ? 14 : 7 };
+  app.ease = { to, from: quick ? 0.15 : snapDuration(s) * 0.8, rate: quick ? 16 : 7, most: quick ? 7 : 4, until: follow ? Math.max(1, (s.drop.setTime || 1) + 0.3) : 0 };
 }
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
@@ -3008,7 +3016,7 @@ window.addEventListener("pointercancel", (ev) => {
 // Direct canvas clicks: right-click points Mike at the line or throws away
 // live; left-click/hold near a visible receiver chip (or aimed receiver) fires
 // bullet/lob, or advances huddle/run-film/slide/sideline.
-canvas.addEventListener("pointerdown", (ev) => {
+onCanvas("pointerdown", (ev) => {
   if (byThumb(ev)) return pressField(ev);
   const s = app.state;
   if (!s || app.paused || app.pocket.mode === "choose") return;
@@ -3052,7 +3060,7 @@ canvas.addEventListener("pointerdown", (ev) => {
     }
   }
 });
-canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
+onCanvas("contextmenu", (ev) => ev.preventDefault());
 
 function pressSideline(hold) {
   if (!hold.pendingTry && !hold.canOnside && (hold.recap || app.sideline)) primary();
@@ -3107,8 +3115,15 @@ function updateLook(dt) {
   const s = app.state;
   if (app.ease && s && s.phase === "live") {
     if (s.t >= app.ease.from) {
-      look.yaw += (app.ease.to - look.yaw) * (1 - Math.exp(-dt * app.ease.rate));
-      if (Math.abs(app.ease.to - look.yaw) < 0.005) {
+      // Through the drop on an upright screen it looks to where those reads will be when he is set.
+      const following = s.t < (app.ease.until || 0) && !s.throwQueue && s.ball.state === "held";
+      if (following) {
+        app.ease.to = openingYaw(s, aspectNow(), 3 + 7 * (app.ease.until - s.t), app.ease.aimed ? app.ease.to : null);
+        app.ease.aimed = true;
+      }
+      const turn = (app.ease.to - look.yaw) * (1 - Math.exp(-dt * app.ease.rate));
+      look.yaw += app.ease.until ? clamp(turn, -app.ease.most * dt, app.ease.most * dt) : turn;
+      if (!following && Math.abs(app.ease.to - look.yaw) < 0.005) {
         look.yaw = app.ease.to;
         app.ease = null;
       }
@@ -3632,6 +3647,79 @@ function showUnsupported() {
       h("div", { class: "cta" }, h("a", { class: "btn primary", href: "../" }, "Play the main game"))
     )
   );
+}
+
+// The browser took the 3D context away (a phone does after a spell in another
+// app). The game waits under a sheet of its own, leaving whatever was open as
+// it was, and Resume builds the picture again on a new canvas.
+let lostLayer = null;
+function pictureLost() {
+  if (lostLayer) return;
+  cancelHoldThrow();
+  holdLook();
+  app.paused = true;
+  showLost(false);
+  syncAudio();
+}
+
+function showLost(again) {
+  const inGame = !!app.state && !!app.game && !app.game.over;
+  const go = h("button", { class: "btn primary", type: "button", onclick: () => restorePicture(go) }, inGame ? "Resume" : "Try again");
+  const lede = again
+    ? "The browser still isn't giving the game its 3D graphics. Wait a moment and try again, or reload the page."
+    : `The browser interrupted the 3D graphics, which can happen after switching apps.${inGame ? " Your game is paused where you left it." : ""}`;
+  const modal = h(
+    "div",
+    { class: "modal", role: "alertdialog", "aria-modal": "true", "aria-label": "Graphics interrupted" },
+    h("h1", { text: "Graphics interrupted" }),
+    h("p", { class: "lede", text: lede }),
+    h("div", { class: "cta" }, go, again ? h("button", { class: "btn", type: "button", onclick: () => location.reload() }, "Reload") : null, h("a", { class: "btn", href: "../" }, "Play the main game"))
+  );
+  if (!lostLayer) {
+    lostLayer = h("div", { class: "overlay fp-lost" });
+    overlay.after(lostLayer);
+    stage.inert = overlay.inert = true;
+  }
+  clear(lostLayer).append(modal);
+  go.focus({ preventScroll: true });
+}
+
+async function restorePicture(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = "Setting the field…";
+  await paintFrame();
+  if (picture) {
+    try {
+      picture.dispose();
+    } catch {
+      // A lost context has little left to free.
+    }
+    picture = null;
+  }
+  const fresh = canvas.cloneNode(false);
+  fresh.removeAttribute("width");
+  fresh.removeAttribute("height");
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  for (const [type, fn, opts] of canvasListeners) canvas.addEventListener(type, fn, opts);
+  const level = governor.level;
+  pictureReady = false;
+  if (!initPicture({ preview: false, again: true })) return showLost(true);
+  governor.level = level;
+  applyScale();
+  firstFrameState = null;
+  gameViewDrawn = false;
+  app.cut = true;
+  previewDirty = true;
+  lostLayer.remove();
+  lostLayer = null;
+  stage.inert = overlay.inert = false;
+  if (overlay.hidden) {
+    if (app.state) closeOverlay(); // waits for the players as a new game does
+    else showPreview();
+  }
+  syncAudio();
 }
 
 // ---------------------------------------------------------------- perf HUD
@@ -4212,7 +4300,7 @@ function placeMarks(s, players) {
 const heard = { paused: false, focus: 0 };
 function syncAudio() {
   const g = app.game;
-  const paused = !overlay.hidden && !!app.state && !!g && !g.over && !(g.sitGame && g.sitGame.over) && overlayName !== "loading";
+  const paused = (!overlay.hidden || !!lostLayer) && !!app.state && !!g && !g.over && !(g.sitGame && g.sitGame.over) && overlayName !== "loading";
   if (paused !== heard.paused) {
     heard.paused = paused;
     audio.setPaused?.(paused);
@@ -4260,6 +4348,7 @@ function frame(now, paint = true) {
   if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
+  if (lostLayer) app.paused = true;
   if (s && !app.paused && !pendingCloseOverlay) {
     if (app.sitSnap) {
       tickSitSnap(dtReal);
@@ -4530,7 +4619,7 @@ let pictureReady = false;
 let pictureFailed = false;
 let pictureTimer = 0;
 
-function initPicture({ preview = true } = {}) {
+function initPicture({ preview = true, again = false } = {}) {
   if (pictureReady) return true;
   if (pictureFailed) return false;
   if (pictureTimer) {
@@ -4549,14 +4638,14 @@ function initPicture({ preview = true } = {}) {
   governor.level = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
   if (window.qbFp) window.qbFp.picture = picture;
   applyScale();
+  if (!picture && again) return false;
   if (!picture) {
     pictureFailed = true;
     showUnsupported();
     return false;
   }
   pictureReady = true;
-  // If the browser takes the 3D context away there is nothing to draw with.
-  picture.onLost(() => showUnsupported());
+  picture.onLost(pictureLost);
   if (preview && !app.state) showPreview();
   if (!queued && !clock.manual) queued = requestAnimationFrame(frame);
   return true;
