@@ -166,12 +166,14 @@ export function choice({ label, value, options, set }) {
   );
 }
 
+const ARROW_KEYS = { "↑": "up", "↓": "down", "←": "left", "→": "right" };
+
 // What each key or touch does: [[keys], what it does], or [what he does, what it does].
 export function controlList(title, rows) {
   return h(
     "section",
     { class: "tv-controls" },
     title ? h("h3", { text: title }) : null,
-    h("ul", {}, rows.map(([press, does]) => (Array.isArray(press) ? h("li", {}, h("span", { text: does }), h("span", {}, press.map((k) => h("kbd", { text: k })))) : h("li", {}, h("span", { text: press }), h("b", { text: does })))))
+    h("ul", {}, rows.map(([press, does]) => (Array.isArray(press) ? h("li", {}, h("span", { text: does }), h("span", {}, press.map((k) => h("kbd", { text: k, "data-arrow": ARROW_KEYS[k] })))) : h("li", {}, h("span", { text: press }), h("b", { text: does })))))
   );
 }

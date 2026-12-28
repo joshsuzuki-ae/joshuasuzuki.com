@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -82,13 +82,24 @@ let previewDirty = true;
 // What the top strip and the buttons take off each side of the picture
 // (including safe-area insets on phones): the throw chips stay clear.
 const clearOf = { left: 12, right: 12, top: 44, bottom: 56 };
+// On a tall desktop window the HUD grows with it. What is measured on screen
+// is handed back to the stylesheet in the HUD's own, unscaled pixels.
+let hudScale = 1;
+function syncHudScale() {
+  const z = !app.touch && window.innerHeight > 900 && window.innerWidth >= 1400 ? Math.min(1.4, 1 + (window.innerHeight - 900) / 720) : 1;
+  if (z === hudScale) return;
+  hudScale = z;
+  stage.style.setProperty("--z", z.toFixed(3));
+  stage.classList.toggle("grown", z > 1);
+}
 function syncBottomClearance() {
+  syncHudScale();
   const all = stage ? stage.getBoundingClientRect() : null;
   if (topbarEl && all) {
     const bar = topbarEl.getBoundingClientRect();
     const topH = Math.ceil(bar.bottom - all.top);
     if (topH > 0) {
-      stage.style.setProperty("--fp-top", `${topH}px`);
+      stage.style.setProperty("--fp-top", `${Math.ceil(topH / hudScale)}px`);
       clearOf.top = topH;
     }
     if (bar.width > 0) {
@@ -100,7 +111,7 @@ function syncBottomClearance() {
   if (!active || !all) return;
   const at = active.getBoundingClientRect();
   const h = Math.ceil(at.height);
-  if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
+  if (h > 0) stage.style.setProperty("--fp-bot", `${Math.ceil(h / hudScale)}px`);
   clearOf.bottom = h > 0 ? Math.max(0, all.bottom - at.top) : 12;
 }
 if (typeof ResizeObserver === "function") {
@@ -419,7 +430,10 @@ const flow = createSnapFlow({
     },
     snapStarted() {},
     bark: (text) => showBark(text),
-    banner: (text, tone) => showBanner(text, tone),
+    banner: (text, tone) => {
+      playBanner = text !== "Delay of game";
+      if (!(playBanner && postPlayAll22Active())) showBanner(text, tone);
+    },
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
     },
@@ -724,6 +738,7 @@ const sitCtrl = createSituationsController({
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
       const opts = { belowBoard: text === "Delay of game" };
+      playBanner = false;
       showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;
       if (!audio.enabled) return;
@@ -1356,6 +1371,9 @@ function buildDots() {
   const g = app.game;
   if (!g) return;
   if (!app.runFilm && g.mode === "daily") {
+    // The name the play was called by, for the end screen.
+    const last = g.snaps[g.snaps.length - 1];
+    if (last && !last.called && app.state && last.scenario && last.scenario === app.scenario) last.called = snapPlayName(app.state, app.scenario);
     saveDailyResume(prefs, g, dateKey);
     savePrefs();
   }
@@ -1486,7 +1504,7 @@ function throwToEyes(throwType = "bullet") {
   if (!s || !canPass(s)) return;
   const id = app.aimId || (s.qbEyes && s.qbEyes.id);
   if (id && eligible(s, s.byId[id])) throwTo(id, throwType);
-  else showBark("Look at a receiver or click their tag to throw.");
+  else showBark(app.lookSource === "keys" ? "Press 1–6 to throw, or turn to a receiver with the arrow keys." : "Look at a receiver or click their tag to throw.");
 }
 
 function stopTeachTape() {
@@ -1682,6 +1700,7 @@ function renderDrawer() {
   if (!s.headsetCut && !s.killed) callItems.push(btn(`“${kw}”`, null, () => { act({ type: "kill" }); closeDrawer(); }));
   if (!s.silent) callItems.push(btn("Hard count", null, () => { act({ type: "hardCount" }); renderDrawer(); }));
   callItems.push(btn("Dummy call", null, () => { act({ type: "dummy" }); renderDrawer(); }));
+  callItems.push(btn("Hear call", null, () => hearCall()));
 
   app.drawerEl = h(
     "div",
@@ -1713,10 +1732,32 @@ function syncPlayCard() {
     pb.setAttribute("aria-pressed", String(open));
   }
   if (!open) return;
-  const key = playCardKey(s);
+  const expanded = playCard.expanded;
+  const hear = !app.huddle;
+  const key = `${playCardKey(s)}|${expanded ? 1 : 0}|${hear ? 1 : 0}`;
   if (key === playKey && playEl.firstChild) return;
   playKey = key;
-  clear(playEl).append(renderPlayCard(playDiagram(s, app.scenario), { onClose: closePlayCard }));
+  playEl.classList.toggle("wide", expanded);
+  clear(playEl).append(
+    renderPlayCard(playDiagram(s, app.scenario), {
+      onClose: closePlayCard,
+      onExpand: () => {
+        playCard.expand(!playCard.expanded);
+        syncPlayCard();
+      },
+      onHear: hear ? hearCall : null,
+      expanded,
+      size: expanded ? 1 : 1.3,
+    })
+  );
+}
+
+// The call once more, for a mouse or a thumb: the same replay as R, which keeps to the radio's cutoff.
+function hearCall() {
+  if (!atTheLine(app.state)) return;
+  closeDrawer();
+  flow.replayTheCall();
+  refreshAll();
 }
 
 function togglePlayCard() {
@@ -1748,7 +1789,10 @@ function scramble() {
   const can = pocketMoves(s);
   if (can.slide) return pocketMove("slide");
   if (!can.climb && !can.escape) return can.run ? pocketMove("run") : undefined;
-  if (openChoice(app.pocket, s.t)) refreshAll();
+  if (openChoice(app.pocket, s.t)) {
+    holdLook();
+    refreshAll();
+  }
 }
 
 // One of the pocket moves, sent to the engine: climb, left, right, run,
@@ -1762,6 +1806,10 @@ function pocketMove(move) {
   const ok = !!cmd && command(s, cmd);
   if (ok) {
     closeChoice(app.pocket);
+    if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
+      const to = escapeYaw(move === "left" ? -1 : 1);
+      if (Math.sign(to) * (to - app.look.yaw) > 0) app.ease = { to, from: 0, rate: 5 };
+    }
     refreshAll();
   }
   return ok;
@@ -1809,10 +1857,17 @@ function eyesOf(s) {
 const panelScroll = h("div", { class: "fp-side-scroll" });
 const panelMoreBtn = h("button", { class: "fp-side-more", type: "button", hidden: true, onclick: () => panelScroll.scrollBy({ top: 180, behavior: "smooth" }) }, "Scroll for more ↓");
 // Under the scroll, not at the end of it: on a short window the card runs past the fold.
-const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape");
+const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape", kbd("R"));
 const panelFoot = h("div", { class: "fp-side-actions" }, panelMoreBtn, panelTapeBtn);
+const sideRoom = { x: 0, y: 0 };
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
+  sideRoom.x = sideRoom.y = 0;
+  if (!panel.hidden && stage.clientWidth) {
+    const r = panel.getBoundingClientRect();
+    if (r.width < stage.clientWidth * 0.6) sideRoom.x = (stage.clientWidth - r.left) / stage.clientWidth;
+    else sideRoom.y = Math.min(0.6, (stage.clientHeight - r.top) / stage.clientHeight);
+  }
   if (panel.hidden) {
     panelMoreBtn.hidden = true;
     panel.classList.remove("has-more");
@@ -1880,7 +1935,14 @@ function refreshPanel() {
         else result.append(el);
       }
       tape = app.frames.length > 0;
-      out.push(result, line ? h("div", { class: "card fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line })) : null);
+      result.classList.add("fp-result", `g-${mark(app.lastEntry.grade.play)}`);
+      if (line) {
+        const prot = h("div", { class: "fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line }));
+        const fold = result.querySelector("details");
+        if (fold) fold.before(prot);
+        else result.append(prot);
+      }
+      out.push(result);
     }
     if (out.length) cards = out;
   } else if (hold && hold.pendingTry) {
@@ -1909,14 +1971,64 @@ function outcomeSummary(s, entry) {
     : r.td
       ? "Touchdown"
       : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
-  const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)} yd`;
-  return { what: tgt && r.kind !== "sack" && r.kind !== "delay" ? `${what} · ${tgt.label}` : what, yards };
+  const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${yardsText(r.yards)} yd`;
+  const lead = entry && entry.firstDown && !r.td && !entry.twoPt ? "First down" : what;
+  return { what: tgt && r.kind !== "sack" && r.kind !== "delay" ? `${lead} · ${tgt.label}` : lead, yards };
 }
+const yardsText = (v) => {
+  const n = Math.round(v) || 0;
+  return `${n > 0 ? "+" : ""}${n}`;
+};
+// The broadcast face has no minus sign of its own; its hyphen sits better in large figures.
+const figures = (text) => text.replace("\u2212", "-");
+
+// What the finished play covered and when its moments came, once a play.
+const footprint = { of: null, n: 0, at: null };
+function footprintOf(s) {
+  if (!s || !app.frames.length) return null;
+  if (footprint.of !== app.frames[0] || footprint.n !== app.frames.length) {
+    footprint.of = app.frames[0];
+    footprint.n = app.frames.length;
+    footprint.at = playFootprint(app.frames, s.los, s.ballX);
+  }
+  return footprint.at;
+}
+
+function toggleBreakdown() {
+  if (!app.lastEntry || !postPlayAll22Active()) return;
+  app.breakdownOpen = !app.breakdownOpen;
+  refreshAll();
+}
+
+function scrubBy(sec) {
+  const lt = flow.loopTape;
+  if (!lt) return;
+  flow.toggleLoopPause(true);
+  flow.setLoopTime(clamp(lt.t - DT + sec, 0, lt.duration));
+  previewDirty = true;
+  syncAll22Scrubber();
+}
+
+function toggleReplaySpeed() {
+  replaySpeed = replaySpeed === 1 ? 0.5 : 1;
+  if (app.loopReplay) app.loopReplay.speed = replaySpeed;
+  const b = all22El.querySelector("[data-all22-speed]");
+  if (b) {
+    b.textContent = speedText();
+    b.classList.toggle("on", replaySpeed !== 1);
+    b.setAttribute("aria-pressed", String(replaySpeed !== 1));
+  }
+}
+const speedText = () => (replaySpeed === 1 ? "1x" : "0.5x");
 
 // Put the bar away with nothing left in it: the last play's grade, a scrubber
 // over its frames and its Next Snap button all belong to that play alone.
+let slabFor = null;
+let playBanner = false;
 function closeAll22Bar() {
   all22Dragging = false;
+  slabFor = null;
+  all22El.classList.remove("enter");
   all22El.hidden = true;
   if (all22El.firstChild) clear(all22El);
   bottomEl.hidden = false;
@@ -1927,6 +2039,9 @@ function refreshAll22Bar() {
   if (!postPlayAll22Active(s)) return closeAll22Bar();
   all22El.hidden = false;
   bottomEl.hidden = true;
+  // The slab carries the outcome: the banner and the corner yardage have said it already.
+  if (playBanner) clearSitBanner();
+  syncYardage(null);
 
   const entry = app.lastEntry;
   const grading = !entry && gradePending(s);
@@ -1939,13 +2054,22 @@ function refreshAll22Bar() {
   const { what, yards } = outcomeSummary(s, entry);
   const cov = (g && g.coverage) || s.coverageName || "";
 
+  const tier = g ? mark(g.play) : "none";
+  const verdict = g ? g.label || "Result" : "";
+  const why = g ? g.why || (g.notes && g.notes[0]) || "" : "";
+  const gradeEl = g ? h("span", { class: `fp-all22-grade g-${tier}`, text: figures(playText(g.play)) }) : grading ? h("span", { class: "fp-all22-grade grading", text: app.gradeWait.long ? "Still grading…" : "Grading…" }) : null;
   const left = h(
     "div",
-    { class: "fp-all22-outcome" },
-    h("b", { text: what }),
-    yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
-    g ? h("span", { class: `fp-all22-grade g-${mark(g.play)}`, text: playText(g.play) }) : grading ? h("span", { class: "fp-all22-grade grading", text: app.gradeWait.long ? "Still grading…" : "Grading…" }) : null,
-    cov ? h("span", { class: "fp-all22-cov", text: cov }) : null
+    { class: "fp-all22-say" },
+    g ? h("strong", { class: "fp-all22-verdict", text: verdict }) : null,
+    why ? h("p", { class: "fp-all22-why", text: why, title: why }) : null,
+    h(
+      "div",
+      { class: "fp-all22-outcome" },
+      h("b", { text: what }),
+      yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
+      cov ? h("span", { class: "fp-all22-cov", text: cov }) : null
+    )
   );
 
   const nextLabel = done
@@ -1972,12 +2096,10 @@ function refreshAll22Bar() {
           disabled: grading,
           dataset: { breakdownBtn: "" },
           "aria-expanded": String(app.breakdownOpen),
-          onclick: () => {
-            app.breakdownOpen = !app.breakdownOpen;
-            refreshAll();
-          },
+          onclick: () => toggleBreakdown(),
         },
-        app.breakdownOpen ? "Hide" : "Breakdown"
+        app.breakdownOpen ? "Hide" : "Breakdown",
+        kbd("B")
       )
     );
   }
@@ -1995,6 +2117,8 @@ function refreshAll22Bar() {
       type: "button",
       dataset: { all22Toggle: "" },
       "aria-label": lt.paused ? "Play replay" : "Pause replay",
+      "aria-keyshortcuts": "P",
+      title: "Play or pause (P)",
       text: lt.paused ? "▶" : "❚❚",
       onclick: () => {
         const paused = flow.toggleLoopPause();
@@ -2024,7 +2148,7 @@ function refreshAll22Bar() {
         const st = app.state;
         if (st && flow.loopTape) {
           const ds = replayViewState(st, flow.loopTape, replayOverlay);
-          syncYardage(currentYardage(st, ds, true, flow.loopTape));
+          syncYardage(all22El.hidden ? currentYardage(st, ds, true, flow.loopTape) : null);
         }
       },
       onchange: () => {
@@ -2032,7 +2156,12 @@ function refreshAll22Bar() {
       },
     });
     const timeEl = h("span", { class: "fp-all22-time", dataset: { all22Time: "" }, text: `${Math.min(dur, lt.t).toFixed(1)} / ${dur.toFixed(1)} s` });
-    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, range, timeEl, camBtn());
+    const fp = footprintOf(s);
+    const tick = (i, name) => (i === null || i === undefined ? null : h("i", { class: `fp-tick ${name}`, title: name, vars: { "--at": `${clamp(((i * DT) / dur) * 100, 0, 100).toFixed(1)}%` } }));
+    const ticks = fp ? h("span", { class: "fp-ticks", "aria-hidden": "true" }, tick(0, "snap"), tick(fp.release, "release"), tick(fp.arrive, fp.caught ? "catch" : "drop")) : null;
+    const track = h("div", { class: "fp-all22-track" }, ticks, range);
+    const speedBtn = h("button", { class: `fp-all22-speed${replaySpeed !== 1 ? " on" : ""}`, type: "button", dataset: { all22Speed: "" }, "aria-label": "Half-speed replay", "aria-pressed": String(replaySpeed !== 1), title: "Replay speed (H)", text: speedText(), onclick: () => toggleReplaySpeed() });
+    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, track, timeEl, speedBtn, camBtn(true));
   }
 
   let sitRow = null;
@@ -2041,7 +2170,12 @@ function refreshAll22Bar() {
     if (tools && tools.length) sitRow = h("div", { class: "fp-all22-sit" }, ...tools);
   }
 
-  clear(all22El).append(...[h("div", { class: "fp-all22-top" }, left, right), scrubRow, sitRow].filter(Boolean));
+  all22El.dataset.tier = tier;
+  clear(all22El).append(...[h("div", { class: "fp-all22-top" }, gradeEl, left, right), scrubRow, sitRow].filter(Boolean));
+  if (slabFor !== s) {
+    slabFor = s;
+    all22El.classList.add("enter");
+  }
 }
 
 function syncAll22Scrubber() {
@@ -2052,6 +2186,7 @@ function syncAll22Scrubber() {
   const t = Math.min(dur, lt.t);
   const range = all22El.querySelector("[data-all22-range]");
   if (range && !all22Dragging) range.value = t.toFixed(3);
+  if (range) range.parentElement.style.setProperty("--done", `${((t / dur) * 100).toFixed(1)}%`);
   const timeEl = all22El.querySelector("[data-all22-time]");
   if (timeEl) timeEl.textContent = `${t.toFixed(1)} / ${dur.toFixed(1)} s`;
   const toggleBtn = all22El.querySelector("[data-all22-toggle]");
@@ -2064,17 +2199,24 @@ function syncAll22Scrubber() {
   }
 }
 
-const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
+// The key each button answers to, shown on it wherever there is a keyboard.
+const BUTTON_KEYS = { "To the line": "Space", Snap: "Space", Hut: "Space", "Stop tape": "Space", "Skip the run": "Space", Keep: "Space", "See your day": "Space", "Final whistle": "Space", Play: "W", "Point Mike": "M", "Slide Lion ◀": "Q", "Slide Ram ▶": "E", "Max protect": "P", "Base protect": "P", Audible: "A", "Hard count": "H", "Dummy call": "D", "Hear call": "R", Give: "G", Slide: "S", "Set feet": "↓", Run: "R", Scramble: "S", "Throw away": "T", "Teach tape": "R" };
+const keyFor = (label) => BUTTON_KEYS[label] || (label.startsWith("Next Snap") ? "Space" : label.startsWith("“") ? "K" : null);
+const btn = (label, keys, fn, cls = "", disabled = false) => {
+  const cap = keys || (keyFor(label) && [keyFor(label)]);
+  return h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, cap ? kbd(...cap) : null);
+};
 
 // What V does, for a screen with no keys: the other camera, by its name.
-function camBtn() {
-  if (!app.touch) return null;
+function camBtn(always = false) {
+  if (!app.touch && !always) return null;
   const sky = view.mode === "sky";
   return h(
     "button",
     { class: `btn fp-cam${sky ? " on" : ""}`, type: "button", "aria-label": sky ? "Switch to the helmet camera" : "Switch to the film camera", onclick: () => toggleCam() },
     h("i", { "aria-hidden": "true" }),
-    h("span", { text: sky ? "Helmet" : "Film" })
+    h("span", { text: sky ? "Helmet" : "Film" }),
+    app.touch ? null : kbd("V")
   );
 }
 
@@ -2125,7 +2267,8 @@ function refreshActions() {
         "aria-expanded": String(app.drawer === "adjust"),
         onclick: () => toggleDrawer("adjust"),
       },
-      "Adjust"
+      "Adjust",
+      kbd("C")
     );
     out.push(adjBtn);
     const pb = btn("Play", null, () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
@@ -2182,6 +2325,7 @@ function refreshActions() {
   if (app.drawer) renderDrawer();
 }
 
+let wornTheme = null;
 function refreshHud() {
   const s = app.state;
   if (!s) return;
@@ -2194,6 +2338,10 @@ function refreshHud() {
     const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
     const snapNum = Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" && app.lastEntry ? 0 : 1)));
     parts = [h("span", { class: "snap-num", text: `${snapNum}/${app.game.total}` }), h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot })];
+  }
+  if (app.theme && wornTheme !== app.theme) {
+    wornTheme = app.theme;
+    tv.wear(stage, ourLook(app.theme));
   }
   clear(hudTl).append(...parts);
   hudTl.hidden = !parts.length;
@@ -2251,7 +2399,8 @@ function tickPressure(s) {
   if (s.phase === "live" && s.ball.state === "held" && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5) {
     const amount = clamp(1 - (s.pressure.ttc - 0.25) / 1.25, 0, 1);
     const side = sideOf(view, s.pressure.angle);
-    if (side < 0) left = amount;
+    if (frontalRush(view, s.pressure.angle)) left = right = amount * 0.7;
+    else if (side < 0) left = amount;
     else if (side > 0) right = amount;
     else back = amount;
   }
@@ -2350,10 +2499,12 @@ function arrowMove(dir) {
 }
 
 window.addEventListener("keydown", (ev) => {
-  const code = ev.code || ev.key;
+  // Ctrl, Cmd and Alt chords belong to the browser.
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const code = (ev.code || ev.key || "").replace(/^Numpad(\d)$/, "Digit$1").replace(/^NumpadEnter$/, "Enter");
   if (closeSheet && code === "Escape") return closeSheet();
   // The replay's scrubber keeps the arrows once it has been dragged; every other key is still the game's.
-  if (ev.target && (ev.target.tagName === "SELECT" || (ev.target.tagName === "INPUT" && (ev.target.type !== "range" || ARROWS[code])))) return;
+  if (ev.target && (ev.target.tagName === "SELECT" || (ev.target.tagName === "INPUT" && (ev.target.type !== "range" || (ARROWS[code] && !ev.target.hasAttribute("data-all22-range")))))) return;
   if (code === "Backquote") return togglePerf();
   if (ev.key === "?" && !ev.repeat) {
     ev.preventDefault();
@@ -2377,9 +2528,13 @@ window.addEventListener("keydown", (ev) => {
   if (!s) return;
   if (code === "Space" || ARROWS[code]) ev.preventDefault();
   if (ARROWS[code]) {
-    if (s.phase === "live") {
-      if (!ev.repeat) arrowMove(ARROWS[code]);
+    const dir = ARROWS[code];
+    const across = dir === "left" || dir === "right";
+    if (across && s.phase === "dead" && flow.loopTape && !app.paused) return scrubBy(dir === "left" ? -0.25 : 0.25);
+    if (s.phase === "live" && (!across || app.pocket.mode === "choose")) {
+      if (!ev.repeat) arrowMove(dir);
     } else {
+      app.ease = null;
       app.lookSource = "keys";
       app.held[ARROWS[code]] = true;
     }
@@ -2402,7 +2557,12 @@ window.addEventListener("keydown", (ev) => {
       refreshAll();
       return;
     }
-    return app.menu ? closeMenu() : playCard.isOpen(s) ? closePlayCard() : app.replay ? stopTeachTape() : showMenu();
+    if (!app.menu && playCard.expanded && playCard.isOpen(s)) {
+      playCard.expand(false);
+      playCard.hold(false);
+      return syncPlayCard();
+    }
+    return app.menu ? closeMenu() : app.replay ? stopTeachTape() : showMenu();
   }
   if (ev.repeat) return;
   if (code === "KeyV") return toggleCam();
@@ -2424,12 +2584,14 @@ window.addEventListener("keydown", (ev) => {
       return;
     }
     if (info && info.pendingTry) {
+      if (replayKey(code)) return;
       if (code === "Digit1") return triggerSitTry("pat");
       if (code === "Digit2") return triggerSitTry("two");
       if (s.phase === "dead" && code === "KeyR" && app.lastEntry) return flow.startReplay();
       return;
     }
     if (info && info.series && info.series.over) {
+      if (replayKey(code)) return;
       if (code === "Space") return triggerSitAdvance({ onside: false });
       if (code === "KeyO" && info.canOnside) return triggerSitAdvance({ onside: true });
       if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.game.specialResult) return flow.startReplay();
@@ -2479,7 +2641,8 @@ window.addEventListener("keydown", (ev) => {
     if (code === "KeyW") return togglePlayCard();
     if (code === "KeyR") return flow.replayTheCall();
     if (app.huddle) return;
-    if (code === "KeyM") pointMike();
+    if (code === "KeyC") toggleDrawer("adjust");
+    else if (code === "KeyM") pointMike();
     else if (code === "KeyQ") setSlide(-1);
     else if (code === "KeyE") setSlide(1);
     else if (code === "KeyA") openAudibles();
@@ -2508,11 +2671,24 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyR") pocketMove("run");
     return;
   }
+  if (s.phase === "dead" && replayKey(code)) return;
   if (s.phase === "dead" && code === "KeyR" && app.lastEntry) {
     if (app.replay) stopTeachTape();
     else flow.startReplay();
   }
 });
+
+// The replay's own keys: B for the breakdown, P to pause, H for half speed.
+function replayKey(code) {
+  if (app.paused || !postPlayAll22Active()) return false;
+  if (code === "KeyB") toggleBreakdown();
+  else if (code === "KeyP" && flow.loopTape) {
+    flow.toggleLoopPause();
+    syncAll22Scrubber();
+  } else if (code === "KeyH" && flow.loopTape) toggleReplaySpeed();
+  else return false;
+  return true;
+}
 
 window.addEventListener("keyup", (ev) => {
   if (ARROWS[ev.code]) app.held[ARROWS[ev.code]] = false;
@@ -2657,6 +2833,7 @@ window.addEventListener(
     if (holdThrow && holdThrow.pointerId === ev.pointerId) cancelHoldThrow();
     if (!thumbs.has(turningThumb)) turningThumb = ev.pointerId;
     if (turningThumb !== ev.pointerId || !app.state || app.paused || app.pocket.mode === "choose") return;
+    app.ease = null;
     turnHead(app.look, by.dx, by.dy);
   },
   { capture: true }
@@ -2690,15 +2867,56 @@ window.addEventListener("pointermove", checkHoldDrag, { capture: true });
 stage.addEventListener("pointermove", (ev) => {
   if (ev.pointerType !== "mouse" || holdThrow) return;
   setTouch(false);
-  if (ev.target && ev.target.closest && ev.target.closest(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay")) return;
-  // In the helmet a chip under the pointer holds his head still; from the film camera the pointer is his eyes either way.
-  if (view.mode === "helmet" && ev.target && ev.target.closest && ev.target.closest(".fp-target")) return;
   const r = canvas.getBoundingClientRect();
   if (!(r.width > 0) || !(r.height > 0)) return;
+  const nx = clamp(((ev.clientX - r.left) / r.width) * 2 - 1, -1, 1);
+  const ny = clamp(((ev.clientY - r.top) / r.height) * 2 - 1, -1, 1);
+  const m = app.mouseLook;
+  const dx = pointerAt.x === null ? 0 : ev.clientX - pointerAt.x;
+  const dy = pointerAt.y === null ? 0 : ev.clientY - pointerAt.y;
+  pointerAt.x = ev.clientX;
+  pointerAt.y = ev.clientY;
+  const over = (sel) => !!(ev.target && ev.target.closest && ev.target.closest(sel));
+  if (over(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay")) {
+    if (view.mode === "helmet") holdLook();
+    return;
+  }
+  if (view.mode === "helmet") {
+    if (app.pocket.mode === "choose" || app.drawer || app.menu) return holdLook();
+    // In the helmet a chip under the pointer holds his head still; from the film camera the pointer is his eyes either way.
+    if (over(".fp-target")) return;
+    if (app.lookSource !== "mouse") m.held = true;
+    const nearTarget = !!pickVisibleTarget(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, 68);
+    if (!moveMouseLook(m, app.look, nx, ny, dx, dy, { nearTarget })) return;
+    if (app.ease && Math.abs(dx) + Math.abs(dy) > 0) app.ease = null;
+  }
   app.lookSource = "mouse";
-  app.mouse.nx = clamp(((ev.clientX - r.left) / r.width) * 2 - 1, -1, 1);
-  app.mouse.ny = clamp(((ev.clientY - r.top) / r.height) * 2 - 1, -1, 1);
+  app.mouse.nx = nx;
+  app.mouse.ny = ny;
 });
+const pointerAt = { x: null, y: null };
+const aspectNow = () => (picture ? picture.size.w / picture.size.h : 16 / 9);
+
+// The head stays put; the next move of the mouse takes it from there.
+function holdLook() {
+  app.mouseLook.held = true;
+  app.held.left = app.held.right = app.held.up = app.held.down = false;
+}
+
+// At the snap his eyes come level. A quick throw to one side, or any snap on
+// an upright screen, then opens toward the play's first reads, unless he had
+// already turned to look somewhere himself.
+function lookAtSnap(s) {
+  app.look.pitch = 0;
+  app.mouse.ny = 0;
+  app.ease = null;
+  if (view.mode !== "helmet" || Math.abs(app.look.yaw) > 0.2) return;
+  const to = openingYaw(s, aspectNow());
+  if (!to) return;
+  const quick = !!(s.drop && s.drop.rpo);
+  // (The exchange itself is watched: the turn starts as the ball reaches him.)
+  app.ease = { to, from: quick ? 0.05 : snapDuration(s) * 0.8, rate: quick ? 14 : 7 };
+}
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
 marksEl.addEventListener("pointerdown", (ev) => {
@@ -2819,12 +3037,20 @@ for (const b of choiceEl.querySelectorAll("[data-move]")) b.addEventListener("cl
 // available pre-snap until the mouse moves again.
 function updateLook(dt) {
   const look = app.look;
-  if (app.pocket.mode === "choose" || app.lookSource === "touch") return;
-  if (app.lookSource === "mouse") {
-    look.yaw = -app.mouse.nx * LOOK_LIMIT;
-    look.pitch = -app.mouse.ny * 0.28;
+  if (app.pocket.mode === "choose") return;
+  const s = app.state;
+  if (app.ease && s && s.phase === "live") {
+    if (s.t >= app.ease.from) {
+      look.yaw += (app.ease.to - look.yaw) * (1 - Math.exp(-dt * app.ease.rate));
+      if (Math.abs(app.ease.to - look.yaw) < 0.005) {
+        look.yaw = app.ease.to;
+        app.ease = null;
+      }
+      anchorMouseLook(app.mouseLook, app.mouse.nx, look.yaw);
+    }
     return;
   }
+  if (app.lookSource === "touch" || app.lookSource === "mouse") return;
   const hd = app.held;
   look.yaw = clamp(look.yaw + ((hd.left ? 1 : 0) - (hd.right ? 1 : 0)) * 1.9 * dt, -LOOK_LIMIT, LOOK_LIMIT);
   look.pitch = clamp(look.pitch + ((hd.up ? 1 : 0) - (hd.down ? 1 : 0)) * 0.9 * dt, -0.28, 0.28);
@@ -2952,6 +3178,7 @@ const THUMB_CONTROLS = [
   ["Tap the field", "Skip the huddle, or slide"],
   ["Adjust", "Mike, slide, audible, kill"],
   ["Scramble", "Step up, get out or run"],
+  ["Tap the play card", "Enlarge it"],
 ];
 
 const KEY_CONTROLS = [
@@ -2959,8 +3186,9 @@ const KEY_CONTROLS = [
     "At the line",
     [
       [["Space"], "Skip huddle / Hut / Snap"],
-      [["W", "Tab"], "Toggle or hold Play card"],
+      [["W", "Tab"], "Toggle / enlarge Play card"],
       [["Mouse", "←", "→"], "Look across the field"],
+      [["C"], "Adjust menu"],
       [["M", "Right-click"], "Point the Mike"],
       [["Q", "E"], "Slide Lion ◀ / Ram ▶"],
       [["K"], "Kill to second play"],
@@ -2976,14 +3204,14 @@ const KEY_CONTROLS = [
       [["Click", "Hold"], "Bullet / Lob on receiver tag"],
       [["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"],
       [["Space"], "Throw to eyes (Shift: lob)"],
-      [["G"], "Give on RPO or option"],
-      [["T", "Right-click"], "Throw it away"],
-      [["S"], "Scramble choice"],
-      [["↑", "←", "→"], "Climb / Escape left or right"],
+      [["←", "→"], "Look around in the pocket"],
+      [["G", "T"], "Give / Throw away (or right-click)"],
+      [["S", "↑", "←", "→"], "Scramble, then climb or escape"],
       [["↓", "↑"], "Set feet or Slide / Tuck & run"],
-      [["R"], "Start or stop Teach Tape"],
+      [["P", "←", "→", "H"], "Replay: pause / scrub / half speed"],
+      [["B", "R"], "Breakdown / Teach Tape"],
       [["V", "L"], "Film cam / Broadcast lines"],
-      [["?", "`"], "This help / Frame times"],
+      [["Esc", "?"], "Menu / This help"],
     ],
   ],
   [
@@ -3112,7 +3340,17 @@ function setSound(on) {
 // Everything set once and left alone.
 const settings = () => [
   { label: "Sound", value: audio.enabled ? "on" : "off", options: [["on", "On"], ["off", "Off"]], set: (v) => setSound(v === "on") },
-  { label: "Camera", value: view.mode, options: [["helmet", "Helmet"], ["sky", "Film cam"]], set: (v) => view.mode !== v && toggleCam() },
+  {
+    label: "Camera",
+    value: camPref(),
+    options: [["helmet", "Helmet"], ["sky", "Film cam"]],
+    // The camera each snap starts in. After the whistle the replay keeps its own.
+    set(v) {
+      prefs.cam = v;
+      savePrefs();
+      if (app.state && app.state.phase !== "dead" && !app.replay && view.mode !== v) toggleCam();
+    },
+  },
   {
     label: "Broadcast lines",
     value: linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off",
@@ -3245,6 +3483,72 @@ function showSummary() {
     ),
     again
   );
+}
+
+const shareTitle = (g) => `${BRAND.name} First Person No. ${dailyNumber(g.options.dateKey || dateKey)}`;
+const shareMarks = (marks) => marks.map((m) => SHARE_MARKS[m] || "").join("");
+function shareText(g) {
+  const grade = gameGrade(g);
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
+  const line = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
+  const book = PLAYBOOKS[g.options.playbook];
+  return `${shareTitle(g)}${book ? ` · ${book.displayName}` : ""}\n${shareMarks(g.snaps.map((x) => mark(x.grade.play)))}\n${line}${passerRating(g.stats).toFixed(1)} rating`;
+}
+// A replayed day copies the result that was kept.
+const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks || [])}\n${g.kept.grade == null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${(g.kept.rating || 0).toFixed(1)} rating`;
+
+// The end of the day, dressed as a postgame show around showSummary's words.
+function showPostgame() {
+  showSummary();
+  const g = app.game;
+  const el = overlay.firstElementChild;
+  if (!g || !el || !el.classList.contains("modal")) return;
+  const s = g.stats;
+  const grade = gameGrade(g);
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
+  const head = el.querySelector("h1");
+  const paras = [...el.querySelectorAll(":scope > p")];
+  const statLine = paras.pop();
+  const list = el.querySelector("ol");
+  const cta = el.querySelector(".cta");
+  el.querySelector(".marks").remove();
+  statLine.remove();
+  el.classList.add("fp-final");
+  el.dataset.tone = grade === null ? "even" : grade >= 70 ? "good" : grade >= 60 ? "even" : "bad";
+  if (app.theme) tv.wear(el, ourLook(app.theme));
+  if (grade !== null) clear(head).append(h("span", { class: "fp-final-num", text: grade.toFixed(1) }), h("span", { class: "fp-final-band", text: `${g.kept ? "Replay · " : ""}${bandOf(grade)}` }));
+  const meterEl = grade !== null && day.best !== null ? h("div", { class: "fp-final-meter", "aria-hidden": "true", vars: { "--got": `${clamp(grade, 0, 100)}%`, "--best": `${clamp(day.best, 0, 100)}%` } }, h("i"), h("b")) : null;
+  const tile = (label, value) => h("div", {}, h("dt", { text: label }), h("dd", { text: String(value) }));
+  const book = PLAYBOOKS[g.options.playbook];
+  const lead = h(
+    "section",
+    { class: "fp-final-lead" },
+    h("div", { class: "fp-final-tag" }, h("b", { text: "Final" }), h("span", { text: `Daily No. ${dailyNumber(g.options.dateKey || dateKey)}${book ? ` · ${book.displayName}` : ""}` })),
+    head,
+    meterEl,
+    ...paras,
+    h("dl", { class: "fp-final-stats" }, tile("Comp", `${s.comp}/${s.att}`), tile("Yards", Math.round(s.yds)), tile("TD", s.td), tile("INT", s.ints), tile("Rating", passerRating(s).toFixed(1)))
+  );
+  [...list.children].forEach((li, i) => {
+    const x = g.snaps[i];
+    const r = x.result;
+    const kind = r.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
+    const yds = r.kind === "incomplete" || r.kind === "int" || !Number.isFinite(r.yards) ? "" : ` ${yardsText(r.yards)}`;
+    li.className = `g-${mark(x.grade.play)}`;
+    clear(li).append(
+      h("b", { class: "fp-final-grade", text: figures(playText(x.grade.play)) }),
+      h("span", { class: "fp-final-play" }, h("strong", { text: x.called || x.concept }), h("small", { text: `vs ${x.coverage}` })),
+      h("span", { class: "fp-final-out" }, h("strong", { text: `${kind}${yds}` }), h("small", { text: x.grade.label || "" }))
+    );
+  });
+  const share = g.kept ? keptText(g) : shareText(g);
+  const copy = h("button", { class: "btn", type: "button", text: "Copy result" });
+  copy.addEventListener("click", () => {
+    if (!navigator.clipboard) return (copy.textContent = "Can't copy here");
+    navigator.clipboard.writeText(share).then(() => (copy.textContent = "Copied"), () => (copy.textContent = "Can't copy here"));
+  });
+  cta.firstElementChild.after(copy);
+  clear(el).append(lead, list, cta);
 }
 
 function showUnsupported() {
@@ -3421,6 +3725,8 @@ function currentYardage(s, ds, isReplaying, activeTape) {
   });
 }
 
+const INCOMPLETE_TAG = Object.freeze({ text: "", unit: "", tag: "Incomplete", tone: "miss", final: true });
+
 function syncYardage(yd) {
   if (!yardageEl) return;
   if (!yd) {
@@ -3502,6 +3808,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.cut = false;
     app.qbHidden = false;
     app.eyeOff = null;
+    syncExchange(null, false);
     placeMarks(null, null);
     helmetEl.classList.toggle("off", !helmetOn());
     return;
@@ -3534,6 +3841,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.cut = false;
     app.qbHidden = false;
     app.eyeOff = null;
+    syncExchange(null, false);
     placeMarks(null, null);
     helmetEl.classList.add("off");
     return;
@@ -3547,6 +3855,11 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
     cam.pitch += Math.atan(2 * previewAim.y * half);
+  } else if (!helmet && !panel.hidden) {
+    // The replay moves into the part of the picture the breakdown leaves open.
+    const half = Math.tan((cam.fov * Math.PI) / 360);
+    if (sideRoom.x) cam.yaw -= Math.atan(sideRoom.x * half * (picture.size.w / picture.size.h));
+    if (sideRoom.y) cam.pitch -= Math.atan(sideRoom.y * half);
   }
   picture.aim(cam);
   // (The world is told how far over his eyes the view is carried, so the
@@ -3619,9 +3932,25 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.eyeOff = null;
   }
   app.qbHidden = hideQb;
+  syncExchange(s, !replay && labels && helmet && underCenter);
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
+}
+
+// Under center the exchange happens below the picture. The ball comes up
+// into it from the bottom edge as it reaches his hands.
+const exchangeEl = h("div", { class: "fp-exchange", hidden: true, "aria-hidden": "true" });
+marksEl.before(exchangeEl);
+const EXCHANGE = 0.34;
+function syncExchange(s, on) {
+  const show = !!on && s.phase === "live" && s.t < EXCHANGE && s.ball.state === "held" && !s.carrier && !s.qbRunner;
+  if (exchangeEl.hidden === show) exchangeEl.hidden = !show;
+  if (!show) return;
+  const k = s.t / EXCHANGE;
+  const rise = smooth(Math.min(1, k / 0.55));
+  const drop = smooth(Math.max(0, (k - 0.6) / 0.4));
+  exchangeEl.style.transform = `translate(-50%, ${((1 - rise) * 110 + drop * 130).toFixed(1)}%) rotate(${(-24 + rise * 18).toFixed(1)}deg) scale(${(0.7 + rise * 0.3).toFixed(3)})`;
 }
 
 // Labels over the picture: floating clickable receiver target chips inside
@@ -3635,7 +3964,7 @@ const CHIP_UP_PX = { helmet: 25, sky: 20 };
 // Under thumbs: chips big enough to hit, further apart, and none out of reach
 // (the men he can't see are at the edge they are past).
 const THUMB_UP_PX = { helmet: 30, sky: 22 };
-const THUMB_CHIP = { gap: 48, edge: 32, over: 56 };
+const THUMB_CHIP = { gap: 54, edge: 32, over: 56 };
 // Where each man's chip is, and has been for the last third of a second, while
 // this play is seen from this camera on a screen this size.
 const chips = { of: null, mode: "", w: 0, h: 0, at: 0, places: new Map(), trail: [] };
@@ -3667,6 +3996,7 @@ function placeMarks(s, players) {
   const maxY = Math.max(64, hStage - 76);
   const items = [];
   const targets = [];
+  const cues = [];
   const pushItem = (cls, text, color, x, y) => items.push({ cls, text, color, x, y });
   const put = (id, cls, text, color, checkOccluded = false) => {
     const at = players.get(id);
@@ -3712,10 +4042,14 @@ function placeMarks(s, players) {
         const was = box && rack.places.get(p.id);
         const side = box && at && !sky ? sideOfEdge(was ? was.side : 0, head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
         const pt = sky ? skyMark(head, w, hStage) : head;
-        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) return;
+        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) {
+          // Past the edge of the picture: a small mark on that side, the same for every one of his men.
+          if (at && !sky && !box) cues.push({ side: angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)) > 0 ? -1 : 1, text: readTag ? `${readTag} ${p.label}` : String(p.label), color, x: 0, y: 0 });
+          return;
+        }
         const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
         const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
-        const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}`;
+        const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}${s.tucked && !holding ? " tucked" : ""}`;
         let body = null;
         if (!side && !sky && at) {
           const bodyTop = picture.screen(at.head[0], at.head[1], at.head[2] + 0.08);
@@ -3760,12 +4094,21 @@ function placeMarks(s, players) {
         rack.at = at;
         rack.trail.push({ at, marks: targets.map((t) => ({ id: t.id, x: t.x, y: t.y - chipUp() })) });
         while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
-      } else separateMarks(targets, sky ? { minY: minTargetY, maxY: maxTargetY, gapX: 32, gapY: 32 } : { minY: minTargetY, maxY: maxTargetY, gapX: 42, gapY: 40 });
+      } else separateMarks(targets, sky ? { minY: minTargetY, maxY: maxTargetY, gapX: 32, gapY: 32 } : { minY: minTargetY, maxY: maxTargetY, gapX: 44, gapY: 42 });
     }
     if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
       put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
     }
     separateMarks(items, { minY: 56, maxY, gapX: 28, gapY: 28 });
+    if (cues.length) {
+      const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
+      const room = { left: 0, right: w, top: clearOf.top + 24, bottom: Math.max(clearOf.top + 60, hStage - Math.max(90, clearOf.bottom + 24)) };
+      for (const side of [-1, 1]) {
+        for (const c of edgeColumn(cues.filter((q) => q.side === side), side, room, (far ? far.y : hStage / 2) - 40, 28)) {
+          pushItem(`fp-mark fp-cue ${side < 0 ? "left" : "right"}${s.tucked ? " tucked" : ""}`, c.text, c.color, c.x, c.y);
+        }
+      }
+    }
     const lob = holdThrow && holdThrow.lob && targets.find((t) => t.id === holdThrow.id);
     if (lob) pushItem("fp-mark fp-pill lob", "Let go to lob", "#f5b83c", clamp(lob.x, 56, w - 56), Math.max(62, lob.y - THUMB_CHIP.over));
   }
@@ -3809,6 +4152,44 @@ function placeMarks(s, players) {
   }
   for (const [id, el] of targetEls) {
     if (!activeIds.has(id)) el.hidden = true;
+  }
+}
+
+// The sound follows the game: held while a menu is over a game in progress,
+// and drawn in while the scramble choice runs in slow motion.
+const heard = { paused: false, focus: 0 };
+function syncAudio() {
+  const g = app.game;
+  const paused = !overlay.hidden && !!app.state && !!g && !g.over && !(g.sitGame && g.sitGame.over) && overlayName !== "loading";
+  if (paused !== heard.paused) {
+    heard.paused = paused;
+    audio.setPaused?.(paused);
+  }
+  const focus = !app.paused && app.state && app.state.phase === "live" && app.pocket.mode === "choose" && app.pocket.slow ? 1 : 0;
+  if (focus !== heard.focus) {
+    heard.focus = focus;
+    audio.setFocus?.(focus);
+  }
+}
+new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
+
+// Once each, the first time he is at the line.
+function firstHints(s) {
+  if (!atTheLine(s) || s.noPass || bench) return;
+  const upright = app.touch && uprightness(aspectNow()) > 0.5;
+  if (app.touch && !prefs.thumbsShown) {
+    prefs.thumbsShown = true;
+    if (upright) prefs.sidewaysShown = true;
+    savePrefs();
+    showBark(`Drag to look. Tap a receiver's tag to throw, hold to lob.${upright ? " Turn sideways for the full field." : ""}`, upright ? 6500 : 5000);
+  } else if (upright && !prefs.sidewaysShown && bark.hidden) {
+    prefs.sidewaysShown = true;
+    savePrefs();
+    showBark("Turn sideways for the full field.", 4000);
+  } else if (!app.touch && !prefs.keysShown) {
+    prefs.keysShown = true;
+    savePrefs();
+    showBark("Move the mouse to look. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
 
@@ -3901,6 +4282,7 @@ function frame(now, paint = true) {
         clearBark();
         closeDrawer();
         closeMenu();
+        lookAtSnap(s);
       }
       if (was === "air" && (s.phase === "yac" || (s.phase === "dead" && s.result && (s.result.kind === "complete" || s.result.kind === "int")))) {
         if (audio.enabled) audio.sfx("catch");
@@ -3978,11 +4360,7 @@ function frame(now, paint = true) {
       app.eyeOff = null;
     }
     prevLineK = k;
-    if (k === 1 && app.touch && !prefs.thumbsShown && atTheLine(s) && !s.noPass) {
-      prefs.thumbsShown = true;
-      savePrefs();
-      showBark("Drag to look. Tap a receiver's tag to throw, hold to lob.", 5000);
-    }
+    if (k === 1) firstHints(s);
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;
@@ -4011,9 +4389,17 @@ function frame(now, paint = true) {
       viewCtx.sacker = view.mode === "helmet" ? app.sacker : null;
     }
     const held = app.paused || pendingCloseOverlay;
+    const slab = !all22El.hidden;
+    viewCtx.frame = true;
+    viewCtx.film = slab && flow.loopTape ? footprintOf(s) : null;
+    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
+    const pp = app.postPlay;
+    if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
+    if (!held) app.lift += ((pp && pp.blocked ? 0.6 : 0) - app.lift) * (1 - Math.exp(-dtReal * 5));
+    viewCtx.lift = isReplaying ? 0 : app.lift;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
     const yd = currentYardage(s, ds, isReplaying, activeTape);
-    syncYardage(yd);
+    syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
@@ -4027,6 +4413,7 @@ function frame(now, paint = true) {
     if (k < 1) restorePlayers(s);
     if (flow.loopTape) syncAll22Scrubber();
   }
+  syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);
   if (perfOn && picture) {

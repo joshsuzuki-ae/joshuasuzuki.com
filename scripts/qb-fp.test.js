@@ -1994,9 +1994,9 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /draw\(app\.preview, now, \{ labels: false, dt: 0, preview: true \}\);/, "NEW-P5-1: menu preview frame never marks an active snap ready");
   assert.match(mainSrc, /if \(s && !app\.paused && !pendingCloseOverlay\)/, "NEW-P5-1: simulation clock stays frozen while the loading overlay holds");
   assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open on narrow viewports");
-  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.9\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
-  assert.match(css, /\.fp \.radio \.rw \{\s*color: #9cb0cc;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
-  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(10, 15, 26, 0\.96\);[\s\S]*backdrop-filter: blur\(10px\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
+  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(11, 13, 17, 0\.92\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
+  assert.match(css, /\.fp \.radio \.rw \{\s*color: #a9b0bb;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
+  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(11, 13, 17, 0\.96\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
   assert.doesNotMatch(css, /@keyframes fp-side-in \{[^}]*opacity:\s*0/, "NEW-P5-3: side panel slides in at full opacity so cards never bleed through on arrival");
   assert.match(mainSrc, /if \(k === 1 && prevLineK < 0\.95\) \{\s*view\.snapped = true;/, "Skipping from huddle to line snaps under-center framing immediately without FOV bounce");
   assert.match(mainSrc, /app\.eyeOff = \[cam\.x - me\.eye\[0\], cam\.y - me\.eye\[1\], cam\.z - me\.eye\[2\]\];/, "Un-hiding QB after under-center pull-back bridges eye offset smoothly");
@@ -3251,7 +3251,7 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
-  assert.match(mainSrc, /const LOB_HOLD_MS = 190;/, "hold-for-lob threshold is ~190ms");
+  assert.match(mainSrc, /const LOB_HOLD_MS = 260;/, "hold-for-lob threshold is ~260ms, so an unhurried click stays a bullet");
   assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "pre-snap secondary adjustments tuck behind one compact Adjust toggle");
   assert.match(mainSrc, /"Point Mike"[\s\S]*"Slide Lion ◀"[\s\S]*"Slide Ram ▶"[\s\S]*"Audible"[\s\S]*"Hard count"[\s\S]*"Dummy call"/, "Adjust popover exposes full protection and line-call controls");
   assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
@@ -3336,8 +3336,8 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
-  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
-  assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
+  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");
+  assert.match(css, /\.fp-all22-cov \{[\s\S]*color: var\(--muted\);/, "All-22 coverage sits quietly on the secondary line");
   assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
 });
 
@@ -3365,7 +3365,7 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
   assert.doesNotMatch(mainSrc, /isSackHold|pendingSackHud|deferSackHud/, "no dangling sack-hold references remain in Situations callbacks");
 
   // 4. Post-play All-22 replay: minimal floating console with collapsed Breakdown button and Teach tape inside Breakdown.
-  assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(720px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
+  assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(880px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
   assert.match(mainSrc, /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
   assert.match(mainSrc, /"fp-side-actions"[\s\S]*"Teach tape"/, "Teach tape sits cleanly inside expanded Breakdown (plus R hotkey)");
   assert.match(mainSrc, /"Next Snap"/, "minimal post-play bar labels primary CTA Next Snap");
@@ -3925,8 +3925,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=11 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=9"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=12 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=10"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
