@@ -222,6 +222,69 @@ export function createView() {
 
 const ease = (dt, k) => 1 - Math.exp(-dt * k);
 
+// Where the under-center camera is along his drop when he is at `y`. It sets
+// off at `UC_PACE` of his pace and gathers speed until it is at his eyes and
+// moving as he does, so the setback is given back without a stall or a jolt.
+const UC_PACE = 0.4;
+const UC_BLEND = (2 * (UC_BACK - 0.9)) / (1 - UC_PACE);
+export function underCenterDrop(s, y) {
+  const d = Math.max(0, s.los - 0.9 - y);
+  if (d >= UC_BLEND) return y;
+  return s.los - UC_BACK - d * (UC_PACE + ((1 - UC_PACE) * d) / (2 * UC_BLEND));
+}
+
+// What the camera remembers of one snap, shared by the snap and the overlays
+// the tape is shown through (they share its byId).
+const MEMS = new WeakMap();
+function memo(s, make = true) {
+  const key = s && s.byId && typeof s.byId === "object" ? s.byId : null;
+  if (!key) return null;
+  let m = MEMS.get(key);
+  if (!m && make) {
+    m = { setAt: null, looks: [], frames: null, sides: null, sidesFor: null, spread: null, spreadN: 0, spreadOf: null };
+    MEMS.set(key, m);
+  }
+  return m;
+}
+
+// After the release his follow-through bends him forward and his eyes sink
+// about a quarter of a yard. The view keeps the height it had at the release
+// until the result has been seen, unless he is going to the ground.
+function steadyEyes(view, s, z, deadFor = 0, seen = true) {
+  const ti = s.throwInfo;
+  if (s.phase === "live") {
+    if (seen || view.eyesOf !== s.byId) {
+      view.eyes = z;
+      view.eyesOf = s.byId;
+    }
+    return z;
+  }
+  if (!ti || s.qbRunner || isSack(s)) return z;
+  if (view.eyesOf !== s.byId || !Number.isFinite(view.eyes)) {
+    view.eyes = z;
+    view.eyesOf = s.byId;
+  }
+  const keep = (1 - downAmount(z)) * (1 - smooth(((deadFor || 0) - RISE.hold) / RISE.down));
+  return z + Math.max(0, view.eyes - z) * keep;
+}
+
+// How high to look while the ball is in the air: no higher than it takes to
+// keep the ball `AIR.room` of the way up the picture, and never so high that
+// the catch point drops out of the bottom.
+export const AIR = Object.freeze({ room: 0.62, floor: 0.7, near: 1.5, far: 4, yawSpeed: 3.6 });
+function ballInView(out, ctx, target) {
+  const b = ctx.ball;
+  const d = Math.hypot(b[0] - out.x, b[1] - out.y);
+  const w = smooth((d - AIR.near) / (AIR.far - AIR.near));
+  if (!w) return out.pitch;
+  const half = (lensFor(out.fov, ctx.aspect) * Math.PI) / 360;
+  const up = Math.atan2(b[2] - out.z, d);
+  const down = Math.atan2(1.2 - out.z, Math.max(1, Math.hypot(target.x - out.x, target.y - out.y)));
+  const need = Math.min(up - Math.atan(Math.tan(half) * AIR.room), down + Math.atan(Math.tan(half) * AIR.floor));
+  if (need <= out.pitch) return out.pitch;
+  return clamp(out.pitch + (need - out.pitch) * w, -0.5, 0.6);
+}
+
 // Where he should be looking for this moment. `ctx`:
 //   eye          [x, y, z] of the QB's eyes from the world's last frame, or
 //                null before it has drawn him
@@ -260,11 +323,10 @@ function goal(view, s, ctx, out) {
   }
 
   out.fov = FOV.live;
-  // Hold the camera behind its pre-snap under-center offset until the dropback
-  // naturally passes it, so the snap glides backward instead of lunging forward.
+  // Under center the camera starts behind him and gives that setback back
+  // gradually over his drop, so it moves with him from the snap.
   if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) {
-    const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(out.y, s.qb.y));
-    const floorY = s.los - UC_BACK - dropSoFar * 0.12;
+    const floorY = underCenterDrop(s, Math.min(out.y, s.qb.y));
     if (out.y > floorY) out.y = floorY;
     if (!view.snapped && !(s.moveInput && s.moveInput.y > 0) && out.y > view.y) out.y = view.y;
   }
@@ -273,7 +335,7 @@ function goal(view, s, ctx, out) {
     out.fov = FOV.live + (FOV.underCenter - FOV.live) * ucKeep;
     if (!view.snapped && view.fov > FOV.live) out.fov = Math.min(view.fov, out.fov);
   }
-  out.z += deepBallRise(s, ctx.deadFor);
+  out.z = steadyEyes(view, s, out.z, ctx.deadFor, !!eye) + deepBallRise(s, ctx.deadFor);
   let tx = null;
   let ty = 0;
   let tz = 1.2;
@@ -335,7 +397,8 @@ function goal(view, s, ctx, out) {
   }
   if (s.phase === "air" && ctx.ball && s.ball.target) {
     // He watches it into the receiver: mostly the catch point, a little of
-    // the ball, so a high throw leaves the top of his view and drops back in.
+    // the ball. How high he looks follows the ball only as far as it takes
+    // to keep it in the picture (below).
     tx = ctx.ball[0] * 0.4 + s.ball.target.x * 0.6;
     ty = ctx.ball[1] * 0.4 + s.ball.target.y * 0.6;
     tz = Math.min(ctx.ball[2], 2.4) * 0.4 + 0.75;
@@ -367,6 +430,7 @@ function goal(view, s, ctx, out) {
   if (tx !== null && Math.hypot(tx - out.x, ty - out.y) > 0.8) {
     out.yaw = Math.atan2(ty - out.y, tx - out.x);
     out.pitch = clamp(Math.atan2(tz - out.z, Math.hypot(tx - out.x, ty - out.y)), -0.5, 0.6);
+    if (s.phase === "air" && ctx.ball && s.ball.target) out.pitch = ballInView(out, ctx, s.ball.target);
   } else {
     out.yaw = view.yaw;
     out.pitch = view.pitch;
@@ -468,6 +532,123 @@ export function skyFrame(aspect) {
   return { back: reach * Math.cos(rise), height, ahead: height / Math.tan(rise - drop), fov: (2 * Math.atan(SKY_LENS * lens)) / DEG, wider };
 }
 
+// The film camera on a picture taller than it is wide: it frames the men on
+// the field instead of both sidelines, from a steeper angle, and draws them
+// larger (`scale`), as QB1's broadcast does.
+export const SKY_UPRIGHT = Object.freeze({ fov: 46, elev: 0.85, least: 12, pad: 1.2, scale: 1.6, near: 26 });
+// Teach tape push-in: how much of the field around a beat's men it keeps.
+export const SKY_BEAT = Object.freeze({ pad: 7, least: 9, most: 0.62, k: 3 });
+
+// How much larger than life the film camera draws the players.
+export function skyScale(aspect) {
+  if (!(aspect > 0) || aspect >= 1.2) return 1;
+  return 1 + (SKY_UPRIGHT.scale - 1) * smooth((1.2 - aspect) / 0.45);
+}
+
+// A point's place in the film camera's picture, -1 to 1 each way (up is +y).
+export function skyPlace(cam, aspect, x, y, z, out = {}) {
+  const cp = Math.cos(cam.pitch);
+  const sp = Math.sin(cam.pitch);
+  const dy = y - cam.y;
+  const dz = z - cam.z;
+  const depth = dy * cp + dz * sp;
+  const t = Math.tan((cam.fov * DEG) / 2);
+  out.x = (x - cam.x) / (depth * t * aspect);
+  out.y = (-dy * sp + dz * cp) / (depth * t);
+  out.depth = depth;
+  return out;
+}
+
+const SP = { x: 0, y: 0, depth: 0 };
+
+// The players' spread across the field over the whole tape, so the upright
+// film camera holds one width through a loop instead of breathing with them.
+function tapeSpread(s) {
+  const m = memo(s, false);
+  const frames = m && m.frames;
+  if (!frames || !frames.length || !s.offense || !s.defense) return null;
+  if (m.spread && m.spreadN === frames.length && m.spreadOf === frames) return m.spread;
+  const n = s.offense.length + s.defense.length;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < frames.length; i += 3) {
+    const f = frames[i];
+    if (f.length < n * 7) return null;
+    for (let k = 0; k < n; k++) {
+      const x = f[k * 7];
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+  }
+  m.spread = [lo, hi];
+  m.spreadN = frames.length;
+  m.spreadOf = frames;
+  return m.spread;
+}
+
+function skyPoints(s, ctx, pts) {
+  pts.length = 0;
+  if (s.offense) for (const p of s.offense) pts.push(p.x, p.y);
+  if (s.defense) for (const p of s.defense) pts.push(p.x, p.y);
+  const b = s.ball;
+  if (b && b.target && s.throwInfo && (s.phase === "air" || s.phase === "dead") && Number.isFinite(b.target.x)) pts.push(b.target.x, b.target.y);
+  // (While he holds it the ball has no place of its own.)
+  if (b && s.throwInfo && (s.phase === "air" || s.phase === "dead") && Number.isFinite(b.x) && Number.isFinite(b.y) && (b.x || b.y) && b.x > -20 && b.x < FIELD_WIDTH + 20) pts.push(b.x, b.y);
+  return pts;
+}
+const PTS = [];
+
+// Places a camera looking downfield at `elev` so every point in `pts`
+// ([x, y, ...]) fits inside the safe part of the picture. `safe` is in -1..1.
+function fitSky(pts, aspect, fov, elev, safe, headZ, least, out) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    x0 = Math.min(x0, pts[i]);
+    x1 = Math.max(x1, pts[i]);
+    y0 = Math.min(y0, pts[i + 1]);
+    y1 = Math.max(y1, pts[i + 1]);
+  }
+  const t = Math.tan((fov * DEG) / 2);
+  let cx = (x0 + x1) / 2;
+  let cy = (y0 + y1) / 2;
+  let d = Math.max(least, ((x1 - x0) / 2) / (t * aspect), ((y1 - y0) / 2) / t);
+  const place = () => {
+    out.x = cx;
+    out.y = cy - d * Math.cos(elev);
+    out.z = d * Math.sin(elev);
+    out.pitch = -elev;
+    out.fov = fov;
+  };
+  for (let it = 0; it < 8; it++) {
+    place();
+    let l = Infinity, r = -Infinity, b = Infinity, u = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) {
+      skyPlace(out, aspect, pts[i], pts[i + 1], 0, SP);
+      if (SP.depth <= 1) { d *= 1.5; l = NaN; break; }
+      l = Math.min(l, SP.x); r = Math.max(r, SP.x); b = Math.min(b, SP.y); u = Math.max(u, SP.y);
+      skyPlace(out, aspect, pts[i], pts[i + 1], headZ, SP);
+      l = Math.min(l, SP.x); r = Math.max(r, SP.x); u = Math.max(u, SP.y);
+    }
+    if (Number.isNaN(l)) continue;
+    const k = Math.max((r - l) / (safe.r - safe.l), (u - b) / (safe.t - safe.b));
+    cx += (((l + r) - (safe.l + safe.r)) / 2) * d * t * aspect;
+    cy += ((((b + u) - (safe.b + safe.t)) / 2) * d * t) / Math.sin(elev);
+    d = Math.max(least, d * k);
+  }
+  place();
+  return out;
+}
+
+const SAFE = { l: -0.94, r: 0.94, b: -0.9, t: 0.86 };
+function skySafe(ctx, out = SAFE) {
+  const inset = ctx.inset;
+  out.l = -0.94;
+  out.r = 0.94;
+  out.t = inset ? 1 - 2 * clamp(inset.top + 0.02, 0.04, 0.3) : 0.86;
+  out.b = inset ? -1 + 2 * clamp(inset.bottom + 0.03, 0.04, 0.5) : -0.9;
+  return out;
+}
+
 function skyGoal(s, ctx, out) {
   const f = skyFrame(ctx.aspect);
   const carrier = s.carrier && s.byId && s.byId[s.carrier];
@@ -496,7 +677,121 @@ function skyGoal(s, ctx, out) {
   out.roll = 0;
   out.fov = f.fov;
   out.k = 6;
+  const aspect = ctx.aspect > 0 ? ctx.aspect : 16 / 9;
+  if (!s.offense || !s.defense || !s.offense.length) return out;
+  const pts = skyPoints(s, ctx, PTS);
+  const headZ = 2.1 * skyScale(aspect);
+  const safe = skySafe(ctx);
+  if (aspect < 1) {
+    safe.l = -0.96;
+    safe.r = 0.96;
+    const spread = ctx.tape ? tapeSpread(s) : null;
+    let x0 = Infinity, x1 = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) {
+      x0 = Math.min(x0, pts[i]);
+      x1 = Math.max(x1, pts[i]);
+    }
+    if (spread) {
+      x0 = Math.min(x0, spread[0]);
+      x1 = Math.max(x1, spread[1]);
+    }
+    // A throwaway's landing spot is kept in from the start of the tape.
+    const tg = ctx.tape && s.throwInfo && s.throwInfo.throwaway && s.ball && s.ball.target;
+    if (tg && Number.isFinite(tg.x)) {
+      x0 = Math.min(x0, tg.x);
+      x1 = Math.max(x1, tg.x);
+    }
+    const mid = (x0 + x1) / 2;
+    const half = Math.max(SKY_UPRIGHT.least, (x1 - x0) / 2 + SKY_UPRIGHT.pad * skyScale(aspect));
+    const at = Math.max(s.los, focusY - 6);
+    pts.push(mid - half, at, mid + half, at);
+    // Keep the line and some field downfield of it while the play is young.
+    if (follow < 10) pts.push(mid, s.los - 7, mid, s.los + 18);
+    fitSky(pts, aspect, SKY_UPRIGHT.fov, SKY_UPRIGHT.elev, safe, headZ, SKY_UPRIGHT.near, out);
+  } else {
+    keepInSky(pts, aspect, safe, ctx.inset, headZ, out);
+  }
+  if (ctx.tele && ctx.tele.length) beatSky(s, ctx, aspect, safe, headZ, out);
   return out;
+}
+
+// On a wide picture the film camera keeps its own place unless something it
+// should show is off the side or under the bar: then it slides across, tips
+// down or backs off just enough.
+function keepInSky(pts, aspect, safe, inset, headZ, out) {
+  for (let it = 0; it < 4; it++) {
+    const t = Math.tan((out.fov * DEG) / 2);
+    let l = Infinity, r = -Infinity, b = Infinity, u = -Infinity, low = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      skyPlace(out, aspect, pts[i], pts[i + 1], 0, SP);
+      if (SP.depth <= 1) continue;
+      l = Math.min(l, SP.x);
+      r = Math.max(r, SP.x);
+      const over = !inset || inset.l === undefined || (SP.x > inset.l - 0.05 && SP.x < inset.r + 0.05);
+      if (over && SP.y < b) {
+        b = SP.y;
+        low = SP.depth;
+      }
+      skyPlace(out, aspect, pts[i], pts[i + 1], headZ, SP);
+      u = Math.max(u, SP.y);
+    }
+    if (l === Infinity) return;
+    let moved = false;
+    if (l < safe.l || r > safe.r) {
+      const reach = Math.hypot(out.z, SKY.back);
+      if (r - l > safe.r - safe.l) {
+        out.x += (((l + r) - (safe.l + safe.r)) / 2) * reach * t * aspect;
+        out.fov *= 1 + Math.min(0.3, (r - l) / (safe.r - safe.l) - 1);
+      } else out.x += (l < safe.l ? l - safe.l : r - safe.r) * reach * t * aspect;
+      moved = true;
+    }
+    if (inset && low && b < safe.b) {
+      const tip = Math.atan(safe.b * t) - Math.atan(b * t);
+      const room = Math.atan(safe.t * t) - Math.atan(u * t);
+      if (tip > room) {
+        // Tip as far as the top allows and open the lens for the rest.
+        const span = Math.atan(u * t) - Math.atan(b * t);
+        const mid = (Math.atan(u * t) + Math.atan(b * t)) / 2;
+        const nt = Math.max(t, Math.tan(span / 2) / ((safe.t - safe.b) / 2));
+        const want = Math.atan(((safe.t + safe.b) / 2) * nt);
+        out.pitch += mid - want;
+        out.fov = (2 * Math.atan(nt)) / DEG;
+      } else out.pitch -= tip;
+      moved = true;
+    }
+    if (!moved) return;
+  }
+}
+
+const BEAT = [];
+const BEATCAM = { x: 0, y: 0, z: 0, pitch: 0, fov: 0 };
+// Teach tape: on a held beat the film camera moves in on the men it marks.
+function beatSky(s, ctx, aspect, safe, headZ, out) {
+  BEAT.length = 0;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const m of ctx.tele) {
+    if (!Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+    x0 = Math.min(x0, m.x); x1 = Math.max(x1, m.x);
+    y0 = Math.min(y0, m.y); y1 = Math.max(y1, m.y);
+  }
+  if (x0 === Infinity) return;
+  // At the release the quarterback is part of what the beat is about.
+  if (s.throwInfo && Math.abs(s.t - s.throwInfo.t) < 0.15 && s.qb) {
+    x0 = Math.min(x0, s.qb.x); x1 = Math.max(x1, s.qb.x);
+    y0 = Math.min(y0, s.qb.y); y1 = Math.max(y1, s.qb.y);
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const hx = Math.max(SKY_BEAT.least, (x1 - x0) / 2 + SKY_BEAT.pad);
+  const hy = Math.max(SKY_BEAT.least, (y1 - y0) / 2 + SKY_BEAT.pad);
+  BEAT.push(cx - hx, cy - hy, cx + hx, cy - hy, cx - hx, cy + hy, cx + hx, cy + hy);
+  const elev = -out.pitch;
+  const was = out.z / Math.sin(elev);
+  fitSky(BEAT, aspect, out.fov, elev, safe, headZ, was * SKY_BEAT.most, BEATCAM);
+  if (BEATCAM.z >= out.z) return;
+  out.x = BEATCAM.x;
+  out.y = BEATCAM.y;
+  out.z = BEATCAM.z;
+  out.k = SKY_BEAT.k;
 }
 
 // Clear vision cone half-angle (radians, ~64 deg matching full helmet visor
@@ -799,10 +1094,188 @@ export function tappedMan(trail, at, x, y, reach = THUMB.reach) {
 }
 
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
+const STRIDE_EASE = 7;
+
+// Whether the tape jumped since the last frame: back to its start, or
+// anywhere a scrub put it.
+export function tapeSeeked(was, tape, dt, speed = 1) {
+  const d = tape.t - was;
+  if (d < -1e-6) return true;
+  if (tape.paused) return d > 1e-6;
+  return d > Math.max(0, dt) * Math.max(1, speed) + 0.1;
+}
+
+function recordLook(m, t, look) {
+  const L = m.looks;
+  const n = L.length;
+  if (n && t < L[n - 3]) L.length = 0;
+  else if (n && t === L[n - 3]) {
+    L[n - 2] = look.yaw;
+    L[n - 1] = look.pitch;
+    return;
+  }
+  L.push(t, look.yaw, look.pitch);
+}
+
+// Where he was looking at `t` of the snap, or null if it was never seen.
+export function recordedLook(s, t, out = {}) {
+  const m = memo(s, false);
+  const L = m && m.looks;
+  if (!L || !L.length) return null;
+  const n = L.length / 3;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (L[mid * 3] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  const i = lo * 3;
+  if (lo === n - 1 || t <= L[i]) {
+    out.yaw = L[i + 1];
+    out.pitch = L[i + 2];
+    return out;
+  }
+  const k = (t - L[i]) / (L[i + 3] - L[i]);
+  out.yaw = L[i + 1] + (L[i + 4] - L[i + 1]) * k;
+  out.pitch = L[i + 2] + (L[i + 5] - L[i + 2]) * k;
+  return out;
+}
+
+// Whether he had reached the top of his drop at `t` of the snap.
+export function qbSetAt(s, t) {
+  if (!s.qbSet) return false;
+  const m = memo(s, false);
+  if (m && m.setAt !== null) return t >= m.setAt - 1e-6;
+  return s.drop && Number.isFinite(s.drop.setTime) ? t >= s.drop.setTime : true;
+}
+
+// The page's camera feed, once a frame before updateView: what the camera
+// needs to know of the tape, the look and the bars over the picture.
+//   app    the page's { state, look, mouse, held, lookSource, frames, replay, loopReplay }
+//   ds     the state being shown (the tape's overlay while replaying)
+//   tape   the tape's moment, or null in play
+//   inset  { top, bottom, l, r } the bars take, as shares of the picture
+export function feedView(view, app, ds, ctx, tape, inset, dt) {
+  const s = app.state;
+  const m = memo(s);
+  if (m) m.frames = app.frames || null;
+  ctx.fed = s;
+  ctx.tape = tape || null;
+  view.cut = false;
+  if (tape) {
+    const speed = (app.loopReplay && app.loopReplay.speed) || 1;
+    // The frame after a cut in the helmet is the first with his eyes where
+    // the cut put him, so it cuts to them as well.
+    if (view.settle && view.mode === "helmet" && ctx.eye) view.snapped = true;
+    if (ctx.eye || view.mode !== "helmet") view.settle = false;
+    if (view.tapeOf === s.byId && tapeSeeked(view.tapeT, tape, dt, speed)) {
+      view.settle = view.mode === "helmet";
+      view.cut = view.snapped = true;
+      app.cut = true;
+      app.eye = app.head = app.sacker = app.eyeOff = null;
+      app.qbHidden = false;
+      ctx.eye = ctx.head = ctx.sacker = null;
+      // Until the world says where his eyes are, they are guessed from how
+      // far off his spot they last were.
+      if (view.mode === "helmet" && view.eyeOff) {
+        CUT_EYE[0] = ds.qb.x + view.eyeOff[0];
+        CUT_EYE[1] = ds.qb.y + view.eyeOff[1];
+        CUT_EYE[2] = view.eyeOff[2];
+        ctx.eye = CUT_EYE;
+      }
+    } else if (view.mode === "helmet" && ctx.eye && ds.qb && Math.hypot(ctx.eye[0] - ds.qb.x, ctx.eye[1] - ds.qb.y) < 0.8) {
+      const o = view.eyeOff || (view.eyeOff = [0, 0, 0]);
+      o[0] = ctx.eye[0] - ds.qb.x;
+      o[1] = ctx.eye[1] - ds.qb.y;
+      o[2] = ctx.eye[2];
+    }
+    view.tapeOf = s.byId;
+    view.tapeT = tape.t;
+  } else {
+    view.tapeOf = null;
+    view.settle = false;
+    view.eyeOff = null;
+  }
+  ctx.inset = inset || null;
+  ctx.tele = tape && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
+  ctx.look = ctx.ownLook = app.look;
+  if (tape && ds !== s) {
+    ds.qbSet = qbSetAt(s, tape.t);
+    if (!ds.qbSet) ds.moveInput = null;
+  }
+  const helmetTape = !!tape && view.mode === "helmet";
+  if (!helmetTape) {
+    view.free = null;
+    return ctx;
+  }
+  let f = view.free;
+  if (!f || f.of !== s.byId) {
+    f = view.free = { of: s.byId, on: false, look: { yaw: 0, pitch: 0 }, nx: app.mouse.nx, ny: app.mouse.ny, ty: app.look.yaw, tp: app.look.pitch, oy: 0, op: 0 };
+  }
+  const rec = recordedLook(s, tape.t, REC);
+  const mouse = app.lookSource === "mouse";
+  const hd = app.held || {};
+  const keys = !!(hd.left || hd.right || hd.up || hd.down);
+  const touchY = app.look.yaw - f.ty;
+  const touchP = app.look.pitch - f.tp;
+  f.ty = app.look.yaw;
+  f.tp = app.look.pitch;
+  if (!f.on) {
+    if (rec) {
+      f.look.yaw = rec.yaw;
+      f.look.pitch = rec.pitch;
+    } else {
+      f.look.yaw = app.look.yaw - touchY;
+      f.look.pitch = app.look.pitch - touchP;
+    }
+    const moved = mouse && Math.hypot(app.mouse.nx - f.nx, app.mouse.ny - f.ny) > 0.03;
+    // The pointer may come onto the field far from where it was left: a
+    // long first step turns him no further than a short one.
+    if (moved) {
+      f.nx = clamp(f.nx, app.mouse.nx - 0.1, app.mouse.nx + 0.1);
+      f.ny = clamp(f.ny, app.mouse.ny - 0.1, app.mouse.ny + 0.1);
+    }
+    if (moved || keys || touchY || touchP) {
+      f.on = true;
+      f.oy = f.look.yaw + f.nx * LOOK_LIMIT;
+      f.op = f.look.pitch + f.ny * 0.28;
+      f.mouse = moved;
+    }
+  }
+  if (f.on) {
+    if (mouse) {
+      if (!f.mouse) {
+        f.mouse = true;
+        f.oy = f.look.yaw + app.mouse.nx * LOOK_LIMIT;
+        f.op = f.look.pitch + app.mouse.ny * 0.28;
+      }
+      f.look.yaw = clamp(f.oy - app.mouse.nx * LOOK_LIMIT, -LOOK_LIMIT, LOOK_LIMIT);
+      f.look.pitch = clamp(f.op - app.mouse.ny * 0.28, -0.28, 0.28);
+    } else {
+      f.mouse = false;
+      f.look.yaw = clamp(f.look.yaw + touchY + ((hd.left ? 1 : 0) - (hd.right ? 1 : 0)) * 1.9 * dt, -LOOK_LIMIT, LOOK_LIMIT);
+      f.look.pitch = clamp(f.look.pitch + touchP + ((hd.up ? 1 : 0) - (hd.down ? 1 : 0)) * 0.9 * dt, -0.28, 0.28);
+    }
+  }
+  ctx.look = f.look;
+  return ctx;
+}
+const REC = { yaw: 0, pitch: 0 };
+const CUT_EYE = [0, 0, 0];
 
 export function updateView(view, s, ctx, dt) {
   const sky = view.mode === "sky";
   const sack = isSack(s);
+  const m = memo(s);
+  if (m && ctx.fed === s && !ctx.tape && s.phase === "live") {
+    if (s.qbSet && m.setAt === null) m.setAt = s.t;
+    if (ctx.look) recordLook(m, s.t, ctx.look);
+  }
+  if (ctx.fed && ctx.fed.byId !== s.byId) {
+    ctx.fed = ctx.tape = ctx.inset = ctx.tele = null;
+    if (ctx.ownLook) ctx.look = ctx.ownLook;
+  }
   const cut = view.snapped || dt <= 0;
   if (sky || !sack || cut) {
     view.sackYaw = null;
@@ -816,7 +1289,8 @@ export function updateView(view, s, ctx, dt) {
   // In the helmet the camera is his eyes, wherever the world put them; only
   // the height is eased, so a change of stance isn't a jolt, except rising
   // out of his stance on the snap or sitting on the world's guarded eye on a sack.
-  const kp = cut || !sky ? 1 : ease(dt, 4);
+  const ks = sky && ctx.tele ? SKY_BEAT.k : 4;
+  const kp = cut || !sky ? 1 : ease(dt, ks);
   view.x += (g.x - view.x) * kp;
   view.y += (g.y - view.y) * kp;
   const moved = cut ? 0 : Math.hypot(view.x - px, view.y - py);
@@ -824,13 +1298,16 @@ export function updateView(view, s, ctx, dt) {
   if (cut || rising || (!sky && sack)) {
     view.z = g.z;
   } else {
-    view.z += (g.z - view.z) * ease(dt, sky ? 4 : 14);
+    view.z += (g.z - view.z) * ease(dt, sky ? ks : 14);
   }
   standTall(view, s, ctx, sky, cut, dt);
   const ka = cut ? 1 : ease(dt, g.k);
   let turn = angleDiff(view.yaw, g.yaw) * ka;
   if (!cut && !sky && sack) {
     const maxTurn = SACK.yawSpeed * dt;
+    turn = clamp(turn, -maxTurn, maxTurn);
+  } else if (!cut && !sky && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && s.throwInfo))) {
+    const maxTurn = AIR.yawSpeed * dt;
     turn = clamp(turn, -maxTurn, maxTurn);
   }
   view.yaw += turn;
@@ -841,9 +1318,10 @@ export function updateView(view, s, ctx, dt) {
   // A little head bob with his footwork, by distance covered; never while
   // driven back and falling on a sack.
   if (!sack) view.bob += moved * 4.2;
-  view.stride = ctx.calm || sky || sack ? 0 : clamp(moved / Math.max(dt, 1e-3) / 6, 0, 1);
+  const stride = ctx.calm || sky || sack || cut || (ctx.tape && ctx.tape.holding) ? 0 : clamp(moved / Math.max(dt, 1e-3) / 6, 0, 1);
+  view.stride = ctx.calm || sky || sack || cut ? 0 : view.stride + (stride - view.stride) * ease(dt, STRIDE_EASE);
   view.sacked = !sky && sack;
-  view.shake = view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
+  view.shake = sky || view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
   view.snapped = false;
   return view;
 }
@@ -900,15 +1378,21 @@ function standTall(view, s, ctx, sky, cut, dt) {
 // The lens for a picture taller than it is wide (a phone held upright). His
 // lens is measured top to bottom, so there the same one shows him a third of
 // what a wide window does from side to side. It is widened until the pocket's view is `across`
-// degrees from side to side, every other lens of his by as much, and never
-// past `most` top to bottom, where the men at the edges start to stretch.
-export const UPRIGHT = Object.freeze({ across: 54, most: 98 });
+// degrees from side to side or `live` degrees top to bottom, every other
+// lens of his by as much, and never past `most` top to bottom, where the
+// picture turns to mostly sky and turf.
+export const UPRIGHT = Object.freeze({ across: 54, most: 84, live: 78 });
 export function lensFor(fov, aspect) {
   if (!(aspect > 0) || aspect >= 1) return fov;
   const half = (deg) => Math.tan((deg * DEG) / 2);
-  const wider = half(UPRIGHT.across) / (half(FOV.live) * aspect);
+  const wider = Math.min(half(UPRIGHT.across) / (half(FOV.live) * aspect), half(UPRIGHT.live) / half(FOV.live));
   if (wider <= 1) return fov;
-  return Math.max(fov, Math.min(UPRIGHT.most, (2 * Math.atan(half(fov) * wider)) / DEG));
+  const lens = (2 * Math.atan(half(fov) * wider)) / DEG;
+  // Past the pocket's lens it eases into `most` instead of stopping dead.
+  const base = (2 * Math.atan(half(FOV.live) * wider)) / DEG;
+  const room = UPRIGHT.most - base;
+  const eased = lens > base && room > 0 ? base + room * (1 - Math.exp(-(lens - base) / room)) : lens;
+  return Math.max(fov, Math.min(UPRIGHT.most, eased));
 }
 
 // The camera to render with: the eased view plus bob and shake. With the
@@ -916,7 +1400,7 @@ export function lensFor(fov, aspect) {
 // the film camera's own is already worked out for it (skyFrame).
 export function cameraOf(view, time, out, aspect = 0) {
   const b = view.stride || 0;
-  const sh = view.shake;
+  const sh = view.mode === "sky" ? 0 : view.shake;
   out.x = view.x;
   out.y = view.y;
   out.z = view.z + view.over + Math.sin(view.bob) * 0.02 * b + (view.sacked ? 0 : Math.sin(time * 61) * 0.03 * sh);
@@ -1224,3 +1708,108 @@ export function restoreNearLens(shifts) {
   for (let i = 0; i < shifts.length; i++) shifts[i][0].x = shifts[i][1];
 }
 
+// After the release the linemen turn and jog after the ball, often right
+// between his eyes and the catch. Each of them steps aside from that line
+// of sight as the ball goes up, to the side he was on at the release, and
+// stays there: a slide, never a pop. The step is worked out from the play's
+// own time and spots, so a held or scrubbed tape frame holds still.
+export const SIGHT = Object.freeze({ clear: 1.05, reach: 3.2, most: 1.5, ramp: 0.5, near: 1.2, short: 3 });
+const LINEMEN = new Set(["OL", "DL", "EDGE"]);
+
+function sightTarget(s) {
+  const ti = s.throwInfo;
+  if (!ti || ti.throwaway || !s.ball || !s.ball.target) return null;
+  if (s.phase !== "air" && s.phase !== "yac" && s.phase !== "dead") return null;
+  if (s.phase === "dead" && s.result && s.result.kind !== "complete" && s.result.kind !== "incomplete" && s.result.kind !== "int") return null;
+  const tg = s.ball.target;
+  const c = s.carrier && s.byId[s.carrier];
+  const on = c && c !== s.qb ? c : s.phase === "dead" && s.incompleteTail && Number.isFinite(s.ball.x) && (s.ball.x || s.ball.y) ? s.ball : null;
+  if (!on) return tg;
+  // From the catch point on to whoever has the ball, or to where it fell.
+  const k = smooth((s.t - (ti.t + (s.ball.T || 0))) / SIGHT.ramp);
+  SIGHT_AT.x = tg.x + (on.x - tg.x) * k;
+  SIGHT_AT.y = tg.y + (on.y - tg.y) * k;
+  return SIGHT_AT;
+}
+const SIGHT_AT = { x: 0, y: 0 };
+
+// Which side of the line of sight each lineman was on at the release.
+function sightSides(s, m) {
+  const ti = s.throwInfo;
+  if (m.sides && m.sidesFor === ti) return m.sides;
+  const frames = m.frames;
+  const n = s.offense.length + s.defense.length;
+  const f = frames && frames.length ? frames[clamp(Math.round(ti.t * 60) - 1, 0, frames.length - 1)] : null;
+  const taped = f && f.length >= n * 7;
+  const qi = s.offense.indexOf(s.qb);
+  const qx = taped && qi >= 0 ? f[qi * 7] : ti.qb ? ti.qb.x : s.qb.x;
+  const qy = taped && qi >= 0 ? f[qi * 7 + 1] : ti.qb ? ti.qb.y : s.qb.y;
+  const tg = s.ball.target;
+  const len = Math.hypot(tg.x - qx, tg.y - qy) || 1;
+  const ux = (tg.x - qx) / len, uy = (tg.y - qy) / len;
+  const sides = new Map();
+  let i = 0;
+  for (const team of [s.offense, s.defense]) {
+    for (const p of team) {
+      if (LINEMEN.has(p.pos)) {
+        const px = taped ? f[i * 7] : p.x;
+        const py = taped ? f[i * 7 + 1] : p.y;
+        const l = (px - qx) * uy - (py - qy) * ux;
+        sides.set(p.id, l > 0.05 ? 1 : l < -0.05 ? -1 : i % 2 ? 1 : -1);
+      }
+      i++;
+    }
+  }
+  m.sides = sides;
+  m.sidesFor = ti;
+  return sides;
+}
+
+export function clearSightLine(s, cam) {
+  if (!s || !cam || !s.offense || !s.defense || !s.qb) return null;
+  const tg = sightTarget(s);
+  if (!tg) return null;
+  const ti = s.throwInfo;
+  let ramp = smooth((s.t - ti.t) / SIGHT.ramp);
+  if (ramp <= 0) return null;
+  const ox = s.qb.x, oy = s.qb.y;
+  const len = Math.hypot(tg.x - ox, tg.y - oy);
+  if (len <= SIGHT.near + SIGHT.short) return null;
+  ramp *= smooth((len - SIGHT.near - SIGHT.short) / 2);
+  const ux = (tg.x - ox) / len, uy = (tg.y - oy) / len;
+  const m = memo(s);
+  if (!m) return null;
+  const sides = sightSides(s, m);
+  let shifts = null;
+  for (const team of [s.offense, s.defense]) {
+    for (const p of team) {
+      const side = sides.get(p.id);
+      if (!side || p.id === s.carrier || p.id === ti.targetId) continue;
+      const dx = p.x - ox, dy = p.y - oy;
+      const along = dx * ux + dy * uy;
+      if (along <= SIGHT.near || along >= len - SIGHT.short) continue;
+      const l = (dx * uy - dy * ux) * side;
+      if (l >= SIGHT.reach || l <= -SIGHT.reach) continue;
+      // Inside the corridor he is moved out to its edge; the men beside it
+      // give a little way too, so they keep their spacing.
+      const want = SIGHT.clear + (Math.max(0, l) / SIGHT.reach) * (SIGHT.reach - SIGHT.clear);
+      const ends = smooth((along - SIGHT.near) / 1.5) * smooth((len - SIGHT.short - along) / 3);
+      const back = l < 0 ? 1 - smooth(-l / SIGHT.reach) : 1;
+      const step = Math.min(SIGHT.most, want - l) * ramp * ends * back;
+      if (step <= 1e-3) continue;
+      if (!shifts) shifts = [];
+      shifts.push(p, p.x, p.y);
+      p.x += uy * side * step;
+      p.y -= ux * side * step;
+    }
+  }
+  return shifts;
+}
+
+export function restoreSightLine(shifts) {
+  if (!shifts) return;
+  for (let i = 0; i < shifts.length; i += 3) {
+    shifts[i].x = shifts[i + 1];
+    shifts[i].y = shifts[i + 2];
+  }
+}

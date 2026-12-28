@@ -209,8 +209,10 @@ test("on a sack the view drops with his head, stops dead-ball stride bob, tracks
   const view = v.createView();
   const baseCtx = { eye: [state.qb.x, state.qb.y, 1.76], head: dir(DOWNFIELD, 0), sacker: null, qbX: state.qb.x, qbY: state.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
   v.updateView(view, state, baseCtx, 1 / 60);
-  baseCtx.eye = [state.qb.x, state.qb.y - 0.08, 1.76];
-  v.updateView(view, state, baseCtx, 1 / 60);
+  for (let i = 1; i <= 12; i++) {
+    baseCtx.eye = [state.qb.x, state.qb.y - 0.08 * i, 1.76];
+    v.updateView(view, state, baseCtx, 1 / 60);
+  }
   assert.ok(view.stride > 0.5, `live dropback keeps stride bob (${view.stride.toFixed(3)})`);
   const liveBob = view.bob;
 
@@ -3173,6 +3175,325 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
   assert.ok(maxRealignStep < 0.2, `no defender jumps during Dragon across motion (max step ${maxRealignStep.toFixed(4)} yd)`);
   const postEvents = s20.events.slice(realignEventsBefore).map((e) => e.kind);
   assert.deepEqual(postEvents, ["mike", "slide", "motion"], "continuous realignment adds no spurious pre-snap barks");
+});
+
+// A snap played with the page's camera feed, as main.js runs it.
+function fedApp(s) {
+  return { state: s, look: { yaw: 0, pitch: 0 }, mouse: { nx: 0, ny: 0 }, held: {}, lookSource: "mouse", frames: [], replay: null, loopReplay: null };
+}
+function fedCtx(app, s) {
+  return { eye: [s.qb.x, s.qb.y, 1.77], head: null, sacker: null, qbX: s.qb.x, qbY: s.qb.y, look: app.look, mouseLook: true, ball: [s.ball.x, s.ball.y, s.ball.z || 1.5], deadFor: 0, calm: false, aspect: 16 / 10 };
+}
+function tapeFrame(s) {
+  const all = [...s.offense, ...s.defense];
+  const f = new Float32Array(all.length * 7 + 5);
+  all.forEach((p, i) => { f[i * 7] = p.x; f[i * 7 + 1] = p.y; });
+  return f;
+}
+
+test("helmet replay keeps the under-center setback and replays where he looked", async () => {
+  const v = await fp("view.js");
+  const { state: s, step } = await called("ucDoubles", "drive");
+  const app = fedApp(s);
+  const view = v.createView();
+  const ctx = fedCtx(app, s);
+  const live = [];
+  for (let i = 0; i < 150 && s.phase === "live"; i++) {
+    step(s);
+    app.look.yaw = Math.sin(s.t * 2) * 0.8;
+    app.frames.push(tapeFrame(s));
+    ctx.eye = [s.qb.x, s.qb.y, 1.77];
+    v.feedView(view, app, s, ctx, null, null, 1 / 60);
+    v.updateView(view, s, ctx, 1 / 60);
+    live.push({ t: s.t, y: view.y, look: app.look.yaw, qx: s.qb.x, qy: s.qb.y, set: s.qbSet });
+  }
+  assert.equal(s.qbSet, true, "he reached the top of his drop");
+  const overlay = v.createStateOverlay();
+  const show = (k, dt = 1 / 60) => {
+    const L = live[k];
+    s.qb.x = L.qx; s.qb.y = L.qy;
+    const tape = { t: L.t, phase: "live", holding: false, paused: false };
+    const ds = v.replayViewState(s, tape, overlay);
+    ctx.eye = [L.qx, L.qy, 1.77];
+    ctx.qbX = L.qx; ctx.qbY = L.qy;
+    v.feedView(view, app, ds, ctx, tape, null, dt);
+    v.updateView(view, ds, ctx, dt);
+    return ds;
+  };
+  view.snapped = true;
+  const ds0 = show(0);
+  assert.equal(ds0.qbSet, false, "at the start of the tape he has not set yet");
+  assert.ok(view.y <= s.los - v.UC_FRAMING.back + 0.02, `the replay starts behind the line as play did (${view.y})`);
+  assert.ok(Math.abs(v.angleDiff(view.yaw, Math.PI / 2 + live[0].look)) < 1e-6, "and looks where he looked then");
+  for (let k = 1; k < 60; k++) {
+    const ds = show(k);
+    assert.equal(ds.qbSet, live[k].set, `qbSet matches play at ${live[k].t}`);
+    assert.ok(Math.abs(ctx.look.yaw - live[k].look) < 1e-9, "the recorded look plays back");
+    assert.ok(Math.abs(view.y - live[k].y) < 1e-6, "the drop plays back as it was");
+  }
+  // The mouse takes over from where the tape was looking, without a jump.
+  const before = ctx.look.yaw;
+  app.mouse.nx = 0.1;
+  show(60);
+  assert.ok(Math.abs(ctx.look.yaw - (before - 0.1 * v.LOOK_LIMIT)) < 0.05, `mouse look takes over smoothly (${ctx.look.yaw} from ${before})`);
+  // Arrows turn it too.
+  app.lookSource = "keys";
+  app.held.left = true;
+  const k0 = ctx.look.yaw;
+  show(61);
+  assert.ok(ctx.look.yaw > k0, "the left arrow turns the helmet replay");
+  app.held.left = false;
+  // Touch drags.
+  app.lookSource = "touch";
+  const t0 = ctx.look.yaw;
+  app.look.yaw -= 0.2;
+  show(62);
+  assert.ok(Math.abs(ctx.look.yaw - (t0 - 0.2)) < 1e-9, "a touch drag turns it from where it was");
+  // Back to the film camera and into the helmet again: the tape's own look.
+  view.mode = "sky";
+  show(63);
+  view.mode = "helmet";
+  view.snapped = true;
+  show(64);
+  assert.ok(Math.abs(ctx.look.yaw - live[64].look) < 1e-9, "coming back to the helmet replays the recorded look");
+
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /feedView\(view, app, ds, viewCtx, isReplaying \? activeTape : null,/, "the page feeds the camera");
+  assert.match(main, /const nearShifts = helmet && underCenter/, "the back clearance runs in replay too");
+});
+
+test("replay wraps and scrubs cut the camera instead of easing it", async () => {
+  const v = await fp("view.js");
+  assert.equal(v.tapeSeeked(1, { t: 1 + 1 / 60 }, 1 / 60), false, "playing on is no seek");
+  assert.equal(v.tapeSeeked(1, { t: 1 }, 1 / 60), false, "holding is no seek");
+  assert.equal(v.tapeSeeked(3, { t: 1 / 60 }, 1 / 60), true, "a wrap is");
+  assert.equal(v.tapeSeeked(1, { t: 2 }, 1 / 60), true, "a jump ahead is");
+  assert.equal(v.tapeSeeked(1, { t: 1.02, paused: true }, 1 / 60), true, "a scrub while paused is");
+
+  const { state: s, step } = await called("ucDoubles", "drive");
+  const app = fedApp(s);
+  const view = v.createView();
+  const ctx = fedCtx(app, s);
+  for (let i = 0; i < 120; i++) {
+    step(s);
+    v.feedView(view, app, s, ctx, null, null, 1 / 60);
+    v.updateView(view, s, ctx, 1 / 60);
+  }
+  const overlay = v.createStateOverlay();
+  const at = (t, phase) => {
+    const tape = { t, phase, holding: false, paused: false };
+    const ds = v.replayViewState(s, tape, overlay);
+    v.feedView(view, app, ds, ctx, tape, null, 1 / 60);
+    v.updateView(view, ds, ctx, 1 / 60);
+  };
+  view.snapped = true;
+  at(1.9, "live");
+  assert.equal(view.cut, false);
+  ctx.eye = [s.qb.x, s.qb.y, 1.77];
+  s.qb.y = s.los - 0.9;
+  ctx.qbX = s.qb.x; ctx.qbY = s.qb.y;
+  at(1 / 60, "live");
+  assert.equal(view.cut, true, "the wrap cuts");
+  assert.ok(!ctx.eye || Math.abs(ctx.eye[1] - s.qb.y) < 0.8, "and leaves the stale eye point behind");
+  assert.equal(app.cut, true, "the picture cuts with it");
+  assert.equal(app.eye, null, "and the page's eye point is cleared");
+  assert.ok(Math.abs(view.y - (s.los - v.UC_FRAMING.back)) < 0.02, `the camera is at the snap at once (${view.y})`);
+  assert.ok(view.fov > 77, `with the under-center lens (${view.fov})`);
+  ctx.eye = [s.qb.x, s.qb.y, 1.7];
+  at(2 / 60, "live");
+  assert.equal(view.cut, false, "the next frame plays on");
+  assert.equal(view.z, 1.7, "from his eyes as the cut left them");
+  assert.equal(view.stride, 0);
+});
+
+test("the under-center drop moves with him from the snap and meets his eyes at the top", async () => {
+  const v = await fp("view.js");
+  for (const [form, concept] of [["ucDoubles", "drive"], ["ucDoubles", "verts"], ["iPro", "paBoot"]]) {
+    const { state: s, step } = await called(form, concept);
+    const view = v.createView();
+    const ctx = { eye: [s.qb.x, s.qb.y, 1.72], qbX: s.qb.x, qbY: s.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true };
+    v.updateView(view, { ...s, phase: "presnap" }, ctx, 1 / 60);
+    let prev = view.y, prevQ = s.qb.y, worst = 0;
+    while (s.phase === "live" && !s.qbSet) {
+      step(s);
+      ctx.eye = [s.qb.x, s.qb.y, 1.72];
+      v.updateView(view, s, ctx, 1 / 60);
+      worst = Math.max(worst, Math.abs(view.y - prev) - Math.abs(s.qb.y - prevQ));
+      prev = view.y; prevQ = s.qb.y;
+    }
+    assert.ok(worst < 0.03, `${form}/${concept}: the camera never lurches past his own step (${worst.toFixed(3)})`);
+    assert.ok(Math.abs(view.y - s.qb.y) < 0.05, `${form}/${concept}: and is at his eyes at the top of the drop`);
+  }
+  const s = { los: 40, drop: { setDepth: 7 } };
+  const a = v.underCenterDrop(s, 39.1), b = v.underCenterDrop(s, 38.1);
+  assert.ok(a - b > 0.45, `a yard of drop moves the camera about half a yard (${(a - b).toFixed(2)})`);
+  let pace = 0;
+  for (let d = 0.05; d < 5; d += 0.05) {
+    const k = (v.underCenterDrop(s, 39.1 - d + 0.05) - v.underCenterDrop(s, 39.1 - d)) / 0.05;
+    assert.ok(k >= pace - 1e-9 && k - pace < 0.45, "its pace gathers evenly");
+    pace = k;
+  }
+  assert.ok(Math.abs(pace - 1) < 1e-9, "up to his own");
+});
+
+test("after the release the eyes hold their height, the turn is capped, pitch keeps the ball in view, and bob is eased", async () => {
+  const v = await fp("view.js");
+  const { state: s, step, command } = await called("gunDoubles", "verts");
+  const view = v.createView();
+  const ctx = { eye: [s.qb.x, s.qb.y, 1.8], qbX: s.qb.x, qbY: s.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: false, aspect: 16 / 10 };
+  while (s.t < 1.8 && s.phase === "live") {
+    step(s);
+    ctx.eye = [s.qb.x, s.qb.y, 1.8];
+    v.updateView(view, s, ctx, 1 / 60);
+  }
+  assert.equal(command(s, { type: "throwAway" }), true);
+  let most = 0, low = Infinity, high = 0;
+  while (s.phase === "air") {
+    step(s);
+    if (s.phase !== "air") break;
+    ctx.eye = [s.qb.x, s.qb.y, s.t - s.throwInfo.t > 0.4 ? 1.53 : 1.8];
+    ctx.ball = [s.ball.x, s.ball.y, s.ball.z];
+    v.updateView(view, s, ctx, 1 / 60);
+    most = Math.max(most, Math.abs(view.yawRate));
+    low = Math.min(low, view.z);
+    if (s.t - s.throwInfo.t > 0.3) {
+      const d = Math.hypot(s.ball.x - view.x, s.ball.y - view.y);
+      const up = Math.atan2(s.ball.z - view.z, d) - view.pitch;
+      high = Math.max(high, Math.tan(up) / Math.tan((view.fov * Math.PI) / 360));
+    }
+  }
+  assert.ok(low > 1.79, `the follow-through does not sink the view (${low})`);
+  assert.ok(most <= v.AIR.yawSpeed + 1e-6, `the release turn is capped (${most})`);
+  assert.ok(high < 1, `the ball stays under the top of the picture (${high.toFixed(2)})`);
+
+  // Stride eases in and out.
+  const { state: g } = await called("gunDoubles", "drive");
+  const w = v.createView();
+  const c2 = { ...ctx, eye: [g.qb.x, g.qb.y, 1.8] };
+  v.updateView(w, g, c2, 1 / 60);
+  c2.eye = [g.qb.x, g.qb.y - 0.1, 1.8];
+  v.updateView(w, g, c2, 1 / 60);
+  const one = w.stride;
+  assert.ok(one > 0 && one < 0.3, `one quick frame only starts the bob (${one})`);
+  v.updateView(w, g, c2, 1 / 60);
+  assert.ok(w.stride > 0 && w.stride < one, "and it fades instead of stopping dead");
+});
+
+test("linemen step off the line of sight to the catch smoothly and hold still on a held frame", async () => {
+  const v = await fp("view.js");
+  const { state: s, step, command } = await called("gunDoubles", "verts");
+  const app = fedApp(s);
+  const view = v.createView();
+  const ctx = fedCtx(app, s);
+  while (s.t < 1.6 && s.phase === "live") {
+    step(s);
+    app.frames.push(tapeFrame(s));
+    v.feedView(view, app, s, ctx, null, null, 1 / 60);
+    v.updateView(view, s, ctx, 1 / 60);
+  }
+  assert.equal(v.clearSightLine(s, view), null, "nobody moves before the release");
+  command(s, { type: "throw", id: s.reads[0].id });
+  for (let i = 0; i < 60 && s.phase === "live"; i++) { step(s); app.frames.push(tapeFrame(s)); }
+  assert.equal(s.phase, "air");
+  const tg = s.ball.target;
+  const len = Math.hypot(tg.x - s.qb.x, tg.y - s.qb.y);
+  const ux = (tg.x - s.qb.x) / len, uy = (tg.y - s.qb.y) / len;
+  const c = s.offense.find((p) => p.pos === "OL");
+  c.x = s.qb.x + ux * 5 + uy * 0.1;
+  c.y = s.qb.y + uy * 5 - ux * 0.1;
+  app.frames[app.frames.length - 1] = tapeFrame(s);
+  const at = (t) => {
+    const was = s.t;
+    s.t = t;
+    const [x, y] = [c.x, c.y];
+    const sh = v.clearSightLine(s, view);
+    const moved = Math.hypot(c.x - x, c.y - y);
+    const side = (c.x - s.qb.x) * uy - (c.y - s.qb.y) * ux;
+    v.restoreSightLine(sh);
+    assert.deepEqual([c.x, c.y], [x, y], "the snap's own spots are put back");
+    s.t = was;
+    return { moved, side };
+  };
+  const t0 = s.throwInfo.t;
+  let prev = 0;
+  for (let i = 1; i <= 30; i++) {
+    const r = at(t0 + i / 60);
+    assert.ok(r.moved >= prev - 1e-9 && r.moved - prev < 0.12, `the step grows smoothly (${prev} to ${r.moved})`);
+    prev = r.moved;
+  }
+  const full = at(t0 + v.SIGHT.ramp);
+  assert.ok(Math.abs(full.side) >= v.SIGHT.clear - 0.01, `he stands clear of the line of sight (${full.side})`);
+  assert.deepEqual(at(t0 + v.SIGHT.ramp), full, "the same frame draws the same");
+  const pic = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
+  assert.match(pic, /clearSightLine\(frame\.state/, "the picture draws the step");
+});
+
+test("the film camera frames the men on a phone, clears the replay bar, keeps a throwaway in, pushes in on teach beats, and never shakes", async () => {
+  const v = await fp("view.js");
+  const sizes = [[1920, 1080, 110], [1280, 800, 110], [390, 844, 150], [844, 390, 128], [320, 568, 150]];
+  for (const [form, concept] of [["gunDoubles", "verts"], ["gunTrips", "flood"], ["ucDoubles", "drive"], ["gunBunch", "flood"]]) {
+    const { state: s, step, command } = await called(form, concept);
+    for (let i = 0; i < 90; i++) step(s);
+    command(s, { type: "throwAway" });
+    for (let i = 0; i < 30 && s.phase === "air"; i++) step(s);
+    assert.ok(s.ball.target, "thrown away");
+    for (const [w, h, bar] of sizes) {
+      const aspect = w / h;
+      const inset = { top: 44 / h, bottom: bar / h, l: -1, r: 1 };
+      const view = v.createView();
+      view.mode = "sky";
+      view.shake = 1;
+      v.updateView(view, s, { aspect, inset, deadFor: 0, calm: false }, 0);
+      const floor = -1 + (2 * bar) / h;
+      for (const p of [...s.offense, ...s.defense]) {
+        const o = v.skyPlace(view, aspect, p.x, p.y, 0);
+        assert.ok(Math.abs(o.x) < 1 && o.y < 1, `${form} ${w}x${h}: ${p.id} is on screen`);
+        assert.ok(o.y > floor, `${form} ${w}x${h}: ${p.id} is above the replay bar (${o.y.toFixed(2)} > ${floor.toFixed(2)})`);
+      }
+      const t = v.skyPlace(view, aspect, s.ball.target.x, s.ball.target.y, 0);
+      assert.ok(Math.abs(t.x) < 0.98 && Math.abs(t.y) < 1, `${form} ${w}x${h}: the throwaway lands on screen (${t.x.toFixed(2)})`);
+      assert.equal(view.shake, 0, "no shake on the film camera");
+      view.shake = 1;
+      assert.equal(v.cameraOf(view, 1, {}, aspect).yaw, view.yaw);
+      if (aspect < 1) {
+        const sc = v.skyScale(aspect);
+        assert.ok(sc > 1.4, "players are drawn larger on a phone");
+        const px = ((v.skyPlace(view, aspect, s.qb.x, s.qb.y, 2 * sc).y - v.skyPlace(view, aspect, s.qb.x, s.qb.y, 0).y) * h) / 2;
+        assert.ok(px > (w > 350 ? 14 : 10), `${form} ${w}x${h}: the quarterback is readable (${px.toFixed(1)} px)`);
+      } else assert.equal(v.skyScale(aspect), 1);
+      const wide = view.z;
+      const beat = v.createView();
+      beat.mode = "sky";
+      v.updateView(beat, s, { aspect, inset, deadFor: 0, calm: false, tele: [{ x: s.ball.target.x, y: s.ball.target.y }] }, 0);
+      assert.ok(beat.z < wide, `${form} ${w}x${h}: a teach beat pushes in (${beat.z} < ${wide})`);
+      const m = v.skyPlace(beat, aspect, s.ball.target.x, s.ball.target.y, 0);
+      assert.ok(Math.abs(m.x) < 0.8 && m.y > floor && m.y < 0.9, "on the men it marks");
+    }
+  }
+});
+
+test("the film camera ignores the ball while he holds it", async () => {
+  const v = await fp("view.js");
+  const { state: s, step } = await called("gunDoubles", "verts");
+  for (let i = 0; i < 30; i++) step(s);
+  s.ball.x = 0;
+  s.ball.y = 0;
+  const view = v.createView();
+  view.mode = "sky";
+  v.updateView(view, s, { aspect: 16 / 10, inset: { top: 0.05, bottom: 0.12, l: -0.7, r: 0.7 }, deadFor: 0, calm: false }, 0);
+  assert.ok(Math.abs(view.x - 26.65) < 4, `the field stays in the middle (${view.x})`);
+});
+
+test("the upright helmet lens stays near 80 degrees and keeps its lenses in order", async () => {
+  const v = await fp("view.js");
+  for (const [w, h] of [[390, 844], [320, 568]]) {
+    const a = w / h;
+    const live = v.lensFor(66, a);
+    assert.ok(live > 74 && live <= 80, `${w}x${h}: pocket lens ${live}`);
+    assert.ok(v.lensFor(78, a) > live && v.lensFor(78, a) <= v.UPRIGHT.most, "under center is still the widest");
+    assert.ok(v.lensFor(52, a) < live, "and the ball in the air the narrowest");
+  }
+  assert.equal(v.lensFor(66, 16 / 10), 66, "a wide window is untouched");
 });
 
 test("Option C surgical polish: instant All-22 loop replay, unified vision-cone bullet/lob throwing, always-open play card with read order, and trimmed pre-snap dock", async () => {
@@ -6231,8 +6552,7 @@ test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HU
         if (k !== 24 && k !== 60) continue;
         let camY = s.qb.y;
         if (under && !s.qbSet) {
-          const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(camY, s.qb.y));
-          camY = Math.min(camY, s.los - v.UC_FRAMING.back - dropSoFar * 0.12);
+          camY = Math.min(camY, v.underCenterDrop(s, camY));
         }
         for (const role of ["b1", "f1"]) {
           const p = s.byRole[role];
