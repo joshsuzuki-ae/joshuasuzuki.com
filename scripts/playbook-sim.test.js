@@ -683,3 +683,43 @@ test("QB1 invariance & playbook/js/sim math hygiene: SIM_ID unchanged and no eng
   }
   assert.deepEqual(bad, [], `Approximated engine Math or ** in playbook/js/sim:\n  ${bad.join("\n  ")}`);
 });
+
+const smash = () => clonePlay(starterPlays().find((p) => p.id === "starter_gun_smash"));
+function watchMan(spec, id, seed, each) {
+  const s = createSandboxPlay(spec, { coverage: "cover3", los: 30, seed, recordTape: false });
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    stepSandboxPlay(s);
+    if (s.phase === "live" || (s.phase === "air" && s.ball.targetId !== id)) each(s.byId[id], s);
+  }
+  return s;
+}
+
+test("A drawn route that ends coming back settles at its last point", () => {
+  const spec = smash();
+  spec.assignments.p9.route = { releaseDelay: 0, pts: [{ dx: -16, dy: 6, pace: 1, action: "cut" }, { dx: -16, dy: 4, pace: 1, action: "run" }] };
+  let settled = 0;
+  for (const seed of [1002, 1003, 1004, 1005]) {
+    watchMan(spec, "p9", seed, (x, s) => {
+      if (!x.route.finished) return;
+      settled++;
+      assert.ok(x.y - s.los > 3, `X at ${(x.y - s.los).toFixed(1)}`);
+    });
+  }
+  assert.ok(settled > 0);
+});
+
+test("A sit spot drawn behind the line stays behind it", () => {
+  const spec = smash();
+  spec.assignments.p6 = { role: "route", route: { releaseDelay: 0, pts: [{ dx: 8, dy: -3, pace: 1, action: "sit" }] } };
+  let spot = null;
+  watchMan(spec, "p6", 1002, (rb, s) => rb.route.sitSpot && (spot = rb.route.sitSpot.y - s.los));
+  assert.ok(spot !== null && spot <= -2.5, `sat at ${spot}`);
+});
+
+test("A long motion before the snap doesn't use up the play's time limit", () => {
+  const spec = smash();
+  spec.presnap = [{ kind: "motion", playerId: "p8", trigger: "snapAtEnd", path: [20, -20, 20, -20].map((dx) => ({ dx, dy: -2, speedFrac: 0.88 })) }];
+  const s = runSandboxPlay(spec, { coverage: "cover3", los: 30, seed: 1002, recordTape: false });
+  assert.equal(s.phase, "dead");
+  assert.ok(s.result);
+});

@@ -528,6 +528,14 @@ function keepLineCalls(state) {
 function dealNewPlay(state) {
   state.hotRoutes = {};
   state.bustRoutes = {};
+  // (The mark goes with the busted route: on the new play he runs his own.)
+  if (state.busted) {
+    state.busted = null;
+    state.bustWhy = null;
+    // (So a good check after a busted huddle call pays what any check pays.)
+    if (state.huddleBust) state.huddleBust = null;
+    for (const p of state.offense) p.busted = false;
+  }
   for (const p of state.offense) p.hotRouted = false;
   applyConcept(state, state.concept);
   keepLineCalls(state);
@@ -578,7 +586,7 @@ export function command(state, cmd) {
   if (state.phase === "presnap") {
     const ok = presnapCommand(state, cmd);
     // (Max protect is kept as what it left him in, `on`: replayed, it sets that.)
-    if (ok && isPlayCall(state.setup, cmd.type)) state.callsMade.push({ ...cmd, ...(cmd.type === "maxProtect" ? { on: state.maxProtect } : null), at: state.t });
+    if (ok && isPlayCall(state.setup, cmd.type)) state.callsMade.push({ ...cmd, ...(cmd.type === "maxProtect" ? { on: state.maxProtect } : null), at: state.atLine || cmd.type !== "bust" ? state.t : 0 });
     return ok;
   }
   if (state.phase === "live") return liveCommand(state, cmd);
@@ -588,7 +596,9 @@ export function command(state, cmd) {
 // Calls at the line that change the play, the protection or the snap's dice
 // (a hard count and a dummy call draw from them, and can bust a route or show
 // the defense's hand). A look or a hut doesn't.
-export const PLAY_CALLS = new Set(["kill", "audible", "hotRoute", "protect", "maxProtect", "hardCount", "dummy"]);
+// `bust` is a call the huddle heard wrong (the recall huddle): the man and
+// the route he runs instead, so a key is made for the play as it is run.
+export const PLAY_CALLS = new Set(["kill", "audible", "hotRoute", "protect", "maxProtect", "hardCount", "dummy", "bust"]);
 // The same in every game. With the protectionCalls option (first person) the
 // quarterback sets the line himself: his Mike and slide are no play calls
 // (judged against the key's own calls, grading.js madeKeyCalls), but max
@@ -766,6 +776,16 @@ function presnapCommand(state, cmd) {
       state.hotRoutes[p.id] = cmd.route;
       p.routeKey = cmd.route;
       p.hotRouted = true;
+      return true;
+    }
+    case "bust": {
+      const p = state.byId[cmd.id];
+      if (!p || p.side !== "O" || !ROUTES[cmd.route]) return false;
+      p.routeKey = cmd.route;
+      p.busted = true;
+      state.bustRoutes = { ...state.bustRoutes, [p.id]: cmd.route };
+      state.busted = p.id;
+      state.huddleBust = p.id;
       return true;
     }
     case "protect": {
@@ -5123,6 +5143,8 @@ function defenderStep(state, d, dt) {
     return;
   }
   coverageStep(state, d, dt);
+  // In the red zone a defender in coverage pulls up inside the end line.
+  if (state.los >= 80 && d.vy > 0) d.vy = Math.min(d.vy, Math.sqrt(2 * d.attrs.decel * Math.max(0, END_LINE_OPP - 0.6 - d.y)));
 }
 
 // Take a pursuit angle: run to where the carrier will be, not where he is.

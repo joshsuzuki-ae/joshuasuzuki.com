@@ -1,23 +1,23 @@
 import test from "node:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
-import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
+import { createSnapFlow, snapPlayName, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createGame, addDailySnap, snapSetup, replaceSnap, dailyNumber, gameGrade } from "../qb/js/sim/game.js";
-import { passerRating, bandOf, playText, dayCeiling } from "../qb/js/sim/grading.js";
+import { gradeSnap, readWorth, passerRating, bandOf, playText, dayCeiling } from "../qb/js/sim/grading.js";
 import { analyzeSnap, callsChangePlay } from "../qb/js/sim/oracle.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
-import { DT, createSnap } from "../qb/js/sim/engine.js";
+import { DT, createSnap, keyFits } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
 import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
-import { flowFor } from "./qb-sim/flow-player.mjs";
+import { flowFor, playSnap as playThrough } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
-import { beatVerdict } from "../qb/js/sim/read-ladder.js";
+import { beatVerdict, keyView } from "../qb/js/sim/read-ladder.js";
 import { scoreBugScores } from "../qb/js/ui/broadcast.js";
 import { routeName } from "../qb/js/ui/panels.js";
 
@@ -1446,4 +1446,275 @@ test("snap flow: drawHere finishes a stalled line-call key inline and fires the 
   } finally {
     globalThis.Worker = hadWorker;
   }
+});
+
+// Shipped first snaps, a spread over the window: keyed Dailies with no draw.
+function shippedSpread(n) {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const file = JSON.parse(readFileSync(new URL(files[Math.floor((i * files.length) / n)], dir), "utf8"));
+    const books = Object.keys(file.books);
+    const book = books[i % books.length];
+    const dateKey = file.date;
+    const day = unpack(file.books[book]);
+    const { knobs, options } = dailyRequest(dateKey, book);
+    const game = createGame("daily", knobs, { ...options, terminology: "book", prebuilt: day });
+    const sc = game.scenarios[0];
+    out.push({ dateKey, book, day, sc, setup: snapSetup(game, sc) });
+  }
+  return out;
+}
+
+// One snap played in the simulation with its key; `press(s)` before each live step.
+function playKeyed({ setup, sc }, press, extra = {}) {
+  const s = createSnap({ ...setup, ...extra, playClock: 20 });
+  s.analysis = sc.analysis;
+  command(s, { type: "set" });
+  for (let i = 0; i < 1500 && s.phase === "presnap"; i++) {
+    if (s.playClock < 14 && i % 9 === 0) command(s, { type: "hut" });
+    step(s);
+  }
+  for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
+    if (s.phase === "live") press(s);
+    step(s);
+  }
+  return s;
+}
+const throwAt = (id, t) => {
+  let done = false;
+  return (s) => {
+    if (!done && s.t >= t) done = command(s, { type: "throw", id, throwType: "bullet" });
+  };
+};
+const said = (g) => `${g.play} ${g.why} / ${g.notes.join(" / ")}`;
+
+test("card text over many snaps: notes agree with the verdict, on sacks, throwaways, late throws and throws on the move", () => {
+  const seen = { held: 0, sack: 0, soon: 0, none: 0, runDown: 0, left: 0, moving: 0, worse: 0, open: 0, table: 0, hot: 0 };
+  const check = (s, where) => {
+    const g = gradeSnap(s);
+    const text = g.notes.join(" | ");
+    const at = `${where}: ${said(g)}`;
+    const held = /^Held it:/.test(g.why);
+    assert.doesNotMatch(at, /undefined|NaN/);
+    if (g.play !== null && g.ceiling !== null) assert.ok(g.play <= g.ceiling, at);
+    if (held) {
+      seen.held++;
+      assert.doesNotMatch(text, /Smart throwaway|Right time to leave|Was there really nothing/, at);
+      if (/when you left at/.test(text)) seen.left++;
+    }
+    if (g.checks.verdict && !g.checks.keeps) {
+      seen.hot++;
+      assert.doesNotMatch(text, /Hot throw against pressure/, at);
+    }
+    if (/field-goal range/.test(text)) assert.ok(s.los >= 65, at);
+    if (s.result.kind === "sack") {
+      seen.sack++;
+      assert.doesNotMatch(text, /Protection held/, at);
+      const last = s.analysis ? keyView(s, s.analysis).last : null;
+      if (/before the read came open/.test(g.why)) {
+        assert.ok(!s.scramble && !(g.best && g.best.none) && (!last || s.result.t < last.idealT), at);
+        assert.doesNotMatch(text, /got to the last beat and held it/, at);
+      }
+      if (/soon after the answer/.test(g.why)) (seen.soon++, assert.equal(g.play, 0, at));
+      if (/the sack costs nothing/.test(g.why)) (seen.none++, assert.ok(g.play === 0 && g.best.none, at));
+      if (/Run down outside the pocket/.test(g.why)) (seen.runDown++, assert.ok(g.play === 0 && s.scramble, at));
+    }
+    if (keyFits(s) && s.analysis.reads.length && !(s.drop && s.drop.run)) {
+      assert.ok(g.everyThrow && g.everyThrow.length === s.analysis.reads.length, `${at}: the table is there`);
+      if (s.motion) seen.table++;
+    }
+    const ti = s.throwInfo;
+    if (s.setup.scramble && s.scramble && ti && !ti.throwaway && ti.readSnapshot && s.result.kind !== "sack") {
+      seen.moving++;
+      assert.equal(g.gradedAsRead, null, at);
+      assert.doesNotMatch(text, /Graded as the read|Graded on the decision|Graded the same|Rhythm: on the beat|That was the trap/, at);
+      assert.ok(g.checks.decision === g.checks.picture || (ti.targetId === s.hotId && g.checks.decision === "sound") || s.drop.rpo || s.drop.option, at);
+      if (g.checks.decision === "worse") {
+        seen.worse++;
+        assert.ok(g.play < 0, at);
+        assert.doesNotMatch(g.release, /^Right man/, at);
+      }
+      if (g.checks.decision === "right") {
+        seen.open++;
+        assert.doesNotMatch(g.why, /open man then|better read was there/i, at);
+      }
+    }
+    return g;
+  };
+  const FP = { scramble: true, protectionCalls: true };
+  for (const [i, snap] of shippedSpread(15).entries()) {
+    const a = snap.sc.analysis.reads[0];
+    const where = `${snap.book} ${snap.dateKey}`;
+    const past = a.idealT + snap.setup.knobs.rhythmWidth + 0.6;
+    // Held to the sack, and the same sack at other moments.
+    const sacked = playKeyed(snap, () => {}, FP);
+    if (sacked.result.kind === "sack") {
+      check(sacked, where);
+      const base = { ...sacked, hotFree: false, throwQueue: null, down: 3 };
+      const blitz = { ...sacked.protectionReview, free: [], changed: false, blitzers: [sacked.defense[5].id] };
+      check({ ...base, protectionReview: blitz, result: { ...sacked.result, t: a.idealT + 0.3 } }, where);
+      check({ ...base, result: { ...sacked.result, t: Math.max(0.2, a.idealT - 0.5) } }, where);
+      check({ ...base, scramble: { t0: a.idealT, dir: 1, pressure: "heavy", ttc: 0.5 }, result: { ...sacked.result, t: a.idealT + 0.3 } }, where);
+      const weak = { ...snap.sc.analysis, reads: snap.sc.analysis.reads.map((r) => ({ ...r, value: 0.1 })) };
+      check({ ...base, keyUnderCalls: true, calledKey: snap.sc.analysis, analysis: weak, result: { ...sacked.result, t: a.idealT + 3 } }, where);
+      check({ ...base, scramble: { t0: past, dir: 1, pressure: "heavy", ttc: 0.4 }, result: { kind: "scramble", yards: 2, t: past + 2 } }, where);
+    }
+    // Thrown away after the hold.
+    const away = playKeyed(snap, (s) => s.t >= past && command(s, { type: "throwAway" }));
+    check(away, where);
+    if (away.throwInfo && away.throwInfo.throwaway) check({ ...away, pressure: { ...away.pressure, level: "clean" } }, where);
+    // The hot man, late.
+    const hot = snap.sc.analysis.reads.find((r) => r.id === away.hotId) || a;
+    const late = playKeyed(snap, throwAt(hot.id, hot.idealT + 1.3));
+    if (late.throwInfo) check({ ...late, hotId: hot.id, protection: { ...late.protection, free: [late.defense[0].id] } }, where);
+    // On the move: to the answer, and to the last read of the key.
+    for (const rd of [a, snap.sc.analysis.reads.at(-1)]) {
+      let left = 0;
+      const go = throwAt(rd.id, 0);
+      const s = playKeyed(snap, (s) => {
+        if (!left && s.t >= Math.max(0.6, a.idealT - 0.6) && command(s, { type: "escape", dir: i % 2 ? 1 : -1 })) left = s.t;
+        if (left && s.t >= Math.max(left + 0.4, a.idealT)) go(s);
+      }, FP);
+      check(s, where);
+      if (s.throwInfo && s.scramble) {
+        const ti = s.throwInfo;
+        const other = ti.readSnapshot.find((x) => x.id !== ti.targetId);
+        if (!other) continue;
+        const field = (mine, theirs) => ({ ...ti, readSnapshot: ti.readSnapshot.map((x) => ({ ...x, open: x.id === ti.targetId ? mine : x.id === other.id ? theirs : 0 })) });
+        check({ ...s, hotId: null, throwInfo: field(1.2, 0.2) }, where);
+        check({ ...s, hotId: null, throwInfo: field(0.1, 1.2), result: { kind: "incomplete", why: "broken up", yards: 0, t: s.result.t } }, where);
+      }
+    }
+  }
+  for (const [k, n] of Object.entries(seen)) assert.ok(n >= 3, `${k} seen ${n} times: ${JSON.stringify(seen)}`);
+});
+
+test("on the move the field decides: the most open man isn't docked for the pocket's key, and a covered answer isn't spared", () => {
+  for (const snap of shippedSpread(10)) {
+    const [a, b] = [snap.sc.analysis.reads[0], snap.sc.analysis.reads.at(-1)];
+    if (a === b) continue;
+    const s = playKeyed(snap, throwAt(b.id, b.idealT));
+    if (!s.throwInfo || s.drop.rpo || s.drop.option || s.result.kind === "sack") continue;
+    const an = { ...s.analysis, reads: s.analysis.reads.map((r) => (r.id === b.id ? { ...r, grade: "C" } : r)) };
+    const moving = (id, openId, result) => gradeSnap({ ...s, analysis: an, hotId: null, setup: { ...s.setup, scramble: true }, scramble: { t0: 0.5, dir: 1, pressure: "heavy", ttc: 0.5 }, result,
+      throwInfo: { ...s.throwInfo, targetId: id, commandT: a.idealT, readSnapshot: s.throwInfo.readSnapshot.map((x) => ({ ...x, open: x.id === openId ? 1.2 : 0.1 })) } });
+    const caught = { kind: "complete", yards: 3, t: 3 };
+    const good = moving(b.id, b.id, caught);
+    assert.equal(good.checks.decision, "right");
+    assert.ok(good.play >= 0, said(good));
+    const bad = moving(a.id, b.id, caught);
+    assert.equal(bad.play, -0.5, said(bad));
+    assert.equal(bad.why, `${s.byId[b.id].label} was the open man then.`);
+    const dropped = moving(a.id, a.id, { kind: "incomplete", why: "dropped", yards: 0, t: 3 });
+    assert.equal(dropped.gradedAsRead, null);
+    assert.match(dropped.notes[0], /^Dropped\./);
+    return;
+  }
+  assert.fail("no snap to play");
+});
+
+test("once late the grade only falls, past a later beat that is a danger play too", () => {
+  const snap = shippedSpread(1)[0];
+  const a = snap.sc.analysis.reads[0];
+  const s = playKeyed(snap, throwAt(a.id, a.idealT));
+  const rd = { ...s.analysis.reads[0], route: s.byId[a.id].route.key, other: { t: a.idealT + 0.4, value: -1, int: 0.5, comp: 0.25 }, later: null };
+  const an = { ...s.analysis, reads: [rd, ...s.analysis.reads.slice(1)] };
+  let prev = Infinity;
+  for (let d = 0.3; d <= 1.6; d += 0.05) {
+    const g = gradeSnap({ ...s, analysis: an, throwInfo: { ...s.throwInfo, commandT: rd.idealT + d } });
+    assert.ok(g.play <= prev && g.play <= -1, `${d.toFixed(2)}: ${said(g)}`);
+    prev = g.play;
+  }
+});
+
+test("a free rusher the key's max protect answers isn't called one no call picks up", () => {
+  const s = createSnap({ seed: 3, knobs: KNOBS, los: 40, ballX: 26.67, dir: 1, down: 1, togo: 10, formation: "gunEmpty", concept: "verts", kill: "smash", coverage: "cover0", protectionCalls: true, auto: true });
+  command(s, { type: "snap" });
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) step(s);
+  const id = s.reads[0].id;
+  const an = { bestId: id, reads: [{ id, idealT: 1.5, value: 0.6, comp: 0.75, int: 0, air: 8, grade: "B" }], calls: { mikeId: s.mikeId, slide: s.slide, protection: "max" } };
+  const g = gradeSnap({ ...s, analysis: an });
+  assert.ok(g.notes.some((n) => /came free/.test(n)) && g.notes.some((n) => /started before the snap: max protect/.test(n)), said(g));
+  assert.ok(!g.notes.some((n) => /no call picks/.test(n)), said(g));
+});
+
+test("a busted huddle call is keyed as run and never pays more than the answer as called", async () => {
+  const snap = shippedSpread(6).find((x) => !x.sc.analysis.inMotion && readWorth(x.sc, x.sc.analysis.reads[0]).value <= 1) || shippedSpread(1)[0];
+  const asked = [];
+  // A key under the bust whose answer would be worth +1.5 on its own.
+  const keys = { analyze: async (setup) => {
+    asked.push(setup);
+    const s = createSnap(setup);
+    const c = setup.callsMade[0];
+    const rd = { id: c.id, route: c.route, idealT: Math.max(1.2, s.drop.setTime + 0.3), value: 0.8, comp: 1, succ: 1, conv: 1, int: 0, ypa: 30, air: 35, window: 5, grade: "B", type: "bullet" };
+    return { bestId: c.id, reads: [rd], clear: true, sackT: 6 };
+  } };
+  const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, prefs: { huddleStyle: "recall" }, keys });
+  const pick = h.flow.recallPick;
+  h.flow.recallPick = () => pick(h.app.recall.shuffled.find((e) => !e.used && e.w !== h.app.recall.words[h.app.recall.picked]));
+  const { s } = await playThrough(h, 0, 12);
+  assert.ok(s.busted, "a man busted");
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].callsMade.map((c) => [c.type, c.id, c.at]), [["bust", s.busted, 0]]);
+  assert.ok(s.keyUnderCalls && keyFits(s));
+  assert.equal(s.byId[s.busted].routeKey, asked[0].callsMade[0].route, "he ran the busted route");
+  const g = h.app.lastEntry.grade;
+  const called = readWorth(s, snap.sc.analysis.reads[0]).value;
+  assert.equal(g.best.under, "after the busted call");
+  assert.equal(g.ceiling, called);
+  assert.equal(g.answerWorth, called);
+  assert.ok(g.play <= called, said(g));
+  assert.equal(g.best.snapMoved, undefined);
+});
+
+test("a kill or an audible after a busted huddle call grades as the same check from a clean huddle", async () => {
+  const snap = shippedSpread(20).find((x) => {
+    const s = createSnap(x.setup);
+    return !x.sc.analysis.inMotion && readWorth(x.sc, x.sc.analysis.reads[0]).value <= 1 && command(s, { type: "kill" }) && !(s.drop && s.drop.run);
+  });
+  assert.ok(snap, "a snap with a pass to kill to");
+  const keys = { analyze: async (setup) => {
+    const s = createSnap(setup);
+    for (const { at, ...cmd } of setup.callsMade) command(s, cmd);
+    const p = s.byId[s.reads[0].id];
+    const rd = { id: p.id, route: p.routeKey, idealT: Math.max(1.2, s.drop.setTime + 0.3), value: 0.8, comp: 1, succ: 1, conv: 1, int: 0, ypa: 30, air: 35, window: 5, grade: "B", type: "bullet" };
+    return { bestId: p.id, reads: [rd], clear: true, sackT: 6 };
+  } };
+  const play = async (cmd, bust) => {
+    const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, prefs: { huddleStyle: "recall" }, keys });
+    const pick = h.flow.recallPick;
+    if (bust) h.flow.recallPick = () => pick(h.app.recall.shuffled.find((e) => !e.used && e.w !== h.app.recall.words[h.app.recall.picked]));
+    const { s } = await playThrough(h, 0, 12, { calls: [{ clock: 16, make: () => cmd }] });
+    assert.deepEqual(s.callsMade.map((c) => c.type), bust ? ["bust", cmd.type] : [cmd.type]);
+    const g = h.app.lastEntry.grade;
+    return { play: g.play, why: g.why, ceiling: g.ceiling, worth: g.answerWorth, under: g.best.under, called: g.best.called };
+  };
+  const other = ["mesh", "smash"].find((c) => c !== snap.sc.concept);
+  for (const cmd of [{ type: "kill" }, { type: "audible", concept: other }]) {
+    const clean = await play(cmd, false);
+    assert.ok(clean.ceiling > readWorth(snap.sc, snap.sc.analysis.reads[0]).value, `${cmd.type}: the check bought a better answer`);
+    assert.deepEqual(await play(cmd, true), clean, cmd.type);
+  }
+});
+
+test("the card and the day's summary use the book's play names; the tape's pre-snap beat marks the safeties shown", async () => {
+  let named = 0;
+  const shells = new Set();
+  for (const snap of shippedSpread(10)) {
+    const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book });
+    const { s } = await playThrough(h, 0, "first");
+    const e = h.app.lastEntry;
+    assert.equal(e.concept, snapPlayName(s, e.scenario));
+    if (e.concept !== CONCEPTS[s.concept].name) named++;
+    h.flow.startReplay();
+    const marks = h.app.replay.beats[0].tele().filter((m) => m.color === "#4f9bff");
+    assert.equal(marks.length, Number(s.shownShell), `${s.coverageKey} shown ${s.shownShell}`);
+    shells.add(s.shownShell);
+    h.flow.stopReplay();
+    const g = gradeSnap({ ...s, audibled: s.concept, audibleCode: "Duke" });
+    assert.ok(g.notes.includes(`"Duke" was the check to ${snapPlayName({ ...s, audibled: s.concept }, e.scenario)}.`), said(g));
+  }
+  assert.ok(named > 0 && shells.size >= 2);
 });

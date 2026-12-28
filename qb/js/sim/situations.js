@@ -569,24 +569,27 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
       : oppTry.good ? " (PAT good)" : " (PAT missed)"
     : "";
   let note;
+  // At the final whistle, or halftime, nobody takes over.
+  const done = isAtFinalWhistle(game) || (game.quarter === 2 && game.clock <= 0);
+  const drove = yards > 0 ? `drove ${yards} yard${yards === 1 ? "" : "s"} in ${clockText(timeUsed)} for` : `took ${clockText(timeUsed)} to score`;
   if (kneltOut && kind === "clock") {
     note = realPlays > 0
       ? `Opponent ran ${realPlays} play${realPlays === 1 ? "" : "s"} (${Math.max(0, yards)} yds)${toText}, then knelt out the final clock (${clockText(timeUsed)} total).`
       : `Opponent knelt out the final ${clockText(timeUsed)}${toText}.`;
   } else if (kind === "td") {
-    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a touchdown${tryText}.`;
+    note = `Opponent ${drove} a touchdown${tryText}.`;
   } else if (kind === "fg") {
-    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a field goal.`;
+    note = `Opponent ${drove} a field goal.`;
   } else if (kind === "fgMiss") {
-    note = `Opponent missed a field goal after ${clockText(timeUsed)}${toText}; you take over at ${spotText(nextLos)}.`;
+    note = `Opponent missed a field goal after ${clockText(timeUsed)}${toText}${done ? "" : `; you take over at ${spotText(nextLos)}`}.`;
   } else if (kind === "punt") {
-    note = `Opponent went ${opp.plays.length <= 3 ? "3-and-out" : `${opp.plays.length} plays`} in ${clockText(timeUsed)}${toText} and punted to ${spotText(nextLos)}.`;
+    note = `Opponent ${opp.plays.length <= 3 ? "went 3-and-out" : `ran ${opp.plays.length} plays`} in ${clockText(timeUsed)}${toText} and punted${done ? "" : ` to ${spotText(nextLos)}`}.`;
   } else if (kind === "int" || kind === "fumble") {
-    note = `Your defense forced a ${kind === "int" ? "turnover (INT)" : "fumble"} after ${clockText(timeUsed)} — ball at ${spotText(nextLos)}!`;
+    note = `Your defense forced a ${kind === "int" ? "turnover (INT)" : "fumble"} after ${clockText(timeUsed)}${done ? "" : ` — ball at ${spotText(nextLos)}`}!`;
   } else if (kind === "safety") {
-    note = `Your defense recorded a safety after ${clockText(timeUsed)}; free kick to ${spotText(nextLos)}!`;
+    note = `Your defense recorded a safety after ${clockText(timeUsed)}${done ? "" : `; free kick to ${spotText(nextLos)}`}!`;
   } else if (kind === "downs") {
-    note = `Your defense got a stop on downs after ${clockText(timeUsed)}${toText} — ball at ${spotText(nextLos)}!`;
+    note = `Your defense got a stop on downs after ${clockText(timeUsed)}${toText}${done ? "" : ` — ball at ${spotText(nextLos)}`}!`;
   } else if (opp.us < opp.them) {
     note = `Time ran out on the opponent's drive after ${opp.plays.length} play${opp.plays.length === 1 ? "" : "s"} (${Math.max(0, yards)} yds, ${clockText(timeUsed)})${toText}.`;
   } else {
