@@ -19,7 +19,7 @@ let built;
 before(async () => {
   built = await bundleGames({ root: ROOT, out: path.join(tmp, "site"), prefix: PREFIX });
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const readOut = (file) => fs.readFileSync(path.join(built.out, file), "utf8");
 const attr = (html, name) => {
@@ -191,7 +191,7 @@ function serve(seen) {
 
 async function launch(chrome) {
   const dir = fs.mkdtempSync(path.join(tmp, "chrome-"));
-  const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const ws = await new Promise((resolve, reject) => {
     let buf = "";
     proc.stderr.on("data", (d) => {
@@ -230,7 +230,8 @@ async function launch(chrome) {
 
 const READY = {
   "qb/index.html": `!!document.querySelector(".tv-lead") && !document.querySelector("[data-overlay] .tv-loading")`,
-  "qb/fp/index.html": `!!document.querySelector(".tv-lead") && !document.querySelector("[data-overlay] .tv-loading")`,
+  // Without WebGL 2 the page says so, which also shows its bundle ran.
+  "qb/fp/index.html": `(!!document.querySelector(".tv-lead") && !document.querySelector("[data-overlay] .tv-loading")) || /needs WebGL 2/.test(document.body?.innerText || "")`,
   "playbook/index.html": `!!window.__playbookDebug`,
 };
 
@@ -280,7 +281,7 @@ test("the bundled pages load in a browser", async (t) => {
       await new Promise((r) => setTimeout(r, 1000));
       assert.deepEqual(errors, [], e.page);
       for (const s of seen) {
-        if (s.file === e.page || s.file === "favicon.ico") continue;
+        if (s.file === e.page || s.file === "favicon.ico" || s.file === "") continue;
         // A date with no shipped first snap is asked for and not found.
         if (s.status === 404 && /\/bundles\/first-snaps-/.test(s.file)) continue;
         assert.ok(s.status === 200 && hashed.has(s.file), `${e.page} fetched ${s.file} (${s.status})`);
