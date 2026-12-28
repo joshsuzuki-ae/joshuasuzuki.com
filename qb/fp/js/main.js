@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, UPRIGHT_FRAME, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -1909,14 +1909,13 @@ const panelMoreBtn = h("button", { class: "fp-side-more", type: "button", hidden
 // Under the scroll, not at the end of it: on a short window the card runs past the fold.
 const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape", kbd("R"));
 const panelFoot = h("div", { class: "fp-side-actions" }, panelMoreBtn, panelTapeBtn);
-const sideRoom = { x: 0, y: 0 };
+const sideRoom = { x: 0 };
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
-  sideRoom.x = sideRoom.y = 0;
+  sideRoom.x = 0;
   if (!panel.hidden && stage.clientWidth) {
     const r = panel.getBoundingClientRect();
     if (r.width < stage.clientWidth * 0.6) sideRoom.x = (stage.clientWidth - r.left) / stage.clientWidth;
-    else sideRoom.y = Math.min(0.45, Math.max(0, (r.height + 8) / stage.clientHeight));
   }
   if (panel.hidden) {
     panelMoreBtn.hidden = true;
@@ -3929,7 +3928,6 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     // The replay moves into the part of the picture the breakdown leaves open.
     const half = Math.tan((cam.fov * Math.PI) / 360);
     if (sideRoom.x) cam.yaw -= Math.atan(sideRoom.x * half * (picture.size.w / picture.size.h));
-    if (sideRoom.y) cam.pitch -= Math.atan(sideRoom.y * half);
   }
   picture.aim(cam);
   // (The world is told how far over his eyes the view is carried, so the

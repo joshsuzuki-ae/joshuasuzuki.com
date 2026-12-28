@@ -283,7 +283,6 @@ function goal(view, s, ctx, out) {
   if (s.phase === "live" && !s.qbRunner) {
     if (ctx.mouseLook) {
       if (ucKeep > 0) out.pitch += (UC_PITCH + ctx.look.pitch - out.pitch) * ucKeep;
-      if (upright > 0) out.pitch += UPRIGHT_FRAME.live * upright * smooth((s.t - snapDuration(s)) / 0.5);
       return out;
     }
     if (watchingSnap(s)) {
@@ -1352,7 +1351,7 @@ export function uprightness(aspect) {
 }
 
 // Radians added to his pitch on an upright screen: less sky at the line.
-export const UPRIGHT_FRAME = { line: -0.12, live: 0 };
+export const UPRIGHT_FRAME = { line: -0.12 };
 
 // Half the width of what he sees in the pocket, in radians.
 export function halfAcross(aspect) {
