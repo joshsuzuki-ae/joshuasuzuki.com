@@ -2,7 +2,7 @@
 // rules strip above them.
 import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
-import { dropDot, isStep, keepAsDrawn, redrawerOf, startOf } from "../sim/ball-steps.js";
+import { dropDot, isStep, keepAsDrawn, redrawerOf, rpoOf, startOf } from "../sim/ball-steps.js";
 import { blockDir, holeOf, motionOf, passReads } from "../render/chalk.js";
 import { stampIcon } from "../render/compare-svg.js";
 import { giveBall, isOut, joinReads, keepBall, matchPlayType, noRoutesNote, passerOf, passNode, runnerOf, setReads } from "./assign.js";
@@ -173,7 +173,7 @@ export function wireInspector({ edit }) {
     setValue(dom.snapKind, spec.ballGraph.snapKind || "gun");
     setText(drops["3step"], spec.ballGraph.snapKind === "under" ? "3-Step" : DROP_STYLES["3step"].label);
     setValue(dom.drop, spec.drop.style);
-    setHidden(dom.dropBox, spec.playType === "run");
+    setHidden(dom.dropBox, spec.playType === "run" && !rpoOf(spec));
     setHidden(dom.bootBox, spec.playType === "run" || !DROP_STYLES[spec.drop.style]?.boot);
     light(dom.boots, "boot", spec.drop.bootDir === -1 ? -1 : 1);
     light(dom.slides, "slide", spec.protection.slide);
@@ -333,69 +333,24 @@ export function wireInspector({ edit }) {
     const role = dom.role.value;
     if (!role) return;
     player((p) => {
-    }, options);
-  });
-
-  dom.snapKind.addEventListener("change", () => edit(() => {
-    const { spec } = app;
-    spec.ballGraph.snapKind = dom.snapKind.value;
-    const qb = spec.players.find((p) => p.pos === "QB");
-    if (!qb) return;
-    const depth = QB_DEPTH[dom.snapKind.value];
-    const redrawPaths = redrawerOf(spec);
-    placePlayer(spec, qb, nearestSpot(0, depth, takenSpots(spec, qb.id)));
-    redrawPaths();
-  }));
-
-  dom.drop.addEventListener("change", () => edit(() => {
-    app.spec.drop.style = dom.drop.value;
-  }));
-
-  for (const b of dom.slides) {
-    b.addEventListener("click", () => edit(() => {
-      slideLine(app.spec, Number(b.dataset.slide));
-    }));
-  }
-
-  dom.label.addEventListener("input", () => player((p) => {
-    p.label = dom.label.value.trim() || p.label;
-  }, typing("label")));
-  dom.label.addEventListener("blur", () => setValue(dom.label, selectedPlayer().label));
-  dom.pos.addEventListener("change", () => player((p) => {
-    p.pos = dom.pos.value;
-  }));
-  dom.num.addEventListener("input", () => player((p) => {
-    if (dom.num.value !== "") p.num = clamp(Math.round(Number(dom.num.value)) || 0, 0, 99);
-  }, typing("num")));
-  dom.num.addEventListener("blur", () => setValue(dom.num, String(selectedPlayer().num)));
-
-  for (const b of dom.boots) b.addEventListener("click", () => edit(() => {
-    app.spec.drop.bootDir = Number(b.dataset.boot);
-  }));
-
-  dom.role.addEventListener("change", () => {
-    const options = {};
-    const role = dom.role.value;
-    if (!role) return;
-    player((p) => {
-    const { assignments } = app.spec;
-    const carried = runnerOf(app.spec)?.id === p.id;
-    if (role === "passer" && passerOf(app.spec) !== p.id) return;
-    if (role === "route") {
-      const out = isOut(app.spec, p.id);
-      assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: startOf(app.spec, p).dx, dy: 8, pace: 1, action: "cut" }] } };
-      joinReads(app.spec, p.id, out);
-    } else if (role === "block") {
-      assignments[p.id] = { role, block: { kind: "passPro", dir: 0 } };
-    } else if (role === "runner") {
-      giveBall(app.spec, p);
-    } else {
-      assignments[p.id] = { role: "passer" };
-    }
-    const next = carried && role !== "runner" ? keepBall(app.spec, p.id) : null;
-    if (next) options.note = next.id === app.spec.ballGraph.snapTo ? `${next.label} keeps the ball now. Use Run Path to give it to someone else.` : `${next.label} carries the ball now. Use Run Path to change that.`;
-    app.vertex = null;
-    app.drawing = null;
+      const { assignments } = app.spec;
+      const carried = runnerOf(app.spec)?.id === p.id;
+      if (role === "passer" && passerOf(app.spec) !== p.id) return;
+      if (role === "route") {
+        const out = isOut(app.spec, p.id);
+        assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: startOf(app.spec, p).dx, dy: 8, pace: 1, action: "cut" }] } };
+        joinReads(app.spec, p.id, out);
+      } else if (role === "block") {
+        assignments[p.id] = { role, block: { kind: "passPro", dir: 0 } };
+      } else if (role === "runner") {
+        giveBall(app.spec, p);
+      } else {
+        assignments[p.id] = { role: "passer" };
+      }
+      const next = carried && role !== "runner" ? keepBall(app.spec, p.id) : null;
+      if (next) options.note = next.id === app.spec.ballGraph.snapTo ? `${next.label} keeps the ball now. Use Run Path to give it to someone else.` : `${next.label} carries the ball now. Use Run Path to change that.`;
+      app.vertex = null;
+      app.drawing = null;
     }, options);
   });
 

@@ -528,7 +528,7 @@ export function createSituationsUi({
         title: `Your play diagram: ${data.playerSpec.name || "Untitled Play"}`,
       })
     );
-    setText(dom.cmpCoachSide, sit.coach.name);
+    setText(dom.cmpCoachSide, "Coach's call");
     setText(dom.cmpCoachName, sit.coach.callName);
     dom.cmpCoachField.replaceChildren(
       renderPlayFieldSvg({

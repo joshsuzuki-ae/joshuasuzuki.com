@@ -538,10 +538,12 @@ export function wirePlays({ library, show }) {
     offerBack(entry, `Deleted "${entry.play.name}".`, sitOwned);
   }
 
+  const menuItems = () => [...dom.menu.querySelectorAll("button:not(:disabled)")].filter((b) => b.offsetParent);
+
   function setMenu(on) {
     dom.menu.hidden = !on;
     dom.menuButton.setAttribute("aria-expanded", String(on));
-    if (on) dom.menu.querySelector("button:not(:disabled)").focus();
+    if (on) menuItems()[0]?.focus();
   }
 
   function openModal(importing) {
@@ -617,7 +619,7 @@ export function wirePlays({ library, show }) {
       if (!step) return;
       setMenu(true);
     } else {
-      const items = [...dom.menu.querySelectorAll("button:not(:disabled)")];
+      const items = menuItems();
       const i = items.indexOf(document.activeElement);
       const to = ev.key === "Home" ? 0 : ev.key === "End" ? items.length - 1 : (i + step + items.length) % items.length;
       items[to]?.focus();
@@ -627,8 +629,13 @@ export function wirePlays({ library, show }) {
   }
   dom.menu.addEventListener("keydown", menuKey);
   dom.menuButton.addEventListener("keydown", menuKey);
-  dom.menu.addEventListener("focusout", (ev) => {
-    if (ev.relatedTarget && ev.relatedTarget !== dom.menuButton && !dom.menu.contains(ev.relatedTarget)) setMenu(false);
+  dom.menu.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab") return;
+    const items = menuItems();
+    if (document.activeElement === (ev.shiftKey ? items[0] : items.at(-1))) {
+      setMenu(false);
+      dom.menuButton.focus();
+    }
   });
   dom.rename.addEventListener("click", () => {
     dom.name.scrollIntoView({ block: "nearest" });

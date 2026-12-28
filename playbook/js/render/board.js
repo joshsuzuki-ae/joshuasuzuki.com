@@ -125,8 +125,9 @@ export function createBoard(canvas, spot) {
       for (const e of list || []) {
         const men = view.spec.players.filter((p) => e.playerIds?.includes(p.id));
         if (!men.length) continue;
-        const dx = men.reduce((s, p) => s + p.align.dx, 0) / men.length;
-        const dy = Math.max(...men.map((p) => p.align.dy));
+        // Over the man in the middle of them.
+        men.sort((a, b) => a.align.dx - b.align.dx);
+        const { dx, dy } = men[men.length >> 1].align;
         drawTag(top, layout, text, screenX(vp, ballX + dx), screenY(vp, los + dy), { color: INK, back, side: "above", gap: r + 8 });
       }
     }

@@ -139,13 +139,16 @@
               <button type="button" class="tool-btn" data-tool="pitch" title="Click where the ball leaves a man, then who gets it (5)"><kbd>5</kbd>Pitch</button>
             </div>
             <div class="tool-side">
+              <button type="button" class="btn btn-quiet zoom-wide" data-zoom aria-pressed="false" title="Change how much of the field shows">Zoom out</button>
               <button type="button" class="btn btn-quiet" data-undo title="Undo the last change (Ctrl or Cmd + Z)" disabled>Undo</button>
               <button type="button" class="btn btn-quiet" data-redo title="Redo the change (Ctrl or Cmd + Shift + Z)" disabled>Redo</button>
             </div>
           </div>
 
+          <div class="stage-area">
           <div class="stage-wrap" data-stage-wrap data-mode="design">
             <canvas class="chalk-canvas" data-canvas tabindex="0" role="application" aria-label="Football field. Arrow keys move the selected player or point one yard. Left and right brackets pick another player."></canvas>
+          </div>
             <div class="result-banner" data-result-banner role="status" hidden>
               <span class="rb-yards" data-rb-yards><b data-rb-num></b><small>YDS</small></span>
               <span class="rb-copy"><strong class="rb-head" data-rb-head></strong> <span class="rb-detail" data-rb-detail></span></span>
@@ -153,7 +156,7 @@
             <button type="button" class="btn zoom-btn" data-zoom aria-pressed="false" title="Change how much of the field shows">Zoom out</button>
             <div class="hint-bar" data-hint-bar>
               <div class="canvas-hint" data-canvas-hint></div>
-              <select class="ctrl-select carrier-pick" data-carrier-pick aria-label="Who carries the ball" hidden></select>
+              <select class="ctrl-select carrier-pick" data-carrier-pick aria-label="Who carries the ball" title="Who carries the ball" hidden></select>
               <button type="button" class="btn btn-primary btn-sm" data-path-done hidden>Done</button>
             </div>
           </div>
@@ -163,6 +166,7 @@
               <div class="dock-lead">
                 <button type="button" class="btn btn-run" data-run-play title="Run the play (Space)"><span>Run Play</span><kbd>Space</kbd></button>
               </div>
+              <div class="draw-slot" data-draw-slot></div>
               <div class="dock-rest">
                 <span class="sit-def-hint" data-sit-def-hint hidden></span>
                 <button type="button" class="btn btn-ghost def-open" data-def-open aria-expanded="false" aria-controls="def-pop"><span data-def-label>Defense</span></button>
@@ -193,6 +197,7 @@
                       <input type="range" min="15" max="85" value="50" data-box-tilt />
                     </label>
                     <div class="field-block speed-slot" data-speed-slot><span>Playback speed</span></div>
+                    <button type="button" class="btn btn-primary def-close" data-def-close>Done</button>
                   </div>
                 </div>
               </div>

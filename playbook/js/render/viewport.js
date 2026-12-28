@@ -8,7 +8,7 @@ const END_LINE = 110;
 const NEAR_GOAL = 78; // from here on the end of the field is in view
 const LEAST_AHEAD = 20;
 const LEAST_BACK = 8;
-const ROOM = 2.5; // yards kept beyond the furthest point of a play
+const ROOM = 3; // yards kept beyond the furthest point of a play
 
 export function createViewport(los) {
   return { los, yMin: los - YARDS_BACK, yMax: los + YARDS_AHEAD, W: 1, H: 1, scale: 1, ox: 0, oy: 0, cam: 0 };

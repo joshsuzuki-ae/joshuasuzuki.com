@@ -14,8 +14,8 @@ export const BAD = "#ff5a4f";
 export const WARN = "#ffcf3d";
 export const GOOD = "#34d27b";
 
-export const tokenRadius = (vp) => Math.max(6.5, Math.min(15, vp.scale * 0.6));
-export const lineSize = (vp) => Math.max(6, Math.min(26, vp.scale * 0.94));
+export const tokenRadius = (vp) => Math.max(6.5, Math.min(18, vp.scale * 0.62));
+export const lineSize = (vp) => Math.max(6, Math.min(28, vp.scale * 0.94));
 
 // Linemen carry the letter a playbook gives them: T G C G T.
 const lineLetter = (label) => (/^[LR][TG]$/.test(label) ? label[1] : label);

@@ -152,7 +152,7 @@ export function paintField(ctx, vp, los, togo, teams = LAB_TEAMS) {
   }
   ctx.stroke();
 
-  ctx.fillStyle = "rgba(240,240,232,0.22)";
+  ctx.fillStyle = "rgba(240,240,232,0.16)";
   ctx.font = `800 ${Math.max(12, Math.round(scale * 1.7))}px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";

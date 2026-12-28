@@ -50,7 +50,7 @@ const dom = {
   hintBar: $("[data-hint-bar]"),
   carrier: $("[data-carrier-pick]"),
   done: $("[data-path-done]"),
-  zoom: $("[data-zoom]"),
+  zooms: $$("[data-zoom]"),
   defOpen: $("[data-def-open]"),
   defLabel: $("[data-def-label]"),
   defPop: $("[data-def-pop]"),
@@ -63,6 +63,7 @@ const dom = {
   coachTitle: $("[data-coach-title]"),
   picker: $("[data-play-select]"),
   hero: $("[data-film-hero]"),
+  drawSlot: $("[data-draw-slot]"),
 };
 
 const board = createBoard(dom.canvas, { ballX: BALL_X, los: LOS, togo: TOGO });
@@ -190,8 +191,10 @@ function frameBoard(grow = false) {
 function syncZoom() {
   const near = board.zoom() > 1.01;
   const on = near || app.wide;
-  dom.zoom.setAttribute("aria-pressed", String(on));
-  setText(dom.zoom, on ? "Fit play" : coarse.matches ? "Zoom in" : "Zoom out");
+  for (const b of dom.zooms) {
+    b.setAttribute("aria-pressed", String(on));
+    setText(b, on ? "Fit play" : coarse.matches ? "Zoom in" : "Zoom out");
+  }
 }
 
 // Changing anything but the name of a play while watching it goes back to
@@ -242,6 +245,8 @@ function showPlay({ opened = false, drawing = null }) {
 
 function setTool(tool) {
   if (app.mode !== "design") reset();
+  // Nothing lies over the field while a path is drawn.
+  if (tool !== "select") plays.clearNote();
   app.tool = tool;
   app.drawing = null;
   app.pitch = null;
@@ -265,6 +270,7 @@ function setTool(tool) {
 const PATH_NAME = { route: "route", motion: "motion", run: "run path" };
 
 const coarse = window.matchMedia("(pointer: coarse)");
+const narrow = window.matchMedia("(max-width: 980px)");
 
 // The standing hint goes once the board has been used.
 function usedBoard() {
@@ -281,6 +287,10 @@ function syncHint() {
   const drawing = pointer.isDrawing();
   dom.hintBar.classList.toggle("is-basic", app.tool === "select");
   setHidden(dom.done, app.tool === "select" || (!touch && !drawing));
+  // On small screens these go beside Run Play, so the whole field takes taps.
+  const home = narrow.matches ? dom.drawSlot : dom.hintBar;
+  if (dom.done.parentNode !== home) home.append(dom.carrier, dom.done);
+  dom.app.classList.toggle("is-tooling", app.tool !== "select");
   const choosing = app.tool === "run" && !drawing;
   setHidden(dom.carrier, !choosing);
   if (choosing) {
@@ -288,7 +298,7 @@ function syncHint() {
     const key = men.map((p) => `${p.id}:${p.label}`).join();
     if (key !== carriers) {
       carriers = key;
-      dom.carrier.replaceChildren(...men.map((p) => new Option(`Carrier: ${p.label}`, p.id)));
+      dom.carrier.replaceChildren(...men.map((p) => new Option(p.label, p.id)));
     }
     dom.carrier.value = app.selectedId;
   }
@@ -297,7 +307,7 @@ function syncHint() {
   else if (drawing) setText(dom.hint, `${press} to add to ${label}'s ${name}. ${touch ? "Tap Done" : "Press Enter"} to finish.`);
   else if (pointer.hasBegun()) setText(dom.hint, `${press} the field to draw ${label} a new ${name} from that dot, or drag it.`);
   else if (pointer.isLive()) setText(dom.hint, `${press} the last dot to add to it, or the field to draw ${label} a new ${name}.`);
-  else if (choosing && touch) setText(dom.hint, `Tap the field to draw ${label}'s run path.`);
+  else if (choosing && touch) setText(dom.hint, `Tap the field to draw ${label}'s run path, or choose another carrier beside Done.`);
   else setText(dom.hint, `${press} the field to draw ${label} a new ${name}, or ${lower} another player.`);
 }
 
@@ -315,7 +325,7 @@ function setMode(mode) {
   dom.designRow.hidden = mode !== "design";
   dom.replayRow.hidden = mode === "design";
   dom.hintBar.hidden = mode !== "design";
-  setHidden(dom.zoom, mode !== "design");
+  for (const b of dom.zooms) setHidden(b, mode !== "design");
   setDefenseMenu(false);
   placeSpeed();
   syncCoach();
@@ -798,11 +808,16 @@ for (const b of dom.rules) {
   });
 }
 dom.defOpen.addEventListener("click", () => setDefenseMenu(!dom.defPop.classList.contains("is-open")));
+$("[data-def-close]").addEventListener("click", () => {
+  setDefenseMenu(false);
+  dom.defOpen.focus({ preventScroll: true });
+});
 document.addEventListener("pointerdown", (ev) => {
   if (!ev.target.closest?.("[data-def-pop], [data-def-open]")) setDefenseMenu(false);
 });
 compact.addEventListener?.("change", placeSpeed);
-dom.zoom.addEventListener("click", () => {
+narrow.addEventListener?.("change", syncHint);
+for (const b of dom.zooms) b.addEventListener("click", () => {
   if (board.zoom() > 1.01 || app.wide) {
     app.wide = false;
     frameBoard();
