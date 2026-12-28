@@ -212,6 +212,107 @@ function playAndPose(m, setup, throwAt, visit) {
   return state;
 }
 
+test("yard numerals and end-zone lettering are drawn from outlines, with no font", async () => {
+  const { yardShape, yardDigit, endZoneLayout, letterWidth, TEAM_LINE } = await js("gameday/field-paint.js");
+  const { TEAM_AREA } = await js("gameday/sideline.js");
+  const { TEAMS, HISTORICAL_TEAMS } = await js("render/teams.js");
+  for (let d = 0; d <= 9; d++) {
+    const shape = yardShape(d);
+    assert.equal(shape[0][0], "M", `${d} starts an outline`);
+    assert.equal(shape[shape.length - 1][0], "Z", `${d} closes it`);
+    for (const [op, ...v] of shape) {
+      assert.ok(["M", "L", "Q", "Z"].includes(op));
+      v.forEach((n, i) => assert.ok(Number.isFinite(n) && n >= 0 && n <= (i % 2 ? 15 : 10), `${d}: ${n} is inside its box`));
+    }
+    const calls = [];
+    const own = {};
+    const ctx = new Proxy(own, { get: (o, k) => (k in o ? o[k] : (...a) => calls.push([k, ...a])) });
+    yardDigit(ctx, d, 2, 3, 1.3, 2);
+    assert.deepEqual(calls[calls.length - 1], ["fill", "evenodd"]);
+    assert.ok(!calls.some(([k]) => k === "fillText") && own.font === undefined);
+  }
+  const labels = [...Object.values(TEAMS), ...Object.values(HISTORICAL_TEAMS)].map((t) => t.label).filter(Boolean);
+  for (const label of ["St. Louis", "Kansas City", "Miami", ...labels]) {
+    const l = endZoneLayout(label, 45, 5.6);
+    assert.equal(l.chars.length, label.length, `${label}: every letter has a shape`);
+    assert.ok(l.width <= 45 + 1e-6 && l.k * (6 + l.weight) <= 5.6 + 1e-6, `${label} fits its end zone`);
+    assert.ok(l.chars.every((ch) => letterWidth(ch) > 0));
+  }
+  assert.ok(TEAM_LINE.off < TEAM_AREA.front && TEAM_LINE.off > 2, "the team line runs between the border and the coaches");
+  assert.deepEqual([TEAM_LINE.from, TEAM_LINE.to], [TEAM_AREA.from, TEAM_AREA.to]);
+});
+
+test("rain and snow fall in the shared scene on every rung, fewer on the lower ones, and QB1's overlay draws none", async () => {
+  const { precipitationCount } = await js("gameday/atmosphere.js");
+  const { RUNGS } = await js("gameday/scene.js");
+  for (const weather of ["rain", "snow"]) {
+    const counts = RUNGS.map((_, k) => precipitationCount(weather, k));
+    assert.ok(counts.every((n) => n > 0), `${weather} shows on every rung`);
+    for (let k = 1; k < counts.length; k++) assert.ok(counts[k] < counts[k - 1], `${weather}: fewer on rung ${k}`);
+    assert.ok(precipitationCount(weather, 0, true) < counts[0]);
+    assert.equal(precipitationCount(weather, 99), counts[counts.length - 1]);
+  }
+  for (const weather of ["clear", "wind", undefined]) assert.equal(precipitationCount(weather, 0), 0);
+  const read = (f) => fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", f), "utf8");
+  assert.doesNotMatch(read("overlay.js"), /drawWeather/);
+  assert.match(read("scene.js"), /stadium\.fall\(camera, now,/);
+  assert.match(read("scene.js"), /stadium\.setRung\(k\)/);
+  assert.match(read("scene.js"), /set\(second, atm\.second, !small, rung\.shadow > 0 && rung\.second, 1024\)/);
+});
+
+test("the bowl: stepped seating within the camera's clearance, a probe inside its reach, and a reasonable triangle count", async () => {
+  const [THREE, { createStadium, PROBE, SEATING }, { PROPS, BENCHES, TEAM_AREA }] = await Promise.all([js("gameday/vendor/three.module.min.js"), js("gameday/stadium.js"), js("gameday/sideline.js")]);
+  assert.ok(PROBE.radius < PROBE.far * 0.8, "the environment probe is inside its far plane");
+  assert.ok(SEATING.lower.rows >= 20 && SEATING.upper.rows >= 20);
+  for (const p of PROPS) {
+    assert.ok(p.off > TEAM_AREA.back - 1.2 && p.off < 11.5, `${p.kind} stands behind the players and inside the wall`);
+    assert.ok(BENCHES.every((b) => Math.abs(b.y - p.y) > b.long / 2 + 1), `${p.kind} is clear of the benches`);
+  }
+  const was = globalThis.document;
+  const ctx = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), measureText: (t) => ({ width: String(t || "").length * 8 }) },
+    { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+  );
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    const build = (small) => {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, small, cheerCrowd: false });
+      return { scene, stadium, bowl: scene.children.find((o) => o.isMesh && o.geometry.attributes.look) };
+    };
+    const big = build(false);
+    const phone = build(true);
+    const tris = (b) => b.bowl.geometry.index.count / 3;
+    assert.ok(tris(big) < 26000, `desktop bowl ${tris(big)} triangles`);
+    assert.ok(tris(phone) < tris(big) && tris(phone) < 12000, `phone bowl ${tris(phone)} triangles`);
+    // The seating behind the near end zone stays on or under the profile
+    // rigs.js keeps the camera above.
+    const { position, look, open } = big.bowl.geometry.attributes;
+    assert.equal(open.count, position.count);
+    let seen = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (look.getY(i) !== 2 && look.getY(i) !== 3) continue;
+      const x = position.getX(i);
+      const y = position.getY(i);
+      if (Math.abs(x - 80 / 3) > 10 || y > -25) continue;
+      const d = -25 - y;
+      const top = look.getY(i) === 2 ? 1.7 + (Math.max(0, d - 0.4) * 13.3) / 27.6 : 19.2 + ((d - 26.5) * 18.8) / 25.5;
+      assert.ok(position.getZ(i) <= top + 0.01, `seating at ${d.toFixed(1)} rises to ${position.getZ(i).toFixed(2)}`);
+      seen++;
+    }
+    assert.ok(seen > 50);
+    // No weather until a rainy or snowy theme, and a rung change is safe.
+    const falling = big.scene.children.find((o) => o.isMesh && o.geometry.attributes.corner);
+    assert.ok(falling && !falling.visible);
+    big.stadium.setRung(4);
+    big.stadium.fall(new THREE.PerspectiveCamera(), 1, null);
+    assert.equal(falling.visible, false);
+  } finally {
+    if (was === undefined) delete globalThis.document;
+    else globalThis.document = was;
+  }
+});
+
 test("bodies: through whole plays every limb keeps its length and nobody sinks into the turf", async () => {
   const m = await load();
   const { DIM, solve, buildOf, ballInHands } = m.rig;
@@ -3049,103 +3150,3 @@ test("scene gainMark overlay is strictly opt-in for First Person and draws upwar
   }
 });
 
-test("yard numerals and end-zone lettering are drawn from outlines, with no font", async () => {
-  const { yardShape, yardDigit, endZoneLayout, letterWidth, TEAM_LINE } = await js("gameday/field-paint.js");
-  const { TEAM_AREA } = await js("gameday/sideline.js");
-  const { TEAMS, HISTORICAL_TEAMS } = await js("render/teams.js");
-  for (let d = 0; d <= 9; d++) {
-    const shape = yardShape(d);
-    assert.equal(shape[0][0], "M", `${d} starts an outline`);
-    assert.equal(shape[shape.length - 1][0], "Z", `${d} closes it`);
-    for (const [op, ...v] of shape) {
-      assert.ok(["M", "L", "Q", "Z"].includes(op));
-      v.forEach((n, i) => assert.ok(Number.isFinite(n) && n >= 0 && n <= (i % 2 ? 15 : 10), `${d}: ${n} is inside its box`));
-    }
-    const calls = [];
-    const own = {};
-    const ctx = new Proxy(own, { get: (o, k) => (k in o ? o[k] : (...a) => calls.push([k, ...a])) });
-    yardDigit(ctx, d, 2, 3, 1.3, 2);
-    assert.deepEqual(calls[calls.length - 1], ["fill", "evenodd"]);
-    assert.ok(!calls.some(([k]) => k === "fillText") && own.font === undefined);
-  }
-  const labels = [...Object.values(TEAMS), ...Object.values(HISTORICAL_TEAMS)].map((t) => t.label).filter(Boolean);
-  for (const label of ["St. Louis", "Kansas City", "Miami", ...labels]) {
-    const l = endZoneLayout(label, 45, 5.6);
-    assert.equal(l.chars.length, label.length, `${label}: every letter has a shape`);
-    assert.ok(l.width <= 45 + 1e-6 && l.k * (6 + l.weight) <= 5.6 + 1e-6, `${label} fits its end zone`);
-    assert.ok(l.chars.every((ch) => letterWidth(ch) > 0));
-  }
-  assert.ok(TEAM_LINE.off < TEAM_AREA.front && TEAM_LINE.off > 2, "the team line runs between the border and the coaches");
-  assert.deepEqual([TEAM_LINE.from, TEAM_LINE.to], [TEAM_AREA.from, TEAM_AREA.to]);
-});
-
-test("rain and snow fall in the shared scene on every rung, fewer on the lower ones, and QB1's overlay draws none", async () => {
-  const { precipitationCount } = await js("gameday/atmosphere.js");
-  const { RUNGS } = await js("gameday/scene.js");
-  for (const weather of ["rain", "snow"]) {
-    const counts = RUNGS.map((_, k) => precipitationCount(weather, k));
-    assert.ok(counts.every((n) => n > 0), `${weather} shows on every rung`);
-    for (let k = 1; k < counts.length; k++) assert.ok(counts[k] < counts[k - 1], `${weather}: fewer on rung ${k}`);
-    assert.ok(precipitationCount(weather, 0, true) < counts[0]);
-    assert.equal(precipitationCount(weather, 99), counts[counts.length - 1]);
-  }
-  for (const weather of ["clear", "wind", undefined]) assert.equal(precipitationCount(weather, 0), 0);
-  const read = (f) => fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", f), "utf8");
-  assert.doesNotMatch(read("overlay.js"), /drawWeather/);
-  assert.match(read("scene.js"), /stadium\.fall\(camera, now,/);
-  assert.match(read("scene.js"), /stadium\.setRung\(k\)/);
-  assert.match(read("scene.js"), /set\(second, atm\.second, !small, rung\.shadow > 0 && rung\.second, 1024\)/);
-});
-
-test("the bowl: stepped seating within the camera's clearance, a probe inside its reach, and a reasonable triangle count", async () => {
-  const [THREE, { createStadium, PROBE, SEATING }, { PROPS, BENCHES, TEAM_AREA }] = await Promise.all([js("gameday/vendor/three.module.min.js"), js("gameday/stadium.js"), js("gameday/sideline.js")]);
-  assert.ok(PROBE.radius < PROBE.far * 0.8, "the environment probe is inside its far plane");
-  assert.ok(SEATING.lower.rows >= 20 && SEATING.upper.rows >= 20);
-  for (const p of PROPS) {
-    assert.ok(p.off > TEAM_AREA.back - 1.2 && p.off < 11.5, `${p.kind} stands behind the players and inside the wall`);
-    assert.ok(BENCHES.every((b) => Math.abs(b.y - p.y) > b.long / 2 + 1), `${p.kind} is clear of the benches`);
-  }
-  const was = globalThis.document;
-  const ctx = new Proxy(
-    { createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), measureText: (t) => ({ width: String(t || "").length * 8 }) },
-    { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
-  );
-  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
-  try {
-    const build = (small) => {
-      const scene = new THREE.Scene();
-      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, small, cheerCrowd: false });
-      return { scene, stadium, bowl: scene.children.find((o) => o.isMesh && o.geometry.attributes.look) };
-    };
-    const big = build(false);
-    const phone = build(true);
-    const tris = (b) => b.bowl.geometry.index.count / 3;
-    assert.ok(tris(big) < 26000, `desktop bowl ${tris(big)} triangles`);
-    assert.ok(tris(phone) < tris(big) && tris(phone) < 12000, `phone bowl ${tris(phone)} triangles`);
-    // The seating behind the near end zone stays on or under the profile
-    // rigs.js keeps the camera above.
-    const { position, look, open } = big.bowl.geometry.attributes;
-    assert.equal(open.count, position.count);
-    let seen = 0;
-    for (let i = 0; i < position.count; i++) {
-      if (look.getY(i) !== 2 && look.getY(i) !== 3) continue;
-      const x = position.getX(i);
-      const y = position.getY(i);
-      if (Math.abs(x - 80 / 3) > 10 || y > -25) continue;
-      const d = -25 - y;
-      const top = look.getY(i) === 2 ? 1.7 + (Math.max(0, d - 0.4) * 13.3) / 27.6 : 19.2 + ((d - 26.5) * 18.8) / 25.5;
-      assert.ok(position.getZ(i) <= top + 0.01, `seating at ${d.toFixed(1)} rises to ${position.getZ(i).toFixed(2)}`);
-      seen++;
-    }
-    assert.ok(seen > 50);
-    // No weather until a rainy or snowy theme, and a rung change is safe.
-    const falling = big.scene.children.find((o) => o.isMesh && o.geometry.attributes.corner);
-    assert.ok(falling && !falling.visible);
-    big.stadium.setRung(4);
-    big.stadium.fall(new THREE.PerspectiveCamera(), 1, null);
-    assert.equal(falling.visible, false);
-  } finally {
-    if (was === undefined) delete globalThis.document;
-    else globalThis.document = was;
-  }
-});
