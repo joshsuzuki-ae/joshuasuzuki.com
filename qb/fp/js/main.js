@@ -36,7 +36,7 @@ import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, hudd
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
@@ -241,6 +241,10 @@ const app = {
   look: { yaw: 0, pitch: 0 },
   lookSource: "mouse",
   held: { left: false, right: false, up: false, down: false },
+  wasd: { left: false, right: false, up: false, down: false },
+  wasdSent: false,
+  wasdLastX: 0,
+  wasdLastY: 0,
   mouse: { nx: 0, ny: 0 },
   mouseLook: createMouseLook(),
   // Where the head is easing to by itself (the opening look, an escape), until he steers.
@@ -422,6 +426,7 @@ const flow = createSnapFlow({
       app.throwPill = null;
       app.visibleTargets = [];
       app.pocket = createPocket();
+      clearWasd(false);
       app.eyesWatch = createEyesWatch();
       playCard.open();
       playKey = "";
@@ -548,6 +553,7 @@ function enterPostPlayAll22(s) {
   closeMenu();
   playCard.close();
   closeChoice(app.pocket);
+  clearWasd(false);
   if (!sitNews) clearBark();
   radio.hidden = true;
   lowerThird.hidden = true;
@@ -1477,6 +1483,7 @@ function throwTo(id, throwType = "bullet") {
   const s = app.state;
   if (!live(s)) return;
   cancelHoldThrow();
+  if (!canPass(s)) return;
   const r = s.byId[id];
   const type = throwType === "lob" ? "lob" : "bullet";
   flow.throwTo(id, type);
@@ -1603,6 +1610,7 @@ function primary(throwType = "bullet") {
   // (Not before the snap's key is there: the button says so for the moment it takes.)
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
+    if (pocketMoves(s).slide) return pocketMove("slide");
     if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
     return throwToEyes(throwType);
   }
@@ -1846,8 +1854,51 @@ function scramble() {
   if (can.slide) return pocketMove("slide");
   if (!can.climb && !can.escape) return can.run ? pocketMove("run") : undefined;
   if (openChoice(app.pocket, s.t)) {
+    // Opened on the move: he stops to choose, and only a new press moves him again.
+    clearWasd(true);
     holdLook();
     refreshAll();
+  }
+}
+
+function clearWasd(stop = false) {
+  app.wasd.left = false;
+  app.wasd.right = false;
+  app.wasd.up = false;
+  app.wasd.down = false;
+  if (stop && app.wasdSent) {
+    const s = app.state;
+    if (s && s.phase === "live" && s.ball && s.ball.state === "held") {
+      command(s, { type: "move", x: 0, y: 0, manual: true });
+    }
+  }
+  app.wasdSent = false;
+  app.wasdLastX = 0;
+  app.wasdLastY = 0;
+}
+
+function syncWasdMove(s) {
+  const v = wasdVector(app.wasd);
+  const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
+  if (active) {
+    if (app.pocket.mode === "choose") {
+      closeChoice(app.pocket);
+      refreshAll();
+    }
+    if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y) {
+      command(s, { type: "move", x: v.x, y: v.y, manual: true });
+      app.ease = null; // on his own feet now: the opening turn lets go
+      app.wasdSent = true;
+      app.wasdLastX = v.x;
+      app.wasdLastY = v.y;
+    }
+  } else if (app.wasdSent) {
+    if (s && s.phase === "live" && s.ball && s.ball.state === "held") {
+      command(s, { type: "move", x: 0, y: 0, manual: true });
+    }
+    app.wasdSent = false;
+    app.wasdLastX = 0;
+    app.wasdLastY = 0;
   }
 }
 
@@ -1861,6 +1912,7 @@ function pocketMove(move) {
   const cmd = { climb: { type: "climb" }, left: { type: "escape", dir: -1, decidedAt: at }, right: { type: "escape", dir: 1, decidedAt: at }, run: { type: "run", decidedAt: at }, plant: { type: "plant" }, slide: { type: "slide" } }[move];
   const ok = !!cmd && command(s, cmd);
   if (ok) {
+    clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
       const to = escapeYaw(move === "left" ? -1 : 1);
@@ -2257,7 +2309,7 @@ function syncAll22Scrubber() {
 }
 
 // The key each button answers to, shown on it wherever there is a keyboard.
-const BUTTON_KEYS = { "To the line": "Space", Snap: "Space", Hut: "Space", "Stop tape": "Space", "Skip the run": "Space", Keep: "Space", "See your day": "Space", "Final whistle": "Space", Play: "W", "Point Mike": "M", "Slide Lion ◀": "Q", "Slide Ram ▶": "E", "Max protect": "P", "Base protect": "P", Audible: "A", "Hard count": "H", "Dummy call": "D", "Hear call": "R", Give: "G", Slide: "S", "Set feet": "↓", Run: "R", Scramble: "S", "Throw away": "T", "Teach tape": "R" };
+const BUTTON_KEYS = { "To the line": "Space", Snap: "Space", Hut: "Space", "Stop tape": "Space", "Skip the run": "Space", Keep: "Space", "See your day": "Space", "Final whistle": "Space", Play: "W", "Point Mike": "M", "Slide Lion ◀": "Q", "Slide Ram ▶": "E", "Max protect": "P", "Base protect": "P", Audible: "A", "Hard count": "H", "Dummy call": "D", "Hear call": "R", Give: "G", Slide: "Space", "Set feet": "↓", Run: "R", Scramble: "E", "Throw away": "T", "Teach tape": "R" };
 const keyFor = (label) => BUTTON_KEYS[label] || (label.startsWith("Next Snap") ? "Space" : label.startsWith("“") ? "K" : null);
 const btn = (label, keys, fn, cls = "", disabled = false) => {
   const cap = keys || (keyFor(label) && [keyFor(label)]);
@@ -2554,9 +2606,10 @@ function toggleLines() {
 }
 
 const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+const WASD = { KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right" };
 
-// The arrow keys after the snap are his feet: with the choice open they pick
-// it; outside the pocket up runs and down sets his feet; downfield, down slides.
+// The arrow keys after the snap: with the choice open they pick it, and
+// otherwise left and right look around (see below); outside the pocket up runs and down sets his feet; downfield, down slides.
 function arrowMove(dir) {
   const s = app.state;
   const can = pocketMoves(s);
@@ -2612,6 +2665,10 @@ window.addEventListener("keydown", (ev) => {
       app.lookSource = "keys";
       app.held[ARROWS[code]] = true;
     }
+    return;
+  }
+  if (WASD[code] && s.phase === "live" && !app.replay && !app.sitSnap && !app.postPlay && !app.runFilm && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    pressWasd(app.wasd, WASD[code], ev.repeat);
     return;
   }
   if (code === "Tab" && s.phase === "presnap") {
@@ -2731,17 +2788,19 @@ window.addEventListener("keydown", (ev) => {
     const m = code.match(/^Digit([1-6])$/);
     if (m) {
       const r = s.reads.find((x) => x.n === Number(m[1]));
-      if (r) throwTo(r.id, throwType);
+      if (r && canPass(s)) throwTo(r.id, throwType);
     } else if (code === "KeyC") {
       const back = checkdownBack(s);
       if (back && canPass(s)) throwTo(back.id, throwType);
-    } else if (/^Key([XZYHFW])$/.test(code) && canPass(s)) {
+    } else if (/^Key([XZYHF])$/.test(code) && canPass(s)) {
       const letter = code.slice(3);
       const rec = s.offense.find((p) => eligible(s, p) && String(p.label || "").toUpperCase() === letter);
       if (rec) throwTo(rec.id, throwType);
-    } else if (code === "KeyT") act({ type: "throwAway" });
+    } else if (code === "KeyT") {
+      if (canPass(s)) act({ type: "throwAway" });
+    }
     else if (code === "KeyG") act({ type: "give" });
-    else if (code === "KeyS") scramble();
+    else if (code === "KeyE") scramble();
     else if (code === "KeyR") pocketMove("run");
     return;
   }
@@ -2766,13 +2825,18 @@ function replayKey(code) {
 
 window.addEventListener("keyup", (ev) => {
   if (ARROWS[ev.code]) app.held[ARROWS[ev.code]] = false;
+  if (WASD[ev.code]) app.wasd[WASD[ev.code]] = false;
   if (ev.code === "Tab") holdPlayCard(false);
 });
 window.addEventListener("blur", () => {
   for (const k of Object.keys(app.held)) app.held[k] = false;
+  clearWasd(true);
   holdPlayCard(false);
   cancelHoldThrow();
   thumbs.clear();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) clearWasd(true);
 });
 
 // Thumbs. A screen with no pointer over it has no free mouse look, so a drag
@@ -3039,7 +3103,7 @@ onCanvas("pointerdown", (ev) => {
   if (ev.button === 2) {
     if (s.phase === "presnap" && !app.huddle) {
       if (app.aimMikeId) pointMike(app.aimMikeId);
-    } else if (s.phase === "live") {
+    } else if (canPass(s)) {
       act({ type: "throwAway" });
     }
     return;
@@ -3265,7 +3329,7 @@ const THUMB_CONTROLS = [
 
 const KEY_CONTROLS = [
   [
-    "At the line",
+    "At the line & anytime",
     [
       [["Space"], "Skip huddle / Hut / Snap"],
       [["W", "Tab"], "Toggle / enlarge Play card"],
@@ -3278,22 +3342,25 @@ const KEY_CONTROLS = [
       [["P"], "Max protect"],
       [["H", "D"], "Hard count / Dummy call"],
       [["R"], "Hear the call again"],
+      [["V", "L"], "Film cam / Broadcast lines"],
+      [["Esc", "?"], "Menu / This help"],
     ],
   ],
   [
-    "Pocket, camera & tape",
+    "Pocket & tape",
     [
       [["Click", "Hold"], "Bullet / Lob on receiver tag"],
       [["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"],
-      [["Space"], "Throw to eyes (Shift: lob)"],
+      [["Space"], "Throw to eyes (Shift: lob) / Slide"],
+      [["W", "A", "S", "D"], "Move in pocket & scramble"],
       [["←", "→"], "Look around in the pocket"],
       [["G", "T"], "Give / Throw away (or right-click)"],
-      [["S", "↑", "←", "→"], "Scramble, then climb or escape"],
+      [["E"], "Slow-mo scramble choice / Slide"],
+      [["↑", "←", "→"], "In the choice: climb or escape"],
       [["↓", "↑"], "Set feet or Slide / Tuck & run"],
+      [["R"], "Tuck & run · Start/stop Teach Tape"],
       [["P", "←", "→", "H"], "Replay: pause / scrub / half speed"],
-      [["B", "R"], "Breakdown / Teach Tape"],
-      [["V", "L"], "Film cam / Broadcast lines"],
-      [["Esc", "?"], "Menu / This help"],
+      [["B"], "Breakdown"],
     ],
   ],
   [
@@ -3342,6 +3409,7 @@ function openOverlay(node, go = null, esc = null, keys = null, name = null) {
   overlayEsc = esc;
   overlayKeys = keys;
   closeSheet = null;
+  clearWasd(true);
   app.paused = true;
   aimPreview();
 }
@@ -3658,6 +3726,7 @@ function pictureLost() {
   if (lostLayer) return;
   cancelHoldThrow();
   holdLook();
+  clearWasd(true);
   app.paused = true;
   showLost(false);
   syncAudio();
@@ -4330,7 +4399,7 @@ function firstHints(s) {
   } else if (!app.touch && !prefs.keysShown) {
     prefs.keysShown = true;
     savePrefs();
-    showBark("Move the mouse to look. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
+    showBark("Mouse to look, WASD to move. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
 
@@ -4363,6 +4432,7 @@ function frame(now, paint = true) {
         closeChoice(app.pocket);
         refreshAll();
       }
+      if (!app.replay) syncWasdMove(s);
       const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
       const waitSec = Math.min(1, gap / 1000);
       flow.tick(dt, now);
@@ -4385,7 +4455,7 @@ function frame(now, paint = true) {
       } else {
         app.keyWait = 0;
       }
-      if (s.phase === "live" && s.bootPlanted && !s.scramble && !s.tucked && s.moveInput && s.moveInput.y < 0 && s.t >= s.drop.setTime + 1.8) {
+      if (s.phase === "live" && s.bootPlanted && !s.scramble && !s.tucked && s.moveInput && !s.moveInput.manual && s.moveInput.y < 0 && s.t >= s.drop.setTime + 1.8) {
         command(s, { type: "move", x: 0, y: 0 });
       }
       if (!app.replay) watchEyes(app.eyesWatch, app.state, dt);
@@ -4419,6 +4489,7 @@ function frame(now, paint = true) {
     if (s.phase !== shownPhase) {
       const was = shownPhase;
       shownPhase = s.phase;
+      if (was === "live") clearWasd(false);
       if (was === "presnap" && s.phase === "live") {
         flow.pumpEvents();
         clearBark();

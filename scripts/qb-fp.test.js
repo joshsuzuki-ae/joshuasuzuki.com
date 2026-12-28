@@ -730,6 +730,97 @@ test("what his feet can do follows the play: pocket, out of it, running", async 
   assert.deepEqual(Object.values(pocketMoves(plain)), [false, false, false, false, false]);
 });
 
+test("first person WASD: vector normalization, dropback/mesh gating, and live-only keybindings", async () => {
+  const { canManualMove, wasdVector } = await fp("pocket.js");
+  // 8-way vector math + opposite cancellation.
+  assert.deepEqual(wasdVector(null), { x: 0, y: 0 });
+  assert.deepEqual(wasdVector({ up: true, down: false, left: false, right: false }), { x: 0, y: 1 });
+  assert.deepEqual(wasdVector({ up: true, down: true, left: false, right: false }), { x: 0, y: 0 });
+  assert.deepEqual(wasdVector({ up: false, down: false, left: true, right: true }), { x: 0, y: 0 });
+  const diag = wasdVector({ up: true, down: false, left: false, right: true });
+  assert.ok(Math.abs(Math.hypot(diag.x, diag.y) - 1) < 1e-9 && diag.x > 0 && diag.y > 0, "diagonals are unit length");
+
+  // Dropback, mesh, and QB1 (scramble: false) gating.
+  const base = { phase: "live", ball: { state: "held" }, setup: { scramble: true }, qbRunner: false, blind: false, qbPulled: false, optionKeep: false, t: 1.0, drop: { setTime: 1.0, mesh: 0.6, run: false, option: false, rpo: false } };
+  assert.equal(canManualMove({ ...base, phase: "presnap" }), false, "never pre-snap");
+  assert.equal(canManualMove({ ...base, setup: { scramble: false } }), false, "never when scramble is off (QB1)");
+  assert.equal(canManualMove({ ...base, t: 0.4 }), false, "blocked during early dropback (< 0.6 * setTime)");
+  assert.equal(canManualMove({ ...base, blind: true }), false, "blocked while blind on play fake");
+  assert.equal(canManualMove(base), true, "allowed once past early dropback");
+  assert.equal(canManualMove({ ...base, drop: { ...base.drop, run: true } }), false, "blocked on called runs");
+  assert.equal(canManualMove({ ...base, drop: { ...base.drop, option: true } }), false, "blocked pre-keep on zone read");
+  assert.equal(canManualMove({ ...base, optionKeep: true, drop: { ...base.drop, option: true } }), true, "allowed after zone-read keep");
+  assert.equal(canManualMove({ ...base, t: 0.5, drop: { ...base.drop, rpo: true, mesh: 0.6 } }), false, "blocked pre-mesh on RPO");
+  assert.equal(canManualMove({ ...base, t: 0.7, drop: { ...base.drop, rpo: true, mesh: 0.6 } }), true, "allowed post-mesh on RPO");
+  assert.equal(canManualMove({ ...base, qbRunner: true, t: 0.1 }), true, "always allowed when qbRunner in open field");
+
+  // Keybindings in qb/fp/js/main.js: live-only WASD, pre-snap W/A/D kept, slow-mo scramble moved to E, W dropped from label throw, Space slides past LOS, Shift lob preserved.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /const WASD = \{ KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right" \};/);
+  assert.match(mainSrc, /if \(WASD\[code\] && s\.phase === "live"/, "WASD movement only captures live snaps");
+  assert.match(mainSrc, /code === "KeyW".*togglePlayCard\(\)/, "pre-snap W still toggles Play card");
+  assert.match(mainSrc, /code === "KeyA".*openAudibles\(\)/, "pre-snap A still opens Audibles");
+  assert.match(mainSrc, /code === "KeyD".*type: "dummy"/, "pre-snap D still fires Dummy call");
+  assert.match(mainSrc, /\/\^Key\(\[XZYHF\]\)\$\//, "W removed from live label-throw regex while X/Z/Y/H/F remain");
+  assert.match(mainSrc, /else if \(code === "KeyE"\) scramble\(\);/, "live slow-mo scramble opener moved from S to E");
+  assert.doesNotMatch(mainSrc, /else if \(code === "KeyS"\) scramble\(\);/, "S no longer opens slow-mo scramble");
+  assert.match(mainSrc, /const throwType = ev\.shiftKey \? "lob" : "bullet";/, "Shift stays lob throw");
+  assert.match(mainSrc, /if \(pocketMoves\(s\)\.slide\) return pocketMove\("slide"\);/, "Space slides past the LOS");
+  assert.match(mainSrc, /\["W", "A", "S", "D"\], "Move in pocket & scramble"/, "controls help documents WASD");
+  assert.match(mainSrc, /\["E"\], "Slow-mo scramble choice \/ Slide"/, "controls help documents E");
+});
+
+test("first person WASD: a steered runner keeps the view downfield, stays a runner on tape, and only fresh presses move him", async () => {
+  const { pocketMoves, pressWasd } = await fp("pocket.js");
+  const v = await fp("view.js");
+  const held = { up: false, down: false, left: false, right: false };
+  pressWasd(held, "up", true);
+  assert.equal(held.up, false, "a key repeat doesn't start a move");
+  pressWasd(held, "up", false);
+  assert.equal(held.up, true);
+
+  const { state } = await daily();
+  const { command, step } = await snapIt(state);
+  for (const d of state.defense) d.down = 99;
+  while (!state.qbSet) step(state);
+  const ctx = { eye: null, qbX: 20, qbY: 30, look: { yaw: 0.5, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true };
+  const view = v.createView();
+  const run = (x, y, n, until = () => false) => {
+    command(state, { type: "move", x, y, manual: true });
+    for (let i = 0; i < n && !until(); i++) step(state);
+    for (let i = 0; i < 120; i++) v.updateView(view, state, ctx, 1 / 60);
+  };
+  run(0, 1, 400, () => state.qb.y > state.los + 2);
+  assert.ok(state.qbRunner);
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    run(x, y, 30);
+    assert.ok(Math.abs(v.angleDiff(view.yaw, Math.PI / 2)) < 0.01, `view holds downfield steering ${x},${y}`);
+  }
+  run(0, -1, 400, () => state.qb.y < state.los - 3);
+  assert.ok(state.qb.y < state.los && state.phase === "live");
+  assert.equal(pocketMoves(state).slide, true, "slide behind the line after crossing");
+  const tape = { phase: "live", t: state.t };
+  const shown = v.replayViewState(state, tape);
+  assert.equal(shown.qbRunner, true, "the tape keeps him a runner behind the line");
+  assert.equal(v.replayViewState(state, { phase: "live", t: state.crossedAt - 0.1 }).qbRunner, false);
+  const again = v.createView();
+  v.updateView(again, shown, ctx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(again.yaw, Math.PI / 2)) < 0.01, "and the tape's view matches");
+
+  // Never steered, the view still follows the run.
+  const free = v.createView();
+  v.updateView(free, { ...state, steered: undefined, qb: { ...state.qb, vx: 6, vy: 2 } }, ctx, 1 / 60);
+  assert.ok(Math.abs(free.yaw - Math.atan2(2, 6)) < 0.01);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /pressWasd\(app\.wasd, WASD\[code\], ev\.repeat\);/);
+  assert.match(mainSrc, /if \(openChoice\(app\.pocket, s\.t\)\) \{[^}]*clearWasd\(true\);/, "opening the choice stops the keys");
+  assert.match(mainSrc, /if \(r && canPass\(s\)\) throwTo\(r\.id, throwType\);/);
+  assert.equal((mainSrc.match(/act\(\{ type: "throwAway" \}\)/g) || []).length, 3);
+  assert.match(mainSrc, /if \(canPass\(s\)\) act\(\{ type: "throwAway" \}\);/);
+  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+act\(\{ type: "throwAway" \}\);/);
+});
+
 test("after the play, the protection line says what the calls did", async () => {
   const line = await fp("line.js");
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");
@@ -4282,6 +4373,7 @@ test("First Person asset slow-load and fallback: hangs show Taking a while with 
         previewDirty = true;
       },
       syncMore() {},
+      clearWasd() {},
       get overlayName() { return overlayName; },
       set overlayName(v) { overlayName = v; },
       get onLeaveSlow() { return onLeaveSlow; },
@@ -6599,6 +6691,9 @@ test("keyboard, sound and menu wiring of the broadcast pass", async () => {
   assert.match(main, /audio\.setFocus\?\.\(focus\)/);
   assert.match(main, /audio\.qb\.hut\(\{ first: false \}\)/);
   assert.match(main, /g\.why/, "the slab reuses the grade's own reason");
+  assert.match(main, /Scramble: "E"/, "the Scramble button shows the key that opens it");
+  assert.match(main, /Slide: "Space"/, "and Slide shows Space");
+  assert.match(main, /function pictureLost\(\) \{[^}]*clearWasd\(true\);/, "a lost context lets go of the movement keys");
   const { snapshotDaily } = await fp("resume.js");
   const snap = { concept: "Slant-Flat", called: "Dragon", result: { kind: "complete", yards: 5 }, grade: { play: 0 } };
   const saved = snapshotDaily({ mode: "daily", index: 1, total: 5, snaps: [snap], options: { playbook: "mccarthy" } }, "2026-12-28");

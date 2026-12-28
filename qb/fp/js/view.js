@@ -330,8 +330,11 @@ function goal(view, s, ctx, out) {
     return out;
   }
   if (s.qbRunner && s.phase === "live") {
-    // Running: he looks where he's going.
-    out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
+    // Steered by the player, the keys keep to the field, so the view holds
+    // downfield: forward stays up the screen and left stays left.
+    // Otherwise he looks where he's going.
+    if (s.steered && s.t >= s.steered.since) out.yaw = DOWNFIELD;
+    else out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
     out.pitch = -0.08;
     out.k = 6;
     return out;
@@ -1167,9 +1170,11 @@ export function replayViewState(s, tape, overlay = null) {
       ? true
       : s.optionKeep
         ? !!scramble
-        : tucked
+        : s.crossedAt !== undefined
+          ? t >= s.crossedAt
+          : tucked
           ? s.qb.y > s.los + 0.25
-          : s.qb.y > s.los + 0.5
+          : s.qb.y > s.los + 0.3
   );
   const patch = { phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
   const ballPatch = { state: ball };
