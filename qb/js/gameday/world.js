@@ -24,7 +24,7 @@ export { CREDITS } from "./credits.js";
 
 // Quality rungs, best first (see scene.js): 0 is full resolution with soft
 // shadows, 3 is half resolution without shadow maps, and the last, 4, is 3
-// with the players drawn in code instead of the modeled character.
+// at fewer pixels still.
 export const QUALITY = RUNGS.length;
 
 const v = new THREE.Vector3();
@@ -56,11 +56,13 @@ export function carried(at, was, now) {
 // modeled character), motion ("eased" for poses eased together; the
 // default is recorded motion) and finePoles (true draws the goalposts and
 // the aisle handrails so that they stay whole with antialias off; default
-// false). See scene.js.
+// false) and precipitation (falling rain and snow drawn in the world;
+// default true, since a game that mounts the world itself has no overlay
+// drawing them as QB1 does). See scene.js.
 export function createWorld(canvas, opts = {}) {
   const small = !!opts.small;
   const sidelines = opts.sidelines === undefined ? !small : !!opts.sidelines;
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles });
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles, precipitation: opts.precipitation !== false });
   let W = 1;
   let H = 1;
   let lost = null;
