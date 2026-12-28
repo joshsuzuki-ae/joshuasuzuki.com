@@ -10104,3 +10104,77 @@ test("a catch that ends at the whistle: the receiver's hands and the ball ease o
     assert.ok(worst < 0.25, `${how}: a hand or the ball pops ${worst.toFixed(2)} yd after the whistle`);
   }
 });
+
+test("a sliver of a step on the play's clock does not throw a crossfade, and slow motion keeps the speed it carries", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const DT = m.engine.DT;
+  // The same snap, its first live frame a sliver or a little way in.
+  const snapped = (lead) => {
+    const state = m.engine.createSnap(snapSetup(m));
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    const men = state.offense.filter((p) => p.pos === "WR" || p.pos === "RB");
+    const rows = [];
+    let now = 0;
+    const frame = (l) => {
+      const first = now === 0;
+      now += DT;
+      const playDt = m.motion.stepPlayClock(pc, { t: state.t, lead: l, phase: state.phase, offense: state.offense, cut: first, first, dt: DT });
+      const ctx = { state, lead: l, playDt, snap: first };
+      rows.push(men.flatMap((p) => {
+        const J = captured.joints({ p, pose: motion.pose(p, ctx, now), x: m.motion.aheadX(p, l), y: m.motion.aheadY(p, l) }, ctx, now, 1);
+        return [[...J.pelvis], [...J.head]];
+      }));
+    };
+    for (let i = 0; i < 20; i++) frame(0);
+    m.engine.command(state, { type: "snap" });
+    assert.equal(state.phase, "live");
+    frame(lead);
+    for (let i = 0; i < 15; i++) {
+      m.engine.step(state);
+      frame(lead);
+    }
+    return rows;
+  };
+  const apart = (a, b) => Math.max(...a.map((v, i) => dist(v, b[i])));
+  const [sliver, usual] = [snapped(1e-9), snapped(0.002)];
+  const off = Math.max(...sliver.map((row, i) => apart(row, usual[i])));
+  assert.ok(off < 0.05, `after a sliver of a first step a player is ${off.toFixed(2)} yd from where he should be`);
+
+  // At a fifth of full speed on a 144 Hz screen, a defender reverses.
+  const h = 0.2 / 144;
+  const cut = 400;
+  const reversed = (steps = {}) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, auto: true });
+    m.engine.command(state, { type: "snap" });
+    m.engine.step(state);
+    const p = state.byId.d_FS;
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    [p.x, p.y, p.facing, p.down] = [26, 60, -Math.PI / 2, 0];
+    const made = [];
+    let pts;
+    for (let i = 0; i <= cut + 30; i++) {
+      [p.vx, p.vy] = [0, i < cut ? -6 : 3];
+      const playDt = steps[i] ?? h;
+      p.y += p.vy * playDt;
+      const ctx = { state, snap: i === 0, playDt };
+      const pose = { ...motion.pose(p, ctx, i / 144), face: -Math.PI / 2 };
+      const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, i / 144, 1);
+      made[i] = captured.made(p.id);
+      pts = [J.pelvis, J.head, J.arms[0].hand, J.arms[1].hand, J.legs[0].knee, J.legs[1].knee].map((v) => [v[0] - p.x, v[1] - p.y, v[2]]);
+    }
+    assert.notEqual(made[cut], made[cut - 1], "reversing changes his stride");
+    return pts;
+  };
+  const even = reversed();
+  // (A crossfade begun on a held frame carries no speed.)
+  const carried = apart(even, reversed({ [cut]: 0 }));
+  assert.ok(carried > 0.02, `in slow motion the crossfade carries ${carried.toFixed(3)} yd of his speed`);
+  for (const at of [cut, cut - 1]) {
+    const d = apart(even, reversed({ [at]: 1e-8 }));
+    assert.ok(d < 0.02, `a sliver of a step ${cut - at} frames before a crossfade moves him ${d.toFixed(3)} yd`);
+  }
+});

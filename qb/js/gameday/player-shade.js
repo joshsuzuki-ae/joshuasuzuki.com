@@ -41,6 +41,12 @@ varying vec3 vTrim;
 float plWrap = 0.0;
 float plSpec = 1.0;
 float plBand(float x, float c, float w, float s) { return 1.0 - smoothstep(w, w + s, abs(x - c)); }
+// A strip of trim w either side of where d is 0, drawn to a point as
+// w goes to 0.
+float plStrip(float d, float w, float least) {
+  float aa = max(fwidth(d), least);
+  return (1.0 - smoothstep(w - aa, w + aa, abs(d))) * smoothstep(0.0, aa * 2.0, w);
+}
 float plBox(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
 // Soft cloth folds: warped ridges running across the body.
 float plFold(vec3 p, float f) {
@@ -80,10 +86,12 @@ bool plBanded = false;
     float padShade = smoothstep(-0.01, 0.015, under) * (1.0 - smoothstep(0.0, 0.13, under));
     plAo *= 1.0 - 0.36 * padShade * trunk;
     plAo *= 1.0 - 0.14 * smoothstep(-0.01, 0.015, under) * (1.0 - smoothstep(0.0, 0.24, under)) * trunk;
-    // A panel of the trim down each flank, under the arm.
-    float flank = abs(plP.x + 0.03 + 0.1 * (plP.z - 1.2));
-    float faa = max(fwidth(flank), 0.003);
-    float panel = (1.0 - smoothstep(0.028 - faa, 0.028 + faa, flank)) * smoothstep(0.1, 0.12, plAy) * (1.0 - smoothstep(1.36, 1.42, plP.z)) * trunk;
+    // A panel of the trim up each flank. It narrows to a point under the
+    // pads, short of where the chest flares out to the armpit and the
+    // cloth stretches.
+    float flank = plP.x + 0.012 + 0.08 * (plP.z - 1.2);
+    float panelW = 0.019 * (1.0 - 0.25 * smoothstep(1.2, 1.29, plP.z)) * clamp((1.34 - plP.z) / 0.06, 0.0, 1.0);
+    float panel = plStrip(flank, panelW, 0.0025) * smoothstep(0.1, 0.12, plAy) * (1.0 - smoothstep(0.2, 0.22, plAy));
     alb = mix(alb, vTrim, panel);
     plH += 0.014 * (1.0 - smoothstep(-0.015, 0.015, under)) * trunk;
     // The cap of the pad over the shoulder.
@@ -132,10 +140,10 @@ bool plBanded = false;
       plH += 0.003 * f * crease * plNear;
       plAo *= 1.0 - 0.14 * crease * smoothstep(0.2, -0.9, f) * plMid;
     }
-    // A stripe down the outside seam.
-    float seam = abs(ang - 1.62) * 0.09;
-    float aa = max(fwidth(seam), 0.002);
-    float stripe = (1.0 - smoothstep(0.018 - aa, 0.018 + aa, seam)) * smoothstep(0.12, 0.16, plAy);
+    // A stripe down the outside seam, tapering out below the hip crease
+    // so that it stays on the thigh when he crouches.
+    float seam = (ang - 1.62) * 0.09;
+    float stripe = plStrip(seam, 0.018 * clamp((0.95 - plP.z) / 0.11, 0.0, 1.0), 0.002) * smoothstep(0.12, 0.16, plAy);
     alb = mix(alb, vTrim, stripe);
   } else if (plZone == 1.0) {
     rough = 0.92; plWrap = 0.3; plSpec = 0.4; plSheen = 0.4;
