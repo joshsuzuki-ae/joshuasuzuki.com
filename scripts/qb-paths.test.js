@@ -11,6 +11,8 @@ import { KNOBS as TEST_KNOBS } from "../qb/js/sim/knobs.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
 import { createScaler } from "../qb/js/gameday/policy.js";
 import * as sheet from "../qb/js/ui/qb1-sheet.js";
+import { SITUATIONS as ALL_SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
+import { applyPlay, applyTry } from "../qb/js/sim/series.js";
 import * as sitUi from "../qb/js/ui/situations-ui.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -654,4 +656,47 @@ test("QB1's quality scaler judges frames against the screen's own pace", () => {
   assert.equal(run(33.3, 16.7), 3, "30 fps on a 60 Hz screen still steps down");
   assert.equal(run(33.3, 0), 3);
   assert.equal(run(66.7, 33.3), 3, "missed frames on a 30 Hz screen still step down");
+});
+
+test("Situations UI: the goal on a try after a touchdown is about the try", async () => {
+  const tie = { need: "td+2", category: "two-minute", goal: { kind: "tie_or_win" } };
+  const win = { ...tie, goal: { kind: "win" } };
+  const at = (margin, clock = 50) => ({ quarter: 4, clock, us: 30 + margin, them: 30, pendingTry: { atClock: clock } });
+  const pill = (sit, margin, two = false, clock = 50) => sitUi.needNow(sit, at(margin, clock), two).text;
+  const cases = [
+    [tie, 3, "Up 3"], [tie, 0, "Need 1 to lead"], [tie, -1, "Need 1 to tie"], [tie, -2, "Need 2 to tie"],
+    [tie, -3, "Then need FG"], [tie, -5, "Then need FG"], [tie, -6, "Then need TD"], [tie, -9, "Then TD + 2"],
+    [tie, -10, "Then 2 scores"], [tie, -18, "Then 3 scores"],
+    [win, 1, "Up 1"], [win, 0, "Need 1 to lead"], [win, -1, "Need 2 to lead"], [win, -2, "Then need FG"], [win, -8, "Then TD + 2"],
+  ];
+  for (const [sit, margin, text] of cases) assert.equal(pill(sit, margin), text, `${sit.goal.kind} ${margin}`);
+  assert.equal(pill(tie, -5, false, 600), "Then need TD", "early on the extra point is the suggestion");
+  assert.equal(pill(tie, -2, true), "Convert to tie");
+  assert.equal(pill(tie, -1, true), "Convert to lead");
+  assert.equal(pill(tie, -5, true, 600), "Then need FG");
+  const half = { need: "td", category: "two-minute", start: { us: 10, them: 10 }, goal: { kind: "score_half", targetPoints: 6 } };
+  const halfPill = (them) => sitUi.needNow(half, { quarter: 2, clock: 30, us: 16, them, pendingTry: {} }).text;
+  assert.deepEqual([halfPill(10), halfPill(18), halfPill(20)], ["Target met", "Need 2 more", "Then need FG"]);
+
+  // Every shipped situation that offers a try, through the real series.
+  let tried = 0;
+  for (const sit of ALL_SITUATIONS.filter((x) => x.goal.tryChoice)) {
+    const sg = startSituation(sit);
+    const s = sg.series;
+    s.clock = Math.max(s.clock, 30);
+    applyPlay(s, { kind: "complete", yards: 100 - s.los, td: true, t: 4 }, { playTime: 6 });
+    assert.ok(s.pendingTry, sit.id);
+    tried++;
+    const game = { situation: sit, sitGame: sg, snaps: [], stats: {} };
+    await withDom(() => {
+      const shown = () => sitUi.situationSideCard(game, { compact: true }).all().find((x) => x.className.includes("sit-pill")).text();
+      assert.match(shown(), /^(Up \d+|Need [12] to (tie|lead)|Then )/, sit.id);
+      game.pendingTwoPt = true;
+      assert.match(shown(), /^(Up \d+|Convert to (tie|lead)|Then )/, sit.id);
+      game.pendingTwoPt = false;
+      applyTry(s, "two", null, { kind: "complete", yards: 2, td: true });
+      assert.doesNotMatch(shown(), /^(Need [12]|Convert|Then) /, sit.id);
+    });
+  }
+  assert.ok(tried > 0);
 });

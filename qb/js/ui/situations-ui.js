@@ -13,10 +13,42 @@ const NEED_LABEL = {
   "two-scores": "Two scores",
 };
 
+// What one more drive has to bring, from the points still short of the goal.
+const leftAfter = (short) => (short > 16 ? "Then 3 scores" : short > 8 ? "Then 2 scores" : short === 8 ? "Then TD + 2" : short > 3 ? "Then need TD" : "Then need FG");
+
+// On a try after a touchdown: what the try itself can settle, or else what
+// is left for a later drive once the suggested (or chosen) try is good.
+function needOnTry(sit, s, goingForTwo) {
+  const goal = sit.goal || {};
+  const margin = s.us - s.them;
+  const kind = sit.category === "run-out" ? "two-minute" : sit.category;
+  const pts = goingForTwo || wantsTwo(s) ? 2 : 1;
+  if (goal.kind === "score_half") {
+    const from = sit.start || { us: s.us - (s.points || 6), them: s.them };
+    const scored = s.us - from.us;
+    const allowed = s.them - from.them;
+    const short = Math.max(goal.targetPoints ?? 3, allowed) - scored;
+    if (short <= 0) return { text: "Target met", kind: "run-out" };
+    if (short <= 2) return { text: goingForTwo ? "Convert it" : `Need ${short} more`, kind: "two-minute" };
+    return { text: leftAfter(short - pts), kind: "two-minute" };
+  }
+  if (margin > 0) return { text: `Up ${margin}`, kind: "run-out" };
+  const tieIsEnough = goal.kind === "tie_or_win";
+  const short = margin === 0 ? 1 : (tieIsEnough ? 0 : 1) - margin;
+  if (short <= 2) {
+    const n = goingForTwo ? 2 : short;
+    return { text: `${goingForTwo ? "Convert" : `Need ${n}`} to ${margin + n === 0 ? "tie" : "lead"}`, kind };
+  }
+  const left = short - pts;
+  return { text: leftAfter(left), kind: left > 8 ? "comeback" : kind };
+}
+
 // What he needs now, from the score and the clock as they stand.
-export function needNow(sit, s) {
+// goingForTwo: the live two-point try is under way.
+export function needNow(sit, s, goingForTwo = false) {
   const start = { text: NEED_LABEL[sit.need] || sit.need, kind: sit.category };
   if (!s || !Number.isFinite(s.us) || !Number.isFinite(s.them)) return start;
+  if (s.pendingTry) return needOnTry(sit, s, goingForTwo);
   const margin = s.us - s.them;
   const regime = clockRegime({ ...s, over: null }, sit.goal);
   if (s.quarter === 2 && regime.mode === "hurry") return { text: NEED_LABEL[regime.need], kind: "two-minute" };
@@ -150,7 +182,7 @@ export function situationSideCard(game, { compact = false } = {}) {
   const s = sg.series;
   const grade = gameGrade(game);
   const stats = game.stats;
-  const need = needNow(sit, s);
+  const need = needNow(sit, s, !!game.pendingTwoPt);
   const pill = h("span", { class: `sit-pill sit-${need.kind}`, text: need.text });
   const metaRow = s
     ? h(
