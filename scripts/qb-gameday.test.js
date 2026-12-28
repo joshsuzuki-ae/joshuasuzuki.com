@@ -3045,3 +3045,71 @@ test("scene gainMark overlay is strictly opt-in for First Person and draws upwar
   }
 });
 
+test("createMotion keeps pre-snap motion man and defender follower facing across the line without twirling", async () => {
+  const m = await load();
+  const { angleDiff } = await js("sim/geom.js");
+  const deg = (r) => (r * 180) / Math.PI;
+  const cases = [
+    { mt: "shift", formation: "gunDoubles", dir: -1, ballX: 20.0, coverage: "cover1" },
+    { mt: "orbit", formation: "gunTrips", dir: 1, ballX: 33.33, coverage: "cover1" },
+    { mt: "across", formation: "gunTrips", dir: 1, ballX: 33.33, coverage: "cover1" },
+    { mt: "return", formation: "gunEmpty", dir: 1, ballX: 33.33, coverage: "cover1" },
+    { mt: "return", formation: "gunSplit21", dir: 1, ballX: 26.67, coverage: "cover0" },
+    { mt: "jet", formation: "gunTrips", dir: 1, ballX: 33.33, coverage: "cover3" },
+  ];
+
+  for (const c of cases) {
+    const s = m.engine.createSnap(snapSetup(m, {
+      seed: 42, los: 35, ballX: c.ballX, dir: c.dir, formation: c.formation,
+      concept: "smash", kill: "stick", coverage: c.coverage, motion: { type: c.mt },
+    }));
+    const mm = s.byId[s.motionMan];
+    assert.ok(mm, `${c.mt}/${c.formation} has a motion man`);
+    const gm = m.motion.createMotion();
+    m.engine.command(s, { type: "motion" });
+    const f = s.motion.followerId ? s.byId[s.motion.followerId] : null;
+    let gPrev = gm.pose(mm, { state: s, snap: true }, 0).face;
+    let gNet = 0;
+    let gMaxStep = 0;
+    let fPrev = f ? gm.pose(f, { state: s, snap: true }, 0).face : 0;
+    let fNet = 0;
+
+    for (let t = 0; t < 450; t++) {
+      const active = !s.motion.done;
+      m.engine.step(s, m.engine.DT);
+      const now = (t + 1) * m.engine.DT;
+      const gf = gm.pose(mm, { state: s, snap: false }, now).face;
+      const gd = angleDiff(gPrev, gf);
+      gNet += gd;
+      gMaxStep = Math.max(gMaxStep, Math.abs(gd));
+      gPrev = gf;
+      if (c.mt !== "orbit") {
+        assert.ok(
+          Math.abs(angleDiff(gf, -Math.PI / 2)) >= 0.35,
+          `${c.mt}/${c.formation} gameday pose turned back to line at tick ${t} (face=${deg(gf).toFixed(1)} deg)`
+        );
+      }
+      if (f) {
+        const ff = gm.pose(f, { state: s, snap: false }, now).face;
+        const fd = angleDiff(fPrev, ff);
+        if (active) {
+          fNet += fd;
+          assert.ok(
+            Math.abs(angleDiff(ff, Math.PI / 2)) >= 0.35,
+            `${c.mt}/${c.formation} gameday follower ${f.role} turned back to offense at tick ${t} (face=${deg(ff).toFixed(1)} deg)`
+          );
+        }
+        fPrev = ff;
+      }
+      if (s.motion.done) break;
+    }
+
+    assert.ok(s.motion.done, `${c.mt}/${c.formation} completed`);
+    assert.ok(Math.abs(deg(gNet)) <= 5, `${c.mt}/${c.formation} gameday net yaw ${deg(gNet).toFixed(1)} deg`);
+    assert.ok(deg(gMaxStep) <= 15, `${c.mt}/${c.formation} gameday single-tick jump ${deg(gMaxStep).toFixed(1)} deg`);
+    if (f) {
+      assert.ok(Math.abs(deg(fNet)) <= 180, `${c.mt}/${c.formation} gameday follower net yaw ${deg(fNet).toFixed(1)} deg`);
+    }
+  }
+});
+
