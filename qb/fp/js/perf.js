@@ -46,21 +46,43 @@ export function createMeter(size = 600) {
 // Steps the quality down a level when frames run long and tries a level back
 // up after a calm stretch, waiting longer each time a step up doesn't hold.
 // `levels` is how many there are (0 is the best).
+//
+// A slower frame rate is not always the picture's cost: a battery saver or a
+// 30 Hz screen holds every frame at the same length. So a descent is a trial.
+// When its steps have not made frames shorter, they are taken back and the
+// rate seen becomes the target (`cap`), down to about 30 fps. Below that the
+// descent goes on.
+const SLOWEST_CAP = 36; // ms: the longest frame gap accepted as a cap
+const TRIAL = { steps: 3, gain: 0.92, settle: 150, span: 600 };
+const RAISE_WAIT = 5000;
+const RAISE_NEXT = 2000;
+
 export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 6 } = {}) {
+  let trial = null; // { from, gap, steps, t, sum, n }
+  let freeFor = 0;
+  let longRun = 0;
+  let warm = 0;
+  let quick = false; // climbing back after a slowdown that has passed
   const g = {
     level: start,
     enabled,
     refresh: 16.7,
+    cap: 0,
     ema: 16.7,
     slowFor: 0,
     calmFor: 0,
-    wait: 8000,
+    wait: RAISE_WAIT,
     sinceRaise: Infinity,
     seen: 0,
     prev: 16.7,
     // One frame: `gapMs` since the last one. Returns true when the level changed.
     tick(gapMs) {
-      if (gapMs > 250 || gapMs <= 0) return false; // tab switches aren't frames
+      if (gapMs <= 0) return false;
+      // One long gap is a tab switch or a hitch; several in a row are a crawl.
+      if (gapMs > 250) {
+        longRun = gapMs < 2000 ? longRun + 1 : 0;
+        if (longRun < 4) return false;
+      } else longRun = 0;
       // The display's refresh interval: the shortest pair of gaps seen lately
       // (a pair, so one early frame doesn't count).
       g.seen += 1;
@@ -69,23 +91,70 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
       if (pair > 4 && pair < g.refresh) g.refresh = pair;
       else if (g.seen % 240 === 0) g.refresh = Math.min(16.7, g.refresh * 1.06);
       // The first frames compile shaders and warm the JIT: not a verdict.
-      if (!g.enabled || g.seen < 45) return false;
+      if (!g.enabled) {
+        trial = null;
+        return false;
+      }
+      if (g.seen < 45 && (warm += gapMs) < 1000) {
+        g.ema = g.seen === 1 ? gapMs : g.ema * 0.9 + gapMs * 0.1;
+        return false;
+      }
+      // The hold on the frame rate is off once frames come clearly faster.
+      if (g.cap) {
+        freeFor = gapMs < g.cap * 0.8 ? freeFor + gapMs : 0;
+        if (freeFor > 1000) {
+          g.cap = 0;
+          freeFor = 0;
+        }
+      }
       // Hold the display's rate at the sharper settings; below them, 60 fps
       // is the target.
-      const budget = g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7;
+      const budget = Math.max(g.cap, g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7);
       g.ema = g.ema * 0.9 + gapMs * 0.1;
       g.sinceRaise += gapMs;
+      if (trial) {
+        trial.t += gapMs;
+        if (trial.t > TRIAL.settle) {
+          trial.sum += gapMs;
+          trial.n += 1;
+        }
+        if (trial.t < TRIAL.settle + TRIAL.span) return false;
+        const now = trial.sum / trial.n;
+        if (now < trial.gap * TRIAL.gain) {
+          trial = null; // it helped: carry on from here
+          g.ema = now;
+        } else if (trial.steps < TRIAL.steps && g.level < levels - 1) {
+          Object.assign(trial, { steps: trial.steps + 1, t: 0, sum: 0, n: 0 });
+          g.level += 1;
+          g.ema = budget;
+          return true;
+        } else if (now <= SLOWEST_CAP) {
+          g.level = trial.from;
+          g.cap = Math.max(now, trial.gap);
+          trial = null;
+          g.ema = g.cap;
+          g.slowFor = g.calmFor = 0;
+          return true;
+        } else {
+          trial = null;
+          g.ema = now;
+        }
+      }
       g.slowFor = g.ema > budget * 1.2 ? g.slowFor + gapMs : 0;
       g.calmFor = g.ema < budget * 1.08 ? g.calmFor + gapMs : 0;
-      if (g.slowFor > 500 && g.level < levels - 1) {
+      if (g.slowFor > (g.ema > 70 ? 300 : 500) && g.level < levels - 1) {
         if (g.sinceRaise < 4000) g.wait = Math.min(g.wait * 2, 120000);
-        g.level += 1;
+        quick = false;
+        const far = g.ema > 70;
+        if (!far && g.ema <= SLOWEST_CAP * 1.05) trial = { from: g.level, gap: g.ema, steps: 1, t: 0, sum: 0, n: 0 };
+        g.level = Math.min(levels - 1, g.level + (far ? 2 : 1));
         g.slowFor = 0;
         g.calmFor = 0;
         g.ema = budget;
         return true;
       }
-      if (g.calmFor > g.wait && g.level > floor) {
+      if (g.calmFor > (quick ? RAISE_NEXT : g.wait) && g.level > floor) {
+        quick = g.wait === RAISE_WAIT;
         g.level -= 1;
         g.calmFor = 0;
         g.sinceRaise = 0;

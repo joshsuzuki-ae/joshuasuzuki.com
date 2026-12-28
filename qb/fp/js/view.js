@@ -3,7 +3,7 @@
 // the snap, then wherever the engine's eyes go through the progression, then
 // after the ball. No DOM or WebGL here, so it runs under node for tests.
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
-import { FORMATIONS } from "../../js/sim/offense.js";
+import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -247,6 +247,7 @@ function goal(view, s, ctx, out) {
   out.fov = FOV.line;
   out.k = ctx.mouseLook ? 28 : 10;
   const under = snapDuration(s) <= SNAP_TIME.center;
+  const upright = ctx.frame ? uprightness(ctx.aspect) : 0;
   if (s.phase === "presnap") {
     if (under && Number.isFinite(s.los)) {
       const approach = smooth((out.y - (s.los - 6)) / (6 - UC_BACK));
@@ -256,6 +257,7 @@ function goal(view, s, ctx, out) {
       }
       if (out.y > s.los - UC_BACK) out.y = s.los - UC_BACK;
     }
+    out.pitch += UPRIGHT_FRAME.line * upright;
     return out;
   }
 
@@ -274,6 +276,7 @@ function goal(view, s, ctx, out) {
     if (!view.snapped && view.fov > FOV.live) out.fov = Math.min(view.fov, out.fov);
   }
   out.z += deepBallRise(s, ctx.deadFor);
+  if (ctx.lift) out.z += ctx.lift;
   let tx = null;
   let ty = 0;
   let tz = 1.2;
@@ -327,8 +330,11 @@ function goal(view, s, ctx, out) {
     return out;
   }
   if (s.qbRunner && s.phase === "live") {
-    // Running: he looks where he's going.
-    out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
+    // Steered by the player, the keys keep to the field, so the view holds
+    // downfield: forward stays up the screen and left stays left.
+    // Otherwise he looks where he's going.
+    if (s.steered && s.t >= s.steered.since) out.yaw = DOWNFIELD;
+    else out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
     out.pitch = -0.08;
     out.k = 6;
     return out;
@@ -468,7 +474,65 @@ export function skyFrame(aspect) {
   return { back: reach * Math.cos(rise), height, ahead: height / Math.tan(rise - drop), fov: (2 * Math.atan(SKY_LENS * lens)) / DEG, wider };
 }
 
+// The replay of a finished play on an upright screen. The whole width of the
+// field leaves the men specks there, so this camera frames the width the play
+// used (`half` yards either side at the least and most) and drifts after the ball.
+export const FILM = Object.freeze({ least: 11, most: 14, fov: 60, rise: 0.9, below: 0.3, follow: 0.7 });
+
+// The part of the field a recorded play used, from the flow's frames: each
+// holds seven numbers a man (x and y first) and ends with the ball's x, y, z,
+// whether it is in the air, and the phase (0 live, 1 air, 2 after the catch, 3 dead).
+export function playFootprint(frames, los, ballX) {
+  if (!frames || !frames.length) return null;
+  let x0 = ballX - 4;
+  let x1 = ballX + 4;
+  let y0 = los - 6;
+  let y1 = los + 10;
+  let release = null;
+  let arrive = null;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const o = f.length - 5;
+    const x = f[o];
+    const y = f[o + 1];
+    const phase = f[o + 4];
+    if (phase === 1 && release === null) release = i;
+    if (release !== null && arrive === null && phase > 1) arrive = i;
+    if (!(x > -2 && x < FIELD_WIDTH + 2) || !Number.isFinite(y) || (x === 0 && y === 0)) continue;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  return { x: (x0 + x1) / 2, half: (x1 - x0) / 2 + 6, y0, y1, release, arrive, caught: arrive !== null && frames[arrive][frames[arrive].length - 1] === 2 };
+}
+
+function filmGoal(s, ctx, out) {
+  const fp = ctx.film;
+  const aspect = ctx.aspect;
+  const lens = Math.tan((FILM.fov * DEG) / 2);
+  const half = clamp(fp.half, FILM.least, FILM.most);
+  const reach = half / (lens * aspect);
+  const c = s.carrier && s.byId && s.byId[s.carrier];
+  const bx = c ? c.x : s.ball && Number.isFinite(s.ball.x) ? s.ball.x : fp.x;
+  const by = c ? c.y : s.ball && Number.isFinite(s.ball.y) ? s.ball.y : s.los;
+  const spare = Math.max(0, fp.half - half);
+  const x = clamp(fp.x + clamp((bx - fp.x) * FILM.follow, -spare - 2, spare + 2), Math.min(CENTER_X, half - 3), Math.max(CENTER_X, FIELD_WIDTH - half + 3));
+  const focusY = clamp(Math.max(s.los + 5, by + 2), s.los, Math.max(s.los + 5, 104));
+  out.x = x;
+  out.y = focusY - reach * Math.cos(FILM.rise);
+  out.z = reach * Math.sin(FILM.rise);
+  out.yaw = DOWNFIELD;
+  // The play sits a little over the middle, clear of the result slab.
+  out.pitch = -(FILM.rise + Math.atan(FILM.below * lens));
+  out.roll = 0;
+  out.fov = FILM.fov;
+  out.k = 5;
+  return out;
+}
+
 function skyGoal(s, ctx, out) {
+  if (ctx.film && ctx.aspect > 0 && ctx.aspect < 0.9) return filmGoal(s, ctx, out);
   const f = skyFrame(ctx.aspect);
   const carrier = s.carrier && s.byId && s.byId[s.carrier];
   const ballY =
@@ -493,6 +557,8 @@ function skyGoal(s, ctx, out) {
   out.z = f.height;
   out.yaw = DOWNFIELD;
   out.pitch = clamp(Math.atan2(-out.z, Math.max(14, targetY - camY)), f.wider > 1 ? -1.1 : -0.78, -0.44);
+  // Room under the backfield for the result slab: `ctx.under` is the share of the picture's height it covers.
+  if (ctx.under > 0) out.pitch -= Math.atan(clamp((ctx.under - 0.08) * 1.3, 0, 0.32) * Math.tan((f.fov * DEG) / 2));
   out.roll = 0;
   out.fov = f.fov;
   out.k = 6;
@@ -978,7 +1044,8 @@ export function huddleSpot(s, p) {
 // kicks (FG, PAT, punt, kickoff, onside) and the opponent's possession.
 export function sidelineCamera(road, los = 50, out = {}) {
   const x = road ? FIELD_WIDTH + 2.4 : -2.4;
-  const y = clamp(los - 12, 24, 62);
+  // Ahead of the chain crew and the down marker, which stand along this sideline from the line to the sticks.
+  const y = clamp(los + 14, 24, 62);
   const z = 2.05;
   const tx = CENTER_X;
   const ty = 140;
@@ -1103,9 +1170,11 @@ export function replayViewState(s, tape, overlay = null) {
       ? true
       : s.optionKeep
         ? !!scramble
-        : tucked
+        : s.crossedAt !== undefined
+          ? t >= s.crossedAt
+          : tucked
           ? s.qb.y > s.los + 0.25
-          : s.qb.y > s.los + 0.5
+          : s.qb.y > s.los + 0.3
   );
   const patch = { phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
   const ballPatch = { state: ball };
@@ -1208,3 +1277,185 @@ export function restoreNearLens(shifts) {
   for (let i = 0; i < shifts.length; i++) shifts[i][0].x = shifts[i][1];
 }
 
+
+// ------------------------------------------------------------ mouse look
+
+// Free mouse look keeps the head tied to where the pointer is across the
+// picture, with three allowances so that pressing things doesn't drag it:
+// - The strip along the bottom where the buttons are, and a move down toward
+//   it, leave the head where it was.
+// - After any hold (that strip, the scramble choice, a menu) the pointer picks
+//   the head up where it is, and both edges still reach as far as he can turn.
+// - Up and down barely nod him, and not at all through the middle of the picture.
+export const MOUSE_LOOK = Object.freeze({ band: 0.74, approach: 0.3, steady: 0.3, nod: 0.12, steepest: 2.6, settle: 24 });
+
+export function createMouseLook() {
+  return { ax: 0, ayaw: 0, held: false, nx: 0, ny: 0, down: 0 };
+}
+
+// The yaw for a pointer `nx` across (-1 left to 1 right), through the anchor.
+export function mouseYaw(m, nx) {
+  const x = clamp(nx, -1, 1);
+  if (x >= m.ax) {
+    const span = 1 - m.ax;
+    const drop = Math.min(m.ayaw + LOOK_LIMIT, MOUSE_LOOK.steepest * span);
+    return span > 1e-6 ? m.ayaw - (drop * (x - m.ax)) / span : m.ayaw;
+  }
+  const span = 1 + m.ax;
+  const rise = Math.min(LOOK_LIMIT - m.ayaw, MOUSE_LOOK.steepest * span);
+  return span > 1e-6 ? m.ayaw + (rise * (m.ax - x)) / span : m.ayaw;
+}
+
+export function mousePitch(ny) {
+  const k = clamp((Math.abs(ny) - MOUSE_LOOK.steady) / (1 - MOUSE_LOOK.steady), 0, 1);
+  return -Math.sign(ny) * MOUSE_LOOK.nod * k || 0;
+}
+
+// Pin the mapping so that the pointer at `nx` means `yaw`.
+export function anchorMouseLook(m, nx, yaw) {
+  m.ax = clamp(nx, -0.98, 0.98);
+  m.ayaw = clamp(yaw, -LOOK_LIMIT, LOOK_LIMIT);
+  if (Math.abs(m.ayaw + m.ax * LOOK_LIMIT) < 0.01) m.ax = m.ayaw = 0;
+  m.held = false;
+  m.down = 0;
+  return m;
+}
+
+// One pointer move over the field. `dx`, `dy` in pixels. Returns true when the
+// move steers the head (and `look` is updated), false when it holds it.
+export function moveMouseLook(m, look, nx, ny, dx, dy, { nearTarget = false } = {}) {
+  m.nx = nx;
+  m.ny = ny;
+  if (!nearTarget) {
+    if (ny > MOUSE_LOOK.band) {
+      m.held = true;
+      return false;
+    }
+    // Heading down for the buttons: the way there crosses the field.
+    if (ny > MOUSE_LOOK.approach && dy > 0 && dy > Math.abs(dx) * 0.7) {
+      m.down += dy;
+      if (m.down > MOUSE_LOOK.settle) m.held = true;
+      if (m.held) return false;
+    } else if (ny <= MOUSE_LOOK.approach || dy < 0 || Math.abs(dx) > Math.abs(dy) * 1.5) {
+      m.down = 0;
+    } else if (m.held) return false;
+  }
+  if (m.held) anchorMouseLook(m, nx, look.yaw);
+  look.yaw = clamp(mouseYaw(m, nx), -LOOK_LIMIT, LOOK_LIMIT);
+  look.pitch = mousePitch(ny);
+  // Back at an edge that reaches its limit, the plain mapping is restored.
+  if ((m.ax || m.ayaw) && Math.abs(look.yaw) >= LOOK_LIMIT - 1e-6 && Math.abs(nx) > 0.97) m.ax = m.ayaw = 0;
+  return true;
+}
+
+// ------------------------------------------------------------ where a snap opens
+
+// 0 on a square or wide picture, 1 on a phone held upright.
+export function uprightness(aspect) {
+  return aspect > 0 ? clamp((0.95 - aspect) / 0.4, 0, 1) : 0;
+}
+
+// Radians added to his pitch on an upright screen: less sky at the line.
+export const UPRIGHT_FRAME = { line: -0.12 };
+
+// Half the width of what he sees in the pocket, in radians.
+export function halfAcross(aspect) {
+  const a = aspect > 0 ? aspect : 16 / 9;
+  return Math.atan(Math.tan((lensFor(FOV.live, a) * DEG) / 2) * a);
+}
+
+// The point `far` yards along a man's route.
+function alongRoute(p, far) {
+  let x = p.x;
+  let y = p.y;
+  const pts = (p.route && p.route.pts) || [];
+  for (let i = (p.route && p.route.idx) || 0; i < pts.length && far > 0; i++) {
+    const d = Math.hypot(pts[i].x - x, pts[i].y - y);
+    if (d >= far) return { x: x + ((pts[i].x - x) * far) / d, y: y + ((pts[i].y - y) * far) / d };
+    far -= d;
+    x = pts[i].x;
+    y = pts[i].y;
+  }
+  return { x, y };
+}
+
+// Which way a snap opens (radians off downfield), from the play's own
+// progression and nothing else. On an upright screen: the look that keeps the
+// first read and the most of the others in view (`was`, the look it had a
+// moment ago, holds it steady). On a wide one only a run-pass option or a
+// screen to one side turns him, partway.
+export function openingYaw(s, aspect, ahead = 7, was = null) {
+  if (!s || !s.reads || !s.reads.length || !s.qb || s.noPass) return 0;
+  const men = s.reads.map((r) => s.byId[r.id]).filter((p) => p && eligible(s, p));
+  if (!men.length) return 0;
+  const fromY = was == null ? Math.min(s.qb.y, s.los - 6.5) : Math.min(s.qb.y, s.los - 6);
+  const bearing = (p) => {
+    const q = alongRoute(p, ahead);
+    return angleDiff(DOWNFIELD, Math.atan2(Math.max(fromY + 5, q.y) - fromY, q.x - s.qb.x));
+  };
+  const half = halfAcross(aspect);
+  const a = bearing(men[0]);
+  if (uprightness(aspect) > 0.5) {
+    const all = men.map(bearing);
+    const reach = half * 0.72;
+    let want = a;
+    let top = -1;
+    for (const other of was == null ? all : [was, ...all]) {
+      for (const c of [(a + other) / 2, a, other]) {
+        if (Math.abs(c - a) > reach) continue;
+        const held = all.reduce((t, v, i) => t + (Math.abs(v - c) <= reach ? 1 + (i < 2 ? 0.6 : 0) : 0), 0) - Math.abs(c) * 0.2 - (was == null ? 0 : Math.abs(c - was) * 1.5);
+        if (held > top + 1e-6) {
+          top = held;
+          want = c;
+        }
+      }
+    }
+    return Math.abs(want) < 0.1 ? 0 : clamp(want, -1.1, 1.1);
+  }
+  const c = CONCEPTS[s.concept];
+  const quick = (s.drop && s.drop.rpo) || (c && c.family === "screen");
+  if (!quick) return 0;
+  // Judged where they line up, or where a back's screen takes him.
+  const all = men.map((p) => (Math.abs(p.x - s.qb.x) > 3 ? angleDiff(DOWNFIELD, Math.atan2(Math.max(fromY + 6, p.y + 2) - fromY, p.x - s.qb.x)) : bearing(p)));
+  const widest = all.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0);
+  if (Math.abs(widest) < half * 0.6 || !all.every((v) => Math.sign(v) === Math.sign(widest))) return 0;
+  return clamp(widest * 0.45, -0.45, 0.45);
+}
+
+// Getting out of the pocket on an upright screen, his head comes round that way.
+export const escapeYaw = (dir) => (dir ? -Math.sign(dir) * 0.55 : 0);
+
+// ------------------------------------------------------------ after the whistle
+
+// Whether a nearer body stands between the camera and the man with the ball.
+export function carrierBlocked(s, cam) {
+  const c = s && s.carrier && s.byId && s.byId[s.carrier];
+  if (!c || c === s.qb) return false;
+  const dx = c.x - cam.x;
+  const dy = c.y - cam.y;
+  const far = Math.hypot(dx, dy);
+  if (far < 4) return false;
+  for (const list of [s.offense, s.defense]) {
+    for (const p of list) {
+      if (p === c || p === s.qb) continue;
+      const along = ((p.x - cam.x) * dx + (p.y - cam.y) * dy) / far;
+      if (along < 1.3 || along > far - 2.5) continue;
+      if (Math.abs((p.x - cam.x) * dy - (p.y - cam.y) * dx) / far < 0.45) return true;
+    }
+  }
+  return false;
+}
+
+// Pressure from straight ahead is felt on both edges.
+export const frontalRush = (view, bearing) => Math.abs(angleDiff(view.yaw, bearing)) < 0.35;
+
+// A thrown ball is drawn half again its size so it can be followed. It grows
+// into that over the first part of its flight and is true size again as it arrives.
+export function flightScale(s, ahead = 0) {
+  const b = s && s.ball;
+  if (!b || b.state !== "air") return 1;
+  if (!(b.T > 0) || !Number.isFinite(b.releaseT)) return 1.5;
+  const t = s.t + ahead - b.releaseT;
+  const ramp = Math.min(0.25, b.T / 3);
+  return 1 + 0.5 * smooth(t / ramp) * smooth((b.T - t) / ramp);
+}

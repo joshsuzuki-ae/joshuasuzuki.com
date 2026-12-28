@@ -41,6 +41,7 @@ export function createPicture(canvas, { antialias = true, small = false, sidelin
     stats: () => world.stats(),
     retryPlayers: () => world.retryPlayers(),
     onLost: (fn) => world.onLost(fn),
+    dispose: () => world.dispose(),
     get size() {
       return size;
     },

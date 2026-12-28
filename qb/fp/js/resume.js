@@ -6,6 +6,7 @@ function cleanSnap(sn) {
   if (!sn || !sn.grade || !sn.result) return null;
   return {
     concept: sn.concept || "",
+    ...(sn.called ? { called: String(sn.called) } : {}),
     coverage: sn.coverage || sn.grade.coverage || "",
     firstDown: !!sn.firstDown,
     result: {
