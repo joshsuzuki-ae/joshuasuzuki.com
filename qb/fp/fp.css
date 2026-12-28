@@ -650,13 +650,11 @@ body.fp {
   background: var(--accent-2);
 }
 
+/* (Size only: the colors stay those of the dock's plain and primary buttons.) */
 .fp .fp-bottom.fp-live .dock .btn {
   min-height: 32px;
   padding: 0 10px;
   font-size: 14px;
-  background: var(--slab);
-  border-color: var(--hair);
-  box-shadow: none;
 }
 
 .fp .fp-bottom.fp-live .dock .btn.primary {

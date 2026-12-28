@@ -1042,10 +1042,15 @@ export function huddleSpot(s, p) {
 // Standing on his own sideline (x = 0 for home, x = FIELD_WIDTH for road)
 // looking diagonally across the turf toward the far end-zone videoboard during
 // kicks (FG, PAT, punt, kickoff, onside) and the opponent's possession.
-export function sidelineCamera(road, los = 50, out = {}) {
+export function sidelineCamera(road, los = 50, out = {}, togo = 10) {
   const x = road ? FIELD_WIDTH + 2.4 : -2.4;
-  // Ahead of the chain crew and the down marker, which stand along this sideline from the line to the sticks.
-  const y = clamp(los + 14, 24, 62);
+  // The chain crew and the down marker stand along the sidelines (chainSpots
+  // in gameday/sideline.js). Stand ahead of them while there is room, and
+  // well behind them past that.
+  const ball = clamp(los, 0, 100);
+  const front = clamp(ball + (togo || 10), 10, 100);
+  const ahead = Math.max(24, front + 4, ball + 4);
+  const y = ahead <= 62 ? ahead : Math.min(62, Math.min(front - 10, ball) - 12);
   const z = 2.05;
   const tx = CENTER_X;
   const ty = 140;
