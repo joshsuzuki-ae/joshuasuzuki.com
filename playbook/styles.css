@@ -1645,7 +1645,6 @@ input[type="range"] {
   [data-replay-controls] .dock-lead .btn { flex: 1; padding: 0 6px; }
   .app:not([data-mode="design"]) .dock { flex-wrap: wrap; }
   .app:not([data-mode="design"]) .speed-home { display: none; }
-  .app:not([data-mode="design"]) .stage-area { height: calc(min(74vw, 40dvh) - 50px); }
   [data-replay-step] { display: none; }
   .app[data-mode="live"] [data-replay-step="1"] { display: inline-flex; }
   .coach-card { order: -1; }

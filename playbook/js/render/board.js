@@ -71,9 +71,9 @@ export function createBoard(canvas, spot) {
     c.setLineDash(NO_DASH);
   }
 
-  function refit() {
+  function refit(fresh = false) {
     fit();
-    tokens.reset(vp, dpr, teams);
+    tokens.reset(vp, dpr, teams, fresh);
     stale.back = stale.tokens = true;
     defenseOf = null;
   }
@@ -440,7 +440,7 @@ export function createBoard(canvas, spot) {
       close.y = (vp.yMin + vp.yMax) / 2;
     },
     fontsReady() {
-      refit();
+      refit(true);
     },
     setSpot(next) {
       const colors = next.teams || LAB_TEAMS;

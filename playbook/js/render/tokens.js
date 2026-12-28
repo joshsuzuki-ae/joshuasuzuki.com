@@ -34,11 +34,14 @@ export function createTokens() {
   let dpr = 1;
   let teams = LAB_TEAMS;
 
-  function reset(nextVp, nextDpr, nextTeams = teams) {
+  let scale = 0;
+
+  function reset(nextVp, nextDpr, nextTeams = teams, fresh = false) {
+    if (fresh || scale !== nextVp.scale || dpr !== nextDpr || teams !== nextTeams) looks.clear();
+    scale = nextVp.scale;
     vp = nextVp;
     dpr = nextDpr;
     teams = nextTeams;
-    looks.clear();
   }
 
   function cell(key, paint) {

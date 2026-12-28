@@ -18,14 +18,22 @@ function line(ctx, x1, y1, x2, y2) {
   ctx.stroke();
 }
 
-// A soft wash of light from one point to another.
-function wash(ctx, x0, y0, x1, y1, from, to, x, y, w, h) {
-  const g = ctx.createLinearGradient(x0, y0, x1, y1);
-  if (!g?.addColorStop) return;
-  g.addColorStop(0, from);
-  g.addColorStop(1, to);
-  ctx.fillStyle = g;
-  ctx.fillRect(x, y, w, h);
+// Flat colors for the mown stripes. A gradient over the whole field costs too
+// much each time the view follows the ball, so the late sun is mixed in here:
+// warmer and lighter downfield of the line, deeper behind it.
+const turf = new Map();
+function turfAt(y, los) {
+  const light = Math.max(-6, Math.min(6, Math.round((y + 2.5 - los - 8) / 4)));
+  const key = light * 2 + ((y / 5) % 2);
+  let color = turf.get(key);
+  if (!color) {
+    const [r, g, b] = (y / 5) % 2 === 0 ? [44, 90, 49] : [49, 98, 54];
+    const k = 0.94 + light * 0.018;
+    const warm = Math.max(0, light) * 0.8;
+    color = `rgb(${Math.round(r * k + warm)}, ${Math.round(g * k + warm * 0.4)}, ${Math.round(b * k)})`;
+    turf.set(key, color);
+  }
+  return color;
 }
 
 const END_BACK = -10;
@@ -120,14 +128,12 @@ export function paintField(ctx, vp, los, togo, teams = LAB_TEAMS) {
 
   const first = Math.floor(yMin / 5) * 5;
   for (let y = Math.max(0, first); y < Math.min(GOAL_OPP, yMax); y += 5) {
-    ctx.fillStyle = (y / 5) % 2 === 0 ? "#2c5a31" : "#316236";
+    ctx.fillStyle = turfAt(y, los);
     const a = screenY(vp, y + 5);
     ctx.fillRect(left, a, w, screenY(vp, y) - a + 0.6);
   }
   if (yMax > GOAL_OPP) endZone(ctx, vp, GOAL_OPP, END_FAR, teams.endZone || teams.defense, teams.endTrim || teams.defenseTrim);
   if (yMin < 0) endZone(ctx, vp, END_BACK, 0, teams.offense, teams.offenseTrim);
-  // Late sun from the upper left.
-  wash(ctx, left, 0, right, H, "rgba(255, 214, 150, 0.07)", "rgba(0, 8, 16, 0.2)", left, top, w, bottom - top);
 
   for (let y = Math.max(0, first); y <= Math.min(100, yMax); y += 5) {
     const goal = y === 0 || y === 100;

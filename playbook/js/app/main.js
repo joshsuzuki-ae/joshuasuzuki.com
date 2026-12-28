@@ -130,13 +130,18 @@ function frame(now) {
       safely(() => {
         const over = advanceLive(app.live, seconds, app.speed);
         liveScene(app.live, scene);
-        if (over) finishRun();
+        if (over) {
+          finishRun();
+          // The result goes up in this frame and the coverage in the next.
+          more = true;
+        }
       });
     } else if (app.playing) {
       moveReplay(advanceReplay(app.run, app.replayAt, seconds, app.speed));
       if (app.replayAt >= app.run.tape.length - 1) setPlaying(false);
     }
-    more = paint(now);
+    if (refit) sizeBoard();
+    if (!more) more = paint(now);
   } finally {
     const rolling = isRolling();
     lastFrame = rolling ? now : 0;
@@ -144,11 +149,20 @@ function frame(now) {
   }
 }
 
-function fitBoard() {
+// On phones the board changes size with the mode. Fitting it before the next
+// frame saves painting that frame twice.
+let refit = false;
+
+function sizeBoard() {
+  refit = false;
   const W = Math.max(200, Math.round(dom.stage.clientWidth));
   const H = Math.max(100, Math.round(dom.stage.clientHeight));
   pointer.forgetRect();
-  if (board.resize(W, H, Math.min(window.devicePixelRatio || 1, 2))) paint(performance.now());
+  return board.resize(W, H, Math.min(window.devicePixelRatio || 1, 2));
+}
+
+function fitBoard() {
+  if (sizeBoard()) paint(performance.now());
 }
 
 // ---- changing the play -------------------------------------------------------
@@ -318,6 +332,7 @@ let scrolledTo = 0; // where the settings were before the film took their place
 function setMode(mode) {
   const filmed = app.mode === "replay";
   if (mode === "replay" && !filmed) scrolledTo = dom.settings.scrollTop;
+  if ((app.mode === "design") !== (mode === "design")) refit = true;
   app.mode = mode;
   app.held = false;
   dom.stage.dataset.mode = mode;
