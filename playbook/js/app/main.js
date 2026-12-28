@@ -1,7 +1,7 @@
 // Playbook Designer: draw a play on the All-22 board, run it hands-off against a
 // chosen defense, watch it again, and go straight back to drawing.
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
-import { clonePlay, mirrorPlay } from "../sim/schema.js";
+import { clonePlay, mirrorPlay, starterPlays } from "../sim/schema.js";
 import { hasSteps, holdersOf, isStep, tidySteps } from "../sim/ball-steps.js";
 import { checkPlayLegality } from "../sim/nfl-rules.js";
 import { createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
@@ -9,6 +9,7 @@ import { createBoard } from "../render/board.js";
 import { routesRun } from "../render/chalk.js";
 import { screenX, screenY } from "../render/viewport.js";
 import { canCarry, forgetJobs, likelyRunner, tidyReads } from "./assign.js";
+import { pathPoints } from "./state.js";
 import { carriersOf, wireBallPanel } from "./ball-panel.js";
 import { howHeRan, plainDefenders, whatHeSaw, whyHeThrew, whyIncomplete, whySacked } from "./film-words.js";
 import { createLibrary, PLAY_PREFIX } from "./library.js";
@@ -16,7 +17,7 @@ import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, repl
 import { wireInspector } from "./inspector.js";
 import { wirePlays } from "./plays.js";
 import { wirePointer } from "./pointer.js";
-import { $, $$, app, BALL_X, LOS, pathPoints, selectedPlayer, setHidden, setText, TOGO } from "./state.js";
+import { $, $$, app, BALL_X, LOS, selectedPlayer, setHidden, setText, TOGO } from "./state.js";
 
 const dom = {
   stage: $("[data-stage-wrap]"),
@@ -355,9 +356,10 @@ const SHELL_WORDS = { 0: "no deep safety", 1: "one deep safety", 2: "two deep sa
 function showResult() {
   const { run } = app;
   const res = run.result || { kind: "incomplete", yards: 0, note: "Play ended." };
-  setText(dom.banner, plainDefenders(res.note, run));
+  setText(dom.banner, res.note);
   const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" || res.turnover ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
   dom.banner.className = `result-banner${tone}`;
+  setText(dom.banner, plainDefenders(String(dom.banner.textContent), run));
 
   const { coverageName, disguised, shownShell } = run.coverageReveal;
   const defense = ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`];
@@ -516,7 +518,8 @@ function onBoard(el) {
 
 function onKey(ev) {
   if (ev.key === "Tab") byKeyboard = true;
-  if (dom.modal.open || dom.sheet.open === true || (ev.key === "Escape" && (plays.dismiss() || closeDefense()))) return;
+  if (dom.sheet.open === true || (ev.key === "Escape" && closeDefense())) return;
+  if (dom.modal.open || (ev.key === "Escape" && plays.dismiss())) return;
   if (isTyping(ev.target, ev.code) || app.gesture || ev.altKey) return;
   const design = app.mode === "design";
   const key = ev.key.toLowerCase();
@@ -561,8 +564,10 @@ function onKey(ev) {
   } else if (design && ev.key === "Escape" && app.vertex) {
     app.vertex = null;
     select();
-  } else if (design && key === "a" && !ownsKey(ev.target)) {
+  } else if (design && key === "a" && (!ownsKey(ev.target) || dom.tools.includes(ev.target))) {
     if (!pointer.addAhead()) return;
+    // The arrows that place the new point belong to the board.
+    if (!onBoard(ev.target)) dom.canvas.focus({ preventScroll: true });
   } else if (design && (ev.key === "Delete" || ev.key === "Backspace")) {
     if (!inspector.removeDot()) return;
   } else if (TOOL_KEYS[ev.key] && (design || app.mode === "replay")) {
@@ -666,6 +671,7 @@ dom.panelButton.addEventListener("click", () => {
 // ---- the play sheet -----------------------------------------------------------
 
 const SVG = "http://www.w3.org/2000/svg";
+const starters = starterPlays();
 function diagram(play) {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "-27 -26 54 36");
@@ -693,7 +699,7 @@ function diagram(play) {
 
 function fillSheet() {
   const find = String(dom.sheetFind.value || "").trim().toLowerCase();
-  const groups = [["My plays", library.list().map((e) => e.play)], ["Starter plays", plays.starters()]];
+  const groups = [["My plays", library.list().map((e) => e.play)], ["Starter plays", starters]];
   const out = [];
   for (const [title, list] of groups) {
     const shown = list.filter((p) => !find || p.name.toLowerCase().includes(find));

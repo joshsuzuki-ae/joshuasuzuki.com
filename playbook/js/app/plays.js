@@ -594,5 +594,5 @@ export function wirePlays({ library, show }) {
     return true;
   }
 
-  return { starters: () => [...starters.values()], start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
+  return { start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
 }

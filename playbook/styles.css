@@ -464,7 +464,15 @@ input[type="checkbox"] {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   white-space: nowrap;
+  text-align: center;
 }
+
+/* Each rule keeps one width, so the play menu beside them holds still. */
+.l-pill:where(:nth-child(1)) { min-width: 5.2em; }
+.l-pill:where(:nth-child(2)) { min-width: 5.1em; }
+.l-pill:where(:nth-child(3)) { min-width: 6.3em; }
+.l-pill:where(:nth-child(4)) { min-width: 7.6em; }
+.l-pill:where(:nth-child(5)) { min-width: 5.6em; }
 
 .l-pill.warn {
   border-color: var(--warn);
@@ -1012,7 +1020,7 @@ input[type="checkbox"] {
 .toast {
   position: absolute;
   grid-area: 1 / 2;
-  inset: auto 0 0;
+  inset: auto 8px 8px 0;
   z-index: 5;
   display: flex;
   align-items: center;
@@ -1479,12 +1487,6 @@ input[type="checkbox"] {
   }
 }
 
-@media (min-width: 1600px) {
-  .picker-box {
-    flex-basis: 400px;
-  }
-}
-
 @media (max-width: 1279px) {
   .legality-label,
   .brand-copy {
@@ -1722,6 +1724,7 @@ input[type="checkbox"] {
   }
   .toast {
     flex-wrap: wrap;
+    inset: auto 4px 4px 0;
   }
   .btn-toast {
     order: 1;
@@ -2087,6 +2090,13 @@ input[type="checkbox"] {
     z-index: 4;
     background: rgba(7, 9, 12, 0.9);
   }
+  .toggle-reveal {
+    position: absolute;
+    left: 4px;
+    bottom: calc(100% + 6px);
+    z-index: 4;
+    background: rgba(7, 9, 12, 0.9);
+  }
   .stage-wrap {
     min-height: 100px;
   }
@@ -2095,7 +2105,7 @@ input[type="checkbox"] {
   }
 }
 
-@media (max-width: 980px) and (orientation: landscape) and (max-height: 360px) {
+@media (max-width: 980px) and (orientation: landscape) and (max-height: 360px), (max-width: 760px) and (orientation: landscape) and (max-height: 520px) {
   .legality-strip {
     position: absolute;
     width: 1px;
@@ -2103,6 +2113,9 @@ input[type="checkbox"] {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+@media (max-width: 980px) and (orientation: landscape) and (max-height: 360px) {
   .tool-btn {
     min-height: 0;
   }
@@ -2134,6 +2147,7 @@ input[type="checkbox"] {
     display: none;
   }
   .toggle-reveal {
+    position: static;
     padding-inline: 4px;
     gap: 2px;
     font-size: 13px;
@@ -2199,5 +2213,22 @@ input[type="checkbox"] {
     flex: 1;
     min-width: 0;
     padding: 0;
+  }
+}
+
+@media (max-width: 760px) and (orientation: landscape) and (max-height: 520px) {
+  .player-card > .panel-head,
+  .player-card > .field-block {
+    grid-column: 1 / -1;
+  }
+  .player-card > .panel-head {
+    flex-direction: row;
+    align-items: center;
+  }
+  .sub-head[data-read-row] {
+    flex-wrap: wrap;
+  }
+  .read-btns {
+    flex-basis: 100%;
   }
 }
