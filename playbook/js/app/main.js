@@ -286,6 +286,7 @@ function setMode(mode) {
   dom.settings.classList.toggle("is-replay", film);
   setHidden(dom.editFold, !film);
   if (mode === "live") {
+    setText(dom.filmWait, `${app.spec.name || "This play"} is running. The result shows at the whistle.`);
     setHidden(dom.film, true);
     setHidden(dom.filmHead, true);
     setHidden(dom.filmWait, false);
@@ -417,6 +418,7 @@ function moveReplay(position) {
   setHidden(dom.film, early);
   setHidden(dom.filmHead, early);
   setHidden(dom.filmWait, !early);
+  if (early) setText(dom.filmWait, `Replay of ${app.spec.name || "this play"}. The result shows at the whistle.`);
   setText(dom.time, `${app.run.tape[Math.floor(app.replayAt)].t.toFixed(1)}s`);
 }
 
