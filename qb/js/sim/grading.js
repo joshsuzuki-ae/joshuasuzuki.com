@@ -204,6 +204,7 @@ export function gradeSnap(state) {
     );
     if (r.kind === "scramble") {
       notes.unshift(r.td ? "QB keep for a touchdown!" : `QB keep for ${Math.round(r.yards)}.`);
+      if (ranBack(state)) notes.splice(1, 0, RAN_BACK_NOTE);
       return done(r.td ? "Touchdown" : "Keep", { kind: "keep", optionRead });
     }
   }
@@ -231,7 +232,7 @@ export function gradeSnap(state) {
   }
   if (r.kind === "sack") {
     notes.unshift(sackNote(state, an && view.last));
-    if (state.setup.scramble) notes.push(pocketNote(state));
+    if (state.setup.scramble) notes.push(retreated(state) ? "Don't give ground: step up, get out or throw it away." : pocketNote(state));
     if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
     // (Field-goal range starts at their 35, as the coach's tip has it.)
     if (state.down === 3) notes.push(state.los >= 65 && state.los + (r.yards || 0) < 75 ? "Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it." : "Live for the next down: throw it away.");
@@ -241,7 +242,8 @@ export function gradeSnap(state) {
   const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
   if (r.kind === "scramble") {
     notes.unshift(r.td ? "Scrambled in for the touchdown." : r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
-    if (offSchedule) notes.push(none && !leftUnderPressure(state) ? "No good answer was there, so you took off with your legs." : scrambleNote(state, held && !none));
+    if (ranBack(state)) notes.splice(1, 0, RAN_BACK_NOTE);
+    else if (offSchedule) notes.push(none && !leftUnderPressure(state) ? "No good answer was there, so you took off with your legs." : scrambleNote(state, held && !none));
     return done("Scramble", { kind: "scramble", offSchedule });
   }
   if (ti && ti.throwaway) {
@@ -487,13 +489,21 @@ function rawPlayGrade(state, checks, ctx, out) {
       return out(-0.5, "Delay of game: the clock is his.");
     case "give":
     case "keep": {
+      if (ctx.kind === "keep" && ranBack(state)) return ranBackGrade(state, out);
       if (ctx.optionRead === "wrong") return out(-0.5, "The wrong read at the mesh.");
       if (ctx.kind === "keep" && r.yards >= state.togo) return lift(0.5, `The right read, and he kept it for the ${r.td ? "touchdown" : "first down"}.`);
       return lift(0, "The right read at the mesh: the expected play.");
     }
-    case "sack":
-      return sackGrade(state, checks, ctx);
+    case "sack": {
+      const sack = sackGrade(state, checks, ctx);
+      const back = retreated(state);
+      if (!back) return sack;
+      const value = back >= 15 ? -2 : back >= 10 ? -1.5 : -1;
+      if (sack.value <= value) return sack;
+      return out(value, `Backed up ${back} yards behind his drop and took a ${Math.round(-r.yards)}-yard loss.${r.fumble ? " And the ball came out." : ""}`);
+    }
     case "scramble": {
+      if (ranBack(state)) return ranBackGrade(state, out);
       const left = ctx.offSchedule && !leftUnderPressure(state);
       const gain = r.td && r.yards >= 10 ? 1 : r.yards >= state.togo ? 0.5 : 0;
       // (A score says it scored: under 10 yards it is worth what a first down is, and it is still a touchdown.)
@@ -524,6 +534,38 @@ function rawPlayGrade(state, checks, ctx, out) {
       }
       return throwGrade(state, checks, ctx, out, lift);
   }
+}
+
+// A runner the player steered backward (engine.js state.steered) and who
+// finished behind the line: the whole yards of that loss he ran back himself.
+// A runner only tackled where he was, or never steered, is charged nothing.
+const RAN_BACK_NOTE = "Once you're a runner, take the yards in front of you or go down.";
+function ranBack(state) {
+  const r = state.result;
+  if (!state.setup.scramble || !state.steered || r.kind !== "scramble" || r.td || r.yards >= 0) return 0;
+  return Math.round(Math.min(-r.yards, state.steered.gaveBack));
+}
+
+// Sacked well behind his drop after the player steered him back there: the
+// whole yards he gave up. A few yards of drift in the pocket cost nothing.
+const RETREAT_FROM = 6;
+function retreated(state) {
+  const r = state.result;
+  if (!state.setup.scramble || !state.steered || r.kind !== "sack") return 0;
+  const drop = state.setPoint || state.dropTarget;
+  const back = Math.round(Math.min(drop.y - (state.los + r.yards), state.steered.retreated));
+  return back >= RETREAT_FROM ? back : 0;
+}
+
+// The more ground he gave away, the worse the grade. From 4 yards it costs
+// what a sack he held too long does.
+function ranBackGrade(state, out) {
+  const lost = Math.round(-state.result.yards);
+  const own = ranBack(state);
+  const yards = `${lost} yard${lost === 1 ? "" : "s"}`;
+  if (state.los + state.result.yards <= 0 && own >= 4) return out(-2, `Ran backward into his own end zone, a loss of ${yards}.`);
+  const value = own >= 15 ? -2 : own >= 8 ? -1.5 : own >= 4 ? -1 : -0.5;
+  return out(value, `Ran backward with the ball for a loss of ${yards}.`);
 }
 
 // A read thrown at a beat the key studied and found unsound: -0.5, or a

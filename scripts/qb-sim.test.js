@@ -41,6 +41,7 @@ const PLACED = [
   ["pre-snap continuous realignment", 2],
   ["throw error by distance and pressure:", 0],
   ["concept-beats builder passes check protection", 2],
+  ["scramble: manual WASD", 0],
   ["pre-snap motion runs cleanly across the formation", 1],
 ];
 let order = 0;
@@ -2409,6 +2410,308 @@ test("scramble: sacked in the pocket, the film room names the move he didn't mak
   assert.equal(s.result.kind, "sack");
   const g = m.grading.gradeSnap(s);
   assert.ok(g.notes.some((n) => /Step up inside it|Get out to the side away/.test(n)), g.notes.join(" | "));
+});
+
+test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers open field, clamps own end zone, and respects meshes", async () => {
+  const m = await load();
+  const { END_LINE_OWN } = await sim("field.js");
+  // 1. Pocket 8-way movement & platform reset without triggering scramble inside the tackle box.
+  const p = m.engine.createSnap(setup(m, { seed: 42, coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(p, { type: "snap" });
+  while (!p.qbSet) m.engine.step(p);
+  const startX = p.qb.x;
+  const startY = p.qb.y;
+  assert.ok(m.engine.command(p, { type: "move", x: 1, y: 0, manual: true }));
+  for (let i = 0; i < 24; i++) m.engine.step(p);
+  assert.ok(p.qb.x > startX + 0.5, "D moves QB right in pocket");
+  assert.equal(p.scramble, null, "small pocket slide stays on-schedule (no scramble drill)");
+  assert.ok(m.engine.command(p, { type: "move", x: -1, y: 0, manual: true }));
+  for (let i = 0; i < 40; i++) m.engine.step(p);
+  assert.ok(p.qb.x < startX + 0.1, "A slides QB back left");
+  assert.ok(m.engine.command(p, { type: "move", x: 0, y: -1, manual: true }));
+  for (let i = 0; i < 24; i++) m.engine.step(p);
+  assert.ok(p.qb.y < startY - 0.3, "S drifts QB deeper in pocket");
+  assert.ok(m.engine.command(p, { type: "move", x: 0, y: 0, manual: true }));
+  for (let i = 0; i < 36 && p.phase === "live"; i++) m.engine.step(p);
+  if (p.phase === "live") assert.equal(p.platform, "set", "releasing WASD brakes and resets feet");
+
+  // 2. Non-sprint straight-up LOS crossing flips scramble + qbRunner, supports manual open-field steering, AI fallback on release, and positive scramble yards / slide.
+  let crossed = null;
+  let steeredLeft = false;
+  let aiFallbackRan = false;
+  let slid = false;
+  for (let seed = 10; seed < 40 && !(crossed && steeredLeft && aiFallbackRan && slid); seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(s, { type: "snap" });
+    while (s.phase === "live" && !s.qbSet) m.engine.step(s);
+    // Walk straight up the middle with non-sprint manual W.
+    m.engine.command(s, { type: "move", x: 0, y: 1, manual: true });
+    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) m.engine.step(s);
+    if (!s.qbRunner || s.phase !== "live") continue;
+    crossed = s;
+    assert.ok(s.scramble, "crossing LOS without sprint still initializes state.scramble");
+    assert.ok(s.qb.y > s.los + 0.3, "qbRunner activates right across the LOS");
+    // Steer left manually past the LOS: AI runLane must not overwrite moveInput.
+    const xBefore = s.qb.x;
+    m.engine.command(s, { type: "move", x: -1, y: 0, manual: true });
+    for (let i = 0; i < 30 && s.phase === "live"; i++) m.engine.step(s);
+    if (s.phase !== "live") continue;
+    if (s.qb.x < xBefore - 1.0 && s.moveInput && s.moveInput.manual && s.moveInput.x === -1) steeredLeft = true;
+    // Release WASD: AI runLane resumes automatically downfield.
+    m.engine.command(s, { type: "move", x: 0, y: 0, manual: true });
+    const yBeforeFallback = s.qb.y;
+    for (let i = 0; i < 25 && s.phase === "live"; i++) m.engine.step(s);
+    if (s.phase === "live" && s.qb.y > yBeforeFallback + 1.0 && s.moveInput && !s.moveInput.manual) aiFallbackRan = true;
+    if (s.phase === "live" && s.qb.y > s.los + 1) {
+      assert.ok(m.engine.command(s, { type: "slide" }), "slide works after non-sprint LOS crossing");
+      assert.equal(s.result.kind, "scramble");
+      assert.ok(s.result.yards > 0, `positive scramble yards (${s.result.yards}), never 0-yd sack`);
+      slid = true;
+    }
+  }
+  assert.ok(crossed, "crossed LOS straight up with non-sprint manual W");
+  assert.ok(steeredLeft, "manual WASD steered left past LOS without AI runLane overwrite");
+  assert.ok(aiFallbackRan, "releasing WASD past LOS resumed AI runLane fallback");
+  assert.ok(slid, "non-sprint LOS crossing allowed clean positive-yard scramble slide");
+
+  // 3. Own-end-zone clamp when backed up on the 1-yard line holding S.
+  const backed = m.engine.createSnap(setup(m, { seed: 42, los: 1, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(backed, { type: "snap" });
+  while (backed.phase === "live" && !backed.qbSet) m.engine.step(backed);
+  m.engine.command(backed, { type: "move", x: 0, y: -1, manual: true });
+  for (let i = 0; i < 240 && backed.phase === "live"; i++) {
+    m.engine.step(backed);
+    assert.ok(backed.qb.y >= END_LINE_OWN + 0.49, `QB stayed inside own end line (y=${backed.qb.y})`);
+  }
+
+  // 4. Non-sprint crossing tackled in open field grades as positive scramble, never 0-yd sack; and R auto-run takes over cleanly.
+  let tackledPastLos = false;
+  for (let seed = 10; seed < 40 && !tackledPastLos; seed++) {
+    const t = m.engine.createSnap(setup(m, { seed, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(t, { type: "snap" });
+    while (t.phase === "live" && !t.qbSet) m.engine.step(t);
+    m.engine.command(t, { type: "move", x: 0, y: 1, manual: true });
+    for (let i = 0; i < 400 && t.phase === "live"; i++) m.engine.step(t);
+    if (t.qbRunner && t.result && t.result.kind === "scramble" && t.result.yards > 0) tackledPastLos = true;
+  }
+  assert.ok(tackledPastLos, "non-sprint LOS crossing tackled downfield ends as positive-yard scramble, not 0-yd sack");
+
+  const autoRun = m.engine.createSnap(setup(m, { seed: 42, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
+  m.engine.command(autoRun, { type: "snap" });
+  while (autoRun.phase === "live" && !autoRun.qbSet) m.engine.step(autoRun);
+  assert.ok(m.engine.command(autoRun, { type: "move", x: -1, y: 0, manual: true }));
+  for (let i = 0; i < 12; i++) m.engine.step(autoRun);
+  assert.ok(m.engine.command(autoRun, { type: "run" }), "R auto-run command succeeds after manual WASD");
+  assert.ok(autoRun.tucked && autoRun.moveInput && !autoRun.moveInput.manual, "R hands off to AI runLane");
+
+  // 5. Mesh gating: manual WASD does not break called run handoffs, auto-keep zone read, or auto-pull RPOs before mesh.
+  const runSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "iPro", concept: "zoneRun", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(runSnap, { type: "snap" });
+  m.engine.command(runSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 120 && runSnap.phase === "live"; i++) m.engine.step(runSnap);
+  assert.equal(runSnap.result && runSnap.result.kind, "run", "called run handed off cleanly despite held manual WASD");
+
+  const optSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "gunDoubles", concept: "zoneRead", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(optSnap, { type: "snap" });
+  m.engine.command(optSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 80 && optSnap.phase === "live"; i++) m.engine.step(optSnap);
+  assert.ok(!optSnap.optionKeep, "held manual WASD did not accidentally trigger zone-read keep");
+
+  const rpoSnap = m.engine.createSnap(setup(m, { seed: 5, coverage: "cover3", formation: "gunDoubles", concept: "rpoSlants", kill: "stick", auto: true, scramble: true }));
+  m.engine.command(rpoSnap, { type: "snap" });
+  m.engine.command(rpoSnap, { type: "move", x: 1, y: 0, manual: true });
+  for (let i = 0; i < 80 && rpoSnap.phase === "live"; i++) m.engine.step(rpoSnap);
+  assert.ok(!rpoSnap.qbPulled, "held manual WASD did not accidentally pull RPO before mesh");
+});
+
+// A steered QB on a snap whose defenders are kept down, so the run goes where
+// the test sends it.
+function steeredSnap(m, overrides = {}) {
+  const s = m.engine.createSnap(setup(m, { seed: 42, los: 40, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true, ...overrides }));
+  m.engine.command(s, { type: "snap" });
+  for (const d of s.defense) d.down = 99;
+  return s;
+}
+const steerTo = (m, s, x, y) => m.engine.command(s, { type: "move", x, y, manual: true });
+function runUntil(m, s, done, max = 700) {
+  for (let i = 0; i < max && s.phase === "live" && !done(s); i++) m.engine.step(s);
+}
+
+test("scramble: manual WASD runner who comes back behind the line can't throw and can still slide", async () => {
+  const m = await load();
+  for (const auto of [false, true]) {
+    const s = steeredSnap(m);
+    runUntil(m, s, (q) => q.qbSet);
+    if (auto) m.engine.command(s, { type: "run" });
+    else steerTo(m, s, 0, 1);
+    runUntil(m, s, (q) => q.qb.y > q.los + 1);
+    assert.ok(s.qbRunner && s.crossedAt > 0, "he crossed the line");
+    steerTo(m, s, 0, -1);
+    runUntil(m, s, (q) => q.qb.y < q.los - 3);
+    assert.equal(s.phase, "live");
+    const id = s.reads[0].id;
+    assert.equal(m.engine.command(s, { type: "throw", id, throwType: "bullet" }), false, "no forward pass");
+    assert.equal(m.engine.command(s, { type: "throw", id, throwType: "lob" }), false, "no lob");
+    assert.equal(m.engine.command(s, { type: "throw", x: s.qb.x, y: s.los + 10 }), false, "no pass to a spot");
+    assert.equal(m.engine.command(s, { type: "throwAway" }), false, "no throwaway");
+    assert.ok(!s.throwQueue && !s.throwInfo && s.ball.state === "held");
+    assert.ok(m.engine.command(s, { type: "slide" }), "he can give himself up behind the line");
+    assert.equal(s.result.kind, "scramble");
+    assert.ok(s.result.yards <= -3);
+    const g = m.grading.gradeSnap(s);
+    assert.ok(g.play < 0 && /Ran backward with the ball for a loss of \d+ yards\./.test(g.why), g.why);
+  }
+
+  // A throw pressed before he crossed and not yet released dies with the crossing.
+  const q = steeredSnap(m);
+  runUntil(m, q, (x) => x.qbSet);
+  steerTo(m, q, 0, 1);
+  runUntil(m, q, (x) => x.qbRunner);
+  q.throwQueue = { type: "throw", id: q.reads[0].id, t0: q.t };
+  steerTo(m, q, 0, -1);
+  runUntil(m, q, (x) => x.qb.y < x.los - 2);
+  assert.ok(!q.throwQueue && !q.throwInfo && q.phase === "live");
+
+  // Out of bounds behind the line and the nine-second whistle are both runs.
+  steerTo(m, q, -1, 0);
+  runUntil(m, q, () => false);
+  assert.deepEqual([q.result.kind, q.result.oob], ["scramble", true]);
+  const late = steeredSnap(m, { los: 80 });
+  runUntil(m, late, (x) => x.qbSet);
+  steerTo(m, late, 0, 1);
+  runUntil(m, late, (x) => x.qbRunner);
+  steerTo(m, late, 0, -1);
+  runUntil(m, late, () => false);
+  assert.equal(late.result.kind, "scramble");
+  assert.doesNotMatch(late.result.note, /Held it/);
+  assert.equal(m.grading.gradeSnap(late).play, -2);
+
+  // Before he crosses, a steered QB still throws.
+  const open = steeredSnap(m);
+  runUntil(m, open, (x) => x.qbSet);
+  steerTo(m, open, 1, 0);
+  runUntil(m, open, (x) => x.t > x.drop.setTime + 0.3);
+  assert.ok(m.engine.command(open, { type: "throwAway" }));
+});
+
+test("scramble: manual WASD losses from running backward grade down with the yards lost", async () => {
+  const m = await load();
+  const s = steeredSnap(m);
+  runUntil(m, s, (q) => q.qbSet);
+  steerTo(m, s, 0, 1);
+  runUntil(m, s, (q) => q.qbRunner);
+  steerTo(m, s, 0, -1);
+  runUntil(m, s, (q) => q.qb.y < q.los - 20);
+  m.engine.command(s, { type: "slide" });
+  const id = s.reads[0].id;
+  const key = (idealT) => ({ reads: [{ id, idealT, comp: 0.875, value: 1.2, int: 0, route: "go", air: 20, yards: 18 }], bestId: id, clear: true, sackT: 4 });
+  const none = { reads: [{ id, idealT: 1.8, comp: 0.125, value: 0.1, int: 0, route: "go" }], bestId: id, clear: false, sackT: 3 };
+  const variants = [
+    {},
+    { analysis: key(s.scramble.t0) },
+    { analysis: key(0.5) },
+    { analysis: none, keyUnderCalls: true, keyCalls: [] },
+    { scramble: { ...s.scramble, pressure: "hurried", ttc: 0.5 } },
+    { scramble: { ...s.scramble, pressure: "clean", ttc: 5 } },
+  ];
+  const ladder = (own) => (own >= 15 ? -2 : own >= 8 ? -1.5 : own >= 4 ? -1 : -0.5);
+  let seen = 0;
+  for (const v of variants) {
+    for (let lost = 1; lost <= 30; lost += 0.5) {
+      const g = m.grading.gradeSnap({ ...s, ...v, steered: { ...s.steered, gaveBack: 40 }, result: { ...s.result, yards: -lost } });
+      const n = Math.round(lost);
+      assert.equal(g.play, ladder(n), `${lost}: ${g.why}`);
+      assert.equal(g.why, `Ran backward with the ball for a loss of ${n} yard${n === 1 ? "" : "s"}.`);
+      assert.equal(g.notes[1], "Once you're a runner, take the yards in front of you or go down.");
+      seen++;
+    }
+    // Only the ground he ran back himself is charged.
+    const part = m.grading.gradeSnap({ ...s, ...v, steered: { ...s.steered, gaveBack: 2 }, result: { ...s.result, yards: -12 } });
+    assert.equal(part.play, -0.5, part.why);
+    // A gain, or a loss he didn't steer into, grades as before.
+    for (const [yards, gaveBack] of [[6, 10], [-12, 0]]) {
+      const result = { ...s.result, yards };
+      const a = m.grading.gradeSnap({ ...s, ...v, steered: { ...s.steered, gaveBack }, result });
+      const b = m.grading.gradeSnap({ ...s, ...v, steered: undefined, result });
+      assert.deepEqual([a.play, a.why, a.notes], [b.play, b.why, b.notes]);
+    }
+  }
+  assert.ok(seen > 300);
+  const plainWhy = variants.map((v) => m.grading.gradeSnap({ ...s, ...v, steered: undefined }).why);
+  assert.ok(new Set(plainWhy).size >= 4, plainWhy.join(" | "));
+  const own = m.grading.gradeSnap({ ...s, los: 8, result: { ...s.result, yards: -10 } });
+  assert.deepEqual([own.play, own.why], [-2, "Ran backward into his own end zone, a loss of 10 yards."]);
+
+  // An option keep steered backward is charged the same way.
+  const keep = steeredSnap(m, { concept: "zoneRead", kill: "stick" });
+  runUntil(m, keep, (q) => q.t > 0.3);
+  assert.ok(m.engine.command(keep, { type: "keep" }));
+  steerTo(m, keep, 0, 1);
+  runUntil(m, keep, (q) => q.qb.y > q.los + 1);
+  steerTo(m, keep, 0, -1);
+  runUntil(m, keep, (q) => q.qb.y < q.los - 9);
+  assert.ok(m.engine.command(keep, { type: "slide" }));
+  assert.equal(m.grading.gradeSnap(keep).play, -1.5);
+
+  // Backing far behind the drop before a sack.
+  const back = steeredSnap(m);
+  runUntil(m, back, (q) => q.qbSet);
+  steerTo(m, back, 0, -1);
+  runUntil(m, back, (q) => q.qb.y < q.setPoint.y - 3);
+  const depth = back.setPoint.y - back.los;
+  const sacked = (behind, extra = {}) => m.grading.gradeSnap({ ...back, ...extra, phase: "dead", steered: { ...back.steered, retreated: behind }, result: { kind: "sack", yards: depth - behind, t: 5 } });
+  assert.doesNotMatch(sacked(3).why, /Backed up/, "a little drift costs nothing extra");
+  for (const v of [{}, { analysis: key(1.2) }]) {
+    for (const [behind, want] of [[6, -1], [9, -1], [10, -1.5], [14, -1.5], [15, -2], [25, -2]]) {
+      const g = sacked(behind, v);
+      assert.equal(g.play, want, g.why);
+      if (want < -1 || !v.analysis) assert.equal(g.why, `Backed up ${behind} yards behind his drop and took a ${Math.round(behind - depth)}-yard loss.`);
+    }
+  }
+});
+
+test("scramble: manual WASD leaves the drop cleanly, ends a boot's roll, hands back to auto-run, and is off without the scramble option", async () => {
+  const m = await load();
+  const s = steeredSnap(m, { formation: "iPro", concept: "paCrossers" });
+  const deep = steeredSnap(m, { formation: "iPro", concept: "verts" });
+  for (const q of [s, deep]) {
+    steerTo(m, q, 0, 1);
+    runUntil(m, q, (x) => x.qbSet);
+    const y = q.qb.y;
+    let low = y;
+    for (let i = 0; i < 30; i++) {
+      m.engine.step(q);
+      low = Math.min(low, q.qb.y);
+    }
+    assert.ok(low >= y - 0.05, `no drift against W out of the drop (${(y - low).toFixed(2)})`);
+    assert.ok(q.qb.y > y + 0.5);
+  }
+
+  for (const planted of [true, false]) {
+    const b = steeredSnap(m, { seed: 9, formation: "iPro", concept: "paBoot", kill: "stick" });
+    runUntil(m, b, (q) => q.t > q.drop.setTime + 0.1);
+    if (planted) assert.ok(m.engine.command(b, { type: "plant" }));
+    steerTo(m, b, b.bootSide, 0);
+    for (let i = 0; i < 6; i++) m.engine.step(b);
+    steerTo(m, b, 0, 0);
+    for (let i = 0; i < 45; i++) m.engine.step(b);
+    assert.ok(b.t < b.drop.setTime + 1.8);
+    assert.ok(Math.hypot(b.qb.vx, b.qb.vy) < 0.1, "the boot's roll stays over");
+  }
+
+  const r = steeredSnap(m);
+  runUntil(m, r, (q) => q.qbSet);
+  assert.ok(m.engine.command(r, { type: "run" }));
+  steerTo(m, r, 1, 0);
+  m.engine.step(r);
+  assert.ok(m.engine.command(r, { type: "run" }), "R takes him back from the keys");
+  assert.ok(!r.moveInput.manual);
+  steerTo(m, r, 0, 0);
+  assert.ok(r.moveInput, "letting go doesn't clear the auto-run");
+
+  const plain = steeredSnap(m, { scramble: false });
+  assert.equal(steerTo(m, plain, 0, 1), false);
+  assert.ok(!plain.steered && !plain.moveInput);
 });
 
 test("fullCall: the call names the back, the protection, every other route and the hot man, and all of it is on the field", async () => {

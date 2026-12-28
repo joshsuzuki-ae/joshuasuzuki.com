@@ -427,3 +427,65 @@ test("with no clock answer the best of what was left grades 0 and is never named
     }
   }
 });
+
+test("steering: backward losses keep their charge under the clock and a busted call, and a steered throw is graded on the move", () => {
+  const start = () => {
+    const s = createSnap({ seed: 42, knobs: KNOBS, los: 60, ballX: 26.67, dir: 1, down: 1, togo: 10, coverage: "cover3", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true });
+    command(s, { type: "snap" });
+    for (const d of s.defense) d.down = 99;
+    return s;
+  };
+  const steer = (s, x, y) => command(s, { type: "move", x, y, manual: true });
+  const until = (s, done) => { for (let i = 0; i < 900 && s.phase !== "dead" && !done(); i++) step(s); };
+  const key = (s, rows) => ({ bestId: rows[0][0], clear: true, reads: rows.map(([id, value, air, oob, idealT = 1.5]) => ({ id, route: s.byId[id].route.key, idealT, value, comp: 0.8, succ: 0.7, conv: 0.6, int: 0.02, ypa: air * 0.8, air, depth: air, window: 1.2, oob, grade: "B" })) });
+  const at = (clock, us = 16, them = 23) => ctxFor({ quarter: 4, clock, los: 60, down: 1, togo: 10, us, them, timeouts: 0, twoMinute: true });
+
+  const ran = start();
+  until(ran, () => ran.qbSet);
+  steer(ran, 0, 1);
+  until(ran, () => ran.qb.y > ran.los + 1);
+  steer(ran, 0, -1);
+  until(ran, () => ran.qb.y < ran.los - 5);
+  assert.ok(command(ran, { type: "slide" }));
+  const [x, z] = ran.reads.map((r) => r.id);
+  const good = key(ran, [[x, 0.8, 12, false], [z, 0.5, 11, true]]);
+  const stuck = key(ran, [[x, 0.8, 12, false], [z, 0.15, 11, true]]);
+  const weak = key(ran, [[x, 0.1, 12, false]]);
+  const busted = { huddleBust: x, busted: x, keyUnderCalls: true, calledKey: good };
+  const cases = [
+    {}, { analysis: good }, { analysis: good, ...busted }, { analysis: weak, ...busted },
+    { analysis: good, clockCtx: at(3) }, { analysis: stuck, clockCtx: at(12) }, { analysis: good, clockCtx: at(90, 24, 20) },
+    { analysis: good, clockCtx: at(3), ...busted },
+  ];
+  assert.equal(gradeSnap({ ...ran, analysis: stuck, clockCtx: at(12) }).best.under, "for the clock");
+  const depth = ran.setPoint.y - ran.los;
+  for (const c of cases) {
+    const g = gradeSnap({ ...ran, ...c });
+    assert.equal(g.play, -1, g.why);
+    assert.match(g.why, /^Ran backward with the ball/);
+    assert.ok(g.notes.includes("Once you're a runner, take the yards in front of you or go down."));
+    for (const t of [1.7, 6]) {
+      const sack = gradeSnap({ ...ran, ...c, steered: { ...ran.steered, retreated: 12 }, result: { kind: "sack", yards: depth - 12, t } });
+      assert.equal(sack.play, -1.5, sack.why);
+      assert.match(sack.why, /^Backed up 12 yards/);
+      assert.ok(sack.notes.includes("Don't give ground: step up, get out or throw it away."));
+    }
+  }
+
+  const moved = start();
+  until(moved, () => moved.qbSet);
+  steer(moved, 1, 0);
+  until(moved, () => !!moved.scramble);
+  assert.ok(moved.steered && moved.scramble);
+  assert.ok(command(moved, { type: "throw", id: x, throwType: "bullet" }));
+  until(moved, () => false);
+  const field = (openId) => ({ ...moved.throwInfo, readSnapshot: moved.throwInfo.readSnapshot.map((r) => ({ ...r, open: r.id === openId ? 1.2 : 0.1 })) });
+  const result = { kind: "complete", yards: 3, t: moved.result.t };
+  const onTime = key(moved, [[x, 0.8, 12, false, moved.scramble.t0], [z, 0.5, 11, true, moved.scramble.t0]]);
+  const right = gradeSnap({ ...moved, hotId: null, analysis: onTime, result, throwInfo: field(x) });
+  assert.equal(right.checks.decision, "right");
+  assert.ok(right.play >= 0, right.why);
+  const wrong = gradeSnap({ ...moved, hotId: null, analysis: onTime, result, throwInfo: field(z) });
+  assert.equal(wrong.play, -0.5, wrong.why);
+  assert.equal(wrong.why, `${moved.byId[z].label} was the open man then.`);
+});
