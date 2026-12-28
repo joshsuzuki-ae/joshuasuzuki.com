@@ -5,11 +5,12 @@ import { FIELD_WIDTH, CENTER_X, HASH_LEFT, HASH_RIGHT } from "../sim/field.js";
 export const TEX = { x0: -16, x1: FIELD_WIDTH + 16, y0: -26, y1: 126 };
 
 export const PALETTES = {
-  day: { a: "#4e8d3a", b: "#437c33", apron: "#3a6b2e", line: "#f4f5f0", noise: 0.1 },
-  night: { a: "#39853f", b: "#317538", apron: "#27592d", line: "#ffffff", noise: 0.08 },
-  fpDay: { a: "#34882e", b: "#276e25", apron: "#1f591f", line: "#ffffff", noise: 0.065 },
-  fpDusk: { a: "#35862d", b: "#286d24", apron: "#1f571e", line: "#fffdf8", noise: 0.065 },
-  fpNight: { a: "#277d34", b: "#1d6529", apron: "#164e21", line: "#ffffff", noise: 0.06 },
+  day: { a: "#4a8236", b: "#40742f", apron: "#37652b", line: "#f2f3ec", noise: 0.05 },
+  dusk: { a: "#55792e", b: "#4a6b28", apron: "#3f5d24", line: "#f8efe0", noise: 0.05 },
+  night: { a: "#2f6e2e", b: "#286128", apron: "#1f4c22", line: "#f4f6f4", noise: 0.04 },
+  fpDay: { a: "#3f7f33", b: "#34702b", apron: "#2a5e25", line: "#f6f7f1", noise: 0.045 },
+  fpDusk: { a: "#447e31", b: "#386f29", apron: "#2d5d23", line: "#f8f3e8", noise: 0.045 },
+  fpNight: { a: "#2a702c", b: "#236226", apron: "#1b4c20", line: "#f5f7f5", noise: 0.04 },
 };
 
 // Block numerals built from seven bars inside a chamfered box, so the field
@@ -67,25 +68,301 @@ export function blockDigit(ctx, d, x, y, w, h, t = 0.24, pad = 0) {
   ctx.restore();
 }
 
-function noiseTile(size, strength) {
-  const c = document.createElement("canvas");
-  c.width = size;
-  c.height = size;
-  const g = c.getContext("2d");
-  const img = g.createImageData(size, size);
-  let seed = 1234567;
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = rnd();
-    const dark = v < 0.5;
-    img.data[i] = dark ? 0 : 255;
-    img.data[i + 1] = dark ? 0 : 255;
-    img.data[i + 2] = dark ? 0 : 200;
-    img.data[i + 3] = Math.abs(v - 0.5) * 2 * 255 * strength;
+// Yard numerals: athletic block figures drawn as outlines, so the field
+// never waits on a font. Each is laid out in a box 10 wide and 15 tall (y
+// up): an outer outline and the counters cut out of it. "M x y", "L x y",
+// "Q cx cy x y" and "Z".
+const YARD = {
+  0: "M3 0 L7 0 Q10 0 10 3 L10 12 Q10 15 7 15 L3 15 Q0 15 0 12 L0 3 Q0 0 3 0 Z M3.6 2.7 Q3.1 2.7 3.1 3.2 L3.1 11.8 Q3.1 12.3 3.6 12.3 L6.4 12.3 Q6.9 12.3 6.9 11.8 L6.9 3.2 Q6.9 2.7 6.4 2.7 Z",
+  1: "M1.2 0 L9.2 0 L9.2 2.6 L6.9 2.6 L6.9 15 L3.6 15 L0.8 12.4 L0.8 9.6 L3.6 11.2 L3.6 2.6 L1.2 2.6 Z",
+  2: "M0 0 L10 0 L10 2.8 L4.4 2.8 L8.6 7 Q10 8.4 10 10.4 L10 12 Q10 15 7 15 L3 15 Q0 15 0 12 L0 10.2 L3.1 10.2 L3.1 11.8 Q3.1 12.3 3.6 12.3 L6.4 12.3 Q6.9 12.3 6.9 11.8 L6.9 10.6 Q6.9 9.9 6.3 9.3 L0 3.2 Z",
+  3: "M3 0 L7 0 Q10 0 10 3 L10 5.6 Q10 7.2 8.4 7.8 Q10 8.4 10 10 L10 12 Q10 15 7 15 L3 15 Q0 15 0 12 L0 10.8 L3.1 10.8 L3.1 11.8 Q3.1 12.3 3.6 12.3 L6.4 12.3 Q6.9 12.3 6.9 11.8 L6.9 9.6 Q6.9 9.1 6.4 9.1 L3.4 9.1 L3.4 6.5 L6.4 6.5 Q6.9 6.5 6.9 6 L6.9 3.2 Q6.9 2.7 6.4 2.7 L3.6 2.7 Q3.1 2.7 3.1 3.2 L3.1 4.4 L0 4.4 L0 3 Q0 0 3 0 Z",
+  4: "M5.6 0 L8.6 0 L8.6 3.2 L10 3.2 L10 5.8 L8.6 5.8 L8.6 15 L5.4 15 L0 6.2 L0 3.2 L5.6 3.2 Z M2.9 5.8 L5.6 5.8 L5.6 10.4 Z",
+  5: "M3 0 L7 0 Q10 0 10 3 L10 6.6 Q10 9.6 7 9.6 L3.2 9.6 L3.2 12.3 L9.6 12.3 L9.6 15 L0.3 15 L0.3 6.9 L6.4 6.9 Q6.9 6.9 6.9 6.4 L6.9 3.2 Q6.9 2.7 6.4 2.7 L3.6 2.7 Q3.1 2.7 3.1 3.2 L3.1 4.6 L0 4.6 L0 3 Q0 0 3 0 Z",
+  6: "M3 0 L7 0 Q10 0 10 3 L10 6.4 Q10 9.2 7.2 9.2 L3.1 9.2 L3.1 11.8 Q3.1 12.3 3.6 12.3 L6.4 12.3 Q6.9 12.3 6.9 11.8 L6.9 11 L10 11 L10 12 Q10 15 7 15 L3 15 Q0 15 0 12 L0 3 Q0 0 3 0 Z M3.6 2.7 Q3.1 2.7 3.1 3.2 L3.1 6 Q3.1 6.5 3.6 6.5 L6.4 6.5 Q6.9 6.5 6.9 6 L6.9 3.2 Q6.9 2.7 6.4 2.7 Z",
+  7: "M2.2 0 L5.6 0 L10 12.2 L10 15 L0 15 L0 12.2 L6.6 12.2 Z",
+  8: "M3 0 L7 0 Q10 0 10 3 L10 5.6 Q10 7.2 8.6 7.8 Q10 8.4 10 10 L10 12 Q10 15 7 15 L3 15 Q0 15 0 12 L0 10 Q0 8.4 1.4 7.8 Q0 7.2 0 5.6 L0 3 Q0 0 3 0 Z M3.6 2.7 Q3.1 2.7 3.1 3.2 L3.1 5.9 Q3.1 6.4 3.6 6.4 L6.4 6.4 Q6.9 6.4 6.9 5.9 L6.9 3.2 Q6.9 2.7 6.4 2.7 Z M3.6 9.1 Q3.1 9.1 3.1 9.6 L3.1 11.8 Q3.1 12.3 3.6 12.3 L6.4 12.3 Q6.9 12.3 6.9 11.8 L6.9 9.6 Q6.9 9.1 6.4 9.1 Z",
+};
+YARD[9] = YARD[6].replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${+(10 - x).toFixed(2)} ${+(15 - y).toFixed(2)}`);
+
+// The outline of yard numeral `d` as commands in its 10 by 15 box.
+const yardShapes = {};
+export function yardShape(d) {
+  if (yardShapes[d]) return yardShapes[d];
+  const words = (YARD[d] || YARD[0]).match(/[MLQZ]|-?[\d.]+/g);
+  const out = [];
+  for (let i = 0; i < words.length; ) {
+    const op = words[i++];
+    const n = op === "Q" ? 4 : op === "Z" ? 0 : 2;
+    out.push([op, ...words.slice(i, i + n).map(Number)]);
+    i += n;
   }
+  return (yardShapes[d] = out);
+}
+
+// One yard numeral with its lower left corner at (x, y), `w` wide and `h`
+// tall, y up.
+export function yardDigit(ctx, d, x, y, w, h) {
+  const kx = w / 10;
+  const ky = h / 15;
+  ctx.beginPath();
+  for (const [op, a, b, c, e] of yardShape(d)) {
+    if (op === "M") ctx.moveTo(x + a * kx, y + b * ky);
+    else if (op === "L") ctx.lineTo(x + a * kx, y + b * ky);
+    else if (op === "Q") ctx.quadraticCurveTo(x + a * kx, y + b * ky, x + c * kx, y + e * ky);
+    else ctx.closePath();
+  }
+  ctx.fill("evenodd");
+}
+
+// Block capitals for the end zones, as the middle of each stroke in a box 4
+// wide and 6 tall (y up). Strokes are separated by "|".
+const LETTERS = {
+  A: "0,0 0,4.6 1.4,6 2.6,6 4,4.6 4,0|0,2.4 4,2.4",
+  B: "0,0 0,6 3.2,6 4,5.2 4,3.8 3.2,3.1 0,3.1|3.2,3.1 4,2.4 4,0.8 3.2,0 0,0",
+  C: "4,5 3,6 1,6 0,5 0,1 1,0 3,0 4,1",
+  D: "0,0 0,6 2.8,6 4,4.8 4,1.2 2.8,0 0,0",
+  E: "4,6 0,6 0,0 4,0|0,3.1 3.2,3.1",
+  F: "4,6 0,6 0,0|0,3.1 3.2,3.1",
+  G: "4,5 3,6 1,6 0,5 0,1 1,0 3,0 4,1 4,2.8 2.2,2.8",
+  H: "0,0 0,6|4,0 4,6|0,3.1 4,3.1",
+  I: "2,0 2,6|0.8,6 3.2,6|0.8,0 3.2,0",
+  J: "4,6 4,1 3,0 1,0 0,1 0,1.8",
+  K: "0,0 0,6|4,6 0.4,2.8|1.6,3.8 4,0",
+  L: "0,6 0,0 4,0",
+  M: "0,0 0,6 2,3 4,6 4,0",
+  N: "0,0 0,6 4,0 4,6",
+  O: "1,0 3,0 4,1 4,5 3,6 1,6 0,5 0,1 1,0",
+  P: "0,0 0,6 3.2,6 4,5.2 4,3.6 3.2,2.8 0,2.8",
+  Q: "1,0 3,0 4,1 4,5 3,6 1,6 0,5 0,1 1,0|2.4,1.4 4.3,-0.4",
+  R: "0,0 0,6 3.2,6 4,5.2 4,3.6 3.2,2.8 0,2.8|2.2,2.8 4,0",
+  S: "4,5.2 3.2,6 0.8,6 0,5.2 0,3.9 0.8,3.1 3.2,3.1 4,2.3 4,0.8 3.2,0 0.8,0 0,0.8",
+  T: "0,6 4,6|2,6 2,0",
+  U: "0,6 0,1 1,0 3,0 4,1 4,6",
+  V: "0,6 2,0 4,6",
+  W: "0,6 0.9,0 2,3.6 3.1,0 4,6",
+  X: "0,6 4,0|4,6 0,0",
+  Y: "0,6 2,3 4,6|2,3 2,0",
+  Z: "0,6 4,6 0,0 4,0",
+  ".": "0.4,0 0.6,0",
+  "'": "0.5,6 0.5,4.6",
+  "-": "0.6,3 3.4,3",
+};
+const LETTER_WIDE = { I: 2.4, M: 4.8, W: 4.8, ".": 1, "'": 1, " ": 2.2 };
+export const letterWidth = (ch) => LETTER_WIDE[ch] ?? 4;
+
+// Lays `text` out across `room` yards in capitals `tall` yards high: how big
+// each unit is and how far apart the letters stand. Letters keep their
+// proportions; spacing takes up what room is left.
+export function endZoneLayout(text, room, tall) {
+  const chars = [...String(text || "").toUpperCase()].filter((ch) => ch === " " || LETTERS[ch]);
+  const weight = 1.25;
+  const units = chars.reduce((sum, ch) => sum + letterWidth(ch) + weight, 0);
+  const gaps = Math.max(1, chars.length - 1);
+  const least = 1.1;
+  const k = Math.min(tall / (6 + weight), room / Math.max(1, units + gaps * least));
+  const gap = Math.max(least, Math.min(3.2, (room / k - units) / gaps));
+  return { chars, k, gap, weight, width: (units + gaps * gap) * k };
+}
+
+function endZoneText(ctx, layout, color, width) {
+  const { chars, k, gap, weight } = layout;
+  let x = -layout.width / 2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = "square";
+  ctx.lineJoin = "miter";
+  ctx.miterLimit = 2;
+  ctx.beginPath();
+  for (const ch of chars) {
+    const wide = letterWidth(ch);
+    const left = x + (weight / 2) * k;
+    const sx = ch === "." || ch === "'" ? 1 : wide / 4;
+    if (LETTERS[ch])
+      for (const stroke of LETTERS[ch].split("|")) {
+        stroke.split(" ").forEach((pt, i) => {
+          const [px, py] = pt.split(",").map(Number);
+          const X = left + px * sx * k;
+          const Y = (py - 3) * k;
+          if (i) ctx.lineTo(X, Y);
+          else ctx.moveTo(X, Y);
+        });
+      }
+    x += (wide + weight + gap) * k;
+  }
+  ctx.stroke();
+}
+
+function dice(seed) {
+  return () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+}
+
+// Smooth value noise over a `n` by `n` lattice that repeats, read at (x, y)
+// in lattice cells.
+function lattice(n, seed) {
+  const rnd = dice(seed);
+  const v = Float32Array.from({ length: n * n }, rnd);
+  return (x, y) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const at = (i, j) => v[(((j % n) + n) % n) * n + (((i % n) + n) % n)];
+    const top = at(xi, yi) + (at(xi + 1, yi) - at(xi, yi)) * ux;
+    const low = at(xi, yi + 1) + (at(xi + 1, yi + 1) - at(xi, yi + 1)) * ux;
+    return top + (low - top) * uy;
+  };
+}
+
+function smallCanvas(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+// A picture of `w` by `h` pixels from `fill(x, y, out)`, x and y in 0..1.
+function picture(w, h, fill) {
+  const c = smallCanvas(w, h);
+  const g = c.getContext("2d");
+  const img = g.createImageData(w, h);
+  const out = [0, 0, 0, 0];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      fill(x / w, y / h, out);
+      const o = (y * w + x) * 4;
+      img.data[o] = out[0];
+      img.data[o + 1] = out[1];
+      img.data[o + 2] = out[2];
+      img.data[o + 3] = out[3];
+    }
   g.putImageData(img, 0, 0);
   return c;
 }
+
+const rgbOf = (hex) => {
+  const n = parseInt(String(hex).replace("#", ""), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+// The grass itself, a few pixels to a yard: five-yard mowing bands with soft
+// edges, a faint cross cut, and broad patches of lighter and darker growth.
+function grassPicture(pal) {
+  const A = rgbOf(pal.a);
+  const B = rgbOf(pal.b);
+  const E = rgbOf(pal.apron);
+  const broad = lattice(32, 11);
+  const mid = lattice(64, 23);
+  const warm = lattice(16, 37);
+  const spanX = TEX.x1 - TEX.x0;
+  const spanY = TEX.y1 - TEX.y0;
+  return picture(256, 456, (u, v, out) => {
+    const x = TEX.x0 + u * spanX;
+    const y = TEX.y1 - v * spanY;
+    const inside = x >= 0 && x <= FIELD_WIDTH && y >= -10 && y <= 110;
+    let r;
+    let g;
+    let b;
+    if (inside) {
+      // 0 on a dark band, 1 on a light one, eased across each edge.
+      const band = (y + 10) / 5;
+      const i = Math.floor(band);
+      const f = band - i;
+      const here = i & 1 ? 0 : 1;
+      const edge = 0.06;
+      let k = here;
+      if (f < edge) k = 0.5 + (here - 0.5) * (f / edge);
+      else if (f > 1 - edge) k = 0.5 + (here - 0.5) * ((1 - f) / edge);
+      // A gentle swell across each band from the mower's pass.
+      k += (here ? 1 : -1) * 0.12 * Math.sin(f * Math.PI);
+      const cross = Math.floor(x / (FIELD_WIDTH / 6)) & 1 ? 0.08 : -0.08;
+      k = Math.max(-0.2, Math.min(1.2, k + cross));
+      r = B[0] + (A[0] - B[0]) * k;
+      g = B[1] + (A[1] - B[1]) * k;
+      b = B[2] + (A[2] - B[2]) * k;
+    } else [r, g, b] = E;
+    const n = broad(x / 14, y / 14) * 0.65 + mid(x / 4.5, y / 4.5) * 0.35;
+    const lift = 0.93 + n * 0.14;
+    const hue = (warm(x / 22, y / 22) - 0.5) * 10;
+    out[0] = r * lift + hue;
+    out[1] = g * lift;
+    out[2] = b * lift - hue * 0.5;
+    out[3] = 255;
+  });
+}
+
+// Fine grain of blades, laid faintly over the grass and the paint on it:
+// a dense, even mottle of short blades leaning one way.
+function grainTile(size, strength) {
+  const rnd = dice(1234567);
+  const v = new Float32Array(size * size);
+  for (let i = 0; i < v.length; i++) v[i] = rnd();
+  const at = (x, y) => v[((y + size) % size) * size + ((x + size) % size)];
+  const clump = lattice(16, 99);
+  return picture(size, size, (u, w, out) => {
+    const x = Math.round(u * size);
+    const y = Math.round(w * size);
+    const blade = (at(x, y) + at(x, y - 1) + at(x, y - 2) + at(x + 1, y - 3)) / 4;
+    const k = (blade - 0.5) * 2.4 + (clump((x / size) * 16, (y / size) * 16) - 0.5) * 0.5;
+    const light = k > 0;
+    out[0] = light ? 214 : 10;
+    out[1] = light ? 232 : 30;
+    out[2] = light ? 170 : 8;
+    out[3] = Math.min(1, Math.abs(k) * strength * 1.6) * 255;
+  });
+}
+
+// Where snow lies: patchy, thinner where it is trampled between the hashes
+// and in the team areas, heavier off the field, and swept back from the yard
+// lines and the numbers.
+function snowPicture(snow, rgb) {
+  const broad = lattice(32, 71);
+  const mid = lattice(64, 83);
+  const fine = lattice(128, 97);
+  const spanX = TEX.x1 - TEX.x0;
+  const spanY = TEX.y1 - TEX.y0;
+  const soft = (d, r, e) => Math.max(0, Math.min(1, (d - r) / e));
+  return picture(384, 684, (u, v, out) => {
+    const x = TEX.x0 + u * spanX;
+    const y = TEX.y1 - v * spanY;
+    const n = broad(x / 9, y / 9) * 0.5 + mid(x / 2.6, y / 2.6) * 0.32 + fine(x / 0.8, y / 0.8) * 0.18;
+    let cover = snow * (0.3 + n * 1.35);
+    const off = x < -2 || x > FIELD_WIDTH + 2 || y < -12 || y > 112;
+    if (off) {
+      const side = x < 0 ? -x : x - FIELD_WIDTH;
+      const team = y > 28 && y < 72 && side > 2 && side < 10.5;
+      cover += team ? -0.22 : 0.2;
+    }
+    if (y > -1 && y < 101 && x > -1 && x < FIELD_WIDTH + 1) {
+      const middle = Math.max(0, 1 - Math.abs(x - CENTER_X) / 13);
+      cover -= middle * 0.2 * (0.6 + mid(x / 1.7, y / 1.7) * 0.8);
+      const wobble = (fine(x / 1.3, y / 1.3) - 0.5) * 0.35;
+      const line = Math.abs(y - Math.round(y / 5) * 5) + wobble;
+      cover *= 0.3 + 0.7 * soft(line, 0.22, 0.7);
+      const hash = Math.min(Math.abs(x - HASH_LEFT), Math.abs(x - HASH_RIGHT)) + wobble;
+      cover *= 0.7 + 0.3 * soft(hash, 0.3, 0.7);
+      for (const nx of [11, FIELD_WIDTH - 11]) {
+        const dy = Math.abs(y - Math.round(y / 10) * 10);
+        const dx = Math.abs(x - nx);
+        if (y > 5 && y < 95 && dx < 2.4 && dy < 3.6) {
+          const d = Math.pow(Math.pow(dx / 1.4, 4) + Math.pow(dy / 2.85, 4), 0.25) + wobble * 0.5;
+          cover *= 0.2 + 0.8 * soft(d, 0.95, 0.35);
+        }
+      }
+    }
+    const shade = 0.95 + fine(x / 0.5, y / 0.5) * 0.05;
+    out[0] = rgb[0] * shade;
+    out[1] = rgb[1] * shade;
+    out[2] = rgb[2] * shade;
+    out[3] = Math.max(0, Math.min(0.96, cover)) * 255;
+  });
+}
+
+// The team area's painted edge, just in front of where the coaches stand
+// (sideline.js's TEAM_AREA).
+export const TEAM_LINE = { off: 2.35, from: 30, to: 70 };
 
 // Paints into `canvas` (already sized). opts: palette, home {primary,
 // secondary, label}, endText, wear, snow (0..1: how much of the grass is
@@ -97,83 +374,69 @@ export function paintField(canvas, opts) {
   const H = canvas.height;
   const sx = W / (TEX.x1 - TEX.x0);
   const sy = H / (TEX.y1 - TEX.y0);
+  const toField = () => ctx.setTransform(sx, 0, 0, -sy, -TEX.x0 * sx, TEX.y1 * sy);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
   ctx.fillStyle = pal.apron;
   ctx.fillRect(0, 0, W, H);
+  const grass = grassPicture(pal);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(grass, 0, 0, W, H);
+  grass.width = grass.height = 0;
   // Field coordinates from here on, y up the canvas.
-  ctx.setTransform(sx, 0, 0, -sy, -TEX.x0 * sx, TEX.y1 * sy);
+  toField();
 
-  // Mowing: five-yard bands, light and dark.
-  for (let y = -10; y < 110; y += 5) {
-    ctx.fillStyle = (Math.floor(y / 5) & 1) === 0 ? pal.a : pal.b;
-    ctx.fillRect(0, y, FIELD_WIDTH, 5);
-  }
   // End zones in the home colors, the city across them.
   const home = opts.home;
   const vibrant = !!opts.vibrant;
+  const label = endZoneLayout(home.label, FIELD_WIDTH - 8, 5.6);
+  const [pr, pg, pb] = rgbOf(home.primary);
+  const pale = (pr * 0.299 + pg * 0.587 + pb * 0.114) / 255 > 0.62;
+  const ink = opts.endText || (pale ? "#14181f" : "#ffffff");
+  const edge = home.secondary && home.secondary.toLowerCase() !== ink ? home.secondary : "#14181f";
   for (const far of [true, false]) {
     const y0 = far ? 100 : -10;
     ctx.fillStyle = home.primary;
-    ctx.globalAlpha = vibrant ? 0.95 : 0.9;
+    ctx.globalAlpha = vibrant ? 0.93 : 0.9;
     ctx.fillRect(0, y0, FIELD_WIDTH, 10);
-    if (vibrant && home.secondary) {
+    // The mowing shows through the paint.
+    ctx.fillStyle = "#000000";
+    ctx.globalAlpha = 0.07;
+    ctx.fillRect(0, y0 + 5, FIELD_WIDTH, 5);
+    if (home.secondary) {
       ctx.fillStyle = home.secondary;
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(0.6, y0 + 0.55, 0.55, 8.9);
-      ctx.fillRect(FIELD_WIDTH - 1.15, y0 + 0.55, 0.55, 8.9);
+      ctx.globalAlpha = vibrant ? 0.85 : 0.75;
+      ctx.fillRect(0.7, y0 + 0.6, 0.5, 8.8);
+      ctx.fillRect(FIELD_WIDTH - 1.2, y0 + 0.6, 0.5, 8.8);
     }
     ctx.globalAlpha = 1;
     ctx.save();
     ctx.translate(CENTER_X, y0 + 5);
     if (!far) ctx.rotate(Math.PI);
-    ctx.scale(1 / 20, -1 / 20);
-    ctx.fillStyle = opts.endText || "#ffffff";
-    ctx.font = "900 118px 'Barlow Condensed', 'Arial Narrow', 'Helvetica Neue', Arial, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const label = (home.label || "").toUpperCase();
-    const wide = ctx.measureText(label).width;
-    const room = (FIELD_WIDTH - 9) * 20;
-    const spaced = label.split("").join("\u2009");
-    const sp = ctx.measureText(spaced).width;
-    const text = sp < room ? spaced : label;
-    const tw = sp < room ? sp : wide;
-    const k = Math.min(1.9, room / tw);
-    ctx.scale(k, 1);
-    ctx.globalAlpha = vibrant ? 0.97 : 0.92;
-    ctx.fillText(text, 0, 6);
+    const w = label.weight * label.k;
+    ctx.globalAlpha = 0.9;
+    endZoneText(ctx, label, edge, w + 0.42);
+    ctx.globalAlpha = 0.96;
+    endZoneText(ctx, label, ink, w);
     ctx.restore();
   }
 
   const snow = opts.snow || 0;
   if (snow) {
-    // Snow over everything, heavier off the field, then the lines swept.
-    const snowRgb = vibrant ? "244,249,255" : "238,242,247";
-    ctx.fillStyle = `rgba(${snowRgb},${snow})`;
-    ctx.fillRect(TEX.x0, TEX.y0, TEX.x1 - TEX.x0, TEX.y1 - TEX.y0);
-    ctx.fillStyle = `rgba(${snowRgb},${snow * 0.4})`;
-    ctx.fillRect(TEX.x0, TEX.y0, -TEX.x0 - 2, TEX.y1 - TEX.y0);
-    ctx.fillRect(FIELD_WIDTH + 2, TEX.y0, TEX.x1 - FIELD_WIDTH - 2, TEX.y1 - TEX.y0);
-    ctx.fillStyle = pal.b;
-    ctx.globalAlpha = 0.8;
-    for (let y = 0; y <= 100; y += 5) ctx.fillRect(0, y - 0.5, FIELD_WIDTH, 1);
-    ctx.globalAlpha = 0.45;
-    for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.45, 0, 0.9, 100);
-    ctx.globalAlpha = 0.8;
-    ctx.fillRect(-0.5, -10, 1.2, 120);
-    ctx.fillRect(FIELD_WIDTH - 0.7, -10, 1.2, 120);
-    for (let y = 10; y <= 90; y += 10) {
-      ctx.fillRect(9.6, y - 2.4, 2.8, 4.8);
-      ctx.fillRect(FIELD_WIDTH - 12.4, y - 2.4, 2.8, 4.8);
-    }
-    ctx.globalAlpha = 1;
+    const cover = snowPicture(snow, vibrant ? [244, 249, 255] : [238, 242, 247]);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cover, 0, 0, W, H);
+    cover.width = cover.height = 0;
+    toField();
   }
   ctx.fillStyle = pal.line;
+  ctx.globalAlpha = 0.94;
   // The six-foot border.
   ctx.fillRect(-2, -12, 2, 124);
   ctx.fillRect(FIELD_WIDTH, -12, 2, 124);
-  ctx.fillRect(-2, -12, FIELD_WIDTH + 4, 2);
-  ctx.fillRect(-2, 110, FIELD_WIDTH + 4, 2);
+  ctx.fillRect(0, -12, FIELD_WIDTH, 2);
+  ctx.fillRect(0, 110, FIELD_WIDTH, 2);
   // Yard lines and goal lines.
   const lw = 0.13;
   for (let y = 5; y <= 95; y += 5) ctx.fillRect(0, y - lw / 2, FIELD_WIDTH, lw);
@@ -187,7 +450,11 @@ export function paintField(canvas, opts) {
     ctx.fillRect(FIELD_WIDTH - 0.91, y - 0.055, 0.66, 0.11);
   }
   // Short crosses where the yard lines meet the hashes.
-  for (let y = 5; y <= 95; y += 5) for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.055, y - 0.4, 0.11, 0.8);
+  for (let y = 5; y <= 95; y += 5)
+    for (const hx of [HASH_LEFT, HASH_RIGHT]) {
+      ctx.fillRect(hx - 0.055, y - 0.4, 0.11, 0.4 - lw / 2);
+      ctx.fillRect(hx - 0.055, y + lw / 2, 0.11, 0.4 - lw / 2);
+    }
   // Try lines.
   ctx.fillRect(CENTER_X - 0.5, 1.95, 1, 0.11);
   ctx.fillRect(CENTER_X - 0.5, 97.95, 1, 0.11);
@@ -195,9 +462,9 @@ export function paintField(canvas, opts) {
   // Numbers every ten yards, read from the near sideline, with arrows
   // toward the nearer goal line.
   if (opts.numbers !== false) {
-    const dw = 1.2;
-    const dh = 1.9;
-    const gap = 0.42;
+    const dw = 1.3;
+    const dh = 2;
+    const gap = 0.4;
     for (let y = 10; y <= 90; y += 10) {
       const n = y <= 50 ? y : 100 - y;
       const tens = Math.floor(n / 10);
@@ -205,9 +472,8 @@ export function paintField(canvas, opts) {
         ctx.save();
         if (left) ctx.transform(0, -1, 1, 0, 11, y);
         else ctx.transform(0, 1, -1, 0, FIELD_WIDTH - 11, y);
-        ctx.globalAlpha = 0.95;
-        blockDigit(ctx, tens, -gap - dw, -dh / 2, dw, dh, 0.22);
-        blockDigit(ctx, 0, gap, -dh / 2, dw, dh, 0.22);
+        yardDigit(ctx, tens, -gap - dw, -dh / 2, dw, dh);
+        yardDigit(ctx, 0, gap, -dh / 2, dw, dh);
         if (y !== 50) {
           // +u runs toward the near goal line on the left side below
           // midfield, and away from it on the right.
@@ -224,22 +490,26 @@ export function paintField(canvas, opts) {
       }
     }
   }
-  // Team areas: a broken line behind each bench, between the 25s.
-  ctx.globalAlpha = 0.7;
-  for (const x of [-6.2, FIELD_WIDTH + 6]) for (let y = 25; y < 75; y += 1.5) ctx.fillRect(x, y, 0.2, 0.9);
+  // Team areas: a broken line along the front of each, between the 30s.
+  ctx.globalAlpha = 0.6;
+  for (const x of [-TEAM_LINE.off - 0.1, FIELD_WIDTH + TEAM_LINE.off - 0.1])
+    for (let y = TEAM_LINE.from; y < TEAM_LINE.to; y += 1.5) ctx.fillRect(x, y, 0.16, 0.9);
   ctx.globalAlpha = 1;
 
-  // Grain: the turf's blades, and wear down the middle.
+  // Grain: the turf's blades, showing a little through the paint too, and
+  // wear down the middle.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (pal.noise) {
-    ctx.fillStyle = ctx.createPattern(noiseTile(256, pal.noise * 2.2), "repeat");
+    const tile = grainTile(256, pal.noise * (snow ? 1.0 : 2.0));
+    ctx.fillStyle = ctx.createPattern(tile, "repeat");
     ctx.fillRect(0, 0, W, H);
+    tile.width = tile.height = 0;
   }
-  ctx.setTransform(sx, 0, 0, -sy, -TEX.x0 * sx, TEX.y1 * sy);
+  toField();
   const wear = ctx.createLinearGradient(HASH_LEFT - 6, 0, HASH_RIGHT + 6, 0);
-  wear.addColorStop(0, "rgba(40,60,20,0)");
-  wear.addColorStop(0.5, `rgba(40,60,20,${opts.wear ?? 0.07})`);
-  wear.addColorStop(1, "rgba(40,60,20,0)");
+  wear.addColorStop(0, "rgba(60,62,24,0)");
+  wear.addColorStop(0.5, `rgba(60,62,24,${opts.wear ?? 0.07})`);
+  wear.addColorStop(1, "rgba(60,62,24,0)");
   ctx.fillStyle = wear;
   ctx.fillRect(HASH_LEFT - 6, 0, HASH_RIGHT - HASH_LEFT + 12, 100);
   ctx.setTransform(1, 0, 0, 1, 0, 0);

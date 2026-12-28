@@ -16,6 +16,17 @@ import { basePose, buildOf } from "./rig.js";
 export const TEAM_AREA = { from: 30, to: 70, front: 2.6, back: 9.6 };
 // Each bench: where its middle is along the field, and how long it is.
 export const BENCHES = [38, 50, 62].map((y) => ({ y, long: 7.2, off: 9 }));
+// What stands behind the benches and between them on each sideline: where
+// each is along the field and how far off the sideline. (Players stand no
+// further back than TEAM_AREA.back - 1.2.)
+export const PROPS = [
+  { kind: "table", y: 44, off: 9.2 },
+  { kind: "heater", y: 56, off: 9.4 },
+  { kind: "cart", y: 32.2, off: 10.2 },
+  { kind: "rack", y: 68, off: 10.2 },
+  { kind: "cooler", y: 42.6, off: 10.4 },
+  { kind: "cooler", y: 57.4, off: 10.4 },
+];
 // The chain crew: how far off the sideline the sticks stand, how much
 // nearer the field the down marker does (on first and ten it is level with
 // the back stick), and where each man stands from what he holds: that far
