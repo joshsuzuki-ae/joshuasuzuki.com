@@ -70,7 +70,8 @@ audio.qb.killWord("Can");   // "Can, can!": the playbook's kill word (qb/js/sim/
 audio.qb.code("Denver");     // "Denver! Denver!": an audible in the playbook's code; 0 if not recorded
 audio.qb.maxProtect(true);   // "Max! Max! Everybody stay in!" / false: "Base! Base!"
 audio.qb.hardCount(text?);   // "Blue eighty! Blue eighty! HUT!" ...
-audio.qb.hut({ first });     // first: "Set, hut!" / "Green nineteen, set hut!"; then "Hut!"
+audio.qb.hut();              // a short "Hut!", so it lands with the snap
+audio.qb.leadIn();           // "Green nineteen" / "Blue eighty", said at the line beforehand
 audio.qb.set(); audio.qb.spike();
 audio.qb.breakHuddle(2);     // "On two, on two. Ready... break!" + team clap (1, 2, 3, "silent")
 audio.qb.bark(text);         // any engine bark string it knows; 0 if it isn't a spoken line
@@ -89,6 +90,12 @@ audio.react(kind);  // td, bigPlay, firstDown, complete, incomplete, sack, int,
 // Field
 audio.sfx(name);    // whistle, whistleShort, snap, throw, catch, hit, sack,
                     // lineClash, bounce, teamClap, tick
+
+// Lifecycle and mix
+audio.setPaused(true);  // holds voices and audio timers until setPaused(false)
+audio.setFocus(1);      // 0..1: at 1 the crowd dips 6 dB behind a 1.2 kHz low-pass
+// A call asked for while its clips download waits up to 2.5 s for them;
+// its duration is then a Promise of the wait plus the call.
 ```
 
 Voices come in intensity tiers, picked from the situation for each call and

@@ -7,6 +7,7 @@ import { FORMATIONS, CONCEPTS, TERMINOLOGIES, MOTION_WORD, buildCall, sheetCall,
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { createGameAudio } from "../qb/js/audio/engine.js";
+import { createAudio } from "../qb/js/ui/audio.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { wireSound } from "../qb/js/app/sound-wiring.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
@@ -1546,4 +1547,152 @@ test("createSnapFlow + wireSound + createGameAudio: audible and kill supersede a
     h.audio.stopPlayCall();
     h.restore();
   }
+});
+
+const TEST_CALL = () => buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+
+test("a call asked for while loading waits for its clips, and can be stopped or given up", async (t) => {
+  const h = createAudioHarness();
+  try {
+    const loading = h.audio.load();
+    const c = h.audio.playCall(TEST_CALL(), { down: 1, togo: 10 });
+    assert.equal(c.pending, true);
+    assert.equal(h.audio.calling, true);
+    const sec = await c.duration;
+    assert.equal(c.played, true);
+    assert.ok(sec >= h.audio.callDuration(TEST_CALL(), { down: 1, togo: 10 }));
+    assert.ok(h.activeNonBed().some((s) => s.clipId === "radio.open"));
+    await h.loadAll();
+  } finally { h.audio.stopPlayCall(); h.restore(); }
+
+  const h2 = createAudioHarness();
+  try {
+    const loading = h2.audio.load();
+    const c = h2.audio.playCall(TEST_CALL());
+    c.stop();
+    assert.equal(await c.ended, "stopped");
+    await h2.loadAll();
+    assert.equal(h2.nonBedSources().length, 0, "a stopped pending call never plays");
+  } finally { h2.restore(); }
+
+  const h3 = createAudioHarness();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    globalThis.fetch = () => new Promise(() => {});
+    h3.audio.load();
+    const c = h3.audio.playCall(TEST_CALL());
+    t.mock.timers.tick(2600);
+    assert.equal(await c.ended, "skipped");
+    assert.ok((await c.duration) > 0);
+    assert.equal(h3.audio.calling, false);
+  } finally { h3.restore(); }
+});
+
+test("setPaused holds the context and timers; setFocus dips and darkens the crowd", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = createAudioHarness();
+  try {
+    await h.loadAll();
+    const events = createGameEvents();
+    wireSound(events, h.audio);
+    const c = h.audio.playCall(TEST_CALL(), { down: 1, togo: 10 });
+    h.audio.setPaused(true);
+    assert.equal(h.ctx.state, "suspended");
+    h.audio.unlock();
+    assert.equal(h.ctx.state, "suspended", "a press in the menu doesn't resume");
+    t.mock.timers.tick(c.duration * 1000 + 5000);
+    assert.equal(h.audio.calling, true);
+    h.audio.setPaused(false);
+    assert.equal(h.ctx.state, "running");
+    t.mock.timers.tick(c.duration * 1000 + 100);
+    assert.equal(await c.ended, "done");
+
+    events.emit(EV.AT_LINE, { playClock: 20, mikeNum: 54, slide: 1 });
+    h.audio.setPaused(true);
+    t.mock.timers.tick(3000);
+    assert.equal(h.nonBedSources().some((s) => s.clipId === "q.mike.54"), false);
+    h.audio.setPaused(false);
+    t.mock.timers.tick(700);
+    assert.ok(h.nonBedSources().some((s) => s.clipId === "q.mike.54"));
+
+    h.audio.setFocus(1);
+    assert.ok(Math.abs(h.audio.bus.focus.gain.value - 0.5) < 0.01);
+    assert.ok(Math.abs(h.audio.bus.focusCut.frequency.value - 1200) < 1);
+    h.audio.setFocus(0);
+    assert.equal(h.audio.bus.focus.gain.value, 1);
+    assert.equal(h.audio.bus.focusCut.frequency.value, 18000);
+
+    // A louder crowd ducks deeper under the QB.
+    const dip = (sit) => { h.audio.setSituation(sit); h.audio.qb.mike(54); return h.audio.bus.duck.gain.events.at(-2).v; };
+    assert.ok(dip({ down: 3, offenseHome: false, phase: "line", noise: 0.8 }) < dip({ down: 1, offenseHome: true, phase: "line" }) * 0.7);
+    assert.ok(h.audio.qb.hut({ first: true }) < 0.5);
+    assert.match(h.activeNonBed().at(-1).clipId, /^q\.hut/);
+  } finally { h.audio.stopPlayCall(); h.restore(); }
+});
+
+test("turning sound on unlocks audio through the wrapper", () => {
+  const h = createAudioHarness();
+  try {
+    const a = createAudio({ base: "https://example.test/qb/audio/" });
+    let loads = 0;
+    a.load = () => { loads++; };
+    a.setEnabled(false);
+    assert.equal(a.context, null);
+    a.setEnabled(true);
+    assert.ok(a.context);
+    assert.equal(loads, 1);
+    assert.equal(typeof a.setPaused, "function");
+    assert.equal(typeof a.setFocus, "function");
+  } finally { h.restore(); }
+});
+
+test("wireSound: huts land with the snap, line calls wait for the coach, catches sound on contact", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = [];
+  const rec = (n, v) => (...a) => (log.push([n, ...a].join(":")), v);
+  const audio = {
+    calling: false, setSituation() {}, playCall: () => ({ duration: 1 }), cutRadio() {}, stopPlayCall() {},
+    react: (k) => log.push(`react:${k}`), sfx: (n) => log.push(n),
+    qb: { breakHuddle() {}, mike: rec("mike", 1), slide: rec("slide", 1), hut: () => rec("hut", 0.3)(), bark() {} },
+  };
+  const s = { phase: "presnap", huts: 0, queuedHuts: 0, snapCount: 1, result: {} };
+  const ev = createGameEvents();
+  wireSound(ev, audio, { catchOnYac: true, getState: () => s });
+  const start = () => { log.length = 0; ev.emit(EV.DOWN_START, { down: 1, togo: 10, los: 40, offenseHome: true }); };
+
+  start();
+  audio.calling = true;
+  ev.emit(EV.AT_LINE, { mikeNum: 54, slide: 1 });
+  t.mock.timers.tick(3000);
+  assert.deepEqual(log, []);
+  audio.calling = false;
+  ev.emit(EV.CALL_END, {});
+  t.mock.timers.tick(300);
+  assert.deepEqual(log, ["mike:54"]);
+  ev.emit(EV.PHASE, { from: "presnap", to: "dead" });
+  t.mock.timers.tick(3000);
+  assert.deepEqual(log, ["mike:54"], "a kick cancels the line calls");
+
+  start();
+  ev.emit(EV.HUT, { n: 1 });
+  s.queuedHuts = 1;
+  await null;
+  assert.deepEqual(log, [], "a queued hut waits");
+  ev.emit(EV.SNAP, {});
+  assert.deepEqual(log, ["hut", "snap", "lineClash"]);
+
+  start();
+  ev.emit(EV.PHASE, { from: "air", to: "yac" });
+  assert.deepEqual(log, ["catch"]);
+  const d = { kind: "complete", yards: 6 };
+  ev.emit(EV.WHISTLE, {});
+  ev.emit(EV.CATCH, d);
+  ev.emit(EV.RESULT, d);
+  await null;
+  assert.deepEqual(log, ["catch", "hit", "whistleShort", "react:complete"]);
+
+  start();
+  ev.emit(EV.WHISTLE, {});
+  ev.emit(EV.PENALTY, { kind: "delay" });
+  assert.deepEqual(log, ["whistle", "react:penaltyOffense"]);
 });
