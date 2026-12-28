@@ -278,11 +278,11 @@ export function stadiumPalette(atm, vibrant = false) {
   const isDusk = !!(atm && atm.time === "dusk");
   if (!vibrant) {
     return {
-      concrete: isNight ? 0x454e5d : isDusk ? 0x9a8c80 : 0x8a8c8e,
+      concrete: isNight ? 0x454e5d : isDusk ? 0x9a8c80 : 0xa8a296,
       steel: isNight ? 0x3b4454 : isDusk ? 0x857e7c : 0x777e88,
       canopy: isNight ? 0x262e3c : isDusk ? 0x5e5854 : 0x5c636e,
       canopyEmissive: isNight ? 0x121a28 : isDusk ? 0x40382f : 0x3c434f,
-      rail: isNight ? 0x4e5868 : 0xa8b0bc,
+      rail: isNight ? 0x4e5868 : isDusk ? 0xa8b0bc : 0xc8c8c4,
       concourse: isNight ? 0xffd79e : isDusk ? 0xffe4b8 : 0xa3acb8,
       board: 0.96,
     };
@@ -313,8 +313,8 @@ export function crowdTone(atm, calm = false, vibrant = false) {
       upper: baseUpper,
       ribbon: baseRibbon,
       wall: baseWall,
-      blurLower: 0.6,
-      blurUpper: 0.8,
+      blurLower: 0.35,
+      blurUpper: 0.6,
       shirtWash: 0,
       washAlpha: 0,
     };
@@ -324,14 +324,14 @@ export function crowdTone(atm, calm = false, vibrant = false) {
     // frequency confetti noise suppressed so players pop cleanly while letting
     // warm sunlit architecture, team crowd tones, and LED ribbons breathe.
     return {
-      lower: baseCrowd * (isNight ? 0.84 : 0.82),
-      upper: baseUpper * (isNight ? 0.68 : 0.75),
+      lower: baseCrowd * (isNight ? 0.84 : 0.95),
+      upper: baseUpper * (isNight ? 0.68 : 0.88),
       ribbon: Math.min(1, baseRibbon * (isNight ? 1.06 : 0.94)),
       wall: Math.min(1, baseWall * (isNight ? 1.08 : 0.96)),
-      blurLower: 1.1,
-      blurUpper: 1.3,
-      shirtWash: 0.34,
-      washAlpha: 0.08,
+      blurLower: 0.5,
+      blurUpper: 0.8,
+      shirtWash: 0.14,
+      washAlpha: 0.03,
     };
   }
   return {
@@ -348,8 +348,9 @@ export function crowdTone(atm, calm = false, vibrant = false) {
 
 // How many rows of seats each tier has, and how many seats across one tile
 // of its picture. The bowl's steps follow these rows.
-export const SEATING = { lower: { rows: 30, cols: 40 }, upper: { rows: 32, cols: 44 } };
-const crossRowOf = (upper) => (upper ? 15 : 16);
+export const SEATING = { lower: { rows: 20, cols: 26 }, upper: { rows: 24, cols: 34 } };
+// The row of the cross-aisle, counted from the top of the picture.
+const crossRowOf = (upper) => (upper ? 12 : 11);
 
 // Tiered seating sections with stepped concrete aisles, a concrete
 // cross-aisle walkway, and spectators in home colors: each a head over
@@ -365,21 +366,22 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
 
   const toneCfg = crowdTone(null, calm, vibrant);
-  const washTarget = vibrant ? "#5c5a56" : "#303846";
+  const washTarget = vibrant ? "#7a746c" : "#303846";
   const mute = (hex, amt = toneCfg.shirtWash) => (amt > 0 ? mixHex(hex, washTarget, amt) : hex);
-  // Team colors in the stands sit a step below the field's.
-  const settle = (hex, k) => mixHex(hex, luma(hex) < 0.16 ? "#4a5160" : "#3e434c", luma(hex) < 0.16 ? 0.4 : k);
-  const h1 = mute(settle(home.primary, vibrant ? 0.3 : 0.42));
-  const h1d = mute(mixHex(settle(home.primary, 0.3), "#1c2028", 0.25));
-  const h2 = mute(mixHex(home.secondary, "#5a5e66", vibrant ? 0.3 : 0.4));
-  const aw = mute(settle(away.primary, 0.38));
-  const team = [h1, h1, h1, h1, h1d, h1d, h2];
-  const plain = ["#b4b6b8", "#8d939c", "#cfc8b8", "#4a505c", "#5c6370", "#363b45", "#7d756a", "#8a5e48", "#46566a", "#2c3038", "#6e3a3a", "#4e5e48", "#a08a5a", "#d8d6d0"].map((c) => mute(c));
-  const skins = ["#c49a7c", "#a87c60", "#82593f", "#d2b096", "#5e4030"].map((c) => mute(c, calm ? (vibrant ? 0.3 : 0.55) : 0.08));
-  const hairs = ["#1c1714", "#2e2119", "#4a3424", "#121214", "#6e5a40", "#8a8580"].map((c) => mute(c, calm ? 0.3 : 0));
-  const seat = mute(mixHex(home.primary, "#2e3239", 0.78), calm ? 0.3 : 0);
-  const riser = vibrant ? "#6e6a64" : calm ? "#3c434f" : "#5d626b";
-  const tread = vibrant ? "#8a857c" : calm ? "#4a515d" : "#767b84";
+  // Team colors in the stands sit a step below the field's, and dark ones
+  // are lifted so they still read as color.
+  const settle = (hex, k) => (luma(hex) < 0.22 ? mixHex(hex, "#8a909c", 0.3) : mixHex(hex, "#8a847c", k));
+  const h1 = mute(settle(home.primary, 0.14));
+  const h1d = mute(mixHex(settle(home.primary, 0.14), "#2a2a2e", 0.18));
+  const h2 = mute(settle(home.secondary, 0.22));
+  const aw = mute(settle(away.primary, 0.2));
+  const team = [h1, h1, h1, h1d, h2];
+  const plain = ["#dcdad4", "#b8bcc2", "#cdbd9e", "#3e4654", "#56657c", "#30343c", "#8e806c", "#9a6248", "#4a6280", "#8a4a44", "#62745a", "#b89a58", "#e4e2dc", "#6e5a78", "#b08068"].map((c) => mute(c));
+  const skins = ["#e0b496", "#c8966e", "#a87452", "#ecc8ae", "#7a5238", "#5a3a28"].map((c) => mute(c, calm ? (vibrant ? 0.1 : 0.55) : 0));
+  const hairs = ["#1c1714", "#2e2119", "#5a3e28", "#121214", "#8a6e48", "#a8a29a"].map((c) => mute(c, calm ? 0.3 : 0));
+  const seat = mute(mixHex(home.primary, "#4a4c52", 0.7), calm ? 0.3 : 0);
+  const riser = vibrant ? "#7e786e" : calm ? "#3c434f" : "#74716c";
+  const tread = vibrant ? "#a29a8e" : calm ? "#4a515d" : "#9a968e";
 
   const { rows, cols } = upper ? SEATING.upper : SEATING.lower;
   const rh = H / rows;
@@ -395,20 +397,25 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   fg.fillStyle = riser;
   fg.fillRect(0, 0, W, H);
 
-  // Each section leans its own way in what its fans wear.
-  const lean = [rnd(), rnd()];
+  // Clusters of fans in team colors, a few seats wide and a few rows deep.
+  const bw = 5;
+  const bh = 3;
+  const blocks = [];
+  for (let i = 0; i < Math.ceil(cols / bw) * Math.ceil(rows / bh); i++) {
+    const pick = rnd();
+    blocks.push(pick < 0.62 ? team[Math.floor(rnd() * team.length)] : pick < 0.67 ? aw : pick < 0.85 ? plain[Math.floor(rnd() * plain.length)] : null);
+  }
+  const across = Math.ceil(cols / bw);
   for (let r = 0; r < rows; r++) {
     const ry = r * rh;
     if (r) yield;
     // The riser behind the row and the tread in front of it.
     fg.fillStyle = tread;
-    fg.fillRect(0, ry + rh * 0.78, W, rh * 0.22);
-    fg.fillStyle = "rgba(10,12,16,0.35)";
-    fg.fillRect(0, ry, W, rh * 0.12);
+    fg.fillRect(0, ry + rh * 0.8, W, rh * 0.2);
+    fg.fillStyle = "rgba(20,18,16,0.25)";
+    fg.fillRect(0, ry, W, rh * 0.1);
     if (r === crossRow) continue;
 
-    let group = null;
-    let groupLeft = 0;
     for (let k = 0; k < cols; k++) {
       const cx = (k + 0.5) * cw;
       const rEmpty = rnd();
@@ -423,61 +430,54 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
       const x0 = k * cw;
       // The seat back.
       fg.fillStyle = seat;
-      fg.fillRect(x0 + cw * 0.1, ry + rh * 0.3, cw * 0.8, rh * 0.5);
-      if (rEmpty < (upper ? 0.07 : 0.04)) {
-        fg.fillStyle = "rgba(0,0,0,0.25)";
-        fg.fillRect(x0 + cw * 0.1, ry + rh * 0.7, cw * 0.8, rh * 0.1);
-        continue;
-      }
-      const section = cx < W / 2 ? 0 : 1;
-      if (groupLeft <= 0 && rEmpty > 0.7) {
-        group = team[Math.floor(rShirt * team.length)];
-        groupLeft = 2 + Math.floor(rJitS * 4);
-      }
+      fg.fillRect(x0 + cw * 0.08, ry + rh * 0.34, cw * 0.84, rh * 0.48);
+      if (rEmpty < (upper ? 0.06 : 0.03)) continue;
+      const band = Math.floor((r + (k % 3 === 0 ? 1 : 0)) / bh) % Math.ceil(rows / bh);
+      const block = blocks[band * across + (Math.floor((k + band * 2) / bw) % across)];
       let shirt;
-      if (groupLeft-- > 0 && group) shirt = group;
-      else if (rShade < 0.04) shirt = aw;
-      else if (rShirt < 0.38 + lean[section] * 0.22) shirt = team[Math.floor(rJitY * team.length)];
+      if (block && rShirt < 0.72) shirt = block;
+      else if (rShade < 0.03) shirt = aw;
+      else if (rShirt < 0.45) shirt = team[Math.floor(rJitY * team.length)];
       else shirt = plain[Math.floor(rJitX * plain.length)];
-      const tone = shadeHex(shirt, 0.8 + rShade * 0.32);
-      const dark = shadeHex(shirt, 0.62 + rShade * 0.12);
+      const tone = shadeHex(shirt, 0.92 + rShade * 0.22);
+      const dark = shadeHex(shirt, 0.74 + rShade * 0.1);
       const skin = skins[Math.floor(rSkin * skins.length)];
 
       const standing = up && rStand < 0.62;
-      const lift = standing ? rh * 0.25 : 0;
-      const sx = cx + (rJitX - 0.5) * cw * 0.16;
-      const top = ry + rh * 0.08 + (rJitY - 0.5) * rh * 0.1 - lift;
-      const sw = cw * (0.78 + rJitS * 0.16);
-      const shoulder = top + rh * 0.3;
-      const bottom = ry + rh * 0.92;
+      const lift = standing ? rh * 0.22 : 0;
+      const sx = cx + (rJitX - 0.5) * cw * 0.14;
+      const top = ry + rh * 0.04 + (rJitY - 0.5) * rh * 0.08 - lift;
+      const sw = cw * (0.74 + rJitS * 0.14);
+      const shoulder = top + rh * 0.36;
+      const bottom = ry + rh * 0.9;
 
       // Shoulders and chest.
       fg.fillStyle = tone;
       fg.beginPath();
       fg.moveTo(sx - sw * 0.5, bottom);
-      fg.lineTo(sx - sw * 0.5, shoulder + rh * 0.12);
-      fg.quadraticCurveTo(sx - sw * 0.48, shoulder, sx - sw * 0.22, shoulder);
-      fg.lineTo(sx + sw * 0.22, shoulder);
-      fg.quadraticCurveTo(sx + sw * 0.48, shoulder, sx + sw * 0.5, shoulder + rh * 0.12);
+      fg.lineTo(sx - sw * 0.5, shoulder + rh * 0.14);
+      fg.quadraticCurveTo(sx - sw * 0.48, shoulder, sx - sw * 0.2, shoulder);
+      fg.lineTo(sx + sw * 0.2, shoulder);
+      fg.quadraticCurveTo(sx + sw * 0.48, shoulder, sx + sw * 0.5, shoulder + rh * 0.14);
       fg.lineTo(sx + sw * 0.5, bottom);
       fg.closePath();
       fg.fill();
       // The shaded side and the lap.
       fg.fillStyle = dark;
-      fg.fillRect(sx + sw * 0.24, shoulder + rh * 0.1, sw * 0.26, bottom - shoulder - rh * 0.1);
-      fg.fillRect(sx - sw * 0.5, bottom - rh * 0.12, sw, rh * 0.12);
+      fg.fillRect(sx + sw * 0.28, shoulder + rh * 0.12, sw * 0.22, bottom - shoulder - rh * 0.12);
+      fg.fillRect(sx - sw * 0.5, bottom - rh * 0.1, sw, rh * 0.1);
 
       // Head.
-      const hw = cw * 0.19;
-      const hh = rh * 0.17;
+      const hw = cw * 0.2;
+      const hh = rh * 0.19;
       const hy = top + hh;
       fg.fillStyle = skin;
       fg.beginPath();
       fg.ellipse(sx, hy, hw, hh, 0, 0, Math.PI * 2);
       fg.fill();
-      fg.fillStyle = rStand > 0.72 ? h1 : hairs[Math.floor(rJitS * hairs.length)];
+      fg.fillStyle = rStand > 0.75 ? h1 : hairs[Math.floor(rJitS * hairs.length)];
       fg.beginPath();
-      fg.ellipse(sx, hy - hh * 0.35, hw * 1.05, hh * 0.72, 0, Math.PI, Math.PI * 2);
+      fg.ellipse(sx, hy - hh * 0.4, hw * 1.05, hh * 0.65, 0, Math.PI, Math.PI * 2);
       fg.fill();
 
       if (standing) {
@@ -487,8 +487,8 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
       }
     }
     // The row in front shades the foot of this one.
-    fg.fillStyle = "rgba(8,10,14,0.22)";
-    fg.fillRect(0, ry + rh * 0.9, W, rh * 0.1);
+    fg.fillStyle = "rgba(16,14,12,0.16)";
+    fg.fillRect(0, ry + rh * 0.92, W, rh * 0.08);
   }
 
   yield;
@@ -508,9 +508,9 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
 
   // Concrete cross-aisle walkway and its rail.
   const cy = crossRow * rh;
-  g.fillStyle = vibrant ? "#8c877f" : calm ? "#4c5461" : "#7c828c";
+  g.fillStyle = vibrant ? "#a49c90" : calm ? "#4c5461" : "#9c988f";
   g.fillRect(0, cy, W, rh);
-  g.fillStyle = vibrant ? "#6c6862" : calm ? "#3a414d" : "#626872";
+  g.fillStyle = vibrant ? "#7c766c" : calm ? "#3a414d" : "#78746c";
   g.fillRect(0, cy + rh * 0.6, W, rh * 0.4);
   g.fillStyle = "rgba(20,22,28,0.45)";
   g.fillRect(0, cy, W, Math.max(1.5, rh * 0.12));
@@ -521,14 +521,14 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   const drawAisle = (ax) => {
     const wide = aisleHalfPx * 2;
     const x0 = ax - aisleHalfPx;
-    g.fillStyle = vibrant ? "#837f77" : calm ? "#464e5a" : "#7a808a";
+    g.fillStyle = vibrant ? "#9a9286" : calm ? "#464e5a" : "#948f86";
     g.fillRect(x0, 0, wide, H);
     for (let s = 0; s < rows * 2; s++) {
       const sh = rh / 2;
       const sy = s * sh;
-      g.fillStyle = vibrant ? "#958f86" : calm ? "#4f5764" : "#8a909a";
+      g.fillStyle = vibrant ? "#b0a89a" : calm ? "#4f5764" : "#aaa59b";
       g.fillRect(x0 + 2, sy, wide - 4, sh * 0.55);
-      g.fillStyle = vibrant ? "#6e6a63" : calm ? "#3b424e" : "#666c76";
+      g.fillStyle = vibrant ? "#7e786e" : calm ? "#3b424e" : "#7a766e";
       g.fillRect(x0 + 2, sy + sh * 0.55, wide - 4, sh * 0.45);
     }
     g.fillStyle = "rgba(24,26,32,0.4)";
@@ -848,7 +848,7 @@ const ROOMS = 8; // Lit from inside once the lights are on.
 const CANOPY_GLOW = 16; // Neutral emissive on the canopy soffit.
 const SEATS = 32; // Seating: each section's fans are shifted so the tiles don't repeat.
 const CLOTH = 64; // A flag: lit by how it hangs, and bright enough to read.
-const RECESS = 128; // The inside of a tunnel, darker the deeper it goes.
+const RECESS = 128; // The mouth of a tunnel, with its inside drawn on it.
 const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp"];
 const SURFACES = {
   wall: { picture: "wall" },
@@ -865,10 +865,10 @@ const SURFACES = {
   canopy: { color: 0x6c7585, light: CANOPY_GLOW },
   steelDark: { color: 0x2f3540 },
   rail: { color: 0xb8c0cc },
-  tunnel: { color: 0x2c333e, light: PLAIN | RECESS },
+  tunnel: { color: 0x5a5650, light: PLAIN | RECESS },
   fascia: { color: 0x333333 },
   shade: { color: 0x2a2f38 },
-  tunnelLamp: { color: 0xffe0b2, light: PLAIN | NO_HAZE },
+  soffit: { color: 0x3a3c42 },
   boardTrim: { color: 0x333333 },
   flagPole: { color: 0x3a404c },
   flagA: { light: CLOTH },
@@ -913,6 +913,7 @@ function bowlMaterial(uniforms, clothSteps) {
     varying vec3 vBack;
     varying vec2 vLook; // Its picture, and 1 if that is shown as painted.
     varying float vSnow; // How much snow lies on the seats here.
+    varying float vTunnel; // 1 on the mouth of a tunnel.
   `;
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
@@ -930,6 +931,7 @@ function bowlMaterial(uniforms, clothSteps) {
       uniform float uRooms;
       uniform vec3 uCanopyEmissive;
       uniform float uSnow;
+      uniform float uSeats;
       attribute float open; // How open this corner is to the sky (1 fully).
       ${LIT}
       void main() {
@@ -942,8 +944,9 @@ function bowlMaterial(uniforms, clothSteps) {
         int light = int(look.z + 0.5);
         vAt = uv;
         vSnow = 0.0;
+        vTunnel = (light & ${RECESS}) != 0 ? 1.0 : 0.0;
         if ((light & ${PLAIN}) != 0) {
-          vFront = vBack = tint * ((light & ${RECESS}) != 0 ? open : 1.0);
+          vFront = vBack = tint;
         } else if ((light & ${CLOTH}) != 0) {
           int k = step % ${CLOTH_STEPS};
           vec3 way = k < ${CLOTH_STEPS - 1} ? uCloth[step + 1] - uCloth[step] : uCloth[step] - uCloth[step - 1];
@@ -956,6 +959,13 @@ function bowlMaterial(uniforms, clothSteps) {
           vec3 glow = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0) + ((light & ${CANOPY_GLOW}) != 0 ? uCanopyEmissive : vec3(0.0));
           vec3 front = tint * lit(inView, normal) + glow;
           vec3 back = tint * lit(-inView, -normal) + glow;
+          if ((light & ${SEATS}) != 0) {
+            // Fans stand up off their rows, so they take light from above
+            // whichever way the row faces.
+            vec3 sky = lit(normalize(normalMatrix * vec3(0.0, 0.0, 1.0)), vec3(0.0, 0.0, 1.0));
+            front = mix(front, tint * sky, uSeats);
+            back = mix(back, tint * sky, uSeats);
+          }
           if (uSnow > 0.0 && (light & ${ROOMS}) == 0 && (light & ${CANOPY_GLOW}) == 0) {
             // (The rings round the bowl face outward, so their upper side is
             // the back one.)
@@ -980,11 +990,30 @@ function bowlMaterial(uniforms, clothSteps) {
       #include <fog_pars_fragment>
       ${shared}
       ${PICTURES.map((p) => `uniform sampler2D u_${p};`).join("\n")}
+      uniform vec3 uTunnelLamp;
       void main() {
         vec3 color = gl_FrontFacing ? vFront : vBack;
         int picture = int(vLook.x + 0.5);
         vec2 at = vAt;
-        if (picture == ${PICTURES.indexOf("crowd") + 1} || picture == ${PICTURES.indexOf("upper") + 1}) {
+        if (vTunnel > 0.5) {
+          // A tunnel running back from its mouth: floor, walls and ceiling
+          // closing in on a lit way out at the far end.
+          vec2 q = at * 2.0 - 1.0;
+          vec2 c = q - vec2(0.0, -0.12);
+          float e = max(abs(c.x), abs(c.y) * 1.15);
+          float depth = 1.0 - smoothstep(0.32, 1.0, e);
+          vec3 inside = color * mix(0.5, 0.08, depth);
+          if (c.y < 0.0 && abs(c.y) * 1.15 > abs(c.x)) inside *= 1.35;
+          else if (c.y > 0.0 && abs(c.y) * 1.15 > abs(c.x)) {
+            inside *= 0.7;
+            float strip = (1.0 - smoothstep(0.1 * e, 0.2 * e, abs(c.x))) * smoothstep(0.5, 0.7, fract(e * 3.0)) * 0.7;
+            inside = mix(inside, uTunnelLamp, strip);
+          }
+          float far = 1.0 - smoothstep(0.22, 0.32, e);
+          inside = mix(inside, uTunnelLamp * (0.28 + 0.22 * (1.0 - e * 3.0)), far);
+          inside += uTunnelLamp * 0.06 * (1.0 - smoothstep(0.3, 0.7, e));
+          color = inside;
+        } else if (picture == ${PICTURES.indexOf("crowd") + 1} || picture == ${PICTURES.indexOf("upper") + 1}) {
           // Every other section is mirrored, and each has a tone of its own.
           float section = floor(at.x * 2.0);
           float h = fract(sin(section * 12.9898) * 43758.5453);
@@ -1050,6 +1079,18 @@ function createBatch() {
       place.scale.set(1, 1, 1);
       place.updateMatrix();
       add(new THREE.PlaneGeometry(w, h).applyMatrix4(place.matrix), surface);
+    },
+    // An upright picture `w` wide and `h` tall, its foot at (x, y, z),
+    // running along (tx, ty).
+    mouth(x, y, z, tx, ty, w, h, surface) {
+      const g = new THREE.BufferGeometry();
+      const ax = (tx * w) / 2;
+      const ay = (ty * w) / 2;
+      g.setAttribute("position", new THREE.Float32BufferAttribute([x - ax, y - ay, z, x + ax, y + ay, z, x + ax, y + ay, z + h, x - ax, y - ay, z + h], 3));
+      g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      g.computeVertexNormals();
+      add(g, surface);
     },
     get length() {
       return index.length;
@@ -2198,7 +2239,7 @@ function createPrecipitation(most) {
 }
 
 export function createStadium({ scene, renderer, small = false, sidelines: hasSidelines = !small, calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false }) {
-  const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 }, uClouds: { value: cloudNoise() }, uCover: { value: 0.4 }, uCloudLit: { value: new THREE.Vector3(1, 1, 1) }, uCloudDark: { value: new THREE.Vector3(0.6, 0.6, 0.7) }, uDrift: { value: new THREE.Vector2() } };
+  const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 }, uClouds: { value: cloudNoise() }, uCover: { value: 0.4 }, uCloudLit: { value: new THREE.Vector3(1, 1, 1) }, uCloudDark: { value: new THREE.Vector3(0.6, 0.6, 0.7) }, uDrift: { value: new THREE.Vector2() }, uSoft: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -2206,7 +2247,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     uniforms: skyU,
     vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
     fragmentShader: `varying vec3 vDir; uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uGlow; uniform float uGlowAmt;
-      uniform sampler2D uClouds; uniform float uCover; uniform vec3 uCloudLit; uniform vec3 uCloudDark; uniform vec2 uDrift;
+      uniform sampler2D uClouds; uniform float uCover; uniform vec3 uCloudLit; uniform vec3 uCloudDark; uniform vec2 uDrift; uniform float uSoft;
       void main(){
         vec3 d = normalize(vDir);
         float h = clamp(d.z, 0.0, 1.0);
@@ -2221,7 +2262,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
           vec4 f = texture2D(uClouds, p * 3.1 + 0.37);
           float m = n.r * 0.62 + f.g * 0.26 + texture2D(uClouds, p * 8.3 + 0.71).r * 0.12;
           float edge = mix(0.66, 0.1, uCover);
-          float cover = smoothstep(edge, edge + 0.16, m) * smoothstep(0.0, 0.14, d.z);
+          float cover = smoothstep(edge - uSoft * 0.5, edge + 0.16 + uSoft * 0.5, m) * smoothstep(0.0, 0.14, d.z);
           float body = smoothstep(edge, edge + 0.35, m);
           vec3 cloud = mix(uCloudLit, uCloudDark, body * 0.75 + (f.r - 0.5) * 0.3) + uGlow * uGlowAmt * pow(s, 6.0) * 0.5;
           c = mix(c, cloud, cover * mix(0.88, 1.0, uCover));
@@ -2307,30 +2348,55 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const ribbonTile = per / 12;
   const suiteTile = per / 18;
 
-  // Lower padded field wall + thin front safety rail
+  // A railing round the bowl at depth `d`, standing on `z`: a top bar and
+  // posts under it.
+  const railing = (d, z, tall, every) => {
+    batch.add(band(path, d, z + tall - 0.16, d, z + tall, wallTile, 1), "rail");
+    batch.add(band(path, d, z + tall * 0.45, d, z + tall * 0.45 + 0.08, wallTile, 1), "rail");
+    const n = Math.round(per / every);
+    for (let i = 0; i < n; i++) {
+      const pt = pathAt(path, i / n);
+      batch.mouth(pt.x + pt.nx * d, pt.y + pt.ny * d, z, -pt.ny, pt.nx, 0.14, tall, "rail");
+    }
+  };
+  // Lower padded field wall + front safety rail
   batch.add(band(path, 0, 0, 0, 1.78, wallTile, 1), "wall");
-  batch.add(band(path, 0.25, 1.78, 0.25, 2.02, wallTile, 1), "rail");
   batch.add(band(path, 0, 1.78, 0.4, 1.78, wallTile, 1), "concrete");
+  railing(0.3, 1.78, 0.75, small ? 9 : 4.4);
   // Lower seating tier, in steps, darker under the upper deck's overhang.
   const ease = (a, b, t) => THREE.MathUtils.smoothstep(t, a, b);
-  const lowerOpen = (t) => 1 - 0.42 * ease(0.72, 1, t);
+  const lowerOpen = (t) => 1 - 0.5 * ease(0.7, 1, t);
   const [lowerTier, lowerShade] = small ? tier(path, 0.4, 1.7, 28, 15, crowdTile, 6, lowerOpen, false) : tier(path, 0.4, 1.7, 28, 15, crowdTile, SEATING.lower.rows, lowerOpen);
   batch.add(lowerTier, "crowd", null, lowerShade);
-  // Mid-tier LED ribbon & club/suite glass
+  // The cross-aisle's front wall.
+  const crossT = 1 - (crossRowOf(false) + 1) / SEATING.lower.rows;
+  const crossD = 0.4 + 27.6 * crossT;
+  const crossZ = 1.7 + 13.3 * crossT;
+  batch.add(band(path, crossD, crossZ - 0.1, crossD, crossZ + 0.3, wallTile, 1), "concrete");
+  // Mid-tier LED ribbon & club/suite glass, set back under the upper deck.
   batch.add(band(path, 27.95, 15.75, 27.95, 16.95, ribbonTile, 1), "ribbon");
-  batch.add(band(path, 27.7, 16.95, 27.7, 18.55, suiteTile, 1), "suite");
-  // The underside of the upper deck over the suites.
-  batch.add(band(path, 27.7, 18.55, 26.5, 18.55, wallTile, 1), "shade");
+  batch.add(band(path, 27.7, 16.95, 27.7, 18.2, suiteTile, 1), "suite");
+  // The shaded underside of the upper deck over the suites.
+  batch.add(band(path, 27.7, 18.2, 25.6, 18.2, wallTile, 1), "soffit", null, (x, y, z, i) => (i % 2 ? 0.8 : 0.4));
+  batch.add(band(path, 27.65, 17.6, 27.65, 18.2, wallTile, 1), "shade");
+  batch.add(band(path, 25.58, 18.2, 25.58, 18.45, wallTile, 1), "shade");
   // Upper seating tier, darker under the canopy.
   const upperOpen = (t) => 1 - 0.45 * ease(0.55, 1, t);
   const [upperTier, upperShade] = tier(path, 26.5, 19.2, 52, 38, crowdTile, 8, upperOpen, false);
   batch.add(upperTier, "upper", null, upperShade);
+  const upT = 1 - (crossRowOf(true) + 1) / SEATING.upper.rows;
+  const upD = 26.5 + 25.5 * upT;
+  const upZ = 19.2 + 18.8 * upT;
+  batch.add(band(path, upD, upZ - 0.1, upD, upZ + 0.4, wallTile, 1), "concrete");
+  railing(upD + 0.05, upZ + 0.4, 0.7, small ? 12 : 6);
   // Concrete architectural fascia (mid overhang, upper lip, upper parapet, canopy lip)
   batch.add(band(path, 28, 15, 28, 15.75, wallTile, 1), "concreteDark");
-  batch.add(band(path, 26.5, 18.55, 26.5, 19.25, wallTile, 1), "fascia");
-  batch.add(band(path, 26.5, 19.25, 26.7, 19.25, wallTile, 1), "concrete");
+  batch.add(band(path, 27.6, 15.55, 28, 15.55, wallTile, 1), "soffit", null, () => 0.6);
+  batch.add(band(path, 27.6, 15.55, 27.6, 15.75, wallTile, 1), "concrete");
+  batch.add(band(path, 25.6, 18.2, 25.6, 19.25, wallTile, 1), "fascia");
+  batch.add(band(path, 25.6, 19.25, 26.5, 19.25, wallTile, 1), "concrete");
   // A rail along the front of the upper deck.
-  batch.add(band(path, 26.6, 19.9, 26.6, 20.05, wallTile, 1), "rail");
+  railing(25.75, 19.25, 0.9, small ? 9 : 4.4);
   batch.add(band(path, 52, 38, 52, 40.9, wallTile, 1), "concrete", null, () => 0.55);
   batch.add(band(path, 44.2, 42.3, 44.2, 42.9, wallTile, 1), "fascia");
   // Upper structural steel canopy overhang & exterior concrete skirt
@@ -2357,46 +2423,52 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const w = 5.0;
     const h = 3.25;
     const off = (along, depth) => ({ x: t.x + tx * along + t.nx * depth, y: t.y + ty * along + t.ny * depth });
-    const m = off(0, 1.85);
-    batch.box({ x: m.x, y: m.y, z: h * 0.48, sx: w - 0.72, sy: 3.85, sz: h - 0.25, rz: yaw }, "tunnel", (x, y, z) => 0.55 + 0.45 * (z / h));
-    // The way further in, darker.
-    const deep = off(0, -0.1);
-    batch.box({ x: deep.x, y: deep.y, z: h * 0.4, sx: w - 2.2, sy: 0.04, sz: h * 0.72, rz: yaw }, "tunnel", () => 0.25);
-    const gl = off(0, 1.25);
-    batch.box({ x: gl.x, y: gl.y, z: h - 0.42, sx: w - 1.2, sy: 1.9, sz: 0.2, rz: yaw }, "tunnelLamp");
+    const m = off(0, -0.08);
+    batch.mouth(m.x, m.y, 0, tx, ty, w + 0.1, h, "tunnel");
     const top = off(0, 1.85);
     batch.box({ x: top.x, y: top.y, z: h + 0.25, sx: w + 0.85, sy: 4.1, sz: 0.6, rz: yaw }, "concrete");
+    const lip = off(0, -0.22);
+    batch.mouth(lip.x, lip.y, h - 0.05, tx, ty, w + 0.85, 0.14, "shade");
     for (const s of [-1, 1]) {
       const pier = off(s * (w * 0.5 + 0.2), 1.8);
       batch.box({ x: pier.x, y: pier.y, z: h * 0.5, sx: 0.52, sy: 4.0, sz: h, rz: yaw }, "concrete");
     }
     const hr = off(0, -0.1);
-    batch.box({ x: hr.x, y: hr.y, z: h + 0.88, sx: w + 0.75, sy: 0.14, sz: 0.16, rz: yaw }, "rail");
+    batch.box({ x: hr.x, y: hr.y, z: h + 1.15, sx: w + 0.75, sy: 0.14, sz: 0.14, rz: yaw }, "rail");
+    for (const k of [-1, 0, 1]) {
+      const post = off(k * (w * 0.5 + 0.25), -0.1);
+      batch.mouth(post.x, post.y, h + 0.5, tx, ty, 0.14, 0.65, "rail");
+    }
   }
 
   // 2) Sixteen low-profile mid-bowl vomitories nestled cleanly along the lower
-  // bowl's cross-aisle (d = 12.54, z = 7.55).
+  // bowl's cross-aisle.
   const VOMS = 16;
   for (let i = 0; i < VOMS; i++) {
     const pt = pathAt(path, (i + 0.25) / VOMS);
     const yaw = Math.atan2(pt.ny, pt.nx) - Math.PI / 2;
     const tx = -pt.ny;
     const ty = pt.nx;
-    const zBase = 7.55;
+    const zBase = crossZ + 0.3;
     const w = 3.8;
     const h = 2.05;
-    const at = (along, depth) => ({ x: pt.x + tx * along + pt.nx * depth, y: pt.y + ty * along + pt.ny * depth });
-    const vp = at(0, 14.5);
-    batch.box({ x: vp.x, y: vp.y, z: zBase + h * 0.48, sx: w - 0.58, sy: 3.9, sz: h - 0.22, rz: yaw }, "tunnel", (x, y, z) => 0.55 + 0.45 * ((z - zBase) / h));
-    const inner = at(0, 12.53);
-    batch.box({ x: inner.x, y: inner.y, z: zBase + h * 0.42, sx: w - 1.6, sy: 0.04, sz: h * 0.62, rz: yaw }, "tunnel", () => 0.25);
-    const gp = at(0, 13.8);
-    batch.box({ x: gp.x, y: gp.y, z: zBase + h - 0.3, sx: w - 1.0, sy: 1.5, sz: 0.16, rz: yaw }, "tunnelLamp");
-    const cap = at(0, 15.2);
-    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.16, sx: w + 0.55, sy: 3.5, sz: 0.36, rz: yaw }, "concrete");
+    const shift = crossD - 12.6;
+    const at = (along, depth) => ({ x: pt.x + tx * along + pt.nx * (depth + shift), y: pt.y + ty * along + pt.ny * (depth + shift) });
+    const vp = at(0, 12.9);
+    batch.mouth(vp.x, vp.y, zBase - 0.3, tx, ty, w, h + 0.3, "tunnel");
+    const cap = at(0, 14.6);
+    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.16, sx: w + 0.55, sy: 3.6, sz: 0.36, rz: yaw }, "concrete");
+    const lip = at(0, 12.78);
+    batch.mouth(lip.x, lip.y, zBase + h - 0.02, tx, ty, w + 0.55, 0.12, "shade");
     for (const s of [-1, 1]) {
-      const sideP = at(s * (w * 0.5 + 0.08), 14.8);
-      batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.48, sx: 0.34, sy: 3.8, sz: h, rz: yaw }, "concrete");
+      const sideP = at(s * (w * 0.5 + 0.08), 14.7);
+      batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.4, sx: 0.34, sy: 3.8, sz: h + 0.3, rz: yaw }, "concrete");
+    }
+    const bar = at(0, 12.9);
+    batch.mouth(bar.x, bar.y, zBase + h + 0.9, tx, ty, w + 0.5, 0.12, "rail");
+    for (const k of [-1, 1]) {
+      const post = at(k * (w * 0.5 + 0.15), 12.9);
+      batch.mouth(post.x, post.y, zBase + h + 0.3, tx, ty, 0.12, 0.65, "rail");
     }
   }
 
@@ -2553,6 +2625,8 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     uRooms: { value: 0 },
     uCanopyEmissive: { value: new THREE.Color(0x000000) },
     uSnow: { value: 0 },
+    uSeats: { value: 0.5 },
+    uTunnelLamp: { value: new THREE.Color(0xffe0b2) },
     uAround: { value: null },
     uAroundAmt: { value: new THREE.Vector2() },
     u_wall: { value: wallTex },
@@ -2816,6 +2890,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         skyU.uGlowAmt.value = atm.sky.glowAmt;
         const overcast = atm.rain || atm.snow > 0;
         skyU.uCover.value = atm.sky.clouds ?? 0.4;
+        skyU.uSoft.value = atm.time === "day" && !overcast ? 0.22 : 0;
         const hz = atm.sky.horizon;
         const md = atm.sky.mid;
         if (atm.time === "night") {
@@ -2854,6 +2929,10 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         setTint("concreteDark", SURFACES.concreteDark.color, dim);
         setTint("steelDark", SURFACES.steelDark.color, dim);
         setTint("shade", SURFACES.shade.color, dim);
+        setTint("soffit", SURFACES.soffit.color, dim);
+        bowlU.uSeats.value = isNight ? 0 : isDusk ? 0.3 : overcast ? 0.3 : 0.5;
+        setTint("tunnel", SURFACES.tunnel.color, isNight ? 0.35 : isDusk ? 0.7 : 1);
+        bowlU.uTunnelLamp.value.setHex(0xffd9a0).multiplyScalar(isNight ? 1.1 : 0.9);
         fasciaDim = dim;
         paintFascia();
 
@@ -2864,7 +2943,6 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         paintSuites(suiteCanvas, suiteLit, !!vibrant);
         suiteTex.needsUpdate = true;
         bowlU.uRooms.value = isNight ? 0.85 : isDusk ? 0.45 : 0;
-        setTint("tunnelLamp", sp.concourse);
 
         paintLampBank(lampCanvas, atm.banks);
         lampTex.needsUpdate = true;

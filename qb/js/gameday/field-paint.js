@@ -5,12 +5,12 @@ import { FIELD_WIDTH, CENTER_X, HASH_LEFT, HASH_RIGHT } from "../sim/field.js";
 export const TEX = { x0: -16, x1: FIELD_WIDTH + 16, y0: -26, y1: 126 };
 
 export const PALETTES = {
-  day: { a: "#4a8236", b: "#40742f", apron: "#37652b", line: "#f2f3ec", noise: 0.05 },
-  dusk: { a: "#527f31", b: "#48712b", apron: "#3e6227", line: "#f8efe0", noise: 0.05 },
-  night: { a: "#2c6a28", b: "#265d23", apron: "#1d481e", line: "#f4f6f4", noise: 0.04 },
-  fpDay: { a: "#3f7f33", b: "#34702b", apron: "#2a5e25", line: "#f6f7f1", noise: 0.045 },
-  fpDusk: { a: "#447e31", b: "#386f29", apron: "#2d5d23", line: "#f8f3e8", noise: 0.045 },
-  fpNight: { a: "#286c28", b: "#215e22", apron: "#1a491d", line: "#f5f7f5", noise: 0.04 },
+  day: { a: "#508838", b: "#41702d", apron: "#37652b", line: "#f2f3ec", noise: 0.05 },
+  dusk: { a: "#568432", b: "#446c29", apron: "#3e6227", line: "#f8efe0", noise: 0.05 },
+  night: { a: "#2f6f2a", b: "#245821", apron: "#1d481e", line: "#f4f6f4", noise: 0.04 },
+  fpDay: { a: "#448536", b: "#326c2a", apron: "#2a5e25", line: "#f6f7f1", noise: 0.045 },
+  fpDusk: { a: "#488433", b: "#356a27", apron: "#2d5d23", line: "#f8f3e8", noise: 0.045 },
+  fpNight: { a: "#2b712a", b: "#1f5920", apron: "#1a491d", line: "#f5f7f5", noise: 0.04 },
 };
 
 // Block numerals built from seven bars inside a chamfered box, so the field
@@ -271,7 +271,7 @@ function grassPicture(pal) {
       const i = Math.floor(band);
       const f = band - i;
       const here = i & 1 ? 0 : 1;
-      const edge = 0.06;
+      const edge = 0.035;
       let k = here;
       if (f < edge) k = 0.5 + (here - 0.5) * (f / edge);
       else if (f > 1 - edge) k = 0.5 + (here - 0.5) * ((1 - f) / edge);
@@ -283,9 +283,9 @@ function grassPicture(pal) {
       g = B[1] + (A[1] - B[1]) * k;
       b = B[2] + (A[2] - B[2]) * k;
     } else [r, g, b] = E;
-    const n = broad(x / 14, y / 14) * 0.65 + mid(x / 4.5, y / 4.5) * 0.35;
-    const lift = 0.93 + n * 0.14;
-    const hue = (warm(x / 22, y / 22) - 0.5) * 10;
+    const n = broad(x / 16, y / 16) * 0.6 + mid(x / 5, y / 5) * 0.4;
+    const lift = 0.84 + Math.max(0, Math.min(1, (n - 0.25) / 0.5)) * 0.3;
+    const hue = (warm(x / 20, y / 20) - 0.5) * 22;
     out[0] = r * lift + hue;
     out[1] = g * lift;
     out[2] = b * lift - hue * 0.5;
@@ -314,50 +314,97 @@ function grainTile(size, strength) {
   });
 }
 
-// Where snow lies: patchy, thinner where it is trampled between the hashes
-// and in the team areas, heavier off the field, and swept back from the yard
-// lines and the numbers.
+// Where snow lies: a crisp cover with blades poking through, trampled
+// between the hashes and in the team areas, heavier off the field, and swept
+// back from the yard lines and the numbers.
 function snowPicture(snow, rgb) {
   const broad = lattice(32, 71);
   const mid = lattice(64, 83);
   const fine = lattice(128, 97);
+  const grit = lattice(256, 113);
   const spanX = TEX.x1 - TEX.x0;
   const spanY = TEX.y1 - TEX.y0;
-  const soft = (d, r, e) => Math.max(0, Math.min(1, (d - r) / e));
-  return picture(384, 684, (u, v, out) => {
+  const cut = (d, r) => Math.max(0, Math.min(1, (d - r) / 0.08));
+  const half = (HASH_RIGHT - HASH_LEFT) / 2;
+  return picture(640, 1140, (u, v, out) => {
     const x = TEX.x0 + u * spanX;
     const y = TEX.y1 - v * spanY;
-    const n = broad(x / 7, y / 7) * 0.35 + mid(x / 2.2, y / 2.2) * 0.35 + fine(x / 0.7, y / 0.7) * 0.3;
-    let cover = snow * (0.75 + 0.6 * Math.max(0, Math.min(1, (n - 0.3) / 0.4)));
+    const n = broad(x / 9, y / 9) * 0.15 + mid(x / 2.2, y / 2.2) * 0.25 + fine(x / 0.55, y / 0.55) * 0.35 + grit(x / 0.2, y / 0.2) * 0.25;
+    let depth = n + (snow - 0.65) * 0.5 + 0.06;
+    let trod = 0;
     const off = x < -2 || x > FIELD_WIDTH + 2 || y < -12 || y > 112;
     if (off) {
       const side = x < 0 ? -x : x - FIELD_WIDTH;
-      const team = y > 28 && y < 72 && side > 2 && side < 10.5;
-      cover += team ? -0.22 : 0.2;
+      if (y > 28 && y < 72 && side > 2 && side < 10.5) trod = 0.8;
+      else depth += 0.15;
     }
+    let swept = 1;
     if (y > -1 && y < 101 && x > -1 && x < FIELD_WIDTH + 1) {
-      const middle = Math.max(0, 1 - Math.abs(x - CENTER_X) / 13);
-      cover -= middle * 0.2 * (0.6 + mid(x / 1.7, y / 1.7) * 0.8);
-      const wobble = (fine(x / 1.3, y / 1.3) - 0.5) * 0.35;
+      const across = Math.abs(x - CENTER_X) + (mid(x / 3, y / 3) - 0.5) * 4;
+      trod = Math.max(0, Math.min(1, (half + 3 - across) / 4));
+      const wobble = (fine(x / 0.8, y / 0.8) - 0.5) * 0.12;
       const line = Math.abs(y - Math.round(y / 5) * 5) + wobble;
-      cover *= 0.4 + 0.6 * soft(line, 0.15, 0.4);
-      const hash = Math.min(Math.abs(x - HASH_LEFT), Math.abs(x - HASH_RIGHT)) + wobble;
-      cover *= 0.7 + 0.3 * soft(hash, 0.3, 0.7);
+      swept = cut(line, 0.14);
       for (const nx of [11, FIELD_WIDTH - 11]) {
         const dy = Math.abs(y - Math.round(y / 10) * 10);
         const dx = Math.abs(x - nx);
-        if (y > 5 && y < 95 && dx < 2.6 && dy < 4.8) {
-          const d = Math.pow(Math.pow(dx / 1.4, 4) + Math.pow(dy / 2.85, 4), 0.25) + wobble * 0.5;
-          cover *= 0.35 + 0.65 * soft(d, 0.9, 0.6);
+        if (y > 5 && y < 95 && dx < 1.8 && dy < 3.3) {
+          // A ragged sweep close round each number.
+          const d = Math.pow(Math.pow(dx / 1.1, 3) + Math.pow(dy / 2.6, 3), 1 / 3) + (fine(x / 0.5, y / 0.5) - 0.5) * 0.3;
+          swept = Math.min(swept, cut(d, 1));
         }
       }
     }
-    const shade = 0.95 + fine(x / 0.5, y / 0.5) * 0.05;
+    depth -= trod * (0.06 + mid(x / 0.7, y / 0.7) * 0.14);
+    const cover = Math.max(0, Math.min(1, (depth - 0.43) / 0.06)) * swept;
+    const shade = 0.86 + fine(x / 0.35, y / 0.35) * 0.1 + grit(x / 0.15, y / 0.15) * 0.06 - trod * 0.08;
     out[0] = rgb[0] * shade;
     out[1] = rgb[1] * shade;
     out[2] = rgb[2] * shade;
-    out[3] = Math.max(0, Math.min(0.96, cover)) * 255;
+    out[3] = cover * 245;
   });
+}
+
+// Footprints and scuffs through the snow, thickest between the hashes.
+function footprints(ctx) {
+  const rnd = dice(4242);
+  const width = HASH_RIGHT - HASH_LEFT;
+  const print = (x, y, a) => {
+    ctx.moveTo(x + Math.cos(a) * 0.15, y + Math.sin(a) * 0.15);
+    ctx.ellipse(x, y, 0.15, 0.07, a, 0, Math.PI * 2);
+  };
+  ctx.fillStyle = "rgb(78,92,80)";
+  for (let t = 0; t < 260; t++) {
+    const mid = rnd() < 0.8;
+    let x = mid ? HASH_LEFT - 2 + rnd() * (width + 4) : 2 + rnd() * (FIELD_WIDTH - 4);
+    let y = 1 + rnd() * 98;
+    let a = rnd() * Math.PI * 2;
+    const steps = 3 + Math.floor(rnd() * 7);
+    ctx.globalAlpha = 0.4 + rnd() * 0.3;
+    ctx.beginPath();
+    for (let i = 0; i < steps; i++) {
+      a += (rnd() - 0.5) * 0.8;
+      const stride = 0.4 + rnd() * 0.4;
+      x += Math.cos(a) * stride;
+      y += Math.sin(a) * stride;
+      if (x < 0.3 || x > FIELD_WIDTH - 0.3 || y < 0.3 || y > 99.7) break;
+      const side = (i % 2 ? 0.1 : -0.1) + (rnd() - 0.5) * 0.1;
+      print(x - Math.sin(a) * side, y + Math.cos(a) * side, a + (rnd() - 0.5) * 0.5);
+    }
+    ctx.fill();
+  }
+  // Trampled turf: scattered prints and scuffs down the middle.
+  ctx.fillStyle = "rgb(66,78,52)";
+  for (let k = 0; k < 3; k++) {
+    ctx.globalAlpha = 0.3 + k * 0.15;
+    ctx.beginPath();
+    for (let i = 0; i < 900; i++) {
+      const x = CENTER_X + (rnd() + rnd() - 1) * (width / 2 + 3);
+      print(x, 1 + rnd() * 98, rnd() * Math.PI);
+    }
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 // The team area's painted edge, just in front of where the coaches stand
@@ -429,6 +476,7 @@ export function paintField(canvas, opts) {
     ctx.drawImage(cover, 0, 0, W, H);
     cover.width = cover.height = 0;
     toField();
+    footprints(ctx);
   }
   ctx.fillStyle = pal.line;
   ctx.globalAlpha = 0.94;

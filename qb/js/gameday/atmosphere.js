@@ -5,18 +5,18 @@
 const TIMES = {
   day: {
     sky: { zenith: [0.1, 0.28, 0.68], mid: [0.34, 0.56, 0.88], horizon: [0.76, 0.84, 0.93], glow: [1.0, 0.92, 0.78], glowAmt: 0.26, clouds: 0.42 },
-    // Toward the sun. Over the left shoulder: a warm key and shadows that
-    // sit under the players.
-    sun: { dir: [-0.46, -0.36, 0.81], color: 0xffeed2, intensity: 3.7 },
+    // Toward the sun. Over the left shoulder in the late afternoon: a warm
+    // key and shadows that stretch out from the players.
+    sun: { dir: [-0.56, -0.42, 0.66], color: 0xffe0b4, intensity: 4.1 },
     second: null,
     // Cool sky fill from the far side, so the shaded side of a player keeps
     // its shape.
-    rim: { dir: [0.5, 0.6, 0.62], color: 0xbcd4ff, intensity: 0.42 },
-    hemi: { sky: 0xc4d8ff, ground: 0x5d6e48, intensity: 0.72 },
+    rim: { dir: [0.5, 0.6, 0.62], color: 0xa8c4ff, intensity: 0.5 },
+    hemi: { sky: 0xb4ccff, ground: 0x5d6e48, intensity: 0.74 },
     env: 0.32,
-    fog: { color: 0xd6e2ee, near: 190, far: 1000 },
-    exposure: 0.92,
-    crowd: 0.9,
+    fog: { color: 0xdcdfe2, near: 190, far: 1000 },
+    exposure: 0.93,
+    crowd: 0.92,
     banks: 0,
     pool: null,
     palette: "day",
@@ -71,7 +71,7 @@ const VIBRANT_TIMES = {
     env: 0.38,
     fog: { color: 0xd0e2f4, near: 290, far: 1450 },
     exposure: 1.0,
-    crowd: 0.95,
+    crowd: 1.0,
     banks: 0,
     pool: null,
     palette: "fpDay",

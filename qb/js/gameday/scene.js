@@ -389,18 +389,28 @@ function patchVision(material, U, detail = null, dress = false) {
           vec4 fine = texture2D( uDetail, vQbW.xy * 1.6 );
           vec4 coarse = texture2D( uDetail, mat2( 0.8, 0.6, -0.6, 0.8 ) * vQbW.xy * 0.53 + 0.31 );
           qbBlade = mix( vec4( 0.5 ), fine * 0.65 + coarse * 0.35, near );
-          diffuseColor.rgb *= 1.0 + ( qbBlade.r - 0.5 ) * 0.3;
+          diffuseColor.rgb *= 1.0 + ( qbBlade.r - 0.5 ) * 0.4;
+          // A broader grain for the near field of a high camera. Each size
+          // fades out before it is finer than a few pixels, so it holds still.
+          float px = max( length( fwidth( vQbW.xy ) ), 1e-4 );
+          float g1 = texture2D( uDetail, mat2( 0.6, -0.8, 0.8, 0.6 ) * vQbW.xy * 0.17 + 0.53 ).r;
+          float g2 = texture2D( uDetail, mat2( 0.96, 0.28, -0.28, 0.96 ) * vQbW.xy * 0.06 + 0.11 ).r;
+          float k1 = ( 1.0 - smoothstep( 0.03, 0.09, px ) ) * smoothstep( 6.0, 16.0, away );
+          float k2 = ( 1.0 - smoothstep( 0.08, 0.24, px ) ) * smoothstep( 10.0, 24.0, away );
+          float grain = ( g1 - 0.5 ) * k1 * 0.55 + ( g2 - 0.5 ) * k2 * 0.45;
+          diffuseColor.rgb *= 1.0 + grain * uTurf.z * ( 1.0 - 0.7 * uTurf.y );
           // Mown stripes: grass leaning away from the eye reads lighter.
           if ( vQbW.x > 0.0 && vQbW.x < ${FIELD_WIDTH.toFixed(3)} && vQbW.y > 0.0 && vQbW.y < 100.0 ) {
             float band = mod( floor( vQbW.y / 5.0 ), 2.0 ) * 2.0 - 1.0;
             float look = normalize( vQbW.xy - cameraPosition.xy + 1e-4 ).x;
-            diffuseColor.rgb *= 1.0 + band * look * 0.05 * ( 1.0 - uTurf.y );
+            diffuseColor.rgb *= 1.0 + band * look * 0.08 * ( 1.0 - uTurf.y );
           }
-          if ( uTurf.y > 0.0 ) {
-            // Snow lies in clumps that break up close to the eye.
-            float clump = texture2D( uDetail, vQbW.xy * 0.21 + 0.17 ).a * 0.6 + coarse.a * 0.4;
-            float lies = smoothstep( 0.15, 0.4, diffuseColor.b ) * ( 1.0 - smoothstep( 0.75, 0.9, diffuseColor.b ) ) * ( 1.0 - smoothstep( 8.0, 40.0, away ) );
-            diffuseColor.rgb *= 1.0 + ( clump - 0.5 ) * 0.5 * lies;
+          if ( uTurf.y > 0.0 && ( vQbW.y > 0.0 && vQbW.y < 100.0 || vQbW.x < 0.0 || vQbW.x > ${FIELD_WIDTH.toFixed(3)} ) ) {
+            // Close up, the edge of the snow breaks into crisp clumps. The
+            // painted end zones keep their colors.
+            float edge = smoothstep( 0.12, 0.3, diffuseColor.b ) * ( 1.0 - smoothstep( 0.55, 0.75, diffuseColor.b ) ) * ( 1.0 - smoothstep( 6.0, 20.0, away ) );
+            float clump = smoothstep( 0.42, 0.58, coarse.r * 0.6 + fine.a * 0.4 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.05, 0.12, 0.03 ), vec3( 0.8, 0.84, 0.9 ), clump ), edge * 0.7 );
           }
           if ( uTurf.x > 0.0 ) {
             float pool = texture2D( uDetail, vQbW.xy * 0.045 ).a * 0.65 + texture2D( uDetail, vQbW.yx * 0.13 + 0.4 ).a * 0.35;
