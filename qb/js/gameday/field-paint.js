@@ -13,61 +13,6 @@ export const PALETTES = {
   fpNight: { a: "#2b712a", b: "#1f5920", apron: "#1a491d", line: "#f5f7f5", noise: 0.04 },
 };
 
-// Block numerals built from seven bars inside a chamfered box, so the field
-// numbers and jersey numbers need no font. Local box: x 0..1, y 0..1.5 (up).
-const SEG = {
-  0: "abcdef",
-  1: "bc",
-  2: "abged",
-  3: "abgcd",
-  4: "fgbc",
-  5: "afgcd",
-  6: "afgedc",
-  7: "abc",
-  8: "abcdefg",
-  9: "abcdfg",
-};
-
-export function blockDigit(ctx, d, x, y, w, h, t = 0.24, pad = 0) {
-  const T = t * w;
-  const c = T * 0.55 + pad * 0.45;
-  const x0 = -pad;
-  const y0 = -pad;
-  const x1 = w + pad;
-  const y1 = h + pad;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.beginPath();
-  ctx.moveTo(x0 + c, y0);
-  ctx.lineTo(x1 - c, y0);
-  ctx.lineTo(x1, y0 + c);
-  ctx.lineTo(x1, y1 - c);
-  ctx.lineTo(x1 - c, y1);
-  ctx.lineTo(x0 + c, y1);
-  ctx.lineTo(x0, y1 - c);
-  ctx.lineTo(x0, y0 + c);
-  ctx.closePath();
-  ctx.clip();
-  ctx.beginPath();
-  const bar = (bx, by, bw, bh) => ctx.rect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
-  if (d === 1) {
-    bar(w / 2 - T / 2, 0, T, h);
-    bar(w / 2 - T * 1.1, h - T, T * 0.7, T);
-  } else {
-    const mid = h / 2 - T / 2;
-    const s = SEG[d] || "";
-    if (s.includes("a")) bar(0, h - T, w, T);
-    if (s.includes("g")) bar(0, mid, w, T);
-    if (s.includes("d")) bar(0, 0, w, T);
-    if (s.includes("f")) bar(0, mid, T, h - mid);
-    if (s.includes("b")) bar(w - T, mid, T, h - mid);
-    if (s.includes("e")) bar(0, 0, T, mid + T);
-    if (s.includes("c")) bar(w - T, 0, T, mid + T);
-  }
-  ctx.fill();
-  ctx.restore();
-}
-
 // Yard numerals: athletic block figures drawn as outlines, so the field
 // never waits on a font. Each is laid out in a box 10 wide and 15 tall (y
 // up): an outer outline and the counters cut out of it. "M x y", "L x y",

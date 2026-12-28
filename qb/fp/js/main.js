@@ -347,7 +347,7 @@ const sitHooks = {
 const flow = createSnapFlow({
   app,
   events,
-  oracle: createOracle(),
+  oracle: createOracle({ recover: true }),
   sitHooks,
   prefs,
   savePrefs,
