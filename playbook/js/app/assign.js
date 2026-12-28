@@ -60,6 +60,65 @@ export function tidyReads(spec) {
 
 export const runnerOf = (spec) => spec.players.find((p) => spec.assignments[p.id]?.role === "runner") || null;
 
+// What each man did before he was given something else, so going back brings it
+// back. Kept for the play on screen only, and never saved with it.
+const before = new Map();
+const startAt = (spec, id) => startOf(spec, spec.players.find((p) => p.id === id)).dx;
+
+export function forgetJobs() {
+  before.clear();
+}
+
+export function keepJob(spec, id) {
+  const a = spec.assignments[id];
+  if (!a || a.role === "passer" || (a.role === "route" && !a.route.pts.length)) return;
+  const jobs = before.get(id) || {};
+  const reads = passOf(spec)?.reads || [];
+  jobs[a.role] = { job: structuredClone(a), dx: startAt(spec, id), read: reads.indexOf(id) };
+  if (a.role !== "runner") jobs.last = a.role;
+  before.set(id, jobs);
+}
+
+// Gives him back the job he had in `role`. Returns false when there is none.
+export function restoreJob(spec, id, role) {
+  const kept = before.get(id)?.[role];
+  if (!kept) return false;
+  const job = structuredClone(kept.job);
+  const shift = startAt(spec, id) - kept.dx;
+  const pts = job.route?.pts || job.run?.pts || [];
+  if (shift) for (const pt of pts) pt.dx = clampDx(Math.round((pt.dx + shift) * 10) / 10);
+  spec.assignments[id] = job;
+  if (role === "route" && kept.read >= 0) {
+    const reads = (passOf(spec)?.reads || []).filter((r) => r !== id);
+    reads.splice(Math.min(kept.read, reads.length), 0, id);
+    setReads(spec, reads.slice(0, 4));
+  }
+  return true;
+}
+
+// Switches a play between pass and run from the page. The man who carried the
+// ball gets back what he did before.
+export function switchPlayType(spec, type) {
+  if (type === "run") {
+    for (const p of spec.players) if (spec.assignments[p.id]?.role !== "runner") keepJob(spec, p.id);
+    const had = runnerOf(spec);
+    spec.playType = "run";
+    const runner = matchPlayType(spec);
+    if (runner && !had && !hasSteps(spec)) restoreJob(spec, runner.id, "runner");
+    return runner;
+  }
+  const carriers = spec.players.filter((p) => spec.assignments[p.id]?.role === "runner");
+  for (const p of carriers) keepJob(spec, p.id);
+  spec.playType = "pass";
+  matchPlayType(spec);
+  for (const p of carriers) {
+    if (spec.assignments[p.id]?.role !== "block") continue;
+    const last = before.get(p.id)?.last;
+    if (last) restoreJob(spec, p.id, last);
+  }
+  return null;
+}
+
 // Who should carry the ball when nobody has said: the back, or the fullback.
 export const likelyRunner = (spec) => runnerOf(spec) || spec.players.find((p) => p.pos === "RB") || spec.players.find((p) => p.pos === "FB") || null;
 

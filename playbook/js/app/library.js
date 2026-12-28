@@ -238,7 +238,8 @@ export function createLibrary({
   function settleNames(changes) {
     const renamed = [];
     for (const { before, after } of changes) {
-      if (before || !after) continue;
+      // Another tab may also have just moved its own play onto this name.
+      if (!after || (before && before.play.name === after.play.name)) continue;
       for (const id of namedHere) {
         const e = entries.get(id);
         if (!e || id === after.id || e.play.name !== after.play.name || e.made < after.made || (e.made === after.made && id < after.id)) continue;

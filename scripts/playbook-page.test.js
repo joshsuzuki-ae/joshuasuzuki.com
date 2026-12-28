@@ -6,9 +6,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { scrollPast } from "../playbook/js/app/ball-panel.js";
+import { howHeRan, plainDefenders, whyHeThrew, whySacked } from "../playbook/js/app/film-words.js";
+import { freeLabel } from "../playbook/js/app/inspector.js";
+import { createLibrary } from "../playbook/js/app/library.js";
+import { openingPlay } from "../playbook/js/app/plays.js";
+import { routesRun, runSide } from "../playbook/js/render/chalk.js";
+import { zoneName } from "../playbook/js/render/tokens.js";
 import { app } from "../playbook/js/app/state.js";
 import { addStep, setRead } from "../playbook/js/sim/ball-steps.js";
-import { createBlankPlay } from "../playbook/js/sim/schema.js";
+import { runSandboxPlay } from "../playbook/js/sim/runner.js";
+import { createBlankPlay, mirrorPlay, parsePlay, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 
 function anything(known = {}) {
   return new Proxy(() => {}, {
@@ -313,4 +320,178 @@ test("Page: how far to scroll depends on where the note really is", () => {
   assert.equal(scrollPast(settings, rect(520, 600, 400), button, button), 0, "a note beside the settings");
   assert.equal(scrollPast(settings, rect(520, 600), rect(300, 344), rect(300, 344)), 0, "nothing under it");
   assert.equal(scrollPast(settings, null, rect(60, 90), rect(60, 90)), -48, "one above the settings comes down");
+});
+
+const change = (selector, value) => {
+  element(selector).value = value;
+  element(selector).on.change({});
+};
+const manOf = (label) => app.spec.players.find((p) => p.label === label);
+
+// Presses a key on the page, with a stand-in for the browser's element classes.
+function withKeys(t) {
+  class HTMLElement {}
+  class HTMLInputElement extends HTMLElement {}
+  Object.assign(globalThis, { HTMLElement, HTMLInputElement });
+  element("[data-json-modal]").open = false;
+  t.after(() => {
+    delete globalThis.HTMLElement;
+    delete globalThis.HTMLInputElement;
+  });
+  return (key, target = element("[data-canvas]")) => {
+    const ev = { key, code: key === " " ? "Space" : key, target, preventDefault() {} };
+    onWindow.keydown.forEach((act) => act(ev));
+  };
+}
+
+test("Page: going to a run and back, or to a block and back, keeps the route a man had", () => {
+  openPlay("starter_gun_smash");
+  const rb = manOf("RB").id;
+  const route = structuredClone(app.spec.assignments[rb]);
+  const reads = [...app.spec.ballGraph.nodes.find((n) => n.kind === "pass").reads];
+  change("[data-play-type]", "run");
+  assert.equal(app.spec.assignments[rb].role, "runner");
+  assert.equal(routesRun(app.spec).size, 0, "nobody runs a route on a plain run");
+  change("[data-play-type]", "pass");
+  assert.deepEqual(app.spec.assignments[rb], route);
+  assert.deepEqual(app.spec.ballGraph.nodes.find((n) => n.kind === "pass").reads, reads);
+
+  const x = manOf("X").id;
+  app.selectedId = x;
+  const before = structuredClone(app.spec.assignments[x]);
+  change("[data-p-role]", "block");
+  change("[data-p-role]", "route");
+  assert.deepEqual(app.spec.assignments[x], before);
+  assert.deepEqual(app.spec.ballGraph.nodes.find((n) => n.kind === "pass").reads, reads);
+  assert.equal(element("[data-p-role] option[value=passer]").disabled, true, "only the man who takes the snap passes");
+});
+
+test("Page: a run block goes the way the run goes", () => {
+  const zone = starterPlays().find((p) => p.id === "starter_inside_zone");
+  assert.equal(runSide(zone), 1);
+  assert.equal(runSide(mirrorPlay(zone)), -1);
+  openPlay("starter_inside_zone");
+  click("[data-mirror-play]");
+  app.selectedId = app.spec.players[0].id;
+  change("[data-p-block-kind]", "pullLead");
+  assert.equal(app.spec.assignments[app.selectedId].block.dir, -1);
+});
+
+test("Page: two men never share a label, and a new play starts with a mix of routes", () => {
+  const play = openingPlay("My Play 1");
+  assert.equal(freeLabel(play, "p7", "X"), "X2");
+  assert.equal(freeLabel(play, "p7", "Y"), "Y");
+  const routes = play.players.filter((p) => p.pos === "WR" || p.pos === "TE").map((p) => JSON.stringify(play.assignments[p.id].route.pts.map((q) => q.dy)));
+  assert.equal(new Set(routes).size, routes.length);
+  assert.deepEqual(parsePlay(serializePlay(play)).assignments, play.assignments);
+});
+
+test("Page: the keyboard draws a route, moves its dot and goes back to Move", (t) => {
+  const key = withKeys(t);
+  click("[data-new-play]");
+  app.selectedId = manOf("X").id;
+  key("2");
+  assert.equal(app.tool, "route");
+  key("a");
+  key("a");
+  const pts = () => app.spec.assignments[app.selectedId].route.pts;
+  assert.equal(pts().length, 2);
+  const { dx } = pts()[1];
+  const man = { ...manOf("X").align };
+  key("ArrowRight");
+  assert.equal(pts()[1].dx, dx + 1);
+  assert.deepEqual(manOf("X").align, man);
+  key("Escape");
+  assert.equal(app.drawing.done, true);
+  key("Escape");
+  assert.equal(app.tool, "select");
+  key("2");
+  assert.equal(app.drawing?.done, true, "the route just drawn can still be added to");
+  key("1");
+
+  const button = Object.assign(new globalThis.HTMLElement(), { matches: () => false, getClientRects: () => [1] });
+  const was = JSON.stringify(app.spec);
+  key("ArrowLeft", button);
+  assert.equal(JSON.stringify(app.spec), was, "an arrow on a button moves nobody");
+});
+
+test("Page: a live play can be paused, the film waits for the whistle, and a tool goes back to drawing", (t) => {
+  const key = withKeys(t);
+  openPlay("starter_gun_smash");
+  click("[data-run-play]");
+  assert.equal(element("[data-replay-play]").disabled, false);
+  assert.equal(element("[data-coverage-reveal]").disabled, true);
+  click("[data-replay-play]");
+  assert.equal(element("[data-replay-play]").textContent, "Play");
+  click("[data-replay-play]");
+  playOut();
+  assert.equal(app.mode, "replay");
+  assert.equal(element("[data-film-summary]").hidden, false);
+  element("[data-replay-scrub]").value = "0";
+  element("[data-replay-scrub]").on.input({});
+  assert.equal(element("[data-film-summary]").hidden, true);
+  assert.equal(element("[data-film-wait]").hidden, false);
+  assert.equal(element("[data-edit-fold]").hidden, false, "the settings fold away under the film");
+  key("2");
+  assert.equal(app.mode, "design");
+  assert.equal(app.tool, "route");
+  assert.equal(element("[data-edit-fold]").hidden, true, "a drawing tool brings the settings back");
+  key("1");
+  click("[data-run-play]");
+  playOut();
+  click("[data-edit-fold]");
+  assert.equal(app.mode, "design");
+  assert.equal(element("[data-edit-fold]").hidden, true);
+});
+
+test("Page: a new play clears the note of the one before, and Redo has a button", () => {
+  click("[data-new-play]");
+  click("[data-ball-option]");
+  assert.equal(element("[data-toast]").hidden, false);
+  click("[data-undo]");
+  assert.equal(element("[data-redo]").disabled, false);
+  click("[data-redo]");
+  assert.equal(element("[data-redo]").disabled, true);
+  click("[data-mirror-play]");
+  click("[data-new-play]");
+  assert.equal(element("[data-toast]").hidden, true);
+});
+
+test("Film: defenders and zones have plain names, and every result reads cleanly", () => {
+  assert.equal(whyHeThrew("rpo", 3), "the RPO throw");
+  assert.equal(zoneName("flatW_C", "under"), "Flat");
+  assert.equal(zoneName("quarterSI", "deep"), "Inside quarter");
+  const plays = starterPlays();
+  const seen = new Set();
+  for (let i = 0; i < 160; i++) {
+    const run = runSandboxPlay(plays[i % plays.length], { coverage: ["cover0", "cover1", "cover2", "cover3"][i % 4], seed: 3000 + i, los: 30, ballX: 26.65 });
+    const res = run.result;
+    seen.add(res.kind);
+    const lines = [res.note];
+    if (res.kind === "sack") lines.push(whySacked(run, res));
+    if (["complete", "run", "scramble"].includes(res.kind)) lines.push(howHeRan(run, res));
+    for (const line of lines) {
+      const said = plainDefenders(line, run);
+      assert.ok(said.length > 0);
+      assert.doesNotMatch(said, /undefined|NaN|null|the the|\(the /, said);
+      assert.doesNotMatch(said, /\b(MIKE|WILL|SAM|LCB|RCB|LDT|RDT)\b/, said);
+    }
+    for (const d of run.coverageReveal.defenders || []) if (d.zoneKey) assert.doesNotMatch(zoneName(d.zoneKey, d.zone?.kind), /_/, d.zoneKey);
+  }
+  assert.ok(seen.has("complete") && seen.has("run") && seen.has("sack"), [...seen].join());
+});
+
+test("Tabs: three tabs that make a new play at once end up with three names", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k), key: (i) => [...data.keys()][i] ?? null, get length() { return data.size; } };
+  let clock = 1000;
+  const tabs = [0, 1, 2].map(() => createLibrary({ openStorage: () => storage, schedule: () => 1, cancel() {}, onStatus() {}, onOutside() {}, onClash() {}, now: () => clock }));
+  for (const tab of tabs) tab.load();
+  const ids = tabs.map((tab) => {
+    clock += 1;
+    return tab.add(createBlankPlay({ name: "My Play 1" })).id;
+  });
+  for (const tab of tabs) tab.flush();
+  for (let i = 0; i < 4; i++) for (const tab of tabs) tab.sync(), tab.flush();
+  for (const tab of tabs) assert.equal(new Set(ids.map((id) => tab.get(id).play.name)).size, 3);
 });

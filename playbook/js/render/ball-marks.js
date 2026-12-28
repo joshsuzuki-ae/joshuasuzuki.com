@@ -3,11 +3,11 @@
 import { holdersOf, lineOf, meetingOf, pointOn, rpoOf, spotOf, stepsOf } from "../sim/ball-steps.js";
 import { troubleWith } from "../sim/option-check.js";
 import { screenX, screenY } from "./viewport.js";
+import { FACE as FONT } from "./chalk.js";
 
-const GOLD = "#fbbf24";
+const GOLD = "#ffd400";
 const BAD = "#f87171";
 const INK = "#0b141d";
-const FONT = "system-ui, -apple-system, sans-serif";
 const TAU = Math.PI * 2;
 
 const markSize = (vp) => (vp.scale < 9 ? 7 : 8.5);
@@ -36,7 +36,7 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
   if (ui.pitching) {
     // The paths the ball can leave from.
     const { early, catchers } = holdersOf(spec);
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.4)";
+    ctx.strokeStyle = "rgba(255, 212, 0, 0.35)";
     ctx.lineWidth = small ? 9 : 12;
     for (const id of new Set([...early, ...catchers])) {
       const line = lineOf(spec, id).map(at);
@@ -51,13 +51,13 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
   if (rpo) {
     const line = lineOf(spec, rpo.toId);
     const p = at(line[line.length - 1]);
-    ctx.font = `800 9.5px ${FONT}`;
+    ctx.font = `700 11px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const w = ctx.measureText("OR THROW").width + 9;
     ctx.fillStyle = "rgba(9,14,22,0.88)";
     ctx.beginPath();
-    ctx.roundRect(p.x - w / 2, p.y - 23, w, 14, 4);
+    ctx.rect(p.x - w / 2, p.y - 23, w, 14);
     ctx.fill();
     ctx.fillStyle = GOLD;
     ctx.fillText("OR THROW", p.x, p.y - 15.5);
@@ -96,7 +96,7 @@ export function paintBallMarks(ctx, vp, spec, ballX, los, ui, fade = 1) {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = INK;
-    ctx.font = `900 ${small ? 9 : 11}px ${FONT}`;
+    ctx.font = `700 ${small ? 10 : 13}px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(i + 1), a.x, a.y + 0.5);
