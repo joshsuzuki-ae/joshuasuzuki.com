@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
-import { situationClockTools, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
+import { situationClockTools, situationScorebug, situationSideCard, situationSummaryModal, situationNeed, updateSituationClockHud, realGameHead } from "../qb/js/ui/situations-ui.js";
+import { resultCard } from "../qb/js/ui/panels.js";
 import { situationList } from "../qb/js/broadcast.js";
 import { ALL as SITUATION_ROWS, GROUPS as SITUATION_GROUPS } from "../qb/js/situation-words.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
@@ -1407,4 +1408,63 @@ test("Daily Five play selection and snap count are untouched when situationCall/
     assert.equal("snapCount" in setup, false, "Daily snapSetup omits snapCount");
     assert.equal("motion" in setup, false, "Daily snapSetup omits motion");
   }
+});
+
+test("Situations presentation: live need, running clock, delay card, kickoff highlight and summary", () => {
+  const { app, flow, sitCtrl } = makeHarness();
+  const game = sitCtrl.start("sb34-titans-one-yard-short", { seed: "presentation", asyncAnalyze: false });
+  const sit = game.situation;
+  const s = game.sitGame.series;
+  assert.equal(situationNeed(sit, s), "Need TD");
+  assert.equal(situationNeed(sit, { ...s, us: 23 }), "Tied: any score");
+  assert.equal(situationNeed(sit, { ...s, us: 24 }), "Run out clock");
+  assert.equal(situationNeed(sit, { ...s, us: 24, clock: 800 }), "Hold the lead");
+  assert.equal(situationNeed(sit, { ...s, us: 0, them: 24 }), "Three scores");
+  const half = SITUATIONS.find((x) => x.id === "2016-wc-packers-q2-halftime-td");
+  assert.equal(situationNeed(half, { ...half.start, us: half.start.us + 3 }), "Need FG");
+
+  const side = { textContent: "" };
+  const panel = { querySelector: () => side };
+  s.running = false;
+  s.clock = 100;
+  updateSituationClockHud(null, game, panel, 4);
+  assert.equal(side.textContent, "Q4 1:36 (running)");
+  updateSituationClockHud(null, game, panel);
+  assert.equal(side.textContent, "Q4 1:40 (stopped)");
+  assert.equal(s.clock, 100, "the series clock is left alone");
+
+  s.playClock = 0.05;
+  flow.tick(0.2);
+  flow.tick(0.2);
+  const entry = app.lastEntry;
+  assert.equal(entry.result.kind, "delay");
+  assert.ok(entry.playName);
+  withFakeDom(({ allText }) => {
+    const card = resultCard(app, entry);
+    assert.equal(card.children.length, 2, "a delay card is its tag and its penalty");
+    assert.ok(allText(card).includes(entry.result.note));
+
+    const tools = situationClockTools({ availableActions: () => ({ series: { over: {} }, canOnside: true }) }, { phase: "dead" });
+    const lit = tools.filter((b) => b.className.includes("primary"));
+    assert.equal(lit.length, 1);
+    assert.match(allText(lit[0]), /Kickoff Space/);
+
+    game.sitGame.over = { status: "loss", achieved: false, us: 16, them: 23, reason: "Fell short.", drives: [{ side: "us", note: "Downs", points: 0 }, { side: "them", note: "Kneel", points: 0 }] };
+    const plain = situationSummaryModal(game, {});
+    assert.equal(plain.className, "modal summary sit-summary");
+    assert.ok(allText(plain).includes(entry.playName));
+    const board = situationSummaryModal(game, { board: true });
+    assert.equal(board.className, "modal summary sit-summary");
+    assert.ok(board.children.some((c) => c.className === "final-board"));
+    const drives = board.children.find((c) => c.className === "sit-drives");
+    assert.deepEqual(drives.children.map((li) => li.className), ["ours", "theirs"]);
+
+    const h2 = makeHarness();
+    const g2 = h2.sitCtrl.start(half.id, { seed: "half", asyncAnalyze: false });
+    g2.sitGame.over = { status: "loss", achieved: false, us: 7, them: 6, reason: "Empty.", drives: [] };
+    const text = allText(situationSummaryModal(g2, {}));
+    assert.match(text, /Halftime /);
+    assert.doesNotMatch(text, /0\/0/);
+  });
+  assert.equal(realGameHead({ game: "A at B (Week 2)", date: "2018-09-16" }), "In the real game: A at B, Week 2, Sep 16, 2018");
 });

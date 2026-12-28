@@ -4,14 +4,14 @@
 import { cameraFor, createViewport, fitViewport, screenX, screenY } from "./viewport.js";
 import { paintDots, paintField } from "./field.js";
 import { findRead, stepsOf } from "../sim/ball-steps.js";
-import { motionOf, paintChalk, passReads } from "./chalk.js";
+import { FACE, motionOf, paintChalk, passReads, routesRun } from "./chalk.js";
 import { paintBallMarks } from "./ball-marks.js";
-import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, drawReadMan, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
+import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, drawReadMan, drawSpots, drawTrails, lineSize, linkReveal, paintZones, ring, spotsOf, tokenRadius } from "./tokens.js";
 import { describeSpot } from "../app/grid.js";
 
 const GLIDE_MS = 70;
 const FAINT = 0.3;
-const ACCENT = "#38bdf8";
+const ACCENT = "#ffd400";
 const NO_DASH = [];
 const PEN_DASH = [6, 6];
 const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null, asLast: true };
@@ -35,6 +35,10 @@ export function createBoard(canvas, { ballX, los, togo }) {
   let linksOf = null;
   let readIdx = [];
   let readsOf = null;
+  let chalkOf = null;
+  let spots = [];
+  let spotsOfRun = null;
+  let linemen = [];
 
   function resize(W, H, nextDpr) {
     if (vp.W === W && vp.H === H && dpr === nextDpr) return false;
@@ -62,8 +66,8 @@ export function createBoard(canvas, { ballX, los, togo }) {
   function drawGround(view) {
     const design = view.mode === "design";
     const cam = design ? 0 : crisp(cameraFor(vp, view.scene.ballY) * vp.scale) / vp.scale;
-    const nextUnder = design ? (view.ui.movingId ? "dots" : "") : view.reveal ? "zones" : "";
-    if (stale.back || cam !== vp.cam || (under && nextUnder !== under)) {
+    const nextUnder = design ? (view.ui.movingId ? "dots" : "") : view.reveal ? "zones" : "play";
+    if (stale.back || cam !== vp.cam || (under && nextUnder !== under) || (!design && chalkOf !== view.spec)) {
       vp.cam = cam;
       begin(back);
       paintField(back, vp, los, togo);
@@ -73,16 +77,22 @@ export function createBoard(canvas, { ballX, los, togo }) {
     if (nextUnder !== under) {
       begin(back);
       if (nextUnder === "dots") paintDots(back, vp, ballX, los);
-      else paintZones(back, vp, view.run, los);
+      else {
+        // Under a running play the drawn one stays faint and still, so it is kept too.
+        if (nextUnder === "zones") paintZones(back, vp, view.run, los);
+        begin(back);
+        paintChalk(back, vp, view.spec, ballX, los, NO_MARKS, FAINT);
+        paintBallMarks(back, vp, view.spec, ballX, los, NO_MARKS, FAINT);
+        chalkOf = view.spec;
+      }
       under = nextUnder;
     }
     top.setTransform(1, 0, 0, 1, 0, 0);
     top.drawImage(back.canvas, 0, 0);
     begin(top);
-    const ui = design ? view.ui : NO_MARKS;
-    const fade = design ? 1 : FAINT;
-    paintChalk(top, vp, view.spec, ballX, los, ui, fade);
-    paintBallMarks(top, vp, view.spec, ballX, los, ui, fade);
+    if (!design) return;
+    paintChalk(top, vp, view.spec, ballX, los, view.ui, 1);
+    paintBallMarks(top, vp, view.spec, ballX, los, view.ui, 1);
   }
 
   function flaggedIds(list) {
@@ -94,7 +104,9 @@ export function createBoard(canvas, { ballX, los, togo }) {
   function buildOffense(view) {
     const { spec, legality } = view;
     const design = view.mode === "design";
-    const reads = passReads(spec);
+    const only = routesRun(spec);
+    const reads = only || !design ? [] : passReads(spec);
+    linemen = spec.players.map((p) => p.pos === "OL" && !p.reportedEligible);
     const errors = design ? flaggedIds(legality.errors) : flaggedIds(penaltyOf ? [penaltyOf] : []);
     const warnings = design ? flaggedIds(legality.warnings) : errors;
     offense = spec.players.map((p) =>
@@ -143,7 +155,7 @@ export function createBoard(canvas, { ballX, los, togo }) {
   function drawSpotMark(c, p) {
     const x = crisp(screenX(vp, ballX + p.align.dx));
     const y = crisp(screenY(vp, los + p.align.dy));
-    c.strokeStyle = "rgba(56, 189, 248, 0.5)";
+    c.strokeStyle = "rgba(255, 212, 0, 0.4)";
     c.lineWidth = 1;
     c.beginPath();
     c.moveTo(screenX(vp, ballX - 25), y);
@@ -170,15 +182,15 @@ export function createBoard(canvas, { ballX, los, togo }) {
     const x = screenX(vp, ballX + p.align.dx);
     const y = screenY(vp, los + p.align.dy);
     const text = `${p.label}  ${describeSpot(p.align.dx, p.align.dy)}`;
-    c.font = "700 12px system-ui, -apple-system, sans-serif";
+    c.font = `700 14px ${FACE}`;
     const w = c.measureText(text).width + 18;
     const bx = Math.max(6, Math.min(vp.W - w - 6, x - w / 2));
     const by = Math.max(6, y - (touch ? 84 : 56));
-    c.fillStyle = "rgba(9,14,22,0.94)";
+    c.fillStyle = "rgba(7,9,12,0.95)";
     c.strokeStyle = ACCENT;
     c.lineWidth = 1.2;
     c.beginPath();
-    c.roundRect(bx, by, w, 24, 7);
+    c.rect(bx, by, w, 24);
     c.fill();
     c.stroke();
     c.fillStyle = "#f8fafc";
@@ -253,6 +265,15 @@ export function createBoard(canvas, { ballX, los, togo }) {
       }
       drawLinks(c, vp, links, scene, los);
     }
+    const upTo = Math.min(run.tape.length - 1, Math.max(0, Math.floor(view.at ?? run.tape.length - 1)));
+    if (upTo > 0) drawTrails(c, vp, run.tape, upTo, scene, n, linemen);
+    if (view.mode === "replay") {
+      if (spotsOfRun !== run) {
+        spots = spotsOf(run);
+        spotsOfRun = run;
+      }
+      drawSpots(c, vp, spots, upTo);
+    }
     if (scene.phase === "live" && Number.isFinite(scene.eyes)) {
       const qb = Math.max(0, spec.players.findIndex((p) => p.id === spec.ballGraph?.snapTo));
       drawEyes(c, vp, scene.x[qb], scene.y[qb], scene.eyes);
@@ -299,11 +320,19 @@ export function createBoard(canvas, { ballX, los, togo }) {
     startGlide,
     specChanged() {
       stale.tokens = true;
+      chalkOf = null;
+    },
+    // The type has loaded: everything with words on it is drawn again.
+    fontsChanged() {
+      tokens.reset(vp, dpr);
+      stale.back = stale.tokens = true;
+      defenseOf = null;
     },
     runChanged() {
       // A press can land before the next frame, and is read with this view.
+      if (vp.cam !== 0 || under) stale.back = true;
       vp.cam = 0;
-      stale.back = stale.tokens = true;
+      stale.tokens = true;
       linksOf = null;
     },
     routeStart(spec, player) {

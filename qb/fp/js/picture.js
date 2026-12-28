@@ -3,6 +3,7 @@
 // it. Nothing is drawn here: this file aims the camera and places labels.
 import { createWorld, THREE, CREDITS } from "../../js/gameday/world.js";
 import { isSoftwareRenderer, BOTTOM } from "../../js/gameday/policy.js";
+import { clearSightLine, restoreSightLine, skyScale } from "./view.js";
 
 // Quality steps, best first: the world's rungs (the last one, BOTTOM, draws
 // the players in code instead of the modeled character), then a lower pixel
@@ -35,6 +36,8 @@ export function createPicture(canvas, { antialias = true, small = false, sidelin
   const camera = world.camera({ fov: 64, near: 0.06 });
   const gpu = String(world.gpu() || "");
   let size = { w: 1, h: 1, ratio: 1 };
+  let insetKey = "";
+  const insetOf = { top: 0, bottom: 0, l: -1, r: 1 };
   return {
     gpu,
     software: isSoftwareRenderer(gpu),
@@ -74,7 +77,48 @@ export function createPicture(canvas, { antialias = true, small = false, sidelin
     // Draws a frame (see world.js for its fields) and returns where the
     // players and the ball ended up.
     draw(frame) {
-      return world.draw(frame, camera);
+      if (frame.eyes === undefined) {
+        // The film camera, high over the field, draws the men larger on a
+        // narrow picture.
+        const scale = camera.position.z > 10 ? skyScale(size.w / size.h) : 1;
+        if (scale > 1 && frame.scale === undefined) {
+          frame.scale = scale;
+          frame.ballScale = (frame.ballScale || 1) * scale;
+        }
+        return world.draw(frame, camera);
+      }
+      const shifts = clearSightLine(frame.state, camera.position);
+      try {
+        return world.draw(frame, camera);
+      } finally {
+        restoreSightLine(shifts);
+      }
+    },
+    // What the bars over the picture take of it: `top` and `bottom` as
+    // shares of its height, and the bottom bar's left and right edges
+    // (-1 to 1 across). Read again only when one of them changes.
+    inset(top, ...bars) {
+      let key = `${size.w}x${size.h}:${top}`;
+      for (const el of bars) key += el && !el.hidden ? `:${el.offsetTop},${el.offsetHeight},${el.offsetWidth}` : ":-";
+      if (key === insetKey) return insetOf;
+      insetKey = key;
+      const all = canvas.getBoundingClientRect();
+      const h = all.height || size.h;
+      insetOf.top = top / h;
+      insetOf.bottom = 0;
+      insetOf.l = -1;
+      insetOf.r = 1;
+      for (const el of bars) {
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        if (!(r.height > 0) || r.top < all.top + h * 0.35) continue;
+        const share = (all.bottom - r.top) / h;
+        if (share <= insetOf.bottom) continue;
+        insetOf.bottom = share;
+        insetOf.l = ((r.left - all.left) / (all.width || size.w)) * 2 - 1;
+        insetOf.r = ((r.right - all.left) / (all.width || size.w)) * 2 - 1;
+      }
+      return insetOf;
     },
     // A world point in CSS pixels, or null behind the camera.
     screen(x, y, z) {

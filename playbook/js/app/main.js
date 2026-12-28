@@ -1,15 +1,17 @@
 // Playbook Designer: draw a play on the All-22 board, run it hands-off against a
 // chosen defense, watch it again, and go straight back to drawing.
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
-import { clonePlay, mirrorPlay } from "../sim/schema.js";
+import { clonePlay, mirrorPlay, starterPlays } from "../sim/schema.js";
 import { hasSteps, holdersOf, isStep, tidySteps } from "../sim/ball-steps.js";
 import { checkPlayLegality } from "../sim/nfl-rules.js";
 import { createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
 import { createBoard } from "../render/board.js";
+import { routesRun } from "../render/chalk.js";
 import { screenX, screenY } from "../render/viewport.js";
-import { canCarry, likelyRunner, tidyReads } from "./assign.js";
+import { canCarry, forgetJobs, likelyRunner, tidyReads } from "./assign.js";
+import { pathPoints } from "./state.js";
 import { carriersOf, wireBallPanel } from "./ball-panel.js";
-import { whatHeSaw, whyHeThrew, whyIncomplete } from "./film-words.js";
+import { howHeRan, plainDefenders, whatHeSaw, whyHeThrew, whyIncomplete, whySacked } from "./film-words.js";
 import { createLibrary, PLAY_PREFIX } from "./library.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, replayScene, SPEEDS } from "./playback.js";
 import { wireInspector } from "./inspector.js";
@@ -40,16 +42,29 @@ const dom = {
   reveal: $("[data-coverage-reveal]"),
   rulesCard: $("[data-legality-card]"),
   filmCard: $("[data-film-card]"),
+  editFold: $("[data-edit-fold]"),
   settings: $("[data-inspector]"),
   statusCard: $("[data-status-card]"),
   film: $("[data-film-summary]"),
   modal: $("[data-json-modal]"),
+  app: $(".app"),
+  dock: $("[data-dock]"),
+  filmYards: $("[data-film-yards]"),
+  filmOutcome: $("[data-film-outcome]"),
+  filmHead: $("[data-film-head]"),
+  filmWait: $("[data-film-wait]"),
+  defenseButton: $("[data-defense-open]"),
+  defense: $("[data-defense]"),
+  panelButton: $("[data-panel-toggle]"),
+  sheet: $("[data-sheet]"),
+  sheetList: $("[data-sheet-list]"),
+  sheetFind: $("[data-sheet-find]"),
 };
 
 const board = createBoard(dom.canvas, { ballX: BALL_X, los: LOS, togo: TOGO });
 const scene = createScene();
 const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, asLast: false, touch: false, pitching: false, pitch: null };
-const view = { mode: "design", spec: null, legality: null, shell: null, showShell: false, run: null, scene, reveal: false, ui };
+const view = { at: null, mode: "design", spec: null, legality: null, shell: null, showShell: false, run: null, scene, reveal: false, ui };
 
 let plays = null;
 const library = createLibrary({
@@ -82,6 +97,7 @@ function paint(now) {
   view.showShell = app.showShell;
   view.run = app.run;
   view.reveal = app.mode === "replay" && app.showReveal;
+  view.at = app.mode === "replay" ? app.replayAt : null;
   ui.selectedId = app.selectedId;
   ui.vertex = app.vertex;
   ui.armed = app.tool !== "select" && !pointer.isLive() ? app.tool : null;
@@ -95,7 +111,9 @@ function paint(now) {
   return board.draw(view, now);
 }
 
-const isRolling = () => app.mode === "live" || app.playing;
+let held = false; // the live play is paused
+let defenseOpen = false;
+const isRolling = () => (app.mode === "live" && !held) || app.playing;
 
 // Runs only while something is moving or has just changed.
 function frame(now) {
@@ -104,10 +122,11 @@ function frame(now) {
   let more = false;
   try {
     pointer.step(now);
-    if (app.mode === "live") {
+    if (app.mode === "live" && !held) {
       safely(() => {
         const over = advanceLive(app.live, seconds, app.speed);
         liveScene(app.live, scene);
+        setText(dom.time, `${Math.max(0, app.run.t).toFixed(1)}s`);
         if (over) finishRun();
       });
     } else if (app.playing) {
@@ -180,7 +199,11 @@ function select() {
 
 function showPlay({ opened = false, drawing = null }) {
   if (opened || !app.spec.players.some((p) => p.id === app.selectedId)) app.selectedId = app.spec.players[7].id;
-  if (opened) scrolledTo = dom.settings.scrollTop = 0;
+  if (opened) {
+    scrolledTo = dom.settings.scrollTop = 0;
+    forgetJobs();
+  }
+  lastPath = null;
   app.pitch = null;
   app.vertex = null;
   app.drawing = drawing;
@@ -191,7 +214,13 @@ function showPlay({ opened = false, drawing = null }) {
   syncHint();
 }
 
+// The path drawn last, kept while Move is picked, so going back to its tool
+// still lets its dots be used.
+let lastPath = null;
+
 function setTool(tool) {
+  if (app.mode !== "design") reset();
+  if (app.drawing) lastPath = app.drawing;
   app.tool = tool;
   app.drawing = null;
   app.pitch = null;
@@ -209,21 +238,29 @@ function setTool(tool) {
     else if (!canCarry(selectedPlayer())) app.selectedId = app.spec.players.find(canCarry).id;
     app.vertex = null;
   }
+  if (lastPath && lastPath.kind === tool && lastPath.playerId === app.selectedId && pathPoints(lastPath.playerId, tool)?.length) {
+    app.drawing = { playerId: lastPath.playerId, kind: tool, done: true };
+  }
+  if (tool !== "select") lastPath = null;
   select();
 }
 
 const PATH_NAME = { route: "route", motion: "motion", run: "run path" };
 
+const coarse = window.matchMedia("(pointer: coarse)");
+
 function syncHint() {
   const { label } = selectedPlayer();
   const name = PATH_NAME[app.tool];
+  const touch = coarse.matches || app.touch;
+  const press = touch ? "Tap" : "Click";
   dom.hint.classList.toggle("is-basic", app.tool === "select");
-  if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
-  else if (app.tool === "pitch") setText(dom.hint, app.pitch ? `Now press the man who gets it from ${app.spec.players.find((p) => p.id === app.pitch.actorId).label}, or the spot on his path where he gets it.` : `Press the spot where the ball leaves ${carriersOf(app.spec)}. Drag a numbered mark to move it.`);
-  else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
-  else if (pointer.hasBegun()) setText(dom.hint, `Click the field to draw ${label} a new ${name} from that dot, or drag it.`);
-  else if (pointer.isLive()) setText(dom.hint, `Click the last dot to add to it, or the field to draw ${label} a new ${name}.`);
-  else setText(dom.hint, `Click the field to draw ${label} a new ${name}, or click another player.`);
+  if (app.tool === "select") setText(dom.hint, touch ? "Drag a player to a new spot, or drag a dot to bend his path." : app.vertex ? "Arrow keys move the chosen dot one yard. Escape lets go of it." : "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
+  else if (app.tool === "pitch") setText(dom.hint, app.pitch ? `Now ${touch ? "tap" : "press"} the man who gets it from ${app.spec.players.find((p) => p.id === app.pitch.actorId).label}, or the spot on his path where he gets it.` : `${touch ? "Tap" : "Press"} the spot where the ball leaves ${carriersOf(app.spec)}. Drag a numbered mark to move it.`);
+  else if (pointer.isDrawing()) setText(dom.hint, touch ? `Tap to add to ${label}'s ${name}. Tap the last dot to finish.` : `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish. A adds a point and the arrows move it.`);
+  else if (pointer.hasBegun()) setText(dom.hint, `${press} the field to draw ${label} a new ${name} from that dot, or drag it.`);
+  else if (pointer.isLive()) setText(dom.hint, `${press} the last dot to add to it, or the field to draw ${label} a new ${name}.`);
+  else setText(dom.hint, touch ? `Tap the field to draw ${label} a new ${name}, or tap another player.` : `Click the field to draw ${label} a new ${name}, or click another player. A adds a point from the keyboard.`);
 }
 
 // ---- running and watching ------------------------------------------------------
@@ -231,20 +268,33 @@ function syncHint() {
 let scrolledTo = 0; // where the settings were before the film took their place
 
 function setMode(mode) {
-  const filmed = app.mode === "replay";
-  if (mode === "replay" && !filmed) scrolledTo = dom.settings.scrollTop;
+  const filmed = app.mode !== "design";
+  const film = mode !== "design";
+  if (film && !filmed) scrolledTo = dom.settings.scrollTop;
   app.mode = mode;
   dom.stage.dataset.mode = mode;
+  dom.dock.dataset.mode = mode;
+  held = false;
+  setDefense(false);
   dom.designRow.hidden = mode !== "design";
   dom.replayRow.hidden = mode === "design";
   dom.hint.hidden = mode !== "design";
   setHidden(dom.banner, true);
-  setHidden(dom.filmCard, mode !== "replay");
-  setHidden(dom.rulesCard, mode === "replay");
-  dom.statusCard.classList.toggle("is-film", mode === "replay");
-  if (mode === "replay") dom.settings.scrollTop = 0;
+  setHidden(dom.filmCard, !film);
+  setHidden(dom.rulesCard, film);
+  dom.statusCard.classList.toggle("is-film", film);
+  dom.settings.classList.toggle("is-replay", film);
+  setHidden(dom.editFold, !film);
+  if (mode === "live") {
+    setText(dom.filmWait, `${app.spec.name || "This play"} is running. The result shows at the whistle.`);
+    setHidden(dom.film, true);
+    setHidden(dom.filmHead, true);
+    setHidden(dom.filmWait, false);
+  }
+  if (film) dom.settings.scrollTop = 0;
   else if (filmed) dom.settings.scrollTop = scrolledTo;
-  dom.replayPlay.disabled = dom.scrub.disabled = mode !== "replay";
+  dom.replayPlay.disabled = mode === "design";
+  dom.scrub.disabled = dom.reveal.disabled = mode !== "replay";
   for (const b of dom.steps) b.disabled = mode !== "replay";
 }
 
@@ -294,7 +344,7 @@ function startRun() {
   app.pitch = null;
   lastFrame = 0;
   setMode("live");
-  setText(dom.replayPlay, "Play");
+  setText(dom.replayPlay, "Pause");
   dom.scrub.value = "0";
   setText(dom.time, "0.0s");
   board.runChanged();
@@ -306,8 +356,9 @@ function finishRun() {
   setMode("replay");
   const last = app.run.tape.length - 1;
   dom.scrub.max = String(last);
-  moveReplay(last);
+  setPlaying(false);
   showResult();
+  moveReplay(last);
 }
 
 const FINISH = { penalty: "Penalty", int: "Intercepted", sack: "Sack", incomplete: "Incomplete", complete: "Complete", run: "Run", scramble: "Quarterback run", fumble: "Fumble lost" };
@@ -319,16 +370,26 @@ function showResult() {
   setText(dom.banner, res.note);
   const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" || res.turnover ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
   dom.banner.className = `result-banner${tone}`;
+  setText(dom.banner, plainDefenders(String(dom.banner.textContent), run));
 
   const { coverageName, disguised, shownShell } = run.coverageReveal;
   const defense = ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`];
-  const result = ["Result", `${res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
+  const outcome = res.td ? "TOUCHDOWN" : res.kind === "incomplete" ? whyIncomplete(res, run) : FINISH[res.kind] || res.kind;
+  const result = ["Result", `${outcome} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`];
+  setText(dom.filmYards, `${res.yards > 0 ? "+" : ""}${res.yards.toFixed(1)}`);
+  setText(dom.filmOutcome, res.td ? "Touchdown" : FINISH[res.kind] || res.kind);
+  dom.filmHead.className = `film-head${tone}`;
   // The banner has the result too, so what only the film can say goes first.
   const lines = [];
   lines.push(...whatHeSaw(run, res));
   if (run.throwInfo && !run.throwInfo.throwaway) {
     const { type, targetId, why, sep } = run.throwInfo;
     lines.push(["Throw", `${type} to ${run.byId[targetId]?.label || "a receiver"}, ${whyHeThrew(why, sep)}, ${sep.toFixed(1)} yd from the nearest defender`]);
+  }
+  if (res.kind === "sack") lines.push(["Sack", whySacked(run, res)]);
+  else if (res.kind === "complete" || res.kind === "run" || res.kind === "scramble") {
+    const how = howHeRan(run, res);
+    if (how) lines.push([res.kind === "complete" ? "Catch" : "Run", how]);
   }
   if (res.kind === "penalty" && res.penalty) {
     lines.push(["Penalty", `${res.penalty.rule} (-${res.penalty.yards} yds): ${res.penalty.summary}`]);
@@ -341,7 +402,7 @@ function showResult() {
       const row = document.createElement("div");
       const strong = document.createElement("strong");
       strong.textContent = `${k}: `;
-      row.append(strong, v);
+      row.append(strong, plainDefenders(v, run));
       return row;
     })
   );
@@ -352,7 +413,12 @@ function moveReplay(position) {
   replayScene(app.run, app.replayAt, scene);
   const at = String(Math.round(app.replayAt * 20) / 20);
   if (dom.scrub.value !== at) dom.scrub.value = at;
-  setHidden(dom.banner, app.replayAt < app.run.tape.length - 1.5);
+  const early = app.replayAt < app.run.tape.length - 1.5;
+  setHidden(dom.banner, early);
+  setHidden(dom.film, early);
+  setHidden(dom.filmHead, early);
+  setHidden(dom.filmWait, !early);
+  if (early) setText(dom.filmWait, `Replay of ${app.spec.name || "this play"}. The result shows at the whistle.`);
   setText(dom.time, `${app.run.tape[Math.floor(app.replayAt)].t.toFixed(1)}s`);
 }
 
@@ -362,6 +428,13 @@ function setPlaying(on) {
 }
 
 function togglePlaying() {
+  if (app.mode === "live") {
+    held = !held;
+    lastFrame = 0;
+    setText(dom.replayPlay, held ? "Play" : "Pause");
+    redraw();
+    return;
+  }
   if (app.mode !== "replay") return;
   if (!app.playing && app.replayAt >= app.run.tape.length - 1) moveReplay(0);
   setPlaying(!app.playing);
@@ -432,6 +505,7 @@ function pickNext(step) {
   app.selectedId = men[(i + step + men.length) % men.length].id;
   app.vertex = null;
   app.drawing = null;
+  lastPath = null;
   app.pen = null;
   select();
 }
@@ -447,7 +521,15 @@ function onKeyUp(ev) {
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 const TOOL_KEYS = { 1: "select", 2: "route", 3: "motion", 4: "run", 5: "pitch" };
 
+// Arrow keys move a man only from the board, or when nothing in particular has
+// the focus, such as a menu item that has just closed.
+function onBoard(el) {
+  if (el === dom.canvas || el === document.body || el === document.documentElement || !(el instanceof HTMLElement)) return true;
+  return !(el instanceof HTMLInputElement) && !el.getClientRects().length;
+}
+
 function onKey(ev) {
+  if (dom.sheet.open === true || (ev.key === "Escape" && closeDefense())) return;
   if (ev.key === "Tab") byKeyboard = true;
   if (dom.modal.open || (ev.key === "Escape" && plays.dismiss())) return;
   if (isTyping(ev.target, ev.code) || app.gesture || ev.altKey) return;
@@ -465,7 +547,7 @@ function onKey(ev) {
     if (ev.target === dom.scrub || !design) {
       if (app.mode !== "replay" || !dx) return;
       stepReplay(dx);
-    } else if (ev.target instanceof HTMLInputElement) {
+    } else if (!onBoard(ev.target)) {
       return;
     } else {
       pointer.nudge(dx, dy);
@@ -489,9 +571,18 @@ function onKey(ev) {
     app.pitch = null;
     app.pen = null;
     select();
+  } else if (design && ev.key === "Escape" && app.tool !== "select") {
+    setTool("select");
+  } else if (design && ev.key === "Escape" && app.vertex) {
+    app.vertex = null;
+    select();
+  } else if (design && key === "a" && (!ownsKey(ev.target) || dom.tools.includes(ev.target))) {
+    if (!pointer.addAhead()) return;
+    // The arrows that place the new point belong to the board.
+    if (!onBoard(ev.target)) dom.canvas.focus({ preventScroll: true });
   } else if (design && (ev.key === "Delete" || ev.key === "Backspace")) {
     if (!inspector.removeDot()) return;
-  } else if (design && TOOL_KEYS[ev.key]) {
+  } else if (TOOL_KEYS[ev.key] && (design || app.mode === "replay")) {
     setTool(TOOL_KEYS[ev.key]);
   } else if (design && key === "m") {
     dom.mirror.click();
@@ -509,11 +600,19 @@ for (const [value, { name }] of Object.entries(COVERAGES)) {
 }
 dom.coverage.value = app.coverage;
 
-for (const b of dom.tools) b.addEventListener("click", () => setTool(b.dataset.tool));
+for (const b of dom.tools) {
+  b.addEventListener("click", (ev) => {
+    setTool(b.dataset.tool);
+    // After a mouse click the arrow keys belong to the board again.
+    if (ev.detail > 0) b.blur();
+  });
+}
 for (const b of dom.speeds) b.addEventListener("click", () => setSpeed(Number(b.dataset.speed)));
 dom.mirror.addEventListener("click", () => {
   app.drawing = null;
+  lastPath = null;
   edit(() => {
+    forgetJobs();
     app.spec = mirrorPlay(app.spec);
   }, { renamed: false });
 });
@@ -541,11 +640,16 @@ for (const b of dom.rules) {
       other.classList.toggle("is-active", other === b);
       other.setAttribute("aria-pressed", String(other === b));
     }
+    inspector.syncRules();
   });
 }
 $("[data-run-play]").addEventListener("click", runPlay);
 $("[data-rerun-play]").addEventListener("click", runPlay);
 $("[data-reset-play]").addEventListener("click", reset);
+dom.editFold.addEventListener("click", (ev) => {
+  reset();
+  if (ev.detail === 0) dom.canvas.focus({ preventScroll: true });
+});
 dom.replayPlay.addEventListener("click", togglePlaying);
 for (const b of dom.steps) b.addEventListener("click", () => stepReplay(Number(b.dataset.replayStep)));
 dom.scrub.addEventListener("input", () => {
@@ -558,6 +662,105 @@ dom.reveal.addEventListener("change", () => {
   app.showReveal = dom.reveal.checked;
   redraw();
 });
+// On smaller screens the rest of the defense settings open over the board.
+function setDefense(on) {
+  dom.defense.classList.toggle("is-open", on);
+  dom.defenseButton.setAttribute("aria-expanded", String(on));
+  defenseOpen = on;
+}
+function closeDefense() {
+  if (!defenseOpen) return false;
+  setDefense(false);
+  dom.defenseButton.focus();
+  return true;
+}
+dom.defenseButton.addEventListener("click", () => setDefense(!defenseOpen));
+document.addEventListener("pointerdown", (ev) => {
+  if (defenseOpen && !ev.target.closest("[data-defense], [data-defense-open]")) setDefense(false);
+});
+
+dom.panelButton.addEventListener("click", () => {
+  const shut = dom.app.classList.toggle("is-wide");
+  dom.panelButton.setAttribute("aria-expanded", String(!shut));
+});
+
+// ---- the play sheet -----------------------------------------------------------
+
+const SVG = "http://www.w3.org/2000/svg";
+const starters = starterPlays();
+function diagram(play) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "-27 -26 54 36");
+  svg.setAttribute("aria-hidden", "true");
+  const line = (pts, kind) => {
+    const l = document.createElementNS(SVG, "polyline");
+    l.setAttribute("points", pts.map((q) => `${q.dx},${-q.dy}`).join(" "));
+    l.setAttribute("class", kind);
+    svg.append(l);
+  };
+  line([{ dx: -27, dy: 0 }, { dx: 27, dy: 0 }], "sheet-los");
+  const only = routesRun(play);
+  for (const p of play.players) {
+    const a = play.assignments[p.id];
+    const pts = a?.route?.pts || a?.run?.pts;
+    if (pts?.length && (a.run || !only || only.has(p.id))) line([p.align, ...pts], a.run ? "sheet-run" : "sheet-route");
+    const dot = document.createElementNS(SVG, "circle");
+    dot.setAttribute("cx", p.align.dx);
+    dot.setAttribute("cy", -p.align.dy);
+    dot.setAttribute("r", 1.3);
+    svg.append(dot);
+  }
+  return svg;
+}
+
+function fillSheet() {
+  const find = String(dom.sheetFind.value || "").trim().toLowerCase();
+  const groups = [["My plays", library.list().map((e) => e.play)], ["Starter plays", starters]];
+  const out = [];
+  for (const [title, list] of groups) {
+    const shown = list.filter((p) => !find || p.name.toLowerCase().includes(find));
+    if (!shown.length) continue;
+    const h = document.createElement("h3");
+    h.className = "panel-title";
+    h.textContent = title;
+    const grid = document.createElement("div");
+    grid.className = "sheet-grid";
+    for (const p of shown) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `sheet-play${p.id === app.playId ? " is-active" : ""}`;
+      b.dataset.sheetPlay = p.id;
+      const name = document.createElement("span");
+      name.textContent = p.name;
+      b.append(diagram(p), name);
+      grid.append(b);
+    }
+    out.push(h, grid);
+  }
+  if (!out.length) {
+    const none = document.createElement("p");
+    none.textContent = "No play has that name.";
+    out.push(none);
+  }
+  dom.sheetList.replaceChildren(...out);
+}
+
+$("[data-sheet-open]").addEventListener("click", () => {
+  dom.sheetFind.value = "";
+  fillSheet();
+  dom.sheet.showModal();
+});
+dom.sheetFind.addEventListener("input", fillSheet);
+$("[data-sheet-close]").addEventListener("click", () => dom.sheet.close());
+dom.sheetList.addEventListener("click", (ev) => {
+  const id = ev.target.closest("[data-sheet-play]")?.dataset.sheetPlay;
+  if (!id) return;
+  dom.sheet.close();
+  const pick = $("[data-play-select]");
+  pick.value = id;
+  pick.dispatchEvent(new Event("change"));
+});
+
 window.addEventListener("keydown", onKey);
 window.addEventListener("keyup", onKeyUp);
 window.addEventListener("pointerdown", () => {
@@ -610,6 +813,13 @@ setTool("select");
 new ResizeObserver(fitBoard).observe(dom.stage);
 fitBoard();
 warmUp();
+// Words drawn on the board before its type has loaded are drawn again with it.
+if (typeof FontFaceSet !== "undefined" && document.fonts instanceof FontFaceSet) {
+  Promise.all([document.fonts.load("600 16px 'Barlow Condensed'"), document.fonts.load("700 16px 'Barlow Condensed'")]).then(() => {
+    board.fontsChanged();
+    redraw();
+  }, () => {});
+}
 
 // The first run of a play is slow until the browser has compiled the simulation,
 // so a throwaway play is run in the gaps after the page has drawn itself.

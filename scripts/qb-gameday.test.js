@@ -165,11 +165,14 @@ test("the light: every kickoff and weather has its own, and night plays under th
       keys.add(a.key);
       assert.ok(a.sun.intensity > 0 && a.hemi.intensity > 0 && a.fog.far > a.fog.near, a.key);
       assert.equal(a.snow > 0, weather === "snow", a.key);
+      assert.equal(a.rain, weather === "rain", a.key);
+      assert.ok(a.env > 0 && a.env <= 0.7, `${a.key}: reflections stay restrained (${a.env})`);
       assert.equal(a.turfRoughness < 0.9, weather === "rain", a.key);
     }
   assert.equal(keys.size, 12);
   const night = atmosphereFor({ time: "night", weather: "clear" });
   assert.ok(night.second && night.rim && night.pool && night.banks === 1);
+  assert.ok(night.sun.intensity > night.second.intensity * 2.5, "one bank leads at night");
   assert.equal(atmosphereFor({ time: "day", weather: "clear" }).second, null);
   // Overcast: the sun gives way to the sky.
   const clear = atmosphereFor({ time: "day", weather: "clear" });
@@ -208,6 +211,122 @@ function playAndPose(m, setup, throwAt, visit) {
   for (let i = 0; i < 40; i++) each({ state, huddle: false, fallers: new Set(carrier), deadFor: i / 60, replay: false, snap: false });
   return state;
 }
+
+test("yard numerals and end-zone lettering are drawn from outlines, with no font", async () => {
+  const { yardShape, yardDigit, endZoneLayout, letterWidth, TEAM_LINE } = await js("gameday/field-paint.js");
+  const { TEAM_AREA } = await js("gameday/sideline.js");
+  const { TEAMS, HISTORICAL_TEAMS } = await js("render/teams.js");
+  for (let d = 0; d <= 9; d++) {
+    const shape = yardShape(d);
+    assert.equal(shape[0][0], "M", `${d} starts an outline`);
+    assert.equal(shape[shape.length - 1][0], "Z", `${d} closes it`);
+    for (const [op, ...v] of shape) {
+      assert.ok(["M", "L", "Q", "Z"].includes(op));
+      v.forEach((n, i) => assert.ok(Number.isFinite(n) && n >= 0 && n <= (i % 2 ? 15 : 10), `${d}: ${n} is inside its box`));
+    }
+    const calls = [];
+    const own = {};
+    const ctx = new Proxy(own, { get: (o, k) => (k in o ? o[k] : (...a) => calls.push([k, ...a])) });
+    yardDigit(ctx, d, 2, 3, 1.3, 2);
+    assert.deepEqual(calls[calls.length - 1], ["fill", "evenodd"]);
+    assert.ok(!calls.some(([k]) => k === "fillText") && own.font === undefined);
+  }
+  const labels = [...Object.values(TEAMS), ...Object.values(HISTORICAL_TEAMS)].map((t) => t.label).filter(Boolean);
+  for (const label of ["St. Louis", "Kansas City", "Miami", ...labels]) {
+    const l = endZoneLayout(label, 45, 5.6);
+    assert.equal(l.chars.length, label.length, `${label}: every letter has a shape`);
+    assert.ok(l.width <= 45 + 1e-6 && l.k * (6 + l.weight) <= 5.6 + 1e-6, `${label} fits its end zone`);
+    assert.ok(l.chars.every((ch) => letterWidth(ch) > 0));
+  }
+  assert.ok(TEAM_LINE.off < TEAM_AREA.front && TEAM_LINE.off > 2, "the team line runs between the border and the coaches");
+  assert.deepEqual([TEAM_LINE.from, TEAM_LINE.to], [TEAM_AREA.from, TEAM_AREA.to]);
+});
+
+test("rain and snow fall in the shared scene on every rung, fewer on the lower ones, and QB1's overlay draws none", async () => {
+  const { precipitationCount, atmosphereFor } = await js("gameday/atmosphere.js");
+  // QB1's day is a late afternoon that stops short of dusk.
+  const day = atmosphereFor({ time: "day", weather: "clear" });
+  const dusk = atmosphereFor({ time: "dusk", weather: "clear" });
+  const high = (a) => a.sun.dir[2] / Math.hypot(...a.sun.dir);
+  assert.ok(high(day) > high(dusk) && high(day) < 0.75);
+  assert.ok((day.sun.color & 255) > (dusk.sun.color & 255) && (day.rim.color & 255) > day.rim.color >> 16);
+  const { RUNGS } = await js("gameday/scene.js");
+  for (const weather of ["rain", "snow"]) {
+    const counts = RUNGS.map((_, k) => precipitationCount(weather, k));
+    assert.ok(counts.every((n) => n > 0), `${weather} shows on every rung`);
+    for (let k = 1; k < counts.length; k++) assert.ok(counts[k] < counts[k - 1], `${weather}: fewer on rung ${k}`);
+    assert.ok(precipitationCount(weather, 0, true) < counts[0]);
+    assert.equal(precipitationCount(weather, 99), counts[counts.length - 1]);
+  }
+  for (const weather of ["clear", "wind", undefined]) assert.equal(precipitationCount(weather, 0), 0);
+  const read = (f) => fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", f), "utf8");
+  assert.doesNotMatch(read("overlay.js"), /drawWeather/);
+  assert.match(read("scene.js"), /stadium\.fall\(camera, now,/);
+  assert.match(read("scene.js"), /stadium\.setRung\(k\)/);
+  assert.match(read("scene.js"), /set\(second, atm\.second, !small, rung\.shadow > 0 && rung\.second, 1024\)/);
+});
+
+test("the bowl: stepped seating within the camera's clearance, a probe inside its reach, and a reasonable triangle count", async () => {
+  const [THREE, { createStadium, PROBE, SEATING }, { PROPS, BENCHES, TEAM_AREA }] = await Promise.all([js("gameday/vendor/three.module.min.js"), js("gameday/stadium.js"), js("gameday/sideline.js")]);
+  assert.ok(PROBE.radius < PROBE.far * 0.8, "the environment probe is inside its far plane");
+  assert.ok(SEATING.lower.rows >= 20 && SEATING.upper.rows >= 20);
+  for (const p of PROPS) {
+    assert.ok(p.off > TEAM_AREA.back - 1.2 && p.off < 11.5, `${p.kind} stands behind the players and inside the wall`);
+    assert.ok(BENCHES.every((b) => Math.abs(b.y - p.y) > b.long / 2 + 1), `${p.kind} is clear of the benches`);
+  }
+  const was = globalThis.document;
+  const ctx = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), measureText: (t) => ({ width: String(t || "").length * 8 }) },
+    { get: (o, k) => (k in o ? o[k] : () => {}), set: () => true }
+  );
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    const build = (small) => {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, small, cheerCrowd: false });
+      return { scene, stadium, bowl: scene.children.find((o) => o.isMesh && o.geometry.attributes.look) };
+    };
+    const big = build(false);
+    const phone = build(true);
+    const tris = (b) => b.bowl.geometry.index.count / 3;
+    assert.ok(tris(big) < 26000, `desktop bowl ${tris(big)} triangles`);
+    assert.ok(tris(phone) < tris(big) && tris(phone) < 12000, `phone bowl ${tris(phone)} triangles`);
+    // The seating behind the near end zone stays on or under the profile
+    // rigs.js keeps the camera above.
+    const { position, look, open } = big.bowl.geometry.attributes;
+    assert.equal(open.count, position.count);
+    let seen = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (look.getY(i) !== 2 && look.getY(i) !== 3) continue;
+      const x = position.getX(i);
+      const y = position.getY(i);
+      if (Math.abs(x - 80 / 3) > 10 || y > -25) continue;
+      const d = -25 - y;
+      const top = look.getY(i) === 2 ? 1.7 + (Math.max(0, d - 0.4) * 13.3) / 27.6 : 19.2 + ((d - 26.5) * 18.8) / 25.5;
+      assert.ok(position.getZ(i) <= top + 0.01, `seating at ${d.toFixed(1)} rises to ${position.getZ(i).toFixed(2)}`);
+      seen++;
+    }
+    assert.ok(seen > 50);
+    // Each tunnel's mouth is one upright picture that carries its inside.
+    const uv = big.bowl.geometry.attributes.uv;
+    let mouths = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (!(look.getZ(i) & 128)) continue;
+      mouths++;
+      assert.ok([0, 1].includes(uv.getX(i)) && [0, 1].includes(uv.getY(i)));
+    }
+    assert.ok(mouths >= 16 * 4 && mouths % 4 === 0, `${mouths} tunnel corners`);
+    // No weather until a rainy or snowy theme, and a rung change is safe.
+    const falling = big.scene.children.find((o) => o.isMesh && o.geometry.attributes.corner);
+    assert.ok(falling && !falling.visible);
+    big.stadium.setRung(4);
+    big.stadium.fall(new THREE.PerspectiveCamera(), 1, null);
+    assert.equal(falling.visible, false);
+  } finally {
+    if (was === undefined) delete globalThis.document;
+    else globalThis.document = was;
+  }
+});
 
 test("bodies: through whole plays every limb keeps its length and nobody sinks into the turf", async () => {
   const m = await load();
@@ -348,6 +467,7 @@ test("art on the turf faces up: rings, discs, lines and the eye wedge are all dr
     ["part of a ring (the pocket clock)", () => art.ring(10, 20, 1.35, 0.17, "#3ddc84", 0.95, 40, 1.35, 0.4), 28],
     ["an oval ring (a zone after the play)", () => art.ring(10, 20, 6, 0.12, "#5aa0ff", 0.75, 40, 4), 70],
     ["a disc", () => art.disc(10, 20, 2, "#ffffff", 1), 20],
+    ["the soft shade under a player", () => art.shade(10, 20, 0.5, 0.3, 0.4), 12],
     ["a route", () => art.line([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: -2, y: 8 }], "#ffffff", 0.3, 1, null, 1), 5],
     ["a dashed route running back toward the line", () => art.line([{ x: 0, y: 0 }, { x: -3, y: -4 }], "#ffffff", 0.3, 1, [0.5, 0.5]), 6],
     ["the eye wedge", () => art.wedge(10, 20, 1.2, 0.16, 16, "#ffffff", 0.2), 1],
@@ -2663,19 +2783,18 @@ test("stadium crowdTone: default broadcast look is unchanged; calmCrowd desatura
   }
 });
 
-test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm stands, and architectural tones leave default broadcast unchanged", async () => {
+test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm stands, and architectural tones keep their own look beside the default broadcast", async () => {
   const { atmosphereFor } = await import("../qb/js/gameday/atmosphere.js");
   const { PALETTES } = await import("../qb/js/gameday/field-paint.js");
   const { crowdTone, stadiumPalette } = await import("../qb/js/gameday/stadium.js");
 
-  // 1. Default broadcast palettes & atmospheres stay exact.
-  assert.deepEqual(PALETTES.day, { a: "#4e8d3a", b: "#437c33", apron: "#3a6b2e", line: "#f4f5f0", noise: 0.1 });
-  assert.deepEqual(PALETTES.night, { a: "#39853f", b: "#317538", apron: "#27592d", line: "#ffffff", noise: 0.08 });
-  assert.equal(atmosphereFor({ time: "day", weather: "clear" }).palette, "day");
-  assert.equal(atmosphereFor({ time: "dusk", weather: "clear" }).palette, "day");
-  assert.equal(atmosphereFor({ time: "night", weather: "clear" }).palette, "night");
+  // 1. Each default broadcast kickoff has a turf palette of its own.
+  for (const time of ["day", "dusk", "night"]) {
+    assert.equal(atmosphereFor({ time, weather: "clear" }).palette, time);
+    assert.ok(PALETTES[time], `${time} turf palette exists`);
+  }
 
-  // 2. Vibrant first-person palettes are rich emerald with distinct mowed stripe contrast and crisp white lines.
+  // 2. Vibrant first-person palettes are rich emerald with soft mowed stripe contrast and crisp white lines.
   const hexRgb = (hex) => {
     const n = parseInt(hex.slice(1), 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -2687,8 +2806,9 @@ test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm s
     const [br, bg, bb] = hexRgb(p.b);
     assert.ok(ag > ar * 1.8 && ag > ab * 1.8, `${key}: light stripe is natural emerald green (${p.a})`);
     assert.ok(bg > br * 1.8 && bg > bb * 1.8, `${key}: dark stripe is natural emerald green (${p.b})`);
-    assert.ok(ag - bg >= 20, `${key}: mowed stripes have crisp contrast (${ag} vs ${bg})`);
-    assert.ok(/^#fff/i.test(p.line), `${key}: yard lines are bright white (${p.line})`);
+    assert.ok(ag - bg >= 20 && ag - bg <= 34, `${key}: mowed stripes have clear contrast (${ag} vs ${bg})`);
+    assert.ok(hexRgb(p.line).every((v) => v >= 0xe0), `${key}: yard lines are near white (${p.line})`);
+    assert.ok(p.noise <= 0.06, `${key}: grain stays faint (${p.noise})`);
   }
 
   // 3. Vibrant atmospheres lift exposure, clear distance fog, warm golden-hour dusk sky, and preserve weather distinctions.
@@ -2720,11 +2840,12 @@ test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm s
     assert.ok(vibCalm.shirtWash < legacyCalm.shirtWash && vibCalm.washAlpha < legacyCalm.washAlpha, `${time}: vibrant calm removes heavy dark slate wash`);
     assert.ok(vibCalm.ribbon > legacyCalm.ribbon && vibCalm.wall > legacyCalm.wall, `${time}: vibrant calm restores crisp ribbon and field wall contrast`);
     if (time !== "night") {
-      assert.ok(vibCalm.lower > legacyCalm.lower && vibCalm.lower < base.lower, `${time}: vibrant calm sits cleanly between crushed grey and raw broadcast`);
+      const raw = crowdTone(vibAtm, false, true);
+      assert.ok(vibCalm.lower > legacyCalm.lower && vibCalm.lower < raw.lower, `${time}: vibrant calm sits cleanly between crushed grey and the raw crowd`);
     }
     const defSp = stadiumPalette(defAtm, false);
     const vibSp = stadiumPalette(vibAtm, true);
-    assert.equal(defSp.canopyEmissive, 0, `${time}: default stadium canopy has no emissive override`);
+    assert.ok(defSp.canopyEmissive > 0 && defSp.canopyEmissive !== vibSp.canopyEmissive, `${time}: default stadium canopy has its own neutral fill`);
     assert.ok(vibSp.canopyEmissive > 0, `${time}: vibrant stadium canopy soffit stays neutral architectural steel instead of green grass bounce`);
     if (time !== "night") {
       const r = (vibSp.concrete >> 16) & 255;

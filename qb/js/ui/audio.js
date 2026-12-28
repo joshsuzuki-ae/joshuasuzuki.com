@@ -7,12 +7,29 @@ import { createGameAudio } from "../audio/engine.js";
 export function createAudio(opts) {
   const a = createGameAudio(opts);
   const unlockContext = a.unlock;
+  const enable = a.setEnabled;
+  // Once the menu has settled, fetch the coach's clips so the first call is
+  // heard. Nothing is fetched while sound is off.
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const idle = () => {
+      const go = () => a.enabled && a.prefetch();
+      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(go, { timeout: 2000 });
+      else setTimeout(go, 500);
+    };
+    if (typeof document !== "undefined" && document.readyState !== "complete") window.addEventListener("load", idle, { once: true });
+    else idle();
+  }
   return Object.assign(a, {
     // The first tap or key after the menu is up unlocks audio and starts the
     // download, so the sprites never compete with the first page load.
     unlock() {
       unlockContext();
       a.load();
+    },
+    // Turning sound on is itself the gesture that unlocks it.
+    setEnabled(on) {
+      enable(on);
+      if (a.enabled) a.load();
     },
     situation(down, bigMoment) {
       a.setSituation({ down, phase: "huddle", lateClose: !!bigMoment });

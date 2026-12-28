@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, feedView, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -40,11 +40,13 @@ import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMov
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
-import { SNAP_OPTIONS, linesShown } from "./options.js";
+import { SNAP_OPTIONS, linesShown, cameraPref } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
-import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { throwAwayOpen, fpGrade } from "./line.js";
+import { hurryCall } from "./play-card.js";
+import { ALL as SITUATIONS, byId as situationWords, teamLook, liveNeed, tryLine } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -100,7 +102,8 @@ function syncBottomClearance() {
   if (!active || !all) return;
   const at = active.getBoundingClientRect();
   const h = Math.ceil(at.height);
-  if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
+  const clear = h > 0 ? Math.ceil(Math.max(0, all.bottom - at.top)) : 0;
+  if (clear > 0) stage.style.setProperty("--fp-bot", `${clear}px`);
   clearOf.bottom = h > 0 ? Math.max(0, all.bottom - at.top) : 12;
 }
 if (typeof ResizeObserver === "function") {
@@ -140,23 +143,6 @@ else if (!PLAYBOOKS[prefs.playbook] && PLAYBOOKS[shared.playbook]) prefs.playboo
 if (!prefs.terminology && shared.terminology) prefs.terminology = shared.terminology;
 
 const audio = createAudio();
-// One whistle gate for every path (sound-wiring EV.WHISTLE + Situations clock
-// events) so a live play ending in a defensive timeout never fires two whistles.
-let lastWhistleAt = -1000;
-let catchPlayedFor = null;
-const rawSfx = audio.sfx.bind(audio);
-audio.sfx = (name, opts) => {
-  if (name === "whistle" || name === "whistleShort") {
-    const t = clock.now() + ((opts && opts.delay) || 0) * 1000;
-    if (Math.abs(t - lastWhistleAt) < 120) return;
-    lastWhistleAt = t;
-  } else if (name === "catch") {
-    if (catchPlayedFor && catchPlayedFor === app.state && app.state.phase === "dead") return;
-    catchPlayedFor = app.state;
-  }
-  return rawSfx(name, opts);
-};
-audio.whistle = () => audio.sfx("whistle");
 // The clips are 2.4 MB, as much as the field itself, so a press in the menu
 // only unlocks the sound: they are fetched when a game is started, or once
 // the field and its players are in.
@@ -172,7 +158,23 @@ function clipsDue() {
   if (clips.wanted && audio.enabled) loadClips();
 }
 const events = createGameEvents();
-wireSound(events, audio);
+// The shared sound wiring voices the field, the crowd and the clock. Its
+// pause, resume and lineCall are guarded: an older wiring has none of them.
+const sound = wireSound(events, audio) || {};
+let soundHeld = false;
+function holdSound(on) {
+  if (on === soundHeld) return;
+  soundHeld = on;
+  if (on) sound.pause?.();
+  else sound.resume?.();
+}
+// One of his own calls at the line, through the wiring so it takes the place
+// of the calls still waiting to be said.
+function lineCall(kind, value, fallback) {
+  if (!audio.enabled) return;
+  if (typeof sound.lineCall === "function") sound.lineCall(kind, value);
+  else if (fallback) fallback();
+}
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -336,7 +338,10 @@ const sitHooks = {
   onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
   tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
   applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
-  onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+  onSnapCompleted: (e) => {
+    namePlay(e);
+    return sitCtrl && sitCtrl.onSnapCompleted(e);
+  },
 };
 
 const flow = createSnapFlow({
@@ -371,6 +376,7 @@ const flow = createSnapFlow({
         pendingResume = null;
       }
       app.theme = themeFor(game);
+      wearTheme();
       stage.classList.toggle("is-situation", false);
       if (!game.options.snapOptions || (game.keyed && game.keyed[game.index])) closeOverlay();
       buildDots();
@@ -388,7 +394,6 @@ const flow = createSnapFlow({
       app.postPlay = null;
       app.gradeWait = null;
       app.keyWait = 0;
-      catchPlayedFor = null;
       app.aimId = null;
       app.aimMikeId = null;
       app.breakdownOpen = false;
@@ -413,18 +418,27 @@ const flow = createSnapFlow({
       app.look.pitch = 0;
       app.mouse.nx = 0;
       app.mouse.ny = 0;
-      view.mode = "helmet";
+      view.mode = cameraPref(prefs.camera);
       view.snapped = true;
       syncCamButton();
+      soundHeld = false;
+      shortenCall();
     },
-    snapStarted() {},
+    snapStarted() {
+      restoreCall();
+    },
     bark: (text) => showBark(text),
-    banner: (text, tone) => showBanner(text, tone),
+    banner: (text, tone) => {
+      // The yardage counter already says so.
+      if (text === "First down" && yardageSaysFirstDown()) return;
+      showBanner(text, tone);
+    },
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
     },
     cheer() {},
     lowerThird: (entry) => {
+      namePlay(entry);
       if (overlayName === "slow" && gradePending(app.state)) closeOverlay();
       if (app.state && app.state.phase === "dead" && !app.sitSnap && !app.sideline && !app.replay) {
         lowerThird.hidden = true;
@@ -458,7 +472,6 @@ const flow = createSnapFlow({
         whistleAt: timing.whistle,
         replayAt: timing.replay,
         settled: false,
-        hitPlayed: false,
         settle,
       };
       return true;
@@ -496,8 +509,7 @@ const flow = createSnapFlow({
   },
 });
 
-let suppressSitBarkAudio = false;
-let suppressSitBannerAudio = false;
+let quietSit = false;
 let deadPhaseAt = -1000;
 
 function incompletionTailActive(s = app.state) {
@@ -619,11 +631,6 @@ function tickPostPlay(s, dtReal, now) {
     return;
   }
   pp.elapsed += dtReal;
-  const r = s.result;
-  if (!pp.hitPlayed && pp.elapsed >= 0.12 && r && !r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run")) {
-    pp.hitPlayed = true;
-    if (audio.enabled) audio.sfx("hit");
-  }
   if (!pp.settled && pp.elapsed >= pp.whistleAt) {
     settlePostPlay(pp);
     refreshAll();
@@ -633,13 +640,22 @@ function tickPostPlay(s, dtReal, now) {
   }
 }
 
-function sitWhistle(kind = "whistle") {
-  if (!audio.enabled) return;
-  audio.sfx(kind);
+// The play's own name, kept on its entry for the end screens.
+function namePlay(entry) {
+  if (!entry || entry.playName || !app.state) return;
+  const name = snapPlayName(app.state, entry.scenario || app.scenario);
+  if (name) entry.playName = name;
 }
 
-function sitOffenseHome() {
-  return !(app.game && app.game.road);
+function yardageSaysFirstDown() {
+  const s = app.state;
+  if (!s || !yardageEl || app.loopReplay || app.replay) return false;
+  const yd = currentYardage(s, s, false, null);
+  return !!yd && yd.tag === "1ST DOWN";
+}
+
+function wearTheme() {
+  if (app.theme) tv.wear(document.body, ourLook(app.theme));
 }
 
 function clearSitBanner() {
@@ -681,6 +697,8 @@ function renderSidelineCard() {
 }
 
 function enterSideline(kind, { banner, tone = "", tag, lines = [], board = null }) {
+  flow.stopLoopReplay();
+  closeAll22Bar();
   clearBark();
   clearSitBanner();
   app.postPlay = null;
@@ -707,6 +725,7 @@ const sitCtrl = createSituationsController({
     closeMenu: () => closeMenu(),
     gameReady(game) {
       app.theme = themeFor(game);
+      wearTheme();
       app.sitSnap = null;
       app.sideline = null;
       stage.classList.remove("sideline");
@@ -716,24 +735,19 @@ const sitCtrl = createSituationsController({
       buildDots();
     },
     bark: (text) => {
-      if (suppressSitBarkAudio) return;
+      if (quietSit) return;
       showBark(text);
-      if (!audio.enabled || !text) return;
-      if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
     banner: (text, tone) => {
-      if (suppressSitBannerAudio) return;
+      if (quietSit) return;
       const opts = { belowBoard: text === "Delay of game" };
       showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;
-      if (!audio.enabled) return;
-      if (/Warning/i.test(text)) sitWhistle("whistle");
-      else if (/Delay/i.test(text)) {
-        sitWhistle("whistle");
-        audio.react("penaltyOffense", { offenseHome: sitOffenseHome() });
-      }
     },
-    lowerThird: (entry) => showLowerThird(entry),
+    lowerThird: (entry) => {
+      namePlay(entry);
+      showLowerThird(entry);
+    },
     hideLowerThird: () => (lowerThird.hidden = true),
     radio: { hide: () => (radio.hidden = true) },
     situationSummary: () => showSituationSummary(),
@@ -845,14 +859,11 @@ function startSitSnap(kind) {
     dur: kind === "spike" ? 1.05 : 1.12,
     los: info.series.los,
     ballX: info.series.ballX,
-    hut: false,
-    snapped: false,
-    threw: false,
-    bounced: false,
-    whistled: false,
     firstFrame: true,
     state: st,
   };
+  sound.situationSnap?.(kind);
+  showBanner(kind === "spike" ? "Spike" : "Kneel", "", { persist: true });
   app.cut = true;
   previewDirty = true;
   refreshAll();
@@ -921,24 +932,18 @@ function finishSitSnap() {
   const ss = app.sitSnap;
   if (!ss) return;
   app.sitSnap = null;
-  if (!ss.whistled) sitWhistle("whistleShort");
-  const prevOppTo = app.game && app.game.sitGame && app.game.sitGame.series ? app.game.sitGame.series.oppTimeouts : 0;
-  suppressSitBarkAudio = true;
-  suppressSitBannerAudio = true;
+  clearSitBanner();
+  quietSit = true;
   try {
     if (ss.kind === "spike") sitCtrl.doSpike();
     else sitCtrl.doKneel();
   } finally {
-    suppressSitBarkAudio = false;
-    suppressSitBannerAudio = false;
+    quietSit = false;
   }
   const g = app.game;
-  const ser = g && g.sitGame ? g.sitGame.series : null;
   if (g && g.over) return;
   if (g && g.recap) {
     const prevKind = g.recap.prevOver && g.recap.prevOver.kind;
-    if (prevKind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
-    else if (prevKind === "downs" && audio.enabled) audio.react("incomplete", { offenseHome: sitOffenseHome() });
     const prevNote = g.recap.prevOver ? g.recap.prevOver.note : "";
     const oppNote = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
     enterSideline(prevKind === "safety" ? "safety" : "opp", {
@@ -950,11 +955,6 @@ function finishSitSnap() {
     });
     return;
   }
-  if (ser && ser.oppTimeouts < prevOppTo) sitWhistle("whistle");
-  if (ser && ser.over) {
-    if (ser.over.kind === "downs" && audio.enabled) audio.react("incomplete", { offenseHome: sitOffenseHome() });
-    else if (ser.over.kind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
-  }
   app.cut = true;
   viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
   refreshAll();
@@ -964,27 +964,6 @@ function tickSitSnap(dt) {
   const ss = app.sitSnap;
   if (!ss || app.paused) return false;
   ss.t += dt;
-  if (!ss.hut && ss.t >= 0.08) {
-    ss.hut = true;
-    if (audio.enabled) audio.qb.hut({ first: true });
-  }
-  if (!ss.snapped && ss.t >= 0.18) {
-    ss.snapped = true;
-    if (audio.enabled) audio.sfx("snap");
-  }
-  if (ss.kind === "spike" && !ss.threw && ss.t >= 0.34) {
-    ss.threw = true;
-    if (audio.enabled) audio.sfx("throw");
-  }
-  if (ss.kind === "spike" && !ss.bounced && ss.t >= 0.48) {
-    ss.bounced = true;
-    if (audio.enabled) audio.sfx("bounce");
-  }
-  const whistleAt = ss.kind === "spike" ? 0.72 : 0.76;
-  if (!ss.whistled && ss.t >= whistleAt) {
-    ss.whistled = true;
-    sitWhistle("whistleShort");
-  }
   updateSitSnapState(ss);
   if (ss.t >= ss.dur) {
     finishSitSnap();
@@ -1031,22 +1010,16 @@ function triggerSitFieldGoal() {
   if (preKickStop) {
     good = sitCtrl.doFieldGoal();
   } else {
-    suppressSitBarkAudio = true;
-    suppressSitBannerAudio = true;
+    quietSit = true;
     try {
       good = sitCtrl.doFieldGoal();
     } finally {
-      suppressSitBarkAudio = false;
-      suppressSitBannerAudio = false;
+      quietSit = false;
     }
   }
   const g = app.game;
   if (g && g.specialResult && g.specialResult.kind === "fg") {
     const sp = g.specialResult;
-    if (audio.enabled) {
-      audio.sfx("hit");
-      audio.react(sp.good ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
-    }
     enterSideline("fg", {
       banner: sp.good ? `${sp.dist}-yd FG GOOD!` : `${sp.dist}-yd FG Missed`,
       tone: sp.good ? "good" : "bad",
@@ -1078,23 +1051,17 @@ function triggerSitPunt() {
   if (preKickStop) {
     ok = sitCtrl.doPunt();
   } else {
-    suppressSitBarkAudio = true;
-    suppressSitBannerAudio = true;
+    quietSit = true;
     try {
       ok = sitCtrl.doPunt();
     } finally {
-      suppressSitBarkAudio = false;
-      suppressSitBannerAudio = false;
+      quietSit = false;
     }
   }
   const g = app.game;
   const newDrive = g && g.sitGame && g.sitGame.drives.length > drivesBefore ? g.sitGame.drives[drivesBefore] : null;
   const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
   if (ok && punted) {
-    if (audio.enabled) {
-      audio.sfx("hit");
-      if (g && !g.over) audio.react("complete", { offenseHome: sitOffenseHome() });
-    }
     if (g && g.recap) {
       const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
       const prev = g.recap.prevOver ? g.recap.prevOver.note : "Punted away.";
@@ -1125,22 +1092,16 @@ function triggerSitTry(kind) {
   radio.hidden = true;
   lowerThird.hidden = true;
   let ok;
-  suppressSitBarkAudio = true;
-  suppressSitBannerAudio = true;
+  quietSit = true;
   try {
     ok = sitCtrl.chooseTry("pat");
   } finally {
-    suppressSitBarkAudio = false;
-    suppressSitBannerAudio = false;
+    quietSit = false;
   }
   if (ok && app.game && app.game.sitGame && app.game.sitGame.series) {
     const over = app.game.sitGame.series.over;
     const note = (over && over.note) || "Extra point complete.";
     const patGood = !!(over && over.tryGood);
-    if (audio.enabled) {
-      audio.sfx("hit");
-      audio.react(patGood ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
-    }
     enterSideline("pat", {
       banner: patGood ? "PAT Good" : "PAT Missed",
       tone: patGood ? "good" : "bad",
@@ -1159,27 +1120,13 @@ function triggerSitAdvance({ onside = false } = {}) {
   radio.hidden = true;
   lowerThird.hidden = true;
   let step;
-  suppressSitBarkAudio = true;
-  suppressSitBannerAudio = true;
+  quietSit = true;
   try {
     step = sitCtrl.advancePossessionStep({ onside });
   } finally {
-    suppressSitBarkAudio = false;
-    suppressSitBannerAudio = false;
+    quietSit = false;
   }
   if (!step) return null;
-  if (audio.enabled && step.kind !== "final") {
-    if (onside) {
-      audio.sfx("hit");
-      audio.sfx("bounce", { delay: 0.25 });
-      audio.react(step.kind === "onsideRecovered" ? "td" : "int", { offenseHome: sitOffenseHome() });
-    } else if (prevKind === "td" || prevKind === "fg") {
-      audio.sfx("hit");
-      audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
-    } else {
-      audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
-    }
-  }
   if (step.kind === "onsideRecovered") {
     enterSideline("onside", {
       banner: "ONSIDE RECOVERED!",
@@ -1598,7 +1545,7 @@ function pointMike(id) {
   if (!atTheLine(s)) return;
   const d = id ? s.byId[id] : nextMike(s);
   if (!d || !act({ type: "mike", id: d.id })) return;
-  if (audio.enabled) audio.qb.mike(d.num);
+  lineCall("mike", d.num, () => audio.qb.mike(d.num));
 }
 
 // Flip the slide (Lion left, Ram right); the back picks up on the other side.
@@ -1606,7 +1553,13 @@ function setSlide(value) {
   const s = app.state;
   if (!atTheLine(s) || s.slide === value) return;
   if (!act({ type: "slide", value })) return;
-  if (audio.enabled) audio.qb.slide(value);
+  lineCall("slide", value, () => audio.qb.slide(value));
+}
+
+function toggleMaxProtect() {
+  const s = app.state;
+  if (!s || !act({ type: "maxProtect" })) return;
+  lineCall("maxProtect", !!s.maxProtect);
 }
 
 const conceptLabel = (s, k) => fitPlayName((s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name, { formation: s && s.formation });
@@ -1624,6 +1577,7 @@ function openAudibles() {
   });
   app.menu = h("div", { class: "menu fp-menu" }, items);
   stage.append(app.menu);
+  refreshAll();
 }
 
 function pickAudible(i) {
@@ -1634,7 +1588,10 @@ function pickAudible(i) {
 }
 
 function closeMenu() {
-  if (app.menu) app.menu.remove();
+  if (app.menu) {
+    app.menu.remove();
+    refreshAll();
+  }
   app.menu = null;
 }
 
@@ -1675,11 +1632,11 @@ function renderDrawer() {
     btn("Point Mike", null, () => { pointMike(); renderDrawer(); }),
     btn("Slide Lion ◀", null, () => { setSlide(-1); renderDrawer(); }, s.slide < 0 ? "on" : ""),
     btn("Slide Ram ▶", null, () => { setSlide(1); renderDrawer(); }, s.slide > 0 ? "on" : ""),
-    btn(s.maxProtect ? "Base protect" : "Max protect", null, () => { act({ type: "maxProtect" }); renderDrawer(); }, s.maxProtect ? "on" : ""),
+    btn(s.maxProtect ? "Base protect" : "Max protect", null, () => { toggleMaxProtect(); renderDrawer(); }, s.maxProtect ? "on" : ""),
   ];
   const callItems = [h("div", { class: "fp-drawer-label" }, h("span", { text: "Line calls" }))];
   if (!s.audibled) callItems.push(btn("Audible", null, () => openAudibles()));
-  if (!s.headsetCut && !s.killed) callItems.push(btn(`“${kw}”`, null, () => { act({ type: "kill" }); closeDrawer(); }));
+  if (!s.headsetCut && !s.killed) callItems.push(btn(CONCEPTS[s.killConcept] ? `${kw}: ${conceptLabel(s, s.killConcept)}` : `“${kw}”`, null, () => { act({ type: "kill" }); closeDrawer(); }));
   if (!s.silent) callItems.push(btn("Hard count", null, () => { act({ type: "hardCount" }); renderDrawer(); }));
   callItems.push(btn("Dummy call", null, () => { act({ type: "dummy" }); renderDrawer(); }));
 
@@ -1697,6 +1654,29 @@ function renderDrawer() {
 const playCard = createPlayCard({ defaultOpen: true });
 let playKey = "";
 
+// Hurry-up and no-huddle snaps hear a short call over the radio. The full
+// call is put back as soon as the radio has read it, for the play card.
+let fullCall = null;
+const hurrySnap = () => !!app.plan && (app.plan.kind === "hurry" || !app.plan.huddle);
+function shortenCall() {
+  const s = app.state;
+  if (!s || !hurrySnap() || !Array.isArray(s.call)) return;
+  fullCall = { s, call: s.call, short: hurryCall(s.call) };
+  s.call = fullCall.short;
+}
+function restoreCall() {
+  if (fullCall && fullCall.s.call === fullCall.short) fullCall.s.call = fullCall.call;
+  fullCall = null;
+}
+function hearCallAgain() {
+  shortenCall();
+  try {
+    flow.replayTheCall();
+  } finally {
+    restoreCall();
+  }
+}
+
 function playCardKey(s) {
   const m = s.motion ? `${s.motion.id}:${s.motion.done ? "d" : s.motion.settle ? "s" : s.motion.idx}` : s.motionMan || "";
   const call = (s.call || []).map((tk) => tk.text).join("|");
@@ -1705,6 +1685,7 @@ function playCardKey(s) {
 
 function syncPlayCard() {
   const s = app.state;
+  if (fullCall) return;
   const open = playCard.isOpen(s);
   playEl.hidden = !open;
   const pb = actions.querySelector("[data-play-btn]");
@@ -1716,7 +1697,7 @@ function syncPlayCard() {
   const key = playCardKey(s);
   if (key === playKey && playEl.firstChild) return;
   playKey = key;
-  clear(playEl).append(renderPlayCard(playDiagram(s, app.scenario), { onClose: closePlayCard }));
+  clear(playEl).append(renderPlayCard(playDiagram(s, app.scenario), { onClose: closePlayCard, routes: hurrySnap() }));
 }
 
 function togglePlayCard() {
@@ -1802,17 +1783,24 @@ function flushUI() {
 function eyesOf(s) {
   const w = app.eyesWatch;
   if (!w || s.phase !== "dead" || !app.lastEntry) return null;
-  if (w.line === undefined) w.line = eyesLine(w, s, true, app.lastEntry.grade);
+  if (w.line === undefined) w.line = eyesLine(w, s, !!w.steered, app.lastEntry.grade);
   return w.line;
+}
+
+// Whether he moved his own eyes on this snap, with the mouse or a thumb.
+function noteSteered() {
+  const s = app.state;
+  if (app.eyesWatch && s && s.phase === "live" && !app.paused && !app.replay) app.eyesWatch.steered = true;
 }
 
 const panelScroll = h("div", { class: "fp-side-scroll" });
 const panelMoreBtn = h("button", { class: "fp-side-more", type: "button", hidden: true, onclick: () => panelScroll.scrollBy({ top: 180, behavior: "smooth" }) }, "Scroll for more ↓");
 // Under the scroll, not at the end of it: on a short window the card runs past the fold.
-const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape");
-const panelFoot = h("div", { class: "fp-side-actions" }, panelMoreBtn, panelTapeBtn);
+const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape", kbd("R"));
+const panelCloseBtn = h("button", { class: "btn fp-side-close", type: "button", hidden: true, onclick: () => { app.breakdownOpen = false; refreshAll(); } }, "Close");
+const panelFoot = h("div", { class: "fp-side-actions" }, panelMoreBtn, panelTapeBtn, panelCloseBtn);
 function syncPanelScroll() {
-  panelFoot.hidden = panelTapeBtn.hidden;
+  panelFoot.hidden = panelTapeBtn.hidden && panelCloseBtn.hidden;
   if (panel.hidden) {
     panelMoreBtn.hidden = true;
     panel.classList.remove("has-more");
@@ -1820,7 +1808,7 @@ function syncPanelScroll() {
   }
   const hasMore = panelScroll.scrollHeight > panelScroll.clientHeight + 8 && panelScroll.scrollTop + panelScroll.clientHeight < panelScroll.scrollHeight - 8;
   panelMoreBtn.hidden = !hasMore;
-  panelFoot.hidden = panelMoreBtn.hidden && panelTapeBtn.hidden;
+  panelFoot.hidden = panelMoreBtn.hidden && panelTapeBtn.hidden && panelCloseBtn.hidden;
   panel.classList.toggle("has-more", hasMore);
 }
 panelScroll.addEventListener("scroll", syncPanelScroll, { passive: true });
@@ -1863,15 +1851,17 @@ function refreshPanel() {
   let cards = null;
   let tape = false;
   if (sit && (app.game.recap || app.game.specialResult)) {
-    cards = [situationSideCard(app.game)];
+    cards = [sitCard()];
   } else if (s.phase === "dead" && !app.replay && app.breakdownOpen) {
     const out = [];
     const showGrade = !!app.lastEntry;
-    if (sit) out.push(situationSideCard(app.game, { compact: showGrade }));
+    if (sit && !showGrade) out.push(sitCard());
     if (showGrade) {
       const line = protectionLine(s);
       const eyes = eyesOf(s);
-      const result = resultCard(app, app.lastEntry);
+      const result = resultCard(app, { ...app.lastEntry, grade: fpGrade(app.lastEntry.grade, s) });
+      result.classList.add("fp-result");
+      result.dataset.tier = mark(app.lastEntry.grade.play);
       // The eyes line goes in the shared card, above the coverage, where it shows without scrolling.
       if (eyes) {
         const el = h("div", { class: `callout${eyes.good ? " good" : ""}`, dataset: { eyes: eyes.kind } }, h("b", { text: "Eyes. " }), eyes.card);
@@ -1879,24 +1869,84 @@ function refreshPanel() {
         if (first) first.before(el);
         else result.append(el);
       }
+      // The answer comes straight after what happened.
+      const answer = result.querySelector(":scope > .callout.good:not([data-eyes])");
+      const why = result.querySelector(":scope > .result-score + p");
+      if (answer && why) why.after(answer);
       tape = app.frames.length > 0;
       out.push(result, line ? h("div", { class: "card fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line })) : null);
+      if (sit) out.push(sitNeedCard());
     }
     if (out.length) cards = out;
   } else if (hold && hold.pendingTry) {
-    cards = [situationSideCard(app.game)];
+    cards = [sitTryCard()];
   }
   clear(panelScroll);
   panel.hidden = !cards;
   panelTapeBtn.hidden = !tape;
+  panelCloseBtn.hidden = !cards || !app.breakdownOpen || !!(sit && (app.game.recap || app.game.specialResult));
   if (cards) {
     if (!panel.contains(panelScroll)) clear(panel).append(panelScroll, panelFoot);
     panelScroll.append(...cards.filter(Boolean));
     panelScroll.scrollTop = 0;
+    syncPanelScroll();
     requestAnimationFrame(syncPanelScroll);
   } else {
     syncPanelScroll();
   }
+}
+
+// A situation's card in the words the menu uses for it.
+function sitCard() {
+  const g = app.game;
+  const card = situationSideCard(g);
+  const words = situationWords(g.situation.id);
+  const title = card.querySelector(".sit-card-head h3");
+  if (title && words) title.textContent = words.name;
+  const need = card.querySelector(".sit-pill");
+  const ser = g.sitGame.series;
+  if (need && ser) need.textContent = liveNeed(g.situation, ser.us, ser.them);
+  return card;
+}
+
+function sitNeedCard() {
+  const g = app.game;
+  const ser = g.sitGame.series;
+  if (!ser) return null;
+  const words = situationWords(g.situation.id);
+  return h("div", { class: "card fp-need" }, h("h3", { text: words ? words.name : g.situation.title }), h("p", { text: `${liveNeed(g.situation, ser.us, ser.them)} · ${g.tempo ? "Hurry-up" : "Huddle"}` }));
+}
+
+function sitTryCard() {
+  const g = app.game;
+  const ser = g.sitGame.series;
+  const sit = g.situation;
+  return h("div", { class: "card fp-try" }, h("h3", { text: "After the touchdown" }), h("p", { class: "fp-try-score", text: `${sit.offense} ${ser.us}–${ser.them} ${sit.defense}` }), h("p", { text: tryLine(ser.us, ser.them) }));
+}
+
+// The clock tools. On a small screen they fold behind one Clock button.
+let clockOpen = false;
+function sitTools(phase) {
+  const tools = situationClockTools(sitUiCtrl, { phase, ...SIT_TOOL_OPTS });
+  if (!tools || !tools.length) return tools;
+  const box = tools[0];
+  if (!box.classList.contains("sit-tools")) {
+    // The lit button is the one Space presses.
+    if (tools.length > 1 && /^Kickoff/.test(box.textContent)) {
+      box.classList.add("primary");
+      for (const b of tools.slice(1)) b.classList.remove("primary");
+    }
+    return tools;
+  }
+  box.classList.toggle("open", clockOpen);
+  const urgent = !!box.querySelector(".btn.primary");
+  const toggle = h(
+    "button",
+    { class: `btn fp-clock-btn${clockOpen ? " on" : ""}${urgent ? " urgent" : ""}`, type: "button", "aria-expanded": String(clockOpen), onclick: () => { clockOpen = !clockOpen; refreshAll(); } },
+    "Clock"
+  );
+  box.addEventListener("click", () => { clockOpen = false; });
+  return [toggle, box];
 }
 
 function outcomeSummary(s, entry) {
@@ -1908,9 +1958,11 @@ function outcomeSummary(s, entry) {
     ? entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good"
     : r.td
       ? "Touchdown"
+      : isSituation() && !r.turnover && ["complete", "run", "scramble", "sack"].includes(r.kind) && s.los + Math.round(r.yards) <= 0
+      ? "Safety"
       : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)} yd`;
-  return { what: tgt && r.kind !== "sack" && r.kind !== "delay" ? `${what} · ${tgt.label}` : what, yards };
+  return { what: tgt && r.kind !== "sack" && r.kind !== "delay" && what !== "Safety" ? `${what} · ${tgt.label}` : what, yards };
 }
 
 // Put the bar away with nothing left in it: the last play's grade, a scrubber
@@ -1982,7 +2034,7 @@ function refreshAll22Bar() {
     );
   }
   if (!hold) {
-    rightBtns.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "fp-all22-btn" : "primary fp-all22-next", grading));
+    rightBtns.push(btn(nextLabel, ["Space"], () => primary(), timeoutUrgent ? "fp-all22-btn" : "primary fp-all22-next", grading));
   }
   const right = h("div", { class: "fp-all22-actions" }, ...rightBtns);
 
@@ -2018,6 +2070,7 @@ function refreshAll22Bar() {
         playBtn.setAttribute("aria-label", "Play replay");
       },
       oninput: (ev) => {
+        flow.toggleLoopPause(true);
         flow.setLoopTime(Number(ev.target.value));
         syncAll22Scrubber();
         previewDirty = true;
@@ -2032,13 +2085,18 @@ function refreshAll22Bar() {
       },
     });
     const timeEl = h("span", { class: "fp-all22-time", dataset: { all22Time: "" }, text: `${Math.min(dur, lt.t).toFixed(1)} / ${dur.toFixed(1)} s` });
-    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, range, timeEl, camBtn());
+    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, range, timeEl, camBtn() || btn(view.mode === "sky" ? "Helmet" : "Film", ["V"], () => toggleCam(), "fp-all22-cam"));
   }
 
   let sitRow = null;
   if (sit && !grading) {
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools && tools.length) sitRow = h("div", { class: "fp-all22-sit" }, ...tools);
+    const tools = sitTools(s.phase);
+    if (tools && tools.length) {
+      if (tools[0].classList.contains("fp-clock-btn")) {
+        right.prepend(tools[0]);
+        sitRow = h("div", { class: "fp-all22-sit folds" }, tools[1]);
+      } else sitRow = h("div", { class: "fp-all22-sit" }, ...tools);
+    }
   }
 
   clear(all22El).append(...[h("div", { class: "fp-all22-top" }, left, right), scrubRow, sitRow].filter(Boolean));
@@ -2065,6 +2123,8 @@ function syncAll22Scrubber() {
 }
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
+// The scramble key as the controls sheet names it.
+const scrambleKey = () => (KEY_CONTROLS.flatMap(([, rows]) => rows).find(([, what]) => /scramble choice/i.test(what)) || [["S"]])[0][0];
 
 // What V does, for a screen with no keys: the other camera, by its name.
 function camBtn() {
@@ -2092,21 +2152,21 @@ function refreshActions() {
     return;
   }
   if (s.phase === "dead" && app.lastEntry && app.replay) {
-    out.push(btn("Stop tape", null, () => stopTeachTape(), "primary"));
+    out.push(btn("Stop tape", ["R"], () => stopTeachTape(), "primary"));
     clear(actions).append(...out);
     return;
   }
   if (hold) {
     out.length = 0; // (on his own sideline there is one camera)
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
+    const tools = sitTools(s.phase);
     if (tools) out.push(...tools);
-    if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", null, () => flow.startReplay()));
+    if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
     clear(actions).append(...out);
     return;
   }
   if (s.phase === "presnap" && app.huddle) {
-    if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("To the line", null, () => flow.skipAhead(), "primary"));
-    const pb = btn("Play", null, () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("To the line", ["Space"], () => flow.skipAhead(), "primary"));
+    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
     pb.dataset.playBtn = "";
     pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
     out.push(pb);
@@ -2115,7 +2175,7 @@ function refreshActions() {
     const reading = !keyIsHere(app, flow);
     const kept = snapIsKept(flow);
     const snapLabel = reading ? (kept && app.keying && app.keying.huts ? "Reading… held" : "Reading…") : armed ? "Snap armed" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Snap" : "Hut") : "Snap";
-    out.push(btn(snapLabel, null, () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
+    out.push(btn(snapLabel, ["Space"], () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
     const adjBtn = h(
       "button",
       {
@@ -2128,33 +2188,33 @@ function refreshActions() {
       "Adjust"
     );
     out.push(adjBtn);
-    const pb = btn("Play", null, () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
     pb.dataset.playBtn = "";
     pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
     out.push(pb);
   } else if (app.runFilm) {
-    out.push(btn("Skip the run", null, () => primary(), "primary"));
+    out.push(btn("Skip the run", ["Space"], () => primary(), "primary"));
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     let hasPrimary = false;
     if (s.drop.option && !s.qbPulled) {
-      out.push(btn("Keep", null, () => act({ type: "keep" }), "primary"));
+      out.push(btn("Keep", ["Space"], () => act({ type: "keep" }), "primary"));
       hasPrimary = true;
     }
     if ((s.drop.rpo || s.drop.option) && !s.qbPulled) {
-      out.push(btn("Give", null, () => act({ type: "give" })));
+      out.push(btn("Give", ["G"], () => act({ type: "give" })));
       hasPrimary = true;
     }
     if (can.slide) {
-      out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
+      out.push(btn("Slide", [scrambleKey()], () => pocketMove("slide"), "primary"));
       hasPrimary = true;
     } else if (can.plant) {
       out.push(btn("Set feet", null, () => pocketMove("plant")));
-      out.push(btn("Run", null, () => pocketMove("run")));
+      out.push(btn("Run", ["R"], () => pocketMove("run")));
     } else if (can.climb || can.escape || can.run) {
-      out.push(btn("Scramble", null, () => scramble()));
+      out.push(btn("Scramble", [scrambleKey()], () => scramble()));
     }
-    if (canPass(s)) out.push(btn("Throw away", null, () => act({ type: "throwAway" })));
+    if (canPass(s)) out.push(btn("Throw away", ["T"], () => act({ type: "throwAway" }), "fp-away", !throwAwayOpen(s)));
     bottomEl.classList.toggle("has-primary", hasPrimary);
   } else if (s.phase === "dead" && !app.replay && (app.lastEntry || sit)) {
     const done = app.game.over || (sit && app.game.sitGame.over);
@@ -2172,10 +2232,10 @@ function refreshActions() {
             : `Next Snap · -${nr.seconds}s`
         : "Next Snap";
     const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
-    out.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "" : "primary"));
+    out.push(btn(nextLabel, ["Space"], () => primary(), timeoutUrgent ? "" : "primary"));
   }
   if (sit && s.phase === "presnap") {
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
+    const tools = sitTools(s.phase);
     if (tools) out.push(...tools);
   }
   clear(actions).append(...out);
@@ -2190,6 +2250,12 @@ function refreshHud() {
   let parts;
   if (sitMode) {
     parts = situationScorebug(app.game, app.theme);
+    const th = app.theme;
+    if (th) {
+      const [us, them] = parts.filter((p) => p.classList.contains("sit-team"));
+      if (us) us.style.setProperty("--ti", ourLook(th).ink);
+      if (them) them.style.setProperty("--ti", teamLook(th.road ? th.home : th.away).ink);
+    }
   } else {
     const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
     const snapNum = Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" && app.lastEntry ? 0 : 1)));
@@ -2218,6 +2284,7 @@ function refreshHud() {
   choiceEl.hidden = !choosing;
   stage.classList.toggle("slow", choosing && app.pocket.slow);
   if (choosing) {
+    syncChoiceTimer();
     const can = pocketMoves(s);
     for (const b of choiceEl.querySelectorAll("[data-move]")) b.disabled = !({ climb: can.climb, left: can.escape, right: can.escape, run: can.run }[b.dataset.move]);
   }
@@ -2235,10 +2302,21 @@ function tickHud() {
   }
   tickPressure(s);
   syncAll22Scrubber();
+  if (!choiceEl.hidden) syncChoiceTimer();
 
   // The play log as barks and game events, the beats and the caption.
   if (!app.sitSnap && !app.sideline) flow.pumpEvents();
   if (playCard.isOpen(s)) syncPlayCard();
+}
+
+// The scramble choice closes by itself: its bar runs down with the time left.
+const choiceTimer = choiceEl.querySelector("[data-choice-timer]");
+let choiceFor = 0;
+function syncChoiceTimer() {
+  if (!choiceTimer) return;
+  const left = Math.max(0, app.pocket.left);
+  if (left > choiceFor) choiceFor = left;
+  choiceTimer.style.transform = `scaleX(${choiceFor > 0 ? (left / choiceFor).toFixed(3) : 0})`;
 }
 
 // The rush at the edge of his vision: the side it's coming from glows as it
@@ -2477,7 +2555,7 @@ window.addEventListener("keydown", (ev) => {
   if (code === "Space") return primary(ev.shiftKey ? "lob" : "bullet");
   if (s.phase === "presnap") {
     if (code === "KeyW") return togglePlayCard();
-    if (code === "KeyR") return flow.replayTheCall();
+    if (code === "KeyR") return hearCallAgain();
     if (app.huddle) return;
     if (code === "KeyM") pointMike();
     else if (code === "KeyQ") setSlide(-1);
@@ -2658,6 +2736,7 @@ window.addEventListener(
     if (!thumbs.has(turningThumb)) turningThumb = ev.pointerId;
     if (turningThumb !== ev.pointerId || !app.state || app.paused || app.pocket.mode === "choose") return;
     turnHead(app.look, by.dx, by.dy);
+    noteSteered();
   },
   { capture: true }
 );
@@ -2696,6 +2775,7 @@ stage.addEventListener("pointermove", (ev) => {
   const r = canvas.getBoundingClientRect();
   if (!(r.width > 0) || !(r.height > 0)) return;
   app.lookSource = "mouse";
+  noteSteered();
   app.mouse.nx = clamp(((ev.clientX - r.left) / r.width) * 2 - 1, -1, 1);
   app.mouse.ny = clamp(((ev.clientY - r.top) / r.height) * 2 - 1, -1, 1);
 });
@@ -2813,7 +2893,11 @@ function tapField() {
 }
 
 // The scramble choice's buttons (the same moves as the arrow keys).
-for (const b of choiceEl.querySelectorAll("[data-move]")) b.addEventListener("click", () => pocketMove(b.dataset.move));
+for (const b of choiceEl.querySelectorAll("[data-move]")) {
+  b.addEventListener("click", () => pocketMove(b.dataset.move));
+  const k = b.querySelector("kbd");
+  if (k) k.replaceWith(tv.keycap(k.textContent));
+}
 
 // Unified head look: free mouse steering by default, with arrow-key panning
 // available pre-snap until the mouse moves again.
@@ -3036,6 +3120,16 @@ function openOverlay(node, go = null, esc = null, keys = null, name = null) {
   aimPreview();
 }
 
+// Sound holds while a menu or sheet pauses a game in progress. The end
+// screens keep theirs, so the last whistle and the crowd are heard.
+function syncHeldSound() {
+  const g = app.game;
+  const live = !!g && !g.over && !!app.state && !(g.sitGame && g.sitGame.over);
+  const ending = !!overlay.querySelector(".fp-end");
+  holdSound(!overlay.hidden && live && !ending && overlayName !== "loading" && overlayName !== "slow");
+}
+new MutationObserver(syncHeldSound).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
+
 // A page says in broadcast.css how far the middle of the picture belongs from
 // the middle of the screen (--aim-x, --aim-y, as shares of it), so what it lays
 // over the stadium covers grass and stands and not the line of scrimmage. The
@@ -3074,11 +3168,6 @@ function showSituationSummary() {
   app.sideline = null;
   stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
-  if (audio.enabled) {
-    sitWhistle("whistle");
-    const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
-    audio.react(achieved ? "td" : "incomplete", { offenseHome: sitOffenseHome() });
-  }
   const again = () => startSituationGame(g.situation);
   const modal = situationSummaryModal(g, {
     onReplay: again,
@@ -3086,6 +3175,7 @@ function showSituationSummary() {
     onDaily: () => newGame(),
     onMenu: () => showMenu(),
   });
+  dressSituationSummary(modal, g);
   // Keep verdict + headline pinned above and all 4 CTA buttons pinned below
   // inside a single scrollable body so long comebacks never clip buttons at 720p.
   const cta = modal.querySelector(".cta");
@@ -3103,16 +3193,87 @@ function showSituationSummary() {
   openOverlay(modal, again, () => showMenu());
 }
 
+// The situation's end as a scoreboard: the score, the grade and the stats
+// up top, each play by its name, and the real game in the menu's words.
+function dressSituationSummary(modal, g) {
+  const sit = g.situation;
+  const over = g.sitGame.over || { us: g.sitGame.us, them: g.sitGame.them };
+  const words = situationWords(sit.id);
+  const grade = gameGrade(g);
+  const st = g.stats;
+  modal.classList.add("fp-end");
+  const head = modal.querySelector("h1");
+  const verdict = modal.querySelector(".sit-verdict");
+  const lede = modal.querySelector(":scope > .lede");
+  const sub = modal.querySelector(":scope > .sub");
+  const side = (t, n) => h("span", { class: "fp-end-team", vars: { "--tc": t.color, "--ti": t.ink } }, h("b", { text: t.code }), h("i", { text: String(n) }));
+  if (words) head.before(h("div", { class: "fp-end-board" }, side(words.us, over.us), h("span", { class: "fp-end-final", text: sit.start.quarter === 2 ? "Halftime" : "Final" }), side(words.them, over.them)));
+  if (verdict) head.before(verdict);
+  if (lede) lede.textContent = words ? `${words.name} · ${words.event}` : sit.title;
+  if (sub) {
+    sub.replaceWith(
+      h(
+        "div",
+        { class: "fp-end-stats" },
+        h("div", { class: "fp-end-grade" }, h("b", { text: grade !== null ? grade.toFixed(1) : "–" }), h("span", { text: grade !== null ? bandOf(grade) : "Not graded" })),
+        endStat("Comp", `${st.comp}/${st.att}`),
+        endStat("Yds", Math.round(st.yds)),
+        endStat("TD", st.td),
+        endStat("INT", st.ints),
+        endStat("Rating", passerRating(st).toFixed(1))
+      )
+    );
+  }
+  const real = modal.querySelector(".sit-real");
+  if (real && words) real.querySelector("strong").textContent = `In the real game: ${words.event}`;
+  const list = modal.querySelector(":scope > ol.notes");
+  if (list) {
+    list.classList.add("fp-end-plays");
+    [...list.children].forEach((li, i) => {
+      const x = g.snaps[i];
+      if (!x) return;
+      const said = [...li.childNodes].find((n) => n.nodeType === 3 && n.nodeValue.includes(" vs "));
+      if (said) said.nodeValue = ` · ${x.playName || x.concept} vs ${x.coverage}`;
+    });
+    if (real) {
+      real.before(list.previousElementSibling, list);
+    }
+  }
+}
+
+const endStat = (label, value) => h("div", { class: "fp-end-stat" }, h("b", { text: String(value) }), h("span", { text: label }));
+
 function setSound(on) {
   audio.setEnabled(on);
+  if (audio.enabled) audio.unlock();
   prefs.sound = audio.enabled;
   savePrefs();
 }
 
+const VOLUMES = { low: 0.35, medium: 0.6, high: 0.9 };
+const volumePref = () => (VOLUMES[prefs.volume] ? prefs.volume : "high");
+function setVolume(v) {
+  prefs.volume = v;
+  audio.setVolume({ master: VOLUMES[volumePref()] });
+  savePrefs();
+}
+if (prefs.volume) audio.setVolume({ master: VOLUMES[volumePref()] });
+
 // Everything set once and left alone.
 const settings = () => [
   { label: "Sound", value: audio.enabled ? "on" : "off", options: [["on", "On"], ["off", "Off"]], set: (v) => setSound(v === "on") },
-  { label: "Camera", value: view.mode, options: [["helmet", "Helmet"], ["sky", "Film cam"]], set: (v) => view.mode !== v && toggleCam() },
+  { label: "Volume", value: volumePref(), options: [["low", "Low"], ["medium", "Medium"], ["high", "High"]], set: setVolume },
+  {
+    label: "Camera",
+    value: cameraPref(prefs.camera),
+    options: [["helmet", "Helmet"], ["sky", "Film cam"]],
+    set(v) {
+      prefs.camera = cameraPref(v);
+      savePrefs();
+      const replaying = app.replay || app.loopReplay || (app.state && app.state.phase === "dead");
+      if (!replaying && view.mode !== prefs.camera) toggleCam();
+    },
+  },
   {
     label: "Broadcast lines",
     value: linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off",
@@ -3225,6 +3386,7 @@ function showSummary() {
   const grade = gameGrade(g);
   const graded = (v) => (v != null ? `${v.toFixed(1)} · ${bandOf(v)}` : "Not graded");
   const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
+  const stat = (label, value) => h("div", { class: "fp-end-stat" }, h("b", { text: String(value) }), h("span", { text: label }));
   // A perfect day can land anywhere from the 70s to the 90s, so the day's ceiling is said under the grade.
   const day = dayCeiling(g.snaps.map((x) => x.grade));
   const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
@@ -3234,13 +3396,30 @@ function showSummary() {
   openOverlay(
     h(
       "div",
-      { class: "modal" },
+      { class: "modal summary fp-end fp-day" },
+      h("span", { class: "fp-end-tag", text: "Today's five" }),
       h("h1", { text: `${g.kept ? "Replay: " : ""}${graded(grade)}` }),
-      g.kept ? h("p", { class: "lede", text: `The day's result is still ${graded(g.kept.grade)}.` }) : null,
-      ceiling ? h("p", { class: "sub", text: ceiling }) : null,
-      h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
-      h("p", { class: "marks", text: marks }),
-      h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
+      h(
+        "div",
+        { class: "sit-summary-body" },
+        g.kept ? h("p", { class: "lede", text: `The day's result is still ${graded(g.kept.grade)}.` }) : null,
+        ceiling ? h("p", { class: "sub", text: ceiling }) : null,
+        h("div", { class: "fp-end-stats" }, stat("Comp", `${s.comp}/${s.att}`), stat("Yds", Math.round(s.yds)), stat("TD", s.td), stat("INT", s.ints), stat("Rating", rating.toFixed(1))),
+        h("p", { class: "marks", "aria-label": marks }, g.snaps.map((x) => h("i", { class: `g-${mark(x.grade.play)}` }))),
+        h(
+          "ol",
+          { class: "notes fp-end-plays" },
+          g.snaps.map((x) =>
+            h(
+              "li",
+              {},
+              h("span", { class: `lt-grade g-${mark(x.grade.play)}`, text: playText(x.grade.play) }),
+              h("b", { text: x.playName || x.concept }),
+              h("span", { class: "fp-end-what", text: `${x.grade.label || x.result.kind} · ${x.coverage}` })
+            )
+          )
+        )
+      ),
       h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "../" }, "Main game"))
     ),
     again
@@ -3582,7 +3761,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || s.phase !== "live") nearLensMem.clear();
-  const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
+  const nearShifts = helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, replay && wasCut ? 0 : dt) : null;
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art, coach: preview && !!previewAim.y });
@@ -3635,7 +3814,7 @@ const CHIP_UP_PX = { helmet: 25, sky: 20 };
 // Under thumbs: chips big enough to hit, further apart, and none out of reach
 // (the men he can't see are at the edge they are past).
 const THUMB_UP_PX = { helmet: 30, sky: 22 };
-const THUMB_CHIP = { gap: 48, edge: 32, over: 56 };
+const THUMB_CHIP = { gap: 50, edge: 32, over: 56 };
 // Where each man's chip is, and has been for the last third of a second, while
 // this play is seen from this camera on a screen this size.
 const chips = { of: null, mode: "", w: 0, h: 0, at: 0, places: new Map(), trail: [] };
@@ -3667,6 +3846,7 @@ function placeMarks(s, players) {
   const maxY = Math.max(64, hStage - 76);
   const items = [];
   const targets = [];
+  const offscreen = [];
   const pushItem = (cls, text, color, x, y) => items.push({ cls, text, color, x, y });
   const put = (id, cls, text, color, checkOccluded = false) => {
     const at = players.get(id);
@@ -3702,6 +3882,8 @@ function placeMarks(s, players) {
       const box = app.touch
         ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
         : null;
+      // Upright, the scramble escapes sit low (fp.css): the chips stay over them.
+      if (box && !choiceEl.hidden && w <= 640 && hStage > 520) box.bottom = Math.max(box.top + THUMB_CHIP.gap * 3, hStage - clearOf.bottom - 124);
       const rack = box && chipsFor(s, w, hStage);
       const pushTarget = (p, readTag, color) => {
         const at = players.get(p.id);
@@ -3712,7 +3894,14 @@ function placeMarks(s, players) {
         const was = box && rack.places.get(p.id);
         const side = box && at && !sky ? sideOfEdge(was ? was.side : 0, head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
         const pt = sky ? skyMark(head, w, hStage) : head;
-        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) return;
+        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) {
+          if (!sky && !box && at && readTag) {
+            const off = angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x));
+            const edge = off > 0 ? -1 : 1;
+            offscreen.push({ cls: `fp-mark fp-off ${edge < 0 ? "left" : "right"}`, text: `${readTag} ${p.label}`, color, x: edge < 0 ? 8 : w - 8, y: clamp(pt ? pt.y : hStage * 0.45, minTargetY, maxTargetY) });
+          }
+          return;
+        }
         const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
         const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
         const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}`;
@@ -3766,6 +3955,13 @@ function placeMarks(s, players) {
       put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
     }
     separateMarks(items, { minY: 56, maxY, gapX: 28, gapY: 28 });
+    if (offscreen.length) items.push(...separateMarks(offscreen, { minY: clearOf.top + 24, maxY, gapX: 60, gapY: 28 }));
+    if (app.touch && !sky) {
+      for (const t of targets) {
+        if (t.side || Math.abs(t.y - t.ry) < 10) continue;
+        items.push({ cls: "fp-mark fp-leader", text: "", color: t.color, x: t.x, y: t.y - chipUp(), len: t.ry - t.y });
+      }
+    }
     const lob = holdThrow && holdThrow.lob && targets.find((t) => t.id === holdThrow.id);
     if (lob) pushItem("fp-mark fp-pill lob", "Let go to lob", "#f5b83c", clamp(lob.x, 56, w - 56), Math.max(62, lob.y - THUMB_CHIP.over));
   }
@@ -3779,7 +3975,7 @@ function placeMarks(s, players) {
     if (el.className !== item.cls) el.className = item.cls;
     if (el.textContent !== item.text) el.textContent = item.text;
     el.style.setProperty("--c", item.color || "");
-    el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px)`;
+    el.style.transform = item.len ? `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) scaleY(${item.len.toFixed(1)})` : `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px)`;
     el.hidden = false;
   }
   for (let i = n; i < markPool.length; i++) markPool[i].hidden = true;
@@ -3902,9 +4098,6 @@ function frame(now, paint = true) {
         closeDrawer();
         closeMenu();
       }
-      if (was === "air" && (s.phase === "yac" || (s.phase === "dead" && s.result && (s.result.kind === "complete" || s.result.kind === "int")))) {
-        if (audio.enabled) audio.sfx("catch");
-      }
       if (s.phase !== "presnap") playCard.close();
       if (s.phase === "dead") {
         app.deadAt = now;
@@ -3919,7 +4112,6 @@ function frame(now, paint = true) {
             whistleAt: timing.whistle,
             replayAt: timing.replay,
             settled: false,
-            hitPlayed: false,
             settle: null,
           };
         } else {
@@ -3932,7 +4124,7 @@ function frame(now, paint = true) {
     }
     // What his feet can do changes as the play goes (in the pocket, out of
     // it, past the line): keep the buttons and the key line in step.
-    const feet = s.phase === "live" ? Object.values(pocketMoves(s)).join() + canPass(s) : "";
+    const feet = s.phase === "live" ? Object.values(pocketMoves(s)).join() + canPass(s) + throwAwayOpen(s) : "";
     if (feet !== app.feetShown) {
       app.feetShown = feet;
       refreshAll();
@@ -3982,6 +4174,10 @@ function frame(now, paint = true) {
       prefs.thumbsShown = true;
       savePrefs();
       showBark("Drag to look. Tap a receiver's tag to throw, hold to lob.", 5000);
+    } else if (k === 1 && !app.touch && !prefs.keysShown && atTheLine(s) && !s.noPass) {
+      prefs.keysShown = true;
+      savePrefs();
+      showBark("Space snaps. Click a receiver's tag to throw, hold to lob. ? shows every key.", 6000);
     }
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
@@ -4011,6 +4207,7 @@ function frame(now, paint = true) {
       viewCtx.sacker = view.mode === "helmet" ? app.sacker : null;
     }
     const held = app.paused || pendingCloseOverlay;
+    feedView(view, app, ds, viewCtx, isReplaying ? activeTape : null, view.mode === "sky" ? picture.inset(clearOf.top, all22El, bottomEl, tapeCaption) : null, held ? 0 : dtReal);
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(yd);

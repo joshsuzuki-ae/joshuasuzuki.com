@@ -1,6 +1,7 @@
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createCamera, updateBasis, project, unproject } from "../render/camera.js";
 import { predictRoute } from "../sim/engine.js";
+import { ballHeightAt } from "../sim/ball.js";
 
 // Camera rigs. A rig answers one question: for this moment of the play, where
 // is the camera and what is it looking at? It returns a pose
@@ -14,6 +15,32 @@ import { predictRoute } from "../sim/engine.js";
 const near = (list, x, y, r) => list.filter((p) => Math.hypot(p.x - x, p.y - y) < r);
 const at = (list) => list.map((p) => [p.x, p.y]);
 const held = new WeakMap();
+const spread = new WeakMap();
+
+// Around the man with the ball: a box centered on him, as wide as the men
+// near him reach, eased so one stepping in or out doesn't pump the shot.
+function aroundCarrier(s, c, all, lead) {
+  let rx = 4;
+  let back = 3;
+  for (const p of all) {
+    const d = Math.hypot(p.x - c.x, p.y - c.y);
+    if (d >= 11) continue;
+    // Men fade out of the frame between 7 and 11 yards off.
+    const w = d <= 7 ? 1 : (11 - d) / 4;
+    rx = Math.max(rx, Math.abs(p.x - c.x) * w);
+    back = Math.max(back, (c.y - p.y) * w);
+  }
+  let m = spread.get(s.byId);
+  if (!m || m.id !== c.id || s.t < m.t) m = { id: c.id, rx, back, t: s.t };
+  else {
+    const k = 1 - Math.exp(-Math.max(0, s.t - m.t) * 1.5);
+    m.rx += (rx - m.rx) * k;
+    m.back += (back - m.back) * k;
+    m.t = s.t;
+  }
+  spread.set(s.byId, m);
+  return [[c.x - m.rx, c.y - m.back], [c.x + m.rx, c.y - m.back], [c.x - m.rx, c.y + lead], [c.x + m.rx, c.y + lead], [c.x, c.y + lead]];
+}
 
 // What has to be in the shot.
 export function framePoints(state, shot) {
@@ -42,6 +69,10 @@ export function framePoints(state, shot) {
     return f.pts;
   }
   const b = s.ball;
+  if (shot.follow) {
+    if (s.qbRunner && (s.phase !== "dead" || !s.carrier)) return aroundCarrier(s, s.qb, all, 6);
+    if (s.carrier && (s.phase === "yac" || s.phase === "dead") && s.byId[s.carrier]) return aroundCarrier(s, s.byId[s.carrier], all, 5);
+  }
   if (s.qbRunner && s.phase !== "dead") return at(near(all, s.qb.x, s.qb.y, 9)).concat([[s.qb.x, s.qb.y + 6]]);
   if (s.carrier && (s.phase === "yac" || s.phase === "dead")) {
     const c = s.byId[s.carrier];
@@ -51,7 +82,21 @@ export function framePoints(state, shot) {
     // Follow the ball to the catch: the ball, the target and whoever is there.
     const t = b.target;
     const pts = at(near(all, t.x, t.y, 7.5)).concat([[t.x, t.y], [t.x - 3, t.y - 2], [t.x + 3, t.y + 2]]);
-    if (s.phase === "air" && b.x !== undefined) pts.push([b.x, b.y], [b.x, b.y - 1.5]);
+    if (s.phase === "air" && b.x !== undefined) {
+      if (shot.follow) {
+        // The ball at its own height, and a little of the way on.
+        const z = Math.max(0, b.z || 0) + 0.8;
+        pts.push([b.x, b.y, z], [b.x, b.y - 1.5, z]);
+        if (b.from && b.T && Number.isFinite(b.vz0)) {
+          const now = Math.max(0, s.t - b.releaseT);
+          for (const ahead of [0.3, 0.6, 0.9]) {
+            const u = Math.min(b.T, now + ahead);
+            const k = u / b.T;
+            pts.push([b.from.x + (t.x - b.from.x) * k, b.from.y + (t.y - b.from.y) * k, ballHeightAt(b, u) + 0.8]);
+          }
+        }
+      } else pts.push([b.x, b.y], [b.x, b.y - 1.5]);
+    }
     return pts;
   }
   if (s.phase === "live" || s.phase === "air") {
@@ -68,6 +113,7 @@ export function framePoints(state, shot) {
       f = { kind: "live", pts };
       held.set(s.byId, f);
     }
+    if (shot.follow && s.phase === "air" && b && b.x !== undefined) return [...f.pts, [b.x, b.y, Math.max(0, b.z || 0) + 0.8]];
     return f.pts;
   }
   return at(all);
@@ -96,7 +142,7 @@ export function inStadium(y, z) {
 // inside `safe` (fractions of the screen left clear of the graphics).
 // `ok` is false when nothing inside the stadium does; the pose is then the
 // nearest one to it that is.
-export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD = 170, safe }) {
+export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD = 170, safe, sky = null }) {
   let x0 = Infinity;
   let x1 = -Infinity;
   let y0 = Infinity;
@@ -126,13 +172,17 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
     let b = -Infinity;
     let top = Infinity;
     let bottom = -Infinity;
-    for (const [x, y] of pts) {
+    for (const [x, y, z] of pts) {
       const g = project(probe, x, y, 0);
-      const t = project(probe, x, y, headZ);
+      const t = project(probe, x, y, z > headZ ? z : headZ);
       if (!g || !t) return null;
       a = Math.min(a, g.x, t.x);
       b = Math.max(b, g.x, t.x);
-      top = Math.min(top, t.y);
+      if (sky !== null && z > headZ) {
+        // A ball above the players may use the sky over them.
+        const h = project(probe, x, y, headZ);
+        top = Math.min(top, h.y, t.y + (safe.top - Math.min(sky, safe.top)));
+      } else top = Math.min(top, t.y);
       bottom = Math.max(bottom, g.y);
     }
     return { a, b, top, bottom };
@@ -238,9 +288,9 @@ function fitBand(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD = 170, s
     let b = -Infinity;
     let top = Infinity;
     let bottom = -Infinity;
-    for (const [x, y] of pts) {
+    for (const [x, y, z] of pts) {
       const g = project(probe, x, y, 0);
-      const t = project(probe, x, y, headZ);
+      const t = project(probe, x, y, z > headZ ? z : headZ);
       if (!g || !t) return null;
       a = Math.min(a, g.x, t.x);
       b = Math.max(b, g.x, t.x);
@@ -352,12 +402,28 @@ function broadcast(state, shot) {
     fov -= 4;
     minD = Math.max(11, minD - 3);
   }
-  return fitWithin(framePoints(state, { ...shot, narrow }), { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe, top, holdBottom: !!shot.holdBottom });
+  const pts = framePoints(state, { ...shot, narrow });
+  const o = { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe, top, holdBottom: !!shot.holdBottom };
+  if (shot.follow && state.phase === "air") {
+    // A high ball may use the sky over the play before the camera backs off.
+    o.sky = Math.max(top, Math.min(safe.top, 0.1));
+  }
+  return fitWithin(pts, o);
 }
 
 // Film view: high in the end zone, the whole play in the frame.
 function all22(state, shot) {
   const narrow = shot.aspect < 1;
+  if (shot.follow && shot.short && !shot.holdBottom) {
+    // A phone on its side: the formation, not both sidelines.
+    const all = [...state.offense, ...state.defense];
+    const pts = at(all);
+    const xs = pts.map((p) => p[0]);
+    pts.push([Math.min(...xs) - 2, state.los], [Math.max(...xs) + 2, state.los], [state.ballX, state.los + 14]);
+    if (shot.huddle) pts.push([state.ballX, state.los - 11]);
+    if (state.phase === "air" && state.ball && state.ball.x !== undefined) pts.push([state.ball.x, state.ball.y, (state.ball.z || 0) + 0.8]);
+    return fitWithin(pts, { aspect: shot.aspect, fov: 30, elev: 0.9, headZ: 2.2 * shot.figScale, minD: 20, safe: shot.safe, top: shot.safe.top });
+  }
   const down = shot.holdBottom ? 20 : 26;
   const pts = at([...state.offense, ...state.defense]).concat([[CENTER_X, state.los + down], [1, state.los], [FIELD_WIDTH - 1, state.los]]);
   if (shot.huddle) pts.push([state.ballX, state.los - 11]);
@@ -369,10 +435,41 @@ export const RIGS = { broadcast, all22 };
 const POSE = ["x", "y", "z", "lx", "ly", "lz", "fov"];
 
 export function cameraGoal(mode, state, shot) {
-  return (RIGS[mode] || broadcast)(state, shot);
+  const goal = (RIGS[mode] || broadcast)(state, shot);
+  if (shot.follow) goal.spring = true;
+  return goal;
+}
+
+// A critically damped spring with a speed cap: the camera gathers pace and
+// settles, and never lunges.
+const springs = new WeakMap();
+const SPRING = 4.2;
+const TOP_SPEED = 40;
+function springPose(cam, goal, dt) {
+  let v = springs.get(cam);
+  if (!v) springs.set(cam, (v = {}));
+  const step = Math.min(dt, 0.1);
+  const n = Math.max(1, Math.ceil(step / (1 / 120)));
+  const h = step / n;
+  for (const key of POSE) {
+    if (cam[key] === undefined || Number.isNaN(cam[key])) {
+      cam[key] = goal[key];
+      v[key] = 0;
+    }
+    v[key] ||= 0;
+  }
+  for (let i = 0; i < n; i++) {
+    for (const key of POSE) v[key] += (SPRING * SPRING * (goal[key] - cam[key]) - 2 * SPRING * v[key]) * h;
+    const speed = Math.max(Math.hypot(v.x, v.y, v.z), Math.hypot(v.lx, v.ly, v.lz));
+    if (speed > TOP_SPEED) for (const key of POSE) if (key !== "fov") v[key] *= TOP_SPEED / speed;
+    for (const key of POSE) cam[key] += v[key] * h;
+  }
+  return cam;
 }
 
 export function easePose(cam, goal, dt, snap) {
+  if (goal.spring && !snap) return springPose(cam, goal, dt);
+  if (snap) springs.delete(cam);
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.4);
   for (const key of POSE) cam[key] = cam[key] === undefined || Number.isNaN(cam[key]) ? goal[key] : cam[key] + (goal[key] - cam[key]) * k;
   return cam;

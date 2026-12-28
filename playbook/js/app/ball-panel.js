@@ -2,7 +2,7 @@
 // step, and changing a row changes the play.
 import { changeTo, describeBall, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, writeHandoff } from "../sim/ball-steps.js";
 import { troubleWith } from "../sim/option-check.js";
-import { canCarry, makeOption, matchPlayType, setRpo } from "./assign.js";
+import { canCarry, makeOption, matchPlayType, setRpo, switchPlayType } from "./assign.js";
 import { $, app, setHidden, setText } from "./state.js";
 
 const NOBODY = "";
@@ -37,7 +37,8 @@ function button(key, className, text, label, press) {
 
 const listOf = (names, joint) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} ${joint} ${names[names.length - 1]}` : names[0]);
 const nameOf = (id) => app.spec.players.find((p) => p.id === id)?.label || "?";
-const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).map((p) => [p.id, p.label]);
+// Skill players first, linemen after them.
+const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).sort((a, b) => canCarry(b) - canCarry(a)).map((p) => [p.id, p.label]);
 
 // How far the settings have to scroll for the note to leave everything between two
 // controls in sight, or as much of it as fits below the first one.
@@ -176,8 +177,7 @@ export function wireBallPanel({ edit }) {
     const top = el("div", "ball-line");
     top.append(el("span", "ball-who", nameOf(id)));
     top.append(picker("end", `What ${nameOf(id)} does with the ball`, [["run", "runs with it"], ["pass", "throws it"]], spec.playType, (type) => edit(() => {
-      app.spec.playType = type;
-      matchPlayType(app.spec);
+      switchPlayType(app.spec, type);
     })));
     row.append(top);
     return row;
@@ -189,6 +189,8 @@ export function wireBallPanel({ edit }) {
     const { last } = holdersOf(spec);
     const { before, after } = stepsOf(spec);
     const out = [];
+    // A plain pass is all said by the line above the list.
+    if (!hasSteps(spec) && spec.playType === "pass") return out;
     const start = el("li", "ball-row");
     start.append(el("div", "ball-line", `Snap to ${nameOf(snapTo)}`));
     out.push(start);
@@ -234,7 +236,9 @@ export function wireBallPanel({ edit }) {
     if (key === shown) return;
     shown = key;
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.ball : null;
-    list.replaceChildren(...rows());
+    const made = rows();
+    list.replaceChildren(...made);
+    setHidden(list, !made.length);
     if (focused) list.querySelector(`[data-ball="${focused}"]`)?.focus();
   }
 

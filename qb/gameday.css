@@ -930,7 +930,7 @@ html[data-look="gameday"] .app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .t
     margin: 0 0 6px;
   }
 
-  html[data-look="gameday"] .game:has(.relay) .side {
+  html[data-look="gameday"] .game:has(.dock .relay) .side {
     bottom: 292px;
   }
 
@@ -1345,7 +1345,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     bottom: 122px;
   }
 
-  html[data-look="gameday"] .game:has(.relay) .side {
+  html[data-look="gameday"] .game:has(.dock .relay) .side {
     display: none;
   }
 
@@ -1434,7 +1434,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     height: max(52svh, calc(100svh - 240px));
   }
 
-  html[data-look="gameday"] .game:has(.relay) .stage {
+  html[data-look="gameday"] .game:has(.dock .relay) .stage {
     height: max(40svh, calc(100svh - 370px));
   }
 
@@ -1672,4 +1672,265 @@ html[data-look="gameday"] body:has(> .overlay:not([hidden]) > .tv) .is-situation
 
 html[data-look="gameday"] .modal.summary .cta {
   background: #0d0f13;
+}
+
+/* ---- QB1 */
+html[data-game="qb1"][data-look="gameday"] .card {
+  background: rgba(11, 13, 17, 0.96);
+  backdrop-filter: none;
+}
+
+html[data-game="qb1"][data-look="gameday"] .overlay:not(:has(> .tv)) {
+  background: rgba(4, 6, 9, 0.66);
+  backdrop-filter: none;
+}
+
+html[data-game="qb1"][data-look="gameday"] .modal {
+  --modal-bg: #0b0d11;
+  background: #0b0d11;
+}
+
+html[data-game="qb1"][data-look="gameday"] .modal.summary .cta {
+  background: #0b0d11;
+}
+
+html[data-game="qb1"][data-look="gameday"] .overlay.modal-up:not(:has(> .tv)) {
+  --top: 0px;
+}
+
+html[data-game="qb1"][data-look="gameday"] .app:has(+ .overlay.modal-up:not([hidden])) .topbar {
+  z-index: 0;
+}
+
+html[data-game="qb1"][data-look="gameday"] .progress span[class=""] {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+html[data-game="qb1"][data-look="gameday"] .sit-strap {
+  left: 22px;
+  top: 66px;
+}
+
+html[data-game="qb1"][data-look="gameday"] .menu.wide {
+  display: grid;
+}
+
+@media (min-width: 681px) {
+  html[data-game="qb1"][data-look="gameday"] .side {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
+  }
+
+  html[data-game="qb1"][data-look="gameday"] .side.cut-off {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), rgba(0, 0, 0, 0.15));
+  }
+}
+
+@media (min-width: 1200px) and (min-height: 521px) {
+  html[data-game="qb1"][data-look="gameday"] .game .radio,
+  html[data-game="qb1"][data-look="gameday"] .game .lower-third,
+  html[data-game="qb1"][data-look="gameday"] .game .tape-caption {
+    bottom: max(136px, calc(102px + var(--tip-h, 0px)));
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-tape .dock {
+    bottom: 66px;
+  }
+}
+
+/* Short desktop windows: a tighter card. */
+@media (min-width: 681px) and (max-height: 820px) {
+  html[data-game="qb1"][data-look="gameday"] .game .side .card {
+    padding: 10px 13px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .card h2 {
+    font-size: 28px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .result-score {
+    margin: 4px 0;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .result-score b {
+    font-size: 60px;
+    line-height: 0.86;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .result-score .muted {
+    font-size: 15px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .card p {
+    margin: 4px 0;
+    font-size: 13px;
+    line-height: 1.32;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .card .notes {
+    margin: 4px 0;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .callout {
+    padding: 7px 10px;
+    margin-top: 6px;
+    font-size: 12.5px;
+    line-height: 1.32;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .fold {
+    margin-top: 6px;
+  }
+}
+
+/* A big screen: the graphics grow with it. */
+@media (min-width: 1800px) and (min-height: 1000px) {
+  html[data-game="qb1"][data-look="gameday"] .game .scorebug,
+  html[data-game="qb1"][data-look="gameday"] .game .clockbug,
+  html[data-game="qb1"][data-look="gameday"] .game .radio,
+  html[data-game="qb1"][data-look="gameday"] .game .lower-third,
+  html[data-game="qb1"][data-look="gameday"] .game .tape-caption,
+  html[data-game="qb1"][data-look="gameday"] .game .hint,
+  html[data-game="qb1"][data-look="gameday"] .game .keyline,
+  html[data-game="qb1"][data-look="gameday"] .game .dock,
+  html[data-game="qb1"][data-look="gameday"] .game .side,
+  html[data-game="qb1"][data-look="gameday"] .game .rhythm,
+  html[data-game="qb1"][data-look="gameday"] .game .sit-strap,
+  html[data-game="qb1"][data-look="gameday"] .game .toast {
+    zoom: 1.2;
+  }
+}
+
+@media (min-width: 681px) and (max-width: 1199px), (min-width: 681px) and (max-height: 520px) {
+  html[data-game="qb1"][data-look="gameday"] .sit-strap {
+    left: auto;
+    right: 14px;
+    top: 58px;
+    max-width: min(360px, 42%);
+  }
+}
+
+@media (min-width: 681px) and (max-height: 520px) {
+  html[data-game="qb1"][data-look="gameday"] .sit-strap {
+    top: 48px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .radio-src {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .radio-text {
+    padding: 5px 10px 6px;
+    border-left-width: 4px;
+    font-size: 18px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .radio {
+    max-width: min(420px, 48%);
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side {
+    top: 46px;
+    bottom: 72px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-situation .side,
+  html[data-game="qb1"][data-look="gameday"] .game:has(.dock .tools) .side {
+    bottom: 118px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .dock {
+    flex-flow: row nowrap;
+    align-items: stretch;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead:not(.is-situation) .side {
+    bottom: 66px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .dock .btn {
+    padding: 0 10px;
+    font-size: 16px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-situation.is-dead .dock {
+    flex-flow: column-reverse nowrap;
+    align-items: flex-end;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-situation .clockbug {
+    width: 52px;
+    justify-content: center;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-situation .dock-main {
+    max-width: calc(100vw - 466px);
+  }
+  html[data-game="qb1"][data-look="gameday"] .game .side .result-score b {
+    font-size: 44px;
+  }
+}
+
+@media (hover: none) {
+  html[data-game="qb1"][data-look="gameday"] .game.is-situation .sit-tools .btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 680px) {
+  html[data-game="qb1"][data-look="gameday"] .sit-strap {
+    left: 8px;
+    top: 54px;
+    max-width: calc(100% - 16px);
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .stage,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead.is-situation .stage {
+    height: max(200px, 32svh);
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .dock > .btn,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .dock-main > .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 48px;
+    padding: 0 8px;
+    font-size: 18px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .result-score b {
+    font-size: 56px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .dock-note {
+    width: 100%;
+  }
+}
+
+@media (max-width: 680px) and (min-height: 461px) {
+  html[data-game="qb1"][data-look="gameday"] .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) {
+    max-height: 100svh;
+    gap: 6px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) > .stage {
+    flex: 0 1 auto;
+    min-height: 180px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) > .hint,
+  html[data-game="qb1"][data-look="gameday"] .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) > .dock {
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 420px) {
+  html[data-game="qb1"][data-look="gameday"] .scorebug .team.sit-team {
+    position: relative;
+    gap: 4px;
+    padding: 0 6px 4px;
+    font-size: 15px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .scorebug .team.sit-team i {
+    font-size: 20px;
+  }
+  html[data-game="qb1"][data-look="gameday"] .scorebug .team.sit-team .to-pips {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    margin: 0;
+  }
+  html[data-game="qb1"][data-look="gameday"] .scorebug .team.sit-team .to-pips i {
+    font-size: 0;
+  }
+}
+
+/* A short phone after the whistle: the card below carries the grade, so the
+   field keeps its room. */
+@media (max-width: 680px) and (max-height: 700px) {
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .lower-third,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .scorebug .soft {
+    display: none;
+  }
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead .stage,
+  html[data-game="qb1"][data-look="gameday"] .game.is-dead.is-situation .stage {
+    height: 220px;
+  }
 }
