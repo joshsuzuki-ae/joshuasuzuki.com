@@ -24,9 +24,11 @@
         ../qb/js/sim/offense.js
         ../qb/js/sim/routes.js
         ../qb/js/sim/concept-beats.js
+        ../qb/js/render/teams.js
         ./js/sim/schema.js
         ./js/sim/nfl-rules.js
         ./js/sim/runner.js
+        ./js/sim/situations.js
         ../qb/js/sim/rng.js
         ../qb/js/sim/knobs.js
         ../qb/js/sim/players.js
@@ -50,6 +52,7 @@
         ./js/render/chalk.js
         ./js/render/tokens.js
         ./js/render/ball-marks.js
+        ./js/render/compare-svg.js
         ./js/app/ball-panel.js
         ./js/app/film-words.js
         ./js/app/pitch-tool.js
@@ -60,6 +63,7 @@
         ./js/app/state.js
         ./js/app/plays.js
         ./js/app/pointer.js
+        ./js/app/situations-ui.js
       "
     ></script>
   </head>
@@ -76,6 +80,7 @@
           <select id="play-select" class="ctrl-select play-picker" data-play-select></select>
           <button type="button" class="btn btn-ghost" data-new-play>+ New<span class="wide"> Play</span></button>
           <button type="button" class="btn btn-ghost" data-mirror-play title="Mirror left and right (M)">Mirror<span class="wide"> L/R</span></button>
+          <button type="button" class="btn btn-sit" data-situations-btn title="Play real high-stakes NFL situations and compare against the coach">Situations</button>
           <div class="menu">
             <button type="button" class="btn btn-ghost" data-menu-open aria-haspopup="true" aria-expanded="false" aria-controls="play-menu">More</button>
             <div class="menu-list" id="play-menu" data-menu hidden>
@@ -103,6 +108,22 @@
       </header>
 
       <p class="save-warning" data-save-warning role="alert" hidden></p>
+
+      <div class="sit-bar" data-sit-bar hidden>
+        <div class="sit-bar-info">
+          <span class="sit-bar-teams" data-sit-bar-teams></span>
+          <span class="sit-bar-meta">
+            <span class="sit-bar-pill sit-bar-clock" data-sit-bar-clock></span>
+            <span class="sit-bar-pill sit-bar-spot" data-sit-bar-spot></span>
+            <span class="sit-bar-goal" data-sit-bar-goal></span>
+          </span>
+        </div>
+        <div class="sit-bar-actions">
+          <button type="button" class="btn btn-sit-cmp btn-sm" data-sit-open-cmp hidden>Compare</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-sit-switch>Switch</button>
+          <button type="button" class="btn btn-quiet btn-sm" data-sit-exit>Free Lab</button>
+        </div>
+      </div>
 
       <main class="workspace">
         <section class="stage-col">
@@ -132,6 +153,7 @@
                 <button type="button" class="btn btn-run" data-run-play>Run Play<span class="wide"> (Space)</span></button>
               </div>
               <div class="dock-rest">
+                <span class="sit-def-hint" data-sit-def-hint hidden></span>
                 <select class="ctrl-select cov-select" data-cov-select aria-label="Coverage"></select>
                 <div class="seg-group" role="group" aria-label="Rules">
                   <button type="button" class="seg-btn is-active" data-rules="strict" aria-pressed="true" title="An illegal play draws the flag it would in the NFL">Strict NFL</button>
@@ -159,6 +181,7 @@
               <div class="dock-lead">
                 <button type="button" class="btn btn-reset" data-reset-play title="Put everyone back at his spot, ready to edit (R)">Reset<span class="wide"> (R)</span></button>
                 <button type="button" class="btn btn-again" data-rerun-play>Run Again</button>
+                <button type="button" class="btn btn-sit-cmp" data-sit-compare hidden>Compare</button>
               </div>
               <div class="dock-rest">
                 <button type="button" class="btn btn-primary replay-play" data-replay-play>Play</button>
@@ -355,6 +378,66 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" data-json-copy>Copy</button>
           <button type="button" class="btn btn-primary" data-json-import>Add Play</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="modal-box sit-modal" data-sit-modal aria-labelledby="sit-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="sit-modal-title">Real NFL Situations</h2>
+          <p class="sit-modal-sub">Pick a high-stakes moment. Read the defensive look, draw a play, run it once for real, then compare with the coach's call.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-sit-modal-close>Close</button>
+      </div>
+      <div class="sit-tabs" data-sit-tabs role="group" aria-label="Filter situations"></div>
+      <div class="sit-grid" data-sit-grid></div>
+      <div class="modal-foot sit-modal-foot">
+        <button type="button" class="btn btn-ghost btn-sm" data-sit-modal-exit hidden>Exit to Free Lab</button>
+      </div>
+    </dialog>
+
+    <dialog class="modal-box cmp-modal" data-cmp-modal aria-labelledby="cmp-modal-title">
+      <div class="modal-head cmp-head">
+        <div class="cmp-head-copy">
+          <h2 id="cmp-modal-title" data-cmp-title>Comparison</h2>
+          <div class="cmp-meta" data-cmp-meta></div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-cmp-close>Close</button>
+      </div>
+      <div class="cmp-body">
+        <div class="cmp-verdict" data-cmp-verdict role="status"></div>
+        <div class="cmp-def-reveal" data-cmp-def-reveal></div>
+        <div class="cmp-grid">
+          <section class="cmp-col">
+            <h3 class="cmp-col-title" data-cmp-player-name>Your Play</h3>
+            <div class="cmp-field-box" data-cmp-player-field></div>
+            <p class="cmp-snap-line" data-cmp-player-snap></p>
+            <div class="cmp-stats" data-cmp-player-stats></div>
+          </section>
+          <section class="cmp-col">
+            <h3 class="cmp-col-title" data-cmp-coach-name>Coach's Real Call</h3>
+            <div class="cmp-field-box" data-cmp-coach-field></div>
+            <div class="cmp-coach-note" data-cmp-coach-note hidden></div>
+            <div class="cmp-stats" data-cmp-coach-stats></div>
+          </section>
+        </div>
+        <div class="cmp-matchup-call is-pending" data-cmp-matchup-call role="status"></div>
+        <div class="cmp-real-card">
+          <div class="cmp-real-top">
+            <span class="cmp-real-badge" data-cmp-real-badge></span>
+            <span class="cmp-real-meta" data-cmp-real-meta></span>
+          </div>
+          <p class="cmp-real-summary" data-cmp-real-summary></p>
+          <p class="cmp-progress" data-cmp-progress role="status"></p>
+        </div>
+      </div>
+      <div class="modal-foot cmp-foot">
+        <div class="cmp-actions">
+          <button type="button" class="btn btn-run" data-cmp-tweak>Tweak &amp; Try Again</button>
+          <button type="button" class="btn btn-primary" data-cmp-watch-coach>Watch Coach's Play</button>
+          <button type="button" class="btn btn-ghost" data-cmp-switch>Switch Situation</button>
+          <button type="button" class="btn btn-quiet" data-cmp-done>Close</button>
         </div>
       </div>
     </dialog>

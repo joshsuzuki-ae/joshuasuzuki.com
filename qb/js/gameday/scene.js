@@ -28,6 +28,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 // roughness 0.16 with the stadium mirrored in it at 1.3 it was a mirror
 // ball in a light colour and a hole in a dark one.)
 const HELMET = { roughness: 0.34, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.8 };
+const VIBRANT_HELMET = { roughness: 0.23, metalness: 0.06, side: THREE.DoubleSide, envMapIntensity: 1.05 };
 // From this much of the light banks' share of the light (atmosphere.js:
 // none by day, a third at dusk, all of it at night) a player's body takes
 // no cast shadows. What throws a man's shadow is the far copy of him, a
@@ -375,6 +376,104 @@ function patchVision(material, U, detail = null, dress = false) {
   return material;
 }
 
+// Loads the modeled character (player.bin) and recorded motion (mocap.bin),
+// each once, with no automatic retries. retry() aborts only an in-flight
+// request for a file that has not arrived yet and asks for each still-missing
+// file once more, never re-requesting a file that already loaded.
+export function createPlayerAssets({
+  wantClips = true,
+  wantModel = true,
+  fetchClips,
+  fetchModel,
+  onClips,
+  onModel,
+  onError = (e) => console.warn("The players' model or motion could not load; drawing them in code.", e),
+  now = () => performance.now(),
+} = {}) {
+  const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
+  const slots = [
+    { key: "clips", need: wantClips, run: fetchClips, apply: onClips, state: wantClips ? "idle" : "loaded", error: "", ctrl: null, seq: 0 },
+    { key: "model", need: wantModel, run: fetchModel, apply: onModel, state: wantModel ? "idle" : "loaded", error: "", ctrl: null, seq: 0 },
+  ];
+  let startedAt = now();
+  let disposed = false;
+
+  function sync() {
+    let pending = false;
+    const errs = [];
+    for (const s of slots) {
+      if (!s.need) continue;
+      if (s.state === "idle" || s.state === "loading") pending = true;
+      else if (s.state === "failed" && s.error) errs.push(s.error);
+    }
+    loading.error = errs.join("; ");
+    loading.ready = !pending;
+    if (!pending) loading.loadMs = now() - startedAt;
+  }
+
+  function startMissing(retry) {
+    if (disposed) return;
+    const missing = slots.filter((s) => s.need && s.state !== "loaded");
+    if (!missing.length) {
+      sync();
+      return;
+    }
+    startedAt = now();
+    for (const s of missing) {
+      if (s.ctrl) {
+        s.ctrl.abort();
+        s.ctrl = null;
+      }
+      const seq = ++s.seq;
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      s.ctrl = ctrl;
+      s.state = "loading";
+      s.error = "";
+      const opts = retry
+        ? { ...(ctrl ? { signal: ctrl.signal } : {}), cache: "no-store" }
+        : (ctrl ? { signal: ctrl.signal } : undefined);
+      Promise.resolve()
+        .then(() => s.run(opts))
+        .then((val) => {
+          if (disposed || s.seq !== seq) return;
+          if (s.apply) s.apply(val);
+          s.ctrl = null;
+          s.state = "loaded";
+          if (val && typeof val.bytes === "number") loading.bytes += val.bytes;
+          sync();
+        })
+        .catch((e) => {
+          if (disposed || s.seq !== seq) return;
+          s.ctrl = null;
+          s.state = "failed";
+          s.error = String((e && e.message) || e);
+          if (onError) onError(e);
+          sync();
+        });
+    }
+    sync();
+  }
+
+  startMissing(false);
+
+  return {
+    loading,
+    retry() {
+      startMissing(true);
+    },
+    dispose() {
+      disposed = true;
+      for (const s of slots) {
+        s.seq++;
+        if (s.ctrl) {
+          s.ctrl.abort();
+          s.ctrl = null;
+        }
+      }
+    },
+  };
+}
+
 // opts: { canvas, antialias, small, strict, players, motion }. players:
 // "skinned" (the modeled character, the default) or "drawn" (the bodies
 // swept in code, always). motion: "captured" (recorded strides, throw and
@@ -425,8 +524,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     scene.add(m);
     return m;
   };
-  const losLine = mkLine("#2f6fe0", 0.8);
-  const gainLine = mkLine("#ffd400", 0.85);
+  const losLine = mkLine(vibrant ? "#2b7eff" : "#2f6fe0", vibrant ? 0.88 : 0.8);
+  const gainLine = mkLine(vibrant ? "#ffd814" : "#ffd400", vibrant ? 0.92 : 0.85);
 
   // The players.
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -487,15 +586,18 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     gear: std({ roughness: 0.32, metalness: 0.08 }),
     visor: std({ color: "#d8ebff", transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.25, depthWrite: false, side: THREE.DoubleSide }),
   };
+  const helmetOpts = vibrant ? VIBRANT_HELMET : HELMET;
+  const stripeOpts = vibrant ? { roughness: 0.22, metalness: 0.04, envMapIntensity: 0.95 } : { roughness: 0.3, metalness: 0 };
+  const maskOpts = vibrant ? { roughness: 0.35, metalness: 0.42 } : { roughness: 0.45, metalness: 0.3 };
   const bodies = createBodies({
     capacity: 22,
     numbers: true,
     shadows: true,
     materials: {
-      body: std({ vertexColors: true, roughness: 0.78, metalness: 0 }),
-      helmet: std(HELMET),
-      stripe: std({ roughness: 0.3, metalness: 0 }),
-      mask: std({ roughness: 0.45, metalness: 0.3 }),
+      body: std({ vertexColors: true, roughness: vibrant ? 0.72 : 0.78, metalness: 0 }),
+      helmet: std(helmetOpts),
+      stripe: std(stripeOpts),
+      mask: std(maskOpts),
       skin: std({ roughness: 0.6, metalness: 0 }),
       shoe: std({ roughness: 0.5, metalness: 0 }),
       number: numberMat,
@@ -548,49 +650,36 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let compiling = false;
   let compiled = false;
   let fitted = false;
-  const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
-  {
-    const t0 = performance.now();
-    const jobs = [];
-    if (moves === "captured")
-      jobs.push(
-        loadClips(new URL("./assets/mocap.bin", import.meta.url).href).then((lib) => {
-          captured = createCaptured(lib);
-          loading.bytes += lib.bytes;
-        })
-      );
-    if (players === "skinned")
-      jobs.push(
-        loadModel(new URL("./assets/player.bin", import.meta.url).href).then((model) => {
-          skinned = createSkinned({
-            model,
-            capacity: 22,
-            shadows: true,
-            materials: {
-              body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), U, null, true),
-              helmet: std(HELMET),
-              stripe: std({ roughness: 0.3, metalness: 0 }),
-              mask: std({ roughness: 0.45, metalness: 0.3 }),
-              ...gearMaterials,
-            },
-            numbers: plates,
-          });
-          skinned.group.visible = false;
-          skinned.gearShadows(rung.gear);
-          scene.add(skinned.group);
-          loading.bytes += model.bytes;
-        })
-      );
-    Promise.all(jobs)
-      .catch((e) => {
-        loading.error = String(e.message || e);
-        console.warn("The players' model or motion could not load; drawing them in code.", e);
-      })
-      .finally(() => {
-        loading.ready = true;
-        loading.loadMs = performance.now() - t0;
+  const clipsUrl = new URL("./assets/mocap.bin", import.meta.url).href;
+  const modelUrl = new URL("./assets/player.bin", import.meta.url).href;
+  const playerAssets = createPlayerAssets({
+    wantClips: moves === "captured",
+    wantModel: players === "skinned",
+    fetchClips: (opts) => loadClips(clipsUrl, opts),
+    fetchModel: (opts) => loadModel(modelUrl, opts),
+    onClips: (lib) => {
+      captured = createCaptured(lib);
+    },
+    onModel: (model) => {
+      skinned = createSkinned({
+        model,
+        capacity: 22,
+        shadows: true,
+        materials: {
+          body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: vibrant ? 0.74 : 0.82, metalness: 0 }), U, null, true),
+          helmet: std(helmetOpts),
+          stripe: std(stripeOpts),
+          mask: std(maskOpts),
+          ...gearMaterials,
+        },
+        numbers: plates,
       });
-  }
+      skinned.group.visible = false;
+      skinned.gearShadows(rung.gear);
+      scene.add(skinned.group);
+    },
+  });
+  const loading = playerAssets.loading;
   // A player's build doesn't change while he is out there.
   const builds = new WeakMap();
   function built(p, uni) {
@@ -674,7 +763,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   }
 
   function setTheme(theme) {
-    const next = atmosphereFor(theme);
+    const next = atmosphereFor(theme, { vibrant });
     if (!atm || next.key !== atm.key) {
       atm = next;
       hemi.color.set(atm.hemi.sky);
@@ -685,7 +774,17 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       scene.fog.far = atm.fog.far;
       renderer.toneMappingExposure = atm.exposure;
       fieldMat.roughness = atm.turfRoughness;
-      const numLift = atm.time === "night" ? 0.22 : atm.snow || atm.rain ? 0.30 : 0.26;
+      const numLift = vibrant
+        ? atm.time === "night"
+          ? 0.26
+          : atm.snow || atm.rain
+            ? 0.32
+            : 0.28
+        : atm.time === "night"
+          ? 0.22
+          : atm.snow || atm.rain
+            ? 0.30
+            : 0.26;
       numberMat.emissiveIntensity = numLift;
       plateMat.emissiveIntensity = numLift;
       U.uVisTint.value.set(atm.time === "night" ? "#020308" : "#141a26");
@@ -693,11 +792,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       applyLights();
     }
     stadium.setTheme(theme, atm);
-    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}`;
+    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}|${vibrant ? 1 : 0}`;
     if (fk !== fieldKey) {
       [fieldCanvas.width, fieldCanvas.height] = fieldSize;
       fieldKey = fk;
-      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
+      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow, vibrant });
       fieldTex.needsUpdate = true;
     }
     const nk = `${theme.offense.jersey}|${theme.offense.number}|${theme.offense.outline}|${theme.defense.jersey}|${theme.defense.number}|${theme.defense.outline}`;
@@ -791,12 +890,13 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       fl = { deadAt: null, set: null };
       falls.set(s, fl);
     }
-    if (s.phase === "dead" && !view.replay) {
+    const tailActive = !!(play.incompleteTail && play.incompleteTail.active);
+    if (s.phase === "dead" && !view.replay && !tailActive) {
       if (fl.deadAt === null) {
         fl.deadAt = now;
         fl.set = whoFalls(s);
       }
-    } else if (s.phase !== "dead") {
+    } else if (s.phase !== "dead" || tailActive) {
       fl.deadAt = null;
       fl.set = null;
     }
@@ -851,7 +951,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     drawnAt = now;
 
     // (After the whistle the men keep off each other themselves.)
-    const loose = play.phase === "dead" && !ctx.replay;
+    const loose = play.phase === "dead" && !ctx.replay && !tailActive;
     const deadJump = shouldCutDeadJump({
       loose,
       wasLoose,
@@ -891,7 +991,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     } else {
       playDt = stepPlayClock(playClock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut, first, dt });
       rewound = !!playClock.rewound;
-      if (play.phase === "dead") playDt = dt;
+      if (play.phase === "dead" && !(play.incompleteTail && (ctx.replay || tailActive))) playDt = dt;
     }
     const cut = baseCut || rewound;
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
@@ -907,7 +1007,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
+    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
     before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
@@ -918,7 +1018,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       // facing and his speed are those of the man drawn. So does everyone
       // after the whistle, and a man coming in to the next snap.)
       const run = out.find((e) => e.id === p.id) || null;
-      const on = ctx.replay ? run : after.get(p.id) || run;
+      const on = ctx.replay || tailActive ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
       const it = { p, uni, cold, build: built(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
@@ -1071,7 +1171,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     else if (frame.cut || ctx.replay || !snapFrom || Math.hypot(snapFrom.x - play.ballX, snapFrom.y - play.los) > 1) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id });
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
 
     // Art on the turf.
     art.begin();
@@ -1145,6 +1245,32 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
           if (r) art.line([{ x: d.x, y: d.y }, { x: r.x, y: r.y }], "#ff5a5a", 0.14, 0.85, [0.6, 0.45]);
         } else if (d.rush) art.disc(d.x, d.y, 0.9, "#ff3c3c", 0.35);
       }
+    }
+    if (view.gainMark) {
+      const g = view.gainMark;
+      const fromY = Math.max(0, Math.min(100, g.fromY));
+      const toY = Math.max(0, Math.min(100, g.toY));
+      const span = Math.abs(toY - fromY);
+      const cx = Math.max(2, Math.min(FIELD_WIDTH - 2, Number.isFinite(g.x) ? g.x : s.ballX));
+      const bandCol = g.band || g.color || "#58c8ff";
+      const lineCol = g.line || g.color || "#7cd6ff";
+      const arrowCol = g.arrow || "#ffffff";
+      if (span >= 0.12) {
+        art.rect(0.4, fromY, FIELD_WIDTH - 0.4, toY, bandCol, 0.16, 0.34);
+        art.line([{ x: 0.55, y: fromY }, { x: 0.55, y: toY }], lineCol, 0.34, 0.94);
+        art.line([{ x: FIELD_WIDTH - 0.55, y: fromY }, { x: FIELD_WIDTH - 0.55, y: toY }], lineCol, 0.34, 0.94);
+      }
+      art.line([{ x: 0.3, y: toY }, { x: FIELD_WIDTH - 0.3, y: toY }], "#0c1016", 0.44, 0.42);
+      art.line([{ x: 0.3, y: toY }, { x: FIELD_WIDTH - 0.3, y: toY }], lineCol, 0.24, 0.94);
+      if (span >= 0.35) {
+        const head = span >= 1.4 ? Math.min(1.45, Math.max(0.85, span * 0.28)) : 0;
+        art.line([{ x: cx, y: fromY }, { x: cx, y: toY }], "#0c1016", 0.54, 0.42, null, head ? head + 0.18 : 0);
+        art.line([{ x: cx, y: fromY }, { x: cx, y: toY }], arrowCol, 0.32, 0.94, null, head);
+        art.disc(cx, fromY, 0.38, "#0c1016", 0.45, 14);
+        art.disc(cx, fromY, 0.24, lineCol, 0.95, 14);
+      }
+      art.disc(cx, toY, 0.52, "#0c1016", 0.4, 16);
+      art.ring(cx, toY, 0.62, 0.16, arrowCol, 0.95, 24);
     }
     if (view.tele) for (const m of view.tele) {
       if (m.fill) art.disc(m.x, m.y, m.r || 1.6, m.color || "#ffd84a", 0.18);
@@ -1229,12 +1355,16 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         players: { as: drawnAs, near: drawnAs === "drawn" ? 0 : skinned.drawn.near, motion: captured ? "captured" : "eased", ...loading },
       };
     },
+    retryPlayers() {
+      playerAssets.retry();
+    },
     gpu() {
       const gl = renderer.getContext();
       const ext = gl.getExtension("WEBGL_debug_renderer_info");
       return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
     },
     dispose() {
+      playerAssets.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

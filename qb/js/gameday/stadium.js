@@ -144,22 +144,28 @@ function band(path, d0, h0, d1, h1, tile, vRep = 1) {
 // Padded field wall around the perimeter: pale concrete apron curb, cushioned
 // team-tinted wall panels with seams and subtle geometric stadium trim (no
 // logos or marks), topped with a weathered concrete coping ledge.
-function paintFieldWall(canvas, home) {
+function paintFieldWall(canvas, home, vibrant = false) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
 
   const darkTeam = luma(home.primary) < 0.16;
-  const padTone = darkTeam ? mixHex(home.primary, "#465164", 0.56) : mixHex(home.primary, "#333c4c", 0.34);
-  const padLight = mixHex(padTone, "#7f8aa0", 0.25);
-  const padDark = mixHex(padTone, "#1c222d", 0.32);
-  const accent = mixHex(home.secondary, "#eef1f6", 0.12);
+  const padTone = vibrant
+    ? darkTeam
+      ? mixHex(home.primary, "#2d3c54", 0.28)
+      : mixHex(home.primary, "#1c2536", 0.14)
+    : darkTeam
+      ? mixHex(home.primary, "#465164", 0.56)
+      : mixHex(home.primary, "#333c4c", 0.34);
+  const padLight = mixHex(padTone, vibrant ? "#a4b3c9" : "#7f8aa0", 0.24);
+  const padDark = mixHex(padTone, "#141a24", 0.30);
+  const accent = mixHex(home.secondary, "#ffffff", vibrant ? 0.08 : 0.12);
 
   // Top weathered concrete coping ledge (y = 0 .. 0.20)
   const cope = g.createLinearGradient(0, 0, 0, H * 0.2);
-  cope.addColorStop(0, "#b4bcc7");
-  cope.addColorStop(0.6, "#969fab");
-  cope.addColorStop(1, "#6b7380");
+  cope.addColorStop(0, vibrant ? "#ded9cf" : "#b4bcc7");
+  cope.addColorStop(0.6, vibrant ? "#c2bcb2" : "#969fab");
+  cope.addColorStop(1, vibrant ? "#8c877f" : "#6b7380");
   g.fillStyle = cope;
   g.fillRect(0, 0, W, H * 0.2);
 
@@ -176,14 +182,14 @@ function paintFieldWall(canvas, home) {
 
   // Crisp stadium horizontal trim stripes (team secondary + thin white accent)
   g.fillStyle = accent;
-  g.globalAlpha = 0.85;
-  g.fillRect(0, py + ph * 0.1, W, Math.max(3, ph * 0.08));
-  g.fillStyle = "#e8edf4";
-  g.globalAlpha = 0.42;
-  g.fillRect(0, py + ph * 0.21, W, 2);
+  g.globalAlpha = vibrant ? 0.94 : 0.85;
+  g.fillRect(0, py + ph * 0.1, W, Math.max(3, ph * 0.09));
+  g.fillStyle = vibrant ? "#f7f9fc" : "#e8edf4";
+  g.globalAlpha = vibrant ? 0.56 : 0.42;
+  g.fillRect(0, py + ph * 0.22, W, 2);
   g.fillStyle = accent;
-  g.globalAlpha = 0.45;
-  g.fillRect(0, py + ph * 0.84, W, Math.max(2, ph * 0.06));
+  g.globalAlpha = vibrant ? 0.62 : 0.45;
+  g.fillRect(0, py + ph * 0.84, W, Math.max(2, ph * 0.07));
   g.globalAlpha = 1;
 
   const panels = 6;
@@ -192,15 +198,15 @@ function paintFieldWall(canvas, home) {
     const x0 = i * pw;
     const pg = g.createLinearGradient(x0, 0, x0 + pw, 0);
     pg.addColorStop(0, "rgba(0,0,0,0.32)");
-    pg.addColorStop(0.06, "rgba(255,255,255,0.10)");
-    pg.addColorStop(0.5, "rgba(255,255,255,0.03)");
+    pg.addColorStop(0.06, "rgba(255,255,255,0.12)");
+    pg.addColorStop(0.5, "rgba(255,255,255,0.04)");
     pg.addColorStop(0.94, "rgba(0,0,0,0.06)");
     pg.addColorStop(1, "rgba(0,0,0,0.36)");
     g.fillStyle = pg;
     g.fillRect(x0, py, pw, ph);
 
     if (i % 2 === 0) {
-      g.fillStyle = "rgba(255,255,255,0.075)";
+      g.fillStyle = "rgba(255,255,255,0.085)";
       g.fillRect(x0 + pw * 0.1, py + ph * 0.32, pw * 0.8, ph * 0.42);
     }
     g.fillStyle = "rgba(32,37,46,0.35)";
@@ -210,9 +216,9 @@ function paintFieldWall(canvas, home) {
   // Bottom pale concrete apron curb (y = 0.80 .. 1.0)
   const curbY = H * 0.8;
   const curb = g.createLinearGradient(0, curbY, 0, H);
-  curb.addColorStop(0, "#979faa");
-  curb.addColorStop(0.45, "#838b96");
-  curb.addColorStop(1, "#666e7a");
+  curb.addColorStop(0, vibrant ? "#c9c4ba" : "#979faa");
+  curb.addColorStop(0.45, vibrant ? "#b2ada4" : "#838b96");
+  curb.addColorStop(1, vibrant ? "#8c8880" : "#666e7a");
   g.fillStyle = curb;
   g.fillRect(0, curbY, W, H - curbY);
   for (let i = 0; i < panels; i++) {
@@ -221,39 +227,144 @@ function paintFieldWall(canvas, home) {
   }
 }
 
+export function stadiumPalette(atm, vibrant = false) {
+  const isNight = !!(atm && atm.time === "night");
+  const isDusk = !!(atm && atm.time === "dusk");
+  if (!vibrant) {
+    return {
+      concrete: isNight ? 0x454e5d : isDusk ? 0x918b86 : 0x828b99,
+      steel: isNight ? 0x3b4454 : isDusk ? 0x7b7d85 : 0x717b8a,
+      canopy: isNight ? 0x3b4454 : isDusk ? 0x7b7d85 : 0x717b8a,
+      canopyEmissive: 0x000000,
+      rail: isNight ? 0x6c7788 : 0xbec6d2,
+      concourse: isNight ? 0xffd79e : isDusk ? 0xffe4b8 : 0xa3acb8,
+      board: 0.96,
+    };
+  }
+  return {
+    concrete: isNight ? 0x4a586e : isDusk ? 0xcab69f : 0xbbb4a9,
+    steel: isNight ? 0x404e64 : isDusk ? 0xb4a496 : 0xa8b2c0,
+    // Downward-facing canopy soffit: subtle neutral architectural emissive keeps
+    // it clean shaded stadium steel instead of picking up green turf bounce.
+    canopy: isNight ? 0x263246 : isDusk ? 0x6f6860 : 0x6e7682,
+    canopyEmissive: isNight ? 0x162032 : isDusk ? 0x4c443c : 0x48505e,
+    rail: isNight ? 0x7b8ba3 : isDusk ? 0xe6d6bf : 0xd6dce5,
+    concourse: isNight ? 0xffdfaa : isDusk ? 0xffe8bf : 0xd9d2c5,
+    board: 1.0,
+  };
+}
+
+export function crowdTone(atm, calm = false, vibrant = false) {
+  const isNight = !!(atm && atm.time === "night");
+  const isDusk = !!(atm && atm.time === "dusk");
+  const baseCrowd = atm ? atm.crowd : 1;
+  const baseUpper = isNight ? baseCrowd * 0.94 : baseCrowd;
+  const baseRibbon = isNight ? 0.9 : isDusk ? 0.98 : 0.92;
+  const baseWall = isNight ? 0.72 : 1;
+  if (!calm) {
+    return {
+      lower: baseCrowd,
+      upper: baseUpper,
+      ribbon: baseRibbon,
+      wall: baseWall,
+      blurLower: 1.9,
+      blurUpper: 2.4,
+      shirtWash: 0,
+      washAlpha: 0,
+    };
+  }
+  if (vibrant) {
+    // Calm soft-focus stands without flat battleship-grey crush: keeps high-
+    // frequency confetti noise suppressed so players pop cleanly while letting
+    // warm sunlit architecture, team crowd tones, and LED ribbons breathe.
+    return {
+      lower: baseCrowd * (isNight ? 0.84 : 0.82),
+      upper: baseUpper * (isNight ? 0.68 : 0.75),
+      ribbon: Math.min(1, baseRibbon * (isNight ? 1.06 : 0.94)),
+      wall: Math.min(1, baseWall * (isNight ? 1.08 : 0.96)),
+      blurLower: 3.1,
+      blurUpper: 3.6,
+      shirtWash: 0.34,
+      washAlpha: 0.08,
+    };
+  }
+  return {
+    lower: baseCrowd * (isNight ? 0.84 : 0.72),
+    upper: baseUpper * (isNight ? 0.80 : 0.66),
+    ribbon: baseRibbon * 0.64,
+    wall: baseWall * 0.78,
+    blurLower: 3.0,
+    blurUpper: 3.5,
+    shirtWash: 0.68,
+    washAlpha: 0.20,
+  };
+}
+
 // Tiered seating sections with stepped concrete aisles, handrails, a concrete
 // cross-aisle concourse band, and soft rounded spectators in home colors.
 // Soft-blended to prevent shimmer during helmet head-turns. It stops after
 // each row (`paintCrowd` runs it to the end).
-function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 4242 } = {}) {
+function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 4242, calm = false, vibrant = false } = {}) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
   g.filter = "none";
 
   const bg = g.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, upper ? "#4a5260" : "#414957");
-  bg.addColorStop(1, upper ? "#383f4c" : "#343b47");
+  if (vibrant && calm) {
+    bg.addColorStop(0, upper ? "#525760" : "#494f58");
+    bg.addColorStop(1, upper ? "#3f454e" : "#383e47");
+  } else {
+    bg.addColorStop(0, calm ? (upper ? "#343d4b" : "#2e3643") : upper ? "#4a5260" : "#414957");
+    bg.addColorStop(1, calm ? (upper ? "#28303c" : "#242b36") : upper ? "#383f4c" : "#343b47");
+  }
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
 
   let seed = seed0;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
 
+  const toneCfg = crowdTone(null, calm, vibrant);
+  const washTarget = vibrant ? "#605d58" : "#303846";
+  const mute = (hex, amt = toneCfg.shirtWash) => (amt > 0 ? mixHex(hex, washTarget, amt) : hex);
   const darkHome = luma(home.primary) < 0.16;
-  const h1 = darkHome ? mixHex(home.primary, "#474f5e", 0.44) : mixHex(home.primary, "#424a58", 0.24);
-  const h1d = darkHome ? mixHex(home.primary, "#363d4a", 0.52) : mixHex(home.primary, "#2d3440", 0.36);
-  const h2 = mixHex(home.secondary, "#58606e", 0.34);
-  const aw = mixHex(away.primary, "#4c5462", 0.32);
-  const shirts = [
-    h1, h1, h1, h1, h1d, h1d,
-    h2, h2, h2,
-    "#b8c0cb", "#a7b0bc", "#c2c5be", "#98a1ae",
-    "#4c5565", "#5a6475", "#414958", "#687283",
-    "#7c6b5e", "#56667a", aw,
-  ];
-  const skins = ["#be977b", "#a1795e", "#7c5842", "#c9a88f", "#664838"];
-  const seatBack = mixHex(home.primary, "#4e5665", 0.76);
+  const h1 = mute(
+    vibrant
+      ? darkHome
+        ? mixHex(home.primary, "#4e596c", 0.28)
+        : mixHex(home.primary, "#4f5560", 0.14)
+      : darkHome
+        ? mixHex(home.primary, "#474f5e", 0.44)
+        : mixHex(home.primary, "#424a58", 0.24)
+  );
+  const h1d = mute(
+    vibrant
+      ? darkHome
+        ? mixHex(home.primary, "#3a4454", 0.34)
+        : mixHex(home.primary, "#333a44", 0.24)
+      : darkHome
+        ? mixHex(home.primary, "#363d4a", 0.52)
+        : mixHex(home.primary, "#2d3440", 0.36)
+  );
+  const h2 = mute(mixHex(home.secondary, vibrant ? "#6e6c67" : "#58606e", vibrant ? 0.22 : 0.34));
+  const aw = mute(mixHex(away.primary, vibrant ? "#5e646e" : "#4c5462", vibrant ? 0.24 : 0.32));
+  const shirts = vibrant
+    ? [
+        h1, h1, h1, h1, h1d, h1d,
+        h2, h2, h2,
+        mute("#c4c0b8"), mute("#b6b3ab"), mute("#b2bac6"), mute("#9fa8b6"),
+        mute("#596476"), mute("#687384"), mute("#4a5464"), mute("#768090"),
+        mute("#897766"), mute("#5f7086"), aw,
+      ]
+    : [
+        h1, h1, h1, h1, h1d, h1d,
+        h2, h2, h2,
+        mute("#b8c0cb"), mute("#a7b0bc"), mute("#c2c5be"), mute("#98a1ae"),
+        mute("#4c5565"), mute("#5a6475"), mute("#414958"), mute("#687283"),
+        mute("#7c6b5e"), mute("#56667a"), aw,
+      ];
+  const skins = ["#be977b", "#a1795e", "#7c5842", "#c9a88f", "#664838"].map((c) => mute(c, calm ? (vibrant ? 0.32 : 0.55) : 0));
+  const seatBack = mute(mixHex(home.primary, vibrant ? "#666b74" : "#4e5665", vibrant ? 0.66 : 0.76), calm ? (vibrant ? 0.26 : 0.55) : 0);
 
   const rows = upper ? 22 : 18;
   const cols = upper ? 76 : 68;
@@ -273,9 +384,9 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
 
   for (let r = 0; r < rows; r++) {
     const ry = r * rh;
-    fg.fillStyle = "rgba(22,26,34,0.2)";
+    fg.fillStyle = vibrant ? "rgba(28,32,40,0.16)" : "rgba(22,26,34,0.2)";
     fg.fillRect(0, ry + rh * 0.8, W, rh * 0.2);
-    fg.fillStyle = "rgba(165,173,186,0.08)";
+    fg.fillStyle = vibrant ? "rgba(225,222,214,0.12)" : "rgba(165,173,186,0.08)";
     fg.fillRect(0, ry, W, Math.max(1.2, rh * 0.06));
     if (r) yield;
 
@@ -347,15 +458,26 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   }
 
   yield;
-  g.filter = upper ? "blur(2.4px)" : "blur(1.9px)";
+  const blurPx = upper ? toneCfg.blurUpper : toneCfg.blurLower;
+  g.filter = `blur(${blurPx}px)`;
   g.drawImage(fans, 0, 0);
   g.filter = "none";
   yield;
 
+  if (toneCfg.washAlpha > 0) {
+    g.fillStyle = vibrant ? `rgba(38, 42, 52, ${toneCfg.washAlpha})` : `rgba(14, 20, 30, ${toneCfg.washAlpha})`;
+    g.fillRect(0, 0, W, H);
+  }
+
   if (upper) {
     const haze = g.createLinearGradient(0, 0, 0, H * 0.48);
-    haze.addColorStop(0, "rgba(125,142,168,0.16)");
-    haze.addColorStop(1, "rgba(125,142,168,0)");
+    if (vibrant && calm) {
+      haze.addColorStop(0, "rgba(180,196,216,0.10)");
+      haze.addColorStop(1, "rgba(180,196,216,0)");
+    } else {
+      haze.addColorStop(0, calm ? "rgba(28,36,48,0.28)" : "rgba(125,142,168,0.16)");
+      haze.addColorStop(1, calm ? "rgba(28,36,48,0)" : "rgba(125,142,168,0)");
+    }
     g.fillStyle = haze;
     g.fillRect(0, 0, W, H * 0.48);
   }
@@ -363,13 +485,13 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   // Horizontal concrete cross-aisle walkway & front safety wall
   const cy = crossRow * rh;
   const ch = rh * 1.1;
-  g.fillStyle = "#8a929e";
+  g.fillStyle = vibrant ? "#8c877f" : calm ? "#4c5461" : "#8a929e";
   g.fillRect(0, cy, W, ch);
-  g.fillStyle = "#727a87";
+  g.fillStyle = vibrant ? "#76716a" : calm ? "#3d4450" : "#727a87";
   g.fillRect(0, cy + ch * 0.62, W, ch * 0.38);
-  g.fillStyle = "#4d5562";
+  g.fillStyle = vibrant ? "#4d4a46" : calm ? "#2a303a" : "#4d5562";
   g.fillRect(0, cy, W, Math.max(2, ch * 0.14));
-  g.fillStyle = "#adb6c3";
+  g.fillStyle = vibrant ? "#aca69d" : calm ? "#616a78" : "#adb6c3";
   g.fillRect(0, cy + ch * 0.12, W, Math.max(1.5, ch * 0.09));
 
   // Stepped concrete vertical aisles (at x = 0, W/2, W so wrap is seamless).
@@ -377,23 +499,23 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   const drawAisle = (ax) => {
     const aw = aisleHalfPx * 2;
     const x0 = ax - aisleHalfPx;
-    g.fillStyle = "#828a96";
+    g.fillStyle = vibrant ? "#837f77" : calm ? "#464e5a" : "#828a96";
     g.fillRect(x0, 0, aw, H);
-    g.fillStyle = "#4f5764";
+    g.fillStyle = vibrant ? "#504d48" : calm ? "#2d333e" : "#4f5764";
     g.fillRect(x0, 0, 3, H);
     g.fillRect(x0 + aw - 3, 0, 3, H);
     const steps = rows;
     const sh = H / steps;
     for (let s = 0; s < steps; s++) {
       const sy = s * sh;
-      g.fillStyle = "#8e96a3";
+      g.fillStyle = vibrant ? "#918c84" : calm ? "#4f5764" : "#8e96a3";
       g.fillRect(x0 + 3, sy, aw - 6, sh * 0.48);
-      g.fillStyle = "#737b87";
+      g.fillStyle = vibrant ? "#747069" : calm ? "#3e4551" : "#737b87";
       g.fillRect(x0 + 3, sy + sh * 0.7, aw - 6, sh * 0.3);
     }
-    g.fillStyle = "rgba(32,36,44,0.28)";
+    g.fillStyle = "rgba(32,36,44,0.24)";
     g.fillRect(ax + 1, 0, 3, H);
-    g.fillStyle = "#c8b262";
+    g.fillStyle = vibrant ? "#c9b364" : calm ? "#70664a" : "#c8b262";
     g.fillRect(ax - 1.5, 0, 3, H);
   };
   g.filter = "blur(0.7px)";
@@ -402,7 +524,7 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   drawAisle(W);
   g.filter = "none";
 
-  g.fillStyle = "#737a86";
+  g.fillStyle = vibrant ? "#78736c" : calm ? "#3e4551" : "#737a86";
   g.fillRect(0, H - 5, W, 5);
 }
 
@@ -412,11 +534,11 @@ function paintCrowd(...args) {
 
 // Mid-deck LED ribbon board: rich dark base with team-colored geometric bars
 // and generic game-day stadium graphics (zero real team marks or sponsors).
-function paintRibbon(canvas, home, away) {
+function paintRibbon(canvas, home, away, vibrant = false) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  const darkBase = mixHex(home.primary, "#0d1118", 0.72);
+  const darkBase = mixHex(home.primary, "#0d1118", vibrant ? 0.54 : 0.72);
   g.fillStyle = darkBase;
   g.fillRect(0, 0, W, H);
 
@@ -428,7 +550,10 @@ function paintRibbon(canvas, home, away) {
   const pw = W / panels.length;
   for (let i = 0; i < panels.length; i++) {
     const x0 = i * pw;
-    g.fillStyle = i % 2 === 0 ? mixHex(home.primary, "#18202c", 0.22) : mixHex(home.secondary, "#1a202c", 0.62);
+    g.fillStyle =
+      i % 2 === 0
+        ? mixHex(home.primary, "#141d2c", vibrant ? 0.12 : 0.22)
+        : mixHex(home.secondary, "#141c2a", vibrant ? 0.44 : 0.62);
     g.fillRect(x0 + 4, 8, pw - 8, H - 16);
 
     g.fillStyle = home.secondary;
@@ -445,7 +570,7 @@ function paintRibbon(canvas, home, away) {
       g.fill();
     }
 
-    g.fillStyle = "#f2f4f8";
+    g.fillStyle = vibrant ? "#ffffff" : "#f2f4f8";
     g.font = "bold 26px sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
@@ -455,22 +580,22 @@ function paintRibbon(canvas, home, away) {
     g.fillRect(x0, 0, 4, H);
   }
 
-  g.fillStyle = "rgba(0,0,0,0.16)";
+  g.fillStyle = "rgba(0,0,0,0.14)";
   for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
 }
 
 // Mid-deck luxury suite & press-box glass facade: tinted dark-blue/slate
 // windows separated by pale architectural concrete/steel mullions, with warm
 // interior booth/suite lighting that comes alive at dusk and night.
-function paintSuites(canvas, litAmt) {
+function paintSuites(canvas, litAmt, vibrant = false) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  g.fillStyle = "#626b7a";
+  g.fillStyle = vibrant ? "#9b9891" : "#626b7a";
   g.fillRect(0, 0, W, H);
-  g.fillStyle = "#858e9e";
+  g.fillStyle = vibrant ? "#c2bdb4" : "#858e9e";
   g.fillRect(0, 0, W, 11);
-  g.fillStyle = "#454d5b";
+  g.fillStyle = vibrant ? "#6b6965" : "#454d5b";
   g.fillRect(0, H - 9, W, 9);
 
   const bays = 8;
@@ -492,6 +617,10 @@ function paintSuites(canvas, litAmt) {
       wg.addColorStop(0, `rgba(${Math.round(58 + 195 * a)},${Math.round(64 + 152 * a)},${Math.round(78 + 86 * a)},1)`);
       wg.addColorStop(0.35, `rgba(${Math.round(38 + 165 * a)},${Math.round(45 + 122 * a)},${Math.round(60 + 58 * a)},1)`);
       wg.addColorStop(1, `rgba(${Math.round(24 + 85 * a)},${Math.round(30 + 62 * a)},${Math.round(42 + 30 * a)},1)`);
+    } else if (vibrant) {
+      wg.addColorStop(0, "#7ea9d8");
+      wg.addColorStop(0.45, "#466a94");
+      wg.addColorStop(1, "#273d59");
     } else {
       wg.addColorStop(0, "#5c7596");
       wg.addColorStop(0.45, "#33465e");
@@ -505,7 +634,7 @@ function paintSuites(canvas, litAmt) {
       g.fillRect(x0 + 4, y0 + 4, w - 8, 6);
     }
 
-    g.fillStyle = "rgba(215,232,255,0.14)";
+    g.fillStyle = vibrant ? "rgba(225,240,255,0.22)" : "rgba(215,232,255,0.14)";
     g.beginPath();
     g.moveTo(x0, y0);
     g.lineTo(x0 + w * 0.48, y0);
@@ -514,10 +643,10 @@ function paintSuites(canvas, litAmt) {
     g.closePath();
     g.fill();
 
-    g.fillStyle = "#3f4754";
+    g.fillStyle = vibrant ? "#5e646e" : "#3f4754";
     g.fillRect(x0 + w * 0.33, y0, 2, h);
     g.fillRect(x0 + w * 0.67, y0, 2, h);
-    g.fillStyle = "rgba(20,24,32,0.45)";
+    g.fillStyle = "rgba(20,24,32,0.4)";
     g.fillRect(x0, y0 + h * 0.68, w, 4);
   }
 }
@@ -609,12 +738,12 @@ export function boardLines(snap) {
 
 // End-zone stadium videoboard / scoreboard: crisp generic game-day graphics
 // with live down, distance, and yard line (or score/status after kicks).
-function paintBoard(canvas, home, away, snap) {
+function paintBoard(canvas, home, away, snap, vibrant = false) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
 
-  g.fillStyle = "#0b0f17";
+  g.fillStyle = vibrant ? "#0b1322" : "#0b0f17";
   g.fillRect(0, 0, W, H);
 
   g.fillStyle = home.primary;
@@ -627,8 +756,8 @@ function paintBoard(canvas, home, away, snap) {
 
   const drawTeamWing = (x0, w, team, tag) => {
     const bg = g.createLinearGradient(x0, 32, x0, H - 20);
-    bg.addColorStop(0, mixHex(team.primary, "#1a2230", 0.28));
-    bg.addColorStop(1, mixHex(team.primary, "#0a0e16", 0.62));
+    bg.addColorStop(0, mixHex(team.primary, "#1a2230", vibrant ? 0.12 : 0.28));
+    bg.addColorStop(1, mixHex(team.primary, "#0a0e16", vibrant ? 0.48 : 0.62));
     g.fillStyle = bg;
     g.fillRect(x0, 36, w, H - 56);
     g.fillStyle = team.secondary;
@@ -695,6 +824,7 @@ const PLAIN = 1; // Its own color, whatever the light.
 const AS_PAINTED = 2; // And not toned down with the rest of the picture.
 const NO_HAZE = 4;
 const ROOMS = 8; // Lit from inside once the lights are on.
+const CANOPY_GLOW = 16; // Optional neutral emissive on canopy soffit (vibrant first-person).
 const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp"];
 const SURFACES = {
   wall: { picture: "wall" },
@@ -708,6 +838,7 @@ const SURFACES = {
   concrete: { color: 0x7a8391 },
   concreteDark: { color: 0x4b525e },
   steel: { color: 0x6c7585 },
+  canopy: { color: 0x6c7585, light: CANOPY_GLOW },
   steelDark: { color: 0x2f3540 },
   rail: { color: 0xb8c0cc },
   tunnel: { color: 0x0b0e14, light: PLAIN },
@@ -783,9 +914,9 @@ function bowlMaterial(uniforms, clothSteps) {
           vFront = vBack = tint;
         } else {
           vec3 inView = normalize(normalMatrix * normal);
-          vec3 rooms = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0);
-          vFront = tint * lit(inView, normal) + rooms;
-          vBack = tint * lit(-inView, -normal) + rooms;
+          vec3 glow = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0) + ((light & ${CANOPY_GLOW}) != 0 ? uCanopyEmissive : vec3(0.0));
+          vFront = tint * lit(inView, normal) + glow;
+          vBack = tint * lit(-inView, -normal) + glow;
         }
         vAt = uv;
         vLook = vec2(look.y, (light & ${AS_PAINTED}) != 0 ? 1.0 : 0.0);
@@ -1780,6 +1911,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     tint.set(color).multiplyScalar(times).toArray(tints, SURFACE_NAMES.indexOf(surface) * 3);
   };
   for (const [name, s] of Object.entries(SURFACES)) if (s.color !== undefined) setTint(name, s.color);
+  if (vibrant) setTint("post", 0xffd000);
 
   // The flags along the far wall, and a streamer on top of each upright.
   const UPRIGHT_TOP = 3.33 + 11.6;
@@ -1835,7 +1967,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   batch.add(band(path, 52, 38, 52, 40.9, wallTile, 1), "concrete");
   batch.add(band(path, 44.2, 42.3, 44.2, 42.9, wallTile, 1), "concrete");
   // Upper structural steel canopy overhang & exterior concrete skirt
-  batch.add(band(path, 52, 40.9, 44.2, 42.3, wallTile, 1), "steel");
+  batch.add(band(path, 52, 40.9, 44.2, 42.3, wallTile, 1), "canopy");
   batch.add(band(path, 52.1, 0, 52.1, 41.2, wallTile, 1), "concreteDark");
 
   // --- 3D ARCHITECTURAL LANDMARKS ---
@@ -2045,6 +2177,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     uTint: { value: tints },
     uCloth: { value: clothAts },
     uRooms: { value: 0 },
+    uCanopyEmissive: { value: new THREE.Color(0x000000) },
     uAround: { value: null },
     uAroundAmt: { value: new THREE.Vector2() },
     u_wall: { value: wallTex },
@@ -2148,7 +2281,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const pylonsAt = (far) => pylonBoxes.filter((b) => b.y > 50 === far).map(still);
   const farPostShade = castPart(postBox(110), goalpost(true).map((g) => [g, 0]));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, 99.9, 110.1, 0.5), pylonsAt(true));
-  if (!small) castPart(boxAround(benchX(-1) - 0.3, benchX(1) + 0.3, TEAM_AREA.from, TEAM_AREA.to, 0.6), [-1, 1].flatMap((side) => BENCHES.map((b) => still({ x: benchX(side), y: b.y, z: 0.5, sx: 0.42, sy: b.long, sz: 0.05 }))));
+  if (hasSidelines) castPart(boxAround(benchX(-1) - 0.3, benchX(1) + 0.3, TEAM_AREA.from, TEAM_AREA.to, 0.6), [-1, 1].flatMap((side) => BENCHES.map((b) => still({ x: benchX(side), y: b.y, z: 0.5, sx: 0.42, sy: b.long, sz: 0.05 }))));
   const stickShade = castPart(new THREE.Box3(), Object.entries({ back: "back", front: "front", nearFront: "front", marker: "marker", nearMarker: "marker" }).flatMap(([name, kind]) =>
     stickBoxes(kind).filter((b) => b[4]).map(([size, z]) => [new THREE.BoxGeometry(...size).translate(0, 0, z), STICK_SLOTS[name]])));
   castPart(boxAround(-0.2, FIELD_WIDTH + 0.2, -10.1, 0.1, 0.5), pylonsAt(false));
@@ -2189,15 +2322,16 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
 
   // The crowd on its feet, for a cheer: painted a few rows a frame from when
   // the teams are known, and sent to the graphics card then too, so that the
-  // first cheer has nothing to wait for.
-  const [riseCanvas, riseTex] = mkTex(1024, 512, true, bowlAniso);
-  const [upperRiseCanvas, upperRiseTex] = mkTex(1024, 512, true, bowlAniso);
+  // first cheer has nothing to wait for. Pages that never cheer skip both
+  // pictures altogether.
+  const [riseCanvas, riseTex] = cheerCrowd ? mkTex(1024, 512, true, bowlAniso) : [null, null];
+  const [upperRiseCanvas, upperRiseTex] = cheerCrowd ? mkTex(1024, 512, true, bowlAniso) : [null, null];
   const RISE_MS = 0.8;
   let rising = null;
   let risen = false;
   function* paintRise({ home, away }) {
     for (const [canvas, tex, upper, seed0] of [[riseCanvas, riseTex, false, 4242], [upperRiseCanvas, upperRiseTex, true, 9173]]) {
-      yield* crowdPainter(canvas, home, away, { up: true, upper, seed0 });
+      yield* crowdPainter(canvas, home, away, { up: true, upper, seed0, calm: !!calmCrowd, vibrant: !!vibrant });
       tex.needsUpdate = true;
       yield;
       renderer.initTexture(tex);
@@ -2219,7 +2353,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const bk = `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}|${b}` : "0"}`;
     if (bk === boardKey) return;
     boardKey = bk;
-    paintBoard(boardCanvas, teams.home, teams.away, snap);
+    paintBoard(boardCanvas, teams.home, teams.away, snap, !!vibrant);
     boardTex.needsUpdate = true;
   };
 
@@ -2259,15 +2393,15 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       if (tk !== teamKey) {
         teamKey = tk;
         teams = theme;
-        paintFieldWall(wallCanvas, theme.home);
+        paintFieldWall(wallCanvas, theme.home, !!vibrant);
         wallTex.needsUpdate = true;
-        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242 });
+        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242, calm: !!calmCrowd, vibrant: !!vibrant });
         crowdTex.needsUpdate = true;
-        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173 });
+        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173, calm: !!calmCrowd, vibrant: !!vibrant });
         upperTex.needsUpdate = true;
         risen = false;
-        rising = paintRise(theme);
-        paintRibbon(ribbonCanvas, theme.home, theme.away);
+        rising = cheerCrowd ? paintRise(theme) : null;
+        paintRibbon(ribbonCanvas, theme.home, theme.away, !!vibrant);
         ribbonTex.needsUpdate = true;
         setTint("boardTrim", theme.home.primary);
         paintCloth();
@@ -2286,24 +2420,28 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
 
         const isNight = atm.time === "night";
         const isDusk = atm.time === "dusk";
-        setTint("crowd", 0xffffff, atm.crowd);
-        setTint("upper", 0xffffff, isNight ? atm.crowd * 0.94 : atm.crowd);
-        setTint("wall", 0xffffff, isNight ? 0.72 : 1);
+        const tone = crowdTone(atm, !!calmCrowd, !!vibrant);
+        setTint("crowd", 0xffffff, tone.lower);
+        setTint("upper", 0xffffff, tone.upper);
+        setTint("wall", 0xffffff, tone.wall);
         clothDim = Math.min(1, atm.crowd * 1.15);
         paintCloth();
 
-        setTint("concrete", isNight ? 0x454e5d : isDusk ? 0x918b86 : 0x828b99);
-        setTint("steel", isNight ? 0x3b4454 : isDusk ? 0x7b7d85 : 0x717b8a);
-        setTint("rail", isNight ? 0x6c7788 : 0xbec6d2);
+        const sp = stadiumPalette(atm, !!vibrant);
+        setTint("concrete", sp.concrete);
+        setTint("steel", sp.steel);
+        setTint("canopy", sp.canopy);
+        bowlU.uCanopyEmissive.value.setHex(sp.canopyEmissive).multiplyScalar(sp.canopyEmissive ? 0.75 : 0);
+        setTint("rail", sp.rail);
 
-        setTint("ribbon", 0xffffff, isNight ? 0.9 : isDusk ? 0.98 : 0.92);
-        setTint("board", 0xffffff, 0.96);
+        setTint("ribbon", 0xffffff, tone.ribbon);
+        setTint("board", 0xffffff, sp.board);
 
         const suiteLit = isNight ? 0.96 : isDusk ? 0.72 : 0.14;
-        paintSuites(suiteCanvas, suiteLit);
+        paintSuites(suiteCanvas, suiteLit, !!vibrant);
         suiteTex.needsUpdate = true;
         bowlU.uRooms.value = isNight ? 0.85 : isDusk ? 0.45 : 0;
-        setTint("tunnelLamp", isNight ? 0xffd79e : isDusk ? 0xffe4b8 : 0xa3acb8);
+        setTint("tunnelLamp", sp.concourse);
 
         paintLampBank(lampCanvas, isNight ? 1 : isDusk ? 0.55 : 0);
         lampTex.needsUpdate = true;
@@ -2332,7 +2470,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       nearPostShade.on = near;
       blow(wind, now);
       if (rising) rise();
-      const up = risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
+      const up = cheerCrowd && risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
       bowlU.u_crowd.value = up ? riseTex : crowdTex;
       bowlU.u_upper.value = up ? upperRiseTex : upperTex;
       lineU.uNow.value = now;
@@ -2344,7 +2482,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       const key = `${teamKey}|${snap.los}|${snap.togo}|${snap.down}`;
       if (key === snapKey) return;
       snapKey = key;
-      if (teams && !small) setPeople(snap);
+      if (teams && hasSidelines) setPeople(snap);
       const at = chainSpots(snap);
       sticks.back.position.set(at.x, at.back, 0);
       sticks.front.position.set(at.x, at.front, 0);

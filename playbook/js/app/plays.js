@@ -62,8 +62,23 @@ export function wirePlays({ library, show }) {
   let opened = null;
   let lastMerge = "";
   let lastAt = 0;
+  // Active Real Situation play context: { sitId, sitTitle, ownsPlayId, draft } or null in Free Lab.
+  let sitContext = null;
 
   const isOwn = () => library.has(app.playId);
+  const canEditInPlace = () => isOwn() && !sitContext?.draft;
+
+  function situationMap() {
+    const raw = library.setting("situationPlays");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
+  }
+
+  function rememberSituationPlay(sitId, playId) {
+    const map = situationMap();
+    if (playId) map[sitId] = playId;
+    else delete map[sitId];
+    library.saveSetting("situationPlays", map);
+  }
 
   function say(text, { label = "", action = null, ms = NOTE_MS } = {}) {
     clearTimeout(toastTimer);
@@ -134,7 +149,7 @@ export function wirePlays({ library, show }) {
   function syncButtons() {
     dom.undo.disabled = !past.length;
     for (const b of dom.reverts) b.disabled = !app.changed;
-    const own = library.get(app.playId);
+    const own = canEditInPlace() ? library.get(app.playId) : null;
     const starter = own && starters.get(own.from);
     dom.rename.disabled = dom.remove.disabled = !own;
     dom.restore.disabled = !starter || sameDrawing(own.play, starter);
@@ -147,26 +162,34 @@ export function wirePlays({ library, show }) {
     // With no storage at all there is nothing to lose until the first change.
     setHidden(dom.warning, !trouble || (status === "blocked" && !library.list().length));
     if (trouble) setText(dom.warning, trouble);
-    setText(dom.saved, !isOwn() ? "" : trouble ? "Not saved" : status === "saving" ? "Saving" : "Saved");
+    setText(dom.saved, !canEditInPlace() ? "" : trouble ? "Not saved" : status === "saving" ? "Saving" : "Saved");
     dom.saved.classList.toggle("is-trouble", !!trouble);
   }
 
   // Everything needed to put a play back exactly as it is now.
-  const snapshot = () => ({ id: app.playId, spec: clonePlay(app.spec), changed: app.changed, entry: library.get(app.playId), drawing: app.drawing });
+  const snapshot = () => ({
+    id: app.playId,
+    spec: clonePlay(app.spec),
+    changed: app.changed,
+    entry: canEditInPlace() ? library.get(app.playId) : null,
+    drawing: app.drawing,
+    sitDraft: !!sitContext?.draft,
+  });
 
   // `gone` is what Undo can still bring back once this play is open.
-  function open(ids, gone = []) {
+  function open(ids, gone = [], { remember = !sitContext } = {}) {
     const id = ids.find((i) => library.has(i) || starters.has(i));
     const source = library.get(id)?.play || starters.get(id) || starters.values().next().value;
     app.playId = source.id;
     app.spec = clonePlay(source);
     app.changed = false;
     app.drawing = null;
+    if (sitContext) sitContext.draft = source.id !== sitContext.ownsPlayId;
     current = opened = snapshot();
     past.length = future.length = 0;
     past.push(...gone);
     lastMerge = "";
-    library.rememberPlay(source.id);
+    if (remember) library.rememberPlay(source.id);
     renderList();
     syncButtons();
     show({ opened: true });
@@ -185,15 +208,28 @@ export function wirePlays({ library, show }) {
   }
 
   // Saves the play on screen. The first change to a starter makes a copy of it
-  // and leaves the starter as it was. `merge` names a run of small changes, such
-  // as typing a name, that one Undo takes back together.
+  // and leaves the starter as it was. In a Real Situation, the first change to
+  // a draft copy saves a separate play named for the moment so the Free Lab
+  // play is never overwritten. `merge` names a run of small changes, such as
+  // typing a name, that one Undo takes back together.
   function commit({ renamed = false, merge = "", note = "" } = {}) {
     app.changed = true;
     let said = note;
-    if (isOwn()) {
+    if (canEditInPlace()) {
       library.update(app.playId, app.spec);
       const option = [...dom.select.options].find((o) => o.value === app.playId);
       if (option) setText(option, app.spec.name);
+    } else if (sitContext) {
+      const from = starters.has(app.playId) ? app.playId : library.get(app.playId)?.from || null;
+      if (!renamed) app.spec.name = uniqueName(sitContext.sitTitle, library.names());
+      const entry = library.add(app.spec, { from, named: renamed });
+      app.playId = app.spec.id = entry.id;
+      sitContext.ownsPlayId = entry.id;
+      sitContext.draft = false;
+      rememberSituationPlay(sitContext.sitId, entry.id);
+      renderList();
+      if (!renamed) setValue(dom.name, app.spec.name);
+      said = `${note} Saved as "${app.spec.name}". Your Free Lab play is unchanged.`.trim();
     } else {
       const from = app.playId;
       if (!renamed) app.spec.name = uniqueName(`My ${app.spec.name}`, library.names());
@@ -214,17 +250,31 @@ export function wirePlays({ library, show }) {
   // starter takes the copy it made off the list, and going forward returns it.
   function goTo(to) {
     if (to.id === app.playId) {
-      if (isOwn()) library.update(to.id, to.spec);
+      if (canEditInPlace()) library.update(to.id, to.spec);
     } else {
-      if (isOwn()) library.remove(app.playId);
-      if (to.entry) library.restore({ ...to.entry, play: clonePlay(to.spec) });
+      if (canEditInPlace()) {
+        const removing = app.playId;
+        library.remove(removing);
+        if (sitContext && sitContext.ownsPlayId === removing) {
+          sitContext.ownsPlayId = null;
+          rememberSituationPlay(sitContext.sitId, null);
+        }
+      }
+      if (to.entry) {
+        library.restore({ ...to.entry, play: clonePlay(to.spec) });
+        if (sitContext && !to.sitDraft) {
+          sitContext.ownsPlayId = to.id;
+          rememberSituationPlay(sitContext.sitId, to.id);
+        }
+      }
     }
     app.playId = to.id;
     app.spec = clonePlay(to.spec);
     app.changed = to.changed;
+    if (sitContext) sitContext.draft = !!to.sitDraft;
     current = to;
     lastMerge = "";
-    library.rememberPlay(to.id);
+    if (!sitContext) library.rememberPlay(to.id);
     renderList();
     syncButtons();
     show({ drawing: to.drawing });
@@ -322,16 +372,18 @@ export function wirePlays({ library, show }) {
   function revert() {
     if (!app.changed) return;
     const { id, spec } = app.playId === opened.id ? opened : app;
-    const to = id === opened.id ? opened : { ...opened, id: app.playId, spec: { ...clonePlay(opened.spec), id: app.playId, name: spec.name }, entry: library.get(app.playId) };
+    const to = id === opened.id
+      ? opened
+      : { ...opened, id: app.playId, spec: { ...clonePlay(opened.spec), id: app.playId, name: spec.name }, entry: library.get(app.playId), sitDraft: false };
     goToNew(to, "Back to how this play was when you opened it.");
   }
 
   function restoreStarter() {
-    const own = library.get(app.playId);
+    const own = canEditInPlace() ? library.get(app.playId) : null;
     const starter = own && starters.get(own.from);
     if (!starter) return;
     const spec = { ...clonePlay(starter), id: own.id, name: own.play.name };
-    goToNew({ id: own.id, spec, changed: true, entry: own }, `"${own.play.name}" is the original "${starter.name}" again.`);
+    goToNew({ id: own.id, spec, changed: true, entry: own, sitDraft: false }, `"${own.play.name}" is the original "${starter.name}" again.`);
   }
 
   // The play on screen has another id or name from here on, and so does
@@ -426,12 +478,21 @@ export function wirePlays({ library, show }) {
 
   function addOwn(play, from = null) {
     const entry = library.add(play, { from });
+    if (sitContext) {
+      sitContext.ownsPlayId = entry.id;
+      sitContext.draft = false;
+      rememberSituationPlay(sitContext.sitId, entry.id);
+    }
     open([entry.id], goneSteps());
     library.flush();
   }
 
   function newPlay() {
     const names = library.names();
+    if (sitContext) {
+      addOwn(createBlankPlay({ name: uniqueName(sitContext.sitTitle, names) }));
+      return;
+    }
     let n = 1;
     while (names.has(`My Play ${n}`)) n += 1;
     addOwn(createBlankPlay({ name: `My Play ${n}` }));
@@ -445,11 +506,15 @@ export function wirePlays({ library, show }) {
   }
 
   function removePlay() {
-    if (!isOwn()) return;
+    if (!canEditInPlace()) return;
     const list = library.list();
     const i = list.findIndex((e) => e.id === app.playId);
     const next = list[i + 1] || list[i - 1];
     const entry = library.remove(app.playId);
+    if (sitContext && sitContext.ownsPlayId === entry.id) {
+      sitContext.ownsPlayId = null;
+      rememberSituationPlay(sitContext.sitId, null);
+    }
     library.flush();
     if (library.has(entry.id)) return open([entry.id]);
     open([next?.id, entry.from], goneSteps());
@@ -547,6 +612,76 @@ export function wirePlays({ library, show }) {
     else if (library.newer) say("Some of your plays were saved by a newer version of this page. Reload to see them.", { ms: UNDO_MS });
   }
 
+  function captureSession() {
+    library.flush();
+    const copyStep = (s) => (s.gone ? { gone: s.gone } : { ...s, spec: clonePlay(s.spec), drawing: s.drawing && { ...s.drawing } });
+    return {
+      playId: app.playId,
+      spec: clonePlay(app.spec),
+      changed: app.changed,
+      drawing: app.drawing && { ...app.drawing },
+      selectedId: app.selectedId,
+      past: past.map(copyStep),
+      future: future.map(copyStep),
+      current: current && copyStep(current),
+      opened: opened && copyStep(opened),
+      lastMerge,
+      lastAt,
+    };
+  }
+
+  function enterSituationPlay({ sitId, sitTitle, basePlayId, baseSpec }) {
+    library.flush();
+    const savedId = situationMap()[sitId];
+    if (savedId && library.has(savedId)) {
+      sitContext = { sitId, sitTitle, ownsPlayId: savedId, draft: false };
+      open([savedId], [], { remember: false });
+      return;
+    }
+    sitContext = { sitId, sitTitle, ownsPlayId: null, draft: true };
+    const fallback = starters.get(basePlayId) || starters.values().next().value;
+    const source = baseSpec ? clonePlay(baseSpec) : clonePlay(fallback);
+    app.playId = basePlayId && (library.has(basePlayId) || starters.has(basePlayId)) ? basePlayId : fallback.id;
+    app.spec = source;
+    app.changed = false;
+    app.drawing = null;
+    current = opened = snapshot();
+    past.length = future.length = 0;
+    lastMerge = "";
+    renderList();
+    syncButtons();
+    show({ opened: true });
+  }
+
+  function restoreSession(saved) {
+    library.flush();
+    sitContext = null;
+    if (!saved) return;
+    const copyStep = (s) => (s.gone ? { gone: s.gone } : { ...s, spec: clonePlay(s.spec), drawing: s.drawing && { ...s.drawing } });
+    const exists = library.has(saved.playId) || starters.has(saved.playId);
+    if (!exists) {
+      open(library.lastPlays());
+      return;
+    }
+    app.playId = saved.playId;
+    app.spec = clonePlay(library.get(saved.playId)?.play || saved.spec);
+    app.changed = saved.changed;
+    app.drawing = saved.drawing && { ...saved.drawing };
+    app.selectedId = saved.selectedId;
+    past.length = 0;
+    past.push(...saved.past.map(copyStep));
+    future.length = 0;
+    future.push(...saved.future.map(copyStep));
+    current = saved.current && copyStep(saved.current);
+    opened = saved.opened && copyStep(saved.opened);
+    lastMerge = saved.lastMerge;
+    lastAt = saved.lastAt;
+    library.rememberPlay(app.playId);
+    renderList();
+    syncButtons();
+    show({ drawing: app.drawing });
+  }
+
   // Closes whatever is open over the board. Returns false when nothing was.
   function dismiss() {
     if (dom.menu.hidden) return false;
@@ -555,5 +690,22 @@ export function wirePlays({ library, show }) {
     return true;
   }
 
-  return { start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
+  return {
+    start,
+    commit,
+    undo,
+    redo,
+    say,
+    sayAndKeep,
+    clearNote,
+    dismiss,
+    renderStatus,
+    sync,
+    wake,
+    takeOutside,
+    takeClash,
+    captureSession,
+    enterSituationPlay,
+    restoreSession,
+  };
 }

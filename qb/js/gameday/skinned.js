@@ -29,9 +29,9 @@ export const SHADOW_LAYER = 1;
 // enough that nothing of it is seen, and not zero, so its normals stay real.
 const NO_HEAD = 0.001;
 
-export async function loadModel(url) {
+export async function loadModel(url, opts) {
   const t0 = performance.now();
-  const res = await fetch(url);
+  const res = await (opts ? fetch(url, opts) : fetch(url));
   if (!res.ok) throw new Error(`player model: ${res.status}`);
   const model = parseModel(await res.arrayBuffer());
   model.ms = performance.now() - t0;

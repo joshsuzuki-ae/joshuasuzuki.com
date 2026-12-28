@@ -22,11 +22,12 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
 
 async function load() {
-  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify] = await Promise.all([
+  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify, firstSnaps] = await Promise.all([
     ...["gameday/skinned.js", "gameday/captured.js", "gameday/rig.js", "gameday/motion.js", "sim/engine.js", "sim/knobs.js", "gameday/vendor/three.module.min.js", "gameday/scene.js", "gameday/policy.js", "gameday/world.js"].map(js),
     import(pathToFileURL(path.join(__dirname, "qb-mocap", "simplify.mjs")).href),
+    import(pathToFileURL(path.join(__dirname, "qb-sim", "build-first-snaps.mjs")).href),
   ]);
-  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify };
+  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify, firstSnaps };
 }
 
 const snapSetup = (m) => ({ seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
@@ -9534,8 +9535,11 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
   //    at every scale (down hand on turf, center hand on ball, centerSpot unchanged),
   //    two-point stances hold forward reach to 1.25 at 1.75 while keeping height & build,
   //    and 1.25 -> 1.30 moves smoothly (<= 0.02 yd beyond size ratio, <= 2 deg pitch).
-  const rawDaily = JSON.parse(fs.readFileSync(path.join(root, "data", "first-snaps", "2026-12-28.json"), "utf8"));
-  const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, unpack(rawDaily.books.shanahan).scenarios[0]);
+  const snapFile = path.join(root, "data", "first-snaps", "2026-12-28.json");
+  const dailyDay = fs.existsSync(snapFile)
+    ? unpack(JSON.parse(fs.readFileSync(snapFile, "utf8")).books.shanahan)
+    : m.firstSnaps.drawFirst("2026-12-28", "shanahan");
+  const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, dailyDay.scenarios[0]);
   const sPre = m.engine.createSnap(dailySetup);
   m.engine.command(sPre, { type: "set" });
   m.engine.step(sPre, DT);
@@ -9708,3 +9712,216 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
   }
   assert.ok(engHandPairs > 100 && engHandHits / engHandPairs >= 0.85, `engaged blocker hand contact at 1.75x dropped to ${engHandHits}/${engHandPairs}`);
 });
+
+test("player asset loader: hanging player.bin or mocap.bin retries only the missing file, never auto-retries, and settles on slow arrival", async () => {
+  const { scene } = await load();
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 15));
+
+  // Case 1: mocap.bin arrives, player.bin hangs -> retry() aborts only player.bin and re-fetches only player.bin with cache: "no-store".
+  const clipCalls = [];
+  const modelCalls = [];
+  const clipReq = deferred();
+  const modelReq1 = deferred();
+  const modelReq2 = deferred();
+  let appliedClips = 0;
+  let appliedModels = 0;
+  const assets = scene.createPlayerAssets({
+    fetchClips: (opts) => {
+      clipCalls.push(opts);
+      return clipReq.promise;
+    },
+    fetchModel: (opts) => {
+      modelCalls.push(opts);
+      return modelCalls.length === 1 ? modelReq1.promise : modelReq2.promise;
+    },
+    onClips: () => appliedClips++,
+    onModel: () => appliedModels++,
+    onError: () => {},
+  });
+
+  clipReq.resolve({ bytes: 1000 });
+  await flush();
+  assert.equal(clipCalls.length, 1);
+  assert.equal(modelCalls.length, 1);
+  assert.equal(appliedClips, 1);
+  assert.equal(appliedModels, 0);
+  assert.equal(assets.loading.ready, false);
+  assert.equal(assets.loading.error, "");
+  assert.equal(modelCalls[0].signal.aborted, false);
+
+  // Waiting does not trigger any automatic retry.
+  await flush();
+  assert.equal(clipCalls.length, 1);
+  assert.equal(modelCalls.length, 1);
+
+  assets.retry();
+  assert.equal(modelCalls[0].signal.aborted, true, "retry aborts the hung player.bin request");
+  await flush();
+  assert.equal(clipCalls.length, 1, "retry does not re-fetch mocap.bin once loaded");
+  assert.equal(modelCalls.length, 2, "retry asks once more for missing player.bin");
+  assert.equal(modelCalls[1].cache, "no-store");
+  assert.equal(assets.loading.ready, false);
+
+  // Late rejection from the aborted first attempt is ignored.
+  modelReq1.reject(new Error("aborted"));
+  await flush();
+  assert.equal(assets.loading.ready, false);
+  assert.equal(assets.loading.error, "");
+
+  modelReq2.resolve({ bytes: 2500 });
+  await flush();
+  assert.equal(appliedModels, 1);
+  assert.equal(assets.loading.ready, true);
+  assert.equal(assets.loading.error, "");
+  assert.equal(assets.loading.bytes, 3500);
+
+  // Case 2: player.bin arrives, mocap.bin hangs -> slow arrival settles without retry, and a separate mocap hang retries only mocap.bin.
+  const slowClips = deferred();
+  const fastModel = deferred();
+  let slowClipApplied = 0;
+  const slowAssets = scene.createPlayerAssets({
+    fetchClips: () => slowClips.promise,
+    fetchModel: () => fastModel.promise,
+    onClips: () => slowClipApplied++,
+    onModel: () => {},
+    onError: () => {},
+  });
+  fastModel.resolve({ bytes: 2000 });
+  await flush();
+  assert.equal(slowAssets.loading.ready, false);
+  slowClips.resolve({ bytes: 800 });
+  await flush();
+  assert.equal(slowClipApplied, 1);
+  assert.equal(slowAssets.loading.ready, true);
+  assert.equal(slowAssets.loading.error, "");
+  assert.equal(slowAssets.loading.bytes, 2800);
+
+  const mocapCalls = [];
+  const playerCalls = [];
+  const m1 = deferred();
+  const m2 = deferred();
+  const p1 = deferred();
+  const mocapHang = scene.createPlayerAssets({
+    fetchClips: (opts) => {
+      mocapCalls.push(opts);
+      return mocapCalls.length === 1 ? m1.promise : m2.promise;
+    },
+    fetchModel: (opts) => {
+      playerCalls.push(opts);
+      return p1.promise;
+    },
+    onClips: () => {},
+    onModel: () => {},
+    onError: () => {},
+  });
+  p1.resolve({ bytes: 2000 });
+  await flush();
+  mocapHang.retry();
+  await flush();
+  assert.equal(playerCalls.length, 1, "retry does not re-fetch player.bin once loaded");
+  assert.equal(mocapCalls.length, 2, "retry asks once more for missing mocap.bin");
+  assert.equal(mocapCalls[0].signal.aborted, true);
+  assert.equal(mocapCalls[1].cache, "no-store");
+  m2.resolve({ bytes: 900 });
+  await flush();
+  assert.equal(mocapHang.loading.ready, true);
+  assert.equal(mocapHang.loading.error, "");
+});
+
+test("player asset loader: 403, 500, and dropped-connection failures do not auto-retry and recover on manual retry", async () => {
+  const { scene, skinned, captured } = await load();
+  const flush = () => new Promise((r) => setTimeout(r, 15));
+
+  // Verify loadModel and loadClips forward fetch opts and surface 403, 500, and dropped connections.
+  const prevFetch = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (url, opts) => {
+      seen.push({ url, opts });
+      if (url.includes("403")) return { ok: false, status: 403 };
+      if (url.includes("500")) return { ok: false, status: 500 };
+      throw new TypeError("Failed to fetch");
+    };
+    const ctrl = new AbortController();
+    await assert.rejects(() => skinned.loadModel("https://local/403/player.bin", { signal: ctrl.signal, cache: "no-store" }), /player model: 403/);
+    await assert.rejects(() => captured.loadClips("https://local/500/mocap.bin", { signal: ctrl.signal, cache: "no-store" }), /motion clips: 500/);
+    await assert.rejects(() => skinned.loadModel("https://local/drop/player.bin", { signal: ctrl.signal }), /Failed to fetch/);
+    assert.equal(seen[0].opts.cache, "no-store");
+    assert.equal(seen[0].opts.signal, ctrl.signal);
+    assert.equal(seen[1].opts.cache, "no-store");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Test 403 -> 500 -> dropped connection -> 200 recovery with zero automatic retries and no re-fetch of loaded sibling.
+  const clipCalls = [];
+  const modelCalls = [];
+  const failures = [
+    new Error("player model: 403"),
+    new Error("player model: 500"),
+    new TypeError("Failed to fetch"),
+  ];
+  let appliedModels = 0;
+  const assets = scene.createPlayerAssets({
+    fetchClips: async (opts) => {
+      clipCalls.push(opts);
+      return { bytes: 1200 };
+    },
+    fetchModel: async (opts) => {
+      modelCalls.push(opts);
+      const err = failures.shift();
+      if (err) throw err;
+      return { bytes: 3400 };
+    },
+    onClips: () => {},
+    onModel: () => appliedModels++,
+    onError: () => {},
+  });
+
+  await flush();
+  assert.equal(clipCalls.length, 1);
+  assert.equal(modelCalls.length, 1);
+  assert.equal(assets.loading.ready, true);
+  assert.equal(assets.loading.error, "player model: 403");
+
+  // Confirm no automatic retry loop runs while idle.
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(modelCalls.length, 1, "no automatic retry after 403");
+
+  // Manual retry hits 500 -> single fetch, no auto-retry, sibling untouched.
+  assets.retry();
+  assert.equal(assets.loading.ready, false);
+  assert.equal(assets.loading.error, "");
+  await flush();
+  assert.equal(clipCalls.length, 1);
+  assert.equal(modelCalls.length, 2);
+  assert.equal(modelCalls[1].cache, "no-store");
+  assert.equal(assets.loading.ready, true);
+  assert.equal(assets.loading.error, "player model: 500");
+
+  // Manual retry hits dropped connection -> single fetch, no auto-retry.
+  assets.retry();
+  await flush();
+  assert.equal(modelCalls.length, 3);
+  assert.equal(assets.loading.ready, true);
+  assert.equal(assets.loading.error, "Failed to fetch");
+
+  // Manual retry succeeds -> clears error, applies model, never re-fetches clips.
+  assets.retry();
+  await flush();
+  assert.equal(clipCalls.length, 1);
+  assert.equal(modelCalls.length, 4);
+  assert.equal(appliedModels, 1);
+  assert.equal(assets.loading.ready, true);
+  assert.equal(assets.loading.error, "");
+  assert.equal(assets.loading.bytes, 4600);
+});
+

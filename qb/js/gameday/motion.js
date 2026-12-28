@@ -50,7 +50,7 @@ export function momentOf(state, tape) {
   m.t = t;
   m.phase = phase;
   m.ball = Object.create(state.ball);
-  m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.result && state.result.kind === "incomplete" ? "dead" : "carried";
+  m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.incompleteTail || (state.result && state.result.kind === "incomplete") ? "dead" : "carried";
   m.carrier = phase === "yac" || phase === "dead" ? state.carrier : null;
   // Called for and not yet thrown.
   m.throwQueue = phase === "live" && ti && ti.targetId && t >= (ti.commandT ?? ti.t) && t < ti.t ? { id: ti.targetId, t0: ti.commandT ?? ti.t } : null;
@@ -5708,6 +5708,12 @@ export function createMotion() {
         // turn his back on it, he goes the long way.
         const behind = angleDiff(looks, r.face + Math.PI);
         if (behind * swing > 0 && Math.abs(behind) < Math.abs(swing)) swing -= Math.sign(swing) * Math.PI * 2;
+      } else if (st.phase === "presnap" && !on && Math.abs(swing) > 2.1 && st.motion && (st.motion.id === p.id || st.motion.followerId === p.id)) {
+        const los = p.side === "O" ? Math.PI / 2 : -Math.PI / 2;
+        const behind = angleDiff(los, r.face + Math.PI);
+        if (Math.abs(behind) > 0.05 && Math.abs(angleDiff(los, r.face)) > 0.25 && behind * swing > 0 && Math.abs(behind) < Math.abs(swing)) {
+          swing -= Math.sign(swing) * Math.PI * 2;
+        }
       }
       // (A man going down turns while he is still up: once his head is a
       // yard from his feet it would be whipped round.)

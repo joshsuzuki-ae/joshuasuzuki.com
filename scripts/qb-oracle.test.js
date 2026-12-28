@@ -124,3 +124,29 @@ test("oracle: a Daily whose worker never answers is drawn in the page when asked
     globalThis.Worker = had;
   }
 });
+
+test("oracle: drawHere finishes pending and later keys inline too when the daily, key, and line-key workers never answer", async () => {
+  const had = globalThis.Worker;
+  const silent = deafWorkers();
+  globalThis.Worker = silent.Worker;
+  try {
+    const oracle = createOracle();
+    const got = together(oracle);
+    const pendingLine = oracle.analyze(expected.setup, { latestOnly: true });
+    assert.deepEqual(silent.made.map((w) => w.asked.map((m) => m.type)), [["daily"], ["analyze"], ["analyze"]]);
+    oracle.drawHere();
+    const { daily, key, first } = await got;
+    assert.deepStrictEqual(structuredClone(daily), expected.daily);
+    assert.deepStrictEqual(structuredClone(key), expected.key);
+    assert.deepStrictEqual(structuredClone(await pendingLine), expected.key, "pending line key runs inline");
+    assert.deepStrictEqual(structuredClone(first), drawFirst(DAY, BOOK));
+    const again = await oracle.analyze(expected.setup);
+    const line = await oracle.analyze(expected.setup, { latestOnly: true });
+    assert.deepStrictEqual(structuredClone(again), expected.key, "later keys run inline");
+    assert.deepStrictEqual(structuredClone(line), expected.key, "later line keys run inline too");
+    assert.equal(silent.made.length, 3, "no fresh broken worker is spawned after drawHere");
+    assert.deepEqual(silent.made.map((w) => w.asked.length), [1, 1, 1], "nothing more is asked of the silent workers");
+  } finally {
+    globalThis.Worker = had;
+  }
+});

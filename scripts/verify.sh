@@ -17,7 +17,7 @@ fi
 #   QB_SUITES=skip          everything but the heavy suites: the syntax
 #                           check, the site's and RosterLab's tests, QB1's
 #                           small suites (state dice, the simulation's math,
-#                           audio), the ESPN connector
+#                           audio, first person), the ESPN connector
 #   QB_SUITES=sim           only the simulation suite, in its four shards,
 #                           and the concept keys' test (QB_SIM_SHARDS takes
 #                           some of the shards: CI runs each in a job of its
@@ -142,6 +142,7 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-app.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-random-plays.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-page.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-situations.test.js
 fi
 
 if wants sim; then
@@ -180,6 +181,7 @@ fi
 
 if wants rest; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp.test.js
 fi
 
 run_flow_shard() {
@@ -196,6 +198,7 @@ run_flow_shard() {
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-end-zone-scoring.test.js
       ;;
   esac
 }

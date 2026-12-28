@@ -69,9 +69,9 @@ const smooth = (a, b, x) => {
 };
 const angleDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-export async function loadClips(url) {
+export async function loadClips(url, opts) {
   const t0 = performance.now();
-  const res = await fetch(url);
+  const res = await (opts ? fetch(url, opts) : fetch(url));
   if (!res.ok) throw new Error(`motion clips: ${res.status}`);
   const lib = parseClips(await res.arrayBuffer());
   lib.ms = performance.now() - t0;

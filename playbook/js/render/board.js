@@ -16,7 +16,10 @@ const NO_DASH = [];
 const PEN_DASH = [6, 6];
 const NO_MARKS = { selectedId: null, vertex: null, armed: null, pitching: false, pitch: null, asLast: true };
 
-export function createBoard(canvas, { ballX, los, togo }) {
+export function createBoard(canvas, spot) {
+  let ballX = spot.ballX;
+  let los = spot.los;
+  let togo = spot.togo;
   const vp = createViewport(los);
   const top = canvas.getContext("2d", { alpha: false });
   const back = document.createElement("canvas").getContext("2d", { alpha: false });
@@ -305,6 +308,17 @@ export function createBoard(canvas, { ballX, los, togo }) {
       vp.cam = 0;
       stale.back = stale.tokens = true;
       linksOf = null;
+    },
+    setSpot(next) {
+      if (next.ballX === ballX && next.los === los && next.togo === togo) return;
+      ballX = next.ballX;
+      los = next.los;
+      togo = next.togo;
+      vp.cam = 0;
+      fitViewport(vp, vp.W, vp.H, los);
+      tokens.reset(vp, dpr);
+      stale.back = stale.tokens = true;
+      defenseOf = linksOf = readsOf = null;
     },
     routeStart(spec, player) {
       const motion = motionOf(spec, player.id);

@@ -11,16 +11,18 @@ export function createViewport(los) {
 
 export function fitViewport(vp, W, H, los) {
   const margin = W < 600 ? 0.6 : 3.2;
-  const span = YARDS_BACK + YARDS_AHEAD;
+  const ahead = los + YARDS_AHEAD > 109 ? Math.max(11.5, 110.5 - los) : YARDS_AHEAD;
+  const span = YARDS_BACK + ahead;
   vp.W = Math.max(1, W);
   vp.H = Math.max(1, H);
   vp.los = los;
   vp.scale = Math.min(vp.W / (FIELD_WIDTH + margin), vp.H / span);
   // A tall screen shows more grass instead of empty bands above and below.
   const extra = Math.max(0, vp.H / vp.scale - span);
-  const back = Math.min(3, extra * 0.3);
-  vp.yMin = los - YARDS_BACK - back;
-  vp.yMax = Math.min(109, los + YARDS_AHEAD + extra - back);
+  const maxTop = los + YARDS_AHEAD > 109 ? 110.5 : 109;
+  const back = los + YARDS_AHEAD > 109 ? Math.min(extra, Math.max(3, extra * 0.85)) : Math.min(3, extra * 0.3);
+  vp.yMin = Math.max(-10, los - YARDS_BACK - back);
+  vp.yMax = Math.min(maxTop, los + ahead + extra - back);
   vp.ox = (vp.W - FIELD_WIDTH * vp.scale) * 0.5;
   vp.oy = (vp.H - (vp.yMax - vp.yMin) * vp.scale) * 0.5;
   return vp;

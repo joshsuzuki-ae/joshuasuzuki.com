@@ -85,7 +85,7 @@ export function createOracle() {
   let keys;
   let lineKeys = null;
   const keyChannel = () => {
-    if (keys === undefined) keys = draws ? spawn() : null;
+    if (keys === undefined) keys = draws && draws.alive ? spawn() : null;
     return keys && keys.alive ? keys : draws && draws.alive ? draws : null;
   };
   const cancelLine = () => {
@@ -96,7 +96,7 @@ export function createOracle() {
   };
   const callLatest = (msg) =>
     new Promise((resolve) => {
-      if (!draws) return inline(msg, resolve);
+      if (!draws || !draws.alive) return inline(msg, resolve);
       cancelLine();
       if (!lineKeys || !lineKeys.alive) lineKeys = spawn();
       if (lineKeys && lineKeys.alive) lineKeys.send(msg, resolve);
@@ -118,7 +118,11 @@ export function createOracle() {
     replace: (game, index, snapOptions) => call({ type: "replace", knobs: game.knobs, options: stripPrebuilt(game.options), scenarios: game.scenarios.map(plain), weather: game.weather, index, snapOptions }).then((r) => r.scenario),
     // Resolves with the whole Daily; `onFirst` gets its first snap as soon as it's built.
     daily: (knobs, options, { onFirst } = {}) => call({ type: "daily", knobs, options }, onFirst).then((r) => r.daily),
-    // The Dailies still to come are drawn here too: for one that is long overdue.
-    drawHere: () => draws && draws.giveUp(),
+    // The Dailies and keys still to come are worked out here too: for one that is long overdue.
+    drawHere: () => {
+      if (draws) draws.giveUp();
+      if (keys) keys.giveUp();
+      if (lineKeys) lineKeys.giveUp();
+    },
   };
 }

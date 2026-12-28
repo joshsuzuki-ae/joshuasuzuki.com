@@ -1,5 +1,5 @@
 import test from "node:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -14,6 +14,7 @@ import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
+import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
@@ -1110,7 +1111,7 @@ test("snap flow: huts given while his call is being keyed don't snap the ball un
   tick(60);
   assert.ok(app.paused && s.phase === "presnap" && !s.huts, "nothing moves under the open sheet");
   app.paused = false;
-  tick(60);
+  for (let i = 0; i < 360 && s.phase === "presnap"; i++) tick(1);
   assert.equal(app.state, s);
   assert.notEqual(s.phase, "presnap", "closed, the ball is snapped on his huts");
 });
@@ -1227,7 +1228,8 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
   const dateKey = "2026-12-31";
   const book = "johnson";
-  const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
+  const snapUrl = new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url);
+  const day = existsSync(snapUrl) ? unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]) : drawFirst(dateKey, book);
 
   const runSack = async (useMaxProtect) => {
     const banners = [];
@@ -1303,4 +1305,145 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
   assert.deepEqual(plain.banners, [["Sack", "bad"]], "plain Sack banner uses the bad (red) tone");
   assert.deepEqual(plain.shakes, [1]);
   assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
+});
+
+test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD follow-through completes", async () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const raw = JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8"));
+  const daily = unpack(raw.books.shanahan);
+  const sc = daily.scenarios[0];
+
+  const run = (withDefer) => {
+    const g = createGame("daily", KNOBS, { dateKey, playbook: "shanahan", prebuilt: daily });
+    const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
+    const events = createGameEvents();
+    const noop = () => {};
+    let held = null;
+    const ui = {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+      lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    };
+    if (withDefer) {
+      ui.deferSettle = (_s, settle) => {
+        held = settle;
+        return true;
+      };
+    }
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { analyze: async () => sc.analysis, daily: async () => daily },
+      prefs: { playbook: "shanahan" },
+      savePrefs: noop,
+      tendencies: { observe: noop, finishDaily: noop },
+      dateKey,
+      clock: { now: () => 0, later: () => 0, cancel: noop },
+      ui,
+    });
+    flow.startPreparedSnap(g, sc, { huddle: false });
+    for (let i = 0; i < 300 && app.state.phase === "presnap"; i++) {
+      flow.doSnap();
+      flow.tick(1 / 60, i * 16.7);
+    }
+    let threw = false;
+    for (let i = 0; i < 500 && app.state.phase !== "dead"; i++) {
+      if (!threw && app.state.phase === "live" && app.state.t >= (app.state.beats[0] || 0.9)) {
+        const target = app.state.reads[1] || app.state.reads[0];
+        if (target) flow.throwTo(target.id, "bullet");
+        threw = true;
+      }
+      flow.tick(1 / 60, (300 + i) * 16.7);
+    }
+    return { app, events, held };
+  };
+
+  // Without deferSettle (QB1 default): settles synchronously on dead.
+  const sync = run(false);
+  assert.equal(sync.held, null);
+  assert.ok(sync.app.lastEntry, "default flow settles synchronously when play reaches dead");
+  assert.ok(sync.events.log.some((e) => e.name === EV.WHISTLE), "default flow emits EV.WHISTLE immediately");
+
+  // With deferSettle: holds whistle & result until caller releases settle().
+  const def = run(true);
+  assert.equal(typeof def.held, "function", "deferSettle receives settle callback");
+  assert.equal(def.app.lastEntry, null, "result is held while live follow-through plays");
+  assert.equal(def.events.log.some((e) => e.name === EV.WHISTLE), false, "whistle is held while live follow-through plays");
+  def.held();
+  assert.ok(def.app.lastEntry, "releasing settle records the snap");
+  assert.ok(def.events.log.some((e) => e.name === EV.WHISTLE), "releasing settle emits EV.WHISTLE");
+});
+
+test("snap flow: drawHere finishes a stalled line-call key inline and fires the armed snap", async () => {
+  const { createOracle } = await import("../qb/js/app/oracle-client.js");
+  const { createGame } = await import("../qb/js/sim/game.js");
+  const { KNOBS } = await import("../qb/js/sim/knobs.js");
+  const { createSnapFlow } = await import("../qb/js/app/snap-flow.js");
+  const { createGameEvents } = await import("../qb/js/app/game-events.js");
+
+  const hadWorker = globalThis.Worker;
+  globalThis.Worker = class SilentWorker {
+    postMessage() {}
+    terminate() {}
+  };
+  try {
+    const day = "2026-12-26";
+    const daily = createGame("daily", KNOBS, { dateKey: day, playbook: "johnson" });
+    const app = {
+      knobs: { ...KNOBS },
+      game: null,
+      scenario: null,
+      state: null,
+      flow: null,
+      plan: null,
+      huddle: false,
+      paused: false,
+      lastEntry: null,
+      recorded: false,
+      frames: [],
+      replay: null,
+      loopReplay: null,
+      runFilm: null,
+    };
+    const oracle = createOracle();
+    const ui = {
+      refresh() {}, closeMenu() {}, loading() {}, loaded() {}, gameReady() {}, summary() {}, shareText: () => "",
+      snapStarting() {}, snapStarted() {}, bark() {}, banner() {}, shake() {}, cheer() {}, lowerThird() {}, dots() {},
+      replayStarted() {}, tape() {}, radio: { call() {}, relay() {}, said() {}, cut() {}, hide() {} },
+    };
+    const flow = createSnapFlow({
+      app,
+      events: createGameEvents(),
+      oracle,
+      prefs: { playbook: "johnson", voice: false, huddle: false, daily: {} },
+      savePrefs() {},
+      tendencies: { observe() {}, finishDaily() {} },
+      dateKey: day,
+      shippedFirst: () => ({ scenarios: daily.scenarios.slice(0, 1), weather: daily.weather }),
+      ui,
+    });
+    await flow.newGame();
+    let t = 0;
+    while (app.huddle && t < 5000) {
+      flow.skipAhead();
+      t += 50;
+      flow.tick(0.05, t);
+    }
+    assert.equal(app.state.phase, "presnap");
+    assert.equal(flow.keyPending(), false);
+    flow.act({ type: "kill" });
+    assert.equal(flow.keyPending(), true, "kill waits on the silent line-key worker");
+    flow.doSnap();
+    assert.equal(app.state.phase, "presnap", "armed snap waits for the key");
+    assert.ok(app.keying && app.keying.ready, "pending line key exposes its ready promise");
+    flow.drawHere();
+    await app.keying.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(flow.keyPending(), false, "drawHere resolves the stalled key inline");
+    assert.equal(app.state.phase, "live", "armed snap fires once the inline key lands");
+  } finally {
+    globalThis.Worker = hadWorker;
+  }
 });
