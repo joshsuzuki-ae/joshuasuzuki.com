@@ -406,6 +406,37 @@ test("on the last play no throw is faulted for the clock, the deepest credible s
   assert.equal(gradeSnap(makeSnap({ los: 88, down: 2, togo: 8, reads, clockCtx, throwTo: "o_X" })).best.id, "o_X");
 });
 
+test("on the last play with no credible read the card names no answer and the ceiling is 0", () => {
+  for (const clock of [1, 2, 3, 4]) for (const weak of [{ comp: 0.2, int: 0 }, { comp: 0.1, int: 0.5 }]) {
+    const clockCtx = ctxFor({ quarter: 4, clock, los: 70, down: 2, togo: 10, us: 16, them: 27, timeouts: 0, twoMinute: true });
+    const reads = [
+      { id: "o_Z", route: "go", routeName: "Go", air: 37, oob: false, value: 0.42, ...weak },
+      { id: "o_H", route: "seam", routeName: "Seam", air: 31, oob: false, value: 0, comp: 0, int: 0 },
+    ];
+    const at = { los: 70, down: 2, togo: 10, reads, clockCtx };
+    const scored = { kind: "complete", yards: 30, td: true, t: 4 };
+    const lead = gradeSnap(makeSnap({ ...at, throwTo: "o_Z", result: scored }));
+    const other = gradeSnap(makeSnap({ ...at, throwTo: "o_H", result: scored }));
+    const away = gradeSnap(makeSnap({ ...at, throwaway: true, pressure: "hot", result: { kind: "incomplete", why: "throwaway", yards: 0, t: 2 } }));
+    const sack = gradeSnap(makeSnap({ ...at, result: { kind: "sack", yards: -7 }, sackT: 4.5 }));
+    for (const g of [lead, other, away, sack]) {
+      assert.ok(g.best.none && g.best.id === "o_Z", g.why);
+      assert.equal(g.best.under, "for the clock");
+      assert.equal(g.ceiling, 0);
+      assert.equal(g.answerWorth, 0);
+      assert.deepEqual(g.everyThrow.map((r) => r.grade), ["L", "C"]);
+      assert.doesNotMatch(`${g.why} ${g.release}`, /the answer|Right read/i);
+    }
+    assert.ok(lead.play < 0 && other.play < 0, `${lead.why} ${other.why}`);
+    assert.match(other.release, /best of what was left was Z/);
+    // A throwaway on the last play still costs.
+    assert.equal(away.play, -1, away.why);
+    assert.match(away.why, /last play/);
+    assert.doesNotMatch(away.notes.join(" "), /Smart throwaway/);
+    assert.equal(sack.play, -1, sack.why);
+  }
+});
+
 test("with no clock answer the best of what was left grades 0 and is never named as its own better read", () => {
   for (const clock of [8, 10, 12, 14, 16]) for (const value of [0.05, 0.15, 0.2]) for (const comp of [0.2, 0.6, 1]) {
     const clockCtx = ctxFor({ quarter: 4, clock, los: 60, down: 1, togo: 10, us: 16, them: 23, timeouts: 0, twoMinute: true });
