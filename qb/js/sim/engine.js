@@ -532,6 +532,8 @@ function dealNewPlay(state) {
   if (state.busted) {
     state.busted = null;
     state.bustWhy = null;
+    // (So a good check after a busted huddle call pays what any check pays.)
+    if (state.huddleBust) state.huddleBust = null;
     for (const p of state.offense) p.busted = false;
   }
   for (const p of state.offense) p.hotRouted = false;

@@ -417,6 +417,8 @@ test("with no clock answer the best of what was left grades 0 and is never named
       const g = gradeSnap(makeSnap({ los: 60, reads, clockCtx, throwTo: "o_H", result }));
       assert.ok(g.best.none && g.best.id === "o_H");
       assert.doesNotMatch(g.why, /H was the better read/);
+      // The table calls no row the answer and marks the man the box names.
+      assert.deepEqual(g.everyThrow.map((r) => [r.id, r.grade]), [["o_X", "C"], ["o_H", "L"]]);
       if (comp >= 0.5) {
         assert.equal(g.play, 0, g.why);
         assert.match(g.why, /H was the best of what was left/);

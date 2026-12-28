@@ -1669,6 +1669,36 @@ test("a busted huddle call is keyed as run and never pays more than the answer a
   assert.equal(g.best.snapMoved, undefined);
 });
 
+test("a kill or an audible after a busted huddle call grades as the same check from a clean huddle", async () => {
+  const snap = shippedSpread(20).find((x) => {
+    const s = createSnap(x.setup);
+    return !x.sc.analysis.inMotion && readWorth(x.sc, x.sc.analysis.reads[0]).value <= 1 && command(s, { type: "kill" }) && !(s.drop && s.drop.run);
+  });
+  assert.ok(snap, "a snap with a pass to kill to");
+  const keys = { analyze: async (setup) => {
+    const s = createSnap(setup);
+    for (const { at, ...cmd } of setup.callsMade) command(s, cmd);
+    const p = s.byId[s.reads[0].id];
+    const rd = { id: p.id, route: p.routeKey, idealT: Math.max(1.2, s.drop.setTime + 0.3), value: 0.8, comp: 1, succ: 1, conv: 1, int: 0, ypa: 30, air: 35, window: 5, grade: "B", type: "bullet" };
+    return { bestId: p.id, reads: [rd], clear: true, sackT: 6 };
+  } };
+  const play = async (cmd, bust) => {
+    const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, prefs: { huddleStyle: "recall" }, keys });
+    const pick = h.flow.recallPick;
+    if (bust) h.flow.recallPick = () => pick(h.app.recall.shuffled.find((e) => !e.used && e.w !== h.app.recall.words[h.app.recall.picked]));
+    const { s } = await playThrough(h, 0, 12, { calls: [{ clock: 16, make: () => cmd }] });
+    assert.deepEqual(s.callsMade.map((c) => c.type), bust ? ["bust", cmd.type] : [cmd.type]);
+    const g = h.app.lastEntry.grade;
+    return { play: g.play, why: g.why, ceiling: g.ceiling, worth: g.answerWorth, under: g.best.under, called: g.best.called };
+  };
+  const other = ["mesh", "smash"].find((c) => c !== snap.sc.concept);
+  for (const cmd of [{ type: "kill" }, { type: "audible", concept: other }]) {
+    const clean = await play(cmd, false);
+    assert.ok(clean.ceiling > readWorth(snap.sc, snap.sc.analysis.reads[0]).value, `${cmd.type}: the check bought a better answer`);
+    assert.deepEqual(await play(cmd, true), clean, cmd.type);
+  }
+});
+
 test("the card and the day's summary use the book's play names; the tape's pre-snap beat marks the safeties shown", async () => {
   let named = 0;
   const shells = new Set();

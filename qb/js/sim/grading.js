@@ -740,7 +740,8 @@ function calledLine(state, called, was) {
   return `As called the answer was ${p.label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.${keptIn ? " Your max protect kept him in to block." : ""}`;
 }
 // What the answer as called was worth, on a snap whose huddle call was busted
-// (engine.js `bust`): the most anything on it grades. Infinity otherwise.
+// (engine.js `bust`): the most anything on it grades. Infinity otherwise,
+// and once a kill or an audible has replaced that play.
 function bustCapOf(state) {
   const k = state.calledKey;
   if (!state.huddleBust || !state.keyUnderCalls || !k || !k.reads.length) return Infinity;
@@ -1214,8 +1215,9 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     gradedAsRead,
     // (On a key with no answer no row is tagged the answer or sound: its best read is the best of what was left, "L".)
+    // (With no answer for the clock that read is the one the box names, wherever it sits in the key.)
     // (A row names the route the key studied, which is what its odds are for.)
-    everyThrow: !(state.drop && state.drop.run) && keyFits(state) && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : view ? { grade: view.tag(r) } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route && r.route && state.byId[r.id].route.key !== r.route && ROUTES[r.route] ? ROUTES[r.route].name : state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: !(state.drop && state.drop.run) && keyFits(state) && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && view && view.clockNoAnswer ? { grade: r === view.lead ? "L" : view.tag(r) === "T" ? "T" : "C" } : best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : view ? { grade: view.tag(r) } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route && r.route && state.byId[r.id].route.key !== r.route && ROUTES[r.route] ? ROUTES[r.route].name : state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 
