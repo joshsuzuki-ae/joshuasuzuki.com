@@ -431,10 +431,17 @@ test("Page: a live play can be paused, the film waits for the whistle, and a too
   element("[data-replay-scrub]").on.input({});
   assert.equal(element("[data-film-summary]").hidden, true);
   assert.equal(element("[data-film-wait]").hidden, false);
+  assert.equal(element("[data-edit-fold]").hidden, false, "the settings fold away under the film");
   key("2");
   assert.equal(app.mode, "design");
   assert.equal(app.tool, "route");
+  assert.equal(element("[data-edit-fold]").hidden, true, "a drawing tool brings the settings back");
   key("1");
+  click("[data-run-play]");
+  playOut();
+  click("[data-edit-fold]");
+  assert.equal(app.mode, "design");
+  assert.equal(element("[data-edit-fold]").hidden, true);
 });
 
 test("Page: a new play clears the note of the one before, and Redo has a button", () => {

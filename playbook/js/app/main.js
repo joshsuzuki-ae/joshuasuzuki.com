@@ -42,6 +42,7 @@ const dom = {
   reveal: $("[data-coverage-reveal]"),
   rulesCard: $("[data-legality-card]"),
   filmCard: $("[data-film-card]"),
+  editFold: $("[data-edit-fold]"),
   settings: $("[data-inspector]"),
   statusCard: $("[data-status-card]"),
   film: $("[data-film-summary]"),
@@ -267,8 +268,9 @@ function syncHint() {
 let scrolledTo = 0; // where the settings were before the film took their place
 
 function setMode(mode) {
-  const filmed = app.mode === "replay";
-  if (mode === "replay" && !filmed) scrolledTo = dom.settings.scrollTop;
+  const filmed = app.mode !== "design";
+  const film = mode !== "design";
+  if (film && !filmed) scrolledTo = dom.settings.scrollTop;
   app.mode = mode;
   dom.stage.dataset.mode = mode;
   dom.dock.dataset.mode = mode;
@@ -278,10 +280,17 @@ function setMode(mode) {
   dom.replayRow.hidden = mode === "design";
   dom.hint.hidden = mode !== "design";
   setHidden(dom.banner, true);
-  setHidden(dom.filmCard, mode !== "replay");
-  setHidden(dom.rulesCard, mode === "replay");
-  dom.statusCard.classList.toggle("is-film", mode === "replay");
-  if (mode === "replay") dom.settings.scrollTop = 0;
+  setHidden(dom.filmCard, !film);
+  setHidden(dom.rulesCard, film);
+  dom.statusCard.classList.toggle("is-film", film);
+  dom.settings.classList.toggle("is-replay", film);
+  setHidden(dom.editFold, !film);
+  if (mode === "live") {
+    setHidden(dom.film, true);
+    setHidden(dom.filmHead, true);
+    setHidden(dom.filmWait, false);
+  }
+  if (film) dom.settings.scrollTop = 0;
   else if (filmed) dom.settings.scrollTop = scrolledTo;
   dom.replayPlay.disabled = mode === "design";
   dom.scrub.disabled = dom.reveal.disabled = mode !== "replay";
@@ -635,6 +644,10 @@ for (const b of dom.rules) {
 $("[data-run-play]").addEventListener("click", runPlay);
 $("[data-rerun-play]").addEventListener("click", runPlay);
 $("[data-reset-play]").addEventListener("click", reset);
+dom.editFold.addEventListener("click", (ev) => {
+  reset();
+  if (ev.detail === 0) dom.canvas.focus({ preventScroll: true });
+});
 dom.replayPlay.addEventListener("click", togglePlaying);
 for (const b of dom.steps) b.addEventListener("click", () => stepReplay(Number(b.dataset.replayStep)));
 dom.scrub.addEventListener("input", () => {

@@ -145,17 +145,22 @@ export function paintField(ctx, vp, los, togo) {
   }
   ctx.stroke();
 
-  // Block numerals facing the sidelines, as on a real field.
-  ctx.fillStyle = "rgba(255,255,255,0.3)";
-  ctx.font = `700 ${Math.max(12, Math.round(vp.scale * 2))}px ${FACE}`;
+  // Block numerals facing the sidelines, one digit on each side of the yard line.
+  const size = Math.max(12, Math.round(vp.scale * 2.2));
+  const gap = Math.max(3, size * 0.14);
+  ctx.fillStyle = "rgba(255,255,255,0.34)";
+  ctx.font = `700 ${size}px ${FACE}`;
   for (let y = 10; y <= 90; y += 10) {
     if (y < yMin - 2 || y > yMax + 2) continue;
     const label = String(y <= 50 ? y : 100 - y);
     for (const [x, turn] of [[NUMBERS_LEFT, 1], [NUMBERS_RIGHT, -1]]) {
       ctx.save();
-      ctx.translate(screenX(vp, x), screenY(vp, y));
+      ctx.translate(Math.round(screenX(vp, x)), Math.round(screenY(vp, y)));
       ctx.rotate((turn * Math.PI) / 2);
-      ctx.fillText(label, 0, 0);
+      ctx.textAlign = "right";
+      ctx.fillText(label[0], -gap, 0);
+      ctx.textAlign = "left";
+      ctx.fillText(label[1], gap, 0);
       ctx.restore();
     }
   }

@@ -886,10 +886,50 @@ input[type="checkbox"] {
 
 .status-card.is-film {
   order: 0;
+  flex: 1 0 auto;
   max-height: none;
   overflow: visible;
   border-top-color: var(--accent);
   padding: 0 0 12px;
+}
+
+/* While a replay is up the film has the settings' room. */
+.inspector.is-replay > .panel-card:not(.status-card) {
+  display: none;
+}
+
+.edit-fold {
+  order: 4;
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--team-hi);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.edit-fold span {
+  font: 700 16px/1.1 var(--face);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.edit-fold small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.edit-fold:hover {
+  background: var(--panel-alt);
 }
 
 .is-film .panel-title {
@@ -994,17 +1034,26 @@ input[type="checkbox"] {
 }
 
 .film-wait {
-  margin: 8px 12px 0;
+  margin: 12px 12px 0;
   color: var(--muted);
 }
 
 .film-summary {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   padding: 0 12px;
-  font-size: 12.5px;
+  font-size: 14px;
+  line-height: 1.4;
   color: #d5dae1;
+}
+
+.film-summary > div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.film-summary > div:last-child {
+  border-bottom: 0;
 }
 
 .film-summary strong {
@@ -1012,6 +1061,31 @@ input[type="checkbox"] {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text);
+}
+
+@media (min-width: 981px) {
+  .is-film .panel-title {
+    padding: 12px 12px 0;
+    font-size: 20px;
+  }
+  .film-head {
+    margin: 12px 0 4px;
+  }
+  .film-yards {
+    padding: 8px 12px;
+  }
+  .film-yards b {
+    font-size: 48px;
+  }
+  .film-outcome {
+    min-width: 0;
+    font-size: 22px;
+  }
+  .film-summary strong {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted);
+  }
 }
 
 /* Over the settings and not the board, where the next tap of a route may go. */
@@ -1694,6 +1768,20 @@ input[type="checkbox"] {
   }
   .film-yards b {
     font-size: 32px;
+  }
+  .film-summary {
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .film-summary > div {
+    padding: 4px 0;
+  }
+  .edit-fold {
+    min-height: 44px;
+    align-items: center;
+  }
+  .edit-fold small {
+    display: none;
   }
 }
 
