@@ -6482,3 +6482,124 @@ test("First Person and QB1 audible/kill calls immediately supersede active and q
 
 
 
+
+test("mouse look holds on the way to the buttons and picks the head up where it was", async () => {
+  const v = await fp("view.js");
+  const m = v.createMouseLook();
+  const look = { yaw: 0, pitch: 0 };
+  assert.equal(v.moveMouseLook(m, look, -0.4, 0.1, -20, 2), true);
+  assert.ok(Math.abs(look.yaw - 0.4 * v.LOOK_LIMIT) < 1e-9, "the plain mapping steers");
+  assert.equal(look.pitch, 0, "no nod through the middle of the picture");
+  assert.ok(Math.abs(v.mousePitch(1)) <= v.MOUSE_LOOK.nod);
+  const kept = look.yaw;
+  for (let i = 1; i <= 12; i++) v.moveMouseLook(m, look, -0.4 + (0.4 * i) / 12, 0.3 + (0.65 * i) / 12, 20, 20);
+  assert.ok(Math.abs(look.yaw - kept) < 0.06, `heading for Snap keeps the yaw (${kept} -> ${look.yaw})`);
+  const held = look.yaw;
+  assert.equal(v.moveMouseLook(m, look, 0.9, 0.9, 40, 0), false, "the dock band holds");
+  assert.equal(v.moveMouseLook(m, look, 0.9, 0.6, 0, -30), true);
+  assert.equal(look.yaw, held, "coming back up does not jump");
+  v.moveMouseLook(m, look, -1, 0, -50, 0);
+  assert.ok(Math.abs(look.yaw - v.LOOK_LIMIT) < 1e-9, "the far edge still reaches the limit");
+  assert.equal(m.ax, 0, "and restores the plain mapping");
+  assert.equal(v.moveMouseLook(m, look, 0.2, 0.8, 5, 5, { nearTarget: true }), true, "a receiver low in the picture can still be followed");
+});
+
+test("opening looks and edge cues read only the offense's own progression", async () => {
+  const v = await fp("view.js");
+  const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "view.js"), "utf8");
+  const body = src.slice(src.indexOf("export function openingYaw"), src.indexOf("// Getting out of the pocket"));
+  assert.doesNotMatch(body, /analysis|bestId|defense|coverage/);
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const marks = main.slice(main.indexOf("function placeMarks"), main.indexOf("// The sound follows the game"));
+  assert.match(marks, /cues\.push/);
+  assert.doesNotMatch(marks, /analysis|bestId/);
+
+  const a = (await called("gunTrips", "flood", "cover3")).state;
+  const b = (await called("gunTrips", "flood", "cover1")).state;
+  const ya = v.openingYaw(a, 390 / 844);
+  assert.ok(Math.abs(ya) > 0.1 && Math.abs(ya) <= 1.1, `an upright screen opens toward the first reads (${ya})`);
+  assert.ok(Math.abs(ya - v.openingYaw(b, 390 / 844)) < 0.15, "whatever the defense");
+  assert.equal(v.openingYaw(a, 16 / 9), 0, "a wide screen keeps an ordinary drop straight");
+  const rpo = (await called("gunDoubles", "rpoSlants")).state;
+  const yr = v.openingYaw(rpo, 16 / 9);
+  assert.ok(Math.abs(yr) > 0.1 && Math.abs(yr) <= 0.45, `an RPO opens partway to its side (${yr})`);
+  assert.ok(v.escapeYaw(1) < 0 && v.escapeYaw(-1) > 0, "escaping right turns right");
+  assert.equal(v.frontalRush({ yaw: Math.PI / 2 }, Math.PI / 2 + 0.1), true);
+  assert.equal(v.frontalRush({ yaw: Math.PI / 2 }, 0), false);
+});
+
+test("the upright replay frames the play's footprint; the pre-snap film cam keeps the full width", async () => {
+  const v = await fp("view.js");
+  const frame = (x, y, phase) => Float32Array.from([0, 0, 0, 0, 0, 0, -1, x, y, 1, phase === 1 ? 1 : 0, phase]);
+  const frames = [frame(26, 25, 0), frame(26, 24, 0), frame(22, 30, 1), frame(16, 40, 1), frame(15, 42, 2), frame(14, 46, 3)];
+  const film = v.playFootprint(frames, 30, 26);
+  assert.equal(film.release, 2);
+  assert.equal(film.arrive, 4);
+  assert.equal(film.caught, true);
+  assert.equal(v.playFootprint([], 30, 26), null);
+  const s = { los: 30, ballX: 26, phase: "live", ball: { x: 20, y: 34 }, byId: {} };
+  const at = (ctx) => {
+    const view = v.createView();
+    view.mode = "sky";
+    return v.updateView(view, s, ctx, 0);
+  };
+  const aspect = 390 / 844;
+  const wide = at({ aspect });
+  const tight = at({ aspect, film });
+  assert.equal(wide.z, v.skyFrame(aspect).height);
+  assert.ok(tight.z < wide.z * 0.75 && tight.x < 26.67, "closer in, over the side the play went");
+  assert.equal(at({ aspect: 16 / 9, film }).z, at({ aspect: 16 / 9 }).z, "wide screens are unchanged");
+  assert.ok(at({ aspect: 16 / 9, under: 0.22 }).pitch < at({ aspect: 16 / 9 }).pitch, "room is left for the slab");
+});
+
+test("a thrown ball grows into its flight size and is true size again on arrival", async () => {
+  const { flightScale } = await fp("view.js");
+  const s = (t) => ({ t, ball: { state: "air", T: 1.2, releaseT: 2 } });
+  assert.equal(flightScale(s(2)), 1);
+  assert.equal(flightScale(s(2.6)), 1.5);
+  assert.ok(Math.abs(flightScale(s(3.2)) - 1) < 1e-9);
+  let prev = 1;
+  for (let i = 0; i <= 72; i++) {
+    const k = flightScale(s(2 + i / 60));
+    assert.ok(Math.abs(k - prev) < 0.06);
+    prev = k;
+  }
+  assert.equal(flightScale({ t: 1, ball: { state: "held" } }), 1);
+});
+
+test("the expanded play card adds drop, protection and count, never the kill", async () => {
+  const { createPlayCard, playDiagram, layoutCardMarkers } = await fp("play-card.js");
+  const card = createPlayCard();
+  assert.equal(card.expanded, false);
+  card.hold(true);
+  assert.equal(card.expanded, true);
+  card.hold(false);
+  card.expand();
+  assert.equal(card.expanded, true);
+  card.open();
+  assert.equal(card.expanded, false, "each snap starts compact");
+  const { state } = await daily();
+  const d = playDiagram(state, null);
+  assert.ok(d.facts.some(([k]) => k === "Drop"));
+  const kill = d.words.find((w) => w.kind === "kill");
+  if (kill) assert.ok(!d.facts.some(([, val]) => val === kill.text));
+  const cut = playDiagram({ ...state, headsetCut: true }, null);
+  assert.deepEqual(cut.facts.map(([k]) => k), ["Drop"], "what the radio cut stays cut");
+  for (const [f, c] of [["gunBunch", "flood"], ["iPro", "paBoot"], ["ucDoubles", "drive"]]) {
+    const { nodes } = layoutCardMarkers(playDiagram((await called(f, c)).state, null), 1.35);
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) assert.ok(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y) > 22, `${f}: compact markers stay apart`);
+  }
+});
+
+test("keyboard, sound and menu wiring of the broadcast pass", async () => {
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /addEventListener\("keydown", \(ev\) => \{\s*\/\/[^\n]*\n\s*if \(ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.altKey\) return;/, "browser shortcuts never reach the game");
+  assert.match(main, /audio\.setPaused\?\.\(paused\)/);
+  assert.match(main, /audio\.setFocus\?\.\(focus\)/);
+  assert.match(main, /audio\.qb\.hut\(\{ first: false \}\)/);
+  assert.match(main, /g\.why/, "the slab reuses the grade's own reason");
+  const { snapshotDaily } = await fp("resume.js");
+  const snap = { concept: "Slant-Flat", called: "Dragon", result: { kind: "complete", yards: 5 }, grade: { play: 0 } };
+  const saved = snapshotDaily({ mode: "daily", index: 1, total: 5, snaps: [snap], options: { playbook: "mccarthy" } }, "2026-12-28");
+  assert.equal(saved.snaps[0].called, "Dragon");
+});

@@ -1398,10 +1398,11 @@ export function openingYaw(s, aspect) {
   const c = CONCEPTS[s.concept];
   const quick = (s.drop && s.drop.rpo) || (c && c.family === "screen");
   if (!quick) return 0;
-  const all = men.map(bearing);
-  if (!all.every((v) => Math.sign(v) === Math.sign(a) && Math.abs(v) > 0.15)) return 0;
-  const mid = all.reduce((t, v) => t + v, 0) / all.length;
-  return clamp(mid * 0.55, -0.45, 0.45);
+  // Judged where they line up, or where a back's screen takes him.
+  const all = men.map((p) => (Math.abs(p.x - s.qb.x) > 3 ? angleDiff(DOWNFIELD, Math.atan2(Math.max(fromY + 6, p.y + 2) - fromY, p.x - s.qb.x)) : bearing(p)));
+  const widest = all.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0);
+  if (Math.abs(widest) < half * 0.6 || !all.every((v) => Math.sign(v) === Math.sign(widest))) return 0;
+  return clamp(widest * 0.45, -0.45, 0.45);
 }
 
 // Getting out of the pocket on an upright screen, his head comes round that way.
