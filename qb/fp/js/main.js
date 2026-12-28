@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, UPRIGHT_FRAME, playFootprint, carrierBlocked, frontalRush } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -236,6 +236,10 @@ const app = {
   lookSource: "mouse",
   held: { left: false, right: false, up: false, down: false },
   mouse: { nx: 0, ny: 0 },
+  mouseLook: createMouseLook(),
+  // Where the head is easing to by itself (the opening look, an escape), until he steers.
+  ease: null,
+  lift: 0,
   aimId: null,
   aimMikeId: null,
   pocket: createPocket(),
@@ -259,10 +263,12 @@ const app = {
 
 // Unified first-person controls: free mouse look + click/hold receiver throwing
 // alongside full keyboard hotkeys (retiring the split keys/mouse schemes).
-const LOB_HOLD_MS = 190;
+const LOB_HOLD_MS = 260;
 const THUMB_LOB_HOLD_MS = 260;
 let holdThrow = null;
 let all22Dragging = false;
+let replaySpeed = 1;
+const camPref = () => (prefs.cam === "sky" ? "sky" : "helmet");
 
 // ---------------------------------------------------------------- picture
 
@@ -386,7 +392,8 @@ const flow = createSnapFlow({
       if (!game.options.snapOptions || (game.keyed && game.keyed[game.index])) closeOverlay();
       buildDots();
     },
-    summary: () => (isSituation() ? showSituationSummary() : showSummary()),
+    summary: () => (isSituation() ? showSituationSummary() : showPostgame()),
+    shareText: (g) => shareText(g),
     snapStarting() {
       hudCenter.hidden = true;
       lowerThird.hidden = true;
@@ -424,7 +431,13 @@ const flow = createSnapFlow({
       app.look.pitch = 0;
       app.mouse.nx = 0;
       app.mouse.ny = 0;
-      view.mode = "helmet";
+      app.mouseLook = createMouseLook();
+      app.mouseLook.held = true;
+      app.ease = null;
+      app.lift = 0;
+      replaySpeed = 1;
+      if (app.touch) app.lookSource = "touch";
+      view.mode = camPref();
       view.snapped = true;
       syncCamButton();
     },
@@ -543,7 +556,7 @@ function enterPostPlayAll22(s) {
   helmetEl.classList.add("off");
   if (awaitsGrade(s)) app.gradeWait = { state: s, waited: 0 };
   else if (!app.replay && app.frames.length > 0) {
-    flow.startLoopReplay({ speed: 1 });
+    flow.startLoopReplay({ speed: replaySpeed });
     holdReplayEnd(s);
   }
   syncCamButton();
@@ -596,7 +609,7 @@ function tickGradeWait(s, dtReal) {
   app.gradeWait = null;
   if (w.state !== s || s.phase !== "dead" || app.replay || app.runFilm || app.sitSnap || app.sideline) return;
   if (app.frames.length > 0) {
-    flow.startLoopReplay({ speed: 1 });
+    flow.startLoopReplay({ speed: replaySpeed });
     holdReplayEnd(s);
   }
   refreshAll();
@@ -634,7 +647,7 @@ function tickPostPlay(s, dtReal, now) {
   }
   pp.elapsed += dtReal;
   const r = s.result;
-  if (!pp.hitPlayed && pp.elapsed >= 0.12 && r && !r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run")) {
+  if (!pp.hitPlayed && pp.elapsed >= 0.12 && r && !r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run" || (r.kind === "scramble" && r.by))) {
     pp.hitPlayed = true;
     if (audio.enabled) audio.sfx("hit");
   }
@@ -642,7 +655,8 @@ function tickPostPlay(s, dtReal, now) {
     settlePostPlay(pp);
     refreshAll();
   }
-  if (pp.elapsed >= pp.replayAt) {
+  // With a body between him and the carrier there is nothing more to watch: on to the replay.
+  if (pp.elapsed >= pp.replayAt || (pp.blocked && pp.settled && pp.elapsed >= pp.whistleAt + 0.15)) {
     finishPostPlay(now);
   }
 }
@@ -654,6 +668,30 @@ function sitWhistle(kind = "whistle") {
 
 function sitOffenseHome() {
   return !(app.game && app.game.road);
+}
+
+// A clock move or a kick ends whatever was being said on this down.
+let sitReactTimer = null;
+function sitHush() {
+  cancel(sitReactTimer);
+  sitReactTimer = null;
+  if (audio.enabled) audio.stopPlayCall?.();
+}
+
+// The foot meeting the ball: a dull thump, not shoulder pads.
+function sitKick() {
+  audio.sfx("bounce");
+  audio.sfx("catch", { gainValue: 0.8 });
+}
+
+// The crowd answers a kick once the ball has come down.
+function sitReact(kind, ms = 1000) {
+  cancel(sitReactTimer);
+  const g = app.game;
+  sitReactTimer = later(() => {
+    sitReactTimer = null;
+    if (audio.enabled && app.game === g) audio.react(kind, { offenseHome: sitOffenseHome() });
+  }, ms);
 }
 
 function clearSitBanner() {
@@ -870,6 +908,7 @@ function startSitSnap(kind) {
   };
   app.cut = true;
   previewDirty = true;
+  sitHush();
   refreshAll();
   return true;
 }
@@ -979,9 +1018,12 @@ function tickSitSnap(dt) {
   const ss = app.sitSnap;
   if (!ss || app.paused) return false;
   ss.t += dt;
-  if (!ss.hut && ss.t >= 0.08) {
+  if (!ss.hut) {
     ss.hut = true;
-    if (audio.enabled) audio.qb.hut({ first: true });
+    if (audio.enabled) {
+      if (ss.kind === "spike") audio.qb.spike();
+      else audio.qb.hut({ first: false });
+    }
   }
   if (!ss.snapped && ss.t >= 0.18) {
     ss.snapped = true;
@@ -1038,6 +1080,7 @@ function triggerSitKneel() {
 function triggerSitFieldGoal() {
   const info = sitCtrl.availableActions();
   if (!info || !info.fg || app.sitSnap) return false;
+  sitHush();
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
@@ -1059,8 +1102,8 @@ function triggerSitFieldGoal() {
   if (g && g.specialResult && g.specialResult.kind === "fg") {
     const sp = g.specialResult;
     if (audio.enabled) {
-      audio.sfx("hit");
-      audio.react(sp.good ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
+      sitKick();
+      sitReact(sp.good ? "bigPlay" : "incomplete");
     }
     enterSideline("fg", {
       banner: sp.good ? `${sp.dist}-yd FG GOOD!` : `${sp.dist}-yd FG Missed`,
@@ -1084,6 +1127,7 @@ function triggerSitFieldGoal() {
 function triggerSitPunt() {
   const info = sitCtrl.availableActions();
   if (!info || !info.punt || app.sitSnap) return false;
+  sitHush();
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
@@ -1107,8 +1151,8 @@ function triggerSitPunt() {
   const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
   if (ok && punted) {
     if (audio.enabled) {
-      audio.sfx("hit");
-      if (g && !g.over) audio.react("complete", { offenseHome: sitOffenseHome() });
+      sitKick();
+      if (g && !g.over) sitReact("complete");
     }
     if (g && g.recap) {
       const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
@@ -1136,6 +1180,7 @@ function triggerSitTry(kind) {
     if (sitBoard) sitBoard.hidden = true;
     return sitCtrl.chooseTry("two");
   }
+  sitHush();
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
@@ -1153,8 +1198,8 @@ function triggerSitTry(kind) {
     const note = (over && over.note) || "Extra point complete.";
     const patGood = !!(over && over.tryGood);
     if (audio.enabled) {
-      audio.sfx("hit");
-      audio.react(patGood ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
+      sitKick();
+      sitReact(patGood ? "bigPlay" : "incomplete", 700);
     }
     enterSideline("pat", {
       banner: patGood ? "PAT Good" : "PAT Missed",
@@ -1170,6 +1215,7 @@ function triggerSitTry(kind) {
 function triggerSitAdvance({ onside = false } = {}) {
   const info = sitCtrl.availableActions();
   const prevKind = info && info.series && info.series.over ? info.series.over.kind : null;
+  sitHush();
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
@@ -1185,12 +1231,12 @@ function triggerSitAdvance({ onside = false } = {}) {
   if (!step) return null;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
-      audio.sfx("hit");
+      sitKick();
       audio.sfx("bounce", { delay: 0.25 });
-      audio.react(step.kind === "onsideRecovered" ? "td" : "int", { offenseHome: sitOffenseHome() });
+      sitReact(step.kind === "onsideRecovered" ? "td" : "int", 600);
     } else if (prevKind === "td" || prevKind === "fg") {
-      audio.sfx("hit");
-      audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
+      sitKick();
+      sitReact(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete");
     } else {
       audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
     }
@@ -1521,7 +1567,7 @@ function stopTeachTape() {
     view.mode = "sky";
     view.snapped = true;
     app.cut = true;
-    flow.startLoopReplay({ speed: 1 });
+    flow.startLoopReplay({ speed: replaySpeed });
     syncCamButton();
   }
   refreshAll();
@@ -1552,7 +1598,7 @@ function primary(throwType = "bullet") {
   }
   if (s.phase === "dead" && !app.replay) {
     if (isSituation()) return app.game.over || app.game.sitGame.over ? showSituationSummary() : triggerSitNext();
-    if (app.lastEntry) return app.game.over ? showSummary() : nextSnap();
+    if (app.lastEntry) return app.game.over ? showPostgame() : nextSnap();
   }
 }
 
@@ -3302,10 +3348,13 @@ function showSituationSummary() {
   app.sideline = null;
   stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
+  sitHush();
   if (audio.enabled) {
     sitWhistle("whistle");
     const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
-    audio.react(achieved ? "td" : "incomplete", { offenseHome: sitOffenseHome() });
+    // A lost situation ends on a groan in any stadium.
+    if (achieved) audio.react("td", { offenseHome: sitOffenseHome() });
+    else audio.react("sack", { offenseHome: true });
   }
   const again = () => startSituationGame(g.situation);
   const modal = situationSummaryModal(g, {
@@ -4257,7 +4306,7 @@ function frame(now, paint = true) {
         view.mode = "sky";
         view.snapped = true;
         app.cut = true;
-        flow.startLoopReplay({ speed: 1 });
+        flow.startLoopReplay({ speed: replaySpeed });
         holdReplayEnd(s);
         syncCamButton();
       }
