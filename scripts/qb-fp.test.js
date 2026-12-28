@@ -4017,8 +4017,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=12 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=10"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=11"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
@@ -6732,4 +6732,88 @@ test("the quality scaler keeps a sharp picture on a capped frame rate and still 
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(main, /picture\.onLost\(pictureLost\)/, "a lost context is not reported as a missing WebGL");
   assert.doesNotMatch(main, /canvas\.addEventListener\("/, "canvas listeners follow the rebuilt canvas");
+});
+
+test("every live-dock button keeps a readable label on desktop and touch", () => {
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const live = main.slice(main.indexOf('} else if (s.phase === "live") {\n    const can = pocketMoves(s);'), main.indexOf('bottomEl.classList.toggle("has-primary", hasPrimary)'));
+  const buttons = [...live.matchAll(/btn\("([^"]+)", null, \(\) => .*?(?:, "(\w+)")?\)\);/g)].map((m) => [m[1], m[2] || ""]);
+  assert.deepEqual(buttons.map((b) => b[0]).sort(), ["Give", "Keep", "Run", "Scramble", "Set feet", "Slide", "Throw away"]);
+  buttons.push(["Film", "fp-cam"]);
+
+  const tokens = Object.fromEntries([...css.slice(css.indexOf("body.fp {"), css.indexOf("}", css.indexOf("body.fp {"))).matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  const rgba = (v) => {
+    const t = v.replace(/var\((--[\w-]+)\)/, (_, k) => tokens[k]);
+    if (t[0] === "#") return [1, 3, 5].map((i) => parseInt(t.slice(i, i + 2), 16)).concat(1);
+    const n = t.match(/[\d.]+/g).map(Number);
+    return [n[0], n[1], n[2], n[3] ?? 1];
+  };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+  const lum = (c) => c.slice(0, 3).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+  // The dock's button rules, cascaded by specificity and then order.
+  const rules = [];
+  for (const [, sels, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const decl = Object.fromEntries([...body.matchAll(/(?:^|;)\s*(color|background):\s*([^;]+)/g)].map((m) => [m[1], m[2].trim()]));
+    if (!decl.color && !decl.background) continue;
+    for (const sel of sels.split(/,(?![^(]*\))/).map((x) => x.trim())) {
+      if (!/^\.fp(\.touch)? ((\.fp-stage )?\.fp-bottom(\.fp-live)? \.dock )?\.btn[\w.:(), -]*$/.test(sel)) continue;
+      const last = sel.slice(sel.lastIndexOf(".btn"));
+      const weight = (sel.replace(/:not\([^)]*\)/, ".x").match(/[.:][\w-]+/g) || []).length;
+      rules.push({ sel, last, weight, decl });
+    }
+  }
+  const paint = (cls, touch, hover) => {
+    const out = {};
+    const hits = rules.filter(({ sel, last }) => {
+      if (!touch && sel.includes(".touch")) return false;
+      if (!hover && last.includes(":hover")) return false;
+      const not = (last.match(/:not\(([^)]*)\)/) || [, ""])[1].split(",").map((x) => x.trim().slice(1)).filter(Boolean);
+      const need = last.replace(/:not\([^)]*\)|:hover/g, "").split(".").slice(2);
+      return need.every((c) => c === cls) && !not.includes(cls);
+    });
+    for (const r of hits.sort((a, b) => a.weight - b.weight)) Object.assign(out, r.decl);
+    return out;
+  };
+  for (const [label, cls] of buttons) {
+    for (const touch of [false, true]) {
+      for (const hover of [false, true]) {
+        const { color, background } = paint(cls, touch, hover);
+        assert.ok(color && background, `${label} has its own colors`);
+        for (const field of [[0, 0, 0], [255, 255, 255]]) {
+          const c = ratio(rgba(color), over(rgba(background), field));
+          assert.ok(c >= 4.5, `${label} (${touch ? "touch" : "desktop"}${hover ? ", hover" : ""}) contrast ${c.toFixed(1)}`);
+        }
+      }
+    }
+  }
+});
+
+test("the sideline camera keeps clear of the chains and the down marker across the whole field", async () => {
+  const { sidelineCamera, angleDiff } = await fp("view.js");
+  const { chainSpots, CHAINS } = await import("../qb/js/gameday/sideline.js");
+  // Half the width of the picture on a 21:9 screen.
+  const reach = Math.atan(Math.tan((33 * Math.PI) / 180) * (21 / 9));
+  for (let los = 1; los <= 99; los++) {
+    for (const togo of [1, 5, 10, 15, 25]) {
+      const at = chainSpots({ los, togo, down: 1 });
+      const home = [[-CHAINS.off, at.front], [-(CHAINS.off - CHAINS.nearer), at.box]];
+      const road = [[at.x, at.back], [at.x, at.front], [at.boxX, at.box]];
+      road.push([at.x + CHAINS.behind, at.back - CHAINS.beside], [at.boxX + CHAINS.behind, at.box + CHAINS.beside], [at.x + CHAINS.behind, at.front + CHAINS.beside]);
+      for (const [away, spots] of [[false, home], [true, road]]) {
+        const c = sidelineCamera(away, los, {}, togo);
+        assert.ok(c.y <= 62, "near enough the middle to see the board");
+        for (const [x, y] of spots) {
+          const d = Math.hypot(x - c.x, y - c.y);
+          const seen = Math.abs(angleDiff(c.yaw, Math.atan2(y - c.y, x - c.x))) < reach;
+          assert.ok(d > 3 && !(seen && d < 11), `los ${los}, ${togo} to go, ${away ? "road" : "home"}: a marker ${d.toFixed(1)} yd from the camera`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(sidelineCamera(false, 56), sidelineCamera(false, 56, {}, 10));
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /sidelineCamera\([^;]*cam, ser \? ser\.togo : s\.togo\)/, "the camera knows where the sticks are");
 });

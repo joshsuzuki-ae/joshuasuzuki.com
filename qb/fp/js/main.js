@@ -4042,7 +4042,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     return;
   }
   if (app.sideline && !replay) {
-    sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam);
+    sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
     picture.aim(cam);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
