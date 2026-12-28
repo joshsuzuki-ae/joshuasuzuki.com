@@ -373,15 +373,10 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
       const hh = rh * 0.18;
 
       // Shoulders and trunk, darker toward the lap.
+      // (Blocks: the blur that follows rounds them off.)
       fg.fillStyle = tone;
-      fg.beginPath();
-      fg.moveTo(sx - sw * 0.42, top + tall);
-      fg.lineTo(sx - sw * 0.5, top + rh * 0.14);
-      fg.quadraticCurveTo(sx - sw * 0.48, top, sx - sw * 0.2, top);
-      fg.lineTo(sx + sw * 0.2, top);
-      fg.quadraticCurveTo(sx + sw * 0.48, top, sx + sw * 0.5, top + rh * 0.14);
-      fg.lineTo(sx + sw * 0.42, top + tall);
-      fg.fill();
+      fg.fillRect(sx - sw * 0.34, top, sw * 0.68, rh * 0.1);
+      fg.fillRect(sx - sw * 0.46, top + rh * 0.08, sw * 0.92, tall - rh * 0.08);
       fg.fillStyle = "rgba(16,18,24,0.22)";
       fg.fillRect(sx - sw * 0.42, top + tall * 0.6, sw * 0.84, tall * 0.4);
 
@@ -428,25 +423,29 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   const drawAisle = (ax) => {
     const aw = aisleHalfPx * 2;
     const x0 = ax - aisleHalfPx;
-    g.fillStyle = stone("#7e7c78");
-    g.fillRect(x0, 0, aw, H);
-    g.fillStyle = stone("#4c4c4e");
-    g.fillRect(x0, 0, 3, H);
-    g.fillRect(x0 + aw - 3, 0, 3, H);
+    fg.fillStyle = stone("#7e7c78");
+    fg.fillRect(x0, 0, aw, H);
+    fg.fillStyle = stone("#4c4c4e");
+    fg.fillRect(x0, 0, 3, H);
+    fg.fillRect(x0 + aw - 3, 0, 3, H);
     for (let s = 0; s < rows; s++) {
       const sy = s * rh;
-      g.fillStyle = stone("#8a8883");
-      g.fillRect(x0 + 3, sy, aw - 6, rh * 0.48);
-      g.fillStyle = stone("#706e6b");
-      g.fillRect(x0 + 3, sy + rh * 0.7, aw - 6, rh * 0.3);
+      fg.fillStyle = stone("#8a8883");
+      fg.fillRect(x0 + 3, sy, aw - 6, rh * 0.48);
+      fg.fillStyle = stone("#706e6b");
+      fg.fillRect(x0 + 3, sy + rh * 0.7, aw - 6, rh * 0.3);
     }
-    g.fillStyle = stone("#a89a6a");
-    g.fillRect(ax - 1.5, 0, 3, H);
+    fg.fillStyle = stone("#a89a6a");
+    fg.fillRect(ax - 1.5, 0, 3, H);
   };
-  g.filter = "blur(0.8px)";
+  // (Painted plain and softened in one pass: a filter on each step is slow.)
+  fg.clearRect(0, 0, W, H);
   drawAisle(0);
   drawAisle(W * 0.5);
   drawAisle(W);
+  yield;
+  g.filter = "blur(0.8px)";
+  g.drawImage(fans, 0, 0);
   g.filter = "none";
 }
 
