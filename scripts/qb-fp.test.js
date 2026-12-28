@@ -836,7 +836,7 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   const plus = eyes.eyesLine(stare.w, stare.s, true, { play: 0.5 });
   assert.match(plus.card, /^The safety stayed over the post: he was \d+ yards? from it when the ball got there\.$/, "a plus play only says where the safety was");
   assert.equal(eyes.eyesLine(stare.w, stare.s, true, { play: -0.5 }).card, stare.line.card, "a minus play keeps the full line");
-  const alone = { ...stare.s, reads: stare.s.reads.filter((r) => r.id === stare.w.target) };
+  const alone = { ...stare.s, byRole: {}, reads: stare.s.reads.filter((r) => r.id === stare.w.target) };
   assert.match(eyes.eyesLine(stare.w, alone, true).card, /Throw away from him\.$/, "with no route underneath, throw away from him");
 
   // Eyes on nobody (the mouse left alone, a spot straight downfield): he holds the middle, and the line says his eyes gave him nothing.
