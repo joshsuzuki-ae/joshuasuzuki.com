@@ -19,7 +19,14 @@ let built;
 before(async () => {
   built = await bundleGames({ root: ROOT, out: path.join(tmp, "site"), prefix: PREFIX });
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+after(() => {
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (e) {
+    // A leftover temp folder is no reason to fail the check.
+    console.warn(`could not remove ${tmp}: ${e.message}`);
+  }
+});
 
 const readOut = (file) => fs.readFileSync(path.join(built.out, file), "utf8");
 const attr = (html, name) => {
@@ -191,7 +198,7 @@ function serve(seen) {
 
 async function launch(chrome) {
   const dir = fs.mkdtempSync(path.join(tmp, "chrome-"));
-  const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   const ws = await new Promise((resolve, reject) => {
     let buf = "";
     proc.stderr.on("data", (d) => {
@@ -220,10 +227,19 @@ async function launch(chrome) {
       sock.send(JSON.stringify({ id, method, params, sessionId }));
     });
   const close = async () => {
-    sock.close();
     const gone = new Promise((r) => proc.once("exit", r));
-    proc.kill("SIGKILL");
+    send("Browser.close").catch(() => {});
+    let timer;
+    await Promise.race([gone, new Promise((r) => (timer = setTimeout(r, 5000)))]);
+    clearTimeout(timer);
+    sock.close();
+    // Chrome's helpers share its process group and can outlive it.
+    try { process.kill(-proc.pid, "SIGKILL"); } catch {}
     await gone;
+    for (let i = 0; i < 50; i++) {
+      try { process.kill(-proc.pid, 0); } catch { break; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
   };
   return { send, listeners, close };
 }
