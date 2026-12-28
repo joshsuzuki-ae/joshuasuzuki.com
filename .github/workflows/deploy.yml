@@ -191,6 +191,13 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check the game bundles build
+        run: |
+          set -euo pipefail
+          ./scripts/game-bundle/install.sh
+          node scripts/game-bundle/bundle.js --out "${RUNNER_TEMP}/game-bundles"
+          rm -rf "${RUNNER_TEMP}/game-bundles"
+
       - name: Set up AWS SAM
         uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
 
@@ -394,38 +401,10 @@ jobs:
             exit 1
           fi
 
-          # sync --delete does not remove excluded keys, so drop public copies.
-          for game in qb hc playbook; do
-            aws s3 rm "s3://${S3_BUCKET}/${game}" >/dev/null 2>&1 || true
-            aws s3 rm "s3://${S3_BUCKET}/${game}/" --recursive >/dev/null 2>&1 || true
-            if [[ -d "${game}" ]]; then
-              aws s3 sync "${game}" "s3://${S3_BUCKET}/${GAMES_PREFIX}/${game}/" --delete
-            fi
-          done
-
-          publish_game_alias() {
-            local body="$1"
-            shift
-            [[ -f "${body}" ]] || return 0
-            local key
-            for key in "$@"; do
-              aws s3api put-object \
-                --bucket "${S3_BUCKET}" \
-                --key "${key}" \
-                --body "${body}" \
-                --cache-control "no-cache, no-store, must-revalidate" \
-                --content-type "text/html; charset=utf-8" >/dev/null
-            done
-          }
-
-          publish_game_alias "qb/index.html" \
-            "${GAMES_PREFIX}/qb" "${GAMES_PREFIX}/qb/"
-          publish_game_alias "qb/fp/index.html" \
-            "${GAMES_PREFIX}/qb/fp" "${GAMES_PREFIX}/qb/fp/"
-          publish_game_alias "hc/index.html" \
-            "${GAMES_PREFIX}/hc" "${GAMES_PREFIX}/hc/"
-          publish_game_alias "playbook/index.html" \
-            "${GAMES_PREFIX}/playbook" "${GAMES_PREFIX}/playbook/"
+          # Bundles QB1, First Person and Playbook Designer into hashed,
+          # immutably cached files and publishes them with no-store pages.
+          ./scripts/game-bundle/install.sh
+          node scripts/game-bundle/publish.js "${S3_BUCKET}" "${GAMES_PREFIX}"
 
       - name: Publish RosterLab route and config
         run: |

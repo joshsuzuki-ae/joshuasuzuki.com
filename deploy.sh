@@ -23,6 +23,13 @@ if [[ ! -f "index.html" ]]; then
   exit 1
 fi
 
+# Fail before anything is uploaded if the games cannot be bundled.
+./scripts/game-bundle/install.sh
+GAME_BUNDLE_CHECK="$(mktemp -d)"
+node scripts/game-bundle/bundle.js --out "${GAME_BUNDLE_CHECK}/site" --prefix "${GAMES_PREFIX}" ||
+  { rm -rf "${GAME_BUNDLE_CHECK}"; exit 1; }
+rm -rf "${GAME_BUNDLE_CHECK}"
+
 FANTASY_CONFIG_FILE="$(mktemp)"
 trap 'rm -f "${FANTASY_CONFIG_FILE}"' EXIT
 cp "fantasy/config.js" "${FANTASY_CONFIG_FILE}"
@@ -124,47 +131,12 @@ aws s3 rm "s3://${S3_BUCKET}/" --recursive \
   --profile "${AWS_PROFILE}" \
   --region "${AWS_REGION}"
 
-# sync --delete does not remove excluded keys, so drop public copies.
-for game in qb hc playbook; do
-  aws s3 rm "s3://${S3_BUCKET}/${game}" \
-    --profile "${AWS_PROFILE}" \
-    --region "${AWS_REGION}" >/dev/null 2>&1 || true
-  aws s3 rm "s3://${S3_BUCKET}/${game}/" --recursive \
-    --profile "${AWS_PROFILE}" \
-    --region "${AWS_REGION}" >/dev/null 2>&1 || true
-  if [[ -d "${game}" ]]; then
-    aws s3 sync "${game}" "s3://${S3_BUCKET}/${GAMES_PREFIX}/${game}/" \
-      --delete \
-      --profile "${AWS_PROFILE}" \
-      --region "${AWS_REGION}"
-  fi
-done
-
-publish_game_alias() {
-  local body="$1"
-  shift
-  [[ -f "${body}" ]] || return 0
-  local key
-  for key in "$@"; do
-    aws s3api put-object \
-      --bucket "${S3_BUCKET}" \
-      --key "${key}" \
-      --body "${body}" \
-      --cache-control "no-cache, no-store, must-revalidate" \
-      --content-type "text/html; charset=utf-8" \
-      --profile "${AWS_PROFILE}" \
-      --region "${AWS_REGION}" >/dev/null
-  done
-}
-
-publish_game_alias "qb/index.html" \
-  "${GAMES_PREFIX}/qb" "${GAMES_PREFIX}/qb/"
-publish_game_alias "qb/fp/index.html" \
-  "${GAMES_PREFIX}/qb/fp" "${GAMES_PREFIX}/qb/fp/"
-publish_game_alias "hc/index.html" \
-  "${GAMES_PREFIX}/hc" "${GAMES_PREFIX}/hc/"
-publish_game_alias "playbook/index.html" \
-  "${GAMES_PREFIX}/playbook" "${GAMES_PREFIX}/playbook/"
+# Bundles QB1, First Person and Playbook Designer into hashed, immutably
+# cached files and publishes them with no-store pages.
+./scripts/game-bundle/install.sh
+node scripts/game-bundle/publish.js "${S3_BUCKET}" "${GAMES_PREFIX}" \
+  --profile "${AWS_PROFILE}" \
+  --region "${AWS_REGION}"
 
 aws s3 cp "${FANTASY_CONFIG_FILE}" "s3://${S3_BUCKET}/fantasy/config.js" \
   --cache-control "no-cache, no-store, must-revalidate" \
