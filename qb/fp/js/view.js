@@ -327,6 +327,14 @@ function goal(view, s, ctx, out) {
     return out;
   }
   if (s.qbRunner && s.phase === "live") {
+    if (s.steeredAt !== undefined && s.t >= s.steeredAt) {
+      // Steered by hand: the view stays downfield, so W is ahead on screen
+      // and A and D cut to either side of it.
+      out.yaw = DOWNFIELD;
+      out.pitch = -0.08;
+      out.k = 8;
+      return out;
+    }
     // Running: he looks where he's going.
     out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
     out.pitch = -0.08;
@@ -1103,7 +1111,9 @@ export function replayViewState(s, tape, overlay = null) {
       ? true
       : s.optionKeep
         ? !!scramble
-        : tucked
+        : s.crossedAt !== undefined
+          ? t >= s.crossedAt
+          : tucked
           ? s.qb.y > s.los + 0.25
           : s.qb.y > s.los + 0.3
   );

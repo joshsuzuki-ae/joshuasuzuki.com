@@ -770,6 +770,66 @@ test("first person WASD: vector normalization, dropback/mesh gating, and live-on
   assert.match(mainSrc, /\["E"\], "Slow-mo scramble choice \/ Slide"/, "controls help documents E");
 });
 
+test("first person WASD: a runner past the line keeps one set of rules and a steady camera", async () => {
+  const p = await fp("pocket.js");
+  const v = await fp("view.js");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+
+  // Every way to throw goes through canPass, so a runner can't pass or throw it away.
+  assert.match(mainSrc, /if \(r && canPass\(s\)\) throwTo\(r\.id, throwType\);/, "number keys need a passer");
+  assert.match(mainSrc, /code === "KeyT"\) \{\s*if \(canPass\(s\)\) act\(\{ type: "throwAway" \}\);/, "T needs a passer");
+  assert.match(mainSrc, /\} else if \(canPass\(s\)\) \{\s*act\(\{ type: "throwAway" \}\);/, "right-click needs a passer");
+  assert.match(mainSrc, /function throwTo\(id, throwType = "bullet"\) \{\s*const s = app\.state;\s*if \(!live\(s\) \|\| s\.qbRunner\) return;/, "no throw pill for a runner");
+
+  const { createSnap, command, step } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+  const state = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "curlFlat", kill: "smash", coverage: "cover3", auto: true, ...OPTIONS });
+  command(state, { type: "snap" });
+  while (state.phase === "live" && !state.qbSet) step(state);
+
+  // The pocket handlers as main.js has them.
+  const from = mainSrc.indexOf("function scramble() {");
+  const to = mainSrc.indexOf("// ---------------------------------------------------------------- the tape", from);
+  assert.ok(from > 0 && to > from);
+  const app = { state, paused: false, replay: null, pocket: p.createPocket(), wasd: { left: false, right: false, up: false, down: false }, wasdSent: false, wasdLastX: 0, wasdLastY: 0 };
+  const env = { app, command, refreshAll() {}, openChoice: p.openChoice, closeChoice: p.closeChoice, decidedAt: p.decidedAt, pocketMoves: p.pocketMoves, canManualMove: p.canManualMove, wasdVector: p.wasdVector };
+  const h = new Function(...Object.keys(env), `${mainSrc.slice(from, to)}\nreturn { scramble, syncWasdMove, pocketMove };`)(...Object.values(env));
+
+  p.pressWasd(app.wasd, "right");
+  h.syncWasdMove(state);
+  assert.ok(state.moveInput && state.moveInput.manual, "D moves him");
+  h.scramble();
+  p.pressWasd(app.wasd, "right", true);
+  h.syncWasdMove(state);
+  assert.equal(app.pocket.mode, "choose", "E while moving opens the choice and keeps it open");
+  assert.ok(app.pocket.slow, "with its slow motion");
+  assert.equal(state.moveInput, null, "and he stops to choose");
+  assert.ok(h.pocketMove("run"));
+  p.pressWasd(app.wasd, "right", true);
+  h.syncWasdMove(state);
+  assert.ok(state.tucked && state.moveInput && !state.moveInput.manual, "a held key's repeats leave auto-run alone");
+  assert.match(mainSrc, /pressWasd\(app\.wasd, WASD\[code\], ev\.repeat\);/);
+
+  // Back behind the line after crossing it: still a runner, and he can slide.
+  const back = { ...state, qbRunner: true, crossedAt: 1.5, steeredAt: 1, t: 2.5, scramble: { t0: 1.2 }, qb: { ...state.qb, y: state.los - 4, vx: 0, vy: -6 } };
+  assert.equal(p.pocketMoves(back).slide, true, "slide stays open behind the line");
+  assert.equal(v.replayViewState(back, { phase: "live", t: 2.4 }).qbRunner, true, "the replay keeps him a runner behind the line");
+  assert.equal(v.replayViewState(back, { phase: "live", t: 1.3 }).qbRunner, false, "and a passer before he crossed");
+
+  // The helmet camera stays downfield whichever way he is steered.
+  const ctx = { eye: [back.qb.x, back.qb.y, 1.76], head: null, sacker: null, qbX: back.qb.x, qbY: back.qb.y, look: { yaw: 0.5, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true };
+  for (const [vx, vy] of [[6, 0], [-6, 0], [0, -6], [4, 4]]) {
+    const view = v.createView();
+    const s = { ...back, qb: { ...back.qb, vx, vy } };
+    for (let i = 0; i < 90; i++) v.updateView(view, s, ctx, 1 / 60);
+    assert.ok(Math.abs(v.angleDiff(Math.PI / 2, view.yaw)) < 0.01, `steered (${vx}, ${vy}) keeps the view downfield`);
+  }
+  const auto = v.createView();
+  const { steeredAt, ...unsteered } = back;
+  for (let i = 0; i < 90; i++) v.updateView(auto, { ...unsteered, qb: { ...back.qb, vx: 6, vy: 0 } }, ctx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(0, auto.yaw)) < 0.05, "a runner nobody steered still looks where he runs");
+});
+
 test("after the play, the protection line says what the calls did", async () => {
   const line = await fp("line.js");
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");
