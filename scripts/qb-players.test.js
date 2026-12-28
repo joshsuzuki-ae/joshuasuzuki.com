@@ -9969,6 +9969,10 @@ test("animation keeps the play's clock: a held frame holds every player, and the
   const h0 = hand(frame(0));
   const h1 = hand(frame(DT / 2));
   assert.ok(dist(h0, h1) > 0.01, `between steps the throwing hand moves ${dist(h0, h1).toFixed(3)} yd`);
+  // A tape holding after the whistle holds them too.
+  const after = (holding) => ({ state: m.motion.momentOf(state, { step: 200, fraction: 0, phase: "dead", holding }), replay: true, playDt: DT });
+  assert.equal(m.motion.animDt(after(true), DT), 0);
+  assert.equal(m.motion.animDt(after(false), DT), DT);
 });
 
 test("a caught ball settles from the end of its flight into the hands, and a defender's backpedal keeps its planted foot down", async () => {

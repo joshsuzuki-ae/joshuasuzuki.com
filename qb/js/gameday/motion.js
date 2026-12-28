@@ -47,6 +47,7 @@ export function momentOf(state, tape) {
   const t = (tape.step + 1) * DT;
   const m = Object.create(state);
   m.tape = true;
+  m.tapeHeld = !!tape.holding;
   m.t = t;
   m.phase = phase;
   m.ball = Object.create(state.ball);
@@ -5632,14 +5633,16 @@ const LOOK_GOES = 12;
 // Whether the players' easing runs on the play's own clock (ctx.playDt):
 // while the play is on, live or on a tape that says what it shows, so a
 // slowed play slows every blend and turn and a held one holds them. Before
-// the snap and after the whistle they keep the picture's clock.
+// the snap and after the whistle they keep the picture's clock, unless a
+// tape holds there.
 export function onPlayClock(ctx) {
   const s = ctx.state;
-  return ctx.playDt !== undefined && !!s && (s.phase === "live" || s.phase === "air" || s.phase === "yac") && (!ctx.replay || !!s.tape);
+  return ctx.playDt !== undefined && !!s && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && !!s.tapeHeld)) && (!ctx.replay || !!s.tape);
 }
 // Seconds of easing since the last frame, given `wall` seconds of the
-// picture's clock.
-export const animDt = (ctx, wall) => (onPlayClock(ctx) ? clamp(ctx.playDt, 0, 0.1) : wall);
+// picture's clock. (After the whistle the scene gives a tape the picture's
+// clock, held or not.)
+export const animDt = (ctx, wall) => (!onPlayClock(ctx) ? wall : ctx.state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1));
 // Seconds past the simulation's last step that timed moves (the throw, the
 // catch) are drawn at, as the ball is.
 export const playLead = (ctx) => (ctx.state && ctx.state.phase !== "dead" && ctx.lead > 0 ? ctx.lead : 0);
