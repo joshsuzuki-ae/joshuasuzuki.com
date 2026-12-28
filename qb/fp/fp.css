@@ -3341,8 +3341,15 @@ a.btn {
     grid-column: 1 / -1;
   }
 
-  .fp-stage:has(.fp-side:not([hidden])) .fp-all22-why {
+  .fp-stage:has(.fp-side:not([hidden])) .fp-all22-why,
+  .fp-stage:has(.fp-side:not([hidden])) .fp-all22-outcome {
     display: none;
+  }
+
+  .fp-stage:has(.fp-side:not([hidden])) .fp-all22-verdict {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .fp-stage:has(.fp-side:not([hidden])) .fp-bottom {
@@ -3350,17 +3357,18 @@ a.btn {
   }
 
   .fp .tape-caption {
-    top: max(8px, env(safe-area-inset-top));
+    top: calc(var(--fp-top, 52px) + 6px);
     bottom: auto;
     left: 50%;
     width: max-content;
-    max-width: min(520px, calc(100vw - 300px));
+    max-width: min(560px, calc(100vw - 48px));
     padding: 6px 10px;
     font-size: 13px;
   }
 
   .fp-stage:has(.tape-caption:not([hidden])) .fp-yardage {
-    top: 100px;
+    top: auto;
+    bottom: calc(var(--fp-bot, 44px) + 20px);
   }
 
   .fp .fp-play:not(.wide) {

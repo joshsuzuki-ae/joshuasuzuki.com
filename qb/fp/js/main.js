@@ -3579,7 +3579,7 @@ function showPostgame() {
   const grade = gameGrade(g);
   const day = dayCeiling(g.snaps.map((x) => x.grade));
   const head = el.querySelector("h1");
-  const paras = [...el.querySelectorAll(":scope > p")];
+  const paras = [...el.querySelectorAll(":scope > p:not(.marks)")];
   const statLine = paras.pop();
   statLine.remove();
   const list = el.querySelector("ol");
@@ -4229,7 +4229,7 @@ new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFi
 
 // Once each, the first time he is at the line.
 function firstHints(s) {
-  if (!atTheLine(s) || s.noPass || bench) return;
+  if (!atTheLine(s) || s.noPass || bench || !radio.hidden) return;
   const upright = app.touch && uprightness(aspectNow()) > 0.5;
   if (app.touch && !prefs.thumbsShown) {
     prefs.thumbsShown = true;
