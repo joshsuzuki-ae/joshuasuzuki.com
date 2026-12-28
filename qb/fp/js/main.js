@@ -3880,7 +3880,6 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.cut = false;
     app.qbHidden = false;
     app.eyeOff = null;
-    syncExchange(null, false);
     placeMarks(null, null);
     helmetEl.classList.toggle("off", !helmetOn());
     return;
@@ -3913,7 +3912,6 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.cut = false;
     app.qbHidden = false;
     app.eyeOff = null;
-    syncExchange(null, false);
     placeMarks(null, null);
     helmetEl.classList.add("off");
     return;
@@ -4004,25 +4002,9 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.eyeOff = null;
   }
   app.qbHidden = hideQb;
-  syncExchange(s, !replay && labels && helmet && underCenter);
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
-}
-
-// Under center the exchange happens below the picture. The ball comes up
-// into it from the bottom edge as it reaches his hands.
-const exchangeEl = h("div", { class: "fp-exchange", hidden: true, "aria-hidden": "true" });
-marksEl.before(exchangeEl);
-const EXCHANGE = 0.34;
-function syncExchange(s, on) {
-  const show = !!on && s.phase === "live" && s.t < EXCHANGE && s.ball.state === "held" && !s.carrier && !s.qbRunner;
-  if (exchangeEl.hidden === show) exchangeEl.hidden = !show;
-  if (!show) return;
-  const k = s.t / EXCHANGE;
-  const rise = smooth(Math.min(1, k / 0.55));
-  const drop = smooth(Math.max(0, (k - 0.6) / 0.4));
-  exchangeEl.style.transform = `translate(-50%, ${((1 - rise) * 110 + drop * 130).toFixed(1)}%) rotate(${(-24 + rise * 18).toFixed(1)}deg) scale(${(0.7 + rise * 0.3).toFixed(3)})`;
 }
 
 // Labels over the picture: floating clickable receiver target chips inside
