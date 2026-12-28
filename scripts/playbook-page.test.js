@@ -128,7 +128,9 @@ test("Page: the film says why a pass was incomplete as well as why it was thrown
     playOut();
     if (app.run.result.kind === "incomplete") {
       seen += 1;
-      assert.ok(said.some((v) => /^Incomplete, [a-z ]+.* \(\+0\.0 yds\)$/.test(v)), said.join(" | "));
+      assert.equal(element("[data-film-head]").textContent, "Incomplete");
+      assert.equal(element("[data-film-yards]").hidden, true, "an incompletion shows no yardage");
+      assert.ok(element("[data-film-detail]").textContent.length > 5);
       if (!app.run.throwInfo.throwaway) assert.ok(said.some((v) => /yd from the nearest defender$/.test(v)), said.join(" | "));
     }
     click("[data-reset-play]");
@@ -313,4 +315,91 @@ test("Page: how far to scroll depends on where the note really is", () => {
   assert.equal(scrollPast(settings, rect(520, 600, 400), button, button), 0, "a note beside the settings");
   assert.equal(scrollPast(settings, rect(520, 600), rect(300, 344), rect(300, 344)), 0, "nothing under it");
   assert.equal(scrollPast(settings, null, rect(60, 90), rect(60, 90)), -48, "one above the settings comes down");
+});
+
+const change = (selector, value) => {
+  element(selector).value = value;
+  element(selector).on.change({});
+};
+const man = (label) => app.spec.players.find((p) => p.label === label);
+const note = () => element("[data-toast-text]").textContent;
+
+test("Page: a route after motion starts where the motion ends, and only the thrower can be the passer", () => {
+  openPlay("starter_gun_smash");
+  const h = man("H");
+  app.selectedId = h.id;
+  change("[data-p-role]", "block");
+  change("[data-p-role]", "passer");
+  assert.equal(app.spec.assignments[h.id].role, "block");
+  app.spec.presnap = [{ kind: "motion", playerId: h.id, trigger: "snapAtEnd", path: [{ dx: 10, dy: -2, speedFrac: 0.88 }] }];
+  change("[data-p-role]", "route");
+  assert.equal(app.spec.assignments[h.id].route.pts[0].dx, 10);
+  app.selectedId = man("QB").id;
+  change("[data-p-role]", "block");
+  change("[data-p-role]", "passer");
+  assert.equal(app.spec.assignments[app.selectedId].role, "passer");
+});
+
+test("Page: blocks follow the run, a run keeps a carrier, and a pass without routes says so", () => {
+  openPlay("starter_inside_zone");
+  const rb = man("RB");
+  app.spec.assignments[rb.id].run = { pts: [{ dx: -5, dy: 0 }, { dx: -6, dy: 8 }] };
+  app.selectedId = man("RG").id;
+  change("[data-p-block-kind]", "pullLead");
+  assert.equal(app.spec.assignments[app.selectedId].block.dir, -1);
+  app.selectedId = rb.id;
+  change("[data-p-role]", "block");
+  assert.equal(app.spec.assignments[man("QB").id].role, "runner");
+  assert.match(note(), /QB keeps the ball now/);
+  assert.equal(element("[data-drop-box]").hidden, true);
+  change("[data-play-type]", "pass");
+  assert.match(note(), /nobody runs a route yet/);
+  assert.equal(element("[data-drop-box]").hidden, false);
+});
+
+test("Page: with flags off the rules card stops warning of a flag", () => {
+  openPlay("starter_gun_smash");
+  app.selectedId = man("X").id;
+  element("[data-p-onlos]").checked = false;
+  element("[data-p-onlos]").on.change({});
+  assert.match(element("[data-legality-title]").textContent, /^Illegal/);
+  app.noFlags = true;
+  element("[data-p-onlos]").on.change({});
+  assert.match(element("[data-legality-title]").textContent, /^Sandbox: flags off \(Illegal Formation ignored\)/);
+  app.noFlags = false;
+});
+
+test("Page: a running play can be held and skipped to its end", () => {
+  openPlay("starter_gun_smash");
+  click("[data-run-play]");
+  click("[data-replay-play]");
+  element("[data-menu]").hidden = true;
+  element("[data-json-modal]").open = false;
+  globalThis.HTMLElement = class {};
+  const ticks = app.run.tickCount;
+  for (let i = 0; i < 5; i++) frame?.((now += 50));
+  assert.equal(app.run.tickCount, ticks);
+  onWindow.keydown.forEach((act) => act({ key: "Enter", code: "Enter", target: null, preventDefault() {} }));
+  assert.equal(app.mode, "replay");
+  assert.ok(app.run.result);
+  click("[data-reset-play]");
+});
+
+test("Page: a situation lines up the defense that plays, and the coach's film takes over the panels", () => {
+  openPlay("starter_gun_smash");
+  const debug = window.__playbookDebug;
+  debug.enterSituation("sb58-tom-and-jerry");
+  const drawn = app.shell.defense.map((d) => [d.x, d.y]);
+  click("[data-run-play]");
+  assert.deepEqual(app.run.tape[0].defense.map((d) => [d.x, d.y]), drawn);
+  playOut();
+  click("[data-cmp-watch-coach]");
+  assert.equal(element("[data-coach-card]").hidden, false);
+  assert.equal(element("[data-play-select]").hidden, true);
+  playOut();
+  assert.doesNotMatch(element("[data-rb-detail]").textContent, /yds\)/);
+  click("[data-coach-back]");
+  assert.equal(app.mode, "design");
+  assert.equal(element("[data-coach-card]").hidden, true);
+  debug.exitSituation();
 });

@@ -1,8 +1,9 @@
 // The mouse, finger and arrow keys on the board: moving players from spot to
 // spot, drawing paths click by click, and moving a path's dots.
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
+import { clonePlay } from "../sim/schema.js";
 import { MAX_POINTS } from "../sim/schema.js";
-import { hasSteps, holdersOf, keepAsDrawn, pointOn, lineOf, redrawerOf } from "../sim/ball-steps.js";
+import { hasSteps, holdersOf, keepAsDrawn, nearestOn, pointOn, lineOf, redrawerOf } from "../sim/ball-steps.js";
 import { canCarry, giveBall, isOut, joinReads, runnerOf } from "./assign.js";
 import { wirePitch } from "./pitch-tool.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, stepSpot, takenSpots } from "./grid.js";
@@ -21,7 +22,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // commit   the gesture is over and the play should be saved, with a note to show if any
 // release  the gesture is over and nothing changed
 // select   the selection or the drawing state changed
-export function wirePointer({ canvas, board, scene, redraw, preview, commit, release, select, reset, say }) {
+export function wirePointer({ canvas, board, scene, redraw, preview, commit, release, select, reset, say, zoomed = () => {} }) {
   const { vp } = board;
   let rect = null;
   let markTimer = 0;
@@ -103,6 +104,9 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     // Any motion, and a back's path past the line's own men, may start right over
     // the middle. The quarterback has the ball, so a press on him means him.
     if (inside) return app.tool === "motion" || (p.pos === "OL" && selectedPlayer().align.dy <= -2) ? 0 : close;
+    // On a small board a run starts among the men on the line, so a finger there
+    // means the path. The carrier is changed from the list beside the hint.
+    if (app.touch && app.tool === "run" && y > -1.5 && canCarry(selectedPlayer())) return 0;
     return app.tool === "route" ? far : close;
   }
 
@@ -115,7 +119,28 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const player = nearestPlayer(pt, moving ? () => reach().player : (p) => reachWhileDrawing(p, y));
     const dot = moving ? nearestDot(pt, reach().dot, ["route", "run", "motion"]) : isLive() ? nearestDot(pt, Math.max(8, Math.min(reach().dot, vp.scale * 0.9)), [app.tool]) : null;
     if (dot && (!player || dot.d <= player.d)) return { dot };
-    return player ? { player } : null;
+    if (player) return { player };
+    return moving ? pathAt(pt) : null;
+  }
+
+  // The man whose path runs under a press on open grass.
+  function pathAt(pt) {
+    const dx = fieldX(vp, pt.x) - app.ballX;
+    const dy = fieldY(vp, pt.y) - app.los;
+    let best = null;
+    let bestD = app.touch ? 14 : 8;
+    for (const p of app.spec.players) {
+      const motion = motionStep(p.id);
+      for (const line of [lineOf(app.spec, p.id), motion?.path?.length ? [p.align, ...motion.path] : []]) {
+        if (line.length < 2) continue;
+        const d = nearestOn(line, dx, dy).d * vp.scale;
+        if (d < bestD) {
+          bestD = d;
+          best = { path: p.id };
+        }
+      }
+    }
+    return best;
   }
 
   function penLine(pt) {
@@ -187,12 +212,13 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const p = selectedPlayer();
     const kind = app.tool;
     if (kind === "run" && !canCarry(p)) {
-      say(`${p.label} is a lineman, so he can't carry the ball. Click the man who should.`);
+      say(`${p.label} is a lineman, so he can't carry the ball. ${app.touch ? "Pick" : "Click"} the man who should.`);
       return;
     }
     const wasRun = app.spec.playType === "run" && runnerOf(app.spec)?.id === p.id;
     const starts = kind === "motion" ? routeStarts(app.spec) : null;
     const spots = [...begun().map((d) => d.spot), fieldPoint(pt, kind)];
+    const replaced = kind === "motion" && !isDrawing() ? app.spec.presnap.find((s) => s.kind === "motion" && s.playerId !== p.id && s.path?.length) : null;
     const pts = (isDrawing() && pathPoints(p.id, kind)) || startPath(p, kind);
     if (pts.length >= MAX_POINTS) {
       say(`A path can have ${MAX_POINTS} points.`);
@@ -203,13 +229,61 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (starts) carryRoutes(app.spec, starts);
     press(ev, { ...app.vertex, kind: "dot", pathKind: kind, starts }, pt);
     app.gesture.moved = true;
+    if (replaced) {
+      app.gesture.note = `${p.label}'s motion replaces ${app.spec.players.find((q) => q.id === replaced.playerId)?.label || "another man"}'s. One man can be in motion at a time.`;
+      app.gesture.undoable = true;
+    }
     if (kind === "run" && hasSteps(app.spec)) {
       if (!holdersOf(app.spec).early.has(p.id)) app.gesture.note = `That is ${p.label}'s path. Use Pitch to get him the ball.`;
     } else if (kind === "run" && !wasRun) app.gesture.note = `This is now a run, and ${p.label} carries the ball.`;
     preview();
   }
 
+  // Two fingers close in on the board and move around it. Whatever the first
+  // finger had begun is taken back.
+  const fingers = new Map();
+  let pinch = null;
+  let before = null;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
+  };
+  function startPinch() {
+    const g = app.gesture;
+    if (g) {
+      app.gesture = null;
+      app.movingId = null;
+      canvas.classList.remove("is-holding");
+      if (before) Object.assign(app, before);
+      release();
+      preview();
+      release();
+      select();
+    }
+    const s = spread();
+    pinch = { zoom: board.zoom(), d: s.d, x: fieldX(vp, s.x), y: fieldY(vp, s.y) };
+  }
+  function movePinch() {
+    const s = spread();
+    const zoom = Math.max(1, Math.min(3, (pinch.zoom * s.d) / pinch.d));
+    const scale = (vp.scale / board.zoom()) * zoom;
+    board.zoomTo(zoom, pinch.x - (s.x - vp.W / 2) / scale, pinch.y + (s.y - vp.H / 2) / scale);
+    zoomed();
+    redraw();
+  }
+
   function onDown(ev) {
+    if (ev.pointerType === "touch" && app.mode === "design") {
+      if (ev.isPrimary) {
+        fingers.clear();
+        pinch = null;
+      }
+      rect = null;
+      fingers.set(ev.pointerId, at(ev));
+      if (fingers.size === 2) return startPinch();
+      if (fingers.size > 2) return;
+      before = { spec: clonePlay(app.spec), drawing: app.drawing && { ...app.drawing }, vertex: app.vertex, selectedId: app.selectedId, pitch: app.pitch };
+    }
     if (ev.button !== 0 || app.gesture || app.mode === "live") return;
     rect = null;
     app.touch = ev.pointerType === "touch";
@@ -246,12 +320,26 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       app.vertex = null;
       pressPlayer(ev, playerId, pt);
       select();
+    } else if (hit?.path) {
+      if (hit.path !== app.selectedId) app.drawing = null;
+      app.selectedId = hit.path;
+      app.vertex = null;
+      select();
     } else if (app.tool !== "select") {
       addPoint(ev, pt);
+    } else if (board.zoom() > 1) {
+      press(ev, { kind: "pan", fromX: fieldX(vp, vp.W / 2), fromY: fieldY(vp, vp.H / 2) }, pt);
     }
   }
 
   function onMove(ev) {
+    if (fingers.has(ev.pointerId)) {
+      fingers.set(ev.pointerId, at(ev));
+      if (pinch) {
+        if (fingers.size >= 2) movePinch();
+        return;
+      }
+    }
     const g = app.gesture;
     if (g) {
       if (ev.pointerId !== g.pointerId) return;
@@ -283,6 +371,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const g = app.gesture;
     if (!g || !g.fresh) return;
     g.fresh = false;
+    if (g.kind === "pan") {
+      board.zoomTo(board.zoom(), g.fromX - (g.x - g.downX) / vp.scale, g.fromY + (g.y - g.downY) / vp.scale);
+      return;
+    }
     if (g.pitching) {
       if (g.kind === "spot") app.pen = penLine(g);
       else pitching.drag(g);
@@ -311,6 +403,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   }
 
   function onUp(ev) {
+    if (fingers.delete(ev.pointerId) && pinch) {
+      if (!fingers.size) pinch = null;
+      return;
+    }
     const g = app.gesture;
     if (!g || ev.pointerId !== g.pointerId) return;
     step(performance.now());
@@ -318,6 +414,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     clearTimeout(markTimer);
     app.movingId = null;
     canvas.classList.remove("is-holding");
+    if (g.kind === "pan") return;
     if (g.pitching) {
       app.pen = null;
       pitching.up(g);
@@ -350,7 +447,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   function settle(g) {
     if (!g.moved) return release();
     preview();
-    commit({ note: g.note });
+    commit({ note: g.note, undoable: g.undoable });
   }
 
   function onLeave() {
@@ -359,9 +456,25 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     redraw();
   }
 
-  // One yard for each press of an arrow key.
+  // One yard for each press of an arrow key: the picked dot, or else the man.
   function nudge(stepX, stepY) {
     const p = selectedPlayer();
+    const v = app.vertex?.playerId === p.id ? app.vertex : null;
+    const q = v && pathPoints(p.id, v.kind)?.[v.idx];
+    if (q) {
+      const [low, high] = v.kind === "motion" ? [-11, -0.8] : [-10, Math.min(60, Math.max(q.dy, Math.min(109.2, vp.yMax) - app.los - 0.5))];
+      const spot = { dx: round1(clamp(q.dx + stepX, -25, 25)), dy: stepY ? round1(clamp(q.dy + stepY, Math.min(low, q.dy), Math.max(high, q.dy))) : q.dy };
+      if (spot.dx === q.dx && spot.dy === q.dy) return;
+      clicked = [];
+      const starts = v.kind === "motion" ? routeStarts(app.spec) : null;
+      Object.assign(q, spot);
+      if (starts) carryRoutes(app.spec, starts);
+      else keepAsDrawn(app.spec, p.id);
+      app.pen = null;
+      preview();
+      commit({ merge: `dot:${p.id}:${v.kind}:${v.idx}` });
+      return;
+    }
     const spot = stepSpot(p.align, stepX, stepY, takenSpots(app.spec, p.id));
     if (!spot) return;
     clicked = [];
