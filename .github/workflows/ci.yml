@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -18,6 +20,10 @@ concurrency:
 # QB_FLOW_SHARDS which of the flow suite's two shards): all of it in one job
 # was within a minute of the ten-minute limit, and so were the four simulation
 # shards in one or the full flow suite on a slow runner.
+#
+# On a push to main, each job first asks scripts/verified-tree.js whether an
+# earlier CI run passed all nine checks on this same git tree, and skips its
+# checks if so. Pull requests and manual runs always run them.
 jobs:
   verify:
     name: verify
@@ -32,7 +38,16 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Look for a verified identical tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/verified-tree.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Verify
+        if: steps.reuse.outputs.skip != 'true'
         run: ./scripts/verify.sh
         env:
           QB_SUITES: skip
@@ -54,7 +69,16 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Look for a verified identical tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/verified-tree.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Verify
+        if: steps.reuse.outputs.skip != 'true'
         run: ./scripts/verify.sh
         env:
           QB_SUITES: sim
@@ -77,7 +101,16 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Look for a verified identical tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/verified-tree.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Verify
+        if: steps.reuse.outputs.skip != 'true'
         run: ./scripts/verify.sh
         env:
           QB_SUITES: flow
@@ -96,7 +129,16 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Look for a verified identical tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/verified-tree.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Verify
+        if: steps.reuse.outputs.skip != 'true'
         run: ./scripts/verify.sh
         env:
           QB_SUITES: world
@@ -117,7 +159,16 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Look for a verified identical tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/verified-tree.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Check every shipped date (four shards at once)
+        if: steps.reuse.outputs.skip != 'true'
         run: |
           set -euo pipefail
           pids=()
@@ -133,6 +184,7 @@ jobs:
       # which are replaced under its options, keyed again on every date, and each
       # replacement drawn again and compared byte for byte.
       - name: Check first person's verdicts on every shipped date (four shards at once)
+        if: steps.reuse.outputs.skip != 'true'
         run: |
           set -euo pipefail
           pids=()

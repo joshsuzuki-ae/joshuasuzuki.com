@@ -71,6 +71,8 @@ aws s3 sync . "s3://${S3_BUCKET}" \
   --exclude ".aws-sam/*" \
   --exclude ".DS_Store" \
   --exclude "*.md" \
+  --exclude "dev/*" \
+  --exclude "*/dev/*" \
   --exclude "package.json" \
   --exclude "package-lock.json" \
   --exclude "dist/*" \
@@ -116,6 +118,8 @@ done
 aws s3 rm "s3://${S3_BUCKET}/" --recursive \
   --exclude "*" \
   --include "*.md" \
+  --include "dev/*" \
+  --include "*/dev/*" \
   --include ".githooks/*" \
   --include ".gitignore" \
   --include "package.json" \
@@ -124,47 +128,9 @@ aws s3 rm "s3://${S3_BUCKET}/" --recursive \
   --profile "${AWS_PROFILE}" \
   --region "${AWS_REGION}"
 
-# sync --delete does not remove excluded keys, so drop public copies.
-for game in qb hc playbook; do
-  aws s3 rm "s3://${S3_BUCKET}/${game}" \
-    --profile "${AWS_PROFILE}" \
-    --region "${AWS_REGION}" >/dev/null 2>&1 || true
-  aws s3 rm "s3://${S3_BUCKET}/${game}/" --recursive \
-    --profile "${AWS_PROFILE}" \
-    --region "${AWS_REGION}" >/dev/null 2>&1 || true
-  if [[ -d "${game}" ]]; then
-    aws s3 sync "${game}" "s3://${S3_BUCKET}/${GAMES_PREFIX}/${game}/" \
-      --delete \
-      --profile "${AWS_PROFILE}" \
-      --region "${AWS_REGION}"
-  fi
-done
-
-publish_game_alias() {
-  local body="$1"
-  shift
-  [[ -f "${body}" ]] || return 0
-  local key
-  for key in "$@"; do
-    aws s3api put-object \
-      --bucket "${S3_BUCKET}" \
-      --key "${key}" \
-      --body "${body}" \
-      --cache-control "no-cache, no-store, must-revalidate" \
-      --content-type "text/html; charset=utf-8" \
-      --profile "${AWS_PROFILE}" \
-      --region "${AWS_REGION}" >/dev/null
-  done
-}
-
-publish_game_alias "qb/index.html" \
-  "${GAMES_PREFIX}/qb" "${GAMES_PREFIX}/qb/"
-publish_game_alias "qb/fp/index.html" \
-  "${GAMES_PREFIX}/qb/fp" "${GAMES_PREFIX}/qb/fp/"
-publish_game_alias "hc/index.html" \
-  "${GAMES_PREFIX}/hc" "${GAMES_PREFIX}/hc/"
-publish_game_alias "playbook/index.html" \
-  "${GAMES_PREFIX}/playbook" "${GAMES_PREFIX}/playbook/"
+./scripts/publish-games.sh "${S3_BUCKET}" "${GAMES_PREFIX}" \
+  --profile "${AWS_PROFILE}" \
+  --region "${AWS_REGION}"
 
 aws s3 cp "${FANTASY_CONFIG_FILE}" "s3://${S3_BUCKET}/fantasy/config.js" \
   --cache-control "no-cache, no-store, must-revalidate" \

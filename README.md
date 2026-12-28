@@ -34,7 +34,9 @@ GitHub Actions runs the same script on every pull request, as three jobs
 world**. Each runs one part of it (`QB_SUITES`, at the top of the script).
 Production deploy is separate
 (`.github/workflows/deploy.yml`) and only assumes the AWS role after
-verify + `sam validate` succeed.
+verify + `sam validate` succeed. Deploy and CI on a push to `main` skip
+the nine checks when an earlier CI run passed all nine on the identical
+git tree (`scripts/verified-tree.js`).
 
 If deploy fails with `AssumeRoleWithWebIdentity`, check the trust policy on
 IAM role `GitHubActionsDeployPersonalSite`. The repo uses GitHub's immutable
