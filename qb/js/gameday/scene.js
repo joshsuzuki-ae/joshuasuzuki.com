@@ -405,12 +405,10 @@ function patchVision(material, U, detail = null, dress = false) {
             float look = normalize( vQbW.xy - cameraPosition.xy + 1e-4 ).x;
             diffuseColor.rgb *= 1.0 + band * look * 0.08 * ( 1.0 - uTurf.y );
           }
-          if ( uTurf.y > 0.0 && ( vQbW.y > 0.0 && vQbW.y < 100.0 || vQbW.x < 0.0 || vQbW.x > ${FIELD_WIDTH.toFixed(3)} ) ) {
-            // Close up, the edge of the snow breaks into crisp clumps. The
-            // painted end zones keep their colors.
-            float edge = smoothstep( 0.12, 0.3, diffuseColor.b ) * ( 1.0 - smoothstep( 0.55, 0.75, diffuseColor.b ) ) * ( 1.0 - smoothstep( 6.0, 20.0, away ) );
-            float clump = smoothstep( 0.42, 0.58, coarse.r * 0.6 + fine.a * 0.4 );
-            diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.05, 0.12, 0.03 ), vec3( 0.8, 0.84, 0.9 ), clump ), edge * 0.7 );
+          if ( uTurf.y > 0.0 ) {
+            // A faint texture in the snow close to the eye.
+            float lies = smoothstep( 0.4, 0.6, diffuseColor.b ) * ( 1.0 - smoothstep( 0.8, 0.92, diffuseColor.b ) ) * ( 1.0 - smoothstep( 6.0, 24.0, away ) );
+            diffuseColor.rgb *= 1.0 + ( coarse.a - 0.5 ) * 0.08 * lies;
           }
           if ( uTurf.x > 0.0 ) {
             float pool = texture2D( uDetail, vQbW.xy * 0.045 ).a * 0.65 + texture2D( uDetail, vQbW.yx * 0.13 + 0.4 ).a * 0.35;
