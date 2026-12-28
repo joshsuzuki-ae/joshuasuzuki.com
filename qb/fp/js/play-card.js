@@ -161,6 +161,24 @@ export function playDiagram(state, scenario = null) {
   return { title, subtitle, tags, words, los: state.los, ballX: state.ballX, minY, maxY, linemen, qb, skills };
 }
 
+// The call as the radio reads it in a hurry-up or no-huddle snap: the
+// formation, the motion and the play. The route tags stay on the play card.
+const HURRY_KEEP = new Set(["formation", "strength", "motion", "concept"]);
+const FULL_DETAIL = new Set(["Close", "Back Strong", "Back Weak"]);
+export function hurryCall(call) {
+  if (!Array.isArray(call)) return call;
+  const short = call.filter((tk) => HURRY_KEEP.has(tk.kind) && !(tk.kind === "formation" && FULL_DETAIL.has(tk.text)));
+  return short.some((tk) => tk.kind === "concept") ? short : call;
+}
+
+// The line under the card's title: the formation and protection as called.
+export function cardCall(diagram) {
+  const said = diagram.words.filter((tk) => tk.kind === "formation" || tk.kind === "strength" || tk.kind === "protection" || tk.kind === "motion").map((tk) => tk.text);
+  return said.length ? said.join(" · ") : diagram.subtitle;
+}
+
+const FACE = '"Barlow Condensed", "Arial Narrow", sans-serif';
+
 function svgEl(tag, attrs = {}) {
   if (!svgNs) {
     const existing = document.querySelector("svg");
@@ -207,9 +225,9 @@ export function layoutCardMarkers(diagram) {
   const anchors = [{ x: qx, y: qy, r: 8.5 }];
   const nodes = diagram.skills.map((sk) => {
     const wide = sk.label.length > 1;
-    return { sk, wide, r: wide ? 11.5 : 9.5, x: sx(sk.x), y: sy(sk.y) };
+    return { sk, wide, r: wide ? 13 : 11, x: sx(sk.x), y: sy(sk.y) };
   });
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 8; pass++) {
     for (const a of nodes) {
       for (const o of anchors) {
         const dx = a.x - o.x;
@@ -248,7 +266,7 @@ export function layoutCardMarkers(diagram) {
 
 // Render the wristband DOM element (laminated sleeve with playcall in words,
 // SVG route diagram, and skill assignment list).
-export function renderPlayCard(diagram, { onClose } = {}) {
+export function renderPlayCard(diagram, { onClose, routes = false } = {}) {
   const W = CARD_W;
   const H = CARD_H;
   const PAD_X = CARD_PAD_X;
@@ -260,7 +278,7 @@ export function renderPlayCard(diagram, { onClose } = {}) {
   const svg = svgEl("svg", { class: "fp-play-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${diagram.title} offensive routes` });
 
   // Crisp laminated ivory-white sideline play card surface.
-  svg.append(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#faf9f5" }));
+  svg.append(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 0, fill: "#faf9f5" }));
 
   // Sidelines.
   svg.append(svgEl("line", { x1: sx(0), y1: 6, x2: sx(0), y2: H - 6, stroke: "#cbd7e8", "stroke-width": 1.2 }));
@@ -272,7 +290,7 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     if (fy > diagram.maxY - 0.5) break;
     const py = sy(fy);
     svg.append(svgEl("line", { x1: sx(0), y1: py.toFixed(1), x2: sx(FIELD_WIDTH), y2: py.toFixed(1), stroke: "#dce5f2", "stroke-width": 1, "stroke-dasharray": "3 3" }));
-    const lbl = svgEl("text", { x: 4, y: (py + 3).toFixed(1), fill: "#627694", "font-size": 8.5, "font-weight": 700, "font-family": "ui-monospace, monospace" });
+    const lbl = svgEl("text", { x: 4, y: (py + 3).toFixed(1), fill: "#4d5f7a", "font-size": 11, "font-weight": 700, "font-family": FACE });
     lbl.textContent = `+${d}`;
     svg.append(lbl);
   }
@@ -292,7 +310,7 @@ export function renderPlayCard(diagram, { onClose } = {}) {
   if (100 > diagram.minY && 100 <= diagram.maxY) {
     const gy = sy(100);
     svg.append(svgEl("line", { x1: sx(0), y1: gy.toFixed(1), x2: sx(FIELD_WIDTH), y2: gy.toFixed(1), stroke: "#c2590a", "stroke-width": 2 }));
-    const gl = svgEl("text", { x: W - 18, y: (gy - 3).toFixed(1), fill: "#c2590a", "font-size": 8.5, "font-weight": 800, "font-family": "ui-monospace, monospace" });
+    const gl = svgEl("text", { x: W - 18, y: (gy - 3).toFixed(1), fill: "#c2590a", "font-size": 11, "font-weight": 800, "font-family": FACE });
     gl.textContent = "GL";
     svg.append(gl);
   }
@@ -362,15 +380,15 @@ export function renderPlayCard(diagram, { onClose } = {}) {
   // Quarterback marker (nudged clear below the center square under center).
   const { x: qx, y: qy } = layout.qb;
   svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6.5, fill: "#faf9f5", stroke: "#14233d", "stroke-width": 1.8 }));
-  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3.2).toFixed(1), "text-anchor": "middle", fill: "#14233d", "font-size": 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3.2).toFixed(1), "text-anchor": "middle", fill: "#14233d", "font-size": 10, "font-weight": 800, "font-family": FACE });
   qt.textContent = "Q";
   svg.append(qt);
 
   // Offensive skill badges (position letter at alignment).
   for (const n of layout.nodes) {
     const fill = n.sk.readNum ? n.sk.color : "#14233d";
-    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 11.5 : 9)).toFixed(1), y: (n.y - 8.5).toFixed(1), width: n.wide ? 23 : 18, height: 17, rx: 8.5, fill, stroke: "#faf9f5", "stroke-width": 1.5 }));
-    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3.5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": n.wide ? 9 : 10.5, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 13 : 10.5)).toFixed(1), y: (n.y - 10).toFixed(1), width: n.wide ? 26 : 21, height: 20, rx: 2, fill, stroke: "#faf9f5", "stroke-width": 1.5 }));
+    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 5.5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": n.wide ? 14 : 16, "font-weight": 800, "font-family": FACE });
     txt.textContent = n.sk.label;
     svg.append(txt);
   }
@@ -380,12 +398,12 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     for (let j = 0; j < i; j++) {
       const a = readBadges[i];
       const b = readBadges[j];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < 17) a.y = Math.max(13, b.y - 17);
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 20) a.y = Math.max(13, b.y - 20);
     }
   }
   for (const rb of readBadges) {
-    svg.append(svgEl("circle", { cx: rb.x.toFixed(1), cy: rb.y.toFixed(1), r: 8.5, fill: rb.color, stroke: "#f8f6ef", "stroke-width": 1.5 }));
-    const num = svgEl("text", { x: rb.x.toFixed(1), y: (rb.y + 3.5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": 10.5, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    svg.append(svgEl("circle", { cx: rb.x.toFixed(1), cy: rb.y.toFixed(1), r: 10, fill: rb.color, stroke: "#f8f6ef", "stroke-width": 1.5 }));
+    const num = svgEl("text", { x: rb.x.toFixed(1), y: (rb.y + 5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": 14, "font-weight": 800, "font-family": FACE });
     num.textContent = String(rb.n);
     svg.append(num);
   }
@@ -404,5 +422,14 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Hide play diagram", text: "×", onclick: onClose }) : null
   );
 
-  return h("div", { class: "fp-play-card" }, head, h("div", { class: "fp-play-sheet" }, svg));
+  const call = h("p", { class: "fp-play-call", text: cardCall(diagram) });
+  const routeList = routes && h(
+    "ol",
+    { class: "fp-play-routes" },
+    diagram.skills
+      .slice()
+      .sort((a, b) => (a.readNum || 9) - (b.readNum || 9) || a.x - b.x)
+      .map((sk) => h("li", { vars: { "--c": sk.readNum ? sk.color : "#5b6470" } }, h("b", { text: sk.label }), h("span", { text: sk.name })))
+  );
+  return h("div", { class: "fp-play-card" }, head, call, h("div", { class: "fp-play-sheet" }, svg), routeList || null);
 }

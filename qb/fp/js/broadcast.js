@@ -106,7 +106,7 @@ export function situationList({ play, back, preview }) {
       { class: "tv-board" },
       h("header", {}, button({ class: "tv-back", onclick: back }, "Back"), h("h1", { text: "Situations" })),
       tabs,
-      h("div", { class: "tv-head", "aria-hidden": "true" }, ["You", "Them", "Time left", "You need"].map((text) => h("span", { text }))),
+      h("div", { class: "tv-head", "aria-hidden": "true" }, ["You", "Them", "Clock", "Need"].map((text) => h("span", { text }))),
       rows
     ),
     detail
@@ -166,12 +166,26 @@ export function choice({ label, value, options, set }) {
   );
 }
 
+// The typeface has no arrows, so an arrow key is drawn.
+const ARROW_TURN = { "↑": 0, "→": 90, "↓": 180, "←": 270 };
+export function keycap(k) {
+  if (!(k in ARROW_TURN)) return h("kbd", { text: k });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M8 13V3M3.5 7.5 8 3l4.5 4.5");
+  path.setAttribute("transform", `rotate(${ARROW_TURN[k]} 8 8)`);
+  svg.append(path);
+  return h("kbd", { "aria-label": { "↑": "Up", "→": "Right", "↓": "Down", "←": "Left" }[k] }, svg);
+}
+
 // What each key or touch does: [[keys], what it does], or [what he does, what it does].
 export function controlList(title, rows) {
   return h(
     "section",
     { class: "tv-controls" },
     title ? h("h3", { text: title }) : null,
-    h("ul", {}, rows.map(([press, does]) => (Array.isArray(press) ? h("li", {}, h("span", { text: does }), h("span", {}, press.map((k) => h("kbd", { text: k })))) : h("li", {}, h("span", { text: press }), h("b", { text: does })))))
+    h("ul", {}, rows.map(([press, does]) => (Array.isArray(press) ? h("li", {}, h("span", { text: does }), h("span", {}, press.map(keycap))) : h("li", {}, h("span", { text: press }), h("b", { text: does })))))
   );
 }

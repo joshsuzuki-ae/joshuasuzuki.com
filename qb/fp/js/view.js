@@ -678,12 +678,12 @@ export function placeChips(places, marks, box, gap, level, dt) {
     const spots = [want];
     for (const o of set) {
       const dx = Math.abs(o.x - x);
-      if (dx < gap) spots.push(o.y - Math.sqrt(gap * gap - dx * dx), o.y + Math.sqrt(gap * gap - dx * dx));
+      if (dx < gap) spots.push(o.y - gap, o.y + gap);
     }
     let best = null;
     let bc = Infinity;
     for (const y of spots) {
-      if (y < box.top || y > box.bottom || set.some((o) => Math.hypot(o.x - x, o.y - y) < gap - 0.5)) continue;
+      if (y < box.top || y > box.bottom || set.some((o) => Math.abs(o.x - x) < gap - 0.5 && Math.abs(o.y - y) < gap - 0.5)) continue;
       const cost = Math.abs(y - want) + ((y - want) * was < 0 ? CHIP_FLIP : 0);
       if (cost < bc) {
         bc = cost;
@@ -747,6 +747,22 @@ export function placeChips(places, marks, box, gap, level, dt) {
     p.by = m.y;
     p.x = m.x += p.sx;
     p.y = m.y += p.sy;
+  }
+  // A chip sliding past another, or one with no free spot, is still drawn clear of the rest.
+  const drawn = [];
+  for (const m of marks) {
+    const hit = (y) => drawn.some((o) => Math.abs(o.x - m.x) < gap - 0.5 && Math.abs(o.y - y) < gap - 0.5);
+    if (hit(m.y)) {
+      let best = null;
+      for (const o of drawn) {
+        for (const y of [o.y - gap, o.y + gap]) {
+          if (y < box.top || y > box.bottom || hit(y)) continue;
+          if (best === null || Math.abs(y - m.y) < Math.abs(best - m.y)) best = y;
+        }
+      }
+      if (best !== null) places.get(m.id).y = m.y = best;
+    }
+    drawn.push(m);
   }
   return marks;
 }

@@ -833,6 +833,11 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(stare.line.kind, "over");
   assert.match(stare.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Put your eyes on the dig through the fake, for a beat, then come back to the post\.$/);
   assert.equal(stare.line.tape, "You had stared it down: the safety was still over the post.");
+  const plus = eyes.eyesLine(stare.w, stare.s, true, { play: 0.5 });
+  assert.match(plus.card, /^The safety stayed over the post: he was \d+ yards? from it when the ball got there\.$/, "a plus play only says where the safety was");
+  assert.equal(eyes.eyesLine(stare.w, stare.s, true, { play: -0.5 }).card, stare.line.card, "a minus play keeps the full line");
+  const alone = { ...stare.s, reads: stare.s.reads.filter((r) => r.id === stare.w.target) };
+  assert.match(eyes.eyesLine(stare.w, alone, true).card, /Throw away from him\.$/, "with no route underneath, throw away from him");
 
   // Eyes on nobody (the mouse left alone, a spot straight downfield): he holds the middle, and the line says his eyes gave him nothing.
   const nobody = play(() => null);
@@ -1278,7 +1283,7 @@ test("first person draws with the shared world and keeps no football of its own"
   );
   assert.match(src["main.js"], /code === "Tab" && s\.phase === "presnap"/, "Tab holds the wristband open before the snap");
   assert.match(src["main.js"], /code === "KeyW".*togglePlayCard\(\)/, "W toggles the wristband before the snap");
-  assert.match(src["main.js"], /btn\("Play", null, \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
+  assert.match(src["main.js"], /btn\("Play", \["W"\], \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
   // Broadcast lines stay off on the grass by default in helmet view, with a switch to bring them back and down & distance kept in the HUD.
   assert.match(src["main.js"], /lines: showLines\(\)/, "world draw receives the broadcast lines switch");
   assert.match(src["main.js"], /if \(code === "KeyL"\) return toggleLines\(\);/, "L key toggles broadcast lines");
@@ -1445,7 +1450,7 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /if \(s\.phase === "presnap" && app\.huddle\) return flow\.skipAhead\(\);/, "Space in huddle skips straight to the line");
   assert.match(mainSrc, /if \(app\.replay\) return stopTeachTape\(\);/, "Space exits Teach Tape");
-  assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Stop tape button shown during Teach Tape");
+  assert.match(mainSrc, /btn\("Stop tape", \["R"\], \(\) => stopTeachTape\(\), "primary"\)/, "Stop tape button shown during Teach Tape");
   assert.match(mainSrc, /replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
   assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
   assert.match(mainSrc, /today && !today\.done/, "menu distinguishes in-progress vs completed Daily");
@@ -1908,7 +1913,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
   assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel\)/, "tickHud syncs both scorebug and side-card clock");
-  assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
+  assert.match(mainSrc, /if \(sit\) out\.push\(sitNeedCard\(\)\);/, "dead-ball grade view ends on what the Situation still needs");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
   assert.match(mainSrc, /if \(g && isSituation\(\)\) \{[\s\S]*?\n  \}\n[\s\S]*passerRating\(g\.stats\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
@@ -1944,7 +1949,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(html, /data-sit-board/, "Sideline result card exists in HTML");
   assert.match(mainSrc, /function startSitSnap\(kind\)/, "Real helmet spike & kneel snap animation exists");
   assert.match(mainSrc, /function enterSideline\(/, "Own-sideline view for kicks & opponent possessions exists");
-  assert.match(mainSrc, /function sitWhistle\(/, "Deduplicated single-whistle helper exists");
+  assert.doesNotMatch(mainSrc, /function sitWhistle\(|audio\.react\(/, "Situation whistles and crowd reactions belong to the shared sound wiring");
   assert.ok(!/PLAYBOOKS\[flow\.currentBook\(\)\]\.name\b/.test(mainSrc), "Menu CTA never uses undefined .name on PLAYBOOKS");
   assert.match(mainSrc, /if \(bookChanged\) return \{ over, title: name, say: "New playbook: this starts it again\.", act: "Restart", go: \(\) => startSituationGame\(g\.situation\) \};/, "Mid-Situation Playbook switch updates Menu CTA cleanly");
   assert.match(mainSrc, /clock\.now\(\) - deadPhaseAt < 400/, "400ms dead-ball grace window guards cross-phase G/T keys");
@@ -1958,7 +1963,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /function sitVideoboard\(game, sub\)/, "Sideline view passes live score/status to stadium videoboard");
   assert.match(mainSrc, /if \(app\.sitSnap \|\| app\.sideline\) \{[\s\S]*panel\.hidden = true;/, "Sideline view hides side panel so result lives in one home (banner + sideline card)");
   assert.match(css, /\.fp-stage\.sideline \.banner \{/, "Sideline banner and card sit stacked cleanly below the 3D videoboard");
-  assert.match(mainSrc, /audio\.whistle = \(\) => audio\.sfx\("whistle"\);/, "Every whistle path routes through the single audio.sfx gate");
+  assert.match(mainSrc, /const sound = wireSound\(events, audio\) \|\| \{\};/, "First Person keeps the shared sound wiring's handle");
   assert.match(mainSrc, /belowBoard: text === "Delay of game"/, "Delay of game banner clears the stadium videoboard");
   assert.match(mainSrc, /replay: true,\s*coach: true,/, "Helmet spike & kneel suppress QB pocket-clock ring and post-play defender carryover poses");
 });
@@ -1971,9 +1976,9 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   // 1. Unified controls retire the split keys/mouse scheme while keeping clean modal keyboard badges & click/hold throwing.
   assert.doesNotMatch(mainSrc, /function mouseScheme|const mouseScheme|const scheme =/, "Split keys/mouse scheme is retired");
   assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
-  assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
-  assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
-  assert.match(mainSrc, /btn\("Throw away", null, \(\) => act\(\{ type: "throwAway" \}\)\)/, "Live Throw away micro-button exists");
+  assert.match(mainSrc, /btn\("Stop tape", \["R"\], \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
+  assert.match(mainSrc, /btn\("Scramble", \[scrambleKey\(\)\], \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
+  assert.match(mainSrc, /btn\("Throw away", \["T"\], \(\) => act\(\{ type: "throwAway" \}\), "fp-away", !throwAwayOpen\(s\)\)/, "Live Throw away micro-button exists");
   assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap/, "Help modal documents Skip huddle / Hut / Snap");
 
   // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
@@ -1996,7 +2001,8 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open on narrow viewports");
   assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.9\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
   assert.match(css, /\.fp \.radio \.rw \{\s*color: #9cb0cc;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
-  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(10, 15, 26, 0\.96\);[\s\S]*backdrop-filter: blur\(10px\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
+  assert.match(css, /\.fp-side \.card \{[^}]*background: var\(--fp-dark\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
+  assert.doesNotMatch(css, /backdrop-filter: blur/, "no backdrop blur over the 3D picture");
   assert.doesNotMatch(css, /@keyframes fp-side-in \{[^}]*opacity:\s*0/, "NEW-P5-3: side panel slides in at full opacity so cards never bleed through on arrival");
   assert.match(mainSrc, /if \(k === 1 && prevLineK < 0\.95\) \{\s*view\.snapped = true;/, "Skipping from huddle to line snaps under-center framing immediately without FOV bounce");
   assert.match(mainSrc, /app\.eyeOff = \[cam\.x - me\.eye\[0\], cam\.y - me\.eye\[1\], cam\.z - me\.eye\[2\]\];/, "Un-hiding QB after under-center pull-back bridges eye offset smoothly");
@@ -3336,8 +3342,8 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
-  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
-  assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
+  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[^}]*border-radius: 0;[^}]*var\(--fp-face\)/, "first person applies cohesive broadcast scorebug/clockbug styling");
+  assert.match(css, /\.fp-all22-cov \{[^}]*background: var\(--fp-raise\);/, "All-22 coverage uses a flat broadcast badge");
   assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
 });
 
@@ -3513,7 +3519,7 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   //    postPlay gates All-22 bar & Space advances postPlay to All-22 without skipping snap,
   //    and painted down/distance lines stay steady during the tackle.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
-  assert.match(mainSrc, /if \(was === "air" && \(s\.phase === "yac" \|\| \(s\.phase === "dead" && s\.result && \(s\.result\.kind === "complete" \|\| s\.result\.kind === "int"\)\)\)\) \{\s*if \(audio\.enabled\) audio\.sfx\("catch"\);/, "catch SFX fires at the catch instead of waiting for the whistle");
+  assert.doesNotMatch(mainSrc, /audio\.sfx\(/, "catch and tackle sounds belong to the shared sound wiring");
   assert.match(mainSrc, /function postPlayAll22Active\(s = app\.state\) \{\s*if \(!s \|\| s\.phase !== "dead" \|\| app\.postPlay/, "All-22 bar stays hidden while live post-play follow-through is running");
   assert.match(mainSrc, /if \(app\.postPlay\) return finishPostPlay\(\);/, "Space during post-play finishes into All-22 instead of skipping to the next snap");
   assert.match(mainSrc, /const ser = !app\.postPlay && !incompletionTailActive\(s\) && isSituation\(\)/, "Situation LOS and first-down lines stay steady until post-play follow-through completes");
@@ -3925,8 +3931,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=11 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=9"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=12 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=10"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
@@ -6482,3 +6488,90 @@ test("First Person and QB1 audible/kill calls immediately supersede active and q
 
 
 
+
+test("quality pass: throwaway readiness, card wording, play names, hurry-up calls and sound wiring", async () => {
+  const [{ throwAwayOpen, fpGrade }, { hurryCall, cardCall, playDiagram }, { cameraPref }, resume, words] = await Promise.all([
+    fp("line.js"), fp("play-card.js"), fp("options.js"), fp("resume.js"), fp("situation-words.js"),
+  ]);
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+
+  // The Throw away button opens on the very tick the engine takes one.
+  for (const [formation, concept] of [["gunDoubles", "texas"], ["ucDoubles", "drive"], ["gunBunch", "flood"]]) {
+    const { state, command, step } = await called(formation, concept);
+    assert.equal(throwAwayOpen(state), false, `${concept}: closed at the snap`);
+    let i = 0;
+    while (!throwAwayOpen(state) && state.phase === "live" && i++ < 600) {
+      assert.equal(command(state, { type: "throwAway" }), false, `${concept}: the engine refuses while the button is off`);
+      step(state);
+    }
+    assert.ok(throwAwayOpen(state), `${concept}: opens`);
+    assert.equal(command(state, { type: "throwAway" }), true, `${concept}: the engine takes it once the button is on`);
+  }
+  assert.match(mainSrc, /canPass\(s\) \+ throwAwayOpen\(s\)/, "the dock refreshes when a throwaway opens");
+
+  const { game, state } = await daily();
+  const hot = state.byId[state.hotId];
+  const grade = { play: -0.5, notes: ["A rusher came free: that one is yours. Throw hot to the flame route."], best: { id: "x", type: "touch", second: { id: "y", type: "touch" } } };
+  const shown = fpGrade(grade, state);
+  assert.equal(shown.best.type, "bullet");
+  assert.equal(shown.best.second.type, "bullet");
+  assert.equal(shown.notes[0], `A rusher came free: that one is yours. Throw hot to ${hot.label}.`);
+  assert.equal(grade.best.type, "touch", "the grade itself is untouched");
+  assert.match(grade.notes[0], /flame route/);
+  const plain = { play: 0, notes: ["Fine."], best: { type: "lob" } };
+  assert.equal(fpGrade(plain, state), plain);
+
+  game.index = 1;
+  game.snaps = [{ concept: "Stick", playName: "Shift Stick", coverage: "Cover 3", result: { kind: "complete", yards: 6 }, grade: { play: 0.5 } }];
+  assert.equal(resume.snapshotDaily(game, "2026-12-10").snaps[0].playName, "Shift Stick", "the play's name survives a reload");
+  assert.match(mainSrc, /x\.playName \|\| x\.concept/, "the summary names the play");
+
+  const short = hurryCall(state.call);
+  assert.ok(short.length < state.call.length, "a hurry-up call is shorter");
+  assert.ok(short.some((tk) => tk.kind === "concept") && !short.some((tk) => tk.kind === "tag"), "it keeps the play and drops the route tags");
+  assert.ok(cardCall(playDiagram(state, null)).length > 0, "the play card says the call");
+  assert.match(mainSrc, /shortenCall\(\);\s*\},\s*snapStarted\(\) \{\s*restoreCall\(\);/, "the full call is back once the radio has read it");
+
+  assert.equal(cameraPref("sky"), "sky");
+  assert.equal(cameraPref(undefined), "helmet");
+  assert.match(mainSrc, /view\.mode = cameraPref\(prefs\.camera\);/, "each snap starts in the chosen camera");
+  assert.match(mainSrc, /function enterSideline\([^)]*\) \{\s*flow\.stopLoopReplay\(\);/, "the sideline camera ends the replay");
+
+  const sit = words.ALL[0].sit;
+  assert.match(words.liveNeed({ ...sit, need: "td", goal: {} }, 14, 17), /Down 3: a field goal ties/);
+  assert.equal(words.tryLine(20, 21), "Kick to be tied, or go for two to be up 1.");
+
+  assert.match(mainSrc, /sound\.pause\?\.\(\)/);
+  assert.match(mainSrc, /sound\.resume\?\.\(\)/);
+  assert.match(mainSrc, /lineCall\("mike", d\.num/);
+  assert.match(mainSrc, /lineCall\("slide", value/);
+  assert.match(mainSrc, /lineCall\("maxProtect", !!s\.maxProtect\)/);
+  assert.match(mainSrc, /sound\.situationSnap\(kind\)/);
+  assert.match(mainSrc, /if \(audio\.enabled\) audio\.unlock\(\);/);
+
+  assert.match(mainSrc, /oninput: \(ev\) => \{\s*flow\.toggleLoopPause\(true\);/, "keyboard scrubbing pauses the replay");
+  assert.match(mainSrc, /eyesLine\(w, s, !!w\.steered, app\.lastEntry\.grade\)/, "the eyes line knows whether he steered them");
+  assert.match(mainSrc, /\["V"\], \(\) => toggleCam\(\), "fp-all22-cam"/, "the desktop replay bar has a camera toggle");
+  assert.match(css, /\.fp \.tape-caption \{[^}]*width: max-content;/);
+  assert.match(css, /\.fp-all22-range \{[^}]*height: 32px;/);
+  assert.match(html, /Escape left[\s\S]*Escape right/);
+  assert.match(html, /data-choice-timer/);
+});
+
+test("quality pass: touch receiver chips never overlap", async () => {
+  const v = await fp("view.js");
+  const box = { left: 44, right: 346, top: 100, bottom: 740 };
+  const places = new Map();
+  for (let f = 0; f < 60; f++) {
+    const marks = [0, 1, 2, 3, 4].map((i) => ({ id: `r${i}`, side: 0, rx: 150 + i * 20 + f, ry: 300 + (i % 2) * 10, x: 0, y: 0 }));
+    v.placeChips(places, marks, box, 50, 300, 1 / 60);
+    for (let i = 0; i < marks.length; i++) {
+      for (let j = i + 1; j < marks.length; j++) {
+        const a = marks[i], b = marks[j];
+        assert.ok(Math.abs(a.x - b.x) >= 44 || Math.abs(a.y - b.y) >= 44, `frame ${f}: ${a.id} and ${b.id} overlap`);
+      }
+    }
+  }
+});
