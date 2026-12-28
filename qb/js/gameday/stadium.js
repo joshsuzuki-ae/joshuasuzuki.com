@@ -142,9 +142,14 @@ function band(path, d0, h0, d1, h1, tile, vRep = 1, v0 = 0) {
   return g;
 }
 
-// Every other point of a path, for straight runs that need fewer.
-function sparse(path, every) {
-  const out = path.filter((_, i) => i % every === 0);
+// The same path with every other point on its straight runs, where a
+// longer span changes nothing in its outline.
+function thinned(path) {
+  const out = path.filter((p, i) => {
+    if (i % 2 === 0 || i === path.length - 1) return true;
+    const [a, b] = [path[i - 1], path[i + 1]];
+    return a.nx !== p.nx || a.ny !== p.ny || b.nx !== p.nx || b.ny !== p.ny;
+  });
   out.per = path.per;
   return out;
 }
@@ -257,11 +262,11 @@ export function crowdTone(atm, calm = false) {
   const baseRibbon = isNight ? 0.86 : isDusk ? 0.9 : 0.88;
   const baseWall = isNight ? 0.74 : 1;
   if (!calm) {
-    return { lower: baseCrowd * 1.08, upper: baseUpper * 1.04, ribbon: baseRibbon, wall: baseWall, blurLower: 1.0, blurUpper: 1.3, shirtWash: 0.3, washAlpha: 0.05, life: 1 };
+    return { lower: baseCrowd, upper: baseUpper * 0.97, ribbon: baseRibbon, wall: baseWall, blurLower: 1.0, blurUpper: 1.3, shirtWash: 0.3, washAlpha: 0.05, life: 1 };
   }
   return {
-    lower: baseCrowd * 0.98,
-    upper: baseUpper * (isNight ? 0.86 : 0.9),
+    lower: baseCrowd * 0.9,
+    upper: baseUpper * (isNight ? 0.8 : 0.83),
     ribbon: baseRibbon * 0.9,
     wall: baseWall * 0.95,
     blurLower: 1.7,
@@ -292,17 +297,17 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
 
   const toneCfg = crowdTone(null, calm);
-  const washTarget = "#6c6a68";
+  const washTarget = "#5f5e5e";
   const mute = (hex, amt = toneCfg.shirtWash) => mixHex(hex, washTarget, amt);
   // A near-black home color is lifted so the stands keep some body.
-  const homeTone = luma(home.primary) < 0.16 ? mixHex(home.primary, "#566070", 0.35) : luma(home.primary) > 0.6 ? mixHex(home.primary, "#6a6660", 0.3) : mixHex(home.primary, "#5a5a60", 0.12);
+  const homeTone = luma(home.primary) < 0.16 ? mixHex(home.primary, "#566070", 0.35) : luma(home.primary) > 0.6 ? mixHex(home.primary, "#6a6660", 0.3) : mixHex(home.primary, "#4a4c54", 0.14);
   const h1 = mute(homeTone);
   const h1d = mute(mixHex(homeTone, "#2a2c32", 0.28));
-  const h1l = mute(mixHex(homeTone, "#b8b2a8", 0.18));
+  const h1l = mute(mixHex(homeTone, "#8a8a90", 0.25));
   const h2 = mute(mixHex(home.secondary, "#66666a", 0.4));
   const aw = mute(mixHex(away.primary, "#5a5e66", 0.35));
   const shirts = [
-    h1, h1, h1, h1, h1, h1d, h1d, h1l, h1l,
+    h1, h1, h1, h1, h1d, h1d, h1d, h1l,
     h2, h2,
     ...["#b9b5ad", "#aaa9a6", "#9da3ab", "#555d6b", "#687080", "#474e5b", "#7a818c", "#8c7b6a", "#5f6f86", "#7a675f", "#8d8a80"].map((c) => mute(c)),
     aw,
@@ -351,11 +356,11 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
         continue;
       }
       if (clusterLeft <= 0 && rEmpty > 0.8) {
-        clusterColor = shirts[Math.floor(rShirt * 14)];
+        clusterColor = shirts[Math.floor(rShirt * shirts.length)];
         clusterLeft = 2 + Math.floor(rJitS * 3);
       }
       const baseShirt = clusterLeft-- > 0 && clusterColor ? clusterColor : shirts[Math.floor(rShirt * shirts.length)];
-      const lit = 0.92 + rShade * 0.22;
+      const lit = 0.86 + rShade * 0.26;
       const tone = shadeHex(baseShirt, lit);
       const skin = skins[Math.floor(rSkin * skins.length)];
       const standing = up && rStand < 0.62;
@@ -377,7 +382,7 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
       fg.quadraticCurveTo(sx + sw * 0.48, top, sx + sw * 0.5, top + rh * 0.14);
       fg.lineTo(sx + sw * 0.42, top + tall);
       fg.fill();
-      fg.fillStyle = "rgba(16,18,24,0.16)";
+      fg.fillStyle = "rgba(16,18,24,0.22)";
       fg.fillRect(sx - sw * 0.42, top + tall * 0.6, sw * 0.84, tall * 0.4);
 
       fg.fillStyle = skin;
@@ -404,7 +409,7 @@ function* crowdPainter(canvas, home, away, { up = false, upper = false, seed0 = 
   g.filter = "none";
   yield;
 
-  g.fillStyle = `rgba(70, 72, 78, ${toneCfg.washAlpha})`;
+  g.fillStyle = `rgba(56, 58, 64, ${toneCfg.washAlpha})`;
   g.fillRect(0, 0, W, H);
 
   const stone = (hex) => mixHex(hex, "#5c5e62", calm ? 0.4 : 0.15);
@@ -471,8 +476,7 @@ function paintRibbon(canvas, home, away) {
   const pw = W / panels.length;
   for (let i = 0; i < panels.length; i++) {
     const x0 = i * pw;
-    g.fillStyle =
-      i % 2 === 0 ? underWhite(home.primary, 0.2) : underWhite(home.secondary, 0.58);
+    g.fillStyle = i % 2 === 0 ? underWhite(home.primary, 0.2) : underWhite(home.secondary, 0.58);
     g.fillRect(x0 + 4, 8, pw - 8, H - 16);
 
     g.fillStyle = mixHex(home.secondary, "#6a6e76", 0.25);
@@ -1739,11 +1743,12 @@ function paintDowns() {
 
 const BENCH_BOXES = BENCHES.flatMap((b) => [
   { y: b.y, z: 0.5, size: [0.46, b.long, 0.08], color: "#aeb3ba", finish: "seat" },
-  { y: b.y, z: 0.8, back: 0.34, size: [0.07, b.long, 0.5], color: "team", finish: "cloth" },
+  { y: b.y, z: 0.78, back: 0.3, size: [0.07, b.long, 0.26], color: "#8f959d", finish: "seat" },
   ...[-0.4, 0, 0.4].map((a) => ({ y: b.y + a * b.long, z: 0.23, size: [0.36, 0.07, 0.46], color: "#3a3e45", finish: "frame" })),
+  ...[-0.4, 0.4].map((a) => ({ y: b.y + a * b.long, z: 0.6, back: 0.3, size: [0.05, 0.07, 0.3], color: "#3a3e45", finish: "frame" })),
 ]);
 // What stands behind the benches, between them and the wall: a drinks
-// table with coolers, equipment trunks and a medical tent.
+// table with coolers and equipment trunks.
 const PROP_BOXES = [
   ...[44, 56].flatMap((y) => [
     { y, z: 0.8, back: 1.2, size: [0.8, 2.4, 0.08], color: "#d8dade", finish: "cloth" },
@@ -1753,10 +1758,10 @@ const PROP_BOXES = [
       { y: y + a, z: 1.48, back: 1.2, size: [0.54, 0.54, 0.08], color: "#e6e6e2", finish: "cloth" },
     ]),
   ]),
-  ...[32.6, 33.9].map((y) => ({ y, z: 0.45, back: 1.3, size: [0.9, 1.15, 0.9], color: "#2c3038", finish: "frame" })),
-  { y: 33.25, z: 0.93, back: 1.3, size: [0.92, 2.4, 0.06], color: "#8d939c", finish: "frame" },
-  { y: 68.6, z: 1.15, back: 1.4, size: [2.2, 3.0, 2.3], color: "#3b4c66", finish: "cloth" },
-  { y: 68.6, z: 2.4, back: 1.4, size: [2.3, 3.1, 0.2], color: "#46597a", finish: "cloth" },
+  ...[32.6, 33.9, 67.4, 68.7].flatMap((y) => [
+    { y, z: 0.45, back: 1.3, size: [0.9, 1.15, 0.9], color: "#2c3038", finish: "frame" },
+    { y, z: 0.93, back: 1.3, size: [0.92, 1.17, 0.06], color: "#8d939c", finish: "frame" },
+  ]),
 ];
 
 // The mesh of both sidelines: { geometry, parts }, the parts in the order
@@ -1831,20 +1836,21 @@ function buildSidelines(people) {
   };
   const teamColor = (own) => {
     const one = own.find(([it]) => it.role === "player") || own[0];
-    return one ? mixHex(one[0].uni.jersey, "#3a3e46", 0.35) : "#3a3e46";
+    return one ? mixHex(one[0].uni.jersey, "#2e323a", 0.5) : "#3a3e46";
   };
-  // A stand-in for the low rungs: three-sided prisms, eighteen triangles a man.
+  // A stand-in for the low rungs: tapered three-sided prisms, twenty-four
+  // triangles a man.
   const standIn = (side) => {
     if (!people) return;
     const own = people.map((it, n) => [it, n]).filter(([it]) => sideOf(it) === side);
-    const card = (slot, z0, z1, w0, w1, color) => {
+    const card = (slot, x, z0, z1, w0, w1, color) => {
       tint.set(color);
       const position = [];
       const normal = [];
       for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2;
+        const a = (i / 3) * Math.PI * 2 + Math.PI / 2;
         const [cx, cy] = [Math.cos(a), Math.sin(a)];
-        position.push(cx * w0, cy * w0, z0, cx * w1, cy * w1, z1);
+        position.push(x + cx * w0, cy * w0 * 0.8, z0, x * 0.8 + cx * w1, cy * w1 * 0.8, z1);
         normal.push(cx * 0.8, cy * 0.8, 0.6, cx * 0.8, cy * 0.8, 0.6);
       }
       put({ position, normal, color: same(6, [tint.r, tint.g, tint.b, 1]), finish: same(6, FINISH.cloth), limb: same(6, [0, 0, 0, 0]), who: same(6, [slot, 0, 0, 0]) }, [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 0, 5, 5, 0, 1]);
@@ -1853,12 +1859,12 @@ function buildSidelines(people) {
       const slot = FIRST_MAN + n;
       const st = it.pose.stance;
       const k = st === "sit" || st === "sitBack" || st === "kneel" || st === "knees" ? 0.72 : 1;
-      card(slot, 0, 1.0 * k, 0.2, 0.22, it.uni.pants);
-      card(slot, 1.0 * k, 1.62 * k, 0.22, 0.32, it.uni.jersey);
-      card(slot, 1.62 * k, 1.98 * k, 0.15, 0.13, it.head ? "#8a6a55" : it.uni.helmet);
+      for (const s of [-1, 1]) card(slot, s * 0.15, 0, 1.0 * k, 0.09, 0.14, it.uni.pants);
+      card(slot, 0, 0.98 * k, 1.62 * k, 0.24, 0.36, it.uni.jersey);
+      card(slot, 0, 1.62 * k, 1.96 * k, 0.14, 0.15, it.head ? "#8a6a55" : it.uni.helmet);
     }
     const team = teamColor(own);
-    for (const b of BENCHES) shape(new THREE.BoxGeometry(0.46, b.long, 0.5).translate(benchX(side), b.y, 0.25), 0, team, "cloth");
+    for (const b of BENCHES) shape(new THREE.PlaneGeometry(b.long, 0.5).rotateX(Math.PI / 2).rotateZ((-side * Math.PI) / 2).translate(benchX(side), b.y, 0.3), 0, team, "cloth");
   };
   const parted = [];
   const part = (name, draw) => {
@@ -1993,7 +1999,7 @@ function cloudTones(atm) {
   const lerp = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t);
   if (atm.time === "night") return { lit: horizon.map((v) => v * 1.5), dark: zenith.map((v) => v * 1.2) };
   if (atm.rain || atm.snow) return { lit: lerp(horizon, [1, 1, 1], 0.15), dark: zenith.map((v) => v * 0.82) };
-  if (atm.time === "dusk") return { lit: [1.0, 0.84, 0.68], dark: lerp(lerp(zenith, mid, 0.6), [0.62, 0.52, 0.52], 0.5) };
+  if (atm.time === "dusk") return { lit: [1.0, 0.82, 0.62], dark: lerp(lerp(zenith, mid, 0.6), [0.66, 0.52, 0.5], 0.55) };
   return { lit: [0.98, 0.98, 0.97], dark: lerp(mid, [0.72, 0.76, 0.82], 0.6) };
 }
 
@@ -2012,17 +2018,17 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
         float h = clamp(d.z, 0.0, 1.0);
         // The warm band reaches higher on the sun's side of the sky.
         float toward = dot(normalize(d.xy + 1e-5), normalize(uSun.xy + 1e-5)) * 0.5 + 0.5;
-        float reach = 0.3 + uWarm * (0.16 + 0.2 * toward * toward);
-        vec3 low = mix(uHorizon, mix(uHorizon, uMid, 0.3), uWarm * (1.0 - toward));
-        vec3 c = mix(low, uMid, smoothstep(0.02, reach, h));
+        float reach = 0.3 + uWarm * (0.26 + 0.24 * toward * toward);
+        vec3 low = mix(uHorizon, mix(uHorizon, uMid, 0.2), uWarm * (1.0 - toward));
+        vec3 c = mix(low, uMid, smoothstep(0.02 + uWarm * 0.16, reach, h));
         c = mix(c, uZenith, smoothstep(reach * 0.85, 1.0, h));
         float s = max(dot(d, uSun), 0.0);
         c += uGlow * uGlowAmt * (pow(s, 6.0) * 0.35 + pow(s, 24.0) * 0.6);
         // One soft layer of cloud on a flattened dome, fading into the haze.
         vec2 at = d.xy / (h + 0.16);
-        vec2 n = texture2D(uClouds, at * 0.22 + 0.13).rg;
-        float fine = texture2D(uClouds, at * 0.61 + 0.4).g;
-        float body = n.r * 0.72 + fine * 0.28;
+        vec2 n = texture2D(uClouds, at * vec2(0.2, 0.28) + 0.13).rg;
+        float fine = texture2D(uClouds, at * 0.83 + 0.4).g;
+        float body = n.r * 0.68 + fine * 0.32;
         float edge = 1.0 - uCloud.x;
         float cover = smoothstep(edge - 0.08, edge + 0.22, body) * smoothstep(0.05, 0.25, h);
         float lit = smoothstep(0.25, 0.75, 1.0 - n.g * 0.6 - (body - edge) * 1.2);
@@ -2076,14 +2082,14 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   // streamer on top of each upright.
   const UPRIGHT_TOP = 3.33 + 11.6;
   const FLAG_Z = 42.6;
-  const POLE = 7;
+  const POLE = 6.5;
   const flagSpots = [];
-  // (The far end's middle is a quarter of the way round, less half a leg.)
-  const farMid = (2 * (BOWL.hl - BOWL.rad) + (Math.PI * BOWL.rad) / 2 + (BOWL.hw - BOWL.rad)) / per;
-  [-3, -2, -1, 1, 2, 3].forEach((k, i) => {
-    const pt = pathAt(path, farMid + ((Math.sign(k) * 14 + k * 11) / per));
-    flagSpots.push({ x: pt.x + pt.nx * 45, y: pt.y + pt.ny * 45, z: FLAG_Z + POLE, len: 4.2, tall: 2.6, phase: i * 1.7, quick: 0.8, surface: i % 2 ? "flagB" : "flagA" });
-  });
+  // (Between the videoboard and the light towers on either corner.)
+  for (const s of [-1, 1])
+    [0.22, 0.36, 0.5].forEach((a, i) => {
+      const R = BOWL.rad + 45;
+      flagSpots.push({ x: CENTER_X + s * (BOWL.hw - BOWL.rad + Math.sin(a) * R), y: 50 + BOWL.hl - BOWL.rad + Math.cos(a) * R, z: FLAG_Z + POLE, len: 4.2, tall: 2.6, phase: i * 1.7 + s, quick: 0.8, surface: i % 2 ? "flagB" : "flagA" });
+    });
   const streamerSpots = (far) => [-1, 1].map((side) => ({ x: CENTER_X + side * 3.085, y: far ? 110 : -10, z: UPRIGHT_TOP, len: 2.2, tall: 0.26, phase: side + (far ? 0 : 2), quick: 2, surface: "streamer" }));
   const cloths = [];
   const cloth = (spot) => {
@@ -2116,8 +2122,9 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   const ribbonTile = per / 12;
   const suiteTile = per / 18;
 
+  const lean = thinned(path);
   // A ring whose sky light runs from `a` at its first edge to `b` at its second.
-  const ring = (d0, h0, d1, h1, surface, a = 1, b = a, tile = wallTile, v0 = 0, v1 = 1) => batch.add(band(path, d0, h0, d1, h1, tile, v1, v0), surface, null, (i) => (i & 1 ? b : a));
+  const ring = (d0, h0, d1, h1, surface, a = 1, b = a, tile = wallTile, v0 = 0, v1 = 1) => batch.add(band(lean, d0, h0, d1, h1, tile, v1, v0), surface, null, (i) => (i & 1 ? b : a));
   // A deck of seats on the line from (d0, h0) to (d1, h1), broken by a
   // level cross-aisle and the wall behind it. `stops` are [share up the
   // deck, sky light]; the aisle sits astride the line, so the profile holds.
@@ -2143,7 +2150,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   ring(0, 1.78, 0.4, 1.78, "concrete", 0.8);
   ring(0.25, 1.78, 0.25, 2.02, "rail", 0.9);
   // Lower seating tier, falling into shade under the deck above.
-  deck(0.4, 1.7, 28, 15, "crowd", crossAt(CROWD_ROWS.lower), [[0, 0.92], [0.75, 1], [1, 0.5]]);
+  deck(0.4, 1.7, 28, 15, "crowd", crossAt(CROWD_ROWS.lower), [[0, 0.92], [0.75, 1], [1, 0.45]]);
   // Mid-tier LED ribbon & club/suite glass
   ring(27.95, 15.75, 27.95, 16.95, "ribbon", 1, 1, ribbonTile);
   ring(27.95, 16.95, 27.7, 16.95, "concrete", 0.7);
@@ -2160,7 +2167,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   // Upper structural steel canopy overhang & exterior concrete skirt
   ring(52, 40.9, 44.2, 42.3, "canopy", 0.5, 1);
   ring(44.2, 42.9, 52.1, 41.2, "steel", 1);
-  batch.add(band(sparse(path, 2), 52.1, 0, 52.1, 41.2, wallTile, 1), "concreteDark");
+  ring(52.1, 0, 52.1, 41.2, "concreteDark");
 
   // --- 3D ARCHITECTURAL LANDMARKS ---
   // A mouth into the dark, facing the field from `at`.
@@ -2209,7 +2216,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     const at = (along, depth) => ({ x: pt.x + tx * along + pt.nx * (vomAt + depth), y: pt.y + ty * along + pt.ny * (vomAt + depth) });
     mouth(at(0, 0.3), w - 0.1, h, zBase + h / 2, yaw);
     const cap = at(0, 2.0);
-    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.14, sx: w + 0.55, sy: 3.8, sz: 0.32, rz: yaw }, "concrete", 0.8, "canopy");
+    batch.box({ x: cap.x, y: cap.y, z: zBase + h + 0.14, sx: w + 0.55, sy: 3.8, sz: 0.32, rz: yaw }, "concrete", 0.55, "canopy");
     for (const s of [-1, 1]) {
       const sideP = at(s * (w * 0.5 + 0.08), 2.0);
       batch.box({ x: sideP.x, y: sideP.y, z: zBase + h * 0.4, sx: 0.34, sy: 3.8, sz: h * 1.2, rz: yaw }, "concrete", (_, z) => (z < zBase + 0.5 ? 0.55 : 0.8));
@@ -2403,11 +2410,18 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
   sky.renderOrder = 2;
   scene.add(sky);
   const way = [0, 0, 0];
+  // Up on the rim the air is never quite still.
+  const aloft = { x: 0, y: 0 };
   const blow = (wind, t) => {
     let o = 0;
+    const [wx, wy] = wind ? [wind.x || 0, wind.y || 0] : [0, 0];
+    const sp = Math.hypot(wx, wy);
+    if (sp >= 2.6) [aloft.x, aloft.y] = [wx, wy];
+    else if (sp > 0.2) [aloft.x, aloft.y] = [(wx / sp) * 2.6, (wy / sp) * 2.6];
+    else [aloft.x, aloft.y] = [2.6, 0];
     for (const s of cloths)
       for (let k = 0; k < CLOTH_STEPS; k++, o += 3) {
-        clothAt(way, k / (CLOTH_STEPS - 1), s.len, wind, t, s.phase, s.quick);
+        clothAt(way, k / (CLOTH_STEPS - 1), s.len, s.surface === "streamer" ? wind : aloft, t, s.phase, s.quick);
         clothAts.set(way, o);
       }
   };
@@ -2443,7 +2457,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     unseen = true;
     showPeople();
   };
-  // (On a slow machine a few flat stand-ins take the people's place; the
+  // (On a slow machine simple stand-ins take the people's place; the
   // sticks never go.)
   const showPeople = () => {
     for (const p of sideParts) {
@@ -2572,9 +2586,9 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
     people.forEach((it, n) => setRow(FIRST_MAN + n, COLUMN.at, [it.p.x, it.p.y, it.p.facing, it.pose.headYaw || 0]));
     for (const [name, side] of [["home", -1], ["away", 1]]) {
       const box = sideParts.find((p) => p.name === name).box;
-      box.copy(boxAround(benchX(side) - 2.6, benchX(side) + 2.6, TEAM_AREA.from, TEAM_AREA.to, REACH));
-      // (Room round him for his shade, and as far as he paces.)
-      for (const it of people) if (sideOf(it) === side) box.union(boxAround(it.p.x - 2.5, it.p.x + 2.5, it.p.y - 2.5 - PACES, it.p.y + 2.5 + PACES, REACH));
+      box.copy(boxAround(benchX(side) - 0.3, benchX(side) + 0.3, TEAM_AREA.from + 2, TEAM_AREA.to, REACH));
+      // (An arm's length round him, and as far as he paces.)
+      for (const it of people) if (sideOf(it) === side) box.union(boxAround(it.p.x - 1, it.p.x + 1, it.p.y - 1 - PACES, it.p.y + 1 + PACES, REACH));
       sideParts.find((p) => p.name === `${name}Low`).box.copy(box);
     }
   };

@@ -7,8 +7,8 @@ export const TEX = { x0: -16, x1: FIELD_WIDTH + 16, y0: -26, y1: 126 };
 // One turf for both games: natural grass, moderately saturated, with
 // off-white paint. The fine grain is the turf shader's (scene.js); `noise`
 // is only the faint clumping left in the painting.
-const TURF = { a: "#55894a", b: "#4d7f44", apron: "#416d3a", line: "#e9ebe3", noise: 0.07 };
-const TURF_NIGHT = { a: "#4a824c", b: "#437846", apron: "#35643a", line: "#eeeeea", noise: 0.06 };
+const TURF = { a: "#4c8a3e", b: "#447e38", apron: "#3a6c31", line: "#e9ebe3", noise: 0.06 };
+const TURF_NIGHT = { a: "#3f8240", b: "#38773a", apron: "#2d6231", line: "#eeeeea", noise: 0.05 };
 export const PALETTES = { day: TURF, night: TURF_NIGHT, fpDay: TURF, fpDusk: TURF, fpNight: TURF_NIGHT };
 
 // Block numerals built from seven bars inside a chamfered box, so the field
@@ -122,7 +122,7 @@ function canvasOf(w, h) {
 // Clumps of grass a few inches across, light and dark.
 function clumpTile(strength) {
   const S = 256;
-  const n = noiseOnce("clump", S, 48, 3, 3);
+  const n = noiseOnce("clump", S, 128, 2, 3);
   const c = canvasOf(S, S);
   const g = c.getContext("2d");
   const img = g.createImageData(S, S);
@@ -150,7 +150,7 @@ export function snowCover(x, y, drift, grain, amount) {
   const off = Math.max(-x - 2, x - FIELD_WIDTH - 2, -y - 12, y - 112);
   const outside = smooth(-0.5, 4, off);
   const inZone = y < 0 || y > 100;
-  let cover = amount * 1.3 + (drift - 0.5) * 0.5 + (grain - 0.5) * 0.8;
+  let cover = amount * 1.22 + (drift - 0.5) * 0.55 + (grain - 0.5) * 0.6;
   const mid = 1 - smooth(4, 16, Math.abs(x - CENTER_X));
   cover -= mid * 0.14;
   if (off < 0) {
@@ -159,7 +159,8 @@ export function snowCover(x, y, drift, grain, amount) {
       const ragged = (grain - 0.5) * 0.9;
       const toLine = Math.abs(y - Math.round(y / 5) * 5) + ragged;
       const toNum = Math.hypot(Math.min(Math.abs(x - 11), Math.abs(x - (FIELD_WIDTH - 11))) * 1.5, y - Math.round(y / 10) * 10) + ragged * 2;
-      cover *= 0.68 + 0.32 * smooth(0.1, 1.4, toLine);
+      cover *= 0.5 + 0.5 * smooth(0.15, 1.6, toLine);
+      cover *= 0.8 + 0.2 * smooth(0.4, 1.8, Math.min(Math.abs(x - HASH_LEFT), Math.abs(x - HASH_RIGHT)) + ragged);
       if (y > 5 && y < 95) cover *= 0.66 + 0.34 * smooth(1.4, 3.8, toNum);
     }
   }
@@ -210,8 +211,8 @@ function blend(a, b, t) {
 }
 
 const PAINT_WHITE = "#eeeee8";
-const PAINT_DARK = "#16181c";
-const SNOW_LINE = "#b8451f";
+const PAINT_DARK = "#1d2026";
+const SNOW_LINE = "#b3300f";
 // The colors of an end zone: its ground, its lettering and the edge round
 // the letters. White letters on most grounds; on a light one the team's
 // second color if that reads, else near black. The edge is whichever of
@@ -251,6 +252,17 @@ export function paintField(canvas, opts) {
   }
   ctx.fillStyle = "rgba(16,40,12,0.06)";
   for (let i = 0; i < 10; i += 2) ctx.fillRect((i * FIELD_WIDTH) / 10, 0, FIELD_WIDTH / 10, 100);
+
+  // Clumping in the grass, under the paint.
+  const snow = opts.snow || 0;
+  const grain = (k) => {
+    if (!pal.noise) return;
+    flat();
+    ctx.fillStyle = ctx.createPattern(clumpTile(pal.noise * k), "repeat");
+    ctx.fillRect(0, 0, W, H);
+    onField();
+  };
+  grain(1.6);
 
   // End zones in the home colors, the city across them.
   const home = opts.home;
@@ -296,7 +308,7 @@ export function paintField(canvas, opts) {
     // Letters keep near their own shape; what room is left goes between them.
     const k = Math.min(1.3, room / natural);
     const gaps = Math.max(1, letters.length - 1);
-    const gap = Math.max(0, Math.min(34, (room / k - natural) / gaps));
+    const gap = Math.max(0, Math.min(40, (room / k - natural) / gaps));
     const total = natural + gap * (letters.length - 1);
     ctx.scale(k, 1);
     ctx.lineJoin = "round";
@@ -308,19 +320,19 @@ export function paintField(canvas, opts) {
       });
     };
     ctx.strokeStyle = zone.edge;
-    ctx.lineWidth = contrast(zone.fill, zone.ground) > 4.2 ? 6 : 9;
+    ctx.lineWidth = contrast(zone.fill, zone.ground) > 4.2 ? 6 : 8;
     each((ch, x) => ctx.strokeText(ch, x, 8));
     ctx.fillStyle = zone.fill;
     each((ch, x) => ctx.fillText(ch, x, 8));
     ctx.restore();
   }
 
-  const snow = opts.snow || 0;
   if (snow) {
     flat();
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(snowSheet(snow), 0, 0, W, H);
     onField();
+    grain(0.8);
   }
   // The six-foot border.
   ctx.fillStyle = pal.line;
@@ -339,16 +351,17 @@ export function paintField(canvas, opts) {
     ctx.fillRect(0, 110, FIELD_WIDTH, 0.3);
   }
   // Yard lines and goal lines.
-  const lw = snow ? 0.15 : 0.13;
+  const lw = snow ? 0.24 : 0.13;
+  const hw = snow ? 0.16 : 0.11;
   for (let y = 5; y <= 95; y += 5) ctx.fillRect(0, y - lw / 2, FIELD_WIDTH, lw);
   ctx.fillRect(0, -0.11, FIELD_WIDTH, 0.24);
   ctx.fillRect(0, 99.87, FIELD_WIDTH, 0.24);
   // Hash marks every yard: at the inbounds lines and along both sidelines.
   for (let y = 1; y < 100; y++) {
     if (y % 5 === 0) continue;
-    for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.33, y - 0.055, 0.66, 0.11);
-    ctx.fillRect(0.25, y - 0.055, 0.66, 0.11);
-    ctx.fillRect(FIELD_WIDTH - 0.91, y - 0.055, 0.66, 0.11);
+    for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.33, y - hw / 2, 0.66, hw);
+    ctx.fillRect(0.25, y - hw / 2, 0.66, hw);
+    ctx.fillRect(FIELD_WIDTH - 0.91, y - hw / 2, 0.66, hw);
   }
   // Short crosses where the yard lines meet the hashes.
   for (let y = 5; y <= 95; y += 5) for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.055, y - 0.4, 0.11, 0.8);
@@ -393,13 +406,7 @@ export function paintField(canvas, opts) {
   for (const x of [-6.2, FIELD_WIDTH + 6]) for (let y = 25; y < 75; y += 1.5) ctx.fillRect(x, y, 0.2, 0.9);
   ctx.globalAlpha = 1;
 
-  // Clumping in the grass, and wear down the middle.
-  flat();
-  if (pal.noise) {
-    ctx.fillStyle = ctx.createPattern(clumpTile(pal.noise * (snow ? 0.8 : 1.6)), "repeat");
-    ctx.fillRect(0, 0, W, H);
-  }
-  onField();
+  // Wear down the middle.
   const wear = ctx.createLinearGradient(HASH_LEFT - 6, 0, HASH_RIGHT + 6, 0);
   wear.addColorStop(0, "rgba(40,60,20,0)");
   wear.addColorStop(0.5, `rgba(40,60,20,${opts.wear ?? (snow ? 0.03 : 0.07)})`);

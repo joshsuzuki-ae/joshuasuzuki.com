@@ -215,7 +215,7 @@ export function createTurfArt(maxVerts = 9000) {
       if (!ni) return;
       send(aPos, nv * 3);
       send(aCol, nv * 4);
-    send(aSoft, nv * 2);
+      send(aSoft, nv * 2);
       send(aIdx, ni);
     },
   };

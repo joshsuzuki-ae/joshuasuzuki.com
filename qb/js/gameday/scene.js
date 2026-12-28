@@ -1,5 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
-import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
+import { FIELD_WIDTH, CENTER_X, HASH_LEFT } from "../sim/field.js";
 import { DT, predictRoute } from "../sim/engine.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
@@ -263,7 +263,7 @@ function visionUniforms() {
 // color without moving it, and fades to nothing as it is filtered far off.
 function grassDetail() {
   const S = 256;
-  const clump = tileNoise(S, 24, 3, 21);
+  const clump = tileNoise(S, 48, 3, 21);
   const broad = tileNoise(S, 4, 5, 9);
   const blade = new Float32Array(S * S).fill(0.3);
   let seed = 31;
@@ -273,7 +273,7 @@ function grassDetail() {
     const x = rnd() * S;
     const y = rnd() * S;
     const a = rnd() * Math.PI * 2;
-    const len = 5 + rnd() * 9;
+    const len = 4 + rnd() * 7;
     const v = 0.45 + rnd() * 0.55;
     const dx = Math.cos(a);
     const dy = Math.sin(a);
@@ -313,7 +313,14 @@ function grassDetail() {
 const TURF_PARS = `
         uniform sampler2D uDetail;
         uniform vec3 uTurf;
-        uniform vec2 uTurfSize;`;
+        uniform vec3 uGrassA;
+        uniform vec3 uGrassB;
+        uniform vec3 uLine;
+        // How much of a pixel px yards across is covered by a bar half
+        // yards to either side, d yards from its middle.
+        float turfBar( float d, float half_, float px ) {
+          return clamp( ( min( d + px * 0.5, half_ ) - max( d - px * 0.5, -half_ ) ) / px, 0.0, 1.0 );
+        }`;
 const TURF_COLOR = `
         float turfWet = 0.0;
         float turfGrass = 0.0;
@@ -323,29 +330,64 @@ const TURF_COLOR = `
           float far = length( toEye );
           vec3 eye = toEye / far;
           vec3 c = diffuseColor.rgb;
-          // Grass is what is greener than it is red or blue; the rest is paint or snow.
-          turfGrass = smoothstep( 0.08, 0.3, ( c.g - max( c.r, c.b ) ) / max( c.g, 0.001 ) );
-          float onField = step( 0.0, at.x ) * step( at.x, uTurfSize.x ) * step( 0.0, at.y ) * step( at.y, 100.0 );
           float drift = texture2D( uDetail, mat2( 0.8, 0.6, -0.6, 0.8 ) * at / 83.0 ).b - 0.5;
           float clump = texture2D( uDetail, mat2( 0.6, -0.8, 0.8, 0.6 ) * at / 11.0 ).g - 0.5;
           float blade = 0.0;
+          float stripe = mod( floor( at.y / 5.0 ), 2.0 );
           if ( uTurf.z > 0.5 ) {
-            float near = 1.0 - smoothstep( 14.0, 60.0, far );
-            blade = ( texture2D( uDetail, at * 0.71 ).r - 0.5 ) * near;
-            blade += ( texture2D( uDetail, mat2( 0.28, 0.96, -0.96, 0.28 ) * at * 0.23 + 0.37 ).r - 0.5 ) * 0.8;
+            float near = 1.0 - smoothstep( 10.0, 45.0, far );
+            blade = ( texture2D( uDetail, at * 1.1 ).r - 0.5 ) * near;
+            blade += ( texture2D( uDetail, mat2( 0.28, 0.96, -0.96, 0.28 ) * at * 0.23 ).g - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 30.0, 80.0, far ) );
+            // Near the camera the painting's texels are bigger than a pixel:
+            // there the lines are drawn afresh and the numbers' edges firmed.
+            vec2 px = max( fwidth( at ), vec2( 0.0005 ) );
+            float crisp = ( 1.0 - smoothstep( 0.03, 0.08, max( px.x, px.y ) ) ) * step( uTurf.y, 0.0 );
+            float side = min( at.x, ${FIELD_WIDTH.toFixed(3)} - at.x );
+            if ( crisp > 0.0 && side > 0.12 && at.y > 0.3 && at.y < 99.7 ) {
+              vec3 under = mix( uGrassA, uGrassB, stripe );
+              under *= 1.0 - 0.07 * ( 1.0 - mod( floor( at.x / ${(FIELD_WIDTH / 10).toFixed(4)} ), 2.0 ) );
+              under *= 1.0 - 0.06 * max( 1.0 - abs( at.x - ${CENTER_X.toFixed(3)} ) / ${(CENTER_X - HASH_LEFT + 6).toFixed(3)}, 0.0 );
+              float rough = blade * 0.006;
+              float yard = floor( at.y + 0.5 );
+              float dy = at.y - yard;
+              float fifth = floor( at.y / 5.0 + 0.5 ) * 5.0;
+              float d5 = at.y - fifth;
+              float hx = side - ${HASH_LEFT.toFixed(3)};
+              float cover;
+              float close = 1.0;
+              if ( abs( side - 11.0 ) < 1.2 && abs( at.y - floor( at.y / 10.0 + 0.5 ) * 10.0 ) < 2.8 && at.y > 5.0 && at.y < 95.0 ) {
+                float k = clamp( ( c.r - under.r ) / ( uLine.r - under.r ), 0.0, 1.0 );
+                cover = smoothstep( 0.28, 0.72, k + rough * 8.0 );
+              } else {
+                float tick = max( turfBar( hx, 0.33, px.x ), turfBar( side - 0.58, 0.33, px.x ) ) * turfBar( dy + rough, 0.055, px.y );
+                float line = fifth > 1.0 && fifth < 99.0 ? max( turfBar( d5 + rough, 0.065, px.y ), turfBar( hx, 0.055, px.x ) * turfBar( d5, 0.4, px.y ) ) : 0.0;
+                cover = mod( yard, 5.0 ) == 0.0 ? line : tick;
+                float tx = at.x - ${CENTER_X.toFixed(3)};
+                float ty = min( at.y, 100.0 - at.y ) - 2.005;
+                cover = max( cover, turfBar( tx, 0.5, px.x ) * turfBar( ty, 0.055, px.y ) );
+                float gap = mod( yard, 5.0 ) == 0.0 ? min( abs( d5 ) - 0.065, max( abs( hx ) - 0.055, abs( d5 ) - 0.4 ) ) : max( min( abs( hx ), abs( side - 0.58 ) ) - 0.33, abs( dy ) - 0.055 );
+                gap = min( gap, max( abs( tx ) - 0.5, abs( ty ) - 0.055 ) );
+                close = 1.0 - smoothstep( 0.1, 0.3, gap );
+              }
+              // Away from any marking the painting stands as it is.
+              c = mix( c, mix( under, uLine, cover ), crisp * close );
+            }
           }
+          // Grass is what is greener than it is red or blue; the rest is paint or snow.
+          turfGrass = smoothstep( 0.08, 0.3, ( c.g - max( c.r, c.b ) ) / max( c.g, 0.001 ) );
+          float onField = step( 0.0, at.x ) * step( at.x, ${FIELD_WIDTH.toFixed(3)} ) * step( 0.0, at.y ) * step( at.y, 100.0 );
           // Mown stripes: the band whose blades lean away shines a little more,
           // and the two trade places when seen from the other end.
-          float band = mod( floor( at.y / 5.0 ), 2.0 ) * 2.0 - 1.0;
+          float band = stripe * 2.0 - 1.0;
           float lean = clamp( -eye.y * 1.6, -1.0, 1.0 ) * ( 1.0 - eye.z * 0.6 );
           float graze = 1.0 - eye.z;
           float sheen = band * lean * 0.07 * onField;
-          vec3 grass = c * ( 1.0 + drift * 0.24 + clump * 0.3 + blade * 0.75 + sheen );
-          grass *= 1.0 + vec3( drift * 0.2 + clump * 0.12, 0.0, -drift * 0.15 );
+          vec3 grass = c * ( 1.0 + drift * 0.16 + clump * 0.16 + blade * 0.9 + sheen );
+          grass *= 1.0 + vec3( drift * 0.14 + clump * 0.05, 0.0, -drift * 0.1 );
           // A soft lift at a low angle, in the grass's own color.
-          grass *= 1.0 + 0.12 * graze * graze * ( 1.0 - uTurf.x );
-          vec3 paint = c * ( 1.0 + ( clump * 0.14 + blade * 0.4 ) * ( 1.0 - 0.3 * uTurf.y ) );
-          turfWet = uTurf.x * smoothstep( -0.15, 0.2, drift + clump * 0.6 );
+          grass *= 1.0 + 0.08 * graze * graze * ( 1.0 - uTurf.x );
+          vec3 paint = c * ( 1.0 + ( clump * 0.1 + blade * 0.35 ) * ( 1.0 - 0.3 * uTurf.y ) );
+          turfWet = uTurf.x * ( 0.35 + 0.65 * smoothstep( -0.15, 0.2, drift + clump * 0.6 ) );
           c = mix( paint, grass, turfGrass );
           c *= mix( 1.0, mix( 0.92, 0.84, turfGrass ), uTurf.x );
           diffuseColor.rgb = c;
@@ -354,14 +396,14 @@ const TURF_ROUGH = `
         roughnessFactor = mix( 0.95, roughnessFactor, turfWet );`;
 // Grass scatters what it reflects: little of the sky's glare comes off it.
 const TURF_LIGHT = `
-        reflectedLight.directSpecular *= mix( 0.45, 0.7, turfWet );
-        reflectedLight.indirectSpecular *= mix( 0.6, 0.9, turfWet );`;
+        reflectedLight.directSpecular *= mix( 0.4, 0.85, turfWet );
+        reflectedLight.indirectSpecular *= mix( 0.5, 1.0, turfWet );`;
 
 // Falling rain or snow round the camera, for a game that draws none over
 // the picture itself. One mesh of a few hundred quads; each drop's place
 // wraps inside a box that follows the camera.
-export const FALLS = 1100;
-function createFalling(count) {
+const FALLS = 1100;
+export function createFalling(count = FALLS) {
   const pos = new Float32Array(count * 12);
   const corner = new Float32Array(count * 8);
   const idx = new Uint16Array(count * 6);
@@ -445,8 +487,9 @@ function createFalling(count) {
   };
 }
 
-// The soft shade under a player: [how dark at his feet, how far it reaches
-// away from the sun (yards), how dark that reach is]. With shadow maps only
+// The soft shade under a player: how dark at his feet (`dark`), how far it
+// reaches away from the sun (`reach`, yards) and how dark that reach is
+// (`cast`). With shadow maps only
 // the contact; without them it stands in for the cast shadow.
 export function contactShade(atm, mapped) {
   const [x, y, z] = atm.sun.dir;
@@ -664,7 +707,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const fieldTex = new THREE.CanvasTexture(fieldCanvas);
   fieldTex.colorSpace = THREE.SRGBColorSpace;
   fieldTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const turfU = { uDetail: { value: grassDetail() }, uTurf: { value: new THREE.Vector3(0, 0, 1) }, uTurfSize: { value: new THREE.Vector2(FIELD_WIDTH, 100) } };
+  const turfU = { uDetail: { value: grassDetail() }, uTurf: { value: new THREE.Vector3(0, 0, 1) }, uGrassA: { value: new THREE.Color() }, uGrassB: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } };
   const fieldMat = patchVision(new THREE.MeshStandardMaterial({ map: fieldTex, roughness: 0.94, metalness: 0 }), U, turfU);
   const field = new THREE.Mesh(new THREE.PlaneGeometry(TEX.x1 - TEX.x0, TEX.y1 - TEX.y0), fieldMat);
   field.position.set((TEX.x0 + TEX.x1) / 2, (TEX.y0 + TEX.y1) / 2, 0);
@@ -965,6 +1008,10 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     if (fk !== fieldKey) {
       [fieldCanvas.width, fieldCanvas.height] = fieldSize;
       fieldKey = fk;
+      const pal = PALETTES[atm.palette];
+      turfU.uGrassA.value.set(pal.a);
+      turfU.uGrassB.value.set(pal.b);
+      turfU.uLine.value.set(pal.line);
       paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
       fieldTex.needsUpdate = true;
     }
@@ -1347,9 +1394,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const shade = contactShade(atm, rung.shadow > 0);
     for (const it of list) {
       if (it.hideBody) continue;
-      const at = info.get(it.p.id);
-      const x = at && at.chest ? (it.x + at.chest[0]) / 2 : it.x;
-      const y = at && at.chest ? (it.y + at.chest[1]) / 2 : it.y;
+      const { x, y } = it;
       const lyingDown = it.pose.kind === "down";
       if (shade.reach && !lyingDown) {
         const r = shade.reach * figScale;

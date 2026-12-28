@@ -18,8 +18,8 @@ const TIMES = {
     hemi: { sky: 0xc6dcff, ground: 0x667a50, intensity: 0.92 },
     env: 0.58,
     fog: { color: 0xd6e3f0, near: 200, far: 1150 },
-    exposure: 0.93,
-    lift: 0.07,
+    exposure: 0.9,
+    lift: 0.16,
     crowd: 1,
     banks: 0,
     shade: 0.6,
@@ -28,7 +28,7 @@ const TIMES = {
   },
   dusk: {
     // Late afternoon: a warm band low over the rim under a blue sky.
-    sky: { zenith: [0.16, 0.32, 0.62], mid: [0.7, 0.68, 0.7], horizon: [1.0, 0.76, 0.5], glow: [1.0, 0.72, 0.42], glowAmt: 0.4, cloud: [0.5, 0.6] },
+    sky: { zenith: [0.16, 0.32, 0.64], mid: [0.6, 0.68, 0.82], horizon: [1.0, 0.76, 0.48], glow: [1.0, 0.72, 0.42], glowAmt: 0.42, cloud: [0.48, 0.55] },
     // Low and warm: long shadows across the field.
     sun: { dir: [-0.57, -0.45, 0.57], color: 0xffdcae, intensity: 3.6 },
     second: null,
@@ -36,11 +36,11 @@ const TIMES = {
     hemi: { sky: 0xc4d4f4, ground: 0x66764c, intensity: 0.8 },
     env: 0.56,
     fog: { color: 0xe6d2b8, near: 190, far: 1050 },
-    exposure: 0.95,
-    lift: 0.06,
+    exposure: 0.92,
+    lift: 0.12,
     crowd: 1,
     banks: 0.35,
-    shade: 0.68,
+    shade: 0.6,
     pool: null,
     palette: "day",
   },
@@ -54,8 +54,8 @@ const TIMES = {
     hemi: { sky: 0x94ade0, ground: 0x1c3424, intensity: 0.28 },
     env: 0.42,
     fog: { color: 0x0a101c, near: 170, far: 740 },
-    exposure: 0.91,
-    lift: 0.08,
+    exposure: 0.87,
+    lift: 0.15,
     crowd: 0.46,
     banks: 1,
     shade: 0,
@@ -103,9 +103,9 @@ export function atmosphereFor(theme, { vibrant = false } = {}) {
       a.hemi.sky = 0xdfe8f4;
       a.hemi.ground = snow ? 0x7a8478 : 0x56684c;
       a.fog = snow ? { color: 0xd2d9e2, near: 100, far: 520 } : { color: 0x8f9bab, near: 120, far: 580 };
-      a.exposure *= snow ? 0.97 : 0.93;
+      a.exposure *= snow ? 0.97 : 0.92;
       a.banks = Math.max(a.banks, 0.65);
-      extra += snow ? 0.02 : 0.04;
+      extra += snow ? 0.01 : 0.02;
     } else {
       a.sky.cloud = [0.85, 0.4];
       a.fog = snow ? { color: 0x1c2638, near: 95, far: 400 } : { color: 0x0e1624, near: 100, far: 460 };
@@ -116,7 +116,7 @@ export function atmosphereFor(theme, { vibrant = false } = {}) {
   if (vibrant) a.exposure += extra;
   if (wx === "rain") {
     a.rain = 1;
-    a.turfRoughness = 0.7;
+    a.turfRoughness = 0.66;
   }
   if (wx === "snow") a.snow = 0.6;
   return a;
