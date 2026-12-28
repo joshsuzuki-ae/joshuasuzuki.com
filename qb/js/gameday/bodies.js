@@ -240,7 +240,7 @@ function shellNormal(x, y, z) {
 // Built in meridians from the crown down to the edge itself, so the face
 // opening and the rim are one smooth line.
 export function helmetShell() {
-  const half = [0, 0.3, 0.55, 0.7, 0.8, 0.88, 0.97, 1.1, 1.35, 1.7, 2.1, 2.6, Math.PI];
+  const half = [0, 0.42, 0.68, 0.8, 0.88, 0.97, 1.1, 1.35, 1.7, 2.1, 2.6, Math.PI];
   const cols = [...half, ...half.slice(1, -1).reverse().map((a) => -a)];
   const rows = 9;
   const pos = [...shellAt(0, 1, 0)];
