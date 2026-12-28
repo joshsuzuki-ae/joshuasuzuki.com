@@ -1,5 +1,5 @@
 import test from "node:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -14,6 +14,7 @@ import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { pack, unpack } from "../qb/js/app/first-snaps.js";
+import { drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
@@ -1227,7 +1228,8 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
   const dateKey = "2026-12-31";
   const book = "johnson";
-  const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
+  const snapUrl = new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url);
+  const day = existsSync(snapUrl) ? unpack(JSON.parse(readFileSync(snapUrl, "utf8")).books[book]) : drawFirst(dateKey, book);
 
   const runSack = async (useMaxProtect) => {
     const banners = [];
@@ -1303,6 +1305,75 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
   assert.deepEqual(plain.banners, [["Sack", "bad"]], "plain Sack banner uses the bad (red) tone");
   assert.deepEqual(plain.shakes, [1]);
   assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
+});
+
+test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD follow-through completes", async () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const raw = JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8"));
+  const daily = unpack(raw.books.shanahan);
+  const sc = daily.scenarios[0];
+
+  const run = (withDefer) => {
+    const g = createGame("daily", KNOBS, { dateKey, playbook: "shanahan", prebuilt: daily });
+    const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
+    const events = createGameEvents();
+    const noop = () => {};
+    let held = null;
+    const ui = {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+      lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    };
+    if (withDefer) {
+      ui.deferSettle = (_s, settle) => {
+        held = settle;
+        return true;
+      };
+    }
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { analyze: async () => sc.analysis, daily: async () => daily },
+      prefs: { playbook: "shanahan" },
+      savePrefs: noop,
+      tendencies: { observe: noop, finishDaily: noop },
+      dateKey,
+      clock: { now: () => 0, later: () => 0, cancel: noop },
+      ui,
+    });
+    flow.startPreparedSnap(g, sc, { huddle: false });
+    for (let i = 0; i < 300 && app.state.phase === "presnap"; i++) {
+      flow.doSnap();
+      flow.tick(1 / 60, i * 16.7);
+    }
+    let threw = false;
+    for (let i = 0; i < 500 && app.state.phase !== "dead"; i++) {
+      if (!threw && app.state.phase === "live" && app.state.t >= (app.state.beats[0] || 0.9)) {
+        const target = app.state.reads[1] || app.state.reads[0];
+        if (target) flow.throwTo(target.id, "bullet");
+        threw = true;
+      }
+      flow.tick(1 / 60, (300 + i) * 16.7);
+    }
+    return { app, events, held };
+  };
+
+  // Without deferSettle (QB1 default): settles synchronously on dead.
+  const sync = run(false);
+  assert.equal(sync.held, null);
+  assert.ok(sync.app.lastEntry, "default flow settles synchronously when play reaches dead");
+  assert.ok(sync.events.log.some((e) => e.name === EV.WHISTLE), "default flow emits EV.WHISTLE immediately");
+
+  // With deferSettle: holds whistle & result until caller releases settle().
+  const def = run(true);
+  assert.equal(typeof def.held, "function", "deferSettle receives settle callback");
+  assert.equal(def.app.lastEntry, null, "result is held while live follow-through plays");
+  assert.equal(def.events.log.some((e) => e.name === EV.WHISTLE), false, "whistle is held while live follow-through plays");
+  def.held();
+  assert.ok(def.app.lastEntry, "releasing settle records the snap");
+  assert.ok(def.events.log.some((e) => e.name === EV.WHISTLE), "releasing settle emits EV.WHISTLE");
 });
 
 test("snap flow: drawHere finishes a stalled line-call key inline and fires the armed snap", async () => {

@@ -33,7 +33,37 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   let swellTimer = 0;
   let call = null; // the radio call in progress
   let relay = null; // the QB relaying it in the huddle
+  let callGen = 0;
+  let relayGen = 0;
+  const activeCallSources = new Set();
+  const activeRelaySources = new Set();
+  const activeVoiceSources = new Set();
   let rng = Math.random;
+
+  function track(set, node, extra) {
+    if (!node) return null;
+    const entry = { node, extra };
+    set.add(entry);
+    const prev = node.onended;
+    node.onended = () => {
+      set.delete(entry);
+      if (typeof prev === "function") prev();
+    };
+    return node;
+  }
+
+  function stopTracked(set, now) {
+    if (!set.size) return false;
+    const items = [...set];
+    set.clear();
+    for (const { node, extra } of items) {
+      node.onended = null;
+      try { node.stop(now); } catch {}
+      try { node.disconnect(); } catch {}
+      if (extra) try { extra.disconnect(); } catch {}
+    }
+    return true;
+  }
 
   function ensureCtx() {
     if (ctx) return ctx;
@@ -265,20 +295,29 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   }
 
   // Reads the call over the helmet radio. Returns { duration, missing, ended,
-  // cut() } right away; `ended` resolves "done", "cut" or "stopped".
+  // cut(), stop() } right away; `ended` resolves "done", "cut" or "stopped".
   //   opts: { down, togo, goal, cutoffAfter, tier } (cutoffAfter: seconds into
   //   the call when the radio cuts out, e.g. when the play clock hits 15)
   function playCall(c, opts = {}) {
     stopCall("stopped");
+    stopVoice();
+    const gen = ++callGen;
     if (!manifest) {
       const duration = estimateCallDuration(c, opts);
-      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
+      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {}, stop() {} };
     }
     const plan = planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(opts), jitterFor(c, opts));
     const playing = enabled && ctx && buffers.coach && buffers.sfx;
     let resolve;
     const ended = new Promise((r) => (resolve = r));
-    const handle = { duration: plan.duration, missing: plan.missing, played: !!playing, ended, cut: () => cutRadio() };
+    const handle = {
+      duration: plan.duration,
+      missing: plan.missing,
+      played: !!playing,
+      ended,
+      cut: () => (gen === callGen ? cutRadio() : false),
+      stop: () => (gen === callGen ? stopCall("stopped") : false),
+    };
     if (!playing) {
       resolve("skipped");
       return handle;
@@ -286,10 +325,11 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     const t0 = ctx.currentTime + 0.03;
     const sources = [];
     radioDuck(true, t0);
-    sources.push(play("radio.open", { when: t0, dest: bus.radio }));
+    sources.push(track(activeCallSources, play("radio.open", { when: t0, dest: bus.radio })));
     const st = staticLoop(t0 + 0.05);
-    for (const seg of plan.segments) sources.push(play(seg.id, { when: t0 + seg.at, dest: bus.radio }));
-    sources.push(play("radio.close", { when: t0 + plan.closeAt, dest: bus.radio }));
+    if (st) track(activeCallSources, st.src, st.g);
+    for (const seg of plan.segments) sources.push(track(activeCallSources, play(seg.id, { when: t0 + seg.at, dest: bus.radio })));
+    sources.push(track(activeCallSources, play("radio.close", { when: t0 + plan.closeAt, dest: bus.radio })));
     if (st) st.src.stop(t0 + plan.closeAt + 0.04);
     radioDuck(false, t0 + plan.duration);
     call = { sources, st, t0, resolve, timer: null, cutTimer: null };
@@ -325,13 +365,18 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     r(how);
   }
 
-  function stopCall(how) {
-    if (!call) return;
-    const now = ctx.currentTime;
-    for (const s of call.sources) if (s) try { s.stop(now); } catch {}
-    if (call.st) try { call.st.src.stop(now); } catch {}
+  function stopCall(how = "stopped") {
+    const had = !!call || activeCallSources.size > 0;
+    if (!had) return false;
+    const now = ctx ? ctx.currentTime : 0;
+    stopTracked(activeCallSources, now);
+    if (call) {
+      for (const s of call.sources) if (s) try { s.stop(now); s.disconnect(); } catch {}
+      if (call.st) try { call.st.src.stop(now); call.st.src.disconnect(); call.st.g.disconnect(); } catch {}
+    }
     radioDuck(false, now);
     finishCall(how);
+    return true;
   }
 
   // The 15-second cutoff: the coach drops out mid-word with a squelch.
@@ -340,7 +385,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     const now = ctx.currentTime;
     for (const s of call.sources) if (s) try { s.stop(now + 0.005); } catch {}
     if (call.st) try { call.st.src.stop(now + 0.32); } catch {}
-    play("radio.cut", { when: now, dest: bus.radio });
+    track(activeCallSources, play("radio.cut", { when: now, dest: bus.radio }));
     radioDuck(false, now + 0.3);
     finishCall("cut");
     return true;
@@ -368,24 +413,33 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return planCall(callWordsOnly(c), relayLookup, relayOpts(opts), jitterFor(callWordsOnly(c), {}), HUDDLE).duration;
   }
 
-  // Returns { duration, missing, played, ended, cut() } right away; `ended`
+  // Returns { duration, missing, played, ended, cut(), stop() } right away; `ended`
   // resolves "done", "cut", "stopped" or "skipped" (relay sprite not decoded
   // yet: nothing plays, and duration is still the plan's).
   function playRelay(c, opts = {}) {
     stopRelay("stopped");
+    stopVoice();
+    const gen = ++relayGen;
     const duration = relayDuration(c, opts);
     if (!relayRendered() || !enabled || !ctx || !buffers.relay) {
-      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
+      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {}, stop() {} };
     }
     const words = callWordsOnly(c);
     const plan = planCall(words, relayLookup, relayOpts(opts), jitterFor(words, {}), HUDDLE);
     let resolve;
     const ended = new Promise((r) => (resolve = r));
     const t0 = ctx.currentTime + 0.03;
-    const sources = plan.segments.map((seg) => play(seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN }));
+    const sources = plan.segments.map((seg) => track(activeRelaySources, play(seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN })));
     huddleDip(true, ctx.currentTime);
     relay = { sources, resolve, timer: setTimeout(() => finishRelay("done"), plan.duration * 1000 + 30) };
-    return { duration: plan.duration, missing: plan.missing, played: true, ended, cut: () => cutRelay() };
+    return {
+      duration: plan.duration,
+      missing: plan.missing,
+      played: true,
+      ended,
+      cut: () => (gen === relayGen ? cutRelay() : false),
+      stop: () => (gen === relayGen ? stopRelay("stopped") : false),
+    };
   }
 
   function huddleDip(on, at) {
@@ -404,16 +458,23 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     r(how);
   }
 
-  function stopRelay(how) {
-    if (!relay) return;
-    const now = ctx.currentTime;
-    for (const s of relay.sources) if (s) try { s.stop(now + 0.005); } catch {}
-    finishRelay(how);
+  function stopRelay(how = "stopped") {
+    const had = !!relay || activeRelaySources.size > 0;
+    if (!had) return false;
+    const now = ctx ? ctx.currentTime : 0;
+    stopTracked(activeRelaySources, now);
+    if (relay) {
+      for (const s of relay.sources) if (s) try { s.stop(now); s.disconnect(); } catch {}
+      finishRelay(how);
+    } else if (ctx && !call) {
+      huddleDip(false, now);
+    }
+    return true;
   }
 
   // Break the huddle early (a hurry, a timeout): he stops mid-word.
   function cutRelay() {
-    if (!relay) return false;
+    if (!relay && !activeRelaySources.size) return false;
     stopRelay("cut");
     return true;
   }
@@ -429,17 +490,37 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.setTargetAtTime(1, at + seconds, 0.15);
   }
 
+  function stopVoice() {
+    const now = ctx ? ctx.currentTime : 0;
+    const had = stopTracked(activeVoiceSources, now);
+    if (had && ctx && bus.duck) {
+      const g = bus.duck.gain;
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(1, now, 0.15);
+    }
+    return had;
+  }
+
+  function stopPlayCall() {
+    const a = stopCall("stopped");
+    const b = stopRelay("stopped");
+    const c = stopVoice();
+    return a || b || c;
+  }
+
   function say(base, when, min = TIER.normal) {
     const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
     const at = when ?? ctx.currentTime;
-    play(id, { when: at, dest: bus.voice });
+    if (when === undefined) stopVoice();
+    track(activeVoiceSources, play(id, { when: at, dest: bus.voice }));
     duckCrowd(at, clipDur(id), 3);
     return clipDur(id);
   }
 
   function sayChain(ids) {
     if (!ctx) return 0;
+    stopVoice();
     let t = ctx.currentTime;
     let total = 0;
     for (const id of ids) {
@@ -462,23 +543,39 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     // own pace.
     relayCall: (tokens, opts = {}) => {
       const r = playRelay(tokens, opts);
-      return { duration: r.played ? r.duration : 0, stop: () => r.cut() };
+      return { duration: r.played ? r.duration : 0, stop: () => r.stop() };
     },
     // Audibles in the playbook's code (qb/js/sim/audible-codes.js): the kill
     // word twice ("Can, can!") and a code twice ("Denver! Denver!"). Each
     // returns the clip's length, 0 when there's no clip (show the caption).
-    killWord: (word) => say(qbIds.killWord(word)),
-    code: (word) => say(qbIds.code(word)),
-    hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max),
+    killWord: (word) => {
+      stopPlayCall();
+      return say(qbIds.killWord(word));
+    },
+    code: (word) => {
+      stopPlayCall();
+      return say(qbIds.code(word));
+    },
+    hardCount: (text) => {
+      stopPlayCall();
+      return say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max);
+    },
     // Each hut. The first one on the count gets the full cadence.
-    hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),
+    hut: ({ first = false } = {}) => {
+      stopPlayCall();
+      return say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"]));
+    },
     set: () => say("q.set"),
     breakHuddle: (count) => {
+      stopRelay("stopped");
       const d = say(qbIds.breakHuddle(count));
-      if (d) play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 });
+      if (d) track(activeVoiceSources, play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 }));
       return d;
     },
-    spike: () => say("q.spike"),
+    spike: () => {
+      stopPlayCall();
+      return say("q.spike");
+    },
     // Any engine bark string; returns 0 when it isn't something he says.
     bark: (text) => {
       const id = BARKS.get(norm(text));
@@ -549,8 +646,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       enabled = !!on;
       if (!ctx) return;
       if (!enabled) {
-        stopCall("stopped");
-        stopRelay("stopped");
+        stopPlayCall();
         ctx.suspend();
       } else ctx.resume();
     },
@@ -564,11 +660,15 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     // Coach
     callDuration,
     playCall,
+    stopCall,
     cutRadio,
     // QB relaying the call in the huddle
     relayDuration,
     playRelay,
+    stopRelay,
     cutRelay,
+    stopVoice,
+    stopPlayCall,
     get relaying() {
       return !!relay;
     },

@@ -50,7 +50,7 @@ export function momentOf(state, tape) {
   m.t = t;
   m.phase = phase;
   m.ball = Object.create(state.ball);
-  m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.result && state.result.kind === "incomplete" ? "dead" : "carried";
+  m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.incompleteTail || (state.result && state.result.kind === "incomplete") ? "dead" : "carried";
   m.carrier = phase === "yac" || phase === "dead" ? state.carrier : null;
   // Called for and not yet thrown.
   m.throwQueue = phase === "live" && ti && ti.targetId && t >= (ti.commandT ?? ti.t) && t < ti.t ? { id: ti.targetId, t0: ti.commandT ?? ti.t } : null;

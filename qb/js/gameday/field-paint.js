@@ -7,6 +7,9 @@ export const TEX = { x0: -16, x1: FIELD_WIDTH + 16, y0: -26, y1: 126 };
 export const PALETTES = {
   day: { a: "#4e8d3a", b: "#437c33", apron: "#3a6b2e", line: "#f4f5f0", noise: 0.1 },
   night: { a: "#39853f", b: "#317538", apron: "#27592d", line: "#ffffff", noise: 0.08 },
+  fpDay: { a: "#34882e", b: "#276e25", apron: "#1f591f", line: "#ffffff", noise: 0.065 },
+  fpDusk: { a: "#35862d", b: "#286d24", apron: "#1f571e", line: "#fffdf8", noise: 0.065 },
+  fpNight: { a: "#277d34", b: "#1d6529", apron: "#164e21", line: "#ffffff", noise: 0.06 },
 };
 
 // Block numerals built from seven bars inside a chamfered box, so the field
@@ -107,11 +110,18 @@ export function paintField(canvas, opts) {
   }
   // End zones in the home colors, the city across them.
   const home = opts.home;
+  const vibrant = !!opts.vibrant;
   for (const far of [true, false]) {
     const y0 = far ? 100 : -10;
     ctx.fillStyle = home.primary;
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = vibrant ? 0.95 : 0.9;
     ctx.fillRect(0, y0, FIELD_WIDTH, 10);
+    if (vibrant && home.secondary) {
+      ctx.fillStyle = home.secondary;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(0.6, y0 + 0.55, 0.55, 8.9);
+      ctx.fillRect(FIELD_WIDTH - 1.15, y0 + 0.55, 0.55, 8.9);
+    }
     ctx.globalAlpha = 1;
     ctx.save();
     ctx.translate(CENTER_X, y0 + 5);
@@ -130,7 +140,7 @@ export function paintField(canvas, opts) {
     const tw = sp < room ? sp : wide;
     const k = Math.min(1.9, room / tw);
     ctx.scale(k, 1);
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha = vibrant ? 0.97 : 0.92;
     ctx.fillText(text, 0, 6);
     ctx.restore();
   }
@@ -138,9 +148,10 @@ export function paintField(canvas, opts) {
   const snow = opts.snow || 0;
   if (snow) {
     // Snow over everything, heavier off the field, then the lines swept.
-    ctx.fillStyle = `rgba(238,242,247,${snow})`;
+    const snowRgb = vibrant ? "244,249,255" : "238,242,247";
+    ctx.fillStyle = `rgba(${snowRgb},${snow})`;
     ctx.fillRect(TEX.x0, TEX.y0, TEX.x1 - TEX.x0, TEX.y1 - TEX.y0);
-    ctx.fillStyle = `rgba(238,242,247,${snow * 0.4})`;
+    ctx.fillStyle = `rgba(${snowRgb},${snow * 0.4})`;
     ctx.fillRect(TEX.x0, TEX.y0, -TEX.x0 - 2, TEX.y1 - TEX.y0);
     ctx.fillRect(FIELD_WIDTH + 2, TEX.y0, TEX.x1 - FIELD_WIDTH - 2, TEX.y1 - TEX.y0);
     ctx.fillStyle = pal.b;

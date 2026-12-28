@@ -518,7 +518,46 @@ function drawTo(spec, step) {
 // An option the page drew by itself is drawn again when the men in it line up
 // somewhere else. Ask for this before they move, and call it after.
 export function redrawerOf(spec) {
-  return isLaid(spec, optionOf(spec)) ? () => layOption(spec) : () => {};
+  if (!isLaid(spec, optionOf(spec))) return () => {};
+  const way = wayOf(spec);
+  const marks = movedMarks(spec);
+  return () => {
+    layOption(spec);
+    if (wayOf(spec) !== way) return;
+    for (const { step, ...mark } of marks) {
+      const { toAt, ...rest } = step;
+      if (!pitchesFrom(spec, { ...rest, ...mark }, mark.at, optionSide(spec, optionOf(spec)))) continue;
+      delete step.toAt;
+      Object.assign(step, mark);
+    }
+  };
+}
+
+// The pitch marks somebody moved from where the page puts them. They only mean something
+// on the path the quarterback gets now, so one on an older drawing doesn't count.
+function movedMarks(spec) {
+  const fresh = JSON.parse(JSON.stringify(spec));
+  for (const s of optionOf(fresh)) if (s.mode === "pitch") s.at = 0;
+  layOption(fresh);
+  const qb = spec.ballGraph.snapTo;
+  if (!samePts(dotsOf(fresh, qb), dotsOf(spec, qb))) return [];
+  const usual = optionOf(fresh);
+  return optionOf(spec).flatMap((step, i) => {
+    const { mode, at, toAt } = step;
+    if (mode !== "pitch" || (at === usual[i].at && toAt === usual[i].toAt)) return [];
+    return [{ step, at, ...(toAt === undefined ? {} : { toAt }) }];
+  });
+}
+
+// What kind of path the quarterback has and where it starts. While that stays the same, a
+// place along it stays the same too, also when he goes a little farther out for his man.
+function wayOf(spec) {
+  const own = optionOf(spec);
+  if (!own.length) return "";
+  const side = optionSide(spec, own);
+  const { goesBack, goesFlat } = wayFor(spec, own, side);
+  const line = lineOf(spec, spec.ballGraph.snapTo);
+  return JSON.stringify([line[0], line.length, side, goesBack > 0, goesFlat]);
 }
 
 // Whether the paths and marks of an option are just as the page draws them, or drew them
