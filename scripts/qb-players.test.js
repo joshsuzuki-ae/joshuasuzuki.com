@@ -10049,3 +10049,58 @@ test("a caught ball settles from the end of its flight into the hands, and a def
   }
   assert.ok(n > 40 && slid / n < 0.3, `pedalling at an angle, the planted foot slides ${(slid / n).toFixed(2)} yd/s over ${n} frames`);
 });
+
+test("a catch that ends at the whistle: the receiver's hands and the ball ease out of the reach, going down, scoring or missing it", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const seed = seedFor(m, snapSetup(m), 42, (s) => throwAt(m, s, 1.5), (s) => !!s.catchFrom && s.result.kind === "complete" && !s.result.td);
+  for (const how of ["tackled", "touchdown", "missed"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const p = state.byId[state.reads[0].id];
+    let now = 0;
+    let was = null;
+    let moved = null;
+    let worst = 0;
+    const made = new Set();
+    const off = [0, 0];
+    const frame = (ctx, counts) => {
+      const pose = motion.pose(p, ctx, now);
+      const J = captured.joints({ p, pose, x: p.x + off[0], y: p.y + off[1] }, ctx, now, 1);
+      if (J.release) {
+        off[0] += J.release[0];
+        off[1] += J.release[1];
+      }
+      now += 1 / 60;
+      const pts = [J.arms[0].hand, J.arms[1].hand, m.rig.ballInHands(J, pose)].map((q) => q.map((v, n) => v - J.pelvis[n]));
+      if (was) {
+        const v = pts.map((q, i) => q.map((c, n) => c - was[i][n]));
+        if (counts && moved) for (let i = 0; i < (how === "missed" ? 2 : 3); i++) worst = Math.max(worst, dist(v[i], moved[i]));
+        moved = v;
+      }
+      was = pts;
+      if (counts) made.add(captured.made(p.id));
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 600; i++) {
+      if (!thrown && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: p.id, throwType: "bullet" });
+      m.engine.step(state);
+      const b = state.ball;
+      if (how === "missed" ? b.state === "air" && b.T - (state.t - b.releaseT) < 0.03 : !!state.catchFrom) break;
+      frame({ state });
+    }
+    state.phase = "dead";
+    if (how === "missed") {
+      state.ball = { ...state.ball, state: "dead" };
+      state.result = { kind: "incomplete", why: "dropped" };
+    } else state.result = how === "touchdown" ? { kind: "complete", td: true, yards: 10 } : { kind: "complete", yards: 10 };
+    const fallers = new Set(how === "tackled" ? [p.id] : []);
+    for (let i = 0; i < 360; i++) frame({ state, fallers, deadFor: i / 60 }, true);
+    if (how === "tackled") assert.ok(made.has("fall") || made.has("fallBack"), `${how}: he goes down (${[...made]})`);
+    assert.ok(!captured.made(p.id).endsWith(":catch"), `${how}: he is still reaching six seconds on`);
+    assert.ok(worst < 0.25, `${how}: a hand or the ball pops ${worst.toFixed(2)} yd after the whistle`);
+  }
+});

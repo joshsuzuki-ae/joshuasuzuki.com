@@ -723,7 +723,7 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
 // front of him; over the last `from` seconds of the flight both hands go to
 // where the ball will be, as far as his arms reach and no nearer his chest
 // than `near` (yards of his size), and stay on it as he brings it in.
-const MEET = { from: 0.24, by: 0.03, near: 0.3, low: 0.55, high: 2.15, apart: 0.085, back: 0.05 };
+const MEET = { from: 0.24, by: 0.03, near: 0.3, low: 0.55, high: 2.15, apart: 0.085, back: 0.05, follows: 30 };
 // Where his hands meet a ball arriving at `at` (world), for the body J
 // turned `turn` radians to his left from `face`.
 function meetAt(J, at, face, turn) {
@@ -765,6 +765,39 @@ const STRIDE_TURNS = 0.55;
 const BANKS = 0.8;
 // How far a quarterback's hips open to his throwing side in the drop.
 const DROP_OPENS = -0.5;
+// Seconds after the whistle over which a forward stride eases back onto
+// its own line. (Other steps are eased over to the takes at once.)
+const COASTS = 0.3;
+
+// J's arms as drawn, from each shoulder in his own space: elbow and hand of
+// the left, then of the right.
+function armsDrawn(J, cf, sf, k) {
+  const out = [];
+  for (const A of J.arms)
+    for (const q of [A.elbow, A.hand]) {
+      const dx = (q[0] - A.sh[0]) / k, dy = (q[1] - A.sh[1]) / k;
+      out.push(dx * cf + dy * sf, dx * sf - dy * cf, (q[2] - A.sh[2]) / k);
+    }
+  return out;
+}
+// What `drawn` (armsDrawn) moved the arms of the points `was` by.
+function reachOff(was, drawn) {
+  return drawn.map((v, n) => {
+    const sh = (n < 6 ? L_SH : R_SH) * 3 + (n % 3);
+    return v - (was[sh + (n % 6 < 3 ? 3 : 6)] - was[sh]);
+  });
+}
+// Moves the arms of the points P by `w` of that, so that a fall or a blend
+// starts from the reach.
+function giveArms(P, off, w = 1) {
+  for (let i = 0; i < 2; i++)
+    for (let j = 1; j <= 3; j++) {
+      const o = ((i ? R_SH : L_SH) + j) * 3, d = (i * 2 + Math.min(j, 2) - 1) * 3;
+      for (let c = 0; c < 3; c++) P[o + c] += off[d + c] * w;
+    }
+}
+// Seconds over which arms still reaching come in as he goes down.
+const REACH_LETS = 0.3;
 
 const STILL = { stand: 1, wait: 1 };
 // The shuffle's stepping foot: how much higher it is carried (yards) at a
@@ -1248,7 +1281,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0, clock: 0, turnedAt: -9, way: 0, stepped: "", onSteps: false, bank: 0, met: null, plant: null };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0, clock: 0, turnedAt: -9, way: 0, wayOf: "", stepped: "", onSteps: false, bank: 0, met: null, reached: null, lets: null, plant: null, coast: 0 };
       recs.set(p.id, r);
     }
     const wall = clamp(now - r.t, 0, 0.1);
@@ -1297,7 +1330,13 @@ export function createCaptured(lib) {
     // (Where his hands go to meet the ball, and how far they have gone.)
     let meet = null;
     let stepped = false;
+    const strode = r.stepped;
+    r.stepped = "";
     let restep = false;
+    let tucked = false;
+    // (How much of a turned stride is left after the whistle.)
+    const whistled = state.phase === "dead" && !ctx.replay;
+    r.coast = !whistled ? 1 : jump ? 0 : Math.max(0, r.coast - dt / COASTS);
     // (How much of an arm up for the ball is the pose's.)
     let hand = 0;
     let w = 0;
@@ -1352,6 +1391,8 @@ export function createCaptured(lib) {
     } else if (!r.stood) {
       // How he stood, how fast his joints were moving, and how fast he was going.
       r.stood = new Float32Array(r.has ? r.out : P);
+      r.lets = r.reached && r.has && !jump ? { off: reachOff(r.out, r.reached), t: 0 } : null;
+      r.reached = r.met = null;
       if (r.has && r.hasPrev && !jump && dt > 1e-4) {
         r.vel = new Float32Array(N * 3);
         for (let i = 0; i < N * 3; i++) {
@@ -1569,13 +1610,14 @@ export function createCaptured(lib) {
         let L;
         // (How much of his legs is the pushing take's: a man driving another.)
         let driven = 0;
-        const own = ctx.eyes !== p.id && !close && !pose.walks && !pose.beaten && !TRENCH_MEN[p.pos] && state.phase !== "presnap" && (state.phase !== "dead" || !!ctx.replay);
+        const own = ctx.eyes !== p.id && !close && !pose.walks && !pose.beaten && !TRENCH_MEN[p.pos] && state.phase !== "presnap" && (!whistled || (r.coast > 0 && g === "fwd" && strode === g));
+        const left = whistled ? smooth(0, 1, r.coast) : 1;
         // (Which way he goes against his facing, eased.)
         if (own && speed > 0.3) {
           const ang = Math.atan2(-dR, dF);
-          r.way = jump || r.stepped !== g ? ang : r.way + angleDiff(ang, r.way) * (1 - Math.exp(-dt * 14));
+          r.way = jump || r.wayOf !== g ? ang : r.way + angleDiff(ang, r.way) * (1 - Math.exp(-dt * 14));
         }
-        r.stepped = own ? g : "";
+        r.stepped = r.wayOf = own ? g : "";
         const way = r.way;
         if (g !== "fwd" && own) {
           const style = kind === "pocket" ? "drop" : g === "backLow" ? "pedal" : g === "back" ? "back" : "side";
@@ -1601,12 +1643,12 @@ export function createCaptured(lib) {
           r.drive += ((close && pose.engaged ? 1 : 0) - r.drive) * (jump ? 1 : 1 - Math.exp(-dt * 8));
           const drive = r.drive * (1 - smooth(1.8, 3.2, r.sp));
           driven = drive;
-          if (!jump) r.ph += moved / (own ? k : scale) / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
+          if (!jump) r.ph += moved / (own ? scale + (k - scale) * left : scale) / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
           L = sample("jog", r.ph * clips.jog.seconds, B);
           if (fast > 0) mix(L, sample("run", r.ph * clips.run.seconds, C), fast);
           if (slow > 0) mix(L, sample("walk", r.ph * clips.walk.seconds, C), slow);
           if (drive > 0) mix(L, reachOut(sample("push", r.ph * clips.push.seconds, C), gait(clips.push, r.sp).reach), drive);
-          if (own) turnStride(L, clamp(way, -STRIDE_TURNS, STRIDE_TURNS) * (1 - smooth(1.6, 2.2, Math.abs(way))));
+          if (own) turnStride(L, left * clamp(way, -STRIDE_TURNS, STRIDE_TURNS) * (1 - smooth(1.6, 2.2, Math.abs(way))));
         }
         // The ball stays where he carries it, and his hands on the man he
         // has: his own upper body on the recorded legs. A free pass rusher
@@ -1683,8 +1725,10 @@ export function createCaptured(lib) {
       } else if (state.catchFrom && state.catchFrom.id === p.id && state.carrier === p.id) {
         // And bringing it in: the recorded hands go on for a quarter of a
         // second after the catch, letting go to the way he carries it.
-        const since = state.t - state.catchFrom.t + ahead;
+        // (The play's clock stops at the whistle; he goes on tucking it.)
+        const since = state.t - state.catchFrom.t + ahead + (whistled ? ctx.deadFor || 0 : 0);
         const k = 1 - smooth(TUCK[0], TUCK[1], since);
+        tucked = k <= 0;
         if (k > 0) {
           wear(P, sample("catch", clips.catch.mark + since, B), r.turn, k);
           key += ":catch";
@@ -1692,6 +1736,13 @@ export function createCaptured(lib) {
         }
       }
       if (up) armOn(P, up, (hand = smooth(ARM_BY[0], ARM_BY[1], pose.reach)));
+    }
+    if (r.lets) {
+      const w0 = going || floored ? 1 - smooth(0, REACH_LETS, r.lets.t) : 0;
+      if (w0 > 0) {
+        giveArms(P, r.lets.off, w0);
+        r.lets.t += dt;
+      } else r.lets = null;
     }
     // Back on his feet after being knocked off them: up through his knees
     // into whatever he is doing now.
@@ -1729,6 +1780,17 @@ export function createCaptured(lib) {
     const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
     const riseLegsOnly = pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     r.onSteps = stepped;
+    // A reach cut short (an incompletion, a change of pose): the arms ease
+    // out of it from where they were drawn.
+    if (r.reached && (!meet || r.rise >= 0)) {
+      if (!tucked && !jump && r.has) {
+        const off = reachOff(r.out, r.reached);
+        if (r.hasPrev) giveArms(r.prev, off);
+        giveArms(r.out, off);
+        restep = true;
+      }
+      r.reached = r.met = null;
+    }
     if (restep && key === r.key && r.has) {
       for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
       r.cross = false;
@@ -1913,17 +1975,22 @@ export function createCaptured(lib) {
       const way = face + r.turn;
       if (meet.air) {
         const to = meetAt(J, meet.at, face, r.turn);
-        const [dx, dy] = [to[0] - x, to[1] - y];
-        r.met = [dx * cf + dy * sf, dx * sf - dy * cf, to[2]];
-        handsTo(J, to, way, meet.w);
-      } else handsTo(J, [x + r.met[0] * cf + r.met[1] * sf, y + r.met[0] * sf - r.met[1] * cf, r.met[2]], way, meet.w);
+        const dx = to[0] - x, dy = to[1] - y;
+        const at = [dx * cf + dy * sf, dx * sf - dy * cf, to[2]];
+        // (Settled on him as the ball gets there: a late shift of his body
+        // does not throw his hands across.)
+        const follow = r.met && !jump ? 1 - Math.exp(-dt * MEET.follows * (1 - 0.7 * meet.w)) : 1;
+        r.met = r.met && !jump ? at.map((v, n) => r.met[n] + (v - r.met[n]) * follow) : at;
+      }
+      handsTo(J, [x + r.met[0] * cf + r.met[1] * sf, y + r.met[0] * sf - r.met[1] * cf, r.met[2]], way, meet.w);
+      r.reached = armsDrawn(J, cf, sf, k);
     } else if (!meet) r.met = null;
     if (jump) r.plant = null;
     const runs = state.phase !== "dead" && state.phase !== "presnap";
     const plants = runs && r.sp > 1.5 && r.rise < 0 && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && !(pose.rise < 1) && (key.startsWith("free:") || key.startsWith("held:"));
     if (plants || r.plant) {
       if (!r.plant) r.plant = [];
-      plantFeet(J, r.plant, plants, runs ? dt : dt * 2);
+      plantFeet(J, r.plant, plants, dt);
       if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw", clocked);
@@ -1993,7 +2060,7 @@ export function createCaptured(lib) {
         // (Coming into a block from a run, his hands set off from where
         // they were, not from the man.)
         const was = lastHands.get(id);
-        if (was && now > was.t && now - was.t < 0.05) {
+        if (was && now > was.t && now - was.t < 0.1) {
           st.t = was.t;
           st.arms.forEach((a, h) => {
             [a.rel, a.gPrev, a.uPrev] = [[...was.rel[h]], [...was.rel[h]], unit(was.rel[h])];
