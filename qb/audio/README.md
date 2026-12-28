@@ -96,6 +96,9 @@ audio.setPaused(true);  // holds voices and audio timers until setPaused(false)
 audio.setFocus(1);      // 0..1: at 1 the crowd dips 6 dB behind a 1.2 kHz low-pass
 // A call asked for while its clips download waits up to 2.5 s for them;
 // its duration is then a Promise of the wait plus the call.
+// wireSound(events, audio, { catchOnYac, getState, getMood }) returns
+// { situationCue(kind) }: "whistle", "spike", "kneel", "punt", "kickGood",
+// "patGood", "kickMissed", "recovered", "won", "lost".
 ```
 
 Voices come in intensity tiers, picked from the situation for each call and

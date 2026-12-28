@@ -491,7 +491,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
         startCall(plan, opts, resolve);
         sized(plan.duration + (Date.now() - asked) / 1000);
       },
-      timer: setTimeout(() => drop("skipped"), PENDING_CALL_MS),
+      timer: later(() => drop("skipped"), PENDING_CALL_MS),
     };
     return handle;
   }

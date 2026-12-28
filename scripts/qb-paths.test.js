@@ -4,6 +4,13 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { snapPlayName } from "../qb/js/app/snap-flow.js";
+import { createGame as newTestGame, startSnap as startTestSnap, recordSnap } from "../qb/js/sim/game.js";
+import { command, step } from "../qb/js/sim/engine.js";
+import { KNOBS as TEST_KNOBS } from "../qb/js/sim/knobs.js";
+import { unpack } from "../qb/js/app/first-snaps.js";
+import * as sheet from "../qb/js/ui/qb1-sheet.js";
+import * as sitUi from "../qb/js/ui/situations-ui.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -294,7 +301,7 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   const styles = fs.readFileSync(path.join(QB_DIR, "styles.css"), "utf8");
   const mainSrc = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
 
-  assert.match(html, /data-css="\.\/styles\.css\?v=\d+ \.\/broadcast\.css\?v=\d+"/);
+  assert.match(html, /data-css="\.\/styles\.css\?v=\d+ \.\/broadcast\.css\?v=\d+ \.\/qb1\.css\?v=\d+"/);
   assert.match(html, /<div class="overlay" data-overlay>\s*<div class="tv">\s*<div class="tv-third tv-loading" role="status">[\s\S]*?<p class="tv-wait">Setting the field…<\/p>/);
 
   for (const label of ["Sound", "Look", "Camera", "Huddle", "Play calls", "QB vision", "Kickoff", "Team colors", "Past daily", "Credits"]) {
@@ -501,4 +508,134 @@ test("portrait-phone hint rule matches at the line with a hidden huddle relay an
 
   const stylesBlock = extractHintBlock(fs.readFileSync(path.join(QB_DIR, "styles.css"), "utf8"), "styles.css");
   assert.match(stylesBlock, /html:not\(\[data-look="gameday"\]\)/, "2D portrait-phone rule is scoped away from 3D Gameday");
+});
+
+// A small stand-in DOM for QB1's own cards.
+async function withDom(fn) {
+  class N {
+    constructor(tag, text = "") {
+      Object.assign(this, { tag, textContent: text, className: "", children: [], dataset: {}, style: { setProperty() {} }, nodeType: tag === "#text" ? 3 : 1 });
+    }
+    get firstChild() { return this.children[0]; }
+    get lastChild() { return this.children.at(-1); }
+    setAttribute() {}
+    addEventListener() {}
+    append(...k) { for (let c of k) { if (typeof c !== "object" || !c) c = new N("#text", String(c)); c.parentElement = this; this.children.push(c); } }
+    replaceChildren(...k) { this.children = []; this.append(...k); }
+    querySelectorAll(sel) {
+      const all = this.all();
+      return sel.startsWith("td") ? all.filter((n) => n.tag === "tr").map((n) => n.lastChild) : [];
+    }
+    get classList() { return { add: (c) => (this.className += ` ${c}`) }; }
+    all() { return this.children.flatMap((c) => [c, ...c.all()]); }
+    text() { return this.textContent + this.children.map((c) => c.text()).join(""); }
+  }
+  const [d, n] = [globalThis.document, globalThis.Node];
+  globalThis.Node = N;
+  globalThis.document = { createElement: (t) => new N(t), createTextNode: (t) => new N("#text", t) };
+  try { await fn(); } finally { globalThis.document = d; globalThis.Node = n; }
+}
+
+test("QB1's huddle sheet and grade card hold their rules across shipped snaps", async () => {
+  const dir = path.join(QB_DIR, "data", "first-snaps");
+  const files = fs.readdirSync(dir).filter((f) => /^\d{4}-.*\.json$/.test(f)).sort().slice(0, 8);
+  const tones = {};
+  let n = 0;
+  await withDom(() => {
+    for (const f of files) {
+      const day = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      for (const [book, packed] of Object.entries(day.books)) {
+        for (const how of ["on", "early", "late", "away"]) {
+          const game = newTestGame("daily", TEST_KNOBS, { dateKey: day.date, playbook: book, prebuilt: unpack(packed) });
+          const scenario = game.scenarios[0];
+          const s = startTestSnap(game, scenario);
+          const app = { game, scenario, state: s, huddle: true };
+          const id = `${day.date} ${book} ${how}`;
+          if (how === "on") {
+            const card = sheet.huddleSheet(app, { touch: true });
+            assert.equal(card.all().find((x) => x.tag === "h2").text(), snapPlayName(s, scenario), id);
+            assert.equal(card.all().find((x) => x.className === "codes-kill").all().filter((x) => x.tag === "kbd").length, 0, `${id}: no key hints on touch`);
+            assert.ok(!/undefined|NaN/.test(card.text()), id);
+            const hidden = sheet.huddleSheet({ ...app, wristband: { num: 42, found: false } });
+            assert.ok(!hidden.text().includes(snapPlayName(s, scenario)), `${id}: wristband keeps the play hidden`);
+          }
+          command(s, { type: "set" });
+          command(s, { type: "snap" });
+          const rd = scenario.analysis.reads[0];
+          const at = how === "early" ? 0.5 : how === "late" ? rd.idealT + 1.2 : rd.idealT;
+          let done = false;
+          for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
+            if (!done && s.phase === "live" && s.t >= at) done = command(s, how === "away" ? { type: "throwAway" } : { type: "throw", id: rd.id, throwType: rd.type || "bullet" }) || true;
+            step(s);
+          }
+          if (s.phase !== "dead") continue;
+          const entry = recordSnap(game, scenario, s);
+          const text = sheet.gradeCard(app, entry).text();
+          n++;
+          assert.ok(!/undefined|NaN|null/.test(text), `${id}: ${text}`);
+          assert.ok(!/, (bullet|lob|touch), at/.test(text), `${id}: no throw type`);
+          const t = sheet.timingOf(entry.grade, s.throwInfo);
+          if (!s.throwInfo || s.throwInfo.throwaway) assert.equal(t, null, id);
+          else if (t) {
+            tones[t.tone] = (tones[t.tone] || 0) + 1;
+            if (how === "early" && rd.idealT > 1.6) assert.notEqual(t.tone, "good", `${id}: an early throw isn't green`);
+            if (/^Right read\.$/.test(entry.grade.release || "")) assert.equal(t.tone, "good", id);
+            if (/^Right man, late\.$/.test(entry.grade.release || "")) assert.notEqual(t.tone, "good", id);
+          }
+          const kept = sheet.keepDaily(game);
+          assert.ok(sheet.keptDaily({ resume: JSON.parse(JSON.stringify(kept)) }, day.date, book), id);
+          assert.equal(sheet.keptDaily({ resume: kept }, "1999-01-01", book), null);
+        }
+      }
+    }
+  });
+  assert.ok(n > 100 && tones.good && tones.bad, JSON.stringify({ n, tones }));
+  assert.equal(sheet.shownYards({ result: { yards: 7.9 }, scenario: { togo: 8 } }), 7);
+  assert.equal(sheet.shownYards({ result: { yards: 8.2 }, firstDown: true, scenario: { togo: 8 } }), 8);
+});
+
+test("the route menu offers Release only where the engine carries it out", async () => {
+  const p = { id: "rb", pos: "RB", routeKey: "block" };
+  assert.equal(sheet.protectChoice({ keptIn: {} }, p, "block"), null);
+  assert.equal(sheet.protectChoice({ keptIn: {} }, p, "flat"), null);
+  assert.equal(sheet.protectChoice({ keptIn: { rb: true }, maxProtect: true }, p, "flat"), null);
+  assert.equal(sheet.protectChoice({ keptIn: { rb: true } }, p, "flat"), "Release into his route");
+  assert.equal(sheet.protectChoice({ keptIn: {} }, { ...p, routeKey: "flat" }, "flat"), "Keep him in to block");
+});
+
+test("QB1 layout and input guards", () => {
+  const css = fs.readFileSync(path.join(QB_DIR, "gameday.css"), "utf8");
+  const main = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
+  assert.doesNotMatch(css, /\.game:has\(\.relay\)/, "only the recall picker in the dock moves the layout");
+  assert.match(main, /if \(ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.altKey\) return;/);
+  assert.match(main, /"touchend"/);
+  assert.match(main, /audio\.setPaused\(/);
+  assert.match(main, /window\.qbApp = /);
+});
+
+test("Situations UI: live clock, sensible try and kickoff defaults, current need", async () => {
+  const s = { quarter: 4, clock: 50, us: 18, them: 20, timeouts: 1, running: false };
+  assert.equal(sitUi.wantsTwo(s), true);
+  assert.equal(sitUi.wantsTwo({ ...s, us: 19 }), false);
+  assert.equal(sitUi.wantsOnside({ ...s, us: 19, clock: 274 }), false);
+  assert.equal(sitUi.wantsOnside({ ...s, us: 19, clock: 100, timeouts: 0 }), true);
+  assert.equal(sitUi.wantsOnside({ ...s, us: 25 }), false);
+  assert.equal(sitUi.needNow({ need: "run-out", category: "run-out" }, { ...s, us: 32, them: 36, clock: 20 }).text, "Need TD");
+  assert.equal(sitUi.needNow({ need: "two-scores", category: "comeback" }, { ...s, us: 0, them: 21 }).text, "Three scores");
+  let running = null;
+  const node = { nodeType: 3, nodeValue: "" };
+  const hud = { querySelector: () => ({ classList: { toggle: (c, on) => (running = on) }, lastChild: node }) };
+  const game = { sitGame: { series: { ...s, clock: 113 } } };
+  sitUi.updateSituationClockHud(hud, game, null, 5);
+  assert.deepEqual([node.nodeValue, running], ["Q4 1:48", true]);
+  sitUi.updateSituationClockHud(hud, game, null, 500);
+  assert.equal(node.nodeValue, "Q4 0:00");
+  sitUi.updateSituationClockHud(hud, game, null);
+  assert.deepEqual([node.nodeValue, running], ["Q4 1:53", false]);
+  await withDom(() => {
+    const [pat, two] = sitUi.situationClockTools({ availableActions: () => ({ pendingTry: true, series: s }) }, { phase: "dead" });
+    assert.match(two.className, /primary/);
+    assert.doesNotMatch(pat.className, /primary/);
+    assert.match(two.text(), /ties it/);
+  });
 });

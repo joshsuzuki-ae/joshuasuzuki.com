@@ -84,7 +84,7 @@ function skinOn(on) {
   if (on && !skin) {
     skin = document.createElement("link");
     skin.rel = "stylesheet";
-    skin.href = new URL("../gameday.css", import.meta.url).href;
+    skin.href = new URL("../gameday.css?v=2", import.meta.url).href;
     // Nothing is shown until the skin is in, so the page doesn't flash the
     // 2D look's styling first.
     const root = document.documentElement;

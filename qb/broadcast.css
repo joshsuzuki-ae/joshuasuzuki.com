@@ -1444,3 +1444,148 @@
     white-space: nowrap;
   }
 }
+
+/* ------------------------------------------------- entrance, picker, pause */
+.tv-third:not(.tv-loading),
+.tv-pause,
+.tv-sheet {
+  animation: tv-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes tv-in {
+  from { opacity: 0; transform: translateY(16px); }
+}
+.tv-lead:active .tv-act,
+.tv-side:active,
+.tv-strip > button:active,
+.tv-done:active,
+.tv-pause button:active,
+.tv-book:active {
+  filter: brightness(0.88);
+}
+.tv-strip > button:first-child { margin-right: auto; }
+.tv-strip > .tv-pick {
+  gap: 10px;
+  padding-left: 32px;
+  color: #b9c0c9;
+}
+.tv-pick b { color: #fff; font-weight: 700; }
+.tv-pick small { color: #b9c0c9; font-size: 0.85em; }
+.tv-pick::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin: 4px 4px 0;
+  border: solid #fff;
+  border-width: 2px 0 0 2px;
+  transform: rotate(45deg);
+}
+.tv-note {
+  margin: -4px 0 8px 150px;
+  color: #3a424d;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.tv-sheet:has(.tv-books) {
+  width: min(1240px, calc(100% - var(--left) - var(--right)));
+  gap: 16px;
+  background: #0b0d11;
+  color: #f4f5f6;
+  color-scheme: dark;
+}
+.tv-sheet:has(.tv-books) .tv-done { background: #f4f5f6; color: #0b0d11; }
+.tv-sheet:has(.tv-books) :focus-visible { outline-color: #ffd400; }
+.tv-sheet.more:has(.tv-books)::after { background: linear-gradient(transparent, #0b0d11 55%); }
+.tv-books {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.tv-book {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 220px;
+  padding: 20px 16px 16px;
+  border-top: 8px solid var(--us-trim);
+  background: #1e242d;
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tv-book[aria-checked="true"] { background: var(--us); color: var(--us-ink); box-shadow: inset 0 0 0 3px #fff; }
+.tv-book-style { color: #a9b0bb; font-size: 16px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.tv-book-name { font-size: 36px; font-weight: 800; line-height: 0.95; text-transform: uppercase; }
+.tv-book-say { margin-top: auto; color: #d5dae2; font-size: 19px; line-height: 1.2; }
+.tv-book[aria-checked="true"] :is(.tv-book-style, .tv-book-say) { color: inherit; }
+
+.tv:has(> .tv-pause) { background: linear-gradient(90deg, rgba(4, 6, 9, 0.8), rgba(4, 6, 9, 0) 70%); }
+.tv-pause {
+  position: absolute;
+  left: var(--left);
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100% - var(--left) - var(--right)));
+  max-height: calc(100% - var(--top) - var(--bottom));
+  overflow-y: auto;
+}
+.tv-pause > * { flex: none; }
+.tv-pause-head { display: grid; gap: 8px; padding: 20px 24px; background: var(--us); color: var(--us-ink); }
+.tv-pause-head .tv-over { font-size: 18px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.tv-pause-head .tv-title { font-size: 56px; }
+.tv-pause-head .tv-say { font-size: 22px; }
+.tv-resume { min-height: 72px; padding: 0 24px; background: var(--us-trim); color: var(--us-trim-ink); font-size: 44px; }
+.tv-pause-list { display: grid; gap: 1px; background: #2a313c; }
+.tv-pause-list button { min-height: 52px; padding: 0 24px; background: #151920; font-size: 24px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.tv-pause-foot { display: flex; flex-wrap: wrap; background: #0b0d11; }
+.tv-pause-foot button { flex: 1; min-height: 48px; padding: 0 12px; color: #c9ced6; text-align: center; white-space: nowrap; }
+@media (hover: hover) {
+  .tv-book:hover { transform: translateY(-4px); }
+  .tv-resume:hover, .tv-pause-list button:hover { background: #fff; color: #0b0d11; }
+  .tv-pause-foot button:hover { background: #232a34; color: #fff; }
+}
+.tv-pause-list button:focus-visible { background: #fff; color: #0b0d11; }
+
+@media (min-width: 1600px) and (min-height: 900px) {
+  .tv-third { right: auto; width: min(1440px, calc(100% - var(--left) - var(--right))); }
+  .tv-pause { width: 520px; }
+}
+@media (max-width: 1100px) {
+  .tv-pick small { display: none; }
+}
+@media (max-width: 999px) {
+  .tv-strip > .tv-pick { padding-left: 20px; }
+  .tv-books { grid-template-columns: 1fr; gap: 4px; }
+  .tv-book { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; min-height: 0; padding: 10px 12px; border-top: 0; border-left: 8px solid var(--us-trim); }
+  .tv-book-name { grid-area: 1 / 1; font-size: 28px; }
+  .tv-book-style { grid-area: 1 / 2; align-self: center; font-size: 14px; }
+  .tv-book-say { grid-column: 1 / -1; font-size: 17px; }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .tv-strip > .tv-pick { flex: 1 0 calc(100% + 12px); margin: 0 -6px; border-bottom: 1px solid #2b323c; }
+  .tv-strip > .tv-pick:has(~ .tv-extra:not([hidden])) { flex-basis: 60%; margin-right: 0; }
+  .tv-note { margin-left: 0; }
+  .tv:has(> .tv-pause) { background: rgba(4, 6, 9, 0.6); }
+  .tv-pause { top: auto; bottom: var(--bottom); translate: none; width: calc(100% - var(--left) - var(--right)); }
+  .tv-pause-head .tv-title { font-size: 44px; }
+  .tv-resume { min-height: 60px; font-size: 36px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .tv-books { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .tv-book { display: flex; gap: 6px; padding: 12px 8px; border-left: 0; border-top: 6px solid var(--us-trim); }
+  .tv-book-name { font-size: 24px; }
+  .tv-book-style { font-size: 13px; letter-spacing: 0.03em; }
+  .tv-book-say { font-size: 16px; }
+  .tv-sheet:has(.tv-books) { width: calc(100% - var(--left) - var(--right)); gap: 8px; }
+  .tv-pause { display: grid; grid-template-columns: 1fr 1fr; width: min(640px, calc(100% - var(--left) - var(--right))); }
+  .tv-pause > .tv-tag, .tv-pause-foot { grid-column: 1 / -1; }
+  .tv-pause > .tv-tag { justify-self: start; }
+  .tv-pause-head { padding: 12px 16px; align-content: center; }
+  .tv-pause-head .tv-title { font-size: 40px; }
+  .tv-pause-head .tv-over, .tv-pause-head .tv-say { font-size: 17px; }
+  .tv-resume { grid-area: 3 / 1; min-height: 60px; font-size: 36px; padding: 0 16px; }
+  .tv-pause-list { grid-area: 2 / 2 / 4 / 3; grid-auto-rows: 1fr; }
+  .tv-pause-list button { min-height: 44px; font-size: 20px; padding: 0 16px; }
+  .tv-pause-foot button { min-height: 44px; }
+}

@@ -9,7 +9,9 @@ const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "pena
 // Options, all off by default (First Person plays its own catch and tackle):
 //   catchOnYac  the catch sounds on contact and a tackle has its hit
 //   getState    () => the snap's state, to tell a hut that snaps from one held for a motion
-export function wireSound(events, audio, { catchOnYac = false, getState = null } = {}) {
+//   getMood     () => ({ twoMinute, hurryUp }) for the voices' intensity
+// Returns { situationCue(kind) } for Situations actions, which have no events.
+export function wireSound(events, audio, { catchOnYac = false, getState = null, getMood = null } = {}) {
   const on = (name, fn) => events.on(name, fn);
   let home = true;
   let qbLine = null;
@@ -61,6 +63,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null }
       noise: d.noise,
       // The voices' intensity tier (qb/js/audio/plan.js intensityTier).
       playClock: null,
+      ...(getMood ? getMood() : null),
     });
   });
   on(EV.PHASE, (d) => {
@@ -264,4 +267,30 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null }
     blow(kind === "td" || kind === "bigPlay" || kind === "int" || kind === "sack" || kind === "penaltyOffense");
     if (kind) audio.react(kind, { offenseHome: home });
   });
+
+  const cheer = (kind, ms) => after(() => audio.react(kind, { offenseHome: home }), ms);
+  const kick = () => {
+    audio.sfx("snap");
+    audio.sfx("catch", { delay: 0.3 });
+  };
+  const CUES = {
+    whistle: () => audio.sfx("whistleShort", { delay: 0.35 }),
+    spike: () => {
+      audio.sfx("snap");
+      audio.sfx("bounce", { delay: 0.15 });
+      audio.sfx("whistleShort", { delay: 0.45 });
+    },
+    kneel: () => {
+      audio.sfx("snap");
+      audio.sfx("whistleShort", { delay: 0.5 });
+    },
+    punt: kick,
+    kickGood: () => (kick(), cheer("bigPlay", 900)),
+    patGood: () => (kick(), cheer("complete", 700)),
+    kickMissed: () => (kick(), cheer("incomplete", 900)),
+    recovered: () => cheer("bigPlay", 300),
+    won: () => (audio.sfx("whistle"), cheer("td", 300)),
+    lost: () => (audio.sfx("whistle"), cheer("sack", 300)),
+  };
+  return { situationCue: (kind) => CUES[kind] && CUES[kind]() };
 }

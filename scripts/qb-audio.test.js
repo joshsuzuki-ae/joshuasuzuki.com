@@ -1554,7 +1554,7 @@ const TEST_CALL = () => buildCall({ formation: "gunTrips", dir: 1, concept: "sti
 test("a call asked for while loading waits for its clips, and can be stopped or given up", async (t) => {
   const h = createAudioHarness();
   try {
-    const loading = h.audio.load();
+    h.audio.load();
     const c = h.audio.playCall(TEST_CALL(), { down: 1, togo: 10 });
     assert.equal(c.pending, true);
     assert.equal(h.audio.calling, true);
@@ -1566,14 +1566,16 @@ test("a call asked for while loading waits for its clips, and can be stopped or 
   } finally { h.audio.stopPlayCall(); h.restore(); }
 
   const h2 = createAudioHarness();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const loading = h2.audio.load();
+    h2.audio.load();
     const c = h2.audio.playCall(TEST_CALL());
     c.stop();
+    t.mock.timers.tick(2600); // the give-up timer went with it
     assert.equal(await c.ended, "stopped");
     await h2.loadAll();
     assert.equal(h2.nonBedSources().length, 0, "a stopped pending call never plays");
-  } finally { h2.restore(); }
+  } finally { t.mock.timers.reset(); h2.restore(); }
 
   const h3 = createAudioHarness();
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -1657,7 +1659,7 @@ test("wireSound: huts land with the snap, line calls wait for the coach, catches
   };
   const s = { phase: "presnap", huts: 0, queuedHuts: 0, snapCount: 1, result: {} };
   const ev = createGameEvents();
-  wireSound(ev, audio, { catchOnYac: true, getState: () => s });
+  const { situationCue } = wireSound(ev, audio, { catchOnYac: true, getState: () => s });
   const start = () => { log.length = 0; ev.emit(EV.DOWN_START, { down: 1, togo: 10, los: 40, offenseHome: true }); };
 
   start();
@@ -1695,4 +1697,10 @@ test("wireSound: huts land with the snap, line calls wait for the coach, catches
   ev.emit(EV.WHISTLE, {});
   ev.emit(EV.PENALTY, { kind: "delay" });
   assert.deepEqual(log, ["whistle", "react:penaltyOffense"]);
+
+  start();
+  situationCue("spike");
+  situationCue("kickGood");
+  t.mock.timers.tick(1000);
+  assert.deepEqual(log, ["snap", "bounce", "whistleShort", "snap", "catch", "react:bigPlay"]);
 });

@@ -441,7 +441,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   const labeled = state.offense.filter((p) => heads.has(p.id)).sort((a, b) => heads.get(b.id).foot.y - heads.get(a.id).foot.y);
   for (const p of labeled) {
     const h = heads.get(p.id);
-    if (!h || p.pos === "OL" || view.huddle) continue;
+    if (!h || p.pos === "OL" || view.huddle || view.clean) continue;
     if (p.pos === "QB") continue;
     if (p.routeKey === "block" && !presnap) continue;
     // Only the reads get a label; the route name only for the man in focus.
@@ -455,6 +455,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     const sv = sight.has(p.id) ? sight.get(p.id) : 1;
     if (sv < 1 && !focus) ctx.globalAlpha = 0.6;
     pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && focus && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
+    if (view.chips) view.chips.push({ id: p.id, ...placed[placed.length - 1] });
     ctx.globalAlpha = 1;
   }
   if (view.defLabels) {
