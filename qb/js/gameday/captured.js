@@ -796,6 +796,8 @@ function giveArms(P, off, w = 1) {
       for (let c = 0; c < 3; c++) P[o + c] += off[d + c] * w;
     }
 }
+// The share of the steps round it under which a step is a sliver of time.
+const SLIVER = 0.25;
 // Seconds over which arms still reaching come in as he goes down.
 const REACH_LETS = 0.3;
 
@@ -1281,7 +1283,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0, clock: 0, turnedAt: -9, way: 0, wayOf: "", stepped: "", onSteps: false, bank: 0, met: null, reached: null, lets: null, plant: null, coast: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, took: 0, usual: 0, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0, clock: 0, turnedAt: -9, way: 0, wayOf: "", stepped: "", onSteps: false, bank: 0, met: null, reached: null, lets: null, plant: null, coast: 0 };
       recs.set(p.id, r);
     }
     const wall = clamp(now - r.t, 0, 0.1);
@@ -1393,10 +1395,10 @@ export function createCaptured(lib) {
       r.stood = new Float32Array(r.has ? r.out : P);
       r.lets = r.reached && r.has && !jump ? { off: reachOff(r.out, r.reached), t: 0 } : null;
       r.reached = r.met = null;
-      if (r.has && r.hasPrev && !jump && dt > 1e-4) {
+      if (r.has && r.hasPrev && !jump && dt > 1e-4 && r.took > 1e-4) {
         r.vel = new Float32Array(N * 3);
         for (let i = 0; i < N * 3; i++) {
-          let v = clamp((r.out[i] - r.prev[i]) / dt, -6, 6);
+          let v = clamp((r.out[i] - r.prev[i]) / r.took, -6, 6);
           const j = (i / 3) | 0;
           if (i % 3 === 2 && v > 0 && (j === PELVIS || UPPER.includes(j))) v = 0;
           r.vel[i] = v;
@@ -1803,8 +1805,10 @@ export function createCaptured(lib) {
         const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
         if (gaitSwap) {
           r.from.set(r.out);
-          if (r.hasPrev && dt > 0) {
-            const invDt = 1 / dt;
+          // (Over the time that movement took, r.took: the first step of
+          // the play's clock can be a sliver after a whole frame before it.)
+          if (r.hasPrev && dt > 0 && r.took > 0) {
+            const invDt = 1 / r.took;
             for (let i = 0; i < N * 3; i++) r.fromV[i] = clamp((r.out[i] - r.prev[i]) * invDt, -12, 12);
           } else r.fromV.fill(0);
           r.cross = true;
@@ -1830,8 +1834,15 @@ export function createCaptured(lib) {
     if (r.has && !jump) {
       // (Held: what he was doing before the hold is kept.)
       if (!clocked || dt > 0) {
-        r.prev.set(r.out);
-        r.hasPrev = true;
+        // (r.took: the seconds he took from r.prev to r.out. A step far
+        // shorter than those round it is measured with the one before.)
+        if (r.hasPrev && r.took > 0 && dt < r.usual * SLIVER && r.took < r.usual * 1.5) r.took += dt;
+        else {
+          r.prev.set(r.out);
+          r.hasPrev = true;
+          r.took = dt;
+        }
+        r.usual = Math.max(dt, r.usual * 0.7);
       }
     } else if (jump) r.hasPrev = false;
     if (r.fade < 1) {
