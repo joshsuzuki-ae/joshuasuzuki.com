@@ -170,10 +170,10 @@ export function choice({ label, value, options, set }) {
 const ARROW_TURN = { "↑": 0, "→": 90, "↓": 180, "←": 270 };
 export function keycap(k) {
   if (!(k in ARROW_TURN)) return h("kbd", { text: k });
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const svg = document.createRange().createContextualFragment("<svg></svg>").firstChild;
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const path = document.createElementNS(svg.namespaceURI, "path");
   path.setAttribute("d", "M8 13V3M3.5 7.5 8 3l4.5 4.5");
   path.setAttribute("transform", `rotate(${ARROW_TURN[k]} 8 8)`);
   svg.append(path);

@@ -6548,7 +6548,8 @@ test("quality pass: throwaway readiness, card wording, play names, hurry-up call
   assert.match(mainSrc, /lineCall\("mike", d\.num/);
   assert.match(mainSrc, /lineCall\("slide", value/);
   assert.match(mainSrc, /lineCall\("maxProtect", !!s\.maxProtect\)/);
-  assert.match(mainSrc, /sound\.situationSnap\(kind\)/);
+  assert.match(mainSrc, /sound\.situationSnap\?\.\(kind\)/);
+  assert.doesNotMatch(mainSrc, /audio\.qb\.spike\(/);
   assert.match(mainSrc, /if \(audio\.enabled\) audio\.unlock\(\);/);
 
   assert.match(mainSrc, /oninput: \(ev\) => \{\s*flow\.toggleLoopPause\(true\);/, "keyboard scrubbing pauses the replay");

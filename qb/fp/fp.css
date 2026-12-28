@@ -1216,6 +1216,7 @@ body.fp {
 
 .fp-side .every td:first-child small {
   display: block;
+  font-size: 11px;
   line-height: 1.15;
 }
 
@@ -1295,6 +1296,7 @@ body.fp {
 
 .fp .modal h1 {
   font: 800 var(--t-2xl) / 0.95 var(--fp-face);
+  font-size: var(--t-2xl);
   letter-spacing: 0.01em;
   text-transform: uppercase;
   font-variant-numeric: tabular-nums;
@@ -2808,7 +2810,7 @@ a.btn {
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 8px;
 }
 
 .fp .modal.fp-end .sit-summary-body > * {
@@ -2853,8 +2855,8 @@ a.btn {
   margin: 0;
   padding: 4px 8px;
   border-radius: 0;
-  background: var(--us, var(--fp-raise));
-  color: var(--us-ink, #fff);
+  background: var(--us-trim, var(--fp-paper));
+  color: var(--us-trim-ink, var(--fp-dark));
   font: 800 15px / 1 var(--fp-face);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3146,7 +3148,16 @@ a.btn {
   }
 }
 
-@media (max-width: 360px) {
+/* Upright, the escapes sit low, under the receivers' chips. */
+@media (max-width: 640px) and (min-height: 521px) {
+  .fp.touch .fp-choice .left,
+  .fp.touch .fp-choice .right {
+    top: auto;
+    bottom: calc(var(--fp-bot, 52px) + 72px);
+  }
+}
+
+@media (max-width: 359px) {
   .fp-all22-time {
     display: none;
   }
@@ -3175,20 +3186,51 @@ a.btn {
     padding: 0 8px;
     font-size: 15px;
   }
+
+  .fp .fp-stage .fp-all22-actions:has(.fp-clock-btn) .btn {
+    padding: 0 6px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
 }
 
-/* A short upright phone: the call goes up under the score, clear of the card. */
-@media (max-width: 639px) and (max-height: 700px) {
+/* An upright phone: the call goes up under the score, clear of the card and
+   of a hint in the middle of the sky. */
+@media (max-width: 639px) and (min-height: 521px) {
   .fp-stage:has(.fp-play:not([hidden])) .radio {
     top: calc(var(--fp-top, 40px) + 8px);
   }
+
+  .fp .fp-stage:has(.fp-play:not([hidden])):has(.radio:not([hidden])) .toast {
+    top: max(134px, 26vh, calc(var(--fp-top, 40px) + 96px));
+  }
+
+  .fp.touch .fp-stage:has(.fp-clock-btn) .fp-bottom .dock {
+    gap: 4px;
+  }
+
+  .fp.touch .fp-stage:has(.fp-clock-btn) .fp-bottom .dock > .btn:not(.fp-cam) {
+    padding: 0 9px;
+  }
+
+  .fp.touch .fp-stage:has(.fp-clock-btn) .fp-bottom .dock > .btn.primary {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 700px) {
 
   .fp-play {
     width: min(220px, calc(100vw - 24px));
   }
 
-  .fp-play-routes {
+  .fp-play:has(.fp-play-routes) .fp-play-call {
     display: none;
+  }
+
+  .fp-play-routes {
+    padding: 4px 8px;
+    font-size: 12px;
   }
 }
 
@@ -3261,7 +3303,7 @@ a.btn {
   }
 
   /* The breakdown takes the full height, over the replay bar. */
-  .fp .fp-stage .fp-side {
+  .fp .fp-stage .fp-side:has(.fp-side-close:not([hidden])) {
     top: 8px;
     right: max(8px, env(safe-area-inset-right));
     bottom: 8px;
@@ -3292,8 +3334,13 @@ a.btn {
     font-size: 12px;
   }
 
-  .fp-play-routes {
+  .fp-play:has(.fp-play-routes) .fp-play-call {
     display: none;
+  }
+
+  .fp-play-routes {
+    padding: 4px 8px;
+    font-size: 12px;
   }
 
   .fp.touch .fp-stage:has(.fp-play:not([hidden])) .radio {
@@ -3308,6 +3355,13 @@ a.btn {
     max-width: min(340px, 46vw);
     transform: none;
     font-size: 13px;
+  }
+
+  .fp .fp-stage:has(.tape-caption:not([hidden])) .toast {
+    left: max(8px, env(safe-area-inset-left));
+    max-width: calc(100vw - min(340px, 46vw) - 32px);
+    transform: none;
+    animation: none;
   }
 
   .fp-choice-head {

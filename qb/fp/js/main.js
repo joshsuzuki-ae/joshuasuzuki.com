@@ -860,8 +860,7 @@ function startSitSnap(kind) {
     firstFrame: true,
     state: st,
   };
-  if (typeof sound.situationSnap === "function") sound.situationSnap(kind);
-  else if (kind === "spike" && audio.enabled) audio.qb.spike();
+  sound.situationSnap?.(kind);
   showBanner(kind === "spike" ? "Spike" : "Kneel", "", { persist: true });
   app.cut = true;
   previewDirty = true;
@@ -3880,6 +3879,8 @@ function placeMarks(s, players) {
       const box = app.touch
         ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
         : null;
+      // Upright, the scramble escapes sit low (fp.css): the chips stay over them.
+      if (box && !choiceEl.hidden && w <= 640 && hStage > 520) box.bottom = Math.max(box.top + THUMB_CHIP.gap * 3, hStage - clearOf.bottom - 124);
       const rack = box && chipsFor(s, w, hStage);
       const pushTarget = (p, readTag, color) => {
         const at = players.get(p.id);
