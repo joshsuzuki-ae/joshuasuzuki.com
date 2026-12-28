@@ -32,6 +32,22 @@ const IMPACTS = new Set(["snap", "catch", "hit", "sack"]);
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
 const BARKS = new Map(Object.entries(BARK_CLIPS).map(([text, id]) => [norm(text), id]));
 
+// The sample rate in an MP3's first frame header, or 0.
+export function mp3Rate(arrayBuffer) {
+  if (!(arrayBuffer instanceof ArrayBuffer)) return 0;
+  const b = new Uint8Array(arrayBuffer, 0, Math.min(arrayBuffer.byteLength, 65536));
+  let i = 0;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]);
+  for (; i + 3 < b.length; i++) {
+    if (b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) continue;
+    const version = (b[i + 1] >> 3) & 3;
+    const rate = [44100, 48000, 32000][(b[i + 2] >> 2) & 3];
+    if (version === 1 || !rate) continue;
+    return rate / (version === 3 ? 1 : version === 2 ? 2 : 4);
+  }
+  return 0;
+}
+
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href } = {}) {
   let ctx = null;
   let manifest = null;
@@ -198,9 +214,23 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return g;
   }
 
+  // Sprites are kept at the rate they were recorded at: decoded at the
+  // device's rate they take nearly three times the memory for the same sound.
+  const decoders = {};
+  function decoderFor(arrayBuffer) {
+    const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const rate = Off && mp3Rate(arrayBuffer);
+    if (!rate || !(rate < ctx.sampleRate)) return ctx;
+    try {
+      return (decoders[rate] ||= new Off(1, 1, rate));
+    } catch {
+      return ctx;
+    }
+  }
   function decode(arrayBuffer) {
+    const by = decoderFor(arrayBuffer);
     return new Promise((resolve, reject) => {
-      const p = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+      const p = by.decodeAudioData(arrayBuffer, resolve, reject);
       if (p && p.then) p.then(resolve, reject);
     });
   }

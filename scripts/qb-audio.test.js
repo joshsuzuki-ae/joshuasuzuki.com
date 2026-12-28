@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, TERMINOLOGIES, MOTION_WORD, buildCall, sheetCall, fitPlayName, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
-import { createGameAudio } from "../qb/js/audio/engine.js";
+import { createGameAudio, mp3Rate } from "../qb/js/audio/engine.js";
 import { createAudio } from "../qb/js/ui/audio.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { wireSound } from "../qb/js/app/sound-wiring.js";
@@ -1703,4 +1703,12 @@ test("wireSound: huts land with the snap, line calls wait for the coach, catches
   situationCue("kickGood");
   t.mock.timers.tick(1000);
   assert.deepEqual(log, ["snap", "bounce", "whistleShort", "snap", "catch", "react:bigPlay"]);
+});
+
+test("each sprite's recorded sample rate is read from its file", () => {
+  const rate = (f) => mp3Rate(new Uint8Array(fs.readFileSync(new URL(`../qb/audio/${f}.mp3`, import.meta.url))).buffer);
+  assert.equal(rate("coach"), 16000);
+  assert.equal(rate("qb-hot"), 16000);
+  assert.equal(rate("crowd"), 22050);
+  assert.equal(mp3Rate(new ArrayBuffer(64)), 0);
 });

@@ -1699,8 +1699,8 @@ html[data-look="gameday"] .side > * { flex: none; }
 
 @media (min-width: 1200px) and (min-height: 521px) {
   /* The bug keeps clear of a long button in the corner. */
-  html[data-look="gameday"] .scorebug { right: calc(50% - 200px); }
-  html[data-look="gameday"] .clockbug { left: calc(50% + 200px); }
+  html[data-look="gameday"] .scorebug { right: calc(50% - 176px); }
+  html[data-look="gameday"] .clockbug { left: calc(50% + 176px); }
   html[data-look="gameday"] .dock:not(:has(.receivers)) > .btn.primary { max-width: calc(50vw - 340px); }
   html[data-look="gameday"] .dock:has(.receivers) .tools { max-width: calc(50vw - 290px); }
   html[data-look="gameday"] .game .radio, html[data-look="gameday"] .game .lower-third { bottom: max(136px, calc(var(--hint-up, 0px) + 12px)); }

@@ -7,7 +7,7 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, CREDITS } from "./look.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, CREDITS } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -840,8 +840,10 @@ function placeMenu(m, ev, atPointer = false) {
     floor = dock.top - r.top - 8;
     right = dock.right - r.left;
     const clock = hudTr.hidden ? bug : hudTr.getBoundingClientRect();
-    if (atPointer) floor = bugFloor;
-    else if (right - m.offsetWidth < Math.max(bug.right, clock.right) - r.left) floor = Math.min(floor, bugFloor);
+    const wide = m.offsetWidth;
+    const from = atPointer && ev && ev.clientX ? Math.max(8, Math.min(ev.clientX - r.left - wide / 2, r.width - wide - 8)) : right - wide;
+    if (from + wide < dock.left - r.left) floor = bugFloor;
+    else if (from < Math.max(bug.right, clock.right) - r.left) floor = Math.min(floor, bugFloor);
   } else {
     if (r.height > 500) roof = Math.max(roof, $(".topbar").getBoundingClientRect().bottom - r.top + 6);
     floor = bugFloor;
@@ -2225,32 +2227,15 @@ let last = performance.now();
 // Time spent with the game held under a menu, taken out of the clock the picture animates on.
 let heldMs = 0;
 let hudTimer = 0;
-// Frame intervals over the last few seconds. A step down needs a quarter of
+// The scaler in gameday/policy.js. A step down needs a quarter of
 // recent frames to miss (a few long frames at load or a snap don't); a step
 // back up needs three seconds of clean frames, which a 60 Hz display meets
 // at 16.7 ms. A level that fails right after a step up isn't retried.
-const frameLog = [];
-let settleUntil = 0;
-let raisedAt = -1e9;
-let bestQuality = 0;
+const scaleQuality = qualityScaler({ steps: QUALITY.length, start: quality });
 function adaptQuality(dtMs, now) {
-  if (dtMs > 250 || now < settleUntil) return;
-  frameLog.push(dtMs);
-  if (frameLog.length > 180) frameLog.shift();
-  const recent = frameLog.slice(-45);
-  const missed = (list) => list.filter((d) => d > 21).length;
-  let next = quality;
-  if (recent.length === 45 && missed(recent) > 11 && quality < QUALITY.length - 1) {
-    next = quality + 1;
-    if (now - raisedAt < 5000) bestQuality = next;
-  } else if (frameLog.length === 180 && missed(frameLog) <= 4 && quality > bestQuality) {
-    next = quality - 1;
-    raisedAt = now;
-  }
+  const next = scaleQuality(dtMs, now);
   if (next === quality) return;
   quality = next;
-  frameLog.length = 0;
-  settleUntil = now + 1000;
   resize();
 }
 

@@ -9,6 +9,7 @@ import { createGame as newTestGame, startSnap as startTestSnap, recordSnap } fro
 import { command, step } from "../qb/js/sim/engine.js";
 import { KNOBS as TEST_KNOBS } from "../qb/js/sim/knobs.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
+import { createScaler } from "../qb/js/gameday/policy.js";
 import * as sheet from "../qb/js/ui/qb1-sheet.js";
 import * as sitUi from "../qb/js/ui/situations-ui.js";
 
@@ -638,4 +639,19 @@ test("Situations UI: live clock, sensible try and kickoff defaults, current need
     assert.doesNotMatch(pat.className, /primary/);
     assert.match(two.text(), /ties it/);
   });
+});
+
+test("QB1's quality scaler judges frames against the screen's own pace", () => {
+  const run = (gap, pace) => {
+    const scaler = createScaler();
+    let level = 0;
+    for (let t = 0; t < 12000; t += gap) level = scaler.push(gap, t, pace);
+    return level;
+  };
+  assert.equal(run(16.7, 16.7), 0);
+  assert.equal(run(33.3, 33.3), 0, "a 30 Hz screen keeps full quality");
+  assert.equal(run(33.3, null), 0, "nothing is judged while the pace is timed");
+  assert.equal(run(33.3, 16.7), 3, "30 fps on a 60 Hz screen still steps down");
+  assert.equal(run(33.3, 0), 3);
+  assert.equal(run(66.7, 33.3), 3, "missed frames on a 30 Hz screen still step down");
 });
