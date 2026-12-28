@@ -2,7 +2,7 @@ import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
-import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
+import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
@@ -3445,9 +3445,11 @@ function liveCommand(state, cmd) {
       setEyes(state, cmd);
       return true;
     case "move":
+      if (cmd.manual) return steerQb(state, cmd);
       state.moveInput = { x: cmd.x, y: cmd.y, sprint: !!cmd.sprint };
       return true;
     case "throw":
+      if (crossedLine(state)) return false;
       if (state.auto && cmd.id) return queueThrow(state, cmd);
       return throwTo(state, cmd);
     case "keep":
@@ -3482,7 +3484,7 @@ function liveCommand(state, cmd) {
       // setup.scramble (off by default): the QB moves in and out of the pocket.
       return state.setup.scramble ? pocketCommand(state, cmd) : false;
     case "slide":
-      if (state.scramble && state.qb.y > state.los) {
+      if (state.scramble && (state.qb.y > state.los || crossedLine(state))) {
         endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
         return true;
       }
@@ -3491,6 +3493,35 @@ function liveCommand(state, cmd) {
       return false;
   }
 }
+
+// Free steering (a `move` with `manual`, only with setup.scramble): the player
+// runs the QB himself, in the pocket and past the line. state.steered is kept
+// from his first such move to the end of the snap; without it every rule
+// below is as it was.
+//   since     when he first steered
+//   gaveBack  yards he has run backward as a runner, by the player's steering
+//   retreated the same before he was a runner
+// state.crossedAt (with setup.scramble) is when the QB first crossed the line
+// with the ball.
+function steerQb(state, cmd) {
+  if (!state.setup.scramble) return false;
+  const x = Number.isFinite(cmd.x) ? cmd.x : 0;
+  const y = Number.isFinite(cmd.y) ? cmd.y : 0;
+  if (!x && !y) {
+    if (state.moveInput && state.moveInput.manual) state.moveInput = null;
+    return true;
+  }
+  if (!state.steered) state.steered = { since: state.t, gaveBack: 0, retreated: 0, backing: false };
+  state.moveInput = { x, y, sprint: !!cmd.sprint, manual: true };
+  state.escapeDir = 0;
+  state.moveUntil = 0;
+  // Once he steers a boot himself the designed roll is over.
+  if (state.drop.boot) state.bootPlanted = true;
+  return true;
+}
+
+// A steered QB who has crossed the line stays a runner wherever he goes after.
+const crossedLine = (state) => !!state.steered && state.crossedAt !== undefined;
 
 // The scramble option's four moves. Climb: a step and a half up into the
 // pocket, under an edge rush. Escape: out one side, flat past the tackle and
@@ -3520,6 +3551,10 @@ function pocketCommand(state, cmd) {
       state.moveInput = { x: state.escapeDir, y: 0, sprint: true };
       return true;
     case "run":
+      if (state.tucked && state.moveInput && state.moveInput.manual) {
+        state.moveInput = runLane(state);
+        return true;
+      }
       if (state.tucked) return false;
       state.tucked = state.t;
       state.moveUntil = 0;
@@ -3540,6 +3575,7 @@ function pocketCommand(state, cmd) {
 
 // Each tick of the scramble option: where the move in progress takes him.
 function pocketSteer(state) {
+  if (state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y)) return;
   const qb = state.qb;
   if (state.moveUntil && (state.t >= state.moveUntil || qb.y > state.los - 2)) {
     state.moveUntil = 0;
@@ -3623,7 +3659,7 @@ function reseedForThrow(state, targetId) {
 
 function throwTo(state, cmd) {
   const qb = state.qb;
-  if (qb.y > state.los + 0.3) return false; // past the line: no forward pass
+  if (qb.y > state.los + 0.3 || crossedLine(state)) return false; // past the line: no forward pass
   if (state.t < earliestRelease(state)) return false;
   if (state.noPass) return false;
   reseedForThrow(state, cmd.id);
@@ -3723,7 +3759,7 @@ function lookedOff(state, targetId) {
 function throwAway(state) {
   const qb = state.qb;
   const minT = Math.max(state.drop.fake || 0, state.drop.rpo && !state.drop.run ? 0.3 : 0, Math.min(0.42, (state.drop.setTime || 0.5) * 0.55));
-  if (qb.y > state.los + 0.3 || state.ball.state !== "held" || state.blind || state.t < minT) return false;
+  if (qb.y > state.los + 0.3 || crossedLine(state) || state.ball.state !== "held" || state.blind || state.t < minT) return false;
   reseedForThrow(state);
   // Out of bounds past the receiver nearest a sideline, so it lands in his area.
   const out = state.receivers.filter((r) => r.status !== "blocking" && r.y > state.los - 1).sort((a, b) => Math.min(a.x, FIELD_WIDTH - a.x) - Math.min(b.x, FIELD_WIDTH - b.x))[0];
@@ -4115,11 +4151,11 @@ export function step(state, dt = DT) {
       checkSack(state);
       if (state.drop.option && state.ball.state === "held" && !state.qbPulled) {
         const mv = state.moveInput;
-        if (mv && (mv.x || mv.y) && state.t > 0.25) keepIt(state, mv.x || state.readSide);
+        if (mv && (mv.x || mv.y) && !mv.manual && state.t > 0.25) keepIt(state, mv.x || state.readSide);
         else if (state.t >= state.drop.mesh) handOff(state);
       }
       // RPO: moving during the mesh pulls the ball; you keep it to throw or run.
-      if (state.drop.rpo && state.ball.state === "held" && state.t < state.drop.mesh && state.moveInput && (state.moveInput.x || state.moveInput.y)) state.pullRequested = true;
+      if (state.drop.rpo && state.ball.state === "held" && state.t < state.drop.mesh && state.moveInput && (state.moveInput.x || state.moveInput.y) && !state.moveInput.manual) state.pullRequested = true;
       if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled) {
         // No throw during the mesh: the ball rides to the back, unless he
         // pulled it or has already pressed to throw (he keeps it to throw).
@@ -4132,7 +4168,10 @@ export function step(state, dt = DT) {
   if (state.phase === "yac") yacStep(state, dt);
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
-  if (state.phase === "live" && t > 9) endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
+  if (state.phase === "live" && t > 9) {
+    if (state.steered && state.qbRunner) endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "The whistle ended the run." });
+    else endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
+  }
 }
 
 function presnapStep(state, dt) {
@@ -4258,6 +4297,7 @@ function updateQb(state, dt) {
     brake(qb, dt);
     return;
   }
+  const manualBlocked = !state.qbRunner && (state.blind || state.drop.run || (state.drop.option && !state.optionKeep) || (state.drop.rpo && !state.qbPulled && t < state.drop.mesh));
   if (!state.qbSet) {
     // Scripted drop: catch the snap, get to the launch point on time.
     const s = clamp(t / drop.setTime, 0, 1);
@@ -4278,9 +4318,19 @@ function updateQb(state, dt) {
       state.setPoint = { x: qb.x, y: qb.y };
       log(state, "set", "Top of the drop.");
     }
-    if (state.moveInput && (state.moveInput.x || state.moveInput.y) && t > drop.setTime * 0.6) {
+    if (state.moveInput && (state.moveInput.x || state.moveInput.y) && t > drop.setTime * 0.6 && (!state.moveInput.manual || !manualBlocked)) {
       state.qbSet = true;
       state.setPoint = { x: state.dropTarget.x, y: state.dropTarget.y };
+      // Steered out of the drop: he plants and goes, with none of the drop's
+      // momentum left against the way he was sent.
+      if (state.moveInput.manual) {
+        const l = hypot(state.moveInput.x, state.moveInput.y);
+        const ux = state.moveInput.x / l;
+        const uy = state.moveInput.y / l;
+        const along = Math.max(0, qb.vx * ux + qb.vy * uy);
+        qb.vx = ux * along;
+        qb.vy = uy * along;
+      }
     }
     return;
   }
@@ -4290,12 +4340,13 @@ function updateQb(state, dt) {
     if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
     return;
   }
+  const manualMove = !manualBlocked && !!(state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y));
   // A kept ball runs itself: downhill, through the edge the end vacated.
-  if (state.auto && state.qbRunner) state.moveInput = { x: (state.readSide || 1) * 0.3, y: 1, sprint: true };
+  if (state.auto && state.qbRunner && !manualMove) state.moveInput = { x: (state.readSide || 1) * 0.3, y: 1, sprint: true };
   if (state.setup.scramble && !state.optionKeep) pocketSteer(state);
-  let mv = state.moveInput || { x: 0, y: 0 };
-  // Boot: keep rolling "high and slow" unless the player sprints or plants.
-  if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8) {
+  let mv = manualBlocked && state.moveInput && state.moveInput.manual ? { x: 0, y: 0 } : state.moveInput || { x: 0, y: 0 };
+  // Boot: keep rolling "high and slow" unless the player sprints, steers manually, or plants.
+  if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8 && !mv.manual) {
     const plant = state.bootPlanted || (mv.x && Math.sign(mv.x) !== state.bootSide) || mv.y < 0;
     if (plant) mv = { x: 0, y: 0 };
     else if (!mv.x && !mv.y) mv = { x: state.bootSide, y: 0.12, boot: true };
@@ -4307,20 +4358,23 @@ function updateQb(state, dt) {
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
     state.outsidePocket = true;
   }
+  // Steered with the ball tucked, he runs at a runner's pace.
+  const running = !!mv.manual && !!(state.tucked || state.qbRunner);
   if (moving) {
-    const escaping = mv.sprint || state.outsidePocket || state.scramble;
+    const escaping = mv.sprint || state.outsidePocket || state.scramble || running;
     // The designed boot roll is not a scramble: his receivers stay on their routes.
-    if (escaping && !state.scramble && !mv.boot && !(state.drop.boot && !mv.y) && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
+    const bootRoll = state.drop.boot && (mv.manual ? mv.y <= 0 : !mv.y);
+    if (escaping && !state.scramble && !mv.boot && !bootRoll && (mv.sprint || running || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
       // What the rush looked like when he left (for the film room).
       state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1, pressure: state.pressure.level, ttc: state.pressure.ttc, rusherId: state.pressure.rusherId || null };
       log(state, "scramble", "Scramble drill!");
     }
-    const frac = state.scramble ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
+    const frac = state.scramble || running ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
     // First step: from a standstill the QB pushes off at once, so input reads
     // on the next frame instead of after a quarter second of acceleration.
     if (speedOf(qb) < 1 && !mv.boot) {
       const l = hypot(mv.x, mv.y) || 1;
-      const push = state.scramble || mv.sprint ? 3 : 2;
+      const push = state.scramble || mv.sprint || running ? 3 : 2;
       qb.vx = (mv.x / l) * push;
       qb.vy = (mv.y / l) * push;
       qb.facing = atan2(mv.y, mv.x);
@@ -4335,15 +4389,33 @@ function updateQb(state, dt) {
   }
   const sp = state.setPoint || state.dropTarget;
   state.qbDrift = clamp((sp.y - qb.y - 0.8) / 2.5, 0, 1);
-  if (state.scramble && qb.y > state.los + 0.5 && state.ball.state === "held") {
+  const steered = state.steered;
+  if (steered) {
+    const minY = END_LINE_OWN + 0.5;
+    if (qb.y + qb.vy * dt < minY) {
+      qb.y = Math.max(minY, qb.y);
+      if (qb.vy < 0) qb.vy = 0;
+    }
+    if (qb.y > state.los + 0.3 && state.ball.state === "held") {
+      if (!state.scramble) {
+        state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1, pressure: state.pressure.level, ttc: state.pressure.ttc, rusherId: state.pressure.rusherId || null };
+        log(state, "scramble", "Scramble drill!");
+      }
+      state.qbRunner = true;
+    }
+    // Ground given back on purpose, the coast after he lets go included.
+    if (mv.manual) steered.backing = mv.y < 0;
+    if (steered.backing && qb.vy < 0) steered[state.qbRunner ? "gaveBack" : "retreated"] -= qb.vy * dt;
+  } else if (state.scramble && qb.y > state.los + 0.5 && state.ball.state === "held") {
     state.qbRunner = true;
   }
+  if (state.setup.scramble && state.qbRunner && state.crossedAt === undefined && qb.y > state.los + 0.3) state.crossedAt = t;
   if (state.qbRunner && qb.y >= GOAL_OPP) {
     endPlay(state, { kind: "scramble", yards: GOAL_OPP - state.los, td: true, note: "Walked it in!" });
     return;
   }
   if (qb.x < 0 || qb.x > FIELD_WIDTH) {
-    endPlay(state, { kind: state.qb.y > state.los ? "scramble" : "sack", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true });
+    endPlay(state, { kind: state.qb.y > state.los || crossedLine(state) ? "scramble" : "sack", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true });
   }
 }
 
@@ -4380,7 +4452,7 @@ function queueThrow(state, cmd) {
 function releaseQueuedThrow(state) {
   const q = state.throwQueue;
   if (!q) return;
-  if (state.phase !== "live" || state.ball.state !== "held") return (state.throwQueue = null);
+  if (state.phase !== "live" || state.ball.state !== "held" || crossedLine(state)) return (state.throwQueue = null);
   // Pressed before he can let it go: hold the press and throw the first moment he can.
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
