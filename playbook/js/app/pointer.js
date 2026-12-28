@@ -3,7 +3,7 @@
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
 import { MAX_POINTS } from "../sim/schema.js";
 import { hasSteps, holdersOf, keepAsDrawn, pointOn, lineOf, redrawerOf } from "../sim/ball-steps.js";
-import { canCarry, giveBall, isOut, joinReads, runnerOf } from "./assign.js";
+import { canCarry, giveBall, isOut, joinReads, keepJob, runnerOf } from "./assign.js";
 import { wirePitch } from "./pitch-tool.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, stepSpot, takenSpots } from "./grid.js";
 import { app, BALL_X, LOS, motionStep, pathPoints, selectedPlayer } from "./state.js";
@@ -163,7 +163,10 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       spec.presnap = [...spec.presnap.filter((s) => s.kind !== "motion"), step];
       return step.path;
     }
-    if (kind === "run") return giveBall(spec, p, []);
+    if (kind === "run") {
+      for (const q of spec.players) if (q.id === p.id ? spec.assignments[q.id]?.role !== "runner" : spec.assignments[q.id]?.role === "runner") keepJob(spec, q.id);
+      return giveBall(spec, p, []);
+    }
     const route = { releaseDelay: spec.assignments[p.id]?.route?.releaseDelay || 0, pts: [] };
     const out = isOut(spec, p.id);
     spec.assignments[p.id] = { role: "route", route };
@@ -186,12 +189,13 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     const p = selectedPlayer();
     const kind = app.tool;
     if (kind === "run" && !canCarry(p)) {
-      say(`${p.label} is a lineman, so he can't carry the ball. Click the man who should.`);
+      say(`${p.label} is a lineman, so he can't carry the ball. ${app.touch ? "Tap" : "Click"} the man who should.`);
       return;
     }
     const wasRun = app.spec.playType === "run" && runnerOf(app.spec)?.id === p.id;
     const starts = kind === "motion" ? routeStarts(app.spec) : null;
     const spots = [...begun().map((d) => d.spot), fieldPoint(pt, kind)];
+    const other = kind === "motion" && !isDrawing() ? app.spec.presnap.find((s) => s.kind === "motion" && s.playerId !== p.id) : null;
     const pts = (isDrawing() && pathPoints(p.id, kind)) || startPath(p, kind);
     if (pts.length >= MAX_POINTS) {
       say(`A path can have ${MAX_POINTS} points.`);
@@ -202,6 +206,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     if (starts) carryRoutes(app.spec, starts);
     press(ev, { ...app.vertex, kind: "dot", pathKind: kind, starts }, pt);
     app.gesture.moved = true;
+    if (other) app.gesture.note = `One man can be in motion at a time, so ${app.spec.players.find((q) => q.id === other.playerId)?.label || "the other man"}'s motion was removed.`;
     if (kind === "run" && hasSteps(app.spec)) {
       if (!holdersOf(app.spec).early.has(p.id)) app.gesture.note = `That is ${p.label}'s path. Use Pitch to get him the ball.`;
     } else if (kind === "run" && !wasRun) app.gesture.note = `This is now a run, and ${p.label} carries the ball.`;
@@ -358,8 +363,24 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     redraw();
   }
 
-  // One yard for each press of an arrow key.
+  // One yard for each press of an arrow key: the chosen dot, or else the man.
   function nudge(stepX, stepY) {
+    const v = app.vertex;
+    const dot = v && pathPoints(v.playerId, v.kind)?.[v.idx];
+    if (dot) {
+      const starts = v.kind === "motion" ? routeStarts(app.spec) : null;
+      const spot = fieldPoint({ x: screenX(vp, BALL_X + dot.dx + stepX), y: screenY(vp, LOS + dot.dy + stepY) }, v.kind);
+      if (spot.dx === dot.dx && spot.dy === dot.dy) return;
+      dot.dx = spot.dx;
+      dot.dy = spot.dy;
+      clicked = [];
+      app.pen = null;
+      if (v.kind !== "motion") keepAsDrawn(app.spec, v.playerId);
+      if (starts) carryRoutes(app.spec, starts);
+      preview();
+      commit({ merge: `dot:${v.playerId}:${v.kind}:${v.idx}` });
+      return;
+    }
     const p = selectedPlayer();
     const spot = stepSpot(p.align, stepX, stepY, takenSpots(app.spec, p.id));
     if (!spot) return;
@@ -380,6 +401,38 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     commit();
   }
 
+  // From the keyboard: a new point of the path, three yards on from its end.
+  function addAhead() {
+    const kind = app.tool;
+    if (kind === "select" || kind === "pitch" || app.mode !== "design") return false;
+    const p = selectedPlayer();
+    if (kind === "run" && !canCarry(p)) return false;
+    const pts = isDrawing() ? pathPoints(p.id, kind) : null;
+    const from = pts?.at(-1) || (kind === "motion" ? p.align : board.routeStart(app.spec, p));
+    const prev = pts?.length > 1 ? pts.at(-2) : pts?.length ? (kind === "motion" ? p.align : board.routeStart(app.spec, p)) : null;
+    let dx = prev ? from.dx - prev.dx : kind === "motion" ? (p.align.dx > 0 ? -1 : 1) : 0;
+    let dy = prev ? from.dy - prev.dy : kind === "motion" ? 0 : 1;
+    const len = Math.hypot(dx, dy) || 1;
+    dx = (dx / len) * 3;
+    dy = (dy / len) * 3;
+    const pt = { x: screenX(vp, BALL_X + from.dx + dx), y: screenY(vp, LOS + from.dy + dy) };
+    const wasRun = app.spec.playType === "run" && runnerOf(app.spec)?.id === p.id;
+    const starts = kind === "motion" ? routeStarts(app.spec) : null;
+    const other = kind === "motion" && !pts ? app.spec.presnap.find((s) => s.kind === "motion" && s.playerId !== p.id) : null;
+    const list = pts || startPath(p, kind);
+    if (list.length >= MAX_POINTS) return false;
+    list.push(newPoint(kind, fieldPoint(pt, kind), !list.length));
+    app.vertex = { playerId: p.id, kind, idx: list.length - 1 };
+    app.pen = null;
+    if (starts) carryRoutes(app.spec, starts);
+    let note = "";
+    if (other) note = `One man can be in motion at a time, so ${app.spec.players.find((q) => q.id === other.playerId)?.label || "the other man"}'s motion was removed.`;
+    else if (kind === "run" && !hasSteps(app.spec) && !wasRun) note = `This is now a run, and ${p.label} carries the ball.`;
+    preview();
+    commit({ note });
+    return true;
+  }
+
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
@@ -389,5 +442,5 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
   window.addEventListener("resize", forgetRect);
 
-  return { step, nudge, forgetRect, isDrawing, isLive, hasBegun: () => begun().length > 0, endPath };
+  return { step, nudge, addAhead, forgetRect, isDrawing, isLive, hasBegun: () => begun().length > 0, endPath };
 }

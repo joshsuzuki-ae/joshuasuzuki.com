@@ -1,6 +1,8 @@
 // The list of plays and everything done to a whole play: opening, saving by
 // itself, undoing, naming, deleting, and passing one in or out as text.
 import { clonePlay, createBlankPlay, nameWith, parsePlay, serializePlay, starterPlays } from "../sim/schema.js";
+import { ROUTE_STAMPS } from "../sim/custom-routes.js";
+import { setReads } from "./assign.js";
 import { snapPlay } from "./grid.js";
 import { leftToBring, uniqueName } from "./library.js";
 import { $, $$, app, setHidden, setText, setValue } from "./state.js";
@@ -20,12 +22,36 @@ const WARNINGS = {
 const sameDrawing = (a, b) => serializePlay({ ...a, id: "x", name: "x" }) === serializePlay({ ...b, id: "x", name: "x" });
 const samePlay = (a, b) => a.name === b.name && sameDrawing(a, b);
 
+// What a new play starts with: a mix of short and deeper routes.
+const OPENING = { Z: "slant", X: "hitch", H: "corner", Y: "shallow" };
+
+export function openingPlay(name) {
+  const play = createBlankPlay({ name });
+  const reads = [];
+  for (const [label, stamp] of Object.entries(OPENING)) {
+    const p = play.players.find((q) => q.label === label);
+    if (!p) continue;
+    const { dx } = p.align;
+    const pts = ROUTE_STAMPS[stamp].build(dx, dx >= 0 ? 1 : -1).map((pt) => ({
+      dx: Math.round(Math.max(-24.5, Math.min(24.5, pt.dx)) * 10) / 10,
+      dy: Math.round(Math.max(-4, Math.min(34, pt.dy)) * 10) / 10,
+      pace: pt.pace ?? 1,
+      action: pt.action || "run",
+    }));
+    play.assignments[p.id] = { role: "route", route: { auto: true, releaseDelay: 0, pts } };
+    reads.push(p.id);
+  }
+  if (reads.length) setReads(play, reads);
+  return play;
+}
+
 export function wirePlays({ library, show }) {
   const dom = {
     select: $("[data-play-select]"),
     saved: $("[data-saved]"),
     warning: $("[data-save-warning]"),
     undo: $("[data-undo]"),
+    redo: $("[data-redo]"),
     reverts: $$("[data-revert]"),
     restore: $("[data-restore-starter]"),
     restoreNote: $("[data-restore-note]"),
@@ -133,6 +159,7 @@ export function wirePlays({ library, show }) {
 
   function syncButtons() {
     dom.undo.disabled = !past.length;
+    dom.redo.disabled = !future.length;
     for (const b of dom.reverts) b.disabled = !app.changed;
     const own = library.get(app.playId);
     const starter = own && starters.get(own.from);
@@ -287,7 +314,8 @@ export function wirePlays({ library, show }) {
       if (!kept?.some((n) => n.step === step)) continue;
       const rest = kept.filter((n) => n.step !== step);
       kept = rest.length ? rest : null;
-      say(`"${after.play.name}" is back in the list.`);
+      const was = step.gone.play.name;
+      say(was === after.play.name ? `"${was}" is back in the list.` : `"${was}" is back in the list as "${after.play.name}".`);
     }
   }
 
@@ -425,6 +453,7 @@ export function wirePlays({ library, show }) {
   }
 
   function addOwn(play, from = null) {
+    clearNote();
     const entry = library.add(play, { from });
     open([entry.id], goneSteps());
     library.flush();
@@ -434,7 +463,7 @@ export function wirePlays({ library, show }) {
     const names = library.names();
     let n = 1;
     while (names.has(`My Play ${n}`)) n += 1;
-    addOwn(createBlankPlay({ name: `My Play ${n}` }));
+    addOwn(openingPlay(`My Play ${n}`));
   }
 
   function duplicate() {
@@ -514,6 +543,7 @@ export function wirePlays({ library, show }) {
   });
   $("[data-new-play]").addEventListener("click", newPlay);
   dom.undo.addEventListener("click", undo);
+  dom.redo.addEventListener("click", redo);
   for (const b of dom.reverts) b.addEventListener("click", revert);
   dom.restore.addEventListener("click", restoreStarter);
   $("[data-duplicate-play]").addEventListener("click", duplicate);
@@ -522,6 +552,15 @@ export function wirePlays({ library, show }) {
   dom.menuButton.addEventListener("click", () => setMenu(dom.menu.hidden));
   document.addEventListener("pointerdown", (ev) => {
     if (!dom.menu.hidden && !ev.target.closest(".menu")) setMenu(false);
+  });
+  dom.menu.addEventListener("keydown", (ev) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+    if (!step) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const items = [...dom.menu.querySelectorAll("button:not(:disabled)")];
+    const i = items.indexOf(document.activeElement);
+    items[(i + step + items.length) % items.length]?.focus();
   });
   dom.menu.addEventListener("click", (ev) => {
     if (ev.target.closest("button")) setMenu(false);
@@ -555,5 +594,5 @@ export function wirePlays({ library, show }) {
     return true;
   }
 
-  return { start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
+  return { starters: () => [...starters.values()], start, commit, undo, redo, say, sayAndKeep, clearNote, dismiss, renderStatus, sync, wake, takeOutside, takeClash };
 }

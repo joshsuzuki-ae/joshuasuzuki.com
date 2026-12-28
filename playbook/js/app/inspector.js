@@ -2,9 +2,9 @@
 // rules strip above them.
 import { BLOCK_KINDS, buildPersonnelPlayers, defaultAssignmentsFor, defaultReads, DROP_STYLES, PERSONNEL_PRESETS, POSITIONS, QB_DEPTH } from "../sim/schema.js";
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
-import { dropDot, isStep, keepAsDrawn, redrawerOf } from "../sim/ball-steps.js";
-import { motionOf, passReads } from "../render/chalk.js";
-import { giveBall, isOut, joinReads, matchPlayType, passNode, setReads } from "./assign.js";
+import { dropDot, hasSteps, holdersOf, isStep, keepAsDrawn, redrawerOf } from "../sim/ball-steps.js";
+import { motionOf, passReads, routesRun, runSide } from "../render/chalk.js";
+import { forgetJobs, giveBall, isOut, joinReads, keepJob, matchPlayType, passNode, restoreJob, setReads, switchPlayType } from "./assign.js";
 import { carryRoutes, nearestSpot, placePlayer, routeStarts, takenSpots } from "./grid.js";
 import { $, $$, app, motionStep, pathPoints, selectedPlayer, setClass, setHidden, setText, setValue } from "./state.js";
 
@@ -17,6 +17,21 @@ function fill(select, entries) {
     o.value = value;
     o.textContent = label;
     select.append(o);
+  }
+}
+
+// Shorter names than the simulation's, so each fits its menu on a phone.
+const PERSONNEL_NAMES = { heavy: "Heavy (6 OL, 1 RB, 1 TE)" };
+const DROP_NAMES = { quick: "Quick Drop" };
+const BLOCK_NAMES = { passPro: "Pass Protection" };
+
+// A label no other man on the play has: "X" becomes "X2".
+export function freeLabel(spec, id, label) {
+  const taken = new Set(spec.players.filter((p) => p.id !== id).map((p) => p.label.toUpperCase()));
+  if (!taken.has(label.toUpperCase())) return label;
+  for (let n = 2; ; n++) {
+    const next = `${label.slice(0, 6 - String(n).length)}${n}`;
+    if (!taken.has(next.toUpperCase())) return next;
   }
 }
 
@@ -64,12 +79,20 @@ export function wireInspector({ edit }) {
     blockKind: $("[data-p-block-kind]"),
     trigger: $("[data-motion-trigger]"),
     clearMotion: $("[data-clear-motion]"),
+    passer: $("[data-p-role] option[value=passer]"),
+    routeOption: $("[data-p-role] option[value=route]"),
+    passOnly: $$("[data-pass-only]"),
+    blockDirs: $$("[data-block-dir]"),
+    blockDirBox: $("[data-block-dir-box]"),
+    readRow: $("[data-read-row]"),
+    delayRow: $("[data-delay-row]"),
+    idleNote: $("[data-idle-route]"),
   };
 
-  fill(dom.personnel, Object.entries(PERSONNEL_PRESETS).map(([k, v]) => [k, v.name]));
-  fill(dom.drop, Object.entries(DROP_STYLES).map(([k, v]) => [k, v.label]));
+  fill(dom.personnel, Object.entries(PERSONNEL_PRESETS).map(([k, v]) => [k, PERSONNEL_NAMES[k] || v.name]));
+  fill(dom.drop, Object.entries(DROP_STYLES).map(([k, v]) => [k, DROP_NAMES[k] || v.label]));
   fill(dom.pos, POSITIONS.map((p) => [p, p]));
-  fill(dom.blockKind, Object.entries(BLOCK_KINDS));
+  fill(dom.blockKind, Object.entries(BLOCK_KINDS).map(([k, v]) => [k, BLOCK_NAMES[k] || v]));
   for (const [key, stamp] of Object.entries(ROUTE_STAMPS)) {
     const b = document.createElement("button");
     b.type = "button";
@@ -99,8 +122,10 @@ export function wireInspector({ edit }) {
       ...legality.errors.map((e) => ["is-err", `${e.rule} (-${e.yards} yd): ${e.summary}`]),
       ...legality.warnings.map((w) => ["is-warn", `${w.rule}: ${w.summary}`]),
     ];
-    setText(dom.title, legality.errors.length ? "Illegal: this draws a flag" : legality.checks.passes.warn ? "This lateral draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation");
-    dom.card.classList.toggle("is-illegal", legality.errors.length > 0);
+    const flagged = legality.errors.length || legality.checks.passes.warn;
+    setText(dom.title, flagged && app.noFlags ? "Illegal, but No Flags is on" : legality.errors.length ? "Illegal: this draws a flag" : legality.checks.passes.warn ? "This lateral draws a flag" : legality.warnings.length ? "Legal, but check this" : "Legal formation");
+    dom.card.classList.toggle("is-illegal", legality.errors.length > 0 && !app.noFlags);
+    dom.card.classList.toggle("is-clear", !lines.length);
     if (!lines.length) lines.push(["is-ok", "Seven or more on the line, everyone else back, and nobody covered."]);
     const key = lines.join("\n");
     if (key === listed) return;
@@ -123,25 +148,34 @@ export function wireInspector({ edit }) {
     setValue(dom.snapKind, spec.ballGraph.snapKind || "gun");
     setValue(dom.drop, spec.drop.style);
     for (const b of dom.slides) b.classList.toggle("is-active", Number(b.dataset.slide) === spec.protection.slide);
+    for (const box of dom.passOnly) setHidden(box, spec.playType === "run");
   }
 
   function syncPlayer() {
     const p = selectedPlayer();
     const st = app.legality.playerStatus[p.id];
     const a = app.spec.assignments[p.id] || { role: "block", block: { kind: "passPro" } };
-    setText(dom.heading, `${p.label} (#${p.num}) Inspector`);
-    setText(dom.eligible, st?.covered ? "Covered (Inelig)" : st?.eligible ? "Eligible" : "Ineligible");
+    setText(dom.heading, `${p.label} · #${p.num}`);
+    setText(dom.eligible, st?.covered ? "Covered" : st?.eligible ? "Eligible" : "Ineligible");
     setClass(dom.eligible, `elig-badge${st?.covered ? " is-covered" : st?.eligible ? "" : " is-inelig"}`);
     if (document.activeElement !== dom.label) setValue(dom.label, p.label);
     if (document.activeElement !== dom.num) setValue(dom.num, String(p.num));
     setValue(dom.pos, p.pos);
     setValue(dom.role, a.role);
+    const throws = p.id === app.spec.ballGraph.snapTo || (hasSteps(app.spec) && holdersOf(app.spec).last === p.id);
+    dom.passer.disabled = !throws && a.role !== "passer";
+    dom.passer.hidden = dom.passer.disabled;
+    setText(dom.routeOption, app.spec.playType === "run" ? "Route (RPO)" : "Pass Route");
     dom.onLos.checked = p.align.dy === 0;
     dom.reported.checked = !!p.reportedEligible;
     setHidden(dom.routeSection, a.role !== "route");
     setHidden(dom.blockSection, a.role !== "block");
 
     if (a.role === "route") {
+      const only = routesRun(app.spec);
+      setHidden(dom.readRow, !!only);
+      setHidden(dom.delayRow, !!only);
+      setHidden(dom.idleNote, !only || only.has(p.id));
       const read = passReads(app.spec).indexOf(p.id) + 1;
       for (const b of dom.reads) b.classList.toggle("is-active", Number(b.dataset.read) === read);
       const delay = Number(a.route.releaseDelay || 0);
@@ -149,6 +183,9 @@ export function wireInspector({ edit }) {
       setText(dom.delayVal, `${delay.toFixed(1)}s`);
     } else if (a.role === "block") {
       setValue(dom.blockKind, a.block?.kind || "passPro");
+      const sided = a.block?.kind === "runDrive" || a.block?.kind === "pullLead";
+      setHidden(dom.blockDirBox, !sided);
+      for (const b of dom.blockDirs) b.classList.toggle("is-active", Number(b.dataset.blockDir) === (a.block?.dir || 1));
     }
     const v = app.vertex?.playerId === p.id ? app.vertex : null;
     const dot = v && pathPoints(p.id, v.kind)?.[v.idx];
@@ -177,6 +214,7 @@ export function wireInspector({ edit }) {
 
   dom.personnel.addEventListener("change", () => edit(() => {
     const { spec } = app;
+    forgetJobs();
     spec.personnel = dom.personnel.value;
     spec.players = buildPersonnelPlayers(spec.personnel, spec.ballGraph.snapKind || "gun");
     spec.assignments = defaultAssignmentsFor(spec.players);
@@ -192,8 +230,7 @@ export function wireInspector({ edit }) {
   dom.playType.addEventListener("change", () => {
     const options = {};
     edit(() => {
-      app.spec.playType = dom.playType.value;
-      const runner = matchPlayType(app.spec);
+      const runner = switchPlayType(app.spec, dom.playType.value);
       app.vertex = null;
       app.drawing = null;
       if (!runner) return;
@@ -226,7 +263,12 @@ export function wireInspector({ edit }) {
   dom.label.addEventListener("input", () => player((p) => {
     p.label = dom.label.value.trim() || p.label;
   }, typing("label")));
-  dom.label.addEventListener("blur", () => setValue(dom.label, selectedPlayer().label));
+  dom.label.addEventListener("blur", () => {
+    const p = selectedPlayer();
+    const free = freeLabel(app.spec, p.id, p.label);
+    if (free !== p.label) edit(() => (p.label = free), { note: `Another man is already ${p.label}, so this one is ${free}.` });
+    setValue(dom.label, selectedPlayer().label);
+  });
   dom.pos.addEventListener("change", () => player((p) => {
     p.pos = dom.pos.value;
   }));
@@ -238,15 +280,19 @@ export function wireInspector({ edit }) {
   dom.role.addEventListener("change", () => player((p) => {
     const { assignments } = app.spec;
     const role = dom.role.value;
-    if (role === "route") {
-      const out = isOut(app.spec, p.id);
+    const out = isOut(app.spec, p.id);
+    keepJob(app.spec, p.id);
+    const back = (role === "route" || role === "block") && restoreJob(app.spec, p.id, role);
+    if (role === "route" && !back) {
       assignments[p.id] = { role, route: { auto: true, releaseDelay: 0, pts: [{ dx: p.align.dx, dy: 8, pace: 1, action: "cut" }] } };
       joinReads(app.spec, p.id, out);
-    } else if (role === "block") {
+    } else if (role === "block" && !back) {
       assignments[p.id] = { role, block: { kind: "passPro", dir: 0 } };
     } else if (role === "runner") {
+      for (const q of app.spec.players) if (assignments[q.id]?.role === "runner") keepJob(app.spec, q.id);
       giveBall(app.spec, p);
-    } else {
+      if (!hasSteps(app.spec)) restoreJob(app.spec, p.id, "runner");
+    } else if (role === "passer") {
       assignments[p.id] = { role: "passer" };
     }
     app.vertex = null;
@@ -342,9 +388,15 @@ export function wireInspector({ edit }) {
 
   dom.blockKind.addEventListener("change", () => player((p) => {
     const kind = dom.blockKind.value;
-    const dir = kind === "slideLeft" ? -1 : kind === "slideRight" || kind === "runDrive" || kind === "pullLead" ? 1 : 0;
+    const dir = kind === "slideLeft" ? -1 : kind === "slideRight" ? 1 : kind === "runDrive" || kind === "pullLead" ? runSide(app.spec) : 0;
     app.spec.assignments[p.id] = { role: "block", block: { kind, dir } };
   }));
+  for (const b of dom.blockDirs) {
+    b.addEventListener("click", () => player((p) => {
+      const block = app.spec.assignments[p.id]?.block;
+      if (block) block.dir = Number(b.dataset.blockDir);
+    }));
+  }
 
   dom.trigger.addEventListener("change", () => player((p) => {
     const motion = motionStep(p.id);
