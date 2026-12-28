@@ -316,6 +316,7 @@ const TURF_PARS = `
         uniform vec3 uGrassA;
         uniform vec3 uGrassB;
         uniform vec3 uLine;
+        uniform float uGainEdge;
         // How much of a pixel px yards across is covered by a bar half
         // yards to either side, d yards from its middle.
         float turfBar( float d, float half_, float px ) {
@@ -397,7 +398,19 @@ const TURF_ROUGH = `
 // Grass scatters what it reflects: little of the sky's glare comes off it.
 const TURF_LIGHT = `
         reflectedLight.directSpecular *= mix( 0.4, 0.85, turfWet );
-        reflectedLight.indirectSpecular *= mix( 0.5, 1.0, turfWet );`;
+        reflectedLight.indirectSpecular *= mix( 0.5, 1.0, turfWet );
+        // On snow the yellow line to gain has a dark edge, never under a
+        // pixel wide, so that it stands off the white.
+        if ( uTurf.y > 0.0 && uGainEdge > 0.0 ) {
+          float px = max( fwidth( vQbW.y ), 0.001 );
+          float on = step( 0.0, vQbW.x ) * step( vQbW.x, ${FIELD_WIDTH.toFixed(3)} );
+          float edge = clamp( px * 1.6, 0.16, 0.5 );
+          float keep = 1.0 - 0.95 * on * turfBar( abs( vQbW.y - uGainEdge ) - 0.1 - edge * 0.5, edge * 0.5, px );
+          reflectedLight.directDiffuse *= keep;
+          reflectedLight.indirectDiffuse *= keep;
+          reflectedLight.directSpecular *= keep;
+          reflectedLight.indirectSpecular *= keep;
+        }`;
 
 // Falling rain or snow round the camera, for a game that draws none over
 // the picture itself. One mesh of a few hundred quads; each drop's place
@@ -707,7 +720,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const fieldTex = new THREE.CanvasTexture(fieldCanvas);
   fieldTex.colorSpace = THREE.SRGBColorSpace;
   fieldTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const turfU = { uDetail: { value: grassDetail() }, uTurf: { value: new THREE.Vector3(0, 0, 1) }, uGrassA: { value: new THREE.Color() }, uGrassB: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } };
+  const turfU = { uDetail: { value: grassDetail() }, uTurf: { value: new THREE.Vector3(0, 0, 1) }, uGrassA: { value: new THREE.Color() }, uGrassB: { value: new THREE.Color() }, uLine: { value: new THREE.Color() }, uGainEdge: { value: 0 } };
   const fieldMat = patchVision(new THREE.MeshStandardMaterial({ map: fieldTex, roughness: 0.94, metalness: 0 }), U, turfU);
   const field = new THREE.Mesh(new THREE.PlaneGeometry(TEX.x1 - TEX.x0, TEX.y1 - TEX.y0), fieldMat);
   field.position.set((TEX.x0 + TEX.x1) / 2, (TEX.y0 + TEX.y1) / 2, 0);
@@ -1094,6 +1107,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     gainLine.position.set(FIELD_WIDTH / 2, s.los + s.togo, 0.014);
     gainLine.visible = frame.lines !== false && s.los + s.togo < 100;
     losLine.visible = frame.lines !== false;
+    turfU.uGainEdge.value = gainLine.visible ? gainLine.position.y : 0;
 
     if (vis) {
       U.uVis.value.set(vis.v.x, vis.v.y, vis.v.angle, 1);
@@ -1414,7 +1428,9 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         const w = (read ? 0.36 : 0.25) * (focus ? 1.3 : 1);
         const a = view.focusId && !focus ? 0.6 : 1;
         const dash = rt.check ? [0.7, 0.5] : null;
-        art.line(pts, "#101418", w + 0.16, 0.36 * a, dash, read ? 1.25 : 1.0);
+        const head = read ? 1.25 : 1.0;
+        if (atm.snow > 0) art.line(pts, "#101418", w + 0.24, 0.7 * a, dash, head + 0.1);
+        else art.line(pts, "#101418", w + 0.16, 0.36 * a, dash, head);
         art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
       }
     }

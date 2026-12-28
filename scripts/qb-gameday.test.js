@@ -2744,6 +2744,17 @@ test("end-zone lettering reads on every team's color, and snow lies in drifts", 
   assert.ok(at(45, 40) < at(45, 42.5), "swept back from a yard line");
   assert.ok(at(-12, 42) > at(45, 42.5), "left lying off the field");
   assert.ok(at(45, 105) < at(45, 42.5), "end zones show through");
+
+  // The lines on snow are a dark neutral, apart from every route's color.
+  const { SNOW_LINE } = await js("gameday/field-paint.js");
+  const { READ_COLORS } = await js("render/read-colors.js");
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const line = rgb(SNOW_LINE);
+  assert.ok(Math.max(...line) - Math.min(...line) <= 16, "snow lines carry next to no color");
+  assert.ok(contrast(SNOW_LINE, "#c8d0c8") >= 7, "and show on snow");
+  for (const c of [...READ_COLORS, "#f4f6fa", "#ffd400", "#2d76ee"]) {
+    assert.ok(Math.hypot(...rgb(c).map((v, i) => v - line[i])) > 120 && contrast(SNOW_LINE, c) > 3, `clear of ${c}`);
+  }
 });
 
 test("contact shade reaches away from the sun only without shadow maps; rain and snow fall only when allowed", async () => {
@@ -2818,13 +2829,22 @@ test("the bowl carries baked shade and a closed soffit; low rungs keep a cheap s
     const { position, open } = bowl.geometry.attributes;
     assert.equal(open.count, position.count);
     let dark = 0;
-    const soffit = new Set();
-    for (let i = 0; i < open.count; i++) {
-      if (open.getX(i) < 0.6) dark++;
-      if (Math.abs(position.getZ(i) - 18.55) < 1e-3 && position.getX(i) > 80) soffit.add(Math.round((position.getX(i) - 160 / 3 - 12) * 10) / 10);
-    }
+    for (let i = 0; i < open.count; i++) if (open.getX(i) < 0.6) dark++;
     assert.ok(dark > 100, "corners of the bowl are shaded");
-    assert.ok(soffit.has(26.5) && soffit.has(27.7), "a soffit closes the gap under the upper deck");
+    // How much of the straight run behind each sideline one flat surface
+    // covers from 26.5 to 27.7 yards back, at the foot of the upper fascia.
+    const order = bowl.geometry.index;
+    const back = (v, side) => (side > 0 ? position.getX(v) - 160 / 3 : -position.getX(v)) - 12;
+    for (const side of [-1, 1]) {
+      let area = 0;
+      for (let i = 0; i < order.count; i += 3) {
+        const t = [order.getX(i), order.getX(i + 1), order.getX(i + 2)];
+        if (!t.every((v) => Math.abs(position.getZ(v) - 18.55) < 1e-3 && position.getY(v) > -5.01 && position.getY(v) < 105.01 && back(v, side) > 26.49 && back(v, side) < 27.71)) continue;
+        const [a, b, c] = t;
+        area += Math.abs((position.getX(b) - position.getX(a)) * (position.getY(c) - position.getY(a)) - (position.getY(b) - position.getY(a)) * (position.getX(c) - position.getX(a))) / 2;
+      }
+      assert.ok(area > 1.2 * 100, `a soffit closes the gap under the upper deck (${area.toFixed(1)} sq yd)`);
+    }
     assert.ok(bowl.geometry.index.count / 3 < 6328 + 3000, "the bowl stays light");
 
     const all = { intersectsBox: () => true };

@@ -159,7 +159,7 @@ export function snowCover(x, y, drift, grain, amount) {
       const ragged = (grain - 0.5) * 0.9;
       const toLine = Math.abs(y - Math.round(y / 5) * 5) + ragged;
       const toNum = Math.hypot(Math.min(Math.abs(x - 11), Math.abs(x - (FIELD_WIDTH - 11))) * 1.5, y - Math.round(y / 10) * 10) + ragged * 2;
-      cover *= 0.5 + 0.5 * smooth(0.15, 1.6, toLine);
+      cover *= 0.75 + 0.25 * smooth(0.15, 1.6, toLine);
       cover *= 0.8 + 0.2 * smooth(0.4, 1.8, Math.min(Math.abs(x - HASH_LEFT), Math.abs(x - HASH_RIGHT)) + ragged);
       if (y > 5 && y < 95) cover *= 0.66 + 0.34 * smooth(1.4, 3.8, toNum);
     }
@@ -212,7 +212,8 @@ function blend(a, b, t) {
 
 const PAINT_WHITE = "#eeeee8";
 const PAINT_DARK = "#1d2026";
-const SNOW_LINE = "#b3300f";
+// Charcoal: every route drawn over the field has a strong color of its own.
+export const SNOW_LINE = "#2b2e32";
 // The colors of an end zone: its ground, its lettering and the edge round
 // the letters. White letters on most grounds; on a light one the team's
 // second color if that reads, else near black. The edge is whichever of
@@ -351,8 +352,8 @@ export function paintField(canvas, opts) {
     ctx.fillRect(0, 110, FIELD_WIDTH, 0.3);
   }
   // Yard lines and goal lines.
-  const lw = snow ? 0.24 : 0.13;
-  const hw = snow ? 0.16 : 0.11;
+  const lw = snow ? 0.2 : 0.13;
+  const hw = snow ? 0.14 : 0.11;
   for (let y = 5; y <= 95; y += 5) ctx.fillRect(0, y - lw / 2, FIELD_WIDTH, lw);
   ctx.fillRect(0, -0.11, FIELD_WIDTH, 0.24);
   ctx.fillRect(0, 99.87, FIELD_WIDTH, 0.24);
