@@ -5,7 +5,7 @@ import { Z_LIMIT } from "../comparison/traits.js";
 
 // The comparison's own stylesheet, added from here so the feature stays in
 // its own files. It loads with the page, long before the summary screen.
-const sheet = h("link", { rel: "stylesheet", href: new URL("../../comparison.css?v=2", import.meta.url).href });
+const sheet = h("link", { rel: "stylesheet", href: new URL("../../comparison.css", import.meta.url).href });
 document.head.append(sheet);
 
 const count = (t, what) => (t.n ? `${fmt(t.sum)} of ${t.n}${what ? ` ${what}` : ""}` : "no chances yet");
