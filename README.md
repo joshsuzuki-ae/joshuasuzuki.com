@@ -59,3 +59,8 @@ protection.
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
 - `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)
+
+Deploy bundles QB1, First Person and Playbook Designer into content-hashed
+files under each game's `bundles/` folder (`scripts/game-bundle/`). Local
+development serves the plain modules as before. To build the deployed copy:
+`./scripts/game-bundle/install.sh && node scripts/game-bundle/bundle.js --out /tmp/games`.
