@@ -1378,21 +1378,15 @@ function standTall(view, s, ctx, sky, cut, dt) {
 // The lens for a picture taller than it is wide (a phone held upright). His
 // lens is measured top to bottom, so there the same one shows him a third of
 // what a wide window does from side to side. It is widened until the pocket's view is `across`
-// degrees from side to side or `live` degrees top to bottom, every other
-// lens of his by as much, and never past `most` top to bottom, where the
-// picture turns to mostly sky and turf.
-export const UPRIGHT = Object.freeze({ across: 54, most: 84, live: 78 });
+// degrees from side to side, every other lens of his by as much, and never
+// past `most` top to bottom, where the men at the edges start to stretch.
+export const UPRIGHT = Object.freeze({ across: 54, most: 98 });
 export function lensFor(fov, aspect) {
   if (!(aspect > 0) || aspect >= 1) return fov;
   const half = (deg) => Math.tan((deg * DEG) / 2);
-  const wider = Math.min(half(UPRIGHT.across) / (half(FOV.live) * aspect), half(UPRIGHT.live) / half(FOV.live));
+  const wider = half(UPRIGHT.across) / (half(FOV.live) * aspect);
   if (wider <= 1) return fov;
-  const lens = (2 * Math.atan(half(fov) * wider)) / DEG;
-  // Past the pocket's lens it eases into `most` instead of stopping dead.
-  const base = (2 * Math.atan(half(FOV.live) * wider)) / DEG;
-  const room = UPRIGHT.most - base;
-  const eased = lens > base && room > 0 ? base + room * (1 - Math.exp(-(lens - base) / room)) : lens;
-  return Math.max(fov, Math.min(UPRIGHT.most, eased));
+  return Math.max(fov, Math.min(UPRIGHT.most, (2 * Math.atan(half(fov) * wider)) / DEG));
 }
 
 // The camera to render with: the eased view plus bob and shake. With the

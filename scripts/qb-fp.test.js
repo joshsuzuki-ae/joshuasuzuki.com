@@ -3484,12 +3484,13 @@ test("the film camera ignores the ball while he holds it", async () => {
   assert.ok(Math.abs(view.x - 26.65) < 4, `the field stays in the middle (${view.x})`);
 });
 
-test("the upright helmet lens stays near 80 degrees and keeps its lenses in order", async () => {
+test("the upright helmet lens keeps 54 degrees across in the pocket and its lenses in order", async () => {
   const v = await fp("view.js");
   for (const [w, h] of [[390, 844], [320, 568]]) {
     const a = w / h;
     const live = v.lensFor(66, a);
-    assert.ok(live > 74 && live <= 80, `${w}x${h}: pocket lens ${live}`);
+    const across = (2 * Math.atan(Math.tan((live * Math.PI) / 360) * a) * 180) / Math.PI;
+    assert.ok(Math.abs(across - 54) < 0.01, `${w}x${h}: pocket lens ${across} across`);
     assert.ok(v.lensFor(78, a) > live && v.lensFor(78, a) <= v.UPRIGHT.most, "under center is still the widest");
     assert.ok(v.lensFor(52, a) < live, "and the ball in the air the narrowest");
   }
