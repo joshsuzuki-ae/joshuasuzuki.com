@@ -788,6 +788,11 @@ body.fp {
   gap: 3px;
 }
 
+/* The score and the clock are in the scorebug already. */
+.fp-side .sit-panel-compact .sit-meta-row > span:nth-child(-n + 2) {
+  display: none;
+}
+
 .fp-side .sit-panel-compact .sit-meta-row {
   gap: 6px 10px;
   font-size: 12px;

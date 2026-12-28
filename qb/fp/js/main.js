@@ -353,7 +353,10 @@ const sitHooks = {
   onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
   tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
   applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
-  onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+  onSnapCompleted: (e) => {
+    app.appliedFor = app.state;
+    return sitCtrl && sitCtrl.onSnapCompleted(e);
+  },
 };
 
 const flow = createSnapFlow({
@@ -769,7 +772,7 @@ const sitCtrl = createSituationsController({
     },
     bark: (text) => {
       if (suppressSitBarkAudio) return;
-      showBark(text);
+      showBark(text, 3500);
       if (!audio.enabled || !text) return;
       if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
@@ -1968,7 +1971,7 @@ function refreshPanel() {
   } else if (s.phase === "dead" && !app.replay && app.breakdownOpen) {
     const out = [];
     const showGrade = !!app.lastEntry;
-    if (sit) out.push(situationSideCard(app.game, { compact: showGrade }));
+    const sitCard = sit ? situationSideCard(app.game, { compact: showGrade }) : null;
     if (showGrade) {
       const line = protectionLine(s);
       const eyes = eyesOf(s);
@@ -1990,6 +1993,8 @@ function refreshPanel() {
       }
       out.push(result);
     }
+    // The grade leads; the situation's own card follows it.
+    if (sitCard) out.push(sitCard);
     if (out.length) cards = out;
   } else if (hold && hold.pendingTry) {
     cards = [situationSideCard(app.game)];
@@ -2417,11 +2422,23 @@ function refreshHud() {
   }
 }
 
+// Seconds of the play the series' clock has yet to take off, or null.
+function sitLiveElapsed(s) {
+  if (s.phase === "presnap" || app.appliedFor === s || app.lastEntry || app.replay || app.loopReplay || app.sitSnap || app.sideline) return null;
+  if (app.scenario && app.scenario.isTwoPt) return null;
+  if (s.incompleteTail && Number.isFinite(s.incompleteTail.missT)) return s.incompleteTail.missT;
+  if (s.phase === "dead" && (!s.result || s.result.kind === "delay")) return null;
+  return Math.max(0, s.t || 0);
+}
+
 // The parts of the HUD that change during a play, a few times a second.
 function tickHud() {
   const s = app.state;
   if (!s) return;
-  if (isSituation()) updateSituationClockHud(hudTl, app.game, panel);
+  if (isSituation()) {
+    const liveElapsed = sitLiveElapsed(s);
+    updateSituationClockHud(hudTl, app.game, panel, liveElapsed);
+  }
   const pc = hudTr.querySelector("[data-playclock]");
   if (pc && s.phase === "presnap") {
     pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
