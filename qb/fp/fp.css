@@ -3493,6 +3493,26 @@ a.btn {
   }
 }
 
+/* A small phone on its side has no room for one row. */
+@media (max-height: 520px) and (min-width: 600px) and (max-width: 759px) {
+  .fp .fp-all22,
+  .fp .fp-all22:has(.fp-all22-grade) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .fp-all22-scrub {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--hair);
+    border-left: 0;
+  }
+
+  .fp-all22-why {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}
+
 @media (min-width: 1600px) and (min-height: 1000px) {
   .fp .modal.fp-final {
     zoom: 1.2;
