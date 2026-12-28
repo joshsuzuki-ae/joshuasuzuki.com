@@ -42,7 +42,6 @@ const PLACED = [
   ["throw error by distance and pressure:", 0],
   ["concept-beats builder passes check protection", 2],
   ["scramble: manual WASD", 0],
-  ["scramble: running back", 0],
 ];
 let order = 0;
 function test(name, fn) {
@@ -2522,106 +2521,6 @@ test("scramble: manual WASD moves in pocket, crosses LOS into qbRunner, steers o
   m.engine.command(rpoSnap, { type: "move", x: 1, y: 0, manual: true });
   for (let i = 0; i < 80 && rpoSnap.phase === "live"; i++) m.engine.step(rpoSnap);
   assert.ok(!rpoSnap.qbPulled, "held manual WASD did not accidentally pull RPO before mesh");
-});
-
-test("scramble: running back behind the line allows no pass and grades the yards given away", async () => {
-  const m = await load();
-  const { createSnap, command, step } = m.engine;
-  const start = (o = {}) => {
-    const s = createSnap(setup(m, { los: 40, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true, ...o }));
-    command(s, { type: "snap" });
-    while (s.phase === "live" && !s.qbSet) step(s);
-    return s;
-  };
-  // Keep the defense away so he can run where he likes.
-  const clear = (s, n, until = () => false) => {
-    for (let i = 0; i < n && s.phase === "live" && !until(); i++) {
-      for (const d of s.defense) { d.x = 1; d.y = s.los + 35; }
-      step(s);
-    }
-  };
-  const move = (s, x, y) => command(s, { type: "move", x, y, manual: true });
-  const backBehind = (yards, o) => {
-    const s = start(o);
-    move(s, 0, 1);
-    clear(s, 400, () => s.qbRunner);
-    assert.ok(s.qbRunner && s.crossedAt !== undefined, "he crossed the line");
-    move(s, 0, -1);
-    clear(s, 400, () => s.qb.y <= s.los - yards);
-    assert.equal(s.phase, "live");
-    return s;
-  };
-
-  const s = backBehind(3);
-  const id = s.reads[0].id;
-  assert.equal(command(s, { type: "throw", id }), false, "no pass after crossing");
-  assert.equal(command(s, { type: "throw", id, throwType: "lob" }), false, "no lob after crossing");
-  assert.equal(command(s, { type: "throw", x: s.qb.x, y: s.los + 10 }), false, "no aimed pass after crossing");
-  assert.equal(command(s, { type: "throwAway" }), false, "no throwaway after crossing");
-  clear(s, 10);
-  assert.ok(s.phase === "live" && s.ball.state === "held" && !s.throwInfo, "the ball stays in his hand");
-  assert.ok(command(s, { type: "slide" }), "he can still slide behind the line");
-  assert.equal(s.result.kind, "scramble");
-
-  const grades = [3, 7, 14, 24].map((yards) => {
-    const r = backBehind(yards);
-    command(r, { type: "slide" });
-    const g = m.grading.gradeSnap(r);
-    assert.match(g.why, /^Ran back behind the line and lost \d+ yards\./);
-    assert.ok(g.notes.some((n) => /Running back only costs yards/.test(n)));
-    return g.play;
-  });
-  assert.deepEqual(grades, [-0.5, -1, -1.5, -2], "bigger losses grade lower");
-
-  // Out of bounds behind the line after crossing is still a scramble.
-  const out = backBehind(6);
-  out.qb.x = -0.5;
-  clear(out, 2);
-  assert.equal(out.result.kind, "scramble");
-  assert.ok(m.grading.gradeSnap(out).play <= -1);
-
-  // Backing far out of the pocket makes a bigger sack, and the grade says so.
-  const sack = start();
-  move(sack, 0, -1);
-  clear(sack, 600);
-  assert.equal(sack.result.kind, "sack");
-  const sg = m.grading.gradeSnap(sack);
-  assert.ok(sg.play <= -1.5, `a deep sack he backed into grades down (${sg.play})`);
-  assert.match(sg.why, /^Backed away from the pocket/);
-
-  // Moving forward or sideways, or not steering at all, leaves the old grades alone.
-  const fwd = start();
-  move(fwd, 0, 1);
-  clear(fwd, 400, () => fwd.qb.y > fwd.los + 4);
-  command(fwd, { type: "slide" });
-  assert.doesNotMatch(m.grading.gradeSnap(fwd).why, /Ran back|Backed away/);
-  const side = start();
-  move(side, 1, 0);
-  clear(side, 30);
-  move(side, 0, 0);
-  clear(side, 600);
-  assert.doesNotMatch(m.grading.gradeSnap(side).why, /Ran back|Backed away/);
-
-  // Taking over from the drop doesn't carry the drop's momentum backward.
-  const drop = createSnap(setup(m, { los: 40, coverage: "cover2", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true }));
-  command(drop, { type: "snap" });
-  move(drop, 0, 1);
-  while (drop.phase === "live" && !drop.qbSet) step(drop);
-  const took = drop.qb.y;
-  let deepest = took;
-  for (let i = 0; i < 20 && drop.phase === "live"; i++) { step(drop); deepest = Math.min(deepest, drop.qb.y); }
-  assert.ok(took - deepest < 0.1, `no drift back after taking over (${took - deepest})`);
-
-  // A planted boot stays planted after a tap of a movement key.
-  const boot = start({ formation: "iPro", concept: "paBoot", kill: "stick" });
-  assert.ok(command(boot, { type: "plant" }));
-  move(boot, 0, 1);
-  clear(boot, 6);
-  move(boot, 0, 0);
-  clear(boot, 30);
-  const x = boot.qb.x;
-  clear(boot, 20);
-  assert.ok(boot.bootPlanted && Math.abs(boot.qb.x - x) < 0.2, "the boot roll doesn't restart");
 });
 
 test("fullCall: the call names the back, the protection, every other route and the hot man, and all of it is on the field", async () => {

@@ -3396,6 +3396,7 @@ function liveCommand(state, cmd) {
       if (cmd.manual && active) {
         state.escapeDir = 0;
         state.moveUntil = 0;
+        state.bootPlanted = false;
       }
       return true;
     }
@@ -3434,7 +3435,7 @@ function liveCommand(state, cmd) {
       // setup.scramble (off by default): the QB moves in and out of the pocket.
       return state.setup.scramble ? pocketCommand(state, cmd) : false;
     case "slide":
-      if (state.scramble && (state.qb.y > state.los || crossedLine(state))) {
+      if (state.scramble && state.qb.y > state.los) {
         endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
         return true;
       }
@@ -3574,13 +3575,9 @@ function reseedForThrow(state, targetId) {
   state.rng = createRng(`${state.setup.seed}:throw:${which}`);
 }
 
-// Whether he has carried the ball past the line on this snap. Running back
-// behind it doesn't make him a passer again.
-const crossedLine = (state) => state.crossedAt !== undefined;
-
 function throwTo(state, cmd) {
   const qb = state.qb;
-  if (qb.y > state.los + 0.3 || crossedLine(state)) return false; // once past the line: no forward pass
+  if (qb.y > state.los + 0.3) return false; // past the line: no forward pass
   if (state.t < earliestRelease(state)) return false;
   if (state.noPass) return false;
   reseedForThrow(state, cmd.id);
@@ -3680,7 +3677,7 @@ function lookedOff(state, targetId) {
 function throwAway(state) {
   const qb = state.qb;
   const minT = Math.max(state.drop.fake || 0, state.drop.rpo && !state.drop.run ? 0.3 : 0, Math.min(0.42, (state.drop.setTime || 0.5) * 0.55));
-  if (qb.y > state.los + 0.3 || crossedLine(state) || state.ball.state !== "held" || state.blind || state.t < minT) return false;
+  if (qb.y > state.los + 0.3 || state.ball.state !== "held" || state.blind || state.t < minT) return false;
   reseedForThrow(state);
   // Out of bounds past the receiver nearest a sideline, so it lands in his area.
   const out = state.receivers.filter((r) => r.status !== "blocking" && r.y > state.los - 1).sort((a, b) => Math.min(a.x, FIELD_WIDTH - a.x) - Math.min(b.x, FIELD_WIDTH - b.x))[0];
@@ -4089,7 +4086,7 @@ export function step(state, dt = DT) {
   if (state.phase === "yac") yacStep(state, dt);
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
-  if (state.phase === "live" && t > 9) endPlay(state, { kind: state.qbRunner ? "scramble" : "sack", yards: state.qb.y - state.los, note: crossedLine(state) && state.qb.y < state.los ? "Ran back behind the line." : "Held it forever." });
+  if (state.phase === "live" && t > 9) endPlay(state, { kind: state.qbRunner ? "scramble" : "sack", yards: state.qb.y - state.los, note: "Held it forever." });
 }
 
 function presnapStep(state, dt) {
@@ -4193,17 +4190,6 @@ function updateQb(state, dt) {
     if (state.moveInput && (state.moveInput.x || state.moveInput.y) && t > drop.setTime * 0.6 && (!state.moveInput.manual || !manualBlocked)) {
       state.qbSet = true;
       state.setPoint = { x: state.dropTarget.x, y: state.dropTarget.y };
-      // Taking over from the drop: plant against the drop's momentum instead of drifting on with it.
-      if (state.moveInput.manual) {
-        const l = hypot(state.moveInput.x, state.moveInput.y) || 1;
-        const ux = state.moveInput.x / l;
-        const uy = state.moveInput.y / l;
-        const along = qb.vx * ux + qb.vy * uy;
-        if (along < 0) {
-          qb.vx -= along * ux;
-          qb.vy -= along * uy;
-        }
-      }
     }
     return;
   }
@@ -4214,7 +4200,6 @@ function updateQb(state, dt) {
     return;
   }
   const manualMove = !manualBlocked && !!(state.moveInput && state.moveInput.manual && (state.moveInput.x || state.moveInput.y));
-  if (manualMove && state.steeredAt === undefined) state.steeredAt = t;
   // A kept ball runs itself: downhill, through the edge the end vacated.
   if (state.auto && state.qbRunner && !manualMove) state.moveInput = { x: (state.readSide || 1) * 0.3, y: 1, sprint: true };
   if (state.setup.scramble && !state.optionKeep) pocketSteer(state);
@@ -4251,12 +4236,6 @@ function updateQb(state, dt) {
       qb.facing = atan2(mv.y, mv.x);
     }
     moveDir(qb, mv.x, mv.y, frac, dt);
-    // Yards he steered himself backward, for the grade.
-    if (mv.manual && mv.y < 0 && qb.vy < 0) {
-      const back = -qb.vy * dt;
-      if (crossedLine(state)) state.backedPast = (state.backedPast || 0) + back;
-      else state.backedOff = (state.backedOff || 0) + back;
-    }
     state.platform = "moving";
     state.resetUntil = t + 0.22;
   } else {
@@ -4277,17 +4256,13 @@ function updateQb(state, dt) {
       log(state, "scramble", "Scramble drill!");
     }
     state.qbRunner = true;
-    if (!crossedLine(state)) {
-      state.crossedAt = t;
-      state.throwQueue = null;
-    }
   }
   if (state.qbRunner && qb.y >= GOAL_OPP) {
     endPlay(state, { kind: "scramble", yards: GOAL_OPP - state.los, td: true, note: "Walked it in!" });
     return;
   }
   if (qb.x < 0 || qb.x > FIELD_WIDTH) {
-    endPlay(state, { kind: state.qb.y > state.los || crossedLine(state) ? "scramble" : "sack", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true });
+    endPlay(state, { kind: state.qb.y > state.los ? "scramble" : "sack", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true });
   }
 }
 
@@ -4315,7 +4290,7 @@ function progressionTarget(state) {
 // A throw goes where the eyes go: he turns his head to the man, then lets it
 // go once he's on him (or gives up waiting).
 function queueThrow(state, cmd) {
-  if (state.throwQueue || crossedLine(state)) return false;
+  if (state.throwQueue) return false;
   setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
   return true;

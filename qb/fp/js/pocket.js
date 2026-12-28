@@ -54,7 +54,7 @@ export function tickPocket(p, dtReal) {
 export function pocketMoves(s) {
   const none = { climb: false, escape: false, run: false, plant: false, slide: false };
   if (!s || s.phase !== "live" || s.ball.state !== "held" || !s.setup.scramble) return none;
-  if (s.qbRunner) return { ...none, slide: s.qb.y > s.los || s.crossedAt !== undefined };
+  if (s.qbRunner) return { ...none, slide: s.qb.y > s.los };
   const ready = s.t >= s.drop.setTime * 0.6 && !s.blind && !s.drop.option && !s.drop.run && !(s.drop.rpo && s.t < s.drop.mesh);
   if (!ready) return none;
   if (s.tucked) return none;
@@ -91,11 +91,4 @@ export function wasdVector(held) {
   if (!x && !y) return { x: 0, y: 0 };
   const inv = x && y ? Math.SQRT1_2 : 1;
   return { x: x * inv, y: y * inv };
-}
-
-// A movement key going down. Only a fresh press takes hold: a key's repeats
-// don't take control back after a pocket move or the snap let go of it.
-export function pressWasd(held, dir, repeat = false) {
-  if (!repeat) held[dir] = true;
-  return held;
 }

@@ -224,7 +224,7 @@ export function gradeSnap(state) {
   }
   if (r.kind === "sack") {
     notes.unshift(sackNote(state));
-    if (state.setup.scramble) notes.push(backwardLoss(state) ? "Running backward only makes the sack bigger. Step up, get outside or throw it away." : pocketNote(state));
+    if (state.setup.scramble) notes.push(pocketNote(state));
     if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
     if (state.down === 3) notes.push("Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it.");
     return done(r.fumble ? "Strip sack" : "Sack", { kind: "sack" });
@@ -233,8 +233,7 @@ export function gradeSnap(state) {
   const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
   if (r.kind === "scramble") {
     notes.unshift(r.td ? "Scrambled in for the touchdown." : r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
-    if (backwardLoss(state)) notes.push("Once you're past the line, get what you can and slide. Running back only costs yards.");
-    else if (offSchedule) notes.push(none && !leftUnderPressure(state) ? "No good answer was there, so you took off with your legs." : scrambleNote(state));
+    if (offSchedule) notes.push(none && !leftUnderPressure(state) ? "No good answer was there, so you took off with your legs." : scrambleNote(state));
     return done("Scramble", { kind: "scramble", offSchedule });
   }
   if (ti && ti.throwaway) {
@@ -438,35 +437,8 @@ const MISSES = new Set(["off target", "overthrown", "uncatchable", "out of bound
 // Returns { value, why, kind } (value null on a called handoff).
 function playGrade(state, checks, ctx) {
   const out = (value, why) => ({ value: value === null ? null : clamp(Math.round(value * 2) / 2, -2, 2), why, kind: ctx.kind });
-  let raw = rawPlayGrade(state, checks, ctx, out);
-  const back = backwardLoss(state);
-  if (back && raw.value !== null && back.value <= raw.value) raw = out(back.value, back.why);
+  const raw = rawPlayGrade(state, checks, ctx, out);
   return state.clockCtx ? applyClockDecision(state, raw, ctx, out) : raw;
-}
-
-// Yards he gave away by steering himself backward. Only a player moving the
-// quarterback himself can do this. Null when he didn't, or lost little by it.
-function backwardLoss(state) {
-  const r = state.result;
-  if (!r || state.steeredAt === undefined || r.td || r.yards >= 0) return null;
-  const lost = -r.yards;
-  const yards = `${Math.round(lost)} yard${Math.round(lost) === 1 ? "" : "s"}`;
-  const safety = state.los + r.yards <= 0;
-  let value;
-  let why;
-  if (r.kind === "scramble" && state.crossedAt !== undefined) {
-    if ((state.backedPast || 0) < 1 || lost < 1) return null;
-    value = safety || lost >= 20 ? -2 : lost >= 10 ? -1.5 : lost >= 5 ? -1 : -0.5;
-    why = `Ran back behind the line and lost ${yards}${safety ? " for a safety" : ""}.`;
-  } else if (r.kind === "sack" || r.kind === "scramble") {
-    const spot = state.setPoint || state.dropTarget;
-    if (!spot) return null;
-    const deeper = Math.min(state.backedOff || 0, spot.y - (state.los + r.yards));
-    if (deeper < 4) return null;
-    value = safety || deeper >= 15 ? -2 : deeper >= 8 ? -1.5 : -1;
-    why = `Backed away from the pocket and lost ${yards}${safety ? " for a safety" : ""}.`;
-  } else return null;
-  return { value, why: value <= -1 ? `${why} A danger play.` : why };
 }
 
 function rawPlayGrade(state, checks, ctx, out) {
