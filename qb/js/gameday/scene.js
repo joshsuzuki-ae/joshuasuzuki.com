@@ -396,6 +396,12 @@ function patchVision(material, U, detail = null, dress = false) {
             float look = normalize( vQbW.xy - cameraPosition.xy + 1e-4 ).x;
             diffuseColor.rgb *= 1.0 + band * look * 0.05 * ( 1.0 - uTurf.y );
           }
+          if ( uTurf.y > 0.0 ) {
+            // Snow lies in clumps that break up close to the eye.
+            float clump = texture2D( uDetail, vQbW.xy * 0.21 + 0.17 ).a * 0.6 + coarse.a * 0.4;
+            float lies = smoothstep( 0.15, 0.4, diffuseColor.b ) * ( 1.0 - smoothstep( 0.75, 0.9, diffuseColor.b ) ) * ( 1.0 - smoothstep( 8.0, 40.0, away ) );
+            diffuseColor.rgb *= 1.0 + ( clump - 0.5 ) * 0.5 * lies;
+          }
           if ( uTurf.x > 0.0 ) {
             float pool = texture2D( uDetail, vQbW.xy * 0.045 ).a * 0.65 + texture2D( uDetail, vQbW.yx * 0.13 + 0.4 ).a * 0.35;
             qbWet = uTurf.x * smoothstep( 0.42, 0.68, pool );
@@ -408,7 +414,7 @@ function patchVision(material, U, detail = null, dress = false) {
         "#include <roughnessmap_fragment>",
         detail
           ? `#include <roughnessmap_fragment>
-        if ( uTurf.x > 0.0 ) roughnessFactor = mix( 0.8, 0.36, qbWet );`
+        if ( uTurf.x > 0.0 ) roughnessFactor = mix( 0.8, 0.45, qbWet );`
           : "#include <roughnessmap_fragment>"
       )
       .replace(

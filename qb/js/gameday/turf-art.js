@@ -58,7 +58,7 @@ export function createTurfArt(maxVerts = 9000) {
     // A ribbon through `pts` ({x,y}), `w` yards wide; dash: [on, off] yards;
     // arrow: length of the head in yards.
     line(pts, color, w, alpha = 1, dash = null, arrow = 0) {
-      if (pts.length < 2 || !room(pts.length * 40)) return;
+      if (pts.length < 2 || !room(dash ? pts.length * 40 : pts.length * 2 + 4)) return;
       const h = w / 2;
       c.set(color);
       if (!dash) {

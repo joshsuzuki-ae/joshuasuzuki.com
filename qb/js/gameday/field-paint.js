@@ -6,11 +6,11 @@ export const TEX = { x0: -16, x1: FIELD_WIDTH + 16, y0: -26, y1: 126 };
 
 export const PALETTES = {
   day: { a: "#4a8236", b: "#40742f", apron: "#37652b", line: "#f2f3ec", noise: 0.05 },
-  dusk: { a: "#55792e", b: "#4a6b28", apron: "#3f5d24", line: "#f8efe0", noise: 0.05 },
-  night: { a: "#2f6e2e", b: "#286128", apron: "#1f4c22", line: "#f4f6f4", noise: 0.04 },
+  dusk: { a: "#527f31", b: "#48712b", apron: "#3e6227", line: "#f8efe0", noise: 0.05 },
+  night: { a: "#2c6a28", b: "#265d23", apron: "#1d481e", line: "#f4f6f4", noise: 0.04 },
   fpDay: { a: "#3f7f33", b: "#34702b", apron: "#2a5e25", line: "#f6f7f1", noise: 0.045 },
   fpDusk: { a: "#447e31", b: "#386f29", apron: "#2d5d23", line: "#f8f3e8", noise: 0.045 },
-  fpNight: { a: "#2a702c", b: "#236226", apron: "#1b4c20", line: "#f5f7f5", noise: 0.04 },
+  fpNight: { a: "#286c28", b: "#215e22", apron: "#1a491d", line: "#f5f7f5", noise: 0.04 },
 };
 
 // Block numerals built from seven bars inside a chamfered box, so the field
@@ -327,8 +327,8 @@ function snowPicture(snow, rgb) {
   return picture(384, 684, (u, v, out) => {
     const x = TEX.x0 + u * spanX;
     const y = TEX.y1 - v * spanY;
-    const n = broad(x / 9, y / 9) * 0.5 + mid(x / 2.6, y / 2.6) * 0.32 + fine(x / 0.8, y / 0.8) * 0.18;
-    let cover = snow * (0.3 + n * 1.35);
+    const n = broad(x / 7, y / 7) * 0.35 + mid(x / 2.2, y / 2.2) * 0.35 + fine(x / 0.7, y / 0.7) * 0.3;
+    let cover = snow * (0.75 + 0.6 * Math.max(0, Math.min(1, (n - 0.3) / 0.4)));
     const off = x < -2 || x > FIELD_WIDTH + 2 || y < -12 || y > 112;
     if (off) {
       const side = x < 0 ? -x : x - FIELD_WIDTH;
@@ -340,15 +340,15 @@ function snowPicture(snow, rgb) {
       cover -= middle * 0.2 * (0.6 + mid(x / 1.7, y / 1.7) * 0.8);
       const wobble = (fine(x / 1.3, y / 1.3) - 0.5) * 0.35;
       const line = Math.abs(y - Math.round(y / 5) * 5) + wobble;
-      cover *= 0.3 + 0.7 * soft(line, 0.22, 0.7);
+      cover *= 0.4 + 0.6 * soft(line, 0.15, 0.4);
       const hash = Math.min(Math.abs(x - HASH_LEFT), Math.abs(x - HASH_RIGHT)) + wobble;
       cover *= 0.7 + 0.3 * soft(hash, 0.3, 0.7);
       for (const nx of [11, FIELD_WIDTH - 11]) {
         const dy = Math.abs(y - Math.round(y / 10) * 10);
         const dx = Math.abs(x - nx);
-        if (y > 5 && y < 95 && dx < 2.4 && dy < 3.6) {
+        if (y > 5 && y < 95 && dx < 2.6 && dy < 4.8) {
           const d = Math.pow(Math.pow(dx / 1.4, 4) + Math.pow(dy / 2.85, 4), 0.25) + wobble * 0.5;
-          cover *= 0.2 + 0.8 * soft(d, 0.95, 0.35);
+          cover *= 0.35 + 0.65 * soft(d, 0.9, 0.6);
         }
       }
     }
@@ -500,7 +500,7 @@ export function paintField(canvas, opts) {
   // wear down the middle.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (pal.noise) {
-    const tile = grainTile(256, pal.noise * (snow ? 1.0 : 2.0));
+    const tile = grainTile(256, pal.noise * (snow ? 0.8 : 1.4));
     ctx.fillStyle = ctx.createPattern(tile, "repeat");
     ctx.fillRect(0, 0, W, H);
     tile.width = tile.height = 0;

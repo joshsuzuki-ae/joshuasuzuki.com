@@ -24,13 +24,13 @@ const TIMES = {
   dusk: {
     sky: { zenith: [0.14, 0.26, 0.58], mid: [0.82, 0.62, 0.46], horizon: [1.0, 0.7, 0.4], glow: [1.0, 0.66, 0.32], glowAmt: 0.5, clouds: 0.5 },
     // Low and warm: long shadows across the field.
-    sun: { dir: [-0.66, -0.5, 0.42], color: 0xffb874, intensity: 4.1 },
+    sun: { dir: [-0.66, -0.5, 0.42], color: 0xffc080, intensity: 4.2 },
     second: null,
     rim: { dir: [0.55, 0.55, 0.62], color: 0x9fb8f0, intensity: 0.5 },
     hemi: { sky: 0x9fb0e0, ground: 0x5a5034, intensity: 0.55 },
     env: 0.3,
     fog: { color: 0xe8c49a, near: 170, far: 900 },
-    exposure: 0.95,
+    exposure: 1.0,
     crowd: 0.88,
     banks: 0.35,
     pool: null,

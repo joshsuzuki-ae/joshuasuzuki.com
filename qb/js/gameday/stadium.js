@@ -956,10 +956,13 @@ function bowlMaterial(uniforms, clothSteps) {
           vec3 glow = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0) + ((light & ${CANOPY_GLOW}) != 0 ? uCanopyEmissive : vec3(0.0));
           vec3 front = tint * lit(inView, normal) + glow;
           vec3 back = tint * lit(-inView, -normal) + glow;
-          if (uSnow > 0.0 && (light & ${ROOMS}) == 0) {
-            float up = smoothstep(0.35, 0.85, normal.z) * uSnow * open;
-            if ((light & ${SEATS}) != 0) vSnow = smoothstep(0.2, 0.7, normal.z) * uSnow * open;
-            else front = mix(front, vec3(0.86, 0.9, 0.96) * lit(inView, normal), up);
+          if (uSnow > 0.0 && (light & ${ROOMS}) == 0 && (light & ${CANOPY_GLOW}) == 0) {
+            // (The rings round the bowl face outward, so their upper side is
+            // the back one.)
+            float up = smoothstep(0.35, 0.85, abs(normal.z)) * uSnow * open;
+            if ((light & ${SEATS}) != 0) vSnow = smoothstep(0.2, 0.7, abs(normal.z)) * uSnow * open;
+            else if (normal.z > 0.0) front = mix(front, vec3(0.86, 0.9, 0.96) * lit(inView, normal), up);
+            else back = mix(back, vec3(0.86, 0.9, 0.96) * lit(-inView, -normal), up);
           }
           vFront = front * open;
           vBack = back * open;
@@ -991,7 +994,7 @@ function bowlMaterial(uniforms, clothSteps) {
           vec2 dx = dFdx(vAt);
           vec2 dy = dFdy(vAt);
           vec3 seat = picture == ${PICTURES.indexOf("crowd") + 1} ? textureGrad(u_crowd, at, dx, dy).rgb : textureGrad(u_upper, at, dx, dy).rgb;
-          if (vSnow > 0.0) seat = mix(seat, vec3(0.8, 0.84, 0.9), vSnow * 0.55);
+          if (vSnow > 0.0) seat = mix(seat, vec3(0.8, 0.84, 0.9), vSnow * 0.3);
           color *= seat;
         } else {
         ${PICTURES.map((p, i) => (p === "crowd" || p === "upper" ? null : `if (picture == ${i + 1}) color *= texture2D(u_${p}, vAt).rgb;`)).filter(Boolean).join("\n else ")}
@@ -2144,8 +2147,8 @@ function createPrecipitation(most) {
           vec3 along = normalize((viewMatrix * vec4(vel, 0.0)).xyz);
           vec2 dir = normalize(along.xy + vec2(0.0, 1e-4));
           vec2 side = vec2(-dir.y, dir.x);
-          float len = min(0.3 * scale * pace, dist * 0.035);
-          float wide = clamp(0.007 * scale, dist * 0.0008, dist * 0.0016);
+          float len = clamp(0.36 * min(scale, 1.0) * pace, dist * 0.012, dist * 0.025);
+          float wide = clamp(0.009 * scale, dist * 0.0012, dist * 0.0022);
           mv.xy += dir * corner.y * len + side * corner.x * wide;
         }
         vCorner = corner;
@@ -2156,7 +2159,7 @@ function createPrecipitation(most) {
       uniform vec4 uColor; uniform float uSnow;
       varying vec2 vCorner; varying float vFade;
       void main() {
-        float a = uSnow > 0.5 ? 1.0 - smoothstep(0.35, 1.0, length(vCorner)) : (1.0 - abs(vCorner.x)) * (1.0 - vCorner.y * vCorner.y);
+        float a = uSnow > 0.5 ? 1.0 - smoothstep(0.35, 1.0, length(vCorner)) : (1.0 - smoothstep(0.3, 1.0, abs(vCorner.x))) * (1.0 - smoothstep(0.4, 1.0, abs(vCorner.y)));
         gl_FragColor = vec4(uColor.rgb, uColor.a * a * vFade);
         #include <colorspace_fragment>
       }`,
@@ -2173,7 +2176,7 @@ function createPrecipitation(most) {
       const night = atm.time === "night";
       u.uSnow.value = snow ? 1 : 0;
       if (snow) u.uColor.value.set(night ? 0.85 : 1, night ? 0.9 : 1, 1, night ? 0.8 : 0.9);
-      else u.uColor.value.set(night ? 0.75 : 0.82, night ? 0.82 : 0.88, 1, night ? 0.38 : 0.32);
+      else u.uColor.value.set(night ? 0.75 : 0.85, night ? 0.82 : 0.9, 1, night ? 0.42 : 0.4);
       g.setDrawRange(0, Math.min(most, count) * 6);
       mesh.visible = count > 0;
     },
@@ -2890,7 +2893,7 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
       farPostShade.on = far;
       nearPostShade.on = near;
       blow(wind, now);
-      skyU.uDrift.value.set((now * 0.002) % 1, (now * 0.0008) % 1);
+      skyU.uDrift.value.set((now * 0.002) % 10, (now * 0.0008) % 10);
       if (rising) rise();
       const up = cheerCrowd && risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
       bowlU.u_crowd.value = up ? riseTex : crowdTex;
