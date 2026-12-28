@@ -1450,3 +1450,61 @@
     white-space: nowrap;
   }
 }
+
+.tv-controls kbd svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: square;
+}
+
+/* A short phone: more of the list, less of the card under it. */
+@media (max-width: 389px) and (orientation: portrait) and (max-height: 700px) {
+  .tv-head {
+    height: 28px;
+    font-size: 16px;
+  }
+
+  .tv-tabs button {
+    min-height: 40px;
+    font-size: 18px;
+  }
+
+  .tv-row {
+    height: 54px;
+  }
+
+  .tv-detail .tv-tag {
+    padding: 4px 12px;
+    font-size: 15px;
+  }
+
+  .tv-card {
+    grid-template-rows: 56px auto;
+  }
+
+  .tv-card .tv-title,
+  .tv-card .tv-title.long {
+    padding-left: 12px;
+    font-size: 24px;
+  }
+
+  .tv-card .tv-act {
+    font-size: 30px;
+  }
+
+  .tv-facts {
+    gap: 8px;
+    padding: 6px 12px;
+  }
+
+  .tv-facts dt {
+    font-size: 14px;
+  }
+
+  .tv-facts dd {
+    font-size: 17px;
+  }
+}

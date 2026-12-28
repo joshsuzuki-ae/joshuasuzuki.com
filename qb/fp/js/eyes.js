@@ -151,11 +151,20 @@ export function eyesLine(w, s, mouse, grade = null) {
     const stared = (w.onIt[w.target] || 0) >= Math.max(EYES.beat, w.open / 2);
     const first = under(s, w);
     const kept = first ? null : keptUnder(s);
-    const fix = !mouse
+    // Beside a plus play the line only says where the safety was.
+    if (grade && grade.play > 0) {
+      return {
+        kind: "over",
+        good: false,
+        card: `The safety stayed over ${route(to)}: he was ${yards(w.sep)} from it when the ball got there.`,
+        tape: `The safety was still over ${route(to)}.`,
+      };
+    }
+    const fix = !mouse || (!first && !kept)
       ? "Throw away from him."
       : kept
         ? `Your max protect kept ${kept.label} in to block, so ${kept.route} was not there to hold him with: throw away from him.`
-        : `Put your eyes on ${first ? route(first) : "a dig or a deep cross under him"} ${s.drop.fake ? "through the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.`;
+        : `Put your eyes on ${route(first)} ${s.drop.fake ? "through the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.`;
     const how = stared ? (mouse ? `You stared ${route(to)} down, so the safety never left it` : `Your eyes were on ${route(to)}, so the safety never left it`) : `Your eyes gave the safety nothing to jump, so he never left ${route(to)}`;
     return {
       kind: "over",

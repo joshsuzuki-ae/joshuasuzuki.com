@@ -2261,3 +2261,1141 @@ html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
     height: 8px;
   }
 }
+
+/* ------------------------------------------------------------ QB1 broadcast chrome */
+/* Shared pieces drawn by ui/panels.js. */
+.tip-tag {
+  flex: none;
+  align-self: flex-start;
+  padding: 2px 6px;
+  background: var(--accent);
+  color: #0b0d11;
+  font: 800 11px / 1.1 "Barlow Condensed", var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.thrown-mark {
+  margin-left: 4px;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+html[data-game="qb1"] {
+  --display: "Barlow Condensed", "Barlow Condensed Fallback", "Arial Narrow", sans-serif;
+  --ink: #0b0d11;
+  --slab: rgba(12, 16, 22, 0.94);
+}
+
+html[data-game="qb1"] :focus-visible {
+  outline-color: #ffd400;
+}
+
+html[data-game="qb1"] .tv-loading,
+html[data-game="qb1"] .tv-loading .tv-tag {
+  font-family: var(--face);
+}
+
+/* The 2D look wears the same graphics as the 3D one. */
+html[data-game="qb1"]:not([data-look="gameday"]) {
+  --bg: #07090c;
+  --surface: #0c1016;
+  --surface-2: #151a22;
+  --surface-3: #222833;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-2: rgba(255, 255, 255, 0.22);
+  --text: #f5f6f7;
+  --muted: #a9b0bb;
+  --faint: #7c8491;
+  --accent: #ffd400;
+  --accent-2: #ffe045;
+  --r-sm: 2px;
+  --r-md: 2px;
+  --r-lg: 3px;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) :where(.app, .modal) kbd {
+  border-radius: 2px;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  font: 700 12px / 1 var(--display);
+  color: #fff;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .topbar {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .brand-mark {
+  border-radius: 0;
+  background: var(--accent);
+  color: var(--ink);
+  font: 800 20px / 1 var(--display);
+  transform: skewX(-10deg);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .brand-name {
+  font-family: var(--display);
+  font-style: italic;
+  letter-spacing: 0.01em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .progress span {
+  border-radius: 0;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rating {
+  font: 600 14px / 1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rating b {
+  font: 800 22px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .icon-btn {
+  border-radius: 0;
+  border-color: transparent;
+  background: transparent;
+  font: 700 16px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .stage {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug,
+html[data-game="qb1"]:not([data-look="gameday"]) .clockbug {
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
+  font: 700 16px / 1 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Wrapped onto two rows, only the cells are painted. */
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug {
+  max-width: calc(100% - var(--clock-w, 120px) - 32px);
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug > * {
+  background: var(--ink);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team {
+  background: var(--tc);
+  font-weight: 800;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team i {
+  font: 800 20px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .qtr {
+  font-family: var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .dd {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .clockbug .soft {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .playclock {
+  font: 800 22px / 1 var(--display);
+  color: var(--accent);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .playclock.low {
+  color: #ff4d3d;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .banner .big {
+  font: 800 italic clamp(40px, 7vw, 88px) / 0.95 var(--display);
+  letter-spacing: 0;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .toast {
+  border-radius: 0;
+  background: #fff;
+  color: var(--ink);
+  font: 800 16px / 1.1 var(--display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .tape-caption {
+  width: max-content;
+  max-width: min(560px, calc(100% - 24px));
+  border: 0;
+  border-left: 5px solid var(--accent);
+  border-radius: 0;
+  background: var(--slab);
+  font: 600 17px / 1.25 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio-src {
+  display: inline-flex;
+  padding: 5px 10px 4px;
+  background: var(--accent);
+  color: var(--ink);
+  font: 800 12px / 1 var(--display);
+  letter-spacing: 0.14em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio.relay .radio-src {
+  background: #fff;
+  color: var(--ink);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio.cut .radio-src {
+  background: #ff4d3d;
+  color: #fff;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio-text {
+  margin: 0;
+  padding: 8px 14px 10px;
+  background: var(--slab);
+  border-left: 5px solid var(--accent);
+  font: 800 italic 26px / 1.1 var(--display);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .radio.relay .radio-text {
+  border-left-color: #fff;
+}
+
+/* At the line the call sits in a corner, off the QB. */
+html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .radio {
+  left: 12px;
+  bottom: 12px;
+  max-width: min(440px, 60%);
+  transform: none;
+  animation: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .radio-text {
+  font-size: 18px;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .lower-third {
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--slab);
+  font: 700 19px / 1 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .lt-grade {
+  height: 40px;
+  min-width: 56px;
+  border-radius: 0;
+  font: 800 24px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .lt-tag {
+  border-radius: 0;
+  font: 800 13px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rhythm,
+html[data-game="qb1"]:not([data-look="gameday"]) .rhythm-track i,
+html[data-game="qb1"]:not([data-look="gameday"]) .rhythm-now {
+  border-radius: 0;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .hint {
+  font: 600 17px / 1.25 var(--display);
+  letter-spacing: 0.02em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .hint.coach {
+  border: 0;
+  border-left: 4px solid var(--accent);
+  border-radius: 0;
+  background: var(--surface);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .keyline {
+  font: 600 13px / 1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn {
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-2);
+  box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.14);
+  font: 700 17px / 1.05 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn:hover {
+  background: var(--surface-3);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.primary {
+  background: var(--accent);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 21px;
+  font-weight: 800;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.primary:hover {
+  background: var(--accent-2);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.primary kbd {
+  color: var(--ink);
+  border-color: rgba(11, 13, 17, 0.55);
+  background: rgba(11, 13, 17, 0.1);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.ghost {
+  background: var(--surface);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.on,
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.primary.on {
+  background: var(--surface-3);
+  color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .btn.primary.on kbd {
+  display: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rcv {
+  border: 0;
+  border-top: 5px solid var(--c, #888);
+  border-radius: 0;
+  background: var(--surface-2);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rcv strong {
+  font: 800 22px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .rcv small {
+  font: 600 14px / 1 var(--display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .menu {
+  border: 0;
+  border-top: 3px solid var(--accent);
+  border-radius: 0;
+  background: rgba(11, 13, 17, 0.97);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .menu button {
+  border-radius: 0;
+  font: 600 17px / 1.1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .card {
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .side > .card:first-child {
+  border-top: 4px solid var(--accent);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .card h2 {
+  font: 800 italic 30px / 1 var(--display);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .card h3 {
+  color: var(--accent);
+  font: 700 14px / 1.1 var(--display);
+  letter-spacing: 0.14em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .tok {
+  border-radius: 0;
+  font: 700 16px / 1 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .reads .n,
+html[data-game="qb1"]:not([data-look="gameday"]) .tag,
+html[data-game="qb1"]:not([data-look="gameday"]) .grade,
+html[data-game="qb1"]:not([data-look="gameday"]) .sit-pill,
+html[data-game="qb1"]:not([data-look="gameday"]) .sit-verdict,
+html[data-game="qb1"]:not([data-look="gameday"]) .tip,
+html[data-game="qb1"]:not([data-look="gameday"]) .callout,
+html[data-game="qb1"]:not([data-look="gameday"]) .meter {
+  border-radius: 0;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .tag {
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .result-score b {
+  font: 800 italic 80px / 0.85 var(--display);
+  letter-spacing: 0;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .result-score .muted {
+  font: 700 17px / 1 var(--display);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .overlay:not(:has(> .tv)) {
+  background: rgba(4, 6, 9, 0.78);
+  backdrop-filter: none;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .modal {
+  --sheet: #0c1016;
+  border: 0;
+  border-top: 5px solid var(--accent);
+  border-radius: 0;
+  background: #0c1016;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .modal h1 {
+  font: 800 italic 56px / 0.95 var(--display);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .modal h2 {
+  color: var(--accent);
+  font: 700 15px / 1.1 var(--display);
+  letter-spacing: 0.14em;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .modal-close {
+  border: 0;
+  border-radius: 0;
+  background: #262a32;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .modal-close:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .dock .btn,
+html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
+  font-size: 16px;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .dock .btn.primary {
+  font-size: 19px;
+}
+
+html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .hint {
+  font-size: 16px;
+}
+
+/* ------------------------------------------------------------ both looks */
+html[data-game="qb1"] .scorebug [data-snapno] small {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: max(11px, 0.7em);
+  letter-spacing: 0.08em;
+}
+
+html[data-game="qb1"] .clockbug .soft {
+  color: var(--muted);
+}
+
+html[data-game="qb1"] .rhythm-track b {
+  top: -17px;
+  color: #fff;
+  font: 700 13px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
+}
+
+html[data-game="qb1"] .menu .code {
+  color: var(--accent);
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .menu > b {
+  font: 700 12px / 1.2 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .menu button:focus-visible {
+  outline-offset: -2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+html[data-game="qb1"] .menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+html[data-game="qb1"] .menu.wide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: calc(100% - 16px);
+}
+
+html[data-game="qb1"] .menu.wide > b {
+  grid-column: 1 / -1;
+}
+
+html[data-game="qb1"] .menu.wide button {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding-block: 4px;
+}
+
+html[data-game="qb1"] .dock-note {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border-left: 4px solid var(--line-2);
+  background: var(--slab);
+  color: var(--muted);
+  font: 700 17px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .sit-strap {
+  position: absolute;
+  left: 12px;
+  top: 64px;
+  z-index: 3;
+  display: grid;
+  max-width: min(420px, calc(100% - 24px));
+  pointer-events: none;
+  animation: lt-in 0.2s var(--ease) both;
+}
+
+html[data-game="qb1"] .sit-strap b {
+  justify-self: start;
+  padding: 4px 10px 3px;
+  background: var(--accent);
+  color: var(--ink);
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .sit-strap span {
+  padding: 8px 12px;
+  background: var(--slab);
+  border-left: 4px solid var(--accent);
+  font: 600 16px / 1.2 var(--display);
+}
+
+html[data-game="qb1"] .stage:has(> .menu) .sit-strap {
+  visibility: hidden;
+}
+
+html[data-game="qb1"] .every th,
+html[data-game="qb1"] .every td {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+html[data-game="qb1"] .every th:first-child,
+html[data-game="qb1"] .every td:first-child {
+  padding-left: 0;
+}
+
+html[data-game="qb1"] .every th:last-child,
+html[data-game="qb1"] .every td:last-child {
+  padding-right: 0;
+}
+
+/* A modal covers the top bar. */
+html[data-game="qb1"] .app:has(+ .overlay.modal-up:not([hidden])) .topbar {
+  z-index: 0;
+}
+
+html[data-game="qb1"] .overlay.modal-up {
+  --top: 0px;
+  top: 0;
+}
+
+/* The close button has a bar of its own. */
+html[data-game="qb1"] .modal-bar {
+  top: calc(-1 * var(--s5));
+  height: 48px;
+  margin: calc(-1 * var(--s5)) calc(-1 * var(--s5)) 8px;
+  background: var(--modal-bg, #0c1016);
+}
+
+html[data-game="qb1"] .modal-close {
+  top: 2px;
+  right: 4px;
+}
+
+html[data-game="qb1"] .modal-bar ~ h1 {
+  margin-right: 0;
+}
+
+html[data-game="qb1"] .ask-modal .modal-bar {
+  display: none;
+}
+
+/* ------------------------------------------------------------ postgame */
+html[data-game="qb1"] .pg-head {
+  display: grid;
+  gap: 8px;
+}
+
+html[data-game="qb1"] .pg-tag {
+  justify-self: start;
+  padding: 4px 10px 3px;
+  background: var(--team, #f4f5f6);
+  color: var(--team-ink, #0b0d11);
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .modal[data-postgame] h1 {
+  margin: 0;
+  font-size: 64px;
+}
+
+html[data-game="qb1"] .pg-head p {
+  margin: 0;
+}
+
+html[data-game="qb1"] .pg-meter {
+  position: relative;
+  height: 10px;
+  max-width: 520px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-game="qb1"] .pg-meter i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--got);
+  background: var(--accent);
+}
+
+html[data-game="qb1"] .pg-meter b {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: var(--best);
+  width: 3px;
+  background: #fff;
+}
+
+html[data-game="qb1"] .pg-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 16px 0 0;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-game="qb1"] .pg-stats div {
+  padding: 8px 12px;
+  border-right: 1px solid var(--line);
+}
+
+html[data-game="qb1"] .pg-stats div:last-child {
+  border-right: 0;
+}
+
+html[data-game="qb1"] .pg-stats dt {
+  color: var(--muted);
+  font: 700 12px / 1 var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .pg-stats dd {
+  margin: 4px 0 0;
+  font: 800 28px / 1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-game="qb1"] .pg-snaps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-game="qb1"] .modal .pg-snaps li {
+  --g: #8a94a6;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  border-top: 4px solid var(--g);
+  background: rgba(255, 255, 255, 0.05);
+  line-height: 1.2;
+}
+
+html[data-game="qb1"] .pg-snaps li.g-dime { --g: #22a862; }
+html[data-game="qb1"] .pg-snaps li.g-plus { --g: #3b82f6; }
+html[data-game="qb1"] .pg-snaps li.g-minus { --g: #c99a12; }
+html[data-game="qb1"] .pg-snaps li.g-danger { --g: #d8443a; }
+
+html[data-game="qb1"] .pg-n {
+  color: var(--muted);
+  font: 700 11px / 1 var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .pg-grade {
+  color: var(--g);
+  font: 800 italic 32px / 1 var(--display);
+}
+
+html[data-game="qb1"] .pg-snaps strong {
+  font: 700 16px / 1.1 var(--display);
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .pg-play {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+html[data-game="qb1"] .pg-share {
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  background: #000;
+  color: #fff;
+  font: 14px / 1.4 var(--font);
+}
+
+html[data-game="qb1"] .final-board {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  margin: 0 0 12px;
+  background: var(--ink);
+}
+
+html[data-game="qb1"] .fb-team {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--tc);
+  box-shadow: inset 0 -4px 0 var(--ts);
+  color: #fff;
+  font: 800 28px / 1 var(--display);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+html[data-game="qb1"] .fb-team:last-child {
+  flex-direction: row-reverse;
+}
+
+html[data-game="qb1"] .fb-team i {
+  font-style: normal;
+  font-size: 40px;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-game="qb1"] .fb-when {
+  display: grid;
+  place-items: center;
+  padding: 0 16px;
+  font: 800 16px / 1 var(--display);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+html[data-game="qb1"] .sit-summary:has(.final-board) h1 {
+  font-size: 36px;
+}
+
+html[data-game="qb1"] .sit-summary:has(.final-board) .sit-drives {
+  padding: 0;
+  list-style: none;
+  border-left: 2px solid var(--line-2);
+}
+
+html[data-game="qb1"] .sit-summary:has(.final-board) .sit-drives li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  padding: 6px 0 6px 10px;
+  color: var(--text);
+}
+
+html[data-game="qb1"] .sit-drives li b {
+  padding: 3px 0;
+  background: var(--tc);
+  color: #fff;
+  font: 800 14px / 1 var(--display);
+  text-align: center;
+}
+
+html[data-game="qb1"] .sit-drives li em {
+  font: 800 18px / 1 var(--display);
+}
+
+html[data-game="qb1"] .sit-drives li.theirs span {
+  color: var(--muted);
+}
+
+html[data-game="qb1"] .sit-summary .notes {
+  padding-left: 0;
+  list-style: none;
+}
+
+@media (min-width: 1081px) and (min-height: 521px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) body:not(:has(> .overlay:not([hidden]) > .tv)) .game:not(.is-situation) .stage {
+    max-height: calc(100vh - 310px);
+  }
+}
+
+@media (min-width: 1081px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .side {
+    height: 0;
+    max-height: 0;
+  }
+}
+
+@media (max-width: 1080px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .side {
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+@media (hover: none) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .dock .btn,
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
+    min-height: 44px;
+  }
+  html[data-game="qb1"] .modal-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (min-width: 681px) {
+  /* The hint keeps its line while the ball is live, so the dock holds still. */
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .hint {
+    min-height: 22px;
+  }
+}
+
+@media (max-width: 760px) {
+  html[data-game="qb1"] .pg-snaps {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  html[data-game="qb1"] .modal .pg-snaps li {
+    grid-template-columns: 56px minmax(0, 1fr);
+    align-items: center;
+    gap: 2px 10px;
+    padding: 6px 10px;
+    border-top: 0;
+    border-left: 4px solid var(--g);
+  }
+  html[data-game="qb1"] .pg-n {
+    display: none;
+  }
+  html[data-game="qb1"] .pg-grade {
+    grid-row: span 2;
+    font-size: 26px;
+  }
+  html[data-game="qb1"] .pg-stats div {
+    padding: 6px 6px;
+  }
+  html[data-game="qb1"] .pg-stats dd {
+    font-size: 22px;
+  }
+}
+
+@media (max-width: 680px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .topbar {
+    margin-bottom: 8px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .icon-btn {
+    padding: 0 6px;
+    font-size: 15px;
+    letter-spacing: 0.03em;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .brand-name {
+    font-size: 24px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .scorebug,
+  html[data-game="qb1"]:not([data-look="gameday"]) .clockbug {
+    font-size: 13px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team i {
+    font-size: 16px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .playclock {
+    font-size: 18px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .radio-text {
+    font-size: 21px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .radio {
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .lower-third {
+    max-width: calc(100% - 16px);
+    font-size: 16px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .lt-grade {
+    height: 34px;
+    min-width: 46px;
+    font-size: 20px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .hint {
+    font-size: 16px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.broadcast .hint:empty {
+    display: block;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .modal h1 {
+    font-size: 36px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .result-score b {
+    font-size: 64px;
+  }
+  html[data-game="qb1"] .modal[data-postgame] h1 {
+    font-size: 40px;
+  }
+  html[data-game="qb1"] .modal-bar {
+    top: calc(-1 * var(--s4));
+    margin: calc(-1 * var(--s4)) calc(-1 * var(--s4)) 6px;
+  }
+  html[data-game="qb1"] .sit-strap {
+    top: 84px;
+  }
+  html[data-game="qb1"] .sit-strap span {
+    font-size: 14px;
+  }
+  html[data-game="qb1"] .fb-team {
+    padding: 8px 10px;
+    font-size: 20px;
+  }
+  html[data-game="qb1"] .fb-team i {
+    font-size: 28px;
+  }
+  html[data-game="qb1"] .fb-when {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  html[data-game="qb1"] .sit-summary:has(.final-board) h1 {
+    font-size: 28px;
+  }
+  /* After the whistle: less field, one row of buttons, the card in view. */
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .stage,
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead.is-situation .stage {
+    aspect-ratio: auto;
+    height: 30svh;
+    min-height: 170px;
+  }
+  html[data-game="qb1"] .game.is-dead .dock > .btn,
+  html[data-game="qb1"] .game.is-dead .dock-main > .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 48px;
+    padding: 0 8px;
+    font-size: 18px;
+  }
+  html[data-game="qb1"] .game.is-dead .dock-main {
+    flex-wrap: nowrap;
+  }
+  html[data-game="qb1"] .game.is-dead .hint {
+    display: none;
+  }
+  html[data-game="qb1"] .game.is-dead .result-score b {
+    font-size: 56px;
+  }
+}
+
+/* The huddle's hint stays above the sticky dock. */
+@media (max-width: 680px) and (min-height: 461px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) {
+    max-height: calc(100svh - 60px);
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game:not(.broadcast):not(.is-dead) .stage-col:has(> .hint:not(:empty)) > .stage {
+    flex: 0 1 auto;
+    width: 100%;
+    min-height: 160px;
+  }
+}
+
+@media (max-width: 360px) {
+  html[data-game="qb1"] .every {
+    font-size: 12px;
+  }
+  html[data-game="qb1"] .every thead th:last-child {
+    display: none;
+  }
+  html[data-game="qb1"] .every tbody {
+    display: block;
+  }
+  html[data-game="qb1"] .every thead,
+  html[data-game="qb1"] .every tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) repeat(5, minmax(0, 1fr));
+  }
+  html[data-game="qb1"] .every thead tr {
+    grid-column: 1 / -1;
+  }
+  html[data-game="qb1"] .every td:last-child {
+    grid-column: 1 / -1;
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
+@media (max-width: 680px), (max-height: 520px) {
+  html[data-game="qb1"] .summary .cta {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding-block: 8px;
+    bottom: calc(-1 * var(--s4));
+  }
+  html[data-game="qb1"] .summary .cta .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 6px;
+    font-size: 15px;
+    line-height: 1.05;
+    letter-spacing: 0.02em;
+    white-space: normal;
+  }
+}
+
+@media (max-height: 520px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .modal h1,
+  html[data-game="qb1"] .modal[data-postgame] h1 {
+    font-size: 32px;
+  }
+  html[data-game="qb1"] .modal-bar {
+    top: -14px;
+    margin-top: -14px;
+    margin-bottom: 0;
+  }
+  html[data-game="qb1"] .sit-strap {
+    max-width: min(320px, 50%);
+  }
+  html[data-game="qb1"] .sit-strap span {
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 681px) and (max-width: 1080px) and (max-height: 520px) {
+  /* A phone on its side after the whistle: the card beside the field. */
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 40%);
+    gap: 8px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .side {
+    max-height: calc(100svh - 64px);
+    overflow-y: auto;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .result-score b {
+    font-size: 52px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .dock {
+    flex-wrap: wrap;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .dock .tools {
+    flex-wrap: wrap;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .stage,
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead.is-situation .stage {
+    height: calc(100svh - 170px);
+    min-height: 140px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .hint {
+    display: none;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead.is-situation .stage {
+    height: calc(100svh - 180px);
+  }
+}
+
+/* A small 2D field after the whistle: the card carries the grade. */
+@media (max-width: 680px) and (max-height: 700px), (min-width: 681px) and (max-width: 1080px) and (max-height: 520px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .lower-third,
+  html[data-game="qb1"]:not([data-look="gameday"]) .game.is-dead .scorebug .soft {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .scorebug .team {
+    padding: 5px 6px;
+  }
+  html[data-game="qb1"]:not([data-look="gameday"]) .sit-strap span {
+    padding: 6px 10px;
+  }
+}
+
+@media (max-width: 420px) {
+  html[data-game="qb1"]:not([data-look="gameday"]) .receivers:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -113,6 +113,171 @@ function ghostFigure(ctx, cam, p, m, alpha, info, now, figScale) {
   ctx.globalAlpha = 1;
 }
 
+// Broadcast labels, shared with the 3D look's overlay.
+export const LABEL_FONT = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
+const overlapArea = (a, b) => {
+  const ox = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
+  const oy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+};
+
+const clamp = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : v < lo ? lo : v > hi ? hi : v);
+
+// Place a small label box near anchor (x, y) without overlapping any box in
+// `placed` or clipping past the viewport [pad .. W-pad, pad .. H-pad].
+// When the default above-head spot is clear and in bounds, it stays untouched.
+export function placeTagBox(x, y, w, h, { placed = [], W = 0, H = 0, pad = 6 } = {}) {
+  const defTop = y - h - 5;
+  const sideX = w / 2 + 8;
+  const wideX = w + 14;
+  const cands = [
+    { cx: x, top: defTop },
+    { cx: x, top: defTop - (h + 3) },
+    { cx: x + sideX, top: defTop },
+    { cx: x - sideX, top: defTop },
+    { cx: x + sideX + 2, top: y - h * 0.5 },
+    { cx: x - sideX - 2, top: y - h * 0.5 },
+    { cx: x, top: y + 8 },
+    { cx: x + sideX, top: defTop - (h + 3) },
+    { cx: x - sideX, top: defTop - (h + 3) },
+    { cx: x, top: defTop - 2 * (h + 3) },
+    { cx: x + wideX, top: defTop },
+    { cx: x - wideX, top: defTop },
+    { cx: x + sideX, top: y + 8 },
+    { cx: x - sideX, top: y + 8 },
+  ];
+
+  const minCx = W > 0 ? pad + w / 2 : -Infinity;
+  const maxCx = W > 0 ? W - pad - w / 2 : Infinity;
+  const minTop = H > 0 ? pad : -Infinity;
+  const maxTop = H > 0 ? H - pad - h : Infinity;
+
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    const cx = clamp(c.cx, minCx, maxCx);
+    const top = clamp(c.top, minTop, maxTop);
+    const box = { x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h };
+    let score = i * 1.5;
+    for (const b of placed) {
+      const a = overlapArea(box, b);
+      if (a > 0) score += 10000 + a * 20;
+    }
+    score += (Math.abs(cx - c.cx) + Math.abs(top - c.top)) * 4;
+    score += Math.hypot(cx - x, top + h - y) * 0.5;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { ...box, cx, top, moved: Math.hypot(cx - x, top - defTop) > 3 };
+      if (i === 0 && score === Math.hypot(0, -5) * 0.5) break;
+    }
+  }
+  placed.push({ x1: best.x1 - 2, x2: best.x2 + 2, y1: best.y1 - 2, y2: best.y2 + 2 });
+  return best;
+}
+
+// A receiver's badge: his read number on his color, his name, and the route
+// when he is the one in focus. `placed` keeps badges off each other.
+export function chip(g, x, y, o) {
+  const s = o.small ? 0.9 : 1;
+  const h = 22 * s;
+  const text = o.text.toUpperCase();
+  g.font = `700 ${Math.round(15 * s)}px ${LABEL_FONT}`;
+  const tw = g.measureText(text).width;
+  const badge = o.num ? h : 0;
+  const w = badge + tw + 12 * s + (o.hot ? 12 * s : 0);
+  let cx = o.W > 0 ? clamp(x, 6 + w / 2, o.W - 6 - w / 2) : x;
+  let top = y - h - 6;
+  for (let tries = 0; tries < 4; tries++) {
+    const hit = o.placed.find((b) => cx - w / 2 < b.x2 && cx + w / 2 > b.x1 && top < b.y2 && top + h > b.y1);
+    if (!hit) break;
+    top = hit.y1 - h - 2;
+  }
+  if (o.H > 0) top = clamp(top, 6, o.H - 6 - h);
+  // Under one of the game's graphics: beside or below it.
+  if (o.hud && o.hud.some((b) => overlapArea({ x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h }, b) > 0)) {
+    const box = placeTagBox(x, y, w, h, { placed: [...o.placed, ...o.hud], W: o.W, H: o.H });
+    cx = box.cx;
+    top = box.top;
+  }
+  const box = { x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h };
+  o.placed.push(box);
+  if (o.chips) o.chips.push({ id: o.id, ...box });
+  g.globalAlpha = o.dim ? 0.55 : 1;
+  g.fillStyle = o.focus ? "rgba(255,255,255,0.96)" : "rgba(10,12,16,0.84)";
+  g.fillRect(cx - w / 2, top, w, h);
+  if (o.num) {
+    g.fillStyle = o.color;
+    g.fillRect(cx - w / 2, top, h, h);
+    g.fillStyle = "#fff";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.font = `800 ${Math.round(15 * s)}px ${LABEL_FONT}`;
+    g.fillText(String(o.num), cx - w / 2 + h / 2, top + h / 2 + 1);
+  }
+  g.font = `700 ${Math.round(15 * s)}px ${LABEL_FONT}`;
+  g.fillStyle = o.focus ? "#0b0d11" : "#fff";
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  g.fillText(text, cx - w / 2 + badge + 6 * s, top + h / 2 + 1);
+  if (o.hot) {
+    // The hot receiver: a small flame-colored dot.
+    g.fillStyle = "#ff8a1f";
+    g.beginPath();
+    g.arc(cx + w / 2 - 8 * s, top + h / 2, 3.2 * s, 0, Math.PI * 2);
+    g.fill();
+  }
+  const sx = clamp(x, cx - w / 2, cx + w / 2);
+  g.strokeStyle = "rgba(255,255,255,0.55)";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(sx, top + h);
+  g.lineTo(x, y);
+  g.stroke();
+  g.globalAlpha = 1;
+}
+
+export function tag(g, x, y, text, color = "#ffffff", bg = "rgba(10,12,16,0.74)", opts = null) {
+  g.font = `700 13px ${LABEL_FONT}`;
+  const w = g.measureText(text).width + 10;
+  const h = 17;
+  const box = opts ? placeTagBox(x, y, w, h, opts) : { x1: x - w / 2, x2: x + w / 2, y1: y - 22, y2: y - 5, cx: x, top: y - 22, moved: false };
+  if (box.moved) {
+    const sx = clamp(x, box.x1, box.x2);
+    const sy = clamp(y, box.y1, box.y2);
+    if (Math.hypot(x - sx, y - sy) >= 3) {
+      g.strokeStyle = "rgba(255,255,255,0.48)";
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(sx, sy);
+      g.lineTo(x, y);
+      g.stroke();
+    }
+  }
+  g.fillStyle = bg;
+  g.fillRect(box.x1, box.top, w, h);
+  g.fillStyle = color;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, box.cx, box.top + h / 2 + 0.5);
+}
+
+// A label's anchor is on the picture and not under one of the game's graphics.
+export function anchorShown(x, y, W, H, hud = []) {
+  if (x < 0 || y < 0 || x > W || y > H) return false;
+  return !hud.some((b) => x > b.x1 && x < b.x2 && y > b.y1 && y < b.y2);
+}
+
+// Sets the font for one line of text, no larger than `size` and narrow enough for `room`.
+export function fitFont(g, text, size, room, style = "800 italic") {
+  g.font = `${style} ${Math.round(size)}px ${LABEL_FONT}`;
+  const w = g.measureText(text).width;
+  if (w <= room || !w) return Math.round(size);
+  const fit = Math.max(10, Math.floor((size * room) / w));
+  g.font = `${style} ${fit}px ${LABEL_FONT}`;
+  return fit;
+}
+
 // Label pills; `placed` collects drawn boxes so overlapping labels stack.
 function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg, placed) {
   ctx.font = "700 12px system-ui, -apple-system, sans-serif";
@@ -327,6 +492,12 @@ function swayed(state, d, now) {
   return q;
 }
 
+let lastHeads = null;
+export function bodyOf(id) {
+  const h = lastHeads && lastHeads.get(id);
+  return h ? { head: h.head, foot: h.foot } : null;
+}
+
 export function render(ctx, cam, state, view, W, H, now) {
   updateBasis(cam, W, H);
   const theme = view.theme || DEFAULT_THEME;
@@ -436,8 +607,13 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
   drawBall(ctx, cam, state, view.figScale || 1);
 
+  lastHeads = heads;
   // Labels above heads, nearest first so the closest players keep their spot.
   const placed = [];
+  // QB1 draws its labels in the broadcast style and keeps them off its graphics.
+  const chips = view.chips || null;
+  const hud = chips ? view.hudBoxes || [] : [];
+  if (chips) chips.length = 0;
   const labeled = state.offense.filter((p) => heads.has(p.id)).sort((a, b) => heads.get(b.id).foot.y - heads.get(a.id).foot.y);
   for (const p of labeled) {
     const h = heads.get(p.id);
@@ -453,11 +629,26 @@ export function render(ctx, cam, state, view, W, H, now) {
     const badge = p.readNum ? String(p.readNum) : null;
     const hot = state.hotId === p.id && presnap ? " \u{1F525}" : "";
     const sv = sight.has(p.id) ? sight.get(p.id) : 1;
+    if (chips) {
+      const route = presnap && focus && view.routeNames && view.routeNames[p.id] ? ` ${view.routeNames[p.id]}` : "";
+      chip(ctx, h.head.x, h.head.y, { num: p.readNum, text: `${p.label}${route}`, color: readColor(p.readNum), hot: state.hotId === p.id && presnap, focus, dim: sv < 1 && !focus, placed, small: W < 600, W, H, hud, chips, id: p.id });
+      continue;
+    }
     if (sv < 1 && !focus) ctx.globalAlpha = 0.6;
     pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && focus && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
     ctx.globalAlpha = 1;
   }
-  if (view.defLabels) {
+  if (chips) {
+    placed.push(...hud);
+    if (view.defLabels) {
+      const defs = state.defense
+        .filter((d) => heads.has(d.id) && !((d.pos === "DL" || d.pos === "EDGE") && state.phase !== "dead") && !(sight.has(d.id) && sight.get(d.id) < 0.2))
+        .map((d) => ({ d, at: heads.get(d.id).head }))
+        .filter(({ at }) => anchorShown(at.x, at.y, W, H, hud))
+        .sort((a, b) => b.at.y - a.at.y || a.at.x - b.at.x);
+      for (const { d, at } of defs) tag(ctx, at.x, at.y, shortRole(d.role), "#ffffff", "rgba(10,12,16,0.78)", { placed, W, H });
+    }
+  } else if (view.defLabels) {
     for (const d of state.defense) {
       const h = heads.get(d.id);
       if (!h || ((d.pos === "DL" || d.pos === "EDGE") && state.phase !== "dead")) continue;
@@ -475,21 +666,27 @@ export function render(ctx, cam, state, view, W, H, now) {
     ctx.fillStyle = "rgba(5,10,20,0.55)";
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "rgba(255,255,255,0.8)";
-    ctx.font = "600 15px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
+    if (chips) {
+      fitFont(ctx, "BACK TO THE DEFENSE: SELLING THE FAKE", 24, W - 24, "700 italic");
+      ctx.textBaseline = "middle";
+      ctx.fillText("BACK TO THE DEFENSE: SELLING THE FAKE", W / 2, H * 0.3);
+    } else {
+      ctx.font = "600 15px system-ui, -apple-system, sans-serif";
+      ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
+    }
   }
-  if (view.tele) drawTele(ctx, cam, view.tele);
+  if (view.tele) drawTele(ctx, cam, view.tele, chips ? { placed, W, H } : null);
   drawWeather(ctx, state.weather, cam, now, detail, theme);
   if (!view.coach) drawPressure(ctx, cam, state, W, H);
-  drawReplayGraphics(ctx, W, H, now, !!view.replay, theme);
+  drawReplayGraphics(ctx, W, H, now, !!view.replay, theme, chips ? hud : null);
 }
 
 // TV replay: a team-color stinger over the cut in and out of the replay,
 // and a REPLAY bug while it runs. The game cuts on the frame the replay
 // starts, so the stinger opens fully covering, holds, then sweeps off.
 const replayFx = { on: false, at: -9 };
-function drawReplayGraphics(ctx, W, H, now, on, theme) {
+function drawReplayGraphics(ctx, W, H, now, on, theme, hud = null) {
   if (on !== replayFx.on) {
     replayFx.on = on;
     replayFx.at = now;
@@ -519,10 +716,12 @@ function drawReplayGraphics(ctx, W, H, now, on, theme) {
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = "#ffffff";
-    ctx.font = `900 italic ${Math.round(Math.min(64, H * 0.12))}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
+    const words = on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase();
+    if (hud) fitFont(ctx, words, Math.min(80, H * 0.14), W - 32);
+    else ctx.font = `900 italic ${Math.round(Math.min(64, H * 0.12))}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase(), x + W / 2 - slant / 2, H / 2);
+    ctx.fillText(words, hud ? x + W / 2 : x + W / 2 - slant / 2, H / 2);
     ctx.restore();
   }
   if (!on || k < 0.3) return;
@@ -530,7 +729,7 @@ function drawReplayGraphics(ctx, W, H, now, on, theme) {
   const w = 118;
   const h = 26;
   const x0 = W - w - 12;
-  const y0 = 58;
+  const y0 = hud ? Math.max(12, ...hud.filter((b) => b.y1 < H / 2 && b.x2 > x0).map((b) => b.y2 + 8)) : 58;
   ctx.fillStyle = "rgba(8,12,20,0.88)";
   ctx.beginPath();
   ctx.moveTo(x0 + 8, y0);
@@ -546,19 +745,23 @@ function drawReplayGraphics(ctx, W, H, now, on, theme) {
   ctx.arc(x0 + 18, y0 + h / 2, 4, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = "#ffffff";
-  ctx.font = "800 italic 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
+  ctx.font = hud ? `800 italic 16px ${LABEL_FONT}` : "800 italic 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText("REPLAY", x0 + 30, y0 + h / 2 + 0.5);
 }
 
 // Teach-tape telestration: rings on the turf with a label.
-function drawTele(ctx, cam, marks) {
+function drawTele(ctx, cam, marks, opts = null) {
   for (const m of marks) {
     groundEllipse(ctx, cam, m.x, m.y, m.r || 1.6, m.r || 1.6, m.fill || null, m.color, 3);
     if (!m.label) continue;
     const p = P(cam, m.x, m.y, 2.6);
     if (!p) continue;
+    if (opts) {
+      tag(ctx, p.x, p.y, m.label, "#0b0d11", m.color || "#ffd84a", opts);
+      continue;
+    }
     ctx.font = "700 13px system-ui, -apple-system, sans-serif";
     const w = ctx.measureText(m.label).width + 14;
     ctx.fillStyle = m.color;

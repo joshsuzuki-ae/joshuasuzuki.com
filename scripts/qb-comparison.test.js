@@ -1256,3 +1256,45 @@ test("the summary screen is wired to the comparison", () => {
   const css = fs.readFileSync(path.join(QB, "comparison.css"), "utf8");
   assert.ok(!/h\("img"|<img/.test(ui) && !/background-image|url\(/i.test(css), "names and numbers only: no images");
 });
+
+test("the comp's rows name both values and open to say what they count", async () => {
+  const m = await load();
+  const { report } = playDaily(m, realDailies(m)[0], SCRIPTS.coin, memoryStorage());
+  class FakeNode {
+    constructor(tag, text = "") {
+      this.tag = tag;
+      this.textContent = text;
+      this.children = [];
+      this.attrs = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(ev, fn) { this[`on${ev}`] = fn; }
+    append(...n) { this.children.push(...n); }
+  }
+  const had = [globalThis.document, globalThis.Node];
+  globalThis.Node = FakeNode;
+  globalThis.document = { createElement: (t) => new FakeNode(t), createTextNode: (t) => new FakeNode("#text", t), head: new FakeNode("head") };
+  try {
+    const { comparisonSection } = await mod("ui/comparison.js");
+    const all = (n) => [n, ...n.children.flatMap(all)];
+    const text = (n) => all(n).map((x) => x.textContent).join("");
+    const nodes = all(comparisonSection({ ...report, when: "Daily No. 7" }));
+    assert.match(text(nodes.find((n) => n.className === "comp-when")), /^Daily No\. 7/);
+    const rows = nodes.filter((n) => n.tag === "li" && String(n.className).startsWith("comp-row"));
+    assert.ok(rows.length > 1);
+    for (const li of rows) {
+      const [open, more] = li.children;
+      assert.equal(open.tag, "button");
+      assert.equal(more.attrs.hidden, "");
+      more.hidden = true;
+      open.onclick({ currentTarget: open });
+      assert.equal(more.hidden, false);
+      assert.equal(open.attrs["aria-expanded"], "true");
+      assert.match(text(open), /You /);
+    }
+  } finally {
+    [globalThis.document, globalThis.Node] = had;
+  }
+});

@@ -28,6 +28,39 @@
   var preloads = list("data-preload");
   var mains = list("data-main");
 
+  // data-boot-fail: the selector of the page's static loading text. If the
+  // entry module fails, or that text is still up long after, it says so and
+  // offers a reload. The page marks itself booted (data-booted on <html>).
+  var failAt = script.getAttribute("data-boot-fail");
+  if (failAt && typeof window !== "undefined" && window.addEventListener) {
+    var failed = false;
+    var fail = function () {
+      var el = document.querySelector(failAt);
+      if (failed || !el || document.documentElement.hasAttribute("data-booted")) return;
+      failed = true;
+      var again = document.createElement("button");
+      again.type = "button";
+      again.className = "boot-retry";
+      again.textContent = "Reload";
+      again.addEventListener("click", function () {
+        location.reload();
+      });
+      el.textContent = "Couldn't load the game. ";
+      el.appendChild(again);
+      if (el.parentNode && el.parentNode.setAttribute) el.parentNode.setAttribute("role", "alert");
+    };
+    window.addEventListener(
+      "error",
+      function (e) {
+        var t = e.target;
+        if (t && t.tagName === "SCRIPT" && t.type === "module") fail();
+        else if (e.error && !/ResizeObserver/.test(e.message || "")) setTimeout(fail, 0);
+      },
+      true
+    );
+    setTimeout(fail, 30000);
+  }
+
   if (document.readyState === "loading" && typeof document.write === "function") {
     var esc = function (s) {
       return s

@@ -103,7 +103,7 @@ function note(text) {
   const el = document.createElement("div");
   el.textContent = text;
   el.setAttribute("role", "status");
-  Object.assign(el.style, { position: "fixed", left: "50%", top: "14px", transform: "translateX(-50%)", zIndex: "70", maxWidth: "min(560px, 92vw)", padding: "10px 14px", borderRadius: "8px", background: "rgba(10,14,22,0.94)", color: "#fff", font: "600 14px/1.35 system-ui, sans-serif", boxShadow: "0 10px 30px rgba(0,0,0,0.5)" });
+  Object.assign(el.style, { position: "fixed", left: "50%", top: "14px", transform: "translateX(-50%)", zIndex: "70", maxWidth: "min(560px, 92vw)", padding: "10px 14px", borderRadius: "2px", background: "rgba(12,16,22,0.96)", color: "#fff", borderTop: "3px solid #ffd400", font: "600 16px/1.35 'Barlow Condensed', system-ui, sans-serif", boxShadow: "0 10px 30px rgba(0,0,0,0.5)" });
   document.body.append(el);
   setTimeout(() => el.remove(), 7000);
 }
@@ -119,6 +119,13 @@ function toClassic(reason) {
   if (L.theme) r2d.prepareTheme(L.theme);
 }
 
+function fellBack(reason) {
+  toClassic(reason);
+  L.failed = reason;
+  if (L.notice && (L.setting === "gameday" || reason !== FAILED)) note(`${reason} Showing the 2D picture instead.`);
+}
+const FAILED = "3D could not start in this browser.";
+
 async function toGameday(strict) {
   if (L.gameday) L.reason = strict ? "auto" : "setting";
   if (L.gameday || L.pending) return;
@@ -129,7 +136,8 @@ async function toGameday(strict) {
     if (!L.pending) return;
     // The browser can take the 3D context away (a driver reset, a phone
     // under memory pressure): carry on in 2D for this visit.
-    L.gameday = mod.createGameday(L.stage, { strict, hud: L.hud, onLost: () => toClassic("The browser stopped 3D on this page.") });
+    L.gameday = mod.createGameday(L.stage, { strict, hud: L.hud, onLost: () => fellBack("The browser stopped 3D on this page.") });
+    L.failed = "";
     L.name = "gameday";
     L.reason = strict ? "auto" : "setting";
     L.boost = 0;
@@ -137,7 +145,7 @@ async function toGameday(strict) {
     L.snap = true;
   } catch (e) {
     console.warn("Gameday could not start; using the 2D look.", e);
-    toClassic("3D could not start in this browser.");
+    fellBack(FAILED);
   }
   L.pending = false;
 }
@@ -156,7 +164,8 @@ function apply() {
 // overlay (the element shown over the game for menus and summaries; frames
 // under it don't count toward the frame rate) and hud (CSS selectors of the
 // graphics laid over the stage, which the camera keeps the play clear of).
-export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
+export function initLook({ stage, prefs, savePrefs, overlay, hud, notice = false }) {
+  L.notice = notice;
   L.stage = stage;
   L.hud = hud;
   L.overlay = overlay || document.querySelector("[data-overlay]");
@@ -180,6 +189,13 @@ export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
   window.addEventListener("keydown", (ev) => {
     if (ev.code === "Backquote" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) togglePerf();
   });
+}
+
+// Why the 3D picture isn't showing when it was asked for.
+export function lookNote() {
+  if (L.gameday || L.pending || L.setting === "classic") return "";
+  if (L.failed) return `${L.failed} Showing the 2D picture.`;
+  return L.setting === "gameday" ? "3D isn't available in this browser. Showing the 2D picture." : "";
 }
 
 export function lookValue() {
@@ -236,6 +252,11 @@ export function updateBasis(cam, W, H) {
 
 export function project(cam, x, y, z = 0) {
   return on3d() ? L.gameday.project(x, y, z) : cam2d.project(cam, x, y, z);
+}
+
+// Where a player was last drawn: { head, foot } on screen, or null.
+export function bodyOf(id) {
+  return on3d() ? L.gameday.body(id) : r2d.bodyOf(id);
 }
 
 export function unproject(cam, sx, sy) {
