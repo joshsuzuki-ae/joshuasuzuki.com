@@ -770,6 +770,57 @@ test("first person WASD: vector normalization, dropback/mesh gating, and live-on
   assert.match(mainSrc, /\["E"\], "Slow-mo scramble choice \/ Slide"/, "controls help documents E");
 });
 
+test("first person WASD: a steered runner keeps the view downfield, stays a runner on tape, and only fresh presses move him", async () => {
+  const { pocketMoves, pressWasd } = await fp("pocket.js");
+  const v = await fp("view.js");
+  const held = { up: false, down: false, left: false, right: false };
+  pressWasd(held, "up", true);
+  assert.equal(held.up, false, "a key repeat doesn't start a move");
+  pressWasd(held, "up", false);
+  assert.equal(held.up, true);
+
+  const { state } = await daily();
+  const { command, step } = await snapIt(state);
+  for (const d of state.defense) d.down = 99;
+  while (!state.qbSet) step(state);
+  const ctx = { eye: null, qbX: 20, qbY: 30, look: { yaw: 0.5, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true };
+  const view = v.createView();
+  const run = (x, y, n, until = () => false) => {
+    command(state, { type: "move", x, y, manual: true });
+    for (let i = 0; i < n && !until(); i++) step(state);
+    for (let i = 0; i < 120; i++) v.updateView(view, state, ctx, 1 / 60);
+  };
+  run(0, 1, 400, () => state.qb.y > state.los + 2);
+  assert.ok(state.qbRunner);
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    run(x, y, 30);
+    assert.ok(Math.abs(v.angleDiff(view.yaw, Math.PI / 2)) < 0.01, `view holds downfield steering ${x},${y}`);
+  }
+  run(0, -1, 400, () => state.qb.y < state.los - 3);
+  assert.ok(state.qb.y < state.los && state.phase === "live");
+  assert.equal(pocketMoves(state).slide, true, "slide behind the line after crossing");
+  const tape = { phase: "live", t: state.t };
+  const shown = v.replayViewState(state, tape);
+  assert.equal(shown.qbRunner, true, "the tape keeps him a runner behind the line");
+  assert.equal(v.replayViewState(state, { phase: "live", t: state.crossedAt - 0.1 }).qbRunner, false);
+  const again = v.createView();
+  v.updateView(again, shown, ctx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(again.yaw, Math.PI / 2)) < 0.01, "and the tape's view matches");
+
+  // Never steered, the view still follows the run.
+  const free = v.createView();
+  v.updateView(free, { ...state, steered: undefined, qb: { ...state.qb, vx: 6, vy: 2 } }, ctx, 1 / 60);
+  assert.ok(Math.abs(free.yaw - Math.atan2(2, 6)) < 0.01);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /pressWasd\(app\.wasd, WASD\[code\], ev\.repeat\);/);
+  assert.match(mainSrc, /if \(openChoice\(app\.pocket, s\.t\)\) \{[^}]*clearWasd\(true\);/, "opening the choice stops the keys");
+  assert.match(mainSrc, /if \(r && canPass\(s\)\) throwTo\(r\.id, throwType\);/);
+  assert.equal((mainSrc.match(/act\(\{ type: "throwAway" \}\)/g) || []).length, 3);
+  assert.match(mainSrc, /if \(canPass\(s\)\) act\(\{ type: "throwAway" \}\);/);
+  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+act\(\{ type: "throwAway" \}\);/);
+});
+
 test("after the play, the protection line says what the calls did", async () => {
   const line = await fp("line.js");
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");

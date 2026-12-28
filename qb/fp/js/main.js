@@ -36,7 +36,7 @@ import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, hudd
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, wasdVector } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
@@ -1409,6 +1409,7 @@ function throwTo(id, throwType = "bullet") {
   const s = app.state;
   if (!live(s)) return;
   cancelHoldThrow();
+  if (!canPass(s)) return;
   const r = s.byId[id];
   const type = throwType === "lob" ? "lob" : "bullet";
   flow.throwTo(id, type);
@@ -1755,7 +1756,11 @@ function scramble() {
   const can = pocketMoves(s);
   if (can.slide) return pocketMove("slide");
   if (!can.climb && !can.escape) return can.run ? pocketMove("run") : undefined;
-  if (openChoice(app.pocket, s.t)) refreshAll();
+  if (openChoice(app.pocket, s.t)) {
+    // Opened on the move: he stops to choose, and only a new press moves him again.
+    clearWasd(true);
+    refreshAll();
+  }
 }
 
 function clearWasd(stop = false) {
@@ -2435,7 +2440,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (WASD[code] && s.phase === "live" && !app.replay && !app.sitSnap && !app.postPlay && !app.runFilm && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-    app.wasd[WASD[code]] = true;
+    pressWasd(app.wasd, WASD[code], ev.repeat);
     return;
   }
   if (code === "Tab" && s.phase === "presnap") {
@@ -2547,7 +2552,7 @@ window.addEventListener("keydown", (ev) => {
     const m = code.match(/^Digit([1-6])$/);
     if (m) {
       const r = s.reads.find((x) => x.n === Number(m[1]));
-      if (r) throwTo(r.id, throwType);
+      if (r && canPass(s)) throwTo(r.id, throwType);
     } else if (code === "KeyC") {
       const back = checkdownBack(s);
       if (back && canPass(s)) throwTo(back.id, throwType);
@@ -2555,7 +2560,9 @@ window.addEventListener("keydown", (ev) => {
       const letter = code.slice(3);
       const rec = s.offense.find((p) => eligible(s, p) && String(p.label || "").toUpperCase() === letter);
       if (rec) throwTo(rec.id, throwType);
-    } else if (code === "KeyT") act({ type: "throwAway" });
+    } else if (code === "KeyT") {
+      if (canPass(s)) act({ type: "throwAway" });
+    }
     else if (code === "KeyG") act({ type: "give" });
     else if (code === "KeyE") scramble();
     else if (code === "KeyR") pocketMove("run");
@@ -2804,7 +2811,7 @@ canvas.addEventListener("pointerdown", (ev) => {
   if (ev.button === 2) {
     if (s.phase === "presnap" && !app.huddle) {
       if (app.aimMikeId) pointMike(app.aimMikeId);
-    } else if (s.phase === "live") {
+    } else if (canPass(s)) {
       act({ type: "throwAway" });
     }
     return;

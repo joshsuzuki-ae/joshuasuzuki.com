@@ -54,7 +54,8 @@ export function tickPocket(p, dtReal) {
 export function pocketMoves(s) {
   const none = { climb: false, escape: false, run: false, plant: false, slide: false };
   if (!s || s.phase !== "live" || s.ball.state !== "held" || !s.setup.scramble) return none;
-  if (s.qbRunner) return { ...none, slide: s.qb.y > s.los };
+  // A runner he has steered can slide behind the line too, once he has crossed it.
+  if (s.qbRunner) return { ...none, slide: s.qb.y > s.los || (!!s.steered && s.crossedAt !== undefined) };
   const ready = s.t >= s.drop.setTime * 0.6 && !s.blind && !s.drop.option && !s.drop.run && !(s.drop.rpo && s.t < s.drop.mesh);
   if (!ready) return none;
   if (s.tucked) return none;
@@ -80,6 +81,12 @@ export function canManualMove(s) {
   if (s.drop.option) return !!s.optionKeep;
   if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) return false;
   return s.t >= (s.drop.setTime || 0) * 0.6 && !s.blind;
+}
+
+// A WASD key going down. Only a fresh press counts: the repeats of a key held
+// from before the snap, or let go of for a pocket move, don't take him back.
+export function pressWasd(held, dir, repeat = false) {
+  if (!repeat) held[dir] = true;
 }
 
 // Normalized 8-way field-relative vector from held WASD keys (+y downfield,
