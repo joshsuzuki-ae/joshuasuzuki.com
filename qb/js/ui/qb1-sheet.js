@@ -56,7 +56,7 @@ function hiddenPlay(app) {
     { class: "card sheet" },
     h("div", { class: "sheet-head" }, h("h3", { text: wrist ? "Wristband" : "Recall" }), h("h2", { text: wrist ? `No. ${app.wristband.num}` : `${sit.dd} on ${sit.spot.toLowerCase()}` })),
     h("p", { class: "sheet-why", text: wrist ? (asking ? "Find that number on your wristband." : "Listen for your number, then find it on your wristband.") : asking ? "The radio's quiet. Relay the call from memory, in order." : "Listen closely. When the radio goes quiet, you relay the call from memory." }),
-    tendencies(app)
+    h("div", { class: "sheet-folds" }, tendencies(app))
   );
 }
 
@@ -168,7 +168,8 @@ function yourSide(state, entry) {
     { class: "vs-side" },
     h("h3", { text: "You" }),
     h("div", { class: "vs-who" }, what),
-    ti ? h("div", { class: `vs-when ${timing ? timing.tone : ""}` }, h("span", { text: secs(ti.t) }), timing ? h("em", { text: timing.word }) : null) : null
+    // When he pressed throw, as the grade and the answer time it.
+    ti ? h("div", { class: `vs-when ${timing ? timing.tone : ""}` }, h("span", { text: secs(ti.commandT ?? ti.t) }), timing ? h("em", { text: timing.word }) : null) : null
   );
 }
 

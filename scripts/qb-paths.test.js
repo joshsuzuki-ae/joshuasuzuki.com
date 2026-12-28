@@ -561,6 +561,7 @@ test("QB1's huddle sheet and grade card hold their rules across shipped snaps", 
             assert.ok(!/undefined|NaN/.test(card.text()), id);
             const hidden = sheet.huddleSheet({ ...app, wristband: { num: 42, found: false } });
             assert.ok(!hidden.text().includes(snapPlayName(s, scenario)), `${id}: wristband keeps the play hidden`);
+            assert.equal(hidden.all().find((x) => x.tag === "details").parentElement.className, "sheet-folds", id);
           }
           command(s, { type: "set" });
           command(s, { type: "snap" });
@@ -573,7 +574,10 @@ test("QB1's huddle sheet and grade card hold their rules across shipped snaps", 
           }
           if (s.phase !== "dead") continue;
           const entry = recordSnap(game, scenario, s);
-          const text = sheet.gradeCard(app, entry).text();
+          const graded = sheet.gradeCard(app, entry);
+          const text = graded.text();
+          const ti = s.throwInfo;
+          if (ti) assert.equal(graded.all().find((x) => x.className.startsWith("vs-when")).firstChild.text(), `${(ti.commandT ?? ti.t).toFixed(2)} s`, `${id}: timed from the press`);
           n++;
           assert.ok(!/undefined|NaN|null/.test(text), `${id}: ${text}`);
           assert.ok(!/, (bullet|lob|touch), at/.test(text), `${id}: no throw type`);
