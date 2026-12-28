@@ -542,7 +542,7 @@ function enterPostPlayAll22(s) {
   closeMenu();
   playCard.close();
   closeChoice(app.pocket);
-  clearBark();
+  if (!sitNews) clearBark();
   radio.hidden = true;
   lowerThird.hidden = true;
   stage.classList.remove("live-hud");
@@ -773,6 +773,7 @@ const sitCtrl = createSituationsController({
     bark: (text) => {
       if (suppressSitBarkAudio) return;
       showBark(text, 3500);
+      sitNews = true;
       if (!audio.enabled || !text) return;
       if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
@@ -2473,7 +2474,9 @@ function tickPressure(s) {
 }
 
 let barkTimer = null;
+let sitNews = false; // clock news outlasts the cut to the replay
 function clearBark() {
+  sitNews = false;
   cancel(barkTimer);
   barkTimer = null;
   bark.textContent = "";
@@ -2481,6 +2484,7 @@ function clearBark() {
 }
 
 function showBark(text, ms = 1500) {
+  sitNews = false;
   bark.textContent = text;
   bark.hidden = false;
   cancel(barkTimer);
@@ -3577,10 +3581,10 @@ function showPostgame() {
   const head = el.querySelector("h1");
   const paras = [...el.querySelectorAll(":scope > p")];
   const statLine = paras.pop();
+  statLine.remove();
   const list = el.querySelector("ol");
   const cta = el.querySelector(".cta");
   el.querySelector(".marks").remove();
-  statLine.remove();
   el.classList.add("fp-final");
   el.dataset.tone = grade === null ? "even" : grade >= 70 ? "good" : grade >= 60 ? "even" : "bad";
   if (app.theme) tv.wear(el, ourLook(app.theme));
