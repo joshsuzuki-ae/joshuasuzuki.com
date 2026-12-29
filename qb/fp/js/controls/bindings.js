@@ -92,7 +92,7 @@ function touch(v) {
         row("look", "Look around", [], "Drag on the field"),
         row("bullet", "Throw a bullet", [], "Tap a receiver"),
         row("lob", "Throw a lob", [], "Hold, then let go"),
-        stick ? row("move", "Move in the pocket", [], "Use the stick") : row("move", "Move in the pocket", [], "Tap Scramble"),
+        stick ? row("move", "Move in the pocket", [], "Drag the stick", "Push past the line to run") : row("move", "Move in the pocket", [], "Tap Scramble"),
       ],
     },
     {
@@ -101,9 +101,10 @@ function touch(v) {
       rows: [
         row("edge", "Throw to a receiver off screen", [], "Tap the tag at the edge"),
         row("cancel", "Call off a lob", [], "Drag away"),
-        row("scramble", "Step up, get out or run", [], "Tap Scramble"),
+        row("scramble", "Step up, get out or run", [], "Tap Scramble", "Tap outside to close"),
         row("away", "Throw it away", [], "Tap Throw away"),
         row("slide", "Slide past the line", [], "Tap the field"),
+        row("give", "Keep or hand off on an option", [], "Tap Keep or Give"),
       ],
     },
     {

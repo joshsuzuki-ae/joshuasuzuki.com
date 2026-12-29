@@ -100,6 +100,26 @@ export function draggedOff({ downX, downY, x, y, rect = null, onChip = true }) {
   return shouldCancelHoldThrow({ downX, downY, x, y, rect, moveThreshold: Math.max(HOLD_DRAG_PX, AIM.offChipSlack), pad: HOLD_CHIP_PAD });
 }
 
+// The man whose jersey a thumb came down on, for a tap that missed every tag.
+// Narrower than the mouse's box, so a tap on grass beside him stays a miss,
+// and never a man hidden behind another or the strip over the buttons.
+export function tappedBody(marks, x, y, floor = Infinity) {
+  if (y > floor) return null;
+  let best = null;
+  let cost = Infinity;
+  for (const m of marks) {
+    const b = m.body;
+    if (!b || y < b.top + 8 || y > b.bottom - 6) continue;
+    if (m.el && m.el.classList.contains("far")) continue;
+    const d = Math.abs(x - b.x);
+    if (d <= Math.max(18, b.halfW * 0.8) && d < cost) {
+      cost = d;
+      best = m;
+    }
+  }
+  return best;
+}
+
 export function insideRect(rect, x, y, pad = 0) {
   return !!rect && rect.width > 0 && x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
 }
