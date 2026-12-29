@@ -151,7 +151,7 @@ vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal =
     vec3 s = textureGrad(tSurf, vec3(uv / 4.0, 1.0), dx / 4.0, dy / 4.0).rgb;
     c *= mix(1.0, s.b * 2.0, 0.7);
     float nose = stLine(uv.y - 0.07, 0.05, px);
-    c = mix(c, vec3(0.45, 0.33, 0.08), nose * 0.8);
+    c = mix(c, vec3(0.4, 0.3, 0.08), nose * 0.5);
   } else if (k == 20) {
     // Ceilings with downlights.
     vec2 per = vec2(4.0, 3.0), q = (fract(uv / per) - 0.5) * per;
@@ -466,8 +466,8 @@ export function flagMesh(light, flags, U) {
       void main(){
         float a = aEx.x, d = a * aEx.z, ph = uSt.x * 3.0 + aEx.w - a * 5.0;
         vec2 dir = vec2(0.8, 0.6), side = vec2(-0.6, 0.8);
-        vW = position + vec3(dir * d * 0.85 + side * sin(ph + aEx.y) * 0.16 * d, -aEx.y * (1.0 - 0.15 * a) - d * 0.3 + sin(ph * 0.7) * 0.05 * d);
-        vC = aCol * (uSkyAvg * 1.1 + uSunCol * 0.3183 * 0.5 * gxBaked(vW, vec3(0.0))) * (0.8 + 0.3 * cos(ph + aEx.y));
+        vW = position + vec3(dir * d * 0.92 + side * sin(ph) * 0.1 * d, -aEx.y - d * 0.18 + sin(ph * 0.7) * 0.04 * d);
+        vC = aCol * (uSkyAvg * 1.1 + uSunCol * 0.3183 * 0.5 * gxBaked(vW, vec3(0.0))) * (0.85 + 0.2 * cos(ph));
         gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
       }`,
     fragmentShader: `${glsl} varying vec3 vC; varying vec3 vW; void main(){ gl_FragColor = vec4(gxAir(vC, vW), 1.0); }`,

@@ -1,7 +1,7 @@
 // The pieces every venue is put together from: seating, walls, suites,
 // decks, tunnels, boards, roofs, lights and scenery.
 import { CENTER_X, MID_Y, dice, mix3 } from "../render/shared.js";
-import { BOWL, PERIMETER, at, normalAt, grow, samples, bays, runAt, tOf, outside } from "./bowl.js";
+import { BOWL, PERIMETER, at, normalAt, grow, samples, bays, pieces, runAt, tOf, outside } from "./bowl.js";
 import { K, shell, cards, tools, inward, outward, along, back, add, sub, norm, lerp, dist, mix, clamp, UP, DOWN } from "./kit.js";
 import { signUV, aspect, SIGN } from "./signs.js";
 import { grey, scale } from "./dye.js";
@@ -49,7 +49,7 @@ export function createSite(pal, seed = 1) {
   const use = (m, o) => (Array.isArray(m[0]) ? B.use(m[0], m[1], o ? { ...m[2], ...o } : m[2]) : B.use(m, K.paint, o));
   const P = {
     conc: [grey(0.32, 0.04), K.concrete], concD: [grey(0.18, 0.03), K.concrete], concL: [grey(0.44, 0.04), K.concrete],
-    floor: [grey(0.18, 0.03), K.floor], riser: [grey(0.25, 0.04), K.concrete],
+    floor: [grey(0.18, 0.03), K.floor], riser: [grey(0.2, 0.04), K.concrete],
     steel: [[0.08, 0.085, 0.095], K.steel], white: [[0.62, 0.62, 0.6], K.panel], dark: [[0.025, 0.026, 0.03], K.paint],
     alu: [[0.4, 0.41, 0.43], K.steel], soffit: [grey(0.3), K.soffit], clad: [grey(0.3), K.panel],
     ...pal,
@@ -111,18 +111,23 @@ export function createSite(pal, seed = 1) {
   };
   // A ribbon board along the bowl, the only face there.
   const ribbon = (t0, t1, d, z0, z1, { gain = 0.95, pick, game = true } = {}) => {
-    const h = z1 - z0;
-    for (const b of bays(t0, t1, d, h * 16)) {
-      const i = pick ? pick(ribbonI++) : ribbonI++;
-      const s = Math.min(1, b.w / (h * 16));
-      // The middle of each straight run shows the score.
-      if (game && !b.curved && b.n >= 2 && b.k === Math.floor(b.n / 2) && b.w > h * 12) {
-        // Held near its own shape, with plain wall either side.
-        const e = Math.max(0, (b.w - h * 16) / 2);
-        if (e > 0.05) { use(P.dark); wall(b.a, b.a + e, d, z0, z1); wall(b.b - e, b.b, d, z0, z1); }
-        arc(live, b.a + e, b.b - e, d, z0, z1, [0, 0, 1, 1], liveEx("ribbon")); continue;
+    const h = z1 - z0, full = h * 16;
+    const run = (a, b) => {
+      if (b - a < 0.05) return;
+      for (const s of bays(a, b, d, full)) {
+        const i = pick ? pick(ribbonI++) : ribbonI++, k = s.w / full;
+        // Short lengths show one third or two of a three-word panel.
+        if (k < 0.8) { const n = k < 0.5 ? 1 : 2; arc(signs, s.a, s.b, d, z0, z1, signUV("ribbon", i % 2 ? 3 : 0, 0, n / 3), ex(M.ribbon, gain, rnd()), s.a * 2); }
+        else arc(signs, s.a, s.b, d, z0, z1, signUV("ribbon", i), ex(M.ribbon, gain, rnd()), s.a * 2);
       }
-      arc(signs, b.a, b.b, d, z0, z1, signUV("ribbon", s < 0.6 ? 0 : i, 0, s < 0.6 ? s : 1), ex(M.ribbon, gain, rnd()), b.a * 2);
+    };
+    for (const p of pieces(t0, t1)) {
+      // The middle of each straight run shows the score.
+      if (game && !p.curved && p.len > full * 1.5) {
+        const m = (p.a + p.b) / 2;
+        arc(live, m - full / 2, m + full / 2, d, z0, z1, [0, 0, 1, 1], liveEx("ribbon"));
+        run(p.a, m - full / 2); run(m + full / 2, p.b);
+      } else run(p.a, p.b);
     }
   };
   const rail = (a, b, h = 1.1, style = 0, off = 0, tone = P.railTone ?? (style === 1 ? 1 : 0.3)) => {
@@ -235,7 +240,7 @@ export function createSite(pal, seed = 1) {
             for (const [x, y, dir] of [[a, Math.min(b, s.a + gap), 1], [Math.max(a, s.b - gap), b, -1]]) {
               if (y - x < 0.05 || r === r0) continue;
               const e = dir > 0 ? y : x;
-              B.use(grey(0.17, 0.03), K.aisle);
+              B.use(grey(0.12, 0.03), K.aisle);
               strip(x, y, d - Tr.run / 2, z - Tr.rise / 2, d, z - Tr.rise / 2, { v0: 0, v1: 1 });
               use(P.riser); strip(x, y, d - Tr.run / 2, z - Tr.rise, d - Tr.run / 2, z - Tr.rise / 2, { ao: [0.6, 1] });
               sideBox(e, dir, d - Tr.run / 2, d, z - Tr.rise, z - Tr.rise / 2);
@@ -251,7 +256,7 @@ export function createSite(pal, seed = 1) {
             if (r === r0 || r === detail) { use(P.riser); strip(a, b, d, z - Tr.rise, d, lo, { ao: [0.6, 1] }); }
             if (r1 === s.rows) { use(P.riser); strip(a, b, dE, hi, dE, Tr.z(r1), { ao: [0.6, 1] }); }
             if (Bq - A > 0.3) { B.use(col, K.seat); strip(A, Bq, d, lo, dE, hi, { v0: r, v1: r1 }); }
-            for (const [x, y] of [[a, Math.min(b, A)], [Math.max(a, Bq), b]]) if (y - x > 0.02) { B.use(grey(0.14, 0.03), K.floor); strip(x, y, d, lo, dE, hi, { v0: d, v1: dE }); }
+            for (const [x, y] of [[a, Math.min(b, A)], [Math.max(a, Bq), b]]) if (y - x > 0.02) { B.use(grey(0.1, 0.03), K.floor); strip(x, y, d, lo, dE, hi, { v0: d, v1: dE }); }
           }
           for (let q = r; q < r1; q++) {
             const dq = Tr.d(q), gq = grow((s.a + s.b) / 2, dq), gq2 = 0.7 / gq;
@@ -435,6 +440,10 @@ export function createSite(pal, seed = 1) {
     if (front === "ribbon") {
       use(lipM); strip(t0, t1, fd + 0.8, zb - 0.7, fd, zb);
       band(t0, t1, fd, zb, zt, 0.22, 0.12, (a, b, d, z0, z1) => ribbon(a, b, d, z0, z1, ribbonO), fascia);
+    } else if (front === "slim") {
+      use(lipM); strip(t0, t1, fd + 0.8, zb - 0.7, fd, zb); strip(t0, t1, fd, zb, fd, zb + 0.4);
+      use(fascia); strip(t0, t1, fd, zb + 0.4, fd, zt - 1.7, { v0: zb, v1: zt });
+      band(t0, t1, fd, zt - 1.7, zt, 0.15, 0.1, (a, b, d, z0, z1) => ribbon(a, b, d, z0, z1, ribbonO), P.dark);
     } else {
       use(lipM); strip(t0, t1, fd + 0.8, zb - 0.7, fd, zb); strip(t0, t1, fd, zb, fd, zb + 0.5);
       use(fascia); strip(t0, t1, fd, zb + 0.5, fd, zt, { v0: zb, v1: zt });

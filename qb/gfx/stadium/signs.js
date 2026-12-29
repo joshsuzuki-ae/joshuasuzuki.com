@@ -59,7 +59,7 @@ function paint(cv, theme, look = {}) {
   const g = cv.getContext("2d"), c = colorsOf(theme), seed = look.seed || 1, rnd = dice(seed * 7 + 3);
   const { fill, grad, text, poly, chev } = brush(g);
   const { P, Q, A, hi, deep, mid, home, away } = c;
-  const on = onColor(P), onQ = onColor(Q), style = look.style || 0;
+  const on = onColor(P), style = look.style || 0;
   const ads = ADS.map((_, i) => ADS[(i + seed) % ADS.length]);
   const cheers = CHEERS.map((_, i) => CHEERS[(i * 3 + seed) % CHEERS.length]);
   const each = (name, fn) => { for (let i = 0; i < count(name); i++) { const [x, y, w, h] = box(name, i); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x, y); fn(w, h, i); g.restore(); } };
@@ -90,8 +90,9 @@ function paint(cv, theme, look = {}) {
       fill(INK, 0, 0, w, h); fill(P, 0, 0, 360, h); fill(A, w - 360, 0, 360, h); fill(hi, 360, 0, 8, h); fill(hi, w - 368, 0, 8, h);
       text(home, 180, h / 2, 44, on, { max: 320 }); text("GAMEDAY", w / 2, h / 2, 44, hi, { max: 260, track: 6 }); text(away, w - 180, h / 2, 44, onColor(A), { max: 320 });
     } else {
-      fill(luminance(Q) < 0.05 ? hi : Q, 0, 0, w, h);
-      const fg = luminance(Q) < 0.05 ? onColor(hi) : onQ;
+      const bg = tint(luminance(Q) < 0.05 ? hi : Q, INK, 0.18);
+      fill(bg, 0, 0, w, h);
+      const fg = onColor(bg);
       for (let j = 0; j < 6; j++) { chev(30 + j * 36, h / 2, 20, fg); chev(w - 30 - j * 36, h / 2, 20, fg, -1); }
       text(cheers[1], w / 2, h / 2, 48, fg, { max: 480, track: 6 });
     }

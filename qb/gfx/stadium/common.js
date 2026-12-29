@@ -120,6 +120,8 @@ export function boardWing(S, R, s, { turn = 0.3, h = 16, name = "wing", i = 0, d
   const G = R.F.turn(s * (R.x1 + gap), R.y + back, -s * turn), w = h * aspect(name);
   const cx = s * (w / 2 + lip), zc = SCREEN.z + dz;
   const box = S.housing(G, cx, 0, thick, zc - h / 2, h, [[w, S.sign(G, name, i + (s > 0 ? 1 : 0), mode)]], { lip, deep: 0.3, body });
+  // Closes the wedge between the two housings.
+  S.use(S.P.dark); G.box(-s * 2.5, s * 0.5, 1.2, thick - 0.5, box.z0 + 0.3, box.z1 - 0.3);
   return { G, ...box, out: s * (w + 2 * lip), w };
 }
 
@@ -291,7 +293,7 @@ export function scenery(S, kind, toward = PI / 2, { water = false } = {}) {
 export function stays(S, foot, tip, to, { m = S.P.white, r = 1 } = {}) {
   S.use(m); S.B.bar(foot, tip, r, 10, r * 0.35);
   S.use(S.P.alu);
-  for (const p of to) S.B.bar(add(tip, [0, 0, -2]), p, 0.09, 4);
+  for (const p of to) S.B.bar(add(tip, [0, 0, -2]), p, 0.13, 4);
 }
 
 export { EAST, NORTH, WEST, SOUTH, UP, lerp, scale };
@@ -378,4 +380,29 @@ export function hood(S, F, half, y0, y1, z, { rise = 4, droop = 0, m = S.P.white
   S.use(edge); S.B.sheet([lo[0], hi[0]], F.H(0, -1));
   for (const [k, s] of [[0, -1], [n, 1]]) { S.use(m); S.B.sheet([lo.map((r) => r[k]), hi.map((r) => r[k])], F.H(s, 0)); }
   return (x, v = 0) => zf(x / half, v);
+}
+
+// A smooth path through control points.
+export function curve(pts, n = 6) {
+  const out = [], P = (i) => pts[clamp(i, 0, pts.length - 1)];
+  for (let i = 0; i + 1 < pts.length; i++) for (let k = 0; k < n; k++) {
+    const u = k / n, a = P(i - 1), b = P(i), c = P(i + 1), d = P(i + 2);
+    out.push([0, 1, 2].map((j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * u + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * u * u + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * u * u * u)));
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+// A band along the bowl whose depth and height vary: f(t) -> [d, z].
+// `prof` lists [dd, dz, material] corners of its section, going up the front.
+export function sweepAlong(S, t0, t1, f, prof, n = Math.max(2, Math.ceil((t1 - t0) / 3))) {
+  const ts = Array.from({ length: n + 1 }, (_, k) => mix(t0, t1, k / n)), base = ts.map(f);
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const [d0, z0, m] = prof[i], [d1, z1] = prof[i + 1];
+    if (m) S.use(m);
+    const nd = -(z1 - z0), nz = d1 - d0;
+    const row = (dd, dz) => ts.map((t, k) => at(t, base[k][0] + dd, base[k][1] + dz));
+    S.B.sheet([row(d0, z0), row(d1, z1)], (j, k) => { const o = outward(ts[k]); return [o[0] * nd, o[1] * nd, nz]; });
+  }
+  return ts;
 }

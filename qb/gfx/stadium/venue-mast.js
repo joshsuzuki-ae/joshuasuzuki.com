@@ -4,7 +4,7 @@
 import { PERIMETER, at, from, EAST, NORTH, WEST, SOUTH, bays, grow } from "./bowl.js";
 import { K, mix, smooth } from "./kit.js";
 import { tier, scale } from "./parts.js";
-import { sideSpan, endSpan, endT, WOOD, MEMBRANE, lowerBowl, walk, deckOver, plaza, speakerTower, boardWing, plinth, bezel, crest, blade, crown, hangBanks, flagRow, scenery, stays, bannerRow, parapet, terrace, sweptRim, cornerTower } from "./common.js";
+import { sideSpan, endSpan, endT, WOOD, MEMBRANE, lowerBowl, walk, deckOver, plaza, speakerTower, boardWing, plinth, bezel, crest, blade, crown, hangBanks, flagRow, scenery, stays, bannerRow, parapet, terrace, sweptRim } from "./common.js";
 
 export const sceneryKind = "hills";
 const WHITE = [[0.62, 0.62, 0.6], K.panel];
@@ -17,9 +17,9 @@ export function build(S, v) {
   const { cD, z } = lowerBowl(S, { tunnel: { style: "chamfer", body: [[0.46, 0.45, 0.42], K.concrete] }, wall: { cap: WHITE, railStyle: 2 } });
   // Club suites all the way round, a second floor along the sides.
   const z0 = S.suites(0, PERIMETER, cD, z, { floors: 1, fh: 4.2, lip: 1.8, slab: WHITE, ceil: WOOD, people: true });
-  const reach = 60;
+  const reach = 62;
   const club = (a, b) => {
-    const top = S.suites(a, b, cD, z0, { floors: 1, fh: 4.0, lip: 1.8, slab: WHITE, ceil: WOOD, people: true, accent: P.trim });
+    const top = S.suites(a, b, cD, z0, { floors: 2, fh: 3.8, lip: 1.8, slab: WHITE, ceil: WOOD, people: true, accent: P.trim });
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(SILVER); T.sideBox(t, dir, cD, cD + 4, z0, top); }
     return top;
   };
@@ -30,11 +30,11 @@ export function build(S, v) {
   {
     const z1 = club(e0, e1), meet = cD + 3;
     use(P.floor); T.deck(e0, e1, cD, meet, z1);
-    const C = deckOver(z1, meet, { d0: 27, rows: 11, rise: 0.58, clear: 1.0 });
+    const C = deckOver(z1, meet, { d0: 27, rows: 10, rise: 0.58, clear: 1.0 });
     S.upperDeck(C, e0, e1, { meet, base: z1, lipM: P.trim, cheek: WHITE, soffit: WOOD, backH: 0, portals: 3, portalRow: 2, flankM: SILVER, club: (s) => !s.curved });
     const td = C.dEnd + 2.5, zc = walk(S, C, e0, e1, td);
     const [t0, t1] = sideSpan(EAST, 14);
-    const z2 = S.suites(t0, t1, td, zc, { floors: 4, fh: 4.0, lip: 1.3, slab: WHITE, accent: P.trim, ceil: WOOD, people: true, bay: 10 });
+    const z2 = S.suites(t0, t1, td, zc, { floors: 3, fh: 4.2, lip: 1.3, slab: WHITE, accent: P.trim, ceil: WOOD, people: true, bay: 10 });
     // Piers every few bays break up the tower.
     bays(t0, t1, td, 25).forEach((b, i) => {
       if (!i) return;
@@ -78,14 +78,14 @@ export function build(S, v) {
   {
     const z2 = club(w0, w1), meet = cD + 3.5;
     use(P.floor); T.deck(w0, w1, cD, meet, z2);
-    const U = deckOver(z2, meet, { d0: 26, rows: 30, rise: 0.62, clear: 1.2 });
+    const U = deckOver(z2, meet, { d0: 26.5, rows: 28, rise: 0.62, clear: 1.0 });
     west = U;
     const hl = (w1 - w0) / 2;
-    const D = S.upperDeck(U, w0, w1, { meet, base: z2, lipM: P.trim, cheek: WHITE, soffit: WOOD, flankM: SILVER, backH: 0, w: 12, portals: 3, rowsAt: (t) => mix(30, 16, smooth(0.45, 1, Math.abs(t - WEST) / hl)), tint: (s) => (s.k % 2 ? P.seat2 : null) });
+    const D = S.upperDeck(U, w0, w1, { meet, base: z2, lipM: P.trim, cheek: WHITE, soffit: WOOD, flankM: SILVER, backH: 0, w: 12, portals: 3, rowsAt: (t) => mix(28, 16, smooth(0.45, 1, Math.abs(t - WEST) / hl)), tint: (s) => (s.k % 2 ? P.seat2 : null) });
     const rim = sweptRim(S, U, D.secs, { h: 3.6, m: finned, cap: WHITE, stripe: P.trim2 });
-    for (const s of D.secs) if (s.rows < 30) { const t = (s.a + s.b) / 2; S.flag(at(t, rim.dAt(t) + 0.3, rim.zAt(t)), { pole: 7 }); }
+    for (const s of D.secs) if (s.rows < 28) { const t = (s.a + s.b) / 2; S.flag(at(t, rim.dAt(t) + 0.3, rim.zAt(t)), { pole: 7 }); }
     // A light pergola of curved fins over the middle, open to the sky.
-    const full = D.secs.filter((s) => s.rows === 30), p0 = full[0].a, p1 = full[full.length - 1].b, dE = U.dEnd, zE = U.zEnd + 3.6;
+    const full = D.secs.filter((s) => s.rows === 28), p0 = full[0].a, p1 = full[full.length - 1].b, dE = U.dEnd, zE = U.zEnd + 3.6;
     const bs = bays(p0, p1, dE, 9);
     use(WHITE);
     for (const t of [...bs.map((b) => b.a), p1]) B.tube([at(t, dE + 1, zE - 6), at(t, dE + 1, zE + 5), at(t, dE - 2, zE + 9), at(t, dE - 12, zE + 11)], (u) => 0.7 - 0.4 * u, 6);
@@ -112,19 +112,19 @@ export function build(S, v) {
       W.G.box(W.x0, W.x1, 0.6, 4.5, W.z1, E.z1 - 1, { bot: false });
       speakerTower(S, W.G, W.out, W.out + s * 4.2, 0.5, E.z0, E.z1 - 4, { body: WHITE });
       blade(S, W.G, 0, E.z1 + 3.4, W.out + s * 6, E.z1 - 2.5, -0.4, 5, { m: WHITE, t0: 1.8 });
+      use(P.trim); W.G.slab([[W.out + s * 4.4, z1], [W.out + s * 6.4, z1], [W.out + s * 7.5, E.z1 - 1], [W.out + s * 4.6, E.z1 - 3]], 1.5, 5.5, { rear: true });
       use(P.accent); W.G.box(W.x0, W.x1, -0.3, 0.2, W.z0 - 0.5, W.z0);
       use(P.steel); W.G.bar([W.out * 0.8, 3, z1], [W.out * 0.8, 3, E.z0], 0.7, 8);
       // Leaning mast and stays.
-      const tip = F.P(s * 30, 10, E.z1 + 18);
-      stays(S, F.P(s * 24, 9, z1), tip, [3, 10, 17].map((x) => F.P(s * x, 3, E.z1)).concat([W.G.P(W.out, 3, E.z1 - 2)]), { m: WHITE, r: 1.2 });
+      const tip = F.P(s * 31, 9, E.z1 + 22);
+      stays(S, F.P(s * 23, 8, z1), tip, [2, 8, 14, 20].map((x) => F.P(s * x, 3, E.z1)).concat([W.G.P(W.out, 3, E.z1 - 2), W.G.P(W.out * 0.5, 3, E.z1)]), { m: WHITE, r: 1.6 });
+      use(P.trim); B.bar(F.P(s * 30.2, 8.9, E.z1 + 17), F.P(s * 30.6, 8.95, E.z1 + 19.5), 0.95, 10, 0.85);
     }
     crown(S, R, cr.z1, { half: 17, m: WHITE, cap: P.trim, h: 2.6 });
     // Towers closing the decks, and terraces of seats behind the wings.
-    for (const [t, s] of [[a, 1], [b, -1]]) cornerTower(S, t + (s * 5.5) / grow(t, 38), 38, z1, { half: 5, floors: 3, top: "mural", i: s > 0 ? 0 : 1, body: [P.trimD[0], K.panel], band: WHITE, flags: 3 });
-    for (const [g0, g1] of [[a + 4, endT(c, -28, 50)], [endT(c, 28, 50), b - 4]]) {
-      if (g1 - g0 < 2) continue;
-      const { G, rim } = terrace(S, g0, g1, z1, { d0: 50, lift: 8, rows: 16, front: finned, cheek: WHITE, back: finned, cap: WHITE });
-      bannerRow(S, g0, g1, G.dEnd + 0.3, rim, 3, { h: 7 });
+    for (const [g0, g1] of [[a + 0.2, endT(c, -26, 48)], [endT(c, 26, 48), b - 0.2]]) {
+      const { G, rim } = terrace(S, g0, g1, z1, { d0: 48, lift: 10, rows: 18, front: finned, cheek: WHITE, back: finned, cap: WHITE });
+      bannerRow(S, g0, g1, G.dEnd + 0.3, rim, 4, { h: 7 });
     }
     // Low planted backdrop behind the board.
     const q0 = endT(c, -30, 58), q1 = endT(c, 30, 58);
