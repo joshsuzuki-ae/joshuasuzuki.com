@@ -31,6 +31,7 @@ export const SHOTS = {
   throw: { cam: "game", t: 3.4 },
   eyes: { cam: "eyes", t: 1.5 },
   close: { cam: "game", t: 1.2, fixed: [24, 55.5, 2.4, 30, 64, 0.9, 45] },
+  stands: { cam: "game", t: 1.2, fixed: [4, 84, 3.2, 2, 128, 5, 30] },
   vision: { cam: "game", t: 1.5, vision: true },
 };
 export const SETTLE = 24;
@@ -38,12 +39,12 @@ export const SETTLE = 24;
 // `world` follows createWorld in qb/gfx/render/world.js. Optional extras:
 //   async sync()   resolves when the GPU has finished the queued work
 //   image()        may return a promise of a data URL
-export function createDriver(world, canvas, { game, sc, read, theme }, { width, height, ratio = 1, cam = "game", vision = false } = {}) {
+export function createDriver(world, canvas, { game, sc, read, theme }, { width, height, ratio = 1, supersample = 1, cam = "game", vision = false } = {}) {
   const camera = world.camera({ near: 0.06 });
   let gameCam, eyeCam, classic;
   let mode = cam, useVision = vision, fixed = null;
   let s, now = 0, acc = 0, wait = 0, deadFor = 0, thrown = false, cut = true, mem = new Map(), drawn = null;
-  let lastCost = 0;
+  let lastCost = 0, pan = null;
 
   function restart() {
     s = createSnap({ ...snapSetup(game, sc), playClock: 20 });
@@ -91,6 +92,10 @@ export function createDriver(world, canvas, { game, sc, read, theme }, { width, 
       camera.updateProjectionMatrix();
       focus = [classic.lx, classic.ly];
     } else focus = gameCam.update(camera, s, { aspect, dt, cut, lead });
+    if (pan) {
+      eyes = undefined; eyesUp = 0;
+      fixed = [pan[0] + pan[7], pan[1], pan[2], pan[3] + pan[7], pan[4], pan[5], pan[6]];
+    }
     if (fixed) {
       eyes = undefined; eyesUp = 0;
       camera.up.set(0, 0, 1);
@@ -106,7 +111,7 @@ export function createDriver(world, canvas, { game, sc, read, theme }, { width, 
     const v = useVision && mode !== "eyes" && (s.phase === "live" || s.phase === "air") ? visionFor(s, KNOBS) : null;
     const tgt = s.byId[read.id];
     const releaseIn = !thrown && s.phase === "live" ? { t: Math.max(0, read.idealT - s.t - lead), aim: Math.atan2(tgt.y - s.qb.y, tgt.x - s.qb.x) } : null;
-    const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes", releaseIn, blind, nearPx: 70 };
+    const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes", releaseIn, blind, nearPx: 70 * (supersample || 1) };
     const t0 = performance.now();
     drawn = world.draw(f, camera);
     lastCost = performance.now() - t0;
@@ -121,13 +126,13 @@ export function createDriver(world, canvas, { game, sc, read, theme }, { width, 
     frame(0, true);
     let i = 0;
     while ((s.phase === "presnap" || s.t < t - 1e-6) && s.phase !== "dead") {
-      frame(DT * 2, true);
+      frame(s.phase !== "presnap" && s.t > t - DT * 2.5 ? DT : DT * 2, true);
       if (++i % 30 === 0) await pause();
     }
   }
   function aim(spec) {
     const sh = typeof spec === "string" ? SHOTS[spec] : spec;
-    mode = sh.cam || "game"; useVision = !!sh.vision; fixed = sh.fixed || null;
+    mode = sh.cam || "game"; useVision = !!sh.vision; fixed = sh.fixed || null; pan = null;
     restart();
     return sh;
   }
@@ -150,11 +155,38 @@ export function createDriver(world, canvas, { game, sc, read, theme }, { width, 
       const t0 = performance.now();
       for (let i = 0; i < settle; i++) {
         frame(DT);
-        if (each || i % 6 === 5) { await sync(); await pause(); }
+        if (i < settle - 1 && (each || i % 6 === 5)) { await sync(); await pause(); }
       }
       const img = await api.image(type);
       await sync();
-      return { img, ms: performance.now() - t0, stats: world.stats(), cam: [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov].map((v) => +v.toFixed(3)), t: s.t };
+      const tally = world.tally ? await world.tally(camera) : undefined;
+      return { tally, img, ms: performance.now() - t0, stats: world.stats(), cam: [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov].map((v) => +v.toFixed(3)), t: s.t };
+    },
+    // `count` consecutive 60 Hz frames following a settled shot.
+    async clip(spec, { settle = SETTLE, count = 60, type = "image/jpeg" } = {}, each) {
+      const sh = aim(spec);
+      await seek(sh.t - settle * DT);
+      for (let i = 0; i < settle; i++) { frame(DT); if (i % 6 === 5) await sync(); }
+      for (let i = 0; i < count; i++) {
+        frame(DT);
+        const img = await api.image(type, 0.92);
+        await sync();
+        await each(img, i);
+      }
+    },
+    // The frozen scene under a camera sliding sideways at `speed` yards a frame.
+    async pan(spec, { settle = SETTLE, count = 16, speed = 0.05, type = "image/png" } = {}, each) {
+      const sh = aim(spec);
+      await seek(sh.t);
+      const e = camera.matrixWorld.elements;
+      pan = sh.fixed ? [...sh.fixed] : [e[12], e[13], e[14], e[12] - e[8] * 10, e[13] - e[9] * 10, e[14] - e[10] * 10, camera.fov];
+      pan[7] = -speed * settle;
+      for (let i = 0; i < settle + count; i++) {
+        pan[7] = speed * (i - settle);
+        frame(0);
+        if (i >= settle) { const img = await api.image(type); await sync(); await each(img, i - settle); }
+        else if (i % 6 === 5) await sync();
+      }
     },
     // Times `frames` rendered frames of live play. `mode`: "throughput"
     // queues frames and waits once; "serial" waits for each.
