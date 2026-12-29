@@ -151,6 +151,7 @@ export function buildStadium({ home, second }) {
   const S = signs().uv;
   const rnd = dice(77);
   const seats = [];
+  const screens = [];
   const grey = (v, w = 0) => [v * (1 + w), v, v * (1 - w)];
   const conc = grey(0.36, 0.05), concD = grey(0.2, 0.04), concL = grey(0.46, 0.05);
   const steel = [0.075, 0.08, 0.09], white = [0.62, 0.62, 0.6], dark = [0.025, 0.026, 0.03], alu = [0.4, 0.41, 0.43];
@@ -579,6 +580,7 @@ export function buildStadium({ home, second }) {
     F.box(-W - 1.0, W + 1.0, 1.4, 2.2, z1, z1 + 1.0); F.box(-W - 1.0, W + 1.0, 1.4, 2.2, z0 - 1.2, z0);
     F.box(-W - 1.0, -W, 1.4, 2.2, z0, z1); F.box(W, W + 1.0, 1.4, 2.2, z0, z1);
     F.card(lit, -W, W, 2.15, z0, z1, S.screen[gi], [1, 0, 0, 0]);
+    screens.push({ at: [...F.P(0, 2.15, z0 + H / 2)], w: W * 2, h: H });
     B.use(gold, panel, 0.35); F.box(-W - 1.05, W + 1.05, 1.34, 1.6, z1 + 0.75, z1 + 1.0); F.box(-W - 1.05, W + 1.05, 1.34, 1.6, z0 - 1.2, z0 - 0.95);
     // Angled wings with tapered crowns.
     for (const s of [-1, 1]) {
@@ -631,5 +633,5 @@ export function buildStadium({ home, second }) {
       seats.push({ x: p[0], y: p[1], z: pz, yaw: end > 0 ? -Math.PI / 2 : Math.PI / 2, sky: 1, section: 95 + gi, upper: false, row: 0 });
     }
   });
-  return { B, lit, matte, rails, glass, seats };
+  return { B, lit, matte, rails, glass, seats, screens };
 }
