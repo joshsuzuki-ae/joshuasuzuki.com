@@ -3,7 +3,7 @@
 // motors on the trunks steer the fall; gravity and contact finish it.
 import { tipped, leftOf, upOf, fwdOf, SIDES, B as BONE } from "../../rig.js";
 import { add, sub, mul, madd, dot, cross, len, norm, reject, mix, dir, flat, clamp, lerp, ramp, wrap, sat, qm, qi, qa, qrot, slerp, yawOf } from "../../math.js";
-import { PEL, HL, CH, SL, HEAD, EL, WL, KL, AL, NP, TRUNK, UPPER } from "./solver.js";
+import { PEL, HL, CH, SL, HEAD, EL, WL, KL, AL, NP, N, TRUNK, UPPER } from "./solver.js";
 import { get } from "./man.js";
 import { createPair, advance } from "./pair.js";
 
@@ -32,7 +32,7 @@ export function tackleContact(spec, mode) {
   const back = ar > 1.5, relEnd = Math.sign(rel || 1) * (back ? Math.max(ar, Math.PI - 0.45) : Math.min(ar, 0.5));
   const fit = A.g.front * A.s + B.g.front * B.s + 0.06;
 
-  const travel = clamp(0.35 + 0.09 * Math.max(0, dot(vC, D)) + 0.03 * close, 0.4, 1.05), tau = 0.3;
+  const travel = clamp(0.32 + 0.075 * Math.max(0, dot(vC, D)) + 0.03 * close, 0.4, 0.95), tau = 0.3;
   const mid0 = flat(mix(pa, pb, 0.5));
   const tHit = clamp((gap - fit) / Math.max(3.5, close), 0.03, 0.13);
   const t0 = tHit + 0.03, dur = 0.82 - 0.027 * close, land = t0 + dur;
@@ -48,6 +48,7 @@ export function tackleContact(spec, mode) {
   const tether = { a: B.o + CH, b: PEL, c: CH, t: 0.6, off: [0, 0, 0], om: 0, max: 40, react: 1 };
   W.grips.push(...grips, tether);
   const feet0 = men.map((M) => [M.at(AL), M.at(AL + 1)]), jit = men.map(() => [R(), R(), R()]);
+  S.turf = true;
   W.margin = 0.005; W.sepX = d[0]; W.sepY = d[1];
   let around = mul(d, -1);
   const q0c = B.chest, q0h = B.hip;
@@ -55,12 +56,12 @@ export function tackleContact(spec, mode) {
   const roll = (q, a) => qm(q, qa([0, 1, 0], -flank * a));
 
   return {
-    poses: S.poses, blendIn: 0, world: W,
+    poses: S.poses, blendIn: 0,
     step() {
       const t = S.t, warm = ramp(t, 0, 0.12), u = sat((t - t0) / dur);
       const f = 0.3 * u * u * (3 - 2 * u) + 0.7 * Math.pow(u, 1.5); // gains speed like a toppling body
       const hit = ramp(t, 0, tHit + 0.1), down = ramp(t, land - 0.1, land + 0.35), slack = ramp(t, land - 0.05, land + 0.3);
-      const bow = Math.sin(Math.PI * u);
+      const bow = Math.sin(Math.PI * u), calm = guide ? ramp(t, land, land + 0.45) : 0;
       W.maxPush = lerp(0.006, 0.016, ramp(t, 0, 0.2));
       W.air = lerp(0.1, 3, ramp(t, land + 0.2, land + 0.8));
       const C = madd(mid0, D, travel * (1 - Math.exp(-t / tau)));
@@ -121,6 +122,13 @@ export function tackleContact(spec, mode) {
           const pole = supine ? madd(hf, hl, sg * 0.3) : madd(hf, hl, sg * lerp(0.3, bent ? 1.6 : 0.5, slack));
           M.leg(T, i, mix(foot, air, off), norm(pole), 0.01);
           W.mus[M.o + KL + i] = W.mus[M.o + AL + i] = tone * lerp(k ? 14 : 12, 3, slack) * lerp(0.4, 1, warm);
+          if (calm > 0 && !supine) {
+            // Legs trail out behind the hips.
+            const rp = M.at(HL + i), ra = M.at(AL + i), along = norm(flat(sub(M.at(PEL), M.at(CH))));
+            const wish = madd(madd(rp, along, span * (bent ? 0.75 : 0.95)), flat(leftOf(M.hip)), sg * 0.2);
+            const pull = [(wish[0] - ra[0]) * 25 * calm, (wish[1] - ra[1]) * 25 * calm, 0];
+            M.push(AL + i, pull); M.push(KL + i, mul(pull, 0.6));
+          }
           const g = guide * (1 - off) * warm;
           M.drive(AL + i, (k ? 14 : 10) * g, 14 * g, 200, g);
           Object.assign(M.feet[i], { flat: (1 - off) * ramp(t, 0, 0.25), yaw: k ? yawB : yawA, pitch: 0.5 });
@@ -182,6 +190,9 @@ export function tackleContact(spec, mode) {
       }
       tether.off = mul(around, fit);
       tether.om = 6 * ramp(t, tHit, tHit + 0.15) * (1 - slack);
+      // On the ground the drive fades and the bodies settle under their weight.
+      for (let q = 0; q < N; q++) { W.mus[q] *= 1 - 0.9 * calm; W.om[q] *= 1 - 0.7 * calm; W.omZ[q] *= 1 - 0.7 * calm; }
+      S.limit = 1 - 0.7 * calm;
       advance(S);
     },
   };

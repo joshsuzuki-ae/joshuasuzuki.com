@@ -4,7 +4,7 @@ import { upright } from "../../rig.js";
 import { qa, qm, qrot, lerp, lerpA, clamp, smooth } from "../../math.js";
 
 // Ankle position for a foot whose ball point is planted at (x, y).
-export function ankleFor(x, y, yaw, pitch, k, lift = 0) {
+function ankleFor(x, y, yaw, pitch, k, lift = 0) {
   const o = qrot(qm(upright(yaw), qa([1, 0, 0], pitch)), [0, -0.0756 * k, 0.1513 * k]);
   return [x - o[0], y - o[1], 0.0294 * k - o[2] + lift];
 }
@@ -18,11 +18,11 @@ export function createGait(M, E) {
   for (const f of feet) if (f.phase < 0) f.z = 0;
   return {
     feet,
-    // home(i) -> [x, y]; vel of the body; opts { reach, dur, lift, yaw:[a,b], pitch:[a,b] }
+    // home(i) -> [x, y] for each foot; vel is the body's velocity.
     update(dt, home, vel, o) {
       const sp = Math.hypot(vel[0], vel[1]);
-      const dur = o.dur ?? clamp(0.24 - sp * 0.035, 0.13, 0.24);
-      const reach = o.reach ?? 0.13;
+      const dur = clamp(0.24 - sp * 0.035, 0.13, 0.24);
+      const reach = o.reach;
       let pick = null, worst = reach;
       const moving = feet.some((f) => f.phase >= 0);
       const homes = [home(0), home(1)];
@@ -31,15 +31,15 @@ export function createGait(M, E) {
         const h = homes[f.i], d = Math.hypot(h[0] - f.x, h[1] - f.y);
         if (d > worst) { worst = d; pick = f; }
       }
-      const lead = dur + (o.lead ?? clamp(0.13 - sp * 0.01, 0.07, 0.13));
-      if (pick && (!moving || worst > (o.urgent ?? 0.55))) Object.assign(pick, { phase: 0, from: [pick.x, pick.y], fromZ: 0, fromYaw: pick.yaw, dur });
+      const lead = dur + clamp(0.13 - sp * 0.01, 0.07, 0.13);
+      if (pick && (!moving || worst > o.urgent)) Object.assign(pick, { phase: 0, from: [pick.x, pick.y], fromZ: 0, fromYaw: pick.yaw, dur });
       for (const f of feet) {
         f.pitch += (o.pitch[f.i] - f.pitch) * Math.min(1, dt * 8);
         if (f.phase >= 0) {
           f.phase = Math.min(1, f.phase + dt / f.dur);
           const u = smooth(f.phase), a = [homes[f.i][0] + vel[0] * (lead - f.dur * f.phase), homes[f.i][1] + vel[1] * (lead - f.dur * f.phase)];
           f.x = lerp(f.from[0], a[0], u); f.y = lerp(f.from[1], a[1], u);
-          f.z = f.fromZ * (1 - u) + (o.lift ?? 0.09) * M.s * Math.sin(Math.PI * f.phase);
+          f.z = f.fromZ * (1 - u) + o.lift * M.s * Math.sin(Math.PI * f.phase);
           f.yaw = lerpA(f.fromYaw, o.yaw[f.i], u);
           if (f.phase >= 1) { f.phase = -1; f.z = 0; }
         }

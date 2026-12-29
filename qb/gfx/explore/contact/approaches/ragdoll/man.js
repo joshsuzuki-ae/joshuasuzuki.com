@@ -2,7 +2,7 @@
 import { B, BONES, SIDES, Pose, setLimb, upright, bodyFrame, handFrame, finish, leftOf, upOf, fwdOf, clipPose } from "../../rig.js";
 import { SHAPES, GIRTH } from "../../body.js";
 import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, qm, qi, qa, qrot, qbetween, qrv, rv, slerp, reject, clampLen } from "../../math.js";
-import { PEL, HL, HR, GUT, CH, SL, SR, ST, HEAD, EL, ER, WL, WR, KL, KR, AL, AR, NP, LOWER, UPPER, PARENT, TRUNK } from "./solver.js";
+import { PEL, HL, HR, GUT, CH, SL, SR, ST, HEAD, EL, WL, KL, KR, AL, AR, NP, LOWER, UPPER, PARENT, TRUNK } from "./solver.js";
 
 export const get = (X, i) => [X[i * 3], X[i * 3 + 1], X[i * 3 + 2]];
 export const put = (X, i, v) => { X[i * 3] = v[0]; X[i * 3 + 1] = v[1]; X[i * 3 + 2] = v[2]; };
@@ -15,8 +15,7 @@ const LOW_AT = [[0, 0, 0], HIP, mirror(HIP), [0, 0, 0.25]];
 const UP_AT = [[0, 0, 0], SH, mirror(SH), [0, SH[1] * 0.5, 0.3]];
 const RIDE = { hips: [HL, HR, 0.5], belly: [PEL, CH, 0.5], chest: [CH, SL, 0.25], pads: [SL, SR, 0.5], head: [HEAD, HEAD, 0] };
 const MASS = [0.1, 0.07, 0.07, 0.04, 0.12, 0.08, 0.08, 0.05, 0.06, 0.018, 0.018, 0.014, 0.014, 0.07, 0.07, 0.035, 0.035];
-// The shoulders sit slightly ahead of the chest base.
-
+// The shoulders sit slightly ahead of the chest base. UNTILT undoes that.
 const UNTILT = qa([1, 0, 0], -Math.atan2(SH[2], SH[1])), LOOSE = qa([1, 0, 0], 0.55);
 
 // Analytic two-bone solve: writes mid and end into X.
@@ -87,7 +86,7 @@ export class Man {
     const hr = this.radius("hips"), cr = this.radius("chest"), pr = this.radius("pads"), br = this.radius("belly");
     const gr = { [PEL]: hr + 0.02 * s, [HL]: hr + 0.02 * s, [HR]: hr + 0.02 * s, [CH]: Math.max(br, cr) + 0.06 * s, [SL]: pr + 0.05 * s, [SR]: pr + 0.05 * s, [HEAD]: 0.135 * s + 0.08 * s };
     for (let i = 0; i < 2; i++) { gr[EL + i] = this.radius("uarm_l") + 0.015; gr[WL + i] = this.radius("farm_l") + 0.03; gr[KL + i] = this.radius("thigh_l") + 0.01; gr[AL + i] = this.radius("shin_l") + 0.02 * s; }
-    this.gr0 = [];
+    this.gr0 = []; this.need = new Float64Array(9);
     for (let i = 0; i < NP; i++) { this.gr0[i] = gr[i] || 0; world.gr[o + i] = this.gr0[i]; world.fric[o + i] = 0.8; }
 
     // Colliders.
@@ -97,21 +96,21 @@ export class Man {
       let C;
       if (c.group === "core" || c.group === "head") {
         const [a, b, t] = RIDE[c.name], e = [o + a, o + b, t];
-        C = world.cap(k, c.group, e, e, c.r * s);
+        C = world.cap(k, e, e, c.r * s);
         C.rigid = true; C.mTot = this.mTot;
       } else if (c.seg) {
         const map = { [SIDES[c.side].arm.a]: SL + c.side, [SIDES[c.side].arm.b]: EL + c.side, [SIDES[c.side].arm.c]: WL + c.side, [SIDES[c.side].leg.a]: HL + c.side, [SIDES[c.side].leg.b]: KL + c.side, [SIDES[c.side].leg.c]: AL + c.side };
         const a = o + map[c.bone], b = o + map[c.bone2];
-        C = world.cap(k, c.group, [a, b, c.u], [a, b, c.v], c.r * s); C.rep = b;
+        C = world.cap(k, [a, b, c.u], [a, b, c.v], c.r * s); C.rep = b;
       } else {
         const a = o + AL + c.side;
-        C = world.cap(k, "foot", [a, a, 0], [a, a, 0], c.r * s);
+        C = world.cap(k, [a, a, 0], [a, a, 0], c.r * s);
       }
       C.src = c; this.caps.push(C);
     }
     // Output-only dressing.
     this.hands = [0, 1].map(() => ({ f: null, n: null, mix: 0, q: null }));
-    this.feet = [0, 1].map(() => ({ yaw: 0, pitch: 0, flat: 1, q: null }));
+    this.feet = [0, 1].map(() => ({ yaw: 0, pitch: 0, flat: 1 }));
     this.headLook = null; this.headMix = 0; this.relHead = [0, 0, 0, 1];
     this.pole = [null, null, null, null];
     this.socket = null; this.yaw = 0;
@@ -160,14 +159,29 @@ export class Man {
   muscle(i, om) { this.W.mus[this.o + i] = PARENT[i] < 0 ? 0 : om; }
   push(i, a) { const j = (this.o + i) * 3, F = this.W.force; F[j] += a[0]; F[j + 1] += a[1]; F[j + 2] += a[2]; }
 
-  // Refit rigid colliders to the current pose.
-  refit() {
-    const X = this.W.x, P = this.pose;
-    for (const C of this.caps) {
+  // Refit rigid colliders to the current pose. With `turf`, the trunk's
+  // ground clearance follows the way the body is turned.
+  refit(turf) {
+    const X = this.W.x, P = this.pose, o = this.o, need = this.need;
+    if (turf) need.fill(0);
+    for (let c = 0; c < this.caps.length; c++) {
+      const C = this.caps[c];
       if (C.src.seg) continue;
       const e = C.ea, b0 = mix(get(X, e[0]), get(X, e[1]), e[2]);
       C.offA = sub(P.at(C.src.bone, C.src.a), b0); C.offB = sub(P.at(C.src.bone, C.src.b), b0);
+      if (!turf || c > 4) continue;
+      // Capsule ends run from the right side to the left.
+      for (let end = 0; end < 2; end++) {
+        const low = b0[2] + (end ? C.offB : C.offA)[2] - C.r, r = 1 - end;
+        const put1 = (i, slack) => { need[i] = Math.max(need[i], X[(o + i) * 3 + 2] - low + 0.01 - slack); };
+        if (c === 0) { put1(HL + r, 0); put1(PEL, 0.02); }
+        else if (c === 1) { put1(HL + r, 0.05); put1(CH, 0.03); }
+        else if (c === 2) { put1(CH, 0.02); put1(SL + r, 0.03); }
+        else if (c === 3) put1(SL + r, 0);
+        else put1(HEAD, 0);
+      }
     }
+    if (turf) for (let i = 0; i <= HEAD; i++) if (this.gr0[i]) this.W.gr[o + i] = clamp(need[i], this.gr0[i] * 0.85, this.gr0[i] + 0.15);
   }
 
   write() {
