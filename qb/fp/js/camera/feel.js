@@ -257,6 +257,7 @@ export function createFeel() {
     at: 0,
     rest: null,
     hand: null,
+    fall: null,
   };
 }
 
@@ -275,6 +276,7 @@ function rest(f, view) {
   f.held = null;
   f.since = 0;
   f.rest = null;
+  f.fall = null;
   f.close = null;
   f.least = 0;
 }
@@ -463,7 +465,8 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
     f.ox = cut ? 0 : view.x - g.x;
     f.oy = cut ? 0 : view.y - g.y;
     f.gap = Math.hypot(f.ox, f.oy);
-    if (f.gap > 3 || f.gap < 1e-3) f.ox = f.oy = f.gap = 0;
+    // (Within 0.2 yd the world has carried the camera on already.)
+    if (f.gap > 3 || f.gap <= 0.2) f.ox = f.oy = f.gap = 0;
     f.close = f.gap > 0 ? settleFrom(1, 0, 0, 0.6 + 0.5 * f.gap) : null;
     f.ez = rawZ;
     f.over = 0;
@@ -659,6 +662,68 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
   return true;
 }
 
+// ------------------------------------------------------------ brought down on the run
+
+// Tackled on a scramble, he has under half a second before the replay. The
+// view takes the hit at once and is nearly settled by the cut: one move of
+// `time` seconds that turns `turn`, tips down `tip` and leans `lean` radians
+// away from the man who hit him. Slides and runs out of bounds stay with
+// view.js.
+export const FALL = Object.freeze({ time: 0.55, turn: 0.14, tip: 0.17, lean: 0.12, lowest: 0.45 });
+
+function fall(f, view, s, ctx, g, dt, cut, kit) {
+  const r = s.result;
+  if (s.phase !== "dead" || !r || r.kind !== "scramble" || r.td || r.oob || !r.by) return false;
+  const begin = !f.free || f.what !== "fall" || cut;
+  const ez = ctx.eye ? Math.max(FALL.lowest, ctx.eye[2]) : begin ? g.z : f.high.raw;
+  if (begin) {
+    const calm = ctx.calm ? 0.4 : 1;
+    const by = s.byId ? s.byId[r.by] : null;
+    const yaw = cut ? g.yaw : view.yaw;
+    const tip = cut ? g.pitch : view.pitch;
+    // 1 for a tackler on his right, -1 on his left. Hit square on, he goes
+    // toward the middle of the field.
+    const off = by ? wrap(Math.atan2(by.y - g.y, by.x - g.x) - yaw) : 0;
+    const side = Math.abs(off) < 0.15 ? (g.x > 80 / 3 ? 1 : -1) : off < 0 ? 1 : -1;
+    // (A positive roll leans him to his left.)
+    f.fall = { roll: cut ? 0 : view.roll, toYaw: yaw + side * FALL.turn * calm, toTip: Math.max(-0.6, tip - FALL.tip * calm), toRoll: side * FALL.lean * calm };
+    f.since = cut ? FALL.time : 0;
+    trackSet(f.yaw, cut ? f.fall.toYaw : yaw, cut ? 0 : clamp(kit.yawRate, -2, 2));
+    trackSet(f.tip, cut ? f.fall.toTip : tip);
+    trackSet(f.high, cut ? ez : view.z);
+    trackSet(f.lens, cut ? g.fov : view.fov);
+    if (!cut) {
+      const T2 = FALL.time * FALL.time;
+      f.yaw.a = ((f.fall.toYaw - yaw) * 12) / T2;
+      f.tip.a = ((f.fall.toTip - tip) * 12) / T2;
+      trackPlan(f.yaw, f.fall.toYaw, 0, FALL.time, 2);
+      trackPlan(f.tip, f.fall.toTip, 0, FALL.time, 1);
+      trackPlan(f.high, ez, 0, 0.3, 4);
+      trackPlan(f.lens, g.fov, 0, FALL.time, 10);
+    }
+  }
+  const F = f.fall;
+  if (!cut) {
+    f.since += dt;
+    trackTo(f.yaw, F.toYaw, 0, 9, dt, 1);
+    trackTo(f.tip, F.toTip, 0, 9, dt, 1);
+    trackTo(f.high, ez, 0, 22, dt, 5);
+    trackTo(f.lens, g.fov, 0, 6, dt, 10);
+  }
+  f.free = true;
+  f.what = "fall";
+  const was = view.yaw;
+  view.x = g.x;
+  view.y = g.y;
+  view.z = f.high.x;
+  view.yaw = f.yaw.x;
+  view.pitch = f.tip.x;
+  view.fov = f.lens.x;
+  view.roll = lerp(F.roll, F.toRoll, smooth(f.since / (FALL.time * 0.8)));
+  view.yawRate = cut || !(dt > 0) ? 0 : (view.yaw - was) / dt;
+  return true;
+}
+
 // ------------------------------------------------------------ the film camera in play
 
 // Once the ball is gone the film camera goes with it: `along` of the way
@@ -771,7 +836,7 @@ function chase(f, view, s, ctx, dt, cut, kit) {
     if ((dead || tail) && !f.rest && !begin) {
       // The play is over: pull up where the move was going.
       const T = CHASE.stop;
-      f.rest = { x: trackStop(f.fx, base.x + side, T, 0.5), y: trackStop(f.fy, gy, T, 0.5), tip: trackStop(f.tip, tip, T, 0.01), fov: trackStop(f.lens, fov, T, 0.5) };
+      f.rest = { x: trackStop(f.fx, base.x + side, T, 0.5), y: trackStop(f.fy, gy, T, 0.5), tip: trackStop(f.tip, tip, T, 0.01), fov: trackStop(f.lens, f.lens.x, T * 0.6, 0.5) };
     }
     if (f.rest) {
       trackTo(f.fx, f.rest.x, 0, CHASE.w, dt);
@@ -803,9 +868,10 @@ function chase(f, view, s, ctx, dt, cut, kit) {
 
 // When the replay opens on the moment the live film camera was watching,
 // the camera draws back from where it was over `time` seconds, longer for a
-// long way back (up to `most`). A replay camera at another height, as on an
-// upright phone, is another shot and is cut to.
-export const HAND = Object.freeze({ time: 0.9, most: 1.6, pace: 22, near: 0.25, level: 3 });
+// long way back (up to `most`, inside the 1.1 s the replay holds there). A
+// replay camera at another height, as on an upright phone, or further than
+// `far` yards off is another shot and is cut to.
+export const HAND = Object.freeze({ time: 0.9, most: 1, pace: 22, near: 0.25, level: 3, far: 18 });
 const HANDED = ["x", "y", "z", "pitch", "fov"];
 const smoother = (k) => {
   const c = clamp(k, 0, 1);
@@ -824,11 +890,12 @@ function handOn(f, view, dt) {
   if (h.fresh) {
     // (Measured on the first frame, once view.js has placed its camera.)
     for (const c of HANDED) h.off[c] = h.from[c] - view[c];
-    if (Math.abs(h.off.z) > HAND.level) {
+    const far = Math.hypot(h.off.x, h.off.y, h.off.z);
+    if (Math.abs(h.off.z) > HAND.level || far > HAND.far) {
       f.hand = null;
       return;
     }
-    h.T = clamp((1.875 * Math.hypot(h.off.x, h.off.y, h.off.z)) / HAND.pace, HAND.time, HAND.most);
+    h.T = clamp((1.875 * far) / HAND.pace, HAND.time, HAND.most);
     h.fresh = false;
   }
   h.t += dt;
@@ -878,7 +945,7 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   let done = false;
   if (!kit.aim && !kit.keep) {
     if (cut && f.free) done = true; // a held frame stays as it is
-    else done = sky ? chase(f, view, s, ctx, dt, cut, kit) : watch(f, view, s, ctx, g, dt, cut, kit);
+    else done = sky ? chase(f, view, s, ctx, dt, cut, kit) : watch(f, view, s, ctx, g, dt, cut, kit) || fall(f, view, s, ctx, g, dt, cut, kit);
   }
   if (!done && f.free) {
     f.free = false;
