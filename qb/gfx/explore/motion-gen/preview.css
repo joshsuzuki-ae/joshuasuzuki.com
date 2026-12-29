@@ -1,0 +1,12 @@
+html, body { margin: 0; height: 100%; background: #11151b; color: #e8ecf1; font: 13px/1.4 system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+header { display: flex; gap: 14px; align-items: center; padding: 8px 12px; }
+main { position: relative; flex: 1; min-height: 0; }
+canvas { width: 100%; height: 100%; display: block; }
+#labels { position: absolute; inset: 0; display: grid; pointer-events: none; }
+#labels div { border-right: 2px solid #11151b; }
+#labels span { display: inline-block; margin: 8px; padding: 3px 9px; background: rgba(10, 14, 20, 0.7); border-radius: 4px; font-size: 16px; font-weight: 600; }
+.bare header { display: none; }
+.bare.small #labels span { font-size: 12px; margin: 2px; padding: 1px 4px; }
+.bare.small #labels div { border-bottom: 2px solid #11151b; }
+@media (max-width: 600px) { header { flex-wrap: wrap; gap: 6px 10px; } #labels span { font-size: 11px; margin: 4px; } }

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'" />
+    <meta name="robots" content="noindex" />
+    <title>Generated motion preview</title>
+    <link rel="stylesheet" href="preview.css" />
+  </head>
+  <body>
+    <header>
+      <b>Generated motion</b>
+      <label>Clip <select id="clip"></select></label>
+      <label><input type="checkbox" id="slow" /> ¼ speed</label>
+      <span id="note">Loading. If nothing appears, add qb/gfx/characters/ as README.md describes.</span>
+    </header>
+    <main><canvas id="view"></canvas><div id="labels"></div></main>
+    <script type="module" src="preview.js"></script>
+  </body>
+</html>
