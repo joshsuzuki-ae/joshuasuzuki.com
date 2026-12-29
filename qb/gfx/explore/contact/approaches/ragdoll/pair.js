@@ -1,13 +1,13 @@
 // Shared plumbing for one simulated pair.
 import { blendPose } from "../../rig.js";
-import { rng, hash, smoother } from "../../math.js";
+import { rng, hash, smoother, ramp } from "../../math.js";
 import { World, NP, N, HL, SL, EL, WL, KL, AL } from "./solver.js";
 import { Man, entryPose, put } from "./man.js";
 
 export const DT = 1 / 60;
 
 // Keeps the mid joint `m` from folding through the line a-e against `dir`.
-function hinge(W, a, m, e, dx, dy, dz, least, share = 0.6) {
+function hinge(W, a, m, e, dx, dy, dz, least, share = 0.3) {
   const X = W.x, i = a * 3, j = m * 3, k = e * 3;
   let nx = X[k] - X[i], ny = X[k + 1] - X[i + 1], nz = X[k + 2] - X[i + 2];
   const L = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= L; ny /= L; nz /= L;
@@ -16,7 +16,7 @@ function hinge(W, a, m, e, dx, dy, dz, least, share = 0.6) {
   if (dl < 0.15) return;
   const fade = Math.min(1, (dl - 0.15) / 0.35); dx /= dl; dy /= dl; dz /= dl;
   const off = (X[j] - X[i]) * dx + (X[j + 1] - X[i + 1]) * dy + (X[j + 2] - X[i + 2]) * dz;
-  const c = Math.min(0.03, least - off) * fade;
+  const c = Math.min(0.02, least - off) * fade * W.limit;
   if (c <= 0) return;
   X[j] += dx * c; X[j + 1] += dy * c; X[j + 2] += dz * c;
   if (W.w[e] > 0) { X[k] -= dx * c * share; X[k + 1] -= dy * c * share; X[k + 2] -= dz * c * share; }
@@ -26,8 +26,8 @@ function hinge(W, a, m, e, dx, dy, dz, least, share = 0.6) {
 function plane(W, f, m, ax, sg, least, other) {
   const X = W.x, F = W.fr, j = m * 3, q = f + 3 * ax;
   const off = ((X[j] - F[f]) * F[q] + (X[j + 1] - F[f + 1]) * F[q + 1] + (X[j + 2] - F[f + 2]) * F[q + 2]) * sg;
-  const c = Math.min(0.03, least - off) * sg;
   if (least - off <= 0) return;
+  const c = Math.min(0.02, least - off) * sg * W.limit;
   X[j] += F[q] * c; X[j + 1] += F[q + 1] * c; X[j + 2] += F[q + 2] * c;
   const o = other * 3, r = c * W.m[m] / W.m[other];
   X[o] -= F[q] * r; X[o + 1] -= F[q + 1] * r; X[o + 2] -= F[q + 2] * r;
@@ -88,6 +88,7 @@ export function advance(S, ease = 0.12) {
   if (S.n === 0) W.gvel.fill(0);
   T0.set(T);
   W.setMuscles(T);
+  W.limit = ramp(S.t, 0, 0.3);
   if (S.n > 0) W.step(DT); else W.force.fill(0);
   men.forEach((M, k) => {
     M.settled = smoother(S.t / 0.5);

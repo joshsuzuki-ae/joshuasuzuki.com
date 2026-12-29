@@ -1,7 +1,7 @@
 // One simulated man: maps between the 28-bone pose and 17 point masses.
 import { B, BONES, SIDES, Pose, setLimb, upright, bodyFrame, handFrame, finish, leftOf, upOf, fwdOf, clipPose } from "../../rig.js";
 import { SHAPES, GIRTH } from "../../body.js";
-import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, qm, qi, qa, qrot, qbetween, qrv, rv, slerp, reject, clampLen } from "../../math.js";
+import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, qm, qi, qa, qrot, qbetween, qrv, rv, slerp, reject, clampLen } from "../../math.js";
 import { PEL, HL, HR, GUT, CH, SL, SR, ST, HEAD, EL, ER, WL, WR, KL, KR, AL, AR, NP, LOWER, UPPER, PARENT, TRUNK } from "./solver.js";
 
 export const get = (X, i) => [X[i * 3], X[i * 3 + 1], X[i * 3 + 2]];
@@ -16,6 +16,7 @@ const UP_AT = [[0, 0, 0], SH, mirror(SH), [0, SH[1] * 0.5, 0.3]];
 const RIDE = { hips: [HL, HR, 0.5], belly: [PEL, CH, 0.5], chest: [CH, SL, 0.25], pads: [SL, SR, 0.5], head: [HEAD, HEAD, 0] };
 const MASS = [0.1, 0.07, 0.07, 0.04, 0.12, 0.08, 0.08, 0.05, 0.06, 0.018, 0.018, 0.014, 0.014, 0.07, 0.07, 0.035, 0.035];
 // The shoulders sit slightly ahead of the chest base.
+
 const UNTILT = qa([1, 0, 0], -Math.atan2(SH[2], SH[1])), LOOSE = qa([1, 0, 0], 0.55);
 
 // Analytic two-bone solve: writes mid and end into X.
@@ -59,14 +60,16 @@ export class Man {
     for (const C of [LOWER, UPPER]) for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) world.link(o + C[i], o + C[j], len(sub(at(C[i]), at(C[j]))));
     // Spine: fixed length, loose range around it.
     world.link(o + PEL, o + CH, this.spine);
+    world.cluster(o + PEL, this.low); world.cluster(o + CH, this.up.map((p) => qrot(UNTILT, p)));
     for (const [a, b, lo, hi] of [[HL, CH, 0.85, 1.1], [HR, CH, 0.85, 1.1], [GUT, CH, 0.75, 1.12], [HL, SL, 0.82, 1.08], [HR, SR, 0.82, 1.08], [HL, SR, 0.85, 1.08], [HR, SL, 0.85, 1.08], [GUT, ST, 0.55, 1.35], [HL, ST, 0.7, 1.25], [HR, ST, 0.7, 1.25]]) {
       const L = len(sub(at(a), at(b)));
       world.link(o + a, o + b, L * lo, 1); world.link(o + a, o + b, L * hi, 2);
     }
-    world.link(o + CH, o + HEAD, len(this.neck));
+    // The neck pivots between the shoulders.
+    world.link(o + CH, o + HEAD, len(this.neck) * 0.97, 1); world.link(o + CH, o + HEAD, len(this.neck) * 1.01, 2);
     const sh = len(sub(this.neck, this.up[1])), st = len(sub(this.neck, this.up[3]));
-    for (const a of [SL, SR]) { world.link(o + a, o + HEAD, sh * 0.72, 1); world.link(o + a, o + HEAD, sh * 1.25, 2); }
-    world.link(o + ST, o + HEAD, st * 0.75, 1); world.link(o + ST, o + HEAD, st * 1.12, 2);
+    for (const a of [SL, SR]) { world.link(o + a, o + HEAD, sh * 0.86, 1); world.link(o + a, o + HEAD, sh * 1.14, 2); }
+    world.link(o + ST, o + HEAD, st * 0.88, 1); world.link(o + ST, o + HEAD, st * 1.08, 2);
     for (let i = 0; i < 2; i++) {
       world.link(o + SL + i, o + EL + i, this.ua); world.link(o + EL + i, o + WL + i, this.fa);
       world.link(o + HL + i, o + KL + i, this.th); world.link(o + KL + i, o + AL + i, this.sh);
@@ -76,11 +79,7 @@ export class Man {
       world.link(o + HR - i, o + KL + i, len(sub([HIP[0], -0.5, 0], [-HIP[0], 0, 0])) * s * 0.78, 1);
       world.link(o + (i ? SL : SR), o + KL + i, 0.6 * s, 1);
       world.link(o + SL + i, o + KL + i, 0.5 * s, 1);
-      world.anchor[o + EL + i] = world.anchor[o + WL + i] = o + SL + i;
-      world.anchor[o + KL + i] = world.anchor[o + AL + i] = o + HL + i;
     }
-    world.anchor[o + HEAD] = o + CH;
-    for (const i of UPPER) world.anchor[o + i] = o + [PEL, HL, HR, GUT][i - 4];
     world.link(o + KL, o + KR, this.radius("thigh_l") * 1.9, 1);
     world.link(o + AL, o + AR, this.radius("shin_l") * 2, 1);
 
@@ -178,9 +177,10 @@ export class Man {
     P.yaw = this.yaw; P.root = [P.p[1][0], P.p[1][1], 0]; P.p[0] = P.root.slice(); P.q[0] = upright(P.yaw);
     // Bones 2 and 3 bend so bone 4 lands on the simulated chest base.
     const q2 = slerp(hip, chest, 0.35), q3 = slerp(hip, chest, 0.7);
-    const o2 = qrot(hip, P.off(2)), o3 = add(qrot(q2, P.off(3)), qrot(q3, P.off(4)));
-    const fix = qbetween(norm(o3), norm(sub(sub(this.at(CH), P.p[1]), o2)));
-    P.q[2] = qm(fix, q2); P.q[3] = qm(fix, q3); P.q[4] = chest;
+    const chain = add(qrot(hip, P.off(2)), add(qrot(q2, P.off(3)), qrot(q3, P.off(4))));
+    const span = sub(this.at(CH), P.p[1]), fix = qbetween(norm(chain), norm(span));
+    P.q[1] = qm(fix, hip); P.q[2] = qm(fix, q2); P.q[3] = qm(fix, q3); P.q[4] = chest;
+    P.p[1] = madd(this.at(CH), norm(span), -len(chain));
     P.place(2); P.place(3); P.place(4);
     // Neck aims at the head particle.
     P.place(5);
@@ -217,8 +217,12 @@ export class Man {
     let q = keep > 0 ? qm(fore, slerp([0, 0, 0, 1], this.enterRel[S.i], keep)) : fore;
     if (H.q && H.mix > 0) q = slerp(q, H.q, H.mix);
     else if (H.f && H.mix > 0) q = slerp(q, handFrame(S, H.f, H.n), H.mix);
+    const lim = H.exact ? lerp(1.2, 2.2, H.mix) : 1.2;
     const Ld = qrot(fore, S.arm.L), fd = qrot(q, S.handDir), bend = Math.acos(clamp(dot(fd, Ld), -1, 1));
-    if (bend > 1.2) q = qm(qa(norm(cross(Ld, fd), qrot(fore, S.arm.H)), 1.2 - bend), q);
+    if (bend > lim) q = qm(qa(norm(cross(Ld, fd), qrot(fore, S.arm.H)), lim - bend), q);
+    // Fingers stay out of the turf.
+    const wr = P.p[S.hand], tip = qrot(q, S.handDir), low = 0.045 - wr[2] - tip[2] * 0.14 * P.k;
+    if (low > 0) q = slerp(q, qm(qbetween(tip, norm([tip[0], tip[1], Math.max(tip[2], 0)])), q), clamp(low / 0.08, 0, 1));
     const a = reject(qrot(fore, S.palm), Ld), b = reject(qrot(q, S.palm), Ld);
     if (len(a) > 0.3 && len(b) > 0.3) {
       const tw = clamp(Math.atan2(dot(cross(a, b), Ld), dot(a, b)), -2, 2);

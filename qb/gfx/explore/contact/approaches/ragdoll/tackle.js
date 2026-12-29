@@ -1,233 +1,188 @@
-// Tackle and sack. The two bodies carry their momentum into a collision,
-// the tackler's arms lock around the carrier and both fall under gravity.
-import { tipped, leftOf, upOf, fwdOf, bodyFrame, SIDES, B } from "../../rig.js";
-import { lookFrame } from "../../poser.js";
-import { add, sub, mul, madd, dot, cross, len, norm, mix, dir, flat, clamp, lerp, ramp, wrap, lerpA, sat, qm, qi, qa, qrot, slerp } from "../../math.js";
-import { PEL, HL, CH, SL, SR, HEAD, EL, WL, KL, AL, NP, TRUNK, UPPER, LOWER } from "./solver.js";
-import { get, put } from "./man.js";
-import { createPair, advance, DT } from "./pair.js";
-import { createGait } from "./gait.js";
+// Tackle and sack. Both bodies carry their momentum into the collision,
+// the tackler's arms lock around the carrier and the pair falls. Soft
+// motors on the trunks steer the fall; gravity and contact finish it.
+import { tipped, leftOf, upOf, fwdOf, SIDES, B as BONE } from "../../rig.js";
+import { add, sub, mul, madd, dot, cross, len, norm, reject, mix, dir, flat, clamp, lerp, ramp, wrap, sat, qm, qi, qa, qrot, slerp, yawOf } from "../../math.js";
+import { PEL, HL, CH, SL, HEAD, EL, WL, KL, AL, NP, TRUNK, UPPER } from "./solver.js";
+import { get } from "./man.js";
+import { createPair, advance } from "./pair.js";
 
 const UP = [0, 0, 1];
+function perp(v, n, fb) {
+  for (const c of [v, fb, cross(n, Math.abs(n[2]) < 0.9 ? UP : [1, 0, 0])]) { const r = reject(c, n); if (len(r) > 0.03) return norm(r); }
+  return [1, 0, 0];
+}
+const nod = (turn, pitch) => qm(qa([0, 1, 0], turn), qa([1, 0, 0], pitch));
 
 export function tackleContact(spec, mode) {
   const S = createPair(spec), { W, men, T, R } = S, [A, B] = men, [ia, ib] = [spec.a, spec.b];
   const sack = spec.kind === "sack", guide = mode === "active" ? 1 : 0, tone = mode === "limp" ? 0 : 1;
-  const va = [ia.vx || 0, ia.vy || 0, 0], vb = [ib.vx || 0, ib.vy || 0, 0];
-  const pa = A.at(PEL), pb = B.at(PEL);
-  const gap = len(flat(sub(pa, pb)));
-  const d = norm(flat(sub(pa, pb)), dir(ib.yaw)), side = cross(UP, d);
-  const mt = A.mass + B.mass;
-  const vC = mul(add(mul(va, A.mass), mul(vb, B.mass)), 1 / mt);
-  const close = Math.max(0, dot(sub(vb, va), d));
-  // Where the pair goes down: along the hit, bent by shared momentum.
-  let D = norm(flat(add(mul(d, 4 + 0.5 * close), mul(vC, sack ? 0.8 : 0.55))), d);
-  const angD = Math.atan2(dot(cross(d, D), UP), dot(d, D));
-  if (Math.abs(angD) > 1.0) D = qrot(qa(UP, Math.sign(angD) * 1.0), d);
-  D = norm(flat(D), d);
-  const Ls = cross(UP, D);
-  const mom = len(vC);
-  // Travel of the pair's midpoint after contact.
-  const travel = clamp(0.55 + 0.13 * Math.max(0, dot(vC, D)) + 0.05 * close, 0.6, 1.45);
-  const tau = 0.28;
+  const pa = A.at(PEL), pb = B.at(PEL), va = [ia.vx || 0, ia.vy || 0, 0], vb = [ib.vx || 0, ib.vy || 0, 0];
+  const gap = len(flat(sub(pa, pb))), d = norm(flat(sub(pa, pb)), dir(ib.yaw));
+  const vC = mul(add(mul(va, A.mass), mul(vb, B.mass)), 1 / (A.mass + B.mass));
+  const close = clamp(dot(sub(vb, va), d), 1, 10);
+
+  // The pair goes down along the hit, bent by the momentum they share.
+  const yawHit = yawOf(d), want = add(mul(d, 4 + 0.5 * close), mul(vC, 0.6));
+  const swing = clamp(wrap(yawOf(want) - yawHit), -0.9, 0.9), yawD = yawHit + swing, D = dir(yawD), L = cross(UP, D);
+  const rel = wrap(ia.yaw - yawD), ar = Math.abs(rel);
+  // The tackler ends on the flank he came from.
+  const flank = Math.abs(swing) > 0.12 ? -Math.sign(swing) : ar > 0.15 && ar < 3 ? -Math.sign(rel) : R() < 0.5 ? 1 : -1;
+  // Land on the back or the front, never balanced on one shoulder.
+  const back = ar > 1.5, relEnd = Math.sign(rel || 1) * (back ? Math.max(ar, Math.PI - 0.45) : Math.min(ar, 0.5));
+  const fit = A.g.front * A.s + B.g.front * B.s + 0.06;
+
+  const travel = clamp(0.35 + 0.09 * Math.max(0, dot(vC, D)) + 0.03 * close, 0.4, 1.05), tau = 0.3;
   const mid0 = flat(mix(pa, pb, 0.5));
+  const tHit = clamp((gap - fit) / Math.max(3.5, close), 0.03, 0.13);
+  const t0 = tHit + 0.03, dur = 0.82 - 0.027 * close, land = t0 + dur;
+  const excess = [va, vb].map((v) => madd(v, D, -travel / tau));
 
-  const yawA0 = ia.yaw, yawB0 = ib.yaw, yawHit = Math.atan2(d[1], d[0]), yawD = Math.atan2(D[1], D[0]);
-  // Which way the carrier faces relative to the fall.
-  let rel = wrap(yawA0 - yawD);
-  const flank = Math.abs(angD) > 0.15 ? -Math.sign(angD) : Math.abs(rel) > 0.2 && Math.abs(rel) < 2.9 ? -Math.sign(rel) : R() < 0.5 ? 1 : -1;
-  // Roll the carrier off a pure side landing toward front or back.
-  const ar = Math.abs(rel), sgA = rel < 0 ? -1 : 1;
-  const relEnd = sgA * (ar < 1.45 ? Math.min(ar, 0.55) : Math.max(ar, 2.6));
-  const backward = ar >= 1.45;
-  const tClose = clamp((gap - 0.45) / Math.max(3, close), 0.03, 0.14);
-  const tFall0 = tClose * 0.6 + 0.04, tFall = clamp(0.78 - 0.025 * close, 0.55, 0.76);
+  // The carrier's arms as they were, in chest space. The right keeps the ball.
+  const E = S.enter[0], ic = qi(E.q[4]), loc = (i) => qrot(ic, sub(E.p[i], E.p[4]));
+  const held = SIDES.map((s) => ({ w: loc(s.hand), e: loc(s.arm.b), q: qm(ic, E.q[s.hand]) }));
+  const twoHanded = len(sub(held[0].w, held[1].w)) < 0.4;
+  const tuck = mul(sub([-0.15 * A.s, 0.14 * A.s, (A.g.chestFront + 0.08) * A.s], loc(BONE.socket_ball)), 0.6);
 
-  // Initial velocities: trim the excess that would carry the pair far off the spot.
-  const vOut = mul(D, travel / tau);
-  const keep = 0.6;
-  men.forEach((M, k) => {
-    const v = k ? vb : va, v0 = mix(mul(D, 0), mix(v, vOut, 0.25), keep);
-    for (let i = 0; i < NP; i++) put(W.v, M.o + i, v0);
-  });
-  void side;
+  const grips = [0, 1].map((i) => ({ a: B.o + WL + i, b: PEL, c: CH, t: 0.85, off: [0, 0, 0], om: 0, max: 300, react: 0.4 }));
+  const tether = { a: B.o + CH, b: PEL, c: CH, t: 0.6, off: [0, 0, 0], om: 0, max: 40, react: 1 };
+  W.grips.push(...grips, tether);
+  const feet0 = men.map((M) => [M.at(AL), M.at(AL + 1)]), jit = men.map(() => [R(), R(), R()]);
+  W.margin = 0.005; W.sepX = d[0]; W.sepY = d[1];
+  let around = mul(d, -1);
+  const q0c = B.chest, q0h = B.hip;
+  for (const M of men) { W.fric.fill(0.3, M.o + KL, M.o + AL + 2); W.fric.fill(0.4, M.o + EL, M.o + WL + 2); }
+  const roll = (q, a) => qm(q, qa([0, 1, 0], -flank * a));
 
-  // Ball arm, kept as it was in chest space.
-  const cA = S.enter[0], ica = qi(cA.q[4]);
-  const loc = (p) => qrot(ica, sub(p, cA.p[4]));
-  const hold = [0, 1].map((i) => ({ w: loc(cA.p[SIDES[i].hand]), e: loc(cA.p[SIDES[i].arm.b]), q: qm(ica, cA.q[SIDES[i].hand]) }));
-  const twoHands = len(sub(cA.p[SIDES[0].hand], cA.p[SIDES[1].hand])) < 0.45;
-  void B;
-
-  const grips = [0, 1].map((i) => { const g = { a: B.o + WL + i, b: A.o + PEL, c: A.o + CH, t: 0.8, off: [0, 0, 0], om: 0, max: 700, react: 1 }; W.grips.push(g); return g; });
-  const tether = { a: B.o + CH, b: A.o + PEL, c: A.o + CH, t: 0.8, off: [0, 0, 0], om: 0, max: 60, react: 1, hold: true };
-  W.grips.push(tether);
-
-  const st = men.map((M, k) => ({ M, gait: createGait(M, S.enter[k]), ph: R() * 6, lift: [R() * 0.3, R() * 0.3] }));
-  const sep0 = gap, depth = (sack ? 0.5 : 0.44);
-  W.margin = 0.005;
-  for (const M of men) for (let i = 0; i < NP; i++) { W.damp[M.o + i] = 2; W.fric[M.o + i] = i >= AL ? 1.0 : 0.9; }
-  let settle = 0;
-
-  // Reference for a trunk falling along D. `yaw` is facing; f = 0..1.
-  function falling(M, base, yaw, f, lean0, h0, rollAmt) {
-    // Frame upright facing yaw, then tipped over toward D by angle.
-    const tip = f * 1.52;
-    const axis = Ls;
-    const q0 = tipped(yaw, lean0);
-    const rot = qa(axis, tip);
-    let chest = qm(rot, q0), hip = qm(qa(axis, tip * 0.95), tipped(yaw, lean0 * 0.6));
-    // pivot around a point behind the feet.
-    const h1 = (M.radius("chest") + 0.06) ;
-    const hgt = lerp(h0, h1, f * (1.25 - 0.25 * f) > 1 ? 1 : Math.pow(f, 0.85));
-    void rollAmt;
-    const fwdShift = Math.sin(tip) * 0.42 * M.s;
-    return { pos: [base[0] + D[0] * fwdShift, base[1] + D[1] * fwdShift, hgt], hip, chest };
-  }
-
-  const done = { v: false };
   return {
     poses: S.poses, blendIn: 0, world: W,
     step() {
-      const t = S.t;
-      const u = sat((t - tFall0) / tFall);
-      const f = (u * u * (3 - 2 * u) * 0.5 + u * u * 0.5); // accelerates like a fall
-      const ff = Math.min(1, f);
-      const go = travel * (1 - Math.exp(-t / tau)) * 0.6 + travel * 0.4 * ramp(t, 0, 0.9) ;
-      const C = madd(mid0, D, go);
-      W.sepX = d[0]; W.sepY = d[1];
-      W.maxPush = lerp(0.004, 0.02, ramp(t, 0, 0.25));
-      const hit = ramp(t, 0, tClose + 0.08);
-      const down = ramp(t, tFall0 + tFall * 0.8, tFall0 + tFall + 0.3);
-      if (t < tClose + 0.1) {
-        // Impact impulse: the tackler's pads into the carrier's upper body.
-        const k = (1 - ramp(t, tClose, tClose + 0.1)) * (guide ? 0.6 : 1);
-        for (const i of UPPER) { A.push(i, mul(D, (30 + 3 * close) * k)); }
-        for (const i of [...UPPER, ...LOWER]) B.push(i, mul(norm([d[0], d[1], -0.1]), 18 * k * (B.mass < 120 ? 1 : 0.8)));
+      const t = S.t, warm = ramp(t, 0, 0.12), u = sat((t - t0) / dur);
+      const f = 0.3 * u * u * (3 - 2 * u) + 0.7 * Math.pow(u, 1.5); // gains speed like a toppling body
+      const hit = ramp(t, 0, tHit + 0.1), down = ramp(t, land - 0.1, land + 0.35), slack = ramp(t, land - 0.05, land + 0.3);
+      const bow = Math.sin(Math.PI * u);
+      W.maxPush = lerp(0.006, 0.016, ramp(t, 0, 0.2));
+      W.air = lerp(0.1, 3, ramp(t, land + 0.2, land + 0.8));
+      const C = madd(mid0, D, travel * (1 - Math.exp(-t / tau)));
+      const ex = excess.map((v) => mul(v, 0.05 * (1 - Math.exp(-t / 0.1))));
+      const sep = lerp(gap, fit, hit), apart = norm(mix(d, D, 0.7 * ramp(t, 0, 0.4)));
+      const leanIn = (sack ? 0.6 : 0.72) * hit;
+
+      const blow = sat((t - tHit * 0.5) / 0.15);
+      if (blow > 0 && blow < 1) {
+        const k = Math.sin(Math.PI * blow) * (guide ? 0.7 : 1.4);
+        for (const i of UPPER) A.push(i, mul(D, (25 + 3 * close) * k));
+        for (const i of TRUNK) B.push(i, mul(d, 14 * k));
+        if (!guide) for (const i of UPPER) B.push(i, mul(D, 20 * k));
       }
 
-      // ---- carrier reference
-      const sep = lerp(Math.min(sep0, 0.9), depth, hit);
-      const apart = norm(mix(d, D, 0.6));
-      let baseA = madd(madd(C, apart, sep / 2 + 0.05 * ff), Ls, -flank * 0.16 * ff);
-      let baseB = madd(madd(C, apart, -sep / 2), Ls, flank * 0.3 * ff);
-      const yawA = yawD + lerp(rel, relEnd, ramp(u, 0.1, 1));
-      const leanA = backward ? lerp(sack ? 0.15 : 0.4, -0.1, ramp(t, 0.0, 0.35)) + 0.25 * Math.sin(Math.PI * u) : lerp(0.4, 0.15, ff);
-      const hA = lerp(pa[2], (sack ? 0.98 : 0.92) * A.s, hit);
-      const rA = falling(A, baseA, yawA, ff, leanA, hA);
-      // Lead with the hips when falling back (sit down).
-      if (backward) rA.pos[2] -= 0.1 * Math.sin(Math.PI * u);
-      A.trunk(T, rA.pos, rA.hip, rA.chest);
+      // Carrier.
+      const yawA = yawD + lerp(rel, relEnd, ramp(u, 0.05, 0.95));
+      const leanA = !back ? lerp(0.42, 0.1, f) : (sack ? 0.25 + 0.3 * bow : lerp(0.5, 0.2, u)) * (1 - 0.8 * ramp(u, 0.55, 1));
+      const tipA = 1.52 * f;
+      const chestA = qm(qa(L, tipA), tipped(yawA, leanA)), hipA = qm(qa(L, tipA), tipped(yawA, leanA * (back ? 0.3 : 0.6)));
+      const zA = lerp(lerp(pa[2], (sack ? 0.97 : 0.9) * A.s, hit), A.radius("hips") + 0.03, Math.pow(f, 0.9)) - (back ? 0.08 : 0.06) * bow;
+      const baseA = add(madd(madd(C, apart, sep / 2 + 0.32 * A.s * Math.sin(tipA)), L, -flank * 0.2 * f), ex[0]);
+      const goalA = A.trunk(T, [baseA[0], baseA[1], zA], hipA, chestA);
 
-      // ---- tackler reference
-      const yawB = lerpA(yawB0, lerpA(yawHit, yawD - flank * 0.25, ff), ramp(t, -0.05, 0.2));
-      const leanB = lerp(0.45, sack ? 0.6 : 0.8, hit) * (1 - 0.8 * ff);
-      const fB = Math.min(1, ff * 1.05);
-      const rB = falling(B, baseB, yawB, fB, leanB, lerp(pb[2], 0.86 * B.s, hit));
-      rB.pos[2] += 0.12 * ff;
-      if (backward) { rB.chest = qm(qa(Ls, 0.5 * Math.sin(Math.PI * u) * 0.6), rB.chest); }
-      const bHip = slerp(rB.hip, bodyFrame(norm(madd(upOf(rB.hip), D, 0.1 * ff)), leftOf(rB.hip)), 0.5);
-      const bChest = qm(qa(upOf(rB.chest), flank * 0.35 * ff), rB.chest);
-      B.trunk(T, madd(rB.pos, D, -0.12 * ff), qm(qa(upOf(bHip), flank * 0.3 * ff), bHip), bChest);
+      // Tackler: his chest is placed against the carrier's chest.
+      const slide = ramp(u, 0.2, 1);
+      const tipB = clamp(leanIn + 0.12 * bow + tipA * (1 - leanIn / 1.52), 0, 1.55);
+      const yawB = yawHit + swing * 0.8 - flank * (0.12 + 0.25 * slide);
+      let chestB = qm(qa(cross(UP, dir(yawB)), tipB), tipped(yawB, 0)), hipB = qm(qa(cross(UP, dir(yawB)), tipB * lerp(0.7, 1, f)), tipped(yawB, 0));
+      chestB = roll(chestB, 0.2 + 0.4 * slide); hipB = roll(hipB, 0.5 * slide);
+      const turn = ramp(t, 0, 0.2);
+      chestB = slerp(q0c, chestB, Math.max(turn, 0.15)); hipB = slerp(q0h, hipB, Math.max(turn, 0.15));
+      const posB = madd(madd(mix(goalA, A.at(CH), 0.35 * guide), apart, -fit - 0.06), upOf(hipB), -B.spine);
+      posB[0] += L[0] * flank * 0.12; posB[1] += L[1] * flank * 0.12;
+      posB[2] = Math.max(posB[2] - 0.03, lerp(0.8 * B.s, 0.3, f));
+      // Coming to rest alongside and partly over the carrier.
+      const lieB = madd(madd(baseA, L, flank * (0.36 + (B.build === "lineman" ? 0.08 : 0))), D, -0.18);
+      lieB[2] = B.radius("hips") + 0.1;
+      const start = add(add(pb, sub(C, mid0)), ex[1]); start[2] = lerp(pb[2], posB[2], hit);
+      B.trunk(T, mix(mix(start, posB, lerp(0.3, 1, hit)), lieB, slide), hipB, chestB);
 
-      for (let k = 0; k < 2; k++) {
-        const M = men[k], s = st[k], r = k ? rB : rA;
-        const hipL = leftOf(r.hip), hipU = upOf(r.hip), hipF = fwdOf(r.hip);
-        // Legs: drive on the ground early, then trail.
-        const released = k ? ramp(t, tClose + 0.1, tClose + 0.4) : ramp(t, tClose + 0.02, tClose + 0.3);
-        const vel = mul(D, (travel * 0.6 / tau) * Math.exp(-t / tau));
-        s.gait.update(DT, (i) => { const sg = i ? -1 : 1, hp = get(T, M.o + HL + i); return [hp[0] + hipL[0] * sg * 0.1 - (k ? D[0] * 0.25 : 0), hp[1] + hipL[1] * sg * 0.1 - (k ? D[1] * 0.25 : 0)]; }, vel, { yaw: [k ? yawB : yawA, k ? yawB : yawA], pitch: [0.4, 0.4], reach: 0.2, dur: 0.14, lift: 0.12 });
+      men.forEach((M, k) => {
+        const hq = k ? hipB : hipA, hl = leftOf(hq), hu = upOf(hq), hf = fwdOf(hq), span = M.th + M.sh, p0 = k ? pb : pa;
+        const off = k ? ramp(t, tHit + 0.08, tHit + 0.4) : ramp(t, tHit, tHit + 0.25);
+        const steer = guide * lerp(0.35, 1, warm) * lerp(1, 0.4, down);
         for (let i = 0; i < 2; i++) {
-          const sg = i ? -1 : 1, hp = get(T, M.o + HL + i), F = s.gait.feet[i];
-          const bend = k ? (sg === flank ? 0.3 : 0.12) : backward ? (i ? 0.32 : 0.15) : (i ? 0.12 : 0.25);
-          const L = M.th + M.sh;
-          const free = madd(madd(madd(hp, hipU, -L * (0.93 - bend * 0.6)), hipF, L * bend * 0.7), hipL, sg * (0.12 + s.lift[i] * 0.2) * L);
-          if (free[2] < 0.12) free[2] = 0.12;
-          const at = mix(F.at, free, released);
-          M.leg(T, i, at, norm(madd(hipF, hipL, sg * 0.35)), 0.01);
-          M.muscle(KL + i, tone * lerp(16, 7, down)); M.muscle(AL + i, tone * lerp(16, 6, down));
-          const gnd = guide * (1 - released);
-          M.drive(AL + i, 18 * gnd, 18 * gnd, 300, gnd > 0.1 ? gnd : 0);
-          if (!guide && released < 0.5) W.fric[M.o + AL + i] = 2;
-          M.feet[i].flat = 1 - released; M.feet[i].yaw = F.yaw; M.feet[i].pitch = 0.4;
+          const sg = i ? -1 : 1, hp = get(T, M.o + HL + i), j = jit[k][i], lead = i === (jit[k][2] < 0.5 ? 0 : 1), outer = sg === flank;
+          // Feet working, then legs trailing with one knee bent.
+          const stand = k ? madd(madd(hp, D, lead ? -0.5 : -0.1), L, sg * 0.08) : madd(madd(hp, D, lead ? -0.2 : 0.05), hl, sg * 0.1);
+          stand[2] = lead ? 0.16 : k ? 0.28 : 0.15;
+          const kept = [feet0[k][i][0] + (hp[0] - p0[0]) * 0.5, feet0[k][i][1] + (hp[1] - p0[1]) * 0.5, 0.14];
+          const foot = mix(feet0[k][i], mix(kept, stand, 0.65), ramp(t, 0, 0.2));
+          const supine = back && !k, bent = k ? outer : lead;
+          const bend = lerp(bent ? 0.3 : 0.15, bent ? (supine ? 0.3 : 0.12) : 0.04, slack) + 0.06 * j;
+          const wide = 0.08 + 0.1 * j + (k && outer ? 0.12 : 0);
+          const air = madd(madd(madd(hp, hu, -span * (0.97 - 0.6 * bend)), hf, span * bend * (supine ? 0.8 : 0.5 * (1 - slack))), hl, sg * wide * span);
+          air[2] = lerp(Math.max(air[2], 0.14), 0.1, slack);
+          const pole = supine ? madd(hf, hl, sg * 0.3) : madd(hf, hl, sg * lerp(0.3, bent ? 1.6 : 0.5, slack));
+          M.leg(T, i, mix(foot, air, off), norm(pole), 0.01);
+          W.mus[M.o + KL + i] = W.mus[M.o + AL + i] = tone * lerp(k ? 14 : 12, 3, slack) * lerp(0.4, 1, warm);
+          const g = guide * (1 - off) * warm;
+          M.drive(AL + i, (k ? 14 : 10) * g, 14 * g, 200, g);
+          Object.assign(M.feet[i], { flat: (1 - off) * ramp(t, 0, 0.25), yaw: k ? yawB : yawA, pitch: 0.5 });
         }
-        // Trunk guidance fades as the body meets the turf.
-        const g = guide * lerp(1, 0.35, down);
-        for (const i of TRUNK) M.drive(i, (i < 4 ? 13 : 11) * g, lerp(16, 6, ff) * g, 90, guide * (1 - ramp(u, 0.3, 0.9)));
-        for (const i of UPPER) M.muscle(i, tone * 18 + (mode === "limp" ? 0 : 0));
-        M.muscle(HEAD, (tone || 0.3) * 16);
-        for (let i = 0; i < NP; i++) W.damp[M.o + i] = lerp(i >= EL ? 1.5 : 3, 10, down);
-      }
-      if (!guide && t > 0.05) {
-        // Without guidance the only brake is leg drag and ground friction.
-      }
-      // Heads.
-      A.relHead = slerp(A.relHead, qa([1, 0, 0], backward ? 0.45 * (1 - down * 0.6) : -0.3), 0.1);
-      B.relHead = slerp(B.relHead, qa([1, 0, 0], -0.35 + 0.3 * down), 0.1);
-      // ---- carrier arms
-      {
-        const ch = A.chest, cl = leftOf(ch), cu = upOf(ch), cf = fwdOf(ch), tch = get(T, A.o + CH);
-        const tq = rA.chest;
-        for (let i = 0; i < 2; i++) {
-          const sg = i ? -1 : 1, keepBall = i === 1 || (twoHands && t < 0.35);
-          let at, pole;
-          if (keepBall) { at = add(tch, qrot(tq, hold[i].w)); pole = sub(add(tch, qrot(tq, hold[i].e)), mix(get(T, A.o + SL + i), at, 0.5)); }
-          else {
-            const sh = get(T, A.o + SL + i);
-            const tl = leftOf(tq), tu = upOf(tq), tf = fwdOf(tq);
-            const grab = madd(B.at(SL + 1 - i), fwdOf(B.chest), 0.1);
-            const reachW = backward ? ramp(t, 0, 0.2) * (1 - ramp(u, 0.5, 1)) * 0.8 : 0;
-            const brace = backward ? madd(madd(madd(sh, tu, -0.3), tl, 0.4 * sg), tf, -0.05) : madd(madd(madd(sh, tf, 0.4), tl, 0.25 * sg), tu, lerp(0, 0.3, ff));
-            at = mix(brace, grab, reachW); if (at[2] < 0.1) at[2] = 0.1;
-            pole = madd(mul(tu, -1), tl, 0.6);
-          }
-          void cl; void cu; void cf;
-          A.arm(T, i, at, norm(pole));
-          M2(A, i, tone * (keepBall ? 30 : lerp(14, 6, down)));
-          if (keepBall) { A.drive(WL + i, 0); A.hands[i].q = qm(ch, hold[i].q); A.hands[i].mix = 1; A.hands[i].fixed = true; A.pose.curl[i] = lerp(0.35, 0.5, 1 - S.n); }
-          else { A.hands[i].mix *= 0.85; A.pose.curl[i] = 0.3; }
+        // Steering; vertical support gives way to gravity partway down.
+        for (const i of TRUNK) M.drive(i, (i < 4 ? 13 : 12) * steer, lerp(15, 8, ramp(u, 0.5, 0.9)) * steer, 120, guide * (1 - ramp(u, 0.5, 0.95)));
+        for (const i of UPPER) M.muscle(i, tone * lerp(18, 10, down));
+        M.muscle(HEAD, tone ? 16 : 4);
+        for (let i = 0; i < NP; i++) W.damp[M.o + i] = i >= EL ? lerp(1, 7, down) : lerp(2.5, 8, down);
+        // Without steering, braking stands in for feet digging in.
+        if (!guide && tone && t < 0.7) for (const i of TRUNK) { const v = M.vel(i); M.push(i, [-4 * v[0], -4 * v[1], 0]); }
+      });
+      A.relHead = slerp(A.relHead, back ? nod(0, lerp(0.45, 0.1, down)) : nod(-flank * 0.7 * down, -0.35 * (1 - down)), 0.12);
+      B.relHead = slerp(B.relHead, nod(flank * 0.45 * hit, lerp(-0.4, -0.15, down)), 0.12);
+
+      // Carrier's arms.
+      const tl = leftOf(chestA), tu = upOf(chestA), tf = fwdOf(chestA), c0 = get(T, CH);
+      for (let i = 0; i < 2; i++) {
+        const H = held[i], hold = i === 1 || twoHanded, sh = get(T, SL + i);
+        const holdAt = add(c0, qrot(chestA, madd(H.w, tuck, ramp(t, 0, 0.3))));
+        const holdPole = norm(sub(add(c0, qrot(chestA, H.e)), mix(sh, holdAt, 0.5)));
+        const free = i ? 0 : twoHanded ? ramp(u, 0.3, 0.75) : ramp(t, 0, 0.25);
+        let at = holdAt, pole = holdPole;
+        if (free > 0) {
+          const reach = back ? madd(B.at(SL + 1), fwdOf(B.chest), 0.12) : madd(madd(sh, tf, 0.45), tl, 0.2);
+          const rest = back ? madd(madd(madd(sh, tu, -0.3), tl, 0.38), tf, 0.05) : madd(madd(madd(sh, tf, 0.12), tl, 0.3), tu, 0.3);
+          const open = mix(reach, rest, ramp(u, 0.4, 1));
+          open[2] = Math.max(open[2], 0.1);
+          at = mix(holdAt, open, free); pole = norm(mix(holdPole, norm(madd(mul(tu, -0.8), tl, 0.6)), free), holdPole);
         }
+        A.arm(T, i, at, pole);
+        const s = lerp(hold ? (tone || 0.8) * 32 : 0, tone * 14, free) * lerp(1, i ? 0.9 : 0.35, slack);
+        A.muscle(EL + i, s); A.muscle(WL + i, s);
+        Object.assign(A.hands[i], { q: qm(A.chest, H.q), mix: 1 - free, exact: hold });
+        A.pose.curl[i] = i ? 0.45 : 0.35;
       }
-      // ---- tackler wrap
-      {
-        const anchor = mix(A.at(PEL), A.at(CH), 0.8);
-        const upA = norm(sub(A.at(CH), A.at(PEL)));
-        const toB = norm(flatOrPerp(sub(B.at(CH), anchor), upA, mul(d, -1)));
-        const lat = norm(cross(upA, mul(toB, -1))); // tackler's left around the carrier
-        const rad = (A.g.half * 1.0) * A.s;
-        const w = ramp(t, 0, tClose + 0.12);
-        const bq = bChest, bl = leftOf(bq), bu = upOf(bq), bf = fwdOf(bq);
-        for (let i = 0; i < 2; i++) {
-          const sg = i ? -1 : 1;
-          // Sweep around the side then close behind.
-          const th = lerp(0.2, 1.9, ramp(t, 0.05, tClose + 0.3));
-          const R0 = rad + 0.1 + 0.05 * (1 - ramp(t, 0.15, 0.35));
-          let off = add(mul(lat, sg * Math.cos(th - 1.2) * R0), mul(toB, -Math.sin(th - 1.2) * R0));
-          off = madd(off, upA, (sack ? 0.08 : 0.0) + (i ? 0.04 : -0.03));
-          let at = add(anchor, off);
-          if (at[2] < 0.1) at = [at[0], at[1], 0.1];
-          grips[i].off = sub(at, anchor); grips[i].om = 35 * w * lerp(1, 0.6, down);
-          const tgt = add(at, mul(sub(get(T, A.o + CH), A.at(CH)), 0.5));
-          const sh = get(T, B.o + SL + i);
-          B.arm(T, i, mix(madd(madd(sh, bf, 0.45), bl, 0.2 * sg), tgt, w), norm(madd(madd(mul(bl, sg), bu, -0.4), bf, -0.3)));
-          M2(B, i, (tone || 0.5) * 14);
-          B.muscle(EL + i, (tone || 0.5) * 16);
-          B.hands[i].f = norm(sub(madd(anchor, toB, -0.3), B.at(WL + i))); B.hands[i].n = norm(sub(anchor, B.at(WL + i))); B.hands[i].mix = 0.7 * w;
-          B.pose.curl[i] = 0.6; B.pose.grip[i] = at;
-        }
-        tether.off = mul(toB, depth + 0.02);
-        tether.om = (guide ? 5 : 9) * ramp(t, tClose, tClose + 0.15) * (1 - 0.5 * down);
+
+      // Tackler's wrap around an elliptic section of the carrier's trunk.
+      const pivot = mix(A.at(PEL), A.at(CH), 0.85), anchor = madd(pivot, fwdOf(A.hip), 0.04);
+      const axis = norm(sub(A.at(CH), A.at(PEL)));
+      around = perp(mix(around, perp(sub(mix(B.at(CH), B.at(PEL), 0.3), anchor), axis, around), 0.2), axis, around);
+      const across = cross(around, axis), al = leftOf(A.chest), af = fwdOf(A.chest);
+      const w = ramp(t, 0, tHit + 0.12), shut = ramp(t, tHit * 0.5, tHit + 0.28), th = lerp(-0.7, 0.7, shut);
+      const bl = leftOf(chestB), bu = upOf(chestB), bf = fwdOf(chestB);
+      for (let i = 0; i < 2; i++) {
+        const sg = i ? -1 : 1, n = madd(mul(across, sg * Math.cos(th)), around, -Math.sin(th));
+        const nz = dot(n, af), x = dot(n, al) / (A.g.half * A.s), z = nz / ((nz > 0 ? A.g.front : A.g.back + 0.03) * A.s);
+        const at = madd(madd(anchor, n, 1 / Math.sqrt(x * x + z * z + 0.01) + 0.07 + 0.08 * (1 - shut)), axis, (sack ? 0.06 : 0) + i * 0.05);
+        at[2] = Math.max(at[2], 0.1);
+        // Out of reach, the hand slides to wherever it already holds.
+        const toSh = sub(at, B.at(SL + i)), far = ramp(len(toSh), (B.ua + B.fa) * 0.95, (B.ua + B.fa) * 1.5);
+        grips[i].off = sub(mix(at, B.at(WL + i), Math.max(far * shut, slack * 0.5)), pivot);
+        grips[i].om = 32 * w * lerp(1, sg === flank ? 0.15 : 0.35, slack);
+        const sh = get(T, B.o + SL + i);
+        B.arm(T, i, mix(madd(madd(sh, bf, 0.4), bl, 0.25 * sg), at, w), norm(madd(madd(mul(bl, sg), bu, -0.5), bf, -0.3)));
+        B.muscle(EL + i, (tone || 0.5) * 14 * warm); B.muscle(WL + i, (tone || 0.5) * 10 * warm);
+        Object.assign(B.hands[i], { f: madd(mul(across, -sg * Math.sin(th)), around, -Math.cos(th)), n: mul(n, -1), mix: 0.8 * w });
+        B.pose.curl[i] = lerp(0.35, 0.6, w); B.pose.grip[i] = w > 0.5 ? at : null;
       }
-      // Brake: legs digging in absorb momentum while both are upright.
-      if (!guide) {
-        const br = t < 0.6 ? lerp(5, 2, ff) : 0;
-        if (mode !== "limp") for (const M of men) for (const i of TRUNK) { const v = M.vel(i); M.push(i, [-v[0] * br, -v[1] * br, 0]); }
-      }
-      settle = t;
-      void settle; void done; void lookFrame;
+      tether.off = mul(around, fit);
+      tether.om = 6 * ramp(t, tHit, tHit + 0.15) * (1 - slack);
       advance(S);
     },
   };
 }
-function M2(M, i, om) { M.muscle(EL + i, om); M.muscle(WL + i, om); }
-function flatOrPerp(v, n, fb) { return sub(v, mul(n, dot(v, n))).some((x) => Math.abs(x) > 0.02) ? sub(v, mul(n, dot(v, n))) : fb; }

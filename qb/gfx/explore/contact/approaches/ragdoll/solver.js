@@ -51,7 +51,7 @@ export class World {
     this.anti = F(N); // gravity compensation 0..1
     this.zeta = 1;
     // Internal muscles.
-    this.mus = F(N); this.mloc = F(N * 3); this.react = 0.5; this.mmax = 400;
+    this.mus = F(N); this.mloc = F(N * 3); this.mmax = 400;
     this.damp = F(N); // joint damping toward the trunk's mean velocity
     this.force = F(N * 3); // extra acceleration this frame
     this.gr = F(N); this.fric = F(N); this.touchG = new Uint8Array(N);
@@ -59,13 +59,12 @@ export class World {
     this.fr = F(48); this.tfr = F(48);
     this.cv = F(12);
     this.caps = [];
-    this.anchor = new Int32Array(N);
     this.mc = F(6); this.si = new Int32Array(8); this.sw = F(8); this.sn = new Int32Array(8); this.gf = F(3);
     this.grips = [];
     this.collide = 1; this.maxPush = 0.02; this.margin = 0.01;
-    this.hinges = [];
+    this.hinges = []; this.rigid = []; this.limit = 1;
     this.air = 0.1;
-    this.bodyFric = 0.3;
+    this.bodyFric = 0.1; this.kill = 0.3; this.stiff = 0.5;
     this.sepX = 1; this.sepY = 0;
     this.acc = F(N * 3);
   }
@@ -80,7 +79,27 @@ export class World {
     this.caps.push(c);
     return c;
   }
-  prepare(pairs) { this.lk = F(this.links); this.cw = F(this.caps.length * 6); this.cand0 = Int32Array.from(pairs); this.cand = new Int32Array(pairs.length); this.ncand = 0; }
+  // Keeps a four-point cluster rigid about its centroid.
+  cluster(first, pts) {
+    const c = [0, 0, 0];
+    for (const p of pts) for (let d = 0; d < 3; d++) c[d] += p[d] / 4;
+    const rest = new Float64Array(12);
+    pts.forEach((p, i) => { for (let d = 0; d < 3; d++) rest[i * 3 + d] = p[d] - c[d]; });
+    this.rigid.push({ first, base: first < NP ? 0 : NP, rest, f: F(12) });
+  }
+  solidify({ first, base, rest, f }) {
+    const X = this.x, j0 = first * 3;
+    frameOf(X, base, first - base, f, 0);
+    const cx = (X[j0] + X[j0 + 3] + X[j0 + 6] + X[j0 + 9]) / 4, cy = (X[j0 + 1] + X[j0 + 4] + X[j0 + 7] + X[j0 + 10]) / 4, cz = (X[j0 + 2] + X[j0 + 5] + X[j0 + 8] + X[j0 + 11]) / 4;
+    for (let i = 0; i < 12; i += 3) {
+      const a = rest[i], b = rest[i + 1], c = rest[i + 2];
+      X[j0 + i] = cx + f[3] * a + f[6] * b + f[9] * c; X[j0 + i + 1] = cy + f[4] * a + f[7] * b + f[10] * c; X[j0 + i + 2] = cz + f[5] * a + f[8] * b + f[11] * c;
+    }
+  }
+  prepare(pairs) {
+    this.lk = F(this.links);
+    const ex = []; for (let q = 0; q < this.links.length; q += 5) if (this.links[q + 3] === 0) ex.push(...this.links.slice(q, q + 5));
+    this.lk2 = F(ex); this.cw = F(this.caps.length * 6); this.cand0 = Int32Array.from(pairs); this.cand = new Int32Array(pairs.length); this.ncand = 0; }
 
   frames(X = this.x, out = this.fr) { frameOf(X, 0, 0, out, 0); frameOf(X, 0, 4, out, 12); frameOf(X, NP, 0, out, 24); frameOf(X, NP, 4, out, 36); }
 
@@ -172,9 +191,6 @@ export class World {
           const n2 = fx * fx + fy * fy + fz * fz, lim = this.mmax;
           if (n2 > lim * lim) { const c = lim / Math.sqrt(n2); fx *= c; fy *= c; fz *= c; }
           ax += fx; ay += fy; az += fz;
-          // Reaction on the anchor joint keeps momentum honest.
-          const an = this.anchor[i], r = (this.react * this.m[i]) / this.m[an];
-          if (W[an] > 0) { acc[an * 3] -= fx * r; acc[an * 3 + 1] -= fy * r; acc[an * 3 + 2] -= fz * r; }
         }
         acc[j] += ax; acc[j + 1] += ay; acc[j + 2] += az;
       }
@@ -193,18 +209,21 @@ export class World {
         X[j] += vx * h; X[j + 1] += vy * h; X[j + 2] += vz * h;
       }
       this.solveLinks();
-      if (this.hinges.length) { this.frames(); for (let q = 0; q < this.hinges.length; q++) this.hinges[q](this); }
+      this.frames();
+      for (let q = 0; q < this.hinges.length; q++) this.hinges[q](this);
       if (this.collide > 0 && this.ncand) this.solveContacts();
-      this.solveLinks();
       this.ground();
+      this.solveLinks();
+      for (let q = 0; q < this.rigid.length; q++) this.solidify(this.rigid[q]);
+      this.solveLinks(this.lk2);
       const ih = 1 / h;
       for (let j = 0; j < N * 3; j++) V[j] = (X[j] - P[j]) * ih;
     }
     this.force.fill(0);
   }
 
-  solveLinks() {
-    const K = this.lk, X = this.x, W = this.w;
+  solveLinks(K = this.lk) {
+    const X = this.x, W = this.w;
     for (let q = 0; q < K.length; q += 5) {
       const a = K[q], b = K[q + 1], L = K[q + 2], kind = K[q + 3];
       const wa = W[a / 3], wb = W[b / 3], ws = wa + wb;
@@ -274,11 +293,22 @@ export class World {
       if (l2 >= R * R) continue;
       const l = Math.sqrt(l2);
       if (l > 1e-5) { nx /= l; ny /= l; nz /= l; } else { nx = this.sepX; ny = this.sepY; nz = 0; }
+      if (A.rigid !== B.rigid) {
+        // A limb caught under a trunk slips out sideways.
+        const sg = A.rigid ? -1 : 1, down = -nz * sg, z = (A.rigid ? W[b + 2] + d2z * t : W[a + 2] + d1z * s);
+        if (down > 0.2 && z < 0.3) {
+          let hx = nx, hy = ny, hl = Math.sqrt(hx * hx + hy * hy);
+          if (hl < 0.05) { hx = A.rigid ? -this.sepX : this.sepX; hy = A.rigid ? -this.sepY : this.sepY; hl = 1; }
+          const k2 = Math.min(1, (0.3 - z) / 0.15 + 0.3);
+          nx += (hx / hl - nx) * k2; ny += (hy / hl - ny) * k2; nz -= nz * k2;
+          const il = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1); nx *= il; ny *= il; nz *= il;
+        }
+      }
       const pen = Math.min((R - l) * this.collide, this.maxPush);
       if (A.rigid && B.rigid) {
         const ka = A.owner * NP, kb = B.owner * NP, sa = B.mTot / (A.mTot + B.mTot) * pen, sb = pen - sa;
-        this.shiftTrunk(ka, nx * sa, ny * sa, nz * sa);
-        this.shiftTrunk(kb, -nx * sb, -ny * sb, -nz * sb);
+        this.shiftTrunk(ka, nx * sa, ny * sa, nz * sa, this.kill);
+        this.shiftTrunk(kb, -nx * sb, -ny * sb, -nz * sb, this.kill);
         continue;
       }
       const ma = this.spread(A, s, 0), mb = this.spread(B, t, 4);
@@ -297,9 +327,13 @@ export class World {
     }
   }
 
-  shiftTrunk(k, dx, dy, dz) {
-    const X = this.x;
-    for (let i = k * 3, e = (k + 9) * 3; i < e; i += 3) { X[i] += dx; X[i + 1] += dy; X[i + 2] += dz; }
+  // `kill` is the share of the correction that adds no velocity.
+  shiftTrunk(k, dx, dy, dz, kill) {
+    const X = this.x, P = this.p;
+    for (let i = k * 3, e = (k + 9) * 3; i < e; i += 3) {
+      X[i] += dx; X[i + 1] += dy; X[i + 2] += dz;
+      P[i] += dx * kill; P[i + 1] += dy * kill; P[i + 2] += dz * kill;
+    }
     // Keep the cached capsules in step.
     const W = this.cw;
     for (let c = 0; c < this.caps.length; c++) if (this.caps[c].rigid && this.caps[c].owner * NP === k) for (let o = c * 6; o < c * 6 + 6; o += 3) { W[o] += dx; W[o + 1] += dy; W[o + 2] += dz; }
@@ -308,22 +342,23 @@ export class World {
   // Fills the share of a correction each supporting particle takes.
   spread(C, s, o) {
     const si = this.si, sw = this.sw, IW = this.w;
-    if (C.rigid) { si[o] = -1 - C.owner; this.sn[o] = 1; return 1 / C.mTot; }
+    if (C.rigid) { si[o] = -1 - C.owner; this.sn[o] = 1; return this.stiff / C.mTot; }
     {
       const i = C.ea[0], j = C.ea[1];
       if (i === j) { si[o] = i; sw[o] = 1; this.sn[o] = 1; return IW[i]; }
       const u = C.ea[2] + (C.eb[2] - C.ea[2]) * s;
-      const ka = (1 - u) * IW[i], kb = u * IW[j];
-      const den = ka * (1 - u) + kb * u;
+      // The end nearer the trunk yields less than the free end.
+      const wi = IW[i] * (i % NP < 9 ? 0.15 : 0.6), wj = IW[j];
+      const ka = (1 - u) * wi, kb = Math.max(u, 0.3) * wj, ub = Math.max(u, 0.3);
+      const den = ka * (1 - u) + kb * ub;
       if (den < 1e-9) { this.sn[o] = 0; return 0; }
-      // Limit leverage near a pinned end.
-      const sc = 1 / Math.max(den, 0.35 * Math.max(IW[i], IW[j]));
-      si[o] = i; sw[o] = Math.min(1.8, ka * sc); si[o + 1] = j; sw[o + 1] = Math.min(1.8, kb * sc); this.sn[o] = 2;
-      return ka + kb;
+      const sc = 1 / den;
+      si[o] = i; sw[o] = Math.min(1.6, ka * sc); si[o + 1] = j; sw[o + 1] = Math.min(1.6, kb * sc); this.sn[o] = 2;
+      return wi * (1 - u) + wj * u;
     }
   }
   push(o, dx, dy, dz) {
-    if (this.sn[o] === 1 && this.si[o] < 0) { this.shiftTrunk((-1 - this.si[o]) * NP, dx, dy, dz); return; }
-    for (let n = o; n < o + this.sn[o]; n++) { const j = this.si[n] * 3, w = this.sw[n]; this.x[j] += dx * w; this.x[j + 1] += dy * w; this.x[j + 2] += dz * w; }
+    if (this.sn[o] === 1 && this.si[o] < 0) { this.shiftTrunk((-1 - this.si[o]) * NP, dx, dy, dz, this.kill); return; }
+    for (let n = o; n < o + this.sn[o]; n++) { const j = this.si[n] * 3, w = this.sw[n]; this.x[j] += dx * w; this.x[j + 1] += dy * w; this.x[j + 2] += dz * w; const c = w * this.kill * 0.6; this.p[j] += dx * c; this.p[j + 1] += dy * c; this.p[j + 2] += dz * c; }
   }
 }
