@@ -7271,6 +7271,7 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
   let rusherGives = 0;
   let blockerRocks = 0;
   let maxSustainedLeanDrift = 0;
+  let maxSurge = 0;
   let beatenChecks = 0;
   let maxBeatenFaceRate = 0;
   let maxThrowTrenchFaceRate = 0;
@@ -7378,7 +7379,10 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
               if (df === 36) {
                 if (tr.rLeanMax - tr.rLean0 >= 2) rusherGives++;
                 if (tr.bLean0 - tr.bLeanMin >= 1.2) blockerRocks++;
-                const rDrift = Math.abs(leanDeg(J, it.pose.face) - 28.8);
+                // (Less the surge of his fight, which goes on while he is engaged.)
+                const surge = Math.abs(captured.surge(p.id)) * (180 / Math.PI);
+                if (surge > maxSurge) maxSurge = surge;
+                const rDrift = Math.abs(leanDeg(J, it.pose.face) - captured.surge(p.id) * (180 / Math.PI) - 28.8);
                 if (rDrift > maxSustainedLeanDrift) maxSustainedLeanDrift = rDrift;
                 tr.done = true;
               }
@@ -7422,6 +7426,7 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
   assert.ok(rusherGives >= 8, `expected rusher trunk carry-in on >= 8 contacts, got ${rusherGives}`);
   assert.ok(blockerRocks >= 8, `expected blocker trunk rock-back on >= 8 contacts, got ${blockerRocks}`);
   assert.ok(maxSustainedLeanDrift < 2.5, `rusher lean did not settle back (drift=${maxSustainedLeanDrift.toFixed(2)} deg)`);
+  assert.ok(maxSurge < 10, `rusher surge tipped him ${maxSurge.toFixed(1)} deg (expected < 10)`);
   assert.ok(beatenChecks > 40, `expected beaten blocker frames, got ${beatenChecks}`);
   assert.ok(maxBeatenFaceRate <= 5.2, `beaten blocker facing rate=${maxBeatenFaceRate.toFixed(2)} rad/s (expected <= 5.2)`);
   assert.ok(maxThrowTrenchFaceRate <= 5.2, `trench throw facing rate=${maxThrowTrenchFaceRate.toFixed(2)} rad/s (expected <= 5.2)`);
@@ -10176,5 +10181,102 @@ test("a sliver of a step on the play's clock does not throw a crossfade, and slo
   for (const at of [cut, cut - 1]) {
     const d = apart(even, reversed({ [at]: 1e-8 }));
     assert.ok(d < 0.02, `a sliver of a step ${cut - at} frames before a crossfade moves him ${d.toFixed(3)} yd`);
+  }
+});
+
+test("engaged linemen fight: their feet chop, their hands work and their trunks rock, at 60 and 120 frames a second, and hold on a held frame", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const DT = m.engine.DT;
+  const play = (per) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 10, los: 35, formation: "gunTrips", concept: "mesh", coverage: "cover1", auto: true });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const apart = m.motion.createApart();
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let now = 0, first = true;
+    const frame = (lead = 0) => {
+      const dt = DT / per;
+      now += dt;
+      const playDt = m.motion.stepPlayClock(pc, { t: state.t, lead, phase: state.phase, offense: state.offense, cut: first, first, dt });
+      const ctx = { state, lead, playDt, snap: first };
+      const list = [...state.offense, ...state.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: m.motion.aheadX(p, lead), y: m.motion.aheadY(p, lead) }));
+      apart.update(list, 1, dt, first, state.phase !== "presnap");
+      for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+      captured.placeHands(list, ctx, now);
+      first = false;
+      return list;
+    };
+    const next = (fn) => {
+      for (let i = 1; i < per; i++) fn(frame((DT * i) / per));
+      m.engine.step(state);
+      fn(frame());
+    };
+    frame();
+    m.engine.command(state, { type: "snap" });
+    const seen = new Map();
+    const sums = { O: { t: 0, hand: 0, up: 0 }, D: { t: 0, hand: 0, up: 0 } };
+    const spread = { O: [], D: [] };
+    let prev = new Map();
+    const watch = (list) => {
+      const nowM = new Map();
+      for (const it of list) {
+        const J = it.J;
+        if (!it.pose.engaged || !["OL", "DL", "EDGE"].includes(it.p.pos)) { seen.delete(it.p.id); continue; }
+        const c = Math.cos(it.pose.face), s = Math.sin(it.pose.face);
+        const loc = (v) => [((v[0] - J.pelvis[0]) * c + (v[1] - J.pelvis[1]) * s), ((v[0] - J.pelvis[0]) * s - (v[1] - J.pelvis[1]) * c), v[2] - J.pelvis[2]];
+        const cur = { hands: J.arms.map((A) => loc(A.hand)), chest: loc(J.chest), on: (prev.get(it.p.id) || { on: 0 }).on + DT / per, lift: (prev.get(it.p.id) || {}).lift || 0 };
+        const diff = J.legs[0].ankle[2] - J.legs[1].ankle[2];
+        if (Math.abs(diff) > 0.08) cur.lift = Math.sign(diff);
+        nowM.set(it.p.id, cur);
+        const was = prev.get(it.p.id);
+        if (!was || cur.on < 0.7) continue;
+        const S = sums[it.p.side];
+        S.t += DT / per;
+        S.hand += (dist(cur.hands[0], was.hands[0]) + dist(cur.hands[1], was.hands[1])) / 2;
+        if (was.lift && cur.lift !== was.lift) S.up++;
+        const run = seen.get(it.p.id) || [];
+        run.push(cur.chest);
+        seen.set(it.p.id, run);
+        if (run.length >= Math.round((0.5 * per) / DT)) {
+          const mean = [0, 1, 2].map((n) => run.reduce((a, q) => a + q[n], 0) / run.length);
+          spread[it.p.side].push(Math.sqrt(run.reduce((a, q) => a + dist(q, mean) ** 2, 0) / run.length));
+          seen.set(it.p.id, []);
+        }
+      }
+      prev = nowM;
+    };
+    return { state, frame, next, watch, captured, sums, spread };
+  };
+  for (const per of [1, 2]) {
+    const P = play(per);
+    let held = false;
+    while (P.state.phase === "live" && P.state.t < 3.2) {
+      P.next(P.watch);
+      if (!held && P.state.t > 1.8) {
+        held = true;
+        const fighting = P.state.offense.concat(P.state.defense).filter((p) => P.captured.surge(p.id) !== 0);
+        assert.ok(fighting.length >= 4, `expected pairs fighting 1.8 s in, got ${fighting.length}`);
+        const pts = (list) => list.filter((it) => fighting.includes(it.p)).flatMap(({ J }) => [J.chest, J.head, ...J.arms.map((a) => a.hand), ...J.legs.map((l) => l.knee), ...J.legs.map((l) => l.ankle)].map((v) => [...v]));
+        const a = pts(P.frame());
+        let b = a;
+        for (let i = 0; i < 15; i++) b = pts(P.frame());
+        const drift = Math.max(...a.map((v, i) => dist(v, b[i])));
+        assert.ok(drift < 0.02, `a fighting lineman's joint drifts ${drift.toFixed(3)} yd on a held frame`);
+      }
+    }
+    for (const side of ["O", "D"]) {
+      const S = P.sums[side], sp = P.spread[side];
+      const tag = `${side === "O" ? "blockers" : "rushers"} at ${(per / DT).toFixed(0)} frames a second`;
+      assert.ok(S.t > 2 && sp.length >= 3, `${tag}: expected long engagements, got ${S.t.toFixed(1)} s`);
+      const chest = sp.reduce((a, b) => a + b, 0) / sp.length;
+      assert.ok(S.hand / S.t > 0.7, `${tag}: hands move ${(S.hand / S.t).toFixed(2)} yd/s`);
+      assert.ok(S.up / S.t > 3, `${tag}: feet take turns ${(S.up / S.t).toFixed(1)} times a second`);
+      assert.ok(chest > 0.018, `${tag}: chests rock ${chest.toFixed(3)} yd`);
+    }
+    // Let go once the play is over.
+    for (let i = 0; i < 900 && P.state.phase !== "dead"; i++) P.next(() => {});
+    for (let i = 0; i < 40; i++) P.next(() => {});
+    for (const p of P.state.offense.concat(P.state.defense)) assert.equal(P.captured.surge(p.id), 0, `${p.id} still fights after the whistle`);
   }
 });
