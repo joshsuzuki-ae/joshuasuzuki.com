@@ -1,5 +1,6 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
+import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { cycleAt, stepLegs, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead } from "./motion.js";
 
@@ -598,25 +599,37 @@ function heldTo(J, was, x, y, dt, throwing, held = false) {
 // where the step began and where it lands, where the take had it from his
 // hips (along them and across) at each point of its stride] }.
 const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5, apart: 0.1, looks: 0.1, strides: [0.5, 1.3] };
-function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false } = {}) {
+function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false, keeps = false, fight = null, chop = 0, own = -1, near = null, sought = false } = {}) {
   // (From the frame he sets: his feet are where they are. Not in protection
   // (strides: out in front of a screen, or run-blocking), his stride has
   // his legs once he goes faster than a man steps, and at once.)
-  const most = strides ? 1 - smooth(PIVOT.strides[0], PIVOT.strides[1], r.sp) : 1;
+  const most = own >= 0 ? own : strides ? 1 - smooth(PIVOT.strides[0], PIVOT.strides[1], r.sp) : 1;
   const holds = on ? most : 0;
-  if (jump || (holds < 0.02 && !r.feet)) {
+  if (jump || sought) sought = sought && holds > 0.9;
+  if (sought) r.feet = null;
+  if ((jump && !sought) || (holds < 0.02 && !r.feet)) {
     r.feet = null;
     return;
   }
   const want = J.legs.map((L) => [L.ankle[0], L.ankle[1], L.toe[0] - L.ankle[0], L.toe[1] - L.ankle[1]]);
   const [h0, h1] = [J.legs[0].hip, J.legs[1].hip];
-  const hips = [(h0[0] + h1[0]) / 2, (h0[1] + h1[1]) / 2];
+  // (A fighter's hips move over his feet, which then step after a share of
+  // the way they went sideways.)
+  const moved = fight && fight.over;
+  const hips = moved ? [(h0[0] + h1[0]) / 2 - moved[0], (h0[1] + h1[1]) / 2 - moved[1]] : [(h0[0] + h1[0]) / 2, (h0[1] + h1[1]) / 2];
+  const went = moved ? [fight.went[0] * FIGHT.follows, fight.went[1] * FIGHT.follows] : [0, 0];
   const a = Math.atan2(h1[1] - h0[1], h1[0] - h0[0]);
   const [ca, sa] = [Math.cos(a), Math.sin(a)];
   const from = (w) => [(w[0] - hips[0]) * ca + (w[1] - hips[1]) * sa, -(w[0] - hips[0]) * sa + (w[1] - hips[1]) * ca];
+  const fresh = !r.feet;
   if (!r.feet) r.feet = { hold: holds, hips, a, moves: [0, 0, 0], at: want.map((w) => ({ x: w[0], y: w[1], tx: w[2], ty: w[3], t: -1, from: [0, 0, 0, 0], was: [] })) };
   const F = r.feet;
-  F.hold = Math.min(most, F.hold + (holds - F.hold) * (1 - Math.exp(-dt * PIVOT.eases)));
+  // (own: a rusher who otherwise strides takes up chopping feet. They ease
+  // in, and go on easing when he leaves them.)
+  if (own >= 0) F.own = true;
+  if (fresh && F.own && !sought) F.hold = 0;
+  const ease = (holds - F.hold) * (1 - Math.exp(-dt * (F.own ? 12 : PIVOT.eases)));
+  F.hold = F.own ? F.hold + clamp(ease, -dt * 4, dt * 6) : Math.min(most, F.hold + ease);
   if (holds < 0.02 && F.hold < 0.02) {
     r.feet = null;
     return;
@@ -633,6 +646,40 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
     const [u, v] = [seen.reduce((s, w) => s + w[0], 0) / seen.length, seen.reduce((s, w) => s + w[1], 0) / seen.length];
     return [hips[0] + u * ca - v * sa, hips[1] + u * sa + v * ca];
   });
+  // A fighting man keeps chopping his feet whether or not he covers ground,
+  // over a stance of his own, his weight on the foot that is down.
+  if (fight) {
+    if (F.n === undefined) [F.n, F.at[0].n, F.at[1].n] = [1, 0, 1];
+    F.rest = F.at[0].t < 0 && F.at[1].t < 0 ? (F.rest || 0) + dt : 0;
+    F.stance = (F.stance || 0) + (chop - (F.stance || 0)) * (fresh && sought ? 1 : F.own && own < 0 ? 0 : 1 - Math.exp(-dt * 8));
+    if (F.stance > 1e-3)
+      for (let i = 0; i < 2; i++) {
+        const spot = chopSpot(fight, i, F.at[i].n);
+        const bx = hips[0] + went[0] + (spot[0] * ca - spot[1] * sa) * k, by = hips[1] + went[1] + (spot[0] * sa + spot[1] * ca) * k;
+        belongs[i] = [belongs[i][0] + (bx - belongs[i][0]) * F.stance, belongs[i][1] + (by - belongs[i][1]) * F.stance];
+      }
+  }
+  // (Sought in a replay, his feet are already under him.)
+  if (fresh && sought && F.stance > 0.5)
+    F.at.forEach((f, i) => {
+      f.base = went;
+      const sp = i ? 0.3 : -0.3, l = 0.155 * k;
+      [f.x, f.y, f.tx, f.ty] = [belongs[i][0], belongs[i][1], (-sa + ca * sp) * l, (ca + sa * sp) * l];
+    });
+  const chopping = !!fight && chop > 0.5 && !turns;
+  const due = chopping && dt > 0 && chopDue(fight, F.rest);
+  // (His weight gone well over to one side, the foot on that side steps
+  // out under it, then the other comes after.)
+  let after = -1;
+  if (chopping && fight.w > 0.5 && dt > 0) {
+    const lead = F.led;
+    const lag = F.at.map((f) => [went[0] - (f.base ? f.base[0] : 0), went[1] - (f.base ? f.base[1] : 0)]);
+    const far = lag.map((d) => Math.hypot(d[0], d[1]) > 0.1 * k);
+    if (far[0] && far[1]) after = lag[0][0] * ca + lag[0][1] * sa > 0 ? 1 : 0;
+    else if (lead !== undefined && far[1 - lead]) after = 1 - lead;
+  }
+  const follows = after >= 0;
+  const next = follows ? after : F.last === undefined ? (fight && fight.seed > 0.5 ? 1 : 0) : 1 - F.last;
   // (legs[0] is his left: turning left, to positive angles, it is his left foot.)
   const opening = turns && !F.opened && Math.abs(look) > PIVOT.looks ? (look > 0 ? 0 : 1) : -1;
   const spins = opening >= 0 ? opening : Math.abs(F.moves[2]) > PIVOT.opens ? (F.moves[2] > 0 ? 0 : 1) : -1;
@@ -652,16 +699,43 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
     const turn = F.last !== i || offs[1 - i] < off / 2 || i === spins;
     const crossing = (turns || (keeps && across < 0)) && across < gap / 2 && (o.t < 0 || o.t >= PIVOT.lands);
     const waits = opening >= 0 && i !== opening && off <= PIVOT.far * k;
-    if (dt > 0 && f.t < 0 && !waits && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k || crossing)) {
+    const chops = (due || follows) && i === next && f.t < 0 && o.t < 0 && spins < 0;
+    // (Before a foot is left trailing, it goes.)
+    const trails = chopping && o.t < 0 && f.t < 0 && off > 0.18 * k && Math.hypot(f.x - L.hip[0], f.y - L.hip[1]) > 0.42 * k;
+    if (dt > 0 && f.t < 0 && !waits && (chops || trails || (off > (chopping ? (fight.left > 0 || fight.w <= 0.5 ? 0.22 : 0.3) : PIVOT.reach) * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k || crossing)) {
       F.last = i;
       if (i === opening) F.opened = true;
-      const [T, M] = [PIVOT.takes, F.moves];
-      const lead = Math.min(PIVOT.leads, (PIVOT.reach * k) / Math.max(1e-6, Math.hypot(goes[0], goes[1])));
+      [f.takes, f.lifts] = chopping ? nextChop(fight) : [PIVOT.takes, PIVOT.lifts];
+      f.base = went;
+      if (follows && chops) F.led = F.led === 1 - i ? undefined : i;
+      else if (F.led === 1 - i) F.led = undefined;
+      if (chopping && off > 0.3 * k) f.takes = Math.min(f.takes, PIVOT.takes);
+      const [T, M] = [f.takes, F.moves];
+      const [lx, ly] = chopping && Math.hypot(goes[0], goes[1]) < PIVOT.moving ? M : goes;
+      const lead = chopping
+        ? Math.min(fight.plant, (0.24 * k) / Math.max(1e-6, Math.hypot(lx, ly)))
+        : Math.min(PIVOT.leads, (PIVOT.reach * k) / Math.max(1e-6, Math.hypot(goes[0], goes[1])));
+      if (chopping) {
+        f.n = ++F.n;
+        const spot = chopSpot(fight, i, f.n);
+        belongs[i] = [hips[0] + went[0] + (spot[0] * ca - spot[1] * sa) * k, hips[1] + went[1] + (spot[0] * sa + spot[1] * ca) * k];
+      }
       const by = turns && glide ? glideAhead(glide, T) : null;
-      const [gx, gy] = turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
+      const [gx, gy] = chopping ? [lx * T, ly * T] : turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
       const spin = i === opening ? Math.sign(look) * Math.max(Math.abs(M[2]), PIVOTS) : M[2];
       const [u, v, cw, sw] = [belongs[i][0] - hips[0], belongs[i][1] - hips[1], Math.cos(spin * T), Math.sin(spin * T)];
-      const to = [hips[0] + gx + u * cw - v * sw + goes[0] * lead, hips[1] + gy + u * sw + v * cw + goes[1] * lead];
+      const to = [hips[0] + gx + u * cw - v * sw + lx * lead, hips[1] + gy + u * sw + v * cw + ly * lead];
+      if (chopping) {
+        const [hx, hy] = [hips[0] + went[0] + gx, hips[1] + went[1] + gy];
+        if (near) clearOf(to, [L.hip[0] + gx, L.hip[1] + gy], near, fight.id, k);
+        // Within his own stance: not far toward his man, out to the side
+        // or behind him.
+        const sg = i ? 1 : -1;
+        const u0 = ((to[0] - hx) * ca + (to[1] - hy) * sa) * sg / k, v0 = (-(to[0] - hx) * sa + (to[1] - hy) * ca) / k;
+        const onward = Math.max(0, (-lx * sa + ly * ca) * lead) / k;
+        const u1 = clamp(u0, 0.06, 0.3) * sg * k, v1 = clamp(v0, fight.def ? -0.33 : -0.38, 0.02 + 0.4 * onward) * k;
+        [to[0], to[1]] = [hx + u1 * ca - v1 * sa, hy + u1 * sa + v1 * ca];
+      }
       if (turns || keeps)
         for (const w of new Set([spin, M[2]])) {
           const [cb, sb] = [Math.cos(a + w * T), Math.sin(a + w * T)];
@@ -678,7 +752,7 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
       // than it was aimed for: it is brought to its own side of the other,
       // from where it is, and lands apart. The other is where it will be as
       // this one lands: one picked up since is not yet where it is going.)
-      const [u, R] = [smooth(0, 1, f.t), (1 - Math.min(1, f.t)) * PIVOT.takes];
+      const [u, R] = [smooth(0, 1, f.t), (1 - Math.min(1, f.t)) * (f.takes || PIVOT.takes)];
       const ot = o.t >= 0 ? o.t + 1 - f.t : -1;
       const there = ot < 0 ? [o.x, o.y] : ot >= 1 ? o.to : [0, 1].map((n) => o.from[n] + (o.to[n] - o.from[n]) * smooth(0, 1, ot));
       let d = 0;
@@ -697,25 +771,87 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
       }
     }
     if (f.t >= 0) {
-      f.t += dt / PIVOT.takes;
+      f.t += dt / (f.takes || PIVOT.takes);
       const u = smooth(0, 1, f.t);
-      [f.x, f.y, f.tx, f.ty] = f.from.map((v, n) => v + ([...f.to, w[2], w[3]][n] - v) * u);
-      up = PIVOT.lifts * k * Math.sin(Math.PI * Math.min(1, f.t));
+      // (Chopping, his toes point ahead and a little out.)
+      let tx = w[2], ty = w[3];
+      if (f.lifts > PIVOT.lifts) {
+        const sp = i ? 0.3 : -0.3, l = 0.155 * k;
+        tx = (-sa + ca * sp) * l;
+        ty = (ca + sa * sp) * l;
+      }
+      [f.x, f.y, f.tx, f.ty] = f.from.map((v, n) => v + ([...f.to, tx, ty][n] - v) * u);
+      up = (f.lifts || PIVOT.lifts) * k * Math.sin(Math.PI * Math.min(1, f.t));
       if (f.t >= 1) f.t = -1;
     }
     const to = [w[0] + (f.x - w[0]) * F.hold, w[1] + (f.y - w[1]) * F.hold, L.ankle[2] + (DIM.ankleZ * k + up - L.ankle[2]) * F.hold];
     // (The knee bends over the planted toe and ahead of the hips, a little
     // out, and that way turns no faster than a knee does. Bent toward the
     // take's knee, which swings on elsewhere, it flipped across the leg.)
-    const out = i ? 0.25 : -0.25;
+    const out = (i ? 0.25 : -0.25) * (1 - 0.6 * (F.stance || 0));
     const tl = Math.hypot(f.tx, f.ty) || 1;
     const wantA = Math.atan2(ca * 0.6 + (f.ty / tl) * 0.4 + sa * out, -sa * 0.6 + (f.tx / tl) * 0.4 + ca * out);
     f.bend = f.bend === undefined ? wantA : f.bend + clamp(angleDiff(wantA, f.bend), -KNEE_TURNS * dt, KNEE_TURNS * dt);
     const pole = [L.hip[0] + Math.cos(f.bend) * k, L.hip[1] + Math.sin(f.bend) * k, L.hip[2] + 0.1 * k];
     for (let n = 0; n < 3; n++) pole[n] = L.knee[n] + (pole[n] - L.knee[n]) * F.hold;
+    // (Over the last of a leg's length the knee comes straight gradually.)
+    if (F.stance > 1e-3 || F.own) {
+      const full = (DIM.thigh + DIM.shin) * k, far = Math.hypot(to[0] - L.hip[0], to[1] - L.hip[1], to[2] - L.hip[2]);
+      const from0 = 0.9 * full;
+      if (far > from0) {
+        const q = (from0 + 0.099 * full * (1 - Math.exp(-(far - from0) / (0.099 * full)))) / far;
+        const hard = Math.min(1, full / far), m = hard + (q - hard) * (F.own ? 1 : Math.min(1, F.stance * 3));
+        for (let n = 0; n < 3; n++) to[n] = L.hip[n] + (to[n] - L.hip[n]) * m;
+      }
+    }
     const [mid, got] = jointed(L.hip, to, pole, DIM.thigh * k, DIM.shin * k);
     L.toe = [got[0] + w[2] + (f.tx - w[2]) * F.hold, got[1] + w[3] + (f.ty - w[3]) * F.hold, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
+    if (F.stance > 1e-3) L.toe[2] += (Math.max(0.03 * k, got[2] - 0.05 * k - up * 0.25) - L.toe[2]) * F.stance * F.hold;
     [L.knee, L.ankle] = [mid, got];
+  }
+  if (fight) {
+    const air = F.at.map((f) => (f.t >= 0 ? Math.sin(Math.PI * Math.min(1, f.t)) : 0));
+    const e = 1 - Math.exp(-dt * 14);
+    fight.chop += (Math.max(air[0], air[1]) * F.hold - fight.chop) * e;
+    // (Weight over the foot that is down.)
+    fight.weight += ((air[0] - air[1]) * F.hold - fight.weight) * e;
+  }
+}
+
+function drawnOf(J) {
+  const at = (d) => [J.head[0] + d[0] * 0.1 * J.k, J.head[1] + d[1] * 0.1 * J.k, J.head[2] + d[2] * 0.1 * J.k];
+  const out = new Array(N).fill(null);
+  [J.pelvis, J.chest, J.neck, J.head, at(J.headUp), at(J.headFwd)].forEach((v, i) => (out[i] = v));
+  J.legs.forEach((L, i) => out.splice(L_HIP + i * 4, 4, L.hip, L.knee, L.ankle, L.toe));
+  J.arms.forEach((A, i) => out.splice(i ? R_SH : L_SH, 4, A.sh, A.elbow, A.hand, A.hand));
+  return out.map((v) => v.slice(0, 3));
+}
+// The pose P moved by however far the joints drawn (`now`) are from the
+// joints P alone gives (`was`), so that a fall starts from the man on
+// screen.
+function asDrawn(P, was, now, face, k) {
+  const c = Math.cos(face) / k, s = Math.sin(face) / k;
+  for (let i = 0; i < N; i++) {
+    const a = was[i], b = now[i];
+    if (!a) continue;
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    P[i * 3] += dx * c + dy * s;
+    P[i * 3 + 1] += dx * s - dy * c;
+    P[i * 3 + 2] += (b[2] - a[2]) / k;
+  }
+}
+
+function keepLegs(byId, all, id, J, now) {
+  let o = byId.get(id);
+  if (!o) {
+    o = { id, x: 0, y: 0, t: now, legs: [[0, 0, 0, 0], [0, 0, 0, 0]] };
+    byId.set(id, o);
+    all.push(o);
+  }
+  [o.x, o.y, o.t] = [J.pelvis[0], J.pelvis[1], now];
+  for (let i = 0; i < 2; i++) {
+    const L = J.legs[i], q = o.legs[i];
+    [q[0], q[1], q[2], q[3]] = [L.knee[0], L.knee[1], L.ankle[0], L.ankle[1]];
   }
 }
 
@@ -1277,6 +1413,9 @@ export function createCaptured(lib) {
   // it: { p, pose, x, y, build, v } from the scene; ctx: { state, deadFor,
   // replay, fallers, snap, carry, eyes, alone }. Returns the joints to draw
   // him from.
+  // Where every man's legs were last drawn, for fighting feet to avoid.
+  const legsOf = new Map(), nearby = [];
+  let legsAt = 0;
   function joints(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
@@ -1292,8 +1431,16 @@ export function createCaptured(lib) {
     const dt = !clocked ? wall : state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1);
     const ahead = playLead(ctx);
     r.clock += dt;
+    // (A replay sought further than it could have played in the time.)
+    const seen = ctx.replay && !ctx.huddle && state.phase !== "presnap" ? state.t + ahead : undefined;
+    const ran = seen - r.seen;
+    const skipped = ran < -0.03 || ran > Math.max(0, now - r.t) + 0.06;
+    r.seen = seen;
     const moved = Math.hypot(it.x - r.x, it.y - r.y);
     const jump = moved > 1.5 || ctx.snap;
+    const reseat = skipped && !jump && !!(r.fight || CLOSE[pose.kind]);
+    const wasFighting = !!r.fight && (fighting(r.fight) || !!(r.feet && r.feet.stance > 1e-3));
+    if (reseat) [r.fight, r.fought] = [null, null];
     r.t = now;
     r.x = it.x;
     r.y = it.y;
@@ -1393,6 +1540,10 @@ export function createCaptured(lib) {
     } else if (!r.stood) {
       // How he stood, how fast his joints were moving, and how fast he was going.
       r.stood = new Float32Array(r.has ? r.out : P);
+      const fought = r.has && !jump ? r.fought : null;
+      if (fought) asDrawn(r.stood, fought.was, fought.now, fought.face, fought.k);
+      r.fought = null;
+      if (r.fight && !jump) [r.fight, r.feet] = [null, null];
       r.lets = r.reached && r.has && !jump ? { off: reachOff(r.out, r.reached), t: 0 } : null;
       r.reached = r.met = null;
       if (r.has && r.hasPrev && !jump && dt > 1e-4 && r.took > 1e-4) {
@@ -1401,6 +1552,7 @@ export function createCaptured(lib) {
           let v = clamp((r.out[i] - r.prev[i]) / r.took, -6, 6);
           const j = (i / 3) | 0;
           if (i % 3 === 2 && v > 0 && (j === PELVIS || UPPER.includes(j))) v = 0;
+          if (fought && j >= L_HIP && j < L_SH) v = 0;
           r.vel[i] = v;
         }
       } else r.vel = null;
@@ -1981,7 +2133,53 @@ export function createCaptured(lib) {
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
     const stepDt = (pose.beaten || it.glide) && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
-    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, stepDt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides, keeps: !pose.strides });
+    const set = kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going;
+    // The fight in the trenches (player-fight.js).
+    let fight = r.fight;
+    let plainly = null;
+    const lineman = !!CLOSE[kind] && ctx.eyes !== p.id && r.rise < 0 && !ctx.huddle;
+    if (jump) fight = r.fight = null;
+    r.fought = null;
+    let sought = !!jump && !!ctx.replay && state.t > 1.1;
+    // (Sought, one who was fighting or comes into a fight starts afresh.)
+    let reset = reseat && wasFighting;
+    if (reset) r.feet = null;
+    if (lineman || fight) {
+      const snap = snapKey(state);
+      if (!fight || fight.snap !== snap) fight = r.fight = createFight(p.id, p.side, snap);
+      const up = lineman && (state.phase === "live" || state.phase === "air" || state.phase === "yac") && state.t > 0.3 && !(pose.rise < 1) && !pose.beaten && !pose.freed && !pose.airFree;
+      const ht = pose.handTarget;
+      const engaged = !!(up && pose.engaged && ht && ht.role !== "sackReach");
+      fight.at = [J.pelvis[0], J.pelvis[1], J.head[0], J.head[1], J.head[2], cf, sf, vx, vy];
+      const foe = engaged && recs.get(ht.id) && recs.get(ht.id).fight ? recs.get(ht.id).fight.at : null;
+      let gap = 1, heads = 0.4, squarely = 1, ax = cf, ay = sf;
+      if (foe) {
+        const dx = foe[0] - fight.at[0], dy = foe[1] - fight.at[1], dl = Math.hypot(dx, dy) || 1e-6;
+        gap = dl / k;
+        [ax, ay] = [dx / dl, dy / dl];
+        heads = Math.hypot(foe[2] - fight.at[2], foe[3] - fight.at[3], foe[4] - fight.at[4]) / k;
+        squarely = smooth(0.5, 0.9, Math.min((dx * cf + dy * sf) / dl, -(dx * foe[5] + dy * foe[6]) / dl));
+      }
+      const idle = !!(up && !engaged && kind === "block" && pose.sets && !pose.pivots && !pose.strides && state.t > 1);
+      if (!r.feet) [fight.chop, fight.weight] = [fight.chop * Math.exp(-dt * 14), fight.weight * Math.exp(-dt * 14)];
+      if (engaged) [fight.rush, fight.brief] = [ht.role === "rush", ht.role === "runBlock" || ht.role === "fight"];
+      const gain = vx * cf + vy * sf;
+      if (reseat) {
+        sought = !!ctx.replay && state.t > 1.1 && (engaged || idle);
+        reset = wasFighting || sought;
+        if (reset) r.feet = null;
+      }
+      fight.drove += ((pose.engaged ? 0.4 + 0.6 * smooth(-0.5, 1.5, gain) : 0.2) - fight.drove) * (sought ? 1 : 1 - Math.exp(-dt * 5));
+      stepFight(fight, { engaged, man: ht && ht.id, idle, clock: state.t + ahead, dt, sought, gap, heads, square: squarely, ax, ay, gain: foe ? ((vx + foe[7]) / 2) * ax + ((vy + foe[8]) / 2) * ay : gain, size: scale, stands: (set && !pose.strides) || (engaged ? ht.role === "rush" : fight.rush) });
+      if (fighting(fight) || (r.feet && r.feet.stance > 1e-3)) plainly = drawnOf(J);
+      if (fighting(fight)) rockBody(J, fight, cf, sf, jointed);
+    }
+    const paced = reset ? speed : r.sp;
+    const chop = fight ? Math.max(fight.w * (1 - smooth(2, 3, paced)), fight.idle * (1 - smooth(1.2, 2, paced))) : 0;
+    // (A pass rusher fighting at a walk chops his feet too. Run blocks are
+    // brief and mostly at a run: their stride keeps their legs.)
+    const own = !set && lineman && fight && fight.w > 0 && fight.on > 0 && fight.rush ? 1 - smooth(FIGHT.strides[0], FIGHT.strides[1], paced) : -1;
+    stepsRound(J, r, set || own > 0.02, stepDt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides, keeps: !pose.strides, fight: fight || null, chop: pose.pivots || pose.strides ? 0 : chop, own: own > 0.02 ? own : -1, near: nearby, sought });
     if (meet && meet.w > 0 && r.rise < 0) {
       const way = face + r.turn;
       if (meet.air) {
@@ -2004,7 +2202,17 @@ export function createCaptured(lib) {
       plantFeet(J, r.plant, plants, dt);
       if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
-    r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw", clocked);
+    r.ends = heldTo(J, reset ? null : ends, x, y, dt, threw || key === "throw", clocked);
+    if (plainly) r.fought = { was: plainly, now: drawnOf(J), face, k };
+    if (now !== legsAt) {
+      legsAt = now;
+      for (let i = nearby.length - 1; i >= 0; i--) {
+        if (Math.abs(now - nearby[i].t) <= 0.3) continue;
+        legsOf.delete(nearby[i].id);
+        nearby.splice(i, 1);
+      }
+    }
+    keepLegs(legsOf, nearby, p.id, J, now);
     if (!rel) return J;
     J.release = rel;
     // (From the next frame he is put there. That step is not ground his
@@ -2223,7 +2431,9 @@ export function createCaptured(lib) {
         let capMaxZ = Infinity;
 
         if (cB && ht) {
-          const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, tgtArms, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2);
+          const rec = recs.get(id);
+          const work = rec && rec.fight && rec.fight.up > 1e-4 && ht.role !== "sackReach" ? rec.fight.hands[h] : null;
+          const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, tgtArms, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2, work);
           wantHand = tgt.pt;
           wantPole = tgt.pole;
           capMaxZ = tgt.maxZ;
@@ -2351,7 +2561,9 @@ export function createCaptured(lib) {
           }
           as.gPrev[0] = wantRel[0]; as.gPrev[1] = wantRel[1]; as.gPrev[2] = wantRel[2];
           as.hasGPrev = true;
-          stepTrack3Into(as.rel, as.vel, wantRel, vgx, vgy, vgz, isRusher ? 22 : 18, (isRusher ? 68 : 55) * kA, dt);
+          // (A blocker's re-strike is let through a little quicker.)
+          const brisk = cB && ht && !isRusher && recs.get(id) && recs.get(id).fight ? recs.get(id).fight.up : 0;
+          stepTrack3Into(as.rel, as.vel, wantRel, vgx, vgy, vgz, isRusher ? 22 : 18 + 8 * brisk, (isRusher ? 68 : 55 + 30 * brisk) * kA, dt);
           const rawD = Math.sqrt(rawRel[0] * rawRel[0] + rawRel[1] * rawRel[1] + rawRel[2] * rawRel[2]);
           const dMin = engage ? minD : Math.abs(l1 - l2) * 1.01 + 0.005;
           const dMax = engage ? maxD : Math.min((l1 + l2) * 0.985, Math.max(maxD, rawD + 0.01 * kA));
@@ -2437,7 +2649,9 @@ export function createCaptured(lib) {
             }
           }
           if (capMaxZ < Infinity && chz > capMaxZ) {
-            const maxDrop = (dt > 0 ? 1.6 * dt : 0.026) * kA;
+            // (Faster when his man's shoulders have dropped from under it.)
+            const top = Math.max(B.J.arms[0].sh[2], B.J.arms[1].sh[2]) - 0.01 * B.J.k;
+            const maxDrop = Math.max((dt > 0 ? 1.6 * dt : 0.026) * kA, dt > 0 ? Math.min(chz - top, 4 * dt * kA) : 0);
             const nz = Math.max(capMaxZ, chz - maxDrop);
             const relZ = clamp(nz - arm.sh[2], -maxD * 0.92, maxD * 0.92);
             let relX = as.rel[0], relY = as.rel[1];
@@ -2563,7 +2777,12 @@ export function createCaptured(lib) {
   // slid(id): how far a slide has carried him over the turf from where he
   // went down, [dx, dy] in yards (nothing, for anyone else): ground he
   // covers, as his stride's is.
-  return { joints, placeHands, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: isDown, slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
+  // surge(id): how far forward his fight tips him now, in radians.
+  const surgeOf = (id) => {
+    const F = recs.has(id) ? recs.get(id).fight : null;
+    return F && fighting(F) ? F.trunk.pitch : 0;
+  };
+  return { joints, placeHands, surge: surgeOf, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: isDown, slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
 }
 
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
@@ -2901,7 +3120,7 @@ function seatOnShoulderPad(p, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rS
   return pushOutCaps(q, rSurf, capsB, nB, rShPad, rHelmPad);
 }
 
-function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2) {
+function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2, work = null) {
   const kA = A.J.k;
   const kB = B.J.k;
   const bA = A.build || buildOf(A.p, A.uni);
@@ -2939,6 +3158,7 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
   const nLowB = nB[2] > 0 ? nFlatB : nB;
   const pushDir = isInside ? nLowB : nB;
   let pt;
+  let worked = 0;
   if (!isInside && !isSack) {
     const shVx = sh1[0] - sh0[0], shVy = sh1[1] - sh0[1], shVz = sh1[2] - sh0[2];
     const shSign = shVx * tB[0] + shVy * tB[1] + shVz * tB[2] >= 0 ? 1 : -1;
@@ -2959,6 +3179,12 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
       nFlatH[2] * cA + tB[2] * cornerSign * sA,
     ]);
     const rOut = THICK.shoulders * bB.d * kB + rShPad;
+    if (work) {
+      worked = smooth(0.4, 0.8, headOn);
+      shOn[0] += tB[0] * cornerSign * work[2] * kA * worked;
+      shOn[1] += tB[1] * cornerSign * work[2] * kA * worked;
+      shOn[2] -= work[1] * kA * worked;
+    }
     pt = [shOn[0] + padDir[0] * rOut, shOn[1] + padDir[1] * rOut, clamp(shOn[2] + padDir[2] * rOut, minZ, maxZ)];
     pt = pushOutCaps(pt, rSurf, capsB, padDir, rShPad, rHelmPad);
   } else {
@@ -2967,8 +3193,9 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
     const nearSign = (shA[0] - B.J.chest[0]) * tB[0] + (shA[1] - B.J.chest[1]) * tB[1] >= 0 ? 1 : -1;
     const stdLat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * 0.3) * shHalfB;
     const nearLat = nearSign * 0.72 * shHalfB;
-    const lat = stdLat + (nearLat - stdLat) * farReach;
-    const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17 - 0.04 * farReach) : -0.12) * kB;
+    worked = work ? (1 - smooth(-0.05 * kA, -0.25 * kA, bSide)) * smooth(0.3, 0.7, headOn) : 0;
+    const lat = stdLat + (nearLat - stdLat) * farReach + (work ? sideA * work[2] * kA * worked : 0);
+    const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17 - 0.04 * farReach) : -0.12) * kB - (work ? work[1] * kA * worked : 0);
     const outDepth = trunkSurf * (1 - 0.16 * farReach);
     const outDir = isInside ? nLowB : nB;
     const tZ = isInside ? Math.min(0, tB[2] * lat) : tB[2] * lat;
@@ -2995,7 +3222,7 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
       pt = seatOnShoulderPad(pt, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rShPad, rHelmPad);
     }
   }
-  const poleOut = isInside ? 0.24 : isSack ? 0.42 : 0.22 * headOn + 0.12 * (1 - headOn);
+  const poleOut = (work ? work[3] * worked : 0) + (isInside ? 0.24 : isSack ? 0.42 : 0.22 * headOn + 0.12 * (1 - headOn));
   const poleDown = isInside ? 0.95 : isSack ? 0.82 : 0.94 + 0.04 * (1 - headOn);
   const poleBack = isInside ? 0.35 : isSack ? 0.35 : 0.34;
   const poleAway = isInside || isSack ? 0 : 0.14 * (1 - headOn);
@@ -3096,6 +3323,16 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
   const wBack = sideOff >= -0.15 * kA ? smooth(-0.75, -0.35, fwdDot) : smooth(-0.15, 0.2, fwdDot);
   const wCross = isInside ? smooth(-0.68 * kA, -0.40 * kA, sideOff) : smooth(-0.48 * kA, -0.24 * kA, sideOff);
   const wOn = wReach * wBack * wCross;
+  // Coming off the man to strike again, back toward his own shoulder. An
+  // arm at full stretch, or reaching round, stays on him.
+  if (worked > 0 && work[0] > 1e-4 && dGoal > 1e-4) {
+    const from = isInside ? 1 : 0.75;
+    const near = worked * (1 - smooth(from * maxD, (from + 0.2) * maxD, dGoal));
+    const reachD = Math.min(dGoal, maxD);
+    const pull = Math.min(work[0] * kA * near, Math.max(0, reachD - 0.45 * armLen));
+    const q = (dGoal - (dGoal - reachD) * smooth(0, 0.03 * kA, pull) - pull) / dGoal, lat2 = isInside ? 0 : pull * 0.3;
+    pt = [shA[0] + dvx * q + rightA[0] * sideA * lat2, shA[1] + dvy * q + rightA[1] * sideA * lat2, shA[2] + dvz * q];
+  }
   if (wOn < 0.999) {
     const gPt = isInside
       ? [
