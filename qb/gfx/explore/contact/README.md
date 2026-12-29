@@ -21,7 +21,7 @@ node --no-warnings tools/lines.mjs 12                    # falls near goal and f
 node --no-warnings tools/shipped.mjs keyed --json out.json   # against the shipped Gameday animation
 ```
 
-`shipped.mjs` also takes `--rec`, `--only falls|blocks`, `--other <checkout>` and `--meter <meter.js>`. `capture.mjs` records stills, sheets and clips from the demo and needs `playwright-core` (`PW=<folder with it>`).
+`shipped.mjs` also takes `--rec`, `--only falls|blocks`, `--other <checkout>` and X records stills, sheets and clips from the demo and `film.mjs` records frames of simulated snaps in the renderer. Both need `playwright-core` (`PW=<folder with it>`).
 
 ## Use
 
