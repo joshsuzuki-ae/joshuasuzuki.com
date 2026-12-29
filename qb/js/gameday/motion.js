@@ -1,5 +1,6 @@
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
+import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -3546,17 +3547,21 @@ function target(p, ctx, r, now) {
     o.limbRate = 26;
   } else if (holding && !state.qbRunner && !over) {
     // Dropping, in the pocket or rolling out to throw: the ball in both
-    // hands up by his throwing shoulder, shoulders turned to throw, feet
-    // alive under him. (Up there it shows past his helmet from behind him,
-    // where the broadcast camera is; at his chest his own back hid it.)
+    // hands in front of his chest, shoulders turned to throw, feet alive
+    // under him.
     o.kind = "pocket";
     o.pitch = Math.max(0.1, o.pitch * 0.6);
     // (He keeps his height through the drop: a stride sits a runner down
     // a tenth of a yard, and from his own helmet the picture sank with him.)
     o.pelvisZ = Math.max(o.pelvisZ, POCKET_HIPS - 0.02);
     o.twist = -0.4;
-    o.hands = [[0.15, 0.13, 1.5], [0.03, 0.31, 1.55]];
+    o.hands = heldHands(o);
     o.grip = "both";
+    if (ctx.eyes !== p.id) {
+      o.roll = clamp(o.roll, -0.12, 0.12);
+      o.twist = CARRY.twist;
+      o.carries = 1;
+    }
     if (ctx.eyes === p.id) {
       // Seen from his own helmet the shoulder carry is beside his face, and
       // a ball at his chest is under the bottom of the picture. For the man
@@ -5517,8 +5522,266 @@ export function createApart() {
   };
 }
 
+// The simulation lets a teammate run straight through the quarterback: a
+// back lined up behind him under center comes up the line he drops down.
+// Drawn, the teammate goes round him, starting out wide well before they
+// meet and coming back onto his line after. The lane is a bend in the
+// ground about the quarterback, measured along the way the man comes on.
+// Plays with a mesh keep it as it is, and so do pictures from the
+// quarterback's own eyes. Play-action drops show no fake, so backs go
+// round on those too.
+// clear: how far apart they pass. beside: how far either side of him that
+// is kept whole. reach, back: how far before him the bend starts and how
+// far past him it ends. rate: the fastest the
+// bend moves him (yards a second). lets: seconds over which the receiver of
+// a pass comes back onto his line, ending at the catch when the flight is
+// long enough; on a shorter one he goes on after the catch and the ball
+// flies to where he is drawn. home: yards a second he comes back onto his
+// line at the least, [a, b, c], or (b + c * speed) of his speed. turns: the
+// share of the bend he turns into. steered: [farthest, fastest] once the
+// player steers the quarterback himself.
+export const ROUND_QB = { clear: 0.82, beside: 0.4, reach: 3.4, back: 2.8, rate: 9, lets: 0.6, home: [0.3, 0.2, 0.12], turns: 0.7, steered: [0.85, 3] };
+
+// (Drawn larger, the room between them grows less than they do.)
+const roomAt = (scale) => 1 + (scale - 1) * 0.6;
+const meshing = (d) => !d || !!(d.mesh || d.run || d.rpo || d.option || d.shovel);
+
+// How far to move a man at (l, a) from the quarterback, l toward the side
+// he passes on and a along the way he comes.
+export function roundQb(l, a, scale = 1) {
+  const C = ROUND_QB.clear * scale;
+  const near = 1 - smooth(clamp((Math.abs(a) - ROUND_QB.beside * scale) / (((a < 0 ? ROUND_QB.reach : ROUND_QB.back) - ROUND_QB.beside) * scale), 0, 1));
+  if (near <= 0 || l >= C) return 0;
+  // (Well over on the other side he is left there.)
+  const mine = 1 - smooth(clamp((-l - 0.6 * C) / (0.8 * C), 0, 1));
+  return (C - l) * near * mine;
+}
+
+// How much of his bend the receiver of a pass of `T` seconds keeps, `since`
+// seconds after it was thrown.
+function keptFor(T, since) {
+  return 1 - smooth(clamp((since - Math.max(0, T - ROUND_QB.lets)) / ROUND_QB.lets, 0, 1));
+}
+
+// Where a man stood at the snap. One caught in jet motion left `home`
+// behind: his route is laid out from the spot he was snapped at.
+function snappedAt(state, p) {
+  const m = state.motion;
+  const pts = (p.route && p.route.pts) || [];
+  if (p.jetSnap && m && m.path && m.path.length && pts.length) {
+    const ahead = buildRoutePath("flat", p.route.side, state.qbStart.x, state.los, { ...(p.routeMod || {}), jet: true }).pts[0].x - state.qbStart.x;
+    return { x: pts[0].x - ahead, y: m.path[Math.min(m.idx || 0, m.path.length - 1)].y };
+  }
+  return p.home || state.qbStart;
+}
+
+// The way a man comes by the quarterback and the side he passes on. Both
+// are read off what the play fixed at the snap (where each lined up, where
+// each is headed), so the same side is taken at any frame rate and when a
+// replay is sought. { ux, uy } along his way, { nx, ny } toward that side.
+function laneBy(state, p) {
+  const from = state.qbStart;
+  const to = state.dropTarget || from;
+  const home = snappedAt(state, p);
+  const hx = home.x - from.x;
+  const route = p.route || {};
+  // (A window in the zone is moved during the play.)
+  const pts = (route.pts || []).filter((w) => !w.window);
+  if (p.jetSnap && home !== p.home && pts.length) {
+    // Caught in jet motion: across in front of him from far enough off to
+    // get there, else behind him. He is at full speed, so the bend is long.
+    const way = route.side;
+    let [ux, uy] = [pts[0].x - home.x, (pts[0].y - home.y) * 1.6];
+    const l = Math.hypot(ux, uy) || 1;
+    [ux, uy] = [ux / l, uy / l];
+    const sg = (ux < 0 ? -1 : 1) * (-hx * way > 2.3 ? 1 : -1);
+    return { ux, uy, nx: -uy * sg, ny: ux * sg, long: 1.5 };
+  }
+  if (Math.abs(hx) > 1.5 && pts.length) {
+    // Lined up wide of him: across in front of him, upfield of the spot.
+    let ux = pts[0].x - home.x;
+    let uy = (pts[0].y - home.y) * 1.6;
+    const l = Math.hypot(ux, uy) || 1;
+    [ux, uy] = [ux / l, uy / l];
+    const sg = ux < 0 ? -1 : 1;
+    return { ux, uy, nx: -uy * sg, ny: ux * sg };
+  }
+  const mid = state.drop.boot ? from.x : to.x;
+  let aim = 0;
+  if (Math.abs(home.x - mid) > 0.5) aim = home.x - mid;
+  else
+    for (const w of pts) {
+      if (Math.abs(w.x - home.x) > 0.2) {
+        aim = w.x - home.x;
+        break;
+      }
+    }
+  // (Blocking, toward the man he has to block.)
+  const man = !aim && !(route.pts || []).length && p.block && p.block.rusherId && state.byId && state.byId[p.block.rusherId];
+  if (man && man.rush) aim = man.rush.side || 0;
+  const side = Math.sign(aim || (state.drop.boot ? -(state.bootSide || 0) : 0) || route.side || p.alignSide || 1);
+  return { ux: 0, uy: 1, nx: side, ny: 0 };
+}
+
+// How far createRoundQb last moved the man a pass was thrown to, for each
+// play (by its offense): { id, dx, dy }.
+const bentFor = new WeakMap();
+export const catchBent = (state) => (state && state.offense && bentFor.get(state.offense)) || null;
+
+// One of these for each picture. update() moves the teammates in `list`
+// ([{ p, x, y }]) before anyone is eased apart; get(id) is how far one was
+// moved, which stays for createAfter to start him from at the whistle.
+// A man going round is given the speed he is drawn at (it.bendV) and how
+// far to turn into the bend (it.bend).
+export function createRoundQb() {
+  const lanes = new Map();
+  let of = null;
+  const forget = () => {
+    if (of) bentFor.delete(of);
+  };
+  return {
+    reset() {
+      lanes.clear();
+      forget();
+    },
+    get: (id) => {
+      const L = lanes.get(id);
+      return L && (L.dx || L.dy) ? [L.dx, L.dy] : null;
+    },
+    update(list, state, { scale = 1, dt = 0, lead = 0, cut = false, eyes } = {}) {
+      const q = state.qb;
+      forget();
+      if (!q || state.phase === "presnap" || meshing(state.drop) || !state.qbStart) {
+        lanes.clear();
+        return;
+      }
+      if (cut || of !== state.offense) lanes.clear();
+      of = state.offense;
+      const own = eyes !== undefined && eyes !== null && eyes === q.id;
+      let qi = null;
+      for (const it of list) if (it.p.id === q.id) qi = it;
+      const qx = qi ? qi.x : aheadX(q, lead);
+      const qy = qi ? qi.y : aheadY(q, lead);
+      const room = roomAt(scale);
+      const far = ROUND_QB.reach * room * 1.5;
+      const t = state.t + lead;
+      const ti = state.throwInfo;
+      const b = state.ball || {};
+      // (On the tape throwInfo is known before the throw.)
+      const thrown = !!ti && !!ti.targetId && b.T > 0 && state.phase !== "live" && b.state !== "held";
+      const since = thrown ? t - ti.t : 0;
+      const keeps = thrown ? keptFor(b.T, since) : 1;
+      const el = Math.max(0, dt);
+      let on = smooth(clamp(t / 0.25, 0, 1));
+      if (state.phase === "yac" || (state.phase === "dead" && state.carrier)) on *= 1 - smooth(clamp((t - (state.yacStart ?? (ti ? ti.t + (b.T || 0) : t))) / 0.5, 0, 1));
+      const fading = thrown && !own && !state.qbRunner && !(q.down > 0);
+      if (own || state.qbRunner || q.down > 0) on = 0;
+      // Steered by the player, the quarterback can run into the side a man
+      // took: that man gives way less and more gently.
+      const steer = state.steered && t >= state.steered.since ? smooth(clamp((t - state.steered.since) / 0.4, 0, 1)) : 0;
+      for (const it of list) {
+        const p = it.p;
+        if (p.side !== "O" || p.pos === "OL" || p.id === q.id || it.fixed) continue;
+        let dx = it.x - qx;
+        let dy = it.y - qy;
+        let L = lanes.get(p.id);
+        const aimed = thrown && ti.targetId === p.id;
+        const cf = state.catchFrom;
+        if (aimed && state.carrier === p.id && cf && cf.id === p.id && state.catchPoint) {
+          // (Read on from where he was as he caught it: the hop onto the
+          // ball that the simulation gives him leaves his bend alone.)
+          dx = aheadX(p, lead) - state.catchPoint.x + cf.x - qx;
+          dy = aheadY(p, lead) - state.catchPoint.y + cf.y - qy;
+        }
+        let all = on;
+        // (The man who caught it comes back at his own pace.)
+        if (aimed && state.carrier === p.id) all = own || q.down > 0 ? 0 : 1;
+        const inside = Math.hypot(dx, dy) < far && all > 0;
+        if (!L) {
+          if (!inside) continue;
+          lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0, v: 0, turn: 0 }));
+        }
+        let k = p.down > 0 && !(it.pose && it.pose.beaten) ? 0 : all;
+        if (aimed) k *= keeps;
+        else if (state.carrier === p.id) k = 0;
+        const a = dx * L.ux + dy * L.uy;
+        let want = k > 0 ? k * roundQb(dx * L.nx + dy * L.ny, a / (L.long || 1), room) : 0;
+        const cap = ROUND_QB.steered[0] * room;
+        if (steer > 0 && want > cap) want -= (want - cap) * steer;
+        const was = L.dx * L.nx + L.dy * L.ny;
+        const pvx = p.vx || 0;
+        const pvy = p.vy || 0;
+        let off = want;
+        // (He comes back onto his line only as he runs: slowed or stopped,
+        // and left behind by the drop, he eases back.)
+        if (!cut && was > want && (k >= 1 || (fading && !(p.down > 0) && (aimed || (state.carrier !== p.id && on > 0))))) {
+          const sp = Math.hypot(pvx, pvy);
+          const pace = (aimed ? keeps < 1 : on < 1) ? Math.max(2.5 * room, 0.6 * sp) : Math.max(ROUND_QB.home[0] * room, (ROUND_QB.home[1] + ROUND_QB.home[2] * sp) * sp) + 3 * Math.max(0, was - want - 0.3 * room); // (hurrying a little once far behind)
+          off = Math.max(want, was - pace * el);
+        }
+        let mx = L.nx * off - L.dx;
+        let my = L.ny * off - L.dy;
+        const step = Math.hypot(mx, my);
+        const rate = ROUND_QB.rate + (ROUND_QB.steered[1] - ROUND_QB.rate) * Math.min(1, 4 * steer);
+        const most = cut ? Infinity : rate * room * el;
+        if (step > most) {
+          mx *= most / step;
+          my *= most / step;
+        }
+        L.dx += mx;
+        L.dy += my;
+        const gone = Math.abs(L.dx) + Math.abs(L.dy) < 1e-6;
+        if (gone) L.dx = L.dy = 0;
+        else {
+          it.x += L.dx;
+          it.y += L.dy;
+          if (aimed && b.state === "air" && state.offense) bentFor.set(state.offense, { id: p.id, dx: L.dx, dy: L.dy });
+        }
+        if (it.pose) {
+          const moved = el > 0 ? (mx * L.nx + my * L.ny) / el : L.v;
+          L.v += (moved - L.v) * (1 - Math.exp(-el * 10));
+          if (gone && Math.abs(L.v) < 0.05) L.v = 0;
+          const vx = pvx + L.nx * L.v;
+          const vy = pvy + L.ny * L.v;
+          const sp = Math.hypot(pvx, pvy);
+          const kind = it.pose.kind;
+          let turn = 0;
+          if (kind === "run" && sp > 1) {
+            const face = it.pose.face ?? p.facing;
+            const way = Math.atan2(pvy, pvx);
+            // (Only a man running the way he faces.)
+            const square = 1 - smooth(clamp((Math.abs(angleDiff(way, face)) - 0.5) / 0.5, 0, 1));
+            turn = ROUND_QB.turns * square * smooth(clamp((sp - 1.5) / 1.5, 0, 1)) * clamp(angleDiff(Math.atan2(vy, vx), way), -0.6, 0.6);
+          }
+          L.turn += clamp((turn - L.turn) * (1 - Math.exp(-el * 8)), -3 * el, 3 * el);
+          if (gone && L.v === 0 && Math.abs(L.turn) < 0.005) L.turn = 0;
+          if (L.v !== 0 && (kind === "run" || kind === "catch" || kind === "carry")) it.bendV = [L.nx * L.v, L.ny * L.v];
+          if (L.turn !== 0) it.bend = L.turn;
+        } else L.v = L.turn = 0;
+        if (gone && L.v === 0 && L.turn === 0) lanes.delete(p.id);
+      }
+    },
+  };
+}
+
 // How high a quarterback's hips are when he stands in the pocket (yards).
 export const POCKET_HIPS = 0.95;
+// Where a quarterback seen from outside holds the ball: [forward, right,
+// up] at his chest, toward his throwing arm so that it still shows past
+// him from behind. His hands lie either side of it, across its length
+// (ball.js tips its nose up and ahead), the throwing hand a little behind.
+export const CARRY = { twist: -0.25, at: [0.19, 0.26, 1.4], across: [0.055, 0.075, 0.015], along: 0.025 };
+function heldHands(o) {
+  const [f, r, z] = CARRY.at;
+  const [af, ar, az] = CARRY.across;
+  const lift = (o.pelvisZ - POCKET_HIPS) * 0.5;
+  // (Along the ball: forward and up.)
+  const nf = 0.72 * CARRY.along;
+  return [
+    [f + af - nf, r - ar, z - az - nf + lift],
+    [f - af + nf, r + ar, z + az + nf + lift],
+  ];
+}
 // Where a pose's eyes are in his own space: [forward, up].
 function eyesOf(o) {
   const up = DIM.torso + DIM.neck;
@@ -5554,6 +5817,9 @@ const TURN = 14;
 // With ctx.gentleTurns a man in the play gathers into a turn: no faster
 // than [0] radians a second, gained at [1] radians a second each second.
 const GENTLE = [11, 150];
+// The same for a quarterback with the ball in the pocket, who opens more
+// gradually into his drop.
+const DROPPING = [6.5, 50];
 // And a man walking back after the whistle.
 const TURN_EASY = 5;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
@@ -5804,9 +6070,10 @@ export function createMotion() {
         }
       } else if (ctx.gentleTurns && !plan && !on && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac")) {
         if (dt > 0) {
-          const cap = Math.min(GENTLE[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
-          const alpha = GENTLE[1] * riseG;
-          const gain = want === p.facing && !turning ? 24 : 12;
+          const turns = r.cur && r.cur.kind === "pocket" && st.phase === "live" && !st.throwQueue && !st.qbRunner ? DROPPING : GENTLE;
+          const cap = Math.min(turns[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
+          const alpha = turns[1] * riseG;
+          const gain = turns === DROPPING ? 12 : want === p.facing && !turning ? 24 : 12;
           const subN = Math.max(1, Math.ceil(dt * 120 - 1e-9));
           const h = dt / subN;
           let rem = swing;
@@ -6004,6 +6271,11 @@ export function createMotion() {
       if (c.reach < 0.005) c.reach = 0;
       c.grip = T.grip;
       c.tuck = T.tuck;
+      if (T.carries || c.carries > 0) {
+        const was = c.carries || 0;
+        c.carries = was + ((T.carries || 0) - was) * b;
+        if (!T.carries && c.carries < 0.01) delete c.carries;
+      }
       c.role = T.role;
       c.engaged = T.engaged;
       c.handTarget = T.handTarget || null;

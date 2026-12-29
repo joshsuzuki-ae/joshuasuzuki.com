@@ -11,8 +11,9 @@
 // solver advances in fixed 1/60 s steps whatever the frame rate, so the
 // same inputs always give the same motion.
 import { Pose, blendPose } from "./rig.js";
-import { smoother } from "./math.js";
+import { smoother, ramp } from "./math.js";
 import { createInertia } from "./inertia.js";
+import { createParting } from "./space.js";
 
 export const DT = 1 / 60;
 
@@ -81,9 +82,11 @@ function inertial(core, spec) {
   const make = () => spec.builds.map((b) => new Pose(b));
   const out = make(), prev = make(), now = make(), seen = [{}, {}];
   const blendIn = core.blendIn ?? 0.3, blendOut = core.blendOut ?? 0.4;
-  const inn = [0, 1].map(() => createInertia(blendIn, core.inertia.in));
+  const inn = [0, 1].map((k) => createInertia((core.blendEach && core.blendEach[k]) || blendIn, core.inertia.in));
   const gone = [0, 1].map(() => createInertia(blendOut, core.inertia.out));
-  let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null;
+  let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null, off = 0;
+  const into = core.part && spec.enter && spec.enter[0] && spec.enter[1] ? createParting({ most: 0.3, rate: 3 }) : null;
+  const going = core.part ? createParting({ most: 0.8, share: 0.65, rate: 3.5 }) : null;
   const api = {
     core, poses: out, done: false, leaving: false, outcome: null,
     // The same poses without the way out baked in, and how much of them
@@ -91,6 +94,8 @@ function inertial(core, spec) {
     kept: (k) => (phase < 2 ? out[k] : now[k]), get share() { return phase >= 2 ? gone[0].left : 1; },
     get t() { return (n - 1) * DT; },
     end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; api.leaving = hold <= 0; },
+    // Whether hand-back is near, so that the exit poses are worth knowing.
+    get soon() { return !!outcome && left + DT >= hold; },
     step(a, b, exit) {
       if (n === 0 && spec.enter) {
         core.step(a, b, outcome);
@@ -111,7 +116,11 @@ function inertial(core, spec) {
         for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
         core.step(a, b, outcome);
       }
-      if (outcome) { left += DT; if (left >= hold) api.leaving = true; }
+      if (outcome) {
+        left += DT;
+        // They stay held while the poses underneath would run together.
+        if (left >= hold && !api.leaving) api.leaving = !(exit && core.holds && core.holds(left - hold, exit));
+      }
       // Watch the exit poses for one step to learn their speed.
       if (api.leaving && exit && n > 0) phase = Math.min(3, phase + 1);
       else if (phase > 0 && !exit) phase = 3;
@@ -133,6 +142,14 @@ function inertial(core, spec) {
           gone[k].apply(out[k], to);
         }
         if (n === 0) prev[k].copy(out[k]);
+      }
+      if (core.part) {
+        if (into && phase < 2 && n * DT < blendIn) into.apply(out[0], out[1], 1 - ramp(n * DT, blendIn * 0.6, blendIn));
+        else if (phase >= 2 && exit && gone[0].on) {
+          if (phase === 2) going.aim(core.part.way());
+          off += DT;
+          going.apply(out[0], out[1], 1 - ramp(off, blendOut * 0.55, blendOut - 2 * DT));
+        }
       }
       n++;
       if ((phase === 3 && !gone[0].on) || (api.leaving && !exit && left >= hold + blendOut) || core.done) api.done = true;

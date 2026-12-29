@@ -1,8 +1,8 @@
 // Inertialized handovers. At a switch the difference between the pose being
 // shown and the new one is kept as an offset, together with the difference
 // in speed, and decays on top of the new motion. Limbs carry on moving.
-import { B, BONES, NB, SIDES, upright, solveLimb } from "./rig.js";
-import { len, add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qrv, rv, slerp, clampLen, smoother, smooth } from "./math.js";
+import { B, BONES, NB, SIDES, upright } from "./rig.js";
+import { dot, len, add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qrv, rv, slerp, qbetween, clampLen, smoother, smooth } from "./math.js";
 
 const PAR = BONES.map((b) => b.parent);
 
@@ -17,10 +17,35 @@ const sock = (P) => qrot(qi(P.q[B.hand_r]), sub(P.p[B.socket_ball], P.p[B.hand_r
 const spin = (a, b, h) => mul(rv(qm(b, qi(a))), 1 / h);
 
 const ENDS = SIDES.flatMap((S) => [S.leg, S.arm]);
+// The way a limb bends, read off its hinge so that a straight limb has one too.
+const hingeOf = (P, L) => qrot(P.q[L.a], L.H);
 const bend = (P, L) => {
   const n = norm(sub(P.p[L.c], P.p[L.a]));
-  return norm(madd(reject(sub(P.p[L.b], P.p[L.a]), n), cross(n, qrot(P.q[L.a], L.H)), 0.03));
+  return norm(madd(reject(sub(P.p[L.b], P.p[L.a]), n), cross(n, hingeOf(P, L)), 0.03));
 };
+// The same direction carried over to another line of reach `n`.
+function bendFor(P, L, n) {
+  const n0 = norm(sub(P.p[L.c], P.p[L.a])), b0 = bend(P, L);
+  return norm(reject(qrot(qbetween(n0, n), b0), n), b0);
+}
+
+// Moves a limb's end to `to`, swinging each bone from where the rotations
+// alone put it, so that a limb left where it is stays untouched.
+function reach(P, L, to, pole) {
+  const o = P.p[L.a], m0 = P.p[L.b], e0 = P.p[L.c], A = len(sub(m0, o)), C = len(sub(e0, m0));
+  const d = sub(to, o), raw = len(d);
+  if (raw < 1e-4 || A < 1e-4 || C < 1e-4 || len(sub(to, e0)) < 1e-5) return;
+  const n = mul(d, 1 / raw), max = A + C - 1e-4, high = Math.max(len(sub(e0, o)), max - 0.012 * P.k);
+  let r = Math.max(raw, Math.min(len(sub(e0, o)), (A + C) * 0.45));
+  if (r > high) r = high + (Math.max(high, max) - high) * (1 - Math.exp(-(r - high) / Math.max(1e-5, max - high)));
+  r = Math.min(r, Math.max(max, len(sub(e0, o))));
+  const x = (A * A - C * C + r * r) / (2 * r), h = Math.sqrt(Math.max(0, A * A - x * x));
+  const m = madd(madd(o, n, x), norm(reject(pole, n), bend(P, L)), h), e = madd(o, n, r);
+  const u0 = mul(sub(m0, o), 1 / A), l0 = mul(sub(e0, m0), 1 / C);
+  P.q[L.a] = qm(qbetween(u0, norm(sub(m, o), u0)), P.q[L.a]);
+  P.q[L.b] = qm(qbetween(l0, norm(sub(e, m), l0)), P.q[L.b]);
+  P.p[L.b] = m; P.p[L.c] = e;
+}
 
 // A critically damped decay, x(t) = (x0 + (v0 + w x0) t) e^(-w t), that
 // still reaches exactly zero by `dur`. With `ends`, hands and feet carry
@@ -62,7 +87,13 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
       const pv = cap(sub(fromV ? mul(sub(fromV[1].p[1], fromV[0].p[1]), 1 / h) : [0, 0, 0], toV ? mul(sub(toV[1].p[1], toV[0].p[1]), 1 / h) : [0, 0, 0]));
       const E = ends ? ENDS.map((L, i) => {
         const c = L.c, vel = (V) => (V ? mul(sub(V[1].p[c], V[0].p[c]), 1 / h) : [0, 0, 0]), ang = (V) => (V ? spin(V[0].q[c], V[1].q[c], h) : [0, 0, 0]);
-        return { L, foot: i % 2 === 0, p: sub(from.p[c], to.p[c]), v: cap(sub(vel(fromV), vel(toV)), 0.6), r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], bend: bend(from, L) };
+        const goal = sub(from.p[c], from.p[L.a]), aim = sub(to.p[c], to.p[L.a]), most = len(sub(to.p[L.b], to.p[L.a])) + len(sub(to.p[c], to.p[L.b]));
+        const chord = sub(aim, goal), close = len(madd(goal, chord, Math.min(1, Math.max(0, -dot(goal, chord) / (dot(chord, chord) || 1)))));
+        const arc = smooth(((0.6) * most - close) / (0.25 * most)) * Math.min(1, len(chord) / (0.4 * most));
+        const rel = (P) => sub(P.p[c], P.p[L.a]);
+        return { L, foot: i % 2 === 0, arc, most, swing: rv(qbetween(norm(aim), norm(goal))), grown: len(goal) - len(aim),
+          move: fromV ? clampLen(mul(sub(rel(fromV[1]), rel(fromV[0])), 1 / h), 16 * from.k) : [0, 0, 0],
+          p: sub(from.p[c], to.p[c]), v: cap(mul(sub(vel(fromV), vel(toV)), toward ? 1 : 0.6), 0.6), goal, r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], pole: bend(from, L), n: norm(goal) };
       }) : null;
       X = { r, E, v, p, pv, toward, root: sub(from.root, to.root), yaw: wrap(from.yaw - to.yaw), s0: sock(from), c0: from.curl.slice() };
       t = ahead ? h : 0;
@@ -102,20 +133,32 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
         else out.place(i);
       }
       if (X.E && t > 0) {
-        const keep = smooth(t / 0.08) * smooth((dur - t) / (dur * 0.35));
+        const last = smooth((dur - t) / (dur * 0.6)), keep = X.toward ? last * smooth(t / 0.1) : last, slack = 1.5 * (1 - last) ** 2;
         for (const E of X.E) {
-          const L = E.L, c = L.c, kid = c + 1, right = c === B.hand_r;
-          const at = add(T.p[c], lin(E.p, E.v));
-          if (E.foot) at[2] = Math.max(at[2], Math.min(E.low, T.p[c][2]));
-          const q0 = out.q[c], kq = qm(qi(q0), out.q[kid]), a0 = out.q[L.a], b0 = out.q[L.b];
+          if (last <= 0) break;
+          const L = E.L, c = L.c, kid = c + 1, right = c === B.hand_r, o = out.p[L.a], off = lin(E.p, E.v);
+          let r = sub(add(T.p[c], off), o);
+          if (E.arc > 0) {
+            // A wide swing goes round the shoulder or hip, where a straight
+            // line would cut through it.
+            const aim = sub(T.p[c], T.p[L.a]), spun = mul(qrot(qrv(mul(E.swing, g)), norm(aim)), Math.max(0.3 * E.most, Math.min(E.most, len(aim) + E.grown * g)));
+            r = mix(r, madd(spun, madd(off, E.p, -g), 0.5), E.arc);
+          }
+          if (keep < 1) r = mix(sub(out.p[c], o), r, keep);
+          // Its speed and any change of speed are held down for a while, so
+          // that a swing cut short or a jump underneath takes a few steps.
+          const u = h * 60, d = clampLen(sub(r, E.goal), (0.18 + slack) * T.k * u), on = mul(E.move, h);
+          const goal = add(o, add(E.goal, add(on, clampLen(sub(d, on), (0.07 + slack) * T.k * u * u))));
+          if (E.foot) goal[2] = Math.max(goal[2], Math.min(E.low, T.p[c][2]));
+          E.move = mul(sub(sub(goal, o), E.goal), 1 / h); E.goal = sub(goal, o);
+          const q0 = out.q[c], kq = qm(qi(q0), out.q[kid]);
           const bq = right ? qm(qi(q0), out.q[B.socket_ball]) : null, bp = right ? sock(out) : null;
-          // Take the pole between the two poses' own and turn it gradually.
-          const n = norm(sub(at, out.p[L.a])), want = norm(reject(mix(bend(T, L), E.bend, g), n), bend(out, L)), was = E.pole && reject(E.pole, n);
-          const pole = E.pole = was ? norm(add(was, clampLen(sub(want, was), 0.2)), want) : want;
-          solveLimb(out, L, mix(out.p[c], at, keep), pole, 0.01);
-          const on = keep;
-          out.q[L.a] = slerp(a0, out.q[L.a], on); out.q[L.b] = slerp(b0, out.q[L.b], on);
-          out.place(L.b); out.place(c);
+          // Bend the way the rotations alone bend, turned no faster than a limb can.
+          const n = norm(sub(goal, o), E.n), want = bendFor(out, L, n);
+          const was = norm(reject(qrot(qbetween(E.n, n), E.pole), n), want);
+          const pole = E.pole = norm(add(was, clampLen(sub(want, was), 0.15 + (1 - last) * 0.8)), want);
+          E.n = n;
+          reach(out, L, goal, pole);
           out.q[c] = slerp(q0, qm(qrv(f(E.r, E.w)), T.q[c]), keep);
           out.q[kid] = qm(out.q[c], kq); out.place(kid);
           if (right) { out.q[B.socket_ball] = qm(out.q[c], bq); out.p[B.socket_ball] = add(out.p[c], qrot(out.q[c], bp)); }

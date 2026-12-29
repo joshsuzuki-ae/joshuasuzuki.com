@@ -2,6 +2,7 @@
 // back in model space: x forward, y left, z up, in yards.
 import { THREE } from "../render/shared.js";
 import { packChannels } from "../render/assets.js";
+import { readBody, progressed } from "../render/progress.js";
 import { parseGlb } from "./glb.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
@@ -10,7 +11,7 @@ async function glb(name) {
   const r = await fetch(url(name));
   if (!r.ok) throw new Error(`could not load ${name}: ${r.status}`);
   // Stored gzipped; a server may already have unpacked it.
-  const buf = await r.arrayBuffer(), head = new Uint8Array(buf, 0, 2);
+  const buf = await readBody(r), head = new Uint8Array(buf, 0, 2);
   if (head[0] !== 0x1f || head[1] !== 0x8b) return parseGlb(buf);
   return parseGlb(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
@@ -19,6 +20,7 @@ async function image(name, srgb = false, aniso = 4) {
   const t = await new THREE.TextureLoader().loadAsync(url(name)).catch(() => {
     throw new Error(`could not load ${name}`);
   });
+  progressed();
   t.flipY = false;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.anisotropy = aniso;

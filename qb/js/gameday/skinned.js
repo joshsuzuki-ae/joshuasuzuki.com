@@ -1630,6 +1630,7 @@ export function createSkinned(opts) {
       const hands = [palm(0, k), palm(1, k)];
       inHands.arms[0].hand = hands[0];
       inHands.arms[1].hand = hands[1];
+      inHands.k = k;
       info.set(p.id, {
         head: [hc.x, hc.y, hc.z + hr * 1.25],
         eye: [hc.x + fw.x * hr * 0.55, hc.y + fw.y * hr * 0.55, hc.z + fw.z * hr * 0.55 + hr * 0.1],

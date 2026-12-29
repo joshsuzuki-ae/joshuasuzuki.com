@@ -30,13 +30,14 @@ const STYLES = {
   pedal: { hips: 0.85, wide: 0.15, cycle: [0.85, 0.3], down: [0.55, 0.36], most: 0.62, lift: [0.08, 0.15], bob: 0.018, ahead: 0.06 },
   back: { hips: 0.95, wide: 0.13, cycle: [1.0, 0.32], down: [0.58, 0.36], most: 0.66, lift: [0.08, 0.16], bob: 0.02, ahead: 0.03 },
   side: { hips: 0.92, wide: 0.27, cycle: [0.75, 0.14], down: [0.5, 0.46], most: 0.56, lift: [0.13, 0.19], bob: 0.02, ahead: 0.02 },
-  drop: { hips: 0.955, wide: 0.15, cycle: [1.05, 0.3], down: [0.55, 0.36], most: 0.62, lift: [0.09, 0.15], bob: 0.012, ahead: 0 },
+  // (A quarterback's drop: short quick steps under hips that stay level.)
+  drop: { hips: 0.945, wide: 0.13, cycle: [0.9, 0.17], down: [0.58, 0.46], most: 0.58, lift: [0.06, 0.1], bob: 0.008, ahead: 0, cap: 1.5 },
 };
 
 // Ground a cycle of a style covers at `sp` yards a second (of his size).
 export function cycleAt(style, sp) {
   const S = STYLES[style];
-  return Math.min(2.8, S.cycle[0] + S.cycle[1] * sp);
+  return Math.min(S.cap || 2.8, S.cycle[0] + S.cycle[1] * sp);
 }
 
 // One leg of the points: hip (hf, hr, hz), ankle (af, ar, az) and the way
@@ -86,6 +87,7 @@ const FEET = [new Float64Array(4), new Float64Array(4)];
 // to his left that he travels. open: radians his hips are turned to his
 // left.
 export function stepLegs(P, style, ph, sp, way, build, open = 0) {
+  if (style === "drop") return dropLegs(P, ph, sp, way, build, open);
   const S = STYLES[style];
   const wf = Math.cos(way);
   const wr = -Math.sin(way);
@@ -139,6 +141,83 @@ export function stepLegs(P, style, ph, sp, way, build, open = 0) {
     const side = i ? 1 : -1;
     const out = side * (style === "side" ? 0.35 : 0.18);
     legTo(P, i, P[0] + side * hipW * s, P[1] + side * hipW * c, z - 0.02, F[0], F[1], F[2], c + out * s, -s + out * c, 0.15, open - side * 0.15, F[3]);
+  }
+  return P;
+}
+
+// How far a quarterback's hips turn under him in the drop (radians to his
+// left): toward the line he travels, opening to his throwing side.
+export function dropOpen(way) {
+  // (The turn that would put his back to the way he goes.)
+  const line = Math.atan2(Math.sin(way - Math.PI), Math.cos(way - Math.PI));
+  return clamp(line * 0.7 - 0.2, -0.6, 0.35);
+}
+
+// The drop. One gait backward and sideways: the feet stay inside what the
+// legs reach from one hip height, the swinging foot never goes past where
+// it lands, and across his hips one foot passes in front of the other.
+function dropLegs(P, ph, sp, way, build, open) {
+  const S = STYLES.drop;
+  const wf = Math.cos(way);
+  const wr = -Math.sin(way);
+  const c = Math.cos(open);
+  const s = Math.sin(open);
+  const hipW = DIM.hipHalf * (0.9 + build.w * 0.1);
+  const q = smooth(1, 4.5, sp);
+  const cycle = cycleAt("drop", sp);
+  const down = S.down[0] + (S.down[1] - S.down[0]) * q;
+  // (At speed a planted foot gives a little ground, so that one foot is
+  // nearly always down.)
+  // How far his way lies across his hips: there the foot that leads goes
+  // behind and the other passes in front of it, in shorter steps.
+  const lat = wf * s + wr * c;
+  const half = (Math.min(S.most, cycle * down) / 2) * (0.5 + 0.5 * smooth(0.2, 1.2, sp)) * (1 - 0.3 * lat * lat);
+  const lift = (S.lift[0] + (S.lift[1] - S.lift[0]) * q) * smooth(0.2, 1.2, sp);
+  const stagger = 0.15 * lat;
+  const wide = S.wide - 0.03 * lat * lat;
+  const z = S.hips + S.bob * Math.cos(4 * Math.PI * (ph - down - (1 - down) / 2)) * q;
+  const reach = LEG * 0.985;
+  const f0 = P[0];
+  const r0 = P[1];
+  seat(P, z);
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1;
+    const u = (((ph + i * 0.5) % 1) + 1) % 1;
+    let along;
+    let up = 0;
+    let pitch = 0.32;
+    if (u < down) {
+      along = half - (2 * half * u) / down;
+      pitch += 0.2 * smooth(0.7, 1, u / down);
+    } else {
+      const t = (u - down) / (1 - down);
+      const arc = Math.sin(Math.PI * t);
+      along = -half + 2 * half * (t * t * (3 - 2 * t));
+      up = lift * Math.pow(arc, 0.8);
+      pitch += 0.2 * (1 - t) + 0.25 * arc;
+    }
+    const hf = f0 + side * hipW * s;
+    const hr = r0 + side * hipW * c;
+    const af = -side * stagger;
+    const ar = side * (wide - hipW);
+    let df = af * c + ar * s + wf * along;
+    let dr = -af * s + ar * c + wr * along;
+    const hz = z - 0.02;
+    let az = DIM.ankleZ + up;
+    let far = Math.sqrt(df * df + dr * dr);
+    if (far > 0.4) {
+      df *= 0.4 / far;
+      dr *= 0.4 / far;
+      far = 0.4;
+    }
+    // (Past what a leg reaches, the heel comes up; the hips stay.)
+    const floorZ = hz - Math.sqrt(Math.max(0.2, reach * reach - far * far));
+    if (floorZ > az) {
+      pitch += Math.min(0.5, (floorZ - az) * 8);
+      az = floorZ;
+    }
+    const out = side * 0.18;
+    legTo(P, i, hf, hr, hz, hf + df, hr + dr, az, c + out * s, -s + out * c, 0.15, open - side * 0.15, pitch);
   }
   return P;
 }
@@ -205,8 +284,11 @@ export function throwBase(P, t, build) {
 
 // A runner's foot that is down stays where it came down, for as long as
 // that is near where his stride has it. `st` is kept per man.
+// `drags`: a foot that has gone as far as it can while still down is
+// dragged at that limit and stays held, so it never stops and goes and
+// stops again in one step.
 const PLANT = { on: 0.1, off: 0.125, most: 0.22, lets: 14 };
-export function plantFeet(J, st, on, dt) {
+export function plantFeet(J, st, on, dt, drags = false) {
   const k = J.k;
   const l1 = DIM.thigh * k;
   const l2 = DIM.shin * k;
@@ -215,7 +297,29 @@ export function plantFeet(J, st, on, dt) {
     const A = L.ankle, H = L.hip, K = L.knee;
     const F = st[i] || (st[i] = { held: false, x: 0, y: 0, ox: 0, oy: 0 });
     const z = A[2] / k;
-    if (F.held) {
+    if (drags && F.held && on && z <= PLANT.off) {
+      let ox = F.x - A[0];
+      let oy = F.y - A[1];
+      const most = PLANT.most * k;
+      const o = Math.hypot(ox, oy);
+      if (o > most) {
+        ox *= most / o;
+        oy *= most / o;
+      }
+      const hz = H[2] - A[2];
+      const far = (LEG - 0.01) * k;
+      const flat = Math.sqrt(Math.max(0, far * far - hz * hz));
+      // (Never nearer his hip than the stride itself has the foot.)
+      const lim = Math.max(flat, Math.hypot(A[0] - H[0], A[1] - H[1]));
+      const hx = A[0] + ox - H[0];
+      const hy = A[1] + oy - H[1];
+      const h = Math.hypot(hx, hy);
+      if (h > lim) {
+        ox = H[0] + (hx * lim) / h - A[0];
+        oy = H[1] + (hy * lim) / h - A[1];
+      }
+      [F.x, F.y, F.ox, F.oy] = [A[0] + ox, A[1] + oy, ox, oy];
+    } else if (F.held) {
       const ox = F.x - A[0];
       const oy = F.y - A[1];
       const hx = H[0] - F.x, hy = H[1] - F.y, hz = H[2] - A[2];

@@ -1,0 +1,485 @@
+// Steers a teammate round the quarterback when the simulation runs him
+// through the drop. He sees the crossing coming, picks one side for the
+// whole of it and eases back once past. Only the drawn teammate moves: the
+// quarterback, the line and anyone meeting him at an intended mesh stay.
+// Room the game has already given counts toward it, so only what is
+// still missing is added.
+import { animDt, playLead, aheadX, aheadY } from "../../js/gameday/motion.js";
+import { clamp, lerp, damp } from "./locomotion/math.js";
+
+export const ROOM = 0.95; // yards between the two middles going by
+export const FAKE_ROOM = 0.78; // and for the back the handoff is faked to
+// A fake is only played when the back really comes within reach of the
+// quarterback, and early enough in the drop for him to come out of it.
+const WITHIN = 1.2; // yards between their middles as simulated, at most
+const SPARE = 0.55; // seconds the drop must have left after they meet
+const SURE = 0.75; // seconds ahead of the meeting that the plan is settled
+const BEND = 0.45; // yards off his usual side the back's path may run and still be brought round
+const SPAN = 0.35; // seconds either side of the meeting counted as part of it
+const FAR = 1.3; // furthest he is moved here
+const OUT = 3, BACK = 2, QUICK = 3; // yards a second out, back, and hurrying back
+const GRIP = 14; // how quickly that speed changes, yards a second each second
+const EARLY = 0.2, OPENS = 2; // seconds before he is needed that he is out; yards a second the way opens
+const GIVEN = 0.08; // yards aside the game must have moved him for that side to be taken
+const YIELD = 0.15; // and for a side already taken the other way to be given up
+const TIE = 0.12; // nearer dead on than this either way is about as far
+const FLOOR = 0.75; // closest he comes to the quarterback to spare someone else
+const H = 0.05, N = 20; // look ahead in steps of this many seconds
+const FAR_N = 60; // and to foresee a fake
+let steps = N;
+
+const MESH = new Set(["mesh", "shovel"]);
+const WIDE = new Set(["OL", "DL", "EDGE"]);
+const BUSY = new Set(["carry", "catch", "down", "mesh", "ride", "flip"]);
+
+// The back a play-action handoff is faked to, or null on any other play.
+// It is the back the simulation turns the quarterback toward, and the same
+// man all through the play, live or on a tape.
+export function fakeMate(s) {
+  if (!s || !s.drop || !s.drop.fake || !s.offense) return null;
+  const b = (s.byRole && s.byRole.rb) || s.offense.find((p) => p.role === "rb") || null;
+  return b && !MESH.has(b.routeKey) ? b : null;
+}
+// Whether that back passing at `t` seconds after the snap takes the fake.
+export const fakeAt = (s, t = s.t) => { const P = fakePlan(s); return !!P && Math.abs(t - P.t) <= SPAN; };
+
+// Where each player was drawn in the frame `ctx` belongs to: { x, y } or null.
+const DRAWN = new WeakMap();
+export const drawnAt = (ctx, id) => { const L = DRAWN.get(ctx); return (L && L.find((it) => it.p.id === id)) || null; };
+
+// Men who come to the quarterback on purpose: the back in a handoff, option
+// or RPO mesh, the man taking a shovel, and whoever has the ball.
+export const onPurpose = (p, s) => MESH.has(p.routeKey) || s.carrier === p.id;
+
+// ---- Where each will be.
+const B = { x: 0, y: 0, vx: 0, vy: 0 };
+let top = 8, acc = 9, dec = 14;
+function body(p) {
+  const a = p.attrs || {};
+  B.x = p.x; B.y = p.y; B.vx = p.vx || 0; B.vy = p.vy || 0;
+  top = (a.speed || 8) * (p.fatigue ?? 1) * (p.held ?? 1); acc = a.accel || 9; dec = (a.decel || 14) * (0.75 + 0.35 * (a.agility ?? 0.7));
+  B.decel = a.decel || 14;
+}
+function toward(wx, wy) {
+  const sp = Math.hypot(B.vx, B.vy), ws = Math.hypot(wx, wy);
+  const up = sp < 0.5 || (ws > sp && (B.vx * wx + B.vy * wy) / (sp * ws) > 0.85), most = (up ? acc : dec) * H;
+  let dx = wx - B.vx, dy = wy - B.vy; const l = Math.hypot(dx, dy);
+  if (l > most) { dx *= most / l; dy *= most / l; }
+  B.vx += dx; B.vy += dy;
+}
+// Near enough to how sim/players.js steers.
+function go(x, y, k = 1, stop = true) {
+  const dx = x - B.x, dy = y - B.y, d = Math.hypot(dx, dy);
+  let w = d < 0.05 ? 0 : top * k;
+  if (stop) { const v = Math.hypot(B.vx, B.vy); if (d < (v * v) / (2 * B.decel) + 0.45) w = Math.min(w, Math.sqrt(2 * B.decel * Math.max(0, d - 0.05))); }
+  toward(d > 1e-6 ? (dx / d) * w : 0, d > 1e-6 ? (dy / d) * w : 0);
+}
+const mark = (P, i) => { P[i * 2] = B.x; P[i * 2 + 1] = B.y; };
+const on = (P, i) => { B.x += B.vx * H; B.y += B.vy * H; mark(P, i); };
+const newPath = () => new Float64Array(N * 2 + 2);
+const scrambled = (s, old) => !!s.scramble && (!old || s.t >= (s.scramble.t0 || 0));
+
+// Whether vision hides this defender from the frame being worked on.
+let unseen = null;
+const hidden = (o) => !!unseen && unseen(o);
+
+// `old`: shown again after the play, so the state holds how it ended.
+function qbAhead(P, s, old, slow = 1) {
+  body(s.qb); mark(P, 0);
+  const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
+  let dropping = live && !!(d && A && E) && (old ? s.t < d.setTime && !scrambled(s, old) : !s.qbSet);
+  const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
+  const rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
+  const coasts = (s.phase === "yac" && !s.run) || (live && (steered || s.qbRunner || scrambled(s, old) || (old && !dropping)));
+  for (let i = 1; i <= steps; i++) {
+    const t = s.t + i * H;
+    if (dropping) {
+      const k = clamp(t / d.setTime, 0, 1);
+      if (t < d.fake) go(rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x, A.y - 1);
+      else go(lerp(A.x, E.x, k), lerp(A.y, E.y, Math.min(1, k * 1.15)), slow);
+      dropping = t < d.setTime;
+    } else if (rolls && t < d.setTime + 1.8) toward(s.bootSide * top * 0.397, 0.12 * top * 0.397);
+    else if (live && !old && s.hitchUntil && t < s.hitchUntil) toward(0, 0.33 * top);
+    else if (!coasts) toward(0, 0);
+    on(P, i);
+  }
+}
+
+// Along his called route or to where he sets up in protection; on as he
+// is going when that is unknown or would give away the coverage.
+function mateAhead(P, s, p, Q, old, gain, plan = false) {
+  body(p); mark(P, 0);
+  const r = p.route, pts = r && r.pts, live = s.phase === "live", sp = Math.hypot(B.vx, B.vy);
+  const start = r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
+  const waits = s.t < start;
+  let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
+  let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
+  if (runs) runs = old ? plan > 1 || (s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
+  let man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
+  let help = null;
+  // A rusher out of sight tells nothing of where he goes.
+  if (man && hidden(man)) { if (plan) man = null; else blocks = false; }
+  if (man && !(man.rush && man.rush.phase === "approach")) blocks = false;
+  else if (blocks && !man && p.block.help && !old && !p.block.rusherId) {
+    let nd = 4;
+    for (const o of s.rushers || []) { const d = Math.hypot(o.x - p.x, o.y - p.y); if (d < nd && !hidden(o) && o.rush && o.rush.phase !== "engaged" && (!p.block.only || p.block.only.has(o.id))) { nd = d; help = o; } }
+  }
+  // Leading a run that is being played out (sim/run-film.js).
+  const leads = s.run && s.phase === "yac" && p.home && (p.pos === "FB" || p.pos === "TE") ? (s.run.side || 0) * (s.run.runType === "wideZone" ? 2.6 : 0.5) : null;
+  let k = old || !r ? 0 : r.idx, sat = false;
+  for (let i = 1; i <= steps; i++) {
+    if (runs) {
+      const w = pts[k];
+      if (s.t + i * H < start || sat) toward(0, 0);
+      else if (w) {
+        go(w.x, w.y, r.pace || 1, !!w.stop);
+        if (Math.hypot(w.x - B.x, w.y - B.y) < (w.stop ? 0.4 : 0.8)) { if (w.stop) sat = true; else k++; }
+      }
+    } else if (blocks) {
+      // As sim/rush.js sets him.
+      const qx = Q[i * 2 - 2], qy = Q[i * 2 - 1], t = i * H;
+      if (man) {
+        const edge = p.pos === "TE" && (man.pos === "EDGE" || man.pos === "DL"), deep = edge && man.rush.edge, rx = man.x + (man.vx || 0) * t, ry = man.y + (man.vy || 0) * t;
+        const y = edge ? Math.max(qy + 1.2, s.los - (deep ? 2.6 : 2.2)) : Math.min(qy + 2.5, s.los - 0.5), x0 = p.home.x + (deep ? (B.x < s.ballX ? -0.9 : 0.9) : 0);
+        const x = rx + (qx - rx) * clamp((y - ry) / ((qy - ry) || -1), 0, 1);
+        if (Math.hypot(rx - B.x, ry - B.y) < 1.15) toward(0, 0);
+        else go(edge ? clamp(x, x0 - 2.5, x0 + 2.5) : clamp(x, qx - 4.5, qx + 4.5), y);
+      } else if (help) go(help.x + (help.vx || 0) * t, help.y + (help.vy || 0) * t - 0.8);
+      else go(p.home.x, Math.max(qy + 1.2, s.los - 2.2));
+    } else if (leads !== null) {
+      go(p.home.x + leads, Math.max(B.y, s.los + 1.8), 0.55);
+    } else if (gain && i * H < 0.4) {
+      const v = Math.hypot(B.vx, B.vy), w = clamp(v + gain * H, 0, Math.max(sp, top));
+      if (v > 1e-3) { B.vx *= w / v; B.vy *= w / v; }
+    }
+    on(P, i);
+  }
+}
+
+// ---- Going round.
+const rel = (P, R, x, y) => { for (let i = 0; i <= N; i++) { R[i * 2] = P[i * 2] - Q[i * 2] + x; R[i * 2 + 1] = P[i * 2 + 1] - Q[i * 2 + 1] + y; } };
+const Q = newPath(), M = newPath(), R = newPath(), D = newPath(); // quarterback, mate, and mate from quarterback as simulated and as drawn
+
+// ---- The fake.
+// One plan shared by the back's detour and the quarterback's offer of the
+// ball: { id, t, side }, the seconds after the snap at which they meet and
+// the side of the quarterback the back goes by on (1 is +x, his right).
+// Decided in live play and kept for every showing of the same snap after.
+const PLANS = new WeakMap(), PQ = new Float64Array(FAR_N * 2 + 2), PM = new Float64Array(FAR_N * 2 + 2);
+function foresee(s, mate, old, first) {
+  const d = s.drop;
+  let st = s, p = mate;
+  if (first) {
+    // As it looked at the snap, for a play never shown live.
+    const still = (o, at) => Object.assign(Object.create(o), { x: at.x, y: at.y, vx: 0, vy: 0, screenBlock: null });
+    st = Object.assign(Object.create(s), { t: 0, phase: "live", scramble: null, qb: still(s.qb, s.qbStart) });
+    p = still(mate, mate.home); old = true;
+  }
+  steps = clamp(Math.ceil((d.setTime + 0.2 - st.t) / H), 1, FAR_N);
+  qbAhead(PQ, st, old, 0.72); mateAhead(PM, st, p, PQ, old, 0, first ? 2 : 1);
+  let best = { t: 0, gap: Infinity, x: 0 };
+  for (let i = 0; i <= steps; i++) {
+    const x = PM[i * 2] - PQ[i * 2], gap = Math.hypot(x, PM[i * 2 + 1] - PQ[i * 2 + 1]);
+    if (gap < best.gap) best = { t: st.t + i * H, gap, x };
+  }
+  const edge = best.t > st.t + (steps - 0.5) * H;
+  steps = N;
+  // Right-handers show the ball on their right; on a boot, on the side they boot away from.
+  const usual = d.boot && s.bootSide ? -Math.sign(s.bootSide) : 1;
+  best.side = best.x * usual < -BEND ? -usual : usual;
+  best.ok = !edge && best.gap <= WITHIN && best.t <= d.setTime - SPARE && best.t > 0.4 && mate.home.y < s.qbStart.y - 1;
+  return best;
+}
+// `ctx`, when given, lets a live frame settle the plan as the back comes.
+export function fakePlan(s, ctx = null) {
+  const mate = fakeMate(s), d = s && s.drop;
+  if (!mate || !mate.home || !s.qbStart || !s.dropTarget || !d.setTime || d.mesh) return null;
+  let K = PLANS.get(s.offense);
+  const live = !!ctx && !ctx.replay && !s.tape && s.phase === "live" && !ctx.huddle;
+  if (K && live && K.live && s.t < K.at - 0.05) K = null;
+  if (!live) {
+    if (!K) PLANS.set(s.offense, (K = made(mate, foresee(s, mate, true, true), false, 0)));
+    return K.plan;
+  }
+  if (K && K.live && (K.sure || s.t === K.at)) return K.plan;
+  const was = unseen; unseen = ctx.unseen || null;
+  const f = foresee(s, mate, false, false);
+  unseen = was;
+  if (!K || !K.live) { PLANS.set(s.offense, (K = made(mate, f, true, s.t))); K.sure = !K.plan || s.t > 0.5; }
+  else {
+    K.at = s.t;
+    const ok = f.gap <= WITHIN + 0.2 && f.t <= d.setTime - SPARE + 0.1;
+    K.plan = ok ? { id: mate.id, t: f.t, side: f.side } : null;
+  }
+  K.sure = K.sure || !K.plan || K.plan.t - s.t <= SURE;
+  return K.plan;
+}
+const made = (mate, f, live, at) => ({ live, at, sure: !live, plan: f.ok ? { id: mate.id, t: f.t, side: f.side } : null });
+
+// How far to the side (nx, ny) he must be for the point (x, y), taken from
+// the quarterback, to clear a circle of `room`.
+function need(x, y, nx, ny, room) {
+  const a = y * nx - x * ny;
+  return a >= room || a <= -room ? 0 : Math.max(0, Math.sqrt(room * room - a * a) - (x * nx + y * ny));
+}
+// Closest approach over the look-ahead, also between its steps.
+const C = { t: 0, d: 0, x: 0, y: 0, i: 0 };
+function nearest(R) {
+  C.i = 0; C.t = 0; C.x = R[0]; C.y = R[1]; C.d = Math.hypot(R[0], R[1]);
+  for (let i = 0; i < N; i++) {
+    const x = R[i * 2], y = R[i * 2 + 1], dx = R[i * 2 + 2] - x, dy = R[i * 2 + 3] - y, l = dx * dx + dy * dy;
+    const f = l > 1e-9 ? clamp(-(x * dx + y * dy) / l, 0, 1) : 0, d = Math.hypot(x + dx * f, y + dy * f);
+    if (d < C.d - 1e-6) { C.d = d; C.t = (i + f) * H; C.i = i + (f > 0.5); C.x = x + dx * f; C.y = y + dy * f; }
+  }
+  return C;
+}
+// The whole way out that side (`full`) or how much of it is due now.
+function due(R, nx, ny, room, scale, full = false) {
+  let g = 0;
+  for (let i = 0; i <= N * 2; i++) {
+    const k = (i >> 1) * 2, j = Math.min(N * 2, k + 2), f = (i & 1) / 2, n = need(lerp(R[k], R[j], f), lerp(R[k + 1], R[j + 1], f), nx, ny, room);
+    if (n > 0) g = Math.max(g, full ? n : n - OPENS * scale * Math.max(0, (i / 2) * H - EARLY));
+  }
+  return g;
+}
+// Room kept between him and anyone else.
+const gapTo = (o, scale) => (WIDE.has(o.p.pos) ? 0.85 : 0.68) * scale;
+// What others standing where he would go cost that side, going by and
+// coming back after.
+function crowd(list, men, it, qb, t, ox, oy, scale) {
+  let c = 0;
+  for (let j = -1; j <= 2; j++) {
+    const i = Math.round((t + j * 0.12) / H);
+    if (i < 0 || i > N + 5) continue;
+    const u = Math.min(N, i) * 2, w = j > 0 ? 1 - j * 0.2 : 1;
+    const past = Math.max(0, i - N), x = M[u] + (M[u] - M[u - 2]) * past + ox * w, y = M[u + 1] + (M[u + 1] - M[u - 1]) * past + oy * w;
+    for (const o of list) {
+      if (o === it || o === qb || Math.abs(o.x - x) > 9 || Math.abs(o.y - y) > 9) continue;
+      const e = o.avoid ? null : men.get(o.p.id), room = gapTo(o, scale) + 0.25 * scale, h = Math.min(0.5, i * H);
+      const d = Math.hypot(o.x + (o.p.vx || 0) * h + (e ? e.nx * e.x : 0) - x, o.y + (o.p.vy || 0) * h + (e ? e.ny * e.x : 0) - y);
+      if (d < room) c += (room - d) * (WIDE.has(o.p.pos) ? 1 : 0.6);
+    }
+  }
+  return c;
+}
+
+// How far that way he goes on after passing, or means to.
+function heading(p, nx, ny) {
+  const h = (R[N * 2] - C.x) * nx + (R[N * 2 + 1] - C.y) * ny, r = p.route, w = r && r.pts && !r.block && !r.vsMan ? r.pts[r.pts.length - 1] : null;
+  return Math.abs(h) > 0.25 || !w ? h : (w.x - Q[N * 2]) * nx + (w.y - Q[N * 2 + 1]) * ny;
+}
+
+// Sets the side (e.nx, e.ny) he goes round on. R is the simulated way past,
+// (gx, gy) what the game's own spacing has moved him.
+function choose(e, men, list, it, qb, gx, gy, room, scale) {
+  const { i, t, x, y } = nearest(R), a = Math.max(0, i - 3), b = Math.min(N, i + 3);
+  const fx = R[b * 2] - R[a * 2], fy = R[b * 2 + 1] - R[a * 2 + 1], fl = Math.hypot(fx, fy), gl = Math.hypot(gx, gy), c = Math.hypot(x, y);
+  let nx, ny, k;
+  if (fl / ((b - a) * H) > 1) {
+    nx = -fy / fl; ny = fx / fl;
+    const gave = gx * nx + gy * ny, off = x * nx + y * ny;
+    if (Math.abs(gave) >= GIVEN * scale) k = Math.sign(gave); // where the game has sent him
+    else if (Math.abs(off) >= TIE * scale) k = Math.sign(off); // the shorter way, as any parting would take
+    else {
+      // Nearly dead on: the clearer way, or the way he is headed after.
+      const lean = Math.abs(off) >= 0.02 * scale ? Math.sign(off) : 0, then = heading(it.p, nx, ny), want = Math.abs(then) > 0.25 ? Math.sign(then) : lean;
+      const cost = (m) => { const g = Math.min(FAR * scale, due(R, nx * m, ny * m, room, scale, true)); return (g * g) / scale + crowd(list, men, it, qb, t, nx * m * g, ny * m * g, scale) - (m === want ? 0.15 * scale : 0); };
+      const d = cost(1) - cost(-1);
+      k = d ? -Math.sign(d) : nx + 0.1 * ny >= 0 ? 1 : -1;
+    }
+    // Round the side the ball is offered on.
+    if (e.fake && Math.abs(nx) > 0.3 && -(x * nx + y * ny) * Math.sign(nx * e.side) < (BEND + 0.35) * scale) k = Math.sign(nx * e.side);
+  } else if (gl >= GIVEN * scale) { nx = gx / gl; ny = gy / gl; k = 1; }
+  else if (c > TIE * scale) { nx = x / c; ny = y / c; k = 1; }
+  else { nx = 1; ny = 0; k = crowd(list, men, it, qb, t, room, 0, scale) > crowd(list, men, it, qb, t, -room, 0, scale) ? -1 : 1; }
+  e.nx = nx * k; e.ny = ny * k;
+}
+
+// Speed at which he can still pull up gently in `l` yards.
+const stopping = (l, grip) => Math.min(l * 10, Math.sqrt(grip * l));
+// Eases e.x after `to` without sudden starts or stops or running past it.
+function follow(e, to, most, grip, dt) {
+  const n = Math.ceil(dt * 60 - 1e-6), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    const d = to - e.x, w = Math.sign(d) * Math.min(most, stopping(Math.abs(d), grip)), m = grip * (d * e.v <= 0 || Math.abs(w) < Math.abs(e.v) ? 1.5 : 1) * h;
+    e.v += clamp(w - e.v, -m, m);
+    const next = e.x + e.v * h;
+    if ((d * (to - next) <= 0 && Math.abs(e.v) <= 2 * m) || next < 0) { e.x = next < 0 ? 0 : to; e.v = 0; }
+    else e.x = next;
+  }
+}
+
+function busyWith(it, s, old) {
+  const p = it.p, q = it.pose, b = s.ball || {};
+  if (onPurpose(p, s) || it.fixed || it.v || BUSY.has(q.kind) || q.engaged || q.handTarget || q.beaten || (q.freed && q.freed.by)) return true;
+  if (s.phase === "live" && s.throwQueue && s.throwQueue.id === p.id) return true;
+  if (s.phase === "air" && (b.targetId === p.id || (s.throwInfo && s.throwInfo.targetId === p.id))) return true;
+  if (old) return false;
+  if (p.contact || (p.screenBlock && p.screenBlock.engaged)) return true;
+  // About to take on the rusher he is picking up.
+  const man = p.block && p.status === "blocking" && p.block.rusherId && s.byId[p.block.rusherId];
+  return !!man && !hidden(man) && (s.phase === "live" || (man.rush && man.rush.phase === "engaged")) && Math.hypot(man.x - p.x, man.y - p.y) < (p.block.engaged ? 3 : 1.8);
+}
+
+function place(it, ctx, x, y, vx, vy) {
+  if (!x && !y) return;
+  const s = ctx.state, dead = s.phase === "dead", slow = !dead ? 1 : ctx.replay ? 0 : Math.max(0, 1 - (ctx.deadFor || 0) * 2.2);
+  it.x += x; it.y += y; it.avoid = [x, y, vx, vy];
+  const v = (dead && it.v) || it.joltV || [(it.p.vx || 0) * slow, (it.p.vy || 0) * slow], w = [v[0] + vx, v[1] + vy];
+  // Past the whistle the game may be walking him already.
+  if (dead && it.v) it.v = w; else it.joltV = w;
+}
+
+// What was shown live, for tapes of the same play to show again: each
+// man's side [nx, ny], how far out he was and how fast he was going.
+const NONE = new Map();
+function recall(F, t) {
+  let lo = 0, hi = F.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (F[m].t <= t + 1e-6) lo = m; else hi = m - 1; }
+  const a = F[lo], b = F[lo + 1];
+  if (!b || t <= a.t + 1e-6) return a.men;
+  const u = (t - a.t) / (b.t - a.t), out = new Map();
+  for (const id of new Set([...a.men.keys(), ...b.men.keys()])) {
+    let x = a.men.get(id), y = b.men.get(id);
+    if (x && y && (x[0] !== y[0] || x[1] !== y[1])) { out.set(id, u < 0.5 ? x : y); continue; }
+    x ||= [y[0], y[1], 0, 0]; y ||= [x[0], x[1], 0, 0];
+    out.set(id, [x[0], x[1], lerp(x[2], y[2], u), lerp(x[3], y[3], u)]);
+  }
+  return out;
+}
+const entry = () => ({ nx: 0, ny: 0, x: 0, v: 0, w: 0, got: 0, against: 0, tx: 0, ty: 0, on: false, fake: false, left: false });
+
+// Returns update(list, ctx, scale, wall, cut), called once a frame after
+// the game's own spacing.
+export function createAvoid() {
+  const men = new Map(), seen = new Map(), tapes = [];
+  let of = null, mode = "";
+  const recOf = (o) => tapes.find((r) => r.of === o);
+  const reset = () => { men.clear(); seen.clear(); };
+  function update(list, ctx, scale, wall, cut) {
+    const s = ctx.state, live = !ctx.replay && !s.tape, dt = Math.min(0.1, animDt(ctx, wall) || 0), lead = playLead(ctx), now = (s.t || 0) + lead;
+    const how = s.tape ? "tape" : ctx.replay ? "replay" : "live";
+    if (!s.qb || !s.offense || ctx.eyes != null || ctx.huddle) { reset(); of = null; return; }
+    if (s.phase === "presnap") { reset(); of = s.offense; mode = how; return; }
+    const dead = s.phase === "dead", fresh = !!cut || of !== s.offense || how !== mode;
+    if (fresh) reset();
+    of = s.offense; mode = how;
+    if (dead && live) { const r = recOf(s.offense); if (r && !cut && s.t - r.end < 0.1) r.whole = true; }
+    if (dead && cut) return;
+    let qb = null;
+    for (const it of list) if (it.p.id === s.qb.id) { qb = it; break; }
+    const qx = qb ? qb.x - aheadX(qb.p, lead) : 0, qy = qb ? qb.y - aheadY(qb.p, lead) : 0;
+    const far = FAR * scale, show = (it, e) => place(it, ctx, e.nx * e.x, e.ny * e.x, e.nx * e.w, e.ny * e.w);
+
+    const rec = s.tape ? recOf(s.offense) : null;
+    if (rec && !dead && qb && rec.scale === scale && now >= rec.start - 0.02 && now <= rec.end + (rec.whole ? 0.1 : 0.02)) {
+      reset();
+      if (!rec.at.length || now < rec.at[0].t - 0.02) return;
+      const shown = recall(rec.at, now);
+      if (shown.size) for (const it of list) {
+        const o = shown.get(it.p.id);
+        if (!o || !o[2]) continue;
+        const e = entry(); [e.nx, e.ny, e.x, e.w] = o; e.v = e.w; e.left = true;
+        men.set(it.p.id, e); show(it, e);
+      }
+      return;
+    }
+    const open = !!qb && !dead && qb.pose.kind !== "down";
+    if (!open && !men.size) { if (live && !dead) keep(s, now, scale); return; }
+    if (!fresh && dt <= 0) { for (const it of list) { const e = men.get(it.p.id); if (e) show(it, e); } return; }
+    const mate = fakeMate(s), plan = mate && open ? fakePlan(s, ctx) : null;
+    let looked = false;
+    for (const it of list) {
+      const p = it.p;
+      if (p.side !== "O" || p.pos === "OL" || p.pos === "QB" || it === qb) continue;
+      let e = men.get(p.id);
+      if (!e && (!open || MESH.has(p.routeKey) || Math.abs(it.x - qb.x) > 12 || Math.abs(it.y - qb.y) > 12)) { if (seen.size) seen.delete(p.id); continue; }
+      const busy = !open || busyWith(it, s, !live) || !!(e && (e.left || e.yields));
+      let to = 0, tight = false;
+      const was = e ? e.x : 0;
+      if (!busy) {
+        // Gain in speed since the last frame.
+        const sp = Math.hypot(p.vx || 0, p.vy || 0); let g = seen.get(p.id);
+        if (!g) seen.set(p.id, (g = { sp, g: 0 }));
+        else if (dt > 0) { g.g += (clamp((sp - g.sp) / dt, -9, 9) - g.g) * damp(0.06, dt); g.sp = sp; }
+        if (!looked) { qbAhead(Q, s, !live); looked = true; }
+        mateAhead(M, s, p, Q, !live, g.g);
+        const gx = it.x - aheadX(p, lead) - qx, gy = it.y - aheadY(p, lead) - qy;
+        rel(M, R, 0, 0); rel(M, D, gx, gy);
+        if (!e) {
+          const c = nearest(D), t = c.t, near = Math.min(c.d, nearest(R).d);
+          const fake = !!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t), room = (fake ? FAKE_ROOM : ROOM) * scale;
+          if (near >= room) continue;
+          if (fake && live && t > 0.5 && !PLANS.get(s.offense).sure) continue;
+          e = entry(); e.fake = fake; if (fake) e.side = plan.side;
+          choose(e, men, list, it, qb, gx, gy, room, scale);
+          // The side is settled only once it is time to move.
+          if (due(R, e.nx, e.ny, room, scale) <= 0 && due(D, e.nx, e.ny, room, scale) <= 0) continue;
+          const gave = gx * e.nx + gy * e.ny;
+          // Gone the other way after all: he shows the ball there.
+          if (fake && live && e.nx * plan.side < 0 && Math.abs(e.nx) > 0.3) PLANS.get(s.offense).plan = { ...plan, side: -plan.side };
+          if (fake && live) PLANS.get(s.offense).sure = true;
+          Object.assign(e, { on: true, got: Math.max(0, gave), against: Math.max(0, -gave), tx: gx - gave * e.nx, ty: gy - gave * e.ny }); men.set(p.id, e);
+        }
+        // The game has since chosen the other way round: go with it.
+        if (e.on && gx * e.nx + gy * e.ny < -YIELD * scale && Math.hypot(D[0], D[1]) > ROOM * scale) { e.on = false; e.yields = true; }
+        if (e.on) {
+          // How far the game has moved him that way. The rest of what it
+          // moved him is taken gently, as its nudges can be abrupt.
+          const room = (e.fake ? FAKE_ROOM : ROOM) * scale, gave = gx * e.nx + gy * e.ny, k = fresh ? 1 : damp(0.05, dt), got = Math.max(0, gave);
+          e.tx += (gx - gave * e.nx - e.tx) * k; e.ty += (gy - gave * e.ny - e.ty) * k; e.against += (Math.max(0, -gave) - e.against) * k;
+          rel(M, R, e.tx - e.against * e.nx, e.ty - e.against * e.ny);
+          let all = Math.min(got + far, due(R, e.nx, e.ny, room, scale));
+          // Gives a little of it up, or comes back sooner after, where it
+          // would take him into someone else.
+          const least = Math.max(got, due(R, e.nx, e.ny, (e.fake ? FAKE_ROOM : FLOOR) * scale, scale));
+          for (const o of list) {
+            if (o === it || o === qb || Math.abs(o.x - it.x) > 4 * scale || Math.abs(o.y - it.y) > 4 * scale) continue;
+            const m = o.avoid ? null : men.get(o.p.id), bx = o.x - it.x + (m ? m.nx * m.x : 0), by = o.y - it.y + (m ? m.ny * m.x : 0);
+            for (let j = 0; j <= 4; j += 2) {
+              const ox = bx + (o.p.vx || 0) * j * H - M[j * 2] + M[0], oy = by + (o.p.vy || 0) * j * H - M[j * 2 + 1] + M[1], gap = Math.min(gapTo(o, scale), Math.hypot(ox, oy)) - 1e-3;
+              const hits = (l) => Math.hypot(ox - e.nx * l, oy - e.ny * l) < gap;
+              while (all > least && hits(all - got)) all = Math.max(least, all - 0.05 * scale);
+              if (!tight && e.x > 0.05 * scale && hits(e.x)) tight = true;
+            }
+          }
+          // The whole move, the game's share with this, is what is eased,
+          // so a push from the game comes straight off and never adds up.
+          const d = got - e.got; let whole = e.x + e.got;
+          if (d < 0) whole = Math.max(e.x + got, Math.min(whole + Math.min(0, d + 8 * scale * dt), all));
+          e.got = got; e.x = Math.max(0, whole - got); to = clamp(all - got, 0, far);
+          if (!e.x && !to) e.v = 0;
+          else if (d && (to - e.x) * e.v >= 0) e.v = Math.sign(e.v) * Math.min(Math.abs(e.v), stopping(Math.abs(to - e.x), GRIP * scale));
+          // Round him: done once well apart with nothing left to give.
+          if (!to && e.x < 0.01 * scale && Math.hypot(D[0], D[1]) > 2 * room && nearest(D).d >= room) { men.delete(p.id); continue; }
+        }
+      } else if (e) e.on = false;
+      if (!e) continue;
+      if (fresh) { e.x = to; e.v = e.w = 0; }
+      else {
+        const hurries = (busy && open) || (tight && to < e.x);
+        const give = e.yields && open ? 2 : 1;
+        follow(e, to, (to > e.x ? OUT : hurries ? QUICK : BACK) * scale * give, GRIP * scale * (hurries ? 1.4 : 1) * give, dt);
+        // Legs follow what was netted only where the game's legs had it.
+        e.w = it.joltV && e.on ? clamp((e.x - was) / dt, -2 * OUT * scale, 2 * OUT * scale) : e.v;
+      }
+      if (!e.on && e.x < 0.005 * scale) { men.delete(p.id); continue; }
+      show(it, e);
+    }
+    if (live && !dead) keep(s, now, scale);
+  }
+  function keep(s, t, scale) {
+    let rec = recOf(s.offense);
+    if (rec && (t < rec.end - 0.05 || rec.scale !== scale)) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
+    if (!rec) { tapes.unshift((rec = { of: s.offense, at: [], start: t, end: -1, idle: -1, whole: false, scale })); if (tapes.length > 3) tapes.pop(); }
+    if (t <= rec.end + 1e-6) return;
+    rec.end = t;
+    let shown = null;
+    for (const [id, e] of men) if (e.x > 0) (shown ||= new Map()).set(id, [e.nx, e.ny, e.x, e.w]);
+    if (!shown && (!rec.at.length || rec.idle >= 0)) { rec.idle = t; return; }
+    if (rec.idle >= 0 && rec.idle < t) rec.at.push({ t: rec.idle, men: NONE });
+    rec.idle = shown ? -1 : t;
+    rec.at.push({ t, men: shown || NONE });
+  }
+  return (list, ctx, ...rest) => { DRAWN.set(ctx, list); unseen = ctx.unseen || null; try { update(list, ctx, ...rest); } finally { unseen = null; } };
+}

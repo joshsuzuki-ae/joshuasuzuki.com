@@ -6,6 +6,7 @@
 // the same sun, sky and stadium shade as everything else; far away their
 // colors and shading settle toward the local average so they do not sparkle.
 import { THREE, CENTER_X, MID_Y, dice, lin, mix3 } from "./shared.js";
+import { progressed } from "./progress.js";
 import { LIGHT_GLSL } from "./lighting.js";
 
 const SKINS = ["#e3b394", "#d4a080", "#c58f6c", "#b98362", "#a8765a", "#94644a", "#7a503a", "#5e3c2b"];
@@ -14,7 +15,10 @@ const PANTS = ["#36445e", "#46597a", "#2c2d31", "#7d7462", "#4c4d51", "#303848",
 const HAIR = ["#1c1613", "#1c1613", "#2b1f17", "#3a2a1f", "#4a3526", "#6b5036", "#8c7250", "#77736e"];
 
 const url = (name) => new URL(`./assets/crowd/${name}`, import.meta.url).href;
-const texture = (name) => new THREE.TextureLoader().loadAsync(url(name)).then((t) => {
+const texture = (name) => new THREE.TextureLoader().loadAsync(url(name)).catch(() => {
+  throw new Error(`could not load crowd ${name}`);
+}).then((t) => {
+  progressed();
   t.flipY = false;
   t.colorSpace = THREE.NoColorSpace;
   t.anisotropy = 2;
