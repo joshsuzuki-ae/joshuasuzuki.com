@@ -25,19 +25,27 @@ export async function parseGlb(buf, images = true) {
     if (!a.normalized) return src;
     return Float32Array.from(src, (x) => Math.max(-1, x / NORM[a.componentType]));
   };
-  const maps = [];
-  if (images) {
-    for (const im of j.images || []) {
-      const v = j.bufferViews[im.bufferView];
-      const blob = new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType });
-      const t = new THREE.Texture(await createImageBitmap(blob));
-      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
-      maps.push(t);
-    }
-  }
+  const maps = !images ? [] : await Promise.all((j.images || []).map(async (im) => {
+    const v = j.bufferViews[im.bufferView];
+    const blob = new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType });
+    const t = new THREE.Texture(await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" }));
+    t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.needsUpdate = true;
+    return t;
+  }));
+  // Only base color is sRGB; the other maps hold plain numbers.
+  const tex = (ref, srgb = false) => {
+    const t = ref ? maps[j.textures[ref.index].source] || null : null;
+    if (t && srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
   const materials = (j.materials || []).map((m) => {
-    const p = m.pbrMetallicRoughness || {};
-    return { name: m.name, color: p.baseColorFactor || [1, 1, 1, 1], rough: p.roughnessFactor ?? 1, map: p.baseColorTexture ? maps[j.textures[p.baseColorTexture.index].source] : null, blend: m.alphaMode === "BLEND" };
+    const p = m.pbrMetallicRoughness || {}, coat = (m.extensions && m.extensions.KHR_materials_clearcoat) || {};
+    return {
+      name: m.name, color: p.baseColorFactor || [1, 1, 1, 1], rough: p.roughnessFactor ?? 1, metal: p.metallicFactor ?? 1,
+      map: tex(p.baseColorTexture, true), orm: tex(p.metallicRoughnessTexture), ao: tex(m.occlusionTexture), normal: tex(m.normalTexture),
+      bump: (m.normalTexture && m.normalTexture.scale) ?? 1, coat: coat.clearcoatFactor || 0, coatRough: coat.clearcoatRoughnessFactor || 0,
+      recolor: !!(m.extras && m.extras.recolor), blend: m.alphaMode === "BLEND",
+    };
   });
   const parent = [];
   j.nodes.forEach((n, i) => (n.children || []).forEach((c) => (parent[c] = i)));
@@ -58,5 +66,6 @@ export async function parseGlb(buf, images = true) {
       c.tracks.push({ bone: j.nodes[ch.target.node].name, path: ch.target.path, times, values: get(s.output), step: s.interpolation === "STEP" });
     }
   }
-  return { bones, inverse: skin ? get(skin.inverseBindMatrices) : null, prims, clips };
+  const extras = (j.nodes.find((n) => n.extras) || {}).extras || {};
+  return { extras, bones, inverse: skin ? get(skin.inverseBindMatrices) : null, prims, clips };
 }

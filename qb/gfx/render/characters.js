@@ -19,6 +19,12 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (v) => { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); };
 const UPPER = /spine_0[23]|neck|head|clavicle|arm|hand|fingers|pad|socket/;
+// His number, projected onto chest and back in the rest pose.
+const NUMBER = `if (vSurf.y > 0.5) {
+        float back = step(vRestN.z, 0.0);
+        vec2 q = vec2(mix(vRest.x, -vRest.x, back) / 0.30 + 0.5, (vRest.y - mix(1.47, 1.50, back)) / 0.30 + 0.5);
+        if (abs(vRestN.z) > 0.3 && min(q.x, q.y) > 0.0 && max(q.x, q.y) < 1.0) {
+          vec4 n = texture2D(tNum, uCell.xy + q * uCell.zw);`;
 
 // Merges primitives into one geometry.
 function merge(parts, extra) {
@@ -111,62 +117,88 @@ export function createCharacters({ light, theme, data, numbers }) {
 
   // ---- Materials and bodies
   const tNum = { value: numbers.material.map };
-  const gearFor = (cell, glove) => light.std({ vertexColors: true }, {
-    player: true, tag: "gear", uniforms: { tNum, uCell: { value: cell }, uGlove: { value: glove } },
-    vPars: "attribute vec3 aSurf; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
-    vMain: "vSurf = aSurf; vRest = position; vRestN = normal;",
-    fPars: "uniform sampler2D tNum; uniform vec4 uCell; uniform vec3 uGlove; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
-    color: `diffuseColor.rgb = mix(diffuseColor.rgb, uGlove, vSurf.z);
-      if (vSurf.y > 0.5) {
-        // His number, projected onto chest and back in the rest pose.
-        float back = step(vRestN.z, 0.0);
-        vec2 q = vec2(mix(vRest.x, -vRest.x, back) / 0.30 + 0.5, (vRest.y - mix(1.47, 1.50, back)) / 0.30 + 0.5);
-        if (abs(vRestN.z) > 0.3 && min(q.x, q.y) > 0.0 && max(q.x, q.y) < 1.0) {
-          vec4 n = texture2D(tNum, uCell.xy + q * uCell.zw);
-          diffuseColor.rgb = mix(diffuseColor.rgb, n.rgb, n.a);
-        }
-      }
-      diffuseColor.rgb *= 0.88;`,
-    surface: "roughnessFactor = vSurf.x;",
-    light: "if (vSurf.x < 0.32) reflectedLight.indirectSpecular *= 1.5;",
+  const BODY = new Set(["skin", "eyes", "brows"]);
+  const NO_CAST = /^(eyes|brows|metal|hardware|facemask|tape)$/;
+  const isBody = (p) => BODY.has(p.material.name) && !!p.material.map;
+  // glTF keeps v downward, so the green channel's slope turns over.
+  const finished = (m, more) => ({
+    map: m.map || null, roughnessMap: m.orm || null, normalMap: m.normal || null, normalScale: new THREE.Vector2(m.bump ?? 1, -(m.bump ?? 1)),
+    aoMap: m.ao || null, metalnessMap: m.orm ? m.orm : null, roughness: 1, ...more,
   });
-  // Every man wears one skin image, tinted to his own tone.
-  const skinSrc = data.models.quarterback.prims.find((p) => p.material.name === "skin").material.map;
-  const skinMean = meanOf(skinSrc.image);
+  // All of a man's gear in one draw: the slot's color per vertex over the
+  // build's shared atlas. vSurf: x roughness (or 1 where coated), y where
+  // the number goes, z where his own gloves are.
+  const gearFor = (m, cell, glove) => {
+    const pbr = !!m.orm;
+    return pbr
+      ? light.std(finished(m, { vertexColors: true, metalness: 1 }), {
+          player: true, tag: "gear-pbr", uniforms: { tNum, uCell: { value: cell }, uGlove: { value: glove } },
+          vPars: "attribute vec3 aSurf; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
+          vMain: "vSurf = aSurf; vRest = position; vRestN = normal;",
+          fPars: "uniform sampler2D tNum; uniform vec4 uCell; uniform vec3 uGlove; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
+          color: `float gShade = texture2D(map, vMapUv).g;
+      diffuseColor.rgb = mix(diffuseColor.rgb, uGlove * gShade, vSurf.z);
+      ${NUMBER} diffuseColor.rgb = mix(diffuseColor.rgb, n.rgb * gShade, n.a); } }
+      diffuseColor.rgb *= 0.92;`,
+          surface: "roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.2), vSurf.x);",
+          light: "reflectedLight.directDiffuse *= mix(1.0, texture2D(roughnessMap, vRoughnessMapUv).r, 0.4); reflectedLight.indirectSpecular *= 1.0 + 0.8 * vSurf.x;",
+        })
+      : light.std({ vertexColors: true }, {
+          player: true, tag: "gear", uniforms: { tNum, uCell: { value: cell }, uGlove: { value: glove } },
+          vPars: "attribute vec3 aSurf; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
+          vMain: "vSurf = aSurf; vRest = position; vRestN = normal;",
+          fPars: "uniform sampler2D tNum; uniform vec4 uCell; uniform vec3 uGlove; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
+          color: `diffuseColor.rgb = mix(diffuseColor.rgb, uGlove, vSurf.z);
+      ${NUMBER} diffuseColor.rgb = mix(diffuseColor.rgb, n.rgb, n.a); } }
+      diffuseColor.rgb *= 0.88;`,
+          surface: "roughnessFactor = vSurf.x;",
+          light: "if (vSurf.x < 0.32) reflectedLight.indirectSpecular *= 1.5;",
+        });
+  };
+  // Each man wears the skin image nearest his own tone, tinted to it.
+  const tones = Object.values(data.models).map((md) => md.prims.find((p) => p.material.name === "skin" && p.material.map)).filter(Boolean)
+    .map((p) => { const mean = meanOf(p.material.map.image); return { m: p.material, mean, l: mean.r * 0.3 + mean.g * 0.59 + mean.b * 0.11 }; });
+  const skinFor = (tone) => {
+    const want = tone.clone().multiplyScalar(1.5), l = Math.max(1e-3, want.r * 0.3 + want.g * 0.59 + want.b * 0.11);
+    const src = tones.reduce((a, b) => (Math.abs(Math.log(b.l / l)) < Math.abs(Math.log(a.l / l)) ? b : a));
+    const r = (c) => clamp(want[c] / Math.max(1e-3, src.mean[c]), 0.3, 2.2);
+    return light.std({ map: src.m.map, roughnessMap: src.m.orm || null, normalMap: src.m.normal || null, normalScale: new THREE.Vector2(1, -1), roughness: src.m.rough, color: new THREE.Color(r("r"), r("g"), r("b")) }, { tag: "skin", player: true });
+  };
   const textured = new Map();
-  const texMat = (m, tint) => {
-    if (m.name === "skin") return light.std({ map: skinSrc, color: tint, roughness: m.rough }, { tag: "skin", player: true });
-    if (!textured.has(m)) textured.set(m, light.std({ map: m.map, roughness: m.rough, alphaTest: m.blend ? 0.4 : 0 }, { tag: "eyes" }));
+  const texMat = (m) => {
+    if (!textured.has(m)) textured.set(m, light.std({ map: m.map, roughness: m.rough, alphaTest: m.blend ? 0.35 : 0, alphaToCoverage: m.blend }, { tag: "eyes" }));
     return textured.get(m);
   };
   const shadowMat = new THREE.MeshBasicMaterial();
   const shadowOnly = (geo, sk) => { const s = new THREE.SkinnedMesh(geo, shadowMat); s.layers.set(LIVE_SHADOW); dressMesh(s, sk); s.castShadow = true; s.receiveShadow = false; return s; };
   const bound = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.2);
   const dressMesh = (m, sk) => { m.bind(sk, new THREE.Matrix4()); m.boundingSphere = bound; m.receiveShadow = true; };
+  const withUv = (n) => { const uv = new Float32Array(n * 2); return { fill: (q, k, o) => { if (q.uv) { uv[o * 2] = q.uv[k * 2]; uv[o * 2 + 1] = q.uv[k * 2 + 1]; } }, done: (g) => g.setAttribute("uv", new THREE.BufferAttribute(uv, 2)) }; };
 
-  const skins = {}, kits = new Map();
+  const skins = {}, casters = {}, kits = new Map();
   for (const [name, model] of Object.entries(data.models)) {
-    skins[name] = model.prims.filter((p) => p.material.map).map((p) => ({
-      mat: p.material,
-      geos: merge([p], (n) => { const uv = new Float32Array(n * 2); return { fill: (q, k, o) => { uv[o * 2] = q.uv[k * 2]; uv[o * 2 + 1] = q.uv[k * 2 + 1]; }, done: (g) => g.setAttribute("uv", new THREE.BufferAttribute(uv, 2)) }; }),
-    }));
+    skins[name] = model.prims.filter(isBody).map((p) => ({ mat: p.material, geos: merge([p], withUv) }));
+    casters[name] = merge(model.prims.filter((p) => !NO_CAST.test(p.material.name)), () => ({ fill() {}, done() {} }))[2];
   }
   const kit = (name, side) => {
     const k = name + side;
     if (kits.has(k)) return kits.get(k);
     const O = side === "O", col = colorsFor(O ? theme.offense : theme.defense, O !== !!theme.road ? theme.home : theme.away);
-    const g = merge(data.models[name].prims.filter((p) => !p.material.map), (n) => {
-      const C = new Float32Array(n * 3), S = new Float32Array(n * 3), c = new THREE.Color();
+    const parts = data.models[name].prims.filter((p) => !isBody(p));
+    const g = merge(parts, (n) => {
+      const C = new Float32Array(n * 3), S = new Float32Array(n * 3), c = new THREE.Color(), uv = withUv(n);
       return {
         fill: (p, i, o) => {
           const m = p.material;
           if (i === 0) { if (col[m.name]) c.set(col[m.name]); else c.setRGB(m.color[0], m.color[1], m.color[2]); }
           c.toArray(C, o * 3);
-          S[o * 3] = m.rough; S[o * 3 + 1] = m.name === "jersey" ? 1 : 0; S[o * 3 + 2] = m.name === "gloves" ? 1 : 0;
+          uv.fill(p, i, o);
+          S[o * 3] = m.orm ? m.coat : m.rough; S[o * 3 + 1] = m.name === "jersey" ? 1 : 0; S[o * 3 + 2] = m.name === "gloves" ? 1 : 0;
         },
-        done: (g) => { g.setAttribute("color", new THREE.BufferAttribute(C, 3)); g.setAttribute("aSurf", new THREE.BufferAttribute(S, 3)); },
+        done: (g) => { uv.done(g); g.setAttribute("color", new THREE.BufferAttribute(C, 3)); g.setAttribute("aSurf", new THREE.BufferAttribute(S, 3)); },
       };
     });
+    g.mat = parts[0].material;
     kits.set(k, g);
     return g;
   };
@@ -186,7 +218,7 @@ export function createCharacters({ light, theme, data, numbers }) {
     const me = {
       name, root, bones, phase: rnd(), t: rnd() * 3, face: null, clip: null, blend: 1, dur: 0.2,
       cur: rig.map(Q), from: rig.map(Q), curP: rig.map((_, i) => (i === id.pelvis || i === id.socket_ball ? V().copy(rest[i]) : null)), fromP: rig.map((_, i) => V().copy(rest[i])),
-      skin: new THREE.Color(Math.min(1.4, (tone.r * 1.5) / skinMean.r), Math.min(1.4, (tone.g * 1.5) / skinMean.g), Math.min(1.4, (tone.b * 1.5) / skinMean.b)),
+      splay: (data.models[name].extras || {}).splay || 0, open: 1,
       lods: [[], [], []], thrown: -1, speed: 0,
     };
     const add = (geos, mat) => geos.forEach((geo, l) => {
@@ -195,10 +227,10 @@ export function createCharacters({ light, theme, data, numbers }) {
       dressMesh(m, sk);
       tilt.add(m); me.lods[l].push(m);
     });
-    const gear = gearFor(new THREE.Vector4(...numbers.cell(p.side, p.num || 0)), new THREE.Color(d.gloveR || d.skin));
+    const gear = gearFor(g.mat, new THREE.Vector4(...numbers.cell(p.side, p.num || 0)), new THREE.Color(d.gloveR || d.skin));
     add(g, gear);
-    for (const s of skins[name]) add(s.geos, texMat(s.mat, me.skin));
-    tilt.add(shadowOnly(g[2], sk));
+    for (const s of skins[name]) add(s.geos, s.mat.name === "skin" ? skinFor(tone) : texMat(s.mat));
+    tilt.add(shadowOnly(casters[name], sk));
     group.add(root);
     men.set(p.id, me);
     return me;
@@ -217,16 +249,28 @@ export function createCharacters({ light, theme, data, numbers }) {
     }
     if (p === s.qb && me.thrown >= 0 && me.thrown < clips.throw.duration - 0.15) return "throw";
     const rel = wrap(me.dir - me.face), back = Math.abs(rel) > 2.2, side = Math.abs(rel) > 1.05;
-    if ((kind === "block" || it.pose.engaged) && !holding && sp < 4.5) return "block";
+    if ((kind === "block" || it.pose.engaged) && !holding && sp < 4.5) {
+      if (!it.pose.engaged && back && clips.kick_slide && sp > 0.7) return "kick_slide";
+      return fight(it, me.toward ? pushes.get(pairKey(p, me.toward.p)) || 0 : 0);
+    }
     if (sp < 0.7) {
-      if (s.phase === "dead") return "idle";
+      if (s.phase === "dead") return holding && clips.idle_carry ? "idle_carry" : "idle";
       if (holding) return "qb_set";
-      return kind === "rush" || kind === "block" || p.pos === "OL" ? "block" : "ready";
+      return kind === "rush" || kind === "block" || p.pos === "OL" ? fight(it, 0) : "ready";
     }
     if (back) return p.pos === "OL" && sp < 2.6 ? "kick_slide" : pick("backpedal");
     if (side) return pick(rel > 0 ? "strafe_left" : "strafe_right");
+    if (me.name === "lineman" && s.phase === "live" && clips.line_charge && sp < 4 && (kind === "rush" || p.pos === "OL")) return "line_charge";
     if (p.pos === "OL" && s.phase === "live") return "block";
     return pick(fwd(sp));
+  }
+
+  // Two men in a block play halves of one paired clip on one clock.
+  // `mode` is 1 while the blocker gains ground, -1 while he gives it.
+  function fight(it, mode) {
+    const D = it.p.side === "D" && clips.rush;
+    const n = D ? ["rush_drive", "rush", "rush_give"][mode + 1] : ["block_give", "block", "block_drive"][mode + 1];
+    return clips[n] ? n : "block";
   }
 
   // ---- Copying the stand-ins' joints
@@ -266,11 +310,25 @@ export function createCharacters({ light, theme, data, numbers }) {
     jp.copy(pel);
   }
 
-  const info = new Map(), drawn = { near: 0 };
+  const info = new Map(), drawn = { near: 0 }, byId = new Map(), seeds = new Map(), pushes = new Map();
+  const foeOf = (it, s) => (it.pose.engaged && it.pose.handTarget && s.phase !== "dead" ? byId.get(it.pose.handTarget.id) || null : null);
+  const pairKey = (a, b) => (a.side === "D" ? b.id + ">" + a.id : a.id + ">" + b.id);
+  const seedOf = (k) => { if (!seeds.has(k)) seeds.set(k, rnd() * 2.4); return seeds.get(k); };
+  const FORWARD = new THREE.Vector3(0, 0, 1);
+  const SPLAY = [["upperarm_l", 1], ["upperarm_r", -1], ["thigh_l", 0.45], ["foot_l", -0.45], ["thigh_r", -0.45], ["foot_r", 0.45]].filter(([b]) => id[b] !== undefined).map(([b, f]) => [id[b], f]);
   const world = (me, n, x = 0, y = 0, z = 0) => me.bones[id[n]].localToWorld(v3.set(x, y, z)).toArray();
 
   function update(list, scale, { state: s, dt, cut, lead, holder, deadFor, releaseIn }) {
     info.clear(); drawn.near = 0;
+    byId.clear();
+    for (const it of list) byId.set(it.p.id, it);
+    for (const it of list) {
+      const o = foeOf(it, s);
+      if (!o || it.p.side !== "O") continue;
+      const dx = o.x - it.x, dy = o.y - it.y, v = (((it.p.vx || 0) + (o.p.vx || 0)) * dx + ((it.p.vy || 0) + (o.p.vy || 0)) * dy) / (2 * (Math.hypot(dx, dy) || 1));
+      const k = pairKey(it.p, o.p), was = cut ? 0 : pushes.get(k) || 0;
+      pushes.set(k, was && v * was > 0.25 ? was : v > 0.55 ? 1 : v < -0.55 ? -1 : 0);
+    }
     let full = 0;
     for (const me of men.values()) me.root.visible = false;
     for (const it of [...list].sort((a, b) => b.tall - a.tall)) {
@@ -282,7 +340,7 @@ export function createCharacters({ light, theme, data, numbers }) {
       if (raw > 0.3) me.dir = Math.atan2(vy, vx); else if (me.dir === undefined) me.dir = p.facing;
       const holding = holder === p;
       // The throw, timed so that the release lands where the ball leaves.
-      const rel = 0.46;
+      const rel = clips.throw.release ?? 0.46;
       me.thrown = -1;
       let goal = Number.isFinite(it.pose.face) ? it.pose.face : p.facing;
       if (p === s.qb) {
@@ -293,6 +351,8 @@ export function createCharacters({ light, theme, data, numbers }) {
       }
       // A man running fast turns into his run.
       if (me.speed > 4.5 && !holding && !it.pose.engaged && it.pose.kind !== "block") goal = me.dir;
+      const foe = (me.toward = clips.rush ? foeOf(it, s) : null);
+      if (foe) goal = Math.atan2(foe.y - it.y, foe.x - it.x);
       if (fresh) me.face = goal; else me.face += clamp(wrap(goal - me.face) * (1 - Math.exp(-dt * 12)), -7 * dt, 7 * dt);
       me.root.position.set(it.x, it.y, 0);
       me.root.rotation.z = me.face + Math.PI / 2;
@@ -315,6 +375,7 @@ export function createCharacters({ light, theme, data, numbers }) {
       if (c) {
         let time;
         if (name === "throw") time = me.thrown;
+        else if (c.pair) time = s.t + lead + deadFor + seedOf(p.side === "D" && foe ? foe.p.id : p.id);
         else if (c.speed > 0) { me.phase += (dt * clamp(me.speed / (c.speed * k), 0.55, 1.5)) / c.duration; time = (me.phase - (c.contact ? c.contact.l[0] : 0) + 10) % 1 * c.duration; }
         else { me.t += dt; time = me.t; }
         sample(c, time, out, me.curP);
@@ -323,6 +384,12 @@ export function createCharacters({ light, theme, data, numbers }) {
         let at = -1;
         if (cc && s.ball.state === "air" && ti && ti.targetId === p.id) at = cc.catch - (s.ball.T - (s.t + lead - s.ball.releaseT));
         else if (cc && holding && s.catchFrom && s.catchFrom.id === p.id && s.phase === "yac") at = cc.catch + (s.t + lead - s.catchFrom.t);
+        if (me.splay) {
+          // Broader builds carry their limbs wider, except where hands are planted.
+          const want = c.pair || c.fitted ? 0 : 1;
+          me.open = fresh ? want : me.open + (want - me.open) * (1 - Math.exp(-8 * dt));
+          for (const [b, f] of SPLAY) out[b].premultiply(q3.setFromAxisAngle(FORWARD, me.splay * me.open * f));
+        }
         if (at > 0 && at < cc.catch + 0.25) sample(cc, Math.min(at, cc.catch + 0.05), out, me.curP, ease(at / 0.2) * (1 - ease((at - cc.catch) / 0.25)), upper);
       } else {
         me.root.updateMatrixWorld(true);
