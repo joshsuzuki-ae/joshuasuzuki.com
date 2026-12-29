@@ -2,18 +2,17 @@ import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
 import { FORMATIONS } from "../sim/offense.js";
 import { ballHeightAt } from "../sim/ball.js";
-import { isFlip, deadBall, releaseLag, drawnFlight, catchEased, ballHolder } from "./motion.js";
+import { isFlip, deadBall, releaseLag, catchEased, ballHolder } from "./motion.js";
+import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
 
-// The football: a pointed prolate spheroid, 11 inches long, with laces and a
-// white stripe on the two panels beside them. In the air it flies nose first
-// along its arc and turns about its long axis, a spiral with a little wobble
-// off the quarterback's hand that settles as it goes.
+// The football in the Gameday world. This file reads the play (where the
+// ball is, whose hands have it, how it was thrown) and hands that to the
+// self-contained football in gfx/football/, which owns its look, its
+// spiral, the handoffs between hand and air, and its trail.
 
-const LENGTH = 0.31;
-// How long the ball takes to be clear of the hand that threw it (seconds).
-const LEAVES = 0.05;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (t) => t * t * (3 - 2 * t);
+const ease = (t) => smooth(clamp(t, 0, 1));
 
 // The snap from the center's hands to the quarterback's: a shotgun snap flies
 // back over a short third of a second, pistol a beat quicker, under center a
@@ -86,131 +85,52 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
   return null;
 }
 
-// How each kind of throw reads in the air, as in the 2D look: a bullet is a
-// tight, fast spiral with a long white streak; a touch throw turns slower;
-// a lob hangs, turns slowest, never quite stops wobbling and leaves a
-// shorter, warmer streak. spin: turns a second; wobble: how far the nose is
-// off line out of the hand (radians); hang: the wobble that stays; streak:
-// its length for the ball's speed; tint and alpha: its color.
-const FLIGHT = {
-  bullet: { spin: 11, wobble: 0.1, hang: 0, streak: 0.095, tint: 0xffffff, alpha: 0.44 },
-  touch: { spin: 8.5, wobble: 0.17, hang: 0.02, streak: 0.085, tint: 0xfff0c8, alpha: 0.38 },
-  lob: { spin: 6, wobble: 0.26, hang: 0.06, streak: 0.07, tint: 0xffd696, alpha: 0.32 },
-};
-const SPIN = FLIGHT.touch.spin; // a flip, and a ball coming down after a miss
-
-function geometry() {
-  const pts = [];
-  const n = 18;
-  for (let i = 0; i <= n; i++) {
-    const y = -0.5 + i / n;
-    const r = 0.305 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(y) * 2, 2.15)), 0.62);
-    pts.push(new THREE.Vector2(Math.max(0.0001, r), y));
-  }
-  return new THREE.LatheGeometry(pts, 20);
-}
-
-function texture() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const g = c.getContext("2d");
-  g.fillStyle = "#6a3418";
-  g.fillRect(0, 0, 256, 256);
-  let seed = 99;
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
-  for (let i = 0; i < 2600; i++) {
-    g.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.10)" : "rgba(255,200,150,0.07)";
-    g.fillRect(rnd() * 256, rnd() * 256, 2, 2);
-  }
-  g.fillStyle = "rgba(30,12,4,0.5)";
-  for (const u of [0, 64, 128, 192]) g.fillRect(u - 1, 0, 2, 256);
-  // Stripes only half way around, so they flash as the ball turns.
-  g.fillStyle = "#f3efe6";
-  g.fillRect(64, 44, 128, 13);
-  g.fillRect(64, 199, 128, 13);
-  g.fillRect(125, 92, 6, 72);
-  for (let i = 0; i < 8; i++) g.fillRect(116, 95 + i * 9, 24, 4);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping;
-  return t;
-}
-
-export function softDisc(size = 64, inner = 0) {
-  const c = document.createElement("canvas");
-  c.width = size;
-  c.height = size;
-  const g = c.getContext("2d");
-  const grd = g.createRadialGradient(size / 2, size / 2, size * inner * 0.5, size / 2, size / 2, size / 2);
-  grd.addColorStop(0, "rgba(255,255,255,1)");
-  grd.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = grd;
-  g.fillRect(0, 0, size, size);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-// The trail behind a thrown ball: fullest where it leaves the ball's tail
-// (u = 1), narrowing and fading away behind it (u = 0).
-function taper() {
-  const W = 64;
-  const H = 16;
-  const data = new Uint8Array(W * H * 4);
-  for (let j = 0; j < H; j++)
-    for (let i = 0; i < W; i++) {
-      const u = (i + 0.5) / W;
-      const across = Math.abs((j + 0.5) / H - 0.5) * 2;
-      const half = 0.2 + 0.8 * Math.pow(u, 0.7);
-      const edge = 1 - smooth(clamp((across / half - 0.4) / 0.6, 0, 1));
-      const a = edge * Math.pow(u, 1.1);
-      const o = (j * W + i) * 4;
-      data[o] = data[o + 1] = data[o + 2] = 255;
-      data[o + 3] = Math.round(a * 255);
-    }
-  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  return t;
-}
-
 // Caught or handed off, the ball comes from where it was drawn into the
 // hands over this long (seconds of the play), its size and angle with it.
 const SETTLE = 0.16;
-// From the passer's own eyes: how long the ball takes to join its arc
-// (seconds), and the distances (yards) over which it grows to full size.
-const EYES_LEAVE = 0.14;
+// Other changes of hands or attitude turn over this long.
+const TURN = 0.14;
+// Out of the hand it grows to its flying size over this long.
+const GROW = 0.3;
+// From the passer's own eyes: the distances (yards) over which it grows to
+// full size.
 const EYES_GROW = [1.2, 7];
+// Further off its arc than this, the hand is not where it was thrown from.
+const FARTHEST = 2.5;
+// How quickly a carried ball follows the way its carrier faces (per second).
+const FOLLOW = 16;
+const FLIP = { ...SPIRALS.lob, spin: 2.2, drift: 0, lag: 0, cone: 0.08 };
+const UP = [0, 0, 1];
 
 // `material(opts)` makes a lit material that takes part in the vision fog.
 export function createBall(material) {
-  const group = new THREE.Group();
-  const mesh = new THREE.Mesh(geometry(), material({ map: texture(), roughness: 0.5, emissive: 0x3a1c0c, emissiveIntensity: 0.55 }));
-  mesh.castShadow = true;
-  group.add(mesh);
-  const streakGeo = new THREE.PlaneGeometry(1, 1);
-  streakGeo.translate(-0.5, 0, 0);
-  const streak = new THREE.Mesh(streakGeo, new THREE.MeshBasicMaterial({ map: taper(), transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
-  const along = new THREE.Vector3();
-  // How it was last drawn, and what is left to settle after a change of hands.
-  const last = { on: false, state: "", who: null, play: null, clock: 0, x: 0, y: 0, z: 0, s: 0, q: new THREE.Quaternion(), end: null };
-  const settle = { on: false, at: 0, over: SETTLE, dx: 0, dy: 0, dz: 0, s: 0, q: new THREE.Quaternion() };
-  // Whether the ball now in the air left the hands of the man the camera is in.
+  // (Striped half way round, as this ball always was, so the turn reads
+  // from the broadcast camera.)
+  const football = createFootball(THREE, { material, stripes: true, fill: 0.2, rim: 0.4 });
+  const { group } = football;
+  const glide = createHandover();
+  const last = { on: false, state: "", key: "", who: null, play: null, clock: 0, tailT: 0, at: [0, 0, 0], size: 0, pose: poseOf([0, 1, 0], UP), rate: 0, smear: 0, end: null, inEyes: false };
+  let now = 0; // seconds of play drawn, never running back
+  let facingNow = null;
+  let grip = 0; // how far round its axis a caught ball came to rest
+  // The throw being drawn.
+  let shot = null;
   let fromEyes = false;
   let heldSize = 0;
-  streak.renderOrder = 6;
-  streak.matrixAutoUpdate = false;
-  group.add(streak);
-  const v = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const nrm = new THREE.Vector3();
-  const toCam = new THREE.Vector3();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const m = new THREE.Matrix4();
   const tailWrap = { ball: null, result: { why: "" }, t: 0 };
+
+  const arcOf = (b) => ballistic({ from: [b.from.x, b.from.y, ballHeightAt(b, 0)], to: [b.target.x, b.target.y, ballHeightAt(b, b.T)], T: b.T, vz0: b.vz0, g: GRAVITY });
+
+  const heldPose = (f, inEyes, carried) => {
+    const c = Math.cos(f);
+    const s = Math.sin(f);
+    if (inEyes) return poseOf([c * 0.68 - s * 0.56, s * 0.68 + c * 0.56, 0.42], [-c * 0.3 + s * 0.5, -s * 0.3 - c * 0.5, 1]);
+    // In the pocket it stands up by the shoulder; carried, it tucks along
+    // the forearm. Either way the laces face out to the throwing side.
+    const rise = carried ? 0.62 : 0.95;
+    return poseOf([c, s, rise], [s * 0.8 - c * 0.6, -c * 0.8 - s * 0.6, 0.6]);
+  };
+
   return {
     group,
     // state: the sim state; held: [x, y, z] of the ball in a carrier's hands
@@ -223,37 +143,66 @@ export function createBall(material) {
     // center's hands before the snap and flies back to the quarterback on it.
     update(state, held, scale, camera, facing, lead = 0, deadFor = 0, hand = null, snap = null) {
       const b = state.ball;
-      streak.visible = false;
-      let x;
-      let y;
-      let z;
+      let at = null;
+      let size = LENGTH * scale;
+      let pose = null;
+      let key = "";
+      let rate = 0;
       let flying = false;
       let down = null;
+      let trail = null;
       const tail = state.incompleteTail || null;
       let tailSince = 0;
       const inEyes = !!(snap && snap.inEyes);
       const clock = (state.t || 0) + (state.phase === "dead" ? (snap && snap.replay ? lead : deadFor || 0) : lead);
       const play = state.offense || state;
       const fresh = !last.on || last.play !== play || clock < last.clock - 1e-4 || clock - last.clock > 0.25 || state.phase === "presnap";
-      if (fresh) settle.on = false;
+      const tailT = tail && tail.active ? Math.max(0, tail.elapsed + lead) : 0;
+      const dt = fresh ? 0 : Math.max(0, clock - last.clock, tailT - last.tailT < 0.25 ? tailT - last.tailT : 0);
+      now += dt;
+      if (fresh) {
+        glide.cancel();
+        facingNow = null;
+        grip = 0;
+        // (A stalled frame partway through a throw keeps that throw's path.)
+        if (!(last.on && last.play === play && clock >= last.clock && shot && shot.path && state.phase === "live")) shot = null;
+      }
       if (b.state !== "air") {
         if (b.state === "held") fromEyes = inEyes;
-      } else if (last.play !== play) fromEyes = false;
+      } else if (last.play !== play || state.phase === "presnap") fromEyes = false;
       // (A cut to another camera between the hold and the throw.)
       const eyesThrow = fromEyes && !!b.from && Math.hypot(camera.position.x - b.from.x, camera.position.y - b.from.y) < 4;
       const sn = snap ? snapBall(state, snap.from, held, lead, { huddle: !!snap.huddle, qbHeld: snap.qbHeld !== false }) : null;
-      // How far along its flight it is drawn, and how much of the way from
-      // his hand to there it has come.
-      let el = 0;
-      let out = 1;
-      // A flip (the shovel) is pushed from the hip, not thrown: no spiral
-      // and no streak behind it.
+      // A flip (the shovel) is pushed from the hip, not thrown: a lazy turn
+      // and no trail behind it.
       const flip = b.state === "air" && isFlip(state);
+      // (In a hand it is drawn smaller than in the air.)
+      const heldK = inEyes ? 0.6 : 0.72;
+      const who = !sn && b.state !== "dead" && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
+      const whoId = who ? who.id : null;
+      let entry = null; // how to come into this stage from the last
+
       if (sn) {
-        x = sn.x;
-        y = sn.y;
-        z = sn.z;
+        at = [sn.x, sn.y, sn.z];
+        key = sn.kind;
+        const setPose = poseOf([0, 0.94, -0.34], UP);
+        if (sn.kind === "spot") pose = poseOf([0, 1, 0], UP);
+        else if (sn.kind === "set") pose = setPose;
+        else {
+          // A snap goes back with the end that was behind leading, so the
+          // ball need not swap ends as it leaves the center.
+          const path = unit([-sn.vx, -sn.vy, -sn.vz], [0, 1, 0]);
+          size *= 1 - (1 - heldK) * ease((sn.k - 0.6) / 0.4);
+          if (sn.under) pose = blendPose(setPose, poseOf(path, UP), ease(sn.k));
+          else {
+            const n0 = spiralNose(SPIRALS.snap, path, sn.el, sn.T);
+            const lifted = blendPose(setPose, { nose: n0, lace: restLace(n0) }, ease(sn.el / 0.12));
+            pose = { nose: lifted.nose, lace: turn(lifted.lace, lifted.nose, spinSign() * spun(SPIRALS.snap, sn.el)) };
+            rate = spinSign() * spinRate(SPIRALS.snap, sn.el);
+          }
+        }
       } else if (b.state === "dead") {
+        const src = tail ? tailWrap : state;
         if (tail) {
           tailSince = tail.active
             ? Math.max(0, tail.elapsed + lead)
@@ -264,183 +213,186 @@ export function createBall(material) {
           tailWrap.result.why = tail.why || "";
           tailWrap.t = tail.missT;
           down = deadBall(tailWrap, tailSince);
-          x = down.x;
-          y = down.y;
-          z = Math.max(0.12, down.z);
+          at = [down.x, down.y, Math.max(0.12, down.z)];
         } else {
+          tailSince = deadFor;
           down = deadBall(state, deadFor);
-          x = down.x;
-          y = down.y;
-          z = down.z;
+          at = [down.x, down.y, down.z];
+        }
+        const same = shot && shot.id === b.releaseT && b.T;
+        const arc = b.T && b.from && b.target ? (same ? shot.arc : arcOf(b)) : null;
+        const hit = arc ? Math.min(src.t - b.releaseT, b.T) : 0;
+        const lag = same ? shot.lag : releaseLag(b);
+        const style = same ? shot.style : SPIRALS[b.type] || SPIRALS.bullet;
+        const phase = same ? shot.phase : 0;
+        const inFlight = (extra) => spiralPose(style, arc.vel(hit + extra), Math.max(0, hit - lag) + extra, b.T - lag, { phase });
+        if (arc && !down.loose) {
+          // Missed and still on its way down: nose first, as it flew.
+          key = "fall";
+          pose = inFlight(tailSince);
+          rate = spinSign() * spinRate(style, hit - lag + tailSince);
+          entry = { over: 0.12 };
+        } else {
+          key = "loose";
+          const d = [Math.cos(down.dir), Math.sin(down.dir), 0];
+          // (Off a hand, deadBall has it loose from the first instant.)
+          const tumble = down.tumble;
+          const touched = deadBall(src, 0).loose;
+          let drop = 0;
+          if (arc && !touched) {
+            const vz = b.vz0 - GRAVITY * hit;
+            drop = (vz + Math.sqrt(Math.max(0, vz * vz + 2 * GRAVITY * (Math.max(0.12, src.ball.z || 0) - 0.12)))) / GRAVITY;
+          }
+          const start = arc ? inFlight(drop) : poseOf(d, UP);
+          const side = [-d[1], d[0], 0];
+          // End over end, from the angle it came loose at, easing out of
+          // that angle so it rests flat where deadBall settles it.
+          const since = tumble / 9;
+          const keep = 1 - ease(since / 0.35);
+          const cameIn = Math.atan2(start.nose[2], Math.hypot(start.nose[0], start.nose[1]));
+          const base = poseOf(turn(d, side, -cameIn * keep), UP);
+          const rolled = turn(base.lace, base.nose, angleAbout(restLace(start.nose), start.lace, start.nose));
+          pose = { nose: turn(base.nose, side, -tumble), lace: turn(rolled, side, -tumble) };
+          entry = { over: 0.14 };
         }
       } else if (b.state === "air") {
-        x = b.x;
-        y = b.y;
-        z = Math.max(0.12, b.z || 0);
         flying = !!b.T;
-        if (flying) {
-          const since = Math.min(state.t - b.releaseT + lead, b.T);
-          el = since;
-          if (hand && !flip) {
-            // Out of his hand a moment late, then along the same arc.
-            el = drawnFlight(b, since);
-            const leaves = eyesThrow ? Math.min(EYES_LEAVE, 0.3 * (b.T - releaseLag(b))) : LEAVES;
-            out = smooth(clamp((since - releaseLag(b)) / leaves, 0, 1));
+        if (!flying) {
+          at = [b.x, b.y, Math.max(0.12, b.z || 0)];
+          key = "air";
+          pose = heldPose(Number.isFinite(facing) ? facing : Math.PI / 2, inEyes, false);
+        } else {
+          const since = clamp(state.t - b.releaseT + lead, 0, b.T);
+          const lag = hand && !flip ? releaseLag(b) : 0;
+          if (!shot || shot.id !== b.releaseT) {
+            const arc = arcOf(b);
+            const seen = !fresh && last.state === "held" && since < lag + 0.1;
+            shot = { id: b.releaseT, arc, lag, style: flip ? FLIP : SPIRALS[b.type] || SPIRALS.bullet, from: seen ? last.pose : null, t0: seen ? since : 0, phase: 0, path: null, s0: seen ? last.size : LENGTH * scale * heldK, grip: since - dt, gripAt: seen ? last.at : null };
+            shot.seen = seen;
+            if (seen) {
+              const n = unit(arc.vel(0));
+              shot.from = endToward(shot.from, n);
+              shot.phase = angleAbout(restLace(n), carry(shot.from.lace, shot.from.nose, n), n);
+              shot.wind = lag > 0 && since < lag;
+            }
+            if (!seen) shot.path = drawnPath(arc, { lag });
+            glide.cancel();
           }
-          const k = el / b.T;
-          x = b.from.x + (b.target.x - b.from.x) * k;
-          y = b.from.y + (b.target.y - b.from.y) * k;
-          z = Math.max(0.12, ballHeightAt(b, el));
-          if (out < 1) {
-            x = hand[0] + (x - hand[0]) * out;
-            y = hand[1] + (y - hand[1]) * out;
-            z = hand[2] + (z - hand[2]) * out;
+          const gripAt = hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
+          if (shot.seen && !shot.path && since >= lag) {
+            if (lag > 0) {
+              // Let go where the hand was at the instant of release.
+              const w = shot.gripAt && since > shot.grip ? clamp((lag - shot.grip) / (since - shot.grip), 0, 1) : 1;
+              const off = sub(shot.gripAt ? mix(shot.gripAt, gripAt, w) : gripAt, shot.arc.at(0));
+              const far = length(off);
+              const keepOff = far > (eyesThrow ? 5 : FARTHEST) ? [0, 0, 0] : off;
+              shot.path = drawnPath(shot.arc, { lag, offset: keepOff, over: (b.T - lag) * (eyesThrow ? 0.6 : 0.8) });
+            } else shot.path = drawnPath(shot.arc);
           }
+          const path = shot.path;
+          const v = path ? path.vel(since) : shot.arc.vel(0);
+          const t = Math.max(0, since - lag);
+          const span = b.T - lag;
+          pose = spiralPose(shot.style, v, t, span, { phase: shot.phase });
+          key = "fly";
+          rate = spinSign() * spinRate(shot.style, t);
+          if (!path) {
+            at = gripAt;
+            shot.grip = since;
+            shot.gripAt = gripAt;
+            // Through the forward swing the nose comes round onto the line.
+            pose = blendPose(shot.from, pose, ease((since - shot.t0) / Math.max(1e-3, lag - shot.t0)));
+          } else {
+            const p = path.at(since);
+            at = [p[0], p[1], Math.max(0.12, p[2])];
+            if (!shot.wind) entry = { over: Math.min(TURN, 0.6 * span), place: lag <= 0 };
+          }
+          const s0 = shot.s0;
+          size = path ? s0 + (LENGTH * scale - s0) * ease(t / Math.min(GROW, 0.6 * span)) : s0;
+          if (eyesThrow && hand && !flip && heldSize > 0) {
+            // Near true size leaving his hand, growing as it gets away from him.
+            const away = Math.hypot(at[0] - camera.position.x, at[1] - camera.position.y, at[2] - camera.position.z);
+            const full = Math.max(heldSize, LENGTH * scale);
+            size = heldSize + (full - heldSize) * ease((away - EYES_GROW[0]) / (EYES_GROW[1] - EYES_GROW[0]));
+          }
+          if (path && !flip) trail = { path, since, t, style: shot.style, speed: length(v) };
         }
       } else if (held) {
-        [x, y, z] = held;
-        if (inEyes) z -= 0.025;
+        at = [held[0], held[1], held[2] - (inEyes ? 0.025 : 0)];
         // (The scene holds it off his hands while his body eases onto the
         // catch; it rides in them instead, and settles there below.)
-        const eased = b.state === "carried" ? catchEased(state) : null;
+        const carried = b.state === "carried";
+        const eased = carried ? catchEased(state) : null;
         if (eased && eased.id === state.carrier) {
-          x += eased.dx;
-          y += eased.dy;
+          at[0] += eased.dx;
+          at[1] += eased.dy;
         }
+        size *= heldK;
+        key = `hold:${b.state}:${whoId || ""}`;
+        const f = Number.isFinite(facing) ? facing : Math.PI / 2;
+        if (facingNow === null || key !== last.key || inEyes) facingNow = f;
+        else facingNow += Math.atan2(Math.sin(f - facingNow), Math.cos(f - facingNow)) * (1 - Math.exp(-FOLLOW * dt));
+        pose = heldPose(facingNow, inEyes, carried);
+        const changed = carried && (last.state === "air" || last.state === "held" || (last.who && last.who !== whoId));
+        if (changed) {
+          const from = (state.catchKind !== "int" && last.end) || last.at;
+          entry = { over: clamp(length(sub(from, at)) / 6, SETTLE, 0.28), place: true, from };
+        } else entry = { over: 0.2 };
+        if (!fresh && key !== last.key) {
+          // Caught spinning, it stops wherever the spin runs out.
+          grip = 0;
+          if (!inEyes && last.rate) {
+            const came = endToward(last.pose, pose.nose);
+            const coast = braked(came === last.pose ? last.rate : -last.rate, 1);
+            grip = angleAbout(pose.lace, carry(came.lace, came.nose, pose.nose), pose.nose) + coast;
+          }
+        }
+        if (inEyes) grip = 0;
+        else if (grip) pose = { nose: pose.nose, lace: turn(pose.lace, pose.nose, grip) };
       }
       const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
-      const hide = x === undefined || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
+      const hide = !at || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) {
         last.on = false;
-        settle.on = false;
+        glide.cancel();
+        shot = null;
         return null;
       }
-      // (In a hand it is drawn smaller than in the air, and grows as it
-      // leaves; a snap enters the hands smoothly from full size.)
-      const heldK = inEyes ? 0.6 : 0.72;
-      const snapK = sn ? (sn.kind === "snap" ? 1 - (1 - heldK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1) : 1;
-      let s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
-      if (flying && eyesThrow && hand && !flip && heldSize > 0) {
-        // Near true size leaving his hand, growing as it gets away from him.
-        const away = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
-        const full = Math.max(heldSize, LENGTH * scale);
-        s = heldSize + (full - heldSize) * smooth(clamp((away - EYES_GROW[0]) / (EYES_GROW[1] - EYES_GROW[0]), 0, 1));
-      }
-      const who = !sn && !down && !flying && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
-      const whoId = who ? who.id : null;
-      if (!fresh && b.state === "carried" && whoId && (last.state === "air" || last.state === "held" || (last.who && last.who !== whoId))) {
-        const from = (state.catchKind !== "int" && last.end) || [last.x, last.y, last.z];
-        Object.assign(settle, { on: true, at: clock, dx: from[0] - x, dy: from[1] - y, dz: from[2] - z, s: last.s });
-        settle.over = clamp(Math.hypot(settle.dx, settle.dy, settle.dz) / 6, SETTLE, 0.28);
-        settle.q.copy(last.q);
-      }
-      let left = 0;
-      if (settle.on) {
-        left = b.state === "carried" ? 1 - smooth(clamp((clock - settle.at) / settle.over, 0, 1)) : 0;
-        if (left <= 0) settle.on = false;
-        else {
-          x += settle.dx * left;
-          y += settle.dy * left;
-          z += settle.dz * left;
-          s += (settle.s - s) * left;
+
+      let shown = { at, pose, size };
+      if (!fresh && key !== last.key) {
+        glide.cancel();
+        if (entry) {
+          const from = { at: entry.from || last.at, pose: last.pose, size: last.size };
+          glide.start(now, from, shown, { over: entry.over, rate: last.rate, place: !!entry.place });
         }
+      } else if (!fresh && key.startsWith("hold:") && inEyes !== last.inEyes && angleBetween(pose.nose, endToward(last.pose, pose.nose).nose) > 0.2) {
+        // (Cut into or out of his eyes.)
+        glide.start(now, last, shown, { over: TURN, place: false });
       }
-      if (!flying && inEyes) heldSize = s;
-      mesh.scale.setScalar(s);
-      mesh.position.set(x, y, z);
-      if (sn && sn.kind === "spot") {
-        v.set(0, 1, 0);
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        mesh.rotateY(Math.PI);
-      } else if (sn && sn.kind === "set") {
-        v.set(0, 0.94, -0.34).normalize();
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        mesh.rotateY(Math.PI);
-      } else if (sn && sn.kind === "snap") {
-        v.set(sn.vx, sn.vy, sn.vz);
-        if (v.lengthSq() < 1e-6) v.set(0, -1, 0);
-        else v.normalize();
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        if (!sn.under) {
-          mesh.rotateX(0.07 * Math.sin(sn.el * Math.PI * 2 * 3.75));
-          mesh.rotateZ(0.07 * Math.cos(sn.el * Math.PI * 2 * 3.75));
-          mesh.rotateY(sn.el * Math.PI * 2 * 7.5);
-        } else {
-          mesh.rotateY(Math.PI);
-        }
-      } else if (down && down.loose) {
-        // Loose: lying along the way it went, turning end over end until it
-        // settles.
-        v.set(Math.cos(down.dir), Math.sin(down.dir), 0);
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        mesh.rotateX(down.tumble);
-      } else if (down && b.T) {
-        // Missed and still on its way down: nose first, as it flew.
-        const fell = Math.min((tail ? tail.missT : state.t) - b.releaseT, b.T) + (tail ? tailSince : deadFor);
-        v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * fell).normalize();
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        mesh.rotateY(fell * Math.PI * 2 * SPIN);
-      } else if (flying && flip) {
-        // Nose a little up along the way it goes, turning over slowly.
-        v.set(b.target.x - b.from.x, b.target.y - b.from.y, 0).normalize();
-        v.z = 0.25;
-        q.setFromUnitVectors(up, v.normalize());
-        mesh.quaternion.copy(q);
-        mesh.rotateY(el * Math.PI * 2 * SPIN * 0.3);
-      } else if (flying) {
-        const f = FLIGHT[b.type] || FLIGHT.bullet;
-        v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el);
-        const speed = v.length();
-        v.normalize();
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
-        // A little wobble out of the hand that the spin settles.
-        const wobble = f.wobble * Math.exp(-el * 3.2) + f.hang;
-        mesh.rotateX(wobble * Math.sin(el * Math.PI * 2 * f.spin * 0.5));
-        mesh.rotateZ(wobble * Math.cos(el * Math.PI * 2 * f.spin * 0.5));
-        mesh.rotateY(el * Math.PI * 2 * f.spin);
-        // Motion blur behind it, laid along the flight and turned to the camera.
-        toCam.subVectors(camera.position, mesh.position).normalize();
-        // (Seen end on, a flat trail is a smudge beside the ball.)
-        const sideOn = smooth(clamp((Math.sqrt(Math.max(0, 1 - v.dot(toCam) ** 2)) - 0.12) / 0.3, 0, 1));
-        side.crossVectors(v, toCam).normalize();
-        nrm.crossVectors(v, side);
-        const flown = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y) * (el / b.T);
-        const len = Math.min(3.2, speed * f.streak, flown + 0.2) * out;
-        streak.material.color.setHex(f.tint);
-        streak.material.opacity = f.alpha * 1.3 * out * sideOn;
-        m.makeBasis(along.copy(v).multiplyScalar(len), side.multiplyScalar(0.8 * s), nrm);
-        // (Its head tucked in behind the ball's middle.)
-        m.setPosition(x - v.x * 0.15 * s, y - v.y * 0.15 * s, z - v.z * 0.15 * s);
-        streak.matrix.copy(m);
-        streak.matrixWorldNeedsUpdate = true;
-        streak.visible = out > 0.05 && sideOn > 0.02 && len > 0.01;
-      } else {
-        const f = Number.isFinite(facing) ? facing : Math.PI / 2;
-        if (inEyes) {
-          v.set(Math.cos(f) * 0.68 - Math.sin(f) * 0.56, Math.sin(f) * 0.68 + Math.cos(f) * 0.56, 0.42).normalize();
-          q.setFromUnitVectors(up, v);
-          mesh.quaternion.copy(q);
-          mesh.rotateY(Math.PI);
-        } else {
-          v.set(Math.cos(f) * 0.5, Math.sin(f) * 0.5, 0.8).normalize();
-          q.setFromUnitVectors(up, v);
-          mesh.quaternion.copy(q);
-        }
+      shown = glide.apply(now, shown);
+
+      if (!flying && inEyes) heldSize = shown.size;
+      // (Blur holds still with the play on a held frame.)
+      let smear = rate ? smearFor(rate, dt > 1e-5 ? dt : last.dt || 1 / 60) : 0;
+      if (rate && dt > 1e-5 && last.smear && key === last.key) smear = last.smear + (smear - last.smear) * 0.5;
+      football.show({ at: shown.at, pose: shown.pose, size: shown.size, smear });
+      if (trail && !glide.active) {
+        const { path, since, t, style, speed } = trail;
+        const S = shown.size;
+        // Its head starts inside the tail of the ball.
+        const inside = (0.2 * S) / Math.max(speed, 1);
+        const back = Math.min(style.trail, 2.6 / Math.max(speed, 1), t - inside);
+        const alpha = style.alpha * ease(t / 0.16) * ease((path.T - since) / 0.1);
+        if (back > 0.005) football.trail({ at: (k) => path.at(since - inside - back * (1 - k)), size: S, camera, alpha, tint: style.tint });
       }
-      if (left > 0) mesh.quaternion.slerp(settle.q, left);
-      Object.assign(last, { on: true, state: b.state, who: whoId, play, clock, x, y, z, s });
-      last.q.copy(mesh.quaternion);
+
+      Object.assign(last, { on: true, state: b.state, key, who: whoId, play, clock, tailT, at: shown.at, size: shown.size, pose: shown.pose, rate, smear, inEyes, dt: dt > 1e-5 ? dt : last.dt });
       // (Where a flight ends, for the catch that follows it.)
       last.end = null;
       if (flying && b.T - (state.t - b.releaseT) < 0.1) last.end = [b.target.x, b.target.y, Math.max(0.12, ballHeightAt(b, b.T))];
-      return { x, y, z, flying, snapping: !!(sn && sn.kind === "snap") };
+      return { x: shown.at[0], y: shown.at[1], z: shown.at[2], flying, snapping: !!(sn && sn.kind === "snap") };
     },
   };
 }
