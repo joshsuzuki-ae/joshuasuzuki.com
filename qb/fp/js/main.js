@@ -46,7 +46,8 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { installControls, loadControlStyles } from "./controls/api.js";
 import { createGuide } from "./controls/guide.js";
 import { createInput, OVER_UI } from "./controls/input.js";
-import { draggedOff, insideRect } from "./controls/aim.js";
+import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
+import { createStick, clearOfStick } from "./controls/stick.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { legacyBindings } from "./controls/bindings.js";
@@ -308,6 +309,7 @@ const ctl = controls.settings.values;
 const input = createInput({ app, view, values: ctl, now: clock.now, manual: () => clock.manual });
 input.syncHold(stage);
 controls.onChange(() => input.syncHold(stage));
+const stick = createStick(stage);
 // ?fake=turn: on under-center play action, turn the helmet to the back at the
 // fake and back downfield (FAKE_TURN in view.js). Without it, eyes stay downfield.
 FAKE_TURN.on = params.get("fake") === "turn";
@@ -1969,6 +1971,7 @@ function dismissChoice() {
 }
 
 function clearWasd(stop = false) {
+  stick.release();
   app.wasd.left = false;
   app.wasd.right = false;
   app.wasd.up = false;
@@ -1985,7 +1988,8 @@ function clearWasd(stop = false) {
 }
 
 function syncWasdMove(s) {
-  const v = input.move(wasdVector(app.wasd), s);
+  const keys = wasdVector(app.wasd);
+  const v = input.move(keys.x || keys.y ? keys : stick.vector(), s);
   const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
   if (active) {
     if (app.pocket.mode === "choose") {
@@ -3147,7 +3151,8 @@ window.addEventListener("pointerup", (ev) => {
   const t = liftThumb(ev);
   if (!t) return;
   if (t.button) return t.turning ? undefined : pressButton(t, ev);
-  if (t.field && isTap(t, ev.timeStamp)) tapField();
+  // (Closing the choice or a drawer costs nothing, however long the thumb rested.)
+  if (t.field && (isTap(t, ev.timeStamp) || (!t.turning && (app.pocket.mode === "choose" || app.drawer || app.menu)))) tapField(t.body);
 });
 window.addEventListener("pointercancel", liftThumb);
 
@@ -3356,6 +3361,12 @@ function chipUnder(ev) {
   return (id && app.visibleTargets.find((t) => t.id === id)) || null;
 }
 
+// Or the man whose jersey it came down on.
+function bodyUnder(ev) {
+  const r = canvas.getBoundingClientRect();
+  return tappedBody(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, r.height - clearOf.bottom - 12);
+}
+
 // A thumb down on the field beside a chip is a thumb on the chip: tapped, held
 // or dragged. Anywhere else it waits to see (tapField, when it lifts).
 function pressField(ev) {
@@ -3365,11 +3376,14 @@ function pressField(ev) {
   const his = chipUnder(ev);
   const t = thumbs.get(ev.pointerId);
   if (his && t && beginHoldThrow(his.id, his.el, ev)) t.field = false;
+  // (A thumb resting on a jersey may be about to look around: only a quick tap there throws.)
+  else if (t && !his && canPass(s) && !s.throwQueue) t.body = (bodyUnder(ev) || {}).id;
 }
 
 // A thumb's tap on the open field: the same as a click, except that it never
-// throws, wherever he is looking, so a tap that misses costs nothing.
-function tapField() {
+// throws, wherever he is looking, so a tap that misses costs nothing. `body`
+// is the man whose jersey it was on.
+function tapField(body = null) {
   const s = app.state;
   if (s && !app.paused && app.pocket.mode === "choose") return dismissChoice();
   if (!s || app.paused || app.pocket.mode === "choose") return;
@@ -3386,6 +3400,7 @@ function tapField() {
   if (s.phase !== "live") return;
   if (pocketMoves(s).slide) return pocketMove("slide");
   if (s.drop.option && !s.qbPulled) keepSoon();
+  else if (body && live(s) && eligible(s, s.byId[body])) throwTo(body, "bullet");
 }
 
 // The scramble choice's buttons (the same moves as the arrow keys).
@@ -3428,6 +3443,7 @@ function tickInput(s, dt) {
   else if (due === "run") pocketMove("run");
   else if (due === "keep") act({ type: "keep" });
   else if (due === "away") throwAwaySoon();
+  stick.sync(s, app.touch && ctl.touchStick && !app.runFilm && !app.sideline, app.pocket.mode === "choose");
   if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) {
     dockSeen = 0.25;
     input.setDock(actions.getBoundingClientRect(), canvas.getBoundingClientRect());
@@ -4540,6 +4556,7 @@ function placeMarks(s, players) {
         const at = clock.now();
         placeChips(rack.places, targets, box, THUMB_CHIP.gap, level, Math.max(0, at - rack.at) / 1000);
         rack.at = at;
+        clearOfStick(targets, stick.box(), chipUp(), THUMB_CHIP.gap);
         rack.trail.push({ at, marks: targets.map((t) => ({ id: t.id, x: t.x, y: t.y - chipUp() })) });
         while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
       } else separateMarks(targets, sky ? { minY: minTargetY, maxY: maxTargetY, gapX: 32, gapY: 32 } : { minY: minTargetY, maxY: maxTargetY, gapX: 44, gapY: 42 });
@@ -4779,6 +4796,7 @@ function frame(now, paint = true) {
       const was = shownPhase;
       shownPhase = s.phase;
       if (was === "live") clearWasd(false);
+      if (s.phase !== "live") stick.sync(s, false);
       if (was === "presnap" && s.phase === "live") {
         flow.pumpEvents();
         clearBark();
@@ -4829,6 +4847,7 @@ function frame(now, paint = true) {
   }
   s = app.state;
   if (!s) syncYardage(null);
+  if (!s || app.sitSnap) stick.sync(s, false);
   if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
     previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;

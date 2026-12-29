@@ -414,3 +414,73 @@ test("the engine's eyes stay with the head, whatever is lit", () => {
   assert.match(src, /if \(chip\) return command\(s, \{ type: "look", id: chip\.id \}\);/);
   assert.ok(!/type: "look", id: app\.aimId/.test(src));
 });
+
+test("the thumbstick gives steady directions and shows only when his feet can move", async () => {
+  const S = await ctl("stick.js");
+  const { canManualMove } = await load("fp/js/pocket.js");
+  assert.deepEqual([S.stickVector(3, 4).x, S.stickVector(3, 4).y], [0, 0]);
+  const up = S.stickVector(0, -200);
+  assert.deepEqual([up.x, up.y, up.ky], [0, 1, -S.STICK.travel]);
+  assert.equal(S.stickVector(-30, 0).x, -1);
+  assert.deepEqual([S.stickVector(30, -29).x, S.stickVector(30, -29).y], [S.stickVector(25, -26).x, S.stickVector(25, -26).y]);
+  const { line, live, step, CONCEPTS } = await engine();
+  assert.equal(S.stickState(line("verts")), "off");
+  for (const concept of Object.keys(CONCEPTS)) {
+    const s = live(concept);
+    for (let i = 0; i < 200 && s.phase === "live"; i++) {
+      const st = S.stickState(s);
+      assert.equal(st === "on", canManualMove(s), `${concept} at ${s.t}`);
+      if (s.drop.run) assert.equal(st, "off");
+      step(s);
+    }
+    if (s.phase !== "live") assert.equal(S.stickState(s), "off");
+  }
+});
+
+test("tags keep off the thumbstick, and a tap on a jersey finds its man", async () => {
+  const S = await ctl("stick.js");
+  const A = await ctl("aim.js");
+  const box = { left: 12, right: 116, top: 640, bottom: 744 };
+  const marks = [{ x: 44, y: 700 }, { x: 44, y: 650 }, { x: 300, y: 700 }, { x: 44, y: 300 }];
+  S.clearOfStick(marks, box, 30, 54);
+  assert.ok(marks[0].y - 30 <= box.top - 30 && marks[1].y <= marks[0].y - 54);
+  assert.deepEqual([marks[2].y, marks[3].y], [700, 300]);
+  const men = [{ id: "a", body: { x: 200, top: 300, bottom: 500, halfW: 40 } }, { id: "b", body: null }];
+  assert.equal(A.tappedBody(men, 210, 400).id, "a");
+  assert.equal(A.tappedBody(men, 245, 400), null);
+  assert.equal(A.tappedBody(men, 200, 470), null);
+  assert.equal(A.tappedBody(men, 200, 520), null);
+});
+
+test("the thumbstick holds its line, follows a long push, and jersey taps stop short of the buttons", async () => {
+  const S = await ctl("stick.js");
+  const A = await ctl("aim.js");
+  const step = (Math.PI * 2) / S.STICK.ways;
+  const at = (w, was) => S.stickVector(Math.cos(w * step) * 30, -Math.sin(w * step) * 30, was);
+  assert.equal(at(0.6, 0).way, 0);
+  assert.equal(at(0.8, 0).way, 1);
+  assert.equal(at(7.6, -8).way, -8);
+  const mid = { x: 100, y: 100 };
+  assert.equal(S.leashed(mid, 120, 100), mid);
+  assert.deepEqual(S.leashed(mid, 300, 100), { x: 300 - S.STICK.leash, y: 100 });
+  const body = { x: 200, top: 300, bottom: 500, halfW: 40 };
+  assert.equal(A.tappedBody([{ id: "a", body }], 200, 400, 380), null);
+});
+
+test("controls settings and bindings fit the menus' registry", async () => {
+  const M = await load("fp/js/menus/settings.js");
+  const { createControlsApi } = await ctl("api.js");
+  const api = createControlsApi({ storage: memory(), tell() {} });
+  for (const o of api.options({ device: "all" })) {
+    const off = M.registerSetting({ ...o, id: `controls.${o.id}`, group: "Controls", get: () => api.get(o.id), set: (v) => api.set(o.id, v) });
+    assert.equal(M.settingValue(`controls.${o.id}`), o.default, o.id);
+    off();
+  }
+  M.registerControls(() => ({ keys: api.bindings({ device: "desktop" }), touch: api.bindings({ device: "touch" }) }));
+  assert.equal(M.controlsFor("keys", [])[0].id, "basics");
+  assert.ok(M.controlsFor("touch", [])[0].rows.some((r) => /stick/.test(r.gesture)));
+  M.registerControls(null);
+  const css = fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/input.css"), "utf8");
+  const tokens = fs.readFileSync(path.join(ROOT, "qb/fp/menus-tokens.css"), "utf8");
+  for (const [, name] of css.matchAll(/var\((--ds-[\w-]+)/g)) assert.ok(tokens.includes(`${name}:`), name);
+});
