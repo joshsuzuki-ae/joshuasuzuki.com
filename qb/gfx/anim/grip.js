@@ -18,6 +18,8 @@ const STYLES = {
   tuck: { nose: [0.45, 0.5, 0.74], lace: [-0.5, 0.8, -0.2], r: { out: [-0.48, -0.49, 0.73], along: [0.44, 0.58, 0.68] }, l: null },
   both: { nose: [0.05, 0.95, 0.3], lace: [-0.8, 0.3, 0.5], r: { out: [-0.87, 0.15, -0.47], along: [-0.16, 0.81, 0.56] }, l: { out: [0.73, -0.17, 0.66], along: [-0.56, 0.4, 0.73] } },
   pocket: { nose: [0.15, 0.85, 0.5], lace: [-0.8, 0.4, -0.4], r: { out: [-0.8, -0.3, -0.5], along: [0.2, 0.75, 0.65] }, l: { out: [0.9, -0.1, 0.4], along: [-0.3, 0.6, 0.75] }, elbow: [0.4, -0.9, -0.1] },
+  // Both hands up for a pass, thumbs in and behind it.
+  hands: { nose: [0, 0.75, 0.66], lace: [0, 0.66, -0.75], r: { out: [-0.8, -0.2, -0.55], along: [0.3, 0.85, 0.42] }, l: { out: [0.8, -0.2, -0.55], along: [-0.3, 0.85, 0.42] }, elbow: [0.75, -0.65, 0.1] },
   load: { swing: 1, nose: [0.1, 0.6, 0.8], lace: [-0.8, 0.2, 0], follow: 0.5, r: { out: [-0.5, -0.6, -0.6], along: [0.1, 0.9, 0.4] }, l: null, elbow: [0.8, -0.6, 0] },
   release: { swing: 1, nose: [0, 0.3, 1], lace: [-0.8, 0.2, 0], follow: 0.7, r: { out: [-0.5, 0.3, -0.8], along: [0.1, 0.5, 0.9] }, l: null, elbow: [0.8, -0.6, 0.2] },
   // Low in front for a handoff or a shovel.

@@ -10,6 +10,8 @@ Animates every player on the shared 28-bone rig during live play.
 - `throw.js` plays a single baked throw clip, timed to the release. It is used when `passer` is a clip, such as the default export of `throw-clip.js`, or with locomotion off.
 - `soften.js` limits how abruptly hands and feet change speed while fading between locomotion and the bridge.
 - `avoid.js` steers a teammate who would run through the quarterback around him, starting before they meet. The back taking a play-action fake passes closer, and handoffs, real meshes and shovel passes keep their paths. `driver.js` calls it in place of any routing around the quarterback that `scene.js` does. Room the game's own spacing has already made counts toward it. It is off in first person and with `clear: false`.
+- `twist.js` caps how far the chest turns from the hips on a catch. `reach.js` gets a defender's hands up for a pass coming down near him and brings an interception down into the carry.
+- `guard.js` runs the eye guard again on the drawn bodies, and `ease.js` times the catch ease on replay tapes.
 - `clear.js` steps bystanders off players lying on the turf after the whistle.
 - `pairs/` is the two-player contact from the contact exploration: blocks, tackles and sacks. `bundled.js` loads it. If it fails to load or throws, the players go on without it. It never touches the body seen in first person or the man in contact with that body.
 - `contact.js` describes the slot where a two-player contact system plugs in, and adapts the contact exploration's director to it.
