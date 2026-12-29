@@ -371,6 +371,15 @@ test("the broadcast angle comes and goes with the new renderer", () => {
   assert.equal(R.cam.extra.hideNearPost, true);
   assert.deepEqual(R.cam.extra.focus, [20, 30]);
   assert.equal(R.cam.lines, null);
+  assert.equal(R.cam.extra.art, null, "the yardage mark stays off the broadcast picture");
+  assert.equal(R.cam.extra.coach, true);
+  R.cam.lines = true;
+  R.tick();
+  assert.ok(!("art" in R.cam.extra) && !("coach" in R.cam.extra), "lines asked for bring it back");
+  assert.equal(R.cam.extra.lens, false);
+  R.cam.lines = false;
+  R.tick();
+  assert.deepEqual(R.cam.extra.lens, { dof: 1 });
   // A new loop opens on All-22.
   R.start(0);
   assert.equal(replayAngles.current, "all22");
@@ -381,6 +390,7 @@ test("the broadcast angle comes and goes with the new renderer", () => {
   assert.equal(replayAngles.current, "all22");
   assert.equal(replayAngles.shot, "");
   assert.equal(replayAngles.list().length, 2);
+  assert.ok(!("art" in R.cam.extra), "All-22 keeps the yardage mark");
 });
 
 test("the page connects the angles and leaves the teach tape alone", () => {

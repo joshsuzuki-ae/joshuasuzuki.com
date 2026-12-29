@@ -196,7 +196,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
 
   let work = null, replay = null, tape = null, failed = false, baked = 16 / 9, shots = [];
   const fits = new Map();
-  let  shape = null, from = null, k = 1, index = -1, was = -1;
+  let shape = null, from = null, k = 1, index = -1, was = -1;
   const A = {}, B = {};
 
   const fail = (err) => {

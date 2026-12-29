@@ -170,7 +170,8 @@ export function roomOf({ clearOf, sideRoom, bar, panel, stage, sync }) {
 
 // `game`: { app, view, active(s), picture(), calm(), room(size, fresh, out),
 //   settle() brings the interface up to date, changed() after a switch,
-//   refresh() asks for the interface to be rebuilt }.
+//   refresh() asks for the interface to be rebuilt, lines() whether the
+//   player has asked for lines on the grass }.
 export function connectReplay(game) {
   const { app, view } = game;
   const room = { under: 0, over: 0, side: 0 };
@@ -179,6 +180,9 @@ export function connectReplay(game) {
   const B = {};
   const focus = [0, 0];
   const extra = { focus: undefined, hideNearPost: false, lens: undefined };
+  // The broadcast angle shows the play bare, as QB1's broadcast replay does:
+  // no yardage mark, eye wedge or pocket clock unless lines are asked for.
+  const bare = { focus, hideNearPost: false, lens: undefined, art: null, coach: true };
 
   let play = null;
   let of = null; // { s, first, n, result }
@@ -371,8 +375,7 @@ export function connectReplay(game) {
       focus[1] = c.fy;
       extra.focus = focus;
       extra.hideNearPost = !!c.hideNearPost;
-      // Route lines asked for stay sharp.
-      extra.lens = castLines ? false : c.lens;
+      extra.lens = c.lens;
       path = null;
       from = null;
     } else {
@@ -438,7 +441,16 @@ export function connectReplay(game) {
       return on;
     },
     get extra() {
-      return on ? extra : undefined;
+      if (!on) return undefined;
+      if (shown !== "broadcast") return extra;
+      if (castLines ?? !!(game.lines && game.lines())) {
+        // Lines asked for stay sharp.
+        extra.lens = false;
+        return extra;
+      }
+      bare.hideNearPost = extra.hideNearPost;
+      bare.lens = extra.lens;
+      return bare;
     },
     // The camera to draw with.
     aim(cam) {
