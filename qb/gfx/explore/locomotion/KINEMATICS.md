@@ -34,10 +34,10 @@ The slower cycles (2.6, 3.8, 5.8 yd/s) extend the same trends by hand.
 | Vertical travel of the pelvis (cm) | 5.5 | 5–6 | [Me92] [K97] | 6.1 |
 | Trunk lean | 10° | 6–11° | [H18] [K97] [G22] | 17° |
 | Pelvis rotation range | 15° | 14° | [Ot21] | 20° |
-| Shoulder swing range | 107° | 104 ± 9° | [K97] | 117° |
-| Elbow range | 48° | 70 ± 13° | [K97] | 29° |
+| Shoulder swing range | 122° | 104 ± 9° | [K97] | 117° |
+| Elbow range | 51° | 70 ± 13° | [K97] | 29° |
 
-The rig's legs bend a little more than published at mid-stance and extend a little less behind. The arm swing is centered, where elite sprinters reach further forward. The elbow range is the loosest fit.
+The rig's legs bend a little more than published at mid-stance and extend a little less behind. The arm swing is centered and about two standard deviations wider than published, a deliberate exaggeration so the drive reads at game distance; elite sprinters reach further forward. The elbow range is also narrow.
 
 Across the fast cycles: `run_fast` 7.2 yd/s at 3.76 steps/s, `sprint8` 8.2 at 4.03, `sprint` 9.2 at 4.30, `sprint10` 10.2 at 4.58.
 
@@ -61,18 +61,20 @@ Each cut brakes on the inside foot and plants the outside foot wide. The hips le
 
 Lab cuts begin near 5 yd/s, so the slow variants sit closest to them.
 
-| Plant step | Entry (yd/s) | Contact (s) | Foot to the side (cm) | Knee touchdown / peak |
-|---|---|---|---|---|
-| `cut45_slow` | 6.0 | 0.18 | 27 | 38° / 56° |
-| `cut45` | 9.2 | 0.15 | 28 | 38° / 60° |
-| Published 45° [Dj] | about 5.7 | 0.20 | – | 27° / 56° |
-| `cut90_slow` | 5.2 | 0.28 | 38 | 39° / 68° |
-| `cut90` | 8.4 | 0.22 | 39 | 40° / 66° |
-| Published 90° [Dj] [Ds] | about 4.9 | 0.30 | 31 | 24° / 64° |
-| `cut135` | 7.0 | 0.28 | 40 | 44° / 71° |
-| Published 135° [Ha22] [F20] | – | 0.47 | – | – / about 63° |
+The hips sink through the braking step, bottom out on the plant and rise during the push out. The hip drop column runs from the mean pelvis height at the start of the clip to its lowest point; the published figure is the drop of the center of mass after a 20 m approach [F20].
 
-Where the cuts depart from the lab: contacts are shorter at game speed and in the 135° cut, the knee lands more bent, the hips sit up to about 8 cm lower than in the approach while [F20] reports a 20–32 cm drop of the center of mass, and the body leans into the turn. Studies disagree on the direction of trunk lean, so that choice is for readability. Real athletes brake over several steps [F20]; the runtime enters a cut late in the approach, so braking is compressed into the last one or two.
+| Plant step | Entry (yd/s) | Contact (s) | Foot to the side (cm) | Knee touchdown / peak | Hip drop (cm) |
+|---|---|---|---|---|---|
+| `cut45_slow` | 6.0 | 0.18 | 32 | 41° / 66° | 9 |
+| `cut45` | 9.2 | 0.15 | 33 | 38° / 63° | 9 |
+| Published 45° [Dj] [F20] | about 5.7 | 0.20 | – | 27° / 56° | 20 |
+| `cut90_slow` | 5.2 | 0.28 | 42 | 37° / 79° | 17 |
+| `cut90` | 8.4 | 0.22 | 43 | 42° / 79° | 16 |
+| Published 90° [Dj] [Ds] [F20] | about 4.9 | 0.30 | 31 | 24° / 64° | 29 |
+| `cut135` | 7.0 | 0.28 | 44 | 51° / 88° | 21 |
+| Published 135° [Ha22] [F20] | – | 0.47 | – | – / about 63° | 32 |
+
+Where the cuts depart from the lab: contacts are shorter at game speed and in the 135° cut, the stance is wider, the knee is bent further, and the body leans forward and into the turn. The earlier, shallower cuts bent the knee closer to the lab figures but dropped the hips only 5–12 cm, much less than [F20] measured. The deeper sink was chosen so the weight of the cut reads in play. Studies disagree on the direction of trunk lean, so that choice is for readability too. Real athletes brake over several steps [F20]; the runtime enters a cut late in the approach, so braking is compressed into the last one or two.
 
 ## Sources
 

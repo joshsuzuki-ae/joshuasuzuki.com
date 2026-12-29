@@ -154,15 +154,19 @@ export function makeCut(ctx, name) {
     const o = { t0, t1: t0 + tc, face: lerp(d, yaw(tm), 0.5) };
     if (k === -1) Object.assign(o, { along: C.penAhead, side: 0.04, td: 0, min: 0, to: 45, keys: { scale: 0.9 } });
     if (k === 0) Object.assign(o, { side: C.wide, along: C.ahead, face: lerp(0, A, 0.35), td: 3, min: 2, to: 48, bank: 12, kneeOut: 10, keys: { scale: 0.85, lift: 0.05 } });
-    if (k === 1) Object.assign(o, { keys: { scale: 0.95, lat: 6, lift: 0.08 } });
+    if (k === 1) Object.assign(o, { along: C.drop * 0.6, keys: { scale: 0.95, lat: 6, lift: 0.08 + C.drop * 0.3 } });
+    if (k === 2) Object.assign(o, { keys: { lift: C.drop * 0.3 } });
     return plant(c.x, c.z, d, s, gait(tm), tr, o);
   });
+  // The hips sink through the braking step, sit lowest on the plant and come
+  // up out of the push.
+  const sit = (t) => bell(t, T, t < T ? 0.3 : 0.24);
   const body = (t) => {
-    const c = path(t), g = gait(t), y = yaw(t), w = bell(t, T, 0.2);
+    const c = path(t), g = gait(t), y = yaw(t), w = bell(t, T, 0.2), low = sit(t);
     return {
-      x: c.x, z: c.z, yaw: y, g, tilt: g.tilt * D, hip: g.hip - C.drop * bell(t, T - 0.04, 0.25),
+      x: c.x, z: c.z, yaw: y, g, tilt: g.tilt * D, hip: g.hip - C.drop * low,
       roll: C.roll * D * w, side: C.shift * 0.3 * w,
-      trunk: (g.trunk + 2 * bell(t, T - 0.1, 0.2) + 6 * bell(t, to0 + 0.1, 0.2)) * D,
+      trunk: (g.trunk + C.drop * 55 * low + 7 * bell(t, to0 + 0.12, 0.22)) * D,
       twist: -C.lag * D * bell(t, td0, 0.12), look: C.look * D * bell(t, T - 0.14, 0.22),
       gain: 1 - 0.35 * w, armOut: 0.3 * bell(t, T - 0.03, 0.18), armSide: 1,
     };

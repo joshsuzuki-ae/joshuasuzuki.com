@@ -7,7 +7,7 @@
 // the world, positive with the knee forward; knee flexion is 0 when straight.
 import { add, sub, mulv, cross, len, norm, mix } from "./bvh.mjs";
 import { clamp, smooth, lerp, qfromto, wrap } from "../math.js";
-import { PARENT, makeFK, forward, forwardBone } from "../rig.js";
+import { PARENT, makeFK, makePose, forward, forwardBone } from "../rig.js";
 import { qmul2, qinv, rot, slerp, yawQ, axQ, frameYX, blur, dress, toeBend } from "./retarget.mjs";
 import { poseArm } from "./cycle.mjs";
 

@@ -1,4 +1,5 @@
-// Bakes assets/locomotion.bin from the authored gaits and the retargeted takes.
+// Bakes assets/locomotion.bin from the authored gaits, the retargeted takes
+// and a few generated ones (tools/generated.mjs).
 //   MOCAP=/path/to/mocap node --no-warnings tools/bake.mjs [out.bin]
 import fs from "node:fs";
 import { here, loadRig, loadClips, sampleGlb, inContact } from "./common.mjs";
@@ -10,6 +11,7 @@ import { CYCLES } from "./recipes.mjs";
 import { TAKES, prepare, dressTake, quicken, resample } from "./oneshot.mjs";
 import { makeRun, makeStart, makeCut } from "./author.mjs";
 import { RUN, DRIVE, STARTS, CUTS } from "./params.mjs";
+import { generatedEntries } from "./generated.mjs";
 import { repackLibrary } from "../library.js";
 
 const out = process.argv[2] || here("../assets/locomotion.bin");
@@ -65,6 +67,9 @@ function addShot(name, c, type, src, o) {
 }
 for (const n in STARTS) addShot(n, { ...makeStart(ctx, n), full: true }, "start", "authored gait", { use: true });
 for (const n in CUTS) addShot(n, { ...makeCut(ctx, n), full: true, vin: CUTS[n].vin }, "cut", "authored gait", { use: true });
+
+// A few generated takes, as second versions for some players.
+for (const e of generatedEntries(ctx, list)) { const m = add(e); if (!m.name.endsWith("~")) console.log(m.name.padEnd(22), m.type.padEnd(6), "alternate of", m.alt); }
 
 // Captured one-shots. Stops and turns drive the state machine; the rest only
 // feed motion matching.

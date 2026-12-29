@@ -9,7 +9,7 @@ import { createMatcher } from "./matcher.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
-export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true, clear: false };
+export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true, route: true, clear: false };
 
 const ARMS = Float32Array.from(UPPER);
 const RIGHT_ARM = new Float32Array(NB); for (const i of [17, 18, 19, 20, 21, 26]) RIGHT_ARM[i] = 1;
@@ -22,6 +22,7 @@ export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG
 // opts.mode: "blend" | "match". opts.seed desynchronizes players.
 // update() takes { x, y, vx, vy, face, flags } and optionally
 // ahead(t, out) to fill a known future [x, y, face], and
+// route { out, turn, ahead }, a break coming up (hint.js), and
 // action { clip, t, w } for a throw or catch laid over the upper body.
 export function createAnimator(lib, opts = {}) {
   const opt = { mode: "blend", scale: 1, seed: 1, ...DEFAULTS, ...opts };
@@ -38,6 +39,8 @@ export function createAnimator(lib, opts = {}) {
   a.sel = sel;
   a.update = (inp, dt) => update(a, inp, dt);
   a.reset = () => { a.started = false; };
+  // Restarts so the same seed and inputs give the same motion.
+  a.reseed = (seed) => { a.started = false; a.diceSeq = seed * 2654435761 >>> 0; a.time = (seed * 0.618) % 1 * 3; };
   a.joints = (out, o = 0) => writeJoints(a, out, o);
   return a;
 }
@@ -67,7 +70,7 @@ export function predict(a, t, out = fut) {
 
 function update(a, inp, dt) {
   dt = clamp(dt, 0, 0.05);
-  a.ahead = inp.ahead || null; a.flags = inp.flags || 0;
+  a.ahead = inp.ahead || null; a.route = a.opt.route === false ? null : inp.route || null; a.flags = inp.flags || 0;
   if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
   if (!a.started) {
@@ -121,13 +124,13 @@ function update(a, inp, dt) {
   const pl = a.plantT < 0.35 ? Math.sin((Math.PI * a.plantT) / 0.35) : 0;
   const c = a.ctl;
   c.sink = 0.07 * pl; c.splay = 0.1 * pl * clamp(a.accX / 6, -1, 1);
-  c.stride = 1; c.warp = 0; c.lean = 1; c.keepChest = 0.8; c.dirX = 0; c.dirZ = 1;
+  c.sink += inp.sink || 0; c.stride = 1; c.warp = 0; c.lean = 1; c.keepChest = 0.8; c.dirX = 0; c.dirZ = 1;
 
-  a.jump = 0; a.dt = dt;
+  a.jump = a.fall = 0; a.dt = dt; a.match = inp.match || null;
   a.sel.update(dt);
 
   let src = a.raw;
-  if (a.opt.inertia) { if (a.jump) transition(a.inertia, a.raw, a.before, dt, a.jump); src = applyInertia(a.inertia, a.raw, dt); }
+  if (a.opt.inertia) { if (a.jump) transition(a.inertia, a.raw, a.before, dt, a.jump, a.fall || 1); src = applyInertia(a.inertia, a.raw, dt); }
 
   // Upper-body layers.
   const f = a.flags;

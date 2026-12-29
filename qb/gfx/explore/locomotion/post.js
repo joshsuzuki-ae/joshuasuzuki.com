@@ -11,14 +11,14 @@ const S = (x = 0) => ({ x, v: 0 });
 // parent frame and decayed with a critically damped spring.
 const NI = 84 + 3;
 export function createInertia() {
-  return { X: new Float32Array(NI), V: new Float32Array(NI), live: 0, half: 0.1, prev: makePose(), out: makePose(), fresh: true };
+  return { X: new Float32Array(NI), V: new Float32Array(NI), live: 0, half: 0.1, fall: 1, prev: makePose(), out: makePose(), fresh: true };
 }
 // Velocity that carries an offset home is kept; outward velocity mostly is not.
 const inward = (x, v) => (x * v < 0 ? Math.sign(v) * Math.min(Math.abs(v) * 0.7, Math.abs(x) * 10) : v * 0.15);
 const d1 = new Float64Array(3), d2 = new Float64Array(3);
 // Call after the target jumped. `target` is the new pose now, `before` the
-// new source one step ago.
-export function transition(I, target, before, dt, half = 0.1) {
+// new source one step ago. `fall` quickens the hips' descent alone.
+export function transition(I, target, before, dt, half = 0.1, fall = 1) {
   if (I.fresh) return;
   const cur = I.out, prev = I.prev;
   const inv = 1 / Math.max(dt, 1 / 240);
@@ -36,15 +36,19 @@ export function transition(I, target, before, dt, half = 0.1) {
     I.X[84 + m] = cur.p[m] - target.p[m];
     I.V[84 + m] = inward(I.X[84 + m], clamp(((cur.p[m] - prev.p[m]) - (target.p[m] - before.p[m])) * inv, -3, 3));
   }
-  I.half = half; I.live = half * 7;
+  I.half = half; I.live = half * 7; I.fall = I.X[85] > 0 ? fall : 1;
 }
 export function applyInertia(I, target, dt) {
   if (!I.fresh) copyPose(I.prev, I.out);
   copyPose(I.out, target);
   if (I.fresh) { copyPose(I.prev, target); I.fresh = false; return I.out; }
   if (I.live > 0) {
-    const q = I.out.q, y = 1.3863 / I.half, e = Math.exp(-y * dt), X = I.X, V = I.V;
-    for (let i = 3; i < NI; i++) { const x = X[i], v = V[i], j = v + x * y; X[i] = e * (x + j * dt); V[i] = e * (v - j * y * dt); }
+    const q = I.out.q, y0 = 1.3863 / I.half, e0 = Math.exp(-y0 * dt), X = I.X, V = I.V;
+    const y1 = y0 * I.fall, e1 = I.fall === 1 ? e0 : Math.exp(-y1 * dt);
+    for (let i = 3; i < NI; i++) {
+      const x = X[i], v = V[i], y = i === 85 ? y1 : y0, e = i === 85 ? e1 : e0, j = v + x * y;
+      X[i] = e * (x + j * dt); V[i] = e * (v - j * y * dt);
+    }
     for (let i = 1; i < 27; i++) { qexp(tr, 0, X[i * 3], X[i * 3 + 1], X[i * 3 + 2]); qmul(q, i * 4, tr, 0, q, i * 4); }
     limitKnee(q, 13 * 4); limitKnee(q, 23 * 4);
     I.out.p[0] += X[84]; I.out.p[1] += X[85]; I.out.p[2] += X[86];
@@ -185,7 +189,8 @@ export function postProcess(body, a, src, dt, opt) {
         if (F.on) {
           ex = (F.wx - a.x) / sc; ez = (F.wy - a.y) / sc;
           const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z, err = Math.hypot(mx, mz);
-          const kk = err > 0.6 ? 0.6 / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
+          // A clip switch can leave an offset past the cap; it is worked off, never cut short in one frame.
+          const cap = Math.max(0.6, Math.hypot(o[0], o[2])), kk = err > cap ? cap / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
           // A moving body carries a larger offset through to the next swing.
           const mv = smooth(0.3, 1.5, a.speed);
           const far = (reach > 0.6 + 0.1 * mv + 0.02 * Math.min(8, a.speed) && err > 0.12) || err > 0.26 + 0.12 * mv + 0.012 * a.speed;

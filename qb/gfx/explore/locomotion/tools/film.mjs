@@ -1,6 +1,7 @@
 // Records poses of several systems over the same moments for capture/view.js.
 //   HARNESS=... OUT=/tmp/loc node tools/film.mjs <name> <systems> <events> [--every n] [--notes] [--group]
-// systems: "base;blend;match,lib=swapped.bin==Swapped" (see systems.mjs)   events: "cut:0,start:1" or "s13/15/90/180"; "@1.2" turns the camera.
+// systems: "base;blend;match,lib=swapped.bin==Swapped" (see systems.mjs)   events: "cut:0,start:1" or "s13/15/90/180"; "@1.2" turns the camera
+// and "#Caption" names the scene, which is then framed as a cut when it has the word cut or comeback.
 import fs from "node:fs";
 import { loadRig, loadClips } from "./common.mjs";
 import { makeCtx, retarget, clone, blur } from "./retarget.mjs";
@@ -38,9 +39,10 @@ const frames = SYS.map(() => []), cams = [], cap = [], note = SYS.map(() => []);
 let actors;
 const model = (p) => (p === "QB" ? "quarterback" : /OL|DL|EDGE/.test(p) ? "lineman" : "receiver");
 for (const spec of events.split(",")) {
-  const [e, off] = spec.split("@");
+  const [where, caption] = spec.split("#"), [e, off] = where.split("@");
   let [id, j, f0, f1] = e.split("/"), title = "", kind = "", at;
   if (e.includes(":")) { const [t, n] = e.split(":"); const ev = EV[t][+n]; ({ snap: id, player: j, start: f0, end: f1, at } = ev); kind = t; title = CAP[t]; }
+  if (caption) { title = caption; if (!kind && /cut|comeback|break/i.test(caption)) kind = "cut"; }
   j = +j; f0 = +f0; f1 = +f1; at ??= (f0 + f1) >> 1;
   if (f1 - f0 > maxLen) { f0 = clamp0(kind === "start" ? f0 : at - maxLen / 2, maxLen, f1); f1 = f0 + maxLen; }
   const D = load(id), P = (i, c, jj = j) => D.paths[(i * 22 + jj) * 10 + c];

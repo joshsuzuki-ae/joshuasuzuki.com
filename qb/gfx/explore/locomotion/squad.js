@@ -3,6 +3,7 @@
 // No three.js here; team.js draws the result.
 import { createAnimator, FLAG } from "./animator.js";
 import { smooth } from "./math.js";
+import { createBreakHint, routeBreak } from "./hint.js";
 
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
 export const BUILD_SCALE = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
@@ -15,7 +16,7 @@ export function createSquad(lib, opts = {}) {
 
   function make(p) {
     const a = createAnimator(lib, { ...opts, scale: scaleFor(p.pos), seed: (opts.seed || 1) + men.size * 7 });
-    const m = { a, aim: null, aimT: -1, inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, ahead: null, action: { clip: null, t: 0, w: 0 } } };
+    const m = { a, aim: null, aimT: -1, hint: createBreakHint(), inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, ahead: null, route: null, action: { clip: null, t: 0, w: 0 } } };
     men.set(p.id, m);
     return m;
   }
@@ -58,6 +59,7 @@ export function createSquad(lib, opts = {}) {
       | (o.kind === "three" || o.kind === "two" ? FLAG.STANCE_LOW : 0)
       | (o.kind === "wr" ? FLAG.STANCE_WR : 0)
       | (p === s.qb && live && held && !s.qbRunner && (o.kind === "pocket" || o.kind === "load") ? FLAG.POCKET : 0);
+    inp.route = it.v ? null : routeBreak(m.hint, p, s, !!args.replay);
     if (actions) act(m, it, args, inp);
     const k = scaleFor(p.pos) * scale;
     // Some hosts hold `cut` for as long as the play is dead. Only honor it

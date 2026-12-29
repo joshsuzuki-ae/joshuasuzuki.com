@@ -8,10 +8,23 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { here } from "./common.mjs";
 
+let hintDir = null;
+const hintCache = new Map();
+// Break hints recorded by tools/hints.mjs, when there are any.
+export function hintsFor(id) {
+  if (!hintDir) return null;
+  if (!hintCache.has(id)) {
+    const f = path.join(hintDir, `${id}.f32`), b = fs.existsSync(f) ? fs.readFileSync(f) : null;
+    hintCache.set(id, b && new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
+  }
+  return hintCache.get(id);
+}
+
 export async function loadHarness() {
   const dir = path.resolve(process.env.HARNESS || here("./harness"));
   const mod = (f) => import(pathToFileURL(path.join(dir, f)).href);
   const h = await mod("load.mjs");
+  hintDir = path.resolve(process.env.HINTS || path.join(dir, "hints"));
   return {
     ...h, dir,
     metrics: (await mod("metrics.mjs")).createMetrics,
@@ -44,10 +57,10 @@ export async function loadSystem(text) {
   delete opts.lib; delete opts.rt;
   return Object.assign(S, {
     lib, floor: { ankle: L.ankleH, toe: L.ballH },
-    replay: (snap, paths, only) => createReplay(lib, snap, paths, opts, only),
+    replay: (snap, paths, only) => createReplay(lib, snap, paths, opts, only, hintsFor(snap.id)),
     // Joints of every player over a snap, in the corpus layout.
     record({ snap, paths }) {
-      const R = createReplay(lib, snap, paths, opts), J = new Float32Array(snap.frames * 22 * 57);
+      const R = createReplay(lib, snap, paths, opts, null, hintsFor(snap.id)), J = new Float32Array(snap.frames * 22 * 57);
       for (let i = 0; i < snap.frames; i++) R.step(i).forEach((a, j) => a.joints(J, (i * 22 + j) * 57));
       return { J, K: R.animators.map((a) => a.scale) };
     },
