@@ -3152,7 +3152,7 @@ window.addEventListener("pointerup", (ev) => {
   if (!t) return;
   if (t.button) return t.turning ? undefined : pressButton(t, ev);
   // (Closing the choice or a drawer costs nothing, however long the thumb rested.)
-  if (t.field && (isTap(t, ev.timeStamp) || (!t.turning && (app.pocket.mode === "choose" || app.drawer || app.menu)))) tapField();
+  if (t.field && (isTap(t, ev.timeStamp) || (!t.turning && (app.pocket.mode === "choose" || app.drawer || app.menu)))) tapField(t.body);
 });
 window.addEventListener("pointercancel", liftThumb);
 
@@ -3373,14 +3373,17 @@ function pressField(ev) {
   const s = app.state;
   if (!live(s) || app.pocket.mode === "choose" || app.sitSnap || app.drawer || app.menu || app.runFilm || situationHold()) return;
   if (pocketMoves(s).slide || (s.drop.option && !s.qbPulled)) return;
-  const his = chipUnder(ev) || bodyUnder(ev);
+  const his = chipUnder(ev);
   const t = thumbs.get(ev.pointerId);
   if (his && t && beginHoldThrow(his.id, his.el, ev)) t.field = false;
+  // (A thumb resting on a jersey may be about to look around: only a quick tap there throws.)
+  else if (t && !his && canPass(s) && !s.throwQueue) t.body = (bodyUnder(ev) || {}).id;
 }
 
 // A thumb's tap on the open field: the same as a click, except that it never
-// throws, wherever he is looking, so a tap that misses costs nothing.
-function tapField() {
+// throws, wherever he is looking, so a tap that misses costs nothing. `body`
+// is the man whose jersey it was on.
+function tapField(body = null) {
   const s = app.state;
   if (s && !app.paused && app.pocket.mode === "choose") return dismissChoice();
   if (!s || app.paused || app.pocket.mode === "choose") return;
@@ -3397,6 +3400,7 @@ function tapField() {
   if (s.phase !== "live") return;
   if (pocketMoves(s).slide) return pocketMove("slide");
   if (s.drop.option && !s.qbPulled) keepSoon();
+  else if (body && live(s) && eligible(s, s.byId[body])) throwTo(body, "bullet");
 }
 
 // The scramble choice's buttons (the same moves as the arrow keys).

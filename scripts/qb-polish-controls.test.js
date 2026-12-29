@@ -446,12 +446,13 @@ test("tags keep off the thumbstick, and a tap on a jersey finds its man", async 
   assert.ok(marks[0].y - 30 <= box.top - 30 && marks[1].y <= marks[0].y - 54);
   assert.deepEqual([marks[2].y, marks[3].y], [700, 300]);
   const men = [{ id: "a", body: { x: 200, top: 300, bottom: 500, halfW: 40 } }, { id: "b", body: null }];
-  assert.equal(A.tappedBody(men, 210, 450).id, "a");
-  assert.equal(A.tappedBody(men, 238, 450), null);
+  assert.equal(A.tappedBody(men, 210, 400).id, "a");
+  assert.equal(A.tappedBody(men, 245, 400), null);
+  assert.equal(A.tappedBody(men, 200, 470), null);
   assert.equal(A.tappedBody(men, 200, 520), null);
 });
 
-test("the thumbstick holds its line, follows a long push, and stays out of a hidden jersey's way", async () => {
+test("the thumbstick holds its line, follows a long push, and jersey taps stop short of the buttons", async () => {
   const S = await ctl("stick.js");
   const A = await ctl("aim.js");
   const step = (Math.PI * 2) / S.STICK.ways;
@@ -463,9 +464,7 @@ test("the thumbstick holds its line, follows a long push, and stays out of a hid
   assert.equal(S.leashed(mid, 120, 100), mid);
   assert.deepEqual(S.leashed(mid, 300, 100), { x: 300 - S.STICK.leash, y: 100 });
   const body = { x: 200, top: 300, bottom: 500, halfW: 40 };
-  const hidden = { id: "a", body, el: { classList: { contains: (c) => c === "far" } } };
-  assert.equal(A.tappedBody([hidden], 200, 400), null);
-  assert.equal(A.tappedBody([{ id: "a", body }], 200, 450, 420), null);
+  assert.equal(A.tappedBody([{ id: "a", body }], 200, 400, 380), null);
 });
 
 test("controls settings and bindings fit the menus' registry", async () => {

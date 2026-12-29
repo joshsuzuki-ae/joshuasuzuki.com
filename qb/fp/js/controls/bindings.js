@@ -90,8 +90,8 @@ function touch(v) {
       rows: [
         row("snap", "Snap the ball", [], "Tap Snap"),
         row("look", "Look around", [], "Drag on the field"),
-        row("bullet", "Throw a bullet", [], "Tap a receiver"),
-        row("lob", "Throw a lob", [], "Hold, then let go"),
+        row("bullet", "Throw a bullet", [], "Tap a receiver", "His tag or his jersey"),
+        row("lob", "Throw a lob", [], "Hold his tag, then let go"),
         stick ? row("move", "Move in the pocket", [], "Drag the stick", "Push past the line to run") : row("move", "Move in the pocket", [], "Tap Scramble"),
       ],
     },
