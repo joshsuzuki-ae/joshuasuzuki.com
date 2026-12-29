@@ -7,6 +7,8 @@ Animates every player on the shared 28-bone rig during live play.
 - `locomotion/` is the blend-space runtime from the locomotion exploration. It takes over free running and standing, and `core.js` fades between it and the bridge. `route.js` reads the break a receiver is running toward so the cut fits it, and holds it back on routes that depend on the coverage.
 - `throw.js` plays the quarterback's throw and follow-through from a baked clip (`throw-clip.js`), timed to the release.
 - `soften.js` limits how abruptly hands and feet change speed while fading between locomotion and the bridge.
+- `twist.js` caps how far the chest turns from the hips on a catch. `reach.js` gets a defender's hands up for a pass coming down near him and brings an interception down into the carry.
+- `guard.js` runs the eye guard again on the drawn bodies, and `ease.js` times the catch ease on replay tapes.
 - `clear.js` steps bystanders off players lying on the turf after the whistle.
 - `pairs/` is the two-player contact from the contact exploration: blocks, tackles and sacks. `bundled.js` loads it. If it fails to load or throws, the players go on without it. It never touches the body seen in first person or the man in contact with that body.
 - `contact.js` describes the slot where a two-player contact system plugs in, and adapts the contact exploration's director to it.
