@@ -10,13 +10,12 @@ export const SKY = { range: 5, gamma: 2.4, sunU: 0.595, sunElev: 47.9, avg: [0.2
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
-function load(name, { srgb = false, repeat = false, aniso = 4 } = {}) {
+function load(name, { srgb = false, aniso = 4 } = {}) {
   return new Promise((resolve, reject) => {
     new THREE.TextureLoader().load(
       url(name),
       (t) => {
         t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.anisotropy = aniso;
         resolve(t);
       },
@@ -24,6 +23,29 @@ function load(name, { srgb = false, repeat = false, aniso = 4 } = {}) {
       () => reject(new Error(`could not load ${name}`))
     );
   });
+}
+
+// Keeps one or two channels of an opaque image or canvas, in that order,
+// as a mipmapped texture. `flip` matches what three.js does for images.
+export function packChannels(src, take, flip = true) {
+  let cv = src;
+  if (!src.getContext) {
+    cv = document.createElement("canvas");
+    cv.width = src.width; cv.height = src.height;
+    cv.getContext("2d", { willReadFrequently: true }).drawImage(src, 0, 0);
+  }
+  const { width: w, height: h } = cv, n = take.length;
+  const px = cv.getContext("2d").getImageData(0, 0, w, h).data, out = new Uint8Array(w * h * n);
+  for (let y = 0, o = 0; y < h; y++) {
+    const row = (flip ? h - 1 - y : y) * w * 4;
+    for (let i = row, end = row + w * 4; i < end; i += 4) for (let k = 0; k < n; k++) out[o++] = px[i + take[k]];
+  }
+  const t = new THREE.DataTexture(out, w, h, n === 1 ? THREE.RedFormat : THREE.RGFormat, THREE.UnsignedByteType);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
 }
 
 // Three independent tiling noises and one of fine grain.
@@ -73,7 +95,12 @@ export async function loadAssets(aniso = 8) {
     : null;
   const [sky, concrete, surfaces, stadiumAo] = await Promise.all([
     load("sky.jpg"),
-    load("concrete.jpg", { repeat: true, aniso: 4 }),
+    load("concrete.jpg").then(({ image }) => {
+      const t = packChannels(image, [0]);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 4;
+      return t;
+    }),
     load("surfaces.jpg").then(layers),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     fontReady,

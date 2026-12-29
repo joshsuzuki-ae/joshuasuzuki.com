@@ -7,6 +7,14 @@ import { makeLut } from "./pipeline-grade.js";
 
 export { makeLut };
 
+// Four bytes a texel hold the scene's light where the GPU can render to
+// that format with four samples. Nothing reads the alpha it leaves out.
+function lightFormat(renderer) {
+  const gl = renderer.getContext();
+  if (renderer.extensions.has("EXT_color_buffer_float") && (gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES) || [])[0] >= 4) return { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type };
+  return { format: THREE.RGBAFormat, type: THREE.HalfFloatType };
+}
+
 export function createPipeline(renderer, opts = {}) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -29,8 +37,10 @@ export function createPipeline(renderer, opts = {}) {
   const settings = { exposure: 0.62, bloom: 0.08, ao: 1, sharp: 0.5, vignette: 0.3, grade: 1, clarity: 0.35, ...opts };
   const finP = pass(FINAL, { tColor: null, tAo: null, tBloom: null, tLocal: null, tDepth: null, tLut: makeLut(), uProj: aoP.uniforms.uProj.value, uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
 
-  const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
-  let W = 0, H = 0, samples = 4, useAo = true, useBloom = true;
+  const light = lightFormat(renderer);
+  const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { ...light, depthBuffer: false, ...o });
+  const two = { format: THREE.RGFormat, type: THREE.HalfFloatType };
+  let started = false, W = 0, H = 0, samples = 4, useAo = true, useBloom = true;
   let hdr = null, aoA = null, aoB = null, local = null, mips = [];
   const free = () => [hdr, aoA, aoB, local, ...mips].forEach((t) => t && (t.depthTexture && t.depthTexture.dispose(), t.dispose()));
   function build(w, h) {
@@ -39,8 +49,8 @@ export function createPipeline(renderer, opts = {}) {
     hdr = rt(w, h, { depthBuffer: true, samples, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType), storeMultisampledColorBuffer: false, storeMultisampledDepthBuffer: false });
     const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
     // (Exactly half, so each occlusion texel sits on one depth texel.)
-    aoA = rt(hw, hh, { format: THREE.RGFormat });
-    aoB = rt(hw, hh, { format: THREE.RGFormat });
+    aoA = rt(hw, hh, two);
+    aoB = rt(hw, hh, two);
     mips = [];
     for (let i = 0, mw = hw, mh = hh; i < 6 && mw > 4 && mh > 4; i++, mw >>= 1, mh >>= 1) mips.push(rt(mw, mh));
     const m = mips[Math.min(3, mips.length - 1)];
@@ -55,6 +65,24 @@ export function createPipeline(renderer, opts = {}) {
   return {
     settings,
     get target() { return hdr; },
+    // Starts compiling, all at once, what a frame of these `meshes` of
+    // `scene` needs, with the passes over it the first time. Resolves
+    // when they are ready.
+    compile(meshes, camera, scene) {
+      if (!renderer.extensions.has("KHR_parallel_shader_compile")) return null;
+      const was = renderer.getRenderTarget(), jobs = [];
+      const start = (what, eye, to, within) => { renderer.setRenderTarget(to); jobs.push(renderer.compileAsync(what, eye, within)); };
+      const some = new THREE.Object3D();
+      some.traverse = (fn) => meshes.forEach(fn);
+      start(some, camera, hdr, scene);
+      if (!started) {
+        started = true;
+        for (const m of [...(useAo ? [aoP, blurP] : []), ...(useBloom && mips.length ? [downP, upP, copyP] : [])]) { tri.material = m; start(quadScene, qc, hdr); }
+        tri.material = finP; start(quadScene, qc, null);
+      }
+      renderer.setRenderTarget(was);
+      return Promise.all(jobs);
+    },
     resize(w, h, q = {}) {
       const s = q.samples ?? samples;
       useAo = q.ao ?? useAo;

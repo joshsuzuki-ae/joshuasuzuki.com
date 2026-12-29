@@ -42,6 +42,20 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); parts.turf.quality(L.turf); }
   };
 
+  // Compiles in parallel what the scene has gained since last asked.
+  // Levels of detail count too, so that coming closer compiles nothing.
+  const compiled = new WeakSet();
+  function compile(camera) {
+    const fresh = [];
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.layers.test(camera.layers) || compiled.has(o)) return;
+      compiled.add(o);
+      fresh.push(o);
+    });
+    return fresh.length ? pipe.compile(fresh, camera, scene) : null;
+  }
+  let settled = false;
+
   const ready = (async () => {
     const [assets, loaded, crowdData, sidelineData] = await Promise.all([loadAssets(aniso), loadPlayers(standIn, anim), loadCrowdAssets(), loadSideline()]);
     const light = createLighting(renderer, scene, assets, look);
@@ -57,7 +71,10 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     light.bake();
     light.follow(CENTER_X, snap.los);
     turf.quality(0);
-    light.capture([players.group], [CENTER_X, snap.los]);
+    size();
+    const lens = new THREE.PerspectiveCamera();
+    lens.up.set(0, 0, 1);
+    await light.capture([players.group], [CENTER_X, snap.los], () => compile(lens));
     clear = createClearance(sideline.obstacles());
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
@@ -125,7 +142,11 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       cheerAt = now;
       parts.crowd.update(now, cheer);
       parts.sideline.update(now, camera);
-      if (!frame.blind) last = pipe.render(scene, camera);
+      if (!frame.blind) {
+        // The first update built the players: start all their programs now.
+        if (!settled) { settled = true; compile(camera); }
+        last = pipe.render(scene, camera);
+      }
       return { players: out.info, ball: out.ballAt };
     },
     screen(camera, x, y, z = 0) {

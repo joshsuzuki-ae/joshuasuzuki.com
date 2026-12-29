@@ -4,7 +4,7 @@
 // haze, the vision cone, bounce light and fill for the players go in.
 import { THREE, CENTER_X, MID_Y, LIVE_SHADOW, BAKED_SHADOW } from "./shared.js";
 import { SKY } from "./assets.js";
-import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_GLSL, LIVE_SOFT_GLSL, GROUND_GLSL, createGroundMap } from "./lighting-shadows.js";
+import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_GLSL, LIVE_SOFT_GLSL, GROUND_GLSL, createGroundMap, shadowTarget } from "./lighting-shadows.js";
 
 // Late afternoon. Levels are in the sky's own units: open sky puts 1 on
 // level ground. `yaw` is the compass bearing the sun comes from (radians
@@ -162,10 +162,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const sunCol = new THREE.Vector3(...look.sunColor).multiplyScalar(look.sun);
   const tint = new THREE.Vector3(...look.skyTint);
 
-  const depth = new THREE.DepthTexture(BAKED_SIZE, BAKED_SIZE);
-  depth.compareFunction = THREE.LessEqualCompare;
-  depth.minFilter = depth.magFilter = THREE.LinearFilter;
-  const baked = new THREE.WebGLRenderTarget(BAKED_SIZE, BAKED_SIZE, { depthTexture: depth, format: THREE.RedFormat, generateMipmaps: false });
+  const baked = shadowTarget(renderer, BAKED_SIZE), depth = baked.depthTexture;
   const ground = createGroundMap(renderer);
   const center = new THREE.Vector3(CENTER_X, MID_Y, 0);
   const cam = new THREE.OrthographicCamera(-BAKED_HALF, BAKED_HALF, BAKED_HALF, -BAKED_HALF, 50, 650);
@@ -203,6 +200,11 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
   sun.castShadow = true;
+  const liveMap = (size) => {
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.map = shadowTarget(renderer, size);
+    sun.shadow.camera.updateProjectionMatrix();
+  };
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -LIVE_HALF, right: LIVE_HALF, top: LIVE_HALF, bottom: -LIVE_HALF, near: 40, far: 40 + LIVE_RANGE });
   sun.shadow.camera.layers.enable(LIVE_SHADOW);
@@ -311,7 +313,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   // Light from the sky and everything it and the sun fall on, as seen from
   // a player's chest where the play is.
-  function capture(hide, at) {
+  // Given `warm`, programs for this light compile side by side meanwhile.
+  async function capture(hide, at, warm) {
     const open = new THREE.Scene();
     open.add(dome(false));
     const first = pmrem.fromScene(open, 0.02, 1, 200);
@@ -328,6 +331,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       }
     }
     U.uGxAmb.value.x = ground.around(spot[0], spot[1]);
+    if (warm) await warm();
     const was = hide.map((h) => h.visible);
     for (const h of hide) h.visible = false;
     sun.shadow.autoUpdate = false;
@@ -337,6 +341,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     scene.environment = env.texture;
     first.dispose();
     pmrem.dispose();
+    // Made only now: the capture skips the live shadow, which expects none.
+    liveMap(sun.shadow.mapSize.x);
   }
 
   // Keep the live shadow box on the play, in whole texels.
@@ -357,9 +363,9 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   }
   function quality(size) {
     if (sun.shadow.mapSize.x === size) return;
-    if (sun.shadow.map) sun.shadow.map.dispose();
-    sun.shadow.map = null;
-    sun.shadow.mapSize.set(size, size);
+    if (!sun.shadow.map) return void sun.shadow.mapSize.set(size, size);
+    sun.shadow.map.dispose();
+    liveMap(size);
   }
   follow(CENTER_X, MID_Y);
   return { U, sun, sky, shade, std, bake, capture, follow, vision, quality };

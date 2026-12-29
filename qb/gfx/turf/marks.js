@@ -1,6 +1,7 @@
 // The field's markings, carried over from the prototype's turf so both
 // draw the same numerals, lettering and yard lines.
 import { THREE, FIELD_WIDTH as FW, CENTER_X, HASH_LEFT, HASH_RIGHT } from "../render/shared.js";
+import { packChannels } from "../render/assets.js";
 
 export const FONT = "'Gfx Field', 'Arial Narrow', Arial, sans-serif";
 
@@ -16,6 +17,7 @@ const GLYPHS = {
 };
 export const CELL = { w: 8, h: 3, k: 84 }; // yards, pixels per yard
 // Cells: numerals 10 to 50 with the arrow to the right (row 0) and left (row 1).
+// r holds the paint and g the overspray.
 export function numerals() {
   const { w, h, k } = CELL;
   const cv = document.createElement("canvas");
@@ -44,9 +46,7 @@ export function numerals() {
     g.save(); g.translate(100, 0); g.shadowColor = "#00f"; g.shadowBlur = 8; g.shadowOffsetX = -100 * k; g.fillStyle = g.strokeStyle = "#00f"; all(0.04); g.restore();
     g.fillStyle = g.strokeStyle = "#f00"; all(0);
   }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
+  return packChannels(cv, [0, 2]);
 }
 
 // One end zone, read from the field. r: fill. g: outline and shadow. b: trim.

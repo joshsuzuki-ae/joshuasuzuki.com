@@ -8,6 +8,19 @@ export const LIVE_RANGE = 160;
 const GROUND = { x0: CENTER_X - 44, y0: MID_Y - 78, w: 88, h: 156 };
 const GW = 512, GH = 1024;
 
+// A shadow map: 16-bit depth read by comparison, and no color. Each step
+// is at most a sixteenth of the bias. three.js wants a color texture on
+// every target, so its handle is left empty.
+export function shadowTarget(renderer, size) {
+  const depth = new THREE.DepthTexture(size, size, THREE.UnsignedShortType);
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  const t = new THREE.WebGLRenderTarget(size, size, { depthTexture: depth, generateMipmaps: false });
+  renderer.initTexture(depth);
+  renderer.setRenderTargetTextures(t, null, renderer.properties.get(depth).__webglTexture);
+  return t;
+}
+
 const fix = (v) => v.toFixed(6);
 const v2 = ([x, y]) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
 

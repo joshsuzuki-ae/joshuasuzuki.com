@@ -219,7 +219,7 @@ vec3 tPaint(vec3 grass, Ground g, vec2 p, vec2 dx, vec2 dy, vec2 ft, float sharp
   float nm; vec2 nuv = gNumUv(p, nm);
   vec2 num = vec2(0.0);
   if (nm > 0.0) {
-    num = textureGrad(tNums, nuv, dx.yx / ${f(CELL.w * 3)}, dy.yx / ${f(CELL.w * 3)}).rb;
+    num = textureGrad(tNums, nuv, dx.yx / ${f(CELL.w * 3)}, dy.yx / ${f(CELL.w * 3)}).rg;
     num.x = mix(num.x, smoothstep(0.3, 0.7, num.x), sharp);
   }
   float ln = max(gLines(p, ft, ins.x, ins.y, ins.z, bpx, onField), num.x);

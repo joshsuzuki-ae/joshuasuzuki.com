@@ -1,6 +1,7 @@
 // Fetches and decodes the sideline's models and textures. Everything comes
 // back in model space: x forward, y left, z up, in yards.
 import { THREE } from "../render/shared.js";
+import { packChannels } from "../render/assets.js";
 import { parseGlb } from "./glb.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
@@ -150,7 +151,7 @@ function skin(parts, m, joints, f, l) {
 
 export async function loadSideline() {
   const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
-    glb("props.bin"), glb("people.bin"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
+    glb("props.bin"), glb("people.bin"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png").then(({ image }) => Object.assign(packChannels(image, [0], false), { anisotropy: 2 })), image("people.webp"),
   ]);
   return { ...readProps(props), ...readPeople(people), maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
 }
