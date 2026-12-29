@@ -46,6 +46,7 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
+import * as hub from "./menus/hub.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -3486,7 +3487,7 @@ function aimPreview() {
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
-  const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
+  const back = () => showMenu();
   const list = tv.situationList({
     play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
@@ -3614,53 +3615,124 @@ function menuLead() {
   return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
 }
 
+function openHub(m) {
+  openOverlay(m.el, m.go, m.esc, m.keys);
+  m.shown();
+}
+
+function quitToMenu() {
+  closeMenu();
+  closeDrawer();
+  cancelHoldThrow();
+  closeAll22Bar();
+  clearBark();
+  clearSitBanner();
+  sitHush();
+  flow.stopWaiting();
+  if (app.voice && app.voice.stop) app.voice.stop({ cut: true });
+  audio.stopPlayCall?.();
+  Object.assign(app, { game: null, state: null, scenario: null, replay: null, loopReplay: null, runFilm: null, afterFilm: null, keying: null, flow: null, lastEntry: null, huddle: false, frames: [], postPlay: null, sitSnap: null, sideline: null, deadAt: null });
+  for (const x of [actions, hudTl, hudTr]) clear(x);
+  for (const x of [panel, hudTl, hudTr, lowerThird, tapeCaption, radio, playEl, choiceEl, sitBoard]) if (x) x.hidden = true;
+  stage.classList.remove("sideline", "live-hud", "is-situation", "slow");
+  view.mode = camPref();
+  showPreview();
+  showMenu();
+}
+
+function hubDaily() {
+  const lead = menuLead();
+  const game = previewGame();
+  const theme = themeFor(game);
+  const today = prefs.daily && prefs.daily[dateKey];
+  const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+  const done = !saved && today && today.done;
+  const wx = game.weather || {};
+  const time = { day: "Day game", dusk: "Dusk kickoff", night: "Night game" }[theme.time] || "";
+  const sky = { clear: "Clear", wind: `Wind ${wx.mph} mph`, rain: "Rain", snow: "Snow" }[wx.kind] || "Clear";
+  return {
+    number: dailyNumber(dateKey),
+    theme,
+    weather: `${time} · ${sky}`,
+    weatherIcon: wx.kind && wx.kind !== "clear" ? wx.kind : theme.time === "night" ? "moon" : "sun",
+    marks: saved ? saved.snaps.map((x) => mark(x.grade.play)) : done ? today.marks || [] : [],
+    at: saved ? saved.index : done ? -1 : 0,
+    grade: done && today.grade != null ? today.grade : null,
+    band: done && today.grade != null ? bandOf(today.grade) : "",
+    status: saved ? `Snap ${saved.index + 1} of ${saved.total} · ${passerRating(saved.stats).toFixed(1)} rating` : done ? "Played today" : lead.act === "Play" ? "Five snaps · Not started" : lead.say.replace(/\.$/, ""),
+    act: lead.act === "Play" ? "Play now" : lead.act,
+    go: lead.go,
+    canRestart: !!saved,
+    note: "Same five snaps for everyone on your playbook today",
+  };
+}
+
+function hubGame() {
+  const g = app.game;
+  const s = g.stats || {};
+  const base = { theme: app.theme || themeFor(g), book: g.options.playbook };
+  if (isSituation()) {
+    const w = situationWords(g.situation.id);
+    const ser = (g.sitGame && g.sitGame.series) || g.situation.start;
+    return {
+      ...base,
+      sit: { ...w, us: ser.us, them: ser.them, clock: clockText(ser.clock), quarter: `Q${ser.quarter}` },
+      stats: [["Down", `${downLabel(ser.down)} & ${ser.los + ser.togo >= 100 ? "G" : Math.max(1, Math.round(ser.togo))}`], ["Ball on", spotText(ser.los)], ["Timeouts", ser.timeouts], ["Their TOs", ser.oppTimeouts]],
+      resumeNote: "Back to the drive",
+      quitNote: "This drive ends here and its progress is lost.",
+    };
+  }
+  const st = app.state;
+  const snap = st ? Math.max(1, Math.min(g.total, g.index + (st.phase === "dead" && app.lastEntry ? 0 : 1))) : Math.min(g.index + 1, g.total);
+  const line = st && app.scenario ? situationLine({ ...app.scenario, down: st.down, togo: st.togo, los: st.los }, g) : null;
+  const kept = savedDailyFor(prefs, dateKey, g.options.playbook);
+  return {
+    ...base,
+    number: dailyNumber(g.options.dateKey || dateKey),
+    snap,
+    total: g.total,
+    marks: g.snaps.map((x) => mark(x.grade.play)),
+    next: line && line.dd,
+    spot: line && line.spot,
+    stats: [["Rating", g.snaps.length ? passerRating(s).toFixed(1) : "—"], ["Comp", `${s.comp || 0}/${s.att || 0}`], ["Yards", Math.round(s.yds || 0)], ["TD", s.td || 0], ["INT", s.ints || 0]],
+    resumeNote: `Back to snap ${snap}`,
+    quitNote: kept ? `Your progress is saved. You can pick up again on snap ${kept.index + 1}.` : "You haven't finished a snap yet, so today's five will start fresh next time.",
+  };
+}
+
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
   previewSituation(null);
   const inGame = !!app.game && !app.game.over;
-  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
-  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
-  const startOver = extra("Start over", () => newGame({ fresh: true }));
-  const sound = small("", () => {
-    setSound(!audio.enabled);
-    sync();
-  });
-  const book = h(
-    "select",
-    {
-      onchange: () => {
-        prefs.playbook = book.value;
+  const [y, m, d] = dateKey.split("-").map(Number);
+  openHub(
+    (inGame ? hub.pauseMenu : hub.homeMenu)({
+      touch: app.touch,
+      credits: CREDITS,
+      dateText: new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
+      daily: hubDaily,
+      game: hubGame,
+      book: () => flow.currentBook(),
+      setBook(id) {
+        if (id === flow.currentBook()) return;
+        prefs.playbook = id;
         savePrefs();
         if (dailyWarmed) flow.buildDaily(dateKey);
-        sync();
-        if (!app.state) showPreview();
+        if (!app.state && pictureReady) showPreview();
       },
-    },
-    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
+      camText: () => (camPref() === "sky" ? "Film cam" : "Helmet cam"),
+      sound: () => audio.enabled,
+      setSound,
+      settings,
+      controls: () => (app.touch ? [[null, THUMB_CONTROLS]] : KEY_CONTROLS),
+      situations: () => showSituationPicker(),
+      resume: () => closeOverlay(),
+      restart: () => (inGame && isSituation() ? startSituationGame(app.game.situation) : newGame({ fresh: true })),
+      quit: quitToMenu,
+      open: openHub,
+      menu: () => showMenu(),
+    })
   );
-  const third = tv.lowerThird({
-    tag: showTag(),
-    lead: tv.leadButton(menuLead()),
-    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
-    strip: [
-      h("label", {}, h("span", { text: "Playbook" }), book),
-      startOver,
-      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
-      sound,
-      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
-      small("Controls", () => showHelp()),
-      h("a", { href: "../" }, "Main game"),
-    ],
-  });
-  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
-  function sync() {
-    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
-    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
-    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
-    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
-  }
-  sync();
-  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
 }
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
@@ -4143,6 +4215,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
     cam.pitch += Math.atan(2 * previewAim.y * half);
+    if (!previewSit && (previewAim.x || previewAim.y)) hub.hubCamera(cam, s, picture.size.w / picture.size.h);
   } else if (!helmet && !panel.hidden) {
     // The replay moves into the part of the picture the breakdown leaves open.
     const half = Math.tan((cam.fov * Math.PI) / 360);
@@ -4190,6 +4263,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     restoreNearLens(nearShifts);
   }
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
+  if (preview && !previewSit && playersReady() && (previewAim.x || previewAim.y)) hub.hubDrawn(canvas);
   app.cut = false;
   const me = out.players.get(s.qb.id);
   const sk = !replay && s.phase === "dead" && s.result && s.result.kind === "sack" && s.result.by ? out.players.get(s.result.by) : null;
