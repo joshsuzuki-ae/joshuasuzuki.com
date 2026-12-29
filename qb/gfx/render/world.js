@@ -16,9 +16,9 @@ export { THREE };
 
 // No change between these recompiles a shader.
 export const LEVELS = [
-  { scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10 },
-  { scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6 },
-  { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3 },
+  { scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10, blades: 1 },
+  { scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6, blades: 0.6 },
+  { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3, blades: 0 },
 ];
 
 export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false } = {}) {
@@ -38,7 +38,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     pipe.resize(w, h, L);
-    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); }
+    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); parts.turf.quality(L.blades); }
   };
 
   const ready = (async () => {
@@ -53,6 +53,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     light.bake();
     light.follow(CENTER_X, snap.los);
     light.capture([players.group], [CENTER_X, snap.los]);
+    scene.add(turf.blades);
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
     return parts;
@@ -85,6 +86,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
         camera.updateMatrixWorld(true);
       }
       seat = me ? { id: frame.eyes, eye: me.eye } : null;
+      parts.turf.follow(camera);
       parts.turf.lines(s, frame.lines !== false);
       parts.turf.contact(out.list, frame.scale || 1);
       // The shown cone turns smoothly; what is seen still follows the simulation.
