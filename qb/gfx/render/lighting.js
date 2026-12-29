@@ -1,40 +1,41 @@
 // Light. One sun, the scanned sky, and image-based light captured from
 // inside the lit stadium. The stadium's shadows are drawn once into a map
 // of their own; every lit material reads it (shade()), which is also where
-// haze, the vision cone and fill for the players go in.
+// haze, the vision cone, bounce light and fill for the players go in.
 import { THREE, CENTER_X, MID_Y, LIVE_SHADOW, BAKED_SHADOW } from "./shared.js";
 import { SKY } from "./assets.js";
+import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_GLSL, LIVE_SOFT_GLSL, GROUND_GLSL, createGroundMap } from "./lighting-shadows.js";
 
 // Late afternoon. Levels are in the sky's own units: open sky puts 1 on
 // level ground. `yaw` is the compass bearing the sun comes from (radians
-// from +x toward +y).
+// from +x toward +y). It comes from the left and a little downfield, so
+// shadows fall toward the camera and faces downfield are lit.
 export const LOOK = {
-  yaw: (212 * Math.PI) / 180,
-  elev: (45 * Math.PI) / 180,
-  sun: 5.6,
-  sunColor: [1.0, 0.8, 0.58],
-  sky: 1.15,
-  skyTint: [1.08, 1.0, 0.92],
-  env: 1.45,
-  exposure: 0.76,
-  haze: 0.0009,
-  fill: 0.14,
+  yaw: (138 * Math.PI) / 180,
+  elev: (41 * Math.PI) / 180,
+  sun: 7.2,
+  sunColor: [1.0, 0.77, 0.55],
+  sky: 1.2,
+  skyTint: [1.0, 1.0, 1.0],
+  env: 1.4,
+  exposure: 0.74,
+  haze: 0.001,
+  fill: 0.34,
 };
 
 export const sunDir = (look = LOOK) => new THREE.Vector3(Math.cos(look.elev) * Math.cos(look.yaw), Math.cos(look.elev) * Math.sin(look.yaw), Math.sin(look.elev));
 
 const BAKED_SIZE = 4096;
 const BAKED_HALF = 150;
-const LIVE_HALF = 30;
 
 const SHADOW_PARS = /* glsl */ `
 uniform highp sampler2DShadow uBaked;
 uniform mat4 uBakedM;
-// Four hardware-filtered taps: a fixed penumbra of about a third of a yard.
+// Four hardware-filtered taps: a fixed penumbra of about half a yard.
 float gxBaked(vec3 w, vec3 n) {
-  vec3 c = (uBakedM * vec4(w + n * 0.12, 1.0)).xyz;
+  vec3 c = (uBakedM * vec4(w + n * 0.14, 1.0)).xyz;
   if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
-  float t = ${(1.6 / BAKED_SIZE).toFixed(6)};
+  float t = ${(2.0 / BAKED_SIZE).toFixed(6)};
   float s = texture(uBaked, vec3(c.xy + vec2(t, 0.4 * t), c.z));
   s += texture(uBaked, vec3(c.xy + vec2(-t, -0.4 * t), c.z));
   s += texture(uBaked, vec3(c.xy + vec2(-0.4 * t, t), c.z));
@@ -53,9 +54,9 @@ uniform float uFill;
 vec3 gxAir(vec3 col, vec3 w) {
   vec3 d = w - cameraPosition;
   float dist = length(d);
-  float toward = pow(max(dot(d / max(dist, 1e-3), uSunDir), 0.0), 4.0);
-  float f = 1.0 - exp(-max(dist - 20.0, 0.0) * uHaze);
-  return mix(col, uHazeCol + uSunCol * 0.06 * toward, f);
+  float toward = max(dot(d / max(dist, 1e-3), uSunDir), 0.0);
+  float f = 1.0 - exp(-max(dist - 22.0, 0.0) * uHaze);
+  return mix(col, uHazeCol + uSunCol * (0.025 * toward * toward + 0.07 * pow(toward, 8.0)), f);
 }
 // QB1's vision cone: outside it the field loses its color and light.
 vec3 gxVision(vec3 col, vec3 w) {
@@ -95,9 +96,66 @@ vec3 gxSky(vec3 d) {
 }
 `;
 
+const EXTRA_PARS = /* glsl */ `
+${GROUND_GLSL}
+uniform vec3 uBounce;   // radiance off sunlit turf
+uniform vec2 uAmb;      // x: sunlight around the environment probe, y: 1 once baked
+// Over the field, read the prefiltered shade where the light ray lands.
+float gxFieldSun(vec3 w, vec3 n) {
+  if (w.z < 5.0 && uAmb.y > 0.5) {
+    vec2 g = gxGround(w.xy - uSunDir.xy / max(uSunDir.z, 0.2) * w.z).rg;
+    g.y *= 1.0 - smoothstep(3.5, 5.0, w.z);
+    if (g.y > 0.995) return g.x;
+    if (g.y > 0.005) return mix(gxBaked(w, n), g.x, g.y);
+  }
+  return gxBaked(w, n);
+}
+`;
+
 // The sun's own light on a surface is scaled by the stadium's shade.
 const dirLine = "getDirectionalLightInfo( directionalLight, directLight );";
-const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(dirLine, `${dirLine}\n\t\tdirectLight.color *= gxSun;`);
+const shadowLine = "directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;";
+const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin
+  .replace(dirLine, `${dirLine}\n\t\tdirectLight.color *= gxSun;`)
+  .replace(shadowLine, `#if defined( SHADOWMAP_TYPE_PCF ) && UNROLLED_LOOP_INDEX == 0
+		gxLiveV = ( directLight.visible && receiveShadow && gxSun > 0.002 ) ? gxLive( vDirectionalShadowCoord[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, gxFlat ) : 1.0;
+		directLight.color *= gxLiveV;
+		#else
+		${shadowLine}
+		#endif`);
+
+// Players keep their shape and stay readable in shade and in sun.
+const PLAYER_GLSL = `{ float gnv = saturate(dot(normal, geometryViewDir));
+    #ifdef USE_AOMAP
+      float gocc = ambientOcclusion;
+    #else
+      float gocc = 1.0;
+    #endif
+    float gup = saturate(gwn.z * 0.5 + 0.5);
+    // Sky reaches shoulders more than the undersides of arms and legs.
+    float gshape = mix(0.55, 1.2, gup) * mix(0.7, 1.0, smoothstep(0.0, 1.4, vGxW.z));
+    reflectedLight.indirectDiffuse *= gshape;
+    reflectedLight.indirectSpecular *= 0.6 + 0.5 * gup;
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uSkyAvg * uFill * (0.4 + 0.6 * gnv) * (0.5 + 0.8 * gup) * gocc * mix(1.5, 1.0, gxSun);
+    // Cloth passes a little sunlight around the terminator and along edges.
+    float gnl = dot(gwn, uSunDir);
+    float glit = gxSun * gxLiveV;
+    float cloth = smoothstep(0.3, 0.55, material.roughness);
+    vec3 gsun = uSunCol * RECIPROCAL_PI * glit * cloth;
+    reflectedLight.directDiffuse += material.diffuseContribution * gsun * 0.8 * max(0.0, saturate((gnl + 0.5) / 1.5) - saturate(gnl));
+    reflectedLight.directSpecular += gsun * 0.9 * pow(1.0 - gnv, 3.0) * saturate(gnl + 0.3) * (0.3 + 0.7 * material.diffuseContribution) * gocc;
+    reflectedLight.indirectSpecular += uSkyAvg * 0.1 * pow(1.0 - gnv, 4.0) * mix(0.5, 1.4, gup) * gocc; }`;
+
+const AMBIENT_GLSL = `if (vGxW.z < 30.0) {
+    // Sunlight thrown back up off the turf around this spot, over what the
+    // captured environment holds, and less of it deep in shade.
+    float lowK = 1.0 - smoothstep(8.0, 30.0, vGxW.z);
+    float around = mix(uAmb.x, gxGround(vGxW.xy + gwn.xy * 2.0).b, uAmb.y);
+    float under = 0.5 - 0.5 * gwn.z;
+    float delta = (around - uAmb.x) * lowK;
+    reflectedLight.indirectDiffuse *= clamp(1.0 + delta * (0.15 + 0.5 * under), 0.65, 1.2);
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * (1.0 - metalnessFactor) * uBounce * 1.5 * around * (under + 0.06) * lowK;
+  }`;
 
 export function createLighting(renderer, scene, assets, look = LOOK) {
   const dir = sunDir(look);
@@ -108,6 +166,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   depth.compareFunction = THREE.LessEqualCompare;
   depth.minFilter = depth.magFilter = THREE.LinearFilter;
   const baked = new THREE.WebGLRenderTarget(BAKED_SIZE, BAKED_SIZE, { depthTexture: depth, format: THREE.RedFormat, generateMipmaps: false });
+  const ground = createGroundMap(renderer);
   const center = new THREE.Vector3(CENTER_X, MID_Y, 0);
   const cam = new THREE.OrthographicCamera(-BAKED_HALF, BAKED_HALF, BAKED_HALF, -BAKED_HALF, 50, 650);
   cam.position.copy(center).addScaledVector(dir, 350);
@@ -117,13 +176,15 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const bias = 0.00025;
   const bakedM = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5 - bias, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
 
+  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), dir).normalize();
+  const up = new THREE.Vector3().crossVectors(dir, right);
   const skyAvg = new THREE.Vector3(...SKY.avg).multiply(tint).multiplyScalar(look.sky);
   const U = {
     uBaked: { value: depth },
     uBakedM: { value: bakedM },
     uSunDir: { value: dir },
     uSunCol: { value: sunCol },
-    uHazeCol: { value: skyAvg.clone().lerp(new THREE.Vector3(0.45, 0.46, 0.48).multiplyScalar(look.sky), 0.5) },
+    uHazeCol: { value: skyAvg.clone().lerp(new THREE.Vector3(0.5, 0.47, 0.44).multiplyScalar(look.sky), 0.55) },
     uHaze: { value: look.haze },
     uVis: { value: new THREE.Vector4() },
     uVisCone: { value: new THREE.Vector2(0.4, 1.2) },
@@ -132,16 +193,23 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     uSky: { value: assets.sky },
     uSkyK: { value: new THREE.Vector4(SKY.sunU - look.yaw / (Math.PI * 2), look.sky, 0, 0) },
     uSkyTint: { value: tint },
+    uGround: { value: ground.texture },
+    // How depth in the live map changes per uv along level ground.
+    uLiveK: { value: (up.z / dir.z) * ((LIVE_HALF * 2) / LIVE_RANGE) },
+    // Sunlight off the turf, its green held back so uniforms keep color.
+    uBounce: { value: new THREE.Vector3(0.1, 0.13, 0.055).multiply(sunCol).multiplyScalar(dir.z / Math.PI) },
+    uAmb: { value: new THREE.Vector2(1, 0) },
   };
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -LIVE_HALF, right: LIVE_HALF, top: LIVE_HALF, bottom: -LIVE_HALF, near: 40, far: 200 });
+  Object.assign(sun.shadow.camera, { left: -LIVE_HALF, right: LIVE_HALF, top: LIVE_HALF, bottom: -LIVE_HALF, near: 40, far: 40 + LIVE_RANGE });
   sun.shadow.camera.layers.enable(LIVE_SHADOW);
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.025;
-  sun.shadow.radius = 2.5;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.03;
+  // (Only for receivers that did not go through shade().)
+  sun.shadow.radius = 1.8;
   scene.add(sun, sun.target);
 
   const skyMat = (disc) =>
@@ -152,7 +220,12 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       vertexShader: `varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }`,
       fragmentShader: `varying vec3 vD; uniform vec3 uSunDir; uniform vec3 uSunCol; ${SKY_GLSL}
         void main(){ vec3 d = normalize(vD); vec3 c = gxSky(d);
-        ${disc ? "float s = max(dot(d, uSunDir), 0.0); c += uSunCol * (0.05 * pow(s, 24.0) + 0.25 * pow(s, 400.0) + 12.0 * smoothstep(0.99985, 0.99995, s));" : ""}
+        ${disc ? `float s = max(dot(d, uSunDir), 0.0);
+          // Warmer air low in the sky, most of it toward the sun.
+          float lowAir = exp(-max(d.z, 0.0) * 4.0) * step(-0.02, d.z);
+          float cl = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          c = mix(c, mix(vec3(cl), cl * uSunCol / max(uSunCol.r, 1e-3), 0.6) * 1.1, lowAir * 0.6 * (0.4 + 0.6 * s * s));
+          c += uSunCol * (0.05 * pow(s, 24.0) + 0.25 * pow(s, 400.0) + 12.0 * smoothstep(0.99985, 0.99995, s));` : ""}
         gl_FragColor = vec4(c, 1.0); }`,
     });
   const dome = (disc) => {
@@ -187,25 +260,27 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
           vGxW = (modelMatrix * gw).xyz; }`
         );
       let f = sh.fragmentShader;
-      f = f.replace("#include <common>", `#include <common>\nvarying vec3 vGxW;\nuniform vec3 uSkyAvg;\n${LIGHT_GLSL}\nfloat gxSun = 1.0;\nfloat gxAo = 1.0;\n${o.fPars || ""}`);
+      f = f.replace("#include <common>", `#include <common>\nvarying vec3 vGxW;\nuniform vec3 uSkyAvg;\n${LIGHT_GLSL}\n${EXTRA_PARS}\nfloat gxSun = 1.0;\nfloat gxAo = 1.0;\nfloat gxLiveV = 1.0;\n${o.fPars || ""}`);
+      f = f.replace("#include <shadowmap_pars_fragment>", `#include <shadowmap_pars_fragment>\n${o.player ? LIVE_NEAR_GLSL : LIVE_SOFT_GLSL}`);
       if (o.color) f = f.replace("#include <color_fragment>", `#include <color_fragment>\n${o.color}`);
       if (o.surface) f = f.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${o.surface}`);
       if (o.normal) f = f.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${o.normal}`);
-      f = f.replace("#include <lights_fragment_begin>", `{ vec3 gn = inverseTransformDirection(nonPerturbedNormal, viewMatrix); gxSun = ${o.noBaked ? "1.0" : "gxBaked(vGxW, gn)"}; }\n${LIGHTS_BEGIN}`);
+      f = f.replace("#include <lights_fragment_begin>", `vec3 gwn0 = inverseTransformDirection(nonPerturbedNormal, viewMatrix);
+        gxSun = ${o.noBaked ? "1.0" : "gxFieldSun(vGxW, gwn0)"};
+        float gxFlat = ${o.player ? "0.0" : "step(0.97, gwn0.z) * step(vGxW.z, 0.3)"};
+        ${LIGHTS_BEGIN}`);
       f = f.replace(
         "#include <aomap_fragment>",
         `#include <aomap_fragment>
+        vec3 gwn = inverseTransformDirection(normal, viewMatrix);
+        #ifdef STANDARD
+        ${AMBIENT_GLSL}
+        #endif
         reflectedLight.indirectDiffuse *= gxAo;
         reflectedLight.indirectSpecular *= mix(1.0, gxAo, 0.8);
-        ${
-          o.player
-            ? // Players keep a little shape and lift in shade so they stay readable.
-              `{ float gnv = saturate(dot(normal, geometryViewDir));
-                 vec3 gsky = uSkyAvg * 3.14159;
-                 reflectedLight.indirectDiffuse += material.diffuseContribution * gsky * RECIPROCAL_PI * uFill * (0.4 + 0.6 * gnv);
-                 reflectedLight.indirectSpecular += gsky * RECIPROCAL_PI * 0.07 * pow(1.0 - gnv, 4.0); }`
-            : ""
-        }
+        ${o.player ? PLAYER_GLSL : ""}
+        // Sunlight a material adds of its own is shadowed by players too.
+        gxSun *= gxLiveV;
         ${o.light || ""}`
       );
       f = f.replace("#include <opaque_fragment>", `outgoingLight = gxAir(${o.vision === false ? "outgoingLight" : "gxVision(outgoingLight, vGxW)"}, vGxW);\n#include <opaque_fragment>`);
@@ -225,8 +300,10 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     renderer.setRenderTarget(baked);
     renderer.clear();
     renderer.render(scene, cam);
-    renderer.setRenderTarget(null);
     scene.overrideMaterial = null;
+    ground.bake(scene, cam, bakedM, m, 0.016);
+    U.uAmb.value.y = 1;
+    renderer.setRenderTarget(null);
     sun.shadow.autoUpdate = true;
     m.dispose();
   }
@@ -240,10 +317,21 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     const first = pmrem.fromScene(open, 0.02, 1, 200);
     scene.environment = first.texture;
     scene.environmentIntensity = look.env;
+    // Keep the probe over sunlit turf so the bounce does not depend on
+    // which yard line the play starts on.
+    let spot = at;
+    if (ground.around(at[0], at[1]) < 0.9) {
+      let best = -1;
+      for (let y = 10; y <= 90; y += 10) for (let x = -15; x <= 15; x += 5) {
+        const v = ground.around(CENTER_X + x, y) - 0.002 * Math.hypot(x, y - at[1]);
+        if (v > best) { best = v; spot = [CENTER_X + x, y]; }
+      }
+    }
+    U.uAmb.value.x = ground.around(spot[0], spot[1]);
     const was = hide.map((h) => h.visible);
     for (const h of hide) h.visible = false;
     sun.shadow.autoUpdate = false;
-    const env = pmrem.fromScene(scene, 0.02, 0.5, 900, { position: new THREE.Vector3(at[0], at[1], 3), size: 256 });
+    const env = pmrem.fromScene(scene, 0.02, 0.5, 900, { position: new THREE.Vector3(spot[0], spot[1], 3), size: 256 });
     hide.forEach((h, i) => (h.visible = was[i]));
     sun.shadow.autoUpdate = true;
     scene.environment = env.texture;
@@ -252,8 +340,6 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   }
 
   // Keep the live shadow box on the play, in whole texels.
-  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), dir).normalize();
-  const up = new THREE.Vector3().crossVectors(dir, right);
   const c = new THREE.Vector3();
   function follow(x, y) {
     const texel = (LIVE_HALF * 2) / sun.shadow.mapSize.x;
