@@ -2,7 +2,8 @@
 // shown and the new one is kept as an offset, together with the difference
 // in speed, and decays on top of the new motion. Limbs carry on moving.
 import { B, BONES, NB, SIDES, upright } from "./rig.js";
-import { dot, len, add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qrv, rv, slerp, qbetween, clampLen, smoother, smooth } from "./math.js";
+import { createSteady } from "./steady.js";
+import { dot, len, add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qa, qrv, rv, slerp, qbetween, clampLen, smoother, smooth } from "./math.js";
 
 const PAR = BONES.map((b) => b.parent);
 
@@ -29,6 +30,12 @@ function bendFor(P, L, n) {
   return norm(reject(qrot(qbetween(n0, n), b0), n), b0);
 }
 
+// How far the bend of a limb in `A` is turned from its bend in `C`.
+function twistOf(A, C, L) {
+  const n = norm(sub(A.p[L.c], A.p[L.a])), a = bend(A, L), c = bendFor(C, L, n);
+  return Math.atan2(dot(cross(c, a), n), dot(c, a));
+}
+
 // Moves a limb's end to `to`, swinging each bone from where the rotations
 // alone put it, so that a limb left where it is stays untouched.
 function reach(P, L, to, pole) {
@@ -50,10 +57,12 @@ function reach(P, L, to, pole) {
 // A critically damped decay, x(t) = (x0 + (v0 + w x0) t) e^(-w t), that
 // still reaches exactly zero by `dur`. With `ends`, hands and feet carry
 // their offsets through space and the limbs are solved to follow, which
-// keeps feet above the ground. With `wide`, an arm that has far to swing,
+// keeps feet above the ground. With `steady`, the trunk's change of speed
+// is held down too (steady.js). With `wide`, an arm that has far to swing,
 // as on a catch right before a hit, takes up to that many times as long.
-export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, maxLin = 6, ends = false, soft = 0.4 } = {}) {
+export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, maxLin = 6, ends = false, soft = 0.4, steady = null, swing = 0.07, knees = false } = {}) {
   let X = null, t = 0, slow = null, span = dur;
+  const hold = steady ? createSteady(steady) : null;
   const w = stiff / dur;
   const decay = (u) => {
     // The pull comes on softly, so limbs do not jerk.
@@ -93,10 +102,11 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
         const rel = (P) => sub(P.p[c], P.p[L.a]);
         return { L, foot: i % 2 === 0, arc, most, swing: rv(qbetween(norm(aim), norm(goal))), grown: len(goal) - len(aim),
           move: fromV ? clampLen(mul(sub(rel(fromV[1]), rel(fromV[0])), 1 / h), 16 * from.k) : [0, 0, 0],
-          p: sub(from.p[c], to.p[c]), v: cap(mul(sub(vel(fromV), vel(toV)), toward ? 1 : 0.6), 0.6), goal, r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], pole: bend(from, L), n: norm(goal) };
+          p: sub(from.p[c], to.p[c]), v: cap(mul(sub(vel(fromV), vel(toV)), toward ? 1 : 0.6), 0.6), goal, r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], pole: bend(from, L), n: norm(goal), twist: knees ? twistOf(from, to, L) : 0 };
       }) : null;
       X = { r, E, v, p, pv, toward, root: sub(from.root, to.root), yaw: wrap(from.yaw - to.yaw), s0: sock(from), c0: from.curl.slice() };
       t = ahead ? h : 0;
+      if (hold) hold.start(from, fromV && fromV[0]);
       slow = null; span = dur;
       if (wide) for (const S of SIDES) {
         const far = len(r[S.arm.a]) + 0.5 * len(r[S.arm.b]) + 0.3 * (len(r[2]) + len(r[3]) + len(r[4]));
@@ -132,12 +142,14 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
         if (i === B.socket_ball) out.p[i] = add(out.p[PAR[i]], qrot(out.q[PAR[i]], mix(s1, X.s0, g)));
         else out.place(i);
       }
+      if (hold && t > 0) hold.apply(out, smooth((t - dur * 0.6) / (dur * 0.38)));
       if (X.E && t > 0) {
         const last = smooth((dur - t) / (dur * 0.6)), keep = X.toward ? last * smooth(t / 0.1) : last, slack = 1.5 * (1 - last) ** 2;
         for (const E of X.E) {
           if (last <= 0) break;
           const L = E.L, c = L.c, kid = c + 1, right = c === B.hand_r, o = out.p[L.a], off = lin(E.p, E.v);
           let r = sub(add(T.p[c], off), o);
+          if (hold && hold.off) r = add(r, hold.off);
           if (E.arc > 0) {
             // A wide swing goes round the shoulder or hip, where a straight
             // line would cut through it.
@@ -148,15 +160,23 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
           // Its speed and any change of speed are held down for a while, so
           // that a swing cut short or a jump underneath takes a few steps.
           const u = h * 60, d = clampLen(sub(r, E.goal), (0.18 + slack) * T.k * u), on = mul(E.move, h);
-          const goal = add(o, add(E.goal, add(on, clampLen(sub(d, on), (0.07 + slack) * T.k * u * u))));
+          const goal = add(o, add(E.goal, add(on, clampLen(sub(d, on), (swing + slack) * T.k * u * u))));
           if (E.foot) goal[2] = Math.max(goal[2], Math.min(E.low, T.p[c][2]));
           E.move = mul(sub(sub(goal, o), E.goal), 1 / h); E.goal = sub(goal, o);
           const q0 = out.q[c], kq = qm(qi(q0), out.q[kid]);
           const bq = right ? qm(qi(q0), out.q[B.socket_ball]) : null, bp = right ? sock(out) : null;
           // Bend the way the rotations alone bend, turned no faster than a limb can.
-          const n = norm(sub(goal, o), E.n), want = bendFor(out, L, n);
-          const was = norm(reject(qrot(qbetween(E.n, n), E.pole), n), want);
-          const pole = E.pole = norm(add(was, clampLen(sub(want, was), 0.15 + (1 - last) * 0.8)), want);
+          const n = norm(sub(goal, o), E.n);
+          let pole;
+          if (knees && E.foot) {
+            // The knee settles onto the way the new pose bends it.
+            const aim = bendFor(T, L, n);
+            pole = E.pole = g > 0.01 ? qrot(qa(n, E.twist * g), aim) : aim;
+          } else {
+            const want = bendFor(out, L, n);
+            const was = norm(reject(qrot(qbetween(E.n, n), E.pole), n), want);
+            pole = E.pole = norm(add(was, clampLen(sub(want, was), 0.15 + (1 - last) * 0.8)), want);
+          }
           E.n = n;
           reach(out, L, goal, pole);
           out.q[c] = slerp(q0, qm(qrv(f(E.r, E.w)), T.q[c]), keep);
