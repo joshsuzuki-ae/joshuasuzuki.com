@@ -32,6 +32,7 @@ export function createGuide(ctx) {
   let seenKey = 0;
   let stickSeen = kept.stick;
   let greeted = false;
+  let chimed = "";
   let broken = false;
   let w = win ? win.innerWidth : 16;
   let hgt = win ? win.innerHeight : 9;
@@ -125,7 +126,11 @@ export function createGuide(ctx) {
         if (c) {
           const scene = o.phase === "post" ? "post" : c.live ? "live" : "pre";
           ui.show(c, { done: v.done || 0, total: LESSONS.length, scene, cam: o.cam, targets });
-          if (c.mode === "ok" && !c.live) sound("select");
+          const chime = `${o.key}:${c.id}`;
+          if (c.mode === "ok" && !c.live && chime !== chimed) {
+            chimed = chime;
+            sound("select");
+          }
           else if (c.mode === "card" && !greeted) {
             greeted = true;
             sound("notify");
@@ -172,6 +177,7 @@ export function createGuide(ctx) {
       if (ctx.bench || !win) return false;
       broken = false;
       greeted = false;
+      chimed = "";
       mount();
       hide();
       if (ui) ui.reset();

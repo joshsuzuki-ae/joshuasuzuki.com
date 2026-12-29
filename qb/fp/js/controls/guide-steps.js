@@ -11,10 +11,10 @@ export const LESSONS = Object.freeze(["call", "look", "snap", "throw", "grade", 
 const LIVE = ["throw", "lob", "move"];
 
 export const TUNING = Object.freeze({
-  tries: { call: 1, look: 2, snap: 9, throw: 3, grade: 2, lob: 2, move: 2 },
+  tries: { call: 1, look: 1, snap: 9, throw: 3, grade: 2, lob: 2, move: 2 },
   snaps: 5, // snaps with a live lesson before the guide lets go
   lookNeed: 0.35, // radians of turning that count as looking around
-  lookFor: 6, // seconds the look prompt waits
+  lookFor: 5, // seconds the look prompt waits
   lookClock: 13, // ...and never past this on the play clock
   lookFrom: 16, // play clock needed to offer it at all
   confirm: 0.85, // seconds a confirmation holds before the next prompt
@@ -80,8 +80,8 @@ export function cueAt(play) {
 }
 
 const isPre = (o) => !!o && (o.phase === "huddle" || o.phase === "line");
-// From the film camera only a pointer has anything to look around with.
-const lookable = (o) => o.cam !== "sky" || (o.device !== "touch" && o.source !== "keys");
+// The film camera already shows the whole field.
+const lookable = (o) => o.cam !== "sky";
 
 export function createSteps({ progress = blankProgress(), enabled = true, save = () => {} } = {}) {
   let p = progress;
@@ -94,7 +94,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
   let after = null; // a last word once the lessons are over
   let shown = null;
   let carry = null; // a confirmation owed at the start of the next snap
-  let deferred = false;
+  let deferred = null; // the snap moving was put off on
   let now = null;
 
   const learned = (l) => p.learned.includes(l);
@@ -137,7 +137,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
       if (l === "move") {
         if (!moveFits(o)) continue;
         // A quick throw leaves no room for a step: wait one snap for a longer one.
-        if (play.setTime < TUNING.moveFrom && !tries("move") && !deferred && !o.last) continue;
+        if (play.setTime < TUNING.moveFrom && !tries("move") && (deferred === null || deferred === o.key) && !o.last) continue;
       }
       return l;
     }
@@ -195,7 +195,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
       farewell: false,
       last: o,
     };
-    if (!cur.lesson && o.play && o.play.kind === "pass" && open("move") && moveFits(o)) deferred = true;
+    if (!cur.lesson && deferred === null && o.play && o.play.kind === "pass" && open("move") && moveFits(o)) deferred = o.key;
     if (status !== "active") {
       status = "active";
       p.status = "active";
@@ -218,7 +218,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
   function leave(next) {
     if (!cur) return;
     closeGrade();
-    if (running && cur.snapped && maybeFinish(cur.last, cur.last.over) && isPre(next)) after = { id: "done", left: TUNING.farewell };
+    if (running && cur.snapped && maybeFinish(cur.last, cur.last.over) && isPre(next) && learned("throw")) after = { id: "done", left: TUNING.farewell };
     cur = null;
   }
 
@@ -243,8 +243,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
   }
 
   function trackLook(o) {
-    const pointing = o.cam === "sky";
-    const v = pointing ? o.pointX : o.yaw;
+    const v = o.yaw;
     const mode = `${o.cam}:${o.source}`;
     if (cur.lookBase === null || cur.lookMode !== mode || o.easing) {
       cur.lookBase = v;
@@ -264,6 +263,8 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
     }
     if (o.phase === "huddle") {
       if (o.stage === "recall") return null;
+      // A short screen has no room beside the call: the lesson waits for the line.
+      if (o.cramped && !open("call")) return null;
       if (o.stage === "call" || o.stage === "relay") {
         cur.inCall = o.stage;
         if (flash) return null;
@@ -402,7 +403,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
       return { id: "grade", mode: "ok", what: "grade" };
     }
     if (maybeFinish(o, o.over)) {
-      cur.farewell = !o.over;
+      cur.farewell = !o.over && learned("throw");
       cur.postFor = 0;
       return cur.farewell ? { id: "done", mode: "note" } : null;
     }
@@ -535,7 +536,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
       on = running = true;
       status = "active";
       flash = after = carry = shown = cur = null;
-      deferred = false;
+      deferred = null;
       // Mid-play or after it, the guide starts with the next snap.
       waitFor = o && o.key && !isPre(o) ? o.key : null;
       persist();

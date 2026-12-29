@@ -96,6 +96,9 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   let ringAt = "";
   let stale = true;
   let waited = 0;
+  let settle = 0;
+  let placed = null;
+  let seenTargets = 0;
   let ctxNow = null;
   let extras = [];
   let pipsKey = "";
@@ -128,6 +131,14 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   if (mo) mo.observe(stage, { childList: true });
   watch();
   window.addEventListener("resize", () => (stale = true));
+  // A piece that slid in is measured again where it came to rest.
+  const rested = (ev) => {
+    if (card.contains(ev.target) || ring.contains(ev.target)) return;
+    stale = true;
+    if (scene !== "live" && settle <= 0 && ev.target.closest && ev.target.closest("[data-all22], [data-play], [data-radio]")) settle = 0.1;
+  };
+  stage.addEventListener("animationend", rested);
+  stage.addEventListener("transitionend", rested);
 
   const q = (sel) => stage.querySelector(sel);
   const primary = () => {
@@ -139,7 +150,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   function targetOf(point) {
     if (point === "primary" || point === "next") return primary();
     if (point === "breakdown") return q("[data-breakdown-btn]");
-    if (point === "stick") return q(".fp-stick");
+    if (point === "stick") return q(".fp-stick-base") || q(".fp-stick");
     if (point === "climb") return q("[data-choice] [data-move='climb']");
     if (point === "scramble") return [...stage.querySelectorAll("[data-actions] button")].find((b) => /scramble/i.test(b.textContent)) || null;
     return null;
@@ -165,35 +176,47 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       if (c.grade) {
         const g = c.grade;
         body.append(
-          h("div", { class: "fpg-grade" }, h("b", { class: "fpg-score", text: g.text.replace("\u2212", "-") }), h("strong", { class: "fpg-title", text: c.title })),
-          h("div", { class: "fpg-scale", "aria-hidden": "true" },
-            h("span", { text: "-2" }),
-            h("span", { class: "fpg-track" }, SCALE.map(([v, t]) => h("i", { class: `${t}${v === g.value ? " on" : ""}` }))),
-            h("span", { text: "+2" }))
+          h("div", { class: "fpg-grade" },
+            h("b", { class: "fpg-score", text: g.text.replace("\u2212", "-") }),
+            h("div", { class: "fpg-verdict" },
+              h("strong", { class: "fpg-title", text: c.title }),
+              h("div", { class: "fpg-scale", "aria-hidden": "true" },
+                h("span", { text: "-2" }),
+                h("span", { class: "fpg-track" }, SCALE.map(([v, t]) => h("i", { class: `${t}${Math.abs(v - g.value) < 0.25 ? " on" : ""}` }))),
+                h("span", { text: "+2" }))))
         );
       } else body.append(h("div", { class: "fpg-lead" }, h("span", { class: "fpg-badge" }, icon(c.icon)), h("strong", { class: "fpg-title", text: c.title })));
       if (c.text) body.append(h("p", { class: "fpg-text", text: c.text }));
-      if (c.rows) body.append(h("div", { class: `fpg-rows${c.rows.length > 1 ? " two" : ""}` }, c.rows.map((r) => h("div", { class: "fpg-row" }, inputEl(r.input), h("span", { class: "fpg-say" }, r.head ? h("b", null, r.icon ? icon(r.icon) : null, r.head) : null, h("span", { text: r.text }))))));
+      if (c.rows) body.append(h("div", { class: `fpg-rows${c.rows.length > 1 ? " two" : ""}` }, c.rows.map((r) => h("div", { class: "fpg-row" }, inputEl(r.input), r.head ? h("b", { class: "fpg-name" }, r.icon ? icon(r.icon) : null, r.head) : null, h("span", { class: "fpg-what", text: r.text })))));
       if (c.id === "look") {
         meter = h("div", { class: "fpg-meter", "aria-hidden": "true" }, Array.from({ length: 8 }, () => h("i")));
         body.append(meter);
       }
       if (c.aside) body.append(h("p", { class: "fpg-aside", text: c.aside }));
-      if (c.act) body.append(h("div", { class: `fpg-act${c.act.input ? "" : " idle"}` }, inputEl(c.act.input), c.alt ? h("span", { class: "fpg-alt" }, h("span", { text: "or" }), inputEl(c.alt)) : null, h("span", { class: "fpg-do", text: c.act.text })));
+      if (c.act) {
+        const a = c.act;
+        body.append(h("div", { class: `fpg-act${a.input ? "" : " idle"}` }, a.lead ? h("span", { class: "fpg-do", text: a.lead }) : null, inputEl(a.input), a.text ? h("span", { class: "fpg-do", text: a.text }) : null, c.alt ? h("span", { class: "fpg-alt" }, h("span", { text: "or" }), inputEl(c.alt)) : null));
+      }
       return;
     }
     if (c.pair) {
       body.append(h("div", { class: "fpg-cue" }, c.pair.map((p) => h("span", { class: "fpg-pair" }, inputEl(p.input), h("strong", { text: p.text })))));
       return;
     }
-    const lead = c.input && !c.input.button ? inputEl(c.input) : h("span", { class: "fpg-badge" }, icon(c.icon || "move"));
+    const lead = c.input ? inputEl(c.input) : h("span", { class: "fpg-badge" }, icon(c.icon || "move"));
     body.append(h("div", { class: "fpg-cue" }, lead, h("span", { class: "fpg-say" }, h("strong", { text: c.title }), c.text ? h("span", { text: c.text }) : null)));
   }
 
   function rectOf(el, all) {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return null;
-    return { left: r.left - all.left, top: r.top - all.top, right: r.right - all.left, bottom: r.bottom - all.top };
+    // A panel still sliding in is counted where it will rest.
+    let dy = 0;
+    if (el.classList.contains("enter") && el.getAnimations && el.getAnimations().length) {
+      const ty = String(getComputedStyle(el).translate || "").split(" ")[1] || "";
+      if (ty.endsWith("px")) dy = parseFloat(ty) || 0;
+    }
+    return { left: r.left - all.left, top: r.top - all.top - dy, right: r.right - all.left, bottom: r.bottom - all.top - dy };
   }
 
   function measure(all) {
@@ -231,24 +254,58 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
     const hard = measure(all);
     const soft = [];
     for (const t of (ctxNow && ctxNow.targets) || []) {
-      soft.push({ left: t.x - 34, right: t.x + 34, top: t.y - 30, bottom: t.y + 30 });
+      const chip = t.el && t.el.isConnected ? rectOf(t.el, all) : null;
+      soft.push(chip || { left: t.x - 34, right: t.x + 34, top: t.y - 30, bottom: t.y + 30 });
       if (t.body && Number.isFinite(t.body.top)) soft.push({ left: t.body.x - t.body.halfW, right: t.body.x + t.body.halfW, top: t.body.top, bottom: t.body.bottom });
     }
     const bar = scene === "post" ? q("[data-all22]") : null;
     const near = shownEl(bar) ? rectOf(bar, all) : null;
     const edge = Math.round((all.width >= 1000 && all.height >= 600 ? 24 : 12) * z);
-    const gap = Math.round(12 * z);
+    const gap = Math.round((all.height <= 520 ? 8 : 12) * z);
+    // The HUD's own margins, which take in a phone's safe areas.
+    const top = q(".fp-topbar");
+    const tr = top ? rectOf(top, all) : null;
+    const side = (v) => (v >= 8 && v <= 80 * z ? Math.round(v) : edge);
+    const inset = tr ? { left: side(tr.left), right: side(all.width - tr.right), top: side(tr.top), bottom: edge } : null;
+    if (inset) {
+      const dock = q("[data-bottom]");
+      const dr = shownEl(dock) ? rectOf(dock, all) : null;
+      const under = dr ? all.height - dr.bottom : 0;
+      if (under > edge && under <= 48) inset.bottom = Math.round(under);
+    }
     const solve = () => {
       size = { w: card.offsetWidth * z, h: card.offsetHeight * z };
-      return placeCard({ w: all.width, h: all.height, cw: size.w, ch: size.h, hard, soft, near, keep: anchor, scene, cam: ctxNow.cam, edge, gap });
+      // In play, room is kept for the widest prompt so the next one lands in the same spot.
+      const cw = scene === "live" ? Math.max(size.w, Math.min(all.width - 2 * edge, (all.width < 600 ? 300 : 360) * z)) : size.w;
+      const ch = scene === "live" ? Math.max(size.h, (all.height <= 520 ? 44 : 52) * z) : size.h;
+      const spot = placeCard({ w: all.width, h: all.height, cw, ch, hard, soft, near, keep: settle > 0 ? null : anchor, scene, cam: ctxNow.cam, edge, inset, gap });
+      return { ...spot, left: spot.left + (cw - size.w) / 2, top: spot.top + (ch - size.h) };
     };
-    if (fresh) card.classList.remove("fpg-tight");
-    let spot = solve();
-    if (!spot.clear && copy.mode === "card" && !card.classList.contains("fpg-tight")) {
-      card.classList.add("fpg-tight");
-      spot = solve();
+    if (fresh || settle > 0) {
+      card.classList.remove("fpg-tight", "fpg-tighter");
+      card.style.width = "";
     }
-    anchor = spot.anchor;
+    let spot = solve();
+    // A little narrower keeps a card in its corner beside the call.
+    if (copy.mode === "card" && scene === "pre" && all.width >= 1000 && !card.style.width && spot.top + size.h < all.height - edge - 60) {
+      const right = all.width - (inset ? inset.right : edge);
+      const beside = hard.filter((r) => r.bottom > all.height - edge - size.h && r.right <= right).reduce((m, r) => Math.max(m, r.right), 0);
+      const room = right - beside - gap;
+      if (room < size.w && room >= 320 * z) {
+        card.style.width = `${Math.floor(room / z)}px`;
+        spot = solve();
+      }
+    }
+    if (copy.mode === "card") {
+      for (const fit of ["fpg-tight", "fpg-tighter"]) {
+        if (spot.clear) break;
+        if (card.classList.contains(fit)) continue;
+        card.classList.add(fit);
+        spot = solve();
+      }
+    }
+    anchor = spot.clear ? spot.anchor : null;
+    placed = spot;
     const next = `${(spot.left / z).toFixed(1)}px ${(spot.top / z).toFixed(1)}px`;
     if (next !== at) {
       at = next;
@@ -282,14 +339,15 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
         const stick = q(".fp-stick");
         hud.labels = { primary: labelOf(primary()).replace(/\s*·.*$/, ""), card: shownEl(play) };
         hud.wide = hud.labels.card && play.classList.contains("wide");
-        hud.stick = stick ? (shownEl(stick) ? "shown" : "there") : "";
+        hud.stick = stick ? (shownEl(stick) && stick.getClientRects().length ? "shown" : "there") : "";
       }
       return hud;
     },
     show(c, { done = 0, total = 7, scene: sc, cam, targets }) {
       const same = copy && copy.id === c.id && copy.mode === c.mode && scene === sc;
-      // The live prompt keeps the place the lesson was read in.
-      if (sc !== scene && !(scene === "pre" && sc === "live" && cam !== "sky" && stage.clientWidth >= stage.clientHeight)) anchor = null;
+      // Each lesson finds its own home; a change within one holds still.
+      const held = scene === "live" && !!anchor;
+      if (!same && !(scene === "live" && sc === "live")) anchor = null;
       scene = sc;
       copy = c;
       ctxNow = { cam, targets };
@@ -298,7 +356,8 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       inner.classList.remove("in", "swap");
       void inner.offsetWidth;
       inner.classList.add(same ? "swap" : "in");
-      layout(true);
+      if (!same && !(held && sc === "live")) settle = 0.6;
+      layout(!same);
       stale = true; // the HUD catches up a frame later
       waited = 0;
     },
@@ -312,7 +371,13 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
         }
       }
       waited += dt;
-      const every = scene === "live" ? 0.2 : 0.5;
+      if (scene === "live" && placed && targets) {
+        if (targets.length !== seenTargets) stale = true;
+        seenTargets = targets.length;
+        for (const t of targets) if (t.x > placed.left - 24 && t.x < placed.left + size.w + 24 && t.y > placed.top - 24 && t.y < placed.top + size.h + 24) stale = true;
+      }
+      settle -= dt;
+      const every = settle > 0 || scene === "live" ? 0.2 : 0.5;
       if ((stale && waited > 0.03) || waited > every) {
         stale = false;
         waited = 0;

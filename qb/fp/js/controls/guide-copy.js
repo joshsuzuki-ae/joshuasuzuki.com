@@ -5,6 +5,7 @@
 const keys = (...k) => ({ keys: k });
 const gesture = (g, label) => ({ gesture: g, label });
 const button = (b) => ({ button: b });
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
 
 const LABEL = { call: "The call", look: "Looking", snap: "The snap", throw: "Throwing", grade: "Your grade", lob: "Two throws", move: "Moving" };
 
@@ -16,7 +17,6 @@ function how(o) {
   return {
     touch,
     kb,
-    sky: o.cam === "sky",
     stick: touch && !!o.stickMode,
     press: touch ? gesture("tap", "Tap") : kb ? keys(nums) : gesture("click", "Click"),
     hold: touch ? gesture("hold", "Hold") : kb ? keys("Shift", nums) : gesture("hold", "Hold"),
@@ -26,10 +26,12 @@ function how(o) {
   };
 }
 
-// The press that moves the game on.
-function go(o, c, fallback, text, point = "primary") {
+// The press that moves the game on. On touch the button's own name usually
+// says it all, so `text` is only what that name leaves out.
+function go(o, c, fallback, text, point = "primary", more = "") {
   const label = (o.labels && o.labels.primary) || fallback;
-  return { input: c.touch ? button(label) : keys("Space"), text, point };
+  if (c.touch) return { lead: "Tap", input: button(label), text: more, point };
+  return { input: keys("Space"), text, point };
 }
 
 function snapAct(o, c, pre) {
@@ -37,16 +39,16 @@ function snapAct(o, c, pre) {
   if (pre === "huddle") return go(o, c, "To the line", "Go to the line");
   if (o.reading) return { input: null, text: "Getting the play ready…" };
   if (o.armed) return { input: null, text: "Snapping once everyone is set" };
-  if (o.huts > 0) return go(o, c, "Snap", "Once more to snap");
-  if (o.count === 2) return go(o, c, "Hut", "Twice to snap the ball");
-  return go(o, c, "Snap", o.first || o.clock < 8 ? "Snap the ball" : "Snap when ready");
+  if (o.huts > 0) return go(o, c, "Snap", "Once more to snap", "primary", "once more");
+  if (o.count === 2) return go(o, c, "Hut", "Twice to snap the ball", "primary", "twice");
+  return go(o, c, "Snap", o.first || o.clock < 8 ? "Snap the ball" : "Snap when ready", "primary", o.first ? "" : "when ready");
 }
 
 const OK = {
-  line: "Nice. Off to the line",
-  heard: "Got it. Off to the line",
+  line: "Off to the line",
+  heard: "Off to the line",
   look: "That's it",
-  throw: "Nice throw",
+  throw: "Pass thrown",
   bullet: "Bullet thrown",
   lob: "Lob thrown",
   moved: "Good. Now throw",
@@ -56,29 +58,30 @@ const OK = {
 };
 
 function liveCopy(v, o, c) {
-  const throwCue = (text, tone = "go") => ({ tone, input: c.press, title: text });
-  const target = c.kb ? "a number" : c.touch ? "a tag" : "a receiver";
+  // The words carry the verb, so the gesture is only a picture beside them.
+  const throwCue = (text, bare = "Throw") => (c.kb ? { tone: "go", input: c.press, title: bare } : { tone: "go", icon: c.press.gesture, title: text });
+  const target = "a receiver";
   switch (v.cue) {
     case "wait":
       return { tone: "wait", icon: "clock", title: v.id === "move" ? "Get set…" : "Wait for it…" };
     case "throw":
-      return throwCue(v.id === "move" ? `Now ${c.verb.toLowerCase()} ${target}` : `${c.verb} ${target}`);
+      return v.id === "move" ? throwCue(`Now ${c.verb.toLowerCase()} ${target}`, "Now throw") : throwCue(`${c.verb} ${target}`);
     case "now":
-      return throwCue("Throw now");
+      return throwCue("Throw now", "Throw now");
     case "quick":
-      return throwCue(`${c.verb} fast, or hand off`);
+      return throwCue(`${c.verb} fast, or hand off`, "Fast, or hand off");
     case "either":
       return { tone: "go", pair: [{ input: c.press, text: "Bullet" }, { input: c.hold, text: "Lob" }] };
     case "release":
       return { tone: "go", icon: "arc", title: "Let go to lob" };
     case "move":
-      if (c.touch && !c.stick) return { tone: "go", input: c.move, title: "Tap Scramble", point: "scramble" };
-      if (c.stick) return { tone: "go", input: c.move, title: "Nudge the stick", point: "stick" };
+      if (c.touch && !c.stick) return { tone: "go", icon: "tap", title: "Tap Scramble", point: "scramble" };
+      if (c.stick) return { tone: "go", icon: "stick", title: "Nudge the stick", point: "stick" };
       return { tone: "go", input: c.move, title: "One quick step" };
     case "choose":
       return { tone: "go", icon: "move", title: o.canClimb ? "Pick Step up" : "Pick a direction", point: o.canClimb ? "climb" : null };
     case "keep":
-      return { tone: "go", input: c.touch ? gesture("tap", "Tap") : keys("Space"), title: "Keep it, or wait to hand off" };
+      return c.touch ? { tone: "go", icon: "tap", title: "Tap Keep, or wait", point: "primary" } : { tone: "go", input: keys("Space"), title: "Keep it, or wait" };
     default:
       return null;
   }
@@ -90,26 +93,25 @@ function cardCopy(v, o, c) {
       return {
         icon: "radio",
         title: "Your coach calls the play",
-        text: o.labels && o.labels.card === false ? "The play card shows where each receiver runs." : "The diagram shows where each receiver runs. No need to learn the jargon.",
+        text: o.labels && o.labels.card === false ? "Ignore the jargon. The play card shows where your receivers run." : "Ignore the jargon. The diagram shows where your receivers run.",
         act: go(o, c, "To the line", "Go to the line"),
       };
     case "look": {
-      const aside = o.upright && !c.sky ? "Turn your phone sideways to see the whole field." : null;
-      if (c.sky) return { icon: "eye", title: "Scan the field", text: "In this view, your eyes follow the pointer.", act: { input: gesture("mouse", "Move"), text: "Across the field" } };
-      const input = c.touch ? gesture("drag", "Drag") : c.kb ? keys("left", "right") : gesture("mouse", "Move mouse");
-      return { icon: "eye", title: "Look around", text: "Find your receivers and the defense.", aside, act: { input, text: c.touch ? "Left or right" : c.kb ? "Look left or right" : "Left or right" }, alt: !c.touch && !c.kb ? keys("left", "right") : null };
+      const aside = o.upright ? "Turn your phone sideways to see the whole field." : null;
+      const input = c.touch ? gesture("drag", "Drag") : c.kb ? keys("left", "right") : gesture("mouse", "Mouse");
+      return { icon: "eye", title: "Look around", text: "Find your receivers and the defense.", aside, act: { input, text: "Left or right" }, alt: !c.touch && !c.kb ? keys("left", "right") : null };
     }
     case "throw": {
       const act = snapAct(o, c, v.pre);
       if (o.play && o.play.kind === "rpo") {
-        return { icon: "swap", title: "Throw fast, or hand off", text: `On this play, ${c.verb.toLowerCase()} ${c.who} right away to pass. Wait and your teammate runs it.`, act };
+        return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
       }
       const quick = o.play && o.play.setTime < 0.8;
       return {
         icon: "target",
-        title: v.retry ? "Try a pass this time" : "Pick a receiver and throw",
-        text: quick ? "This is a quick play. Pick someone with space around them." : "Pick someone with space around them. Plays move fast, so throw once you're set.",
-        rows: [{ input: c.press, text: c.kb ? "Throw to that number" : `Throw to ${c.who}` }],
+        title: v.retry ? "Try a pass this time" : "Pick an open receiver",
+        text: quick ? "This is a quick play, so throw right away." : "Plays move fast. Throw soon after you're set.",
+        rows: [{ input: c.press, text: c.kb ? "Throw to that number" : `${cap(c.who)} to throw` }],
         act,
       };
     }
@@ -117,29 +119,28 @@ function cardCopy(v, o, c) {
       return {
         icon: "arc",
         title: "Bullet or lob",
-        text: "Try either one.",
         rows: [
           { input: c.press, icon: "bolt", head: "Bullet", text: "Fast and flat" },
-          { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "High arc. Let go to throw" : "High arc over defenders" },
+          { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "High arc, let go to throw" : "High arc over defenders" },
         ],
         act: snapAct(o, c, v.pre),
       };
     case "move": {
       const act = snapAct(o, c, v.pre);
-      if (c.touch && !c.stick) return { icon: "move", title: "Move to dodge pressure", text: "Once you're set, open Scramble and pick Step up. Then throw.", rows: [{ input: c.move, text: "Opens your moves" }], act };
-      return { icon: "move", title: "Move to dodge pressure", text: "Once you're set, take one quick step. Then throw.", rows: [{ input: c.move, text: c.stick ? "Nudge to step" : "Tap a key to step" }], act };
+      const text = c.touch && !c.stick ? "Pick Step up, then throw" : c.stick ? "Nudge once, then throw" : "One quick step, then throw";
+      return { icon: "move", title: "Move to dodge pressure", rows: [{ input: c.move, text }], act };
     }
     case "snap": {
       const act = snapAct(o, c, v.pre);
       if (v.special === "run") return { icon: "run", title: "This one's a run", text: "You'll hand the ball off. Just snap it.", act };
-      if (v.special === "option") return { icon: "swap", title: "Keep it or hand it off", text: "Right after the snap, keep the ball and run, or wait to hand it off.", rows: [{ input: c.touch ? gesture("tap", "Tap") : keys("Space"), text: "Keep the ball" }], act };
-      if (v.special === "rpo") return { icon: "swap", title: "Throw fast, or hand off", text: `On this play, ${c.verb.toLowerCase()} ${c.who} right away to pass. Wait and your teammate runs it.`, act };
+      if (v.special === "option") return { icon: "swap", title: "Keep it or hand it off", rows: [{ input: c.touch ? button("Keep") : keys("Space"), text: "Right after the snap to run. Wait to hand off." }], act };
+      if (v.special === "rpo") return { icon: "swap", title: "Throw fast, or hand off", rows: [{ input: c.press, text: `${cap(c.who)} right away to pass. Wait and your teammate runs.` }], act };
       return { icon: "play", title: "Start the play", text: "The snap puts the ball in your hands.", act };
     }
     case "grade": {
       const g = v.grade;
       let act;
-      if (o.sitHold || o.sitNext) act = { input: c.touch ? button("Breakdown") : keys("B"), text: "See the details", point: "breakdown" };
+      if (o.sitHold || o.sitNext) act = c.touch ? { lead: "Tap", input: button("Breakdown"), text: "", point: "breakdown" } : { input: keys("B"), text: "See the details", point: "breakdown" };
       else act = go(o, c, o.over ? "See your day" : "Next Snap", o.over ? "See your results" : "Next play", "next");
       return { icon: "grade", title: g.headline, text: g.line, aside: g.basis, grade: g, act };
     }

@@ -96,8 +96,8 @@ export function createReader(ctx) {
       o.cam = view && view.mode === "sky" ? "sky" : "helmet";
       o.upright = !!app.touch && h > 0 && (0.95 - w / h) / 0.4 > 0.5;
       o.stick = stick;
+      o.cramped = h <= 520 || (w < h && h < 800);
       o.yaw = app.look ? app.look.yaw : 0;
-      o.pointX = app.mouse ? app.mouse.nx : 0;
       o.easing = !!app.ease;
       o.busy = !!(app.drawer || app.menu || wide);
 

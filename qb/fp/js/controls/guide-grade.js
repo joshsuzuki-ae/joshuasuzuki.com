@@ -92,7 +92,7 @@ export const GRADE_LINES = [
   ["risky", (f) => f.thrown && /^\d+% of these throws are picked/.test(f.why) && f.v < 0, "That pass is often intercepted. Pick a safer receiver."],
   ["worse", (f) => f.thrown && /^(\S+ was the better read|A better read was there|The wrong read)/.test(f.why) && f.v < 0, "Another receiver was the better choice."],
   ["open-other", (f) => f.thrown && /^\S+ was the open man then/.test(f.why) && f.v < 0, "Another receiver was more open."],
-  ["defender", (f) => f.thrown && /: (picked|a defender got to it)\. A danger play/.test(f.why) && f.v < 0, "That pass went to a defender."],
+  ["defender", (f) => f.thrown && /: (picked|a defender got to it)\. A danger play/.test(f.why) && f.v < 0, "A defender got to that pass."],
   ["off-mark", (f) => f.thrown && /^Off the mark/.test(f.why) && f.v < 0, "That pass was off target."],
   ["shade", (f) => f.thrown && /between the beats, a shade before/i.test(f.why) && f.v === 0, "You threw a split second early, so this grades 0."],
   ["no-answer", (f) => f.thrown && /^No good answer/.test(f.why) && f.v === 0, "No great pass was left on this play, so 0 is fair."],
