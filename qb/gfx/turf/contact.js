@@ -42,7 +42,7 @@ export function createContact(centerX) {
   const liveBox = new THREE.Vector4(centerX - LX / 2, 50 - LY / 2, 1 / LX, 1 / LY);
   let list = [], scale = 1, dirty = true, empty = true, liveDirty = false, tick = 0;
   let bones = null, scanIn = 0;
-  const bodies = [], shoes = [], limbs = [];
+  const bodies = [], shoes = [], limbs = [], shod = [];
 
   // The animated rig's feet stand where the cleats are drawn; the
   // simulation's joints can be a hand's width off.
@@ -86,17 +86,24 @@ export function createContact(centerX) {
     }
     if (!any) return;
     const rigs = findFeet(obj);
-    if (rigs.length) {
-      for (const { foot, ball } of rigs) {
-        const a = foot.matrixWorld.elements, b = (ball || foot).matrixWorld.elements;
-        // Only cleats under one of the listed players.
-        let mine = false;
-        for (let i = 0; i < bodies.length && !mine; i += 4) mine = Math.abs(bodies[i] - a[12]) < 1.6 * bodies[i + 3] && Math.abs(bodies[i + 1] - a[13]) < 1.6 * bodies[i + 3];
-        if (mine && shown(foot)) shoe(a[12], a[13], b[12], b[13], Math.min(a[14] - 0.12, b[14] - 0.05));
-      }
-    } else for (const it of list) {
-      if (!it || it.hideBody || !it.J || !it.J.legs) continue;
-      for (const l of it.J.legs) { const a = l.ankle, b = l.toe || a; shoe(a[0], a[1], b[0], b[1], a[2] - 0.14); }
+    shod.length = 0;
+    for (const { foot, ball } of rigs) {
+      const a = foot.matrixWorld.elements, b = (ball || foot).matrixWorld.elements;
+      // Only cleats under one of the listed players.
+      let k = 0;
+      for (let i = 0; i < bodies.length && !k; i += 4) if (Math.abs(bodies[i] - a[12]) < 1.6 * bodies[i + 3] && Math.abs(bodies[i + 1] - a[13]) < 1.6 * bodies[i + 3]) k = bodies[i + 3];
+      if (!k || !shown(foot)) continue;
+      shod.push(a[12], a[13]);
+      shoe(a[12], a[13], b[12], b[13], Math.min(a[14] / k - 0.12, b[14] / k - 0.05));
+    }
+    // Players drawn without such a rig keep the simulation's feet.
+    for (const it of list) {
+      if (!it || it.hideBody || it.feet || !it.J || !it.J.legs) continue;
+      const J = it.J, k = J.k || scale;
+      let has = false;
+      for (let i = 0; i < shod.length && !has; i += 2) has = Math.abs(shod[i] - J.pelvis[0]) < 1.3 * k && Math.abs(shod[i + 1] - J.pelvis[1]) < 1.3 * k;
+      if (has) continue;
+      for (const l of J.legs) { const a = l.ankle, b = l.toe || a; shoe(a[0], a[1], b[0], b[1], a[2] / k - 0.14); }
     }
   }
 
@@ -161,7 +168,7 @@ export function createContact(centerX) {
       for (let i = 0; i < bodies.length; i += 4) {
         const k = bodies[i + 3], low = Math.max(0, 0.9 - bodies[i + 2]);
         const r = (0.72 + 0.2 * low) * k;
-        put(bodies[i], bodies[i + 1], r, r, 1, 0, 0.66, 0);
+        put(bodies[i], bodies[i + 1], r, r, 1, 0, 0.6, 0);
       }
       for (let i = 0; i < limbs.length; i += 7) {
         const x = limbs[i], y = limbs[i + 1], z = (limbs[i + 2] + limbs[i + 5]) / 2, r = limbs[i + 6];
@@ -183,8 +190,8 @@ export function createContact(centerX) {
         if (!ax && !ay) ay = 1;
         const lift = shoes[i + 4], g = (1 + lift * 2.5) * scale;
         const cx = x + ax * 0.1 * scale, cy = y + ay * 0.1 * scale;
-        put(cx, cy, 0.32 * g, 0.28 * g, ax, ay, 0.85 * (1 - lift * 1.8), 0, 0.06 * scale);
-        put(cx, cy, 0.2 * g, 0.19 * g, ax, ay, Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
+        put(cx, cy, 0.3 * g, 0.25 * g, ax, ay, 0.75 * (1 - lift * 1.8), 0, 0.06 * scale);
+        put(cx, cy, 0.19 * g, 0.17 * g, ax, ay, 0.9 * Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
       }
       dyn.t.needsUpdate = true;
       if (!trample) return;

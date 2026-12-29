@@ -131,21 +131,22 @@ if (fineK > 0.0) {
 }
 float hv = cn.r;
 float midK = smoothstep(0.0025, 0.014, px);
-// The same tufts several times larger carry texture out to mid field.
+// The same canopy several times larger, drawn out the way the mower runs,
+// carries texture out to mid field.
 float broad = 0.0;
 if (hiQ && midK > 0.0) {
-  const float K2 = TT * 0.55;
-  vec2 m2 = (gp.yx + off.yx * 2.3) * K2;
-  broad = (textureGrad(tTuft, m2, gx.yx * K2 * 1.2, gy.yx * K2 * 1.2).r - 0.5) * 6.25;
+  const vec2 K2 = vec2(0.24, 0.42) * CT;
+  vec2 m2 = (gp + off * 2.3) * K2;
+  broad = (textureGrad(tCan, m2, gx * K2 * 1.5, gy * K2 * 1.5).g - 0.5) * 9.0;
 }
-float calm = 1.0 - 0.3 * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
+float calm = 1.0 - (0.45 + 0.15 * lowCam) * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
 // High cameras have only this texture to show, so it runs stronger there.
 float highK = 1.0 - 0.3 * lowCam;
-float mid = (tf.r * mix(0.05, 0.19, midK) + broad * 0.09 * midK) * calm * highK * (1.0 - uSwardCalm.y);
+float mid = (tf.r * mix(0.06, 0.2, midK) + broad * 0.1 * midK) * calm * highK * (1.0 - uSwardCalm.y);
 mid = clamp(mid, -0.45, 0.55);
-float ck = 2.2 + 1.2 * smoothstep(0.0015, 0.01, px);
+float ck = (2.4 + 1.0 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.3 * lowCam * smoothstep(0.003, 0.01, px));
 float grain = max(0.25, 1.0 + tone * ck + mid);
-vec3 grass = g.col * grain * (1.0 + vec3(0.1, 0.01, -0.08) * clamp(tf.r * 0.6 + broad * 0.5 + tone * 3.0, -2.0, 2.0));
+vec3 grass = g.col * grain * (1.0 + vec3(0.16, 0.015, -0.13) * clamp(tf.r * 0.6 + broad * 0.5 + tone * 4.0, -2.0, 2.0));
 
 float sunVis; vec3 sunL = tSun(sunVis);
 float micro = clamp(1.0 - (0.07 + 0.08 * midK) * ${W.hard} * dot(tf.gb, uSunW.xy), 0.6, 1.4);
@@ -154,10 +155,11 @@ if (uQ.x > 1.5 && nearK > 0.0 && sunVis > 0.0) {
   float h1 = textureLod(tCan, (gp + off + uSunW.xy / max(uSunW.z, 0.4) * 0.008) * CT, lod + 0.5).r;
   micro *= mix(1.0, clamp(1.0 - (h1 - hv) * 0.7, 0.5, 1.4), nearK * ${W.hard});
 }
-float sheen = tSheen(g.lean, V);
+// Tips catch the sheen of a mown band more than the gaps between them.
+float sheen = tSheen(g.lean, V) * clamp(1.0 + (grain - 1.0) * 0.5, 0.7, 1.35);
 vec2 nrm = -g.lean * 0.1 - tf.gb * 0.06;
 // Under standing blades the ground is the shaded bed between them.
-float under = uSward.z * (1.0 - smoothstep(uSward.y * 0.55, uSward.y, dist * uSward.x)) * min(1.0, uSward.w * 1.6);
+float under = uSward.z * (1.0 - smoothstep(uSward.y * 0.55, uSward.y, dist * uSward.x)) * min(1.0, uSward.w * 2.0);
 if (g.divot > 0.005) {
   // Bare soil shows first between the blades, then swallows them.
   float ragged = (hv - 0.5) * 1.2 * nearK + (grain - 1.0) * 0.5;
@@ -182,17 +184,17 @@ vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.006)), cov, pshade, paint
 
 vec2 op = tOpen(gp);
 float con = saturate(1.0 - (1.0 - op.x) * ${W.contact});
-float sole = op.y * op.y * (1.5 - 0.5 * op.y);
+float sole = mix(1.0, op.y * op.y * (1.5 - 0.5 * op.y), ${W.sole});
 float bNear = uBallA.w * (1.0 - smoothstep(0.3, 0.9, distance(gp, uBall.xy)));
 vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X - 11)}, 50.0);
 float wall = 0.45 + 0.55 * smoothstep(0.0, 4.0, 24.0 - length(max(bq, 0.0)) - min(max(bq.x, bq.y), 0.0));
 float ao = (1.0 + (hv - 0.5) * 0.4 * nearK * (1.0 - tCov)) * con * sole * wall;
 float bsh = tBallSun(gp);
 under *= 1.0 - 0.6 * painted;
-vec3 bed = mix(vec3(1.0), vec3(0.74, 0.74, 0.72), under);
+vec3 bed = mix(vec3(1.0), vec3(0.7, 0.72, 0.7), under);
 vec3 N = normalize(vec3(nrm, 1.0));
 float fall = tPool(gp);
-float touch = mix(1.0, con, 0.5 + 0.2 * bNear) * mix(1.0, sole, 0.9);
+float touch = mix(1.0, con, 0.42 + 0.28 * bNear) * mix(1.0, sole, 0.8);
 ${W.floods ? "tMore = tFloods(gp, N) * bed * touch * mix(1.0, micro, 0.5);" : ""}
 vec3 lit = tLight(alb, N, V, sunVis * micro * bsh * touch, ao * mix(1.0, 0.72, under), sheen, max(painted, g.divot * 0.6), sunL * bed * fall, tIrr(normal));
 ${W.after}

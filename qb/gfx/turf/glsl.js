@@ -150,7 +150,7 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   float hue = saturate(0.45 + (fld.g - 0.5) * 0.6 + a.g * 0.1 * (1.0 + W) + b.g * 0.09);
   vec3 base = mix(vec3(0.032, 0.099, 0.026), vec3(0.046, 0.11, 0.027), hue);
   float even = 0.7 + 0.9 * W;
-  base *= max(0.6, 1.0 + (fld.g - 0.5) * 0.22 * even + a.r * (0.04 + 0.015 * farK) * even + b.r * (0.05 + 0.02 * farK) * even);
+  base *= max(0.6, 1.0 + (fld.g - 0.5) * 0.22 * even + a.r * (0.04 + 0.015 * farK) * even + b.r * (0.045 + 0.01 * farK) * even);
   g.col = mix(base, vec3(0.068, 0.082, 0.032) * (1.0 + b.r * 0.12), g.wear * 0.8);
   g.col *= 1.0 - 0.05 * tram;
 
@@ -180,7 +180,7 @@ float tSheen(vec2 lean, vec3 V){
   // The axis the eye looks along mostly decides, which evens out a band
   // from one screen edge to the other.
   float kx = smoothstep(0.35, 0.85, abs(V.x) / max(length(V.xy), 1e-3));
-  float r = 0.36 * (away.y * (1.0 - 0.5 * kx) + away.x * (0.4 + 0.8 * kx)) * (1.12 - 0.4 * V.z);
+  float r = 0.39 * (away.y * (1.0 - 0.5 * kx) + away.x * (0.4 + 0.8 * kx)) * (1.12 - 0.4 * V.z);
   r -= 0.03 * dot(uSunW.xy, lean);
   return r / (1.0 + abs(r) * 0.7);
 }
@@ -195,6 +195,9 @@ vec3 tLight(vec3 alb, vec3 N, vec3 V, float sh, float ao, float sheen, float pai
   float g2 = graze * graze;
   float s = sheen * leafy * ${W.sheen};
   vec3 dAlb = alb * (1.0 + s) * (vec3(1.0) + vec3(0.22, 0.02, -0.1) * s);
+  // A little of the light off a band laid away from the eye is the satin
+  // of the leaf faces themselves, paler than the green.
+  dAlb += vec3(0.010, 0.013, 0.006) * max(s, 0.0) * 0.7;
 ${W.light}
 }
 

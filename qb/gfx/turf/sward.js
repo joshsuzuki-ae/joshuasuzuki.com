@@ -18,8 +18,8 @@ const FULL = BATCH * PARTS;
 const C0 = 0.25, LEVELS = 9;       // cells from a quarter yard to 64 yards
 const MOST = 4096;                 // instances at most
 const REACH = 15;                  // how far out blades run, in frame heights
-const DENSE = 52000;               // blades per square frame height of ground
-const NEAREST = 2.8;               // nearer than this (frame heights) no more are added
+const DENSE = 54000;               // blades per square frame height of ground
+const NEAREST = 3.8;               // nearer than this (frame heights) no more are added
 const FADE = 6;                    // how quickly one blade fades in
 
 export function bladeBatch() {
@@ -110,9 +110,9 @@ const vmain = (W) => /* glsl */ `
 
     float lensK = smoothstep(0.34, 0.65, uSward.x); // 0 through a long lens
     // Mown short. Heights stay under 0.07 yd, which the pipeline's occlusion counts as ground.
-    float h = (0.02 + 0.026 * r1 + 0.012 * step(0.93, r5)) * mix(0.8, 1.05, smoothstep(1.5, 8.0, e)) * mix(0.8, 1.0, lensK);
-    h *= clamp(1.0 + 0.08 * grp.r + 0.3 * crown.x, 0.7, 1.3);
-    h = min(0.06, h) * min(g.relief, 1.0) * mix(0.6, 1.0, keep) * (1.0 - 0.5 * g.live * g.live);
+    float h = (0.026 + 0.034 * r1 + 0.006 * step(0.94, r5)) * mix(0.8, 1.05, smoothstep(1.5, 8.0, e)) * mix(0.78, 1.0, lensK);
+    h *= clamp(1.0 + 0.08 * grp.r + 0.25 * crown.x, 0.75, 1.25);
+    h = min(0.066, h) * min(g.relief, 1.0) * mix(0.6, 1.0, keep) * (1.0 - 0.5 * g.live * g.live);
     float ang = r2 * 6.2832;
     vec2 dirb = normalize(vec2(cos(ang), sin(ang)) + crown.yz * 1.6);
     // Blades under the ball lie down.
@@ -121,22 +121,25 @@ const vmain = (W) => /* glsl */ `
       float clear = bc.z - uBall.w;
       h *= mix(1.0, mix(0.25, 1.0, smoothstep(uBall.w * 0.4, uBall.w * 1.4, distance(root, bc.xy))), 1.0 - smoothstep(0.02, 0.12, clear));
     }
-    vec2 bend = (dirb * (0.25 + 0.9 * r3 * r3) + g.lean * 0.4) * h;
+    vec2 bend = (dirb * (0.2 + 0.8 * r3 * r3) + g.lean * 0.35) * h;
     ${W.bladeH}
     vec2 sx = vec2(-V.y, V.x) / max(length(V.xy), 1e-3);
     vec2 own = vec2(-dirb.y, dirb.x);
     if (dot(own, sx) < 0.0) own = -own;
     vec2 side = normalize(mix(own, sx, 0.5 + 0.4 * (1.0 - res)));
 
-    // Long lenses get more blades, each shorter and gentler.
+    // Long lenses get shorter, gentler blades.
     float calmK = mix(0.55, 1.0, lensK);
     // Sparse blades on lower tiers stay quieter.
-    float sparse = mix(0.6, 1.0, smoothstep(0.25, 0.7, uSward.w));
+    float sparse = mix(0.65, 1.0, smoothstep(0.25, 0.7, uSward.w));
     float kk = mix(0.7, 1.0, res) * calmK * sparse;
-    float kg = 1.15 * calmK * sparse;
-    vec3 c = g.col * (1.0 + 0.1 * grp.r + 0.12 * crown.x) * vec3(1.06, 1.0, 1.03);
-    c *= mix(vec3(1.0), (0.86 + 0.28 * r5) * (1.0 + vec3(0.5, 0.05, -0.3) * (r3 - 0.5) * 0.7), kk);
-    c *= 1.0 + vec3(0.5, 0.05, -0.3) * 0.12 * grp.g;
+    float kg = 1.3 * calmK * sparse;
+    vec3 c = g.col * (1.0 + 0.1 * grp.r + 0.1 * crown.x) * vec3(1.06, 1.0, 1.0);
+    c *= mix(vec3(1.0), (0.85 + 0.3 * r5) * (1.0 + vec3(0.6, 0.05, -0.4) * (r3 - 0.5) * 0.8), kk);
+    c *= 1.0 + vec3(0.6, 0.05, -0.4) * (0.14 * grp.g + 0.2 * crown.y);
+    // Now and then a dry blade.
+    float dry = step(0.996 - 0.05 * g.wear, fract(r5 * 31.7 + r1 * 7.1));
+    c = mix(c, vec3(0.12, 0.105, 0.05), dry * 0.45 * kk);
 
     float cur = 0.85 * t;
     float zz = t - 0.18 * t * cur * saturate(length(bend) / max(h, 1e-4));
@@ -151,15 +154,15 @@ const vmain = (W) => /* glsl */ `
     vec2 ft = fpw * (1.0 + abs(V.xy) * drag * (1.0 / max(V.z, 0.2) - 1.0));
     ${W.bladeCover}
     float painted;
-    vec3 alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.88 + 0.12 * r2, 0.93 + 0.1 * r5, painted);
+    vec3 alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.86 + 0.14 * r2, 0.92 + 0.12 * r5, painted);
     float shrink = 1.0 - 0.35 * painted;
 
-    // Half width in pixels. The quad reaches half a filter past it.
-    // Widths follow the frame rather than the pixel, so coverage holds at any resolution.
+    // Half width of one blade in pixels. Widths follow the frame rather
+    // than the pixel, so coverage holds at any resolution.
     float fk = sqrt(uSward.x / uPxK / 720.0);
-    float mw = mix(1.3, 0.8, res) * (0.8 + 0.4 * r2) * inversesqrt(max(uSward.w, 0.35) * 0.75 + 0.25) * mix(0.85, 1.0, lensK);
-    float hw = max((0.0022 + 0.0016 * r5) / sub, mw * fk);
-    float x = position.x * (hw * (1.0 - 0.35 * t) + 1.0);
+    float mw = mix(1.3, 0.85, res) * (0.8 + 0.4 * r2) * inversesqrt(max(uSward.w, 0.35) * 0.75 + 0.25) * mix(0.9, 1.0, lensK);
+    float hw = max((0.0024 + 0.0018 * r5) / sub, mw * fk);
+    float x = position.x * (hw * (1.0 - 0.4 * t) + 1.0);
     // Far off, blades give way along the edges of painted lines.
     vEdge = vec4(x, hw, t, mix(0.9, 1.0, lensK) * keep * (1.0 - 0.7 * drag * saturate(2.0 - abs(4.0 * painted - 2.0) + 0.5 * painted)));
     transformed = vec3(root + side * x * sub + bend * cur * shrink, h * zz * shrink - 0.003);
@@ -171,23 +174,28 @@ const vmain = (W) => /* glsl */ `
     vec3 L = uSunW;
     float front = saturate((dot(Nb, L) + 0.25) / 1.25);
     float leaf = (1.0 - 0.6 * painted) * (1.0 - 0.7 * tCov);
-    float grad = mix(1.0 - 0.5 * kg * leaf, 1.0 + 0.5 * kg * leaf, t);
-    float lit = mix(1.0, 0.5 + 1.05 * front, kk * 0.8 * ${W.hard} * leaf) * clamp(1.0 - 0.12 * ${W.hard} * dot(grp.gb, L.xy), 0.55, 1.45);
+    float green = (1.0 - max(painted, tCov));
+    float grad = mix(1.0 - 0.55 * kg * leaf, 1.0 + 0.5 * kg * leaf, t);
+    float lit = mix(1.0, 0.5 + 1.05 * front, kk * 0.8 * ${W.hard} * leaf) * clamp(1.0 - 0.13 * ${W.hard} * dot(grp.gb, L.xy), 0.55, 1.45);
     float sheen = tSheen(g.lean, V) * 1.05;
     // Shade at the soles is read where the eye sees ground behind the blade.
     vec2 op = min(tOpen(root), tOpen(cameraPosition.xy + (mid - cameraPosition.xy) * grow));
-    float con = saturate(1.0 - (1.0 - op.x) * ${W.contact}) * op.y * op.y;
+    float con = saturate(1.0 - (1.0 - op.x) * ${W.contact}) * mix(1.0, op.y * op.y, ${W.sole});
     vec3 UP = vec3(0.0, 0.0, 1.0);
     vec3 sun = tLight(alb, UP, V, 1.0, 0.0, sheen, painted, vec3(1.0), vec3(0.0));
     // In shade too, tips catch more sky than bases and each leaf its own share.
-    float sky = mix(1.0, mix(0.62, 1.38, t), kg * mix(1.0, 0.5, max(painted, tCov))) * mix(1.0, 0.65 + 0.7 * saturate(Nb.z + (r2 - 0.5) * 0.6), kk * leaf);
+    float sky = mix(1.0, mix(0.6, 1.4, t), kg * mix(1.0, 0.5, 1.0 - green)) * mix(1.0, 0.65 + 0.7 * saturate(Nb.z + (r2 - 0.5) * 0.6), kk * leaf);
     vAmb = tLight(alb, UP, V, 0.0, 1.0, sheen, painted, vec3(0.0), vec3(1.0)) * con * sky * clamp(1.0 + 0.1 * grp.r, 0.6, 1.4) * 1.1;
-    vec3 tint = mix(vec3(0.96, 1.0, 1.02), vec3(1.04, 1.01, 0.97), t);
-    vSun = sun * grad * lit * mix(vec3(1.0), tint, min(kg, 1.0) * (1.0 - max(painted, tCov))) * mix(1.0, con, 0.8) * mix(mix(1.12, mix(1.2, 1.15, res), lensK), 1.0, painted) * tBallSun(root);
-    ${W.soft ? "" : `// A waxy glint where the leaf turns the sun toward the eye.
+    // Sunlit tips run warm, bases deep.
+    vec3 tint = mix(vec3(0.9, 1.0, 1.05), vec3(1.08, 1.01, 0.94), t);
+    vSun = sun * grad * lit * mix(vec3(1.0), tint, min(kg, 1.0) * green) * mix(1.0, con, 0.6) * mix(mix(1.12, mix(1.2, 1.16, res), lensK), 1.0, painted) * tBallSun(root);
+    ${W.soft ? "" : `// A waxy glint where the leaf turns the sun toward the eye, and light
+    // coming through the leaf when the sun stands behind it.
     vec3 Ng = normalize(vec3(Nb.xy * 1.3 + (vec2(r5, r1) - 0.5) * 0.8, 0.6));
     float sp = saturate(dot(Ng, normalize(V + L))); sp *= sp; sp *= sp; sp *= sp; sp *= sp;
-    vSun += vec3(1.0, 1.0, 0.75) * (sp * t * t * 0.006 * res * (1.0 - painted) * clamp(1.0 + 1.5 * sheen, 0.4, 1.6));`}
+    vSun += vec3(1.0, 1.0, 0.75) * (sp * t * t * 0.008 * res * green * clamp(1.0 + 1.5 * sheen, 0.4, 1.6));
+    float thru = saturate(-dot(V.xy, L.xy)) * (1.0 - V.z);
+    vSun += alb * vec3(0.09, 0.1, 0.02) * (thru * t * (0.4 + r5) * green * kk);`}
     ${W.bladeLit}
     vAt = vec4(root, 1.0 - 0.4 * (1.0 - con), 1.0);
     tJit = root + (vec2(r1, r3) - 0.5) * 0.05;
@@ -199,8 +207,8 @@ const vmain = (W) => /* glsl */ `
 const body = (W) => /* glsl */ `
 float bt = saturate(vEdge.z);
 // Tapers to a mown tip.
-float bw = vEdge.y * (1.0 - 0.35 * bt) * (1.0 - 0.5 * smoothstep(0.6, 1.0, bt));
-float ba = gBand(vEdge.x, bw, 1.7) * vEdge.w * smoothstep(0.0, 0.2, bt + 0.06) * (1.0 - smoothstep(0.85, 1.05, bt));
+float bw = vEdge.y * (1.0 - 0.4 * bt) * (1.0 - 0.6 * smoothstep(0.55, 1.0, bt));
+float ba = gBand(vEdge.x, bw, 1.8) * vEdge.w * smoothstep(0.0, 0.2, bt + 0.06) * (1.0 - smoothstep(0.85, 1.05, bt));
 if (ba < 0.01) discard;
 diffuseColor.a = ba;
 float sVis;
@@ -270,8 +278,9 @@ export function createSward(make, uniforms, W) {
 
   function fill(cam, k, lim, dmax, tall) {
     // Distance at which a cell one yard wide is full.
-    // Narrow lenses see more ground for each frame height.
-    const per = DENSE * density * (1 - 0.35 * (1 - smoothstep(k, 0.35, 1.1)));
+    // Narrow lenses see more ground for each frame height, and right at
+    // the grass each blade covers many pixels.
+    const per = DENSE * density * (1 - 0.68 * (1 - smoothstep(k, 0.38, 0.95))) * (0.8 + 0.2 * smoothstep(eye.z, 0.8, 1.8));
     const q = Math.sqrt(per / FULL) / k, h = Math.max(eye.z, 0.2);
     const near = Math.max(NEAREST / k, q * C0);
     lod.set(q, near, h);
