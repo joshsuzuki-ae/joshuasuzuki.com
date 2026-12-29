@@ -1,9 +1,9 @@
 // The dressed sideline: modeled equipment and posed people, three draw
 // calls (five while levels crossfade), levels of detail chosen per view inside one budget.
-import { THREE, BAKED_SHADOW, CENTER_X, dice } from "../render/shared.js";
+import { THREE, BAKED_SHADOW, CENTER_X, FIELD_WIDTH, dice } from "../render/shared.js";
 import { createBatch, createChooser, settle } from "./batch.js";
 import { createWardrobe, teamPaint } from "./colors.js";
-import { layout } from "./layout.js";
+import { layout, crewSpots, crewDown } from "./layout.js";
 import { createMotion, RIG } from "./motion.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
 
@@ -12,6 +12,9 @@ export { loadSideline } from "./load.js";
 // An item takes full or middle detail above its `near` or `mid`, in
 // pixels per yard on a 720-line picture.
 const BUDGET = 78000;
+const LOD0_KEPT = new Set(["bench", "tripodcam", "camcart"]);
+// Front rows and the far end line keep full detail for low replay shots.
+const keepsDetail = (p) => p.look.kind === "coach" || p.look.kind === "chains" || (Math.max(-p.x, p.x - FIELD_WIDTH) < 6.5 && p.y < 100) || p.y > 110;
 const ROUGH = { skin: 0.55, top: 0.82, pants: 0.7, hair: 0.75, shoes: 0.5, hat: 0.8, white: 0.45, dark: 0.45, top2: 0.85, top3: 0.8, trim: 0.8, ptrim: 0.65, socks: 0.9, helmet: 0.3, stripe: 0.3, mask: 0.4, sleeve: 0.75, glove: 0.6, helmet2: 0.3, orange: 0.4 };
 const GREYS = [[0.06, 0.062, 0.068], [0.25, 0.25, 0.26], [0.04, 0.04, 0.045]];
 
@@ -36,14 +39,17 @@ export function createSideline({ light, theme, snap, loaded }) {
     const b = m.box, half = [(b[3] - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2];
     const r = Math.hypot(...half);
     const size = Math.min(1.6, Math.max(0.6, Math.sqrt(r)));
+    // Clutter behind the benches is never seen close, so it starts at
+    // middle detail.
+    const back = Math.max(-p.x, p.x - FIELD_WIDTH) > 8.5 && !p.big && !LOD0_KEPT.has(p.name);
     return {
-      ...p, id, model: m, lods: m.lods, level: 1, from: -1,
+      ...p, id, model: m, lods: back ? [m.lods[1], m.lods[1], m.lods[2]] : m.lods, level: 1, from: -1,
       at: new THREE.Sphere(new THREE.Vector3(...place(p, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2)), r),
       near: 65, mid: 14, bias: p.big || p.keep ? 4 : size * 1.3,
       cut: p.big || p.keep ? 0 : p.small || r < 0.4 ? 9 : r < 0.8 ? 4 : 0,
     };
   });
-  const kitBatch = createBatch(kit, { aPal: [Uint16Array, 2], aUv: [Float32Array, 2], aSurf: [Uint8Array, 4, true] }, (it, src, i, v, o, l) => {
+  const kitBatch = createBatch(kit, { aPal: [Uint16Array, 2], aUv: [Uint16Array, 2, true], aSurf: [Uint8Array, 4, true] }, (it, src, i, v, o, l) => {
     const S = src.surf, a = i * 4;
     o.aPal[v * 2] = S[a] + (palette[S[a]].slot ? it.team * NP : 0); o.aPal[v * 2 + 1] = it.id * 4 + l;
     o.aUv[v * 2] = src.uv[i * 2]; o.aUv[v * 2 + 1] = src.uv[i * 2 + 1];
@@ -53,19 +59,20 @@ export function createSideline({ light, theme, snap, loaded }) {
   // ---- people
   const names = Object.keys(slots).sort((a, b) => slots[a] - slots[b]), NS = names.length;
   const menPal = createTable(NS * plan.people.length), rig = createTable(plan.people.length, RIG);
-  const ball = [snap.ballX ?? CENTER_X, snap.los + 4];
+  let ball = [snap.ballX ?? CENTER_X, snap.los + 4];
+  const gaze = (it) => {
+    const d = Math.atan2(ball[1] - it.y, ball[0] - it.x) - it.yaw;
+    it.gaze = it.watch ? Math.max(-0.5, Math.min(0.5, Math.atan2(Math.sin(d), Math.cos(d)))) : 0;
+  };
   const men = plan.people.map((p, id) => {
     const f = figs[p.fig];
     if (!f) throw new Error(`no sideline figure ${p.fig}`);
     const small = p.fig === "helmet";
-    const it = { ...p, id, f, k: p.k * f.k, lods: [f.lod(0), f.lod(1), f.lod(2)], level: 1, from: -1, near: 75, mid: 11, bias: small ? 0.5 : 1.2, cut: small ? 10 : 0 };
+    const it = { ...p, id, f, k: p.k * f.k, lods: null, level: 1, from: -1, near: 75, mid: 11, bias: small ? 0.5 : 1.2, cut: small ? 10 : 0 };
+    const mid = f.lod(1);
+    it.lods = [keepsDetail(p) && !small ? f.lod(0) : mid, mid, f.lod(2)];
     it.at = new THREE.Sphere(new THREE.Vector3(it.x, it.y, it.z + (small ? 0.15 : 1)), small ? 0.4 : 1.7);
-    let look = 0;
-    if (p.watch) {
-      const d = Math.atan2(ball[1] - it.y, ball[0] - it.x) - it.yaw;
-      look = Math.max(-0.5, Math.min(0.5, Math.atan2(Math.sin(d), Math.cos(d))));
-    }
-    it.gaze = look;
+    gaze(it);
     return it;
   });
   const motion = createMotion(men, rig, place);
@@ -97,7 +104,7 @@ export function createSideline({ light, theme, snap, loaded }) {
   // ---- contact shading
   const P = [], U = [], K = [], I = [];
   const quad = (it, x0, y0, x1, y1, uv, k) => {
-    const n = P.length / 3;
+    const n = (it.quad = P.length / 3);
     for (const [x, y, u, v] of [[x0, y0, uv[0], uv[1]], [x1, y0, uv[2], uv[1]], [x1, y1, uv[2], uv[3]], [x0, y1, uv[0], uv[3]]]) {
       const w = place(it, x, y);
       P.push(w[0], w[1], 0.01); U.push(u, v); K.push(k);
@@ -195,7 +202,47 @@ export function createSideline({ light, theme, snap, loaded }) {
     passes.push([mesh(b.fading, make(true), `${name} (changing level)`, 2.81), b]);
   }
 
+  let crew = plan.crew;
   return Object.assign(api, {
+    // Moves the chain crew to another snap. Bake the shade again after.
+    setSnap(next) {
+      const to = crewSpots(next), down = crewDown(next), shade = cg.attributes.position.array;
+      ball = [next.ballX ?? CENTER_X, next.los + 4];
+      for (const it of items) {
+        if (it.down) it.off = it.down !== down;
+        if (it.post !== undefined) {
+          const dy = to[it.post][1] - crew[it.post][1];
+          if (dy) {
+            it.y += dy; it.at.center.y += dy;
+            (it.model ? kitBatch : menBatch).slide(it, dy);
+            if (it.quad !== undefined) for (let i = 0; i < 4; i++) shade[(it.quad + i) * 3 + 1] += dy;
+            if (!it.model) motion.seat(it);
+          }
+        }
+        if (it.f) gaze(it);
+      }
+      crew = to;
+      cg.attributes.position.needsUpdate = true;
+      animate(men);
+      stale = true;
+    },
+    // Upright cylinders around what stands here, for keeping cameras clear.
+    obstacles() {
+      const out = [];
+      for (const it of kit) {
+        if (it.big || it.off) continue; // goal posts are known to the cameras
+        const b = it.model.box, h = (it.z || 0) + b[5], w = b[3] - b[0], d = b[4] - b[1];
+        if (h < 0.6) continue;
+        const long = Math.max(w, d), r = Math.max(0.3, Math.min(w, d) / 2), n = Math.min(6, Math.max(1, Math.round(long / (r * 1.6))));
+        for (let i = 0; i < n; i++) {
+          const k = n > 1 ? (i / (n - 1) - 0.5) * (long - r * 2) : 0;
+          const c = place(it, (b[0] + b[3]) / 2 + (w > d ? k : 0), (b[1] + b[4]) / 2 + (w > d ? 0 : k));
+          out.push({ x: c[0], y: c[1], r: Math.max(r, n > 1 ? (long - r * 2) / (n - 1) * 0.7 : long / 2), h: h + 0.1 });
+        }
+      }
+      for (const it of men) if (it.fig !== "helmet") out.push({ x: it.x, y: it.y, r: 0.5, h: it.z + it.f.head[2] * it.k + 0.3 });
+      return out;
+    },
     update(t, camera) {
       if (t !== time.value) { time.value = t; animate(men); }
       if (!camera) return;

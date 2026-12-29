@@ -142,12 +142,12 @@ const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
 const dirv = (a) => [Math.cos(a), Math.sin(a)];
 
 // Keep an eye off the ground, out of the stands and off the sideline crowd.
-function settle(x, y, z) {
+function settle(x, y, z, clear) {
   if (z < 4) {
     // Low cameras stay inboard of the benches and the photographers.
     x = clamp(x, -1.5, FIELD_W + 1); y = clamp(y, -12, 112);
   } else { x = clamp(x, -10, FIELD_W + 10); y = clamp(y, -20, 120); }
-  z = Math.max(z, floorAt(x, y));
+  z = Math.max(z, floorAt(x, y, clear));
   // Never inside a goal post.
   for (const py of [-10, 110]) if (Math.abs(y - py) < 3.5 && Math.abs(x - MID_X) < 4.5 && z < 16.5) x = MID_X + (x < MID_X ? -4.5 : 4.5);
   return [x, y, z];
@@ -211,7 +211,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
   for (let i = 0; i <= N; i++) {
     const k = i / N, q = subs[i];
     let e = S.eye(k, { x: cx[i], y: cy[i] });
-    e = def.fixed ? e : settle(...e);
+    e = def.fixed ? e : settle(...e, opt.clear);
     E.push(e);
     let ax = q.c[0], ay = q.c[1], az = q.c[2];
     if (S.look) { const d = dirv(line); ax += d[0] * S.look * 4; ay += d[1] * S.look * 4; }
@@ -229,6 +229,16 @@ function bake(tape, A, beat, kind, side, v, opt) {
   }
   const sg = def.sigma;
   const Ex = [0, 1, 2].map((j) => sm(E.map((e) => e[j]), 0.3));
+  // Smoothing can cut a corner: lift the whole shot clear of it.
+  if (opt.clear && !def.fixed) {
+    let lift = 0;
+    for (let i = 0; i <= N; i++) if (Ex[2][i] < 8) lift = Math.max(lift, opt.clear.floorAt(Ex[0][i], Ex[1][i]) - Ex[2][i]);
+    if (lift > 0) for (let i = 0; i <= N; i++) {
+      const k = subs[i].c, d = Math.max(1, Math.hypot(k[0] - Ex[0][i], k[1] - Ex[1][i]));
+      Pt[i] += Math.atan2(Ex[2][i] + lift - k[2], d) - Math.atan2(Ex[2][i] - k[2], d);
+      Ex[2][i] += lift;
+    }
+  }
   const SY = sm(Y, sg), SP = sm(Pt, sg);
   const zs = sg * (beat.type === "wide" ? 1.2 : 0.9) * BAKE;
   let SW = blur(dilate(W, Math.round(zs)), zs * 1.1);
@@ -312,6 +322,15 @@ export function judge(tape, A, shot, beat, opt) {
       }
     }
     if (postBlocks(pose.x, pose.y, pose.z, p.x, p.y, 1.2)) post += w;
+    else if (opt.clear) {
+      // Sideline people and equipment in the way, or crowding the lens.
+      const C = opt.clear;
+      post += w * Math.max(C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 1.4), C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 0.6) * 0.7);
+      if (pose.z < 6) {
+        const far = Math.hypot(p.x - pose.x, p.y - pose.y) * 0.5;
+        for (const q of C.things) if (Math.hypot(q.x - pose.x, q.y - pose.y) < far && pointIn(b, q.x, q.y, q.h * 0.7)) { crowd += w * 0.5; break; }
+      }
+    }
     const toEye = Math.atan2(pose.y - p.y, pose.x - p.x);
     face += w * Math.cos(toEye - p.f);
     if (opt.sun !== null && Math.cos(toEye - opt.sun) < -0.6) back += w;
@@ -346,7 +365,7 @@ function rate(j, beat, kind, prev, opt) {
   s -= (1 - j.vis) * 6 + j.lost * 3;
   s -= j.occ * 3.2 + j.worst * 0.6 + j.hidden * 0.5;
   if (beat.type !== "wide") s -= j.paint * 0.6;
-  s -= Math.min(2, j.crowd) * 1.2 + j.post * 2;
+  s -= Math.min(2, j.crowd) * 1.2 + j.post * 4;
   const want = beat.want || 0.33;
   s -= Math.max(0, Math.log(want / Math.max(0.02, j.size)) - 0.2) * 1.2;
   if (beat.face !== 0) s += clamp(j.face, -1, 1) * 0.18 * (beat.face ?? 1);
@@ -456,6 +475,7 @@ function edits(tape, A, style) {
 //   force    one shot kind for every beat
 //   sun      compass angle the light comes from (null to ignore)
 //   recent   shot kinds shown in earlier replays, for variety
+//   clear    people and equipment around the field (clearance.js)
 //   steady   no handheld drift
 //   aftermath  false ends shots at the whistle. Otherwise `after` counts
 //            seconds past it and `view` draws them as live play, with

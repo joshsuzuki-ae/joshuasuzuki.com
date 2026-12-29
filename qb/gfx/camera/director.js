@@ -228,7 +228,7 @@ export function createDirector(opts = {}) {
     const half = P.catchHalf * (ball.throwaway ? 1.6 : 1);
     const g0 = closeRig(c.x, c.y, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const span = (Math.hypot(g0.px - cur.px, g0.py - cur.py) / (half * 2)) * 0.32 + 0.7;
-    const T = Math.max(clamp(Math.max(P.minMove, Math.min(span, 1.7)), 0, 2.2), left * P.arrive + clamp((ball.apex || 0) - 6, 0, 14) * 0.035);
+    const T = Math.max(clamp(Math.max(P.minMove, Math.min(span, 1.7) * P.ease), 0, 2.2), left * P.arrive * (0.5 + 0.5 * P.ease) + clamp((ball.apex || 0) - 6, 0, 14) * 0.035);
     const ex = c.x + vx * (T - left), ey = c.y + vy * (T - left);
     const g = closeRig(ex, ey, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const pl = plan(g, T, { px: vx, py: vy });

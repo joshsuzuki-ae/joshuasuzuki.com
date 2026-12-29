@@ -171,11 +171,23 @@ export function layout(snap, rnd) {
 
   // ---- the chain crew
   const c = chainSpots(snap);
-  [[c.x, c.back, -1], [c.boxX, c.box, 1], [c.x, c.front, 1]].forEach(([x, y, way], i) => {
-    prop(i === 1 ? `down${c.down}` : "chain", x, y, PI, 2, { keep: true });
-    man(way < 0 ? "k_r" : "k_l", x + CHAINS.behind, y + way * CHAINS.beside, PI, { kind: "chains", n: i * 3 }, { watch: true });
+  // `post` ties each to a stick, so setSnap() can move them along the
+  // sideline. One down box is kept for every down.
+  const c0 = crewSpots(snap);
+  [-1, 1, 1].forEach((way, i) => {
+    const [x, y] = c0[i];
+    if (i === 1) for (let d = 1; d <= 4; d++) prop(`down${d}`, x, y, PI, 2, { keep: true, post: i, down: d, off: d !== c.down });
+    else prop("chain", x, y, PI, 2, { keep: true, post: i });
+    man(way < 0 ? "k_r" : "k_l", x + CHAINS.behind, y + way * CHAINS.beside, PI, { kind: "chains", n: i * 3 }, { watch: true, post: i });
   });
   // The chain lies ten yards back from the front stick.
-  prop("links", c.x, c.front, PI, 2);
-  return { props, people };
+  prop("links", ...c0[2], PI, 2, { post: 2 });
+  return { props, people, crew: c0 };
 }
+
+// Back stick, down box and front stick.
+export function crewSpots(snap) {
+  const c = chainSpots(snap);
+  return [[c.x, c.back], [c.boxX, c.box], [c.x, c.front]];
+}
+export const crewDown = (snap) => chainSpots(snap).down;

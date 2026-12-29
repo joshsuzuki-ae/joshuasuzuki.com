@@ -10,6 +10,7 @@ import { createTurf, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
+import { createClearance } from "../camera/clearance.js";
 import { createPlayers, loadPlayers } from "../anim/players.js";
 
 export { THREE, WEAR };
@@ -29,7 +30,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   const scene = new THREE.Scene();
   const pipe = createPipeline(renderer, { exposure: look.exposure });
   const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
-  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null, worn = wear, ballMesh = null;
+  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null, wearing = wear, ballMesh = null, clear = null, spot = snap;
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (lost) lost(); });
 
   const size = () => {
@@ -44,19 +45,20 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   const ready = (async () => {
     const [assets, loaded, crowdData, sidelineData] = await Promise.all([loadAssets(aniso), loadPlayers(standIn, anim), loadCrowdAssets(), loadSideline()]);
     const light = createLighting(renderer, scene, assets, look);
-    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }, wear: worn });
+    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }, wear: wearing });
     const stadium = createStadium({ light, assets, theme, snap });
     const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
     const sideline = createSideline({ light, theme, snap, loaded: sidelineData });
     const players = createPlayers({ light, theme, loaded, aniso });
     ballMesh = players.group.getObjectByName("football") || null;
     await turf.ready; // the light captured below includes its bounce
-    turf.wear(worn);
+    turf.wear(wearing);
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
     light.follow(CENTER_X, snap.los);
     turf.quality(0);
     light.capture([players.group], [CENTER_X, snap.los]);
+    clear = createClearance(sideline.obstacles());
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
     return parts;
@@ -75,7 +77,19 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       if (w === W && h === H && r === ratio) return;
       W = w; H = h; ratio = r; size();
     },
-    setWear(w) { worn = w; if (parts) parts.turf.wear(w); },
+    // Moves chains, scoreboard and heads to another snap in the same world.
+    setSnap(next) {
+      if (!parts || (next.los === spot.los && next.togo === spot.togo && next.down === spot.down)) return;
+      spot = next;
+      parts.sideline.setSnap(next);
+      parts.stadium.setSnap(next);
+      parts.turf.clearWear();
+      parts.light.bake();
+      clear = createClearance(parts.sideline.obstacles());
+    },
+    // For createReplay(): where the sun is and what stands by the field.
+    get staging() { return { sun: look.yaw, clear }; },
+    setWear(w) { wearing = w; if (parts) parts.turf.wear(w); },
     setQuality(i) { const k = Math.max(0, Math.min(LEVELS.length - 1, i | 0)); if (k !== level) { level = k; size(); } },
     draw(frame, camera) {
       const s = frame.state, now = frame.now || 0;

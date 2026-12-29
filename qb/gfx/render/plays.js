@@ -1,18 +1,41 @@
 // Real Daily snaps for the preview, each played the same way every time.
-// `pick` chooses the throw from the snap's own answer key; "hold" keeps
-// the ball. All of them are shown in the first one's uniforms.
+// `pick` is the receiver thrown to, "best" for the answer key's choice, or
+// "hold" to keep the ball. All of them are shown in the first one's uniforms.
 import { DT, command, step, createSnap, autoThrowType } from "../../js/sim/engine.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { createGame, snapSetup } from "../../js/sim/game.js";
 
 export const PLAYS = [
   { id: "pass", label: "Pass", date: "2027-01-12", book: "reid", pick: "best" },
+  { id: "tackle", label: "Tackle", date: "2027-01-06", book: "reid", pick: "o_Z" },
+  { id: "sack", label: "Sack", date: "2027-01-12", book: "reid", pick: "hold" },
+  { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y" },
+  { id: "pick", label: "Interception", date: "2027-02-04", book: "reid", pick: "o_H" },
 ];
 
 const PHASES = ["live", "air", "yac", "dead"];
 
-export async function loadDay(date) {
-  return (await fetch(new URL(`../../data/first-snaps/${date}.json`, import.meta.url))).json();
+const days = new Map();
+export function loadDay(date) {
+  if (!days.has(date)) {
+    const got = fetch(new URL(`../../data/first-snaps/${date}.json`, import.meta.url)).then((r) => {
+      if (!r.ok) throw new Error(`could not load ${date}: ${r.status}`);
+      return r.json();
+    });
+    got.catch(() => days.delete(date));
+    days.set(date, got);
+  }
+  return days.get(date);
+}
+
+// A finished play in a few words.
+export function outcome(r) {
+  if (!r) return "";
+  const yd = Math.round(r.yards || 0);
+  if (r.kind === "int") return "Intercepted";
+  if (r.kind === "sack") return `Sacked for ${-yd}`;
+  if (r.td) return `Touchdown, ${yd} yards`;
+  return r.kind === "complete" ? `Caught, tackled after ${yd} yards` : "Incomplete";
 }
 
 function choose(a = {}, pick = "best") {

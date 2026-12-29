@@ -8,7 +8,10 @@ const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 async function glb(name) {
   const r = await fetch(url(name));
   if (!r.ok) throw new Error(`could not load ${name}: ${r.status}`);
-  return parseGlb(await r.arrayBuffer());
+  // Stored gzipped; a server may already have unpacked it.
+  const buf = await r.arrayBuffer(), head = new Uint8Array(buf, 0, 2);
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return parseGlb(buf);
+  return parseGlb(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
 async function image(name, srgb = false, aniso = 4) {
@@ -21,13 +24,15 @@ async function image(name, srgb = false, aniso = 4) {
   return t;
 }
 
-// Eight tiling layers, two across.
+// Eight tiling layers, two across. No camera comes close enough to need
+// more than 256 texels a tile.
 function layers(t) {
-  const img = t.image, n = img.width / 2, rows = img.height / n;
+  const img = t.image, k = Math.min(1, 512 / img.width), n = (img.width * k) / 2, rows = img.height / (img.width / 2);
   const cv = document.createElement("canvas");
-  cv.width = img.width; cv.height = img.height;
+  cv.width = img.width * k; cv.height = img.height * k;
   const g = cv.getContext("2d", { willReadFrequently: true });
-  g.drawImage(img, 0, 0);
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, 0, 0, cv.width, cv.height);
   const out = new Uint8Array(n * n * 4 * rows * 2);
   for (let i = 0; i < rows * 2; i++) out.set(g.getImageData((i % 2) * n, (i >> 1) * n, n, n).data, i * n * n * 4);
   const a = new THREE.DataArrayTexture(out, n, n, rows * 2);
@@ -52,13 +57,13 @@ function readProps(g) {
   const props = {};
   for (const node of g.json.nodes) {
     const e = node.extras, { count, attr, index } = g.prim(node.mesh);
-    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2), anim = new Uint8Array(count);
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Uint16Array(count * 2), anim = new Uint8Array(count);
     const s = node.scale[0];
     for (let i = 0; i < count; i++) {
       toModel(attr.POSITION.a, pos, i * 4, s, i * 3, node.translation);
       toModel(attr.NORMAL.a, nor, i * 4, 1 / 127, i * 3);
-      uv[i * 2] = (attr._UV.a[i * 2] / 65535) * 32 - 16;
-      uv[i * 2 + 1] = (attr._UV.a[i * 2 + 1] / 65535) * 32 - 16;
+      uv[i * 2] = attr._UV.a[i * 2]; // -16..16, unpacked in materials.js
+      uv[i * 2 + 1] = attr._UV.a[i * 2 + 1];
       if (attr._ANIM) anim[i] = attr._ANIM.a[i * 4];
     }
     const p = (props[e.prop] ||= { lods: [] });
@@ -145,7 +150,7 @@ function skin(parts, m, joints, f, l) {
 
 export async function loadSideline() {
   const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
-    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
+    glb("props.bin"), glb("people.bin"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
   ]);
   return { ...readProps(props), ...readPeople(people), maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
 }

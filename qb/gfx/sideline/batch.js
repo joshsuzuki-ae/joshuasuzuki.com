@@ -23,6 +23,8 @@ export function createBatch(items, layout, fill, capacity) {
     const done = [];
     it.ranges = it.lods.map((src, l) => {
       if (l && src === it.lods[l - 1]) return (done[l] = done[l - 1]);
+      if (!l) it.first = v;
+      it.last = v + src.count;
       const I = (done[l] = new Uint32Array(src.index.length));
       for (let i = 0; i < I.length; i++) I[i] = v + src.index[i];
       for (let i = 0; i < src.count; i++, v++) {
@@ -68,6 +70,13 @@ export function createBatch(items, layout, fill, capacity) {
   const main = list(g, cap), both = list(fg, FADE_ROOM * 3);
   const api = {
     geometry: g, fading: fg, items, vertices: nv, drawn: 0, faded: 0,
+    // Slides one placed thing along the field.
+    slide(it, dy) {
+      for (let i = it.first; i < it.last; i++) P[i * 3 + 1] += dy;
+      const a = g.attributes.position;
+      a.addUpdateRange(it.first * 3, (it.last - it.first) * 3);
+      a.needsUpdate = true;
+    },
     write() {
       main.t = both.t = 0;
       for (const it of items) {

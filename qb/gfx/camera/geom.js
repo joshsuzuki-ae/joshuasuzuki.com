@@ -199,8 +199,13 @@ export function outsideWall(x, y) {
   const qx = Math.abs(x - MID_X) - (hw - r), qy = Math.abs(y - 50) - (hl - r);
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
-// Lowest height that keeps a margin over the seats.
-export function floorAt(x, y) {
+// Lowest height that keeps a margin over the seats and over `clear`, the
+// sideline's people and equipment (clearance.js).
+export function floorAt(x, y, clear = null) {
+  const z = standFloor(x, y);
+  return clear && z < 8 ? Math.max(z, clear.floorAt(x, y)) : z;
+}
+function standFloor(x, y) {
   const d = outsideWall(x, y);
   if (d < -6) return 0.4;
   if (d < 0) return lerp(0.4, 7, smooth((d + 6) / 6));

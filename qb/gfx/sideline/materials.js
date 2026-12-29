@@ -42,7 +42,7 @@ export function propMaterial(light, maps, pal, time, fade = null) {
     vPars: `attribute vec2 aPal; attribute vec2 aUv; attribute vec4 aSurf; uniform float uTime;
       ${pal.glsl("tPal")}
       varying vec4 vCol; varying vec4 vSurf; varying vec2 vUv; flat varying float vLayer;`,
-    vMain: `int pi = int(aPal.x + 0.5); vCol = tPalAt(pi, 0); vSurf = vec4(tPalAt(pi, 1).rg, aSurf.g, aSurf.b); vUv = aUv; vLayer = floor(aSurf.r * 255.0 + 0.5);`,
+    vMain: `int pi = int(aPal.x + 0.5); vCol = tPalAt(pi, 0); vSurf = vec4(tPalAt(pi, 1).rg, aSurf.g, aSurf.b); vUv = aUv * 32.0 - 16.0; vLayer = floor(aSurf.r * 255.0 + 0.5);`,
     fPars: `uniform sampler2D tDecal; uniform highp sampler2DArray tSurf;
       varying vec4 vCol; varying vec4 vSurf; varying vec2 vUv; flat varying float vLayer;`,
     color: `vec3 sc = vCol.rgb; float sao = vSurf.z;
@@ -99,7 +99,7 @@ export function peopleMaterial(light, maps, pal, rig, faded = false) {
       varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;
       mat2 turnZ(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
       vec3 about(vec3 v, vec3 ax, float a) { float c = cos(a), s = sin(a); return v * c + cross(ax, v) * s; }`,
-    vMain: `vCol = tPalAt(int(aWho.x + 0.5), 0); vAlt = vec4(tPalAt(int(aWho.y + 0.5), 0).rgb, aShade * 1.4167); vUv = aUv;`,
+    vMain: `vCol = tPalAt(int(aWho.x + 0.5), 0); vAlt = vec4(tPalAt(int(aWho.y + 0.5), 0).rgb, aShade * 1.4167); vUv = aUv * 32.0 - 16.0;`,
     fPars: "uniform sampler2D tCloth; varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;",
     // Part of the baked shading darkens the albedo so it holds in the sun.
     color: `vec3 pd = texture2D(tCloth, vUv).rgb;

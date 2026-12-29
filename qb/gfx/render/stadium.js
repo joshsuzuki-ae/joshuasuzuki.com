@@ -203,5 +203,10 @@ export function createStadium({ light, assets, theme, snap }) {
   const rails = new THREE.Mesh(geometry(built.rails), railMaterial(light));
   rails.renderOrder = 5;
   group.add(shell, matte, glass, led, rails);
-  return { group, seats, material: surfaceMaterial(light, assets) };
+  // Redraws the scoreboard for another snap.
+  function setSnap(next) {
+    map.image.getContext("2d").drawImage(signTexture({ theme, snap: next }).image, 0, 0);
+    map.needsUpdate = true;
+  }
+  return { group, seats, material: surfaceMaterial(light, assets), setSnap };
 }

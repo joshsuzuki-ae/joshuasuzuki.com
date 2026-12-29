@@ -28,13 +28,15 @@ const IDLE = 0, GESTURE = 1, CLAP = 2, FOLLOW = 3, POINT = 4;
 
 export function createMotion(men, table, place) {
   const D = table.data;
-  for (const it of men) {
+  const seat = (it) => {
     const f = it.f, [sway, turn, twist = 0, style = IDLE] = f.move;
     it.rig = { sway, turn, twist, style };
     const el = f.el || [0, 0, 0, 0, 0, 0];
     table.set(it.id, ...place(it, ...f.head), 0, ...place(it, 0, 0, 0).slice(0, 2), it.z || 0, 0, ...place(it, ...f.hip), 0, ...place(it, el[0], el[1], el[2]), 0, ...place(it, el[3], el[4], el[5]), 0, cos(it.yaw), sin(it.yaw), 0, 0, 1, -1, 0, 0);
-  }
+  };
+  men.forEach(seat);
   return {
+    seat,
     pose(it, t) {
       const { sway, turn, twist, style } = it.rig, s = it.seed;
       const a = slot(it.id, 0), b = slot(it.id, 1), c = slot(it.id, 2), r = slot(it.id, 3), l = slot(it.id, 4), e = slot(it.id, 5);
