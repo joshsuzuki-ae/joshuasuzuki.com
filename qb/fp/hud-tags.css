@@ -433,7 +433,10 @@ body.fp .fp-stage .fp-marks .fp-tag.hold.lob .fp-tag-fill {
 /* ------------------------------------------------------------ leaders */
 body.fp .fp-stage .fp-marks .fp-tag-lines {
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
   pointer-events: none;
 }
 

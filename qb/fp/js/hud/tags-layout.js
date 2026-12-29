@@ -2,13 +2,15 @@
 // under Node.
 //
 // Every tag has a home just over its man's helmet. Tags take their places in
-// the order they are given (the read order), which never changes with where
-// the men are or whom the quarterback is looking at. A tag whose home is
-// taken steps out of the way in one direction and remembers it: it keeps
-// stepping that way for as long as that works, and comes home only once home
-// has been clearly free for a moment. What is drawn eases toward that place
-// at a capped speed, as an offset from home, so a tag still moves with the
-// picture exactly.
+// the order they came into view (at first the order given, the read order),
+// whoever the quarterback is looking at, so one arriving never shoves those
+// already there. When two are about to meet and the one with precedence is
+// the higher, it gives way, so the stack keeps the order the men had. A tag
+// whose home is taken steps out of the way in one direction and remembers
+// it: it keeps stepping that way for as long as that works, and comes home
+// only once home has been clearly free for a moment. What is drawn eases
+// toward that place at a capped speed, as an offset from home, so a tag
+// still moves with the picture exactly.
 
 export const LAYOUT = Object.freeze({
   gap: 6, // between two tags
@@ -19,9 +21,12 @@ export const LAYOUT = Object.freeze({
   ease: 0.075, // seconds to cover about two thirds of the way
   speed: 420, // most pixels a second a tag's offset changes
   creep: 40, // least pixels a second, so it arrives
+  hurry: 600, // most pixels a second while it still covers another
+  slide: 780, // most pixels a second on the way to or from an edge
   cut: 0.25, // a frame this late starts over in place
-  glide: 28, // furthest a tag changing sides slides in from
   ahead: 0.12, // seconds of approach a tag makes room for
+  lower: 3, // how much lower a tag must be to take precedence
+  cross: 100, // what climbing past another tag costs
 });
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -50,7 +55,7 @@ const TAG = 2;
 
 export function createTagLayout(options = {}) {
   const o = { ...LAYOUT, ...options };
-  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
+  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, order: [], seq: 0, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
 }
 
 export function resetTagLayout(L) {
@@ -127,6 +132,21 @@ function follow(L, T, way, box, stick, early) {
   return false;
 }
 
+// How many tags nearby L.at would climb past, top for bottom.
+function crossing(L, T) {
+  let n = 0;
+  for (let i = L.hud; i < L.n; i++) {
+    const q = L.taken[i];
+    if (q.kind !== TAG) continue;
+    const qx = (q.l + q.r) / 2;
+    const qy = (q.t + q.b) / 2;
+    if (Math.abs(qx - L.at.x) > 80 * L.k || Math.abs(qy - L.at.y) > 130 * L.k) continue;
+    const was = T.cy - q.T.cy;
+    if (Math.abs(was) > 10 * L.k && was * (L.at.y - qy) < 0) n++;
+  }
+  return n;
+}
+
 function costOf(L, T, way) {
   const W = WAYS[way];
   const dx = L.at.x - T.hx;
@@ -136,6 +156,7 @@ function costOf(L, T, way) {
   // stepping over him.
   if (W.dx && L.at.by === TAG) d = Math.max(d, T.hw * 2) + T.hw * 2;
   let c = d * W.k + W.c * L.k;
+  if (T.placed || (T.wasSide && !T.fresh && T.slides)) c += crossing(L, T) * L.o.cross * L.k;
   const px = T.kx;
   const py = T.ky;
   if (T.placed && T.way) {
@@ -290,8 +311,12 @@ function placeOne(L, T, box, dt, fresh) {
   settleOn(L, T, w, L.at.x, L.at.y);
 }
 
+const nearer = (a, b) => a.near - b.near;
+const earlier = (a, b) => a.seq - b.seq;
+
 // The men past one edge, in a column down it in the order given. The column
 // starts at `level` and slides as one to the nearest stretch the HUD leaves.
+// A sticky column above `level` fills upward, the nearest man lowest.
 function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
   const n = list.length;
   if (!n) return;
@@ -337,20 +362,22 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
       return;
     }
   }
+  const upward = sticky && above;
   if (sticky) {
     // Under a thumb a chip that is there stays there; one arriving takes the
     // free place nearest where it left the picture.
+    if (upward) list.sort(nearer);
     const base = L.n;
     let ok = true;
     for (const T of list) {
       T.kept = !T.fresh && T.wasSide === side && T.ey >= top - 0.01 && T.ey <= bottom + 0.01 && !hit(L, x, T.ey, hw, ch, 0, 0);
       if (T.kept) put(T, T.ey);
     }
-    let next = want;
+    let next = upward ? clamp(level, top, bottom) : want;
     for (const T of list) {
       if (T.kept) continue;
       // Arriving later it takes the nearest free place to where it left,
-      // but not down among the tags in view.
+      // but not below the column's foot.
       const from = T.fresh ? next : above ? Math.min(T.cy, level) : T.cy;
       const y = freeInColumn(L, x, clamp(from, top, bottom), hw, ch, top, bottom, above);
       if (y === null) {
@@ -358,7 +385,7 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
         break;
       }
       put(T, y);
-      next = y + pitch;
+      next = upward ? y - pitch : y + pitch;
     }
     if (ok) return;
     L.n = base;
@@ -382,7 +409,7 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
     }
   }
   if (start !== null) {
-    for (let i = 0; i < n; i++) put(list[i], start + i * pitch);
+    for (let i = 0; i < n; i++) put(list[i], start + (upward ? n - 1 - i : i) * pitch);
     return;
   }
   // No one stretch holds them all: one after another around what is there.
@@ -418,16 +445,66 @@ function freeInColumn(L, x, want, hw, hh, top, bottom, up = false) {
 function tagFor(L, id) {
   let T = L.tags.get(id);
   if (!T) {
-    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0 };
+    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false };
     L.tags.set(id, T);
   }
   return T;
 }
 
+const resting = (T) => !T.side && !T.fresh && !T.wasSide && T.way === 0 && !T.hold;
+
+// Put the tags in view in the order they take their places.
+function rank(L, items) {
+  const order = L.order;
+  order.length = 0;
+  for (let i = 0; i < items.length; i++) {
+    const T = L.tags.get(items[i].id);
+    if (!T.side && (T.fresh || T.wasSide)) T.seq = ++L.seq;
+    order.push(T);
+  }
+  order.sort(earlier);
+  const lower = L.o.lower * L.k;
+  for (let j = 1; j < order.length; j++) {
+    const U = order[j];
+    if (!resting(U)) continue;
+    for (let i = 0; i < j; i++) {
+      const A = order[i];
+      if (!resting(A) || U.hy - A.hy <= lower) continue;
+      if (Math.abs(A.hx - U.hx) >= A.hw + U.hw + Math.max(A.hw * 1.6, 60 * L.k) || U.hy - A.hy >= A.hh + U.hh) continue;
+      // U steps in ahead of A; those in between shift down one.
+      let seq = U.seq;
+      for (let n = j; n > i; n--) {
+        const M = order[n - 1];
+        order[n] = M;
+        const was = M.seq;
+        M.seq = seq;
+        seq = was;
+      }
+      U.seq = seq;
+      order[i] = U;
+      break;
+    }
+  }
+  return order;
+}
+
+// Whether a tag drawn at x, y covers another.
+function covers(L, T, x, y) {
+  for (let i = L.hud; i < L.n; i++) {
+    const q = L.taken[i];
+    if (q.T === T) continue;
+    const qx = q.T ? q.T.cx : (q.l + q.r) / 2;
+    const qy = q.T ? q.T.cy : (q.t + q.b) / 2;
+    if (Math.abs(qx - x) < T.hw + (q.r - q.l) / 2 - 2 && Math.abs(qy - y) < T.hh + (q.b - q.t) / 2 - 2) return true;
+  }
+  return false;
+}
+
 // Lay out one frame.
-//   items  [{ id, x, y, w, h, lift, side, hold, glide }] in the order they
-//          take precedence. x, y is the top of the helmet; the tag's bottom
-//          rests `lift` above it. side -1 or 1 puts it in that edge's column.
+//   items  [{ id, x, y, w, h, lift, side, hold, glide, row, near }] in the
+//          order they first take precedence. x, y is the top of the helmet;
+//          the tag's bottom rests `lift` above it. side -1 or 1 puts it in
+//          that edge's column, in `row` or by how near he is to the view.
 //          glide: false lets a tag that changes sides appear in place.
 //   box    { left, top, right, bottom } every tag stays inside.
 //   avoid  rects { left, top, right, bottom } of the HUD.
@@ -476,6 +553,9 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
     T.hh = it.h / 2 + g;
     T.hold = !!it.hold;
     T.row = it.row || 0;
+    T.near = it.near || 0;
+    T.slides = it.glide !== false;
+    T.it = it;
     if (T.side) {
       (T.side < 0 ? left : right).push(T);
       continue;
@@ -495,9 +575,10 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
   const extra = Math.max(0, (opts.edgeGap ?? o.gap) * k - gap) / 2;
   placeColumn(L, left, -1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
   placeColumn(L, right, 1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    const T = L.tags.get(it.id);
+  const order = rank(L, items);
+  for (let i = 0; i < order.length; i++) {
+    const T = order[i];
+    const it = T.it;
     const moved = !T.fresh && T.wasSide !== T.side;
     if (T.side) {
       T.hx = T.gx;
@@ -513,8 +594,8 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
       if ((T.fresh || moved) && !cut) {
         // A tag coming into view appears clear of where the others are drawn.
         const base = L.n;
-        for (let j = i + 1; j < items.length; j++) {
-          const U = L.tags.get(items[j].id);
+        for (let j = i + 1; j < order.length; j++) {
+          const U = order[j];
           if (!U.side && !U.fresh && !U.wasSide) take(L, U.cx - U.hw, U.cy - U.hh, U.cx + U.hw, U.cy + U.hh, TAG, U);
         }
         placeOne(L, T, inner, step, true);
@@ -526,35 +607,31 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
     }
     const tx = T.gx - T.hx;
     const ty = T.gy - T.hy;
-    if (T.fresh || (moved && it.glide === false)) {
+    if (T.fresh || (moved && !T.slides)) {
       T.ox = tx;
       T.oy = ty;
+      T.sliding = false;
     } else {
       // A column's place is fixed on screen, so its offset carries the move.
       if (T.side || moved) {
         T.ox = T.cx - T.hx;
         T.oy = T.cy - T.hy;
       }
-      if (moved) {
-        // Only the last stretch of the way, so it doesn't cross the picture.
-        const ex = T.ox - tx;
-        const ey = T.oy - ty;
-        const d = Math.hypot(ex, ey);
-        const most = o.glide * k;
-        if (d > most) {
-          T.ox = tx + (ex / d) * most;
-          T.oy = ty + (ey / d) * most;
-        }
-      }
+      // To or from an edge it travels the whole way, a little quicker.
+      if (moved) T.sliding = true;
       const ex = tx - T.ox;
       const ey = ty - T.oy;
       const d = Math.hypot(ex, ey);
       if (d > 0) {
-        const most = o.speed * k * step;
-        const by = Math.min(d, most, Math.max(d * (1 - Math.exp(-step / o.ease)), o.creep * k * step));
+        const hurry = !T.sliding && !T.side && d > 2 && covers(L, T, T.hx + T.ox, T.hy + T.oy);
+        const speed = T.sliding ? o.slide : hurry ? o.hurry : o.speed;
+        const ease = T.sliding ? 0.09 : hurry ? 0.04 : o.ease;
+        const creep = T.sliding ? 200 : o.creep;
+        const by = Math.min(d, speed * k * step, Math.max(d * (1 - Math.exp(-step / ease)), creep * k * step));
         T.ox += (ex / d) * by;
         T.oy += (ey / d) * by;
-      }
+        if (by >= d) T.sliding = false;
+      } else T.sliding = false;
     }
     T.placed = true;
     T.cx = clamp(T.hx + T.ox, inner.left + T.hw, Math.max(inner.left + T.hw, inner.right - T.hw));
@@ -619,6 +696,8 @@ export const EDGE = Object.freeze({
   coneBack: 1.08,
   rest: 0.3, // seconds at an edge before coming back near it
   behind: 2.2, // radians: right behind him a man keeps his side
+  cross: 0.3, // seconds on the other side before his cue crosses over
+  close: 1.5, // yards: brushing past the camera he stays at the edge
 });
 
 // Which edge a man is past (-1 left, 1 right, 0 in view), given the edge he
@@ -638,7 +717,7 @@ export function edgeOf(prev, held, pt, off, w, h, seen, inset = 0, cone = true) 
     if (seen) return 0;
     return depth >= EDGE.out && tall >= over && a <= (cone ? EDGE.coneOut : lim) ? 0 : side;
   }
-  const inView = seen || (depth >= EDGE.out && tall >= over / 2 && a <= lim);
+  const inView = seen || (depth >= EDGE.out && tall >= 0 && a <= lim);
   if (inView && depth >= EDGE.back && a <= (cone ? EDGE.coneBack : lim)) return held < EDGE.rest && depth < EDGE.sure ? prev : 0;
   seen = inView;
   if (seen || side === prev || a > EDGE.behind) return prev;

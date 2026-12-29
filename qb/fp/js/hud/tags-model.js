@@ -2,7 +2,7 @@
 // this frame. No DOM here, so it runs under Node; tags.js draws it.
 import { readColor } from "../../../js/render/read-colors.js";
 import { angleDiff, checkdownBack, eligible, inVisionCone } from "../view.js";
-import { besideTag, createTagLayout, edgeOf, layoutTags, resetTagLayout, steady, DIM, LAYOUT } from "./tags-layout.js";
+import { besideTag, createTagLayout, edgeOf, layoutTags, resetTagLayout, steady, DIM, EDGE, LAYOUT } from "./tags-layout.js";
 
 // Sizes in unscaled pixels. A chip is a cell for the read number and a cell
 // for the letter; at an edge a chevron joins them.
@@ -191,14 +191,14 @@ export function createBoard() {
 function manFor(B, id) {
   let m = B.men.get(id);
   if (!m) {
-    m = { id, kind: "chip", label: "", readTag: "", color: "", text: "", x: 0, y: 0, w: 0, h: 0, lift: 0, side: 0, held: 1, hold: false, lob: false, on: false, far: false, dim: {}, tucked: false, glide: false, cue: false, seen: -9, cx: 0, cy: 0, gx: 0, gy: 0, pt: null, at: null, word: "", cls: "" };
+    m = { id, kind: "chip", label: "", readTag: "", color: "", text: "", x: 0, y: 0, w: 0, h: 0, lift: 0, side: 0, held: 1, hold: false, lob: false, on: false, far: false, dim: {}, tucked: false, glide: false, row: 0, near: 0, cross: 0, cue: false, seen: -9, cx: 0, cy: 0, gx: 0, gy: 0, pt: null, at: null, word: "", cls: "" };
     B.men.set(id, m);
   }
   return m;
 }
 
 // Start a frame. f: { s, players, screen, cam, w, h, now, sky, touch, scale,
-// clear, avoid, aim, hold, pill, canPass, huddle, tele, cut, measure }.
+// clear, avoid, aim, hold, pill, canPass, huddle, tele, measure }.
 export function beginFrame(B, f) {
   const key = `${f.sky ? 1 : 0}${f.touch ? 1 : 0}|${f.w}|${f.h}|${f.tele ? 1 : 0}`;
   const of = f.of || f.s;
@@ -213,7 +213,7 @@ export function beginFrame(B, f) {
     B.tuckAt = -1;
     B.promptWas = -1;
   }
-  B.dt = B.at < 0 || f.cut ? Infinity : Math.max(0, (f.now - B.at) / 1000);
+  B.dt = B.at < 0 ? Infinity : Math.max(0, (f.now - B.at) / 1000);
   B.at = f.now;
   B.frame++;
   B.f = f;
@@ -236,13 +236,27 @@ export function crownOf(B, id) {
 function sideFor(B, m, at, pt, seen) {
   const f = B.f;
   if (f.sky) return 0;
-  const off = angleDiff(f.cam.yaw, Math.atan2(at.head[1] - f.cam.y, at.head[0] - f.cam.x));
+  const dx = at.head[0] - f.cam.x;
+  const dy = at.head[1] - f.cam.y;
+  const off = angleDiff(f.cam.yaw, Math.atan2(dy, dx));
+  m.near = Math.abs(off);
   const known = m.seen === B.frame - 1;
   const inset = f.touch ? Math.max(0, (f.clear ? f.clear.left : 0) - 6) : 0;
   let verdict = seen;
   if (f.touch) verdict = undefined;
   else if (verdict === undefined) verdict = inVisionCone(f.cam.yaw, f.cam.x, f.cam.y, at.head[0], at.head[1], pt, f.w, f.h);
   let side = edgeOf(known ? m.side : 0, known ? m.held : 1, pt, off, f.w, f.h, verdict, inset, !f.touch);
+  if (known && m.side && side !== m.side) {
+    if (side) {
+      // Over to the other edge only once he has stayed on that side.
+      m.cross += stepOf(B);
+      if (m.cross < EDGE.cross) side = m.side;
+      else m.cross = 0;
+    } else {
+      m.cross = 0;
+      if (Math.hypot(dx, dy) < EDGE.close) side = m.side;
+    }
+  } else m.cross = 0;
   // A chip under a thumb stays where the thumb is.
   if (known && f.touch && f.hold && f.hold.id === m.id) side = m.side;
   m.held = known && side === m.side ? m.held + Math.min(B.dt, 1) : 0;
@@ -337,7 +351,7 @@ function addWord(B, id, kind, cls, text, color, x, y, label = "", word = "", sid
   m.h = h * k;
   m.lift = z.lift * k;
   m.hold = m.lob = m.on = m.far = m.tucked = m.cue = false;
-  m.glide = !!f.touch;
+  m.glide = !!f.touch || kind === "thrown";
   B.items.push(m);
   return m;
 }
@@ -396,8 +410,9 @@ export function endFrame(B) {
     // Level with a man far downfield, whose helmet is about as high as his own eyes.
     const far = f.screen(f.cam.x + Math.cos(f.cam.yaw) * 30, f.cam.y + Math.sin(f.cam.yaw) * 30, f.cam.z);
     const level = (far ? far.y : f.h / 2) - (z.lift + z.h / 2) * k;
-    // Cues wait in the open above the row the tags are in.
-    o.level = level - (z.h + z.gap) * (f.touch ? 1.3 : 2.6) * k;
+    // Cues wait in the open above the row the tags are in. A thumb's chips
+    // stack up from that row, so they have a short way in and out.
+    o.level = f.touch ? level : level - (z.h + z.gap) * 2.6 * k;
   } else o.level = f.h / 2;
   layoutTags(B.L, B.items, B.box, f.avoid, B.dt, o);
   const held = f.hold && B.items.find((m) => m.kind === "chip" && m.hold);
