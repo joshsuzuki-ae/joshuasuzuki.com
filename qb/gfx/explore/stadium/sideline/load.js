@@ -1,0 +1,127 @@
+// Fetches and decodes the sideline's models and textures. Everything comes
+// back in model space: x forward, y left, z up, in yards.
+import { THREE } from "../../../render/shared.js";
+import { parseGlb } from "./glb.js";
+
+const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
+
+async function glb(name) {
+  const r = await fetch(url(name));
+  if (!r.ok) throw new Error(`could not load ${name}: ${r.status}`);
+  return parseGlb(await r.arrayBuffer());
+}
+
+async function image(name, srgb = false, aniso = 4) {
+  const t = await new THREE.TextureLoader().loadAsync(url(name)).catch(() => {
+    throw new Error(`could not load ${name}`);
+  });
+  t.flipY = false;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = aniso;
+  return t;
+}
+
+// Eight tiling layers, two across.
+function layers(t) {
+  const img = t.image, n = img.width / 2, rows = img.height / n;
+  const cv = document.createElement("canvas");
+  cv.width = img.width; cv.height = img.height;
+  const g = cv.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const out = new Uint8Array(n * n * 4 * rows * 2);
+  for (let i = 0; i < rows * 2; i++) out.set(g.getImageData((i % 2) * n, (i >> 1) * n, n, n).data, i * n * n * 4);
+  const a = new THREE.DataArrayTexture(out, n, n, rows * 2);
+  a.wrapS = a.wrapT = THREE.RepeatWrapping;
+  a.magFilter = THREE.LinearFilter;
+  a.minFilter = THREE.LinearMipmapLinearFilter;
+  a.generateMipmaps = true;
+  a.anisotropy = 4;
+  a.needsUpdate = true;
+  t.dispose();
+  return a;
+}
+
+// glTF (x left, y up, z forward) into model space.
+function toModel(src, dst, i, s, o, t = [0, 0, 0]) {
+  dst[o] = src[i + 2] * s + t[2];
+  dst[o + 1] = src[i] * s + t[0];
+  dst[o + 2] = src[i + 1] * s + t[1];
+}
+
+function readProps(g) {
+  const props = {};
+  for (const node of g.json.nodes) {
+    const e = node.extras, { count, attr, index } = g.prim(node.mesh);
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2), anim = new Uint8Array(count);
+    const s = node.scale[0];
+    for (let i = 0; i < count; i++) {
+      toModel(attr.POSITION.a, pos, i * 4, s, i * 3, node.translation);
+      toModel(attr.NORMAL.a, nor, i * 4, 1 / 127, i * 3);
+      uv[i * 2] = (attr._UV.a[i * 2] / 65535) * 32 - 16;
+      uv[i * 2 + 1] = (attr._UV.a[i * 2 + 1] / 65535) * 32 - 16;
+      if (attr._ANIM) anim[i] = attr._ANIM.a[i * 4];
+    }
+    const p = (props[e.prop] ||= { lods: [] });
+    p.lods[e.lod] = { count, pos, nor, uv, surf: attr._SURF.a, anim, index };
+    if (e.box) { p.box = e.box; p.shadow = e.shadow || null; }
+  }
+  for (const p of Object.values(props)) while (p.lods.length < 3) p.lods.push(p.lods[p.lods.length - 1]);
+  return { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
+}
+
+function readPeople(g) {
+  const e = g.json.scenes[0].extras, raw = g.read(e.poses).a;
+  const parts = e.parts.map((ms) => ms.map((m) => {
+    const { count, attr, index } = g.prim(m);
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      toModel(attr.POSITION.a, pos, i * 4, e.unit, i * 3);
+      toModel(attr.NORMAL.a, nor, i * 4, 1 / 127, i * 3);
+    }
+    return { count, pos, nor, uv: attr.TEXCOORD_0.a, surf: attr._SURF.a, joints: attr.JOINTS_0.a, weights: attr.WEIGHTS_0.a, index };
+  }));
+  // Row-major 3x4 matrices, re-expressed in model space.
+  const perm = [2, 0, 1], mats = new Float32Array(raw.length);
+  for (let o = 0; o < raw.length; o += 12) for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) mats[o + r * 4 + c] = raw[o + perm[r] * 4 + perm[c]];
+    mats[o + r * 4 + 3] = raw[o + perm[r] * 4 + 3];
+  }
+  const byName = {}, cache = new Map();
+  for (const [name, f] of Object.entries(e.figs)) {
+    byName[name] = { ...f, name, lod: (l) => cache.get(name + l) || cache.set(name + l, skin(parts, mats, f, l)).get(name + l), tris: [0, 1, 2].map((l) => f.m.reduce((s, m) => s + parts[m][l].index.length / 3, 0)) };
+  }
+  return { figs: byName, slots: g.json.materials[0].extras.slots };
+}
+
+function skin(parts, m, f, l) {
+  const list = f.m.map((i) => parts[i][l]);
+  const count = list.reduce((s, p) => s + p.count, 0), ni = list.reduce((s, p) => s + p.index.length, 0);
+  const out = { count, pos: new Float32Array(count * 3), nor: new Float32Array(count * 3), uv: new Uint16Array(count * 2), surf: new Uint8Array(count * 4), index: new Uint32Array(ni) };
+  let v = 0, t = 0;
+  for (const p of list) {
+    for (let i = 0; i < p.count; i++) {
+      const x = p.pos[i * 3], y = p.pos[i * 3 + 1], z = p.pos[i * 3 + 2], a = p.nor[i * 3], b = p.nor[i * 3 + 1], c = p.nor[i * 3 + 2], d = (v + i) * 3;
+      for (let j = i * 4; j < i * 4 + 4; j++) {
+        const w = p.weights[j] / 255;
+        if (!w) continue;
+        for (let r = 0; r < 3; r++) {
+          const o = (f.b + p.joints[j]) * 12 + r * 4;
+          out.pos[d + r] += w * (m[o] * x + m[o + 1] * y + m[o + 2] * z + m[o + 3]);
+          out.nor[d + r] += w * (m[o] * a + m[o + 1] * b + m[o + 2] * c);
+        }
+      }
+    }
+    out.uv.set(p.uv.subarray(0, p.count * 2), v * 2);
+    out.surf.set(p.surf.subarray(0, p.count * 4), v * 4);
+    for (let i = 0; i < p.index.length; i++) out.index[t++] = p.index[i] + v;
+    v += p.count;
+  }
+  return out;
+}
+
+export async function loadSideline() {
+  const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
+    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
+  ]);
+  return { ...readProps(props), ...readPeople(people), maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
+}
