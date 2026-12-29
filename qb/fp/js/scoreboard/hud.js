@@ -130,7 +130,8 @@ export function createWatch() {
 
 // Fits the score bug beside the play clock and the menu: as it is, then
 // tighter, then on two rows. The room for the play clock is kept while it
-// is away, so the fit holds through a whole play.
+// is away, so the fit holds through a whole play. A short window starts
+// tight, to leave the middle of the picture open.
 export function createFitter({ bar, bug, clock }) {
   let clockRoom = 0, seen = "";
   const set = (k) => { if (k) bug.setAttribute("data-fit", k); else bug.removeAttribute("data-fit"); };
@@ -143,10 +144,12 @@ export function createFitter({ bar, bug, clock }) {
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
     const inner = parseFloat(getComputedStyle(right).columnGap) || 0;
     const room = Math.floor(bar.clientWidth - right.offsetWidth - (own || !clockRoom ? 0 : clockRoom + inner) - gap);
-    const sig = `${room}|${[...bug.children].map((c) => c.textContent.length).join()}`;
+    const short = bar.ownerDocument && bar.ownerDocument.documentElement.clientHeight <= 520;
+    const sig = `${room}|${short}|${[...bug.children].map((c) => c.textContent.length).join()}`;
     if (!force && sig === seen) return;
     seen = sig;
     const steps = bug.querySelector(".sit-team") ? ["", "tight", "rows"] : ["", "tight"];
+    if (short) steps.shift();
     for (const k of steps) {
       set(k);
       if (k === "rows") bug.style.setProperty("--sb-room", `${room}px`);

@@ -447,6 +447,10 @@ test("the score bug tightens, then takes two rows, and holds its fit through a p
   assert.equal(bug.style.getPropertyValue("--sb-room"), "286px");
   patch(bug, [h("span", { class: "dd", text: "1st & 10" })]);
   assert.equal(at(400), "tight", "the Daily's three cells stay on one row");
+  bar.ownerDocument = { documentElement: { clientHeight: 390 } };
+  assert.equal(at(1000), "tight", "a short window starts tight");
+  bar.ownerDocument.documentElement.clientHeight = 720;
+  assert.equal(at(1000), "");
 });
 
 // ------------------------------------------------------------ sideline

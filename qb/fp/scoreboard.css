@@ -24,7 +24,7 @@
 .fp .fp-topbar .scorebug,
 .fp .fp-topbar .clockbug {
   --sb-face: "Scoreboard Figures", var(--ds-font-display);
-  --sb-pad: 12px;
+  --sb-pad: 11px;
   height: var(--ds-control-sm);
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius);
@@ -66,7 +66,7 @@
 
 .fp .fp-topbar .scorebug > .team {
   gap: 6px;
-  padding: 0 12px;
+  padding: 0 11px;
   font-size: var(--ds-text-sm);
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -347,6 +347,20 @@
   min-width: 0;
 }
 
+@media (max-height: 520px) and (min-width: 640px) {
+  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"] {
+    min-width: calc(3.7em + 16px);
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+    min-width: calc(2.96em + 2 * var(--sb-pad));
+  }
+
+  .fp .fp-stage:not(.is-situation) .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+    min-width: calc(3.4em + 2 * var(--sb-pad));
+  }
+}
+
 .fp .fp-topbar:has(.scorebug[data-fit="rows"]) {
   align-items: flex-start;
 }
@@ -461,8 +475,8 @@
   text-wrap: balance;
 }
 
-.fp .fp-stage > .fp-sideline-card p + p {
-  font-size: var(--ds-text-sm);
+/* The last line is where things stand now. */
+.fp .fp-stage > .fp-sideline-card p:not(:last-child) {
   font-weight: var(--ds-weight-body);
   color: var(--ds-text-muted);
 }
