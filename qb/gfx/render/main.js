@@ -1,7 +1,7 @@
 // Preview page: a few real snaps through the new renderer, with an instant
 // replay after notable plays.
 //   play=pass|tackle|sack|deep|pick   cam=game|eyes   renderer=old
-//   wear=lush|light|worn|<0..1.5>   quality=0..2   ui=0   stats   vision
+//   wear=lush|light|worn|<0..1.5>   quality=0..2 (fixed)   ui=0   stats   vision
 //   loop (repeat one snap without replays)   replay (open on the replay)
 //   manual (frames advance only through window.gfx)
 import { DT } from "../../js/sim/engine.js";
@@ -12,6 +12,7 @@ import { createWorld as createOldWorld } from "../../js/gameday/world.js";
 import { whoFalls } from "../../js/gameday/motion.js";
 import { flightScale } from "../../fp/js/view.js";
 import { createDirector, createReplay, applyPose, createInterpolator } from "../camera/index.js";
+import { createStepDown } from "./quality.js";
 import { createWorld, WEAR } from "./world.js";
 import { createEyeCamera, createClock } from "./cameras.js";
 import { PLAYS, loadDay, createPlay, outcome } from "./plays.js";
@@ -40,7 +41,11 @@ const eyeCam = createEyeCamera();
 eyeCam.look.yaw = Number(q.get("yaw") || 0);
 eyeCam.look.pitch = Number(q.get("pitch") || 0);
 
+// Lowers quality between snaps unless it was pinned or is being measured.
+const pacer = manual || benched || q.has("quality") || q.has("replay") ? null : createStepDown();
+
 function restart() {
+  if (pacer && pacer.settle()) views.new.world.setQuality(pacer.level);
   d = createPlay(day, PLAYS[index]);
   s = d.state;
   director = createDirector(); interp = createInterpolator();
@@ -58,8 +63,7 @@ async function mount(kind) {
   if (views.new || views.old) { c = document.createElement("canvas"); c.hidden = true; $("canvas").before(c); }
   listen(c);
   const w = kind === "old" ? createOldWorld(c) : createWorld(c, { theme, snap: d.scenario, preserve: manual, wear });
-  // Quality is fixed for the session: nothing here switches it by itself.
-  w.setQuality(kind === "old" ? 0 : Number(q.get("quality") || 0));
+  w.setQuality(kind === "old" ? 0 : pacer ? pacer.level : Number(q.get("quality") || 0));
   const cam = w.camera({ near: 0.06 });
   if (kind === "new") await w.ready;
   else {
@@ -325,6 +329,7 @@ if (!manual) {
   };
   const loop = (t) => {
     requestAnimationFrame(loop);
+    if (pacer && !paused && !swapping && !moving && !rp && view.kind === "new" && s.phase !== "presnap" && !d.over) pacer.frame(t - prev);
     const ms = Math.min(100, Math.max(0, t - prev));
     prev = t;
     avg += (ms - avg) * 0.05;
