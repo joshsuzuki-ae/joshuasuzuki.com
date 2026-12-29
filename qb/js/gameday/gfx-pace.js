@@ -2,14 +2,18 @@
 // verdict a snap. Levels change only between snaps. Any game that hosts
 // the renderer can use it; nothing here runs until it is called.
 //
+// The target is 60 fps on every screen: a 120 Hz screen that shows 70 to
+// 110 frames a second keeps its level.
+//
 // A rate that a step down does not improve and that may be a capped
 // display is accepted. When the lowest level misses 60 fps over several
-// snaps, `onTooSlow` hears of it once. Below about 28 fps that takes two
-// snaps: the first goes straight to the lowest level and the second,
-// still that slow, decides.
+// snaps in a row, `onTooSlow` hears of it once. Below about 28 fps the
+// first snap goes straight to the lowest level, and the third such snap in
+// a row decides, once enough play has been seen at the lowest level. Two
+// slow snaps never decide.
 
 export const NEXT_LEVELS = 3;
-const PACE = { target: 1000 / 60, slow: 1.15, crawl: 36, least: 1200, give: 3, gain: 0.92, patience: 6, most: 40, warm: 600, hitch: 2.5, few: 0.03 };
+const PACE = { target: 1000 / 60, slow: 1.15, crawl: 36, least: 1200, give: 4, giveMs: 10000, crawls: 3, crawlMs: 5000, gain: 0.92, patience: 6, most: 40, warm: 600, hitch: 2.5, few: 0.03, trust: 5 };
 
 // The mean gap with a few lone hitches counted as ordinary frames, so
 // that they do not tip a verdict. Frequent long frames all count.
@@ -23,13 +27,16 @@ function typical(gaps, sum) {
 
 //   lowest   the cheapest level
 //   climb    false never tries a dearer level again
+//   past     what this device remembers (createGate().past): after an
+//            earlier fall the pacer starts at the lowest level, and tells
+//            it when the pace has held
 // createNextPacer() returns { level, enabled, cap, mean, changes, spent,
 // tick(ms, live), clear() }. tick() takes each frame's gap and whether a
 // play is running, and returns true when the level changed.
-export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVELS - 1, climb = true, onTooSlow = null } = {}) {
-  let seen = [], sum = 0, skip = 0, skipped = 0, stalls = 0, trial = null, strikes = 0, crawls = 0, calm = 0, patience = PACE.patience, raised = -1, snaps = 0;
+export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVELS - 1, climb = true, onTooSlow = null, past = null } = {}) {
+  let seen = [], sum = 0, skip = 0, skipped = 0, stalls = 0, trial = null, strikes = 0, struck = 0, crawls = 0, crawled = 0, calm = 0, held = 0, patience = PACE.patience, raised = -1, snaps = 0;
   const p = {
-    level: start,
+    level: past && enabled && past.retry ? lowest : start,
     enabled,
     cap: 0,
     mean: PACE.target,
@@ -50,16 +57,16 @@ export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVEL
       }
       skip = skipped = 0;
       if (sum < PACE.least || (seen.length < 12 && sum < 2 * PACE.least)) return false;
-      const mean = (p.mean = typical(seen, sum));
+      const mean = (p.mean = typical(seen, sum)), span = sum;
       seen = [];
       sum = 0;
-      return settle(mean);
+      return settle(mean, span);
     },
     // Drops what was measured, as when the renderer changes.
-    clear() { seen = []; sum = skip = skipped = crawls = 0; trial = null; },
+    clear() { seen = []; sum = skip = skipped = crawls = crawled = 0; trial = null; },
   };
-  const go = (level) => { p.level = level; p.changes++; calm = strikes = 0; return true; };
-  function settle(mean) {
+  const go = (level) => { p.level = level; p.changes++; calm = strikes = struck = crawled = 0; return true; };
+  function settle(mean, span) {
     snaps++;
     if (p.cap && mean < p.cap * 0.8) p.cap = 0;
     if (trial) {
@@ -74,10 +81,12 @@ export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVEL
     }
     const budget = Math.max(PACE.target, p.cap);
     crawls = mean > PACE.crawl ? crawls + 1 : 0;
-    if (crawls && p.level < lowest) return go(lowest);
+    if (crawls && p.level < lowest) { held = 0; return go(lowest); }
+    crawled = crawls ? crawled + span : 0;
     if (mean > budget * PACE.slow) {
-      calm = 0;
+      calm = held = 0;
       strikes++;
+      struck += span;
       if (p.level < lowest) {
         const soon = raised >= 0 && snaps - raised <= 3;
         if (strikes < 2 && !soon) return false;
@@ -85,10 +94,12 @@ export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVEL
         trial = { from: p.level, mean };
         return go(p.level + 1);
       }
-      if ((strikes >= PACE.give || crawls >= 2) && !p.spent) { p.spent = true; if (onTooSlow) onTooSlow(mean); }
+      const over = (strikes >= PACE.give && struck >= PACE.giveMs) || (crawls >= PACE.crawls && crawled >= PACE.crawlMs);
+      if (over && !p.spent) { p.spent = true; if (onTooSlow) onTooSlow(mean); }
       return false;
     }
-    strikes = 0;
+    strikes = struck = 0;
+    if (past && !p.spent && ++held === PACE.trust) past.held();
     calm = mean < budget * 1.06 ? calm + 1 : 0;
     if (climb && p.level > 0 && calm >= patience) { raised = snaps; return go(p.level - 1); }
     return false;

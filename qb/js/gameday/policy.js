@@ -47,27 +47,56 @@ export function gfxLook(theme, looks = GFX_LOOKS) {
   return Object.hasOwn(looks, key) ? looks[key] : null;
 }
 
-// Whether ?gfx= asks for the new renderer at all.
-export const gfxAsked = (flag) => flag === "new" || flag === "force";
+// Whether games draw with the new renderer when the page has no ?gfx=.
+// This one switch covers every game that can use it. ?gfx=new always asks
+// for it and ?gfx=old always keeps today's.
+export const GFX_DEFAULT = false;
 
-export const GFX_MIN_SIDE = 600; // CSS pixels on the window's shorter side
+// Whether a page with this ?gfx= value (null without one) asks for the new
+// renderer at all. Any other value keeps today's.
+export const gfxAsked = (flag, byDefault = GFX_DEFAULT) => flag === "new" || flag === "force" || (flag == null && !!byDefault);
+
+export const GFX_MIN_SIDE = 600; // CSS pixels on the shorter side
 export const GFX_LOW_MEMORY = 4; // GB, as navigator.deviceMemory gives it
+const WIDE = { long: 1000, short: 400 }; // a window on a larger screen
+
+// The side chooseRenderer() judges, from the window's and the screen's
+// [width, height] in CSS pixels. It keeps phones out. A short or narrow
+// window on a larger screen counts as that screen while its longer side is
+// a desktop's. Infinity when neither size is known.
+export function gfxSide(win = [], screen = []) {
+  const sides = ([w, h]) => (w > 0 && h > 0 ? [Math.min(w, h), Math.max(w, h)] : null);
+  const a = sides(win), b = sides(screen);
+  if (!a) return b ? b[0] : Infinity;
+  if (a[0] >= GFX_MIN_SIDE || !b || b[0] < GFX_MIN_SIDE) return a[0];
+  return a[1] >= WIDE.long && a[0] >= WIDE.short ? b[0] : a[0];
+}
+
+// How long the new renderer rests on a device after proving too slow there
+// once, twice and three or more times. A fall older than GFX_FORGET_MS no
+// longer counts.
+const DAY_MS = 24 * 3600 * 1000;
+export const GFX_REST_MS = [DAY_MS, 4 * DAY_MS, RETRY_MS];
+export const GFX_FORGET_MS = 30 * DAY_MS;
+export const gfxRest = (falls) => (falls > 0 ? GFX_REST_MS[Math.min(GFX_REST_MS.length, Math.floor(falls) || 1) - 1] : RETRY_MS);
 
 // Which 3D renderer draws one game: "new" or "current", with a reason and,
 // for "new", the look's name. Ask once per game.
 //   flag        the page's ?gfx= value: "new", "force" (skips the rules
-//               about the device) or anything else
+//               about the device), "old", or null for GFX_DEFAULT
+//   byDefault   stands in for GFX_DEFAULT
 //   theme       from resolveTheme()
 //   quality     the game's quality setting
-//   side        the window's shorter side in CSS pixels
+//   side        the shorter side in CSS pixels (gfxSide())
 //   memory      navigator.deviceMemory, undefined where not given
 //   webgl, hardware3d   as for chooseLook()
 //   halfFloat   the GPU can draw into half-float targets
 //   fellAt      when the new renderer last proved too slow here, or 0
-export function chooseRenderer({ flag = null, theme = null, quality = "auto", side = Infinity, memory, webgl = true, hardware3d = true, halfFloat = true, fellAt = 0, now = Date.now(), looks = GFX_LOOKS } = {}) {
+//   falls       how many times it has; without it the rest is RETRY_MS
+export function chooseRenderer({ flag = null, byDefault = GFX_DEFAULT, theme = null, quality = "auto", side = Infinity, memory, webgl = true, hardware3d = true, halfFloat = true, fellAt = 0, falls = 0, now = Date.now(), looks = GFX_LOOKS } = {}) {
   const current = (reason) => ({ renderer: "current", look: null, reason });
   if (flag === "old") return current("off");
-  if (!gfxAsked(flag)) return current("no-flag");
+  if (!gfxAsked(flag, byDefault)) return current("no-flag");
   const look = gfxLook(theme, looks);
   if (!look) return current("no-look");
   if (!webgl) return current("no-webgl");
@@ -77,8 +106,8 @@ export function chooseRenderer({ flag = null, theme = null, quality = "auto", si
   if (side < GFX_MIN_SIDE) return current("small-screen");
   if (memory > 0 && memory <= GFX_LOW_MEMORY) return current("low-memory");
   if (!halfFloat) return current("no-half-float");
-  if (fellAt && now - fellAt < RETRY_MS) return current("too-slow-before");
-  return { renderer: "new", look, reason: "flag" };
+  if (fellAt && now - fellAt < gfxRest(falls)) return current("too-slow-before");
+  return { renderer: "new", look, reason: flag == null ? "default" : "flag" };
 }
 
 // A WebGL renderer name that means the CPU is drawing the picture.
