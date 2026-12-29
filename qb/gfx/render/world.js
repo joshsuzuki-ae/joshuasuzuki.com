@@ -169,9 +169,9 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     if (look.setup) look = { ...look, ...(await look.setup({ renderer, scene, settings: pipe.settings, theme: t, loaded: own, aniso, options })) };
     const sky = look.skyMap && look.skyMap.url ? await skyFor(String(look.skyMap.url)) : assets.sky;
+    await prepareStadium(t);
     progressed();
     if (!alive()) return null;
-    await prepareStadium(t);
     const lit = { ...assets, sky };
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();

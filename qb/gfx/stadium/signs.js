@@ -99,20 +99,20 @@ function paint(cv, theme, look = {}) {
   });
 
   // Wall padding, four cushions to a panel. Kept dark so players read.
-  const padBase = look.pad || tint(P, INK, 0.62), padAlt = tint(P, INK, 0.3);
+  const padBase = look.pad || tint(P, INK, 0.84), padAlt = tint(P, INK, 0.5), padHot = tint(P, INK, 0.12);
   each("pad", (w, h, i) => {
     fill(padBase, 0, 0, w, h);
-    const soft = tint(hi, padBase, 0.25);
+    const soft = tint(hi, padBase, 0.12);
     if (i === 1) { fill(padAlt, 0, 0, w, h); text(home, w / 2, h / 2, 66, tint(onColor(padAlt), padAlt, 0.15), { font: italic, max: 440, track: 2 }); fill(soft, 0, h - 10, w, 6); }
     else if (i === 2) for (const [y, t] of [[14, 6], [26, 3], [67, 3], [76, 6]]) fill(soft, 0, y, w, t);
     else if (i === 3 || i === 6) { const [bg, fg, name, font] = ads[i === 3 ? 4 : 5]; fill(tint(bg, "#333", 0.3), 136, 20, 240, 56); text(name, w / 2, 48, 40, tint(fg, "#777", 0.15), { font, max: 220 }); }
-    else if (i === 4) for (let j = 0; j < 7; j++) chev(40 + j * 64, h / 2, 28, j % 2 ? soft : padAlt);
+    else if (i === 4) for (let j = 0; j < 7; j++) chev(40 + j * 64, h / 2, 30, j % 3 === 1 ? soft : padHot);
     else if (i === 5) text("FOOTBALL", w / 2, h / 2, 44, "rgba(255,255,255,0.7)", { font: light, track: 22, max: 460 });
-    else if (i === 7) { fill(padAlt, 0, 30, w, 36); fill(soft, 0, 26, w, 3); fill(soft, 0, 67, w, 3); }
-    for (let x = 0; x < w; x += 128) {
-      const l = g.createLinearGradient(x, 0, x + 128, 0);
+    else if (i === 7) { fill(tint(P, INK, 0.25), 0, 30, w, 36); fill(soft, 0, 26, w, 3); fill(soft, 0, 67, w, 3); }
+    for (let x = 0; x < w; x += 64) {
+      const l = g.createLinearGradient(x, 0, x + 64, 0);
       l.addColorStop(0, "rgba(0,0,0,0.5)"); l.addColorStop(0.07, "rgba(255,255,255,0.06)"); l.addColorStop(0.5, "rgba(255,255,255,0.02)"); l.addColorStop(0.93, "rgba(0,0,0,0.1)"); l.addColorStop(1, "rgba(0,0,0,0.55)");
-      fill(l, x, 0, 128, h); fill("rgba(0,0,0,0.6)", x, 0, 2, h);
+      fill(l, x, 0, 64, h); fill("rgba(0,0,0,0.6)", x, 0, 2, h);
     }
     grad(0, 0, w, 14, "rgba(0,0,0,0.45)", "rgba(0,0,0,0)"); grad(0, h - 26, w, 26, "rgba(0,0,0,0)", "rgba(10,8,4,0.5)");
   });

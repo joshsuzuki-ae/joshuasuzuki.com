@@ -16,6 +16,7 @@ export const hold = (c, lo = 0.03, hi = 0.3) => { const l = Math.max(luma(c), 1e
 // Starts a list of recipes for one build.
 export function openDyes() { book = [null]; return book; }
 export function closeDyes() { book = null; }
+export function useDyes(b) { book = b; }
 
 // A color from the team's colors: fn(home, second, bright).
 export function dye(fn) {

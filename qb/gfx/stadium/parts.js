@@ -316,7 +316,7 @@ export function createSite(pal, seed = 1) {
         const k = s.w / (padH * aspect("pad")), end = s.leg === 2 || s.leg === 6;
         let i = order[padI++ % order.length];
         if (end && s.n > 1) i = s.k === 0 ? 1 : s.k === 1 ? 4 : 2;
-        arc(signs, s.a, s.b, 0, 0, padH, k < 0.7 ? signUV("pad", 0, 0, k) : signUV("pad", i), ex(M.print, led ? 0.25 : 0.08));
+        arc(signs, s.a, s.b, 0, 0, padH, k < 0.7 ? signUV("pad", 0, 0, k) : signUV("pad", i), ex(M.print, led ? 0.25 : 0.04));
       }
     }
   }
@@ -325,11 +325,13 @@ export function createSite(pal, seed = 1) {
   // A players' tunnel cut through the front rows at t.
   function tunnel(Tr, c, { hw = 4.6, style = "arch", label = SIGN.home, body = P.concL, trim = P.trim, ring = trim, glowC = [1, 0.9, 0.75], dF = 3.4, top = 8.4 } = {}) {
     const rows = Math.max(6, Math.round((top - 0.6 - Tr.z0) / Tr.rise) + 1);
+    // The roof never lies level with the row behind it.
+    if (Math.abs(top - Tr.z(rows)) < 0.15) top = Tr.z(rows) + 0.15;
     const t0 = c - hw, t1 = c + hw, dEnd = Tr.d(rows), zEnd = Tr.z(rows - 1);
     Tr.holes.push({ t0, t1, r0: 0, r1: rows });
     const R = 3.1, H = top - 3.0;
     const W = Math.min(hw * grow(c, dF) - 0.4, 5.0);
-    const F = frameAt(c, 0);
+    const F = frameAt(c, 0), e0 = at(t0, dEnd), back0 = Math.min(dEnd, (e0[0] - F.o[0]) * Math.cos(F.yaw) + (e0[1] - F.o[1]) * Math.sin(F.yaw));
     // Retaining walls stepping up beside the cut.
     const th = 0.6;
     for (const [t, dir] of [[t0, 1], [t1, -1]]) {
@@ -347,9 +349,11 @@ export function createSite(pal, seed = 1) {
     // Fill between the rigid portal and the splayed cut.
     for (const [t, e] of [[t0, W], [t1, -W]]) {
       use(body); B.face(F.P(e, dF, 0), at(t, dF, 0), at(t, dF, top), F.P(e, dF, top), F.H(0, -1));
-      use(P.floor); B.face(at(t, dF, top), F.P(e, dF, top), F.P(e, dEnd, top), at(t, dEnd, top), UP);
+      use(P.floor); const q = at(t, dEnd, top), x = (q[0] - F.o[0]) * F.H(1, 0)[0] + (q[1] - F.o[1]) * F.H(1, 0)[1];
+      if (Math.abs(x) > W) B.face(at(t, dF, top), F.P(e, dF, top), F.P(e, back0, top), q, UP);
     }
-    use(P.floor); F.top(-W, W, dF, dEnd, top);
+    use(P.floor); F.top(-W, W, dF, back0, top);
+    if (back0 < dEnd - 0.01) B.poly([F.P(-W, back0, top), F.P(W, back0, top), at(c - hw / 2, dEnd, top), at(c, dEnd, top), at(c + hw / 2, dEnd, top)], UP);
     use(body);
     if (top > zEnd + Tr.rise) rear(t0, t1, dEnd, zEnd + Tr.rise, top); else wall(t0, t1, dEnd, top, zEnd + Tr.rise);
     // Forecourt and passage floor, a step above the turf.
@@ -536,8 +540,8 @@ export function createSite(pal, seed = 1) {
   }
   // A frame at p facing midfield.
   const facing = (p) => frame([p[0], p[1], 0], Math.atan2(p[1] - MID_Y, p[0] - CENTER_X));
-  function mainBank(i, p, { w = 12, h = 4.4, body } = {}) {
-    const F = facing(p);
+  function mainBank(i, p, { w = 12, h = 4.4, body, yaw } = {}) {
+    const F = yaw === undefined ? facing(p) : frame([p[0], p[1], 0], yaw);
     lampBank(F, 0, 0, p[2] - h / 2, w, h, { power: 1, body });
     banks[i] = { at: [...p], yaw: BANK_DIRS[i].yaw, elev: BANK_DIRS[i].elev };
     return F;

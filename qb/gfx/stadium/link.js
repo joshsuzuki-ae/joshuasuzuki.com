@@ -34,7 +34,7 @@ export function outcomeOf(s) {
 //   now, dt      seconds; dt is 0 on a cut and never over 0.1
 //   cut, replay  a jump in time or camera; a replay is showing
 //   phase        "presnap" | "live" | "air" | "yac" | "dead"
-//   ball         [x, y, z] of the ball, or of the quarterback
+//   ball         [x, y, z] of the ball, or of whoever holds it
 //   los, down, togo
 //   cheer        the crowd's cheer, as crowd.update() gets it
 //   won          null while the play runs, else { side, size, kind, home }
@@ -42,9 +42,17 @@ export function outcomeOf(s) {
 //   since        seconds since the whistle
 //   road, calm   the offense is visiting; the host asked for a calm crowd
 //   camera, height   the camera drawn through and the picture's height
+//   t            seconds since the snap, the same live and in a replay
+//   paused       a replay is held still
+//   length       seconds of the replay's tape, or 0 when unknown
+//   outcome      as `won`, but known ahead in a replay that kept its
+//                result, and from the catch on for an interception
 export function createLink(b, { calm = false } = {}) {
-  const L = { now: 0, dt: 0, cut: true, replay: false, phase: "presnap", ball: [CENTER_X, 40, 1], los: 35, down: 1, togo: 10, cheer: 0, won: null, since: 0, road: !!b.theme.road, calm, camera: null, height: 720 };
-  let seen = null, at = null;
+  const L = { now: 0, dt: 0, cut: true, replay: false, phase: "presnap", ball: [CENTER_X, 40, 1], los: 35, down: 1, togo: 10, cheer: 0, won: null, since: 0, road: !!b.theme.road, calm, camera: null, height: 720,
+    t: 0, paused: false, length: 0, outcome: null };
+  let seen = null, at = null, known = null, ahead = null;
+  const tell = (o) => ({ ...o, home: o.side ? (o.side === "O") !== L.road : null });
+  const picked = tell({ side: "D", size: 1, kind: "int" });
   return {
     state: L,
     quality(level) { for (const p of [b.stadium, b.crowd, b.sideline]) p.quality?.(level); },
@@ -57,8 +65,18 @@ export function createLink(b, { calm = false } = {}) {
       L.phase = s.phase || "presnap";
       L.los = s.los ?? L.los; L.down = s.down || 1; L.togo = s.togo ?? 10;
       L.cheer = cheer; L.camera = camera; L.height = height || L.height;
-      const q = s.ball && Number.isFinite(s.ball.x) && s.ball.y > -30 && s.ball.y < 130 && L.phase !== "presnap" ? s.ball : s.qb;
+      // The simulation moves `s.ball` only while it flies.
+      const ball = s.ball, man = (core && core.holder) || s.qb;
+      const held = ball && (ball.state === "held" || ball.state === "carried") && man;
+      const q = ball && !held && Number.isFinite(ball.x) && ball.y > -30 && ball.y < 130 && L.phase !== "presnap" ? ball : man;
       if (q && Number.isFinite(q.x)) { L.ball[0] = q.x; L.ball[1] = q.y; L.ball[2] = q.z || 1; }
+      const tape = frame.tape, dead = L.phase === "dead";
+      L.t = L.phase === "presnap" ? 0 : tape ? tape.t : (s.t || 0) + (dead ? 0 : frame.lead || 0);
+      L.paused = !!tape && !!(tape.paused ?? (tape.holding && !dead));
+      L.length = (tape && tape.duration) || 0;
+      const res = (L.replay || dead) && s.result ? s.result : null;
+      if (res !== known) { known = res; ahead = res && tell(outcomeOf(s)); }
+      L.outcome = ahead || (L.phase === "yac" && s.catchKind === "int" ? picked : null);
       const r = L.phase === "dead" ? s.result || null : null;
       if (r !== seen) {
         seen = r;
@@ -66,6 +84,7 @@ export function createLink(b, { calm = false } = {}) {
         const o = r && outcomeOf(s);
         L.won = o ? { ...o, home: o.side ? (o.side === "O") !== L.road : null } : null;
       } else if (r) L.since = ctx && !L.replay && Number.isFinite(ctx.deadFor) ? ctx.deadFor : L.since + L.dt;
+      if (r && frame.contactReplay && Number.isFinite(frame.deadFor)) L.since = frame.deadFor;
       b.stadium.watch?.(L);
       b.crowd.watch?.(L);
       b.sideline.watch?.(L);

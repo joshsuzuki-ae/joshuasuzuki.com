@@ -2,7 +2,7 @@
 import { progressed } from "../render/progress.js";
 import { K, clamp, mix, sub, cross, norm } from "./kit.js";
 import { createOcclusion } from "./occlusion.js";
-import { buildVenue, venueOf } from "./venues.js";
+import { venueSteps, venueOf } from "./venues.js";
 
 const WEIGHT = { [K.cushion]: 110, [K.cloth]: 170, [K.steel]: 110, [K.leaf]: 120, [K.lamp]: 60, [K.glow]: 60 };
 
@@ -20,11 +20,14 @@ const AO = new Float32Array(257).map((_, i) => 0.14 + 0.86 * Math.pow(i / 256, 1
 
 // The work in steps, so that a page can breathe between them.
 function* make(v) {
-  const t0 = performance.now();
-  const { S, ext, dyes } = buildVenue(v);
+  let t0 = performance.now(), spent = 0;
+  const it = venueSteps(v);
+  let r = it.next();
+  while (!r.done) { spent += performance.now() - t0; yield; t0 = performance.now(); r = it.next(); }
+  const { S, ext, dyes } = r.value;
   const shell = S.B.done(), far = S.far.done();
   const signs = pack(S.signs), live = pack(S.live), glass = pack(S.glass), rails = pack(S.rails);
-  let spent = performance.now() - t0;
+  spent += performance.now() - t0;
   const ms = { build: spent, shade: 0 };
   yield;
   let t1 = performance.now();
@@ -39,8 +42,8 @@ function* make(v) {
   }
   for (const C of [signs, live, glass]) O.fill(C.pos, C.idx);
   shell.sky = new Uint8Array(shell.count);
-  for (let i0 = 0; i0 < shell.count; i0 += 30000) {
-    for (let i = i0, e = Math.min(shell.count, i0 + 30000); i < e; i++) {
+  for (let i0 = 0; i0 < shell.count; i0 += 15000) {
+    for (let i = i0, e = Math.min(shell.count, i0 + 15000); i < e; i++) {
       const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], nx = nrm[i * 4] / 127, ny = nrm[i * 4 + 1] / 127, nz = nrm[i * 4 + 2] / 127;
       col[i * 4 + 3] = (col[i * 4 + 3] * AO[(O.sky(x, y, z, nx, ny, nz) * 256) | 0] + 0.5) | 0;
       shell.sky[i] = nz > -0.2 ? (255 * O.open(x + nx * 1.2, y + ny * 1.2, z + nz)) | 0 : 0;
