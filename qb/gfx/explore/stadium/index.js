@@ -8,7 +8,7 @@
 import { THREE, BAKED_SHADOW, lin, mix3 } from "../../render/shared.js";
 import { editLast } from "../../render/lighting.js";
 import { surfaceMaterial } from "../../render/stadium.js";
-import { signTexture } from "../../render/stadium-signs.js";
+import { paintSigns } from "./signs.js";
 import { readStadiumGlb } from "./glb.js";
 import { ledMaterial, glassMaterial, railMaterial } from "./card-materials.js";
 
@@ -68,7 +68,7 @@ function readSeats(glb) {
 // `compare` loads the bake that also holds direct sun (for mode "baked").
 export async function loadStadium({ aniso = 8, compare = false } = {}) {
   const [glb, light, aux, alb, nrm] = await Promise.all([
-    readStadiumGlb(url("stadium.glb")), bitmap("stadium-light.jpg"), bitmap(compare ? "stadium-compare.jpg" : "stadium-ao.jpg"),
+    readStadiumGlb(url("stadium.glb.gz")), bitmap("stadium-light.jpg"), bitmap(compare ? "stadium-compare.jpg" : "stadium-ao.jpg"),
     bitmap("surfaces.jpg"), bitmap("surfaces-nrm.jpg"),
   ]);
   return { glb, seats: readSeats(glb), light: flat(light), aux: flat(aux), auxRgb: compare, alb: layers(alb, aniso), nrm: layers(nrm, Math.min(aniso, 4)) };
@@ -149,7 +149,7 @@ function shellMaterial(light, assets, L, U) {
         }
         gSlope = (b.rg * 2.0 - 1.0) * 1.1; gRough = clamp(gRough + (b.b - 0.5) * 0.8, 0.1, 1.0);
       } else if (k == 10) {
-        float per = 0.62, f = fract(uv.x / per), v = fadeK(per * 1.6, px);
+        float per = 0.62, f = fract(uv.x / per), v = 0.85 * fadeK(per * 1.2, px);
         float gap = smoothstep(0.04, 0.14, f) * (1.0 - smoothstep(0.86, 0.96, f));
         c *= mix(0.85, mix(0.28, 1.0, gap) * (0.88 + 0.24 * sH(vec2(floor(uv.x / per), 3.0))), v);
         gSlope.x = (f - 0.5) * 0.7 * v;
@@ -170,8 +170,8 @@ function shellMaterial(light, assets, L, U) {
       } else if (k == 15) {
         vec2 per = vec2(3.0, 4.0); vec2 f = fract(uv / per); float h = sH(floor(uv / per) + floor(vGxW.xy / 20.0));
         float win = step(0.15, f.x) * step(0.25, f.y); float v = fadeK(4.0, px);
-        c = mix(c, mix(vec3(0.1, 0.12, 0.15), vec3(0.35, 0.4, 0.46), h), mix(0.6, win, v));
-        gRough = 0.35; gMetal = 0.4;
+        c = mix(c, mix(vec3(0.12, 0.14, 0.17), vec3(0.3, 0.34, 0.4), h * 0.6 + 0.4 * step(0.5, mac.g)), mix(0.55, win * 0.8, v));
+        gRough = 0.5; gMetal = 0.2;
       } else c *= 0.95 + 0.1 * mac.g;
       diffuseColor.rgb = c;
     }`,
@@ -196,7 +196,9 @@ function shellMaterial(light, assets, L, U) {
       reflectedLight.indirectDiffuse = material.diffuseContribution * gi * relief;
       float open = clamp(dot(gGi, vec3(0.3, 0.6, 0.1)) / dot(uSkyAvg, vec3(0.3, 0.6, 0.1)), 0.0, 1.2);
       reflectedLight.indirectSpecular *= mix(0.25, 1.0, open) * uTune.z;
-      if (int(vFin.x + 0.5) == 11) reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.5 * step(vWN.z, 0.0);
+      if (int(vFin.x + 0.5) == 11) reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.35 * step(vWN.z, 0.0);
+      // The far skyline sits deeper in the air.
+      if (int(vFin.x + 0.5) == 15) { reflectedLight.directDiffuse *= 0.45; reflectedLight.directSpecular *= 0.3; reflectedLight.indirectSpecular *= 0.5; reflectedLight.indirectDiffuse += uHazeCol * (0.28 + 0.2 * (1.0 - smoothstep(0.0, 120.0, vGxW.z))); }
       if (uMode > 0.5 && vPt.a < 0.5) {
         reflectedLight.directDiffuse = material.diffuseContribution * gSunB * uSunCol / uSunCol.r;
         reflectedLight.directSpecular = vec3(0.0);
@@ -215,7 +217,7 @@ export function createStadium({ light, assets, theme, snap, loaded, mode = "hybr
   };
   const shell = shellMaterial(light, assets, loaded, U);
   editLast(shell, "metal", (f) => f.replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = gMetal;"));
-  const map = signTexture({ theme, snap });
+  const map = paintSigns({ theme, snap });
   const mats = {
     shell,
     led: ledMaterial(light, map),
@@ -250,7 +252,7 @@ export function createStadium({ light, assets, theme, snap, loaded, mode = "hybr
     setMode(k) { U.uMode.value = { hybrid: 0, baked: 1, plain: 2 }[k] ?? 0; },
     setTheme(next) {
       theme = next; U.uCol.value = palette(meta, next);
-      const t = signTexture({ theme, snap }); map.image = t.image; map.needsUpdate = true;
+      const t = paintSigns({ theme, snap }); map.image = t.image; map.needsUpdate = true;
     },
     dispose() { Object.values(mats).forEach((m) => m.dispose()); map.dispose(); },
   };

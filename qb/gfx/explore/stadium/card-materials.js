@@ -1,25 +1,27 @@
+// Materials for the stadium's signs, glazing and railings, adapted from
+// render/stadium.js.
 import { THREE } from "../../render/shared.js";
 import { LIGHT_GLSL } from "../../render/lighting.js";
 // LED panels: an even glow with a faint pixel grid and cabinet seams up
 // close, and some daylight on the face.
 export function ledMaterial(light, map) {
   return light.std({ map, roughness: 0.6 }, {
-    tag: "led", vision: false,
+    tag: "stadium-led", vision: false,
     vPars: "attribute vec4 aEx; varying float vBig; varying vec2 vL;", vMain: "vBig = aEx.x; vL = uv * 4096.0;",
     fPars: "varying float vBig; varying vec2 vL; vec3 gLed;",
     color: `gLed = diffuseColor.rgb; diffuseColor.rgb = vec3(0.02);
-      { float per = vBig > 0.5 ? 96.0 : 64.0; vec2 q = vL / per; float px = length(fwidth(q));
+      { float per = vBig > 0.5 && vBig < 1.5 ? 96.0 : 64.0; vec2 q = vL / per; float px = length(fwidth(q));
         vec2 e = abs(fract(q) - 0.5); float vis = 1.0 - smoothstep(0.05, 0.25, px);
         float h = fract(sin(dot(floor(q), vec2(12.99, 78.23))) * 437.5);
         gLed *= mix(1.0, (0.95 + 0.08 * h) * (1.0 - 0.35 * step(0.485, max(e.x, e.y))), vis); }`,
-    surface: "totalEmissiveRadiance += pow(gLed, vec3(1.1)) * 1.9;",
+    surface: "totalEmissiveRadiance += pow(gLed, vec3(1.15)) * (vBig > 1.5 ? 0.85 : 1.5);",
   });
 }
 
 // Rooms behind glass, found by following the view ray into a box.
 export function glassMaterial(light) {
   return light.std({ color: 0x050607, roughness: 0.08, metalness: 0.0 }, {
-    tag: "glass", vision: false,
+    tag: "stadium-glass", vision: false,
     vPars: "attribute vec4 aEx; varying vec4 vEx; varying vec2 vG; varying vec3 vN;", vMain: "vEx = aEx; vG = uv; vN = objectNormal;",
     fPars: "varying vec4 vEx; varying vec2 vG; varying vec3 vN; float gH(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5); }",
     surface: `{
@@ -34,7 +36,8 @@ export function glassMaterial(light) {
       vec3 h = o + r * t;
       float seed = vEx.z, on = gH(vec2(seed, 1.0));
       vec3 lightC = mix(vec3(1.0, 0.68, 0.4), vec3(1.0, 0.86, 0.7), gH(vec2(seed, 2.0))) * (on < 0.15 ? 0.25 : 0.6 + 0.8 * on);
-      vec3 wallC = mix(vec3(0.32, 0.25, 0.19), vec3(0.3, 0.3, 0.3), gH(vec2(seed, 3.0)));
+      vec3 wallC = mix(vec3(0.36, 0.26, 0.18), vec3(0.28, 0.28, 0.29), gH(vec2(seed, 3.0)));
+      if (vEx.w > 0.5) lightC = mix(lightC, vec3(0.95, 0.9, 0.85) * 1.05, 0.6);
       vec3 c;
       if (t == tt.z) {
         c = wallC * (0.6 + 0.4 * h.y / sz.y);
@@ -44,7 +47,7 @@ export function glassMaterial(light) {
         else if (abs(h.x - sz.x * 0.8) < 0.6 && h.y < 2.3) c *= 0.35;
         if (h.y < 1.0) c = vec3(0.12, 0.08, 0.06);
       } else if (abs(tt.x) < abs(tt.y)) c = wallC * 0.7 * (0.6 + 0.5 * h.y / sz.y);
-      else if (r.y > 0.0) { vec2 q = fract(h.xz / vec2(2.2, 2.4)) - 0.5; c = vec3(0.4) + 2.5 * (1.0 - smoothstep(0.05, 0.25, length(q))); }
+      else if (r.y > 0.0) { vec2 q = fract(h.xz / vec2(2.6, 2.8)) - 0.5; float strip = vEx.w > 0.5 ? (1.0 - smoothstep(0.03, 0.1, abs(q.x))) : (1.0 - smoothstep(0.04, 0.16, length(q))); c = vec3(0.32) + 2.2 * strip; }
       else c = vec3(0.08, 0.07, 0.07);
       c *= mix(1.0, 0.65, t / 10.0) * lightC * 0.75;
       // People standing a little way in.
@@ -58,6 +61,8 @@ export function glassMaterial(light) {
         float head = length(l - vec2(0.0, 0.02)) - 0.12;
         if (min(body, head) < 0.0) { c = mix(vec3(0.03, 0.025, 0.025), vec3(0.16, 0.06, 0.05), step(0.3, ph)) * (0.6 + k * 0.5) + lightC * 0.03; break; }
       }
+      // Blinds drawn part way in a few rooms.
+      float bl = gH(vec2(seed, 5.0)); if (bl < 0.22 && vG.y > sz.y * (0.35 + bl * 2.2)) c = mix(vec3(0.5, 0.47, 0.42), c, 0.25) * (0.5 + lightC * 0.4) * (0.9 + 0.1 * step(0.5, fract(vG.y * 5.0)));
       float fres = 0.06 + 0.9 * pow(1.0 - r.z, 5.0);
       totalEmissiveRadiance += c * (1.0 - fres);
     }`,

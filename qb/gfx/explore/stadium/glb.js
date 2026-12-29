@@ -4,12 +4,16 @@ import { THREE } from "../../render/shared.js";
 
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-const NAMES = { POSITION: "position", NORMAL: "normal", TEXCOORD_0: "aUv", TEXCOORD_1: "aLm", _SURF: "aSurf", _LIGHT: "aLight", _EX: "aEx" };
+const NAMES = { POSITION: "position", NORMAL: "normal", TEXCOORD_0: "aUv", _SURF: "aSurf", _LIGHT: "aLight", _EX: "aEx" };
 
 export async function readStadiumGlb(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  return parseStadiumGlb(await res.arrayBuffer());
+  let buf = await res.arrayBuffer();
+  const head = new Uint8Array(buf, 0, 2);
+  // Stored gzipped; some servers inflate it on the way.
+  if (head[0] === 0x1f && head[1] === 0x8b) buf = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  return parseStadiumGlb(buf);
 }
 
 export function parseStadiumGlb(buf) {
