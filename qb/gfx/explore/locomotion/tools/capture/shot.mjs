@@ -13,7 +13,7 @@ const qb = process.env.QB || fileURLToPath(new URL("../../../../../", import.met
 const TYPES = { ".js": "text/javascript", ".html": "text/html", ".json": "application/json" };
 const server = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split("?")[0]);
-  const f = u.startsWith("/loc/") ? path.join(data, u.slice(5)) : path.join(qb, u.replace(/^\/qb\//, ""));
+  const f = u.startsWith("/loc/") ? path.join(data, u.slice(5)) : path.join(qb, u.replace(/^\/app\//, ""));
   fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); r.end(d); });
 }).listen(0, "127.0.0.1");
 await new Promise((ok) => server.on("listening", ok));
@@ -28,9 +28,9 @@ try {
     const p = await b.newPage({ viewport: { width: 400, height: 300 } });
     p.on("pageerror", (e) => { console.log("ERR", e.message); process.exit(1); });
     p.on("console", (m) => m.type() === "error" && console.log(m.text()));
-    await p.goto(`http://127.0.0.1:${port}/qb/gfx/explore/locomotion/tools/capture/view.html?s=${spec}`);
-    await p.waitForFunction("window.ready", null, { timeout: 60000 });
-    const n = await p.evaluate("window.count");
+    await p.goto(`http://127.0.0.1:${port}/app/gfx/explore/locomotion/tools/capture/view.html?s=${spec}`);
+    await p.waitForFunction(() => window.ready, null, { timeout: 60000 });
+    const n = await p.evaluate(() => window.count);
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
     const t0 = Date.now();
     for (let i = 0; i < n; i++) {

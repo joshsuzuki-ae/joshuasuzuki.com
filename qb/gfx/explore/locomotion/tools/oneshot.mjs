@@ -7,12 +7,12 @@ import { lerpFrame, fitLegs, addLean, armAt, clearance } from "./cycle.mjs";
 // `type` drives the graph ("start", "stop", "cut", "turn"); every take feeds
 // motion matching. `use`: picked for the blend-space state machine.
 export const TAKES = [
-  { src: "127_03", type: "start", use: true }, { src: "102_30", type: "start", use: true }, { src: "Male2_D6", type: "start" },
+  { src: "127_03", type: "start" }, { src: "102_30", type: "start" }, { src: "Male2_D6", type: "start" },
   { src: "Male1_C01", type: "start" }, { src: "143_03", type: "start" },
   { src: "127_05", type: "stop", to: 1.5 }, { src: "143_02", type: "stop", use: true }, { src: "Male2_D3", type: "stop" },
   { src: "Male1_C02", type: "stop", use: true }, { src: "16_57", type: "stop", use: true },
-  { src: "Male1_C11", type: "cut", use: true }, { src: "Male1_C12", type: "cut", use: true }, { src: "Male1_C13", type: "cut", use: true, after: 80 },
-  { src: "Male1_C14", type: "cut" }, { src: "Male1_C15", type: "cut" }, { src: "Male1_C16", type: "cut" }, { src: "Male1_C17", type: "cut", use: true, after: 90 },
+  { src: "Male1_C11", type: "cut" }, { src: "Male1_C12", type: "cut" }, { src: "Male1_C13", type: "cut", after: 80 },
+  { src: "Male1_C14", type: "cut" }, { src: "Male1_C15", type: "cut" }, { src: "Male1_C16", type: "cut" }, { src: "Male1_C17", type: "cut", after: 90 },
   { src: "Male2_C12", type: "cut" }, { src: "16_51", type: "cut" }, { src: "127_15", type: "cut" }, { src: "127_10", type: "cut" }, { src: "127_12", type: "cut" },
   { src: "Male1_C09", type: "turn", use: true }, { src: "Male2_C9", type: "turn" },
   ...["Male1_C10", "Male2_C10", "127_18", "127_20", "128_05", "Male1_C05", "Male2_C5", "102_03", "102_13", "Male1_C18", "102_23", "102_24", "102_25", "102_26", "102_27", "102_28",
@@ -23,7 +23,7 @@ export const TAKES = [
 const fk = makeFK();
 const sp = (f) => Math.hypot(f.v[0], f.v[1]);
 
-function rebase(F) {
+export function rebase(F) {
   const r0 = F[0].root.slice(), R = yawQ(-r0[2]);
   for (const f of F) { const d = rot(R, [f.root[0] - r0[0], 0, f.root[1] - r0[1]]); f.root = [d[0], d[2], f.root[2] - r0[2]]; }
   return F;

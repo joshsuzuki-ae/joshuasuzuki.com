@@ -1,91 +1,79 @@
-// Bakes assets/locomotion.bin from the retargeted takes.
-//   MOCAP=/path/to/mocap node --no-warnings tools/bake.mjs
+// Bakes assets/locomotion.bin from the authored gaits and the retargeted takes.
+//   MOCAP=/path/to/mocap node --no-warnings tools/bake.mjs [out.bin]
 import fs from "node:fs";
 import { here, loadRig, loadClips, sampleGlb, inContact } from "./common.mjs";
-import { makeCtx, clone, mirrorFrame } from "./retarget.mjs";
-import { findLoop, makeLoop, makeHalfLoop, smoothLoop, labelContacts, style, makeShuffle, resampleLoop } from "./cycle.mjs";
+import { makeCtx, clone } from "./retarget.mjs";
+import { importCycle, cycleEntry, mirrorCycle, shotEntries } from "./clips.mjs";
+import { findLoop, makeLoop, smoothLoop, labelContacts, style, makeShuffle } from "./cycle.mjs";
 import { take, sourceName } from "./sources.mjs";
 import { CYCLES } from "./recipes.mjs";
-import { TAKES, prepare, dressTake, quicken, mirrorTake, turnCenter, resample } from "./oneshot.mjs";
-import { packLibrary } from "../library.js";
+import { TAKES, prepare, dressTake, quicken, resample } from "./oneshot.mjs";
+import { makeRun, makeStart, makeCut } from "./author.mjs";
+import { RUN, DRIVE, STARTS, CUTS } from "./params.mjs";
+import { repackLibrary } from "../library.js";
 
-const rig = loadRig(), clips = loadClips(), ctx = makeCtx(rig, clips);
-const frames = [], meta = [], sources = new Set();
-const r3 = (v) => Math.round(v * 1000) / 1000;
-
-function add(m, F) {
-  if (F.some((f) => !Number.isFinite(f.p[1] + f.q[20] + f.q[50]))) throw new Error("bad pose in " + m.name);
-  const o = { ...m, at: frames.length, n: F.length };
-  for (const k in o) if (typeof o[k] === "number") o[k] = r3(o[k]);
-  meta.push(o); frames.push(...F); sources.add(m.src);
-  return o;
+const out = process.argv[2] || here("../assets/locomotion.bin");
+const rig = loadRig(), clips = loadClips(), ctx = makeCtx(rig, clips), list = [];
+function add(e) {
+  if (e.frames.some((f) => !Number.isFinite(f.q.reduce((x, y) => x + y, f.p[0] + f.p[1] + f.p[2])))) throw new Error("bad pose in " + e.meta.name);
+  list.push(e); return e.meta;
 }
 
 function fromGlb(name, type, as = name, fps = 20) {
   const c = clips[name], n = Math.max(4, Math.round(c.duration * fps)), F = [];
-  const ph = c.speed > 0 ? c.contact.l[0] : 0;
   for (let i = 0; i < (c.loop ? n : n + 1); i++) {
-    let u = i / n + ph; if (c.loop) u %= 1;
-    const f = clone(sampleGlb(c, rig, u * c.duration));
+    const u = i / n, f = clone(sampleGlb(c, rig, u * c.duration));
     f.c[0] = c.contact ? +inContact(c.contact.l, u) : 1; f.c[1] = c.contact ? +inContact(c.contact.r, u) : 1;
     f.root = [0, 0, 0];
     f.v = [Math.sin(c.heading || 0) * (c.speed || 0), Math.cos(c.heading || 0) * (c.speed || 0)];
     F.push(f);
   }
-  return add({ name: as, type, loop: !!c.loop, dur: c.duration, speed: c.speed || 0, dir: c.heading || 0, src: "characters/" + name }, F);
+  return add({ meta: { name: as, type, loop: !!c.loop, dur: c.duration, speed: c.speed || 0, dir: c.heading || 0, src: "characters/" + name }, frames: F });
 }
 for (const n of ["ready", "stance_receiver", "stance_lineman", "qb_set", "block"]) fromGlb(n, "idle", n, 10);
 // Arm layers over any gait, and the throw and catch timed around `mark`.
 for (const n of ["run_carry", "jog_hold", "throw", "catch"]) fromGlb(n, "layer", n, clips[n].loop ? 4 : 30);
-meta.find((m) => m.name === "throw").mark = clips.throw.release;
-meta.find((m) => m.name === "catch").mark = clips.catch.catch;
+const find = (n) => list.find((e) => e.meta.name === n).meta;
+find("throw").mark = clips.throw.release;
+find("catch").mark = clips.catch.catch;
 
-function addCycle(name, c, src, type = "cycle") {
-  const F = resampleLoop(c.frames, 36);
-  for (const f of F) { f.root = [0, 0, 0]; f.v = [Math.sin(c.heading) * c.speed, Math.cos(c.heading) * c.speed]; }
-  add({ name, type, loop: true, dur: c.dur, speed: c.speed, dir: c.heading, duty: c.duty, src }, F);
-  console.log(name.padEnd(22), c.speed.toFixed(2), "yd/s", c.dur.toFixed(2), "s");
+function addCycle(...args) {
+  const m = add(cycleEntry(...args));
+  console.log(m.name.padEnd(22), m.speed.toFixed(2), "yd/s", (2 / m.dur).toFixed(2), "steps/s");
 }
 for (const r of CYCLES) {
   let c;
   if (r.shuffle) c = makeShuffle(ctx, sampleGlb(clips.ready, rig, 0), r.shuffle);
   else {
     const F = take(ctx, r.src), o = { ...r, to: Math.min(r.to ?? 1e9, F.length - 1) };
-    c = r.half ? makeHalfLoop(ctx, F, r.heading || 0, o) : makeLoop(ctx, F, findLoop(rig, F, o), r.heading || 0);
+    c = makeLoop(ctx, F, findLoop(rig, F, o), r.heading || 0);
     smoothLoop(c, 1); labelContacts(ctx, c); style(ctx, c, r.style);
   }
-  addCycle(r.name, c, r.src ? sourceName(r.src) : "authored", r.alt ? "alt" : "cycle");
-  if (r.shuffle) {
-    // Mirror and shift half a cycle so phase 0 stays the left strike.
-    const M = c.frames.map(mirrorFrame), h = M.length / 2;
-    addCycle(r.name.replace("_l", "_r"), { ...c, heading: -c.heading, frames: [...M.slice(h), ...M.slice(0, h)] }, "authored");
+  addCycle(r.name, c, r.src ? sourceName(r.src) : "authored");
+  if (r.shuffle) addCycle(r.name.replace("_l", "_r"), mirrorCycle(c), "authored");
+}
+const authored = (row) => { const c = makeRun(ctx, row), n = c.frames.length; c.wins = [[0, c.duty * n], [n / 2, c.duty * n]]; return c; };
+RUN.forEach((g, i) => addCycle(["trot", "jog", "run", "run_fast", "sprint8", "sprint", "sprint10"][i] ?? `run_${g.v}`, authored(g), "authored gait", "gait", 0));
+DRIVE.forEach((g, i) => addCycle(i === 1 ? "drive" : `drive_${g.v}`, authored(g), "authored gait", "drive", 0));
+addCycle("kick_slide", importCycle(ctx, clips.kick_slide), "characters/kick_slide", "kick");
+
+function addShot(name, c, type, src, o) {
+  for (const e of shotEntries(name, c, type, src, o)) {
+    const m = add(e);
+    if (m.use && !m.name.endsWith("~")) console.log(m.name.padEnd(22), type.padEnd(6), m.dur.toFixed(2), "s mid", m.mid, "turn", Math.round(m.turn * 57.3), "v", m.vin, "->", m.vout);
   }
 }
-fromGlb("kick_slide", "cycle", "kick_slide", 40);
+for (const n in STARTS) addShot(n, { ...makeStart(ctx, n), full: true }, "start", "authored gait", { use: true });
+for (const n in CUTS) addShot(n, { ...makeCut(ctx, n), full: true, vin: CUTS[n].vin }, "cut", "authored gait", { use: true });
 
-const sp = (f) => Math.hypot(f.v[0], f.v[1]);
-
+// Captured one-shots. Stops and turns drive the state machine; the rest only
+// feed motion matching.
 for (const t of TAKES) {
   let c = dressTake(ctx, prepare(take(ctx, t.src), t), t);
-  const base = t.rate ?? (t.type === "free" ? 1.05 : 1.12);
-  c = quicken(ctx, c, { stretch: 1.08, rate: base });
-  const variants = [[t.src, c]];
-  if (t.type !== "start" && t.type !== "stop" || t.use) variants.push([t.src + "~", mirrorTake(c)]);
-  for (const [name, v] of variants) {
-    const F = v.frames, n = F.length;
-    const m = { name, type: t.type, loop: false, dur: v.dur, peak: v.peak, src: sourceName(t.src) };
-    if (t.use) m.use = true;
-    if (t.type !== "free") {
-      const mid = t.type === "cut" || t.type === "turn" ? turnCenter(v) : t.type === "start" ? F.findIndex((f) => sp(f) > 1) : Math.max(0, F.findIndex((f) => sp(f) < 1));
-      const exit = Math.round(n * 0.85), entry = Math.round(n * 0.1);
-      m.mid = mid / v.fps; m.turn = F[n - 1].root[2];
-      m.vin = sp(F[entry]); m.vout = sp(F[exit]);
-      if (t.use) console.log(name.padEnd(14), t.type.padEnd(6), v.dur.toFixed(2), "mid", m.mid.toFixed(2), "turn", Math.round(m.turn * 57.3), "v", sp(F[0]).toFixed(1), m.vin.toFixed(1), sp(F[mid]).toFixed(1), m.vout.toFixed(1));
-    }
-    add(m, resample(v, t.use ? 40 : 30).frames);
-  }
+  c = resample(quicken(ctx, c, { stretch: 1.08, rate: t.rate ?? (t.type === "free" ? 1.05 : 1.12) }), t.use ? 40 : 30);
+  addShot(t.src, c, t.type, sourceName(t.src), { use: t.use, mirror: t.type !== "start" && (t.type !== "stop" || t.use) });
 }
 
-const buf = packLibrary({ rest: Array.from(rig.rest, (v) => +v.toFixed(5)), clips: meta, sources: [...sources] }, frames);
-fs.writeFileSync(here("../assets/locomotion.bin"), Buffer.from(buf));
-console.log(`${meta.length} clips, ${frames.length} frames, ${(buf.byteLength / 1e6).toFixed(2)} MB`);
+const buf = repackLibrary(list, rig.rest);
+fs.writeFileSync(out, Buffer.from(buf));
+console.log(`${list.length} clips, ${(buf.byteLength / 1e6).toFixed(2)} MB`);

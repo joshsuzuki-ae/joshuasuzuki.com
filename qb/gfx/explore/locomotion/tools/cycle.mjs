@@ -71,45 +71,6 @@ export function closeLoop(G) {
 }
 function center(F) { for (const c of [0, 2]) { const m = F.reduce((s, f) => s + f.p[c], 0) / F.length; for (const f of F) f.p[c] -= m; } }
 
-// A half cycle completed with its own mirror image, for takes too short
-// to hold a clean full cycle.
-export function makeHalfLoop(ctx, F, heading = 0, { min = 14, max = 30, from = 0, to = F.length - 1 } = {}) {
-  let best = null;
-  const prep = (s, P) => {
-    const a = F[s].root, b = F[s + P].root, dir = Math.atan2(b[0] - a[0], b[1] - a[1]);
-    return F.slice(s, s + P + 1).map((f, i) => {
-      const o = clone(f), t = i / P;
-      const d = rot(yawQ(-o.root[2]), [lerp(a[0], b[0], t) - o.root[0], 0, lerp(a[1], b[1], t) - o.root[1]]);
-      o.p[0] -= d[0]; o.p[2] -= d[2];
-      setRootYaw(o, dir - heading);
-      return o;
-    });
-  };
-  for (let P = min; P <= max; P++) for (let s = from; s + P <= to; s++) {
-    const G = prep(s, P), e = fdist(feat(ctx.rig, mirrorFrame(G[0])), feat(ctx.rig, G[P]));
-    if (!best || e < best.e) best = { e, s, P };
-  }
-  const G = prep(best.s, best.P), { s, P } = best;
-  const full = [...G.slice(0, P), ...G.slice(0, P).map(mirrorFrame)];
-  // Spread the seam error over each half.
-  const seamFix = (H, next) => {
-    for (let b = 1; b < NB; b++) {
-      const e = [0, 0, 0], d = [0, 0, 0, 1], r = [0, 0, 0, 1];
-      qinvmul(d, 0, next.q, b * 4, H.nq, b * 4); qlog(e, 0, d, 0);
-      H.forEach((f, k) => { const t = k / P - 0.5; qexp(r, 0, e[0] * t, e[1] * t, e[2] * t); qmul(f.q, b * 4, f.q, b * 4, r, 0); });
-    }
-    for (let m = 0; m < 3; m++) { const e = H.np[m] - next.p[m]; H.forEach((f, k) => (f.p[m] += e * (k / P - 0.5))); }
-  };
-  const H1 = full.slice(0, P).map(clone), first = mirrorFrame(G[0]);
-  H1.nq = first.q; H1.np = first.p;
-  seamFix(H1, G[P]);
-  // That shifted H1[0] back and its end forward; the mirror matches.
-  const out = [...H1, ...H1.map(mirrorFrame)];
-  const a = F[s].root, b = F[s + P].root;
-  center(out);
-  return { frames: out, dur: (2 * P) / 60, speed: (Math.hypot(b[0] - a[0], b[1] - a[1]) * 60) / P, heading, err: best.e, at: best };
-}
-
 export function symmetrize(c, w = 0.5) {
   const P = c.frames.length;
   if (P % 2) c.frames = resampleLoop(c.frames, P + 1);
@@ -245,6 +206,19 @@ export function pinFeet(ctx, c, { width = null, shift = 0 } = {}) {
       targets[i][s] = targets[i][s].map((v, m) => v + (sm[m][i] - v) * wgt);
       targets[i][s][1] = Math.max(targets[i][s][1], l.ankleH - 0.005, l.ballH - off[i][1]);
     }
+    // Leave and meet the turf at ground speed.
+    const idx = (i) => ((i % P) + P) % P, i0 = idx(Math.ceil(a - 1e-6)), i1 = idx(Math.floor(a + L)), gap = (P - L) * dt;
+    const W = Math.min(0.16, gap * 0.6), k = Math.max(2, Math.round(0.04 / dt)), fade = (t) => (t >= W ? 0 : t * (1 - t / W) ** 2);
+    const miss = (m, V) => {
+      const e1 = (targets[idx(i1 + k)][s][m] - targets[i1][s][m]) / (k * dt), e0 = (targets[i0][s][m] - targets[idx(i0 - k)][s][m]) / (k * dt);
+      return [clamp(-V - e1, -6, 6) * 0.9, clamp(-V - e0, -6, 6) * 0.9];
+    };
+    const M = [[0, miss(0, vx)], [2, miss(2, vz)]];
+    for (let i = 0; i < P; i++) {
+      const u = (((i - a) % P) + P) % P;
+      if (u <= L) continue;
+      for (const [m, [d1, d0]] of M) targets[i][s][m] += d1 * fade((u - L) * dt) - d0 * fade((P - u) * dt);
+    }
   });
   fitLegs(ctx, F, K, targets, true);
   return c;
@@ -311,26 +285,14 @@ export function style(ctx, c, o = {}) {
   const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
   const stretch = o.stretch || 1;
   const K = F.map((f) => forward(rig, f, makeFK()));
-  const mh2 = F.reduce((s, f) => s + f.p[1], 0) / P;
   F.forEach((f, i) => {
     rig.legs.forEach((l, s) => {
       const an = at3(K[i], l.ft), fq = gq(K[i], l.ft);
-      let along = an[0] * fx + an[2] * fz, side = an[0] * fz - an[2] * fx;
+      const along = (an[0] * fx + an[2] * fz) * stretch, side = an[0] * fz - an[2] * fx;
       const [a, L] = c.wins[s], u = (((i - a) % P) + P) % P;
-      const sw = u > L ? (u - L) / (P - L) : -1;
-      let y = an[1], extra = 0, extraY = 0;
-      if (sw >= 0) {
-        const bell = Math.sin(Math.PI * sw);
-        // Heel recovery early in the swing, reach late in the swing.
-        const bump = (a0, a1) => Math.sin(Math.PI * clamp((sw - a0) / (a1 - a0), 0, 1)) ** 2;
-        const rec = (o.kick || 0) * bump(0, 0.7), reach = (o.reach || 0) * bump(0.3, 1);
-        extraY = rec + (o.lift || 0) * bell * bell + (o.drive || 0) * 1.1 * bump(0.15, 0.95);
-        extra = reach - rec * 0.4;
-      }
-      along = along * stretch + extra;
-      if (o.narrow) side *= o.narrow;
+      const extraY = u > L ? (o.lift || 0) * Math.sin((Math.PI * (u - L)) / (P - L)) ** 2 : 0;
       forward(rig, f, fkA);
-      solveLeg(rig, f, fkA, l, along * fx + side * fz, y + extraY, along * fz - side * fx, 0, fq);
+      solveLeg(rig, f, fkA, l, along * fx + side * fz, an[1] + extraY, along * fz - side * fx, 0, fq);
     });
   });
   c.speed *= stretch;

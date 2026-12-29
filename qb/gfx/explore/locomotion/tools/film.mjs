@@ -1,25 +1,19 @@
 // Records poses of several systems over the same moments for capture/view.js.
 //   HARNESS=... OUT=/tmp/loc node tools/film.mjs <name> <systems> <events> [--every n] [--notes] [--group]
-// systems: "base;blend;match,lock=0"   events: "cut:0,start:1" or "s13/15/90/180"; "@1.2" turns the camera.
+// systems: "base;blend;match,lib=swapped.bin==Swapped" (see systems.mjs)   events: "cut:0,start:1" or "s13/15/90/180"; "@1.2" turns the camera.
 import fs from "node:fs";
-import path from "node:path";
-import { here, loadRig, loadClips } from "./common.mjs";
-import { parseLibrary } from "../library.js";
+import { loadRig, loadClips } from "./common.mjs";
 import { makeCtx, retarget, clone, blur } from "./retarget.mjs";
-import { createReplay } from "./replay.mjs";
+import { loadHarness, loadSystem } from "./systems.mjs";
 
-const H = path.resolve(process.env.HARNESS || here("./harness")), OUT = process.env.OUT || "/tmp/loc";
-const { load } = await import(path.join(H, "load.mjs"));
-const EV = JSON.parse(fs.readFileSync(path.join(H, "events.json"))).events;
+const { load, events: readEvents } = await loadHarness(), OUT = process.env.OUT || "/tmp/loc";
+const EV = readEvents();
 const args = process.argv.slice(2), flag = (k, d) => { const i = args.indexOf(k); return i < 0 ? d : args.splice(i, 2)[1]; };
 const has = (k) => { const i = args.indexOf(k); return i >= 0 && !!args.splice(i, 1); };
 const every = +flag("--every", 1), W = +flag("--w", 640), Hh = +flag("--h", 540), maxLen = +flag("--len", 150), dist0 = +flag("--dist", 6.2), ang = flag("--ang", null);
 const notes = has("--notes"), group = has("--group"), cols = +flag("--cols", 0);
 const [name, systems, events] = args;
-const b = fs.readFileSync(here("../assets/locomotion.bin"));
-const lib = parseLibrary(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 const rig = loadRig(), ctx = makeCtx(rig, loadClips());
-const LABEL = { base: "Current motion.js", blend: "Blend space", match: "Motion matching" };
 
 // Puts the recorded baseline joints onto the same mesh.
 function baseTrack({ snap, joints }, j, f0, f1) {
@@ -33,17 +27,12 @@ function baseTrack({ snap, joints }, j, f0, f1) {
   const P = retarget(ctx, F, { neutral: ctx.torsoRest });
   return (i) => { const f = P[i - a0]; return { pose: f, x: ox + f.root[0] / k, y: oy - f.root[1] / k, heading: f.root[2] - Math.PI / 2, scale: 1 / k, note: "" }; };
 }
-function sysTrack({ snap, paths }, opts, ids, f0, f1) {
-  const R = createReplay(lib, snap, paths, opts, ids), rec = ids.map(() => []);
+function sysTrack({ snap, paths }, S, ids, f0, f1) {
+  const R = S.replay(snap, paths, ids), rec = ids.map(() => []);
   for (let i = 0; i < f1; i++) R.step(i).forEach((a, n) => { if (i >= f0) rec[n][i] = { pose: clone(a.pose), x: a.x, y: a.y, heading: a.heading, scale: a.scale, note: `${a.state} ${a.clip}` }; });
   return rec.map((r) => (i) => r[i]);
 }
-const parse = (s) => {
-  const [spec, label] = s.split("=".repeat(2)), [mode, ...kv] = spec.split(","), o = { mode };
-  for (const e of kv) { const [k, v] = e.split("="); o[k] = v === "0" ? false : v === "1" ? true : +v; }
-  return { o, label: label || LABEL[spec] || spec };
-};
-const SYS = systems.split(";").map(parse);
+const SYS = await Promise.all(systems.split(";").map(loadSystem));
 const CAP = { start: "Start", sprint: "Sprint", cut: "Cut", stop: "Stop", backpedalTurn: "Backpedal into a turn", shuffle: "Shuffle", curve: "Curved run" };
 const frames = SYS.map(() => []), cams = [], cap = [], note = SYS.map(() => []);
 let actors;
@@ -58,7 +47,7 @@ for (const spec of events.split(",")) {
   f1 = Math.min(f1, D.snap.frames - 1);
   const ids = group ? D.snap.players.map((_, i) => i) : [j];
   actors = ids.map((i) => ({ model: model(D.snap.players[i].pos), kit: D.snap.players[i].side, lod: group ? 2 : 1 }));
-  const T = SYS.map((s) => (s.o.mode === "base" ? ids.map((i) => baseTrack(D, i, f0, f1)) : sysTrack(D, s.o, ids, f0, f1)));
+  const T = SYS.map((s) => (s.base ? ids.map((i) => baseTrack(D, i, f0, f1)) : sysTrack(D, s, ids, f0, f1)));
   const idx = Array.from({ length: f1 - f0 }, (_, i) => f0 + i);
   const cx = blur(idx.map((i) => P(i, 0)), 14, true), cy = blur(idx.map((i) => P(i, 1)), 14, true);
   const d1 = Math.atan2(P(at, 1) - P(f0, 1) + (P(f1 - 1, 1) - P(at, 1)) * 0.3, P(at, 0) - P(f0, 0) + (P(f1 - 1, 0) - P(at, 0)) * 0.3);
@@ -81,7 +70,7 @@ const F_ = 119, panels = SYS.map((s, k) => {
   const N = actors.length, d = new Float32Array(frames[k].length * N * F_);
   frames[k].forEach((fr, i) => fr.forEach((a, n) => { const o = (i * N + n) * F_; d.set([a.x, a.y, a.heading, a.scale], o); d.set(a.pose.p, o + 4); d.set(a.pose.q, o + 7); }));
   fs.writeFileSync(`${OUT}/${name}${k}.bin`, d);
-  return { file: `${name}${k}.bin`, actors, label: s.label, cams, notes: notes && s.o.mode !== "base" && !group ? note[k] : null };
+  return { file: `${name}${k}.bin`, actors, label: s.label, cams, notes: notes && !s.base && !group ? note[k] : null };
 });
 fs.writeFileSync(`${OUT}/${name}.json`, JSON.stringify({ w: W, h: Hh, count: cams.length, cols: cols || panels.length, panels, caption: group ? null : cap }));
 if (notes) SYS.forEach((s, k) => console.log(s.label, note[k].filter((n, i) => !i || n !== note[k][i - 1]).join(" > ")));

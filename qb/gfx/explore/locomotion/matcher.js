@@ -3,7 +3,7 @@
 // enters that frame through inertialization.
 import { clamp, wrap, damp, smooth } from "./math.js";
 import { makePose, makeFK, forwardLegs } from "./rig.js";
-import { sample, clipSpeed, channel, STRIDE } from "./library.js";
+import { sample, clipSpeed, channel, roleOf, sectorOf, STRIDE } from "./library.js";
 import { cutTo, idleFor, predict } from "./animator.js";
 
 const AHEAD = [0.2, 0.4, 0.65];
@@ -28,11 +28,16 @@ function rootAt(L, c, i, ahead, o) {
 
 function temposFor(L, c) {
   if (c.type === "cycle") {
-    if (c.name === "kick_slide" || c.name === "drive") return [];
-    return /shuffle/.test(c.name) ? [1, 1.3] : c.name === "backpedal" ? [1, 1.25] : c.name === "walk" || c.name === "walk_back" ? [0.75, 1] : [0.9, 1.1];
+    if (roleOf(c) !== "gait") return [];
+    const k = sectorOf(c.dir), lad = L.sets.ladders[k];
+    if (k === 1 || k === 2) return [1, 1.3];
+    if (c === lad[0]) return [0.75, 1];
+    if (k === 3) return c === lad[lad.length - 1] ? [1, 1.25] : [0.9, 1.1];
+    return lad.length > 6 && lad[lad.indexOf(c) - 1].speed > c.speed * 0.85 && c !== lad[lad.length - 1] ? [1] : [0.9, 1.1];
   }
   if (c.name === "ready") return [1];
-  if (c.loop || c.type === "layer") return [];
+  if (c.loop || c.type === "layer" || c.role === "off") return [];
+  if (c.full) return [1];
   // Most takes top out near 5 yd/s, so the search also sees quicker passes.
   if (Math.abs(channel(L, c, c.dur * 0.5, 9)) < c.peak * 0.4 && c.type === "free") return [1];
   return c.peak < 6.5 ? [1, 1.35] : [1, 1.25];
@@ -42,7 +47,8 @@ export function buildDatabase(L, W = WEIGHTS) {
   const ranges = [];
   let n = 0;
   for (const c of L.clips) for (const tempo of temposFor(L, c)) {
-    const r = { c, tempo, every: 2, at: n, play: Math.min(tempo, 1.3), n: c.loop ? Math.ceil(c.n / 2) : Math.max(1, Math.floor((c.n - 0.35 / c.dt) / 2)) };
+    const every = c.dt < 0.02 ? 3 : 2;
+    const r = { c, tempo, every, at: n, play: Math.min(tempo, 1.3), n: c.loop ? Math.ceil(c.n / every) : Math.max(1, Math.floor((c.n - 0.35 / c.dt) / every)) };
     ranges.push(r); n += r.n;
   }
   const span = {};

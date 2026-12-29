@@ -82,7 +82,7 @@ export function setPad(ctx, p, s) {
 }
 
 // Contact detection on the source track.
-function contacts(F, speeds) {
+export function contacts(F, speeds) {
   const n = F.length;
   return ["l", "r"].map((s) => {
     const T = pct(F.map((r) => r[s + "t"][1]), 0.05), A = pct(F.map((r) => r[s + "a"][1]), 0.05);

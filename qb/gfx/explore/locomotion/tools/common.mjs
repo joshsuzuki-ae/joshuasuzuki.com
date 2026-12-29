@@ -16,17 +16,26 @@ export function readGlb(file) {
   const T = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
   const S = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
   const get = (i) => {
-    const a = j.accessors[i], v = j.bufferViews[a.bufferView], A = T[a.componentType];
-    return new A(buf.slice(bin + (v.byteOffset || 0) + (a.byteOffset || 0), bin + (v.byteOffset || 0) + (a.byteOffset || 0) + a.count * S[a.type] * A.BYTES_PER_ELEMENT));
+    const a = j.accessors[i], v = j.bufferViews[a.bufferView], A = T[a.componentType], w = S[a.type], at = bin + (v.byteOffset || 0) + (a.byteOffset || 0);
+    const norm = a.normalized ? { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }[a.componentType] : 0, stride = v.byteStride || w * A.BYTES_PER_ELEMENT;
+    if (!norm && stride === w * A.BYTES_PER_ELEMENT) return new A(buf.slice(at, at + a.count * stride));
+    const out = new Float32Array(a.count * w);
+    for (let k = 0; k < a.count; k++) new A(buf.slice(at + k * stride, at + k * stride + w * A.BYTES_PER_ELEMENT)).forEach((x, m) => (out[k * w + m] = norm ? x / norm : x));
+    return out;
   };
   const bones = j.skins ? j.skins[0].joints.map((n) => ({ name: j.nodes[n].name, at: j.nodes[n].translation || [0, 0, 0] })) : [];
   const clips = {};
-  for (const a of j.animations || []) {
-    const c = (clips[a.name] = { name: a.name, ...(a.extras || {}), rot: [], mov: [] });
+  for (const [i, a] of (j.animations || []).entries()) {
+    const name = a.name || `clip${i}`, c = (clips[name] = { name, ...(a.extras || {}), rot: [], mov: [] });
     for (const ch of a.channels) {
-      const s = a.samplers[ch.sampler], bi = B[j.nodes[ch.target.node].name];
-      (ch.target.path === "rotation" ? c.rot : c.mov)[bi] = { t: get(s.input), v: get(s.output) };
+      const s = a.samplers[ch.sampler], bi = B[j.nodes[ch.target.node]?.name];
+      if (bi === undefined || ch.target.path === "scale") continue;
+      let t = get(s.input), v = get(s.output);
+      if (s.interpolation === "CUBICSPLINE") { const w = ch.target.path === "rotation" ? 4 : 3, src = v; v = Float32Array.from({ length: t.length * w }, (_, k) => src[(Math.floor(k / w) * 3 + 1) * w + (k % w)]); }
+      (ch.target.path === "rotation" ? c.rot : c.mov)[bi] = { t, v };
+      c.end = Math.max(c.end || 0, t[t.length - 1]);
     }
+    c.duration ||= c.end;
   }
   return { bones, clips };
 }
