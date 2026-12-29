@@ -143,7 +143,7 @@ export function createSideline({ light, theme, snap, loaded }) {
   };
   // `pinPeople` and `pinProps` hold every person or prop at one level, for inspection.
   const api = { group, setTheme, pinPeople: null, pinProps: null };
-  let stale = true, mode = "", drawnAt = 0, fading = false;
+  let stale = true, again = false, mode = "", drawnAt = 0, fading = false;
   const everyone = () => { chooser.all(1); write(); stale = true; fading = false; };
   everyone();
   const last = new THREE.Matrix4(), now = new THREE.Matrix4(), eye = new THREE.Vector3(), dirNow = new THREE.Vector3(), dirWas = new THREE.Vector3();
@@ -155,7 +155,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     const dt = time.value - drawnAt;
     drawnAt = time.value;
     const key = `${api.pinPeople},${api.pinProps},${chooser.budget}`;
-    const moved = stale || key !== mode || !now.equals(last);
+    const moved = stale || again || key !== mode || !now.equals(last);
     if (!moved && !fading) return;
     // Levels crossfade while the clock runs and the camera travels; on a
     // cut, or when nothing advances, they change at once.
@@ -165,6 +165,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     eye.copy(camera.position); dirWas.copy(dirNow);
     if (moved) {
       mode = key;
+      again = false;
       last.copy(now);
       chooser.choose(camera);
       pin(men, api.pinPeople); pin(kit, api.pinProps);
@@ -203,7 +204,16 @@ export function createSideline({ light, theme, snap, loaded }) {
   }
 
   let crew = plan.crew;
+  const nearPost = kit.find((it) => it.name === "post_s");
   return Object.assign(api, {
+    // Leaves the near goal post out of the picture, or brings it back.
+    hideNearPost(on) {
+      if (!nearPost || !!nearPost.away === on) return;
+      nearPost.away = on;
+      again = true;
+      const q = nearPost.quad;
+      if (q !== undefined) { cg.attributes.aK.array.fill(on ? 0 : 1.5, q, q + 4); cg.attributes.aK.needsUpdate = true; }
+    },
     // Moves the chain crew to another snap. Bake the shade again after.
     setSnap(next) {
       const to = crewSpots(next), down = crewDown(next), shade = cg.attributes.position.array;

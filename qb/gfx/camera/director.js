@@ -10,6 +10,10 @@
 // `scale` (players drawn larger than life) and `cut`.
 // After the whistle the shot moves clear when `safe` changes, as it does
 // when the result card opens beside the field.
+// `walk` ({ k, seconds, safe, routes }) is given while the offense walks up
+// from the huddle: k runs from 0 to 1 over `seconds` and `safe` is the room
+// expected at the line. The shot then glides to its pre-snap framing with
+// the offense.
 // `frame` is the { t, dt, cut, players, ball } frame from
 // js/gameday/interpolate.js; pass null to have the director sample its own.
 // The director only reads the simulation.
@@ -18,6 +22,11 @@ import { FIELD_W, MID_X, clamp, lerp, tanHalf, fovOf, orient, basis, project, sl
 import { presetOf } from "./presets.js";
 
 const DOWNFIELD = Math.PI / 2;
+// The glide out of the huddle begins once the walk is `from` along, as the
+// huddle's panel stays up until its end, and stops `tail` seconds after the
+// offense arrives. Without a walk it takes `alone`. A correction to where
+// it ends takes at least `fix`.
+export const GLIDE = { from: 0.35, tail: 0.8, alone: 1.05, fix: 0.75 };
 const KEYS = ["px", "py", "d", "pitch", "yaw", "fov"];
 export const defaultSafe = (aspect) => (aspect < 1 ? { left: 0.04, right: 0.96, top: 0.12, bottom: 0.8 } : { left: 0.03, right: 0.97, top: 0.07, bottom: 0.9 });
 
@@ -254,7 +263,10 @@ export function createDirector(opts = {}) {
       pl.move.fov = delayed(cur.fov, F.fov.out.v, g.fov, wait, T);
     }
     const N = Math.ceil(T * 30), h = T / N;
-    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: Math.min(0.94, safe.bottom + 0.02) };
+    // On a very long throw the receiver lingers low in the picture, where
+    // the timing bar rises above the room measured before the snap.
+    const far = clamp((Math.hypot(c.x - ball.from.x, c.y - ball.from.y) - 35) / 15, 0, 1);
+    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: Math.min(0.94, safe.bottom + 0.02 - 0.06 * far) };
     const base = [], sets = [];
     for (let i = 0; i <= N; i++) {
       const t = i * h, here = { pz: 0 };
@@ -354,13 +366,67 @@ export function createDirector(opts = {}) {
     return legal(fitRig(pts, { ...readOpts(), anchorV: 0.6 }));
   }
 
+  // One eased move to the pre-snap framing. A later change of that framing
+  // is laid over it as an eased offset, so the path never kinks.
+  const startGlide = (g, T) => { M.glide = { pl: plan(g, T), fixes: [], end: g }; };
+  function glide(g, w, dt) {
+    const G = M.glide;
+    if (!G) return follow(g, w, dt);
+    const pl = G.pl;
+    if (g !== G.end) {
+      const T = Math.max(GLIDE.fix, pl.T - pl.t), move = {};
+      for (const k of KEYS) if (Math.abs(g[k] - G.end[k]) > 1e-4) move[k] = quintic(0, 0, 0, g[k] - G.end[k], 0, T);
+      if (Object.keys(move).length) { G.fixes.push({ move, T, t: 0 }); G.end = g; }
+    }
+    const t = Math.min(pl.T, pl.t + dt), on = t < pl.T;
+    for (const f of G.fixes) f.t = Math.min(f.T, f.t + dt);
+    pl.t = t;
+    for (const k of KEYS) {
+      const m = pl.move[k];
+      let x = m.at(t), v = on ? m.vel(t) : 0;
+      acc[k] = on && t > 0.01 ? (v - m.vel(t - 0.01)) / 0.01 : 0;
+      for (const f of G.fixes) {
+        const c = f.move[k];
+        if (!c) continue;
+        x += c.at(f.t);
+        if (f.t < f.T) v += c.vel(f.t);
+      }
+      cur[k] = followSet(F[k], x, v);
+    }
+    if (!on && G.fixes.every((f) => f.t >= f.T) && M.phase !== "huddle") { M.glide = null; setRig(g); }
+  }
+  // While walking up. False while the shot still holds on the huddle.
+  function walkOn(s, fr, walk, film, dt) {
+    if (!walk || (!M.glide && walk.k < GLIDE.from)) return false;
+    if (M.walkFor !== walk.safe) {
+      const was = safe;
+      safe = walk.safe;
+      if (film) M.walkTo = filmRig(s, fr);
+      else {
+        M.routes = walk.routes || null;
+        const pts = preFit(s);
+        lockLens(pts);
+        M.walkTo = solveRig(measure(pts), M.R);
+        M.lock = M.R = null; // chosen again at the line; the huddle keeps its own
+      }
+      safe = was;
+      M.walkFor = walk.safe;
+      if (!M.glide) startGlide(M.walkTo, Math.max(0, (1 - walk.k) * walk.seconds) + GLIDE.tail);
+    }
+    glide(M.walkTo, P.w, dt);
+    return true;
+  }
+
   const update = (s, fr, o = {}) => {
     const dt = clamp(o.dt ?? (fr ? fr.dt : 1 / 60) ?? 0, 0, 0.25);
     if (!fr) fr = own.sample(s, o.lead || 0, { cut: !!o.cut });
     const A = o.aspect || aspect;
     const nextSafe = o.safe || opts.safe || defaultSafe(A);
     const mode = o.mode || "broadcast";
-    const fresh = !!o.cut || of !== s.offense || !M || (fr.cut && M.phase !== "presnap" && s.phase === "presnap");
+    // The clock starts over when the offense reaches the line from its
+    // huddle. That is the same down, so the shot glides on.
+    const arrives = !!M && M.phase === "huddle" && !o.huddle && s.phase === "presnap";
+    const fresh = !!o.cut || of !== s.offense || !M || (fr.cut && M.phase !== "presnap" && !arrives && s.phase === "presnap");
     const resized = Math.abs(A - aspect) > 1e-3;
     aspect = A; scale = o.scale || opts.scale || 1; veiled = !!o.veiled;
     if (fresh || resized || s.phase === "presnap" || o.huddle || mode === "all22") safe = { ...nextSafe };
@@ -369,7 +435,11 @@ export function createDirector(opts = {}) {
       of = s.offense;
       M = { all: [...s.offense, ...s.defense], index: new Map(fr.players.map((p, i) => [p.id, i])), phase: null, mode, dead: 0 };
     }
-    if (resized || (M.scale !== undefined && M.scale !== scale && s.phase === "presnap")) { M.pre = null; M.huddle = null; }
+    if (resized || (M.scale !== undefined && M.scale !== scale && s.phase === "presnap")) { M.pre = null; M.huddle = null; M.walkFor = null; }
+    const walk = o.huddle && s.phase === "presnap" ? o.walk || null : null;
+    // A snap taken during the glide lets it finish on the shot of the read.
+    const reading = mode !== "all22" && s.phase === "live" && !s.qbRunner;
+    if (snap || (s.phase !== "presnap" && !reading) || (o.huddle && !walk)) M.glide = M.walkTo = M.walkFor = null;
     M.scale = scale;
     if (M.mode === "all22" && mode !== "all22" && s.phase !== "presnap") { M.move = M.live = M.rest = M.R = null; M.runYaw = undefined; }
     M.mode = mode;
@@ -386,11 +456,16 @@ export function createDirector(opts = {}) {
       else if (!M.shell && phase === "live" && s.t < 0.3) M.shell = s.defense.map((d) => [d.x, d.y]);
       if (snap || entered || resized || !same(M.filmSafe, safe) || (M.filmT = (M.filmT || 0) + dt) > 0.5) { M.film = filmRig(s, fr); M.filmT = 0; M.filmSafe = { ...safe }; }
       pose.shot = "all22";
-      if (snap) setRig(M.film); else follow(M.film, 4, dt);
+      if (snap) setRig(M.film);
+      else if (!walkOn(s, fr, walk, true, dt)) {
+        if (arrives && !M.glide) startGlide(M.film, GLIDE.alone);
+        glide(M.film, 4, dt);
+      }
     } else if (phase === "huddle") {
       pose.shot = "huddle";
       if (!M.huddle || resized || !same(M.hSafe, safe)) { M.hSafe = { ...safe }; M.huddle = huddleRig(s); }
-      if (snap) setRig(M.huddle); else follow(M.huddle, P.w, dt);
+      if (snap) setRig(M.huddle);
+      else if (!walkOn(s, fr, walk, false, dt)) follow(M.huddle, P.w, dt);
     } else if (phase === "presnap") {
       pose.shot = "presnap";
       if (!M.pre || !same(M.preSafe, safe) || M.routes !== (o.routes || null)) {
@@ -412,7 +487,8 @@ export function createDirector(opts = {}) {
         if (grown) M.pre = solveRig(mergeExtents(M.ext, measure(grownPts)), M.R);
       }
       M.shell = s.defense.map((d) => [d.x, d.y]);
-      if (snap) setRig(M.pre); else follow(M.pre, P.w, dt);
+      if (arrives && !snap && !M.glide) startGlide(M.pre, GLIDE.alone);
+      if (snap) setRig(M.pre); else glide(M.pre, P.w, dt);
     } else if (phase === "live" && !s.qbRunner) {
       pose.shot = s.qbSet ? "pocket" : "dropback";
       if (!M.live || resized) {
@@ -430,7 +506,7 @@ export function createDirector(opts = {}) {
       } else if (outside(liveFit(s, fr, 0.3), M.live)) {
         M.live = solveRig(mergeExtents(M.ext, measure(liveFit(s, fr, 1.2))), M.R);
       }
-      if (snap) setRig(M.live); else follow(M.live, P.w, dt);
+      if (snap) setRig(M.live); else glide(M.live, P.w, dt);
     } else if (phase === "air" && s.ball && s.ball.target) {
       pose.shot = "throw";
       subject = s.ball.targetId || s.qb.id;

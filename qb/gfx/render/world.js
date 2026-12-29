@@ -329,6 +329,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       F.cheer = F.cheerAt === null || frame.cut ? want : F.cheer + (want - F.cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - F.cheerAt)) * 2));
       F.cheerAt = now;
       b.crowd.update(now, F.cheer);
+      b.sideline.hideNearPost(!!frame.hideNearPost);
       b.sideline.update(now, camera);
       if (b.extra && b.extra.update) b.extra.update(frame, camera, { focus, out, core, height: pipe.target.height, level });
       if (cues) overlay.update(frame, core, { look: b.look, camera, parts: b, out });

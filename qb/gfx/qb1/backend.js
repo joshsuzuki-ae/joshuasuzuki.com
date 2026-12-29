@@ -12,8 +12,15 @@ export const HIDDEN = 0.2;
 export const MAX_RATIO = 1.5;
 
 // True size on the screens the director was tuned on, larger where the
-// field is small.
-export const figureScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 ? 1.3 : 1);
+// field is small and where the director looks down steeply (below 1.15).
+export const figureScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 || aspect < 1.15 ? 1.3 : 1);
+
+// Behind this line a camera looks through the near goal post, so play
+// leaves the post out, where today's stadium does (js/gameday/stadium.js).
+// It comes back once the camera is half a yard past, so a camera resting
+// on the line does not flicker it.
+export const POST_LINE = -6;
+export const hidesPost = (camY, was = false) => camY <= POST_LINE + (was ? 0.5 : 0);
 
 // The part of QB1's view drawn on the turf (gfx/overlay/).
 export const ART = ["routes", "knownRoutes", "focusId", "hoverId", "keyDefender", "reveal", "tele", "aids", "gainMark", "coach"];
@@ -49,7 +56,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   let ran = false;
   let film = null;             // the directed replay's frame on screen
   let told = false;
-  let shot = "", hidden = 0;
+  let shot = "", hidden = 0, postHidden = false;
   const replays = made || createReplays({ staging: () => world.staging, fall: (s, k) => world.fall(s, k) }, { steady, clock });
 
   // Contact is replayed only at the size it was recorded, so a resize
@@ -63,6 +70,8 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   }
   const cam = createCamera({
     lead: () => (asked ? page.lead(asked) : 0),
+    walk: (s) => (page.walk ? page.walk(s) : null),
+    size: () => [W, H],
     scale: settleScale,
     veiled: () => page.veiled(),
     page: () => ({ covered: page.covered(), paused: page.paused() }),
@@ -147,6 +156,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       if ((film || replays.playing) && gone(s)) end();
       if (film) {
         const { frame, place } = film;
+        postHidden = false;
         const info = place(() => draw(frame, f.camera));
         // Drawn again under a menu, the same frame is no cut.
         if (frame.cut) film = { ...film, frame: { ...frame, cut: false } };
@@ -169,10 +179,11 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       else if (view.clean && page.paused() && page.live(s) && coneOf === s.offense && coned(s)) vision = cone;
       else cone = coneOf = null;
       const size = settleScale(s);
+      postHidden = !view.replay && hidesPost(f.camera.position.y, postHidden && !jump);
       const drawn = draw({
         state: s, theme, now: f.now, lead: f.lead, cut: jump || (f.cut && !!view.replay), focus: cam.focus(), cheer: f.cheer,
         scale: size, ballScale: 1.5 * size, huddle: !!view.huddle, replay: !!view.replay, tape: view.tape || null,
-        vision, coach: !!view.coach, art: artOf(view), lines: true,
+        vision, coach: !!view.coach, art: artOf(view), lines: true, hideNearPost: postHidden,
       }, f.camera);
       jump = false;
       const info = onlySeen(drawn, s, vision);
@@ -198,7 +209,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       return true;
     },
     get replaying() { return replays.playing; },
-    stats: () => ({ ...world.stats(), levels: world.levels, gpu: world.gpu(), renderer: "new", shot, hidden, figures: scale, replay: film ? { shot: film.pose.shot, label: film.label, share: film.share } : null }),
+    stats: () => ({ ...world.stats(), levels: world.levels, gpu: world.gpu(), renderer: "new", shot, hidden, figures: scale, nearPost: !postHidden, replay: film ? { shot: film.pose.shot, label: film.label, share: film.share } : null }),
     dispose() {
       ready = false;
       end();

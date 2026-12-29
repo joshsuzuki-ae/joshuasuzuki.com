@@ -130,7 +130,8 @@ export function createChooser(items, budget) {
       seen.length = 0;
       for (const it of items) {
         const was = it.level;
-        if (it.off || !frustum.intersectsSphere(it.at)) { it.want = -1; continue; }
+        // `away` keeps a thing out of view only; the shade bake still has it.
+        if (it.off || it.away || !frustum.intersectsSphere(it.at)) { it.want = -1; continue; }
         const d = Math.max(0.5, -q.copy(it.at.center).applyMatrix4(camera.matrixWorldInverse).z);
         it.scale = focal / d;
         it.px = it.scale * (it.bias || 1);

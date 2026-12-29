@@ -391,10 +391,11 @@ async function mounted(P, o = {}) {
     ms += o.gap || dt * 1000;
     if (!page.isPaused) now += dt;
     back.ease(cam, back.goal(mode, s, shot({ replay: !!view.replay, ...more })), dt, false);
-    return back.update({ state: s, view: { theme: lit(), ...view }, now, camera: {}, cut: false, lead: 0, cheer: 0 });
+    return back.update({ state: s, view: { theme: lit(), ...view }, now, camera: { position: { y: B.eye ?? cam.y } }, cut: false, lead: 0, cheer: 0 });
   };
   const step = (view, n = 3) => { for (let i = 0; i < n; i++) P.tick(); return frame(view, DT * n); };
-  return { world, page, cam, back, frame, step, last: () => world.frames[world.frames.length - 1] };
+  const B = { world, page, cam, back, frame, step, last: () => world.frames[world.frames.length - 1] };
+  return B;
 }
 
 test("the backend passes QB1's view on as the world's contract names it", async () => {
@@ -506,6 +507,107 @@ test("All-22 frames the formation and ignores defenders hidden from the quarterb
   assert.equal(run(40).z, run(0).z);
 });
 
+test("leaving the huddle the shot glides to the line without a cut", () => {
+  const HUDDLE = { left: 30 / 1280, right: 0.7, top: 74 / 720, bottom: 1 - 200 / 720 };
+  const LINE = M.cam.lineGuess(HUDDLE, 1280, 720);
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  for (const mode of ["broadcast", "all22"]) {
+    for (const [walks, line] of [[true, LINE], [true, { ...LINE, bottom: LINE.bottom - 0.06 }], [false, LINE]]) {
+      const s = play("pass", 30).state, c = {};
+      let k = 0;
+      const cam = M.cam.createCamera({ lead: () => 0, scale: () => 1, veiled: () => true, page: () => ({}), size: () => [1280, 720], walk: () => (walks && k > 0 && k < 1 ? { k, seconds: 1.6, routes: null } : null) });
+      const go = (huddle, safe) => { const was = { ...c }; cam.ease(c, cam.goal(mode, s, shot({ huddle, safe })), DT, false); return gap(was, c); };
+      s.t = 3;
+      go(true, HUDDLE);
+      for (let i = 0; i < 30; i++) { s.t += DT; go(true, HUDDLE); }
+      const start = { ...c };
+      let most = 0;
+      for (let i = 1; i < 96; i++) { k = i / 96; s.t += DT; most = Math.max(most, go(true, HUDDLE)); }
+      if (walks) assert.ok(gap(start, c) > 1, "the move begins with the walk");
+      // The clock starts over and the layout follows a frame later.
+      k = 1; s.t = 0;
+      most = Math.max(most, go(false, HUDDLE));
+      assert.equal(cam.shot(), mode === "all22" ? "all22" : "presnap");
+      const arrived = { ...c };
+      let late;
+      for (let i = 1; i <= 180; i++) { s.t += DT; most = Math.max(most, go(false, line)); if (i === 48) late = { ...c }; }
+      const want = { ...M.dir.createDirector({ preset: "director" }).update(s, null, { dt: DT, aspect: 16 / 9, safe: M.cam.roomy(line), mode, cut: true, veiled: true }) };
+      const whole = gap(start, c);
+      assert.ok(gap(want, c) < 0.05, `${mode} ends on the pre-snap framing`);
+      assert.ok(most < Math.max(0.3, whole / 20), `${mode}: ${most} yd in one frame of ${whole}`);
+      if (walks && line === LINE) assert.ok(gap(late, c) < 0.02 && gap(arrived, c) < whole / 2, `${mode} is settled 0.8 s after arriving`);
+    }
+  }
+});
+
+test("a snap taken during the glide carries the move on", () => {
+  const P = play("pass"), s = P.state, dir = M.dir.createDirector({ preset: "director" });
+  const go = (huddle) => ({ ...dir.update(s, null, { dt: DT, aspect: 16 / 9, safe: huddle ? BESIDE : SAFE, huddle, veiled: true }) });
+  s.t = 2; go(true);
+  s.t = 0;
+  const seen = [go(false), go(false)];
+  assert.equal(seen[0].cut, false);
+  for (let i = 0; i < 120; i++) { P.tick(); seen.push(go(false)); }
+  assert.notEqual(s.phase, "presnap");
+  const steps = seen.slice(1).map((q, i) => Math.hypot(q.x - seen[i].x, q.y - seen[i].y, q.z - seen[i].z));
+  const whole = Math.hypot(seen[0].x - seen.at(-1).x, seen[0].y - seen.at(-1).y, seen[0].z - seen.at(-1).z);
+  assert.ok(Math.max(...steps) < whole / 15, `${Math.max(...steps)} of ${whole}`);
+});
+
+test("the teach tape is placed again once the host knows what it shows", async () => {
+  const { momentOf } = await load("js/gameday/motion.js");
+  const s = play("pass").finish().state, tape = shot({ replay: true }), c = {};
+  const cam = M.cam.createCamera({ lead: () => 0, scale: () => 1, veiled: () => true, page: () => ({}) });
+  cam.ease(c, cam.goal("broadcast", { ...s, phase: "live", carrier: null, qbRunner: false }, tape), DT, false);
+  const m = momentOf(s, { phase: "yac", step: 100 });
+  cam.ease(c, cam.goal("broadcast", m, tape), DT, false);
+  const want = {};
+  M.rigs.easePose(want, M.rigs.cameraGoal("broadcast", m, tape), DT, true);
+  for (const k of ["x", "y", "z", "fov"]) assert.equal(c[k], want[k]);
+});
+
+test("the near goal post is left out while play is filmed from behind it, and kept in replays", async () => {
+  assert.equal(M.back.hidesPost(-5.8), false);
+  assert.equal(M.back.hidesPost(-6.1), true);
+  assert.equal(M.back.hidesPost(-5.8, true), true);
+  assert.equal(M.back.hidesPost(-5.4, true), false);
+  const P = play("sack"), s = P.state, B = await mounted(P);
+  B.eye = 20;
+  B.frame();
+  assert.equal(B.last().hideNearPost, false);
+  B.eye = -15;
+  B.frame();
+  assert.equal(B.last().hideNearPost, true);
+  assert.equal(B.back.stats().nearPost, false);
+  while (!P.over) B.step();
+  B.back.replay(s);
+  const from = B.world.frames.length;
+  for (let i = 0; i < 30; i++) B.frame({}, 0.1);
+  const shown = B.world.frames.slice(from).filter((f) => f.lines === false);
+  assert.ok(shown.length > 0 && shown.every((f) => !f.hideNearPost));
+  assert.equal(B.back.stats().nearPost, true);
+  B.back.skip();
+  B.frame();
+  assert.equal(B.last().hideNearPost, true);
+  B.page.tape = true;
+  B.frame({ replay: true });
+  assert.equal(B.last().hideNearPost, false);
+
+  // In the stadium the post leaves the view and stays in the shade bake.
+  const { createChooser } = await load("gfx/sideline/batch.js");
+  const { THREE } = await load("gfx/render/shared.js");
+  const it = { at: new THREE.Sphere(new THREE.Vector3(0, 0, -10), 2), tris: [3, 2, 1], near: 65, mid: 14, level: 1, away: true };
+  const chooser = createChooser([it], 1e6), eye = new THREE.PerspectiveCamera(40, 1.6);
+  chooser.choose(eye);
+  assert.equal(it.want, -1);
+  chooser.all(1);
+  assert.equal(it.level, 1);
+  it.away = false;
+  chooser.choose(eye);
+  assert.ok(it.want >= 0);
+  assert.match(src("qb/gfx/render/world.js"), /sideline\.hideNearPost\(!!frame\.hideNearPost\);\s*b\.sideline\.update/);
+});
+
 // ---------------------------------------------------------------- replay
 
 const snapshot = (s) => JSON.stringify([[...s.offense, ...s.defense].map((p) => [p.x, p.y, p.facing, p.vx, p.vy, p.down, "down" in p, p.screenBlock && p.screenBlock.engaged]), s.ball, "_replayBallAir" in s, s.phase, s.result, s.t]);
@@ -612,6 +714,7 @@ test("a replay that cannot be built is withdrawn; one without a fall is built ah
 test("players keep their size through a play; quality steps down between snaps", async () => {
   assert.equal(M.back.figureScale(16 / 9, 1280), 1);
   assert.ok(M.back.figureScale(0.6, 500) > 1);
+  assert.equal(M.back.figureScale(1030 / 900, 1030), 1.3);
   assert.deepEqual([null, "", "4", "3", "0", "x"].map((q) => M.pace.pinnedLevel(q, 2)), [-1, -1, 0, 1, 2, -1]);
   const P = play("pass");
   const B = await mounted(P);
