@@ -7,7 +7,7 @@ import { loadAssets, loadSky } from "./assets.js";
 import { createLighting } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
 import { resolveLook, lookName } from "./looks/index.js";
-import { buildKey, spotOf, createFollower, crowdCheer, createStore, createHolder, disposeTree, texturesIn } from "./follow.js";
+import { buildKey, spotOf, createFollower, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
 import { recordedFall } from "./fall.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
@@ -56,6 +56,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     renderer.dispose(); renderer.forceContextLoss();
     throw new Error("gfx: software rendering");
   }
+  const shaders = watchShaders(renderer);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -212,6 +213,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
         b.sideline.update(0, lens);
         pipe.render(scene, lens, overlay.draw);
       }
+      shaders.settle();
       return b;
     } catch (e) {
       if (built === b) built = null;
@@ -333,6 +335,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       if (b.extra && b.extra.update) b.extra.update(frame, camera, { focus, out, core, height: pipe.target.height, level });
       if (cues) overlay.update(frame, core, { look: b.look, camera, parts: b, out });
       if (!frame.blind) last = pipe.render(scene, camera, cues ? overlay.draw : null);
+      shaders.check();
       return { players: out.info, ball: out.ballAt };
     },
     screen(camera, x, y, z = 0) {

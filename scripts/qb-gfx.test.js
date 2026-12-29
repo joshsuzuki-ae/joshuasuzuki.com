@@ -233,6 +233,89 @@ test("a lost context or a failed draw falls back on a fresh canvas", async (t) =
   assert.equal(e.world.world.kind, "current");
 });
 
+// Just enough of a WebGL2 context for three.js to compile and draw with.
+function stubCanvas() {
+  const gl = { links: true, lost: false };
+  const canvas = { width: 64, height: 64, style: {}, addEventListener() {}, removeEventListener() {}, getContext: () => context };
+  const params = { VERSION: "WebGL 2.0", SHADING_LANGUAGE_VERSION: "WebGL GLSL ES 3.00", SCISSOR_BOX: [0, 0, 64, 64], VIEWPORT: [0, 0, 64, 64] };
+  const context = new Proxy({
+    canvas,
+    getParameter: (p) => params[p] ?? 4096,
+    getExtension: () => null,
+    getSupportedExtensions: () => [],
+    getContextAttributes: () => ({ alpha: false }),
+    getShaderPrecisionFormat: () => ({ precision: 23 }),
+    getProgramParameter: (_, k) => (k === "LINK_STATUS" ? (gl.lost ? null : gl.links) : 0),
+    getProgramInfoLog: () => "",
+    getShaderInfoLog: () => (gl.links ? "" : "ERROR: 0:12: 'pshade' : no matching overloaded function found\n"),
+    getError: () => 0,
+    isContextLost: () => gl.lost,
+  }, { get: (o, k) => (k in o ? o[k] : /^[A-Z_0-9]+$/.test(k) ? k : () => ({})) });
+  return { gl, canvas, context };
+}
+
+test("a shader that fails to compile fails the build or draw, and the game falls back", async (t) => {
+  quiet(t);
+  const { THREE } = await load("js/gameday/world.js");
+  const SHADER = /shader failed to compile \(turf, ShaderMaterial\): ERROR: 0:12: 'pshade'/;
+  const scene = () => {
+    const stub = stubCanvas(), renderer = new THREE.WebGLRenderer({ canvas: stub.canvas, context: stub.context });
+    const shaders = follow.watchShaders(renderer);
+    const root = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const add = (name, n = 0) => root.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial({ name, fragmentShader: `void main() { gl_FragColor = vec4(${n}.0); }` })));
+    add("turf");
+    return { ...stub, renderer, shaders, add, compile: () => renderer.compile(root, camera), draw: () => { renderer.render(root, camera); shaders.check(); } };
+  };
+
+  const good = scene();
+  good.compile();
+  good.shaders.settle();
+  good.draw();
+  // A lost context has its own way back.
+  good.gl.lost = true;
+  const some = good.renderer.info.programs[0];
+  good.renderer.debug.onShaderError(good.context, some.program, some.vertexShader, some.fragmentShader);
+  good.shaders.check();
+  good.renderer.dispose();
+
+  // While building, before anything has been drawn with it.
+  const early = scene();
+  early.gl.links = false;
+  const h = follow.createHolder({ free: () => {}, build: async () => { early.compile(); early.shaders.settle(); return {}; } });
+  const a = rig({ prepare: (w) => h.need("a").then((x) => ((w.isReady = true), x)) });
+  assert.equal((await a.world.change(theme)).reason, "load-failed");
+  assert.equal(a.world.world.kind, "current");
+  assert.match(a.gate.failed, SHADER);
+  assert.match(h.state.error, SHADER);
+  early.renderer.dispose();
+
+  // In the middle of a game.
+  const late = scene();
+  late.draw();
+  const d = rig({ draw: late.draw });
+  await d.world.change(theme);
+  d.world.draw({}, {});
+  assert.equal(d.gate.failed, null);
+  late.gl.links = false;
+  late.add("turf", 1);
+  d.world.draw({}, {});
+  assert.match(String(d.gate.failed), SHADER);
+  d.later[0]();
+  assert.deepEqual([d.world.choice.reason, d.world.world.kind], ["draw-failed", "current"]);
+  assert.throws(late.draw, SHADER, "three.js reports it once, and it stays failed");
+  late.renderer.dispose();
+
+  // The world itself listens, and checks in both places.
+  const world = await load("gfx/render/world.js");
+  const w = world.createWorld(stubCanvas().canvas);
+  assert.equal(w.renderer.debug.checkShaderErrors, true);
+  assert.equal(typeof w.renderer.debug.onShaderError, "function");
+  await w.dispose();
+  const src = fs.readFileSync(path.join(qb, "gfx/render/world.js"), "utf8");
+  assert.match(src, /shaders\.settle\(\);\s*return b;/);
+  assert.match(src, /last = pipe\.render\([^;]*;[^\n]*\n\s*shaders\.check\(\);/);
+});
+
 test("a device that could not keep up waits out RETRY_MS", async () => {
   const storage = memory();
   const r = rig({ storage });

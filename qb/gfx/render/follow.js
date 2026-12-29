@@ -118,6 +118,34 @@ export function createHolder({ build, free, now = () => performance.now() }) {
   };
 }
 
+// three.js only logs a shader that failed to compile or link and goes on
+// drawing without its objects. This keeps the first such failure for the
+// life of the renderer, so that a build or a draw can throw it and the
+// host can fall back. Set it up before anything is drawn.
+//   check()    throws once a program in use has failed
+//   settle()   the same, after finding out about every program begun so
+//              far, used or not: three.js finds out at a program's first use
+export function watchShaders(renderer) {
+  let failed = null;
+  renderer.debug.checkShaderErrors = true;
+  // Called from inside renderer.render(), so nothing is thrown here.
+  renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+    if (failed || gl.isContextLost()) return;
+    const own = renderer.info.programs.find((p) => p.program === program) || {};
+    const log = [gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment), gl.getProgramInfoLog(program)].map((l) => String(l || "").trim()).find(Boolean) || "";
+    const what = [own.name, own.type].filter(Boolean).join(", ") || "unnamed";
+    failed = `gfx: a shader failed to compile (${what})${log ? `: ${log.slice(0, 300).replace(/\s+/g, " ")}` : ""}`;
+  };
+  const check = () => { if (failed) throw new Error(failed); };
+  return {
+    check,
+    settle() {
+      for (const p of renderer.info.programs) if (p.program) p.getUniforms();
+      check();
+    },
+  };
+}
+
 // Frees what `root` draws with. Textures in `keep` stay.
 export function disposeTree(root, keep = new Set()) {
   const seen = new Set();
