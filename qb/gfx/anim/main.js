@@ -3,7 +3,7 @@
 //   snap=<n>   throw=0 (let the play run)   loco=0 (bridge only)
 //   passer=0 (the game's own throw)
 //   players=prototype   model=<glb url> for every player
-//   contact=<folder url> of the contact exploration
+//   contact=0 (none) or <folder url> of a contact exploration
 //   kit=<folder url> of the sculpted players' exploration, which reads
 //   sculpted=<folder url> or kitParts=<comma separated glb urls>
 //   vision   ui=0   stats   quality=0..2
@@ -37,7 +37,8 @@ const world = createWorld(canvas, { theme, snap: sc, preserve: manual, standIn: 
 world.setQuality(level);
 const opts = { locomotion: loco, passer: q.get("passer") !== "0" };
 if (q.get("model")) opts.models = { receiver: new URL(q.get("model"), location.href).href };
-if (q.get("contact")) opts.contact = await loadDirector(new URL(q.get("contact").replace(/\/?$/, "/"), location.href).href);
+if (q.get("contact") === "0") opts.contact = false;
+else if (q.get("contact")) opts.contact = await loadDirector(new URL(q.get("contact").replace(/\/?$/, "/"), location.href).href);
 if (q.get("kit")) {
   // Present only where that exploration is served.
   const adapter = await import(new URL("render-adapter.js", new URL(q.get("kit").replace(/\/?$/, "/"), location.href)).href);

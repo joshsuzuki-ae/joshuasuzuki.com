@@ -32,7 +32,7 @@ export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder })
   for (const it of list) {
     const id = it.p.id;
     let o = C.men.get(id);
-    const busy = it.fixed || it.pose.kind === "down" || down(id) || (fallers && fallers.has(id)) || (holder && holder.id === id);
+    const busy = it.fixed || it.pose.kind === "down" || down(id) || C.bodies.some((b) => b.id === id) || (fallers && fallers.has(id)) || (holder && holder.id === id);
     let gx = 0, gy = 0;
     if (!busy && dt > 0) {
       const x = it.x + (o ? o.x : 0), y = it.y + (o ? o.y : 0);
@@ -86,11 +86,11 @@ export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder })
 }
 
 // Notes a body coming down, for the next frame. Joints in world space.
-export function noteBody(C, J) {
+export function noteBody(C, J, id) {
   const k = J.k;
   if (J.pelvis[2] / k > 0.8 && J.head[2] / k > 1.3) return;
   const e = [J.head[0] + (J.head[0] - J.pelvis[0]) * 0.25, J.head[1] + (J.head[1] - J.pelvis[1]) * 0.25];
   for (const l of J.legs) e.push(l.ankle[0], l.ankle[1]);
   for (const a of J.arms) e.push(a.hand[0], a.hand[1]);
-  C.bodies.push({ x: J.pelvis[0], y: J.pelvis[1], ends: e });
+  C.bodies.push({ id, x: J.pelvis[0], y: J.pelvis[1], ends: e });
 }

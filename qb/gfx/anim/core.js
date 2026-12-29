@@ -38,6 +38,7 @@ const SPLAY = [[8, 1], [18, -1], [12, 0.45], [14, -0.45], [22, -0.45], [24, 0.45
 
 const seedOf = (id) => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 9973) + 1; };
 const GHOST = 0.25; // seconds to leave a pose the contact slot dropped
+const OVERLAID = new Set(["anticipate", "help", "chip"]); // contact laid over a pose
 const ease = (t) => t * t * (3 - 2 * t);
 
 // models: { quarterback, receiver, lineman }, each a parsed model
@@ -71,7 +72,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const men = new Map(), info = new Map();
   const tmp = makeFK();
   const F = { play: null, ctx: null, holder: null, dt: 0, cut: false, made: driver.captured.made, down: driver.captured.down };
-  let slot = contact, list = [], tick = 0;
+  let slot = contact || null, list = [], tick = 0, broke = null;
+  // `field` is the state a play was shown live on; `again` a copy of it
+  // that shows its aftermath over.
+  let field = null, again = null, watcher = null;
+  const ground = new Map();
 
   function make(it, k, b) {
     const sk = b.sk, seed = seedOf(it.p.id);
@@ -85,7 +90,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       about: [0, 0], grab: [0, 0, 0], elbow: null, sim: [it.p.x, it.p.y], simBefore: [it.p.x, it.p.y],
       knees: [null, null], shift: [0, 0, 0], dt: 0, lean: [0, 0, 0], near: [0, 0, 0], room: { room: 0.45 }, memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
       soft: createSoften(), legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
-      owned: 0, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
+      owned: 0, mix: 0, give: 1, over: false, took: null, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
     };
     men.set(m.id, m);
     return m;
@@ -335,14 +340,66 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     deadFor: 0, replay: false, tape: null, rewound: false,
     get(id) { const m = men.get(id); return m && m.tick === tick && !m.intent.eyes ? m : null; },
   };
+  // A slot that throws is dropped for good, and play goes on without it.
+  function fail(err) {
+    console.warn("[anim] contact failed and is off:", err);
+    broke = err; slot = null; ground.clear();
+  }
   function takeContact() {
-    const out = slot ? slot.update(view) : null;
+    let out = null;
+    if (slot) try { out = slot.update(view); } catch (err) { fail(err); }
+    if (out) {
+      try { take(out); if (F.loose) groundOf(out); return; } catch (err) {
+        fail(err);
+        for (const m of list) { m.owned = m.leaving = m.mix = 0; copy(m.pose, m.base); fkOf(m.sk, m.pose, m.fk); }
+        return;
+      }
+    }
+    take(null);
+  }
+  // Where the bodies contact has taken down lie, for bystanders to avoid.
+  function groundOf(out) {
+    ground.clear();
+    const bodies = slot.bodies;
+    if (bodies instanceof Map) {
+      for (const [id, b] of bodies) {
+        const c = out.get(id), m = view.get(id);
+        if (!b || !c || !m || !m.owned || m.over || (m.took && (m.took.kind === "clear" || m.took.kind === "second"))) continue;
+        const fell = c.kind === "tackle" || c.kind === "sack";
+        if (!fell && !b.down && !(c.kind == null)) continue;
+        const x = b.pelvis[0], y = b.pelvis[1];
+        if (!b.down && b.pelvis[2] / view.scale > 0.8 && b.head[2] / view.scale > 1.3) { ground.set(id, null); continue; }
+        const ends = [b.head[0] + (b.head[0] - x) * 0.2, b.head[1] + (b.head[1] - y) * 0.2];
+        for (const p of b.feet) ends.push(p[0], p[1]);
+        for (const p of b.hands || []) ends.push(p[0], p[1]);
+        ground.set(id, { id, x, y, ends, line: [b.head[0], b.head[1], x, y, (ends[2] + ends[4]) / 2, (ends[3] + ends[5]) / 2] });
+      }
+    } else if (typeof slot.lying === "function") {
+      const L = slot.lying([]) || [];
+      for (let i = 0; i + 5 < L.length; i += 6) {
+        const [hx, hy, x, y, fx, fy] = L.slice(i, i + 6);
+        ground.set(i, { id: null, x, y, ends: [hx, hy, fx, fy], line: [hx, hy, x, y, fx, fy] });
+      }
+    }
+    if (ground.size) driver.lie(ground);
+  }
+  function take(out) {
     for (const m of list) {
-      const c = out && !m.intent.eyes ? out.get(m.id) : null;
+      let c = out && !m.intent.eyes ? out.get(m.id) : null;
+      // Whoever is on the man we look out of stays where the eye guard has him.
+      if (c && watcher !== null && c.partner === watcher) c = null;
       copy(m.pose, m.base);
       if (m.cut) { m.owned = 0; m.leaving = 0; }
+      const over = !!c && (c.over ?? OVERLAID.has(c.kind));
+      let share = 1;
+      if (over) {
+        // Reaching for a hit gives way to catching, throwing and falling.
+        const I = m.intent, free = I.down ? 0 : 1 - Math.max(I.why === "catch" ? 1 : 0, m.memo.world, m.pass && m.pass.on ? m.pass.w : 0);
+        m.give = m.cut || !m.owned || !m.over ? free : clamp(m.give + clamp(free - m.give, -view.dt / 0.15, view.dt / 0.3), 0, 1);
+        share = ease(m.give);
+      }
       if (c) {
-        const w = c.w ?? 1;
+        const w = (c.w ?? 1) * share;
         const L = c.local;
         if (L) {
           // The local form toLocal() of the contact module returns.
@@ -357,7 +414,10 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         m.far = Math.hypot(m.other.p[0] - m.base.p[0], m.other.p[2] - m.base.p[2]) > 0.5 && m.intent.speed < 2;
         blend(m.pose, m.base, m.other, w, c.mask);
         m.owned = w; m.leaving = 0; m.keeps = !!c.keepBall; m.mask = c.mask || null;
+        m.over = over; m.mix = w > 0 ? clamp(c.mix ?? w, 0, 1) * (c.mix === undefined ? 1 : share) : 0;
+        m.took = c.kind || c.role || c.partner || c.body ? { kind: c.kind ?? null, role: c.role ?? null, partner: c.partner ?? null, clip: c.clip ?? null, body: c.body ?? null } : null;
         fkOf(m.sk, m.pose, m.fk);
+        if (!Number.isFinite(m.fk.gp[3] + m.fk.gp[4] + m.fk.gp[5] + m.fk.gp[18] + m.fk.gp[30] + m.fk.gp[60] + m.fk.gp[42] + m.fk.gp[72])) throw new Error(`bad pose for ${m.id}`);
         continue;
       }
       if (m.owned > 0.05) { m.leaving = m.leftAt = (m.far ? 2.5 : 1) * GHOST * m.owned; m.leftW = m.owned; copy(m.other, m.prev); Object.assign(m.left, m.before); }
@@ -417,7 +477,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     // Laid out square to the chest, partly upright. The high pocket carry
     // and the throw follow the way he faces.
     const upright = weight(grip, (_, n) => (n === "load" || n === "release" || n === "pocket" ? 1 : 0));
-    let fq = I.eyes ? ID : qs(yawQ(cq), cq, 0.7 + 0.3 * Math.max(m.low, own > 0 ? 1 : 0));
+    let fq = I.eyes ? ID : qs(yawQ(cq), cq, 0.7 + 0.3 * Math.max(m.low, m.over ? own * m.mix : own > 0 ? 1 : 0));
     if (upright > 0.01) fq = qs(fq, ID, upright * 0.75);
     const swing = I.eyes ? 0 : grip.swing;
     let c;
@@ -488,7 +548,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       ballPose: held ? { nose: dirWorld(f, qv(sq, FWD)), lace: dirWorld(f, qv(sq, [0, -1, 0])) } : null,
       ballSize: size, kind: it.pose.kind,
       // Ground spot under the hips, and how much the contact slot owns him.
-      root: W([fk.gp[3], 0, fk.gp[5]]), owned: m.owned,
+      root: W([fk.gp[3], 0, fk.gp[5]]), owned: m.owned > 0 ? m.mix : 0,
+      // What holds him: { kind, role, partner, clip, body }, or null.
+      contact: m.owned > 0 && m.mix > 0 ? m.took : null,
     };
   }
 
@@ -507,6 +569,18 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (held && !dt && !d.cut && !d.shift && same === held.on && held.of === f.state.offense && d.list.every((it, i) => it.p.id === held.list[i].p.id && (!d.loose || Math.abs(it.x - held.list[i].x) + Math.abs(it.y - held.list[i].y) < 0.01))) return Object.assign(d, { men: list, info });
     held = { on: same, of: f.state.offense, list: d.list };
     tick++;
+    F.loose = d.loose;
+    watcher = eyeMan ? f.eyes : null;
+    // A replay may show the time after the whistle as live play on a copy
+    // of the state. Contact then plays back what it recorded, from the
+    // whistle on, as it does for `contactReplay`.
+    let shown = d.ctx.replay;
+    if (slot && !shown && !d.tape) {
+      const s = f.state;
+      if (s.phase !== "dead") { if (field !== s) field = s; }
+      else if (f.contactReplay !== undefined) shown = !!f.contactReplay;
+      else if (s !== field && field && s.offense === field.offense && (s === again || (F.ctx && F.ctx.replay))) { again = s; shown = true; }
+    }
     Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut, scale });
     list = [];
     for (const it of d.list) {
@@ -524,7 +598,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     }
     // `shift` is the time a tape scrubbed forward covers when dt is zero.
     Object.assign(view, { state: d.play, live: f.state, frame: f, ctx: d.ctx, holder: d.holder, dt: dt || (d.cut ? 0 : clamp(d.shift, 0, 0.25)), cut: d.cut, scale, list,
-      deadFor: d.ctx.deadFor, replay: d.ctx.replay, tape: d.tape, rewound: d.rewound });
+      deadFor: d.ctx.deadFor, replay: shown, tape: d.tape, rewound: d.rewound });
     takeContact();
     info.clear();
     const ballK = f.ballScale || scale;
@@ -535,13 +609,18 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     }
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
-      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind });
+      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind, owned: 0, contact: null });
     }
     return Object.assign(d, { men: list, info });
   }
   return {
     update, driver, info, men,
     eyesBall: inBall, // what to scale a ball held in first person by
-    setContact(c) { if (slot && slot.reset) slot.reset(); slot = c || null; held = null; },
+    get contact() { return slot; },
+    get contactError() { return broke; },
+    setContact(c) {
+      try { if (slot && slot.reset) slot.reset(); } catch (err) { fail(err); }
+      slot = c || null; broke = null; held = null; field = again = null;
+    },
   };
 }

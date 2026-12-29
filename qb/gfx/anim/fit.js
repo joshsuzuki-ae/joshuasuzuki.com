@@ -2,20 +2,27 @@
 // bind pose. The shared rig gets the library back untouched.
 import { B, BONES, NB, PARENT, createSkeleton } from "./skeleton.js";
 import { STRIDE, groupClips } from "./locomotion/library.js";
-import { get3, dot, norm, ID, qi, qm, between } from "./vec.js";
+import { get3, get4, put4, dot, norm, ID, qi, qm, qv, between } from "./vec.js";
 
 // The child each bone points at.
 const NEXT = { upperarm_l: "lowerarm_l", lowerarm_l: "hand_l", upperarm_r: "lowerarm_r", lowerarm_r: "hand_r", thigh_l: "calf_l", calf_l: "foot_l", thigh_r: "calf_r", calf_r: "foot_r" };
 
 const legs = (r) => r.legs[0].reach + r.legs[0].ankleH;
 
-// `regroup: false` leaves out the gait sets, for clips outside locomotion.
-export function fitLibrary(lib, sk, regroup = true) {
-  const src = lib.rig.rest, dst = sk.rest;
-  let same = true;
-  for (let i = 0; i < src.length; i++) if (Math.abs(src[i] - dst[i]) > 2e-3) { same = false; break; }
-  if (same) return lib;
-  const from = createSkeleton(src);
+// Carries single poses between the skeleton resting as `src` and `sk`, or
+// null when the two agree. Other leg lengths are met by drawing `src` k
+// times larger.
+export function poseFit(src, sk) {
+  if (src.every((v, i) => i >= 81 || Math.abs(v - sk.rest[i]) <= 2e-3)) return null;
+  const from = createSkeleton(src), { C, pre } = turns(src, sk, from), back = C.map(qi), front = pre.map(qi);
+  const live = [];
+  for (let i = 1; i < NB; i++) if (Math.abs(C[i][3]) < 0.99999 || Math.abs(pre[i][3]) < 0.99999) live.push(i);
+  const swap = (a, b) => (q) => { for (const i of live) put4(q, i * 4, qm(a[i], qm(get4(q, i * 4), b[i]))); };
+  return { k: legs(sk.rig) / legs(from.rig), into: swap(pre, C), out: swap(front, back), socketIn: (v) => qv(pre[27], v), socketOut: (v) => qv(front[27], v) };
+}
+
+function turns(src, sk, from) {
+  const dst = sk.rest;
   // C[i] takes this skeleton's bone to the direction the library's had.
   const C = BONES.map((n, i) => {
     const c = NEXT[n];
@@ -27,7 +34,16 @@ export function fitLibrary(lib, sk, regroup = true) {
     // Hands by their finger and palm directions.
     C[s.hand] = qm(qi(from.sides[i].invHand), s.invHand);
   });
-  const pre = C.map((_, i) => (i === 0 ? ID : qi(C[PARENT[i]])));
+  return { C, pre: C.map((_, i) => (i === 0 ? ID : qi(C[PARENT[i]]))) };
+}
+
+// `regroup: false` leaves out the gait sets, for clips outside locomotion.
+export function fitLibrary(lib, sk, regroup = true) {
+  const src = lib.rig.rest, dst = sk.rest;
+  let same = true;
+  for (let i = 0; i < src.length; i++) if (Math.abs(src[i] - dst[i]) > 2e-3) { same = false; break; }
+  if (same) return lib;
+  const { C, pre } = turns(src, sk, createSkeleton(src));
   const live = [];
   for (let i = 1; i < 27; i++) if (Math.abs(C[i][3]) < 0.99999 || Math.abs(pre[i][3]) < 0.99999) live.push(i);
   let Q = lib.Q;

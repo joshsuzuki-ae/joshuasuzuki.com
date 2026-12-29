@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { setup } from "./load.mjs";
 import { createDriver } from "../driver.js";
 import { describeBuilds } from "../core.js";
+import { loadContact } from "../bundled.js";
 
 const T = await setup();
 const t0 = performance.now(); describeBuilds(T.models, T.lib); const setupMs = performance.now() - t0;
@@ -11,14 +12,16 @@ const sum = (a) => {
   const s = Float64Array.from(a).sort(), r = (v) => +v.toFixed(3);
   return { mean: r(s.reduce((x, y) => x + y, 0) / s.length), p50: r(s[s.length >> 1]), p95: r(s[(s.length * 0.95) | 0]), p99: r(s[(s.length * 0.99) | 0]), max: r(s[s.length - 1]) };
 };
+const t1 = performance.now(), contact = await loadContact(), contactMs = performance.now() - t1;
 const kinds = {
   // The game's own motion, which the layer runs underneath.
   driver: (s) => createDriver(T.clips, s.meta.theme),
   bridgeOnly: (s) => T.core(s, { locomotion: false }),
   full: (s) => T.core(s),
   fullInEyes: (s) => T.core(s),
+  fullWithContact: (s) => T.core(s, { contact: contact() }),
 };
-const out = { snaps: T.snaps.length, setupMs: +setupMs.toFixed(1) };
+const out = { snaps: T.snaps.length, setupMs: +setupMs.toFixed(1), contactSetupMs: +contactMs.toFixed(1) };
 const acc = Object.fromEntries(Object.keys(kinds).map((k) => [k, { pre: [], live: [], dead: [], first: [], inside: [] }]));
 function pass(s, k, keep) {
   const sim = T.sim(s), c = kinds[k](s), A = acc[k];
