@@ -264,15 +264,15 @@ export function buildStadium({ home, second }) {
       const d = rowD(T, r), z = rowZ(T, r), g = grow(mid(s), d), gap = 0.75 / g;
       const spans = open(s.a, s.b, mine.filter((h) => r >= h.r0 && r < h.r1));
       for (const [a, b] of spans) {
-        B.use(conc, concrete); wall(a, b, d, z - T.rise, z);
+        B.use(grey(0.25, 0.04), concrete); wall(a, b, d, z - T.rise, z);
         B.use(grey(0.2, 0.03), floor); deck(a, b, d, d + T.run, z);
         const A = Math.max(a, s.a + gap), Bq = Math.min(b, s.b - gap);
         for (const [x, y, edge, dir] of [[a, Math.min(b, s.a + gap), s.a + gap, 1], [Math.max(a, s.b - gap), b, s.b - gap, -1]]) {
           if (y - x < 0.05 || (dir > 0 ? a > s.a + 1e-6 : b < s.b - 1e-6)) continue;
           // Half step in the aisle with a painted nosing.
-          B.use(concL, floor); wall(x, y, d - T.run / 2, z - T.rise, z - T.rise / 2); deck(x, y, d - T.run / 2, d, z - T.rise / 2);
+          B.use(grey(0.3, 0.04), floor); wall(x, y, d - T.run / 2, z - T.rise, z - T.rise / 2); deck(x, y, d - T.run / 2, d, z - T.rise / 2);
           if (r > r0) { sideBox(edge, dir, d - T.run / 2, d, z - T.rise, z - T.rise / 2); }
-          B.use([0.6, 0.42, 0.05], plain, 0.6); deck(x, y, d - T.run / 2, d - T.run / 2 + 0.1, z - T.rise / 2 + 0.012); deck(x, y, d, d + 0.1, z + 0.012);
+          B.use([0.4, 0.3, 0.08], plain, 0.6); deck(x, y, d - T.run / 2, d - T.run / 2 + 0.1, z - T.rise / 2 + 0.012); deck(x, y, d, d + 0.1, z + 0.012);
         }
         if (Bq - A < 0.5) continue;
         const club = east && T === LOWER && r >= 18 && s.k > 0 && s.k < s.n - 1;
