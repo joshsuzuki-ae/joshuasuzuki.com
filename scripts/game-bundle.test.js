@@ -402,6 +402,7 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
       browser.listeners.length = 0;
       browser.listeners.push((m) => m.sessionId === sessionId && m.method === "Runtime.exceptionThrown" && errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
       await browser.send("Runtime.enable", {}, sessionId);
+      await browser.send("Emulation.setDeviceMetricsOverride", { width: 640, height: 400, deviceScaleFactor: 0.5, mobile: false }, sessionId);
       const evaluate = async (expression) => {
         const r = await browser.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -426,7 +427,7 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
     assert.deepEqual(fetched(), [], "nothing of the new renderer without the flag");
     await p.done();
 
-    // Software rendering is one of the rules that keep today's renderer.
+    // Software rendering and a short window each keep today's renderer.
     instead.set(chunk, null);
     p = await open("gfx=new");
     assert.deepEqual(await p.evaluate(choice), { renderer: "current", look: null, reason: (await p.evaluate(choice)).reason });

@@ -369,8 +369,9 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
         held.forEach((m) => m.dispose());
         held = [];
         pipe.dispose();
+        const dead = renderer.getContext().isContextLost();
         renderer.dispose();
-        renderer.forceContextLoss();
+        if (!dead) renderer.forceContextLoss();
       };
       const waiting = holder.close();
       // An unfinished build finds out it is unwanted at its next step.
