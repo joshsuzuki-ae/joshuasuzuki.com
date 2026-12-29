@@ -211,10 +211,14 @@ if (!manual) {
 }
 window.gfxReady = true;
 // Hooks for side-by-side captures.
-window.gfx.hook = ({ mode, tune, team, hide } = {}) => {
+window.gfx.hook = ({ mode, tune, team, hide, cheer } = {}) => {
   const P = world.parts;
+  if (cheer !== undefined) world.cheer(cheer);
   if (mode) P.stadium.setMode(mode);
   if (tune) P.stadium.uniforms.uTune.value.fromArray(tune);
-  if (team) P.stadium.setTheme({ ...theme, home: { ...theme.home, ...team[0] }, away: { ...theme.away, ...team[1] } });
+  if (team) {
+    const t = { ...theme, home: { ...theme.home, ...team[0] }, away: { ...theme.away, ...team[1] } };
+    for (const k of ["stadium", "crowd", "sideline"]) if (P[k].setTheme) P[k].setTheme(t);
+  }
   if (hide) for (const k in hide) (P[k].group || P[k].mesh).visible = !hide[k];
 };

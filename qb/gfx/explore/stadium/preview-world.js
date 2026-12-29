@@ -11,6 +11,8 @@ import { createStadium as oldStadium, BOWL } from "../../render/stadium.js";
 import { createStadium, loadStadium } from "./index.js";
 import { createCrowd, loadCrowdAssets } from "../../render/crowd.js";
 import { createSideline, loadSidelineAssets } from "../../render/sideline.js";
+import { createCrowd as newCrowd, loadCrowd } from "./crowd/index.js";
+import { createSideline as newSideline, loadSideline } from "./sideline/index.js";
 import { createPlayers, loadPlayers } from "../../render/players.js";
 
 export { THREE };
@@ -30,7 +32,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   const scene = new THREE.Scene();
   const pipe = createPipeline(renderer, { exposure: look.exposure });
   const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
-  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null;
+  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null, forced = null;
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (lost) lost(); });
 
   const size = () => {
@@ -44,12 +46,14 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
 
   const q = new URLSearchParams(location.search), mode = q.get("mode") || "hybrid";
   const ready = (async () => {
-    const [assets, loaded, crowdData, sidelineData, built] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), loadCrowdAssets(), loadSidelineAssets(), q.has("old") ? null : loadStadium({ aniso, compare: mode === "baked" || q.has("compare") })]);
+    // ?old shows the whole prototype; ?shell=old, ?crowd=old or ?side=old one part of it.
+    const fresh = (k) => !q.has("old") && q.get(k) !== "old";
+    const [assets, loaded, crowdData, sidelineData, built] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), fresh("crowd") ? loadCrowd() : loadCrowdAssets(), fresh("side") ? loadSideline() : loadSidelineAssets(), !fresh("shell") ? null : loadStadium({ aniso, compare: mode === "baked" || q.has("compare") })]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = built ? createStadium({ light, assets, theme, snap, loaded: built, mode }) : oldStadium({ light, assets, theme, snap });
-    const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
-    const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: sidelineData });
+    const crowd = fresh("crowd") ? newCrowd({ light, assets, seats: stadium.seats, theme, density: dense, loaded: crowdData }) : createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
+    const sideline = fresh("side") ? newSideline({ light, assets, theme, snap, loaded: sidelineData, model: loaded.model, material: stadium.material }) : createSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: sidelineData });
     const players = createPlayers({ light, theme, loaded, aniso });
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
@@ -66,6 +70,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   return {
     ready, scene, renderer, settings: pipe.settings,
     get parts() { return parts; },
+    cheer(v, snapTo) { forced = v; if (snapTo) cheerAt = null; },
     camera({ fov = 50, near = 0.3, far = 1200 } = {}) {
       const c = new THREE.PerspectiveCamera(fov, W / H, near, far);
       c.up.set(0, 0, 1);
@@ -103,10 +108,11 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       const focus = frame.focus || [s.qb.x, s.qb.y + 10];
       parts.light.follow(focus[0], focus[1]);
       const won = s.phase === "dead" && s.result && s.result.kind === "complete" && s.result.yards > 8 ? 0.7 : 0.12;
-      const want = frame.cheer ?? won;
+      const want = forced ?? frame.cheer ?? won;
       cheer = cheerAt === null || frame.cut ? want : cheer + (want - cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - cheerAt)) * 2));
       cheerAt = now;
-      parts.crowd.update(now, cheer);
+      parts.crowd.update(now, cheer, camera);
+      if (parts.sideline.update) parts.sideline.update(now, camera);
       if (!frame.blind) last = pipe.render(scene, camera);
       return { players: out.info, ball: out.ballAt };
     },
@@ -128,6 +134,6 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     retryPlayers() {},
     stats: () => ({ ...last, rung: level, crowd: parts ? parts.crowd.count : 0, players: { ready: !!parts, near: parts ? parts.players.near() : 0 } }),
     gpu() { const gl = renderer.getContext(), e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : ""; },
-    dispose() { pipe.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
+    dispose() { if (parts) for (const k of ["stadium", "crowd", "sideline"]) if (parts[k].dispose) parts[k].dispose(); pipe.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
   };
 }
