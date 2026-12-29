@@ -1,43 +1,54 @@
-// Who sits where, what they wear and how they behave.
+// Who sits where, what they wear and how they behave. The clustered
+// colours and the cloth curve build on qb/gfx/render/crowd.js.
 import { dice, lin, mix3 } from "../../../render/shared.js";
 
-const NEUTRAL = ["#3a3c40", "#4c4e52", "#5d5f63", "#7b7a77", "#a09b92", "#aaa7a1", "#3a4252", "#56637a", "#6f6455", "#555a4b", "#6e4c45", "#33353a"].map((c) => lin(c));
-const DRESSY = ["#a8a49c", "#8690a0", "#aaa290", "#3b4454", "#6e6f72", "#2c2e33", "#8a8072"].map((c) => lin(c));
 const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 const hash = (v) => { const s = String(v); let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 10007) / 10007; };
 
-/** Cloth dyed in a team colour: less saturated than print, worn and unevenly dyed. */
-function cloth(c, fade, k, warm) {
-  let o = c.map((v) => v + 0.01);
-  // Limit both brightness and the strongest channel to what dyed cloth reflects.
-  let g = lum(o);
-  if (g < 0.06) o = o.map((v) => v * (0.06 / g) ** 0.6);
-  g = lum(o);
-  if (g > 0.3) o = o.map((v) => v * (0.3 / g) ** 0.75);
-  const hi = Math.max(...o);
-  if (hi > 0.3) o = o.map((v) => v * (0.3 / hi) ** 0.8);
-  g = lum(o);
-  const grey = g * 0.8 + 0.008;
-  o = mix3(o, [grey, grey, grey * 0.98], fade);
-  return [o[0] * k * (1 + warm), o[1] * k * (1 + warm * 0.8), o[2] * k * (1 - warm)].map((v) => Math.min(0.8, Math.max(0.012, v)));
+// Smooth repeatable noise in [0, 1].
+function h3(x, y, z) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
+function noise(x, y, z, size, seed) {
+  x /= size; y /= size; z /= size * 0.6;
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+  const e = (t) => t * t * (3 - 2 * t), u = e(x - X), v = e(y - Y), w = e(z - Z);
+  const h = (a, b, c) => h3(X + a + seed * 101, Y + b, Z + c), l = (a, b, t) => a + (b - a) * t;
+  return l(l(l(h(0, 0, 0), h(1, 0, 0), u), l(h(0, 1, 0), h(1, 1, 0), u), v), l(l(h(0, 0, 1), h(1, 0, 1), u), l(h(0, 1, 1), h(1, 1, 1), u), v), w);
+}
+
+/** Cloth in daylight: a little less saturated, and never glaring white. */
+export function cloth(c) {
+  const g = lum(c), peak = Math.max(...c), sat = peak > 0 ? (peak - Math.min(...c)) / peak : 0;
+  const m = mix3(c, [g, g, g], 0.1 + 0.25 * sat), l = lum(m);
+  const want = 0.025 + (l < 0.13 ? l : 0.13 + (l - 0.13) * 0.28) * 0.8;
+  const out = mul(m, want / Math.max(l, 1e-3)), top = Math.max(...out);
+  return top > 0.5 ? mul(out, 0.5 / top) : out;
+}
+const NEUTRAL = ["#34363b", "#4d5057", "#8e8c88", "#a09c95", "#2c2d31", "#3a3c42", "#5f6268", "#77797d", "#33405a", "#5d6c82", "#9a8b74", "#4b5446", "#6a4a3c"].map((c) => cloth(lin(c)));
+const DRESSY = ["#a8a49c", "#8690a0", "#aaa290", "#3b4454", "#6e6f72", "#2c2e33", "#8a8072"].map((c) => cloth(lin(c)));
+const TRIMS = [mul(cloth(lin("#d8d4cc")), 0.8), cloth(lin("#26272b"))];
+const mean = (a) => [0, 1, 2].map((k) => a.reduce((s, c) => s + c[k], 0) / a.length);
+const NEUTRAL_AVG = mean(NEUTRAL), DRESSY_AVG = mean(DRESSY);
 
 export function palette(t) {
   const theme = t || {};
-  const side = (t, d) => [lin((t && t.primary) || d[0]), lin((t && (t.secondary || t.accent)) || d[1])];
-  return { home: side(theme.home, ["#8a1c24", "#c8a040"]), away: side(theme.away, ["#1f3f7a", "#b0b0b0"]) };
+  const side = (s, d) => [lin((s && s.primary) || d[0]), lin((s && (s.secondary || s.accent)) || d[1])];
+  const raw = { home: side(theme.home, ["#8a1c24", "#c8a040"]), away: side(theme.away, ["#1f3f7a", "#b0b0b0"]) };
+  const tame = (c) => mul(c, Math.min(1, 0.14 / lum(c)));
+  return { ...raw, dyed: { home: [cloth(raw.home[0]), mix3(cloth(raw.home[1]), [0.08, 0.08, 0.08], 0.3)], away: raw.away.map((c) => tame(cloth(c))) } };
 }
 
+/** Top, trim and the local average that distant fans settle toward. */
 export function colorsOf(p, pal) {
-  const [a, b] = p.away ? pal.away : pal.home;
-  const top = p.wear === 0 ? cloth(a, p.fade, p.k, p.warm) : p.wear === 1 ? cloth(b, p.fade + 0.15, p.k * 0.85, p.warm) : p.neutral.map((v) => v * p.k);
-  // Second colour of a garment: beanie, inner shirt, jersey stripes.
-  let trim;
-  if (p.hat || !p.jersey) {
-    const t = p.trimPick;
-    trim = t < 0.4 ? (p.wear === 0 && p.hat ? top.map((v) => v * 0.75) : cloth(a, 0.25, p.k * 0.9, 0)) : t < 0.5 ? cloth(b, 0.3, 0.8, 0) : p.neutral.map((v) => v * (t < 0.75 ? 0.9 : 1.2));
-  } else trim = p.trimPick < 0.45 ? cloth(b, 0.25, 0.8, 0) : p.trimPick < 0.8 ? [0.4 * p.k, 0.39 * p.k, 0.37 * p.k] : top.map((v) => v * 0.45);
-  return [top, trim];
+  const [a, b] = p.away ? pal.dyed.away : pal.dyed.home;
+  const top = mul(p.wear === 0 ? a : p.wear === 1 ? b : p.neutral, p.k);
+  const t = p.trimPick;
+  const trim = t < 0.28 ? TRIMS[0] : t < 0.55 ? TRIMS[1] : t < 0.8 ? (p.wear === 0 ? b : a) : mul(top, 0.7);
+  return [top, trim, mix3(mix3(p.club ? DRESSY_AVG : NEUTRAL_AVG, b, 0.1), mul(a, 0.95), p.share)];
 }
 
 /** Groups seats into runs along a row, whatever order they came in. */
@@ -89,13 +100,14 @@ export function populate(seats, meta, density = 0.93, seed = 99) {
     let left = 0, up = false, keen = 0.5, gap = 0;
     const taken = [];
     for (const i of run) {
-      const s = seats[i], fill = s.upper ? density - 0.03 : density + 0.02;
+      const s = seats[i], fill = Math.min(1, density + (noise(s.x, s.y, s.z, 6, 3) - 0.5) * 0.3 * Math.min(1, (1 - density) * 8));
       if (gap > 0) { gap--; continue; }
       if (rnd() > fill) { if (rnd() < 0.3 && density < 0.99) gap = 1; continue; }
       const mood = hash(`${s.section}|${s.upper ? 1 : 0}`);
       if (left-- <= 0) {
         left = Math.floor(rnd() * 4);
-        const chance = s.club ? 0.12 : 0.18 + 0.4 * mood * mood + (s.row < 3 && !s.upper ? 0.15 : 0);
+        const lead = noise(s.x, s.y, s.z, 8, 4);
+        const chance = s.club ? 0.12 : ((!s.upper && s.row < 8 ? 0.34 : 0.16) + 0.06 * mood) * (0.4 + lead * 1.2);
         up = rnd() < chance; keen = rnd();
       }
       const stand = !!s.stand || (rnd() < 0.85 ? up : !up && rnd() < 0.3);
@@ -104,9 +116,13 @@ export function populate(seats, meta, density = 0.93, seed = 99) {
       for (let t = 0; t < 4 && taken.includes(poses[p].fan); t++) p = choose(pool);
       taken.push(poses[p].fan); if (taken.length > 3) taken.shift();
       const f = fans[poses[p].fan], jersey = f.style === "jersey";
-      const share = s.club ? 0.35 : jersey ? 0.9 : 0.64 + 0.14 * (mood - 0.5);
-      const w = rnd();
-      const wear = w < share * (s.away ? 0.72 : 0.95) ? 0 : w < share ? 1 : 2;
+      const big = noise(s.x, s.y, s.z, 14, 1), small = noise(s.x, s.y, s.z, 3.5, 2);
+      const share = Math.min(0.8, Math.max(0.2, (s.away ? 0.35 : s.club ? 0.3 : 0.48) + (big - 0.5) * 0.7 + (small - 0.5) * 0.35));
+      const w = rnd(), mine = Math.min(0.95, share + (jersey ? 0.25 : -0.05));
+      const wear = w < mine ? 0 : w < mine + 0.05 ? 1 : 2;
+      const others = s.club ? DRESSY : NEUTRAL;
+      // Friends in the same colours: a few seats share one neutral.
+      const family = others[Math.floor(h3(Math.floor(s.x / 2.2), Math.floor(s.y / 2.2), Math.floor(s.z / 1.1)) * others.length)];
       const sc = 0.95 + rnd() * 0.1;
       const jitter = (rnd() - 0.5) * (stand ? 0.5 : 0.25);
       const lat = (rnd() - 0.5) * 0.08, dep = (rnd() - 0.5) * (s.stand ? 0.3 : 0.06);
@@ -117,9 +133,8 @@ export function populate(seats, meta, density = 0.93, seed = 99) {
         i, x: s.x + Math.cos(s.yaw) * dep - Math.sin(s.yaw) * lat, y: s.y + Math.sin(s.yaw) * dep + Math.cos(s.yaw) * lat, z: s.z,
         seatYaw: s.yaw, yaw: s.yaw + jitter, pose: p, act: f.act, scale: sc, seed: rnd(), mirror: rnd() < 0.5,
         terrace: !!s.stand, away: !!s.away, wear, zeal,
-        jersey, hat: f.hat === "beanie",
-        fade: wear < 2 ? (jersey ? 0.12 : 0.18) + rnd() ** 1.3 * 0.32 : 0, k: wear < 2 ? 0.6 + rnd() * 0.5 : 0.8 + rnd() * 0.35, warm: (rnd() - 0.5) * 0.3,
-        neutral: pick(s.club ? DRESSY : NEUTRAL), trimPick: rnd(),
+        share, club: !!s.club, k: 0.75 + rnd() * 0.4,
+        neutral: rnd() < 0.5 ? family : pick(others), trimPick: rnd(),
         sun: s.sun, amb: s.amb, sky: s.sky ?? 1,
       };
     }

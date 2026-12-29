@@ -1,5 +1,5 @@
-// Fetches and decodes the baked crowd: three atlas images and one gzipped
-// block of view rectangles and low-poly meshes.
+// Fetches and decodes the baked crowd: atlas images, the 3D fans' textures
+// and one gzipped block of view rectangles and low-poly meshes.
 import { THREE } from "../../../render/shared.js";
 
 // (Listed literally so a bundler can find them.)
@@ -9,6 +9,8 @@ export const FILES = {
   color: new URL("./assets/color.webp", import.meta.url),
   shade: new URL("./assets/shade.webp", import.meta.url),
   mask: new URL("./assets/mask.webp", import.meta.url),
+  body: new URL("./assets/body.webp", import.meta.url),
+  bodymask: new URL("./assets/bodymask.webp", import.meta.url),
 };
 
 async function bytes(u) {
@@ -48,37 +50,38 @@ export function floatTex(arr) {
 }
 
 export async function loadFrom(files) {
-  const [meta, bin, color, shade, mask] = await Promise.all([
-    bytes(files.meta).then((r) => r.json()),
+  const metaP = bytes(files.meta).then((r) => r.json());
+  const extra = (u) => metaP.then((m) => (m.lods.length ? image(u) : null));
+  const [meta, bin, color, shade, mask, body, bodymask] = await Promise.all([
+    metaP,
     bytes(files.bin).then((r) => r.arrayBuffer()).then(gunzip),
-    image(files.color), image(files.shade), image(files.mask),
+    image(files.color), image(files.shade), image(files.mask), extra(files.body), extra(files.bodymask),
   ]);
   const nv = meta.az.length * meta.el.length;
   const rects = new Float32Array(bin, meta.rects, meta.poses.length * nv * 8);
   const lods = meta.lods.map((L) => unpack(bin, meta, L));
-  return { meta, rects, rectTex: floatTex(rects), lods, color, shade, mask };
+  return { meta, rects, rectTex: floatTex(rects), lods, color, shade, mask, body, bodymask };
 }
 
 // Everything a crowd mesh needs goes into one float texture, read by
-// vertex index. Layout: per character its indices (3 a texel) and vertex
-// colours (2 a vertex), then per pose one texel a vertex and one of which
-// baked views see that vertex.
+// vertex index. Layout: per character its indices (3 a texel) and one
+// texel per corner vertex (source vertex, uv, head weight > 0, or arm weight - 2), then per pose
+// one texel a source vertex.
 function unpack(bin, meta, L) {
   const dv = new DataView(bin), u8 = new Uint8Array(bin);
   let n = 0;
-  for (const c of L.chars) { c.at = n; n += c.nt; c.stAt = n; n += c.nv * 2; }
-  const visAt = [];
-  const poseAt = L.poses.map((_, i) => { const nv = L.chars[meta.poses[i].fan].nv, o = n; n += nv; if (L.seen[i] !== null) { visAt[i] = n; n += Math.ceil(nv / 4); } return o; });
+  const slot = L.chars.map((c) => { const at = n; n += c.nt; const stAt = n; n += c.ns; return { at, stAt, nt: c.nt }; });
+  const poseAt = L.poses.map((_, i) => { const o = n; n += L.chars[meta.poses[i].fan].nv; return o; });
   const rows = Math.ceil(n / TEXW), f = new Float32Array(rows * TEXW * 4);
-  const q = 1 / meta.quant;
-  for (const c of L.chars) {
-    let run = 0;
-    for (let i = 0; i < c.nt * 3; i++) f[(c.at + ((i / 3) | 0)) * 4 + (i % 3)] = run += dv.getInt16(c.idx + i * 2, true);
-    for (let v = 0; v < c.nv; v++) {
-      for (let k = 0; k < 4; k++) f[(c.stAt + v * 2) * 4 + k] = u8[c.st + v * 6 + k] / 255;
-      for (let k = 0; k < 2; k++) f[(c.stAt + v * 2 + 1) * 4 + k] = u8[c.st + v * 6 + 4 + k] / 255;
-    }
-  }
+  const q = 1 / meta.quant, uq = 1 / meta.body[2];
+  L.chars.forEach((c, ci) => {
+    const { at, stAt } = slot[ci];
+    const scan = (off, len, put) => { let run = 0; for (let i = 0; i < len; i++) put(i, (run += dv.getInt16(off + i * 2, true))); };
+    scan(c.idx, c.nt * 3, (i, v) => { f[(at + ((i / 3) | 0)) * 4 + (i % 3)] = v; });
+    scan(c.src, c.ns, (i, v) => { f[(stAt + i) * 4] = v; const h = u8[c.hd + i]; f[(stAt + i) * 4 + 3] = h < 16 ? h / 15 : -2 + (h < 31 ? -(h - 15) : h - 30) / 15; });
+    scan(c.uv, c.ns, (i, v) => { f[(stAt + i) * 4 + 1] = c.at[0] + v * uq * c.at[2]; });
+    scan(c.uv + c.ns * 2, c.ns, (i, v) => { f[(stAt + i) * 4 + 2] = c.at[1] + (1 - v * uq) * c.at[3]; });
+  });
   // Each pose: positions as differences along the vertex order, split into
   // high and low byte columns, then normal x, normal y and occlusion.
   L.poses.forEach((off, i) => {
@@ -93,12 +96,10 @@ function unpack(bin, meta, L) {
     }
     const o = off + 6 * nv;
     for (let v = 0; v < nv; v++) f[d0 + v * 4 + 3] = u8[o + v] * 65536 + u8[o + nv + v] * 256 + u8[o + 2 * nv + v];
-    const s = L.seen[i];
-    if (s !== null) for (let v = 0; v < nv; v++) f[visAt[i] * 4 + v] = u8[s + v] + u8[s + nv + v] * 256 + u8[s + 2 * nv + v] * 65536;
   });
   const tex = new THREE.DataTexture(f, TEXW, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
-  return { chars: L.chars, poseAt, visAt, maxTri: L.maxTri, tex };
+  return { chars: slot, poseAt, maxTri: L.maxTri, tex };
 }
 
 let once = null;

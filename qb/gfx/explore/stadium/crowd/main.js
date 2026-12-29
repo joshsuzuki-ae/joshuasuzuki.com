@@ -36,7 +36,7 @@ eyeCam.look.yaw = Number(q.get("yaw") || 0);
 eyeCam.look.pitch = Number(q.get("pitch") || 0);
 
 const SIDE = [56, 70, 3.2, 70, 84, 5.2, 35];
-let cheerAt = q.has("cheer") ? Number(q.get("cheer")) : null;
+let cheerAt = q.has("cheer") ? Number(q.get("cheer")) : null, settle = true;
 let mode = q.get("cam") || "game", useVision = q.has("vision"), paused = false, speed = 1, fixed = null;
 let s, now = 0, acc = 0, wait = 0, deadFor = 0, thrown = false, cut = true, mem = new Map(), drawn = null;
 
@@ -106,6 +106,8 @@ function frame(dt, blind = false) {
   const releaseIn = !thrown && s.phase === "live" ? { t: Math.max(0, read.idealT - s.t - lead), aim: Math.atan2(tgt.y - s.qb.y, tgt.x - s.qb.x) } : null;
   const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes", releaseIn };
   if (cheerAt !== null) f.cheer = cheerAt;
+  f.settle = settle;
+  settle = false;
   if (!old) { f.blind = blind; if (manual) f.nearPx = 70; }
   drawn = world.draw(f, camera);
   eyeCam.seen(drawn.players.get(s.qb.id));
@@ -181,11 +183,12 @@ now = 0;
 
 window.gfx = {
   world, camera, theme,
-  cheer(c) { cheerAt = c; cut = true; },
+  // ease: change the level at once and let fans take their time.
+  cheer(c, e = false) { cheerAt = c; settle = !e; cut = true; },
   time(t) { now = t; },
   state: () => s,
   drawn: () => drawn,
-  restart() { restart(); now = 0; },
+  restart() { restart(); now = 0; settle = true; },
   // Runs the play up to `t` seconds after the snap in fixed steps.
   async seek(t, every = 2) {
     frame(0, true);
