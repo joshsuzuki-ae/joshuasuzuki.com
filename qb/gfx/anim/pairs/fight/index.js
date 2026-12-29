@@ -6,7 +6,10 @@
 //   edge          the rusher is on the edge
 //   out           +1 or -1: which of a's sides leads outside
 //   shedIn()      seconds until the rusher is due to shed, if known
-//   around()      other men nearby: [{ x, y, r, feet? }]
+//   around()      other men nearby: [{ x, y, r, feet?, span?, gain? }]
+//   run           a run block: only drives and holds
+//   byWay()       world direction the poses underneath part along
+//   urgent()      the rusher is about to hit the ball carrier
 //   help()        side of a that a helper leans in from, or 0
 //   move          play only this move (for inspection)
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
@@ -14,6 +17,7 @@ import { SHAPES, GIRTH, overlap } from "../body.js";
 import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
 import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, cross, qa, qrot, qm, qi, slerp } from "../math.js";
 import { onTrunk } from "../approaches/ik/common.js";
+import { spanOf, spotSpan, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
 
@@ -84,9 +88,9 @@ export function fight(spec) {
     const S = SHAPES[P.build];
     return {
       k, P, s: k ? -1 : 1, r: { u: S[5].r * P.k, f: S[6].r * P.k },
-      steps: createSteps(P, R, { width: (P.build === "lineman" ? 0.22 : 0.21) + (k ? -0.01 : 0.01), stagger: k ? 0.14 : 0.1, lead: R() < 0.5 ? 1 : -1, dur: 0.19 + R() * 0.05, lift: 0.1 + R() * 0.035 }),
-      tempo: 0.85 + R() * 0.3, lean: (k ? 0.72 : 0.66) + (R() - 0.5) * 0.06, hip: 0.8 + (R() - 0.5) * 0.04,
-      pitch: fol(), rise: fol(), roll: fol(), turn: fol(), shift: fol(), hipS: fol(), bob: fol(), base: fol(), yaw: fol(), back: fol(), wide: fol(1), goalShift: 0, nextShift: 0.4 + R() * 0.6,
+      steps: createSteps(P, R, { width: (P.build === "lineman" ? 0.22 : 0.21) + (k ? -0.01 : 0.01), stagger: k ? 0.14 : 0.1, lead: R() < 0.5 ? 1 : -1, dur: 0.27 + R() * 0.06, lift: 0.058 + R() * 0.012 }),
+      tempo: 0.94 + R() * 0.14, lean: (k ? 0.72 : 0.66) - (spec.run ? 0.06 : 0) + (R() - 0.5) * 0.06, hip: (spec.run ? 0.83 : 0.8) + (R() - 0.5) * 0.04,
+      pitch: fol(), rise: fol(), roll: fol(), turn: fol(), shift: fol(), hipS: fol(), bob: fol(), base: fol(), yaw: fol(), back: fol(), wide: fol(1), gx: fol(), gy: fol(), up: fol(), goalShift: 0, nextShift: 0.4 + R() * 0.6,
       hands: [0, 1].map(() => ({ h: fol(), a: fol(), gh: 0, ga: 0, o: [fol(), fol(), fol()], carry: null, pole: null, push: [fol(), fol(), fol()] })),
       strikes: [null, null], burst: 0, nextHand: 0.1 + R() * 0.3, lastHand: 0, rel: [null, null],
     };
@@ -98,6 +102,11 @@ export function fight(spec) {
 
   function choose() {
     if (spec.move) return { def: MOVES[spec.move], side: outward };
+    if (spec.run) {
+      // Whoever is winning drives.
+      const side = Math.abs(C.across.x) > 0.5 ? Math.sign(C.across.x) : R() < 0.5 ? 1 : -1, by = R() < clamp(0.75 - C.go.x * 0.3, 0.4, 0.95) ? 0 : 1;
+      return { def: R() < 0.2 ? MV.STONE : MV.driveMove(by, 0.6 + 0.4 * sat(Math.abs(C.go.x) / 1.5)), side };
+    }
     const go = C.go.x, due = spec.shedIn ? spec.shedIn() : Infinity;
     if (!broke && due < 0.55) { broke = true; return { def: MV.BREAK, side: outward }; }
     const pressured = clamp(0.5 - go * 0.4, 0.15, 0.85) + (due < 1.2 ? 0.25 : 0);
@@ -153,7 +162,15 @@ export function fight(spec) {
 
   const api = {
     poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.55, holdOut: 0.25, holdFor: { shed: 0.65 },
-    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 8 } },
+    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 4.5, maxV: 8 } },
+    part: { way: () => parting() },
+    // Keep holding on past `hold` while handing back would merge the two.
+    holds(more, E) {
+      if (spec.urgent && spec.urgent()) return false;
+      const U = spanOf(E[0]), V = spanOf(E[1]), g = Math.hypot(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
+      if (out !== "shed") return more < 0.3 && !!shove(U, V);
+      return more < 1 && (g < size || !!shove(U, V, 0, 0, 0.08) || (g < 1.5 * size && dot(sub(E[1].p[1], E[0].p[1]), parting()) < 0.5 * size));
+    },
     step(A, Bm, outcome) {
       const inp = [A, Bm];
       if (outcome && !out) leave(A, Bm, outcome);
@@ -175,21 +192,37 @@ export function fight(spec) {
       } else { ot += DT; for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
       const sh = act ? (t - act.t0) * act.rate : 0, side = act ? act.side : 1, def = act ? act.def : {};
       const T = (K) => MV.track(K, sh);
-      const around = !out && spec.around ? spec.around() : [], help = (!out && spec.help && spec.help()) || 0;
+      const around = spec.around ? spec.around().map((n) => (n.span ? n : { ...n, span: spotSpan(n.x, n.y, (n.r || 0.4) * 0.75) })) : [], help = (!out && spec.help && spec.help()) || 0;
       const F0 = dir(C.axis.x), L0 = dir(C.axis.x + Math.PI / 2);
-      // Neighbours squeeze the fight and nudge it away.
-      let squeeze = 0, nx = 0, ny = 0;
+      // Neighbours squeeze the fight and nudge it away, and each man gives
+      // ground of his own.
+      let squeeze = 0;
+      const push = [[0, 0], [0, 0]];
       for (const n of around) {
         const rx = n.x - C.x.x, ry = n.y - C.y.x, d = Math.hypot(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
-        if (d > room) continue;
-        squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
+        if (!out && d <= room) squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
         for (const m of men) {
-          const c = madd([C.x.x, C.y.x, 0], F0, -m.s * 0.6), ex = c[0] - n.x, ey = c[1] - n.y, e = Math.hypot(ex, ey) || 1, want = 0.45 + (n.r || 0.4);
-          if (e < want) { nx += (ex / e) * (want - e) * 0.4; ny += (ey / e) * (want - e) * 0.4; }
+          if (!m.span) continue;
+          // Measured from where he would be with no giving way.
+          const bx = out ? 0 : pair.cx.x, by = out ? 0 : pair.cy.x;
+          const v = shove(m.span, n.span, -(m.gx.x + bx), -(m.gy.x + by), 0.08);
+          if (!v) continue;
+          const gain = n.gain ?? 0.65;
+          push[m.k][0] += v[0] * gain; push[m.k][1] += v[1] * gain;
         }
       }
-      const nd = clampLen([nx, ny, 0], 0.2);
-      to(pair.cx, nd[0], 8); to(pair.cy, nd[1], 8);
+      const nd = out ? [pair.cx.g * 0.97 || 0, pair.cy.g * 0.97 || 0] : clampLen([(push[0][0] + push[1][0]) * 0.5, (push[0][1] + push[1][1]) * 0.5, 0], 0.4);
+      for (const m of men) {
+        const v = push[m.k], rest = out ? 1 : 0.6;
+        let g = [v[0] * rest, v[1] * rest, 0];
+        // Offsets along the pair's axis are left to the spacing between them.
+        if (!out) g = madd(g, F0, -dot(g, F0) * 0.6);
+        g = clampLen(g, out ? 0.4 : 0.28);
+        to(m.gx, g[0], 12); to(m.gy, g[1], 12);
+        const f = dir(out ? m.yaw.x : C.axis.x + (m.k ? Math.PI : 0));
+        to(m.up, clamp(-(v[0] * f[0] + v[1] * f[1]) * 0.9, 0, 0.15), 8);
+      }
+      to(pair.cx, nd[0], 10); to(pair.cy, nd[1], 10);
       to(pair.room, squeeze, 6);
       const K = 1 - 0.45 * sat(pair.room.x);
       const surge = snap(pair.surge, T(def.surge) * K, 26, 14), sway = snap(pair.sway, T(def.sway) * side * K + 0.025 * Math.sin(t * drift[0] * 2 + drift[1]), 20, 12);
@@ -208,12 +241,13 @@ export function fight(spec) {
           if (k) { pg = -0.12; rg = 0.04; tg = 0; og = 0.12 * -way * (1 - ramp(ot, 0.4, 0.9)); }
           else { pg = 0.22 * (1 - ramp(ot, 0.25, 0.7)) - 0.15 * ramp(ot, 0.4, 0.9); rg = -0.05 * (1 - free) + 0.03; tg = 0; og = 0; }
           sg = 0;
-        } else if (out) { pg = -0.3; rg = 0.1; tg = og = sg = 0; }
+        } else if (out) { const e = ramp(ot, 0, 0.6); pg = -0.25 * e; rg = 0.07 * e; tg = og = sg = 0; }
         const hold = !act && !out ? 1 : 0, tr = 0.008 * hold;
-        const pitch = clamp(m.lean + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * (k ? 1.3 : 1.7) + (k && help ? -0.05 : 0), 22, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
+        const pw = out && out !== "shed" ? 10 : 22;
+        const pitch = clamp(m.lean - m.up.x + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * (k ? 1.3 : 1.7) + (k && help ? -0.05 : 0), pw, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
         const turn = to(m.turn, clamp(tg * 1.35, -0.8, 0.8), 20, 0.8);
-        const rise = to(m.rise, rg * (k ? 1.2 : 1.8) - 0.03 * sat(go), 20, 0.7);
-        const shift = to(m.shift, sg, 16);
+        const rise = to(m.rise, rg * (k ? 1.2 : 1.8) - 0.03 * sat(go), pw === 10 ? 10 : 20, 0.7);
+        const shift = to(m.shift, sg * lerp(1, 0.6, sat(pair.room.x)), 16);
         const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 12);
         // A helper on that side keeps him from swinging into it.
         const shiftC = help ? (help > 0 ? Math.min(shift, 0.05) : Math.max(shift, -0.05)) : shift;
@@ -231,7 +265,7 @@ export function fight(spec) {
         let at = madd(madd(madd(mid, F, -s * 0.2), L, shiftC), l, lead * (0.15 - 0.04 * sat(pair.room.x)) * (1 - free) + hipS);
         const hz = Math.max(0.7, m.hip + rise + m.bob.x + tr * Math.sin(t * 23 + k)) * P.k;
         const pos0 = madd([at[0], at[1], hz], f, -(Math.sin(pitch) * 0.6 - (k ? 0.1 : 0.35) * (pitch - m.lean)) * P.k);
-        const pos = out ? exitAt(m, pos0, I, inp) : pos0;
+        const pos1 = out ? exitAt(m, pos0, I, inp) : pos0, pos = [pos1[0] + m.gx.x, pos1[1] + m.gy.x, pos1[2]];
         m.at = pos;
         const hip = tipped(yaw, pitch * 1.05, roll * 0.4, turn * 0.45);
         const chest = tipped(yaw, pitch * 0.78, roll, turn);
@@ -250,13 +284,25 @@ export function fight(spec) {
     out = how; act = null; api.move = how;
     const L = dir(C.axis.x + Math.PI / 2), d = (Bm.x - A.x) * L[0] + (Bm.y - A.y) * L[1], sv = (Bm.vx - A.vx) * L[0] + (Bm.vy - A.vy) * L[1];
     way = Math.abs(d + 0.25 * sv) > 0.1 ? Math.sign(d + 0.25 * sv) : broke ? outward : lead;
-    pair.round = fol();
+    if (how === "shed") {
+      // Go round on the side the poses underneath will, so handing back
+      // does not cross them. With nothing said there, pick the open side.
+      const W = spec.byWay && spec.byWay(), agree = W ? W[0] * L[0] + W[1] * L[1] : 0;
+      if (Math.abs(agree) > 0.3) way = Math.sign(agree);
+      else if (spec.around && Math.abs(d + 0.25 * sv) < 0.3) {
+        let lean = 0;
+        for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = Math.hypot(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
+        if (Math.abs(lean) > 0.3) way = Math.sign(lean);
+      }
+      aside = [L[0] * way, L[1] * way, 0];
+    }
+    pair.round = fol(); parted = fol();
     [A, Bm].forEach((I, k) => {
       const m = men[k];
-      m.yaw.x = m.y0; m.off = [m.at[0] - I.x, m.at[1] - I.y, 0]; m.strikes = [null, null];
-      m.ex = [{ x: m.at[0], v: C.x.v }, { x: m.at[1], v: C.y.v }];
+      m.yaw.x = m.y0; m.off = [m.at[0] - m.gx.x - I.x, m.at[1] - m.gy.x - I.y, 0]; m.strikes = [null, null];
+      m.ex = [{ x: m.at[0] - m.gx.x, v: C.x.v }, { x: m.at[1] - m.gy.x, v: C.y.v }];
     });
-    if (how === "shed") { men[1].steps.kick(4); men[0].rise.v = -0.5; men[0].pitch.v += 3; }
+    if (how === "shed") { men[1].steps.kick(4, true); men[0].rise.v = -0.5; men[0].pitch.v += 3; }
   }
   function exitAt(m, pos, I, inp) {
     const F = dir(C.axis.x), L = dir(C.axis.x + Math.PI / 2), keep = 1 - smoother(ot / 0.7);
@@ -271,12 +317,21 @@ export function fight(spec) {
         const need = Math.max(0, 1.2 * size * (1 - ramp(al, 1.1, 1.9)) - dot(rel, L) * way);
         to(pair.round, need, need > pair.round.x ? 20 : 7);
       }
-      g = madd(g, L, way * (m.k ? 0.65 : -0.35) * pair.round.x);
+      g = madd(g, L, way * (m.k ? 0.55 : -0.45) * pair.round.x);
     }
     const w = 12, iv = clampLen([I.vx, I.vy, 0], 7);
     return [to(m.ex[0], g[0] + (2 * iv[0]) / w, w), to(m.ex[1], g[1] + (2 * iv[1]) / w, w), pos[2]];
   }
   const apartO = fol(0.1);
+  let aside = null, parted = fol(), part = null;
+  // The way the two separate after letting go, from the blocker to the
+  // rusher. Past a shed it keeps to the chosen side.
+  function parting() {
+    const U = spanOf(poses[0]), V = spanOf(poses[1]), d = norm([V.a[0] + V.b[0] - U.a[0] - U.b[0], V.a[1] + V.b[1] - U.a[1] - U.b[1], 0], dir(C.axis.x));
+    if (!aside) return d;
+    const al = dot(d, aside), far = Math.hypot(poses[1].p[1][0] - poses[0].p[1][0], poses[1].p[1][1] - poses[0].p[1][1]);
+    return norm(madd(d, aside, Math.max(0, 0.7 - al) * (1 - ramp(far, 1.5, 2.2))), aside);
+  }
   function figures(figs, F, inp, around, sh, side, def, T) {
     men.forEach((m, k) => setTrunk(m.P, figs[k]));
     // Part the trunks along the line between them.
@@ -294,12 +349,21 @@ export function fight(spec) {
       const sm = first ? apartO.x : to(apartO, apart + 0.005, apart > apartO.x ? 36 : 14);
       apart = Math.max(sm, need - 0.03);
       if (apart > apartO.x) { apartO.x = lerp(apartO.x, apart, 0.5); apart = apartO.x; }
+    } else {
+      // And keep them apart on the way out.
+      const want = parting();
+      part = part ? norm(mix(part, want, 0.12), want) : want;
+      const need = clamp(crowding(vol(poses[0], 0.04), vol(poses[1], 0.04), part, 0.04), 0, 0.7);
+      const sm = to(parted, need, need > parted.x ? 28 : 8);
+      const c = Math.max(sm, Math.min(need - 0.06, parted.x + 0.03), 0);
+      figs[0].pos = madd(figs[0].pos, part, -c * (out === "shed" ? 0.65 : 0.5)); figs[1].pos = madd(figs[1].pos, part, c * (out === "shed" ? 0.35 : 0.5));
     }
     men.forEach((m, k) => {
       const g = figs[k];
       g.pos = madd(g.pos, F, m.s * -apart * (k ? 1 - share : share));
       m.at = g.pos;
       setTrunk(m.P, g);
+      m.span = spanOf(m.P);
     });
 
     men.forEach((m, k) => {
@@ -317,7 +381,12 @@ export function fight(spec) {
       const wide = to(m.wide, 1 - 0.3 * sat(pair.room.x), 6);
       g.feet = m.steps.update(g.pos, vel, g.yaw, { back, wide, heel: out ? 0 : 0.08 + 0.15 * sat(g.go), others, free: !!out, drag: out ? 0.8 : 0.95, tempo: m.tempo * (act ? 0.92 : 1.05) });
       if (m.steps.landed >= 0) m.bob.v = Math.max(-0.8, m.bob.v - 0.5);
-      g.feet.forEach((ft, i) => { ft.pole = norm(add(madd(g.f, g.l, 0.3 * SIDES[i].sg), [0, 0, 0.15])); });
+      g.feet.forEach((ft, i) => {
+        const sg = SIDES[i].sg, hip = P.p[SIDES[i].leg.a];
+        // A foot well to one side takes its knee with it.
+        const wideF = clamp(((ft.at[0] - hip[0]) * g.l[0] + (ft.at[1] - hip[1]) * g.l[1]) * sg, -0.1, 0.5);
+        ft.pole = norm(add(madd(g.f, g.l, (0.3 + wideF * 0.8) * sg), [0, 0, 0.15]));
+      });
       // Lower the hips rather than drag a foot.
       let drop = 0;
       for (const S of SIDES) {

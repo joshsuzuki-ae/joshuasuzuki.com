@@ -99,6 +99,7 @@ function check(d, where, hist, stage) {
     C(`${stage}.frames`);
     if (m.owned > 0) C(`${stage}.ownedFrames`);
     if (m.pass && m.pass.on) C(`${stage}.throwClipFrames`);
+    if (m.qb && m.qb.on) { C(`${stage}.qb.${m.qb.mode}`); if (I.eyes) fail(`qb motion in first person ${tag}`); }
     if (stage === "live" && d.play.phase !== "presnap" && d.play.phase !== "dead") {
       C("live.playFrames"); if (m.wL === 1) C("live.onLocomotion"); else if (m.wL > 0) C("live.blending");
       C(`why.${I.why || "locomotion"}`);
@@ -113,7 +114,7 @@ function check(d, where, hist, stage) {
       const mixing = m.wL > 0 && m.wL < 1;
       h.mixing = mixing ? 3 : Math.max(0, h.mixing - 1);
       if (h.a.length === 3) {
-        const grp = `${stage}.${m.owned || m.leaving ? "contact" : h.mixing ? "blend" : m.wL === 1 ? "locomotion" : "bridge"}`;
+        const grp = `${stage}.${m.owned || m.leaving ? "contact" : m.qb && m.qb.on && m.qb.w === 1 ? "qb" : h.mixing || (m.qb && m.qb.on) ? "blend" : m.wL === 1 ? "locomotion" : "bridge"}`;
         let body = jerk(h.a, 0), limb = 0, li = 4, srcLimb = 0;
         for (let i = 2; i < 8; i++) { const j = jerk(h.a, i); if (j > limb) { limb = j; li = i; } srcLimb = Math.max(srcLimb, jerk(h.b, i)); }
         S(`${grp}.bodyJerkCm`).add(body); S(`${grp}.limbJerkCm`).add(limb); S(`${grp}.sourceLimbJerkCm`).add(srcLimb);
