@@ -47,6 +47,15 @@ import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { createLayout } from "./hud/kit.js";
+
+import * as hudPresnap from "./hud/presnap.js";
+
+import * as hudTags from "./hud/tags.js";
+
+import * as hudResult from "./hud/result.js";
+
+import * as hudLive from "./hud/live.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -128,6 +137,7 @@ if (typeof ResizeObserver === "function") {
   if (bottomEl) ro.observe(bottomEl, { box: "border-box" });
   if (all22El) ro.observe(all22El, { box: "border-box" });
 }
+const hudLayout = createLayout(stage);
 
 document.title = `${BRAND.name}: first person`;
 
@@ -2007,6 +2017,7 @@ function flushUI() {
   refreshActions();
   refreshHud();
   syncBottomClearance();
+  hudLayout.invalidate();
   if (app.state && hudTl.childElementCount > 0) hudState = app.state;
 }
 
@@ -4734,6 +4745,7 @@ function frame(now, paint = true) {
 if (params.has("debug")) {
   window.qbFp = {
     app,
+    hudLayout,
     flow,
     sitCtrl,
     sitUiCtrl,

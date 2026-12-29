@@ -1,0 +1,303 @@
+/* The HUD over play: the tokens and the few shared pieces every part of it
+   is built from. Each part has its own sheet after this one (hud-*.css).
+   No backdrop blur: over a picture that changes every frame a blur is worked
+   out again every frame. */
+
+body.fp .fp-stage {
+  /* Surfaces, darkest to lightest. */
+  --hud-ink: var(--ink, #0b0d11);
+  --hud-glass: rgba(10, 12, 16, 0.78);
+  --hud-glass-2: rgba(10, 12, 16, 0.6);
+  --hud-panel: rgba(13, 16, 21, 0.94);
+  --hud-raised: rgba(255, 255, 255, 0.06);
+  --hud-raised-2: rgba(255, 255, 255, 0.11);
+  --hud-raised-3: rgba(255, 255, 255, 0.17);
+  --hud-line: rgba(255, 255, 255, 0.1);
+  --hud-line-2: rgba(255, 255, 255, 0.2);
+  --hud-line-3: rgba(255, 255, 255, 0.36);
+
+  /* Text. */
+  --hud-text: var(--paper, #f4f5f6);
+  --hud-text-2: #c3c9d2;
+  --hud-text-3: #959daa;
+
+  /* Meaning. */
+  --hud-accent: var(--accent, #ffd400);
+  --hud-accent-hi: var(--accent-2, #ffe14d);
+  --hud-accent-ink: var(--ink, #0b0d11);
+  --hud-accent-soft: rgba(255, 212, 0, 0.14);
+  --hud-good: var(--good, #34d27b);
+  --hud-good-soft: rgba(52, 210, 123, 0.16);
+  --hud-warn: #ffb02e;
+  --hud-warn-soft: rgba(255, 176, 46, 0.16);
+  --hud-bad: var(--bad, #ff5a4f);
+  --hud-bad-soft: rgba(255, 90, 79, 0.18);
+  --hud-info: #6cb6ff;
+  --hud-info-soft: rgba(108, 182, 255, 0.16);
+  --hud-team: var(--us, var(--hud-accent));
+  --hud-team-ink: var(--us-ink, var(--hud-accent-ink));
+
+  /* Type. */
+  --hud-display: var(--face, "Barlow Condensed", "Arial Narrow", sans-serif);
+  --hud-body: var(--body, system-ui, sans-serif);
+  --hud-t-xs: 12px;
+  --hud-t-sm: 14px;
+  --hud-t-md: 16px;
+  --hud-t-lg: 20px;
+  --hud-t-xl: 26px;
+  --hud-t-2xl: 34px;
+  --hud-track: 0.06em;
+
+  /* Space, shape, depth. */
+  --hud-s1: 4px;
+  --hud-s2: 8px;
+  --hud-s3: 12px;
+  --hud-s4: 16px;
+  --hud-s5: 24px;
+  --hud-edge: var(--edge, 12px);
+  --hud-r-sm: 3px;
+  --hud-r: 5px;
+  --hud-r-lg: 8px;
+  --hud-r-pill: 999px;
+  --hud-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --hud-shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --hud-halo: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 10px rgba(0, 0, 0, 0.5);
+  --hud-ctl: 40px;
+  --hud-ctl-sm: 32px;
+
+  /* Motion. */
+  --hud-fast: 110ms;
+  --hud-mid: 180ms;
+  --hud-slow: 280ms;
+  --hud-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --hud-ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Layers. */
+  --hud-z-frame: 3;
+  --hud-z-marks: 5;
+  --hud-z-hud: 6;
+  --hud-z-float: 7;
+  --hud-z-pop: 8;
+}
+
+body.fp.touch .fp-stage {
+  --hud-ctl: 44px;
+  --hud-ctl-sm: 40px;
+}
+
+.hud-ico {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  display: block;
+  overflow: visible;
+}
+
+/* A panel over the field. */
+body.fp .fp-stage .hud-panel {
+  box-sizing: border-box;
+  background: var(--hud-panel);
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r-lg);
+  box-shadow: var(--hud-shadow-lg);
+  color: var(--hud-text);
+}
+
+/* A small heading over a group. */
+body.fp .fp-stage .hud-label {
+  margin: 0;
+  font: 700 var(--hud-t-xs) / 1 var(--hud-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hud-text-3);
+}
+
+/* Keycaps. */
+body.fp .fp-stage kbd {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--hud-line-2);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud-text-2);
+  font: 700 12px / 1 var(--hud-display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage :is(.btn.primary, .hud-btn.primary) kbd {
+  border-color: rgba(11, 13, 17, 0.35);
+  background: rgba(11, 13, 17, 0.08);
+  color: var(--hud-accent-ink);
+}
+
+body.fp.touch .fp-stage kbd {
+  display: none;
+}
+
+@media (hover: none) {
+  body.fp .fp-stage kbd {
+    display: none;
+  }
+}
+
+/* Buttons. */
+body.fp .fp-stage .hud-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hud-s2);
+  min-height: var(--hud-ctl);
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r);
+  background: var(--hud-raised);
+  color: var(--hud-text);
+  font: 700 var(--hud-t-md) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--hud-fast) ease, border-color var(--hud-fast) ease, color var(--hud-fast) ease, transform var(--hud-fast) var(--hud-ease);
+}
+
+body.fp .fp-stage .hud-btn:hover {
+  background: var(--hud-raised-2);
+  border-color: var(--hud-line-2);
+}
+
+body.fp .fp-stage .hud-btn:active {
+  transform: scale(0.97);
+}
+
+body.fp .fp-stage .hud-btn.on,
+body.fp .fp-stage .hud-btn[aria-pressed="true"],
+body.fp .fp-stage .hud-btn[aria-expanded="true"] {
+  background: var(--hud-raised-3);
+  border-color: var(--hud-line-3);
+}
+
+body.fp .fp-stage .hud-btn.primary {
+  background: var(--hud-accent);
+  border-color: var(--hud-accent);
+  color: var(--hud-accent-ink);
+  font-weight: 800;
+}
+
+body.fp .fp-stage .hud-btn.primary:hover {
+  background: var(--hud-accent-hi);
+  border-color: var(--hud-accent-hi);
+}
+
+body.fp .fp-stage .hud-btn.quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .hud-btn.quiet:hover {
+  background: var(--hud-raised);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .hud-btn.sm {
+  min-height: var(--hud-ctl-sm);
+  padding: 0 10px;
+  font-size: var(--hud-t-sm);
+}
+
+body.fp .fp-stage .hud-btn.icon {
+  width: var(--hud-ctl);
+  padding: 0;
+}
+
+body.fp .fp-stage .hud-btn.sm.icon {
+  width: var(--hud-ctl-sm);
+}
+
+body.fp .fp-stage .hud-btn[disabled] {
+  opacity: 0.4;
+  cursor: default;
+  transform: none;
+}
+
+body.fp .fp-stage :is(button, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+body.fp .fp-stage .hud-num {
+  font-variant-numeric: tabular-nums;
+}
+
+body.fp .fp-stage .hud-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Entrances. Each moves `translate` and `scale`, so a piece keeps its own `transform`. */
+@keyframes hud-rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@keyframes hud-drop {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+@keyframes hud-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes hud-pop {
+  from {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+
+@keyframes hud-in-right {
+  from {
+    opacity: 0;
+    translate: 16px 0;
+  }
+}
+
+@keyframes hud-in-left {
+  from {
+    opacity: 0;
+    translate: -16px 0;
+  }
+}
+
+.fp-stage.grown > .hud-scaled {
+  zoom: var(--z, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage {
+    --hud-fast: 0ms;
+    --hud-mid: 0ms;
+    --hud-slow: 0ms;
+  }
+}
