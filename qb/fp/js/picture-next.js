@@ -5,8 +5,10 @@ import { createPicture } from "./picture.js";
 import { createWorld, THREE } from "../../js/gameday/world.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createGate, createSwitchingWorld, probeDevice, gfxFlag, gfxAsked, GFX_CREDITS } from "../../js/gameday/gfx-gate.js";
+import { NEXT_LEVELS, createNextPacer } from "../../js/gameday/gfx-pace.js";
+import { h } from "../../js/ui/dom.js";
 
-export const NEXT_LEVELS = 3;
+export { NEXT_LEVELS, createNextPacer };
 const NEXT_FIXED = { high: 0, medium: 1, low: 2 };
 const FIELD_W = 160 / 3;
 // About the pixels of a 1920 x 1200 picture at 1.5x. Beyond that the cost
@@ -19,79 +21,11 @@ export function nextGate(search, opts = {}) {
   if (!gfxAsked(flag)) return null;
   let device = opts.device || null;
   const probe = () => (device ||= (opts.probe || probeDevice)());
-  return Object.assign(createGate({ ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
+  return Object.assign(createGate({ patient: true, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
 }
 export const creditsWith = (gate, credits) => (gate ? [...credits, ...GFX_CREDITS] : credits);
 
 export const nextLevel = (quality, fixed = null) => (fixed !== null ? Math.max(0, Math.min(NEXT_LEVELS - 1, Math.round(fixed) || 0)) : NEXT_FIXED[quality] ?? null);
-
-// Chooses among the new renderer's levels, one verdict a snap. Levels
-// change only when a snap ends. A rate that a step down does not improve
-// and that may be a capped display is accepted. When the lowest level
-// misses 60 fps over several snaps, `onTooSlow` hears of it once.
-const PACE = { target: 1000 / 60, slow: 1.15, crawl: 36, least: 1200, give: 3, gain: 0.92, patience: 6, most: 40 };
-export function createNextPacer({ enabled = true, start = 0, onTooSlow = null } = {}) {
-  let seen = [], sum = 0, skip = 0, stalls = 0, trial = null, strikes = 0, calm = 0, patience = PACE.patience, raised = -1, snaps = 0, told = false;
-  const p = {
-    level: start,
-    enabled,
-    cap: 0,
-    mean: PACE.target,
-    changes: 0,
-    tick(ms, live) {
-      if (!p.enabled || !(ms > 0)) return false;
-      if (live) {
-        // The first frames of a play and one long stall say little.
-        if (skip++ < 8 || ms > 2000) return false;
-        stalls = ms > 250 ? stalls + 1 : 0;
-        if (stalls && stalls < 4 && seen.length > 20) return false;
-        const m = Math.min(ms, 1000);
-        seen.push(m);
-        sum += m;
-        return false;
-      }
-      skip = 0;
-      if (sum < PACE.least || seen.length < 12) return false;
-      const mean = (p.mean = sum / seen.length);
-      seen = [];
-      sum = 0;
-      return settle(mean);
-    },
-    // Drops what was measured, as when the renderer changes.
-    clear() { seen = []; sum = skip = 0; trial = null; },
-  };
-  const go = (level) => { p.level = level; p.changes++; calm = strikes = 0; return true; };
-  function settle(mean) {
-    snaps++;
-    if (p.cap && mean < p.cap * 0.8) p.cap = 0;
-    if (trial) {
-      const t = trial;
-      trial = null;
-      if (mean > t.mean * PACE.gain) {
-        if (p.level < NEXT_LEVELS - 1) { trial = t; return go(p.level + 1); }
-        if (mean <= PACE.crawl) { p.cap = Math.max(mean, t.mean); return go(t.from); }
-      }
-    }
-    const budget = Math.max(PACE.target, p.cap);
-    if (mean > budget * PACE.slow) {
-      calm = 0;
-      strikes++;
-      if (p.level < NEXT_LEVELS - 1) {
-        if (mean <= PACE.crawl && strikes < 2 && (raised < 0 || snaps - raised > 3)) return false;
-        if (raised >= 0 && snaps - raised <= 3) patience = Math.min(PACE.most, patience * 2);
-        if (mean <= PACE.crawl) trial = { from: p.level, mean };
-        return go(mean > 70 ? NEXT_LEVELS - 1 : p.level + 1);
-      }
-      if (strikes >= PACE.give && !told) { told = true; if (onTooSlow) onTooSlow(mean); }
-      return false;
-    }
-    strikes = 0;
-    calm = mean < budget * 1.06 ? calm + 1 : 0;
-    if (p.level > 0 && calm >= patience) { raised = snaps; return go(p.level - 1); }
-    return false;
-  }
-  return p;
-}
 
 // Stands in for perf.js's governor while either renderer may draw. Each
 // keeps its own level.
@@ -164,6 +98,13 @@ export function nextSideline(cam, board, clear) {
   return cam;
 }
 
+// What the slow-loading sheet says while the new renderer loads.
+export const WAY_OUT = Object.freeze({
+  say: "The new graphics are still loading. The game starts by itself when they're ready, or you can play now with the standard graphics.",
+  leave: "Use standard graphics",
+  wait: "Keep waiting",
+});
+
 const STEADY_MS = 900; // how long a choice in a list rests before its stadium is built
 
 // `host`: { gate, quality(), swap(canvas), onSwap(which, choice), onReady(), onBroken(error), mount? }
@@ -186,7 +127,7 @@ export function createNextPicture(canvas, opts, host) {
         return idleWorld();
       }
     },
-    options: () => ({ calmCrowd: opts.calmCrowd, cheerCrowd: opts.cheerCrowd }),
+    options: () => ({ cheerCrowd: opts.cheerCrowd }),
     camera: ({ fov, near }) => { const c = new THREE.PerspectiveCamera(fov, 1, near, 1700); c.up.set(0, 0, 1); return c; },
     onSwap: (which, choice) => { side = null; host.onSwap(which, choice); },
   });
@@ -210,9 +151,23 @@ export function createNextPicture(canvas, opts, host) {
     get levels() { return isNew() ? NEXT_LEVELS : null; },
     get building() { return world.building; },
     get choice() { return world.choice; },
-    // Extra time before the loading sheet offers a way out: a build past
-    // the gate's own limit falls back by itself.
-    get patience() { return world.building && host.gate.timeoutMs ? host.gate.timeoutMs : 0; },
+    // Extra time before the loading sheet offers a way out. ?gfx=force is
+    // for test machines, whose builds may take minutes.
+    get patience() { return world.building && host.gate.forced ? host.gate.timeoutMs : 0; },
+    // While the new renderer loads, offers today's renderer on the
+    // slow-loading sheet in place of Try again, which then keeps waiting.
+    // Returns { button, go } for it, or null when nothing is loading.
+    wayOut({ sheet, again }) {
+      if (!world.building) return null;
+      const wait = () => again.click();
+      const fit = { flex: "1 1 auto", padding: "0 12px", whiteSpace: "nowrap" };
+      const out = h("button", { class: "tv-slow-primary", type: "button", style: fit, onclick: () => { world.fall("skipped", "the player chose today's renderer"); wait(); } }, WAY_OUT.leave);
+      const back = h("button", { type: "button", style: fit, onclick: wait }, WAY_OUT.wait);
+      sheet.querySelector(".tv-slow-copy").textContent = WAY_OUT.say;
+      again.after(out, back);
+      again.remove();
+      return { button: out, go: () => out.click() };
+    },
     get size() { return last || outer.size; },
     stats: outer.stats,
     retryPlayers: outer.retryPlayers,

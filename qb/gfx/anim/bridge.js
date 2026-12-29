@@ -51,7 +51,9 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
   const flatF = norm([T[0], 0, T[2]], FWD), levelQ = frame(norm(add(UP, mul(flatF, 0.05))), hipL);
   const pelQ = qs(levelQ, hipQ, share);
   // Lean the chest a little further so the shoulders land on the line.
-  const extra = qs(ID, qm(bodyQ, qi(qs(levelQ, hipQ, share))), 0.28);
+  // Only the lean is carried further, not the turn of chest over hips.
+  const axis = ctx.leanOnly ? frame(norm(add(UP, mul(flatF, 0.05))), left) : levelQ;
+  const extra = qs(ID, qm(bodyQ, qi(qs(axis, ctx.leanOnly ? bodyQ : hipQ, share))), 0.28);
   const chestQ = qm(extra, bodyQ);
 
   // ---- Legs: where the feet go and how high the hips ride.

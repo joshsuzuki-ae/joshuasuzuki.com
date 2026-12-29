@@ -83,9 +83,12 @@ function sized(P, m) {
 function follower(session) {
   const past = {};
   return (v) => {
-    const c = v.holder && v.get(v.holder.id), h = c && !c.cut ? c : null;
+    // A man stripped of the ball as the whistle blows is still that man.
+    let who = v.holder ? v.holder.id : null;
+    if (past.id && who !== past.id && !v.cut && !v.replay && v.state.phase === "dead") who = past.id;
+    const c = who && v.get(who), h = c && !c.cut ? c : null;
     const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
-    past.id = h && h.id; past.P = now;
+    past.id = v.holder && who === v.holder.id && h ? h.id : null; past.P = past.id ? now : null;
     return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0 }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
   };
 }
@@ -119,7 +122,7 @@ export function makeSlot(approach, opts = {}) {
         const held = v.holder && v.holder.id === id && x.keepBall, P = sized(held ? x.pose : x.shown, m), w = held ? x.w : 1;
         o.local = toLocal(P, o.local);
         o.local.k = P.k;
-        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body });
+        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body, over: x.kind === "space" ? true : undefined });
         out.set(id, o);
       }
       return out;

@@ -1,6 +1,7 @@
 // Football turf. createTurf({ light, assets, theme, aniso, bounds, wear })
 // -> { mesh, ready, quality, contact, lines, wear, ball, clearWear }.
 import { THREE, CENTER_X } from "../render/shared.js";
+import { progressed } from "../render/progress.js";
 import { editLast } from "../render/lighting.js";
 import { endZoneColors } from "../../js/gameday/field-paint.js";
 import { numerals, endZone } from "./marks.js";
@@ -34,7 +35,10 @@ export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
   const maps = {};
   const loader = new THREE.TextureLoader();
   maps.ready = Promise.all(names.map(async (n) => {
-    const t = await loader.loadAsync(new URL(`./assets/${n}.jpg`, import.meta.url).href);
+    const t = await loader.loadAsync(new URL(`./assets/${n}.jpg`, import.meta.url).href).catch(() => {
+      throw new Error(`could not load ${n}.jpg`);
+    });
+    progressed();
     t.flipY = false;
     t.colorSpace = n === "soil" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     if (n !== "field") t.wrapS = THREE.RepeatWrapping;

@@ -218,6 +218,11 @@ export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
     const h1l = Math.hypot(h1[0], h1[1], h1[2]) || 1;
     const rawDot = (adx * h1[0] + ady * h1[1] + adz * h1[2]) / (ad * h1l);
     let eh = h1;
+    // (A quarterback with the ball at his chest keeps his elbows under it.)
+    if (o.carries > 0) {
+      const h2 = dir(0.1, side * 0.35, -1);
+      eh = [h1[0] + (h2[0] - h1[0]) * o.carries, h1[1] + (h2[1] - h1[1]) * o.carries, h1[2] + (h2[2] - h1[2]) * o.carries];
+    }
     const trench = o.kind === "block" || (o.kind === "rush" && (o.engaged || o.rise < 1 || (o.handTarget && o.handTarget.role === "sackReach")));
     if (trench && !(o.reach > 0.03) && rawDot > 0.85) {
       const t = Math.min(1, (rawDot - 0.85) / 0.12);
@@ -241,6 +246,23 @@ export function ballInHands(J, o) {
     const t = Math.min(1, o.tuck);
     return [b[0] + (a[0] - b[0]) * 0.5 * t, b[1] + (a[1] - b[1]) * 0.5 * t, b[2] + 0.03 + ((a[2] - b[2]) * 0.5 - 0.01) * t];
   }
+  // (Fitted between the palms, and no farther off the throwing hand than
+  // the ball is wide while they come apart or together.)
+  if (o.carries > 0 && o.grip === "both") {
+    const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) || 1;
+    const most = 0.11 * (J.k || 1);
+    const t = d * 0.5 > most ? (most + (d * 0.5 - most) * 0.15) / d : 0.5;
+    return [b[0] + (a[0] - b[0]) * t, b[1] + (a[1] - b[1]) * t, b[2] + (a[2] - b[2]) * t + 0.01 * (J.k || 1)];
+  }
   if (o.grip === "both") return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + 0.02];
   return [b[0], b[1], b[2] + 0.03];
+}
+
+// The spot on the turf under a body as it is drawn, for the ring and the
+// shadow beneath it: under his hips, or where he is put (`x`, `y`) when
+// there are no joints for him.
+export function underBody(J, x, y, out = [0, 0]) {
+  out[0] = J && J.pelvis ? J.pelvis[0] : x;
+  out[1] = J && J.pelvis ? J.pelvis[1] : y;
+  return out;
 }

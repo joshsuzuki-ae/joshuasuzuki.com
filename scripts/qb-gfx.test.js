@@ -202,6 +202,66 @@ test("a failed or late load falls back to today's renderer for the visit", async
   assert.equal(r.world.world.kind, "current");
 });
 
+test("a patient gate waits on while a load makes progress", async (t) => {
+  quiet(t);
+  assert.equal(createGate({ flag: "force" }).timeoutMs, gateMod.GFX_FORCED_TIMEOUT_MS);
+  assert.ok(gateMod.GFX_PATIENT_MS > gateMod.GFX_TIMEOUT_MS * 2 && gateMod.GFX_IDLE_MS < gateMod.GFX_TIMEOUT_MS);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = async (ms) => { for (let i = 0; i < ms; i += 1000) { t.mock.timers.tick(1000); await tick(); } };
+  const watch = (p) => { const r = { why: null }; p.catch((e) => (r.why = e.message)); return r; };
+  const never = () => new Promise(() => {});
+  let n = 0, moving = true;
+  const progress = () => (moving ? ++n : n);
+  const { GFX_TIMEOUT_MS: T, GFX_PATIENT_MS: MOST, GFX_IDLE_MS: IDLE } = gateMod;
+
+  let w = watch(gateMod.withPatience(never(), T, { progress }));
+  await pass(MOST - 1000);
+  assert.equal(w.why, null, "a slow download goes on");
+  await pass(1000);
+  assert.match(w.why, new RegExp(`over ${MOST} ms`));
+  w = watch(gateMod.withPatience(never(), T, { progress }));
+  await pass(T + 10000);
+  moving = false;
+  await pass(IDLE - 1000);
+  assert.equal(w.why, null);
+  await pass(1000);
+  assert.match(w.why, /over 75000 ms/, "until it stalls");
+  w = watch(gateMod.withPatience(never(), T, { progress }));
+  await pass(T);
+  assert.match(w.why, new RegExp(`over ${T} ms`), "one that never moved gets no longer");
+
+  moving = true;
+  for (const [opt, limit] of [[{ patient: true }, MOST], [{}, T], [{ patient: true, flag: "force" }, gateMod.GFX_FORCED_TIMEOUT_MS]]) {
+    const g = createGate({ flag: "new", storage: memory(), device: GOOD, load: () => ({ loadProgress: progress }), ...opt });
+    const r = watch(g.wait(g.load().then(never)));
+    await tick();
+    await pass(limit - 1000);
+    assert.equal(r.why, null);
+    t.mock.timers.tick(1000); await tick();
+    assert.match(String(r.why), new RegExp(`over ${limit} ms`));
+  }
+  t.mock.timers.reset();
+
+  const { readBody, loadProgress } = await load("gfx/render/progress.js");
+  const before = loadProgress();
+  assert.deepEqual([...new Uint8Array(await readBody(new Response(new Uint8Array([1, 2, 3]))))], [1, 2, 3]);
+  assert.ok(loadProgress() > before + 1);
+  assert.equal((await load("gfx/render/world.js")).loadProgress, loadProgress);
+});
+
+test("a failed texture is reported by name", async (t) => {
+  quiet(t);
+  const g = createGate({ flag: "new", storage: memory() });
+  g.fail({ type: "error", target: { src: "https://example.test/b/crowd/atlas.webp?x=1" } });
+  assert.equal(g.failed, "could not load atlas.webp");
+  g.fail(new Event("error"));
+  assert.equal(g.failed, "error event");
+  g.fail(new Error("nope"));
+  assert.equal(g.failed, "nope");
+  g.fail("");
+  assert.equal(g.failed, "failed");
+});
+
 test("a lost context or a failed draw falls back on a fresh canvas", async (t) => {
   quiet(t);
   const r = rig();
@@ -231,6 +291,89 @@ test("a lost context or a failed draw falls back on a fresh canvas", async (t) =
   await e.world.change(other);
   e.later[0]();
   assert.equal(e.world.world.kind, "current");
+});
+
+// Just enough of a WebGL2 context for three.js to compile and draw with.
+function stubCanvas() {
+  const gl = { links: true, lost: false };
+  const canvas = { width: 64, height: 64, style: {}, addEventListener() {}, removeEventListener() {}, getContext: () => context };
+  const params = { VERSION: "WebGL 2.0", SHADING_LANGUAGE_VERSION: "WebGL GLSL ES 3.00", SCISSOR_BOX: [0, 0, 64, 64], VIEWPORT: [0, 0, 64, 64] };
+  const context = new Proxy({
+    canvas,
+    getParameter: (p) => params[p] ?? 4096,
+    getExtension: () => null,
+    getSupportedExtensions: () => [],
+    getContextAttributes: () => ({ alpha: false }),
+    getShaderPrecisionFormat: () => ({ precision: 23 }),
+    getProgramParameter: (_, k) => (k === "LINK_STATUS" ? (gl.lost ? null : gl.links) : 0),
+    getProgramInfoLog: () => "",
+    getShaderInfoLog: () => (gl.links ? "" : "ERROR: 0:12: 'pshade' : no matching overloaded function found\n"),
+    getError: () => 0,
+    isContextLost: () => gl.lost,
+  }, { get: (o, k) => (k in o ? o[k] : /^[A-Z_0-9]+$/.test(k) ? k : () => ({})) });
+  return { gl, canvas, context };
+}
+
+test("a shader that fails to compile fails the build or draw, and the game falls back", async (t) => {
+  quiet(t);
+  const { THREE } = await load("js/gameday/world.js");
+  const SHADER = /shader failed to compile \(turf, ShaderMaterial\): ERROR: 0:12: 'pshade'/;
+  const scene = () => {
+    const stub = stubCanvas(), renderer = new THREE.WebGLRenderer({ canvas: stub.canvas, context: stub.context });
+    const shaders = follow.watchShaders(renderer);
+    const root = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const add = (name, n = 0) => root.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial({ name, fragmentShader: `void main() { gl_FragColor = vec4(${n}.0); }` })));
+    add("turf");
+    return { ...stub, renderer, shaders, add, compile: () => renderer.compile(root, camera), draw: () => { renderer.render(root, camera); shaders.check(); } };
+  };
+
+  const good = scene();
+  good.compile();
+  good.shaders.settle();
+  good.draw();
+  // A lost context has its own way back.
+  good.gl.lost = true;
+  const some = good.renderer.info.programs[0];
+  good.renderer.debug.onShaderError(good.context, some.program, some.vertexShader, some.fragmentShader);
+  good.shaders.check();
+  good.renderer.dispose();
+
+  // While building, before anything has been drawn with it.
+  const early = scene();
+  early.gl.links = false;
+  const h = follow.createHolder({ free: () => {}, build: async () => { early.compile(); early.shaders.settle(); return {}; } });
+  const a = rig({ prepare: (w) => h.need("a").then((x) => ((w.isReady = true), x)) });
+  assert.equal((await a.world.change(theme)).reason, "load-failed");
+  assert.equal(a.world.world.kind, "current");
+  assert.match(a.gate.failed, SHADER);
+  assert.match(h.state.error, SHADER);
+  early.renderer.dispose();
+
+  // In the middle of a game.
+  const late = scene();
+  late.draw();
+  const d = rig({ draw: late.draw });
+  await d.world.change(theme);
+  d.world.draw({}, {});
+  assert.equal(d.gate.failed, null);
+  late.gl.links = false;
+  late.add("turf", 1);
+  d.world.draw({}, {});
+  assert.match(String(d.gate.failed), SHADER);
+  d.later[0]();
+  assert.deepEqual([d.world.choice.reason, d.world.world.kind], ["draw-failed", "current"]);
+  assert.throws(late.draw, SHADER, "three.js reports it once, and it stays failed");
+  late.renderer.dispose();
+
+  // The world itself listens, and checks in both places.
+  const world = await load("gfx/render/world.js");
+  const w = world.createWorld(stubCanvas().canvas);
+  assert.equal(w.renderer.debug.checkShaderErrors, true);
+  assert.equal(typeof w.renderer.debug.onShaderError, "function");
+  await w.dispose();
+  const src = fs.readFileSync(path.join(qb, "gfx/render/world.js"), "utf8");
+  assert.match(src, /shaders\.settle\(\);\s*return b;/);
+  assert.match(src, /last = pipe\.render\([^;]*;[^\n]*\n\s*shaders\.check\(\);/);
 });
 
 test("a device that could not keep up waits out RETRY_MS", async () => {
@@ -342,11 +485,10 @@ test("First Person's levels for the new renderer change between snaps", async ()
 
   let slow = 0;
   const bad = next.createNextPacer({ onTooSlow: () => slow++ });
-  snapAt(bad, 60); snapAt(bad, 50);
+  for (const ms of [30, 30, 25, 25, 22]) snapAt(bad, ms);
   assert.equal(bad.level, 2);
-  snapAt(bad, 45); snapAt(bad, 45);
   assert.equal(slow, 0);
-  for (let i = 0; i < 4; i++) snapAt(bad, 45);
+  for (let i = 0; i < 4; i++) snapAt(bad, 22);
   assert.equal(slow, 1);
 
   const capped = next.createNextPacer({ onTooSlow: assert.fail });
@@ -355,6 +497,48 @@ test("First Person's levels for the new renderer change between snaps", async ()
 
   const off = next.createNextPacer({ enabled: false });
   assert.equal(snapAt(off, 100), false);
+});
+
+test("below 28 fps the new renderer is given up on after two snaps", async () => {
+  const pace = await load("js/gameday/gfx-pace.js");
+  assert.equal(pace.createNextPacer, next.createNextPacer, "First Person uses the shared chooser");
+  const verdict = (msAt, o = {}) => {
+    let at = 0;
+    const p = pace.createNextPacer({ ...o, onTooSlow: () => (at = i + 1) });
+    let i = 0;
+    for (; i < 10 && !at; i++) snapAt(p, msAt(p.level, i));
+    assert.equal(p.spent, at > 0);
+    return at;
+  };
+  for (const ms of [37, 45, 80, 300]) assert.equal(verdict(() => ms), 2, `${ms} ms`);
+  for (const by of [[60, 45, 38], [50, 45, 40]]) assert.equal(verdict((l) => by[l]), 2);
+  assert.equal(verdict(() => 50, { start: 2 }), 2, "never on one snap");
+  assert.equal(verdict(() => 50, { lowest: 3, climb: false }), 2);
+  assert.equal(verdict((l) => (l < 2 ? 40 : 17)), 0, "the lowest level may cure it");
+
+  const p = pace.createNextPacer({ onTooSlow: assert.fail });
+  assert.ok(snapAt(p, 45) && p.level === 2, "a crawl tries the lowest level at once");
+  snapAt(p, 17); snapAt(p, 45);
+  for (let i = 0; i < 8; i++) snapAt(p, 17);
+  assert.equal(p.level, 1, "and climbs back later");
+
+  // Lone hitches, early or late, do not make a 30 fps display look slower.
+  for (const climb of [true, false]) {
+    const c = pace.createNextPacer({ climb, onTooSlow: assert.fail });
+    for (let s = 0; s < 12; s++) {
+      for (let i = 0; i < 100; i++) c.tick(i === 12 || i === 60 ? 240 : i === 90 ? 900 : 33.3, true);
+      c.tick(33.3, false);
+    }
+    assert.deepEqual([c.level, Math.round(c.cap)], [climb ? 0 : 2, 33]);
+  }
+  // Long frames that keep coming do count.
+  let slow = 0;
+  const rough = pace.createNextPacer({ onTooSlow: () => slow++ });
+  for (let s = 0; s < 2; s++) {
+    for (let i = 0; i < 100; i++) rough.tick(i % 5 ? 20 : 150, true);
+    rough.tick(20, false);
+  }
+  assert.equal(slow, 1);
 });
 
 test("each renderer keeps its own level", () => {
@@ -377,9 +561,10 @@ test("the picture adapts for either renderer", async (t) => {
   const p = next.createNextPicture({}, { calmCrowd: true }, { gate, mount, quality: () => "auto", swap: () => ({}), onSwap() {} });
   for (const k of ["resize", "aim", "draw", "screen", "ground", "stats", "onLost", "retryPlayers", "dispose", "gpu", "software", "size"]) assert.ok(k in p, k);
   const going = p.prepare(theme);
-  assert.ok(p.building && p.patience === gate.timeoutMs);
+  assert.ok(p.building && p.patience === 0, "the slow-loading sheet comes on time");
   await going;
   assert.ok(p.isNew && p.levels === 3 && p.patience === 0);
+  assert.equal(p.wayOut({}), null);
   p.resize(1440, 900, 2, 1);
   assert.ok(2880 * 1800 * (p.size.ratio / 2) ** 2 <= 4.21e6);
   assert.equal(made[0].rungs.at(-1), 1);
@@ -408,6 +593,50 @@ test("the picture adapts for either renderer", async (t) => {
   p.draw({ state, theme });
   assert.ok(!("focus" in made[1].frames[0]));
   assert.equal(next.createNextPicture({}, {}, { gate: next.nextGate("?gfx=new", { device: { ...GOOD, webgl: false } }) }), null);
+});
+
+test("the slow-loading sheet offers today's renderer while the new one loads", async (t) => {
+  quiet(t);
+  const el = (text = "") => ({
+    textContent: text, kids: [], on: [], style: {},
+    addEventListener(_, fn) { this.on.push(fn); }, setAttribute() {}, append(k) { this.kids.push(k); this.textContent += k.text; },
+    click() { this.on.forEach((f) => f()); },
+    after(...k) { this.added = k; }, remove() { this.gone = true; },
+  });
+  const had = [globalThis.document, globalThis.Node];
+  globalThis.Node = class {};
+  globalThis.document = { createElement: () => el(), createTextNode: (text) => ({ text }) };
+  t.after(() => { [globalThis.document, globalThis.Node] = had; });
+  const sheet = () => {
+    const s = { copy: el("old"), again: el("Try again"), waited: 0 };
+    s.sheet = { querySelector: () => s.copy };
+    s.again.on.push(() => s.waited++);
+    return s;
+  };
+  const storage = memory();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const host = (flag) => {
+    const made = [];
+    const gate = next.nextGate(`?gfx=${flag}`, { device: GOOD, storage, load: () => ({ createWorld: () => { const w = fakeWorld("new", { prepare: () => new Promise(() => {}) }); made.push(w); return w; } }) });
+    const p = next.createNextPicture({}, {}, { gate, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
+    return { p, gate, made, going: p.prepare(theme) };
+  };
+  const { p, gate, made, going } = host("new");
+  await tick();
+  const s = sheet(), out = p.wayOut(s);
+  assert.ok(s.again.gone && s.copy.textContent === next.WAY_OUT.say);
+  assert.deepEqual(s.again.added.map((b) => [b.textContent, b.className]), [[next.WAY_OUT.leave, "tv-slow-primary"], [next.WAY_OUT.wait, undefined]]);
+  s.again.added[1].click();
+  assert.ok(p.building && p.isNew && s.waited === 1, "waiting on changes nothing");
+  out.button.click();
+  assert.deepEqual([p.isNew, p.building, p.choice.reason, s.waited, made[0].gone], [false, false, "skipped", 2, true]);
+  assert.equal((await p.prepare(other)).reason, "failed");
+  assert.equal(gfxFellAt(storage), 0, "the choice lasts this visit only");
+  assert.ok(gate.failed && (await going).renderer === "current");
+
+  const f = host("force");
+  assert.equal(f.p.patience, gateMod.GFX_FORCED_TIMEOUT_MS);
+  f.p.world.fall("skipped", "done");
 });
 
 test("the sideline view stands clear and holds the main screen", () => {

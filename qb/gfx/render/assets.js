@@ -1,6 +1,7 @@
 // The scanned textures and the sky the prototype loads. Sources and
 // licenses are in CREDITS.md.
 import { THREE, dice } from "./shared.js";
+import { readBody, progressed } from "./progress.js";
 import { tileNoise } from "../../js/gameday/field-paint.js";
 
 // What packing measured. Sky: upper half of an equirectangular HDRI, the
@@ -8,13 +9,21 @@ import { tileNoise } from "../../js/gameday/field-paint.js";
 // pow(v / range, 1 / gamma).
 export const SKY = { range: 5, gamma: 2.4, sunU: 0.595, sunElev: 47.9, avg: [0.271, 0.317, 0.467] };
 
-const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
+// Named one by one. A folder address would copy in every file below it.
+const URLS = {
+  "sky.jpg": new URL("./assets/sky.jpg", import.meta.url).href,
+  "concrete.jpg": new URL("./assets/concrete.jpg", import.meta.url).href,
+  "surfaces.jpg": new URL("./assets/surfaces.jpg", import.meta.url).href,
+  "stadium-ao.bin": new URL("./assets/stadium-ao.bin", import.meta.url).href,
+};
+const url = (name) => URLS[name];
 
 function load(name, { srgb = false, aniso = 4 } = {}) {
   return new Promise((resolve, reject) => {
     new THREE.TextureLoader().load(
       /^(https?|file):/.test(name) ? name : url(name),
       (t) => {
+        progressed();
         t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         t.anisotropy = aniso;
         resolve(t);
@@ -102,7 +111,7 @@ export async function loadAssets(aniso = 8) {
       return t;
     }),
     load("surfaces.jpg").then(layers),
-    fetch(url("stadium-ao.bin")).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
+    fetch(url("stadium-ao.bin")).then((r) => (r.ok ? readBody(r) : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     fontReady,
   ]);
   wrapped(sky);

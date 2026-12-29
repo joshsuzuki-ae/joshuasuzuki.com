@@ -1402,7 +1402,7 @@ function showLoading(text, build = false) {
 }
 
 // The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
-function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = null, drawHere = true } = {}) {
+function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = null, drawHere = true, assets = false } = {}) {
   const retry = () => {
     if (drawHere) flow.drawHere();
     if (onRetry) onRetry();
@@ -1410,9 +1410,10 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
   };
   const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
   const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
-  openOverlay(tv.page(sheet), retry, leave, null, "slow");
+  const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }) : null;
+  openOverlay(tv.page(sheet), out ? out.go : retry, leave, null, "slow");
   onLeaveSlow = onLeave;
-  again.focus({ preventScroll: true });
+  (out ? out.button : again).focus({ preventScroll: true });
 }
 
 function armAssetSlow(text) {
@@ -1425,6 +1426,7 @@ function armAssetSlow(text) {
 function showAssetSlowBuild(text) {
   showSlowBuild(text, {
     drawHere: false,
+    assets: true,
     onLeave: null,
     onClose: () => showMenu(),
     onRetry: () => {
