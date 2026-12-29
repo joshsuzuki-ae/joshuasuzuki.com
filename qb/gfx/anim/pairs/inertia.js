@@ -37,12 +37,13 @@ function twistOf(A, C, L) {
 }
 
 // Moves a limb's end to `to`, swinging each bone from where the rotations
-// alone put it, so that a limb left where it is stays untouched.
-function reach(P, L, to, pole) {
+// alone put it, so that a limb left where it is stays untouched. `give`
+// is how far short of straight it starts to resist.
+function reach(P, L, to, pole, give = 0.012) {
   const o = P.p[L.a], m0 = P.p[L.b], e0 = P.p[L.c], A = len(sub(m0, o)), C = len(sub(e0, m0));
   const d = sub(to, o), raw = len(d);
   if (raw < 1e-4 || A < 1e-4 || C < 1e-4 || len(sub(to, e0)) < 1e-5) return;
-  const n = mul(d, 1 / raw), max = A + C - 1e-4, high = Math.max(len(sub(e0, o)), max - 0.012 * P.k);
+  const n = mul(d, 1 / raw), max = A + C - 1e-4, high = Math.max(len(sub(e0, o)), max - give * P.k);
   let r = Math.max(raw, Math.min(len(sub(e0, o)), (A + C) * 0.45));
   if (r > high) r = high + (Math.max(high, max) - high) * (1 - Math.exp(-(r - high) / Math.max(1e-5, max - high)));
   r = Math.min(r, Math.max(max, len(sub(e0, o))));
@@ -58,7 +59,8 @@ function reach(P, L, to, pole) {
 // still reaches exactly zero by `dur`. With `ends`, hands and feet carry
 // their offsets through space and the limbs are solved to follow, which
 // keeps feet above the ground. With `steady`, the trunk's change of speed
-// is held down too (steady.js). With `wide`, an arm that has far to swing,
+// is held down too (steady.js). With `knees`, legs are kept from locking
+// straight and snapping out of it. With `wide`, an arm that has far to swing,
 // as on a catch right before a hit, takes up to that many times as long.
 export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, maxLin = 6, ends = false, soft = 0.4, steady = null, swing = 0.07, knees = false } = {}) {
   let X = null, t = 0, slow = null, span = dur;
@@ -102,7 +104,7 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
         const rel = (P) => sub(P.p[c], P.p[L.a]);
         return { L, foot: i % 2 === 0, arc, most, swing: rv(qbetween(norm(aim), norm(goal))), grown: len(goal) - len(aim),
           move: fromV ? clampLen(mul(sub(rel(fromV[1]), rel(fromV[0])), 1 / h), 16 * from.k) : [0, 0, 0],
-          p: sub(from.p[c], to.p[c]), v: cap(mul(sub(vel(fromV), vel(toV)), toward ? 1 : 0.6), 0.6), goal, r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], pole: bend(from, L), n: norm(goal), twist: knees ? twistOf(from, to, L) : 0 };
+          p: sub(from.p[c], to.p[c]), v: cap(mul(sub(vel(fromV), vel(toV)), toward ? 1 : 0.6), 0.6), goal, r: rv(qm(from.q[c], qi(to.q[c]))), w: clampLen(sub(ang(fromV), ang(toV)), maxV), low: from.p[c][2], pole: bend(from, L), n: norm(goal), twist: knees ? twistOf(from, to, L) : 0, tl: len(aim) };
       }) : null;
       X = { r, E, v, p, pv, toward, root: sub(from.root, to.root), yaw: wrap(from.yaw - to.yaw), s0: sock(from), c0: from.curl.slice() };
       t = ahead ? h : 0;
@@ -144,10 +146,14 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
       }
       if (hold && t > 0) hold.apply(out, smooth((t - dur * 0.6) / (dur * 0.38)));
       if (X.E && t > 0) {
-        const last = smooth((dur - t) / (dur * 0.6)), keep = X.toward ? last * smooth(t / 0.1) : last, slack = 1.5 * (1 - last) ** 2;
+        const last = smooth((dur - t) / (dur * 0.6)), keep = X.toward ? last * smooth(t / 0.1) : last, loose = 1.5 * (1 - last) ** 2;
         for (const E of X.E) {
           if (last <= 0) break;
-          const L = E.L, c = L.c, kid = c + 1, right = c === B.hand_r, o = out.p[L.a], off = lin(E.p, E.v);
+          const L = E.L, c = L.c, kid = c + 1, right = c === B.hand_r, o = out.p[L.a], leg = knees && E.foot;
+          // A foot's leftover speed dies away sooner, and it is never sent
+          // further than the leg reaches.
+          const off = leg ? f(E.p, E.v, k1, k2 * Math.exp(-2.5 * w * t)) : lin(E.p, E.v);
+          const slack = leg ? 0.4 * (1 - last) ** 3 : loose, tl = leg ? len(sub(T.p[c], T.p[L.a])) : 0, most = Math.max(E.most, tl);
           let r = sub(add(T.p[c], off), o);
           if (hold && hold.off) r = add(r, hold.off);
           if (E.arc > 0) {
@@ -156,12 +162,20 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
             const aim = sub(T.p[c], T.p[L.a]), spun = mul(qrot(qrv(mul(E.swing, g)), norm(aim)), Math.max(0.3 * E.most, Math.min(E.most, len(aim) + E.grown * g)));
             r = mix(r, madd(spun, madd(off, E.p, -g), 0.5), E.arc);
           }
+          if (leg) r = clampLen(r, most);
           if (keep < 1) r = mix(sub(out.p[c], o), r, keep);
           // Its speed and any change of speed are held down for a while, so
           // that a swing cut short or a jump underneath takes a few steps.
           const u = h * 60, d = clampLen(sub(r, E.goal), (0.18 + slack) * T.k * u), on = mul(E.move, h);
           const goal = add(o, add(E.goal, add(on, clampLen(sub(d, on), (swing + slack) * T.k * u * u))));
           if (E.foot) goal[2] = Math.max(goal[2], Math.min(E.low, T.p[c][2]));
+          if (leg) {
+            // The knee opens and closes no faster than a knee can.
+            const q = sub(goal, o), ql = len(q), was = len(E.goal), lim = (0.045 + slack) * T.k * u + Math.abs(tl - E.tl) * (1 - 0.6 * last);
+            E.tl = tl;
+            const nl = was + Math.max(-lim, Math.min(lim, Math.min(ql, most) - was));
+            if (ql > 1e-4) for (let i = 0; i < 3; i++) goal[i] = o[i] + (q[i] * nl) / ql;
+          }
           E.move = mul(sub(sub(goal, o), E.goal), 1 / h); E.goal = sub(goal, o);
           const q0 = out.q[c], kq = qm(qi(q0), out.q[kid]);
           const bq = right ? qm(qi(q0), out.q[B.socket_ball]) : null, bp = right ? sock(out) : null;
@@ -178,7 +192,7 @@ export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, ma
             pole = E.pole = norm(add(was, clampLen(sub(want, was), 0.15 + (1 - last) * 0.8)), want);
           }
           E.n = n;
-          reach(out, L, goal, pole);
+          reach(out, L, goal, pole, leg ? 0.012 + 0.08 * last * smooth(t / 0.1) : 0.012);
           out.q[c] = slerp(q0, qm(qrv(f(E.r, E.w)), T.q[c]), keep);
           out.q[kid] = qm(out.q[c], kq); out.place(kid);
           if (right) { out.q[B.socket_ball] = qm(out.q[c], bq); out.p[B.socket_ball] = add(out.p[c], qrot(out.q[c], bp)); }
