@@ -20,7 +20,7 @@ Extras: `turf.ready` resolves once the textures are in (the field draws in flat 
 
 - One opaque ground shader (`glsl.js`, `ground.js`) with its own canopy lighting. It keeps the prototype's shadow maps, haze and vision cone. `turf.js` swaps out three's lighting block through `editLast`, so it depends on the marker strings in `lighting.js`.
 - A canopy baked offline from virtual blades. Each texel stores the offset back to its blade's root, so paint follows whole blades.
-- Standing blades for cameras below about 5 yards (`sward.js`), laid on tiles of several sizes so they reach replay and long-lens shots too. Each blade is an alpha-blended quad with filtered edges, lit and shadowed per vertex. They draw first among transparent objects and do not write depth.
+- Standing blades for cameras below about 5 yards (`sward.js`), laid on tiles of several sizes so they reach replay and long-lens shots too. Each blade is an alpha-blended quad with filtered edges. Each is lit at its vertices; the stadium's shade is read there too, and players' shadows with three taps per fragment. They draw first among transparent objects and do not write depth.
 - Cleat gouges placed in clusters between the hashes. The worn setting spreads them and bruises the grass.
 - Contact shade from the rigs' `foot_*` and `ball_*` bones, falling back to the joints in `list`, and from the ball (`contact.js`).
 
@@ -30,13 +30,6 @@ Extras: `turf.ready` resolves once the textures are in (the field draws in flat 
 - `lab.html?t=sward&view=replay` shows the turf alone. `lab.html?bench` times the tiers.
 
 Techniques kept for comparison: `scan`, `flat`, `pom`, `volume`, `shell`, `blades`, `cards`, `hybrid` (cards and blades, `near.js`), `relief` (parallax with blades) and `furrow` (parallax under the same cards and blades). They now draw over the newer maps and wear.
-
-## Pages
-
-- `index.html?turf=hybrid&tier=high` runs the prototype with this turf. `turf=proto` shows the original.
-- `lab.html?t=hybrid&view=eyes` shows the turf alone. `lab.html?bench` times every technique.
-
-Techniques kept for comparison: `scan`, `flat`, `pom`, `volume`, `shell`, `blades`, `cards`, `relief` (parallax with blades) and `furrow` (parallax under the same cards and blades).
 
 ## Credits
 

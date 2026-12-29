@@ -1,26 +1,46 @@
 // The ground plane, for each way of giving the canopy depth.
 import { CENTER_X } from "../../render/shared.js";
-import { LIVE_SOFT_GLSL, GROUND_GLSL } from "../../render/lighting-shadows.js";
+import { LIVE_HALF, GROUND_GLSL } from "../../render/lighting-shadows.js";
 import { f } from "./marks.js";
 import { COMMON, PAINT } from "./glsl.js";
 import { CAN } from "./canopy-meta.js";
 
-export const lightIn = (field, perVertex) => /* glsl */ `
-vec3 tSun(out float shadow){
-  shadow = ${perVertex ? "1.0" : "gxSun"};
+// Players' shadows on blades, three taps on a small ring. Each blade reads
+// from its own slightly shifted spot, so overlaps make a soft edge.
+const taps = [0, 1, 2].map((i) => {
+  const a = 0.4 + (i * 2 * Math.PI) / 3, c = Math.cos(a).toFixed(4), s = Math.sin(a).toFixed(4);
+  return `t += gxTap(c, vec2(${c}, ${s}) * r, uGxLiveK);`;
+}).join("\n  ");
+const BLADE_LIVE = /* glsl */ `
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
+float tLive(vec4 coord, vec2 size, float strength, float bias) {
+  vec3 c = vec3(coord.xy, coord.z + bias);
+  if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
+  float r = max(${(0.045 / (LIVE_HALF * 2)).toFixed(6)}, 1.2 / size.x);
+  float t = 0.0;
+  ${taps}
+  vec2 e = abs(c.xy * 2.0 - 1.0);
+  return mix(1.0, mix(t / 3.0, 1.0, smoothstep(0.9, 0.99, max(e.x, e.y))), strength);
+}
+#endif
+`;
+
+export const lightIn = (field, blade) => (blade ? "#define T_BLADE\n" + BLADE_LIVE : "") + /* glsl */ `
+vec3 tSun(out float shadow${blade ? ", float fixedSun" : ""}){
+  shadow = ${blade ? "fixedSun" : "gxSun"};
   vec3 c = vec3(0.0);
 #if NUM_DIR_LIGHTS > 0
   c = directionalLights[0].color;
-  ${perVertex ? "" : `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   if (receiveShadow && shadow > 0.0) {
     DirectionalLightShadow s = directionalLightShadows[0];
     ${field ? `#if defined( SHADOWMAP_TYPE_PCF )
-    shadow *= gxLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, 1.0);
+    shadow *= ${blade ? "tLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias);" : "gxLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, 1.0);"}
     #else` : ""}
     shadow *= getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
     ${field ? "#endif" : ""}
   }
-  #endif`}
+  #endif
 #endif
   return c;
 }
@@ -35,18 +55,14 @@ vec3 tIrr(vec3 n){
 }
 `;
 
-// Blades overlap many times over, so they look up the sun's visibility
-// once per vertex. Goes after three's shadowmap_pars_vertex.
+// The stadium's shade, which changes slowly along the ground, is read once
+// per vertex of a blade. Players' shadows stay per fragment, where Apple GPUs
+// read the live shadow map faster. Goes after three's shadowmap_pars_vertex.
 export const SHADE_AT_VERTEX = /* glsl */ `
 uniform highp sampler2DShadow uBaked;
 uniform mat4 uBakedM;
 uniform vec2 uGxAmb;
 ${GROUND_GLSL}
-#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
-#define T_LIVE
-uniform highp sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
-${LIVE_SOFT_GLSL}
-#endif
 float tShadeAt(vec3 w){
   vec2 g = gxGround(w.xy).rg;
   float s = 1.0;
@@ -56,13 +72,13 @@ float tShadeAt(vec3 w){
     if (c.x > 0.0 && c.x < 1.0 && c.y > 0.0 && c.y < 1.0 && c.z < 1.0) s = texture(uBaked, c);
     if (uGxAmb.y > 0.5 && g.y > 0.005) s = mix(s, g.x, g.y);
   }
-  #ifdef T_LIVE
-  if (s > 0.0) {
-    DirectionalLightShadow L = directionalLightShadows[0];
-    s *= gxLive(directionalShadowMatrix[0] * vec4(w.xy, w.z + L.shadowNormalBias, 1.0), L.shadowMapSize, L.shadowIntensity, L.shadowBias, 1.0);
-  }
-  #endif
   return s;
+}
+// Where this blade reads the live shadow map, near its root.
+void tLiveAt(vec3 w){
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(w.xy, 0.5 * w.z + directionalLightShadows[0].shadowNormalBias, 1.0);
+#endif
 }
 `;
 
@@ -93,7 +109,7 @@ float dist = length(V); V /= dist;
 // Low cameras lean on standing blades for detail. Under them, and through
 // long lenses, the ground beneath is filtered wider to hold still.
 float lowCam = uSwardCalm.x;
-float gw = uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px)) * (1.0 + uSwardCalm.y + 0.6 * lowCam * smoothstep(0.003, 0.012, px));
+float gw = uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px)) * (1.0 + uSwardCalm.y + 0.45 * lowCam * smoothstep(0.003, 0.012, px));
 vec2 gx = dx * gw, gy = dy * gw;
 bool hiQ = uQ.z > 0.5;
 Ground g = tFetch(gp, gx, gy);
@@ -195,17 +211,19 @@ vec3 grass;
   jit = cc.rg * 0.04 * (0.5 + midK);
   bool top = uQ.z > 1.5;
   float calm = 1.0 - 0.6 * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
-  float mid = cc.g * 2.0 * mix(0.6, top ? 1.9 : 2.2, midK) * (0.4 + 0.6 * calm);
+  // High cameras have only this texture to show, so it runs a little stronger there.
+  float mid = cc.g * 2.0 * mix(0.6, (top ? 1.9 : 2.2) * (1.15 - 0.15 * lowCam), midK) * (0.4 + 0.6 * calm);
   // Clumps of shoots with a lit and a shaded side.
   if (top) {
     const float K1 = 0.4;
     vec3 k1 = (textureGrad(tClump, (gp + off) * K1, gx * K1 * 1.1, gy * K1 * 1.1).rgb - 0.5) * 5.88;
-    mid += k1.r * (0.06 + 0.07 * midK);
-    clump = 1.0 - (0.06 + 0.06 * midK) * dot(k1.gb, uSunW.xy);
+    float kc = 1.2 - 0.15 * lowCam;
+    mid += k1.r * (0.06 + 0.07 * midK) * kc;
+    clump = 1.0 - (0.06 + 0.06 * midK) * kc * dot(k1.gb, uSunW.xy);
     jit += k1.gb * 0.004;
   }
   mid = clamp(mid, -0.5, 0.6) * (1.0 - uSwardCalm.y);
-  float ck = (0.8 + 0.4 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.3 * lowCam * smoothstep(0.003, 0.01, px));
+  float ck = (0.8 + 0.4 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.15 * lowCam * smoothstep(0.003, 0.01, px));
   grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
   grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
 #endif
@@ -253,7 +271,7 @@ float wall = 0.45 + 0.55 * smoothstep(0.0, 4.0, 24.0 - length(max(bq, 0.0)) - mi
 float ao = (1.0 + (clamp(cav, 0.5, 1.6) - 1.0) * 0.5 * nearK) * con * wall;
 float bsh = tBallSun(gp);
 under *= 1.0 - 0.6 * painted;
-vec3 bed = mix(vec3(1.0), vec3(0.6, 0.64, 0.6), under);
+vec3 bed = mix(vec3(1.0), vec3(0.72, 0.72, 0.7), under);
 vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * bsh * mix(1.0, con, 0.4 + 0.3 * bNear), ao * mix(1.0, 0.7, under), sheen, max(painted, g.divot * 0.6), sunL * bed, tIrr(normal));
 reflectedLight.directDiffuse = tOverlay(lit, gp, ft, (0.7 + 0.5 * sunVis) * mix(0.6, 1.0, con) * (0.92 + 0.08 * grain));
 `;
