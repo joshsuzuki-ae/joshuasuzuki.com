@@ -11,7 +11,7 @@ import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import * as feel from "../qb/fp/js/camera/feel.js";
 import * as side from "../qb/fp/js/camera/sideline.js";
-import { createCarryOn } from "../qb/fp/js/camera/carry-on.js";
+import { createCarryOn, glidesIn } from "../qb/fp/js/camera/carry-on.js";
 import { createClearance } from "../qb/gfx/camera/clearance.js";
 import { chainSpots, CHAINS } from "../qb/js/gameday/sideline.js";
 
@@ -346,7 +346,7 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
   c.view.snapped = true;
   v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
   pose(c.view).forEach((x, i) => assert.ok(Math.abs(x - pose(live)[i]) < 1e-9, "no jump on the first frame"));
-  assert.ok(v.glidesIn(c.view));
+  assert.ok(glidesIn(c.view));
   const held = pose(c.view);
   v.updateView(c.view, tape(s.t, "dead"), c.ctx, 0);
   assert.deepEqual(pose(c.view), held, "a paused frame holds");
@@ -355,7 +355,7 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
     v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
   }
   assert.deepEqual(pose(c.view), pose(own.view), "then the replay's own framing");
-  assert.ok(!v.glidesIn(c.view));
+  assert.ok(!glidesIn(c.view));
   assert.ok(feel.HAND.most < 1.1, "landed before the hold ends");
 
   // A replay that opens at the snap cuts there.
@@ -369,7 +369,7 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
   own.view.snapped = true;
   v.updateView(own.view, start, own.ctx, DT);
   assert.deepEqual(pose(d.view), pose(own.view));
-  assert.ok(!v.glidesIn(d.view));
+  assert.ok(!glidesIn(d.view));
 });
 
 test("while the camera glides into the replay the players carry on, until the tape moves", () => {
