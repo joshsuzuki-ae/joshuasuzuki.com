@@ -66,6 +66,7 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
   let cleanMs = 0;
   let cleanN = 0;
   let cleanMiss = 0;
+  let backoff = 1;
   const resetClean = () => {
     cleanMs = 0;
     cleanN = 0;
@@ -86,6 +87,7 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
       ceiling = 0;
       raisedFrom = 0;
       probation = 0;
+      backoff = 1;
       resetClean();
     },
     // ms: the screen's frame interval with nothing heavy drawn, or 0 when
@@ -95,6 +97,10 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
     },
     // dtMs: time since the last frame; rung: the quality rung in effect.
     // opts.canRaise: whether the caller still has boost > 0 to give back.
+    // opts.live: optional, whether a play is running. When given, only time
+    // in play counts toward a raise and its probation, since frames between
+    // plays are cheaper; the raise waits for the play to end, and longer
+    // after each one that didn't hold.
     push(dtMs, rung, opts) {
       // One very long gap is a tab coming back or a stall, not a frame rate.
       if (!(dtMs > 0) || dtMs > 1500) return "hold";
@@ -104,9 +110,11 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
       }
       log.push(dtMs);
       if (log.length > 120) log.shift();
+      const live = opts && typeof opts.live === "boolean" ? opts.live : null;
+      const credit = live === false ? 0 : dtMs;
       const inProbation = probation > 0;
       if (inProbation) {
-        probation -= dtMs;
+        probation -= credit;
         if (probation <= 0) {
           probation = 0;
           raisedFrom = 0;
@@ -122,6 +130,7 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
           log = [];
           cool = 800;
           resetClean();
+          if (live !== null) backoff = Math.min(8, backoff * 2);
           if (inProbation) {
             ceiling = Math.max(ceiling, raisedFrom);
             probation = 0;
@@ -147,20 +156,23 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
         if (dtMs > late * stretch) {
           resetClean();
         } else {
-          cleanMs += dtMs;
-          cleanN += 1;
+          const need = live === null ? raiseMs : raiseMs * 2 * backoff;
+          if (credit > 0) {
+            cleanMs += credit;
+            cleanN += 1;
+          }
           if (dtMs > fast * stretch) {
             cleanMiss += 1;
             if (cleanMiss > Math.max(4, cleanN * 0.12)) resetClean();
           }
-          if (probation <= 0 && cleanMs >= raiseMs && cleanN >= 30) {
+          if (probation <= 0 && cleanMs >= (live ? need * 2 : need) && cleanN >= 30) {
             if (cleanMiss <= cleanN * 0.05) {
               log = [];
               cool = 1000;
               resetClean();
               dropped = Math.max(0, dropped - 1);
               raisedFrom = rung;
-              probation = probationMs;
+              probation = live === null ? probationMs : probationMs * 3;
               return "raise";
             }
             resetClean();
@@ -177,15 +189,21 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
 // The game's own scaler: one step down when frames keep running long, one
 // back up when there is headroom. `late` stretches with the screen's pace
 // as the watch's limits do; a pace of null means it is still being timed.
-// push() returns the step to draw at.
+// push() returns the step to draw at. `live` (optional) says whether a play
+// is running: then only time in play earns a step up, which is taken
+// between plays and after a longer wait each time one fails.
+const SCALER = { calm: 9000, probation: 15000, most: 120000 };
 export function createScaler({ steps = 4, start = 0, late = 21 } = {}) {
   let log = [];
   let level = start;
   let best = 0;
   let settleUntil = 0;
   let raisedAt = -1e9;
+  let calm = 0;
+  let wait = SCALER.calm;
+  let played = Infinity;
   return {
-    push(dtMs, now, pace = 0) {
+    push(dtMs, now, pace = 0, live = null) {
       if (pace === null || dtMs > 250 || now < settleUntil) return level;
       log.push(dtMs);
       if (log.length > 180) log.shift();
@@ -194,7 +212,24 @@ export function createScaler({ steps = 4, start = 0, late = 21 } = {}) {
       let next = level;
       if (log.length >= 45 && level < steps - 1 && missed(log.slice(-45)) > 11) {
         next = level + 1;
-        if (now - raisedAt < 5000) best = next;
+        calm = 0;
+        if (live === null) {
+          if (now - raisedAt < 5000) best = next;
+        } else if (played < SCALER.probation) {
+          wait *= 3;
+          if (wait > SCALER.most) best = next;
+          played = Infinity;
+        }
+      } else if (live !== null) {
+        if (live) {
+          played += dtMs;
+          calm += dtMs;
+        } else calm += dtMs * 0.15;
+        if (dtMs > limit && missed(log.slice(-60)) > 3) calm = 0;
+        if (log.length === 180 && level > best && calm >= (live ? wait * 2 : wait) && missed(log) <= 4) {
+          next = level - 1;
+          calm = played = 0;
+        }
       } else if (log.length === 180 && level > best && missed(log) <= 4) {
         next = level - 1;
         raisedAt = now;

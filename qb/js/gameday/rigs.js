@@ -1,6 +1,7 @@
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createCamera, updateBasis, project, unproject } from "../render/camera.js";
 import { predictRoute } from "../sim/engine.js";
+import { createFollow, followSet, followTo } from "./interpolate.js";
 
 // Camera rigs. A rig answers one question: for this moment of the play, where
 // is the camera and what is it looking at? It returns a pose
@@ -372,8 +373,24 @@ export function cameraGoal(mode, state, shot) {
   return (RIGS[mode] || broadcast)(state, shot);
 }
 
+// The camera gathers speed into a move and sheds it coming out, arriving
+// about when an exponential ease at 3.4 a second would.
+const GLIDE = 10.5;
+const glides = new WeakMap();
 export function easePose(cam, goal, dt, snap) {
-  const k = snap ? 1 : 1 - Math.exp(-dt * 3.4);
-  for (const key of POSE) cam[key] = cam[key] === undefined || Number.isNaN(cam[key]) ? goal[key] : cam[key] + (goal[key] - cam[key]) * k;
+  let g = glides.get(cam);
+  if (!g) {
+    g = POSE.map(() => createFollow());
+    glides.set(cam, g);
+  }
+  for (let i = 0; i < POSE.length; i++) {
+    const key = POSE[i];
+    const f = g[i];
+    if (snap || cam[key] === undefined || Number.isNaN(cam[key])) cam[key] = followSet(f, goal[key]);
+    else {
+      if (f.out.x !== cam[key]) followSet(f, cam[key]);
+      cam[key] = followTo(f, goal[key], GLIDE, dt);
+    }
+  }
   return cam;
 }

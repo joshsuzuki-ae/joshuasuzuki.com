@@ -56,6 +56,7 @@ const SLOWEST_CAP = 36; // ms: the longest frame gap accepted as a cap
 const TRIAL = { steps: 3, gain: 0.92, settle: 150, span: 600 };
 const RAISE_WAIT = 5000;
 const RAISE_NEXT = 2000;
+const PLAY_WAIT = 10000;
 
 export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 6 } = {}) {
   let trial = null; // { from, gap, steps, t, sum, n }
@@ -76,7 +77,11 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
     seen: 0,
     prev: 16.7,
     // One frame: `gapMs` since the last one. Returns true when the level changed.
-    tick(gapMs) {
+    // `live` (optional) says whether a play is running. Frames between plays
+    // are cheaper, so then only time in play counts as calm, or as a step up
+    // holding (the rest counts for little), and the step up waits for the play
+    // to end.
+    tick(gapMs, live = null) {
       if (gapMs <= 0) return false;
       // One long gap is a tab switch or a hitch; several in a row are a crawl.
       if (gapMs > 250) {
@@ -107,11 +112,13 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
           freeFor = 0;
         }
       }
-      // Hold the display's rate at the sharper settings; below them, 60 fps
-      // is the target.
-      const budget = Math.max(g.cap, g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7);
+      // With `live` given, 60 fps is the target at every level: a picture
+      // that keeps up with it on a faster screen keeps its shadows and gear.
+      // Without, the sharper settings hold the display's rate.
+      const budget = Math.max(g.cap, live === null && g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7);
       g.ema = g.ema * 0.9 + gapMs * 0.1;
-      g.sinceRaise += gapMs;
+      const credit = live === false ? 0 : gapMs;
+      g.sinceRaise += credit;
       if (trial) {
         trial.t += gapMs;
         if (trial.t > TRIAL.settle) {
@@ -141,9 +148,17 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
         }
       }
       g.slowFor = g.ema > budget * 1.2 ? g.slowFor + gapMs : 0;
-      g.calmFor = g.ema < budget * 1.08 ? g.calmFor + gapMs : 0;
+      if (live === null) g.calmFor = g.ema < budget * 1.08 ? g.calmFor + gapMs : 0;
+      else if (g.slowFor > 200) g.calmFor = 0;
+      else if (g.ema < budget * 1.08) g.calmFor += live ? gapMs : gapMs * 0.15;
+      else g.calmFor = Math.max(0, g.calmFor - 4 * gapMs);
       if (g.slowFor > (g.ema > 70 ? 300 : 500) && g.level < levels - 1) {
-        if (g.sinceRaise < 4000) g.wait = Math.min(g.wait * 2, 120000);
+        if (live === null) {
+          if (g.sinceRaise < 4000) g.wait = Math.min(g.wait * 2, 120000);
+        } else if (g.sinceRaise < 15000) {
+          g.wait = Math.min(Math.max(g.wait, PLAY_WAIT) * 3, 120000);
+          g.sinceRaise = Infinity;
+        }
         quick = false;
         const far = g.ema > 70;
         if (!far && g.ema <= SLOWEST_CAP * 1.05) trial = { from: g.level, gap: g.ema, steps: 1, t: 0, sum: 0, n: 0 };
@@ -153,7 +168,8 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
         g.ema = budget;
         return true;
       }
-      if (g.calmFor > (quick ? RAISE_NEXT : g.wait) && g.level > floor) {
+      const patience = live === null ? (quick ? RAISE_NEXT : g.wait) : (quick ? RAISE_NEXT * 1.5 : Math.max(g.wait, PLAY_WAIT)) * (live ? 2 : 1);
+      if (g.calmFor > patience && g.level > floor) {
         quick = g.wait === RAISE_WAIT;
         g.level -= 1;
         g.calmFor = 0;

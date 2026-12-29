@@ -226,9 +226,9 @@ export function createGameday(stage, opts = {}) {
       camera.aspect = w / h;
       camera.position.set(cam.x, cam.y, cam.z);
       if (view.shake) {
-        // A hit: the picture jolts.
-        camera.position.x += (Math.random() - 0.5) * view.shake * 0.9;
-        camera.position.z += (Math.random() - 0.5) * view.shake * 0.6;
+        // A hit: the picture jolts, at the same pace on any screen.
+        camera.position.x += (Math.sin(now * 47) * 0.7 + Math.sin(now * 29 + 1) * 0.3) * view.shake * 0.4;
+        camera.position.z += (Math.sin(now * 53 + 2) * 0.7 + Math.sin(now * 37) * 0.3) * view.shake * 0.28;
       }
       camera.lookAt(cam.lx, cam.ly, cam.lz);
       camera.updateProjectionMatrix();

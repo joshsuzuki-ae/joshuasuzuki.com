@@ -15,6 +15,7 @@
 // the goal lines), z up. Cameras are three.js cameras with z up.
 import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
+import { createSteadyEye } from "./interpolate.js";
 
 export { THREE };
 // The credit lines the players' model and motion ask for: a game that
@@ -74,6 +75,8 @@ export function createWorld(canvas, opts = {}) {
   const view = {};
   // Whose eyes the last frame was drawn from, and where they were.
   let seat = null;
+  const steady = createSteadyEye();
+  let steadyAt = 0;
 
   return {
     // A perspective camera set up for this world (z up). Aim it with
@@ -132,6 +135,8 @@ export function createWorld(canvas, opts = {}) {
     //   eyesUp   how far above his eyes the camera is carried, when it is
     //            (yards, default 0): the ball he holds in the pocket is
     //            carried that much higher, so it stays in the picture
+    //   steadyEye  true: while the ball is in the air
+    //            and run with, his eye is steadied over his body
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -181,6 +186,18 @@ export function createWorld(canvas, opts = {}) {
         lines: frame.lines,
       });
       const me = frame.eyes === undefined ? null : out.info.get(frame.eyes);
+      if (frame.steadyEye && me && me.eye && s.byId[frame.eyes]) {
+        const p = s.byId[frame.eyes];
+        const lead = Math.min(0.05, Math.max(0, frame.tape ? frame.tape.fraction / 60 : frame.lead || 0));
+        const bx = p.x + (p.vx || 0) * lead;
+        const by = p.y + (p.vy || 0) * lead;
+        const phase = frame.tape ? frame.tape.phase : s.phase;
+        const at = frame.now || 0;
+        const fresh = !!frame.cut || !seat || seat.id !== frame.eyes;
+        const o = steady.place(me.eye[0] - bx, me.eye[1] - by, Math.min(0.1, Math.max(0, at - steadyAt)), phase === "air" || phase === "yac", fresh);
+        steadyAt = at;
+        if (o[0] !== me.eye[0] - bx || o[1] !== me.eye[1] - by) me.eye = [bx + o[0], by + o[1], me.eye[2]];
+      }
       const to = me && seat && seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], seat.eye, me.eye) : null;
       if (to) {
         camera.position.x = to[0];

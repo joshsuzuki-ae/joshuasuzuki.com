@@ -5551,6 +5551,9 @@ function toward(at, to, k, most) {
 
 // The fastest a man is drawn turning on his feet (radians a second).
 const TURN = 14;
+// With ctx.gentleTurns a man in the play gathers into a turn: no faster
+// than [0] radians a second, gained at [1] radians a second each second.
+const GENTLE = [11, 150];
 // And a man walking back after the whistle.
 const TURN_EASY = 5;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
@@ -5798,6 +5801,31 @@ export function createMotion() {
               rem -= step;
             }
           }
+        }
+      } else if (ctx.gentleTurns && !plan && !on && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac")) {
+        if (dt > 0) {
+          const cap = Math.min(GENTLE[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
+          const alpha = GENTLE[1] * riseG;
+          const gain = want === p.facing && !turning ? 24 : 12;
+          const subN = Math.max(1, Math.ceil(dt * 120 - 1e-9));
+          const h = dt / subN;
+          let rem = swing;
+          if (alpha > 1e-9) {
+            for (let i = 0; i < subN; i++) {
+              const aRem = Math.abs(rem);
+              const wantV = Math.sign(rem) * Math.min(cap, aRem * gain, Math.sqrt(1.6 * alpha * aRem));
+              r.faceV += clamp(wantV - (r.faceV || 0), -alpha * h, alpha * h);
+              // (One that reaches it with way still on eases through.)
+              const go = r.faceV * h;
+              if (aRem < 2e-3 && Math.abs(r.faceV) < alpha * h * 0.5) {
+                r.face += rem;
+                r.faceV = 0;
+                break;
+              }
+              r.face += go;
+              rem -= go;
+            }
+          } else r.faceV = 0;
         }
       } else {
         const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
