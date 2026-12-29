@@ -3,7 +3,7 @@
 import { THREE } from "../../../render/shared.js";
 import { LIGHT_GLSL, editLast } from "../../../render/lighting.js";
 
-// Two texels per entry: linear color + roughness, metalness + glow.
+// A small float table read by texelFetch(entry, texel).
 export function createTable(width, texels = 1) {
   const w = 512, per = width * texels, cols = Math.floor(w / texels), h = Math.ceil(per / (cols * texels));
   const data = new Float32Array(w * h * 4);
@@ -28,20 +28,21 @@ function standard(light, params, move, o) {
 }
 
 // ---- props: aSurf = layer, occlusion, wear, flutter
-export function propMaterial(light, maps, pal, time) {
-  const m = standard(light, { roughness: 0.6, metalness: 0 }, `
+// `fade` is the table of crossfades, given only for the pass that uses it.
+export function propMaterial(light, maps, pal, time, fade = null) {
+  const move = `
     if (aSurf.w > 0.0) {
       float t = aSurf.w, ph = uTime * 9.0 - t * 7.0 + moved.y * 0.7;
       moved.x += sin(ph * 0.7) * 0.03 * t;
       moved.y += (sin(ph) * 0.07 + sin(ph * 1.9) * 0.025) * t;
       moved.z += sin(ph * 0.6 + 1.0) * 0.05 * t;
-    }`, {
+    }`, o = {
     tag: "xs-props",
     uniforms: { tPal: { value: pal.tex }, tDecal: { value: maps.decals }, tSurf: { value: maps.surfaces }, uTime: time },
-    vPars: `attribute float aPal; attribute vec2 aUv; attribute vec4 aSurf; uniform float uTime;
+    vPars: `attribute vec2 aPal; attribute vec2 aUv; attribute vec4 aSurf; uniform float uTime;
       ${pal.glsl("tPal")}
       varying vec4 vCol; varying vec4 vSurf; varying vec2 vUv; flat varying float vLayer;`,
-    vMain: `int pi = int(aPal + 0.5); vCol = tPalAt(pi, 0); vSurf = vec4(tPalAt(pi, 1).rg, aSurf.g, aSurf.b); vUv = aUv; vLayer = floor(aSurf.r * 255.0 + 0.5);`,
+    vMain: `int pi = int(aPal.x + 0.5); vCol = tPalAt(pi, 0); vSurf = vec4(tPalAt(pi, 1).rg, aSurf.g, aSurf.b); vUv = aUv; vLayer = floor(aSurf.r * 255.0 + 0.5);`,
     fPars: `uniform sampler2D tDecal; uniform highp sampler2DArray tSurf;
       varying vec4 vCol; varying vec4 vSurf; varying vec2 vUv; flat varying float vLayer;`,
     color: `vec3 sc = vCol.rgb; float sao = vSurf.z;
@@ -69,41 +70,84 @@ export function propMaterial(light, maps, pal, time) {
     }`,
     light: `reflectedLight.directDiffuse *= mix(1.0, sao, 0.3);
       totalEmissiveRadiance += sc * vSurf.y * 4.0;`,
-  });
-  return editLast(m, "metal", (f) => f.replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurf.x;"));
+  };
+  const m = standard(light, { roughness: 0.6, metalness: 0 }, move, fade
+    ? crossfade(o, fadeV("tFadeAt(int(floor(aPal.y / 4.0 + 0.01)), 0)", "mod(aPal.y, 4.0)"), { vPars: fade.glsl("tFade"), uniforms: { ...o.uniforms, tFade: { value: fade.tex } } })
+    : o);
+  editLast(m, "metal", (f) => f.replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurf.x;"));
+  return m;
 }
 
-// ---- people. Heads: per figure (pivot xyz, sway), (phase, turn, look, base).
-export function peopleMaterial(light, maps, pal, heads, time) {
-  return standard(light, { roughness: 0.8, side: THREE.DoubleSide }, `
-    int fi = int(aWho.z + 0.5);
-    vec4 piv = tHeadsAt(fi, 0), mot = tHeadsAt(fi, 1);
-    float tt = uTime + mot.x * 40.0;
-    if (aMove.y > 0.0) {
-      // A slow look around, resting now and then.
-      float s1 = sin(tt * 0.55) + 0.5 * sin(tt * 0.23 + mot.x * 9.0);
-      float ang = (mot.z + clamp(s1, -1.0, 1.0) * 0.28) * mot.y * aMove.y;
-      float cs = cos(ang), sn = sin(ang); mat2 R = mat2(cs, sn, -sn, cs);
-      moved.xy = piv.xy + R * (moved.xy - piv.xy);
-      objectNormal.xy = R * objectNormal.xy;
-    }
-    float up = clamp((moved.z - mot.w - 0.9) / 0.9, 0.0, 1.6) * piv.w;
-    moved.xy += vec2(sin(tt * 0.9), sin(tt * 0.63 + 2.0)) * 0.012 * up;
-    moved.z += sin(tt * 1.7) * 0.003 * up;`, {
+// ---- crossfade between levels: the two share the pixels of a dither.
+const FADE_V = "varying vec2 vFade;";
+const fadeV = (f, level) => `vFade = vec2(${f}.x, abs(${f}.y - ${level}) < 0.5 ? 1.0 : 0.0);`;
+const FADE_F = `{ float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      if ((n < vFade.x) == (vFade.y > 0.5)) discard; }`;
+function crossfade(o, vMain, more = {}) {
+  return { ...o, ...more, tag: `${o.tag}-fade`, vPars: `${o.vPars} ${more.vPars || ""} ${FADE_V}`, vMain: `${o.vMain} ${vMain}`, fPars: `${o.fPars} ${FADE_V}`, color: `${FADE_F} ${o.color}` };
+}
+
+// ---- people. tRig holds each figure's joints and angles (motion.js).
+// aRig: how much a vertex follows the upper body, head, right and left arm.
+export function peopleMaterial(light, maps, pal, rig, faded = false) {
+  const o = {
     tag: "xs-people",
     player: true,
-    uniforms: { tPal: { value: pal.tex }, tHeads: { value: heads.tex }, tCloth: { value: maps.cloth }, uTime: time },
-    vPars: `attribute vec3 aWho; attribute vec2 aUv; attribute vec2 aMove; uniform float uTime;
-      ${pal.glsl("tPal")} ${heads.glsl("tHeads")}
-      varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;`,
-    vMain: `vCol = tPalAt(int(aWho.x + 0.5), 0); vAlt = vec4(tPalAt(int(aWho.y + 0.5), 0).rgb, aMove.x * 1.4167); vUv = aUv;`,
+    uniforms: { tPal: { value: pal.tex }, tRig: { value: rig.tex }, tCloth: { value: maps.cloth } },
+    vPars: `attribute vec3 aWho; attribute vec2 aUv; attribute float aShade; attribute vec4 aRig;
+      ${pal.glsl("tPal")} ${rig.glsl("tRig")}
+      varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;
+      mat2 turnZ(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+      vec3 about(vec3 v, vec3 ax, float a) { float c = cos(a), s = sin(a); return v * c + cross(ax, v) * s; }`,
+    vMain: `vCol = tPalAt(int(aWho.x + 0.5), 0); vAlt = vec4(tPalAt(int(aWho.y + 0.5), 0).rgb, aShade * 1.4167); vUv = aUv;`,
     fPars: "uniform sampler2D tCloth; varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;",
+    // Part of the baked shading darkens the albedo so it holds in the sun.
     color: `vec3 pd = texture2D(tCloth, vUv).rgb;
       float pshade = vAlt.a * pd.g * 1.25;
       vec3 pc = mix(vCol.rgb, vAlt.rgb, pd.r) * mix(vec3(1.0), vec3(1.12, 0.82, 0.8), pd.b);
-      diffuseColor.rgb = pc * (0.45 + 0.55 * pshade);`,
+      diffuseColor.rgb = pc * (0.4 + 0.6 * pshade);`,
     surface: "gxAo = clamp(pshade, 0.0, 1.0); roughnessFactor = vCol.a;",
-  });
+    // The players' fill ignores our occlusion; take it back out of folds.
+    light: `float occ = smoothstep(0.35, 1.0, pshade);
+      float nv = saturate(dot(normal, geometryViewDir)), sky = saturate(gwn.z * 0.5 + 0.5);
+      reflectedLight.indirectDiffuse -= material.diffuseContribution * uSkyAvg * uFill * (0.4 + 0.6 * nv) * (0.5 + 0.8 * sky) * mix(1.5, 1.0, gxSun) * (1.0 - (0.3 + 0.7 * occ));`,
+  };
+  return standard(light, { roughness: 0.8, side: THREE.DoubleSide }, `
+    int fi = int(floor(aWho.z / 4.0 + 0.01));
+    vec4 hip = tRigAt(fi, 2), feet = tRigAt(fi, 1), face = tRigAt(fi, 5);
+    // Turning about this axis lifts what lies ahead.
+    vec3 sideAx = vec3(face.y, -face.x, 0.0);
+    if (aRig.y > 0.0) {
+      vec4 hd = tRigAt(fi, 0);
+      mat2 R = turnZ(hd.w * aRig.y);
+      moved = hd.xyz + about(moved - hd.xyz, sideAx, -face.w * aRig.y);
+      objectNormal = about(objectNormal, sideAx, -face.w * aRig.y);
+      moved.xy = hd.xy + R * (moved.xy - hd.xy);
+      objectNormal.xy = R * objectNormal.xy;
+    }
+    if (aRig.z + aRig.w > 0.0) {
+      vec4 ar = tRigAt(fi, 3), al = tRigAt(fi, 4);
+      bool lf = aRig.w > aRig.z;
+      vec4 el = lf ? al : ar;
+      float w = max(aRig.z, aRig.w);
+      if (al.w > 0.0) {
+        // Both forearms swing apart to clap.
+        mat2 R = turnZ((lf ? 1.0 : -1.0) * el.w * w);
+        moved.xy = el.xy + R * (moved.xy - el.xy);
+        objectNormal.xy = R * objectNormal.xy;
+      } else {
+        moved = el.xyz + about(moved - el.xyz, sideAx, el.w * w);
+        objectNormal = about(objectNormal, sideAx, el.w * w);
+      }
+    }
+    if (aRig.x > 0.0) {
+      mat2 R = turnZ(hip.w * aRig.x);
+      moved = hip.xyz + about(moved - hip.xyz, sideAx, -face.z * aRig.x);
+      moved.xy = hip.xy + R * (moved.xy - hip.xy);
+      objectNormal.xy = R * objectNormal.xy;
+    }
+    moved.xy += sideAx.xy * feet.w * clamp((moved.z - feet.z) / max(hip.z - feet.z, 0.3), 0.0, 1.3);`,
+    faded ? crossfade(o, fadeV("tRigAt(fi, 6)", "mod(aWho.z, 4.0)")) : o);
 }
 
 // ---- sky hidden from the turf under things, multiplied over it.

@@ -3,12 +3,14 @@
 // detail.
 import { THREE } from "../../../render/shared.js";
 
+const FADE_TIME = 0.35, FADE_ROOM = 24000; // seconds; triangles during fades
+
 // layout: { name: [ArrayType, size, normalized] } beside position and normal.
-// fill(item, src, i, v, out) writes the extra attributes of one vertex.
+// fill(item, src, i, v, out, level) writes the extra attributes of a vertex.
 export function createBatch(items, layout, fill, capacity) {
   let nv = 0, niMid = 0, niAll = 0;
   for (const it of items) {
-    for (const s of it.lods) nv += s.count;
+    it.lods.forEach((s, l) => { if (!l || s !== it.lods[l - 1]) nv += s.count; });
     niMid += it.lods[1].index.length; niAll += it.lods[0].index.length;
   }
   const g = new THREE.BufferGeometry();
@@ -18,15 +20,17 @@ export function createBatch(items, layout, fill, capacity) {
   let v = 0;
   for (const it of items) {
     const c = Math.cos(it.yaw), s = Math.sin(it.yaw), k = it.k || 1, z0 = it.z || 0;
-    it.ranges = it.lods.map((src) => {
-      const I = new Uint32Array(src.index.length);
+    const done = [];
+    it.ranges = it.lods.map((src, l) => {
+      if (l && src === it.lods[l - 1]) return (done[l] = done[l - 1]);
+      const I = (done[l] = new Uint32Array(src.index.length));
       for (let i = 0; i < I.length; i++) I[i] = v + src.index[i];
       for (let i = 0; i < src.count; i++, v++) {
         const o = i * 3, x = src.pos[o] * k, y = src.pos[o + 1] * k, nx = src.nor[o], ny = src.nor[o + 1], nz = src.nor[o + 2];
         P[v * 3] = it.x + c * x - s * y; P[v * 3 + 1] = it.y + s * x + c * y; P[v * 3 + 2] = z0 + src.pos[o + 2] * k;
-        const l = 127 / (Math.hypot(nx, ny, nz) || 1);
-        N[v * 4] = Math.round((c * nx - s * ny) * l); N[v * 4 + 1] = Math.round((s * nx + c * ny) * l); N[v * 4 + 2] = Math.round(nz * l);
-        fill(it, src, i, v, out);
+        const n = 127 / (Math.hypot(nx, ny, nz) || 1);
+        N[v * 4] = Math.round((c * nx - s * ny) * n); N[v * 4 + 1] = Math.round((s * nx + c * ny) * n); N[v * 4 + 2] = Math.round(nz * n);
+        fill(it, src, i, v, out, l);
       }
       return I;
     });
@@ -36,72 +40,120 @@ export function createBatch(items, layout, fill, capacity) {
   g.setAttribute("position", new THREE.BufferAttribute(P, 3));
   g.setAttribute("normal", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(N, 4), 3, 0, true));
   for (const k in layout) g.setAttribute(k, new THREE.BufferAttribute(out[k], layout[k][1], !!layout[k][2]));
-  const cap = Math.max(3, niMid, Math.min(niAll, capacity * 3));
-  const index = new THREE.BufferAttribute(new Uint32Array(cap), 1).setUsage(THREE.DynamicDrawUsage);
-  g.setIndex(index);
+  const cap = Math.max(niMid, Math.min(niAll, capacity * 3));
   g.computeBoundingSphere();
+  // Things caught between two levels draw both in a pass of their own, so
+  // the main pass never has to discard pixels.
+  const fg = new THREE.BufferGeometry();
+  for (const k in g.attributes) fg.setAttribute(k, g.attributes[k]);
+  fg.boundingSphere = g.boundingSphere;
+  const list = (geo, cap) => {
+    const index = new THREE.BufferAttribute(new Uint32Array(Math.max(3, cap)), 1).setUsage(THREE.DynamicDrawUsage);
+    geo.setIndex(index);
+    geo.setDrawRange(0, 0);
+    const L = {
+      t: 0,
+      fits: (n) => L.t + n <= cap,
+      put(r) { index.array.set(r, L.t); L.t += r.length; },
+      done() {
+        geo.setDrawRange(0, L.t);
+        index.clearUpdateRanges();
+        index.addUpdateRange(0, Math.max(L.t, 3));
+        index.needsUpdate = true;
+        return L.t / 3;
+      },
+    };
+    return L;
+  };
+  const main = list(g, cap), both = list(fg, FADE_ROOM * 3);
   const api = {
-    geometry: g, items, vertices: nv, drawn: 0,
+    geometry: g, fading: fg, items, vertices: nv, drawn: 0, faded: 0,
     write() {
-      let t = 0;
+      main.t = both.t = 0;
       for (const it of items) {
-        if (it.level < 0 || it.level > 2) continue;
+        if (it.level < 0) continue;
         const r = it.ranges[it.level];
-        if (t + r.length > cap) continue;
-        index.array.set(r, t); t += r.length;
+        if (it.from >= 0) {
+          const o = it.ranges[it.from];
+          if (both.fits(r.length + o.length)) { both.put(r); both.put(o); continue; }
+          it.from = -1;
+        }
+        if (main.fits(r.length)) main.put(r);
       }
-      api.drawn = t / 3;
-      g.setDrawRange(0, t);
-      index.clearUpdateRanges();
-      index.addUpdateRange(0, Math.max(t, 3));
-      index.needsUpdate = true;
+      api.faded = both.done();
+      api.drawn = main.done() + api.faded;
     },
   };
   return api;
 }
 
+// Moves an item toward the level the chooser settled on, by a short
+// crossfade when `smooth`. Returns whether its drawn ranges changed.
+export function settle(it, dt, smooth) {
+  if (it.from >= 0) {
+    it.fade += dt / FADE_TIME;
+    if (smooth && it.fade < 1 && it.want >= 0) return false;
+    it.level = it.to; it.from = -1;
+    if (it.want === it.level) return true;
+  }
+  if (it.want === it.level) return false;
+  const a = it.level, b = it.want;
+  it.from = -1;
+  if (smooth && a >= 0 && b >= 0 && it.ranges[a] !== it.ranges[b]) {
+    it.from = a; it.to = b; it.fade = 0;
+  }
+  it.level = b;
+  return true;
+}
+
 // Chooses levels for everything in view inside one shared budget: the
-// things largest on screen are refined first.
-//   items carry { at: Sphere, tris, near, mid, cut, bias, far }
+// things largest on screen are refined first. The answer lands in `want`.
+//   items carry { at: Sphere, tris, near, mid, cut, bias }
 export function createChooser(items, budget) {
   const frustum = new THREE.Frustum(), M = new THREE.Matrix4(), q = new THREE.Vector3(), seen = [];
-  const order = (a, b) => b.px - a.px;
+  const order = (a, b) => b.rank - a.rank;
   const api = {
     seen, budget,
-    // Returns whether anything changed.
     choose(camera) {
       frustum.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const focal = 360 * camera.projectionMatrix.elements[5];
-      let changed = false, used = 0;
+      let used = 0;
       seen.length = 0;
-      const set = (it, l) => { if (it.level !== l) { it.level = l; changed = true; } };
       for (const it of items) {
-        if (it.off || !frustum.intersectsSphere(it.at)) { set(it, -1); continue; }
+        const was = it.level;
+        if (it.off || !frustum.intersectsSphere(it.at)) { it.want = -1; continue; }
         const d = Math.max(0.5, -q.copy(it.at.center).applyMatrix4(camera.matrixWorldInverse).z);
         it.scale = focal / d;
         it.px = it.scale * (it.bias || 1);
-        if (it.scale < (it.cut || 0)) { set(it, -1); continue; }
-        it.want = it.card && it.card() && it.scale < it.far * (it.level === 3 ? 1.08 : 1) ? 3 : 2;
-        if (it.want === 2) used += it.tris[2];
+        if (it.scale < (it.cut || 0) * (was === -1 ? 1 : 0.9)) { it.want = -1; continue; }
+        // What already holds detail keeps its place in line a little longer.
+        it.rank = it.px * (was === 0 ? 1.25 : was === 1 ? 1.1 : 1);
+        it.want = 2;
+        used += it.tris[2];
         seen.push(it);
       }
       seen.sort(order);
-      // Medium detail for all who qualify before anyone gets full detail.
+      const wantNear = (it) => it.px > it.near * (it.level === 0 ? 0.85 : 1);
+      const wantMid = (it) => it.px > it.mid * (it.level === 0 || it.level === 1 ? 0.85 : 1);
+      // Part of the budget is held for full detail on the closest things;
+      // the rest goes to medium detail before it is spent again.
+      let held = 0;
       for (const it of seen) {
-        if (it.want === 3) continue;
+        if (!wantNear(it)) continue;
+        const more = it.tris[0] - it.tris[2];
+        if (held + more > api.budget * 0.35 || used + more > api.budget) break;
+        it.want = 0; held += more; used += more;
+      }
+      for (const it of seen) {
         const more = it.tris[1] - it.tris[2];
-        if (it.px > it.mid * (it.level === 0 || it.level === 1 ? 0.9 : 1) && used + more <= api.budget) { it.want = 1; used += more; }
+        if (it.want === 2 && wantMid(it) && used + more <= api.budget) { it.want = 1; used += more; }
       }
       for (const it of seen) {
-        if (it.want === 1) {
-          const more = it.tris[0] - it.tris[1];
-          if (it.px > it.near * (it.level === 0 ? 0.9 : 1) && used + more <= api.budget) { it.want = 0; used += more; }
-        }
-        set(it, it.want);
+        const more = it.tris[0] - it.tris[1];
+        if (it.want === 1 && wantNear(it) && used + more <= api.budget) { it.want = 0; used += more; }
       }
-      return changed;
     },
-    all(level) { for (const it of items) it.level = it.off ? -1 : level; },
+    all(level) { for (const it of items) { it.level = it.want = it.off ? -1 : level; it.from = -1; } },
   };
   return api;
 }

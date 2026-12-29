@@ -9,8 +9,8 @@ import { createLighting, LOOK } from "../../../render/lighting.js";
 import { createPipeline } from "../../../render/pipeline.js";
 import { createTurf } from "../../../render/turf.js";
 import { createStadium, BOWL } from "../../../render/stadium.js";
-import { createCrowd } from "../../../render/crowd.js";
-import { createSideline as createOldSideline } from "../../../render/sideline.js";
+import { createCrowd, loadCrowdAssets } from "../../../render/crowd.js";
+import { createSideline as createOldSideline, loadSidelineAssets } from "../../../render/sideline.js";
 import { createSideline, loadSideline } from "./index.js";
 import { createPlayers, loadPlayers } from "../../../render/players.js";
 
@@ -40,22 +40,22 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     pipe.resize(w, h, L);
-    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); parts.turf.quality(L.blades); }
+    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); if (parts.turf.quality) parts.turf.quality(L.blades); }
   };
 
   const ready = (async () => {
-    const [assets, loaded, dressed] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), oldSideline ? null : loadSideline()]);
+    const [assets, loaded, crowdData, dressed] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), loadCrowdAssets(), oldSideline ? loadSidelineAssets() : loadSideline()]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = createStadium({ light, assets, theme, snap });
-    const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense });
-    const sideline = oldSideline ? createOldSideline({ light, theme, snap, model: loaded.model, material: stadium.material }) : createSideline({ light, assets, theme, snap, loaded: dressed, model: loaded.model });
+    const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
+    const sideline = oldSideline ? createOldSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: dressed }) : createSideline({ light, assets, theme, snap, loaded: dressed, model: loaded.model });
     const players = createPlayers({ light, theme, loaded, aniso });
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
     light.follow(CENTER_X, snap.los);
+    if (turf.quality) turf.quality(0);
     light.capture([players.group], [CENTER_X, snap.los]);
-    scene.add(turf.blades);
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
     return parts;
@@ -88,7 +88,6 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
         camera.updateMatrixWorld(true);
       }
       seat = me ? { id: frame.eyes, eye: me.eye } : null;
-      parts.turf.follow(camera);
       parts.turf.lines(s, frame.lines !== false);
       parts.turf.contact(out.list, frame.scale || 1);
       // The shown cone turns smoothly; what is seen still follows the simulation.

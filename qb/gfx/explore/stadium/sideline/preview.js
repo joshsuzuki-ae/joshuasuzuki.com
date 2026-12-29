@@ -1,4 +1,5 @@
-// Copy of render/main.js.   sideline=old shows the prototype sideline.
+// Copy of render/main.js.   sideline=old shows the prototype sideline,
+// date=<yyyy-mm-dd>&book=<name> pick another snap or team.
 // Prototype page: one real snap through the new renderer.
 //   cam=game|eyes|classic   renderer=old   vision   ui=0   stats
 //   manual (frames advance only through window.gfx), quality=0..2
@@ -18,7 +19,7 @@ const q = new URLSearchParams(location.search);
 const $ = (s) => document.querySelector(s);
 const canvas = $("[data-canvas]");
 const manual = q.has("manual"), old = q.get("renderer") === "old", standIn = q.get("players") === "standin";
-const DATE = "2027-01-12", BOOK = "reid";
+const DATE = q.get("date") || "2027-01-12", BOOK = q.get("book") || "reid";
 
 const book = (await (await fetch(new URL(`../../../../data/first-snaps/${DATE}.json`, import.meta.url))).json()).books[BOOK];
 const game = createGame("daily", KNOBS, { dateKey: DATE, prebuilt: book, playbook: BOOK });
