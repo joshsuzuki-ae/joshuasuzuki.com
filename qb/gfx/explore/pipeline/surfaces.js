@@ -10,6 +10,10 @@ import {
 } from "./tsl.js";
 
 const one = (x) => float(1).sub(x);
+// Texture detail shift; temporal antialiasing usually wants a negative one.
+let lodBias = 0;
+export const setLodBias = (b) => (lodBias = b || 0);
+const tex = (t, uv) => (lodBias ? texture(t, uv).bias(float(lodBias)) : texture(t, uv));
 const dim = { color: () => diffuseColor.rgb.mulAssign(0.85) };
 
 function built({ o }) {
@@ -39,7 +43,7 @@ function gear({ shared }) {
       const back = step(restN.z, 0);
       const q = vec2(mix(rest.x, rest.x.negate(), back).div(0.3).add(0.5), rest.y.sub(mix(1.47, 1.5, back)).div(0.3).add(0.5)).toVar();
       // Sampled outside the branch: derivatives need uniform control flow.
-      const n = texture(shared.tNum, cell.xy.add(clamp(q, 0, 1).mul(cell.zw))).toVar();
+      const n = tex(shared.tNum, cell.xy.add(clamp(q, 0, 1).mul(cell.zw))).toVar();
       const on = surf.y.greaterThan(0.5).and(abs(restN.z).greaterThan(0.3)).and(min(q.x, q.y).greaterThan(0)).and(max(q.x, q.y).lessThan(1));
       diffuseColor.rgb.assign(mix(base, n.rgb, on.select(n.a, float(0))).mul(0.88));
     },
@@ -66,10 +70,10 @@ const nearTo = (v, s) => v.sub(floor(v.div(s).add(0.5)).mul(s));
 
 function turf({ shared }) {
   const { U, L } = shared;
-  const T = (name, uv) => texture(U[name].value, uv);
+  const T = (name, uv) => tex(U[name].value, uv);
   const lines = shared.lines, contact = shared.contact;
   const gp = positionWorld.xy.toVar();
-  const foot = max(fwidth(gp), vec2(1e-4)).toVar();
+  const foot = max(lodBias ? fwidth(gp).mul(2 ** lodBias) : fwidth(gp), vec2(1e-4)).toVar();
   const toCam = cameraPosition.sub(positionWorld);
   const dist = length(toCam).toVar();
   const view = toCam.div(dist).toVar();

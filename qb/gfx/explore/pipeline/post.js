@@ -11,7 +11,7 @@ import {
 import { traa } from "./vendor/addons/tsl/display/TRAANode.js";
 import { ao as gtao } from "./vendor/addons/tsl/display/GTAONode.js";
 import { ssgi } from "./vendor/addons/tsl/display/SSGINode.js";
-import { denoise, temporalDenoise } from "./vendor/addons/tsl/display/DenoiseNode.js";
+import { temporalDenoise } from "./vendor/addons/tsl/display/DenoiseNode.js";
 import { lutFor } from "./grade.js";
 import { tunedTAA } from "./taa.js";
 
@@ -74,7 +74,7 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
   const proj = u(new THREE.Vector4()), texel = u(new THREE.Vector2()), noise = u(0);
   const k = { exposure: u(1), bloom: u(0), ao: u(0), sharp: u(0), vignette: u(0), grade: u(1) };
   const size = u(new THREE.Vector2()), aspect = u(1);
-  let W = 0, H = 0, targets = [], chain = null, inner = null;
+  let W = 0, H = 0, targets = [], chain = null, inner = null, tail = null;
 
   const rt = (w, h, o = {}) => { const t = new THREE.RenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, ...o }); targets.push(t); return t; };
   const draw = (m, to) => { quad.material = m; quad.name = m.name; renderer.setRenderTarget(to); quad.render(renderer); };
@@ -86,10 +86,23 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
     const hw = Math.max(1, W >> 1), hh = Math.max(1, H >> 1);
     let src, ownAo = null;
 
-    if (!fx.taa && (!fx.ao || fx.ao === "stock" || fx.ao === "none")) {
+    const horizon = (dep, nrm) => {
+      const g = gtao(dep, nrm, camera);
+      g.radius.value = fx.aoRadius ?? 1.0; g.thickness.value = fx.aoThick ?? 1.0; g.scale.value = fx.aoScale ?? 1.2; g.samples.value = fx.aoSamples ?? 12;
+      g.resolutionScale = fx.aoRes ?? (fx.taa ? 1 : 0.5);
+      g.useTemporalFiltering = !!fx.taa;
+      targets.push(g);
+      return g;
+    };
+
+    if (!fx.taa && (!fx.ao || fx.ao === "stock" || fx.ao === "none" || fx.ao === "gtao")) {
       const hdr = rt(W, H, { depthBuffer: true, samples: fx.samples ?? 4, depthTexture: new THREE.DepthTexture(W, H, THREE.UnsignedIntType) });
       src = hdr;
-      if (fx.ao !== "none") ownAo = stockAo(hdr, hw, hh);
+      if (fx.ao === "gtao") {
+        // Kept beside multisampling: half size, then the prototype's blur.
+        const k2 = fx.aoRes ?? 0.5;
+        ownAo = stockAo(hdr, Math.round(W * k2), Math.round(H * k2), horizon(texture(hdr.depthTexture), null).getTextureNode());
+      } else if (fx.ao !== "none") ownAo = stockAo(hdr, hw, hh);
       chain = { scene() { renderer.setRenderTarget(hdr); renderer.render(scene, camera); if (ownAo) ownAo.run(); } };
     } else {
       const sp = pass(scene, camera, { samples: fx.taa ? 0 : 4 });
@@ -109,21 +122,22 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
       const shade = (h, a) => h.mul(mix(a.mul(k.ao).add(k.ao.oneMinus()), 1, smoothstep(0.4, 1.6, h.g).mul(0.5)));
       const fade = (a) => mix(a, 1, smoothstep(90, 150, zAt(uv())));
       if (fx.ao === "gtao") {
-        const g = gtao(dep, nrm, camera);
-        g.radius.value = fx.aoRadius ?? 1.0; g.thickness.value = 1.0; g.scale.value = fx.aoScale ?? 1.2; g.samples.value = fx.aoSamples ?? 12;
-        g.resolutionScale = fx.aoRes ?? 1;
-        g.useTemporalFiltering = !!fx.taa;
-        let a = g.getTextureNode();
-        if (!fx.taa) a = denoise(a, { depth: dep, camera });
-        const an = a;
+        const g = horizon(dep, nrm);
+        let an = g.getTextureNode();
+        if (fx.aoClean) {
+          const r = g.resolutionScale, aw = Math.floor(W * r), ah = Math.floor(H * r);
+          const pack = convertToTexture(vec4(an.r, min(zAt(uv()), 1000), 0, 1), null, null, { depthBuffer: false, format: THREE.RGFormat, resolutionScale: r });
+          const b1 = convertToTexture(Fn(blurBody(pack, vec2(1 / aw, 0)))(), null, null, { depthBuffer: false, format: THREE.RGFormat, resolutionScale: r });
+          an = convertToTexture(Fn(blurBody(b1, vec2(0, 1 / ah)))(), null, null, { depthBuffer: false, format: THREE.RGFormat, resolutionScale: r });
+        }
         lit = convertToTexture(Fn(() => vec4(fx.show === "ao" ? vec3(an.sample(uv()).r) : shade(color.sample(uv()).rgb, fade(an.sample(uv()).r)), 1))(), null, null, { depthBuffer: false });
       } else if (gi) {
         const g = ssgi(color, dep, nrm, camera);
         g.sliceCount.value = fx.giSlices ?? 2; g.stepCount.value = fx.giSteps ?? 8;
-        g.radius.value = fx.giRadius ?? 6; g.thickness.value = 0.8; g.giIntensity.value = fx.giGain ?? 6; g.aoIntensity.value = 1.2;
+        g.radius.value = fx.giRadius ?? 6; g.thickness.value = 0.8; g.giIntensity.value = fx.giGain ?? 6; g.aoIntensity.value = fx.giAo ?? 1.2;
         g.resolutionScale = fx.aoRes ?? 1;
         const pack = vec4(g.getGINode().rgb, g.getAONode().r);
-        const d = fx.giDenoise ? temporalDenoise(pack, { depth: dep, camera, velocity: vn, alpha: true }) : pack;
+        const d = fx.giDenoise ? temporalDenoise(pack, { depth: dep, camera, velocity: vn, alpha: true }) : convertToTexture(pack, null, null, { depthBuffer: false });
         const dif = sp.getTextureNode("diffuse");
         lit = convertToTexture(Fn(() => {
           const s = d.sample(uv()).toVar(), h = color.sample(uv()).rgb;
@@ -172,6 +186,7 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
         return vec4(o.mul(0.8 / 16), 1);
       }, { blending: THREE.AdditiveBlending, transparent: true }), mips[i - 1], true]);
     }
+    tail = mips[0];
     chain.bloom = () => {
       for (const [m, to, addTo] of steps) { renderer.autoClear = !addTo; draw(m, to); }
       renderer.autoClear = true;
@@ -186,6 +201,7 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
     chain.final = fullscreen("final", () => {
       const p = uv();
       const a = ta ? mix(1, lvl(ta, p).r, k.ao).toVar() : null;
+      if (a && fx.show === "ao") return vec4(vec3(a), 1);
       const glow = lvl(tb, p).rgb.mul(k.bloom).toVar();
       const shown = (q) => {
         let h = lvl(tc, q).rgb;
@@ -205,14 +221,31 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
     });
   }
 
-  function stockAo(hdr, hw, hh) {
+  function blurBody(t, st) {
+    return () => {
+      const p = uv(), c = lvl(t, p).rg.toVar(), sum = float(c.r).toVar(), ws = float(1).toVar();
+      for (let i = -3; i <= 3; i++) {
+        if (!i) continue;
+        const s = lvl(t, p.add(st.mul(i))).rg.toVar();
+        const w = max(0, float(1).sub(abs(s.g.sub(c.g)).div(c.g.mul(0.04).add(0.05)))).mul(Math.exp(-i * i * 0.18)).toVar();
+        sum.addAssign(s.r.mul(w)); ws.addAssign(w);
+      }
+      return vec4(sum.div(ws), c.g, 0, 1);
+    };
+  }
+
+  // `source`: an occlusion texture to filter in place of the prototype's own.
+  function stockAo(hdr, hw, hh, source = null) {
     const A = rt(hw, hh, { format: THREE.RGFormat }), B = rt(hw, hh, { format: THREE.RGFormat });
     const dep = texture(hdr.depthTexture);
     const snap = (q) => floor(q.div(texel)).add(0.5).mul(texel);
     const zAt = (q) => linZ(lvl(dep, q).r);
     // View space, with TSL's downward v turned back up.
     const posAt = (q, d) => vec3(vec2(q.x, q.y.oneMinus()).mul(2).sub(1).mul(proj.zw).mul(d), d.negate());
-    const aoM = fullscreen("ao", () => {
+    const aoM = source ? fullscreen("ao pack", () => {
+      const d = min(zAt(uv()), 1000).toVar();
+      return vec4(mix(source.sample(uv()).r, 1, smoothstep(80, 140, d)), d, 0, 1);
+    }) : fullscreen("ao", () => {
       const p0 = snap(uv()).toVar(), d = zAt(p0).toVar(), res = vec4(1, d, 0, 1).toVar();
       If(d.lessThanEqual(140), () => {
         const p = posAt(p0, d).toVar(), ex = vec2(texel.x, 0), ey = vec2(0, texel.y.negate());
@@ -235,19 +268,7 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
       });
       return res;
     });
-    const blur = (from, st) => {
-      const t = texture(from.texture);
-      return fullscreen("ao blur", () => {
-        const p = uv(), c = lvl(t, p).rg.toVar(), sum = float(c.r).toVar(), ws = float(1).toVar();
-        for (let i = -3; i <= 3; i++) {
-          if (!i) continue;
-          const s = lvl(t, p.add(st.mul(i))).rg.toVar();
-          const w = max(0, float(1).sub(abs(s.g.sub(c.g)).div(c.g.mul(0.04).add(0.05)))).mul(Math.exp(-i * i * 0.18)).toVar();
-          sum.addAssign(s.r.mul(w)); ws.addAssign(w);
-        }
-        return vec4(sum.div(ws), c.g, 0, 1);
-      });
-    };
+    const blur = (from, st) => fullscreen("ao blur", blurBody(texture(from.texture), st));
     const b1 = blur(A, vec2(1 / hw, 0)), b2 = blur(B, vec2(0, 1 / hh));
     return { target: A, run() { draw(aoM, A); draw(b1, B); draw(b2, A); } };
   }
@@ -256,6 +277,7 @@ export function createPipeline(renderer, opts = {}, fx = {}) {
   return {
     settings,
     get chain() { return chain; },
+    get tail() { return tail; },
     resize(w, h) {
       if (w === W && h === H) return;
       free();

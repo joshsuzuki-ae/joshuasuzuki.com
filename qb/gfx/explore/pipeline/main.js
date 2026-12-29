@@ -1,13 +1,14 @@
 // Same snap, same cameras, different render pipelines.
 //   p=gl      the prototype (three.js WebGLRenderer)
 //   p=match   WebGPURenderer repeating the prototype's frame
-//   p=best    WebGPURenderer with the stronger frame
+//   p=best    WebGPURenderer with the stronger frame (other presets in world.js)
 //   gl2       run p=match|best on WebGPURenderer's WebGL 2 backend
 //   fx={...}  override single effects (JSON)
 //   cam=game|eyes|classic, vision, manual, w=, h=
 import "./offscreen.js";
 import { createWorld as createGL } from "../../render/world.js";
 import { createWorld as createGPU } from "./world.js";
+import { createGLSync } from "./sync.js";
 import { loadSnap, createDriver, SHOTS } from "./driver.js";
 
 const q = new URLSearchParams(location.search);
@@ -20,8 +21,10 @@ const world = kind === "gl"
   ? createGL(canvas, { ...common, preserve: true })
   : createGPU(canvas, { ...common, preset: kind, fx: JSON.parse(q.get("fx") || "{}"), forceWebGL: q.has("gl2") });
 if (kind === "gl") {
-  const gl = world.renderer.getContext(), px = new Uint8Array(4);
-  world.sync = async () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const r = world.renderer, gl = r.getContext(), set = r.setRenderTarget.bind(r), wait = createGLSync(gl);
+  let last = null;
+  r.setRenderTarget = (t, ...a) => { set(t, ...a); if (t && !t.samples) last = gl.getParameter(gl.FRAMEBUFFER_BINDING); };
+  world.sync = async () => wait(last);
 } else if (window.offscreenImage) world.image = window.offscreenImage;
 const job = q.has("job");
 const post = (path, body) => fetch(`${q.get("job")}/${path}`, { method: "POST", body }).then((r) => r.json());

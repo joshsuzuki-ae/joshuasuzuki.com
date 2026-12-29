@@ -4,7 +4,7 @@
 // draws; anyone beyond `reach` stays a card.
 import * as THREE from "./gpu.js";
 import {
-  Fn, If, vec3, vec4, ivec2, float, int, uint, uniform, uniformArray, attribute, attributeArray, storage, varying, textureLoad,
+  Fn, If, vec2, vec3, vec4, ivec2, float, int, uint, uniform, uniformArray, attribute, attributeArray, storage, varying, textureLoad,
   mix, max, pow, dot, length, abs, sin, cos, floor, fract, clamp, smoothstep, normalize, instanceIndex, atomicAdd, atomicStore,
   cameraPosition, positionGeometry, normalGeometry, positionLocal, positionPrevious, renderGroup,
 } from "./tsl.js";
@@ -17,8 +17,8 @@ export async function loadFans() {
 }
 
 // `reach`: yards out to which bodies replace cards. `near`: where the
-// detailed body gives way to the coarse one.
-export function createFans({ renderer, light, cards, fans, dither = false, reach = 90, near = 30 }) {
+// detailed body gives way to the coarse one. WebGL 2 always culls on the CPU.
+export function createFans({ renderer, light, cards, fans, dither = false, reach = 90, near = 30, cull: how = "gpu" }) {
   const { head, buf, at } = fans, NB = head.bones, F = head.frames;
   const tex = new THREE.DataTexture(new Uint16Array(buf, at + head.anim, NB * 12 * F * head.clips), NB * 3, F * head.clips, THREE.RGBAFormat, THREE.HalfFloatType);
   tex.minFilter = tex.magFilter = THREE.NearestFilter;
@@ -27,7 +27,7 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
   const g = cards.mesh.geometry.attributes, N = cards.count;
   const A = g.iA.array, B = g.iB.array;
   const time = uniform(0).setGroup(renderGroup), cheer = uniform(0).setGroup(renderGroup);
-  const gpuCull = !!renderer.backend.isWebGPUBackend;
+  const gpuCull = how === "gpu" && !!renderer.backend.isWebGPUBackend;
   const root = new THREE.Group();
   const view = uniform(new THREE.Vector3()), planes = uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4()));
 
@@ -67,14 +67,15 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
 
   // Per-person data for the shader: on WebGPU read through the culled list.
   let data = null;
-  if (gpuCull) {
-    const all = new Float32Array(N * 20), S = g.iS.array, P = g.iP.array, K = g.iK.array, O = g.iO.array;
+  const all = new Float32Array(N * 20);
+  {
+    const S = g.iS.array, P = g.iP.array, K = g.iK.array, O = g.iO.array;
     for (let i = 0; i < N; i++) {
       all.set(A.subarray(i * 4, i * 4 + 4), i * 20); all.set(B.subarray(i * 4, i * 4 + 4), i * 20 + 4);
       all.set(S.subarray(i * 3, i * 3 + 3), i * 20 + 8); all[i * 20 + 11] = O[i];
       all.set(P.subarray(i * 3, i * 3 + 3), i * 20 + 12); all.set(K.subarray(i * 3, i * 3 + 3), i * 20 + 16);
     }
-    data = attributeArray(all, "vec4").toReadOnly();
+    if (gpuCull) data = attributeArray(all, "vec4").toReadOnly();
   }
   const cpu = [];
 
@@ -85,6 +86,8 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
   head.lods.forEach((l, li) => {
     const src = new Float32Array(buf, at + l.data, l.verts * 14);
     const ib = new THREE.InterleavedBuffer(src, 14);
+    // On the head, hair and shoes' class is worked out per pixel below.
+    for (let v = 0; v < l.verts; v++) if (src[v * 14 + 2] > 1.5) src[v * 14 + 12] = 0;
     const geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute("position", new THREE.InterleavedBufferAttribute(ib, 3, 0));
     geo.setAttribute("normal", new THREE.InterleavedBufferAttribute(ib, 3, 3));
@@ -132,9 +135,13 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
     const hgt = clamp(sp.z.add(0.06).div(2.35), 0, 1);
     const low = mix(0.4, 1, smoothstep(0.15, mix(0.6, 0.4, sit), hgt));
     const vLit = varying(vec3(light.bakedVertex(a.xyz.add(vec3(0, 0, 1.3))), s.w, low));
-    const skinW = max(0, float(1).sub(cls.x).sub(cls.y).sub(cls.z));
-    const alb0 = s.xyz.mul(cls.x).add(pp.xyz.mul(cls.y)).add(kk.xyz.mul(skinW)).add(vec3(0.03, 0.022, 0.018).mul(cls.z));
-    const vA = varying(mix(alb0, vec3(dot(alb0, vec3(0.3, 0.59, 0.11))), 0.12).mul(cls.w).mul(low));
+    const dim = cls.w.mul(low), calm = (c) => mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.12).mul(dim);
+    const dark = vec3(0.04, 0.03, 0.024);
+    const vA = varying(calm(s.xyz.mul(cls.x).add(pp.xyz.mul(cls.y)).add(dark.mul(cls.z))));
+    const vSkin = varying(calm(kk.xyz.mul(max(0, float(1).sub(cls.x).sub(cls.y).sub(cls.z)))));
+    const rest = positionGeometry;
+    // Height above the hairline, in the rest pose.
+    const vHair = varying(vec2(rest.z.sub(float(1.85).sub(max(0, float(0.08).sub(rest.x)).mul(0.9))).sub(smoothstep(0.15, 0.25, abs(rest.y))), dim));
     const vW = varying(positionLocal);
     m.colorNode = Fn(() => {
       const n = normalize(vN).toVar(), sd = light.L.sunDir, toEye = normalize(cameraPosition.sub(vW));
@@ -142,7 +149,8 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
       const back = pow(dot(n, toEye).saturate().oneMinus(), 2).mul(dot(sd, toEye).negate().saturate());
       const direct = light.L.sunCol.mul(vLit.x).mul(nl.mul(mix(0.55, 1, vLit.z)).add(back.mul(0.3))).mul(0.3183);
       const amb = light.L.skyAvg.mul(vLit.y).mul(n.z.mul(0.35).add(0.85)).mul(1.15);
-      return vec4(light.air(vA.mul(direct.add(amb)), vW), 1);
+      const alb = vA.add(mix(vSkin, dark.mul(vHair.y), smoothstep(-0.01, 0.01, vHair.x)));
+      return vec4(light.air(alb.mul(direct.add(amb)), vW), 1);
     })();
     const mesh = new THREE.Mesh(geo, m);
     mesh.frustumCulled = false;
@@ -161,19 +169,25 @@ export function createFans({ renderer, light, cards, fans, dither = false, reach
     frustum.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     frustum.planes.forEach((p, i) => planes.array[i].set(p.normal.x, p.normal.y, p.normal.z, p.constant));
     visible[0] = visible[1] = 0;
-    const e = camera.position, S = g.iS.array, P = g.iP.array, K = g.iK.array, O = g.iO.array;
+    const e = camera.position, pl = new Float32Array(24);
+    planes.array.forEach((q, i) => q.toArray(pl, i * 4));
     for (let i = 0; i < N; i++) {
-      const x = A[i * 4], y = A[i * 4 + 1], z = A[i * 4 + 2] + 1, d = Math.hypot(x - e.x, y - e.y, z - e.z);
-      if (d >= reach) continue;
-      if (planes.array.some((q) => q.x * x + q.y * y + q.z * z + q.w <= -2)) continue;
-      const li = d < near ? 0 : 1, k = visible[li]++;
+      const x = A[i * 4], y = A[i * 4 + 1], z = A[i * 4 + 2] + 1, dx = x - e.x, dy = y - e.y, dz = z - e.z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= reach * reach) continue;
+      let seen = true;
+      for (let k = 0; k < 24 && seen; k += 4) seen = pl[k] * x + pl[k + 1] * y + pl[k + 2] * z + pl[k + 3] > -2;
+      if (!seen) continue;
+      const li = d2 < near * near ? 0 : 1, k = visible[li]++;
       if (gpuCull) continue;
-      const o = cpu[li].arr, j = k * 20;
-      o.set(A.subarray(i * 4, i * 4 + 4), j); o.set(B.subarray(i * 4, i * 4 + 4), j + 4);
-      o.set(S.subarray(i * 3, i * 3 + 3), j + 8); o[j + 11] = O[i];
-      o.set(P.subarray(i * 3, i * 3 + 3), j + 12); o.set(K.subarray(i * 3, i * 3 + 3), j + 16);
+      const o = cpu[li].arr;
+      for (let c = 0; c < 20; c++) o[k * 20 + c] = all[i * 20 + c];
     }
-    for (let li = 0; li < cpu.length; li++) { cpu[li].geo.instanceCount = visible[li]; cpu[li].ib.needsUpdate = true; }
+    cpu.forEach(({ geo, ib }, li) => {
+      geo.instanceCount = visible[li];
+      ib.clearUpdateRanges();
+      ib.addUpdateRange(0, Math.max(1, visible[li]) * 20);
+      ib.needsUpdate = true;
+    });
   }
   return {
     mesh: root, count: N, gpuCull,

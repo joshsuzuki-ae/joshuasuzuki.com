@@ -138,11 +138,13 @@ export function createShadowMap(renderer, dir, { size, half, near, far, dist, bi
 
 // Cascades for the live casters: a tight box where the view first meets the
 // play and a wide one over the rest of it.
-export function createCascades(renderer, dir, { noise, layers, count = 2, soft = true }) {
+export function createCascades(renderer, dir, { noise, layers, count = 2, soft = true, steady = false }) {
   const spec = (count === 1 ? [30] : count === 2 ? [9, 34] : [5, 14, 38]).map((half, i) =>
     createShadowMap(renderer, dir, { size: 2048, half, near: 20, far: 100, dist: 60, bias: 0.02 / 80 + (0.5 * half * 2) / 2048 / 80, blockers: soft, layers })
   );
-  const phi = interleavedGradientNoise(floor(screenCoordinate.xy).add(noise.mul(5.588238))).mul(6.28318530718);
+  // Without a temporal filter a fixed kernel holds steadier than noise.
+  const phi = steady ? float(0.4) : interleavedGradientNoise(floor(screenCoordinate.xy).add(noise.mul(5.588238))).mul(6.28318530718);
+  const shape = steady ? { light: 0.05, maxR: 0.14 } : {};
 
   // `w` world position, `n` world normal.
   const lookup = (w, n) =>
@@ -155,7 +157,7 @@ export function createCascades(renderer, dir, { noise, layers, count = 2, soft =
         const edge = max(s.x.sub(0.5).abs(), s.y.sub(0.5).abs()).toVar();
         const last = i === spec.length - 1;
         If(done.lessThan(1).and(edge.lessThan(0.48)), () => {
-          const v = (soft ? m.soft(s, { phi: ph, minR: last ? 1.2 : 1.0, taps: last ? 8 : 12 }) : m.five(s, 2.5)).toVar();
+          const v = (soft ? m.soft(s, { ...shape, phi: ph, minR: last ? 1.2 : 1.0, taps: last ? 8 : 12 }) : m.five(s, 2.5)).toVar();
           const k = last ? float(1) : smoothstep(0.4, 0.48, edge).oneMinus();
           // Blend this cascade into what remains.
           const share = k.mul(done.oneMinus());

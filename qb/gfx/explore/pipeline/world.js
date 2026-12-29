@@ -12,6 +12,7 @@ import { createPlayers, loadPlayers } from "../../render/players.js";
 import { createLighting, LOOK, CASTER } from "./lighting.js";
 import { createPipeline } from "./post.js";
 import { adoptCards } from "./cards.js";
+import { createGLSync } from "./sync.js";
 import { createFans, loadFans } from "./fans.js";
 
 export { THREE };
@@ -19,8 +20,11 @@ export { THREE };
 export const PRESETS = {
   // The prototype's frame, repeated.
   match: {},
-  // The stronger frame.
-  best: {
+  // What held up in review: multisampling kept, half-size filtered GTAO,
+  // a near shadow cascade with contact-hardening edges.
+  best: { ao: "gtao", aoRes: 0.5, aoRadius: 1.0, aoScale: 1.5, aoThick: 4, cascades: 2, soft: true },
+  // The first attempt, with every effect on.
+  full: {
     taa: true, ao: "gtao", aoRadius: 1.2, aoScale: 1.3, cascades: 2, soft: true, softBaked: true, blur: 0.4,
     tone: "agx", lut: "film", settings: { exposure: 0.85, bloom: 0.14, sharp: 1 },
   },
@@ -28,6 +32,11 @@ export const PRESETS = {
   fxonly: { taa: true, ao: "gtao", aoRadius: 1.2, aoScale: 1.3, cascades: 2, soft: true, softBaked: true, blur: 0.4 },
   // Screen-space global illumination in place of GTAO.
   gi: { taa: true, ao: "ssgi", giDenoise: true, cascades: 2, soft: true, softBaked: true, blur: 0.4 },
+  // The temporal set retuned: narrower jitter, sharper mips, filtered GTAO.
+  temporal: {
+    taa: "tuned", tune: { jitter: 0.6, moving: 0.2, span: 8 }, lodBias: -0.5,
+    ao: "gtao", aoRes: 0.5, aoRadius: 1.0, aoScale: 1.5, aoThick: 4, aoClean: true, cascades: 2, soft: true, blur: 0.3, settings: { sharp: 1 },
+  },
 };
 
 export function createWorld(canvas, { theme, snap, look = LOOK, dense, standIn = false, preset = "best", fx: extra = {}, forceWebGL = false } = {}) {
@@ -39,6 +48,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, dense, standIn =
   renderer.frameAutoUpdate = false;
   const scene = new THREE.Scene();
   const pipe = createPipeline(renderer, { exposure: look.exposure }, fx);
+  let wait = null;
   let W = 1, H = 1, ratio = 1, pxH = 1, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null;
   renderer.onDeviceLost = (info) => { console.error("device lost", info && info.message); if (lost) lost(); };
 
@@ -147,7 +157,11 @@ export function createWorld(canvas, { theme, snap, look = LOOK, dense, standIn =
     async sync() {
       const be = renderer.backend;
       if (be.device) await be.device.queue.onSubmittedWorkDone();
-      else be.gl.readPixels(0, 0, 1, 1, be.gl.RGBA, be.gl.UNSIGNED_BYTE, new Uint8Array(4));
+      else {
+        wait ||= createGLSync(be.gl, (fb) => be.state.bindFramebuffer(be.gl.FRAMEBUFFER, fb));
+        const fbs = pipe.tail && be.get(pipe.tail).framebuffers;
+        wait(fbs && Object.values(fbs)[0]);
+      }
     },
     stats: () => ({ ...last, backend: renderer.backend.isWebGPUBackend ? "webgpu" : "webgl2", crowd: parts ? parts.crowd.count : 0, players: { ready: !!parts, near: parts ? parts.players.near() : 0 } }),
     gpu() {

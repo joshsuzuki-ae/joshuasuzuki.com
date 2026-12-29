@@ -3,6 +3,7 @@
 // stays sharp while the camera moves without throwing much of it away.
 import { Fn, vec2, vec3, vec4, ivec2, float, uv, mix, max, floor, context, convertToTexture, safeHalfFloat } from "./tsl.js";
 import TRAANode from "./vendor/addons/tsl/display/TRAANode.js";
+import { haltonSequence } from "./vendor/addons/math/Halton.js";
 import { clipAABB, sampleCurrentDepth } from "./vendor/addons/tsl/utils/TAAUtils.js";
 
 const squash = (c) => c.div(max(c.r, max(c.g, c.b)).add(1));
@@ -18,7 +19,19 @@ function catmull(tex, at, size) {
   return max(sum.div(taps.map((t) => t[1]).reduce((a, b) => a.add(b))), vec3(0));
 }
 
+const OFFSETS = haltonSequence(2, 3, 32);
+
 class TunedTAA extends TRAANode {
+  // `jitter` narrows the sub-pixel spread, trading smoothness for sharpness.
+  setViewOffset(width, height) {
+    const j = this.tune.jitter ?? 1;
+    super.setViewOffset(width, height);
+    if (j === 1) return;
+    const [x, y] = OFFSETS[this._jitterIndex], e = this.camera.projectionMatrix.elements, o = this._originalProjectionMatrix.elements;
+    e[8] = o[8] - (2 * j * (x - 0.5)) / width;
+    e[9] = o[9] + (2 * j * (y - 0.5)) / height;
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+  }
   setup(builder) {
     const out = super.setup(builder);
     const { base = 0.08, moving = 0.16, gamma = 1.25, gammaMoving = 0.9 } = this.tune;
@@ -35,7 +48,7 @@ class TunedTAA extends TRAANode {
         const s = squash(safeHalfFloat(this.beautyNode.load(ivec2(at).add(ivec2(x, y)).clamp(ivec2(0), top))).rgb).toConst();
         m1.addAssign(s); m2.addAssign(s.mul(s));
       }
-      const move = p.sub(h).mul(size).length().div(24).saturate().toConst();
+      const move = p.sub(h).mul(size).length().div(this.tune.span ?? 24).saturate().toConst();
       const mean = m1.div(9).toConst(), sd = m2.div(9).sub(mean.mul(mean)).max(0).sqrt().mul(mix(gamma, gammaMoving, move)).toConst();
       const hist = squash(catmull(this._historyTextureNode, h, size));
       const clipped = clipAABB(vec4(mean, 1), vec4(hist, 1), mean.sub(sd), mean.add(sd)).rgb;

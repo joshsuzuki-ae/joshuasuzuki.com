@@ -11,7 +11,7 @@ import {
 import { CENTER_X, MID_Y, BAKED_SHADOW } from "../../render/shared.js";
 import { SKY } from "../../render/assets.js";
 import { LOOK, sunDir } from "../../render/lighting.js";
-import { SURFACES } from "./surfaces.js";
+import { SURFACES, setLodBias } from "./surfaces.js";
 import { createShadowMap, createCascades } from "./shadows.js";
 
 // Only live casters carry this layer, so hand-drawn shadow maps skip the rest.
@@ -64,6 +64,7 @@ class GxMaterial extends THREE.MeshStandardNodeMaterial {
 }
 
 export function createLighting(renderer, scene, assets, look = LOOK, fx = {}) {
+  setLodBias(fx.lodBias);
   const dir = sunDir(look);
   const sunCol = new THREE.Vector3(...look.sunColor).multiplyScalar(look.sun);
   const tint = new THREE.Vector3(...look.skyTint);
@@ -85,7 +86,7 @@ export function createLighting(renderer, scene, assets, look = LOOK, fx = {}) {
   bakedV.material.side = THREE.DoubleSide;
   bakedV.place(CENTER_X, MID_Y);
   const live = fx.cascades
-    ? createCascades(renderer, dir, { noise: frameNoise, layers: [CASTER], count: fx.cascades, soft: fx.soft !== false })
+    ? createCascades(renderer, dir, { noise: frameNoise, layers: [CASTER], count: fx.cascades, soft: fx.soft !== false, steady: !fx.taa })
     : (() => {
         const m = createShadowMap(renderer, dir, { size: 2048, half: 30, near: 40, far: 200, dist: 120, bias: 0.0004, layers: [CASTER] });
         m.place(CENTER_X, MID_Y);
@@ -103,7 +104,7 @@ export function createLighting(renderer, scene, assets, look = LOOK, fx = {}) {
     let v;
     if (fx.softBaked) {
       v = Fn(() => {
-        const ph = interleavedGradientNoise(floor(screenCoordinate.xy).add(frameNoise.mul(5.588238))).mul(6.2831853).toVar();
+        const ph = (fx.taa ? interleavedGradientNoise(floor(screenCoordinate.xy).add(frameNoise.mul(5.588238))).mul(6.2831853) : float(0.7)).toVar();
         // Find how far away the blocker is from a few depth probes.
         let gap = float(0);
         for (const d of [4, 10, 25]) gap = gap.add(float(baked.tap(s.xy, s.z.sub(d / 600))).oneMinus());
