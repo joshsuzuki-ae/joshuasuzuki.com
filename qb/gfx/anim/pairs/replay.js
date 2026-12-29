@@ -131,7 +131,7 @@ export function createRecording(scale = 1) {
           if (lone) o.w *= 1 - f;
           if (tr.over && x - tr.from < cross) {
             const u = tr.over, Z = u.rows[u.n - 1];
-            o.over = u.edit ? { edit: editOf(u, Z) } : { pose: decode(u, Z, buf(u).a), w: Z[ROW], age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
+            o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: Z[ROW], age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
           }
         }
         out.set(tr.id, o);
