@@ -1,5 +1,3 @@
-import { withTimeout } from "./gfx-gate.js";
-
 // QB1's picture under ?gfx=new: what look.js holds in place of the Gameday
 // host (host.js). It has the same surface and hands each game to one of two
 // hosts, today's renderer or the new one from qb/gfx/qb1/. Each host brings
@@ -12,21 +10,55 @@ import { withTimeout } from "./gfx-gate.js";
 //   page          what the game tells the new renderer (look.js, initLook)
 //   veil(on)      covers the field while a stadium is built
 //   options       passed on to the new renderer's createNext()
+//
+// page.wayOut(offer), if given, shows the player a way out of a long load
+// ({ say, leave, wait, go() }) and takes it away again with null.
 
 const keyOf = (t) => `${t.key}|${t.road ? 1 : 0}`;
+export const WAY_OUT_MS = 10000;
+export const WAY_OUT = Object.freeze({
+  say: "The new graphics are still loading. The game starts by itself when they're ready, or you can play now with the standard graphics.",
+  leave: "Use standard graphics",
+  wait: "Keep waiting",
+});
 const NONE = { calls: 0, triangles: 0, rung: 0, width: 0, height: 0, players: { ready: false, error: "", near: 0 } };
 
-export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil = () => {}, later = (fn) => setTimeout(fn, 0), options = {} }) {
+export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil = () => {}, later = (fn) => setTimeout(fn, 0), options = {}, wayOutMs = WAY_OUT_MS }) {
   let cur = null;    // what draws: { host, kind, back }
   let coming = null; // a new host still loading
   let want = null;   // the theme last decided for
   let busy = false, down = false, turn = 0, jump = false, gone = false;
   let choice = { renderer: "current", look: null, reason: "pending" };
 
+  let offerIn = null, offered = false;
+
+  // The offer comes after WAY_OUT_MS of a load the player waits on, and
+  // again after as long when he keeps waiting. ?gfx=force is for test
+  // machines, whose builds may take minutes.
+  const step = Math.min(1000, wayOutMs);
+  function arm(left = wayOutMs) {
+    clearTimeout(offerIn);
+    offerIn = null;
+    if (!page.wayOut || gate.forced || !busy || gone || offered) return;
+    offerIn = setTimeout(() => {
+      if (gone || !busy) return;
+      const more = page.covered() ? left : left - step;
+      if (more > 0 || page.covered()) return arm(more);
+      offered = true;
+      page.wayOut({ ...WAY_OUT, go: () => busy && fall("skipped", "the player chose today's renderer"), closed: () => { offered = false; arm(); } });
+    }, step);
+  }
   const wait = (on) => {
     if (busy === on) return;
     veil((busy = on));
     page.hold(on);
+    if (on) return arm();
+    clearTimeout(offerIn);
+    offerIn = null;
+    if (offered) {
+      offered = false;
+      page.wayOut(null);
+    }
   };
   const changed = () => {
     if (!gone) page.changed();
@@ -107,7 +139,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
       wait(false);
       changed();
     })();
-    withTimeout(job, gate.timeoutMs).catch((e) => { if (live()) fall("load-failed", e); });
+    gate.wait(job).catch((e) => { if (live()) fall("load-failed", e); });
   }
 
   function consider(t, s) {

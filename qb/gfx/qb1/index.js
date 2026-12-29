@@ -1,7 +1,9 @@
 import { createHost } from "../../js/gameday/host.js";
 import { createWorld } from "../render/world.js";
-import { createBackend, MAX_RATIO } from "./backend.js";
-import { createPace, pinnedLevel } from "./pace.js";
+import { createNextPacer } from "../../js/gameday/gfx-pace.js";
+import { createBackend, MAX_RATIO, pinnedLevel } from "./backend.js";
+
+export { loadProgress } from "../render/progress.js";
 
 // QB1 on the new renderer. js/gameday/gfx-switch.js fetches this only
 // under ?gfx=new, once a game's time and weather have a look here.
@@ -21,7 +23,8 @@ export function createNext({ stage, hud, page, strict, forced, onLost, onSpent, 
       // A forced renderer is there to be looked at.
       if (pinned < 0 && forced) pinned = 0;
       // The level found earlier in this visit carries over to a later world.
-      const pace = (kept ||= createPace({ lowest, pinned }));
+      if (!kept || kept.spent) kept = createNextPacer({ lowest, enabled: pinned < 0, start: Math.max(0, pinned) });
+      const pace = kept;
       world.setQuality(pace.level);
       const r = stage.getBoundingClientRect();
       back = createBackend(world, { page, pace, steady: still, onSpent, screen });

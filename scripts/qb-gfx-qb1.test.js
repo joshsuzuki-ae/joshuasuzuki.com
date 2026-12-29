@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 const root = path.join(__dirname, "..");
@@ -19,7 +20,7 @@ const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(
 
 let M;
 test.before(async () => {
-  const names = { gate: "js/gameday/gfx-gate.js", sw: "js/gameday/gfx-switch.js", back: "gfx/qb1/backend.js", cam: "gfx/qb1/camera.js", rp: "gfx/qb1/replay.js", pace: "gfx/qb1/pace.js", dir: "gfx/camera/director.js", replay: "gfx/camera/replay.js", geom: "gfx/camera/geom.js", rigs: "js/gameday/rigs.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js" };
+  const names = { gate: "js/gameday/gfx-gate.js", sw: "js/gameday/gfx-switch.js", back: "gfx/qb1/backend.js", cam: "gfx/qb1/camera.js", rp: "gfx/qb1/replay.js", pace: "js/gameday/gfx-pace.js", dir: "gfx/camera/director.js", replay: "gfx/camera/replay.js", geom: "gfx/camera/geom.js", rigs: "js/gameday/rigs.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(names).map(async ([k, f]) => [k, await load(f)])));
   M.plays = await import(url("scripts/gfx-preview/plays.js"));
 });
@@ -41,7 +42,7 @@ const quietly = async (fn) => {
 // ---------------------------------------------------------------- switching
 
 function rig(opts = {}) {
-  const made = [], queue = [], held = [];
+  const made = [], queue = [], held = [], offers = [];
   let loads = 0, lost = 0, veil = false;
   const T = { covered: false };
   const host = (kind) => ({
@@ -65,11 +66,13 @@ function rig(opts = {}) {
       return { host: h, back };
     },
   };
-  const gate = M.gate.createGate({ flag: "new", device: opts.device || DEVICE, storage: null, timeoutMs: opts.timeoutMs || 5000, load: async () => { loads++; if (opts.fail) throw new Error("offline"); return mod; } });
+  mod.loadProgress = opts.progress;
+  const gate = M.gate.createGate({ flag: opts.flag || "new", device: opts.device || DEVICE, storage: null, timeoutMs: opts.timeoutMs || 5000, ...opts.gate, load: async () => { loads++; if (opts.fail) throw new Error("offline"); return mod; } });
   const sw = M.sw.createGfxSwitch({
     gate,
     current: ({ onLost }) => { if (opts.noToday) throw new Error("none"); const h = host("current"); h.lose = onLost; made.push(h); return h; },
-    page: { covered: () => T.covered, framing: () => ({}), changed() {}, hold: (on) => held.push(on) },
+    page: { covered: () => T.covered, framing: () => ({}), changed() {}, hold: (on) => held.push(on), ...(opts.offer ? { wayOut: (o) => offers.push(o) } : null) },
+    ...(opts.offer ? { wayOutMs: opts.offer } : null),
     onLost: () => lost++, veil: (on) => (veil = on), later: (fn) => queue.push(fn),
   });
   const cam = {};
@@ -78,7 +81,7 @@ function rig(opts = {}) {
     sw.ease(cam, sw.cameraGoal(cam, s, 1.7, false), DT, false);
     sw.render(cam, s, { theme, ...view }, 1280, 720, 1, 0);
   };
-  return { sw, gate, made, cam, T, frame, held, last: () => made[made.length - 1], flush: () => queue.splice(0).forEach((f) => f()), get loads() { return loads; }, get lost() { return lost; }, get veil() { return veil; } };
+  return { sw, gate, made, cam, T, frame, held, offers, last: () => made[made.length - 1], flush: () => queue.splice(0).forEach((f) => f()), get loads() { return loads; }, get lost() { return lost; }, get veil() { return veil; } };
 }
 
 test("a game with a look loads the new renderer, holds play meanwhile and seats its camera", async () => {
@@ -211,14 +214,77 @@ test("changing games while one loads keeps the latest; disposing leaves nothing"
   assert.equal(R.sw.stats().loading, false);
 });
 
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const offered = async (R, n) => { for (let i = 0; i < 200 && R.offers.length < n; i++) await nap(10); };
+
+test("a long load offers today's renderer, for this visit only", () => quietly(async () => {
+  let land;
+  const R = rig({ offer: 20, prepare: () => new Promise((r) => (land = r)) });
+  R.T.covered = true;
+  R.frame(lit());
+  await nap(70);
+  assert.equal(R.offers.length, 0, "nobody is offered it over a menu");
+  R.T.covered = false;
+  await offered(R, 1);
+  assert.equal(R.offers.length, 1);
+  assert.equal(R.offers[0].leave, "Use standard graphics");
+  // Kept waiting, it is offered again.
+  R.offers[0].closed();
+  assert.equal(R.sw.holding, true);
+  await offered(R, 2);
+  assert.equal(R.offers.length, 2);
+  R.offers[1].go();
+  assert.equal(R.offers[2], null);
+  land();
+  await settle();
+  assert.deepEqual([R.sw.stats().renderer, R.sw.stats().why, R.sw.holding], ["current", "skipped", false]);
+  assert.ok(R.made[0].gone && R.gate.failed);
+  R.frame(lit("later"));
+  assert.equal(R.sw.stats().renderer, "current");
+  assert.equal(M.sw.WAY_OUT_MS, 10000);
+
+  const L = rig({ offer: 20, prepare: () => new Promise((r) => (land = r)) });
+  L.frame(lit());
+  await offered(L, 1);
+  land();
+  await settle();
+  assert.equal(L.offers[1], null, "the offer goes when the stadium lands");
+  assert.equal(L.sw.stats().renderer, "new");
+  await nap(50);
+  assert.equal(L.offers.length, 2);
+  const F = rig({ offer: 10, flag: "force", prepare: () => new Promise(() => {}) });
+  F.frame(lit());
+  await nap(50);
+  assert.equal(F.offers.length, 0);
+  F.sw.dispose();
+}));
+
+test("a load still making progress gets longer than the fixed limit", () => quietly(async () => {
+  const gate = { patient: true, timeoutMs: 80, idleMs: 240, patientMs: 8000 };
+  let n = 0, land;
+  const R = rig({ gate, progress: () => n++, prepare: () => new Promise((r) => (land = r)) });
+  R.frame(lit());
+  await nap(450);
+  assert.equal(R.sw.holding, true);
+  land();
+  await settle();
+  assert.equal(R.sw.stats().renderer, "new");
+  const S = rig({ gate, progress: () => 1, prepare: () => new Promise(() => {}) });
+  S.frame(lit());
+  for (let i = 0; i < 100 && S.sw.holding; i++) await nap(30);
+  assert.equal(S.sw.stats().why, "load-failed");
+  assert.match(src("qb/gfx/qb1/index.js"), /export \{ loadProgress \} from "\.\.\/render\/progress\.js"/);
+  assert.match(src("qb/js/gameday/index.js"), /patient: !!opts.gfx.wayOut/);
+}));
+
 // ---------------------------------------------------------------- the whole chain
 
 // look.js, gameday/index.js, host.js and the switch as they are, with
 // every renderer they draw with replaced.
-function mirrored(fake) {
+function mirrored(fake, more = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qb-gfx-"));
   fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
-  const real = ["js/look.js", "js/gameday/index.js", "js/gameday/host.js", "js/gameday/gfx-gate.js", "js/gameday/gfx-switch.js", "gfx/qb1/index.js"];
+  const real = ["js/look.js", "js/gameday/index.js", "js/gameday/host.js", "js/gameday/gfx-gate.js", "js/gameday/gfx-switch.js", "gfx/qb1/index.js", ...more];
   globalThis[fake.key] = fake;
   const F = `const F = globalThis[${JSON.stringify(fake.key)}];`;
   const stubs = {
@@ -226,7 +292,7 @@ function mirrored(fake) {
     "js/gameday/overlay.js": "export const drawOverlay = () => {};",
     "js/gameday/scene.js": `${F} export const RUNGS = [1, 2, 3, 4, 5].map(() => ({ scale: 1 }));
       export const createScene = ({ canvas }) => { F.today = canvas; return { resize() {}, setQuality() {}, update: () => ({ info: new Map() }), render: () => F.log.push("current"), stats: () => ({ rung: 0, players: {} }), gpu: () => "", dispose() {} }; };`,
-    "gfx/render/world.js": `${F} F.asked++; export const createWorld = (canvas) => { F.next = canvas; return F.world(); };`,
+    "gfx/render/world.js": `${F} F.asked++; export const createWorld = (canvas) => { F.next = canvas; F.made = F.world(); return F.made; };`,
   };
   const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
   for (const [f, text] of Object.entries(stubs)) put(f, text);
@@ -239,7 +305,7 @@ function mirrored(fake) {
       put(dep, `export * from ${JSON.stringify(url(`qb/${dep}`))};`);
     }
   }
-  return { get: (f) => import(pathToFileURL(path.join(dir, f)).href), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { dir, get: (f) => import(pathToFileURL(path.join(dir, f)).href), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 function element() {
@@ -426,7 +492,7 @@ test("the game's own code reaches the new renderer only through the switch's laz
   const walk = (d) => fs.readdirSync(path.join(root, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : e.name.endsWith(".js") ? [`${d}/${e.name}`] : []));
   const hits = walk("qb/js").filter((f) => /from\s+"[^"]*gfx\/(qb1|render|camera|anim)\//.test(src(f)));
   assert.deepEqual(hits, []);
-  assert.match(src("qb/js/gameday/index.js"), /if \(gfxAsked\(flag\)\) \{\s*gate \|\|= createGate\(\{ flag, load: \(\) => import\("\.\.\/\.\.\/gfx\/qb1\/index\.js"\) \}\);/);
+  assert.match(src("qb/js/gameday/index.js"), /if \(gfxAsked\(flag\)\) \{\s*gate \|\|= createGate\(\{ flag, load: \(\) => import\("\.\.\/\.\.\/gfx\/qb1\/index\.js"\), patient: !!opts\.gfx\.wayOut \}\);/);
   assert.match(src("scripts/game-bundle/bundle.js"), /"qb\/gfx\/qb1\/index\.js"/);
 });
 
@@ -439,7 +505,7 @@ const shot = (more = {}) => ({ aspect: 16 / 9, huddle: false, replay: false, rou
 async function mounted(P, o = {}) {
   const world = fakeWorld(), page = fakePage(P), cam = {};
   let ms = 0, now = 1;
-  const back = M.back.createBackend(world, { page, pace: o.pace || M.pace.createPace(), clock: () => ms, onSpent: o.onSpent, replays: o.replays });
+  const back = M.back.createBackend(world, { page, pace: o.pace || M.pace.createNextPacer(), screen: o.screen, clock: () => ms, onSpent: o.onSpent, replays: o.replays });
   back.resize(1280, 720, 2);
   await back.prepare(lit(), P.state);
   const s = P.state;
@@ -466,6 +532,7 @@ test("the backend passes QB1's view on as the world's contract names it", async 
   assert.equal(f.cut, true);
   assert.equal(f.lines, true);
   assert.equal(f.scale, 1);
+  assert.equal(f.ballScale, 1.7);
   assert.equal(f.focus.length, 2);
   assert.equal(B.back.shake, false);
   // Everything today's scene reads from the view has a way through.
@@ -696,7 +763,7 @@ test("a directed replay runs apart from the game and leaves it as it was", async
   assert.ok(shown[0].cut && shown[0].tape && shown[0].replay);
   const after = shown.filter((f) => f.contactReplay);
   assert.ok(after.length > 0 && after.every((f) => f.fallers instanceof Set && f.deadFor > 0 && f.state !== s && f.state.byId === s.byId));
-  assert.ok(shown.every((f) => f.art === null && f.vision === null));
+  assert.ok(shown.every((f) => f.art === null && f.vision === null && f.cheer === 0));
   assert.equal(snapshot(s), before);
   assert.equal(B.last().state, s);
   assert.equal(B.last().cut, true, "back to live play with a cut");
@@ -765,13 +832,81 @@ test("a replay that cannot be built is withdrawn; one without a fall is built ah
   assert.ok(good.built);
 }));
 
+test("after a skipped run contact starts over at the whistle, so replays show no early tackle", async () => {
+  const [{ createSlot }, { momentOf }, { shouldCutDeadJump }] = await Promise.all(["gfx/anim/pairs/slot.js", "js/gameday/motion.js", "js/gameday/scene.js"].map(load));
+  const phases = ["live", "air", "yac", "dead"];
+  // The real contact recorder behind the frames the backend draws.
+  const run = async (left) => {
+    const P = play("sack"), s = P.state, B = await mounted(P), slot = await createSlot();
+    const total = play("sack").finish().state.t, drawn = B.world.draw;
+    let dead = null, early = 0, resets = 0;
+    const reset = slot.reset;
+    slot.reset = () => { resets++; reset(); };
+    B.world.parts = { players: { core: { contact: slot } } };
+    B.world.draw = (f) => {
+      const st = f.tape ? momentOf(f.state, f.tape) : f.state;
+      if (!f.tape && dead === null && st.phase === "dead") dead = f.now;
+      slot.update({ state: st, live: f.state, dt: DT, scale: f.scale, cut: !!f.cut, replay: !!f.replay || !!f.contactReplay, deadFor: f.deadFor ?? (dead === null || f.tape ? 0 : f.now - dead), get: () => null });
+      if (f.tape && st.phase !== "dead" && st.t < total - 0.05) for (const x of slot.slots.values()) if (x.kind === "tackle" || x.kind === "sack") early++;
+      return drawn(f);
+    };
+    B.frame();
+    while (!P.over && (left === null || s.phase === "presnap" || s.t < total - left)) B.step();
+    if (left !== null) { P.finish(); B.frame(); }
+    for (let i = 0; i < 20; i++) B.frame({}, 0.1);
+    const rec = slot.recording;
+    B.back.replay(s);
+    for (let i = 0; i < 600 && B.back.replaying; i++) B.frame({}, 0.05);
+    const end = P.frames[P.frames.length - 1];
+    B.page.tape = true;
+    for (let i = 0; i < P.frames.length; i += 3) {
+      P.show(i);
+      B.frame({ replay: true, tape: { t: (i + 1) * DT, step: i, fraction: 0, phase: phases[P.frames[i][end.length - 1]], holding: false } });
+    }
+    return { s, rec, early, resets };
+  };
+  const watched = await run(null);
+  assert.equal(watched.resets, 0);
+  assert.equal(watched.early, 0);
+  for (const left of [1.2, 0.25]) {
+    const r = await run(left);
+    assert.equal(r.resets, 1);
+    assert.ok(r.rec.deadAt >= r.s.t - 2 * DT, `tackle recorded at ${r.rec.deadAt}, whistle at ${r.s.t}`);
+    assert.equal(r.early, 0);
+  }
+  assert.equal(M.back.forgetContact(fakeWorld()), false);
+  // Measured as the players measure such a jump.
+  for (const [phase, t, s, dt] of [["yac", 3, { phase: "dead", t: 3.1 }, 0.1], ["yac", 3, { phase: "dead", t: 3.2 }, 0.1], ["yac", 3, { phase: "dead", t: 3.05 }, 0.016], ["yac", 3, { phase: "yac", t: 4 }, 0.016], ["presnap", 9, { phase: "dead", t: 1 }, 0.016], ["presnap", 9, { phase: "dead", t: 30, result: { kind: "delay" } }, 0.016], ["dead", 3, { phase: "dead", t: 4 }, 0.016]]) {
+    assert.equal(M.back.skippedAhead(phase, t, s, dt), shouldCutDeadJump({ loose: s.phase === "dead", wasLoose: phase === "dead", wasReplay: false, samePlay: true, lastPhase: phase, lastT: t, t: s.t, dt, resultKind: s.result ? s.result.kind : null }));
+  }
+});
+
+test("a replay's crowd cheers as it did live, from the whistle on", async () => {
+  const sack = play("sack").finish().state, pass = play("pass").finish().state, pick = play("pick").finish().state;
+  assert.equal(M.rp.cheerFor(sack, lit()), 0);
+  assert.equal(M.rp.cheerFor(pick, lit()), 0);
+  assert.ok(M.rp.cheerFor(pick, { road: true }) > 0.5, "the home crowd cheers its interception");
+  pass.result = { ...pass.result, kind: "complete", td: false, yards: 20 };
+  assert.equal(M.rp.cheerFor(pass, lit()), 0.6);
+  const P = play("pass"), s = P.state, B = await mounted(P);
+  B.frame();
+  while (!P.over) B.step();
+  s.result = { ...s.result, kind: "complete", yards: 30, td: true };
+  B.frame();
+  B.back.replay(s);
+  for (let i = 0; i < 600 && B.back.replaying; i++) B.frame({}, 0.05);
+  const shown = B.world.frames.filter((f) => f.lines === false);
+  assert.ok(shown.some((f) => f.tape) && shown.some((f) => f.contactReplay));
+  for (const f of shown) assert.equal(f.cheer, f.contactReplay ? 1 : 0);
+});
+
 // ---------------------------------------------------------------- pace
 
 test("players keep their size through a play; quality steps down between snaps", async () => {
   assert.equal(M.back.figureScale(16 / 9, 1280), 1);
   assert.ok(M.back.figureScale(0.6, 500) > 1);
   assert.equal(M.back.figureScale(1030 / 900, 1030), 1.3);
-  assert.deepEqual([null, "", "4", "3", "0", "x"].map((q) => M.pace.pinnedLevel(q, 2)), [-1, -1, 0, 1, 2, -1]);
+  assert.deepEqual([null, "", "4", "3", "0", "x"].map((q) => M.back.pinnedLevel(q, 2)), [-1, -1, 0, 1, 2, -1]);
   const P = play("pass");
   const B = await mounted(P);
   B.frame();
@@ -783,23 +918,46 @@ test("players keep their size through a play; quality steps down between snaps",
   B.back.ease(B.cam, B.back.goal("broadcast", next, shot()), DT, true);
   assert.equal(B.back.stats().figures, 1.75);
 
-  const judge = (ms, screen = 0, pace = M.pace.createPace()) => {
-    for (let i = 0; i < 300; i++) pace.frame(ms);
-    return [pace, pace.settle(screen)][1];
+  // Plays n snaps of 3 s each through one backend.
+  const snaps = async (n, ms, { screen = 0, ...o } = {}) => {
+    const Q = play("pass"), t = Q.state, seen = [], pace = M.pace.createNextPacer(o);
+    let spent = 0;
+    while (t.phase === "presnap") Q.tick();
+    const opt = { pace, gap: 10, screen: () => screen, onSpent: () => spent++ };
+    const C = await mounted(Q, opt);
+    C.world.setQuality(pace.level);
+    const draw = (phase) => { t.phase = phase; C.frame(); };
+    for (let i = 0; i < n; i++) {
+      opt.gap = typeof ms === "function" ? ms(C.world.level) : ms;
+      const was = C.world.level;
+      for (let k = 0; k < 3600 / opt.gap; k++) draw("live");
+      draw("dead");
+      assert.equal(C.world.level, was, "nothing changes under the result card");
+      draw("presnap");
+      seen.push(C.world.level);
+    }
+    return [seen, spent];
   };
-  const pace = M.pace.createPace();
-  assert.equal(judge(16.7, 16.7, pace), "");
-  assert.equal(judge(33.3, 33.3, pace), "", "a 30 Hz screen is no fault of the picture");
-  assert.equal(judge(8.3, 8.3, pace), "");
-  assert.equal(judge(25, 16.7, pace), "");
-  assert.equal(judge(25, 16.7, pace), "lower");
-  assert.equal(judge(50, 16.7, pace), "lower");
-  assert.equal(pace.level, 2);
-  assert.equal(judge(50, 16.7, pace), "spent");
-  assert.equal(judge(50, 16.7, pace), "");
-  assert.equal(judge(90, 16.7, M.pace.createPace({ pinned: 1 })), "");
+  assert.deepEqual(await snaps(2, 16.7), [[0, 0], 0]);
+  assert.deepEqual(await snaps(3, 60), [[2, 2, 2], 1], "a crawl drops to the lowest level, then gives up");
+  assert.deepEqual(await snaps(3, (l) => (l ? 16.7 : 25)), [[0, 1, 1], 0]);
+  assert.deepEqual(await snaps(3, 33.3, { screen: 33.3 }), [[0, 0, 0], 0], "a 30 Hz screen measured at load is no fault");
+  assert.deepEqual(await snaps(3, 90, { enabled: false }), [[0, 0, 0], 0]);
+  assert.deepEqual(await snaps(7, 16.7, { start: 1 }), [[1, 1, 1, 1, 1, 0, 0], 0]);
 });
 
-test("during a replay Space keeps to a top-bar button only after keyboard navigation", () => {
+test("during a replay Space and Enter keep to a top-bar button only after keyboard navigation", () => {
   assert.match(src("qb/js/main.js"), /if \(\(film \|\| lookHolds\(\)\) && !\[[^\]]*"Tab"[^\]]*\][^\n]*\n\s*if \(keyNav && \(code === "Enter" \|\| code === "Space"\)/);
+});
+
+// ---------------------------------------------------------------- the real page
+
+test("the real main.js boots in 2D under ?gfx=new, leaves a long load and gets 3D back after a failure", () => {
+  const tree = mirrored({ key: "__gfxBoot" }, ["js/main.js"]);
+  try {
+    const r = spawnSync(process.execPath, ["--no-warnings", path.join(__dirname, "qb-gfx-boot.js"), tree.dir, "__gfxBoot"], { encoding: "utf8", timeout: 60000 });
+    const said = /^BOOT (.*)$/m.exec(r.stdout || "");
+    assert.ok(r.status === 0 && said, r.stderr || String(r.error || r.stdout));
+    assert.deepEqual(JSON.parse(said[1]), { boot: "2d", on: "new", held: true, left: "current", leftWhy: "skipped", closed: true, off: "2d", again: "current", againWhy: "failed", builds: 2 });
+  } finally { tree.done(); }
 });

@@ -17,7 +17,7 @@ import { createGfxSwitch, createVeil } from "./gfx-switch.js";
 export function createGameday(stage, opts = {}) {
   const flag = opts.gfx ? gfxFlag() : null;
   if (gfxAsked(flag)) {
-    gate ||= createGate({ flag, load: () => import("../../gfx/qb1/index.js") });
+    gate ||= createGate({ flag, load: () => import("../../gfx/qb1/index.js"), patient: !!opts.gfx.wayOut });
     return createGfxSwitch({ gate, page: opts.gfx, onLost: opts.onLost, veil: createVeil(stage), current: (more) => createToday(stage, { ...opts, ...more }), options: { stage, hud: opts.hud, screen: opts.screen } });
   }
   return createToday(stage, opts);

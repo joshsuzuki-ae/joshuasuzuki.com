@@ -11,6 +11,12 @@ export const HIDDEN = 0.2;
 // Device pixels per CSS pixel at most, as the renderer was measured.
 export const MAX_RATIO = 1.5;
 
+// ?quality=4..0 holds one level, on the scale look.js uses for today's.
+export function pinnedLevel(q, lowest) {
+  if (q === null || q === "" || !Number.isFinite(Number(q))) return -1;
+  return Math.max(0, Math.min(lowest, 4 - Math.round(Number(q))));
+}
+
 // True size on the screens the director was tuned on, larger where the
 // field is small and where the director looks down steeply (below 1.15).
 export const figureScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 || aspect < 1.15 ? 1.3 : 1);
@@ -76,7 +82,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   let cone = null, coneOf = null;
   let whole = null, lastT = 0; // the play animated here from its snap on
   let lastPhase = null, lastSeen = 0;
-  let ran = false;
+  let paced = false;
   let film = null;             // the directed replay's frame on screen
   let told = false;
   let shot = "", hidden = 0, postHidden = false;
@@ -111,17 +117,21 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   }
   const gone = (s) => !replays.state || page.onTape() || !s || s.byId !== replays.state.byId || !page.live(replays.state);
 
+  // pace: the shared pacer (js/gameday/gfx-pace.js).
   function watchPace(s, gap) {
-    if (pace.pinned || page.covered() || !page.live(s)) return;
+    if (!pace.enabled || pace.spent || page.covered() || !page.live(s)) return;
     if (moving(s)) {
-      pace.frame(gap);
-      ran = true;
-    } else if (s.phase === "presnap" && ran) {
+      if (!paced) {
+        // A screen measured near 30 frames a second is a capped one.
+        paced = true;
+        const idle = screen() || 0;
+        if (!pace.cap && idle > 18 && idle <= 36) pace.cap = idle;
+      }
+      pace.tick(gap, true);
+    } else if (s.phase === "presnap") {
       // The break before the next play.
-      ran = false;
-      const verdict = pace.settle(screen());
-      if (verdict === "lower") world.setQuality(pace.level);
-      else if (verdict === "spent") onSpent();
+      if (pace.tick(gap || 1, false)) world.setQuality(pace.level);
+      if (pace.spent) onSpent();
     }
   }
   function draw(frame, camera) {
@@ -148,7 +158,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       W = w; H = h;
       world.resize(w, h, Math.min(r, MAX_RATIO));
     },
-    setQuality() {}, // its pace is its own (pace.js)
+    setQuality() {}, // its pace is its own (watchPace)
     goal(mode, s, o) {
       asked = s;
       return cam.goal(mode, s, o);

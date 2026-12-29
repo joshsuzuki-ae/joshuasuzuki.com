@@ -103,6 +103,7 @@ const gfxPage = {
   },
   changed: () => refreshAll(),
   hold: (on) => (actions.inert = panel.inert = on),
+  wayOut: (offer) => offerWayOut(offer),
   show: (shown) => showFilm(shown),
 };
 initLook({ stage, canvas, prefs, savePrefs, gfx: gfxPage });
@@ -464,6 +465,25 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
   openOverlay(tv.page(sheet), { name: "slow", onClose, go: retry });
   onLeaveSlow = onLeave;
   again.focus({ preventScroll: true });
+}
+
+// A long load of the new renderer: play now with today's, or wait on.
+let wayOutUp = false;
+function offerWayOut(offer) {
+  if (!offer) {
+    if (wayOutUp && app.overlayName === "slow") closeOverlay();
+    return;
+  }
+  const fit = { flex: "1 1 auto", padding: "0 12px", whiteSpace: "nowrap" };
+  const leave = h("button", { class: "tv-slow-primary", type: "button", style: fit, onclick: () => offer.go() }, offer.leave);
+  const wait = h("button", { type: "button", style: fit, onclick: () => closeOverlay() }, offer.wait);
+  openOverlay(tv.page(tv.sheet("Taking a while", closeOverlay, h("p", { class: "tv-slow-copy", text: offer.say }), h("div", { class: "tv-slow-actions" }, leave, wait))), { name: "slow", onClose: closeOverlay, go: offer.go });
+  wayOutUp = true;
+  onLeaveSlow = () => {
+    wayOutUp = false;
+    offer.closed();
+  };
+  leave.focus({ preventScroll: true });
 }
 
 // The broadcast lower third: what just happened, without scrolling.
@@ -1995,7 +2015,7 @@ const KEY_CONTROLS = [
 ];
 
 function showHelp() {
-  if (app.overlayName === "loading") return;
+  if (app.overlayName === "loading" || wayOutUp) return;
   const lead = h("p", {
     class: "tv-help-lead",
     text: "Your QB drops and works his reads on his own. Read the defense before the snap, snap it, and throw on time.",
