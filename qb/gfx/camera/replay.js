@@ -357,7 +357,11 @@ export function judge(tape, A, shot, beat, opt) {
 // How much the paired man stands in front of the catcher through the
 // approach and the catch: 0 when they are apart, 1 directly in line.
 function coveredBy(tape, shot, beat) {
-  const from = Math.max(beat.t0, beat.key - 1.0), to = Math.min(shot.timeAt(shot.dur)[0], beat.key + 0.25);
+  const from = Math.max(beat.t0, beat.key - 1.0);
+  // Once he has gone into the tackle he is wrapped round the catcher from
+  // any side, and that says nothing about whether the catch could be seen.
+  const wrapAt = tape.fell.includes(beat.other) ? Math.max(beat.key, tape.len) : Infinity;
+  const to = Math.min(shot.timeAt(shot.dur)[0], beat.key + 0.25, wrapAt);
   let sum = 0, wsum = 0, peak = 0;
   const M = 12;
   for (let m = 0; m <= M; m++) {
