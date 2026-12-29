@@ -53,7 +53,8 @@ export function fitValue(def, v) {
 
 function normalize(spec) {
   if (!spec || typeof spec.id !== "string" || !spec.id) throw new Error("a setting needs an id");
-  const def = { group: "Game", order: 100, ...spec, type: spec.type || spec.kind || "toggle" };
+  const place = spec.id === "graphics.renderer" ? { group: "Graphics", order: 5 } : { group: "Game", order: 100 };
+  const def = { ...place, ...spec, type: spec.type || spec.kind || "toggle" };
   if (!TYPES.includes(def.type)) throw new Error(`setting ${def.id}: unknown type ${def.type}`);
   if (!def.label) throw new Error(`setting ${def.id}: needs a label`);
   if (def.type === "choice") {

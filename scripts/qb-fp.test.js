@@ -410,7 +410,7 @@ test("the tall view is off unless the page is asked for it, and off is the view 
   const drawn = main.match(/picture\.draw\(\{[^\n]*\}\)/g);
   assert.equal(drawn.length, 1, "the page draws in one place");
   assert.match(drawn[0], /[{,] eyesUp: view\.over[,}]/, "and passes the world the height the view is carried");
-  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js")).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
+  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js"), { recursive: true }).filter((f) => fs.statSync(path.join(ROOT, "qb", "fp", "js", f)).isFile()).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
   assert.equal((fpSource.match(/eyesUp/g) || []).length, 1, "from nowhere else in first person");
   const most = Number(/const HELMET = \{[^}]*\bup: ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "motion.js"), "utf8"))[1]);
   assert.ok(most > 0 && TALL.height <= most, `the world carries the ball up to ${most} yd: the view's ${TALL.height} is within it`);
@@ -1287,9 +1287,10 @@ test("the quality scaler steps down when frames run long and climbs back when th
 
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
-  const files = fs.readdirSync(dir);
+  const files = fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
   assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
-  const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
+  // Folders hold the modules of each part of the interface; the same rules hold there.
+  const src = Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
     // The engine's state is read, never written: the football changes only through command().
@@ -1566,7 +1567,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
-  assert.match(mainSrc, /text: PLAYBOOKS\[id\]\.displayName, selected: id === flow\.currentBook\(\)/, "Menu names the playbook by its displayName");
+  const menuSrc = (f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", f), "utf8");
+  assert.match(menuSrc("model.js"), /name: b\.displayName/, "Menu names the playbook by its displayName");
   assert.match(mainSrc, /say: "New playbook: this starts a new five\.", act: "Start"/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
   assert.match(mainSrc, /Slide Ram ▶/, "Adjust drawer exposes named Slide Ram action");
@@ -1576,7 +1578,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
   assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
-  assert.match(mainSrc, /small\("Controls", \(\) => showHelp\(\)\)/, "Menu exposes Controls (? hotkey)");
+  assert.match(menuSrc("home.js"), /util\("controls", "pad", "Controls"\)/, "Menu exposes Controls (? hotkey)");
+  assert.match(menuSrc("home.js"), /row\("controls", "pad", "Controls"/, "and so does the pause menu");
 });
 
 test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
@@ -1732,7 +1735,7 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   const policy = (text) => text.match(/Content-Security-Policy"\s+content="([^"]+)"/)[1];
   assert.equal(policy(html), policy(main), "same policy as the main game");
   assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
-  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
+  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js"), { recursive: true }).filter((f) => fs.statSync(path.join(dir, "js", f)).isFile()).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
 
   const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
@@ -2006,7 +2009,8 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /if \(g && isSituation\(\)\) \{[\s\S]*?\n  \}\n[\s\S]*passerRating\(g\.stats\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
-  assert.match(mainSrc, /showSituationPicker\(\)/, "Menu includes Situations picker trigger");
+  assert.match(mainSrc, /picker: \(\) => showSituationPicker\(\)/, "Menu includes Situations picker trigger");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "home.js"), "utf8"), /ctx\.open\("situations"\)/, "on the start menu");
 });
 
 test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sideline kick camera, clean audio, 720p summary & panel layout, and Menu displayName", async () => {
@@ -2043,7 +2047,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /delay: "Delay"/, "Lower-third capitalizes Delay penalty");
   assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
   assert.match(mainSrc, /showLoading\("Setting the field…"\)/, "Cold ?situation= deep link shows immediate loading spinner");
-  assert.match(mainSrc, /class: "sit-summary-body"/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "finals.js"), "utf8"), /scroller\("qm-final-scroll", body\)[\s\S]*h\("footer", \{ class: "qm-final-foot" \}/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
   assert.match(css, /\.fp \.modal\.sit-summary \{\s*display: flex;[\s\S]*overflow: hidden;/, "Summary modal uses flex column layout");
   assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
   assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");
@@ -4017,7 +4021,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2(?: \.\/[a-z-]+\.css\?v=\d+)*"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=11"/, "main.js cache-bust query string bumped once for this PR");
 });
 
@@ -4075,7 +4079,7 @@ test("Situations opened during a game goes back to the game, and otherwise to th
   const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const picker = src.slice(src.indexOf("function showSituationPicker()"), src.indexOf("function showSituationSummary()"));
   assert.match(picker, /const back = \(\) => \(app\.game && !app\.game\.over \? closeOverlay\(\) : showMenu\(\)\);/);
-  assert.match(picker, /openOverlay\(list\.el, list\.go, back, list\.keys\);/, "Escape does what Back does");
+  assert.match(picker, /menus\.situations\(back\);/, "Escape does what Back does");
 });
 
 test("the broadcast graphics stand on their own: every class drawn has its rules, the fonts are there, and QB1 can use both files as they are", async () => {
@@ -4086,6 +4090,9 @@ test("the broadcast graphics stand on their own: every class drawn has its rules
   const drawn = new Set((js + page).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...css.matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
   drawn.delete("tv-loading"); // (Only a mark, for main.js to know it by.)
+  // (Only QB1's menu draws these now.)
+  drawn.add("tv-credits");
+  drawn.add("tv-extra");
   assert.deepEqual([...drawn].filter((c) => !styled.has(c)), []);
   assert.deepEqual([...styled].filter((c) => !drawn.has(c)), []);
   const fonts = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(dir, m[1]));
