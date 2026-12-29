@@ -300,6 +300,8 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       // One unseen frame uploads geometry and makes the shadow programs.
       b.sideline.update(0, lens);
       pipe.render(scene, lens, overlay.draw);
+      // With no snap yet the next frame may be a while off.
+      if (!dress) { renderer.setRenderTarget(null); renderer.clear(); }
       freeLate(renderer, materials(), kept);
       stages.at("ready", 1);
       shaders.settle();
