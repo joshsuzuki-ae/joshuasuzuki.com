@@ -69,7 +69,8 @@ vec2 run = -V.xy / max(V.z, 0.28) * slab;
 float lod = max(0.0, log2(px * CT * 1024.0));
 vec3 cn = CM;
 vec2 root = vec2(0.0), nrm = vec2(0.0);
-float cav = 1.0, grain = 1.0, hv = CM.x;
+float cav = 1.0, grain = 1.0, hv = CM.x, clump = 1.0;
+vec2 jit = vec2(0.0);
 vec3 grass;
 
 #ifdef MODE_SCAN
@@ -152,10 +153,21 @@ vec3 grass;
   vec2 m2 = gp.yx + tOff(gp).yx * 3.1;
   // Layers read with boosted contrast are filtered a little wider, or the
   // boost would bring shimmer with it.
-  float c2 = textureGrad(tCan, m2 * CT * 0.32, gx.yx * CT * 0.4, gy.yx * CT * 0.4).g - CM.y;
-  float mid = c2 * 2.0 * mix(0.45, 2.6, midK);
-  mid = clamp(mid, -0.45, 0.5);
-  float ck = 0.6 + 0.6 * smoothstep(0.0015, 0.01, px);
+  vec3 cc = textureGrad(tCan, m2 * CT * 0.32, gx.yx * CT * 0.38, gy.yx * CT * 0.38).rgb - CM;
+  jit = cc.rg * 0.1;
+  float mid = cc.g * 2.0 * mix(0.6, 2.0, midK);
+  // Clumps of shoots with a lit and a shaded side, at two sizes.
+  if (hiQ) {
+    const float K1 = 0.6, K2 = 0.17;
+    vec3 k1 = (textureGrad(tClump, (gp + off) * K1, gx * K1, gy * K1).rgb - 0.5) * 5.88;
+    vec3 k2 = (textureGrad(tClump, ROT2 * gp * K2 + 0.21, gx * K2, gy * K2).rgb - 0.5) * 5.88;
+    vec2 slope = k1.gb + (k2.gb * ROT2) * 0.8;
+    mid += k1.r * (0.05 + 0.06 * midK) + k2.r * (0.03 + 0.05 * midK);
+    clump = 1.0 - (0.06 + 0.06 * midK) * dot(slope, uSunW.xy);
+    jit += k1.gb * 0.004;
+  }
+  mid = clamp(mid, -0.5, 0.6);
+  float ck = 0.8 + 0.5 * smoothstep(0.0015, 0.01, px);
   grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
   grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
 #endif
@@ -167,26 +179,28 @@ if (uQ.z > 1.5 && nearK > 0.0 && sunVis > 0.0) {
   float h1 = textureLod(tCan, (cp + off + uSunW.xy / max(uSunW.z, 0.4) * DEP * 0.25) * CT, lod + 0.5).r;
   micro = mix(1.0, clamp(1.0 - (h1 - hv) * 0.8, 0.4, 1.4), nearK);
 }
-micro *= mix(1.0, clamp(cav, 0.6, 1.4), 0.25 * nearK);
+micro *= mix(1.0, clamp(cav, 0.6, 1.4), 0.35 * nearK);
 #endif
 float sheen = tSheen(g.lean, V);
-nrm -= g.lean * 0.06;
+micro *= clamp(clump, 0.6, 1.4);
+nrm -= g.lean * 0.1;
 if (g.divot > 0.005) {
   // Bare soil shows first between the blades, then swallows them.
   float bare = saturate(g.divot * 1.25 - (hv - CM.x) * 1.6 * nearK - (grain - 1.0) * 0.4);
   float d2 = hiQ ? textureGrad(tWear, ROT * (gp + uSunW.xy * 0.018) * WS, gx * WS, gy * WS).r : g.d0;
   float rim = clamp((g.d0 - d2) * 3.0, -1.0, 1.0);
-  vec3 soil = textureGrad(tSoil, cp * 0.8, gx * 0.8, gy * 0.8).rgb * (1.1 + 0.4 * rim) * mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK);
+  vec3 soil = textureGrad(tSoil, cp * 0.8, gx * 0.8, gy * 0.8).rgb * vec3(1.35, 1.2, 1.1) * (1.0 + 0.45 * rim) * mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK);
   grass = mix(grass, soil, bare);
   nrm *= 1.0 - bare; micro = mix(micro, 1.0, bare);
   g.divot = bare;
 }
 float edgeK = 1.0 - smoothstep(0.012, 0.035, px);
-vec2 pp = cp + root * 0.5 * edgeK;
-float cov = mix(0.92, 0.68 + 0.32 * smoothstep(0.2, 0.6, hv), nearK);
-float pshade = clamp(1.0 + (grain - 1.0) * 0.7 + (hv - CM.x) * 0.35 * nearK, 0.5, 1.3);
+float jitK = 0.7 * (1.0 - smoothstep(0.015, 0.045, px));
+vec2 pp = cp + (root * 0.8 + (cn.rg - CM.xy) * 0.02) * edgeK + jit * jitK;
+float cov = mix(0.92, 0.62 + 0.38 * smoothstep(0.3, 0.7, hv), nearK);
+float pshade = clamp(1.0 + (grain - 1.0) * 0.8 + (hv - CM.x) * 0.4 * nearK, 0.5, 1.2);
 float painted;
-vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.007)), nearK, cov, pshade, painted);
+vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.009)), nearK, cov, pshade, painted);
 
 float con = tOpen(gp);
 vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X - 11)}, 50.0);

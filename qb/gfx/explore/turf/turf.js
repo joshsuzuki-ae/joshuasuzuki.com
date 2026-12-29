@@ -18,19 +18,19 @@ export { FONT } from "./marks.js";
 export const TECHNIQUES = {
   scan: ["scan"], flat: ["flat"], pom: ["pom"], volume: ["volume"],
   shell: ["flat", "shell"], blades: ["flat", "blades"], cards: ["flat", "cards"],
-  hybrid: ["flat", "cards"], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards"],
+  hybrid: ["flat", "cards+blades", 0.5], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards+blades", 0.5],
 };
 const DEFAULT = "hybrid";
 
 // Tiers by the share world.js passes: 1, 0.6, 0. They differ only in
 // uniforms and instance counts, so a change compiles nothing.
 export const TIERS = {
-  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 0.8 },
+  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 0.9 },
   medium: { steps: 5, reach: 7, detail: 1, grad: 1.3, near: 0.35 },
   low: { steps: 0, reach: 0, detail: 0, grad: 1.6, near: 0 },
 };
 
-const MAPS = { canopy: CAN.mean, "canopy-n": [0.5, 0.5, CAN.ao], meso: [0.5, 0.5, 0.5], wear: [0, 0, 0], field: [0.2, 0.5, 0.5], soil: [0.33, 0.29, 0.23] };
+const MAPS = { canopy: CAN.mean, "canopy-n": [0.5, 0.5, CAN.ao], meso: [0.5, 0.5, 0.5], clumps: [0.5, 0.5, 0.5], wear: [0, 0, 0], field: [0.2, 0.5, 0.5], soil: [0.33, 0.29, 0.23] };
 function flat([r, g, b]) {
   const t = new THREE.DataTexture(new Uint8Array([r, g, b, 1].map((v) => Math.round(v * 255))), 1, 1);
   t.needsUpdate = true;
@@ -82,9 +82,9 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
   const nums = numerals(), zone = endZone(theme.home.label);
   nums.anisotropy = zone.anisotropy = aniso;
   const touch = createContact(CENTER_X);
-  const slots = { tCan: "canopy", tCanN: "canopy-n", tMeso: "meso", tWear: "wear", tFld: "field", tSoil: "soil" };
+  const slots = { tCan: "canopy", tCanN: "canopy-n", tMeso: "meso", tClump: "clumps", tWear: "wear", tFld: "field", tSoil: "soil" };
   if (mode === "scan") Object.assign(slots, { tScan: "scan", tScanN: "scan-n" });
-  if (layer === "cards") slots.tTuft = "tuft";
+  if (layer && layer.includes("cards")) slots.tTuft = "tuft";
   const u = {
     tNums: U(nums), tZone: U(zone), tDyn: U(touch.map), tLive: U(touch.liveMap), uDyn: U(touch.box), uLive: U(touch.liveBox),
     uScanT: U(1 / SCAN.tile), uScanM: U(new THREE.Vector4(...SCAN.mean)),
@@ -103,10 +103,10 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
 
   const size = new THREE.Vector2(), dir = new THREE.Vector3(), eye = new THREE.Vector3(), mid = new THREE.Vector2();
   let T = TIERS[tier] || TIERS.high, share = 1;
-  const L = layer && near[layer];
-  const count = L && L.count ? Math.round(L.count * thick) : 0;
+  const layers = layer ? layer.split("+") : [];
+  const L = layers.length ? near[layers[0]] : null;
   const limit = L ? L.limit : 0;
-  let extra = null;
+  const extras = [];
 
   // Runs once the frame's camera and rigs are final.
   const before = (renderer, scene, camera) => {
@@ -122,11 +122,10 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
     const c = Math.min(Math.max(ahead, 10 * l), 34);
     mid.set(eye.x + fx * c, eye.y + fy * c);
     touch.paint(scene, mid.x, mid.y, T.detail > 1);
-    if (!extra) return;
+    if (!L) return;
     const lim = limit * (T.near < 0.6 ? 0.75 : 1);
-    const on = dressed && share > 0 && eye.z > 0 && eye.z < lim * 0.7;
-    const g = extra.geometry;
-    g.setDrawRange(0, !on ? 0 : count ? Math.round(count * share) * g.userData.per : Infinity);
+    const on = dressed && share > 0 && eye.z > 0 && eye.z < Math.min(6, lim * 0.7);
+    for (const { geometry: g } of extras) g.setDrawRange(0, !on ? 0 : g.userData.count ? Math.round(g.userData.count * share) * g.userData.per : Infinity);
     const off = lim * L.reach * l * Math.min(1, 0.4 + ahead / lim);
     u.uRing.value.set(eye.x + fx * off, eye.y + fy * off, lim * L.radius, lim);
     u.uRing2.value.set(eye.x + fx * off * 2, eye.y + fy * off * 2, share, L.split ? 1 : 0);
@@ -139,22 +138,23 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
   mesh.renderOrder = 2;
   mesh.onBeforeRender = before;
 
-  if (L) {
-    extra = new THREE.Mesh(L.geometry(count || undefined), material(light, L.params, { ...L, uniforms: u }));
+  for (const k of layers) {
+    const l = near[k];
+    const extra = new THREE.Mesh(l.geometry(l.count && Math.round(l.count * thick)), material(light, l.params, { ...l, uniforms: u }));
     extra.position.set(-CENTER_X, -50, 0);
-    extra.frustumCulled = false; extra.receiveShadow = true; extra.renderOrder = L.order;
+    extra.frustumCulled = false; extra.receiveShadow = true; extra.renderOrder = l.order;
     extra.onBeforeRender = before;
-    mesh.add(extra);
+    mesh.add(extra); extras.push(extra);
   }
   const apply = () => {
     u.uQ.value.set(T.steps, Math.max(T.reach, 0.001), T.detail, T.grad);
     share = T.near;
-    if (extra) extra.visible = share > 0;
+    for (const e of extras) e.visible = share > 0;
   };
   apply();
 
   return {
-    mesh, ready, uniforms: u, near: extra, clearWear: () => touch.clear(),
+    mesh, ready, uniforms: u, clearWear: () => touch.clear(),
     quality(k) {
       // world.js turns this off while it captures light, even for a fixed tier.
       T = k <= 0 && tier ? TIERS.low : TIERS[tier] || (k >= 0.9 ? TIERS.high : k > 0 ? TIERS.medium : TIERS.low);

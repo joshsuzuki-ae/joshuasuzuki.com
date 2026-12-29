@@ -8,7 +8,7 @@ const v3 = (a) => `vec3(${a.map(f).join(", ")})`;
 export const DEPTH = CAN.depth;
 
 export const COMMON = MARKS + /* glsl */ `
-uniform sampler2D tCan, tCanN, tMeso, tWear, tFld, tNums, tZone, tSoil, tDyn, tLive;
+uniform sampler2D tCan, tCanN, tMeso, tClump, tWear, tFld, tNums, tZone, tSoil, tDyn, tLive;
 uniform vec3 uZone, uText, uEdge, uTrim, uSunW, uLosC, uGainC;
 uniform vec4 uLines;
 uniform vec4 uQ;     // x: march steps, y: reach (yd), z: detail 0..2, w: gradient scale
@@ -65,26 +65,26 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   g.tone = a.r + 0.7 * b.r;
   float worn = traffic * traffic * 0.45 + wr.g * (0.06 + 1.25 * smoothstep(0.0, 1.0, traffic)) + 0.08 * b.g * traffic;
   g.wear = smoothstep(0.1, 0.95, worn + live * 0.12);
-  float thr = mix(1.05, 0.4, smoothstep(0.3, 1.0, traffic));
+  float thr = mix(1.05, 0.3, smoothstep(0.3, 1.0, traffic));
   g.divot = smoothstep(thr, thr + 0.4, wr.r);
   float tram = saturate((wr.b - 0.1) * (1.2 * traffic) + live * 0.8);
-  float hue = saturate(0.45 + (fld.b - 0.5) * 1.6 + b.g * 0.1 + a.g * 0.07);
-  vec3 base = mix(vec3(0.027, 0.092, 0.026), vec3(0.041, 0.106, 0.025), hue);
-  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.08 + 0.09 * farK) + b.r * (0.05 + 0.1 * farK));
+  float hue = saturate(0.45 + (fld.b - 0.5) * 1.6 + b.g * 0.16 + a.g * 0.12);
+  vec3 base = mix(vec3(0.028, 0.094, 0.026), vec3(0.044, 0.108, 0.025), hue);
+  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.1 + 0.08 * farK) + b.r * (0.07 + 0.09 * farK));
   g.col = mix(base, vec3(0.080, 0.088, 0.036) * (1.0 + a.r * 0.12), g.wear * 0.8);
   // Mowing. Bands run across the field every five yards. The lie is turned
   // partly downfield so that the stripes read from behind the quarterback
   // as well as from the sideline.
   vec3 ins = tIn(p);
-  float s = tStripe(p.y, 5.0, max(0.15, fy * 1.5));
+  float s = tStripe(p.y + a.b * 0.06, 5.0, max(0.2, fy * 1.5));
   float c = tStripe(p.x - ${f(CENTER_X)} + ${f(FW / 20)}, ${f(FW / 10)}, max(0.2, fx * 1.5));
   float inField = saturate(ins.x * 4.0 + 0.5) * step(0.0, ins.y);
   // Three passes of a mower make one band.
   float pass = tStripe(p.y, ${f(5 / 3)}, max(0.2, fy * 2.0));
-  vec2 lean = vec2(0.75 * s + 0.2 * c, 0.75 * s + 0.22 * c) * inField;
-  lean *= 1.0 + 0.1 * pass + 0.14 * a.b + (0.12 + 0.14 * farK) * b.b;
+  vec2 lean = vec2(0.8 * s + 0.22 * c, 1.0 * s + 0.18 * c) * inField;
+  lean *= 1.0 + 0.14 * pass + 0.16 * a.b + (0.12 + 0.14 * farK) * b.b;
   lean += vec2(a.g, a.r) * 0.05;
-  g.lean = lean * (1.0 - 0.75 * tram) * (1.0 - 0.6 * g.wear);
+  g.lean = lean * (1.0 - 0.7 * tram) * (1.0 - 0.5 * g.wear);
   g.col *= 1.0 - 0.04 * tram;
   g.relief = (1.0 - 0.5 * g.wear) * clamp(1.0 + 0.1 * a.r, 0.7, 1.2);
   return g;
@@ -93,8 +93,12 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
 // Blades tipped away show their faces and read light.
 float tSheen(vec2 lean, vec3 V){
   vec2 away = -V.xy * lean;
-  float r = 0.28 * (away.y + away.x * 1.3 / (0.9 + 1.0 * abs(away.x))) * (1.15 - 0.5 * V.z);
-  return r / (1.0 + abs(r) * 0.8);
+  // The axis the eye looks along mostly decides, which evens out a band
+  // from one screen edge to the other.
+  float kx = smoothstep(0.35, 0.85, abs(V.x) / max(length(V.xy), 1e-3));
+  float r = 0.38 * (away.y * (1.0 - 0.5 * kx) + away.x * (0.35 + 0.85 * kx)) * (1.15 - 0.45 * V.z);
+  r -= 0.04 * dot(uSunW.xy, lean);
+  return r / (1.0 + abs(r) * 0.6);
 }
 
 vec3 tLight(vec3 alb, vec3 N, vec3 V, float sh, float ao, float sheen, float paint, vec3 sunL, vec3 irr){
@@ -150,7 +154,7 @@ vec3 tPaint(vec3 grass, Ground g, vec2 p, vec2 dx, vec2 dy, vec2 ft, float sharp
     num.x = mix(num.x, smoothstep(0.3, 0.7, num.x), sharp);
   }
   float ln = max(gLines(p, ft, ins.x, ins.y, ins.z, bpx, onField), num.x);
-  vec3 white = vec3(0.60, 0.61, 0.58) * mix(1.0, shade, 0.8) * (1.0 + 0.025 * g.tone);
+  vec3 white = vec3(0.56, 0.57, 0.54) * mix(1.0, shade, 0.9) * (1.0 + 0.025 * g.tone);
   float w = ln * keep;
   alb = mix(alb, white, max(w, num.y * 0.1 * keep));
   painted = max(painted, w);
