@@ -16,6 +16,7 @@ import { fitLibrary } from "./fit.js";
 import { routeBreak, createBreakHint } from "./route.js";
 import { createSoften, soften } from "./soften.js";
 import { seatChest, settleHips } from "./twist.js";
+import { createDrawnGuard } from "./guard.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
@@ -78,6 +79,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   // that shows its aftermath over.
   let field = null, again = null, watcher = null;
   const ground = new Map();
+  const keepOut = createDrawnGuard();
 
   function make(it, k, b) {
     const sk = b.sk, seed = seedOf(it.p.id);
@@ -616,8 +618,10 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     for (const m of list) {
       const size = BALL * ballK * (m.intent.eyes ? 0.6 * inBall : 0.72);
       holdBall(m, dt, size / m.frame.k);
-      info.set(m.id, report(m, size));
+      m.size = size;
     }
+    keepOut(list, eyeMan, f.now || 0, old ? old.eye : null, d.cut);
+    for (const m of list) info.set(m.id, report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
       info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind, owned: 0, contact: null });
