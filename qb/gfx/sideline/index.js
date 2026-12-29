@@ -1,10 +1,13 @@
-// The dressed sideline: modeled equipment and posed people, three draw
-// calls (five while levels crossfade), levels of detail chosen per view inside one budget.
+// The dressed sideline: modeled equipment and skinned people, three or
+// four draw calls (two more while levels crossfade), levels of detail
+// chosen per view inside one budget.
 import { THREE, BAKED_SHADOW, CENTER_X, FIELD_WIDTH, dice } from "../render/shared.js";
 import { createBatch, createChooser, settle } from "./batch.js";
 import { createWardrobe, teamPaint } from "./colors.js";
 import { layout, crewSpots, crewDown } from "./layout.js";
-import { createMotion, RIG } from "./motion.js";
+import { createMotion } from "./motion.js";
+import { createSkinBatch, casterGeometry, RIG, RUNS } from "./skin.js";
+import { createShade, bodyCaster } from "./shade.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
 
 export { loadSideline } from "./load.js";
@@ -12,6 +15,9 @@ export { loadSideline } from "./load.js";
 // An item takes full or middle detail above its `near` or `mid`, in
 // pixels per yard on a 720-line picture.
 const BUDGET = 78000;
+// Per quality level: share of the budget, how much nearer detail starts,
+// and how long people between poses wait.
+const GRADES = [[1, 1, 1], [0.72, 1.3, 1.5], [0.5, 1.8, 2.5]];
 const LOD0_KEPT = new Set(["bench", "tripodcam", "camcart"]);
 // Front rows and the far end line keep full detail for low replay shots.
 const keepsDetail = (p) => p.look.kind === "coach" || p.look.kind === "chains" || (Math.max(-p.x, p.x - FIELD_WIDTH) < 6.5 && p.y < 100) || p.y > 110;
@@ -24,7 +30,7 @@ function place(it, x, y, z = 0) {
 }
 
 export function createSideline({ light, theme, snap, loaded }) {
-  const { props, palette, blob, figs, slots, maps } = loaded;
+  const { props, palette, blob, figs, skins, slots, maps } = loaded;
   const group = new THREE.Group();
   group.name = "sideline";
   const plan = layout(snap, dice(41));
@@ -43,7 +49,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     // middle detail.
     const back = Math.max(-p.x, p.x - FIELD_WIDTH) > 8.5 && !p.big && !LOD0_KEPT.has(p.name);
     return {
-      ...p, id, model: m, lods: back ? [m.lods[1], m.lods[1], m.lods[2]] : m.lods, level: 1, from: -1,
+      ...p, id, model: m, ownShade: p.post !== undefined, lods: back ? [m.lods[1], m.lods[1], m.lods[2]] : m.lods, level: 1, from: -1,
       at: new THREE.Sphere(new THREE.Vector3(...place(p, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2)), r),
       near: 65, mid: 14, bias: p.big || p.keep ? 4 : size * 1.3,
       cut: p.big || p.keep ? 0 : p.small || r < 0.4 ? 9 : r < 0.8 ? 4 : 0,
@@ -58,34 +64,51 @@ export function createSideline({ light, theme, snap, loaded }) {
 
   // ---- people
   const names = Object.keys(slots).sort((a, b) => slots[a] - slots[b]), NS = names.length;
-  const menPal = createTable(NS * plan.people.length), rig = createTable(plan.people.length, RIG);
-  let ball = [snap.ballX ?? CENTER_X, snap.los + 4];
-  const gaze = (it) => {
-    const d = Math.atan2(ball[1] - it.y, ball[0] - it.x) - it.yaw;
-    it.gaze = it.watch ? Math.max(-0.5, Math.min(0.5, Math.atan2(Math.sin(d), Math.cos(d)))) : 0;
-  };
+  const menPal = createTable(NS * plan.people.length), rig = createTable(plan.people.length, RIG), runs = createTable(RUNS);
+  const shade = createShade(light, 32);
   const men = plan.people.map((p, id) => {
     const f = figs[p.fig];
     if (!f) throw new Error(`no sideline figure ${p.fig}`);
-    const small = p.fig === "helmet";
-    const it = { ...p, id, f, k: p.k * f.k, lods: null, level: 1, from: -1, near: 75, mid: 11, bias: small ? 0.5 : 1.2, cut: small ? 10 : 0 };
-    const mid = f.lod(1);
-    it.lods = [keepsDetail(p) && !small ? f.lod(0) : mid, mid, f.lod(2)];
+    const small = !f.body;
+    const it = { ...p, id, f, pal: id * NS, k: p.k * f.k, lods: null, level: 1, from: -1, near: 75, mid: 11, bias: small ? 0.5 : 1.2, cut: small ? 10 : 0, scale: 0 };
+    const mid = f.meshes[1];
+    it.lods = [keepsDetail(p) && !small ? f.meshes[0] : mid, mid, f.meshes[2]];
     it.at = new THREE.Sphere(new THREE.Vector3(it.x, it.y, it.z + (small ? 0.15 : 1)), small ? 0.4 : 1.7);
-    gaze(it);
+    if (p.post !== undefined) { it.caster = shade.add(); it.joints = new Float32Array(63); }
     return it;
   });
-  const motion = createMotion(men, rig, place);
-  const animate = (list) => { for (const it of list) if (it.fig !== "helmet") motion.pose(it, time.value); motion.done(); };
-  animate(men);
-  const menBatch = createBatch(men, { aWho: [Uint16Array, 3], aUv: [Uint16Array, 2, true], aShade: [Uint8Array, 1, true], aRig: [Uint8Array, 4, true] }, (it, src, i, v, o, l) => {
-    const S = src.surf, a = i * 4;
-    o.aWho[v * 3] = it.id * NS + S[a]; o.aWho[v * 3 + 1] = it.id * NS + S[a + 1]; o.aWho[v * 3 + 2] = it.id * 4 + l;
-    o.aUv[v * 2] = src.uv[i * 2]; o.aUv[v * 2 + 1] = src.uv[i * 2 + 1];
-    const low = it.z ? 1 : 0.78 + 0.22 * Math.min(1, Math.max(0, src.pos[i * 3 + 2] / 0.8));
-    o.aShade[v] = Math.round(S[a + 2] * low);
-    for (let c = 0; c < 4; c++) o.aRig[v * 4 + c] = src.rig[a + c];
-  }, BUDGET + 4000);
+  // The stick each of the crew holds throws its shadow with them.
+  const stick = new Float64Array(16);
+  const cast = (it) => {
+    const [x, y] = crew[it.post], top = it.post === 1 ? 2.75 : 2.62;
+    stick[0] = stick[4] = stick[8] = stick[12] = x;
+    stick[1] = stick[5] = y; stick[9] = y - 0.1; stick[13] = y + 0.1;
+    stick[3] = stick[7] = 0.03; stick[6] = top - 0.3;
+    stick[10] = stick[14] = top - 0.2; stick[11] = stick[15] = 0.17;
+    bodyCaster(it.caster, it.joints, it.frame, it.k, 1, stick);
+  };
+  let crew = plan.crew;
+  const motion = createMotion(men, rig, cast);
+  const watchBall = (s) => { motion.ball[0] = s.ballX ?? CENTER_X; motion.ball[1] = s.los + 4; for (const it of men) motion.seat(it); };
+  watchBall(snap);
+  let grade = 0;
+  // Everyone in view moves; those far off are posed less often.
+  const animate = (all) => {
+    const t = time.value, slow = GRADES[grade][2];
+    for (const it of men) {
+      if (!it.traits) continue;
+      if (!all) {
+        if (it.level < 0 && !it.caster) continue;
+        const every = (it.scale > 60 ? 0 : it.scale > 25 ? 1 / 30 : it.scale > 10 ? 1 / 15 : 1 / 8) * slow;
+        const gap = t - it.posedAt;
+        if (gap >= 0 && gap < every * (0.85 + 0.3 * ((it.id * 0.618) % 1))) continue;
+      }
+      motion.pose(it, t);
+    }
+    motion.done();
+  };
+  animate(true);
+  const menBatch = createSkinBatch(men, runs, BUDGET + 4000);
 
   function setTheme(t) {
     const tints = [teamPaint(t.home), teamPaint(t.away), GREYS];
@@ -116,7 +139,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     if (s && !it.z) quad(it, s[0], s[1], s[2], s[3], s.slice(4), it.off ? 0 : 1.5);
   }
   for (const it of men) {
-    if (it.z || it.fig === "p_bike") continue;
+    if (it.z || it.fig === "p_bike" || it.caster) continue;
     const low = it.f.hip[2] < 0.8, [hx, hy] = it.f.hip, rx = low ? 1.05 : 0.75, ry = low ? 0.85 : 0.8;
     const cx = hx + (low ? 0.15 : 0);
     quad(it, cx - rx, hy - ry, cx + rx, hy + ry, blob, low ? 0.95 : 0.8);
@@ -136,27 +159,31 @@ export function createSideline({ light, theme, snap, loaded }) {
   const batches = [kitBatch, menBatch];
   const passes = [];
   let driven = null; // the camera update() was given
+  let shadeDue = true;
   const write = () => {
     batches.forEach((b) => b.write());
     // Idle passes leave the frame when levels are chosen ahead of drawing.
     for (const [o, b] of passes) o.visible = !driven || b.faded > 0;
   };
   // `pinPeople` and `pinProps` hold every person or prop at one level, for inspection.
-  const api = { group, setTheme, pinPeople: null, pinProps: null };
-  let stale = true, again = false, mode = "", drawnAt = 0, fading = false;
-  const everyone = () => { chooser.all(1); write(); stale = true; fading = false; };
+  // `ownShade`: what moves with the snap shades itself, so setSnap() needs no new bake.
+  const api = { group, setTheme, pinPeople: null, pinProps: null, ownShade: true };
+  let stale = true, again = false, mode = "", drawnAt = 0, fading = false, baking = false;
+  const everyone = () => { chooser.all(1); kitBatch.write(true); menBatch.write(); stale = baking = true; fading = false; };
   everyone();
   const last = new THREE.Matrix4(), now = new THREE.Matrix4(), eye = new THREE.Vector3(), dirNow = new THREE.Vector3(), dirWas = new THREE.Vector3();
   const pin = (list, l) => { if (l !== null) for (const it of list) if (it.want >= 0) it.want = l; };
   const select = (camera, early) => {
     // The shadow bake looks through an orthographic camera and sees all.
-    if (!camera.isPerspectiveCamera) { if (!stale) everyone(); return; }
+    if (!camera.isPerspectiveCamera) { if (!baking) everyone(); return; }
+    baking = false;
     now.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const dt = time.value - drawnAt;
     drawnAt = time.value;
-    const key = `${api.pinPeople},${api.pinProps},${chooser.budget}`;
+    const key = `${api.pinPeople},${api.pinProps},${chooser.budget},${grade}`;
     const moved = stale || again || key !== mode || !now.equals(last);
     if (!moved && !fading) return;
+    if (moved) shadeDue = true;
     // Levels crossfade while the clock runs and the camera travels; on a
     // cut, or when nothing advances, they change at once.
     camera.getWorldDirection(dirNow);
@@ -175,13 +202,17 @@ export function createSideline({ light, theme, snap, loaded }) {
     fading = false;
     // A paused frame holds the crossfade where it is.
     const hold = dt === 0 && !moved;
+    let woke = false;
     for (const it of items) {
+      const was = it.level;
       if (!(hold && it.from >= 0) && settle(it, dt, smooth)) changed = true;
+      if (it.traits && was < 0 && it.level >= 0 && it.posedAt !== time.value) { motion.pose(it, time.value); woke = true; }
       if (it.from >= 0) { fading = true; if (it.model) fades.set(it.id, it.fade, it.from, 0, 0); else motion.fade(it); }
     }
-    if (fading) motion.done();
+    if (fading || woke) motion.done();
     if (changed) write();
   };
+  const layShade = (camera) => { if (shadeDue) { shade.draw(camera); shadeDue = false; } };
   const mesh = (g, m, name, order) => {
     const o = new THREE.Mesh(g, m);
     o.name = name;
@@ -191,19 +222,29 @@ export function createSideline({ light, theme, snap, loaded }) {
     group.add(o);
     return o;
   };
-  group.add(contact);
+  group.add(contact, shade.mesh);
+  shade.mesh.onBeforeRender = (r, s, c) => { if (!driven && c.isPerspectiveCamera) { shadeDue = true; layShade(c); } };
+  const skinMaps = { mesh: skins.tex, runs: runs.tex };
   for (const [b, make, name] of [
     [kitBatch, (f) => propMaterial(light, maps, propPal, time, f ? fades : null), "sideline props"],
-    [menBatch, (f) => peopleMaterial(light, maps, menPal, rig, f), "sideline people"],
+    [menBatch, (f) => peopleMaterial(light, maps, menPal, rig, f, skinMaps), "sideline people"],
   ]) {
     const o = mesh(b.geometry, make(false), name, 2.8);
     o.onBeforeRender = (r, s, c) => select(c, false);
-    o.layers.enable(BAKED_SHADOW);
+    if (b === kitBatch) o.layers.enable(BAKED_SHADOW);
     // Fading parts draw after both main meshes, once levels are chosen.
     passes.push([mesh(b.fading, make(true), `${name} (changing level)`, 2.81), b]);
   }
 
-  let crew = plan.crew;
+  // Those who stay put throw their shade into the stadium's bake.
+  if (!shade.relit) {
+    const still = new THREE.Mesh(casterGeometry(men.filter((it) => !it.caster)), new THREE.MeshBasicMaterial());
+    still.name = "sideline people (baked shade)";
+    still.layers.set(BAKED_SHADOW);
+    still.onBeforeRender = (r, s, c) => select(c, false);
+    group.add(still);
+  }
+
   const nearPost = kit.find((it) => it.name === "post_s");
   return Object.assign(api, {
     // Leaves the near goal post out of the picture, or brings it back.
@@ -214,10 +255,9 @@ export function createSideline({ light, theme, snap, loaded }) {
       const q = nearPost.quad;
       if (q !== undefined) { cg.attributes.aK.array.fill(on ? 0 : 1.5, q, q + 4); cg.attributes.aK.needsUpdate = true; }
     },
-    // Moves the chain crew to another snap. Bake the shade again after.
+    // Moves the chain crew to another snap. Their shade comes along.
     setSnap(next) {
-      const to = crewSpots(next), down = crewDown(next), shade = cg.attributes.position.array;
-      ball = [next.ballX ?? CENTER_X, next.los + 4];
+      const to = crewSpots(next), down = crewDown(next), under = cg.attributes.position.array;
       for (const it of items) {
         if (it.down) {
           // Only the down box in use shades the ground.
@@ -228,17 +268,25 @@ export function createSideline({ light, theme, snap, loaded }) {
           const dy = to[it.post][1] - crew[it.post][1];
           if (dy) {
             it.y += dy; it.at.center.y += dy;
-            (it.model ? kitBatch : menBatch).slide(it, dy);
-            if (it.quad !== undefined) for (let i = 0; i < 4; i++) shade[(it.quad + i) * 3 + 1] += dy;
-            if (!it.model) motion.seat(it);
+            if (it.model) kitBatch.slide(it, dy);
+            if (it.quad !== undefined) for (let i = 0; i < 4; i++) under[(it.quad + i) * 3 + 1] += dy;
           }
         }
-        if (it.f) gaze(it);
       }
       crew = to;
+      watchBall(next);
       cg.attributes.position.needsUpdate = true;
-      animate(men);
-      stale = true;
+      animate(true);
+      stale = shadeDue = true;
+    },
+    quality(level) {
+      const g = Math.max(0, Math.min(2, level | 0));
+      if (g === grade) return;
+      grade = g;
+      chooser.budget = BUDGET * GRADES[g][0];
+      chooser.reach = GRADES[g][1];
+      shade.quality(g);
+      shadeDue = true;
     },
     // Upright cylinders around what stands here, for keeping cameras clear.
     obstacles() {
@@ -258,19 +306,23 @@ export function createSideline({ light, theme, snap, loaded }) {
       return out;
     },
     update(t, camera) {
-      if (t !== time.value) { time.value = t; animate(men); }
-      if (!camera) return;
+      const moved = t !== time.value;
+      time.value = t;
+      if (!camera) { if (moved) { animate(true); shade.draw(null); } return; }
       if (driven !== camera) { driven = camera; for (const [o, b] of passes) o.visible = b.faded > 0; }
       camera.updateMatrixWorld();
       select(camera, true);
+      if (moved) { animate(false); shadeDue = true; }
+      layShade(camera);
+      shade.mesh.visible = shade.tiles > 0;
     },
-    chooser, items,
+    chooser, items, shade,
     stats() {
       const lv = (list) => [0, 1, 2].map((l) => list.filter((i) => i.level === l).length);
       return {
-        triangles: batches.reduce((s, b) => s + b.drawn, I.length / 3),
+        triangles: batches.reduce((s, b) => s + b.drawn, I.length / 3 + shade.tiles * 2),
         props: kitBatch.drawn, people: menBatch.drawn,
-        draws: 1 + batches.filter((b) => b.drawn > b.faded).length + batches.filter((b) => b.faded).length,
+        draws: 1 + (shade.tiles ? 1 : 0) + batches.filter((b) => b.drawn > b.faded).length + batches.filter((b) => b.faded).length,
         propLevels: lv(kit), peopleLevels: lv(men),
         placed: { props: kit.length, people: men.filter((m) => m.fig !== "helmet").length },
         vertices: kitBatch.vertices + menBatch.vertices,
@@ -278,7 +330,8 @@ export function createSideline({ light, theme, snap, loaded }) {
     },
     dispose() {
       for (const o of group.children) { o.geometry.dispose(); o.material.dispose(); }
-      for (const t of [propPal, menPal, rig, fades]) t.tex.dispose();
+      for (const t of [propPal, menPal, rig, fades, runs]) t.tex.dispose();
+      shade.dispose();
       group.removeFromParent();
     },
   });
