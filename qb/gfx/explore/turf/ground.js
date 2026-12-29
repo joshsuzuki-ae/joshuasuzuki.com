@@ -4,7 +4,7 @@ import { f } from "./marks.js";
 import { COMMON, PAINT } from "./glsl.js";
 import { CAN } from "./canopy-meta.js";
 
-export const LIGHT_IN = /* glsl */ `
+export const lightIn = (field) => /* glsl */ `
 vec3 tSun(out float shadow){
   shadow = gxSun;
   vec3 c = vec3(0.0);
@@ -13,7 +13,11 @@ vec3 tSun(out float shadow){
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   if (receiveShadow && shadow > 0.0) {
     DirectionalLightShadow s = directionalLightShadows[0];
+    ${field ? `#if defined( SHADOWMAP_TYPE_PCF )
+    shadow *= gxLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, 1.0);
+    #else` : ""}
     shadow *= getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
+    ${field ? "#endif" : ""}
   }
   #endif
 #endif
@@ -24,6 +28,8 @@ vec3 tIrr(vec3 n){
   #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
   i += getIBLIrradiance(n);
   #endif
+  ${field ? `// Less light comes back off shaded surroundings.
+  i *= clamp(1.0 + (mix(uGxAmb.x, gxGround(vGxW.xy).b, uGxAmb.y) - uGxAmb.x) * 0.15, 0.65, 1.2);` : ""}
   return i;
 }
 `;

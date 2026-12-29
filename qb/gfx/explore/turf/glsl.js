@@ -63,15 +63,15 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   g.live = live;
   g.d0 = wr.r;
   g.tone = a.r + 0.7 * b.r;
-  float worn = traffic * traffic * 0.34 + wr.g * (0.04 + 1.0 * smoothstep(0.0, 1.0, traffic)) + 0.08 * b.g * traffic;
-  g.wear = smoothstep(0.12, 1.0, worn + live * 0.12);
+  float worn = traffic * traffic * 0.45 + wr.g * (0.06 + 1.25 * smoothstep(0.0, 1.0, traffic)) + 0.08 * b.g * traffic;
+  g.wear = smoothstep(0.1, 0.95, worn + live * 0.12);
   float thr = mix(1.05, 0.4, smoothstep(0.3, 1.0, traffic));
   g.divot = smoothstep(thr, thr + 0.4, wr.r);
   float tram = saturate((wr.b - 0.1) * (1.2 * traffic) + live * 0.8);
   float hue = saturate(0.45 + (fld.b - 0.5) * 1.6 + b.g * 0.1 + a.g * 0.07);
-  vec3 base = mix(vec3(0.036, 0.100, 0.031), vec3(0.051, 0.114, 0.030), hue);
+  vec3 base = mix(vec3(0.027, 0.092, 0.026), vec3(0.041, 0.106, 0.025), hue);
   base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.08 + 0.09 * farK) + b.r * (0.05 + 0.1 * farK));
-  g.col = mix(base, vec3(0.078, 0.100, 0.037) * (1.0 + a.r * 0.12), g.wear * 0.75);
+  g.col = mix(base, vec3(0.080, 0.088, 0.036) * (1.0 + a.r * 0.12), g.wear * 0.8);
   // Mowing. Bands run across the field every five yards. The lie is turned
   // partly downfield so that the stripes read from behind the quarterback
   // as well as from the sideline.
@@ -93,7 +93,7 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
 // Blades tipped away show their faces and read light.
 float tSheen(vec2 lean, vec3 V){
   vec2 away = -V.xy * lean;
-  float r = 0.28 * (away.y + away.x * 1.1 / (0.9 + 1.0 * abs(away.x))) * (1.15 - 0.5 * V.z);
+  float r = 0.28 * (away.y + away.x * 1.3 / (0.9 + 1.0 * abs(away.x))) * (1.15 - 0.5 * V.z);
   return r / (1.0 + abs(r) * 0.8);
 }
 
@@ -110,10 +110,10 @@ vec3 tLight(vec3 alb, vec3 N, vec3 V, float sh, float ao, float sheen, float pai
   float o = saturate(dot(V, L)); o *= o; o *= o;
   vec3 dir = dAlb * sunL * (nl * sh * 0.3183 * 1.12 * (1.0 + 0.3 * o * leafy));
   float back = saturate(-dot(V.xy, L.xy) * 1.5);
-  dir += alb * sunL * vec3(0.22, 0.26, 0.10) * (back * back * g2 * sh * leafy);
+  dir += alb * sunL * vec3(0.14, 0.18, 0.06) * (back * back * g2 * sh * leafy);
   vec3 H = normalize(V + L);
   float sp = saturate(dot(N, H)); sp *= sp; sp *= sp; sp *= sp;
-  float lobe = (0.006 + 0.02 * g2) * clamp(1.0 + 3.0 * s, 0.3, 2.2);
+  float lobe = (0.004 + 0.012 * g2) * clamp(1.0 + 3.0 * s, 0.3, 2.2);
   vec3 spec = sunL * (sh * sp * lobe);
   vec3 amb = dAlb * irr * (0.3183 * ao * (1.0 + 0.3 * g2 * graze * leafy));
   amb += irr * (0.3183 * 0.012 * g2 * graze * ao);

@@ -7,7 +7,7 @@ import { editLast } from "../../render/lighting.js";
 import { endZoneColors } from "../../../js/gameday/field-paint.js";
 import { numerals, endZone } from "./marks.js";
 import { CAN } from "./canopy-meta.js";
-import { LIGHT_IN, groundPars, groundBody } from "./ground.js";
+import { lightIn, groundPars, groundBody } from "./ground.js";
 import * as near from "./near.js";
 import { createContact } from "./contact.js";
 import { SCAN } from "./scan.js";
@@ -64,10 +64,11 @@ if (typeof document !== "undefined") sharedMaps(8).ready.catch(() => {});
 // image light, haze and the vision cone.
 function material(light, params, o) {
   const m = light.std(params, o);
-  const begin = "{ vec3 gn = inverseTransformDirection";
   editLast(m, `xt-${o.tag}`, (src) => {
-    const a = src.indexOf(begin), b = src.indexOf("\n", a), c = src.indexOf("vec3 totalDiffuse");
-    return (src.slice(0, b) + `\n${o.body}\n` + src.slice(c)).replace("void main() {", `${LIGHT_IN}\n${o.lit || ""}\nvoid main() {`);
+    // Everything lighting.js puts ahead of three's own lights stays.
+    const a = src.indexOf("vec3 geometryPosition = - vViewPosition;"), c = src.indexOf("vec3 totalDiffuse");
+    if (a < 0 || c < a) throw new Error("turf: unexpected lighting chunk");
+    return (src.slice(0, a) + `${o.body}\n` + src.slice(c)).replace("void main() {", `${lightIn(src.includes("vec3 gxGround("))}\n${o.lit || ""}\nvoid main() {`);
   });
   return m;
 }

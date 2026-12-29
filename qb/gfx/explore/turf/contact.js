@@ -126,6 +126,5 @@ export function createContact(centerX) {
       }
       if (liveDirty && ++tick % 6 === 0) { live.t.needsUpdate = true; liveDirty = false; }
     },
-    flush() { if (liveDirty) { live.t.needsUpdate = true; liveDirty = false; } },
   };
 }
