@@ -1,5 +1,6 @@
-// Compares throws over the recorded snaps: the game's own and each baked
-// clip given (the shipped one when none is).
+// Compares throws over the recorded snaps: the game's own, the
+// quarterback's styled throws (qb-throw.js), and each baked clip given (the
+// shipped one when none is).
 //   HARNESS=<dir> node --no-warnings tools/throws.mjs [--n 60] [--no-game] [--load s] [--out r.json] [clip.js ...]
 // --load shows each throw queued for that long before it, as when the
 // quarterback has to turn to his receiver first.
@@ -13,14 +14,14 @@ import BAKED from "../throw-clip.js";
 
 const T = await setup();
 const files = process.argv.slice(2).filter((a) => a.endsWith(".js"));
-const cands = [...(process.argv.includes("--no-game") ? [] : [["game", false]]), ...(files.length ? await Promise.all(files.map(async (f) => [path.basename(f, ".js"), (await imp(f)).default])) : [["clip", BAKED]])];
+const cands = [...(process.argv.includes("--no-game") ? [] : [["game", false]]), ["qb", true], ...(files.length ? await Promise.all(files.map(async (f) => [path.basename(f, ".js"), (await imp(f)).default])) : [["clip", BAKED]])];
 const lead = +T.flag("--load", 0);
 const CM = 91.44, say = (r) => (r * 180) / Math.PI, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const ends = [10, 20, 14, 24];
 const out = {};
 for (const [name, passer] of cands) {
   const R = { throws: 0, played: 0, cutShort: 0, early: 0, loaded: 0, markMissMs: 0, entry: 0, follow: 0, popsIn: 0, popsOut: 0, frozen: 0, twist: 0, heldOut: 0, down: 0, held: 0, slid: 0, steps: 0, gap: 0, atHand: 0 };
-  const why = {};
+  const why = {}, kinds = {};
   for (const s of T.snaps) {
     const sim = T.sim(s), core = T.core(s, { passer }), cmd = lead > 0 && (s.commands || []).find((c) => c.type === "throw" && c.id);
     let h = [], lag = -1, aim = 0, low = null, last = null, frozen = 0, run = 0, done = false, twist = 0, outT = 0, active = false, hit = false, trail = [], loaded = false;
@@ -54,8 +55,9 @@ for (const [name, passer] of cands) {
       }
       const t = st.t - ti.t - lag + d.ctx.deadFor;
       if (t < 0.02) R.gap = Math.max(R.gap, dist(info.ball, info.hands[1]) / info.ballSize);
+      if (m.qb && active && (m.pass.spent || (!m.qb.want && m.qb.th && !m.qb.th.done)) && !done) { done = true; R.cutShort++; why[I.kind] = (why[I.kind] || 0) + 1; }
       if (m.pass && m.pass.on && m.pass.gone) {
-        if (!active) { active = true; R.played++; }
+        if (!active) { active = true; R.played++; if (m.qb && m.pass.kind) kinds[m.pass.kind] = (kinds[m.pass.kind] || 0) + 1; }
         if (t >= 0 && t < 0.02) R.markMissMs = Math.max(R.markMissMs, Math.abs(m.pass.t - m.pass.clip.mark - t) * 1000);
         if (m.pass.spent && !done) { done = true; R.cutShort++; why[I.kind] = (why[I.kind] || 0) + 1; }
       }
@@ -83,7 +85,7 @@ for (const [name, passer] of cands) {
   }
   const n = R.throws || 1, r1 = (x, k = 1) => +(x).toFixed(k);
   out[name] = {
-    throws: R.throws, played: R.played, cutShort: R.cutShort, ...(Object.keys(why).length ? { why } : {}), loaded: R.loaded, startedEarly: R.early, releaseMissMs: r1(R.markMissMs, 2),
+    throws: R.throws, played: R.played, cutShort: R.cutShort, ...(Object.keys(why).length ? { why } : {}), ...(Object.keys(kinds).length ? { styles: kinds } : {}), loaded: R.loaded, startedEarly: R.early, releaseMissMs: r1(R.markMissMs, 2),
     entryJerkMaxCm: r1(R.entry), entryPops12: R.popsIn, followJerkMaxCm: r1(R.follow), followPops12: R.popsOut,
     handAtReleaseYd: r1(R.atHand / n, 2), ballToPalmMax: r1(R.gap, 2),
     handDownAfterS: r1(R.down / (R.held || 1), 2), handHeldOutS: r1(R.heldOut / n, 2), stillestStretchS: r1(R.frozen / n, 2), chestTurnMaxDeg: r1(R.twist / n, 0), footSlideCmS: r1(R.slid / (R.steps || 1)),

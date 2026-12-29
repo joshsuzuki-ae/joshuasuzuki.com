@@ -16,6 +16,7 @@ import { fitLibrary } from "./fit.js";
 import { routeBreak, createBreakHint } from "./route.js";
 import { createSoften, soften } from "./soften.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
+import { createQb, stepQb, applyQb, holdQb } from "./qb.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -92,6 +93,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       soft: createSoften(), legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
       owned: 0, mix: 0, give: 1, over: false, took: null, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
     };
+    if (passer === true && locomotion) m.qbLib = b.lib;
     men.set(m.id, m);
     return m;
   }
@@ -257,7 +259,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     copy(m.prev, m.pose);
     Object.assign(m.frame, { x: I.x, y: I.y, face: I.face });
     m.cut = cut; m.dt = dt;
-    if (passer && it.p === F.play.qb) {
+    if (passer === true && locomotion && it.p === F.play.qb) { if (!m.qb) { m.qb = createQb(m, m.qbLib); m.pass = m.qb.pass; } stepQb(m.qb, m, F, dt, cut); }
+    else if (m.qb) { if (m.qb.on) stepQb(m.qb, m, F, dt, cut, true); m.pass = m.qb.pass; }
+    else if (passer && it.p === F.play.qb) {
       const T = (m.pass ||= passFor(sk)), was = T.on;
       stepThrow(T, m, F, dt, cut);
       if (T.on && (!was || cut)) { T.style = cut || !m.grip.on ? "load" : m.grip.style; T.both = cut || !m.grip.on ? 0 : m.grip.tuck; }
@@ -330,7 +334,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (!(wA > 0 && wA < 1)) m.elbow = null;
     // Hands closing on the ball keep up with it.
     if (soft && !I.eyes) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt);
-    if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
+    if (m.qb) applyQb(m.qb, m, F, dt);
+    else if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
     m.fresh = false; m.tick = tick;
   }
 
@@ -438,6 +443,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const midOf = (fk) => mix(P(fk, 8), P(fk, 18), 0.5);
   const yawQ = (q) => { const l = qv(q, LEFT); return qa(UP, -Math.atan2(l[2], l[0])); };
   function holdBall(m, dt, size) {
+    if (m.qb && m.qb.on) return holdQb(m.qb, m, dt, size, () => placeBall(m, dt, size));
     // On the throw clip the ball rides in the clip's own hand.
     const ride = m.pass && m.pass.on ? m.pass.w * (1 - m.owned) : 0;
     if (ride > 0) return rideBall(m, dt, size, ride);

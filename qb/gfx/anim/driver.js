@@ -6,6 +6,7 @@ import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
+import { createAvoid } from "./avoid.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -13,7 +14,8 @@ const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe"
 // Longest forward jump on a tape that still counts as playing on.
 const SEEK = 0.1;
 
-export function createDriver(clips, theme, clear = true) {
+export function createDriver(clips, theme, clear = true, avoid = true) {
+  const around = clear && avoid ? createAvoid() : null;
   const aside = createClear();
   const captured = createCaptured(clips);
   const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
@@ -94,6 +96,7 @@ export function createDriver(clips, theme, clear = true) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();
+    if (around) around(list, ctx, scale, dt, !!ctx.snap || first || rewound);
     const give = clear && loose && !ctx.huddle;
     if (!give || ctx.snap || first) { aside.men.clear(); aside.bodies.length = 0; }
     if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play) });
