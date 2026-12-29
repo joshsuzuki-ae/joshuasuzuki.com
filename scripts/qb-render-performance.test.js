@@ -21,7 +21,9 @@ const theme = { key: "a", time: "dusk", weather: "clear", road: false, home: {} 
 const GOOD = { side: 900, memory: 8, webgl: true, hardware3d: true, halfFloat: true };
 const DAY = 24 * 3600 * 1000;
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+// Bound now: inPage() unrefs the game's timers, and a nap must keep the test alive.
+const later = setTimeout;
+const nap = (ms) => new Promise((r) => later(r, ms));
 const snapAt = (p, ms, secs = 4) => {
   for (let t = 0, i = 0; t < secs * 1000; i++) {
     const g = typeof ms === "function" ? ms(i) : ms;
