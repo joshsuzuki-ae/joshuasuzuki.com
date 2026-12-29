@@ -64,13 +64,18 @@ export function sideFor(s, p, list) {
   let aim = Math.abs(home.x - mid) > 0.5 ? home.x - mid : 0;
   if (!aim && p.block) {
     // Toward the man he picks up, or else the blitz, if those men are drawn.
-    let blitz = 0;
+    let blitz = 0, chase = 0;
     for (const { p: d } of list) {
       if (!early(d)) continue;
       if (d.id === p.block.rusherId) { aim = d.rush.side || 0; break; }
       if (d.pos !== "DL" && d.pos !== "EDGE") blitz += d.rush.side || 0;
+      if (d.rush.chaseFake) chase = d.rush.side || 0;
     }
-    aim = aim || -(s.bootSide || 0) || blitz;
+    // On a boot he slips behind the quarterback, unless the fake still
+    // holds when they meet and a spare back goes after the end who bit.
+    const meets = 0.45 + Math.max(0, from.y - 1 - home.y) / 8;
+    if (!aim && s.bootSide) aim = chase && s.drop.fake > meets - 0.2 ? chase : -s.bootSide;
+    aim = aim || blitz;
   }
   if (!aim) for (const w of route.pts || []) if (!w.window && Math.abs(w.x - home.x) > 0.2) { aim = w.x - home.x; break; }
   if (!aim && s.bootSide) aim = -s.bootSide;
@@ -178,7 +183,8 @@ export function createLanes() {
         let l = (dx * L.nx) / k;
         if (!L.took && a < 0.5) {
           // Until he has moved aside he may take the side he is headed for.
-          // Cutting in, the camera may not have settled, so judge by the quarterback.
+          // Judged by the quarterback's middle, so that eyes off to one
+          // side of it do not turn him.
           const j = fresh ? ((it.x - qx) * L.nx) / k : l;
           const meet = j + (rvy > 1 && a < 0 ? rvx * L.nx * Math.min(0.6, -a / rvy) : 0);
           if ((meet < -0.3 && j < 0.1) || (j < -0.15 && meet < -0.1)) { L.nx = -L.nx; l = -l; }
