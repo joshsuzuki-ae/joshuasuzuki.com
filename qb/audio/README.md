@@ -129,6 +129,11 @@ line.
   `window.fpAudio`, a `fp-audio-cue` CustomEvent, or `data-audio-cue` on a control.
 - `synth.js` draws the interface and transition sounds; `menu-cues.js` picks
   one for controls that name none.
+- `voice-cache.js` keeps the voice sprites compressed and decodes clips as
+  they are needed, holding about a minute of them. `ahead.js` lists what a
+  down is likely to need. A browser whose decoder can't cut MP3s this way
+  decodes the sprites whole. `scripts/qb-audio/fp/slices.mjs` compares every
+  clip decoded alone with the whole sprite.
 
 `?audiolog` prints each cue to the console; `window.fpAudio.log` keeps the
 latest. `PUPPETEER=<path to puppeteer-core> node scripts/qb-audio/fp/bench.mjs`

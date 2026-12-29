@@ -12,7 +12,9 @@ import { createCallGate } from "../qb/fp/js/audio/call-gate.js";
 import { CEILING, SCENES, ceilingCurve, createMixer } from "../qb/fp/js/audio/mixer.js";
 import { createFpSound, createSoundLog } from "../qb/fp/js/audio/index.js";
 import { createGameAudio } from "../qb/js/audio/engine.js";
-import { createGameEvents } from "../qb/js/app/game-events.js";
+import { createGameEvents, EV } from "../qb/js/app/game-events.js";
+import { createVoiceCache, indexMp3, openSprite } from "../qb/fp/js/audio/voice-cache.js";
+import { linesAhead } from "../qb/fp/js/audio/ahead.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "qb/audio/manifest.json"), "utf8"));
@@ -334,4 +336,213 @@ test("the log stays bounded", () => {
   const log = createSoundLog(30);
   for (let i = 0; i < 100; i++) log.add("x");
   assert.ok(log.entries.length <= 30);
+});
+
+// ------------------------------------------------------------ voices decoded by the clip
+
+// A made-up MP3 shaped like the coach's, each frame numbered.
+function fakeMp3(frames = 600) {
+  const b = new Uint8Array((frames + 1) * 72);
+  for (let i = 0; i <= frames; i++) {
+    b.set([0xff, 0xf3, 0x28, 0xc0], i * 72);
+    if (i) new DataView(b.buffer).setUint16(i * 72 + 20, i - 1);
+    else b.set(Buffer.from("Info"), i * 72 + 13);
+  }
+  return b.buffer;
+}
+
+// A stand-in decoder: each frame becomes its own noise, and a file with its
+// info frame loses `trim` samples at the start as real decoders do.
+function fakeDecoder(trim) {
+  const make = (ch, len, sr) => {
+    const d = new Float32Array(len);
+    return { numberOfChannels: 1, length: len, sampleRate: sr, duration: len / sr, getChannelData: () => d };
+  };
+  const decode = async (piece) => {
+    const p = indexMp3(piece);
+    const first = new DataView(piece).getUint16(p.starts[0] + 20);
+    const cut = p.starts[0] > 0 ? trim : 0;
+    const out = make(1, p.count * 576 - cut, 16000);
+    const d = out.getChannelData();
+    for (let f = 0; f < p.count; f++) {
+      let x = (first + f) * 7919 + 1;
+      for (let i = 0; i < 576; i++) {
+        x = (Math.imul(x, 1103515245) + 12345) | 0;
+        const at = f * 576 + i - cut;
+        if (at >= 0) d[at] = ((x >>> 16) / 65536 - 0.5) * 0.8;
+      }
+    }
+    return out;
+  };
+  return { decode, make, markerShift: () => 0.01 };
+}
+
+test("a clip decoded alone matches the same clip in the whole sprite", async () => {
+  const real = fs.readFileSync(path.join(ROOT, "qb/audio/coach.mp3"));
+  const ix = indexMp3(real.buffer.slice(real.byteOffset, real.byteOffset + real.byteLength));
+  assert.equal(ix.rate, 16000);
+  assert.ok(ix.count * ix.per > 280, "the shipped sprite indexes to its end");
+  const ab = fakeMp3();
+  for (const trim of [0, 1105]) {
+    const dec = fakeDecoder(trim);
+    const sp = await openSprite(ab, { marker: 0.05, ...dec });
+    assert.ok(sp, `opens with ${trim} trimmed`);
+    assert.ok(Math.abs(sp.lag + trim / 16000) < 1e-9);
+    const whole = (await dec.decode(ab)).getChannelData();
+    for (const c of [{ s: 0.13, d: 0.5 }, { s: 12.2, d: 0.7 }, { s: 20.9, d: 0.5 }]) {
+      const got = await sp.clip(c);
+      assert.ok(got.buf.duration < c.d + 0.1, "only the clip is kept");
+      const a = Math.round((c.s + 0.01) * 16000);
+      const b = Math.round(got.s * 16000);
+      for (let i = 0; i < c.d * 16000; i += 97) assert.equal(got.buf.getChannelData()[b + i], whole[a + i]);
+    }
+  }
+});
+
+test("sprites that can't be cut are left to be decoded whole", async () => {
+  assert.equal(indexMp3({ tag: "coach" }), null);
+  assert.equal(indexMp3(new ArrayBuffer(5000)), null);
+  const ab = fakeMp3();
+  const dec = fakeDecoder(0);
+  assert.equal(await openSprite(ab, { marker: 0.05, ...dec, decode: async () => Promise.reject(new Error("no")) }), null);
+  // A decoder whose pieces don't line up with the whole.
+  let n = 0;
+  const odd = async (piece) => {
+    const b = await dec.decode(piece);
+    if (n++) b.getChannelData().reverse();
+    return b;
+  };
+  assert.equal(await openSprite(ab, { marker: 0.05, ...dec, decode: odd }), null);
+});
+
+function fakeVoices(opts = {}) {
+  const asked = [];
+  const state = { fail: false, hold: null };
+  const open = async () => ({
+    bytes: 100,
+    lag: 0,
+    async clip(c) {
+      asked.push(c);
+      if (state.hold) await state.hold;
+      if (state.fail) throw new Error("bad slice");
+      const length = Math.round(c.d * 1000);
+      return { buf: { numberOfChannels: 1, length, sampleRate: 1000, tag: c.sprite, clip: c }, s: 0.02 };
+    },
+  });
+  return { voices: createVoiceCache({ open, ...opts }), asked, state };
+}
+
+test("the voice cache keeps to its budget and spares what the down needs", async () => {
+  const { voices, state } = fakeVoices({ seconds: 10 });
+  const whole = { numberOfChannels: 1, length: 300000, sampleRate: 1000 };
+  const api = { manifest, decode: async () => whole, markerShift: () => 0, make() {} };
+  assert.equal(await voices.open("sfx", new ArrayBuffer(8), {}, api), false);
+  assert.equal(await voices.open("qb", new ArrayBuffer(8), {}, api), true);
+  assert.ok(voices.get("q.hut"), "huts are ready at once");
+  const codes = Object.keys(manifest.clips).filter((id) => id.startsWith("q.code.") && !id.includes("@"));
+  voices.prepare([codes[0]]);
+  await voices.idle();
+  const got = await voices.want(codes.slice(1, 30));
+  assert.equal(got.size, 29, "everything asked for comes back");
+  assert.ok(voices.memory().decoded <= 10 * 4000);
+  assert.ok(voices.get(codes[0]) && voices.get("q.hut") && voices.get(codes[29]));
+  assert.equal(voices.get(codes[1]), null);
+  // A piece that fails sends the sprite back to a whole decode.
+  state.fail = true;
+  const late = (await voices.want([codes[50]])).get(codes[50]);
+  assert.equal(late.buf, whole);
+  assert.equal(late.s, manifest.clips[codes[50]].s);
+});
+
+test("calls, relays and lines wait for their clips", async (t) => {
+  serve(t);
+  const ctx = fakeContext();
+  const { voices, state } = fakeVoices();
+  const sound = createFpSound({ context: ctx, ui: createUiAudio({ store: null, target: null }), voices });
+  const a = sound.audio;
+  t.after(() => a.stopPlayCall());
+  await a.load();
+  await tick();
+  const heard = (tag) => ctx.sources.filter((s) => s.buffer.tag === tag);
+  const hold = () => {
+    let go;
+    state.hold = new Promise((r) => (go = r));
+    return async () => {
+      state.hold = null;
+      go();
+      await tick();
+    };
+  };
+
+  let go = hold();
+  const h = a.playCall(CALL, { down: 1, togo: 10 });
+  assert.ok(h.played && a.calling);
+  assert.equal(heard("coach").length, 0);
+  ctx.currentTime += 0.05;
+  await go();
+  const n = heard("coach").length;
+  assert.ok(n > 1);
+  assert.equal(heard("coach")[0].offset, 0.02);
+  assert.ok(Math.abs((await h.duration) - a.callDuration(CALL, { down: 1, togo: 10 }) - 0.05) < 1e-6);
+  // Cached now: the same call starts at once.
+  assert.equal(typeof a.playCall(CALL, { down: 1, togo: 10 }).duration, "number");
+  assert.equal(heard("coach").length, 2 * n);
+  a.stopCall();
+
+  go = hold();
+  const dropped = a.playCall(CALL, { down: 2, togo: 7 });
+  assert.equal(a.cutRadio(), true);
+  assert.equal(await dropped.ended, "cut");
+  await go();
+  assert.equal(heard("coach").length, 2 * n, "a call cut while decoding stays silent");
+
+  go = hold();
+  const r = a.playRelay(CALL);
+  assert.ok(r.played && a.relaying);
+  r.stop();
+  assert.equal(await r.ended, "stopped");
+  await go();
+  assert.equal(heard("relay").length, 0);
+  a.playRelay(CALL);
+  assert.ok(heard("relay").length > 1);
+  a.stopRelay();
+
+  const before = heard("qb").length;
+  assert.ok(a.qb.hut() > 0);
+  assert.equal(heard("qb").length, before + 1, "a hut never waits");
+  go = hold();
+  assert.ok(a.qb.code("Denver") > 0);
+  assert.ok(a.voiceLeft > 0);
+  a.qb.hut();
+  await go();
+  assert.equal(heard("qb").length, before + 2, "a line cut off while decoding stays silent");
+  go = hold();
+  a.qb.breakHuddle(1);
+  a.setPaused(true);
+  await go();
+  a.setPaused(false);
+  assert.equal(heard("qb").length, before + 3, "a line decoded during a pause plays after it");
+  assert.ok(heard("sfx").some((s) => Math.abs(s.dur - manifest.clips["sfx.teamclap"].d) < 1e-9));
+});
+
+test("the lines likely on a down are decoded ahead", async (t) => {
+  const s = { phase: "presnap", snapCount: 2, book: { id: "mcvay" }, audibles: ["mesh"], down: 1, togo: 10, los: 30, defense: [{ role: "MIKE", num: 54, pos: "LB" }, { role: "WILL", num: 3, pos: "LB" }] };
+  const flow = { plan: { huddle: true }, script: { lines: [{ kind: "formation", text: "Gun Trips Right" }] } };
+  const now = linesAhead(s, flow, (id) => !!manifest.clips[id]);
+  for (const id of ["q.break.two", "q.mike.54", "q.killword.can", "q.code.reno"]) assert.ok(now.lines.includes(id), id);
+  assert.equal(now.relays.length, 1);
+
+  serve(t);
+  const { voices } = fakeVoices();
+  const sound = createFpSound({ context: fakeContext(), ui: createUiAudio({ store: null, target: null }), voices });
+  const events = createGameEvents();
+  sound.attach({ app: { game: {}, state: s, flow, pocket: {} }, view: {}, flow: {}, events, covered: () => false, menuOpen: () => false, loadingScreen: () => false, lobArmed: () => false });
+  t.after(() => sound.audio.stopPlayCall());
+  await sound.audio.load();
+  await tick();
+  events.emit(EV.DOWN_START, {});
+  await tick();
+  await voices.idle();
+  assert.ok(voices.get("q.code.reno") && voices.get("c.down.1"));
+  assert.equal(typeof sound.audio.playRelay(now.relays[0]).duration, "number");
 });
