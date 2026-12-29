@@ -4,8 +4,8 @@
 import { h } from "../../../js/ui/dom.js";
 import { ALL as SITUATIONS, GROUPS } from "../situation-words.js";
 import { pad, matchup, downText, spot, scoreText, callName, formName, weatherText, diagramOf, diagramFor, bookInfo, allBooks } from "./data.js";
-import { s, underline, loopMark, tick, cross, arrowIcon, soundIcon, diagram, fieldStrip, telestrate, fallbackField } from "./ink.js";
-import { SHOTS, filmCamera, projector } from "./film.js";
+import { s, underline, loopMark, tick, cross, arrowIcon, soundIcon, diagram, fieldStrip, telestrate, teleMid, fallbackField } from "./ink.js";
+import { filmCamera, projector } from "./film.js";
 
 const btn = (props, ...kids) => h("button", { type: "button", ...props }, ...kids);
 const lab = (text, cls = "") => h("span", { class: `fr-lab ${cls}`, text });
@@ -263,11 +263,17 @@ let live = null; // the start menu on screen, for the camera
 export const filmUp = () => !!live && live.el.isConnected;
 
 // Called by draw() for the preview frame. False leaves the game's own camera.
+const mids = new WeakMap();
+function midOf(state) {
+  if (!mids.has(state)) mids.set(state, teleMid(diagramOf(state, null)));
+  return mids.get(state);
+}
+
 export function aimFilm(cam, state, size) {
   if (!live || !live.el.isConnected) return false;
   const rect = live.rect();
   if (!rect.width) return false;
-  Object.assign(cam, filmCamera(state.ballX, state.los, rect, size.w, size.h, SHOTS.endzone));
+  Object.assign(cam, filmCamera(state.ballX, state.los, rect, size.w, size.h, midOf(state)));
   return true;
 }
 
@@ -332,14 +338,18 @@ export function startMenu(api) {
     const H = drawn ? drawn.size.h : window.innerHeight;
     const first = snaps[0] || bookInfo(api.book()).lead.sc;
     const los = drawn ? drawn.state.los : first.los;
-    const cam = drawn ? drawn.cam : filmCamera(first.ballX, first.los, r, W, H, SHOTS.endzone);
+    const d = drawn ? drawn.d : diagramFor(first);
+    const cam = drawn ? drawn.cam : filmCamera(first.ballX, first.los, r, W, H, teleMid(d));
     const project = projector(cam, r, W, H);
     if (!drawn) fallbackField(film.back, project, r.width, r.height, los);
-    const d = drawn ? drawn.d : diagramFor(first);
-    const deep = drawn ? [...drawn.state.defense].sort((a, b) => b.y - a.y).slice(0, 5) : [];
+    const inside = (m) => {
+      const p = project(m.x, m.y, 0);
+      return p && p.x > 40 && p.x < r.width - 40 && p.y > 50;
+    };
+    const deep = drawn ? [...drawn.state.defense].filter(inside).sort((a, b) => b.y - a.y).slice(0, 5) : [];
     telestrate(film.tele, d, project, r.width, r.height, { mode, defense: deep, men: !drawn });
     const sc = drawn ? drawn.scenario : first;
-    film.bl.replaceChildren(...(mode === "defense" ? [osd("Scout", "Secondary", "hot"), osd("", "Five deep")] : [osd("Call", d ? d.title : callName(sc), "hot"), osd("", sc ? formName(sc) : "")]));
+    film.bl.replaceChildren(...(mode === "defense" ? [osd("Scout", "Coverage shell", "hot"), osd("", "Deep defenders")] : [osd("Call", d ? d.title : callName(sc), "hot"), osd("", sc ? formName(sc) : "")]));
     film.br.replaceChildren(osd("", sc ? downText(sc) : ""), osd("Ball", spot(los)));
   }
 
@@ -483,7 +493,7 @@ export function startMenu(api) {
       h(
         "div",
         { class: "fr-page" },
-        paneHead(`B${allBooks().indexOf(b) + 1}`, current ? "Playbook · In use" : "Playbook · Preview", `${b.style} · ${b.level}`),
+        paneHead("03", current ? "Playbook · In use" : "Playbook · Preview", `${b.style} · ${b.level}`),
         h(
           "div",
           { class: "fr-hero" },
@@ -493,15 +503,14 @@ export function startMenu(api) {
         h(
           "div",
           { class: "fr-binder" },
-          h("section", { class: "fr-cell big" }, cap, big),
+          h("div", { class: "fr-main" }, h("section", { class: "fr-cell big" }, cap, big), cell("Tendencies", `Personnel ${b.personnel.map(([k, v]) => `${k} · ${Math.round(v * 100)}%`).join("  /  ")}`, meters(b.tendencies))),
           h(
             "div",
             { class: "fr-side" },
             cell("Calls", `${b.calls.length}`, list),
-            cell("Tendencies", b.personnel.map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(" · "), meters(b.tendencies))
+            cell("What sets it apart", "", h("ul", { class: "fr-traits" }, b.traits.map((t, i) => h("li", {}, h("span", { class: "c-n", text: String.fromCharCode(65 + i) }), t))))
           )
-        ),
-        h("ul", { class: "fr-traits" }, b.traits.map((t, i) => h("li", {}, h("span", { class: "c-n", text: String.fromCharCode(65 + i) }), t)))
+        )
       )
     );
   }
@@ -593,6 +602,7 @@ export function startMenu(api) {
             )
           )
         ),
+        h("p", { class: "fr-note" }, lab("Note", "strong"), "Each playbook gets its own five snaps every day. Everyone on the same book plays the same five."),
         hints([["↑", "↓"], "Browse"], [["↵"], "Install"], [["Esc"], "Back"])
       );
       bookPane();
@@ -641,7 +651,7 @@ export function startMenu(api) {
       paintFilm();
       watchDaily();
       window.addEventListener("resize", onResize);
-      setTimeout(() => root.classList.remove("enter"), 1400);
+      setTimeout(() => root.classList.remove("enter"), 1800);
     },
     go: () => api.lead().go(),
     esc() {
@@ -679,7 +689,7 @@ export function pauseMenu(api) {
   const stat = (k, v, cls = "") => h("div", { class: `fr-stat ${cls}` }, h("dt", { text: k }), h("dd", { text: v }));
   const stats = g.sit
     ? [stat(m.us.code, String(g.sit.us), "big"), stat(m.them.code, String(g.sit.them), "big"), stat("Clock", `Q${g.sit.quarter} ${g.sit.clock}`), stat("Playbook", b.short)]
-    : [stat("Snap", `${g.snap}/${g.total}`, "big"), stat("Rating", g.rating == null ? "—" : g.rating.toFixed(1), "big"), stat("Playbook", b.short), stat("Matchup", `${m.us.code} ${m.road ? "@" : "v"} ${m.them.code}`)];
+    : [stat("Snap", `${g.snap}/${g.total}`, "big"), stat("Rating", g.rating == null ? "0.0" : g.rating.toFixed(1), "big"), stat("Playbook", b.short), stat("Matchup", `${m.us.code} ${m.road ? "@" : "v"} ${m.them.code}`)];
 
   const row = (id, n, title, go, meta = "", lead = false) =>
     btn(

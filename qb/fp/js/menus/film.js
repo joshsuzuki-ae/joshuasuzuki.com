@@ -6,17 +6,22 @@ const FIELD_W = 160 / 3;
 export const SHOTS = {
   // Offsets from the ball in yards: camera, target, and how many yards across the window holds.
   endzone: { cam: [-6, -21, 10.5], at: [0.5, 9, 0], across: 50, most: 30 },
-  high: { cam: [0, -22, 17], at: [0, 7, 0], across: 46, most: 34 },
-  press: { cam: [-27, -9, 13], at: [2, 6, 0], across: 40, most: 30 },
-  low: { cam: [9, -15, 6.5], at: [-1, 9, 1], across: 34, most: 26 },
+  // A wide, shallow window: a little further back, aimed nearer.
+  wide: { cam: [-6, -24, 11], at: [0.5, 3.5, 0], across: 56, most: 30 },
+  // A tall window: further back and higher, so the whole formation fits across.
+  tall: { cam: [-2, -30, 14], at: [0, 8, 0], across: 42, most: 60 },
 };
 
-export function filmCamera(ballX, los, rect, W, H, shot = SHOTS.endzone) {
-  const x = ballX + shot.cam[0];
+// `mid` is the middle of the play across the field, when it is known.
+export function filmCamera(ballX, los, rect, W, H, mid = null) {
+  const shape = rect.width / rect.height;
+  const shot = shape < 1.3 ? SHOTS.tall : shape > 2.6 ? SHOTS.wide : SHOTS.endzone;
+  // Lean toward the middle of the field when the ball is on a hash.
+  const aim = mid == null || shot === SHOTS.endzone ? ballX + (FIELD_W / 2 - ballX) * 0.6 : mid;
+  const x = (shot === SHOTS.tall ? aim : ballX) + shot.cam[0];
   const y = los + shot.cam[1];
   const z = shot.cam[2];
-  // Lean toward the middle of the field when the ball is on a hash.
-  const tx = ballX + shot.at[0] + (FIELD_W / 2 - ballX) * 0.6;
+  const tx = aim + shot.at[0];
   const ty = los + shot.at[1];
   const dx = tx - x;
   const dy = ty - y;

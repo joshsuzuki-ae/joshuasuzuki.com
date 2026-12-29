@@ -150,8 +150,8 @@ export function diagram(d, { w = 420, h = 250, mini = false, ahead = 18, back = 
   const deepest = Math.max(8, ...d.skills.flatMap((k) => k.route.map((p) => p.y - d.los)));
   ahead = Math.min(ahead, deepest + 2.5);
   const xs = [...d.skills.map((k) => k.x), ...d.skills.flatMap((k) => k.route.map((p) => p.x)), ...d.linemen.map((l) => l.x)];
-  let lo = Math.min(...xs) - 2.5;
-  let hi = Math.max(...xs) + 2.5;
+  let lo = Math.min(...xs) - 3.2;
+  let hi = Math.max(...xs) + 3.2;
   const depth = ahead + back;
   const span = Math.max(hi - lo, 30);
   const k = Math.min(w / span, h / depth);
@@ -199,7 +199,8 @@ export function diagram(d, { w = 420, h = 250, mini = false, ahead = 18, back = 
     const pts = clip(m.route).map(P);
     if (pts.length < 2) return;
     const end = m.kind === "block" || m.kind === "stalk" ? tee(pts, 4 * u) : arrow(pts, (lead ? 9 : 7) * u);
-    svg.append(s("g", { class: `fr-rt ${cls}` }, stroke(handPath(pts, i + 2, 2.2 * u, 7 * u), "leg", i), stroke(end, "tip", i)));
+    const path = handPath(pts, i + 2, 2.2 * u, 7 * u);
+    svg.append(s("g", { class: `fr-rt ${cls}` }, lead ? stroke(path, "hl", i) : null, stroke(path, "leg", i), stroke(end, "tip", i)));
     if (!mini && m.readNum) {
       const e = pts[pts.length - 1];
       const g = endDir(pts);
@@ -244,6 +245,15 @@ export function fieldStrip(los, { w = 420, h = 92, hold = false } = {}) {
   return svg;
 }
 
+const teleRoutes = (d) => d.skills.filter((m) => m.route.length > 1 && m.kind !== "block" && m.kind !== "stalk");
+
+// The middle of the play across the field, for the film camera to aim at.
+export function teleMid(d) {
+  if (!d) return null;
+  const xs = [d.qb, ...d.skills, ...teleRoutes(d).flatMap((m) => clipRoute(m.route, d.los + 18))].map((p) => p.x);
+  return (Math.min(...xs) + Math.max(...xs)) / 2;
+}
+
 // The same routes laid on the turf of the film, through the camera's projection.
 export function telestrate(svg, d, project, w, h, { mode = "routes", defense = [], men = false } = {}) {
   svg.replaceChildren();
@@ -281,7 +291,7 @@ export function telestrate(svg, d, project, w, h, { mode = "routes", defense = [
     defense.forEach((p, i) => ring(p, i === 0 ? "lead" : "route", i, 1.3));
     return;
   }
-  const order = [...d.skills].filter((m) => m.route.length > 1 && m.kind !== "block" && m.kind !== "stalk").sort((a, b) => (b.readNum || 9) - (a.readNum || 9));
+  const order = teleRoutes(d).sort((a, b) => (b.readNum || 9) - (a.readNum || 9));
   order.forEach((m, i) => {
     const lead = m.readNum === 1;
     const cls = lead ? "lead" : m.readNum ? "route" : "soft";
@@ -292,11 +302,11 @@ export function telestrate(svg, d, project, w, h, { mode = "routes", defense = [
     const tip = arrow(pts, (lead ? 13 : 10) * scale);
     svg.append(s("g", { class: `fr-tele ${cls}` }, stroke(dPath, "shade", i), stroke(dPath, "leg", i), stroke(tip, "tip", i)));
     if (lead) ring(m.route[0], "lead", i, 1.6);
-    if (m.readNum && w > 420) {
+    if (m.readNum && (w > 420 || lead)) {
       const e = pts[pts.length - 1];
       const g = endDir(pts);
-      const tx = e.x + Math.cos(g) * 18 * scale;
-      const ty = e.y + Math.sin(g) * 18 * scale;
+      const tx = Math.max(14, Math.min(w - 14, e.x + Math.cos(g) * 18 * Math.max(0.8, scale)));
+      const ty = Math.max(14, Math.min(h - 14, e.y + Math.sin(g) * 18 * Math.max(0.8, scale)));
       svg.append(s("g", { class: `fr-tele-n ${cls}`, i, transform: `translate(${f(tx)} ${f(ty)})` }, s("rect", { x: -10, y: -10, width: 20, height: 20 }), s("text", { y: 4, text: m.readNum })));
     }
   });

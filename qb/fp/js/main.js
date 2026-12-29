@@ -3487,7 +3487,7 @@ function aimPreview() {
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
-  const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
+  const back = () => showMenu();
   const list = tv.situationList({
     play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
