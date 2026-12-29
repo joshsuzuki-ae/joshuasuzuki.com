@@ -15,6 +15,7 @@ import { createIntent, readIntent } from "./intent.js";
 import { fitLibrary } from "./fit.js";
 import { routeBreak, createBreakHint } from "./route.js";
 import { createSoften, soften } from "./soften.js";
+import { seatChest, settleHips } from "./twist.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
@@ -161,7 +162,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     for (let c = 0; c < 3; c++) { o.p[c] = s.p[c] + (r.p[c] - s.p[c]) * wLegs; o.s[c] = sk.socket[c]; }
     for (let c = 0; c < 2; c++) o.c[c] = s.c[c] + (r.c[c] - s.c[c]) * wLegs;
     fkOf(sk, o, m.fk);
-    if (wTop < wLegs - 1e-3) {
+    const other = m.it.p !== F.play.qb;
+    if (other && wTop < wLegs - 1e-3) seatChest(m, qs(Q(m.srcFk, 4), Q(m.runFk, 4), wTop), Math.min(1, (wLegs - wTop) / 0.2));
+    else if (wTop < wLegs - 1e-3) {
       // The chest keeps facing as the bridge has it, whatever the hips do.
       const q4 = qs(Q(m.srcFk, 4), Q(m.runFk, 4), wTop), d = qm(q4, qi(Q(m.fk, 4)));
       for (const [b, sh] of [[2, 0.4], [3, 0.6], [4, 1]]) {
@@ -189,6 +192,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         setLeg(sk, o, m.fk, i, t, pole, qs(Q(m.srcFk, S.foot), Q(m.runFk, S.foot), wLegs), qs(Q(m.srcFk, S.toe), Q(m.runFk, S.toe), wLegs), 0.015);
       }
     }
+    if (other) settleHips(m, wTop < wLegs - 1e-3);
   }
 
   // Carries the right hand round the outside of the shoulder between the
@@ -291,7 +295,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
 
     let B0 = null;
     if (wL < 1 || wT < 1 || wA > 0) {
-      B0 = bridge(sk, m.src, it.J, m.frame, m.memo, { about: [I.x + m.about[0], I.y + m.about[1]], down: m.low, eyes: old ? { sh: reachIn(m, old, it.J, dt, cut), ...eyes } : null });
+      B0 = bridge(sk, m.src, it.J, m.frame, m.memo, { about: [I.x + m.about[0], I.y + m.about[1]], down: m.low, leanOnly: it.p !== F.play.qb, eyes: old ? { sh: reachIn(m, old, it.J, dt, cut), ...eyes } : null });
       m.srcFk.gq.set(B0.fk.gq); m.srcFk.gp.set(B0.fk.gp);
     }
     if (m.anim) {
@@ -348,6 +352,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   function takeContact() {
     let out = null;
     if (slot) try { out = slot.update(view); } catch (err) { fail(err); }
+    ground.clear();
     if (out) {
       try { take(out); if (F.loose) groundOf(out); return; } catch (err) {
         fail(err);
@@ -566,7 +571,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     // While the game clock, or the tape, stands still the same moment is
     // shown, even if the source figures underneath still settle.
     const same = (f.eyes ?? null) + "|" + scale + "|" + (f.ballScale || scale) + "|" + d.list.length + "|" + d.play.phase;
-    if (held && !dt && !d.cut && !d.shift && same === held.on && held.of === f.state.offense && d.list.every((it, i) => it.p.id === held.list[i].p.id && (!d.loose || Math.abs(it.x - held.list[i].x) + Math.abs(it.y - held.list[i].y) < 0.01))) return Object.assign(d, { men: list, info });
+    if (held && !dt && !d.cut && !d.shift && same === held.on && held.of === f.state.offense && d.list.every((it, i) => it.p.id === held.list[i].p.id && (!d.loose || Math.abs(it.x - held.list[i].x) + Math.abs(it.y - held.list[i].y) < 0.01))) {
+      // Bystanders must go on seeing the bodies where they are drawn.
+      if (ground.size) driver.lie(ground);
+      return Object.assign(d, { men: list, info });
+    }
     held = { on: same, of: f.state.offense, list: d.list };
     tick++;
     F.loose = d.loose;
@@ -593,6 +602,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       let m = men.get(it.p.id);
       if (!m || m.sk !== b.sk || Math.abs(m.frame.k - k) > 1e-4) m = make(it, k, b);
       m.old = it === eyeMan ? old : null;
+      // Back in view: nothing from before he left carries over.
+      if (m.tick < tick - 1) m.fresh = true;
       step(m, it, dt, d.cut, m.old);
       list.push(m);
     }

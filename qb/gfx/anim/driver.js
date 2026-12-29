@@ -5,6 +5,7 @@ import { seen, memoryFade } from "../../js/sim/vision.js";
 import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
+import { tapeEase } from "./ease.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
@@ -16,7 +17,7 @@ const SEEK = 0.1;
 export function createDriver(clips, theme, clear = true) {
   const aside = createClear();
   const captured = createCaptured(clips);
-  const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
+  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let drawnAt = null, wasLoose = false, seenAt = 0;
@@ -61,7 +62,7 @@ export function createDriver(clips, theme, clear = true) {
     seenAt = moment;
     ctx.playDt = playDt;
     const cut = baseCut || rewound;
-    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay });
+    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay);
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
     if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
