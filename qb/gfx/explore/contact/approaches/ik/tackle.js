@@ -338,6 +338,7 @@ export function tacklePair(spec, poses) {
       const q1 = handFrame(S, armD, norm(reject(neg(UP), armD), Tq.F));
       solveArm(PC, S, o, { at, q: slerp(st0.q, q1, hit), pole: norm(mix(st0.pole, madd(comb(Tq, 1, -0.6, 0), UP, 0.4 * fe), hit)), wrist: true }, cD, rc);
       PC.curl[0] = lerp(0.35, 0.15, fall);
+      PC.socket = hold.socket;
       finish(PC);
       // Entry poses keep their momentum briefly, then ride with the trunks.
       const pos2 = [posC, posD];

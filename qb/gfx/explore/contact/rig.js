@@ -5,7 +5,7 @@
 // player's left, +Y up, +Z forward. A Pose holds every bone's world
 // position and world rotation; toLocal() turns it into what three.js bones
 // take.
-import { add, sub, mul, norm, cross, dot, len, mix, clamp, qm, qi, qa, qrot, qbasis, qbetween, frameYX, slerp } from "./math.js";
+import { add, sub, mul, norm, cross, dot, len, mix, clamp, qm, qi, qa, qrot, qbasis, qbetween, frameYX, slerp, lerpA } from "./math.js";
 
 const SKELETON = [
   ["root", -1, [0, 0, 0]],
@@ -119,7 +119,7 @@ export function blendPose(out, a, b, t, mem) {
     la[i] = qm(qi(a.q[par]), a.q[i]); lb[i] = qm(qi(b.q[par]), b.q[i]);
   }
   const sock = mix(qrot(qi(a.q[B.hand_r]), sub(a.p[B.socket_ball], a.p[B.hand_r])), qrot(qi(b.q[B.hand_r]), sub(b.p[B.socket_ball], b.p[B.hand_r])), t);
-  out.root = mix(a.root, b.root, t); out.yaw = t < 0.5 ? a.yaw : b.yaw;
+  out.root = mix(a.root, b.root, t); out.yaw = lerpA(a.yaw, b.yaw, t);
   out.q[0] = upright(out.yaw); out.p[0] = out.root.slice();
   out.p[1] = mix(a.p[1], b.p[1], t); out.q[1] = kept(mem, 1, la[1], lb[1], t);
   for (let i = 2; i < NB; i++) {
@@ -196,7 +196,8 @@ export function finish(pose) {
     pose.q[S.fingers] = qm(pose.q[S.hand], qa(norm(cross(S.handDir, S.palm)), -0.25 + 0.9 * pose.curl[S.i]));
     pose.place(S.ball);
   }
-  pose.place(B.socket_ball); pose.q[B.socket_ball] = pose.q[B.hand_r];
+  if (pose.socket) { pose.p[B.socket_ball] = pose.at(B.hand_r, pose.socket.p); pose.q[B.socket_ball] = qm(pose.q[B.hand_r], pose.socket.q); }
+  else { pose.place(B.socket_ball); pose.q[B.socket_ball] = pose.q[B.hand_r]; }
 }
 
 // ---- three.js output. The root object sits at `root`, turned by

@@ -103,16 +103,19 @@ export function createFeet(P, { width = 0.24, stagger = 0.16, back = 0.1, turn =
         const e = Math.hypot(g[0] - f.at[0], g[1] - f.at[1]) + Math.abs(wrap(yaw - f.yaw)) * 0.15 + (i === st.last ? -0.06 : 0);
         if (e > errMax) { errMax = e; pick = i; }
       });
-      if (pick >= 0 && errMax > th) { const f = feet[pick]; f.from = f.at; f.fy = f.yaw; f.t = 0; f.dur = d0; st.last = pick; }
+      const idle = feet[st.last === 0 ? 1 : 0], chop = !moving && cfg.chop && errMax <= th && idle.idle > cfg.chop;
+      if (chop) { pick = idle.S.i; errMax = th; }
+      if (pick >= 0 && errMax >= th && errMax > 0) { feet[pick].amp = chop ? 0.7 : 1; const f = feet[pick]; f.from = f.at; f.fy = f.yaw; f.t = 0; f.dur = d0; st.last = pick; }
     }
     return feet.map((f) => {
+      f.idle = f.t < 1 ? 0 : (f.idle || 0) + DT;
       let g = f.at, z = 0, pitch = 0;
       if (f.t < 1) {
         f.t = Math.min(1, f.t + DT / f.dur);
         f.to = add(f.from, clampLen(sub(home(f, madd(ahead, [vel[0], vel[1], 0], -d0 * f.t), yaw), f.from), f.dur * 3.2));
         const e = smooth(f.t), arc = Math.sin(Math.PI * f.t) ** 2;
         g = mix(f.from, f.to, e);
-        z = arc * (cfg.lift ?? lift);
+        z = arc * (cfg.lift ?? lift) * f.amp;
         pitch = 0.3 * arc;
         f.yaw = lerpA(f.fy, yaw + f.S.sg * turn, e);
         if (f.t >= 1) { f.at = f.to; z = 0; }
@@ -158,6 +161,7 @@ export function holdOf(clips, name) {
   const P = clipPose(new Pose("receiver"), clips[name] || clips.ready, 0.1, [0, 0, 0], 0);
   const ic = qi(P.q[4]), f = readFig(P), loc = (v) => mul(qrot(ic, sub(v, P.p[4])), 1 / P.k);
   return (m[name] = {
+    socket: f.socket,
     hands: SIDES.map((S, i) => ({ at: loc(P.p[S.hand]), q: qm(ic, P.q[S.hand]), pole: qrot(ic, f.hands[i].pole) })),
   });
 }

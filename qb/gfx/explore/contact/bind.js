@@ -1,12 +1,13 @@
 // Dresses three.js bones with a Pose.
 //
+// `body` is anything with { root, bones }, such as the renderer's men.
 // `root` is a Group in the z-up world holding a child turned +PI/2 about x,
 // which holds the bones (the same layout as the render prototype).
-import { B, NB, toLocal } from "./rig.js";
+import { B, NB, Pose, BUILDS, toLocal, fromLocal } from "./rig.js";
 
-// Merges a parsed model's primitives into one or two skinned geometries.
+// Merges a parsed model's primitives into a few skinned meshes.
 export function createBody(THREE, model, build, { colors = {}, material, shadowLayer = 1 } = {}) {
-  const mat = material || ((p, tag) => new THREE.MeshStandardMaterial(p));
+  const mat = material || ((p) => new THREE.MeshStandardMaterial(p));
   const root = new THREE.Group(), inner = new THREE.Group();
   inner.rotation.x = Math.PI / 2; root.add(inner);
   const bones = model.bones.map((b) => { const o = new THREE.Bone(); o.name = b.name; o.position.fromArray(b.at); return o; });
@@ -66,6 +67,12 @@ export function apply(body, pose) {
   body.bones[1].position.fromArray(L.pelvis);
   body.bones[B.socket_ball].position.fromArray(L.socket);
   body.root.updateMatrixWorld(true);
+}
+
+// Reads the pose a body is showing, to blend in from or out to.
+export function readPose(body, build = body.build || body.name, out = new Pose(build, body.root.scale.x / BUILDS[build].scale)) {
+  const rot = body.bones.map((b) => b.quaternion.toArray());
+  return fromLocal(out, { rot, pelvis: body.bones[1].position.toArray(), socket: body.bones[B.socket_ball].position.toArray() }, body.root.position.toArray(), body.root.rotation.z - Math.PI / 2);
 }
 
 export const KITS = {

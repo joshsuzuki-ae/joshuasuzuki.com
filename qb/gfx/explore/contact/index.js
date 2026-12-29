@@ -2,9 +2,10 @@
 //
 //   const c = createContact(approach, { kind: "block" | "tackle" | "sack",
 //     builds: ["lineman", "lineman"], seed, clips, a, b, enter: [poseA, poseB] });
-//   c.update(dt, a, b);          // a, b: { x, y, vx, vy, yaw } from the simulation
+//   // a, b: { x, y, vx, vy, yaw } from the simulation
 //   c.end("shed" | "release");   // blocks only
-//   c.poses[0], c.poses[1]       // world poses; apply(c.poses[0], rig) dresses bones
+//   const [pa, pb] = c.update(dt, a, b, exitPoses); // exit poses only matter after end()
+//   apply(body, pa);             // bind.js; any { root, bones } in the renderer's layout
 //
 // `a` is the blocker or ball carrier, `b` the defender or tackler. The
 // solver advances in fixed 1/60 s steps whatever the frame rate, so the

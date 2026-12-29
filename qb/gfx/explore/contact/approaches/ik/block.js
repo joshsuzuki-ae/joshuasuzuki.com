@@ -13,7 +13,7 @@ export function blockPair(spec, poses) {
   const big = (GIRTH[poses[0].build].front * poses[0].k + GIRTH[poses[1].build].front * poses[1].k);
 
   const men = poses.map((P, k) => ({
-    P, k, feet: createFeet(P, { width: P.build === "lineman" ? 0.29 : 0.26, stagger: 0.14, back: 0.14, lead, dur: 0.22, lift: 0.07, thresh: 0.17 }),
+    P, k, feet: createFeet(P, { width: P.build === "lineman" ? 0.29 : 0.26, stagger: 0.14, back: 0.14, lead, dur: 0.22, lift: 0.115, thresh: 0.14 }),
     pitch: osc(0.7), roll: osc(), twist: osc(), rise: osc(), drop: osc(),
     hands: [0, 1].map(() => ({ h: osc(1.5), a: osc(0.6), flare: osc(0.4), away: osc(0.0), up: osc(0), goal: { h: 0, a: 0, out: 0 }, move: null })),
     yaw: osc(), next: 0.25 + 0.2 * k, r: limbR(P, SIDES[0]), aside: oscV(),
@@ -51,13 +51,14 @@ export function blockPair(spec, poses) {
       const w = men[winner], l = men[1 - winner];
       w.rise.v -= 0.5; l.rise.v += 0.8; l.pitch.v -= 3.5; w.pitch.v += 2;
       w.twist.v += (R() - 0.5) * 5; l.twist.v += (R() - 0.5) * 4;
-      // Both hands re-punch with the surge sometimes.
-      for (const h of w.hands) if (!h.move && R() < 0.6) h.move = { type: "punch", t: 0, d: 0.28 };
+      // One hand strikes again with the surge.
+      const j = R() < 0.5 ? 0 : 1;
+      if (!w.hands[0].move && !w.hands[1].move) w.hands[j].move = { type: "punch", t: 0, d: 0.28 };
     }
     for (const m of men) if (t >= m.next) {
-      m.next = t + 0.4 + R() * 0.6;
+      m.next = t + 0.3 + R() * 0.3;
       const i = R() < 0.5 ? 0 : 1, h = m.hands[i], ln = lane(m.k, i), r = R();
-      if (h.move) continue;
+      if (h.move || m.hands[1 - i].move) continue;
       const type = r < 0.45 ? "punch" : lanes[ln] === m.k ? (r < 0.75 ? "punch" : "chop") : (r < 0.8 ? "swim" : "club");
       h.move = { type, t: 0, d: type === "punch" ? 0.28 : 0.45, ln, swaps: type !== "punch", was: lanes[ln] !== m.k };
       const o = men[1 - m.k].hands[1 - i];
@@ -112,15 +113,15 @@ export function blockPair(spec, poses) {
         } else m.yaw.x = yaw0;
         if (out) { const g2 = m.yaw.x + clamp(wrap(yawG - m.yaw.x), -0.9, 0.9); drive(m.yaw, g2, 9); }
         const yaw = m.yaw.x, f = dir(yaw), l = dir(yaw + Math.PI / 2);
-        let pitchG = (m.k ? 0.76 : 0.7) + 0.18 * adv, riseG = -0.03 * Math.max(0, adv) + 0.03 * Math.max(0, -adv);
-        let twG = torque.x * s * 0.4 + torque.x * 0.6 + 0.06 * Math.sin(t * 5 + k * 2);
+        let pitchG = (m.k ? 0.76 : 0.7) + 0.18 * adv + 0.08 * s * Math.sin(t * 5.5 + lead), riseG = -0.03 * Math.max(0, adv) + 0.03 * Math.max(0, -adv);
+        let twG = torque.x * s * 0.4 + torque.x * 0.6 + 0.1 * Math.sin(t * 5 + k * 2);
         if (out) {
           if (out === "shed") { if (k) { pitchG = 0.5; twG = -shedSide * 0.7 * (1 - ramp(ot, 0.4, 0.8)); riseG = -0.04; } else { pitchG = 0.95 - 0.4 * ramp(ot, 0.2, 0.6); twG = -shedSide * 0.4; riseG = -0.06; } }
           else { pitchG = 0.3; twG = 0; riseG = 0.08; }
         }
         const side = sway.x * s * 1.2 + clamp(-(evel.x[0] * l[0] + evel.x[1] * l[1]) * 0.1, -0.15, 0.15);
         const pitch = drive(m.pitch, pitchG, 12, 0.7), rise = drive(m.rise, riseG, 12, 0.6), tw = drive(m.twist, twG, 12, 0.8), roll = drive(m.roll, side - lead * 0.06, 10, 0.8);
-        const bob = 0.012 * Math.sin(t * 13 + k * 1.7) * clamp(Math.abs(go) + 0.3, 0, 1.5);
+        const bob = 0.02 * Math.sin(t * 13 + k * 1.7) * clamp(Math.abs(go) + 0.3, 0, 1.5);
         const hz = ((P.build === "lineman" ? 0.84 : 0.83) + rise + bob) * P.k;
         // The contact point stays put: leaning further pulls the hips back.
         let pelvis = madd([base[0], base[1], hz], f, -Math.sin(pitch) * 0.52 * P.k + 0.1);
@@ -128,7 +129,7 @@ export function blockPair(spec, poses) {
         pelvis = add(pelvis, m.aside.x);
         const v2 = out ? clampLen([inp[k].vx, inp[k].vy, 0], 4) : mid.v.slice();
         if (first) m.feet.init(spec.enter && spec.enter[k], pelvis, yaw);
-        const feet = m.feet.update(pelvis, v2, yaw, { cfg: { back: 0.12 + 0.16 * Math.max(0, adv), stagger: 0.16, heel: 0.15 * Math.max(0, adv), dur: adv > 0 ? 0.19 : 0.21, drag: 0.75 }, urgency: 0.75 });
+        const feet = m.feet.update(pelvis, v2, yaw, { cfg: { back: 0.12 + 0.16 * Math.max(0, adv), stagger: 0.16, heel: 0.15 * Math.max(0, adv), dur: adv > 0 ? 0.19 : 0.21, drag: 0.85, chop: out ? 0 : 0.42 }, urgency: 0.75 });
         for (const [i, ft] of feet.entries()) { ft.pole = norm(add(add(f, mul(l, 0.45 * SIDES[i].sg)), [0, 0, 0.1])); ft.soft = 0.06; }
         const lookAt = [inp[1 - k].x - pelvis[0], inp[1 - k].y - pelvis[1], 0.35];
         const hip = tipped(yaw, pitch * 0.55, roll * 0.5, -lead * 0.12 + tw * 0.4), chest = tipped(yaw, pitch, roll + lead * 0.05, tw);
@@ -197,7 +198,7 @@ export function blockPair(spec, poses) {
       const mv = h.move; mv.t += DT;
       const u = clamp(mv.t / mv.d, 0, 1), bell = Math.sin(Math.PI * u) ** 2;
       const was = mv.was ?? (mv.was = lanes[lane(m.k, i)] !== m.k);
-      if (mv.type === "punch") { away = 0.14 * bell; lift = (was ? 0.04 : -0.04) * bell; if (u >= 1) o.pitch.v -= 1.2; }
+      if (mv.type === "punch") { away = (was ? 0.18 : 0.24) * bell; lift = (was ? 0.06 : -0.06) * bell; wide = (was ? 0.06 : 0) * bell; if (u >= 1) o.pitch.v -= 1.2; }
       else if (mv.type === "slip") { wide = (was ? 0.06 : -0.04) * bell; lift = (was ? -0.04 : -0.13) * bell; away = 0.06 * bell; }
       else if (mv.swaps) {
         if (!mv.swapped && u > 0.3) { mv.swapped = true; lanes[mv.ln] = mv.type === "chop" ? 1 - m.k : m.k; arrange(mv.ln); }
@@ -208,12 +209,14 @@ export function blockPair(spec, poses) {
       if (u >= 1) h.move = null;
     }
     const hh = drive(h.h, h.goal.h, 12), aa = drive(h.a, h.goal.a, 12), fl = drive(h.flare, h.goal.out, 11);
-    const aw = Math.max(0, drive(h.away, away, 28)), w = drive(h.w || (h.w = osc()), wide, 15), l = drive(h.up, lift, 15);
+    const aw = Math.max(0, drive(h.away, away, 34)), w = drive(h.w || (h.w = osc()), wide, 15), l = drive(h.up, lift, 15);
     // Inside: low on his chest. Outside: over his shoulder.
     const chest = onTrunk(o.P, 1.44 + hh, -S.sg * (0.45 + aa * 3), 0.035);
     const R0 = o.r.uarm * o.P.k;
     const over = madd(madd(madd(o.P.p[oS.arm.a], lat, R0 * 0.9 + aa * 0.5), UP, R0 * 1.1 + thick * 0.4 + hh * 0.5), fwd, 0.02);
-    let at = mix(chest.p, over, fl);
+    // Grips wander between strikes.
+    const ph = t * 4.2 + i * 2.7 + m.k * 1.3;
+    let at = madd(madd(mix(chest.p, over, fl), UP, 0.055 * Math.sin(ph * 1.3)), lat, 0.04 * Math.sin(ph + 1));
     at = madd(madd(madd(at, lat, w + 0.14 * Math.sin(Math.PI * sat(fl))), UP, l), fwd, -aw);
     if (!out) h.lastAt = sub(at, m.P.p[4]);
     else if (h.lastAt) at = mix(at, add(m.P.p[4], h.lastAt), ramp(ot, 0, 0.12) * 0.7);
