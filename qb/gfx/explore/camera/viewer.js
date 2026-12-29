@@ -41,20 +41,23 @@ export async function startViewer(makeWorld, { extra = {} } = {}) {
   let play = playOf(q.get("play")), day = await dayOf(play.date);
   let cam = q.get("cam") || "director", custom = null;
   let vision = q.has("vision"), paused = false;
-  let d, rig, interp, rp, clock = 0, now = 0, acc = 0, deadFor = 0, cut = true, mem, pose, info = {};
+  let d, rig, interp, rp, clock = 0, now = 0, acc = 0, deadFor = 0, cut = true, mem, pose, info = {}, baked = 1;
   const first = createDriver(day, play);
   const themeOf = (g) => resolveTheme({ playbook: g.book, seedKey: g.game.seedKey, weather: g.game.weather, road: g.game.road });
   let theme = themeOf(first);
   const isReplay = () => cam.startsWith("replay") || cam.startsWith("shot");
 
-  function restart() {
-    d = createDriver(day, play);
+  function restart(keep) {
+    // A replay reuses the play just watched, as a game would.
+    if (!(keep === true && isReplay())) d = createDriver(day, play);
+    else if (rp) d.show(d.frames.length - 1);
     theme = themeOf(d);
     interp = createInterpolator();
     clock = acc = deadFor = 0; cut = true; mem = new Map(); rp = null;
     if (isReplay()) {
       d.run();
       const [kind, arg] = cam.split(":");
+      baked = innerWidth / innerHeight;
       rp = createReplay(d.state, d.frames, { aspect: innerWidth / innerHeight, ...(kind === "shot" ? { force: arg } : { style: arg || "directed" }) });
     } else rig = makeRig(custom || cam);
   }
@@ -127,6 +130,7 @@ export async function startViewer(makeWorld, { extra = {} } = {}) {
       for (let i = 0; i < n; i++) frame(dt, !(all || i === n - 1));
       return { ...info, pose: [pose.x, pose.y, pose.z, pose.lx, pose.ly, pose.lz, pose.fov].map((v) => +v.toFixed(2)) };
     },
+    again() { cam = "replay"; restart(true); return this.replay(); },
     jump(t) { clock = t; cut = true; return this.run(1, 0); },
     image: (k = 0.92) => canvas.toDataURL("image/jpeg", k),
   };
@@ -143,8 +147,8 @@ export async function startViewer(makeWorld, { extra = {} } = {}) {
     let live = isReplay() ? "director" : cam;
     const sync = () => { C.value = cam; $('[data-act="pause"]').setAttribute("aria-pressed", paused); $('[data-act="vision"]').setAttribute("aria-pressed", vision); $('[data-act="replay"]').setAttribute("aria-pressed", isReplay()); };
     P.onchange = async () => { play = PLAYS[P.value]; day = await dayOf(play.date); restart(); };
-    C.onchange = () => { cam = C.value; if (!isReplay()) live = cam; restart(); sync(); };
-    const acts = { restart, pause: () => (paused = !paused), vision: () => (vision = !vision), replay: () => { cam = isReplay() ? live : "replay"; restart(); } };
+    C.onchange = () => { cam = C.value; if (!isReplay()) live = cam; restart(true); sync(); };
+    const acts = { restart, pause: () => (paused = !paused), vision: () => (vision = !vision), replay: () => { cam = isReplay() ? live : "replay"; restart(true); } };
     ui.onclick = (e) => { const a = e.target.dataset.act; if (a) { acts[a](); e.target.blur(); sync(); } };
     addEventListener("keydown", (e) => { const a = { Space: "pause", KeyR: "restart", KeyI: "replay", KeyV: "vision" }[e.code]; if (a) { e.preventDefault(); acts[a](); sync(); } });
     ui.hidden = chip.hidden = false;
@@ -156,9 +160,10 @@ export async function startViewer(makeWorld, { extra = {} } = {}) {
       requestAnimationFrame(loop);
       const dt = paused ? 0 : Math.min(0.1, Math.max(0, t - prev) / 1000);
       prev = t;
+      if (rp && Math.abs(innerWidth / innerHeight - baked) > 0.05) { const keep = clock; restart(true); clock = keep; cut = true; }
       const i = frame(dt);
       over = i.done || i.deadFor > 2.5 ? over + dt : 0;
-      if (over > 1) { over = 0; restart(); }
+      if (over > 1) { over = 0; restart(true); }
     };
     requestAnimationFrame(loop);
   }

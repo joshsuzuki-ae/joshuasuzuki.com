@@ -1,7 +1,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: #eee; font: 14px/1.3 system-ui, sans-serif; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; }
-nav { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px; border-radius: 10px; background: rgba(10, 12, 16, 0.7); max-width: calc(100vw - 24px); width: max-content; }
+nav { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px; border-radius: 10px; background: rgba(10, 12, 16, 0.7); max-width: calc(100vw - 36px); width: max-content; }
 button, select { font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 7px 11px; background: #262a31; cursor: pointer; }
 button[aria-pressed="true"] { background: #f2f2ee; color: #111; }
 .chip { position: fixed; left: 18px; top: 16px; margin: 0; padding: 6px 10px; border-left: 3px solid #e8b923; background: rgba(10, 12, 16, 0.65); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
