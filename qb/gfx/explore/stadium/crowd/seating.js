@@ -22,7 +22,8 @@ function cloth(c, fade, k, warm) {
   return [o[0] * k * (1 + warm), o[1] * k * (1 + warm * 0.8), o[2] * k * (1 - warm)].map((v) => Math.min(0.8, Math.max(0.012, v)));
 }
 
-export function palette(theme = {}) {
+export function palette(t) {
+  const theme = t || {};
   const side = (t, d) => [lin((t && t.primary) || d[0]), lin((t && (t.secondary || t.accent)) || d[1])];
   return { home: side(theme.home, ["#8a1c24", "#c8a040"]), away: side(theme.away, ["#1f3f7a", "#b0b0b0"]) };
 }

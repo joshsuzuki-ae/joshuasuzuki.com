@@ -23,6 +23,8 @@ export const DEFAULTS = {
 };
 
 const CELL = 12;
+// A fan already in 3D keeps its body a little longer, so nobody flickers on the edge.
+const HOLD = 0.05;
 
 export function createCrowd({ light, seats, theme, density = 0.93, loaded, options = {} }) {
   const o = { ...DEFAULTS, ...options };
@@ -114,7 +116,7 @@ export function createCrowd({ light, seats, theme, density = 0.93, loaded, optio
 
   const fr = new THREE.Frustum(), M = new THREE.Matrix4(), eye = new THREE.Vector3(), sph = new THREE.Sphere(new THREE.Vector3(), 1.5);
   const stats = { cards: 0, near: [], triangles: 0, calls: 0, ms: 0 };
-  const vis = [], cand = [];
+  const vis = [], cand = [], held = new Uint8Array(n);
   const size = new THREE.Vector4();
   function select(camera) {
     const t0 = performance.now();
@@ -124,7 +126,7 @@ export function createCrowd({ light, seats, theme, density = 0.93, loaded, optio
     eye.setFromMatrixPosition(camera.matrixWorld);
     const zoom = camera.projectionMatrix.elements[5] * 500; // ~pixels per yard at one yard on a 1000 px tall view
     const minPx = nearB.length ? nearB[nearB.length - 1].at : Infinity;
-    const reach = zoom / (minPx * 0.999);
+    const reach = zoom / (minPx * (1 - HOLD));
     vis.length = 0; cand.length = 0;
     for (const c of cells) {
       c.d = c.sph.center.distanceTo(eye);
@@ -136,7 +138,8 @@ export function createCrowd({ light, seats, theme, density = 0.93, loaded, optio
       const close = c.d - c.sph.radius < reach;
       for (let i = c.a; i < c.b; i++) {
         if (close) {
-          const p = people[i], d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z + 1 - eye.z), px = zoom / Math.max(d, 0.5);
+          const p = people[i], d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z + 1 - eye.z), px = (zoom / Math.max(d, 0.5)) * (held[i] && !o.fade ? 1 + HOLD : 1);
+          held[i] = 0;
           if (px > minPx) { sph.center.set(p.x, p.y, p.z + 1.1); if (fr.intersectsSphere(sph)) cand.push({ i, px }); continue; }
         }
         A[k++] = i; A[k++] = 1;
@@ -156,13 +159,13 @@ export function createCrowd({ light, seats, theme, density = 0.93, loaded, optio
         for (let i = 0; i < cap && at < cand.length; i++, at++) {
           const c = cand[at], f = FADE > 0 ? Math.min(1, (c.px - edge) / (edge * FADE)) : 1;
           if (f <= 0.02) { A[k++] = c.i; A[k++] = 1; continue; }
-          b.attr.array[counts[j] * 2] = c.i; b.attr.array[counts[j] * 2 + 1] = f; counts[j]++;
+          held[c.i] = 1; b.attr.array[counts[j] * 2] = c.i; b.attr.array[counts[j] * 2 + 1] = f; counts[j]++;
           left -= b.tris;
           if (f < 1) { A[k++] = c.i; A[k++] = 1 - f; }
         }
       } else {
         for (let i = 0; i < cap && at < cand.length && cand[at].px >= nearB[j].at; i++, at++) {
-          b.attr.array[counts[j] * 2] = cand[at].i; b.attr.array[counts[j] * 2 + 1] = 1; counts[j]++;
+          held[cand[at].i] = 1; b.attr.array[counts[j] * 2] = cand[at].i; b.attr.array[counts[j] * 2 + 1] = 1; counts[j]++;
           left -= b.tris;
         }
       }

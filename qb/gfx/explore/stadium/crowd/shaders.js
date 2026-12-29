@@ -158,7 +158,7 @@ out vec2 vWarp; flat out vec4 vPull;
 void main(){
   vec2 iFan = listAt();
   Fan F = fanAt(int(iFan.x));
-  float hip = tPoseF(F.pose * 4).z;
+  float hip = tPoseF(F.pose * 8).z;
   float km = keyMix(F);
   int pose = ${meta.flip && mode === "flip" ? "km > 0.5 ? F.pose2 : F.pose" : "F.pose"};
   vec3 piv = F.pos + vec3(0.0, 0.0, uPivot * F.scale);
