@@ -154,20 +154,19 @@ vec3 grass;
   // Layers read with boosted contrast are filtered a little wider, or the
   // boost would bring shimmer with it.
   vec3 cc = textureGrad(tCan, m2 * CT * 0.32, gx.yx * CT * 0.38, gy.yx * CT * 0.38).rgb - CM;
-  jit = cc.rg * 0.1;
-  float mid = cc.g * 2.0 * mix(0.6, 2.0, midK);
-  // Clumps of shoots with a lit and a shaded side, at two sizes.
-  if (hiQ) {
-    const float K1 = 0.6, K2 = 0.17;
+  jit = cc.rg * 0.04 * (0.5 + midK);
+  bool top = uQ.z > 1.5;
+  float mid = cc.g * 2.0 * mix(0.6, top ? 2.2 : 2.6, midK);
+  // Clumps of shoots with a lit and a shaded side.
+  if (top) {
+    const float K1 = 0.4;
     vec3 k1 = (textureGrad(tClump, (gp + off) * K1, gx * K1, gy * K1).rgb - 0.5) * 5.88;
-    vec3 k2 = (textureGrad(tClump, ROT2 * gp * K2 + 0.21, gx * K2, gy * K2).rgb - 0.5) * 5.88;
-    vec2 slope = k1.gb + (k2.gb * ROT2) * 0.8;
-    mid += k1.r * (0.05 + 0.06 * midK) + k2.r * (0.03 + 0.05 * midK);
-    clump = 1.0 - (0.06 + 0.06 * midK) * dot(slope, uSunW.xy);
+    mid += k1.r * (0.05 + 0.08 * midK);
+    clump = 1.0 - (0.06 + 0.08 * midK) * dot(k1.gb, uSunW.xy);
     jit += k1.gb * 0.004;
   }
   mid = clamp(mid, -0.5, 0.6);
-  float ck = 0.8 + 0.5 * smoothstep(0.0015, 0.01, px);
+  float ck = 0.75 + 0.5 * smoothstep(0.0015, 0.01, px);
   grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
   grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
 #endif
@@ -187,7 +186,7 @@ nrm -= g.lean * 0.1;
 if (g.divot > 0.005) {
   // Bare soil shows first between the blades, then swallows them.
   float bare = saturate(g.divot * 1.25 - (hv - CM.x) * 1.6 * nearK - (grain - 1.0) * 0.4);
-  float d2 = hiQ ? textureGrad(tWear, ROT * (gp + uSunW.xy * 0.018) * WS, gx * WS, gy * WS).r : g.d0;
+  float d2 = hiQ && uQ.z > 1.5 ? textureGrad(tWear, ROT * (gp + uSunW.xy * 0.018) * WS, gx * WS, gy * WS).r : g.d0;
   float rim = clamp((g.d0 - d2) * 3.0, -1.0, 1.0);
   vec3 soil = textureGrad(tSoil, cp * 0.8, gx * 0.8, gy * 0.8).rgb * vec3(1.35, 1.2, 1.1) * (1.0 + 0.45 * rim) * mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK);
   grass = mix(grass, soil, bare);
@@ -196,9 +195,9 @@ if (g.divot > 0.005) {
 }
 float edgeK = 1.0 - smoothstep(0.012, 0.035, px);
 float jitK = 0.7 * (1.0 - smoothstep(0.015, 0.045, px));
-vec2 pp = cp + (root * 0.8 + (cn.rg - CM.xy) * 0.02) * edgeK + jit * jitK;
-float cov = mix(0.92, 0.62 + 0.38 * smoothstep(0.3, 0.7, hv), nearK);
-float pshade = clamp(1.0 + (grain - 1.0) * 0.8 + (hv - CM.x) * 0.4 * nearK, 0.5, 1.2);
+vec2 pp = cp + (root * 0.6 + (cn.rg - CM.xy) * 0.01) * edgeK + jit * jitK;
+float cov = mix(0.92, 0.72 + 0.28 * smoothstep(0.25, 0.65, hv), nearK);
+float pshade = clamp(1.0 + (grain - 1.0) * (0.8 - 0.35 * nearK) + (hv - CM.x) * 0.3 * nearK, 0.5, 1.2);
 float painted;
 vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.009)), nearK, cov, pshade, painted);
 

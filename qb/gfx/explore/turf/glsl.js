@@ -70,7 +70,7 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   float tram = saturate((wr.b - 0.1) * (1.2 * traffic) + live * 0.8);
   float hue = saturate(0.45 + (fld.b - 0.5) * 1.6 + b.g * 0.16 + a.g * 0.12);
   vec3 base = mix(vec3(0.028, 0.094, 0.026), vec3(0.044, 0.108, 0.025), hue);
-  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.1 + 0.08 * farK) + b.r * (0.07 + 0.09 * farK));
+  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.1 + 0.08 * farK) + b.r * (0.09 + 0.1 * farK));
   g.col = mix(base, vec3(0.080, 0.088, 0.036) * (1.0 + a.r * 0.12), g.wear * 0.8);
   // Mowing. Bands run across the field every five yards. The lie is turned
   // partly downfield so that the stripes read from behind the quarterback

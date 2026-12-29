@@ -18,15 +18,15 @@ export { FONT } from "./marks.js";
 export const TECHNIQUES = {
   scan: ["scan"], flat: ["flat"], pom: ["pom"], volume: ["volume"],
   shell: ["flat", "shell"], blades: ["flat", "blades"], cards: ["flat", "cards"],
-  hybrid: ["flat", "cards+blades", 0.5], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards+blades", 0.5],
+  hybrid: ["flat", "cards+blades", 0.6], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards+blades", 0.6],
 };
 const DEFAULT = "hybrid";
 
 // Tiers by the share world.js passes: 1, 0.6, 0. They differ only in
 // uniforms and instance counts, so a change compiles nothing.
 export const TIERS = {
-  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 0.9 },
-  medium: { steps: 5, reach: 7, detail: 1, grad: 1.3, near: 0.35 },
+  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 1 },
+  medium: { steps: 5, reach: 7, detail: 1, grad: 1.3, near: 0.45 },
   low: { steps: 0, reach: 0, detail: 0, grad: 1.6, near: 0 },
 };
 

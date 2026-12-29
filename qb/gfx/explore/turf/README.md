@@ -16,7 +16,7 @@ Extras: `turf.ready` resolves once the textures are in (the field draws in flat 
 
 - One opaque ground shader (`glsl.js`, `ground.js`) with its own canopy lighting. It keeps the prototype's shadow maps, haze and vision cone. `turf.js` swaps out three's lighting block through `editLast`, so it depends on the marker strings in `lighting.js`.
 - A canopy baked offline from virtual blades. Each texel stores the offset back to its blade's root, so paint follows whole blades.
-- Upright cards of tufts mixed with single curved blades within 10 yards of a camera lower than 6 yards (`near.js`).
+- Upright cards of tufts mixed with single curved blades within 8 yards of a camera lower than about 5.5 yards (`near.js`).
 - Contact shade from the rigs' `foot_*` and `ball_*` bones, falling back to the joints in `list`. (`contact.js`).
 
 ## Pages
