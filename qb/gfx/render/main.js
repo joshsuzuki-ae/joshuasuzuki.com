@@ -2,7 +2,7 @@
 // replay after notable plays.
 //   play=pass|tackle|sack|deep|pick   cam=game|eyes   renderer=old
 //   wear=lush|light|worn|<0..1.5>   quality=0..2   ui=0   stats   vision
-//   loop (repeat one snap without replays)
+//   loop (repeat one snap without replays)   replay (open on the replay)
 //   manual (frames advance only through window.gfx)
 import { DT } from "../../js/sim/engine.js";
 import { KNOBS } from "../../js/sim/knobs.js";
@@ -276,6 +276,12 @@ window.gfx = {
   fixed(a) { fixed = a; },
   image: (type = "image/jpeg", k = 0.92) => canvas.toDataURL(type, k),
 };
+if (q.has("replay")) {
+  // Lets the frame benchmark time a replay when this page is served
+  // under another file name.
+  window.benchHooks = { ready: true, start: () => gfx.replay(), phase: () => (rp && !at?.done ? "live" : "dead"), stats: () => world.stats() };
+  gfx.replay();
+}
 
 if (!manual) {
   ui.hidden = $("[data-credits]").hidden = q.get("ui") === "0";
