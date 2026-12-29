@@ -17,13 +17,15 @@ export function loadMeter(file) {
     // One recorded pair, fed the same way for every system: engagement is
     // the recorded span and facing is the smoothed line between the two.
     pair() {
-      M.reset();
-      let face = null;
+      let face = null, st = { men: {}, last: null, clock: 0 };
       return (J, t) => {
         const [A, B] = [J[0].pelvis, J[1].pelvis], raw = Math.atan2(B[1] - A[1], B[0] - A[0]);
         face = face === null ? raw : face + Math.atan2(Math.sin(raw - face), Math.cos(raw - face)) * 0.15;
         const list = J.map((j, k) => ({ p: { id: k ? "d" : "o", pos: k ? "DL" : "OL", side: k ? "D" : "O" }, J: j, pose: { face: face + k * Math.PI, engaged: true }, x: j.pelvis[0], y: j.pelvis[1] }));
+        // Several pairs of one snap can be in progress together.
+        Object.assign(M, st);
         M.frame({ ctx: { state: { phase: "live" }, playDt: 1 / 60 }, now: t, list });
+        st = { men: M.men, last: M.last, clock: M.clock };
       };
     },
     out() {

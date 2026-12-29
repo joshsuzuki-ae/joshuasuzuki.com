@@ -70,7 +70,10 @@ export function playbackWorks(sc, r, clips) {
     return SAME.every((k) => Math.abs((back[k] ?? 0) - (r.stats[k] ?? 0)) < 1e-6);
   } catch { return false; }
 }
+// Left out: cost is the playback's own; pops would count the cut in from the
+// harness's run-up; twist and slide hang on rough bone turns and guessed feet.
 export function mapped(sc, frames, template, clips) {
   const out = frames.filter((f) => f.inside).map((f) => ({ ...f, poses: f.skins.map((S, k) => toRig(template[k], S)) }));
-  return playback(sc, out, clips).stats;
+  const { ms, msFirst, msP95, pops, popMax, popWorst, jerk, twist, slide, ...stats } = playback(sc, out, clips).stats;
+  return stats;
 }

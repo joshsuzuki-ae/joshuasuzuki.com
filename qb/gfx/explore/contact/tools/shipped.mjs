@@ -191,7 +191,6 @@ for (const [kind, o] of Object.entries(summary)) {
   table(`== ${kind} (${n}), shared joints and capsules, whole window`, o, "neutral", [...COMMON.slice(0, 3), ["thinCore", "trunk, 85% girth", pct], ["axisMin", "closest spines cm", d0], ...COMMON.slice(3, 6), ["thinLimb", "limb, 85% girth", pct], COMMON[6], LATE, ...COMMON.slice(7), ...(fall ? FALLS : []), ...COST]);
   for (const g of games) console.log(`${g.name}: ${d2(o[g.name].msAll)} ms for all 22 men` + (fall ? "; " + Object.entries(o[g.name].status).map(([k, v]) => `${k} ${v}`).join(", ") : "") + (o[g.name].hiddenFrames ? `; ${o[g.name].hiddenFrames} frames with a man hidden` : ""));
   if (fall) table(`-- ${kind}, first ${EARLY} s (before shipped men get up)`, o, "early", [...COMMON.slice(0, 7), LATE, ...COMMON.slice(7), ...FALLS.slice(0, 5)]);
-  // Pops on played-back poses would count the cut from the harness's run-up, so they are left to the shared table.
   table(`-- ${kind}, metrics.js (Gameday joints placed on this rig)`, o, "existing", [...COMMON.filter((c) => !c[0].startsWith("pop")), ["floor", "below floor cm", d1], ...(fall ? [["down", "carrier hips at end", d0], ["downB", "tackler hips at end", d0]] : [])]);
 }
 const meterOut = {};
