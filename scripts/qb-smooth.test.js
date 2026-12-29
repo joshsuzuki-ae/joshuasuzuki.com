@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STEP, SOFTEN, angleBetween, arcAt, createAngleTrack, createFollow, createFrameClock, createInterpolator, followTo, spring } from "../qb/js/gameday/interpolate.js";
+import { STEP, SOFTEN, angleBetween, arcAt, createAngleTrack, createFollow, createFrameClock, createInterpolator, followTo, spring, createSteadyEye } from "../qb/js/gameday/interpolate.js";
 import { easePose } from "../qb/js/gameday/rigs.js";
 import { createScaler, createWatch } from "../qb/js/gameday/policy.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
@@ -127,6 +127,15 @@ test("angles sweep between steps and followers start gently", () => {
   const f = createFollow();
   for (let i = 0; i < 60; i++) followTo(f, 100, 20, STEP, 5);
   assert.ok(Math.abs(f.out.v - 5) < 0.25);
+
+  const eye = createSteadyEye();
+  eye.place(0, 0, STEP, false);
+  const first = eye.place(0.1, 0.1, STEP, true)[1];
+  assert.ok(first > 0 && first < 0.02);
+  const back = eye.place(0.1, 0.1, STEP, false)[1];
+  assert.ok(back > first && back < 0.1);
+  for (let i = 0; i < 20; i++) eye.place(0.1, 0.1, STEP, false);
+  assert.deepEqual(eye.place(0.1, 0.1, STEP, false), [0.1, 0.1]);
 
   const cam = { x: 0, y: 0, z: 10, lx: 0, ly: 20, lz: 0, fov: 40 };
   const goal = { ...cam, x: 1, lx: 1 };

@@ -582,7 +582,7 @@ export function createSteadyEye({ w = 14, most = 0.15 } = {}) {
         loose = Math.max(0, loose - dt * 6);
         const mix = before > 0 ? smoothstep(loose) / before : 0;
         followSet(x, dx + (x.out.x - dx) * mix);
-        followSet(y, dy + (y.out.y - dy) * mix);
+        followSet(y, dy + (y.out.x - dy) * mix);
       }
       out[0] = x.out.x;
       out[1] = y.out.x;
