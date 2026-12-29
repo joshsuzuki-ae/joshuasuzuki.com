@@ -564,7 +564,7 @@ test("the picture adapts for either renderer", async (t) => {
   assert.ok(p.building && p.patience === 0, "the slow-loading sheet comes on time");
   await going;
   assert.ok(p.isNew && p.levels === 3 && p.patience === 0);
-  assert.equal(p.wayOut({}, ""), null);
+  assert.equal(p.wayOut({}), null);
   p.resize(1440, 900, 2, 1);
   assert.ok(2880 * 1800 * (p.size.ratio / 2) ** 2 <= 4.21e6);
   assert.equal(made[0].rungs.at(-1), 1);
@@ -598,7 +598,7 @@ test("the picture adapts for either renderer", async (t) => {
 test("the slow-loading sheet offers today's renderer while the new one loads", async (t) => {
   quiet(t);
   const el = (text = "") => ({
-    textContent: text, kids: [], on: [],
+    textContent: text, kids: [], on: [], style: {},
     addEventListener(_, fn) { this.on.push(fn); }, setAttribute() {}, append(k) { this.kids.push(k); this.textContent += k.text; },
     click() { this.on.forEach((f) => f()); },
     after(...k) { this.added = k; }, remove() { this.gone = true; },
@@ -623,8 +623,8 @@ test("the slow-loading sheet offers today's renderer while the new one loads", a
   };
   const { p, gate, made, going } = host("new");
   await tick();
-  const s = sheet(), out = p.wayOut(s, "Setting the field…");
-  assert.ok(s.again.gone && s.copy.textContent.startsWith("Setting the field… "));
+  const s = sheet(), out = p.wayOut(s);
+  assert.ok(s.again.gone && s.copy.textContent === next.WAY_OUT.say);
   assert.deepEqual(s.again.added.map((b) => [b.textContent, b.className]), [[next.WAY_OUT.leave, "tv-slow-primary"], [next.WAY_OUT.wait, undefined]]);
   s.again.added[1].click();
   assert.ok(p.building && p.isNew && s.waited === 1, "waiting on changes nothing");

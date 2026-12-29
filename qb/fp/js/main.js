@@ -1410,7 +1410,7 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
   };
   const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
   const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
-  const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }, text) : null;
+  const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }) : null;
   openOverlay(tv.page(sheet), out ? out.go : retry, leave, null, "slow");
   onLeaveSlow = onLeave;
   (out ? out.button : again).focus({ preventScroll: true });

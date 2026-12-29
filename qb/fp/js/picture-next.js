@@ -157,12 +157,13 @@ export function createNextPicture(canvas, opts, host) {
     // While the new renderer loads, offers today's renderer on the
     // slow-loading sheet in place of Try again, which then keeps waiting.
     // Returns { button, go } for it, or null when nothing is loading.
-    wayOut({ sheet, again }, text) {
+    wayOut({ sheet, again }) {
       if (!world.building) return null;
       const wait = () => again.click();
-      const out = h("button", { class: "tv-slow-primary", type: "button", onclick: () => { world.fall("skipped", "the player chose today's renderer"); wait(); } }, WAY_OUT.leave);
-      const back = h("button", { type: "button", onclick: wait }, WAY_OUT.wait);
-      sheet.querySelector(".tv-slow-copy").textContent = `${text} ${WAY_OUT.say}`;
+      const fit = { flex: "1 1 auto", padding: "0 12px", whiteSpace: "nowrap" };
+      const out = h("button", { class: "tv-slow-primary", type: "button", style: fit, onclick: () => { world.fall("skipped", "the player chose today's renderer"); wait(); } }, WAY_OUT.leave);
+      const back = h("button", { type: "button", style: fit, onclick: wait }, WAY_OUT.wait);
+      sheet.querySelector(".tv-slow-copy").textContent = WAY_OUT.say;
       again.after(out, back);
       again.remove();
       return { button: out, go: () => out.click() };
