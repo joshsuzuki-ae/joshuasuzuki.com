@@ -79,16 +79,26 @@ vec3 tone(vec3 c){
   return clamp(O * c, 0.0, 1.0);
 }
 vec3 srgb(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+uniform float uClarity;
 vec3 glow;
+float clarity;
 // Occlusion darkens the light from the sky more than sunlit highlights.
 vec3 shown(vec2 uv, float k){
   vec3 h = texture2D(tColor, uv).rgb;
   h *= mix(k, 1.0, 0.5 * smoothstep(0.4, 1.6, h.g));
-  return tone((h * (1.0 - uBloom * 0.3) + glow) * uExposure);
+  return tone((h * clarity * (1.0 - uBloom * 0.3) + glow) * uExposure);
 }
 void main(){
   float ao = mix(1.0, texture2D(tAo, vUv).r, uAo);
   glow = uBloom > 0.0 ? texture2D(tBloom, vUv).rgb * uBloom : vec3(0.0);
+  // Local contrast: push each pixel a little away from its surroundings.
+  clarity = 1.0;
+  if (uClarity > 0.0) {
+    const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+    float here = dot(texture2D(tColor, vUv).rgb, Y) + 0.02, near = dot(glow / uBloom, Y) / 3.7 + 0.02;
+    float ev = clamp(log2(here / near), -1.5, 1.5);
+    clarity = exp2(ev * uClarity);
+  }
   vec3 c = shown(vUv, ao);
   vec3 n = shown(vUv + vec2(0, uTexel.y), ao), s = shown(vUv - vec2(0, uTexel.y), ao), e = shown(vUv + vec2(uTexel.x, 0), ao), w = shown(vUv - vec2(uTexel.x, 0), ao);
   vec3 lo = min(c, min(min(n, s), min(e, w))), hi = max(c, max(max(n, s), max(e, w)));
@@ -116,15 +126,15 @@ export function makeLut(size = 32) {
         const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         const sat = Math.max(...c) - Math.min(...c);
         const green = Math.max(0, c[1] - Math.max(c[0], c[2]));
-        const vib = 1 + 0.14 * (1 - sat) - 0.35 * green;
+        const vib = 1.04 + 0.18 * (1 - sat) - 0.5 * green;
         c = c.map((v) => l + (v - l) * vib);
-        c[0] += green * 0.12;
+        c[0] += green * 0.06;
         const sh = 1 - sm(0.0, 0.45, l), hi = sm(0.45, 1, l);
-        const split = [-0.012 * sh + 0.022 * hi, 0.002 * sh + 0.006 * hi, 0.022 * sh - 0.02 * hi];
+        const split = [-0.018 * sh + 0.03 * hi, 0.008 * hi, 0.032 * sh - 0.028 * hi];
         c = c.map((v, k) => {
           v = Math.min(1, Math.max(0, v + split[k] * sm(0, 0.08, l + 0.02)));
           const s = v * v * (3 - 2 * v);
-          return (v + (s - v) * 0.22) * 0.985 + 0.006;
+          return (v + (s - v) * 0.36) * 0.99 + 0.004;
         });
         for (let k = 0; k < 3; k++) data[i++] = Math.round(Math.min(1, Math.max(0, c[k])) * 255);
         data[i++] = 255;
@@ -154,8 +164,8 @@ export function createPipeline(renderer, opts = {}) {
   const blurP = pass(BLUR, { tSrc: null, uStep: V2() });
   const downP = pass(DOWN, { tSrc: null, uTexel: V2(), uFirst: 0 });
   const upP = pass(UP, { tSrc: null, uTexel: V2(), uGain: 1 }, { blending: THREE.AdditiveBlending, transparent: true });
-  const settings = { exposure: 0.62, bloom: 0.12, ao: 0.85, sharp: 0.6, vignette: 0.22, grade: 1, ...opts };
-  const finP = pass(FINAL, { tColor: null, tAo: null, tBloom: null, tLut: makeLut(), uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
+  const settings = { exposure: 0.62, bloom: 0.14, ao: 1, sharp: 0.7, vignette: 0.3, grade: 1, clarity: 0.16, ...opts };
+  const finP = pass(FINAL, { tColor: null, tAo: null, tBloom: null, tLut: makeLut(), uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
 
   const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, ...o });
   let W = 0, H = 0, samples = 4, useAo = true, useBloom = true;
@@ -223,6 +233,7 @@ export function createPipeline(renderer, opts = {}) {
       u.uExposure.value = settings.exposure * 1.6;
       u.uBloom.value = useBloom ? settings.bloom / 3.2 : 0;
       u.uAo.value = useAo ? settings.ao : 0;
+      u.uClarity.value = useBloom ? settings.clarity : 0;
       u.uSharp.value = settings.sharp; u.uVignette.value = settings.vignette; u.uGrade.value = settings.grade;
       draw(finP, null);
       renderer.autoClear = true;

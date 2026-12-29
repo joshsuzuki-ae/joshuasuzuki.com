@@ -151,14 +151,14 @@ float gSheen(vec2 lean, vec3 V, vec3 L){
   float graze = 0.7 + 0.3 * (1.0 - saturate(V.z * 1.6));
   float toward = dot(-V.xy, lean);
   float sunward = dot(L.xy, lean);
-  return (0.3 * toward + 0.1 * sunward) * graze;
+  return (0.34 * toward - 0.1 * sunward) * graze;
 }
 vec3 gBase(vec3 fld, vec3 mac, float mac2){
-  vec3 c = mix(vec3(0.043, 0.1, 0.026), vec3(0.064, 0.116, 0.027), smoothstep(0.25, 0.8, fld.b));
+  vec3 c = mix(vec3(0.036, 0.098, 0.03), vec3(0.052, 0.112, 0.03), smoothstep(0.25, 0.8, fld.b));
   c *= 0.88 + 0.24 * fld.g;
   c *= 0.88 + 0.24 * mac.r;
   c *= 0.93 + 0.14 * mac2;
-  return mix(c, c * vec3(1.25, 1.02, 0.9), smoothstep(0.5, 0.9, mac.b) * 0.4);
+  return mix(c, c * vec3(1.15, 1.02, 0.9), smoothstep(0.5, 0.9, mac.b) * 0.4);
 }
 float gWear(vec3 fld, vec3 mac){ return smoothstep(0.1, 0.75, fld.r * (0.22 + 0.55 * mac.b + 0.2 * (0.5 - mac.r))); }
 `;
@@ -201,9 +201,9 @@ vec3 sc = textureGrad(tGrass, cp / 2.6, dpx / 2.6, dpy / 2.6).rgb / ${v3(GRASS.m
 // A coarser read of the same scan keeps structure at playing distance.
 vec3 sc2 = textureGrad(tGrass, mat2(0.6, 0.8, -0.8, 0.6) * gp / 9.0, dpx / 9.0, dpy / 9.0).rgb / ${v3(GRASS.mean)};
 sc = mix(sc, sc2, smoothstep(10.0, 40.0, gDist) * 0.6);
-sc = mix(vec3(1.0), clamp(sc, 0.4, 1.9), 0.5);
+sc = mix(vec3(1.0), clamp(sc, 0.4, 1.9), 0.4);
 float far = smoothstep(10.0, 60.0, gDist);
-float grain = clamp(1.0 + ((cshade / ${f(GRASS.shade)}) - 1.0) * mix(1.0, 1.3, closeK), 0.5, 1.7);
+float grain = clamp(1.0 + ((cshade / ${f(GRASS.shade)}) - 1.0) * mix(0.8, 1.3, closeK), 0.5, 1.7);
 float cavity = mix(1.0, mix(0.5, 1.3, smoothstep(0.25, 0.9, cheight)), mix(0.35, 0.8, closeK)) * 1.06;
 
 vec3 grass = gBase(fld, mac0, mac1.r);
@@ -224,7 +224,7 @@ grass *= 1.0 + sheen;
 vec3 worn = textureGrad(tWorn, cp / 2.2, dpx / 2.2, dpy / 2.2).rgb / ${v3(GRASS.worn)};
 float wg = clamp(dot(worn, vec3(0.333)), 0.7, 1.5);
 float soilK = saturate(worn.r - worn.g + 0.35);
-vec3 bruised = mix(grass * vec3(1.2, 0.95, 0.85), vec3(0.09, 0.105, 0.036) * wg, 0.6);
+vec3 bruised = mix(grass * vec3(1.2, 0.95, 0.85), vec3(0.078, 0.104, 0.036) * wg, 0.6);
 vec3 soil = vec3(0.11, 0.078, 0.048) * wg;
 grass = mix(grass, bruised, smoothstep(0.0, 0.6, wear));
 grass = mix(grass, soil, smoothstep(0.6, 1.1, wear * (0.7 + 0.6 * soilK * (0.5 + mac0.r))) * 0.6);
@@ -273,7 +273,7 @@ const NORMAL = /* glsl */ `
   vec2 m0 = (gp + vec2(0.12, 0.0)) / 6.0, m1 = (gp + vec2(0.0, 0.12)) / 6.0;
   vec3 ax = textureGrad(tMacro, m0, dpx / 6.0, dpy / 6.0).rgb, ay = textureGrad(tMacro, m1, dpx / 6.0, dpy / 6.0).rgb;
   float dv = 0.2 + 1.0 * fld.r;
-  vec2 bump = vec2(mac0.r - ax.r, mac0.r - ay.r) * 1.1 + vec2(ax.g - mac0.g, ay.g - mac0.g) * dv;
+  vec2 bump = vec2(mac0.r - ax.r, mac0.r - ay.r) * 0.7 + vec2(ax.g - mac0.g, ay.g - mac0.g) * dv;
   vec2 tn = -vec2(hx, hy) * 0.6 * closeK + bump * (1.0 - 0.6 * ln) + lean * 0.12 * onField;
   normal = normalize((viewMatrix * vec4(normalize(vec3(tn, 1.0)), 0.0)).xyz);
 }
@@ -337,7 +337,7 @@ const BLADE_MAIN = /* glsl */ `
     c *= 1.0 + gSheen(lean * (1.0 - wear * 0.8), V, uSunC) * step(0.0, inY);
     c = mix(c, c * vec3(1.4, 1.05, 0.85), r3 * 0.6);
     c *= 0.75 + 0.6 * r2;
-    c = mix(c, mix(c, vec3(0.09, 0.105, 0.036), 0.6), smoothstep(0.0, 0.6, wear));
+    c = mix(c, mix(c, vec3(0.078, 0.104, 0.036), 0.6), smoothstep(0.0, 0.6, wear));
     c *= mix(0.8, 1.0, step(0.0, inF));
     float on = step(0.0, inF);
     if (on > 0.0 && inY < 0.0) {
@@ -416,7 +416,7 @@ export function createTurf({ light, assets, theme, aniso, bounds }) {
   return {
     mesh, blades,
     follow(camera) {
-      blades.visible = on && camera.position.z < 8 && camera.position.z > 0;
+      blades.visible = on && camera.position.z < 6 && camera.position.z > 0;
       if (!blades.visible) return;
       camera.getWorldDirection(dir);
       const l = Math.hypot(dir.x, dir.y) || 1, a = 5.0 * l;

@@ -50,12 +50,29 @@ function noiseTexture() {
   return t;
 }
 
+// Stacked square layers of one image, as an array.
+function layers(tex) {
+  const { image } = tex, n = image.width;
+  const cv = document.createElement("canvas");
+  cv.width = n; cv.height = image.height;
+  const g = cv.getContext("2d", { willReadFrequently: true });
+  g.drawImage(image, 0, 0);
+  const t = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, n, image.height).data.buffer), n, n, image.height / n);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
 export async function loadAssets(aniso = 8) {
   const font = typeof FontFace === "function" ? new FontFace("Gfx Field", `url(${new URL("../../fonts/barlow-condensed-latin-800-normal.woff2", import.meta.url).href})`, { weight: "800" }) : null;
   const fontReady = font
     ? font.load().then((f) => document.fonts.add(f), () => null)
     : null;
-  const [sky, grass, worn, canopy, macro, field, concrete, crowd] = await Promise.all([
+  const [sky, grass, worn, canopy, macro, field, concrete, crowd, surfaces, stadiumAo] = await Promise.all([
     load("sky.jpg"),
     load("grass-color.jpg", { srgb: true, repeat: true, aniso }),
     load("grass-worn.jpg", { srgb: true, repeat: true, aniso }),
@@ -64,6 +81,8 @@ export async function loadAssets(aniso = 8) {
     load("turf-field.jpg"),
     load("concrete.jpg", { repeat: true, aniso: 4 }),
     load("crowd.webp", { aniso: 2 }),
+    load("surfaces.jpg").then(layers),
+    fetch(url("stadium-ao.bin")).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     fontReady,
   ]);
   sky.wrapS = THREE.RepeatWrapping;
@@ -72,5 +91,5 @@ export async function loadAssets(aniso = 8) {
   sky.minFilter = THREE.LinearFilter;
   sky.generateMipmaps = false;
   crowd.flipY = false;
-  return { sky, grass, worn, canopy, macro, field, concrete, crowd, noise: noiseTexture() };
+  return { sky, grass, worn, canopy, macro, field, concrete, crowd, surfaces, stadiumAo, noise: noiseTexture() };
 }

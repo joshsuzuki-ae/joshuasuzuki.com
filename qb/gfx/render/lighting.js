@@ -10,15 +10,15 @@ import { SKY } from "./assets.js";
 // from +x toward +y).
 export const LOOK = {
   yaw: (212 * Math.PI) / 180,
-  elev: (40 * Math.PI) / 180,
-  sun: 4.6,
-  sunColor: [1.0, 0.82, 0.62],
-  sky: 1.25,
-  skyTint: [1.12, 1.0, 0.86],
-  env: 1.6,
-  exposure: 0.8,
-  haze: 0.0011,
-  fill: 0.16,
+  elev: (45 * Math.PI) / 180,
+  sun: 5.6,
+  sunColor: [1.0, 0.8, 0.58],
+  sky: 1.15,
+  skyTint: [1.08, 1.0, 0.92],
+  env: 1.45,
+  exposure: 0.76,
+  haze: 0.0009,
+  fill: 0.14,
 };
 
 export const sunDir = (look = LOOK) => new THREE.Vector3(Math.cos(look.elev) * Math.cos(look.yaw), Math.cos(look.elev) * Math.sin(look.yaw), Math.sin(look.elev));
@@ -53,9 +53,9 @@ uniform float uFill;
 vec3 gxAir(vec3 col, vec3 w) {
   vec3 d = w - cameraPosition;
   float dist = length(d);
-  float toward = pow(max(dot(d / max(dist, 1e-3), uSunDir), 0.0), 6.0);
+  float toward = pow(max(dot(d / max(dist, 1e-3), uSunDir), 0.0), 4.0);
   float f = 1.0 - exp(-max(dist - 20.0, 0.0) * uHaze);
-  return mix(col, uHazeCol + uSunCol * 0.04 * toward, f);
+  return mix(col, uHazeCol + uSunCol * 0.06 * toward, f);
 }
 // QB1's vision cone: outside it the field loses its color and light.
 vec3 gxVision(vec3 col, vec3 w) {
@@ -203,7 +203,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
               `{ float gnv = saturate(dot(normal, geometryViewDir));
                  vec3 gsky = uSkyAvg * 3.14159;
                  reflectedLight.indirectDiffuse += material.diffuseContribution * gsky * RECIPROCAL_PI * uFill * (0.4 + 0.6 * gnv);
-                 reflectedLight.indirectSpecular += gsky * RECIPROCAL_PI * 0.05 * pow(1.0 - gnv, 4.0); }`
+                 reflectedLight.indirectSpecular += gsky * RECIPROCAL_PI * 0.07 * pow(1.0 - gnv, 4.0); }`
             : ""
         }
         ${o.light || ""}`
