@@ -1,6 +1,7 @@
 // Sacks of a quarterback standing in the pocket. Each clip starts at
 // contact with the quarterback at the origin facing +x.
 import { g, h, c, surf, hold, cover, axis } from "./kit.js";
+import { MORE_SACKS } from "./sack-variants.js";
 
 const OPEN = { p: [-0.2, 1, -0.7], c: 0.2 };
 const WRAP = { p: [0, 1, -0.6], c: 0.6 };
@@ -247,4 +248,4 @@ const sackBlind = {
   ],
 };
 
-export const SACKS = [sackFront, sackSide, sackBlind];
+export const SACKS = [sackFront, ...MORE_SACKS, sackSide, sackBlind];

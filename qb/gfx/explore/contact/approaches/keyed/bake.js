@@ -26,6 +26,9 @@
 //   N  beside the ball, in the chest frame
 //   L1 L2 A1 A2  on the partner's left/right thigh or upper arm:
 //      fraction along it, then forward and left offsets in his frame
+//   K1 K2  on the partner's left/right leg, on the side facing this
+//      man: fraction hip (0) to knee (1) to ankle (2), turn in degrees
+//      (0 straight at the chest, + toward this limb's outer side), gap
 //   B  the ball in the carrier's chest frame (opts.ax its long axis)
 import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, sat, smooth, qm, qi, qa, qrot, qn, slerp, qbetween, qbasis, reject, dist, wrap } from "../../math.js";
 import { Pose, B, BONES, NB, SIDES, BUILDS, upright, fwdOf, leftOf, upOf, handFrame, finish, solveLimb } from "../../rig.js";
@@ -189,6 +192,11 @@ export function bake(def, builds = def.builds, mirror = false) {
   men.forEach((M, m) => M.hands.forEach((K, i) => {
     const k = K.find((q) => q.s === "F" && q.t >= 0);
     if (k) { trunks(ctx, ctx.frames[Math.min(n - 1, Math.round(k.t * fps))], k.t); keyAt(ctx, m, i, k); }
+    const kg = K.find((q) => q.s[0] === "K");
+    if (kg) {
+      const F = ctx.frames[Math.min(n - 1, Math.round(kg.t * fps))];
+      trunks(ctx, F, kg.t); F.L = [[], []]; legs(ctx, F, kg.t, 1 - m); keyAt(ctx, m, i, kg);
+    }
   }));
   if (def.fit !== false) fit(ctx);
   TRACK = null;
@@ -245,7 +253,7 @@ function trunks(ctx, F, t) {
     setTrunk(M.P, M.fig);
   }
 }
-const ATTACHED = new Set(["S", "F", "L1", "L2", "A1", "A2"]);
+const ATTACHED = new Set(["S", "F", "L1", "L2", "K1", "K2", "A1", "A2"]);
 
 // World point and outward normal of one key for limb `side` of man m.
 function keyAt(ctx, m, side, k) {
@@ -279,6 +287,19 @@ function keyAt(ctx, m, side, k) {
       }
       const nrm = qrot(fr.q, [Math.sin(az), 0, Math.cos(az)]);
       return { p: madd(fr.o, nrm, (surface(Q2.build)(a, az) + c) * Q2.k), n: nrm, up: upOf(fr.q) };
+    }
+    case "K1": case "K2": {
+      const L = SIDES[k.s[1] === "1" ? 0 : 1].leg, low = clamp((a - 0.8) / 0.4, 0, 1);
+      const top = sub(Q2.p[L.b], Q2.p[L.a]), bot = sub(Q2.p[L.c], Q2.p[L.b]);
+      const on = a <= 1 ? madd(Q2.p[L.a], top, a) : madd(Q2.p[L.b], bot, a - 1);
+      const ax = norm(mix(norm(top), norm(bot), low));
+      const to = norm(reject(sub(chestMid(P), on), ax), norm(reject(Z, ax), fwdOf(Q2.q[1])));
+      // Which way round the leg leads outward, fixed per clip like F.
+      const tang = cross(ax, to), id = `k${m * 2 + side}`;
+      if (k.sgn === undefined) k.sgn = ctx.memo[id] ?? (ctx.memo[id] = dot(tang, mul(leftOf(P.q[4]), sg)) < 0 ? -1 : 1);
+      const nrm = qrot(qa(ax, k.sgn * b * D2R), to), i = SIDES[k.s[1] === "1" ? 0 : 1].i;
+      const r = lerp(SHAPES[Q2.build][8 + i * 6].r, SHAPES[Q2.build][9 + i * 6].r, low) + c;
+      return { p: madd(on, nrm, r * Q2.k), n: nrm, up: mul(ax, -1) };
     }
     default: {
       const T = SIDES[k.s[1] === "1" ? 0 : 1], L = k.s[0] === "L" ? T.leg : T.arm, fr = k.s[0] === "L" ? Q2.q[1] : Q2.q[4];

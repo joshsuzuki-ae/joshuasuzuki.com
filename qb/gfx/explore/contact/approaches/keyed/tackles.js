@@ -1,6 +1,7 @@
 // Takedowns of a running ball carrier. Each clip starts at the moment of
 // contact with the carrier at the origin running along +x.
 import { g, w, h, c, on, surf, tuck, axis } from "./kit.js";
+import { CHASES } from "./chase-variants.js";
 
 const OPEN = { p: [-0.2, 1, -0.7], c: 0.2 };
 const WRAP = { p: [0, 1, -0.6], c: 0.6 };
@@ -141,8 +142,8 @@ const side = {
       feet: [
         // Far (left) leg reaches to catch, then is swept.
         [g(0, 0.3, 0.12, 0.14, { pitch: -5 }), g(0.12, 0.12, 0.24, 0.11, { pitch: 10 }), g(0.3, -0.2, 0.22, 0.2, { pitch: 30 }), h(0.5, -0.05, 0.08, -0.9), h(0.78, 0.1, 0.14, -0.88), h(1.05, 0.25, 0.2, -0.8, { p: [1, 0.6, 0] }), h(1.9, 0.3, 0.26, -0.74, { p: [1, 0.7, 0] })],
-        // Near leg stays low and in line with the body, so it passes in
-        // front of the tackler's arm and not up through it.
+        // Near leg stays low and in line with the body, clear of the
+        // tackler's wrapping arm.
         [g(0, -0.55, 0.12, 0.45, { pitch: 60 }), g(0.16, -0.2, 0.16, 0.32, { pitch: 40 }), h(0.36, 0.0, 0.28, -0.88, { p: [1, 0.6, 0] }), g(0.55, 0.0, 0.1, 0.15, { free: 1 }), g(0.75, 0.1, -0.4, 0.25, { free: 1 }), g(0.95, 0.0, -0.7, 0.3, { free: 1 }), g(1.9, 0.1, -0.75, 0.25, { free: 1 })],
       ],
       hands: [
@@ -153,7 +154,7 @@ const side = {
       // tackler's helmet.
       alt: [
         [tuck(0, 0.3, 0.18, 0.2), tuck(0.18, 0.36, 0.14, 0.3, { p: [0.4, -0.2, -1] }), tuck(0.5, 0.36, 0.14, 0.3, { p: [0.4, -0.2, -1] }), tuck(0.85, 0.32, 0.2, 0.24), tuck(1.9, 0.3, 0.2, 0.16)],
-        [c(0, 0.2, 0.32, 0.05, FLAIL), c(0.22, 0.25, 0.45, 0.65, { p: [-0.6, 1, -0.4], c: 0.25 }), c(0.5, 0.35, 0.5, 0.6, { p: [-0.6, 1, -0.4], c: 0.25 }), c(0.72, 0.25, 0.52, -0.2, { p: [-0.6, 0.8, -0.5], c: 0.1 }), c(0.9, 0.35, 0.45, -0.15, { p: [-0.6, 0.8, -0.5], c: 0.1 }), c(1.3, 0.3, 0.45, -0.2, { p: [-0.4, 1, -0.8] }), c(1.9, 0.28, 0.5, -0.2, { p: [-0.4, 1, -0.8], c: 0.3 })],
+        [c(0, -0.1, 0.4, 0.5, FLAIL), c(0.26, -0.05, 0.5, 0.7, { p: [-0.6, 1, -0.4], c: 0.25 }), c(0.5, 0.35, 0.5, 0.6, { p: [-0.6, 1, -0.4], c: 0.25 }), c(0.72, 0.25, 0.52, -0.2, { p: [-0.6, 0.8, -0.5], c: 0.1 }), c(0.9, 0.35, 0.45, -0.15, { p: [-0.6, 0.8, -0.5], c: 0.1 }), c(1.3, 0.3, 0.45, -0.2, { p: [-0.4, 1, -0.8] }), c(1.9, 0.28, 0.5, -0.2, { p: [-0.4, 1, -0.8], c: 0.3 })],
       ],
     },
     {
@@ -304,4 +305,4 @@ const drive = {
   ],
 };
 
-export const TACKLES = [front, drive, side, chase];
+export const TACKLES = [front, drive, side, chase, ...CHASES];

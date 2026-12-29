@@ -27,3 +27,23 @@ export const axis = (deg, keys) => {
     return [t, ...to(a, l), ...rest];
   });
 };
+
+// Shared travel for a pair: the carrier's own ground path `pos` times
+// `share`, so whatever share playback keeps, the two stop alike.
+export const carried = (pos, share = 1) => pos.map(([t, x, y, , o]) => {
+  const r = (v) => +(v * share).toFixed(3);
+  return o && o.vel ? [t, r(x), r(y), { vel: [r(o.vel[0]), r(o.vel[1])] }] : [t, r(x), r(y)];
+});
+// A hand on the other man's left (1) or right (2) leg; 1 is the knee.
+export const leg = (n, t, along, turn, gap = 0.035, opt) => (opt ? [t, `K${n}`, along, turn, gap, opt] : [t, `K${n}`, along, turn, gap]);
+
+// Body rotations written as [[t, facing, toward, tilt, opt]]: lean `tilt`
+// degrees toward heading `toward` with `facing` the way he would face
+// upright. Yaw and spin interpolate separately in the baker; this only
+// spares the arithmetic.
+export const lean = (keys) => keys.map(([t, facing, toward, tilt, o]) => (o ? [t, toward, tilt, facing - toward, o.vel ? { ...o, vel: [o.vel[1], o.vel[2], o.vel[0] - o.vel[1]] } : o] : [t, toward, tilt, facing - toward]));
+// The tackler's offset from the carrier as [[t, bearing, dist, z, opt]].
+export const around = (keys) => keys.map(([t, deg, d, ...rest]) => {
+  const r = (deg * Math.PI) / 180;
+  return [t, +(Math.cos(r) * d).toFixed(3), +(Math.sin(r) * d).toFixed(3), ...rest];
+});
