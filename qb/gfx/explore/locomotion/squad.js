@@ -60,7 +60,10 @@ export function createSquad(lib, opts = {}) {
       | (p === s.qb && live && held && !s.qbRunner && (o.kind === "pocket" || o.kind === "load") ? FLAG.POCKET : 0);
     if (actions) act(m, it, args, inp);
     const k = scaleFor(p.pos) * scale;
-    if (args.cut || Math.abs(k - a.scale) > 0.02) { a.scale = k; a.reset(); }
+    // Some hosts hold `cut` for as long as the play is dead. Only honor it
+    // there if the body actually jumped.
+    const held = s.phase === "dead" && Math.hypot(inp.x - a.x, inp.y - a.y) < 0.6;
+    if ((args.cut && !held) || Math.abs(k - a.scale) > 0.02) { a.scale = k; a.reset(); }
     return a.update(inp, args.dt);
   }
 
