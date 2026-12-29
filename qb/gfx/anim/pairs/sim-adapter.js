@@ -9,7 +9,8 @@ export function findBlocks(s) {
   const out = [], used = new Set();
   if (s.phase !== "live" && s.phase !== "air" && s.phase !== "yac") return out;
   const add = (a, b) => {
-    if (!a || !b || used.has(a.id) || used.has(b.id)) return;
+    // A defender knocked down is out of the block.
+    if (!a || !b || used.has(a.id) || used.has(b.id) || b.down > 0) return;
     used.add(a.id); used.add(b.id);
     out.push({ a, b });
   };
@@ -60,7 +61,59 @@ export function carrierOf(s) {
 }
 
 // Whether a defender is coming for the carrier.
-export const chasing = (s, d) => !(d.down > 0) && (s.phase === "yac" || !!(d.rush && d.rush.phase === "free"));
+export const chasing = (s, d) => !(d.down > 0) && (running(s) || !!(d.rush && d.rush.phase === "free"));
+// Whether the ball carrier is out in the open, where anyone may tackle him.
+export const running = (s) => s.phase === "yac" || (s.phase === "live" && !!s.qbRunner);
+
+// The world direction in which the game's own drawing sends a rusher
+// round the man he has beaten: [x, y] across his way to the quarterback.
+export function byWay(s, b) {
+  const q = s.qb, a = b.rush && s.byId[b.rush.blockerId];
+  if (!q || !a) return null;
+  const d = Math.hypot(q.x - b.x, q.y - b.y) || 1, lx = -(q.y - b.y) / d, ly = (q.x - b.x) / d;
+  let side = lx * (Math.sign(b.x - (s.ballX ?? 26.65)) || 1) > 0 ? 1 : -1;
+  if (!b.rush.edge) {
+    let near = 2.5, across = 0;
+    for (const o of s.offense) { const far = Math.hypot(o.x - b.x, o.y - b.y); if (o !== a && o.block && far < near) { near = far; across = (o.x - b.x) * lx + (o.y - b.y) * ly; } }
+    let h = 0; for (const ch of String(b.id + a.id)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    side = across ? -Math.sign(across) : Math.abs(h) % 2 ? 1 : -1;
+  }
+  return [lx * side, ly * side];
+}
+
+const LINERS = { OL: 1, TE: 1, FB: 1 };
+// Whether this is a handed-off run.
+export const runPlay = (s) => !!s.run && s.phase === "yac" && !!s.byId[s.carrier];
+// Who blocks whom on a run, where the simulation keeps no such record:
+// each free lineman takes the nearest free defender ahead of him. `held`
+// lists the pairs already made, which are kept a little longer. `skip`
+// rules a man out.
+export function findRunBlocks(s, locked, held, skip = () => false) {
+  if (!runPlay(s)) return [];
+  const c = s.byId[s.carrier], used = new Set(), out = [];
+  for (const { a, b } of locked) { used.add(a.id); used.add(b.id); }
+  const gap = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  // A defender bearing down on the ball is no blocker's man.
+  const bearing = (d, r) => { const g = gap(d, c); return g < r || (g < r + 1 && ((c.x - d.x) * ((d.vx || 0) - (c.vx || 0)) + (c.y - d.y) * ((d.vy || 0) - (c.vy || 0))) / g > 3); };
+  const ok = (a, b) => a !== c && !used.has(a.id) && !used.has(b.id) && !(a.down > 0) && !(b.down > 0);
+  const take = (a, b) => { used.add(a.id); used.add(b.id); out.push({ a, b, run: true }); };
+  for (const { a, b, age } of held) if (ok(a, b) && gap(a, b) < (age < 0.4 ? 2.2 : 1.8) && b.y > a.y - 0.9 && !bearing(b, 1.5)) take(a, b);
+  const cands = [];
+  for (const a of s.offense) {
+    if (!LINERS[a.pos] || a === c || used.has(a.id) || skip(a.id)) continue;
+    for (const b of s.defense) {
+      if (used.has(b.id) || b.y < a.y - 0.3) continue;
+      const g = gap(a, b);
+      if (g > 1.55 || skip(b.id)) continue;
+      // Not while one runs past the other.
+      if (Math.hypot((a.vx || 0) - (b.vx || 0), (a.vy || 0) - (b.vy || 0)) > 5.5) continue;
+      if (ok(a, b) && !bearing(b, 2)) cands.push({ a, b, g });
+    }
+  }
+  cands.sort((p, q) => p.g - q.g);
+  for (const { a, b } of cands) if (ok(a, b)) take(a, b);
+  return out;
+}
 
 // Seconds before an engaged rusher is due to win.
 export function shedIn(s, b) {

@@ -40,6 +40,9 @@ function meeting(a, b) {
 // mark, mark]. Short takedowns suit slower meetings.
 const LEAN = { "chase-drag": [0, 0.05, 7], "chase-roll": [0.08, 0, 0], "sack-spin": [0.05, 0.06, 3.5] };
 
+// A standing tackler spins a runner aside more often than he drives him back.
+const lean = (name, g) => (name === "front" ? 0.1 : name === "front-spin" ? -0.15 : 0.1) * smooth((g.va - g.vb - 1) / 2.5);
+
 // Every takedown for this kind of meeting, best first. The closest fit
 // picks the `family` and its side; a seed then shuffles near fits within
 // the family, away from `avoid`.
@@ -50,7 +53,7 @@ function candidates(kind, g, { seed, avoid, clip, builds } = {}) {
     // Refits onto a lineman carrying the ball are rough: stay with the original.
     if (d.family && d.family !== d.name && builds && builds[0] === "lineman" && !LIB[clip]) continue;
     const extra = d.bias ? d.bias[0] + d.bias[1] * clamp(g.along, d.bias[2], d.bias[3]) : 0;
-    const L = LEAN[d.name], whim = seed === undefined ? 0 : R() * 0.5 + (L ? L[0] + L[1] * clamp(Math.abs(g.along) - L[2], -3, 4) : 0) + (d.name === avoid ? 0.6 : 0);
+    const L = LEAN[d.name], whim = seed === undefined ? 0 : R() * 0.5 + (L ? L[0] + L[1] * clamp(Math.abs(g.along) - L[2], -3, 4) : 0) + (d.family === "front" ? lean(d.name, g) : 0) + (d.name === avoid ? 0.6 : 0);
     for (const mirror of [false, true]) {
       const err = Math.abs(wrap(g.rel - ((d.from * Math.PI) / 180) * (mirror ? -1 : 1)));
       const c = { def: d, family: famOf(d), mirror, err, cost: err + extra + (mirror ? 0.01 : 0), whim };
@@ -85,8 +88,18 @@ function ballPath(clip, build) {
   return (clip.ballPath = out);
 }
 
+// Seconds over which speed the two men share bleeds off: long when it
+// runs with the fall, short when the fall goes against it.
+const CARRY = 0.25, ABSORB = 0.1;
+// Speed between them dies sooner and comes to nothing.
+const OWN = 0.06;
+// Clip seconds over which surplus travel is taken out, leaving the
+// opening untouched.
+const TRIM = [0.1, 0.9];
+
 // Fits one candidate onto the meeting.
-function plan(pick, g, { builds, a, b, enter, bounds }, swing = 0, tightFit = false) {
+function plan(pick, g, spec, swing = 0, tightFit = false) {
+  const { builds, a, b, enter, bounds } = spec;
   const def = pick.def, clip = getClip(def.name, builds, pick.mirror);
   const [s0, s1] = clip.start, line = Math.atan2(s1.y - s0.y, s1.x - s0.x);
   // Split the angular mismatch between turning the carrier and swinging
@@ -104,9 +117,9 @@ function plan(pick, g, { builds, a, b, enter, bounds }, swing = 0, tightFit = fa
   const end = W(clip.travel[clip.n * 2 - 2], clip.travel[clip.n * 2 - 1]), el = Math.hypot(end[0], end[1]) || 1;
   const along = (mvx * end[0] + mvy * end[1]) / el, nominal = def.momentum ?? 2;
   const scale = (def.reach ?? 1) * clamp(1 + (def.stretch ?? 0.16) * (along - nominal), 0.55, 1.3);
-  const pace = clamp(1 + 0.025 * (g.close - (def.close ?? 8)), 0.88, 1.08);
+  const pace = clamp(1 + 0.02 * (g.close - (def.close ?? 8)), 0.94, 1.06);
 
-  const tv1 = sampleTravel(clip, 1 / clip.fps, [0, 0]);
+  const tv1 = sampleTravel(clip, 1 / clip.fps, [0, 0]), tm = sampleTravel(clip, TRIM[0], [0, 0]);
   let vx = 0, vy = 0;
   const F = makeFrame();
   const both = enter && enter[0] && enter[1];
@@ -121,27 +134,48 @@ function plan(pick, g, { builds, a, b, enter, bounds }, swing = 0, tightFit = fa
     return { ox: at0[0] - P.p[1][0], oy: at0[1] - P.p[1][1], vx: m.vx - cv[0], vy: m.vy - cv[1], dyaw: clamp(wrap(y0 - facing(P)), -1.1, 1.1) * 0.6 };
   });
   // The speed both men share carries on and bleeds off, so it moves the
-  // pair together. Speed between them is kept only very briefly.
-  [vx, vy] = tightFit ? [0, 0] : limit(vx, vy, 6);
-  for (const w of men) [w.vx, w.vy] = limit((w.vx - vx) * 0.6, (w.vy - vy) * 0.6, 3);
+  // pair together. What runs against the fall is absorbed quickly, or the
+  // two would cancel and stand. Speed between them is kept only briefly.
+  [vx, vy] = tightFit ? [0, 0] : limit(vx, vy, 5);
+  for (const w of men) [w.vx, w.vy] = limit((w.vx - vx) * 0.7, (w.vy - vy) * 0.7, 3.5);
+  const ahead = vx * end[0] + vy * end[1];
+  const carry = ahead < 0 ? ABSORB : CARRY;
+  const carried = (t) => (1 - Math.exp(-t / carry)) * carry;
+  // Share of the travel past the opening that is given up.
+  let trim = 0;
+  const gone = (ct, c) => c * smooth((ct - TRIM[0]) / (TRIM[1] - TRIM[0]));
+  const kept = (x, y, k, c, ct) => { const d = gone(ct, c); return [x * k - (x - tm[0]) * k * d, y * k - (y - tm[1]) * k * d]; };
+  if (spec.spot !== undefined && !tightFit) {
+    // Scale back travel that would leave the ball well past the spot.
+    const path = ballPath(clip, builds[0]), q = path[path.length - 1];
+    const off = (c) => { const [x, y] = kept(q.tx, q.ty, scale, 0.75 * c, q.t), cc = (1 - 0.6 * c) * carry; return Math.abs(oy + si * (q.x + x) + co * (q.y + y) + vy * cc - spec.spot); };
+    const far = off(0);
+    if (far > 1.4) {
+      const want = 1.4 + Math.min(0.5, (far - 1.4) * 0.4);
+      let u = 0;
+      while (u < 0.95 && off(u) > want) u += 0.1;
+      // Only worth it where going less far helps.
+      if (off(u) < far - 0.1) { trim = 0.75 * u; vx *= 1 - 0.6 * u; vy *= 1 - 0.6 * u; }
+    }
+  }
   // Men met closer than the clip starts open onto its spacing at once.
   const tight = g.gap < Math.hypot(s1.x - s0.x, s1.y - s0.y);
   const warpT = tight ? 0.16 : def.warp ?? 0.26;
-  const P = { pick, def, clip, yaw, co, si, ox, oy, scale, pace, men, vx, vy, warpT, push: 0, pushT: [0, 1], cost: 0 };
+  const P = { pick, def, clip, yaw, co, si, ox, oy, scale, pace, men, vx, vy, warpT, carried, keep: (x, y, k, ct) => (trim && ct > TRIM[0] ? kept(x, y, k, trim, ct) : [x * k, y * k]), push: 0, pushT: [0, 1], cost: 0 };
   if (!bounds) return P;
 
   // Keep the ball between the lines the result left it between.
   const lo = (bounds.lo ?? -Infinity) + NOSE + 0.04, hi = (bounds.hi ?? Infinity) - NOSE - 0.04;
   const path = ballPath(clip, builds[0]), w0 = men[0];
   const ys = (k) => path.map((q) => {
-    const t = q.t / pace, shared = (1 - Math.exp(-t / 0.08)) * 0.08;
-    return oy + si * (q.x + q.tx * k) + co * (q.y + q.ty * k) + w0.oy * (1 - smoother(t / warpT)) + vy * shared;
+    const t = q.t / pace, [x, y] = P.keep(q.tx, q.ty, k, q.t);
+    return oy + si * (q.x + x) + co * (q.y + y) + w0.oy * (1 - smoother(t / warpT)) + vy * carried(t) + (t < 0.6 ? w0.vy * t * Math.exp(-t / OWN) : 0);
   });
   const over = (Y, from = 0) => Y.reduce((m, y, i) => (path[i].t < from ? m : Math.max(m, y - hi, lo - y)), 0);
   let Y = ys(scale);
   P.cost = Math.abs(swing) * 0.6 + (tightFit ? 0.1 : 0);
   if (over(Y, 0.35) <= 0) return P;
-  if (!tightFit) return plan(pick, g, { builds, a, b, enter, bounds }, swing, true);
+  if (!tightFit) return plan(pick, g, spec, swing, true);
   // First travel less.
   let k = scale;
   while (k > scale * 0.35 && over(Y, 0.35) > 0) { k = Math.max(scale * 0.3, k - scale * 0.1); Y = ys(k); }
@@ -181,6 +215,9 @@ function choosePlan(spec) {
   return best;
 }
 
+// A tackler hit at a standstill needs longer to get going.
+const settleIn = (v) => 0.32 + 0.14 * (1 - smooth(v / 3.5));
+
 function down(spec) {
   const { builds } = spec;
   const pl = choosePlan(spec);
@@ -189,12 +226,12 @@ function down(spec) {
 
   const at = (t, out) => {
     const ct = t * pace, keepW = 1 - smoother(t / warpT), keepY = 1 - smoother(t / 0.2);
-    const shared = (1 - Math.exp(-t / 0.08)) * 0.08, own = t * Math.exp(-t / 0.03);
+    const shared = pl.carried(t), own = t * Math.exp(-t / OWN);
     const push = pl.push ? pl.push * smooth((ct - pl.pushT[0]) / (pl.pushT[1] - pl.pushT[0])) : 0;
     sampleTravel(clip, ct, tv);
     for (let k = 0; k < 2; k++) {
       sample(F, clip, k, ct);
-      const fx = F[0] + tv[0] * scale, fy = F[1] + tv[1] * scale, w = men[k];
+      const [tx, ty] = pl.keep(tv[0], tv[1], scale, ct), fx = F[0] + tx, fy = F[1] + ty, w = men[k];
       const x = ox + co * fx - si * fy + w.ox * keepW + w.vx * own + vx * shared;
       const y = oy + si * fx + co * fy + w.oy * keepW + w.vy * own + vy * shared + push;
       F[0] = F[1] = 0;
@@ -205,7 +242,7 @@ function down(spec) {
   let t = 0, rest = null;
   return {
     poses, clip: def.name, family: pl.pick.family, mirrored: pl.pick.mirror, scale, pace, push: pl.push,
-    blendIn: 0.32, inertia: { in: { brake: true, maxV: 20, maxLin: 3, wide: 1.9 } },
+    blendIn: 0.32, blendEach: [0.3, settleIn(Math.hypot(spec.b.vx, spec.b.vy))], inertia: { in: { brake: true, maxV: 20, maxLin: 3, wide: 1.9 } },
     // Where the two come to rest.
     get rest() { return rest || (rest = at(clip.dur / pace + 0.5, builds.map((x) => new Pose(x)))); },
     step() { at(t, poses); t += DT; },
