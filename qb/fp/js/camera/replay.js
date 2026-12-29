@@ -4,8 +4,9 @@
 // Each angle's path is baked once from the play's tape, so the camera at a
 // moment of the tape is the same however that moment was reached. Only a
 // change in the room the interface leaves (the side panel opening) eases
-// from one baked path to another.
-import { HZ, clamp, lerp, smoother, wrap, tanHalf, fovOf, fits, readPlay } from "./replay-tape.js";
+// from one baked path to another, and a play watched from the live film
+// camera glides from there into the replay's held end spot.
+import { HZ, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, fits, readPlay } from "./replay-tape.js";
 import { bakeFilm } from "./replay-film.js";
 import { bakeHelmet, restoreShifts } from "./replay-helmet.js";
 
@@ -21,6 +22,10 @@ const NONE = Object.freeze([]);
 const EASE = 0.55; // seconds a change of room takes
 const SAME = 0.006; // a change of room smaller than this is ignored
 const JUMP = 0.3; // seconds of tape skipped in one frame that count as a cut
+// The glide in from the live film camera: seconds, yards a second at its
+// fastest, seconds the end spot stays up after it, and the furthest move
+// and largest change of size it will make.
+export const GLIDE_IN = Object.freeze({ time: 0.8, most: 1.3, pace: 22, rest: 0.35, far: 26, zoom: 2.2, tip: 0.2 });
 
 let host = null;
 let own = false;
@@ -93,6 +98,24 @@ function mix(a, b, k, out) {
   for (const f of ["fx", "fy"]) if (b[f] !== undefined) out[f] = a[f] === undefined ? b[f] : lerp(a[f], b[f], k);
   return out;
 }
+// How large a yard at (x, y) looks to camera c.
+const scaleAt = (c, x, y) => 1 / (Math.max(1, Math.hypot(x - c.x, y - c.y, 1 - c.z)) * tanHalf(c.fov));
+
+// The glide from the live film camera `a` to the replay's `b`, or null when
+// the two are different shots and should be cut between.
+export function glideIn(a, b, x, y) {
+  const G = GLIDE_IN;
+  const far = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const zoom = scaleAt(b, x, y) / scaleAt(a, x, y);
+  if (!(far < G.far) || Math.abs(a.pitch - b.pitch) > G.tip || Math.abs(wrap(a.yaw - b.yaw)) > 0.1 || !(zoom < G.zoom && zoom > 1 / G.zoom)) return null;
+  return { from: copy(a, {}), T: clamp((1.6 * far) / G.pace, G.time, G.most), t: 0 };
+}
+// Sets off promptly, with the bar coming up, and settles gently.
+const arrive = (k) => {
+  const c = clamp(k, 0, 1);
+  return smooth(1 - (1 - c) ** 1.25);
+};
+
 // A path part of the way between two others.
 function between(a, b, k) {
   const A = {};
@@ -174,6 +197,8 @@ export function connectReplay(game) {
   let waiting = false;
   let told = "";
   let shot = "";
+  let glide = null;
+  const before = { s: null, cam: {} }; // the live film camera, last seen
 
   function load(s) {
     const f = app.frames;
@@ -286,6 +311,7 @@ export function connectReplay(game) {
       shown = null;
       path = null;
       from = null;
+      glide = null;
       shot = "";
       view.snapped = true;
     }
@@ -295,7 +321,15 @@ export function connectReplay(game) {
 
   // Places `view` for this frame. False leaves the frame to view.js.
   function update(s, dt) {
-    if (!s || s.phase !== "dead" || app.replay || !game.active(s) || !load(s)) return leave();
+    if (!s || s.phase !== "dead" || app.replay || !game.active(s) || !load(s)) {
+      leave();
+      before.s = null;
+      if (s && !app.replay && view.mode === "sky" && !app.sitSnap && !app.sideline && !view.snapped && view.z > 5) {
+        before.s = s;
+        copy(view, before.cam);
+      }
+      return false;
+    }
     sync();
     const pic = game.picture();
     const size = pic.size;
@@ -328,6 +362,7 @@ export function connectReplay(game) {
 
     game.room(size, fresh || began, room);
     const want = { aspect: size.w / Math.max(1, size.h), under: room.under, over: room.over, side: room.side, calm: !!game.calm() };
+    if (glide && (cut || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && lp.paused) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
       const c = director.cut.at(t, want, dt, cut || jumped, pose);
@@ -365,6 +400,17 @@ export function connectReplay(game) {
       }
       if (from) mix(from.at(t, A), path.at(t, B), smoother(k), pose);
       else path.at(t, pose);
+      if (fresh && angle === "all22" && !want.calm && before.s === s && t > play.len - 0.25 && !(lp && lp.paused)) {
+        glide = glideIn(before.cam, pose, play.px(play.subject, play.last), play.py(play.subject, play.last));
+      } else if (glide) glide.t += Math.max(0, dt);
+      // The end spot stays up long enough to be seen once the glide lands.
+      if (glide && lp && lp.hold > 0) lp.hold = Math.max(lp.hold, glide.T - glide.t + GLIDE_IN.rest);
+      if (glide && glide.t >= glide.T) glide = null;
+      if (glide) {
+        glide.from.fx = pose.fx;
+        glide.from.fy = pose.fy;
+        mix(glide.from, pose, arrive(glide.t / glide.T), pose);
+      }
       extra.hideNearPost = false;
       extra.lens = undefined;
       if (angle === "all22") {
@@ -374,6 +420,7 @@ export function connectReplay(game) {
         extra.lens = false;
       } else extra.focus = undefined;
     }
+    before.s = null;
     if (!fresh && angle !== shown) app.cut = true;
     shown = angle;
     copy(pose, view);

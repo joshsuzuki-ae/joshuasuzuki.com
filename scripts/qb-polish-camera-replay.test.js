@@ -391,3 +391,38 @@ test("the page connects the angles and leaves the teach tape alone", () => {
   R.app.replay = {};
   assert.equal(R.cam.update(R.app.state, DT), false);
 });
+
+test("a play watched from the live film camera glides into the held end spot", () => {
+  const P = PLAYS[1];
+  const enter = (move = 8, more = {}) => {
+    const R = rig(P);
+    const end = bakeFilm(P.play, { aspect: 16 / 9, ...R.room, calm: false }).at(P.play.len);
+    const live = { ...end, y: end.y - move, z: end.z + 4, fov: 42 };
+    Object.assign(R.view, live, { snapped: false });
+    R.active = false;
+    R.cam.update(P.s, DT);
+    R.active = true;
+    R.view.snapped = true;
+    Object.assign(R.start(P.play.last), { hold: 1.1 }, more);
+    return { R, end, live };
+  };
+  const near = (a, b) => KEYS.every((k) => Math.abs(a[k] - b[k]) < 1e-6);
+  const { R, end, live } = enter();
+  let was = R.tick();
+  assert.ok(near(was, live), "starts where the live camera was");
+  assert.ok(R.app.loopReplay.hold >= 1.1 && R.app.loopReplay.hold < 1.7);
+  for (let i = 0; i < 80; i++) {
+    const c = R.tick();
+    assert.ok(Math.hypot(c.x - was.x, c.y - was.y, c.z - was.z) < 0.6);
+    was = c;
+  }
+  assert.ok(near(was, end), "and arrives within the hold");
+  const far = enter(60);
+  assert.ok(near(far.R.tick(), far.end), "a far move is cut");
+  const held = enter();
+  held.R.tick();
+  held.R.app.loopReplay.paused = true;
+  assert.ok(near(held.R.tick(), held.end), "pausing ends the glide");
+  const again = enter(8, { i: 0, hold: 0 });
+  assert.ok(near(again.R.tick(), bakeFilm(P.play, { aspect: 16 / 9, ...again.R.room, calm: false }).at(0)), "a restart at the snap is cut");
+});
