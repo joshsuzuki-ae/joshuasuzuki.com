@@ -40,15 +40,25 @@ float tOpen(vec2 p){
   return 1.0 - textureLod(tDyn, (p - uDyn.xy) * uDyn.z, 0.0).r;
 }
 
-Ground tFetch(vec2 p, vec2 dx, vec2 dy, bool full){
+Ground tFetch(vec2 p, vec2 dx, vec2 dy){
   const vec2 FS = vec2(1.0 / 88.0, 1.0 / 156.0);
   vec3 fld = textureGrad(tFld, gFieldUv(p), dx * FS, dy * FS).rgb;
-  vec3 a = (textureGrad(tMeso, p * 0.23, dx * 0.23, dy * 0.23).rgb - 0.5) * 5.88;
-  vec3 b = full ? (textureGrad(tMeso, ROT2 * p * 0.061 + 0.37, dx * 0.061, dy * 0.061).rgb - 0.5) * 5.88 : vec3(0.0);
+  float fy = length(vec2(dx.y, dy.y)), fx = length(vec2(dx.x, dy.x));
+  // Mip levels flatten contrast; far turf gets some of it back.
+  float farK = smoothstep(0.006, 0.05, sqrt(length(dx) * length(dy)));
+  vec3 a, b;
+  if (uQ.z > 0.5) {
+    a = (textureGrad(tMeso, p * 0.23, dx * 0.23, dy * 0.23).rgb - 0.5) * 5.88;
+    b = (textureGrad(tMeso, ROT2 * p * 0.071 + 0.37, dx * 0.071, dy * 0.071).rgb - 0.5) * 5.88;
+  } else {
+    // The cheapest tier stands in for both with one read.
+    vec3 m = (textureGrad(tMeso, ROT2 * p * 0.11 + 0.37, dx * 0.11, dy * 0.11).rgb - 0.5) * 5.88;
+    a = m * 1.15; b = m * 0.6;
+  }
   float traffic = saturate(fld.r * uWearK);
   vec3 wr = traffic > 0.01 ? textureGrad(tWear, ROT * p * WS, dx * WS, dy * WS).rgb : vec3(0.0);
   float live = 0.0;
-  if (uLive.z > 0.0 && uQ.z > 0.5) live = textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r;
+  if (uQ.z > 1.5) live = textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r;
   Ground g;
   g.live = live;
   g.d0 = wr.r;
@@ -59,23 +69,20 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy, bool full){
   g.divot = smoothstep(thr, thr + 0.4, wr.r);
   float tram = saturate((wr.b - 0.1) * (1.2 * traffic) + live * 0.8);
   float hue = saturate(0.45 + (fld.b - 0.5) * 1.6 + b.g * 0.1 + a.g * 0.07);
-  vec3 base = mix(vec3(0.033, 0.100, 0.032), vec3(0.047, 0.114, 0.031), hue);
-  // Mip levels flatten contrast; far turf gets some of it back.
-  float farK = smoothstep(0.006, 0.05, sqrt(length(dx) * length(dy)));
-  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.07 + 0.05 * farK) + b.r * (0.045 + 0.06 * farK));
-  g.col = mix(base, vec3(0.072, 0.096, 0.036) * (1.0 + a.r * 0.12), g.wear * 0.75);
+  vec3 base = mix(vec3(0.036, 0.100, 0.031), vec3(0.051, 0.114, 0.030), hue);
+  base *= max(0.4, 1.0 + (fld.g - 0.5) * 0.35 + a.r * (0.08 + 0.09 * farK) + b.r * (0.05 + 0.1 * farK));
+  g.col = mix(base, vec3(0.078, 0.100, 0.037) * (1.0 + a.r * 0.12), g.wear * 0.75);
   // Mowing. Bands run across the field every five yards. The lie is turned
   // partly downfield so that the stripes read from behind the quarterback
   // as well as from the sideline.
   vec3 ins = tIn(p);
-  float fy = length(vec2(dx.y, dy.y)), fx = length(vec2(dx.x, dy.x));
   float s = tStripe(p.y, 5.0, max(0.15, fy * 1.5));
   float c = tStripe(p.x - ${f(CENTER_X)} + ${f(FW / 20)}, ${f(FW / 10)}, max(0.2, fx * 1.5));
   float inField = saturate(ins.x * 4.0 + 0.5) * step(0.0, ins.y);
   // Three passes of a mower make one band.
   float pass = tStripe(p.y, ${f(5 / 3)}, max(0.2, fy * 2.0));
-  vec2 lean = vec2(0.4 * s + 0.2 * c, 0.8 * s + 0.22 * c) * inField;
-  lean *= 1.0 + 0.1 * pass + 0.14 * a.b + (0.1 + 0.1 * farK) * b.b;
+  vec2 lean = vec2(0.75 * s + 0.2 * c, 0.75 * s + 0.22 * c) * inField;
+  lean *= 1.0 + 0.1 * pass + 0.14 * a.b + (0.12 + 0.14 * farK) * b.b;
   lean += vec2(a.g, a.r) * 0.05;
   g.lean = lean * (1.0 - 0.75 * tram) * (1.0 - 0.6 * g.wear);
   g.col *= 1.0 - 0.04 * tram;
@@ -85,8 +92,8 @@ Ground tFetch(vec2 p, vec2 dx, vec2 dy, bool full){
 
 // Blades tipped away show their faces and read light.
 float tSheen(vec2 lean, vec3 V){
-  float away = -dot(V.xy, lean);
-  float r = 0.26 * away * (1.15 - 0.5 * V.z);
+  vec2 away = -V.xy * lean;
+  float r = 0.28 * (away.y + away.x * 1.1 / (0.9 + 1.0 * abs(away.x))) * (1.15 - 0.5 * V.z);
   return r / (1.0 + abs(r) * 0.8);
 }
 

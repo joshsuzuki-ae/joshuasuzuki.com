@@ -87,14 +87,17 @@ async function show(name, view = "game", o = {}) {
 const blank = new THREE.MeshBasicMaterial({ color: 0x112211 });
 const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
 const tick = () => new Promise((r) => setTimeout(r, 5));
+// Reading the canvas does not wait for draws into another target on every GPU.
+const px16 = new Uint16Array(4);
+const done = () => renderer.readRenderTargetPixels(pipe.target, 0, 0, 1, 1, px16);
 async function time(n) {
-  sync();
+  done();
   const tq = ext && gl.createQuery();
   if (tq) gl.beginQuery(ext.TIME_ELAPSED_EXT, tq);
   const t0 = performance.now();
   for (let i = 0; i < n; i++) { renderer.setRenderTarget(pipe.target); renderer.render(scene, cam); }
   if (tq) gl.endQuery(ext.TIME_ELAPSED_EXT);
-  sync();
+  done();
   const wall = (performance.now() - t0) / n;
   let gpu = null;
   if (tq) {
@@ -129,7 +132,7 @@ async function bench(names, views = ["game", "eyes"], n = 30, rounds = 5) {
 }
 window.lab = { light, scene, renderer, show, bench, VIEWS, cur: () => cur, pipe, cam, pose, image: (t = "image/jpeg", k = 0.93) => canvas.toDataURL(t, k) };
 if (q.has("bench")) {
-  const names = q.get("t") ? q.get("t").split(",") : ["proto:high", "proto:low", "hybrid:high", "hybrid:medium", "hybrid:low", "flat", "pom", "volume", "shell", "blades", "cards", "scan", "relief", "hybridp"];
+  const names = q.get("t") ? q.get("t").split(",") : ["proto:high", "proto:low", "hybrid:high", "hybrid:medium", "hybrid:low", "flat", "pom", "volume", "shell", "blades", "cards", "scan", "relief", "furrow"];
   window.benchRows = await bench(names);
   console.log(JSON.stringify(window.benchRows));
 } else await show(q.get("t") || "hybrid", q.get("view") || "game");

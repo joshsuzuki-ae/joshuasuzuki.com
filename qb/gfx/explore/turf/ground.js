@@ -50,9 +50,9 @@ vec2 ft = max(abs(dx) + abs(dy), vec2(1e-4));
 float px = sqrt(max(length(dx) * length(dy), 1e-10));
 vec3 V = cameraPosition - vGxW;
 float dist = length(V); V /= dist;
-vec2 gx = dx * uQ.w, gy = dy * uQ.w;
+vec2 gx = dx * uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px)), gy = dy * uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px));
 bool hiQ = uQ.z > 0.5;
-Ground g = tFetch(gp, gx, gy, hiQ);
+Ground g = tFetch(gp, gx, gy);
 
 float nearK = 1.0 - smoothstep(0.005, 0.016, px);
 vec2 off = tOff(gp);
@@ -144,15 +144,12 @@ vec3 grass;
   float midK = smoothstep(0.0025, 0.014, px);
   // Shifted per band with the fine layer so no row of repeats runs on.
   vec2 m2 = gp.yx + tOff(gp).yx * 3.1;
-  float c2 = textureGrad(tCan, m2 * CT * 0.36, gx.yx * CT * 0.36, gy.yx * CT * 0.36).g - CM.y;
-  float mid = c2 * 2.0 * mix(0.45, 2.0, midK);
-  if (hiQ && px > 0.008) {
-    vec2 m3 = ROT * gp * CT * 0.13;
-    float c3 = textureGrad(tCan, m3, gx * CT * 0.13, gy * CT * 0.13).g - CM.y;
-    mid += c3 * 3.2 * smoothstep(0.008, 0.03, px);
-  }
+  // Layers read with boosted contrast are filtered a little wider, or the
+  // boost would bring shimmer with it.
+  float c2 = textureGrad(tCan, m2 * CT * 0.32, gx.yx * CT * 0.4, gy.yx * CT * 0.4).g - CM.y;
+  float mid = c2 * 2.0 * mix(0.45, 2.6, midK);
   mid = clamp(mid, -0.45, 0.5);
-  float ck = 0.6 + 1.1 * smoothstep(0.0015, 0.01, px);
+  float ck = 0.6 + 0.6 * smoothstep(0.0015, 0.01, px);
   grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
   grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
 #endif
@@ -189,6 +186,6 @@ float con = tOpen(gp);
 vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X - 11)}, 50.0);
 float wall = 0.45 + 0.55 * smoothstep(0.0, 4.0, 24.0 - length(max(bq, 0.0)) - min(max(bq.x, bq.y), 0.0));
 float ao = (1.0 + (clamp(cav, 0.5, 1.6) - 1.0) * 0.5 * nearK) * con * wall;
-vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * mix(1.0, con, 0.45), ao, sheen, max(painted, g.divot), sunL, tIrr(normal));
+vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * mix(1.0, con, 0.4), ao, sheen, max(painted, g.divot), sunL, tIrr(normal));
 reflectedLight.directDiffuse = tOverlay(lit, gp, ft, (0.7 + 0.5 * sunVis) * mix(0.6, 1.0, con) * (0.92 + 0.08 * grain));
 `;

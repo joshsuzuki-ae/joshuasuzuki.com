@@ -7,15 +7,15 @@ import { COMMON, PAINT, DEPTH } from "./glsl.js";
 const R = "uniform vec4 uRing;\nuniform vec4 uRing2;\nuniform float uPxK;\n";
 const NEAR = R + COMMON + PAINT + /* glsl */ `
 // Ground and paint for one root.
-Ground tRoot(vec2 p, float r){ return tFetch(p, vec2(r, 0.0), vec2(0.0, r), false); }
+Ground tRoot(vec2 p, float r){ return tFetch(p, vec2(r, 0.0), vec2(0.0, r)); }
 vec3 tRootPaint(vec3 c, Ground g, vec2 p, float cov, out float painted){
   return tPaint(c, g, p, vec2(0.002, 0.0), vec2(0.0, 0.002), vec2(0.004), 1.0, cov, 0.95, painted);
 }
 // The mid-scale grain the ground carries, so geometry sits in it.
 vec3 tGrain(vec2 p, Ground g, float lod){
   vec3 cn = textureLod(tCan, (p + tOff(p)) * CT, lod).rgb;
-  vec3 c2 = textureLod(tCan, (p.yx + tOff(p).yx * 3.1) * CT * 0.36, max(lod - 1.0, 1.0)).rgb;
-  return tBladeCol(g.col, cn, 1.1) * (1.0 + (c2.g - CM.y) * 2.2);
+  vec3 c2 = textureLod(tCan, (p.yx + tOff(p).yx * 3.1) * CT * 0.32, max(lod - 1.0, 1.0)).rgb;
+  return tBladeCol(g.col, cn, 1.0) * (1.0 + (c2.g - CM.y) * 1.8);
 }
 `;
 const LIT = /* glsl */ `
@@ -23,7 +23,7 @@ vec3 tNearLit(vec3 c, vec2 n, float con, float sheen, float painted, float gain)
   vec3 V = normalize(cameraPosition - vGxW);
   float s; vec3 sunL = tSun(s);
   vec3 N = normalize(vec3(n, 1.0));
-  vec3 lit = tLight(c, N, V, s * gain * mix(1.0, con, 0.45), con, sheen, painted, sunL, tIrr(viewMatrix[2].xyz));
+  vec3 lit = tLight(c, N, V, s * gain * mix(1.0, con, 0.4), con, sheen, painted, sunL, tIrr(viewMatrix[2].xyz));
   return tOverlay(lit, vGxW.xy, vec2(0.004), (0.7 + 0.5 * s) * mix(0.6, 1.0, con));
 }`;
 const UP = "normal = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz); nonPerturbedNormal = normal;";
@@ -72,14 +72,14 @@ if (fade <= 0.0) discard;
 float lod = max(0.0, log2(sqrt(length(dx) * length(dy)) * CT * 1024.0));
 float z = mix(0.3, 0.97, vLayer) / max(fade, 0.05);
 float w = 0.03 + 0.16 * (1.0 - exp2(-0.5 * lod));
-Ground sG = tFetch(gp, dx, dy, false);
+Ground sG = tFetch(gp, dx, dy);
 vec2 sp = (gp + tOff(gp) - sG.lean * vLayer * DEP * 0.6) * CT;
 vec3 cn = textureGrad(tCan, sp, dx * CT, dy * CT).rgb;
 z += (1.0 - sG.relief) + sG.divot;
 float a = smoothstep(z - w, z + w, cn.r) * mix(1.0, 0.6, saturate(lod / 4.0)) * min(1.0, fade * 3.0);
 if (a < 0.03) discard;
 diffuseColor.a = a;
-vec3 c2 = textureGrad(tCan, (gp.yx + tOff(gp).yx * 3.1) * CT * 0.36, dx.yx * CT * 0.36, dy.yx * CT * 0.36).rgb;
+vec3 c2 = textureGrad(tCan, (gp.yx + tOff(gp).yx * 3.1) * CT * 0.32, dx.yx * CT * 0.32, dy.yx * CT * 0.32).rgb;
 float k = mix(1.0, 0.75 + 0.4 * vLayer, fade);
 vec3 c = tBladeCol(sG.col, cn, 0.7) * (1.0 + (c2.g - CM.y) * 0.6) * k;
 sAlb = tPaint(c, sG, gp, dx, dy, max(abs(dx) + abs(dy), vec2(0.004)), 1.0, 0.7 + 0.3 * vLayer, clamp((0.8 + 0.3 * vLayer) * (1.0 + (cn.g - CM.y)), 0.5, 1.3), sP);
@@ -207,14 +207,14 @@ export const cards = {
     float r2 = hsh(r1), r3 = hsh(r1 * 3.1 + 0.7);
     float len = clamp(dist * uPxK * 22.0, 0.09, 0.2) * (0.8 + 0.4 * r2);
     vec2 at = root + sd * position.x * len;
-    Ground g = tRoot(at, max(0.01, dist * uPxK * 1.5));
+    Ground g = tRoot(at, max(0.01, dist * uPxK));
     a *= (1.0 - smoothstep(0.1, 0.6, g.divot)) * (1.0 - 0.6 * g.wear);
-    float h = ${f(DEPTH)} * (0.8 + 0.3 * r3) * g.relief * sqrt(a) * (1.0 - 0.5 * abs(position.x));
+    float h = ${f(DEPTH)} * (0.8 + 0.3 * r3) * g.relief * sqrt(a) * mix(1.0, 0.6, smoothstep(1.5, 4.0, dist)) * (1.0 - 0.5 * abs(position.x));
     transformed = vec3(at - normalize(V.xy + 1e-4) * h * 0.5 * position.y, h * position.y - 0.004);
     vC = vec4(tGrain(at, g, clamp(log2(dist * uPxK * CT * 1024.0) + 1.0, 1.5, 6.0)), tSheen(g.lean, V));
     vN = vec4(g.wear, g.tone, tOpen(at), a);
     vT = vec4(r3 * 7.0 + position.x * len / 0.8, floor(fract(r2 * 13.7) * 4.0), position.y, position.x);
-    vW = vec4(at, 0.0, g.divot);
+    vW = vec4(at, smoothstep(1.2, 3.5, dist), g.divot);
   }
   ${FLAT_DEPTH}
 }`,
@@ -238,9 +238,12 @@ export const cards = {
   // Columns of the strip stand for single blades.
   float lane = fract(sin(floor(vT.x * 300.0) * 12.9898) * 43758.5453);
   vec2 dx = dFdx(vW.xy), dy = dFdy(vW.xy);
-  vec2 root = vW.xy + (vec2(lane, fract(lane * 7.1)) - 0.5) * 0.014;
+  // Between the root and the ground behind this fragment: edges stay
+  // broken but lines keep their width from standing height.
+  float reachK = mix(0.35, 0.9, vW.z);
+  vec2 root = mix(vW.xy, cameraPosition.xy + (vGxW.xy - cameraPosition.xy) * (cameraPosition.z / max(cameraPosition.z - vGxW.z, 0.01)), reachK) + (vec2(lane, fract(lane * 7.1)) - 0.5) * 0.012;
   vec3 c = vC.rgb * tone * (1.0 + vec3(0.6, 0.08, -0.5) * (tf.b - 0.453));
   cAlb = tPaint(c, g, root, dx * 2.0 + vec2(0.002, 0.0), dy * 2.0 + vec2(0.0, 0.002), max(abs(dx) + abs(dy), vec2(0.006)) * 1.5, 0.5, 0.7 + 0.3 * lane, mix(1.0, tone, 0.6), cP);
 }`,
-  body: "reflectedLight.directDiffuse = tNearLit(cAlb, vec2(0.0), vN.z, vC.a, cP, 1.0);",
+  body: "reflectedLight.directDiffuse = tNearLit(cAlb, vec2(0.0), vN.z, vC.a, cP, 1.0) * mix(1.1, 1.0, cP);",
 };

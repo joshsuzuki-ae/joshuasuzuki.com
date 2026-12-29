@@ -18,17 +18,16 @@ export { FONT } from "./marks.js";
 export const TECHNIQUES = {
   scan: ["scan"], flat: ["flat"], pom: ["pom"], volume: ["volume"],
   shell: ["flat", "shell"], blades: ["flat", "blades"], cards: ["flat", "cards"],
-  hybrid: ["flat", "cards"], relief: ["pom", "blades"],
-  hybridp: ["pom", "cards"],
+  hybrid: ["flat", "cards"], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards"],
 };
 const DEFAULT = "hybrid";
 
 // Tiers by the share world.js passes: 1, 0.6, 0. They differ only in
 // uniforms and instance counts, so a change compiles nothing.
 export const TIERS = {
-  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 1 },
-  medium: { steps: 5, reach: 7, detail: 1, grad: 1.1, near: 0.4 },
-  low: { steps: 0, reach: 0, detail: 0, grad: 1.25, near: 0 },
+  high: { steps: 10, reach: 12, detail: 2, grad: 1, near: 0.8 },
+  medium: { steps: 5, reach: 7, detail: 1, grad: 1.3, near: 0.35 },
+  low: { steps: 0, reach: 0, detail: 0, grad: 1.6, near: 0 },
 };
 
 const MAPS = { canopy: CAN.mean, "canopy-n": [0.5, 0.5, CAN.ao], meso: [0.5, 0.5, 0.5], wear: [0, 0, 0], field: [0.2, 0.5, 0.5], soil: [0.33, 0.29, 0.23] };
@@ -75,7 +74,7 @@ function material(light, params, o) {
 
 const U = (value) => ({ value });
 export function createTurf({ light, assets, theme, aniso = 8, bounds, technique = DEFAULT, tier, maps, wear = 1 }) {
-  const [mode, layer] = TECHNIQUES[technique] || TECHNIQUES[DEFAULT];
+  const [mode, layer, thick = 1] = TECHNIQUES[technique] || TECHNIQUES[DEFAULT];
   const tex = maps || (mode === "scan" ? loadTurfMaps(aniso, [...Object.keys(MAPS), "scan", "scan-n"]) : sharedMaps(aniso));
   const z = endZoneColors(theme.home);
   const muted = (hex, k = 0.7) => { const c = new THREE.Color(hex); const l = c.r * 0.3 + c.g * 0.6 + c.b * 0.1; return c.lerp(new THREE.Color(l, l, l), 0.12).multiplyScalar(k); };
@@ -104,8 +103,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
   const size = new THREE.Vector2(), dir = new THREE.Vector3(), eye = new THREE.Vector3(), mid = new THREE.Vector2();
   let T = TIERS[tier] || TIERS.high, share = 1;
   const L = layer && near[layer];
-  const hybrid = technique === "hybrid" || technique === "relief" || technique === "hybridp";
-  const count = L && L.count ? Math.round(L.count * (hybrid ? 0.7 : 1)) : 0;
+  const count = L && L.count ? Math.round(L.count * thick) : 0;
   const limit = L ? L.limit : 0;
   let extra = null;
 
@@ -124,7 +122,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
     mid.set(eye.x + fx * c, eye.y + fy * c);
     touch.paint(scene, mid.x, mid.y, T.detail > 1);
     if (!extra) return;
-    const lim = limit * (T.near < 1 ? 0.75 : 1);
+    const lim = limit * (T.near < 0.6 ? 0.75 : 1);
     const on = dressed && share > 0 && eye.z > 0 && eye.z < lim * 0.7;
     const g = extra.geometry;
     g.setDrawRange(0, !on ? 0 : count ? Math.round(count * share) * g.userData.per : Infinity);

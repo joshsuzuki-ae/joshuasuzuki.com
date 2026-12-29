@@ -12,7 +12,7 @@ function gray(n, m = n) {
 }
 
 // A gaussian blotch, stretched along (ax, ay), laid over what is there.
-function blot(data, w, h, cx, cy, rx, ry, ax, ay, k, stride = 1) {
+function blot(data, w, h, cx, cy, rx, ry, ax, ay, k) {
   const R = Math.max(rx, ry) * 1.6;
   const x0 = Math.max(1, Math.floor(cx - R)), x1 = Math.min(w - 2, Math.ceil(cx + R));
   const y0 = Math.max(1, Math.floor(cy - R)), y1 = Math.min(h - 2, Math.ceil(cy + R));
@@ -21,7 +21,7 @@ function blot(data, w, h, cx, cy, rx, ry, ax, ay, k, stride = 1) {
     const u = (dx * ax + dy * ay) / rx, v = (dy * ax - dx * ay) / ry;
     const e = (u * u + v * v) * 1.2;
     if (e > 4) continue;
-    const i = (y * w + x) * stride;
+    const i = (y * w + x);
     data[i] = Math.min(255, data[i] + (255 - data[i]) * k * Math.exp(-e));
   }
 }
@@ -34,24 +34,23 @@ export function createContact(centerX) {
   const box = new THREE.Vector4(0, 0, 0, 0);
   const liveBox = new THREE.Vector4(centerX - LX / 2, 50 - LY / 2, 1 / LX, 1 / LY);
   let list = [], scale = 1, dirty = true, empty = true, liveDirty = false, tick = 0;
-  let bones = null, scanIn = 0, top = null;
+  let bones = null, scanIn = 0;
   const bodies = [], shoes = [];
 
   // The animated rig's feet stand where the cleats are drawn; the
   // simulation's joints can be a hand's width off.
-  function findFeet(obj) {
+  function findFeet(top) {
     if (bones && --scanIn > 0) return bones;
     scanIn = 120;
-    top = obj; while (top.parent) top = top.parent;
     bones = [];
     const open = {};
     top.traverse((o) => {
       if (!o.isBone) return;
       const m = /^(foot|ball)_([lr])$/i.exec(o.name);
       if (!m) return;
-      let rig = o; while (rig && !rig.isSkinnedMesh && rig.parent && rig.parent.type !== "Group") rig = rig.parent;
-      const key = `${rig && rig.uuid}:${m[2]}`;
-      (open[key] ||= { rig })[m[1].toLowerCase()] = o;
+      let rig = o; while (rig.parent && rig.parent.isBone) rig = rig.parent;
+      const key = `${rig.id}:${m[2]}`;
+      (open[key] ||= {})[m[1].toLowerCase()] = o;
     });
     for (const k in open) if (open[k].foot) bones.push(open[k]);
     return bones;
@@ -71,14 +70,14 @@ export function createContact(centerX) {
       else if (J && J.legs) any = true;
     }
     if (!any) return;
-    const rigs = findFeet(obj).filter((r) => shown(r.foot));
+    const rigs = findFeet(obj);
     if (rigs.length) {
       for (const { foot, ball } of rigs) {
         const a = foot.matrixWorld.elements, b = (ball || foot).matrixWorld.elements;
         // Only cleats under one of the listed players.
         let mine = false;
         for (let i = 0; i < bodies.length && !mine; i += 3) mine = Math.abs(bodies[i] - a[12]) < 1.6 && Math.abs(bodies[i + 1] - a[13]) < 1.6;
-        if (mine) shoe(a[12], a[13], b[12], b[13], Math.min(a[14] - 0.12, b[14] - 0.05));
+        if (mine && shown(foot)) shoe(a[12], a[13], b[12], b[13], Math.min(a[14] - 0.12, b[14] - 0.05));
       }
     } else for (const it of list) {
       if (!it || it.hideBody || !it.J || !it.J.legs) continue;
@@ -86,7 +85,7 @@ export function createContact(centerX) {
     }
   }
 
-  const last = new Float32Array(58 * 3).fill(NaN);
+  const last = new Float32Array(40 * 3).fill(NaN);
   return {
     map: dyn.t, box, liveMap: live.t, liveBox,
     set(l, s) { list = l || []; scale = s || 1; dirty = true; },
@@ -102,8 +101,8 @@ export function createContact(centerX) {
       const ox = Math.round(cx * 2) / 2 - SIZE / 2, oy = Math.round(cy * 2) / 2 - SIZE / 2;
       box.set(ox, oy, 1 / SIZE, 0);
       for (let i = 0; i < bodies.length; i += 3) {
-        const r = (0.62 + 0.25 * Math.max(0, 0.8 - bodies[i + 2])) * scale * PER;
-        blot(dyn.data, N, N, (bodies[i] - ox) * PER, (bodies[i + 1] - oy) * PER, r, r, 1, 0, 0.5);
+        const r = (0.7 + 0.25 * Math.max(0, 0.8 - bodies[i + 2])) * scale * PER;
+        blot(dyn.data, N, N, (bodies[i] - ox) * PER, (bodies[i + 1] - oy) * PER, r, r, 1, 0, 0.62);
       }
       for (let i = 0; i < shoes.length; i += 5) {
         const x = shoes[i], y = shoes[i + 1];
@@ -111,7 +110,7 @@ export function createContact(centerX) {
         const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l;
         if (!ax && !ay) ay = 1;
         const lift = shoes[i + 4], g = 1 + lift * 2.5;
-        blot(dyn.data, N, N, (x + ax * 0.06 - ox) * PER, (y + ay * 0.06 - oy) * PER, 0.24 * g * PER, 0.14 * g * PER, ax, ay, 0.7 * (1 - lift * 1.8));
+        blot(dyn.data, N, N, (x + ax * 0.06 - ox) * PER, (y + ay * 0.06 - oy) * PER, 0.26 * g * PER, 0.16 * g * PER, ax, ay, 0.8 * (1 - lift * 1.8));
       }
       dyn.t.needsUpdate = true;
       if (!trample) return;
