@@ -349,7 +349,7 @@ export function sweptRim(S, U, secs, { h = 3, m = S.P.concD, cap = S.P.concL, th
   S.use(cap);
   S.B.sheet([row(-0.2, top), row(-0.2, h)], inw); S.B.sheet([row(-0.2, h), row(th, h)], UP); S.B.sheet([row(-0.2, top), row(0, top)], DOWN);
   S.use(S.P.clad); S.B.sheet([row(th, null), row(th, h)], outw);
-  for (const [i, dir] of [[0, -1], [ts.length - 1, 1]]) { const d = U.d(rs[i]), z = U.z(rs[i] - 1); S.use(cap); S.T.sideBox(ts[i], dir, d - 0.2, d + th, z - 0.5, z + h); }
+  for (const [i, dir] of [[0, -1], [ts.length - 1, 1]]) { const d = U.d(rs[i]), z = U.z(rs[i] - 1); S.use(cap); S.T.sideBox(ts[i] - (dir * 0.25) / grow(ts[i] - dir * 0.1, d), dir, d - 0.2, d + th, z - 0.5, z + h); }
   return { dAt, zAt };
 }
 

@@ -193,14 +193,14 @@ export function createSite(pal, seed = 1) {
     arc(signs, tm - lw, tm + lw, d0, zc, zR, signUV("num", label ?? Math.floor(tm)), ex(M.lit, 0.7));
     deck(t0, t1, d0, dEnd, zR); sideBox(t0, -1, d0, dEnd, zc, zR); sideBox(t1, 1, d0, dEnd, zc, zR);
     const top = Tr.z(r0 + rows);
-    if (top > zR + 0.01) { use(P.riser); wall(t0, t1, dEnd, zR, top); } else rear(t0, t1, dEnd, Tr.z(r0 + rows) - 0.01, zR);
+    if (top > zR + 0.01) Tr.holes[Tr.holes.length - 1].roof = zR; else rear(t0, t1, dEnd, Tr.z(r0 + rows) - 0.01, zR);
     use(P.concD, { ao: 0.7 });
     const dB = dEnd + 4;
     sideBox(t0 + th, 1, dEnd, dB, z0, zc, { ao: [1, 0.5, 0.5, 1] }); sideBox(t1 - th, -1, dEnd, dB, z0, zc, { ao: [1, 0.5, 0.5, 1] });
     under(t0 + th, t1 - th, d0, dB, zc, { ao: [1, 0.5] });
     use(P.floor); deck(t0 + th, t1 - th, d0, dB, z0, { ao: [1, 0.5] });
-    B.use([0.14, 0.12, 0.1], K.concrete, { glow: 0.5, ao: 0.6 }); wall(t0 + th, t1 - th, dB, z0, zc - 0.5);
-    B.use([1, 0.9, 0.75], K.glow, { glow: 1.2 }); wall(t0 + th, t1 - th, dB, zc - 0.5, zc);
+    B.use([0.12, 0.1, 0.09], K.concrete, { glow: 0.3, ao: 0.6 }); wall(t0 + th, t1 - th, dB, z0, zc - 0.4);
+    B.use([1, 0.85, 0.65], K.glow, { glow: 0.6 }); wall(t0 + th, t1 - th, dB, zc - 0.4, zc);
     arcRail(t0, t1, d0 + 0.1, zR, 1.0);
     rail(at(t0 + th / 2, d0 + 0.1, zR), at(t0 + th / 2, dEnd, zR), 1.0); rail(at(t1 - th / 2, d0 + 0.1, zR), at(t1 - th / 2, dEnd, zR), 1.0);
   }
@@ -227,15 +227,19 @@ export function createSite(pal, seed = 1) {
         const near = r < detail;
         let r1 = r + 1;
         if (!near) while (r1 < s.rows && r1 - r < 8 && mine.filter((h) => r1 >= h.r0 && r1 < h.r1).length === hs.length && hs.every((h) => r1 < h.r1)) r1++;
-        if (!near) for (const h of mine) {
+        for (const h of mine) {
           const x = Math.max(s.a, h.t0), y = Math.min(s.b, h.t1);
+          if (h.r1 === r && h.roof !== undefined) { use(P.riser); strip(x, y, d, h.roof, d, near ? z : z - Tr.rise * 0.6); continue; }
+          if (near) continue;
           if (h.r1 === r && r !== r0 && r !== detail) { use(P.riser); strip(x, y, d, z - Tr.rise, d, z - Tr.rise * 0.6); }
           if (h.r0 === r1 && r1 < s.rows) { use(P.riser); strip(x, y, Tr.d(r1), Tr.z(r1) - Tr.rise * 0.6, Tr.d(r1), Tr.z(r1 - 1)); }
         }
         for (const [a, b] of spans) {
           const A = Math.max(a, s.a + gap), Bq = Math.min(b, s.b - gap);
           if (near) {
-            use(P.riser); strip(a, b, d, z - Tr.rise, d, z, { ao: [0.55, 1], v0: z - Tr.rise, v1: z });
+            use(P.riser);
+            const roofed = mine.filter((h) => h.r1 === r && h.roof !== undefined);
+            for (const [x, y] of roofed.length ? open(a, b, roofed) : [[a, b]]) strip(x, y, d, z - Tr.rise, d, z, { ao: [0.55, 1], v0: z - Tr.rise, v1: z });
             use(P.floor); strip(a, b, d, z, d + Tr.run, z, { ao: [1, 0.6] });
             for (const [x, y, dir] of [[a, Math.min(b, s.a + gap), 1], [Math.max(a, s.b - gap), b, -1]]) {
               if (y - x < 0.05 || r === r0) continue;
@@ -252,9 +256,10 @@ export function createSite(pal, seed = 1) {
             }
           } else {
             // One slope through the seats' feet stands in for the steps.
-            const dE = Tr.d(r1), lo = z - Tr.rise * 0.6, hi = Tr.z(r1) - Tr.rise * 0.6;
+            // The last run climbs to the walk behind, so no step shares a
+            // plane with a wall standing there.
+            const dE = Tr.d(r1), lo = z - Tr.rise * 0.6, hi = Tr.z(r1) - (r1 === s.rows ? 0 : Tr.rise * 0.6);
             if (r === r0 || r === detail) { use(P.riser); strip(a, b, d, z - Tr.rise, d, lo, { ao: [0.6, 1] }); }
-            if (r1 === s.rows) { use(P.riser); strip(a, b, dE, hi, dE, Tr.z(r1), { ao: [0.6, 1] }); }
             if (Bq - A > 0.3) { B.use(col, K.seat); strip(A, Bq, d, lo, dE, hi, { v0: r, v1: r1 }); }
             for (const [x, y] of [[a, Math.min(b, A)], [Math.max(a, Bq), b]]) if (y - x > 0.02) { B.use(grey(0.1, 0.03), K.floor); strip(x, y, d, lo, dE, hi, { v0: d, v1: dE }); }
           }
@@ -382,8 +387,8 @@ export function createSite(pal, seed = 1) {
     }
     for (const s of [-1, 1]) {
       const zs = Math.min(spring, 2.0);
-      use(P.trimD); F.flank(s * R, -s, yR, deep, fz, zs, { ao: [1, 0.35, 0.35, 1] });
-      if (spring > zs) { use(P.concD); F.flank(s * R, -s, yR, deep, zs, spring, { ao: [1, 0.35, 0.35, 1] }); }
+      use(P.trimD); F.flank(s * R, -s, dF, deep, fz, zs, { ao: [1, 0.35, 0.35, 1] });
+      if (spring > zs) { use(P.concD); F.flank(s * R, -s, dF, deep, zs, spring, { ao: [1, 0.35, 0.35, 1] }); }
       use(ring); F.box(s * R, s * (R + 0.5), yR, dF, 0, spring, { bot: false, top: false });
       // Pilasters at the portal's edges.
       use(body); F.box(s * (W - 0.6), s * W, dF - 0.5, dF, 0, top, { bot: false, bevel: 0.12 });
@@ -424,7 +429,7 @@ export function createSite(pal, seed = 1) {
         // A slim mullion mid-bay gives the glass some depth.
         if (b.w > 6 && kind === 0) { use(P.alu); const m = (b.a + b.b) / 2, e = 0.06 / g; block(m - e, m + e, gd - 0.2, gd, z, zs, { top: false }); }
       }
-      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (t1 - t0 < PERIMETER - 0.1) { use(slab); sideBox(e, dir, ld, gd + 0.01, zs, ztop); }
+      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (t1 - t0 < PERIMETER - 0.1) { use(slab); sideBox(e - (dir * 0.3) / grow(e - dir * 0.1, gd), dir, ld, gd + 0.01, zs, ztop); }
     }
     return z0 + floors * fh;
   }
@@ -455,8 +460,8 @@ export function createSite(pal, seed = 1) {
     // Raker beams.
     use(P.conc);
     for (const s of secs.slice(1)) {
-      const w = 0.5 / grow(s.a, Tr.d0 + 3), a = s.a - w / 2, b = s.a + w / 2;
-      const p = [fd + 1.2, under_(fd + 1.2) - 0.9], q = [meet, under_(meet) - 1.2];
+      const w = 0.9 / grow(s.a, Tr.d0 + 3), a = s.a - w / 2, b = s.a + w / 2;
+      const p = [fd + 1.2, under_(fd + 1.2) - 0.8], q = [meet, under_(meet) - (base === undefined ? 1.0 : Math.min(1.0, Math.max(0.1, under_(meet) - base)))];
       side(a, -1, [p, q, [meet, under_(meet)], [fd + 1.2, under_(fd + 1.2)]]); side(b, 1, [p, q, [meet, under_(meet)], [fd + 1.2, under_(fd + 1.2)]]);
       sweep(a, b, p[0], p[1], q[0], q[1], DOWN);
     }
@@ -470,18 +475,22 @@ export function createSite(pal, seed = 1) {
     }
     [[t0, -1, secs[0]], [t1, 1, secs[secs.length - 1]]].forEach(([e, dir, s], i) => {
       if (!closed[i]) return;
-      const dE = Tr.d(s.rows), zE = Tr.z(s.rows - 1);
+      const dE = Tr.d(s.rows), zE = Tr.z(s.rows - 1), g = grow(e - dir * 0.1, Tr.d0 + 10);
+      // The cheek stands a little proud of the deck's end, so walls that
+      // close what lies under it never share its plane.
+      const o1 = e + (dir * 0.3) / g, o2 = e + (dir * 0.7) / g;
       use(cheek);
-      side(e, dir, [[fd, zb], [dE + 0.6, under_(dE)], [dE + 0.6, zE + 1.3], [fd, zt + 1.0]], 5);
+      side(o1, dir, [[fd, zb], [dE + 0.6, under_(dE)], [dE + 0.6, zE + 1.3], [fd, zt + 1.0]], 5);
       // A raking stripe along the cheek.
-      use(lipM); const o2 = e + (dir * 0.5) / grow(e - dir * 0.1, Tr.d0 + 10);
+      use(lipM);
       side(o2, dir, [[fd + 1, zb + 0.3], [dE, under_(dE) + 0.4], [dE, under_(dE) + 1.8], [fd + 1, zb + 1.3]]);
       use(cheek);
-      const e2 = e - (dir * 0.4) / grow(e - dir * 0.1, Tr.d0 + 10), [x, y] = dir < 0 ? [e, e2] : [e2, e];
+      const e2 = e - (dir * 0.4) / g, [x, y] = dir < 0 ? [o1, e2] : [e2, o1];
       sweep(x, y, fd, zt + 1.0, dE + 0.6, zE + 1.3, UP);
       sweep(x, y, fd, zt, fd, zt + 1.0, inward);
+      sweep(Math.min(e, o1), Math.max(e, o1), fd, zb, fd, zt, inward);
       side(e2, -dir, [[fd, zt - 0.5], [dE + 0.6, zE], [dE + 0.6, zE + 1.3], [fd, zt + 1.0]]);
-      if (base !== undefined) { use(flankM); side(e, dir, [[meet, base], [dE + 0.6, base], [dE + 0.6, under_(dE)], [meet, under_(meet)]], 6); }
+      if (base !== undefined) { use(flankM); side(e - (dir * 0.6) / g, dir, [[meet, base], [dE + 0.6, base], [dE + 0.6, under_(dE) + 0.5], [meet, under_(meet) + 0.5]], 6); }
     });
     return { secs, under: under_, fd, zb };
   }

@@ -8,8 +8,8 @@ import { sideSpan, endSpan, lowerBowl, walk, deckOver, plaza, speakerTower, boar
 
 export const sceneryKind = "hills";
 export const palette = () => ({
-  seat: dye((a) => a.map((v) => Math.min(0.4, v * 0.75 + 0.01))),
-  seat2: dye((a) => a.map((v) => Math.min(0.3, v * 0.45 + 0.02))),
+  seat: dye((a) => a.map((v) => Math.min(0.3, v * 0.55 + 0.015))),
+  seat2: dye((a) => a.map((v) => Math.min(0.2, v * 0.3 + 0.03))),
   conc: [grey(0.3, 0.05), K.concrete],
   portal: [grey(0.32, 0.04), K.concrete],
 });
@@ -21,7 +21,7 @@ export function build(S, v) {
   const { B, T, P, use } = S;
   const fins = [P.trim[0], K.fins], slats = [P.trimD[0], K.slat];
   const { cD, z } = lowerBowl(S, { rows: 28, tunnel: { style: "arch", body: [grey(0.36, 0.05), K.concrete] }, wall: { cap: P.trim, railStyle: 0 } });
-  const reach = 66;
+  const reach = 60;
   const zA = S.suites(0, PERIMETER, cD, z, { floors: 1, fh: 4.0, lip: 1.8, slab: BONE, people: true });
 
   const rims = {};
@@ -33,18 +33,18 @@ export function build(S, v) {
     const m1 = cD + 3;
     use(P.floor); T.deck(a, b, cD, m1, zB);
     const C = deckOver(zB, m1, { d0: 26.5, rows: 9, rise: 0.58, clear: 1.0 });
-    S.upperDeck(C, a, b, { meet: m1, base: zB, lipM: P.trim, cheek: [P.trim[0], K.panel], soffit: P.soffit, flankM: fins, backH: 0, portals: 0, w: 16, club: (s) => !s.curved && s.k > 0 && s.k < s.n - 1 });
+    S.upperDeck(C, a, b, { meet: m1, base: zB, lipM: P.trim, cheek: BONE, soffit: P.soffit, flankM: fins, backH: 0, portals: 0, w: 16, club: (s) => !s.curved && s.k > 0 && s.k < s.n - 1 });
     const sd = C.dEnd + 2.5, zc = walk(S, C, a, b, sd);
     const zC = S.suites(a, b, sd, zc, { floors: 1, fh: 4.2, lip: 1.5, slab: BONE, accent: P.trim2 });
-    for (const [t, dir] of [[a, -1], [b, 1]]) { use(fins); T.sideBox(t, dir, C.dEnd, sd + 3, zc - 4, zC); }
+    for (const [t, dir] of [[a, -1], [b, 1]]) { use(fins); T.sideBox(t, dir, C.dEnd + 0.6, sd + 3, zB, zC); }
     // Upper tier.
     const m2 = sd + 3;
     use(P.floor); T.deck(a, b, sd, m2, zC);
     const U = deckOver(zC, m2, { d0: sd - 3, rows: 22, rise: 0.64, clear: 1.6 });
-    const D = S.upperDeck(U, a, b, { meet: m2, base: zC, lipM: P.trim2, cheek: [P.trim[0], K.panel], soffit: P.soffit, flankM: fins, backH: 0, w: 14, portals: 3, portalRow: 5, front: "slim", fascia: [P.trimD[0], K.panel], ribbonO: { game: false, gain: 0.8, pick: (i) => [0, 2, 3, 1, 5, 4][i % 6] }, rowsAt: (t) => mix(22, 13, smooth(0.4, 1, Math.abs(t - c) / hl)), tint: (s) => (s.k % 2 ? P.seat2 : null) });
+    const D = S.upperDeck(U, a, b, { meet: m2, base: zC, lipM: P.trim, cheek: BONE, soffit: P.soffit, flankM: fins, backH: 0, w: 14, portals: 3, portalRow: 5, front: "slim", fascia: CHAR, ribbonO: { game: false, gain: 0.8, pick: (i) => [2, 1, 0, 6, 4, 9][i % 6] }, rowsAt: (t) => mix(22, 13, smooth(0.4, 1, Math.abs(t - c) / hl)), tint: (s) => (s.k % 2 ? P.seat2 : null) });
     const R = rims[c] = sweptRim(S, U, D.secs, { h: 4.5, m: slats, cap: BONE, stripe: P.trim });
     // A shallow crown roof on raking struts, carrying the floodlights.
-    const [l0, l1] = sideSpan(c, 54), lh = (l1 - l0) / 2;
+    const [l0, l1] = sideSpan(c, 50), lh = (l1 - l0) / 2;
     const env = (t) => 1 - smooth(0.6, 1, Math.abs(t - c) / lh);
     const lift = (t) => 4 + 6 * env(t), deep = (t) => 3 + 13 * env(t);
     const g = (t) => [R.dAt(t) + 3 - deep(t), R.zAt(t) + lift(t) + 2 * env(t)];
@@ -53,7 +53,7 @@ export function build(S, v) {
     const grid = (dz) => [0, 0.33, 0.66, 1].map((u) => ts.map((t) => pt(t, u, dz)));
     use(MEMBRANE(0.5, [0.62, 0.62, 0.6])); B.sheet(grid(0), DOWN);
     use(BONE); B.sheet(grid(0.6), UP);
-    sweepAlong(S, l0, l1, g, [[1.5, -0.8, CHAR], [0, -0.8, P.trim], [-0.3, -0.2, P.trim], [-0.3, 0.6, BONE], [0.4, 0.9]], 60);
+    sweepAlong(S, l0, l1, g, [[1.5, -0.8, CHAR], [0, -0.8, P.trim], [-0.3, -0.2, BONE], [-0.3, 0.6, BONE], [0.4, 0.9]], 60);
     for (const [t, dir] of [[l0, -1], [l1, 1]]) { use(BONE); B.face(pt(t, 0), pt(t, 1), pt(t, 1, 0.6), pt(t, 0, 0.6), dir > 0 ? along(t) : back(t)); }
     const bs = bays(l0, l1, 55, 11);
     bs.forEach((s, i) => {
@@ -95,30 +95,34 @@ export function build(S, v) {
     for (let k = 0; k < 11; k++) { const t = mix(a + 2, b - 2, k / 10); S.flag(at(t, R2.dAt(t) + 0.3, R2.zAt(t)), { pole: 8 }); }
 
     const R = S.mainScreen(end, { lip: 1.0, body: CHAR, thick: 5 });
-    const F = R.F, E = bezel(S, R, { m: P.trim, line: P.trim2, out: 1.0 });
+    const F = R.F, E = bezel(S, R, { m: P.trim, line: BONE, out: 1.0 });
     const RB = { ...R, ...E };
-    plinth(S, RB, zA, { half: 28, y: -1.5, deep: 10, body: CHAR, cap: P.trim, strip: 28, gap: 0.6, side: (Q, k) => (k % 2 ? S.solid(Q, fins) : S.pane(Q, 2)) });
+    plinth(S, RB, zA, { half: 27, y: -1.5, deep: 10, body: CHAR, cap: BONE, strip: 28, gap: 0.6, side: (Q, k) => (k % 2 ? S.solid(Q, slats) : S.pane(Q, 2)) });
     const cr = crest(S, RB, { w: 38, i: end > 0 ? 0 : 1, up: 0.3 });
     for (const s of [-1, 1]) {
-      const W = boardWing(S, RB, s, { turn: 0.42, h: 18, i: end > 0 ? 0 : 2, body: CHAR, dz: 0.5 });
-      use(P.trimD); W.G.box(W.x0, W.x1, 0.6, 4.5, E.z0, W.z0, { top: false });
-      use(P.accent); W.G.box(W.x0, W.x1, -0.3, 0.2, W.z0 - 0.6, W.z0 - 0.1);
-      speakerTower(S, W.G, W.out + s * 0.4, W.out + s * 4.6, 0.8, E.z0 + 1, E.z1 - 3, { body: BONE });
-      legs(S, W.G, [W.out * 0.8], 3, zA, E.z0, 0.8);
-      // Stepped pylons flank the board, leaning out, with lit slots.
-      const X = W.out + s * 5.2, G2 = W.G;
-      use(P.trim); G2.slab([[X - s * 0.6, zA], [X + s * 3, zA], [X + s * 4.5, E.z1 + 6], [X - s * 0.6, E.z1 + 1]], 1, 6, { rear: true });
-      use(BONE); G2.slab([[X + s * 3, zA], [X + s * 5, zA], [X + s * 6.5, E.z1 - 2], [X + s * 3.8, E.z1 - 5]], 2, 7, { rear: true });
-      use(P.accent); G2.slab([[X + s * 0.8, E.z0 + 2], [X + s * 1.4, E.z0 + 2], [X + s * 2.2, E.z1 + 1], [X + s * 1.6, E.z1 + 0.4]], 0.4, 1.2);
-      blade(S, G2, 0, E.z1 + 3.2, W.out + s * 5.5, E.z1 - 1.2, -0.2, 5, { m: P.trim, t0: 1.8 });
-      blade(S, G2, 0, E.z1 + 4.4, W.out * 0.8, E.z1 + 1.4, 1.5, 5.5, { m: BONE, t0: 0.8, t1: 0.4 });
-      // A raked fin rising behind each corner of the main screen.
-      use(CHAR); F.slab([[s * 15, E.z1], [s * 22, E.z1], [s * 24, E.z1 + 11], [s * 20, E.z1 + 12]], 3.5, 6.5, { rear: true });
-      use(P.trim2); F.slab([[s * 20, E.z1 + 12], [s * 24, E.z1 + 11], [s * 24.2, E.z1 + 12], [s * 20.2, E.z1 + 13]], 3.3, 6.7, { rear: true });
+      const W = boardWing(S, RB, s, { turn: 0.4, h: 17, i: end > 0 ? 0 : 2, body: CHAR, dz: 0.3 });
+      const G2 = W.G;
+      use(slats); G2.box(W.x0, W.x1, 0.6, 4.5, E.z0, W.z0, { top: false });
+      use(P.accent); G2.box(W.x0, W.x1, -0.4, 0.6, W.z0 - 0.6, W.z0 - 0.1);
+      speakerTower(S, G2, W.out, W.out + s * 3.6, 0.6, W.z0, W.z1, { body: BONE });
+      // A cradle: one swept blade climbs from the plaza round the wing and
+      // leans over it, a second, lower one outside.
+      const X = W.out + s * 3.6;
+      use(P.trim);
+      G2.slab([[X, zA], [X + s * 2.6, zA], [X + s * 3.4, E.z1 - 6], [X, E.z1 - 6]], 0.2, 5.5, { rear: true });
+      G2.slab([[X, E.z1 - 6], [X + s * 3.4, E.z1 - 6], [X + s * 1.2, E.z1 + 5], [X - s * 1.6, E.z1 + 2.5]], 0.2, 5.5, { rear: true });
+      use(BONE); G2.slab([[X + s * 2.6, zA], [X + s * 4.4, zA], [X + s * 5, E.z0 + 8], [X + s * 3.1, E.z0 + 12]], 1.4, 6.5, { rear: true });
+      use(P.accent); G2.slab([[X + s * 1.1, E.z0 + 1], [X + s * 1.6, E.z0 + 1], [X + s * 1.9, E.z1 - 7], [X + s * 1.4, E.z1 - 7]], -0.3, 0.4);
+      blade(S, G2, -s * 1, E.z1 + 2.6, X, E.z1 + 1.2, 0.8, 5, { m: P.trim, t0: 1.6, t1: 1.2 });
+      blade(S, G2, -s * 1, E.z1 + 4.0, W.out * 0.75, E.z1 + 2.4, 2.2, 5.6, { m: BONE, t0: 0.7, t1: 0.4 });
+      use(CHAR); G2.box(W.x0, W.x1, 1.4, 4.4, W.z1, E.z1 + 0.6, { bot: false, top: false });
+      legs(S, G2, [W.out * 0.7], 3, zA, E.z0, 0.8);
+      // Splayed legs under the main housing.
+      use(BONE); B.bar(F.P(s * 21, 3, E.z0), F.P(s * 27, 4, zA), 0.9, 8, 1.2);
     }
-    girder(S, F, -19, 19, 2, cr.z1 + 0.2, cr.z1 + 3, { m: BONE });
-    girder(S, F, -19, 19, 5, cr.z1 + 0.2, cr.z1 + 3, { m: BONE });
-    const hz = hood(S, F, 23, -0.8, 7, cr.z1 + 3, { rise: 2.4, m: BONE, under: P.soffit, edge: P.trim, th: 0.9 });
+    girder(S, F, -19, 19, 2, cr.z1 + 0.2, cr.z1 + 2.6, { m: BONE });
+    girder(S, F, -19, 19, 5, cr.z1 + 0.2, cr.z1 + 2.6, { m: BONE });
+    const hz = hood(S, F, 24, -0.8, 7, cr.z1 + 2.6, { rise: 3, m: BONE, under: P.soffit, edge: P.trim, th: 1.0 });
     for (const x of [-13.5, -4.5, 4.5, 13.5]) {
       use(P.steel); F.box(x - 0.2, x + 0.2, 2.3, 2.7, hz(x) + 0.4, hz(x) + 1.6, { top: false, bot: false });
       S.lampBank(F, x, 2, hz(x) + 1.8, 7, 2.4, { power: 0.6 });
