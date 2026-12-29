@@ -215,10 +215,14 @@ function status(P, c, x, y, w, h) {
 // ---------------------------------------------------------------- screens
 
 // The main screen. Laid out for 2:1, or in one wide row from 2.6:1 up.
+// `opts.foot`: the share of its height at the bottom to leave dark, where
+// a roof hides it from the field.
 export function paintScreen(g, c, x, y, w, h, opts) {
   within(g, x, y, w, h, opts, (P) => {
     const wide = w / h >= 2.6;
-    const H = wide ? 320 : 512, k = h / H, W = w / k;
+    const foot = clamp((opts && opts.foot) || 0, 0, 0.4);
+    if (foot) P.fill(INK, 0, 0, w, h);
+    const H = wide ? 320 : 512, k = (h * (1 - foot)) / H, W = w / k;
     g.scale(k, k);
     P.fill(INK, 0, 0, W, H);
     const pal = c.teams.map(boardColors);
@@ -249,7 +253,7 @@ function tallLive(P, c, pal, W, H) {
 }
 
 function wideLive(P, c, pal, W, H) {
-  const top = 226, bar = H - top;
+  const top = 218, bar = H - top;
   const side = Math.round(W * 0.37), mid = W - 2 * side;
   c.teams.forEach((t, i) => {
     const x = i ? W - side : 0, p = pal[i];
@@ -258,17 +262,17 @@ function wideLive(P, c, pal, W, H) {
     const tx = i ? x + side - tag : x, sx = i ? x + (side - tag) / 2 : x + tag + (side - tag) / 2;
     P.fill(p.trim, tx, 0, tag, top);
     const timed = Number.isFinite(t.timeouts);
-    P.text(t.abbr, tx + tag / 2, timed ? 92 : top / 2, 88, p.onTrim, { max: tag - 28 });
+    P.text(t.abbr, tx + tag / 2, timed ? 88 : top / 2, 88, p.onTrim, { max: tag - 28 });
     if (t.ball) P.fill(GOLD, tx, top - 14, tag, 14);
     if (timed) {
       const w = (tag - 44) / 3;
-      for (let j = 0; j < 3; j++) P.fill(j < t.timeouts ? p.onTrim : "rgba(0,0,0,0.3)", tx + 14 + j * (w + 8), 164, w, 18);
+      for (let j = 0; j < 3; j++) P.fill(j < t.timeouts ? p.onTrim : "rgba(0,0,0,0.3)", tx + 14 + j * (w + 8), 158, w, 18);
     }
     P.figures(t.points, sx, top / 2, 180, PAPER, { max: side - tag - 36 });
   });
   P.grad(side, 0, mid, top, "#18202d", INK);
-  P.text(c.quarter, W / 2, 56, 76, GOLD, { max: mid - 30 });
-  P.figures(c.clock, W / 2, 154, 124, PAPER, { max: mid - 28 });
+  P.text(c.quarter, W / 2, 54, 76, GOLD, { max: mid - 30 });
+  P.figures(c.clock, W / 2, 150, 124, PAPER, { max: mid - 28 });
   status(P, c, 0, top, W, bar);
 }
 

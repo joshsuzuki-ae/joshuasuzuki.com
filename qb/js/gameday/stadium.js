@@ -671,8 +671,8 @@ function paintBoard(canvas, home, away, snap) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  // First Person's live board.
-  if (snap && snap.board && snap.board.live) return paintScreen(g, boardContent(snap), 0, 0, W, H, { font: SIGN });
+  // First Person's live board, kept above the roof's edge as seen from the field.
+  if (snap && snap.board && snap.board.live) return paintScreen(g, boardContent(snap), 0, 0, W, H, { font: SIGN, foot: 0.17 });
 
   g.fillStyle = "#0b0d11";
   g.fillRect(0, 0, W, H);
