@@ -5,6 +5,7 @@
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
+import { markGlide } from "./camera/carry-on.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -1005,14 +1006,9 @@ function feelView(view, s, ctx, dt, cut) {
     view.snapped = false;
     glideRest(view, gl, ctx.lift || 0);
     feelAfter(f, view, s, ctx, dt, cut, KIT);
+    markGlide(view, false);
   }
   return done;
-}
-
-// Whether the camera is drawing back from the live film camera into the replay.
-export function glidesIn(view) {
-  const f = feels.get(view);
-  return !!(f && f.hand);
 }
 
 export function updateView(view, s, ctx, dt) {
@@ -1020,11 +1016,14 @@ export function updateView(view, s, ctx, dt) {
     const cut = view.snapped || dt <= 0;
     if (feelView(view, s, ctx, dt, cut)) return view;
     moveView(view, s, ctx, dt);
-    feelAfter(feels.get(view), view, s, ctx, dt, cut, KIT);
+    const f = feels.get(view);
+    feelAfter(f, view, s, ctx, dt, cut, KIT);
+    markGlide(view, !!f.hand);
     return view;
   }
   if (feels.has(view)) {
     handOff(feels.get(view), view);
+    markGlide(view, false);
     feels.delete(view);
   }
   return moveView(view, s, ctx, dt);

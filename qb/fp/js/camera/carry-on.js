@@ -10,6 +10,15 @@
 // Whether the replay still rests on its opening hold.
 const resting = (lp, frames) => !!lp && lp.hold > 0 && lp.i >= frames.length - 1;
 
+const gliding = new WeakSet();
+// Whether `view` is gliding from the live film camera into the replay.
+export const glidesIn = (view) => gliding.has(view);
+// For the camera that moves `view`.
+export function markGlide(view, on) {
+  if (on) gliding.add(view);
+  else gliding.delete(view);
+}
+
 export function createCarryOn() {
   let watched = null; // the snap whose aftermath the live film camera is showing
   let of = null; // the snap whose aftermath is carried on
