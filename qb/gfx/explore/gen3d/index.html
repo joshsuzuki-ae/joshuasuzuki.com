@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'" />
+    <meta name="robots" content="noindex" />
+    <title>Image-to-3D assets</title>
+    <link rel="stylesheet" href="demo.css" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="3D view. Drag or use the arrow keys to orbit." tabindex="0"></canvas>
+    <header>
+      <label>View <select id="shot"><option value="player">Player</option><option value="all">Lineup</option><option value="coach">Coach</option><option value="helmet">Helmet</option><option value="cleat">Cleat</option></select></label>
+      <label>Clip <select id="clip"></select></label>
+      <label>Kit <select id="kit"><option value="crimson">Crimson</option><option value="blue">Blue and orange</option><option value="white">Away white</option></select></label>
+      <label>Detail <select id="lod"><option value="0">Near</option><option value="1">Mid</option><option value="2">Far</option></select></label>
+      <button type="button" id="pause" aria-pressed="false">Pause</button>
+      <output id="stat">Loading…</output>
+    </header>
+    <footer>Meshes generated with TRELLIS.2 (MIT). The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Skin weights transferred from a MakeHuman body (CC0).</footer>
+    <script type="module" src="demo.js"></script>
+  </body>
+</html>
