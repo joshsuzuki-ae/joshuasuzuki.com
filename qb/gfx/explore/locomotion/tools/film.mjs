@@ -1,6 +1,6 @@
 // Records poses of several systems over the same moments for capture/view.js.
 //   HARNESS=... OUT=/tmp/loc node tools/film.mjs <name> <systems> <events> [--every n] [--notes] [--group]
-// systems: "base;blend;match,lock=0"   events: "cut:0,start:1" or "s13/15/90/180"
+// systems: "base;blend;match,lock=0"   events: "cut:0,start:1" or "s13/15/90/180"; "@1.2" turns the camera.
 import fs from "node:fs";
 import path from "node:path";
 import { here, loadRig, loadClips } from "./common.mjs";
@@ -48,7 +48,8 @@ const CAP = { start: "Start", sprint: "Sprint", cut: "Cut", stop: "Stop", backpe
 const frames = SYS.map(() => []), cams = [], cap = [], note = SYS.map(() => []);
 let actors;
 const model = (p) => (p === "QB" ? "quarterback" : /OL|DL|EDGE/.test(p) ? "lineman" : "receiver");
-for (const e of events.split(",")) {
+for (const spec of events.split(",")) {
+  const [e, off] = spec.split("@");
   let [id, j, f0, f1] = e.split("/"), title = "", kind = "", at;
   if (e.includes(":")) { const [t, n] = e.split(":"); const ev = EV[t][+n]; ({ snap: id, player: j, start: f0, end: f1, at } = ev); kind = t; title = CAP[t]; }
   j = +j; f0 = +f0; f1 = +f1; at ??= (f0 + f1) >> 1;
@@ -64,11 +65,11 @@ for (const e of events.split(",")) {
   const d2 = Math.atan2(P(f1 - 1, 1) - P(at, 1), P(f1 - 1, 0) - P(at, 0));
   // Look side-on to the approach; for cuts, from inside the turn.
   const turn = Math.atan2(Math.sin(d2 - d1), Math.cos(d2 - d1));
-  const view = d1 + (kind === "cut" ? Math.sign(turn || 1) * 2.2 : kind === "shuffle" ? 1.3 * Math.sign(Math.atan2(Math.sin(P(at, 4) - d1), Math.cos(P(at, 4) - d1))) : -1.25) + (+ang || 0);
+  const view = d1 + (kind === "cut" ? Math.sign(turn || 1) * 1.3 : kind === "shuffle" ? 1.3 * Math.sign(Math.atan2(Math.sin(P(at, 4) - d1), Math.cos(P(at, 4) - d1))) : -1.25) + (+(off ?? ang) || 0);
   const dist = dist0, hi = kind === "cut" || kind === "curve" ? 2.6 : 1.7;
   idx.forEach((i, n) => {
     if (n % every) return;
-    if (group) { const lx = D.snap.setup.ballX, ly = D.snap.setup.los, dr = D.snap.setup.dir || 1; cams.push([lx - 4, ly - dr * 13 + n * 0.03 * dr, 8.5, lx, ly + dr * 6 + n * 0.06 * dr, 0, 50, 30]); }
+    if (group) { const lx = D.snap.setup.ballX, ly = D.snap.setup.los, dr = D.snap.setup.dir || 1; cams.push([lx - 3, ly - dr * 19 + n * 0.03 * dr, 11, lx, ly + dr * 3 + n * 0.04 * dr, 0, 46, 30]); }
     else cams.push([cx[n] + Math.cos(view) * dist, cy[n] + Math.sin(view) * dist, hi, cx[n] * 0.6 + P(i, 0) * 0.4, cy[n] * 0.6 + P(i, 1) * 0.4, 1.0, 30, 5]);
     cap.push(`${title ? title + "  ·  " : ""}${Math.hypot(P(i, 2), P(i, 3)).toFixed(1)} yd/s`);
     T.forEach((t, s) => { frames[s].push(t.map((f) => f(i))); note[s].push(t[0](i).note); });

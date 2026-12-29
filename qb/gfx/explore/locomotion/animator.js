@@ -9,15 +9,20 @@ import { createMatcher } from "./matcher.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
-export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true };
+export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true, clear: true };
 
 const ARMS = Float32Array.from(UPPER);
 const RIGHT_ARM = new Float32Array(NB); for (const i of [17, 18, 19, 20, 21, 26]) RIGHT_ARM[i] = 1;
+// Throw and catch also take the lower back.
+const ACTION = Float32Array.from(UPPER); ACTION[3] = 0.8; ACTION[2] = 0.5;
 const LAYERS = [["block", ARMS], ["run_carry", RIGHT_ARM], ["jog_hold", ARMS]];
 
 export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG.ENGAGED ? "block" : flags & FLAG.STANCE_LOW ? "stance_lineman" : flags & FLAG.STANCE_WR ? "stance_receiver" : "ready");
 
 // opts.mode: "blend" | "match". opts.seed desynchronizes players.
+// update() takes { x, y, vx, vy, face, flags } and optionally
+// ahead(t, out) to fill a known future [x, y, face], and
+// action { clip, t, w } for a throw or catch laid over the upper body.
 export function createAnimator(lib, opts = {}) {
   const opt = { mode: "blend", scale: 1, seed: 1, ...DEFAULTS, ...opts };
   const a = {
@@ -25,7 +30,7 @@ export function createAnimator(lib, opts = {}) {
     inertia: createInertia(), body: createPost(lib.rig),
     ctl: { stride: 1, dirX: 0, dirZ: 1, warp: 0, keepChest: 0.85, sink: 0, splay: 0, lean: 1 },
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
-    face: { x: 0, v: 0 }, faceGoal: 0, yawRate: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
+    face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
     plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, rng: opt.seed * 2654435761 >>> 0,
     pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, burst: false, switches: 0,
   };
@@ -93,19 +98,17 @@ function update(a, inp, dt) {
   if (dt > 0) {
     const half = a.speed > 3 ? 0.05 : 0.08, max = 11;
     // Lead the goal by the spring's own lag so a steady turn is tracked.
-    const err = wrap(a.faceGoal + a.goalRate * half * 1.2 - prevH);
+    const err = wrap(a.faceGoal + a.goalRate * half * 0.9 - prevH);
     springAngle(a.face, prevH + clamp(err, -1.4, 1.4), half, dt);
     a.face.v = clamp(a.face.v, -max, max);
     a.face.x = prevH + clamp(a.face.x - prevH, -max * dt, max * dt);
   }
-  a.yawRate = dt > 0 ? (a.face.x - prevH) / dt : 0;
   a.heading = a.face.x; a.cos = Math.cos(a.heading); a.sin = Math.sin(a.heading);
   const inv = 1 / a.scale;
   a.lvx = (-a.vx * a.sin + a.vy * a.cos) * inv; a.lvz = (a.vx * a.cos + a.vy * a.sin) * inv;
   a.along = a.speed > 0.1 ? (a.ax * a.vx + a.ay * a.vy) / (a.speed * a.scale) : 0;
   const lg = smooth(0.5, 3, a.speed);
   a.accX = (-a.ax * a.sin + a.ay * a.cos) * lg;
-  // Lean into braking less than into driving off.
   a.accZ = (a.ax * a.cos + a.ay * a.sin) * smooth(0.1, 1.5, a.speed);
 
   // Planted cut: hard lateral load drops the hips and widens the base.
@@ -134,6 +137,11 @@ function update(a, inp, dt) {
       if (!layered) { src = copyPose(a.before, src); layered = true; }
       sample(a.lib, a.lib.byName[LAYERS[i][0]], a.time, src, Math.min(0.999, a.layerW[i]), LAYERS[i][1]);
     }
+  }
+  const act = inp.action;
+  if (act && act.clip && act.w > 0.01) {
+    if (!layered) src = copyPose(a.before, src);
+    sample(a.lib, act.clip, act.t, src, Math.min(0.999, act.w), ACTION);
   }
   a.pose = postProcess(a.body, a, src, a.started ? dt : 0, a.opt);
   a.started = true;

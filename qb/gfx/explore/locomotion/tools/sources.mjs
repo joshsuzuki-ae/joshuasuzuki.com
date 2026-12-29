@@ -4,7 +4,7 @@ import { readBvh } from "./bvh.mjs";
 import { retarget } from "./retarget.mjs";
 
 // Standing lean by subject, degrees (measured on still frames).
-const NEUTRAL = { "09": -4, 16: -8, 35: -8, 102: 0, 127: 0, 128: 0, 141: -3, 143: -11, Male1: -5, Male2: 3, 38: -4, 76: 0, 136: 0 };
+const NEUTRAL = { 16: -8, 35: -8, 102: 0, 127: 0, 128: 0, 143: -11, Male1: -5, Male2: 3 };
 export const SRC = process.env.MOCAP || "/tmp/mocap";
 const cache = new Map();
 export function sourceName(id) { return id.startsWith("Male") ? `ACCAD ${id}` : `CMU ${id}`; }

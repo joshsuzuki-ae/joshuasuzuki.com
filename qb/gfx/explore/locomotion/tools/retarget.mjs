@@ -2,8 +2,8 @@
 // A clip here is an array of frames { q, p, c, root:[x,z,yaw] } in rig space
 // around a smoothed ground root. yaw: rotation about +Y, 0 faces +Z.
 import { add, sub, mulv, dot, cross, len, norm, mix } from "./bvh.mjs";
-import { qmul, qinvmul, qmulinv, qrot, qbasis, qnlerp, qfromto, qaxis, qlog, qexp, qnorm, wrap, clamp, smooth } from "../math.js";
-import { NB, B, PARENT, makePose, makeFK, forward, solveLeg, mirrorOf, rotateGlobal } from "../rig.js";
+import { qmul, qinvmul, qrot, qbasis, qnlerp, qaxis, qlog, qexp, wrap, clamp, smooth } from "../math.js";
+import { NB, B, PARENT, makePose, makeFK, forward, mirrorOf } from "../rig.js";
 import { sampleGlb } from "./common.mjs";
 
 export const UP = [0, 1, 0];
@@ -80,11 +80,6 @@ export function setPad(ctx, p, s) {
   if (s) { d[1] = -d[1]; d[2] = -d[2]; }
   qexp(p.q, a.pad * 4, ...d);
 }
-
-export const torsoLean = (r) => {
-  const c = mix(r.lh, r.rh, 0.5), s = mix(r.ls, r.rs, 0.5), L = norm(sub(r.lh, r.rh)), f = norm(cross(L, UP)), u = sub(s, c);
-  return Math.atan2(dot(u, f), u[1]);
-};
 
 // Contact detection on the source track.
 function contacts(F, speeds) {

@@ -1,8 +1,8 @@
 // Turns retargeted takes into clean, stylable locomotion cycles.
-import { add, sub, mulv, dot, cross, len, norm, mix } from "./bvh.mjs";
-import { clamp, smooth, wrap, lerp, qmul, qinvmul, qlog, qexp, qnorm, qfromto } from "../math.js";
-import { NB, B, PARENT, makeFK, forward, solveLeg, rotateGlobal } from "../rig.js";
-import { clone, getQ, at3, gq, slerp, qmul2, qinv, rot, yawQ, axQ, blur, mirrorFrame, toeBend, setPad, frameYX, frameXY, cleanContacts, flat, UP } from "./retarget.mjs";
+import { add, cross, len, norm, mix } from "./bvh.mjs";
+import { clamp, smooth, lerp, qmul, qinvmul, qlog, qexp, qnorm } from "../math.js";
+import { NB, B, makeFK, forward, solveLeg, rotateGlobal } from "../rig.js";
+import { clone, getQ, at3, gq, slerp, qmul2, qinv, rot, yawQ, axQ, blur, mirrorFrame, toeBend, setPad, frameYX, UP } from "./retarget.mjs";
 
 const fkA = makeFK();
 const KEYS = [B.foot_l, B.foot_r, B.calf_l, B.calf_r, B.hand_l, B.hand_r, B.lowerarm_l, B.lowerarm_r, B.head];
@@ -368,7 +368,6 @@ export function poseArm(ctx, f, s, u, fo, w = 1) {
 // amp: swing half-angle in degrees; mix: blend with the recorded arms.
 export function pumpArms(ctx, c, { amp = 45, bias = -8, elbow = 90, out = 0.2, inward = 0.25, mix: w = 1, lead = 0 }) {
   const { rig } = ctx, F = c.frames, P = F.length;
-  const sig = [];
   // Phase of the legs: first harmonic of the left knee relative to the right.
   let re = 0, im = 0;
   F.forEach((f, i) => { forward(rig, f, fkA); const d = fkA.gp[B.calf_l * 3 + 2] - fkA.gp[B.calf_r * 3 + 2]; re += d * Math.cos((2 * Math.PI * i) / P); im += d * Math.sin((2 * Math.PI * i) / P); });

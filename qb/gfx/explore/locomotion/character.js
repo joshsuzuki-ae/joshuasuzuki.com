@@ -3,8 +3,7 @@ import * as THREE from "../../../js/gameday/vendor/three.module.min.js";
 import { readGlb } from "./glb.js";
 import { NB, BONES } from "./rig.js";
 
-export const BUILD_SCALE = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
-export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
+export { BUILD_SCALE, buildFor } from "./squad.js";
 export const loadModel = (name) => readGlb(new URL(`./assets/${name}.glb`, import.meta.url).href);
 
 export const KITS = {
@@ -12,7 +11,7 @@ export const KITS = {
   D: { jersey: "#e6e6e2", trim: "#17386b", trim2: "#c99a2e", pants: "#17386b", pants_trim: "#e6e6e2", pants_trim2: "#c99a2e", socks: "#17386b", socks_low: "#e6e6e2", sleeves: "#17386b", helmet: "#17386b", helmet_stripe: "#e6e6e2", helmet_stripe2: "#c99a2e", facemask: "#8c9097", gloves: "#17386b", cleats: "#23252a" },
 };
 
-const cache = new WeakMap();
+const cache = new WeakMap(), BOUND = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.2);
 // Merges a model's primitives into one vertex-coloured mesh per finish.
 function geometryFor(model, kit, lod) {
   if (!cache.has(model)) cache.set(model, new Map());
@@ -69,21 +68,31 @@ export function createBody(model, { kit = KITS.O, lod = 1, scale = 1, material =
   model.bones.forEach((b, i) => (b.parent < 0 ? tilt : all[b.parent]).add(all[i]));
   const bones = BONES.map((n) => byName[n]);
   const sk = new THREE.Skeleton(all, model.bones.map((_, i) => new THREE.Matrix4().fromArray(model.inverse, i * 16)));
-  for (const { g, map, rough } of geometryFor(model, kit, lod)) {
-    if (!g.index.count) continue;
-    const mesh = new THREE.SkinnedMesh(g, material(map ? { map, roughness: 0.6 } : { vertexColors: true, roughness: rough }));
-    mesh.bind(sk, new THREE.Matrix4());
-    mesh.frustumCulled = false;
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.layers.enable(shadowLayer);
-    tilt.add(mesh);
-  }
-  return { root, bones, apply: (animator) => applyPose({ root, bones }, animator) };
+  const levels = [];
+  let shown = -1;
+  // 0 is full detail, 2 the lightest.
+  const setLod = (l) => {
+    if (l === shown) return;
+    if (shown >= 0) for (const m of levels[shown]) m.visible = false;
+    if (!levels[l]) levels[l] = geometryFor(model, kit, l).filter(({ g }) => g.index.count).map(({ g, map, rough }) => {
+      const mesh = new THREE.SkinnedMesh(g, material(map ? { map, roughness: 0.6 } : { vertexColors: true, roughness: rough }));
+      mesh.bind(sk, new THREE.Matrix4());
+      mesh.boundingSphere = BOUND;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.layers.enable(shadowLayer);
+      tilt.add(mesh);
+      return mesh;
+    });
+    for (const m of levels[l]) m.visible = true;
+    shown = l;
+  };
+  setLod(lod);
+  const body = { root, bones, setLod, apply: (animator) => applyPose(body, animator) };
+  return body;
 }
 
 // Copies an animator's pose onto any THREE.Bone list in rig.BONES order and
-// places `root` on the field. In characters.js of the render prototype this
-// replaces the clip sampling: applyPose(me, animator).
+// places `root` on the field.
 export function applyPose(body, a) {
   const q = a.pose.q, p = a.pose.p;
   for (let i = 1; i < NB; i++) { const b = body.bones[i].quaternion; b.set(q[i * 4], q[i * 4 + 1], q[i * 4 + 2], q[i * 4 + 3]); }

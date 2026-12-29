@@ -21,15 +21,13 @@ export function makeRig(rest) {
   rest = Float32Array.from(rest);
   const world = new Float32Array(NB * 3);
   for (let i = 1; i < NB; i++) for (let k = 0; k < 3; k++) world[i * 3 + k] = world[PARENT[i] * 3 + k] + rest[i * 3 + k];
-  const legs = ["l", "r"].map((s, side) => {
+  const legs = ["l", "r"].map((s) => {
     const th = B[`thigh_${s}`], ca = B[`calf_${s}`], ft = B[`foot_${s}`], ba = B[`ball_${s}`];
     const l1 = len3(rest, ca * 3), l2 = len3(rest, ft * 3);
-    return { side, th, ca, ft, ba, l1, l2, reach: l1 + l2, ankleH: world[ft * 3 + 1], ballH: world[ba * 3 + 1],
-      // Heel contact under the ankle, in foot space.
-      heel: [0.005 * (side ? -1 : 1), -world[ft * 3 + 1] + 0.03, -0.05] };
+    return { th, ca, ft, ba, l1, l2, reach: l1 + l2, ankleH: world[ft * 3 + 1], ballH: world[ba * 3 + 1] };
   });
   const arms = ["l", "r"].map((s) => ({ cl: B[`clavicle_${s}`], up: B[`upperarm_${s}`], lo: B[`lowerarm_${s}`], ha: B[`hand_${s}`], fi: B[`fingers_${s}`], pad: B[`pad_${s}`] }));
-  return { rest, world, legs, arms, hipH: rest[B.pelvis * 3 + 1] };
+  return { rest, world, legs, arms };
 }
 
 export function makePose() {

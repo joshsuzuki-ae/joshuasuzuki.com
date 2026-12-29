@@ -1,8 +1,8 @@
 // Draws recorded poses (see ../film.mjs) side by side for capture.
 import { createStage } from "../../stage.js";
 import { createBody, loadModel, KITS } from "../../character.js";
-const q = new URLSearchParams(location.search);
-const spec = await (await fetch(window.DATA + q.get("s"))).json();
+const q = new URLSearchParams(location.search), DATA = q.get("d") || "/loc/";
+const spec = await (await fetch(DATA + q.get("s"))).json();
 const W = spec.w || 640, H = spec.h || 480;
 const cv = document.getElementById("c"), out = document.getElementById("o");
 const st = createStage(cv, { width: W, height: H });
@@ -10,7 +10,7 @@ const models = {};
 const F = 7 + 112;
 const panels = [];
 for (const p of spec.panels) {
-  const data = new Float32Array(await (await fetch(window.DATA + p.file)).arrayBuffer());
+  const data = new Float32Array(await (await fetch(DATA + p.file)).arrayBuffer());
   const bodies = [];
   for (const a of p.actors) {
     const m = a.model || "receiver";

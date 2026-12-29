@@ -97,31 +97,42 @@ export function createBlend(a) {
     for (let t = from; t <= to; t += 0.025) { const d = Math.abs(clipSpeed(L, c, t) - v); if (d < e) { e = d; best = t; } }
     return best;
   }
+  const clipRel = (c, t) => Math.atan2(channel(L, c, t, 8), channel(L, c, t, 9));
+  function timeAtAngle(c, rel, to) {
+    let best = 0, e = 1e9;
+    for (let t = 0; t <= to; t += 0.025) { const d = Math.abs(wrap(clipRel(c, t) - rel)); if (d < e) { e = d; best = t; } }
+    return best;
+  }
   // Speed and direction of travel a little ahead.
-  const look = { v: 0, swing: 0, face: 0 };
+  const look = { v: 0, swing: 0 };
   function foresee(span) {
     predict(a, span, f2); predict(a, span - 0.1, f1);
     const dx = f2[0] - f1[0], dy = f2[1] - f1[1];
     look.v = (Math.hypot(dx, dy) * 10) / a.scale;
     look.swing = look.v > 0.8 ? wrap(Math.atan2(dy, dx) - Math.atan2(a.vy, a.vx)) : 0;
-    look.face = wrap(f2[2] - a.heading);
     return look;
   }
 
   function tryShot(v) {
     foresee(0.4);
-    const goal = a.ahead ? look.face : wrap(a.faceGoal - a.heading) + clamp(a.goalRate, -5, 5)  * (a.along > 1 ? 0.3 : 0.12);
     if (st.sector !== 0) {
-      if (st.sinceBack > 0.5 || Math.abs(goal) < 1.0 || v < 1.2) return false;
-      const c = SH.turn.find((k) => Math.sign(k.turn) === Math.sign(goal));
-      shot("turn", c, Math.max(0, c.mid - (a.ahead ? 0.35 : 0.2)), c.mid + 0.6, 1.2);
-      return true;
+      if (st.sinceBack > 0.5 || v < 1.5) return false;
+      // How far the hips will have opened toward the direction of travel.
+      const dir = Math.atan2(a.vy, a.vx), now = wrap(dir - a.faceGoal);
+      const soon = wrap(dir - (a.ahead ? f2[2] : a.faceGoal + clamp(a.goalRate, -5, 5) * 0.25));
+      const opening = wrap(now - soon);
+      if (Math.abs(now) < 2.6 && Math.abs(soon) < 1.3 && Math.abs(opening) > 0.35 && opening * now > 0) {
+        const c = SH.turn.find((k) => Math.sign(k.turn) === Math.sign(opening));
+        shot("turn", c, timeAtAngle(c, relOf(), c.mid), c.mid + 0.7, 1.2);
+        return true;
+      }
+      return false;
     }
     if (st.top > 3 && v > 1.5 && a.along < -4 && look.v < Math.min(v * 0.55, a.ahead ? 9 : 1.6)) {
       let best = null, be = 1e9, bt = 0;
       for (const c of SH.stop) {
         const t = timeAtSpeed(c, v, 0, c.mid - 0.1);
-        const d = phDist(phaseAt(L, c, t), st.phase) * 2 + Math.abs(c.vin - st.top)  * (a.along > 1 ? 0.3 : 0.12);
+        const d = phDist(phaseAt(L, c, t), st.phase) * 2 + Math.abs(c.vin - st.top) * 0.3;
         if (d < be) { be = d; best = c; bt = t; }
       }
       shot("stop", best, bt, best.mid + 0.35, 1.1);
@@ -131,7 +142,7 @@ export function createBlend(a) {
   }
   function tryCut(v) {
     const past = clamp(a.turnRate * 0.25, -1, 1), total = look.swing + (Math.sign(past) === Math.sign(look.swing) || a.ahead ? past * (a.ahead ? 0.3 : 1.2) : 0);
-    if (v > 3.2 && Math.abs(total) > (opt.cutAngle ?? 0.8) && Math.abs(look.swing) > (a.ahead ? 0.5 : 0.35)) {
+    if (v > 3.2 && Math.abs(total) > 0.8 && Math.abs(look.swing) > (a.ahead ? 0.5 : 0.35)) {
       let best = null, be = 1e9;
       const pre = a.ahead ? 0.25 : 0.08;
       for (const c of SH.cut) {
@@ -185,6 +196,11 @@ export function createBlend(a) {
       } else if (st.mode === "stop") {
         target = st.t < c.mid ? clamp(1.1 + (cs - v) * 0.5, 0.85, 1.6) : 1;
         leave = (st.age > 0.15 && a.along > 2.5 && v > 1) || (st.t > c.mid && v > 1.8);
+      } else if (st.mode === "turn") {
+        // Angle matching: pace the clip so its hips stay in step with the body's.
+        const open = Math.abs(clipRel(c, st.t)), behind = open - Math.abs(rel);
+        target = open > 0.6 ? clamp(1.1 + behind * 1.5, 0.6, 1.8) : clamp(Math.sqrt(Math.max(0.3, v) / Math.max(1.5, cs)), 0.9, 1.4);
+        leave = behind < -1.1 || (v < 1.2 && st.age > 0.15);
       } else {
         target = clamp(Math.sqrt(Math.max(0.3, v) / Math.max(1.5, cs)) * 1.05, 1, 1.4);
         leave = st.mode === "cut" && st.age > 0.15 && Math.abs(a.turnRate) > 3 && Math.sign(a.turnRate) !== Math.sign(c.yaw);
@@ -194,7 +210,8 @@ export function createBlend(a) {
       if (st.mix) loco(step);
       if ((leave || st.t >= st.end) && st.age > 0) {
         st.cool = st.mode === "cut" ? 0.5 : 0.25;
-        if (v < 0.8 && a.along < 1) toIdle(idle, 0.18); else toLoco(0.12, st.mix > 0.4 ? st.phase : phaseAt(L, c, st.t));
+        if (v < 0.8 && a.along < 1) toIdle(idle, 0.18);
+        else toLoco(0.12, st.mix > 0.4 ? st.phase : phaseAt(L, c, st.t), st.mode === "turn" && Math.abs(rel) < 2.2 ? 0 : undefined);
       } else {
         if (st.mix > 0.5) {
           cv = st.nominal; cx = 0; cz = 1; ctl.warp = clamp(rel, -0.5, 0.5);
@@ -204,6 +221,8 @@ export function createBlend(a) {
         }
         ctl.lean = 0.5; ctl.keepChest = 0.5;
         if (st.mode !== "start") { ctl.sink *= 0.3; ctl.splay = 0; }
+        // Stay in the backpedal's crouch until the hips have opened.
+        if (st.mode === "turn") ctl.sink = 0.08 * (1 - smooth(c.mid, c.mid + 0.4, st.t));
       }
     } else if (st.mode === "loco") loco(step);
 

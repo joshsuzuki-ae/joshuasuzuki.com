@@ -34,8 +34,8 @@ function fromGlb(name, type, as = name, fps = 20) {
   }
   return add({ name: as, type, loop: !!c.loop, dur: c.duration, speed: c.speed || 0, dir: c.heading || 0, src: "characters/" + name }, F);
 }
-for (const n of ["idle", "ready", "stance_receiver", "stance_lineman", "qb_set", "block"]) fromGlb(n, "idle", n, 10);
-// Arm layers laid over any gait.
+for (const n of ["ready", "stance_receiver", "stance_lineman", "qb_set", "block"]) fromGlb(n, "idle", n, 10);
+// Arm layers over any gait, and the throw and catch timed around `mark`.
 for (const n of ["run_carry", "jog_hold", "throw", "catch"]) fromGlb(n, "layer", n, clips[n].loop ? 4 : 30);
 meta.find((m) => m.name === "throw").mark = clips.throw.release;
 meta.find((m) => m.name === "catch").mark = clips.catch.catch;

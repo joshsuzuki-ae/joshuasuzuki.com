@@ -1,7 +1,6 @@
 // Drives the runtime from a recorded snap (10 channels per player).
 import { createAnimator } from "../animator.js";
-
-export const scaleFor = (pos) => (pos === "QB" ? 1.01 : pos === "OL" || pos === "DL" || pos === "EDGE" ? 1.05 : 0.98);
+import { scaleFor } from "../squad.js";
 
 export function createReplay(lib, snap, P, opts = {}, only = null) {
   const ids = only ? [].concat(only) : snap.players.map((_, i) => i), fc = opts.rawFace ? 9 : 4;

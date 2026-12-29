@@ -100,7 +100,7 @@ export function postProcess(body, a, src, dt, opt) {
   const splay = spring(body.splay, opt.plant ? a.ctl.splay : 0, 0.07, dt);
   // Lean into acceleration, in rig space.
   const g = opt.lean ? a.ctl.lean : 0;
-  const tx = spring(body.tiltX, clamp(a.accX * 0.034 * g, -0.3, 0.3), 0.08, dt);
+  const tx = spring(body.tiltX, clamp(a.accX * 0.028 * g, -0.27, 0.27), 0.08, dt);
   const tz = spring(body.tiltZ, clamp(a.accZ * 0.016 * g, -0.14, 0.14), 0.1, dt);
 
   const c = Math.cos(warp), s_ = Math.sin(warp);
@@ -134,6 +134,16 @@ export function postProcess(body, a, src, dt, opt) {
     rotateGlobal(P, fk, 2, R); chainFrom(rig, P, fk, 2);
     rotateGlobal(P, fk, 3, R); chainFrom(rig, P, fk, 3);
     qexp(R, 0, -tz * 0.3, 0, tx * 0.35); rotateGlobal(P, fk, 6, R);
+  }
+  // A foot in the air swings about the same line as the tilted body; a
+  // planted one stays on the turf.
+  if (tilt > 1e-4) {
+    qexp(R, 0, tz * 0.6, 0, -tx * 0.6);
+    for (let s = 0; s < 2; s++) {
+      const o = s * 3, k = (1 - clamp(src.c[s], 0, 1)) * smooth(0.12, 0.3, tg[o + 1]);
+      qrot(tv, 0, R, 0, tg[o], Math.max(tg[o + 1], 0.6), tg[o + 2]);
+      tg[o] += (tv[0] - tg[o]) * k; tg[o + 2] += (tv[2] - tg[o + 2]) * k;
+    }
   }
   P.p[1] -= sink + Math.max(0, stride - 1) * 0.18;
 
@@ -185,7 +195,7 @@ export function postProcess(body, a, src, dt, opt) {
       const wx = toWorldX(a, x + F.o[0], z + F.o[2]), wy = toWorldY(a, x + F.o[0], z + F.o[2]);
       const gs = F.seen ? Math.hypot(wx - F.px, wy - F.py) / dt : 0;
       F.seen = true; F.px = wx; F.py = wy;
-      const cl = F.on || opt.clear === false ? 0 : 0.06 * smooth(0.5, 3, gs);
+      const cl = F.on || !opt.clear ? 0 : 0.06 * smooth(0.5, 3, gs);
       F.cl += (cl - F.cl) * damp(F.on ? 0.015 : 0.03, dt);
       const hgt = Math.max(0, y - floor + F.o[1]);
       x += F.o[0]; z += F.o[2]; y = floor + Math.max(hgt, F.cl) + lift;

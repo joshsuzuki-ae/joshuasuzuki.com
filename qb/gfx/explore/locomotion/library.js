@@ -4,7 +4,6 @@ import { qnlerp } from "./math.js";
 
 // Stored per frame: 26 rotations (root and socket_ball stay at identity),
 // pelvis position, contacts, root.
-export const ROOT = 0, SOCKET = 27;
 const KEPT = [];
 for (let i = 1; i < 27; i++) KEPT.push(i);
 export const STRIDE = 3 + 2 + 5; // p, c, root x, z, yaw, vx, vz (local)
@@ -38,7 +37,7 @@ export function parseLibrary(buf) {
       Q[i] *= l; Q[i + 1] *= l; Q[i + 2] *= l; Q[i + 3] *= l;
     }
   }
-  const lib = { Q, X, N, rig: makeRig(head.rest), clips: head.clips, byName: {}, sources: head.sources, KEPT };
+  const lib = { Q, X, N, rig: makeRig(head.rest), clips: head.clips, byName: {}, sources: head.sources };
   for (const [i, c] of head.clips.entries()) { c.index = i; c.dt = c.loop ? c.dur / c.n : c.dur / (c.n - 1); lib.byName[c.name] = c; }
   return lib;
 }
@@ -46,7 +45,7 @@ export function parseLibrary(buf) {
 export function packLibrary(head, frames) {
   const N = frames.length;
   head.frames = N;
-  let json = new TextEncoder().encode(JSON.stringify(head));
+  const json = new TextEncoder().encode(JSON.stringify(head));
   const hl = json.length, pad = (4 - (hl % 4)) % 4, K = KEPT.length * 4;
   const buf = new ArrayBuffer(8 + hl + pad + N * STRIDE * 4 + N * K * 2);
   const dv = new DataView(buf);
@@ -72,7 +71,7 @@ export function sample(lib, c, t, out, w = 1, mask = null) {
     for (let i = 4; i < 108; i += 4) if (!mask || mask[i >> 2]) qnlerp(q, i, Q, qa + i, Q, qb + i, f);
   } else {
     for (let i = 4; i < 108; i += 4) {
-      if (mask && (!mask[i >> 2] || mask[i >> 2] <= 0)) continue;
+      if (mask && !mask[i >> 2]) continue;
       let d = Q[qa + i] * Q[qb + i] + Q[qa + i + 1] * Q[qb + i + 1] + Q[qa + i + 2] * Q[qb + i + 2] + Q[qa + i + 3] * Q[qb + i + 3];
       let s = d < 0 ? -f : f, u = 1 - f;
       let x0 = Q[qa + i] * u + Q[qb + i] * s, x1 = Q[qa + i + 1] * u + Q[qb + i + 1] * s, x2 = Q[qa + i + 2] * u + Q[qb + i + 2] * s, x3 = Q[qa + i + 3] * u + Q[qb + i + 3] * s;
