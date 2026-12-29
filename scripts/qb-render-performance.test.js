@@ -1,5 +1,5 @@
-// The new renderer's default switch, its screen rule and how it gives up
-// on a device that cannot keep up.
+// The new renderer's default switch, the player's choice of graphics, its
+// screen rule and how it gives up on a device that cannot keep up.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -119,7 +119,7 @@ async function inPage(on, search, lends, fn) {
     draw();
     for (let i = 0; i < 400 && look.lookHolds(); i++) await nap(5);
     draw();
-    await fn({ F, tree, page, stats: look.lookState().stats });
+    await fn({ F, tree, page, look, draw, stats: look.lookState().stats });
   } finally {
     globalThis.setTimeout = realTimeout;
     tree.done();
@@ -253,4 +253,186 @@ test("a retry starts at the lowest level, and holding up there clears the record
   assert.equal(createGate({ flag: "new", device: GOOD, storage: old, now: () => 1e12 + DAY }).choose(theme).renderer, "new");
   assert.equal(createGate({ flag: "force", device: GOOD, storage: old, now: () => 1e12 + 1 }).past.retry, false);
   assert.equal(createGate({ flag: "new", device: GOOD, storage: null }).past.retry, false);
+});
+
+// ---------------------------------------------------------------- choice
+
+const { gfxChoice, setGfxChoice, onGfxChoice, gfxSetting, GFX_CHOICES } = gateMod;
+const fakeWorld = (kind) => {
+  const w = {
+    kind, isReady: true, error: "", gone: false, built: [],
+    prepare(t, s) { w.built.push(s); return Promise.resolve(); },
+    camera: () => ({ aspect: 1, position: { set() {} }, up: { set() {} }, lookAt() {}, rotateZ() {}, updateProjectionMatrix() {} }),
+    resize() {}, setQuality() {}, onLost() {}, retryPlayers() {}, dispose() { w.gone = true; },
+    draw: () => ({ players: new Map(), ball: null }), screen: () => null, ground: () => null, gpu: () => kind,
+    stats: () => ({ players: { ready: true, error: "" } }),
+  };
+  return w;
+};
+function fpRig() {
+  const r = { made: [], loads: 0, quality: "auto", storage: memory() };
+  const make = (kind) => { const w = fakeWorld(kind); r.made.push(w); return w; };
+  r.gate = next.nextGate("?gfx=new", { device: GOOD, storage: r.storage, load: () => { r.loads++; if (r.broken) throw new Error("offline"); return { createWorld: () => make("new") }; } });
+  r.picture = next.createNextPicture({}, {}, { gate: r.gate, mount: () => make("current"), quality: () => r.quality, swap: () => ({}), onSwap() {} });
+  r.world = r.picture.world;
+  return r;
+}
+
+test("the stored choice of graphics holds across visits and never opens a page that did not ask", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const storage = memory();
+  const visit = (flag = "new", o = {}) => createGate({ flag, device: GOOD, storage, ...o });
+  assert.deepEqual(Object.keys(GFX_CHOICES), ["enhanced", "standard"]);
+  let g = visit();
+  assert.equal(gfxChoice(), "enhanced");
+  const heard = [];
+  const stop = onGfxChoice((v) => heard.push(v));
+  assert.equal(setGfxChoice("ultra"), false);
+  assert.equal(setGfxChoice("toString"), false);
+  assert.equal(setGfxChoice("standard"), true);
+  stop();
+  assert.deepEqual(heard, ["standard"]);
+  assert.equal(storage.getItem("qb.gfx.choice"), "standard");
+  assert.equal(g.choose(theme).reason, "setting");
+  for (const [flag, byDefault] of [["new", false], ["force", false], [null, true]]) {
+    g = visit(flag, { byDefault, device: null, probe: () => assert.fail("probed") });
+    assert.deepEqual(g.choose(theme), { renderer: "current", look: null, reason: "setting" });
+  }
+  g = visit();
+  assert.equal(gfxSetting().value, "standard");
+  gfxSetting().set("enhanced");
+  assert.equal(g.choose(theme).reason, "flag");
+  assert.equal(visit("old").choose(theme).reason, "off");
+  assert.equal(visit(null, { byDefault: false }).choose(theme).reason, "no-flag");
+  assert.equal(visit("old").setting(), null);
+  storage.setItem("qb.gfx.choice", "nonsense");
+  assert.equal(gfxChoice(storage), "enhanced");
+  // Without storage the choice lasts the visit.
+  const bare = visit("new", { storage: null });
+  bare.setting().set("standard");
+  assert.equal(bare.choose(theme).reason, "setting");
+  bare.setting().set("enhanced");
+});
+
+test("there is a control only where the device can run the new renderer", () => {
+  for (const o of [{ side: 400 }, { memory: 4 }, { hardware3d: false }, { halfFloat: false }, { webgl: false }]) {
+    createGate({ flag: "new", device: { ...GOOD, ...o }, storage: memory() });
+    assert.equal(gfxSetting(), null);
+  }
+  createGate({ flag: "force", device: { ...GOOD, hardware3d: false }, storage: memory() });
+  const row = gfxSetting();
+  assert.deepEqual([row.label, row.value, row.note, row.options], ["Graphics", "enhanced", "", [["enhanced", "Enhanced"], ["standard", "Standard"]]]);
+});
+
+test("First Person follows the choice at once, at the same snap", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const r = fpRig();
+  assert.equal(gfxSetting().value, "enhanced", "offered before the first game");
+  await r.picture.prepare(theme, { n: 1 });
+  const state = { n: 2, phase: "presnap" };
+  r.picture.draw({ state, theme });
+  gfxSetting().set("standard");
+  assert.deepEqual([r.picture.isNew, r.picture.choice.reason, r.made[0].gone], [false, "setting", true]);
+  gfxSetting().set("enhanced");
+  await r.world.settled();
+  assert.ok(r.picture.isNew);
+  assert.deepEqual(r.made[2].built, [state]);
+  gfxSetting().set("enhanced");
+  assert.equal(r.made.length, 3, "the same choice rebuilds nothing");
+
+  // Too slow: the picture in use stays until the next game.
+  r.gate.tooSlow();
+  assert.equal(gfxSetting().value, "enhanced");
+  await r.picture.prepare(theme);
+  assert.equal(gfxSetting().value, "standard");
+  assert.match(gfxSetting().note, /slowly/);
+  gfxSetting().set("enhanced");
+  await r.world.settled();
+  assert.ok(r.picture.isNew && r.gate.past.retry, "another try, with the fall still counted");
+
+  r.world.fall("skipped", "later");
+  assert.match(gfxSetting().note, /this visit/);
+  gfxSetting().set("enhanced");
+  await r.world.settled();
+  r.world.fall("draw-failed", "boom");
+  await nap(5);
+  assert.match(gfxSetting().note, /stopped working/);
+  gfxSetting().set("enhanced");
+  await r.world.settled();
+  assert.ok(r.picture.isNew);
+  r.picture.dispose();
+  gfxSetting().set("standard");
+  assert.ok(r.made.every((w) => w.gone));
+
+  const b = fpRig();
+  b.broken = true;
+  assert.equal((await b.picture.prepare(theme)).reason, "load-failed");
+  b.broken = false;
+  gfxSetting().set("enhanced");
+  await b.world.settled();
+  assert.ok(b.picture.isNew && b.loads === 2, "a module that failed is asked for again");
+
+  const q = fpRig();
+  q.quality = "low";
+  await q.picture.prepare(theme);
+  assert.match(gfxSetting().note, /Quality is Low/);
+  gfxSetting().set("enhanced");
+  assert.equal(q.picture.isNew, false);
+  q.quality = "high";
+  q.picture.resize(1280, 720, 1, 0);
+  await nap(5);
+  await q.world.settled();
+  assert.ok(q.picture.isNew);
+});
+
+test("a pacer that gave up can give up again after another try", () => {
+  let falls = 0;
+  const p = pace.createNextPacer({ start: 2, onTooSlow: () => falls++ });
+  for (let i = 0; i < 10; i++) snapAt(p, 60);
+  assert.equal(falls, 1);
+  p.clear();
+  for (let i = 0; i < 10; i++) snapAt(p, 60);
+  assert.equal(falls, 2);
+});
+
+test("QB1 offers the choice only with the new renderer on offer, and follows it behind the menu", async () => {
+  assert.match(src("js/main.js"), /\.\.\.\[lookGraphics\(\)\]\.filter\(Boolean\)/);
+  await inPage(false, "?look=gameday", true, ({ look, tree }) => tree.get("js/gameday/gfx-gate.js").then((g) => assert.deepEqual([look.lookGraphics(), g.gfxSetting()], [null, null])));
+  await inPage(true, "?look=gameday&gfx=old", true, ({ look }) => assert.equal(look.lookGraphics(), null));
+  await inPage(true, "?look=gameday", false, ({ look, tree }) => tree.get("js/gameday/gfx-gate.js").then((g) => assert.deepEqual([look.lookGraphics(), g.gfxSetting()], [null, null])));
+  await inPage(true, "?look=gameday", true, async ({ look, draw, page, tree }) => {
+    const now = () => look.lookState().stats;
+    page.covered = () => true;
+    look.lookGraphics().set("standard");
+    draw();
+    assert.deepEqual([now().renderer, now().why], ["current", "setting"]);
+    assert.equal(look.lookGraphics().value, "standard");
+    // One choice for both games.
+    const fp = await tree.get("fp/js/picture-next.js");
+    assert.equal(fp.nextGate("").choose(theme).reason, "setting");
+    look.lookGraphics().set("enhanced");
+    draw();
+    assert.ok(look.lookHolds());
+    for (let i = 0; i < 400 && look.lookHolds(); i++) await nap(5);
+    draw();
+    assert.deepEqual([now().renderer, now().why], ["new", "default"]);
+    look.setLook("classic");
+    assert.equal(look.lookGraphics(), null);
+  });
+});
+
+test("First Person hands the choice to menus that collect settings", async () => {
+  const told = [];
+  const page = { addEventListener() {}, fpMenus: { changed: (id) => told.push(id) } };
+  const gate = next.nextGate("?gfx=new", { device: GOOD, storage: memory(), page, load: () => ({ createWorld: () => fakeWorld("new") }) });
+  const [spec] = page.fpMenusQueue;
+  assert.deepEqual([spec.id, spec.group, spec.type, spec.when(), spec.get(), spec.hint()], ["graphics.renderer", "Graphics", "choice", true, "enhanced", ""]);
+  const p = next.createNextPicture({}, {}, { gate, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
+  await p.prepare(theme);
+  spec.set("standard");
+  await nap(1);
+  assert.deepEqual([p.isNew, spec.get(), told.at(-1)], [false, "standard", spec.id]);
+  const none = { addEventListener() {} };
+  next.nextGate("?gfx=old", { page: none });
+  assert.equal(none.fpMenusQueue, undefined);
 });

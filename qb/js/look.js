@@ -207,6 +207,12 @@ export function setLook(value) {
   apply();
 }
 
+// The choice between enhanced and standard graphics (gfx-gate.js,
+// gfxSetting()), or null where the new renderer is not on offer.
+export function lookGraphics() {
+  return L.gfx && L.gameday && L.gameday.setting ? L.gameday.setting() : null;
+}
+
 // The Look control for the settings row.
 export function lookSetting() {
   const sel = document.createElement("select");
