@@ -22,6 +22,57 @@ export function chooseLook({ setting = "auto", webgl = false, hardware3d = false
   return { look: "gameday", strict: true, reason: "auto" };
 }
 
+// The finished looks of the new renderer (qb/gfx/render/), by a theme's
+// `time` and `weather`. Each value names a look in that renderer's own
+// table. A game whose time and weather are not here keeps today's renderer.
+export const GFX_LOOKS = {
+  "day/clear": "midday",
+  "day/wind": "midday",
+  "dusk/clear": "afternoon",
+  "dusk/wind": "afternoon",
+};
+
+// The new renderer's look for a theme, or null.
+export function gfxLook(theme, looks = GFX_LOOKS) {
+  if (!theme) return null;
+  const key = `${theme.time}/${theme.weather || "clear"}`;
+  return Object.hasOwn(looks, key) ? looks[key] : null;
+}
+
+// Whether ?gfx= asks for the new renderer at all.
+export const gfxAsked = (flag) => flag === "new" || flag === "force";
+
+export const GFX_MIN_SIDE = 600; // CSS pixels on the window's shorter side
+export const GFX_LOW_MEMORY = 4; // GB, as navigator.deviceMemory gives it
+
+// Which 3D renderer draws one game: "new" or "current", with a reason and,
+// for "new", the look's name. Ask once per game.
+//   flag        the page's ?gfx= value: "new", "force" (skips the rules
+//               about the device) or anything else
+//   theme       from resolveTheme()
+//   quality     the game's quality setting
+//   side        the window's shorter side in CSS pixels
+//   memory      navigator.deviceMemory, undefined where not given
+//   webgl, hardware3d   as for chooseLook()
+//   halfFloat   the GPU can draw into half-float targets
+//   fellAt      when the new renderer last proved too slow here, or 0
+export function chooseRenderer({ flag = null, theme = null, quality = "auto", side = Infinity, memory, webgl = true, hardware3d = true, halfFloat = true, fellAt = 0, now = Date.now(), looks = GFX_LOOKS } = {}) {
+  const current = (reason) => ({ renderer: "current", look: null, reason });
+  if (flag === "old") return current("off");
+  if (!gfxAsked(flag)) return current("no-flag");
+  const look = gfxLook(theme, looks);
+  if (!look) return current("no-look");
+  if (!webgl) return current("no-webgl");
+  if (flag === "force") return { renderer: "new", look, reason: "forced" };
+  if (quality === "low") return current("quality-low");
+  if (!hardware3d) return current("software");
+  if (side < GFX_MIN_SIDE) return current("small-screen");
+  if (memory > 0 && memory <= GFX_LOW_MEMORY) return current("low-memory");
+  if (!halfFloat) return current("no-half-float");
+  if (fellAt && now - fellAt < RETRY_MS) return current("too-slow-before");
+  return { renderer: "new", look, reason: "flag" };
+}
+
 // A WebGL renderer name that means the CPU is drawing the picture.
 export function isSoftwareRenderer(name) {
   return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(name || ""));

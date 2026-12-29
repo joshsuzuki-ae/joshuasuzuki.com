@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="robots" content="noindex" />
+    <title>Graphics preview</title>
+    <link rel="icon" href="/transparent-favicon.svg" />
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <canvas data-canvas></canvas>
+    <p class="loading" data-loading>Loading…</p>
+    <p class="chip" data-chip hidden aria-live="polite"></p>
+    <nav data-ui hidden>
+      <div data-plays></div>
+      <div>
+        <button data-cam="game" title="Key C">Gameplay</button>
+        <button data-cam="eyes" title="Key C">First person</button>
+        <button data-act="replay" title="Key I">Instant replay</button>
+      </div>
+      <div>
+        <button data-act="again" title="Key R">Restart</button>
+        <button data-act="pause" title="Space">Pause</button>
+        <button data-act="wear" title="Key T">Turf</button>
+      </div>
+      <div>
+        <button data-look="old" title="Today's game renderer (B)">Before</button>
+        <button data-look="new" title="New renderer (B)">After</button>
+      </div>
+    </nav>
+    <details data-credits hidden>
+      <summary>Credits</summary>
+      <p>Motion: The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.</p>
+      <p><a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data">Open Motion Project</a> by ACCAD / The Ohio State University, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, modified.</p>
+      <p>MakeHuman, Quaternius, Poly Haven and ambientCG assets, CC0. Down-marker digits from DejaVu Sans.</p>
+    </details>
+    <p class="note" data-note></p>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

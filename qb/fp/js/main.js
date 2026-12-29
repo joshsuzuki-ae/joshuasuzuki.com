@@ -31,7 +31,8 @@ import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
-import { createPicture, LEVELS, CREDITS } from "./picture.js";
+import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
+import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
@@ -299,7 +300,55 @@ TALL.on = params.get("eyes") === "tall";
 FAKE_TURN.on = params.get("fake") === "turn";
 const meter = createMeter();
 // A software renderer (no GPU) starts at the lowest level; a real one at the top.
-const governor = createGovernor({ start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length });
+const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length };
+// ?gfx=new: the new renderer where it can draw the game (picture-next.js).
+const gfx = nextGate(location.search);
+const CREDITS = creditsWith(gfx, WORLD_CREDITS);
+const governor = gfx
+  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow() }), () => !!(picture && picture.isNew))
+  : createGovernor(paced);
+
+
+function preparePicture(snap = null, list = false) {
+  if (!gfx || !picture || !app.theme) return;
+  picture.prepare(app.theme, snap, list);
+  firstFrameState = null;
+  previewDirty = true;
+  // Holds the game until the first frame of this world is drawn.
+  queueMicrotask(() => { if (app.state && overlay.hidden && !stageReady() && !clock.manual) closeOverlay(); });
+}
+function swapCanvasFor(old) {
+  const fresh = old.cloneNode(false);
+  fresh.removeAttribute("width");
+  fresh.removeAttribute("height");
+  old.replaceWith(fresh);
+  canvas = fresh;
+  for (const [type, fn, opts] of canvasListeners) canvas.addEventListener(type, fn, opts);
+  return fresh;
+}
+function createGfxPicture(c, opts) {
+  return createNextPicture(c, { calmCrowd: true, cheerCrowd: false, ...opts }, {
+    gate: gfx,
+    quality,
+    swap: swapCanvasFor,
+    onReady() { previewDirty = true; },
+    onBroken() { pictureLost(); },
+    onSwap(which, choice) {
+      governor.next.clear();
+      if (which === "current") governor.today.level = fixedLevel ?? (quality() === "auto" ? (picture.software ? LEVELS.length - 1 : governor.today.level) : QUALITY_LEVEL[quality()] ?? 0);
+      firstFrameState = null;
+      app.eye = app.head = app.sacker = app.eyeOff = null;
+      app.cut = true;
+      applyScale();
+      // Taken away mid-game: wait for today's players as after a Resume.
+      if (which === "current" && (choice.reason === "context-lost" || choice.reason === "draw-failed")) {
+        cancelHoldThrow();
+        clearWasd(true);
+        queueMicrotask(() => { if (app.state && overlay.hidden) closeOverlay(); });
+      }
+    },
+  });
+}
 
 function applyScale() {
   if (!picture) return;
@@ -316,6 +365,11 @@ function setQuality(q) {
   savePrefs();
   governor.enabled = q === "auto" && fixedLevel === null;
   if (q !== "auto") governor.level = QUALITY_LEVEL[q];
+  if (gfx && q !== "auto") {
+    governor.today.level = QUALITY_LEVEL[q];
+    governor.next.level = nextLevel(q, null);
+    governor.next.clear();
+  }
   applyScale();
 }
 
@@ -401,6 +455,7 @@ const flow = createSnapFlow({
         pendingResume = null;
       }
       app.theme = themeFor(game);
+      preparePicture(game.scenarios && game.scenarios[game.index || 0]);
       stage.classList.toggle("is-situation", false);
       if (!game.options.snapOptions || (game.keyed && game.keyed[game.index])) closeOverlay();
       buildDots();
@@ -773,6 +828,7 @@ const sitCtrl = createSituationsController({
     closeMenu: () => closeMenu(),
     gameReady(game) {
       app.theme = themeFor(game);
+      preparePicture(game.scenarios && game.scenarios[game.index || 0]);
       app.sitSnap = null;
       app.sideline = null;
       stage.classList.remove("sideline");
@@ -1346,7 +1402,7 @@ function showLoading(text, build = false) {
 }
 
 // The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
-function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = null, drawHere = true } = {}) {
+function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = null, drawHere = true, assets = false } = {}) {
   const retry = () => {
     if (drawHere) flow.drawHere();
     if (onRetry) onRetry();
@@ -1354,21 +1410,23 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
   };
   const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
   const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
-  openOverlay(tv.page(sheet), retry, leave, null, "slow");
+  const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }) : null;
+  openOverlay(tv.page(sheet), out ? out.go : retry, leave, null, "slow");
   onLeaveSlow = onLeave;
-  again.focus({ preventScroll: true });
+  (out ? out.button : again).focus({ preventScroll: true });
 }
 
 function armAssetSlow(text) {
   const elapsed = loadingShownAt != null ? Math.max(0, clock.now() - loadingShownAt) : 0;
   slowTimer = setTimeout(() => {
     if (pendingCloseOverlay && overlayName === "loading" && !playersReady()) showAssetSlowBuild(text);
-  }, Math.max(0, SLOW_BUILD_MS - elapsed));
+  }, Math.max(0, SLOW_BUILD_MS + ((picture && picture.patience) || 0) - elapsed));
 }
 
 function showAssetSlowBuild(text) {
   showSlowBuild(text, {
     drawHere: false,
+    assets: true,
     onLeave: null,
     onClose: () => showMenu(),
     onRetry: () => {
@@ -3775,6 +3833,7 @@ async function restorePicture(button) {
   const level = governor.level;
   pictureReady = false;
   if (!initPicture({ preview: false, again: true })) return showLost(true);
+  preparePicture(app.state);
   governor.level = level;
   applyScale();
   firstFrameState = null;
@@ -3807,7 +3866,8 @@ function perfText() {
   return [
     `${m.fps.toFixed(1)} fps   frame ${m.mean.toFixed(1)} ms  (p95 ${m.p95.toFixed(1)}, max ${m.max.toFixed(1)})`,
     `script ${m.cpuMean.toFixed(2)} ms  (p95 ${m.cpuP95.toFixed(2)})`,
-    `${Math.round(size.w * size.ratio * (st.scale || 1))}x${Math.round(size.h * size.ratio * (st.scale || 1))}  level ${governor.level + 1}/${LEVELS.length} (${quality()})  shadows ${st.shadow || "off"}`,
+    `${Math.round(size.w * size.ratio * (st.scale || 1))}x${Math.round(size.h * size.ratio * (st.scale || 1))}  level ${governor.level + 1}/${picture.levels || LEVELS.length} (${quality()})  shadows ${st.shadow || "off"}`,
+    ...(gfx ? [`${picture.choice.renderer} renderer (${picture.choice.reason})`] : []),
     `${st.calls} draw calls  ${Math.round(st.triangles / 1000)}k triangles`,
     picture.gpu.slice(0, 84),
   ].join("\n");
@@ -3925,6 +3985,7 @@ function showPreview() {
     app.preview.board = sitVideoboard({ situation: sit, road, sitGame: { series: at } }, `${downLabel(at.down)} & ${at.los + at.togo >= 100 ? "goal" : at.togo} · ${spotText(at.los)}`);
     app.theme = resolveTheme({ team: sit.offense, opponent: sit.defense, playbook: flow.currentBook(), seedKey: sit.id, kickoff: app.theme.time, weather: game.weather, road });
   }
+  preparePicture(app.preview, !!sit);
   app.eye = app.head = app.sacker = null;
   app.qbHidden = false;
   app.eyeOff = null;
@@ -4042,6 +4103,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
+    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
     picture.aim(cam);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
@@ -4715,7 +4777,7 @@ function initPicture({ preview = true, again = false } = {}) {
   }
   const small = Math.min(window.innerWidth, window.innerHeight) < 600;
   const aaParam = params.get("aa");
-  picture = createPicture(canvas, {
+  picture = (gfx ? createGfxPicture : createPicture)(canvas, {
     antialias: aaParam !== null ? aaParam !== "0" : (window.devicePixelRatio || 1) < 2,
     small,
     sidelines: true,

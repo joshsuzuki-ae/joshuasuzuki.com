@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
+import { GFX_LOOKS } from "../qb/js/gameday/policy.js";
 import { bundleGames, PAGES, IMMUTABLE, NO_STORE, DEFAULT_PREFIX } from "./game-bundle/bundle.js";
 import { publish, planRetention, RETAIN_DAYS } from "./game-bundle/publish.js";
 
@@ -80,6 +81,39 @@ test("Gameday is one lazy file and the workers are bundled", () => {
   const sources = built.workers.map((w) => w.source);
   assert.ok(sources.includes("qb/js/sim/oracle-worker.js"));
   assert.ok(sources.includes("qb/js/render/paint-worker.js"));
+});
+
+const GFX = "qb/gfx/render/world.js";
+const refsOf = (f) => {
+  const dir = path.posix.dirname(f), text = readOut(f);
+  return [...text.matchAll(/new URL\(["`]([^"`$]*)[^)]*import\.meta\.url\)/g)].map((m) => path.posix.join(dir, m[1]));
+};
+const chunksUnder = (under) => built.entries.flatMap((e) => Object.entries(e.chunks).filter(([s]) => s.startsWith(under)).map(([, f]) => f));
+// The new renderer's files: its chunks and the assets only they name.
+function gfxFiles() {
+  const chunks = chunksUnder("qb/gfx/");
+  const rest = [...built.files.filter((f) => /\.(js|css)$/.test(f) && !chunks.includes(f)), ...built.entries.map((e) => e.page)];
+  const others = [...new Set(rest.map(readOut))].join("\n");
+  const assets = new Set([...chunks.flatMap(refsOf).filter((r) => !others.includes(r.replace(/\/$/, "").split("/").pop()))]);
+  return {
+    has: (f) => chunks.includes(f) || assets.has(f) || [...assets].some((a) => a.endsWith("/") && f.startsWith(a)),
+    assets,
+  };
+}
+
+test("the new renderer ships apart from the games' own bundles", () => {
+  const fp = built.entries.find((e) => e.page === "qb/fp/index.html");
+  const chunk = fp.chunks[GFX];
+  assert.ok(chunk, "First Person has the new renderer's chunk");
+  const main = readOut(fp.file), lazy = readOut(chunk);
+  assert.ok(main.includes(`import("./${path.posix.basename(chunk)}")`));
+  assert.ok(!main.includes(`from"./${path.posix.basename(chunk)}"`));
+  assert.ok(lazy.includes(`from"./${path.posix.basename(fp.file)}"`), "it shares the entry's modules");
+  assert.ok(!main.includes("gfx: software rendering"), "its code is not in the entry bundle");
+  assert.ok(lazy.includes("gfx: software rendering"));
+  assert.ok(gfxFiles().assets.size >= 5);
+  for (const own of ["characters", "crowd"]) assert.ok(!built.files.some((f) => /\/bundles\/assets-[0-9a-f]+\//.test(f) && f.includes(`/${own}/`)), `the ${own} assets ship once`);
+  for (const e of built.entries) for (const c of chunksUnder("qb/gfx/")) assert.ok(!readOut(e.page).includes(path.posix.basename(c)));
 });
 
 test("the same source builds the same names", async () => {
@@ -178,11 +212,17 @@ function findChrome() {
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".mp3": "audio/mpeg" };
 
-function serve(seen) {
+function serve(seen, instead = new Map()) {
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
     let file = url.startsWith(`/${PREFIX}/`) ? url.slice(PREFIX.length + 2) : url.slice(1);
     if (file.endsWith("/")) file += "index.html";
+    if (instead.has(file)) {
+      const body = instead.get(file);
+      seen.push({ file, status: body === null ? 404 : 200 });
+      res.writeHead(body === null ? 404 : 200, { "content-type": TYPES[".js"], "cache-control": "no-store" }).end(body || "");
+      return;
+    }
     const full = path.join(built.out, file);
     if (!full.startsWith(built.out) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
       seen.push({ file, status: 404 });
@@ -290,9 +330,12 @@ test("the bundled pages load in a browser", async (t) => {
         assert.ok(Date.now() < until, `${e.page} did not come up`);
         await new Promise((r) => setTimeout(r, 200));
       }
-      if (e.lazy) {
-        const names = await evaluate(`import(${JSON.stringify(`/${PREFIX}/${e.lazy}`)}).then((m) => Object.keys(m))`);
-        assert.ok(names.includes("createGameday"));
+      const own = gfxFiles();
+      for (const s of seen) assert.ok(!own.has(s.file), `${e.page} fetched ${s.file} of the new renderer without ?gfx=new`);
+      for (const [source, lazy] of Object.entries(e.chunks)) {
+        const names = await evaluate(`import(${JSON.stringify(`/${PREFIX}/${lazy}`)}).then((m) => Object.keys(m))`);
+        if (source === "qb/js/gameday/index.js") assert.ok(names.includes("createGameday"));
+        if (source === GFX) assert.ok(names.includes("createWorld"));
       }
       await new Promise((r) => setTimeout(r, 1000));
       assert.deepEqual(errors, [], e.page);
@@ -309,6 +352,104 @@ test("the bundled pages load in a browser", async (t) => {
       }
       await browser.send("Target.closeTarget", { targetId });
     }
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+// Stands in for the new renderer's chunk, whose world takes software
+// rendering too long to build here. It lets the test take its context away.
+const STAND_IN = `export function createWorld(canvas) {
+  const gl = canvas.getContext("webgl2");
+  let lost = null, ready = false;
+  window.__standIn = { draws: 0, lose: () => gl.getExtension("WEBGL_lose_context").loseContext() };
+  canvas.addEventListener("webglcontextlost", () => lost && lost());
+  return {
+    get isReady() { return ready; }, error: "",
+    prepare: async () => { ready = true; },
+    resize() {}, setQuality() {}, setSnap() {}, dispose() {}, retryPlayers() {},
+    onLost(fn) { lost = fn; },
+    draw() { window.__standIn.draws++; return { players: new Map(), ball: null }; },
+    screen: () => null, ground: () => null, gpu: () => "stand-in",
+    stats: () => ({ calls: 0, triangles: 0, rung: 0, scale: 1, shadow: 0, players: { ready, error: "" } }),
+  };
+}`;
+
+test("in a browser the new renderer loads only when chosen, and fails back to today's", async (t) => {
+  const chrome = findChrome();
+  if (!chrome) {
+    assert.ok(!process.env.CI, "CI needs Chrome to load First Person");
+    t.skip("no Chrome found; set CHROME_PATH");
+    return;
+  }
+  const chunk = built.entries.find((e) => e.page === "qb/fp/index.html").chunks[GFX];
+  const own = gfxFiles();
+  const kickoff = Object.keys(GFX_LOOKS).find((k) => k.endsWith("/clear")).split("/")[0];
+  // A clear day. Later looks only add to GFX_LOOKS.
+  const game = `debug&autostart&date=2026-12-29&kickoff=${kickoff}`;
+  const seen = [], instead = new Map();
+  const server = await serve(seen, instead);
+  const browser = await launch(chrome);
+  const shown = `(() => { const q = window.qbFp; return !!q && !!q.app.state && !!q.picture && q.picture.stats().players.ready && document.querySelector("[data-overlay]").hidden; })()`;
+  const choice = `(window.qbFp.picture.choice || { renderer: "default", reason: "" })`;
+  try {
+    const open = async (query) => {
+      seen.length = 0;
+      const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
+      const errors = [];
+      browser.listeners.length = 0;
+      browser.listeners.push((m) => m.sessionId === sessionId && m.method === "Runtime.exceptionThrown" && errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+      await browser.send("Runtime.enable", {}, sessionId);
+      await browser.send("Emulation.setDeviceMetricsOverride", { width: 640, height: 400, deviceScaleFactor: 0.5, mobile: false }, sessionId);
+      const evaluate = async (expression) => {
+        const r = await browser.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+        return r.result.value;
+      };
+      await browser.send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/${PREFIX}/qb/fp/?${game}&${query}` }, sessionId);
+      const until = async (expression) => {
+        const end = Date.now() + 60000;
+        while (!(await evaluate(expression).catch(() => false))) {
+          assert.deepEqual(errors, [], query);
+          assert.ok(Date.now() < end, `${query || "no flag"}: never ${expression}`);
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      };
+      await until(shown);
+      return { evaluate, until, done: async () => { assert.deepEqual(errors, [], query); await browser.send("Target.closeTarget", { targetId }); } };
+    };
+    const fetched = () => seen.filter((s) => own.has(s.file)).map((s) => s.file);
+
+    let p = await open("");
+    assert.equal((await p.evaluate(choice)).renderer, "default");
+    assert.deepEqual(fetched(), [], "nothing of the new renderer without the flag");
+    await p.done();
+
+    // Software rendering and a short window each keep today's renderer.
+    instead.set(chunk, null);
+    p = await open("gfx=new");
+    assert.deepEqual(await p.evaluate(choice), { renderer: "current", look: null, reason: (await p.evaluate(choice)).reason });
+    assert.notEqual((await p.evaluate(choice)).reason, "load-failed");
+    assert.deepEqual(fetched(), [], "nothing of the new renderer when a rule says no");
+    await p.done();
+
+    p = await open("gfx=force");
+    assert.equal((await p.evaluate(choice)).reason, "load-failed");
+    assert.deepEqual(fetched(), [chunk]);
+    await p.done();
+
+    instead.set(chunk, STAND_IN);
+    p = await open("gfx=force");
+    assert.equal((await p.evaluate(choice)).renderer, "new");
+    await p.until("window.__standIn.draws > 0");
+    await p.evaluate(`(window.__old = document.querySelector("[data-canvas]"), window.__standIn.lose())`);
+    await p.until(`${choice}.reason === "context-lost" && ${shown}`);
+    assert.ok(await p.evaluate(`document.querySelector("[data-canvas]") !== window.__old && document.querySelectorAll("[data-canvas]").length === 1`));
+    assert.ok(await p.evaluate(`window.qbFp.picture.stats().renderer === "current" && !document.querySelector(".fp-lost")`));
+    await p.done();
   } finally {
     await browser.close();
     server.closeAllConnections();
