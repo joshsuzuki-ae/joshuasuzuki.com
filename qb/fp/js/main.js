@@ -473,6 +473,8 @@ const flow = createSnapFlow({
     shareText: (g) => shareText(g),
     snapStarting() {
       hudCenter.hidden = true;
+      foldBanner("");
+      liveHud.calmRush();
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
       closeAll22Bar();
@@ -519,10 +521,10 @@ const flow = createSnapFlow({
       syncCamButton();
     },
     snapStarted() {},
-    bark: (text) => showBark(text),
+    bark: (text) => showBark(text, 1500, barkKind(text)),
     banner: (text, tone) => {
       playBanner = text !== "Delay of game";
-      if (!(playBanner && postPlayAll22Active())) showBanner(text, tone);
+      if (!(playBanner && postPlayAll22Active())) showPlayBanner(text, tone);
     },
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
@@ -587,14 +589,8 @@ const flow = createSnapFlow({
     radio: {
       call: (f) => showCaption(f.script.lines, f.lineReplay ? "Replay" : f.replaying ? "Replay · clock held" : "Coordinator", false),
       relay: (f) => showCaption(f.relay.lines, "QB · huddle", true),
-      said(n) {
-        const kids = radioText.children;
-        for (let k = 0; k < kids.length; k++) kids[k].classList.toggle("said", k < n);
-      },
-      cut() {
-        radio.classList.add("cut");
-        radioText.append(h("span", { class: "rw rw-cut", text: "radio off at 15" }));
-      },
+      said: (n) => liveHud.said(n),
+      cut: () => liveHud.cut(),
       hide: () => (radio.hidden = true),
     },
   },
@@ -734,7 +730,7 @@ function tickPostPlay(s, dtReal, now) {
     refreshAll();
   }
   // With a body between him and the carrier there is nothing more to watch: on to the replay.
-  if (pp.elapsed >= pp.replayAt || (pp.blocked && pp.settled && pp.elapsed >= pp.whistleAt + 0.15)) {
+  if (pp.elapsed >= pp.replayAt || (pp.blocked && !pp.holdForBanner && pp.settled && pp.elapsed >= pp.whistleAt + 0.15)) {
     finishPostPlay(now);
   }
 }
@@ -1510,11 +1506,7 @@ function buildDots() {
 // The caption: the coordinator's call on the radio, then the QB's relay in
 // the huddle, word by word as it's spoken.
 function showCaption(lines, who, relay) {
-  clear(radioText).append(...lines.map((l) => h("span", { class: `rw rw-${l.kind}`, text: l.text })));
-  radioMeta.textContent = who;
-  radio.classList.remove("cut");
-  radio.classList.toggle("relay", relay);
-  radio.hidden = false;
+  liveHud.caption(lines, who, relay);
 }
 
 // ---------------------------------------------------------------- presses
@@ -2545,7 +2537,8 @@ function refreshHud() {
   if (choosing) {
     const can = pocketMoves(s);
     for (const b of choiceEl.querySelectorAll("[data-move]")) b.disabled = !({ climb: can.climb, left: can.escape, right: can.escape, run: can.run }[b.dataset.move]);
-  }
+    liveHud.choosing(true, app.pocket, s, can);
+  } else liveHud.choosing(false);
 }
 
 // Seconds of the play the series' clock has yet to take off, or null.
@@ -2582,21 +2575,29 @@ function tickHud() {
 // gets close (both, low, when it's behind him). He feels it; he doesn't
 // watch it.
 function tickPressure(s) {
-  let left = 0;
-  let right = 0;
-  let back = 0;
-  if (s.phase === "live" && s.ball.state === "held" && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5) {
-    const amount = clamp(1 - (s.pressure.ttc - 0.25) / 1.25, 0, 1);
-    const side = sideOf(view, s.pressure.angle);
-    if (frontalRush(view, s.pressure.angle)) left = right = amount * 0.7;
-    else if (side < 0) left = amount;
-    else if (side > 0) right = amount;
-    else back = amount;
+  const felt = s.phase === "live" && s.ball.state === "held" && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5;
+  liveHud.pressure(s.pressure.ttc, felt ? angleDiff(view.yaw, s.pressure.angle) : null);
+  const pp = app.postPlay;
+  if (pp && pp.state === s && !pp.announced && s.phase === "dead") {
+    pp.announced = true;
+    earlyPlayBanner(s);
   }
-  edges.left.style.opacity = left.toFixed(2);
-  edges.right.style.opacity = right.toFixed(2);
-  edges.back.style.opacity = back.toFixed(2);
+  liveHud.follow();
 }
+
+const liveHud = hudLive.createLiveHud({
+  stage,
+  layout: hudLayout,
+  scale: () => hudScale,
+  clock,
+  calm: () => reduceMotion.matches,
+  els: { radio, radioText, radioMeta, toast: bark, banner: hudCenter, yardage: yardageEl, choice: choiceEl, helmet: helmetEl, edges },
+  onCancelChoice: () => {
+    closeChoice(app.pocket);
+    holdLook();
+    refreshAll();
+  },
+});
 
 let barkTimer = null;
 let sitNews = false; // clock news outlasts the cut to the replay
@@ -2604,24 +2605,58 @@ function clearBark() {
   sitNews = false;
   cancel(barkTimer);
   barkTimer = null;
+  liveHud.hush();
   bark.textContent = "";
   bark.hidden = true;
 }
 
-function showBark(text, ms = 1500) {
-  sitNews = false;
-  bark.textContent = text;
-  bark.hidden = false;
-  cancel(barkTimer);
-  barkTimer = later(() => (bark.hidden = true), ms);
+function barkKind(text) {
+  const evs = app.state && app.state.events;
+  for (let i = Math.min(app.eventsSeen || 0, evs ? evs.length : 0) - 1, n = 0; i >= 0 && n < 6; i--, n++) if (evs[i].text === text) return evs[i].kind;
+  return "";
 }
 
-function showBanner(text, tone, { persist = false, belowBoard = false } = {}) {
-  clear(hudCenter).append(h("div", { class: `big ${tone || ""}`, text }));
-  hudCenter.classList.toggle("below-board", !!belowBoard);
-  hudCenter.hidden = false;
+function showBark(text, ms = 1500, kind = "") {
+  const stay = liveHud.say(text, ms, kind);
+  if (!stay) return;
+  sitNews = false;
+  cancel(barkTimer);
+  barkTimer = later(() => (bark.hidden = true), stay);
+}
+
+function showBanner(text, tone, { persist = false, belowBoard = false, state = null, ms = 1600 } = {}) {
+  if (!liveHud.announce(text, tone, { persist, belowBoard, state, ms })) return;
   cancel(app.bannerTimer);
-  if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), 1100);
+  if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), ms);
+}
+
+// A play's banner shows only when there is time to read it before the cut.
+function showPlayBanner(text, tone) {
+  const s = app.state;
+  const pp = app.postPlay;
+  if (!playBanner || !pp || pp.state !== s) return showBanner(text, tone, { state: playBanner ? s : null });
+  const hold = situationHold();
+  if (hold && (hold.recap || app.game.specialResult)) return showBanner(text, tone, { state: s });
+  const left = pp.blocked && !pp.holdForBanner ? 0.15 : pp.replayAt - pp.elapsed;
+  const plan = hudLive.bannerPlan(hudLive.bannerOf(text, tone), left, !!currentYardage(s, s, false, null));
+  if (plan === "show") showBanner(text, tone, { state: s, ms: Math.max(left * 1000, 700) });
+  else if (plan === "fold") foldBanner(text);
+}
+
+function foldBanner(text) {
+  liveHud.fold(text);
+  ydCache.tag = null;
+}
+
+function earlyPlayBanner(s) {
+  const pp = app.postPlay;
+  if (pp.settled) return;
+  const text = hudLive.earlyBanner(s, { twoPt: !!(app.scenario && app.scenario.isTwoPt) });
+  if (!text) return;
+  pp.holdForBanner = true;
+  pp.replayAt = hudLive.bannerHold(text, pp.replayAt);
+  playBanner = true;
+  showBanner(text, text === "Touchdown" ? "good" : "bad", { state: s, ms: (pp.replayAt - pp.elapsed) * 1000 });
 }
 
 function showLowerThird(entry) {
@@ -4028,6 +4063,7 @@ const INCOMPLETE_TAG = Object.freeze({ text: "", unit: "", tag: "Incomplete", to
 
 function syncYardage(yd) {
   if (!yardageEl) return;
+  liveHud.yards(yd, app.state);
   if (!yd) {
     if (ydCache.shown) {
       yardageEl.hidden = true;
@@ -4049,10 +4085,11 @@ function syncYardage(yd) {
     ydUnitEl.textContent = yd.unit;
     ydCache.unit = yd.unit;
   }
-  if (ydCache.tag !== yd.tag) {
-    ydTagEl.textContent = yd.tag;
-    ydTagEl.hidden = !yd.tag;
-    ydCache.tag = yd.tag;
+  const tag = liveHud.tagOf(yd, app.state);
+  if (ydCache.tag !== tag) {
+    ydTagEl.textContent = tag;
+    ydTagEl.hidden = !tag;
+    ydCache.tag = tag;
   }
   if (ydCache.tone !== yd.tone) {
     yardageEl.dataset.tone = yd.tone;
@@ -4580,6 +4617,7 @@ function frame(now, paint = true) {
     }
     if (k < 1) restorePlayers(s);
     if (flow.loopTape) syncAll22Scrubber();
+    if (app.pocket.mode === "choose") liveHud.countdown(app.pocket);
   }
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
@@ -4613,6 +4651,7 @@ if (params.has("debug")) {
   window.qbFp = {
     app,
     hudLayout,
+    liveHud,
     flow,
     sitCtrl,
     sitUiCtrl,
