@@ -69,11 +69,11 @@ export function clearChest(sk, fk, c, size) {
 // Lays the hands on a ball at `c` (rig space). `frameQ` orients the style.
 // poles: elbow directions. size: drawn ball length in rig units.
 // `fk` is stale afterwards.
-export function hold(sk, pose, fk, g, c, size, frameQ, poles, { w = g.on, room = 0.45 } = {}) {
+export function hold(sk, pose, fk, g, c, size, frameQ, poles, { w = g.on, room = 0.45, snug = false } = {}) {
   w = smooth(0, 1, w);
   const V = (f) => norm(qv(frameQ, styled(g, f)));
   const ax = V((s) => s.nose), follow = weight(g, (s) => s.follow), own = weight(g, (s) => (s.elbow ? 1 : 0)), curl = weight(g, (s) => s.curl ?? -0.06);
-  const fit = Math.max(size, 0.6 * size + 0.12), depth = DEEP * fit, back = BACK * fit;
+  const fit = Math.max(size, snug ? 0.8 * size + 0.05 : 0.6 * size + 0.12), depth = DEEP * fit, back = BACK * fit;
   const sh = [P(fk, sk.sides[0].arm.a), P(fk, sk.sides[1].arm.a)];
   const spot = (i) => {
     const key = i ? "r" : "l", pick = (n) => V((s) => (s[key] ? s[key][n] : STYLES.both[key][n]));

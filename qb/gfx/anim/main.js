@@ -1,6 +1,7 @@
 // Demo page for the animation layer in the render prototype's world.
 //   cam=game|eyes|follow   on=<player id>   orbit=<degrees>   dist=<yards>
 //   snap=<n>   throw=0 (let the play run)   loco=0 (bridge only)
+//   passer=0 (the game's own throw)
 //   players=prototype   model=<glb url> for every player
 //   contact=<folder url> of the contact exploration
 //   kit=<folder url> of the sculpted players' exploration, which reads
@@ -34,7 +35,7 @@ const level = Number(q.get("quality") || 0);
 // The prototype's world builds its own players; swap them out once loaded.
 const world = createWorld(canvas, { theme, snap: sc, preserve: manual, standIn: !old });
 world.setQuality(level);
-const opts = { locomotion: loco };
+const opts = { locomotion: loco, passer: q.get("passer") !== "0" };
 if (q.get("model")) opts.models = { receiver: new URL(q.get("model"), location.href).href };
 if (q.get("contact")) opts.contact = await loadDirector(new URL(q.get("contact").replace(/\/?$/, "/"), location.href).href);
 if (q.get("kit")) {

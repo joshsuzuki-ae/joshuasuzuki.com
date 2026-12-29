@@ -48,6 +48,8 @@ export function parseLibrary(buf) {
 //   role   "gait" (default for cycles), "drive", "kick" or "off"
 //   dir    travel direction of a cycle, which picks its ladder
 //   use    a one-shot the state machine may play
+//   alt    on a start or cut: the name of the one-shot it is a second
+//          version of; each player keeps to one version
 const SECTOR = ["forward", "left", "right", "backward"];
 export const sectorOf = (dir = 0) => (Math.abs(dir) < 0.8 ? 0 : Math.abs(dir) > 2.35 ? 3 : dir > 0 ? 1 : 2);
 export const roleOf = (c) => c.role || (c.type === "alt" ? "off" : c.name === "drive" ? "drive" : c.name === "kick_slide" ? "kick" : "gait");
@@ -183,7 +185,7 @@ export function leftFootBack(lib, c) {
 
 // The reverse of packLibrary, for tools that edit a baked library.
 export function unpackLibrary(lib) {
-  return lib.clips.map(({ index, dt, at, n, phases, lBack, yaw, ...meta }) => ({
+  return lib.clips.map(({ index, dt, at, n, phases, lBack, yaw, pivot, low, ...meta }) => ({
     meta,
     frames: Array.from({ length: n }, (_, i) => {
       const f = makePose(), o = (at + i) * STRIDE;

@@ -9,7 +9,7 @@ import { paintNumber } from "../../js/gameday/field-paint.js";
 import { loadModel } from "../../js/gameday/skinned.js";
 import { loadClips } from "../../js/gameday/captured.js";
 import { releaseLag, catchEased, isFlip } from "../../js/gameday/motion.js";
-import { createBall, centerSpot } from "../../js/gameday/ball.js";
+import { createBall, centerSpot, snapBall } from "../../js/gameday/ball.js";
 import { createBodies } from "../../js/gameday/bodies.js";
 import { loadLibrary } from "./locomotion/library.js";
 import { loadModels, createSquad, adoptSculpted } from "./body.js";
@@ -18,6 +18,7 @@ import { createSeating } from "./ball.js";
 
 export { adoptSculpted };
 
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const asset = (n) => new URL(`../../js/gameday/assets/${n}`, import.meta.url).href;
 
 // opts.models: see loadModels(). opts.kit(ctx) or opts.kit: see createSquad().
@@ -100,7 +101,14 @@ export function createPlayers(args) {
     else if (d.cut || ctx.replay || !snapFrom) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     const passer = b.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
     const inEyes = f.eyes !== undefined && id === f.eyes;
-    const r = ball.update(play, at, f.ballScale || scale, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: ctx.huddle, qbHeld: holder === play.qb, inEyes, replay: ctx.replay });
+    // Shrunk through the game's own ball, so it grows back out of the hand.
+    let ballK = f.ballScale || scale;
+    if (inEyes && core.eyesBall !== 1 && (b.state === "held" || b.state === "carried") && play.phase !== "presnap") {
+      const sn = snapBall(play, snapFrom, at, lead, { huddle: ctx.huddle, qbHeld: holder === play.qb });
+      const u = sn ? clamp01((sn.k - 0.6) / 0.4) : 1;
+      ballK *= 1 + (core.eyesBall - 1) * u * u * (3 - 2 * u);
+    }
+    const r = ball.update(play, at, ballK, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: ctx.huddle, qbHeld: holder === play.qb, inEyes, replay: ctx.replay });
     if (!r) { seat.step({ game: null, dt: 0 }); return r; }
     const game = { at: shell.position.toArray(), pose: { nose: Y.set(0, 1, 0).applyQuaternion(shell.quaternion).toArray(), lace: X.set(1, 0, 0).applyQuaternion(shell.quaternion).toArray() }, size: shell.scale.x };
     let key = `${b.state}:${r.flying ? "fly" : ""}`, held = null, wind = 0, caught = false;
