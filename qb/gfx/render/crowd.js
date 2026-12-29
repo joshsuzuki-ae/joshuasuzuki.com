@@ -52,9 +52,11 @@ const luma = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 const scale3 = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 // Cloth in daylight: a little less saturated, and never glaring white.
 function cloth(c) {
-  const g = luma(c), m = mix3(c, [g, g, g], 0.14), l = luma(m);
-  const want = 0.025 + (l < 0.2 ? l : 0.2 + (l - 0.2) * 0.45) * 0.85;
-  return scale3(m, want / Math.max(l, 1e-3));
+  const g = luma(c), peak = Math.max(...c), sat = peak > 0 ? (peak - Math.min(...c)) / peak : 0;
+  const m = mix3(c, [g, g, g], 0.1 + 0.25 * sat), l = luma(m);
+  const want = 0.025 + (l < 0.13 ? l : 0.13 + (l - 0.13) * 0.28) * 0.8;
+  const out = scale3(m, want / Math.max(l, 1e-3)), top = Math.max(...out);
+  return top > 0.5 ? scale3(out, 0.5 / top) : out;
 }
 
 export function createCrowd({ light, seats, theme, density = 0.93, data }) {
@@ -68,21 +70,24 @@ export function createCrowd({ light, seats, theme, density = 0.93, data }) {
 
 function build(light, seats, theme, density, data) {
   const rnd = dice(99), pick = (a) => a[Math.floor(rnd() * a.length)];
-  const home = cloth(lin(theme.home.primary)), home2 = cloth(lin(theme.home.secondary));
-  const away = cloth(lin(theme.away.primary)), away2 = cloth(lin(theme.away.secondary));
+  const home = cloth(lin(theme.home.primary)), home2 = mix3(cloth(lin(theme.home.secondary)), [0.08, 0.08, 0.08], 0.3);
+  const tame = (c) => scale3(c, Math.min(1, 0.14 / luma(c)));
+  const away = tame(cloth(lin(theme.away.primary))), away2 = tame(cloth(lin(theme.away.secondary)));
   const neutral = NEUTRAL.map((c) => cloth(lin(c))), skins = SKINS.map((c) => lin(c, 0.85)), pants = PANTS.map((c) => cloth(lin(c))), hair = HAIR.map((c) => lin(c));
   const mean = (a) => [0, 1, 2].map((k) => a.reduce((s, c) => s + c[k], 0) / a.length);
-  const neutralAvg = mean(neutral);
-  const seatC = scale3(mix3(lin(theme.home.primary), [0.12, 0.12, 0.13], 0.6), 0.75);
+  const neutralAvg = mean(neutral), caps = [0, 1, 4, 5, 6, 8].map((i) => scale3(neutral[i], 0.8));
+  const seatC = scale3(mix3(home, [0.1, 0.1, 0.11], 0.6), 0.8);
 
   // The visiting fans sit together in one lower-bowl section off the
   // visitors' sideline, whichever section that happens to be.
-  let visit = null, best = Infinity;
+  let visit = null, spot = null, best = Infinity, fans = 0;
   for (const s of seats) {
     if (s.upper) continue;
     const d = (s.x - CENTER_X - 45) ** 2 + (s.y - MID_Y - 62) ** 2 + s.z * s.z * 0.5;
-    if (d < best) { best = d; visit = s.section; }
+    if (d < best) { best = d; visit = s.section; spot = s; }
   }
+  for (const s of seats) if (spot && s.section === visit && !s.upper) fans++;
+  const awayAt = (s) => spot && !s.upper && s.section === visit && (fans < seats.length * 0.06 || Math.hypot(s.x - spot.x, s.y - spot.y, s.z - spot.z) < 12);
 
   // Far more seats than usual: thin them out evenly to hold the budget.
   const step = Math.max(1, seats.length / 100000);
@@ -95,27 +100,28 @@ function build(light, seats, theme, density, data) {
 
   let count = 0;
   list.forEach((s, i) => {
-    const away_ = !s.upper && visit !== null && s.section === visit;
+    const away_ = awayAt(s);
     const main = away_ ? away : home, second = away_ ? away2 : home2;
     const big = noise(s.x, s.y, s.z, 14, 1), small = noise(s.x, s.y, s.z, 3.5, 2);
-    const share = Math.min(0.85, Math.max(0.2, 0.52 + (big - 0.5) * 0.7 + (small - 0.5) * 0.35));
+    const share = Math.min(away_ ? 0.5 : 0.75, Math.max(0.2, (away_ ? 0.3 : 0.46) + (big - 0.5) * 0.7 + (small - 0.5) * 0.35));
     // Friends in the same colors: a few seats share one neutral.
     const family = neutral[Math.floor(hash(Math.floor(s.x / 2.2), Math.floor(s.y / 2.2), Math.floor(s.z / 1.1)) * neutral.length)];
     const r = rnd();
     const other = rnd() < 0.5 ? family : pick(neutral);
-    const shirt = scale3(r < share ? main : r < share + 0.08 ? second : other, 0.85 + rnd() * 0.28);
-    const avg = mix3(mix3(neutralAvg, second, 0.14), main, share);
+    const shirt = scale3(r < share ? main : r < share + 0.05 ? second : other, 0.75 + rnd() * 0.4);
+    const avg = mix3(mix3(neutralAvg, second, 0.1), scale3(main, 0.95), share);
 
     const fill = Math.min(1, density + (noise(s.x, s.y, s.z, 6, 3) - 0.5) * 0.3 * Math.min(1, (1 - density) * 8));
     const here = rnd() < fill;
     const lead = noise(s.x, s.y, s.z, 8, 4);
     const up = !s.upper && s.row < 8 ? 0.4 : 0.18;
     const fig = !here ? EMPTY : rnd() < up * (0.4 + lead * 1.2) ? pick(STAND) : pick(SIT);
-    const cheer = !here ? EMPTY : pick(CHEER);
+    // Not everyone throws both arms up.
+    const cheer = !here ? EMPTY : rnd() < 0.3 ? (fig >= STAND[0] ? fig : pick(STAND)) : pick(CHEER);
     if (here) count++;
-    A.set([s.x, s.y, s.z, s.yaw + (rnd() - 0.5) * 0.36], i * 4);
-    B.set([fig, cheer, rnd(), 0.94 + rnd() * 0.1], i * 4);
-    const hat = rnd() < 0.45 ? main : rnd() < 0.4 ? second : pick(neutral), head = pick(hair);
+    A.set([s.x, s.y, s.z, s.yaw + (here ? (rnd() - 0.5) * 0.36 : 0)], i * 4);
+    B.set([fig, cheer, rnd(), here ? 0.94 + rnd() * 0.1 : 1], i * 4);
+    const hat = rnd() < 0.3 ? main : rnd() < 0.1 ? second : pick(caps), head = pick(hair);
     put(S, i, shirt, s.sky ?? 1);
     put(P, i, pick(pants));
     put(K, i, pick(skins));
@@ -131,7 +137,6 @@ function build(light, seats, theme, density, data) {
   geo.setAttribute("iB", new THREE.InstancedBufferAttribute(B, 4));
   for (const [k, a] of [["iS", S], ["iP", P], ["iK", K], ["iR", R], ["iG", G], ["iH", Ht]]) geo.setAttribute(k, new THREE.InstancedBufferAttribute(a, 4, true));
   geo.instanceCount = n;
-
 
   const [W, H] = data.meta.size;
   const hats = data.meta.hats.map((h) => (h ? "1.0" : "0.0")).join(", ");
@@ -159,16 +164,16 @@ function build(light, seats, theme, density, data) {
         rel = atan(sin(rel), cos(rel));
         // Seen from one side only in the atlas; the other side mirrors it.
         float turn = abs(rel) / ${data.meta.yaws[1].toFixed(3)};
-        float flip = rel > 0.27 || (rel > -0.27 && seed > 0.5) ? -1.0 : 1.0;
+        float flip = rel > 0.27 || (rel > -0.27 && seed > 0.5 && !empty) ? -1.0 : 1.0;
         int cell = fig * 4 + int(clamp(floor(turn + 0.5 + (seed - 0.5) * 0.3), 0.0, 3.0));
         vec4 uv = texelFetch(tCells, ivec2(cell, 0), 0), rc = texelFetch(tCells, ivec2(cell, 1), 0);
         float sc = iB.w, hz = rc.y + position.y * rc.w;
         vec3 mid = iA.xyz + vec3(0.0, 0.0, 1.0);
         // Pixels per yard on a 720-line picture.
         float depth = max(-(viewMatrix * vec4(mid, 1.0)).z, 0.1);
-        float far = smoothstep(0.0, 1.0, 1.0 - clamp((projectionMatrix[1][1] * 360.0 / depth - 4.0) / 20.0, 0.0, 1.0));
+        float far = smoothstep(0.0, 1.0, 1.0 - clamp((projectionMatrix[1][1] * 360.0 / depth - 8.0) / 26.0, 0.0, 1.0));
         float lift = empty ? 0.0 : smoothstep(0.4, 1.4, hz);
-        float bob = up ? abs(sin(uTime * (5.0 + seed * 3.0) + seed * 50.0)) * 0.13 * lift : 0.0;
+        float bob = fig >= ${CHEER[0]} ? abs(sin(uTime * (5.0 + seed * 3.0) + seed * 50.0)) * 0.13 * lift : 0.0;
         float sway = sin(uTime * (0.6 + seed * 0.8) + seed * 30.0) * 0.025 * lift * (1.0 - far);
         // Lean back a little for a camera high above.
         float lean = clamp((d3.z / max(length(d3.xy), 1.0) - 0.14) * 0.5, 0.0, 0.4);
@@ -177,7 +182,7 @@ function build(light, seats, theme, density, data) {
         float shade = gxBaked(mid + vec3(0.0, 0.0, 0.3), vec3(0.0));
         vL = vec3(dot(uSunDir, right) * flip, uSunDir.z, dot(uSunDir, toCam));
         vec3 avg = iG.rgb * iG.rgb;
-        float calm = far * 0.6;
+        float calm = far * 0.55;
         vS = vec4(mix(iS.rgb * iS.rgb, avg, calm), far);
         vP = vec4(mix(iP.rgb * iP.rgb, vec3(0.06, 0.065, 0.08), calm), iS.a);
         vK = mix(iK.rgb * iK.rgb, mix(vec3(0.34, 0.2, 0.13), avg, 0.35), calm);
@@ -196,26 +201,25 @@ function build(light, seats, theme, density, data) {
         vec2 dx = dFdx(vC * vec2(${W}.0, ${H}.0)), dy = dFdy(vC * vec2(${W}.0, ${H}.0));
         float lod = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-6));
         // Past the padding, neighbors in the atlas would bleed in.
-        float soft = 1.0 + far * 0.5;
         lod = min(lod, 4.0);
         vec2 u = vec2(vC.x, vC.y * 0.5);
-        vec3 a = textureLod(tAtlas, u, min(lod + log2(soft), 3.7));
+        float ml = min(lod + far * 0.6, 3.5);
+        vec3 a = textureLod(tAtlas, u, ml).rgb;
         // Coverage thins in the smaller mip levels; lift it back, and let
         // the edge widen with distance.
         float cov = a.b * (1.0 + max(lod - 0.5, 0.0) * 0.28);
         float edge = mix(max(fwidth(cov), 0.08), 0.7, far);
         float alpha = clamp((cov - 0.45) / edge + 0.5, 0.0, 1.0);
         if (alpha < 0.04) discard;
-        float ml = min(lod + far * 0.8, 3.7);
-        vec3 m = textureLod(tAtlas, u + vec2(0.0, 0.5), ml);
-        float top = textureLod(tAtlas, u, ml).g;
+        vec3 m = textureLod(tAtlas, u + vec2(0.0, 0.5), ml).rgb;
+        float top = a.g;
         float sum = top + m.r + m.g + m.b, k = 1.0 / max(sum, 1.0);
         vec3 alb = (vS.rgb * top + vP.rgb * m.r + vR * m.g + uSeat * m.b) * k + vK * max(0.0, 1.0 - sum);
         vec2 nxy = (textureLod(tNor, vC, max(lod - 1.0, 0.0)).rg * 2.0 - 1.0) * (1.0 - far * 0.6);
         vec3 n = vec3(nxy, sqrt(max(0.02, 1.0 - dot(nxy, nxy))));
         n = normalize(n);
         // The same falloff down every row.
-        float low = mix(0.38, 1.0, smoothstep(0.0, 1.25, vF.y));
+        float low = mix(0.35, 1.0, smoothstep(0.1, 1.35, vF.y));
         float ao = mix(a.r / 0.85, 0.72, far * 0.7);
         ao = min(ao, 1.15) * low;
         float nl = clamp(dot(n, vL) * 0.8 + 0.2, 0.0, 1.0);

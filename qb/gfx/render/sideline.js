@@ -1,11 +1,13 @@
-// What stands around the field: goal posts, pylons, benches, equipment,
-// the chains, and the coaches, reserve players and photographers. The
-// people are the stand-in body posed once and frozen into static meshes.
-import { THREE, FIELD_WIDTH, CENTER_X, BAKED_SHADOW, createBuilder, dice, lin } from "./shared.js";
-import { createSkinned } from "../../js/gameday/skinned.js";
+// What stands around the field: goal posts, pylons, the chains, each
+// team's equipment, and the coaches, staff, reserve players and camera
+// crews. People come from `data` (see loadSidelineAssets).
+import { THREE, FIELD_WIDTH, CENTER_X, BAKED_SHADOW, createBuilder, dice, lin, mix3 } from "./shared.js";
 import { sidelinePeople, BENCHES, chainSpots } from "../../js/gameday/sideline.js";
-import { basePose, buildOf } from "../../js/gameday/rig.js";
-import { dressOf } from "../../js/gameday/looks.js";
+import { createKit } from "./sideline-kit.js";
+import * as prop from "./sideline-props.js";
+import { loadSidelineAssets, peopleGeometry, peopleMaterial } from "./sideline-people.js";
+
+export { loadSidelineAssets };
 
 function post(B, end) {
   const y = end > 0 ? 110 : -10, top = 3.33, half = 3.08;
@@ -28,7 +30,16 @@ function post(B, end) {
   }
 }
 
-function props(theme, snap, rnd) {
+const { MAT } = prop;
+const X = (side, o) => (side < 0 ? -o : FIELD_WIDTH + o);
+const toField = (side) => (side < 0 ? 0 : Math.PI);
+// Paint and vinyl: never chalk white, never void black.
+const paint = (hex, k = 0.85) => lin(hex, k).map((v) => Math.min(0.62, Math.max(0.018, v)));
+
+// Broadcast camera positions along each sideline.
+const CAMS = [16, 87];
+
+function fixedParts(theme, snap) {
   const B = createBuilder();
   for (const end of [1, -1]) {
     post(B, end);
@@ -40,48 +51,6 @@ function props(theme, snap, rnd) {
   }
   B.use("#f0561a", { rough: 0.5, grain: 0 });
   for (const x of [-0.06, FIELD_WIDTH + 0.06]) for (const y of [-10.06, 0, 100, 110.06]) B.box(x, y, 0, 0.5, 0.12, 0.12);
-  const grey = [0.25, 0.26, 0.28];
-  for (const side of [-1, 1]) {
-    const t = side < 0 ? theme.home : theme.away;
-    const X = (o) => (side < 0 ? -o : FIELD_WIDTH + o);
-    for (const b of BENCHES) {
-      B.use(t.primary, { rough: 0.45, grain: 0.1 });
-      B.box(X(b.off), b.y, 0.42, 0.5, 0.55, b.long);
-      B.box(X(b.off + 0.32), b.y, 0.6, 1.05, 0.08, b.long);
-      B.use(grey, { rough: 0.4, grain: 0 });
-      for (let k = -1; k <= 1; k++) { B.box(X(b.off), b.y + k * 3.2, 0, 0.42, 0.45, 0.08); B.box(X(b.off + 0.32), b.y + k * 3.2, 0, 0.7, 0.08, 0.08); }
-    }
-    // Tables with coolers and bottles in the gaps between benches.
-    for (const y of [32.5, 44, 56, 67.5]) {
-      B.use("#c9c9c6", { rough: 0.5, grain: 0 }); B.box(X(9.4), y, 0.8, 0.86, 0.9, 2.4);
-      B.use(grey); for (const k of [-1, 1]) B.box(X(9.4), y + k * 1.05, 0, 0.8, 0.8, 0.06);
-      for (const k of [-0.7, 0]) {
-        B.use("#d9621c", { rough: 0.4, grain: 0 }); B.bar([X(9.5), y + k, 0.86], [X(9.5), y + k, 1.4], 0.25, 12, 0.28);
-        B.use("#e0e0dc", { rough: 0.4, grain: 0 }); B.bar([X(9.5), y + k, 1.4], [X(9.5), y + k, 1.47], 0.3, 12);
-      }
-      B.use("#3a6ea5", { rough: 0.4, grain: 0 });
-      for (let k = 0; k < 6; k++) B.box(X(9.25 + (k % 2) * 0.3), y + 0.5 + Math.floor(k / 2) * 0.25, 0.86, 1.08, 0.22, 0.2);
-    }
-    // Equipment trunks and a medical tent behind the benches.
-    for (let k = 0; k < 6; k++) {
-      const y = 28 + k * 5.5 + rnd() * 2, h = 0.7 + rnd() * 0.5;
-      B.use(k % 3 ? t.primary : "#2a2c30", { rough: 0.5, grain: 0.2 }); B.box(X(11.6), y, 0, h, 0.9, 1.3 + rnd() * 0.8);
-      B.use(grey, { rough: 0.4 }); B.box(X(11.6), y, h, h + 0.04, 0.92, 1.2);
-    }
-    B.use("#1d2c48", { rough: 0.8, grain: 0.2 });
-    B.box(X(10.8), 74, 0, 2.6, 2.8, 3.2, 0, 0.6);
-    B.box(X(10.8), 74, 2.6, 2.75, 3.0, 3.4);
-    // Field-level cameras on tripods and carts beyond the team area.
-    for (const y of [12, 22, 82, 92]) {
-      B.use([0.04, 0.04, 0.045], { rough: 0.4, grain: 0 });
-      B.box(X(8), y, 1.45, 1.8, 0.7, 0.3);
-      B.bar([X(7.7), y, 1.62], [X(7.2), y, 1.62], 0.09, 8, 0.12);
-      for (let k = 0; k < 3; k++) B.bar([X(8), y, 1.45], [X(8) + Math.cos(k * 2.1) * 0.5, y + Math.sin(k * 2.1) * 0.5, 0], 0.025, 4);
-    }
-    B.use("#d8d8d4", { rough: 0.5, grain: 0 }); B.box(X(11), 20, 0.3, 0.9, 1.3, 2.6); B.box(X(11), 20, 2.0, 2.08, 1.3, 1.8);
-    B.use([0.03, 0.03, 0.03]); B.box(X(11), 20.1, 0.9, 1.1, 1.1, 0.6);
-    for (const [a, c] of [[-0.6, -0.8], [0.6, -0.8], [-0.6, 0.8], [0.6, 0.8]]) { B.bar([X(11 + a), 20 + c, 0.9], [X(11 + a), 20 + c, 2.0], 0.03, 4); B.bar([X(11 + a * 0.9), 20 + c * 1.1, 0.25], [X(11 + a * 1.2), 20 + c * 1.1, 0.25], 0.25, 10); }
-  }
   // Chain gang sticks.
   const c = chainSpots(snap);
   for (const [x, y] of [[c.x, c.back], [c.x, c.front], [c.boxX, c.box]]) {
@@ -92,150 +61,136 @@ function props(theme, snap, rnd) {
   return B.geometry();
 }
 
-const POSES = {
-  easy: {},
-  hips: { hands: [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]] },
-  crossed: { hands: [[0.21, 0.07, 1.27], [0.21, -0.07, 1.22]] },
-  camera: { pelvisZ: 0.6, pitch: 0.15, feet: [[0.3, -0.15, 0.085], [-0.34, 0.13, 0.1]], hands: [[0.25, -0.06, 1.12], [0.4, 0.05, 1.1]] },
-};
+function equipment(K, theme, snap, rnd) {
+  for (const side of [-1, 1]) {
+    const t = side < 0 ? theme.home : theme.away;
+    const c1 = paint(t.primary), c2 = mix3(paint(t.secondary), c1, 0.25);
+    const place = (o, y, fn, turn = 0, z = 0) => K.at(X(side, o), y, z, toField(side) + turn, fn);
+    const jit = (a = 0.15) => (rnd() - 0.5) * a;
+    for (const b of BENCHES) {
+      place(b.off, b.y, () => {
+        prop.bench(K, b.long, c1, c2);
+        for (const y of [-2.9, 0.1, 2.7]) if (rnd() < 0.75) K.at(-0.36, y + jit(0.6), 1.045, 0, () => prop.drape(K, rnd() < 0.7 ? MAT.white : c2, 0.38, 0.32 + rnd() * 0.15, 0.3, 0.07), -0.1);
+        K.at(0, b.long / 2 - 0.5, 0.52, 0.1, () => prop.foldedTowels(K, MAT.white, 3));
+        if (b === BENCHES[1]) K.at(0.75, -b.long / 2 + 0.3, 0, jit(0.6), () => prop.bottleCarrier(K, MAT.orange));
+      });
+    }
+    // Drinks in the gaps between benches.
+    for (const y of [44, 56]) place(9.6, y, () => {
+      prop.table(K, 2.4, mix3(c1, MAT.black, 0.35));
+      for (const k of [-0.75, -0.15]) K.at(-0.05, k, 0.825, jit(0.3), () => prop.cooler(K));
+      K.at(0.05, 0.65, 0.825, jit(0.2), () => prop.foldedTowels(K, MAT.white, 4));
+      K.at(0.85, 1.55, 0, 0.2, () => prop.chestCooler(K, c1));
+    });
+    for (const y of [32.6, 67.4]) place(9.7, y, () => prop.fan(K, c1), jit(0.5));
+    place(10.6, 41.2, () => { prop.bin(K); K.at(0.1, 1.3, 0, 0.3, () => prop.duffel(K, c1)); });
+    place(10.7, 58.8, () => { prop.chestCooler(K, MAT.white); K.at(-0.2, 1.4, 0, -0.4, () => prop.duffel(K, MAT.steel)); });
+    // Cases behind the benches.
+    [[36, 1.5, 0.95], [38, 1.2, 0.7], [47.5, 1.8, 1.0], [62, 1.6, 1.05], [70.2, 1.3, 1.2]].forEach(([y, l, h], k) => place(11.7, y + jit(0.5), () => {
+      const top = prop.trunk(K, k % 3 === 1 ? MAT.black.map((v) => v * 2) : c1, 0.8, l, h);
+      if (k === 1 || k === 3) K.at(0, 0.1, top, jit(0.4), () => prop.trunk(K, [0.04, 0.04, 0.045], 0.55, 0.8, 0.35, { roll: false }));
+      if (k === 4) K.at(0, 0, top, 0.2, () => prop.foldedTowels(K, MAT.white, 5, c2));
+    }, jit(0.12)));
+    // The medical tent at one end, an open canopy with a treatment table at the other.
+    place(10.8, 75, () => prop.tent(K, lin("#24406e", 0.9), lin("#1b3157", 0.9)));
+    place(10.8, 27.5, () => {
+      prop.tent(K, mix3(c1, MAT.black, 0.25), c2, { walls: false });
+      K.at(-0.3, 0, 0, 0, () => prop.trainer(K, MAT.steel));
+      K.at(0.6, -0.9, 0, 0.5, () => prop.chair(K, MAT.black));
+    });
+    place(8.9, 71.5, () => prop.chair(K, MAT.black), 0.3);
+    place(11.2, 22, () => prop.cart(K, [0.6, 0.6, 0.58], c1), side > 0 ? Math.PI : 0);
+    // Broadcast positions.
+    for (const y of CAMS) {
+      const aim = Math.atan2(snap.los + 8 - y, CENTER_X - X(side, 8));
+      K.at(X(side, 8), y, 0, aim, () => prop.broadcastCamera(K));
+      place(10.6, y + 1.3, () => { prop.reel(K, y % 2 ? [0.55, 0.28, 0.02] : [0.05, 0.12, 0.3]); K.at(0.5, -0.8, 0, 0, () => prop.coil(K)); }, jit(1));
+      place(11.6, y - 1.2, () => prop.trunk(K, [0.045, 0.045, 0.05], 0.6, 1.0, 0.6), jit(0.5));
+    }
+  }
+  // Bags and spare lenses by the end line.
+  for (const [x, y] of [[10.5, 116], [21, 116.1], [36, 116], [42.5, 116]]) K.at(x, y, 0, rnd() * 6, () => (x > 30 ? prop.trunk(K, [0.05, 0.05, 0.055], 0.4, 0.6, 0.5, { roll: false }) : prop.duffel(K, MAT.black.map((v) => v * 1.5))));
+}
+
+const SKINS = ["#6e4530", "#5a3826", "#83553a", "#a87554", "#cf9c7c", "#7a4e36", "#e0b294", "#4c3022"].map((c) => lin(c));
+const HAIR = ["#16110e", "#1d1611", "#2a1e16", "#3d2c20"].map((c) => lin(c));
+const PLAY = { easy: ["p_stand", "p_stand2", "p_front"], hips: ["p_hips"], crossed: ["p_cross", "p_hips"], knees: ["p_knees"], kneel: ["p_front"] };
+const COACH = { crossed: "c_cross", sheet: "c_sheet", headset: "c_headset", point: "c_point", hips: "c_hips" };
+
+function uniform(u, team) {
+  const L = (h, f) => paint(h || f);
+  const jersey = L(u.jersey, team.primary);
+  return {
+    top: jersey, pants: L(u.pants, "#cccccc"),
+    socks: L(u.socks, team.primary), sleeve: mix3(jersey, [0.03, 0.03, 0.035], 0.6), glove: [0.09, 0.09, 0.095], shoes: [0.02, 0.02, 0.025],
+    helmet: L(u.helmet, u.jersey), stripe: L(u.stripe, u.jersey), mask: L(u.mask, u.jersey),
+  };
+}
 
 function cast(theme, snap, rnd) {
-  const list = sidelinePeople(theme, snap).map((it) => ({ ...it, staff: it.role === "coach" || it.role === "chains", cap: it.head === "cap" ? (it.uni.cap === it.uni.jersey ? "#23252a" : it.uni.cap) : null }));
   const pick = (a) => a[Math.floor(rnd() * a.length)];
-  let n = 0;
-  const add = (x, y, uni, pose, staff, extra = {}) => {
-    const p = { id: `gfx${n++}`, side: "O", pos: staff ? "QB" : pick(["WR", "LB", "CB", "TE", "RB", "DL"]), x, y, vx: 0, vy: 0, facing: Math.atan2((snap.los - y) * 0.5, CENTER_X - x), num: 0, down: 0 };
-    p.facing += (rnd() - 0.5) * 0.4;
-    const b = { ...buildOf(p, uni) };
-    list.push({ p, uni, build: b, pose: { ...basePose(), ...POSES[pose] }, staff, head: staff || rnd() < 0.4 ? "bare" : undefined, cap: extra.cap || null });
-  };
-  const homeU = theme.road ? theme.defense : theme.offense, awayU = theme.road ? theme.offense : theme.defense;
-  for (const side of [-1, 1]) {
-    const U = side < 0 ? homeU : awayU, T = side < 0 ? theme.home : theme.away;
-    const X = (o) => (side < 0 ? -o : FIELD_WIDTH + o);
-    for (let k = 0; k < 6; k++) {
-      const y = 28 + rnd() * 44, o = 4.6 + rnd() * 3;
-      if (list.some((it) => Math.hypot(it.p.x - X(o), it.p.y - y) < 1)) continue;
-      if (k % 4 === 3) add(X(o), y, { jersey: pick(["#2b2e34", "#7c7f84", T.primary]), pants: "#26282c", socks: "#26282c" }, pick(["easy", "crossed"]), true, { cap: rnd() < 0.6 && "#23252a" });
-      else add(X(o), y, U, pick(["easy", "hips", "crossed", "easy"]), false);
-    }
-    for (const y of [12, 92]) add(X(8.6), y, { jersey: "#33363c", pants: "#6d6552", socks: "#6d6552" }, "easy", true);
+  const list = [];
+  const U = { [-1]: uniform(theme.road ? theme.defense : theme.offense, theme.home), 1: uniform(theme.road ? theme.offense : theme.defense, theme.away) };
+  const person = (fig, x, y, yaw, colors, k) => list.push({ fig, x, y, yaw, k: k || 0.97 + rnd() * 0.06, colors: { skin: pick(SKINS), hair: pick(HAIR), ...colors } });
+  for (const it of sidelinePeople(theme, snap)) {
+    const { x, y, facing } = it.p, side = x < CENTER_X ? -1 : 1, st = it.pose.stance;
+    if (it.role === "coach") {
+      const top = paint(it.uni.jersey), i = list.length;
+      person(COACH[st] || "c_cross", x, y, facing, { top: i % 3 === 2 ? [0.05, 0.052, 0.058] : top, trim: [0.06, 0.06, 0.07], pants: paint(it.uni.pants), hat: paint(it.uni.cap || it.uni.jersey), shoes: pick([[0.03, 0.03, 0.03], [0.12, 0.12, 0.12]]) });
+    } else if (it.role === "chains") person(st === "stickRight" ? "k_r" : "k_l", x, y, facing, { top: [0.7, 0.3, 0.02], top2: [0.02, 0.02, 0.022], pants: [0.03, 0.03, 0.033], hat: [0.02, 0.02, 0.02], shoes: [0.02, 0.02, 0.02] }, 1);
+    else if (it.role === "seated") person(it.head ? pick(["p_sit", "p_sit3"]) : "p_sit2", X(side, 9.0), y, facing, U[side]);
+    else person(it.head && st !== "knees" && st !== "kneel" ? pick(["p_bare", "p_bare2", "p_bare3"]) : pick(PLAY[st] || PLAY.easy), x, y, facing, U[side]);
   }
-  // Photographers kneeling behind the end lines and outside the team areas.
-  const vests = ["#c8b23a", "#3c6e47", "#b8452d", "#55585f", "#2f4c7a"];
-  const shooter = (x, y) => { add(x, y, { jersey: pick(vests), pants: "#2a2b2f", socks: "#2a2b2f" }, rnd() < 0.75 ? "camera" : "easy", true, { cap: rnd() < 0.5 && "#2a2b2f" }); list[list.length - 1].p.facing = Math.atan2(snap.los + 5 - y, snap.ballX - x); };
-  for (let k = 0; k < 10; k++) { const x = 6 + k * 4.4 + rnd() * 1.5; if (Math.abs(x - CENTER_X) > 3) shooter(x, 113 + rnd() * 2.5); }
-  for (let k = 0; k < 6; k++) shooter(-4 - rnd() * 3, k < 3 ? 8 + k * 6 : 74 + k * 6);
-  for (let k = 0; k < 4; k++) shooter(FIELD_WIDTH + 5 + rnd() * 2, 80 + k * 6 + rnd() * 2);
+  const free = (x, y, r = 1.1) => !list.some((p) => !p.z && Math.hypot(p.x - x, p.y - y) < r);
+  const watch = (x, y) => Math.atan2((snap.los - y) * 0.5, CENTER_X - x) + (rnd() - 0.5) * 0.4;
+  for (const side of [-1, 1]) {
+    const t = side < 0 ? theme.home : theme.away;
+    for (let tries = 0; tries < 40; tries++) {
+      const x = X(side, 6 + rnd() * 1.9), y = 36 + rnd() * 30;
+      if (!free(x, y, 1.3)) continue;
+      person(pick(["p_stand", "p_stand2", "p_hips", "p_cross", "p_bare"]), x, y, watch(x, y), U[side]); break;
+    }
+    const kit = { top: pick([[0.12, 0.125, 0.13], [0.04, 0.042, 0.048], paint(t.primary, 0.6)]), pants: [0.035, 0.037, 0.042], hat: paint(t.primary), shoes: [0.03, 0.03, 0.03] };
+    person("s_cross", X(side, 10.6), 29.6 + 0.6, watch(X(side, 10.6), 30), kit);
+    person("s_front", X(side, 10.9), 45.2, watch(X(side, 10.9), 45), kit);
+    for (const y of CAMS) {
+      const aim = Math.atan2(snap.los + 8 - y, CENTER_X - X(side, 8));
+      person("f_oper", X(side, 8) - Math.cos(aim) * 0.75, y - Math.sin(aim) * 0.75, aim, { top: paint("#59606a"), top2: [0.03, 0.03, 0.035], pants: paint("#6d6552"), hat: [0.03, 0.03, 0.03], shoes: [0.02, 0.02, 0.02] }, 1);
+    }
+    // Helmets left on the benches.
+    for (const b of BENCHES) for (let k = 0; k < 8; k++) {
+      const y = b.y - 2.5 + rnd() * 5;
+      if (!free(X(side, 9), y, 0.9)) continue;
+      list.push({ fig: "helmet", x: X(side, 9 - 0.05), y, z: 0.51, yaw: toField(side) + (rnd() - 0.5) * 2, colors: U[side] });
+      break;
+    }
+  }
+  // Photographers behind the end line and outside the team areas.
+  const vests = ["#b5a03a", "#3c6a47", "#2f4c7a", "#a84a30"].map((c) => paint(c));
+  const shooter = (x, y, fig) => person(fig || pick(["f_kneel", "f_kneel", "f_kneel2"]), x, y, Math.atan2(snap.los + 5 - y, (snap.ballX ?? CENTER_X) - x),
+    { top: pick(vests), top2: pick([[0.04, 0.04, 0.045], [0.1, 0.11, 0.13], [0.2, 0.2, 0.2]]), pants: pick([[0.04, 0.05, 0.08], [0.03, 0.03, 0.033], paint("#7b705a")]), hat: pick([[0.03, 0.03, 0.03], [0.25, 0.22, 0.17]]), shoes: [0.03, 0.03, 0.03] }, 1);
+  for (let k = 0; k < 9; k++) { const x = 8 + k * 4.6 + rnd() * 1.2; if (Math.abs(x - CENTER_X) > 3.5) shooter(x, 113.5 + rnd() * 2, k === 7 ? "f_stand" : k === 2 ? "f_wait" : null); }
+  for (const [side, y] of [[-1, 18.5], [-1, 83], [-1, 89.5], [1, 82.5]]) shooter(X(side, 5 + rnd()), y + rnd());
   return list;
 }
 
-// Bakes posed skinned bodies into static geometry, without numbers.
-function freeze(model, people) {
-  const m = () => new THREE.MeshStandardMaterial();
-  const helmet = m(), stripe = m();
-  const BATCH = 16;
-  const sk = createSkinned({ model, capacity: BATCH, shadows: false, materials: { body: m(), helmet, stripe, mask: m() }, numbers: { material: m(), version: 0, cell: () => [0, 0, 0, 0] } });
-  const far = sk.group.children.find((o) => o.name === "far bodies");
-  let shellSrc, stripeSrc;
-  sk.group.traverse((o) => {
-    if (o.isInstancedMesh && o.material === helmet) shellSrc ||= o;
-    if (o.isInstancedMesh && o.material === stripe) stripeSrc ||= o;
-  });
-  const F = model.far, V = F.verts;
-  const A = far.geometry.attributes;
-  const out = { pos: [], nor: [], col: [], idx: [] }, hats = [];
-  const mat = new THREE.Matrix4(), v = new THREE.Vector3();
-  const caps = createBuilder();
-  for (let i = 0; i < people.length; i += BATCH) {
-    const batch = people.slice(i, i + BATCH).map((it) => {
-      const uni = { trim: it.uni.jersey, helmet: it.uni.jersey, stripe: it.uni.jersey, mask: it.uni.jersey, ...it.uni };
-      if (!it.staff) return { ...it, uni };
-      const d = dressOf(it.p, uni);
-      const dress = { ...d, gloveL: null, gloveR: null, tapeL: null, tapeR: null, sleeveL: "none", sleeveR: "none", twoToneSock: false, spat: false, cleat: "#1a1b1e" };
-      return { ...it, uni, build: { ...it.build, pad: 0, w: Math.min(it.build.w, 1.0), thigh: 1 }, skin: dress.skin };
-    });
-    const info = sk.update(batch, 1);
-    const bm = far.skeleton.boneMatrices;
-    batch.forEach((it, j) => {
-      const slot = sk.placeOf(it.p.id).n;
-      shellSrc.getMatrixAt(j, mat);
-      const start = out.pos.length / 3;
-      const I = A.skinIndex.array, W = A.skinWeight.array, P = A.position.array, C = A.color.array, N = A.normal;
-      const pantsC = lin(it.uni.pants), shirtC = lin(it.uni.jersey), skinC = it.skin ? lin(it.skin) : null;
-      const capC = it.cap ? lin(it.cap) : [0.02, 0.015, 0.012];
-      for (let q = 0; q < V; q++) {
-        const o = slot * V + q;
-        let x = 0, y = 0, z = 0, nx = 0, ny = 0, nz = 0;
-        const px = P[o * 3], py = P[o * 3 + 1], pz = P[o * 3 + 2], ax = N.getX(o), ay = N.getY(o), az = N.getZ(o);
-        for (let k = 0; k < 4; k++) {
-          const w = W[o * 4 + k] / 255;
-          if (!w) continue;
-          const e = I[o * 4 + k] * 16;
-          x += w * (bm[e] * px + bm[e + 4] * py + bm[e + 8] * pz + bm[e + 12]);
-          y += w * (bm[e + 1] * px + bm[e + 5] * py + bm[e + 9] * pz + bm[e + 13]);
-          z += w * (bm[e + 2] * px + bm[e + 6] * py + bm[e + 10] * pz + bm[e + 14]);
-          nx += w * (bm[e] * ax + bm[e + 4] * ay + bm[e + 8] * az);
-          ny += w * (bm[e + 1] * ax + bm[e + 5] * ay + bm[e + 9] * az);
-          nz += w * (bm[e + 2] * ax + bm[e + 6] * ay + bm[e + 10] * az);
-        }
-        v.set(nx, ny, nz).normalize();
-        out.pos.push(x, y, z); out.nor.push(v.x, v.y, v.z);
-        let c = [C[o * 3], C[o * 3 + 1], C[o * 3 + 2]];
-        const zone = F.zone[q], bx = F.pos[q * 3], bz = F.pos[q * 3 + 2], sh = (F.shade[q] / 255) * (0.7 + 0.3 * Math.min(1, z / 0.8));
-        if (it.staff) {
-          if (zone <= 2 || zone === 8 || zone === 9) c = (zone === 2 || zone === 9 ? shirtC : pantsC).map((a) => a * sh);
-          else if (zone === 3 || zone === 5 || zone === 7) c = skinC.map((a) => a * sh);
-          else if (zone === 4) c = [0.02, 0.02, 0.02];
-        } else { c = c.map((a) => a * (0.7 + 0.3 * Math.min(1, z / 0.8))); }
-        if (it.head && zone === 3 && Math.abs(F.pos[q * 3 + 1]) < 0.15 && bz > 1.7 && bz > 1.855 - Math.max(0, 0.08 - bx) * 1.0) c = capC;
-        out.col.push(c[0], c[1], c[2]);
-      }
-      for (let k = 0; k < F.index.length; k++) out.idx.push(start + F.index[k]);
-      if (!it.head) hats.push({ m: mat.clone(), c: it.uni.helmet, s: it.uni.stripe });
-      // A lens for anyone holding a camera.
-      if (POSES.camera.hands === it.pose.hands) {
-        const f = it.p.facing, me = info.get(it.p.id), h = me.hands[1];
-        caps.use([0.03, 0.03, 0.03], { rough: 0.4, grain: 0 });
-        caps.bar(h, [h[0] + Math.cos(f) * 0.35, h[1] + Math.sin(f) * 0.35, h[2] + 0.08], 0.07, 8);
-      }
-    });
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(out.pos, 3));
-  g.setAttribute("normal", new THREE.Float32BufferAttribute(out.nor, 3));
-  g.setAttribute("color", new THREE.Float32BufferAttribute(out.col, 3));
-  g.setIndex(out.idx);
-  g.computeBoundingSphere();
-  return { g, hats, caps: caps.geometry(), shell: shellSrc.geometry, stripe: stripeSrc.geometry };
-}
-
-export function createSideline({ light, theme, snap, model, material }) {
-  const rnd = dice(41);
-  const group = new THREE.Group();
+export function createSideline({ light, theme, snap, material, data }) {
+  const rnd = dice(41), group = new THREE.Group();
   const add = (mesh) => { mesh.layers.enable(BAKED_SHADOW); mesh.receiveShadow = true; group.add(mesh); return mesh; };
-  add(new THREE.Mesh(props(theme, snap, rnd), material));
-  if (model) {
-    const cloth = light.std({ vertexColors: true, roughness: 0.85 }, { tag: "people" });
-    const gloss = light.std({ roughness: 0.3, side: THREE.DoubleSide }, { tag: "people" });
-    const all = cast(theme, snap, rnd);
-    // In groups, so only those in view are drawn.
-    const groups = [];
-    for (const p of all) (groups[Math.floor((p.p.x + 20) / 25) * 10 + Math.floor((p.p.y + 20) / 25)] ||= []).push(p);
-    groups.splice(0, groups.length, ...groups.filter(Boolean));
-    for (const list of groups) {
-      if (!list.length) continue;
-      const { g, hats, caps, shell, stripe } = freeze(model, list);
-      add(new THREE.Mesh(g, cloth));
-      if (caps.attributes.position.count) add(new THREE.Mesh(caps, material));
-      for (const [geo, key] of [[shell, "c"], [stripe, "s"]]) {
-        if (!hats.length) break;
-        const im = new THREE.InstancedMesh(geo, gloss, hats.length);
-        hats.forEach((h, i) => { im.setMatrixAt(i, h.m); im.setColorAt(i, new THREE.Color(h[key])); });
-        im.computeBoundingSphere();
-        add(im);
-      }
-    }
-  }
+  add(new THREE.Mesh(fixedParts(theme, snap), material));
+  const K = createKit();
+  equipment(K, theme, snap, rnd);
+  add(new THREE.Mesh(K.geometry(), material));
+  const list = cast(theme, snap, rnd);
+  const people = (d) => {
+    const mat = peopleMaterial(light);
+    // In a few blocks, so those out of view are not drawn.
+    const blocks = new Map();
+    for (const p of list) { const key = p.y > 105 ? "end" : `${p.x < CENTER_X}${Math.floor(p.y / 25)}`; if (!blocks.has(key)) blocks.set(key, []); blocks.get(key).push(p); }
+    for (const b of blocks.values()) add(new THREE.Mesh(peopleGeometry(d, b), mat));
+  };
+  // Without preloaded `data` the people arrive after shadows are baked.
+  if (data) people(data);
+  else loadSidelineAssets().then(people, (e) => console.error(e));
   return { group };
 }
