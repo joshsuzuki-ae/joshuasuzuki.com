@@ -187,7 +187,8 @@ function blankShade() {
 export function createWeatherInputs(spec = {}) {
   const W = { ...CALM, ...spec, glow: { ...CALM.glow, ...spec.glow }, mirror: { ...CALM.mirror, ...spec.mirror }, bowl: { ...CALM.bowl, ...spec.bowl } };
   W.version = WEATHER_INPUTS;
-  W.banks = W.banks.map((b) => ({ key: false, glint: 0, ...b }));
+  W.banks = W.banks.slice(0, 4).map((b) => ({ key: false, glint: 0, ...b }));
+  while (W.banks.length && W.banks.length < 4) W.banks.push({ dir: [0, 0, 1], at: [CENTER_X, MID_Y, 60], color: [0, 0, 0], key: false, glint: 0 });
   const B = W.bowl, G = W.glow;
   const share = W.banks.map((b) => (b.key ? 0 : (b.color[0] + b.color[1] + b.color[2]) * Math.max(b.dir[2], 0)));
   const total = share.reduce((s, v) => s + v, 0);

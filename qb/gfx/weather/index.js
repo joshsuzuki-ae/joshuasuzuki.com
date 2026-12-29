@@ -18,7 +18,7 @@ import { createGlow } from "./lamps.js";
 
 let unnamed = 0;
 const isTurf = (o) => o.body !== undefined;
-const unshaded = (src) => (src.includes("gxGround(") ? wrap(src, "gxGround", "return vec3(1.0);") : src);
+const unshaded = (src) => (/\w+\s+gxGround\s*\([^)]*\)\s*\{/.test(src) ? wrap(src, "gxGround", "return vec3(1.0);") : src);
 const isRibbon = (tag) => !!tag && tag.startsWith("xs-props");
 
 // `base` is the clear-weather look a windy day is laid over.
@@ -54,7 +54,7 @@ function prepare(L, { precipitation = true }, base, name) {
   let shell = null;
   const bodies = new WeakMap(), made = new Map(), own = new WeakSet();
   const hook = {
-    key: `wx-${L.key}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
+    key: `wx-${name}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
     uniforms,
     glsl: (src) => { const g = under.glsl ? under.glsl(src) : src; return L.relit ? sharedGlsl(g, L) : g; },
     shade(o, material) {
