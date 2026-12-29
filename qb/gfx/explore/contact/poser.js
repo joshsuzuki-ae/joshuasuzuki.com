@@ -6,8 +6,8 @@
 //   hands: [{ at, f, n, pole, q?, wrist }]  palm targets (wrist if wrist: true)
 //   reach: [l, r] clavicle follow, curl: [l, r], shrug
 // }
-import { B, SIDES, BONES, solveLimb, setLimb, handFrame, finish, upright, leftOf, upOf, fwdOf } from "./rig.js";
-import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, qm, qi, qa, qrot, qbetween, qrv, rv, slerp, reject, clampLen, frameYX } from "./math.js";
+import { B, SIDES, BONES, solveLimb, handFrame, finish, upright, leftOf, upOf, fwdOf } from "./rig.js";
+import { add, sub, mul, madd, dot, cross, len, norm, clamp, qm, qi, qa, qrot, qrv, rv, slerp, reject, clampLen, frameYX } from "./math.js";
 
 export const ANKLE = 0.105;
 

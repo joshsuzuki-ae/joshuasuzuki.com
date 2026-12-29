@@ -1,5 +1,7 @@
 import { baseline } from "./baseline.js";
+import { ik } from "./ik.js";
 import { ragdoll } from "./ragdoll.js";
-export const APPROACHES = { baseline, ragdoll };
-export const LABELS = { baseline: "Separate clips", ragdoll: "Active ragdoll" };
-export const DEFAULT = "baseline";
+export const APPROACHES = { ik, ragdoll, baseline };
+export const LABELS = { ik: "IK + momentum", ragdoll: "Active ragdoll", baseline: "Separate clips" };
+export const DEFAULT = "ik";
+export async function init() {}
