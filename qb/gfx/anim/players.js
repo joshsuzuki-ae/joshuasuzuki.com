@@ -85,6 +85,7 @@ export function createPlayers(args) {
   const fwd = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
   let snapFrom = null, maxNear = 10, last = null, ms = 0;
   const wasNear = new Set();
+  const lens = { x: 0, y: 0, z: 0, fwd: [0, 1, 0], fov: 60, aspect: 1 };
 
   function detail(list, frame, camera, pxH, scale) {
     const perYard = pxH / (2 * Math.tan((camera.fov * Math.PI) / 360));
@@ -142,6 +143,10 @@ export function createPlayers(args) {
     get ms() { return ms; },
     update(frame, camera, pxH) {
       const t0 = performance.now(), scale = frame.scale || 1;
+      camera.getWorldDirection(fwd);
+      lens.x = camera.position.x; lens.y = camera.position.y; lens.z = camera.position.z;
+      fwd.toArray(lens.fwd); lens.fov = camera.fov; lens.aspect = camera.aspect;
+      core.look(lens);
       const d = (last = core.update(frame));
       detail(d.list, frame, camera, pxH, scale);
       squad.update(d.men);
