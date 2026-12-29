@@ -20,7 +20,7 @@ import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
-import { createAudio } from "../../js/ui/audio.js";
+import { createFpSound } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
@@ -165,7 +165,8 @@ if (PLAYBOOKS[params.get("book")]) prefs.playbook = params.get("book");
 else if (!PLAYBOOKS[prefs.playbook] && PLAYBOOKS[shared.playbook]) prefs.playbook = shared.playbook;
 if (!prefs.terminology && shared.terminology) prefs.terminology = shared.terminology;
 
-const audio = createAudio();
+const fpSound = createFpSound({ params });
+const audio = fpSound.audio;
 // One whistle gate for every path (sound-wiring EV.WHISTLE + Situations clock
 // events) so a live play ending in a defensive timeout never fires two whistles.
 let lastWhistleAt = -1000;
@@ -198,7 +199,7 @@ function clipsDue() {
   if (clips.wanted && audio.enabled) loadClips();
 }
 const events = createGameEvents();
-wireSound(events, audio);
+wireSound(events, audio, fpSound.wiring);
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -3435,8 +3436,7 @@ function tickInput(s, dt) {
 }
 
 if (prefs.sound === false || params.get("sound") === "0") audio.setEnabled(false);
-// (A phone lets sound start only once the finger is up again.)
-for (const evName of ["pointerdown", "touchend", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { passive: true });
+// (Sound unlocks on the first press or key, ahead of what that press does: audio/index.js.)
 $("[data-menu]").addEventListener("click", () => showMenu());
 
 // ---------------------------------------------------------------- overlays
@@ -3824,7 +3824,7 @@ function showMenu() {
       startOver,
       inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
       sound,
-      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
+      small("Settings", () => openSheet("Settings", [...fpSound.settingsRows(settings().map(tv.choice)), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
       small("Controls", () => showHelp()),
       h("a", { href: "../" }, "Main game"),
     ],
@@ -4618,7 +4618,18 @@ function syncAudio() {
     heard.focus = focus;
     audio.setFocus?.(focus);
   }
+  fpSound.tick();
 }
+fpSound.attach({
+  app, view, flow, events, overlay,
+  covered: () => !overlay.hidden || pendingCloseOverlay || !!lostLayer || app.paused,
+  menuOpen: () => !overlay.hidden,
+  loadingScreen: () => !overlay.hidden && (overlayName === "loading" || overlayName === "slow"),
+  lobArmed: () => !!(holdThrow && holdThrow.lob && !holdThrow.fired),
+  setSound: (on) => setSound(on),
+  grade: (g) => gameGrade(g),
+  atEnd: () => !overlay.hidden && !!overlay.querySelector(".fp-final, .sit-summary"),
+});
 new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
 
 // The first-time guide watches play and never touches it.
