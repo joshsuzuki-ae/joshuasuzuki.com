@@ -36,6 +36,19 @@
 // socket and grip as given. Otherwise the ball stays at the given socket
 // and the hands close on it.
 //
+// Also read when present, as the contact module's slot gives them:
+//   mix      how much of him contact owns (0..1) when the pose comes mixed
+//            with w at 1. Only reported; w alone sets the blend.
+//   kind, role, partner, clip, body   reported with him. "anticipate",
+//            "help" and "chip" give way while he catches, throws or falls
+//            (`over` may say so outright), and a man whose partner is the
+//            one seen from inside is left alone.
+//   system.bodies  Map id -> { pelvis, head, feet, hands?, down } in world
+//            yards, or system.lying(list) -> flat [head, hips, feet x, y...]
+// `view.replay` is also true after the whistle when the frame has
+// `contactReplay: true`, or shows a copy of the live state straight after
+// a replay. A system that throws is dropped and the men go on without it.
+//
 // A man left out at once, while still weighted, eases out over 0.25 s.
 import { BONES, P, toWorld } from "./skeleton.js";
 import { readGlb } from "./gltf.js";

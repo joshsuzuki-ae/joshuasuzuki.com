@@ -1,0 +1,92 @@
+// Reads contact from simulation state. Nothing here writes to it.
+// In every pair `a` is the blocker or the ball carrier and `b` is the
+// defender or tackler.
+
+export const buildOf = (p) => (p.pos === "QB" ? "quarterback" : p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" ? "lineman" : "receiver");
+
+// Pairs locked in a block right now.
+export function findBlocks(s) {
+  const out = [], used = new Set();
+  if (s.phase !== "live" && s.phase !== "air" && s.phase !== "yac") return out;
+  const add = (a, b) => {
+    if (!a || !b || used.has(a.id) || used.has(b.id)) return;
+    used.add(a.id); used.add(b.id);
+    out.push({ a, b });
+  };
+  for (const b of s.defense) {
+    const r = b.rush;
+    if (r && r.phase === "engaged" && r.blockerId) {
+      const a = s.byId[r.blockerId];
+      // After the catch the simulation leaves these marks on men who have
+      // parted (changed for the animation layer).
+      if (a && a.block && a.block.engaged && !(s.phase === "yac" && Math.hypot(a.x - b.x, a.y - b.y) > 1.4)) add(a, b);
+    }
+  }
+  for (const a of s.offense) if (a.screenBlock && a.screenBlock.engaged) add(a, s.byId[a.screenBlock.engaged]);
+  return out;
+}
+
+// Whether a block that just ended was won by the rusher.
+export function blockOutcome(s, a, b) {
+  const r = b.rush;
+  return s.phase === "live" && r && r.phase === "free" && r.blockerId === a.id && (a.down > 0 || r.engagedT >= r.winT) ? "shed" : "release";
+}
+
+// The tackle or sack that ended the play, if one did.
+export function findTackle(s) {
+  const r = s.result;
+  if (s.phase !== "dead" || !r || r.oob || r.td) return null;
+  if (!["sack", "complete", "scramble", "run"].includes(r.kind)) return null;
+  const a = r.kind === "sack" || r.kind === "scramble" ? s.qb : s.byId[s.carrier];
+  if (!a || a.y >= 100) return null;
+  let b = r.by ? s.byId[r.by] : null;
+  if (!b && r.kind !== "scramble") {
+    let best = 1.6;
+    for (const d of a.side === "O" ? s.defense : s.offense) {
+      const g = Math.hypot(d.x - a.x, d.y - a.y);
+      if (g < best) { best = g; b = d; }
+    }
+  }
+  return b ? { a, b, kind: r.kind === "sack" ? "sack" : "tackle" } : null;
+}
+
+// Something that differs from snap to snap and holds for the length of one.
+export const snapSeed = (s) => `${s.setup ? s.setup.seed : ""}|${s.los}|${s.togo}`;
+
+// The man carrying the ball into contact, if anyone is.
+export function carrierOf(s) {
+  if (s.phase === "yac") { const c = s.byId[s.carrier]; return c && c.side === "O" ? c : null; }
+  return s.phase === "live" && s.t > 0.6 && s.ball && s.ball.state === "held" ? s.qb : null;
+}
+
+// Whether a defender is coming for the carrier.
+export const chasing = (s, d) => !(d.down > 0) && (s.phase === "yac" || !!(d.rush && d.rush.phase === "free"));
+
+// Seconds before an engaged rusher is due to win.
+export function shedIn(s, b) {
+  const r = b.rush;
+  if (s.phase !== "live" || !r || r.phase !== "engaged" || !Number.isFinite(r.winT)) return Infinity;
+  return (r.winT - r.engagedT) / (1 + (s.pocketCollapse || 0) * 0.8 + (s.qbDrift || 0) * 0.6 * (r.edge ? 1 : 0.2));
+}
+
+// Which of the blocker's sides is outside, +1 for his left.
+export function outsideOf(s, a, b) {
+  const side = (b.rush && b.rush.side) || (a.x < (s.ballX ?? 26.65) ? -1 : 1);
+  // The blocker's left is the line to the rusher turned a quarter left.
+  return -(b.y - a.y) * side > 0 ? 1 : -1;
+}
+
+// A spare blocker standing free beside an engaged rusher.
+export const isSpare = (s, p) => p.side === "O" && !!p.block && !p.block.engaged && !(p.down > 0) && s.phase === "live" && !(p.screenBlock && p.screenBlock.released) && !p.block.rusherId;
+
+// The stretch of the field (in y) that the ball must stay in to agree
+// with the result.
+export function boundsOf(s) {
+  const r = s.result;
+  if (!r || !Number.isFinite(s.los)) return null;
+  const spot = s.los + (r.yards || 0), line = s.los + s.togo;
+  let lo = spot > 0 ? 0 : -Infinity, hi = spot < 100 ? 100 : Infinity;
+  if (lo === -Infinity) hi = Math.min(hi, 0);
+  if (Number.isFinite(line) && line < 100) { if ((r.yards || 0) >= s.togo) lo = Math.max(lo, line); else hi = Math.min(hi, line); }
+  return { lo, hi };
+}

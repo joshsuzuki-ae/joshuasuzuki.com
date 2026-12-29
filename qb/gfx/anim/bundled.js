@@ -1,0 +1,67 @@
+// The two-player contact packed with this layer. pairs/ is the contact
+// exploration (commit 0e8b87bb) cut down to its keyed approach and slot.
+// players.js loads this file apart from the rest, so players still load
+// when it cannot.
+import { slotFactory } from "./pairs/slot.js";
+import { BONES, NB } from "./pairs/rig.js";
+import { poseFit } from "./fit.js";
+import { get4, put4, qm, qi, qs } from "./vec.js";
+
+const REST = BONES.flatMap((b) => b.at);
+
+// Unpacks the clips. Returns a function that makes one slot, cheaply.
+export async function loadContact(opts) {
+  const next = await slotFactory(opts);
+  return () => fitContact(next());
+}
+
+// Carries poses between the skeleton contact was made on and any other.
+export function fitContact(slot) {
+  const fits = new Map(), seen = new Map();
+  let view = null;
+  const fitOf = (sk) => { if (!fits.has(sk)) fits.set(sk, poseFit(REST, sk)); return fits.get(sk); };
+  const there = (m) => {
+    const F = m && fitOf(m.sk);
+    if (!F) return m;
+    const o = Object.create(m), k = 1 / F.k;
+    const pose = (a) => { const q = Float32Array.from(a.q); F.out(q); return { q, p: [a.p[0] * k, a.p[1] * k, a.p[2] * k], s: F.socketOut(a.s) }; };
+    o.frame = { ...m.frame, k: m.frame.k * F.k };
+    o.before = { ...m.before, k: m.before.k * F.k };
+    const base = pose(m.base);
+    let prev = null;
+    Object.defineProperties(o, { base: { value: base }, prev: { get: () => (prev ||= pose(m.prev)) } });
+    return o;
+  };
+  const get = (id) => { if (!seen.has(id)) seen.set(id, there(view.get(id))); return seen.get(id); };
+  return {
+    get pairs() { return slot.pairs; },
+    get bodies() { return slot.bodies; },
+    get slots() { return slot.slots; },
+    get recording() { return slot.recording; },
+    lying: slot.lying,
+    reset() { slot.reset(); },
+    update(v) {
+      view = v; seen.clear();
+      const out = slot.update({ ...v, get });
+      for (const [id, o] of out) {
+        const m = o.w > 0 && v.get(id), F = m && fitOf(m.sk);
+        if (!F) continue;
+        const q = o.local.rot, k = o.mix ?? 1;
+        F.into(q);
+        o.local.pelvis = o.local.pelvis.map((x) => x * F.k);
+        o.local.socket = F.socketIn(o.local.socket);
+        // Near his own pose, carry over only the change, so that what the
+        // fit loses does not show as he is taken or let go.
+        if (!(k < 1)) continue;
+        const round = Array.from(seen.get(id).base.q);
+        F.into(round);
+        for (let i = 8; i < NB * 4 - 4; i += 4) {
+          const b = get4(m.base.q, i), r = get4(q, i);
+          put4(q, i, qs(qm(b, qm(qi(get4(round, i)), r)), r, k));
+        }
+      }
+      seen.clear(); view = null;
+      return out;
+    },
+  };
+}

@@ -17,7 +17,7 @@ export function createDriver(clips, theme, clear = true) {
   const aside = createClear();
   const captured = createCaptured(clips);
   const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
-  const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [];
+  const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let drawnAt = null, wasLoose = false, seenAt = 0;
   const lastSeen = { play: null, t: null, phase: null, replay: false };
@@ -100,6 +100,7 @@ export function createDriver(clips, theme, clear = true) {
     aside.bodies.length = 0;
     wasLoose = loose;
     lying.length = 0;
+    owners.length = 0;
     for (const it of list) {
       const J = (it.J = captured.joints(it, ctx, now, scale));
       if (J.release) {
@@ -107,7 +108,8 @@ export function createDriver(clips, theme, clear = true) {
         // Take the move under him now, so his root never trails a frame.
         if (loose && after.get(it.p.id)) { it.x += J.release[0]; it.y += J.release[1]; }
       }
-      if (give && (captured.down(it.p.id) || it.pose.kind === "down")) noteBody(aside, J);
+      if (captured.down(it.p.id) || it.pose.kind === "down") owners.push(it.p.id);
+      if (give && (captured.down(it.p.id) || it.pose.kind === "down")) noteBody(aside, J, it.p.id);
       if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
     }
     captured.placeHands(list, ctx, now);
@@ -119,5 +121,15 @@ export function createDriver(clips, theme, clear = true) {
       // the game's own spacing and is true on every frame after the whistle.
       cut: !!ctx.snap || first || rewound, rewound, tape, shift };
   }
-  return { update, captured, eyeGuard };
+  // Replaces where the game has these men lying with where they are drawn.
+  function lie(drawn) {
+    const was = lying.splice(0);
+    owners.forEach((id, i) => { if (!drawn.has(id)) lying.push(...was.slice(i * 6, i * 6 + 6)); });
+    aside.bodies = aside.bodies.filter((b) => !drawn.has(b.id));
+    for (const b of drawn.values()) if (b) {
+      lying.push(...b.line);
+      if (clear) aside.bodies.push(b);
+    }
+  }
+  return { update, captured, eyeGuard, lie };
 }

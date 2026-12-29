@@ -22,12 +22,19 @@ const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const asset = (n) => new URL(`../../js/gameday/assets/${n}`, import.meta.url).href;
 
 // opts.models: see loadModels(). opts.kit(ctx) or opts.kit: see createSquad().
-// opts.data: { models, low?, kit? } already loaded. opts.contact: fills the
-// contact slot, or a function returning what does. The rest goes to createCore().
+const noContact = (err) => { console.warn("[anim] contact failed and is off:", err); return null; };
+// Loaded apart so that players still load if the contact files do not.
+const bundledContact = () => import("./bundled.js").then((m) => m.loadContact()).catch(noContact);
+
+// opts.data: { models, low?, kit? } already loaded. opts.contact: left out
+// or true for the bundled contact; false or null for none; or another
+// system for the contact slot, or a function returning one. The rest goes
+// to createCore().
 export async function loadPlayers(standIn, opts = {}) {
   if (standIn) return old.loadPlayers(true);
-  const [model, clips, lib, data] = await Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models)]);
-  return { model, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts } };
+  const bundled = opts.contact === undefined || opts.contact === true;
+  const [model, clips, lib, data, pairs] = await Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null]);
+  return { model, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs } };
 }
 
 function plates(light, theme, aniso) {
@@ -65,7 +72,9 @@ export function createPlayers(args) {
   const numbers = plates(light, theme, aniso);
   const shelf = kit || A.data.kit;
   const squad = createSquad({ light, theme, data: A.data, numbers, kit: typeof shelf === "function" ? shelf({ light, theme, data: A.data, numbers }) : shelf });
-  const core = createCore({ ...opts, clips: loaded.clips, theme, builds: A.builds, contact: typeof contact === "function" ? contact() : contact });
+  let slot = null;
+  try { const c = contact === undefined || contact === true ? A.pairs : contact; slot = (typeof c === "function" ? c() : c) || null; } catch (err) { noContact(err); }
+  const core = createCore({ ...opts, clips: loaded.clips, theme, builds: A.builds, contact: slot });
   const ball = createBall((p) => light.std({ ...p, emissiveIntensity: 0.3, roughness: 0.55 }, { player: true, tag: "ball" }));
   const shell = ball.group.getObjectByName("football"), seat = createSeating();
   const gm = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide, emissive: "#556070" });
