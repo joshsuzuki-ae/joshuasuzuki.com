@@ -90,12 +90,6 @@ function collector() {
       }
       for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = i0 + j * (nu + 1) + i; idx.push(k, k + 1, k + nu + 2, k, k + nu + 2, k + nu + 1); }
     },
-    tri(a, b, c, hint) {
-      let n = norm(cross(sub(b, a), sub(c, a)));
-      if (dot(n, hint) < 0) { [b, c] = [c, b]; n = [-n[0], -n[1], -n[2]]; }
-      const i = pos.length / 3;
-      vert(a, n); vert(b, n); vert(c, n); idx.push(i, i + 1, i + 2);
-    },
     bar(a, b, r, sides = 6, r1 = r) {
       const D = norm(sub(b, a));
       const U = norm(cross(Math.abs(D.z) < 0.9 ? UP : [1, 0, 0], D)), V = cross(D, U);
@@ -183,12 +177,11 @@ export function buildStadium({ home, second }) {
   const side = (t, dir, pts, cell = 0) => B.face(...pts.map(([d, z]) => at(t, d, z)), dir > 0 ? along(t) : back(t), cell);
   const sideBox = (t, dir, d0, d1, z0, z1, cell) => side(t, dir, [[d0, z0], [d1, z0], [d1, z1], [d0, z1]], cell);
   // Solid block in bowl coordinates.
-  const block = (t0, t1, d0, d1, z0, z1, { top = true, bot = false, rear = false, cell = 0 } = {}) => {
+  const block = (t0, t1, d0, d1, z0, z1, { bot = false, cell = 0 } = {}) => {
     wall(t0, t1, d0, z0, z1, cell);
     sideBox(t0, -1, d0, d1, z0, z1, cell); sideBox(t1, 1, d0, d1, z0, z1, cell);
-    if (top) deck(t0, t1, d0, d1, z1, cell);
+    deck(t0, t1, d0, d1, z1, cell);
     if (bot) under(t0, t1, d0, d1, z0, cell);
-    if (rear) sweep(t0, t1, d1, z0, d1, z1, outward, cell);
   };
   // A rigid frame at an origin: x to the viewer's right when looking out
   // from the field, y outward, z up.
