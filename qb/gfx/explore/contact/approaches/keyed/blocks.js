@@ -105,9 +105,9 @@ function struggle(name, { v = [0, 0], win = 0, feet = {}, side = 0 }) {
 const PUSH = { duty: 0.56, lift: 0.1, push: 35 }, GIVE = { duty: 0.6, lift: 0.08, push: 12 }, SET = { duty: 0.72, lift: 0.04, push: 8 };
 const READY = { p: [-0.3, 0.8, -1], c: 0.3 };
 // The rusher wins and rips past on +y: he clubs the blocker's near arm
-// down, dips his inside shoulder and turns the corner while the blocker
-// is spun and shoved off the line. Only the sideways part of the root
-// motion is played as authored; travel along x follows the simulation.
+// down, dips his inside shoulder and comes away driving while the
+// blocker is spun off the line. Playback takes the body motion only;
+// the roots follow the simulation.
 const shed = {
   name: "shed", kind: "block", builds: ["lineman", "lineman"], dur: 1.0, exit: true, fit: { give: 0.5 },
   men: [

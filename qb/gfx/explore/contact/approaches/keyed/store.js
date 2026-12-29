@@ -1,27 +1,36 @@
-import { bake } from "./bake.js";
+// Shared, lazily unpacked library of baked clips.
+import { BUILDS } from "../../rig.js";
+import { CATALOG, TAKES } from "./baked.js";
 import { mirrorClip } from "./clip.js";
-import { LIB } from "./library.js";
+import { unpack } from "./pack.js";
+import { refit } from "./refit.js";
 
+export const LIB = Object.fromEntries(CATALOG.map((d) => [d.name, d]));
 const cache = new Map();
+const scaleOf = (b) => BUILDS[b[0]].scale + BUILDS[b[1]].scale;
 
-// Each clip is baked once per build pair and side, then shared.
+// The clip for a build pair and side. Unpacked once, then shared.
 export function getClip(name, builds, mirror = false) {
-  const key = `${name}|${builds[0]}|${builds[1]}|${mirror ? 1 : 0}`;
+  const key = `${name}|${builds.join("+")}|${mirror ? 1 : 0}`;
   let c = cache.get(key);
-  if (!c) {
-    const def = LIB[name];
-    if (mirror && !def.ball) {
-      const src = getClip(name, builds, false);
-      c = mirrorClip(src);
-      c.start = src.start.map((s) => ({ x: s.x, y: -s.y, yaw: -s.yaw }));
-      c.mirrored = true;
-    } else c = bake(def, builds, mirror);
-    cache.set(key, c);
+  if (c) return c;
+  const def = LIB[name];
+  if (mirror && !def.socket) c = mirrorClip(getClip(name, builds, false));
+  else if (builds[0] !== def.builds[0] || builds[1] !== def.builds[1]) c = refit(getClip(name, def.builds, mirror), builds);
+  else {
+    const into = mirror ? mirrorClip(getClip(name, builds, false)) : null;
+    c = unpack(name, TAKES[mirror ? `${name}~` : name], def.fps, !!def.loop, into);
+    c.builds = def.builds; c.socket = def.socket || null;
   }
+  // How much longer this pair's strides are than the authored ones.
+  c.size = scaleOf(builds) / scaleOf(def.builds);
+  c.mirrored = mirror;
+  c.start = c.man.map((D) => ({ x: D[0] + c.travel[0], y: D[1] + c.travel[1] }));
+  cache.set(key, c);
   return c;
 }
 
-// Bakes ahead of time so the first contact costs nothing.
-export function prebake(kind, builds) {
-  for (const d of Object.values(LIB)) if (!kind || d.kind === kind) for (const m of [false, true]) getClip(d.name, builds || d.builds, m);
+// Unpacks ahead of time so the first contact costs nothing.
+export function preload(kind, builds) {
+  for (const d of CATALOG) if (!kind || d.kind === kind) for (const m of [false, true]) getClip(d.name, builds || d.builds, m);
 }

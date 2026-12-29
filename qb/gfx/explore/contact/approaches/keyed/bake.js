@@ -1,5 +1,5 @@
-// Bakes hand-authored paired keyframes into a clip table. Runs once per
-// clip and build pair, never per frame of play.
+// Bakes hand-authored paired keyframes into a clip table. Runs offline
+// from build.mjs and is never loaded for playback.
 //
 // Clip space: yards, x forward along the carrier's or blocker's heading
 // at contact, y to his left, z up. Angles in degrees.
@@ -23,8 +23,7 @@
 //      azimuth (0 front, 90 his left), gap off the surface
 //   F  on the partner's trunk facing this limb's root: height, turn
 //      (0 straight at the root, + toward this limb's outer side), gap
-//   O  in the partner's chest frame: forward, his left, up
-//   P  in the partner's hip frame: forward, his left, up
+//   N  beside the ball, in the chest frame
 //   L1 L2 A1 A2  on the partner's left/right thigh or upper arm:
 //      fraction along it, then forward and left offsets in his frame
 //   B  the ball in the carrier's chest frame (opts.ax its long axis)
@@ -191,7 +190,7 @@ export function bake(def, builds = def.builds, mirror = false) {
     const k = K.find((q) => q.s === "F" && q.t >= 0);
     if (k) { trunks(ctx, ctx.frames[Math.min(n - 1, Math.round(k.t * fps))], k.t); keyAt(ctx, m, i, k); }
   }));
-  if (def.fit !== false && !globalThis.KEYED_NOFIT) fit(ctx);
+  if (def.fit !== false) fit(ctx);
   TRACK = null;
   if (def.soften !== false) {
     TRACK = { rec: [], mem: {} };
@@ -261,8 +260,6 @@ function keyAt(ctx, m, side, k) {
     }
     case "H": return { p: P.at(1, gl(a, b * sg, c)) };
     case "C": case "B": return { p: P.at(4, gl(a, b * sg, c)) };
-    case "O": return { p: Q2.at(4, gl(a, b, c)) };
-    case "P": return { p: Q2.at(1, gl(a, b, c)) };
     case "S": case "F": {
       const fr = spineAt(Q2, a);
       let az = b * D2R;
@@ -280,12 +277,6 @@ function keyAt(ctx, m, side, k) {
       }
       const nrm = qrot(fr.q, [Math.sin(az), 0, Math.cos(az)]);
       return { p: madd(fr.o, nrm, (surface(Q2.build)(a, az) + c) * Q2.k), n: nrm, up: upOf(fr.q) };
-    }
-    case "M": {
-      // Between this chest and the partner's.
-      const from = P.at(4, gl(0.1, 0.2 * sg, 0.2)), to = Q2.at(4, [0, 0.15, 0.05]);
-      const out = mul(leftOf(P.q[4]), sg);
-      return { p: madd(madd(mix(from, to, a), out, b), Z, c) };
     }
     default: {
       const T = SIDES[k.s[1] === "1" ? 0 : 1], L = k.s[0] === "L" ? T.leg : T.arm, fr = k.s[0] === "L" ? Q2.q[1] : Q2.q[4];
@@ -366,7 +357,7 @@ function arms(ctx, F, t, m) {
 }
 const limbR = (P, i) => SHAPES[P.build][5 + i].r * P.k;
 // Holds a height above the turf, rounding off the approach.
-// (for ankles the limit stays hard so planted feet sit exactly).
+// Ankles keep a hard limit so planted feet sit exactly.
 function floorSoft(z, lo, e = 0.05) { const d = z - lo; return d >= e ? z : d <= -e ? lo : lo + ((d + e) * (d + e)) / (4 * e); }
 // Final pass: each limb's bend direction is recorded over the whole clip,
 // smoothed there, and played back.

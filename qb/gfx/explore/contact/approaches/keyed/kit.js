@@ -15,9 +15,6 @@ export const tuck = (t, f = 0.27, o = 0.2, u = 0.14, opt) => [t, "B", f, o, u, o
 export const hold = (t, f = 0.34, o = 0.1, u = 0.2, opt) => [t, "B", f, o, u, opt ? { ...HOLD, ...opt } : HOLD];
 export const cover = (t, opt) => [t, "N", 0.05, 0.1, -0.02, { p: [-0.2, 0.8, -1], c: 0.2, ...opt }];
 
-// Repeats the previous key at time t.
-export const keep = (k, t) => [t, ...k.slice(1)];
-
 // Places keys written along and across a fall heading on the ground:
 // [[t, along, left, z, opt]] about heading `deg`.
 export const axis = (deg, keys) => {
