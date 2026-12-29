@@ -14,8 +14,8 @@ Lettering uses Barlow Condensed (`qb/fonts`, SIL OFL).
 
 ## Player characters (`assets/characters/`)
 
-Early models and clips from the characters workstream. The only change here is two lighter index lists per primitive (`extras.midIndices`, `extras.farIndices`), made with meshoptimizer.
+Textured models and clips from the characters workstream, unchanged.
 
-- Body and skin: MakeHuman, CC0. Gear modeled for that workstream.
+- Body and skin: MakeHuman and MPFB2, CC0, including `mindfront_aksel_skin` by Mindfront. Gear and cloth textures generated for that workstream.
 - The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
 - Open Motion Project by ACCAD / The Ohio State University, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), modified.

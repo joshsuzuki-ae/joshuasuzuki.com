@@ -47,7 +47,8 @@ function numerals() {
     };
     // Blue: a faint overspray. Red: the paint itself.
     g.globalCompositeOperation = "lighter";
-    g.save(); g.filter = "blur(4px)"; g.fillStyle = g.strokeStyle = "#00f"; all(0.04); g.restore();
+    // (Blurred as a shadow, which every browser draws.)
+    g.save(); g.translate(100, 0); g.shadowColor = "#00f"; g.shadowBlur = 8; g.shadowOffsetX = -100 * k; g.fillStyle = g.strokeStyle = "#00f"; all(0.04); g.restore();
     g.fillStyle = g.strokeStyle = "#f00"; all(0);
   }
   const t = new THREE.CanvasTexture(cv);
@@ -199,8 +200,7 @@ float cheight = mix(can2.r, can.r, closeK);
 float cshade = mix(can2.g, can.g, closeK);
 vec3 sc = textureGrad(tGrass, cp / 2.6, dpx / 2.6, dpy / 2.6).rgb / ${v3(GRASS.mean)};
 // A coarser read of the same scan keeps structure at playing distance.
-vec3 sc2 = textureGrad(tGrass, mat2(0.6, 0.8, -0.8, 0.6) * gp / 9.0, dpx / 9.0, dpy / 9.0).rgb / ${v3(GRASS.mean)};
-sc = mix(sc, sc2, smoothstep(10.0, 40.0, gDist) * 0.6);
+if (gDist > 10.0) sc = mix(sc, textureGrad(tGrass, mat2(0.6, 0.8, -0.8, 0.6) * gp / 9.0, dpx / 9.0, dpy / 9.0).rgb / ${v3(GRASS.mean)}, smoothstep(10.0, 40.0, gDist) * 0.6);
 sc = mix(vec3(1.0), clamp(sc, 0.4, 1.9), 0.4);
 float far = smoothstep(10.0, 60.0, gDist);
 float grain = clamp(1.0 + ((cshade / ${f(GRASS.shade)}) - 1.0) * mix(0.8, 1.3, closeK), 0.5, 1.7);
@@ -221,6 +221,8 @@ vec2 lean = gLean(gp + (mac0.r - 0.5) * 0.25, 0.12 + min(0.5, gFoot.y)) * (1.0 -
 float sheen = gSheen(lean, gView, uSunC) * onField * step(0.0, inY);
 grass *= 1.0 + sheen;
 // Bruising and bare soil between the hashes.
+float divot = smoothstep(0.1, 0.7, mac0.g) * (0.06 + 0.9 * fld.r) * (1.0 - far * 0.5);
+if (wear + divot > 0.004) {
 vec3 worn = textureGrad(tWorn, cp / 2.2, dpx / 2.2, dpy / 2.2).rgb / ${v3(GRASS.worn)};
 float wg = clamp(dot(worn, vec3(0.333)), 0.7, 1.5);
 float soilK = saturate(worn.r - worn.g + 0.35);
@@ -228,8 +230,8 @@ vec3 bruised = mix(grass * vec3(1.2, 0.95, 0.85), vec3(0.078, 0.104, 0.036) * wg
 vec3 soil = vec3(0.11, 0.078, 0.048) * wg;
 grass = mix(grass, bruised, smoothstep(0.0, 0.6, wear));
 grass = mix(grass, soil, smoothstep(0.6, 1.1, wear * (0.7 + 0.6 * soilK * (0.5 + mac0.r))) * 0.6);
-float divot = smoothstep(0.1, 0.7, mac0.g) * (0.06 + 0.9 * fld.r) * (1.0 - far * 0.5);
 grass = mix(grass, soil * 0.7, saturate(divot) * 0.7);
+}
 grass *= mix(0.8, 1.0, onField);
 
 // Paint follows the blades: edges break up and the low blades stay greener.
@@ -239,8 +241,9 @@ float cover = mix(0.9, smoothstep(0.15, 0.7, cheight) * 0.45 + 0.55, closeK) * (
 float paintG = mix(1.0, grain * mix(0.55, 1.1, cheight) * mix(1.0, dot(sc, vec3(0.333)), 0.5), 0.45);
 float nm;
 vec2 nuv = gNumUv(pp, nm);
-vec3 num = textureGrad(tNums, nuv, dpx.yx / ${f(CELL.w * 3)}, dpy.yx / ${f(CELL.w * 3)}).rgb * nm;
-vec3 mk = textureGrad(tZone, gZoneUv(pp), dpx / vec2(${f(FW)}, 10.0), dpy / vec2(${f(FW)}, 10.0)).rgb * onField * step(inY, 0.0);
+vec3 num = vec3(0.0), mk = vec3(0.0);
+if (nm > 0.0) num = textureGrad(tNums, nuv, dpx.yx / ${f(CELL.w * 3)}, dpy.yx / ${f(CELL.w * 3)}).rgb;
+if (inY < 0.0) mk = textureGrad(tZone, gZoneUv(pp), dpx / vec2(${f(FW)}, 10.0), dpy / vec2(${f(FW)}, 10.0)).rgb * onField;
 num.r = mix(num.r, smoothstep(0.3, 0.7, num.r), closeK);
 mk = mix(mk, smoothstep(0.3, 0.7, mk), closeK);
 float zone = gEdge(-inY, gFoot.y) * onField;
@@ -270,13 +273,13 @@ const NORMAL = /* glsl */ `
 {
   float e = 1.5 / 1024.0;
   vec2 cu = cp * CT;
-  float hx = textureLod(tCanopy, cu + vec2(e, 0.0), lod).r - textureLod(tCanopy, cu - vec2(e, 0.0), lod).r;
-  float hy = textureLod(tCanopy, cu + vec2(0.0, e), lod).r - textureLod(tCanopy, cu - vec2(0.0, e), lod).r;
+  vec2 hc = vec2(0.0);
+  if (closeK > 0.0) hc = vec2(textureLod(tCanopy, cu + vec2(e, 0.0), lod).r, textureLod(tCanopy, cu + vec2(0.0, e), lod).r) - vec2(textureLod(tCanopy, cu - vec2(e, 0.0), lod).r, textureLod(tCanopy, cu - vec2(0.0, e), lod).r);
   vec2 m0 = (gp + vec2(0.12, 0.0)) / 6.0, m1 = (gp + vec2(0.0, 0.12)) / 6.0;
   vec3 ax = textureGrad(tMacro, m0, dpx / 6.0, dpy / 6.0).rgb, ay = textureGrad(tMacro, m1, dpx / 6.0, dpy / 6.0).rgb;
   float dv = 0.2 + 1.0 * fld.r;
   vec2 bump = vec2(mac0.r - ax.r, mac0.r - ay.r) * 0.7 + vec2(ax.g - mac0.g, ay.g - mac0.g) * dv;
-  vec2 tn = -vec2(hx, hy) * 0.6 * closeK + bump * (1.0 - 0.6 * ln) + lean * 0.12 * onField;
+  vec2 tn = -hc * 0.6 * closeK + bump * (1.0 - 0.6 * ln) + lean * 0.12 * onField;
   normal = normalize((viewMatrix * vec4(normalize(vec3(tn, 1.0)), 0.0)).xyz);
 }
 `;
@@ -365,20 +368,25 @@ const BLADE_MAIN = /* glsl */ `
 }
 `;
 
+// One plain mesh: GPUs draw a long list of triangles far faster than as
+// many one-triangle instances.
 function bladeGeometry(count) {
   const rnd = dice(404);
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute([-1.3, 0, 0, 1.3, 0, 0, 0, 1, 0], 3));
-  g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
-  g.setIndex([0, 1, 2]);
-  const roots = new Float32Array(count * 3).map(() => rnd());
-  g.setAttribute("aRoot", new THREE.InstancedBufferAttribute(roots, 3));
-  g.instanceCount = count;
+  const g = new THREE.BufferGeometry();
+  const P = new Float32Array(count * 9), N = new Float32Array(count * 9), R = new Float32Array(count * 9);
+  for (let i = 0; i < count; i++) {
+    const o = i * 9, x = rnd(), y = rnd(), z = rnd();
+    P[o] = -1.3; P[o + 3] = 1.3; P[o + 7] = 1;
+    for (let k = o; k < o + 9; k += 3) { N[k + 2] = 1; R[k] = x; R[k + 1] = y; R[k + 2] = z; }
+  }
+  g.setAttribute("position", new THREE.BufferAttribute(P, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(N, 3));
+  g.setAttribute("aRoot", new THREE.BufferAttribute(R, 3));
   return g;
 }
 
 const U = (c) => ({ value: c });
-export function createTurf({ light, assets, theme, aniso, bounds}) {
+export function createTurf({ light, assets, theme, aniso, bounds }) {
   const z = endZoneColors(theme.home);
   // Paint on grass is never as bright or pure as the swatch.
   const muted = (hex, k = 0.7) => { const c = new THREE.Color(hex); const l = c.r * 0.3 + c.g * 0.6 + c.b * 0.1; return c.lerp(new THREE.Color(l, l, l), 0.12).multiplyScalar(k); };
@@ -424,7 +432,7 @@ export function createTurf({ light, assets, theme, aniso, bounds}) {
   let count = COUNT;
   blades.onBeforeRender = (r, s, camera) => {
     camera.getWorldPosition(eye);
-    blades.geometry.instanceCount = eye.z < 6 && eye.z > 0 ? count : 0;
+    blades.geometry.setDrawRange(0, eye.z < 6 && eye.z > 0 ? count * 3 : 0);
     camera.getWorldDirection(dir);
     const l = Math.hypot(dir.x, dir.y) || 1, a = 5.0 * l;
     uniforms.uAround.value.set(eye.x + (dir.x / l) * a, eye.y + (dir.y / l) * a);
