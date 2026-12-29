@@ -5,7 +5,7 @@
 // player's left, +Y up, +Z forward. A Pose holds every bone's world
 // position and world rotation; toLocal() turns it into what three.js bones
 // take.
-import { add, sub, mul, norm, cross, dot, len, mix, clamp, qm, qi, qa, qrot, qbasis, qbetween, frameYX, slerp, lerpA } from "./math.js";
+import { add, sub, mul, norm, cross, dot, len, mix, clamp, qm, qi, qa, qrot, qbasis, qbetween, frameYX, slerp, lerpA, wrap, qn, smooth } from "./math.js";
 
 const SKELETON = [
   ["root", -1, [0, 0, 0]],
@@ -110,8 +110,40 @@ function kept(mem, i, a, b, t) {
   return qdot(A, B) < -0.9 ? slerp(a, b, t) : slerp(A, B, t, 1);
 }
 
-// Blends two world poses through their local rotations.
-export function blendPose(out, a, b, t, mem) {
+// How far hips at rotation `a` turn about the vertical to reach `b`.
+const turnBetween = (a, b) => { const r = qm(b, qi(a)); return 2 * Math.atan2(r[2], r[3]); };
+const local = (P, i) => qm(qi(P.q[BONES[i].parent]), P.q[i]);
+const near = (q, to) => (qdot(q, to) < 0 ? flip(q) : q);
+
+// Which way round each bone turns in one stretch of blending from `a` to
+// `b`, settled from a single moment of it. Frames of that stretch may then
+// be drawn in any order, and bones about half a turn apart keep going the
+// same way. `followWay` gives one run of playback a copy that also
+// remembers the way it went, for when the pose underneath is nothing like
+// the one recorded.
+export function blendWay(a, b) {
+  const way = { turn: wrap(turnBetween(a.q[1], b.q[1])), from: [], to: [], via: [] };
+  for (let i = 2; i < NB; i++) {
+    const A = (way.from[i] = local(a, i)), Z = (way.to[i] = near(local(b, i), A));
+    way.via[i] = qn(A.map((v, k) => v + Z[k]));
+  }
+  return way;
+}
+export const followWay = (way) => ({ ...way, of: way, held: false, from: way.from.slice(), to: way.to.slice() });
+function guided(way, i, a, b, t) {
+  const A = near(a, way.from[i]), Z = near(b, way.to[i]), d = qdot(A, Z);
+  if (way.of) { way.from[i] = A; if (d >= -0.9) way.to[i] = Z; }
+  if (d < -0.9) return slerp(a, b, t);
+  const s = smooth((0.5 - d) / 0.5);
+  if (!s) return slerp(A, Z, t, 1);
+  // Far apart, pass by way of the middle that was settled on.
+  const m = qn(A.map((v, k) => v + Z[k] + s * way.via[i][k]));
+  return slerp(slerp(A, m, t, 1), slerp(m, Z, t, 1), t, 1);
+}
+
+// Blends two world poses through their local rotations. `way` comes from
+// blendWay().
+export function blendPose(out, a, b, t, mem, way) {
   const la = [], lb = [];
   for (let i = 1; i < NB; i++) {
     if (i === 1) { la[i] = a.q[i]; lb[i] = b.q[i]; continue; }
@@ -119,17 +151,26 @@ export function blendPose(out, a, b, t, mem) {
     la[i] = qm(qi(a.q[par]), a.q[i]); lb[i] = qm(qi(b.q[par]), b.q[i]);
   }
   const sock = mix(qrot(qi(a.q[B.hand_r]), sub(a.p[B.socket_ball], a.p[B.hand_r])), qrot(qi(b.q[B.hand_r]), sub(b.p[B.socket_ball], b.p[B.hand_r])), t);
+  if (out.k !== b.k) { out.k = b.k; out.build = b.build; out.mass = b.mass; }
   out.root = mix(a.root, b.root, t); out.yaw = lerpA(a.yaw, b.yaw, t);
   out.q[0] = upright(out.yaw); out.p[0] = out.root.slice();
-  out.p[1] = mix(a.p[1], b.p[1], t); out.q[1] = kept(mem, 1, la[1], lb[1], t);
+  out.p[1] = mix(a.p[1], b.p[1], t);
+  if (!way) out.q[1] = kept(mem, 1, la[1], lb[1], t);
+  else {
+    const y = turnBetween(la[1], lb[1]), up = [0, 0, 1], rest = qm(qi(qa(up, y)), qm(lb[1], qi(la[1])));
+    // Far from what was recorded, the shorter way is the better guess.
+    let turn = way.turn + wrap(y - way.turn);
+    if (!way.held && Math.abs(turn - way.turn) > 1.5) turn = wrap(y);
+    if (way.of) { way.turn = turn; way.held = true; }
+    out.q[1] = qm(qa(up, turn * t), qm(slerp([0, 0, 0, 1], rest, t), la[1]));
+  }
   for (let i = 2; i < NB; i++) {
     const par = BONES[i].parent;
-    out.q[i] = qm(out.q[par], kept(mem, i, la[i], lb[i], t));
+    out.q[i] = qm(out.q[par], way ? guided(way, i, la[i], lb[i], t) : kept(mem, i, la[i], lb[i], t));
     if (i === B.socket_ball) out.p[i] = add(out.p[par], qrot(out.q[par], sock)); else out.place(i);
   }
   out.curl = [a.curl[0] + (b.curl[0] - a.curl[0]) * t, a.curl[1] + (b.curl[1] - a.curl[1]) * t];
-  const near = t < 0.5 ? a : b;
-  out.grip = near.grip; out.planted = t > 0.8 ? b.planted : [false, false];
+  out.grip = (t < 0.5 ? a : b).grip; out.planted = t > 0.8 ? b.planted : [false, false];
   return out;
 }
 

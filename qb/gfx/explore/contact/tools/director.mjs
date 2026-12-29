@@ -88,7 +88,7 @@ assert(total.worstSeek < 0.02, `replay differs by ${total.worstSeek}`);
 
 // Mid-tick frames stay finite, with enlarged figures.
 {
-  const R = createReplay(keys[1]), dir = createDirector(keyed, { clips, scale: 1.14, memory });
+  const R = createReplay(keys[0]), dir = createDirector(keyed, { clips, scale: 1.14, memory: {}, between: true });
   const men = new Map([...R.s.offense, ...R.s.defense].map((p) => [p.id, createLoco(clips, buildOf(p))]));
   let n = 0;
   while (!R.done) {
@@ -97,6 +97,10 @@ assert(total.worstSeek < 0.02, `replay differs by ${total.worstSeek}`);
     for (const [id, L] of men) { const p = R.s.byId[id]; L.update({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, yaw: p.facing }, DT); }
     for (const dt of n++ % 2 ? [DT * 0.6, DT * 0.4] : [DT]) for (const P of dir.update(dt, R.s, (id, o) => (o.ago ? null : rescale(men.get(id).pose, 1.14))).values()) assert(P.p[10].every(Number.isFinite) && P.k > 1.1);
   }
+  // Easing into a recorded moment keeps their size.
+  const under = (id) => rescale(men.get(id).pose, 1.14), tr = dir.recording.tracks.find((t) => t.k && t.n > 12);
+  const eased = dir.slotsAt((tr.from + 9) * DT, under, 0.3).get(tr.id);
+  assert(eased.w > 0 && eased.w < 1 && eased.shown.k === eased.pose.k, "an eased replay changes size");
   dir.reset();
   assert.equal(dir.recording.tracks.length, 0);
 }

@@ -1,65 +1,128 @@
 // Fills the contact slot of the animation layer in qb/gfx/anim.
 //
-//   import { createSlot } from "../explore/contact/slot.js";
+//   import { createSlot, slotFactory } from "../explore/contact/slot.js";
 //   const slot = await createSlot();
 //   createCore({ ..., contact: slot });
+//   // players.js also takes a factory: contact: await slotFactory()
 //
 // Each frame `update(view)` returns Map id -> { local, w, mask, keepBall, kind,
-// role, partner, mix, body }. `slot.bodies` says where those men are drawn.
+// role, partner, clip, mix, body }. `slot.bodies` says where those men are drawn.
+//
+// adoptDirector() in that layer's contact.js can carry it too:
+//   contact: await loadDirector(url, await adoptOptions())
+//   adoptDirector(rig, null, null, await adoptOptions())
+// It passes on bare poses, so the layer seats the ball in the hands itself
+// and a carrier's brace is left out. createSlot() is the fuller way in.
 import { createSession, rescale } from "./director.js";
+import { lyingPoints } from "./replay.js";
+import { buildOf } from "./sim-adapter.js";
 import { Pose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
 import { APPROACHES, DEFAULT, init } from "./approaches/index.js";
 
 // The carrier's ball arm while he only braces, left to the layer.
 const FREE_ARM = Float32Array.from(BONES, (b, i) => (i && (i < 17 || i > 21) && i < 26 ? 1 : 0));
 
-export async function createSlot({ approach = DEFAULT, ...opts } = {}) {
-  if (approach === "keyed") await init();
-  return makeSlot(typeof approach === "string" ? APPROACHES[approach] : approach, opts);
+// Seconds a replayed takeover eases in from the pose underneath.
+const FADE = 0.3;
+
+// Only the keyed exchanges can start with one man unseen.
+const defaults = (approach) => ({ lone: approach === APPROACHES.keyed, between: true, fade: FADE });
+
+async function load(approach) {
+  const a = typeof approach === "string" ? APPROACHES[approach] : approach;
+  if (!a) throw new Error(`No contact approach "${approach}"`);
+  if (a === APPROACHES.keyed) await init();
+  return a;
 }
 
-export function makeSlot(approach, opts = {}) {
-  const session = createSession(approach, opts), out = new Map(), mine = new Map(), past = {};
-  const read = (m, pose = m.base, f = m.frame) => {
-    const P = new Pose(m.build);
-    P.k = f.k;
-    return fromLocal(P, { rot: pose.q, pelvis: Array.from(pose.p), socket: Array.from(pose.s) }, [f.x, f.y, 0], f.face);
-  };
-  // The layer closes the carrier's hands on the ball after contact has run,
-  // so his fall starts from what was drawn and keeps the ball as authored.
-  const holder = (v) => {
-    const m = v.holder && v.get(v.holder.id);
-    return m && !m.cut && BUILDS[m.build] ? m : null;
-  };
+export async function createSlot({ approach = DEFAULT, ...opts } = {}) {
+  return makeSlot(await load(approach), opts);
+}
+
+export async function slotFactory({ approach = DEFAULT, ...opts } = {}) {
+  const a = await load(approach);
+  return () => makeSlot(a, opts);
+}
+
+// `make` runs after every cut. Each director it gives shares one session
+// and has no reset, so that what was played live is there for replays.
+export async function adoptOptions({ approach = DEFAULT, ...opts } = {}) {
+  const a = await load(approach), session = createSession(a, { ...defaults(a), brace: false, ...opts });
   return {
-    get pairs() { return session.pairs; },
-    get bodies() { return session.bodies; },
-    get slots() { return session.slots; },
-    get recording() { return session.recording; },
-    reset() { session.reset(); out.clear(); },
-    update(v) {
-      out.clear();
-      const h = holder(v), now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
-      past.id = h && h.id; past.P = now;
-      const slots = session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0 }, (id) => { const m = v.get(id); return m && BUILDS[m.build] ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
-      for (const [id, x] of slots) {
+    replays: true,
+    session,
+    make: () => ({ pairs: session.pairs, follow: follower(session) }),
+    step(dir, v) {
+      const out = new Map();
+      for (const [id, x] of dir.follow(v)) {
         const m = v.get(id);
-        if (!m) continue;
-        let o = mine.get(id);
-        if (!o) mine.set(id, (o = { local: undefined }));
-        // A build sized differently stands where this one does.
-        const P = Math.abs(x.pose.k - m.frame.k) > 1e-3 ? fit(x.pose, m.frame.k) : x.pose;
-        o.local = toLocal(P, o.local);
-        o.local.k = P.k;
-        Object.assign(o, { w: x.w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body });
-        out.set(id, o);
+        if (m && x.w > 1e-3) out.set(id, sized(x.shown, m));
       }
       return out;
     },
   };
 }
 
-function fit(P, k) {
+const read = (m, pose = m.base, f = m.frame) => {
+  // Other builds are read on the nearest of these.
+  const P = new Pose(BUILDS[m.build] ? m.build : buildOf(m.it ? m.it.p : {}));
+  P.k = f.k;
+  return fromLocal(P, { rot: pose.q, pelvis: Array.from(pose.p), socket: Array.from(pose.s) }, [f.x, f.y, 0], f.face);
+};
+
+// A build sized differently stands where this one does.
+function sized(P, m) {
+  const k = m.frame.k;
+  if (Math.abs(P.k - k) <= 1e-3) return P;
   const Q = rescale(P, k / P.k);
   return Q.shift([P.p[1][0] - Q.p[1][0], P.p[1][1] - Q.p[1][1], 0]);
+}
+
+// The layer closes the carrier's hands on the ball after contact has run,
+// so his fall starts from what was drawn.
+function follower(session) {
+  const past = {};
+  return (v) => {
+    const c = v.holder && v.get(v.holder.id), h = c && !c.cut ? c : null;
+    const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
+    past.id = h && h.id; past.P = now;
+    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0 }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+  };
+}
+
+export function makeSlot(approach, opts = {}) {
+  const session = createSession(approach, { ...defaults(approach), ...opts }), follow = follower(session), out = new Map(), mine = new Map();
+  let eased = new Set();
+  return {
+    get pairs() { return session.pairs; },
+    get bodies() { return session.bodies; },
+    get slots() { return session.slots; },
+    get recording() { return session.recording; },
+    // Men on the ground, laid out as after-whistle code expects.
+    lying: (list = []) => lyingPoints(session.bodies, list),
+    reset() { session.reset(); out.clear(); eased = new Set(); },
+    update(v) {
+      out.clear();
+      const slots = follow(v), was = v.cut ? [] : eased;
+      eased = new Set();
+      // A man already eased back onto his own pose is let go with no
+      // weight left, so that the layer does not ease him out once more.
+      for (const id of was) if (!slots.has(id) && v.get(id)) out.set(id, Object.assign(mine.get(id), { w: 0, mix: 0, mask: null, body: null }));
+      for (const [id, x] of slots) {
+        const m = v.get(id);
+        if (!m) continue;
+        if (x.edit || x.mix < 0.5) eased.add(id);
+        let o = mine.get(id);
+        if (!o) mine.set(id, (o = { local: undefined }));
+        // Mixed here, so a half turn cannot flip. Whoever holds the ball
+        // leaves the weight to the layer, which eases his grip by it.
+        const held = v.holder && v.holder.id === id && x.keepBall, P = sized(held ? x.pose : x.shown, m), w = held ? x.w : 1;
+        o.local = toLocal(P, o.local);
+        o.local.k = P.k;
+        Object.assign(o, { w, keepBall: x.keepBall, mask: x.role === "brace" ? FREE_ARM : null, kind: x.kind, role: x.role, partner: x.partner, clip: x.clip, mix: x.mix, body: x.body });
+        out.set(id, o);
+      }
+      return out;
+    },
+  };
 }

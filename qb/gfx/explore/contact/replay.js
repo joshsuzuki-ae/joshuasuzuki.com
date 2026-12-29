@@ -1,10 +1,11 @@
 // Everything contact did in one play, kept tick by tick so that any
 // moment can be shown again in any order. The simulation's replay tape
 // carries no block history, so this is what replays and scrubbing read.
-import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf } from "./rig.js";
+import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf, blendWay } from "./rig.js";
 import { lerp } from "./math.js";
 
 const HZ = 60, ROW = NB * 4 + 9;
+const INTO = 24, MIDWAY = 9; // ticks a takeover may be eased in over, and halfway
 const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
 
 // Where a body is drawn, in world yards.
@@ -36,7 +37,13 @@ export function createRecording(scale = 1) {
   const begin = (id, meta, tick) => {
     let tr = open.get(id);
     if (tr && (tr.key !== meta.key || tr.from + tr.n !== tick)) tr = null;
-    if (!tr) { tr = makeTrack(id, tick, meta); tracks.push(tr); open.set(id, tr); }
+    if (!tr) {
+      const prev = open.get(id);
+      tr = makeTrack(id, tick, meta); tracks.push(tr); open.set(id, tr);
+      // When he was first taken over, across stretches that join.
+      tr.since = prev && prev.k && prev.from + prev.n === tick ? prev.since : tick;
+      if (tr.since < tick) tr.wayIn = prev.wayIn;
+    }
     return tr;
   };
   const cache = new Map();
@@ -51,12 +58,22 @@ export function createRecording(scale = 1) {
     get end() { return last / HZ; },
     tick(i) { last = Math.max(last, i); },
     // meta: { key, kind, role, partner }. `share` is the weight left on the way out.
-    pose(tick, id, meta, P, share = 1) {
-      const tr = begin(id, meta, tick);
+    // `under()`, if given, is the pose underneath. It is read now and then
+    // on the way in and out to settle which way round each bone blends.
+    pose(tick, id, meta, P, share = 1, under = null) {
+      const tr = begin(id, meta, tick), j = tr.n;
       tr.build = P.build; tr.k = P.k;
       toLocal(P, L);
       const row = new Float32Array(ROW + 1);
       row.set(L.rot); row.set(L.pelvis, 112); row.set(L.socket, 115); row.set([L.x, L.y, L.yaw, share], 118);
+      if (under) {
+        const age = tick - tr.since, U = (age === 0 || age === MIDWAY) && j < INTO ? under() : null;
+        if (U) tr.wayIn = blendWay(U, P);
+        if (share < 1 && !tr.settled && !(tr.wayIn && age < INTO)) {
+          tr.wayOut ??= j;
+          if (!tr.way || share <= 0.5) { const V = under(); if (V) { tr.way = blendWay(V, P); tr.settled = share <= 0.5; } }
+        }
+      }
       tr.rows.push(row); tr.n++;
       return tr;
     },
@@ -75,7 +92,7 @@ export function createRecording(scale = 1) {
         if (out.has(tr.id) && out.get(tr.id).from > tr.from) continue;
         j = Math.min(j, tr.n - 1);
         const A = tr.rows[j], C = tr.rows[Math.min(j + 1, tr.n - 1)], g = C === A || f < 1e-6 ? 0 : f;
-        const o = { from: tr.from, kind: tr.kind, role: tr.role, partner: tr.partner, clip: tr.clip || null, w: 1 };
+        const o = { age: (x - tr.since) / HZ, from: tr.from, kind: tr.kind, role: tr.role, partner: tr.partner, clip: tr.clip || null, w: 1 };
         const next = tracks.some((u) => u.id === tr.id && u.from === tr.from + tr.n);
         if (tr.edit) {
           o.edit = { role: tr.edit };
@@ -88,6 +105,7 @@ export function createRecording(scale = 1) {
           decode(tr, A, c.a);
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
           o.w = lerp(A[ROW], C[ROW], g);
+          o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
           if (j === tr.n - 1 && !tr.holds && !next) o.w *= 1 - f;
         }
         out.set(tr.id, o);

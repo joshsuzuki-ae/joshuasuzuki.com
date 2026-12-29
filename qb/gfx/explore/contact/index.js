@@ -96,11 +96,12 @@ function inertial(core, spec) {
         core.step(a, b, outcome);
         for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
         core.step(a, b, outcome);
+        // A man nobody saw starts where the exchange has him.
         const [A, Z] = now.map((P) => P.p[1]), gap = Math.hypot(Z[0] - A[0], Z[1] - A[1]);
         const toward = core.inertia.in && core.inertia.in.brake && gap > 0.1 ? [(Z[0] - A[0]) / gap, (Z[1] - A[1]) / gap] : null;
         for (let k = 0; k < 2; k++) {
-          const E = spec.enter[k], m = k ? b : a;
-          const E0 = (spec.enterWas && spec.enterWas[k]) || E.clone().shift([-m.vx * DT, -m.vy * DT, 0]);
+          const E = spec.enter[k] || now[k], m = k ? b : a;
+          const E0 = !spec.enter[k] ? E : (spec.enterWas && spec.enterWas[k]) || E.clone().shift([-m.vx * DT, -m.vy * DT, 0]);
           // `enterLate`: the entry pose was on screen a step ago.
           inn[k].start(E, now[k], { fromV: [E0, E], toV: [now[k], core.poses[k]], ahead: !!spec.enterLate, toward: toward && (k ? [-toward[0], -toward[1]] : toward) });
         }

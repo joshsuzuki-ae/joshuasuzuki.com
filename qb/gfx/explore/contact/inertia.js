@@ -2,7 +2,7 @@
 // shown and the new one is kept as an offset, together with the difference
 // in speed, and decays on top of the new motion. Limbs carry on moving.
 import { B, BONES, NB, SIDES, upright, solveLimb } from "./rig.js";
-import { add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qrv, rv, slerp, clampLen, smoother, smooth } from "./math.js";
+import { len, add, sub, mul, madd, mix, lerp, wrap, cross, norm, reject, qm, qi, qrot, qrv, rv, slerp, clampLen, smoother, smooth } from "./math.js";
 
 const PAR = BONES.map((b) => b.parent);
 
@@ -25,10 +25,16 @@ const bend = (P, L) => {
 // A critically damped decay, x(t) = (x0 + (v0 + w x0) t) e^(-w t), that
 // still reaches exactly zero by `dur`. With `ends`, hands and feet carry
 // their offsets through space and the limbs are solved to follow, which
-// keeps feet above the ground.
-export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, ends = false, soft = 0.4 } = {}) {
-  let X = null, t = 0;
+// keeps feet above the ground. With `wide`, an arm that has far to swing,
+// as on a catch right before a hit, takes up to that many times as long.
+export function createInertia(dur = 0.35, { wide = 0, stiff = 5.5, maxV = 14, maxLin = 6, ends = false, soft = 0.4 } = {}) {
+  let X = null, t = 0, slow = null, span = dur;
   const w = stiff / dur;
+  const decay = (u) => {
+    // The pull comes on softly, so limbs do not jerk.
+    const om = w * lerp(1 - soft, 1.1, smooth(u / (dur * 0.6))), e = Math.exp(-om * u) * (1 - smoother((u - dur * 0.4) / (dur * 0.6)));
+    return [(1 + om * u) * e, u * e];
+  };
   const api = {
     get on() { return !!X; },
     get left() { return X ? 1 - smoother(t / dur) : 0; },
@@ -60,15 +66,28 @@ export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, 
       }) : null;
       X = { r, E, v, p, pv, toward, root: sub(from.root, to.root), yaw: wrap(from.yaw - to.yaw), s0: sock(from), c0: from.curl.slice() };
       t = ahead ? h : 0;
+      slow = null; span = dur;
+      if (wide) for (const S of SIDES) {
+        const far = len(r[S.arm.a]) + 0.5 * len(r[S.arm.b]) + 0.3 * (len(r[2]) + len(r[3]) + len(r[4]));
+        const k = 1 + (wide - 1) * smooth((far - 1.8) / 2.2);
+        if (k <= 1) continue;
+        slow = slow || new Float64Array(NB).fill(1);
+        for (const i of [S.arm.a, S.arm.b, S.hand, S.fingers]) slow[i] = k;
+        if (S.i) slow[B.socket_ball] = k;
+        span = Math.max(span, dur * k);
+      }
     },
     // Writes `to` plus what is left of the offset into `out`.
     apply(out, to, h = 1 / 60) {
       if (!X) return out === to ? out : out.copy(to);
-      if (t >= dur) { X = null; return out.copy(to); }
-      // The pull comes on softly, so limbs do not jerk.
-      const om = w * lerp(1 - soft, 1.1, smooth(t / (dur * 0.6))), e = Math.exp(-om * t) * (1 - smoother((t - dur * 0.4) / (dur * 0.6)));
-      const k1 = (1 + om * t) * e, k2 = t * e, g = k1;
-      const f = (x, v) => [x[0] * k1 + v[0] * k2, x[1] * k1 + v[1] * k2, x[2] * k1 + v[2] * k2];
+      if (t >= span) { X = null; return out.copy(to); }
+      const [k1, k2] = decay(Math.min(t, dur)), g = k1;
+      const f = (x, v, a = k1, b = k2) => [x[0] * a + v[0] * b, x[1] * a + v[1] * b, x[2] * a + v[2] * b];
+      const turn = (i) => {
+        if (!slow || slow[i] === 1) return f(X.r[i], X.v[i]);
+        const [a, b] = decay(Math.min(dur, t / slow[i]));
+        return f(X.r[i], X.v[i], a, b * slow[i]);
+      };
       const lin = (x, v) => (v.stop ? madd(f(x, v), [X.toward[0], X.toward[1], 0], v.stop * k2 * Math.exp(-3.5 * w * t)) : f(x, v));
       const C = locals(to), s1 = sock(to), T = out === to ? to.clone() : to;
       if (out.k !== T.k || out.build !== T.build) { out.k = T.k; out.build = T.build; out.mass = T.mass; }
@@ -78,7 +97,7 @@ export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, 
       out.p[1] = add(T.p[1], lin(X.p, X.pv));
       out.q[1] = qm(qrv(f(X.r[1], X.v[1])), C[1]);
       for (let i = 2; i < NB; i++) {
-        out.q[i] = qm(out.q[PAR[i]], qm(qrv(f(X.r[i], X.v[i])), C[i]));
+        out.q[i] = qm(out.q[PAR[i]], qm(qrv(turn(i)), C[i]));
         if (i === B.socket_ball) out.p[i] = add(out.p[PAR[i]], qrot(out.q[PAR[i]], mix(s1, X.s0, g)));
         else out.place(i);
       }

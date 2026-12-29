@@ -109,13 +109,14 @@ function plan(pick, g, { builds, a, b, enter, bounds }, swing = 0, tightFit = fa
   const tv1 = sampleTravel(clip, 1 / clip.fps, [0, 0]);
   let vx = 0, vy = 0;
   const F = makeFrame();
+  const both = enter && enter[0] && enter[1];
   const men = [a, b].map((m, k) => {
     const s = clip.start[k], P = new Pose(builds[k]);
-    const at0 = enter ? [enter[k].p[1][0], enter[k].p[1][1]] : [m.x, m.y];
+    const at0 = both ? [enter[k].p[1][0], enter[k].p[1][1]] : [m.x, m.y];
     const f2 = clip.man[k].subarray(STRIDE, STRIDE * 2);
     const cv = W((f2[0] + tv1[0] * scale - s.x) * clip.fps * pace, (f2[1] + tv1[1] * scale - s.y) * clip.fps * pace);
     vx += ((m.vx - cv[0]) * mass[k]) / M; vy += ((m.vy - cv[1]) * mass[k]) / M;
-    const y0 = enter ? facing(enter[k]) : m.yaw;
+    const y0 = both ? facing(enter[k]) : m.yaw;
     writePose(P, sample(F, clip, k, 0), ox, oy, yaw);
     return { ox: at0[0] - P.p[1][0], oy: at0[1] - P.p[1][1], vx: m.vx - cv[0], vy: m.vy - cv[1], dyaw: clamp(wrap(y0 - facing(P)), -1.1, 1.1) * 0.6 };
   });
@@ -204,7 +205,7 @@ function down(spec) {
   let t = 0, rest = null;
   return {
     poses, clip: def.name, family: pl.pick.family, mirrored: pl.pick.mirror, scale, pace, push: pl.push,
-    blendIn: 0.32, inertia: { in: { brake: true, maxV: 20, maxLin: 3 } },
+    blendIn: 0.32, inertia: { in: { brake: true, maxV: 20, maxLin: 3, wide: 1.9 } },
     // Where the two come to rest.
     get rest() { return rest || (rest = at(clip.dur / pace + 0.5, builds.map((x) => new Pose(x)))); },
     step() { at(t, poses); t += DT; },

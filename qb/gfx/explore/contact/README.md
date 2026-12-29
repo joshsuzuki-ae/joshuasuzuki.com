@@ -21,7 +21,7 @@ node --no-warnings tools/lines.mjs 12                    # falls near goal and f
 node --no-warnings tools/shipped.mjs keyed --json out.json   # against the shipped Gameday animation
 ```
 
-`shipped.mjs` also takes `--rec`, `--only falls|blocks`, `--other <checkout>` and X records stills, sheets and clips from the demo and `film.mjs` records frames of simulated snaps in the renderer. Both need `playwright-core` (`PW=<folder with it>`).
+`shipped.mjs` also takes `--rec`, `--only falls|blocks`, `--other <checkout>`, `--meter` and `--vision`. `capture.mjs` records stills, sheets and clips from the demo, and `film.mjs` records frames of simulated snaps in the renderer. Both need `playwright-core` (`PW=<folder with it>`).
 
 ## Use
 
@@ -33,7 +33,18 @@ const slot = await createSlot();
 createCore({ ..., contact: slot });
 ```
 
-`slot.update(view)` returns `Map id -> { local, w, mask, keepBall, kind, role, partner, clip, mix, body }`. `w` is the weight to draw the pose with; `mix` says how much of the moment belongs to contact.
+`slot.update(view)` returns `Map id -> { local, w, mask, keepBall, kind, role, partner, clip, mix, body }`. The pose comes already mixed over his own and `w` is 1, except as a replayed carrier is taken over, when the layer mixes by `w` to ease his grip. `mix` says how much of the moment belongs to contact. On the frame a man is handed back, `w` is 0 and `body` is null, which stops the layer easing him out a second time. Where a factory is expected, as in `players.js`, pass `await slotFactory()`. `slot.lying()` lists the men on the ground.
+
+Replay and scrub frames come from what the live play recorded. A takeover on a replay eases in over 0.3 s from the pose underneath, because that pose can differ from the live one. To play a fall out on a replay, pass `fallers` and `deadFor` on the frame as for any caller-timed fall. Back from a replay, a finished play resumes where it was.
+
+The same system runs through the layer's `adoptDirector`:
+
+```js
+loadPlayers(standIn, { contact: await loadDirector(url, await adoptOptions()) });
+// or: adoptDirector({ ...rig }, null, null, await adoptOptions())
+```
+
+The options carry one game's recorded plays, so make a set for each core. `adoptDirector` passes on bare poses, so the layer seats the ball itself and the carrier does not brace. Stock `adoptDirector` without these options skips replays and starts takeovers less smoothly.
 
 Without that layer:
 
