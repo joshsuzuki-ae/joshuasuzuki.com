@@ -326,10 +326,10 @@ export function screenShape(w, h) {
 
 // Widths the panels are built for, and the size of an audible's preview.
 export const PANEL = {
-  drawer: { wide: 700, short: 820, narrow: 420 },
-  audibles: { wide: 700, short: 620, narrow: 420 },
+  drawer: { wide: 680, short: 820, narrow: 420 },
+  audibles: { wide: 660, short: 600, narrow: 420 },
 };
-export const PREVIEW = { wide: { w: 290, h: 170 }, short: { w: 80, h: 40 }, narrow: { w: 80, h: 40 } };
+export const PREVIEW = { wide: { w: 276, h: 154 }, short: { w: 80, h: 40 }, narrow: { w: 80, h: 40 } };
 
 // Where the play card and an open panel go, in HUD pixels.
 //   w, h    the stage
@@ -364,9 +364,9 @@ export function arrange({ w, h, inset = {}, top = 48, dock = null, card = null, 
   };
 
   const compact = (limit = full) => {
-    const cw = Math.min(limit, shape === "short" ? 240 : shape === "narrow" ? 420 : clamp(Math.round(w * 0.215), 280, 312));
+    const cw = Math.min(limit, shape === "short" ? 240 : shape === "narrow" ? 288 : clamp(Math.round(w * 0.21), 280, 300));
     const y = floorFor(cw);
-    const dh = Math.min(Math.round((cw - 2) * (shape === "narrow" ? 0.42 : 0.58)), y - ceil - head);
+    const dh = Math.min(Math.round((cw - 2) * (shape === "narrow" ? 0.52 : 0.56)), y - ceil - head);
     return box(cw, Math.max(100, dh), y, false, false);
   };
 
@@ -374,9 +374,9 @@ export function arrange({ w, h, inset = {}, top = 48, dock = null, card = null, 
     const side = shape === "short";
     const extraW = CARD_FRAME.border + (side && facts ? CARD_FRAME.factsSide : 0);
     const extraH = head + (!side && facts ? CARD_FRAME.facts : 0);
-    const ratio = side ? 0.56 : shape === "narrow" ? 0.64 : 0.58;
+    const ratio = side ? 0.56 : shape === "narrow" ? 0.58 : 0.56;
     // On a short laptop window the large card leaves the middle of the field open.
-    const most = Math.min(limit, side ? 480 : shape === "wide" ? clamp(Math.round(h * 0.64), 430, 520) : 580);
+    const most = Math.min(limit, side ? 440 : shape === "wide" ? clamp(Math.round(h * 0.58), 420, 490) : 580);
     const fit = (y) => {
       // A tall phone keeps a strip for the radio above the card.
       const room = y - ceil - extraH - (shape === "narrow" ? 120 : 0);

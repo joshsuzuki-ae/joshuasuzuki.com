@@ -96,7 +96,7 @@ body.fp .fp-stage .ps-btn {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--hud-ctl);
   margin: 0;
   padding: 0 12px;
   border: 0;
@@ -642,14 +642,14 @@ body.fp .fp-stage .ps-head {
   flex: none;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 0 6px 0 16px;
+  min-height: 34px;
+  padding: 0 6px 0 14px;
   border-bottom: 1px solid var(--hud-line);
 }
 
 body.fp .fp-stage .ps-head h2 {
   margin: 0;
-  font: 800 var(--hud-t-lg) / 1 var(--hud-display);
+  font: 800 18px / 1 var(--hud-display);
   letter-spacing: var(--hud-track-tight);
   text-transform: uppercase;
 }
@@ -677,7 +677,7 @@ body.fp .fp-stage .ps-panel .ps-x {
   justify-content: center;
   gap: 6px;
   min-width: 32px;
-  height: 32px;
+  height: 30px;
   padding: 0 8px;
   border-radius: var(--hud-r);
   background: transparent;
@@ -711,9 +711,9 @@ body.fp .fp-stage .ps-col {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 10px 14px 12px;
+  padding: 8px 12px 10px;
 }
 
 body.fp .fp-stage .ps-col + .ps-col {
@@ -723,7 +723,7 @@ body.fp .fp-stage .ps-col + .ps-col {
 body.fp .fp-stage .ps-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -798,7 +798,7 @@ body.fp .fp-stage .ps-panel .ps-opt {
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  height: 36px;
+  height: 34px;
   padding: 0 8px;
   border-radius: var(--hud-r-sm);
   background: transparent;
@@ -889,8 +889,8 @@ body.fp .fp-stage .ps-panel .ps-call {
   grid-template-areas: "t c c" "n n k";
   align-content: center;
   align-items: center;
-  gap: 7px 4px;
-  padding: 9px 8px 9px 10px;
+  gap: 5px 4px;
+  padding: 7px 8px 7px 10px;
   border-radius: var(--hud-r);
   background: var(--hud-raised);
   box-shadow: inset 0 0 0 1px var(--hud-line);
@@ -1027,7 +1027,7 @@ body.fp .fp-stage .ps-auds {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 8px;
+  padding: 6px;
 }
 
 body.fp .fp-stage .ps-panel .ps-aud {
@@ -1039,8 +1039,8 @@ body.fp .fp-stage .ps-panel .ps-aud {
   align-content: center;
   align-items: center;
   gap: 4px 12px;
-  min-height: 41px;
-  padding: 4px 10px;
+  min-height: 37px;
+  padding: 3px 10px;
   border-radius: var(--hud-r);
   background: transparent;
 }
@@ -1054,7 +1054,7 @@ body.fp .fp-stage .ps-n {
   display: grid;
   place-items: center;
   width: 26px;
-  height: 26px;
+  height: 25px;
   box-sizing: border-box;
   border: 1px solid var(--hud-line-2);
   border-bottom-width: 2px;
@@ -1114,7 +1114,7 @@ body.fp .fp-stage .ps-kind {
 }
 
 body.fp .fp-stage .ps-code {
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 1px solid var(--hud-line-2);
   border-radius: var(--hud-r-sm);
   color: var(--hud-text-2);
@@ -1134,7 +1134,7 @@ body.fp .fp-stage .ps-preview {
   flex-direction: column;
   justify-content: center;
   gap: 8px;
-  padding: 8px 10px 8px 2px;
+  padding: 7px 8px 7px 2px;
 }
 
 body.fp .fp-stage .ps-view {
@@ -1264,15 +1264,15 @@ body.fp .fp-stage .ps-menu:not([data-shape="wide"]) {
 }
 
 body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-auds {
-  gap: 4px;
-  padding: 6px;
+  gap: 3px;
+  padding: 5px;
 }
 
 body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-aud {
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   grid-template-areas: "n t t v" "n c k v";
-  gap: 2px 8px;
-  padding: 4px 5px 4px 12px;
+  gap: 1px 8px;
+  padding: 2px 4px 2px 12px;
   background: var(--hud-raised);
 }
 
@@ -1316,7 +1316,7 @@ body.fp.touch .fp-stage .ps-panel[data-shape="narrow"] :is(.ps-hear, .ps-x) {
 body.fp .fp-stage .ps-panel[data-shape="narrow"] .ps-body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-areas: "mike mike" "slide prot" "calls calls" "cadence cadence";
-  gap: 8px 10px;
+  gap: 7px 10px;
 }
 
 body.fp .fp-stage .ps-panel[data-shape="narrow"] .g-calls {
