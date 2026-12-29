@@ -836,7 +836,11 @@ function tickTape(dtReal, now) {
 // runs the field is laid out as for the teach tape.
 let film = null;
 const filmOffered = () => !!app.state && !app.replay && !app.runFilm && lookReplay.offered(app.state);
-const filmButton = () => btn("Replay", ["I"], () => lookReplay.start(app.state), "ghost");
+const filmButton = () => {
+  const b = btn("Replay", ["I"], () => lookReplay.start(app.state), "ghost");
+  b.dataset.film = "1";
+  return b;
+};
 function showFilm(shown) {
   if (shown && !film) {
     const words = h("b", { text: "Replay" });
@@ -1345,7 +1349,8 @@ window.addEventListener("keydown", (ev) => {
   const s = app.state;
   if (!s) return idleKey(ev);
   if ((film || lookHolds()) && !["Slash", "Escape", "Tab"].includes(code) && ev.key !== "?") {
-    if (code === "Enter" && ev.target.closest && ev.target.closest(".topbar button, .topbar a")) return;
+    if ((code === "Enter" || code === "Space") && ev.target.closest && ev.target.closest(".topbar button, .topbar a")) return;
+    if (/^F\d+$/.test(code)) return;
     ev.preventDefault();
     if (film && !ev.repeat && ["Space", "Enter", "KeyI"].includes(code)) lookReplay.stop();
     return;
@@ -1455,7 +1460,7 @@ window.addEventListener("keydown", (ev) => {
   }
   if (s.phase === "dead") {
     if (code === "KeyR") return toggleTape();
-    if (code === "KeyI" && app.lastEntry && filmOffered()) return lookReplay.start(s);
+    if (code === "KeyI" && actions.querySelector("[data-film]")) return lookReplay.start(s);
     if (app.replay && code === "KeyP") return holdTape();
     if (app.replay && code === "ArrowRight") return nextMoment();
     const g = app.game;

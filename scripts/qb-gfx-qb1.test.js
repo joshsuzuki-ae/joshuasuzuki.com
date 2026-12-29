@@ -266,7 +266,7 @@ function fakeWorld(o = {}) {
     draw(f) {
       if (o.boom) throw new Error("draw failed");
       const s = f.state;
-      w.frames.push({ ...f, });
+      w.frames.push({ ...f });
       // Reports everyone, so the backend's own filter is what is tested.
       return { players: new Map([...s.offense, ...s.defense].map((p) => [p.id, { head: [p.x, p.y, 2], chest: [p.x, p.y, 1.4], kind: "run" }])), ball: null };
     },

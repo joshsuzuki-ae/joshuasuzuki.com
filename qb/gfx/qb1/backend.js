@@ -178,7 +178,11 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       const info = onlySeen(drawn, s, vision);
       shot = cam.shot();
       hidden = vision ? s.defense.filter((d) => unseen(d, vision)).length : 0;
-      if (s.phase === "dead" && !view.replay && page.live(s)) replays.watch(s, page.frames(s), { now: f.now, aspect: W / H, scale: size, whole: whole === s.offense && !!world.records, busy: !!view.clean });
+      if (s.phase === "dead" && !view.replay && page.live(s)) {
+        const frames = page.frames(s), was = replays.offered(s, frames);
+        replays.watch(s, frames, { now: f.now, aspect: W / H, scale: size, whole: whole === s.offense && !!world.records, busy: !!view.clean });
+        if (was && !replays.offered(s, frames)) page.changed();
+      }
       return { info };
     },
     render() {},
