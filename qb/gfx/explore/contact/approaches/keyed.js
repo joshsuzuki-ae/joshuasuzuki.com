@@ -201,7 +201,7 @@ function down(spec) {
   let t = 0, rest = null;
   return {
     poses, clip: def.name, family: pl.pick.family, mirrored: pl.pick.mirror, scale, pace, push: pl.push,
-    blendIn: 0.32, inertia: { in: { maxV: 20, maxLin: 3 } },
+    blendIn: 0.32, inertia: { in: { brake: true, maxV: 20, maxLin: 3 } },
     // Where the two come to rest.
     get rest() { return rest || (rest = at(clip.dur / pace + 0.5, builds.map((x) => new Pose(x)))); },
     step() { at(t, poses); t += DT; },

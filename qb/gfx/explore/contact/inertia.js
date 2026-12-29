@@ -98,7 +98,7 @@ export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, 
             pole = E.pole = was ? norm(add(was, clampLen(sub(want, was), 0.2)), want) : want;
           }
           solveLimb(out, L, mix(out.p[c], at, keep), pole, 0.01);
-          const on = smooth(t / 0.08);
+          const on = keep;
           out.q[L.a] = slerp(a0, out.q[L.a], on); out.q[L.b] = slerp(b0, out.q[L.b], on);
           out.place(L.b); out.place(c);
           out.q[c] = slerp(q0, qm(qrv(f(E.r, E.w)), T.q[c]), keep);

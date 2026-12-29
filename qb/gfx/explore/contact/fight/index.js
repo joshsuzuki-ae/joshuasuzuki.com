@@ -12,7 +12,7 @@
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
 import { SHAPES, GIRTH, overlap } from "../body.js";
 import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
-import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, qrot, qm, qi, slerp } from "../math.js";
+import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, cross, qa, qrot, qm, qi, slerp } from "../math.js";
 import { onTrunk } from "../approaches/ik/common.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
@@ -427,6 +427,12 @@ export function fight(spec) {
         const pu = goal.map((x, j) => Math.max(0, to(h.push[j], Math.min(x, 0.16), x > h.push[j].x ? 30 : 12)));
         at = madd(madd(madd(at, fw, -pu[0]), lat, pu[1]), UP, pu[2]);
         setArm(P, S, { at, q: h.q, pole: h.pole, soft: 0.05 });
+        // Roll the forearm gradually where the wrist would flip it.
+        const ax2 = norm(sub(P.p[S.hand], P.p[S.arm.b])), r0 = reject(qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = reject(qrot(P.q[S.arm.a], S.arm.H), ax2);
+        const raw = Math.atan2(dot(cross(r1, r0), ax2), dot(r1, r0));
+        if (!h.tw) h.tw = fol(raw);
+        const aim = Math.abs(wrap(raw - h.tw.x)) > 1.6 ? h.tw.x : raw;
+        P.q[S.arm.b] = qm(qa(ax2, to(h.tw, clamp(aim, -1.1, 1.1), 18) - raw), P.q[S.arm.b]);
         P.curl[i] = curl; P.grip[i] = at;
       }
     });
