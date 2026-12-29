@@ -216,5 +216,6 @@ export function createStadium({ light, assets, theme, snap }) {
     for (const o of group.children) { o.geometry.dispose(); o.material.dispose(); }
     map.dispose(); material.dispose();
   }
-  return { group, seats, material, setSnap, dispose };
+  // `screens`: the main screens' middles and sizes, the far end first.
+  return { group, seats, screens: built.screens, material, setSnap, dispose };
 }
