@@ -22,8 +22,11 @@ export function findLamps(geo) {
   return out;
 }
 
+// Lamps a stadium lists itself (parts.stadium.lamps).
+export const listedLamps = (list) => list.map((l) => { const k = l.power ?? 1; return { x: l.at[0], y: l.at[1], z: l.at[2], r: Math.max(4.5, (l.w ?? 7) * 2.1), k }; });
+
 export function createGlow(geo, L) {
-  const lamps = findLamps(geo), pos = [], at = [], idx = [];
+  const lamps = Array.isArray(geo) ? listedLamps(geo) : findLamps(geo), pos = [], at = [], idx = [];
   const wet = L.rain || L.snow;
   lamps.forEach((l, i) => {
     // Drawn a little toward the field so the lamp's housing doesn't cut it.
