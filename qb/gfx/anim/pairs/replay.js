@@ -2,10 +2,11 @@
 // moment can be shown again in any order. The simulation's replay tape
 // carries no block history, so this is what replays and scrubbing read.
 import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf, blendWay } from "./rig.js";
-import { lerp } from "./math.js";
+import { lerp, smoother } from "./math.js";
 
 const HZ = 60, ROW = NB * 4 + 9;
 const INTO = 24, MIDWAY = 9; // ticks a takeover may be eased in over, and halfway
+const TAIL = 24; // ticks given to an ending that was cut short
 const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
 
 // Where a body is drawn, in world yards.
@@ -41,8 +42,11 @@ export function createRecording(scale = 1) {
       const prev = open.get(id);
       tr = makeTrack(id, tick, meta); tracks.push(tr); open.set(id, tr);
       // When he was first taken over, across stretches that join.
-      tr.since = prev && prev.k && prev.from + prev.n === tick ? prev.since : tick;
-      if (tr.since < tick) tr.wayIn = prev.wayIn;
+      const joined = prev && prev.n && prev.from + prev.n === tick;
+      tr.since = tick;
+      if (joined && prev.k && prev.rows[prev.n - 1][ROW] >= 0.99) { tr.since = prev.since; tr.wayIn = prev.wayIn; }
+      // A stretch that was only partly his stays underneath the new one.
+      else if (joined) tr.over = prev;
     }
     return tr;
   };
@@ -83,30 +87,52 @@ export function createRecording(scale = 1) {
       tr.rows.push(Float32Array.from(FIELDS, (f) => e[f] ?? (f === "tz" ? 1.15 : 0))); tr.n++;
     },
     // Map id -> { pose | edit, w, kind, role, partner } at `sec` seconds,
-    // blended between the two ticks around it.
-    at(sec) {
+    // blended between the two ticks around it. `over` is what was on him
+    // before and is still fading from under a fresh takeover. With `soft`,
+    // an ending cut short at full weight eases away.
+    at(sec, soft = false, cross = 18) {
       const out = new Map(), x = sec * HZ, i = Math.floor(x + 1e-6), f = Math.max(0, x - i);
+      const editOf = (tr, A, C = A, g = 0) => { const e = { role: tr.edit }; FIELDS.forEach((k, n) => { e[k] = lerp(A[n], C[n], g); }); return e; };
+      const following = (tr) => {
+        if (tr.next === undefined) { const u = tracks.find((q) => q.id === tr.id && q.from === tr.from + tr.n); if (u || open.get(tr.id) !== tr) tr.next = u || null; return u; }
+        return tr.next;
+      };
       for (const tr of tracks) {
         let j = i - tr.from;
-        if (j < 0 || (j >= tr.n && !tr.holds)) continue;
+        if (j < 0) continue;
+        let tail = 1;
+        if (j >= tr.n && !tr.holds) {
+          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || following(tr)) continue;
+          const Z = tr.rows[tr.n - 1];
+          if (tr.edit ? Z[0] < 0.05 && Math.hypot(Z[5], Z[6]) < 0.05 : Z[ROW] < 0.05) continue;
+          tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
+        }
         if (out.has(tr.id) && out.get(tr.id).from > tr.from) continue;
         j = Math.min(j, tr.n - 1);
-        const A = tr.rows[j], C = tr.rows[Math.min(j + 1, tr.n - 1)], g = C === A || f < 1e-6 ? 0 : f;
+        const end = j === tr.n - 1 && !tr.holds;
+        const next = end && tail === 1 ? following(tr) : null;
+        const A = tr.rows[j];
+        // Blend on into the stretch that follows where the two agree.
+        const C = next && !!next.edit === !!tr.edit && (tr.edit ? next.edit === tr.edit : !next.over && next.k === tr.k && next.build === tr.build) ? next.rows[0] : tr.rows[Math.min(j + 1, tr.n - 1)];
+        const g = C === A || f < 1e-6 ? 0 : f;
+        const lone = end && !next && !soft;
         const o = { age: (x - tr.since) / HZ, from: tr.from, kind: tr.kind, role: tr.role, partner: tr.partner, clip: tr.clip || null, w: 1 };
-        const next = tracks.some((u) => u.id === tr.id && u.from === tr.from + tr.n);
         if (tr.edit) {
-          o.edit = { role: tr.edit };
-          FIELDS.forEach((k, n) => { o.edit[k] = lerp(A[n], C[n], g); });
+          o.edit = editOf(tr, A, C, g);
           // Fade across the ends of the stretch.
-          const fade = j === tr.n - 1 && !next ? 1 - f : 1;
+          const fade = lone ? 1 - f : tail;
           if (fade < 1) for (const k of ["w", "reach", "dx", "dy"]) o.edit[k] *= fade;
         } else {
           const c = buf(tr);
           decode(tr, A, c.a);
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
-          o.w = lerp(A[ROW], C[ROW], g);
+          o.w = lerp(A[ROW], C[ROW], g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
-          if (j === tr.n - 1 && !tr.holds && !next) o.w *= 1 - f;
+          if (lone) o.w *= 1 - f;
+          if (tr.over && x - tr.from < cross) {
+            const u = tr.over, Z = u.rows[u.n - 1];
+            o.over = u.edit ? { edit: editOf(u, Z) } : { pose: decode(u, Z, buf(u).a), w: Z[ROW], age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
+          }
         }
         out.set(tr.id, o);
       }
