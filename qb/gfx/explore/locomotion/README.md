@@ -51,7 +51,7 @@ inp.route = routeBreak(hint, player, simState);   // every frame; pass true as a
 | `ahead` | Yards to the corner, negative once past it |
 | `run` | Yards from the corner to where the route stops, or `Infinity`. Optional |
 
-It has the same signature and fields as `routeBreak` in `qb/gfx/anim/route.js`. The runtime acts on breaks over 0.8 rad and otherwise reads the turn from the motion itself. `createSquad` supplies hints on its own.
+It has the same signature and fields as `routeBreak` in `qb/gfx/anim/route.js`. The `route.js` named in the comment in `animator.js` is that file; the lines that layer added to `animator.js`, `library.js` and `post.js` are kept word for word here so the two copies merge cleanly. The runtime acts on breaks over 0.8 rad and otherwise reads the turn from the motion itself. `createSquad` supplies hints on its own.
 
 `hint.js` only reads simulation state, and only for the offense's own receivers in the `live` and `air` phases. Defenders, blockers and the run after the catch get no hint, so no defender's body starts a move before his path shows it. Routes that depend on the coverage, converted or busted routes, windowed waypoints and receivers in contact are held back until the receiver is visibly turning.
 

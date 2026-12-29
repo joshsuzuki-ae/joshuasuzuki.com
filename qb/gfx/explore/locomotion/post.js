@@ -17,8 +17,9 @@ export function createInertia() {
 const inward = (x, v) => (x * v < 0 ? Math.sign(v) * Math.min(Math.abs(v) * 0.7, Math.abs(x) * 10) : v * 0.15);
 const d1 = new Float64Array(3), d2 = new Float64Array(3);
 // Call after the target jumped. `target` is the new pose now, `before` the
-// new source one step ago. `fall` quickens the hips' descent alone.
-export function transition(I, target, before, dt, half = 0.1, fall = 1) {
+// new source one step ago. An optional `target.fall` above 1 quickens the
+// hips' descent alone.
+export function transition(I, target, before, dt, half = 0.1) {
   if (I.fresh) return;
   const cur = I.out, prev = I.prev;
   const inv = 1 / Math.max(dt, 1 / 240);
@@ -36,7 +37,7 @@ export function transition(I, target, before, dt, half = 0.1, fall = 1) {
     I.X[84 + m] = cur.p[m] - target.p[m];
     I.V[84 + m] = inward(I.X[84 + m], clamp(((cur.p[m] - prev.p[m]) - (target.p[m] - before.p[m])) * inv, -3, 3));
   }
-  I.half = half; I.live = half * 7; I.fall = I.X[85] > 0 ? fall : 1;
+  I.half = half; I.live = half * 7; I.fall = I.X[85] > 0 && target.fall > 1 ? target.fall : 1;
 }
 export function applyInertia(I, target, dt) {
   if (!I.fresh) copyPose(I.prev, I.out);

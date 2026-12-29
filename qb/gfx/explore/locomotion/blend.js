@@ -411,7 +411,7 @@ export function createBlend(a) {
     if (st.cut) {
       // Cuts are often joined close to the plant, so the hips settle down
       // faster than the limbs change over.
-      if (st.mode === "cut" && st.c.full) a.fall = 2.2;
+      a.raw.fall = st.mode === "cut" && st.c.full ? 2.2 : 1;
       evalNow(a.before, dt); cutTo(a, st.cut); a.switches++;
     }
     a.state = st.mode === "loco" ? NAMES[st.sector] : st.mode;
