@@ -111,7 +111,10 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   }
 
   function consider(t, s) {
-    if (!t || gone || down || gate.failed) return;
+    if (!t || gone || down) return;
+    // A switch made after an earlier failure (3D turned on again) still
+    // decides once, for today's renderer.
+    if (gate.failed && want !== null) return;
     // Behind a menu the field is scenery, and browsing Situations asks for
     // other teams on every row: the picture there stays.
     if (want !== null && (page.covered() || want === keyOf(t))) return;

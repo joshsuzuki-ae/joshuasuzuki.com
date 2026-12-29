@@ -277,9 +277,11 @@ function fakeWorld(o = {}) {
 }
 function fakePage(P) {
   return {
-    isCovered: false, isPaused: false, tape: false, shown: null,
+    isCovered: false, isPaused: false, tape: false, shown: null, ready: true, refreshes: 0,
     covered() { return this.isCovered; }, paused() { return this.isPaused; }, live: () => true, lead: () => 0, veiled: () => true,
-    onTape() { return this.tape; }, frames: () => P.frames, layout: () => "", framing: () => ({}), hold() {}, changed() {},
+    onTape() { return this.tape; }, frames: () => P.frames, layout: () => "", framing: () => ({}), hold() {},
+    // main.js cannot refresh before initLook() has returned.
+    changed() { if (!this.ready) throw new ReferenceError("ui before initialization"); this.refreshes++; },
     show(x) { this.shown = x; },
   };
 }
@@ -293,7 +295,8 @@ async function inPage(key, search, o, fn) {
   put("location", { search });
   put("window", { innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, addEventListener() {} });
   put("navigator", { deviceMemory: 8 });
-  put("document", { hidden: false, createElement: element, querySelector: () => null, head: element(), body: element(), documentElement: { style: {}, dataset: {} } });
+  const made = () => { const el = element(); if (o.gpu === null) el.getContext = () => null; else if (o.gpu) { const gl = el.getContext(); gl.getParameter = () => o.gpu; el.getContext = () => gl; } return el; };
+  put("document", { hidden: false, createElement: made, querySelector: () => null, head: element(), body: element(), documentElement: { style: {}, dataset: {} } });
   put("MutationObserver", class { observe() {} disconnect() {} });
   put("requestAnimationFrame", () => 0);
   put("setTimeout", (f, ms) => { const t = realTimeout(f, ms); t.unref(); return t; });
@@ -303,7 +306,9 @@ async function inPage(key, search, o, fn) {
     await quietly(async () => {
       const look = await tree.get("js/look.js");
       const P = play("pass");
-      look.initLook({ stage, prefs: {}, savePrefs() {}, overlay: { hidden: true }, gfx: o.hc ? undefined : fakePage(P) });
+      const page = Object.assign(fakePage(P), { ready: false });
+      look.initLook({ stage, prefs: { ...o.prefs }, savePrefs() {}, overlay: { hidden: true }, gfx: o.hc ? undefined : page });
+      page.ready = true;
       for (let i = 0; i < 400 && look.lookState().pending; i++) await new Promise((r) => realTimeout(r, 5));
       const cam = look.createCamera();
       let now = 1;
@@ -314,7 +319,7 @@ async function inPage(key, search, o, fn) {
       };
       frame();
       for (let i = 0; i < 400 && look.lookHolds(); i++) await new Promise((r) => realTimeout(r, 5));
-      await fn({ look, fake, frame, stage, cam, P, wait: () => new Promise((r) => realTimeout(r, 20)) });
+      await fn({ look, fake, frame, stage, cam, P, page, wait: () => new Promise((r) => realTimeout(r, 20)) });
     });
   } finally {
     tree.done();
@@ -328,7 +333,7 @@ test("without the flag, with another value, and for a game that lends nothing, l
       assert.equal(fake.asked, 0);
       assert.equal(look.lookHolds(), false);
       assert.equal(look.lookState().stats.renderer, undefined);
-      if (!hc) assert.deepEqual(look.CREDITS, (await load("js/gameday/credits.js")).CREDITS);
+      assert.deepEqual(look.CREDITS, (await load("js/gameday/credits.js")).CREDITS);
     });
   }
 });
@@ -350,6 +355,57 @@ test("look.js: losing the new renderer's context brings today's, and losing that
     assert.equal(look.lookState().name, "classic");
     assert.equal(frame(), "2d");
   });
+});
+
+test("look.js: a page under ?gfx=new that starts in 2D boots, and leaving 3D later still refreshes", async () => {
+  const starts = [
+    ["?gfx=new&look=classic", {}],
+    ["?gfx=force", { prefs: { look: "classic" } }],
+    ["?gfx=new", { prefs: { lookFell: Date.now() } }],
+    ["?gfx=new", { gpu: null }],
+    ["?gfx=new", { gpu: "Google SwiftShader" }],
+  ];
+  for (const [i, [search, o]] of starts.entries()) {
+    await inPage(`__gfx2d${i}`, search, o, async ({ look, fake, frame, page, wait }) => {
+      assert.equal(look.lookState().name, "classic");
+      assert.equal(frame(), "2d");
+      assert.equal(fake.asked, 0);
+      if ("gpu" in o) return;
+      look.setLook("gameday");
+      for (let n = 0; n < 50 && look.lookState().pending; n++) await wait();
+      frame();
+      for (let n = 0; n < 50 && look.lookHolds(); n++) await wait();
+      assert.equal(look.lookState().stats.renderer, "new");
+      const before = page.refreshes;
+      look.setLook("classic");
+      assert.equal(page.refreshes, before + 1);
+    });
+  }
+});
+
+test("look.js: turning 3D on again after the new renderer failed draws with today's", async () => {
+  for (const how of ["lost", "refuse", "boom"]) {
+    await inPage(`__gfxAgain${how}`, "?look=gameday&gfx=new", how === "lost" ? {} : { [how]: true }, async ({ look, fake, frame, stage, wait }) => {
+      if (how === "lost") fake.next.lose();
+      for (let n = 0; n < 3; n++) { frame(); await wait(); }
+      assert.equal(frame(), "current");
+      const why = look.lookState().stats.why;
+      frame();
+      assert.equal(look.lookState().stats.why, why, "the switch that fell back keeps its reason");
+      for (let round = 0; round < 2; round++) {
+        const old = fake.today;
+        look.setLook("classic");
+        assert.equal(frame(), "2d");
+        look.setLook("gameday");
+        for (let n = 0; n < 50 && look.lookState().pending; n++) await wait();
+        fake.log.length = 0;
+        assert.equal(frame(), "current");
+        assert.notEqual(fake.today, old);
+        assert.equal(stage.children.length, 2);
+        assert.deepEqual([look.lookState().stats.renderer, look.lookState().stats.why, look.lookHolds()], ["current", "failed", false]);
+      }
+    });
+  }
 });
 
 test("look.js: a new renderer that cannot start or draw gives way to today's, then 2D", async () => {
@@ -742,4 +798,8 @@ test("players keep their size through a play; quality steps down between snaps",
   assert.equal(judge(50, 16.7, pace), "spent");
   assert.equal(judge(50, 16.7, pace), "");
   assert.equal(judge(90, 16.7, M.pace.createPace({ pinned: 1 })), "");
+});
+
+test("during a replay Space keeps to a top-bar button only after keyboard navigation", () => {
+  assert.match(src("qb/js/main.js"), /if \(\(film \|\| lookHolds\(\)\) && !\[[^\]]*"Tab"[^\]]*\][^\n]*\n\s*if \(keyNav && \(code === "Enter" \|\| code === "Space"\)/);
 });

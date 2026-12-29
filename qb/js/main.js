@@ -1351,7 +1351,7 @@ window.addEventListener("keydown", (ev) => {
   const s = app.state;
   if (!s) return idleKey(ev);
   if ((film || lookHolds()) && !["Slash", "Escape", "Tab"].includes(code) && ev.key !== "?") {
-    if ((code === "Enter" || code === "Space") && ev.target.closest && ev.target.closest(".topbar button, .topbar a")) return;
+    if (keyNav && (code === "Enter" || code === "Space") && ev.target.closest && ev.target.closest(".topbar button, .topbar a")) return;
     if (/^F\d+$/.test(code)) return;
     ev.preventDefault();
     if (film && !ev.repeat && ["Space", "Enter", "KeyI"].includes(code)) lookReplay.stop();

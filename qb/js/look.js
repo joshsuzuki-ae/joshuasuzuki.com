@@ -18,7 +18,9 @@ import { CREDITS as BASE_CREDITS, GFX_CREDITS } from "./gameday/credits.js";
 import { LOOKS, BOTTOM, gfxAsked, chooseLook, createWatch, createScaler, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
 
 // The credit lines the players' model and motion ask for: show them
-// somewhere in the game (QB1's are on its How to play screen).
+// somewhere in the game (QB1's are on its How to play screen). A game
+// that can draw with the new renderer gets that one's too (initLook).
+export const CREDITS = [...BASE_CREDITS];
 
 export const cheer = r2d.cheer;
 export const createCamera = cam2d.createCamera;
@@ -57,8 +59,6 @@ const L = {
   select: null,
   gfx: null,
 };
-// With ?gfx=new, the new renderer's credits join them.
-export const CREDITS = gfxAsked(params.get("gfx")) ? [...BASE_CREDITS, ...GFX_CREDITS] : BASE_CREDITS;
 const on3d = () => L.gameday !== null;
 
 // What this browser can do: WebGL 2 at all, and WebGL 2 on real graphics
@@ -113,9 +113,11 @@ function note(text) {
 }
 
 function toClassic(reason) {
+  const left = on3d();
   if (L.gameday) L.gameday.dispose();
   L.gameday = null;
-  if (L.gfx) L.gfx.changed();
+  // Only on leaving 3D: initLook() comes here while the game is starting.
+  if (L.gfx && left) L.gfx.changed();
   L.pending = false;
   L.name = "classic";
   L.reason = reason;
@@ -165,6 +167,7 @@ function apply() {
 // game keeps today's.
 export function initLook({ stage, prefs, savePrefs, overlay, hud, gfx }) {
   L.gfx = gfx && gfxAsked(params.get("gfx")) ? gfx : null;
+  if (L.gfx) CREDITS.splice(BASE_CREDITS.length, GFX_CREDITS.length, ...GFX_CREDITS);
   L.stage = stage;
   L.hud = hud;
   L.overlay = overlay || document.querySelector("[data-overlay]");
