@@ -46,6 +46,8 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
+import { createMenu } from "./menus/menu.js";
+import { menuCamera } from "./menus/camera.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -3486,7 +3488,7 @@ function aimPreview() {
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
-  const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
+  const back = () => showMenu();
   const list = tv.situationList({
     play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
@@ -3614,53 +3616,137 @@ function menuLead() {
   return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
 }
 
+// The primetime menus (menus/menu.js): what they show and what each entry does.
+let menuShotDrawn = false;
+const KICKOFF_WORD = { day: "1:00 PM", dusk: "4:25 PM", night: "Night" };
+const WEATHER_WORD = { clear: "Clear", wind: "Windy", rain: "Rain", snow: "Snow" };
+const menuTeam = (t) => ({ ...teamLook(t), code: t.abbr });
+const menuMarks = (marks, total, now = -1) => Array.from({ length: total }, (_, i) => marks[i] || (i === now ? "now" : "todo"));
+
+function menuDaily() {
+  const lead = menuLead();
+  const game = previewGame();
+  const theme = themeFor(game);
+  const today = prefs.daily && prefs.daily[dateKey];
+  const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+  const [y, mo, d] = dateKey.split("-").map(Number);
+  const out = {
+    number: dailyNumber(dateKey),
+    date: new Date(y, mo - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
+    act: lead.act,
+    go: lead.go,
+    say: lead.act === "Play" ? "Take the field" : lead.say.replace(/\.$/, ""),
+    facts: [["Snaps", "5"], ["Kickoff", KICKOFF_WORD[theme.time] || theme.time], ["Weather", WEATHER_WORD[theme.weather] || theme.weather]],
+    marks: null,
+  };
+  if (saved) {
+    out.say = `Snap ${saved.index + 1} of ${saved.total}`;
+    out.facts = [["Snap", `${saved.index + 1}/${saved.total}`], ["Rating", passerRating(saved.stats).toFixed(1)]];
+    out.marks = menuMarks(saved.snaps.map((x) => mark(x.grade.play)), saved.total, saved.index);
+    out.restart = () => newGame({ fresh: true });
+  } else if (today && today.done) {
+    out.say = "Today's five is done";
+    out.facts = today.grade != null ? [["Your grade", today.grade.toFixed(1)], ["Rating", Number(today.rating || 0).toFixed(1)]] : [["Today", "Played"]];
+    out.marks = today.marks ? menuMarks(today.marks, 5) : null;
+  } else if (lead.act === "Start") out.say = lead.say.startsWith("New") ? "New book, new five" : "From the first snap";
+  return out;
+}
+
+function menuContext() {
+  const g = app.game;
+  const book = (PLAYBOOKS[g.options.playbook] || PLAYBOOKS[flow.currentBook()]).displayName.replace(/-style$/i, "");
+  if (isSituation()) {
+    const w = situationWords(g.situation.id);
+    const ser = (g.sitGame && g.sitGame.series) || g.situation.start;
+    const q = ser.quarter > 4 ? "OT" : `Q${ser.quarter}`;
+    return {
+      over: "Situation",
+      title: w.name,
+      us: ser.us,
+      them: ser.them,
+      mid: `${q} ${clockText(ser.clock)}`,
+      sub: [nextPossessionSub(g) || w.need, book],
+      stats: [["Score", `${ser.us}–${ser.them}`], ["Clock", clockText(ser.clock), q], ["Timeouts", String(ser.timeouts ?? 0)]],
+      restart: { title: "Restart this drive?", say: `${w.name} goes back to the opening snap.` },
+      quit: { title: "Quit to the menu?", say: "This drive ends here and its progress is lost." },
+    };
+  }
+  const n = Math.min(g.index + 1, g.total);
+  const rating = g.snaps.length ? passerRating(g.stats).toFixed(1) : "—";
+  const kept = g.index > 0 && g.snaps.length === g.index;
+  return {
+    over: `Daily Five · No. ${dailyNumber(dateKey)}`,
+    mid: `Snap ${n}/${g.total}`,
+    sub: [app.state ? `${downLabel(app.state.down)} & ${app.state.los + app.state.togo >= 100 ? "Goal" : Math.round(app.state.togo)}` : "Daily Five", app.state ? `Ball on ${spotText(app.state.los)}` : "", `${KICKOFF_WORD[app.theme.time] || ""} · ${WEATHER_WORD[app.theme.weather] || ""}`].filter(Boolean),
+    stats: [["Snap", String(n), `/${g.total}`], ["Rating", rating], ["Playbook", book]],
+    marks: menuMarks(g.snaps.map((x) => mark(x.grade.play)), g.total, g.index),
+    restart: { title: "Restart the five?", say: g.snaps.length ? "Every snap you've played today is dropped and you go back to snap 1." : "Today's five starts again from the first huddle." },
+    quit: { title: "Quit to the menu?", say: kept ? `Your progress is saved. Pick it back up on snap ${n}.` : "You haven't finished a snap yet. Today's five will be here when you come back." },
+  };
+}
+
+function quitToMenu() {
+  const g = app.game;
+  if (g && !isSituation()) buildDots();
+  flow.stopWaiting();
+  flow.stopReplay();
+  flow.stopLoopReplay();
+  if (app.voice && app.voice.stop) app.voice.stop();
+  app.voice = null;
+  sitHush();
+  clearBark();
+  clearSitBanner();
+  cancelHoldThrow();
+  closeDrawer();
+  closeMenu();
+  closeAll22Bar();
+  Object.assign(app, { game: null, state: null, postPlay: null, sitSnap: null, sideline: null, flow: null, deadAt: null, gradeWait: null });
+  stage.classList.remove("sideline", "live-hud", "is-situation");
+  firstFrameState = hudState = null;
+  menuShotDrawn = false;
+  if (pictureReady) showPreview();
+  showMenu();
+}
+
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
   previewSituation(null);
   const inGame = !!app.game && !app.game.over;
-  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
-  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
-  const startOver = extra("Start over", () => newGame({ fresh: true }));
-  const sound = small("", () => {
-    setSound(!audio.enabled);
-    sync();
-  });
-  const book = h(
-    "select",
-    {
-      onchange: () => {
-        prefs.playbook = book.value;
-        savePrefs();
-        if (dailyWarmed) flow.buildDaily(dateKey);
-        sync();
-        if (!app.state) showPreview();
-      },
-    },
-    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
-  );
-  const third = tv.lowerThird({
-    tag: showTag(),
-    lead: tv.leadButton(menuLead()),
-    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
-    strip: [
-      h("label", {}, h("span", { text: "Playbook" }), book),
-      startOver,
-      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
-      sound,
-      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
-      small("Controls", () => showHelp()),
-      h("a", { href: "../" }, "Main game"),
-    ],
-  });
-  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
-  function sync() {
-    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
-    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
-    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
-    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
+  if (!inGame && app.game && app.state) {
+    // Back from a finished game: the start menu gets its own shot again.
+    return quitToMenu();
   }
-  sync();
-  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
+  const menu = createMenu({
+    brand: BRAND.wordmark,
+    paused: inGame,
+    matchup: () => {
+      const t = inGame ? app.theme : themeFor(previewGame());
+      return t.road ? { us: menuTeam(t.away), them: menuTeam(t.home) } : { us: menuTeam(t.home), them: menuTeam(t.away) };
+    },
+    daily: menuDaily,
+    context: menuContext,
+    situationCount: SITUATIONS.length,
+    situations: () => showSituationPicker(),
+    books: PLAYBOOK_ORDER.map((id) => PLAYBOOKS[id]),
+    book: () => flow.currentBook(),
+    setBook(id) {
+      prefs.playbook = id;
+      savePrefs();
+      if (dailyWarmed) flow.buildDaily(dateKey);
+      if (!app.state && pictureReady) showPreview();
+    },
+    sound: () => !!audio.enabled,
+    setSound,
+    settings,
+    controls: () => (app.touch ? [[null, THUMB_CONTROLS]] : KEY_CONTROLS),
+    credits: CREDITS,
+    sceneReady: () => menuShotDrawn,
+    resume: () => closeOverlay(),
+    restart: () => (isSituation() ? startSituationGame(app.game.situation) : newGame({ fresh: true })),
+    quit: quitToMenu,
+  });
+  openOverlay(menu.el, menu.go, menu.esc, menu.keys);
+  menu.shown();
 }
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
@@ -4139,7 +4225,9 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
-  if (preview) {
+  const menuShot = preview && !previewSit && !!overlay.querySelector(".pt");
+  if (menuShot) menuCamera(cam, s, picture.size.w / picture.size.h);
+  else if (preview) {
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
     cam.pitch += Math.atan(2 * previewAim.y * half);
@@ -4163,8 +4251,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       ? cam.y < s.qb.y - 0.15
       : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
   // (With the first screen's camera turned down he would see himself, and the pocket's clock around him.)
-  if (preview && previewAim.y) hidden.add(s.qb.id);
-  if (hideQb) {
+  if (preview && previewAim.y && !menuShot) hidden.add(s.qb.id);
+  if (hideQb && !menuShot) {
     hidden.add(s.qb.id);
     if (cam.y < s.qb.y - 0.25 && s.phase === "presnap") {
       for (const p of s.offense) {
@@ -4185,7 +4273,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y });
+    if (menuShot) out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: 0, huddle: false, replay: false, tape: null, cut: true, lines: false, ballScale: 1, coach: true, focus: [s.qb.x, s.los + 4] });
+    else out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y });
   } finally {
     restoreNearLens(nearShifts);
   }
@@ -4222,6 +4311,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
+  if (menuShot && playersReady()) menuShotDrawn = true;
 }
 
 // Labels over the picture: floating clickable receiver target chips inside
