@@ -16,11 +16,16 @@ export function getClip(name, builds, mirror = false) {
   if (c) return c;
   const def = LIB[name];
   if (mirror && !def.socket) c = mirrorClip(getClip(name, builds, false));
-  else if (builds[0] !== def.builds[0] || builds[1] !== def.builds[1]) c = refit(getClip(name, def.builds, mirror), builds);
   else {
-    const into = mirror ? mirrorClip(getClip(name, builds, false)) : null;
-    c = unpack(name, TAKES[mirror ? `${name}~` : name], def.fps, !!def.loop, into);
-    c.builds = def.builds; c.socket = def.socket || null;
+    // Start from the baked pair that shares the most, the tackler first.
+    const miss = (b) => (b[0] !== builds[0]) + 2 * (b[1] !== builds[1]);
+    const from = [def.builds, ...(def.also || [])].reduce((p, q) => (miss(q) < miss(p) ? q : p));
+    if (miss(from)) c = refit(getClip(name, from, mirror), builds);
+    else {
+      const into = mirror ? mirrorClip(getClip(name, builds, false)) : null, id = from === def.builds ? name : `${name}@${from.join("+")}`;
+      c = unpack(name, TAKES[mirror ? `${id}~` : id], def.fps, !!def.loop, into);
+      c.builds = from; c.socket = def.socket || null;
+    }
   }
   // How much longer this pair's strides are than the authored ones.
   c.size = scaleOf(builds) / scaleOf(def.builds);
@@ -35,9 +40,10 @@ export function preload(kind, builds) {
   for (const d of CATALOG) if (!kind || d.kind === kind) for (const m of [false, true]) getClip(d.name, builds || d.builds, m);
 }
 
-// What a typical snap needs first: every authored clip and linemen
-// blocking smaller men.
+// What a typical snap needs first: every baked take and linemen blocking
+// smaller men.
 export function warmUp() {
   preload();
+  preload("tackle", ["receiver", "lineman"]);
   preload("block", ["lineman", "receiver"]);
 }

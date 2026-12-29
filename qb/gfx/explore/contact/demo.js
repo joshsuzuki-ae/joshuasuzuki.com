@@ -176,10 +176,12 @@ function draw() {
 
 window.lab = {
   st,
-  shot({ scene, approaches, t = 0, angle, elev, dist, caps } = {}) {
+  shot({ scene, approaches, t = 0, angle, across, elev, dist, caps } = {}) {
     if (scene) st.scene = scene; if (approaches) st.approaches = approaches;
     if (angle !== undefined) st.angle = angle; if (elev !== undefined) st.elev = elev; if (dist !== undefined) st.dist = dist; if (caps !== undefined) st.caps = caps;
     const S = bake(st.scene, st.approaches[0], 0);
+    // `across` places the camera off the line between the two men.
+    if (across !== undefined) { const A = S.sc.a[S.sc.start], O = S.sc.b[S.sc.start]; st.angle = (Math.atan2(O.y - A.y, O.x - A.x) * 180) / Math.PI + across; }
     st.t = S.sc.start / HZ + t;
     draw();
     return canvas.toDataURL("image/jpeg", 0.9);
