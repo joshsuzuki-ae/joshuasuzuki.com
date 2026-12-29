@@ -144,45 +144,26 @@
 }
 
 /* ------------------------------------------------------------ down and spot */
+/* The band the stadium's board gives the down, in the same gold. */
 .fp .fp-topbar .scorebug > .dd {
-  --sb-ink: var(--ds-accent);
-  --sb-fill: var(--ds-accent-soft);
-  position: relative;
-  isolation: isolate;
   border-right: 0;
-  background: none;
-  color: var(--sb-ink);
+  background: var(--ds-accent);
+  color: var(--ds-accent-ink);
   font-weight: 800;
 }
 
-.fp .fp-topbar .scorebug > .dd::before {
-  content: "";
-  position: absolute;
-  inset: 3px 2px;
-  z-index: -1;
-  border: 1px solid color-mix(in srgb, var(--sb-ink) 35%, transparent);
-  border-radius: var(--ds-radius-sm);
-  background: var(--sb-fill);
-}
-
 .fp .fp-topbar .scorebug > .dd[data-tone="good"] {
-  --sb-ink: var(--ds-success);
-  --sb-fill: var(--ds-success-soft);
+  background: var(--ds-success);
 }
 
 .fp .fp-topbar .scorebug > .dd[data-tone="bad"] {
-  --sb-ink: var(--ds-danger);
-  --sb-fill: var(--ds-danger-soft);
+  background: var(--ds-danger-fill);
+  color: var(--ds-danger-ink);
 }
 
 .fp .fp-topbar .scorebug > .dd[data-tone="over"] {
-  --sb-ink: var(--ds-text);
-  --sb-fill: var(--ds-fill-2);
-}
-
-.fp .fp-topbar .scorebug > .clock-live,
-.fp .fp-topbar .scorebug > .snap-num {
-  margin-right: 2px;
+  background: var(--ds-surface-3);
+  color: var(--ds-text);
 }
 
 .fp .fp-topbar .scorebug > [data-sb="spot"] {
@@ -298,11 +279,7 @@
 }
 
 .fp .fp-topbar .scorebug[data-fit] > .dd {
-  padding: 0 8px;
-}
-
-.fp .fp-topbar .scorebug[data-fit] > .dd::before {
-  inset: 3px 1px;
+  padding: 0 7px;
 }
 
 .fp .fp-topbar .scorebug[data-fit] .team > b {
@@ -349,7 +326,7 @@
 
 @media (max-height: 520px) and (min-width: 640px) {
   .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"] {
-    min-width: calc(3.7em + 16px);
+    min-width: calc(3.7em + 14px);
   }
 
   .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
@@ -407,14 +384,6 @@
   height: 3px;
 }
 
-.fp .fp-topbar .scorebug[data-fit="rows"] > .clock-live {
-  margin-right: 0;
-}
-
-.fp .fp-topbar .scorebug[data-fit="rows"] > .dd::before {
-  inset: 2px 3px;
-}
-
 .fp .fp-topbar .scorebug[data-fit="rows"] > .dd {
   grid-column: 1 / span 2;
 }
@@ -424,8 +393,7 @@
 }
 
 .fp .fp-topbar .scorebug[data-fit="rows"] > :nth-child(n + 4) {
-  height: 26px;
-  border-top: 1px solid var(--ds-border);
+  height: 24px;
 }
 
 @media (max-width: 340px) {
