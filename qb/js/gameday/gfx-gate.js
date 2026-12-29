@@ -9,6 +9,8 @@ export { GFX_CREDITS } from "./credits.js";
 
 const FELL_KEY = "qb.gfx.fell";
 export const GFX_TIMEOUT_MS = 45000; // for the module and the first world
+export const GFX_PATIENT_MS = 180000; // the most a load still progressing gets
+export const GFX_IDLE_MS = 20000; // without progress, past GFX_TIMEOUT_MS
 export const GFX_FORCED_TIMEOUT_MS = 300000; // software renderers under ?gfx=force
 
 // The ?gfx= value of a query string.
@@ -52,6 +54,35 @@ export function withTimeout(promise, ms) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+// As withTimeout(), but past `ms` it waits on for as long as progress()
+// keeps changing, `idle` ms after the last change and `most` ms in all.
+export function withPatience(promise, ms, { progress = null, most = GFX_PATIENT_MS, idle = GFX_IDLE_MS, every = 1000 } = {}) {
+  if (!progress || most <= ms) return withTimeout(promise, ms);
+  let timer, spent = 0, quiet = 0, seen = progress();
+  const late = new Promise((_, no) => {
+    const look = (dt) => {
+      const now = progress();
+      spent += dt;
+      quiet = now === seen ? quiet + dt : 0;
+      seen = now;
+      if (spent >= most || (spent >= ms && quiet >= idle)) no(new Error(`the new renderer took over ${spent} ms`));
+      else timer = setTimeout(() => look(every), every);
+    };
+    timer = setTimeout(() => look(every), every);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// Why it failed, in words. A texture that did not load rejects with an Event.
+export function gfxWhy(why) {
+  if (why && why.message) return String(why.message);
+  if (why && typeof why === "object" && typeof why.type === "string") {
+    const t = why.target || why.srcElement, src = t && String(t.src || t.href || "");
+    return src ? `could not load ${src.split(/[?#]/)[0].split("/").pop() || src}` : `${why.type} event`;
+  }
+  return String(why || "failed");
+}
+
 const loadWorld = () => import("../../gfx/render/world.js");
 
 // The rules and the loader for one visit. A failure keeps the current
@@ -59,8 +90,11 @@ const loadWorld = () => import("../../gfx/render/world.js");
 //   load     returns the entry module, for a game with an entry of its own
 //   device   what chooseRenderer() is told about the device (probed once,
 //            and only when a theme has a look)
-export function createGate({ flag = null, load = loadWorld, device = null, probe = probeDevice, storage = store(), timeoutMs = flag === "force" ? GFX_FORCED_TIMEOUT_MS : GFX_TIMEOUT_MS, now = Date.now } = {}) {
-  let known = device, failed = null, slow = 0, mod = null;
+//   patient  for a host that offers a way out of a long wait: a load still
+//            making progress, as the entry module's loadProgress() counts
+//            it, gets up to patientMs
+export function createGate({ flag = null, load = loadWorld, device = null, probe = probeDevice, storage = store(), timeoutMs = flag === "force" ? GFX_FORCED_TIMEOUT_MS : GFX_TIMEOUT_MS, patient = false, patientMs = GFX_PATIENT_MS, idleMs = GFX_IDLE_MS, now = Date.now } = {}) {
+  let known = device, failed = null, slow = 0, mod = null, progress = null;
   const gate = {
     flag,
     forced: flag === "force",
@@ -77,11 +111,19 @@ export function createGate({ flag = null, load = loadWorld, device = null, probe
     },
     // The entry module. Call only after choose() said "new".
     load() {
-      mod ||= withTimeout(Promise.resolve().then(load), timeoutMs);
+      if (!mod) {
+        mod = withTimeout(Promise.resolve().then(load), timeoutMs);
+        if (patient && !gate.forced) mod.then((m) => { if (m && typeof m.loadProgress === "function") progress = m.loadProgress; }, () => {});
+      }
       return mod;
     },
+    // Waits for a world being built.
+    wait(promise) {
+      if (!patient || gate.forced) return withTimeout(promise, timeoutMs);
+      return withPatience(promise, timeoutMs, { progress: () => (progress ? progress() : -1), most: patientMs, idle: idleMs, every: Math.min(1000, idleMs / 4) });
+    },
     fail(why) {
-      failed = String((why && why.message) || why || "failed");
+      failed = gfxWhy(why);
       console.warn(`[gfx] back to the current renderer: ${failed}`);
     },
     // The lowest level was still too slow: the next game gets the current
@@ -115,7 +157,7 @@ export function swapCanvas(old) {
 // it returns; its promise settles when the world is ready or has fallen back.
 export function createSwitchingWorld(canvas, { gate, mount, options = () => ({}), quality = () => "auto", first = "current", camera: makeCamera = null, swap = swapCanvas, onSwap = null, later = (fn) => setTimeout(fn, 0) }) {
   let el = canvas, used = false, cur = null, kind = null, choice = { renderer: "current", look: null, reason: "pending" };
-  let size = null, rung = 0, newLevel = 0, lost = null, gone = false, turn = 0, building = null, cut = false;
+  let quit = null, size = null, rung = 0, newLevel = 0, lost = null, gone = false, turn = 0, building = null, cut = false;
   const game = { theme: null, snap: null };
 
   const drop = () => {
@@ -158,13 +200,15 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
     if (gone) return;
     if (gate.failed) return;
     gate.fail(why);
+    if (quit) quit();
     // (Never tear a world down from inside its own draw.)
     if (reason !== "draw-failed") return toCurrent(reason);
     const mine = ++turn;
     later(() => { if (!gone && mine === turn) toCurrent(reason); });
   }
   function wait(promise, mine) {
-    const p = withTimeout(promise, gate.timeoutMs).then(
+    const left = new Promise((ok) => (quit = ok));
+    const p = (gate.wait ? gate.wait(Promise.race([promise, left])) : withTimeout(Promise.race([promise, left]), gate.timeoutMs)).then(
       () => { if (mine === turn && building === p) building = null; return choice; },
       (e) => { if (mine === turn) fall("load-failed", e); return choice; },
     );

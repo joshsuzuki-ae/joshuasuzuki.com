@@ -9,6 +9,9 @@ import { createPipeline } from "./pipeline.js";
 import { resolveLook, lookName } from "./looks/index.js";
 import { buildKey, spotOf, createFollower, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
 import { recordedFall } from "./fall.js";
+import { readBody, progressed, loadProgress } from "./progress.js";
+import { loadModels } from "../anim/body.js";
+import { parseGlb } from "../anim/gltf.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
@@ -39,6 +42,22 @@ const models = () => Object.fromEntries(Object.keys(BUILDS).map((n) => [n, {
   skinSet: "characters",
 }]));
 
+// Fetched here so that each piece arriving counts as progress. As
+// loadModels() does, a build may go without its lighter model.
+function fetchModels() {
+  const read = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    return parseGlb(await readBody(res));
+  };
+  return Object.fromEntries(Object.entries(models()).map(([n, m]) => {
+    const low = read(m.low).catch(() => null);
+    return [n, { ...m, url: read(m.url), low }];
+  }));
+}
+
+export { loadProgress };
+
 const crewOf = (s) => `${crewDown(s)}:${crewSpots(s).map((p) => p[1]).join(",")}`;
 const gpuOf = (gl) => { const e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ""; };
 
@@ -46,10 +65,10 @@ const gpuOf = (gl) => { const e = gl.getExtension("WEBGL_debug_renderer_info"); 
 //   theme, snap   build at once with these (optional)
 //   look          a look's name or object, in place of the theme's
 //   strict        throw when only a software renderer is to be had
-//   calmCrowd, cheerCrowd, precipitation   as js/gameday/world.js
+//   cheerCrowd, precipitation   as js/gameday/world.js
 //   overlay   false leaves out the art on the turf
 //   wear, dense, anim, preserve            set dressing and capture
-export function createWorld(canvas, { theme, snap, look: pinned, strict = false, calmCrowd = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {} } = {}) {
+export function createWorld(canvas, { theme, snap, look: pinned, strict = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {} } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: !!strict });
   const gpu = gpuOf(renderer.getContext());
   if (strict && isSoftwareRenderer(gpu)) {
@@ -63,14 +82,15 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   const scene = new THREE.Scene();
   const pipe = createPipeline(renderer);
   const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
-  const options = { calmCrowd, cheerCrowd, precipitation };
+  const options = { cheerCrowd, precipitation };
   let W = 1, H = 1, ratio = 1, level = 0, last = {}, lost = null, gone = false, wearing = wear, ready = null, seated = null;
 
+  const counted = (load) => async () => { const got = await load(); progressed(); return got; };
   const store = createStore({
-    assets: () => loadAssets(aniso),
-    players: () => loadPlayers(false, { models: models(), ...anim }),
-    crowd: () => loadCrowdAssets(),
-    sideline: () => loadSideline(),
+    assets: counted(() => loadAssets(aniso)),
+    players: counted(() => loadPlayers(false, anim.models || anim.data ? anim : { ...anim, data: loadModels(fetchModels()) })),
+    crowd: counted(() => loadCrowdAssets()),
+    sideline: counted(() => loadSideline()),
   });
   store.all().catch(() => {});
   const skies = new Map();
@@ -140,11 +160,14 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     maps.catch(() => {});
     const [[assets, loaded, crowdData, sidelineData, turfMaps], found] = await Promise.all([store.all().then(async (a) => [...a, await maps]), resolveLook(pinned, t)]);
     let look = found;
+    progressed();
     const own = look.load ? await look.load({ aniso, theme: t }) : null;
+    progressed();
     if (!alive()) return null;
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     if (look.setup) look = { ...look, ...(await look.setup({ renderer, scene, settings: pipe.settings, theme: t, loaded: own, aniso, options })) };
     const sky = look.skyMap && look.skyMap.url ? await skyFor(String(look.skyMap.url)) : assets.sky;
+    progressed();
     if (!alive()) return null;
     const lit = { ...assets, sky };
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
@@ -201,7 +224,9 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       if (s && s.offense && s.qb) b.players.update({ state: s, theme: t, now: 0, cut: true, scale: 1 }, lens, pipe.target.height);
       b.turf.quality(0);
       const hide = [b.players.group, ...hidden];
+      progressed();
       await light.capture(hide, [CENTER_X, spot.los], () => compile(meshesIn(scene)));
+      progressed();
       if (!alive()) throw new Error("cancelled");
       b.clear = createClearance(b.sideline.obstacles());
       b.follow = createFollower(spot, crewOf);

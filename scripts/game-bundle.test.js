@@ -112,6 +112,7 @@ test("the new renderer ships apart from the games' own bundles", () => {
   assert.ok(!main.includes("gfx: software rendering"), "its code is not in the entry bundle");
   assert.ok(lazy.includes("gfx: software rendering"));
   assert.ok(gfxFiles().assets.size >= 5);
+  for (const own of ["characters", "crowd"]) assert.ok(!built.files.some((f) => /\/bundles\/assets-[0-9a-f]+\//.test(f) && f.includes(`/${own}/`)), `the ${own} assets ship once`);
   for (const e of built.entries) for (const c of chunksUnder("qb/gfx/")) assert.ok(!readOut(e.page).includes(path.posix.basename(c)));
 });
 
