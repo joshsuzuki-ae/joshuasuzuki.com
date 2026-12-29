@@ -22,18 +22,18 @@ export const TAPE_PHASES = ["live", "air", "yac", "dead"];
 
 // Where the picture carries everyone in the second after the whistle.
 const AFTER_HZ = 30, AFTER_N = 33;
-function drift(s, all, f) {
+function drift(s, all, f, scale) {
   if (!s.result || s.phase !== "dead" || s.result.oob) return null;
   // A host may have rewound the players already. Borrow them for the pass.
   const K = ["x", "y", "facing", "vx", "vy", "down"], kept = all.map((p) => K.map((k) => p[k]));
   all.forEach((p, i) => K.forEach((k, j) => (p[k] = f[i * SLOTS + j])));
-  try { return runAfter(s, all); } finally { all.forEach((p, i) => K.forEach((k, j) => (p[k] = kept[i][j]))); }
+  try { return runAfter(s, all, scale); } finally { all.forEach((p, i) => K.forEach((k, j) => (p[k] = kept[i][j]))); }
 }
-function runAfter(s, all) {
+function runAfter(s, all, scale) {
   const after = createAfter(), fallers = whoFalls(s), down = (id) => fallers.has(id);
   const D = new Float32Array((AFTER_N + 1) * all.length * 2);
   for (let i = 0; i <= AFTER_N; i++) {
-    after.update(s, { deadFor: i / AFTER_HZ, dt: 1 / AFTER_HZ, replay: false, fallers, down, scale: 1, shoved: [] });
+    after.update(s, { deadFor: i / AFTER_HZ, dt: 1 / AFTER_HZ, replay: false, fallers, down, scale, shoved: [] });
     all.forEach((p, j) => { const a = after.get(p.id), c = (i * all.length + j) * 2; if (a) { D[c] = a.dx; D[c + 1] = a.dy; } });
   }
   return { D, fallers };
@@ -44,14 +44,15 @@ const fallHold = (fall) => clamp(fall.still + 0.3, 1.3, 1.6);
 
 // `aftermath`: carry players on past the last frame as the picture draws them.
 // `fall`: where the men brought down are really drawn. See createReplay().
-export function readTape(s, frames, { aftermath = false, fall = null } = {}) {
+// `scale`: how much larger than life the players are drawn.
+export function readTape(s, frames, { aftermath = false, fall = null, scale = 1 } = {}) {
   const all = [...s.offense, ...s.defense], n = all.length, o = n * SLOTS;
   const idx = new Map(all.map((p, i) => [p.id, i]));
   const last = frames.length - 1;
   // Tape time t matches interpolate.js: frame i is at (i + 1) / 60.
   const at = (t) => clamp(t * HZ - 1, 0, last);
   const phase = (t) => TAPE_PHASES[frames[Math.floor(at(t))][o + 4]] || "live";
-  const past = aftermath ? drift(s, all, frames[last]) : null;
+  const past = aftermath ? drift(s, all, frames[last], scale) : null;
   const fell = past && fall ? fall.ids.filter((id) => idx.has(id)) : [];
   const P = (id, t) => {
     const late = t - (last + 1) / HZ;
@@ -67,18 +68,18 @@ export function readTape(s, frames, { aftermath = false, fall = null } = {}) {
     return { id, x: A[c] + (B[c] - A[c]) * far, y: A[c + 1] + (B[c + 1] - A[c + 1]) * far, f: A[c + 2], vx: A[c + 3], vy: A[c + 4], down: A[c + 5] };
   };
   const B = (t) => {
-    if (past && t > (last + 1) / HZ && idx.has(s.carrier)) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3, air: false }; }
+    if (past && t > (last + 1) / HZ && idx.has(s.carrier)) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3 * scale, air: false }; }
     const f = at(t), i = Math.floor(f), k = f - i, A = frames[i], C = frames[Math.min(last, i + 1)];
     const ph = TAPE_PHASES[A[o + 4]];
-    if (ph === "live") { const q = P(s.qb.id, t); return { x: q.x, y: q.y, z: 1.5, air: false }; }
-    if (ph === "yac" && idx.has(s.carrier)) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3, air: false }; }
-    if (idx.has(s.carrier) && A[o + 3] !== 1) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3, air: false }; }
-    if (A[o + 3] !== 1 && A[o] === 0 && A[o + 1] === 0) { const q = P(s.qb.id, t); return { x: q.x, y: q.y, z: 1, air: false }; }
+    if (ph === "live") { const q = P(s.qb.id, t); return { x: q.x, y: q.y, z: 1.5 * scale, air: false }; }
+    if (ph === "yac" && idx.has(s.carrier)) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3 * scale, air: false }; }
+    if (idx.has(s.carrier) && A[o + 3] !== 1) { const q = P(s.carrier, t); return { x: q.x, y: q.y, z: 1.3 * scale, air: false }; }
+    if (A[o + 3] !== 1 && A[o] === 0 && A[o + 1] === 0) { const q = P(s.qb.id, t); return { x: q.x, y: q.y, z: scale, air: false }; }
     const live = A[o + 3] === C[o + 3] ? k : 0;
     return { x: A[o] + (C[o] - A[o]) * live, y: A[o + 1] + (C[o + 1] - A[o + 1]) * live, z: A[o + 2] + (C[o + 2] - A[o + 2]) * live, air: A[o + 3] === 1 };
   };
   const everyone = (t) => all.map((p) => P(p.id, t));
-  return { s, all, idx, n, last, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames, fell, hold: fell.length ? fallHold(fall) : 0 };
+  return { s, all, idx, n, last, scale, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames, fell, hold: fell.length ? fallHold(fall) : 0 };
 }
 
 // What happened and when.
@@ -128,8 +129,9 @@ export function analyze(tape) {
 // ------------------------------------------------------------------- time
 
 // Playback speed through a shot: `slow` around `key`, `fast` elsewhere.
+const pace = (t, key, fast, slow, width) => (key === null || slow >= fast ? fast : lerp(slow, fast, smooth((Math.abs(t - key) - width * 0.5) / (width * 1.4))));
 function timing(t0, t1, key, fast, slow, width = 0.45, hold = 0) {
-  const speed = (t) => (key === null || slow >= fast ? fast : lerp(slow, fast, smooth((Math.abs(t - key) - width * 0.5) / (width * 1.4))));
+  const speed = (t) => pace(t, key, fast, slow, width);
   const ts = [], vs = [];
   let t = t0;
   const step = 1 / 120;
@@ -231,7 +233,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
     const bias = beat.type === "wide" ? 0.5 : 0.35, yc = y0 + (ylo + yhi) * bias, pc = p0 + (plo + phi) * bias;
     Y[i] = i ? Y[i - 1] + wrap(yc - Y[i - 1]) : yc; Pt[i] = pc; D[i] = dist;
     const need = Math.max(Math.tan(Math.min(1.2, (yhi - ylo) / 2)) / aspect, Math.tan(Math.min(1.2, (phi - plo) / 2))) / margin;
-    const size = ((S.half * (beat.scale || 1)) * (S.push ? lerp(1.08, S.push, k) : 1) * port) / Math.max(3, dist);
+    const size = ((S.half * (beat.scale || 1) * (beat.type === "wide" ? 1 + (tape.scale - 1) * 0.5 : tape.scale)) * (S.push ? lerp(1.08, S.push, k) : 1) * port) / Math.max(3, dist);
     W[i] = Math.log(Math.max(need, size, tanHalf(4)));
   }
   const sg = def.sigma;
@@ -297,7 +299,7 @@ function catmull(a, i, k) {
 // ------------------------------------------------------------ shot scoring
 
 export function judge(tape, A, shot, beat, opt) {
-  const M = 9, b = {};
+  const M = 9, b = {}, k = tape.scale || 1;
   let paint = 0, hidden = 0, lost = 0, vis = 0, occ = 0, wsum = 0, size = 0, crowd = 0, face = 0, post = 0, back = 0, worst = 0;
   const skip = new Set([beat.subject, beat.other].filter(Boolean));
   for (let m = 0; m < M; m++) {
@@ -307,19 +309,19 @@ export function judge(tape, A, shot, beat, opt) {
     const pose = shot.poseAt(u);
     basis(pose, opt.aspect, b);
     const all = tape.everyone(t), p = all[tape.idx.get(beat.subject)];
-    vis += w * ((pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9) ? 0.5 : 0));
-    let o = occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, 1, skip);
+    vis += w * ((pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
+    let o = occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
     // Prefer seeing both men of a pair side by side.
-    if (beat.other && m >= 6) hidden += w * occlusion(b.x, b.y, b.z, p.x, p.y, [all[tape.idx.get(beat.other)]], p.id);
+    if (beat.other && m >= 6) hidden += w * occlusion(b.x, b.y, b.z, p.x, p.y, [all[tape.idx.get(beat.other)]], p.id, k);
     // End-zone lettering across the foreground swallows the subject.
     paint += w * paintShare(b, p);
     const ball = tape.B(t);
     if (ball.air && beat.ball) {
-      if (blocked(b.x, b.y, b.z, ball.x, ball.y, ball.z, all, null, 1, skip, 1)) o = Math.max(o, 0.6);
+      if (blocked(b.x, b.y, b.z, ball.x, ball.y, ball.z, all, null, k, skip, 1)) o = Math.max(o, 0.6);
       if ((beat.type === "wide" || (m >= 6 && beat.type === "catch" && Math.hypot(ball.x - p.x, ball.y - p.y) < 5)) && !pointIn(b, ball.x, ball.y, ball.z)) lost += w;
     }
     occ += w * o; worst = Math.max(worst, o * (w > 1 ? 1 : 0.6));
-    size += w * sizeOf(b, p.x, p.y);
+    size += w * sizeOf(b, p.x, p.y, BODY * k);
     // Anyone standing in front of the lens.
     for (const q of all) {
       if (q.id === p.id) continue;
@@ -327,14 +329,14 @@ export function judge(tape, A, shot, beat, opt) {
       if (d < 3 && pose.z < 4) crowd += w;
       else {
         const s2 = Math.hypot(p.x - pose.x, p.y - pose.y);
-        if (pose.z < 6 && d < s2 * 0.45 && pointIn(b, q.x, q.y, 1.2)) crowd += w * 0.5;
+        if (pose.z < 6 && d < s2 * 0.45 && pointIn(b, q.x, q.y, 1.2 * k)) crowd += w * 0.5;
       }
     }
-    if (postBlocks(pose.x, pose.y, pose.z, p.x, p.y, 1.2)) post += w;
+    if (postBlocks(pose.x, pose.y, pose.z, p.x, p.y, 1.2 * k)) post += w;
     else if (opt.clear) {
       // Sideline people and equipment in the way, or crowding the lens.
       const C = opt.clear;
-      post += w * Math.max(C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 1.4), C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 0.6) * 0.7);
+      post += w * Math.max(C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 1.4 * k), C.blocks(pose.x, pose.y, pose.z, p.x, p.y, 0.6 * k) * 0.7);
       if (pose.z < 6) {
         const far = Math.hypot(p.x - pose.x, p.y - pose.y) * 0.5;
         for (const q of C.things) if (Math.hypot(q.x - pose.x, q.y - pose.y) < far && pointIn(b, q.x, q.y, q.h * 0.7)) { crowd += w * 0.5; break; }
@@ -346,12 +348,13 @@ export function judge(tape, A, shot, beat, opt) {
     wsum += w;
   }
   const covered = beat.type === "catch" && beat.other ? coveredBy(tape, shot, beat) : 0;
+  const held = beat.type === "catch" ? heldFor(tape, shot, beat) : 0;
   const mid = shot.poseAt(shot.dur / 2), tgt = tape.P(beat.subject, shot.timeAt(shot.dur / 2)[0]);
   const view = ang(mid, tgt);
   // Yaw travel, a proxy for how busy the shot is.
   const p0 = shot.poseAt(0), p1 = shot.poseAt(shot.dur);
   const pan = Math.abs(wrap(Math.atan2(p1.ly - p1.y, p1.lx - p1.x) - Math.atan2(p0.ly - p0.y, p0.lx - p0.x))) / shot.dur;
-  return { paint: paint / wsum, hidden: hidden / 6, covered, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
+  return { paint: paint / wsum, hidden: hidden / 6, covered, held, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
 }
 
 // How much the paired man stands in front of the catcher through the
@@ -359,6 +362,7 @@ export function judge(tape, A, shot, beat, opt) {
 function coveredBy(tape, shot, beat) {
   const from = Math.max(beat.t0, beat.key - 1.0), to = Math.min(shot.timeAt(shot.dur)[0], beat.key + 0.25);
   let sum = 0, wsum = 0, peak = 0;
+  const K = tape.scale || 1;
   const M = 12;
   for (let m = 0; m <= M; m++) {
     const t = lerp(from, to, m / M);
@@ -370,8 +374,8 @@ function coveredBy(tape, shot, beat) {
     if (along <= 0 || along > len - 0.45) continue;
     // Sideways gap where the catcher stands, and whether the eye looks over him.
     const k = len / along, off = (Math.abs((q.x - e.x) * dy - (q.y - e.y) * dx) / len) * k;
-    const over = e.z + (2.0 - e.z) * k;
-    const c = (1 - smooth((off - 0.2) / 0.45)) * clamp((over - 0.6) / 1.2, 0, 1);
+    const over = e.z + (2.0 * K - e.z) * k;
+    const c = (1 - smooth((off / K - 0.2) / 0.45)) * clamp((over / K - 0.6) / 1.2, 0, 1);
     sum += w * c;
     if (Math.abs(t - beat.key) < 0.4) peak = Math.max(peak, c);
   }
@@ -392,6 +396,42 @@ function paintShare(b, p) {
   return hit / 3;
 }
 
+// Seconds on screen that another player hides the catcher, from the start
+// of the shot through the catch. Samples keep to a fixed grid of tape time
+// that ends by the whistle, which no recorded fall moves.
+function heldFor(tape, shot, beat) {
+  const K = tape.scale || 1, step = 1 / 20, e = {};
+  if (!beat.approach) {
+    beat.approach = [];
+    const end = Math.min(beat.t1, beat.key + 0.15);
+    for (let i = -Math.floor((beat.key - beat.t0) / step + 1e-6); beat.key + i * step <= end + 1e-6; i++) {
+      const t = beat.key + i * step, all = tape.everyone(t);
+      beat.approach.push({ t, all, p: all[tape.idx.get(beat.subject)], w: step / pace(t, beat.key, beat.fast, beat.slow, beat.width) });
+    }
+  }
+  let sum = 0;
+  for (const { t, all, p, w } of beat.approach) {
+    shot.poseAt(shot.clockAt(t), e);
+    const dx = p.x - e.x, dy = p.y - e.y, len = Math.hypot(dx, dy) || 1;
+    let c = 0;
+    for (const q of all) {
+      if (q === p) continue;
+      const along = ((q.x - e.x) * dx + (q.y - e.y) * dy) / len, gap = len - along;
+      if (along <= 1 || gap <= 0.1) continue;
+      const k = len / along, off = ((Math.abs((q.x - e.x) * dy - (q.y - e.y) * dx) / len) * k) / K;
+      if (off >= 0.65) continue;
+      const over = (e.z + ((q.down > 0 ? 0.6 : 2) * K - e.z) * k) / K;
+      const share = (1 - smooth((off - 0.2) / 0.45)) * clamp((over - 0.6) / 1.2, 0, 1);
+      c = Math.max(c, smooth((share - 0.25) / 0.4) * smooth((gap - 0.1) / 0.3));
+    }
+    sum += c * w;
+  }
+  return sum;
+}
+// A passing overlap is free. Beyond a third of a second the cost climbs
+// until it outweighs any leaning toward one kind of shot.
+const heldCost = (j) => Math.max(0, j.held - 0.35) * 5;
+
 const sideOf = (view) => (Math.abs(Math.cos(view)) > 0.35 ? Math.sign(Math.cos(view)) : 0);
 
 function rate(j, beat, kind, prev, opt) {
@@ -401,6 +441,7 @@ function rate(j, beat, kind, prev, opt) {
   // A catch seen past the other man's back costs as any other blocked
   // shot does, though never enough by itself to cross the line.
   s -= Math.min(0.9, Math.max(0, j.covered - 0.15) * 3.5);
+  s -= heldCost(j);
   if (beat.type !== "wide") s -= j.paint * 0.6;
   s -= Math.min(2, j.crowd) * 1.2 + j.post * 4;
   const want = beat.want || 0.33;
@@ -421,6 +462,36 @@ function rate(j, beat, kind, prev, opt) {
   return s;
 }
 
+// The opening is chosen first and may leave no clear view of the catch on
+// its side of the line. When a hidden catcher is in contention, try other
+// openings together with the catch each one allows. Replaces shots[0] if a
+// pair is clearly better and returns the catch shot to use.
+function reopen(shots, [first, beat], best, home, opt) {
+  const open = shots[0], tried = beat.tried;
+  const crossed = (side, sh) => side * sideOf(sh.j.view) < 0;
+  const top = (ok, by = (sh) => sh.score) => tried.reduce((b, sh) => (ok(sh) && (!b || by(sh) > by(b)) ? sh : b), null);
+  // The margin keeps near ties from deciding whether to look.
+  if (!tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
+  // This cost alone never sends a cut across the line.
+  const was = top(() => true, (sh) => sh.score + heldCost(sh.j));
+  if (crossed(open.sideOf, best) && !crossed(open.sideOf, was)) best = top((sh) => !crossed(open.sideOf, sh));
+  let pick = null, most = open.score + best.score + 0.4;
+  for (const a of first.tried) {
+    if (a === open) continue;
+    const prev = { kind: a.kind, j: a.j, sideOf: sideOf(a.j.view) };
+    let b = null, score = -Infinity;
+    for (const sh of tried) {
+      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0);
+      if (v > score) { score = v; b = sh; }
+    }
+    if (a.score + score > most && !crossed(prev.sideOf, b) && heldCost(b.j) <= heldCost(best.j)) { most = a.score + score; pick = { a, b, score, sideOf: prev.sideOf }; }
+  }
+  if (!pick) return best;
+  shots[0] = Object.assign(pick.a, { state: open.state, start: open.start, beatInfo: open.beatInfo, sideOf: pick.sideOf });
+  pick.b.score = pick.score;
+  return pick.b;
+}
+
 // -------------------------------------------------------------- the edit
 
 // Keeps a falling or fallen body in the picture, head to feet.
@@ -428,28 +499,28 @@ function lying(pts, p, pad = 0.45) {
   for (const [x, y, z] of p.body) pts.push([x, y, 0], [x, y, z + 0.3], [x + pad, y, z], [x - pad, y, z], [x, y + pad, z], [x, y - pad, z]);
 }
 function edits(tape, A, style) {
-  const { P, fell } = tape, late = (t) => t - tape.len;
+  const { P, fell } = tape, Z = tape.scale || 1, late = (t) => t - tape.len;
   const holds = (id) => fell.includes(id);
-  const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); if (p.body) { lying(pts, p, Math.max(0.45, pad - 0.25)); return p; } pts.push([p.x, p.y, 0], [p.x, p.y, BODY], [p.x + pad, p.y, 1], [p.x - pad, p.y, 1], [p.x, p.y + pad, 1], [p.x, p.y - pad, 1]); return p; };
+  const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); if (p.body) { lying(pts, p, Math.max(0.45, pad - 0.25)); return p; } pts.push([p.x, p.y, 0], [p.x, p.y, BODY * Z], [p.x + pad * Z, p.y, Z], [p.x - pad * Z, p.y, Z], [p.x, p.y + pad * Z, Z], [p.x, p.y - pad * Z, Z]); return p; };
   const one = (id, other, reach = 4, ballIn = 0, from = null) => (t, ball) => {
     const pts = [], p = body(pts, id, t);
-    const c = [p.x, p.y, 1.15];
+    const c = [p.x, p.y, 1.15 * Z];
     if (p.body) {
       // Follow the pair down, aiming between them.
       let x = 0, y = 0;
       for (const m of fell) { const q = m === id ? p : body(pts, m, t); x += q.x / fell.length; y += q.y / fell.length; }
       const k = smooth(late(t) / 0.8);
-      c[0] = lerp(p.x, x, k); c[1] = lerp(p.y, y, k); c[2] = lerp(1.15, 0.6, k);
+      c[0] = lerp(p.x, x, k); c[1] = lerp(p.y, y, k); c[2] = lerp(1.15, 0.6, k) * Z;
     }
-    if (other && !(p.body && holds(other))) { const q = P(other, t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < reach * 1.6) { const k = 1 - smooth((d - reach) / (reach * 0.6)); pts.push([lerp(p.x, q.x, k), lerp(p.y, q.y, k), 1.9], [lerp(p.x, q.x, k), lerp(p.y, q.y, k), 0.1]); } }
+    if (other && !(p.body && holds(other))) { const q = P(other, t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < reach * 1.6) { const k = 1 - smooth((d - reach) / (reach * 0.6)); pts.push([lerp(p.x, q.x, k), lerp(p.y, q.y, k), 1.9 * Z], [lerp(p.x, q.x, k), lerp(p.y, q.y, k), 0.1]); } }
     if (from) {
       // Leave room on the side the ball comes from.
       const k = 1 - smooth((t - A.keyT) / 0.8), a = ang(p, from), r = 3.2 * k;
-      pts.push([p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, 1.5 + 0.5 * k]);
+      pts.push([p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, (1.5 + 0.5 * k) * Z]);
     }
     if (ballIn && ball.air) {
-      const d = Math.hypot(ball.x - p.x, ball.y - p.y, ball.z - 1.5), k = 1 - smooth((d - ballIn) / (ballIn * 0.8));
-      if (k > 0) pts.push([lerp(p.x, ball.x, k), lerp(p.y, ball.y, k), lerp(1.5, ball.z, k)]);
+      const d = Math.hypot(ball.x - p.x, ball.y - p.y, ball.z - 1.5 * Z), k = 1 - smooth((d - ballIn) / (ballIn * 0.8));
+      if (k > 0) pts.push([lerp(p.x, ball.x, k), lerp(p.y, ball.y, k), lerp(1.5 * Z, ball.z, k)]);
     }
     return { c, pts };
   };
@@ -462,18 +533,18 @@ function edits(tape, A, style) {
       if (A.relT !== null) {
         // Lean toward the side the ball will go, as an operator who knows the play.
         const r = P(A.subject, A.relT), k = 0.45 * smooth(1 - (A.relT - t) / 1.0), k2 = smooth(1 - (A.relT - t) / 1.2);
-        pts.push([lerp(q.x, r.x, k2), lerp(q.y, r.y, k2), 0.3], [lerp(q.x, r.x, k2), lerp(q.y, r.y, k2), 2]);
+        pts.push([lerp(q.x, r.x, k2), lerp(q.y, r.y, k2), 0.3], [lerp(q.x, r.x, k2), lerp(q.y, r.y, k2), 2 * Z]);
         for (const d of [-6, 6]) pts.push([q.x + d, q.y + 8, 1]);
-        return { c: [lerp(q.x, r.x, k * 0.6), lerp(q.y + 3, r.y, k * 0.6), 1], pts };
+        return { c: [lerp(q.x, r.x, k * 0.6), lerp(q.y + 3, r.y, k * 0.6), Z], pts };
       }
-      return { c: [q.x, q.y + 3, 1], pts };
+      return { c: [q.x, q.y + 3, Z], pts };
     }
     const sub = body(pts, A.subject, t, 2);
     pts.push([ball.x, ball.y, ball.z], [ball.x, ball.y, 0.5]);
     const left = smooth((t - A.relT) / Math.min(1.4, A.T));
     pts.push([lerp(A.from.x, ball.x, left), lerp(A.from.y, ball.y, left), 1]);
     const k = lerp(0.27, 0.5, smooth((t - A.relT) / (A.T * 0.5)));
-    return { c: [lerp(ball.x, sub.x, k), lerp(ball.y, sub.y, k), 1.2], pts };
+    return { c: [lerp(ball.x, sub.x, k), lerp(ball.y, sub.y, k), 1.2 * Z], pts };
   };
   const qbF = one(A.qb, null, 0, 2.5);
   const E = [];
@@ -520,6 +591,7 @@ function edits(tape, A, style) {
 }
 // Every edit of a play that ends in a recorded fall shows it to the end.
 function withFall(tape, A, E, style) {
+  const Z = tape.scale || 1;
   const lastBeat = E[E.length - 1];
   if (!tape.fell.length || !lastBeat || A.kind === "away") return E;
   for (const b of E) if (b.hold) b.hold = Math.max(b.hold, tape.hold);
@@ -527,13 +599,14 @@ function withFall(tape, A, E, style) {
   if (A.end - lastBeat.t1 < 1.5 || style === "single") { lastBeat.t1 = A.end; lastBeat.hold = tape.hold; return E; }
   const [id, other = null] = tape.fell.includes(A.subject) ? [A.subject, ...tape.fell.filter((m) => m !== A.subject)] : tape.fell;
   E.push({ type: "hit", subject: id, other, t0: Math.max(A.start, A.end - 1.0), t1: A.end, key: A.end, fast: 0.8, slow: 0.45, width: 0.5, hold: tape.hold, prefer: { iso: 1, headon: 0.95, slash: 1, hard: 0.95, cart: 0.9 }, want: 0.32,
-    frame: (t) => { const pts = [], p = tape.P(id, t); pts.push([p.x, p.y, 0], [p.x, p.y, BODY]); for (const m of tape.fell) { const q = tape.P(m, t); if (q.body) lying(pts, q); }
-      return { c: [p.x, p.y, p.body ? lerp(1.15, 0.6, smooth((t - tape.len) / 0.8)) : 1.15], pts }; } });
+    frame: (t) => { const pts = [], p = tape.P(id, t); pts.push([p.x, p.y, 0], [p.x, p.y, BODY * Z]); for (const m of tape.fell) { const q = tape.P(m, t); if (q.body) lying(pts, q); }
+      return { c: [p.x, p.y, (p.body ? lerp(1.15, 0.6, smooth((t - tape.len) / 0.8)) : 1.15) * Z], pts }; } });
   return E;
 }
 
 // Options:
 //   aspect   width / height
+//   scale    how much larger than life the players are drawn (default 1)
 //   style    "directed" (default), "fixed" (template, no scoring), "single"
 //   force    one shot kind for every beat
 //   sun      compass angle the light comes from (null to ignore)
@@ -550,14 +623,30 @@ function withFall(tape, A, E, style) {
 //            with head, hips and feet in pts; `still` is when they rest.
 //            The last shot then runs until they have.
 export function createReplay(s, frames, o = {}) {
+  const job = replayJob(s, frames, o);
+  for (;;) { const r = job.next(); if (r.done) return r.value; }
+}
+function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
-  const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, ...o };
+  const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
   if (s.result && s.result.oob) opt.aftermath = false;
   const tape = readTape(s, frames, opt), A = analyze(tape);
   let beats = edits(tape, A, opt.style);
   if (!beats.length) beats = edits(tape, A, "single");
   if (!beats.length) return null;
   withFall(tape, A, beats, opt.style);
+  return { opt, tape, A, beats };
+}
+// The same build a shot at a time, so a game can spread it over several
+// frames. The play itself is read at once; the generator returned then
+// places the cameras and returns what createReplay() would.
+export function replayJob(s, frames, o = {}) {
+  return shoot(s, planReplay(s, frames, o));
+}
+function* shoot(s, planned) {
+  if (!planned) return null;
+  const { opt, tape, A, beats } = planned;
+  yield;
   const shots = [];
   // Home side: the sunlit left side unless the action hugs the right.
   const home = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;
@@ -572,11 +661,18 @@ export function createReplay(s, frames, o = {}) {
     for (const [k, side, v] of cands) {
       const sh = bake(tape, A, beat, k, side, v, opt);
       sh.j = judge(tape, A, sh, beat, opt);
+      (beat.tried ||= []).push(sh);
       const off = sideOf(sh.j.view) * home > 0;
       sh.score = rate(sh.j, beat, k, prev, opt) - (off ? 0.15 : 0);
       if (!best || sh.score > best.score) best = sh;
+      yield;
     }
     best.state = { ...s, result: s.result && { ...s.result } };
+    if (shots.length === 1 && beat.type === "catch" && cands.length > 1) {
+      const { state } = best;
+      best = reopen(shots, beats, best, home, opt);
+      best.state = state; prev = shots[0]; clock = prev.dur;
+    }
     best.start = clock; clock += best.dur; best.beatInfo = { t0: beat.t0, t1: beat.t1, key: beat.key, other: beat.other || null };
     best.sideOf = sideOf(best.j.view) || (prev ? prev.sideOf : 0);
     // Only the crossing itself needs saying.

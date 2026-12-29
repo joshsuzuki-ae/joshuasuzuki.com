@@ -14,11 +14,13 @@
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
 import { createFrameClock } from "./gameday/interpolate.js";
-import { LOOKS, BOTTOM, chooseLook, createWatch, createScaler, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
+import { CREDITS as BASE_CREDITS, GFX_CREDITS } from "./gameday/credits.js";
+import { LOOKS, BOTTOM, gfxAsked, chooseLook, createWatch, createScaler, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
 
 // The credit lines the players' model and motion ask for: show them
-// somewhere in the game (QB1's are on its How to play screen).
-export { CREDITS } from "./gameday/credits.js";
+// somewhere in the game (QB1's are on its How to play screen). A game
+// that can draw with the new renderer gets that one's too (initLook).
+export const CREDITS = [...BASE_CREDITS];
 
 export const cheer = r2d.cheer;
 export const createCamera = cam2d.createCamera;
@@ -55,6 +57,7 @@ const L = {
   frames: [],
   lastNow: 0,
   select: null,
+  gfx: null,
 };
 const on3d = () => L.gameday !== null;
 
@@ -110,8 +113,11 @@ function note(text) {
 }
 
 function toClassic(reason) {
+  const left = on3d();
   if (L.gameday) L.gameday.dispose();
   L.gameday = null;
+  // Only on leaving 3D: initLook() comes here while the game is starting.
+  if (L.gfx && left) L.gfx.changed();
   L.pending = false;
   L.name = "classic";
   L.reason = reason;
@@ -130,7 +136,7 @@ async function toGameday(strict) {
     if (!L.pending) return;
     // The browser can take the 3D context away (a driver reset, a phone
     // under memory pressure): carry on in 2D for this visit.
-    L.gameday = mod.createGameday(L.stage, { strict, hud: L.hud, onLost: () => toClassic("The browser stopped 3D on this page.") });
+    L.gameday = mod.createGameday(L.stage, { strict, hud: L.hud, onLost: () => toClassic("The browser stopped 3D on this page."), ...(L.gfx ? { gfx: L.gfx, screen: () => L.pace } : null) });
     L.name = "gameday";
     L.reason = strict ? "auto" : "setting";
     L.boost = 0;
@@ -157,7 +163,11 @@ function apply() {
 // overlay (the element shown over the game for menus and summaries; frames
 // under it don't count toward the frame rate) and hud (CSS selectors of the
 // graphics laid over the stage, which the camera keeps the play clear of).
-export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
+// gfx: what a game lends the new renderer under ?gfx=new; without it a
+// game keeps today's.
+export function initLook({ stage, prefs, savePrefs, overlay, hud, gfx }) {
+  L.gfx = gfx && gfxAsked(params.get("gfx")) ? gfx : null;
+  if (L.gfx) CREDITS.splice(BASE_CREDITS.length, GFX_CREDITS.length, ...GFX_CREDITS);
   L.stage = stage;
   L.hud = hud;
   L.overlay = overlay || document.querySelector("[data-overlay]");
@@ -293,7 +303,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   const base = view.quality || 0;
   const rung = L.pin >= 0 ? L.pin : Math.min(BOTTOM, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now, cheer.level || 0);
-  if (!playing || L.pin >= 0) return;
+  if (!playing || L.pin >= 0 || L.gameday.paced) return;
   const verdict = L.watch.push(dt, rung, typeof L.live === "boolean" ? { canRaise: L.boost > 0, live: L.live } : { canRaise: L.boost > 0 });
   if (verdict === "lower") L.boost = Math.min(Math.max(0, BOTTOM - base), L.boost + 1);
   else if (verdict === "floor") L.boost = Math.max(0, BOTTOM - base);
@@ -329,7 +339,9 @@ function togglePerf() {
       const st = L.gameday.stats();
       const pl = st.players;
       const who = pl.as === "skinned" ? `modeled (${pl.near} from the whole body)` : pl.as === "far" ? "modeled, far copies" : pl.ready && !pl.error && st.rung < BOTTOM ? "drawn in code (asked for)" : pl.ready ? "drawn in code" : "drawn in code (model loading)";
-      lines.push(`quality ${BOTTOM - st.rung}/${BOTTOM}   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `players ${who}   motion ${pl.motion}${pl.error ? `   (${pl.error})` : ""}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
+      const most = st.levels ? st.levels - 1 : BOTTOM;
+      if (st.why) lines.push(`renderer ${st.renderer} (${st.why})${st.look ? `   ${st.look}   shot ${st.shot || "-"}` : ""}${st.loading ? "   loading" : ""}`);
+      lines.push(`quality ${most - st.rung}/${most}   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `players ${who}   motion ${pl.motion}${pl.error ? `   (${pl.error})` : ""}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
     }
     perf.textContent = lines.join("\n");
   };
@@ -342,6 +354,7 @@ export function qualityScaler(opts) {
   const scaler = createScaler(opts);
   return (dtMs, now, live = null) => {
     L.live = live;
+    if (L.gameday && L.gameday.paced) return scaler.push(dtMs, now, null, live);
     return scaler.push(dtMs, now, L.idle ? null : L.pace, live);
   };
 }
@@ -352,6 +365,16 @@ const frameClock = createFrameClock();
 export function pacedGap(ms) {
   return on3d() && ms > 0 ? frameClock.next(ms) : ms;
 }
+
+// The new renderer under ?gfx=new. Each is a no-op without it.
+export function lookHolds() {
+  return !!(L.gameday && L.gameday.holding);
+}
+export const lookReplay = {
+  offered: (s) => !!(L.gfx && L.gameday && L.gameday.canReplay) && L.gameday.canReplay(s),
+  start: (s) => !!(L.gfx && L.gameday && L.gameday.replay) && L.gameday.replay(s),
+  stop: () => !!(L.gfx && L.gameday && L.gameday.skip) && L.gameday.skip(),
+};
 
 // For the bench page and tests.
 export function lookState() {

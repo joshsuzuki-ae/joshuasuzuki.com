@@ -655,3 +655,39 @@ test("the sideline view stands clear and holds the main screen", () => {
     }
   }
 });
+
+test("a replay does not watch a catch from behind another player", async () => {
+  const { createReplay, readTape, analyze } = await load("gfx/camera/replay.js");
+  const { blocked } = await load("gfx/camera/geom.js");
+  const { createPlay } = await load("../scripts/gfx-preview/plays.js");
+  // A long pass hidden on the approach, and a short one clear only from
+  // the side opposite the usual opening.
+  for (const [date, book, pick] of [["2027-02-03", "johnson", "o_Z"], ["2027-02-09", "reid", "o_RB"]]) {
+    const d = createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${date}.json`))), { book, pick, pre: 0.5 }).finish();
+    d.show(d.frames.length - 1);
+    const tape = readTape(d.state, d.frames), A = analyze(tape);
+    // One fall as two frame rates might record it.
+    const fallOf = (still, nudge) => ({ ids: [A.subject, A.other], still, at: (id, t) => {
+      const p = tape.P(id, tape.len), x = p.x + nudge * Math.min(1, t), z = Math.max(0.3, 1.6 - t);
+      return { x, y: p.y, down: t > 0.4, pts: [[x, p.y + 0.7, z], [x, p.y, z * 0.6], [x, p.y - 0.8, 0.2]] };
+    } });
+    const picks = [fallOf(1.0, 0.2), fallOf(1.08, 0.23)].map((fall) => {
+      const r = createReplay(d.state, d.frames, { aspect: 16 / 9, sun: (138 * Math.PI) / 180, fall });
+      const sh = r.shots[1];
+      assert.equal(sh.beat, "catch");
+      assert.ok(!r.shots.some((x) => x.crossed), `${date}: stays on one side`);
+      assert.equal(sh.start, r.shots[0].dur);
+      let hidden = 0;
+      for (let u = 0; u <= sh.keyU; u += 0.1) {
+        const e = sh.poseAt(u), all = tape.everyone(Math.min(tape.len, sh.timeAt(u)[0])), p = all[tape.idx.get(sh.subject)];
+        const a = Math.atan2(p.y - e.y, p.x - e.x) + Math.PI / 2;
+        let n = 0;
+        for (const s of [-0.2, 0, 0.2]) for (const z of [0.9, 1.4, 1.8]) if (blocked(e.x, e.y, e.z, p.x + Math.cos(a) * s, p.y + Math.sin(a) * s, z, all, p.id, 1, null, 0.2)) n++;
+        if (n >= 5) hidden += 0.1;
+      }
+      assert.ok(hidden < 0.45, `${date}: catcher hidden ${hidden.toFixed(1)} s in ${sh.kind}`);
+      return r.shots.map((x) => `${x.kind}${x.side}/${x.v}`).join(" ");
+    });
+    assert.equal(picks[0], picks[1]);
+  }
+});

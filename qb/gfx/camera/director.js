@@ -8,6 +8,12 @@
 // More options per frame: `safe` (screen fractions left clear by the HUD),
 // `mode: "all22"`, `huddle`, `routes` (drawn routes to frame pre-snap),
 // `scale` (players drawn larger than life) and `cut`.
+// After the whistle the shot moves clear when `safe` changes, as it does
+// when the result card opens beside the field.
+// `walk` ({ k, seconds, safe, routes }) is given while the offense walks up
+// from the huddle: k runs from 0 to 1 over `seconds` and `safe` is the room
+// expected at the line. The shot then glides to its pre-snap framing with
+// the offense.
 // `frame` is the { t, dt, cut, players, ball } frame from
 // js/gameday/interpolate.js; pass null to have the director sample its own.
 // The director only reads the simulation.
@@ -16,6 +22,11 @@ import { FIELD_W, MID_X, clamp, lerp, tanHalf, fovOf, orient, basis, project, sl
 import { presetOf } from "./presets.js";
 
 const DOWNFIELD = Math.PI / 2;
+// The glide out of the huddle begins once the walk is `from` along, as the
+// huddle's panel stays up until its end, and stops `tail` seconds after the
+// offense arrives. Without a walk it takes `alone`. A correction to where
+// it ends takes at least `fix`.
+export const GLIDE = { from: 0.35, tail: 0.8, alone: 1.05, fix: 0.75 };
 const KEYS = ["px", "py", "d", "pitch", "yaw", "fov"];
 export const defaultSafe = (aspect) => (aspect < 1 ? { left: 0.04, right: 0.96, top: 0.12, bottom: 0.8 } : { left: 0.03, right: 0.97, top: 0.07, bottom: 0.9 });
 
@@ -71,7 +82,7 @@ export function createDirector(opts = {}) {
   const q = {};
   let M = null;          // what this snap remembers
   let of = null;
-  let aspect = 16 / 9, safe = defaultSafe(16 / 9), scale = 1;
+  let aspect = 16 / 9, safe = defaultSafe(16 / 9), scale = 1, veiled = false;
   const vel = { x: 0, y: 0 };
   const ball2 = {};
 
@@ -190,10 +201,18 @@ export function createDirector(opts = {}) {
     return pts;
   }
 
+  // How much wider a close shot opens for enlarged players, or for the
+  // narrow strip left beside a panel.
+  const openness = (r = safe) => (1 + Math.max(0, scale - 1) * 0.5) * (Math.abs((r.left + r.right) / 2 - 0.5) > 0.03 ? 1 + Math.max(0, 1.1 - aspect * (r.right - r.left)) * 0.6 : 1);
   // A shot of one moment around (x, y).
   function closeRig(x, y, half, fov, pitch, at, yaw = DOWNFIELD, side = P.cutSide) {
     const L = lens(fov, pitch);
-    half *= 1 + Math.max(0, 1.5 - aspect) * 0.6 + Math.max(0, 0.83 - (safe.bottom - safe.top)) * 0.6;
+    // A panel down one side moves the middle of the room over.
+    const wide = safe.right - safe.left, across = (safe.left + safe.right) / 2 - 0.5;
+    const aside = Math.abs(across) > 0.03;
+    const widen = openness();
+    half = half * (1 + Math.max(0, 1.5 - aspect) * 0.6 + Math.max(0, 0.83 - (safe.bottom - safe.top)) * 0.6);
+    if (widen !== 1) half *= widen;
     const tv = tanHalf(L.fov);
     const px = MID_X + (x - MID_X) * side;
     // Put (px, y) at screen height `at`.
@@ -205,8 +224,13 @@ export function createDirector(opts = {}) {
     const ahead = camZ / Math.tan(L.pitch) - camZ / Math.tan(L.pitch + off);
     const g = { px: px + Math.cos(yaw) * ahead, py: y + Math.sin(yaw) * ahead, pz: 0, d, yaw, pitch: L.pitch, fov: L.fov };
     // Keep the subject itself well inside the sides even when held toward the middle.
-    const maxOff = half * aspect * 0.45;
+    const maxOff = half * aspect * 0.45 * (aside ? Math.min(1, wide) : 1);
     g.px += (x - px) - clamp(x - px, -maxOff, maxOff);
+    if (aside) {
+      // Moving the rig right moves the subject left.
+      const k = -across * 2 * half * aspect;
+      g.px += Math.sin(yaw) * k; g.py -= Math.cos(yaw) * k;
+    }
     return legal(g);
   }
 
@@ -239,7 +263,10 @@ export function createDirector(opts = {}) {
       pl.move.fov = delayed(cur.fov, F.fov.out.v, g.fov, wait, T);
     }
     const N = Math.ceil(T * 30), h = T / N;
-    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: Math.min(0.94, safe.bottom + 0.02) };
+    // On a very long throw the receiver lingers low in the picture, where
+    // the timing bar rises above the room measured before the snap.
+    const far = clamp((Math.hypot(c.x - ball.from.x, c.y - ball.from.y) - 35) / 15, 0, 1);
+    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: Math.min(0.94, safe.bottom + 0.02 - 0.06 * far) };
     const base = [], sets = [];
     for (let i = 0; i <= N; i++) {
       const t = i * h, here = { pz: 0 };
@@ -325,7 +352,10 @@ export function createDirector(opts = {}) {
   // Film view, as QB1's All-22 toggle.
   function filmRig(s, fr) {
     const pts = [[1, s.los, 0], [FIELD_W - 1, s.los, 0], [MID_X, s.los + 26, 0]];
-    for (const p of M.all) { const t = pos(p, fr); addBody(pts, t.x, t.y, 2, 1); }
+    const blind = veiled && (s.phase === "live" || s.phase === "air");
+    for (const p of blind ? s.offense : M.all) { const t = pos(p, fr); addBody(pts, t.x, t.y, 2, 1); }
+    // While defenders are hidden the film view holds where they lined up.
+    if (blind) for (const [x, y] of M.shell || []) addBody(pts, x, y, 2, 1);
     return fitRig(pts, { aspect, safe, fov: 40, pitch: tall() ? 1.0 : 0.85, minHalf: 14 });
   }
 
@@ -336,22 +366,82 @@ export function createDirector(opts = {}) {
     return legal(fitRig(pts, { ...readOpts(), anchorV: 0.6 }));
   }
 
+  // One eased move to the pre-snap framing. A later change of that framing
+  // is laid over it as an eased offset, so the path never kinks.
+  const startGlide = (g, T) => { M.glide = { pl: plan(g, T), fixes: [], end: g }; };
+  function glide(g, w, dt) {
+    const G = M.glide;
+    if (!G) return follow(g, w, dt);
+    const pl = G.pl;
+    if (g !== G.end) {
+      const T = Math.max(GLIDE.fix, pl.T - pl.t), move = {};
+      for (const k of KEYS) if (Math.abs(g[k] - G.end[k]) > 1e-4) move[k] = quintic(0, 0, 0, g[k] - G.end[k], 0, T);
+      if (Object.keys(move).length) { G.fixes.push({ move, T, t: 0 }); G.end = g; }
+    }
+    const t = Math.min(pl.T, pl.t + dt), on = t < pl.T;
+    for (const f of G.fixes) f.t = Math.min(f.T, f.t + dt);
+    pl.t = t;
+    for (const k of KEYS) {
+      const m = pl.move[k];
+      let x = m.at(t), v = on ? m.vel(t) : 0;
+      acc[k] = on && t > 0.01 ? (v - m.vel(t - 0.01)) / 0.01 : 0;
+      for (const f of G.fixes) {
+        const c = f.move[k];
+        if (!c) continue;
+        x += c.at(f.t);
+        if (f.t < f.T) v += c.vel(f.t);
+      }
+      cur[k] = followSet(F[k], x, v);
+    }
+    if (!on && G.fixes.every((f) => f.t >= f.T) && M.phase !== "huddle") { M.glide = null; setRig(g); }
+  }
+  // While walking up. False while the shot still holds on the huddle.
+  function walkOn(s, fr, walk, film, dt) {
+    if (!walk || (!M.glide && walk.k < GLIDE.from)) return false;
+    if (M.walkFor !== walk.safe) {
+      const was = safe;
+      safe = walk.safe;
+      if (film) M.walkTo = filmRig(s, fr);
+      else {
+        M.routes = walk.routes || null;
+        const pts = preFit(s);
+        lockLens(pts);
+        M.walkTo = solveRig(measure(pts), M.R);
+        M.lock = M.R = null; // chosen again at the line; the huddle keeps its own
+      }
+      safe = was;
+      M.walkFor = walk.safe;
+      if (!M.glide) startGlide(M.walkTo, Math.max(0, (1 - walk.k) * walk.seconds) + GLIDE.tail);
+    }
+    glide(M.walkTo, P.w, dt);
+    return true;
+  }
+
   const update = (s, fr, o = {}) => {
     const dt = clamp(o.dt ?? (fr ? fr.dt : 1 / 60) ?? 0, 0, 0.25);
     if (!fr) fr = own.sample(s, o.lead || 0, { cut: !!o.cut });
     const A = o.aspect || aspect;
     const nextSafe = o.safe || opts.safe || defaultSafe(A);
     const mode = o.mode || "broadcast";
-    const fresh = !!o.cut || of !== s.offense || !M || (fr.cut && M.phase !== "presnap" && s.phase === "presnap");
+    // The clock starts over when the offense reaches the line from its
+    // huddle. That is the same down, so the shot glides on.
+    const arrives = !!M && M.phase === "huddle" && !o.huddle && s.phase === "presnap";
+    const fresh = !!o.cut || of !== s.offense || !M || (fr.cut && M.phase !== "presnap" && !arrives && s.phase === "presnap");
     const resized = Math.abs(A - aspect) > 1e-3;
-    aspect = A; scale = o.scale || opts.scale || 1;
+    aspect = A; scale = o.scale || opts.scale || 1; veiled = !!o.veiled;
     if (fresh || resized || s.phase === "presnap" || o.huddle || mode === "all22") safe = { ...nextSafe };
     const snap = fresh || (M && M.mode !== mode) || !!o.snap;
     if (fresh) {
       of = s.offense;
       M = { all: [...s.offense, ...s.defense], index: new Map(fr.players.map((p, i) => [p.id, i])), phase: null, mode, dead: 0 };
     }
-    if (resized) { M.pre = null; }
+    if (resized || (M.scale !== undefined && M.scale !== scale && s.phase === "presnap")) { M.pre = null; M.huddle = null; M.walkFor = null; }
+    const walk = o.huddle && s.phase === "presnap" ? o.walk || null : null;
+    // A snap taken during the glide lets it finish on the shot of the read.
+    const reading = mode !== "all22" && s.phase === "live" && !s.qbRunner;
+    if (snap || (s.phase !== "presnap" && !reading) || (o.huddle && !walk)) M.glide = M.walkTo = M.walkFor = null;
+    M.scale = scale;
+    if (M.mode === "all22" && mode !== "all22" && s.phase !== "presnap") { M.move = M.live = M.rest = M.R = null; M.runYaw = undefined; }
     M.mode = mode;
     let phase = s.phase;
     if (phase === "dead" && s.runAwaitingFilm) phase = "live";
@@ -362,13 +452,20 @@ export function createDirector(opts = {}) {
     let subject = s.qb.id;
 
     if (mode === "all22") {
-      if (snap || entered || (M.filmT = (M.filmT || 0) + dt) > 0.5) { M.film = filmRig(s, fr); M.filmT = 0; }
+      if (phase === "presnap") M.shell = s.defense.map((d) => [d.x, d.y]);
+      else if (!M.shell && phase === "live" && s.t < 0.3) M.shell = s.defense.map((d) => [d.x, d.y]);
+      if (snap || entered || resized || !same(M.filmSafe, safe) || (M.filmT = (M.filmT || 0) + dt) > 0.5) { M.film = filmRig(s, fr); M.filmT = 0; M.filmSafe = { ...safe }; }
       pose.shot = "all22";
-      if (snap) setRig(M.film); else follow(M.film, 4, dt);
+      if (snap) setRig(M.film);
+      else if (!walkOn(s, fr, walk, true, dt)) {
+        if (arrives && !M.glide) startGlide(M.film, GLIDE.alone);
+        glide(M.film, 4, dt);
+      }
     } else if (phase === "huddle") {
       pose.shot = "huddle";
       if (!M.huddle || resized || !same(M.hSafe, safe)) { M.hSafe = { ...safe }; M.huddle = huddleRig(s); }
-      if (snap) setRig(M.huddle); else follow(M.huddle, P.w, dt);
+      if (snap) setRig(M.huddle);
+      else if (!walkOn(s, fr, walk, false, dt)) follow(M.huddle, P.w, dt);
     } else if (phase === "presnap") {
       pose.shot = "presnap";
       if (!M.pre || !same(M.preSafe, safe) || M.routes !== (o.routes || null)) {
@@ -390,7 +487,8 @@ export function createDirector(opts = {}) {
         if (grown) M.pre = solveRig(mergeExtents(M.ext, measure(grownPts)), M.R);
       }
       M.shell = s.defense.map((d) => [d.x, d.y]);
-      if (snap) setRig(M.pre); else follow(M.pre, P.w, dt);
+      if (arrives && !snap && !M.glide) startGlide(M.pre, GLIDE.alone);
+      if (snap) setRig(M.pre); else glide(M.pre, P.w, dt);
     } else if (phase === "live" && !s.qbRunner) {
       pose.shot = s.qbSet ? "pocket" : "dropback";
       if (!M.live || resized) {
@@ -408,7 +506,7 @@ export function createDirector(opts = {}) {
       } else if (outside(liveFit(s, fr, 0.3), M.live)) {
         M.live = solveRig(mergeExtents(M.ext, measure(liveFit(s, fr, 1.2))), M.R);
       }
-      if (snap) setRig(M.live); else follow(M.live, P.w, dt);
+      if (snap) setRig(M.live); else glide(M.live, P.w, dt);
     } else if (phase === "air" && s.ball && s.ball.target) {
       pose.shot = "throw";
       subject = s.ball.targetId || s.qb.id;
@@ -440,30 +538,39 @@ export function createDirector(opts = {}) {
     } else {
       // Whistle.
       const r = s.result || {};
-      if (entered || !M.rest) {
-        M.dead = 0;
+      const again = !entered && M.rest;
+      const moved = again && (resized || !same(M.restSafe, nextSafe));
+      if (!again || snap || moved) {
+        if (!again) M.g0Safe = { ...safe };
+        safe = { ...nextSafe };
+        M.restSafe = { ...safe };
         const c = s.carrier && s.byId[s.carrier];
-        const g0 = M.move ? M.move.end : { ...cur };
+        if (!again) { M.dead = 0; M.g0 = M.move ? { ...M.move.end } : { ...cur }; }
+        else if (snap) M.g0 = null;
+        const g0 = snap ? null : M.g0;
         M.after = null;
+        if (again) M.move = null;
+        let T = 1.6;
         if (r.kind === "delay") {
-          M.rest = snap ? closeRig(s.qb.x, s.qb.y + 8, 10, P.fov, P.pitch, 0.6) : g0;
-          M.move = null; M.deadShot = "whistle";
+          M.rest = g0 && !moved ? g0 : closeRig(s.qb.x, s.qb.y + 8, 10, P.fov, P.pitch, 0.6);
+          M.move = moved && !snap ? plan(M.rest, 1) : null; M.deadShot = "whistle";
         } else if (!c && !(s.ball && s.ball.target)) {
           const qb = pos(s.qb, fr), by = s.byId[r.by];
           const x = by ? (qb.x + by.x) / 2 : qb.x, y = by ? (qb.y + by.y) / 2 : qb.y;
           M.rest = closeRig(x, y, P.sackHalf, P.catchFov, Math.max(P.catchPitch, 0.36), 0.56, DOWNFIELD, 1);
-          M.move = snap ? null : plan(M.rest, 1.6);
+          if (again) T = 1;
+          M.move = snap ? null : plan(M.rest, T);
           M.deadShot = r.kind === "sack" ? "sack" : "whistle";
         } else {
           const at = c ? pos(c, fr) : s.ball.target;
-          const base = snap ? closeRig(at.x, at.y, P.catchHalf, P.catchFov, P.catchPitch, 0.56) : g0;
-          const half = clamp(base.d * tanHalf(base.fov), P.runHalf, P.catchHalf * 1.3);
+          const base = g0 || closeRig(at.x, at.y, P.catchHalf, P.catchFov, P.catchPitch, 0.56);
+          const half = clamp((base.d * tanHalf(base.fov)) / (g0 ? openness(M.g0Safe || safe) : openness()), P.runHalf, P.catchHalf * 1.3);
           M.rest = closeRig(at.x, at.y, half * P.push, base.fov, base.pitch, M.runT > 1 ? P.runAt : 0.57, base.yaw, P.runSide);
           // An unfinished move to the catch plays out before the push-in.
           if (snap) M.move = null;
           else if (M.move && M.move.t < M.move.T) M.after = M.rest;
-          else M.move = plan(M.rest, 1.4);
-          M.deadShot = M.thrown && !(M.runT > 0.35) ? "catch" : "whistle";
+          else M.move = plan(M.rest, again ? 1.1 : 1.4);
+          if (!again) M.deadShot = M.thrown && !(M.runT > 0.35) ? "catch" : "whistle";
         }
         M.deadSubject = c ? c.id : (s.ball && s.ball.targetId) || s.qb.id;
         if (snap) setRig(M.rest);
@@ -475,7 +582,7 @@ export function createDirector(opts = {}) {
         const rest = over;
         if (M.after) {
           // Settle a little way along the direction of travel.
-          for (const k of ["px", "py"]) M.after[k] = lerp(M.after[k], cur[k] + F[k].out.v * 0.4, 0.6);
+          for (const k of ["px", "py"]) M.after[k] = lerp(M.after[k], cur[k] + F[k].out.v * 0.4, k === "px" && Math.abs(safe.left + safe.right - 1) > 0.06 ? 0 : 0.6);
           M.move = plan(M.after, 1.6); M.after = null; play(M.move, rest);
         } else M.move = null;
       }

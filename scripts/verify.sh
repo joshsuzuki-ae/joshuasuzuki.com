@@ -218,6 +218,7 @@ fi
 fi
 
 if wants world; then
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-qb1.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx.test.js
