@@ -1,0 +1,112 @@
+// Cameras for the prototype. `createGameCamera` is a Madden-style shot
+// behind and above the quarterback; `createEyeCamera` wraps First Person's
+// own view. Both move on springs, so a move gathers speed from rest.
+import { CENTER_X } from "./shared.js";
+import { fitShot, framePoints } from "../../js/gameday/rigs.js";
+import { createView, updateView, cameraOf } from "../../fp/js/view.js";
+
+// Critically damped spring, exact for any frame length. `t` is roughly the
+// seconds it takes to arrive.
+export function spring(st, goal, t, dt) {
+  const w = 2 / t, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const d = st.x - goal, k = (st.v + w * d) * dt;
+  st.v = (st.v - w * k) * e;
+  st.x = goal + (d + k) * e;
+  return st.x;
+}
+const KEYS = ["x", "y", "z", "lx", "ly", "lz", "fov"];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export function gameGoal(s, aspect, lead = 0, cam = null) {
+  const tall = aspect < 1;
+  const fov = tall ? 54 : 50;
+  const b = s.ball || {};
+  const safe = tall ? { left: 0.04, right: 0.96, top: 0.2, bottom: 0.84 } : { left: 0.02, right: 0.98, top: 0.17, bottom: 0.93 };
+  if (s.phase === "presnap" || s.phase === "live") {
+    // The formation decides the shot; deep safeties may sit near the top.
+    let pts = framePoints(s, { aspect, huddle: false, replay: false, routes: null, safe, figScale: 1 });
+    if (s.phase === "live" && cam && cam.held) pts = cam.held;
+    const near = pts.map(([x, y]) => [x + (CENTER_X - x) * 0.04, clamp(y, s.los - 12, s.los + 14)]);
+    const g = fitShot(near, { aspect, fov, elev: tall ? 0.6 : 0.25, headZ: 2.0, minD: 16, safe });
+    // Lean toward the quarterback, with just enough drift to feel attached.
+    const drift = s.phase === "live" ? clamp((s.qb.x + s.qb.vx * lead - s.ballX) * 0.6, -12, 12) : 0;
+    if (s.phase === "presnap" && cam) cam.held = pts;
+    const push = s.phase === "live" ? clamp(s.qb.y - s.los - 6, 0, 120) : 0;
+    return { ...g, x: g.x + drift, lx: g.lx + drift, y: g.y + push, ly: g.ly + push };
+  }
+  // After the throw it follows the ball or its carrier, with no hard
+  // radius deciding who counts.
+  const c = s.carrier && s.byId[s.carrier] && (s.phase === "yac" || s.phase === "dead") ? s.byId[s.carrier] : null;
+  let tx, ty;
+  if (c) { tx = c.x + c.vx * lead; ty = c.y + c.vy * lead; }
+  else if (b.target && b.x !== undefined) { const k = s.phase === "air" ? 0.75 : 1; tx = b.x + (b.target.x - b.x) * k; ty = b.y + (b.target.y - b.y) * k; }
+  else { tx = b.x ?? s.qb.x; ty = b.y ?? s.qb.y; }
+  if (s.phase === "dead" && cam && cam.rest) return cam.rest;
+  tx = clamp(CENTER_X + (tx - CENTER_X) * 0.85, 10, 43);
+  const D = (tall ? 30 : c ? 20 : 23), elev = tall ? 0.6 : 0.27;
+  const ly = ty + 2.5, lz = 1.0;
+  const g = { x: tx, y: ly - D * Math.cos(elev), z: lz + D * Math.sin(elev), lx: tx, ly, lz, fov: fov - (c ? 3 : 0) };
+  if (s.phase === "dead" && cam) cam.rest = g;
+  return g;
+}
+
+export function createGameCamera() {
+  const st = {}, mem = {};
+  return {
+    update(camera, s, { aspect, dt, cut, lead = 0 }) {
+      if (cut) { mem.held = mem.rest = null; }
+      if (s.phase !== "dead") mem.rest = null;
+      const g = gameGoal(s, aspect, lead, mem);
+      for (const k of KEYS) {
+        if (cut || !st[k]) st[k] = { x: g[k], v: 0 };
+        // The aim leads a little and the body follows.
+        else spring(st[k], g[k], k[0] === "l" ? 0.3 : 0.4, dt);
+      }
+      camera.position.set(st.x.x, st.y.x, st.z.x);
+      camera.up.set(0, 0, 1);
+      camera.lookAt(st.lx.x, st.ly.x, st.lz.x);
+      camera.fov = st.fov.x;
+      camera.updateProjectionMatrix();
+      return [st.lx.x, st.ly.x];
+    },
+  };
+}
+
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+export function createEyeCamera() {
+  const view = createView();
+  const cam = {};
+  const look = { yaw: 0, pitch: 0 };
+  const ctx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false, aspect: 1 };
+  const yaw = { x: 0, v: 0 }, pitch = { x: 0, v: 0 }, fov = { x: 0, v: 0 };
+  return {
+    look,
+    update(camera, s, { aspect, dt, now, cut, lead = 0, deadFor = 0 }) {
+      if (cut) { ctx.eye = ctx.head = null; view.snapped = true; }
+      ctx.qbX = s.qb.x + s.qb.vx * lead; ctx.qbY = s.qb.y + s.qb.vy * lead;
+      ctx.ball[0] = s.ball.x ?? s.qb.x; ctx.ball[1] = s.ball.y ?? s.qb.y; ctx.ball[2] = s.ball.z ?? 1.5;
+      ctx.deadFor = deadFor; ctx.aspect = aspect;
+      updateView(view, s, ctx, cut ? 0 : dt);
+      cameraOf(view, now, cam, aspect);
+      // Turns the game makes on its own are eased in; the player's own
+      // dragging is not delayed.
+      const auto = s.phase === "air" || s.phase === "yac" || s.phase === "dead";
+      if (cut || !auto) { yaw.x = cam.yaw; pitch.x = cam.pitch; yaw.v = pitch.v = 0; }
+      else { spring(yaw, yaw.x + wrap(cam.yaw - yaw.x), 0.16, dt); spring(pitch, cam.pitch, 0.16, dt); }
+      if (cut) { fov.x = cam.fov; fov.v = 0; } else spring(fov, cam.fov, 0.3, dt);
+      const cp = Math.cos(pitch.x), sp = Math.sin(pitch.x), cy = Math.cos(yaw.x), sy = Math.sin(yaw.x);
+      camera.position.set(cam.x, cam.y, cam.z);
+      camera.up.set(-cy * sp, -sy * sp, cp);
+      camera.lookAt(cam.x + cy * cp, cam.y + sy * cp, cam.z + sp);
+      if (cam.roll) camera.rotateZ(cam.roll);
+      camera.fov = fov.x;
+      camera.updateProjectionMatrix();
+      return { eyes: view.mode === "helmet" ? s.qb.id : undefined, eyesUp: view.over || 0, focus: [s.qb.x, s.qb.y + 12] };
+    },
+    seen(info) {
+      if (!info || view.mode !== "helmet") return;
+      ctx.eye = info.eye;
+      ctx.head = info.look;
+    },
+  };
+}
