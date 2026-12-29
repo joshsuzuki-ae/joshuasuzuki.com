@@ -52,7 +52,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = built ? createStadium({ light, assets, theme, snap, loaded: built, mode }) : oldStadium({ light, assets, theme, snap });
-    const crowd = fresh("crowd") ? newCrowd({ light, assets, seats: stadium.seats, theme, density: dense, loaded: crowdData }) : createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
+    const crowd = fresh("crowd") ? newCrowd({ light, assets, seats: stadium.seats, theme, density: dense, loaded: crowdData, options: JSON.parse(q.get("o") || "{}") }) : createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
     const sideline = fresh("side") ? newSideline({ light, assets, theme, snap, loaded: sidelineData, model: loaded.model, material: stadium.material }) : createSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: sidelineData });
     const players = createPlayers({ light, theme, loaded, aniso });
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
@@ -109,9 +109,11 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       parts.light.follow(focus[0], focus[1]);
       const won = s.phase === "dead" && s.result && s.result.kind === "complete" && s.result.yards > 8 ? 0.7 : 0.12;
       const want = forced ?? frame.cheer ?? won;
+      const jump = cheerAt === null || frame.cut;
       cheer = cheerAt === null || frame.cut ? want : cheer + (want - cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - cheerAt)) * 2));
       cheerAt = now;
       parts.crowd.update(now, cheer, camera);
+      if (jump && parts.crowd.settle) parts.crowd.settle(cheer);
       if (parts.sideline.update) parts.sideline.update(now, camera);
       if (!frame.blind) last = pipe.render(scene, camera);
       return { players: out.info, ball: out.ballAt };
@@ -132,7 +134,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     },
     onLost(fn) { lost = fn; },
     retryPlayers() {},
-    stats: () => ({ ...last, rung: level, crowd: parts ? parts.crowd.count : 0, players: { ready: !!parts, near: parts ? parts.players.near() : 0 } }),
+    stats: () => ({ ...last, rung: level, crowd: parts ? parts.crowd.count : 0, fans: parts && parts.crowd.stats, side: parts && parts.sideline.stats && (typeof parts.sideline.stats === "function" ? parts.sideline.stats() : parts.sideline.stats), players: { ready: !!parts, near: parts ? parts.players.near() : 0 } }),
     gpu() { const gl = renderer.getContext(), e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : ""; },
     dispose() { if (parts) for (const k of ["stadium", "crowd", "sideline"]) if (parts[k].dispose) parts[k].dispose(); pipe.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
   };
