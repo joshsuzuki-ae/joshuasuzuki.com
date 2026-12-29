@@ -49,7 +49,7 @@ export function glassMaterial(light) {
       } else if (abs(tt.x) < abs(tt.y)) c = wallC * 0.7 * (0.6 + 0.5 * h.y / sz.y);
       else if (r.y > 0.0) { vec2 q = fract(h.xz / vec2(2.6, 2.8)) - 0.5; float strip = vEx.w > 0.5 ? (1.0 - smoothstep(0.03, 0.1, abs(q.x))) : (1.0 - smoothstep(0.04, 0.16, length(q))); c = vec3(0.32) + 2.2 * strip; }
       else c = vec3(0.08, 0.07, 0.07);
-      c *= mix(1.0, 0.65, t / 10.0) * lightC * 0.75;
+      c *= mix(1.0, 0.65, t / 10.0) * lightC * 1.0;
       // People standing a little way in.
       for (int i = 0; i < 3; i++) {
         float k = float(i), dz = 0.8 + k * 1.3, tp = dz / r.z;

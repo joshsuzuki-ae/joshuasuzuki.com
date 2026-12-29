@@ -117,6 +117,7 @@ function shellMaterial(light, assets, L, U) {
         else if (o.x == 0.0) st = p.y > 0.0 ? qy + c.x - p.x : 2.0 * qy + qx + p.x + c.x;
         return st + arc;
       }
+      vec3 glowOf(float g, float layer, float nz, vec3 c){ if (int(layer + 0.5) == 11) return nz > 0.3 ? vec3(0.0) : c * g * (uSkyAvg * 1.6 + uSunCol * 0.08); return c * g; }
       float sH(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float seam(float v, float per, float w, float px){ float d = abs(fract(v / per + 0.5) - 0.5) * per; return (1.0 - smoothstep(w, w + px, d)) * min(1.0, (2.0 * w + 0.5 * px) / px); }
       float fadeK(float per, float px){ return 1.0 - smoothstep(0.15, 0.6, px / per); }`,
@@ -177,7 +178,8 @@ function shellMaterial(light, assets, L, U) {
     }`,
     surface: `{
       roughnessFactor = gRough;
-      totalEmissiveRadiance += diffuseColor.rgb * vPal.a;
+      // Fabric passes daylight through; everything else with a glow is a lamp.
+      totalEmissiveRadiance += glowOf(vPal.a, vFin.x, vWN.z, diffuseColor.rgb);
       if (vPt.a > 0.5) { gGi = DEC(vPt.rgb); gOcc = clamp(dot(gGi, vec3(0.3, 0.6, 0.1)) * 4.0, 0.3, 1.0); }
       else { gGi = DEC(texture2D(tLight, vLm).rgb); vec2 ax = texture2D(tAux, vLm).${L.auxRgb ? "rg" : "rr"}; gOcc = ax.y; gSunB = ax.x * ${m.sunMax.toFixed(4)}; }
       gxAo = gOcc;
@@ -191,12 +193,16 @@ function shellMaterial(light, assets, L, U) {
       normal = normalize(N + (T * gSlope.x + B * gSlope.y) * s);
     }`,
     light: `if (uMode < 1.5) {
+      // Relief the lightmap is too coarse to hold.
       float relief = clamp(1.0 + 1.5 * (dot(normal, (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz) - dot(nonPerturbedNormal, (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz)), 0.6, 1.4);
-      vec3 gi = gGi * uTune.x + uSkyAvg * uTune.y * (0.35 + 0.65 * gOcc);
+      // The bake's direction and color, lifted toward the renderer's own fill.
+      vec3 gi = gGi * uTune.x + uSkyAvg * uTune.y * (0.3 + 0.7 * gOcc);
+      float gl = dot(gi, vec3(0.3, 0.59, 0.11));
+      gi = mix(vec3(gl), gi, 0.8);
       reflectedLight.indirectDiffuse = material.diffuseContribution * gi * relief;
       float open = clamp(dot(gGi, vec3(0.3, 0.6, 0.1)) / dot(uSkyAvg, vec3(0.3, 0.6, 0.1)), 0.0, 1.2);
       reflectedLight.indirectSpecular *= mix(0.25, 1.0, open) * uTune.z;
-      if (int(vFin.x + 0.5) == 11) reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.35 * step(vWN.z, 0.0);
+      
       // The far skyline sits deeper in the air.
       if (int(vFin.x + 0.5) == 15) { reflectedLight.directDiffuse *= 0.45; reflectedLight.directSpecular *= 0.3; reflectedLight.indirectSpecular *= 0.5; reflectedLight.indirectDiffuse += uHazeCol * (0.28 + 0.2 * (1.0 - smoothstep(0.0, 120.0, vGxW.z))); }
       if (uMode > 0.5 && vPt.a < 0.5) {
@@ -209,10 +215,12 @@ function shellMaterial(light, assets, L, U) {
 
 export function createStadium({ light, assets, theme, snap, loaded, mode = "hybrid" }) {
   const meta = loaded.glb.meta;
+  const sd = light.U.uSunDir.value;
+  if (Math.cos(Math.atan2(sd.y, sd.x) - meta.look.yaw) < 0.98) console.warn("stadium: the lightmap was baked for another sun direction");
   const U = {
     uCol: { value: palette(meta, theme) },
     uFin: { value: meta.palette.map((p) => new THREE.Vector4(p.layer, p.rough, p.metal, meta.tiles[p.layer] || 1)) },
-    uTune: { value: new THREE.Vector4(1.15, 0.06, 0.9, 0) },
+    uTune: { value: new THREE.Vector4(1.4, 0.14, 1.0, 0) },
     uMode: { value: { hybrid: 0, baked: 1, plain: 2 }[mode] ?? 0 },
   };
   const shell = shellMaterial(light, assets, loaded, U);
@@ -228,7 +236,12 @@ export function createStadium({ light, assets, theme, snap, loaded, mode = "hybr
       vPars: "attribute vec4 aLight; varying vec3 vAmb;", vMain: "vAmb = aLight.rgb;",
       fPars: `varying vec3 vAmb; ${LIGHT_DECODE(meta)}`,
       surface: "gxAo = 0.5 + 0.5 * smoothstep(0.0, 2.0, vGxW.z);",
-      light: "reflectedLight.indirectDiffuse = material.diffuseContribution * (DEC(vAmb) * 1.1 + uSkyAvg * 0.1) * gxAo;",
+      // Each cushion on the field wall bulges between its seams.
+      normal: `{ float cu = vMapUv.x * 32.0, f = fract(cu), vis = (1.0 - smoothstep(0.1, 0.4, fwidth(cu))) * step(vGxW.z, 3.0);
+        vec3 side = cross(mat3(viewMatrix)[2], nonPerturbedNormal);
+        normal = normalize(nonPerturbedNormal + side * (f - 0.5) * 0.8 * vis); }`,
+      light: `reflectedLight.indirectDiffuse = material.diffuseContribution * (DEC(vAmb) * 1.5 + uSkyAvg * 0.25) * gxAo;
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * uGxBounce * 1.2 * (1.0 - smoothstep(2.0, 6.0, vGxW.z));`,
     }),
   };
   const group = new THREE.Group();
