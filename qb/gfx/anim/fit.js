@@ -9,7 +9,8 @@ const NEXT = { upperarm_l: "lowerarm_l", lowerarm_l: "hand_l", upperarm_r: "lowe
 
 const legs = (r) => r.legs[0].reach + r.legs[0].ankleH;
 
-export function fitLibrary(lib, sk) {
+// `regroup: false` leaves out the gait sets, for clips outside locomotion.
+export function fitLibrary(lib, sk, regroup = true) {
   const src = lib.rig.rest, dst = sk.rest;
   let same = true;
   for (let i = 0; i < src.length; i++) if (Math.abs(src[i] - dst[i]) > 2e-3) { same = false; break; }
@@ -42,7 +43,7 @@ export function fitLibrary(lib, sk) {
     clips = lib.clips.map((c) => ({ ...c, speed: c.speed && c.speed * k, vin: c.vin && c.vin * k, phases: undefined }));
     byName = Object.fromEntries(clips.map((c) => [c.name, c]));
   }
-  const out = { Q, X, N: lib.N, rig: sk.rig, clips, byName, sources: lib.sources };
-  out.sets = groupClips(out);
+  const out = { Q, X, N: lib.N, rig: sk.rig, clips, byName, sources: lib.sources, turn: live.length ? pre[27] : ID };
+  if (regroup) out.sets = groupClips(out);
   return out;
 }

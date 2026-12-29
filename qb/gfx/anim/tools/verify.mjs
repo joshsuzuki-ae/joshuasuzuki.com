@@ -98,6 +98,7 @@ function check(d, where, hist, stage) {
     }
     C(`${stage}.frames`);
     if (m.owned > 0) C(`${stage}.ownedFrames`);
+    if (m.pass && m.pass.on) C(`${stage}.throwClipFrames`);
     if (stage === "live" && d.play.phase !== "presnap" && d.play.phase !== "dead") {
       C("live.playFrames"); if (m.wL === 1) C("live.onLocomotion"); else if (m.wL > 0) C("live.blending");
       C(`why.${I.why || "locomotion"}`);

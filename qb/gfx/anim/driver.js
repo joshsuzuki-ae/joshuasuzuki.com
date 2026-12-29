@@ -5,6 +5,7 @@ import { seen, memoryFade } from "../../js/sim/vision.js";
 import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
+import { createClear, clearOut, noteBody } from "./clear.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -12,7 +13,8 @@ const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe"
 // Longest forward jump on a tape that still counts as playing on.
 const SEEK = 0.1;
 
-export function createDriver(clips, theme) {
+export function createDriver(clips, theme, clear = true) {
+  const aside = createClear();
   const captured = createCaptured(clips);
   const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [];
@@ -92,6 +94,10 @@ export function createDriver(clips, theme) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();
+    const give = clear && loose && !ctx.huddle;
+    if (!give || ctx.snap || first) { aside.men.clear(); aside.bodies.length = 0; }
+    if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play) });
+    aside.bodies.length = 0;
     wasLoose = loose;
     lying.length = 0;
     for (const it of list) {
@@ -101,6 +107,7 @@ export function createDriver(clips, theme) {
         // Take the move under him now, so his root never trails a frame.
         if (loose && after.get(it.p.id)) { it.x += J.release[0]; it.y += J.release[1]; }
       }
+      if (give && (captured.down(it.p.id) || it.pose.kind === "down")) noteBody(aside, J);
       if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
     }
     captured.placeHands(list, ctx, now);

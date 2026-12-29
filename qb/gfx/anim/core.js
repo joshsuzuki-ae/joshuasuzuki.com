@@ -5,7 +5,7 @@
 import { createAnimator, FLAG } from "./locomotion/animator.js";
 import { UPPER, rotateGlobal, forwardBone } from "./locomotion/rig.js";
 import { clamp, wrap, damp, qnlerp, qaxis } from "./locomotion/math.js";
-import { NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, fkOf, P, Q, at, setQ, setArm, setLeg, rebase, toWorld, dirWorld, toLocal, blend } from "./skeleton.js";
+import { socketQ, NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, fkOf, P, Q, at, setQ, setArm, setLeg, rebase, toWorld, dirWorld, toLocal, blend } from "./skeleton.js";
 import { within, add, sub, mul, mad, len, mix, norm, perp, put3, put4, get4, ID, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "./vec.js";
 import { ballInHands } from "../../js/gameday/rig.js";
 import { createDriver } from "./driver.js";
@@ -13,7 +13,9 @@ import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
 import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
 import { createIntent, readIntent } from "./intent.js";
 import { fitLibrary } from "./fit.js";
-import { routeBreak } from "./route.js";
+import { routeBreak, createBreakHint } from "./route.js";
+import { createSoften, soften } from "./soften.js";
+import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -24,7 +26,9 @@ const FADE = { in: 0.3, out: 0.2, throw: 0.12, load: 0.14, down: 0.22, contact: 
 // depth 0.22).
 const CARRY = [-0.2, 0.13, 0.27];
 // The body hangs this far back and down from the first-person eye.
-export const EYES = { dx: 0, dy: -0.02, dz: -0.04 };
+// `size` and `ball` scale that body and the ball it holds; what a caller
+// leaves out keeps these.
+export const EYES = { dx: 0, dy: -0.02, dz: -0.04, size: 0.8, ball: 0.78 };
 
 // Share of the upper-body weight each bone takes.
 const TOP = Float32Array.from(UPPER); TOP[3] = 0.75; TOP[2] = 0.45; TOP[4] = 1;
@@ -55,9 +59,15 @@ export function describeBuilds(models, lib = null) {
 
 // opts.builds from describeBuilds(); opts.locomotion=false keeps everyone
 // on the bridge; opts.contact fills the contact slot (see contact.js);
-// opts.buildOf(player) may pick another build.
-export function createCore({ clips, theme, builds, locomotion = true, contact = null, buildOf = (p) => buildFor(p.pos), eyes = EYES, loco = {} }) {
-  const driver = createDriver(clips, theme);
+// opts.buildOf(player) may pick another build; opts.passer=false keeps the
+// game's throw, or another baked clip (tools/bake-throw.mjs) replaces this one;
+// opts.soft=false leaves fades undamped; opts.clear=false lets bystanders
+// stand where the game has them after the whistle.
+export function createCore({ clips, theme, builds, locomotion = true, contact = null, buildOf = (p) => buildFor(p.pos), eyes = EYES, loco = {}, passer = true, soft = true, clear = true }) {
+  const inside = eyes.size ?? EYES.size, inBall = eyes.ball ?? EYES.ball;
+  const passes = new Map();
+  const passFor = (sk) => { if (!passes.has(sk)) passes.set(sk, fitThrow(sk, passer === true ? undefined : passer)); return createThrow(sk, passes.get(sk)); };
+  const driver = createDriver(clips, theme, clear);
   const men = new Map(), info = new Map();
   const tmp = makeFK();
   const F = { play: null, ctx: null, holder: null, dt: 0, cut: false, made: driver.captured.made, down: driver.captured.down };
@@ -71,10 +81,10 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       pose: newPose(sk), fk: makeFK(), base: newPose(sk), src: newPose(sk), run: newPose(sk), prev: newPose(sk),
       runFk: makeFK(), srcFk: makeFK(),
       anim: locomotion && b.lib ? createAnimator(b.lib, { ...loco, scale: k, seed }) : null,
-      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0, route: null }, bend: { out: 0, turn: 0, ahead: 0 },
+      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0, route: null }, bend: createBreakHint(),
       about: [0, 0], grab: [0, 0, 0], elbow: null, sim: [it.p.x, it.p.y], simBefore: [it.p.x, it.p.y],
-      knees: [null, null], shift: [0, 0, 0], dt: 0, lean: [0, 0, 0], room: { room: 0.45 }, memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
-      legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
+      knees: [null, null], shift: [0, 0, 0], dt: 0, lean: [0, 0, 0], near: [0, 0, 0], room: { room: 0.45 }, memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
+      soft: createSoften(), legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
       owned: 0, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
     };
     men.set(m.id, m);
@@ -205,7 +215,17 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   // In first person the game carries the ball far out in front. The body
   // leans after it, and rises with a raised camera, so the hands get there.
   function reachIn(m, old, J, dt, cut) {
-    const I = m.intent, A = m.sk.sides[0].arm, L = (A.lu + A.ll) * m.frame.k;
+    const I = m.intent, A = m.sk.sides[0].arm, L = ((A.lu + A.ll) * m.frame.k) / inside;
+    // A smaller body keeps its shorter arms the same share of their reach
+    // from the hands.
+    let near = [0, 0, 0];
+    if (inside !== 1) {
+      const d = sub(mix(J.arms[0].hand, J.arms[1].hand, 0.5), old.sh), n = len(d);
+      near = mul(d, Math.min(1, (L + 0.1) / (n || 1)) * (1 - inside));
+      // Never up into the eye.
+      near[2] = Math.min(near[2], 0.6 * Math.max(0, old.eye[2] - old.sh[2]) * (1 - inside));
+    }
+    m.near = cut ? near : mix(m.near, near, damp(0.06, dt));
     let want = [0, 0, 0];
     if (I.ball.style === "eyes") {
       const d = sub(ballInHands(J, { tuck: 1 }), old.sh), up = clamp(F.ctx.eyesUp || 0, 0, 0.25);
@@ -213,8 +233,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     } else if (I.ball.on) want = m.lean;
     const k = cut ? 1 : damp(0.06, dt);
     m.lean = mix(m.lean, want, k);
-    const o = dirWorld(m.frame, m.lean), z = m.frame.k;
-    return [old.sh[0] + o[0] * z, old.sh[1] + o[1] * z, old.sh[2] + o[2] * z];
+    const o = dirWorld(m.frame, m.lean), z = m.frame.k / inside;
+    return [old.sh[0] + o[0] * z + m.near[0], old.sh[1] + o[1] * z + m.near[1], old.sh[2] + o[2] * z + m.near[2]];
   }
   const toLocalDir = (f, v) => toLocal({ x: 0, y: 0, face: f.face, k: f.k }, v);
 
@@ -232,6 +252,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     copy(m.prev, m.pose);
     Object.assign(m.frame, { x: I.x, y: I.y, face: I.face });
     m.cut = cut; m.dt = dt;
+    if (passer && it.p === F.play.qb) {
+      const T = (m.pass ||= passFor(sk)), was = T.on;
+      stepThrow(T, m, F, dt, cut);
+      if (T.on && (!was || cut)) { T.style = cut || !m.grip.on ? "load" : m.grip.style; T.both = cut || !m.grip.on ? 0 : m.grip.tuck; }
+    } else if (m.pass) { m.pass.on = false; m.pass.w = 0; }
     if (cut) m.knees[0] = m.knees[1] = null;
     // Where the simulation has him, now and a frame ago.
     m.simBefore[0] = cut ? it.p.x : m.sim[0]; m.simBefore[1] = cut ? it.p.y : m.sim[1]; m.sim[0] = it.p.x; m.sim[1] = it.p.y;
@@ -298,6 +323,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     }
     if (!(wL > 0 && wL < 1)) m.knees[0] = m.knees[1] = null;
     if (!(wA > 0 && wA < 1)) m.elbow = null;
+    // Hands closing on the ball keep up with it.
+    if (soft && !I.eyes) soften(m.soft, m, (wL > 0 && wL < 1) || (wT > 0 && wT < 1) || (wA > 0 && wA < 1), m.memo.world, dt);
+    if (m.pass && m.pass.on) applyThrow(m.pass, m, dt);
     m.fresh = false; m.tick = tick;
   }
 
@@ -350,9 +378,35 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const midOf = (fk) => mix(P(fk, 8), P(fk, 18), 0.5);
   const yawQ = (q) => { const l = qv(q, LEFT); return qa(UP, -Math.atan2(l[2], l[0])); };
   function holdBall(m, dt, size) {
+    // On the throw clip the ball rides in the clip's own hand.
+    const ride = m.pass && m.pass.on ? m.pass.w * (1 - m.owned) : 0;
+    if (ride > 0) return rideBall(m, dt, size, ride);
+    placeBall(m, dt, size);
+  }
+
+  // Under the clip the hold he had carries on, mixed into the clip's hand.
+  function rideBall(m, dt, size, ride) {
+    const { sk, pose, fk, grip, intent: I, pass: T } = m, S = sk.sides[1];
+    const fit = Math.max(size, 0.6 * size + 0.12), off = mad(mad(mul(S.fwd, 0.31 * fit), S.palm, 0.265 * fit), S.thumb, 0.07 * fit);
+    const turn = T.clip.hold || (T.clip.hold = socketQ(norm(mad(mul(S.fwd, 0.8), S.palm, 0.6)), mul(S.thumb, -1)));
+    let o = off, r = turn;
+    if (ride < 1) {
+      const ids = [8, 9, 10, 11, 16, 18, 19, 20, 21, 26], keep = ids.map((b) => pose.q.slice(b * 4, b * 4 + 4));
+      placeBall(m, dt, size, { style: I.ball.on ? T.style : "", on: I.ball.on, both: T.both });
+      if (grip.on <= 0) return;
+      // Where the ball was against the palm, carried over onto the palm.
+      const palm = mul(S.fwd, S.palmLen), was = sub(Array.from(pose.s), palm), next = sub(off, palm);
+      r = qs(get4(pose.q, 108), turn, ride); o = mad(palm, norm(mix(was, next, ride), norm(next)), len(was) + (len(next) - len(was)) * ride);
+      ids.forEach((i, j) => pose.q.set(qs(keep[j], get4(pose.q, i * 4), 1 - ride), i * 4));
+      fkOf(sk, pose, fk);
+    } else stepGrip(grip, I.ball.on ? T.style : "", I.ball.on, T.both, dt, m.cut);
+    put3(pose.s, 0, grip.on > 0 ? o : sk.socket); put4(pose.q, 108, grip.on > 0 ? r : ID);
+    forwardBone(sk.rig, pose.q, fk, 27); put3(fk.gp, 81, add(P(fk, 20), qv(Q(fk, 20), pose.s)));
+  }
+  function placeBall(m, dt, size, as = m.intent.ball) {
     const { sk, pose, fk, grip, intent: I } = m;
     const took = !m.cut && !grip.fresh && I.ball.on > 0 && grip.on <= 0 && !I.eyes && F.play.ball.state === "carried";
-    stepGrip(grip, I.ball.style, I.ball.on, I.ball.both, dt, m.cut);
+    stepGrip(grip, as.style, as.on, as.both, dt, m.cut);
     if (grip.on <= 0) {
       if (!m.owned) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); forwardBone(sk.rig, pose.q, fk, 27); }
       return;
@@ -367,8 +421,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (upright > 0.01) fq = qs(fq, ID, upright * 0.75);
     const swing = I.eyes ? 0 : grip.swing;
     let c;
-    if (I.eyes) c = toLocal(m.frame, world);
-    else {
+    if (I.eyes) {
+      c = toLocal(m.frame, world);
+      // A smaller ball keeps its top where the full one's was in view.
+      c[1] += ((0.4 * size * (1 - inBall)) / inBall) * weight(grip, (_, n) => (n === "eyes" ? 1 : 0));
+    } else {
       const w = m.wT, fresh = m.wL < 1 || m.wT < 1 || m.arm > 0;
       const deep = [CARRY[0] + 0.22 - Math.max(0.22, sk.chest.half), CARRY[1], CARRY[2] + sk.chest.front - 0.22];
       if (own < 1) {
@@ -413,6 +470,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     m.room.room = m.cut || grip.on < 0.3 ? want : m.room.room + (want - m.room.room) * damp(0.08, dt);
     const room = m.room;
     if (swing > 0) room.room -= (room.room - want) * damp(0.03, dt);
+    room.snug = I.eyes && inBall < 1;
     const r = hold(sk, pose, fk, grip, c, size, fq, [poleOf(m, fk, 0), poleOf(m, fk, 1)], room);
     fkOf(sk, pose, fk);
     setSocket(sk, pose, fk, r.c, r.q, grip.on);
@@ -457,7 +515,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         if (men.has(it.p.id)) men.get(it.p.id).fresh = true;
         continue;
       }
-      const b = builds[buildOf(it.p)] || builds.receiver, k = b.scale * scale;
+      const b = builds[buildOf(it.p)] || builds.receiver, k = b.scale * scale * (it.headless ? inside : 1);
       let m = men.get(it.p.id);
       if (!m || m.sk !== b.sk || Math.abs(m.frame.k - k) > 1e-4) m = make(it, k, b);
       m.old = it === eyeMan ? old : null;
@@ -471,18 +529,19 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     info.clear();
     const ballK = f.ballScale || scale;
     for (const m of list) {
-      const size = BALL * ballK * (m.intent.eyes ? 0.6 : 0.72);
+      const size = BALL * ballK * (m.intent.eyes ? 0.6 * inBall : 0.72);
       holdBall(m, dt, size / m.frame.k);
       info.set(m.id, report(m, size));
     }
     if (eyeMan && !info.has(f.eyes)) {
       const hands = eyeMan.J.arms.map((a) => a.hand.slice());
-      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6, kind: eyeMan.pose.kind });
+      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6 * inBall, kind: eyeMan.pose.kind });
     }
     return Object.assign(d, { men: list, info });
   }
   return {
     update, driver, info, men,
+    eyesBall: inBall, // what to scale a ball held in first person by
     setContact(c) { if (slot && slot.reset) slot.reset(); slot = c || null; held = null; },
   };
 }
