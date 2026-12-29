@@ -82,9 +82,9 @@ body.fp .fp-stage .fp-marks .fp-tag-face {
   height: 100%;
   border-radius: var(--hud-r);
   background: var(--hud-panel);
-  box-shadow: inset 0 0 0 1px var(--hud-line-2), 0 0 0 1px var(--tag-edge), var(--tag-lift);
+  box-shadow: inset 0 0 0 1px var(--hud-line-2), var(--hud-sheen), 0 0 0 1px var(--tag-edge), var(--tag-lift);
   transform-origin: 50% 100%;
-  transition: scale var(--hud-fast) var(--hud-ease);
+  transition: scale var(--hud-mid) var(--hud-ease-pop);
 }
 
 /* The pointer under a tag. */
@@ -139,7 +139,7 @@ body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag .fp-tag-face > .fp-tgt-lbl {
   padding-top: 1px;
   border-radius: 0 var(--hud-r) var(--hud-r) 0;
   font: 700 var(--tag-type) / 1 var(--hud-display);
-  letter-spacing: 0.02em;
+  letter-spacing: var(--hud-track-tight);
   color: var(--hud-text);
 }
 
@@ -332,10 +332,11 @@ body.fp .fp-stage .fp-marks .fp-tag.key .fp-tag-tip {
 body.fp .fp-stage .fp-marks .fp-tag.tele .fp-tag-what::before {
   content: "";
   flex: none;
-  width: 8px;
-  height: 8px;
-  margin: -1px 2px 0 0;
-  border-radius: 2px;
+  width: 6px;
+  height: 10px;
+  margin: -1px 2px 0 1px;
+  border-radius: 1px;
+  transform: skewX(var(--hud-slant));
   background: var(--c, var(--hud-text));
 }
 
@@ -374,7 +375,7 @@ body.fp .fp-stage .fp-marks[data-tags="eyes"] .fp-tag.fp-pill:not(.hold) .fp-tag
 }
 
 body.fp .fp-stage .fp-marks .fp-tag.fp-pill .fp-tag-face {
-  animation: fp-tag-pop var(--hud-mid) var(--hud-ease);
+  animation: fp-tag-pop var(--hud-mid) var(--hud-ease-pop);
 }
 
 /* A press being held: the bar fills toward a lob. */

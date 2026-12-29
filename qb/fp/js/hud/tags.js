@@ -8,7 +8,6 @@ export const part = "tags";
 
 const LINE = 100; // length of a leader as styled
 const PROMPT_AFTER_MS = 70;
-const RESETTLE_MS = 420; // HUD pieces that slide in are measured again once there
 
 function el(tag, cls, ...kids) {
   const e = document.createElement(tag);
@@ -69,7 +68,6 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   let mode = "";
   let scaled = "";
   let version = -1;
-  let again = 0;
   let prompt = null;
   let holdRec = null;
   let holdAt = 0;
@@ -225,27 +223,19 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     place(d, it);
   }
 
-  function hudRects(now) {
+  // The HUD's pieces, as the shared layout keeps them.
+  function hudRects() {
     if (!layout) return avoid;
-    if (again && now >= again) {
-      again = -1;
-      layout.invalidate();
-    }
     const rects = layout.measure();
     if (layout.version !== version) {
       version = layout.version;
-      let changed = rects.size !== avoid.length;
-      let i = 0;
+      avoid.length = 0;
+      const panel = rects.has("choice-panel");
       for (const r of rects.values()) {
-        const o = avoid[i++];
-        if (!o || o.left !== r.left || o.top !== r.top || o.right !== r.right || o.bottom !== r.bottom) changed = true;
+        // The scramble panel holds its moves.
+        if (panel && r.name !== "choice-panel" && r.name.startsWith("choice-")) continue;
+        avoid.push(r);
       }
-      if (changed) {
-        avoid.length = 0;
-        for (const r of rects.values()) avoid.push(r);
-        if (again !== -1) again = now + RESETTLE_MS;
-      }
-      if (again === -1) again = 0;
     }
     return avoid;
   }
@@ -278,7 +268,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
         mode = next;
         root.dataset.tags = mode;
       }
-      f.avoid = hudRects(f.now);
+      f.avoid = hudRects();
       beginFrame(B, f);
       scaled = B.k === 1 ? "" : ` scale(${B.k})`;
       live = true;

@@ -241,7 +241,8 @@ function sideFor(B, m, at, pt, seen) {
   const off = angleDiff(f.cam.yaw, Math.atan2(dy, dx));
   m.near = Math.abs(off);
   const known = m.seen === B.frame - 1;
-  const inset = f.touch ? Math.max(0, (f.clear ? f.clear.left : 0) - 6) : 0;
+  // A thumb's chip waits at the edge until its man is properly in view.
+  const inset = f.touch ? Math.max(0, (f.clear ? f.clear.left : 0) - 6) + 15 : 0;
   let verdict = seen;
   if (f.touch) verdict = undefined;
   else if (verdict === undefined) verdict = inVisionCone(f.cam.yaw, f.cam.x, f.cam.y, at.head[0], at.head[1], pt, f.w, f.h);
@@ -390,7 +391,8 @@ export function addTele(B, cls) {
     const t = f.tele[i];
     if (!t || !t.label) continue;
     const pt = f.screen(t.x, t.y, t.label === "ball" ? 0.55 : 2.1);
-    if (!pt || pt.x < -60 || pt.x > f.w + 60 || pt.y < -60 || pt.y > f.h + 60) continue;
+    // The tape's labels stay in the picture, held at its edge.
+    if (!pt) continue;
     addWord(B, `tele:${i}`, "tele", `${cls} fp-tag`, String(t.label), t.color || "", pt.x, pt.y);
   }
 }

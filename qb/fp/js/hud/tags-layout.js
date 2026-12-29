@@ -445,7 +445,7 @@ function freeInColumn(L, x, want, hw, hh, top, bottom, up = false) {
 function tagFor(L, id) {
   let T = L.tags.get(id);
   if (!T) {
-    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false };
+    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false, from: 0, slid: 0 };
     L.tags.set(id, T);
   }
   return T;
@@ -498,6 +498,19 @@ function covers(L, T, x, y) {
     if (Math.abs(qx - x) < T.hw + (q.r - q.l) / 2 - 2 && Math.abs(qy - y) < T.hh + (q.b - q.t) / 2 - 2) return true;
   }
   return false;
+}
+
+// Where across a chip leaving a column must get to pass the chips left in it.
+function around(L, T, x, y) {
+  const lo = Math.min(y, T.gy) - T.hh;
+  const hi = Math.max(y, T.gy) + T.hh;
+  let wall = x;
+  for (let i = L.hud; i < L.n; i++) {
+    const q = L.taken[i];
+    if (q.kind !== COL || q.b <= lo + 1 || q.t >= hi - 1 || q.r <= x - T.hw + 1 || q.l >= x + T.hw - 1) continue;
+    wall = T.from < 0 ? Math.max(wall, q.r + T.hw) : Math.min(wall, q.l - T.hw);
+  }
+  return wall;
 }
 
 // Lay out one frame.
@@ -618,7 +631,11 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
         T.oy = T.cy - T.hy;
       }
       // To or from an edge it travels the whole way, a little quicker.
-      if (moved) T.sliding = true;
+      if (moved) {
+        T.sliding = true;
+        T.from = T.wasSide;
+        T.slid = 0;
+      }
       const ex = tx - T.ox;
       const ey = ty - T.oy;
       const d = Math.hypot(ex, ey);
@@ -628,9 +645,16 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
         const ease = T.sliding ? 0.09 : hurry ? 0.04 : o.ease;
         const creep = T.sliding ? 200 : o.creep;
         const by = Math.min(d, speed * k * step, Math.max(d * (1 - Math.exp(-step / ease)), creep * k * step));
-        T.ox += (ex / d) * by;
-        T.oy += (ey / d) * by;
-        if (by >= d) T.sliding = false;
+        let wall = 0;
+        if (T.sliding && !T.side && T.from && Math.abs(ey) > T.hh / 2 && (T.slid += step) < 0.12) wall = around(L, T, T.hx + T.ox, T.hy + T.oy) - (T.hx + T.ox);
+        if (wall) {
+          // Out of the column first, then along past it.
+          T.ox += Math.sign(wall) * Math.min(Math.abs(wall), by);
+        } else {
+          T.ox += (ex / d) * by;
+          T.oy += (ey / d) * by;
+          if (by >= d) T.sliding = false;
+        }
       } else T.sliding = false;
     }
     T.placed = true;

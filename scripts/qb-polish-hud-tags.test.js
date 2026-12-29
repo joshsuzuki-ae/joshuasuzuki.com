@@ -81,7 +81,7 @@ test("tags move with the picture exactly and ease aside at a capped speed", asyn
   const { L } = await mods;
   const lay = L.createTagLayout();
   const items = [tag("a", 400, 400), tag("b", 800, 400)];
-  const most = L.LAYOUT.speed * DT + 1e-6;
+  const most = L.LAYOUT.hurry * DT + 1e-6;
   let prev = null;
   let lifted = 0;
   for (let f = 0; f < 300; f++) {
@@ -99,6 +99,55 @@ test("tags move with the picture exactly and ease aside at a capped speed", asyn
   }
   assert.ok(lifted > 20, "the second tag stepped over the first");
   assert.equal(items[1].cy, items[1].y - 26, "and came home");
+});
+
+test("two tags meeting keep the order their men had", async () => {
+  const { L } = await mods;
+  const lay = L.createTagLayout();
+  const items = [tag("a", 400, 390), tag("b", 800, 400)];
+  let met = false;
+  for (let f = 0; f < 200; f++) {
+    items[0].x = 400 + f * 2.5;
+    items[1].x = 800 - f * 2.5;
+    L.layoutTags(lay, items, BOX, [], f ? DT : Infinity);
+    clear(items, BOX, [], `frame ${f}`);
+    assert.ok(items[0].cy < items[1].cy, `frame ${f}: the higher stays higher`);
+    assert.equal(items[1].cy, 400 - 26, "and the lower stays over his helmet");
+    if (items[0].gy < 390 - 40) met = true;
+  }
+  assert.ok(met, "the higher stepped over");
+  // One coming into view makes room for those already there.
+  const l2 = L.createTagLayout();
+  const there = tag("late", 700, 400);
+  L.layoutTags(l2, [there], BOX, [], Infinity);
+  const both = [tag("early", 705, 400), there];
+  for (let f = 0; f < 30; f++) {
+    L.layoutTags(l2, both, BOX, [], DT);
+    clear(both, BOX, [], "arrival");
+    assert.equal(there.cy, 374);
+  }
+});
+
+test("a chip travels the whole way to and from an edge", async () => {
+  const { L } = await mods;
+  const box = { left: 10, top: 70, right: 380, bottom: 760 };
+  const lay = L.createTagLayout();
+  const items = [tag("far", 0, 0, { side: -1, near: 2 }), tag("mid", 0, 0, { side: -1, near: 1.2 }), tag("a", 120, 400)];
+  const opts = { level: 374, above: true, sticky: true, gap: 12, edgeGap: 12 };
+  L.layoutTags(lay, items, box, [], Infinity, opts);
+  assert.equal(items[1].cy, 374, "the nearer man waits lowest");
+  assert.ok(items[0].cy < items[1].cy);
+  const a = items[2];
+  for (const side of [-1, 0, 1, 0]) {
+    a.side = side;
+    for (let f = 0; f < 60; f++) {
+      const [x, y] = [a.cx, a.cy];
+      L.layoutTags(lay, items, box, [], DT, opts);
+      clear(items, box, [], "sliding");
+      assert.ok(Math.hypot(a.cx - x, a.cy - y) <= L.LAYOUT.slide * DT + 1e-6);
+    }
+    assert.ok(Math.hypot(a.cx - a.gx, a.cy - a.gy) < 0.01, "and arrives");
+  }
 });
 
 test("a tag on the edge of a conflict does not oscillate", async () => {
@@ -260,7 +309,11 @@ test("over real snaps tags stay clear, inside and calm in every view", async () 
         const q = prev.get(t.id);
         if (q && !q.side && !t.side) {
           const j = Math.hypot(beyond(t.cx - q.cx, t.x - q.x), beyond(t.cy - q.cy, t.y - q.y));
-          assert.ok(j <= L.LAYOUT.speed * B.k * DT + 0.5, `${t.id} jumped ${j.toFixed(1)}px`);
+          const most = (vw.touch ? L.LAYOUT.slide : L.LAYOUT.hurry) * B.k * DT + 0.5;
+          assert.ok(j <= most, `${t.id} jumped ${j.toFixed(1)}px`);
+        } else if (q && t.glide) {
+          const j = Math.hypot(t.cx - q.cx, t.cy - q.cy);
+          assert.ok(j <= L.LAYOUT.slide * B.k * DT + 0.5, `${t.id} jumped ${j.toFixed(1)}px at the edge`);
         }
         now.set(t.id, { x: t.x, y: t.y, cx: t.cx, cy: t.cy, side: t.side });
       }
