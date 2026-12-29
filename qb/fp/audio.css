@@ -1,0 +1,171 @@
+/* First Person's volume rows (js/audio/ui.js createControls). They take their
+   colors from whatever holds them. */
+.fp-audio {
+  --fp-audio-ink: currentColor;
+  --fp-audio-track: color-mix(in srgb, currentColor 16%, transparent);
+  --fp-audio-line: var(--line, color-mix(in srgb, currentColor 18%, transparent));
+  display: grid;
+  padding: 2px 0 8px;
+}
+
+.fp-audio.off {
+  opacity: 0.4;
+}
+
+.fp-audio-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 44px;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.fp-audio.off .fp-audio-row {
+  cursor: default;
+}
+
+.fp-audio-row + .fp-audio-row .fp-audio-label {
+  opacity: 0.75;
+  font-size: 0.9em;
+}
+
+.fp-audio-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.fp-audio-slider {
+  --fill: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: inherit;
+  touch-action: pan-y;
+}
+
+.fp-audio-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(to right, var(--fp-audio-ink) var(--fill), var(--fp-audio-track) var(--fill));
+}
+
+.fp-audio-slider::-moz-range-track {
+  height: 6px;
+  background: var(--fp-audio-track);
+}
+
+.fp-audio-slider::-moz-range-progress {
+  height: 6px;
+  background: var(--fp-audio-ink);
+}
+
+.fp-audio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 24px;
+  margin-top: -9px;
+  border: 0;
+  border-radius: 0;
+  background: var(--fp-audio-ink);
+}
+
+.fp-audio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 24px;
+  border: 0;
+  border-radius: 0;
+  background: var(--fp-audio-ink);
+}
+
+.fp-audio-slider:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 0;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .fp-audio-row {
+    grid-template-columns: 92px 1fr 40px;
+    min-height: 44px;
+  }
+
+  .fp-audio-slider {
+    height: 44px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .fp-audio {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+    padding-bottom: 4px;
+  }
+
+  .fp-audio-row {
+    grid-template-columns: 84px 1fr 38px;
+  }
+}
+
+/* In the settings sheet: the master row, then the rest two abreast. */
+.fp-audio.compact {
+  grid-template-columns: 1fr 1fr;
+  column-gap: 28px;
+  padding: 0 0 6px;
+}
+
+.fp-audio.compact .fp-audio-row {
+  --h: 32px;
+  grid-template-columns: 76px minmax(0, 1fr) 36px;
+  min-height: var(--h);
+}
+
+.fp-audio.compact .fp-audio-row:first-child {
+  --h: 38px;
+  grid-column: 1 / -1;
+  grid-template-columns: 150px minmax(0, 1fr) 44px;
+}
+
+.fp-audio.compact .fp-audio-slider {
+  height: var(--h);
+}
+
+.fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-slider::-webkit-slider-thumb {
+  width: 10px;
+  height: 18px;
+  margin-top: -6px;
+}
+
+.fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-slider::-moz-range-thumb {
+  width: 10px;
+  height: 18px;
+}
+
+.fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-value {
+  font-size: 0.9em;
+  opacity: 0.75;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .fp-audio.compact {
+    grid-template-columns: 1fr;
+  }
+
+  .fp-audio.compact .fp-audio-row,
+  .fp-audio.compact .fp-audio-row:first-child {
+    --h: 40px;
+    grid-template-columns: 92px minmax(0, 1fr) 40px;
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  .fp-audio.compact .fp-audio-row,
+  .fp-audio.compact .fp-audio-row:first-child {
+    --h: 40px;
+  }
+}
