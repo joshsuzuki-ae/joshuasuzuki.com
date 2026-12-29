@@ -43,6 +43,8 @@ import { createMeter, createGovernor } from "./perf.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
+import { installControls, loadControlStyles } from "./controls/api.js";
+import { createGuide } from "./controls/guide.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
@@ -280,6 +282,8 @@ let holdThrow = null;
 let all22Dragging = false;
 let replaySpeed = 1;
 const camPref = () => (prefs.cam === "sky" ? "sky" : "helmet");
+const controls = installControls({ device: () => (app.touch ? "touch" : "desktop") });
+loadControlStyles();
 
 // ---------------------------------------------------------------- picture
 
@@ -1546,6 +1550,7 @@ function throwTo(id, throwType = "bullet") {
   flow.throwTo(id, type);
   if (r) {
     app.throwPill = { id, text: `${r.label} ${type}`, kind: type, until: clock.now() + 950 };
+    guide.note("throw", { id, type });
   }
   closeChoice(app.pocket);
 }
@@ -1969,6 +1974,7 @@ function pocketMove(move) {
   const cmd = { climb: { type: "climb" }, left: { type: "escape", dir: -1, decidedAt: at }, right: { type: "escape", dir: 1, decidedAt: at }, run: { type: "run", decidedAt: at }, plant: { type: "plant" }, slide: { type: "slide" } }[move];
   const ok = !!cmd && command(s, cmd);
   if (ok) {
+    guide.note("move", { move });
     clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
@@ -3369,7 +3375,7 @@ overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv")
 
 function showHelp() {
   if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
-  openSheet("Controls", app.touch ? [tv.controlList(null, THUMB_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)));
+  openSheet("Controls", [...(app.touch ? [tv.controlList(null, THUMB_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows))), replayGuideButton()].filter(Boolean));
 }
 
 const THUMB_CONTROLS = [
@@ -3584,6 +3590,7 @@ const settings = () => [
     },
   },
   { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
+  ...controls.legacySettings(),
 ];
 
 function resumeDaily() {
@@ -4444,8 +4451,46 @@ function syncAudio() {
 }
 new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
 
+// The first-time guide watches play and never touches it.
+const guide = createGuide({
+  app,
+  view,
+  flow,
+  stage,
+  overlay,
+  params,
+  prefs,
+  clock,
+  clearOf,
+  controls,
+  bench: !!bench,
+  hudScale: () => hudScale,
+  isSituation: () => isSituation(),
+  held: () => app.paused || pendingCloseOverlay || !!lostLayer || !overlay.hidden,
+  atLine: () => prevLineK === 1,
+  canPass: (s) => !!s && canPass(s),
+  holding: () => (holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: holdThrow.lob } : null),
+  changed: () => controls.guideChanged(),
+});
+controls.attachGuide(guide);
+// Until the menus offer it themselves: the guide again, from the controls sheet.
+function replayGuideButton() {
+  if (controls.ownSettings || bench) return null;
+  return h("button", {
+    class: "btn fp-guide-replay",
+    type: "button",
+    text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
+    onclick: () => {
+      guide.replay();
+      if (closeSheet) closeSheet();
+      menuLead().go();
+    },
+  });
+}
+
 // Once each, the first time he is at the line.
 function firstHints(s) {
+  if (guide.owns) return;
   if (!atTheLine(s) || s.noPass || bench || !radio.hidden) return;
   const upright = app.touch && uprightness(aspectNow()) > 0.5;
   if (app.touch && !prefs.thumbsShown) {
@@ -4703,6 +4748,7 @@ function frame(now, paint = true) {
     if (k < 1) restorePlayers(s);
     if (flow.loopTape) syncAll22Scrubber();
   }
+  guide.tick(dtReal);
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);
