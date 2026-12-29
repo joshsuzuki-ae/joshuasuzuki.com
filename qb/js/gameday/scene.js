@@ -5,11 +5,11 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, tileNoise, paintNumberSheet, paintNumber } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { buildOf } from "./rig.js";
+import { buildOf, underBody } from "./rig.js";
 import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
+import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
@@ -857,6 +857,18 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let coneOf = null;
   const meshEase = createMeshEase();
   const apart = createApart();
+  const roundQb = createRoundQb();
+  // (After the whistle a man who was going round the quarterback starts
+  // from where that had him.)
+  const apartOrRound = {
+    get(id) {
+      const a = apart.get(id);
+      const o = roundQb.get(id);
+      return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a;
+    },
+    gliding: (id) => apart.gliding(id),
+  };
+  const under = [0, 0];
   const presnapOff = new Map();
   const eyeGuard = createEyeGuard();
   const after = createAfter();
@@ -1224,6 +1236,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     if (deadJump) {
       ctx.snap = true;
       apart.reset();
+      roundQb.reset();
     }
     if (!ctx.replay) {
       lastPlay = play;
@@ -1273,7 +1286,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
+    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart: apartOrRound, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
     before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
@@ -1336,6 +1349,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // where he was drawn eased to: createAfter.)
     if (!loose) {
       separatePresnapDefense(list, figScale, s.los, { offsets: presnapOff, dt, cut: cut || !!view.huddle, active: presnap && !view.huddle });
+      roundQb.update(list, play, { scale: figScale, dt: playDt, lead: pLead, cut, eyes: frame.eyes });
       apart.update(list, figScale, dt, cut, !presnap, playDt);
     } else if (presnapOff.size) {
       presnapOff.clear();
@@ -1447,9 +1461,14 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // Art on the turf.
     art.begin();
     const shade = contactShade(atm, rung.shadow > 0);
+    // (The quarterback seen from outside has his shadow and his ring under
+    // his drawn body.)
+    const qbBody = frame.eyes === undefined ? list.find((it) => it.p.id === s.qb.id && it.J) || null : null;
+    if (qbBody) underBody(qbBody.J, qbBody.x, qbBody.y, under);
     for (const it of list) {
       if (it.hideBody) continue;
-      const { x, y } = it;
+      const x = it === qbBody ? under[0] : it.x;
+      const y = it === qbBody ? under[1] : it.y;
       const lyingDown = it.pose.kind === "down";
       if (shade.reach && !lyingDown) {
         const r = shade.reach * figScale;
@@ -1457,6 +1476,12 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       }
       const r = (rung.shadow ? 0.72 : 0.8) * figScale * (lyingDown ? 1.3 : 1);
       art.blob(x, y, r, r, 1, 0, shade.dark);
+      if (it === qbBody && !lyingDown) {
+        for (const L of it.J.legs) {
+          const lift = Math.max(0, Math.min(1, 1 - (L.ankle[2] / it.J.k - 0.085) / 0.2));
+          if (lift > 0.05) art.blob((L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, 0.24 * figScale, 0.24 * figScale, 1, 0, shade.dark * 0.8 * lift);
+        }
+      }
     }
     if (presnap && view.routes && !view.huddle) {
       // Every route of the called play: the reads in their badge colors, the
@@ -1501,8 +1526,10 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     if (pocketClockShown(s, { huddle: view.huddle, coach })) {
       const frac = presnap ? 1 : Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
       const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
-      art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.1, "#ffffff", 0.2);
-      art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.17, col, 0.95, 40, 1.35, frac);
+      const rx = qbBody ? under[0] : aheadX(s.qb, lead);
+      const ry = qbBody ? under[1] : aheadY(s.qb, lead);
+      art.ring(rx, ry, 1.35, 0.1, "#ffffff", 0.2);
+      art.ring(rx, ry, 1.35, 0.17, col, 0.95, 40, 1.35, frac);
     }
     if (view.keyDefender && s.byId[view.keyDefender]) {
       const d = s.byId[view.keyDefender];

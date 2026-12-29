@@ -101,6 +101,12 @@ const FARTHEST = 2.5;
 const FOLLOW = 16;
 const FLIP = { ...SPIRALS.lob, spin: 2.2, drift: 0, lag: 0, cone: 0.08 };
 const UP = [0, 0, 1];
+// The share of its flying size a held ball is drawn at from outside. An
+// oversized ball comes down nearer the size of the quarterback's hands.
+export function heldShare(scale, carried = false) {
+  if (carried) return 0.72;
+  return 0.72 - 0.07 * clamp((scale - 1.2) / 0.5, 0, 1);
+}
 
 // `material(opts)` makes a lit material that takes part in the vision fog.
 export function createBall(material) {
@@ -177,7 +183,7 @@ export function createBall(material) {
       // and no trail behind it.
       const flip = b.state === "air" && isFlip(state);
       // (In a hand it is drawn smaller than in the air.)
-      const heldK = inEyes ? 0.6 : 0.72;
+      const heldK = inEyes ? 0.6 : heldShare(scale, b.state === "carried");
       const who = !sn && b.state !== "dead" && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
       const whoId = who ? who.id : null;
       let entry = null; // how to come into this stage from the last
