@@ -58,8 +58,8 @@ export function createBody(THREE, model, build, { colors = {}, material, shadowL
   return { root, inner, bones, skel, build, local: undefined };
 }
 
-export function apply(body, pose) {
-  const L = (body.local = toLocal(pose, body.local));
+export function apply(body, pose, centre = false) {
+  const L = (body.local = toLocal(pose, body.local, centre ? pose.p[1] : pose.root));
   body.root.position.set(L.x, L.y, 0);
   body.root.rotation.set(0, 0, L.yaw + Math.PI / 2);
   body.root.scale.setScalar(pose.k);

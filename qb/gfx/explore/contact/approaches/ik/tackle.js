@@ -70,7 +70,7 @@ function planTackle(spec, poses) {
   const a0 = norm(reject(fNat, uEnd)), b0 = norm(reject(fEnd, uEnd));
   const twist = Math.atan2(dot(cross(a0, b0), uEnd), dot(a0, b0));
   const tHit = 0.08 + clamp((gap - 0.8) / 7, 0, 0.22);
-  const hW = (chase ? 1.24 : sack ? 1.3 : 1.28) + (R() - 0.5) * 0.05;
+  const hW = (chase ? 1.24 : sack ? 1.36 : 1.3) + (R() - 0.5) * 0.05;
   return { sack, vc, vd, p0c, p0d, n, W, X, S1, side, travel, power, yawC0, yawD0, fC0, onBack, chase, dirEnd, twist, tHit, hW, ph: R() * 6.28 };
 }
 
@@ -128,7 +128,7 @@ function simulate(pl, PC, PD, spec) {
     const since = Math.max(0, t - tLand);
     const chin = onBack ? 0.5 * hit * (1 - 0.4 * ramp(since, 0, 0.5)) : -0.15 - 0.45 * fall;
     const lookH = norm(madd(madd(fwdOf(chestC), upOf(chestC), -chin), n, -0.25 * (1 - fall)));
-    const figC = { pos: posC, hip: hipC, chest: chestC, head: lookFrame(chestC, lookH, 0.95), yaw: pl.yawC0};
+    const figC = { pos: posC, hip: hipC, chest: chestC, head: lookFrame(chestC, lookH, 0.95), yaw: pl.yawC0 };
     setTrunk(PC, figC);
 
     // Tackler.
@@ -153,7 +153,7 @@ function simulate(pl, PC, PD, spec) {
     posD[2] = Math.max(posD[2], clearance(PD, qD) + 0.01);
     const chestD = facing(norm(madd(madd(upOf(qD), fwdOf(qD), 0.12), S1, 0.15 + 0.05 * latch)), fwdOf(qD));
     const lookD = norm(madd(madd(fwdOf(chestD), upOf(chestD), 0.75 + 0.2 * fe), S1, 0.45));
-    const figD = { pos: posD, hip: qD, chest: chestD, head: lookFrame(chestD, lookD, 1.0), yaw: yawOf(hD)};
+    const figD = { pos: posD, hip: qD, chest: chestD, head: lookFrame(chestD, lookD, 1.0), yaw: yawOf(hD) };
     setTrunk(PD, figD);
 
     const corr = [0, 0, 0], cA = coreCaps(PC), cB0 = coreCaps(PD);
@@ -285,7 +285,7 @@ export function tacklePair(spec, poses) {
       PC.curl[1] = 0.4;
       // ---- Tackler arms go round the trunk
       const grab = ramp(t, -0.04, pl.tHit + 0.05), wrapK = ramp(t, pl.tHit - 0.02, pl.tHit + 0.25), loose = ramp(since, 0.3, 1.0);
-      const allC = capsules(PC), ballArm = allC.slice(11, 13), bodyC = [...allC.filter((c) => isCore(c) || c.name.startsWith("thigh")), ...ballArm];
+      const allC = capsules(PC), limbC = allC.filter((c) => c.group === "arm" || c.name.startsWith("thigh")), bodyC = [...allC.filter(isCore), ...limbC];
       const Cq = axes(figD.chest), center = PC.at(3, [0, pl.hW - 1.311, 0.06]);
       const mid = mix(PD.p[SIDES[0].arm.a], PD.p[SIDES[1].arm.a], 0.5);
       const toMid = sub(mid, center);
@@ -298,15 +298,14 @@ export function tacklePair(spec, poses) {
         const h = clamp(pl.hW + (chase ? 0.12 * fe : 0) + (innerArm ? 0.05 : -0.04) + dot(sub(sh, mid), upOf(PC.q[3])) * 0.5, 1.2, 1.5);
         const want = lerp(0.9, 2.0, wrapK) - 0.5 * loose;
         // Back off where the reach would cut through the body or the turf.
-        let phi = want;
-        phi = o.phiT ?? want;
+        let phi = o.phiT ?? want;
         if ((i + S.i) % 3 === 0 || o.phiT === undefined) {
           for (let j = 0; j < 7; j++) {
             phi = Math.max(0.2, want - j * 0.3);
             const sp = onTrunk(PC, h, first0 + turn * phi, 0.07).p, fore = { a: mix(sh, sp, 0.55), b: sp, r: rd.farm * 0.8 };
             let d = sp[2] < 0.08 ? 1 : 0;
             for (const c of bodyC) d = Math.max(d, overlap(fore, c).depth);
-            if (d < 0.07) break;
+            if (d < 0.05) break;
           }
           o.phiT = phi;
         }
@@ -314,7 +313,7 @@ export function tacklePair(spec, poses) {
         const ang = first0 + turn * drive(o.phi, phi, 14);
         const spot = onTrunk(PC, h, ang, 0.05 + rd.farm * 0.3);
         const tang = norm(cross(upOf(PC.q[3]), spot.n));
-        const handGoal = pushOut(spot.p, 0.06, ballArm, null, 2);
+        const handGoal = pushOut(spot.p, 0.06, limbC, null, 2);
         const ready = add(sh, comb(Cq, S.sg * 0.18, 0.05, 0.45 * PD.k));
         const goal = madd(mix(ready, handGoal, grab), spot.n, 0.1 * (1 - wrapK) * grab);
         goal[2] = Math.max(goal[2], 0.09);

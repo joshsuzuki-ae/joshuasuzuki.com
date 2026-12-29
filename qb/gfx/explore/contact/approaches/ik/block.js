@@ -197,7 +197,7 @@ export function blockPair(spec, poses) {
     if (h.move) {
       const mv = h.move; mv.t += DT;
       const u = clamp(mv.t / mv.d, 0, 1), bell = Math.sin(Math.PI * u) ** 2;
-      const was = mv.was ?? (mv.was = lanes[lane(m.k, i)] !== m.k);
+      const was = (mv.was ??= lanes[lane(m.k, i)] !== m.k);
       if (mv.type === "punch") { away = (was ? 0.18 : 0.24) * bell; lift = (was ? 0.06 : -0.06) * bell; wide = (was ? 0.06 : 0) * bell; if (u >= 1) o.pitch.v -= 1.2; }
       else if (mv.type === "slip") { wide = (was ? 0.06 : -0.04) * bell; lift = (was ? -0.04 : -0.13) * bell; away = 0.06 * bell; }
       else if (mv.swaps) {

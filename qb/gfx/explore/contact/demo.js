@@ -5,13 +5,13 @@ import { readGlb } from "../../render/gltf.js";
 import { createWorld } from "../../render/world.js";
 import { command, createSnap } from "../../../js/sim/engine.js";
 import { KNOBS } from "../../../js/sim/knobs.js";
-import { createGame, snapSetup } from "../../../js/sim/game.js";
+import { createGame } from "../../../js/sim/game.js";
 import { resolveTheme } from "../../../js/render/teams.js";
 import { createBody, apply, KITS } from "./bind.js";
 import { loadClips } from "./loco.js";
-import { SCENARIOS, HZ } from "./scenarios.js";
+import { SCENARIOS, HZ, fromRecording } from "./scenarios.js";
 import { play } from "./harness.js";
-import { APPROACHES, LABELS, DEFAULT } from "./approaches/index.js";
+import { APPROACHES, LABELS, DEFAULT, init } from "./approaches/index.js";
 import { capsules } from "./body.js";
 import { B } from "./rig.js";
 
@@ -22,6 +22,9 @@ const file = (n) => readGlb(new URL(`../../render/assets/characters/${n}.glb`, i
 const [anims, receiver, quarterback, lineman] = await Promise.all(["animations", "receiver", "quarterback", "lineman"].map(file));
 const models = { receiver, quarterback, lineman }, clips = loadClips(anims.clips);
 const AT = [26.67, 45];
+await init();
+// Recorded snaps, moved to the middle of the stage.
+const recorded = q.has("recorded") ? Object.fromEntries(fromRecording(await (await fetch(new URL("./tools/recorded.json", import.meta.url))).json()).map((sc) => [sc.name, sc])) : {};
 
 // ---- stage
 let stage;
@@ -119,9 +122,13 @@ const cache = new Map();
 function bake(scene, ap, i = 0) {
   const key = `${scene}|${ap}|${i}`;
   if (cache.has(key)) return cache.get(key);
-  const opts = { at: [AT[0] + (i ? (i - 2.5) * 1.6 : 0), AT[1]] };
+  const opts = { at: [AT[0] + 0, AT[1]] };
   if (q.has("line")) Object.assign(opts, { at: [AT[0] + (i - (+q.get("line") - 1) / 2) * 1.5, AT[1]], seed: 11 + i * 7, push: 0.6 + 0.5 * ((i * 0.37) % 1) });
-  const sc = SCENARIOS[scene](opts);
+  let sc = recorded[scene];
+  if (sc) {
+    const o = sc.a[sc.start], mv = (m) => ({ ...m, x: m.x - o.x + AT[0], y: m.y - o.y + AT[1] });
+    sc = { ...sc, a: sc.a.map(mv), b: sc.b.map(mv) };
+  } else sc = SCENARIOS[scene](opts);
   const frames = [], track = [];
   for (const f of play(sc, APPROACHES[ap], clips)) frames.push(f.poses.map((p) => p.clone()));
   // Smoothed midpoint for the camera.
@@ -136,8 +143,7 @@ function draw() {
   const W = innerWidth, H = innerHeight, N = st.approaches.length, line = +(q.get("line") || 1);
   const sets = st.approaches.map((ap) => Array.from({ length: line }, (_, i) => bake(st.scene, ap, i)));
   const cols = N > 2 && W / H < 2.4 ? 2 : N, rows = Math.ceil(N / cols), w = W / cols, h = H / rows;
-  const lead = sets[0][0], idx = Math.min(lead.frames.length - 1, Math.round(st.t * HZ) + (q.has("from0") ? 0 : 0));
-  const i0 = Math.min(lead.frames.length - 1, idx);
+  const lead = sets[0][0], i0 = Math.max(0, Math.min(lead.frames.length - 1, Math.round(st.t * HZ)));
   // Follow a common track so side-by-side views share a camera.
   const f = line > 1 ? [AT[0], lead.track[i0][1], 1] : lead.track[i0];
   const fz = 0.35 + f[2] * 0.55;
@@ -174,7 +180,7 @@ window.lab = {
     if (scene) st.scene = scene; if (approaches) st.approaches = approaches;
     if (angle !== undefined) st.angle = angle; if (elev !== undefined) st.elev = elev; if (dist !== undefined) st.dist = dist; if (caps !== undefined) st.caps = caps;
     const S = bake(st.scene, st.approaches[0], 0);
-    st.t = (S.sc.start) / HZ + t;
+    st.t = S.sc.start / HZ + t;
     draw();
     return canvas.toDataURL("image/jpeg", 0.9);
   },
@@ -188,7 +194,7 @@ if (!manual) {
   row(Object.keys(SCENARIOS).map((n) => [n, () => st.scene === n, () => { st.scene = n; st.t = 0.2; }]));
   const names = Object.keys(APPROACHES);
   row([...names.map((n) => [LABELS[n], () => st.approaches.length === 1 && st.approaches[0] === n, () => { st.approaches = [n]; st.t = 0.2; }]),
-    ...(stage.multi ? [["Compare", () => st.approaches.length > 1, () => { st.approaches = names.filter((n) => n !== "baseline"); st.t = 0.2; }]] : []),
+    ...(stage.multi ? [["Compare", () => st.approaches.length > 1, () => { const own = names.filter((n) => n !== "baseline"); st.approaches = own.length > 1 ? own : names; st.t = 0.2; }]] : []),
     ["Pause", () => st.paused, () => (st.paused = !st.paused)], ["Slow", () => st.speed < 1, () => (st.speed = st.speed < 1 ? 1 : 0.3)]]);
   sync();
   addEventListener("keydown", (e) => { if (e.code === "Space") { st.paused = !st.paused; e.preventDefault(); sync(); } });

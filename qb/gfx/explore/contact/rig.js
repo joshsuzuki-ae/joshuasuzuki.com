@@ -203,8 +203,8 @@ export function finish(pose) {
 // ---- three.js output. The root object sits at `root`, turned by
 // yaw + PI/2 about z, scaled by k, with a child tilted +PI/2 about x
 // (the layout characters.js uses).
-export function toLocal(pose, out = { rot: new Float32Array(NB * 4), pelvis: [0, 0, 0], socket: [0, 0, 0], x: 0, y: 0, yaw: 0 }) {
-  out.x = pose.root[0]; out.y = pose.root[1]; out.yaw = pose.yaw;
+export function toLocal(pose, out = { rot: new Float32Array(NB * 4), pelvis: [0, 0, 0], socket: [0, 0, 0], x: 0, y: 0, yaw: 0 }, root = pose.root) {
+  out.x = root[0]; out.y = root[1]; out.yaw = pose.yaw;
   const base = upright(pose.yaw), ib = qi(base);
   out.rot.set([0, 0, 0, 1], 0);
   for (let i = 1; i < NB; i++) out.rot.set(qm(i === 1 ? ib : qi(pose.q[BONES[i].parent]), pose.q[i]), i * 4);

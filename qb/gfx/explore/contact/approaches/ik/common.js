@@ -1,4 +1,4 @@
-import { B, Pose, SIDES, clipPose, leftOf, upOf, fwdOf } from "../../rig.js";
+import { Pose, SIDES, clipPose, leftOf, upOf, fwdOf } from "../../rig.js";
 import { SHAPES, capsules, overlap } from "../../body.js";
 import { ANKLE, setTrunk, readFig } from "../../poser.js";
 import { add, sub, mul, madd, cross, len, dist, mix, norm, clamp, lerp, sat, smooth, wrap, lerpA, dir, qm, qi, qa, qrot, slerp, reject, clampLen } from "../../math.js";
@@ -113,7 +113,7 @@ export function createFeet(P, { width = 0.24, stagger = 0.16, back = 0.1, turn =
       if (f.t < 1) {
         f.t = Math.min(1, f.t + DT / f.dur);
         f.to = add(f.from, clampLen(sub(home(f, madd(ahead, [vel[0], vel[1], 0], -d0 * f.t), yaw), f.from), f.dur * 3.2));
-        const e = smooth(f.t), arc = Math.sin(Math.PI * f.t) ** 2;
+        const e = smooth((f.t - 0.12) / 0.76), arc = Math.sin(Math.PI * f.t) ** 1.5;
         g = mix(f.from, f.to, e);
         z = arc * (cfg.lift ?? lift) * f.amp;
         pitch = 0.3 * arc;
