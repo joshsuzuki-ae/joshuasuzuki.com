@@ -117,7 +117,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
         if (!live()) return;
         h = { kind: "new" };
         const made = mod.createNext({
-          ...options, strict: !gate.forced, forced: gate.forced, page,
+          ...options, strict: !gate.forced, forced: gate.forced, page, past: gate.past,
           onLost: () => !h.dead && fall("context-lost", "the WebGL context was lost"),
           onSpent: () => {
             if (h.dead || down || gone) return;
