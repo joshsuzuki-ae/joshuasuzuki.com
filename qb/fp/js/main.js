@@ -46,6 +46,9 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
+import { createRail, sceneShown } from "./menus/rail.js";
+import * as menuModel from "./menus/model.js";
+import { menuShot, inTheWay } from "./menus/shot.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -3477,6 +3480,7 @@ function openOverlay(node, go = null, esc = null, keys = null, name = null) {
 // camera behind the first screen turns that much.
 const previewAim = { x: 0, y: 0 };
 let gameViewDrawn = false;
+let warmDraw = false;
 function aimPreview() {
   const css = getComputedStyle(overlay.firstElementChild || overlay);
   previewAim.x = parseFloat(css.getPropertyValue("--aim-x")) || 0;
@@ -3486,7 +3490,7 @@ function aimPreview() {
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
-  const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
+  const back = () => showMenu();
   const list = tv.situationList({
     play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
@@ -3614,53 +3618,103 @@ function menuLead() {
   return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
 }
 
+// Leaves the game in progress for the start menu.
+function quitToMenu() {
+  flow.stopWaiting();
+  flow.stopReplay();
+  flow.stopLoopReplay();
+  if (app.voice && app.voice.stop) app.voice.stop();
+  sitHush();
+  clearBark();
+  clearSitBanner();
+  cancelHoldThrow();
+  closeDrawer();
+  closeMenu();
+  closeAll22Bar();
+  Object.assign(app, { game: null, state: null, postPlay: null, sitSnap: null, sideline: null, runFilm: null, lastEntry: null, keying: null, flow: null, huddle: false, voice: null, gradeWait: null });
+  firstFrameState = hudState = null;
+  prevLineK = 1;
+  stage.classList.remove("sideline", "live-hud", "is-situation", "slow");
+  for (const el of [hudTl, hudTr, radio, lowerThird, tapeCaption, panel, playEl, choiceEl, sitBoard]) if (el) el.hidden = true;
+  clear(actions);
+  for (const e of Object.values(edges)) e.style.opacity = 0;
+  placeMarks(null, null);
+  view.mode = camPref();
+  if (pictureReady) showPreview();
+  showMenu();
+}
+
 function showMenu() {
+  if (app.game && app.game.over && app.state) return quitToMenu();
   if (app.game && !isSituation()) warmDaily();
   previewSituation(null);
-  const inGame = !!app.game && !app.game.over;
-  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
-  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
-  const startOver = extra("Start over", () => newGame({ fresh: true }));
-  const sound = small("", () => {
-    setSound(!audio.enabled);
-    sync();
-  });
-  const book = h(
-    "select",
-    {
-      onchange: () => {
-        prefs.playbook = book.value;
-        savePrefs();
-        if (dailyWarmed) flow.buildDaily(dateKey);
-        sync();
-        if (!app.state) showPreview();
-      },
-    },
-    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
-  );
-  const third = tv.lowerThird({
-    tag: showTag(),
-    lead: tv.leadButton(menuLead()),
-    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
-    strip: [
-      h("label", {}, h("span", { text: "Playbook" }), book),
-      startOver,
-      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
-      sound,
-      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
-      small("Controls", () => showHelp()),
-      h("a", { href: "../" }, "Main game"),
-    ],
-  });
-  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
-  function sync() {
-    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
-    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
-    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
-    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
+  const g = app.game && !app.game.over ? app.game : null;
+  const sides = (t) => ({ us: menuModel.side(ourLook(t)), them: menuModel.side(teamLook(t.road ? t.home : t.away)) });
+  const over = `Daily No. ${dailyNumber(dateKey)}`;
+  const marksOf = (snaps) => snaps.map((x) => mark(x.grade && x.grade.play));
+  let game = null;
+  if (g) {
+    const s = app.state;
+    const book = (PLAYBOOKS[g.options.playbook] || PLAYBOOKS[flow.currentBook()]).displayName;
+    const at = s && app.scenario ? situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, g) : null;
+    game = { ...sides(app.theme), book, line: at ? `${at.dd} · ${at.spot}` : "" };
+    if (isSituation()) {
+      const w = situationWords(g.situation.id);
+      const ser = (g.sitGame && g.sitGame.series) || g.situation.start;
+      Object.assign(game, { over: w.event, title: w.name, sit: { us: ser.us, them: ser.them, clock: `Q${ser.quarter} · ${clockText(ser.clock)}`, need: w.need } });
+    } else {
+      const st = g.stats;
+      Object.assign(game, {
+        over,
+        snap: Math.max(1, Math.min(g.total, g.index + (s && s.phase === "dead" && app.lastEntry ? 0 : 1))),
+        total: g.total,
+        done: g.index,
+        marks: marksOf(g.snaps),
+        rating: st.att ? passerRating(st) : null,
+        call: s && app.scenario ? snapPlayName(s, app.scenario) : "",
+        stats: st.att ? `${st.comp}/${st.att} · ${Math.round(st.yds)} yds` : "",
+        saved: !!savedDailyFor(prefs, dateKey, g.options.playbook),
+      });
+    }
   }
-  sync();
-  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
+  const thumbs = () => app.touch || matchMedia("(hover: none)").matches;
+  const rail = createRail({
+    brand: BRAND.wordmark,
+    date: menuModel.dateWords(dateKey),
+    game,
+    daily() {
+      const lead = menuLead();
+      const t = themeFor(previewGame());
+      const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+      const today = prefs.daily && prefs.daily[dateKey];
+      const d = { ...sides(t), number: dailyNumber(dateKey), total: 5, done: 0, marks: [], act: lead.act, go: lead.go, kickoff: menuModel.KICKOFF[t.time] || "Afternoon", tag: `No. ${dailyNumber(dateKey)}`, status: "New today", say: "Five snaps, the same for everyone today." };
+      if (saved) return { ...d, total: saved.total, done: saved.index, marks: marksOf(saved.snaps), rating: saved.stats && saved.stats.att ? passerRating(saved.stats) : null, tag: "Resume", status: "In progress", notable: true, say: `You're on snap ${saved.index + 1} of ${saved.total}.`, restart: () => newGame({ fresh: true }) };
+      if (today && today.done) return { ...d, done: 5, marks: today.marks || [], grade: today.grade, band: today.grade != null ? bandOf(today.grade) : "", rating: today.rating, tag: today.grade != null ? today.grade.toFixed(1) : "Played", notable: true, status: today.grade != null ? `Graded ${today.grade.toFixed(1)}` : "Played", say: "Today's result stands. Play it again for practice." };
+      if (lead.act !== "Play" && prefs.dailyResume && prefs.dailyResume[dateKey]) return { ...d, status: "New playbook", say: "Switching playbooks starts a new five." };
+      return d;
+    },
+    situations: menuModel.situations(),
+    books: menuModel.books(),
+    book: () => flow.currentBook(),
+    setBook(id) {
+      prefs.playbook = id;
+      savePrefs();
+      if (dailyWarmed) flow.buildDaily(dateKey);
+      if (!app.state && pictureReady) showPreview();
+    },
+    sound: () => !!audio.enabled,
+    setSound,
+    settings,
+    controls: () => (thumbs() ? [[null, THUMB_CONTROLS]] : KEY_CONTROLS),
+    credits: CREDITS,
+    mainHref: "../",
+    openSituations: () => showSituationPicker(),
+    resume: () => closeOverlay(),
+    restart: () => (isSituation() ? startSituationGame(g.situation) : newGame({ fresh: true })),
+    quit: quitToMenu,
+  });
+  openOverlay(rail.el, rail.go, rail.esc, rail.keys);
+  rail.shown();
 }
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
@@ -4139,6 +4193,18 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
+  const shot = preview && !warmDraw && !overlay.hidden && !!overlay.querySelector(".rl");
+  if (shot) {
+    menuShot(s, cam, picture.size.w / picture.size.h);
+    picture.aim(cam);
+    picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: 0, huddle: false, replay: false, tape: null, cut: app.cut, focus: [s.qb.x, s.los - 2], hide: inTheWay(s, cam), lines: false, ballScale: 1, coach: true });
+    app.cut = false;
+    app.eye = app.head = app.eyeOff = null;
+    placeMarks(null, null);
+    helmetEl.classList.add("off");
+    sceneShown();
+    return;
+  }
   if (preview) {
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
@@ -4625,7 +4691,9 @@ function frame(now, paint = true) {
       gameViewDrawn = true;
       const { x, y } = previewAim;
       previewAim.x = previewAim.y = 0;
+      warmDraw = true;
       draw(app.preview, now, { labels: false, dt: 0, preview: true });
+      warmDraw = false;
       Object.assign(previewAim, { x, y });
       app.cut = true;
     }
