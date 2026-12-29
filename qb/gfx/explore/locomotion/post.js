@@ -17,13 +17,10 @@ export function createInertia() {
 const inward = (x, v) => (x * v < 0 ? Math.sign(v) * Math.min(Math.abs(v) * 0.7, Math.abs(x) * 10) : v * 0.15);
 const d1 = new Float64Array(3), d2 = new Float64Array(3);
 // Call after the target jumped. `target` is the new pose now, `before` the
-// new source one step ago. `dYaw` compensates a jump in root heading.
-export function transition(I, target, before, dt, half = 0.1, dYaw = 0) {
+// new source one step ago.
+export function transition(I, target, before, dt, half = 0.1) {
   if (I.fresh) return;
   const cur = I.out, prev = I.prev;
-  qaxis(tq, 0, 0, 1, 0, dYaw);
-  qmul(cur.q, 4, tq, 0, cur.q, 4); qmul(prev.q, 4, tq, 0, prev.q, 4);
-  for (const P of [cur, prev]) { qrot(tv, 0, tq, 0, P.p[0], P.p[1], P.p[2]); P.p.set(tv); }
   const inv = 1 / Math.max(dt, 1 / 240);
   for (let i = 1; i < 27; i++) {
     const o = i * 4, k = i * 3;
@@ -49,10 +46,20 @@ export function applyInertia(I, target, dt) {
     const q = I.out.q, y = 1.3863 / I.half, e = Math.exp(-y * dt), X = I.X, V = I.V;
     for (let i = 3; i < NI; i++) { const x = X[i], v = V[i], j = v + x * y; X[i] = e * (x + j * dt); V[i] = e * (v - j * y * dt); }
     for (let i = 1; i < 27; i++) { qexp(tr, 0, X[i * 3], X[i * 3 + 1], X[i * 3 + 2]); qmul(q, i * 4, tr, 0, q, i * 4); }
+    limitKnee(q, 13 * 4); limitKnee(q, 23 * 4);
     I.out.p[0] += X[84]; I.out.p[1] += X[85]; I.out.p[2] += X[86];
     I.live -= dt;
   }
   return I.out;
+}
+
+// Offsets on thigh and shin decay independently, which can bend a knee
+// backwards or fold it through itself between mismatched strides.
+function limitKnee(q, o) {
+  let a = 2 * Math.atan2(q[o], q[o + 3]);
+  a -= 2 * Math.PI * Math.floor((a + 1.6) / (2 * Math.PI)); // unwrap over about -90..270 degrees
+  const b = clamp(a, 0.05, 2.4);
+  if (a !== b) { qaxis(tq, 0, 1, 0, 0, b - a); qmul(q, o, tq, 0, q, o); }
 }
 
 // ---- Body layers
@@ -72,7 +79,7 @@ export const toWorldY = (a, x, z) => a.y + (z * a.sin + x * a.cos) * a.scale;
 
 const tg = new Float64Array(6), fqs = [new Float64Array(4), new Float64Array(4)], R = new Float64Array(4);
 
-// a: the animator. ctl: { stride, dirX, dirZ, warp, accX, accZ, sink, splay, lean }
+// a: the animator. its `ctl` holds what the selector asks of these layers.
 export function postProcess(body, a, src, dt, opt) {
   const rig = body.rig, P = copyPose(body.pose, src), fk = body.fk, gq = fk.gq, gp = fk.gp;
 
@@ -161,7 +168,7 @@ export function postProcess(body, a, src, dt, opt) {
         if (!keep || (far && (still ? O.step < 0 || err > cap : true))) {
           F.on = false; F.since = 0;
           if (keep && O.step < 0) { F.step = 0; F.sx = kx; F.sy = kz; F.dur = clamp(0.16 + err, 0.2, 0.36); } // replant
-          else { F.hold = keep; F.ov[0] = inward(kx, -a.lvx); F.ov[2] = inward(kz, -a.lvz); F.ov[1] = 0; F.half = 0.07 + 0.15 * Math.min(err, 0.4); }
+          else { F.hold = keep; F.ov[0] = inward(kx, clamp(-a.lvx, -3, 3)); F.ov[2] = inward(kz, clamp(-a.lvz, -3, 3)); F.ov[1] = 0; F.half = 0.07 + 0.15 * Math.min(err, 0.4); }
         }
       }
       F.since += dt;
@@ -196,7 +203,7 @@ export function postProcess(body, a, src, dt, opt) {
   }
   P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
   forwardLegs(rig, P, fk);
-  for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s]);
+  for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s], true);
   forward(rig, P, fk);
   return P;
 }

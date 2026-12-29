@@ -27,7 +27,7 @@ export function createAnimator(lib, opts = {}) {
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, yawRate: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
     plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, rng: opt.seed * 2654435761 >>> 0,
-    pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0,
+    pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, burst: false, switches: 0,
   };
   const sel = opt.mode === "match" ? createMatcher(a) : createBlend(a);
   a.sel = sel;
@@ -47,9 +47,9 @@ const fut = new Float64Array(3);
 export function predict(a, t, out = fut) {
   if (a.ahead) { a.ahead(t, out); return out; }
   // Extrapolate with fading acceleration and turn rate.
-  const K = a.along < 0 ? 0.3 : 0.35, n = 6, h = t / n;
+  const K = a.burst ? 0.9 : a.along < 0 ? 0.3 : 0.35, n = 6, h = t / n;
   let sp = Math.hypot(a.vx, a.vy), dir = Math.atan2(a.vy, a.vx), x = a.x, y = a.y;
-  const acc = clamp(a.along, -12, 10) * (a.opt.anticipate ?? 1), w = clamp(a.turnRate, -4, 4) * smooth(1.5, 4, sp);
+  const acc = a.burst ? Math.max(8, a.along) : clamp(a.along, -12, 10), w = clamp(a.turnRate, -4, 4) * smooth(1.5, 4, sp);
   for (let i = 0; i < n; i++) {
     const e = Math.exp(-(i + 0.5) * h / K);
     sp = clamp(sp + acc * e * h, 0, Math.max(10.5, sp)); dir += w * Math.exp(-(i + 0.5) * h / 0.25) * h;
@@ -91,8 +91,10 @@ function update(a, inp, dt) {
   // Facing: a rate-limited spring, quicker at speed.
   const prevH = a.face.x;
   if (dt > 0) {
-    const err = wrap(a.faceGoal - prevH), max = 9.5;
-    springAngle(a.face, prevH + clamp(err, -1.4, 1.4), a.speed > 3 ? 0.055 : 0.09, dt);
+    const half = a.speed > 3 ? 0.05 : 0.08, max = 11;
+    // Lead the goal by the spring's own lag so a steady turn is tracked.
+    const err = wrap(a.faceGoal + a.goalRate * half * 1.2 - prevH);
+    springAngle(a.face, prevH + clamp(err, -1.4, 1.4), half, dt);
     a.face.v = clamp(a.face.v, -max, max);
     a.face.x = prevH + clamp(a.face.x - prevH, -max * dt, max * dt);
   }

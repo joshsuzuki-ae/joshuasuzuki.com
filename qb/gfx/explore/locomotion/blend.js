@@ -110,23 +110,26 @@ export function createBlend(a) {
 
   function tryShot(v) {
     foresee(0.4);
-    const goal = a.ahead ? look.face : wrap(a.faceGoal - a.heading) + a.goalRate * 0.12;
+    const goal = a.ahead ? look.face : wrap(a.faceGoal - a.heading) + clamp(a.goalRate, -5, 5)  * (a.along > 1 ? 0.3 : 0.12);
     if (st.sector !== 0) {
-      if (st.sinceBack > 0.5 || Math.abs(goal) < 1.1 || v < 1.2) return false;
+      if (st.sinceBack > 0.5 || Math.abs(goal) < 1.0 || v < 1.2) return false;
       const c = SH.turn.find((k) => Math.sign(k.turn) === Math.sign(goal));
       shot("turn", c, Math.max(0, c.mid - (a.ahead ? 0.35 : 0.2)), c.mid + 0.6, 1.2);
       return true;
     }
-    if (st.top > 3 && v > 1.5 && a.along < -4 && look.v < v * 0.55) {
+    if (st.top > 3 && v > 1.5 && a.along < -4 && look.v < Math.min(v * 0.55, a.ahead ? 9 : 1.6)) {
       let best = null, be = 1e9, bt = 0;
       for (const c of SH.stop) {
         const t = timeAtSpeed(c, v, 0, c.mid - 0.1);
-        const d = phDist(phaseAt(L, c, t), st.phase) * 2 + Math.abs(c.vin - st.top) * 0.3;
+        const d = phDist(phaseAt(L, c, t), st.phase) * 2 + Math.abs(c.vin - st.top)  * (a.along > 1 ? 0.3 : 0.12);
         if (d < be) { be = d; best = c; bt = t; }
       }
       shot("stop", best, bt, best.mid + 0.35, 1.1);
       return true;
     }
+    return tryCut(v);
+  }
+  function tryCut(v) {
     const past = clamp(a.turnRate * 0.25, -1, 1), total = look.swing + (Math.sign(past) === Math.sign(look.swing) || a.ahead ? past * (a.ahead ? 0.3 : 1.2) : 0);
     if (v > 3.2 && Math.abs(total) > (opt.cutAngle ?? 0.8) && Math.abs(look.swing) > (a.ahead ? 0.5 : 0.35)) {
       let best = null, be = 1e9;
@@ -160,6 +163,9 @@ export function createBlend(a) {
         st.wait += dt;
         if (st.wait > 0.25 || st.idle === N.ready) { st.idle = idle; st.wait = 0; st.cut = 0.18; }
       } else st.wait = 0;
+    } else if (st.mode === "stop" && v > 3.2 && Math.abs(a.accX) > 7) {
+      // A braking player may still break into a cut.
+      foresee(0.4); st.phase = phaseAt(L, st.c, st.t); sp.x = v; sp.v = 0; tryCut(v);
     } else if (st.mode === "loco" && !(on && st.cool <= 0 && st.age > 0.15 && tryShot(v))) {
       const sec = v > 0.6 ? sectorFor(rel, v, st.sector) : st.sector;
       if (v < 0.3) toIdle(idle, 0.16);
