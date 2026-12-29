@@ -164,7 +164,8 @@ export function fitBox(scene, cam, margin = 4) {
     if (!g.boundingSphere) g.computeBoundingSphere();
     // Small things by the field lie inside the surround.
     if (!g.boundingSphere || g.boundingSphere.radius < 30) return;
-    if (P.isInterleavedBufferAttribute || P.normalized || !P.array || P.itemSize !== 3) {
+    // (Packed positions, or ones freed after upload, go by their box.)
+    if (P.isInterleavedBufferAttribute || P.normalized || !P.array || P.array.length < P.count * 3 || P.itemSize !== 3) {
       if (!g.boundingBox) g.computeBoundingBox();
       if (g.boundingBox) box(g.boundingBox);
     } else {
