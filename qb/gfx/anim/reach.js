@@ -81,9 +81,10 @@ export function stepReach(R, m, f, size, dt, cut) {
   } else {
     if (idle) return;
     if (R.seen && I.ball.held && !I.down) {
-      R.took = 0; R.kept = R.open > 0;
-      // Picked off before his hands got there.
-      if (!(R.on && R.up > 0.3 && len(sub(R.seen, R.spot)) < 1.2)) { R.spot = R.seen; R.rel = null; }
+      R.kept = R.open > 0;
+      // Picked off on the way, before his hands got there: the ball goes
+      // into the carry as it would without a reach.
+      if (R.on && R.rel && R.up > 0.6 && len(sub(R.seen, R.spot)) < 1.2) R.took = 0;
     } else if (R.took >= 0) R.took = I.ball.held && !I.down && R.took < 1 ? R.took + dt : -1;
     R.seen = null; R.on = false;
     // If the play ends there he stays turned the way he took it.
@@ -97,8 +98,7 @@ export function stepReach(R, m, f, size, dt, cut) {
   }
   if (cut) { R.up = up; R.open = open; R.chest = chest; }
   else {
-    const held = R.took >= 0;
-    R.up = toward(R.up, up, dt / (held ? 0.07 : 0.22), dt / (held ? 0.24 : I.why ? 0.22 : 0.32));
+    R.up = toward(R.up, up, dt / 0.22, dt / (R.took >= 0 ? 0.24 : I.why ? 0.22 : 0.32));
     R.open = toward(R.open, open, dt / 0.3, dt / 0.6);
     R.chest = toward(R.chest, chest, dt / 0.3, dt / (I.why ? 0.25 : 0.4));
   }
@@ -146,7 +146,7 @@ const stash = (A, q) => ARMS.forEach((b, i) => A.set(q.subarray(b * 4, b * 4 + 4
 // Lays the reach over the underlying pose.
 export function applyReach(R, m, dt) {
   const { sk, base, fk } = m, w = R.w, mid = midOf(fk), level = levelOf(fk);
-  if (R.on || !R.rel) {
+  if (R.on) {
     const goal = fit(sk, qv(qi(level), sub(toLocal(m.frame, R.spot), mid)));
     R.rel = R.rel && !m.cut ? mix(R.rel, goal, damp(0.04, dt)) : goal;
   }
