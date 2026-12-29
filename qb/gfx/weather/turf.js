@@ -102,7 +102,7 @@ vec3 tFloods(vec2 p, vec3 N){ return wxAddLight(N, wxVisible(p)) * (0.3183 * wxF
     head: snow ? /* glsl */ `
 // Trodden snow on the field sits a little under fresh snow and cooler, so
 // white uniforms stand off it.
-const vec3 TSNOW = WX_SNOW_COLOR * vec3(0.8, 0.83, 0.9);
+const vec3 TSNOW = WX_SNOW_COLOR * vec3(0.86, 0.88, 0.93);
 const vec3 TLINE = vec3(0.028, 0.03, 0.036);` : "",
     site: "", scars: "", scarred: "", fetch: "", pars: "", under: "", zone: "", lines: DRY_LINES, over: "",
     cover: "", after: "",
@@ -123,9 +123,9 @@ sheen += gust * 0.12 * dot(uWxAir.xy, -V.xy) * g.relief;`;
     vec3 lo = tN(textureGrad(tMacro, ROT * p * (MT * 0.6) + 0.11, dx * (MT * 0.6), dy * (MT * 0.6)).rgb);
     g.churn = saturate(fld.r * 1.1 + fld.b * 0.5);
     // Water gathers in low and trodden places.
-    g.site = saturate(0.52 + 0.12 * lo.r + 0.07 * b.g + 0.16 * g.churn + 0.12 * live) * wxWet;
+    g.site = saturate(0.55 + 0.13 * lo.r + 0.07 * b.g + 0.2 * g.churn + 0.12 * live) * wxWet;
   }`;
-    W.scars = "show = saturate(show * 1.2 + 0.06 * g.churn * wxWet);";
+    W.scars = "show = saturate(show * 1.2 + 0.04 * g.churn * wxWet);";
     W.fetch = /* glsl */ `
   // Rain turns wear to mud.
   g.col = mix(g.col, vec3(0.052, 0.042, 0.027) * (1.0 + b.r * 0.18), saturate(g.wear * 1.4 + smoothstep(0.5, 1.0, fld.r + 0.1 * b.r) * 0.45) * 0.7 * wxWet);
@@ -136,15 +136,15 @@ vec3 tMirror(vec2 p, vec3 V, vec2 jit, float wet, float pool, float grain, float
   vec3 N = normalize(vec3(jit, 1.0));
   vec3 R = reflect(-V, N); R.z = max(R.z, 0.02);
   float F = 0.06 + 0.9 * pow(1.0 - saturate(dot(V, N)), 4.0);
-  vec3 env = wxReflect(vec3(p, 0.0), R, mix(0.42, 0.12, pool));
-  float k = wet * clamp(0.6 + 0.9 * (grain - 1.0) + 0.9 * sheen, 0.2, 1.5);
-  k = mix(k, 1.0, pool);
-  return env * (F * k * ${night ? "0.8" : "0.36"}) * ao * ao;
+  vec3 env = wxReflect(vec3(p, 0.0), R, mix(0.42, 0.28, pool));
+  float k = wet * clamp(0.9 + 0.8 * (grain - 1.0) + 0.8 * sheen, 0.3, 1.5);
+  k = mix(k, 1.2 * wet + 0.1, pool);
+  return env * (F * k * ${night ? "0.8" : "0.3"}) * ao * ao;
 }`;
     W.after = /* glsl */ `{
-  float pool = smoothstep(0.7, 0.95, g.site + 0.3 * g.divot + 0.03 * tf.r) * (1.0 - 0.7 * painted);
-  vec2 jit = (tf.gb * 0.025 + (cn - 0.5).gb * 0.2 * nearK) * (1.0 - 0.7 * pool) + nrm * 0.5;
-  lit += tMirror(gp, V, jit, saturate(g.site + 0.4 * g.divot - 0.2 * under), pool, grain, sheen, con * wall) * (1.0 - 0.55 * painted);
+  float pool = smoothstep(0.7, 1.0, g.site + 0.2 * g.divot) * (1.0 - 0.7 * painted);
+  vec2 jit = (tf.gb * 0.025 + (cn - 0.5).gb * 0.2 * nearK) * (1.0 - 0.6 * pool) + nrm * 0.5 - g.lean * 0.02;
+  lit += tMirror(gp, V, jit, saturate(g.site + 0.3 * g.divot - 0.2 * under), pool, grain, sheen, con * sole * wall) * (1.0 - 0.55 * painted);
 }`;
     W.bladeH += "\n    h *= 1.0 - 0.15 * wxWet;";
     W.bladeLit = /* glsl */ `
@@ -154,51 +154,54 @@ vec3 tMirror(vec2 p, vec3 V, vec2 jit, float wet, float pool, float grain, float
   }
 
   if (snow) {
+    // Here tTuft holds trodden snow: height and its two slopes.
     W.site = /* glsl */ `
   {
-    vec3 lo = tN(textureGrad(tMacro, ROT * p * (MT * 0.55) + 0.11, dx * (MT * 0.55), dy * (MT * 0.55)).rgb);
+    vec3 lo = tN(textureGrad(tMacro, ROT * p * (MT * 0.5) + 0.11, dx * (MT * 0.5), dy * (MT * 0.5)).rgb);
     float off_ = smoothstep(0.5, 5.0, -ins.z - 2.0 + lo.g * 0.6);
-    float mid = 1.0 - smoothstep(3.0, 16.0, abs(p.x - ${num(CENTER_X)}));
-    g.churn = saturate(0.4 * mid + 0.55 * saturate(fld.r * 1.1 + fld.b * 0.5) + 0.1 * lo.g + 0.4 * live) * (1.0 - off_ * 0.8);
-    float c = 1.0 + 0.06 * lo.r + 0.07 * b.r - 0.3 * g.churn - 0.12 * live;
+    float mid = 1.0 - smoothstep(4.0, 18.0, abs(p.x - ${num(CENTER_X)}));
+    g.churn = saturate(0.42 * mid + 0.6 * saturate(fld.r * 1.1 + fld.b * 0.5) + 0.12 * lo.g + 0.4 * live) * (1.0 - off_ * 0.85);
+    float c = 0.9 + 0.08 * lo.r + 0.08 * b.g - 0.32 * g.churn - 0.22 * live;
     // A little thinner over the painted end zones.
-    c -= 0.32 * saturate(-ins.y) * saturate(ins.x);
-    g.site = mix(c, 1.1, off_) - (1.0 - wxSnow) * 0.8;
+    c *= mix(1.0, 0.64, saturate(-ins.y) * saturate(ins.x));
+    g.site = mix(c, 1.08, off_) - (1.0 - wxSnow) * 0.8;
   }`;
-    W.scars = "show = saturate(g.churn * 0.85);";
-    W.scarred = "g.scuff = tRank(sc.g * (1.0 + 0.4 * blur), k, 0.16 + 0.1 * blur); g.divot *= 0.5;";
-    W.fetch = "g.col *= vec3(0.85, 0.92, 0.95);";
+    W.scars = "show = saturate(g.churn * 0.6);";
+    W.scarred = "g.scuff = tRank(sc.g * (1.0 + 0.4 * blur), k, 0.2 + 0.1 * blur); g.divot *= 0.25;";
+    W.fetch = "g.col *= vec3(0.95, 1.0, 1.0);";
     W.cover = /* glsl */ `{
-  // Footprints press through the cover; snow fills the gaps between blades first.
-  float fine = ((0.5 - hv) * 0.5 * nearK - tf.r * 0.08) * (0.5 + 0.8 * g.churn);
-  float c = g.site + fine - g.scuff * 0.24 - g.divot * 0.2;
-  float soft = mix(0.2, 0.35, smoothstep(0.003, 0.05, px));
-  tCov = smoothstep(0.5 - soft, 0.5 + soft, c) * 0.96;
-  grass = mix(grass, vec3(0.07, 0.075, 0.055), 0.45 * g.churn);
+  // Snow fills the gaps between blades first; far off that settles to its share.
+  float farS = smoothstep(0.01, 0.05, px);
+  float speck = (textureGrad(tTuft, (gp.yx + off) * (TT * 3.3) + 0.5, gx.yx * (TT * 3.3), gy.yx * (TT * 3.3)).r - 0.5) * 6.25;
+  float fine = ((0.5 - hv) * 0.9 * nearK + (1.0 - clamp(1.0 + tone * 2.6, 0.6, 1.4)) * 0.7 + speck * 0.09 + tf.r * 0.05 + broad * 0.04) * (0.6 + 0.8 * g.churn);
+  float c = g.site + fine * mix(1.0, 0.55, farS) - g.scuff * 0.1 - g.divot * 0.1;
+  float soft = mix(0.2, 0.4, smoothstep(0.003, 0.05, px));
+  tCov = smoothstep(0.5 - soft, 0.5 + soft, c) * 0.95;
+  grass = mix(grass, vec3(0.075, 0.08, 0.055), 0.4 * g.churn);
   under *= 1.0 - tCov;
   // Packed snow is greyer and bluer than fresh.
-  float pack = saturate(g.churn * 0.55 + g.scuff * 0.55 + g.live * 0.4);
+  float pack = saturate(g.churn * 0.7 + g.scuff * 0.4 + g.live * 0.4);
   tPack = pack;
-  // Soft lumps, rougher where it has been trodden.
-  vec3 lump = tN(textureGrad(tTuft, gp.yx * (TT * 0.6) + 0.4, gx.yx * (TT * 0.6), gy.yx * (TT * 0.6)).rgb);
-  vec2 bump = lump.bg * (0.12 + 0.2 * pack) + tf.gb * (0.05 + 0.1 * pack);
-  tLump = 1.0 - (0.05 + 0.07 * pack) * dot(bump * 4.0, normalize(uSunW.xy + 1e-3)) + 0.025 * lump.r - 0.06 * g.scuff;
-  nrm = mix(nrm, -bump, tCov);
+  // Relief, rougher where it has been trodden. Hollows hold less sky.
+  float rough = 0.35 + 0.9 * pack;
+  vec2 sunH = uSunW.xy / max(length(uSunW.xy), 0.3);
+  tLump = 1.0 + rough * (0.06 * dot(tf.gb, -sunH) + 0.03 * tf.r + 0.025 * broad + 0.02 * speck) - 0.04 * g.scuff + 0.3 * tone;
+  nrm = mix(nrm, -tf.gb * 0.12 * rough, tCov);
   micro = mix(micro, 1.0, tCov);
 }`;
     W.pars = "float tPack = 0.0, tLump = 1.0;";
     W.under = /* glsl */ `
-  vec3 snowC = TSNOW * mix(vec3(1.0), vec3(0.78, 0.81, 0.88), tPack) * (clamp(tLump, 0.75, 1.2) * mix(1.0, shade, 0.25) * (1.0 + 0.025 * g.tone));
+  vec3 snowC = TSNOW * mix(vec3(1.0), vec3(0.84, 0.87, 0.93), tPack) * (clamp(tLump, 0.7, 1.2) * (1.0 + 0.025 * g.tone));
   alb = mix(alb, snowC, tCov);`;
     W.zone = "alb = mix(alb, snowC, tCov * zone);";
     W.lines = SNOW_LINES;
     W.bladeKeep = /* glsl */ `
     // Fewer blades stand out of deeper snow, and the boundary is kept clear.
-    float open = saturate((1.0 - g.site + g.scuff * 0.24) * 1.8);
+    float open = saturate((1.02 - g.site + g.scuff * 0.1) * 1.6);
     keep *= saturate((open - fract(r5 * 7.3 + r2) * 0.9) * 3.0);
     keep *= smoothstep(0.2, 0.28, abs(tIn(root).z + 0.2));`;
     W.bladeH = "h *= mix(1.0, 0.6, saturate(g.site));";
-    W.bladeCover = "tCov = saturate((g.site - 0.3) * 1.4) * mix(0.5, 1.0, fract(r3 * 5.1 + r1)) * (0.55 + 0.35 * t); tPack = g.churn * 0.55;";
+    W.bladeCover = "tCov = saturate((g.site - 0.25) * 1.4) * mix(0.55, 1.0, fract(r3 * 5.1 + r1)) * (0.6 + 0.3 * t); tPack = g.churn * 0.7;";
   }
   return W;
 }

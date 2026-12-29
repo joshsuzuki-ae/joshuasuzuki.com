@@ -182,9 +182,9 @@ export function createContact(centerX) {
         const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l;
         if (!ax && !ay) ay = 1;
         const lift = shoes[i + 4], g = (1 + lift * 2.5) * scale;
-        const cx = x + ax * 0.07 * scale, cy = y + ay * 0.07 * scale;
-        put(cx, cy, 0.3 * g, 0.24 * g, ax, ay, 0.85 * (1 - lift * 1.8), 0, 0.06 * scale);
-        put(cx, cy, 0.17 * g, 0.15 * g, ax, ay, 0.9 * Math.max(0, 1 - lift * 5), 1, 0.08 * scale);
+        const cx = x + ax * 0.1 * scale, cy = y + ay * 0.1 * scale;
+        put(cx, cy, 0.32 * g, 0.28 * g, ax, ay, 0.85 * (1 - lift * 1.8), 0, 0.06 * scale);
+        put(cx, cy, 0.2 * g, 0.19 * g, ax, ay, Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
       }
       dyn.t.needsUpdate = true;
       if (!trample) return;

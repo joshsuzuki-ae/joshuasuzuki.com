@@ -1,8 +1,9 @@
-// Standing blades for low and replay cameras. Blades keep fixed places on
-// tiles of ground. Each frame a few tile sizes wrap around the stretch
-// in view, densest nearest, chosen by how large grass appears on screen.
-// That carries them out to a long-lens replay shot as well as around the
-// quarterback's eyes.
+// Standing blades for low and replay cameras. Blades keep fixed places in
+// cells of ground. Cells come in sizes that double, each holding the same
+// number of blades, and each frame only the cells in view are drawn, at
+// the size that keeps about as many blades on every patch of screen.
+// Neighboring sizes hand over gradually, so density has no seams and
+// nothing pops as the camera moves.
 //
 // Every blade is a quad a little wider than itself. The fragment shader
 // blends in the share of each pixel the blade covers, so thin blades glide
@@ -11,14 +12,15 @@
 import { THREE } from "../render/shared.js";
 import { common, overlayOnly } from "./glsl.js";
 
-// Tile i is S0 * 2^i yards wide. At most SPAN of them draw at once.
-const S0 = 1.25, LEVELS = 6, SPAN = 3.3;
-// Blades per tile, how far out they run (in frame heights) and how far a
-// tile reaches for its width. Long lenses draw up to SPARE times as many.
-const SPARE = 1.7;
-export const BATCH = 256;
-export const COUNT = Math.round((52000 * SPARE) / BATCH) * BATCH;
-const REACH = 15, CASC = 1.3;
+export const BATCH = 128;          // blades drawn per instance
+const PARTS = 8;                   // instances that fill one cell
+const FULL = BATCH * PARTS;
+const C0 = 0.25, LEVELS = 9;       // cells from a quarter yard to 64 yards
+const MOST = 4096;                 // instances at most
+const REACH = 15;                  // how far out blades run, in frame heights
+const DENSE = 52000;               // blades per square frame height of ground
+const NEAREST = 2.8;               // nearer than this (frame heights) no more are added
+const FADE = 6;                    // how quickly one blade fades in
 
 export function bladeBatch() {
   const P = new Float32Array(BATCH * 12), N = new Float32Array(BATCH * 12), I = new Uint16Array(BATCH * 6);
@@ -33,40 +35,54 @@ export function bladeBatch() {
   return { position: new THREE.BufferAttribute(P, 3), normal: new THREE.BufferAttribute(N, 3), index: new THREE.BufferAttribute(I, 1) };
 }
 
+const farthest = (p, o) => o.d - p.d;
+const ease = (x) => { const t = Math.min(1, Math.max(0, x - 1)); return t * t * (3 - 2 * t); };
+// Share of a cell's blades shown at x times the distance where that size
+// of cell is full. This size and the next add up to 1/x².
+export function shareAt(x) {
+  if (x <= 0.5 || x >= 2) return 0;
+  return x < 1 ? ease(2 * x) : 1 / (x * x) - 0.25 * ease(x);
+}
+export const farOf = (d, h) => d * Math.sqrt(Math.sqrt(Math.max(d / h, 1)));
+const nearOf = (f, h) => (f <= h ? f : h * (f / h) ** 0.8);
+
 const VARS = "varying vec3 vSun, vAmb;\nvarying vec4 vEdge, vAt;\n";
 // uSward: frame heights per yard of distance, where blades end in frame
-// heights, overall strength, density share. uCasc is the part of every
-// tile in use, which grows as the lens narrows.
-const vpars = (W) => "uniform vec4 uSward;\nuniform float uCasc;\nuniform vec4 uTile; // center xy, tile width, outer end (yards)\nuniform vec3 uBand; // weight of the whole tile, 1 where it reaches back to the eye, seed\nuniform float uPxK;\n" + common(W) + VARS + /* glsl */ `
+// heights, overall strength, density share.
+// uLod: x is the distance at which a cell is full per yard of its width,
+// y the distance inside which density stops rising, z the eye's height.
+// Distance here is stretched by how flatly the ground is seen, since one
+// pixel then covers more of it.
+// tCells, one texel per instance: corner, width, and size number * 16 + part.
+const vpars = (W) => "uniform vec4 uSward;\nuniform vec3 uLod;\nuniform float uPxK;\nuniform highp sampler2D tCells;\n" + common(W) + VARS + /* glsl */ `
 vec2 tJit = vec2(0.0); // where the blade reads the live shadow map
 uint tMix(uint x){ x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 float tU(uint x){ return float(x >> 8) * (1.0 / 16777216.0); }
+float tFar(float d){ return max(d * sqrt(sqrt(max(d / uLod.z, 1.0))), uLod.y); }
+float tShare(float x){
+  if (x < 1.0) return smoothstep(1.0, 2.0, 2.0 * x);
+  return max(0.0, 1.0 / (x * x) - 0.25 * smoothstep(1.0, 2.0, x));
+}
 `;
 
 const vmain = (W) => /* glsl */ `
 {
-  float S = uTile.z;
-  uint id = uint(gl_InstanceID) * ${BATCH}u + uint(position.z + 0.5);
-  uint seed = uint(uBand.z) * 2654435761u;
-  // An even spread over the tile, in which any first stretch is even too.
-  uint hs = tMix(id + seed);
-  vec2 at = vec2(tU(id * 3242174889u + seed), tU(id * 2447445413u + seed * 7u)) + (vec2(float(hs & 255u), float((hs >> 8) & 255u)) / 255.0 - 0.5) * 0.004;
-  vec2 root = uTile.xy + mod(at * S - uTile.xy + 0.5 * S, S) - 0.5 * S;
+  vec4 aCell = texelFetch(tCells, ivec2(gl_InstanceID & 255, gl_InstanceID >> 8), 0);
+  float S = aCell.z;
+  uint code = uint(aCell.w + 0.5);
+  uint id = (code & 15u) * ${BATCH}u + uint(position.z + 0.5);
+  ivec2 ci = ivec2(floor(aCell.xy / S + 0.5)) + 8192;
+  uint seed = tMix(uint(ci.x) * 73856093u ^ uint(ci.y) * 19349663u ^ (code >> 4) * 83492791u);
+  uint hs = tMix(id * 2654435761u + seed);
+  // An even spread over the cell, in which any first stretch is even too.
+  vec2 at = vec2(tU(id * 3242174889u + seed), tU(id * 2447445413u + tMix(seed))) + (vec2(float(hs & 255u), float((hs >> 8) & 255u)) / 255.0 - 0.5) * 0.012;
+  vec2 root = aCell.xy + at * S;
   vec3 toC = cameraPosition - vec3(root, 0.0);
   float dist = length(toC);
   float e = dist * uSward.x;
-  float r1 = tU(hs), r4 = (float(id) + 0.5) / ${COUNT}.0;
-  vec2 edge = abs(root - uTile.xy) / (0.5 * S);
-  float gd = length(toC.xy) / uTile.w;
-  // Each tile serves its own stretch; a coarser one takes over beyond it.
-  float left = uBand.x * (1.0 - smoothstep(0.55, 1.0, gd)) * max(uBand.y, smoothstep(0.3, 0.5, gd));
-  left *= 1.0 - smoothstep(0.72, 1.0, max(edge.x, edge.y));
-  left *= (1.0 - smoothstep(uSward.y * 0.6, uSward.y, e)) * uSward.z;
-  // Right under the camera blades are many pixels wide, so fewer will do.
-  float thick = mix(0.75, 1.0, smoothstep(2.5, 6.0, e));
-  left *= thick;
-  r4 /= uSward.w * uCasc;
-  float keep = saturate((left * 1.25 - r4) * 4.0);
+  float r1 = tU(hs), r4 = (float(id) + 0.5) / ${FULL}.0;
+  float left = tShare(tFar(dist) / (S * uLod.x)) * (1.0 - smoothstep(uSward.y * 0.6, uSward.y, e)) * uSward.z;
+  float keep = saturate((left * ${(1 + 1 / FADE).toFixed(3)} - r4) * ${FADE}.0);
   vec4 cl = projectionMatrix * viewMatrix * vec4(root, 0.02, 1.0);
   if (cl.w < 0.0 || abs(cl.x) > cl.w * 1.06 + 0.1 || cl.y > cl.w * 1.02 + 0.02 || cl.y < -cl.w * 1.1 - 0.12) keep = 0.0;
   transformed = vec3(root, -1.0);
@@ -115,7 +131,7 @@ const vmain = (W) => /* glsl */ `
     // Long lenses get more blades, each shorter and gentler.
     float calmK = mix(0.55, 1.0, lensK);
     // Sparse blades on lower tiers stay quieter.
-    float sparse = mix(0.55, 1.0, smoothstep(0.2, 0.6, uSward.w));
+    float sparse = mix(0.6, 1.0, smoothstep(0.25, 0.7, uSward.w));
     float kk = mix(0.7, 1.0, res) * calmK * sparse;
     float kg = 1.15 * calmK * sparse;
     vec3 c = g.col * (1.0 + 0.1 * grp.r + 0.12 * crown.x) * vec3(1.06, 1.0, 1.03);
@@ -141,7 +157,7 @@ const vmain = (W) => /* glsl */ `
     // Half width in pixels. The quad reaches half a filter past it.
     // Widths follow the frame rather than the pixel, so coverage holds at any resolution.
     float fk = sqrt(uSward.x / uPxK / 720.0);
-    float mw = mix(1.3, 0.8, res) * (0.8 + 0.4 * r2) * inversesqrt(max(uSward.w, 0.35) * 0.75 + 0.25) * inversesqrt(thick) * mix(0.85, 1.0, lensK);
+    float mw = mix(1.3, 0.8, res) * (0.8 + 0.4 * r2) * inversesqrt(max(uSward.w, 0.35) * 0.75 + 0.25) * mix(0.85, 1.0, lensK);
     float hw = max((0.0022 + 0.0016 * r5) / sub, mw * fk);
     float x = position.x * (hw * (1.0 - 0.35 * t) + 1.0);
     // Far off, blades give way along the edges of painted lines.
@@ -158,15 +174,16 @@ const vmain = (W) => /* glsl */ `
     float grad = mix(1.0 - 0.5 * kg * leaf, 1.0 + 0.5 * kg * leaf, t);
     float lit = mix(1.0, 0.5 + 1.05 * front, kk * 0.8 * ${W.hard} * leaf) * clamp(1.0 - 0.12 * ${W.hard} * dot(grp.gb, L.xy), 0.55, 1.45);
     float sheen = tSheen(g.lean, V) * 1.05;
-    vec2 op = tOpen(root);
-    float con = saturate(1.0 - (1.0 - op.x) * ${W.contact}) * op.y;
+    // Shade at the soles is read where the eye sees ground behind the blade.
+    vec2 op = min(tOpen(root), tOpen(cameraPosition.xy + (mid - cameraPosition.xy) * grow));
+    float con = saturate(1.0 - (1.0 - op.x) * ${W.contact}) * op.y * op.y;
     vec3 UP = vec3(0.0, 0.0, 1.0);
     vec3 sun = tLight(alb, UP, V, 1.0, 0.0, sheen, painted, vec3(1.0), vec3(0.0));
     // In shade too, tips catch more sky than bases and each leaf its own share.
     float sky = mix(1.0, mix(0.62, 1.38, t), kg * mix(1.0, 0.5, max(painted, tCov))) * mix(1.0, 0.65 + 0.7 * saturate(Nb.z + (r2 - 0.5) * 0.6), kk * leaf);
     vAmb = tLight(alb, UP, V, 0.0, 1.0, sheen, painted, vec3(0.0), vec3(1.0)) * con * sky * clamp(1.0 + 0.1 * grp.r, 0.6, 1.4) * 1.1;
     vec3 tint = mix(vec3(0.96, 1.0, 1.02), vec3(1.04, 1.01, 0.97), t);
-    vSun = sun * grad * lit * mix(vec3(1.0), tint, min(kg, 1.0) * (1.0 - max(painted, tCov))) * mix(1.0, con, 0.7) * mix(mix(1.12, mix(1.2, 1.15, res), lensK), 1.0, painted) * tBallSun(root);
+    vSun = sun * grad * lit * mix(vec3(1.0), tint, min(kg, 1.0) * (1.0 - max(painted, tCov))) * mix(1.0, con, 0.8) * mix(mix(1.12, mix(1.2, 1.15, res), lensK), 1.0, painted) * tBallSun(root);
     ${W.soft ? "" : `// A waxy glint where the leaf turns the sun toward the eye.
     vec3 Ng = normalize(vec3(Nb.xy * 1.3 + (vec2(r5, r1) - 0.5) * 0.8, 0.6));
     float sp = saturate(dot(Ng, normalize(V + L))); sp *= sp; sp *= sp; sp *= sp; sp *= sp;
@@ -204,43 +221,126 @@ reflectedLight.directDiffuse = sLit;
 
 // make(params, o) builds a material on the turf's own light path.
 export function createSward(make, uniforms, W) {
-  const share = uniforms.uSward, lens = (uniforms.uCasc = { value: 1 / SPARE }), calm = uniforms.uSwardCalm.value;
+  const share = uniforms.uSward, lod = (uniforms.uLod = { value: new THREE.Vector3(3, 1, 1) }).value, calm = uniforms.uSwardCalm.value;
   const batch = bladeBatch();
-  const VPARS = vpars(W), VMAIN = vmain(W), BODY = body(W);
   const FPARS = (W.floods ? W.glsl : "") + overlayOnly(W) + VARS + W.floodPars + (W.floods ? "uniform vec3 uSunW;\n" : "");
-  // Each size keeps its own mesh, so its blades stay put.
-  const tiles = [];
-  for (let i = 0; i < LEVELS; i++) {
-    const g = new THREE.InstancedBufferGeometry(), S = S0 * 2 ** i;
-    g.setAttribute("position", batch.position);
-    g.setAttribute("normal", batch.normal);
-    g.setIndex(batch.index);
-    g.instanceCount = 0;
-    const tile = new THREE.Vector4(0, 0, S, 1), band = new THREE.Vector3(0, 0, i + 1);
-    const mat = make({ side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true }, {
-      tag: "sward", uniforms: { ...uniforms, uTile: { value: tile }, uBand: { value: band } }, vPars: VPARS, vMain: VMAIN, atVertex: "if (transformed.z > -0.5) { vAt.w = tShadeAt(transformed); tLiveAt(vec3(tJit, transformed.z)); }", fPars: FPARS, body: BODY,
-      normal: "normal = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz); nonPerturbedNormal = normal;",
-    });
-    const m = new THREE.Mesh(g, mat);
-    // Farthest tile first, and every tile before other blended things.
-    m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = -5 - i;
-    tiles.push({ m, tile, band, S });
-  }
-  const ray = new THREE.Vector3(), eye = new THREE.Vector3();
-  const { smoothstep, clamp } = THREE.MathUtils;
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute("position", batch.position);
+  g.setAttribute("normal", batch.normal);
+  g.setIndex(batch.index);
+  // Kept in a texture, which three uploads as the blades are drawn. Vertex
+  // buffers go up before the ground's onBeforeRender has chosen the cells.
+  const cells = new Float32Array(MOST * 4);
+  const list = new THREE.DataTexture(cells, 256, MOST / 256, THREE.RGBAFormat, THREE.FloatType);
+  list.needsUpdate = true;
+  uniforms.tCells = { value: list };
+  g.instanceCount = 0;
+  const mat = make({ side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true }, {
+    tag: "sward", uniforms, vPars: vpars(W), vMain: vmain(W), atVertex: "if (transformed.z > -0.5) { vAt.w = tShadeAt(transformed); tLiveAt(vec3(tJit, transformed.z)); }", fPars: FPARS, body: body(W),
+    normal: "normal = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz); nonPerturbedNormal = normal;",
+  });
+  const m = new THREE.Mesh(g, mat);
+  m.name = "sward";
+  // Before other blended things.
+  m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = -5;
+
+  const ray = new THREE.Vector3(), eye = new THREE.Vector3(), vp = new THREE.Matrix4(), view = new THREE.Frustum();
+  const { smoothstep } = THREE.MathUtils;
   let density = 1, span = REACH;
   // Yards along the ground to where this point of the screen meets it.
   const hit = (cam, x, y) => {
     ray.set(x, y, 0.5).unproject(cam).sub(eye).normalize();
     return ray.z > -0.004 ? 1e4 : (Math.hypot(ray.x, ray.y) * eye.z) / -ray.z;
   };
+  // Cells found this frame: corner, width, code, instances, distance.
+  const pool = [], found = [];
+  let count = 0;
+  const put = (x, y, S, code) => { const o = count++ * 4; cells[o] = x; cells[o + 1] = y; cells[o + 2] = S; cells[o + 3] = code; };
+
+  // Whether any of a cell lies in view, with a little room for blades.
+  function seen(x, y, S) {
+    const P = view.planes;
+    for (let i = 0; i < 6; i++) {
+      const n = P[i].normal;
+      const px = n.x > 0 ? x + S : x, py = n.y > 0 ? y + S : y, pz = n.z > 0 ? 0.08 : 0;
+      if (n.x * px + n.y * py + n.z * pz + P[i].constant < -0.08) return false;
+    }
+    return true;
+  }
+
+  function fill(cam, k, lim, dmax, tall) {
+    // Distance at which a cell one yard wide is full.
+    // Narrow lenses see more ground for each frame height.
+    const per = DENSE * density * (1 - 0.35 * (1 - smoothstep(k, 0.35, 1.1)));
+    const q = Math.sqrt(per / FULL) / k, h = Math.max(eye.z, 0.2);
+    const near = Math.max(NEAREST / k, q * C0);
+    lod.set(q, near, h);
+    view.setFromProjectionMatrix(vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    // The box around the ground in view.
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+      if (i > 0 && i < 8 && j > 0 && j < 8 && (i & 1 || j & 1)) continue;
+      const d = Math.min(hit(cam, i / 4 - 1, j / 4 - 1), dmax), l = Math.hypot(ray.x, ray.y) || 1;
+      const x = eye.x + (ray.x / l) * d, y = eye.y + (ray.y / l) * d;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const pad = dmax * 0.02 + 0.05;
+    x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+    const z2 = eye.z * eye.z, far = lim / k;
+    const first = Math.max(0, Math.floor(Math.log2(Math.max(near, eye.z) / (q * C0))));
+    const last = Math.min(LEVELS - 1, Math.ceil(Math.log2(farOf(far, h) / (q * C0))));
+    found.length = 0;
+    for (let i = first; i <= last; i++) {
+      const S = C0 * 2 ** i, r = S * q;
+      const outer = Math.min(far, nearOf(2 * r, h));
+      if (outer <= eye.z) continue;
+      const R = Math.sqrt(outer * outer - z2);
+      const a0 = Math.floor(Math.max(x0, eye.x - R) / S), a1 = Math.floor(Math.min(x1, eye.x + R) / S);
+      const b0 = Math.floor(Math.max(y0, eye.y - R) / S), b1 = Math.floor(Math.min(y1, eye.y + R) / S);
+      const inner = nearOf(r / 2, h), hole = inner > eye.z && r / 2 > near ? (inner * inner - z2) : 0;
+      for (let b = b0; b <= b1; b++) {
+        const cy = b * S, ny = Math.max(cy - eye.y, 0, eye.y - cy - S);
+        if (ny >= R) continue;
+        const span_ = Math.sqrt(R * R - ny * ny), fy = Math.max(Math.abs(cy - eye.y), Math.abs(cy + S - eye.y));
+        const c0 = Math.max(a0, Math.floor((eye.x - span_) / S)), c1 = Math.min(a1, Math.floor((eye.x + span_) / S));
+        for (let a = c0; a <= c1; a++) {
+          const cx = a * S;
+          const fx = Math.max(Math.abs(cx - eye.x), Math.abs(cx + S - eye.x));
+          if (fx * fx + fy * fy <= hole) continue;
+          if (!seen(cx, cy, S)) continue;
+          const nx = Math.max(cx - eye.x, 0, eye.x - cx - S);
+          const lo = Math.sqrt(nx * nx + ny * ny + z2), hi = Math.sqrt(fx * fx + fy * fy + z2);
+          if (lo >= outer) continue;
+          // The share peaks at x = 1.
+          const most = shareAt(Math.max(near, Math.min(Math.max(r, farOf(lo, h)), farOf(hi, h))) / r) * (1 - smoothstep(lo * k, lim * 0.6, lim)) * tall;
+          if (most <= 0) continue;
+          const c = pool[found.length] || (pool[found.length] = {});
+          c.cx = cx; c.cy = cy; c.S = S; c.code = i * 16; c.d = lo;
+          c.n = Math.min(PARTS, Math.ceil(most * (1 + 1 / FADE) * PARTS));
+          found.push(c);
+        }
+      }
+    }
+    // Farthest first.
+    found.sort(farthest);
+    let total = 0;
+    for (const c of found) total += c.n;
+    const cut = total > MOST ? MOST / total : 1;
+    for (const c of found) {
+      const n = cut < 1 ? Math.floor(c.n * cut) : c.n;
+      for (let p = 0; p < n; p++) put(c.cx, c.cy, c.S, c.code + p);
+    }
+    list.needsUpdate = true;
+  }
+
   return {
-    meshes: tiles.map((t) => t.m),
-    set(d, r = 1) { density = d; span = REACH * r; for (const t of tiles) t.m.visible = d > 0; if (d <= 0) share.value.z = 0; },
+    meshes: [m], cells, dispose: () => list.dispose(),
+    get blades() { return count * BATCH; },
+    set(d, r = 1) { density = d; span = REACH * r; m.visible = d > 0; if (d <= 0) { share.value.z = 0; count = g.instanceCount = 0; } },
     // Raising the camera fades the blades, so a descent never pops.
     place(cam, fx, fy, on) {
       eye.setFromMatrixPosition(cam.matrixWorld);
-      const P = cam.projectionMatrix.elements, k = 2 / P[5], wide = 1 / P[0];
+      const k = 2 / cam.projectionMatrix.elements[5];
       const tele = 1 - smoothstep(k, 0.35, 0.8);
       const lim = span * (1 - 0.25 * tele);
       const dmax = Math.sqrt(Math.max(0, (lim / k) ** 2 - eye.z ** 2));
@@ -248,31 +348,9 @@ export function createSward(make, uniforms, W) {
       calm.set(low, low * 0.3 * (1 - smoothstep(k, 0.35, 0.7)));
       const d0 = low > 0 ? Math.min(hit(cam, 0, -1), hit(cam, -1, -1), hit(cam, 1, -1)) : 1e4;
       const tall = low * (1 - smoothstep(d0 / Math.max(dmax, 1e-3), 0.7, 0.95));
-      if (tall > 0) {
-        // Yards a tile reaches per yard of its width. It follows the lens
-        // only as far as a tile can still cover the ground it is given.
-        const want = CASC / k, reachK = Math.min(want, 0.95 / (0.6 + 0.4 * Math.sin(Math.atan(wide))));
-        lens.value = (1 + (SPARE - 1) * tele) / SPARE;
-        const lv = (d) => Math.log2(Math.max(d, 1e-3) / reachK / S0);
-        // Finer tiles give way as the nearest grass in view recedes.
-        const first = Math.max(lv(d0 * 1.8) - 0.4, lv(dmax) - SPAN, -1);
-        const d1 = Math.min(dmax, Math.max(d0, hit(cam, -0.6, 1), hit(cam, 0.6, 1), hit(cam, 0, 1)));
-        const ax = Math.max(Math.abs(fx), Math.abs(fy), 0.7);
-        for (let i = 0; i < LEVELS; i++) {
-          const { m, tile, band, S } = tiles[i], out = S * reachK, prev = out / 2;
-          // Tiles past the limit or beyond the top of the frame stay off.
-          let w = clamp((i - first) * 2.5, 0, 1) * smoothstep(dmax, prev * 0.72, prev * 0.92);
-          if (w > 0) w *= smoothstep(d1, prev * 0.9, prev * 1.1);
-          const open = i === 0 ? 1 : 1 - clamp((i - 1 - first) * 2.5, 0, 1);
-          const a = d0 + (Math.max(d0, out * 0.35) - d0) * (1 - open), b = Math.max(a, Math.min(out, d1));
-          const mid = Math.min((a + b) / 2, a + (S * 0.36) / ax);
-          tile.set(eye.x + fx * mid, eye.y + fy * mid, S, out);
-          band.x = w; band.y = open;
-          // No blade in this tile can keep more than this share.
-          const most = w * tall;
-          m.geometry.instanceCount = w > 0 ? Math.ceil((COUNT * lens.value * density * Math.min(1, most * 1.25)) / BATCH) : 0;
-        }
-      } else for (const t of tiles) t.m.geometry.instanceCount = 0;
+      count = 0;
+      if (tall > 0) fill(cam, k, lim, dmax, tall);
+      g.instanceCount = count;
       share.value.set(k, lim, tall, Math.max(density, 0.01));
     },
   };

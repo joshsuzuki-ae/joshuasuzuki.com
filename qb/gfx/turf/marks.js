@@ -127,15 +127,22 @@ vec2 gTrim(vec2 z, vec2 ft){
   float frame = max(gBand(r.y, 0.09, ft.y) * gEdge(r.x + 0.09, ft.x), gBand(r.x, 0.09, ft.x) * gEdge(r.y + 0.09, ft.y));
   vec2 r2 = r - 0.36;
   frame = max(frame, max(gBand(r2.y, 0.035, ft.y) * gEdge(r2.x + 0.035, ft.x), gBand(r2.x, 0.035, ft.x) * gEdge(r2.y + 0.035, ft.y)));
-  // Chevrons fill what the lettering leaves at either end.
-  float room0 = uWordK.x + 1.4, room1 = half_ - 1.8;
-  float k = a.x - room0 + a.y * 0.45 - 1.4;
+  // Chevrons fill what the lettering leaves at either end, as many whole
+  // ones as fit.
+  const float SL = 0.5, HT = 2.9;
+  float room0 = uWordK.x + 1.3, room = half_ - 1.7 - room0 - SL * HT;
+  float k = a.x - room0 + a.y * SL - SL * HT;
   float bars = 0.0;
-  if (k > -1.0 && a.x < room1 + 1.0) {
-    float px = length(ft * vec2(1.0, 0.45));
-    bars = max(gBand(k - 0.6, 0.6, px), max(gBand(k - 2.1, 0.25, px), gBand(k - 3.1, 0.25, px)));
-    bars = max(bars, gBand(k - 4.1, 0.25, px));
-    bars *= gEdge(room1 - a.x, ft.x) * gEdge(3.1 - a.y, ft.y);
+  if (room > 1.3 && k > -0.5 && k < room + 0.5) {
+    float px = length(ft * vec2(1.0, SL));
+    float lead = 1.2;
+    bars = gBand(k - lead * 0.5, lead * 0.5, px);
+    float rest = floor((room - lead - 0.2) / 1.0);
+    if (rest >= 1.0) {
+      float q = k - lead - 0.5;
+      bars = max(bars, gTrain(q - 0.25, 1.0, 0.25, px) * step(-0.5, q) * step(q, rest - 0.0));
+    }
+    bars *= gEdge(HT - a.y, ft.y);
   }
   // Broad chevrons in the ground itself.
   float ch = gTrain(a.x + z.y * 0.6, 4.0, 1.0, max(length(ft * vec2(1.0, 0.6)), 0.05));

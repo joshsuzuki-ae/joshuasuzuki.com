@@ -17,8 +17,8 @@ export { FONT } from "./marks.js";
 // uniforms and instance counts, so a change compiles nothing.
 export const TIERS = {
   high: { detail: 2, grad: 1, near: 1, reach: 1 },
-  medium: { detail: 1, grad: 1.25, near: 0.45, reach: 0.7 },
-  low: { detail: 0, grad: 1.4, near: 0.25, reach: 0.5 },
+  medium: { detail: 1, grad: 1.2, near: 0.55, reach: 0.75 },
+  low: { detail: 0, grad: 1.3, near: 0.3, reach: 0.55 },
 };
 
 // How hard the field has been played on. 0 is a fresh broadcast field;
@@ -33,6 +33,7 @@ export const MAPS = {
   macro: [new URL("./assets/macro.jpg", import.meta.url), [0.5, 0.5, 0.5]],
   scars: [new URL("./assets/scars.jpg", import.meta.url), [0, 0, 0.5]],
   field: [new URL("./assets/field.jpg", import.meta.url), [0.2, 0.5, 0]],
+  drift: [new URL("./assets/drift.jpg", import.meta.url), [0.5, 0.5, 0.5]],
 };
 function flat([r, g, b]) {
   const t = new THREE.DataTexture(new Uint8Array([r, g, b, 1].map((v) => Math.round(v * 255))), 1, 1);
@@ -108,7 +109,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   const glyphs = paintGlyphs(theme.home.label);
   glyphs.texture.anisotropy = aniso;
   const touch = createContact(CENTER_X);
-  const slots = { tCan: "canopy", tTuft: "tuft", tMacro: "macro", tScar: "scars", tFld: "field" };
+  // Under snow the tufts give way to trodden relief.
+  const slots = { tCan: "canopy", tTuft: W.snow ? "drift" : "tuft", tMacro: "macro", tScar: "scars", tFld: "field" };
   const u = {
     ...W.uniforms,
     tGlyph: U(glyphs.texture), uWord: U(new THREE.Vector4(...glyphs.box)), uWordK: U(new THREE.Vector4(glyphs.half, glyphs.tall, 0, 0)), tDyn: U(touch.map), tLive: U(touch.liveMap), uDyn: U(touch.box), uLive: U(touch.liveBox),
@@ -184,6 +186,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     dispose() {
       mesh.removeFromParent();
       mesh.traverse((o) => { o.geometry.dispose(); o.material.dispose(); });
+      sward.dispose();
       for (const t of [glyphs.texture, touch.map, touch.liveMap]) t.dispose();
     },
     lines(s, on) { u.uLines.value.set(s.los, s.los + s.togo, on ? 1 : 0, s.los + s.togo < 100 ? 1 : 0); },
