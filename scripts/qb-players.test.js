@@ -4676,10 +4676,10 @@ test("the throw: the ball stays in his hand while the arm comes through, and the
     assert.ok(back < 0.12, `cocked, his hand is ${back.toFixed(2)} yd ahead of his head`);
     assert.ok(leaves.ahead > 0.3 && leaves.up > -0.02, `as the ball leaves his hand is ${leaves.ahead.toFixed(2)} yd ahead of his head and ${leaves.up.toFixed(2)} above it`);
     assert.ok(leaves.ahead - back > 0.3, `the arm comes ${(leaves.ahead - back).toFixed(2)} yd through`);
-    // In the pocket before it, the ball was up by his shoulder.
+    // In the pocket before it, the ball was at his chest.
     const pocket = shots[first - loaded - 3];
     assert.equal(pocket.kind, "pocket");
-    assert.ok(pocket.up > -0.42 && pocket.up < -0.1, `in the pocket his hand is ${pocket.up.toFixed(2)} yd above his head`);
+    assert.ok(pocket.up > -0.45 && pocket.up < -0.25, `in the pocket his hand is ${pocket.up.toFixed(2)} yd above his head`);
   }
 });
 
@@ -4749,11 +4749,11 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   assert.equal(out.kind, "pocket");
   assert.equal(own.kind, "pocket");
   for (const h of [0, 1]) {
-    // Out in front of his chest, under his eyes: not up by his shoulder,
-    // where it is carried for a camera behind him.
-    assert.ok(own.hands[h][0] > out.hands[h][0] + 0.25, "the ball isn't carried farther out");
-    assert.ok(own.hands[h][2] > 1.35 && own.hands[h][2] < 1.5 && own.hands[h][2] < out.hands[h][2], "the ball is in front of his face, or under the picture");
-    assert.ok(Math.abs(own.hands[h][1]) < 0.12 && out.hands[h][1] > 0.1, "the ball isn't in front of him");
+    // Out in front of his chest, under his eyes: not in at his chest on
+    // his throwing side, where it is carried for a camera behind him.
+    assert.ok(own.hands[h][0] > out.hands[h][0] + 0.2, "the ball isn't carried farther out");
+    assert.ok(own.hands[h][2] > 1.35 && own.hands[h][2] < 1.5, "the ball is in front of his face, or under the picture");
+    assert.ok(Math.abs(own.hands[h][1]) < 0.12 && out.hands[h][1] > own.hands[h][1] + 0.1, "the ball isn't in front of him");
   }
   // Nobody else carries it that way.
   const other = m.motion.createMotion().pose(qb, { state, snap: true, eyes: "o_C" }, 0);
