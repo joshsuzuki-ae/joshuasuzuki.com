@@ -151,7 +151,11 @@ test("weather and newer lighting reach the material", async () => {
 
   const v2 = stub(THREE, { version: 2, rig: { key: { ball: 0.7 }, ambient: 1, floods: { ball: 0.7 }, banks: [{ dir: [0, 0, 1], color: [1, 1, 1] }] }, glsl: "uniform vec3 uSunDir;" });
   const L = look.createBallLook(THREE, { light: v2, wx: weather.createWeatherInputs({ active: true, relit: true, snow: 1, rigged: true }) });
-  assert.ok(v2.made[0].o.light.includes("#ifdef GX_LIGHT"));
+  assert.ok(v2.made[0].o.fPars.includes("#define FB_RIG") && v2.made[0].o.fPars.includes("#define FB_KEY 0.7000"));
+  assert.ok(!o.fPars.includes("#define FB_RIG"));
+  const hand = stub(THREE, { version: 2, rig: { apply: false, key: { ball: 1 }, banks: [] } });
+  look.createBallLook(THREE, { light: hand }).dispose();
+  assert.ok(!hand.made[0].o.fPars.includes("#define FB_RIG"), "hand-lit looks keep the older shading");
   assert.ok(v2.made[0].o.uniforms.uFbLevel.value.toArray().every((v) => v > 0 && Number.isFinite(v)));
   assert.ok(L.group.getObjectByName("football-trail").material.fragmentShader.includes("gxVision("));
   L.dispose();
@@ -170,5 +174,46 @@ test("in a page, maps nobody loaded ahead fill in after construction", async () 
   await L.ready;
   assert.notEqual(grain.image.data, stand);
   assert.equal(grain.image.data, tex.texturesMade().grain.data);
+  L.dispose();
+});
+
+test("help eases off after a catch, holds on a held frame and snaps on a cut", async () => {
+  const { look, flight, THREE } = await mods;
+  const light = stub(THREE);
+  const L = look.createBallLook(THREE, { light });
+  const cue = () => light.made[0].o.uniforms.uFbHold.value.w;
+  const f = { at: [0, 0, 3], pose: flight.pose([1, 0, 0], [0, 0, 1]), size: 0.4, dt: 1 / 60, camera: camAt(THREE, 0, -15, 3), pxH: 1080, far: 1 };
+  L.show(f);
+  assert.equal(cue(), 1);
+  const held = { ...f, far: 0, grip: 1 };
+  L.show(held);
+  const first = cue();
+  assert.ok(first > 0.8 && first < 1, `eases off (${first})`);
+  L.show({ ...held, dt: 0 });
+  assert.equal(cue(), first);
+  for (let i = 0; i < 20; i++) L.show(held);
+  assert.equal(cue(), 0);
+  L.show(f); L.show({ ...held, dt: 0 });
+  assert.equal(cue(), 0, "a cut snaps");
+  L.show(f); L.show({ ...held, at: [8, 0, 3] });
+  assert.equal(cue(), 0, "a jump snaps");
+  L.show(f); L.show({ ...held, dt: undefined });
+  assert.equal(cue(), 0, "no dt snaps");
+  L.dispose();
+});
+
+test("palms on the ball shade it; palms off it are ignored", async () => {
+  const { look, flight, THREE } = await mods;
+  const light = stub(THREE);
+  const L = look.createBallLook(THREE, { light });
+  const H = light.made[0].o.uniforms.uFbHand.value;
+  const f = { at: [0, 0, 2], pose: flight.pose([1, 0, 0], [0, 0, 1]), size: 0.4, grip: 1, hands: [[0, 0, 1.88], [0, 1, 2]] };
+  L.show(f);
+  assert.ok(Math.abs(H[0].x + 0.3) < 1e-6 && H[0].w === 1);
+  assert.equal(H[1].w, 0);
+  L.show({ ...f, grip: 0 });
+  assert.equal(H[0].w, 0);
+  L.show({ ...f, hands: null });
+  assert.equal(H[0].w, 0);
   L.dispose();
 });

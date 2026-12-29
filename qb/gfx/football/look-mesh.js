@@ -13,8 +13,8 @@ const smooth = (a, b, v) => {
 export const CORD = {
   half: LACES.half,
   pitch: (LACES.half * 2) / LACES.count,
-  width: 0.0122, // half width of a cross lace
-  thick: 0.0044, // half thickness
+  width: 0.0132, // half width of a cross lace
+  thick: 0.005, // half thickness
   spine: 0.0072, // half width of the lengthwise lace
   spineEnd: LACES.half - 0.016,
 };
@@ -124,7 +124,7 @@ function build({ rings, across, stations, sides }, { P, N, A, F, C, I }) {
   const section = [];
   for (let m = 0; m <= sides; m++) {
     const th = -0.35 + (m / sides) * (Math.PI + 0.7), c = Math.cos(th), s = Math.sin(th);
-    section.push([pw(c, 0.5), pw(s, 0.6), pw(c, 1.5) * 1.5, pw(s, 1.4), 0.62 + 0.38 * smooth(-0.1, 0.9, s)]);
+    section.push([pw(c, 0.7), pw(s, 0.8), pw(c, 1.1) * 1.3, pw(s, 1.1), 0.7 + 0.3 * smooth(-0.1, 0.9, s)]);
   }
   // A flattened cord swept along stations { y, s, h, w, t, shade }.
   function cord(path, width, thick, part) {
@@ -180,20 +180,20 @@ function build({ rings, across, stations, sides }, { P, N, A, F, C, I }) {
   for (let i = 0; i < LACES.count; i++) {
     const y0 = laceAt(i), R = reachOf(i), path = [];
     // Hand-laced: each stitch sits a hair off true.
-    const skew = (((i * 7) % 5) - 2) * 0.0007, fat = 1 + (((i * 3) % 4) - 1.5) * 0.025;
+    const skew = (((i * 7) % 5) - 2) * 0.0012, fat = 1 + (((i * 3) % 4) - 1.5) * 0.035, bow = (((i * 5) % 7) - 3) * 0.0005;
     for (let m = 0; m <= stations; m++) {
       const u = (m / stations) * 2 - 1;
       const t = Math.sign(u) * (1 - Math.pow(1 - Math.abs(u), 1.6)) * 0.6 + u * 0.4;
       const s = t * (R + 0.005), as = Math.abs(s);
       const hump = Math.exp(-((as / 0.02) ** 2));
       // Taut over the middle, then a short tight bend down into the slit.
-      const dive = clamp((as - (R - 0.009)) / 0.014);
+      const dive = clamp((as - (R - 0.011)) / 0.016);
       const bend = 1 - Math.sqrt(Math.max(0, 1 - dive * dive));
       path.push({
-        y: y0 + skew * t,
+        y: y0 + skew * t + bow * (1 - t * t),
         s,
-        h: 0.003 + 0.0058 * hump - 0.016 * bend - 0.001 * dive,
-        w: fat * (1 - 0.14 * dive) * (1 - 0.04 * hump),
+        h: 0.0028 + 0.0012 * (1 - t * t) + 0.005 * hump - 0.016 * bend - 0.0015 * dive,
+        w: fat * (1 - 0.22 * dive) * (1 - 0.06 * hump),
         t: 1 - 0.15 * dive,
         shade: (1 - 0.6 * smooth(0.1, 0.9, dive)) * (0.94 + 0.06 * hump),
       });

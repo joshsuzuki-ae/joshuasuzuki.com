@@ -10,11 +10,11 @@ const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(+x.toFixed(5)));
 const v3 = (c) => `vec3(${c.map(f).join(", ")})`;
 
 // Linear albedos.
-export const HIDE_COLOR = [0.175, 0.043, 0.015];
+export const HIDE_COLOR = [0.19, 0.042, 0.013];
 export const HIDE_FAR = [0.225, 0.05, 0.016];
-export const LACE_COLOR = [0.64, 0.61, 0.55];
-// Width of one pebble in ball lengths (about 2.3 mm on a real ball).
-export const PEBBLE = 0.008;
+export const LACE_COLOR = [0.68, 0.65, 0.59];
+// Width of one pebble in ball lengths (about 2 mm on a real ball).
+export const PEBBLE = 0.0072;
 
 const SHARED = /* glsl */ `
 uniform vec4 uFbSpin;   // x: arc of spin blur (rad), y: raised laces folded away, z: readability help, w: quality (0 best)
@@ -98,9 +98,10 @@ export const COLOR = /* glsl */ `
   float foot = max(length(dPx), length(dPy));
   float fa = max(abs(gx.x) + abs(gy.x), 2e-4), fb = max(abs(gx.y) + abs(gy.y), 2e-4) + uFbMark.y;
   float spin = uFbSpin.x;
-  float wa = fa / max(r, 0.02) + spin * 1.1;   // window round the axis, radians
-  float ws = wa * r;                     // and on the skin
   float help = uFbSpin.z, cue = uFbHold.w;
+  // Up close a slightly shorter shutter keeps the laces readable.
+  float wa = fa / max(r, 0.02) + spin * mix(0.85, 1.1, cue);   // window round the axis, radians
+  float ws = wa * r;                     // and on the skin
   float ay = abs(P.y);
 
   vec2 huv = vec2(ang / 6.2831853 + 0.5, P.y + 0.5);
@@ -125,20 +126,20 @@ export const COLOR = /* glsl */ `
   vec2 guv = rot * g * FB_TILE + pair * 0.37;
   vec2 gdx = rot * gx * sgn * FB_TILE, gdy = rot * gy * sgn * FB_TILE;
   // Spinning, the grain draws out into faint streaks round the axis.
-  gdx = mix(gdx, rot * vec2(spin * r * FB_TILE * 0.35, 0.0) * sgn, smoothstep(0.02, 0.1, spin));
+  gdx = mix(gdx, rot * vec2(spin * r * FB_TILE * 0.2, 0.0) * sgn, smoothstep(0.02, 0.1, spin));
   float ppp = foot / ${f(PEBBLE)};                 // pebbles to a pixel
   float calm = 1.0 - smoothstep(0.02, 0.12, spin);
-  float seen = (1.0 - smoothstep(0.25, 0.8, ppp)) * mix(0.6 * (1.0 - smoothstep(0.3, 0.8, spin)), 1.0, calm);
+  float seen = (1.0 - smoothstep(0.3, 0.95, ppp)) * mix(1.0 - smoothstep(0.5, 1.2, spin), 1.0, calm);
   const vec4 flatG = vec4(0.502, 0.502, 0.62, 0.47);
   vec4 gr = flatG;
-  gdx *= 1.2; gdy *= 1.2;
+  gdx *= 1.1; gdy *= 1.1;
   if (seen > 0.01 && (uFbSpin.w < 1.5 || seen > 0.3)) gr = textureGrad(tFbGrain, guv, gdx, gdy);
   // Further off, where single pebbles are lost, a coarser copy of the
   // grain stands in for the clusters the eye still picks up.
   float mid = smoothstep(0.3, 0.6, ppp) * (1.0 - smoothstep(1.0, 2.2, ppp)) * calm * step(uFbSpin.w, 1.5);
   if (mid > 0.01) {
     vec4 gc = textureGrad(tFbGrain, guv.yx * 0.4 + 0.21, gdx.yx * 0.4, gdy.yx * 0.4);
-    float w = mid * 0.75 * (1.0 - seen), tot = seen + w;
+    float w = mid * 0.95 * (1.0 - seen), tot = seen + w;
     gr = (gr * seen + gc.yxzw * w) / tot;
     seen = tot;
   }
@@ -151,35 +152,38 @@ export const COLOR = /* glsl */ `
   if (vFbA.z > 0.5) {
     // Raised laces: waxed cotton cord with a fine twist.
     bool lengthwise = vFbA.z > 1.5;
-    float fine = 1.0 - smoothstep(0.0015, 0.005, foot);
-    float tw = sin(vFbC.x * 1100.0 + vFbC.y * 7.0) * fine;
-    float fib = sin(vFbC.y * 19.0 + vFbC.x * 40.0) * fine;
-    float grime = smoothstep(0.45, 0.8, hide.a * 0.6 + hide.b * 0.5);
-    alb = ${v3(LACE_COLOR)} * (0.96 + 0.03 * tw + 0.025 * fib) * (1.0 - 0.12 * grime);
-    alb *= mix(vec3(0.62, 0.52, 0.43), vec3(1.0), smoothstep(0.3, 1.0, vFbA.w));
-    alb *= mix(1.0, 0.9, hide.g);
+    float fine = 1.0 - smoothstep(0.0008, 0.0025, foot);
+    // Fibres run along the cord with a slight twist.
+    float tw = sin(vFbC.x * 700.0 + vFbC.y * 9.0 + sin(vFbC.x * 230.0)) * fine;
+    float fib = (sin(vFbC.y * 23.0 + vFbC.x * 60.0) * 0.6 + sin(vFbC.y * 41.0 - vFbC.x * 90.0) * 0.4) * fine;
+    float grime = smoothstep(0.4, 0.8, hide.a * 0.5 + hide.b * 0.6);
+    float edgeC = smoothstep(0.5, 1.0, abs(vFbC.y));
+    alb = ${v3(LACE_COLOR)} * (0.97 + 0.015 * tw + 0.03 * fib);
+    alb *= mix(vec3(1.0), vec3(0.86, 0.8, 0.72), grime * 0.7 + edgeC * 0.25);
+    alb *= mix(vec3(0.66, 0.56, 0.47), vec3(1.0), smoothstep(0.3, 1.0, vFbA.w));
+    alb *= mix(1.0, 0.92, hide.g);
     fbCav = vFbA.w;
-    fbRough = 0.42 + 0.06 * tw + 0.1 * grime;
-    fbSpec = 0.9; fbSheen = 0.4; fbWhite = 1.0;
-    fbTilt = vec2(tw, fib) * 0.08;
+    fbRough = 0.5 + 0.05 * fib + 0.1 * grime;
+    fbSpec = 0.8; fbSheen = 0.5; fbWhite = 1.0;
+    fbTilt = vec2(tw * 0.03, fib * 0.07);
     if (lengthwise) fbTilt = fbTilt.yx;
   } else {
     // Leather.
     float m = hide.r - 0.5, wear = hide.g;
     float tone = pair < 0.5 ? 1.03 : 0.96;
-    alb = ${v3(HIDE_COLOR)} * tone * (1.0 + 0.36 * m);
+    alb = ${v3(HIDE_COLOR)} * tone * (1.0 + mix(0.75, 0.45, calm) * m) * (0.95 + 0.1 * hide.a);
     alb *= mix(vec3(1.0), vec3(0.94, 1.04, 1.08), smoothstep(0.0, 0.3, -m));
     // Crowns are burnished by handling; creases hold darker finish.
-    alb *= mix(0.78, 1.08, gtop) * (1.0 + (0.42 - gr.w) * 0.5 * gtop * seen);
+    alb *= mix(0.82, 1.07, gtop) * (1.0 + (0.42 - gr.w) * 0.5 * gtop * seen);
     float tipW = smoothstep(0.4, 0.49, ay);
     float worn = clamp(wear * 0.8 + tipW * 0.5, 0.0, 1.0);
     alb = mix(alb, alb * vec3(1.35, 1.5, 1.6) + vec3(0.01, 0.006, 0.004), worn * mix(0.3, 1.0, gtop) * 0.7);
     float relief = (1.0 - 0.55 * worn) * (1.0 - 0.6 * tipW);
-    fbTilt = -gs * relief * seen * 0.8;
-    fbCav = mix(1.0, mix(0.7, 1.0, gtop), seen * relief);
-    fbRough = mix(mix(0.36, 0.46, calm), gr.w + 0.02, seen) + 0.14 * m;
+    fbTilt = -gs * relief * seen * 0.9;
+    fbCav = mix(1.0, mix(0.76, 1.0, gtop), seen * relief);
+    fbRough = mix(mix(0.4, 0.46, calm), gr.w, seen) + 0.2 * m;
     fbRough += worn * 0.08 - 0.05 * (1.0 - smoothstep(0.1, 0.3, ay)) * (1.0 - worn);
-    fbSpec = mix(1.0, mix(0.5, 1.05, gtop), seen);
+    fbSpec = mix(1.0, mix(0.6, 1.15, gtop), seen);
 
     // Seams: a narrow cut between two rolled lips.
     float sd = (pf < 0.5 ? pf : pf - 1.0) * FB_Q * r;   // signed distance on the skin
@@ -196,15 +200,15 @@ export const COLOR = /* glsl */ `
     // Stitches glimpsed in the cut, and the pucker each one pulls.
     float st = vFbA.x / 0.0135;
     float stF = fract(st) - 0.5;
-    float stSeen = sharp * (1.0 - smoothstep(0.003, 0.009, fb)) * tipK;
+    float stSeen = sharp * (1.0 - smoothstep(0.0015, 0.004, fb)) * tipK;
     float pucker = cos(st * 6.2831853) * (1.0 - smoothstep(0.003, 0.016, ad)) * stSeen;
-    fbTilt.y += sin(st * 6.2831853) * 0.22 * (1.0 - smoothstep(0.002, 0.014, ad)) * stSeen;
-    float thread = (1.0 - smoothstep(0.12, 0.3, abs(stF))) * (1.0 - smoothstep(cutW * 0.5, cutW * 1.3, ad)) * stSeen;
-    alb *= 1.0 - 0.16 * lip - 0.1 * pucker;
+    fbTilt.y += sin(st * 6.2831853) * 0.12 * (1.0 - smoothstep(0.002, 0.014, ad)) * stSeen;
+    float thread = (1.0 - smoothstep(0.08, 0.22, abs(stF))) * (1.0 - smoothstep(cutW * 0.3, cutW * 0.9, ad)) * stSeen;
+    alb *= 1.0 - 0.16 * lip - 0.06 * pucker;
     alb = mix(alb, alb * 0.3, cut * 0.9);
-    alb = mix(alb, vec3(0.11, 0.06, 0.035), thread * 0.55);
+    alb = mix(alb, vec3(0.09, 0.05, 0.03), thread * 0.4);
     fbCav *= 1.0 - 0.28 * lip - 0.55 * cut;
-    fbSpec *= 1.0 - 0.8 * cut;
+    fbSpec *= (1.0 - 0.8 * cut) * (1.0 - 0.4 * lip);
     fbRough = mix(fbRough, 0.8, cut);
 
     // The laced stretch.
@@ -222,25 +226,26 @@ export const COLOR = /* glsl */ `
       // Holes, with the leather drawn toward each.
       vec2 hd = vec2(as - R - 0.001, dy);
       // A slit a little wider than the strap.
-      float hr = length(vec2(hd.x * 1.3, max(abs(hd.y) - ${f(CORD.width * 0.75)}, 0.0)));
-      float hole = (1.0 - smoothstep(0.0045, 0.0065 + fa, hr)) * sharp;
-      float pull = (1.0 - smoothstep(0.004, 0.026, hr)) * sharp;
-      vec2 hdir = vec2(hd.x, sign(hd.y) * max(abs(hd.y) - ${f(CORD.width * 0.75)}, 0.0));
+      float hr = length(vec2(hd.x * 1.3, max(abs(hd.y) - ${f(CORD.width * 0.68)}, 0.0)));
+      float hole = (1.0 - smoothstep(0.0035, 0.006 + fa, hr)) * sharp;
+      float pull = (1.0 - smoothstep(0.004, 0.024, hr)) * sharp;
+      vec2 hdir = vec2(hd.x, sign(hd.y) * max(abs(hd.y) - ${f(CORD.width * 0.68)}, 0.0));
       hdir /= max(length(hdir), 1e-4);
       fbTilt += -vec2(hdir.x * sign(s), hdir.y) * pull * 0.7;
       // Shade the raised cord throws on the leather.
-      float under = fbBox(s, -R, R, max(ws, 0.01)) * fbBox(dy, -${f(CORD.width + 0.002)}, ${f(CORD.width + 0.002)}, max(fb, 0.012));
+      float under = fbBox(s, -R, R, max(ws, 0.012)) * fbBox(dy, -${f(CORD.width + 0.001)}, ${f(CORD.width + 0.001)}, max(fb, 0.016));
       float near = fbBox(s, -R - 0.01, R + 0.01, max(ws, 0.03)) * fbBox(P.y, -FB_HALF, FB_HALF, 0.04);
-      float ao = (0.55 * under + 0.15 * near) * (1.0 - 0.6 * fold);
+      float ao = (0.32 * under + 0.08 * near) * (1.0 - 0.6 * fold);
       fbOcc *= 1.0 - ao;
-      alb *= 1.0 - 0.4 * ao - 0.2 * pull;
-      alb = mix(alb, vec3(0.012, 0.006, 0.004), hole);
+      alb *= 1.0 - 0.35 * ao - 0.12 * pull;
+      alb = mix(alb, vec3(0.018, 0.008, 0.005), hole * mix(0.9, 0.6, smoothstep(0.002, 0.006, fa)));
       fbCav *= 1.0 - 0.8 * hole; fbSpec *= 1.0 - hole;
       // Painted stand-in once the raised laces fold away.
       float grow = 1.0 + 0.6 * cue;
       float cw = ${f(CORD.width)} * (1.15 + 0.3 * cue);
       float endR = R * grow - cw * (1.0 - sqrt(max(0.0, 1.0 - (dy / cw) * (dy / cw)))) * sharp;
-      float rows = fbRep(P.y + FB_HALF - 0.5 * FB_PITCH, min(cw, FB_PITCH * 0.5), FB_PITCH, fb) * fbBox(P.y, -FB_HALF, FB_HALF, fb);
+      // A wobbling spiral softens the gaps between the laces a little.
+      float rows = fbRep(P.y + FB_HALF - 0.5 * FB_PITCH, min(cw, FB_PITCH * 0.5), FB_PITCH, fb + min(spin, 0.8) * 0.025 * (1.0 - cue)) * fbBox(P.y, -FB_HALF, FB_HALF, fb);
       float lc = rows * fbSoft(s, -endR, endR, ws);
       float ls = fbBox(s, -0.01, 0.01, ws) * inL;
       float lace = max(lc, ls * 0.85) * fold;
@@ -281,9 +286,11 @@ export const COLOR = /* glsl */ `
       float around = fbSoft(ang, -FB_Q + 0.03, FB_Q - 0.03, wa);
       float paint = band * around * uFbMark.x;
       // Paint sits on the crowns and has rubbed thin in places.
-      float chip = mix(1.0, 0.7 + 0.3 * gtop, seen) * (1.0 - 0.5 * smoothstep(0.1, 0.8, wear) * (1.0 - cue));
+      float chip = mix(1.0, 0.86 + 0.14 * gtop, seen) * (1.0 - 0.5 * smoothstep(0.1, 0.8, wear) * (1.0 - cue));
       paint *= chip * (1.0 - 0.7 * cut);
-      alb = mix(alb, vec3(0.7, 0.67, 0.6) * mix(0.8, 1.05, gtop) * (0.92 + 0.16 * hide.r), paint);
+      alb = mix(alb, vec3(0.7, 0.67, 0.6) * mix(0.88, 1.03, gtop) * (0.92 + 0.16 * hide.r), paint);
+      fbCav = mix(fbCav, 1.0, paint * 0.5);
+      fbTilt *= 1.0 - 0.25 * paint;
       fbRough = mix(fbRough, fbRough + 0.06, paint);
       fbWhite = max(fbWhite, paint);
     }
@@ -318,7 +325,7 @@ export const COLOR = /* glsl */ `
 #else
     float grass = smoothstep(0.5, 0.8, hide.r + (hide.a - 0.5) * 0.5) * haze;
     alb = mix(alb, alb * vec3(0.8, 1.35, 1.1) + vec3(0.004, 0.008, 0.0), grass * 0.7);
-    alb = mix(alb, vec3(0.13, 0.095, 0.062) * (0.6 + 0.8 * hide.a), soil * mix(0.6, 0.4 + 0.4 * (1.0 - gtop), seen) + haze * 0.08);
+    alb = mix(alb, vec3(0.15, 0.11, 0.07) * (0.6 + 0.8 * hide.a), soil * mix(0.7, 0.5 + 0.4 * (1.0 - gtop), seen) + haze * 0.1);
     fbRough = mix(fbRough, 0.85, soil);
     fbSpec *= 1.0 - 0.6 * soil;
 #endif
@@ -362,14 +369,16 @@ export const COLOR = /* glsl */ `
     float below = smoothstep(0.3, -0.8, wn.z);
     float flank = smoothstep(0.35, 0.95, abs(P.z) / r) * (1.0 - smoothstep(0.2, 0.42, ay));
     float palm = smoothstep(0.2, -0.9, P.x / r);
-    float occ = 0.25 * below + 0.2 * flank + 0.12 * palm;
+    // Where the palms are known, their own shade replaces most of the guess.
+    float known = max(uFbHand[0].w, uFbHand[1].w);
+    float occ = 0.22 * below + (0.16 * flank + 0.1 * palm) * (1.0 - 0.6 * known);
+    float touch = 0.0;
     for (int i = 0; i < 2; i++) {
-      vec3 hv = uFbHand[i].xyz - P;
-      float hd2 = dot(hv, hv);
-      float facing = clamp(dot(Nl, hv) * inversesqrt(hd2 + 1e-4) * 0.6 + 0.5, 0.0, 1.0);
-      occ += uFbHand[i].w * 0.6 * facing / (1.0 + hd2 * 14.0);
+      float hd = length(uFbHand[i].xyz - P);
+      touch = max(touch, uFbHand[i].w * (1.0 - smoothstep(0.08, 0.42, hd)));
     }
-    fbOcc *= 1.0 - clamp(occ, 0.0, 0.7) * uFbHold.y;
+    occ += 0.32 * touch;
+    fbOcc *= 1.0 - clamp(occ, 0.0, 0.55) * uFbHold.y;
   }
   if (uFbMark.z > 0.0) {
     float low = inverseTransformDirection(normalize(vNormal), viewMatrix).z;
@@ -402,9 +411,9 @@ export const LIGHT = /* glsl */ `
   reflectedLight.indirectSpecular *= fbSpec * mix(0.55, 1.0, fbCav) * mix(0.6, 1.0, fbOcc) * mix(1.0, 0.65, edge * edge) * mix(1.0, mix(0.45, 1.0, up), uFbLook.w) * mix(1.0, 0.7, fbWetK);
   float nl = dot(gwn, uSunDir);
   vec3 sun = uSunCol * 0.3183 * gxSun;
-#ifdef GX_LIGHT
+#ifdef FB_RIG
   // Lighting shapes fill and rim for the ball's role itself.
-  sun *= gxPool(vGxW.xy);
+  sun *= gxPool(vGxW.xy) * FB_KEY;
 #else
   // Up close, take back some of the flat fill players get and let the
   // sky shape the ball from above.

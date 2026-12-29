@@ -36,7 +36,7 @@ void main() {
   vec3 lit = uKey * nl * gxBaked(vW, vec3(0.0, 0.0, 1.0)) + uAmb * (0.7 + 0.4 * N.z);
   // Faint lengthwise streaks where laces and highlights ran.
   float streak = 0.5 + 0.5 * sin(c * 7.0 + 1.3) * sin(c * 3.1 - 0.4);
-  float pale = uSmear.y * (0.35 + 0.65 * smoothstep(0.4, 1.0, streak)) * (1.0 - 0.6 * abs(c));
+  float pale = uSmear.y * (0.3 + 0.7 * smoothstep(0.45, 1.0, streak)) * (1.0 - 0.7 * abs(c));
   vec3 col = mix(uBody, uPale, pale) * lit;
   float edge = 1.0 - smoothstep(mix(0.0, 0.4, u), 1.0, abs(c));
   float along = pow(u, uSmear.z) * (1.0 - smoothstep(1.0 - uSmear.w, 1.0, u));
@@ -98,7 +98,8 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
   return {
     mesh,
     // width: full width at the head, in ball lengths. tail: share of it left at the far end.
-    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3 }) {
+    // paleFar: share of pale streaks kept when the ball is small.
+    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3, paleFar = 1 }) {
       mesh.visible = false;
       if (!camera || !at || !(alpha > 0.003)) return false;
       for (let i = 0; i < n; i++) { const p = at(i / segments); pts[i][0] = p[0]; pts[i][1] = p[1]; pts[i][2] = p[2]; }
@@ -110,7 +111,8 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       const c = dot(dir, unit(view));
       // Seen end on a ribbon is only a smudge beside the ball.
       const sideOn = smooth((Math.sqrt(Math.max(0, 1 - c * c)) - 0.15) / 0.35);
-      const near = 1 - (1 - close) * smooth((shareOfView(camera, size, away) - 0.04) / 0.1);
+      const big = smooth((shareOfView(camera, size, away) - 0.04) / 0.1);
+      const near = 1 - (1 - close) * big;
       const a = clamp(alpha * sideOn * near);
       if (a <= 0.003) return false;
       let last = null;
@@ -133,6 +135,7 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       U.uBody.value.set(body[0] * tintC.r, body[1] * tintC.g, body[2] * tintC.b);
       U.uPale.value.set(pale[0] * tintC.r, pale[1] * tintC.g, pale[2] * tintC.b);
       U.uSmear.value.x = a;
+      U.uSmear.value.y = streaks * (paleFar + (1 - paleFar) * big);
       mesh.visible = true;
       return true;
     },

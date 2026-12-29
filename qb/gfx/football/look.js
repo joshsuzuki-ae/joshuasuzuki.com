@@ -17,11 +17,14 @@ const rgb = (u, d) => {
   return Array.isArray(v) || ArrayBuffer.isView(v) ? [v[0], v[1], v[2]] : [num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])];
 };
 
+// The newer lighting's rig, where it shades materials itself.
+const rigOf = (light) => (light.version >= 2 && light.rig && light.rig.apply !== false ? light.rig : null);
+const role = (s) => num(s && typeof s === "object" ? s.ball : s, 1);
+
 // The light around the ball, as radiance off a white matte face.
 function lightAround(light, wx) {
   const U = light.U || {};
-  const rig = light.version >= 2 && light.rig ? light.rig : null;
-  const role = (s) => num(s && typeof s === "object" ? s.ball : s, 1);
+  const rig = rigOf(light);
   const kk = rig ? role(rig.key) : 1, ka = rig ? role(rig.ambient) : 1;
   const key = rgb(U.uSunCol, [6.5, 5.6, 4.6]).map((v) => (v / Math.PI) * kk);
   const amb = rgb(U.uSkyAvg, [0.32, 0.38, 0.55]).map((v) => v * ka);
@@ -114,16 +117,18 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     uFbHold: { value: new THREE.Vector4() },
     uFbMark: { value: new THREE.Vector4(stripes === true ? 1 : 0, 0, 0, 0.3) },
     uFbLevel: { value: new THREE.Vector3(...L.level) },
-    uFbLook: { value: new THREE.Vector4(glow, snow > 0 && night < 0.5 ? 0.5 : 0.7, snow > 0 && night < 0.5 ? 0.1 : 0.3, num(wx.overcast)) },
+    uFbLook: { value: new THREE.Vector4(glow, snow > 0 && night < 0.5 ? 0.5 : 0.78, snow > 0 && night < 0.5 ? 0.1 : 0.32, num(wx.overcast)) },
     uFbHand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
   };
+  const rig = rigOf(light);
+  const rigged = rig ? `\n#define FB_RIG\n#define FB_KEY ${(rig.given === false ? 1 : role(rig.key)).toFixed(4)}\n` : "";
   const flood = typeof wx.stdLight === "function" ? wx.stdLight({ player: true, gloss: 0.6 }) : "";
   const mat = light.std({ color: 0xffffff, roughness: 0.6, metalness: 0 }, {
     tag: "ball", player: true, role: "ball", weather: "own",
     gloss: 0.6, occ: "gxAo", fill: 0.7, rim: 0.6, wrap: 0.5, cloth: "0.35",
     uniforms: { ...U, ...(wx.uniforms || {}) },
     vPars: V_PARS, vMain: V_MAIN,
-    fPars: (wx.glsl || "") + F_PARS,
+    fPars: (wx.glsl || "") + rigged + F_PARS,
     color: COLOR, surface: SURFACE, normal: NORMAL,
     light: `${flood}\n${LIGHT}`,
   });
@@ -141,8 +146,13 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
   const dim = wet > 0 ? 0.75 : 1;
   const body = HIDE_COLOR.map((v, i) => (v * 0.4 + HIDE_FAR[i] * 0.6) * dim);
   const lift = L.amb.map((v, i) => v + L.level[i] * (0.5 + 0.3 * num(wx.overcast) + 0.2 * night) * glow);
-  const trail = createSmear(THREE, light, { name: "football-trail", key: L.key, amb: lift, body, pale: LACE_COLOR, streaks: 0.36, falloff: 1.7, head: 0.06 });
-  const blur = createSmear(THREE, light, { name: "football-blur", segments: 6, key: L.key, amb: lift, body, pale: LACE_COLOR, streaks: 0.15, falloff: 1.2, head: 0.15, renderOrder: 5 });
+  // The trail runs a little lighter and warmer than the leather, so it
+  // still shows over turf and stands without turning white.
+  const warm = [0.28, 0.095, 0.04].map((v) => v * (wet > 0 ? 0.9 : 1));
+  const pale = [0.7, 0.62, 0.52];
+  const glowOn = L.amb.map((v, i) => v + L.level[i] * (0.4 + 0.25 * num(wx.overcast) - 0.05 * night) * glow);
+  const trail = createSmear(THREE, light, { name: "football-trail", key: L.key, amb: glowOn, body: warm, pale, streaks: 0.28, falloff: 1.7, head: 0.06 });
+  const blur = createSmear(THREE, light, { name: "football-blur", segments: 6, key: L.key, amb: lift, body, pale, streaks: 0.15, falloff: 1.2, head: 0.15, renderOrder: 5 });
 
   const group = new THREE.Group();
   group.name = "football-group";
@@ -164,6 +174,9 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
 
   const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
   let quality = 0, eye = null;
+  // Help asked for and help given on the last frame, and where that was.
+  let asked = 0, given = 0;
+  const was = [0, 0, 0];
 
   return {
     ready, // resolves once the maps are filled in
@@ -171,14 +184,15 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     mesh, // named "football", one unit long on local +Y, laces on +X, opaque
     // at [x,y,z]; pose {nose, lace}; size: drawn length in yards.
     // smear: radians of spin blur. vel: world velocity yd/s or null.
-    // dt: seconds of play since the last frame (0 when held). Nothing here
-    //   carries over between frames, so a held frame draws the same picture.
+    // dt: seconds of play since the last frame (0 when held). Only a fall
+    //   in `far` carries over between frames, and a held frame keeps it.
     // camera, pxH: the view and its height in pixels.
     // far: 0..1 how much readability help to give (0 in the hand, 1 in flight).
     // eyes: 0..1 the ball is in the first-person hands.
     // grip: 0..1 hands are closed on it.
     // dirt: 0..1 grass and soil picked up from the turf.
-    // hands (optional): up to two world points where hands touch the ball.
+    // hands (optional): up to two world points of the holder's palms, as
+    //   info.hands gives them. Palms off the ball are ignored.
     show(o) {
       const { at, pose } = o, size = num(o.size, LENGTH);
       mesh.position.set(at[0], at[1], at[2]);
@@ -198,7 +212,16 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
       const px = share * num(o.pxH, 1080);
 
       // Help belongs to a ball that is small in the picture.
-      const want = o.far === undefined || o.far === null ? (smear > 0.02 ? 1 : 0) : clamp(num(o.far));
+      const ask = o.far === undefined || o.far === null ? (smear > 0.02 ? 1 : 0) : clamp(num(o.far));
+      // A catch ends the help at once; let it go over the quarter second
+      // the ball takes to settle. Cuts and callers without dt snap.
+      const dt = o.dt;
+      const moved = Math.hypot(at[0] - was[0], at[1] - was[1], at[2] - was[2]);
+      if (!Number.isFinite(dt) || dt > 0.25 || dt < 0 || ask >= given || moved > 1.5 + speed * dt) given = ask;
+      else if (dt > 1e-5) given = Math.max(ask, given - dt / 0.25);
+      else if (ask !== asked) given = ask;
+      asked = ask; was[0] = at[0]; was[1] = at[1]; was[2] = at[2];
+      const want = given;
       const small = 1 - smooth((share - 0.04) / 0.12);
       // A ball carried or lying far off keeps a little of it.
       const help = Math.max(want, cam ? 0.4 * (1 - smooth((share - 0.03) / 0.05)) : 0) * small * (1 - eyes);
@@ -225,9 +248,13 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
       U.uFbMark.value.set(mark, along, ground, share);
 
       for (let i = 0; i < 2; i++) {
-        const h = o.hands && o.hands[i];
-        if (h) { const d = sub(h, at); U.uFbHand.value[i].set(dot(d, pose.lace) / size, dot(d, pose.nose) / size, dot(d, z) / size, 1); }
-        else U.uFbHand.value[i].set(0, 0, 0, 0);
+        const h = grip > 0 && o.hands ? o.hands[i] : null, H = U.uFbHand.value[i];
+        H.set(0, 0, 0, 0);
+        if (!h || !Number.isFinite(h[0] + h[1] + h[2])) continue;
+        const d = sub(h, at), k = 1 / Math.max(size, 1e-3);
+        // A palm off the ball casts nothing.
+        const on = 1 - smooth((length(d) * k - 0.5) / 0.3);
+        if (on > 0) H.set(dot(d, pose.lace) * k, dot(d, pose.nose) * k, dot(d, z) * k, on);
       }
 
       // Coarser shape when the ball is small; no raised laces once folded.
@@ -246,7 +273,7 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     // Called after show(), only while a trail is wanted.
     // at(k): point from the far end (0) to the ball (1). strength 0..1.
     trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff }) {
-      const on = trail.show({ at, size, camera, alpha: 0.65 * clamp(num(strength, 1)), tint, close: 0.5 });
+      const on = trail.show({ at, size, camera, alpha: 0.72 * clamp(num(strength, 1)), tint, close: 0.62, paleFar: 1.3, tail: 0.35 });
       if (on) blur.hide();
       return on;
     },

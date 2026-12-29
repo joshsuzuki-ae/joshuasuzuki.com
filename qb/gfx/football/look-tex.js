@@ -82,7 +82,7 @@ function* makeGrain() {
   const step = S / C;
   const h1 = new Float32Array(S * S), h2 = new Float32Array(S * S), id = new Uint16Array(S * S);
   for (let k = 0; k < N; k++) {
-    const cx = (((px[k] % C) + C) % C) * step, cy = (((py[k] % C) + C) % C) * step, R = rad[k] * step * 0.74;
+    const cx = (((px[k] % C) + C) % C) * step, cy = (((py[k] % C) + C) % C) * step, R = rad[k] * step * 0.72;
     const ang = rnd() * Math.PI, st = 1 + rnd() * 0.18, ca = Math.cos(ang), sa = Math.sin(ang);
     mx[k] = 0.8 + 0.2 * rnd(); my[k] = rnd();
     const ext = Math.ceil(R * st), ix = Math.floor(cx), iy = Math.floor(cy);
@@ -106,9 +106,9 @@ function* makeGrain() {
   for (let o = 0; o < S * S; o++) {
     const a = h1[o], k = id[o], e = a - h2[o];
     // Shoulders rise quickly out of the crease onto a rounded crown.
-    const t = e > 0.7 ? 1 : e * 1.4286, sh = t * (2 - t);
-    const c = a > 0.95 ? 1 : a * 1.0526, crown = c * (2 - c);
-    const h = sh * (0.3 + 0.7 * crown) * mx[k] * (0.96 + fine[o]);
+    const t = e > 0.8 ? 1 : e * 1.25, sh = t * (2 - t) * 0.5 + t * t * (3 - 2 * t) * 0.5;
+    const c = a > 0.85 ? 1 : a * 1.1765, crown = c * (2 - c);
+    const h = (0.25 + 0.75 * sh) * crown * mx[k] * (0.96 + fine[o]);
     h1[o] = h;
     // Burnished crowns are smoother than the creases between them.
     const top = h <= 0.15 ? 0 : h >= 0.75 ? 1 : (h - 0.15) / 0.6;
