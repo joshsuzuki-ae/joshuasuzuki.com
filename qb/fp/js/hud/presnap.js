@@ -224,7 +224,7 @@ export function createPresnap(deps) {
   function mount(kind, el, rest = {}) {
     el.setAttribute("data-fp-ui", "");
     el.setAttribute("data-shape", shape);
-    panel = { kind, el, natural: 0, ...rest };
+    panel = { kind, el, natural: 0, cardWas: deps.card.isOpen(app.state), ...rest };
     // The play clock runs down whether or not the card is up.
     if (panel.update) panel.timer = setInterval(() => panel && app.state && app.state.phase === "presnap" && update(app.state), 250);
     stage.append(el);
@@ -493,11 +493,13 @@ export function createPresnap(deps) {
   function syncCard(s, key) {
     if (panel && panel.update && s) panel.update(s);
     // Asking for the card while a panel has its place puts the panel away.
-    if (panel && placed && placed.yields && s && s.phase === "presnap") {
-      if (!deps.card.isOpen(s)) {
-        deps.card.open();
+    if (panel && s && s.phase === "presnap") {
+      const now = deps.card.isOpen(s);
+      if (placed && placed.yields && (!now || deps.card.held)) {
+        if (!now) deps.card.open();
         deps.dismiss();
-      } else if (deps.card.held) deps.dismiss();
+      } else if (now && !panel.cardWas && !deps.card.held && shape !== "wide") deps.dismiss();
+      if (panel) panel.cardWas = deps.card.isOpen(s);
     }
     const open = deps.card.isOpen(s);
     if (!open && !panel) {
@@ -592,6 +594,7 @@ export function createPresnap(deps) {
     const next = screenShape(window.innerWidth / z, window.innerHeight / z);
     if (next !== shape && !panel) {
       shape = next;
+      setAttr(bottom, "data-shape", shape);
       deps.refresh();
     }
     relayout();

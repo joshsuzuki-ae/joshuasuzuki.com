@@ -374,9 +374,9 @@ export function arrange({ w, h, inset = {}, top = 48, dock = null, card = null, 
     const side = shape === "short";
     const extraW = CARD_FRAME.border + (side && facts ? CARD_FRAME.factsSide : 0);
     const extraH = head + (!side && facts ? CARD_FRAME.facts : 0);
-    const ratio = side ? 0.56 : shape === "narrow" ? 0.78 : 0.6;
+    const ratio = side ? 0.56 : shape === "narrow" ? 0.64 : 0.58;
     // On a short laptop window the large card leaves the middle of the field open.
-    const most = Math.min(limit, side ? 580 : shape === "wide" ? clamp(Math.round(h * 0.72), 440, 580) : 580);
+    const most = Math.min(limit, side ? 480 : shape === "wide" ? clamp(Math.round(h * 0.64), 430, 520) : 580);
     const fit = (y) => {
       // A tall phone keeps a strip for the radio above the card.
       const room = y - ceil - extraH - (shape === "narrow" ? 120 : 0);

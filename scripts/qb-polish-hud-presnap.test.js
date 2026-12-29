@@ -150,7 +150,7 @@ test("the audible menu names every play and previews what the engine then deals"
 const apart = (a, b) => Math.abs(a.x - b.x) >= a.hw + b.hw - 0.5 || Math.abs(a.y - b.y) >= a.hh + b.hh - 0.5;
 
 test("no two play card markers overlap, at any size the card takes", () => {
-  const sizes = [{ w: 308, h: 179 }, { w: 278, h: 161 }, { w: 238, h: 138 }, { w: 364, h: 153 }, { w: 578, h: 347 }, PREVIEW.wide, { w: 260, h: 152 }];
+  const sizes = [{ w: 308, h: 179 }, { w: 278, h: 161 }, { w: 238, h: 138 }, { w: 364, h: 153 }, { w: 518, h: 300 }, { w: 346, h: 194 }, PREVIEW.wide, { w: 260, h: 152 }];
   snaps.forEach((sn, i) => {
     const s = atLine(sn);
     if (i % 7 === 0) command(s, { type: "maxProtect" });

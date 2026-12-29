@@ -61,7 +61,14 @@ body.fp .fp-stage .ps-bar {
 }
 
 body.fp .fp-stage .ps-bar.enter {
-  animation: hud-fade var(--hud-mid) ease both;
+  animation: ps-fade var(--hud-mid) ease both;
+}
+
+/* Never wholly clear, so a control counts as there from its first frame. */
+@keyframes ps-fade {
+  from {
+    opacity: 0.3;
+  }
 }
 
 body.fp .fp-stage .ps-row,
@@ -610,7 +617,7 @@ body.fp .fp-stage .ps-panel {
   box-shadow: inset 0 2px 0 var(--hud-team), var(--hud-shadow-lg);
   color: var(--hud-text);
   font: 500 13px / 1.3 var(--hud-body);
-  animation: hud-fade var(--hud-fast) ease both;
+  animation: ps-fade var(--hud-fast) ease both;
 }
 
 body.fp .fp-stage .ps-panel.scrolls {
@@ -1465,7 +1472,7 @@ body.fp .fp-stage .fp-play {
   z-index: var(--hud-z-hud);
   visibility: visible;
   pointer-events: auto;
-  animation: hud-fade var(--hud-mid) ease both;
+  animation: ps-fade var(--hud-mid) ease both;
 }
 
 body.fp .fp-stage .fp-play.wide {
