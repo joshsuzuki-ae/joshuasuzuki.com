@@ -3,6 +3,8 @@
 //   snap=<n>   throw=0 (let the play run)   loco=0 (bridge only)
 //   players=prototype   model=<glb url> for every player
 //   contact=<folder url> of the contact exploration
+//   kit=<folder url> of the sculpted players' exploration, which reads
+//   sculpted=<folder url> or kitParts=<comma separated glb urls>
 //   vision   ui=0   stats   quality=0..2
 //   manual (frames advance only through window.gfx)
 import { DT, command, step, createSnap, autoThrowType } from "../../js/sim/engine.js";
@@ -13,7 +15,7 @@ import { resolveTheme } from "../../js/render/teams.js";
 import { flightScale } from "../../fp/js/view.js";
 import { createWorld } from "../render/world.js";
 import { createGameCamera, createEyeCamera, createClock } from "../render/cameras.js";
-import { createPlayers, loadPlayers } from "./players.js";
+import { createPlayers, loadPlayers, adoptSculpted } from "./players.js";
 import { loadDirector } from "./contact.js";
 
 const q = new URLSearchParams(location.search);
@@ -35,6 +37,13 @@ world.setQuality(level);
 const opts = { locomotion: loco };
 if (q.get("model")) opts.models = { receiver: new URL(q.get("model"), location.href).href };
 if (q.get("contact")) opts.contact = await loadDirector(new URL(q.get("contact").replace(/\/?$/, "/"), location.href).href);
+if (q.get("kit")) {
+  // Present only where that exploration is served.
+  const adapter = await import(new URL("render-adapter.js", new URL(q.get("kit").replace(/\/?$/, "/"), location.href)).href);
+  if (q.get("kitParts")) adapter.configureSculpted({ models: { receiver: q.get("kitParts").split(",").map((u) => new URL(u, location.href).href) }, maxAtlas: 2048 });
+  const data = await adapter.loadSculptedCharacters(new URL("../render/assets/characters/animations.glb", import.meta.url).href);
+  if (data) opts.data = adoptSculpted(adapter, data);
+}
 const loading = old ? null : loadPlayers(false, opts);
 let players = null;
 const camera = world.camera({ near: 0.06 });

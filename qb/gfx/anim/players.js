@@ -12,9 +12,11 @@ import { releaseLag, catchEased, isFlip } from "../../js/gameday/motion.js";
 import { createBall, centerSpot } from "../../js/gameday/ball.js";
 import { createBodies } from "../../js/gameday/bodies.js";
 import { loadLibrary } from "./locomotion/library.js";
-import { loadModels, createSquad } from "./body.js";
+import { loadModels, createSquad, adoptSculpted } from "./body.js";
 import { createCore, describeBuilds } from "./core.js";
 import { createSeating } from "./ball.js";
+
+export { adoptSculpted };
 
 const asset = (n) => new URL(`../../js/gameday/assets/${n}`, import.meta.url).href;
 

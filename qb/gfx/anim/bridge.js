@@ -45,7 +45,7 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
   const headQ = frame(headUp, cross(headUp, headF));
   const bodyQ = frame(T, left), hipQ = frame(T, hipL);
   // Standing, the hips take part of the lean and the back takes the rest.
-  const upright = smooth(0.1, 0.6, T[1]) * (ctx.down ? 0 : 1);
+  const upright = smooth(0.1, 0.6, T[1]) * (1 - (+ctx.down || 0));
   const share = 1 - 0.5 * upright * (1 - smooth(0.85, 1.4, Math.acos(clamp(T[1], -1, 1))) * 0.6);
   const flatF = norm([T[0], 0, T[2]], FWD), levelQ = frame(norm(add(UP, mul(flatF, 0.05))), hipL);
   const pelQ = qs(levelQ, hipQ, share);
@@ -62,12 +62,12 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
   const rz = (i) => J.legs[i].ankle[2] / J.k;
   const floor = Math.min(rz(0), rz(1));
   let pel = M(J.pelvis);
-  const lowI = legs[0].t[1] < legs[1].t[1] ? 0 : 1, A0 = sk.sides[0].ankle;
+  const A0 = sk.sides[0].ankle;
   // Lowest foot at the height the source has it, above the rest height.
-  const want = A0 + Math.max(-0.03, rz(lowI) - 0.085) * sk.fit;
-  const stand = pel[1] + legs[lowI].t[1];
+  const stand = pel[1] + Math.min(legs[0].t[1], legs[1].t[1]);
+  const want = A0 + Math.max(-0.03, floor - 0.085) * sk.fit;
   // Lying down, the hips stay where they are.
-  const ground = smooth(0.25, 0.55, Math.max(J.pelvis[2] / J.k - floor, 0) + (T[1] < 0.5 ? 0 : 0.15));
+  const ground = smooth(0.25, 0.55, Math.max(J.pelvis[2] / J.k - floor, 0) + (0.15 * smooth(0.4, 0.6, T[1])));
   pel = [pel[0], pel[1] + (want - stand) * ground, pel[2]];
   setQ(sk, out, fk, 1, pelQ);
   setQ(sk, out, fk, 2, qs(pelQ, chestQ, 0.35));
@@ -156,7 +156,7 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
     pole[i] = mad(perp(sub(el, sh), n), norm(perp(hint, n), [0, 0, -1]), 0.05);
     target[i] = t;
     // The collarbone follows a raised or reaching arm.
-    const lc = qv(qi(chestQ), n), lift = smooth(0.1, 0.9, lc[1]) * 0.3, fwd = smooth(0.3, 1, lc[2]) * 0.12;
+    const lc = qv(qi(chestQ), n), lift = smooth(0.1, 0.9, lc[1]) * 0.3, fwd = smooth(0.3, 1, lc[2]) * (eyes ? 0.28 : 0.12);
     if (lift > 0 || fwd > 0) {
       put4(q, S.clav * 4, qm(qa(FWD, S.sg * lift), qa(UP, -S.sg * fwd)));
       place(sk, out, fk, S.clav); place(sk, out, fk, A.a);
@@ -170,7 +170,7 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
     const open = Math.max(memo.open, i === 1 ? memo.reach : 0);
     let face = null, fw = 0, tilt = 0;
     if (memo.press > 0.01) { face = qv(chestQ, [-S.sg * 0.35, 0.05, 1]); fw = memo.press; tilt = 0.5; }
-    else if (open > 0.01) { face = qv(chestQ, [-S.sg * 0.65, t[1] < chestMid[1] - 0.1 ? 0.5 : 0.1, 0.75]); fw = open * 0.8; }
+    else if (open > 0.01) { face = qv(chestQ, [-S.sg * 0.65, 0.1 + 0.4 * (1 - smooth(-0.2, 0, t[1] - chestMid[1])), 0.75]); fw = open * 0.8; }
     if (low > 0.01 && !eyes) { face = mix(face || [0, -1, 0], [0.2 * -S.sg, -1, 0.3], low); tilt *= 1 - low; tilt = low * 0.9 + tilt; fw = Math.max(fw, low); }
     if (fw > 0) {
       const pn = norm(face);

@@ -68,7 +68,7 @@ export function readIntent(o, it, f) {
     else if (kind === "load") style = "load";
     else if (o.eyes) style = "eyes";
     else if (kind === "ride" || kind === "flip" || kind === "mesh" || (kind === "pocket" && s.qbPulled)) style = "belly";
-    else style = both > 0.5 ? "both" : "tuck";
+    else style = both > 0.5 ? (kind === "pocket" ? "pocket" : "both") : "tuck";
   }
   o.ball.held = held; o.ball.on = on ? 1 : 0; o.ball.style = style; o.ball.both = both;
 

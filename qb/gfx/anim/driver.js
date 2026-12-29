@@ -10,7 +10,7 @@ import { separatePresnapDefense } from "../../js/gameday/scene.js";
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
 
 // Longest forward jump on a tape that still counts as playing on.
-const SEEK = 0.25;
+const SEEK = 0.1;
 
 export function createDriver(clips, theme) {
   const captured = createCaptured(clips);
@@ -38,7 +38,7 @@ export function createDriver(clips, theme) {
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     const pLead = loose ? 0 : lead;
     const baseCut = ctx.snap || first || wasLoose;
-    const leap = !loose && clock.at !== null && (tape || frame.replay || frame.seek) && play.t + pLead - clock.at > SEEK;
+    const leap = !loose && clock.at !== null && (tape || frame.replay || frame.seek) && play.t + pLead - clock.at > Math.min(0.25, Math.max(SEEK, dt * 4 + 0.02));
     let playDt = dt, rewound = false;
     if (loose) Object.assign(clock, { at: null, t: null, offense: null, tape: false, phase: null, rewound: false });
     else {
@@ -86,7 +86,11 @@ export function createDriver(clips, theme) {
     lying.length = 0;
     for (const it of list) {
       const J = (it.J = captured.joints(it, ctx, now, scale));
-      if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
+      if (J.release) {
+        after.place(it.p.id, J.release[0], J.release[1]);
+        // Take the move under him now, so his root never trails a frame.
+        if (loose && after.get(it.p.id)) { it.x += J.release[0]; it.y += J.release[1]; }
+      }
       if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
     }
     captured.placeHands(list, ctx, now);

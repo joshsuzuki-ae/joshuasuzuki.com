@@ -48,6 +48,17 @@ export async function loadModels(sources = null) {
   return { models, low };
 }
 
+// Takes the sculpted players' adapter (render-adapter.js) and what its
+// loadSculptedCharacters() returned. The result goes to loadPlayers as `data`.
+export function adoptSculpted(adapter, data) {
+  const { assets, scales } = data.sculpted, models = {};
+  for (const [n, m] of Object.entries(data.models)) {
+    const A = assets[n].geometries[0].attributes;
+    models[n] = { ...m, scale: scales[n], prims: [{ pos: A.position.array, joints: A.skinIndex.array }] };
+  }
+  return { ...data, models, kit: ({ light, numbers }) => adapter.createSculptedKit({ light, data, numbers, shadowLayer: LIVE_SHADOW }) };
+}
+
 // His number, projected onto chest and back in the rest pose.
 const NUMBER = `if (vSurf.y > 0.5) {
         float back = step(vRestN.z, 0.0);
@@ -193,12 +204,13 @@ export function createSquad({ light, theme, data, numbers, kit = null }) {
   // over the build's shared atlas. vSurf: x roughness factor, y where the
   // number goes, z his own gloves (1) or skin (2), w cloth (1) or shell (-1).
   // With no atlas it draws a light model's shaded vertex colors.
+  const tNum = { value: numbers.material.map };
   const kitFor = (m, u) => light.std(m ? { vertexColors: true, map: m.map, roughnessMap: m.orm, metalnessMap: m.orm, metalness: 1, roughness: 1, normalMap: m.normal || null, normalScale: new THREE.Vector2(m.bump, -m.bump).multiplyScalar(K.normal) } : { vertexColors: true }, {
     player: true, tag: m ? (m.mask ? "gear-mask" : "gear-pbr") : "gear-low", uniforms: m && m.mask ? { tNum, tMask: { value: m.mask }, ...u } : { tNum, ...u },
     vPars: "attribute vec4 aSurf; attribute float aShade; varying vec4 vSurf; varying float vShade; varying vec3 vRest; varying vec3 vRestN;" + (m && m.mask ? "\nattribute vec3 aT0; attribute vec3 aT1; attribute vec3 aT2; varying vec3 vT0; varying vec3 vT1; varying vec3 vT2;" : ""),
     vMain: "vSurf = aSurf; vShade = aShade; vRest = position; vRestN = normal;" + (m && m.mask ? " vT0 = aT0; vT1 = aT1; vT2 = aT2;" : ""),
     fPars: "uniform sampler2D tNum; uniform vec4 uCell; uniform vec3 uGlove; uniform vec3 uSkin; varying vec4 vSurf; varying float vShade; varying vec3 vRest; varying vec3 vRestN;" + (m && m.mask ? "\nuniform sampler2D tMask; varying vec3 vT0; varying vec3 vT1; varying vec3 vT2;" : ""),
-    color: `vec3 kBase = vSurf.z > 1.5 ? uSkin : mix(vColor.rgb, uGlove, vSurf.z);${m && m.mask ? "\n      vec3 km = texture2D(tMask, vMapUv).rgb;\n      if (vSurf.z < 0.5) kBase = mix(mix(mix(kBase, vT0, km.r), vT1, km.g), vT2, km.b);" : ""}
+    color: `vec3 kBase = vSurf.z > 1.5 ? uSkin : mix(vColor.rgb, uGlove, vSurf.z);
       ${NUMBER} kBase = mix(kBase, n.rgb, n.a); } }
       // Hold back white and deepen colors, which the strong sun bleaches.
       if (vSurf.z < 1.5) kBase = max(mix(vec3(dot(kBase, vec3(0.2126, 0.7152, 0.0722))), kBase, ${f3(K.sat)}), 0.0) * mix(1.0, ${f3(K.white)}, smoothstep(0.35, 0.8, min(min(kBase.r, kBase.g), kBase.b)))${m ? "" : ` * ${f3(K.low)}`};
@@ -224,7 +236,7 @@ export function createSquad({ light, theme, data, numbers, kit = null }) {
           vPars: "attribute vec3 aSurf; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
           vMain: "vSurf = aSurf; vRest = position; vRestN = normal;",
           fPars: "uniform sampler2D tNum; uniform vec4 uCell; uniform vec3 uGlove; varying vec3 vSurf; varying vec3 vRest; varying vec3 vRestN;",
-          color: `diffuseColor.rgb = mix(diffuseColor.rgb, uGlove, vSurf.z);${m && m.mask ? "\n      vec3 km = texture2D(tMask, vMapUv).rgb;\n      if (vSurf.z < 0.5) kBase = mix(mix(mix(kBase, vT0, km.r), vT1, km.g), vT2, km.b);" : ""}
+          color: `diffuseColor.rgb = mix(diffuseColor.rgb, uGlove, vSurf.z);
       ${NUMBER} diffuseColor.rgb = mix(diffuseColor.rgb, n.rgb, n.a); } }
       diffuseColor.rgb *= 0.88;`,
           surface: "roughnessFactor = vSurf.x;",

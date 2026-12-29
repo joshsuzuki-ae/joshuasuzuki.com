@@ -34,14 +34,14 @@ export async function parseGlb(buf, images = true) {
   }));
   // Only base color is sRGB; the other maps hold plain numbers.
   const tex = (ref, srgb = false) => {
-    const t = ref ? maps[j.textures[ref.index].source] || null : null;
+    const d = ref && j.textures[ref.index], t = d ? maps[d.source ?? ((d.extensions || {}).EXT_texture_webp || {}).source] || null : null;
     if (t && srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
   const materials = (j.materials || []).map((m) => {
     const p = m.pbrMetallicRoughness || {}, coat = (m.extensions && m.extensions.KHR_materials_clearcoat) || {}, ex = m.extras || {};
     // A mask's r, g and b channels paint other slots' colors into this one.
-    const mask = ex.trims && ex.mask !== undefined ? tex(typeof ex.mask === "number" ? { index: ex.mask } : ex.mask) : null;
+    const mask = ex.trims && ex.mask != null && ex.mask !== -1 ? tex(typeof ex.mask === "number" ? { index: ex.mask } : ex.mask) : null;
     return {
       name: String(m.name || "").replace(/\.\d{3}$/, ""), mask, trims: mask ? ex.trims : null, cloth: ex.cloth, skinMean: ex.skinMean, color: p.baseColorFactor || [1, 1, 1, 1], rough: p.roughnessFactor ?? 1, metal: p.metallicFactor ?? 1,
       map: tex(p.baseColorTexture, true), orm: tex(p.metallicRoughnessTexture), ao: tex(m.occlusionTexture), normal: tex(m.normalTexture),
@@ -76,6 +76,6 @@ export async function parseGlb(buf, images = true) {
       c.tracks.push({ bone: j.nodes[ch.target.node].name, path: ch.target.path, times, values: get(s.output), step: s.interpolation === "STEP" });
     }
   }
-  const extras = (j.nodes.find((n) => n.extras) || {}).extras || {};
+  const extras = { ...((j.scenes && j.scenes[0] && j.scenes[0].extras) || {}), ...((j.nodes.find((n) => n.extras) || {}).extras || {}) };
   return { extras, bones, inverse: skin ? get(skin.inverseBindMatrices) : null, prims, clips };
 }
