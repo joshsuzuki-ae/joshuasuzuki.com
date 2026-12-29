@@ -8,17 +8,14 @@ import { numberColorsFor } from "../../js/gameday/looks.js";
 import { paintNumber } from "../../js/gameday/field-paint.js";
 import { loadModel } from "../../js/gameday/skinned.js";
 import { loadClips } from "../../js/gameday/captured.js";
-import { releaseLag, catchEased, isFlip } from "../../js/gameday/motion.js";
-import { createBall, centerSpot, snapBall } from "../../js/gameday/ball.js";
 import { createBodies } from "../../js/gameday/bodies.js";
 import { loadLibrary } from "./locomotion/library.js";
 import { loadModels, createSquad, adoptSculpted } from "./body.js";
 import { createCore, describeBuilds } from "./core.js";
-import { createSeating } from "./ball.js";
+import { createAnimBall } from "./ball.js";
 
 export { adoptSculpted };
 
-const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const asset = (n) => new URL(`../../js/gameday/assets/${n}`, import.meta.url).href;
 
 // opts.models: see loadModels(). opts.kit(ctx) or opts.kit: see createSquad().
@@ -75,15 +72,14 @@ export function createPlayers(args) {
   let slot = null;
   try { const c = contact === undefined || contact === true ? A.pairs : contact; slot = (typeof c === "function" ? c() : c) || null; } catch (err) { noContact(err); }
   const core = createCore({ ...opts, clips: loaded.clips, theme, builds: A.builds, contact: slot });
-  const ball = createBall((p) => light.std({ ...p, emissiveIntensity: 0.3, roughness: 0.55 }, { player: true, tag: "ball" }));
-  const shell = ball.group.getObjectByName("football"), seat = createSeating();
+  const ball = createAnimBall(THREE, { light, aniso, core });
   const gm = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide, emissive: "#556070" });
   const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: gm, skin: gm, shoe: gm } });
   ghosts.group.traverse((o) => o.isInstancedMesh && o.setColorAt(0, new THREE.Color("#fff")));
   const group = new THREE.Group();
   group.add(squad.group, ball.group, ghosts.group);
-  const fwd = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
-  let snapFrom = null, maxNear = 10, last = null, ms = 0;
+  const fwd = new THREE.Vector3();
+  let maxNear = 10, last = null, ms = 0;
   const wasNear = new Set();
 
   function detail(list, frame, camera, pxH, scale) {
@@ -100,40 +96,8 @@ export function createPlayers(args) {
     for (const it of list) if (it.near) wasNear.add(it.p.id);
   }
 
-  function drawBall(f, d, camera, scale) {
-    const { play, ctx, info, holder, lead } = d, b = play.ball;
-    const hi = holder && info.get(holder.id), id = holder ? holder.id : null;
-    // (ball.js undoes the catch ease the callers take off.)
-    const e = hi && b.state === "carried" ? catchEased(play) : null;
-    const at = hi && e && e.id === play.carrier ? [hi.ball[0] - e.dx, hi.ball[1] - e.dy, hi.ball[2]] : hi ? hi.ball : null;
-    if (play.phase === "presnap") snapFrom = centerSpot(play, info.get("o_C"), ctx.huddle);
-    else if (d.cut || ctx.replay || !snapFrom) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
-    const passer = b.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const inEyes = f.eyes !== undefined && id === f.eyes;
-    // Shrunk through the game's own ball, so it grows back out of the hand.
-    let ballK = f.ballScale || scale;
-    if (inEyes && core.eyesBall !== 1 && (b.state === "held" || b.state === "carried") && play.phase !== "presnap") {
-      const sn = snapBall(play, snapFrom, at, lead, { huddle: ctx.huddle, qbHeld: holder === play.qb });
-      const u = sn ? clamp01((sn.k - 0.6) / 0.4) : 1;
-      ballK *= 1 + (core.eyesBall - 1) * u * u * (3 - 2 * u);
-    }
-    const r = ball.update(play, at, ballK, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: ctx.huddle, qbHeld: holder === play.qb, inEyes, replay: ctx.replay });
-    if (!r) { seat.step({ game: null, dt: 0 }); return r; }
-    const game = { at: shell.position.toArray(), pose: { nose: Y.set(0, 1, 0).applyQuaternion(shell.quaternion).toArray(), lace: X.set(1, 0, 0).applyQuaternion(shell.quaternion).toArray() }, size: shell.scale.x };
-    let key = `${b.state}:${r.flying ? "fly" : ""}`, held = null, wind = 0, caught = false;
-    if (!r.flying && b.state !== "air" && hi && hi.ballPose) {
-      const m = core.men.get(id);
-      if (m && m.intent.ball.held) { key = `hold:${id}`; held = { at: hi.ball, pose: hi.ballPose }; caught = b.state === "carried"; }
-    } else if (r.flying && passer && passer.ballPose && !isFlip(play)) {
-      const lag = releaseLag(b), since = play.t - b.releaseT + lead;
-      if (lag > 0 && since < lag) { key = "wind"; wind = since / lag; held = { at: passer.ball, pose: passer.ballPose }; }
-    }
-    const out = seat.step({ key, game, held, wind, caught, dt: d.dt, cut: d.cut, eyes: inEyes });
-    if (!out) return r;
-    shell.position.fromArray(out.at);
-    X.fromArray(out.pose.lace); Y.fromArray(out.pose.nose); Z.crossVectors(X, Y);
-    shell.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z));
-    return { ...r, x: out.at[0], y: out.at[1], z: out.at[2] };
+  function drawBall(f, d, camera, pxH) {
+    return ball.update(f, d, camera, pxH);
   }
 
   return {
@@ -146,11 +110,11 @@ export function createPlayers(args) {
       detail(d.list, frame, camera, pxH, scale);
       squad.update(d.men);
       ghosts.update(d.ghostList, scale);
-      const ballAt = drawBall(frame, d, camera, scale);
+      const ballAt = drawBall(frame, d, camera, pxH);
       ms = performance.now() - t0;
       return { info: d.info, ballAt, list: d.list, deadFor: d.ctx.deadFor };
     },
-    setNear: (n) => (maxNear = n),
+    setNear: (n) => { maxNear = n; ball.setNear(n); },
     near: () => squad.drawn.near,
   };
 }
