@@ -184,6 +184,7 @@ export function createWorld(canvas, opts = {}) {
         fallers: frame.fallers,
         deadFor: frame.deadFor,
         lines: frame.lines,
+        board: frame.board || null,
       });
       const me = frame.eyes === undefined ? null : out.info.get(frame.eyes);
       if (frame.steadyEye && me && me.eye && s.byId[frame.eyes]) {

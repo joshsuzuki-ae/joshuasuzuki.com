@@ -410,7 +410,7 @@ test("the tall view is off unless the page is asked for it, and off is the view 
   const drawn = main.match(/picture\.draw\(\{[^\n]*\}\)/g);
   assert.equal(drawn.length, 1, "the page draws in one place");
   assert.match(drawn[0], /[{,] eyesUp: view\.over[,}]/, "and passes the world the height the view is carried");
-  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js")).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
+  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js"), { recursive: true }).filter((f) => fs.statSync(path.join(ROOT, "qb", "fp", "js", f)).isFile()).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
   assert.equal((fpSource.match(/eyesUp/g) || []).length, 1, "from nowhere else in first person");
   const most = Number(/const HELMET = \{[^}]*\bup: ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "motion.js"), "utf8"))[1]);
   assert.ok(most > 0 && TALL.height <= most, `the world carries the ball up to ${most} yd: the view's ${TALL.height} is within it`);
@@ -1287,9 +1287,10 @@ test("the quality scaler steps down when frames run long and climbs back when th
 
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
-  const files = fs.readdirSync(dir);
+  const files = fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
   assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
-  const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
+  // Folders hold the modules of each part of the interface; the same rules hold there.
+  const src = Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
     // The engine's state is read, never written: the football changes only through command().
@@ -1732,7 +1733,7 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   const policy = (text) => text.match(/Content-Security-Policy"\s+content="([^"]+)"/)[1];
   assert.equal(policy(html), policy(main), "same policy as the main game");
   assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
-  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
+  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js"), { recursive: true }).filter((f) => fs.statSync(path.join(dir, "js", f)).isFile()).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
 
   const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
@@ -1999,7 +2000,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
   assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
-  assert.match(mainSrc, /clear\(hudTl\)\.append\(\.\.\.parts\);\s*if \(sitMode\) updateSituationClockHud\(hudTl, app\.game, panel, sitLiveElapsed\(s\)\);/, "a rebuilt scorebug keeps the live clock");
+  assert.match(mainSrc, /scoreboard\.show\(parts, sitMode && \(\(bug\) => updateSituationClockHud\(bug, app\.game, panel, sitLiveElapsed\(s\)\)\)\);/, "a refreshed scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
@@ -4017,7 +4018,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2(?: \.\/[a-z-]+\.css\?v=\d+)*"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=11"/, "main.js cache-bust query string bumped once for this PR");
 });
 
