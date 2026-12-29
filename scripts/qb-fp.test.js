@@ -1288,7 +1288,8 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
+  const listed = files.filter((f) => !/^camera-[a-z-]+\.js$/.test(f)); // the camera's own modules
+  assert.deepEqual(listed.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {

@@ -4657,6 +4657,8 @@ function frame(now, paint = true) {
     viewCtx.ball[1] = s.ball.y ?? s.qb.y;
     viewCtx.ball[2] = s.ball.z ?? 1.5;
     viewCtx.glide = true;
+    viewCtx.polish = true;
+    viewCtx.taped = isReplaying;
     viewCtx.lead = isReplaying ? activeTape.fraction * DT : ahead;
     viewCtx.softLook = !!app.ease || (app.lookSource !== "mouse" && app.lookSource !== "touch");
     viewCtx.deadFor = isReplaying ? 0 : deadFor;
