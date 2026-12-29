@@ -54,10 +54,12 @@ export function bench(K, len, pad, trim) {
 // A towel hung over an edge that runs along y; `front`/`back` hang lengths.
 export function drape(K, c, width = 0.4, front = 0.4, back = 0.25, thick = 0.05) {
   K.use(c, 0.95, { grain: 0.5 });
-  const path = [[thick + 0.03, -front, 1], [thick + 0.01, -front * 0.5, 1], [thick, -0.02, 1], [thick * 0.4, 0.015, 0.3], [-thick * 0.4, 0.015, -0.3], [-thick - 0.01, -0.03, -1], [-thick - 0.03, -back, -1]];
-  const rows = path.map(([x, z, f], i) => Array.from({ length: 7 }, (_, j) => {
-    const t = j / 6, wob = Math.sin(t * 9 + i * 0.4) * 0.018 * Math.min(1, -z / 0.3 + 0.1);
-    return [x + wob * f, (t - 0.5) * width * (1 - Math.min(0.4, -z) * 0.3), z + (i === 0 ? Math.sin(t * 5) * 0.02 : 0)];
+  const path = [[thick + 0.035, -front, 1], [thick + 0.025, -front * 0.66, 1], [thick + 0.012, -front * 0.33, 1], [thick, -0.02, 1], [thick * 0.5, 0.016, 0.3], [-thick * 0.5, 0.016, -0.3], [-thick - 0.01, -0.03, -1], [-thick - 0.02, -back * 0.5, -1], [-thick - 0.035, -back, -1]];
+  const cols = 10;
+  const rows = path.map(([x, z, f], i) => Array.from({ length: cols + 1 }, (_, j) => {
+    const t = j / cols, hang = Math.min(1, Math.max(0, -z) / 0.25), wob = (Math.sin(t * 11 + front * 20) * 0.016 + Math.sin(t * 19 + 1) * 0.007) * (0.2 + hang);
+    const end = i === 0 || i === path.length - 1 ? (t - 0.5) * 0.07 + Math.sin(t * 11) * 0.012 : 0;
+    return [x + wob * f + 0.01 * f, (t - 0.5) * width * (0.92 + hang * 0.1) + hang * 0.03 * f, z + end];
   }));
   // rows go up the front and over: face along (y) x (path) points out.
   K.grid(rows); K.grid(rows, { flip: true });

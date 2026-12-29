@@ -1,13 +1,13 @@
-// The crowd: one card per seat, textured from an atlas of eighteen
-// spectators (and one empty seat) baked from four angles, each with its
-// stadium seat behind it. The atlas holds coverage, shading, normals and
-// masks for top, trousers, hair or hat, skin and seat. Cards are lit by
+// The crowd: one card per seat, textured from an atlas of thirty
+// spectators (and one empty seat) baked from three angles, each with its
+// stadium seat behind it, and a few more without seats for standing room.
+// The atlas holds coverage, shading, normals and masks for top, its
+// trim, trousers, hair or hat, skin and seat. Cards are lit by
 // the same sun, sky and stadium shade as everything else; far away their
 // colors and shading settle toward the local average so they do not sparkle.
 import { THREE, CENTER_X, MID_Y, dice, lin, mix3 } from "./shared.js";
 import { LIGHT_GLSL } from "./lighting.js";
 
-const SIT = [0, 1, 2, 3, 4, 5, 6, 7], STAND = [8, 9, 10, 11, 12, 13, 14], CHEER = [15, 16, 17], EMPTY = 18;
 const SKINS = ["#e3b394", "#d4a080", "#c58f6c", "#b98362", "#a8765a", "#94644a", "#7a503a", "#5e3c2b"];
 const NEUTRAL = ["#34363b", "#4d5057", "#8e8c88", "#a09c95", "#2c2d31", "#3a3c42", "#5f6268", "#77797d", "#33405a", "#5d6c82", "#9a8b74", "#4b5446", "#6a4a3c"];
 const PANTS = ["#36445e", "#46597a", "#2c2d31", "#7d7462", "#4c4d51", "#303848", "#5a6a82"];
@@ -27,9 +27,14 @@ export async function loadCrowdAssets() {
     texture("normals.webp"),
     fetch(url("atlas.json")).then((r) => { if (!r.ok) throw new Error(`could not load crowd atlas: ${r.status}`); return r.json(); }),
   ]);
-  const n = meta.cells.length, tab = new Float32Array(n * 8);
-  meta.cells.forEach((c, i) => { tab.set(c.slice(0, 4), i * 4); tab.set(c.slice(4), (n + i) * 4); });
-  const cells = new THREE.DataTexture(tab, n, 2, THREE.RGBAFormat, THREE.FloatType);
+  const n = meta.cells.length, tab = new Float32Array(n * 12), views = meta.yaws.length;
+  const cheering = (f) => (f >= meta.cheer[0] && f < meta.cheer[1]) || f >= meta.freeCheer[0];
+  meta.cells.forEach((c, i) => {
+    const f = Math.floor(i / views);
+    tab.set(c.slice(0, 4), i * 4); tab.set(c.slice(4), (n + i) * 4);
+    tab.set([meta.kinds[f] & 1, cheering(f) ? 1 : 0, 0, 0], (2 * n + i) * 4);
+  });
+  const cells = new THREE.DataTexture(tab, n, 3, THREE.RGBAFormat, THREE.FloatType);
   cells.needsUpdate = true;
   return { atlas, normals, cells, meta };
 }
@@ -78,11 +83,34 @@ function build(light, seats, theme, density, data) {
   const neutralAvg = mean(neutral), caps = [0, 1, 4, 5, 6, 8].map((i) => scale3(neutral[i], 0.8));
   const seatC = scale3(mix3(home, [0.1, 0.1, 0.11], 0.6), 0.8);
 
+  const meta = data.meta, EMPTY = meta.empty;
+  const range = ([a, b]) => Array.from({ length: b - a }, (_, i) => a + i);
+  const SIT = range(meta.sit), STAND = range(meta.stand), CHEER = range(meta.cheer), FREE = range(meta.free), FREE_CHEER = range(meta.freeCheer);
+  // When a spectator changes pose, keep to a look-alike.
+  const like = (f, from) => {
+    const same = from.filter((g) => meta.kinds[g] === meta.kinds[f]);
+    const near = same.length ? same : from.filter((g) => (meta.kinds[g] & 2) === (meta.kinds[f] & 2));
+    return pick(near.length ? near : from);
+  };
+
+  // A group that stands on one flat floor, where the rest of the stadium
+  // is raked, is standing room.
+  const groups = new Map();
+  const keyOf = (s) => `${s.upper ? 1 : 0}:${s.section}`;
+  for (const s of seats) {
+    const k = keyOf(s), g = groups.get(k);
+    if (!g) groups.set(k, { lo: s.z, hi: s.z, n: 1 });
+    else { g.lo = Math.min(g.lo, s.z); g.hi = Math.max(g.hi, s.z); g.n++; }
+  }
+  let raked = 0;
+  for (const g of groups.values()) if (g.hi - g.lo > 0.2) raked += g.n;
+  const standing = (s) => { const g = groups.get(keyOf(s)); return raked > seats.length / 2 && g.n >= 4 && g.hi - g.lo < 0.05; };
+
   // The visiting fans sit together in one lower-bowl section off the
   // visitors' sideline, whichever section that happens to be.
   let visit = null, spot = null, best = Infinity, fans = 0;
   for (const s of seats) {
-    if (s.upper) continue;
+    if (s.upper || standing(s)) continue;
     const d = (s.x - CENTER_X - 45) ** 2 + (s.y - MID_Y - 62) ** 2 + s.z * s.z * 0.5;
     if (d < best) { best = d; visit = s.section; spot = s; }
   }
@@ -98,12 +126,18 @@ function build(light, seats, theme, density, data) {
   const S = col(), P = col(), K = col(), R = col(), G = col(), Ht = col();
   const put = (arr, i, c, w = 1) => { for (let k = 0; k < 3; k++) arr[i * 4 + k] = Math.min(255, Math.round(Math.sqrt(Math.max(0, c[k])) * 255)); arr[i * 4 + 3] = Math.round(w * 255); };
 
-  let count = 0;
-  list.forEach((s, i) => {
+  const trims = [scale3(cloth(lin("#d8d4cc")), 0.8), cloth(lin("#26272b"))];
+  let count = 0, i = -1;
+  list.forEach((s) => {
+    const terrace = standing(s);
+    const fill = Math.min(1, density + (noise(s.x, s.y, s.z, 6, 3) - 0.5) * 0.3 * Math.min(1, (1 - density) * 8));
+    const here = rnd() < fill;
+    if (terrace && !here) return;
+    i++;
     const away_ = awayAt(s);
     const main = away_ ? away : home, second = away_ ? away2 : home2;
     const big = noise(s.x, s.y, s.z, 14, 1), small = noise(s.x, s.y, s.z, 3.5, 2);
-    const share = Math.min(away_ ? 0.5 : 0.75, Math.max(0.2, (away_ ? 0.3 : 0.46) + (big - 0.5) * 0.7 + (small - 0.5) * 0.35));
+    const share = Math.min(away_ ? 0.5 : 0.75, Math.max(0.2, (away_ ? 0.3 : 0.4) + (big - 0.5) * 0.7 + (small - 0.5) * 0.35));
     // Friends in the same colors: a few seats share one neutral.
     const family = neutral[Math.floor(hash(Math.floor(s.x / 2.2), Math.floor(s.y / 2.2), Math.floor(s.z / 1.1)) * neutral.length)];
     const r = rnd();
@@ -111,22 +145,26 @@ function build(light, seats, theme, density, data) {
     const shirt = scale3(r < share ? main : r < share + 0.05 ? second : other, 0.75 + rnd() * 0.4);
     const avg = mix3(mix3(neutralAvg, second, 0.1), scale3(main, 0.95), share);
 
-    const fill = Math.min(1, density + (noise(s.x, s.y, s.z, 6, 3) - 0.5) * 0.3 * Math.min(1, (1 - density) * 8));
-    const here = rnd() < fill;
     const lead = noise(s.x, s.y, s.z, 8, 4);
     const up = !s.upper && s.row < 8 ? 0.4 : 0.18;
-    const fig = !here ? EMPTY : rnd() < up * (0.4 + lead * 1.2) ? pick(STAND) : pick(SIT);
+    const fig = !here ? EMPTY : terrace ? pick(FREE) : rnd() < up * (0.4 + lead * 1.2) ? pick(STAND) : pick(SIT);
     // Not everyone throws both arms up.
-    const cheer = !here ? EMPTY : rnd() < 0.3 ? (fig >= STAND[0] ? fig : pick(STAND)) : pick(CHEER);
+    const calmNow = rnd() < 0.4;
+    const cheer = !here ? EMPTY : terrace ? (calmNow ? fig : like(fig, FREE_CHEER)) : calmNow ? (fig >= STAND[0] ? fig : like(fig, STAND)) : like(fig, CHEER);
     if (here) count++;
-    A.set([s.x, s.y, s.z, s.yaw + (here ? (rnd() - 0.5) * 0.36 : 0)], i * 4);
+    // People never sit dead center.
+    const off = here ? (rnd() - 0.5) * 0.08 : 0, fwd = here ? (rnd() - 0.5) * 0.08 : 0, cx = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+    A.set([s.x + cx * fwd - sy * off, s.y + sy * fwd + cx * off, s.z, s.yaw + (here ? (rnd() - 0.5) * 0.36 : 0)], i * 4);
+    // Trim on the top travels in the spare channels.
+    const tr = rnd(), trim = tr < 0.3 ? trims[0] : tr < 0.55 ? trims[1] : tr < 0.8 ? (r < share ? second : main) : scale3(shirt, 0.7);
+    const tw = trim.map((c) => Math.sqrt(Math.max(0, c)));
     B.set([fig, cheer, rnd(), here ? 0.94 + rnd() * 0.1 : 1], i * 4);
     const hat = rnd() < 0.3 ? main : rnd() < 0.1 ? second : pick(caps), head = pick(hair);
     put(S, i, shirt, s.sky ?? 1);
-    put(P, i, pick(pants));
-    put(K, i, pick(skins));
-    put(R, i, head);
-    put(G, i, avg);
+    put(P, i, pick(pants), tw[0]);
+    put(K, i, pick(skins), tw[1]);
+    put(R, i, head, tw[2]);
+    put(G, i, avg, terrace ? 1 : 0);
     put(Ht, i, hat);
   });
 
@@ -136,12 +174,12 @@ function build(light, seats, theme, density, data) {
   geo.setAttribute("iA", new THREE.InstancedBufferAttribute(A, 4));
   geo.setAttribute("iB", new THREE.InstancedBufferAttribute(B, 4));
   for (const [k, a] of [["iS", S], ["iP", P], ["iK", K], ["iR", R], ["iG", G], ["iH", Ht]]) geo.setAttribute(k, new THREE.InstancedBufferAttribute(a, 4, true));
-  geo.instanceCount = n;
+  geo.instanceCount = i + 1;
 
-  const [W, H] = data.meta.size;
-  const hats = data.meta.hats.map((h) => (h ? "1.0" : "0.0")).join(", ");
+  const [W, H] = meta.size;
+  const last = meta.yaws.length - 1;
   const uniforms = { ...light.U, tAtlas: { value: data.atlas }, tNor: { value: data.normals }, tCells: { value: data.cells }, uTime: { value: 0 }, uCheer: { value: 0 }, uSeat: { value: new THREE.Vector3(...seatC) } };
-  const VARY = "varying vec2 vC; varying vec4 vS, vP, vF; varying vec3 vK, vR, vL, vW;";
+  const VARY = "varying vec2 vC; varying vec4 vS, vP, vF; varying vec3 vK, vR, vL, vW, vT;";
   const material = new THREE.ShaderMaterial({
     uniforms,
     alphaToCoverage: true,
@@ -151,29 +189,28 @@ function build(light, seats, theme, density, data) {
       uniform float uTime, uCheer; uniform highp sampler2D tCells;
       ${LIGHT_GLSL}
       ${VARY}
-      const float HAT[${data.meta.hats.length}] = float[${data.meta.hats.length}](${hats});
       void main(){
         vec3 d3 = cameraPosition - iA.xyz;
         vec3 toCam = normalize(vec3(d3.xy, 0.0) + vec3(1e-4, 0.0, 0.0));
         vec3 right = vec3(-toCam.y, toCam.x, 0.0);
         float seed = iB.z;
-        bool empty = iB.x > ${(EMPTY - 0.5).toFixed(1)};
+        bool empty = abs(iB.x - ${EMPTY.toFixed(1)}) < 0.5;
         bool up = !empty && uCheer > seed * 0.9 + 0.08;
         int fig = int((up ? iB.y : iB.x) + 0.5);
         float rel = atan(toCam.y, toCam.x) - iA.w;
         rel = atan(sin(rel), cos(rel));
         // Seen from one side only in the atlas; the other side mirrors it.
-        float turn = abs(rel) / ${data.meta.yaws[1].toFixed(3)};
+        float turn = abs(rel) / ${meta.yaws[1].toFixed(3)};
         float flip = rel > 0.27 || (rel > -0.27 && seed > 0.5 && !empty) ? -1.0 : 1.0;
-        int cell = fig * 4 + int(clamp(floor(turn + 0.5 + (seed - 0.5) * 0.3), 0.0, 3.0));
-        vec4 uv = texelFetch(tCells, ivec2(cell, 0), 0), rc = texelFetch(tCells, ivec2(cell, 1), 0);
+        int cell = fig * ${last + 1} + int(clamp(floor(turn + 0.5 + (seed - 0.5) * 0.3), 0.0, ${last.toFixed(1)}));
+        vec4 uv = texelFetch(tCells, ivec2(cell, 0), 0), rc = texelFetch(tCells, ivec2(cell, 1), 0), kd = texelFetch(tCells, ivec2(cell, 2), 0);
         float sc = iB.w, hz = rc.y + position.y * rc.w;
         vec3 mid = iA.xyz + vec3(0.0, 0.0, 1.0);
         // Pixels per yard on a 720-line picture.
         float depth = max(-(viewMatrix * vec4(mid, 1.0)).z, 0.1);
         float far = smoothstep(0.0, 1.0, 1.0 - clamp((projectionMatrix[1][1] * 360.0 / depth - 8.0) / 26.0, 0.0, 1.0));
         float lift = empty ? 0.0 : smoothstep(0.4, 1.4, hz);
-        float bob = fig >= ${CHEER[0]} ? abs(sin(uTime * (5.0 + seed * 3.0) + seed * 50.0)) * 0.13 * lift : 0.0;
+        float bob = abs(sin(uTime * (5.0 + seed * 3.0) + seed * 50.0)) * 0.13 * lift * kd.y;
         float sway = sin(uTime * (0.6 + seed * 0.8) + seed * 30.0) * 0.025 * lift * (1.0 - far);
         // Lean back a little for a camera high above.
         float lean = clamp((d3.z / max(length(d3.xy), 1.0) - 0.14) * 0.5, 0.0, 0.4);
@@ -182,13 +219,14 @@ function build(light, seats, theme, density, data) {
         float shade = gxBaked(mid + vec3(0.0, 0.0, 0.3), vec3(0.0));
         vL = vec3(dot(uSunDir, right) * flip, uSunDir.z, dot(uSunDir, toCam));
         vec3 avg = iG.rgb * iG.rgb;
-        float calm = far * 0.55;
+        float calm = far * 0.42;
         vS = vec4(mix(iS.rgb * iS.rgb, avg, calm), far);
         vP = vec4(mix(iP.rgb * iP.rgb, vec3(0.06, 0.065, 0.08), calm), iS.a);
         vK = mix(iK.rgb * iK.rgb, mix(vec3(0.34, 0.2, 0.13), avg, 0.35), calm);
-        vec3 r = mix(iR.rgb, iH.rgb, HAT[fig]);
+        vec3 r = mix(iR.rgb, iH.rgb, kd.x);
         vR = mix(r * r, avg * 0.7, calm);
-        vF = vec4(shade, hz, far, 0.0);
+        vec3 t3 = vec3(iP.a, iK.a, iR.a); vT = mix(t3 * t3, avg, clamp(calm * 1.3, 0.0, 1.0));
+        vF = vec4(shade, hz, far, iG.a);
         vW = p;
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`,
@@ -212,14 +250,15 @@ function build(light, seats, theme, density, data) {
         float alpha = clamp((cov - 0.45) / edge + 0.5, 0.0, 1.0);
         if (alpha < 0.04) discard;
         vec3 m = textureLod(tAtlas, u + vec2(0.0, 0.5), ml).rgb;
-        float top = a.g;
-        float sum = top + m.r + m.g + m.b, k = 1.0 / max(sum, 1.0);
-        vec3 alb = (vS.rgb * top + vP.rgb * m.r + vR * m.g + uSeat * m.b) * k + vK * max(0.0, 1.0 - sum);
-        vec2 nxy = (textureLod(tNor, vC, max(lod - 1.0, 0.0)).rg * 2.0 - 1.0) * (1.0 - far * 0.6);
+        vec3 nm = textureLod(tNor, vC, min(max(ml - 1.0, 0.0), 2.5)).rgb;
+        float top = a.g, trim = smoothstep(0.08, 0.92, nm.b);
+        float sum = top + m.r + m.g + m.b + trim, k = 1.0 / max(sum, 1.0);
+        vec3 alb = (vS.rgb * top + vP.rgb * m.r + vR * m.g + uSeat * m.b + vT * trim) * k + vK * max(0.0, 1.0 - sum);
+        vec2 nxy = (nm.rg * 2.0 - 1.0) * (1.0 - far * 0.6);
         vec3 n = vec3(nxy, sqrt(max(0.02, 1.0 - dot(nxy, nxy))));
         n = normalize(n);
         // The same falloff down every row.
-        float low = mix(0.35, 1.0, smoothstep(0.1, 1.35, vF.y));
+        float low = mix(0.35 + 0.25 * vF.w, 1.0, smoothstep(0.1, 1.35, vF.y));
         float ao = mix(a.r / 0.85, 0.72, far * 0.7);
         ao = min(ao, 1.15) * low;
         float nl = clamp(dot(n, vL) * 0.8 + 0.2, 0.0, 1.0);

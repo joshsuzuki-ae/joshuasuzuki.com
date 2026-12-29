@@ -5,7 +5,7 @@ import { THREE, FIELD_WIDTH, CENTER_X, BAKED_SHADOW, createBuilder, dice, lin, m
 import { sidelinePeople, BENCHES, chainSpots } from "../../js/gameday/sideline.js";
 import { createKit } from "./sideline-kit.js";
 import * as prop from "./sideline-props.js";
-import { loadSidelineAssets, peopleGeometry, peopleMaterial } from "./sideline-people.js";
+import { loadSidelineAssets, createPeople } from "./sideline-people.js";
 
 export { loadSidelineAssets };
 
@@ -70,7 +70,7 @@ function equipment(K, theme, snap, rnd) {
     for (const b of BENCHES) {
       place(b.off, b.y, () => {
         prop.bench(K, b.long, c1, c2);
-        for (const y of [-2.9, 0.1, 2.7]) if (rnd() < 0.75) K.at(-0.36, y + jit(0.6), 1.045, 0, () => prop.drape(K, rnd() < 0.7 ? MAT.white : c2, 0.38, 0.32 + rnd() * 0.15, 0.3, 0.07), -0.1);
+        for (const y of [-2.9, 2.7]) if (rnd() < 0.75) K.at(-0.36, y + jit(0.6), 1.045, 0, () => prop.drape(K, rnd() < 0.7 ? MAT.white : c2, 0.3, 0.26 + rnd() * 0.14, 0.25, 0.06), -0.1);
         K.at(0, b.long / 2 - 0.5, 0.52, 0.1, () => prop.foldedTowels(K, MAT.white, 3));
         if (b === BENCHES[1]) K.at(0.75, -b.long / 2 + 0.3, 0, jit(0.6), () => prop.bottleCarrier(K, MAT.orange));
       });
@@ -114,16 +114,18 @@ function equipment(K, theme, snap, rnd) {
 
 const SKINS = ["#6e4530", "#5a3826", "#83553a", "#a87554", "#cf9c7c", "#7a4e36", "#e0b294", "#4c3022"].map((c) => lin(c));
 const HAIR = ["#16110e", "#1d1611", "#2a1e16", "#3d2c20"].map((c) => lin(c));
-const PLAY = { easy: ["p_stand", "p_stand2", "p_front"], hips: ["p_hips"], crossed: ["p_cross", "p_hips"], knees: ["p_knees"], kneel: ["p_front"] };
+const PLAY = { easy: ["p_stand", "p_stand2", "p_front"], hips: ["p_hips"], crossed: ["p_cross", "p_cross2"], knees: ["p_knees"], kneel: ["p_kneel"] };
 const COACH = { crossed: "c_cross", sheet: "c_sheet", headset: "c_headset", point: "c_point", hips: "c_hips" };
 
+const luma = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
 function uniform(u, team) {
   const L = (h, f) => paint(h || f);
-  const jersey = L(u.jersey, team.primary);
+  const jersey = L(u.jersey, team.primary), pants = L(u.pants, "#cccccc"), stripe = L(u.stripe, u.jersey);
   return {
-    top: jersey, pants: L(u.pants, "#cccccc"),
-    socks: L(u.socks, team.primary), sleeve: mix3(jersey, [0.03, 0.03, 0.035], 0.6), glove: [0.09, 0.09, 0.095], shoes: [0.02, 0.02, 0.025],
-    helmet: L(u.helmet, u.jersey), stripe: L(u.stripe, u.jersey), mask: L(u.mask, u.jersey),
+    top: jersey, pants, trim: L(u.number || u.trim, u.pants), top3: L(u.outline || u.trim, u.jersey),
+    ptrim: Math.abs(luma(pants) - luma(jersey)) < 0.1 ? L(team.primary) : jersey,
+    socks: L(u.socks, team.primary), sleeve: L(u.socks, team.primary), glove: [0.025, 0.025, 0.03], shoes: [0.025, 0.026, 0.03],
+    helmet: L(u.helmet, u.jersey), stripe, helmet2: u.trim ? L(u.trim) : stripe, mask: L(u.mask, u.jersey),
   };
 }
 
@@ -136,8 +138,8 @@ function cast(theme, snap, rnd) {
     const { x, y, facing } = it.p, side = x < CENTER_X ? -1 : 1, st = it.pose.stance;
     if (it.role === "coach") {
       const top = paint(it.uni.jersey), i = list.length;
-      person(COACH[st] || "c_cross", x, y, facing, { top: i % 3 === 2 ? [0.05, 0.052, 0.058] : top, trim: [0.06, 0.06, 0.07], pants: paint(it.uni.pants), hat: paint(it.uni.cap || it.uni.jersey), shoes: pick([[0.03, 0.03, 0.03], [0.12, 0.12, 0.12]]) });
-    } else if (it.role === "chains") person(st === "stickRight" ? "k_r" : "k_l", x, y, facing, { top: [0.7, 0.3, 0.02], top2: [0.02, 0.02, 0.022], pants: [0.03, 0.03, 0.033], hat: [0.02, 0.02, 0.02], shoes: [0.02, 0.02, 0.02] }, 1);
+      person(st === "hips" && i % 2 ? "c_clip" : COACH[st] || "c_cross", x, y, facing, { top: i % 3 === 2 ? [0.05, 0.052, 0.058] : top, trim: [0.06, 0.06, 0.07], top2: [0.16, 0.16, 0.17], pants: paint(it.uni.pants), hat: paint(it.uni.cap || it.uni.jersey), shoes: pick([[0.03, 0.03, 0.03], [0.12, 0.12, 0.12]]) });
+    } else if (it.role === "chains") person(st === "stickRight" ? "k_r" : "k_l", x, y, facing, { top: [0.6, 0.6, 0.6], top2: [0.02, 0.02, 0.022], pants: [0.03, 0.03, 0.033], hat: [0.02, 0.02, 0.02], shoes: [0.02, 0.02, 0.02] }, 1);
     else if (it.role === "seated") person(it.head ? pick(["p_sit", "p_sit3"]) : "p_sit2", X(side, 9.0), y, facing, U[side]);
     else person(it.head && st !== "knees" && st !== "kneel" ? pick(["p_bare", "p_bare2", "p_bare3"]) : pick(PLAY[st] || PLAY.easy), x, y, facing, U[side]);
   }
@@ -145,14 +147,19 @@ function cast(theme, snap, rnd) {
   const watch = (x, y) => Math.atan2((snap.los - y) * 0.5, CENTER_X - x) + (rnd() - 0.5) * 0.4;
   for (const side of [-1, 1]) {
     const t = side < 0 ? theme.home : theme.away;
-    for (let tries = 0; tries < 40; tries++) {
-      const x = X(side, 6 + rnd() * 1.9), y = 36 + rnd() * 30;
-      if (!free(x, y, 1.3)) continue;
-      person(pick(["p_stand", "p_stand2", "p_hips", "p_cross", "p_bare"]), x, y, watch(x, y), U[side]); break;
+    // More of the squad than the game places, in loose clumps.
+    for (let tries = 0, put = 0; tries < 200 && put < 10; tries++) {
+      const x = X(side, 5.2 + rnd() * 2.8), y = 33 + rnd() * 34;
+      if (!free(x, y, 1.15)) continue;
+      put++;
+      person(pick(["p_stand", "p_stand2", "p_front", "p_hips", "p_cross", "p_cross2", "p_bare", "p_bare2", "p_bare3", "p_knees"]), x, y, watch(x, y), U[side]);
     }
-    const kit = { top: pick([[0.12, 0.125, 0.13], [0.04, 0.042, 0.048], paint(t.primary, 0.6)]), pants: [0.035, 0.037, 0.042], hat: paint(t.primary), shoes: [0.03, 0.03, 0.03] };
-    person("s_cross", X(side, 10.6), 29.6 + 0.6, watch(X(side, 10.6), 30), kit);
-    person("s_front", X(side, 10.9), 45.2, watch(X(side, 10.9), 45), kit);
+    for (const b of BENCHES) for (let k = 0; k < 6; k++) {
+      const y = b.y - 2.8 + k * 1.1 + (rnd() - 0.5) * 0.2;
+      if (rnd() < 0.45 && free(X(side, 9), y, 1.05)) person(pick(["p_sit", "p_sit2", "p_sit3"]), X(side, 9.0), y, toField(side) + (rnd() - 0.5) * 0.5, U[side]);
+    }
+    const kit = { top: pick([[0.12, 0.125, 0.13], [0.04, 0.042, 0.048], paint(t.primary, 0.6)]), pants: [0.035, 0.037, 0.042], hat: paint(t.primary), shoes: [0.03, 0.03, 0.03], sleeve: [0.7, 0.25, 0.02] };
+    for (const [fig, o, y] of [["s_cross", 10.6, 30.2], ["s_front", 10.4, 45.6], ["s_bottle", 8.4, 57], ["s_cross", 10.8, 54.6], ["s_front", 10.2, 73]]) person(fig, X(side, o), y, watch(X(side, o), y), kit);
     for (const y of CAMS) {
       const aim = Math.atan2(snap.los + 8 - y, CENTER_X - X(side, 8));
       person("f_oper", X(side, 8) - Math.cos(aim) * 0.75, y - Math.sin(aim) * 0.75, aim, { top: paint("#59606a"), top2: [0.03, 0.03, 0.035], pants: paint("#6d6552"), hat: [0.03, 0.03, 0.03], shoes: [0.02, 0.02, 0.02] }, 1);
@@ -167,7 +174,7 @@ function cast(theme, snap, rnd) {
   }
   // Photographers behind the end line and outside the team areas.
   const vests = ["#b5a03a", "#3c6a47", "#2f4c7a", "#a84a30"].map((c) => paint(c));
-  const shooter = (x, y, fig) => person(fig || pick(["f_kneel", "f_kneel", "f_kneel2"]), x, y, Math.atan2(snap.los + 5 - y, (snap.ballX ?? CENTER_X) - x),
+  const shooter = (x, y, fig) => person(fig || pick(["f_kneel", "f_kneel3", "f_kneel2"]), x, y, Math.atan2(snap.los + 5 - y, (snap.ballX ?? CENTER_X) - x),
     { top: pick(vests), top2: pick([[0.04, 0.04, 0.045], [0.1, 0.11, 0.13], [0.2, 0.2, 0.2]]), pants: pick([[0.04, 0.05, 0.08], [0.03, 0.03, 0.033], paint("#7b705a")]), hat: pick([[0.03, 0.03, 0.03], [0.25, 0.22, 0.17]]), shoes: [0.03, 0.03, 0.03] }, 1);
   for (let k = 0; k < 9; k++) { const x = 8 + k * 4.6 + rnd() * 1.2; if (Math.abs(x - CENTER_X) > 3.5) shooter(x, 113.5 + rnd() * 2, k === 7 ? "f_stand" : k === 2 ? "f_wait" : null); }
   for (const [side, y] of [[-1, 18.5], [-1, 83], [-1, 89.5], [1, 82.5]]) shooter(X(side, 5 + rnd()), y + rnd());
@@ -177,18 +184,16 @@ function cast(theme, snap, rnd) {
 export function createSideline({ light, theme, snap, material, data }) {
   const rnd = dice(41), group = new THREE.Group();
   const add = (mesh) => { mesh.layers.enable(BAKED_SHADOW); mesh.receiveShadow = true; group.add(mesh); return mesh; };
-  add(new THREE.Mesh(fixedParts(theme, snap), material));
   const K = createKit();
   equipment(K, theme, snap, rnd);
-  add(new THREE.Mesh(K.geometry(), material));
+  const fixed = fixedParts(theme, snap), props = K.geometry();
+  add(new THREE.Mesh(fixed, material));
+  add(new THREE.Mesh(props, material));
+  const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  // About 120k triangles in view for the whole sideline.
+  const budget = Math.round(118000 - tris(fixed) - tris(props));
   const list = cast(theme, snap, rnd);
-  const people = (d) => {
-    const mat = peopleMaterial(light);
-    // In a few blocks, so those out of view are not drawn.
-    const blocks = new Map();
-    for (const p of list) { const key = p.y > 105 ? "end" : `${p.x < CENTER_X}${Math.floor(p.y / 25)}`; if (!blocks.has(key)) blocks.set(key, []); blocks.get(key).push(p); }
-    for (const b of blocks.values()) add(new THREE.Mesh(peopleGeometry(d, b), mat));
-  };
+  const people = (d) => add(createPeople(d, list, light, budget));
   // Without preloaded `data` the people arrive after shadows are baked.
   if (data) people(data);
   else loadSidelineAssets().then(people, (e) => console.error(e));
