@@ -1,6 +1,7 @@
 // The ball going into and out of hands: the snap's path, the catch that
 // carries its speed into the grip, and the turn between two attitudes.
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, swing, angleAbout, angleBetween, endToward, cross, flipped, blendPose } from "./flight.js";
+import { restHeight } from "./loose.js";
 
 const TAU = Math.PI * 2;
 
@@ -138,6 +139,22 @@ export function snapVel(from, to, k, T, under = false) {
   return d.map((x) => x / (2 * e * T));
 }
 
+// A long snap seen through the quarterback's own eyes. It comes straight
+// back at the middle of his chest, high enough to stay in the picture,
+// and only turns into the hands over the last stretch. `chest`: that spot.
+export function eyesSnapPoint(from, chest, to, k, T, g = 10.73) {
+  const u = clamp(k), end = mix(chest, to, smooth((u - 0.6) / 0.4));
+  const p = mix(from, end, u);
+  // Leaves the ground quickly and flattens out on the way in.
+  p[2] = from[2] + (end[2] - from[2]) * (u * (1.5 - 0.5 * u)) + 0.5 * g * T * T * u * (1 - u) * 0.6;
+  return p;
+}
+export function eyesSnapVel(from, chest, to, k, T, g = 10.73) {
+  const e = 0.02, a = clamp(k - e, 0, 1 - 2 * e);
+  const d = sub(eyesSnapPoint(from, chest, to, a + 2 * e, T, g), eyesSnapPoint(from, chest, to, a, T, g));
+  return d.map((x) => x / (2 * e * T));
+}
+
 // Follows a moving target for a flight that must end on it: loosely at
 // first, so a swinging hand does not bend the path, exactly at the end.
 export function createAim() {
@@ -157,11 +174,49 @@ export function createAim() {
   };
 }
 
+// A ball stripped loose. It is knocked out of the hand, drops to the turf
+// just beyond where the man who recovers it comes down, hops once and is
+// gathered in. Laid out about his hand, so it never has far to come back.
+// from: where it was knocked loose. dir: level direction it goes.
+// at(t, hand, size, scale) -> { at, pose, share, landed }; `share` runs to
+// 1 as it is gathered back in. Call it in order of time.
+export const STRIP = 0.85;
+export function createStrip(from, dir, pose0, hand0, g = 10.73) {
+  const off = sub(from, hand0), drop = 0.4, hop = 0.26;
+  let lead = [from[0], from[1]], was = 0;
+  const across = unit(cross(dir, [0, 0, 1]), [1, 0, 0]);
+  return {
+    at(t, hand, size, scale = 1) {
+      const out = 0.45 * scale * (1 - Math.exp(-t / 0.1));
+      const spin = 13 * (t < drop ? t : drop + 0.15 * (1 - Math.exp(-(t - drop) * 5)));
+      const nose = turn(pose0.nose, across, spin), lace = turn(pose0.lace, across, spin);
+      const floor = restHeight(nose, size);
+      const carryOn = 1 - smooth(t / drop);
+      let z;
+      if (t < drop) {
+        const u = t / drop;
+        z = from[2] + (floor - from[2]) * u * u + 0.5 * g * drop * drop * u * (1 - u) * 0.9;
+      } else {
+        const u = clamp((t - drop) / hop);
+        z = floor + 0.5 * g * hop * hop * u * (1 - u);
+      }
+      const share = smooth((t - 0.45) / (STRIP - 0.45));
+      // Smoothed, so a jerking hand does not jerk the loose ball.
+      const goal = [hand[0] + off[0] * carryOn + dir[0] * out, hand[1] + off[1] * carryOn + dir[1] * out];
+      const f = 1 - Math.exp(-Math.max(0, t - was) * 18);
+      was = Math.max(was, t);
+      lead = [lead[0] + (goal[0] - lead[0]) * f, lead[1] + (goal[1] - lead[1]) * f];
+      const p = [lead[0], lead[1], z];
+      return { at: mix(p, hand, share), pose: { nose, lace }, share, landed: t >= drop };
+    },
+  };
+}
+
 // ---------------------------------------------------------------- sizing
 
 // Share (0..1) of the way from held size to flying size, `t` seconds into
 // a flight of `span` seconds. It comes back down before it is caught.
-export function growShare(t, span, { up = 0.3, down = 0.22 } = {}) {
+export function growShare(t, span, { up = 0.3, down = 0.18 } = {}) {
   const a = Math.min(up, span * 0.5), b = Math.min(down, span * 0.5);
   // A very short throw never has time to grow all the way.
   return smooth(t / a) * smooth((span - t) / b) * smooth(span / 0.5);
@@ -170,10 +225,16 @@ export function growShare(t, span, { up = 0.3, down = 0.22 } = {}) {
 // Drawn length of a ball thrown from the viewer's own hand, `away` yards
 // off. It grows as it recedes, slower than distance takes it away, so on
 // screen it shrinks steadily and never swells.
-export function eyesSize(held, full, away, near = 0.4, far = 16) {
+export function eyesSize(held, full, away, near = 1.2, rate = 0.95) {
   if (full <= held) return held;
-  const u = clamp(Math.log(Math.max(away, near) / near) / Math.log(far / near));
-  return held * Math.pow(full / held, 0.75 * u + 0.25 * u * u * (3 - 2 * u));
+  const top = Math.log(full / held), x = rate * Math.log(Math.max(away, near) / near);
+  const e = Math.min(0.3, top * 0.3), k = Math.min(0.35, top * 0.35);
+  let y = x < 2 * e ? (x * x) / (4 * e) : x - e;
+  if (y > top - k) {
+    const t = (y - (top - k)) / (2 * k);
+    y = t >= 1 ? top : top - k + 2 * k * (t - (t * t) / 2);
+  }
+  return held * Math.exp(y);
 }
 
 // Length that keeps a far ball readable: past the distance where `size`
@@ -196,6 +257,13 @@ export function reachBend(gap, most = 0.6) {
   if (L < 1e-6) return [0, 0, 0];
   const k = ((most * Math.tanh(L / most)) / L) * (1 - smooth((L - most * 1.3) / most));
   return [gap[0] * k, gap[1] * k, gap[2] * k];
+}
+// How much of the bend goes to a defender contesting the catch, from how
+// far (yards) he and the receiver will be from where the ball comes down.
+// Whoever is nearer gets more of it; nobody gets all of it while both are
+// there, so the flight gives nothing away.
+export function contestShare(mine, his) {
+  return smooth((mine - his + 0.5) / 1.0) * 0.85 * (1 - smooth((his - 0.8) / 0.6));
 }
 // Share of that bend `left` seconds before arrival, over `over` seconds.
 export const bendShare = (left, over) => { const u = clamp(1 - left / over); return u * u * (1.5 - 0.5 * u); };

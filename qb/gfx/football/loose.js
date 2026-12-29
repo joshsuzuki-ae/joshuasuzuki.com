@@ -22,12 +22,11 @@ export function restHeight(nose, size) {
 // speed. spin: turns a second end over end. hold: seconds it rides in the
 // hands before it squirts free. carry: share of its fall it keeps.
 export const KNOCKS = {
-  dropped: { keep: [0.08, 0.16], pop: [0.4, 2.0], side: [0.5, 1.4], spin: [1.3, 2.1], hold: 0.07, carry: 0 },
+  dropped: { keep: [0.06, 0.12], pop: [0.6, 2.2], side: [0.5, 1.4], spin: [1.3, 2.1], hold: 0.06, carry: 0 },
   "broken up": { keep: [0.12, 0.26], pop: [-1.8, 1.2], side: [1.8, 3.2], spin: [2.4, 3.2], hold: 0, carry: 0.1 },
   contested: { keep: [0.1, 0.2], pop: [2.0, 3.4], side: [1.0, 2.2], spin: [1.8, 2.8], hold: 0.03, carry: 0 },
   tipped: { keep: [0.22, 0.32], pop: [3.0, 4.2], side: [1.0, 2.2], spin: [2.0, 3.0], hold: 0, carry: 0.05 },
-  "batted at the line": { keep: [-0.06, 0.14], pop: [2.8, 4.2], side: [1.6, 2.8], spin: [2.4, 3.2], hold: 0, carry: 0 },
-  fumble: { keep: [1, 1], pop: [2.0, 2.8], side: [0.2, 0.6], spin: [1.8, 2.6], hold: 0, carry: 0 },
+  "batted at the line": { keep: [-0.06, 0.12], pop: [2.8, 4.2], side: [1.2, 2.2], spin: [2.4, 3.2], hold: 0, carry: 0 },
   spike: { keep: [1, 1], pop: [-9, -9], side: [0, 0.3], spin: [2.5, 3], hold: 0, carry: 0, kick: 4.6 },
 };
 export const isKnock = (why) => Object.hasOwn(KNOCKS, why || "");
@@ -66,10 +65,10 @@ export function looseRun({ at, vel, why = "", from = null, rate = 0, size = 0.31
     const reach = (q) => Math.hypot(q.rest[0] - toward[0], q.rest[1] - toward[1]);
     const want = Math.max(0, (toward[0] - at[0]) * dir[0] + (toward[1] - at[1]) * dir[1]);
     let ka = 1, ks = 1;
-    for (let i = 0; i < 6 && reach(run) > slack; i++) {
+    for (let i = 0; i < 4 && reach(run) > slack; i++) {
       const went = (run.rest[0] - at[0]) * dir[0] + (run.rest[1] - at[1]) * dir[1];
       const goal = clamp(went, want - slack * 0.3, want + slack * 0.3);
-      if (Math.abs(went) > 0.05) ka = clamp(ka * Math.pow(clamp(goal / went, 0.3, 2.5), K ? 1 : 1.6), 0.15, 4);
+      if (Math.abs(went) > 0.05) ka = clamp(ka * Math.pow(clamp(goal / went, 0.3, 2.5), K ? 1 : 1.6), 0.15, K ? 1.4 : 4);
       ks *= 0.7;
       run = simulate(args, ka, ks);
     }
@@ -99,7 +98,7 @@ function simulate({ at, vel, dir, plan, p0, rate, size, seed, g, K, bounds, hang
     const f = plan.keep * ka, s = plan.side * ks;
     let up = plan.pop + clamp(vel[2], -8, 8) * K.carry;
     // Down again soon enough that a bounce is seen before play moves on.
-    if (hang > 0) up = Math.min(up, Math.max(0.5, (0.5 * g * hang * hang - p[2]) / hang));
+    if (hang > 0) up = Math.min(up, Math.max(Math.min(2.2, plan.pop), (0.5 * g * hang * hang - p[2]) / hang));
     v = [vel[0] * f + right[0] * s, vel[1] * f + right[1] * s, up];
     setTumble(dir, plan.spin * (plan.pop > 1.5 && r() < 0.5 ? -1 : 1), plan.lean, 0.35);
   };
@@ -114,7 +113,7 @@ function simulate({ at, vel, dir, plan, p0, rate, size, seed, g, K, bounds, hang
     if (K && !loose) {
       // Riding in the hands for an instant, losing its pace.
       const k = Math.exp(-dt * 45);
-      v = [v[0] * k, v[1] * k, v[2] * k];
+      v = [v[0] * k, v[1] * k, Math.max(0, v[2]) * k];
       w = w.map((x) => x * Math.exp(-dt * 25));
       if (t + dt >= plan.hold) { p = along(p, v, dt); free(); freed = t + dt; continue; }
     }

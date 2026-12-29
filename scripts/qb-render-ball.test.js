@@ -22,11 +22,13 @@ async function mods() {
 
 // A small staged play: a quarterback, a receiver and the frames the
 // animation core would hand the ball.
-function rig({ eyes = false, under = false, handsOff = [0.3, 0, 0.1], reach = true, ballScale = 1.1, cam = null } = {}) {
+function rig({ eyes = false, under = false, handsOff = [0.3, 0, 0.1], reach = true, ballScale = 1.1, cam = null, rival = null } = {}) {
   const { f, B, h } = M;
   const qb = { id: "o_QB", side: "O", x: 26, y: under ? 29 : 25, vx: 0, vy: 0, facing: Math.PI / 2 };
   const wr = { id: "o_X", side: "O", x: 32, y: 45, vx: 0, vy: 0, facing: -Math.PI / 2, routeKey: "slant" };
   const s = { phase: "presnap", t: 3, los: 30, ballX: 26, formation: under ? "iPro" : "gunTrips", qb, offense: [qb, wr], defense: [], byId: { o_QB: qb, o_X: wr }, ball: { state: "held", x: 26, y: 30, z: 0.1 }, carrier: null, result: null, throwInfo: null };
+  const cb = rival && { id: "d_CB", side: "D", x: 32, y: 45.1, vx: 0, vy: 0, facing: 0 };
+  if (cb) { s.defense.push(cb); s.byId.d_CB = cb; }
   const motion = B.createBallMotion({ eyesBall: 0.78 });
   const at = cam || (eyes ? [qb.x, qb.y + 0.2, 1.8] : [10, 20, 6]);
   const fwd = eyes ? [0, 1, -0.1] : f.unit(f.sub([28, 35, 1], at));
@@ -52,10 +54,11 @@ function rig({ eyes = false, under = false, handsOff = [0.3, 0, 0.1], reach = tr
     const rb = body(wr, rc, reach ? "catch" : "run");
     if (!reach) rb.hands = [[rc[0] - 0.5, rc[1], rc[2]], [rc[0] + 0.5, rc[1], rc[2]]];
     info.set(wr.id, rb);
+    if (cb) info.set(cb.id, body(cb, end.map((v, i) => v + rival[i]), "run"));
     for (const id of R.hide) info.delete(id);
     const holder = s.carrier ? s.byId[s.carrier] : qb;
     const frame = { state: s, scale: 1, ballScale, eyes: eyes ? qb.id : undefined };
-    const d = { play: s, ctx: { deadFor: R.deadFor, replay: false, huddle: false, ...R.ctx }, info, holder, lead: 0, dt: R.cut ? 0 : dt, cut: R.cut, rewound: false, tape: R.tape, shift: dt, loose: s.phase === "dead", list: [qb, wr].map((p) => ({ p, x: p.x, y: p.y })), men: [], ...o };
+    const d = { play: s, ctx: { deadFor: R.deadFor, replay: false, huddle: false, ...R.ctx }, info, holder, lead: 0, dt: R.cut ? 0 : dt, cut: R.cut, rewound: false, tape: R.tape, shift: dt, loose: s.phase === "dead", list: (cb ? [qb, wr, cb] : [qb, wr]).map((p) => ({ p, x: p.x, y: p.y })), men: [], ...o };
     R.cut = false;
     const out = motion.step(frame, d, view);
     if (out) {
@@ -149,6 +152,11 @@ test("size and bend helpers stay within bounds", async () => {
   assert.equal(h.growShare(0, 1.5), 0);
   assert.equal(h.growShare(0.7, 1.5), 1);
   assert.equal(h.growShare(1.5, 1.5), 0);
+  assert.ok(h.contestShare(0.2, 1) < 0.1 && h.contestShare(1, 0.2) > 0.7 && h.contestShare(3, 1.4) === 0);
+  const [from, chest, to] = [[0, 5, 0.15], [0, 0.5, 1.4], [-0.45, 0.3, 1.4]];
+  assert.ok(dist(h.eyesSnapPoint(from, chest, to, 0, 0.3), from) < 1e-9);
+  assert.equal(h.eyesSnapPoint(from, chest, to, 0.5, 0.3)[0], 0, "straight back at first");
+  assert.ok(dist(h.eyesSnapPoint(from, chest, to, 1, 0.3), to) < 1e-9);
 });
 
 test("loose balls bounce, come to rest on the turf and repeat exactly", async () => {
@@ -217,7 +225,7 @@ test("under center with the quarterback hidden the snap leaves through the botto
 test("a throw waits in the hand, flies its arc and settles into the catch", async () => {
   const { f, motion } = await mods();
   for (const eyes of [false, true]) {
-    const R = rig({ eyes });
+    const R = rig({ eyes, cam: eyes ? null : [27, 41, 3] });
     R.snap(); R.run(0.8);
     const b = R.throw(1.2), lag = motion.releaseLag(b);
     let o = R.step();
@@ -250,27 +258,31 @@ test("a throw waits in the hand, flies its arc and settles into the catch", asyn
 
 test("the flight bends toward reaching hands whatever the outcome", async () => {
   await mods();
-  const last = (o, after) => {
+  const last = (o, after, what = "at") => {
     const R = rig(o);
     R.snap(); R.run(0.6);
     const b = R.throw(1.2);
     let out;
     while (R.s.t - b.releaseT < b.T - 1e-9) out = R.step();
     after(R); R.step();
-    return out.at;
+    return out[what];
   };
   const off = [0.4, 0, 0];
   const caught = last({ handsOff: off }, (R) => R.catch()), dropped = last({ handsOff: off }, (R) => R.miss("dropped"));
   assert.deepEqual(caught, dropped);
   assert.ok(caught[0] > 32.25);
   assert.ok(Math.abs(last({ handsOff: off, reach: false }, (R) => R.catch())[0] - 32) < 1e-6);
-  const R = rig({ handsOff: off });
+  const shared = last({ handsOff: off, rival: [-0.4, 0, 0] }, (R) => R.catch());
+  assert.ok(Math.abs(shared[0] - 32) < 0.15, `between two men going for it: ${shared[0]}`);
+  const R = rig({ handsOff: off, rival: [-0.4, 0, 0] });
   R.ctx.unseen = () => true;
   R.snap(); R.run(0.6);
   const b = R.throw(1.2);
   let out;
   while (R.s.t - b.releaseT < b.T - 1e-9) out = R.step();
-  assert.ok(Math.abs(out.at[0] - 32) < 1e-6, "never toward a man out of sight");
+  assert.deepEqual(out.at, caught, "a defender out of sight changes nothing");
+  // From far off it keeps more of its size into the hands.
+  assert.ok(last({ cam: [0, -20, 20] }, (R) => R.catch(), "size") > 0.31 * 1.1 * 0.85);
   // With nobody near where it comes down it stays at flying size.
   const W = rig();
   W.snap(); W.run(0.6);
@@ -309,7 +321,7 @@ test("a stripped ball pops free and comes back; hidden balls stay hidden", async
   R.s.phase = "dead"; R.s.result = { kind: "sack", fumble: true, by: "o_X" };
   assert.equal(R.step().stage, "fumble");
   const mid = R.run(0.4);
-  assert.ok(dist(mid.at, R.qbHand()) > 0.3);
+  assert.ok(mid.stage === "fumble" && dist(mid.at, R.qbHand()) > 0.3 && mid.at[2] < 0.2);
   assert.ok(dist(R.run(1).at, R.qbHand()) < 1e-9);
 
   const E = rig({ eyes: true });
