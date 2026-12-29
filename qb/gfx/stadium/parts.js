@@ -10,7 +10,9 @@ export { grey, scale, tame, blend, dye } from "./dye.js";
 
 export const SCREEN = { d: 36, z: 38, w: 40, h: 20 };
 const DEG = Math.PI / 180;
-export const BANK_DIRS = [[212, 42], [-32, 44], [-146, 46], [34, 46]].map(([yaw, elev]) => ({ yaw: yaw * DEG, elev: elev * DEG }));
+// One bank over each corner. weather/looks.js lists the third at -146°,
+// beside the first; the fixture stands in the corner left empty.
+export const BANK_DIRS = [[212, 42], [-32, 44], [146, 46], [34, 46]].map(([yaw, elev]) => ({ yaw: yaw * DEG, elev: elev * DEG }));
 // Where a bank's direction from midfield crosses depth d.
 export function bankAt(i, d) {
   const { yaw, elev } = BANK_DIRS[i], c = Math.cos(yaw), s = Math.sin(yaw);
@@ -406,6 +408,7 @@ export function createSite(pal, seed = 1) {
   // ---- Suites --------------------------------------------------------------------
   // Floors of glazed suites. Returns the top.
   function suites(t0, t1, d, z0, { floors = 2, fh = 4.2, step = 0, lip = 1.6, slab = P.concL, pier = P.steel, bay = 8.5, kind = 0, railStyle = 2, ceil = P.soffit, people = false, accent, edge = 0.6, pierW = 0.3, parapet = 0, lights = true } = {}) {
+    const part = t1 - t0 < PERIMETER - 0.1;
     for (let f = 0; f < floors; f++) {
       const last = f === floors - 1;
       const z = z0 + f * fh, gd = d + f * step, ld = gd - lip, zt = z + fh, zs = zt - edge, ztop = zt + (last ? parapet : 0);
@@ -420,7 +423,9 @@ export function createSite(pal, seed = 1) {
         const g = grow((b.a + b.b) / 2, gd), pw = pierW / g;
         arcGlass(b.a + pw, b.b - pw, gd, z, zs, kind);
         use(pier);
-        block(b.a, b.a + pw, gd - 0.5, gd, z, zs, { top: false }); block(b.b - pw, b.b, gd - 0.5, gd, z, zs, { top: false });
+        // End piers keep inside any wall that closes the run.
+        const e0 = part && b.a === t0 ? 0.15 / g : 0, e1 = part && b.b === t1 ? 0.15 / g : 0;
+        block(b.a + e0, b.a + pw + e0, gd - 0.5, gd, z, zs, { top: false }); block(b.b - pw - e1, b.b - e1, gd - 0.5, gd, z, zs, { top: false });
         if (lights && lip > 0.7) {
           B.use([1, 0.88, 0.7], K.glow, { glow: 1.5 });
           const q0 = mix(b.a, b.b, 0.3), q1 = mix(b.a, b.b, 0.7);
@@ -429,7 +434,7 @@ export function createSite(pal, seed = 1) {
         // A slim mullion mid-bay gives the glass some depth.
         if (b.w > 6 && kind === 0) { use(P.alu); const m = (b.a + b.b) / 2, e = 0.06 / g; block(m - e, m + e, gd - 0.2, gd, z, zs, { top: false }); }
       }
-      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (t1 - t0 < PERIMETER - 0.1) { use(slab); sideBox(e - (dir * 0.3) / grow(e - dir * 0.1, gd), dir, ld, gd + 0.01, zs, ztop); }
+      for (const [e, dir] of [[t0, -1], [t1, 1]]) if (part) { use(slab); sideBox(e - (dir * 0.3) / grow(e - dir * 0.1, gd), dir, ld, gd + 0.01, zs, ztop); }
     }
     return z0 + floors * fh;
   }
