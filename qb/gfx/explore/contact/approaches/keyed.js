@@ -17,7 +17,7 @@ const MORE = { tackle: [["receiver", "lineman"], ["quarterback", "receiver"], ["
 // Unpacks the takedowns and traces their ball paths.
 export function warmUp() {
   unpack();
-  for (const d of Object.values(LIB)) if (d.kind !== "block") for (const b of [d.builds, ...(d.also || []), ...(MORE[d.kind] || [])]) for (const m of [false, true]) ballPath(getClip(d.name, b, m), b[0]);
+  for (const d of Object.values(LIB)) for (const b of [d.builds, ...(d.also || []), ...(MORE[d.kind] || [])]) for (const m of [false, true]) ballPath(getClip(d.name, b, m), b[0]);
 }
 
 const DT = 1 / 60;

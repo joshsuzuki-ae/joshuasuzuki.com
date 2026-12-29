@@ -116,7 +116,7 @@ function drawCaps(poses) {
 }
 
 // ---- state
-const st = { scene: q.get("scene") || "tackle", approaches: (q.get("approach") || DEFAULT).split(","), angle: +(q.get("angle") ?? 200), elev: +(q.get("elev") ?? 12), dist: +(q.get("dist") || 0), t: 0, paused: false, speed: 1, caps: q.has("caps"), fixed: null, extra: q.get("move") ? JSON.stringify({ move: q.get("move") }) : "" };
+const st = { scene: q.get("scene") || "tackle", approaches: (q.get("approach") || DEFAULT).split(","), angle: +(q.get("angle") ?? 200), elev: +(q.get("elev") ?? 12), dist: +(q.get("dist") || 0), t: 0, paused: false, speed: 1, caps: q.has("caps"), fixed: null, extra: q.get("move") ? JSON.stringify({ move: q.get("move") }) : q.get("clip") ? JSON.stringify({ clip: q.get("clip") }) : "" };
 if (!stage.multi) st.approaches = st.approaches.slice(0, 1);
 const cache = new Map();
 function bake(scene, ap, i = 0) {

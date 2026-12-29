@@ -70,7 +70,6 @@ export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, 
       const k1 = (1 + om * t) * e, k2 = t * e, g = k1;
       const f = (x, v) => [x[0] * k1 + v[0] * k2, x[1] * k1 + v[1] * k2, x[2] * k1 + v[2] * k2];
       const lin = (x, v) => (v.stop ? madd(f(x, v), [X.toward[0], X.toward[1], 0], v.stop * k2 * Math.exp(-3.5 * w * t)) : f(x, v));
-      
       const C = locals(to), s1 = sock(to), T = out === to ? to.clone() : to;
       if (out.k !== T.k || out.build !== T.build) { out.k = T.k; out.build = T.build; out.mass = T.mass; }
       out.root = madd(T.root, X.root, g); out.root[2] = 0;
@@ -91,12 +90,9 @@ export function createInertia(dur = 0.35, { stiff = 5.5, maxV = 14, maxLin = 6, 
           if (E.foot) at[2] = Math.max(at[2], Math.min(E.low, T.p[c][2]));
           const q0 = out.q[c], kq = qm(qi(q0), out.q[kid]), a0 = out.q[L.a], b0 = out.q[L.b];
           const bq = right ? qm(qi(q0), out.q[B.socket_ball]) : null, bp = right ? sock(out) : null;
-          // In close quarters take the pole between the two poses' own and turn it gradually.
-          let pole = bend(out, L);
-          if (X.toward) {
-            const n = norm(sub(at, out.p[L.a])), want = norm(reject(mix(bend(T, L), E.bend, g), n), pole), was = E.pole && reject(E.pole, n);
-            pole = E.pole = was ? norm(add(was, clampLen(sub(want, was), 0.2)), want) : want;
-          }
+          // Take the pole between the two poses' own and turn it gradually.
+          const n = norm(sub(at, out.p[L.a])), want = norm(reject(mix(bend(T, L), E.bend, g), n), bend(out, L)), was = E.pole && reject(E.pole, n);
+          const pole = E.pole = was ? norm(add(was, clampLen(sub(want, was), 0.2)), want) : want;
           solveLimb(out, L, mix(out.p[c], at, keep), pole, 0.01);
           const on = keep;
           out.q[L.a] = slerp(a0, out.q[L.a], on); out.q[L.b] = slerp(b0, out.q[L.b], on);
