@@ -72,7 +72,7 @@ function pack(c, carrierOnly) {
   }
   return btoa(String.fromCharCode(...O.a));
 }
-const KEEP = ["name", "kind", "builds", "v", "from", "align", "momentum", "stretch", "reach", "close", "warp", "bias"];
+const KEEP = ["name", "family", "kind", "builds", "v", "from", "align", "momentum", "stretch", "reach", "close", "warp", "bias"];
 
 // Build pairs too different from the authored one to refit well get takes of their own.
 const ALSO = { tackle: [["receiver", "lineman"]] };
