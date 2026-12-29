@@ -80,7 +80,7 @@ function pose(s, t) {
   p.root.position.set(X + (tz * co - tx * si) * p.scale, Y + (tz * si + tx * co) * p.scale, 0);
   p.root.rotation.z = face;
   p.root.updateMatrixWorld(true);
-  const has = s.ball ?? (Boolean(c.ball) || /(_hold|_carry|^qb_set)$|^throw$/.test(c.name));
+  const has = Boolean(c.ball) || /(_hold|_carry|^qb_set)$|^throw$/.test(c.name);
   ball.visible = Boolean(has) && (c.release === undefined || time < c.release);
   p.socket.getWorldPosition(ball.position);
   p.socket.getWorldQuaternion(ball.quaternion);
