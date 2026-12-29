@@ -47,6 +47,8 @@ struct GxLight { vec3 color; vec3 direction; };
 GxLight t3_directionalLights[1];
 `;
 
+// Per-pixel, per-frame noise (gxEye.w counts frames).
+const NOISE = "float gxNoise() { vec2 p = floor(gl_FragCoord.xy) + 5.588238 * mod(gxEye.w, 64.0); return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }";
 const used = (L, src) => new Set([...L.uniforms.keys(), ...L.samplers.keys()].filter((n) => src.includes(n)));
 const join = (sec, keys) => keys.map((k) => sec[k] || "").filter(Boolean).join("\n");
 function assemble(L, { vDefs = "", fDefs = "", vPars = "", vPre = "", vPost = "", vEnd = "", fPars = "", frag, extraAttrs = [] }) {
@@ -62,7 +64,7 @@ function assemble(L, { vDefs = "", fDefs = "", vPars = "", vPre = "", vPost = ""
       CUSTOM_VERTEX_UPDATE_WORLDPOS: vPost, CUSTOM_VERTEX_MAIN_END: vEnd,
     },
     fragment: {
-      CUSTOM_FRAGMENT_DEFINITIONS: `${fDefs}\n${COMMON}\n${F.decl}\n${STRUCTS}\n${vary}\n${fPars}\n`,
+      CUSTOM_FRAGMENT_DEFINITIONS: `${fDefs}\n${COMMON}\n${F.decl}\n${NOISE}\n${STRUCTS}\n${vary}\n${fPars}\n`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: `${F.load}\nt3_directionalLights[0] = GxLight(gxKey.rgb, normalize(mat3(gxView) * gxToSun.xyz));`,
       ...frag,
     },
@@ -88,7 +90,7 @@ vCurrentPosition = gxClip; vPreviousPosition = previousViewProjection * worldPos
 #endif`,
       vEnd: fx.sky ? "gl_Position = vec4(gxClip.xy, gxClip.w * 0.99999, gxClip.w);" : "gl_Position = gxClip;",
       frag: {
-        CUSTOM_FRAGMENT_UPDATE_ALPHA: `{ ${rename(L.strip(f.body))} }\nsurfaceAlbedo = t3_gl_FragColor.rgb;\n${fx.msaa || !m.alphaToCoverage ? "alpha = t3_gl_FragColor.a;" : "if (t3_gl_FragColor.a < 0.5) discard; alpha = 1.0;"}`,
+        CUSTOM_FRAGMENT_UPDATE_ALPHA: `{ ${rename(L.strip(f.body))} }\nsurfaceAlbedo = t3_gl_FragColor.rgb;\n${fx.msaa || !m.alphaToCoverage ? "alpha = t3_gl_FragColor.a;" : `if (t3_gl_FragColor.a < ${fx.dither ? "clamp(gxNoise(), 0.05, 0.95)" : "0.5"}) discard; alpha = 1.0;`}`,
         ...(fx.sky ? {} : { CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = viewDirectionW;" }),
       },
     });
@@ -102,8 +104,8 @@ const STAGES = {
   rough: ["roughnessmap_fragment", "metalnessmap_fragment"],
   norm: ["normal_fragment_begin", "normal_fragment_maps", "clearcoat_normal_fragment_begin", "clearcoat_normal_fragment_maps", "emissivemap_fragment"],
   pre: ["lights_physical_fragment", "lights_fragment_begin", "lights_fragment_maps", "lights_fragment_end"],
-  post: ["aomap_fragment", "transmission_fragment"],
-  out: ["opaque_fragment", "tonemapping_fragment", "colorspace_fragment", "fog_fragment", "premultiplied_alpha_fragment", "dithering_fragment", "end"],
+  post: ["aomap_fragment"],
+  out: ["transmission_fragment", "opaque_fragment", "tonemapping_fragment", "colorspace_fragment", "fog_fragment", "premultiplied_alpha_fragment", "dithering_fragment", "end"],
 };
 const BODY = new Set(Object.values(STAGES).flat());
 const LIFTED = "vec3 t3_totalEmissiveRadiance, t3_normal, t3_nonPerturbedNormal, t3_vViewPosition, t3_geometryNormal, t3_geometryViewDir, t3_outgoingLight; float t3_roughnessFactor, t3_metalnessFactor; GxMat t3_material; GxRefl t3_reflectedLight;";
@@ -115,6 +117,7 @@ function surfaceProgram(G, fx) {
   return program(`M${JSON.stringify(s)}${G.sunScale}${G.direct}${JSON.stringify(fx)}`, () => {
     const L = layout();
     for (const k in s) s[k] = L.strip(s[k]);
+    if (fx.baked) s.fPars = s.fPars.replace(/float gxBaked[\s\S]*?return s \* 0\.25;\s*\}/, fx.baked);
     const uv = fx.map || fx.emisMap, lit = fx.kind !== "basic";
     const test = !fx.test ? "" : fx.a2c
       ? "t3_diffuseColor.a = smoothstep(gxSurf.z, gxSurf.z + fwidth(t3_diffuseColor.a), t3_diffuseColor.a); if (t3_diffuseColor.a == 0.0) discard;"
@@ -173,7 +176,7 @@ finalIrradiance = t3_reflectedLight.indirectDiffuse; finalRadianceScaled = t3_re
 finalDiffuse += t3_reflectedLight.indirectDiffuse + t3_reflectedLight.indirectSpecular;
 #endif`;
     } else frag.CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION = "finalEmissive = vec3(0.0);";
-    if (s.out) frag.CUSTOM_FRAGMENT_BEFORE_FOG = `t3_outgoingLight = finalColor.rgb;\n${s.out}\nfinalColor.rgb = t3_outgoingLight;`;
+    if (s.out) frag.CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR = `t3_outgoingLight = finalColor.rgb;\n${s.out}\nfinalColor.rgb = t3_outgoingLight;`;
     return assemble(L, {
       vDefs: "#ifdef INSTANCES\n#define USE_INSTANCING\n#define t3_instanceMatrix mat4(world0, world1, world2, world3)\n#endif\n#define t3_modelMatrix world",
       vPars: `${uv ? "attribute vec2 gxUvIn;\nvarying vec2 gxUv;\n" : ""}${s.vPars}`,
@@ -186,18 +189,18 @@ finalDiffuse += t3_reflectedLight.indirectDiffuse + t3_reflectedLight.indirectSp
   });
 }
 
-// ctx: { scene, textures, baked, shaded, isSky, pass, shared: { gxEye, gxView, gxKey, gxToSun }, match, msaa, tune(mat, m, o) }
+// ctx: { scene, textures, baked, shaded, isSky, pass, shared: { gxEye, gxView, gxKey, gxToSun }, match, msaa, extra }
 export function createMaterials(ctx) {
   const held = new Map();
   function make(m, name) {
     const o = ctx.shaded.get(m) || {};
     const shader = !!m.isShaderMaterial, kind = m.isMeshBasicMaterial || shader ? "basic" : m.isMeshLambertMaterial ? "lambert" : "std";
     let prog, U;
-    if (shader) { U = { ...m.uniforms }; prog = shaderProgram(m, { sky: !!ctx.isSky(m), msaa: ctx.msaa }); }
+    if (shader) { U = { ...m.uniforms }; prog = shaderProgram(m, { sky: !!ctx.isSky(m), msaa: ctx.msaa, dither: !!(ctx.extra && ctx.extra.dither) }); }
     else {
       const G = lift(m);
       U = G.uniforms;
-      prog = surfaceProgram(G, { kind, map: !!m.map, emisMap: !!m.emissiveMap, test: m.alphaTest > 0, a2c: !!m.alphaToCoverage && ctx.msaa, alpha: m.transparent || (!!m.alphaToCoverage && ctx.msaa), match: ctx.match });
+      prog = surfaceProgram(G, { kind, map: !!m.map, emisMap: !!m.emissiveMap, test: m.alphaTest > 0, a2c: !!m.alphaToCoverage && ctx.msaa, alpha: m.transparent || (!!m.alphaToCoverage && ctx.msaa), match: ctx.match, baked: (ctx.extra && ctx.extra.baked) || "" });
       const c = m.color, e = m.emissive || c;
       U.gxColor = { value: new THREE.Vector4() }; U.gxEmis = { value: new THREE.Vector4() };
       U.gxSurf = { value: new THREE.Vector4(kind === "lambert" ? 1 : m.roughness ?? 1, m.metalness ?? 0, m.alphaTest, 0) };
@@ -241,7 +244,6 @@ export function createMaterials(ctx) {
       mat.brdf.mixIblRadianceWithIrradiance = false;
       mat.enableSpecularAntiAliasing = !ctx.match;
       if (kind === "lambert") { mat.specularIntensity = 0; mat.metallicF0Factor = 0; }
-      if (ctx.tune) ctx.tune(mat, m, o);
     }
     return mat;
   }

@@ -84,13 +84,14 @@ export async function capture(env, scene, meshes, at, before, size = 256) {
   rt.dispose(); cam.dispose();
   sh.convertIncidentRadianceToIrradiance();
   sh.convertIrradianceToLambertianRadiance();
-  const cube = new RawCubeTexture(scene, faces, size, 5, 1, true, false, 3);
+  // Half floats filter everywhere, including WebGPU without float32-filterable.
+  const half = faces.map((f) => { const o = new Uint16Array(f.length); for (let i = 0; i < f.length; i++) o[i] = THREE.DataUtils.toHalfFloat(Math.min(f[i], 1000)); return o; });
+  const cube = new RawCubeTexture(scene, half, size, 5, 2, true, false, 3);
   // Right-handed scenes mirror cube lookups in z unless told otherwise.
   cube.invertZ = scene.useRightHandedSystem;
   cube.gammaSpace = false;
   cube.coordinatesMode = Constants.TEXTURE_CUBIC_MODE;
   await new HDRFiltering(env.engine, { quality: 64 }).prefilter(cube);
   cube.sphericalPolynomial = SphericalPolynomial.FromHarmonics(sh);
-  cube.faces = faces;
   return cube;
 }

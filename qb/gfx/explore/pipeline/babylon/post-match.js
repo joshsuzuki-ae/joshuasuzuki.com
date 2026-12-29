@@ -19,7 +19,8 @@ export function createMatchPipeline(engine, scene, { exposure, drawScene }) {
       r = new RenderTargetTexture("post", { width: t.width, height: t.height }, scene, { type: 2, format, generateDepthBuffer: !!t.depthTexture && t.samples > 1, samplingMode: 2 });
       r.wrapU = r.wrapV = 0;
       if (t.depthTexture) {
-        r.createDepthStencilTexture(0, false, false, 1);
+        // WebGPU needs the sample count up front to make a resolvable depth texture.
+        r.createDepthStencilTexture(0, false, false, engine.isWebGPU ? Math.max(1, t.samples) : 1);
         if (t.samples > 1) { r.samples = t.samples; r.renderTarget.resolveMSAADepth = true; }
         targets.set(t.depthTexture, new ThinTexture(r.depthStencilTexture));
       }
@@ -43,7 +44,7 @@ export function createMatchPipeline(engine, scene, { exposure, drawScene }) {
     let w = passes.get(m);
     if (w) return w;
     const keys = Object.keys(m.uniforms), isTex = (k) => k[0] === "t";
-    w = new EffectWrapper({ engine, name: `gx${passes.size}`, vertexShader: VERT, fragmentShader: m.fragmentShader, uniforms: keys.filter((k) => !isTex(k)), samplers: keys.filter(isTex), onError: (e, msg) => console.error(msg) });
+    w = new EffectWrapper({ engine, name: `gx${passes.size}`, vertexShader: VERT, fragmentShader: m.fragmentShader.replace(/uniform (\w+) ([\w\s,]+);/g, (_, t, l) => l.split(",").map((n) => `uniform ${t} ${n.trim()};`).join(" ")), uniforms: keys.filter((k) => !isTex(k)), samplers: keys.filter(isTex), onError: (e, msg) => console.error(msg) });
     const blend = m.blending === THREE.AdditiveBlending ? 6 : 0;
     w.onApplyObservable.add(() => {
       engine.setAlphaMode(blend);

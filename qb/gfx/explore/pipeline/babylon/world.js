@@ -27,12 +27,12 @@ export const LEVELS = [
 
 export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false, mode = "match", engine: kind = "webgl", fx = {} } = {}) {
   const root = new THREE.Scene();
-  const best = mode === "best" ? bestSetup(fx, look) : null;
+  const best = mode === "best" ? bestSetup(fx) : null;
   let env, B, cam, mirror, textures, pipe, shadows, sun;
   let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null;
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (lost) lost(); });
   const shared = { gxEye: { value: new THREE.Vector4() }, gxView: { value: new THREE.Matrix4() }, gxKey: { value: new THREE.Vector4() }, gxToSun: { value: new THREE.Vector4() } };
-  const ctx = { shared, pass: 0, match: !best, msaa: best ? best.msaa : true, tune: best && best.tune };
+  const ctx = { shared, pass: 0, match: !best, msaa: best ? best.msaa : true, extra: best && best.surface };
   const timings = {};
   let mark = performance.now();
   const lap = (k) => { const t = performance.now(); timings[k] = Math.round(t - mark); mark = t; };
@@ -48,7 +48,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   };
   const view = (c) => {
     const e = c.matrixWorld.elements;
-    shared.gxEye.value.set(e[12], e[13], e[14], 1);
+    shared.gxEye.value.set(e[12], e[13], e[14], ctx.pass % 64);
     shared.gxView.value.copy(c.matrixWorldInverse);
     ctx.pass++;
   };
@@ -58,7 +58,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     view(camera);
     cam.outputRenderTarget = target;
     B.render();
-    env.engine.unBindFramebuffer(target.renderTarget, true);
+    if (target) env.engine.unBindFramebuffer(target.renderTarget, true);
     cam.outputRenderTarget = null;
     return { ...env.count };
   }
@@ -148,7 +148,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     }
     shadows.getShadowMap().renderList = casters;
 
-    pipe = best ? best.pipeline({ env, scene: B, cam, shadows }) : createMatchPipeline(E, B, { exposure: look.exposure, drawScene });
+    pipe = best ? best.pipeline({ env, scene: B, cam, drawScene }) : createMatchPipeline(E, B, { exposure: look.exposure, drawScene });
     size();
     const probe = new THREE.PerspectiveCamera(60, W / H, 0.5, 1200);
     probe.position.set(CENTER_X, snap.los - 20, 12); probe.lookAt(CENTER_X, snap.los + 20, 0); probe.updateMatrixWorld(true);
@@ -170,6 +170,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   const v = new THREE.Vector3();
   return {
     ready, scene: root, timings,
+    fx: best ? best.fx : {},
     get babylon() { return B; },
     get settings() { return pipe && pipe.settings; },
     get parts() { return parts; },
@@ -215,8 +216,8 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       cheer = cheerAt === null || frame.cut ? want : cheer + (want - cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - cheerAt)) * 2));
       cheerAt = now;
       parts.crowd.update(now, cheer);
+      if (frame.cut && pipe.cut) pipe.cut();
       if (!frame.blind) {
-        if (frame.cut && pipe.cut) pipe.cut();
         last = render(camera);
       }
       return { players: out.info, ball: out.ballAt };

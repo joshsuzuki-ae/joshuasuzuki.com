@@ -1,5 +1,5 @@
 // Keeps a flat set of Babylon meshes in step with the three.js scene graph.
-import { Mesh, Geometry, SubMesh, Matrix, Skeleton, Bone, Vector3, PBRMaterial } from "./vendor/babylon.js";
+import { Mesh, Geometry, SubMesh, Matrix, Skeleton, Bone, Vector3, PBRMaterial, Buffer as Streams } from "./vendor/babylon.js";
 import { THREE, LIVE_SHADOW, BAKED_SHADOW } from "../../../render/shared.js";
 
 export const SEEN = 1, LIVE = 2, BAKED = 4;
@@ -19,6 +19,19 @@ function floats(a, wide, out) {
     for (let c = k; c < w; c++) out[i * w + c] = 1;
   }
   return out;
+}
+
+// WebGPU allows eight vertex buffers; Babylon spends one per attribute unless
+// they share an interleaved stream.
+function interleave(scene, streams, n, instanced) {
+  const stride = streams.reduce((t, s) => t + s.wide, 0), all = new Float32Array(stride * n);
+  let off = 0;
+  for (const s of streams) {
+    s.off = off; off += s.wide;
+    for (let i = 0; i < n; i++) for (let c = 0; c < s.wide; c++) all[i * stride + s.off + c] = s.data[i * s.wide + c];
+  }
+  const buf = new Streams(scene.getEngine(), all, false, stride, false, instanced);
+  return streams.map((s) => buf.createVertexBuffer(s.kind, s.off, s.wide, stride, instanced));
 }
 
 export function createMirror({ scene, materials, uniformBones = false, onAdd }) {
@@ -44,8 +57,11 @@ export function createMirror({ scene, materials, uniformBones = false, onAdd }) 
     for (const [name, a] of Object.entries(g.attributes)) {
       if (a.isInstancedBufferAttribute || (name === "color" && !colors)) continue;
       if (name === "color" && a.itemSize === 4) G.alpha = true;
-      put(G, name, a);
+      if (G.moving) { put(G, name, a); continue; }
+      const kind = KIND[name] || name, wide = kind === "color" ? 4 : a.itemSize;
+      G.attrs.set(name, { a, kind, wide, data: floats(a, wide), v: version(a), up: false });
     }
+    if (!G.moving) for (const vb of interleave(scene, [...G.attrs.values()], n, false)) G.geo.setVerticesBuffer(vb, n);
     let idx = g.index ? g.index.array : Uint32Array.from({ length: n }, (_, i) => i);
     if (!(idx instanceof Uint16Array) && !(idx instanceof Uint32Array)) idx = Uint32Array.from(idx);
     G.geo.setIndices(idx, n);
@@ -73,7 +89,9 @@ export function createMirror({ scene, materials, uniformBones = false, onAdd }) 
     let S = skels.get(o.skeleton);
     if (!S) {
       const sk = o.skeleton, n = sk.bones.length, B = new Skeleton(`s${skels.size}`, `s${skels.size}`, scene);
-      B.useTextureToStoreBoneMatrices = !(uniformBones && n <= 80);
+      // Babylon writes bone motion vectors only for bones held in uniforms.
+      const room = scene.getEngine().getCaps().maxVertexUniformVectors || 4096;
+      B.useTextureToStoreBoneMatrices = !(uniformBones && (n + 1) * 8 + 120 <= room);
       for (let i = 0; i < n; i++) new Bone("", B);
       S = { sk, B, stamp: -1 };
       // Bone matrices already map mesh space to world space in attached mode.
@@ -111,7 +129,8 @@ export function createMirror({ scene, materials, uniformBones = false, onAdd }) 
       const n = custom.instanceCount, I = new Float32Array(n * 16);
       for (let i = 0; i < n; i++) I[i * 16] = I[i * 16 + 5] = I[i * 16 + 10] = I[i * 16 + 15] = 1;
       mesh.thinInstanceSetBuffer("matrix", I, 16, true);
-      for (const [name, a] of Object.entries(custom.attributes)) if (a.isInstancedBufferAttribute) mesh.thinInstanceSetBuffer(name, floats(a), a.itemSize, true);
+      const per = Object.entries(custom.attributes).filter(([, a]) => a.isInstancedBufferAttribute).map(([kind, a]) => ({ kind, wide: a.itemSize, data: floats(a) }));
+      for (const vb of interleave(scene, per, n, true)) mesh.setVerticesBuffer(vb);
     }
     if (inst) {
       it.inst = { v: -1, cv: -1, cap: inst.count };

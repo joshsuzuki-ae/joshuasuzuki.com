@@ -2,7 +2,7 @@
 //   mode=match|best   (p= works too)   engine=webgl|webgpu
 //   cam=game|eyes|classic, vision, manual, w=, h=, ss=, stats, offscreen
 //   fx={...}          override single best-mode effects (JSON)
-//   crowd=N           baked-animation crowd benchmark with N spectators
+//   crowd=N&lod=0|1   baked-animation crowd benchmark with N spectators
 //   job=<url>         take tasks from the harness server
 import "../offscreen.js";
 import { loadSnap, createDriver, SHOTS } from "../driver.js";
@@ -25,7 +25,7 @@ try {
   const opts = { mode, engine, preserve: manual, width: (width || innerWidth) * ratio, height: (height || innerHeight) * ratio, fx: JSON.parse(q.get("fx") || "{}") };
   if (q.has("crowd")) {
     const t0 = performance.now();
-    d = await createCrowdBench(canvas, { ...opts, count: Math.max(0, +q.get("crowd") | 0) });
+    d = await createCrowdBench(canvas, { ...opts, count: Math.max(0, +q.get("crowd") | 0), lod: q.get("lod") === "0" ? 0 : 1 });
     world = d.world;
     loadMs = performance.now() - t0;
   } else {
@@ -45,7 +45,7 @@ try {
   throw e;
 }
 loading.hidden = true;
-Object.assign(window, { gfx: d, gfxInfo: { kind: `babylon-${mode}`, loadMs, gpu: world.gpu(), gl: world.stats().backend, shots: Object.keys(SHOTS) }, gfxReadyAt: performance.now(), gfxReady: true });
+Object.assign(window, { gfx: d, gfxInfo: { kind: q.has("crowd") ? `babylon-crowd-${q.get("crowd")}` : `babylon-${mode}`, loadMs, gpu: world.gpu(), gl: world.stats().backend, shots: Object.keys(SHOTS) }, gfxReadyAt: performance.now(), gfxReady: true });
 
 if (jobs) {
   await jobs.run(d, window.gfxInfo);
