@@ -13,7 +13,7 @@ player.play(clips.run);
 
 | File | Triangles (near / mid / far) |
 | --- | --- |
-| `assets/player.glb` | 23,989 / 7,941 / 4,892 |
+| `assets/player.glb` | 23,987 / 7,933 / 4,914 |
 | `assets/helmet.glb` | 8,000 / 3,000 / 1,000 |
 | `assets/cleat.glb` | 4,000 / 1,200 / 300 |
 | `assets/coach.glb` | 8,000 / 2,500 / 800 |
