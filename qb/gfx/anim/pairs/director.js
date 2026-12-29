@@ -470,6 +470,9 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     const d = c.dir, s = c.state;
     if (c.done || s.phase !== "dead") return;
     c.done = true;
+    // Left before its whistle was shown: there is no fall to carry on
+    // (changed for the animation layer).
+    if (!c.kept) { c.unseen = true; return; }
     if (d.time < s.t + 2.8) d.update(DT, s, (id, o) => (o.prior || o.ago ? null : c.kept.get(id) || null), { t: s.t + 2.8 });
   };
   return {
@@ -488,7 +491,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
         if (!c && cur && cur.seed === snapSeed(s)) c = cur;
         if (!c || c.scale !== scale) return none();
         c.away = true;
-        if (s.phase === "dead") finish(c);
+        if (s.phase === "dead") { finish(c); if (c.unseen) return none(); }
         lastT = null; hist = [];
         if (f.cut || !run || run.dir !== c.dir || t < run.t - 1e-6 || t - run.t > 0.1) kept = new Map();
         run = { dir: c.dir, t };
@@ -506,7 +509,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       }
       // Back from a replay to a finished play: show it as recorded. If the
       // replay had frozen it early, the bodies stay where they came down.
-      if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { finish(c); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
+      if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { finish(c); if (c.unseen) return none(); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
       if (!c || c.scale !== scale) {
         if (c) c.dir.reset();
         c = { seed: snapSeed(s), scale, state: s, dir: createDirector(approach, { memory, ...opts, scale, clock: true }) };
