@@ -53,7 +53,7 @@ export function createWardrobe(theme) {
     if (kind === "chains") return { ...base, top: [0.6, 0.6, 0.6], top2: [0.02, 0.02, 0.022], pants: [0.03, 0.03, 0.033], hat: [0.02, 0.02, 0.02] };
     if (fig.name === "f_oper" || fig.name === "f_video" || fig.name === "f_help")
       return { ...base, top: pick([GREY, [0.06, 0.07, 0.1], [0.1, 0.1, 0.09]]), pants: pick([paint("#6d6552"), CHAR]) };
-    return { ...base, top: paint(pick(["#a8953a", "#3c6a47", "#2f4c7a", "#a04a30", "#7a7d82"]), 0.8), top2: pick([CHAR, [0.1, 0.11, 0.13], [0.22, 0.22, 0.22]]),
+    return { ...base, top: paint(pick(["#d0a52a", "#4f8a55", "#3f6aa8", "#c8622e", "#9a9da2"]), 0.8), top2: pick([CHAR, [0.1, 0.11, 0.13], [0.22, 0.22, 0.22]]),
       pants: pick([[0.04, 0.05, 0.08], [0.03, 0.03, 0.033], paint("#7b705a")]), hat: pick([CHAR, [0.22, 0.2, 0.16]]) };
   };
 }

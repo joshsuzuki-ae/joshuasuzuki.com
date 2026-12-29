@@ -2,6 +2,7 @@
 // calls at most, levels of detail chosen per view inside one budget.
 import { THREE, BAKED_SHADOW, CENTER_X, dice } from "../../../render/shared.js";
 import { createBatch, createChooser } from "./batch.js";
+import { createCards } from "./cards.js";
 import { createWardrobe, teamPaint } from "./colors.js";
 import { layout } from "./layout.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
@@ -36,7 +37,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     return {
       ...p, model: m, lods: m.lods, level: 1,
       at: new THREE.Sphere(new THREE.Vector3(...place(p, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2)), r),
-      near: 85, mid: 22, bias: p.big || p.keep ? 4 : size,
+      near: 65, mid: 16, bias: p.big || p.keep ? 4 : size,
       cut: p.big || p.keep ? 0 : p.small || r < 0.4 ? 9 : r < 0.8 ? 4 : 0,
     };
   });
@@ -55,7 +56,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     const f = figs[p.fig];
     if (!f) throw new Error(`no sideline figure ${p.fig}`);
     const small = p.fig === "helmet";
-    const it = { ...p, id, f, k: p.k * f.k, lods: [f.lod(0), f.lod(1), f.lod(2)], level: 1, near: 95, mid: 24, bias: small ? 0.5 : 1.1, cut: small ? 10 : 0 };
+    const it = { ...p, id, f, k: p.k * f.k, lods: [f.lod(0), f.lod(1), f.lod(2)], level: 1, near: 70, mid: 11, bias: small ? 0.5 : 1.1, cut: small ? 10 : 0 };
     it.at = new THREE.Sphere(new THREE.Vector3(it.x, it.y, it.z + (small ? 0.15 : 1)), small ? 0.4 : 1.7);
     let look = 0;
     if (p.watch) {
@@ -115,29 +116,36 @@ export function createSideline({ light, theme, snap, loaded }) {
   const contact = new THREE.Mesh(cg, contactMaterial(light, maps));
   contact.name = "sideline contact";
 
+  const cards = loaded.cards ? createCards(light, loaded.cards, men, menPal, NS) : null;
+
   // ---- choosing what to draw
   const items = [...kit, ...men];
   const chooser = createChooser(items, BUDGET);
-  const batches = [kitBatch, menBatch];
+  const batches = cards ? [kitBatch, menBatch, cards] : [kitBatch, menBatch];
   const write = () => batches.forEach((b) => b.write());
-  let cast = true;
-  const everyone = () => { chooser.all(1); write(); cast = true; };
+  // `far` is the size below which people become impostors (0 keeps meshes);
+  // `pin` holds every person or prop at one level, for inspection.
+  const api = { group, setTheme, far: loaded.cards ? 16 : 0, pinPeople: null, pinProps: null };
+  let stale = true, mode = "";
+  const everyone = () => { chooser.all(1); write(); stale = true; };
   everyone();
   const last = new THREE.Matrix4(), now = new THREE.Matrix4();
-  const api = { group, setTheme, force: -1 };
+  const useCards = () => api.far > 0;
+  for (const it of men) if (it.cardAt !== undefined) it.card = useCards;
   const select = (renderer, scene, camera) => {
-    if (!camera.isPerspectiveCamera || api.force >= 0) {
-      if (api.force >= 0 && camera.isPerspectiveCamera) { chooser.all(api.force); write(); cast = true; return; }
-      if (!cast || group.userData.forced) everyone();
-      group.userData.forced = false;
-      return;
-    }
+    // The shadow bake looks through an orthographic camera and sees all.
+    if (!camera.isPerspectiveCamera) { if (!stale) everyone(); return; }
     now.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (!cast && now.equals(last)) return;
+    const key = `${api.far},${api.pinPeople},${api.pinProps},${chooser.budget}`;
+    if (!stale && key === mode && now.equals(last)) return;
+    mode = key;
     last.copy(now);
+    for (const it of men) it.far = api.far;
     const changed = chooser.choose(camera);
-    if (changed || cast) write();
-    cast = false;
+    const pin = (list, l) => { if (l !== null) for (const it of list) if (it.level >= 0 && (l < 3 || it.card)) it.level = l; };
+    pin(men, api.pinPeople); pin(kit, api.pinProps);
+    if (changed || stale || api.pinPeople !== null || api.pinProps !== null) write();
+    stale = false;
   };
   const mesh = (b, m, name) => {
     const o = new THREE.Mesh(b.geometry, m);
@@ -153,6 +161,7 @@ export function createSideline({ light, theme, snap, loaded }) {
   group.add(contact);
   mesh(kitBatch, propMaterial(light, maps, propPal, time), "sideline props");
   mesh(menBatch, peopleMaterial(light, maps, menPal, heads, time), "sideline people");
+  if (cards) { cards.mesh.onBeforeRender = select; group.add(cards.mesh); }
 
   return Object.assign(api, {
     update(t) { time.value = t % 3600; },
@@ -160,9 +169,9 @@ export function createSideline({ light, theme, snap, loaded }) {
     stats() {
       const lv = (list) => [0, 1, 2, 3].map((l) => list.filter((i) => i.level === l).length);
       return {
-        triangles: kitBatch.drawn + menBatch.drawn + I.length / 3,
+        triangles: batches.reduce((s, b) => s + b.drawn, I.length / 3),
         props: kitBatch.drawn, people: menBatch.drawn,
-        draws: group.children.filter((o) => o.visible).length,
+        draws: 1 + batches.filter((b) => b.drawn > 0).length,
         propLevels: lv(kit), peopleLevels: lv(men),
         placed: { props: kit.length, people: men.filter((m) => m.fig !== "helmet").length },
         vertices: kitBatch.vertices + menBatch.vertices,
@@ -171,6 +180,7 @@ export function createSideline({ light, theme, snap, loaded }) {
     dispose() {
       for (const o of group.children) { o.geometry.dispose(); o.material.dispose(); }
       for (const t of [propPal, menPal, heads]) t.tex.dispose();
+      if (cards) cards.dispose();
       group.removeFromParent();
     },
   });

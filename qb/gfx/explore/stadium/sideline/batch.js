@@ -8,7 +8,7 @@ import { THREE } from "../../../render/shared.js";
 export function createBatch(items, layout, fill, capacity) {
   let nv = 0, niMid = 0, niAll = 0;
   for (const it of items) {
-    for (const s of it.lods) nv += s.count;
+    it.lods.forEach((s, l) => { if (!l || s !== it.lods[l - 1]) nv += s.count; });
     niMid += it.lods[1].index.length; niAll += it.lods[0].index.length;
   }
   const g = new THREE.BufferGeometry();
@@ -18,8 +18,10 @@ export function createBatch(items, layout, fill, capacity) {
   let v = 0;
   for (const it of items) {
     const c = Math.cos(it.yaw), s = Math.sin(it.yaw), k = it.k || 1, z0 = it.z || 0;
-    it.ranges = it.lods.map((src) => {
-      const I = new Uint32Array(src.index.length);
+    const done = [];
+    it.ranges = it.lods.map((src, l) => {
+      if (l && src === it.lods[l - 1]) return (done[l] = done[l - 1]);
+      const I = (done[l] = new Uint32Array(src.index.length));
       for (let i = 0; i < I.length; i++) I[i] = v + src.index[i];
       for (let i = 0; i < src.count; i++, v++) {
         const o = i * 3, x = src.pos[o] * k, y = src.pos[o + 1] * k, nx = src.nor[o], ny = src.nor[o + 1], nz = src.nor[o + 2];
@@ -86,17 +88,24 @@ export function createChooser(items, budget) {
         seen.push(it);
       }
       seen.sort(order);
-      // Medium detail for all who qualify before anyone gets full detail.
+      const wantNear = (it) => it.px > it.near * (it.level === 0 ? 0.9 : 1);
+      const wantMid = (it) => it.px > it.mid * (it.level === 0 || it.level === 1 ? 0.9 : 1);
+      // Part of the budget is held for full detail on the closest things;
+      // the rest goes to medium detail before it is spent again.
+      let held = 0;
       for (const it of seen) {
-        if (it.want === 3) continue;
-        const more = it.tris[1] - it.tris[2];
-        if (it.px > it.mid * (it.level === 0 || it.level === 1 ? 0.9 : 1) && used + more <= api.budget) { it.want = 1; used += more; }
+        if (it.want === 3 || !wantNear(it)) continue;
+        const more = it.tris[0] - it.tris[2];
+        if (held + more > api.budget * 0.4 || used + more > api.budget) break;
+        it.want = 0; held += more; used += more;
       }
       for (const it of seen) {
-        if (it.want === 1) {
-          const more = it.tris[0] - it.tris[1];
-          if (it.px > it.near * (it.level === 0 ? 0.9 : 1) && used + more <= api.budget) { it.want = 0; used += more; }
-        }
+        const more = it.tris[1] - it.tris[2];
+        if (it.want === 2 && wantMid(it) && used + more <= api.budget) { it.want = 1; used += more; }
+      }
+      for (const it of seen) {
+        const more = it.tris[0] - it.tris[1];
+        if (it.want === 1 && wantNear(it) && used + more <= api.budget) { it.want = 0; used += more; }
         set(it, it.want);
       }
       return changed;

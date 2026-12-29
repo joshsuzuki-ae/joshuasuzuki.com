@@ -69,6 +69,12 @@ function readProps(g) {
   return { props, palette: g.json.materials[0].extras.palette, blob: g.json.scenes[0].extras.blob };
 }
 
+function plain(n, [u, v]) {
+  const a = new Uint16Array(n * 2);
+  for (let i = 0; i < n; i++) { a[i * 2] = Math.round(u * 65535); a[i * 2 + 1] = Math.round(v * 65535); }
+  return a;
+}
+
 function readPeople(g) {
   const e = g.json.scenes[0].extras, raw = g.read(e.poses).a;
   const parts = e.parts.map((ms) => ms.map((m) => {
@@ -78,7 +84,7 @@ function readPeople(g) {
       toModel(attr.POSITION.a, pos, i * 4, e.unit, i * 3);
       toModel(attr.NORMAL.a, nor, i * 4, 1 / 127, i * 3);
     }
-    return { count, pos, nor, uv: attr.TEXCOORD_0.a, surf: attr._SURF.a, joints: attr.JOINTS_0.a, weights: attr.WEIGHTS_0.a, index };
+    return { count, pos, nor, uv: attr.TEXCOORD_0 ? attr.TEXCOORD_0.a : plain(count, e.plain), surf: attr._SURF.a, joints: attr.JOINTS_0.a, weights: attr.WEIGHTS_0.a, index };
   }));
   // Row-major 3x4 matrices, re-expressed in model space.
   const perm = [2, 0, 1], mats = new Float32Array(raw.length);
@@ -119,9 +125,15 @@ function skin(parts, m, f, l) {
   return out;
 }
 
-export async function loadSideline() {
-  const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
-    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
+// The impostor cards are only fetched when asked for.
+async function loadCards() {
+  const [table, map] = await Promise.all([fetch(url("cards.json")).then((r) => r.json()), image("cards.webp", false, 1)]);
+  return { ...table, map };
+}
+
+export async function loadSideline({ cards = false } = {}) {
+  const [props, people, decals, surfaces, shadows, cloth, sheet] = await Promise.all([
+    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"), cards ? loadCards() : null,
   ]);
-  return { ...readProps(props), ...readPeople(people), maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
+  return { ...readProps(props), ...readPeople(people), cards: sheet, maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
 }

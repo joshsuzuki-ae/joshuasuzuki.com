@@ -1,4 +1,5 @@
-// Copy of render/main.js.   sideline=old shows the prototype sideline.
+// Copy of render/main.js.   sideline=old shows the prototype sideline,
+// snap=<n> picks another scenario, cards swaps distant people for impostors.
 // Prototype page: one real snap through the new renderer.
 //   cam=game|eyes|classic   renderer=old   vision   ui=0   stats
 //   manual (frames advance only through window.gfx), quality=0..2
@@ -22,11 +23,11 @@ const DATE = "2027-01-12", BOOK = "reid";
 
 const book = (await (await fetch(new URL(`../../../../data/first-snaps/${DATE}.json`, import.meta.url))).json()).books[BOOK];
 const game = createGame("daily", KNOBS, { dateKey: DATE, prebuilt: book, playbook: BOOK });
-const sc = book.scenarios[0];
+const sc = book.scenarios[Number(q.get("snap") || 0)];
 const read = sc.analysis.reads.find((r) => r.id === sc.analysis.bestId) || sc.analysis.reads[0];
 const theme = resolveTheme({ playbook: BOOK, seedKey: game.seedKey, weather: game.weather, road: game.road });
 
-const world = old ? createOldWorld(canvas) : createWorld(canvas, { theme, snap: sc, preserve: manual, standIn, oldSideline: q.get("sideline") === "old" });
+const world = old ? createOldWorld(canvas) : createWorld(canvas, { theme, snap: sc, preserve: manual, standIn, oldSideline: q.get("sideline") === "old", cards: q.has("cards") });
 if (old) world.setQuality(0);
 // Quality is fixed for the session: nothing here switches it by itself.
 else world.setQuality(Number(q.get("quality") || 0));

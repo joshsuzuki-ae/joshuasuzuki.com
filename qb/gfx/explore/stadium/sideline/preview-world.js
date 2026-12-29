@@ -23,7 +23,7 @@ export const LEVELS = [
   { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3, blades: 0 },
 ];
 
-export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false, oldSideline = false } = {}) {
+export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false, oldSideline = false, cards = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -44,7 +44,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   };
 
   const ready = (async () => {
-    const [assets, loaded, dressed] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), oldSideline ? null : loadSideline()]);
+    const [assets, loaded, dressed] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), oldSideline ? null : loadSideline({ cards })]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = createStadium({ light, assets, theme, snap });

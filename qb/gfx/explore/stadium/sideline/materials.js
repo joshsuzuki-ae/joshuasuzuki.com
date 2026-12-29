@@ -70,7 +70,8 @@ export function propMaterial(light, maps, pal, time) {
     light: `reflectedLight.directDiffuse *= mix(1.0, sao, 0.3);
       totalEmissiveRadiance += sc * vSurf.y * 4.0;`,
   });
-  return editLast(m, "metal", (f) => f.replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurf.x;"));
+  editLast(m, "metal", (f) => f.replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurf.x;"));
+  return m;
 }
 
 // ---- people. Heads: per figure (pivot xyz, sway), (phase, turn, look, base).
@@ -91,7 +92,6 @@ export function peopleMaterial(light, maps, pal, heads, time) {
     moved.xy += vec2(sin(tt * 0.9), sin(tt * 0.63 + 2.0)) * 0.012 * up;
     moved.z += sin(tt * 1.7) * 0.003 * up;`, {
     tag: "xs-people",
-    player: true,
     uniforms: { tPal: { value: pal.tex }, tHeads: { value: heads.tex }, tCloth: { value: maps.cloth }, uTime: time },
     vPars: `attribute vec3 aWho; attribute vec2 aUv; attribute vec2 aMove; uniform float uTime;
       ${pal.glsl("tPal")} ${heads.glsl("tHeads")}

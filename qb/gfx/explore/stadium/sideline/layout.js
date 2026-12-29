@@ -49,7 +49,7 @@ export function layout(snap, rnd) {
   for (const side of [-1, 1]) {
     const team = side < 0 ? 0 : 1, fwd = toField(side);
     // The visitors' area is mirrored so the two sides differ.
-    const Y = (y) => (side < 0 ? y : 104 - y);
+    const Y = (y) => (side < 0 ? y : 100 - y);
     const at = (name, off, y, turn = 0, z = 0, o) => prop(name, X(side, off), y, fwd + turn, team, { z, ...o });
     // Partly turned toward the ball.
     const watch = (x, y, k = 0.55) => { const a = Math.atan2((los + 3 - y) * k, Math.abs(CENTER_X - x)); return fwd - side * a + jit(0.2); };
@@ -100,9 +100,9 @@ export function layout(snap, rnd) {
     groups.forEach(([gy, n, pool], g) => {
       const deep = 4.7 + rnd() * 1.0 + (side > 0 ? 0.4 : 0), mid = gy + jit(1);
       for (let k = 0; k < n; k++) {
-        const a = (k - (n - 1) / 2) * 1.1 + jit(0.25), d = (k % 2) * 1.0 + jit(0.3) + Math.abs(a) * 0.15;
+        const ring = k * 2.4 + g, a = Math.cos(ring) * (0.5 + 0.42 * k) + jit(0.3), d = 0.9 + Math.sin(ring) * (0.4 + 0.22 * k);
         const fig = k === 0 && g === 2 ? "p_kneel" : pick(pool);
-        stand(fig, Math.min(7.7, deep + d), mid + a);
+        stand(fig, Math.max(front + 1.3, Math.min(7.7, deep + d)), mid + a * 1.15);
       }
     });
     // A few more drifting near the benches, and pairs talking.
@@ -153,11 +153,12 @@ export function layout(snap, rnd) {
     if (rnd() < 0.45) prop(pick(["bag", "lenscase", "stool"]), x + jit(0.5), y + (y > 50 ? 1 : -1) * (1.1 + rnd() * 0.4), rnd() * 6, 2, { small: true });
   };
   const knot = (x, y, n, spread = 1.5) => { for (let k = 0; k < n; k++) shooter(x + (k - n / 2) * spread + jit(0.3), y + jit(0.7)); };
-  knot(12, 114.5, 3); knot(18.5, 115.2, 2); shooter(22.3, 117.5, "f_stand");
-  knot(36.5, 114.8, 3); knot(43.5, 114.6, 2, 1.6); shooter(40.6, 117.8, "f_wait");
-  man("f_video", 16, 118, face(16, 118, bx, los), crewLook());
-  cart(31.5, 120.3, -PI / 2);
-  prop("case_g", 34, 121, 0.3, 2);
+  // The far end line faces the gameplay camera, so it is the busier one.
+  knot(10, 113.6, 3, 1.3); knot(17.5, 113.8, 4, 1.25); knot(22.4, 114.2, 2, 1.3); shooter(20.6, 116.6, "f_stand"); shooter(13.4, 117, "f_wait");
+  knot(36.5, 113.7, 4, 1.3); knot(43, 113.9, 3, 1.4); shooter(40, 116.8, "f_stand"); shooter(45.5, 116.5, "f_wait");
+  man("f_video", 14.6, 116.8, face(14.6, 116.8, bx, los), crewLook());
+  cart(31.5, 119.5, -PI / 2);
+  prop("case_g", 34, 120.2, 0.3, 2);
   knot(16, -15, 2, 2.2); knot(38, -15.5, 2, 2.4);
   shooter(X(-1, 5.5), 93.5); shooter(X(-1, 6.2), 95);
   man("f_video", X(1, 6), 85, face(X(1, 6), 85, bx, los), crewLook());
