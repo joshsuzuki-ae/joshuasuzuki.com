@@ -8,8 +8,8 @@ import { createLighting, LOOK } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
 import { createTurf } from "./turf.js";
 import { createStadium, BOWL } from "./stadium.js";
-import { createCrowd } from "./crowd.js";
-import { createSideline } from "./sideline.js";
+import { createCrowd, loadCrowdAssets } from "./crowd.js";
+import { createSideline, loadSidelineAssets } from "./sideline.js";
 import { createPlayers, loadPlayers } from "./players.js";
 
 export { THREE };
@@ -42,12 +42,12 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   };
 
   const ready = (async () => {
-    const [assets, loaded] = await Promise.all([loadAssets(aniso), loadPlayers(standIn)]);
+    const [assets, loaded, crowdData, sidelineData] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), loadCrowdAssets(), loadSidelineAssets()]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }});
     const stadium = createStadium({ light, assets, theme, snap });
-    const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense });
-    const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material });
+    const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
+    const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: sidelineData });
     const players = createPlayers({ light, theme, loaded, aniso });
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
