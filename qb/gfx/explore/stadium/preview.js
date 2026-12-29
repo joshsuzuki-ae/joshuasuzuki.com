@@ -115,9 +115,8 @@ function sync() {
   ui.querySelector("[data-act=vision]").hidden = mode === "eyes";
   if (!q.has("stats")) $("[data-note]").textContent = mode === "eyes" ? "Drag to look around" : "";
 }
-ui.querySelector("[data-act=look]").textContent = old ? "New renderer" : "Old renderer";
-ui.querySelector("[data-act=bodies]").textContent = standIn ? "New players" : "Old players";
-ui.querySelector("[data-act=bodies]").hidden = old;
+const wasOld = q.has("old");
+if (wasOld) ui.querySelector("[data-act=swap]").textContent = "New stadium";
 function go(edit) {
   const n = new URLSearchParams(location.search);
   n.set("cam", mode);
@@ -130,8 +129,7 @@ const acts = {
   pause: () => (paused = !paused),
   slow: () => (speed = speed < 1 ? 1 : 0.3),
   vision: () => (useVision = !useVision),
-  look: () => go((n) => (old ? n.delete("renderer") : n.set("renderer", "old"))),
-  bodies: () => go((n) => (standIn ? n.delete("players") : n.set("players", "standin"))),
+  swap: () => go((n) => (wasOld ? n.delete("old") : n.set("old", ""))),
 };
 ui.addEventListener("click", (e) => {
   const b = e.target.closest("button");

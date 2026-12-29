@@ -25,6 +25,10 @@ export function paintSigns({ theme, snap }) {
     g.fillStyle = "#f1efe9"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(word, 0, 0);
     g.restore();
   });
+  // A cream panel blooms into a white bar beside the field: turn it over.
+  g.save(); g.beginPath(); g.rect(2048, 1024 + 2 * 128, 2048, 128); g.clip();
+  g.globalCompositeOperation = "difference"; g.fillStyle = "#d8d8d8"; g.fillRect(2048, 1024 + 2 * 128, 2048, 128);
+  g.restore();
   t.needsUpdate = true;
   return t;
 }

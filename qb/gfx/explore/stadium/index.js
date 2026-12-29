@@ -87,7 +87,8 @@ const LIGHT_DECODE = (m) => `vec3 DEC(vec3 c){ return pow(c, vec3(${m.gamma.toFi
 
 // mode "hybrid": baked bounce light, sun from the renderer's shadow map.
 // mode "baked": the sun's direct light read from the bake as well.
-// mode "plain": no bake; the renderer's image-based light only.
+// mode "plain": the renderer's image-based light, with only the baked
+// occlusion standing in for the ambient occlusion a hand-built stadium has.
 function shellMaterial(light, assets, L, U) {
   const m = L.glb.meta, n = m.palette.length;
   return light.shade(new THREE.MeshStandardMaterial({ roughness: 0.8 }), {
@@ -202,7 +203,7 @@ function shellMaterial(light, assets, L, U) {
       reflectedLight.indirectDiffuse = material.diffuseContribution * gi * relief;
       float open = clamp(dot(gGi, vec3(0.3, 0.6, 0.1)) / dot(uSkyAvg, vec3(0.3, 0.6, 0.1)), 0.0, 1.2);
       reflectedLight.indirectSpecular *= mix(0.25, 1.0, open) * uTune.z;
-      
+
       // The far skyline sits deeper in the air.
       if (int(vFin.x + 0.5) == 15) { reflectedLight.directDiffuse *= 0.45; reflectedLight.directSpecular *= 0.3; reflectedLight.indirectSpecular *= 0.5; reflectedLight.indirectDiffuse += uHazeCol * (0.28 + 0.2 * (1.0 - smoothstep(0.0, 120.0, vGxW.z))); }
       if (uMode > 0.5 && vPt.a < 0.5) {
@@ -238,7 +239,7 @@ export function createStadium({ light, assets, theme, snap, loaded, mode = "hybr
       surface: "gxAo = 0.5 + 0.5 * smoothstep(0.0, 2.0, vGxW.z);",
       // Each cushion on the field wall bulges between its seams.
       normal: `{ float cu = vMapUv.x * 32.0, f = fract(cu), vis = (1.0 - smoothstep(0.1, 0.4, fwidth(cu))) * step(vGxW.z, 3.0);
-        vec3 side = cross(mat3(viewMatrix)[2], nonPerturbedNormal);
+        vec3 side = normalize(cross(mat3(viewMatrix) * vec3(0.0, 0.0, 1.0), nonPerturbedNormal) + 1e-5);
         normal = normalize(nonPerturbedNormal + side * (f - 0.5) * 0.8 * vis); }`,
       light: `reflectedLight.indirectDiffuse = material.diffuseContribution * (DEC(vAmb) * 1.5 + uSkyAvg * 0.25) * gxAo;
       reflectedLight.indirectDiffuse += diffuseColor.rgb * uGxBounce * 1.2 * (1.0 - smoothstep(2.0, 6.0, vGxW.z));`,
