@@ -9,10 +9,13 @@ import { clamp, lerp, damp } from "./locomotion/math.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
 export const FAKE_ROOM = 0.78; // and for the back the handoff is faked to
-// Seconds from `drop.fake` in which that back comes by to take the fake.
-// In the gun he is nearest up to 0.8 s early; under centre he is usually
-// 0.1-0.45 s late. Backs releasing later than this are only passing.
-export const FAKE_SPAN = [-0.85, 0.5];
+// A fake is only played when the back really comes within reach of the
+// quarterback, and early enough in the drop for him to come out of it.
+const WITHIN = 1.2; // yards between their middles as simulated, at most
+const SPARE = 0.55; // seconds the drop must have left after they meet
+const SURE = 0.75; // seconds ahead of the meeting that the plan is settled
+const BEND = 0.45; // yards off his usual side the back's path may run and still be brought round
+const SPAN = 0.35; // seconds either side of the meeting counted as part of it
 const FAR = 1.3; // furthest he is moved here
 const OUT = 3, BACK = 2, QUICK = 3; // yards a second out, back, and hurrying back
 const GRIP = 14; // how quickly that speed changes, yards a second each second
@@ -22,6 +25,8 @@ const YIELD = 0.15; // and for a side already taken the other way to be given up
 const TIE = 0.12; // nearer dead on than this either way is about as far
 const FLOOR = 0.75; // closest he comes to the quarterback to spare someone else
 const H = 0.05, N = 20; // look ahead in steps of this many seconds
+const FAR_N = 60; // and to foresee a fake
+let steps = N;
 
 const MESH = new Set(["mesh", "shovel"]);
 const WIDE = new Set(["OL", "DL", "EDGE"]);
@@ -36,7 +41,7 @@ export function fakeMate(s) {
   return b && !MESH.has(b.routeKey) ? b : null;
 }
 // Whether that back passing at `t` seconds after the snap takes the fake.
-export const fakeAt = (s, t = s.t) => !!(s.drop && s.drop.fake) && t >= s.drop.fake + FAKE_SPAN[0] && t <= s.drop.fake + FAKE_SPAN[1];
+export const fakeAt = (s, t = s.t) => { const P = fakePlan(s); return !!P && Math.abs(t - P.t) <= SPAN; };
 
 // Where each player was drawn in the frame `ctx` belongs to: { x, y } or null.
 const DRAWN = new WeakMap();
@@ -74,20 +79,24 @@ const on = (P, i) => { B.x += B.vx * H; B.y += B.vy * H; mark(P, i); };
 const newPath = () => new Float64Array(N * 2 + 2);
 const scrambled = (s, old) => !!s.scramble && (!old || s.t >= (s.scramble.t0 || 0));
 
+// Whether vision hides this defender from the frame being worked on.
+let unseen = null;
+const hidden = (o) => !!unseen && unseen(o);
+
 // `old`: shown again after the play, so the state holds how it ended.
-function qbAhead(P, s, old) {
+function qbAhead(P, s, old, slow = 1) {
   body(s.qb); mark(P, 0);
   const d = s.drop, A = s.qbStart, E = s.dropTarget, live = s.phase === "live", mv = old ? null : s.moveInput, steered = !!mv && !!(mv.x || mv.y);
   let dropping = live && !!(d && A && E) && (old ? s.t < d.setTime && !scrambled(s, old) : !s.qbSet);
   const rb = d && d.fake && s.byRole ? s.byRole.rb : null;
   const rolls = live && d && d.boot && !s.scramble && !s.bootPlanted && !steered && !old;
   const coasts = (s.phase === "yac" && !s.run) || (live && (steered || s.qbRunner || scrambled(s, old) || (old && !dropping)));
-  for (let i = 1; i <= N; i++) {
+  for (let i = 1; i <= steps; i++) {
     const t = s.t + i * H;
     if (dropping) {
       const k = clamp(t / d.setTime, 0, 1);
       if (t < d.fake) go(rb && rb.home ? lerp(A.x, rb.home.x, 0.6) : A.x, A.y - 1);
-      else go(lerp(A.x, E.x, k), lerp(A.y, E.y, Math.min(1, k * 1.15)));
+      else go(lerp(A.x, E.x, k), lerp(A.y, E.y, Math.min(1, k * 1.15)), slow);
       dropping = t < d.setTime;
     } else if (rolls && t < d.setTime + 1.8) toward(s.bootSide * top * 0.397, 0.12 * top * 0.397);
     else if (live && !old && s.hitchUntil && t < s.hitchUntil) toward(0, 0.33 * top);
@@ -98,25 +107,27 @@ function qbAhead(P, s, old) {
 
 // Along his called route or to where he sets up in protection; on as he
 // is going when that is unknown or would give away the coverage.
-function mateAhead(P, s, p, Q, old, gain) {
+function mateAhead(P, s, p, Q, old, gain, plan = false) {
   body(p); mark(P, 0);
   const r = p.route, pts = r && r.pts, live = s.phase === "live", sp = Math.hypot(B.vx, B.vy);
   const start = r ? (r.delay || 0) + (p.releaseDelay || 0) : 0, called = (live || s.phase === "air") && !scrambled(s, old) && !p.screenBlock;
   const waits = s.t < start;
   let blocks = !!p.block && live && called && !!p.home && (old || p.status === "blocking");
   let runs = called && !!pts && pts.length > 0 && !r.block && !r.stalk && !blocks && !r.vsMan && !p.busted;
-  if (runs) runs = old ? s.t < start + 0.8 && (sp < 0.3) === waits : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
-  const man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
+  if (runs) runs = old ? plan > 1 || (s.t < start + 0.8 && (sp < 0.3) === waits) : (p.status === "route" || p.status === "check") && !r.sideline && !p.contact && r.idx < pts.length;
+  let man = blocks && !old && p.block.rusherId ? s.byId[p.block.rusherId] : null;
   let help = null;
+  // A rusher out of sight tells nothing of where he goes.
+  if (man && hidden(man)) { if (plan) man = null; else blocks = false; }
   if (man && !(man.rush && man.rush.phase === "approach")) blocks = false;
-  else if (blocks && !man && p.block.help && !old) {
+  else if (blocks && !man && p.block.help && !old && !p.block.rusherId) {
     let nd = 4;
-    for (const o of s.rushers || []) { const d = Math.hypot(o.x - p.x, o.y - p.y); if (d < nd && o.rush && o.rush.phase !== "engaged" && (!p.block.only || p.block.only.has(o.id))) { nd = d; help = o; } }
+    for (const o of s.rushers || []) { const d = Math.hypot(o.x - p.x, o.y - p.y); if (d < nd && !hidden(o) && o.rush && o.rush.phase !== "engaged" && (!p.block.only || p.block.only.has(o.id))) { nd = d; help = o; } }
   }
   // Leading a run that is being played out (sim/run-film.js).
   const leads = s.run && s.phase === "yac" && p.home && (p.pos === "FB" || p.pos === "TE") ? (s.run.side || 0) * (s.run.runType === "wideZone" ? 2.6 : 0.5) : null;
   let k = old || !r ? 0 : r.idx, sat = false;
-  for (let i = 1; i <= N; i++) {
+  for (let i = 1; i <= steps; i++) {
     if (runs) {
       const w = pts[k];
       if (s.t + i * H < start || sat) toward(0, 0);
@@ -148,6 +159,62 @@ function mateAhead(P, s, p, Q, old, gain) {
 // ---- Going round.
 const rel = (P, R, x, y) => { for (let i = 0; i <= N; i++) { R[i * 2] = P[i * 2] - Q[i * 2] + x; R[i * 2 + 1] = P[i * 2 + 1] - Q[i * 2 + 1] + y; } };
 const Q = newPath(), M = newPath(), R = newPath(), D = newPath(); // quarterback, mate, and mate from quarterback as simulated and as drawn
+
+// ---- The fake.
+// One plan shared by the back's detour and the quarterback's offer of the
+// ball: { id, t, side }, the seconds after the snap at which they meet and
+// the side of the quarterback the back goes by on (1 is +x, his right).
+// Decided in live play and kept for every showing of the same snap after.
+const PLANS = new WeakMap(), PQ = new Float64Array(FAR_N * 2 + 2), PM = new Float64Array(FAR_N * 2 + 2);
+function foresee(s, mate, old, first) {
+  const d = s.drop;
+  let st = s, p = mate;
+  if (first) {
+    // As it looked at the snap, for a play never shown live.
+    const still = (o, at) => Object.assign(Object.create(o), { x: at.x, y: at.y, vx: 0, vy: 0, screenBlock: null });
+    st = Object.assign(Object.create(s), { t: 0, phase: "live", scramble: null, qb: still(s.qb, s.qbStart) });
+    p = still(mate, mate.home); old = true;
+  }
+  steps = clamp(Math.ceil((d.setTime + 0.2 - st.t) / H), 1, FAR_N);
+  qbAhead(PQ, st, old, 0.72); mateAhead(PM, st, p, PQ, old, 0, first ? 2 : 1);
+  let best = { t: 0, gap: Infinity, x: 0 };
+  for (let i = 0; i <= steps; i++) {
+    const x = PM[i * 2] - PQ[i * 2], gap = Math.hypot(x, PM[i * 2 + 1] - PQ[i * 2 + 1]);
+    if (gap < best.gap) best = { t: st.t + i * H, gap, x };
+  }
+  const edge = best.t > st.t + (steps - 0.5) * H;
+  steps = N;
+  // Right-handers show the ball on their right; on a boot, on the side they boot away from.
+  const usual = d.boot && s.bootSide ? -Math.sign(s.bootSide) : 1;
+  best.side = best.x * usual < -BEND ? -usual : usual;
+  best.ok = !edge && best.gap <= WITHIN && best.t <= d.setTime - SPARE && best.t > 0.4 && mate.home.y < s.qbStart.y - 1;
+  return best;
+}
+// `ctx`, when given, lets a live frame settle the plan as the back comes.
+export function fakePlan(s, ctx = null) {
+  const mate = fakeMate(s), d = s && s.drop;
+  if (!mate || !mate.home || !s.qbStart || !s.dropTarget || !d.setTime || d.mesh) return null;
+  let K = PLANS.get(s.offense);
+  const live = !!ctx && !ctx.replay && !s.tape && s.phase === "live" && !ctx.huddle;
+  if (K && live && K.live && s.t < K.at - 0.05) K = null;
+  if (!live) {
+    if (!K) PLANS.set(s.offense, (K = made(mate, foresee(s, mate, true, true), false, 0)));
+    return K.plan;
+  }
+  if (K && K.live && (K.sure || s.t === K.at)) return K.plan;
+  const was = unseen; unseen = ctx.unseen || null;
+  const f = foresee(s, mate, false, false);
+  unseen = was;
+  if (!K || !K.live) { PLANS.set(s.offense, (K = made(mate, f, true, s.t))); K.sure = !K.plan || s.t > 0.5; }
+  else {
+    K.at = s.t;
+    const ok = f.gap <= WITHIN + 0.2 && f.t <= d.setTime - SPARE + 0.1;
+    K.plan = ok ? { id: mate.id, t: f.t, side: f.side } : null;
+  }
+  K.sure = K.sure || !K.plan || K.plan.t - s.t <= SURE;
+  return K.plan;
+}
+const made = (mate, f, live, at) => ({ live, at, sure: !live, plan: f.ok ? { id: mate.id, t: f.t, side: f.side } : null });
 
 // How far to the side (nx, ny) he must be for the point (x, y), taken from
 // the quarterback, to clear a circle of `room`.
@@ -220,6 +287,8 @@ function choose(e, men, list, it, qb, gx, gy, room, scale) {
       const d = cost(1) - cost(-1);
       k = d ? -Math.sign(d) : nx + 0.1 * ny >= 0 ? 1 : -1;
     }
+    // Round the side the ball is offered on.
+    if (e.fake && Math.abs(nx) > 0.3 && -(x * nx + y * ny) * Math.sign(nx * e.side) < (BEND + 0.35) * scale) k = Math.sign(nx * e.side);
   } else if (gl >= GIVEN * scale) { nx = gx / gl; ny = gy / gl; k = 1; }
   else if (c > TIE * scale) { nx = x / c; ny = y / c; k = 1; }
   else { nx = 1; ny = 0; k = crowd(list, men, it, qb, t, room, 0, scale) > crowd(list, men, it, qb, t, -room, 0, scale) ? -1 : 1; }
@@ -249,7 +318,7 @@ function busyWith(it, s, old) {
   if (p.contact || (p.screenBlock && p.screenBlock.engaged)) return true;
   // About to take on the rusher he is picking up.
   const man = p.block && p.status === "blocking" && p.block.rusherId && s.byId[p.block.rusherId];
-  return !!man && (s.phase === "live" || (man.rush && man.rush.phase === "engaged")) && Math.hypot(man.x - p.x, man.y - p.y) < (p.block.engaged ? 3 : 1.8);
+  return !!man && !hidden(man) && (s.phase === "live" || (man.rush && man.rush.phase === "engaged")) && Math.hypot(man.x - p.x, man.y - p.y) < (p.block.engaged ? 3 : 1.8);
 }
 
 function place(it, ctx, x, y, vx, vy) {
@@ -318,7 +387,7 @@ export function createAvoid() {
     const open = !!qb && !dead && qb.pose.kind !== "down";
     if (!open && !men.size) { if (live && !dead) keep(s, now, scale); return; }
     if (!fresh && dt <= 0) { for (const it of list) { const e = men.get(it.p.id); if (e) show(it, e); } return; }
-    const mate = fakeMate(s);
+    const mate = fakeMate(s), plan = mate && open ? fakePlan(s, ctx) : null;
     let looked = false;
     for (const it of list) {
       const p = it.p;
@@ -339,13 +408,17 @@ export function createAvoid() {
         rel(M, R, 0, 0); rel(M, D, gx, gy);
         if (!e) {
           const c = nearest(D), t = c.t, near = Math.min(c.d, nearest(R).d);
-          const fake = !!mate && p.id === mate.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t), room = (fake ? FAKE_ROOM : ROOM) * scale;
+          const fake = !!plan && p.id === plan.id && (s.phase === "live" || s.phase === "air") && fakeAt(s, s.t + t), room = (fake ? FAKE_ROOM : ROOM) * scale;
           if (near >= room) continue;
-          e = entry(); e.fake = fake;
+          if (fake && live && t > 0.5 && !PLANS.get(s.offense).sure) continue;
+          e = entry(); e.fake = fake; if (fake) e.side = plan.side;
           choose(e, men, list, it, qb, gx, gy, room, scale);
           // The side is settled only once it is time to move.
           if (due(R, e.nx, e.ny, room, scale) <= 0 && due(D, e.nx, e.ny, room, scale) <= 0) continue;
           const gave = gx * e.nx + gy * e.ny;
+          // Gone the other way after all: he shows the ball there.
+          if (fake && live && e.nx * plan.side < 0 && Math.abs(e.nx) > 0.3) PLANS.get(s.offense).plan = { ...plan, side: -plan.side };
+          if (fake && live) PLANS.get(s.offense).sure = true;
           Object.assign(e, { on: true, got: Math.max(0, gave), against: Math.max(0, -gave), tx: gx - gave * e.nx, ty: gy - gave * e.ny }); men.set(p.id, e);
         }
         // The game has since chosen the other way round: go with it.
@@ -408,5 +481,5 @@ export function createAvoid() {
     rec.idle = shown ? -1 : t;
     rec.at.push({ t, men: shown || NONE });
   }
-  return (list, ctx, ...rest) => { DRAWN.set(ctx, list); update(list, ctx, ...rest); };
+  return (list, ctx, ...rest) => { DRAWN.set(ctx, list); unseen = ctx.unseen || null; try { update(list, ctx, ...rest); } finally { unseen = null; } };
 }
