@@ -7,7 +7,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../../js/sim/f
 import { ballHeightAt } from "../../js/sim/ball.js";
 import { isFlip, deadBall, releaseLag, catchBent } from "../../js/gameday/motion.js";
 import { centerSpot, snapBall } from "../../js/gameday/ball.js";
-import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, ballistic, drawnPath, spinSign } from "../football/flight.js";
+import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, ballistic, drawnPath, spinSign } from "../football/flight.js";
 import { seedOf, roughness, throwStyle, steadyPose, flightPose, rollAt, rateAt, blurFor } from "../football/spiral.js";
 import { createSettle, createTake, createWindup, snapPoint, snapVel, createAim, growShare, eyesSize, floorSize, reachBend, bendShare, viewFrame } from "../football/handling.js";
 import { looseRun, restHeight, isKnock, melt } from "../football/loose.js";
@@ -143,9 +143,11 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
       const e = k * (0.8 + 0.2 * k), w = 1 - e;
       const at = [0, 1, 2].map((i) => w * w * snap.from[i] + 2 * w * e * top[i] + e * e * end[i]);
       const tan = unit([0, 1, 2].map((i) => w * (top[i] - snap.from[i]) + e * (end[i] - top[i])));
-      const p = blendPose(snap.pose, poseOf([-view.f[0], -view.f[1], 0.45], UP), smooth(k / 0.8), spinSign() * 2.2 * k);
+      // Tips up over its far end, laces riding on top.
+      const nose = swing(snap.pose.nose, unit([view.f[0] * 0.5, view.f[1] * 0.5, 0.85]), smooth(k / 0.9));
+      const p = { nose, lace: turn(carry(snap.pose.lace, snap.pose.nose, nose), nose, spinSign() * 1.2 * k) };
       out = { at, pose: p, size: snap.size + (LENGTH * ballK * 0.6 * eyesBall * 1.3 - snap.size) * smooth(k) };
-      o.snapping = true; o.vel = tan.map((x) => (x * gapOf(snap.from, end)) / T); o.rate = spinSign() * 2.2 / T;
+      o.snapping = true; o.vel = tan.map((x) => (x * gapOf(snap.from, end)) / T); o.rate = spinSign() * 1.2 / T;
       o.eyes = smooth(k);
     } else if (sn && hi) {
       stage = "snap";
@@ -187,7 +189,7 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
           pose = { nose, lace: carry(pose.lace, pose.nose, nose) };
         }
       }
-      const size = snap.size * Math.pow(hi.ballSize / snap.size, 0.5 * k + 0.5 * smooth(k));
+      const size = snap.size * Math.pow((hi.ballSize || full * 0.72) / snap.size, 0.5 * k + 0.5 * smooth(k));
       out = { at, pose, size };
       o.snapping = true; o.vel = vel; o.grip = smooth((k - 0.85) / 0.15); o.eyes = inEyes ? smooth((k - 0.5) / 0.5) : 0;
     }
@@ -218,10 +220,20 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
           const run = looseRun({ at: start, vel: v, why, from: p0, rate: rateAt(st, 1), size, seed: key ^ 0x51ed, g: GRAVITY, toward: [ref.x, ref.y], slack: knock ? 2 : 2.5, bounds: BOUNDS, hang: 0.8 });
           fall = { key, run, st, arc, hit, lag, span: src.T - lag, phase, size, gap: null, knock, why, s0: size };
           if (last && !fresh && last.stage === "fly") {
-            // Carry on from where it was drawn.
-            const was = run.at(Math.max(0, since - dt)).at;
-            const gap = sub(last.at, was);
-            if (length(gap) < 3) { fall.gap = gap; fall.s0 = last.size; fall.t0 = since - dt; }
+            // Carry on from where it was drawn. Untouched, it keeps its
+            // pace and its spin through the whistle.
+            const t0 = knock ? since - dt : since;
+            const came = knock ? last.at : along(last.at, last.vel || v, dt);
+            const gap = sub(came, run.at(Math.max(0, t0)).at);
+            if (length(gap) < 3) {
+              fall.gap = gap; fall.s0 = last.size; fall.t0 = t0;
+              if (!knock) {
+                const q = flightPose(st, arc.vel(hit + since), Math.max(0, hit - lag) + since, src.T - lag, phase);
+                const p = endToward(last.pose, q.nose), spin = (p === last.pose ? 1 : -1) * last.rate * dt;
+                fall.phase = phase + angleAbout(q.lace, carry(p.lace, p.nose, q.nose), q.nose) + spin;
+                fall.smooth = angleBetween(p.nose, q.nose) < 0.25;
+              }
+            }
           }
         }
         const q = fall.run.at(since), age = since - (fall.t0 || 0);
@@ -242,7 +254,7 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
         o.vel = q.vel;
         o.far = 1 - 0.6 * smooth((since - fall.run.lands) / 1.0);
         if (q.landed) dirt = Math.max(dirt, 0.5 * smooth((since - fall.run.lands) / 0.6));
-        entry = { over: 0.1, place: false };
+        if (!(falling && fall.smooth)) entry = { over: 0.1, place: false };
         if (stage === "fall") {
           const st = fall.st, speed = length(q.vel), back = Math.min(st.trail, 2.6 / Math.max(speed, 1));
           const strength = st.strength * (1 - smooth(since / Math.max(0.05, fall.run.lands)));
@@ -372,15 +384,27 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
           // side of it does not swing the ball about.
           const heading = mix(arc.vel(shot.path.arcTime(since)), v, 0.3);
           const tt = Math.max(0, t);
-          // Size.
+          // Size. It comes down to held size only where someone can take it.
           const s1 = rh && rh.ballSize ? rh.ballSize : (eyesThrow ? LENGTH * scale : full) * 0.72;
+          if (left < over + 0.1) {
+            const end = base(b.T);
+            let near = 9;
+            for (const it of d.list) {
+              if (it.p === qb || !Number.isFinite(it.x)) continue;
+              const w = velOf(it.p.id);
+              near = Math.min(near, Math.hypot(it.x + w[0] * left - end[0], it.y + w[1] * left - end[1]));
+            }
+            const want = tid && !(b.throwaway || (s.throwInfo && s.throwInfo.throwaway)) ? 1 - smooth((near / scale - 1.6) / 0.8) : 0;
+            shot.taken = shot.taken === undefined ? want : shot.taken + (want - shot.taken) * (1 - Math.exp(-dt * 20));
+          }
+          const taken = shot.taken === undefined ? 1 : shot.taken;
           let size;
           if (eyesThrow) {
             const top = Math.max(shot.s0, LENGTH * Math.max(ballK, 1.5 * scale));
             const d0 = away(at);
             size = shot.s0 + (readable(eyesSize(shot.s0, top, d0), at, true) - shot.s0);
             // Far off it stays readable; the catch takes up the rest.
-            const keep = clamp((d0 - 5) / 15) * 0.75;
+            const keep = 1 - taken * (1 - clamp((d0 - 5) / 15) * 0.75);
             const down = 1 - smooth(1 - left / Math.min(0.2, span * 0.6));
             const low = shot.s0 + (s1 - shot.s0) * smooth(tt / Math.min(span, 0.35)) * smooth(span / 0.5);
             size = low + (size - low) * (keep + (1 - keep) * down);
@@ -389,7 +413,7 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
             const fly = Math.max(full, LENGTH * scale * (1 + 0.3 * smooth((away(at) - 10) / 20)));
             const top = readable(fly, at, false);
             const g = growShare(tt, span, { up: 0.3 * clamp(fly / shot.s0 / 1.39, 1, 1.6) });
-            const low = tt < span / 2 ? shot.s0 : s1;
+            const low = tt < span / 2 ? shot.s0 : s1 + (Math.max(top, s1) - s1) * (1 - taken) * smooth((tt - span / 2) / (span / 2));
             size = low + (Math.max(top, low) - low) * g;
           }
           out = { at, pose: flightPose(st, heading, tt, span, shot.phase), size };
