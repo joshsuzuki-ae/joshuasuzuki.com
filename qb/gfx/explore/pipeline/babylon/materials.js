@@ -5,26 +5,53 @@ import { PBRMaterial, MaterialPluginBase, Constants } from "./vendor/babylon.js"
 import { THREE } from "../../../render/shared.js";
 import { lift, split, layout, pack, program, rename } from "./glsl.js";
 
+const holders = new WeakMap();
+
+const plainCode = new WeakMap();
+// Without uniform buffers PBR shaders have no `projection` uniform.
+function withoutUbo(prog) {
+  let c = plainCode.get(prog);
+  if (!c) {
+    const swap = (code) => Object.fromEntries(Object.entries(code).map(([k, v]) => [k, v.replace("#define t3_projectionMatrix projection", "#define t3_projectionMatrix gxProjection")]));
+    plainCode.set(prog, (c = { vertex: swap(prog.vertex), fragment: swap(prog.fragment) }));
+  }
+  return c;
+}
+
 class LiftedPlugin extends MaterialPluginBase {
   constructor(mat, owner) {
     super(mat, "Lifted", 200, {}, false, false);
     this.owner = owner;
+    // Babylon turns uniform buffers off for every Chrome on macOS.
+    this.plain = !owner.ctx.scene.getEngine().supportsUniformBuffers;
+    this.code = this.plain ? withoutUbo(owner.prog) : owner.prog;
     this.registerForExtraEvents = true;
     this.doNotSerialize = true;
     mat.pluginManager._addPlugin(this);
     this._enable(true);
   }
   getClassName() { return `Lifted${this.owner.prog.id}`; }
-  getCustomCode(type) { return this.owner.prog[type]; }
+  getCustomCode(type) { return this.code[type] || this.owner.prog[type]; }
   getAttributes(a) { a.push(...this.owner.prog.attrs); }
   getSamplers(s) { s.push(...this.owner.tex.map((t) => t[0])); }
-  getUniforms() { return { ubo: [{ name: "gxU", size: 4, type: "vec4", arraySize: this.owner.prog.L.slots }] }; }
-  hardBindForSubMesh(ubo) {
+  getUniforms() {
+    const n = this.owner.prog.L.slots;
+    const ubo = [{ name: "gxU", size: 4, type: "vec4", arraySize: n }];
+    if (!this.plain) return { ubo };
+    // `ubo` entries register names but are not declared without uniform buffers.
+    ubo.push({ name: "gxProjection", size: 16, type: "mat4" });
+    const decl = `#ifndef UNIFORMBUFFERS\nuniform highp vec4 gxU[${n}];\nuniform highp mat4 gxProjection;\n#endif`;
+    return { ubo, vertex: decl, fragment: decl };
+  }
+  hardBindForSubMesh(ubo, scene) {
     const o = this.owner;
-    if (o.at === o.ctx.pass) return;
-    o.at = o.ctx.pass;
-    o.fill();
-    ubo.updateFloatArray("gxU", o.data);
+    const stale = o.at !== o.ctx.pass;
+    if (stale) { o.at = o.ctx.pass; o.fill(); }
+    if (ubo.useUbo) { if (stale) ubo.updateFloatArray("gxU", o.data); return; }
+    // Plain uniforms belong to the shader program, which other materials share.
+    const effect = ubo.currentEffect;
+    effect.setMatrix("gxProjection", scene.getProjectionMatrix());
+    if (stale || holders.get(effect) !== o) { holders.set(effect, o); ubo.updateFloatArray("gxU", o.data); }
   }
   bindForSubMesh(ubo) { for (const [n, get] of this.owner.tex) ubo.setTexture(n, get()); }
 }
