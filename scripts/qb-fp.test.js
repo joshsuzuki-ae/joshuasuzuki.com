@@ -13,6 +13,7 @@ const { pathToFileURL } = require("node:url");
 const ROOT = path.join(__dirname, "..");
 const load = (file) => import(pathToFileURL(path.join(ROOT, "qb", file)).href);
 const fp = (file) => load(`fp/js/${file}`);
+const resultSrc = (file) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", file), "utf8");
 const sim = (file) => load(`js/sim/${file}`);
 
 const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true };
@@ -963,9 +964,10 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   // The card shows it under the grade, the tape at the release, and the watch never runs on the tape's replay.
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(main, /if \(!app\.replay\) watchEyes\(app\.eyesWatch, app\.state, dt\);/);
-  assert.match(main, /h\("b", \{ text: "Eyes\. " \}\), eyes\.card\)/);
-  assert.match(main, /if \(first\) first\.before\(el\);/, "above the coverage in the shared card");
-  assert.match(main, /beat\.title === "Release" && app\.state \? eyesOf\(app\.state\) : null/);
+  assert.match(main, /eyes: \(s\) => eyesOf\(s\)/);
+  assert.match(resultSrc("result-breakdown.js"), /h\("strong", \{ text: "Eyes" \}\), " ", e\.text/);
+  assert.match(resultSrc("result-model.js"), /eyes: eyes && eyes\.card \?[^\n]*\n[\s\S]*order\.push\(reads, defense\)/, "above the coverage in the breakdown");
+  assert.match(resultSrc("result.js"), /b\.title === "Release" \? host\.eyes\(s\) : null/);
   assert.match(main, /app\.eyesWatch = createEyesWatch\(\);/, "a new watch each snap");
 });
 
@@ -1328,7 +1330,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /"Skip the run"/);
   // The grade is the engine's: the play grade on the dots and the lower third, the day grade and its ceiling on the end screen, and no score of first person's own.
   assert.match(src["main.js"], /mark\(x\.grade\.play\)/);
-  assert.match(src["main.js"], /playText\(g\.play\)/);
+  assert.match(resultSrc("result-model.js"), /playText\(num\(play\) \? play : null\)/);
   assert.match(src["main.js"], /gameGrade\(g\)/);
   assert.match(src["main.js"], /dayCeiling\(/);
   assert.ok(!/grade\.total|\.score\b|grade\.parts/.test(src["main.js"]), "nothing left of the 200-point score");
@@ -2007,7 +2009,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /clear\(hudTl\)\.append\(\.\.\.parts\);\s*if \(sitMode\) updateSituationClockHud\(hudTl, app\.game, panel, sitLiveElapsed\(s\)\);/, "a rebuilt scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
-  assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
+  assert.match(resultSrc("result-model.js"), /two\.good \? "2-Pt Good" : "2-Pt No Good"/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
   assert.match(mainSrc, /if \(g && isSituation\(\)\) \{[\s\S]*?\n  \}\n[\s\S]*passerRating\(g\.stats\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
@@ -2045,7 +2047,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.ok(!/PLAYBOOKS\[flow\.currentBook\(\)\]\.name\b/.test(mainSrc), "Menu CTA never uses undefined .name on PLAYBOOKS");
   assert.match(mainSrc, /if \(bookChanged\) return \{ over, title: name, say: "New playbook: this starts it again\.", act: "Restart", go: \(\) => startSituationGame\(g\.situation\) \};/, "Mid-Situation Playbook switch updates Menu CTA cleanly");
   assert.match(mainSrc, /clock\.now\(\) - deadPhaseAt < 400/, "400ms dead-ball grace window guards cross-phase G/T keys");
-  assert.match(mainSrc, /delay: "Delay"/, "Lower-third capitalizes Delay penalty");
+  assert.match(resultSrc("result-model.js"), /delay: "Delay of game"/, "Lower-third capitalizes Delay penalty");
   assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
   assert.match(mainSrc, /showLoading\("Setting the field…"\)/, "Cold ?situation= deep link shows immediate loading spinner");
   assert.match(mainSrc, /class: "sit-summary-body"/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
@@ -3025,7 +3027,8 @@ test("#186 shot-play deep cross carry/cap, 13 Leak Shot reads, and grade-linked 
 
   // 1. main.js uses eyes.good for the green callout class, not eyes.kind === "off"
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
-  assert.match(mainSrc, /class:\s*`callout\$\{eyes\.good \? " good" : ""\}`/, "Eyes callout tint is gated on eyes.good");
+  assert.match(resultSrc("result-model.js"), /good: !!eyes\.good/);
+  assert.match(resultSrc("result-breakdown.js"), /class:\s*`rs-eyes\$\{e\.good \? " good" : ""\}`/, "Eyes callout tint is gated on eyes.good");
   assert.doesNotMatch(mainSrc, /class:\s*`callout\$\{eyes\.kind === "off" \? " good" : ""\}`/, "Eyes callout no longer tints green solely from eyes.kind");
 
   // 2. 13 Leak Shot keyNote, progression reads, play card, and Cover 3 underneath carry + over-the-top safety
@@ -3463,7 +3466,7 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
 
   // 4. Post-play All-22 replay: minimal floating console with collapsed Breakdown button and Teach tape inside Breakdown.
   assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(880px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
-  assert.match(mainSrc, /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
+  assert.match(resultSrc("result.js"), /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
   assert.match(mainSrc, /"fp-side-actions"[\s\S]*"Teach tape"/, "Teach tape sits cleanly inside expanded Breakdown (plus R hotkey)");
   assert.match(mainSrc, /"Next Snap"/, "minimal post-play bar labels primary CTA Next Snap");
 });
@@ -4950,7 +4953,8 @@ test("First Person yardage end-to-end against real engine snaps: zero jump into 
   assert.match(mainSrc, /import \{ yardageState \} from "\.\/yardage\.js";/, "main.js imports yardageState");
   assert.match(mainSrc, /function holdReplayEnd\(/, "main.js holds All-22 replay on final spot for yardage-bearing plays");
   assert.match(mainSrc, /gainMark:\s*yd\s*\?\s*yd\.mark\s*:\s*null/, "main.js passes field gainMark to draw()");
-  assert.match(mainSrc, /oninput:\s*\(ev\)\s*=>\s*\{[\s\S]*syncYardage\(/, "replay slider moves yardage synchronously on input");
+  assert.match(resultSrc("result.js"), /addEventListener\("input", \(ev\) => onSeek\([\s\S]*onSeek: \(t\) => \{[^}]*host\.scrubbed\(\);/);
+  assert.match(mainSrc, /scrubbed: \(\) => \{[^}]*syncYardage\(/, "replay slider moves yardage synchronously on input");
 });
 
 test("first-person incompletion tail runs live and replay for ~1s across every incompletion kind without jumps, turf clipping, or result/QB1 changes", async () => {
@@ -5452,7 +5456,7 @@ test("Situations quick RPO handoff plays run-film immediately even while grade a
   const fpMain = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.ok(!qb1Main.includes("playRunBeforeGrade"), "QB1 does not opt into playRunBeforeGrade");
   assert.match(fpMain, /playRunBeforeGrade:\s*true/, "First Person opts into playRunBeforeGrade");
-  assert.match(fpMain, /r\.kind === "run" && s\.run && s\.runAwaitingFilm && !entry/, "All-22 bar suppresses unplayed run yards");
+  assert.match(resultSrc("result-model.js"), /r\.kind === "run" && s && s\.run && s\.runAwaitingFilm && !entry/, "All-22 bar suppresses unplayed run yards");
 });
 
 test("drawn ball in First Person incompletion replay stays with the pass and ends on the turf across loops, scrubbing, and teach tape", async () => {
@@ -6695,7 +6699,7 @@ test("keyboard, sound and menu wiring of the broadcast pass", async () => {
   assert.match(main, /audio\.setPaused\?\.\(paused\)/);
   assert.match(main, /audio\.setFocus\?\.\(focus\)/);
   assert.match(main, /audio\.qb\.hut\(\{ first: false \}\)/);
-  assert.match(main, /g\.why/, "the slab reuses the grade's own reason");
+  assert.match(resultSrc("result-model.js"), /explain\(g\.why /, "the slab reuses the grade's own reason");
   assert.match(main, /Scramble: "E"/, "the Scramble button shows the key that opens it");
   assert.match(main, /Slide: "Space"/, "and Slide shows Space");
   assert.match(main, /function pictureLost\(\) \{[^}]*clearWasd\(true\);/, "a lost context lets go of the movement keys");

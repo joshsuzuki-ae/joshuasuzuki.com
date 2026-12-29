@@ -580,10 +580,7 @@ const flow = createSnapFlow({
       syncCamButton();
     },
     tape(beat) {
-      tapeCaption.hidden = !beat;
-      // At the release the tape also says what his eyes had done to the middle safety.
-      const eyes = beat && beat.title === "Release" && app.state ? eyesOf(app.state) : null;
-      if (beat) clear(tapeCaption).append(h("b", { text: beat.title }), eyes ? `${beat.text} ${eyes.tape}` : beat.text);
+      resultHud.onTape(beat);
     },
     radio: {
       call: (f) => showCaption(f.script.lines, f.lineReplay ? "Replay" : f.replaying ? "Replay · clock held" : "Coordinator", false),
@@ -2036,10 +2033,46 @@ const panelMoreBtn = h("button", { class: "fp-side-more", type: "button", hidden
 const panelTapeBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => flow.startReplay() }, "Teach tape", kbd("R"));
 const panelFoot = h("div", { class: "fp-side-actions" }, panelMoreBtn, panelTapeBtn);
 const sideRoom = { x: 0 };
+const resultHud = hudResult.createResultHud({
+  app,
+  flow,
+  bar: all22El,
+  panel,
+  scroll: panelScroll,
+  foot: panelFoot,
+  tapeEl: tapeCaption,
+  lowerEl: lowerThird,
+  dt: DT,
+  now: () => clock.now(),
+  keysFree: () => !!app.state && !app.paused && overlay.hidden && !lostLayer && !closeSheet,
+  active: () => postPlayAll22Active(),
+  speed: () => replaySpeed,
+  dragging: (on) => (on === undefined ? all22Dragging : (all22Dragging = on)),
+  toggleBreakdown: () => toggleBreakdown(),
+  toggleSpeed: () => toggleReplaySpeed(),
+  primary: () => primary(),
+  toggleCam: () => toggleCam(),
+  cam: () => view.mode,
+  stopTape: () => stopTeachTape(),
+  eyes: (s) => eyesOf(s),
+  footprint: (s) => footprintOf(s),
+  redraw: () => (previewDirty = true),
+  refresh: () => refreshAll(),
+  quiet: () => clearBark(),
+  scrubbed: () => {
+    previewDirty = true;
+    const st = app.state;
+    if (st && flow.loopTape) {
+      const ds = replayViewState(st, flow.loopTape, replayOverlay);
+      syncYardage(all22El.hidden ? currentYardage(st, ds, true, flow.loopTape) : null);
+    }
+  },
+});
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
   sideRoom.x = 0;
-  if (!panel.hidden && stage.clientWidth) {
+  // The breakdown sits over the slab and leaves the camera where it is.
+  if (!panel.hidden && !panel.classList.contains("rs-panel") && stage.clientWidth) {
     const r = panel.getBoundingClientRect();
     if (r.width < stage.clientWidth * 0.6) sideRoom.x = (stage.clientWidth - r.left) / stage.clientWidth;
   }
@@ -2092,6 +2125,7 @@ function refreshPanel() {
   const hold = situationHold();
   let cards = null;
   let tape = false;
+  let own = null;
   if (sit && (app.game.recap || app.game.specialResult)) {
     cards = [situationSideCard(app.game)];
   } else if (s.phase === "dead" && !app.replay && app.breakdownOpen) {
@@ -2099,24 +2133,8 @@ function refreshPanel() {
     const showGrade = !!app.lastEntry;
     const sitCard = sit ? situationSideCard(app.game, { compact: showGrade }) : null;
     if (showGrade) {
-      const line = protectionLine(s);
-      const eyes = eyesOf(s);
-      const result = resultCard(app, app.lastEntry);
-      // The eyes line goes in the shared card, above the coverage, where it shows without scrolling.
-      if (eyes) {
-        const el = h("div", { class: `callout${eyes.good ? " good" : ""}`, dataset: { eyes: eyes.kind } }, h("b", { text: "Eyes. " }), eyes.card);
-        const first = result.querySelector(".callout");
-        if (first) first.before(el);
-        else result.append(el);
-      }
+      const result = (own = resultHud.breakdown(s, app.lastEntry));
       tape = app.frames.length > 0;
-      result.classList.add("fp-result", `g-${mark(app.lastEntry.grade.play)}`);
-      if (line) {
-        const prot = h("div", { class: "fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line }));
-        const fold = result.querySelector("details");
-        if (fold) fold.before(prot);
-        else result.append(prot);
-      }
       out.push(result);
     }
     // The grade leads; the situation's own card follows it.
@@ -2125,33 +2143,17 @@ function refreshPanel() {
   } else if (hold && hold.pendingTry) {
     cards = [situationSideCard(app.game)];
   }
-  clear(panelScroll);
+  if (!cards) clear(panelScroll);
   panel.hidden = !cards;
   panelTapeBtn.hidden = !tape;
   if (cards) {
-    if (!panel.contains(panelScroll)) clear(panel).append(panelScroll, panelFoot);
-    panelScroll.append(...cards.filter(Boolean));
-    panelScroll.scrollTop = 0;
+    resultHud.fill(cards, own);
     requestAnimationFrame(syncPanelScroll);
   } else {
     syncPanelScroll();
   }
 }
 
-function outcomeSummary(s, entry) {
-  const r = (entry && entry.result) || s.result;
-  if (!r) return { what: "Play over", yards: "" };
-  if (r.kind === "run" && s.run && s.runAwaitingFilm && !entry) return { what: "Run", yards: "" };
-  const tgt = s.throwInfo && s.throwInfo.targetId ? s.byId[s.throwInfo.targetId] : null;
-  const what = entry && entry.twoPt
-    ? entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good"
-    : r.td
-      ? "Touchdown"
-      : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
-  const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${yardsText(r.yards)} yd`;
-  const lead = entry && entry.firstDown && !r.td && !entry.twoPt ? "First down" : what;
-  return { what: tgt && r.kind !== "sack" && r.kind !== "delay" ? `${lead} · ${tgt.label}` : lead, yards };
-}
 const yardsText = (v) => {
   const n = Math.round(v) || 0;
   return `${n > 0 ? "+" : ""}${n}`;
@@ -2174,6 +2176,7 @@ function footprintOf(s) {
 function toggleBreakdown() {
   if (!app.lastEntry || !postPlayAll22Active()) return;
   app.breakdownOpen = !app.breakdownOpen;
+  hudResult.cue(app.breakdownOpen ? "open" : "close");
   refreshAll();
 }
 
@@ -2182,6 +2185,7 @@ function scrubBy(sec) {
   if (!lt) return;
   flow.toggleLoopPause(true);
   flow.setLoopTime(clamp(lt.t - DT + sec, 0, lt.duration));
+  hudResult.cue("scrub");
   previewDirty = true;
   syncAll22Scrubber();
 }
@@ -2189,31 +2193,30 @@ function scrubBy(sec) {
 function toggleReplaySpeed() {
   replaySpeed = replaySpeed === 1 ? 0.5 : 1;
   if (app.loopReplay) app.loopReplay.speed = replaySpeed;
-  const b = all22El.querySelector("[data-all22-speed]");
-  if (b) {
-    b.textContent = speedText();
-    b.classList.toggle("on", replaySpeed !== 1);
-    b.setAttribute("aria-pressed", String(replaySpeed !== 1));
-  }
+  hudResult.cue(replaySpeed !== 1 ? "toggleOn" : "toggleOff");
+  syncAll22Scrubber();
 }
-const speedText = () => (replaySpeed === 1 ? "1x" : "0.5x");
 
 // Put the bar away with nothing left in it: the last play's grade, a scrubber
 // over its frames and its Next Snap button all belong to that play alone.
-let slabFor = null;
 let playBanner = false;
 function closeAll22Bar() {
   all22Dragging = false;
-  slabFor = null;
   all22El.classList.remove("enter");
   all22El.hidden = true;
-  if (all22El.firstChild) clear(all22El);
-  bottomEl.hidden = false;
+  resultHud.close();
+  // The teach tape carries its own controls, Stop included.
+  const tape = !!app.replay && !!app.lastEntry && resultHud.openTape();
+  if (!tape) resultHud.closeTape();
+  bottomEl.hidden = tape;
+  // The flow announces a tape just before it makes one; take hold before its first moment passes.
+  if (!app.replay && app.lastEntry && !app.loopReplay) queueMicrotask(() => app.replay && closeAll22Bar());
 }
 
 function refreshAll22Bar() {
   const s = app.state;
   if (!postPlayAll22Active(s)) return closeAll22Bar();
+  resultHud.closeTape();
   all22El.hidden = false;
   bottomEl.hidden = true;
   // The slab carries the outcome: the banner and the corner yardage have said it already.
@@ -2222,158 +2225,28 @@ function refreshAll22Bar() {
 
   const entry = app.lastEntry;
   const grading = !entry && gradePending(s);
-  const g = entry ? entry.grade : null;
   const sit = isSituation();
   const hold = situationHold();
   const done = app.game.over || (sit && app.game.sitGame.over);
   const info = sit ? sitCtrl.availableActions() : null;
   const nr = info && !done ? info.nextRunoff : null;
-  const { what, yards } = outcomeSummary(s, entry);
-  const cov = (g && g.coverage) || s.coverageName || "";
-
-  const tier = g ? mark(g.play) : "none";
-  const verdict = g ? g.label || "Result" : "";
-  const why = g ? g.why || (g.notes && g.notes[0]) || "" : "";
-  const gradeEl = g ? h("span", { class: `fp-all22-grade g-${tier}`, text: figures(playText(g.play)) }) : grading ? h("span", { class: "fp-all22-grade grading", text: app.gradeWait.long ? "Still grading…" : "Grading…" }) : null;
-  const left = h(
-    "div",
-    { class: "fp-all22-say" },
-    g ? h("strong", { class: "fp-all22-verdict", text: verdict }) : null,
-    why ? h("p", { class: "fp-all22-why", text: why, title: why }) : null,
-    h(
-      "div",
-      { class: "fp-all22-outcome" },
-      h("b", { text: what }),
-      yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
-      cov ? h("span", { class: "fp-all22-cov", text: cov }) : null
-    )
-  );
-
-  const nextLabel = done
-    ? sit
-      ? "Final whistle"
-      : "See your day"
-    : nr
-      ? nr.hitsTwoMin
-        ? "Next Snap · 2MW"
-        : nr.expires
-          ? "Next Snap · expires!"
-          : `Next Snap · -${nr.seconds}s`
-      : "Next Snap";
-  const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
-
-  const rightBtns = [];
-  if (entry || grading) {
-    rightBtns.push(
-      h(
-        "button",
-        {
-          class: `btn fp-all22-btn${app.breakdownOpen ? " on" : ""}`,
-          type: "button",
-          disabled: grading,
-          dataset: { breakdownBtn: "" },
-          "aria-expanded": String(app.breakdownOpen),
-          onclick: () => toggleBreakdown(),
-        },
-        app.breakdownOpen ? "Hide" : "Breakdown",
-        kbd("B")
-      )
-    );
-  }
-  if (!hold) {
-    rightBtns.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "fp-all22-btn" : "primary fp-all22-next", grading));
-  }
-  const right = h("div", { class: "fp-all22-actions" }, ...rightBtns);
-
-  let scrubRow = null;
-  const lt = flow.loopTape;
-  if (lt && app.frames.length > 0) {
-    const dur = Math.max(DT, lt.duration || app.frames.length * DT);
-    const playBtn = h("button", {
-      class: "fp-all22-toggle",
-      type: "button",
-      dataset: { all22Toggle: "" },
-      "aria-label": lt.paused ? "Play replay" : "Pause replay",
-      "aria-keyshortcuts": "P",
-      title: "Play or pause (P)",
-      text: lt.paused ? "▶" : "❚❚",
-      onclick: () => {
-        const paused = flow.toggleLoopPause();
-        playBtn.textContent = paused ? "▶" : "❚❚";
-        playBtn.setAttribute("aria-label", paused ? "Play replay" : "Pause replay");
-      },
-    });
-    const range = h("input", {
-      class: "fp-all22-range",
-      type: "range",
-      min: "0",
-      max: dur.toFixed(3),
-      step: "0.016",
-      value: Math.min(dur, lt.t).toFixed(3),
-      dataset: { all22Range: "" },
-      "aria-label": "All-22 replay timeline",
-      onpointerdown: () => {
-        all22Dragging = true;
-        flow.toggleLoopPause(true);
-        playBtn.textContent = "▶";
-        playBtn.setAttribute("aria-label", "Play replay");
-      },
-      oninput: (ev) => {
-        flow.setLoopTime(Number(ev.target.value));
-        syncAll22Scrubber();
-        previewDirty = true;
-        const st = app.state;
-        if (st && flow.loopTape) {
-          const ds = replayViewState(st, flow.loopTape, replayOverlay);
-          syncYardage(all22El.hidden ? currentYardage(st, ds, true, flow.loopTape) : null);
-        }
-      },
-      onchange: () => {
-        all22Dragging = false;
-      },
-    });
-    const timeEl = h("span", { class: "fp-all22-time", dataset: { all22Time: "" }, text: `${Math.min(dur, lt.t).toFixed(1)} / ${dur.toFixed(1)} s` });
-    const fp = footprintOf(s);
-    const tick = (i, name) => (i === null || i === undefined ? null : h("i", { class: `fp-tick ${name}`, title: name, vars: { "--at": `${clamp(((i * DT) / dur) * 100, 0, 100).toFixed(1)}%` } }));
-    const ticks = fp ? h("span", { class: "fp-ticks", "aria-hidden": "true" }, tick(0, "snap"), tick(fp.release, "release"), tick(fp.arrive, fp.caught ? "catch" : "drop")) : null;
-    const track = h("div", { class: "fp-all22-track" }, ticks, range);
-    const speedBtn = h("button", { class: `fp-all22-speed${replaySpeed !== 1 ? " on" : ""}`, type: "button", dataset: { all22Speed: "" }, "aria-label": "Half-speed replay", "aria-pressed": String(replaySpeed !== 1), title: "Replay speed (H)", text: speedText(), onclick: () => toggleReplaySpeed() });
-    scrubRow = h("div", { class: "fp-all22-scrub" }, playBtn, track, timeEl, speedBtn, camBtn(true));
-  }
-
-  let sitRow = null;
-  if (sit && !grading) {
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools && tools.length) sitRow = h("div", { class: "fp-all22-sit" }, ...tools);
-  }
-
-  all22El.dataset.tier = tier;
-  clear(all22El).append(...[h("div", { class: "fp-all22-top" }, gradeEl, left, right), scrubRow, sitRow].filter(Boolean));
-  if (slabFor !== s) {
-    slabFor = s;
-    all22El.classList.add("enter");
-  }
+  const label = done ? (sit ? "Final whistle" : "See your day") : "Next Snap";
+  const sub = !nr ? "" : nr.hitsTwoMin ? "To 2:00 warning" : nr.expires ? "Clock expires" : `-${nr.seconds}s runoff`;
+  resultHud.render({
+    s,
+    entry,
+    grading,
+    slow: grading && !!app.gradeWait.long,
+    open: !!app.breakdownOpen,
+    over: hold && hold.series ? hold.series.over : null,
+    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout) },
+    tools: sit && !grading ? situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }) : null,
+  });
 }
 
 function syncAll22Scrubber() {
-  if (all22El.hidden) return;
-  const lt = flow.loopTape;
-  if (!lt) return;
-  const dur = Math.max(DT, lt.duration || app.frames.length * DT);
-  const t = Math.min(dur, lt.t);
-  const range = all22El.querySelector("[data-all22-range]");
-  if (range && !all22Dragging) range.value = t.toFixed(3);
-  if (range) range.parentElement.style.setProperty("--done", `${((t / dur) * 100).toFixed(1)}%`);
-  const timeEl = all22El.querySelector("[data-all22-time]");
-  if (timeEl) timeEl.textContent = `${t.toFixed(1)} / ${dur.toFixed(1)} s`;
-  const toggleBtn = all22El.querySelector("[data-all22-toggle]");
-  if (toggleBtn) {
-    const want = lt.paused ? "▶" : "❚❚";
-    if (toggleBtn.textContent !== want) {
-      toggleBtn.textContent = want;
-      toggleBtn.setAttribute("aria-label", lt.paused ? "Play replay" : "Pause replay");
-    }
-  }
+  if (all22El.hidden && !app.replay) return;
+  resultHud.sync();
 }
 
 // The key each button answers to, shown on it wherever there is a keyboard.
@@ -2626,17 +2499,7 @@ function showBanner(text, tone, { persist = false, belowBoard = false } = {}) {
 }
 
 function showLowerThird(entry) {
-  const r = entry.result;
-  const s = app.state;
-  const tgt = s.throwInfo && s.throwInfo.targetId ? s.byId[s.throwInfo.targetId] : null;
-  const what = entry.twoPt ? (entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good") : s.result.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
-  const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)}`;
-  const g = entry.grade;
-  clear(lowerThird).append(
-    h("span", { class: `lt-grade g-${mark(g.play)}`, text: playText(g.play) }),
-    h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
-    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
-  );
+  resultHud.lower(entry, app.state);
   lowerThird.hidden = false;
   lowerThird.classList.remove("enter");
   void lowerThird.offsetWidth;
@@ -4712,7 +4575,7 @@ function frame(now, paint = true) {
       }
     }
     if (k < 1) restorePlayers(s);
-    if (flow.loopTape) syncAll22Scrubber();
+    if (flow.loopTape || app.replay) syncAll22Scrubber();
   }
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
