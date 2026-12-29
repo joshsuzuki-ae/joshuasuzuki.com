@@ -159,7 +159,7 @@ export function advanceFlow(flow, state, dt) {
     // A replay at the line is his memory of the call, not the radio: the clock
     // runs and nothing cuts it off.
     state.huddleFrozen = flow.replaying || (!flow.lineReplay && p.holdAt != null && state.playClock <= p.holdAt);
-    if (!flow.replaying && !flow.lineReplay && !flow.cut && state.playClock <= RADIO_CUT && flow.t < flow.script.seconds) {
+    if (!flow.replaying && !flow.lineReplay && !flow.cut && !p.noCut && state.playClock <= RADIO_CUT && flow.t < flow.script.seconds) {
       flow.cut = true;
       flow.cutAt = wordsSaid(flow);
       // Only what made it through can be heard again.

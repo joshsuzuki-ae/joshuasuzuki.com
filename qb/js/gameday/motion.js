@@ -47,6 +47,7 @@ export function momentOf(state, tape) {
   const t = (tape.step + 1) * DT;
   const m = Object.create(state);
   m.tape = true;
+  m.tapeHeld = !!tape.holding;
   m.t = t;
   m.phase = phase;
   m.ball = Object.create(state.ball);
@@ -3431,9 +3432,10 @@ function target(p, ctx, r, now) {
   // What keeps a set man alive (feet in the pocket, the drive of a block)
   // runs on the play's clock on the tape: half speed, and still when the
   // tape holds on a caption.
-  const beat = state.tape ? state.t + (ctx.lead || 0) : now;
+  // (Live play too, when the picture keeps the play's clock: see animDt.)
+  const beat = state.tape ? state.t + (ctx.lead || 0) : r.beatAt ?? now;
   const ti = state.throwInfo;
-  const since = ti && isQb ? state.t - ti.t : 99;
+  const since = ti && isQb ? state.t - ti.t + (state.t >= ti.t ? playLead(ctx) : 0) : 99;
   const holding = !took && isQb && !state.carrier && ball.state === "held";
   const carrying = took ? took === p : state.carrier === p.id || holding;
 
@@ -3586,9 +3588,15 @@ function target(p, ctx, r, now) {
       o.hands = [[0.2, -0.06, 1.1], [0.2, 0.08, 1.04]];
       o.grip = "both";
       o.pitch = Math.max(o.pitch, 0.28);
+      o.tuck = 1 - smooth(clamp((state.t + playLead(ctx) - state.yacStart - 0.15) / 0.15, 0, 1));
+    } else if (!isQb && !took && state.catchFrom && state.catchFrom.id === p.id && (phase === "yac" || phase === "dead")) {
+      // Just caught: between both hands, going over into the carrying one
+      // as he tucks it (captured.js, TUCK).
+      const caught = state.t - state.catchFrom.t + playLead(ctx) + (phase === "dead" && !ctx.replay ? ctx.deadFor || 0 : 0);
+      if (caught >= 0 && caught < TUCKS[1]) o.tuck = 1 - smooth(clamp((caught - TUCKS[0]) / (TUCKS[1] - TUCKS[0]), 0, 1));
     }
   } else if (ball.state === "air" && ti && !ti.throwaway && ball.T) {
-    const tta = ball.T - (state.t - ball.releaseT);
+    const tta = ball.T - (state.t - ball.releaseT) - playLead(ctx);
     const [bf, br] = toBody(p, ball.x, ball.y, face);
     const bd = Math.hypot(bf, br);
     if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
@@ -3779,7 +3787,7 @@ function target(p, ctx, r, now) {
     }
   }
   if (riseLag >= 0) {
-    const u = state.t - riseLag;
+    const u = state.t - riseLag + playLead(ctx);
     const total = SNAP_RISE.over + SNAP_RISE.tail;
     if (u > 0 && u < SNAP_RISE.over) {
       const g = smooth(clamp(u / SNAP_RISE.over, 0, 1));
@@ -3819,6 +3827,14 @@ function catchHop(state, p, was) {
   return near(was, cf) && near(p, state.catchPoint) ? hop : 0;
 }
 
+// From when to when after a catch the ball goes from between both hands
+// into the carrying one (seconds).
+export const TUCKS = [0.06, 0.3];
+// What createCatchEase last moved a receiver by, for each play (by its
+// offense): ball.js keeps the ball in his hands through it.
+const easedFor = new WeakMap();
+export const catchEased = (state) => (state && state.offense && easedFor.get(state.offense)) || null;
+
 // Drawn, the receiver is eased onto the ball instead of jumping to it: for
 // a tenth of a second after the catch (longer for a long reach, so the ease
 // never moves him faster than 9 yd/s) he is drawn part of the way back
@@ -3842,6 +3858,7 @@ export function createCatchEase() {
       const cf = state.catchFrom;
       const hop = hopOf(state);
       const air = state.ball.state === "air";
+      if (state.offense) easedFor.delete(state.offense);
       const replaying = replay || !!state.tape;
       if (!replaying) {
         if (cut) skipped = cf || null;
@@ -3877,6 +3894,7 @@ export function createCatchEase() {
       out.id = cf.id;
       out.dx = (cf.x - state.catchPoint.x) * (1 - k);
       out.dy = (cf.y - state.catchPoint.y) * (1 - k);
+      if (state.offense) easedFor.set(state.offense, out);
       return out;
     },
   };
@@ -5612,6 +5630,25 @@ export function overShoulder(look, chest = null) {
 // new to look at, and his head eases to it).
 const LOOK_GOES = 12;
 
+// Whether the players' easing runs on the play's own clock (ctx.playDt):
+// while the play is on, live or on a tape that says what it shows, so a
+// slowed play slows every blend and turn and a held one holds them. Before
+// the snap and after the whistle they keep the picture's clock, unless a
+// tape holds there.
+export function onPlayClock(ctx) {
+  const s = ctx.state;
+  if (ctx.playDt === undefined || !s || (ctx.replay && !s.tape)) return false;
+  const ph = s.phase;
+  return ph === "live" || ph === "air" || ph === "yac" || (ph === "dead" && s.tapeHeld === true);
+}
+// Seconds of easing since the last frame, given `wall` seconds of the
+// picture's clock. (After the whistle the scene gives a tape the picture's
+// clock, held or not.)
+export const animDt = (ctx, wall) => (!onPlayClock(ctx) ? wall : ctx.state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1));
+// Seconds past the simulation's last step that timed moves (the throw, the
+// catch) are drawn at, as the ball is.
+export const playLead = (ctx) => (ctx.state && ctx.state.phase !== "dead" && ctx.lead > 0 ? ctx.lead : 0);
+
 export function createMotion() {
   const recs = new WeakMap();
   return {
@@ -5639,10 +5676,16 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, faceV: 0, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, wasEng: false, jolt: null, handV: [[0, 0, 0], [0, 0, 0]] };
+        r = { t: now, x: px, y: py, facing: f, face: f, faceV: 0, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, wasEng: false, jolt: null, handV: [[0, 0, 0], [0, 0, 0]], beatAt: undefined };
         recs.set(p, r);
       }
-      const dt = clamp(now - r.t, 0, 0.1);
+      const wall = clamp(now - r.t, 0, 0.1);
+      const clocked = onPlayClock(ctx);
+      const dt = !clocked ? wall : ctx.state.phase === "dead" ? 0 : clamp(ctx.playDt, 0, 0.1);
+      // (The beat of a set man: the picture's clock, less what the play
+      // has stood still or been slowed for.)
+      if (ctx.state.phase === "presnap") r.beatAt = undefined;
+      else if (clocked || r.beatAt !== undefined) r.beatAt = (r.beatAt ?? r.t) + dt;
       // The step the simulation puts a receiver on the ball is not ground
       // he ran: it doesn't count as a stride, or as a cut to a new shot.
       const moved = Math.max(0, Math.hypot(px - r.x, py - r.y) - catchHop(ctx.state, p, r));
@@ -5759,7 +5802,7 @@ export function createMotion() {
       } else {
         const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
         r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
-        r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
+        if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       }
       // Track trench contact onset for the trunk impact jolt (carry-in on the
       // rusher, rock-back and quarter-second recovery on the blocker).
@@ -5917,7 +5960,7 @@ export function createMotion() {
         } else {
           if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
           else toward(c.hands[i], T.hands[i], b, arm);
-          r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
+          if (dt > 0 || !clocked) r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
         }
       }
       c.kind = T.kind;
@@ -5932,6 +5975,7 @@ export function createMotion() {
       c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
       if (c.reach < 0.005) c.reach = 0;
       c.grip = T.grip;
+      c.tuck = T.tuck;
       c.role = T.role;
       c.engaged = T.engaged;
       c.handTarget = T.handTarget || null;

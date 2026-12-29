@@ -24,7 +24,7 @@ const SHOW = {
   },
   tempo: {
     // Against the man's own best moment, the way the trait is measured.
-    you: (t, p) => (avg(p.facts.off) === null ? "no dropbacks yet" : `${signed(avg(p.facts.off))} s`),
+    you: (t, p) => (avg(p.facts.time) === null ? "no dropbacks yet" : `${avg(p.facts.time).toFixed(2)} s`),
     youLong: (t, p) => (avg(p.facts.off) === null ? "no dropbacks yet" : `the ball came out ${Math.abs(avg(p.facts.off)).toFixed(2)} seconds ${avg(p.facts.off) < 0 ? "before" : "after"} your man's best moment on average, ${avg(p.facts.time).toFixed(2)} seconds after the snap`),
     qb: (v) => `${v.toFixed(2)} s`,
     qbLong: (v) => `${v.toFixed(2)} seconds to throw`,
@@ -85,7 +85,8 @@ function traitRow(t, profile, last) {
     { class: `comp-row${matched ? "" : " solo"}`, title: spoken },
     h("span", { class: "comp-label", text: t.label }),
     h("span", { class: "comp-track", role: "img", "aria-label": spoken }, his, you),
-    h("span", { class: "comp-facts" }, h("b", { text: show.you(t, profile) }), matched ? ` · ${show.qb(t.stat)}` : " · n/a")
+    h("span", { class: "comp-facts" }, h("b", { text: show.you(t, profile) }), matched ? ` · ${show.qb(t.stat)}` : " · n/a"),
+    h("span", { class: "comp-more", text: `You: ${show.youLong(t, profile)}.${matched ? ` ${last}: ${show.qbLong(t.stat)}.` : ""}` })
   );
 }
 
@@ -106,11 +107,20 @@ function efficiencyRow(e, last) {
   );
 }
 
+// The three habits that say most about the match: those he had chances at,
+// the clearest lean first.
+function leading(traits) {
+  const weight = (t) => (t.qb === null ? -2 : t.n ? Math.abs(t.you) * (t.confidence ?? 1) : -1);
+  return [...traits].sort((a, b) => weight(b) - weight(a));
+}
+
 function card(title, sub, result, profile, note) {
   if (!result) {
     return h("article", { class: "comp-card" }, h("p", { class: "comp-when", text: title }), h("p", { class: "comp-why", text: "No dropbacks to judge: nothing to compare yet." }));
   }
   const last = lastName(result.name);
+  const order = leading(result.traits);
+  const row = (t) => traitRow(t, profile, last);
   return h(
     "article",
     { class: "comp-card" },
@@ -118,7 +128,8 @@ function card(title, sub, result, profile, note) {
     h("p", { class: "comp-name", text: result.name }),
     h("p", { class: "comp-why", text: result.why }),
     h("p", { class: "comp-key" }, h("span", {}, h("i", { class: "comp-dot you" }), "you"), h("span", {}, h("i", { class: "comp-dot qb" }), `${last}, ${NFL_SEASON}`), h("span", { class: "comp-scale", text: "less ← → more" })),
-    h("ul", { class: "comp-rows" }, efficiencyRow(result.efficiency, last), result.traits.map((t) => traitRow(t, profile, last))),
+    h("ul", { class: "comp-rows" }, efficiencyRow(result.efficiency, last), order.slice(0, 3).map(row)),
+    h("details", { class: "fold comp-all" }, h("summary", { text: "All traits, explained" }), h("ul", { class: "comp-rows" }, order.map(row))),
     h("p", { class: "comp-next", text: `Also close: ${result.next.join(", ")}.` }),
     note ? h("p", { class: "comp-note", text: note }) : null
   );
@@ -130,12 +141,15 @@ export function comparisonSection(report) {
   const cards = [card("Today", "five snaps", today, report.todayProfile, report.replay ? "A replay: it isn't added to your profile." : null)];
   // Until the profile holds more than today's five, it would only repeat them.
   const separate = running && (dailies > 1 || !report.counted);
-  if (separate) cards.push(card("Your profile", `${dailies} ${dailies === 1 ? "Daily" : "Dailies"}`, running, report.runningProfile));
+  if (separate) {
+    const span = `${dailies} ${dailies === 1 ? "Daily" : "Dailies"}`;
+    cards.push(h("details", { class: "fold comp-profile" }, h("summary", { text: `Your profile over ${span}: ${running.name}` }), card("Your profile", span, running, report.runningProfile)));
+  }
   return h(
     "section",
     { class: "comp", "aria-label": "Quarterback comparison" },
     h("h2", { text: "Your quarterback comp" }),
-    h("div", { class: `comp-grid${separate ? "" : " single"}` }, cards),
+    h("div", { class: "comp-grid single" }, cards),
     separate ? null : h("p", { class: "comp-start", text: "Your profile starts with these five. Every Daily you finish adds to it, so the match sharpens as you play." }),
     h(
       "details",

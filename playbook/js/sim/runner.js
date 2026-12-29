@@ -904,6 +904,8 @@ export function stepSandboxPlay(state, dt = DT) {
 
 export function runSandboxPlay(rawSpec, options = {}, maxTicks = 1200) {
   const state = createSandboxPlay(rawSpec, options);
+  // The cap is for the play itself: a long motion before the snap has room of its own.
+  for (let i = 0; i < maxTicks * 10 && state.phase === "presnap"; i++) stepSandboxPlay(state, DT);
   for (let i = 0; i < maxTicks && state.phase !== "dead"; i++) {
     stepSandboxPlay(state, DT);
   }

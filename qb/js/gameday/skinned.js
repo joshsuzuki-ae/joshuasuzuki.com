@@ -3,6 +3,7 @@ import { solve, buildOf, ballInHands } from "./rig.js";
 import { dressOf, gearOf } from "./looks.js";
 import { helmetShell, helmetStripe, basis } from "./bodies.js";
 import { helmetChinstrap, createGearLayer } from "./gear.js";
+import { shadeBody, shadeHelmet, shadeNumbers, surfOf } from "./player-shade.js";
 
 // The players as one skinned character each: a real modeled body bent by a
 // skeleton on the graphics card, where bodies.js sweeps its bodies in code.
@@ -352,6 +353,11 @@ export function createSkinned(opts) {
   base.setAttribute("skinIndex", new THREE.BufferAttribute(nearWeights.sj, 4));
   base.setAttribute("skinWeight", new THREE.BufferAttribute(nearWeights.sw, 4, true));
   base.setAttribute("aAlong", nearMeta.along);
+  base.setAttribute("aSurf", new THREE.BufferAttribute(surfOf(model), 4));
+  shadeBody(opts.materials.body);
+  shadeHelmet(opts.materials.helmet);
+  if (opts.materials.stripe && opts.materials.stripe !== opts.materials.helmet) shadeHelmet(opts.materials.stripe, true);
+  shadeNumbers(opts.numbers.material);
   base.setIndex(new THREE.BufferAttribute(model.index, 1));
 
   // The number plates' triangles.
@@ -441,6 +447,15 @@ export function createSkinned(opts) {
         acc[g + 2] += nz;
       }
     }
+    const fix = weld.fix;
+    if (fix)
+      for (let k = 0; k < fix.at.length; k++) {
+        const g = fix.at[k];
+        const l = Math.sqrt(acc[g] * acc[g] + acc[g + 1] * acc[g + 1] + acc[g + 2] * acc[g + 2]) || 1;
+        acc[g] = acc[g] / l + fix.by[k * 3];
+        acc[g + 1] = acc[g + 1] / l + fix.by[k * 3 + 1];
+        acc[g + 2] = acc[g + 2] / l + fix.by[k * 3 + 2];
+      }
     const out = new Int8Array(n * 3);
     for (let i = 0; i < n; i++) {
       if (sj[i * 4] === iHead || (zone && zone[i] === 6)) {
@@ -457,6 +472,73 @@ export function createSkinned(opts) {
     }
     return out;
   };
+  // Cloth over the seat and thighs: the small dents of the bare body under
+  // it are smoothed out of its normals. What that turns each normal by is
+  // worked out once, on the unshaped body, and given to every build.
+  const soften = (weld, m, passes) => {
+    const { count, groups } = weld;
+    const weight = new Float32Array(count);
+    for (let i = 0; i < m.verts; i++) {
+      const z = m.pos[i * 3 + 2];
+      if (m.zone[i] === 0) weight[groups[i]] = ss(0.52, 0.62, z) * (1 - ss(1.0, 1.07, z));
+      else if (m.zone[i] === 2) weight[groups[i]] = 0.6 * ss(1.12, 1.18, z) * (1 - ss(1.4, 1.5, z));
+    }
+    const unit = (v, o) => {
+      const l = Math.sqrt(v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2]) || 1;
+      v[o] /= l;
+      v[o + 1] /= l;
+      v[o + 2] /= l;
+    };
+    const raw = new Float32Array(count * 3);
+    const edges = [];
+    const P = m.pos;
+    for (let t = 0; t < m.index.length; t += 3) {
+      const i0 = m.index[t] * 3;
+      const i1 = m.index[t + 1] * 3;
+      const i2 = m.index[t + 2] * 3;
+      const ax = P[i1] - P[i0], ay = P[i1 + 1] - P[i0 + 1], az = P[i1 + 2] - P[i0 + 2];
+      const bx = P[i2] - P[i0], by = P[i2 + 1] - P[i0 + 1], bz = P[i2 + 2] - P[i0 + 2];
+      for (let c = 0; c < 3; c++) {
+        const g = groups[m.index[t + c]];
+        const h = groups[m.index[t + ((c + 1) % 3)]];
+        raw[g * 3] += ay * bz - az * by;
+        raw[g * 3 + 1] += az * bx - ax * bz;
+        raw[g * 3 + 2] += ax * by - ay * bx;
+        if (weight[g]) edges.push(g * 3, h * 3);
+      }
+    }
+    for (let g = 0; g < count; g++) unit(raw, g * 3);
+    const acc = raw.slice();
+    const sum = new Float32Array(acc.length);
+    for (let pass = 0; pass < passes; pass++) {
+      sum.set(acc);
+      for (let e = 0; e < edges.length; e += 2) {
+        const g = edges[e];
+        const h = edges[e + 1];
+        sum[g] += acc[h];
+        sum[g + 1] += acc[h + 1];
+        sum[g + 2] += acc[h + 2];
+      }
+      for (let g = 0; g < count; g++) {
+        const w = weight[g];
+        if (!w) continue;
+        const o = g * 3;
+        unit(sum, o);
+        for (let c = o; c < o + 3; c++) acc[c] += (sum[c] - acc[c]) * w;
+      }
+    }
+    const at = [];
+    const by = [];
+    for (let g = 0; g < count; g++) {
+      if (!weight[g]) continue;
+      unit(acc, g * 3);
+      at.push(g * 3);
+      for (let c = g * 3; c < g * 3 + 3; c++) by.push(acc[c] - raw[c]);
+    }
+    weld.fix = { at: Int32Array.from(at), by: Float32Array.from(by) };
+  };
+  soften(nearWeld, model, 6);
+  soften(farWeld, model.far, 2);
   const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
     const count = PU * PV * 2;
     const pos = new Float32Array(count * 3);
@@ -783,6 +865,12 @@ export function createSkinned(opts) {
             if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.94 * seatZ * cleftMask;
           }
         }
+        // The ribs drawn in under the pads, so the pads stand off the
+        // torso as a shell does. (Less on a heavy middle.)
+        if (plateCount === 0 && z > 1.2 && z < 1.46 && ay < 0.3) {
+          const tuck = ss(1.2, 1.3, z) * (1 - ss(1.36, 1.45, z)) * ss(0.1, 0.17, ay) * (1 - ss(0.24, 0.3, ay));
+          ny -= sy * 0.016 * tuck * (1 - Math.min(0.6, belly));
+        }
         // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
         if (plateCount > 0) {
           const front = i < plateCount;
@@ -892,6 +980,8 @@ export function createSkinned(opts) {
     color: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
     aBand: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 2), 2),
     aBandCol: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    aSurf: new THREE.BufferAttribute(each(surfOf(model.far)), 4),
+    aTrim: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
   };
   const farBodies = crowd(farAttrs, farIndex, opts.materials.body);
   farBodies.name = "far bodies";
@@ -972,7 +1062,7 @@ export function createSkinned(opts) {
   // is large enough on the screen to need it, or before that by prepare().
   function nearBody(pl) {
     const geo = new THREE.BufferGeometry();
-    for (const name of ["skinIndex", "skinWeight", "aAlong"]) geo.setAttribute(name, base.attributes[name]);
+    for (const name of ["skinIndex", "skinWeight", "aAlong", "aSurf"]) geo.setAttribute(name, base.attributes[name]);
     geo.setIndex(base.index);
     const color = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
     const band = new THREE.BufferAttribute(new Float32Array(H.verts * 2), 2);
@@ -980,6 +1070,8 @@ export function createSkinned(opts) {
     geo.setAttribute("color", color);
     geo.setAttribute("aBand", band);
     geo.setAttribute("aBandCol", bandCol);
+    const trim = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    geo.setAttribute("aTrim", trim);
     const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
     mesh.name = "whole body";
     mesh.receiveShadow = farBodies.receiveShadow;
@@ -987,7 +1079,7 @@ export function createSkinned(opts) {
     still(mesh);
     mesh.visible = false;
     group.add(mesh);
-    return (pl.near = { mesh, color, band, bandCol, dressed: -1 });
+    return (pl.near = { mesh, color, band, bandCol, trim, dressed: -1 });
   }
 
   const tmpC = new THREE.Color();
@@ -1091,6 +1183,23 @@ export function createSkinned(opts) {
     }
   }
 
+  // The team color the shader draws the flank panels and the pants' stripes
+  // in: the first that stands off the cloth it is on.
+  function trimOn(it, m, arr, at) {
+    const u = it.uni;
+    const on = (cloth, others) => {
+      const base = rgbOf(cloth);
+      for (const hex of [u.trim, ...others]) {
+        if (!hex) continue;
+        const c = rgbOf(hex);
+        if (Math.hypot(Math.sqrt(c[0]) - Math.sqrt(base[0]), Math.sqrt(c[1]) - Math.sqrt(base[1]), Math.sqrt(c[2]) - Math.sqrt(base[2])) > 0.3) return c;
+      }
+      return base;
+    };
+    const flank = on(u.jersey, [u.pants, u.stripe]);
+    const seam = on(u.pants, [u.jersey, u.socks, u.stripe]);
+    for (let n = 0; n < m.verts; n++) arr.set(m.zone[n] === 0 ? seam : flank, (at + n) * 3);
+  }
   // Whether a place already holds this player as he is dressed and built now.
   const LOOK = ["team", "jersey", "pants", "socks", "trim", "stripe", "shoe", "glove", "skin"];
   const BUILD = ["w", "d", "limb", "belly", "thigh", "pad", "h", "group"];
@@ -1115,7 +1224,8 @@ export function createSkinned(opts) {
     farAttrs.position.array.set(sh.far, n * FAR_V * 3);
     farAttrs.normal.array.set(sh.farNor, n * FAR_V * 3);
     wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V);
-    for (const name of ["position", "normal", "color", "aBand", "aBandCol"]) touch(farAttrs[name], n);
+    trimOn(it, model.far, farAttrs.aTrim.array, n * FAR_V);
+    for (const name of ["position", "normal", "color", "aBand", "aBandCol", "aTrim"]) touch(farAttrs[name], n);
     plateAttrs.position.array.set(sh.plate.pos, n * PLATE_V * 3);
     plateAttrs.normal.array.set(sh.plate.nor, n * PLATE_V * 3);
     onBones(plateAttrs.skinIndex.array, n, sh.plate.sj);
@@ -1136,6 +1246,8 @@ export function createSkinned(opts) {
     near.mesh.geometry.setAttribute("position", sh.body);
     near.mesh.geometry.setAttribute("normal", sh.bodyNor);
     wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0);
+    trimOn(it, model, near.trim.array, 0);
+    near.trim.needsUpdate = true;
     near.color.needsUpdate = true;
     near.band.needsUpdate = true;
     near.bandCol.needsUpdate = true;
@@ -1235,7 +1347,7 @@ export function createSkinned(opts) {
   for (let n = 0; n < cap; n++) {
     shell.setColorAt(n, tmpC.set("#ffffff"));
     stripe.setColorAt(n, tmpC);
-    chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+    chinstrap.setColorAt(n, tmpC.set("#a9a8a2"));
   }
 
   // The knee's or elbow's axis: square to the two bones where the joint is
@@ -1459,7 +1571,7 @@ export function createSkinned(opts) {
       // Hands: closed round the ball when he has it (the right, and the left
       // too when both are on it), hanging open otherwise.
       const has = HOLDS[it.pose.kind] ? 1 : 0;
-      grip[0] = has && it.pose.grip === "both" ? 1 : 0;
+      grip[0] = has ? (it.pose.tuck != null ? it.pose.tuck : it.pose.grip === "both" ? 1 : 0) : 0;
       grip[1] = has;
       up.fromArray(J.headUp);
       fw.fromArray(J.headFwd);

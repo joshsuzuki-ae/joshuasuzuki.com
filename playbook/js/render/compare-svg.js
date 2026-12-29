@@ -1,6 +1,7 @@
 import { CENTER_X, FIELD_WIDTH, GOAL_OPP } from "../../../qb/js/sim/field.js";
 import { startOf, stepsOf } from "../sim/ball-steps.js";
-import { passReads, readColor } from "./chalk.js";
+import { BALL_COLOR, MOTION_COLOR, passReads, readColor, RUN_COLOR } from "./chalk.js";
+import { FONT, LAB_TEAMS } from "./field.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const VIEW_W = 360;
@@ -77,6 +78,25 @@ function readableOn(hex) {
   return contrastRatio(rgb, white) >= contrastRatio(rgb, dark) ? "#ffffff" : "#0b1220";
 }
 
+// The two sides' colors on the board, kept apart from each other and readable.
+export function boardTeams(offenseTeam, defenseTeam) {
+  if (!offenseTeam || !defenseTeam) return LAB_TEAMS;
+  const offense = offenseTeam.primary;
+  const clash = colorDistance(offense, defenseTeam.primary) < 120;
+  const defense = clash ? "#f4f5f6" : defenseTeam.primary;
+  const trim = (fill, other) => (colorDistance(fill, other) > 140 ? other : readableOn(fill));
+  return {
+    offense,
+    offenseTrim: trim(offense, offenseTeam.secondary),
+    offenseInk: readableOn(offense),
+    defense,
+    endZone: defenseTeam.primary,
+    endTrim: defenseTeam.secondary,
+    defenseTrim: clash ? defenseTeam.primary : trim(defense, defenseTeam.secondary),
+    defenseInk: clash ? (contrastRatio(parseHex(defense), parseHex(defenseTeam.primary)) >= 4.5 ? defenseTeam.primary : "#0b1220") : readableOn(defense),
+  };
+}
+
 export function renderTeamChipSvg(code, team) {
   const fill = team?.primary || "#1e3a5f";
   const stroke = team?.secondary || "#94a3b8";
@@ -89,22 +109,20 @@ export function renderTeamChipSvg(code, team) {
     focusable: "false",
   });
   svg.appendChild(el("rect", {
-    x: 1,
-    y: 1,
-    width: 40,
-    height: 18,
-    rx: 5,
+    x: 0,
+    y: 0,
+    width: 42,
+    height: 20,
     fill,
-    stroke,
-    "stroke-width": 1.3,
   }));
+  svg.appendChild(el("rect", { x: 0, y: 17.5, width: 42, height: 2.5, fill: stroke }));
   svg.appendChild(el("text", {
     x: 21,
-    y: 13.8,
+    y: 13.6,
     fill: ink,
-    "font-size": label.length > 3 ? "8.5" : "9.8",
+    "font-size": label.length > 3 ? "11" : "13",
     "font-weight": "800",
-    "font-family": "ui-sans-serif, system-ui, -apple-system, sans-serif",
+    "font-family": FONT,
     "text-anchor": "middle",
     "letter-spacing": "0.4",
   }, label));
@@ -113,7 +131,7 @@ export function renderTeamChipSvg(code, team) {
 
 export function renderRateBarSvg(pct, tone = "player") {
   const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-  const fill = tone === "coach-win" ? "#fbbf24" : tone === "coach" ? "#f59e0b" : tone === "win" ? "#4ade80" : "#38bdf8";
+  const fill = tone === "coach-win" || tone === "win" ? "#34d27b" : tone === "coach" ? "#a9b0bb" : "#f4f5f6";
   const svg = el("svg", {
     class: "cmp-bar-svg",
     viewBox: "0 0 100 10",
@@ -121,9 +139,9 @@ export function renderRateBarSvg(pct, tone = "player") {
     "aria-hidden": "true",
     focusable: "false",
   });
-  svg.appendChild(el("rect", { x: 0, y: 0, width: 100, height: 10, rx: 5, fill: "#1e293b" }));
+  svg.appendChild(el("rect", { x: 0, y: 0, width: 100, height: 10, fill: "#2a313c" }));
   if (clamped > 0) {
-    svg.appendChild(el("rect", { x: 0, y: 0, width: fmt(clamped), height: 10, rx: 5, fill }));
+    svg.appendChild(el("rect", { x: 0, y: 0, width: fmt(clamped), height: 10, fill }));
   }
   return svg;
 }
@@ -164,8 +182,8 @@ export function renderPlayFieldSvg({
   defs.appendChild(clip);
   svg.appendChild(defs);
 
-  svg.appendChild(el("rect", { x: 0, y: 0, width: VIEW_W, height: VIEW_H, rx: 8, fill: "#11281b" }));
-  svg.appendChild(el("rect", { x: PAD_X, y: PAD_Y, width: innerW, height: innerH, fill: "#163322" }));
+  svg.appendChild(el("rect", { x: 0, y: 0, width: VIEW_W, height: VIEW_H, fill: "#1b3320" }));
+  svg.appendChild(el("rect", { x: PAD_X, y: PAD_Y, width: innerW, height: innerH, fill: "#2c5a31" }));
 
   // Alternating 5-yard bands
   const bandStart = Math.floor(yMin / 5) * 5;
@@ -179,7 +197,7 @@ export function renderPlayFieldSvg({
       y: fmt(sy(top)),
       width: innerW,
       height: fmt(sy(bot) - sy(top)),
-      fill: "#1b3d28",
+      fill: "#316236",
     }));
   }
 
@@ -204,7 +222,7 @@ export function renderPlayFieldSvg({
       "font-weight": "800",
       "letter-spacing": "4",
       "text-anchor": "middle",
-      "font-family": "ui-sans-serif, system-ui, sans-serif",
+      "font-family": FONT,
     }, "END ZONE"));
   }
 
@@ -241,7 +259,7 @@ export function renderPlayFieldSvg({
     y1: fmt(sy(los)),
     x2: VIEW_W - PAD_X,
     y2: fmt(sy(los)),
-    stroke: "#60a5fa",
+    stroke: "#4a9aff",
     "stroke-width": "1.6",
     "stroke-opacity": "0.9",
   }));
@@ -254,17 +272,17 @@ export function renderPlayFieldSvg({
       y1: fmt(ty),
       x2: VIEW_W - PAD_X,
       y2: fmt(ty),
-      stroke: "#fde047",
+      stroke: "#ffd400",
       "stroke-width": "1.8",
       "stroke-opacity": "0.92",
     }));
     svg.appendChild(el("text", {
       x: PAD_X + 4,
       y: fmt(Math.max(PAD_Y + 9, ty - 3)),
-      fill: "#fde047",
-      "font-size": "8",
+      fill: "#ffd400",
+      "font-size": "11",
       "font-weight": "800",
-      "font-family": "ui-sans-serif, system-ui, sans-serif",
+      "font-family": FONT,
     }, toGain >= GOAL_OPP ? "GOAL" : "1ST"));
   }
 
@@ -280,7 +298,6 @@ export function renderPlayFieldSvg({
   const clash = colorDistance(offFill, defPrimary) < 120;
   const defFill = clash ? "#f8fafc" : defPrimary;
   const defStroke = clash ? defPrimary : defenseTeam?.secondary || "#fca5a5";
-  const defInk = clash ? defPrimary : readableOn(defFill);
   for (const d of shellDefense) {
     if (d.y < yMin - 1 || d.y > yMax + 1) continue;
     const cx = sx(d.x);
@@ -288,21 +305,12 @@ export function renderPlayFieldSvg({
     svg.appendChild(el("circle", {
       cx: fmt(cx),
       cy: fmt(cy),
-      r: 5.5,
+      r: 4.2,
       fill: defFill,
       stroke: defStroke,
       "stroke-width": clash ? "1.6" : "1.1",
       opacity: clash ? "0.95" : "0.86",
     }));
-    svg.appendChild(el("text", {
-      x: fmt(cx),
-      y: fmt(cy + 2.4),
-      fill: defInk,
-      "font-size": "5.4",
-      "font-weight": "800",
-      "text-anchor": "middle",
-      "font-family": "ui-sans-serif, system-ui, sans-serif",
-    }, String(d.pos || d.role || "D").slice(0, 3)));
   }
 
   if (spec) {
@@ -319,13 +327,13 @@ export function renderPlayFieldSvg({
       layer.appendChild(el("polyline", {
         points: pts.map((pt) => `${fmt(pt.x)},${fmt(pt.y)}`).join(" "),
         fill: "none",
-        stroke: "#facc15",
+        stroke: MOTION_COLOR,
         "stroke-width": "1.6",
-        "stroke-dasharray": "4 3",
+        "stroke-dasharray": "2 3", "stroke-linecap": "round",
       }));
       const prev = pts[pts.length - 2];
       const end = pts[pts.length - 1];
-      const head = arrowHead(prev.x, prev.y, end.x, end.y, 5, "#facc15");
+      const head = arrowHead(prev.x, prev.y, end.x, end.y, 5, MOTION_COLOR);
       if (head) layer.appendChild(head);
     }
 
@@ -346,7 +354,7 @@ export function renderPlayFieldSvg({
         y1: fmt(y1),
         x2: fmt(x2),
         y2: fmt(y2),
-        stroke: "#fbbf24",
+        stroke: BALL_COLOR,
         "stroke-width": "1.4",
         "stroke-dasharray": "3 2.5",
         opacity: "0.85",
@@ -355,7 +363,7 @@ export function renderPlayFieldSvg({
       const my = (y1 + y2) / 2;
       layer.appendChild(el("polygon", {
         points: `${fmt(mx)},${fmt(my - 3.5)} ${fmt(mx + 3.5)},${fmt(my)} ${fmt(mx)},${fmt(my + 3.5)} ${fmt(mx - 3.5)},${fmt(my)}`,
-        fill: "#fbbf24",
+        fill: BALL_COLOR,
       }));
     }
 
@@ -386,14 +394,14 @@ export function renderPlayFieldSvg({
         layer.appendChild(el("polyline", {
           points: pts.map((pt) => `${fmt(pt.x)},${fmt(pt.y)}`).join(" "),
           fill: "none",
-          stroke: "#fde047",
-          "stroke-width": "2.3",
+          stroke: RUN_COLOR,
+          "stroke-width": "3.2",
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
         }));
         const prev = pts[pts.length - 2];
         const end = pts[pts.length - 1];
-        const head = arrowHead(prev.x, prev.y, end.x, end.y, 6.2, "#fde047");
+        const head = arrowHead(prev.x, prev.y, end.x, end.y, 7, RUN_COLOR);
         if (head) layer.appendChild(head);
       }
     }
@@ -408,32 +416,51 @@ export function renderPlayFieldSvg({
           y: fmt(cy - 5),
           width: 10,
           height: 10,
-          rx: 2,
-          fill: "#1e293b",
-          stroke: "#93c5fd",
+          rx: 1,
+          fill: offFill,
+          stroke: offStroke,
           "stroke-width": "1.1",
         }));
       } else {
         svg.appendChild(el("circle", {
           cx: fmt(cx),
           cy: fmt(cy),
-          r: 6.2,
+          r: 8.5,
           fill: offFill,
           stroke: offStroke,
           "stroke-width": "1.3",
         }));
         svg.appendChild(el("text", {
           x: fmt(cx),
-          y: fmt(cy + 2.5),
+          y: fmt(cy + 3.8),
           fill: offInk,
-          "font-size": "5.8",
+          "font-size": String(p.label || p.pos || "").length > 2 ? "8.5" : "11",
           "font-weight": "800",
           "text-anchor": "middle",
-          "font-family": "ui-sans-serif, system-ui, sans-serif",
+          "font-family": FONT,
         }, String(p.label || p.pos || "").slice(0, 3)));
       }
     }
   }
 
+  return svg;
+}
+
+// A small drawing of a route for its button, with the sideline on the right.
+export function stampIcon(pts) {
+  const svg = el("svg", { class: "stamp-icon", viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" });
+  const xs = [0, ...pts.map((p) => p.dx)];
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  const deep = Math.max(12, ...pts.map((p) => p.dy));
+  const k = Math.min(1.5, 18 / Math.max(1, hi - lo), 19 / deep);
+  const x0 = 12 - ((lo + hi) / 2) * k;
+  const at = (p) => [x0 + p.dx * k, 22 - p.dy * k];
+  const all = [[x0, 22], ...pts.map(at)];
+  svg.appendChild(el("polyline", { points: all.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(" "), fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const [x, y] = all.at(-1);
+  const [px, py] = all.at(-2);
+  const end = pts.at(-1).action === "sit" ? el("circle", { cx: fmt(x), cy: fmt(y), r: 2.6, fill: "currentColor" }) : arrowHead(px, py, x, y, 5, "currentColor");
+  if (end) svg.appendChild(end);
   return svg;
 }

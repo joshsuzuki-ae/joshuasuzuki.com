@@ -1,4 +1,4 @@
-import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
+import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT, END_LINE_OPP } from "./field.js";
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
 import { FORMATIONS, CONCEPTS } from "./offense.js";
@@ -389,7 +389,14 @@ export const MIN_DEFENDER_GAP = 1.24;
 const DEF_X_MIN = 1.3;
 const DEF_X_MAX = FIELD_WIDTH - 1.3;
 
+// (Near the goal nobody lines up behind the end line. Daily snaps, from los
+// 78 or less, never reach it.)
 function defBounds(role, pos, los) {
+  const b = openFieldBounds(role, pos, los);
+  if (b.maxY > END_LINE_OPP - 1) b.maxY = END_LINE_OPP - 1;
+  return b;
+}
+function openFieldBounds(role, pos, los) {
   if (pos === "DL" || pos === "EDGE") return { minY: los + 0.35, maxY: los + 3.0 };
   if (role === "FS" || role === "SS") return { minY: los + 1.55, maxY: los + 19.4 };
   if (role === "MIKE" || role === "WILL" || role === "SAM") return { minY: los + 0.65, maxY: los + 11.4 };

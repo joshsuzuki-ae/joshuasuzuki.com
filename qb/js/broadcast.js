@@ -175,3 +175,52 @@ export function controlList(title, rows) {
     h("ul", {}, rows.map(([press, does]) => (Array.isArray(press) ? h("li", {}, h("span", { text: does }), h("span", {}, press.map((k) => h("kbd", { text: k })))) : h("li", {}, h("span", { text: press }), h("b", { text: does })))))
   );
 }
+
+// Arrow keys move the focus through a group of buttons.
+function arrows(ev, code, items, across = 1) {
+  const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -across, ArrowDown: across }[code];
+  if (!d || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  const list = items();
+  if (!list.length) return false;
+  ev.preventDefault();
+  const i = list.indexOf(document.activeElement);
+  list[i < 0 ? 0 : (i + d + list.length) % list.length].focus();
+  return true;
+}
+
+// The playbooks side by side: [{ id, name, style, say, look }], the picked
+// one marked. `pick(id)` on each choice.
+export function bookPicker({ books, picked, pick }) {
+  const cards = books.map((b) =>
+    wear(
+      button({ class: "tv-book", role: "radio", "aria-checked": String(b.id === picked), dataset: { id: b.id }, onclick: () => choose(b.id) }, h("span", { class: "tv-book-style", text: b.style }), h("span", { class: "tv-book-name", text: b.name }), h("span", { class: "tv-book-say", text: b.say })),
+      b.look
+    )
+  );
+  function choose(id) {
+    for (const c of cards) c.setAttribute("aria-checked", String(c.dataset.id === id));
+    pick(id);
+  }
+  const el = h("div", { class: "tv-books", role: "radiogroup", "aria-label": "Playbook" }, cards);
+  el.addEventListener("keydown", (ev) => {
+    if (arrows(ev, ev.code, () => cards)) document.activeElement.click();
+  });
+  return { el, current: () => cards.find((c) => c.getAttribute("aria-checked") === "true") || cards[0] };
+}
+
+// The game held: where he stands, Resume first, then the other ways out.
+// items: [[text, go]]; foot: small buttons under them.
+export function pauseMenu({ tag, over, title, say, resume, items, foot }) {
+  const go = button({ class: "tv-act tv-resume", onclick: resume }, "Resume");
+  const list = h("div", { class: "tv-pause-list" }, items.map(([text, fn]) => button({ onclick: fn }, text)));
+  const el = h(
+    "section",
+    { class: "tv-pause", role: "dialog", "aria-label": "Paused" },
+    h("p", { class: "tv-tag" }, tag),
+    h("div", { class: "tv-pause-head" }, h("p", { class: "tv-over", text: over }), h("h1", { class: "tv-title", text: title }), h("p", { class: "tv-say", text: say })),
+    go,
+    list,
+    h("div", { class: "tv-pause-foot" }, foot)
+  );
+  return { el, first: go, keys: (ev, code) => (code === "ArrowUp" || code === "ArrowDown" ? arrows(ev, code, () => [...el.querySelectorAll("button")]) : false) };
+}

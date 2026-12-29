@@ -1269,8 +1269,8 @@ test("the quality scaler steps down when frames run long and climbs back when th
   run(3000, 16.7);
   assert.equal(g.level, 0, "a steady 60 stays at full quality");
   assert.equal(g.tick(4000), false, "a tab switch is not a slow frame");
-  run(3000, 33.4);
-  assert.ok(g.level >= 2, `30 fps steps down (level ${g.level})`);
+  for (let t = 0; t < 3000; t += 33.4) g.tick(33.4 - 4 * g.level);
+  assert.ok(g.level >= 2, `30 fps steps down when that shortens frames (level ${g.level})`);
   const low = g.level;
   run(30000, 16.7);
   assert.ok(g.level < low, "a calm stretch steps back up");
@@ -1998,7 +1998,8 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "situation" }, scenario: { analysis: null } }, { keyPending: () => false }), true, "Situations snapping stays non-blocking while Daily keeps first-key guard");
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
-  assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel\)/, "tickHud syncs both scorebug and side-card clock");
+  assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
+  assert.match(mainSrc, /clear\(hudTl\)\.append\(\.\.\.parts\);\s*if \(sitMode\) updateSituationClockHud\(hudTl, app\.game, panel, sitLiveElapsed\(s\)\);/, "a rebuilt scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
@@ -2085,9 +2086,9 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /draw\(app\.preview, now, \{ labels: false, dt: 0, preview: true \}\);/, "NEW-P5-1: menu preview frame never marks an active snap ready");
   assert.match(mainSrc, /if \(s && !app\.paused && !pendingCloseOverlay\)/, "NEW-P5-1: simulation clock stays frozen while the loading overlay holds");
   assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open on narrow viewports");
-  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.9\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
-  assert.match(css, /\.fp \.radio \.rw \{\s*color: #9cb0cc;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
-  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(10, 15, 26, 0\.96\);[\s\S]*backdrop-filter: blur\(10px\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
+  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(11, 13, 17, 0\.92\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
+  assert.match(css, /\.fp \.radio \.rw \{\s*color: #a9b0bb;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
+  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(11, 13, 17, 0\.96\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
   assert.doesNotMatch(css, /@keyframes fp-side-in \{[^}]*opacity:\s*0/, "NEW-P5-3: side panel slides in at full opacity so cards never bleed through on arrival");
   assert.match(mainSrc, /if \(k === 1 && prevLineK < 0\.95\) \{\s*view\.snapped = true;/, "Skipping from huddle to line snaps under-center framing immediately without FOV bounce");
   assert.match(mainSrc, /app\.eyeOff = \[cam\.x - me\.eye\[0\], cam\.y - me\.eye\[1\], cam\.z - me\.eye\[2\]\];/, "Un-hiding QB after under-center pull-back bridges eye offset smoothly");
@@ -3342,7 +3343,7 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
-  assert.match(mainSrc, /const LOB_HOLD_MS = 190;/, "hold-for-lob threshold is ~190ms");
+  assert.match(mainSrc, /const LOB_HOLD_MS = 260;/, "hold-for-lob threshold is ~260ms, so an unhurried click stays a bullet");
   assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "pre-snap secondary adjustments tuck behind one compact Adjust toggle");
   assert.match(mainSrc, /"Point Mike"[\s\S]*"Slide Lion ◀"[\s\S]*"Slide Ram ▶"[\s\S]*"Audible"[\s\S]*"Hard count"[\s\S]*"Dummy call"/, "Adjust popover exposes full protection and line-call controls");
   assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
@@ -3427,8 +3428,8 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
-  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
-  assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
+  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");
+  assert.match(css, /\.fp-all22-cov \{[\s\S]*color: var\(--muted\);/, "All-22 coverage sits quietly on the secondary line");
   assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
 });
 
@@ -3456,7 +3457,7 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
   assert.doesNotMatch(mainSrc, /isSackHold|pendingSackHud|deferSackHud/, "no dangling sack-hold references remain in Situations callbacks");
 
   // 4. Post-play All-22 replay: minimal floating console with collapsed Breakdown button and Teach tape inside Breakdown.
-  assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(720px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
+  assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(880px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
   assert.match(mainSrc, /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
   assert.match(mainSrc, /"fp-side-actions"[\s\S]*"Teach tape"/, "Teach tape sits cleanly inside expanded Breakdown (plus R hotkey)");
   assert.match(mainSrc, /"Next Snap"/, "minimal post-play bar labels primary CTA Next Snap");
@@ -4016,8 +4017,8 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=11 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=9"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=11"/, "main.js cache-bust query string bumped once for this PR");
 });
 
 test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
@@ -6574,3 +6575,245 @@ test("First Person and QB1 audible/kill calls immediately supersede active and q
 
 
 
+
+test("mouse look holds on the way to the buttons and picks the head up where it was", async () => {
+  const v = await fp("view.js");
+  const m = v.createMouseLook();
+  const look = { yaw: 0, pitch: 0 };
+  assert.equal(v.moveMouseLook(m, look, -0.4, 0.1, -20, 2), true);
+  assert.ok(Math.abs(look.yaw - 0.4 * v.LOOK_LIMIT) < 1e-9, "the plain mapping steers");
+  assert.equal(look.pitch, 0, "no nod through the middle of the picture");
+  assert.ok(Math.abs(v.mousePitch(1)) <= v.MOUSE_LOOK.nod);
+  const kept = look.yaw;
+  for (let i = 1; i <= 12; i++) v.moveMouseLook(m, look, -0.4 + (0.4 * i) / 12, 0.3 + (0.65 * i) / 12, 20, 20);
+  assert.ok(Math.abs(look.yaw - kept) < 0.06, `heading for Snap keeps the yaw (${kept} -> ${look.yaw})`);
+  const held = look.yaw;
+  assert.equal(v.moveMouseLook(m, look, 0.9, 0.9, 40, 0), false, "the dock band holds");
+  assert.equal(v.moveMouseLook(m, look, 0.9, 0.6, 0, -30), true);
+  assert.equal(look.yaw, held, "coming back up does not jump");
+  v.moveMouseLook(m, look, -1, 0, -50, 0);
+  assert.ok(Math.abs(look.yaw - v.LOOK_LIMIT) < 1e-9, "the far edge still reaches the limit");
+  assert.equal(m.ax, 0, "and restores the plain mapping");
+  assert.equal(v.moveMouseLook(m, look, 0.2, 0.8, 5, 5, { nearTarget: true }), true, "a receiver low in the picture can still be followed");
+});
+
+test("opening looks and edge cues read only the offense's own progression", async () => {
+  const v = await fp("view.js");
+  const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "view.js"), "utf8");
+  const body = src.slice(src.indexOf("export function openingYaw"), src.indexOf("// Getting out of the pocket"));
+  assert.doesNotMatch(body, /analysis|bestId|defense|coverage/);
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const marks = main.slice(main.indexOf("function placeMarks"), main.indexOf("// The sound follows the game"));
+  assert.match(marks, /cues\.push/);
+  assert.doesNotMatch(marks, /analysis|bestId/);
+
+  const a = (await called("gunTrips", "flood", "cover3")).state;
+  const b = (await called("gunTrips", "flood", "cover1")).state;
+  const ya = v.openingYaw(a, 390 / 844);
+  assert.ok(Math.abs(ya) > 0.1 && Math.abs(ya) <= 1.1, `an upright screen opens toward the first reads (${ya})`);
+  assert.ok(Math.abs(ya - v.openingYaw(b, 390 / 844)) < 0.15, "whatever the defense");
+  assert.equal(v.openingYaw(a, 16 / 9), 0, "a wide screen keeps an ordinary drop straight");
+  const rpo = (await called("gunDoubles", "rpoSlants")).state;
+  const yr = v.openingYaw(rpo, 16 / 9);
+  assert.ok(Math.abs(yr) > 0.1 && Math.abs(yr) <= 0.45, `an RPO opens partway to its side (${yr})`);
+  assert.ok(v.escapeYaw(1) < 0 && v.escapeYaw(-1) > 0, "escaping right turns right");
+  assert.equal(v.frontalRush({ yaw: Math.PI / 2 }, Math.PI / 2 + 0.1), true);
+  assert.equal(v.frontalRush({ yaw: Math.PI / 2 }, 0), false);
+});
+
+test("the upright replay frames the play's footprint; the pre-snap film cam keeps the full width", async () => {
+  const v = await fp("view.js");
+  const frame = (x, y, phase) => Float32Array.from([0, 0, 0, 0, 0, 0, -1, x, y, 1, phase === 1 ? 1 : 0, phase]);
+  const frames = [frame(26, 25, 0), frame(26, 24, 0), frame(22, 30, 1), frame(16, 40, 1), frame(15, 42, 2), frame(14, 46, 3)];
+  const film = v.playFootprint(frames, 30, 26);
+  assert.equal(film.release, 2);
+  assert.equal(film.arrive, 4);
+  assert.equal(film.caught, true);
+  assert.equal(v.playFootprint([], 30, 26), null);
+  const s = { los: 30, ballX: 26, phase: "live", ball: { x: 20, y: 34 }, byId: {} };
+  const at = (ctx) => {
+    const view = v.createView();
+    view.mode = "sky";
+    return v.updateView(view, s, ctx, 0);
+  };
+  const aspect = 390 / 844;
+  const wide = at({ aspect });
+  const tight = at({ aspect, film });
+  assert.equal(wide.z, v.skyFrame(aspect).height);
+  assert.ok(tight.z < wide.z * 0.75 && tight.x < 26.67, "closer in, over the side the play went");
+  assert.equal(at({ aspect: 16 / 9, film }).z, at({ aspect: 16 / 9 }).z, "wide screens are unchanged");
+  assert.ok(at({ aspect: 16 / 9, under: 0.22 }).pitch < at({ aspect: 16 / 9 }).pitch, "room is left for the slab");
+});
+
+test("a thrown ball grows into its flight size and is true size again on arrival", async () => {
+  const { flightScale } = await fp("view.js");
+  const s = (t) => ({ t, ball: { state: "air", T: 1.2, releaseT: 2 } });
+  assert.equal(flightScale(s(2)), 1);
+  assert.equal(flightScale(s(2.6)), 1.5);
+  assert.ok(Math.abs(flightScale(s(3.2)) - 1) < 1e-9);
+  let prev = 1;
+  for (let i = 0; i <= 72; i++) {
+    const k = flightScale(s(2 + i / 60));
+    assert.ok(Math.abs(k - prev) < 0.06);
+    prev = k;
+  }
+  assert.equal(flightScale({ t: 1, ball: { state: "held" } }), 1);
+});
+
+test("the expanded play card adds drop, protection and count, never the kill", async () => {
+  const { createPlayCard, playDiagram, layoutCardMarkers } = await fp("play-card.js");
+  const card = createPlayCard();
+  assert.equal(card.expanded, false);
+  card.hold(true);
+  assert.equal(card.expanded, true);
+  card.hold(false);
+  card.expand();
+  assert.equal(card.expanded, true);
+  card.open();
+  assert.equal(card.expanded, false, "each snap starts compact");
+  const { state } = await daily();
+  const d = playDiagram(state, null);
+  assert.ok(d.facts.some(([k]) => k === "Drop"));
+  const kill = d.words.find((w) => w.kind === "kill");
+  if (kill) assert.ok(!d.facts.some(([, val]) => val === kill.text));
+  const cut = playDiagram({ ...state, headsetCut: true }, null);
+  assert.deepEqual(cut.facts.map(([k]) => k), ["Drop"], "what the radio cut stays cut");
+  for (const [f, c] of [["gunBunch", "flood"], ["iPro", "paBoot"], ["ucDoubles", "drive"]]) {
+    const { nodes } = layoutCardMarkers(playDiagram((await called(f, c)).state, null), 1.35);
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) assert.ok(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y) > 22, `${f}: compact markers stay apart`);
+  }
+});
+
+test("keyboard, sound and menu wiring of the broadcast pass", async () => {
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /addEventListener\("keydown", \(ev\) => \{\s*\/\/[^\n]*\n\s*if \(ev\.ctrlKey \|\| ev\.metaKey \|\| ev\.altKey\) return;/, "browser shortcuts never reach the game");
+  assert.match(main, /audio\.setPaused\?\.\(paused\)/);
+  assert.match(main, /audio\.setFocus\?\.\(focus\)/);
+  assert.match(main, /audio\.qb\.hut\(\{ first: false \}\)/);
+  assert.match(main, /g\.why/, "the slab reuses the grade's own reason");
+  assert.match(main, /Scramble: "E"/, "the Scramble button shows the key that opens it");
+  assert.match(main, /Slide: "Space"/, "and Slide shows Space");
+  assert.match(main, /function pictureLost\(\) \{[^}]*clearWasd\(true\);/, "a lost context lets go of the movement keys");
+  const { snapshotDaily } = await fp("resume.js");
+  const snap = { concept: "Slant-Flat", called: "Dragon", result: { kind: "complete", yards: 5 }, grade: { play: 0 } };
+  const saved = snapshotDaily({ mode: "daily", index: 1, total: 5, snaps: [snap], options: { playbook: "mccarthy" } }, "2026-12-28");
+  assert.equal(saved.snaps[0].called, "Dragon");
+});
+
+test("the quality scaler keeps a sharp picture on a capped frame rate and still steps down when that helps", async () => {
+  const { createGovernor } = await fp("perf.js");
+  const feed = (g, ms, gap) => {
+    for (let t = 0; t < ms; ) {
+      const d = typeof gap === "function" ? gap(g.level) : gap;
+      g.tick(d);
+      t += d;
+    }
+  };
+  for (const cap of [22.2, 33.3]) {
+    const g = createGovernor({ levels: 8 });
+    feed(g, 20000, cap);
+    assert.equal(g.level, 0, `frames held at ${cap} ms keep full quality`);
+    feed(g, 3000, 16.7);
+    feed(g, 4000, (l) => Math.max(16.7, 32 - 8 * l));
+    assert.equal(g.level, 2, "once the cap lifts, a costly picture is lowered again");
+  }
+  const vsync = createGovernor({ levels: 8 });
+  feed(vsync, 6000, (l) => (l < 2 ? 33.3 : 16.7));
+  assert.equal(vsync.level, 2, "a drop that pays off on its second step is kept");
+  const back = createGovernor({ levels: 8 });
+  feed(back, 2000, 16.7);
+  feed(back, 8000, 45);
+  assert.equal(back.level, 7);
+  feed(back, 20000, 16.7);
+  assert.equal(back.level, 0, "every level comes back within 20 s");
+  const crawl = createGovernor({ levels: 8 });
+  feed(crawl, 6000, 333);
+  assert.equal(crawl.level, 7, "a steady 3 fps is not mistaken for tab switches");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /picture\.onLost\(pictureLost\)/, "a lost context is not reported as a missing WebGL");
+  assert.doesNotMatch(main, /canvas\.addEventListener\("/, "canvas listeners follow the rebuilt canvas");
+});
+
+test("every live-dock button keeps a readable label on desktop and touch", () => {
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const live = main.slice(main.indexOf('} else if (s.phase === "live") {\n    const can = pocketMoves(s);'), main.indexOf('bottomEl.classList.toggle("has-primary", hasPrimary)'));
+  const buttons = [...live.matchAll(/btn\("([^"]+)", null, \(\) => .*?(?:, "(\w+)")?\)\);/g)].map((m) => [m[1], m[2] || ""]);
+  assert.deepEqual(buttons.map((b) => b[0]).sort(), ["Give", "Keep", "Run", "Scramble", "Set feet", "Slide", "Throw away"]);
+  buttons.push(["Film", "fp-cam"]);
+
+  const tokens = Object.fromEntries([...css.slice(css.indexOf("body.fp {"), css.indexOf("}", css.indexOf("body.fp {"))).matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
+  const rgba = (v) => {
+    const t = v.replace(/var\((--[\w-]+)\)/, (_, k) => tokens[k]);
+    if (t[0] === "#") return [1, 3, 5].map((i) => parseInt(t.slice(i, i + 2), 16)).concat(1);
+    const n = t.match(/[\d.]+/g).map(Number);
+    return [n[0], n[1], n[2], n[3] ?? 1];
+  };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+  const lum = (c) => c.slice(0, 3).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+  // The dock's button rules, cascaded by specificity and then order.
+  const rules = [];
+  for (const [, sels, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const decl = Object.fromEntries([...body.matchAll(/(?:^|;)\s*(color|background):\s*([^;]+)/g)].map((m) => [m[1], m[2].trim()]));
+    if (!decl.color && !decl.background) continue;
+    for (const sel of sels.split(/,(?![^(]*\))/).map((x) => x.trim())) {
+      if (!/^\.fp(\.touch)? ((\.fp-stage )?\.fp-bottom(\.fp-live)? \.dock )?\.btn[\w.:(), -]*$/.test(sel)) continue;
+      const last = sel.slice(sel.lastIndexOf(".btn"));
+      const weight = (sel.replace(/:not\([^)]*\)/, ".x").match(/[.:][\w-]+/g) || []).length;
+      rules.push({ sel, last, weight, decl });
+    }
+  }
+  const paint = (cls, touch, hover) => {
+    const out = {};
+    const hits = rules.filter(({ sel, last }) => {
+      if (!touch && sel.includes(".touch")) return false;
+      if (!hover && last.includes(":hover")) return false;
+      const not = (last.match(/:not\(([^)]*)\)/) || [, ""])[1].split(",").map((x) => x.trim().slice(1)).filter(Boolean);
+      const need = last.replace(/:not\([^)]*\)|:hover/g, "").split(".").slice(2);
+      return need.every((c) => c === cls) && !not.includes(cls);
+    });
+    for (const r of hits.sort((a, b) => a.weight - b.weight)) Object.assign(out, r.decl);
+    return out;
+  };
+  for (const [label, cls] of buttons) {
+    for (const touch of [false, true]) {
+      for (const hover of [false, true]) {
+        const { color, background } = paint(cls, touch, hover);
+        assert.ok(color && background, `${label} has its own colors`);
+        for (const field of [[0, 0, 0], [255, 255, 255]]) {
+          const c = ratio(rgba(color), over(rgba(background), field));
+          assert.ok(c >= 4.5, `${label} (${touch ? "touch" : "desktop"}${hover ? ", hover" : ""}) contrast ${c.toFixed(1)}`);
+        }
+      }
+    }
+  }
+});
+
+test("the sideline camera keeps clear of the chains and the down marker across the whole field", async () => {
+  const { sidelineCamera, angleDiff } = await fp("view.js");
+  const { chainSpots, CHAINS } = await import("../qb/js/gameday/sideline.js");
+  // Half the width of the picture on a 21:9 screen.
+  const reach = Math.atan(Math.tan((33 * Math.PI) / 180) * (21 / 9));
+  for (let los = 1; los <= 99; los++) {
+    for (const togo of [1, 5, 10, 15, 25]) {
+      const at = chainSpots({ los, togo, down: 1 });
+      const home = [[-CHAINS.off, at.front], [-(CHAINS.off - CHAINS.nearer), at.box]];
+      const road = [[at.x, at.back], [at.x, at.front], [at.boxX, at.box]];
+      road.push([at.x + CHAINS.behind, at.back - CHAINS.beside], [at.boxX + CHAINS.behind, at.box + CHAINS.beside], [at.x + CHAINS.behind, at.front + CHAINS.beside]);
+      for (const [away, spots] of [[false, home], [true, road]]) {
+        const c = sidelineCamera(away, los, {}, togo);
+        assert.ok(c.y <= 62, "near enough the middle to see the board");
+        for (const [x, y] of spots) {
+          const d = Math.hypot(x - c.x, y - c.y);
+          const seen = Math.abs(angleDiff(c.yaw, Math.atan2(y - c.y, x - c.x))) < reach;
+          assert.ok(d > 3 && !(seen && d < 11), `los ${los}, ${togo} to go, ${away ? "road" : "home"}: a marker ${d.toFixed(1)} yd from the camera`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(sidelineCamera(false, 56), sidelineCamera(false, 56, {}, 10));
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /sidelineCamera\([^;]*cam, ser \? ser\.togo : s\.togo\)/, "the camera knows where the sticks are");
+});

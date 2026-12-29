@@ -2,7 +2,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
 import { FORMATIONS } from "../sim/offense.js";
 import { ballHeightAt } from "../sim/ball.js";
-import { isFlip, deadBall, releaseLag, drawnFlight } from "./motion.js";
+import { isFlip, deadBall, releaseLag, drawnFlight, catchEased, ballHolder } from "./motion.js";
 
 // The football: a pointed prolate spheroid, 11 inches long, with laces and a
 // white stripe on the two panels beside them. In the air it flies nose first
@@ -152,6 +152,38 @@ export function softDisc(size = 64, inner = 0) {
   return t;
 }
 
+// The trail behind a thrown ball: fullest where it leaves the ball's tail
+// (u = 1), narrowing and fading away behind it (u = 0).
+function taper() {
+  const W = 64;
+  const H = 16;
+  const data = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const u = (i + 0.5) / W;
+      const across = Math.abs((j + 0.5) / H - 0.5) * 2;
+      const half = 0.2 + 0.8 * Math.pow(u, 0.7);
+      const edge = 1 - smooth(clamp((across / half - 0.4) / 0.6, 0, 1));
+      const a = edge * Math.pow(u, 1.1);
+      const o = (j * W + i) * 4;
+      data[o] = data[o + 1] = data[o + 2] = 255;
+      data[o + 3] = Math.round(a * 255);
+    }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+// Caught or handed off, the ball comes from where it was drawn into the
+// hands over this long (seconds of the play), its size and angle with it.
+const SETTLE = 0.16;
+// From the passer's own eyes: how long the ball takes to join its arc
+// (seconds), and the distances (yards) over which it grows to full size.
+const EYES_LEAVE = 0.14;
+const EYES_GROW = [1.2, 7];
+
 // `material(opts)` makes a lit material that takes part in the vision fog.
 export function createBall(material) {
   const group = new THREE.Group();
@@ -160,7 +192,14 @@ export function createBall(material) {
   group.add(mesh);
   const streakGeo = new THREE.PlaneGeometry(1, 1);
   streakGeo.translate(-0.5, 0, 0);
-  const streak = new THREE.Mesh(streakGeo, new THREE.MeshBasicMaterial({ map: softDisc(64, 0), transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  const streak = new THREE.Mesh(streakGeo, new THREE.MeshBasicMaterial({ map: taper(), transparent: true, opacity: 0.4, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide }));
+  const along = new THREE.Vector3();
+  // How it was last drawn, and what is left to settle after a change of hands.
+  const last = { on: false, state: "", who: null, play: null, clock: 0, x: 0, y: 0, z: 0, s: 0, q: new THREE.Quaternion(), end: null };
+  const settle = { on: false, at: 0, over: SETTLE, dx: 0, dy: 0, dz: 0, s: 0, q: new THREE.Quaternion() };
+  // Whether the ball now in the air left the hands of the man the camera is in.
+  let fromEyes = false;
+  let heldSize = 0;
   streak.renderOrder = 6;
   streak.matrixAutoUpdate = false;
   group.add(streak);
@@ -193,6 +232,15 @@ export function createBall(material) {
       const tail = state.incompleteTail || null;
       let tailSince = 0;
       const inEyes = !!(snap && snap.inEyes);
+      const clock = (state.t || 0) + (state.phase === "dead" ? (snap && snap.replay ? lead : deadFor || 0) : lead);
+      const play = state.offense || state;
+      const fresh = !last.on || last.play !== play || clock < last.clock - 1e-4 || clock - last.clock > 0.25 || state.phase === "presnap";
+      if (fresh) settle.on = false;
+      if (b.state !== "air") {
+        if (b.state === "held") fromEyes = inEyes;
+      } else if (last.play !== play) fromEyes = false;
+      // (A cut to another camera between the hold and the throw.)
+      const eyesThrow = fromEyes && !!b.from && Math.hypot(camera.position.x - b.from.x, camera.position.y - b.from.y) < 4;
       const sn = snap ? snapBall(state, snap.from, held, lead, { huddle: !!snap.huddle, qbHeld: snap.qbHeld !== false }) : null;
       // How far along its flight it is drawn, and how much of the way from
       // his hand to there it has come.
@@ -236,7 +284,8 @@ export function createBall(material) {
           if (hand && !flip) {
             // Out of his hand a moment late, then along the same arc.
             el = drawnFlight(b, since);
-            out = smooth(clamp((since - releaseLag(b)) / LEAVES, 0, 1));
+            const leaves = eyesThrow ? Math.min(EYES_LEAVE, 0.3 * (b.T - releaseLag(b))) : LEAVES;
+            out = smooth(clamp((since - releaseLag(b)) / leaves, 0, 1));
           }
           const k = el / b.T;
           x = b.from.x + (b.target.x - b.from.x) * k;
@@ -251,16 +300,53 @@ export function createBall(material) {
       } else if (held) {
         [x, y, z] = held;
         if (inEyes) z -= 0.025;
+        // (The scene holds it off his hands while his body eases onto the
+        // catch; it rides in them instead, and settles there below.)
+        const eased = b.state === "carried" ? catchEased(state) : null;
+        if (eased && eased.id === state.carrier) {
+          x += eased.dx;
+          y += eased.dy;
+        }
       }
       const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
       const hide = x === undefined || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
-      if (hide) return null;
+      if (hide) {
+        last.on = false;
+        settle.on = false;
+        return null;
+      }
       // (In a hand it is drawn smaller than in the air, and grows as it
       // leaves; a snap enters the hands smoothly from full size.)
       const heldK = inEyes ? 0.6 : 0.72;
       const snapK = sn ? (sn.kind === "snap" ? 1 - (1 - heldK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1) : 1;
-      const s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
+      let s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
+      if (flying && eyesThrow && hand && !flip && heldSize > 0) {
+        // Near true size leaving his hand, growing as it gets away from him.
+        const away = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
+        const full = Math.max(heldSize, LENGTH * scale);
+        s = heldSize + (full - heldSize) * smooth(clamp((away - EYES_GROW[0]) / (EYES_GROW[1] - EYES_GROW[0]), 0, 1));
+      }
+      const who = !sn && !down && !flying && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
+      const whoId = who ? who.id : null;
+      if (!fresh && b.state === "carried" && whoId && (last.state === "air" || last.state === "held" || (last.who && last.who !== whoId))) {
+        const from = (state.catchKind !== "int" && last.end) || [last.x, last.y, last.z];
+        Object.assign(settle, { on: true, at: clock, dx: from[0] - x, dy: from[1] - y, dz: from[2] - z, s: last.s });
+        settle.over = clamp(Math.hypot(settle.dx, settle.dy, settle.dz) / 6, SETTLE, 0.28);
+        settle.q.copy(last.q);
+      }
+      let left = 0;
+      if (settle.on) {
+        left = b.state === "carried" ? 1 - smooth(clamp((clock - settle.at) / settle.over, 0, 1)) : 0;
+        if (left <= 0) settle.on = false;
+        else {
+          x += settle.dx * left;
+          y += settle.dy * left;
+          z += settle.dz * left;
+          s += (settle.s - s) * left;
+        }
+      }
+      if (!flying && inEyes) heldSize = s;
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
       if (sn && sn.kind === "spot") {
@@ -320,17 +406,21 @@ export function createBall(material) {
         mesh.rotateZ(wobble * Math.cos(el * Math.PI * 2 * f.spin * 0.5));
         mesh.rotateY(el * Math.PI * 2 * f.spin);
         // Motion blur behind it, laid along the flight and turned to the camera.
-        toCam.subVectors(camera.position, mesh.position);
+        toCam.subVectors(camera.position, mesh.position).normalize();
+        // (Seen end on, a flat trail is a smudge beside the ball.)
+        const sideOn = smooth(clamp((Math.sqrt(Math.max(0, 1 - v.dot(toCam) ** 2)) - 0.12) / 0.3, 0, 1));
         side.crossVectors(v, toCam).normalize();
         nrm.crossVectors(v, side);
-        const len = Math.min(3.2, speed * f.streak) * out;
+        const flown = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y) * (el / b.T);
+        const len = Math.min(3.2, speed * f.streak, flown + 0.2) * out;
         streak.material.color.setHex(f.tint);
-        streak.material.opacity = f.alpha * out;
-        m.makeBasis(v.clone().multiplyScalar(len), side.multiplyScalar(1.1 * s), nrm);
-        m.setPosition(x, y, z);
+        streak.material.opacity = f.alpha * 1.3 * out * sideOn;
+        m.makeBasis(along.copy(v).multiplyScalar(len), side.multiplyScalar(0.8 * s), nrm);
+        // (Its head tucked in behind the ball's middle.)
+        m.setPosition(x - v.x * 0.15 * s, y - v.y * 0.15 * s, z - v.z * 0.15 * s);
         streak.matrix.copy(m);
         streak.matrixWorldNeedsUpdate = true;
-        streak.visible = out > 0.05;
+        streak.visible = out > 0.05 && sideOn > 0.02 && len > 0.01;
       } else {
         const f = Number.isFinite(facing) ? facing : Math.PI / 2;
         if (inEyes) {
@@ -344,6 +434,12 @@ export function createBall(material) {
           mesh.quaternion.copy(q);
         }
       }
+      if (left > 0) mesh.quaternion.slerp(settle.q, left);
+      Object.assign(last, { on: true, state: b.state, who: whoId, play, clock, x, y, z, s });
+      last.q.copy(mesh.quaternion);
+      // (Where a flight ends, for the catch that follows it.)
+      last.end = null;
+      if (flying && b.T - (state.t - b.releaseT) < 0.1) last.end = [b.target.x, b.target.y, Math.max(0.12, ballHeightAt(b, b.T))];
       return { x, y, z, flying, snapping: !!(sn && sn.kind === "snap") };
     },
   };

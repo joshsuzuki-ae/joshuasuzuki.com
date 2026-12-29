@@ -2,8 +2,7 @@
 // gets it. Dragging from one to the other does the same, and a mark that is
 // already there slides along the path it is on.
 import { addStep, holdersOf, isOurs, lineOf, meetingOf, nearestOn, passOf, READS, stepsOf } from "../sim/ball-steps.js";
-import { troubleWith } from "../sim/option-check.js";
-import { markPlace } from "../render/ball-marks.js";
+import { markPlace, troubleOn } from "../render/ball-marks.js";
 import { fieldX, fieldY, screenX, screenY } from "../render/viewport.js";
 import { app } from "./state.js";
 import { readFirst } from "./assign.js";
@@ -118,7 +117,7 @@ export function wirePitch({ vp, reach, preview, say }) {
       if (trails) notes.push(`${nameOf(target.toId)} now runs a path that trails ${nameOf(actorId)}.`);
       return notes.join(" ");
     }
-    const trouble = troubleWith(app.spec, step);
+    const trouble = troubleOn(app.spec, step);
     if (trouble?.kind === "late") return trouble.text;
     if (trouble) return `${trouble.text}${isOurs(app.spec, target.toId) ? "" : " His own path was kept."} The Ball list can draw one that works.`;
     if (read) {

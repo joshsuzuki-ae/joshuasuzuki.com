@@ -1450,3 +1450,65 @@
     white-space: nowrap;
   }
 }
+
+/* Arrow keys: the condensed face has no arrows, so they are drawn. */
+.tv-controls kbd[data-arrow] {
+  font-size: 0;
+}
+
+.tv-controls kbd[data-arrow]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 50%, 64% 50%, 64% 100%, 36% 100%, 36% 50%, 0 50%);
+}
+
+.tv-controls kbd[data-arrow="right"]::before {
+  rotate: 90deg;
+}
+
+.tv-controls kbd[data-arrow="down"]::before {
+  rotate: 180deg;
+}
+
+.tv-controls kbd[data-arrow="left"]::before {
+  rotate: 270deg;
+}
+
+/* Every key in view on a short laptop window. */
+@media (min-width: 761px) and (max-height: 820px) {
+  .tv-sheet:has(.tv-controls ~ .tv-controls) {
+    --pad: 12px;
+    --top: 12px;
+    --bottom: 12px;
+    row-gap: 8px;
+    font-size: 18px;
+  }
+
+  .tv-sheet:has(.tv-controls ~ .tv-controls) h2 {
+    font-size: 28px;
+  }
+
+  .tv-sheet:has(.tv-controls ~ .tv-controls) .tv-done {
+    min-height: 40px;
+  }
+
+  .tv-controls h3 {
+    padding-bottom: 4px;
+    font-size: 20px;
+  }
+
+  .tv-controls li {
+    min-height: 28px;
+  }
+
+  .tv-controls kbd {
+    height: 23px;
+    font-size: 16px;
+  }
+
+  .tv-controls kbd[data-arrow] {
+    font-size: 0;
+  }
+}

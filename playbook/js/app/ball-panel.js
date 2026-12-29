@@ -1,8 +1,8 @@
 // The Ball card: the ball's way through the play as a short list. Each row is one
 // step, and changing a row changes the play.
-import { changeTo, describeBall, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, writeHandoff } from "../sim/ball-steps.js";
-import { troubleWith } from "../sim/option-check.js";
-import { canCarry, makeOption, matchPlayType, setRpo } from "./assign.js";
+import { changeTo, dotsOf, hasSteps, holdersOf, isOurs, READS, removeStep, rpoOf, sendTo, setMode, setRead, stepsOf, writeHandoff } from "../sim/ball-steps.js";
+import { canCarry, makeOption, matchPlayType, noRoutesNote, setRpo } from "./assign.js";
+import { ballWords, troubleOn } from "../render/ball-marks.js";
 import { $, app, setHidden, setText } from "./state.js";
 
 const NOBODY = "";
@@ -37,7 +37,7 @@ function button(key, className, text, label, press) {
 
 const listOf = (names, joint) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} ${joint} ${names[names.length - 1]}` : names[0]);
 const nameOf = (id) => app.spec.players.find((p) => p.id === id)?.label || "?";
-const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).map((p) => [p.id, p.label]);
+const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).sort((a, b) => canCarry(b) - canCarry(a)).map((p) => [p.id, p.label]);
 
 // How far the settings have to scroll for the note to leave everything between two
 // controls in sight, or as much of it as fits below the first one.
@@ -90,11 +90,11 @@ export function wireBallPanel({ edit }) {
       const path = (id) => JSON.stringify(dotsOf(play, id));
       const was = play.players.map((p) => path(p.id));
       const own = !isOurs(play, step.actorId);
-      const wrong = troubleWith(play, step);
+      const wrong = troubleOn(play, step);
       sendTo(play, step);
       const fresh = play.players.filter((p, k) => path(p.id) !== was[k]);
       const by = nameOf(step.actorId);
-      const left = troubleWith(play, step);
+      const left = troubleOn(play, step);
       const notes = [];
       if (fresh.length) notes.push(`${listOf(fresh.map((p) => p.label), "and")} ${fresh.length > 1 ? "have new paths" : "has a new path"}.`);
       if (own && !fresh.some((p) => p.id === step.actorId)) notes.push(`${by} keeps the one you drew.`);
@@ -118,6 +118,7 @@ export function wireBallPanel({ edit }) {
     const name = nameOf(step.actorId);
     const row = el("li", "ball-row");
     const top = el("div", "ball-line");
+    if (!plain) top.append(el("span", "ball-num", String((late ? stepsOf(spec).before.length : 0) + i + 1)));
     top.append(el("span", "ball-who", name));
     if (late) top.append(el("span", "", "laterals to"));
     else top.append(picker(`${at}mode`, `How ${name} gives it up`, Object.entries(VERBS), step.mode, (mode) => onStep(late, i, (play, s) => setMode(play, s, mode))));
@@ -128,16 +129,17 @@ export function wireBallPanel({ edit }) {
     })));
     row.append(top);
 
-    if (!late && step.actorId === spec.ballGraph.snapTo) {
+    // Only a run reads a defender. A read kept from when this was a run stays in the play.
+    if (!late && spec.playType === "run" && step.actorId === spec.ballGraph.snapTo) {
       const reads = el("label", "ball-line ball-sub");
       reads.append(el("span", "", "Reads"));
       reads.append(picker(`${at}read`, `Who ${name} reads`, [[NOBODY, "nobody"], ...Object.entries(READS).map(([k, v]) => [k, v.toLowerCase()])], step.read || NOBODY, (key) => onStep(late, i, (play, s) => setRead(play, s, key || null))));
       row.append(reads);
       if (step.read) row.append(el("p", "ball-note", `If he goes for ${nameOf(step.toId)}, ${name} ${nextFor(step)}.`));
     }
-    const trouble = plain ? null : troubleWith(spec, step, { asLast: !!app.gesture });
+    const trouble = plain ? null : troubleOn(spec, step, { asLast: !!app.gesture });
     if (trouble) {
-      const warn = el("div", `ball-warn${trouble.illegal ? " is-illegal" : ""}`);
+      const warn = el("div", `ball-warn${trouble.illegal && !app.noFlags ? " is-illegal" : ""}`);
       warn.append(el("span", "", trouble.text));
       if (trouble.kind === "read") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", `Read the ${READS[trouble.read].toLowerCase()}`, "", () => onStep(late, i, (play, s) => setRead(play, s, trouble.read))));
       else if (!["twice", "never", "late"].includes(trouble.kind)) warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => fix(late, i)));
@@ -175,10 +177,14 @@ export function wireBallPanel({ edit }) {
     const row = el("li", "ball-row");
     const top = el("div", "ball-line");
     top.append(el("span", "ball-who", nameOf(id)));
-    top.append(picker("end", `What ${nameOf(id)} does with the ball`, [["run", "runs with it"], ["pass", "throws it"]], spec.playType, (type) => edit(() => {
-      app.spec.playType = type;
-      matchPlayType(app.spec);
-    })));
+    top.append(picker("end", `What ${nameOf(id)} does with the ball`, [["run", "runs with it"], ["pass", "throws it"]], spec.playType, (type) => {
+      const options = {};
+      edit(() => {
+        app.spec.playType = type;
+        matchPlayType(app.spec);
+        options.note = noRoutesNote(app.spec);
+      }, options);
+    }));
     row.append(top);
     return row;
   }
@@ -197,7 +203,7 @@ export function wireBallPanel({ edit }) {
     before.forEach((s, i) => out.push(stepRow(s, i, false, false)));
     const mine = before.filter((s) => s.actorId === snapTo);
     if (spec.playType === "run" && mine.length && mine[mine.length - 1].read && before.every((s) => s.toId !== snapTo)) out.push(keepRow(nameOf(snapTo)));
-    if (before.length && !before[before.length - 1].read) out.push(endRow(last));
+    if (before.length && (spec.playType === "pass" || !before[before.length - 1].read)) out.push(endRow(last));
     else if (spec.playType === "pass") {
       const row = el("li", "ball-row");
       row.append(el("div", "ball-line", `${nameOf(last)} throws it`));
@@ -219,17 +225,18 @@ export function wireBallPanel({ edit }) {
   // Rebuilt only when what it says has changed, so a drag on the board is cheap.
   function sync() {
     const { spec } = app;
-    setText(line, describeBall(spec));
+    setText(line, ballWords(spec));
     setHidden(add, hasSteps(spec));
     const { before, after } = stepsOf(spec);
     const key = JSON.stringify([
       app.playId,
+      app.noFlags,
       spec.playType,
       spec.ballGraph.snapTo,
       spec.players.map((p) => [p.label, p.pos === "OL" && !p.reportedEligible]),
       [...holdersOf(spec).early],
       rpoOf(spec),
-      [...before, null, ...after].map((s) => s && [s.id, s.mode, s.actorId, s.toId, s.read, troubleWith(spec, s, { asLast: !!app.gesture })?.text]),
+      [...before, null, ...after].map((s) => s && [s.id, s.mode, s.actorId, s.toId, s.read, troubleOn(spec, s, { asLast: !!app.gesture })?.text]),
     ]);
     if (key === shown) return;
     shown = key;

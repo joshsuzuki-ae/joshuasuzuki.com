@@ -161,3 +161,22 @@ export function setRpo(spec, toId, orRun = false) {
   startReads(spec);
   passOf(spec).rpo = { toId, orRun };
 }
+
+// The man who throws on this play. Nobody else can be its passer.
+export const passerOf = (spec) => (spec.playType === "pass" ? holdersOf(spec).last : spec.ballGraph.snapTo);
+
+// A plain run whose carrier was given something else to do: the man who takes
+// the snap keeps the ball, or a back gets it when it was he who had it. Returns
+// the new carrier, or null when there was nothing to do.
+export function keepBall(spec, was) {
+  if (spec.playType !== "run" || hasSteps(spec) || runnerOf(spec)) return null;
+  const qb = spec.players.find((p) => p.id === spec.ballGraph.snapTo);
+  const next = qb && qb.id !== was ? qb : spec.players.find((p) => p.id !== was && CARRIERS.includes(p.pos)) || spec.players.find((p) => p.id !== was && canCarry(p));
+  if (!next) return null;
+  giveBall(spec, next);
+  return next;
+}
+
+// What to say when a play has just been made a pass with nobody going out for it.
+export const noRoutesNote = (spec) =>
+  spec.playType === "pass" && !spec.players.some((p) => isOut(spec, p.id)) ? "This is a pass now, but nobody runs a route yet. Pick a receiver and give him a Pass Route." : "";

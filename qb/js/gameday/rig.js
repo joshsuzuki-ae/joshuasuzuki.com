@@ -236,6 +236,11 @@ export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
 export function ballInHands(J, o) {
   const a = J.arms[0].hand;
   const b = J.arms[1].hand;
+  // (tuck: just caught, how much of it is still between both hands.)
+  if (o.tuck != null) {
+    const t = Math.min(1, o.tuck);
+    return [b[0] + (a[0] - b[0]) * 0.5 * t, b[1] + (a[1] - b[1]) * 0.5 * t, b[2] + 0.03 + ((a[2] - b[2]) * 0.5 - 0.01) * t];
+  }
   if (o.grip === "both") return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + 0.02];
   return [b[0], b[1], b[2] + 0.03];
 }

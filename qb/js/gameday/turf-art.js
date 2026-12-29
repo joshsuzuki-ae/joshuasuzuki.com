@@ -6,18 +6,31 @@ import * as THREE from "./vendor/three.module.min.js";
 export function createTurfArt(maxVerts = 9000) {
   const pos = new Float32Array(maxVerts * 3);
   const col = new Float32Array(maxVerts * 4);
+  const soft = new Float32Array(maxVerts * 2);
   const idx = new Uint16Array(maxVerts * 3);
   const geo = new THREE.BufferGeometry();
   const aPos = new THREE.BufferAttribute(pos, 3);
   const aCol = new THREE.BufferAttribute(col, 4);
+  const aSoft = new THREE.BufferAttribute(soft, 2);
+  aSoft.setUsage(THREE.DynamicDrawUsage);
   const aIdx = new THREE.BufferAttribute(idx, 1);
   aPos.setUsage(THREE.DynamicDrawUsage);
   aCol.setUsage(THREE.DynamicDrawUsage);
   aIdx.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute("position", aPos);
   geo.setAttribute("color", aCol);
+  geo.setAttribute("soft", aSoft);
   geo.setIndex(aIdx);
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  // `soft` runs -1..1 across a blob and is 0 everywhere else, so other art
+  // keeps its flat color.
+  mat.customProgramCacheKey = () => "turf-art";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace("void main() {", "attribute vec2 soft;\nvarying vec2 vSoft;\nvoid main() {\nvSoft = soft;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "varying vec2 vSoft;\nvoid main() {")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= 1.0 - smoothstep( 0.15, 1.0, length( vSoft ) );");
+  };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 5;
@@ -34,6 +47,7 @@ export function createTurfArt(maxVerts = 9000) {
     col[nv * 4 + 1] = c.g;
     col[nv * 4 + 2] = c.b;
     col[nv * 4 + 3] = a;
+    soft[nv * 2] = soft[nv * 2 + 1] = 0;
     return nv++;
   };
   const send = (attribute, count) => {
@@ -115,6 +129,26 @@ export function createTurfArt(maxVerts = 9000) {
         }
       }
     },
+    // A feathered dark oval, two triangles: `along` yards each way down the
+    // unit vector (dx, dy) and `across` to either side.
+    blob(x, y, along, across, dx, dy, alpha) {
+      if (!room(4)) return;
+      c.setRGB(0.004, 0.008, 0.012);
+      const v0 = nv;
+      for (let i = 0; i < 4; i++) {
+        const u = i === 1 || i === 2 ? 1 : -1;
+        const v = i >= 2 ? 1 : -1;
+        const n = vert(x + dx * u * along - dy * v * across, y + dy * u * along + dx * v * across, alpha);
+        soft[n * 2] = u;
+        soft[n * 2 + 1] = v;
+      }
+      idx[ni++] = v0;
+      idx[ni++] = v0 + 1;
+      idx[ni++] = v0 + 2;
+      idx[ni++] = v0;
+      idx[ni++] = v0 + 2;
+      idx[ni++] = v0 + 3;
+    },
     // `frac` draws only that much of the ring, clockwise from the top.
     ring(x, y, r, w, color, alpha = 1, n = 36, ry = r, frac = 1) {
       if (!room(n * 2 + 4)) return;
@@ -181,6 +215,7 @@ export function createTurfArt(maxVerts = 9000) {
       if (!ni) return;
       send(aPos, nv * 3);
       send(aCol, nv * 4);
+      send(aSoft, nv * 2);
       send(aIdx, ni);
     },
   };

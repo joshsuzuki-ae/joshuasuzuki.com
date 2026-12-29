@@ -95,15 +95,18 @@ export function createGameday(stage, opts = {}) {
     for (const rec of records)
       for (const el of rec.addedNodes) {
         if (!(el instanceof HTMLElement) || !el.classList.contains("menu")) continue;
-        insetsAt = -1;
-        measure(0);
-        const sh = stage.clientHeight;
-        const floor = sh - insets.bottom - 10;
-        const ceil = insets.top + 8;
-        el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
-        el.style.overflowY = "auto";
-        const top = parseFloat(el.style.top) || 0;
-        el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
+        // (QB1 places its own clear of the dock.)
+        if (!el.dataset.placed) {
+          insetsAt = -1;
+          measure(0);
+          const sh = stage.clientHeight;
+          const floor = sh - insets.bottom - 10;
+          const ceil = insets.top + 8;
+          el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
+          el.style.overflowY = "auto";
+          const top = parseFloat(el.style.top) || 0;
+          el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
+        }
         if (lastPointer !== "mouse") {
           el.style.pointerEvents = "none";
           setTimeout(() => (el.style.pointerEvents = ""), 350);
@@ -241,7 +244,7 @@ export function createGameday(stage, opts = {}) {
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600 });
+      drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600, insetRight: insets.right });
     },
     // What each player was drawn doing on the last frame (the pose's kind),
     // for tests and tools.

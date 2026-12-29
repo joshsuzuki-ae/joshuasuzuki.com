@@ -294,3 +294,6 @@ export function receiverButtons(app, onThrow) {
 export function familyName(f) {
   return FAMILY_NAMES[f] || f;
 }
+
+// Parts QB1's own huddle sheet and result card (qb1-sheet.js) reuse.
+export { codesBlock, everyThrowTable, filmRoom, scoreText };

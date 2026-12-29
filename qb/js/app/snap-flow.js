@@ -89,6 +89,15 @@ export function scoreGoalLine(s) {
   }
 }
 
+// Across the field, where the ball carrier ended a completion, a scramble or
+// a sack. Undefined for any other result.
+export function carrierX(s) {
+  const r = s && s.result;
+  if (!r || !s.byId) return undefined;
+  const c = r.kind === "complete" ? s.byId[r.catcher] : r.kind === "scramble" || r.kind === "sack" ? s.qb : null;
+  return c && Number.isFinite(c.x) ? c.x : undefined;
+}
+
 // A snap's play grade as a mark: the dots, the share text, the lower third.
 export function mark(play) {
   return tierOf(play);
@@ -368,8 +377,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (opts.clockCtx) app.state.clockCtx = opts.clockCtx;
     const huddle = opts.huddle !== undefined ? !!opts.huddle : true;
     const startClock = opts.playClock ?? clockPlanFor().start;
+    // The controller charges the huddle's cost up front (situations-flow.js),
+    // so the clock holds through the call, relay and recall and the radio
+    // is never cut off.
     app.plan = huddle
-      ? { ...clockPlanFor(), start: startClock }
+      ? { ...clockPlanFor(), start: startClock, holdAt: null, lineAt: null, noCut: true }
       : { kind: "hurry", start: startClock, huddle: false, holdAt: 0, lineAt: startClock, jog: 0 };
     app.state.playClock = startClock;
     app.state.huddleFrozen = !!opts.freezeEngineClock;
@@ -482,6 +494,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const snapMeta = {
       t: s.t,
       endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
+      // Where the man with the ball was at the whistle (s.ball stays at the catch point).
+      carrierX: carrierX(s),
     };
     const keyText = keyLine(s);
     let postFilm = prebuiltPostFilm;
@@ -489,6 +503,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const record = () => {
         const entry = recordSnap(app.game, app.scenario, s);
         entry.keyLine = keyText;
+        // The day's summary names the play as the huddle did.
+        entry.concept = snapPlayName(s, app.scenario) || entry.concept;
         entry.snapMeta = snapMeta;
         tendencies.observe(entry, app.state);
         return entry;
@@ -788,11 +804,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const v = flowDice(s).pick(victims);
     if (!v) return;
     const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
-    v.routeKey = flowDice(s).pick(wrong);
-    v.busted = true;
-    s.busted = v.id;
+    // Recorded as a call, so the snap is graded by a key for the play as run.
+    command(s, { type: "bust", id: v.id, route: flowDice(s).pick(wrong) });
     app.routeCache = null;
     ui.bark(`Busted call: ${v.label} didn't get it.`);
+    keyUnderCalls();
   }
 
   function wristPick(row) {
@@ -1046,7 +1062,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       if (s.phase === "presnap" && app.game && app.game.mode === "situation") {
         // series.js is the single source of truth for game clock and play clock.
         s.huddleFrozen = true;
-        if (!app.keying && sitHooks && sitHooks.tickPresnap) sitHooks.tickPresnap(dtReal);
+        if (!app.keying && !app.huddle && sitHooks && sitHooks.tickPresnap) sitHooks.tickPresnap(dtReal);
       }
       if (s.phase === "dead") {
         acc = 0;
@@ -1257,11 +1273,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const g = app.lastEntry ? app.lastEntry.grade : null;
     const beats = [];
     const deep = s.defense.filter((d) => d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone] && s.zones[d.ai.assign.zone].kind === "deep");
+    // Before the snap the marks are the safeties the look showed; who really
+    // plays deep waits for the Confirm beat.
+    const shown = s.shownShell === "2" ? ["FS", "SS"] : s.shownShell === "1" ? ["FS"] : [];
+    const safeties = s.defense.filter((d) => shown.includes(d.role));
     beats.push({
       t: 0.02,
       title: "Pre-snap",
       text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? "Your protection left a rusher free: the hot throw was there." : "Count the safeties first."}`,
-      tele: () => [...deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "deep" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
+      tele: () => [...safeties.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "safety" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
     });
     const firstSentence = COVERAGES[s.coverageKey].blurb.split(". ")[0].replace(/\.+$/, "");
     beats.push({

@@ -214,18 +214,23 @@
   font-size: 11px;
 }
 
-/* The summary is taller with the comparison in it: on a laptop the actions
-   stay in reach at the bottom while the rest scrolls. */
-@media (min-width: 761px) {
-  .modal.summary .cta {
-    position: sticky;
-    bottom: calc(-1 * var(--s4));
-    margin: var(--s3) calc(-1 * var(--s5)) calc(-1 * var(--s4));
-    padding: var(--s3) var(--s5) var(--s4);
-    background: var(--surface);
-    border-top: 1px solid var(--line);
-    z-index: 2;
-  }
+/* In the post-game screen: a hero card in the right column. */
+[data-postgame] .comp { margin: 0; padding: 0; border: 0; }
+html [data-postgame] .comp h2 { margin: 0 48px 12px 0; color: var(--qb-label); font: 700 16px / 1.1 var(--qb-face); letter-spacing: 0.12em; }
+[data-postgame] .comp-card { padding: 16px; border: 0; border-left: 4px solid var(--us-trim, var(--accent)); }
+[data-postgame] .comp-when { font: 700 14px / 1.1 var(--qb-face); }
+.modal[data-postgame] .comp-card .comp-name { font: 800 52px / 0.95 var(--qb-face); letter-spacing: 0; text-transform: uppercase; }
+.modal[data-postgame] .comp-card .comp-why { margin-top: 8px; font-size: 14px; line-height: 1.4; }
+.modal[data-postgame] .comp-card .comp-key, .modal[data-postgame] .comp-credit { font-size: 12px; }
+.comp-dot.you { background: var(--qb-label, var(--accent)); }
+[data-postgame] .comp .fold { margin-top: 8px; padding-top: 0; }
+[data-postgame] .comp .fold > summary { gap: 8px; font: 700 15px / 1.2 var(--qb-face); letter-spacing: 0.06em; text-transform: uppercase; }
+.comp-more { display: none; grid-column: 1 / -1; color: var(--muted); }
+.comp-all .comp-more { display: block; margin-bottom: 8px; }
+.comp-card:has(> .comp-all[open]) > .comp-rows .comp-row:not(.lead) { display: none; }
+.comp-grid.single .comp-all .comp-rows { max-width: 560px; }
+@media (max-width: 680px), (max-height: 520px) {
+  .modal[data-postgame] .comp-card .comp-name { font-size: 40px; }
 }
 
 @media (max-width: 760px) {

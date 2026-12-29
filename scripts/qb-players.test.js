@@ -9925,3 +9925,256 @@ test("player asset loader: 403, 500, and dropped-connection failures do not auto
   assert.equal(assets.loading.bytes, 4600);
 });
 
+test("animation keeps the play's clock: a held frame holds every player, and the throw moves between simulation steps", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, stepPlayClock } = m.motion;
+  const DT = m.engine.DT;
+  const state = m.engine.createSnap(snapSetup(m));
+  const motion = createMotion();
+  const captured = m.captured.createCaptured(lib);
+  const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+  let now = 0;
+  let first = true;
+  const frame = (lead = 0) => {
+    now += DT;
+    const playDt = stepPlayClock(pc, { t: state.t, lead, phase: state.phase, offense: state.offense, cut: first, first, dt: DT });
+    const ctx = { state, lead, playDt, snap: first };
+    first = false;
+    const list = [...state.offense, ...state.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: m.motion.aheadX(p, lead), y: m.motion.aheadY(p, lead) }));
+    for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+    captured.placeHands(list, ctx, now);
+    return list;
+  };
+  const pts = (list) => list.flatMap(({ J }) => [J.pelvis, J.head, ...J.arms.map((a) => a.hand), ...J.legs.map((l) => l.ankle)].map((v) => [...v]));
+  frame();
+  m.engine.command(state, { type: "snap" });
+  for (let i = 0; i < 40; i++) {
+    m.engine.step(state);
+    frame();
+  }
+  const a = pts(frame());
+  let b = a;
+  for (let i = 0; i < 20; i++) b = pts(frame());
+  const drift = Math.max(...a.map((v, i) => dist(v, b[i])));
+  assert.ok(drift < 0.02, `a joint drifts ${drift.toFixed(3)} yd on a held frame`);
+  m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+  for (let i = 0; i < 120 && !(state.throwInfo && state.t - state.throwInfo.t > 0.15); i++) {
+    m.engine.step(state);
+    frame();
+  }
+  assert.equal(state.phase, "air");
+  const hand = (list) => [...list.find((it) => it.p === state.qb).J.arms[1].hand];
+  m.engine.step(state);
+  const h0 = hand(frame(0));
+  const h1 = hand(frame(DT / 2));
+  assert.ok(dist(h0, h1) > 0.01, `between steps the throwing hand moves ${dist(h0, h1).toFixed(3)} yd`);
+  // A tape holding after the whistle holds them too.
+  const after = (holding) => ({ state: m.motion.momentOf(state, { step: 200, fraction: 0, phase: "dead", holding }), replay: true, playDt: DT });
+  assert.equal(m.motion.animDt(after(true), DT), 0);
+  assert.equal(m.motion.animDt(after(false), DT), DT);
+});
+
+test("a caught ball settles from the end of its flight into the hands, and a defender's backpedal keeps its planted foot down", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createBall } = await js("gameday/ball.js");
+  const seed = seedFor(m, snapSetup(m), 42, (s) => throwAt(m, s, 1.5), (s) => !!s.catchFrom && s.result.kind === "complete" && s.t - s.catchFrom.t > 0.5);
+  const state = m.engine.createSnap({ ...snapSetup(m), seed });
+  const was = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }) }) }) };
+  let ball;
+  try {
+    ball = createBall((o) => new m.three.MeshStandardMaterial(o));
+  } finally {
+    globalThis.document = was;
+  }
+  const cam = new m.three.PerspectiveCamera();
+  cam.position.set(26, 10, 12);
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  let prev = null;
+  let atCatch = null;
+  let size0 = 0;
+  for (let i = 0; i < 600 && state.phase !== "dead"; i++) {
+    if (!thrown && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+    m.engine.step(state);
+    const who = m.motion.ballHolder(state);
+    const held = [who.x + 0.3, who.y + 0.3, 1.2];
+    const out = ball.update(state, held, 1.7, cam, who.facing, 0, 0, null, { qbHeld: who === state.qb });
+    const at = [out.x, out.y, out.z];
+    const size = ball.group.children[0].scale.x;
+    if (state.ball.state === "carried") {
+      if (!atCatch) {
+        atCatch = at;
+        assert.ok(dist(at, [state.ball.target.x, state.ball.target.y, at[2]]) < 0.05, "the ball starts from where its flight ended");
+        assert.ok(Math.abs(size - size0) < 1e-6, "its size does not jump at the catch");
+      } else if (state.t - state.catchFrom.t > 0.35) {
+        assert.ok(dist(at, held) < 1e-6, "settled, it is in his hands");
+        break;
+      } else assert.ok(dist(at, prev) < 0.35, `settling, the ball moves ${dist(at, prev).toFixed(2)} yd in a frame`);
+    }
+    prev = at;
+    size0 = size;
+  }
+  assert.ok(atCatch);
+  // Two hands to one: halfway, the ball is halfway.
+  const J = { arms: [{ hand: [0, 0, 1] }, { hand: [1, 0, 1] }] };
+  assert.ok(Math.abs(m.rig.ballInHands(J, { tuck: 0.5 })[0] - 0.75) < 1e-9);
+
+  const s2 = m.engine.createSnap({ ...snapSetup(m), seed: 3, auto: true });
+  m.engine.command(s2, { type: "snap" });
+  m.engine.step(s2);
+  const p = s2.byId.d_FS;
+  const motion = m.motion.createMotion();
+  const captured = m.captured.createCaptured(lib);
+  [p.x, p.y, p.facing, p.down] = [26, 60, -Math.PI / 2, 0];
+  let last = null;
+  let slid = 0;
+  let n = 0;
+  for (let i = 0; i < 180; i++) {
+    [p.vx, p.vy] = [0.8, 2.6];
+    p.x += p.vx / 60;
+    p.y += p.vy / 60;
+    const ctx = { state: s2, snap: i === 0 };
+    const pose = { ...motion.pose(p, ctx, i / 60), face: -Math.PI / 2 };
+    const feet = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, i / 60, 1).legs.map((l) => l.ankle);
+    if (i > 60)
+    for (const k of [0, 1])
+      if (feet[k][2] < 0.1 && last[k][2] < 0.1) {
+        slid += Math.hypot(feet[k][0] - last[k][0], feet[k][1] - last[k][1]) * 60;
+        n++;
+      }
+    last = feet;
+  }
+  assert.ok(n > 40 && slid / n < 0.3, `pedalling at an angle, the planted foot slides ${(slid / n).toFixed(2)} yd/s over ${n} frames`);
+});
+
+test("a catch that ends at the whistle: the receiver's hands and the ball ease out of the reach, going down, scoring or missing it", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const seed = seedFor(m, snapSetup(m), 42, (s) => throwAt(m, s, 1.5), (s) => !!s.catchFrom && s.result.kind === "complete" && !s.result.td);
+  for (const how of ["tackled", "touchdown", "missed"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const p = state.byId[state.reads[0].id];
+    let now = 0;
+    let was = null;
+    let moved = null;
+    let worst = 0;
+    const made = new Set();
+    const off = [0, 0];
+    const frame = (ctx, counts) => {
+      const pose = motion.pose(p, ctx, now);
+      const J = captured.joints({ p, pose, x: p.x + off[0], y: p.y + off[1] }, ctx, now, 1);
+      if (J.release) {
+        off[0] += J.release[0];
+        off[1] += J.release[1];
+      }
+      now += 1 / 60;
+      const pts = [J.arms[0].hand, J.arms[1].hand, m.rig.ballInHands(J, pose)].map((q) => q.map((v, n) => v - J.pelvis[n]));
+      if (was) {
+        const v = pts.map((q, i) => q.map((c, n) => c - was[i][n]));
+        if (counts && moved) for (let i = 0; i < (how === "missed" ? 2 : 3); i++) worst = Math.max(worst, dist(v[i], moved[i]));
+        moved = v;
+      }
+      was = pts;
+      if (counts) made.add(captured.made(p.id));
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 600; i++) {
+      if (!thrown && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: p.id, throwType: "bullet" });
+      m.engine.step(state);
+      const b = state.ball;
+      if (how === "missed" ? b.state === "air" && b.T - (state.t - b.releaseT) < 0.03 : !!state.catchFrom) break;
+      frame({ state });
+    }
+    state.phase = "dead";
+    if (how === "missed") {
+      state.ball = { ...state.ball, state: "dead" };
+      state.result = { kind: "incomplete", why: "dropped" };
+    } else state.result = how === "touchdown" ? { kind: "complete", td: true, yards: 10 } : { kind: "complete", yards: 10 };
+    const fallers = new Set(how === "tackled" ? [p.id] : []);
+    for (let i = 0; i < 360; i++) frame({ state, fallers, deadFor: i / 60 }, true);
+    if (how === "tackled") assert.ok(made.has("fall") || made.has("fallBack"), `${how}: he goes down (${[...made]})`);
+    assert.ok(!captured.made(p.id).endsWith(":catch"), `${how}: he is still reaching six seconds on`);
+    assert.ok(worst < 0.25, `${how}: a hand or the ball pops ${worst.toFixed(2)} yd after the whistle`);
+  }
+});
+
+test("a sliver of a step on the play's clock does not throw a crossfade, and slow motion keeps the speed it carries", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const DT = m.engine.DT;
+  // The same snap, its first live frame a sliver or a little way in.
+  const snapped = (lead) => {
+    const state = m.engine.createSnap(snapSetup(m));
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    const men = state.offense.filter((p) => p.pos === "WR" || p.pos === "RB");
+    const rows = [];
+    let now = 0;
+    const frame = (l) => {
+      const first = now === 0;
+      now += DT;
+      const playDt = m.motion.stepPlayClock(pc, { t: state.t, lead: l, phase: state.phase, offense: state.offense, cut: first, first, dt: DT });
+      const ctx = { state, lead: l, playDt, snap: first };
+      rows.push(men.flatMap((p) => {
+        const J = captured.joints({ p, pose: motion.pose(p, ctx, now), x: m.motion.aheadX(p, l), y: m.motion.aheadY(p, l) }, ctx, now, 1);
+        return [[...J.pelvis], [...J.head]];
+      }));
+    };
+    for (let i = 0; i < 20; i++) frame(0);
+    m.engine.command(state, { type: "snap" });
+    assert.equal(state.phase, "live");
+    frame(lead);
+    for (let i = 0; i < 15; i++) {
+      m.engine.step(state);
+      frame(lead);
+    }
+    return rows;
+  };
+  const apart = (a, b) => Math.max(...a.map((v, i) => dist(v, b[i])));
+  const [sliver, usual] = [snapped(1e-9), snapped(0.002)];
+  const off = Math.max(...sliver.map((row, i) => apart(row, usual[i])));
+  assert.ok(off < 0.05, `after a sliver of a first step a player is ${off.toFixed(2)} yd from where he should be`);
+
+  // At a fifth of full speed on a 144 Hz screen, a defender reverses.
+  const h = 0.2 / 144;
+  const cut = 400;
+  const reversed = (steps = {}) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, auto: true });
+    m.engine.command(state, { type: "snap" });
+    m.engine.step(state);
+    const p = state.byId.d_FS;
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    [p.x, p.y, p.facing, p.down] = [26, 60, -Math.PI / 2, 0];
+    const made = [];
+    let pts;
+    for (let i = 0; i <= cut + 30; i++) {
+      [p.vx, p.vy] = [0, i < cut ? -6 : 3];
+      const playDt = steps[i] ?? h;
+      p.y += p.vy * playDt;
+      const ctx = { state, snap: i === 0, playDt };
+      const pose = { ...motion.pose(p, ctx, i / 144), face: -Math.PI / 2 };
+      const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, i / 144, 1);
+      made[i] = captured.made(p.id);
+      pts = [J.pelvis, J.head, J.arms[0].hand, J.arms[1].hand, J.legs[0].knee, J.legs[1].knee].map((v) => [v[0] - p.x, v[1] - p.y, v[2]]);
+    }
+    assert.notEqual(made[cut], made[cut - 1], "reversing changes his stride");
+    return pts;
+  };
+  const even = reversed();
+  // (A crossfade begun on a held frame carries no speed.)
+  const carried = apart(even, reversed({ [cut]: 0 }));
+  assert.ok(carried > 0.02, `in slow motion the crossfade carries ${carried.toFixed(3)} yd of his speed`);
+  for (const at of [cut, cut - 1]) {
+    const d = apart(even, reversed({ [at]: 1e-8 }));
+    assert.ok(d < 0.02, `a sliver of a step ${cut - at} frames before a crossfade moves him ${d.toFixed(3)} yd`);
+  }
+});

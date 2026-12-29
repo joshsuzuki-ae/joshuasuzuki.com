@@ -11,15 +11,42 @@
 // Call load() once the menu is up; until a sprite has decoded, the sounds in
 // it are skipped (callDuration still answers, from the manifest or an
 // estimate).
-import { BARK_CLIPS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
+import { BARK_CLIPS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
 import { crowdReaction, crowdTarget, estimateCallDuration, estimateRelayDuration, HUDDLE, intensityTier, planCall, RADIO, relayId, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
 const LATE_SPRITES = ["relay", "coach-hot", "qb-hot"];
 const BED_LAYERS = ["murmur", "roar", "chant"];
 const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
+// How long a call asked for while its clips are still downloading waits for them.
+const PENDING_CALL_MS = 2500;
+const HUT_IDS = ["q.hut", "q.hut.2", "q.hut.3"];
+// Seconds of each cadence clip before its "hut" (or "set"): the lead-in alone,
+// cut in the gap between the words. (q.cadence.blue80 runs together, so it has none.)
+const CADENCE_LEAD = { "q.cadence.green19": 0.78, "q.cadence.green19@1": 0.94, "q.cadence.green19@2": 0.82, "q.cadence.blue80@1": 0.66, "q.cadence.blue80@2": 0.62 };
+// Per-sound trims, so the whistle sits with the rest and the ball reads over the crowd.
+const SFX_TRIM = { whistle: 0.4, whistleShort: 0.45, snap: 1.6, catch: 1.9, bounce: 1.3, throw: 1.25 };
+// The ball sounds are mostly low end: a short noise transient (Hz, level) carries them on small speakers.
+const SFX_SNAPPY = { snap: [2200, 0.35], catch: [1600, 0.5], bounce: [1300, 0.3] };
+const IMPACTS = new Set(["snap", "catch", "hit", "sack"]);
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
 const BARKS = new Map(Object.entries(BARK_CLIPS).map(([text, id]) => [norm(text), id]));
+
+// The sample rate in an MP3's first frame header, or 0.
+export function mp3Rate(arrayBuffer) {
+  if (!(arrayBuffer instanceof ArrayBuffer)) return 0;
+  const b = new Uint8Array(arrayBuffer, 0, Math.min(arrayBuffer.byteLength, 65536));
+  let i = 0;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]);
+  for (; i + 3 < b.length; i++) {
+    if (b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) continue;
+    const version = (b[i + 1] >> 3) & 3;
+    const rate = [44100, 48000, 32000][(b[i + 2] >> 2) & 3];
+    if (version === 1 || !rate) continue;
+    return rate / (version === 3 ? 1 : version === 2 ? 2 : 4);
+  }
+  return 0;
+}
 
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href } = {}) {
   let ctx = null;
@@ -39,6 +66,50 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   const activeRelaySources = new Set();
   const activeVoiceSources = new Set();
   let rng = Math.random;
+  let paused = false;
+  let hidden = false;
+  let focus = 0;
+  let pendingCall = null; // a call asked for before its clips decoded
+  const settled = new Set(); // sprites whose download finished, either way
+  let loadFailed = false;
+  let noiseBuf = null;
+  let voiceEnds = 0; // ctx time the QB's current line (and the clap after it) ends
+
+  // Timers that stand still while the game is paused or the tab is hidden,
+  // as the suspended audio clock does.
+  const timers = new Set();
+  const held = () => paused || hidden;
+  function arm(t) {
+    t.from = Date.now();
+    t.id = setTimeout(() => {
+      timers.delete(t);
+      t.fn();
+    }, t.left);
+  }
+  function later(fn, ms) {
+    const t = { fn, left: ms, id: null, from: 0 };
+    timers.add(t);
+    if (!held()) arm(t);
+    return t;
+  }
+  function cancel(t) {
+    if (!t || !timers.delete(t)) return;
+    clearTimeout(t.id);
+  }
+  function hold(change) {
+    const was = held();
+    change();
+    if (was === held()) return;
+    for (const t of timers) {
+      if (held()) {
+        clearTimeout(t.id);
+        t.left = Math.max(0, t.left - (Date.now() - t.from));
+      } else arm(t);
+    }
+    if (!ctx || !enabled) return;
+    const r = held() ? ctx.suspend() : ctx.resume();
+    if (r && r.catch) r.catch(() => {});
+  }
 
   function track(set, node, extra) {
     if (!node) return null;
@@ -89,16 +160,51 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     bus.helmet.connect(bus.master);
     // The crowd sits under the QB's voice the way a mic'd-up mix does: a
     // short duck while he talks (separate from the radio's helmet duck).
-    bus.duck = gain(1, bus.helmet);
+    // Slow-motion focus (setFocus), a brief dip under impacts, and a cut in
+    // the speech band while the QB talks: each on its own node.
+    bus.focusCut = filter("lowpass", 18000, bus.helmet);
+    bus.focus = gain(1, bus.focusCut);
+    bus.impact = gain(1, bus.focus);
+    bus.speech = filter("peaking", 2000, bus.impact);
+    if (bus.speech.Q) bus.speech.Q.value = 0.9;
+    if (bus.speech.gain) bus.speech.gain.value = 0;
+    bus.duck = gain(1, bus.speech);
     bus.crowd = gain(LEVELS.crowd, bus.duck);
+    if (focus) applyFocus();
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", () => {
-        if (!ctx || !enabled) return;
-        if (document.hidden) ctx.suspend();
-        else ctx.resume();
-      });
+      document.addEventListener("visibilitychange", () => hold(() => (hidden = !!document.hidden)));
     }
+    if (paused && ctx.suspend) ctx.suspend();
     return ctx;
+  }
+
+  function filter(type, hz, to) {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = hz;
+    if (to) f.connect(to);
+    return f;
+  }
+
+  function setPaused(on) {
+    hold(() => (paused = !!on));
+  }
+
+  // 0 is the normal mix; 1 dips the crowd 6 dB behind a 1.2 kHz low-pass.
+  function setFocus(amount) {
+    const v = Math.max(0, Math.min(1, Number(amount) || 0));
+    if (v === focus) return;
+    focus = v;
+    if (ctx) applyFocus();
+  }
+  function applyFocus() {
+    const now = ctx.currentTime;
+    const g = bus.focus.gain;
+    const f = bus.focusCut.frequency;
+    g.cancelScheduledValues(now);
+    f.cancelScheduledValues(now);
+    g.setTargetAtTime(10 ** ((-6 * focus) / 20), now, 0.08);
+    f.setTargetAtTime(18000 * (1200 / 18000) ** focus, now, 0.08);
   }
 
   function gain(v, to) {
@@ -108,9 +214,23 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return g;
   }
 
+  // Sprites are kept at the rate they were recorded at: decoded at the
+  // device's rate they take nearly three times the memory for the same sound.
+  const decoders = {};
+  function decoderFor(arrayBuffer) {
+    const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const rate = Off && mp3Rate(arrayBuffer);
+    if (!rate || !(rate < ctx.sampleRate)) return ctx;
+    try {
+      return (decoders[rate] ||= new Off(1, 1, rate));
+    } catch {
+      return ctx;
+    }
+  }
   function decode(arrayBuffer) {
+    const by = decoderFor(arrayBuffer);
     return new Promise((resolve, reject) => {
-      const p = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+      const p = by.decodeAudioData(arrayBuffer, resolve, reject);
       if (p && p.then) p.then(resolve, reject);
     });
   }
@@ -131,13 +251,16 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       const res = await fetch(base + "manifest.json");
       manifest = await res.json();
       // Fetch in priority order; decodes overlap the next download.
-      const pending = [];
-      for (const name of SPRITE_ORDER) pending.push(await fetchAndDecode(name));
+      // (The coach comes down beside the field sounds: the first call needs both.)
+      const pending = await Promise.all(SPRITE_ORDER.slice(0, 2).map(fetchAndDecode));
+      for (const name of SPRITE_ORDER.slice(2)) pending.push(await fetchAndDecode(name));
       await Promise.all(pending);
       loadLate();
       return true;
     })().catch((err) => {
       console.warn("QB1 audio:", err);
+      loadFailed = true;
+      settlePending();
       return false;
     });
     return loading;
@@ -148,18 +271,31 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     for (const name of LATE_SPRITES) if (manifest.sprites[name]) await fetchAndDecode(name);
   }
 
+  function settle(name) {
+    settled.add(name);
+    settlePending();
+  }
+
   async function fetchAndDecode(name) {
     try {
       const meta = manifest.sprites[name];
       const res = await fetch(base + meta.url);
       if (!res.ok) throw new Error(`${meta.url}: ${res.status}`);
       const ab = await res.arrayBuffer();
-      return decode(ab).then((buf) => {
-        buffers[name] = { buf, shift: markerShift(buf, meta.marker) };
-        if (name === "crowd") startBeds();
-      });
+      return decode(ab).then(
+        (buf) => {
+          buffers[name] = { buf, shift: markerShift(buf, meta.marker) };
+          if (name === "crowd") startBeds();
+          settle(name);
+        },
+        (err) => {
+          settle(name);
+          throw err;
+        }
+      );
     } catch (err) {
       console.warn("QB1 audio:", err);
+      settle(name);
       return null;
     }
   }
@@ -175,7 +311,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   const hasTake = (id) => !!(clip(id) && buffers[clip(id).sprite]);
 
   // Play one clip at `when` (ctx time) into `dest`. Returns the source node.
-  function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0 } = {}) {
+  function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0, length = 0, cutoff = 0 } = {}) {
     if (!enabled || !ready(id)) return null;
     const c = clip(id);
     const { buf, shift } = buffers[c.sprite];
@@ -183,15 +319,22 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     src.buffer = buf;
     src.playbackRate.value = rate;
     let out = src;
-    if (gainValue !== 1) out = out.connect(gain(gainValue));
+    const t = Math.max(when, ctx.currentTime);
+    if (length) {
+      // Part of a clip, faded out where it is cut.
+      const g = gain(gainValue);
+      g.gain.setValueAtTime(gainValue, t + Math.max(0, length - 0.04));
+      g.gain.setTargetAtTime(0, t + Math.max(0, length - 0.04), 0.012);
+      out = out.connect(g);
+    } else if (gainValue !== 1) out = out.connect(gain(gainValue));
+    if (cutoff) out = out.connect(filter("lowpass", cutoff));
     if (pan && ctx.createStereoPanner) {
       const p = ctx.createStereoPanner();
       p.pan.value = pan;
       out = out.connect(p);
     }
     out.connect(dest);
-    const t = Math.max(when, ctx.currentTime);
-    src.start(t, c.s + shift, c.d);
+    src.start(t, c.s + shift, length || c.d);
     return src;
   }
 
@@ -243,6 +386,13 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   function setSituation(s) {
     situation = { ...situation, ...s };
+    // The whistle's change of phase comes with the reaction: the swell holds,
+    // and the crowd settles to the new situation when it ends.
+    if (swellTimer) {
+      if (situation.phase === "dead" || situation.phase === "live") return;
+      cancel(swellTimer);
+      swellTimer = null;
+    }
     applyCrowd(situation.phase === "line" ? 0.8 : 1.5);
   }
 
@@ -255,9 +405,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (r.swell) {
       const base = crowdTarget({ ...s, phase: "dead" });
       applyCrowd(0.25, { murmur: base.murmur, roar: Math.max(base.roar, r.swell), chant: 0 });
-      clearTimeout(swellTimer);
+      cancel(swellTimer);
       // Timer only schedules the settle-back ramp; no audio work runs in it.
-      swellTimer = setTimeout(() => applyCrowd(3), 1800 + r.swell * 1500);
+      swellTimer = later(() => {
+        swellTimer = null;
+        applyCrowd(3);
+      }, 1800 + r.swell * 1500);
     }
   }
 
@@ -302,6 +455,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     stopCall("stopped");
     stopVoice();
     const gen = ++callGen;
+    if (stillLoading()) return waitForCall(c, opts, gen);
     if (!manifest) {
       const duration = estimateCallDuration(c, opts);
       return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {}, stop() {} };
@@ -322,6 +476,63 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       resolve("skipped");
       return handle;
     }
+    startCall(plan, opts, resolve);
+    return handle;
+  }
+
+  const callReady = () => !!(buffers.coach && buffers.sfx);
+  const stillLoading = () => enabled && !!ctx && !!loading && !loadFailed && !callReady() && ["coach", "sfx"].every((n) => buffers[n] || !settled.has(n));
+
+  // The first call of a visit is usually asked for in the same press that
+  // starts the download. It waits a moment for its clips; its duration is a
+  // Promise of the wait plus the call, which the flow paces the captions by.
+  function waitForCall(c, opts, gen) {
+    let resolve;
+    let sized;
+    const ended = new Promise((r) => (resolve = r));
+    const duration = new Promise((r) => (sized = r));
+    const guess = callDuration(c, opts);
+    const asked = Date.now();
+    const handle = {
+      duration,
+      missing: [],
+      played: false,
+      pending: true,
+      ended,
+      cut: () => (gen === callGen ? cutRadio() : false),
+      stop: () => (gen === callGen ? stopCall("stopped") : false),
+    };
+    const drop = (how) => {
+      cancel(pendingCall.timer);
+      pendingCall = null;
+      handle.pending = false;
+      sized(guess);
+      resolve(how);
+    };
+    pendingCall = {
+      drop,
+      go() {
+        cancel(pendingCall.timer);
+        pendingCall = null;
+        handle.pending = false;
+        const plan = planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(opts), jitterFor(c, opts));
+        handle.missing = plan.missing;
+        handle.played = true;
+        startCall(plan, opts, resolve);
+        sized(plan.duration + (Date.now() - asked) / 1000);
+      },
+      timer: later(() => drop("skipped"), PENDING_CALL_MS),
+    };
+    return handle;
+  }
+
+  function settlePending() {
+    if (!pendingCall) return;
+    if (callReady() && enabled) pendingCall.go();
+    else if (!stillLoading()) pendingCall.drop("skipped");
+  }
+
+  function startCall(plan, opts, resolve) {
     const t0 = ctx.currentTime + 0.03;
     const sources = [];
     radioDuck(true, t0);
@@ -333,11 +544,10 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (st) st.src.stop(t0 + plan.closeAt + 0.04);
     radioDuck(false, t0 + plan.duration);
     call = { sources, st, t0, resolve, timer: null, cutTimer: null };
-    call.timer = setTimeout(() => finishCall("done"), plan.duration * 1000 + 30);
+    call.timer = later(() => finishCall("done"), plan.duration * 1000 + 30);
     if (opts.cutoffAfter != null && opts.cutoffAfter < plan.duration) {
-      call.cutTimer = setTimeout(() => cutRadio(), Math.max(0, opts.cutoffAfter) * 1000);
+      call.cutTimer = later(() => cutRadio(), Math.max(0, opts.cutoffAfter) * 1000);
     }
-    return handle;
   }
 
   function staticLoop(when) {
@@ -358,14 +568,18 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   function finishCall(how) {
     if (!call) return;
-    clearTimeout(call.timer);
-    clearTimeout(call.cutTimer);
+    cancel(call.timer);
+    cancel(call.cutTimer);
     const r = call.resolve;
     call = null;
     r(how);
   }
 
   function stopCall(how = "stopped") {
+    if (pendingCall) {
+      pendingCall.drop(how);
+      return true;
+    }
     const had = !!call || activeCallSources.size > 0;
     if (!had) return false;
     const now = ctx ? ctx.currentTime : 0;
@@ -381,6 +595,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   // The 15-second cutoff: the coach drops out mid-word with a squelch.
   function cutRadio() {
+    if (pendingCall) return stopCall("cut");
     if (!call || !ctx) return false;
     const now = ctx.currentTime;
     for (const s of call.sources) if (s) try { s.stop(now + 0.005); } catch {}
@@ -431,7 +646,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     const t0 = ctx.currentTime + 0.03;
     const sources = plan.segments.map((seg) => track(activeRelaySources, play(seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN })));
     huddleDip(true, ctx.currentTime);
-    relay = { sources, resolve, timer: setTimeout(() => finishRelay("done"), plan.duration * 1000 + 30) };
+    relay = { sources, resolve, timer: later(() => finishRelay("done"), plan.duration * 1000 + 30) };
     return {
       duration: plan.duration,
       missing: plan.missing,
@@ -442,15 +657,34 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     };
   }
 
+  // How loud the crowd is now, 0 (a quiet home huddle) to 1 (a road third down).
+  function loudness() {
+    const t = crowdTarget(situation);
+    return Math.max(0, Math.min(1, (t.roar + t.chant * 0.2 - 0.2) / 0.55));
+  }
+  // The louder the building, the deeper the dip, so his voice keeps its margin.
+  const voiceDip = () => 3 + 4 * loudness();
+
+  function speechCut(on, at) {
+    const g = bus.speech && bus.speech.gain;
+    if (!g) return;
+    g.cancelScheduledValues(at);
+    g.setTargetAtTime(on ? -4 : 0, at, on ? 0.04 : 0.2);
+  }
+
   function huddleDip(on, at) {
     const g = bus.crowd.gain;
     g.cancelScheduledValues(at);
-    g.setTargetAtTime(on ? LEVELS.crowd * RELAY_CROWD_DIP : LEVELS.crowd, at, on ? 0.08 : 0.25);
+    const dip = Math.min(RELAY_CROWD_DIP, 10 ** (-voiceDip() / 20));
+    g.setTargetAtTime(on ? LEVELS.crowd * dip : LEVELS.crowd, at, on ? 0.08 : 0.25);
+    speechCut(on, at);
+    // A chant is speech too: it drops further while he talks.
+    if (beds.chant && !swellTimer) rampLayer("chant", crowdTarget(situation).chant * (on ? 0.35 : 1), on ? 0.25 : 0.8);
   }
 
   function finishRelay(how) {
     if (!relay) return;
-    clearTimeout(relay.timer);
+    cancel(relay.timer);
     // A replay's radio duck takes over from here; otherwise the crowd comes back.
     if (!call) huddleDip(false, ctx.currentTime);
     const r = relay.resolve;
@@ -488,15 +722,19 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.cancelScheduledValues(at);
     g.setTargetAtTime(10 ** (-db / 20), at, 0.03);
     g.setTargetAtTime(1, at + seconds, 0.15);
+    speechCut(true, at);
+    if (bus.speech.gain) bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
   }
 
   function stopVoice() {
     const now = ctx ? ctx.currentTime : 0;
     const had = stopTracked(activeVoiceSources, now);
+    voiceEnds = 0;
     if (had && ctx && bus.duck) {
       const g = bus.duck.gain;
       g.cancelScheduledValues(now);
       g.setTargetAtTime(1, now, 0.15);
+      speechCut(false, now);
     }
     return had;
   }
@@ -508,13 +746,14 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     return a || b || c;
   }
 
-  function say(base, when, min = TIER.normal) {
+  function say(base, when, min = TIER.normal, rate = 1) {
     const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
     const at = when ?? ctx.currentTime;
     if (when === undefined) stopVoice();
-    track(activeVoiceSources, play(id, { when: at, dest: bus.voice }));
-    duckCrowd(at, clipDur(id), 3);
+    track(activeVoiceSources, play(id, { when: at, dest: bus.voice, rate }));
+    duckCrowd(at, clipDur(id), voiceDip());
+    voiceEnds = Math.max(voiceEnds, at + clipDur(id));
     return clipDur(id);
   }
 
@@ -560,16 +799,35 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       stopPlayCall();
       return say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max);
     },
-    // Each hut. The first one on the count gets the full cadence.
-    hut: ({ first = false } = {}) => {
+    // Each hut is the short word alone, so it lands with the snap. The
+    // cadence's lead-in is said beforehand (leadIn).
+    hut: () => {
       stopPlayCall();
-      return say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"]));
+      return say(pick(HUT_IDS), undefined, TIER.normal, 0.97 + rng() * 0.06);
+    },
+    // "Green nineteen" or "Blue eighty", without the hut that follows.
+    leadIn: () => {
+      if (!ctx) return 0;
+      const tier = intensityTier(situation);
+      const ids = ["q.cadence.green19", "q.cadence.blue80"].map((b) => tierClip(b, tier, hasTake)).filter((id) => CADENCE_LEAD[id] && ready(id));
+      if (!ids.length) return 0;
+      const id = pick(ids);
+      const length = CADENCE_LEAD[id];
+      const at = ctx.currentTime;
+      stopVoice();
+      track(activeVoiceSources, play(id, { when: at, dest: bus.voice, length }));
+      duckCrowd(at, length, voiceDip());
+      voiceEnds = at + length;
+      return length;
     },
     set: () => say("q.set"),
     breakHuddle: (count) => {
       stopRelay("stopped");
       const d = say(qbIds.breakHuddle(count));
-      if (d) track(activeVoiceSources, play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 }));
+      if (d) {
+        track(activeVoiceSources, play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 }));
+        voiceEnds = ctx.currentTime + d - 0.05 + clipDur("sfx.teamclap");
+      }
       return d;
     },
     spike: () => {
@@ -600,28 +858,60 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     teamClap: "sfx.teamclap",
   };
 
-  function sfx(name, { gainValue = 1, delay = 0 } = {}) {
-    if (name === "tick") return tick();
+  function sfx(name, { gainValue = 1, delay = 0, pan = 0, cutoff = 0, accent = false } = {}) {
+    if (name === "tick") return tick(accent);
     const id = typeof SFX[name] === "function" ? SFX[name]() : SFX[name];
     if (!id || !ctx) return 0;
-    play(id, { when: ctx.currentTime + delay, gainValue, rate: name === "hit" ? 0.92 + rng() * 0.16 : 1 });
+    const at = ctx.currentTime + delay;
+    const src = play(id, { when: at, gainValue: gainValue * (SFX_TRIM[name] || 1), rate: name === "hit" ? 0.92 + rng() * 0.16 : 1, pan, cutoff });
+    if (src && SFX_SNAPPY[name]) transient(at, SFX_SNAPPY[name][0], SFX_SNAPPY[name][1] * gainValue);
+    if (src && IMPACTS.has(name)) {
+      const g = bus.impact.gain;
+      g.cancelScheduledValues(at);
+      g.setTargetAtTime(0.75, at, 0.015);
+      g.setTargetAtTime(1, at + 0.2, 0.1);
+    }
     return clipDur(id);
   }
 
-  // The rhythm-bar beat: a UI cue, synthesized.
-  function tick() {
-    if (!enabled || !ctx) return 0;
-    const o = ctx.createOscillator();
-    o.type = "square";
-    o.frequency.value = 900;
+  function transient(at, hz, level) {
+    if (!noiseBuf) {
+      noiseBuf = ctx.createBuffer(1, 2205, 22050);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
     const g = gain(0.0001, bus.sfx);
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), at + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
+    src.connect(filter("bandpass", hz)).connect(g);
+    src.start(at);
+    src.stop(at + 0.08);
+  }
+
+  // The rhythm-bar beat: a dry woodblock, synthesized, a little higher and
+  // firmer on the first beat.
+  function tick(accent = false) {
+    if (!enabled || !ctx || !ctx.createOscillator) return 0;
     const t = ctx.currentTime;
-    g.gain.exponentialRampToValueAtTime(0.05, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    o.connect(g);
-    o.start(t);
-    o.stop(t + 0.07);
-    return 0.05;
+    const hz = accent ? 1560 : 1320;
+    const level = accent ? 0.34 : 0.27;
+    for (const [type, mult, share, len] of [["sine", 1, 1, 0.08], ["triangle", 2.4, 0.25, 0.035]]) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = hz * mult;
+      const g = gain(0.0001, bus.sfx);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(level * share, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(level * share * 0.6, t + len * 0.45);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g);
+      o.start(t);
+      o.stop(t + len + 0.01);
+    }
+    return 0.08;
   }
 
   return {
@@ -633,7 +923,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       return enabled;
     },
     unlock() {
-      if (!enabled || !ensureCtx() || ctx.state === "running") return;
+      if (!enabled || !ensureCtx() || paused || ctx.state === "running") return;
       ctx.resume();
       // Older iOS only unlocks after a sound starts inside the gesture.
       const b = ctx.createBuffer(1, 1, 22050);
@@ -648,7 +938,19 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       if (!enabled) {
         stopPlayCall();
         ctx.suspend();
-      } else ctx.resume();
+      } else if (!held()) ctx.resume();
+    },
+    setPaused,
+    get paused() {
+      return paused;
+    },
+    setFocus,
+    // A timer on the same held clock as the voices (sound-wiring.js).
+    after: (fn, ms) => later(fn, ms),
+    cancelAfter: (t) => cancel(t),
+    // Seconds until the QB's current line is over.
+    get voiceLeft() {
+      return ctx && activeVoiceSources.size ? Math.max(0, voiceEnds - ctx.currentTime) : 0;
     },
     setVolume(levels) {
       for (const [k, v] of Object.entries(levels)) {
@@ -673,7 +975,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       return !!relay;
     },
     get calling() {
-      return !!call;
+      return !!call || !!pendingCall;
     },
     RADIO,
     // The delivery tier the current situation gets (0 normal, 1 hot, 2 max).

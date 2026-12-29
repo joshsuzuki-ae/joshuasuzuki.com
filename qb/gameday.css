@@ -284,8 +284,8 @@ html[data-look="gameday"] .clockbug .soft {
   padding: 0 8px 0 12px;
   border-right: 0;
   color: var(--muted);
-  font: 700 11px / 1 var(--display);
-  letter-spacing: 0.12em;
+  font: 700 12px / 1 var(--display);
+  letter-spacing: 0.1em;
 }
 
 html[data-look="gameday"] .playclock {
@@ -477,7 +477,15 @@ html[data-look="gameday"] .btn.primary kbd {
 }
 
 html[data-look="gameday"] .btn.ghost {
-  background: rgba(11, 13, 17, 0.6);
+  background: rgba(11, 13, 17, 0.78);
+}
+
+html[data-look="gameday"] .btn.ghost:hover {
+  background: #262c36;
+}
+
+html[data-look="gameday"] .keyline:empty {
+  display: none;
 }
 
 html[data-look="gameday"] .btn.on {
@@ -579,8 +587,7 @@ html[data-look="gameday"] .card {
   padding: 14px 16px;
   border: 0;
   border-radius: 0;
-  background: var(--slab);
-  backdrop-filter: blur(8px);
+  background: rgba(11, 13, 17, 0.93);
 }
 
 html[data-look="gameday"] .side > .card:first-child {
@@ -723,7 +730,7 @@ html[data-look="gameday"] .overlay:not([hidden]):not(:has(> .tv)) ~ .foot {
   padding: 7px 16px calc(7px + env(safe-area-inset-bottom));
   background: rgba(6, 8, 12, 0.82);
   color: rgba(255, 255, 255, 0.6);
-  font: 500 11px / 1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 500 12px / 1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
   text-align: center;
 }
 
@@ -812,7 +819,9 @@ html[data-look="gameday"] .app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .t
     z-index: 10;
     max-width: 560px;
     min-height: 0;
-    padding: 0;
+    /* Over the field it needs a backing to stay readable above players. */
+    padding: 6px 10px;
+    background: rgba(11, 13, 17, 0.85);
     font-size: 17px;
   }
 
@@ -930,7 +939,7 @@ html[data-look="gameday"] .app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .t
     margin: 0 0 6px;
   }
 
-  html[data-look="gameday"] .game:has(.relay) .side {
+  html[data-look="gameday"] .game:has(.dock .relay) .side {
     bottom: 292px;
   }
 
@@ -956,7 +965,8 @@ html[data-look="gameday"] .app:has(+ .overlay:not([hidden]):not(:has(> .tv))) .t
     z-index: 9;
     gap: 8px;
     overflow-y: auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
   }
 
   html[data-look="gameday"] .game.is-situation .side {
@@ -1345,7 +1355,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     bottom: 122px;
   }
 
-  html[data-look="gameday"] .game:has(.relay) .side {
+  html[data-look="gameday"] .game:has(.dock .relay) .side {
     display: none;
   }
 
@@ -1434,7 +1444,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     height: max(52svh, calc(100svh - 240px));
   }
 
-  html[data-look="gameday"] .game:has(.relay) .stage {
+  html[data-look="gameday"] .game:has(.dock .relay) .stage {
     height: max(40svh, calc(100svh - 370px));
   }
 
@@ -1672,4 +1682,148 @@ html[data-look="gameday"] body:has(> .overlay:not([hidden]) > .tv) .is-situation
 
 html[data-look="gameday"] .modal.summary .cta {
   background: #0d0f13;
+}
+
+/* ---- quality pass: measured stack, phase-based heights, larger screens */
+html[data-look="gameday"] .side > * { flex: none; }
+
+@media (min-width: 681px) {
+  html[data-look="gameday"] { --edge-l: max(20px, env(safe-area-inset-left)); --edge-r: max(20px, env(safe-area-inset-right)); }
+  html[data-look="gameday"] .topbar { padding: 0 var(--edge-r) 0 var(--edge-l); }
+  html[data-look="gameday"] .dock, html[data-look="gameday"] .game.is-situation .dock { right: var(--edge-r); }
+  html[data-look="gameday"] .side { right: var(--edge-r); width: 372px; bottom: calc(var(--dock-up, 114px) + 12px); }
+  html[data-look="gameday"] .game.is-situation .side { bottom: calc(var(--dock-up, 100px) + 10px); }
+  html[data-look="gameday"] .game:has(.dock .relay) .side { bottom: calc(var(--dock-up, 280px) + 12px); }
+  html[data-look="gameday"] .game:not(.broadcast) .banner { right: 408px; }
+  html[data-look="gameday"] .game:not(.broadcast) .toast { left: calc((100% - 408px) / 2); max-width: calc(100% - 440px); }
+  html[data-look="gameday"] .game.is-tape .tape-caption { left: 50%; right: auto; bottom: calc(max(var(--dock-up, 110px), 96px) + 16px); transform: translateX(-50%); max-width: 60%; }
+}
+
+@media (min-width: 1200px) and (min-height: 521px) {
+  /* The bug keeps clear of a long button in the corner. */
+  html[data-look="gameday"] .scorebug { right: calc(50% - 176px); }
+  html[data-look="gameday"] .clockbug { left: calc(50% + 176px); }
+  html[data-look="gameday"] .dock:not(:has(.receivers)) > .btn.primary { max-width: calc(50vw - 340px); }
+  html[data-look="gameday"] .dock:has(.receivers) .tools { max-width: calc(50vw - 290px); }
+  html[data-look="gameday"] .game .radio, html[data-look="gameday"] .game .lower-third { bottom: max(136px, calc(var(--hint-up, 0px) + 12px)); }
+  html[data-look="gameday"] .game:not(.is-situation) .hint { max-width: min(560px, calc(100vw - 560px)); }
+}
+
+@media (min-width: 1600px) and (min-height: 900px) {
+  html[data-look="gameday"] { --z: 1.3; --edge-l: 32px; --edge-r: 32px; }
+  html[data-look="gameday"] :is(.topbar, .scorebug, .clockbug, .radio, .lower-third, .tape-caption, .toast, .rhythm, .hint, .keyline, .dock, .side) { zoom: var(--z); }
+  html[data-look="gameday"] .topbar { padding: 0 calc(var(--edge-r) / var(--z)); }
+  html[data-look="gameday"] .dock, html[data-look="gameday"] .game.is-situation .dock, html[data-look="gameday"] .side { right: calc(var(--edge-r) / var(--z)); }
+  html[data-look="gameday"] .side, html[data-look="gameday"] .game.is-situation .side, html[data-look="gameday"] .game:has(.dock .relay) .side { bottom: calc((var(--dock-up, 150px) + 16px) / var(--z)); }
+  html[data-look="gameday"] .game .radio, html[data-look="gameday"] .game .lower-third { bottom: max(136px, calc((var(--hint-up, 0px) + 16px) / var(--z))); }
+  html[data-look="gameday"] .game.is-tape .tape-caption { bottom: calc((max(var(--dock-up, 140px), 120px) + 20px) / var(--z)); }
+  html[data-look="gameday"] .dock:not(:has(.receivers)) > .btn.primary { max-width: calc(50vw / var(--z) - 340px); }
+  html[data-look="gameday"] .dock:has(.receivers) .tools { max-width: calc(50vw / var(--z) - 290px); }
+  html[data-look="gameday"] .game:not(.is-situation) .hint { max-width: 520px; }
+  html[data-look="gameday"] .game.is-situation .scorebug { right: calc(100vw / var(--z) - 534px); }
+  html[data-look="gameday"] .game.is-situation .dock-main { max-width: calc(100vw / var(--z) - 664px); }
+  html[data-look="gameday"] .game.is-situation .sit-tools { max-width: min(820px, calc(100vw / var(--z) - 440px)); }
+  html[data-look="gameday"] .game:not(.broadcast) .banner { right: 530px; }
+  html[data-look="gameday"] .game:not(.broadcast) .toast { left: calc((100% - 408px) / 2); }
+  html[data-look="gameday"] .overlay:not(:has(> .tv)) { --top: 72px; }
+  html[data-look="gameday"] .menu.pop { font-size: 18px; }
+}
+
+@media (min-width: 681px) and (max-width: 1199px), (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] { --edge-l: max(14px, env(safe-area-inset-left)); --edge-r: max(14px, env(safe-area-inset-right)); }
+  html[data-look="gameday"] .side { width: 320px; }
+  html[data-look="gameday"] .scorebug, html[data-look="gameday"] .hint, html[data-look="gameday"] .rhythm, html[data-look="gameday"] .radio, html[data-look="gameday"] .lower-third { left: var(--edge-l); }
+  html[data-look="gameday"] .clockbug { left: calc(var(--edge-l) + 372px); }
+  html[data-look="gameday"] .game:not(.broadcast) .banner { right: 350px; }
+  html[data-look="gameday"] .game:not(.broadcast) .toast { left: calc((100% - 350px) / 2); max-width: calc(100% - 380px); }
+}
+
+@media (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] .scorebug { width: 300px; grid-template-rows: auto 18px 34px; }
+  html[data-look="gameday"] .scorebug .team { gap: 6px; padding: 0 8px; }
+  html[data-look="gameday"] .scorebug .dd { padding: 0 10px; }
+  html[data-look="gameday"] .scorebug .qtr, html[data-look="gameday"] .scorebug > span:not([class]) { padding: 0 4px; font-size: 12px; letter-spacing: 0.03em; }
+  html[data-look="gameday"] .clockbug { left: calc(var(--edge-l) + 300px); }
+  html[data-look="gameday"] .rhythm { width: 300px; bottom: 92px; }
+  html[data-look="gameday"] .radio, html[data-look="gameday"] .lower-third { bottom: 90px; max-width: min(400px, 46%); }
+  html[data-look="gameday"] .radio-text { padding: 6px 12px 8px; font-size: 21px; }
+  html[data-look="gameday"] .side { top: 48px; width: 300px; }
+  html[data-look="gameday"] .side > .card.sheet { padding: 10px 12px; }
+  html[data-look="gameday"] .card.sheet h2, html[data-look="gameday"] .card.sheet .gc-verdict h2 { font-size: 24px; }
+  html[data-look="gameday"] .sheet-reads { margin: 8px 0 6px; }
+  html[data-look="gameday"] .sheet-reads li { min-height: 26px; font-size: 16px; }
+  html[data-look="gameday"] .gc-grade { min-width: 72px; min-height: 52px; font-size: 38px; }
+  html[data-look="gameday"] .card.sheet .sheet-why { margin: 8px 0; font-size: 14px; }
+  html[data-look="gameday"] .game:not(.is-situation) .dock:not(:has(.relay)) { flex-flow: row-reverse nowrap; align-items: flex-end; }
+  html[data-look="gameday"] .game:not(.is-situation) .dock .tools { flex-wrap: nowrap; }
+  html[data-look="gameday"] .game:not(.is-situation) .dock .btn { padding: 0 10px; font-size: 16px; letter-spacing: 0.03em; }
+  html[data-look="gameday"] .game:not(.is-situation) .dock .btn.primary { padding: 0 14px; font-size: 19px; }
+  html[data-look="gameday"] .dock .btn.primary.on, html[data-look="gameday"] .game:not(.is-situation) .dock .btn.primary.on { max-width: 150px; font-size: 14px; }
+  /* Live: one slim row beside the bug. */
+  html[data-look="gameday"] .game:not(.is-situation) .dock:has(.receivers), html[data-look="gameday"] .game.is-situation .dock:has(.receivers) { flex-flow: row nowrap; align-items: flex-end; gap: 4px; }
+  html[data-look="gameday"] .dock .receivers { width: auto; gap: 3px; }
+  html[data-look="gameday"] .dock .rcv { width: 62px; min-height: 44px; gap: 2px; padding: 0 2px; border-top-width: 4px; }
+  html[data-look="gameday"] .dock .rcv strong { font-size: 19px; }
+  html[data-look="gameday"] .dock .rcv small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; letter-spacing: 0.02em; }
+  html[data-look="gameday"] .dock:has(.receivers) .tools { flex-direction: column; gap: 3px; max-width: 96px; }
+  html[data-look="gameday"] .game .dock:has(.receivers) .tools .btn { padding: 0 6px; font-size: 14px; line-height: 1.05; white-space: normal; }
+  html[data-look="gameday"] .game.is-tape .tape-caption { left: var(--edge-l); bottom: 90px; transform: none; max-width: 50%; }
+  html[data-look="gameday"] .game:not(.broadcast) .banner { right: 330px; }
+  html[data-look="gameday"] .game:not(.broadcast) .toast { left: calc((100% - 330px) / 2); max-width: calc(100% - 360px); }
+}
+
+@media (hover: none) and (min-width: 681px) {
+  html[data-look="gameday"] .game.is-situation .sit-tools .btn { min-height: 44px; }
+}
+
+/* Portrait: the field takes what the controls leave while live, and gives
+   most of the screen to the sheet in the huddle and after the play. */
+@media (max-width: 680px) {
+  html[data-look="gameday"] .topbar { top: env(safe-area-inset-top); }
+  html[data-look="gameday"] .game.broadcast .stage-col { height: 100svh; max-height: none; gap: 0; }
+  html[data-look="gameday"] .game.broadcast .stage-col > .stage { flex: 1 1 0; height: auto; min-height: 200px; }
+  html[data-look="gameday"] .game.broadcast .stage-col > :is(.hint, .keyline, .dock) { flex: none; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result) .stage { height: max(280px, 40svh); }
+  html[data-look="gameday"] .game.is-result .stage { height: max(240px, 34svh); }
+  html[data-look="gameday"] .game.is-result .scorebug { right: 8px; }
+  html[data-look="gameday"] .game:has(.grade-card) .lower-third { display: none; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result) .radio, html[data-look="gameday"] .game:is(.is-huddle, .is-result) .lower-third { bottom: 92px; }
+  html[data-look="gameday"] .game.is-huddle .radio-text { font-size: 21px; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result):not(.is-situation) .dock { flex-wrap: nowrap; padding-block: 8px calc(8px + env(safe-area-inset-bottom)); }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result) .dock:has(.relay) { flex-wrap: wrap; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result):not(.is-situation) .dock > .btn.primary { flex: 1 1 0; min-height: 48px; padding: 0 12px; font-size: 21px; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result):not(.is-situation) .dock > .tools { width: auto; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result):not(.is-situation) .dock .btn.ghost { flex: 0 0 auto; padding: 0 12px; font-size: 16px; }
+  html[data-look="gameday"] .side { padding: 0 0 16px; gap: 4px; }
+  html[data-look="gameday"] .game.is-tape .dock > .tools .btn { padding: 0 8px; font-size: 16px; }
+  html[data-look="gameday"] .game.is-result .banner .big { font-size: 48px; }
+}
+
+/* The keys sit over the bug's left end, so the weather tab takes its right. */
+@media (min-width: 1200px) and (min-height: 521px) {
+  html[data-look="gameday"] .game:not(.is-situation) .scorebug .soft { left: auto; right: 0; }
+  html[data-look="gameday"] .game:not(.is-situation) .keyline { max-width: 440px; }
+}
+
+@media (max-width: 680px) {
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result), html[data-look="gameday"] .game:is(.is-huddle, .is-result) .stage-col { gap: 0; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result) .hint { padding: 8px 12px 0; }
+  html[data-look="gameday"] .game:is(.is-huddle, .is-result) .hint.coach { padding: 6px 12px; font-size: 16px; }
+}
+@media (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] .game.is-tape .dock:not(:has(.relay)) { flex-flow: column-reverse nowrap; }
+  html[data-look="gameday"] .dock .receivers:has(> :nth-child(5)) .rcv { width: 54px; }
+  html[data-look="gameday"] .dock:has(.receivers > :nth-child(5)) .tools { max-width: 84px; }
+}
+
+/* Situations: the recap leads its card, in full contrast. */
+html[data-look="gameday"] .game .sit-recap p { color: #e8eaee; }
+@media (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] .game.is-situation .side { top: 48px; }
+  html[data-look="gameday"] .game.is-situation .dock:has(> .btn) { flex-flow: row nowrap; gap: 6px; }
+  html[data-look="gameday"] .game.is-situation .dock > .btn { padding: 0 12px; font-size: 17px; }
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact { display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact .sit-card-head h3,
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact .sit-meta-row > span:nth-child(-n+2) { display: none; }
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact .sit-meta-row { margin: 0; gap: 10px; }
 }
