@@ -99,8 +99,19 @@ export class Pose {
   shift(d) { for (let i = 0; i < NB; i++) this.p[i] = add(this.p[i], d); this.root = add(this.root, d); this.grip = this.grip.map((g) => (g ? add(g, d) : null)); return this; }
 }
 
-// Blends two world poses through their local rotations. root stays at `a`'s blend.
-export function blendPose(out, a, b, t) {
+const qdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+const flip = (q) => q.map((v) => -v);
+// With `mem`, a blend that runs over several frames keeps each bone turning the same way round.
+function kept(mem, i, a, b, t) {
+  if (!mem) return slerp(a, b, t);
+  const m = mem[i];
+  const A = m ? (qdot(m[0], a) < 0 ? flip(a) : a) : a, B = m ? (qdot(m[1], b) < 0 ? flip(b) : b) : qdot(a, b) < 0 ? flip(b) : b;
+  mem[i] = [A, B];
+  return qdot(A, B) < -0.9 ? slerp(a, b, t) : slerp(A, B, t, 1);
+}
+
+// Blends two world poses through their local rotations.
+export function blendPose(out, a, b, t, mem) {
   const la = [], lb = [];
   for (let i = 1; i < NB; i++) {
     if (i === 1) { la[i] = a.q[i]; lb[i] = b.q[i]; continue; }
@@ -110,10 +121,10 @@ export function blendPose(out, a, b, t) {
   const sock = mix(qrot(qi(a.q[B.hand_r]), sub(a.p[B.socket_ball], a.p[B.hand_r])), qrot(qi(b.q[B.hand_r]), sub(b.p[B.socket_ball], b.p[B.hand_r])), t);
   out.root = mix(a.root, b.root, t); out.yaw = t < 0.5 ? a.yaw : b.yaw;
   out.q[0] = upright(out.yaw); out.p[0] = out.root.slice();
-  out.p[1] = mix(a.p[1], b.p[1], t); out.q[1] = slerp(la[1], lb[1], t);
+  out.p[1] = mix(a.p[1], b.p[1], t); out.q[1] = kept(mem, 1, la[1], lb[1], t);
   for (let i = 2; i < NB; i++) {
     const par = BONES[i].parent;
-    out.q[i] = qm(out.q[par], slerp(la[i], lb[i], t));
+    out.q[i] = qm(out.q[par], kept(mem, i, la[i], lb[i], t));
     if (i === B.socket_ball) out.p[i] = add(out.p[par], qrot(out.q[par], sock)); else out.place(i);
   }
   out.curl = [a.curl[0] + (b.curl[0] - a.curl[0]) * t, a.curl[1] + (b.curl[1] - a.curl[1]) * t];

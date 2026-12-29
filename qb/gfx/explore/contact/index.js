@@ -19,15 +19,16 @@ function carry(out, P, from, to) { return out.copy(P).shift([to[0] - from[0], to
 
 export function createContact(approach, spec) {
   const core = approach(spec);
-  const blendIn = core.blendIn ?? 0.2, hold = core.holdOut ?? 0, blendOut = core.blendOut ?? 0.35;
+  const blendIn = core.blendIn ?? 0.2, blendOut = core.blendOut ?? 0.35;
   const out = spec.builds.map((b) => new Pose(b)), prev = spec.builds.map((b) => new Pose(b)), tmp = new Pose(spec.builds[0]);
   const enter = spec.enter || null, e0 = enter && enter.map((p) => p.root.slice());
-  let n = 0, acc = 0, outcome = null, left = 0, shown = null;
+  const memIn = [[], []], memOut = [[], []];
+  let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, shown = null;
 
   const api = {
     core, poses: out, done: false, leaving: false, outcome: null,
     get t() { return (n - 1) * DT; },
-    end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; api.leaving = hold <= 0; },
+    end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; api.leaving = hold <= 0; },
     // One fixed step.
     step(a, b, exit) {
       core.step(a, b, outcome);
@@ -42,9 +43,9 @@ export function createContact(approach, spec) {
         if (wi < 1) {
           const to = core.carryEnter === false ? e0[k] : core.enterAt ? core.enterAt[k] : [inp[k].x, inp[k].y, 0];
           carry(tmp, enter[k], e0[k], to);
-          blendPose(out[k], tmp, P, wi);
+          blendPose(out[k], tmp, P, wi, memIn[k]);
         } else out[k].copy(P);
-        if (wo > 0) blendPose(out[k], out[k].clone(), exit[k], wo);
+        if (wo > 0) blendPose(out[k], out[k].clone(), exit[k], wo, memOut[k]);
         if (n === 0) prev[k].copy(out[k]);
       }
       n++;

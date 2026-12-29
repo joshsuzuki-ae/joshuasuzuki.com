@@ -38,9 +38,9 @@ export function qrot(q, v) {
   const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
   return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
 }
-export function slerp(a, b, t) {
+export function slerp(a, b, t, side) {
   let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  const s = d < 0 ? -1 : 1; d *= s;
+  const s = side || (d < 0 ? -1 : 1); d *= s;
   let ka = 1 - t, kb = t;
   if (d < 0.9995) { const th = Math.acos(d), sn = Math.sin(th); ka = Math.sin((1 - t) * th) / sn; kb = Math.sin(t * th) / sn; }
   kb *= s;

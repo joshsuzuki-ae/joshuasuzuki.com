@@ -1,4 +1,5 @@
 import { baseline } from "./baseline.js";
-export const APPROACHES = { baseline };
-export const LABELS = { baseline: "Separate clips" };
-export const DEFAULT = "baseline";
+import { ik } from "./ik.js";
+export const APPROACHES = { ik, baseline };
+export const LABELS = { ik: "IK + momentum", baseline: "Separate clips" };
+export const DEFAULT = "ik";
