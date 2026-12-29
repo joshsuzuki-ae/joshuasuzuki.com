@@ -30,7 +30,7 @@ export function createAnimator(lib, opts = {}) {
     ctl: { stride: 1, dirX: 0, dirZ: 1, warp: 0, keepChest: 0.85, sink: 0, splay: 0, lean: 1 },
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
-    plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, rng: opt.seed * 2654435761 >>> 0,
+    plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, dice: opt.seed * 2654435761 >>> 0,
     pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, burst: false, switches: 0,
   };
   const sel = createBlend(a);
@@ -38,12 +38,12 @@ export function createAnimator(lib, opts = {}) {
   a.update = (inp, dt) => update(a, inp, dt);
   a.reset = () => { a.started = false; };
   // Restarts so the same seed and inputs give the same motion.
-  a.reseed = (seed) => { a.started = false; a.rng = seed * 2654435761 >>> 0; a.time = (seed * 0.618) % 1 * 3; };
+  a.reseed = (seed) => { a.started = false; a.dice = seed * 2654435761 >>> 0; a.time = (seed * 0.618) % 1 * 3; };
   a.joints = (out, o = 0) => writeJoints(a, out, o);
   return a;
 }
 
-export function rand(a) { a.rng = (a.rng * 1664525 + 1013904223) >>> 0; return a.rng / 4294967296; }
+export function rand(a) { a.dice = (a.dice * 1664525 + 1013904223) >>> 0; return a.dice / 4294967296; }
 // Selector hook: the source changed this frame and a.before holds the new
 // source one step back.
 export function cutTo(a, half = 0.1) { a.jump = a.opt.inertia ? half : 0; }

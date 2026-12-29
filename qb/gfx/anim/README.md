@@ -30,6 +30,7 @@ The tools read recorded snaps from the locomotion benchmark harness, which is no
 ```sh
 HARNESS=<harness dir> node --no-warnings tools/verify.mjs --n 60
 HARNESS=<harness dir> node --no-warnings tools/cost.mjs --n 20
+HARNESS=<harness dir> node --no-warnings tools/refit.mjs --n 6
 ```
 
 ## Credits
