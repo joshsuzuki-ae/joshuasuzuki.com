@@ -30,3 +30,24 @@ export function specFor(L, name) {
   });
   return { ...spec, ...L.inputs };
 }
+
+// The same light as a rig for lighting that takes one (look.rig).
+export function rigFor(L, W) {
+  const rig = {
+    stadiumShadow: false, shadow: L.shadow, softness: L.night ? 1.2 : 3, overcast: W.overcast,
+    skyAvg: L.skyAvg, bounce: L.bounce || (L.night ? [0.06, 0.085, 0.05] : [0.05, 0.065, 0.035]),
+    pool: L.pool || 0,
+    air: { color: L.hazeCol, start: L.rain || L.snow ? 16 : 22, scatter: 0, rise: L.night ? L.hazeGlow * 12 : 0 },
+  };
+  if (W.lit) Object.assign(rig, {
+    lift: times(L.sunColor, W.lift),
+    key: { stands: 0, screen: 0 },
+    floods: {
+      banks: BANKS.slice(1).map((b, i) => ({ yaw: b.yaw, elev: b.elev, power: L.banks[i], color: L.sunColor })),
+      player: W.onPlayers, ball: W.onPlayers, prop: 1, field: 1, stands: 0, screen: 0,
+      rim: W.rim, spill: W.stands, shadows: Math.min(1, L.bankShadow),
+    },
+  });
+  const more = L.rig || {};
+  return { ...rig, ...more, air: { ...rig.air, ...more.air }, ...(rig.floods ? { floods: { ...rig.floods, ...more.floods } } : {}) };
+}

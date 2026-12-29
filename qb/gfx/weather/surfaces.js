@@ -3,7 +3,13 @@
 import { CENTER_X, MID_Y } from "../render/shared.js";
 import { num, v3, swap, wrap } from "./glsl.js";
 import { BANKS } from "./looks.js";
-import { dirOf, poolGlsl } from "./turf.js";
+import { dirOf } from "./spec.js";
+
+const poolGlsl = (L) => L.pool ? `
+float wxPool(vec2 p){
+  vec2 q = (p - ${Q}) / vec2(34.0, 68.0);
+  return 1.0 - ${num(L.pool)} * smoothstep(0.55, 1.45, length(q));
+}` : "float wxPool(vec2 p){ return 1.0; }";
 
 const SNOW_COL = "vec3(0.6, 0.62, 0.66)";
 const Q = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`;
@@ -59,7 +65,8 @@ ${BANKS.slice(1).map((B, i) => `  wxBank(${v3(dirOf(B))}, ${num(L.banks[i] * k)}
 const add = (a, b) => `${a || ""}\n${b}`;
 
 // Edits what shade() is handed for any surface but the turf's.
-export function dress(o, L) {
+// `rigged`: lighting adds floodlight and overcast shading itself.
+export function dress(o, L, rigged = false) {
   const tag = (o.tag || (o.player ? "player" : "plain")).replace(/-(fade|flag)$/, "");
   const n = { ...o, noBaked: true };
   const pars = [], light = [];
@@ -92,7 +99,9 @@ export function dress(o, L) {
     }
     if (ball) put("surface", `totalEmissiveRadiance *= ${L.snow ? "1.3" : "1.4"};${L.rain ? " roughnessFactor = 0.38;" : ""}`);
     const occ = gear && tag !== "gear-low" ? "mix(0.5, 1.0, gxAo)" : people ? "mix(0.35, 1.0, gxAo)" : tag === "skin-pbr" ? "(0.8 - 0.5 * vIn)" : "0.85";
-    if (L.night) {
+    if (rigged) {
+      if (ball) n.gloss = 0.6;
+    } else if (L.night) {
       pars.push(poolGlsl(L), banksDecl(L, true));
       light.push(banksUse(L, L.onPlayers ?? 1, occ, ball ? "0.6" : skin ? "0.6" : L.rain ? "1.15" : "1.0"));
       // A breath of fill keeps dark uniforms apart from dark stands.
@@ -118,7 +127,11 @@ export function dress(o, L) {
 }`);
     if (!flag) winter(n, L, `(${fabric} && vWN.z < 0.0) ? 0.0 : smoothstep(0.25, 0.6, vFin.x) * (1.0 - step(0.01, vFin.w)) * (vSurf > 0.5 && vSurf < 1.5 ? 0.5 : 1.0)`, "vWN", "texture2D(tN, vGxW.xy / 5.0).g");
     if (flag) put("normal", "if (!gl_FrontFacing) normal = -normal;");
-    if (L.night) {
+    if (L.night && rigged) {
+      light.push(flag ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.12)};` : `{ float seen = 0.25 + 0.75 * vFin.x;
+  if (${fabric} && gwn.z < -0.3) reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.3183 * 0.2)} * seen;
+  reflectedLight.indirectDiffuse *= seen; reflectedLight.indirectSpecular *= seen; }`);
+    } else if (L.night) {
       pars.push(spill(L));
       n.light = `{
   vec3 toF = normalize(vec3((${Q} - vGxW.xy) * vec2(1.0, 0.5), 30.0));
@@ -149,7 +162,7 @@ export function dress(o, L) {
       winter(n, L, "(1.0 - step(0.01, vSurf.y)) * smoothstep(0.2, 0.7, sao) * step(vGxW.z, 6.0)", "nonPerturbedNormal", "svar * 2.0 + 0.5", true);
       if (L.night) n.light = swap(o.light, "sc * vSurf.y * 4.0;", "sc * vSurf.y * 3.0;");
     }
-    if (L.night) {
+    if (L.night && !rigged) {
       pars.push(poolGlsl(L), banksDecl(L, false));
       light.push(banksUse(L, 1, "mix(0.3, 1.0, gxAo)"));
     }
