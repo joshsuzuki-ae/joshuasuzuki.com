@@ -57,6 +57,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     env.count.calls = env.count.triangles = 0;
     view(camera);
     cam.outputRenderTarget = target;
+    if (target) env.target = target.renderTarget;
     B.render();
     if (target) env.engine.unBindFramebuffer(target.renderTarget, true);
     cam.outputRenderTarget = null;
