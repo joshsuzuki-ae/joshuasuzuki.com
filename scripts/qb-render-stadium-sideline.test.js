@@ -1,5 +1,6 @@
 // The sideline of the new renderer (qb/gfx/sideline/): skinned people,
-// shade the chain crew carries with it, and what all of it costs.
+// shade the chain crew and walkers carry with them, how people walk and
+// take a play, and what all of it costs.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,9 +10,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs] = await Promise.all(
+const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs, gait, watch, react] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "js/render/teams.js", "gfx/sideline/index.js", "gfx/sideline/rig.js", "gfx/sideline/skin.js",
-    "gfx/sideline/motion.js", "gfx/sideline/shade.js", "gfx/sideline/layout.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js"].map(load),
+    "gfx/sideline/motion.js", "gfx/sideline/shade.js", "gfx/sideline/layout.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js",
+    "gfx/sideline/gait.js", "gfx/sideline/watch.js", "gfx/sideline/react.js"].map(load),
 );
 const { THREE, BAKED_SHADOW } = shared;
 
@@ -59,7 +61,7 @@ const crew = (s) => people(s).filter((it) => it.post !== undefined);
 const bones = (w) => compile(w.s.group.getObjectByName("sideline people").material, w.renderer).uniforms.tRig.value.image.data;
 
 test("the sideline keeps what the world calls", () => {
-  for (const k of ["setTheme", "hideNearPost", "setSnap", "obstacles", "update", "stats", "dispose", "quality"]) assert.equal(typeof day.s[k], "function", k);
+  for (const k of ["setTheme", "hideNearPost", "setSnap", "obstacles", "update", "stats", "dispose", "quality", "watch"]) assert.equal(typeof day.s[k], "function", k);
   for (const k of ["group", "chooser", "items", "pinPeople", "pinProps"]) assert.ok(k in day.s, k);
   assert.equal(day.s.ownShade, true);
   const tags = day.tags.map((o) => o.tag);
@@ -148,8 +150,11 @@ test("the chain crew stays out of the bake and carries its shade", () => {
   }
   assert.ok(s.shade.tiles > 0 && s.shade.mesh.visible);
   const P = s.shade.mesh.geometry.attributes.position.array;
-  for (let i = 0; i < s.shade.tiles; i++) assert.ok(P[i * 12 + 1] > 40 && P[i * 12 + 1] < 70, "shade left behind");
-  s.update(1.1, camera([26, 60, 2], [0, 60, 1]));
+  for (let i = 0; i < s.shade.tiles; i++) {
+    const x = P[i * 12], y = P[i * 12 + 1];
+    assert.ok(s.shade.casters.some((c) => Math.hypot(c.x - x, c.y - y) < 15), "shade left behind");
+  }
+  s.update(1.1, camera([26, 60, 2], [26, 62, 30]));
   assert.equal(s.shade.mesh.visible, false);
 });
 
@@ -203,6 +208,231 @@ test("shade answers night, rain and snow", async () => {
   assert.ok(S.useRig && S.relit && S.lights.length === 4);
   const wx = inputs.createWeatherInputs({ active: true, relit: true, overcast: 1 });
   assert.ok(shade.shadeLights({ ...day.light, look: { weather: wx } }).lights[0].spread > shade.shadeLights(day.light).lights[0].spread);
+});
+
+// ---- life
+
+const offLane = (l, x, y) => {
+  const u = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (y - l.y) * l.dy));
+  return Math.hypot(l.x + l.dx * u - x, l.y + l.dy * u - y);
+};
+// Inside the wall around the field, with room to spare.
+const insideWall = (x, y, m = 1) => {
+  const cx = Math.max(11, Math.min(42.3, x)), cy = Math.max(0, Math.min(100, y));
+  return Math.hypot(x - cx, y - cy) < 24 - m;
+};
+
+test("walkers have clear stretches off the field and inside the wall", () => {
+  for (const los of [8, 35, 52, 70, 94]) {
+    const plan = layout.layout({ los, togo: 6, down: 2, ballX: 26 }, shared.dice(41));
+    const roles = plan.lanes.map((l) => l.role);
+    for (const r of ["coach", "pace", "drift", "camera"]) assert.ok(roles.includes(r), r);
+    assert.ok(plan.people.filter((p) => p.look.kind === "coach").length >= 10, `coaches at ${los}`);
+    for (const l of plan.lanes) {
+      for (let u = 0; u <= l.len; u += 0.5) {
+        const x = l.x + l.dx * u, y = l.y + l.dy * u;
+        assert.ok(x < -2 || x > shared.FIELD_WIDTH + 3 || y > 113 || y < -13, `${l.role} near the field at ${x},${y}`);
+        assert.ok(insideWall(x, y), `${l.role} outside the wall at ${x},${y}`);
+        for (const o of plan.lanes) if (o !== l) assert.ok(offLane(o, x, y) > 1, `${l.role} crosses ${o.role}`);
+      }
+      for (const p of plan.people) {
+        if (p.lane === l || p.z || p.post !== undefined) continue;
+        assert.ok(offLane(l, p.x, p.y) > 0.9, `${p.fig} stands in a ${l.role}'s way at ${los}`);
+      }
+      for (const p of plan.props) {
+        if (p.z || p.post !== undefined || p.big) continue;
+        const b = loaded.props[p.name].box, c = Math.cos(p.yaw), n = Math.sin(p.yaw);
+        for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+          const fx = b[0] + ((b[3] - b[0]) * i) / 6, fy = b[1] + ((b[4] - b[1]) * j) / 6;
+          assert.ok(offLane(l, p.x + c * fx - n * fy, p.y + n * fx + c * fy) > 0.55, `${p.name} in a ${l.role}'s way`);
+        }
+      }
+    }
+  }
+});
+
+test("steps plant their feet and never pop", () => {
+  const P = rig.newPose(), E = new Float64Array(12), was = new Float64Array(12), G = gait.createGait();
+  for (const name of ["c_sheet", "s_bottle", "p_stand", "f_video"]) {
+    const f = loaded.figs[name];
+    const it = { f, traits: motion.traitsOf(f), seed: 0.3, k: 1 };
+    const w = gait.createWalker({ x: 0, y: 0, len: 30, face: 0, wide: 0.14, leg: f.body.leg, seed: 0.3, s: 10 });
+    let t = gait.walkTo(w, 0.1, 14, 0.3);
+    t = gait.walkTo(w, t + 0.2, 8, -0.5, { run: 1 });
+    t = gait.walkTo(w, t + 0.2, 8.8, -0.3);
+    t = gait.turnTo(w, t + 0.2, 1.2);
+    const t2 = t + 0.2;
+    gait.walkTo(w, t2, 20, 0, { run: 0.5 });
+    const before = { ...gait.gaitAt(w, t2 + 1.5, G) };
+    assert.ok(gait.halt(w, t2 + 1.6, 0.2));
+    assert.equal(gait.gaitAt(w, t2 + 1.5, G).y, before.y, "halting rewrote the past");
+    assert.ok(gait.restOf(w).s < 14);
+    t = gait.restOf(w).t + 0.2;
+    const down = [false, false];
+    for (let i = 0; i / 60 < t; i++) {
+      gait.gaitAt(w, i / 60, G);
+      motion.idle(it, P, i / 60, 0.3, 0.3);
+      motion.stride(it, P, G);
+      rig.solve(f.body, P, E);
+      assert.ok(E[7] > E[10], `${name} crosses its legs`);
+      const c = Math.cos(G.yaw), n = Math.sin(G.yaw);
+      for (let k = 0; k < 12; k += 3) {
+        const x = E[k], y = E[k + 1];
+        E[k] = G.x + c * x - n * y; E[k + 1] = G.y + n * x + c * y;
+        if (!i) continue;
+        const d = Math.hypot(E[k] - was[k], E[k + 1] - was[k + 1], E[k + 2] - was[k + 2]);
+        assert.ok(d < 0.2, `${name} pops at ${i / 60}s`);
+        if (k >= 6 && G.down[(k - 6) / 3] && down[(k - 6) / 3]) assert.ok(d < 0.005, `${name} slides at ${i / 60}s`);
+      }
+      was.set(E); down[0] = G.down[0]; down[1] = G.down[1];
+    }
+  }
+});
+
+test("reactions are smooth for every figure", () => {
+  const P = rig.newPose(), a = new Float64Array(12), b = new Float64Array(12);
+  const kinds = { p: "player", c: "coach", s: "staff" };
+  for (const f of Object.values(loaded.figs)) {
+    const kind = kinds[f.name[0]];
+    if (!f.body || !kind) continue;
+    const it = { f, traits: motion.traitsOf(f), seed: 0.3, look: { kind, team: 0 }, watch: true };
+    it.temper = react.temperOf(it);
+    for (const team of [0, 1]) for (let id = 0; id < 4; id++) {
+      const S = { early: { team: -1 }, late: { team, size: 1, since: 0, fade: 1, ran: 0 }, id };
+      let top = 0;
+      for (let i = 0; i < 40; i++) {
+        S.late.since = i / 30;
+        motion.idle(it, P, 5, 0.2, 1);
+        const m = react.moodOf(it, S);
+        if (m) { react.react(it, P, m.won, m.size, m.w, m.t, id); top = Math.max(top, m.w); }
+        rig.solve(f.body, P, b);
+        assert.ok(b.every(Number.isFinite), f.name);
+        if (i) for (let k = 0; k < 12; k += 3) assert.ok(Math.hypot(a[k] - b[k], a[k + 1] - b[k + 1], a[k + 2] - b[k + 2]) < 0.35, `${f.name} pops`);
+        a.set(b);
+      }
+      assert.ok(top > 0.9 || it.traits.sit || kind === "staff", `${f.name} sits out a touchdown`);
+    }
+  }
+});
+
+// A 40-yard touchdown from the 60.
+const playAt = (t) => {
+  if (t < 2) return ["live", [26, 56 - t, 1.5]];
+  if (t < 3.5) { const k = (t - 2) / 1.5; return ["air", [26 - k * 18, 54 + k * 26, 2 + 6 * Math.sin(k * Math.PI)]]; }
+  if (t < 7) return ["yac", [8, 80 + (t - 3.5) * 6, 1.2]];
+  return ["dead", [8, 101, 1]];
+};
+const TD = { side: "O", size: 1, kind: "td", home: true };
+function feed(take, cam = null, timed = false) {
+  const L = { now: 0, dt: 0, cut: true, replay: false, phase: "presnap", ball: [26, 56, 1], los: 60, down: 1, togo: 10, cheer: 0, won: null, since: 0, road: false, calm: true, camera: cam, height: 720 };
+  if (timed) Object.assign(L, { t: 0, paused: false, length: 0, outcome: null });
+  const tick = (dt = 1 / 30) => { L.now += dt; L.dt = L.cut ? 0 : dt; take(L); L.cut = false; };
+  const show = (t) => { [L.phase, L.ball] = playAt(t); if (timed) L.t = Math.min(t, 7); };
+  return { L, tick, show, run(sec, each) { for (let i = 0; i < sec * 30; i++) { if (each) each(i / 30); tick(); } } };
+}
+
+test("the sideline's clock follows a replay, with or without the play's time", () => {
+  for (const timed of [false, true]) {
+    const w = watch.createWatch(), S = w.state, F = feed(w.watch, null, timed), L = F.L;
+    F.run(1);
+    F.run(7, F.show);
+    assert.equal(S.early.team, 0, "no cheer while the runner breaks away");
+    F.show(7); L.won = TD; F.run(1);
+    assert.equal(S.late.team, 0);
+    L.won = null; L.replay = true; L.cut = true; if (timed) L.length = 7;
+    F.tick();
+    assert.ok(Math.abs(S.late.since - 1) < 0.1, "the cheer starts over on the held end");
+    L.cut = true;
+    F.run(5, F.show);
+    assert.ok(Math.abs(S.t - 5) < 0.15, `replay at ${S.t}`);
+    L.cut = true;
+    F.run(8, (t) => F.show(t / 2));
+    assert.ok(Math.abs(S.t - 4) < 0.2, `half speed at ${S.t}`);
+    L.cut = true; F.show(2.8); F.tick();
+    assert.ok(S.jump && Math.abs(S.t - 2.8) < 0.1, `scrubbed to ${S.t}`);
+    if (timed) L.paused = true;
+    F.run(0.3);
+    const held = S.clock;
+    F.run(1);
+    assert.equal(S.clock, held, "a paused replay moves on");
+  }
+});
+
+test("outcomes are read off the ball when nobody tells", () => {
+  const w = watch.createWatch(), S = w.state, F = feed(w.watch), L = F.L;
+  L.road = true;
+  F.run(0.5);
+  // A sack cuts straight from play to the replay's last frame.
+  F.run(3, (t) => { L.phase = "live"; L.ball = [26, 56 - t * 0.5, 1]; });
+  Object.assign(L, { replay: true, cut: true, phase: "dead", ball: [0, 0, 1] });
+  F.run(0.5);
+  assert.equal(S.play.outcome.kind, "sack");
+  assert.equal(S.late.team, 0, "the home defense won it");
+  assert.ok(S.focus[1] > 50, "eyes went to the corner of the field");
+  // A kneel shown as a replay is nobody's win.
+  Object.assign(L, { replay: false, cut: true, phase: "presnap" }); F.run(0.2);
+  Object.assign(L, { replay: true, cut: true }); F.run(0.2);
+  L.phase = "live"; L.ball = [26, 58, 1]; F.run(0.6);
+  L.phase = "dead"; F.run(0.3);
+  assert.equal(S.late.team, -1);
+  // An interception run back.
+  Object.assign(L, { replay: false, cut: true, phase: "presnap", road: false }); F.run(0.2);
+  F.run(3.5, F.show);
+  F.run(1.5, (t) => { L.phase = "yac"; L.ball = [8, 80 - t * 6, 1]; });
+  assert.equal(S.early.team, 1);
+});
+
+test("people walk, follow the ball and take sides", async () => {
+  const { s } = await build();
+  s.setSnap({ los: 60, togo: 10, down: 1, ballX: 26 });
+  const cam = camera([26, 30, 30], [26, 70, 0], 100);
+  const F = feed((L) => { s.watch(L); s.update(L.now, cam); }, cam, true), L = F.L;
+  const M = s.motion, S = M.state, roamers = M.walkers.filter((it) => it.lane);
+  assert.ok(roamers.length >= 10);
+  for (const it of M.walkers) assert.ok(it.caster, "a walker is left in the baked shade");
+  const start = roamers.map((it) => [it.x, it.y]);
+  F.run(6);
+  assert.ok(roamers.filter((it, i) => Math.hypot(it.x - start[i][0], it.y - start[i][1]) > 1).length >= 3, "nobody walks");
+  for (const it of roamers) assert.ok(Math.hypot(it.caster.x - it.x, it.caster.y - it.y) < 1, "shade stays behind");
+
+  const camMan = roamers.find((it) => it.lane.role === "camera" && it.x < 0 && it.y < 100), y0 = camMan.y;
+  const shooter = people(s).find((it) => it.traits && it.traits.camera && !it.walker && it.y > 110);
+  const seen = [];
+  for (let i = 0; i < 210; i++) { F.show(i / 30); F.tick(); if (i % 30 === 0) seen.push(roamers.map((it) => [it.x, it.y])); }
+  assert.ok(camMan.y > y0 + 3, "the camera operator stayed put");
+  assert.ok(Math.abs(shooter.pose[rig.TWIST] - shooter.f.pose[rig.TWIST]) > 0.1, "a photographer looks away");
+  F.show(7); L.won = TD; F.run(1.2);
+  const mood = (team) => people(s).filter((it) => it.temper && it.temper.team === team).reduce((n, it) => n + (it.mood || 0), 0);
+  assert.ok(mood(0) > 20 && mood(1) < -20, `home ${mood(0)}, away ${mood(1)}`);
+  const st = s.stats();
+  assert.ok(st.triangles <= 80000 && st.draws <= 4, JSON.stringify(st));
+
+  Object.assign(L, { won: null, replay: true, cut: true, length: 7 });
+  F.show(5); F.tick();
+  roamers.forEach((it, i) => assert.ok(Math.hypot(it.x - seen[5][i][0], it.y - seen[5][i][1]) < 0.01, "the replay moved a walker"));
+  L.paused = true; F.run(0.5);
+  roamers.forEach((it, i) => assert.ok(Math.hypot(it.x - seen[5][i][0], it.y - seen[5][i][1]) < 0.01));
+
+  // On to the next snap part way through the replay.
+  const coach = roamers.find((it) => it.lane.role === "coach"), c0 = coach.y, to = Math.round(c0 - 10);
+  Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: to, ball: [26, to - 4, 1], t: 0, length: 0 });
+  const t0 = performance.now();
+  s.setSnap({ los: to, togo: 10, down: 1, ballX: 26 });
+  assert.ok(performance.now() - t0 < 50);
+  const obs = s.obstacles();
+  for (let y = to; y <= c0; y += 1) assert.ok(obs.some((o) => Math.hypot(o.x - coach.x, o.y - y) < o.r + 1), "the coach's way is left open");
+  F.tick();
+  assert.equal(S.late.team, -1);
+  F.run(10);
+  assert.ok(coach.y < c0 - 4, "the head coach did not follow the ball");
+  // After a long change of field the coach is found near the new spot.
+  Object.assign(L, { phase: "live" }); F.run(0.5);
+  Object.assign(L, { cut: true, phase: "presnap", los: 75, ball: [26, 71, 1] }); F.tick();
+  assert.ok(coach.y > 60);
+  // A lens right beside a walker looks past them.
+  s.update(L.now + 0.1, camera([coach.x + 1, coach.y, 1.7], [coach.x, coach.y, 1]));
+  assert.equal(coach.level, -1);
+  s.dispose();
 });
 
 test("runs of vertex numbers cover a full view", () => {

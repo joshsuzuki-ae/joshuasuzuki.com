@@ -22,7 +22,7 @@ const KIT = [
   ["bike", 11.0, 69.6, 0.9], ["bike", 11.6, 71.6, 1.2],
   ["medtent", 10.6, 75.4], ["duffel", 8.7, 77.0, 1.3],
   ["shelter", 10.7, 29.2], ["chest", 10.0, 26.6, 0.4],
-  ["bottles", 6.9, 45.2, 0.4], ["bottles", 5.0, 58.0, -0.6], ["bottles", 7.6, 64.5, 0.9],
+  ["bottles", 8.6, 45.6, 0.4], ["bottles", 6.2, 54.6, -0.6], ["bottles", 8.7, 66.6, 0.9],
 ];
 
 const STAND = ["p_stand", "p_stand2", "p_hips", "p_hips2", "p_cross", "p_cross2", "p_front", "p_bare", "p_bare2", "p_bare4", "p_bare5"];
@@ -39,7 +39,16 @@ export function layout(snap, rnd) {
   const rel = (p, fx, fy) => [p.x + Math.cos(p.yaw) * fx - Math.sin(p.yaw) * fy, p.y + Math.sin(p.yaw) * fx + Math.cos(p.yaw) * fy];
   const on = (p, name, fx, fy, z, turn = 0, o) => prop(name, ...rel(p, fx, fy), p.yaw + turn, p.team, { z, ...o });
   const man = (fig, x, y, yaw, look, o = {}) => { const p = { fig, x, y, yaw, z: 0, k: 1, look, seed: rnd(), ...o }; people.push(p); return p; };
-  const free = (x, y, r) => !people.some((p) => !p.z && Math.hypot(p.x - x, p.y - y) < r);
+  const lanes = [];
+  const offLane = (l, x, y) => { const u = Math.max(0, Math.min(l.len, (x - l.x) * l.dx + (y - l.y) * l.dy)); return Math.hypot(l.x + l.dx * u - x, l.y + l.dy * u - y); };
+  const clearOf = (x, y, r = 0.95) => lanes.every((l) => offLane(l, x, y) >= r);
+  const free = (x, y, r) => clearOf(x, y) && !people.some((p) => !p.z && Math.hypot(p.x - x, p.y - y) < r);
+  // Someone who walks a straight stretch kept clear for them.
+  const roamer = (fig, role, x0, y0, x1, y1, face, look, at = 0.5, o = {}) => {
+    const len = Math.hypot(x1 - x0, y1 - y0), lane = { role, x: x0, y: y0, dx: (x1 - x0) / len, dy: (y1 - y0) / len, len, face, s: len * at };
+    lanes.push(lane);
+    return man(fig, x0 + lane.dx * lane.s, y0 + lane.dy * lane.s, face, look, { watch: true, lane, ...o });
+  };
   const face = (x, y, tx, ty) => Math.atan2(ty - y, tx - x);
 
   prop("post_s", CENTER_X, -10, PI / 2, 0, { big: true });
@@ -59,6 +68,18 @@ export function layout(snap, rnd) {
       if (!o?.force && (!free(x, y, 1.0) || props.some((p) => p.name === "bottles" && Math.hypot(p.x - x, p.y - y) < 0.6))) return null;
       return man(fig, x, y, yaw ?? watch(x, y), look(kind), { k: 0.97 + rnd() * 0.05, watch: true, ...o });
     };
+
+    const front = Math.max(TEAM_AREA.front, 2.7) + (side === CHAINS.side ? 0.8 : 0);
+    const hc = Math.max(TEAM_AREA.from + 4, Math.min(TEAM_AREA.to - 4, los - 1));
+    const coaches = side < 0 ? ["c_sheet", "c_cross", "c_nod", "c_headset", "c_point"] : ["c_sheet2", "c_chin", "c_hips", "c_point", "c_clip"];
+    // Stretches kept clear for those who walk: the head coach along the
+    // front, an assistant behind one end, staff and players before the benches.
+    const lane = (fig, role, off, y0, y1, kind, at, o, n) => roamer(fig, role, X(side, off), y0, X(side, off), y1, fwd, look(kind, n), at, o);
+    lane(coaches[0], "coach", front, 31, 69, "coach", (hc - 31) / 38, {}, 10 + team * 3);
+    const [a0, a1] = side < 0 ? [54, 64] : [36, 46];
+    lane(coaches[2], "pace", front + 1.15, a0, a1, "coach", 0.4, {}, 12 + team * 3);
+    lane(side < 0 ? "s_bottle" : "s_stand", "drift", 7.7, 33, 48.5, "staff", 0.3 + rnd() * 0.4);
+    lane(side < 0 ? "p_bare" : "p_stand", "drift", 7.7, 51, 67, "player", 0.3 + rnd() * 0.4, { k: 0.97 + rnd() * 0.05 });
 
     for (const [name, off, y, turn = 0, z = 0] of KIT) {
       if (name === "bottles" || name === "duffel") { if (rnd() < 0.25) continue; }
@@ -87,26 +108,30 @@ export function layout(snap, rnd) {
       on(p, "one_bottle", 0.55, 2.2 - bi * 2, 0, 0, { small: true });
     });
 
-    // Coaches in front, the head coach level with the ball.
-    const front = Math.max(TEAM_AREA.front, 2.7) + (side === CHAINS.side ? 0.8 : 0);
-    const hc = Math.max(TEAM_AREA.from + 4, Math.min(TEAM_AREA.to - 4, los - 1));
-    const clip = (y) => Math.max(TEAM_AREA.from + 1, Math.min(TEAM_AREA.to - 1, y));
+    // The other coaches stand just behind the head coach's stretch.
     const flip = hc > 50 ? -1 : 1;
-    const coaches = side < 0 ? ["c_sheet", "c_cross", "c_nod", "c_headset", "c_point"] : ["c_sheet2", "c_chin", "c_hips", "c_point", "c_clip"];
-    [[0, 0], [1.3, 0.7], [6.5, 0.3], [-8, 0.5], [13, 0.8]].forEach(([d, deep], i) => stand(coaches[i], front + deep + rnd() * 0.2, clip(hc + d * flip), "coach", undefined, { force: true, watch: i !== 4, look: look("coach", 10 + i + team * 3 + (i === 2 ? 0 : 0)) }));
+    [[1, 1.6, 0], [3, -8, 0.2], [4, 13, 0.5]].forEach(([i, d, deep]) => {
+      const want = Math.max(TEAM_AREA.from + 1, Math.min(TEAM_AREA.to - 1, hc + d * flip)), x = X(side, front + 1.1 + deep);
+      let y = want;
+      for (let k = 0; k < 160; k++) {
+        y = want + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5;
+        if (y > TEAM_AREA.from + 0.5 && y < TEAM_AREA.to - 0.5 && free(x, y, 1.2)) break;
+      }
+      stand(coaches[i], front + 1.1 + deep + rnd() * 0.15, y, "coach", undefined, { force: true, watch: i !== 4, pivot: i !== 4, look: look("coach", 10 + i + team * 3) });
+    });
 
     // Pairs talking behind the line.
     const pair = (off, y, a, ka, b, kb) => {
       const A = [X(side, off), Y(y)], B = [X(side, off - 0.25), Y(y + 1.2)];
       man(a, ...A, face(...A, ...B), look(ka)); man(b, ...B, face(...B, ...A), look(kb));
     };
-    pair(7.2, 46.6, "c_talk", "coach", "p_front", "player");
-    pair(7.3, 61.6, "p_talk", "player", "p_bare", "player");
+    pair(6.6, 46.6, "c_talk", "coach", "p_front", "player");
+    pair(6.6, 61.6, "p_talk", "player", "p_bare", "player");
 
     // Reserve players in position groups behind the restraining line.
     const groups = side < 0 ? [[35, 5, BIG], [42, 4, STAND], [50.5, 6, STAND], [58, 4, SMALL], [65, 5, STAND]] : [[35, 4, SMALL], [44.5, 6, STAND], [53, 5, BIG], [60.5, 4, STAND], [66.5, 4, SMALL]];
     groups.forEach(([gy, n, pool], g) => {
-      const deep = front + 1.6 + rnd() * 0.5, mid = gy + jit(1);
+      const deep = front + 1.7 + rnd() * 0.4, mid = gy + jit(1);
       let last = "";
       for (let k = 0, tries = 0; k < n && tries < 40; tries++) {
         // Wider than deep, staggered so most can see the field.
@@ -114,14 +139,10 @@ export function layout(snap, rnd) {
         let fig = pick(pool);
         if (fig === last) fig = pool[(pool.indexOf(fig) + 1) % pool.length];
         if (k === 0) fig = ["p_clap", "p_kneel", "p_clap", "p_clap2", "p_knees"][(g + team) % 5];
-        if (stand(fig, Math.min(7.7, deep + (k ? d : 0.2)), mid + a)) { k++; last = fig; }
+        if (stand(fig, Math.min(6.7, deep + (k ? d : 0.2)), mid + a, "player", undefined, k === 1 && g % 2 === team ? { pivot: true } : undefined)) { k++; last = fig; }
       }
     });
-    // A few more drifting near the benches.
-    for (let i = 0, n = 0; i < 60 && n < 2; i++) if (stand(pick(STAND), 6.6 + rnd() * 1.2, 33 + rnd() * 35)) n++;
-
-    stand("s_bottle", 8.5, Y(43.2), "staff", fwd + jit(0.6), { force: true });
-    stand("p_drink", 8.1, Y(56.2), "player", fwd + 1.8);
+    stand("p_drink", 10.4, Y(56.3), "player", fwd + 1.8);
     stand("s_cross", 10.5, Y(54.6), "staff", fwd);
     stand("s_pocket", 10.5, Y(51.6), "staff");
     stand("s_stand", 8.6, Y(74.6), "staff", undefined, { force: true });
@@ -160,12 +181,15 @@ export function layout(snap, rnd) {
   // The far end line faces the gameplay camera, so it is the busier one.
   knot(10, 113.6, 3, 1.3); knot(17.5, 113.8, 4, 1.25); knot(22.4, 114.2, 2, 1.3); shooter(20.6, 116.6, "f_stand"); shooter(13.4, 117, "f_wait");
   knot(36.5, 113.7, 4, 1.3); knot(43, 113.9, 3, 1.4); shooter(40, 116.8, "f_stand"); shooter(45.5, 116.5, "f_wait");
-  man("f_video", 14.6, 116.8, face(14.6, 116.8, bx, los), crewLook());
+  // Handheld cameras follow the play along the sidelines and the end line.
+  roamer("f_video", "camera", 6, 119.5, 24, 119.5, -PI / 2, crewLook(), 0.6);
   cart(31.5, 119.5, -PI / 2);
   prop("case_g", 34, 120.2, 0.3, 2);
   knot(16, -15, 2, 2.2); knot(38, -15.5, 2, 2.4);
   shooter(X(-1, 5.5), 93.5); shooter(X(-1, 6.2), 95);
-  man("f_video", X(1, 6), 85, face(X(1, 6), 85, bx, los), crewLook());
+  roamer("f_video", "camera", X(-1, 4.4), 71.5, X(-1, 4.4), 91.5, 0, crewLook(), 0.3);
+  roamer("f_video", "camera", X(1, 4.8), 8, X(1, 4.8), 28.5, PI, crewLook(), 0.7);
+  roamer("f_video", "camera", X(1, 4.8), 71.5, X(1, 4.8), 92.5, PI, crewLook(), 0.4);
   shooter(X(1, 5.5), 95);
   man("f_help", X(-1, 7.4), 83.6, face(X(-1, 7.4), 83.6, bx, los), crewLook());
 
@@ -182,7 +206,7 @@ export function layout(snap, rnd) {
   });
   // The chain lies ten yards back from the front stick.
   prop("links", ...c0[2], PI, 2, { post: 2 });
-  return { props, people, crew: c0 };
+  return { props, people, crew: c0, lanes };
 }
 
 // Back stick, down box and front stick.

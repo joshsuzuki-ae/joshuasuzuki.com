@@ -1,33 +1,15 @@
 // Life for the people on the sideline. Each person's pose is worked out
 // here and solved into the bones the vertex shader reads.
-import { B, NB, PX, PY, PZ, PITCH, TWIST, ROLL, HYAW, HPITCH, HAND, ELBOW, FEET, FPITCH, newPose, solve, solved, worldInto, frameInto, chain, foreOf, handAt } from "./rig.js";
+import { B, NB, PX, PY, PZ, PITCH, TWIST, ROLL, HYAW, HPITCH, HAND, FEET, KNEE, FPITCH, FYAW, newPose, solve, solved, worldInto, frameInto, chain, foreOf, handAt } from "./rig.js";
+import { hash, ease, clamp, wrap, mix, drift, burst } from "./noise.js";
+import { arm, ground, temperOf, moodOf, react } from "./react.js";
+import { createWalker, createGait, gaitAt, think, forget, dropAfter, placeAt, restOf, facing, homeOf } from "./gait.js";
+import { createWatch } from "./watch.js";
 
-const { sin, cos, floor, max, min, abs, atan2 } = Math;
-export const hash = (n) => { const s = sin(n * 127.1 + 311.7) * 43758.5453; return s - floor(s); };
-export const ease = (t) => { t = min(1, max(0, t)); return t * t * (3 - 2 * t); };
-export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-export const wrap = (a) => atan2(sin(a), cos(a));
-// Holds a value for a while, then eases to another. -1..1.
-export function drift(t, seed, every, glide = 0.9) {
-  const u = t / every + seed * 17, i = floor(u), k = (u - i) * every;
-  const a = hash(i + seed * 91), b = hash(i + 1 + seed * 91);
-  return (a + (b - a) * ease(k / glide)) * 2 - 1;
-}
-// A burst of activity now and then: 0 at rest, 1 under way.
-export function burst(t, seed, every, share, ramp = 0.5) {
-  const u = t / every + seed * 13, i = floor(u), k = (u - i) * every, len = every * share * (0.7 + 0.5 * hash(i * 3.1 + seed * 57));
-  return ease(k / ramp) * ease((len - k) / (ramp * 1.2));
-}
+const { sin, cos, max, min, abs, atan2, hypot } = Math;
 
 // Styles baked into people.bin.
 const IDLE = 0, GESTURE = 1, CLAP = 2, FOLLOW = 3, POINT = 4;
-
-export function arm(P, s, x, y, z, w, ex = -0.3, ey = 0.5, ez = -0.8) {
-  if (w <= 0) return;
-  const h = HAND[s], e = ELBOW[s];
-  P[h] += (x - P[h]) * w; P[h + 1] += (y - P[h + 1]) * w; P[h + 2] += (z - P[h + 2]) * w;
-  P[e] += (ex - P[e]) * w; P[e + 1] += (ey - P[e + 1]) * w; P[e + 2] += (ez - P[e + 2]) * w;
-}
 
 // What kind of figure this is, worked out once.
 export function traitsOf(f) {
@@ -71,7 +53,7 @@ export function idle(it, P, t, look, heed) {
 
   if (T.camera) {
     // The whole upper body swings the lens after the play.
-    const lim = f.hold && f.hold.foot ? 0.3 : 0.55;
+    const lim = f.hold && f.hold.foot ? 0.3 + 0.15 * heed : 0.55 + 0.3 * heed;
     const aim = clamp(look, -lim, lim) + drift(t, s + 0.4, 3.1, 1.2) * 0.1 * (1 - heed);
     P[TWIST] += aim;
     P[HYAW] += aim * 0.4;
@@ -86,7 +68,7 @@ export function idle(it, P, t, look, heed) {
   // Head and chest follow the ball, with glances aside.
   const glance = drift(t, s + 0.13, 2.7, 0.55) * 0.4 * (1 - 0.75 * heed);
   const g = clamp(look, -1.3, 1.3);
-  let tw = clamp(g * 0.35, -0.2 - 0.25 * heed, 0.2 + 0.25 * heed) * max(T.twist, heed * 0.6) + drift(t, s + 0.37, 5.3, 1.4) * 0.09 * T.twist;
+  let tw = clamp(g * (0.35 + 0.15 * heed), -0.2 - 0.35 * heed, 0.2 + 0.35 * heed) * max(T.twist, heed * 0.8) + drift(t, s + 0.37, 5.3, 1.4) * 0.09 * T.twist;
   if (T.grip >= 0 || T.bike) tw = 0;
   if (T.sit) tw *= 0.7;
   P[TWIST] += tw;
@@ -155,7 +137,7 @@ export function idle(it, P, t, look, heed) {
     handAt(body, P, T.grip, f.ends[o], f.ends[o + 1] + body.sides[T.grip].sg * 0.07, f.ends[o + 2]);
   }
   const att = (0.7 + 0.3 * max(T.turn, heed)) * (1 - away * 0.8);
-  P[HYAW] += clamp((g - tw * 0.6) * att + glance * turn, -1.1, 1.1);
+  P[HYAW] = P[HYAW] * (1 - 0.7 * heed) + clamp((g - tw * 0.6) * att + glance * turn, -1.1, 1.1);
   P[HPITCH] += nod;
 }
 
@@ -185,9 +167,65 @@ export function writeBones(it, P, D, o, keep = null) {
   if (keep) { for (let i = 0; i < 51; i++) keep[i] = solved.W[i]; keep.set(ENDS, 51); }
 }
 
-export function createMotion(men, table, onPose = null) {
-  const D = table.data;
+// Lays a walker's steps over pose P.
+export function stride(it, P, G) {
+  const f = it.f, body = f.body, T = it.traits, A = body.arm / 0.6;
+  const c = cos(G.yaw), n = sin(G.yaw), k = 1 / (it.k || 1), F = G.feet;
+  const go = G.go, run = G.run, sw = G.swing;
+  for (let s = 0; s < 2; s++) {
+    const o = s * 5, q = FEET[s], kn = KNEE[s], dx = (F[o] - G.x) * k, dy = (F[o + 1] - G.y) * k;
+    const pitch = F[o + 4], yaw = wrap(F[o + 3] - G.yaw);
+    P[q] = c * dx + n * dy; P[q + 1] = c * dy - n * dx;
+    // Toes down lifts the ankle; toes up barely does.
+    P[q + 2] = body.ankle + F[o + 2] * k + (pitch > 0 ? pitch * 0.14 : -pitch * 0.03) * body.k;
+    P[FPITCH[s]] = pitch; P[FYAW[s]] = yaw + (s ? -0.08 : 0.08) * (1 - go);
+    P[kn] = cos(yaw); P[kn + 1] = sin(yaw) * (s ? -1 : 1) + 0.12; P[kn + 2] = 0;
+  }
+  const still = 1 - go;
+  P[PX] = (P[PX] - f.pose[PX]) * still;
+  P[PY] = (P[PY] - f.pose[PY]) * still + G.sway * 0.022 * body.k;
+  P[PZ] = mix(P[PZ], body.hip - 0.012 * body.k, go) + G.bob * 0.018 * body.k - run * 0.04 * body.k;
+  P[ROLL] = P[ROLL] * still - G.sway * 0.02;
+  P[PITCH] += (0.05 + 0.13 * run) * go;
+  // Shoulders turn against the hips.
+  P[TWIST] += -sw * (0.1 + 0.08 * run) * go + G.turn * 0.5;
+  P[HYAW] += G.turn * 0.6;
+  if (go > 0) {
+    for (let s = 0; s < 2; s++) {
+      const held = f.hold && f.hold.swing && f.hold.side === s;
+      if (!T.free[s] && !held) continue;
+      const a = (s ? sw : -sw) * (held ? 0.5 : 1);
+      const reach = mix(0.17, 0.24, run) * A;
+      const x = mix(0.06, 0.14, run) * A + a * reach;
+      const z = mix(-0.55 + abs(a) * 0.04, -0.3 + a * 0.07, run) * A;
+      arm(P, s, x, (held ? 0.17 : 0.09) * A, z, go, -1, 0.3, -0.2 - run * 0.4);
+    }
+  }
+  if (go > 0 && T.sheet) {
+    // The play sheet comes down on the move.
+    const h = HAND[f.hold.side];
+    P[h + 2] = mix(P[h + 2], f.pose[h + 2] - 0.26, go);
+    P[h] = mix(P[h], f.pose[h] + 0.05, go); P[h + 1] = mix(P[h + 1], f.pose[h + 1] + 0.08, go);
+  }
+  ground(body, P, 0.985);
+}
+
+// Looks up after a ball in the air.
+function track(it, P, S, heed) {
+  const T = it.traits;
+  if (heed <= 0 || T.fixed) return;
+  const F = S.focus, d = max(6, hypot(F[0] - it.x, F[1] - it.y));
+  const up = clamp(atan2(F[2] - 1.7, d), 0, 0.5);
+  P[HPITCH] -= up * heed * 0.8;
+  if (T.camera) P[PITCH] -= up * heed * 0.4;
+  else if (T.stand && T.grip < 0 && it.watch) P[PITCH] += 0.05 * heed; // leaning in
+  else if (T.sit && it.watch) P[PITCH] -= 0.06 * heed;
+}
+
+export function createMotion(men, table, onPose = null, watch = createWatch()) {
+  const D = table.data, S = watch.state;
   const ball = [26.67, 40];
+  const walkers = [];
   for (const it of men) {
     it.frame = new Float64Array(12);
     it.bone = table.at(it.id);
@@ -197,17 +235,111 @@ export function createMotion(men, table, onPose = null) {
     if (!it.f.body) { writeBones(it, null, D, it.bone); continue; }
     it.traits = traitsOf(it.f);
     it.pose = newPose();
-    it.gaze = 0;
+    it.temper = temperOf(it);
+    if ((it.lane || it.pivot) && it.traits.stand) {
+      const body = it.f.body, k = it.k || 1, P0 = it.f.pose;
+      const L = it.lane || { x: it.x, y: it.y, len: 0, s: 0, face: it.x < 26.67 ? 0 : Math.PI, role: "pivot" };
+      const wide = clamp((P0[FEET[0] + 1] - P0[FEET[1] + 1]) / 2, 0.12, 0.17);
+      it.walker = createWalker({ ...L, wide: wide * k, leg: body.leg * k, seed: it.seed, pace: 0.92 + 0.16 * hash(it.seed * 3.1), stagger: (hash(it.seed * 9.7) - 0.5) * 0.1 * k });
+      it.walker.home.yaw = it.yaw;
+      it.walker.team = it.temper.team;
+      it.gait = createGait();
+      walkers.push(it);
+    }
   }
-  const aim = (it) => (it.watch || it.traits.camera ? clamp(wrap(atan2(ball[1] - it.y, ball[0] - it.x) - it.yaw), -0.6, 0.6) : 0);
+
+  // Where the ball is, off the way this person faces.
+  const aim = (it) => {
+    const F = S.on ? S.focus : ball;
+    const a = wrap(atan2(F[1] - it.y, F[0] - it.x) - it.yaw);
+    if (!S.on) return it.watch || it.traits.camera ? clamp(a, -0.6, 0.6) : 0;
+    // Behind the back, attention lets go before it would swing across.
+    const g = clamp(a, -1.3, 1.3) * (1 - ease((abs(a) - 2.2) / 0.8));
+    if (it.watch || it.traits.camera) return g;
+    return it.temper.team >= 0 || it.traits.grip >= 0 ? g * S.heed * 0.8 : 0;
+  };
+
+  let frontier = -1e9, thought = -1e9, wasReplay = false, wasPhase = "";
+  const seatWalkers = () => {
+    const F = S.on ? S.focus : [ball[0], ball[1], 1];
+    walkers.forEach((it, i) => {
+      const w = it.walker, s = homeOf(w, F, S.los);
+      placeAt(w, s, facing(w, s, F));
+      // Some set off at once, so the sideline is never all still.
+      w.next = S.clock + (w.role === "coach" ? 0.2 + (i % 2) * 0.8 : w.role === "drift" ? hash(it.seed * 4.4) * 3 : 0.8 + hash(it.seed * 4.4) * 4);
+      w.keep = S.clock;
+    });
+    frontier = thought = -1e9;
+  };
+  const put = (it) => {
+    const G = gaitAt(it.walker, S.clock, it.gait);
+    it.x = G.x; it.y = G.y; it.yaw = G.yaw;
+    if (it.at) { it.at.center.x = G.x; it.at.center.y = G.y; }
+  };
+
   const api = {
-    ball,
-    aim,
-    seat(it) { if (it.traits) it.gaze = aim(it); },
+    walkers, state: S,
+    // Before any play is watched: everyone faces the ball's spot.
+    settle(x, y, los) {
+      ball[0] = x; ball[1] = y;
+      if (S.on) return;
+      watch.seat(x, y); S.los = los;
+      seatWalkers();
+      for (const it of walkers) put(it);
+    },
+    // Advances the walkers to the clock. True when someone moved.
+    step() {
+      const t = S.clock;
+      if (wasReplay && !S.replay && t < frontier) {
+        // Out of a replay part way through: what was planned after this is off.
+        for (const it of walkers) { dropAfter(it.walker, t); it.walker.next = max(t, restOf(it.walker).t) + 0.3 + hash(it.seed * 5.5 + t) * 2.5; it.walker.keep = t; }
+        frontier = thought = -1e9;
+      }
+      if (S.on && !S.replay && S.phase === "presnap" && (wasReplay || wasPhase !== "presnap")) {
+        // Time has passed between snaps: whoever would have a long way to
+        // go is found near the new spot.
+        for (const it of walkers) {
+          const w = it.walker;
+          if (w.role !== "coach" && w.role !== "camera") continue;
+          const home = homeOf(w, S.focus, S.los), here = gaitAt(w, t, it.gait).s, gap = abs(home - here);
+          if (S.jump && gap > 12) {
+            const s = home + (here > home ? 4 : -4);
+            placeAt(w, s, facing(w, s, S.focus));
+            w.next = t + 0.3 + hash(it.seed * 2.2 + t) * 1.5; w.keep = t;
+          } else if (gap > 5) w.next = min(w.next, t + 0.4 + hash(it.seed * 2.2 + t));
+        }
+        thought = -1e9;
+      }
+      wasReplay = S.replay; wasPhase = S.phase;
+      if (t >= frontier && (t - thought >= 0.1 || thought < -1e8)) {
+        const keep = S.play ? max(t - 90, min(S.play.c0, t) - 2) : t - 20;
+        for (const it of walkers) { forget(it.walker, keep); think(it.walker, t, S); }
+        thought = t;
+      }
+      if (t > frontier) frontier = t;
+      let moved = false;
+      for (const it of walkers) {
+        const x = it.x, y = it.y;
+        put(it);
+        if (x !== it.x || y !== it.y) moved = true;
+      }
+      return moved;
+    },
     pose(it, t) {
       if (!it.traits) return;
-      idle(it, it.pose, t, it.gaze, 0);
-      writeBones(it, it.pose, D, it.bone, it.joints || null);
+      const P = it.pose, T = it.traits;
+      if (it.walker) put(it);
+      const heed = S.on ? (it.watch || T.camera ? S.heed : S.heed * 0.6) : 0;
+      idle(it, P, t, aim(it), heed);
+      if (S.on) track(it, P, S, heed);
+      if (it.walker) stride(it, P, it.gait);
+      const m = S.on ? moodOf(it, S) : null;
+      it.mood = m ? (m.won ? m.w : -m.w) : 0;
+      if (m) {
+        react(it, P, m.won, m.size, m.w, m.t, S.id);
+        if (it.walker) ground(it.f.body, P);
+      }
+      writeBones(it, P, D, it.bone, it.joints || null);
       it.posedAt = t;
       if (onPose && it.joints) onPose(it);
     },
