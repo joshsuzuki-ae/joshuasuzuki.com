@@ -7,14 +7,14 @@ import { loadAssets, loadSky } from "./assets.js";
 import { createLighting } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
 import { resolveLook, lookName } from "./looks/index.js";
-import { buildKey, spotOf, createFollower, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
+import { buildKey, spotOf, createFollower, boardFrame, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
 import { recordedFall } from "./fall.js";
 import { readBody, progressed, loadProgress } from "./progress.js";
 import { loadModels } from "../anim/body.js";
 import { parseGlb } from "../anim/gltf.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
-import { withStadium, createLink } from "../stadium/link.js";
+import { withStadium, createLink, prepareStadium } from "../stadium/link.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
 import { crewSpots, crewDown } from "../sideline/layout.js";
@@ -171,6 +171,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     const sky = look.skyMap && look.skyMap.url ? await skyFor(String(look.skyMap.url)) : assets.sky;
     progressed();
     if (!alive()) return null;
+    await prepareStadium(t);
     const lit = { ...assets, sky };
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
@@ -317,7 +318,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       if (!b || gone) return nothing();
       const F = b.frame;
       if (F.fresh) { F.fresh = false; frame = { ...frame, cut: true }; }
-      const c = b.follow(s);
+      const c = b.follow(boardFrame(frame));
       if (c) moveTo(b, c);
       const out = b.players.update(frame, camera, pipe.target.height);
       F.ms = F.ms ? F.ms * 0.95 + b.players.ms * 0.05 : b.players.ms;

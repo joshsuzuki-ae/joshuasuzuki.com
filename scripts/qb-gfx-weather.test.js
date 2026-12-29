@@ -59,7 +59,7 @@ function note(into, was, now) {
 
 // What three declares of its own that these looks use, by stage.
 const THREE_NAMES = {
-  vertexShader: ["transformed", "mvPosition", "saturate"],
+  vertexShader: ["transformed", "objectNormal", "mvPosition", "saturate"],
   fragmentShader: ["saturate", "inverseTransformDirection", "diffuseColor", "roughnessFactor", "metalnessFactor", "totalEmissiveRadiance", "nonPerturbedNormal", "material", "reflectedLight"],
 };
 const checked = new WeakSet();
