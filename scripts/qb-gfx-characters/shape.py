@@ -65,6 +65,14 @@ def leg_c(y):
     return np.stack([np.interp(y, [ANK[1], KNEE[1], HIP[1]], [ANK[i], KNEE[i], HIP[i]]) for i in range(3)], 1)
 
 
+def shin_c(y):
+    """Middle of the lower leg, which lies behind the bones."""
+    c = leg_c(y)
+    c[:, 0] += 0.008
+    c[:, 2] -= np.interp(y, [0.1, 0.3, 0.44, 0.58], [-0.005, 0.02, 0.034, 0.03])
+    return c
+
+
 def section(P, ys, win=0.018):
     """Bounds of a point cloud in slabs along y, smoothed."""
     out = np.zeros((len(ys), 4))
@@ -104,7 +112,7 @@ def reshape(V, W, Fc, prof):
     nx = cx + (Q[:, 0] - cx) * (tw / hw)
     nz = cz + (Q[:, 2] - cz) * (td / hd)
     # pull the knee mass back over the shin and build the hamstring and calf
-    nz -= np.interp(y, [0.15, 0.3, 0.45, 0.6, 0.8, 0.95], [0, 0.008, 0.018, 0.012, 0.02, 0.015])
+    nz -= np.interp(y, [0.15, 0.3, 0.45, 0.6, 0.8, 0.95], [0.006, 0.018, 0.0, 0.012, 0.02, 0.015])
     # thick thighs grow outward because the hips are fixed here
     nx += np.maximum(0.008 - (cx - tw), 0)
     Dl = np.stack([nx - Q[:, 0], 0 * y, nz - Q[:, 2]], 1) * kl[:, None]

@@ -44,6 +44,7 @@ export async function loadPlayers({ far = false, clips: more = [], models: swap 
   const extra = await Promise.all(more.map((url) => loader.loadAsync(url)));
   const clips = {};
   for (const g of [lib, ...extra]) for (const a of g.animations) clips[a.name] = a;
+  const foreign = new Set(extra.flatMap((g) => g.animations));
   const out = {};
   names.forEach((n, i) => {
     let skeleton = null;
@@ -57,10 +58,10 @@ export async function loadPlayers({ far = false, clips: more = [], models: swap 
     });
     out[n] = models[i].scene;
   });
-  return { models: out, clips, rig: describe(lib.scene, clips) };
+  return { models: out, clips, rig: describe(lib.scene, clips, foreign) };
 }
 
-function describe(scene, clips) {
+function describe(scene, clips, foreign) {
   const bones = [];
   scene.traverse((o) => o !== scene && bones.push(o.name));
   const index = Object.fromEntries(bones.map((b, i) => [b, i]));
@@ -68,8 +69,11 @@ function describe(scene, clips) {
   const packed = {};
   for (const [name, a] of Object.entries(clips)) {
     // every clip is sampled onto one even grid
-    const n = Math.max(2, Math.min(Math.round(a.duration * 60), Math.max(...a.tracks.map((t) => t.times.length - 1))) + 1);
-    const fps = (n - 1) / a.duration;
+    const duration = a.duration || 1; // a single pose has no length of its own
+    const keys = Math.max(foreign.has(a) ? Math.round(duration * 30) : 0, ...a.tracks.map((t) => t.times.length - 1));
+    const n = Math.max(2, Math.min(Math.round(duration * 60), keys)) + 1;
+    const fps = (n - 1) / duration;
+    const turned = new Set();
     const rot = new Float32Array(n * bones.length * 4);
     for (let i = 3; i < rot.length; i += 4) rot[i] = 1;
     const pos = new Float32Array(n * 6);
@@ -77,6 +81,7 @@ function describe(scene, clips) {
     for (const t of a.tracks) {
       const [bone, what] = t.name.split(".");
       if (index[bone] === undefined || (what !== "quaternion" && (what !== "position" || (bone !== "pelvis" && bone !== "socket_ball")))) continue;
+      if (what === "quaternion") turned.add(bone);
       const size = what === "quaternion" ? 4 : 3;
       const stride = size === 4 ? bones.length * 4 : 6;
       const off = size === 4 ? index[bone] * 4 : bone === "pelvis" ? 0 : 3;
@@ -88,10 +93,24 @@ function describe(scene, clips) {
         dst.set(v, f * stride + off);
       }
     }
-    const c = (packed[name] = { speed: 0, loop: false, ...a.userData, name, n, fps, duration: a.duration, rot, pos });
+    for (const s of ["l", "r"]) if (!turned.has(`pad_${s}`)) liftPad(scene, index, rot, n, s);
+    const c = (packed[name] = { speed: 0, loop: false, ...a.userData, name, n, fps, duration, rot, pos });
     if (c.root_motion) c.travel = extractTravel(c);
   }
-  return { bones, index, clips: packed };
+  return { bones, index, rest, clips: packed };
+}
+
+// Clips made elsewhere may leave the pads alone: give each 45% of the arm's lift.
+function liftPad(scene, index, rot, n, s) {
+  const d0 = scene.getObjectByName(`lowerarm_${s}`).position.clone().normalize();
+  const d = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const still = new THREE.Quaternion();
+  const S = Object.keys(index).length * 4;
+  for (let f = 0; f < n; f++) {
+    d.copy(d0).applyQuaternion(q.fromArray(rot, f * S + index[`upperarm_${s}`] * 4));
+    q.setFromUnitVectors(d0, d).slerp(still, 0.55).toArray(rot, f * S + index[`pad_${s}`] * 4);
+  }
 }
 
 // Takes the net travel out of the pelvis track so the game can move the
@@ -129,7 +148,20 @@ function extractTravel({ n, pos }) {
 // colour goes into vertex colours. Geometry is shared per build and kit.
 const dressed = new Map();
 
-const finish = (m) => (["skin", "eyes", "brows"].includes(m.name) && m.map ? m.name : m.clearcoat ? "shell" : "cloth");
+const finish = (m) => (m.clearcoat ? "shell" : "cloth");
+const slots = new Set([...Object.keys(SLOTS), "pants_trim2", "gloves", "cleats", "hardware", "tape", "sole", "metal", "skin"]);
+
+// Only meshes alike in maps and attributes can be merged. Others, such as a
+// model made elsewhere with its own textures, keep their own material.
+const batch = (o, first) => {
+  const m = o.material;
+  const kind = finish(m);
+  if (!(kind in first) || !slots.has(m.name) || m.transparent || !o.geometry.index) return null;
+  const attrs = Object.entries(o.geometry.attributes).filter(([k]) => k !== "color").sort(([a], [b]) => (a < b ? -1 : 1));
+  const key = [o.parent.uuid, m.map?.uuid, m.normalMap?.uuid, m.roughnessMap?.uuid, ...attrs.map(([k, a]) => `${k}${a.array.constructor.name}${a.normalized}${a.itemSize}`)].join();
+  first[kind] ??= key;
+  return first[kind] === key ? kind : null;
+};
 
 function slotColor(m, kit) {
   if (!kit || !m.userData.recolor || !SLOTS[m.name]) return m.color;
@@ -171,12 +203,23 @@ export function createPlayer(lib, build, kit) {
   const tilt = new THREE.Group();
   // glTF +Y up and +Z forward become world +Z up and +X forward
   tilt.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
-  const { scale = 1, splay = 0 } = model.children[0].userData;
+  let info = model.children[0].userData;
+  model.traverse((o) => {
+    if (info.scale === undefined && o.userData.scale !== undefined) info = o.userData;
+  });
+  const { scale = 1, splay = 0 } = info;
   tilt.scale.setScalar(scale);
   tilt.add(model);
   root.add(tilt);
   const groups = {};
-  model.traverse((o) => o.isSkinnedMesh && (groups[finish(o.material)] ??= []).push(o));
+  const first = { cloth: undefined, shell: undefined };
+  const own = [];
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const g = batch(o, first);
+    if (g) (groups[g] ??= []).push(o);
+    else if (o.material.userData.recolor && SLOTS[o.material.name]) own.push({ mesh: o, source: o.material });
+  });
   const worn = [];
   for (const kind of ["cloth", "shell"]) {
     if (!groups[kind]) continue;
@@ -187,6 +230,10 @@ export function createPlayer(lib, build, kit) {
     worn.push({ kind, mesh, source });
   }
   const dress = (u) => {
+    for (const { mesh, source } of own) {
+      mesh.material = source.clone();
+      mesh.material.color.copy(slotColor(source, u));
+    }
     for (const { kind, mesh, source } of worn) {
       const key = `${build}|${kind}|${JSON.stringify(u || {})}`;
       if (!dressed.has(key)) dressed.set(key, merged(source, u));
@@ -195,5 +242,13 @@ export function createPlayer(lib, build, kit) {
   };
   dress(kit);
   const bones = lib.rig.bones.map((b) => model.getObjectByName(b));
+  // a model without the ball socket gets one at the shared offset
+  const si = lib.rig.index.socket_ball;
+  if (!bones[si]) {
+    bones[si] = new THREE.Object3D();
+    bones[si].name = "socket_ball";
+    bones[si].position.fromArray(lib.rig.rest, 3);
+    bones[lib.rig.index.hand_r].add(bones[si]);
+  }
   return { root, model, bones, scale, splay, dress, socket: bones[lib.rig.index.socket_ball] };
 }

@@ -16,10 +16,10 @@ ATHLETE = {"macrodetails/universal-male-young-maxmuscle-averageweight": 1.0,
            "macrodetails/proportions/male-young-maxmuscle-averageweight-idealproportions": 1.0,
            "arms/{s}-upperarm-muscle-incr": 0.8, "arms/{s}-lowerarm-muscle-incr": 0.7,
            "legs/{s}-lowerleg-muscle-incr": 0.8, "legs/{s}-upperleg-muscle-incr": 0.6,
-           "hands/{s}-hand-fingers-distance-decr": 0.6}
+           "hands/{s}-hand-fingers-distance-decr": 1.0}
 
-LEG_W = [0.037, 0.045, 0.060, 0.064, 0.062, 0.076, 0.092, 0.100]
-LEG_D = [0.046, 0.052, 0.066, 0.070, 0.070, 0.084, 0.100, 0.108]
+LEG_W = [0.033, 0.039, 0.054, 0.065, 0.059, 0.076, 0.092, 0.100]
+LEG_D = [0.042, 0.047, 0.061, 0.073, 0.066, 0.084, 0.100, 0.108]
 
 
 def legs(k):
@@ -58,16 +58,16 @@ BUILDS = {
                  "arms/{s}-upperarm-muscle-incr": 1.0, "arms/{s}-upperarm-fat-incr": 0.6,
                  "arms/{s}-lowerarm-muscle-incr": 1.0, "arms/{s}-lowerarm-fat-incr": 0.7,
                  "hands/measure-wrist-circ-incr": 0.8, "hands/{s}-hand-fingers-diameter-incr": 0.8,
-                 "hands/{s}-hand-fingers-distance-decr": 0.5,
+                 "hands/{s}-hand-fingers-distance-decr": 1.0,
                  "legs/{s}-lowerleg-muscle-incr": 0.8, "legs/{s}-upperleg-muscle-incr": 0.6,
                  "neck/measure-neck-circ-incr": 1.0, "neck/neck-double-incr": 0.5, "neck/neck-scale-horiz-incr": 0.4,
                  **face("caucasian"), "head/head-fat-incr": 0.6, "head/head-rectangular": 0.4, "chin/chin-width-incr": 0.8,
                  "cheek/{s}-cheek-volume-incr": 0.6, "nose/nose-volume-incr": 0.5, "nose/nose-hump-incr": 0.4},
         form=dict(torso=([0.222, 0.220, 0.220, 0.222, 0.224, 0.228], [0.160, 0.180, 0.200, 0.206, 0.204, 0.200],
                          [-0.125, -0.135, -0.128, -0.128, -0.136, -0.150]),
-                  square=0.07, leg=legs([1.22, 1.28, 1.30, 1.32, 1.32, 1.32, 1.30, 1.28]),
+                  square=0.07, leg=legs([1.30, 1.36, 1.36, 1.34, 1.34, 1.32, 1.30, 1.28]),
                   arm=[1.15, 1.2, 1.2, 1.12, 1.18, 1.2, 1.12]),
         bulk=(0.022, 0.014), brow="eyebrow010", beard=0.8, seed=5,
         heavy=True, splay=0.13, pad=1.12, mask="line", sleeves={"l": 0.0, "r": 0.0}, gloves=["l", "r"],
-        dress=["spats", "hightop", "tape_r", "tape_l"], cleat="#1c1c1e", glove="#1c1c1e"),
+        dress=["spats", "tape_r", "tape_l"], cleat="#1c1c1e", glove="#1c1c1e"),
 }

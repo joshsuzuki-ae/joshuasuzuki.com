@@ -22,7 +22,7 @@ GROUPS = [("jersey", "trim", "trim2"), ("pants", "pants_trim"), ("socks", "socks
           ("helmet", "helmet_stripe", "helmet_stripe2")]
 ROUGH = {"jersey": 0.74, "trim": 0.72, "trim2": 0.7, "pants": 0.5, "pants_trim": 0.5, "belt": 0.7, "socks": 0.88,
          "socks_low": 0.88, "sleeves": 0.6, "gloves": 0.55, "tape": 0.85, "helmet": 0.26, "helmet_stripe": 0.3,
-         "helmet_stripe2": 0.3, "facemask": 0.38, "hardware": 0.55, "cleats": 0.4, "sole": 0.55, "metal": 0.35}
+         "helmet_stripe2": 0.3, "facemask": 0.38, "hardware": 0.55, "cleats": 0.55, "sole": 0.55, "metal": 0.35}
 ANK = rig.j("foot_l")
 
 
@@ -125,21 +125,89 @@ def reduce(parts, ratios, err, default=1.0, cuts=None, far=False):
     return out
 
 
+def thin_borders(P, faces, tol):
+    """Thins vertices along the shared border of two zones, collapsing each
+    the same way on both sides. faces: list of face arrays over welded P.
+    Returns where each welded vertex goes."""
+    owner = {}
+    nb = {}
+    for z, F in enumerate(faces):
+        for f in F.tolist():
+            for i in range(3):
+                a, b = f[i], f[(i + 1) % 3]
+                owner.setdefault(a, set()).add(z)
+                nb.setdefault((min(a, b), max(a, b)), set()).add(z)
+    link = {}
+    for (a, b), zs in nb.items():
+        if len(zs) == 2:
+            link.setdefault(a, set()).add(b)
+            link.setdefault(b, set()).add(a)
+    moved = np.arange(len(P))
+    drift = {}
+    for v in sorted(link, key=lambda v: min(np.linalg.norm(P[v] - P[u]) for u in link[v])):
+        if len(link[v]) != 2 or len(owner[v]) != 2 or v in drift:
+            continue
+        a, b = link[v]
+        if owner[a] != owner[v] or owner[b] != owner[v] or b in link[a]:
+            continue
+        d = P[b] - P[a]
+        L = np.linalg.norm(d)
+        off = np.linalg.norm(np.cross(d, P[v] - P[a])) / max(L, 1e-9)
+        if off > tol * 0.4 or L > tol * 12:
+            continue
+        u, o = (a, b) if np.linalg.norm(P[v] - P[a]) < np.linalg.norm(P[v] - P[b]) else (b, a)
+        moved[v] = u
+        for k in (u, o):
+            link[k].discard(v)
+            link[k].add(o if k == u else u)
+            drift[k] = max(drift.get(k, 0), off)
+    return moved
+
+
 def lighter(parts, ratio, err, drop=()):
     """Reduced index lists over the same vertices. Borders between zones of
-    one surface stay locked so no cracks open."""
+    one surface are thinned together, then locked so no cracks open."""
     count = {}
+    key = lambda m: list(map(tuple, np.round(m.V, 4).tolist()))
     for m in parts.values():
-        for k in set(map(tuple, np.round(m.V, 4).tolist())):
+        for k in set(key(m)):
             count[k] = count.get(k, 0) + 1
     names = [s for s in parts if s not in drop]
     jobs = []
+    for g in grouped({s: parts[s] for s in names}):
+        if len(g) < 2:
+            continue
+        ids, P = {}, []
+        welded = []
+        for s in g:
+            w = []
+            for k, p in zip(key(parts[s]), parts[s].V):
+                if k not in ids:
+                    ids[k] = len(P)
+                    P.append(p)
+                w.append(ids[k])
+            welded.append(np.array(w))
+        moved = thin_borders(np.array(P), [w[parts[s].F] for w, s in zip(welded, g)], err)
+        for s, w in zip(g, welded):
+            m = parts[s]
+            G = moved[w[m.F]]
+            F = m.F.copy()
+            # keep each corner's own texture coordinates where it stays put
+            for f, c in zip(*np.nonzero(G != w[m.F])):
+                same = w[m.F[f]] == G[f, c]
+                F[f, c] = m.F[f][same][0] if same.any() else np.argmin(((m.A.get("UV", m.V) - m.A.get("UV", m.V)[m.F[f, c]]) ** 2).sum(1) + (w != G[f, c]) * 1e9)
+            F = F[(G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 0] != G[:, 2])]
+            lock = np.array([count[k] > 1 for k in key(m)])
+            jobs.append((s, (Mesh(m.V, F, m.A), ratio, err, ["ErrorAbsolute"], lock)))
+    done = {s for s, _ in jobs}
     for s in names:
+        if s in done:
+            continue
         m = parts[s]
-        lock = np.array([count[k] > 1 for k in map(tuple, np.round(m.V, 4).tolist())])
-        jobs.append((m, ratio, err, ["ErrorAbsolute"], lock))
+        lock = np.array([count[k] > 1 for k in key(m)])
+        jobs.append((s, (m, ratio, err, ["ErrorAbsolute"], lock)))
     out = {s: np.zeros((0, 3), int) for s in parts}
-    for s, F in zip(names, simplify(jobs)):
+    for (s, _), F in zip(jobs, simplify([j for _, j in jobs])):
         out[s] = F if len(F) else parts[s].F
     return out
 
@@ -323,11 +391,12 @@ def detail(slot, P, N, B):
         # grass and turf scuffing on knees and thighs
         dirt = ss(0.15, 0.6, fbm(P * 14, 4, 51) * 1.8) * pads * 0.5
         h = 0.7 * f - 0.0012 * sm + 0.00007 * weave + 0.0005 * cr
-        shade = 0.97 + 0.13 * np.clip(f / 0.005, -1, 0.3) - 0.16 * sm + 0.025 * n1 + 0.02 * cr - 0.12 * dirt + 0.012 * weave
+        edge = np.maximum.reduce([np.exp(-((cloth.pad_r(u, v, p) - 1.08) / 0.12) ** 2) for p in cloth.LEG_PADS])
+        shade = 0.97 - 0.07 * edge + 0.13 * np.clip(f / 0.005, -1, 0.3) - 0.16 * sm + 0.025 * n1 + 0.02 * cr - 0.12 * dirt + 0.012 * weave
         ro = 0.08 * n1 + 0.1 * (f > 0.002) + 0.25 * dirt
     elif slot in ("socks", "socks_low"):
-        u, v = cloth.leg_uv(P)
-        rib = np.sin(u / cloth.CL * 2 * np.pi * 56)
+        Q = shape.mirror(P) - shape.shin_c(y)
+        rib = np.sin(np.arctan2(Q[:, 0], Q[:, 2]) * 56)
         bunch = ridge(y * 130 + n1 * 8) ** 2 * np.exp(-((y - 0.2) / 0.05) ** 2)
         h = 0.0004 * rib - 0.0015 * bunch
         shade = 0.95 + 0.04 * rib - 0.1 * bunch
@@ -340,7 +409,7 @@ def detail(slot, P, N, B):
     elif slot == "tape":
         wrap = (np.sin((x - y + z * 0.5) * 2 * np.pi / 0.018 + n1 * 2) + 1) / 2
         towelm = (y > 0.7) & (y < 1.15) & (ax < 0.3)
-        wrapm = ~towelm & (y < 1.5)
+        wrapm = (~towelm & (y < 1.5)).astype(float)
         h = np.where(towelm, 0.0004 * fine + 0.002 * np.sin((x + z) * 160 + n1 * 3), 0.0006 * wrap ** 3 * wrapm + 0.0001 * fine)
         shade = 0.95 + 0.03 * fine - 0.08 * (1 - wrap) ** 4 * wrapm
     elif slot == "gloves":
@@ -360,8 +429,8 @@ def detail(slot, P, N, B):
         overlay = np.clip(ss(0.8, 0.82, lz) + (1 - ss(0.22 + y * 2, 0.24 + y * 2, lz)), 0, 1)
         k = knit(z, y, 0.005)
         h = 0.0015 * lace + 0.0008 * overlay + 0.0002 * k * (1 - overlay) + 0.0008 * seam(y - 0.045, 0.004) * ss(0.2, 0.3, lz)
-        shade = 1 - 0.25 * overlay - 0.25 * top * (1 - lace) - 0.08 * (1 - k) * (1 - overlay)
-        ro = -0.1 * overlay + 0.25 * top + 0.2 * (1 - overlay)
+        shade = 1 - 0.12 * overlay - 0.25 * top * (1 - lace) - 0.08 * (1 - k) * (1 - overlay)
+        ro = -0.05 * overlay + 0.25 * top + 0.2 * (1 - overlay)
     elif slot.startswith("helmet"):
         q = P - gear.HC
         a, b = gear.channel(q)

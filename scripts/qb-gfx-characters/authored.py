@@ -270,7 +270,7 @@ def stance_ol():
         add(sp, "foot_l", vec(0.03 * dig, 0.06 * dig, -0.04 * dig))
         add(sp, "heel_r", 6 * w(2))
     c = alive(STANCE_OL, 3.0, change)
-    c.meta["fitted"] = True
+    c.meta.update(fitted=True, contact={"l": [0.24, 0.12], "r": [0, 1]})
     return c
 
 

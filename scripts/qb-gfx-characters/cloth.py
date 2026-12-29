@@ -184,7 +184,8 @@ CL = TAU * RL
 
 def leg_uv(P):
     Q = mirror(P) - leg_c(P[:, 1])
-    return np.arctan2(Q[:, 0], Q[:, 2] - 0.02) * RL, P[:, 1]
+    drop = np.interp(P[:, 1], [0.45, 0.58, 0.8], [-0.035, -0.02, 0.0])
+    return np.arctan2(Q[:, 0], Q[:, 2] - 0.02 - drop) * RL, P[:, 1]
 
 
 LEG_PADS = ((0.30, KNEE[1] + 0.205, 0.85, 0.115), (0.10, KNEE[1] + 0.0, 1.05, 0.07), (2.0, 0.99, 0.62, 0.065))
@@ -229,17 +230,18 @@ def pants_folds(hem, waist, seed):
             m = P[:, 0] * sg >= 0
             out[m] = sides[k](u[m], v[m], minw)
         stiff = np.maximum.reduce([1 - ss(0.7, 1.05, pad_r(u, v, p)) for p in LEG_PADS])
-        return out * (1 - 0.85 * stiff) * (1 - ss(waist - 0.06, waist - 0.01, P[:, 1]))
+        return out * (1 - 0.85 * stiff) * ss(hem + 0.005, hem + 0.04, P[:, 1]) * (1 - ss(waist - 0.06, waist - 0.01, P[:, 1]))
     return field
 
 
 def pants_seams(P, hem, waist):
     u, v = leg_uv(P)
     line = lambda d, w=0.002: np.exp(-(d / w) ** 2)
-    seam = sum(line((pad_r(u, v, p) - 1.04) * 0.08) for p in LEG_PADS)
-    seam = seam + line(v - (hem + 0.022)) + line(u - (CL / 4 - 0.028)) * 0.8
-    seam = seam + line(u + CL / 4) * 0.9
-    c = line(np.abs(P[:, 0]), 0.0022) * ss(0.9, 0.95, v)
+    # pad pockets show as soft shading in the bake, with only a faint stitch
+    seam = 0.35 * sum(line((pad_r(u, v, p) - 1.04) * 0.08, 0.003) for p in LEG_PADS)
+    seam = seam + line(v - (hem + 0.022))
+    seam = seam + line(u + CL / 4) * 0.5
+    c = 0.5 * line(np.abs(P[:, 0]), 0.0022) * ss(0.9, 0.95, v)
     # fly
     fl = np.where(P[:, 2] > 0.05, line(np.where(v > waist - 0.12, P[:, 0] - 0.032, np.hypot(P[:, 0], v - waist + 0.12) - 0.032)) * (P[:, 0] > -0.001), 0)
     waistb = line(v - (waist - 0.04))

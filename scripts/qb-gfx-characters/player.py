@@ -1,5 +1,6 @@
 """Builds one dressed player as a dict of material slot -> skinned Mesh."""
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 import body as B
 import cloth
@@ -46,14 +47,58 @@ def arm_t(P):
     return lerp(t1, 1 + t2, k)
 
 
-def leg_axis(P):
-    """Offset of each point from its leg's centre line (hip-knee-ankle)."""
-    Q = P.copy()
-    Q[:, 0] = np.abs(Q[:, 0])
-    h, k, a = rig.j("thigh_l"), KNEE, rig.j("foot_l")
-    y = Q[:, 1]
-    c = np.stack([np.interp(y, [a[1], k[1], h[1]], [a[i], k[i], h[i]]) for i in range(3)], 1)
-    return Q - c, c
+def middle(Q):
+    """Centre of the trousers' left leg at each height, smoothed."""
+    M = shape.mirror(Q)
+    ys = np.arange(M[:, 1].min() + 0.005, M[:, 1].max(), 0.02)
+    c = []
+    for y in ys:
+        S = M[np.abs(M[:, 1] - y) < 0.015]
+        lo, hi = S.min(0), S.max(0)
+        c.append([(lo[0] + hi[0]) / 2 if y < 0.95 else 0.12, min((lo[2] + hi[2]) / 2 - 0.008, 0.0)])
+    c = np.array(c)
+    return ys, gaussian_filter1d(c, 3.0, axis=0, mode="nearest")
+
+
+def outside(V, mid):
+    ys, c = mid
+    M = shape.mirror(V)
+    return np.stack([M[:, 0] - np.interp(M[:, 1], ys, c[:, 0]), M[:, 2] - np.interp(M[:, 1], ys, c[:, 1])], 1)
+
+
+A_SIDE = np.cross(shape.UA, shape.UOUT)
+
+
+def upper_arm(V):
+    """Distance along the left upper arm, angle round it and the radial offset."""
+    R = shape.mirror(V) - SH
+    along = R @ shape.UA
+    R = R - along[:, None] * shape.UA
+    return along, np.arctan2(R @ A_SIDE, R @ shape.UOUT), R
+
+
+def round_cuffs(V, E, bd, edge):
+    """Moves each cuff onto a smooth ring and eases the sleeve above it."""
+    for sg in (1, -1):
+        ring = edge & (V[:, 0] * sg > 0)
+        if ring.sum() < 8:
+            continue
+        P = V[ring]
+        along, _, R = upper_arm(P)
+        mid = R.mean(0)
+        R = R - mid
+        a = np.arctan2(R @ A_SIDE, R @ shape.UOUT)
+        basis = lambda a: np.stack([np.ones_like(a)] + [f(k * a) for k in (1, 2, 3) for f in (np.sin, np.cos)], 1)
+        fit = lambda v: basis(a) @ np.linalg.lstsq(basis(a), v, rcond=None)[0]
+        goal = shape.flipx(P, SH + fit(along)[:, None] * shape.UA + mid + norm(R) * fit(np.linalg.norm(R, axis=1))[:, None])
+        d, i = cKDTree(P).query(V, k=6)
+        w = 1 / (d + 0.004) ** 2
+        move = ((goal - P)[i] * w[..., None]).sum(1) / w.sum(1, keepdims=True)
+        k = (1 - ss(0.0, 0.06, d[:, 0]))[:, None]
+        V = V + move * k
+        V[ring] = goal
+        V = lerp(V, laplace(V, E, 6, 0.5, fixed=bd, taubin=True), k * ~bd[:, None])
+    return V
 
 
 def smooth_border(m, n=8):
@@ -138,7 +183,7 @@ class Builder:
         self.b = B.base()
         self.Fc = self.b["F"][self.b["G"] == "helper-tights"]
         V = shape.reshape(V, self.W, self.Fc, cfg["form"])
-        self.V = B.curl_fingers(V, (18, 30, 20))
+        self.V = B.curl_fingers(V, (14, 24, 16))
         self.slots = {}
         a, b = gear.STRIPE
         self.cuts = {"helmet": [("helmet_stripe", band(lambda V: V[:, 0], -a, a)), ("helmet_stripe2", band(lambda V: V[:, 0], -b, b))]}
@@ -170,7 +215,7 @@ class Builder:
         m.A["t"] = arm_t(m.V)[:, None]
         m.A["arm"] = wsum(W, "upperarm", "lowerarm", "hand")[:, None]
         m = m.split(m.V[:, 1] - (self.waist + 0.010), keep=1)
-        cut = np.where(m.A["arm"][:, 0] > 0.3, self.sleeve - m.A["t"][:, 0], 1.0) * 0.28
+        cut = self.sleeve_field(m.A)
         m = m.split(cut, keep=1)
         m = m.split(self.neck_field(m.V), keep=1)
         m.V = smooth_border(m)
@@ -183,10 +228,23 @@ class Builder:
         t, arm = m.A["t"][:, 0], m.A["arm"][:, 0]
         bd = m.border()
         Q, soft = self.shape_pads(P, N, E, bd, t, arm, cfg["pad"])
+        Q = self.fit_cuffs(Q, E, bd, t, arm)
+        cuffv = bd & (self.sleeve_field(m.A) < 0.015) & (arm > 0.3)
+        Q = round_cuffs(Q, E, bd, cuffv)
         self.asrc = arm
         Qn = vnormals(Q, m.F)
         self.soft = soft
-        f = 0.65 * self.jfolds(Q, arm, 0.012) * soft
+        f = 0.65 * self.jfolds(Q, arm, 0.012) * soft * np.maximum(1 - arm, ss(0.0, 0.025, (self.sleeve - t) * 0.28))
+        if self.name == "lineman":
+            # follow the outermost line of the flank, flatter under the panel
+            ys = np.linspace(self.waist, SH[1] - 0.15, 8)
+            zs = []
+            for y in ys:
+                S = Q[(np.abs(Q[:, 1] - y) < 0.02) & (arm < 0.3)]
+                zs.append(S[np.abs(S[:, 0]) > np.abs(S[:, 0]).max() - 0.012, 2].mean())
+            k, c0 = np.polyfit(ys, zs, 1)
+            self.flank = lambda V: V[:, 2] - (k * V[:, 1] + c0)
+            f *= np.maximum(arm, 0.3 + 0.7 * ss(0.03, 0.07, np.abs(self.flank(Q))))
         Q = Q + Qn * (f * ~bd)[:, None]
         # shoulder-pad weights: the cap rides the pad bone
         W = m.A["W"].copy()
@@ -212,7 +270,9 @@ class Builder:
         # the ribbed collar stands a little proud of the cloth
         m.V = m.V + m.N() * (0.0025 * (1 - ss(0.012, 0.024, m.A["nd"][:, 0])))[:, None]
         self.jtree = m
-        rim = m.hem(0.010, 0.02, sel=lambda c: c[:, 1] > self.waist + 0.05)
+        rim = m.hem(0.010, 0.02, idx=edge)
+        back = lambda V: shape.flipx(V, np.tile(-shape.UA, (len(V), 1)))
+        rim = rim.hem(0.008, 0.015, idx=cuffv, fold=lambda V: (shape.flipx(V, norm(upper_arm(V)[2])), back(V)))
         collar = cKDTree(rimpts)
         end = self.sleeve * 0.28
         cuff = lambda V: end - arm_t(V) * 0.28
@@ -220,12 +280,42 @@ class Builder:
         rules = [("trim", [lambda V: 0.015 - collar.query(V)[0]])]
         if self.name == "lineman":
             # a panel down each flank from the armpit to the belt
-            flank = lambda V: V[:, 2] - 0.03 + 0.06 * (V[:, 1] - 1.2)
-            gate = [lambda V: np.abs(V[:, 0]) - 0.14, lambda V: SH[1] - 0.17 - V[:, 1]]
-            rules += [("trim", band(flank, -0.022, 0.022) + gate), ("trim2", band(flank, -0.034, 0.034) + gate)]
+            flank = self.flank
+            gate = [lambda V: SH[1] - 0.17 - V[:, 1], lambda V: np.abs(V[:, 0]) - 0.12]
+            rules += [("trim", band(flank, -0.022, 0.022) + gate), ("trim2", band(flank, -0.033, 0.033) + gate)]
         else:
             rules += [("trim", band(cuff, 0.046, 0.070) + [onarm]), ("trim2", band(cuff, 0.032, 0.046) + [onarm])]
         self.zones(rim, "jersey", rules)
+
+    def fit_cuffs(self, Q, E, bd, t, arm):
+        """Keeps each sleeve outside the arm it covers and draws it snug near the cuff."""
+        K = shape.mirror(self.V[:13380])
+        tk, ck = shape.arm_frame(K)
+        sel = (self.V[:13380, 0] > 0) & (wsum(self.W[:13380], "upperarm", "lowerarm") > 0.6) & (np.abs(tk - self.sleeve) < 0.2)
+        sel &= np.linalg.norm(K - ck, axis=1) < 0.19
+        K, tk, ck = K[sel], tk[sel], ck[sel]
+        side = A_SIDE
+        polar = lambda r: (np.arctan2(r @ side, r @ shape.UOUT), np.linalg.norm(r, axis=1))
+        ka, kr = polar(K - ck)
+        M = shape.mirror(Q)
+        tq, cq = shape.arm_frame(Q)
+        R = M - cq
+        qa, qr = polar(R)
+        k = ss(0.3, 0.6, arm) * ss(self.sleeve - 0.2, self.sleeve - 0.06, tq)
+        i = np.where(k > 0)[0]
+        da = np.abs((qa[i, None] - ka[None] + np.pi) % (2 * np.pi) - np.pi)
+        near = (da < 0.35) & (np.abs(tk[None] - np.minimum(tq[i, None], self.sleeve)) < 0.06)
+        best = np.where(near, kr[None], 0).max(1)
+        want = best + 0.006
+        d = np.clip(want - qr[i], -0.012, 0.02) * (best > 0) * k[i]
+        D = np.zeros(len(Q))
+        D[i] = d
+        D = laplace(D, E, 10, 0.6)
+        return Q + shape.flipx(Q, norm(R) * D[:, None])
+
+    def sleeve_field(self, A):
+        """Distance left before the sleeve hem; continuous so the edge is clean."""
+        return np.maximum((self.sleeve - A["t"][:, 0]) * 0.28, (0.3 - A["arm"][:, 0]) * 0.1)
 
     def neck_field(self, P):
         dx = P[:, 0]
@@ -351,7 +441,13 @@ class Builder:
         thick = laplace(thick * (1 - 0.7 * ss(waist - 0.06, waist, y)), E, 3)
         thick = thick * (ss(hem_y, hem_y + 0.03, y) * 0.8 + 0.2) + 0.004 * ss(hem_y + 0.06, hem_y, y)
         Q = relax_out(P + N * thick[:, None], P + N * (thick * 0.6)[:, None], N, E, bd, 6)
+        # displacement stays even where the cut hem left crowded vertices
+        D = laplace(Q - P, E, 12, 0.6)
+        Q = P + lerp(D, Q - P, ss(hem_y + 0.04, hem_y + 0.10, y)[:, None])
         Q = Q + N * (0.7 * self.pfolds(Q, 0.012) * ~bd)[:, None]
+        # cloth spans the cleft of the seat
+        seat = (np.exp(-(Q[:, 0] / 0.07) ** 2) * ss(0.9, 0.96, y) * ss(0.0, -0.05, Q[:, 2]))[:, None]
+        Q = lerp(Q, relax_out(laplace(Q, E, 40, 0.7, fixed=bd), Q - N * 0.002, N, E, bd, 10), seat)
         Q = shape.soften_inner(Q, m.A["W"])
         m.V = Q
         # blend the inner thighs so heavy legs do not tear at the crotch
@@ -360,9 +456,12 @@ class Builder:
         m.A["W"] = lerp(W, laplace(W, E, 40, 0.7), inner[:, None])
         self.ptree = Mesh(Q, np.zeros((0, 3)), {"W": m.A["W"]})
         self.pants_mesh = Q
-        m = m.hem(0.008, 0.012, sel=lambda c: c[:, 1] < 0.7)
-        side = lambda V: leg_axis(V)[0][:, 2] + 0.005
-        self.zones(m, "pants", [("pants_trim", band(side, -0.017, 0.017) + [lambda V: leg_axis(V)[0][:, 0]])])
+        m = m.hem(0.011, 0.012, sel=lambda c: c[:, 1] < 0.7, fold=lambda V: (
+            norm((V - shape.flipx(V, shape.shin_c(V[:, 1]))) * [1, 0, 1]), np.tile([0, 1.0, 0], (len(V), 1))))
+        # the stripe runs down the middle of each leg's outside
+        self.mid = middle(Q)
+        side = lambda V: outside(V, self.mid)[:, 1]
+        self.zones(m, "pants", [("pants_trim", band(side, -0.017, 0.017) + [lambda V: outside(V, self.mid)[:, 0] - 0.02])])
         src = Mesh(np.concatenate([self.jtree.V, Q]), np.zeros((0, 3)))
         belt = self.transfer(rings(src, waist - 0.006, waist + 0.026, 0.005, 56), [self.ptree])
         self.add("belt", belt.hem(0.012, 0.006))
@@ -422,17 +521,18 @@ class Builder:
             self.add("tape", wm.split((norm(wm.V - c) @ up) * 0.04 - 0.024, keep=1).hem(0.003, 0.002))
         self.cover = cover
         # socks
-        top = self.hemy + 0.05
+        top = self.hemy + 0.035
         sock = self.limb(base, lambda M: np.minimum(top - M.V[:, 1], M.V[:, 1] - 0.075), 0.002, hem=0)
         # tuck the sock under the trouser hem and into the cleat
-        off, _ = leg_axis(sock.V)
-        off[:, 0] *= np.sign(sock.V[:, 0])
-        pinch = 0.3 * ss(0.15, 0.09, sock.V[:, 1]) + 0.16 * ss(self.hemy - 0.015, self.hemy + 0.02, sock.V[:, 1])
-        sock.V[:, [0, 2]] -= off[:, [0, 2]] * pinch[:, None]
+        off = shape.mirror(sock.V) - shape.shin_c(sock.V[:, 1])
+        y = sock.V[:, 1]
+        pinch = 0.2 * ss(0.14, 0.08, y) + 0.2 * ss(self.hemy - 0.045, self.hemy + 0.005, y)
+        sock.V[:, [0, 2]] -= shape.flipx(sock.V, off)[:, [0, 2]] * pinch[:, None]
+        whole = sock.copy()
         y1 = 0.27
         self.zones(sock, "socks", [("socks_low", [lambda V: y1 - V[:, 1]])])
         if "spats" in d:
-            self.limb(base, lambda M: np.minimum(0.20 - M.V[:, 1], M.V[:, 1] - 0.10), 0.006, "tape")
+            self.limb(whole, lambda M: np.minimum(0.22 - M.V[:, 1], M.V[:, 1] - 0.11), 0.002, "tape", 0)
 
     # ------------------------------------------------------------ skin
     def skin(self):
@@ -457,7 +557,8 @@ class Builder:
         # draw covered skin inward so it cannot poke through cloth
         for s, sg in (("l", 1), ("r", -1)):
             inn = (P[:, 0] * sg > 0) & (arm > 0.5)
-            V[:13380][inn] -= (self.N[:13380] * (0.012 * (1 - ss(self.cover[s] - 0.05, self.cover[s] + 0.0, t)))[:, None])[inn]
+            under = (0.03, self.cover[s] + 0.02) if self.heavy else (0.014, self.cover[s])
+            V[:13380][inn] -= (self.N[:13380] * (under[0] * (1 - ss(self.cover[s] - 0.05, under[1], t)))[:, None])[inn]
         V[:13380][head] -= (self.N[:13380] * (0.02 * ss(-0.004, 0.02, self.neck_field(P)) * (1 - ss(0.6, 0.9, wsum(W[:13380], "head"))))[:, None])[head]
         fm = keep[self.Fb].all(1)
         self.add("skin", uv_split(V, self.b["T"], self.Fb[fm], self.FTb[fm], W, N=self.N))
@@ -477,20 +578,17 @@ class Builder:
         self.add("brows", rigid(self.proxy(f"eyebrows/{b}/{b}.mhclo"), "head"))
 
     def feet(self):
-        hi = "hightop" in self.cfg["dress"]
         an = rig.j("foot_l")
         for s, sg in (("l", 1), ("r", -1)):
-            up, so = gear.cleat(an[0] + 0.006, an[2] - 0.075, an[2] + (0.225 if hi else 0.215), hi, 1.15 if hi else 1.05)
+            up, so = gear.cleat(an[0] + 0.006, an[2] - 0.075, an[2] + (0.225 if self.heavy else 0.215), 1.15 if self.heavy else 1.05)
             for slot, m in (("cleats", up), ("sole", so)):
                 if sg < 0:
                     m.V[:, 0] *= -1
                     m.flip()
                 W = np.zeros((len(m.V), NB))
                 tb = ss(rig.j("ball_l")[2] - 0.03, rig.j("ball_l")[2] + 0.03, m.V[:, 2])
-                ca = ss(0.10, 0.15, m.V[:, 1]) * 0.5 if hi else 0 * tb
                 W[:, BI[f"ball_{s}"]] = tb
-                W[:, BI[f"calf_{s}"]] = ca
-                W[:, BI[f"foot_{s}"]] = 1 - tb - ca
+                W[:, BI[f"foot_{s}"]] = 1 - tb
                 m.A["W"] = W
                 self.add(slot, m)
 

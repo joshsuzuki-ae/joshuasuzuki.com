@@ -2,7 +2,7 @@
 // Query: cam, clip (a clip name, "pair", "lineup" or "crowd"), build, team, kick,
 // side and dist (camera angle round the player and distance), z (camera
 // height), pose (three clips for the lineup), bare (no
-// controls), manual (frames advance only through window.demo.step()), anims.
+// controls), manual (frames advance only through window.demo.step()), anims, model.
 import * as THREE from "../../js/gameday/vendor/three.module.min.js";
 import { TEAMS, TEAM_KEYS, resolveTheme } from "../../js/render/teams.js";
 import { OrbitControls } from "./vendor/three-addons.min.js";
@@ -18,7 +18,9 @@ if (q.has("bare")) document.body.classList.add("bare");
 
 const stage = createStage($("view"));
 // `anims` adds clips from another glb on this site.
-const lib = await loadPlayers({ far: true, clips: q.getAll("anims") });
+// `model=<build>:<url>` swaps in another model for that build.
+const models = Object.fromEntries(q.getAll("model").filter((v) => v.includes(":")).map((v) => [v.slice(0, v.indexOf(":")), v.slice(v.indexOf(":") + 1)]));
+const lib = await loadPlayers({ far: true, clips: q.getAll("anims"), models });
 const clips = lib.rig.clips;
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 1700);
 const controls = new OrbitControls(camera, $("view"));
@@ -101,7 +103,9 @@ function start() {
       a.phase = (i * 0.37) % 1;
     }
   } else {
-    add("solo", $("build").value, us).place(X, LOS, -UP).play(mode, { rootMotion: false });
+    const a = add("solo", $("build").value, us).place(X, LOS, -UP);
+    a.play(mode, { rootMotion: false });
+    if (clips[mode].speed || clips[mode].root_motion) a.lockFeet = false; // it runs on the spot
   }
   controls.target.set(0, 0, 0);
   move(0);
@@ -176,7 +180,7 @@ function carry(dt) {
 // Camera shots for the play, each from a fixed direction in field radians.
 const SHOTS = [
   { until: 3.15, who: "ol", angle: 3.45, dist: 5.4 },
-  { until: 4.35, who: "qb", angle: -0.05, dist: 4.8 },
+  { until: 4.35, who: "qb", angle: 3.0, dist: 4.8 },
   { until: 5.6, who: "wr", angle: -2.35, dist: 5.2 },
   { until: 7.3, who: "wr", angle: 3.5, dist: 5.2 },
   { until: Infinity, who: "ol", angle: -0.45, dist: 5.4 },
@@ -200,7 +204,7 @@ function frame(jump) {
     if (cut) orbit = i < 0 ? a.facing + angle : SHOTS[i].angle;
     if (i >= 0) dist = SHOTS[i].dist;
     angle = orbit;
-    const on = a === cast.ol ? pair : a;
+    const on = a === cast.ol ? { x: (cast.ol.x + cast.dl.x) / 2, y: (cast.ol.y + cast.dl.y) / 2 } : a;
     focus.set(on.x, on.y, 1.05);
   } else if (pair) {
     focus.set(pair.x, pair.y, 0.95);

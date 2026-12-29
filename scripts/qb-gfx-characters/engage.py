@@ -11,7 +11,7 @@ from pose import key_pose, set_arm, helpers, BI
 from mlib import YARD, smoothstep as ss, lerp, norm
 
 FPS = 30
-GAP = 1.02  # metres between the two players' origins
+GAP = 1.06  # metres between the two players' origins
 N = 72  # frames in one exchange
 STRIDES = 5
 T = N / FPS
@@ -108,7 +108,7 @@ def body(role, speed, travel, off):
     tw = STRIKE[role]
     lean = -5 if speed and travel > 3 else 0
     fore = 3 if speed and travel < 0.1 else 0
-    pitch = (25 if rush else 23) + lean + fore + 3 * sgn * SHOVE
+    pitch = (24 if rush else 22) + lean + fore + 3 * sgn * SHOVE
     spec = dict(pos=vec(sgn * 0.05 * SWAY + 0.06, (0.83 if rush else 0.81) + 0.012 * bounce, -0.02 + sgn * 0.025 * SHOVE),
                 pitch=pitch, pelvis_share=0.5, yaw=sgn * 4 * SWAY,
                 roll=2 * legs, side=sgn * -4 * SWAY,
@@ -134,11 +134,14 @@ def strike(*beats, out=0.065, back=0.12):
 
 
 STRIKE = {
-    "block": {"l": strike((0.05, 0.14, 1.0), (0.42, 0.06, 0.8), (0.70, 0.12, 1.0)),
-              "r": strike((0.08, 0.10, 1.0), (0.55, 0.08, 1.0), (0.82, 0.04, 0.75))},
-    "rush": {"l": strike((0.24, 0.12, 1.0), (0.58, 0.05, 0.85), (0.86, 0.06, 1.0)),
+    "block": {"l": strike((0.05, 0.16, 1.0), (0.42, 0.08, 0.85), (0.70, 0.12, 1.0)),
+              "r": strike((0.08, 0.10, 1.0), (0.30, 0.0, 0.6), (0.55, 0.10, 1.0), (0.82, 0.06, 0.85))},
+    "rush": {"l": strike((0.24, 0.06, 1.0), (0.58, 0.05, 0.85), (0.86, 0.06, 1.0)),
              "r": strike((0.36, 0.12, 1.0), (0.68, 0.06, 0.9), (0.98, 0.07, 0.8))},
 }
+
+# Wind-ups that sit in the gaps between a rusher's strikes.
+CLUB = {"l": strike((0.44, 0.0, 1.0), out=0.07, back=0.08), "r": strike((0.17, 0.0, 1.0), out=0.08, back=0.09)}
 
 
 def fight(speed=0.0):
@@ -153,22 +156,25 @@ def fight(speed=0.0):
             k = STRIKE[me][s][:, None]
             wob = vec(0.025 * wave(3, 0.2 * sg), 0.03 * wave(4, 0.1 * sg + 0.3), 0.01 * wave(5, 0.4))
             # the blocker works inside on the chest, the rusher outside on the shoulders
-            tx, ty = (0.24, 0.27) if rush else (0.14, 0.20)
-            target = on_shared(chest_at(o, -sg * tx, ty + 0.04 * wave(2, 0.25 * sg), 0.24)) + wob
+            tx, ty = (0.27, 0.29) if rush else (0.15, 0.20)
+            target = on_shared(chest_at(o, -sg * tx, ty + 0.06 * wave(2, 0.25 * sg), 0.27)) + wob
             target = target - [0, 0.04, 0.05]
-            guard = chest_at(c, sg * (0.27 if rush else 0.24), 0.04 if rush else 0.06, 0.24) + wob
+            guard = chest_at(c, sg * (0.34 if rush else 0.22), 0.10 if rush else -0.02, 0.30) + wob
             wrist = lerp(guard, target, k)
             if rush:
-                # outside hand sweeps up and across on the way back
-                sw = (0.5 + 0.5 * peak(2, 0.5 if s == "l" else 0.22))[:, None]
-                wrist = wrist + sw * vec(sg * 0.05, 0.08, 0.02)
-                wrist[:, 0] += sg * 0.05 * np.sin(np.pi * np.clip(k[:, 0], 0, 1))
+                # the hand arcs outward on its way in
+                # and winds up high and wide once per exchange
+                mid = np.sin(np.pi * np.clip(k[:, 0], 0, 1))[:, None]
+                club = CLUB[s][:, None]
+                wrist = lerp(wrist + mid * vec(sg * 0.08, 0.06, 0.0), chest_at(c, sg * 0.40, 0.50, 0.22), club)
             else:
-                wrist[:, 1] -= 0.04 * np.sin(np.pi * np.clip(k[:, 0], 0, 1))
+                # the blocker chops up from the hips and resets low
+                mid = np.sin(np.pi * np.clip(k[:, 0], 0, 1))[:, None]
+                wrist = wrist + mid * vec(-sg * 0.02, 0.07 if s == "l" else -0.05, 0.02)
             ext = np.clip(k, 0, 1)
             fingers = lerp(vec(-sg * 0.1, 1, 0.5), vec(-sg * (0.5 if rush else 0.25), 1, 0.25), ext)
             palm = lerp(vec(-sg * 0.6, -0.2, 0.8), vec(-sg * (0.6 if rush else 0.3), -0.1, 1), ext)
-            pole = vec(sg * (0.75 if rush else 0.4), -1, -0.2)
+            pole = vec(sg * 0.8 + 0.6 * CLUB[s], -1 + 1.2 * CLUB[s], -0.2) if rush else vec(sg * 0.5, -1, -0.25)
             curl = lerp(10.0, 15.0 if rush else -18.0, ext[:, 0])
             arm(c, s, wrist, fingers, palm, pole, curl)
         helpers(c)

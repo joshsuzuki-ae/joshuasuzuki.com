@@ -4,7 +4,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d
 from mlib import norm, smoothstep as ss, lerp
-from mesh import grid, tube, spline, blob, outward, merge
+from mesh import Mesh, grid, tube, spline, blob, outward, merge
 
 # ---------------------------------------------------------------- helmet
 # Proportions follow a modern shell: a long low crown, flattened sides and
@@ -272,7 +272,7 @@ def cage(u, y, out=0.0):
 def facemask(style, coarse=False):
     r = (0.0050 if style == "line" else 0.0046) * (1.35 if coarse else 1)
     sides = 3 if coarse else 6
-    seg = (lambda n: max(4, n // 3)) if coarse else (lambda n: n)
+    seg = (lambda n: max(4, n // 3)) if coarse else (lambda n: max(6, round(n * 0.8)))
     bars, clips, screws = [], [], []
 
     def bar(pts, k=1.0):
@@ -373,32 +373,53 @@ def strap(pts, w, center, t=0.003):
 
 
 # ---------------------------------------------------------------- cleats
-def cleat(cx, z0, z1, high=False, width=1.0):
-    """A left cleat lofted along z from heel z0 to toe z1."""
+def capped(P, center, bulge=0.0):
+    """A lofted tube with both ends closed."""
+    m = grid(P, close_u=True)
+    nu, nv = P.shape[:2]
+    ring = np.arange(nu) * nv
+    nxt = np.roll(ring, -1)
+    n = len(m.V)
+    # grid quads run a -> b -> b+1, so the first cap takes b -> a
+    caps = np.concatenate([np.stack([nxt, ring, np.full(nu, n)], 1), np.stack([ring + nv - 1, nxt + nv - 1, np.full(nu, n + 1)], 1)])
+    ends = np.array([P[:, 0].mean(0), P[:, -1].mean(0)])
+    ends[:, 2] += [-bulge, bulge]
+    return outward(Mesh(np.concatenate([m.V, ends]), np.concatenate([m.F, caps])), center)
+
+
+def cleat(cx, z0, z1, width=1.0):
+    """A left cleat lofted along z from heel z0 to toe z1, light enough to use as built."""
     L = z1 - z0
-    t = 0.5 - 0.5 * np.cos(np.linspace(0.02, np.pi - 0.03, 22))
+    t = np.array([.005, .02, .05, .10, .18, .28, .38, .48, .58, .68, .78, .86, .92, .96, .985, .998])
     # half width, centre offset and upper height along the length
-    hw = np.interp(t, [0, .03, .08, .2, .4, .62, .72, .85, .94, .98, 1], [.001, .022, .034, .040, .042, .052, .053, .046, .034, .022, .001]) * width
+    hw = np.interp(t, [0, .1, .2, .4, .62, .72, .85, 1], [.036, .038, .040, .042, .052, .053, .050, .044]) * width
+    # rounded heel and toe
+    rnd = lambda d, r: np.sqrt(1 - (1 - np.clip(d / r, 0, 1)) ** 2)
+    hw = hw * np.maximum(0.3, rnd(t, 0.11) * rnd(1 - t, 0.17))
     off = np.interp(t, [0, .3, .6, 1], [0, 0, .004, -.004])
-    collar = 0.14 if high else 0.10
+    collar = 0.10
     ht = np.interp(t, [0, .04, .12, .25, .40, .55, .72, .88, .97, 1], [.05, collar * .93, collar, collar, .095, .075, .058, .048, .04, .034])
     sole = np.interp(t, [0, .1, .6, .9, 1], [.012, .02, .014, .012, .012])
     lift = 0.016 * ss(0.72, 1.0, t) + 0.004 * ss(0.08, 0, t)
-    ang = np.linspace(-np.pi / 2, 1.5 * np.pi, 14, endpoint=False)
+    ang = np.array([-0.4, 0, .2, .4, .6, .8, 1, 1.4]) * np.pi
     c, s = np.cos(ang)[:, None], np.sin(ang)[:, None]
     ex = np.sign(c) * np.abs(c) ** 0.75
     ey = np.sign(s) * np.abs(s) ** 0.9
     taper = 1 - 0.22 * np.maximum(s, 0)
     z = z0 + t * L
-    base_y = lift + 0.006
-    h = (ht - base_y) / 2 * (0.25 + 0.75 * ss(0, 0.03, t) * ss(1, 0.97, t))
-    X = cx + off + ex * hw * taper
-    Y = base_y + h + ey * h
+    zi = (z0 + z1) / 2 + (z - (z0 + z1) / 2) * 0.985
+    top = lift + sole + 0.004
+    base_y = top - 0.002
+    h = (ht + lift - base_y) * (0.6 + 0.4 * rnd(t, 0.04) * rnd(1 - t, 0.08))
+    # an open-bottomed upper whose skirt is tucked inside the sole
+    X = cx + off + np.where(s < -1e-6, np.sign(c) * 0.9, ex) * hw * taper
+    Y = base_y + np.where(s < -1e-6, -1.0, ey) * np.where(s < -1e-6, 0.007, h)
     Z = np.broadcast_to(z, X.shape)
-    P = np.stack([X, Y, Z], -1)
-    up = outward(grid(P, close_u=True), np.array([cx, 0.04, (z0 + z1) / 2]))
+    P = np.stack([X, Y, np.broadcast_to(zi, X.shape)], -1)
+    up = capped(P, np.array([cx, 0.03, (z0 + z1) / 2]), 0.002)
     # sole slab
-    sh = (sole + 0.004) / 2
-    S = np.stack([cx + off + ex * (hw * 1.01 + 0.0005 * (hw > 0.01)) * 1.02, lift + sh + np.sign(s) * np.abs(s) ** 0.5 * sh, (z0 + z1) / 2 + (Z - (z0 + z1) / 2) * 0.985], -1)
-    so = outward(grid(S, close_u=True), np.array([cx, 0.01, (z0 + z1) / 2]))
+    sw = np.array([0.94, 1.0, 1.0, 0.96, -0.96, -1.0, -1.0, -0.94])[:, None]
+    sy = np.array([0, 0.2, 0.8, 1, 1, 0.8, 0.2, 0])[:, None]
+    S = np.stack([cx + off + sw * hw * 1.04, lift + sy * (top - lift), Z], -1)
+    so = capped(S, np.array([cx, 0.01, (z0 + z1) / 2]), 0.003)
     return up, so

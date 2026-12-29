@@ -277,7 +277,7 @@ export class Animator {
 
   apply(pose) {
     const B = this.p.bones;
-    for (let b = 0; b < this.n; b++) B[b].quaternion.fromArray(pose.q, b * 4);
+    for (let b = 0; b < this.n; b++) B[b]?.quaternion.fromArray(pose.q, b * 4);
     B[this.lib.index.pelvis].position.fromArray(pose.t, 0);
     this.p.socket.position.fromArray(pose.t, 3);
     this.p.root.position.set(this.x, this.y, 0);

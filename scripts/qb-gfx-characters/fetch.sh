@@ -10,7 +10,7 @@ get() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
 if [ ! -d mpfb2 ]; then
   git clone -q https://github.com/makehumancommunity/mpfb2.git
-  git -C mpfb2 checkout -q c159e4632ce72a6c0c6ec9650987cf432608cc
+  git -C mpfb2 checkout -q 30c159e4632ce72a6c0c6ec9650987cf432608cc
 fi
 packs=https://files.makehumancommunity.org/asset_packs
 get "$packs/makehuman_system_assets/makehuman_system_assets_cc0.zip" system.zip

@@ -50,7 +50,7 @@ In full-detail models all slots except `skin`, `eyes` and `brows` share one atla
 
 ### Adding a model
 
-Skin to the same bones and bind pose, use these slot names where the kit should be recolored, and keep one material per slot. `loadPlayers({ models: { lineman: url } })` swaps one in. A slot named outside the list keeps its own colour.
+Skin to the same bones and bind pose, use these slot names where the kit should be recolored, and keep one material per slot. `loadPlayers({ models: { lineman: url } })` swaps one in. A slot named outside the list keeps its own colour, and primitives whose maps differ from the first kit material stay separate meshes. `?model=<build>:<url>` on the demo page previews it. A missing `socket_ball` is added at the shared offset.
 
 ## Clips
 
@@ -77,7 +77,7 @@ In `block_drive` the blocker gains ground and the rusher (`rush_give`) yields; `
 
 ### Adding clips
 
-Write a glb with the same skeleton and the extras above. `loadPlayers({ clips: [url] })` merges it over the library, and `qb/gfx/characters/index.html?anims=<url>&clip=<name>` previews a clip. Locomotion clips used in the blend tree should hold one stride with the left foot landing near the start of the cycle.
+Write a glb with the same skeleton and the extras above. `loadPlayers({ clips: [url] })` merges it over the library, and `qb/gfx/characters/index.html?anims=<url>&clip=<name>` previews a clip. Clips without `pad_*` tracks get pad motion derived from the arms. Locomotion clips used in the blend tree should hold one stride with the left foot landing near the start of the cycle.
 
 ## Licenses
 

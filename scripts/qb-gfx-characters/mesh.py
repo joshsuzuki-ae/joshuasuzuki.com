@@ -54,9 +54,11 @@ class Mesh:
         keys, w, P = self._pack()
         pos = s > 0
         side = pos[self.F].sum(1)
+        skip = np.zeros(len(self.F), bool)
         if where is not None:
+            skip = ~where & ((side == 1) | (side == 2))
             side = np.where(where, side, 0)
-        out = list(map(tuple, self.F[(side == 0) | (side == 3)]))
+        out = list(map(tuple, self.F[((side == 0) | (side == 3)) & ~skip]))
         new, cache = [], {}
 
         def mid(a, b):
@@ -73,6 +75,19 @@ class Mesh:
             a, b, d = tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]
             ab, ad = mid(a, b), mid(a, d)
             out += [(a, ab, ad), (ab, b, d), (ab, d, ad)]
+        # neighbours left whole take in any midpoint, so no cracks open
+        for tri in map(tuple, self.F[skip].tolist()):
+            todo = [tri]
+            while todo:
+                t = todo.pop()
+                for i in range(3):
+                    a, b, d = t[i], t[(i + 1) % 3], t[(i + 2) % 3]
+                    m_ = cache.get((min(a, b), max(a, b)))
+                    if m_ is not None:
+                        todo += [(a, m_, d), (m_, b, d)]
+                        break
+                else:
+                    out.append(t)
         P2 = np.concatenate([P, np.array(new).reshape(-1, P.shape[1])])
         s2 = np.concatenate([s, np.zeros(len(new))])
         V, A = self._unpack(keys, w, P2)
@@ -120,11 +135,14 @@ class Mesh:
         _, inv, c = np.unique(S, axis=0, return_inverse=True, return_counts=True)
         return D[c[inv.ravel()] == 1]
 
-    def hem(self, depth=0.008, inset=0.01, sel=None):
+    def hem(self, depth=0.008, inset=0.01, sel=None, fold=None, idx=None):
         """Turns open edges in toward the body so cloth has thickness."""
         D = self.border_edges()
         if sel is not None:
             D = D[sel(self.V[D].mean(1))]
+        if idx is not None:
+            D = D[(D < len(idx)).all(1)]
+            D = D[idx[D].all(1)]
         if not len(D):
             return self
         N = self.N()
@@ -138,6 +156,9 @@ class Mesh:
             m = isb[E[:, a]] & ~isb[E[:, b]]
             np.add.at(inn, E[m, a], self.V[E[m, b]] - self.V[E[m, a]])
         inn = norm(inn)
+        if fold is not None:
+            # given fold directions keep the turned edge even
+            N, inn = fold(self.V)
         r1 = self.V[B] - N[B] * depth * 0.5 - inn[B] * depth * 0.35
         r2 = self.V[B] - N[B] * depth + inn[B] * inset
         n = len(self.V)
