@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'"
+    />
+    <meta name="robots" content="noindex" />
+    <title>QB1 character prototype</title>
+    <link rel="stylesheet" href="demo.css" />
+  </head>
+  <body>
+    <header>
+      <b>Character prototype</b>
+      <label>Camera <select id="cam"><option value="director">follow the play</option><option value="qb">quarterback</option><option value="wr">receiver</option><option value="ol">blocking pair</option><option value="wide">wide</option></select></label>
+      <label>Show <select id="clip"><option value="">pass play</option><option value="pair">blocking pair</option><option value="lineup">lineup</option><option value="crowd">22 players</option></select></label>
+      <label>Player <select id="build"></select></label>
+      <label>Team <select id="team"></select></label>
+      <button type="button" id="pause">Pause</button>
+      <label><input type="checkbox" id="slow" /> ¼ speed</label>
+      <label><input type="checkbox" id="lock" checked /> foot lock</label>
+      <span id="stat">Loading…</span>
+    </header>
+    <canvas id="view"></canvas>
+    <footer>The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Backpedal motion: <a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data">Open Motion Project by ACCAD / The Ohio State University</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, modified. Base bodies and skin: MakeHuman (CC0).</footer>
+    <script type="module" src="demo.js"></script>
+  </body>
+</html>

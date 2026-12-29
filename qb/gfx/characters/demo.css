@@ -1,0 +1,8 @@
+html, body { margin: 0; height: 100%; background: #11151b; color: #e8ecf1; font: 13px/1.4 system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 8px 12px; }
+button, select { font: inherit; }
+canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+footer { padding: 4px 12px; color: #98a2b0; font-size: 11px; }
+.bare header, .bare footer { display: none; }
+footer a { color: inherit; }
