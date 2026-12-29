@@ -25,9 +25,9 @@ const KIT = [
   ["bottles", 6.9, 45.2, 0.4], ["bottles", 5.0, 58.0, -0.6], ["bottles", 7.6, 64.5, 0.9],
 ];
 
-const STAND = ["p_stand", "p_stand2", "p_hips", "p_cross", "p_cross2", "p_front", "p_stand", "p_bare", "p_bare2", "p_bare3"];
-const BIG = ["p_stand2", "p_cross2", "p_bare3", "p_cross2"], SMALL = ["p_stand", "p_cross", "p_front", "p_bare2", "p_knees"];
-const SIT = ["p_sit", "p_sit2", "p_sit3", "p_sit4", "p_sit", "p_sit3"];
+const STAND = ["p_stand", "p_stand2", "p_hips", "p_hips2", "p_cross", "p_cross2", "p_front", "p_bare", "p_bare2", "p_bare4", "p_bare5"];
+const BIG = ["p_stand2", "p_cross2", "p_bare3", "p_bare4", "p_cross2"], SMALL = ["p_stand", "p_cross", "p_front", "p_hips2", "p_bare2", "p_knees"];
+const SIT = ["p_sit", "p_sit2", "p_sit3", "p_sit4", "p_sit5", "p_sit", "p_sit3"];
 
 export function layout(snap, rnd) {
   const props = [], people = [];
@@ -56,7 +56,7 @@ export function layout(snap, rnd) {
     const look = (kind, n = 0) => ({ kind, team, n: n || Math.floor(rnd() * 1000) });
     const stand = (fig, off, y, kind = "player", yaw, o) => {
       const x = X(side, off);
-      if (!o?.force && !free(x, y, 0.95)) return null;
+      if (!o?.force && (!free(x, y, 1.0) || props.some((p) => p.name === "bottles" && Math.hypot(p.x - x, p.y - y) < 0.6))) return null;
       return man(fig, x, y, yaw ?? watch(x, y), look(kind), { k: 0.97 + rnd() * 0.05, watch: true, ...o });
     };
 
@@ -92,29 +92,33 @@ export function layout(snap, rnd) {
     const hc = Math.max(TEAM_AREA.from + 4, Math.min(TEAM_AREA.to - 4, los - 1));
     const clip = (y) => Math.max(TEAM_AREA.from + 1, Math.min(TEAM_AREA.to - 1, y));
     const flip = hc > 50 ? -1 : 1;
-    const coaches = side < 0 ? ["c_sheet", "c_cross", "c_headset", "c_point", "c_clip"] : ["c_sheet2", "c_headset", "c_hips", "c_point", "c_cross"];
-    [[0, 0], [1.5, 0.75], [7.5, 0.3], [-9, 0.4], [15, 0.8]].forEach(([d, deep], i) => stand(coaches[i], front + deep + rnd() * 0.2, clip(hc + d * flip), "coach", undefined, { force: true, watch: i !== 4 }));
+    const coaches = side < 0 ? ["c_sheet", "c_cross", "c_nod", "c_headset", "c_point"] : ["c_sheet2", "c_chin", "c_hips", "c_point", "c_clip"];
+    [[0, 0], [1.3, 0.7], [6.5, 0.3], [-8, 0.5], [13, 0.8]].forEach(([d, deep], i) => stand(coaches[i], front + deep + rnd() * 0.2, clip(hc + d * flip), "coach", undefined, { force: true, watch: i !== 4, look: look("coach", 10 + i + team * 3 + (i === 2 ? 0 : 0)) }));
 
-    // Reserve players in position groups behind the restraining line.
-    const groups = side < 0 ? [[35, 4, BIG], [41.5, 3, STAND], [49, 5, STAND], [57.5, 3, SMALL], [65, 4, STAND]] : [[34, 3, SMALL], [43, 5, STAND], [53, 4, BIG], [61, 3, STAND], [67, 3, SMALL]];
-    groups.forEach(([gy, n, pool], g) => {
-      const deep = 4.7 + rnd() * 1.0 + (side > 0 ? 0.4 : 0), mid = gy + jit(1);
-      for (let k = 0; k < n; k++) {
-        const ring = k * 2.4 + g, a = Math.cos(ring) * (0.5 + 0.42 * k) + jit(0.3), d = 0.9 + Math.sin(ring) * (0.4 + 0.22 * k);
-        const fig = k === 0 && g === 2 ? "p_kneel" : pick(pool);
-        stand(fig, Math.max(front + 1.3, Math.min(7.7, deep + d)), mid + a * 1.15);
-      }
-    });
-    // A few more drifting near the benches, and pairs talking.
-    const chatY = Y(side < 0 ? 47 : 60);
+    // Pairs talking behind the line.
     const pair = (off, y, a, ka, b, kb) => {
-      const A = [X(side, off), y], B = [X(side, off + 0.55), y + 1.0];
-      if (!free(...A, 1) || !free(...B, 1)) return;
+      const A = [X(side, off), Y(y)], B = [X(side, off - 0.25), Y(y + 1.2)];
       man(a, ...A, face(...A, ...B), look(ka)); man(b, ...B, face(...B, ...A), look(kb));
     };
-    pair(7.4, chatY, "c_talk", "coach", "p_talk", "player");
-    pair(7.5, Y(38.5), "p_talk", "player", "p_bare", "player");
-    for (let i = 0, n = 0; i < 60 && n < 3; i++) if (stand(pick(STAND), 6.6 + rnd() * 1.2, 33 + rnd() * 35)) n++;
+    pair(7.2, 46.6, "c_talk", "coach", "p_front", "player");
+    pair(7.3, 61.6, "p_talk", "player", "p_bare", "player");
+
+    // Reserve players in position groups behind the restraining line.
+    const groups = side < 0 ? [[35, 5, BIG], [42, 4, STAND], [50.5, 6, STAND], [58, 4, SMALL], [65, 5, STAND]] : [[35, 4, SMALL], [44.5, 6, STAND], [53, 5, BIG], [60.5, 4, STAND], [66.5, 4, SMALL]];
+    groups.forEach(([gy, n, pool], g) => {
+      const deep = front + 1.6 + rnd() * 0.5, mid = gy + jit(1);
+      let last = "";
+      for (let k = 0, tries = 0; k < n && tries < 40; tries++) {
+        // Wider than deep, staggered so most can see the field.
+        const spread = 0.8 + n * 0.4, a = jit(spread), d = rnd() * (a * a > 4 ? 1.2 : 2.1);
+        let fig = pick(pool);
+        if (fig === last) fig = pool[(pool.indexOf(fig) + 1) % pool.length];
+        if (k === 0) fig = ["p_clap", "p_kneel", "p_clap", "p_clap2", "p_knees"][(g + team) % 5];
+        if (stand(fig, Math.min(7.7, deep + (k ? d : 0.2)), mid + a)) { k++; last = fig; }
+      }
+    });
+    // A few more drifting near the benches.
+    for (let i = 0, n = 0; i < 60 && n < 2; i++) if (stand(pick(STAND), 6.6 + rnd() * 1.2, 33 + rnd() * 35)) n++;
 
     stand("s_bottle", 8.5, Y(43.2), "staff", fwd + jit(0.6), { force: true });
     stand("p_drink", 8.1, Y(56.2), "player", fwd + 1.8);
@@ -146,7 +150,7 @@ export function layout(snap, rnd) {
   tripod(X(-1, 8.0), 90); tripod(X(1, 9), 90);
 
   // ---- photographers
-  const KNEEL = ["f_kneel", "f_kneel3", "f_kneel4", "f_kneel2", "f_kneel", "f_kneel3"];
+  const KNEEL = ["f_kneel", "f_kneel3", "f_kneel4", "f_kneel2", "f_kneel", "f_kneel3", "f_kneel5"];
   const shooter = (x, y, fig = pick(KNEEL)) => {
     if (!free(x, y, 1.0)) return;
     man(fig, x, y, face(x, y, bx, los + 6), crewLook());
@@ -171,6 +175,7 @@ export function layout(snap, rnd) {
     prop(i === 1 ? `down${c.down}` : "chain", x, y, PI, 2, { keep: true });
     man(way < 0 ? "k_r" : "k_l", x + CHAINS.behind, y + way * CHAINS.beside, PI, { kind: "chains", n: i * 3 }, { watch: true });
   });
-  prop("links", c.x, c.front, PI, 2, { span: true });
+  // The chain lies ten yards back from the front stick.
+  prop("links", c.x, c.front, PI, 2);
   return { props, people };
 }

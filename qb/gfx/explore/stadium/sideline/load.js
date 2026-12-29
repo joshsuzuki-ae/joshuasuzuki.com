@@ -92,30 +92,48 @@ function readPeople(g) {
     for (let c = 0; c < 3; c++) mats[o + r * 4 + c] = raw[o + perm[r] * 4 + perm[c]];
     mats[o + r * 4 + 3] = raw[o + perm[r] * 4 + 3];
   }
+  const joints = [...e.joints, "held"].map(reach);
   const byName = {}, cache = new Map();
   for (const [name, f] of Object.entries(e.figs)) {
-    byName[name] = { ...f, name, lod: (l) => cache.get(name + l) || cache.set(name + l, skin(parts, mats, f, l)).get(name + l), tris: [0, 1, 2].map((l) => f.m.reduce((s, m) => s + parts[m][l].index.length / 3, 0)) };
+    byName[name] = { ...f, name, lod: (l) => cache.get(name + l) || cache.set(name + l, skin(parts, mats, joints, f, l)).get(name + l), tris: [0, 1, 2].map((l) => f.m.reduce((s, m) => s + parts[m][l].index.length / 3, 0)) };
   }
   return { figs: byName, slots: g.json.materials[0].extras.slots };
 }
 
-function skin(parts, m, f, l) {
+// How much of each idle movement a joint takes part in: the upper body,
+// the head, the right forearm, the left forearm, the whole right arm.
+function reach(n) {
+  const arm = /arm_[rl]|hand|fingers/.test(n), fore = /lowerarm|hand|fingers/.test(n);
+  const body = n === "spine_01" ? 0.4 : n === "spine_02" ? 0.75 : /root|pelvis|thigh|calf|foot/.test(n) ? 0 : 1;
+  return [body, n === "head" ? 1 : n === "neck_01" ? 0.35 : 0, fore && n.endsWith("_r") ? 1 : 0, fore && n.endsWith("_l") ? 1 : 0, arm && n.endsWith("_r") ? 1 : n === "pad_r" ? 0.5 : 0, n === "held" ? 1 : 0];
+}
+
+const SHOULDER = 4; // the pointing style swings the whole arm
+
+function skin(parts, m, joints, f, l) {
   const list = f.m.map((i) => parts[i][l]);
   const count = list.reduce((s, p) => s + p.count, 0), ni = list.reduce((s, p) => s + p.index.length, 0);
-  const out = { count, pos: new Float32Array(count * 3), nor: new Float32Array(count * 3), uv: new Uint16Array(count * 2), surf: new Uint8Array(count * 4), index: new Uint32Array(ni) };
+  const out = { count, pos: new Float32Array(count * 3), nor: new Float32Array(count * 3), uv: new Uint16Array(count * 2), surf: new Uint8Array(count * 4), rig: new Uint8Array(count * 4), index: new Uint32Array(ni) };
   let v = 0, t = 0;
   for (const p of list) {
     for (let i = 0; i < p.count; i++) {
       const x = p.pos[i * 3], y = p.pos[i * 3 + 1], z = p.pos[i * 3 + 2], a = p.nor[i * 3], b = p.nor[i * 3 + 1], c = p.nor[i * 3 + 2], d = (v + i) * 3;
+      const g = i * 4 + (v * 4), shoulder = f.move[3] === SHOULDER;
+      let body = 0, head = 0, right = 0, left = 0, held = 0;
       for (let j = i * 4; j < i * 4 + 4; j++) {
         const w = p.weights[j] / 255;
         if (!w) continue;
+        const R = joints[p.joints[j]];
+        body += w * R[0]; head += w * R[1]; right += w * (shoulder ? R[4] : R[2]); left += w * R[3]; held += w * R[5];
         for (let r = 0; r < 3; r++) {
           const o = (f.b + p.joints[j]) * 12 + r * 4;
           out.pos[d + r] += w * (m[o] * x + m[o + 1] * y + m[o + 2] * z + m[o + 3]);
           out.nor[d + r] += w * (m[o] * a + m[o + 1] * b + m[o + 2] * c);
         }
       }
+      // A monopod's foot stays near where it was planted.
+      if (held) body = Math.min(1, Math.max(0, (out.pos[d + 2] / ((f.hip[2] || 1) * 0.9))));
+      out.rig[g] = Math.round(body * 255); out.rig[g + 1] = Math.round(head * 255); out.rig[g + 2] = Math.round(right * 255); out.rig[g + 3] = Math.round(left * 255);
     }
     out.uv.set(p.uv.subarray(0, p.count * 2), v * 2);
     out.surf.set(p.surf.subarray(0, p.count * 4), v * 4);
@@ -125,15 +143,9 @@ function skin(parts, m, f, l) {
   return out;
 }
 
-// The impostor cards are only fetched when asked for.
-async function loadCards() {
-  const [table, map] = await Promise.all([fetch(url("cards.json")).then((r) => r.json()), image("cards.webp", false, 1)]);
-  return { ...table, map };
-}
-
-export async function loadSideline({ cards = false } = {}) {
-  const [props, people, decals, surfaces, shadows, cloth, sheet] = await Promise.all([
-    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"), cards ? loadCards() : null,
+export async function loadSideline() {
+  const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
+    glb("props.glb"), glb("people.glb"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png", false, 2), image("people.webp"),
   ]);
-  return { ...readProps(props), ...readPeople(people), cards: sheet, maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
+  return { ...readProps(props), ...readPeople(people), maps: { decals, surfaces: layers(surfaces), shadows, cloth } };
 }
