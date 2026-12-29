@@ -2304,6 +2304,7 @@ function routeKey(state) {
 let last = performance.now();
 // Time spent with the game held under a menu, taken out of the clock the picture animates on.
 let heldMs = 0;
+let voicesHeld = false; // while ?gfx=new builds a stadium
 let hudTimer = 0;
 let paceOwed = 0; // ms the picture's clock runs behind the page's
 // The scaler in gameday/policy.js. A step down needs a quarter of
@@ -2331,6 +2332,10 @@ function frame(now) {
   const activeTheme = app.sitTheme || app.theme;
   if (s && s === app.state && app.paused) heldMs += paced;
   const pictureNow = (now - paceOwed - heldMs) / 1000;
+  if (!app.paused && (voicesHeld || lookHolds())) {
+    voicesHeld = lookHolds() && !!app.state;
+    audio.setPaused(voicesHeld);
+  }
   if (s && s === app.state && !app.paused && !lookHolds()) {
     if (app.replay && tape) tickTape(dtReal, now);
     else flow.tick(dtReal, now);
