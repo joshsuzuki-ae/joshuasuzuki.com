@@ -12,6 +12,7 @@
 // same inputs always give the same motion.
 import { Pose, blendPose } from "./rig.js";
 import { smoother } from "./math.js";
+import { createInertia } from "./inertia.js";
 
 export const DT = 1 / 60;
 
@@ -20,6 +21,7 @@ function carry(out, P, from, to) { return out.copy(P).shift([to[0] - from[0], to
 
 export function createContact(approach, spec) {
   const core = approach(spec);
+  if (core.inertia) return inertial(core, spec);
   const blendIn = core.blendIn ?? 0.2, blendOut = core.blendOut ?? 0.35;
   const out = spec.builds.map((b) => new Pose(b)), prev = spec.builds.map((b) => new Pose(b)), tmp = new Pose(spec.builds[0]);
   const enter = spec.enter || null, e0 = enter && enter.map((p) => p.root.slice());
@@ -65,6 +67,73 @@ export function createContact(approach, spec) {
       return shown;
     },
     // 0..1: how much the exchange owns the bodies.
+    get weight() { return api.leaving ? 1 - smoother((left - hold) / blendOut) : 1; },
+    dispose() { if (core.dispose) core.dispose(); },
+  };
+  return api;
+}
+
+// The same exchange with inertialized handovers. The core runs one step
+// ahead, so its speed is known when a handover begins. `enterWas` holds
+// the entry poses one step earlier; without them only the simulated
+// velocity carries over.
+function inertial(core, spec) {
+  const make = () => spec.builds.map((b) => new Pose(b));
+  const out = make(), prev = make(), now = make(), seen = [{}, {}];
+  const blendIn = core.blendIn ?? 0.3, blendOut = core.blendOut ?? 0.4;
+  const inn = [0, 1].map(() => createInertia(blendIn, core.inertia.in));
+  const gone = [0, 1].map(() => createInertia(blendOut, core.inertia.out));
+  let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null;
+  const api = {
+    core, poses: out, done: false, leaving: false, outcome: null,
+    get t() { return (n - 1) * DT; },
+    end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; api.leaving = hold <= 0; },
+    step(a, b, exit) {
+      if (n === 0) core.step(a, b, outcome);
+      for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
+      core.step(a, b, outcome);
+      if (n === 0 && spec.enter) for (let k = 0; k < 2; k++) {
+        const E = spec.enter[k], m = k ? b : a;
+        const E0 = (spec.enterWas && spec.enterWas[k]) || E.clone().shift([-m.vx * DT, -m.vy * DT, 0]);
+        inn[k].start(E, now[k], { fromV: [E0, E], toV: [now[k], core.poses[k]] });
+      }
+      if (outcome) { left += DT; if (left >= hold) api.leaving = true; }
+      // Watch the exit poses for one step to learn their speed.
+      if (api.leaving && exit && n > 0) phase = Math.min(3, phase + 1);
+      else if (phase > 0 && !exit) phase = 3;
+      for (let k = 0; k < 2; k++) {
+        prev[k].copy(out[k]);
+        if (phase < 2) {
+          inn[k].apply(out[k], now[k]);
+          if (phase === 1) {
+            // Remembered until the next step: the exit pose and this one.
+            seen[k].exit = exit[k].clone();
+            seen[k].older = prev[k].clone();
+          }
+        } else {
+          const to = exit ? exit[k] : now[k];
+          if (phase === 2) {
+            gone[k].start(prev[k], seen[k].exit, { fromV: [seen[k].older, prev[k]], toV: [seen[k].exit, to], ahead: true });
+            seen[k].exit = seen[k].older = null;
+          }
+          gone[k].apply(out[k], to);
+        }
+        if (n === 0) prev[k].copy(out[k]);
+      }
+      n++;
+      if ((phase === 3 && !gone[0].on) || (api.leaving && !exit && left >= hold + blendOut) || core.done) api.done = true;
+      return out;
+    },
+    update(dt, a, b, exit) {
+      acc += dt;
+      if (n === 0) api.step(a, b, exit);
+      let k = 0;
+      while (acc >= DT - 1e-9 && k++ < 6 && !api.done) { acc -= DT; api.step(a, b, exit); }
+      if (acc > DT) acc = 0;
+      shown = shown || make();
+      for (let i = 0; i < 2; i++) blendPose(shown[i], prev[i], out[i], Math.min(1, acc / DT));
+      return shown;
+    },
     get weight() { return api.leaving ? 1 - smoother((left - hold) / blendOut) : 1; },
     dispose() { if (core.dispose) core.dispose(); },
   };

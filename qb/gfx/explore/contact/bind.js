@@ -40,7 +40,9 @@ export function createBody(THREE, model, build, { colors = {}, material, shadowL
     g.setIndex(idx);
     return g;
   };
-  const plain = model.prims.filter((p) => !p.material.map);
+  // Newer models tint a neutral detail texture; that is drawn here in flat colour.
+  const printed = (p) => !!p.material.map && !p.material.recolor;
+  const plain = model.prims.filter((p) => !printed(p));
   const make = (list, rough, tag) => {
     if (!list.length) return;
     dress(geo(list, { name: "color", size: 3, fill: (p, E, o, c) => {
@@ -52,7 +54,7 @@ export function createBody(THREE, model, build, { colors = {}, material, shadowL
   const shiny = (p) => /helmet|facemask|cleats/.test(p.material.name);
   make(plain.filter((p) => !shiny(p)), 0.78, "cloth");
   make(plain.filter(shiny), 0.3, "shell");
-  for (const p of model.prims.filter((x) => x.material.map)) {
+  for (const p of model.prims.filter(printed)) {
     dress(geo([p], { name: "uv", size: 2, fill: (q, E) => E.set(q.uv) }), mat({ map: p.material.map, roughness: p.material.rough, alphaTest: p.material.blend ? 0.4 : 0 }, p.material.name));
   }
   return { root, inner, bones, skel, build, local: undefined };

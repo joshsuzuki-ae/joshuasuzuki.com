@@ -1,0 +1,436 @@
+// An engaged block. Authored exchanges (moves.js) are chosen by what the
+// simulation shows and played on two planted, stepping bodies, with
+// helmets kept clear and arms held in their own lanes.
+//
+// spec extras, all optional:
+//   edge          the rusher is on the edge
+//   out           +1 or -1: which of a's sides leads outside
+//   shedIn()      seconds until the rusher is due to shed, if known
+//   around()      other men nearby: [{ x, y, r, feet? }]
+//   help()        side of a that a helper leans in from, or 0
+//   move          play only this move (for inspection)
+import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
+import { SHAPES, GIRTH, overlap } from "../body.js";
+import { setTrunk, setLeg, setArm, lookFrame } from "../poser.js";
+import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, qrot, qm, qi, slerp } from "../math.js";
+import { onTrunk } from "../approaches/ik/common.js";
+import { createSteps } from "./steps.js";
+import * as MV from "./moves.js";
+
+const DT = 1 / 60, UP = [0, 0, 1];
+export const MOVES = { bull: MV.BULL, swim: MV.SWIM, rip: MV.RIP, tug: MV.TUG, stone: MV.STONE, break: { ...MV.BREAK, dur: 0.9 }, drive: MV.driveMove(0, 1), push: MV.driveMove(1, 1) };
+
+// A follower whose stiffness can change from step to step.
+const fol = (x = 0) => ({ x, v: 0 });
+function to(o, g, w, z = 1) {
+  for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); o.x += o.v * (DT / 2); }
+  o.g = g;
+  return o.x;
+}
+// Quick going out, slower coming back.
+const snap = (o, g, fast, slow) => to(o, g, Math.abs(g) > Math.abs(o.x) ? fast : slow, 0.75);
+
+// Trunk volumes for spacing: the fitted capsules plus the collar and a
+// helmet that covers the whole shell and facemask.
+const VOL = {};
+for (const [b, S] of Object.entries(SHAPES)) {
+  const big = b === "lineman";
+  VOL[b] = {
+    trunk: [...S.slice(0, 4).map((c) => ({ bone: c.bone, a: c.a, b: c.b, r: c.r - (big ? 0.02 : 0) })),
+      { bone: 4, a: [-0.1, 0.37, 0.08], b: [0.1, 0.37, 0.08], r: big ? 0.14 : 0.12 }],
+    head: { bone: 6, a: [0, 0.06, 0.0], b: [0, 0.01, 0.08], r: 0.145 },
+  };
+}
+const cap = (P, c, pad = 0) => ({ a: P.at(c.bone, c.a), b: P.at(c.bone, c.b), r: c.r * P.k + pad });
+const vol = (P, tm) => ({ trunk: VOL[P.build].trunk.map((c) => cap(P, c, tm / 2)), head: cap(P, VOL[P.build].head) });
+// How far two upper bodies must part along `F` (unit, from A to B).
+function crowding(A, B, F, hm) {
+  let need = -1;
+  const look = (x, y) => {
+    const o = overlap(x, y);
+    if (o.depth < -0.3) return;
+    // Solve along F directly, so that a touch from above cannot flip.
+    const d = sub(o.q, o.p), al = dot(d, F), R = x.r + y.r;
+    const off = Math.hypot(d[0] - F[0] * al, d[1] - F[1] * al, d[2]);
+    if (off < R) need = Math.max(need, Math.sqrt(R * R - off * off) - al);
+  };
+  for (const x of A.trunk) for (const y of B.trunk) look(x, y);
+  const ha = { ...A.head, r: A.head.r + hm }, hb = { ...B.head, r: B.head.r + hm };
+  for (const y of B.trunk) look(ha, y);
+  for (const x of A.trunk) look(x, hb);
+  look({ ...A.head, r: A.head.r + hm / 2 }, { ...B.head, r: B.head.r + hm / 2 });
+  return need;
+}
+
+export function fight(spec) {
+  const R = rng(hash(`fight|${spec.seed}`));
+  const poses = spec.builds.map((b) => new Pose(b));
+  const share = poses[1].mass / (poses[0].mass + poses[1].mass);
+  const girth = poses.reduce((s, P) => s + GIRTH[P.build].front * P.k, 0);
+  const size = (poses[0].k + poses[1].k) / 2.1 + (girth - 0.67) * 0.35;
+  const grip = 0.4 + girth * 0.22;
+  const lead = R() < 0.5 ? 1 : -1;
+  const outward = spec.out || (R() < 0.5 ? 1 : -1);
+  const edge = !!spec.edge;
+  const drift = [0.7 + R() * 1.9, R() * 6.28, 0.5 + R() * 1.5, R() * 6.28];
+  const C = { x: fol(), y: fol(), axis: fol(), go: fol(), across: fol() };
+  const pair = { surge: fol(), sway: fol(), twist: fol(), open: fol(), room: fol(), cx: fol(), cy: fol() };
+
+  let t = 0, first = true, out = null, ot = 0, way = 1;
+  let act = null, nextAct = 0.12 + R() * 0.25, nextMove = 0.35 + R() * 0.6, lastMove = "", broke = false;
+  const CV = [0, 0, 0];
+
+  const men = poses.map((P, k) => {
+    const S = SHAPES[P.build];
+    return {
+      k, P, s: k ? -1 : 1, r: { u: S[5].r * P.k, f: S[6].r * P.k },
+      steps: createSteps(P, R, { width: (P.build === "lineman" ? 0.22 : 0.21) + (k ? -0.01 : 0.01), stagger: k ? 0.14 : 0.1, lead: R() < 0.5 ? 1 : -1, dur: 0.19 + R() * 0.05, lift: 0.1 + R() * 0.035 }),
+      tempo: 0.85 + R() * 0.3, lean: (k ? 0.72 : 0.66) + (R() - 0.5) * 0.06, hip: 0.8 + (R() - 0.5) * 0.04,
+      pitch: fol(), rise: fol(), roll: fol(), turn: fol(), shift: fol(), hipS: fol(), bob: fol(), base: fol(), yaw: fol(), back: fol(), wide: fol(1), goalShift: 0, nextShift: 0.4 + R() * 0.6,
+      hands: [0, 1].map(() => ({ h: fol(), a: fol(), gh: 0, ga: 0, o: [fol(), fol(), fol()], carry: null, pole: null, push: [fol(), fol(), fol()] })),
+      strikes: [null, null], burst: 0, nextHand: 0.1 + R() * 0.3, lastHand: 0, rel: [null, null],
+    };
+  });
+  pair.surge.v = -0.8; men[0].pitch.v = -2.5; men[0].rise.v = -0.6; men[1].rise.v = -0.5;
+
+  // Hand index of man k on move side `side`.
+  const handOn = (k, side) => ((side > 0) === (k === 0) ? 0 : 1);
+
+  function choose() {
+    if (spec.move) return { def: MOVES[spec.move], side: outward };
+    const go = C.go.x, due = spec.shedIn ? spec.shedIn() : Infinity;
+    if (!broke && due < 0.55) { broke = true; return { def: MV.BREAK, side: outward }; }
+    const pressured = clamp(0.5 - go * 0.4, 0.15, 0.85) + (due < 1.2 ? 0.25 : 0);
+    let side = R() < (edge ? 0.75 : 0.5) ? outward : -outward;
+    if (Math.abs(C.across.x) > 0.5) side = Math.sign(C.across.x);
+    if (t >= nextMove && (R() < 0.45 + 0.5 * pressured || t > nextMove + 0.8)) {
+      const pool = (edge ? ["rip", "rip", "swim", "bull"] : ["bull", "bull", "swim", "rip"]).filter((n) => n !== lastMove);
+      lastMove = pool[Math.floor(R() * pool.length)];
+      nextMove = t + 1.3 + R() * 1.0;
+      return { def: MOVES[lastMove], side };
+    }
+    const r = R(), amp = 0.8 + 0.5 * sat(Math.abs(go) / 1.5);
+    if (r < 0.55) return { def: MV.driveMove(R() < pressured ? 1 : 0, amp), side };
+    return { def: r < 0.8 ? MV.TUG : MV.STONE, side };
+  }
+  function think() {
+    if (act && (t - act.t0) * act.rate >= act.def.dur) {
+      act = null; nextAct = t + (spec.move ? 0.3 : 0.02 + R() * R() * 0.45);
+      for (const m of men) m.nextHand = Math.min(m.nextHand, t + 0.1);
+    }
+    const due = spec.shedIn && !spec.move ? spec.shedIn() : Infinity;
+    if (!act && (t >= nextAct || (!broke && due < 0.5)) || (act && !broke && due < 0.5 && t - act.t0 > 0.25)) {
+      const c = choose();
+      act = { ...c, t0: t, rate: c.def === MV.BREAK ? 1 : 0.9 + R() * 0.25 };
+      api.move = c.def.name; api.moves.push(c.def.name);
+      for (const m of men) { m.steps.kick(c.def.steps[m.k ? "b" : "a"] || 2); for (const h of m.hands) { h.gh = (R() - 0.5) * 0.12; h.ga = (R() - 0.4) * 0.35; } }
+    }
+    if (!act) api.move = "hold";
+    for (const m of men) {
+      // Larger, less frequent shifts of weight.
+      if (t >= m.nextShift) { m.goalShift = (m.goalShift > 0 ? -1 : 1) * (0.05 + R() * 0.06); m.nextShift = t + 0.55 + R() * 0.8; }
+      // Bursts of two or three strikes, then a braced hold.
+      if (t >= m.nextHand) {
+        const busy = act && act.def.name !== "drive";
+        if (m.burst <= 0) m.burst = 2 + Math.floor(R() * 2);
+        const i = R() < 0.8 ? m.lastHand ^ 1 : m.lastHand;
+        if (!m.strikes[i]) {
+          const fast = Math.abs(C.go.x), names = m.k ? (i === 0 ? ["club", "chop", "punch"] : ["chop", "club", "punch"]) : fast > 0.8 ? ["punch", "punch", "slip"] : ["punch", "chop", "slip"];
+          const s = MV.STRIKES[names[Math.floor(R() * 3)]];
+          m.strikes[i] = { s, t0: t, rate: (0.85 + 0.3 * R()) * (1 + clamp(C.go.x * m.s * 0.15, -0.15, 0.2)), amp: (busy ? 0.55 : 0.95 + R() * 0.4) * (m.k ? 1.25 : 1) };
+          m.lastHand = i;
+          const o = men[1 - m.k];
+          if (s !== MV.STRIKES.punch && !o.strikes[i ^ 1] && R() < 0.7) o.strikes[i ^ 1] = { s: MV.STRIKES.slip, t0: t + 0.16, rate: 1, amp: 0.9 };
+          if (s === MV.STRIKES.punch) o.turn.v += (m.k ? -1 : 1) * SIDES[i].sg * 2.5;
+          m.turn.v += -SIDES[i].sg * 3;
+          const h = m.hands[i]; h.gh = (R() - 0.5) * 0.2; h.ga = (R() - 0.3) * 0.5;
+        }
+        m.burst--;
+        m.nextHand = t + (m.burst > 0 ? 0.16 + R() * 0.12 - clamp(Math.abs(C.go.x) * 0.03, 0, 0.05) : 0.25 + R() * 0.35);
+      }
+    }
+  }
+
+  const api = {
+    poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.4, holdOut: 0.25, holdFor: { shed: 0.65 },
+    inertia: { in: { stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 5, ends: true, maxLin: 5 } },
+    step(A, Bm, outcome) {
+      const inp = [A, Bm];
+      if (outcome && !out) leave(A, Bm, outcome);
+      const dx = Bm.x - A.x, dy = Bm.y - A.y, gap = Math.hypot(dx, dy);
+      const mx = (A.x + Bm.x) / 2, my = (A.y + Bm.y) / 2;
+      const v = clampLen([(A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 0], 4);
+      const raw = gap > 0.25 ? Math.atan2(dy, dx) : first ? A.yaw : C.axis.x;
+      if (first) { Object.assign(C.x, { x: mx, v: v[0] }); Object.assign(C.y, { x: my, v: v[1] }); C.axis.x = raw; CV[0] = v[0]; CV[1] = v[1]; }
+      if (!out) {
+        const w = lerp(10, 22, ramp(t, 0, 0.5));
+        CV[0] += (v[0] - CV[0]) * 0.15; CV[1] += (v[1] - CV[1]) * 0.15;
+        to(C.x, mx + (2 * CV[0]) / w, w); to(C.y, my + (2 * CV[1]) / w, w);
+        C.axis.x = raw + wrap(C.axis.x - raw);
+        to(C.axis, raw, 10); C.axis.v = clamp(C.axis.v, -4, 4);
+        const F = dir(C.axis.x), gg = clamp(CV[0] * F[0] + CV[1] * F[1], -2.5, 2.5), ga = clamp(-CV[0] * F[1] + CV[1] * F[0], -2.5, 2.5);
+        if (first) { C.go.x = gg; C.across.x = ga; }
+        to(C.go, gg, 5); to(C.across, ga, 5);
+        think();
+      } else { ot += DT; for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
+      const sh = act ? (t - act.t0) * act.rate : 0, side = act ? act.side : 1, def = act ? act.def : {};
+      const T = (K) => MV.track(K, sh);
+      const around = !out && spec.around ? spec.around() : [], help = (!out && spec.help && spec.help()) || 0;
+      const F0 = dir(C.axis.x), L0 = dir(C.axis.x + Math.PI / 2);
+      // Neighbours squeeze the fight and nudge it away.
+      let squeeze = 0, nx = 0, ny = 0;
+      for (const n of around) {
+        const rx = n.x - C.x.x, ry = n.y - C.y.x, d = Math.hypot(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
+        if (d > room) continue;
+        squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
+        for (const m of men) {
+          const c = madd([C.x.x, C.y.x, 0], F0, -m.s * 0.6), ex = c[0] - n.x, ey = c[1] - n.y, e = Math.hypot(ex, ey) || 1, want = 0.45 + (n.r || 0.4);
+          if (e < want) { nx += (ex / e) * (want - e) * 0.4; ny += (ey / e) * (want - e) * 0.4; }
+        }
+      }
+      const nd = clampLen([nx, ny, 0], 0.2);
+      to(pair.cx, nd[0], 8); to(pair.cy, nd[1], 8);
+      to(pair.room, squeeze, 6);
+      const K = 1 - 0.45 * sat(pair.room.x);
+      const surge = snap(pair.surge, T(def.surge) * K, 26, 14), sway = snap(pair.sway, T(def.sway) * side * K + 0.025 * Math.sin(t * drift[0] * 2 + drift[1]), 20, 12);
+      const twist = snap(pair.twist, T(def.twist) * side * K, 18, 11);
+      to(pair.open, T(def.open) + (edge ? 0.02 : 0), 16);
+      const ax = C.axis.x + twist, F = dir(ax), L = dir(ax + Math.PI / 2);
+      const mid = madd(madd([C.x.x + pair.cx.x, C.y.x + pair.cy.x, 0], F0, surge), L0, sway);
+      const free = out ? smooth(ot / (out === "shed" ? 0.4 : 0.5)) : 0;
+      const figs = men.map((m, k) => {
+        const P = m.P, D = def[k ? "b" : "a"] || {}, s = m.s, I = inp[k];
+        const go = clamp(C.go.x * s, -1.5, 1.5);
+        // Rotation in world terms: both turn the way the rusher is going.
+        const turnS = k ? -side : side;
+        let pg = T(D.pitch), rg = T(D.rise), tg = T(D.turn) * turnS, og = T(D.roll) * side * s, sg = T(D.shift) * side;
+        if (out === "shed") {
+          if (k) { pg = -0.12; rg = 0.04; tg = 0; og = 0.12 * -way * (1 - ramp(ot, 0.4, 0.9)); }
+          else { pg = 0.22 * (1 - ramp(ot, 0.25, 0.7)) - 0.15 * ramp(ot, 0.4, 0.9); rg = -0.05 * (1 - free) + 0.03; tg = 0; og = 0; }
+          sg = 0;
+        } else if (out) { pg = -0.3; rg = 0.1; tg = og = sg = 0; }
+        const hold = !act && !out ? 1 : 0, tr = 0.008 * hold;
+        const pitch = clamp(m.lean + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * 1.3 + (k && help ? -0.05 : 0), 22, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
+        const turn = to(m.turn, clamp(tg * 1.35, -0.8, 0.8), 20, 0.8);
+        const rise = to(m.rise, rg - 0.03 * sat(go), 20, 0.7);
+        const shift = to(m.shift, sg, 16);
+        const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 9);
+        // A helper on that side keeps him from swinging into it.
+        const shiftC = help ? (help > 0 ? Math.min(shift, 0.05) : Math.max(shift, -0.05)) : shift;
+        const roll = clamp(to(m.roll, og - clamp(C.across.x * s, -1.5, 1.5) * -0.05 + hipS * 1.8 + 0.06 * Math.sin(t * (2 + drift[0]) + k * 3), 16, 0.8), -0.22, 0.22) * (edge ? 0.8 : 1);
+        let yaw = ax + (k ? Math.PI : 0) + shiftC * s * 1.3;
+        if (out) {
+          const goal = out === "shed" ? (k ? I.yaw : m.y0 + way * 1.1 * ramp(ot, 0.05, 0.6)) : m.y0;
+          const d = wrap(goal - m.yaw.x);
+          m.yaw.v = clamp(m.yaw.v + (d * 60 - m.yaw.v * 15) * DT, -4.5, 4.5); m.yaw.x += m.yaw.v * DT;
+          yaw = m.yaw.x;
+        } else m.y0 = yaw;
+        const f = dir(yaw), l = dir(yaw + Math.PI / 2);
+        to(m.bob, 0, 16, 0.6);
+        // Contact point at the chest; the hips hang back from it with the lean.
+        let at = madd(madd(madd(mid, F, -s * 0.2), L, shiftC), l, lead * (0.15 - 0.04 * sat(pair.room.x)) * (1 - free) + hipS);
+        const hz = Math.max(0.7, m.hip + rise + m.bob.x + tr * Math.sin(t * 23 + k)) * P.k;
+        const pos0 = madd([at[0], at[1], hz], f, -Math.sin(pitch) * 0.6 * P.k);
+        const pos = out ? exitAt(m, pos0, I, inp) : pos0;
+        m.at = pos;
+        const hip = tipped(yaw, pitch * 1.05, roll * 0.4, turn * 0.45);
+        const chest = tipped(yaw, pitch * 0.78, roll, turn);
+        // Eyes up and turned a little off the other helmet.
+        const look = dir(yaw - lead * 0.3 * (1 - free) + turn * 0.5, k ? -0.15 : -0.1);
+        const head = lookFrame(chest, look, 1.0, mix(upOf(chest), UP, 0.65));
+        return { pos, hip, chest, head, yaw, f, l, go, reach: 0.65, shrug: 0.12, hands: m.rel.every(Boolean) ? m.rel.map((r) => ({ at: add(P.p[4], r) })) : SIDES.map((S) => ({ at: madd(madd(madd(pos, f, 0.8), l, 0.25 * S.sg), UP, 0.4) })) };
+      });
+      figures(figs, F, inp, around, sh, side, def, T);
+      first = false; t += DT;
+    },
+  };
+
+  function leave(A, Bm, how) {
+    if (first) api.step(A, Bm, null);
+    out = how; act = null; api.move = how;
+    const L = dir(C.axis.x + Math.PI / 2), d = (Bm.x - A.x) * L[0] + (Bm.y - A.y) * L[1], sv = (Bm.vx - A.vx) * L[0] + (Bm.vy - A.vy) * L[1];
+    way = Math.abs(d + 0.25 * sv) > 0.1 ? Math.sign(d + 0.25 * sv) : broke ? outward : lead;
+    pair.round = fol();
+    [A, Bm].forEach((I, k) => {
+      const m = men[k];
+      m.yaw.x = m.y0; m.off = [m.at[0] - I.x, m.at[1] - I.y, 0]; m.strikes = [null, null];
+      m.ex = [{ x: m.at[0], v: C.x.v }, { x: m.at[1], v: C.y.v }];
+    });
+    if (how === "shed") { men[1].steps.kick(4); men[0].rise.v = -0.5; men[0].pitch.v += 3; }
+  }
+  function exitAt(m, pos, I, inp) {
+    const F = dir(C.axis.x), L = dir(C.axis.x + Math.PI / 2), keep = 1 - smoother(ot / 0.7);
+    let g = madd([I.x, I.y, 0], m.off, keep);
+    if (out === "shed") {
+      // The simulation may run the rusher through the blocker: go round.
+      if (m.k === 0) {
+        const [A, Bm] = inp, rel = [Bm.x - A.x + (men[1].off[0] - men[0].off[0]) * keep, Bm.y - A.y + (men[1].off[1] - men[0].off[1]) * keep, 0];
+        const a0 = dot(rel, F), a1 = a0 + 0.25 * ((Bm.vx - A.vx) * F[0] + (Bm.vy - A.vy) * F[1]);
+        const al = a0 * a1 <= 0 ? 0 : Math.min(Math.abs(a0), Math.abs(a1));
+        // Already opening while they still face each other.
+        const need = Math.max(0, 1.2 * size * (1 - ramp(al, 1.1, 1.9)) - dot(rel, L) * way);
+        to(pair.round, need, need > pair.round.x ? 20 : 7);
+      }
+      g = madd(g, L, way * (m.k ? 0.65 : -0.35) * pair.round.x);
+    }
+    const w = 12, iv = clampLen([I.vx, I.vy, 0], 7);
+    return [to(m.ex[0], g[0] + (2 * iv[0]) / w, w), to(m.ex[1], g[1] + (2 * iv[1]) / w, w), pos[2]];
+  }
+  const apartO = fol(0.1);
+  function figures(figs, F, inp, around, sh, side, def, T) {
+    men.forEach((m, k) => setTrunk(m.P, figs[k]));
+    // Part the trunks along the line between them.
+    let apart = 0;
+    if (!out) {
+      const hm = 0.03, tm = 0.0;
+      apart = crowding(vol(poses[0], tm), vol(poses[1], tm), F, hm);
+      // Close in as far as the bodies allow, to where arms are just bent.
+      const gapS = [0, 1].map((i) => dot(sub(poses[1].p[SIDES[1 - i].arm.a], poses[0].p[SIDES[i].arm.a]), F));
+      const close = grip + pair.open.x * 1.2 - (gapS[0] + gapS[1]) / 2;
+      const need = clamp(apart, -0.7, 0.5);
+      apart = Math.max(need, clamp(close, -0.7, 0.3));
+      // Further apart at once if need be, closer together gently.
+      if (first) apartO.x = apart;
+      const sm = first ? apartO.x : to(apartO, apart + 0.005, apart > apartO.x ? 36 : 14);
+      apart = Math.max(sm, need - 0.03);
+      if (apart > apartO.x) { apartO.x = lerp(apartO.x, apart, 0.5); apart = apartO.x; }
+    }
+    men.forEach((m, k) => {
+      const g = figs[k];
+      g.pos = madd(g.pos, F, m.s * -apart * (k ? 1 - share : share));
+      m.at = g.pos;
+      setTrunk(m.P, g);
+    });
+
+    men.forEach((m, k) => {
+      const g = figs[k], P = m.P;
+      const want = out ? clampLen([m.ex[0].v, m.ex[1].v, 0], 6) : clampLen([C.x.v, C.y.v, 0], 4);
+      const sv = out ? [0, 0, 0] : mul(dir(C.axis.x), pair.surge.v * 0.5);
+      const vel = add(want, sv);
+      if (first) { m.steps.init(spec.enter && spec.enter[k], g.pos, g.yaw); m.back.x = 0.12 + 0.12 * sat(g.go * 0.6 + 0.4); }
+      const back = to(m.back, out ? 0.05 : 0.08 + 0.16 * sat(0.45 + g.go * 0.45) + clamp(m.pitch.x, -0.3, 0.2) * 0.4, 8);
+      const others = men[1 - k].steps.spots().map((p) => [p[0], p[1], 0.42 * size + 0.05]);
+      for (const n of around) {
+        if (Math.abs(n.x - g.pos[0]) > 2 || Math.abs(n.y - g.pos[1]) > 2) continue;
+        if (n.feet) for (const p of n.feet) others.push([p[0], p[1], 0.42]); else others.push([n.x, n.y, 0.7]);
+      }
+      const wide = to(m.wide, 1 - 0.3 * sat(pair.room.x), 6);
+      g.feet = m.steps.update(g.pos, vel, g.yaw, { back, wide, heel: out ? 0 : 0.08 + 0.15 * sat(g.go), others, free: !!out, drag: out ? 0.8 : 0.95, tempo: m.tempo * (act ? 0.92 : 1.05) });
+      if (m.steps.landed >= 0) m.bob.v = Math.max(-0.8, m.bob.v - 0.5);
+      g.feet.forEach((ft, i) => { ft.pole = norm(add(madd(g.f, g.l, 0.3 * SIDES[i].sg), [0, 0, 0.15])); });
+      // Lower the hips rather than drag a foot.
+      let drop = 0;
+      for (const S of SIDES) {
+        const h = P.p[S.leg.a], a = g.feet[S.i].at, max = (S.leg.lu + S.leg.ll) * P.k * 0.95, hd = Math.min(max * 0.97, Math.hypot(a[0] - h[0], a[1] - h[1]));
+        drop = Math.max(drop, h[2] - a[2] - Math.sqrt(max * max - hd * hd));
+      }
+      to(m.base, Math.min(drop, 0.08), 24);
+      g.pos = [g.pos[0], g.pos[1], g.pos[2] - Math.max(0, m.base.x)];
+      setTrunk(P, g);
+      for (const S of SIDES) { setLeg(P, S, g.feet[S.i]); P.planted[S.i] = g.feet[S.i].planted; }
+    });
+
+    const L = dir(C.axis.x + Math.PI / 2 + pair.twist.x);
+    // The blocker's hands work inside and are placed first.
+    const headB = [cap(poses[0], SHAPES[poses[0].build][4])];
+    men.forEach((m, k) => {
+      const body = k ? null : SHAPES[poses[1].build].slice(1, 5).map((c) => cap(poses[1], c));
+      const o = men[1 - k], g = figs[k], P = m.P, D = def[k ? "b" : "a"] || {};
+      for (const S of SIDES) {
+        const i = S.i, h = m.hands[i], inn = k === 0, os = SIDES[i ^ 1];
+        const lat = mul(L, S.sg * m.s), fw = mul(F, m.s);
+        const ch = D[i === handOn(k, side) ? "on" : "off"], st = m.strikes[i];
+        const [away, up, wideH] = ["away", "up", "out"].map((c, j) => {
+          let x = ch ? T(ch[c]) : 0;
+          if (st) { const u = (t - st.t0) * st.rate; if (u >= 0) x += MV.track(st.s[c], u) * st.amp; }
+          return to(h.o[j], x, 28);
+        });
+        if (st && (t - st.t0) * st.rate > st.s.dur) m.strikes[i] = null;
+        const hh = to(h.h, h.gh, 10), aa = to(h.a, h.ga, 10);
+        const so = P.p[S.arm.a], reach = (S.arm.lu + S.arm.ll) * P.k * 0.97 + 0.05;
+        let at, n, fd, pole;
+        if (inn) {
+          // On his chest, sliding over it, and off it when drawn back or swung far.
+          const side0 = dot(sub(so, o.P.p[4]), lat);
+          const e = onTrunk(o.P, clamp(1.55 + hh * 0.7 + up * 0.55, 1.4, 1.72), -S.sg * clamp(0.45 + side0 * 1.2 + aa * 0.5 + Math.max(0, wideH) * 2.5, 0.1, 1.0), m.r.f * 0.45);
+          const back = Math.max(0, away) + Math.max(0, Math.abs(up) - 0.12) * 0.7;
+          const loose = sat(back * 7);
+          at = madd(madd(madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14));
+          // Overstretched, take hold nearer the point of his shoulder.
+          const over = Math.hypot(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
+          if (over > 0) at = mix(at, add(e.p, clampLen(sub(madd(o.P.p[os.arm.a], fw, -o.r.u), e.p), over * 1.5)), 1 - loose);
+          n = norm(madd(mul(e.n, -1), fw, 0.3));
+          fd = norm(reject(madd(madd(UP, fw, 0.45), lat, -0.15), n));
+          pole = norm(madd(madd([0, 0, -1], lat, -0.05 + Math.max(0, wideH) * 4), fw, -0.35));
+        } else {
+          // Clamped on the outside of his arm, nearer the elbow when the shoulder is far.
+          const sh0 = o.P.p[os.arm.a], el = o.P.p[os.arm.b], far = dot(sub(sh0, so), fw);
+          const u = clamp(0.2 + aa * 0.7 + (far - 0.55) * 2.2, 0.05, 0.7);
+          const on = madd(madd(madd(mix(sh0, el, u), lat, o.r.u * lerp(1.1, 0.9, u) + m.r.f * 0.2), UP, 0.02 + o.r.u * 0.25 + hh * 0.3), fw, -0.03);
+          at = madd(madd(madd(on, fw, -Math.max(-0.16, away)), UP, up * 0.9), lat, Math.max(-0.02, wideH) + Math.max(0, -up - 0.12) * 0.5 + Math.max(0, -away) * 0.5);
+          n = norm(madd(madd(mul(lat, -1), fw, 0.4), UP, -0.5 - up * 2));
+          fd = norm(reject(madd(fw, UP, 0.4 - up), n), fw);
+          pole = norm(madd(madd(mul(lat, 1.3), UP, -0.6 + up * 4), fw, -0.2));
+          const A = def.arc, aw = A && ch && ch === D[A.hand] ? sat(T(A.w)) : 0;
+          if (aw > 0) {
+            const an = T(A.ang), d = norm(madd(madd(mul(fw, Math.cos(an)), UP, Math.sin(an)), lat, T(A.out)));
+            at = mix(at, madd(so, d, reach * 0.97), aw);
+            fd = norm(mix(fd, d, aw)); n = norm(madd(mix(n, mul(lat, -1), aw), UP, -0.8 * aw));
+            pole = norm(mix(pole, norm(madd(lat, UP, -0.2)), aw));
+          }
+        }
+        at = add(so, clampLen(sub(at, so), reach));
+        let q = handFrame(S, fd, n), curl = 0.55 - 0.4 * sat(away * 6);
+        if (!out) h.carry = { at: qrot(qi(P.q[4]), sub(at, P.p[4])), q: qm(qi(P.q[4]), q), pole: qrot(qi(P.q[4]), pole), w: at };
+        else {
+          const cq = P.q[4], e = out === "shed" ? (k ? smooth(ot / 0.3) : smooth((ot - 0.05) / 0.4)) : smooth(ot / 0.35);
+          const held = mix(at, add(P.p[4], qrot(cq, h.carry.at)), smooth(ot / 0.1));
+          const rest = P.at(4, [0.3 * S.sg, -0.12, GIRTH[P.build].front + 0.14]);
+          const rq = handFrame(S, norm(add(fwdOf(cq), mul(upOf(cq), 0.3))), mul(leftOf(cq), -S.sg));
+          const rp = norm(add(add(mul(upOf(cq), -1), mul(leftOf(cq), 0.7 * S.sg)), mul(fwdOf(cq), -0.4)));
+          at = mix(held, rest, e);
+          at = add(at, mul(lat, 0.06 * Math.sin(Math.PI * e)));
+          q = slerp(qm(cq, h.carry.q), rq, e); pole = norm(mix(qrot(cq, h.carry.pole), rp, e)); curl = lerp(curl, 0.4, e);
+        }
+        const near = sub(at, so), nl = len(near);
+        if (nl < 0.36 * P.k) at = madd(so, norm(madd(near, fw, 0.25 * (0.36 * P.k - nl) / P.k)), 0.36 * P.k);
+        // Keep the elbow square to the arm and turn it gradually.
+        const ax1 = norm(sub(at, so));
+        let pl = reject(inn ? pole : madd(pole, lat, h.push[1].x * 6), ax1);
+        if (h.pole) { const was = reject(h.pole, ax1); pl = norm(add(was, clampLen(sub(norm(madd(pl, was, 0.3)), was), 0.12)), pole); }
+        else pl = norm(pl, pole);
+        h.pole = pl;
+        h.q = h.q ? slerp(h.q, q, 0.4) : q;
+        // Ease any remaining jumps in the hand's path, in the chest's frame.
+        const rel = qrot(qi(P.q[4]), sub(at, P.p[4]));
+        if (!h.sp) h.sp = rel.map(fol);
+        const rs = rel.map((x, j) => to(h.sp[j], x, 36));
+        at = add(P.p[4], qrot(P.q[4], rs));
+        m.rel[i] = sub(at, P.p[4]);
+        const caps = body || [...headB, { a: mix(o.P.p[os.arm.a], o.P.p[os.arm.b], 0.3), b: o.P.p[os.arm.b], r: o.r.u }, { a: o.P.p[os.arm.b], b: o.P.p[os.arm.c], r: o.r.f }];
+
+        const goal = [0, 0, 0];
+        if (!out) {
+          setArm(P, S, { at, q: h.q, pole: h.pole, soft: 0.05 });
+          const el = P.p[S.arm.b], fore = { a: el, b: P.p[S.hand], r: m.r.f * 0.9 }, upper = { a: mix(so, el, 0.4), b: el, r: m.r.u * 0.85 };
+          for (const c of caps) {
+            for (const mine of [fore, upper]) {
+              const x = overlap(mine, c);
+              x.depth -= 0.012; if (x.depth > 0) {
+                // Back off along the line, or round the outside.
+                goal[0] = Math.max(goal[0], inn ? x.depth * 1.3 : 0);
+                if (!inn) { goal[1] = Math.max(goal[1], x.depth * 1.2); goal[2] = Math.max(goal[2], mine === fore ? x.depth * 0.4 : 0); }
+              }
+            }
+          }
+        }
+        const pu = goal.map((x, j) => Math.max(0, to(h.push[j], Math.min(x, 0.16), x > h.push[j].x ? 30 : 12)));
+        at = madd(madd(madd(at, fw, -pu[0]), lat, pu[1]), UP, pu[2]);
+        setArm(P, S, { at, q: h.q, pole: h.pole, soft: 0.05 });
+        P.curl[i] = curl; P.grip[i] = at;
+      }
+    });
+    for (const m of men) finish(m.P);
+  }
+  return api;
+}

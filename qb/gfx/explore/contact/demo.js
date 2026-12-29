@@ -116,11 +116,11 @@ function drawCaps(poses) {
 }
 
 // ---- state
-const st = { scene: q.get("scene") || "tackle", approaches: (q.get("approach") || DEFAULT).split(","), angle: +(q.get("angle") ?? 200), elev: +(q.get("elev") ?? 12), dist: +(q.get("dist") || 0), t: 0, paused: false, speed: 1, caps: q.has("caps"), fixed: null };
+const st = { scene: q.get("scene") || "tackle", approaches: (q.get("approach") || DEFAULT).split(","), angle: +(q.get("angle") ?? 200), elev: +(q.get("elev") ?? 12), dist: +(q.get("dist") || 0), t: 0, paused: false, speed: 1, caps: q.has("caps"), fixed: null, extra: q.get("move") ? JSON.stringify({ move: q.get("move") }) : "" };
 if (!stage.multi) st.approaches = st.approaches.slice(0, 1);
 const cache = new Map();
 function bake(scene, ap, i = 0) {
-  const key = `${scene}|${ap}|${i}`;
+  const key = `${scene}|${ap}|${i}|${st.extra}`;
   if (cache.has(key)) return cache.get(key);
   const opts = { at: [AT[0] + 0, AT[1]] };
   if (q.has("line")) Object.assign(opts, { at: [AT[0] + (i - (+q.get("line") - 1) / 2) * 1.5, AT[1]], seed: 11 + i * 7, push: 0.6 + 0.5 * ((i * 0.37) % 1) });
@@ -130,7 +130,7 @@ function bake(scene, ap, i = 0) {
     sc = { ...sc, a: sc.a.map(mv), b: sc.b.map(mv) };
   } else sc = SCENARIOS[scene](opts);
   const frames = [], track = [];
-  for (const f of play(sc, APPROACHES[ap], clips)) frames.push(f.poses.map((p) => p.clone()));
+  for (const f of play(sc, APPROACHES[ap], clips, st.extra ? JSON.parse(st.extra) : {})) frames.push(f.poses.map((p) => p.clone()));
   // Smoothed midpoint for the camera.
   const raw = frames.map(([a, b]) => [(a.p[1][0] + b.p[1][0]) / 2, (a.p[1][1] + b.p[1][1]) / 2, (a.p[1][2] + b.p[1][2]) / 2]);
   for (let j = 0; j < raw.length; j++) { const s = [0, 0, 0]; let n = 0; for (let d = -20; d <= 20; d++) { const r = raw[Math.min(raw.length - 1, Math.max(0, j + d))]; s[0] += r[0]; s[1] += r[1]; s[2] += r[2]; n++; } track.push(s.map((v) => v / n)); }
@@ -176,7 +176,8 @@ function draw() {
 
 window.lab = {
   st,
-  shot({ scene, approaches, t = 0, angle, across, elev, dist, caps } = {}) {
+  shot({ scene, approaches, t = 0, angle, across, elev, dist, caps, opts } = {}) {
+    if (opts !== undefined) st.extra = opts ? JSON.stringify(opts) : "";
     if (scene) st.scene = scene; if (approaches) st.approaches = approaches;
     if (angle !== undefined) st.angle = angle; if (elev !== undefined) st.elev = elev; if (dist !== undefined) st.dist = dist; if (caps !== undefined) st.caps = caps;
     const S = bake(st.scene, st.approaches[0], 0);

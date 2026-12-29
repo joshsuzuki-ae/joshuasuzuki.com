@@ -7,6 +7,7 @@ import { Pose, BUILDS, fwdOf } from "../rig.js";
 import { clamp, sat, smoother, smooth, wrap, hash } from "../math.js";
 import { STRIDE, makeFrame, sample, sampleTravel, mixFrames, writePose } from "./keyed/clip.js";
 import { getClip, LIB } from "./keyed/store.js";
+import { fight } from "../fight/index.js";
 
 export { preload, warmUp } from "./keyed/store.js";
 
@@ -85,7 +86,7 @@ function down({ kind, builds, a, b, enter }) {
 
   let t = 0;
   const core = {
-    poses, clip: def.name, mirrored: pick.mirror, scale, pace, blendIn: 0.26, enterAt: men.map((w) => w.e0.slice()),
+    poses, clip: def.name, mirrored: pick.mirror, scale, pace, blendIn: 0.3, inertia: { in: { maxV: 25, maxLin: 8 } }, enterAt: men.map((w) => w.e0.slice()),
     step() {
       const ct = t * pace, keepW = 1 - smoother(t / warpT), keepY = 1 - smoother(t / 0.2);
       const shared = (1 - Math.exp(-t / 0.08)) * 0.08, own = t * Math.exp(-t / 0.03);
@@ -234,5 +235,5 @@ function block({ builds, seed, a, b }) {
 }
 
 export function keyed(spec) {
-  return spec.kind === "block" ? block(spec) : down(spec);
+  return spec.kind === "block" ? fight(spec) : down(spec);
 }
