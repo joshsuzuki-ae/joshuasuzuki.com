@@ -106,12 +106,26 @@ function paint(src, L) {
   if (!L.snow) return src;
   // Wider lines in the dark grey today's renderer paints on snow.
   let s = swap(src, "float lw = 0.06;", `float lw = 0.085;`);
+  // Yard lines run on to meet the boundary.
+  s = swap(s, "gEdge(inX - 0.11, ft.x)", "gEdge(inX, ft.x)");
+  // The sidelines and end lines lie just outside the field, 0.34 yd wide.
+  // Far off they widen outward, as far as the two yards of the white
+  // border, so that they stay a couple of pixels across.
   s = swap(s, "return max(ln, gBand(inF + 1.0, 1.0, bpx));", "return ln;");
+  s = before(s, "float gLines(", `float wxBound(vec2 p, vec2 ft, float inX){
+  vec2 h = 0.5 * clamp(ft * 2.2, 0.34, 2.0), e = vec2(inX, min(p.y + 10.0, 110.0 - p.y)) + h;
+  return saturate(gBand(e.x, h.x, ft.x) * gEdge(e.y + h.y, ft.y) + gBand(e.y, h.y, ft.y) * gEdge(e.x + h.x, ft.x));
+}`);
   s = before(s, "  float zone = gEdge(-ins.y, ft.y) * onField;", `  alb = mix(alb, WXSNOW * (mix(1.0, shade, 0.3) * (1.0 + 0.025 * g.tone)), wxCov);`);
   s = before(s, "  float nm; vec2 nuv = gNumUv(p, nm);", "  alb = mix(alb, WXSNOW * (mix(1.0, shade, 0.3) * (1.0 + 0.025 * g.tone)), wxCov * zone);");
   s = swap(s, "vec3 white = vec3(0.56, 0.57, 0.54)", "vec3 white = mix(WXLINE, WXSNOW, 0.08)");
   s = swap(s, "float w = ln * keep;", "float w = ln * max(keep, 0.92);");
-  s = swap(s, "painted = max(painted, w);", "// The white border lies under the snow.\n  float bd = gBand(ins.z + 1.0, 1.0, bpx);\n  alb = mix(alb, WXSNOW * 1.08, bd * 0.6);\n  painted = max(painted, w);");
+  s = swap(s, "painted = max(painted, w);", `// The white border lies under the snow, and the boundary keeps its full color.
+  float bd = gBand(ins.z + 1.17, 0.83, bpx);
+  alb = mix(alb, WXSNOW * 1.08, bd * 0.6);
+  float bound = wxBound(p, ft, ins.x) * max(keep, 0.97);
+  alb = mix(alb, WXLINE * mix(1.0, shade, 0.6), bound);
+  painted = max(painted, max(w, bound));`);
   return before(s, "vec3 tPaint(", `const vec3 WXSNOW = ${v3([0.56, 0.58, 0.62])};\nconst vec3 WXLINE = ${v3([0.04, 0.043, 0.05])};`);
 }
 
@@ -174,7 +188,10 @@ function blades(o, L, banks) {
   if (L.snow) {
     m = before(m, "    float t = position.y;", `    // Fewer blades stand out of deeper snow.
     float open = saturate((1.0 - wxC) * 1.5);
-    keep *= saturate((open - fract(r5 * 7.3 + r2) * 0.9) * 3.0);`);
+    keep *= saturate((open - fract(r5 * 7.3 + r2) * 0.9) * 3.0);
+    // The boundary is kept clear.
+    float bound = tIn(root).z;
+    keep *= smoothstep(0.17, 0.24, abs(bound + 0.17));`);
     m = before(m, "    float ang = r2 * 6.2832;", "    h *= mix(1.0, 0.6, saturate(wxC));");
     m = before(m, "vec3 alb = tPaint(c,", "wxCov = saturate((wxC - 0.25) * 1.4) * mix(0.55, 1.0, fract(r3 * 5.1 + r1)) * (0.6 + 0.3 * t);");
   }

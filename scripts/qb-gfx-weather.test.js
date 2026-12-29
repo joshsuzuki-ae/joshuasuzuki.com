@@ -289,6 +289,9 @@ for (const [time, kind] of BUILT) {
       assert.ok(b.shaders.some((s) => /vec3 sun = wxBlade\(/.test(s.vertexShader)));
     }
     if (kind === "snow") {
+      // Ground and blades both draw the field's boundary.
+      assert.ok(b.shaders.some((s) => s.fragmentShader.includes("wxBound(p, ft, ins.x)")));
+      assert.ok(b.shaders.some((s) => s.vertexShader.includes("wxBound(p, ft, ins.x)")));
       // Edges of the lines of play show only while the turf draws those lines.
       const edges = b.shaders.flatMap((s) => s.fragmentShader.split("\n").filter((l) => /gBand\([^)]*uLines\.x, (ew|0\.23)/.test(l)).map((l) => [s.fragmentShader, l]));
       assert.ok(edges.some(([, l]) => l.includes("ew")) && edges.some(([, l]) => l.includes("back.y")));
