@@ -269,6 +269,8 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     setSnap(next) { const c = built && built.follow(next); if (c) moveTo(built, c); },
     // For createReplay(): where the sun is and what stands by the field.
     get staging() { return built ? { sun: built.look.stageSun === false ? null : built.look.yaw, clear: built.clear } : { sun: null, clear: null }; },
+    // The far main screen: { at: [x, y, z], w, h }.
+    get board() { return built ? built.stadium.screens[0] : null; },
     // True when replays show only the contact these players played live.
     get records() { return !!(built && built.players.core && built.players.core.contact); },
     // Animates a live frame unseen, to record its contact.
