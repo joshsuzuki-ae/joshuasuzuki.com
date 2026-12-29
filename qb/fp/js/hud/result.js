@@ -2,9 +2,9 @@
 // The bar is built once a play and patched in place after that.
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon, replayAngles } from "./kit.js";
-import { outcomeOf, gradeOf, reasonOf, breakdownOf, tapeCaption, timelineMarks, transportState, clockOf } from "./result-model.js";
+import { outcomeOf, gradeOf, reasonOf, breakdownOf, tapeCaption, timelineMarks, transportState, clockOf, holdFor, toolOf } from "./result-model.js";
 import { breakdownHead, breakdownBody, chip } from "./result-breakdown.js";
-import { createTapeControl } from "./result-tape.js";
+import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
 
 export const part = "result";
 export { cue };
@@ -142,6 +142,31 @@ function headline(o) {
   ].filter(Boolean);
 }
 
+// A Situation's button, reworded in place as a name over its detail.
+function dress(b) {
+  const first = b.firstChild;
+  if (!first || first.nodeType !== 3) return "";
+  const label = first.textContent;
+  const t = toolOf(label);
+  if (!t.detail && t.name === label) return t.group;
+  b.setAttribute("aria-label", label);
+  first.replaceWith(h("span", { class: "rs-tool-text" }, h("span", { text: t.name }), t.detail ? h("small", { class: t.tone, text: t.detail }) : null));
+  return t.group;
+}
+
+const GROUP = { clock: "Clock", kick: "Kick" };
+function dressTools(el) {
+  if (!el.classList.contains("sit-tools")) return dress(el), el;
+  const groups = new Map();
+  for (const b of [...el.children]) {
+    const g = dress(b);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(b);
+  }
+  clear(el).append(...[...groups].map(([g, list]) => h("div", { class: "rs-tool-group", role: "group", "aria-label": GROUP[g] || "Options" }, GROUP[g] ? h("span", { class: "hud-label", "aria-hidden": "true", text: GROUP[g] }) : null, list)));
+  return el;
+}
+
 // host: { app, flow, bar, panel, scroll, foot, tapeEl, lowerEl, dt, now(),
 //   keysFree(), active(), speed(), dragging(on?), toggleBreakdown(), toggleSpeed(),
 //   primary(), toggleCam(), cam(), stopTape(), eyes(s), footprint(s),
@@ -159,13 +184,13 @@ export function createResultHud(host) {
   const cov = h("span", { class: "rs-cov" });
   const gradeNum = h("b", { class: "hud-num" });
   const gradeWord = h("span");
-  const grade = h("div", { class: "fp-all22-grade rs-grade", role: "status" }, gradeNum, gradeWord);
+  const grade = h("div", { class: "fp-all22-grade rs-grade", role: "status" }, h("small", { class: "rs-grade-name", text: "Decision grade" }), gradeNum, gradeWord);
   const more = button("rs-more", { dataset: { breakdownBtn: "" }, "aria-expanded": "false", "aria-keyshortcuts": "B", onclick: () => host.toggleBreakdown() }, icon("list"), h("span", { text: "Breakdown" }), kbd("B"));
   const nextLabel = h("span");
   const nextSub = h("small", { class: "hud-num" });
   const next = button("primary rs-next", { "aria-keyshortcuts": "Space", onclick: () => host.primary() }, h("span", { class: "rs-next-text" }, nextLabel, nextSub), kbd("Space"));
   const actions = h("div", { class: "rs-actions" }, more, next);
-  const top = h("div", { class: "rs-top" }, h("div", { class: "rs-say" }, h("div", { class: "rs-headline" }, line, cov), why), grade, actions);
+  const top = h("div", { class: "rs-top" }, h("div", { class: "rs-say" }, h("div", { class: "rs-headline" }, line, h("div", { class: "rs-covbox" }, cov)), why), grade, actions);
 
   const loopDur = (lt) => Math.max(dt, lt.duration || app.frames.length * dt);
   const loop = transport({
@@ -189,7 +214,23 @@ export function createResultHud(host) {
   });
   const cams = h("div", { class: "rs-cams", role: "group", "aria-label": "Replay camera" });
   const shot = h("span", { class: "rs-shot", hidden: true });
-  const deck = h("div", { class: "rs-deck" }, loop.play, loop.restart, loop.track.el, loop.time, loop.speed, cams);
+  const teach = button(
+    "sm quiet rs-teach",
+    {
+      "aria-label": "Teach tape",
+      "aria-keyshortcuts": "R",
+      title: "Teach tape (R)",
+      onclick: () => {
+        if (!app.lastEntry || !flow.loopTape) return;
+        cue("select");
+        flow.startReplay();
+      },
+    },
+    icon("film"),
+    h("span", { text: "Teach tape" }),
+    kbd("R")
+  );
+  const deck = h("div", { class: "rs-deck" }, loop.play, loop.restart, loop.track.el, loop.time, loop.speed, teach, cams);
   const tools = h("div", { class: "rs-tools", hidden: true });
   const root = h("div", { class: "rs-root" }, shot, top, deck, tools);
 
@@ -332,7 +373,7 @@ export function createResultHud(host) {
       const g = entry ? gradeOf(entry.grade) : null;
       const r = g ? reasonOf(s, entry) : null;
       // A tag the reason goes on to explain is left to the reason.
-      if (r) o.tags = o.tags.filter((t) => !r.text.toLowerCase().includes(t.text.toLowerCase()));
+      if (r) o.tags = o.tags.filter((t) => !(r.link && o.kind === "incomplete" && !t.tone) && !r.text.toLowerCase().includes(t.text.toLowerCase()));
       clear(line).append(...headline(o));
       bar.dataset.tier = g ? g.tier : "none";
       bar.dataset.kind = o.kind;
@@ -343,8 +384,8 @@ export function createResultHud(host) {
       if (g) {
         setText(gradeNum, g.text);
         setText(gradeWord, g.label);
-        grade.setAttribute("aria-label", `Grade ${g.text}, ${g.label}`);
-        clear(why).append(...(r.tag ? [h("span", { class: "rs-qual", text: r.tag }), " ", r.text] : [r.text]));
+        grade.setAttribute("aria-label", `Decision grade ${g.text}, ${g.label}`);
+        clear(why).append(...(r.link ? [r.text, " ", h("span", { class: "rs-link" }, h("i", { "aria-hidden": "true" }), r.link)] : r.tag ? [h("span", { class: "rs-qual", text: r.tag }), " ", r.text] : [r.text]));
         why.title = r.full;
       } else {
         setText(gradeNum, "");
@@ -357,6 +398,7 @@ export function createResultHud(host) {
     }
 
     show(more, !!(entry || v.grading));
+    show(teach, !!entry);
     if (more.disabled !== !!v.grading) more.disabled = !!v.grading;
     setAttr(more, "aria-expanded", String(!!v.open));
 
@@ -397,8 +439,11 @@ export function createResultHud(host) {
       clear(tools);
       const choice = !v.next && list.length > 1;
       tools.classList.toggle("rs-choice", choice);
+      root.classList.toggle("choosing", choice);
       if (choice) top.after(tools);
       else root.append(tools);
+      list.forEach(dressTools);
+      tools.classList.toggle("crowded", !choice && list.reduce((n, el) => n + (el.classList.contains("sit-tools") ? el.querySelectorAll("button").length : 1), 0) > 4);
       if (!v.next && list.length === 1) {
         list[0].classList.add("rs-hold");
         actions.append(list[0]);
@@ -516,6 +561,7 @@ export function createResultHud(host) {
       const s = app.state;
       const entry = app.lastEntry;
       captions = tape.beats.map((b) => tapeCaption(b, s, entry, b.title === "Release" ? host.eyes(s) : null));
+      tape.setHolds(captions.map((c) => holdFor(c, BEAT_HOLD_MS)));
       shownBeat = -2;
       deckT.reset();
       const dur = Math.max(dt, tape.duration);
@@ -584,9 +630,8 @@ export function createResultHud(host) {
     const r = reasonOf(s, entry);
     lowerEl.dataset.tier = g.tier;
     clear(lowerEl).append(
-      h("span", { class: "rs-l-grade hud-num", text: g.text }),
-      h("span", { class: "rs-l-main" }, h("strong", { class: o.tone, text: o.title }), o.target ? h("b", { class: "rs-man", text: o.target }) : null, o.yards ? h("span", { class: "rs-yds hud-num", text: o.yards }) : null),
-      chip(r.tag || g.label)
+      h("span", { class: "rs-l-main" }, h("strong", { class: o.tone, text: o.title }), o.yards ? h("span", { class: "rs-yds hud-num", text: o.yards }) : null, o.target ? h("b", { class: "rs-man", text: o.target }) : null),
+      h("span", { class: "rs-l-grade" }, h("b", { class: "hud-num", text: g.text }), h("span", {}, h("small", { text: "Decision grade" }), chip(r.tag || g.label)))
     );
   }
 

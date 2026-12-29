@@ -114,8 +114,10 @@ test("the reason qualifies a grade that points away from the outcome", async () 
       continue;
     }
     const thrown = kind === "incomplete" && why !== "thrown away" && !(s.throwInfo && s.throwInfo.throwaway);
-    if (thrown && play >= 0) assert.ok(r.tag, `a ${play} incompletion is qualified`);
-    if (kind === "complete" && play < 0 && yards >= 1) assert.ok(r.tag, `a ${play} completion is qualified`);
+    if (thrown && play >= 0) assert.ok(r.tag && r.link, `a ${play} incompletion is explained`);
+    if (kind === "complete" && play < 0 && yards >= 1) assert.ok(r.tag && (r.link || r.id === "clock"), `a ${play} completion is explained`);
+    if (!r.id) assert.equal(r.link, "");
+    assert.ok(r.link.length <= 80, r.link);
     if (kind === "sack" && play >= 0) assert.ok(r.tag, "an uncharged sack is qualified");
     if (kind === "complete" && play > 0 && yards >= 1) assert.equal(r.tag, "");
     if (kind !== "complete") assert.ok(!/yd in the air, past the sticks/.test(r.full), r.full);
@@ -129,13 +131,26 @@ test("the reason qualifies a grade that points away from the outcome", async () 
   let r = M.reasonOf(s, as({ kind: "incomplete", yards: 0, why: "off target" }, { play: 0.5, why: "Through the sticks in the air: 13 yards." }));
   assert.equal(r.tag, "Credit for the read");
   assert.match(r.text, /13-yd throw past the sticks/);
+  assert.equal(r.link, "Off target, but graded the same caught or not.");
+  const stopped = as({ kind: "incomplete", yards: 0, why: "broken up" }, { play: 0.5, why: "Through the sticks in the air: 13 yards.", notes: ["Right read, on time. Broken up: the corner closed on it in the air. Graded as the read."] });
+  assert.equal(M.reasonOf(s, stopped).link, "The corner closed on it, but graded the same caught or not.");
+  assert.ok(!strings(M.breakdownOf(s, stopped)).some((t) => /closed on it|Graded on/.test(t)), "the breakdown leaves that line to the slab");
+  r = M.reasonOf(s, as({ kind: "int", yards: 0 }, { play: -0.5, why: "Late.", notes: ["Graded on the decision (13% pick risk on that read), not the bounce: not a danger play."] }));
+  assert.match(r.link, /13% pick risk/);
   r = M.reasonOf({ ...s, togo: 7 }, as({ kind: "complete", yards: 8 }, { play: 0, why: "6 yards in the air, short of the sticks." }, { firstDown: true }));
   assert.ok(!/short of the sticks/.test(r.text), r.text);
   r = M.reasonOf(s, as({ kind: "complete", yards: 5 }, { play: -0.5, why: "Late." }));
   assert.match(r.text, /late/i);
   assert.equal(r.tag, "Graded on the read");
+  assert.match(r.link, /not the catch/);
   r = M.reasonOf(s, as({ kind: "complete", yards: 5 }, { play: -1, why: "In bounds short of the goal with 0:06 left: no time for another snap." }));
   assert.equal(r.tag, "Graded on the clock");
+  assert.match(r.link, /clock management/);
+  r = M.reasonOf(s, as({ kind: "incomplete", yards: 0, why: "dropped" }, { play: 0.5, why: "Through the sticks in the air: 13 yards.", notes: ["Dropped. Catchable ball; nothing more you could do."] }));
+  assert.equal(r.link, "Catchable ball, graded the same caught or not.");
+  r = M.reasonOf(s, as({ kind: "complete", yards: 9 }, { play: -0.5, why: "Early: he hadn't cleared the Mike yet. He got away with it; wait a beat." }));
+  assert.equal(r.text, "Early: he hadn't cleared the Mike.");
+  assert.equal(r.link, "You got away with it. Wait a beat.");
   r = M.reasonOf(s, as({ kind: "complete", yards: 5 }, { play: 0.5, why: "Through the sticks in the air: 13 yards. Tackled in bounds with 0:04 left: the clock runs out." }));
   assert.match(r.text, /^Tackled in bounds with 0:04 left/);
   const id = base.state.throwInfo.targetId;
@@ -143,7 +158,9 @@ test("the reason qualifies a grade that points away from the outcome", async () 
   const lead = as({ kind: "complete", yards: 12, td: true }, { play: 0.5, why: "A dime: 20 yards in the air.", best: { id, label: "X", simulated: true }, everyThrow: [{ id, label: "X", grade: "C" }], checks: { decision: "worse", timing: "on" } });
   r = M.reasonOf(near, lead);
   assert.equal(r.text, "Right read, on time: caught in the end zone.");
-  assert.equal(M.breakdownOf(near, lead).sections.find((x) => x.id === "decision").verdict.text, "Right read");
+  assert.ok(!M.breakdownOf(near, lead).sections.some((x) => x.verdict && /read/.test(x.verdict.text)), "the breakdown neither repeats nor contradicts the slab's read");
+  lead.grade.why = "With the rush on him.";
+  assert.equal(M.breakdownOf(near, lead).sections.find((x) => x.verdict && /read/.test(x.verdict.text)).verdict.text, "Worse read");
   r = M.reasonOf(near, as({ kind: "complete", yards: 12, td: true }, { play: -0.5, why: "Sideline throw protecting a lead stops the clock (100%)." }));
   assert.equal(r.tag, "Graded on the clock");
   assert.match(r.text, /risked stopping the clock/);
@@ -176,18 +193,28 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
     const b = M.breakdownOf(s, e, { eyes: { kind: "held", good: true, card: "You held the safety." } });
     const ids = b.sections.map((x) => x.id);
     assert.equal(new Set(ids).size, ids.length, "one section of each kind");
-    assert.ok(ids.indexOf("decision") < ids.indexOf("defense"), "the eyes line comes before the coverage");
+    assert.ok(ids.includes("decision") && ids.indexOf("decision") < ids.indexOf("defense"), "the eyes line comes before the coverage");
     const notes = b.sections.flatMap((x) => x.notes || []);
     assert.equal(new Set(notes).size, notes.length, `repeated note in ${notes.join(" | ")}`);
     for (const n of notes) assert.ok(!/^(Protection held|\d+ rushed and all)/.test(n), n);
     const sec = (id) => b.sections.find((x) => x.id === id);
     const g = e.grade;
     if (g.coverage) assert.ok(sec("defense"));
-    if (g.best) assert.ok(sec("decision").answer);
+    if (g.best) {
+      const lead = sec("reads") && sec("reads").rows[0];
+      assert.ok(sec("decision").answer || (lead && lead.lead && lead.who === String(g.best.label)), "the answer leads");
+      if (!sec("decision").answer && g.answerWorth !== null && g.answerWorth !== undefined && g.best.simulated && !g.best.none) assert.equal(lead.worth, M.gradeText(g.answerWorth));
+    }
     if (Array.isArray(g.everyThrow) && g.everyThrow.length) assert.ok(sec("reads").rows.length >= g.everyThrow.length);
-    if (g.timeToThrow > 0) assert.ok(sec("timing"));
+    if (g.timeToThrow > 0) assert.ok(sec("timing") || sec("decision").stats.some((x) => x.label === "Release" || x.label === "You pressed"));
     const r = M.reasonOf(s, e);
-    if (r.full !== r.text) assert.equal(sec("decision").why, r.full);
+    if (r.full !== r.text) assert.equal(`${r.text} ${sec("decision").why}`, r.full, "only what the slab cut");
+    else if (sec("decision")) assert.equal(sec("decision").why, "");
+    if (r.link) assert.ok(!sec("decision") || !sec("decision").basis);
+    for (const x of [sec("timing"), sec("decision")].filter(Boolean)) {
+      const labels = x.stats.map((x) => x.label);
+      assert.equal(new Set(labels).size, labels.length);
+    }
     const rv = s.protectionReview;
     if (rv && !(s.drop && s.drop.run)) {
       assert.equal(sec("protection").stats[0].value, String(rv.rushers));
@@ -198,8 +225,15 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
     }
     const cols = view.columnsOf(b.sections);
     assert.equal(cols[0], 0);
+    assert.deepEqual(view.bandsOf(b.sections).flat(), b.sections, "the bands keep the order");
   }
   assert.equal(M.tidy("🏈 Thrown"), "Thrown");
+  const p = played.find((x) => x.entry.result.kind === "complete");
+  const e = { ...p.entry, keyLine: "The key was the corner (No. 21). He squatted on the hitch.", grade: { ...p.entry.grade, play: 1, why: "A dime: 20 yards in the air.", notes: ['"Austin" was the check to Curl-Flat.', "Audible paid off: Curl-Flat beats Cover 3."] } };
+  const all = strings(M.breakdownOf(p.state, e));
+  assert.ok(all.includes('Audible paid off: Curl-Flat ("Austin") beats Cover 3.'), all.join(" | "));
+  assert.ok(!all.some((t) => /was the check to/.test(t)));
+  assert.ok(all.includes("The corner (No. 21). He squatted on the hitch."));
 });
 
 test("teach tape captions carry no doubled colons", async () => {
@@ -270,6 +304,41 @@ test("the teach tape pauses, seeks, skips and changes speed on the shared flow",
   assert.equal(flow.tape, null);
 });
 
+test("a longer caption holds longer", async () => {
+  const { M, played, tape } = await setup();
+  const p = played.find((x) => x.entry.result.kind === "complete" && x.state.throwInfo.t > 1.5);
+  const long = M.holdFor({ head: "Sim Pressure", text: "Creeper: they showed six at the line but only four rushed, one of them a linebacker, and a lineman dropped." });
+  assert.equal(M.holdFor({ head: "", text: "Right read." }), tape.BEAT_HOLD_MS);
+  assert.ok(long > 4000 && long <= 5200);
+  const { ctl, run, act, start } = flowOver(p);
+  start();
+  ctl.setHolds([long]);
+  run(100);
+  await Promise.resolve();
+  run(3000);
+  assert.ok(ctl.holding && ctl.beat === 0, "still up past the usual hold");
+  run(long);
+  assert.ok(ctl.t > 0.1);
+  act((c) => c.jump(0));
+  await Promise.resolve();
+  run(3000);
+  assert.ok(ctl.holding && ctl.beat === 0);
+});
+
+test("a Situation's buttons read as a name over its detail", async () => {
+  const { M } = await setup();
+  assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · -13s", tone: "" });
+  assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "-2s", tone: "" });
+  assert.deepEqual(M.toolOf("Timeout (2)"), { group: "clock", name: "Timeout", detail: "2 left", tone: "" });
+  assert.deepEqual(M.toolOf("Tempo: Hurry"), { group: "clock", name: "Hurry", detail: "Tempo", tone: "" });
+  assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock expires", tone: "bad" });
+  assert.equal(M.toolOf("40-yd FG · 2MW").detail, "To 2:00 warning");
+  assert.equal(M.toolOf("Kneel · ices it").tone, "good");
+  assert.deepEqual(M.toolOf("Kick PAT · up 3"), { group: "", name: "Kick PAT", detail: "Up 3", tone: "" });
+  assert.equal(M.toolOf("Onside kick (7.5%)").detail, "7.5%");
+  assert.deepEqual(M.toolOf("Continue"), { group: "", name: "Continue", detail: "", tone: "" });
+});
+
 test("the play button offers play while the replay stands still", async () => {
   const { M, played } = await setup();
   const { app, flow, run } = flowOver(played[0]);
@@ -298,6 +367,11 @@ test("the bar keeps its hooks and its styles keep to the HUD's rules", () => {
   const main = read("qb/fp/js/main.js");
   for (const hook of ["fp-all22-grade", "breakdownBtn", "all22Range", "all22Toggle", "ownControl = true"]) assert.ok(js.includes(hook), hook);
   assert.match(main, /hudResult\.createResultHud\(/);
+  assert.match(main, /pp\.holdForBanner = true/);
+  assert.match(js, /"Decision grade"/);
+  assert.match(js, /h\("div", \{ class: "rs-top" \}, h\("div", \{ class: "rs-say" \}[^\n]*, grade, actions\)/, "the outcome comes before the grade");
+  for (const t of ["dime", "plus", "even", "minus", "danger", "none"]) assert.ok(css.includes(`var(--hud-tier-${t})`), t);
+  assert.equal((css.match(/italic/g) || []).length, 1, "italic is for the hero figure alone");
   assert.ok(!/backdrop-filter/.test(css));
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.ok(!/transition:[^;]*\b(width|height|left|top|all)\b/.test(css));

@@ -14,6 +14,8 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
   let left = 0; // what was left of a beat's hold when paused
   let speed = 0.5;
   let seeking = false;
+  let holds = [];
+  const holdOf = (k) => holds[k] || BEAT_HOLD_MS;
 
   const last = () => Math.max(0, app.frames.length - 1);
   let frames = [];
@@ -34,7 +36,7 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
   function thaw() {
     paused = false;
     rp.speed = speed;
-    if (onBeat) rp.holdUntil = now() + (left || BEAT_HOLD_MS);
+    if (onBeat) rp.holdUntil = now() + (left || holdOf(at));
     else rp.holdUntil = 0;
     left = 0;
   }
@@ -69,6 +71,7 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
         frames.pop();
         beats.pop();
       }
+      holds = [];
       at = -1;
       onBeat = paused = seeking = false;
       left = 0;
@@ -87,8 +90,17 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
       if (shown) {
         at = Math.min(beats.length - 1, at + 1);
         onBeat = true;
+        // The flow sets its own hold just after it announces the beat.
+        const k = at;
+        queueMicrotask(() => {
+          if (live() && onBeat && !paused && at === k && rp.holdUntil) rp.holdUntil = Math.max(rp.holdUntil, now() + holdOf(k));
+        });
       } else onBeat = false;
       return at;
+    },
+    // How long each beat's caption stays up, in ms.
+    setHolds(list) {
+      holds = list.slice();
     },
     get active() {
       return live();
@@ -134,7 +146,7 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
       at = k - 1;
       rp.tele = null;
       apply();
-      left = BEAT_HOLD_MS;
+      left = holdOf(k);
       if (paused) rp.holdUntil = FOREVER;
       return true;
     },

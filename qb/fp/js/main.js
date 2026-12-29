@@ -2063,8 +2063,8 @@ const resultHud = hudResult.createResultHud({
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;
   sideRoom.x = 0;
-  // The breakdown sits over the slab and leaves the camera where it is.
-  if (!panel.hidden && !panel.classList.contains("rs-panel") && stage.clientWidth) {
+  // Over the replay slab neither the breakdown nor a drive's card moves the camera.
+  if (!panel.hidden && !postPlayAll22Active() && stage.clientWidth) {
     const r = panel.getBoundingClientRect();
     if (r.width < stage.clientWidth * 0.6) sideRoom.x = (stage.clientWidth - r.left) / stage.clientWidth;
   }
