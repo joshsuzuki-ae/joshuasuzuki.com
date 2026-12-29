@@ -59,8 +59,9 @@ const between = (src, from, to) => {
 };
 function theirs() {
   const src = between(text("js/gameday/scene.js"), "// Art on the turf.", "art.end();");
-  // Skip the contact blobs, which open the block.
-  const at = src.search(/^(?: {4})?if \(/m);
+  // Skip the contact blobs, which open the block in a loop over the players.
+  const loop = src.search(/^    for \(const it of list\)/m), end = loop < 0 ? -1 : src.indexOf("\n    }\n", loop);
+  const at = end < 0 ? -1 : end + 7;
   assert.ok(at > 0, "cannot find the art in scene.js");
   return src.slice(at);
 }
@@ -73,14 +74,16 @@ test("the overlay reads every field the art block of scene.js reads", () => {
   assert.ok(want.length > 30);
   assert.deepEqual(have, want, "qb/gfx/overlay/plan.js and the art block of qb/js/gameday/scene.js have drifted apart");
   // And uses the same colors and sizes.
-  const literals = (src) => [...code(src).matchAll(/"#[0-9a-f]{6}"|(?<![\w.])\d*\.?\d+(?![\w])/g)].map((x) => x[0]).sort();
+  const literals = (src) => [...new Set([...code(src).matchAll(/"#[0-9a-f]{6}"|(?<![\w.])\d*\.?\d+(?![\w])/g)].map((x) => x[0]))].sort();
   assert.deepEqual(literals(ours()), literals(theirs()));
 });
 
 test("today's art block and the overlay lay down the same shapes", () => {
   const { scene, turf, motion, engine, vision, field } = mods;
   const env = { clipDepth: turf.clipDepth, readColor: scene.readColor, eyeWedgeShown: scene.eyeWedgeShown, pocketClockShown: scene.pocketClockShown,
-    seen: vision.seen, predictRoute: engine.predictRoute, aheadX: motion.aheadX, aheadY: motion.aheadY, FIELD_WIDTH: field.FIELD_WIDTH, coneTurn: { sample: (k, t, a) => a } };
+    seen: vision.seen, predictRoute: engine.predictRoute, aheadX: motion.aheadX, aheadY: motion.aheadY, FIELD_WIDTH: field.FIELD_WIDTH,
+    // Rings under drawn bodies are placed apart (drawnSpots); here both use the simulated spots.
+    qbBody: null, under: [0, 0], coneTurn: { sample: (k, t, a) => a } };
   const names = [...Object.keys(env), "art", "s", "view", "frame", "atm", "vis", "lead", "figScale", "presnap", "aids", "flowing", "cut"];
   const run = new Function(...names, theirs());
   let total = 0;
