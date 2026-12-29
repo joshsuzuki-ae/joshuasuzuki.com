@@ -46,6 +46,7 @@ import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
+import * as menus from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -3614,53 +3615,116 @@ function menuLead() {
   return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
 }
 
+// The day's snaps as far as they are known, for the menu's call sheet.
+const menuDays = new Map();
+function menuDay(book = flow.currentBook()) {
+  if (!menuDays.has(book)) menuDays.set(book, { snaps: [], asked: false, heard: new Set() });
+  return menuDays.get(book);
+}
+function loadMenuDay(heard) {
+  const book = flow.currentBook();
+  const day = menuDay(book);
+  day.heard.clear();
+  day.heard.add(heard);
+  if (day.asked) return;
+  day.asked = true;
+  const take = (list) => {
+    if (!list || list.length < day.snaps.length) return;
+    const first = firstSnapFor(verdicts, dateKey, book, snapOptions);
+    day.snaps = list.map((sc, i) => (i === 0 && first ? first : sc));
+    for (const fn of day.heard) fn(day.snaps);
+    if (book === flow.currentBook() && pictureReady && !app.state && !app.game && !previewSit && app.preview && previewScenario !== day.snaps[0] && (!previewScenario || previewScenario.seed !== day.snaps[0].seed)) showPreview();
+  };
+  Promise.all([verdictsRead, shippedFirstSnap(dateKey, book)]).then(([, d]) => d && take(d.scenarios), () => null);
+  Promise.resolve(flow.buildDaily(dateKey, book)).then((d) => d && take(d.scenarios), () => null);
+}
+const menuDone = (snaps) => snaps.map((x) => ({ call: x.called || x.concept, grade: playText(x.grade.play) }));
+
+function quitToMenu() {
+  flow.stopWaiting();
+  if (app.replay) flow.stopReplay();
+  if (flow.loopTape) flow.stopLoopReplay();
+  cancelHoldThrow();
+  closeMenu();
+  closeDrawer();
+  closeAll22Bar();
+  clearBark();
+  sitHush();
+  if (audio.enabled) audio.stopPlayCall?.();
+  Object.assign(app, { game: null, state: null, scenario: null, flow: null, huddle: false, lastEntry: null, frames: [], replay: null, postPlay: null, runFilm: null, sitSnap: null, sideline: null, deadAt: null, gradeWait: null, keying: null, throwPill: null, pocket: createPocket() });
+  firstFrameState = hudState = null;
+  stage.classList.remove("sideline", "live-hud", "is-situation", "slow");
+  for (const el of [hudTl, hudTr, hudCenter, lowerThird, tapeCaption, radio, playEl, choiceEl, panel, sitBoard]) if (el) el.hidden = true;
+  clear(actions);
+  placeMarks(null, null);
+  view.mode = camPref();
+  menus.resetFocus();
+  if (pictureReady) showPreview();
+  showMenu();
+}
+
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
   previewSituation(null);
-  const inGame = !!app.game && !app.game.over;
-  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
-  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
-  const startOver = extra("Start over", () => newGame({ fresh: true }));
-  const sound = small("", () => {
-    setSound(!audio.enabled);
-    sync();
-  });
-  const book = h(
-    "select",
-    {
-      onchange: () => {
-        prefs.playbook = book.value;
-        savePrefs();
-        if (dailyWarmed) flow.buildDaily(dateKey);
-        sync();
-        if (!app.state) showPreview();
-      },
-    },
-    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
-  );
-  const third = tv.lowerThird({
-    tag: showTag(),
-    lead: tv.leadButton(menuLead()),
-    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
-    strip: [
-      h("label", {}, h("span", { text: "Playbook" }), book),
-      startOver,
-      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
-      sound,
-      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
-      small("Controls", () => showHelp()),
-      h("a", { href: "../" }, "Main game"),
-    ],
-  });
-  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
-  function sync() {
-    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
-    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
-    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
-    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
+  const g = app.game && !app.game.over ? app.game : null;
+  if (!g && app.state) {
+    // A finished game's last frame: the start menu wants its own film.
+    return quitToMenu();
   }
-  sync();
-  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
+  const api = {
+    daily: { number: dailyNumber(dateKey), date: dateKey, snaps: () => menuDay().snaps, load: loadMenuDay },
+    weather: previewGame().weather,
+    theme: () => (g ? app.theme : themeFor(previewGame())),
+    book: () => flow.currentBook(),
+    setBook(id) {
+      prefs.playbook = id;
+      savePrefs();
+      if (dailyWarmed) flow.buildDaily(dateKey);
+      if (!app.state && pictureReady) showPreview();
+    },
+    sound: () => !!audio.enabled,
+    setSound,
+    settings,
+    touch: () => app.touch,
+    controls: () => (app.touch ? [[null, THUMB_CONTROLS]] : KEY_CONTROLS),
+    credits: CREDITS,
+    situations: () => showSituationPicker(),
+    lead() {
+      const L = menuLead();
+      const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+      const today = prefs.daily && prefs.daily[dateKey];
+      const fresh = L.act === "Play";
+      return { act: L.act, go: L.go, note: fresh ? "" : L.say, short: fresh ? "" : L.say, grade: !saved && today && today.done ? today.grade : null, saved: saved ? { index: saved.index, done: menuDone(saved.snaps) } : null };
+    },
+  };
+  let menu;
+  if (g) {
+    const s = app.state;
+    const sit = isSituation() ? situationWords(g.situation.id) : null;
+    const ser = sit && g.sitGame && g.sitGame.series ? g.sitGame.series : sit ? g.situation.start : null;
+    const sc = app.scenario && s ? { ...app.scenario, down: s.down, togo: s.togo, los: s.los } : app.scenario;
+    menu = menus.pauseMenu({
+      ...api,
+      resume: () => closeOverlay(),
+      restart: () => (sit ? startSituationGame(g.situation) : newGame({ fresh: true })),
+      quit: quitToMenu,
+      game: {
+        book: (g.options && g.options.playbook) || flow.currentBook(),
+        snap: Math.max(1, Math.min(g.total, g.index + (s && s.phase === "dead" && app.lastEntry ? 0 : 1))),
+        total: g.total,
+        rating: g.snaps.length ? passerRating(g.stats) : null,
+        stats: g.stats,
+        snaps: g.scenarios || [],
+        done: menuDone(g.snaps),
+        state: s && s.phase === "presnap" ? s : null,
+        scenario: sc,
+        cam: view.mode === "sky" ? "Film" : "Helmet",
+        sit: sit ? { name: sit.name, event: sit.event, need: sit.need, us: ser.us, them: ser.them, quarter: ser.quarter, clock: clockText(ser.clock), timeouts: `You ${ser.timeouts}, them ${ser.oppTimeouts}` } : null,
+      },
+    });
+  } else menu = menus.startMenu(api);
+  openOverlay(menu.el, menu.go, menu.esc, menu.keys);
+  menu.shown();
 }
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
@@ -3964,6 +4028,7 @@ function previewGame() {
 }
 
 let previewSit = null;
+let previewScenario = null;
 function previewSituation(sit) {
   if (sit === previewSit) return;
   previewSit = sit;
@@ -3977,7 +4042,9 @@ function showPreview() {
   const sit = previewSit;
   const game = previewGame();
   const at = sit ? sit.start : { down: 1, togo: 10, los: 35, ballX: CENTER_X };
-  const scenario = buildScenario(createRng(7), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { book: flow.currentBook() });
+  const opener = !sit && menuDay().snaps[0];
+  const scenario = opener ? { ...opener, analysis: null, analysisPromise: null } : buildScenario(createRng(7), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { book: flow.currentBook() });
+  previewScenario = scenario;
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
   if (sit) {
@@ -4134,12 +4201,15 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     helmetEl.classList.add("off");
     return;
   }
-  const helmet = view.mode === "helmet";
+  const helmet = view.mode === "helmet" && !(preview && gameViewDrawn && menus.filmUp());
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
-  if (preview) {
+  const film = preview && gameViewDrawn && menus.aimFilm(cam, s, picture.size);
+  if (film) {
+    // (Framed by the start menu.)
+  } else if (preview) {
     const half = Math.tan((cam.fov * Math.PI) / 360);
     cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
     cam.pitch += Math.atan(2 * previewAim.y * half);
@@ -4185,10 +4255,11 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: film || showLines(), ballScale: flightScale(s, ahead), art: film ? undefined : art, coach: film || (preview && !!previewAim.y) });
   } finally {
     restoreNearLens(nearShifts);
   }
+  if (film && playersReady()) menus.filmDrawn(s, previewScenario, cam, picture.size);
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);
