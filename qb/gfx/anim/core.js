@@ -1,0 +1,362 @@
+// The animation layer without any drawing: from one driven frame to a pose
+// per player. Each pose mixes the retargeted Gameday figure (bridge.js) and
+// blend-space locomotion, then takes whatever the contact slot returns, and
+// last closes the hands on the ball.
+import { createAnimator, FLAG } from "./locomotion/animator.js";
+import { UPPER, solveLeg, rotateGlobal, forwardBone } from "./locomotion/rig.js";
+import { clamp, damp, qnlerp, qaxis } from "./locomotion/math.js";
+import { NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, fkOf, P, Q, at, setQ, setArm, rebase, toWorld, dirWorld, toLocal, blend } from "./skeleton.js";
+import { add, sub, mad, mix, norm, perp, put3, put4, get4, ID, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "./vec.js";
+import { ballInHands } from "../../js/gameday/rig.js";
+import { createDriver } from "./driver.js";
+import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
+import { BALL, createGrip, stepGrip, clearChest, hold, setSocket } from "./grip.js";
+import { createIntent, readIntent } from "./intent.js";
+import { fitLibrary } from "./fit.js";
+
+export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
+export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
+
+// How long a change between locomotion and the bridge takes, in seconds.
+const FADE = { in: 0.3, out: 0.2, throw: 0.12, load: 0.14, down: 0.16, contact: 0.18, over: 0.16 };
+// Where a ball carried on the run sits from spine_03 (rig space at chest
+// depth 0.22).
+const CARRY = [-0.2, 0.13, 0.27];
+// The body hangs this far back and down from the first-person eye.
+export const EYES = { dx: 0, dy: -0.02, dz: -0.04 };
+
+// Share of the upper-body weight each bone takes.
+const TOP = Float32Array.from(UPPER); TOP[3] = 0.75; TOP[2] = 0.45; TOP[4] = 1;
+const RIGHT = new Float32Array(NB); for (const i of [17, 18, 19, 20, 21, 26]) RIGHT[i] = 1;
+const LEGS = [13, 14, 23, 24];
+const SPLAY = [[8, 1], [18, -1], [12, 0.45], [14, -0.45], [22, -0.45], [24, 0.45]];
+
+const seedOf = (id) => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 9973) + 1; };
+const GHOST = 0.25; // seconds to leave a pose the contact slot dropped
+const ease = (t) => t * t * (3 - 2 * t);
+
+// models: { quarterback, receiver, lineman }, each a parsed model
+// ({ bones, prims?, extras? }), optionally with `scale` and `calibration`.
+export function describeBuilds(models, lib = null) {
+  const first = models.receiver || Object.values(models).find(Boolean);
+  const builds = {}, fitted = [];
+  for (const name of new Set([...Object.keys(BUILDS), ...Object.keys(models)])) {
+    const m = models[name] || first, ex = models[name] ? m.extras || {} : {};
+    const cal = measure(m);
+    for (const [k, v] of Object.entries(m.calibration || {})) cal[k] = { ...cal[k], ...v };
+    const sk = createSkeleton(restFrom(m.bones), cal);
+    let same = fitted.find((f) => f.rest.every((v, i) => v === sk.rest[i]));
+    if (!same) fitted.push((same = { rest: sk.rest, lib: lib && fitLibrary(lib, sk) }));
+    builds[name] = { name, sk, lib: same.lib, scale: m.scale || ex.scale || BUILDS[name] || 1, splay: ex.splay || 0 };
+  }
+  return builds;
+}
+
+// opts.builds from describeBuilds(); opts.locomotion=false keeps everyone
+// on the bridge; opts.contact fills the contact slot (see contact.js);
+// opts.buildOf(player) may pick another build.
+export function createCore({ clips, theme, builds, locomotion = true, contact = null, buildOf = (p) => buildFor(p.pos), eyes = EYES, loco = {} }) {
+  const driver = createDriver(clips, theme);
+  const men = new Map(), info = new Map();
+  const tmp = makeFK();
+  const F = { play: null, ctx: null, holder: null, dt: 0, cut: false, made: driver.captured.made, down: driver.captured.down };
+  let slot = contact, list = [], tick = 0;
+
+  function make(it, k, b) {
+    const sk = b.sk, seed = seedOf(it.p.id);
+    const m = {
+      id: it.p.id, build: b.name, sk, splay: b.splay, seed, it, intent: createIntent(),
+      frame: { x: it.x, y: it.y, face: 0, k }, before: { x: 0, y: 0, face: 0, k },
+      pose: newPose(sk), fk: makeFK(), base: newPose(sk), src: newPose(sk), run: newPose(sk), prev: newPose(sk),
+      runFk: makeFK(), srcFk: makeFK(),
+      anim: locomotion && b.lib ? createAnimator(b.lib, { ...loco, scale: k, seed }) : null,
+      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0 },
+      memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
+      legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
+      owned: 0, leaving: 0, other: newPose(sk), left: {}, far: false, keeps: false, mask: null, tick: -1, fresh: true, cut: true, eyes: false, dressed: false, wL: 0, wT: 0, old: null,
+    };
+    men.set(m.id, m);
+    return m;
+  }
+
+  // ---- Locomotion and the extra turns the game asks of it.
+  function runLoco(m, dt, from) {
+    const a = m.anim, I = m.intent, inp = m.inp, sk = m.sk;
+    inp.x = I.x; inp.y = I.y; inp.vx = I.vx; inp.vy = I.vy; inp.face = I.face; inp.match = null;
+    inp.flags = I.ball.on ? FLAG.BALL : 0;
+    inp.sink = I.kind === "rush" ? 0.07 : 0;
+    if (!a.started && from) {
+      // Pick the stride up where the legs already are.
+      fkOf(sk, from, tmp);
+      LEGS.forEach((b, i) => put3(m.key, i * 3, sub(P(tmp, b), P(tmp, 1))));
+      inp.match = m.key;
+    }
+    a.scale = m.frame.k;
+    const n = Math.max(1, Math.ceil(dt / 0.05 - 1e-6));
+    if (n === 1 || !a.started) a.update(inp, dt);
+    else {
+      // The runtime steps at most 1/20 s.
+      for (let i = n - 1; i >= 0; i--) { inp.x = I.x - (I.vx * dt * i) / n; inp.y = I.y - (I.vy * dt * i) / n; a.update(inp, dt / n); }
+    }
+    copy(m.run, a.pose);
+    m.run.q[108] = m.run.q[109] = m.run.q[110] = 0; m.run.q[111] = 1;
+    put3(m.run.s, 0, sk.socket);
+    rebase(m.run, { x: a.x, y: a.y, face: a.heading, k: a.scale }, m.frame);
+    dress(m, dt);
+  }
+
+  const R = new Float64Array(4);
+  function turn(m, b, ax, ang) {
+    if (Math.abs(ang) < 1e-4) return;
+    qaxis(R, 0, ax[0], ax[1], ax[2], ang); rotateGlobal(m.run, m.runFk, b, R);
+    forwardBone(m.sk.rig, m.run.q, m.runFk, b);
+  }
+  function dress(m, dt) {
+    const I = m.intent, q = m.run.q, snap = m.fresh || !m.dressed;
+    const k = snap ? 1 : damp(0.05, dt), kb = snap ? 1 : damp(0.14, dt);
+    m.dressed = true;
+    m.chest += (I.chest - m.chest) * k; m.look += (clamp(I.look, -1.3, 1.3) - m.look) * k; m.bow += (I.bow - m.bow) * kb;
+    if (m.splay) for (const [b, f] of SPLAY) if (!(b === 18 && I.ball.on)) put4(q, b * 4, qm(qa(FWD, m.splay * f), get4(q, b * 4)));
+    if (Math.abs(m.chest) + Math.abs(m.look) + m.bow > 2e-3) {
+      const fk = fkOf(m.sk, m.run, m.runFk);
+      for (let b = 2; b <= 6; b++) {
+        forwardBone(m.sk.rig, q, fk, b);
+        if (b <= 4) turn(m, b, UP, m.chest * 0.3334);
+        else turn(m, b, UP, m.look * (b === 5 ? 0.4 : 0.6));
+        if (m.bow > 1e-3 && b >= 3) turn(m, b, norm(qv(Q(fk, b), LEFT)), m.bow * (b <= 4 ? 0.075 : 0.22));
+      }
+    }
+    fkOf(m.sk, m.run, m.runFk);
+  }
+
+  // ---- Mixing the two sources.
+  function mixSources(m, wLegs, wTop, wArm) {
+    const { sk, base: o, src: s, run: r } = m;
+    for (let i = 1; i < NB; i++) {
+      const t = TOP[i] ? wLegs + (wTop - wLegs) * TOP[i] : wLegs, w = RIGHT[i] ? t * (1 - wArm) : t, j = i * 4;
+      if (w >= 1) for (let c = j; c < j + 4; c++) o.q[c] = r.q[c];
+      else qnlerp(o.q, j, s.q, j, r.q, j, w);
+    }
+    for (let c = 0; c < 3; c++) { o.p[c] = s.p[c] + (r.p[c] - s.p[c]) * wLegs; o.s[c] = sk.socket[c]; }
+    for (let c = 0; c < 2; c++) o.c[c] = s.c[c] + (r.c[c] - s.c[c]) * wLegs;
+    fkOf(sk, o, m.fk);
+    if (wTop < wLegs - 1e-3) {
+      // The chest keeps facing as the bridge has it, whatever the hips do.
+      const q4 = qs(Q(m.srcFk, 4), Q(m.runFk, 4), wTop), d = qm(q4, qi(Q(m.fk, 4)));
+      for (const [b, sh] of [[2, 0.4], [3, 0.6], [4, 1]]) {
+        setQ(sk, o, m.fk, b, qm(qs(ID, d, sh), Q(m.fk, b)));
+        for (let c = b; c <= 4; c++) forwardBone(sk.rig, o.q, m.fk, c);
+      }
+      fkOf(sk, o, m.fk);
+    }
+    if (wLegs > 0 && wLegs < 1) {
+      // Feet travel straight between the two, lifted a little on the way.
+      const lift = Math.sin(Math.PI * wLegs);
+      for (let i = 0; i < 2; i++) {
+        const S = sk.sides[i], A = P(m.srcFk, S.foot), C = P(m.runFk, S.foot), t = mix(A, C, wLegs);
+        const far = Math.hypot(A[0] - C[0], A[2] - C[2]);
+        t[1] = Math.max(t[1] + Math.min(0.1, far * 0.35) * lift, S.ankle * 0.75);
+        solveLeg(sk.rig, o, m.fk, sk.rig.legs[i], t[0], t[1], t[2], 0, qs(Q(m.srcFk, S.foot), Q(m.runFk, S.foot), wLegs));
+      }
+    }
+  }
+
+  function poleOf(m, fk, i) {
+    const S = m.sk.sides[i], sh = P(fk, S.arm.a), n = norm(sub(P(fk, S.hand), sh), [0, -1, 0]);
+    return mad(perp(sub(P(fk, S.arm.b), sh), n), qv(Q(fk, 4), [S.sg * 0.5, -0.7, -0.5]), 0.12);
+  }
+
+  function step(m, it, dt, cut, old) {
+    const I = readIntent(m.intent, it, F), sk = m.sk;
+    m.it = it;
+    const jump = !m.fresh && Math.hypot(I.x - m.frame.x, I.y - m.frame.y) > 1.5;
+    cut = cut || m.fresh || I.eyes !== m.eyes;
+    if (jump) cut = true;
+    m.eyes = I.eyes;
+    Object.assign(m.before, m.frame);
+    copy(m.prev, m.pose);
+    Object.assign(m.frame, { x: I.x, y: I.y, face: I.face });
+    m.cut = cut;
+
+    for (const k in I.hands) m.memo[k] = cut ? I.hands[k] : m.memo[k] + (I.hands[k] - m.memo[k]) * damp(k === "world" || k === "pin" ? 0.03 : 0.06, dt);
+
+    // Weights.
+    const wantL = m.anim && I.legs ? 1 : 0, wantT = wantL && I.over !== "upper" ? 1 : 0, wantA = wantL && I.over === "right" ? 1 : 0;
+    if (cut) { m.legs = wantL; m.top = wantT; m.arm = wantA; if (m.anim) { m.anim.reseed(m.seed); m.dressed = false; } }
+    else {
+      if (!wantL) m.fade = FADE[I.why] || FADE.out;
+      m.top = wantT ? Math.min(1, m.top + dt / FADE.in) : Math.max(0, m.top - dt / (wantL ? FADE.over : m.fade));
+      m.legs = wantL ? Math.min(1, m.legs + dt / FADE.in) : Math.max(0, m.legs - dt / m.fade);
+      m.arm = clamp(m.arm + ((wantA ? 1 : -1) * dt) / FADE.over, 0, 1);
+    }
+    m.top = Math.min(m.top, m.legs);
+    const wL = ease(m.legs), wT = ease(m.top), wA = ease(m.arm);
+    m.wL = wL; m.wT = wT;
+
+    let B0 = null;
+    if (wL < 1 || wT < 1 || wA > 0) {
+      B0 = bridge(sk, m.src, it.J, m.frame, m.memo, { down: I.down, eyes: old ? { sh: old.sh, ...eyes } : null });
+      m.srcFk.gq.set(B0.fk.gq); m.srcFk.gp.set(B0.fk.gp);
+    }
+    if (m.anim) {
+      // Kept ready through a stance so the start leaves from it.
+      if (wL > 0 || wantL) runLoco(m, dt, cut ? null : m.prev);
+      else if (I.stance && !I.eyes && I.speed < 0.5) {
+        if (!m.warm) m.anim.reseed(m.seed);
+        const a = m.anim, inp = m.inp;
+        Object.assign(inp, { x: I.x, y: I.y, vx: 0, vy: 0, face: I.face, match: null, sink: 0, flags: I.stance === "three" || I.stance === "two" ? FLAG.STANCE_LOW : FLAG.STANCE_WR });
+        a.scale = m.frame.k; a.update(inp, dt);
+        m.dressed = false;
+        m.warm = true;
+      } else if (m.anim.started) { m.anim.reseed(m.seed); m.warm = m.dressed = false; }
+      if (wL > 0 || wantL) m.warm = false;
+    }
+    if (!B0) { copy(m.base, m.run); m.fk.gq.set(m.runFk.gq); m.fk.gp.set(m.runFk.gp); }
+    else if (wL <= 0) { copy(m.base, m.src); m.fk.gq.set(m.srcFk.gq); m.fk.gp.set(m.srcFk.gp); }
+    else {
+      mixSources(m, wL, wT, wA);
+      // Hands reaching for the ball go where the bridge has them.
+      if (wT < 1) for (let i = 0; i < 2; i++) {
+        const w = (1 - wT) * m.memo.pin;
+        if (w < 0.01) continue;
+        const S = sk.sides[i], keep = [S.arm.a, S.arm.b, S.hand, S.fingers, S.pad].map((b) => [b, m.base.q.slice(b * 4, b * 4 + 4)]);
+        setArm(sk, m.base, m.fk, i, B0.targets[i], B0.poles[i], { palm: true, hand: Q(m.srcFk, S.hand) });
+        for (const [b, q] of keep) qnlerp(m.base.q, b * 4, q, 0, m.base.q, b * 4, b === S.fingers ? 0 : w);
+        fkOf(sk, m.base, m.fk);
+      }
+    }
+    m.fresh = false; m.tick = tick;
+  }
+
+  // ---- The contact slot; contact.js describes it.
+  const view = {
+    state: null, ctx: null, holder: null, dt: 0, cut: false, scale: 1, list: [],
+    get(id) { const m = men.get(id); return m && m.tick === tick && !m.intent.eyes ? m : null; },
+  };
+  function takeContact() {
+    const out = slot ? slot.update(view) : null;
+    for (const m of list) {
+      const c = out && !m.intent.eyes ? out.get(m.id) : null;
+      copy(m.pose, m.base);
+      if (m.cut) { m.owned = 0; m.leaving = 0; }
+      if (c) {
+        const w = c.w ?? 1;
+        copy(m.other, c.pose);
+        if (!c.pose.s) put3(m.other.s, 0, m.sk.socket);
+        if (c.frame) rebase(m.other, { k: m.frame.k, ...c.frame }, m.frame);
+        m.far = Math.hypot(m.other.p[0] - m.base.p[0], m.other.p[2] - m.base.p[2]) > 0.5 && m.intent.speed < 2;
+        blend(m.pose, m.base, m.other, w, c.mask);
+        m.owned = w; m.leaving = 0; m.keeps = !!c.keepBall; m.mask = c.mask || null;
+        fkOf(m.sk, m.pose, m.fk);
+        continue;
+      }
+      if (m.owned > 0.05) { m.leaving = m.leftAt = (m.far ? 2.5 : 1) * GHOST * m.owned; m.leftW = m.owned; copy(m.other, m.prev); Object.assign(m.left, m.before); }
+      else if (m.leaving > 0) m.leaving = Math.max(0, m.leaving - view.dt);
+      m.owned = 0;
+      if (m.leaving > 0) {
+        // Let go without an ease of its own: carry the old pose along, or
+        // leave it where it was if that was well away from him.
+        rebase(m.other, m.far ? m.left : { ...m.frame, face: m.left.face }, m.frame);
+        Object.assign(m.left, m.frame);
+        blend(m.pose, m.base, m.other, ease(m.leaving / m.leftAt) * m.leftW);
+        fkOf(m.sk, m.pose, m.fk);
+      }
+    }
+  }
+
+  // ---- The ball in his hands.
+  const midOf = (fk) => mix(P(fk, 8), P(fk, 18), 0.5);
+  const yawQ = (q) => { const l = qv(q, LEFT); return qa(UP, -Math.atan2(l[2], l[0])); };
+  function holdBall(m, dt, size) {
+    const { sk, pose, fk, grip, intent: I } = m;
+    stepGrip(grip, I.ball.style, I.ball.on, I.ball.both, dt, m.cut);
+    if (grip.on <= 0) {
+      if (!m.owned) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); forwardBone(sk.rig, pose.q, fk, 27); }
+      return;
+    }
+    const own = m.owned * (m.mask ? m.mask[18] : 1);
+    if (own >= 1 && m.keeps) return;
+    const J = m.it.J, world = ballInHands(J, { tuck: grip.tuck }), cq = Q(fk, 4), mid = midOf(fk);
+    let c;
+    if (I.eyes) c = toLocal(m.frame, world);
+    else {
+      const w = m.wT, fresh = m.wL < 1 || m.wT < 1 || m.arm > 0;
+      const deep = [CARRY[0] + 0.22 - Math.max(0.22, sk.chest.half), CARRY[1], CARRY[2] + sk.chest.front - 0.22];
+      if (own < 1) {
+        if (w < 1 && fresh) {
+          // Against the shoulders as the source has it, following the
+          // shoulders this pose ended with.
+          const g = mix(J.arms[0].sh, J.arms[1].sh, 0.5);
+          const rel = toLocal({ x: g[0], y: g[1], face: m.frame.face, k: J.k / sk.fit }, [world[0], world[1], world[2] - g[2]]);
+          c = mix(add(mid, rel), toLocal(m.frame, world), m.memo.world);
+        }
+        if (!c || w > 0) c = c ? mix(c, at(fk, 4, deep), w) : at(fk, 4, deep);
+        c = mix(clearChest(sk, fk, c, size), c, m.memo.world);
+      }
+      if (own > 0) c = c ? mix(c, P(fk, 27), own) : P(fk, 27);
+    }
+    c = [c[0], Math.max(c[1], size * 0.3), c[2]];
+    // Laid out square to the chest, partly upright.
+    const fq = I.eyes ? ID : I.down || m.owned ? cq : qs(yawQ(cq), cq, 0.7);
+    const r = hold(sk, pose, fk, grip, c, size, fq, [poleOf(m, fk, 0), poleOf(m, fk, 1)]);
+    fkOf(sk, pose, fk);
+    setSocket(sk, pose, fk, r.c, r.q, grip.on);
+  }
+
+  function report(m, size) {
+    const { sk, fk, frame: f, it, old } = m, W = (v) => toWorld(f, v), sq = Q(fk, 27), held = m.grip.on > 0;
+    const hands = sk.sides.map((S) => W(mad(P(fk, S.hand), qv(Q(fk, S.hand), S.fwd), S.palmLen)));
+    return {
+      head: old ? old.head : W(at(fk, 6, sk.head.top)), eye: old ? old.eye : W(at(fk, 6, sk.head.eye)),
+      look: dirWorld(f, qv(Q(fk, 6), FWD)),
+      chest: W(at(fk, 4, [0, (sk.shoulder[1] - sk.chestAt[1]) * 0.93, 0.02])),
+      hands, ball: held ? W(P(fk, 27)) : hands[1].slice(),
+      // Attitude and drawn length of a held ball, in the football's terms.
+      ballPose: held ? { nose: dirWorld(f, qv(sq, FWD)), lace: dirWorld(f, qv(sq, [0, -1, 0])) } : null,
+      ballSize: size, kind: it.pose.kind,
+    };
+  }
+
+  // f: the frame scene.js and the renderer take. Returns the driven frame
+  // with `men` (one per drawn player) and `info`.
+  function update(f) {
+    const d = driver.update(f), scale = f.scale || 1, dt = d.dt;
+    const eyeMan = f.eyes !== undefined && f.eyes !== null ? d.list.find((it) => it.p.id === f.eyes) : null;
+    const old = eyeMan ? oldBody(eyeMan.J) : null;
+    driver.eyeGuard.clear(d.list, eyeMan ? f.eyes : undefined, f.now || 0, old ? old.eye : null, d.ctx.snap);
+    tick++;
+    Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut });
+    list = [];
+    for (const it of d.list) {
+      if (it.headless && (it.hideBody || it.pose.kind === "down")) {
+        // Nothing of him is drawn, but the camera still needs his eye.
+        if (men.has(it.p.id)) men.get(it.p.id).fresh = true;
+        continue;
+      }
+      const b = builds[buildOf(it.p)] || builds.receiver, k = b.scale * scale;
+      let m = men.get(it.p.id);
+      if (!m || m.sk !== b.sk || Math.abs(m.frame.k - k) > 1e-4) m = make(it, k, b);
+      m.old = it === eyeMan ? old : null;
+      step(m, it, dt, d.cut, m.old);
+      list.push(m);
+    }
+    Object.assign(view, { state: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut, scale, list });
+    takeContact();
+    info.clear();
+    const ballK = f.ballScale || scale;
+    for (const m of list) {
+      const size = BALL * ballK * (m.intent.eyes ? 0.6 : 0.72);
+      holdBall(m, dt, size / m.frame.k);
+      info.set(m.id, report(m, size));
+    }
+    if (eyeMan && !info.has(f.eyes)) {
+      const hands = eyeMan.J.arms.map((a) => a.hand.slice());
+      info.set(f.eyes, { head: old.head, eye: old.eye, look: eyeMan.J.headFwd.slice(), chest: old.chest, hands, ball: ballInHands(eyeMan.J, eyeMan.pose), ballPose: null, ballSize: BALL * ballK * 0.6, kind: eyeMan.pose.kind });
+    }
+    return Object.assign(d, { men: list, info });
+  }
+  return {
+    update, driver, info, men,
+    setContact(c) { if (slot && slot.reset) slot.reset(); slot = c || null; },
+  };
+}

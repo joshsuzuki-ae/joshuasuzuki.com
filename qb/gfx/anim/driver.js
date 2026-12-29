@@ -1,0 +1,100 @@
+// What each player is doing: the Gameday motion and recorded takes, driven
+// frame by frame as the game drives them. No drawing.
+import { DT } from "../../js/sim/engine.js";
+import { seen, memoryFade } from "../../js/sim/vision.js";
+import { buildOf } from "../../js/gameday/rig.js";
+import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
+import { separatePresnapDefense } from "../../js/gameday/scene.js";
+
+const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
+
+// Longest forward jump on a tape that still counts as playing on.
+const SEEK = 0.25;
+
+export function createDriver(clips, theme) {
+  const captured = createCaptured(clips);
+  const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
+  const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [];
+  const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+  let drawnAt = null, wasLoose = false;
+
+  // frame: as scene.js and the renderer take it.
+  function update(frame) {
+    const s = frame.state, now = frame.now || 0, scale = frame.scale || 1, tape = frame.tape || null;
+    const play = tape ? momentOf(s, tape) : s;
+    const lead = Math.min(Math.max(tape ? tape.fraction * DT : frame.lead || 0, 0), 0.05);
+    const vis = frame.vision, hide = frame.hide, presnap = s.phase === "presnap";
+    let fl = falls.get(s);
+    if (!fl) falls.set(s, (fl = { deadAt: null, set: null }));
+    const tail = !!(play.incompleteTail && play.incompleteTail.active);
+    if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); } }
+    else { fl.deadAt = null; fl.set = null; }
+    const ctx = { state: play, lead, huddle: !!frame.huddle, fallers: frame.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!frame.replay, snap: !!frame.cut, eyes: frame.eyes, eyesUp: frame.eyesUp || 0, alone: eyeGuard.alone() };
+    if (frame.fallers !== undefined) { ctx.fallers = frame.fallers; ctx.deadFor = frame.deadFor || 0; }
+    const first = drawnAt === null;
+    const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));
+    drawnAt = now;
+    const loose = play.phase === "dead" && !ctx.replay && !tail;
+    const pLead = loose ? 0 : lead;
+    const baseCut = ctx.snap || first || wasLoose;
+    const leap = !loose && clock.at !== null && (tape || frame.replay || frame.seek) && play.t + pLead - clock.at > SEEK;
+    let playDt = dt, rewound = false;
+    if (loose) Object.assign(clock, { at: null, t: null, offense: null, tape: false, phase: null, rewound: false });
+    else {
+      playDt = stepPlayClock(clock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut || leap, first, dt });
+      rewound = !!clock.rewound || (leap && !baseCut);
+      if (play.phase === "dead" && !(play.incompleteTail && (ctx.replay || tail))) playDt = dt;
+    }
+    if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
+    ctx.playDt = playDt;
+    const cut = baseCut || rewound;
+    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay });
+    const meshed = meshEase.update(play, now, rewound, ctx.replay);
+    const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
+    if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
+    before.update(play, { now, cut: ctx.snap, scale, defense: theme.defense });
+    const moved = [eased, meshed, tackleEase(play, ctx.fallers, ctx.deadFor), ...out];
+    const item = (p, uni) => {
+      const run = out.find((e) => e.id === p.id) || null;
+      const on = ctx.replay || tail ? run : after.get(p.id) || run;
+      const led = before.get(p.id);
+      if (!builds.has(p)) builds.set(p, buildOf(p, uni));
+      const it = { p, uni, cold: false, build: builds.get(p), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
+      if (on && on !== run) { it.x += on.dx; it.y += on.dy; }
+      if (led) { it.x += led.dx; it.y += led.dy; }
+      for (const e of moved) if (e && p.id === e.id && !(e !== on && out.includes(e))) { it.x += e.dx; it.y += e.dy; }
+      if (p.id === frame.eyes) { it.headless = it.fixed = true; it.hideBody = it.pose.kind === "down" || (play.phase === "dead" && !ctx.replay); }
+      return it;
+    };
+    const list = [], ghostList = [];
+    for (const p of s.offense) if (!hide || !hide.has(p.id)) list.push(item(p, theme.offense));
+    for (const p of s.defense) {
+      if (hide && hide.has(p.id)) continue;
+      if (vis && seen(vis.v, p.x, p.y) < 0.2) {
+        const m = vis.mem.get(p.id), f = m ? memoryFade(vis.v, m, vis.now) : 0;
+        if (f > 0.02) { const g = { ...p, x: m.x, y: m.y, facing: m.facing, vx: 0, vy: 0 }; ghostList.push({ p: g, uni: GHOST, alpha: f * 0.42, pose: motion.pose(g, ctx, now) }); }
+        continue;
+      }
+      list.push(item(p, theme.defense));
+    }
+    if (!loose) {
+      separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
+      apart.update(list, scale, dt, cut, !presnap, playDt);
+    } else offsets.clear();
+    wasLoose = loose;
+    lying.length = 0;
+    for (const it of list) {
+      const J = (it.J = captured.joints(it, ctx, now, scale));
+      if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
+      if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+    }
+    captured.placeHands(list, ctx, now);
+    return { list, ghostList, ctx, play, eased, holder: ballHolder(play), lead, pLead, loose, tail,
+      // Seconds the play's own animation moved; zero on a held frame.
+      dt: animDt(ctx, dt), wall: dt,
+      // A break in time: nothing carries over.
+      cut: !!ctx.snap || first || rewound, rewound };
+  }
+  return { update, captured, eyeGuard };
+}
