@@ -8,7 +8,8 @@
 // the higher, it gives way, so the stack keeps the order the men had. A tag
 // whose home is taken steps out of the way in one direction and remembers
 // it: it keeps stepping that way for as long as that works, and comes home
-// only once home has been clearly free for a moment. What is drawn eases
+// only once home has been clearly free for a moment, or at once when nothing
+// is left anywhere near. What is drawn eases
 // toward that place at a capped speed, as an offset from home, so a tag
 // still moves with the picture exactly.
 
@@ -24,7 +25,7 @@ export const LAYOUT = Object.freeze({
   hurry: 600, // most pixels a second while it still covers another
   slide: 780, // most pixels a second on the way to or from an edge
   cut: 0.25, // a frame this late starts over in place
-  ahead: 0.12, // seconds of approach a tag makes room for
+  ahead: 0.2,  // seconds of approach a tag makes room for
   lower: 3, // how much lower a tag must be to take precedence
   cross: 100, // what climbing past another tag costs
 });
@@ -88,13 +89,14 @@ function hit(L, x, y, hw, hh, mx, my, from = 0) {
   return null;
 }
 
+const REACH = 2.5; // half widths ahead a tag looks at most
+
 // How far across a push a tag makes room early: more for what closes in fast.
 function lead(L, T, q, vertical) {
   const o = L.o;
   const rv = q.T ? (vertical ? T.vx - q.T.vx : T.vy - q.T.vy) : vertical ? T.vx : T.vy;
   const toward = vertical ? ((q.l + q.r) / 2 - T.hx) * rv : ((q.t + q.b) / 2 - T.hy) * rv;
-  const most = (vertical ? T.hw : T.hh) * 1.6;
-  return toward > 0 ? Math.min(most, Math.abs(rv) * o.ahead) : 0;
+  return toward > 0 ? Math.min((vertical ? T.hw : T.hh) * REACH, Math.abs(rv) * o.ahead) : 0;
 }
 
 // Follow one way out from home. Leaves the place in L.at.
@@ -147,11 +149,13 @@ function crossing(L, T) {
   return n;
 }
 
-function costOf(L, T, way) {
+function costOf(L, T, way, early = false) {
   const W = WAYS[way];
   const dx = L.at.x - T.hx;
   const dy = L.at.y - T.hy;
   let d = Math.hypot(dx, dy);
+  // A step taken early is judged by where it will end up.
+  if (early && W.dy && L.at.by === TAG) d = Math.max(d, T.hh * 1.6);
   // Men run across the picture: stepping aside from one only puts off
   // stepping over him.
   if (W.dx && L.at.by === TAG) d = Math.max(d, T.hw * 2) + T.hw * 2;
@@ -198,7 +202,7 @@ function choose(L, T, box, skip, early) {
     if (w === 5 && best < T.hh * 5) break;
     if (w === skip || !follow(L, T, w, box, 0, early)) continue;
     if (early && L.at.by < 0) continue;
-    const c = costOf(L, T, w);
+    const c = costOf(L, T, w, early);
     if (c < best) {
       best = c;
       pick = w;
@@ -229,7 +233,7 @@ function crowded(L, T) {
     const gx = Math.max(q.l - (T.hx + T.hw), T.hx - T.hw - q.r);
     const gy = Math.max(q.t - (T.hy + T.hh), T.hy - T.hh - q.b);
     if (gx < -0.01 && gy < -0.01) return true;
-    if (gy < -0.01 && gx < T.hw * 1.6 && gx < lead(L, T, q, true)) return true;
+    if (gy < -0.01 && gx < T.hw * REACH && gx < lead(L, T, q, true)) return true;
   }
   return false;
 }
@@ -249,6 +253,12 @@ function placeOne(L, T, box, dt, fresh) {
       ok = follow(L, T, T.way, box, slack, true);
       // The extra room may not fit where the plain way does.
       if (!ok) ok = follow(L, T, T.way, box, 0, false);
+      // With nothing left in the way it forgets which way it went, or the
+      // next thing to come would push it the same way.
+      if (ok && L.at.by < 0 && !T.hold && !crowded(L, T)) {
+        settleOn(L, T, 0, T.hx, T.hy);
+        return;
+      }
       if (ok) now = costOf(L, T, T.way);
     }
     if (ok) {
@@ -488,9 +498,9 @@ function rank(L, items) {
   return order;
 }
 
-// Whether a tag drawn at x, y covers another.
+// Whether a tag drawn at x, y covers another or lies under the HUD.
 function covers(L, T, x, y) {
-  for (let i = L.hud; i < L.n; i++) {
+  for (let i = T.loose ? L.hud : 0; i < L.n; i++) {
     const q = L.taken[i];
     if (q.T === T) continue;
     const qx = q.T ? q.T.cx : (q.l + q.r) / 2;
@@ -722,6 +732,9 @@ export const EDGE = Object.freeze({
   behind: 2.2, // radians: right behind him a man keeps his side
   cross: 0.3, // seconds on the other side before his cue crosses over
   close: 1.5, // yards: brushing past the camera he stays at the edge
+  near: 6, // yards: this close a small sway sweeps him across the edge,
+  enter: 0.2, // so he must stay in view this long
+  deep: 200, // unless he is this far inside
 });
 
 // Which edge a man is past (-1 left, 1 right, 0 in view), given the edge he

@@ -191,7 +191,7 @@ export function createBoard() {
 function manFor(B, id) {
   let m = B.men.get(id);
   if (!m) {
-    m = { id, kind: "chip", label: "", readTag: "", color: "", text: "", x: 0, y: 0, w: 0, h: 0, lift: 0, side: 0, held: 1, hold: false, lob: false, on: false, far: false, dim: {}, tucked: false, glide: false, row: 0, near: 0, cross: 0, cue: false, seen: -9, cx: 0, cy: 0, gx: 0, gy: 0, pt: null, at: null, word: "", cls: "" };
+    m = { id, kind: "chip", label: "", readTag: "", color: "", text: "", x: 0, y: 0, w: 0, h: 0, lift: 0, side: 0, held: 1, hold: false, lob: false, on: false, far: false, dim: {}, tucked: false, glide: false, row: 0, near: 0, cross: 0, enter: 0, cue: false, seen: -9, cx: 0, cy: 0, gx: 0, gy: 0, pt: null, at: null, word: "", cls: "" };
     B.men.set(id, m);
   }
   return m;
@@ -247,6 +247,7 @@ function sideFor(B, m, at, pt, seen) {
   if (f.touch) verdict = undefined;
   else if (verdict === undefined) verdict = inVisionCone(f.cam.yaw, f.cam.x, f.cam.y, at.head[0], at.head[1], pt, f.w, f.h);
   let side = edgeOf(known ? m.side : 0, known ? m.held : 1, pt, off, f.w, f.h, verdict, inset, !f.touch);
+  if (!(known && m.side && !side)) m.enter = 0;
   if (known && m.side && side !== m.side) {
     if (side) {
       // Over to the other edge only once he has stayed on that side.
@@ -255,7 +256,12 @@ function sideFor(B, m, at, pt, seen) {
       else m.cross = 0;
     } else {
       m.cross = 0;
-      if (Math.hypot(dx, dy) < EDGE.close) side = m.side;
+      const far = Math.hypot(dx, dy);
+      if (far < EDGE.close) side = m.side;
+      else if (!f.touch && far < EDGE.near && pt && Math.min(pt.x, f.w - pt.x) < EDGE.deep * B.k) {
+        m.enter += stepOf(B);
+        if (m.enter < EDGE.enter) side = m.side;
+      }
     }
   } else m.cross = 0;
   // A chip under a thumb stays where the thumb is.

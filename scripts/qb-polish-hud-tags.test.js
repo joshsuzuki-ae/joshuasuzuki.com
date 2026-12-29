@@ -183,6 +183,20 @@ test("a tag on the edge of a conflict does not oscillate", async () => {
   }
 });
 
+test("a tag forgets the way it went once nothing is left in it", async () => {
+  const { L } = await mods;
+  const box = { left: 12, top: 64, right: 832, bottom: 324 };
+  const lay = L.createTagLayout();
+  const t = tag("mike", 420, 150, { w: 60, h: 26 });
+  const drawer = [{ left: 250, top: 60, right: 600, bottom: 200 }];
+  for (let f = 0; f < 60; f++) L.layoutTags(lay, [t], box, drawer, f ? DT : Infinity);
+  clear([t], box, drawer, "beside the drawer");
+  for (let f = 0; f < 60; f++) L.layoutTags(lay, [t], box, [], DT);
+  assert.equal(t.cx, 420);
+  assert.equal(t.cy, 150 - 25);
+  assert.equal(lay.tags.get("mike").way, 0, "and starts afresh next time");
+});
+
 test("edge cues and dimming hold steady", async () => {
   const { L } = await mods;
   let side = 0;
@@ -399,6 +413,34 @@ test("tucked tags go quickly and a held one stays", async () => {
   f.hold = null;
   f.now += 16;
   assert.equal(frame(M, V, B, f).filter((t) => t.kind === "chip").length, 0);
+});
+
+test("a back swaying across the edge nearby does not blink in and out", async () => {
+  const { M, V } = await mods;
+  const cam = { x: 0, y: 0, z: 1.8, yaw: Math.PI / 2, pitch: 0, fov: 66 };
+  const s = { phase: "live", byId: {}, reads: [], offense: [], drop: {}, ball: { state: "held" } };
+  const at = { head: [0, 0, 1.8] };
+  const f = { s, players: new Map([["rb", at]]), screen: projector(cam, 1440, 900), cam, w: 1440, h: 900, now: 0, sky: false, touch: false, scale: 1, avoid: [], canPass: true };
+  const B = M.createBoard();
+  const r = { id: "rb", label: "RB", readTag: "4", color: "" };
+  // `x` is where his helmet falls across the picture, two yards off.
+  const show = (x) => {
+    const off = Math.atan((1 - (2 * x) / 1440) * Math.tan((33 * Math.PI) / 180) * 1.6);
+    at.head = [-2 * Math.sin(off), 2 * Math.cos(off), 1.8];
+    f.now += DT * 1000;
+    M.beginFrame(B, f);
+    M.chipsUp(B);
+    const pt = M.crownOf(B, "rb");
+    const it = M.addChip(B, r, at, pt, V.inVisionCone(cam.yaw, 0, 0, at.head[0], at.head[1], pt, 1440, 900), false);
+    M.endFrame(B);
+    return it.side;
+  };
+  for (let n = 0; n < 40; n++) assert.equal(show(-100), -1);
+  for (let n = 0; n < 6; n++) assert.equal(show(70), -1, "a brief peek leaves him at the edge");
+  for (let n = 0; n < 6; n++) show(-50);
+  let side = -1;
+  for (let n = 0; n < 20; n++) side = show(70);
+  assert.equal(side, 0, "staying in view brings him in");
 });
 
 test("the stylesheet keeps to the shared tokens", () => {
