@@ -168,7 +168,8 @@ export function createPresnap(deps) {
     const main = items.filter((it) => it.group !== "tool").map((it, i) => [it, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     const extra = items.filter((it) => it.group === "tool");
     const sig = `${mode}|${main.map((it) => it.id).join(",")}|${extra.map((it) => it.id).join(",")}`;
-    const look = items.map((it) => `${it.label}/${it.sub}/${it.keys}`).join(",");
+    // Text of the same length leaves the dock's size alone.
+    const look = items.map((it) => `${it.label.length}/${(it.sub || "").length}/${it.keys}`).join(",");
     dock.live = !!ctx.live;
 
     if (sig !== dock.sig || (dock.bar && dock.bar.parentNode !== actions)) {
@@ -354,7 +355,8 @@ export function createPresnap(deps) {
           setAttr(r.el, "aria-disabled", c.off ? "true" : null);
         });
       }
-      if (!first && panel) {
+      // Most changes leave the drawer's height alone.
+      if (!first && panel && (panel.el.classList.contains("scrolls") || panel.el.offsetHeight !== panel.natural)) {
         panel.natural = 0;
         dirty = true;
       }
