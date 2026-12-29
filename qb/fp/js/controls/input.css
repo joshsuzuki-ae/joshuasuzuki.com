@@ -1,1 +1,6 @@
 /* Controls drawn over play. */
+
+/* The charge on a held tag keeps time with the player's own hold. */
+.fp .fp-stage.fp-lob-timed .fp-mark.fp-target.holding {
+  animation-duration: var(--fp-lob-ms, 0.26s);
+}

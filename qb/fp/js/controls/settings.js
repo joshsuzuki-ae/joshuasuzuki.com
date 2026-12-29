@@ -14,9 +14,8 @@ export const OPTIONS = Object.freeze([
   { id: "invertY", kind: "toggle", label: "Invert look", hint: "Moving up looks down.", default: false, device: "all" },
   { id: "lobHold", kind: "choice", label: "Hold for a lob", hint: "How long to hold before a throw becomes a lob.", default: "standard", choices: pick(["quick", "Quick"], ["standard", "Standard"], ["relaxed", "Relaxed"]), device: "all" },
   { id: "clickAway", kind: "choice", label: "Click on open field", hint: "Whether a click away from every receiver throws to the highlighted one.", default: "anywhere", choices: pick(["anywhere", "Throws"], ["near", "Does nothing"]), device: "desktop" },
-  { id: "rightClickAway", kind: "toggle", label: "Right-click throws away", hint: "Turn off if your trackpad throws the ball away by accident.", default: true, device: "desktop" },
+  { id: "rightClickAway", kind: "toggle", label: "Right-click away", hint: "Turn off if your trackpad throws the ball away by accident.", default: true, device: "desktop" },
   { id: "dragStyle", kind: "choice", label: "Drag to look", hint: "Whether your head or the field follows your finger.", default: "steer", choices: pick(["steer", "Head follows"], ["grab", "Field follows"]), device: "touch" },
-  { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner for moving in the pocket.", default: true, device: "touch" },
   { id: "moveRelative", kind: "choice", label: "Movement direction", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
   { id: "openingTurn", kind: "toggle", label: "Opening turn", hint: "On quick throws the view turns toward the play at the snap.", default: true, device: "all" },
 ]);
