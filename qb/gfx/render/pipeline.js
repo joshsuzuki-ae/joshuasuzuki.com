@@ -144,6 +144,7 @@ export function createPipeline(renderer, opts = {}) {
       u.uSharp.value = settings.sharp; u.uVignette.value = settings.vignette; u.uGrade.value = settings.grade;
       draw(finP, null);
       if (over) {
+        renderer.info.reset();
         over(renderer, camera, { depth: hdr.depthTexture, width: W, height: H });
         stats.calls += info.calls; stats.triangles += info.triangles;
       }

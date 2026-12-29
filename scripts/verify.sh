@@ -218,12 +218,13 @@ fi
 fi
 
 if wants world; then
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-qb1.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-overlay.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-player-looks.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-football.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-qb1.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx.test.js
 # The deployed bundles of the games: built as deploy builds them, and loaded.
 ./scripts/game-bundle/install.sh
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/game-bundle.test.js
