@@ -14,6 +14,7 @@ import { loadModels } from "../anim/body.js";
 import { parseGlb } from "../anim/gltf.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
+import { withStadium, createLink } from "../stadium/link.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
 import { crewSpots, crewDown } from "../sideline/layout.js";
@@ -87,7 +88,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
 
   const counted = (load) => async () => { const got = await load(); progressed(); return got; };
   const store = createStore({
-    assets: counted(() => loadAssets(aniso)),
+    assets: counted(() => withStadium(loadAssets(aniso), aniso)),
     players: counted(() => loadPlayers(false, anim.models || anim.data ? anim : { ...anim, data: loadModels(fetchModels()) })),
     crowd: counted(() => loadCrowdAssets()),
     sideline: counted(() => loadSideline()),
@@ -114,6 +115,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   const grade = (b) => {
     const L = LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
+    b.link?.quality(level);
     if (b.extra && b.extra.quality) b.extra.quality(level, L);
   };
 
@@ -230,6 +232,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       if (!alive()) throw new Error("cancelled");
       b.clear = createClearance(b.sideline.obstacles());
       b.follow = createFollower(spot, crewOf);
+      b.link = createLink(b, { calm: !cheerCrowd });
       overlay ||= createOverlay({ renderer });
       built = b;
       grade(b);
@@ -268,7 +271,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     if (c.moved) b.sideline.setSnap(c.spot);
     if (c.moved || c.board) b.stadium.setSnap(c.spot);
     if (c.moved || c.fresh) b.turf.clearWear();
-    if (c.crew) { b.bake(); b.clear = createClearance(b.sideline.obstacles()); }
+    if (c.crew) { if (!b.sideline.ownShade) b.bake(); b.clear = createClearance(b.sideline.obstacles()); }
   }
 
   const v = new THREE.Vector3();
@@ -355,6 +358,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       const want = crowdCheer({ cheer: frame.cheer || 0, won, road: !!b.theme.road, cheers: cheerCrowd });
       F.cheer = F.cheerAt === null || frame.cut ? want : F.cheer + (want - F.cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - F.cheerAt)) * 2));
       F.cheerAt = now;
+      b.link.frame(frame, camera, { now, cheer: F.cheer, core, height: pipe.target.height });
       b.crowd.update(now, F.cheer);
       b.sideline.hideNearPost(!!frame.hideNearPost);
       b.sideline.update(now, camera);
