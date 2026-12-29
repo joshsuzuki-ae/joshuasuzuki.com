@@ -1,5 +1,5 @@
 // Bench for the turf alone, under the prototype's light and grading.
-//   ?t=hybrid,pom,proto  &view=game|eyes|close|low|side|reverse  &tier=high
+//   ?t=sward|worn|flat|proto  &view=game|eyes|close|low|replay|side|reverse  &tier=high
 //   &bench   times every technique and tier on this GPU
 import { THREE, CENTER_X } from "../../render/shared.js";
 import { loadAssets } from "../../render/assets.js";
@@ -7,7 +7,8 @@ import { createLighting, LOOK } from "../../render/lighting.js";
 import { createPipeline } from "../../render/pipeline.js";
 import { createTurf as protoTurf } from "../../render/turf.js";
 import { resolveTheme } from "../../../js/render/teams.js";
-import { createTurf, loadTurfMaps, TECHNIQUES, TIERS } from "./turf.js";
+import { createTurf, loadTurfMaps } from "./turf.js";
+import { makers, options } from "./swap.js";
 
 const q = new URLSearchParams(location.search);
 const canvas = document.querySelector("canvas"), note = document.querySelector("pre");
@@ -22,6 +23,9 @@ export const VIEWS = {
   reverse: [26.5, 80, 7.1, 26.5, 53.6, 0.8, 50],
   zone: [22, 90, 4, 26, 104, 0, 50],
   num: [16, 54, 3, 11, 61, 0, 50],
+  // Replay shots: behind and above a runner, and a long lens from field level.
+  replay: [24.0, 53.0, 3.4, 26.5, 60.5, 0.6, 36],
+  tele: [14.0, 52.0, 2.4, 27.0, 60.0, 1.0, 19],
   macro: [23.4, 59.3, 0.45, 23.6, 60.1, 0, 50],
 };
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
@@ -59,7 +63,8 @@ async function get(name) {
   if (!made[name]) {
     const [t, tier] = name.split(":");
     const o = { light, assets, theme, aniso, bounds };
-    const turf = t === "proto" ? protoTurf(o) : createTurf({ ...o, technique: t, tier, maps: t === "scan" ? undefined : maps });
+    const { make, ...x } = options(t);
+    const turf = t === "proto" ? protoTurf(o) : make({ ...o, ...(makers[t] ? { tier } : { ...x, tier, maps: t === "scan" ? undefined : maps }) });
     if (tier) turf.quality({ high: 1, medium: 0.6, low: 0 }[tier]);
     await turf.ready;
     made[name] = turf;
@@ -130,10 +135,10 @@ async function bench(names, views = ["game", "eyes"], n = 30, rounds = 5) {
   renderer.shadowMap.autoUpdate = true;
   return rows;
 }
-window.lab = { light, scene, renderer, show, bench, VIEWS, cur: () => cur, pipe, cam, pose, image: (t = "image/jpeg", k = 0.93) => canvas.toDataURL(t, k) };
+window.lab = { make: (n, fn) => { makers[n] = fn; delete made[n]; }, makeNew: createTurf, maps, light, scene, renderer, show, bench, VIEWS, cur: () => cur, pipe, cam, pose, image: (t = "image/jpeg", k = 0.93) => canvas.toDataURL(t, k) };
 if (q.has("bench")) {
-  const names = q.get("t") ? q.get("t").split(",") : ["proto:high", "proto:low", "hybrid:high", "hybrid:medium", "hybrid:low", "flat", "pom", "volume", "shell", "blades", "cards", "scan", "relief", "furrow"];
+  const names = q.get("t") ? q.get("t").split(",") : ["proto:high", "sward:high", "sward:medium", "sward:low", "flat"];
   window.benchRows = await bench(names);
   console.log(JSON.stringify(window.benchRows));
-} else await show(q.get("t") || "hybrid", q.get("view") || "game");
+} else await show(q.get("t") || "sward", q.get("view") || "game");
 window.labReady = true;

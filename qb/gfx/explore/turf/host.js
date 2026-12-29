@@ -1,5 +1,5 @@
 // Copy of qb/gfx/render/main.js with the turf swapped in. ?turf=… &tier=…
-import { swapTurf } from "./swap.js";
+import { swapTurf, makers } from "./swap.js";
 // Prototype page: one real snap through the new renderer.
 //   cam=game|eyes|classic   renderer=old   vision   ui=0   stats
 //   manual (frames advance only through window.gfx), quality=0..2
@@ -179,7 +179,7 @@ cut = true;
 now = 0;
 
 window.gfx = {
-  turf: async (n, t) => void (await swapTurf(world, theme, n, t, share)), theme,
+  turf: async (n, t) => void (await swapTurf(world, theme, n, t, share)), theme, make: (n, fn) => { makers[n] = fn; },
   world, camera,
   state: () => s,
   drawn: () => drawn,

@@ -85,9 +85,51 @@ export function createContact(centerX) {
     }
   }
 
+  // The ball. Given outright through ball(), or else found in the scene,
+  // since world.js hands contact() only the players.
+  const ballC = new THREE.Vector4(), ballA = new THREE.Vector4();
+  let given, ballMesh = null, ballIn = 0;
+  const isBall = (o) => {
+    const m = o.isMesh && o.material;
+    return !!m && !m.transparent && (o.name === "football" || o.name === "ball" || (typeof m.customProgramCacheKey === "function" && /\|gx-ball(\||$)/.test(m.customProgramCacheKey())));
+  };
+  function findBall(top) {
+    if ((ballMesh && ballMesh.parent) || --ballIn > 0) return ballMesh;
+    ballMesh = null;
+    ballIn = 60;
+    // It hangs a level or two below the players' group.
+    for (const a of top.children) for (const b of a.children) {
+      if (isBall(b)) return (ballMesh = b);
+      for (const c of b.children) {
+        if (isBall(c)) return (ballMesh = c);
+        for (const d of c.children) if (isBall(d)) return (ballMesh = d);
+      }
+    }
+    return null;
+  }
+  function placeBall(top) {
+    let x, y, z, ax, ay, az, len;
+    const o = given === undefined ? findBall(top) : given && given.isObject3D ? given : null;
+    if (o) {
+      if (!o.parent || !shown(o)) { ballA.w = 0; return; }
+      // Both football models are one unit long along local y.
+      const m = o.matrixWorld.elements;
+      len = Math.hypot(m[4], m[5], m[6]);
+      x = m[12]; y = m[13]; z = m[14]; ax = m[4] / len; ay = m[5] / len; az = m[6] / len;
+    } else if (given) {
+      ({ x, y, z } = given); len = given.length || 0.31;
+      [ax, ay, az] = given.axis || [0, 1, 0];
+    } else { ballA.w = 0; return; }
+    const r = 0.305 * len, low = z - (Math.abs(az) * 0.5 * len * 0.8 + r * Math.hypot(ax, ay) * 0.8);
+    const k = 1 - THREE.MathUtils.smoothstep(low, 0.25, 0.8);
+    ballC.set(x, y, z, r);
+    ballA.set(ax * len * 0.5, ay * len * 0.5, az * len * 0.5, k);
+  }
+
   const last = new Float32Array(40 * 3).fill(NaN);
   return {
-    map: dyn.t, box, liveMap: live.t, liveBox,
+    map: dyn.t, box, liveMap: live.t, liveBox, ballC, ballA, placeBall,
+    ball(b) { given = b; if (b === undefined) ballIn = 0; },
     set(l, s) { list = l || []; scale = s || 1; dirty = true; },
     clear() { live.data.fill(0); live.t.needsUpdate = true; last.fill(NaN); },
     // cx, cy: the middle of the ground in view.

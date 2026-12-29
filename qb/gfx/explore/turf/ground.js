@@ -1,16 +1,17 @@
 // The ground plane, for each way of giving the canopy depth.
 import { CENTER_X } from "../../render/shared.js";
+import { LIVE_SOFT_GLSL, GROUND_GLSL } from "../../render/lighting-shadows.js";
 import { f } from "./marks.js";
 import { COMMON, PAINT } from "./glsl.js";
 import { CAN } from "./canopy-meta.js";
 
-export const lightIn = (field) => /* glsl */ `
+export const lightIn = (field, perVertex) => /* glsl */ `
 vec3 tSun(out float shadow){
-  shadow = gxSun;
+  shadow = ${perVertex ? "1.0" : "gxSun"};
   vec3 c = vec3(0.0);
 #if NUM_DIR_LIGHTS > 0
   c = directionalLights[0].color;
-  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  ${perVertex ? "" : `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   if (receiveShadow && shadow > 0.0) {
     DirectionalLightShadow s = directionalLightShadows[0];
     ${field ? `#if defined( SHADOWMAP_TYPE_PCF )
@@ -19,7 +20,7 @@ vec3 tSun(out float shadow){
     shadow *= getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
     ${field ? "#endif" : ""}
   }
-  #endif
+  #endif`}
 #endif
   return c;
 }
@@ -31,6 +32,37 @@ vec3 tIrr(vec3 n){
   ${field ? `// Less light comes back off shaded surroundings.
   i *= clamp(1.0 + (mix(uGxAmb.x, gxGround(vGxW.xy).b, uGxAmb.y) - uGxAmb.x) * 0.15, 0.65, 1.2);` : ""}
   return i;
+}
+`;
+
+// Blades overlap many times over, so they look up the sun's visibility
+// once per vertex. Goes after three's shadowmap_pars_vertex.
+export const SHADE_AT_VERTEX = /* glsl */ `
+uniform highp sampler2DShadow uBaked;
+uniform mat4 uBakedM;
+uniform vec2 uGxAmb;
+${GROUND_GLSL}
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
+#define T_LIVE
+uniform highp sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+${LIVE_SOFT_GLSL}
+#endif
+float tShadeAt(vec3 w){
+  vec2 g = gxGround(w.xy).rg;
+  float s = 1.0;
+  if (uGxAmb.y > 0.5 && g.y > 0.995) s = g.x;
+  else {
+    vec3 c = (uBakedM * vec4(w.xy, w.z + 0.14, 1.0)).xyz;
+    if (c.x > 0.0 && c.x < 1.0 && c.y > 0.0 && c.y < 1.0 && c.z < 1.0) s = texture(uBaked, c);
+    if (uGxAmb.y > 0.5 && g.y > 0.005) s = mix(s, g.x, g.y);
+  }
+  #ifdef T_LIVE
+  if (s > 0.0) {
+    DirectionalLightShadow L = directionalLightShadows[0];
+    s *= gxLive(directionalShadowMatrix[0] * vec4(w.xy, w.z + L.shadowNormalBias, 1.0), L.shadowMapSize, L.shadowIntensity, L.shadowBias, 1.0);
+  }
+  #endif
+  return s;
 }
 `;
 
@@ -46,6 +78,8 @@ const float SLAB = 0.7;
 #else
 const float SLAB = 1.0;
 #endif
+uniform vec4 uSward;
+uniform vec2 uSwardCalm;
 const float REACH = ${f(CAN.reach)};
 `;
 
@@ -56,7 +90,11 @@ vec2 ft = max(abs(dx) + abs(dy), vec2(1e-4));
 float px = sqrt(max(length(dx) * length(dy), 1e-10));
 vec3 V = cameraPosition - vGxW;
 float dist = length(V); V /= dist;
-vec2 gx = dx * uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px)), gy = dy * uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px));
+// Low cameras lean on standing blades for detail. Under them, and through
+// long lenses, the ground beneath is filtered wider to hold still.
+float lowCam = uSwardCalm.x;
+float gw = uQ.w * (1.0 + 0.2 * smoothstep(0.004, 0.02, px)) * (1.0 + uSwardCalm.y + 0.6 * lowCam * smoothstep(0.003, 0.012, px));
+vec2 gx = dx * gw, gy = dy * gw;
 bool hiQ = uQ.z > 0.5;
 Ground g = tFetch(gp, gx, gy);
 
@@ -156,17 +194,18 @@ vec3 grass;
   vec3 cc = textureGrad(tCan, m2 * CT * 0.32, gx.yx * CT * 0.38, gy.yx * CT * 0.38).rgb - CM;
   jit = cc.rg * 0.04 * (0.5 + midK);
   bool top = uQ.z > 1.5;
-  float mid = cc.g * 2.0 * mix(0.6, top ? 2.2 : 2.6, midK);
+  float calm = 1.0 - 0.6 * smoothstep(0.006, 0.025, px) * (1.0 - 0.6 * uLook.x);
+  float mid = cc.g * 2.0 * mix(0.6, top ? 1.9 : 2.2, midK) * (0.4 + 0.6 * calm);
   // Clumps of shoots with a lit and a shaded side.
   if (top) {
     const float K1 = 0.4;
-    vec3 k1 = (textureGrad(tClump, (gp + off) * K1, gx * K1, gy * K1).rgb - 0.5) * 5.88;
-    mid += k1.r * (0.05 + 0.08 * midK);
-    clump = 1.0 - (0.06 + 0.08 * midK) * dot(k1.gb, uSunW.xy);
+    vec3 k1 = (textureGrad(tClump, (gp + off) * K1, gx * K1 * 1.1, gy * K1 * 1.1).rgb - 0.5) * 5.88;
+    mid += k1.r * (0.06 + 0.07 * midK);
+    clump = 1.0 - (0.06 + 0.06 * midK) * dot(k1.gb, uSunW.xy);
     jit += k1.gb * 0.004;
   }
-  mid = clamp(mid, -0.5, 0.6);
-  float ck = 0.75 + 0.5 * smoothstep(0.0015, 0.01, px);
+  mid = clamp(mid, -0.5, 0.6) * (1.0 - uSwardCalm.y);
+  float ck = (0.8 + 0.4 * smoothstep(0.0015, 0.01, px)) * (1.0 - 0.3 * lowCam * smoothstep(0.003, 0.01, px));
   grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
   grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
 #endif
@@ -183,28 +222,38 @@ micro *= mix(1.0, clamp(cav, 0.6, 1.4), 0.35 * nearK);
 float sheen = tSheen(g.lean, V);
 micro *= clamp(clump, 0.6, 1.4);
 nrm -= g.lean * 0.1;
-if (g.divot > 0.005) {
+// Under standing blades the ground is the shaded bed between them.
+float under = uSward.z * (1.0 - smoothstep(uSward.y * 0.55, uSward.y, dist * uSward.x)) * min(1.0, uSward.w * 1.6);
+if (g.divot > 0.005 || abs(g.d0) > 0.01) {
   // Bare soil shows first between the blades, then swallows them.
-  float bare = saturate(g.divot * 1.25 - (hv - CM.x) * 1.6 * nearK - (grain - 1.0) * 0.4);
-  float d2 = hiQ && uQ.z > 1.5 ? textureGrad(tWear, ROT * (gp + uSunW.xy * 0.018) * WS, gx * WS, gy * WS).r : g.d0;
-  float rim = clamp((g.d0 - d2) * 3.0, -1.0, 1.0);
-  vec3 soil = textureGrad(tSoil, cp * 0.8, gx * 0.8, gy * 0.8).rgb * vec3(1.35, 1.2, 1.1) * (1.0 + 0.45 * rim) * mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK);
-  grass = mix(grass, soil, bare);
-  nrm *= 1.0 - bare; micro = mix(micro, 1.0, bare);
+  float ragged = (hv - CM.x) * 1.4 * nearK + (grain - 1.0) * 0.5;
+  // Seen from afar, blades around a gouge hide much of its floor.
+  float seen = mix(1.0, 0.7, smoothstep(0.006, 0.03, px) * (1.0 - 0.5 * uLook.x)) * mix(0.85, 1.0, saturate(V.z * 2.0));
+  float bare = saturate(smoothstep(0.2, 0.8, g.divot - ragged * 0.5 * (1.0 - g.divot * 0.6)));
+  vec3 soil = textureGrad(tSoil, cp * 1.6, gx * 1.6, gy * 1.6).rgb * vec3(1.65, 1.7, 1.5);
+  soil = mix(soil, g.col, 0.12);
+  soil *= mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK) * (1.0 + 0.7 * g.d0);
+  grass = mix(grass * (1.0 + 0.5 * g.d0), soil, bare * 0.95 * seen);
+  bare *= seen;
+  nrm *= 1.0 - bare; micro = mix(micro, 1.0, bare); under *= 1.0 - 0.7 * bare;
   g.divot = bare;
 }
 float edgeK = 1.0 - smoothstep(0.012, 0.035, px);
 float jitK = 0.7 * (1.0 - smoothstep(0.015, 0.045, px));
 vec2 pp = cp + (root * 0.6 + (cn.rg - CM.xy) * 0.01) * edgeK + jit * jitK;
-float cov = mix(0.92, 0.72 + 0.28 * smoothstep(0.25, 0.65, hv), nearK);
+float cov = mix(0.95, 0.78 + 0.22 * smoothstep(0.25, 0.65, hv), nearK);
 float pshade = clamp(1.0 + (grain - 1.0) * (0.8 - 0.35 * nearK) + (hv - CM.x) * 0.3 * nearK, 0.5, 1.2);
 float painted;
 vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.009)), nearK, cov, pshade, painted);
 
 float con = tOpen(gp);
+float bNear = uBallA.w * (1.0 - smoothstep(0.3, 0.9, distance(gp, uBall.xy)));
 vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X - 11)}, 50.0);
 float wall = 0.45 + 0.55 * smoothstep(0.0, 4.0, 24.0 - length(max(bq, 0.0)) - min(max(bq.x, bq.y), 0.0));
 float ao = (1.0 + (clamp(cav, 0.5, 1.6) - 1.0) * 0.5 * nearK) * con * wall;
-vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * mix(1.0, con, 0.4), ao, sheen, max(painted, g.divot), sunL, tIrr(normal));
+float bsh = tBallSun(gp);
+under *= 1.0 - 0.6 * painted;
+vec3 bed = mix(vec3(1.0), vec3(0.6, 0.64, 0.6), under);
+vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * bsh * mix(1.0, con, 0.4 + 0.3 * bNear), ao * mix(1.0, 0.7, under), sheen, max(painted, g.divot * 0.6), sunL * bed, tIrr(normal));
 reflectedLight.directDiffuse = tOverlay(lit, gp, ft, (0.7 + 0.5 * sunVis) * mix(0.6, 1.0, con) * (0.92 + 0.08 * grain));
 `;

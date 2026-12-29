@@ -1,15 +1,17 @@
 // Football turf for the renderer prototype. Same interface as
 // qb/gfx/render/turf.js: createTurf({ light, assets, theme, aniso, bounds })
 // -> { mesh, quality, contact, lines }.
-// Extra options, for comparison: technique, tier, maps, wear.
+// Extra options: wear ("lush", "worn" or 0..1), and technique, tier,
+// maps for comparison. More calls: wear(level), ball(b), clearWear().
 import { THREE, CENTER_X } from "../../render/shared.js";
 import { editLast } from "../../render/lighting.js";
 import { endZoneColors } from "../../../js/gameday/field-paint.js";
 import { numerals, endZone } from "./marks.js";
 import { CAN } from "./canopy-meta.js";
-import { lightIn, groundPars, groundBody } from "./ground.js";
+import { lightIn, groundPars, groundBody, SHADE_AT_VERTEX } from "./ground.js";
 import * as near from "./near.js";
 import { createContact } from "./contact.js";
+import { createSward } from "./sward.js";
 import { SCAN } from "./scan.js";
 
 export { FONT } from "./marks.js";
@@ -18,9 +20,10 @@ export { FONT } from "./marks.js";
 export const TECHNIQUES = {
   scan: ["scan"], flat: ["flat"], pom: ["pom"], volume: ["volume"],
   shell: ["flat", "shell"], blades: ["flat", "blades"], cards: ["flat", "cards"],
-  hybrid: ["flat", "cards+blades", 0.6], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards+blades", 0.6],
+  hybrid: ["flat", "cards+blades", 0.6],
+  sward: ["flat", "sward"], relief: ["pom", "blades", 0.6], furrow: ["pom", "cards+blades", 0.6],
 };
-const DEFAULT = "hybrid";
+const DEFAULT = "sward";
 
 // Tiers by the share world.js passes: 1, 0.6, 0. They differ only in
 // uniforms and instance counts, so a change compiles nothing.
@@ -30,7 +33,11 @@ export const TIERS = {
   low: { steps: 0, reach: 0, detail: 0, grad: 1.6, near: 0 },
 };
 
-const MAPS = { canopy: CAN.mean, "canopy-n": [0.5, 0.5, CAN.ao], meso: [0.5, 0.5, 0.5], clumps: [0.5, 0.5, 0.5], wear: [0, 0, 0], field: [0.2, 0.5, 0.5], soil: [0.33, 0.29, 0.23] };
+// How hard the field has been played on. 0 is a fresh broadcast field.
+export const WEAR = { lush: 0, worn: 1 };
+const wearOf = (w) => Math.min(1.5, Math.max(0, Number.isFinite(w) ? w : WEAR[w] ?? 0));
+
+const MAPS = { canopy: CAN.mean, "canopy-n": [0.5, 0.5, CAN.ao], meso: [0.5, 0.5, 0.5], clumps: [0.5, 0.5, 0.5], wear: [0, 0.5, 0], field: [0.2, 0.5, 0], soil: [0.33, 0.29, 0.23] };
 function flat([r, g, b]) {
   const t = new THREE.DataTexture(new Uint8Array([r, g, b, 1].map((v) => Math.round(v * 255))), 1, 1);
   t.needsUpdate = true;
@@ -64,17 +71,28 @@ if (typeof document !== "undefined") sharedMaps(8).ready.catch(() => {});
 // image light, haze and the vision cone.
 function material(light, params, o) {
   const m = light.std(params, o);
+  let perVertex = false;
+  if (o.atVertex) {
+    const before = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      before.call(m, sh, r);
+      const v = sh.vertexShader;
+      perVertex = sh.fragmentShader.includes("vec3 gxGround(") && v.includes("#include <shadowmap_pars_vertex>") && v.includes("#include <shadowmap_vertex>");
+      if (perVertex) sh.vertexShader = v.replace("#include <shadowmap_pars_vertex>", () => `#include <shadowmap_pars_vertex>\n${SHADE_AT_VERTEX}`).replace("#include <shadowmap_vertex>", () => o.atVertex);
+    };
+  }
   editLast(m, `xt-${o.tag}`, (src) => {
     // Everything lighting.js puts ahead of three's own lights stays.
     const a = src.indexOf("vec3 geometryPosition = - vViewPosition;"), c = src.indexOf("vec3 totalDiffuse");
     if (a < 0 || c < a) throw new Error("turf: unexpected lighting chunk");
-    return (src.slice(0, a) + `${o.body}\n` + src.slice(c)).replace("void main() {", `${lightIn(src.includes("vec3 gxGround("))}\n${o.lit || ""}\nvoid main() {`);
+    const head = perVertex ? src.slice(0, a).replace(/gxSun = gxFieldSun\([^\n]*\);/, "") : src.slice(0, a);
+    return (head + `${o.body}\n` + src.slice(c)).replace("void main() {", `${lightIn(src.includes("vec3 gxGround("), perVertex)}\n${o.lit || ""}\nvoid main() {`);
   });
   return m;
 }
 
 const U = (value) => ({ value });
-export function createTurf({ light, assets, theme, aniso = 8, bounds, technique = DEFAULT, tier, maps, wear = 1 }) {
+export function createTurf({ light, assets, theme, aniso = 8, bounds, technique = DEFAULT, tier, maps, wear = "lush" }) {
   const [mode, layer, thick = 1] = TECHNIQUES[technique] || TECHNIQUES[DEFAULT];
   const tex = maps || (mode === "scan" ? loadTurfMaps(aniso, [...Object.keys(MAPS), "scan", "scan-n"]) : sharedMaps(aniso));
   const z = endZoneColors(theme.home);
@@ -90,7 +108,9 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
     uScanT: U(1 / SCAN.tile), uScanM: U(new THREE.Vector4(...SCAN.mean)),
     uZone: U(muted(z.ground, 0.5)), uText: U(muted(z.fill)), uEdge: U(muted(z.edge)), uTrim: U(muted(z.trim, 0.65)),
     uLines: U(new THREE.Vector4(0, 0, 0, 0)), uLosC: U(new THREE.Color(0.04, 0.16, 0.7)), uGainC: U(new THREE.Color(0.8, 0.55, 0.02)),
-    uSunW: light.U.uSunDir, uQ: U(new THREE.Vector4()), uWearK: U(wear),
+    uSunW: light.U.uSunDir, uQ: U(new THREE.Vector4()), uLook: U(new THREE.Vector4()),
+    uBall: U(touch.ballC), uBallA: U(touch.ballA),
+    uSward: U(new THREE.Vector4(1, 1, 0, 1)), uSwardCalm: U(new THREE.Vector2()),
     uRing: U(new THREE.Vector4(0, 0, 1, 1)), uRing2: U(new THREE.Vector4(0, 0, 1, 0)), uPxK: U(0.001),
   };
   for (const [k, n] of Object.entries(slots)) u[k] = U(tex[n] || flat(MAPS[n] || [0.5, 0, 0.5]));
@@ -103,7 +123,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
 
   const size = new THREE.Vector2(), dir = new THREE.Vector3(), eye = new THREE.Vector3(), mid = new THREE.Vector2();
   let T = TIERS[tier] || TIERS.high, share = 1;
-  const layers = layer ? layer.split("+") : [];
+  const sward = layer === "sward" ? createSward((p, o) => material(light, p, o), u) : null;
+  const layers = layer && !sward ? layer.split("+") : [];
   const L = layers.length ? near[layers[0]] : null;
   const limit = L ? L.limit : 0;
   const extras = [];
@@ -122,6 +143,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
     const c = Math.min(Math.max(ahead, 10 * l), 34);
     mid.set(eye.x + fx * c, eye.y + fy * c);
     touch.paint(scene, mid.x, mid.y, T.detail > 1);
+    touch.placeBall(scene);
+    if (sward) sward.place(camera, fx, fy, dressed);
     if (!L) return;
     const lim = limit * (T.near < 0.6 ? 0.75 : 1);
     const on = dressed && share > 0 && eye.z > 0 && eye.z < Math.min(6, lim * 0.7);
@@ -146,7 +169,11 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
     extra.onBeforeRender = before;
     mesh.add(extra); extras.push(extra);
   }
+  if (sward) for (const m of sward.meshes) { m.position.set(-CENTER_X, -50, 0); mesh.add(m); }
+  const setWear = (w) => { const k = wearOf(w); u.uLook.value.set(Math.min(1, k), Math.min(1, 0.28 + 0.6 * k), Math.min(1, 0.03 + 0.9 * k), 0); };
+  setWear(wear);
   const apply = () => {
+    if (sward) sward.set(T.near, T.near < 0.6 ? 0.7 : 1);
     u.uQ.value.set(T.steps, Math.max(T.reach, 0.001), T.detail, T.grad);
     share = T.near;
     for (const e of extras) e.visible = share > 0;
@@ -154,13 +181,13 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, technique 
   apply();
 
   return {
-    mesh, ready, uniforms: u, clearWear: () => touch.clear(),
+    mesh, ready, uniforms: u, clearWear: () => touch.clear(), wear: setWear, ball: (b) => touch.ball(b),
     quality(k) {
       // world.js turns this off while it captures light, even for a fixed tier.
       T = k <= 0 && tier ? TIERS.low : TIERS[tier] || (k >= 0.9 ? TIERS.high : k > 0 ? TIERS.medium : TIERS.low);
       apply();
     },
-    contact(list, scale = 1) { touch.set(list, scale); },
+    contact(list, scale = 1, ball) { touch.set(list, scale); if (ball !== undefined) touch.ball(ball); },
     lines(s, on) { u.uLines.value.set(s.los, s.los + s.togo, on ? 1 : 0, s.los + s.togo < 100 ? 1 : 0); },
   };
 }
