@@ -4,13 +4,13 @@
 import { CENTER_X } from "../render/shared.js";
 import { wonBy } from "../../js/gameday/motion.js";
 import { loadStadium } from "./load.js";
+import { prepareStadium as prepareGeometry } from "./build.js";
 
-export { prepareStadium } from "./build.js";
-
-// The renderer's shared assets with the stadium's own beside them.
-export async function withStadium(assets, aniso) {
-  const [a, stadium] = await Promise.all([assets, loadStadium(aniso)]);
-  return { ...a, stadium };
+// Gets the stadium's lettering and geometry ready ahead of createStadium(),
+// and notes on `assets` what createStadium() should know of it.
+export async function prepareStadium(theme, assets, aniso) {
+  const [stadium] = await Promise.all([loadStadium(aniso), prepareGeometry(theme)]);
+  if (assets) assets.stadium = stadium;
 }
 
 // How a finished play went for the offense: `side` "O", "D" or null, and

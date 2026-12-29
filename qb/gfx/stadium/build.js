@@ -74,7 +74,6 @@ function* make(v) {
 // play in the same kind of stadium, reuses it.
 let kept = null;
 const keep = (G) => (kept = G);
-export const forgetStadium = () => { kept = null; };
 
 export function stadiumGeometry(theme) {
   const v = venueOf(theme);
