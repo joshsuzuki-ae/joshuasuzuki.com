@@ -33,7 +33,7 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
-import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
@@ -43,6 +43,13 @@ import { createMeter, createGovernor } from "./perf.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
+import { installControls, loadControlStyles } from "./controls/api.js";
+import { createGuide } from "./controls/guide.js";
+import { createInput, OVER_UI } from "./controls/input.js";
+import { draggedOff, insideRect } from "./controls/aim.js";
+import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
+import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
+import { legacyBindings } from "./controls/bindings.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./broadcast.js";
@@ -280,6 +287,8 @@ let holdThrow = null;
 let all22Dragging = false;
 let replaySpeed = 1;
 const camPref = () => (prefs.cam === "sky" ? "sky" : "helmet");
+const controls = installControls({ device: () => (app.touch ? "touch" : "desktop") });
+loadControlStyles();
 
 // ---------------------------------------------------------------- picture
 
@@ -295,6 +304,10 @@ const view = createView();
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
+const ctl = controls.settings.values;
+const input = createInput({ app, view, values: ctl, now: clock.now, manual: () => clock.manual });
+input.syncHold(stage);
+controls.onChange(() => input.syncHold(stage));
 // ?fake=turn: on under-center play action, turn the helmet to the back at the
 // fake and back downfield (FAKE_TURN in view.js). Without it, eyes stay downfield.
 FAKE_TURN.on = params.get("fake") === "turn";
@@ -503,6 +516,7 @@ const flow = createSnapFlow({
       app.mouseLook = createMouseLook();
       app.mouseLook.held = true;
       app.ease = null;
+      input.reset();
       replaySpeed = 1;
       if (app.touch) app.lookSource = "touch";
       view.mode = camPref();
@@ -1540,12 +1554,15 @@ function throwTo(id, throwType = "bullet") {
   const s = app.state;
   if (!live(s)) return;
   cancelHoldThrow();
-  if (!canPass(s)) return;
+  if (!canPass(s) || s.throwQueue) return;
   const r = s.byId[id];
   const type = throwType === "lob" ? "lob" : "bullet";
   flow.throwTo(id, type);
-  if (r) {
+  // (Only a throw the engine took is announced.)
+  if (r && (s.throwQueue || s.ball.state !== "held" || s.phase !== "live")) {
+    input.drop();
     app.throwPill = { id, text: `${r.label} ${type}`, kind: type, until: clock.now() + 950 };
+    guide.note("throw", { id, type });
   }
   closeChoice(app.pocket);
 }
@@ -1558,13 +1575,18 @@ function holdTargetRect(rec) {
 
 function beginHoldThrow(id, chipEl = null, ev = null) {
   const s = app.state;
-  if (!s || !canPass(s) || !eligible(s, s.byId[id])) return false;
+  if (!s || app.paused || !canPass(s) || s.throwQueue || !eligible(s, s.byId[id])) return false;
   cancelHoldThrow();
   const el = targetEls.get(id) || chipEl;
-  if (el) el.classList.add("holding");
   const thumb = byThumb(ev);
-  // (A slow phone hands the press over late: the wait for the lob starts when the thumb came down.)
-  const late = thumb ? lateBy(ev) : 0;
+  if (!thumb && ev && ev.shiftKey) {
+    throwTo(id, "lob");
+    return true;
+  }
+  if (el) el.classList.add("holding");
+  // (A slow phone or a long frame hands the press over late: the wait for the lob starts when it came down.)
+  const late = thumb || (ev && !clock.manual) ? lateBy(ev) : 0;
+  const wait = input.lobMs(thumb ? THUMB_LOB_HOLD_MS : LOB_HOLD_MS);
   const rec = {
     id,
     el,
@@ -1574,6 +1596,9 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
     downAt: ev ? ev.timeStamp : 0,
     fired: false,
     lob: false,
+    wait,
+    began: clock.now(),
+    onChip: !ev || thumb || insideRect(holdTargetRect({ id, el }), ev.clientX, ev.clientY),
     timer: later(() => {
       if (holdThrow !== rec || rec.fired) return;
       // A thumb resting on a chip may be about to turn his head: its lob is ready now, and goes when it lifts.
@@ -1585,7 +1610,7 @@ function beginHoldThrow(id, chipEl = null, ev = null) {
       clearHoldClass(rec);
       holdThrow = null;
       throwTo(id, "lob");
-    }, thumb ? Math.max(0, THUMB_LOB_HOLD_MS - late) : LOB_HOLD_MS),
+    }, Math.max(0, wait - late)),
   };
   holdThrow = rec;
   return true;
@@ -1596,8 +1621,9 @@ function checkHoldDrag(ev) {
   if (!rec || rec.fired) return false;
   if (rec.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== rec.pointerId) return false;
   if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return false;
-  if (shouldCancelHoldThrow({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec) })) {
+  if (draggedOff({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec), onChip: rec.onChip })) {
     cancelHoldThrow();
+    if (!byThumb(ev)) input.rest();
     return true;
   }
   return false;
@@ -1613,7 +1639,8 @@ function finishHoldThrow(ev = null) {
   clearHoldClass(rec);
   holdThrow = null;
   // (By how long the thumb was down, not by whether a slow frame has got round to saying so.)
-  if (byThumb(ev) ? ev.timeStamp - rec.downAt >= THUMB_LOB_HOLD_MS : rec.lob) throwTo(rec.id, "lob");
+  const heldFor = !ev ? 0 : clock.manual && !byThumb(ev) ? clock.now() - rec.began : ev.timeStamp - rec.downAt;
+  if (ev ? heldFor >= rec.wait : rec.lob) throwTo(rec.id, "lob");
   else throwTo(rec.id, "bullet");
   return true;
 }
@@ -1622,9 +1649,22 @@ function finishHoldThrow(ev = null) {
 function throwToEyes(throwType = "bullet") {
   const s = app.state;
   if (!s || !canPass(s)) return;
+  if (s.throwQueue) return;
   const id = app.aimId || (s.qbEyes && s.qbEyes.id);
   if (id && eligible(s, s.byId[id])) throwTo(id, throwType);
-  else showBark(app.lookSource === "keys" ? "Press 1–6 to throw, or turn to a receiver with the arrow keys." : "Look at a receiver or click their tag to throw.");
+  else showBark(app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw.");
+}
+
+function refuse(text) {
+  if (text && !sitNews && input.mayRefuse()) showBark(text, 1300);
+}
+
+// A throwaway pressed before he can let go waits for that moment, as a throw does.
+function throwAwaySoon() {
+  if (act({ type: "throwAway" }) || !input.later("away", app.state)) input.drop();
+}
+function keepSoon() {
+  if (!act({ type: "keep" })) input.later("keep", app.state);
 }
 
 function stopTeachTape() {
@@ -1668,7 +1708,7 @@ function primary(throwType = "bullet") {
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
     if (pocketMoves(s).slide) return pocketMove("slide");
-    if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
+    if (s.drop.option && !s.qbPulled) return keepSoon();
     return throwToEyes(throwType);
   }
   if (s.phase === "dead" && !app.replay) {
@@ -1693,7 +1733,7 @@ function steerEyes(s) {
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
   // (A thumb turns his head from the film camera too, where the view's own pitch says nothing about his.)
   const aimed = app.lookSource === "touch" && view.mode === "sky" ? aimedReceiver(s, yaw, s.qb.x, s.qb.y) : aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
-  app.aimId = aimed ? aimed.id : null;
+  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: aimed ? aimed.id : null });
   if (aimed) command(s, { type: "look", id: aimed.id });
   // (The simulation's own cos and sin: the point his eyes are sent to is the same on every engine.)
   else command(s, { type: "look", x: s.qb.x + cos(yaw) * 16, y: s.qb.y + sin(yaw) * 16 });
@@ -1716,7 +1756,7 @@ function steerEyesFromSky(s) {
   }
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
   const chip = nearestMark(app.visibleTargets, at.x, at.y, SKY_AIM_PX);
-  app.aimId = chip ? chip.id : null;
+  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: chip ? chip.id : null });
   if (chip) return command(s, { type: "look", id: chip.id });
   const spot = picture.ground(at.x, at.y);
   if (!spot) return;
@@ -1732,10 +1772,10 @@ const atTheLine = (s) => !!s && !app.paused && s.phase === "presnap" && !app.hud
 // Point out the Mike: the line blocks the four down linemen and him, and
 // slides his way. `id` is the man he's looking at, or the key walks along
 // the candidates left to right.
-function pointMike(id) {
+function pointMike(id, way = 1) {
   const s = app.state;
   if (!atTheLine(s)) return;
-  const d = id ? s.byId[id] : nextMike(s);
+  const d = id ? s.byId[id] : nextMike(s, way);
   if (!d || !act({ type: "mike", id: d.id })) return;
   if (audio.enabled) audio.qb.mike(d.num);
 }
@@ -1753,6 +1793,7 @@ const conceptLabel = (s, k) => fitPlayName((s && s.book && s.book.conceptNames &
 // The audible menu: the playbook's code words. Saying one changes the play.
 function openAudibles() {
   const s = app.state;
+  if (atTheLine(s) && s.audibled) refuse(lineRefusal("audible", s));
   if (!atTheLine(s) || s.audibled) return;
   closeDrawer();
   if (app.menu) return closeMenu();
@@ -1907,15 +1948,24 @@ function closePlayCard() {
 function scramble() {
   const s = app.state;
   if (!s || app.paused || app.replay) return;
+  if (app.pocket.mode === "choose") return dismissChoice();
   const can = pocketMoves(s);
   if (can.slide) return pocketMove("slide");
+  if (input.later("scramble", s)) return;
   if (!can.climb && !can.escape) return can.run ? pocketMove("run") : undefined;
   if (openChoice(app.pocket, s.t)) {
+    cancelHoldThrow();
     // Opened on the move: he stops to choose, and only a new press moves him again.
     clearWasd(true);
     holdLook();
     refreshAll();
   }
+}
+
+function dismissChoice() {
+  closeChoice(app.pocket);
+  holdLook();
+  refreshAll();
 }
 
 function clearWasd(stop = false) {
@@ -1935,7 +1985,7 @@ function clearWasd(stop = false) {
 }
 
 function syncWasdMove(s) {
-  const v = wasdVector(app.wasd);
+  const v = input.move(wasdVector(app.wasd), s);
   const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
   if (active) {
     if (app.pocket.mode === "choose") {
@@ -1969,6 +2019,9 @@ function pocketMove(move) {
   const cmd = { climb: { type: "climb" }, left: { type: "escape", dir: -1, decidedAt: at }, right: { type: "escape", dir: 1, decidedAt: at }, run: { type: "run", decidedAt: at }, plant: { type: "plant" }, slide: { type: "slide" } }[move];
   const ok = !!cmd && command(s, cmd);
   if (ok) {
+    input.drop();
+    input.rest();
+    guide.note("move", { move });
     clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
@@ -2447,7 +2500,7 @@ function refreshActions() {
     const can = pocketMoves(s);
     let hasPrimary = false;
     if (s.drop.option && !s.qbPulled) {
-      out.push(btn("Keep", null, () => act({ type: "keep" }), "primary"));
+      out.push(btn("Keep", null, () => keepSoon(), "primary"));
       hasPrimary = true;
     }
     if ((s.drop.rpo || s.drop.option) && !s.qbPulled) {
@@ -2463,7 +2516,7 @@ function refreshActions() {
     } else if (can.climb || can.escape || can.run) {
       out.push(btn("Scramble", null, () => scramble()));
     }
-    if (canPass(s)) out.push(btn("Throw away", null, () => act({ type: "throwAway" })));
+    if (canPass(s)) out.push(btn("Throw away", null, () => throwAwaySoon()));
     bottomEl.classList.toggle("has-primary", hasPrimary);
   } else if (s.phase === "dead" && !app.replay && (app.lastEntry || sit)) {
     const done = app.game.over || (sit && app.game.sitGame.over);
@@ -2684,7 +2737,7 @@ function arrowMove(dir) {
 window.addEventListener("keydown", (ev) => {
   // Ctrl, Cmd and Alt chords belong to the browser.
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  const code = (ev.code || ev.key || "").replace(/^Numpad(\d)$/, "Digit$1").replace(/^NumpadEnter$/, "Enter");
+  let code = keyCode(ev);
   if (lostLayer) return;
   if (closeSheet && code === "Escape") return closeSheet();
   // The replay's scrubber keeps the arrows once it has been dragged; every other key is still the game's.
@@ -2710,6 +2763,11 @@ window.addEventListener("keydown", (ev) => {
   }
   const s = app.state;
   if (!s) return;
+  // Enter moves the game on as Space does, except on a control reached by keyboard and in live play.
+  if (code === "Enter" && s.phase !== "live" && !ownsEnter(ev.target)) {
+    ev.preventDefault();
+    code = "Space";
+  }
   if (code === "Space" || ARROWS[code]) ev.preventDefault();
   if (ARROWS[code]) {
     const dir = ARROWS[code];
@@ -2725,6 +2783,10 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (WASD[code] && s.phase === "live" && !app.replay && !app.sitSnap && !app.postPlay && !app.runFilm && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    if (app.pocket.mode === "choose" && !ev.repeat) {
+      const move = choiceMove(WASD[code], pocketMoves(s));
+      if (move && pocketMove(move)) return;
+    }
     pressWasd(app.wasd, WASD[code], ev.repeat);
     return;
   }
@@ -2734,7 +2796,13 @@ window.addEventListener("keydown", (ev) => {
     if (!ev.repeat) holdPlayCard(true);
     return;
   }
+  if (code === "Tab" && live(s) && canPass(s) && !s.throwQueue && app.pocket.mode !== "choose") {
+    ev.preventDefault();
+    if (!ev.repeat) input.cycle(s, ev.shiftKey ? -1 : 1, aspectNow());
+    return;
+  }
   if (code === "Escape") {
+    if (ev.repeat) return;
     if (app.pocket.mode === "choose") {
       closeChoice(app.pocket);
       refreshAll();
@@ -2824,13 +2892,16 @@ window.addEventListener("keydown", (ev) => {
       }
     }
   }
+  if (code === "Space" && s.phase === "live" && input.strayKey(ev) && !pocketMoves(s).slide) return;
+  if (code === "Space" && s.phase === "presnap" && !app.huddle) input.moved(null);
   if (code === "Space") return primary(ev.shiftKey ? "lob" : "bullet");
   if (s.phase === "presnap") {
     if (code === "KeyW") return togglePlayCard();
     if (code === "KeyR") return flow.replayTheCall();
     if (app.huddle) return;
+    if (!app.paused) refuse(lineRefusal({ KeyK: "kill", KeyQ: "slideLeft", KeyE: "slideRight", KeyP: "maxProtect" }[code], s));
     if (code === "KeyC") toggleDrawer("adjust");
-    else if (code === "KeyM") pointMike();
+    else if (code === "KeyM") pointMike(null, ev.shiftKey ? -1 : 1);
     else if (code === "KeyQ") setSlide(-1);
     else if (code === "KeyE") setSlide(1);
     else if (code === "KeyA") openAudibles();
@@ -2842,23 +2913,27 @@ window.addEventListener("keydown", (ev) => {
   }
   if (s.phase === "live") {
     const throwType = ev.shiftKey ? "lob" : "bullet";
+    code = throwCode(code, ev.key);
     const m = code.match(/^Digit([1-6])$/);
     if (m) {
       const r = s.reads.find((x) => x.n === Number(m[1]));
       if (r && canPass(s)) throwTo(r.id, throwType);
+      else if (!r) refuse(throwRefusal("read", s, m[1]));
     } else if (code === "KeyC") {
       const back = checkdownBack(s);
       if (back && canPass(s)) throwTo(back.id, throwType);
+      else if (!back) refuse(throwRefusal("check", s));
     } else if (/^Key([XZYHF])$/.test(code) && canPass(s)) {
       const letter = code.slice(3);
       const rec = s.offense.find((p) => eligible(s, p) && String(p.label || "").toUpperCase() === letter);
       if (rec) throwTo(rec.id, throwType);
+      else refuse(throwRefusal("label", s, letter));
     } else if (code === "KeyT") {
-      if (canPass(s)) act({ type: "throwAway" });
-    }
-    else if (code === "KeyG") act({ type: "give" });
-    else if (code === "KeyE") scramble();
-    else if (code === "KeyR") pocketMove("run");
+      if (canPass(s)) throwAwaySoon();
+    } else if (code === "KeyG") {
+      if (!act({ type: "give" })) refuse(throwRefusal("give", s));
+    } else if (code === "KeyE") scramble();
+    else if (code === "KeyR" && !pocketMove("run")) input.later("run", s);
     return;
   }
   if (s.phase === "dead" && replayKey(code)) return;
@@ -2881,20 +2956,48 @@ function replayKey(code) {
 }
 
 window.addEventListener("keyup", (ev) => {
-  if (ARROWS[ev.code]) app.held[ARROWS[ev.code]] = false;
-  if (WASD[ev.code]) app.wasd[WASD[ev.code]] = false;
-  if (ev.code === "Tab") holdPlayCard(false);
+  const code = keyCode(ev);
+  if (ARROWS[code]) app.held[ARROWS[code]] = false;
+  if (WASD[code]) app.wasd[WASD[code]] = false;
+  if (code === "Tab") holdPlayCard(false);
+  // A Mac sends no keyup for keys let go while Command is down.
+  if (code === "MetaLeft" || code === "MetaRight") letGoOfKeys();
 });
-window.addEventListener("blur", () => {
+function letGoOfKeys() {
   for (const k of Object.keys(app.held)) app.held[k] = false;
   clearWasd(true);
   holdPlayCard(false);
+}
+function letGoOfAll() {
+  letGoOfKeys();
   cancelHoldThrow();
+  input.drop();
+  input.rest();
   thumbs.clear();
+  turningThumb = null;
+}
+window.addEventListener("blur", () => {
+  input.blurred();
+  letGoOfAll();
 });
+window.addEventListener("focus", () => input.focused());
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) clearWasd(true);
+  if (document.hidden) letGoOfAll();
 });
+// A menu over the game takes every held input with it.
+new MutationObserver(() => !overlay.hidden && letGoOfAll()).observe(overlay, { attributes: true, attributeFilter: ["hidden"] });
+
+// A button pressed with the mouse gives the keyboard back to the game, so
+// Enter and Space go on meaning what they mean on the field.
+stage.addEventListener("click", (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+  if (b && ev.detail > 0 && document.activeElement === b) b.blur();
+});
+window.addEventListener("pointerdown", (ev) => {
+  const s = app.state;
+  if (!s || byThumb(ev) || ev.button !== 0) return;
+  if (s.phase !== "live" || !overlay.hidden || app.paused) input.moved(ev);
+}, { capture: true });
 
 // Thumbs. A screen with no pointer over it has no free mouse look, so a drag
 // anywhere on the field, or off a throw chip, turns his head instead, and
@@ -3029,7 +3132,7 @@ window.addEventListener(
     if (!thumbs.has(turningThumb)) turningThumb = ev.pointerId;
     if (turningThumb !== ev.pointerId || !app.state || app.paused || app.pocket.mode === "choose") return;
     app.ease = null;
-    turnHead(app.look, by.dx, by.dy);
+    input.thumb(by.dx, by.dy);
   },
   { capture: true }
 );
@@ -3051,7 +3154,7 @@ window.addEventListener("pointercancel", liftThumb);
 // The browser's own idea of a drag (scroll, go back, pull to refresh) and of a
 // long press (select, a menu) has no place on the field.
 onCanvas("touchstart", (ev) => ev.preventDefault(), { passive: false });
-marksEl.addEventListener("contextmenu", (ev) => app.touch && ev.preventDefault());
+marksEl.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
 // Cancel a pending chip hold-throw immediately in capture phase if dragged off
 // the chip, restoring free mouse look on that same pointermove.
@@ -3060,7 +3163,13 @@ window.addEventListener("pointermove", checkHoldDrag, { capture: true });
 // Unified free mouse look over the field (ignoring HUD overlays so clicking
 // the play card, drawers, or All-22 scrubber never whips the helmet around).
 stage.addEventListener("pointermove", (ev) => {
-  if (ev.pointerType !== "mouse" || holdThrow) return;
+  if (ev.pointerType !== "mouse") return;
+  if (holdThrow) {
+    // The button came up where the page couldn't hear it.
+    if (ev.buttons === 0 && ev.isTrusted) cancelHoldThrow();
+    else return;
+    input.rest();
+  }
   setTouch(false);
   const r = canvas.getBoundingClientRect();
   if (!(r.width > 0) || !(r.height > 0)) return;
@@ -3072,29 +3181,36 @@ stage.addEventListener("pointermove", (ev) => {
   pointerAt.x = ev.clientX;
   pointerAt.y = ev.clientY;
   const over = (sel) => !!(ev.target && ev.target.closest && ev.target.closest(sel));
-  if (over(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay")) {
+  const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
+  const onUi = !chip && (over(OVER_UI) || (ev.target !== canvas && !marksEl.contains(ev.target) && over("button, input, select, a")));
+  input.point(ev.clientX - r.left, ev.clientY - r.top, !onUi, chip ? chip.dataset.targetId : null);
+  if (onUi) {
     if (view.mode === "helmet") holdLook();
     return;
   }
   if (view.mode === "helmet") {
     if (app.pocket.mode === "choose" || app.drawer || app.menu) return holdLook();
     // In the helmet a chip under the pointer holds his head still; from the film camera the pointer is his eyes either way.
-    if (over(".fp-target")) return;
+    if (chip) return app.lookSource === "mouse" ? input.restOn(nx) : undefined;
     if (app.lookSource !== "mouse") m.held = true;
-    const nearTarget = !!pickVisibleTarget(app.visibleTargets, ev.clientX - r.left, ev.clientY - r.top, 68);
-    if (!moveMouseLook(m, app.look, nx, ny, dx, dy, { nearTarget })) return;
-    if (app.ease && Math.abs(dx) + Math.abs(dy) > 0) app.ease = null;
-  }
+    if (!input.steer(nx, ny, dx, dy)) return;
+  } else if (Math.abs(dx) + Math.abs(dy) > 0) input.letGo();
   app.lookSource = "mouse";
   app.mouse.nx = nx;
   app.mouse.ny = ny;
 });
 const pointerAt = { x: null, y: null };
+stage.addEventListener("pointerleave", (ev) => {
+  if (ev.pointerType !== "mouse") return;
+  input.leave();
+  pointerAt.x = pointerAt.y = null;
+});
 const aspectNow = () => (picture ? picture.size.w / picture.size.h : 16 / 9);
 
 // The head stays put; the next move of the mouse takes it from there.
 function holdLook() {
   app.mouseLook.held = true;
+  app.mouseLook.steering = false;
   app.held.left = app.held.right = app.held.up = app.held.down = false;
 }
 
@@ -3104,7 +3220,9 @@ function holdLook() {
 function lookAtSnap(s) {
   app.look.pitch = 0;
   app.mouse.ny = 0;
+  app.mouseLook.relevel = true;
   app.ease = null;
+  if (!ctl.openingTurn) return;
   if (view.mode !== "helmet" || Math.abs(app.look.yaw) > 0.2) return;
   const to = openingYaw(s, aspectNow());
   const follow = app.lookSource === "touch" && uprightness(aspectNow()) > 0.5;
@@ -3116,15 +3234,30 @@ function lookAtSnap(s) {
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
 marksEl.addEventListener("pointerdown", (ev) => {
-  if (ev.button !== 0) return;
   const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
   if (!chip) return;
+  if (!byThumb(ev) && rightPress(ev)) {
+    ev.preventDefault();
+    if (ctl.rightClickAway && !input.stray(ev) && live(app.state) && app.pocket.mode !== "choose" && canPass(app.state)) throwAwaySoon();
+    return;
+  }
+  if (ev.button !== 0) return;
   ev.preventDefault();
   ev.stopPropagation();
+  if (!byThumb(ev) && input.stray(ev)) return;
   const his = byThumb(ev) && chipUnder(ev);
   if (his) return beginHoldThrow(his.id, his.el, ev);
   beginHoldThrow(chip.dataset.targetId, chip, ev);
 });
+
+// A tag reached from the keyboard, or by assistive tech, throws when activated.
+marksEl.addEventListener("click", (ev) => {
+  const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
+  if (chip && ev.detail === 0 && !byThumb(ev)) throwTo(chip.dataset.targetId, ev.shiftKey ? "lob" : "bullet");
+});
+// Control-click is a right-click on a Mac.
+const onMac = /Mac/.test(navigator.platform || "");
+const rightPress = (ev) => ev.button === 2 || (onMac && ev.button === 0 && ev.ctrlKey);
 
 window.addEventListener("pointerup", (ev) => {
   all22Dragging = false;
@@ -3141,6 +3274,13 @@ window.addEventListener("pointercancel", (ev) => {
 onCanvas("pointerdown", (ev) => {
   if (byThumb(ev)) return pressField(ev);
   const s = app.state;
+  if (s && !app.paused && app.pocket.mode === "choose") {
+    if (ev.button === 0) {
+      dismissChoice();
+      input.moved(ev);
+    }
+    return;
+  }
   if (!s || app.paused || app.pocket.mode === "choose") return;
   if (app.sitSnap) {
     if (ev.button === 0) finishSitSnap();
@@ -3157,11 +3297,15 @@ onCanvas("pointerdown", (ev) => {
     if (ev.button === 0) pressSideline(hold);
     return;
   }
-  if (ev.button === 2) {
+  if (rightPress(ev)) {
     if (s.phase === "presnap" && !app.huddle) {
+      const under = mikeUnder(s, ev);
+      if (under) app.aimMikeId = under !== s.mikeId ? under : null;
       if (app.aimMikeId) pointMike(app.aimMikeId);
+    } else if (!ctl.rightClickAway || input.stray(ev)) {
+      return;
     } else if (canPass(s)) {
-      act({ type: "throwAway" });
+      throwAwaySoon();
     }
     return;
   }
@@ -3169,19 +3313,36 @@ onCanvas("pointerdown", (ev) => {
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
   if (app.runFilm) return flow.skipFilm();
   if (s.phase === "live") {
+    if (input.stray(ev)) return;
     if (pocketMoves(s).slide) return pocketMove("slide");
-    if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
+    if (s.drop.option && !s.qbPulled) return keepSoon();
     if (canPass(s)) {
       const r = canvas.getBoundingClientRect();
       const cx = ev.clientX - r.left;
       const cy = ev.clientY - r.top;
-      const pick = pickVisibleTarget(app.visibleTargets, cx, cy, 68);
+      const pick = input.under(cx, cy);
       if (pick) return beginHoldThrow(pick.id, pick.el, ev);
-      const aimed = app.aimId && app.visibleTargets.find((t) => t.id === app.aimId);
+      const aimed = input.away(cx, cy);
       if (aimed) return beginHoldThrow(aimed.id, aimed.el, ev);
     }
   }
 });
+
+// The defender under the pointer who can be pointed as the Mike.
+function mikeUnder(s, ev) {
+  if (!picture) return null;
+  const r = canvas.getBoundingClientRect();
+  const men = [];
+  for (const d of mikeCandidates(s)) {
+    const top = picture.screen(d.x, d.y, 2.1);
+    const low = picture.screen(d.x, d.y, 0.3);
+    if (!top || !low) continue;
+    const tall = Math.max(20, low.y - top.y);
+    men.push({ id: d.id, x: top.x, y: top.y, body: { x: (top.x + low.x) / 2, top: top.y - 8, bottom: low.y + 8, halfW: clamp(tall * 0.3, 16, 44) } });
+  }
+  const hit = pickVisibleTarget(men, ev.clientX - r.left, ev.clientY - r.top, 28);
+  return hit ? hit.id : null;
+}
 onCanvas("contextmenu", (ev) => ev.preventDefault());
 
 function pressSideline(hold) {
@@ -3210,6 +3371,7 @@ function pressField(ev) {
 // throws, wherever he is looking, so a tap that misses costs nothing.
 function tapField() {
   const s = app.state;
+  if (s && !app.paused && app.pocket.mode === "choose") return dismissChoice();
   if (!s || app.paused || app.pocket.mode === "choose") return;
   if (app.sitSnap) return finishSitSnap();
   if (app.drawer || app.menu) {
@@ -3223,7 +3385,7 @@ function tapField() {
   if (app.runFilm) return flow.skipFilm();
   if (s.phase !== "live") return;
   if (pocketMoves(s).slide) return pocketMove("slide");
-  if (s.drop.option && !s.qbPulled) act({ type: "keep" });
+  if (s.drop.option && !s.qbPulled) keepSoon();
 }
 
 // The scramble choice's buttons (the same moves as the arrow keys).
@@ -3253,10 +3415,23 @@ function updateLook(dt) {
     }
     return;
   }
-  if (app.lookSource === "touch" || app.lookSource === "mouse") return;
-  const hd = app.held;
-  look.yaw = clamp(look.yaw + ((hd.left ? 1 : 0) - (hd.right ? 1 : 0)) * 1.9 * dt, -LOOK_LIMIT, LOOK_LIMIT);
-  look.pitch = clamp(look.pitch + ((hd.up ? 1 : 0) - (hd.down ? 1 : 0)) * 0.9 * dt, -0.28, 0.28);
+  if (app.lookSource === "mouse") return void (holdThrow || input.edge(dt));
+  if (app.lookSource === "touch") return;
+  input.keys(dt);
+}
+
+// Each frame of play: a press kept for this moment, and where the buttons are.
+let dockSeen = 0;
+function tickInput(s, dt) {
+  const due = input.due(s);
+  if (due === "scramble") scramble();
+  else if (due === "run") pocketMove("run");
+  else if (due === "keep") act({ type: "keep" });
+  else if (due === "away") throwAwaySoon();
+  if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) {
+    dockSeen = 0.25;
+    input.setDock(actions.getBoundingClientRect(), canvas.getBoundingClientRect());
+  }
 }
 
 if (prefs.sound === false || params.get("sound") === "0") audio.setEnabled(false);
@@ -3369,7 +3544,8 @@ overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv")
 
 function showHelp() {
   if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
-  openSheet("Controls", app.touch ? [tv.controlList(null, THUMB_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)));
+  const list = legacyBindings(app.touch ? "touch" : "desktop", ctl);
+  openSheet("Controls", [...(app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows))), replayGuideButton()].filter(Boolean));
 }
 
 const THUMB_CONTROLS = [
@@ -3584,6 +3760,7 @@ const settings = () => [
     },
   },
   { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
+  ...controls.legacySettings(),
 ];
 
 function resumeDaily() {
@@ -4444,8 +4621,46 @@ function syncAudio() {
 }
 new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
 
+// The first-time guide watches play and never touches it.
+const guide = createGuide({
+  app,
+  view,
+  flow,
+  stage,
+  overlay,
+  params,
+  prefs,
+  clock,
+  clearOf,
+  controls,
+  bench: !!bench,
+  hudScale: () => hudScale,
+  isSituation: () => isSituation(),
+  held: () => app.paused || pendingCloseOverlay || !!lostLayer || !overlay.hidden,
+  atLine: () => prevLineK === 1,
+  canPass: (s) => !!s && canPass(s),
+  holding: () => (holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: holdThrow.lob } : null),
+  changed: () => controls.guideChanged(),
+});
+controls.attachGuide(guide);
+// Until the menus offer it themselves: the guide again, from the controls sheet.
+function replayGuideButton() {
+  if (controls.ownSettings || bench || guide.available === false) return null;
+  return h("button", {
+    class: "btn fp-guide-replay",
+    type: "button",
+    text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
+    onclick: () => {
+      guide.replay();
+      if (closeSheet) closeSheet();
+      menuLead().go();
+    },
+  });
+}
+
 // Once each, the first time he is at the line.
 function firstHints(s) {
+  if (guide.owns) return;
   if (!atTheLine(s) || s.noPass || bench || !radio.hidden) return;
   const upright = app.touch && uprightness(aspectNow()) > 0.5;
   if (app.touch && !prefs.thumbsShown) {
@@ -4498,6 +4713,7 @@ function frame(now, paint = true) {
     } else {
       if (s.phase !== "dead" && !app.replay) {
         updateLook(dtReal);
+        tickInput(s, dtReal);
         steerEyes(s);
       }
       // The scramble choice runs the game in slow motion while he picks.
@@ -4703,6 +4919,7 @@ function frame(now, paint = true) {
     if (k < 1) restorePlayers(s);
     if (flow.loopTape) syncAll22Scrubber();
   }
+  guide.tick(dtReal);
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);

@@ -410,7 +410,7 @@ test("the tall view is off unless the page is asked for it, and off is the view 
   const drawn = main.match(/picture\.draw\(\{[^\n]*\}\)/g);
   assert.equal(drawn.length, 1, "the page draws in one place");
   assert.match(drawn[0], /[{,] eyesUp: view\.over[,}]/, "and passes the world the height the view is carried");
-  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js")).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
+  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js"), { recursive: true }).filter((f) => fs.statSync(path.join(ROOT, "qb", "fp", "js", f)).isFile()).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
   assert.equal((fpSource.match(/eyesUp/g) || []).length, 1, "from nowhere else in first person");
   const most = Number(/const HELMET = \{[^}]*\bup: ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "motion.js"), "utf8"))[1]);
   assert.ok(most > 0 && TALL.height <= most, `the world carries the ball up to ${most} yd: the view's ${TALL.height} is within it`);
@@ -816,9 +816,9 @@ test("first person WASD: a steered runner keeps the view downfield, stays a runn
   assert.match(mainSrc, /pressWasd\(app\.wasd, WASD\[code\], ev\.repeat\);/);
   assert.match(mainSrc, /if \(openChoice\(app\.pocket, s\.t\)\) \{[^}]*clearWasd\(true\);/, "opening the choice stops the keys");
   assert.match(mainSrc, /if \(r && canPass\(s\)\) throwTo\(r\.id, throwType\);/);
-  assert.equal((mainSrc.match(/act\(\{ type: "throwAway" \}\)/g) || []).length, 3);
-  assert.match(mainSrc, /if \(canPass\(s\)\) act\(\{ type: "throwAway" \}\);/);
-  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+act\(\{ type: "throwAway" \}\);/);
+  assert.equal((mainSrc.match(/throwAwaySoon\(\)/g) || []).length, 6, "every way to throw away goes through one function");
+  assert.match(mainSrc, /if \(canPass\(s\)\) throwAwaySoon\(\);/);
+  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+throwAwaySoon\(\);/);
 });
 
 test("after the play, the protection line says what the calls did", async () => {
@@ -1287,9 +1287,10 @@ test("the quality scaler steps down when frames run long and climbs back when th
 
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
-  const files = fs.readdirSync(dir);
+  const files = fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
   assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
-  const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
+  // Folders hold the modules of each part of the interface; the same rules hold there.
+  const src = Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
     // The engine's state is read, never written: the football changes only through command().
@@ -1732,7 +1733,7 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   const policy = (text) => text.match(/Content-Security-Policy"\s+content="([^"]+)"/)[1];
   assert.equal(policy(html), policy(main), "same policy as the main game");
   assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
-  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
+  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js"), { recursive: true }).filter((f) => fs.statSync(path.join(dir, "js", f)).isFile()).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
 
   const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
@@ -2065,7 +2066,7 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
   assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
   assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
-  assert.match(mainSrc, /btn\("Throw away", null, \(\) => act\(\{ type: "throwAway" \}\)\)/, "Live Throw away micro-button exists");
+  assert.match(mainSrc, /btn\("Throw away", null, \(\) => throwAwaySoon\(\)\)/, "Live Throw away micro-button exists");
   assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap/, "Help modal documents Skip huddle / Hut / Snap");
 
   // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
@@ -6394,7 +6395,7 @@ test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HU
   const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(fpMain, /const targetEls = new Map\(\);/, "target chips are keyed by receiver ID so lob holds never shift across pool slots");
   assert.match(fpMain, /inVisionCone\(cam\.yaw, cam\.x, cam\.y, at\.head\[0\], at\.head\[1\], pt, w, hStage\)/, "vision cone uses rendered camera pose");
-  assert.match(fpMain, /pickVisibleTarget\(app\.visibleTargets, cx, cy, 68\)/, "canvas click uses chip + 3D body picking");
+  assert.match(fpMain, /input\.under\(cx, cy\)/, "canvas click uses chip + 3D body picking");
   assert.match(fpMain, /numEl\.hidden = !t\.readTag;/, "non-read route runners hide empty read-number badge");
   assert.match(fpCss, /\.fp-marks\s*\{[^}]*z-index:\s*5;/, "floating marks layer sits above helmet shading and below menus/topbars");
   assert.doesNotMatch(fpCss, /\.fp-mark\.fp-target\s*\{[^}]*transition:[^;]*transform/, "desktop receiver chips move immediately with the 3D picture without transform lag");
