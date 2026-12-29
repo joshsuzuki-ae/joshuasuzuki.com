@@ -261,6 +261,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   const k = smooth(0, end * 0.35, s), back = smooth(end * 0.6, end + 0.3, s);
   set(H.pole, mixDir(R0.hands[1].pole, norm(T.end.pole), k));
   H.pull = 1 - back;
+  o.low = smooth(0, 0.12, s) * (1 - back);
   set(o.body, mix(mix(R0.body, T.end.body, k), [0, 0, 0], back));
   o.twist = lerp(lerp(R0.twist, T.end.twist, k), 0, back);
   o.lean = lerp(lerp(R0.lean, T.end.lean, k), 0.1, back);

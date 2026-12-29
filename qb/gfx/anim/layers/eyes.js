@@ -158,6 +158,7 @@ export default function create() {
     frameFor(K, V, f, size0);
 
     let on = false;
+    lay.low = 0;
     if (mode !== "throw") {
       swung = false;
       S.rise = Math.min(1, S.rise + dt / RISE);

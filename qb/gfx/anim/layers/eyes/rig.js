@@ -1,5 +1,5 @@
 // Lays out the ball and both hands in view space and fits the body to them.
-import { B, NB, P, Q, setQ, place, setArm, handQ, socketQ, fkOf, newPose, makeFK } from "../../skeleton.js";
+import { B, NB, P, Q, setQ, place, setArm, handQ, socketQ, solve2, fkOf, newPose, makeFK } from "../../skeleton.js";
 import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "../../vec.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
@@ -25,7 +25,7 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // body: where the middle of the shoulders sits from its usual place (arm
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
 // forward), leans forward and rolls.
-export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2 });
+export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0 });
 
 const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend"], HD = ["out", "along", "fwd", "palm", "pole"];
 export function mixLayout(o, a, b, t) {
@@ -151,6 +151,17 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   const pad = lay.pad * L, fl = lay.floor;
   const over = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad;
   if (over > 0) give = mad(give, fl, -over);
+  // `low` (0..1) keeps the throwing elbow down at that edge, so only the
+  // forearm shows.
+  if (lay.low > 0) {
+    const A = sk.sides[1].arm, s0 = add(add(sh[1], give), gain(1));
+    let down = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      const e = dot(solve2(mad(s0, fl, -down), h[1].wrist, A.lu, A.ll, lay.hands[1].pole, 0.012, 0.16).mid, fl) + 0.02 * L;
+      if (e > 0) down = Math.min(0.6 * L, down + e * 1.8);
+    }
+    give = mad(give, fl, -down * lay.low);
+  }
   mid = add(mid, give);
 
   // What is still out of reach draws the ball in.
