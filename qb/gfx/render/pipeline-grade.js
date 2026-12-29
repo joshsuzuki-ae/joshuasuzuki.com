@@ -4,7 +4,7 @@ import { THREE } from "./shared.js";
 // A gentle S, cool shade and golden light, turf greens calmed toward
 // olive and the most electric colors held back a little.
 export const GRADE = {
-  contrast: 0.38, vib: 0.16, sat: 1.02, green: 0.6, olive: 0.16, teal: 0.03,
+  contrast: 0.38, vib: 0.16, sat: 1.02, green: 0.38, olive: 0.08, teal: 0.03,
   shadow: [-0.012, 0.0, 0.02], high: [0.034, 0.014, -0.03],
   lift: 0.006, gain: 0.995, calm: 0.06,
 };
