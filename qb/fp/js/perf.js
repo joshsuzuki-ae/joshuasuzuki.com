@@ -112,9 +112,10 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
           freeFor = 0;
         }
       }
-      // Hold the display's rate at the sharper settings; below them, 60 fps
-      // is the target.
-      const budget = Math.max(g.cap, g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7);
+      // With `live` given, 60 fps is the target at every level: a picture
+      // that keeps up with it on a faster screen keeps its shadows and gear.
+      // Without, the sharper settings hold the display's rate.
+      const budget = Math.max(g.cap, live === null && g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7);
       g.ema = g.ema * 0.9 + gapMs * 0.1;
       const credit = live === false ? 0 : gapMs;
       g.sinceRaise += credit;

@@ -237,10 +237,10 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //   deadFor      seconds since the whistle
 //   calm         no head bob or shake (reduced motion)
 //   aspect       the picture's width over its height, for the film camera
-//   glide        moves gather and lose speed (see glideView)
+//   glide        moves gather and lose speed (see GLIDE)
 //   lead         seconds past the simulation's last step, with glide
 //   softLook     with glide: true while keys or the game turn the look,
-//                false when the player has taken it over
+//                false while the mouse or a thumb has it
 let glidedLift = null;
 function goal(view, s, ctx, out) {
   const eye = ctx.eye;
@@ -866,6 +866,11 @@ const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 // into a follower's that arrives about as soon. `turn` and `tip` cap the
 // automatic look's speed (radians a second).
 const GLIDE = { pace: 2.2, quickest: 24, turn: 4, tip: 2, look: 55, high: 36, sky: 12, most: 0.1, lift: 14 };
+// A throw to a man outside the picture turns quicker the further out he is
+// and the shorter the flight, easing into it all the same. Flight times up
+// to `short` seconds hurry fully, those from `long` on by `least`. `widest`
+// (radians times w squared) keeps very wide turns from building up faster.
+const HURRY = { w: 38, turn: 16, tip: 3, widest: 2200, short: 0.8, long: 1.8, least: 0.55, fade: 4 };
 const glides = new WeakMap();
 const CHANNELS = ["x", "y", "z", "yaw", "pitch", "roll", "fov", "lift"];
 const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -885,7 +890,7 @@ function glideOf(view) {
   let gl = glides.get(view);
   if (!gl) {
     // `aim` is added to the drawn camera only, while he can still aim.
-    gl = { on: false, soft: false, aim: { yaw: 0, pitch: 0, z: 0 } };
+    gl = { on: false, soft: false, wasSoft: false, lookYaw: 0, lookPitch: 0, flying: false, hurry: 0, hurryW: 0, aim: { yaw: 0, pitch: 0, z: 0 } };
     for (const c of CHANNELS) gl[c] = createFollow();
     glides.set(view, gl);
   }
@@ -894,7 +899,20 @@ function glideOf(view) {
 function glideRest(view, gl, lift = 0) {
   for (const c of CHANNELS) followSet(gl[c], c === "lift" ? lift : view[c]);
   gl.aim.yaw = gl.aim.pitch = gl.aim.z = 0;
-  gl.on = gl.soft = false;
+  gl.on = gl.soft = gl.flying = false;
+  gl.hurry = 0;
+}
+// How much the turn after a throw has to hurry (0..1).
+function hurryFor(view, gl, s, aspect) {
+  const b = s.ball;
+  if (!b || !b.target) return 0;
+  const a = aspect > 0 ? aspect : 16 / 9;
+  const half = Math.atan(Math.tan((lensFor(view.fov, a) * DEG) / 2) * a);
+  const off = Math.abs(angleDiff(view.yaw, Math.atan2(b.target.y - view.y, b.target.x - view.x)));
+  const out = smooth((off - half * 0.6) / (half * 0.9));
+  gl.hurryW = clamp(Math.sqrt(HURRY.widest / Math.max(off, 0.1)), GLIDE.quickest, HURRY.w);
+  const long = smooth(((b.T || 1) - HURRY.short) / (HURRY.long - HURRY.short));
+  return out * (1 - (1 - HURRY.least) * long);
 }
 // Moves one channel of the view, from wherever anything else left it.
 function glideBy(view, gl, c, to, w, dt, top) {
@@ -988,10 +1006,23 @@ export function updateView(view, s, ctx, dt) {
   const ka = cut ? 1 : ease(dt, g.k);
   let turn = angleDiff(view.yaw, g.yaw) * ka;
   if (free) {
-    const w = sack ? g.k * 2.8 : Math.min(GLIDE.quickest, g.k * GLIDE.pace);
-    const cap = sack ? SACK.yawSpeed : GLIDE.turn;
-    turn = glideBy(view, gl, "yaw", view.yaw + angleDiff(view.yaw, g.yaw), w, dt, cap) - wasYaw;
-    glideBy(view, gl, "pitch", g.pitch, w, dt, sack ? GLIDE.tip * 2 : GLIDE.tip);
+    let w = sack ? g.k * 2.8 : Math.min(GLIDE.quickest, g.k * GLIDE.pace);
+    let cap = sack ? SACK.yawSpeed : GLIDE.turn;
+    let tip = sack ? GLIDE.tip * 2 : GLIDE.tip;
+    const flying = !sky && s.phase === "air";
+    if (flying && !gl.flying) gl.hurry = hurryFor(view, gl, s, ctx.aspect);
+    gl.flying = flying;
+    const left = angleDiff(view.yaw, g.yaw);
+    if (gl.hurry > 0) {
+      const u = gl.hurry;
+      w += (gl.hurryW - w) * u;
+      cap += (HURRY.turn - cap) * u;
+      tip += (HURRY.tip - tip) * u;
+      // Back to the usual follow once nearly there.
+      if (Math.abs(left) < 0.12) gl.hurry = gl.hurry < 0.02 ? 0 : gl.hurry * Math.exp(-dt * HURRY.fade);
+    }
+    turn = glideBy(view, gl, "yaw", view.yaw + left, w, dt, cap) - wasYaw;
+    glideBy(view, gl, "pitch", g.pitch, w, dt, tip);
     glideBy(view, gl, "roll", g.roll, 8 * GLIDE.pace, dt);
     glideBy(view, gl, "fov", g.fov, 4 * GLIDE.pace, dt);
   } else {
@@ -1018,16 +1049,21 @@ export function updateView(view, s, ctx, dt) {
   if (ctx.glide) {
     if (cut || (aim && sky)) glideRest(view, gl, heldLift || 0);
     else if (aim) {
-      // An automatic turn, once softened, stays softened until the drawn
-      // look has caught up.
+      // An automatic turn, once softened, finishes softened unless the
+      // player moves the look meanwhile.
       const far = Math.abs(angleDiff(view.yaw, g.yaw)) + Math.abs(gl.aim.yaw) + Math.abs(g.pitch - view.pitch) + Math.abs(gl.aim.pitch);
-      gl.soft = !!ctx.softLook || (gl.soft && ctx.softLook !== false && far > 0.004);
+      // (The frame an automatic turn ends on still carries its last move.)
+      const taken = !gl.wasSoft && (Math.abs(ctx.look.yaw - gl.lookYaw) > 0.002 || Math.abs(ctx.look.pitch - gl.lookPitch) > 0.002);
+      gl.soft = !!ctx.softLook || (gl.soft && !taken && far > 0.004);
       glideAim(view, gl, "yaw", wasYaw, view.yaw + angleDiff(view.yaw, g.yaw), GLIDE.look, dt, GLIDE.most, gl.soft);
       glideAim(view, gl, "pitch", wasPitch, g.pitch, GLIDE.look, dt, GLIDE.most, gl.soft);
       glideAim(view, gl, "z", wasZ, g.z, GLIDE.high, dt, 0.15, !rising);
       followSet(gl.roll, view.roll);
       followSet(gl.lift, heldLift || 0);
     }
+    gl.wasSoft = !!ctx.softLook;
+    gl.lookYaw = ctx.look.yaw;
+    gl.lookPitch = ctx.look.pitch;
   }
   return view;
 }

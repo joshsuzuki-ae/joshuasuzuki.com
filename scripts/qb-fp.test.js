@@ -6868,3 +6868,83 @@ test("the quality scaler earns its way back up in play", async () => {
   g.tick(16.7, false);
   assert.equal(g.level, 0);
 });
+
+test("the mouse taking over a softened look drops the softening", async () => {
+  const v = await fp("view.js");
+  const { state } = await daily();
+  const { step } = await snapIt(state);
+  for (let i = 0; i < 60; i++) step(state);
+  const run = (takeover, keep = false) => {
+    const look = { yaw: 0, pitch: 0 };
+    const view = v.createView();
+    const ctx = { eye: [state.qb.x, state.qb.y, 1.8], qbX: 0, qbY: 0, look, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true, glide: true, lead: 0, softLook: true };
+    const off = [];
+    for (let i = 0; i < 60; i++) {
+      if (i) look.yaw = i < 20 || (takeover && i > 20) ? i * 0.03 : 19 * 0.03 + 0.003;
+      ctx.softLook = i < 20 || keep;
+      off.push(Math.abs(v.cameraOf(v.updateView(view, state, ctx, 1 / 60), 0, {}).yaw - view.yaw));
+    }
+    return off;
+  };
+  const taken = run(true);
+  const left = run(false);
+  assert.ok(taken[19] > 0.02, "softened before");
+  assert.ok(taken[35] < 0.001 && taken[59] < 0.001, "direct within a quarter second");
+  assert.deepEqual(left.slice(0, 24), run(false, true).slice(0, 24), "left alone, the turn finishes softly");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /viewCtx\.softLook = [^;]*"touch"\);/);
+});
+
+test("a short throw well outside the picture comes into view soon and without a kick", async () => {
+  const v = await fp("view.js");
+  const { state } = await daily();
+  const { command, step } = await snapIt(state);
+  for (let i = 0; i < 400 && state.phase === "live"; i++) {
+    if (i === 90) command(state, { type: "throw", id: state.reads[state.reads.length - 1].id });
+    step(state);
+  }
+  assert.equal(state.phase, "air");
+  const eye = [state.qb.x, state.qb.y, 1.8];
+  const to = Math.atan2(state.ball.target.y - eye[1], state.ball.target.x - eye[0]);
+  const aspect = 390 / 844;
+  const half = Math.atan(Math.tan((v.lensFor(66, aspect) * Math.PI) / 360) * aspect);
+  const thrown = { ...state, ball: { ...state.ball, T: 0.5 } };
+  const swing = (glide) => {
+    const view = v.createView();
+    const ctx = { eye, qbX: 0, qbY: 0, look: { yaw: to - 1.1 - Math.PI / 2, pitch: 0 }, mouseLook: true, ball: [state.ball.x, state.ball.y, state.ball.z], deadFor: 0, calm: true, aspect, glide, lead: 0, softLook: false };
+    v.updateView(view, { ...state, phase: "live" }, ctx, 1 / 60);
+    let seen = Infinity;
+    let kick = 0;
+    let was = 0;
+    for (let i = 1; i <= 60; i++) {
+      v.updateView(view, thrown, ctx, 1 / 60);
+      kick = Math.max(kick, Math.abs(view.yawRate - was));
+      was = view.yawRate;
+      if (seen === Infinity && Math.abs(v.angleDiff(view.yaw, to)) < half) seen = i / 60;
+    }
+    return { seen, kick };
+  };
+  const [plain, glide] = [swing(false), swing(true)];
+  assert.ok(glide.seen <= 0.16, `in view after ${glide.seen} s`);
+  assert.ok(glide.kick < plain.kick / 2, `kick ${glide.kick} against ${plain.kick}`);
+});
+
+test("on a 120 Hz screen the quality scaler keeps the top level while 60 fps holds", async () => {
+  const { createGovernor } = await fp("perf.js");
+  const run = (cost) => {
+    const g = createGovernor({ levels: 8 });
+    for (let i = 0; i < 240; i++) g.tick(8.33, false);
+    let owed = 0;
+    for (let t = 0; t < 30000; ) {
+      owed += Math.max(8.33, cost * (1 - 0.2 * g.level));
+      const n = Math.floor(owed / 8.33 + 1e-9);
+      owed -= n * 8.33;
+      t += n * 8.33;
+      g.tick(n * 8.33, t % 10000 < 6000);
+    }
+    return g.level;
+  };
+  assert.equal(run(13), 0);
+  assert.equal(run(16), 0);
+  assert.equal(run(24), 1, "below 50 fps it still steps down");
+});
