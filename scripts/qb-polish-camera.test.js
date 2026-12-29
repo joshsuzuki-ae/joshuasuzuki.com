@@ -10,6 +10,9 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import * as feel from "../qb/fp/js/camera/feel.js";
+import * as side from "../qb/fp/js/camera/sideline.js";
+import { createClearance } from "../qb/gfx/camera/clearance.js";
+import { chainSpots, CHAINS } from "../qb/js/gameday/sideline.js";
 
 const DT = 1 / 60;
 const DOWNFIELD = Math.PI / 2;
@@ -294,5 +297,162 @@ test("cut in before his eyes are known, the view takes them at once; a blocked c
     assert.ok(up.view.z > rest.view.z + 0.5);
   } finally {
     v.RISE.on = true;
+  }
+});
+
+test("the rise sets off with the throw, over his eyes, and clears his follow-through", () => {
+  const s = snap("2026-12-31", "reid");
+  const c = camera();
+  let early = 0, off = 0;
+  play(s, [c], {
+    after: 5,
+    each(st) {
+      if (st.phase !== "air") return;
+      off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
+      if (st.t - st.throwInfo.t < 0.25) early = Math.max(early, c.view.z - 1.8);
+    },
+  });
+  assert.ok(early > 0.1, `up ${early} yd a quarter second after the release`);
+  assert.ok(off < 1e-6, "the camera stays over his eyes");
+});
+
+test("the film camera pulls up at the whistle and draws back into a replay held on that moment", () => {
+  const k = feel.createTrack(0);
+  k.v = k.gv = 6;
+  const stop = feel.trackStop(k, -2, 0.9, 0.5);
+  let was = 0;
+  for (let i = 0; i < 80; i++) {
+    const x = feel.trackTo(k, stop, 0, 4.6, DT);
+    assert.ok(x >= was - 1e-6, "no turning back");
+    was = x;
+  }
+  assert.ok(Math.abs(was - stop) < 1e-6);
+
+  const s = snap("2026-12-31", "reid");
+  const c = camera("sky");
+  play(s, [c]);
+  assert.equal(s.phase, "dead");
+  const live = { ...c.view };
+  const pose = (v) => [v.x, v.y, v.z, v.pitch, v.fov];
+  const tape = (t, phase) => v.replayViewState(s, { t, phase });
+  const own = camera("sky", { polish: false, under: 0.2 });
+  v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
+  assert.ok(Math.abs(own.view.fov - live.fov) > 2, "the live camera had come in");
+
+  Object.assign(c.ctx, { taped: true, under: 0.2, deadFor: 0 });
+  c.view.snapped = true;
+  v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
+  pose(c.view).forEach((x, i) => assert.ok(Math.abs(x - pose(live)[i]) < 1e-9, "no jump on the first frame"));
+  const held = pose(c.view);
+  v.updateView(c.view, tape(s.t, "dead"), c.ctx, 0);
+  assert.deepEqual(pose(c.view), held, "a paused frame holds");
+  for (let i = 0; i < 120; i++) {
+    v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
+    v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
+  }
+  assert.deepEqual(pose(c.view), pose(own.view), "then the replay's own framing");
+
+  // A replay that opens at the snap cuts there.
+  const d = camera("sky");
+  const s2 = snap("2026-12-31", "reid");
+  play(s2, [d], { after: 20 });
+  Object.assign(d.ctx, { taped: true, under: 0.2, deadFor: 0 });
+  d.view.snapped = true;
+  const start = v.replayViewState(s2, { t: DT, phase: "live" });
+  v.updateView(d.view, start, d.ctx, DT);
+  own.view.snapped = true;
+  v.updateView(own.view, start, own.ctx, DT);
+  assert.deepEqual(pose(d.view), pose(own.view));
+});
+
+const BOARDS = [{ at: [26.67, 161.35, 42.73], w: 38, h: 19 }, { at: [26.67, 160, 38], w: 40, h: 20, facing: [0, -1, 0] }];
+const SIZES = [[1920, 1080], [1280, 720], [1366, 650], [390, 844], [844, 390]];
+
+test("the sideline view seats the far screen above the banner and over the field", () => {
+  for (const board of [...BOARDS, null]) {
+    for (const [w, h] of SIZES) {
+      for (const road of [false, true]) {
+        for (const los of [3, 30, 60, 95]) {
+          const world = board && { board, staging: { clear: null } };
+          const cam = side.createSidelineDrift().aim(v.sidelineCamera(road, los, {}, 10), {}, DT, { aspect: w / h, height: h, world });
+          const b = side.boardBox(cam, w / h, board || side.STANDARD_BOARD);
+          const at = `${w}x${h} from ${los}`;
+          assert.ok(finite(cam), at);
+          assert.ok(b.top > 0.09 && b.bottom < 0.42, `${at}: screen between ${b.top} and ${b.bottom}`);
+          assert.ok(b.left > 0.04 && b.right < 0.96, `${at}: whole screen across`);
+          assert.ok(side.seatOf(cam, w / h, 26.67, 110, 0).y < 0.85, `${at}: turf in view`);
+        }
+      }
+    }
+  }
+  // Where the standard stadium's own framing already does that, it stays.
+  const was = v.sidelineCamera(false, 40, {}, 10);
+  const is = side.createSidelineDrift().aim({ ...was }, {}, 0, { aspect: 16 / 9, height: 720 });
+  assert.deepEqual(is, was);
+});
+
+test("the sideline view drifts slowly, holds the screen nearly still and keeps clear", () => {
+  const board = BOARDS[1];
+  const spot = { ...v.sidelineCamera(false, 40, {}, 10), x: -1.4 };
+  const aspect = 16 / 9;
+  const run = (world, calm = false) => {
+    const d = side.createSidelineDrift();
+    const key = {};
+    let first = null, was = null, fast = 0, wander = 0, far = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      const cam = d.aim({ ...spot }, key, DT, { aspect, height: 720, now: i * DT, calm, world });
+      const b = side.boardBox(cam, aspect, board);
+      first ||= b;
+      wander = Math.max(wander, Math.abs(b.bottom - first.bottom), Math.abs(b.left - first.left) * aspect);
+      far = Math.max(far, Math.hypot(cam.x - spot.x, cam.y - spot.y));
+      if (was) fast = Math.max(fast, Math.hypot(cam.x - was.x, cam.y - was.y) / DT);
+      was = cam;
+    }
+    return { d, key, was, fast, wander, far };
+  };
+  const r = run({ board, staging: { clear: null } });
+  assert.ok(r.far > 2 && r.fast < 2, `drifts ${r.far} yd at up to ${r.fast} yd/s`);
+  assert.ok(r.wander < 0.03, `the screen wanders ${r.wander}`);
+  assert.equal(run({ board, staging: { clear: null } }, true).far, 0);
+  // Screens that flicker in motion are held still.
+  assert.equal(run({ board: BOARDS[0], staging: { clear: null } }).far, 0);
+  assert.ok(run({ board: BOARDS[0], staging: { clear: null }, parts: { stadium: { board: {} } } }).far > 2);
+  const blocked = createClearance([{ x: r.was.x, y: r.was.y, r: 0.5, h: 2 }]);
+  const around = run({ board, staging: { clear: blocked } });
+  assert.ok(Math.hypot(around.was.x - r.was.x, around.was.y - r.was.y) > 2, "goes another way round what stands there");
+  const boxed = createClearance(Array.from({ length: 12 }, (_, i) => ({ x: spot.x + 2 * Math.cos(i / 2), y: spot.y + 2 * Math.sin(i / 2), r: 0.5, h: 2 })));
+  assert.equal(run({ board, staging: { clear: boxed } }).far, 0);
+  // The next card from the same spot carries on; a later visit starts over.
+  const world = { board, staging: { clear: null } };
+  const t = r.d.time;
+  r.d.aim({ ...spot }, {}, DT, { aspect, height: 720, now: 40, world });
+  assert.ok(r.d.time > t);
+  r.d.aim({ ...spot }, {}, DT, { aspect, height: 720, now: 90, world });
+  assert.ok(r.d.time < 0.1);
+  const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /sidelineDrift\.frame\(cam, app\.sideline, dt, now, picture, reduceMotion\.matches, ser \|\| s\);\s*picture\.aim\(cam\);/);
+});
+
+test("the sideline drift keeps its distance from the chain crew", () => {
+  const reach = Math.atan(Math.tan((33 * Math.PI) / 180) * (21 / 9));
+  for (let los = 1; los <= 99; los += 2) {
+    for (const togo of [1, 10, 25]) {
+      const spot = { los, togo };
+      const at = chainSpots(spot);
+      for (const road of [false, true]) {
+        const d = side.createSidelineDrift();
+        const key = {};
+        const from = v.sidelineCamera(road, los, {}, togo);
+        let cam;
+        for (let i = 0; i < 90; i++) cam = d.aim({ ...from }, key, 0.1, { spot });
+        assert.ok(Math.hypot(cam.x - from.x, cam.y - from.y) > 1, `moves at ${los}`);
+        const crew = road ? [[at.x, at.back], [at.x, at.front], [at.boxX, at.box]] : [[-CHAINS.off, at.front], [-(CHAINS.off - CHAINS.nearer), at.box]];
+        for (const [x, y] of crew) {
+          const far = Math.hypot(x - cam.x, y - cam.y);
+          const seen = Math.abs(v.angleDiff(cam.yaw, Math.atan2(y - cam.y, x - cam.x))) < reach;
+          assert.ok(far > 3 && !(seen && far < 11), `los ${los}, ${togo} to go: a marker ${far.toFixed(1)} yd away`);
+        }
+      }
+    }
   }
 });
