@@ -1,0 +1,19 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: #eee; font: 14px/1.3 system-ui, sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.loading { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; }
+nav { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; max-width: calc(100vw - 16px); width: max-content; font-size: 13px; }
+nav div { display: flex; flex-wrap: wrap; justify-content: center; padding: 3px; border-radius: 9px; background: rgba(10, 12, 16, 0.72); }
+button { font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 6px 10px; background: none; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+button:disabled { opacity: 0.4; cursor: default; }
+button[aria-pressed="true"], button[aria-pressed="true"]:hover:not(:disabled) { background: #f2f2ee; color: #111; }
+nav.busy [data-look] { cursor: progress; }
+.chip { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px; background: rgba(10, 12, 16, 0.72); font-weight: 600; white-space: nowrap; pointer-events: none; }
+.chip.replay { box-shadow: inset 4px 0 #e5484d; }
+@media (max-width: 640px) { .chip { top: 34px; } button { padding: 6px 7px; } }
+[hidden] { display: none !important; }
+.note { position: fixed; right: 10px; top: 8px; margin: 0; font: 12px ui-monospace, monospace; text-shadow: 0 1px 2px #000; pointer-events: none; }
+details { position: fixed; left: 10px; top: 8px; max-width: 320px; font-size: 12px; text-shadow: 0 1px 2px #000; }
+details[open] { background: rgba(10, 12, 16, 0.8); padding: 8px; border-radius: 6px; }
+summary { cursor: pointer; opacity: 0.8; }
+a { color: inherit; }
