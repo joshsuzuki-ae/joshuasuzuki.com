@@ -22,6 +22,7 @@ export function makeClip(name, n, fps, loop, meta = {}) {
 }
 
 // Frame pair and fraction for time t.
+const TAU = Math.PI * 2;
 const CUR = { i: 0, j: 0, f: 0 };
 function locate(c, t) {
   let x = t * c.fps;
@@ -39,6 +40,9 @@ export function sampleTravel(c, t, out) {
 
 function mixFrame(out, o, A, a, Bf, b, f) {
   for (let k = 0; k < HEAD; k++) out[o + k] = A[a + k] + (Bf[b + k] - A[a + k]) * f;
+  let turnBy = (Bf[b + 3] - A[a + 3]) % TAU;
+  if (turnBy > Math.PI) turnBy -= TAU; else if (turnBy < -Math.PI) turnBy += TAU;
+  out[o + 3] = A[a + 3] + turnBy * f;
   for (let k = HEAD; k < STRIDE; k += 4) {
     const x0 = A[a + k], y0 = A[a + k + 1], z0 = A[a + k + 2], w0 = A[a + k + 3];
     const x1 = Bf[b + k], y1 = Bf[b + k + 1], z1 = Bf[b + k + 2], w1 = Bf[b + k + 3];
@@ -122,55 +126,4 @@ export function writePose(P, F, x, y, yaw, socket) {
   P.curl[0] = F[4]; P.curl[1] = F[5];
   P.planted[0] = F[6] > 0.5; P.planted[1] = F[7] > 0.5;
   return P;
-}
-
-// ---- Crossfade out of the pose a man arrived in. The entry pose is read
-// into a frame once; each bone then keeps turning the same way round for
-// the whole fade, so limbs near half a turn apart cannot flip.
-const mulq = (a, b) => { const o = [0, 0, 0, 1]; qmul(o, a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]); return o; };
-const invq = (q) => [-q[0], -q[1], -q[2], q[3]];
-
-export function entryOf(E) {
-  const F = makeFrame();
-  for (let k = 0; k < 3; k++) F[k] = E.p[1][k];
-  F[3] = E.yaw; F[4] = E.curl[0]; F[5] = E.curl[1]; F[HEAD + 3] = 1;
-  const r = [0, 0, 0];
-  rot(r, invq(E.q[B.hand_r]), (E.p[SOCK][0] - E.p[B.hand_r][0]) / E.k, (E.p[SOCK][1] - E.p[B.hand_r][1]) / E.k, (E.p[SOCK][2] - E.p[B.hand_r][2]) / E.k);
-  F.set(mulq(invq(UPRIGHT), E.q[1]), HEAD + 4);
-  for (let b = 2; b < NB; b++) F.set(mulq(invq(E.q[PARENT[b]]), E.q[b]), HEAD + b * 4);
-  return { F, way: F.slice(), sock: [...r, ...F.subarray(HEAD + SOCK * 4, HEAD + SOCK * 4 + 4)], cur: new Float32Array(7) };
-}
-
-// Writes the fade from entry `e`, carried by (dx, dy), into world frame
-// `F` placed at (x, y, yaw). `w` runs 0..1.
-export function fadeIn(P, G, e, dx, dy, F, x, y, yaw, w, socket) {
-  const co = Math.cos(yaw), si = Math.sin(yaw), A = e.F;
-  const px = x + co * F[0] - si * F[1], py = y + si * F[0] + co * F[1];
-  G[0] = A[0] + dx + (px - A[0] - dx) * w; G[1] = A[1] + dy + (py - A[1] - dy) * w; G[2] = A[2] + (F[2] - A[2]) * w;
-  G[3] = w < 0.5 ? A[3] : yaw + F[3];
-  G[4] = A[4] + (F[4] - A[4]) * w; G[5] = A[5] + (F[5] - A[5]) * w;
-  G[6] = w > 0.8 ? F[6] : 0; G[7] = w > 0.8 ? F[7] : 0;
-  G[HEAD] = G[HEAD + 1] = G[HEAD + 2] = 0; G[HEAD + 3] = 1;
-  qmul(tq, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2), UPRIGHT[0], UPRIGHT[1], UPRIGHT[2], UPRIGHT[3]);
-  const o1 = HEAD + 4;
-  qmul(tq, tq[0], tq[1], tq[2], tq[3], F[o1], F[o1 + 1], F[o1 + 2], F[o1 + 3]);
-  qmul(tq, -UPRIGHT[0], -UPRIGHT[1], -UPRIGHT[2], UPRIGHT[3], tq[0], tq[1], tq[2], tq[3]);
-  const W = e.way;
-  for (let o = HEAD + 4; o < STRIDE; o += 4) {
-    let x1, y1, z1, w1;
-    if (o === o1) { x1 = tq[0]; y1 = tq[1]; z1 = tq[2]; w1 = tq[3]; }
-    else if (socket && o === HEAD + SOCK * 4) { x1 = socket[3]; y1 = socket[4]; z1 = socket[5]; w1 = socket[6]; }
-    else { x1 = F[o]; y1 = F[o + 1]; z1 = F[o + 2]; w1 = F[o + 3]; }
-    if (W[o] * x1 + W[o + 1] * y1 + W[o + 2] * z1 + W[o + 3] * w1 < 0) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
-    W[o] = x1; W[o + 1] = y1; W[o + 2] = z1; W[o + 3] = w1;
-    const d = A[o] * x1 + A[o + 1] * y1 + A[o + 2] * z1 + A[o + 3] * w1;
-    let ka = 1 - w, kb = w;
-    if (d < 0.9995 && d > -0.9995) { const th = Math.acos(d), sn = Math.sin(th); ka = Math.sin((1 - w) * th) / sn; kb = Math.sin(w * th) / sn; }
-    const qx = A[o] * ka + x1 * kb, qy = A[o + 1] * ka + y1 * kb, qz = A[o + 2] * ka + z1 * kb, qw = A[o + 3] * ka + w1 * kb;
-    const s = 1 / (Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) || 1);
-    G[o] = qx * s; G[o + 1] = qy * s; G[o + 2] = qz * s; G[o + 3] = qw * s;
-  }
-  for (let k = 0; k < 3; k++) { const to = socket ? socket[k] : OFF[SOCK * 3 + k]; e.cur[k] = e.sock[k] + (to - e.sock[k]) * w; }
-  for (let k = 0; k < 4; k++) e.cur[3 + k] = G[HEAD + SOCK * 4 + k];
-  return writePose(P, G, 0, 0, 0, e.cur);
 }

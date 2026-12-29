@@ -27,7 +27,7 @@ export function penetration(ca, cb) {
 const gapTo = (p, caps, groups) => { let g = Infinity; for (const c of caps) if (groups.includes(c.group)) g = Math.min(g, -overlap({ a: p, b: p, r: 0.04 }, c).depth); return g; };
 
 export function measure(sc, frames) {
-  const S = { frames: 0, coreMax: 0, coreDeep: 0, limbMax: 0, limbDeep: 0, floorMax: 0, pops: 0, popMax: 0, jerk: 0, twist: 0, slide: 0, slideN: 0, touch: 0, hold: 0, drift: 0, driftMax: 0, ms: [], worst: "" };
+  const S = { frames: 0, coreMax: 0, coreDeep: 0, limbMax: 0, limbDeep: 0, floorMax: 0, pops: 0, popMax: 0, jerk: 0, twist: 0, slide: 0, slideN: 0, touch: 0, hold: 0, drift: 0, driftMax: 0, ms: [], worst: "", held: 0, heldCore: 0, heldLimb: 0 };
   let jn = 0, prev = [null, null], pv = [null, null], pw = [null, null];
   const ca = [], cb = [];
   for (const f of frames) {
@@ -64,6 +64,8 @@ export function measure(sc, frames) {
     S.coreMax = Math.max(S.coreMax, pen.core * CM); S.limbMax = Math.max(S.limbMax, pen.limb * CM);
     if (pen.core * CM > 5) S.coreDeep++;
     if (pen.limb * CM > 6) S.limbDeep++;
+    // The same, leaving out the handover from the running clips and the way out.
+    if (live && f.t >= 0.25) { S.held++; if (pen.core * CM > 5) S.heldCore++; if (pen.limb * CM > 6) S.heldLimb++; }
     for (const caps of [ca, cb]) for (const c of caps) if (!c.name.startsWith("foot")) S.floorMax = Math.max(S.floorMax, (c.r - Math.min(c.a[2], c.b[2])) * CM);
     // Hands on the other man during the hold.
     const holding = live && (sc.kind === "block" ? f.t > 0.4 : f.t > 0.3 && f.t < 0.9);
@@ -84,10 +86,11 @@ export function measure(sc, frames) {
   const sorted = [...S.ms].sort((a, b) => a - b);
   const n = Math.max(1, S.frames);
   return {
+    heldCore: S.heldCore / Math.max(1, S.held), heldLimb: S.heldLimb / Math.max(1, S.held),
     coreMax: S.coreMax, coreDeep: S.coreDeep / n, limbMax: S.limbMax, limbDeep: S.limbDeep / n, floor: S.floorMax,
     pops: (S.pops / n) * 60, twist: (S.twist / n) * 60, popMax: S.popMax, jerk: Math.sqrt(S.jerk / Math.max(1, jn)),
     slide: S.slideN ? (S.slide / S.slideN) * 60 : 0, touch: S.hold ? S.touch / S.hold : 0,
-    drift: S.drift / n, driftMax: S.driftMax, down: last ? last.poses[0].p[1][2] * CM : 0,
+    drift: S.drift / n, driftMax: S.driftMax, down: last ? last.poses[0].p[1][2] * CM : 0, downB: last ? last.poses[1].p[1][2] * CM : 0,
     msFirst: S.ms[0] || 0, ms: S.ms.reduce((a, b) => a + b, 0) / n, msP95: sorted[Math.floor(sorted.length * 0.95)] || 0,
     worst: S.worst, popWorst: S.popWorst || "",
   };

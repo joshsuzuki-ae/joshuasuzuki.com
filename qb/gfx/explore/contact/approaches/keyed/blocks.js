@@ -6,31 +6,29 @@ import { surf, c, g, w } from "./kit.js";
 const CYCLE = 0.6, N = 4, DUR = CYCLE * N;
 
 // Chopping steps of one man walking with velocity (vx, vy), in place.
-// `stance` per foot: [forward, out, phase]. Keys are laid out densely so
-// a planted foot moves at exactly the loop's speed.
+// `stance` per foot: [forward, out, phase]. While planted, the ball of
+// the foot moves at exactly the loop's speed.
 function cadence(x0, y0, dir, stance, vx, vy, { duty = 0.62, lift = 0.07, push = 25, turn = 12 } = {}) {
-  const L = CYCLE * duty;
+  const L = CYCLE * duty, air = CYCLE * (1 - duty), yaw = (turn * Math.PI) / 180, toe = 0.151, heel = 0.076;
   return stance.map(([f, o, ph], i) => {
-    const cx = x0 + dir * f, cy = y0 + dir * (i ? -o : o), keys = [];
-    const steps = 12;
-    for (let j = 0; j < N * steps; j++) {
-      const t = (j / steps) * CYCLE, u = (((t / CYCLE + ph) % 1) + 1) % 1;
-      let s, z, pitch;
-      if (u < duty) {
-        const q = u / duty;
-        s = L * (0.5 - q);
-        pitch = push * Math.max(0, (q - 0.55) / 0.45) ** 2 + 4;
-        z = 0.108 + 0.16 * Math.sin((pitch * Math.PI) / 180);
-      } else {
-        const q = (u - duty) / (1 - duty), e = q * q * (3 - 2 * q);
-        s = L * (e - 0.5) - ((CYCLE * (1 - duty)) * q * (1 - q) * (1 - 2 * q)) * 0.4;
-        const arc = Math.sin(Math.PI * q);
-        pitch = 4 + push * (1 - q) ** 2 + 14 * arc;
-        z = 0.108 + 0.16 * Math.sin((pitch * Math.PI) / 180) + lift * arc ** 1.5;
-      }
-      keys.push(w(t, cx + vx * s, cy + vy * s, z, { pitch, turn }));
-    }
-    return keys;
+    const out = dir * (i ? -1 : 1), cx = x0 + dir * f, cy = y0 + out * o;
+    return (t, k = 1.05) => {
+      const u = (((t / CYCLE + ph) % 1) + 1) % 1, q = u < duty ? u / duty : (u - duty) / (1 - duty);
+      let s = L * (0.5 - q), up = 0, pitch = 4 + push * Math.max(0, (q - 0.5) / 0.5) ** 2;
+      if (u >= duty) {
+        const e = q * q * (3 - 2 * q), arc = Math.sin(Math.PI * q);
+        s = L * (e - 0.5) - air * q * (1 - q) * (1 - 2 * q);
+        up = lift * arc ** 1.2 + (0.012 * (1 - q) ** 3);
+        pitch = 4 + push * (1 - e) + 12 * arc;
+      } else up = 0.012 * Math.max(0, (q - 0.85) / 0.15) ** 2;
+      // Pitching the foot carries the ankle forward and up over the toe.
+      const r = (pitch * Math.PI) / 180, co = Math.cos(r), si = Math.sin(r);
+      const fwd = (toe - (toe * co - heel * si)) * k, over = toe * si + heel * co - heel;
+      return {
+        at: [cx + vx * s + dir * fwd * Math.cos(yaw), cy + vy * s + out * fwd * Math.sin(yaw), (0.108 + over + up) * k],
+        pitch: r, turn: yaw, down: u < duty,
+      };
+    };
   });
 }
 

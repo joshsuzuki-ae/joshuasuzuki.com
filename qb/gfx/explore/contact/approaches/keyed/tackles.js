@@ -104,7 +104,7 @@ const front = {
 // his far side with the tackler draped across his waist.
 const side = {
   name: "side", kind: "tackle", builds: ["receiver", "receiver"], ball: "carry",
-  dur: 1.9, from: -88, align: 0.4, momentum: 6.5, close: 7, warp: 0.26, stretch: 0.12, reach: 0.8,
+  dur: 1.9, from: -88, align: 0.4, momentum: 6.5, close: 7, warp: 0.26, stretch: 0.1, reach: 0.7,
   travel: [[0, 0, 0, { vel: [4.5, 1.2] }], [0.2, 0.62, 0.28], [0.5, 1.05, 0.62], [0.9, 1.3, 0.9], [1.4, 1.38, 1.0]],
   bind: [[0, 0, 0], [0.1, 1, -0.01], [0.9, 1, 0], [1.4, 0.5, 0.02]],
   men: [
@@ -183,7 +183,7 @@ const side = {
 // the tackler slides off to one side.
 const chase = {
   name: "chase", kind: "tackle", builds: ["receiver", "receiver"], ball: "carry",
-  dur: 1.9, from: 158, align: 0.3, momentum: 7.5, close: 2, warp: 0.3, stretch: 0.1, reach: 0.7,
+  dur: 1.9, from: 158, align: 0.3, momentum: 7.5, close: 2, warp: 0.3, stretch: 0.08, reach: 0.55,
   travel: [[0, 0, 0, { vel: [6.5, 0] }], [0.2, 1.05, 0], [0.5, 1.95, -0.08], [0.9, 2.5, -0.15], [1.4, 2.65, -0.18]],
   bind: [[0, 0, 0], [0.14, 1, 0], [0.7, 1, 0.02], [1.0, 0, 0]],
   fit: { give: 0.15 },
@@ -250,7 +250,7 @@ const chase = {
 // hip and falls forward for the extra yard with the tackler hanging on.
 const drive = {
   name: "drive-through", kind: "tackle", builds: ["receiver", "receiver"], ball: "carry",
-  dur: 1.9, from: 45, align: 0.4, momentum: 4, close: 9, warp: 0.26, stretch: 0.12, reach: 0.8,
+  dur: 1.9, from: 45, align: 0.4, momentum: 4, close: 9, warp: 0.26, stretch: 0.1, reach: 0.7,
   bias: [0.25, -0.1, -1, 5.5], // cost = a + b * clamp(along, lo, hi)
   travel: axis(-25, [[0, 0, 0, { vel: [4, 1.5] }], [0.25, 0.7, 0.12], [0.6, 1.35, 0.12], [1.0, 1.72, 0.08], [1.5, 1.82, 0.06]]),
   bind: [[0, 0, 0.01], [0.1, 1, 0], [0.9, 1, 0.01], [1.4, 0.4, 0.02]],

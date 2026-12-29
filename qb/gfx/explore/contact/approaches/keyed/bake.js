@@ -27,7 +27,7 @@
 //   L1 L2 A1 A2  on the partner's left/right thigh or upper arm:
 //      fraction along it, then forward and left offsets in his frame
 //   B  the ball in the carrier's chest frame (opts.ax its long axis)
-import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, sat, smooth, qm, qi, qa, qrot, qn, slerp, qbetween, qbasis, reject, dist } from "../../math.js";
+import { add, sub, mul, madd, dot, cross, len, norm, mix, clamp, lerp, sat, smooth, qm, qi, qa, qrot, qn, slerp, qbetween, qbasis, reject, dist, wrap } from "../../math.js";
 import { Pose, B, BONES, NB, SIDES, BUILDS, upright, fwdOf, leftOf, upOf, handFrame, finish, solveLimb } from "../../rig.js";
 import { setTrunk, setLeg, ANKLE } from "../../poser.js";
 import { SHAPES, capsules, overlap } from "../../body.js";
@@ -153,7 +153,7 @@ function actor(A, def, build) {
   const pos = tr(A.pos), chest = tr(A.chest, [0, 0, 0]), head = tr(A.head, [0, 0, 0]);
   const raw = tr(A.rot), rot = (t) => { const v = raw(t); return bodyRot(v[0], v[1], v[2]); };
   const face = A.face ? tr(A.face) : (t) => { const v = raw(t); return [v[0] + v[2]]; };
-  const L = (k) => limbTrack(k, per);
+  const L = (k) => (typeof k === "function" ? k : limbTrack(k, per));
   return { A, P: new Pose(build), pos, rot, chest, head, face, shrug: tr(A.shrug, [0]), hands: A.hands.map(L), feet: A.feet.map(L) };
 }
 
@@ -217,6 +217,8 @@ export function bake(def, builds = def.builds, mirror = false) {
   }
   TRACK = WRIST = null;
   if (def.soften !== false || loop) soften(clip, loop);
+  // Keep facing continuous across half a turn.
+  for (const D of clip.man) for (let o = STRIDE + 3; o < D.length; o += STRIDE) D[o] = D[o - STRIDE] + wrap(D[o] - D[o - STRIDE]);
   clip.start = startOf(clip);
   if (!mirror) return clip;
   const out = mirrorClip(clip);
@@ -291,7 +293,16 @@ const chestMid = (P) => P.at(4, [0, 0.15, 0.05]);
 function legs(ctx, F, t, m) {
   const M = ctx.men[m], P = M.P;
   for (const S of SIDES) {
-    const K = M.feet[S.i], g = seg(K, t);
+    const K = M.feet[S.i];
+    if (typeof K === "function") {
+      // A generated gait: exact ankle path for feet that must not slip.
+      const st = K(t, P.k), pole = norm(qrot(P.q[1], gl(1, 0.25 * S.sg, 0)));
+      F.L[m][S.i] = { at: st.at, pole, planted: true };
+      setLeg(P, S, { at: st.at, pole, soft: 0.015, q: qm(upright(M.face0 + st.turn * S.sg), qa(X, st.pitch)), pitch: st.pitch, flat: true, limit: 1.3 });
+      P.planted[S.i] = st.down;
+      continue;
+    }
+    const g = seg(K, t);
     let at = along(K, g, (k) => keyAt(ctx, m, S.i, k).p).slice();
     const lift = K[g.j].o.arc;
     if (lift && g.i !== g.j) at[2] += lift * P.k * (0.5 - 0.5 * Math.cos(2 * Math.PI * g.u));

@@ -34,3 +34,10 @@ export function getClip(name, builds, mirror = false) {
 export function preload(kind, builds) {
   for (const d of CATALOG) if (!kind || d.kind === kind) for (const m of [false, true]) getClip(d.name, builds || d.builds, m);
 }
+
+// What a typical snap needs first: every authored clip and linemen
+// blocking smaller men.
+export function warmUp() {
+  preload();
+  preload("block", ["lineman", "receiver"]);
+}
