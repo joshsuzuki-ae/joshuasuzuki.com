@@ -72,7 +72,7 @@ export async function loadAssets(aniso = 8) {
   const fontReady = font
     ? font.load().then((f) => document.fonts.add(f), () => null)
     : null;
-  const [sky, grass, worn, canopy, macro, field, concrete, crowd, surfaces, stadiumAo] = await Promise.all([
+  const [sky, grass, worn, canopy, macro, field, concrete, surfaces, stadiumAo] = await Promise.all([
     load("sky.jpg"),
     load("grass-color.jpg", { srgb: true, repeat: true, aniso }),
     load("grass-worn.jpg", { srgb: true, repeat: true, aniso }),
@@ -80,7 +80,6 @@ export async function loadAssets(aniso = 8) {
     load("turf-macro.jpg", { repeat: true, aniso }),
     load("turf-field.jpg"),
     load("concrete.jpg", { repeat: true, aniso: 4 }),
-    load("crowd.webp", { aniso: 2 }),
     load("surfaces.jpg").then(layers),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     fontReady,
@@ -90,6 +89,5 @@ export async function loadAssets(aniso = 8) {
   // (Mip levels would draw a seam where the sky wraps.)
   sky.minFilter = THREE.LinearFilter;
   sky.generateMipmaps = false;
-  crowd.flipY = false;
-  return { sky, grass, worn, canopy, macro, field, concrete, crowd, surfaces, stadiumAo, noise: noiseTexture() };
+  return { sky, grass, worn, canopy, macro, field, concrete, surfaces, stadiumAo, noise: noiseTexture() };
 }
