@@ -271,6 +271,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   const fin = smooth(0, 0.12, s);
   set(Lh.at, mix(mix(H1.wrist, R0.hands[0].at, 0.8), spot(K, REST.l.at), fin));
   if (back > 0) {
+    set(Lh.fwd, mixDir(Lh.fwd, REST.l.fwd, back)); set(Lh.palm, mixDir(Lh.palm, REST.l.palm, back));
+    Lh.curl = lerp(Lh.curl, 0.3, back);
     set(H.at, mix(H.at, spot(K, REST.r.at), back));
     set(H.fwd, mixDir(H.fwd, REST.r.fwd, back)); set(H.palm, mixDir(H.palm, REST.r.palm, back));
     set(H.pole, mixDir(H.pole, REST.pole[1], back));
