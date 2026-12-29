@@ -22,6 +22,10 @@ const HUD = [".topbar", ".scorebug", ".clockbug", ".radio", ".lower-third", ".ta
 //   render(camera)             draws it
 //   stats(w, h, dpr)           the figures for the readout
 //   shake                      false to leave the camera still on a hit
+//   layout(state)              optional: a key that changes with the layout
+//                              over the stage, to measure it at once
+// update() may also return a `view` of its own; on a view that is not
+// the game's (a replay it runs) the labels follow it and the banner rests.
 export function createHost(stage, opts, makeBackend) {
   const host = document.createElement("div");
   host.className = "gameday-view";
@@ -50,6 +54,8 @@ export function createHost(stage, opts, makeBackend) {
   let lastNow = 0;
   let insets = { top: 0, bottom: 0, left: 0, right: 0 };
   let insetsAt = -1;
+  let layoutOf = null;
+  let layoutPlay = null;
 
   // How much of the stage the graphics cover on each edge, in CSS pixels, so
   // the camera keeps the play clear of them. Measured a few times a second.
@@ -178,6 +184,15 @@ export function createHost(stage, opts, makeBackend) {
     cameraGoal(cam, state, aspect, replay, o = {}) {
       const w = W || stage.clientWidth || 1280;
       const h = H || stage.clientHeight || 720;
+      if (backend.layout) {
+        const key = `${backend.layout(state)}|${!!o.huddle}|${!!replay}|${w}x${h}`;
+        if (key !== layoutOf || state.offense !== layoutPlay) {
+          layoutOf = key;
+          layoutPlay = state.offense;
+          insetsAt = -Infinity;
+          measure(lastNow);
+        }
+      }
       const pad = { top: 20, bottom: 22, left: 30, right: 30 };
       const safe = o.safe || {
         left: (insets.left + pad.left) / w,
@@ -233,14 +248,14 @@ export function createHost(stage, opts, makeBackend) {
       const scale = cam.mode === "all22" ? 1 : figScale(w / h, w);
       // view.lead: seconds since the simulation's last step, so the players
       // and the ball move on frames that fall between steps.
-      const { info } = backend.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
+      const { info, view: own } = backend.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
       lastInfo = info;
       backend.render(camera);
-      placeBanner(state, info, dt);
+      if (!own) placeBanner(state, info, dt);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600, insetRight: insets.right });
+      drawOverlay({ g, W: w, H: h, state, view: own || view, now, project, info, small: w < 600, insetRight: insets.right });
     },
     // What each player was drawn doing on the last frame (the pose's kind),
     // for tests and tools.

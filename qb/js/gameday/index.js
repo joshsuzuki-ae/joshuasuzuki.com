@@ -1,6 +1,8 @@
 import { createScene, RUNGS } from "./scene.js";
 import { cameraGoal as rigGoal, easePose } from "./rigs.js";
 import { createHost } from "./host.js";
+import { createGate, gfxAsked, gfxFlag } from "./gfx-gate.js";
+import { createGfxSwitch, createVeil } from "./gfx-switch.js";
 
 // Gameday: the 3D look. One instance owns a WebGL canvas and a flat canvas
 // for labels, stacked over the game's own canvas (which keeps taking the
@@ -11,7 +13,19 @@ import { createHost } from "./host.js";
 // opts.strict: refuse a software-only WebGL (used when the look is automatic).
 // opts.hud: another page's selectors for the graphics over its stage.
 // opts.onLost: called if the browser takes the WebGL context away.
+// opts.gfx: from a game that can use the new renderer (gfxPage in main.js).
 export function createGameday(stage, opts = {}) {
+  const flag = opts.gfx ? gfxFlag() : null;
+  if (gfxAsked(flag)) {
+    gate ||= createGate({ flag, load: () => import("../../gfx/qb1/index.js") });
+    return createGfxSwitch({ gate, page: opts.gfx, onLost: opts.onLost, veil: createVeil(stage), current: (more) => createToday(stage, { ...opts, ...more }), options: { stage, hud: opts.hud, screen: opts.screen } });
+  }
+  return createToday(stage, opts);
+}
+// One for the visit: a failure keeps today's renderer until the page reloads.
+let gate = null;
+
+function createToday(stage, opts) {
   return createHost(stage, opts, (canvas) => createBackend(canvas, opts));
 }
 

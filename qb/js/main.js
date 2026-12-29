@@ -7,7 +7,7 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, pacedGap, CREDITS } from "./look.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, pacedGap, lookHolds, lookReplay, CREDITS } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -85,7 +85,25 @@ const STORE = "qb-game:v1";
 // are dropped from older saves.
 const RETIRED_PREFS = ["diff", "fastClock"];
 const prefs = loadPrefs();
-initLook({ stage, canvas, prefs, savePrefs });
+// What the new renderer is told under ?gfx=new (gfx/qb1/backend.js).
+const gfxPage = {
+  covered: () => !overlay.hidden,
+  paused: () => !!app.state && !app.sitPreview && app.paused,
+  live: (s) => !!s && !app.sitPreview && !!app.state && s.byId === app.state.byId,
+  lead: (s) => (s === app.state ? flow.lead : 0),
+  veiled: () => prefs.vision !== false && !!app.state && !app.sitPreview,
+  onTape: () => !!app.replay,
+  frames: (s) => (s === app.state ? app.frames : null),
+  layout: () => gameEl.className,
+  framing: () => {
+    const safe = tvSafe();
+    return safe ? { huddle: false, safe, holdBottom: true } : {};
+  },
+  changed: () => refreshAll(),
+  hold: (on) => (actions.inert = panel.inert = on),
+  show: (shown) => showFilm(shown),
+};
+initLook({ stage, canvas, prefs, savePrefs, gfx: gfxPage });
 const tendencies = createTendencies();
 
 const app = {
@@ -555,11 +573,12 @@ function refreshLayout() {
   const holdPanel = sitMode && (app.game.recap || app.game.specialResult || pendingTryChoice || (ser && ser.over));
   const live = !holdPanel && s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
   const was = gameEl.className;
-  gameEl.classList.toggle("broadcast", !!live || !!app.replay);
+  const taped = !!app.replay || !!film;
+  gameEl.classList.toggle("broadcast", !!live || taped);
   gameEl.classList.toggle("is-situation", sitMode);
-  gameEl.classList.toggle("is-tape", !!app.replay);
+  gameEl.classList.toggle("is-tape", taped);
   gameEl.classList.toggle("is-huddle", !live && !!s && s.phase === "presnap");
-  gameEl.classList.toggle("is-result", !live && !app.replay && !!s && s.phase === "dead");
+  gameEl.classList.toggle("is-result", !live && !taped && !!s && s.phase === "dead");
   if (gameEl.className !== was) syncStageSize();
   measureStack();
 }
@@ -573,7 +592,7 @@ function phaseKey() {
   const sitKey = isSituation()
     ? `:${app.game.recap ? "r" : ""}${app.game.specialResult ? "s" : ""}${app.game.pendingTwoPt ? "2" : ""}${ser && ser.pendingTry && !app.game.pendingTwoPt ? "t" : ""}${ser && ser.over ? "o" : ""}`
     : "";
-  return `${s.setup.seed}:${p}:${app.huddle}:${stage}${sitKey}${app.replay ? ":tape" : ""}`;
+  return `${s.setup.seed}:${p}:${app.huddle}:${stage}${sitKey}${app.replay ? ":tape" : ""}${film ? ":film" : ""}`;
 }
 
 const enterTimers = new WeakMap();
@@ -654,6 +673,11 @@ function refreshActions(changed) {
   if (!s) return;
   const out = [];
   const g = app.game;
+  if (film) {
+    clear(actions).append(btn("Skip replay", ["Space"], () => lookReplay.stop()));
+    animateIn(actions, changed);
+    return;
+  }
   if (isSituation()) {
     const info = sitCtrl.availableActions();
     if (info && (info.recap || info.pendingTry || (info.series && info.series.over))) {
@@ -706,7 +730,10 @@ function refreshActions(changed) {
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
   } else if (s.phase === "dead") {
     if (isSituation()) {
-      if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
+      if (g.over) {
+        out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
+        if (app.lastEntry && filmOffered()) out.push(filmButton());
+      }
       else {
         const info = sitCtrl.availableActions();
         const nr = info && info.nextRunoff;
@@ -739,7 +766,7 @@ function refreshActions(changed) {
 // running tape's own place and holds (app.replay).
 let tape = null;
 function tapeButtons() {
-  if (!app.replay || !tape) return [btn("Teach tape", ["R"], () => startReplay(), "ghost")];
+  if (!app.replay || !tape) return [btn("Teach tape", ["R"], () => startReplay(), "ghost"), ...(filmOffered() ? [filmButton()] : [])];
   return [btn(tape.held ? "Play" : "Pause", ["P"], () => holdTape()), btn("Next moment", ["→"], () => nextMoment()), btn("Stop tape", ["R"], () => flow.stopReplay())];
 }
 const toggleTape = () => (app.replay ? flow.stopReplay() : startReplay());
@@ -801,6 +828,43 @@ function tickTape(dtReal, now) {
     flow.tick(dtReal, now);
   }
   if (tape && app.replay) tape.fill.style.transform = `scaleX(${Math.min(1, app.replay.i / app.frames.length).toFixed(3)})`;
+}
+
+// ---------------------------------------------------------------- instant replay
+
+// The directed replay the new renderer offers after a big play. While it
+// runs the field is laid out as for the teach tape.
+let film = null;
+const filmOffered = () => !!app.state && !app.replay && !app.runFilm && lookReplay.offered(app.state);
+const filmButton = () => btn("Replay", ["I"], () => lookReplay.start(app.state), "ghost");
+function showFilm(shown) {
+  if (shown && !film) {
+    const words = h("b", { text: "Replay" });
+    film = { s: app.state, lower: !lowerThird.hidden, words, fill: h("i", { class: "tape-fill" }) };
+    closeMenu();
+    hudCenter.hidden = true;
+    lowerThird.hidden = true;
+    clear(tapeCaption).append(h("div", { class: "tape-words" }, words), h("div", { class: "tape-line", "aria-hidden": "true" }, film.fill));
+    tapeCaption.style.width = "min(320px, calc(100% - 16px))";
+    tapeCaption.hidden = false;
+    keyNav = false;
+    refreshAll();
+    flushUI();
+  } else if (!shown && film) {
+    const was = film;
+    film = null;
+    tapeCaption.style.width = "";
+    if (!app.replay) {
+      tapeCaption.hidden = true;
+      if (was.lower && was.s === app.state) lowerThird.hidden = false;
+    }
+    refreshAll();
+    flushUI();
+  }
+  if (!film) return;
+  const label = shown.label ? `Replay · ${shown.label}` : "Replay";
+  if (film.words.textContent !== label) film.words.textContent = label;
+  film.fill.style.transform = `scaleX(${shown.share.toFixed(3)})`;
 }
 
 // Rarely-needed line tools live behind "More".
@@ -953,7 +1017,7 @@ function refreshStrip() {
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
     else if (coaching() && s.reads.length && !s.noPass && s.ball.state === "held") text = touch ? "Tap a receiver, or his button, to throw." : "Press a receiver's number, or click him, to throw.";
-  } else if (s.phase === "dead" && !app.replay) {
+  } else if (s.phase === "dead" && !app.replay && !film) {
     if (sitInfo) {
       if (sitInfo.nextRunoff && sitInfo.nextRunoff.expires && sitInfo.timeout) {
         text = touch ? "The clock runs out before the next snap: call timeout!" : "Clock runs out before the next snap — press O for timeout!";
@@ -994,6 +1058,7 @@ function refreshKeyline() {
   } else if (!between && s.phase === "dead" && app.replay) {
     k(["Esc"], "stop tape");
   }
+  if (film) items.length = 0;
   clear(keyline).append(...items);
 }
 
@@ -1151,7 +1216,7 @@ canvas.addEventListener("pointermove", (ev) => {
 // at the line, his hot-route menu.
 canvas.addEventListener("pointerdown", (ev) => {
   const s = app.state;
-  if (!s || app.paused || ev.button > 0) return;
+  if (!s || app.paused || ev.button > 0 || lookHolds()) return;
   closeMenu();
   if (s.phase === "live") {
     const r = playerAt(ev, (p) => p.side === "O" && p.routeKey !== "block" && p.status !== "blocking" && (p.readNum || p === checkdownBack(s)));
@@ -1232,6 +1297,7 @@ function goBack() {
     return;
   }
   if (app.menu) closeMenu();
+  else if (film) lookReplay.stop();
   else if (app.replay) flow.stopReplay();
   else showMenu();
 }
@@ -1278,6 +1344,12 @@ window.addEventListener("keydown", (ev) => {
   if (tag === "INPUT" || tag === "SELECT") return;
   const s = app.state;
   if (!s) return idleKey(ev);
+  if ((film || lookHolds()) && !["Slash", "Escape", "Tab"].includes(code) && ev.key !== "?") {
+    if (code === "Enter" && ev.target.closest && ev.target.closest(".topbar button, .topbar a")) return;
+    ev.preventDefault();
+    if (film && !ev.repeat && ["Space", "Enter", "KeyI"].includes(code)) lookReplay.stop();
+    return;
+  }
   if ((code === "Tab" || code.startsWith("Arrow")) && !app.replay) keyNav = true;
   if (code === "Space") {
     if (keyNav && ev.target.closest && ev.target.closest("button, summary, a")) return;
@@ -1383,6 +1455,7 @@ window.addEventListener("keydown", (ev) => {
   }
   if (s.phase === "dead") {
     if (code === "KeyR") return toggleTape();
+    if (code === "KeyI" && app.lastEntry && filmOffered()) return lookReplay.start(s);
     if (app.replay && code === "KeyP") return holdTape();
     if (app.replay && code === "ArrowRight") return nextMoment();
     const g = app.game;
@@ -2253,7 +2326,7 @@ function frame(now) {
   const activeTheme = app.sitTheme || app.theme;
   if (s && s === app.state && app.paused) heldMs += paced;
   const pictureNow = (now - paceOwed - heldMs) / 1000;
-  if (s && s === app.state && !app.paused) {
+  if (s && s === app.state && !app.paused && !lookHolds()) {
     if (app.replay && tape) tickTape(dtReal, now);
     else flow.tick(dtReal, now);
     if (s.phase === "presnap" && flow.keyPending()) {
