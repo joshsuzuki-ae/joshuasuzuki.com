@@ -98,11 +98,19 @@ test("relit looks draw their own sky and free it with the build", async () => {
   assert.equal(bare.look.hook.uniforms.uWxSky.value.w, 0);
 });
 
-test("wind-driven cloud stays out of the captured light", async () => {
+test("wind-driven cloud lies over the base sky and stays out of the captured light", async () => {
   const b = await build("day-wind");
-  const seen = b.light.sky.material.uniforms.uWxProbe;
-  assert.equal(seen.value, 0);
-  assert.equal(b.look.hook.uniforms.uWxProbe.value, 1);
+  // The base look keeps its own sky program and finish.
+  assert.equal(b.look.skyGlsl, undefined);
+  const clouds = b.find("wind clouds");
+  assert.ok(clouds && b.extra.hide.includes(clouds));
+  assert.ok(clouds.renderOrder > 100 && !clouds.material.transparent);
+  balanced(clouds.material.fragmentShader);
+  const dusk = await build("dusk-wind");
+  assert.equal(dusk.find("wind clouds").material.fragmentShader, clouds.material.fragmentShader);
+  const night = await build("night");
+  assert.equal(night.light.sky.material.uniforms.uWxProbe.value, 0);
+  assert.equal(night.look.hook.uniforms.uWxProbe.value, 1);
 });
 
 test("a windy day composes with the look beneath it", async () => {
@@ -120,7 +128,8 @@ test("a windy day composes with the look beneath it", async () => {
   const b = await build("day-wind", { base, loaded });
   assert.equal(b.look.sun, 5);
   assert.ok(b.look.hook.uniforms.uBase);
-  assert.ok(b.look.skyPars.startsWith("float baseSky;") && b.look.skyGlsl.startsWith("c *= 0.9;"));
+  assert.equal(b.look.skyPars, "float baseSky;");
+  assert.equal(b.look.skyGlsl, "c *= 0.9;");
   assert.equal(b.look.hook.shade({ tag: "x" }, {}).seen, true);
   b.look.hook.edit({ vertexShader: "", fragmentShader: "" }, "x", {});
   b.extra.quality(1, {});

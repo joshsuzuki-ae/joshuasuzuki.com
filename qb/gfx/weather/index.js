@@ -7,7 +7,7 @@ import * as lighting from "../render/lighting.js";
 import { shadowTarget } from "../render/lighting-shadows.js";
 import { BANKS, weatherFor, fieldsFor } from "./looks.js";
 import { wrap, swap, num } from "./glsl.js";
-import { skyFields, windSky, loadClouds, flatSky, createSkyDrift } from "./sky.js";
+import { skyFields, createWindClouds, loadClouds, flatSky, createSkyDrift } from "./sky.js";
 import { withAirIf } from "./air.js";
 import { turfMaterial } from "./turf.js";
 import { specFor, rigFor, dirOf } from "./spec.js";
@@ -141,12 +141,12 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
 
     uniforms.tWxN.value = parts.assets.noise;
     // The dome seen on screen leaves out the probe's extra light.
-    const seen = (light.sky.material.uniforms.uWxProbe = { value: 0 });
+    if (L.relit) light.sky.material.uniforms.uWxProbe = { value: 0 };
     const drift = createSkyDrift(uniforms, L.skyLook.drift ?? 1);
-    if (!L.relit && light.capture) {
-      // Wind-driven cloud stays out of the captured daylight.
-      const capture = light.capture;
-      light.capture = async (...a) => { seen.value = 1; try { return await capture(...a); } finally { seen.value = 0; } };
+    if (!L.relit) {
+      const over = createWindClouds(L, { ...base, ...light.look }, uniforms, light.U && light.U.uSunDir);
+      over.renderOrder = (light.sky.renderOrder ?? 100) + 1;
+      addTo(over); free(over);
     }
     if (L.relit) {
       // Nothing casts the stadium's shadow here. Its map is never drawn,
@@ -237,6 +237,6 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
       dispose() { for (const o of owned) o.dispose(); if (first.dispose) first.dispose(); },
     };
   }
-  if (!L.relit) return { hook, build, weather: W, ...windSky(L, base) };
+  if (!L.relit) return { hook, build, weather: W };
   return rigged ? { hook, build, weather: W, rig: rigFor(L, W) } : { hook, build, weather: W };
 }
