@@ -185,7 +185,8 @@ export function postProcess(body, a, src, dt, opt) {
         if (F.on) {
           ex = (F.wx - a.x) / sc; ez = (F.wy - a.y) / sc;
           const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z, err = Math.hypot(mx, mz);
-          const kk = err > 0.6 ? 0.6 / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
+          // A clip switch can leave an offset past the cap; it is worked off, never cut short in one frame.
+          const cap = Math.max(0.6, Math.hypot(o[0], o[2])), kk = err > cap ? cap / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
           // A moving body carries a larger offset through to the next swing.
           const mv = smooth(0.3, 1.5, a.speed);
           const far = (reach > 0.6 + 0.1 * mv + 0.02 * Math.min(8, a.speed) && err > 0.12) || err > 0.26 + 0.12 * mv + 0.012 * a.speed;

@@ -37,7 +37,7 @@ const play = (builds) => {
           out.handBelowShoulder += z(B.upperarm_l) - z(B.hand_l);
           if (P(m.fk, 1)[1] < 0.6) out.crouchedRunners++;
         }
-        if (m.grip.on === 1 && m.intent.ball.held) { const o = d.info.get(m.id); out.heldFrames++; out.maxBallFromPalmInBallLengths = Math.max(out.maxBallFromPalm, len(sub(o.ball, o.hands[1])) / o.ballSize); }
+        if (m.grip.on === 1 && m.intent.ball.held) { const o = d.info.get(m.id); out.heldFrames++; out.maxBallFromPalmInBallLengths = Math.max(out.maxBallFromPalmInBallLengths, len(sub(o.ball, o.hands[1])) / o.ballSize); }
       }
     }
   }
