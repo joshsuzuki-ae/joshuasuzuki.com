@@ -457,7 +457,9 @@
 }
 
 .fp .fp-stage.sideline.sb-placed > .banner .big {
+  /* Set aside what the HUD's own placement left on it. */
   --hud-bx: 0px;
+  --hud-bw: auto;
   max-width: 100%;
   text-align: center;
   text-wrap: balance;
