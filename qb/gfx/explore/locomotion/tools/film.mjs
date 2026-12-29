@@ -69,7 +69,7 @@ for (const spec of events.split(",")) {
   const dist = dist0, hi = kind === "cut" || kind === "curve" ? 2.6 : 1.7;
   idx.forEach((i, n) => {
     if (n % every) return;
-    if (group) { const lx = D.snap.setup.ballX, ly = D.snap.setup.los, dr = D.snap.setup.dir || 1; cams.push([lx - 3, ly - dr * 19 + n * 0.03 * dr, 11, lx, ly + dr * 3 + n * 0.04 * dr, 0, 46, 30]); }
+    if (group) { const lx = D.snap.setup.ballX, ly = D.snap.setup.los, dr = D.snap.setup.dir || 1; cams.push([lx + 8 + n * 0.03, ly - dr * 13 + n * 0.04 * dr, 7.5, lx + 4 + n * 0.03, ly + dr * 2 + n * 0.04 * dr, 0.5, 44, 24]); }
     else cams.push([cx[n] + Math.cos(view) * dist, cy[n] + Math.sin(view) * dist, hi, cx[n] * 0.6 + P(i, 0) * 0.4, cy[n] * 0.6 + P(i, 1) * 0.4, 1.0, 30, 5]);
     cap.push(`${title ? title + "  ·  " : ""}${Math.hypot(P(i, 2), P(i, 3)).toFixed(1)} yd/s`);
     T.forEach((t, s) => { frames[s].push(t.map((f) => f(i))); note[s].push(t[0](i).note); });
