@@ -39,8 +39,12 @@ function runAfter(s, all) {
   return { D, fallers };
 }
 
+// Seconds past the whistle a shot keeps on a recorded fall.
+const fallHold = (fall) => clamp(fall.still + 0.3, 1.3, 1.6);
+
 // `aftermath`: carry players on past the last frame as the picture draws them.
-export function readTape(s, frames, { aftermath = false } = {}) {
+// `fall`: where the men brought down are really drawn. See createReplay().
+export function readTape(s, frames, { aftermath = false, fall = null } = {}) {
   const all = [...s.offense, ...s.defense], n = all.length, o = n * SLOTS;
   const idx = new Map(all.map((p, i) => [p.id, i]));
   const last = frames.length - 1;
@@ -48,9 +52,12 @@ export function readTape(s, frames, { aftermath = false } = {}) {
   const at = (t) => clamp(t * HZ - 1, 0, last);
   const phase = (t) => TAPE_PHASES[frames[Math.floor(at(t))][o + 4]] || "live";
   const past = aftermath ? drift(s, all, frames[last]) : null;
+  const fell = past && fall ? fall.ids.filter((id) => idx.has(id)) : [];
   const P = (id, t) => {
     const late = t - (last + 1) / HZ;
     if (past && late > 0) {
+      const r = fell.length ? fall.at(id, late) : null;
+      if (r) return { id, x: r.x, y: r.y, f: frames[last][idx.get(id) * SLOTS + 2], vx: 0, vy: 0, down: r.down ? 1 : 0, body: r.pts };
       const j = idx.get(id), c = j * SLOTS, f = frames[last], g = Math.min(AFTER_N - 1e-6, late * AFTER_HZ), i = Math.floor(g), k = g - i;
       const a = (i * n + j) * 2, b = a + n * 2, D = past.D;
       return { id, x: f[c] + lerp(D[a], D[b], k), y: f[c + 1] + lerp(D[a + 1], D[b + 1], k), f: f[c + 2], vx: 0, vy: 0, down: past.fallers.has(id) && late > 0.4 ? 1 : f[c + 5] };
@@ -71,7 +78,7 @@ export function readTape(s, frames, { aftermath = false } = {}) {
     return { x: A[o] + (C[o] - A[o]) * live, y: A[o + 1] + (C[o + 1] - A[o + 1]) * live, z: A[o + 2] + (C[o + 2] - A[o + 2]) * live, air: A[o + 3] === 1 };
   };
   const everyone = (t) => all.map((p) => P(p.id, t));
-  return { s, all, idx, n, last, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames };
+  return { s, all, idx, n, last, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames, fell, hold: fell.length ? fallHold(fall) : 0 };
 }
 
 // What happened and when.
@@ -386,13 +393,25 @@ function rate(j, beat, kind, prev, opt) {
 
 // -------------------------------------------------------------- the edit
 
+// Keeps a falling or fallen body in the picture, head to feet.
+function lying(pts, p, pad = 0.45) {
+  for (const [x, y, z] of p.body) pts.push([x, y, 0], [x, y, z + 0.3], [x + pad, y, z], [x - pad, y, z], [x, y + pad, z], [x, y - pad, z]);
+}
 function edits(tape, A, style) {
-  const { P } = tape;
-  const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); pts.push([p.x, p.y, 0], [p.x, p.y, BODY], [p.x + pad, p.y, 1], [p.x - pad, p.y, 1], [p.x, p.y + pad, 1], [p.x, p.y - pad, 1]); return p; };
+  const { P, fell } = tape, late = (t) => t - tape.len;
+  const holds = (id) => fell.includes(id);
+  const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); if (p.body) { lying(pts, p, Math.max(0.45, pad - 0.25)); return p; } pts.push([p.x, p.y, 0], [p.x, p.y, BODY], [p.x + pad, p.y, 1], [p.x - pad, p.y, 1], [p.x, p.y + pad, 1], [p.x, p.y - pad, 1]); return p; };
   const one = (id, other, reach = 4, ballIn = 0, from = null) => (t, ball) => {
     const pts = [], p = body(pts, id, t);
     const c = [p.x, p.y, 1.15];
-    if (other) { const q = P(other, t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < reach * 1.6) { const k = 1 - smooth((d - reach) / (reach * 0.6)); pts.push([lerp(p.x, q.x, k), lerp(p.y, q.y, k), 1.9], [lerp(p.x, q.x, k), lerp(p.y, q.y, k), 0.1]); } }
+    if (p.body) {
+      // Follow the pair down, aiming between them.
+      let x = 0, y = 0;
+      for (const m of fell) { const q = m === id ? p : body(pts, m, t); x += q.x / fell.length; y += q.y / fell.length; }
+      const k = smooth(late(t) / 0.8);
+      c[0] = lerp(p.x, x, k); c[1] = lerp(p.y, y, k); c[2] = lerp(1.15, 0.6, k);
+    }
+    if (other && !(p.body && holds(other))) { const q = P(other, t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < reach * 1.6) { const k = 1 - smooth((d - reach) / (reach * 0.6)); pts.push([lerp(p.x, q.x, k), lerp(p.y, q.y, k), 1.9], [lerp(p.x, q.x, k), lerp(p.y, q.y, k), 0.1]); } }
     if (from) {
       // Leave room on the side the ball comes from.
       const k = 1 - smooth((t - A.keyT) / 0.8), a = ang(p, from), r = 3.2 * k;
@@ -406,9 +425,10 @@ function edits(tape, A, style) {
   };
   const whole = (t, ball) => {
     const pts = [];
+    if (fell.length && t > tape.len) for (const m of fell) if (m !== A.subject) body(pts, m, t);
     if (A.relT === null || t < A.relT) {
       const q = body(pts, A.relT === null ? A.subject : A.qb, t, 3);
-      if (A.other && A.relT === null) body(pts, A.other, t);
+      if (A.other && A.relT === null && !(t > tape.len && holds(A.other))) body(pts, A.other, t);
       if (A.relT !== null) {
         // Lean toward the side the ball will go, as an operator who knows the play.
         const r = P(A.subject, A.relT), k = 0.45 * smooth(1 - (A.relT - t) / 1.0), k2 = smooth(1 - (A.relT - t) / 1.2);
@@ -468,6 +488,19 @@ function edits(tape, A, style) {
   }
   return E;
 }
+// Every edit of a play that ends in a recorded fall shows it to the end.
+function withFall(tape, A, E, style) {
+  const lastBeat = E[E.length - 1];
+  if (!tape.fell.length || !lastBeat || A.kind === "away") return E;
+  for (const b of E) if (b.hold) b.hold = Math.max(b.hold, tape.hold);
+  if (lastBeat.hold) return E;
+  if (A.end - lastBeat.t1 < 1.5 || style === "single") { lastBeat.t1 = A.end; lastBeat.hold = tape.hold; return E; }
+  const [id, other = null] = tape.fell.includes(A.subject) ? [A.subject, ...tape.fell.filter((m) => m !== A.subject)] : tape.fell;
+  E.push({ type: "hit", subject: id, other, t0: Math.max(A.start, A.end - 1.0), t1: A.end, key: A.end, fast: 0.8, slow: 0.45, width: 0.5, hold: tape.hold, prefer: { iso: 1, headon: 0.95, slash: 1, hard: 0.95, cart: 0.9 }, want: 0.32,
+    frame: (t) => { const pts = [], p = tape.P(id, t); pts.push([p.x, p.y, 0], [p.x, p.y, BODY]); for (const m of tape.fell) { const q = tape.P(m, t); if (q.body) lying(pts, q); }
+      return { c: [p.x, p.y, p.body ? lerp(1.15, 0.6, smooth((t - tape.len) / 0.8)) : 1.15], pts }; } });
+  return E;
+}
 
 // Options:
 //   aspect   width / height
@@ -479,7 +512,13 @@ function edits(tape, A, style) {
 //   steady   no handheld drift
 //   aftermath  false ends shots at the whistle. Otherwise `after` counts
 //            seconds past it and `view` draws them as live play, with
-//            `now` advancing at `speed`.
+//            `now` advancing at `speed`. Draw those seconds with
+//            `contactReplay`, `fallers` and `deadFor: after` as well.
+//   fall     where contact animation draws the pair it brings down, which
+//            may lie a couple of yards off the tape: { ids, still, at }.
+//            at(id, seconds past the whistle) gives { x, y, down, pts }
+//            with head, hips and feet in pts; `still` is when they rest.
+//            The last shot then runs until they have.
 export function createReplay(s, frames, o = {}) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, ...o };
@@ -488,6 +527,7 @@ export function createReplay(s, frames, o = {}) {
   let beats = edits(tape, A, opt.style);
   if (!beats.length) beats = edits(tape, A, "single");
   if (!beats.length) return null;
+  withFall(tape, A, beats, opt.style);
   const shots = [];
   // Home side: the sunlit left side unless the action hugs the right.
   const home = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;

@@ -9,6 +9,7 @@ import { KNOBS } from "../../js/sim/knobs.js";
 import { visionFor, updateMemory, rememberAll } from "../../js/sim/vision.js";
 import { resolveTheme } from "../../js/render/teams.js";
 import { createWorld as createOldWorld } from "../../js/gameday/world.js";
+import { whoFalls } from "../../js/gameday/motion.js";
 import { flightScale } from "../../fp/js/view.js";
 import { createDirector, createReplay, applyPose, createInterpolator } from "../camera/index.js";
 import { createWorld, WEAR } from "./world.js";
@@ -22,6 +23,7 @@ const manual = q.has("manual");
 // The frame benchmark restarts and repeats one snap by itself.
 const benched = !!window.__qbBench, looped = q.has("loop");
 const HOLD = 2.2; // seconds on the live shot after the whistle
+const REHEARSE = 2; // simulation steps per unseen frame before an early replay
 
 const first = createPlay(await loadDay(PLAYS[0].date), PLAYS[0]);
 const theme = resolveTheme({ playbook: PLAYS[0].book, seedKey: first.game.seedKey, weather: first.game.weather, road: first.game.road });
@@ -32,6 +34,7 @@ let wear = Object.hasOwn(WEAR, asked || "") ? asked : asked && Number.isFinite(+
 let mode = q.get("cam") === "eyes" ? "eyes" : "game", useVision = q.has("vision"), paused = false, fixed = null;
 
 let d, s, director, interp, rp = null, at = null, clock = 0, recent = [];
+let missed = null, fallers = null, recorded = null, fall = null;
 let now = 0, acc = 0, deadFor = 0, cut = true, jump = false, mem, drawn = null;
 const eyeCam = createEyeCamera();
 eyeCam.look.yaw = Number(q.get("yaw") || 0);
@@ -41,7 +44,7 @@ function restart() {
   d = createPlay(day, PLAYS[index]);
   s = d.state;
   director = createDirector(); interp = createInterpolator();
-  acc = deadFor = clock = 0; rp = at = null; cut = true; mem = new Map();
+  acc = deadFor = clock = 0; rp = at = recorded = fall = fallers = null; cut = true; mem = new Map();
 }
 restart();
 
@@ -71,16 +74,36 @@ function use(v) {
   view = v; ({ world, camera, canvas } = v);
   world.setSnap?.(d.scenario);
   world.setWear?.(wear);
+  if (v.world.records && d.frames.length && recorded !== v.world) missed = d;
   jump = true; // reseat players in a world that missed some frames
 }
 
+// Plays whatever is left of this snap through the players unseen, so
+// that the replay has all of its contact.
+function record() {
+  if (!world.records || recorded === world) return;
+  if (missed === d) { restart(); world.setSnap?.(d.scenario); }
+  const pose = (steps) => { now += steps * DT; world.rehearse({ state: s, theme, now, lead: 0, cut: cut || jump, scale: 1, ballScale: 1.5 }); cut = jump = false; };
+  const run = (steps, until) => { let k = 0; for (; k < steps && !until(); k++) d.tick(); pose(Math.max(1, k)); };
+  if (cut || jump) pose(1);
+  // Contact begins at the snap, so the wait before it is covered coarsely.
+  while (s.phase === "presnap" && d.steps < 2400) run(6, () => s.phase !== "presnap");
+  while (!d.over && d.steps < 2400) run(REHEARSE, () => d.over);
+  // Contact takes the pair over on the frames just past the whistle.
+  for (let i = 0; i < 3 && deadFor < 3 * DT; i++) { deadFor += DT; pose(1); }
+  if (d.over && d.frames.length) d.show(d.frames.length - 1);
+  recorded = world;
+  fall = world.fall(s, 1);
+}
 function build(more) {
+  record();
   d.finish();
   d.show(d.frames.length - 1);
-  return createReplay(s, d.frames, { aspect: innerWidth / innerHeight, recent, ...world.staging, ...more });
+  return createReplay(s, d.frames, { aspect: innerWidth / innerHeight, recent, ...world.staging, fall: recorded === world ? fall : null, ...more });
 }
 function replay(r) {
   if (!r) return r;
+  fallers = whoFalls(s);
   rp = r; at = null; clock = 0; jump = true;
   recent = [...r.shots.map((x) => x.kind), ...recent].slice(0, 4);
   return r;
@@ -133,7 +156,8 @@ function replayFrame(dt) {
   d.show(at.tape.step);
   now += dt * at.speed;
   applyPose(camera, at.pose);
-  return { ...at.view, tape: at.view.tape && { ...at.view.tape }, theme, now, cut: cut || jump || at.pose.cut, scale: 1, ballScale: 1.1, focus: at.pose.focus, lines: false, cheer: 0.6 };
+  return { ...at.view, tape: at.view.tape && { ...at.view.tape }, theme, now, cut: cut || jump || at.pose.cut, scale: 1, ballScale: 1.1, focus: at.pose.focus, lines: false, cheer: 0.6,
+    ...(at.after > 0 ? { contactReplay: true, fallers, deadFor: at.after } : null) };
 }
 function frame(dt, blind = false) {
   const w = innerWidth, h = innerHeight;
