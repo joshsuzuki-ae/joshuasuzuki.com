@@ -5,9 +5,14 @@
 import { THREE, CENTER_X, MID_Y, dice } from "../render/shared.js";
 import { num } from "./glsl.js";
 
-const COUNT = { rain: 4200, snow: 7000 };
+const COUNT = { rain: 6400, snow: 10600 };
 const SHARE = [1, 0.7, 0.45];
-
+// Each drop stays in one box of fixed size, so that zooming or climbing
+// never moves it through the world. Boxes double in size from 8 yards up;
+// these are the shares of the drops in each. The camera only sets how
+// strongly each box shows.
+const SHARES = [0.25, 0.25, 0.2, 0.16, 0.09, 0.05];
+const BOX = SHARES.slice(0, -1).map((_, i) => `step(${num(SHARES.slice(0, i + 1).reduce((t, v) => t + v))}, own)`).join(" + ");
 export function createFall(L) {
   const snow = !!L.snow, count = COUNT[L.kind], rnd = dice(977);
   const seed = new Float32Array(count * 16), idx = new Uint32Array(count * 6), pos = new Float32Array(count * 12);
@@ -33,9 +38,13 @@ export function createFall(L) {
       varying vec3 vDrop; varying vec3 vCol;
       void main(){
         float own = aSeed.w, r2 = fract(own * 13.1), r3 = fract(own * 71.7 + aSeed.x);
-        // Nested boxes, scaled with how high the camera is and how long its lens.
+        // High cameras and long lenses bring the wider boxes forward.
         float lens = clamp(projectionMatrix[1][1] / 2.2, 0.8, 5.0);
-        float reach = (own < 0.4 ? 10.0 : own < 0.8 ? 22.0 : 46.0) * lens * (1.0 + clamp((cameraPosition.z - 6.0) / 20.0, 0.0, 1.0));
+        float want = 10.0 * lens * (1.0 + clamp((cameraPosition.z - 6.0) / 20.0, 0.0, 1.0));
+        float box = ${BOX};
+        float reach = 8.0 * exp2(box);
+        // How many doublings outside the nearest box wanted this one lies.
+        float up = box - min(log2(want / 8.0) - 0.3, 2.5);
         vec3 ahead = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
         vec3 mid = cameraPosition + ahead * reach * 0.3;
         float speed = ${snow ? "1.5" : "10.0"} * (0.8 + 0.4 * r2);
@@ -58,8 +67,9 @@ export function createFall(L) {
         vec3 e = abs(rel) / (reach * 0.5);
         float a = (1.0 - smoothstep(0.7, 1.0, max(e.x, max(e.y, e.z)))) * smoothstep(${snow ? "1.2" : "1.5"}, ${snow ? "3.0" : "5.0"} * mix(1.0, lens, 0.7), depth) * step(0.0, p.z);
         a *= clamp(0.35 + 0.9 * size / wide, 0.4, 1.0) * (${snow ? "0.55 + 0.45" : "0.4 + 0.6"} * r2);
-        // Outer boxes thin out, so the far field stays readable.
-        a *= own < 0.4 ? 1.0 : own < 0.8 ? 0.8 : 0.55;
+        // Boxes cross-fade, and outer ones thin out so the far field stays readable.
+        a *= smoothstep(-0.6, 0.0, up) * (1.0 - smoothstep(2.2, 3.0, up));
+        a *= 1.0 - 0.2 * clamp(up - 0.2, 0.0, 1.0) - 0.4 * clamp(up - 1.2, 0.0, 1.0);
         ${L.night ? `vec2 q = (p.xy - vec2(${num(CENTER_X)}, ${num(MID_Y)})) / vec2(50.0, 85.0);
         vCol = uCol.rgb * mix(1.0, 0.35, smoothstep(0.6, 1.3, length(q))) * (0.7 + 0.6 * r3);` : "vCol = uCol.rgb * (0.85 + 0.3 * r3);"}
         vDrop = vec3(position.xy, a);

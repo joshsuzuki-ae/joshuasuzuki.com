@@ -91,7 +91,7 @@ export function dress(o, L) {
       if (L.snow) put("normal", "diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.62, 0.66) * pshade, smoothstep(0.6, 0.95, inverseTransformDirection(normal, viewMatrix).z) * smoothstep(0.1, 0.3, vGxW.z) * 0.45);");
     }
     if (ball) put("surface", `totalEmissiveRadiance *= ${L.snow ? "1.3" : "1.4"};${L.rain ? " roughnessFactor = 0.38;" : ""}`);
-    const occ = gear && tag !== "gear-low" ? "mix(0.5, 1.0, gxAo)" : people ? "mix(0.35, 1.0, gxAo)" : tag === "skin-pbr" && /float vIn/.test(o.fPars || "") ? "(0.8 - 0.5 * vIn)" : "0.85";
+    const occ = gear && tag !== "gear-low" ? "mix(0.5, 1.0, gxAo)" : people ? "mix(0.35, 1.0, gxAo)" : tag === "skin-pbr" ? "(0.8 - 0.5 * vIn)" : "0.85";
     if (L.night) {
       pars.push(poolGlsl(L), banksDecl(L, true));
       light.push(banksUse(L, L.onPlayers ?? 1, occ, ball ? "0.6" : skin ? "0.6" : L.rain ? "1.15" : "1.0"));
@@ -174,10 +174,10 @@ function winter(n, L, open, N, grain, inView = false) {
   n.normal = add(n.normal, `{ ${body} }`);
 }
 
-// Stadium and sideline materials with programs of their own.
-export function rawGlsl(vert, frag, L) {
+// Stadium materials with programs of their own, by their tag.
+export function rawGlsl(tag, vert, frag, L) {
   let v = vert, f = frag;
-  if (frag.includes("tAtlas")) {
+  if (tag === "crowd") {
     if (L.night) {
       v = swap(v, "void main(){", `${spill(L)}\nvoid main(){`);
       v = swap(v, "float shade = gxBaked(mid + vec3(0.0, 0.0, 0.3), vec3(0.0));", "float shade = wxSpill(mid);");
@@ -190,9 +190,9 @@ export function rawGlsl(vert, frag, L) {
       vec3 c = mix(alb, vec3(dot(alb, vec3(0.33))), 0.15) * ao * (direct + amb);`);
     return [v, f];
   }
-  if (frag.includes("float infill")) {
+  if (tag === "rails") {
     if (L.night) f = swap(f, "uSunCol * 0.3183 * 0.6 * vI.z", `${v3(L.stands, 0.3183 * 0.6)}`);
     return [v, f];
   }
-  return [v, f];
+  throw new Error(`weather: no edits for "${tag}"`);
 }

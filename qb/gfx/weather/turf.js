@@ -115,12 +115,12 @@ function paint(src, L) {
   return before(s, "vec3 tPaint(", `const vec3 WXSNOW = ${v3([0.56, 0.58, 0.62])};\nconst vec3 WXLINE = ${v3([0.04, 0.043, 0.05])};`);
 }
 
-const overlays = (b) => b.includes("= tOverlay(");
 function overlay(src, L) {
   // The lines of play are the overlay pass's. Only when a host turns that
   // off does the turf draw them (uLines.z), and then at an even brightness
   // whatever the light on the grass.
-  return src.replace(/vec3 tOverlay\([^{]*\{/, (h) => `${h}\n  lit = ${num(L.lines)} * (0.55 + 0.4 * lit);`).replace("ft.x) * 0.82;", "ft.x) * 0.9;");
+  const head = "vec3 tOverlay(vec3 col, vec2 p, vec2 ft, float lit){";
+  return swap(swap(src, head, `${head}\n  lit = ${num(L.lines)} * (0.55 + 0.4 * lit);`), "ft.x) * 0.82;", "ft.x) * 0.9;");
 }
 
 function turfCommon(src, L, banks) {
@@ -154,12 +154,11 @@ export function turfMaterial(o, L, banks) {
 }
 under *= 1.0 - wxCov;`);
   }
-  const line = /vec3 lit = tLight\(([^;]*)\);/.exec(b);
-  if (!line) throw new Error("weather: turf no longer lights with tLight");
-  b = b.replace(line[0], `float wcr = wxCross(gp);
+  // Written out in full, so that a change to it has to be carried over here.
+  b = swap(b, "vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * bsh * mix(1.0, con, 0.4 + 0.3 * bNear), ao * mix(1.0, 0.7, under), sheen, max(painted, g.divot * 0.6), sunL * bed, tIrr(normal));", `float wcr = wxCross(gp);
 vec3 lit = wxLight(${L.night ? "alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * mix(1.0, bsh, 0.5) * mix(1.0, con, 0.5), ao * mix(1.0, 0.75, under), sheen, max(painted, g.divot * 0.6), sunL * bed, tIrr(normal)" : "alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * bsh * mix(1.0, con, 0.5), ao * ao * mix(1.0, 0.75, under), sheen, max(painted, g.divot * 0.6), sunL * bed, tIrr(normal)"}, wcr, ${L.snow ? "wxCov" : "0.0"}, wxPool(gp));
 ${L.rain ? "{ float wet = saturate(wxC + 0.5 * g.divot - 0.2 * under); lit += wxMirror(V, jit * 6.0 + nrm * 0.6 + (grain - 1.0) * 0.05 - g.lean * 0.02, wet, grain, sheen, con * wall) * (1.0 - 0.6 * painted); }" : ""}`);
-  if (L.snow && overlays(b)) b = before(b, "reflectedLight.directDiffuse = tOverlay(", `if (uLines.z > 0.5) {
+  if (L.snow) b = before(b, "reflectedLight.directDiffuse = tOverlay(", `if (uLines.z > 0.5) {
   // A dark edge keeps the lines of play readable on white.
   float inside = gEdge(min(gp.x, ${num(FW)} - gp.x), ft.x), ew = 0.14 + max(0.09, ft.y);
   float e = gBand(gp.y - uLines.x, ew, ft.y);
@@ -191,7 +190,7 @@ function blades(o, L, banks) {
     fPars += "\n" + crossFn(L);
     b = swap(b, "vec3 sLit = max(vSun, 0.0) * sL * sVis", `vec3 sLit = max(vSun, 0.0) * sL * mix(sVis, 1.0 - wxCross(vAt.xy), ${num(share(L, banks))})`);
   }
-  if (L.snow && overlays(b)) b = before(b, "  sLit = tOverlay(", `  // Only where the turf draws the lines of play.
+  if (L.snow) b = before(b, "  sLit = tOverlay(", `  // Only where the turf draws the lines of play.
   if (uLines.z > 0.5) { float e = max(gBand(back.y - uLines.x, 0.23, 0.01), uLines.w > 0.5 ? gBand(back.y - uLines.y, 0.23, 0.01) : 0.0) * gEdge(min(back.x, ${num(FW)} - back.x), 0.01); sLit *= 1.0 - 0.8 * e; }`);
   return { ...o, vPars: v, vMain: m, fPars, body: b };
 }

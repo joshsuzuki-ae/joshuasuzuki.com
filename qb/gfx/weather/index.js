@@ -16,6 +16,7 @@ import { createGlow } from "./lamps.js";
 
 let unnamed = 0;
 const isTurf = (o) => o.body !== undefined;
+const unshaded = (src) => (src.includes("gxGround(") ? wrap(src, "gxGround", "return vec3(1.0);") : src);
 const isRibbon = (tag) => !!tag && tag.startsWith("xs-props");
 
 // `base` is the clear-weather look a windy day is laid over.
@@ -66,14 +67,14 @@ function prepare(L, { precipitation = true }, base) {
       if (isRibbon(tag)) sh.vertexShader = streamerVertex(sh.vertexShader);
       if (!L.relit) return;
       if (tag === "crowd" || tag === "rails") {
-        [sh.vertexShader, sh.fragmentShader] = rawGlsl(sh.vertexShader, sh.fragmentShader, L);
+        [sh.vertexShader, sh.fragmentShader] = rawGlsl(tag, sh.vertexShader, sh.fragmentShader, L);
         return;
       }
       const body = bodies.get(material);
       if (body) sh.fragmentShader = swap(sh.fragmentShader, body[0], body[1]);
       // The map the stadium's shade lay in holds other things now.
-      if (sh.fragmentShader.includes("vec3 gxGround(")) sh.fragmentShader = wrap(sh.fragmentShader, "gxGround", "return vec3(1.0);");
-      if (sh.vertexShader.includes("vec3 gxGround(")) sh.vertexShader = wrap(sh.vertexShader, "gxGround", "return vec3(1.0);");
+      sh.fragmentShader = unshaded(sh.fragmentShader);
+      sh.vertexShader = unshaded(sh.vertexShader);
     },
   };
 
