@@ -1,0 +1,147 @@
+// What the guide sees of the game, as plain values. It only reads.
+import { canManualMove, pocketMoves } from "../pocket.js";
+import { explainGrade } from "./guide-grade.js";
+
+const GOAL = 100;
+
+// The kind of play called, from the drop alone.
+export function playOf(s) {
+  const d = (s && s.drop) || {};
+  const kind = d.run ? "run" : d.option ? "option" : s.noPass ? "run" : d.rpo ? "rpo" : "pass";
+  return {
+    kind,
+    setTime: Number.isFinite(d.setTime) ? d.setTime : 1,
+    boot: !!d.boot,
+    drift: s.dropKey === "screenDrift",
+    fake: !!d.fake,
+    canMove: !!(s.setup && s.setup.scramble),
+  };
+}
+
+function thrownOf(s) {
+  if (s.throwQueue) return s.throwQueue.throwType === "lob" ? "lob" : "bullet";
+  const t = s.throwInfo;
+  return t && t.targetId && !t.throwaway ? (t.type === "lob" ? "lob" : "bullet") : null;
+}
+
+function movedOf(s, app) {
+  if (s.steered || app.wasdSent) return app.touch ? "stick" : "keys";
+  if (s.climbs) return "climb";
+  if (s.escapeDir) return s.escapeDir < 0 ? "left" : "right";
+  return null;
+}
+
+export function createReader(ctx) {
+  const { app, view } = ctx;
+  let seen = null;
+  let key = 0;
+  let play = null;
+  let sig = "";
+  let graded = null;
+  let grade = null;
+  let skippedAt = -1e9;
+  const o = { key: 0, phase: "", held: false };
+  const clockNow = () => (ctx.clock && ctx.clock.now ? ctx.clock.now() : 0);
+
+  return {
+    // A press that moves the huddle on was seen.
+    pressed() {
+      skippedAt = clockNow();
+    },
+    read({ w = 16, h = 9, stick = false, wide = false, labels = null } = {}) {
+      const s = app.state;
+      const g = app.game;
+      o.held = !!(ctx.held && ctx.held());
+      if (!s || !g) {
+        o.key = 0;
+        o.phase = "";
+        o.over = false;
+        return o;
+      }
+      if (s !== seen) {
+        seen = s;
+        key += 1;
+        sig = "";
+        graded = grade = null;
+        skippedAt = -1e9;
+      }
+      o.key = key;
+      const sit = !!(ctx.isSituation ? ctx.isSituation() : g.mode === "situation");
+      const series = sit && g.sitGame ? g.sitGame.series : null;
+      const aside = !!(app.sitSnap || app.sideline || (sit && (g.recap || g.specialResult)));
+      const pre = s.phase === "presnap";
+
+      if (pre || !play || !sig) {
+        const next = `${key}|${s.dropKey}|${s.concept}|${s.noPass ? 1 : 0}`;
+        if (next !== sig) {
+          sig = next;
+          play = playOf(s);
+        }
+      }
+      o.play = play;
+      o.playSig = sig;
+      o.canMoveEver = play.canMove;
+
+      const entry = app.lastEntry;
+      if (aside) o.phase = "aside";
+      else if (pre) o.phase = app.huddle || (ctx.atLine && !ctx.atLine()) ? "huddle" : "line";
+      else if (s.phase === "live" && !app.runFilm) o.phase = "live";
+      else if (s.phase === "dead" && !app.postPlay && !app.runFilm && !app.replay && entry) o.phase = "post";
+      else o.phase = "after";
+      o.stage = app.flow ? (app.flow.lineReplay ? "line" : app.flow.stage) : "line";
+      o.skipped = clockNow() - skippedAt < 400;
+
+      o.device = app.touch ? "touch" : "desktop";
+      o.source = app.lookSource;
+      o.cam = view && view.mode === "sky" ? "sky" : "helmet";
+      o.upright = !!app.touch && h > 0 && (0.95 - w / h) / 0.4 > 0.5;
+      o.stick = stick;
+      o.yaw = app.look ? app.look.yaw : 0;
+      o.pointX = app.mouse ? app.mouse.nx : 0;
+      o.easing = !!app.ease;
+      o.busy = !!(app.drawer || app.menu || wide);
+
+      o.situation = sit;
+      o.over = !!(g.over || (sit && g.sitGame && g.sitGame.over));
+      o.last = !sit && Number.isFinite(g.total) && g.index >= g.total - 1;
+      o.clock = Number.isFinite(s.playClock) ? s.playClock : 20;
+      // A situation's clock is the game: nothing extra while it runs or runs short.
+      if (pre) o.urgent = sit && !!series && !g.pendingTwoPt && (!!series.running || series.clock < 60 || !!g.tempo);
+      o.sitHold = !!(sit && series && !g.pendingTwoPt && (series.over || series.pendingTry));
+      o.sitNext = !!(sit && series && series.running && g.needRunoff);
+
+      const huts = (s.huts || 0) + (s.queuedHuts || 0) + ((app.keying && app.keying.huts) || 0);
+      o.huts = huts;
+      o.count = s.snapCount || 1;
+      o.armed = pre && huts > 0 && huts >= o.count;
+      o.reading = pre && !sit && !(app.scenario && app.scenario.analysis) && !app.keying;
+
+      o.t = s.t || 0;
+      o.holding = !!(s.ball && s.ball.state === "held");
+      o.pulled = !!s.qbPulled;
+      o.choosing = !!(app.pocket && app.pocket.mode === "choose");
+      o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner);
+      o.thrown = pre ? null : thrownOf(s);
+      o.moved = pre || play.kind !== "pass" ? null : movedOf(s, app);
+      o.canMove = o.lobReady = false;
+      o.canClimb = false;
+      if (s.phase === "live") {
+        const hold = ctx.holding ? ctx.holding() : null;
+        o.lobReady = !!(hold && hold.lob);
+        const can = pocketMoves(s);
+        o.canClimb = can.climb;
+        o.canMove = app.touch && !stick ? can.climb || can.escape : canManualMove(s);
+      }
+      o.result = s.result ? s.result.kind : null;
+      o.breakdown = !!app.breakdownOpen;
+      if (entry !== graded) {
+        graded = entry;
+        grade = entry ? explainGrade(entry.grade, { ...(entry.result || s.result || {}), goal: s.los + s.togo >= GOAL }) : null;
+      }
+      o.grade = grade;
+      o.labels = labels;
+      o.reads = s.reads ? s.reads.length : 0;
+      return o;
+    },
+  };
+}
