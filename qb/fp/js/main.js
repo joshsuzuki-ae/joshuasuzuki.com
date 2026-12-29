@@ -489,7 +489,6 @@ const flow = createSnapFlow({
     shareText: (g) => shareText(g),
     snapStarting() {
       hudCenter.hidden = true;
-      foldBanner("");
       liveHud.calmRush();
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
@@ -2062,6 +2061,7 @@ function flushUI() {
   refreshHud();
   syncBottomClearance();
   hudLayout.invalidate();
+  liveHud.follow();
   if (app.state && hudTl.childElementCount > 0) hudState = app.state;
 }
 
@@ -2636,9 +2636,12 @@ const liveHud = hudLive.createLiveHud({
   scale: () => hudScale,
   clock,
   calm: () => reduceMotion.matches,
+  settling: () => !!app.postPlay || ui.dirty,
+  flush: () => app.state && flushUI(),
+  snapped: () => !!app.state && app.state.phase !== "presnap",
   board: hudLive.createBoardWatch({
     picture: () => picture,
-    camera: (c, aspect) => (app.sideline || app.sitSnap ? null : cameraOf(view, 0, c, aspect)),
+    camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect)),
     los: () => (app.state ? app.state.los : NaN),
   }),
   els: { radio, radioText, radioMeta, toast: bark, banner: hudCenter, yardage: yardageEl, choice: choiceEl, helmet: helmetEl, edges },
@@ -2687,15 +2690,13 @@ function showPlayBanner(text, tone) {
   if (!playBanner || !pp || pp.state !== s) return showBanner(text, tone, { state: playBanner ? s : null });
   const hold = situationHold();
   if (hold && (hold.recap || app.game.specialResult)) return showBanner(text, tone, { state: s });
+  const b = hudLive.bannerOf(text, tone);
+  if (b.kind === "dime" && pp.elapsed < pp.replayAt) {
+    pp.holdForBanner = true;
+    pp.replayAt = hudLive.dimeHold(pp.replayAt, pp.elapsed);
+  }
   const left = pp.blocked && !pp.holdForBanner ? 0.15 : pp.replayAt - pp.elapsed;
-  const plan = hudLive.bannerPlan(hudLive.bannerOf(text, tone), left, !!currentYardage(s, s, false, null));
-  if (plan === "show") showBanner(text, tone, { state: s, ms: Math.max(left * 1000, 700) });
-  else if (plan === "fold") foldBanner(text);
-}
-
-function foldBanner(text) {
-  liveHud.fold(text);
-  ydCache.tag = null;
+  if (hudLive.bannerPlan(b, left) === "show") showBanner(text, tone, { state: s, ms: left * 1000 });
 }
 
 function earlyPlayBanner(s) {

@@ -7,7 +7,7 @@ import { toastOf, toastLine, mergeToast, readTime, bannerOf, bannerDetail, callG
 import { toastSpot, toastFloor, createBoardDodge } from "./live-board.js";
 import { createFrame, createRush, rushCue, rushAmount, rushMark } from "./live-frame.js";
 
-export { bannerOf, bannerPlan, bannerHold, earlyBanner, BANNER_MIN } from "./live-words.js";
+export { bannerOf, bannerPlan, bannerHold, dimeHold, earlyBanner, BANNER_MIN } from "./live-words.js";
 export { createBoardWatch } from "./live-board.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -43,7 +43,9 @@ export function rushSide(s) {
 const MOVABLE = new Set(["toast", "radio", "banner"]);
 
 // `board(w, h)` says where the stadium's far screen is (live-board.js).
-export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice, board = null }) {
+// `settling()` is true until the result of a play is laid out. `flush()`
+// lays out any pending HUD now. `snapped()` is true once the play is on.
+export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice, board = null, settling = () => false, flush = null, snapped = () => false }) {
   const { radio, radioText, radioMeta, toast, banner, yardage, choice, helmet, edges } = els;
 
   // ------------------------------------------------------------ placement
@@ -99,6 +101,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
 
   function placeRadio() {
     if (radio.hidden) return placed.delete("radio");
+    // About to go: it stays put while the dock clears.
+    if (placed.has("radio") && snapped()) return layout.rects.set("radio", placed.get("radio"));
     const obs = fixed();
     const z = scale();
     const m = edge();
@@ -249,7 +253,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
 
   // After the camera has moved: off the far screen if it came across.
   function keepClear() {
-    if (!board || toast.hidden || !placed.has("toast") || toast.classList.contains("leaving")) return;
+    if (!board || toast.hidden || !placed.has("toast") || toast.classList.contains("leaving") || toast.classList.contains("waits")) return;
     const now = clock.now();
     if (now - dodgedAt < 40 && now - settledAt > 450) return;
     dodgedAt = now;
@@ -272,6 +276,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
 
   function placeToast(from = null) {
     if (toast.hidden) return placed.delete("toast");
+    if (toast.classList.contains("waits") && banner.hidden && !settling()) toast.classList.remove("waits");
     const obs = fixed();
     for (const n of ["radio", "banner"]) if (placed.has(n)) obs.push(placed.get(n));
     const z = scale();
@@ -355,6 +360,23 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     layout.measure();
     if (layout.version !== seen) arrange();
   }
+  layout.onChange = follow;
+
+  // A piece that has just appeared is placed around the HUD it will share
+  // the screen with, before either is painted.
+  let fresh = false;
+  function appear() {
+    arrange();
+    if (!flush || fresh) return;
+    fresh = true;
+    queueMicrotask(() => {
+      fresh = false;
+      flush();
+    });
+  }
+  // The banner's face is asked for early, so the first one doesn't reflow.
+  const fonts = stage.ownerDocument && stage.ownerDocument.fonts;
+  if (fonts && fonts.load) for (const f of ['italic 800 40px "Barlow Condensed"', '600 16px "Barlow"', '500 16px "Barlow"']) fonts.load(f).catch(() => {});
 
   // ------------------------------------------------------------ radio
   const src = radio.querySelector(".radio-src");
@@ -404,7 +426,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     radio.hidden = false;
     saidN = -1;
     said(0);
-    arrange();
+    placed.delete("radio");
+    appear();
   }
 
   function said(n) {
@@ -455,8 +478,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     t = merged;
     cur = t;
     curAt = now;
-    // A prompt for what comes next waits behind the banner.
-    const waits = !!t.waits && !banner.hidden;
+    // A prompt for what comes next waits behind the banner, until the result is up.
+    const waits = !!t.waits && (!banner.hidden || settling());
     const stay = (t.kind === "live" || t.kind === "quiet" ? Math.min(ms, 1400) : readTime(toastLine(t), ms)) + (waits ? Math.max(0, bannerEnds - now) : 0);
     toast.dataset.kind = t.kind;
     toast.classList.toggle("waits", waits);
@@ -482,7 +505,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
       dodge.reset();
       settledAt = now;
     }
-    arrange();
+    appear();
     return stay;
   }
 
@@ -531,7 +554,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
         hush();
       } else if (label) label.remove();
     }
-    arrange();
+    appear();
     return true;
   }
 
@@ -542,7 +565,6 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   yardage.append(ydTrack);
   let ydAt = -1;
   let ydTone = "";
-  let folded = "";
 
   function yards(yd, s) {
     if (!yd) {
@@ -563,12 +585,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     if (yardage.classList.contains("final") !== !!yd.final) yardage.classList.toggle("final", !!yd.final);
   }
 
-  const tagOf = (yd, s) => yardTag(yd, yardsNeeded(yd, s), folded);
-
-  function fold(text) {
-    folded = text ? bannerOf(text).title : "";
-    yardage.classList.toggle("folded", !!folded);
-  }
+  const tagOf = (yd, s) => yardTag(yd, yardsNeeded(yd, s));
 
   // ------------------------------------------------------------ frame and rush
   createFrame(helmet);
@@ -684,5 +701,5 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     panel.classList.toggle("ending", v < 60);
   }
 
-  return { caption, said, cut, say, hush, announce, yards, tagOf, fold, pressure, calmRush, choosing, countdown, follow, keepClear, arrange };
+  return { caption, said, cut, say, hush, announce, yards, tagOf, pressure, calmRush, choosing, countdown, follow, keepClear, arrange };
 }

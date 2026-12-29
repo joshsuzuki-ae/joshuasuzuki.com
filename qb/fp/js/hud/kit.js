@@ -111,6 +111,7 @@ export function createLayout(stage) {
     h: 0,
     version: 0,
     stale: true,
+    onChange: null, // told before the next paint, so followers never lag
     invalidate() {
       layout.stale = true;
     },
@@ -165,14 +166,24 @@ export function createLayout(stage) {
     const mo = new MutationObserver((list) => {
       // Pieces other parts of the game add later are watched too.
       for (const m of list) if (m.target === stage && m.type === "childList") m.addedNodes.forEach(watch);
-      if (list.some((m) => m.attributeName !== "class" || m.oldValue !== m.target.getAttribute("class"))) layout.invalidate();
+      if (list.some((m) => m.attributeName !== "class" || m.oldValue !== m.target.getAttribute("class"))) changed();
     });
+    let burst = 0;
+    function changed() {
+      layout.invalidate();
+      if (!layout.onChange) return;
+      // A follower that keeps changing what it follows waits for the next tick.
+      if (burst++ === 0) setTimeout(() => (burst = 0), 0);
+      if (burst <= 4) layout.onChange();
+    }
     mo.observe(stage, { childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class"] });
     const menu = stage.ownerDocument.querySelector("[data-overlay]");
     if (menu) mo.observe(menu, { attributes: true, attributeFilter: ["hidden"] });
     for (const el of stage.children) watch(el);
+    const dockEl = stage.querySelector("[data-actions]");
+    if (dockEl) mo.observe(dockEl, { childList: true });
     if (typeof ResizeObserver === "function") {
-      const ro = new ResizeObserver(() => layout.invalidate());
+      const ro = new ResizeObserver(changed);
       ro.observe(stage);
       for (const el of stage.querySelectorAll("[data-bottom], [data-all22], [data-play], [data-radio], [data-panel], .fp-topbar")) ro.observe(el);
     }

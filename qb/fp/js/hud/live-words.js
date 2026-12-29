@@ -71,7 +71,7 @@ export function toastOf(raw, kind = "") {
     const [icon, label] = CALLS[kind];
     // "Kill, kill!" reads better with both words alike.
     const said = (kind === "kill" ? text.replace(/^(.+?), (.+)!$/, (_, a) => `${a}! ${a}!`) : text).replace(/\.{3}/g, "…");
-    return T("call", icon, kind === "kill" && /^check/i.test(said) ? "Check" : label, said);
+    return T("call", icon, label, said);
   }
   for (const [re, make] of RULES) {
     const m = re.exec(text);
@@ -146,13 +146,18 @@ export function bannerHold(text, replayAt) {
   return Math.max(replayAt, text === "Touchdown" ? 1.6 : 1.25);
 }
 
+// A dime is known only once the grade is in, `at` seconds after the play
+// ended. The cut waits long enough to read it.
+export const DIME_HOLD = 0.9;
+export function dimeHold(replayAt, at) {
+  return Math.max(replayAt, at + DIME_HOLD);
+}
+
 // What becomes of a play's banner with `left` seconds before the cut to the
-// result: "show", "fold" into the yardage readout, or "skip".
-export function bannerPlan(b, left, hasYardage) {
+// result: "show" or "skip".
+export function bannerPlan(b, left) {
   if (b.kind === "first") return "skip"; // the yardage readout says it already
-  if (left >= BANNER_MIN) return "show";
-  if (hasYardage && b.kind === "dime") return "fold";
-  return "skip";
+  return left >= BANNER_MIN ? "show" : "skip";
 }
 
 // A few facts under the big word.
@@ -176,12 +181,14 @@ export function bannerDetail(b, s) {
 
 // The line under the yardage. While the ball is moving it counts down to the
 // line to gain; once the play is over it says what happened.
-export function yardTag(yd, need, folded = "") {
+export function yardTag(yd, need) {
   if (!yd) return "";
-  if (yd.final) return !folded ? yd.tag || "" : yd.firstDown ? `${folded} · ${yd.tag}` : folded;
+  if (yd.final) return yd.tag || "";
   if (yd.tag && yd.tag !== "GAIN") return yd.tag;
   if (!Number.isFinite(need) || !Number.isFinite(yd.yards)) return yd.tag || "";
-  return `${Math.max(1, Math.ceil(need - yd.yards - 0.05))} to go`;
+  const left = Math.ceil(need - 0.05) - yd.yards;
+  // The counter has rounded up to the line; the ball is still short of it.
+  return left > 0 ? `${left} to go` : "Inches";
 }
 
 // ---------------------------------------------------------------- radio
@@ -197,7 +204,7 @@ const GROUPS = {
   tag: ["tags", "Routes"],
   kill: ["kill", "Kill"],
   count: ["count", "Count"],
-  break: ["count", "Count"],
+  break: ["break", ""], // "Ready, break!" needs no label
 };
 
 // The call in labeled groups, in the order it is spoken. Each word keeps its
@@ -210,11 +217,7 @@ export function callGroups(lines) {
     let [id, label] = GROUPS[l.kind] || ["other", ""];
     if (l.kind === "wristband") text = text.replace(/^Wristband\s+/i, "");
     if (l.kind === "kill") {
-      const m = /^(Kill|Check)\s+(.+)$/i.exec(text);
-      if (m) {
-        label = cap(m[1].toLowerCase());
-        text = m[2];
-      }
+      text = text.replace(/^(Kill|Check)\s+/i, "");
     }
     const last = out[out.length - 1];
     const word = { i, kind: l.kind, text };

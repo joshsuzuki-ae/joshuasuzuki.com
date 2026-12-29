@@ -73,8 +73,10 @@ test("every call at the line and in the huddle reads cleanly over hundreds of sn
       const words = groups.flatMap((g) => g.words);
       assert.deepEqual(words.map((w) => w.i), lines.map((_, k) => k), "every word, in spoken order");
       for (const g of groups) {
-        assert.ok(g.label, `group for ${g.words[0].kind}`);
-        clean(F, g.label, "group");
+        if (g.id !== "break") {
+          assert.ok(g.label, `group for ${g.words[0].kind}`);
+          clean(F, g.label, "group");
+        }
         for (const w of g.words) {
           assert.ok(w.text);
           clean(F, w.text, "call word");
@@ -127,14 +129,11 @@ test("banners, toasts and yardage over hundreds of finished snaps", async () => 
       clean(F, detail, "banner detail");
       if (b.kind === "td" || b.kind === "dime") assert.match(detail, /^\S.* · \d+ yds?$/);
       if (b.kind === "int") assert.ok(detail);
-      const left = early ? W.bannerHold(early, timing.replay) - timing.whistle : timing.replay - timing.whistle;
-      const plan = W.bannerPlan(b, left, !!yd);
+      const cut = early ? W.bannerHold(early, timing.replay) : b.kind === "dime" ? W.dimeHold(timing.replay, timing.whistle) : timing.replay;
+      const left = cut - timing.whistle;
+      const plan = W.bannerPlan(b, left);
+      if (b.kind === "dime") assert.equal(plan, "show", "a dime gets its banner");
       if (plan === "show") assert.ok(left >= W.BANNER_MIN);
-      if (plan === "fold") {
-        const tag = W.yardTag(yd, L.yardsNeeded(yd, s), b.title);
-        assert.ok(tag.startsWith(b.title));
-        if (yd.firstDown) assert.ok(tag.endsWith(yd.tag), "a first down is still said");
-      }
       if (b.kind === "first") assert.equal(plan, "skip");
     }
     if (yd) {
@@ -144,6 +143,7 @@ test("banners, toasts and yardage over hundreds of finished snaps", async () => 
       const tag = W.yardTag(yd, L.yardsNeeded(yd, s));
       assert.ok(tag, "a finished play has a tag");
       clean(F, tag, "yardage tag");
+      assert.equal(W.yardTag({ ...yd, final: false, yards: 9, tag: "GAIN" }, 9), "Inches");
       for (let y = -8; y < s.togo; y += 3) {
         const live = W.yardTag({ ...yd, final: false, yards: y, tag: y > 0 ? "GAIN" : "" }, L.yardsNeeded(yd, s));
         assert.match(live, /^[1-9]\d* to go$/);
@@ -201,8 +201,8 @@ test("fixed lines from the game and from Situations", async () => {
     clean(F, b.detail, "banner");
   }
   assert.equal(W.bannerOf("47-yd FG GOOD!").detail, "47 yds");
-  assert.equal(W.bannerPlan(W.bannerOf("Dime"), 0.4, true), "fold");
-  assert.equal(W.bannerPlan(W.bannerOf("Picked"), 0.3, false), "skip");
+  assert.equal(W.bannerPlan(W.bannerOf("Dime"), W.dimeHold(1.15, 0.75) - 0.75), "show");
+  assert.equal(W.bannerPlan(W.bannerOf("Picked"), 0.3), "skip");
   assert.equal(W.radioSource("Replay · clock held", false).note, "Replay · clock held");
 });
 
