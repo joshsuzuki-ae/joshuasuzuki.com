@@ -179,6 +179,8 @@ test("loose balls bounce, come to rest on the turf and repeat exactly", async ()
   }
   const near = l.looseRun({ at: [26, 50, 1.5], vel: [0, 22, -3], why: "tipped", seed: 3, toward: [26, 52], slack: 2 });
   assert.ok(Math.hypot(near.rest[0] - 26, near.rest[1] - 52) < 2.6);
+  const wall = l.looseRun({ at: [26, 50, 1.5], vel: [15, 15, -3], why: "overthrown", seed: 3, bounds: [16, 36, 40, 60, 10] });
+  assert.ok(Math.hypot(wall.rest[0] - 26, wall.rest[1] - 50) <= 10.01, "stays inside a rounded wall");
 });
 
 test("the snap flies from the center into the quarterback's hands on time", async () => {

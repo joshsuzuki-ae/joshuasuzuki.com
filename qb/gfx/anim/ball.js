@@ -18,7 +18,8 @@ const LENGTH = 0.31;
 const UP = [0, 0, 1];
 const SET = poseOf([0, 0.94, -0.34], UP);
 const FLAT = poseOf([0, 1, 0], UP);
-const BOUNDS = [-6, FIELD_WIDTH + 6, END_LINE_OWN - 4, END_LINE_OPP + 4];
+// Just inside the stadium wall, which stands 13–14 yd off the field.
+const BOUNDS = [-12, FIELD_WIDTH + 12, END_LINE_OWN - 13, END_LINE_OPP + 13, 23];
 const TINTS = { bullet: 0xffffff, touch: 0xfff6e4, lob: 0xffeed2 };
 // Seconds a snap takes to leave the picture when the quarterback is hidden.
 const HIDDEN_SNAP = 0.24;

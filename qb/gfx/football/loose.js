@@ -39,7 +39,7 @@ const between = (r, [a, b]) => a + (b - a) * r();
 // size: drawn length. seed: integer. g: gravity.
 // toward: [x, y] where it should end up near, and slack: how far from it.
 // away: [x, y] a preferred sideways direction (away from whoever hit it).
-// bounds: [x0, x1, y0, y1] it stays inside.
+// bounds: [x0, x1, y0, y1, corner radius] it stays inside.
 // hang: most seconds a knocked ball stays up (0 for no limit).
 // Returns { at(t) -> { at, vel, pose, loose, landed, rate }, rest, lands, end }.
 export function looseRun({ at, vel, why = "", from = null, rate = 0, size = 0.31, seed = 1, g = 10.73, toward = null, slack = 1.5, away = null, bounds = null, hang = 0 }) {
@@ -58,12 +58,15 @@ export function looseRun({ at, vel, why = "", from = null, rate = 0, size = 0.31
     hold: K ? K.hold : 0,
   };
   const p0 = from ? pose(from.nose, from.lace) : pose([dir[0], dir[1], 0.3], UP);
-  const args = { at, vel, dir, plan, p0, rate, size, seed, g, K, bounds, hang };
+  // A ball that starts outside them is not pulled in.
+  const box = bounds && inside(bounds, at) ? bounds : null;
+  const args = { at, vel, dir, plan, p0, rate, size, seed, g, K, bounds: box, hang };
   let run = simulate(args, 1, 1);
   if (toward) {
     // Pull the run in until it rests near where everyone is looking.
     const reach = (q) => Math.hypot(q.rest[0] - toward[0], q.rest[1] - toward[1]);
     const want = Math.max(0, (toward[0] - at[0]) * dir[0] + (toward[1] - at[1]) * dir[1]);
+    if (box && !inside(box, toward)) return run;
     let ka = 1, ks = 1;
     for (let i = 0; i < 4 && reach(run) > slack; i++) {
       const went = (run.rest[0] - at[0]) * dir[0] + (run.rest[1] - at[1]) * dir[1];
@@ -75,6 +78,15 @@ export function looseRun({ at, vel, why = "", from = null, rate = 0, size = 0.31
   }
   return run;
 }
+
+// How far `p` lies outside a rounded box, and the way back in.
+function outside(B, p) {
+  const R = B[4] || 0;
+  const cx = clamp(p[0], B[0] + R, B[1] - R), cy = clamp(p[1], B[2] + R, B[3] - R);
+  const dx = p[0] - cx, dy = p[1] - cy, L = Math.hypot(dx, dy);
+  return L > R + 1e-9 ? { cx, cy, nx: dx / L, ny: dy / L, R } : null;
+}
+const inside = (B, p) => !outside(B, p);
 
 function simulate({ at, vel, dir, plan, p0, rate, size, seed, g, K, bounds, hang }, ka, ks) {
   const r = diceOf(seed ^ 0x9e3779b9);
@@ -180,9 +192,11 @@ function simulate({ at, vel, dir, plan, p0, rate, size, seed, g, K, bounds, hang
       p[2] = restHeight(nose, size);
       if (nh <= 0 && settleT > 0.8) still = t;
     }
-    if (bounds) {
-      if (p[0] < bounds[0] || p[0] > bounds[1]) { p[0] = clamp(p[0], bounds[0], bounds[1]); v[0] *= -0.3; }
-      if (p[1] < bounds[2] || p[1] > bounds[3]) { p[1] = clamp(p[1], bounds[2], bounds[3]); v[1] *= -0.3; }
+    const o = bounds && outside(bounds, p);
+    if (o) {
+      p[0] = o.cx + o.nx * o.R; p[1] = o.cy + o.ny * o.R;
+      const into = v[0] * o.nx + v[1] * o.ny;
+      if (into > 0) { v[0] -= 1.3 * into * o.nx; v[1] -= 1.3 * into * o.ny; }
     }
   }
   n = Math.min(n, N - 1);
