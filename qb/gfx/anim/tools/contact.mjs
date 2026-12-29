@@ -89,6 +89,21 @@ for (const s of snaps) {
     same("back", end, slot, s.id);
   }
 
+  // A replay opened before the whistle.
+  {
+    const sim1 = T.sim(s), a = T.core(s, { contact: next() });
+    let t1 = 0;
+    for (let q = sim1.advance(); q.phase === "presnap" || q.t < 1; q = sim1.advance()) a.update({ state: q, now: (t1 += DT) });
+    const q = sim1.state;
+    while (q.phase !== "dead") sim1.advance();
+    a.update({ state: q, now: (t1 += DT), replay: true, cut: true, tape: { t: 40 * DT, step: 39, fraction: 0, phase: "live" } });
+    a.update({ state: q, now: (t1 += DT), replay: true, tape: { t: (N + 1) * DT, step: N, fraction: 0, phase: "dead" } });
+    const copy = { ...q, result: q.result && { ...q.result } };
+    for (let k = 0; k < 3; k++) look(a, a.update({ state: copy, now: (t1 += DT) }), `${s.id}:early`);
+    look(a, a.update({ state: q, now: (t1 += DT) }), `${s.id}:early-back`);
+    C("earlyReplays");
+  }
+
   // From the quarterback's eyes, beside a run without contact.
   {
     const sim2 = T.sim(s), a = T.core(s, { contact: next() }), b = T.core(s), tk = findTackle(st);
