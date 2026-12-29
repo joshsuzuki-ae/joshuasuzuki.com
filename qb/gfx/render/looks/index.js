@@ -52,7 +52,10 @@ export async function resolveLook(which, theme) {
   if (typeof look === "function") look = (await look(theme)) || {};
   // A look that brings its own light inherits none of the afternoon's finish.
   const under = look.setup && look.stageSun === false ? LOOK : afternoon;
-  return { ...under, ...look, id: name };
+  const whole = { ...under, ...look, id: name };
+  // A sky of its own keeps the finish only if it brings one.
+  if (look.skyGlsl && look.skyFinish === undefined) delete whole.skyFinish;
+  return whole;
 }
 
 // What tells one theme's choice of look from another's, before loading.

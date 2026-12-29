@@ -88,6 +88,16 @@ test("daylight comes from behind the offense, so the stands ahead are lit", asyn
   assert.ok((await m.looks.resolveLook({ exposure: 1 })).skyMap);
 });
 
+test("cloud laid over a daylight sky takes that sky's finish", async () => {
+  const m = await all(), cloud = "c *= 0.9; // cloud";
+  const sky = (look) => build(m, look).light.sky.material.fragmentShader;
+  const over = sky({ ...(await m.looks.resolveLook("afternoon")), skyGlsl: cloud });
+  assert.ok(over.indexOf(cloud) > 0 && over.indexOf(cloud) < over.indexOf(m.sky.SKY_LOOK_GLSL));
+  for (const look of [{ skyGlsl: cloud }, await m.looks.resolveLook({ skyGlsl: cloud }), { skyGlsl: cloud, skyFinish: false }]) {
+    assert.ok(sky(look).includes(cloud) && !sky(look).includes(m.sky.SKY_LOOK_GLSL));
+  }
+});
+
 test("the shared GLSL keeps its signatures and declares only its own uniforms", async () => {
   const m = await all();
   const names = (g) => [...g.matchAll(/uniform\s+(?:highp\s+)?\w+\s+(\w+)/g)].map((x) => x[1]).sort();

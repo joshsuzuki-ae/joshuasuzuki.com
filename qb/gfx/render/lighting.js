@@ -39,7 +39,8 @@ export const LOOK = {
   //   vision     { grey, tint, amount }: strength of the cone's outside
   //   hook       a look's reach into every material: see createLighting()
   //   rig        overcast and floodlight inputs: see lighting-rig.js
-  //   skyFinish  how the sky on screen is finished: see lighting-sky.js
+  //   skyFinish  how the sky on screen is finished: see lighting-sky.js.
+  //              Given beside skyGlsl, it finishes what skyGlsl drew.
   //   tune       { bowl, rim, stands, standsSun }: bounce around the bowl,
   //              rim light on players, lift of shade in the stands, and
   //              the share of sunlight the stands take
@@ -262,7 +263,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), dir).normalize();
   const up = new THREE.Vector3().crossVectors(dir, right);
   const skyAvg = rig.skyAvg ? new THREE.Vector3(...rig.skyAvg) : new THREE.Vector3(...meta.avg).multiply(tint).multiplyScalar(look.sky);
-  const finished = rig.apply && !look.skyGlsl && look.skyFinish !== false;
+  // A sky drawn by skyGlsl is finished only where the look asks for it.
+  const finished = rig.apply && look.skyFinish !== false && (!look.skyGlsl || !!look.skyFinish);
   const S = skyLook(look);
   const T = { ...TUNE, ...(look.tune || {}) };
   const U = {
@@ -351,8 +353,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
         ${ownSky ? SKY_LOOK_PARS : ""}
         ${look.skyPars || ""}
         void main(){ vec3 d = normalize(vD); vec3 c = gxSky(d);
-        ${disc ? sunInSky : ""}
-        ${skyMore(disc)}
+        ${disc && finished ? `${skyMore(disc)}\n${sunInSky}` : `${disc ? sunInSky : ""}
+        ${skyMore(disc)}`}
         ${rig.probe ? SKY_PROBE_GLSL : ""}
         gl_FragColor = vec4(c, 1.0); }`,
     });
