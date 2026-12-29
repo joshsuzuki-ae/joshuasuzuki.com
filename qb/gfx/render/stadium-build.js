@@ -90,12 +90,6 @@ function collector() {
       }
       for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = i0 + j * (nu + 1) + i; idx.push(k, k + 1, k + nu + 2, k, k + nu + 2, k + nu + 1); }
     },
-    tri(a, b, c, hint) {
-      let n = norm(cross(sub(b, a), sub(c, a)));
-      if (dot(n, hint) < 0) { [b, c] = [c, b]; n = [-n[0], -n[1], -n[2]]; }
-      const i = pos.length / 3;
-      vert(a, n); vert(b, n); vert(c, n); idx.push(i, i + 1, i + 2);
-    },
     bar(a, b, r, sides = 6, r1 = r) {
       const D = norm(sub(b, a));
       const U = norm(cross(Math.abs(D.z) < 0.9 ? UP : [1, 0, 0], D)), V = cross(D, U);
@@ -183,12 +177,11 @@ export function buildStadium({ home, second }) {
   const side = (t, dir, pts, cell = 0) => B.face(...pts.map(([d, z]) => at(t, d, z)), dir > 0 ? along(t) : back(t), cell);
   const sideBox = (t, dir, d0, d1, z0, z1, cell) => side(t, dir, [[d0, z0], [d1, z0], [d1, z1], [d0, z1]], cell);
   // Solid block in bowl coordinates.
-  const block = (t0, t1, d0, d1, z0, z1, { top = true, bot = false, rear = false, cell = 0 } = {}) => {
+  const block = (t0, t1, d0, d1, z0, z1, { bot = false, cell = 0 } = {}) => {
     wall(t0, t1, d0, z0, z1, cell);
     sideBox(t0, -1, d0, d1, z0, z1, cell); sideBox(t1, 1, d0, d1, z0, z1, cell);
-    if (top) deck(t0, t1, d0, d1, z1, cell);
+    deck(t0, t1, d0, d1, z1, cell);
     if (bot) under(t0, t1, d0, d1, z0, cell);
-    if (rear) sweep(t0, t1, d1, z0, d1, z1, outward, cell);
   };
   // A rigid frame at an origin: x to the viewer's right when looking out
   // from the field, y outward, z up.
@@ -271,15 +264,15 @@ export function buildStadium({ home, second }) {
       const d = rowD(T, r), z = rowZ(T, r), g = grow(mid(s), d), gap = 0.75 / g;
       const spans = open(s.a, s.b, mine.filter((h) => r >= h.r0 && r < h.r1));
       for (const [a, b] of spans) {
-        B.use(conc, concrete); wall(a, b, d, z - T.rise, z);
+        B.use(grey(0.25, 0.04), concrete); wall(a, b, d, z - T.rise, z);
         B.use(grey(0.2, 0.03), floor); deck(a, b, d, d + T.run, z);
         const A = Math.max(a, s.a + gap), Bq = Math.min(b, s.b - gap);
         for (const [x, y, edge, dir] of [[a, Math.min(b, s.a + gap), s.a + gap, 1], [Math.max(a, s.b - gap), b, s.b - gap, -1]]) {
           if (y - x < 0.05 || (dir > 0 ? a > s.a + 1e-6 : b < s.b - 1e-6)) continue;
           // Half step in the aisle with a painted nosing.
-          B.use(concL, floor); wall(x, y, d - T.run / 2, z - T.rise, z - T.rise / 2); deck(x, y, d - T.run / 2, d, z - T.rise / 2);
+          B.use(grey(0.3, 0.04), floor); wall(x, y, d - T.run / 2, z - T.rise, z - T.rise / 2); deck(x, y, d - T.run / 2, d, z - T.rise / 2);
           if (r > r0) { sideBox(edge, dir, d - T.run / 2, d, z - T.rise, z - T.rise / 2); }
-          B.use([0.6, 0.42, 0.05], plain, 0.6); deck(x, y, d - T.run / 2, d - T.run / 2 + 0.1, z - T.rise / 2 + 0.012); deck(x, y, d, d + 0.1, z + 0.012);
+          B.use([0.4, 0.3, 0.08], plain, 0.6); deck(x, y, d - T.run / 2, d - T.run / 2 + 0.1, z - T.rise / 2 + 0.012); deck(x, y, d, d + 0.1, z + 0.012);
         }
         if (Bq - A < 0.5) continue;
         const club = east && T === LOWER && r >= 18 && s.k > 0 && s.k < s.n - 1;

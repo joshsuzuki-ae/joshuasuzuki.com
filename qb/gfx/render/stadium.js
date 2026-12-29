@@ -1,5 +1,5 @@
-// The stadium: a lower bowl with vaulted tunnels and portals, two floors
-// of suites, upper decks under tensile canopies, and a scoreboard at each
+// The stadium: a lower bowl with vaulted tunnels and portals, floors of
+// suites, upper decks under tensile canopies, and a scoreboard at each
 // end. Shape in stadium-build.js, lettering in stadium-signs.js.
 import { THREE, BAKED_SHADOW, lin } from "./shared.js";
 import { LIGHT_GLSL } from "./lighting.js";
