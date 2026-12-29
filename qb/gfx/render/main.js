@@ -10,7 +10,7 @@ import { visionFor, updateMemory, rememberAll } from "../../js/sim/vision.js";
 import { resolveTheme } from "../../js/render/teams.js";
 import { createWorld as createOldWorld } from "../../js/gameday/world.js";
 import { whoFalls } from "../../js/gameday/motion.js";
-import { flightScale } from "../../fp/js/view.js";
+import { flightScale, isSack } from "../../fp/js/view.js";
 import { createDirector, createReplay, applyPose, createInterpolator } from "../camera/index.js";
 import { createStepDown } from "./quality.js";
 import { createWorld, WEAR } from "./world.js";
@@ -37,9 +37,8 @@ let mode = q.get("cam") === "eyes" ? "eyes" : "game", useVision = q.has("vision"
 let d, s, director, interp, rp = null, at = null, clock = 0, recent = [];
 let missed = null, fallers = null, recorded = null, fall = null;
 let now = 0, acc = 0, deadFor = 0, cut = true, jump = false, mem, drawn = null;
-const eyeCam = createEyeCamera();
-eyeCam.look.yaw = Number(q.get("yaw") || 0);
-eyeCam.look.pitch = Number(q.get("pitch") || 0);
+const eyeCam = createEyeCamera({ calm: true });
+let preparing = null; // an early replay being recorded over several frames
 
 // Lowers quality between snaps unless it was pinned or is being measured.
 const pacer = manual || benched || q.has("quality") || q.has("replay") ? null : createStepDown();
@@ -49,9 +48,12 @@ function restart() {
   d = createPlay(day, PLAYS[index]);
   s = d.state;
   director = createDirector(); interp = createInterpolator();
-  acc = deadFor = clock = 0; rp = at = recorded = fall = fallers = null; cut = true; mem = new Map();
+  acc = deadFor = clock = 0; rp = at = recorded = fall = fallers = preparing = null; cut = true; mem = new Map();
+  eyeCam.look.yaw = eyeCam.look.pitch = 0;
 }
 restart();
+eyeCam.look.yaw = Number(q.get("yaw") || 0);
+eyeCam.look.pitch = Number(q.get("pitch") || 0);
 
 // One canvas per renderer. The other is made the first time it is asked
 // for, so switching keeps the same moment and camera.
@@ -74,6 +76,7 @@ async function mount(kind) {
   return (views[kind] = { kind, canvas: c, world: w, camera: cam });
 }
 function use(v) {
+  if (preparing) { restart(); world.setSnap?.(d.scenario); }
   for (const o of Object.values(views)) o.canvas.hidden = o !== v;
   view = v; ({ world, camera, canvas } = v);
   world.setSnap?.(d.scenario);
@@ -83,24 +86,34 @@ function use(v) {
 }
 
 // Plays whatever is left of this snap through the players unseen, so
-// that the replay has all of its contact.
-function record() {
+// that the replay has all of its contact. Yields after each frame played.
+function recording() {
+  if (world.records && recorded !== world && missed === d) { restart(); world.setSnap?.(d.scenario); }
+  return (preparing = record());
+}
+function* record() {
   if (!world.records || recorded === world) return;
-  if (missed === d) { restart(); world.setSnap?.(d.scenario); }
   const pose = (steps) => { now += steps * DT; world.rehearse({ state: s, theme, now, lead: 0, cut: cut || jump, scale: 1, ballScale: 1.5 }); cut = jump = false; };
   const run = (steps, until) => { let k = 0; for (; k < steps && !until(); k++) d.tick(); pose(Math.max(1, k)); };
   if (cut || jump) pose(1);
   // Contact begins at the snap, so the wait before it is covered coarsely.
-  while (s.phase === "presnap" && d.steps < 2400) run(6, () => s.phase !== "presnap");
-  while (!d.over && d.steps < 2400) run(REHEARSE, () => d.over);
+  while (s.phase === "presnap" && d.steps < 2400) { run(6, () => s.phase !== "presnap"); yield; }
+  while (!d.over && d.steps < 2400) { run(REHEARSE, () => d.over); yield; }
   // Contact takes the pair over on the frames just past the whistle.
   for (let i = 0; i < 3 && deadFor < 3 * DT; i++) { deadFor += DT; pose(1); }
   if (d.over && d.frames.length) d.show(d.frames.length - 1);
   recorded = world;
   fall = world.fall(s, 1);
 }
+const prepare = (budget) => {
+  const t = performance.now();
+  while (!preparing.next().done) if (performance.now() - t > budget) return false;
+  preparing = null;
+  return true;
+};
 function build(more) {
-  record();
+  if (!preparing) recording();
+  prepare(Infinity);
   d.finish();
   d.show(d.frames.length - 1);
   return createReplay(s, d.frames, { aspect: innerWidth / innerHeight, recent, ...world.staging, fall: recorded === world ? fall : null, ...more });
@@ -113,12 +126,13 @@ function replay(r) {
   return r;
 }
 let picks = 0;
-async function choose(i) {
+async function choose(i, byHand = false) {
   const mine = ++picks;
   i = (i + PLAYS.length) % PLAYS.length;
   const next = await loadDay(PLAYS[i].date);
   if (mine !== picks) return;
   index = i; day = next;
+  if (byHand) paused = false;
   restart();
   world.setSnap?.(d.scenario);
   sync();
@@ -148,7 +162,8 @@ function liveFrame(dt, aspect) {
   }
   if (fixed) { eyes = undefined; eyesUp = 0; }
   let hide;
-  if (eyes !== undefined && (s.phase === "air" || s.phase === "yac" || s.phase === "dead")) {
+  // As in First Person, nobody is hidden on a sack: the man who made it belongs in view.
+  if (eyes !== undefined && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && !isSack(s)))) {
     hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - camera.position.x, p.y - camera.position.y) < 1.3).map((p) => p.id));
   }
   const v = useVision && !seated && (s.phase === "live" || s.phase === "air") ? visionFor(s, KNOBS) : null;
@@ -187,8 +202,9 @@ function listen(c) {
   c.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); });
   c.addEventListener("pointermove", (e) => {
     if (!drag || mode !== "eyes" || rp) return;
-    eyeCam.look.yaw = Math.max(-1.3, Math.min(1.3, eyeCam.look.yaw + (e.clientX - drag.x) * 0.004));
-    eyeCam.look.pitch = Math.max(-0.6, Math.min(0.6, eyeCam.look.pitch + (e.clientY - drag.y) * 0.004));
+    // The head turns the way the pointer goes, as in First Person.
+    eyeCam.look.yaw = Math.max(-1.3, Math.min(1.3, eyeCam.look.yaw - (e.clientX - drag.x) * 0.004));
+    eyeCam.look.pitch = Math.max(-0.6, Math.min(0.6, eyeCam.look.pitch - (e.clientY - drag.y) * 0.004));
     drag = { x: e.clientX, y: e.clientY };
   });
   c.addEventListener("pointerup", () => (drag = null));
@@ -213,7 +229,7 @@ function sync() {
   for (const b of ui.querySelectorAll("[data-play]")) b.setAttribute("aria-pressed", +b.dataset.play === index);
   for (const b of ui.querySelectorAll("[data-cam]")) b.setAttribute("aria-pressed", !rp && b.dataset.cam === mode);
   for (const b of ui.querySelectorAll("[data-look]")) b.setAttribute("aria-pressed", b.dataset.look === view.kind);
-  btn("replay").setAttribute("aria-pressed", !!rp);
+  btn("replay").setAttribute("aria-pressed", !!rp || !!preparing);
   btn("pause").textContent = paused ? "Play" : "Pause";
   btn("wear").disabled = view.kind === "old";
   btn("wear").textContent = `Turf: ${WEARS[wear] ?? wear}`;
@@ -227,19 +243,23 @@ async function show(kind) {
 function setMode(m) {
   mode = m === "eyes" ? "eyes" : "game";
   cut = true; eyeCam.look.yaw = eyeCam.look.pitch = 0;
-  if (rp) restart();
+  if (rp || preparing) restart();
   sync();
 }
 let said = "";
 function label() {
-  const t = swapping ? "Loading…" : rp && at ? `Replay · ${at.label}` : d.over ? outcome(s.result) : mode === "eyes" && s.phase === "presnap" ? "Drag to look around" : "";
+  const t = swapping ? "Loading…" : preparing ? "Replay" : rp && at ? `Replay · ${at.label}` : d.over ? outcome(s.result) : mode === "eyes" && s.phase === "presnap" ? "Drag to look around" : "";
   if (t === said) return;
   chip.textContent = said = t;
   chip.hidden = !t || ui.hidden;
-  chip.classList.toggle("replay", !!rp);
+  chip.classList.toggle("replay", !!rp || !!preparing);
 }
 const acts = {
-  replay: () => { if (rp) restart(); else if (replay(build())) paused = false; },
+  replay: () => {
+    if (rp || preparing) restart();
+    else if (!d.over && world.records && !manual) { recording(); paused = false; }
+    else if (replay(build())) paused = false;
+  },
   again: () => { restart(); paused = false; },
   pause: () => (paused = !paused),
   wear: () => { if (view.kind === "old") return; wear = ORDER[(ORDER.indexOf(wear) + 1) % ORDER.length]; world.setWear(wear); },
@@ -254,7 +274,7 @@ ui.addEventListener("click", (e) => {
   if (!b) return;
   b.blur();
   const k = b.dataset;
-  if (k.play) choose(+k.play);
+  if (k.play) choose(+k.play, true);
   else if (k.cam) setMode(k.cam);
   else if (k.look) show(k.look);
   else acts[k.act]();
@@ -264,10 +284,11 @@ addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const n = /^Digit([1-9])$/.exec(e.code);
   const a = { Space: "pause", KeyR: "again", KeyI: "replay", KeyT: "wear" }[e.code];
+  if (e.repeat) { if (a || n || /^Arrow|^Key[BCV]$/.test(e.code)) e.preventDefault(); return; }
   if (a) acts[a]();
-  else if (n && +n[1] <= PLAYS.length) choose(n[1] - 1);
-  else if (e.code === "ArrowRight") choose(index + 1);
-  else if (e.code === "ArrowLeft") choose(index - 1);
+  else if (n && +n[1] <= PLAYS.length) choose(n[1] - 1, true);
+  else if (e.code === "ArrowRight") choose(index + 1, true);
+  else if (e.code === "ArrowLeft") choose(index - 1, true);
   else if (e.code === "KeyB") show(view.kind === "old" ? "new" : "old");
   else if (e.code === "KeyC") setMode(mode === "eyes" ? "game" : "eyes");
   else if (e.code === "KeyV") useVision = !useVision;
@@ -297,7 +318,7 @@ window.gfx = {
       if (i % 30 === 0) await wait();
     }
   },
-  step(ms = 0, blind = false) { frame(ms / 1000, blind); return rp ? clock : s.t; },
+  step(ms = 0, blind = false) { if (!preparing) frame(ms / 1000, blind); return rp ? clock : s.t; },
   cam: setMode,
   wear(w) { wear = w; world.setWear?.(w); },
   look: show,
@@ -320,6 +341,11 @@ if (!manual) {
   const next = () => { over = 0; moving = true; choose(index + 1).catch(restart).finally(() => (moving = false)); };
   const advance = (dt) => {
     if (benched || moving) return;
+    if (preparing) {
+      // The picture holds while the rest of the play is recorded in slices.
+      if (!swapping && prepare(20)) { if (!replay(build())) restart(); sync(); }
+      return;
+    }
     if (rp) { if (at?.done && (over += dt) > 0.8) next(); }
     else if (looped) { if (deadFor > 3.5) restart(); }
     else if (deadFor > HOLD) {
@@ -329,13 +355,13 @@ if (!manual) {
   };
   const loop = (t) => {
     requestAnimationFrame(loop);
-    if (pacer && !paused && !swapping && !moving && !rp && view.kind === "new" && s.phase !== "presnap" && !d.over) pacer.frame(t - prev);
+    if (pacer && !paused && !swapping && !moving && !rp && !preparing && view.kind === "new" && s.phase !== "presnap" && !d.over) pacer.frame(t - prev);
     const ms = Math.min(100, Math.max(0, t - prev));
     prev = t;
     avg += (ms - avg) * 0.05;
     const dt = paused ? 0 : steady(ms) / 1000;
     advance(dt);
-    frame(dt);
+    if (!preparing) frame(dt);
     label();
     if (q.has("stats")) { const st = world.stats(); note.textContent = `${(1000 / avg).toFixed(0)} fps · ${st.calls} draws · ${Math.round(st.triangles / 1000)}k tris`; }
   };

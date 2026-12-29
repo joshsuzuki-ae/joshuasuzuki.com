@@ -113,7 +113,7 @@ export function createSideline({ light, theme, snap, loaded }) {
   };
   for (const it of kit) {
     const s = it.model.shadow;
-    if (s && !it.z) quad(it, s[0], s[1], s[2], s[3], s.slice(4), 1.5);
+    if (s && !it.z) quad(it, s[0], s[1], s[2], s[3], s.slice(4), it.off ? 0 : 1.5);
   }
   for (const it of men) {
     if (it.z || it.fig === "p_bike") continue;
@@ -209,7 +209,11 @@ export function createSideline({ light, theme, snap, loaded }) {
       const to = crewSpots(next), down = crewDown(next), shade = cg.attributes.position.array;
       ball = [next.ballX ?? CENTER_X, next.los + 4];
       for (const it of items) {
-        if (it.down) it.off = it.down !== down;
+        if (it.down) {
+          // Only the down box in use shades the ground.
+          it.off = it.down !== down;
+          if (it.quad !== undefined) { cg.attributes.aK.array.fill(it.off ? 0 : 1.5, it.quad, it.quad + 4); cg.attributes.aK.needsUpdate = true; }
+        }
         if (it.post !== undefined) {
           const dy = to[it.post][1] - crew[it.post][1];
           if (dy) {
@@ -248,7 +252,6 @@ export function createSideline({ light, theme, snap, loaded }) {
       if (!camera) return;
       if (driven !== camera) { driven = camera; for (const [o, b] of passes) o.visible = b.faded > 0; }
       camera.updateMatrixWorld();
-      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
       select(camera, true);
     },
     chooser, items,

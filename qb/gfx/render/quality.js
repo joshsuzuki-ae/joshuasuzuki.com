@@ -1,6 +1,7 @@
 // Steps quality down between snaps when live play cannot hold 60 fps.
 // Feed it raw frame gaps. It never climbs back, so the picture does not
-// swing within a visit.
+// swing within a visit. Two slow snaps in a row are needed, so one bad
+// stretch changes nothing.
 export function createStepDown(lowest = 2) {
   let level = 0, n = 0, sum = 0, i = 0, strikes = 0;
   return {
@@ -16,7 +17,7 @@ export function createStepDown(lowest = 2) {
       n = sum = i = 0;
       if (fps === null || level >= lowest) return false;
       strikes = fps < 56 ? strikes + 1 : 0;
-      if (fps >= 50 && strikes < 2) return false;
+      if (strikes < 2) return false;
       strikes = 0; level++;
       return true;
     },

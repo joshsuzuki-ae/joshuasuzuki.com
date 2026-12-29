@@ -279,7 +279,9 @@ function bake(tape, A, beat, kind, side, v, opt) {
   };
   let keyU = tm.dur / 2;
   for (let i = 0; i <= N; i++) if (T[i] >= keyT - 1e-3) { keyU = i * du; break; }
-  return { kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
+  // The reverse of timeAt, to within a baked step.
+  const clockAt = (t) => { let i = 0; while (i < N - 1 && T[i + 1] < t) i++; return clamp((i + clamp((t - T[i]) / Math.max(1e-6, T[i + 1] - T[i]), 0, 1)) * du, 0, tm.dur); };
+  return { clockAt, kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
 }
 function dilate(a, R) {
   const out = new Float64Array(a.length);
@@ -343,12 +345,37 @@ export function judge(tape, A, shot, beat, opt) {
     if (opt.sun !== null && Math.cos(toEye - opt.sun) < -0.6) back += w;
     wsum += w;
   }
+  const covered = beat.type === "catch" && beat.other ? coveredBy(tape, shot, beat) : 0;
   const mid = shot.poseAt(shot.dur / 2), tgt = tape.P(beat.subject, shot.timeAt(shot.dur / 2)[0]);
   const view = ang(mid, tgt);
   // Yaw travel, a proxy for how busy the shot is.
   const p0 = shot.poseAt(0), p1 = shot.poseAt(shot.dur);
   const pan = Math.abs(wrap(Math.atan2(p1.ly - p1.y, p1.lx - p1.x) - Math.atan2(p0.ly - p0.y, p0.lx - p0.x))) / shot.dur;
-  return { paint: paint / wsum, hidden: hidden / 6, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
+  return { paint: paint / wsum, hidden: hidden / 6, covered, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
+}
+
+// How much the paired man stands in front of the catcher through the
+// approach and the catch: 0 when they are apart, 1 directly in line.
+function coveredBy(tape, shot, beat) {
+  const from = Math.max(beat.t0, beat.key - 1.0), to = Math.min(shot.timeAt(shot.dur)[0], beat.key + 0.25);
+  let sum = 0, wsum = 0, peak = 0;
+  const M = 12;
+  for (let m = 0; m <= M; m++) {
+    const t = lerp(from, to, m / M);
+    const e = shot.poseAt(shot.clockAt(t)), p = tape.P(beat.subject, t), q = tape.P(beat.other, t);
+    const w = 1 - 0.7 * smooth((beat.key - t - 0.35) / 0.6);
+    wsum += w;
+    const dx = p.x - e.x, dy = p.y - e.y, len = Math.hypot(dx, dy) || 1;
+    const along = ((q.x - e.x) * dx + (q.y - e.y) * dy) / len;
+    if (along <= 0 || along > len - 0.45) continue;
+    // Sideways gap where the catcher stands, and whether the eye looks over him.
+    const k = len / along, off = (Math.abs((q.x - e.x) * dy - (q.y - e.y) * dx) / len) * k;
+    const over = e.z + (2.0 - e.z) * k;
+    const c = (1 - smooth((off - 0.2) / 0.45)) * clamp((over - 0.6) / 1.2, 0, 1);
+    sum += w * c;
+    if (Math.abs(t - beat.key) < 0.4) peak = Math.max(peak, c);
+  }
+  return 0.75 * (sum / wsum) + 0.25 * peak;
 }
 
 // Share of the lower frame filled with end-zone paint in front of a
@@ -371,6 +398,9 @@ function rate(j, beat, kind, prev, opt) {
   let s = (beat.prefer[kind] ?? 0.5) * 1.0;
   s -= (1 - j.vis) * 6 + j.lost * 3;
   s -= j.occ * 3.2 + j.worst * 0.6 + j.hidden * 0.5;
+  // A catch seen past the other man's back costs as any other blocked
+  // shot does, though never enough by itself to cross the line.
+  s -= Math.min(0.9, Math.max(0, j.covered - 0.15) * 3.5);
   if (beat.type !== "wide") s -= j.paint * 0.6;
   s -= Math.min(2, j.crowd) * 1.2 + j.post * 4;
   const want = beat.want || 0.33;

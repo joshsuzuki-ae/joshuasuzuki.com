@@ -107,7 +107,9 @@ export function createGameCamera() {
 }
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-export function createEyeCamera() {
+// `calm`, for watching: unhurried turns from read to read.
+export function createEyeCamera({ calm = false } = {}) {
+  let ease = 0.2;
   const view = createView();
   const cam = {};
   const look = { yaw: 0, pitch: 0 };
@@ -124,8 +126,15 @@ export function createEyeCamera() {
       cameraOf(view, now, cam, aspect);
       // Turns the view makes on its own are eased in; the visitor's own
       // dragging is added afterward, undelayed.
+      const reading = calm && s.phase === "live" && !s.qbRunner, slow = reading ? 0.45 : 0.2;
+      ease = cut ? slow : ease + (slow - ease) * (1 - Math.exp(-dt * 8));
       if (cut) { yaw.x = cam.yaw; pitch.x = cam.pitch; yaw.v = pitch.v = 0; }
-      else { spring(yaw, yaw.x + wrap(cam.yaw - yaw.x), 0.2, dt); spring(pitch, cam.pitch, 0.2, dt); }
+      else if (calm) {
+        const was = yaw.x, most = reading ? 1.75 : Infinity; // radians a second
+        spring(yaw, was + wrap(cam.yaw - was), ease, dt);
+        if (Math.abs(yaw.x - was) > most * dt) { yaw.v = Math.sign(yaw.x - was) * most; yaw.x = was + yaw.v * dt; }
+        spring(pitch, cam.pitch, 0.2, dt);
+      } else { spring(yaw, yaw.x + wrap(cam.yaw - yaw.x), 0.2, dt); spring(pitch, cam.pitch, 0.2, dt); }
       if (cut) { fov.x = cam.fov; fov.v = 0; } else spring(fov, cam.fov, 0.3, dt);
       const hy = yaw.x + look.yaw, hp = clamp(pitch.x + look.pitch, -1.3, 1.3);
       const cp = Math.cos(hp), sp = Math.sin(hp), cy = Math.cos(hy), sy = Math.sin(hy);

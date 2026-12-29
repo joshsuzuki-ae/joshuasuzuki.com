@@ -168,7 +168,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       }
       seat = me ? { id: frame.eyes, eye: me.eye } : null;
       parts.turf.lines(s, frame.lines !== false);
-      parts.turf.contact(out.list, frame.scale || 1);
+      parts.turf.contact(out.list, frame.scale || 1, undefined, frame.focus && (frame.eyes !== undefined || frame.replay || frame.contactReplay) ? frame.focus : null);
       // Say where the ball is drawn; the turf's own search expects the older one.
       if (ballMesh) parts.turf.ball(out.ballAt ? ballMesh : null);
       // The shown cone turns smoothly; what is seen still follows the simulation.

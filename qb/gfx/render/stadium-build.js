@@ -567,7 +567,8 @@ export function buildStadium({ home, second }) {
     B.use(concD, concrete); F.box(-30, 30, 0.5, 16, pz - 0.2, z0 - 1.5, { bot: false, cell: 5 });
     B.use([0.32, 0.2, 0.11], slat, 0.6); F.box(-29, 29, 0.3, 0.5, pz, z0 - 2.3, { bot: false, cell: 5 });
     B.use(concL, concrete); F.box(-31, 31, -0.6, 16, z0 - 2.3, z0 - 1.4, { cell: 6 });
-    for (let k = -4; k <= 4; k++) { B.use(steel, panel, 0.5); F.box(k * 7 - 0.35, k * 7 + 0.35, -0.3, 0.6, pz, z0 - 2.3, { bot: false }); }
+    // The middle posts sit behind the sign, kept so the occlusion bake still fits.
+    for (let k = -4; k <= 4; k++) { B.use(steel, panel, 0.5); const y0 = Math.abs(k) < 2 ? 1.2 : -0.3; F.box(k * 7 - 0.35, k * 7 + 0.35, y0, y0 + 0.9, pz, z0 - 2.3, { bot: false }); }
     F.card(glass, -27.5, -14.5, 0.25, pz, pz + 3.6, [0, 0, 13, 3.6], [13, 3.6, 7.3 + gi, 0]);
     F.card(glass, 14.5, 27.5, 0.25, pz, pz + 3.6, [0, 0, 13, 3.6], [13, 3.6, 3.1 + gi, 0]);
     F.card(lit, -13.5, 13.5, 0.2, pz + 1.4, pz + 4.9, S.low[gi]);

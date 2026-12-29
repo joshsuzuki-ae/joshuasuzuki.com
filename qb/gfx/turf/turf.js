@@ -106,7 +106,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   ready.catch((e) => console.warn(e));
 
   const size = new THREE.Vector2(), dir = new THREE.Vector3(), eye = new THREE.Vector3(), mid = new THREE.Vector2();
-  let T = TIERS[tier] || TIERS.high;
+  let T = TIERS[tier] || TIERS.high, around = null;
   const sward = createSward((p, o) => material(light, p, o), u);
 
   // Runs once the frame's camera and rigs are final.
@@ -119,9 +119,10 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     const l = Math.hypot(dir.x, dir.y);
     const fx = l > 1e-3 ? dir.x / l : 0, fy = l > 1e-3 ? dir.y / l : 1;
     const ahead = (Math.max(0, eye.z) / Math.max(0.05, -dir.z)) * l;
-    // Contacts cover the 40 yards the eye is on.
+    // Contacts cover the 40 yards around what the shot is about, or else
+    // where the eye is on.
     const c = Math.min(Math.max(ahead, 10 * l), 34);
-    mid.set(eye.x + fx * c, eye.y + fy * c);
+    if (around) mid.set(around[0], around[1]); else mid.set(eye.x + fx * c, eye.y + fy * c);
     touch.paint(scene, mid.x, mid.y, T.detail > 1);
     touch.placeBall(scene);
     sward.place(camera, fx, fy, dressed);
@@ -151,7 +152,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
       T = k <= 0 && tier ? TIERS.low : TIERS[tier] || (k >= 0.9 ? TIERS.high : k > 0 ? TIERS.medium : TIERS.low);
       apply();
     },
-    contact(list, scale = 1, ball) { touch.set(list, scale); if (ball !== undefined) touch.ball(ball); },
+    // `at`: [x, y] the shot is about, for eyes on the field and long lenses.
+    contact(list, scale = 1, ball, at = null) { around = at; touch.set(list, scale); if (ball !== undefined) touch.ball(ball); },
     lines(s, on) { u.uLines.value.set(s.los, s.los + s.togo, on ? 1 : 0, s.los + s.togo < 100 ? 1 : 0); },
   };
 }
