@@ -7,13 +7,15 @@
 // seconds of routes allow, and once it has had to open again it stays open.
 // Nothing here reads the defense after the snap: defenders count only where
 // they stood before it.
-import { FIELD_W, clamp, lerp, tanHalf, orient, slopes, extents, mergeExtents, closest, room, toView, fromView, addBody, rigPose } from "./geom.js";
+import { FIELD_W, clamp, lerp, tanHalf, orient, slopes, extents, mergeExtents, closest, room, toView, fromView, addBody, rigPose, fovOf } from "./geom.js";
 import { SIDELINE_OUTLET, scrambleTarget } from "../../js/sim/routes.js";
 
 const DOWNFIELD = Math.PI / 2;
 const STEP = 0.2;      // seconds between looked-ahead moments
 const EVERY = 0.05;    // seconds between looks
 const END = 108.2;     // where routes settle at the back of the end zone
+const BACK = -22;      // furthest back a camera stands, inside the end wall
+const WIDEST = 80;     // widest lens used to hold the read from there
 
 export const READ = {
   inset: 0.006,   // share of the screen kept inside the safe area
@@ -51,7 +53,7 @@ export function track(r, s, T, h) {
   const R = r.route, A = r.attrs || {};
   const vx = r.vx || 0, vy = r.vy || 0;
   let x = r.x, y = r.y, v = Math.hypot(vx, vy);
-  const drill = !!(s.scramble && s.t - s.scramble.t0 > 0.3 && R && !R.block && !r.screenBlock);
+  const drill = !!(s.scramble && R && !R.block && !r.screenBlock);
   const sits = r.status === "settled" && !drill ? r.settleX ?? x : null;
   const out = [[x, y, sits]];
   if (!drill && (!R || !R.pts || !R.pts.length || r.status === "settled" || r.status === "blocking" || (r.screenBlock && s.t >= 0.3))) {
@@ -61,7 +63,8 @@ export function track(r, s, T, h) {
   }
   const top = (A.speed || 9) * (drill ? 0.9 : R.pace || 1), acc = A.accel || 9, dec = A.decel || 16;
   const pts = R.pts || [], wait = drill ? 0 : Math.max(0, (R.delay || 0) + (r.releaseDelay || 0) - s.t);
-  const sl = drill ? scrambleTarget(r, s.qb, s.los, s.scramble.dir) : R.sideline || null;
+  // In a scramble drill his spot moves on with the quarterback.
+  const sl = drill ? scrambleTarget(r, { x: s.qb.x + (s.qb.vx || 0) * 1.2, y: s.qb.y }, s.los, s.scramble.dir) : R.sideline || null;
   const outlet = !sl && !R.vertical && !R.block && !R.stalk;
   let i = R.idx || 0, done = false, hx = 0, hy = 1;
   if (!sl && i >= pts.length) { const a = pts[pts.length - 2] || r.home || r, b = pts[pts.length - 1], l = Math.hypot(b.x - a.x, b.y - a.y) || 1; hx = (b.x - a.x) / l; hy = (b.y - a.y) / l; }
@@ -113,7 +116,7 @@ function qbTrack(s, qb, n) {
     if (!s.qbSet && to && i > 0) {
       const k = clamp(t / set, 0, 1);
       x = lerp(from.x, to.x, k); y = lerp(from.y, to.y, Math.min(1, k * 1.15));
-    } else if (i > 0) { x += (qb.vx || 0) * Math.min(0.6, i * STEP); y += (qb.vy || 0) * Math.min(0.6, i * STEP); }
+    } else if (i > 0) { const t2 = Math.min(s.scramble ? 1.2 : 0.6, i * STEP); x = clamp(x + (qb.vx || 0) * t2, Math.min(x, 0), Math.max(x, FIELD_W)); y += (qb.vy || 0) * t2; }
     // A boot keeps rolling after the drop.
     if (d.boot && s.bootSide && !s.qbSet && !s.bootPlanted) x += s.bootSide * clamp(t - set, 0, 1.8) * 3;
     out.push([x, y]);
@@ -132,7 +135,8 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
   const rect = { left: safe.left + C.inset, right: safe.right - C.inset, top: top + C.inset, bottom: Math.max(top + 0.3, safe.bottom - C.inset) };
   const k = slopes(rect, tv, aspect);
   const kq = slopes({ ...rect, bottom: Math.max(top + 0.3, rect.bottom - C.bar) }, tv, aspect);
-  const eye = (g) => { const p = rigPose(g); return toView(o, p.x, p.y, p.z); };
+  // A rig on a wider lens stands for the eye further back that frames alike.
+  const eye = (g) => { const p = rigPose(g), e = toView(o, p.x, p.y, p.z); e[2] -= g.d * (tanHalf(g.fov) / tv - 1); return e; };
   const v0 = eye(pre);
   // Closeness is kept as log magnification at the ball, 0 at the pre-snap shot.
   const ref = toView(o, s.ballX, s.los, 0)[2], D0 = Math.max(5, ref - v0[2]);
@@ -140,7 +144,9 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
   const fOf = (m) => ref - D0 * Math.exp(-m);
   const nearest = (e) => magOf(Math.min(closest(e), e.fMax - view.minHalf / tv));
   const H = C.head * scale, pad = C.pad * scale;
-  const cap = Math.min(Math.log(C.most), Math.max(0, magOf(ref - C.half / tv)));
+  // Enlarged players on a small landscape screen need less of a push.
+  const half = C.half * (aspect < 1.15 ? 1 : scale);
+  const cap = Math.min(Math.log(C.most), Math.max(0, magOf(ref - half / tv)));
   const sh = shell.map(([x, y]) => [clamp(x, s.ballX - C.shell, s.ballX + C.shell), y, H * 0.9]);
   const shellE = sh.length ? extents(sh, o, k, 3) : null;
 
@@ -149,6 +155,9 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
   const reach = Math.min(n, b + steps(C.pan));
   let m = 0, goal = [...v0], closed = false, opened = false, age = 0;
   let E = [], win = null, lim = 0, want = 0, rig = null;
+  // The window's points in view space, for when the end wall is in the way.
+  let held = [];
+  const hold = (pts, z, kk) => { for (const [x, y, h] of pts) { const v = toView(o, x, y, h); v.push(z, z * 0.6, kk); held.push(v); } };
 
   const box = (e, f) => {
     const q = room(e, f);
@@ -162,26 +171,32 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
     const tr = list.map((r) => track(r, s, n * STEP, STEP));
     const q = qbTrack(s, pos(s.qb), n);
     const lift = (kq.B - k.B) * fOf(m);
-    E = [];
+    // Once the quarterback leaves the pocket nobody's path is known.
+    const loose = s.scramble ? 1 : 0, side = pad + loose * 1.5, drift = C.drift + loose * 0.4;
+    E = []; held = [];
+    hold(sh, 0, k);
     for (let i = 0; i <= n; i++) {
       const pts = [];
       for (let j = 0; j < list.length; j++) {
         const [x, y, sit] = tr[j][i];
-        addBody(pts, x, y, H, pad);
+        addBody(pts, x, y, H, side);
         if (sit !== null) pts.push([Math.max(sit - C.sit, Math.min(sit, SIDELINE_OUTLET)) - pad, y, H * 0.5], [Math.min(sit + C.sit, Math.max(sit, FIELD_W - SIDELINE_OUTLET)) + pad, y, H * 0.5]);
         pts.push([x, Math.min(109, y + C.above), H * 0.8]);
       }
       // He may leave his drawn route.
       if (i === a) for (const r of list) {
         const t = pos(r);
-        addBody(pts, clamp(t.x + (t.vx || 0) * C.drift, 0.5, FIELD_W - 0.5), t.y + (t.vy || 0) * C.drift * 0.7, H, pad * 0.5);
+        addBody(pts, clamp(t.x + (t.vx || 0) * drift, 0.5, FIELD_W - 0.5), t.y + (t.vy || 0) * drift * 0.7, H, side * 0.5);
       }
       const e = extents(pts, o, k, 3);
-      const qe = extents(addBody([], q[i][0], q[i][1] - C.back, H, 0), o, kq, 3);
+      const qp = addBody([], q[i][0], q[i][1] - C.back, H, loose * 1.5);
+      const qe = extents(qp, o, kq, 3);
       qe.uHi += lift;
       mergeExtents(e, qe);
       // Moments sooner than the follower can answer count with leeway.
-      if (i < a && !free) { const z = C.relax * (1 - i / a); e.rLo -= z; e.rHi += z; e.uLo -= z * 0.6; e.uHi += z * 0.6; }
+      const z = i < a && !free ? C.relax * (1 - i / a) : 0;
+      if (z) { e.rLo -= z; e.rHi += z; e.uLo -= z * 0.6; e.uHi += z * 0.6; }
+      if (i <= b) { hold(pts, z, k); hold(qp, z, kq); }
       if (shellE) mergeExtents(e, shellE);
       E.push(e);
     }
@@ -216,9 +231,44 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
       lo = l2; hi = h2;
     }
     goal = [clamp(goal[0], lo, hi), lerp(bx.u0, bx.u1, C.anchor), f];
-    const [x, y, z] = fromView(o, goal[0], goal[1], goal[2]);
+    return (rig = seat(goal[0], goal[1], f));
+  }
+
+  const rigAt = (r, u, f, lens) => {
+    const [x, y, z] = fromView(o, r, u, f);
     const d = -z / o.fz;
-    return (rig = { px: x + o.fx * d, py: y + o.fy * d, pz: 0, d, yaw: DOWNFIELD, pitch, fov });
+    return { px: x + o.fx * d, py: y + o.fy * d, pz: 0, d, yaw: DOWNFIELD, pitch, fov: lens };
+  };
+
+  // Room for the eye at depth f on a lens `w` times as wide.
+  function roomAt(f, w) {
+    let r0 = -Infinity, r1 = Infinity, u0 = -Infinity, u1 = Infinity;
+    for (let i = 0; i < held.length; i++) {
+      const [r, u, pf, zr, zu, kk] = held[i], d = Math.max(1, pf - f) * w;
+      r0 = Math.max(r0, r - kk.R * d - zr); r1 = Math.min(r1, r - kk.L * d + zr);
+      u0 = Math.max(u0, u - kk.T * d - zu); u1 = Math.min(u1, u - kk.B * d + zu);
+    }
+    return { r0, r1, u0, u1 };
+  }
+
+  // Where the end wall is behind, come forward and widen the lens, enough
+  // that the nearest receivers keep their place in the picture.
+  function seat(r, u, f) {
+    const [, y, z] = fromView(o, r, u, f);
+    if (y >= BACK) return rigAt(r, u, f, fov);
+    const f2 = f + (BACK - y) / o.fy, d = -z / o.fz;
+    const most = Math.max(1, tanHalf(WIDEST) / tv);
+    let w = Math.min(most, d / Math.max(1, d - (f2 - f)));
+    const fits = (q) => q.r0 <= q.r1 && q.u0 <= q.u1;
+    let q = roomAt(f2, w);
+    if (!fits(q) && w < most) {
+      let lo = w, hi = most;
+      for (let i = 0; i < 10; i++) { const mid = (lo + hi) / 2; if (fits(roomAt(f2, mid))) hi = mid; else lo = mid; }
+      w = hi; q = roomAt(f2, w);
+    }
+    if (q.r0 > q.r1) q.r0 = q.r1 = (q.r0 + q.r1) / 2;
+    if (q.u0 > q.u1) q.u0 = q.u1 = (q.u0 + q.u1) / 2;
+    return rigAt(clamp(r, q.r0, q.r1), clamp(u, q.u0, q.u1), f2, fovOf(tv * w));
   }
 
   return {
@@ -234,6 +284,7 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
       if (!(dt > 0)) return rig;
       age += dt;
       if (age >= EVERY - 1e-6) { age = 0; look(s, pos); }
+      if (s.scramble) opened = true;
       if (lim < m) {
         if (closed && lim < m - 0.004) opened = true;
         m = lim;

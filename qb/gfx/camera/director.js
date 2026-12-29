@@ -529,8 +529,8 @@ export function createDirector(opts = {}) {
         }
         M.read = createRead(P.read, s, shell, { ...M.R, safe }, scale, pre, eligible);
         // A glide still under way finishes on one fixed shot of the read.
-        M.live = legal(M.read.start(s, at, snap || resized || M.glide ? null : cur));
-      } else if (!M.glide && dt > 0) M.live = legal(M.read.step(s, at, dt));
+        M.live = M.read.start(s, at, snap || resized || M.glide ? null : cur);
+      } else if (!M.glide && dt > 0) M.live = M.read.step(s, at, dt);
       if (snap) setRig(M.live); else glide(M.live, M.read.w, dt);
     } else if (phase === "live" && !s.qbRunner) {
       pose.shot = s.qbSet ? "pocket" : "dropback";
