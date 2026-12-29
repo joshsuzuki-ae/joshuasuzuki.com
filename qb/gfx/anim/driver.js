@@ -5,7 +5,9 @@ import { seen, memoryFade } from "../../js/sim/vision.js";
 import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
+import { tapeEase } from "./ease.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
+import { createAvoid } from "./avoid.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -13,10 +15,11 @@ const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe"
 // Longest forward jump on a tape that still counts as playing on.
 const SEEK = 0.1;
 
-export function createDriver(clips, theme, clear = true) {
+export function createDriver(clips, theme, clear = true, avoid = true) {
+  const around = clear && avoid ? createAvoid() : null;
   const aside = createClear();
   const captured = createCaptured(clips);
-  const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
+  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let drawnAt = null, wasLoose = false, seenAt = 0;
@@ -61,7 +64,7 @@ export function createDriver(clips, theme, clear = true) {
     seenAt = moment;
     ctx.playDt = playDt;
     const cut = baseCut || rewound;
-    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay });
+    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay);
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
     if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
@@ -94,6 +97,7 @@ export function createDriver(clips, theme, clear = true) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();
+    if (around) around(list, ctx, scale, dt, !!ctx.snap || first || rewound);
     const give = clear && loose && !ctx.huddle;
     if (!give || ctx.snap || first) { aside.men.clear(); aside.bodies.length = 0; }
     if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play) });

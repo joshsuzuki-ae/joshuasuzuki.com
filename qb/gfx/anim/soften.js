@@ -13,13 +13,22 @@ const ARM = 300, LEG = 400;
 const LINGER = 0.1; // seconds it keeps acting after a fade
 const RELEASE = 0.25; // then seconds over which the limit opens up
 const SLACK = 0.35; // straying further than this raises the limit
+const JUMP = 0.2; // a root moved this much further in a frame than he ran
+
+// Whether his root was put somewhere else, as when the simulation moves a
+// receiver onto the ball in a replay. Getting up shifts it on purpose.
+function jumped(m, dt) {
+  const I = m.intent, r = m.it.J.release || [0, 0], b = m.before, f = m.frame;
+  const vx = I.vx * dt, vy = I.vy * dt, u = clamp(((f.x - b.x - r[0]) * vx + (f.y - b.y - r[1]) * vy) / (vx * vx + vy * vy || 1), 0, 1);
+  return Math.hypot(f.x - b.x - r[0] - vx * u, f.y - b.y - r[1] - vy * u) > JUMP * f.k;
+}
 
 const ENDS = [10, 20, 14, 24];
 export const createSoften = () => ({ live: 0, seen: 0, L: [0, 1, 2, 3].map(() => ({ p: [0, 0, 0], v: [0, 0, 0], t: [0, 0, 0], off: false })) });
 
 // Moves a limb's end to `to`, swinging both bones and keeping their twist.
 // The end bone keeps its facing with `keepEnd`, else turns with the lower.
-function moveEnd(sk, pose, fk, L, to, hint, keepEnd) {
+export function moveEnd(sk, pose, fk, L, to, hint, keepEnd) {
   const A = P(fk, L.a), M = P(fk, L.b), E = P(fk, L.c);
   const n = norm(sub(E, A), [0, -1, 0]), pole = mad(perp(sub(M, A), n), hint, 0.01);
   const sol = solve2(A, to, L.lu, L.ll, pole, 0.004, Math.min(0.12, dist(A, E)));
@@ -35,7 +44,7 @@ function moveEnd(sk, pose, fk, L, to, hint, keepEnd) {
 // the hands must stay put (reaching for the ball). Works on m.base and m.fk.
 export function soften(S, m, fading, loose, dt) {
   const { sk, base, fk, frame: f } = m;
-  if (m.cut || !(dt > 0) || dt > 0.06) S.seen = S.live = 0;
+  if (m.cut || !(dt > 0) || dt > 0.06 || (S.seen && jumped(m, dt))) S.seen = S.live = 0;
   if (S.seen < 2 || (!fading && !S.live)) {
     S.live = fading ? LINGER : 0;
     const c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k, g = fk.gp;
