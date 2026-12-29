@@ -125,9 +125,13 @@ export function createLayout(stage) {
         if (r.width < 1 || r.height < 1) return;
         rects.set(name, { name, left: r.left - all.left, top: r.top - all.top, right: r.right - all.left, bottom: r.bottom - all.top });
       };
+      const veiled = !!stage.ownerDocument.querySelector("[data-overlay]:not([hidden])");
       for (const name in PIECES) {
         const el = stage.querySelector(PIECES[name]);
-        if (el && !el.hidden && !el.parentElement.hidden) put(name, el.getBoundingClientRect());
+        if (!el || el.hidden || el.parentElement.hidden) continue;
+        // A piece a stylesheet steps aside, like the card behind a drawer on a narrow screen.
+        if (!veiled && el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) continue;
+        put(name, el.getBoundingClientRect());
       }
       const dock = stage.querySelector("[data-actions]");
       if (dock && !dock.parentElement.hidden && dock.firstElementChild) {
@@ -153,11 +157,16 @@ export function createLayout(stage) {
     },
   };
   if (typeof MutationObserver === "function") {
-    const mo = new MutationObserver(() => layout.invalidate());
-    mo.observe(stage, { childList: true, attributes: true, attributeFilter: ["class"] });
+    // A class written again unchanged is no change.
+    const mo = new MutationObserver((list) => {
+      if (list.some((m) => m.attributeName !== "class" || m.oldValue !== m.target.getAttribute("class"))) layout.invalidate();
+    });
+    mo.observe(stage, { childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class"] });
+    const menu = stage.ownerDocument.querySelector("[data-overlay]");
+    if (menu) mo.observe(menu, { attributes: true, attributeFilter: ["hidden"] });
     for (const el of stage.children) {
       if (el.matches("canvas, [data-marks], [data-helmet], .fp-edge")) continue;
-      mo.observe(el, { childList: true, attributes: true, attributeFilter: ["hidden", "class"] });
+      mo.observe(el, { childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["hidden", "class"] });
     }
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(() => layout.invalidate());

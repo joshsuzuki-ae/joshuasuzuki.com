@@ -1,76 +1,100 @@
 /* The HUD over play: the tokens and the few shared pieces every part of it
    is built from. Each part has its own sheet after this one (hud-*.css).
+   The values come from the design tokens in menus-tokens.css.
    No backdrop blur: over a picture that changes every frame a blur is worked
    out again every frame. */
 
 body.fp .fp-stage {
   /* Surfaces, darkest to lightest. */
-  --hud-ink: var(--ink, #0b0d11);
-  --hud-glass: rgba(10, 12, 16, 0.78);
-  --hud-glass-2: rgba(10, 12, 16, 0.6);
-  --hud-panel: rgba(13, 16, 21, 0.94);
-  --hud-raised: rgba(255, 255, 255, 0.06);
-  --hud-raised-2: rgba(255, 255, 255, 0.11);
-  --hud-raised-3: rgba(255, 255, 255, 0.17);
-  --hud-line: rgba(255, 255, 255, 0.1);
-  --hud-line-2: rgba(255, 255, 255, 0.2);
-  --hud-line-3: rgba(255, 255, 255, 0.36);
+  --hud-ink: var(--ds-bg);
+  --hud-glass: var(--ds-glass);
+  --hud-glass-2: var(--ds-glass-soft);
+  --hud-panel: var(--ds-panel);
+  --hud-surface: var(--ds-surface);
+  --hud-surface-2: var(--ds-surface-2);
+  --hud-surface-3: var(--ds-surface-3);
+  --hud-raised: var(--ds-fill);
+  --hud-raised-2: var(--ds-fill-2);
+  --hud-raised-3: var(--ds-fill-3);
+  --hud-line: var(--ds-border);
+  --hud-line-2: var(--ds-border-strong);
+  --hud-line-3: var(--ds-border-max);
 
   /* Text. */
-  --hud-text: var(--paper, #f4f5f6);
-  --hud-text-2: #c3c9d2;
-  --hud-text-3: #959daa;
+  --hud-text: var(--ds-text);
+  --hud-text-2: var(--ds-text-muted);
+  --hud-text-3: var(--ds-text-faint);
 
   /* Meaning. */
-  --hud-accent: var(--accent, #ffd400);
-  --hud-accent-hi: var(--accent-2, #ffe14d);
-  --hud-accent-ink: var(--ink, #0b0d11);
-  --hud-accent-soft: rgba(255, 212, 0, 0.14);
-  --hud-good: var(--good, #34d27b);
-  --hud-good-soft: rgba(52, 210, 123, 0.16);
-  --hud-warn: #ffb02e;
-  --hud-warn-soft: rgba(255, 176, 46, 0.16);
-  --hud-bad: var(--bad, #ff5a4f);
-  --hud-bad-soft: rgba(255, 90, 79, 0.18);
-  --hud-info: #6cb6ff;
-  --hud-info-soft: rgba(108, 182, 255, 0.16);
+  --hud-accent: var(--ds-accent);
+  --hud-accent-hi: var(--ds-accent-hi);
+  --hud-accent-ink: var(--ds-accent-ink);
+  --hud-accent-soft: var(--ds-accent-soft);
+  --hud-good: var(--ds-success);
+  --hud-good-soft: var(--ds-success-soft);
+  --hud-warn: var(--ds-warning);
+  --hud-warn-soft: var(--ds-warning-soft);
+  --hud-bad: var(--ds-danger);
+  --hud-bad-soft: var(--ds-danger-soft);
+  --hud-bad-fill: var(--ds-danger-fill);
+  --hud-bad-ink: var(--ds-danger-ink);
+  --hud-info: var(--ds-info);
+  --hud-info-soft: var(--ds-info-soft);
   --hud-team: var(--us, var(--hud-accent));
   --hud-team-ink: var(--us-ink, var(--hud-accent-ink));
 
+  /* Play grades. */
+  --hud-tier-dime: var(--ds-tier-dime);
+  --hud-tier-plus: var(--ds-tier-plus);
+  --hud-tier-even: var(--ds-tier-even);
+  --hud-tier-minus: var(--ds-tier-minus);
+  --hud-tier-danger: var(--ds-tier-danger);
+  --hud-tier-none: var(--ds-tier-none);
+
   /* Type. */
-  --hud-display: var(--face, "Barlow Condensed", "Arial Narrow", sans-serif);
-  --hud-body: var(--body, system-ui, sans-serif);
-  --hud-t-xs: 12px;
-  --hud-t-sm: 14px;
-  --hud-t-md: 16px;
-  --hud-t-lg: 20px;
-  --hud-t-xl: 26px;
-  --hud-t-2xl: 34px;
-  --hud-track: 0.06em;
+  --hud-display: var(--ds-font-display);
+  --hud-body: var(--ds-font-body);
+  --hud-t-xs: var(--ds-text-xs);
+  --hud-t-sm: var(--ds-text-sm);
+  --hud-t-md: var(--ds-text-md);
+  --hud-t-lg: var(--ds-text-lg);
+  --hud-t-xl: var(--ds-text-xl);
+  --hud-t-2xl: var(--ds-text-2xl);
+  --hud-t-3xl: var(--ds-text-3xl);
+  --hud-t-4xl: var(--ds-text-4xl);
+  --hud-track: 0.06em; /* buttons */
+  --hud-track-wide: var(--ds-track); /* small capitals */
+  --hud-track-tight: var(--ds-track-tight); /* titles */
+  --hud-leading: var(--ds-leading);
 
   /* Space, shape, depth. */
-  --hud-s1: 4px;
-  --hud-s2: 8px;
-  --hud-s3: 12px;
-  --hud-s4: 16px;
-  --hud-s5: 24px;
+  --hud-s1: var(--ds-space-1);
+  --hud-s2: var(--ds-space-2);
+  --hud-s3: var(--ds-space-3);
+  --hud-s4: var(--ds-space-4);
+  --hud-s5: var(--ds-space-5);
   --hud-edge: var(--edge, 12px);
-  --hud-r-sm: 3px;
-  --hud-r: 5px;
-  --hud-r-lg: 8px;
-  --hud-r-pill: 999px;
-  --hud-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --hud-shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
-  --hud-halo: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 10px rgba(0, 0, 0, 0.5);
-  --hud-ctl: 40px;
-  --hud-ctl-sm: 32px;
+  --hud-r-sm: var(--ds-radius-sm);
+  --hud-r: var(--ds-radius);
+  --hud-r-lg: var(--ds-radius-lg);
+  --hud-r-xl: var(--ds-radius-xl);
+  --hud-slant: var(--ds-slant);
+  --hud-r-pill: var(--ds-radius-pill);
+  --hud-shadow: var(--ds-shadow);
+  --hud-shadow-lg: var(--ds-shadow-lg);
+  --hud-halo: var(--ds-halo);
+  --hud-sheen: var(--ds-sheen);
+  --hud-ctl: var(--ds-control);
+  --hud-ctl-sm: var(--ds-control-sm);
+  --hud-ctl-lg: var(--ds-control-lg);
 
   /* Motion. */
-  --hud-fast: 110ms;
-  --hud-mid: 180ms;
-  --hud-slow: 280ms;
-  --hud-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --hud-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --hud-fast: var(--ds-fast);
+  --hud-mid: var(--ds-mid);
+  --hud-slow: var(--ds-slow);
+  --hud-ease: var(--ds-ease);
+  --hud-ease-in: var(--ds-ease-in);
+  --hud-ease-pop: var(--ds-ease-pop);
 
   /* Layers. */
   --hud-z-frame: 3;
@@ -99,7 +123,7 @@ body.fp .fp-stage .hud-panel {
   background: var(--hud-panel);
   border: 1px solid var(--hud-line);
   border-radius: var(--hud-r-lg);
-  box-shadow: var(--hud-shadow-lg);
+  box-shadow: var(--hud-sheen), var(--hud-shadow-lg);
   color: var(--hud-text);
 }
 
@@ -107,7 +131,7 @@ body.fp .fp-stage .hud-panel {
 body.fp .fp-stage .hud-label {
   margin: 0;
   font: 700 var(--hud-t-xs) / 1 var(--hud-display);
-  letter-spacing: 0.1em;
+  letter-spacing: var(--hud-track-wide);
   text-transform: uppercase;
   color: var(--hud-text-3);
 }
@@ -118,15 +142,15 @@ body.fp .fp-stage kbd {
   display: inline-grid;
   place-items: center;
   flex: none;
-  min-width: 20px;
-  height: 20px;
+  min-width: var(--ds-key-size);
+  height: var(--ds-key-size);
   padding: 0 5px;
-  border: 1px solid var(--hud-line-2);
+  border: 1px solid var(--ds-key-border);
   border-bottom-width: 2px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--hud-text-2);
-  font: 700 12px / 1 var(--hud-display);
+  border-radius: var(--ds-key-radius);
+  background: var(--ds-key-bg);
+  color: var(--ds-key-text);
+  font: var(--ds-key-font);
   letter-spacing: 0.03em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -158,7 +182,7 @@ body.fp .fp-stage .hud-btn {
   min-height: var(--hud-ctl);
   margin: 0;
   padding: 0 14px;
-  border: 1px solid var(--hud-line);
+  border: 1px solid var(--hud-line-2);
   border-radius: var(--hud-r);
   background: var(--hud-raised);
   color: var(--hud-text);
@@ -172,7 +196,7 @@ body.fp .fp-stage .hud-btn {
 
 body.fp .fp-stage .hud-btn:hover {
   background: var(--hud-raised-2);
-  border-color: var(--hud-line-2);
+  border-color: var(--hud-line-3);
 }
 
 body.fp .fp-stage .hud-btn:active {
@@ -231,8 +255,9 @@ body.fp .fp-stage .hud-btn[disabled] {
 }
 
 body.fp .fp-stage :is(button, input, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--hud-accent);
+  outline: 2px solid transparent;
   outline-offset: 2px;
+  box-shadow: var(--ds-focus-ring);
 }
 
 body.fp .fp-stage .hud-num {
