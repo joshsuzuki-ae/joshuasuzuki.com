@@ -11,6 +11,8 @@ export const PLAYS = [
   { id: "sack", label: "Sack", date: "2027-01-12", book: "reid", pick: "hold" },
   { id: "deep", label: "Deep ball", date: "2027-02-04", book: "reid", pick: "o_Y" },
   { id: "pick", label: "Interception", date: "2027-02-04", book: "reid", pick: "o_H" },
+  { id: "undercenter", label: "Under center", date: "2027-01-12", book: "mcvay", pick: "best" },
+  { id: "playaction", label: "Play action", date: "2027-01-10", book: "johnson", pick: "best" },
 ];
 
 const PHASES = ["live", "air", "yac", "dead"];

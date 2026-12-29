@@ -7,11 +7,11 @@ import { releaseLag, playLead, isFlip } from "../../js/gameday/motion.js";
 import { snapDuration } from "../../js/gameday/ball.js";
 import { clamp, lerp, smooth, wrap, damp, spring } from "./locomotion/math.js";
 import { sample } from "./locomotion/library.js";
-import { NB, newPose, copy, blend, makeFK, fkOf, P, Q, setQ, place, setLeg, setArm, handQ, socketQ, rebase, toWorld, toLocal } from "./skeleton.js";
+import { NB, solve2, newPose, copy, blend, makeFK, fkOf, P, Q, setQ, place, setLeg, setArm, handQ, socketQ, rebase, toWorld, toLocal } from "./skeleton.js";
 import { add, sub, mul, mad, mix, len, norm, perp, put3, put4, get3, get4, ID, qi, qm, qv, qa, qs, between, within, UP, LEFT, FWD } from "./vec.js";
 import { BALL, createGrip, stepGrip, hold, clearChest } from "./grip.js";
 import { FREE } from "./intent.js";
-import { fakeMate, drawnAt, FAKE_SPAN } from "./avoid.js";
+import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -66,13 +66,13 @@ export function createQb(m, lib) {
   const S = readSet(sk, lib);
   const pass = { clip: { mark: MARK }, on: false, gone: false, spent: 0, w: 0, t: 0, kind: "", style: "pocket", both: 1 };
   return {
-    S, pass, on: false, fade: 0, w: 0, want: false, mode: "", next: "", jump: false,
+    S, pass, on: false, fade: 0, w: 0, took: null, want: false, mode: "", next: "", jump: false,
     pose: newPose(sk), fk: makeFK(), tmp: newPose(sk), was: newPose(sk), wasF: { x: 0, y: 0, face: 0, k: 1 },
     grip: createGrip(), size: BALL * 1.5 * 0.72 / m.frame.k,
     hip: sp(), chest: sp(), head: sp(), nod: sp(), lx: sp(), ly: sp(), h: sp(), ox: sp(), oy: sp(),
     fake: sp(), run: sp(), ready: sp(), watch: sp(), show: sp(), line: sp(),
     feet: [0, 1].map((i) => ({ i, sg: i ? -1 : 1, x: 0, y: 0, yaw: 0, lift: 0, heel: 0, sw: null, down: 0 })),
-    knees: [0, 0], th: null,
+    knees: [0, 0], part: [0, 0], th: null,
   };
 }
 
@@ -124,9 +124,14 @@ export function stepQb(C, m, F, dt, cut, off = false) {
   const mode = off ? "" : modeOf(C, m, F);
   C.want = !!mode;
   C.next = mode;
+  if (cut || m.intent.eyes) C.took = null;
   if (m.intent.eyes && C.on) { C.on = false; C.w = C.fade = 0; C.th = null; stopPass(C, 0); }
   if (cut) { C.on = !!mode; C.w = C.fade = mode ? 1 : 0; C.fresh = true; C.enter = false; C.th = null; stopPass(C, 0); }
-  else if (mode && !C.on) { C.on = C.fresh = C.enter = true; C.th = null; stopPass(C, 0); copy(C.was, m.base); Object.assign(C.wasF, m.before); }
+  else if (mode && !C.on) { C.on = C.fresh = C.enter = true; C.th = null; stopPass(C, 0); copy(C.was, m.base); Object.assign(C.wasF, m.before); C.took = null;
+    // Out of a mesh ride at once, carrying off what differs from the pose shown.
+    const d = F.play.drop;
+    if (d && d.mesh && d.rpo && C.fade <= 0 && !(m.owned > 0.05) && !(m.leaving > 0)) { copy(C.was, m.prev); C.took = { t: 0, held: m.grip.on > 0 }; C.fade = C.w = 1; }
+  }
 }
 function stopPass(C, spent) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = spent; T.t = 0; T.kind = ""; }
 
@@ -148,10 +153,25 @@ export function applyQb(C, m, F, dt) {
   }
   for (let i = 0; i < n; i++) think(C, m, F, dt / n, (n - 1 - i) * (dt / n));
   build(C, m, F, dt);
+  if (C.took) carryOn(C, m, dt);
   Object.assign(C.wasF, m.frame);
   C.fresh = false; C.enter = false;
   if (C.w >= 1) { copy(m.base, C.pose); fkOf(m.sk, m.base, m.fk); }
   else mixOver(C, m);
+}
+function carryOn(C, m, dt) {
+  const K = C.took, o = C.pose, over = 0.22;
+  if (!K.q) {
+    rebase(C.was, C.wasF, m.frame);
+    K.q = []; K.p = sub(get3(C.was.p, 0), get3(o.p, 0)); K.s = sub(get3(C.was.s, 0), get3(o.s, 0));
+    for (let b = 1; b < NB; b++) K.q[b] = b === 27 && !K.held ? ID : qm(get4(C.was.q, b * 4), qi(get4(o.q, b * 4)));
+    if (!K.held) K.s = [0, 0, 0];
+  }
+  K.t += dt;
+  const w = 1 - ease(K.t / over);
+  if (w <= 0) { C.took = null; return; }
+  for (let b = 1; b < NB; b++) put4(o.q, b * 4, qm(qs(ID, K.q[b], w), get4(o.q, b * 4)));
+  put3(o.p, 0, mad(get3(o.p, 0), K.p, w)); put3(o.s, 0, mad(get3(o.s, 0), K.s, w));
 }
 // Falling, or the play has moved on: the pose he had gives way.
 function leave(C, m) {
@@ -199,13 +219,39 @@ function reset(C, m, F) {
   C.vx = m.intent.vx; C.vy = m.intent.vy; C.ax = C.ay = 0;
   C.lastLift = -1; C.sinceLift = 9; C.rest = 0; C.chop = 0.4; C.n = 0; C.gait = 0; C.side = 0; C.ending = 0; C.closing = false; C.way = "";
   C.depth = d.setDepth ? Math.max(0, d.setDepth - (C.underC ? 0.9 : 5)) : 3;
-  C.aim = undefined; C.fakeTo = DOWNFIELD - 2.2; C.fakeSide = 0; C.near = 0; C.fakeDone = false; C.swing = 0;
+  C.aim = undefined; C.fakeTo = DOWNFIELD - 2.2; C.fakeSide = 0; C.near = 0; C.fakeDone = false; C.met = null; C.swing = 0;
   C.grip = createGrip(); C.low = createGrip(); stepGrip(C.low, "belly", 1, 1, 0, true); C.arms = [null, null]; C.built = false; C.loose = 0; C.fixing = false; C.bob = 0; C.jump = false; C.sock = { s: Array.from(sk.socket), q: Array.from(ID) }; C.sink = 0;
   if (C.enter) {
     const g = fkOf(sk, C.was, makeFK());
     C.seedFrom = { hip: C.wasF.face + yawOf(Q(g, 1)), chest: C.wasF.face + yawOf(Q(g, 4)), head: C.wasF.face + yawOf(Q(g, 6)), feet: sk.sides.map((S) => toWorld(C.wasF, P(g, S.foot))) };
   } else C.seedFrom = null;
 }
+
+// What was shown live, so that a replay of the same snap turns as that did.
+const TURNED = ["hip", "chest", "head", "line"], EASED = ["fake", "show"], PLAIN = ["fakeSide", "near", "ending"];
+const tapes = [];
+const tapeOf = (s) => tapes.find((r) => r.of === s.offense);
+function remember(C, s, t, cut) {
+  let r = tapeOf(s);
+  if (!r) { tapes.unshift((r = { of: s.offense, at: [] })); if (tapes.length > 3) tapes.pop(); }
+  if (r.at.length && t < r.at[r.at.length - 1].t - 0.1) r.at = [];
+  const last = r.at[r.at.length - 1];
+  if (last && t <= last.t + 1e-4) return;
+  r.at.push({ t, cut: !last || cut || t - last.t > 0.12, a: [...TURNED.map((n) => C[n].x), C.fakeTo], b: [...EASED.map((n) => C[n].x), ...PLAIN.map((n) => C[n])], closing: C.closing, done: C.fakeDone, side: C.side, way: C.way });
+}
+function recall(s, t) {
+  const r = tapeOf(s), L = r ? r.at : [];
+  if (L.length < 2) return null;
+  let lo = 0, hi = L.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (L[mid].t <= t) lo = mid; else hi = mid - 1; }
+  const p = L[lo], q = L[lo + 1];
+  if (!q || q.cut || t < p.t) return Math.abs(t - p.t) < 0.04 ? p : null;
+  const u = (t - p.t) / (q.t - p.t);
+  return { ...p, a: p.a.map((x, i) => x + wrap(q.a[i] - x) * u), b: p.b.map((x, i) => lerp(x, q.b[i], u)) };
+}
+
+// When he begins to turn for a fake.
+const span0 = (s, plan) => Math.max(snapDuration(s) * 0.8, plan.t - 0.72);
 
 // ---- Thinking: where everything wants to be.
 function think(C, m, F, dt, ahead) {
@@ -230,38 +276,47 @@ function think(C, m, F, dt, ahead) {
   const v = hyp(C.vx, C.vy) / k, mv = Math.atan2(C.vy, C.vx);
   const moving = ease2(C.run, mode === "stance" ? 0 : smooth(0.5, 1.8, v), 0.1);
   const snapT = t - snapDuration(s);
-  C.t = t; C.X = X; C.Y = Y; C.v = v;
+  C.t = t; C.k = k; C.X = X; C.Y = Y; C.v = v;
 
-  // Play action: turn away and offer the ball to the back.
-  let fake = 0, mate = null;
-  if (mode === "pocket" && d.fake && !C.fakeDone) {
-    mate = fakeMate(s);
-    const at = mate && (drawnAt(F.ctx, mate.id) || mate);
-    const gap = mate ? hyp(at.x - X, at.y - Y) : 9;
-    const closing = mate ? ((X - mate.x) * ((mate.vx || 0) - vx) + (Y - mate.y) * ((mate.vy || 0) - vy)) / (gap * gap + 1e-3) : 0;
-    const until = closing > 0.05 ? 1 / closing : 9;
-    // A back still coming late in a short fake is waited on a little.
-    const endT = Math.min(d.fake + FAKE_SPAN[1], (d.setTime || 2) - 0.6);
-    // One who has gone past is not chased.
-    if (mate && mate.y > Y + 0.8 && t > 0.45) C.fakeDone = true;
-    const meets = !!mate && t < endT && mate.y < Y + 0.5 && (gap < 2.2 || (t + until < endT + 0.2 && until < 0.7));
-    const going = !C.fakeDone && (t < d.fake || meets);
-    if (going && t > snapDuration(s) * 0.8) {
-      fake = 1; C.near = clamp(1 - (gap - 0.8) / 3, 0, 1);
-      const a = mate && gap > 0.4 ? Math.atan2(at.y - Y, at.x - X) : DOWNFIELD - 2.2;
-      // Right-handers reverse out anticlockwise on a boot to their left;
-      // otherwise they open to the right.
-      const rel = wrap(a - DOWNFIELD);
-      if (!C.side) C.side = d.boot && s.bootSide ? Math.sign(s.bootSide) : -1;
-      const sg = C.side, u = (sg < 0 && rel > 0.5 ? rel - 2 * Math.PI : sg > 0 && rel < -0.5 ? rel + 2 * Math.PI : rel) * sg;
-      const to = DOWNFIELD + sg * clamp(u, C.underC ? 1.7 : 1.2, 2.5);
-      C.fakeTo = init || C.fake.x < 0.05 ? to : C.fakeTo + (to - C.fakeTo) * damp(0.1, dt);
-      const sd = clamp(wrap(a - C.fakeTo) * smooth(0.3, 1.2, gap) * (1 - smooth(2.4, 3.1, Math.abs(wrap(a - C.fakeTo)))), -1, 1);
-      C.fakeSide = init ? sd : C.fakeSide + (sd - C.fakeSide) * damp(0.1, dt);
-    } else if (t > d.fake) C.fakeDone = true;
+  // Play action: turn away and offer the ball to the back as he comes by.
+  let fake = 0, offer = 0;
+  const plan = d.fake && s.phase === "live" ? fakePlan(s, F.ctx) : null;
+  if (plan) C.met = plan.t;
+  if (plan && mode === "pocket" && !C.fakeDone && t > span0(s, plan)) {
+    const mate = fakeMate(s), at = drawnAt(F.ctx, mate.id) || mate, dx = at.x - X, dy = at.y - Y, gap = hyp(dx, dy);
+    const to = plan.t - t;
+    // He has gone by, or never came near.
+    if (to < -0.18 || (dy > 0.9 && to < 0.2) || (to < 0.12 && gap > 1.9)) C.fakeDone = true;
+    else {
+      fake = 1; offer = to < 0.45 ? 1 : 0;
+      C.near = clamp(1 - (gap - 0.8) / 3, 0, 1);
+      // C.side > 0 opens anticlockwise, to his left.
+      if (!C.side || C.fake.x < 0.1) C.side = -plan.side;
+      const sg = C.side, a = Math.atan2(dy, dx), rel = wrap(a - DOWNFIELD);
+      const u = (sg < 0 && rel > 0.5 ? rel - 2 * Math.PI : sg > 0 && rel < -0.5 ? rel + 2 * Math.PI : rel) * sg;
+      // Faces where they will meet, and then the back himself.
+      const goal = DOWNFIELD + sg * lerp(2.05, clamp(u - 0.15, C.underC ? 1.45 : 1.2, 2.2), smooth(3.5, 1.2, gap) * smooth(0.2, 0.6, gap));
+      C.fakeTo = init || C.fake.x < 0.05 ? goal : C.fakeTo + clamp((goal - C.fakeTo) * damp(0.08, dt), -3 * dt, 3 * dt);
+      const sd = clamp(wrap(a - C.fakeTo) * smooth(0.3, 1.0, gap) * (1 - smooth(2.4, 3.1, Math.abs(wrap(a - C.fakeTo)))), -1, 1);
+      C.fakeSide = init ? sd : C.fakeSide + (sd - C.fakeSide) * damp(0.08, dt);
+    }
   }
-  const fk_ = ease2(C.fake, fake, fake ? 0.07 : 0.11);
-  ease2(C.show, fake ? 0.8 + 0.2 * C.near : 0, fake ? 0.07 : 0.1);
+  // Begun part way through, the turn and the offer are as far along as they would be.
+  const age = plan && mode === "pocket" && init && !C.seedFrom ? [t - span0(s, plan), t - Math.max(span0(s, plan), plan.t - 0.45), t - plan.t - 0.18] : null;
+  let fk_ = ease2(C.fake, fake, fake ? 0.08 : 0.12);
+  ease2(C.show, offer ? 0.85 + 0.15 * C.near : 0, offer ? 0.07 : 0.1);
+  if (age && age[0] > 0 && age[2] < 0.6) {
+    const along = (a, h1, h2) => (fake ? damp(h1 * 1.6, a) : age[2] > 0 ? 1 - damp(h2 * 1.6, age[2]) : 0);
+    fk_ = fake || age[2] > 0 ? along(age[0], 0.08, 0.12) : 0; set(C.fake, fk_); set(C.show, fake && !offer ? 0 : along(age[1], 0.07, 0.1));
+    if (!fake) { C.fakeTo = DOWNFIELD - plan.side * 1.5; C.side = -plan.side; }
+  }
+  const kept = old(s, F) && (init || C.kept) && mode !== "stance" && s.phase !== "dead" ? recall(s, t) : null;
+  C.kept = !!kept;
+  if (kept) {
+    [fk_, C.show.x, C.fakeSide, C.near] = kept.b; C.fake.x = fk_; C.fake.v = C.show.v = 0;
+    C.fakeTo = DOWNFIELD + wrap(kept.a[4] - DOWNFIELD);
+    C.fakeDone = kept.done; C.side = kept.side; C.closing = kept.closing; C.way = kept.way;
+  }
 
   const ready = ease2(C.ready, mode !== "stance" && (C.underC ? t > 0.06 : snapT > -0.08) ? 1 : 0, C.underC ? 0.09 : 0.08);
   const watch = ease2(C.watch, mode === "after" ? 1 : 0, 0.25);
@@ -275,7 +330,8 @@ function think(C, m, F, dt, ahead) {
   }
   // The line his feet are set on follows his eyes lazily.
   const lineG = mode === "after" ? (C.th ? C.th.aim : look) : DOWNFIELD + clamp(wrap(look - DOWNFIELD) * 0.6, -0.65, 0.65);
-  const line = turn(C.line, lineG, mode === "after" ? 0.5 : 0.22, 2.5);
+  if (kept) set(C.line, lineG + wrap(kept.a[3] - lineG));
+  const line = kept ? C.line.x : turn(C.line, lineG, mode === "after" ? 0.5 : 0.22, 2.5);
 
   stepPass(C, m, F, dt, init, ahead, v);
 
@@ -294,12 +350,13 @@ function think(C, m, F, dt, ahead) {
     const top = d.setTime || 1.5, braking = v > 0.3 ? -(C.ax * C.vx + C.ay * C.vy) / k / k / v : 0;
     // Goals here are unwound angles about downfield, so that hips and chest
     // always come back the way they went.
-    const soon = t > clamp(d.fake ? d.fake + 0.8 : 0, top * 0.55, Math.max(top * 0.55, top - 0.5));
+    const late = C.met ?? (d.fake || 0), soon = t > clamp(late ? late + 0.8 : 0, top * 0.55, Math.max(top * 0.55, top - 0.5));
     if (!d.boot && dropping && soon && v < 5.5 && (braking > 1.5 || t > top - 0.3)) C.closing = true;
     if (C.closing && !dropping && t > top + 0.5 && v > 1.5 && braking < 0) C.closing = false;
+    if (kept) C.closing = kept.closing;
     const cl = C.closing ? 1 : 0;
     C.ending = init ? cl : clamp(C.ending + clamp(cl - C.ending, -dt / 0.4, dt / 0.4), 0, 1);
-    const opens = dropping && top - (d.fake || 0) > 0.4 ? smooth(0.0, 0.12, t) * 0.95 : 0;
+    const opens = dropping && top - late > 0.4 ? smooth(0.0, 0.12, t) * 0.95 : 0;
     const go = Math.max(moving, init ? 0 : opens) * (1 - 0.85 * ease(C.ending));
     if (go > 0) {
       // Dropping opens the hips, further on a deep drop; rolling out he
@@ -321,12 +378,13 @@ function think(C, m, F, dt, ahead) {
     }
     const op = dropping ? smooth(C.underC ? 0 : 0.04, C.underC ? 0.15 : 0.2, t) : ready;
     if (op < 1) { hipG = lerp(DOWNFIELD, hipG, op); chestG = lerp(DOWNFIELD, chestG, op); }
-    if (fk_ > 0.01) {
+    if (fk_ > 0.01 && !kept) {
       hipG = lerp(hipG, C.fakeTo, fk_);
       chestG = lerp(chestG, C.fakeTo + clamp(C.fakeSide * 0.5, -0.4, 0.4), fk_);
     }
   }
   if (mode === "after") C.ending = Math.max(0, C.ending - dt / 0.4);
+  if (kept) C.ending = kept.b[4];
   C.dropping = dropping;
 
   // Body height and lean.
@@ -380,6 +438,11 @@ function think(C, m, F, dt, ahead) {
     driveThrow(C, th, T, hipG, chestG, dt, init);
     hip = C.hip.x; chest = C.chest.x;
   }
+  if (kept) {
+    for (let i = 0; i < 2; i++) { const S = i ? C.chest : C.hip; S.x += wrap(kept.a[i] - S.x); }
+    hip = C.hip.x; chest = C.chest.x;
+    if (th && !th.done) { th.rc = th.rcN = wrap(chest - th.aim - T.chest); th.rf = th.rc - clamp(th.rc * 0.5, -0.2, 0.2) * ease((th.t + 0.06) / 0.16); }
+  }
   hip += 0.07 * carry; chest -= 0.06 * carry * (th && !th.done ? T.settle : 1);
   C.hipOut = hip; C.chestOut = chest;
 
@@ -415,10 +478,11 @@ function think(C, m, F, dt, ahead) {
   if (th && !th.done) hg = th.aim;
   else if (fk_ > 0.01) hg = look + wrap(chest + 0.2 - look) * ease(fk_ * 1.5);
   hg = chest + clamp(wrap(hg - chest), -1.4, 1.4);
-  turned(C.head, hg, th ? 0.05 : 0.07, 9);
+  if (kept) set(C.head, chest + wrap(kept.a[2] - chest)); else turned(C.head, hg, th ? 0.05 : 0.07, 9);
   let nod = mode === "stance" ? (C.underC ? -0.05 : 0.05) : 0.06 + 0.15 * fk_;
   if (mode === "after") { const b = s.ball; nod = s.phase === "air" && b.z ? -clamp(Math.atan2((b.z - 2) , Math.max(6, hyp(b.x - X, b.y - Y))), 0, 0.4) : 0.05; }
   ease2(C.nod, nod, 0.12);
+  if (!old(s, F) && s.offense && C.want && C.w >= 1 && (s.phase === "live" || s.phase === "air" || s.phase === "yac")) remember(C, s, t, init);
   feet(C, m, dt, init);
 }
 
@@ -449,12 +513,26 @@ function beginThrow(C, m, F, ti, to, init, v) {
   const full = init && !C.seedFrom;
   C.th = { S, aim, aimTo: aim, t: START, e: full ? 1 : 0, eT: 0.2, gone: false, done: false, rc: 0, strided: false, through: false, armE: full ? 1 : 0, armT: 0.18 };
   C.aim = aim; C.pass.on = true; C.pass.kind = S.name;
+  const d = F.play.drop, open = full ? 0 : wrap(C.chest.x - aim);
+  C.th.mesh = !full && !!(d && d.rpo && d.mesh) && F.play.t < d.mesh + 0.3;
+  // Thrown straight from a body already open past the target.
+  C.th.open = C.mode === "after" ? smooth(0.1, 0.45, open) : 0;
+  if (C.th.mesh || C.th.open > 0) {
+    // With no time to turn away and back, he finishes nearer square.
+    const sq = C.th.mesh ? 1 : C.th.open;
+    C.th.S = { ...S, turn: S.turn * lerp(1, C.th.mesh ? 0.45 : 0.6, sq), coil: S.coil * lerp(1, 0.6, sq) };
+    C.th.sq = sq;
+  }
   return C.th;
 }
 // About where a pass to him will go.
 function leadOf(r, f, q) {
   const T = clamp(hyp(r.x - f.x, r.y - f.y) / 22 + 0.3, 0.4, 2), o = q.offset;
-  return { x: r.x + (r.vx || 0) * T + (o ? o.x || 0 : 0), y: r.y + (r.vy || 0) * T + (o ? o.y || 0 : 0) };
+  const p = { x: r.x + (r.vx || 0) * T + (o ? o.x || 0 : 0), y: r.y + (r.vy || 0) * T + (o ? o.y || 0 : 0) };
+  // A man close by will have got out in front by the time it is thrown.
+  const near = 1 - smooth(4, 9, hyp(p.x - f.x, p.y - f.y));
+  if (near > 0) { p.y += Math.max(0, f.y + 2.5 - p.y) * near; p.x += (r.vx || 0) * 0.3 * near; }
+  return p;
 }
 function stepPass(C, m, F, dt, init, ahead, v) {
   const s = F.play, f = m.frame, P_ = C.pass;
@@ -484,7 +562,7 @@ function stepPass(C, m, F, dt, init, ahead, v) {
     const from = clamp(since - dt, 0, lag), span = Math.max(lag - from, 0.02);
     th.from = from; th.span = span; th.lag = lag;
     th.start = had ? Math.max(th.t, -span * 1.6) : -Math.min(span, 0.11) * 1.0;
-    if (!had) { th.eT = Math.max(span + 0.06, 0.14); th.armT = Math.max(span + 0.03, 0.12); th.t = th.start; }
+    if (!had) { th.eT = Math.max(span + 0.06, 0.14); th.armT = Math.max(span + 0.03, 0.12); if (th.mesh) th.armT = Math.max(span + 0.08, 0.18); th.t = th.start; }
     th.gone = true;
     P_.gone = true;
     if (since > lag) th.t = since - lag;
@@ -514,7 +592,7 @@ function driveThrow(C, th, T, hipG, chestG, dt, init) {
   const rawH = th.aim + T.hip, rawC = th.aim + T.chest;
   // Thrown with no time to coil, he starts from where he stands.
   if (!th.loaded && !init) {
-    if (th.lead === undefined) { th.lead = clamp(wrap(C.chest.x - rawC) * 0.6, 0, 0.8); th.leadH = clamp(wrap(C.hip.x - rawH) * 0.8, 0, 0.9); }
+    if (th.lead === undefined) { const keep = 1 - (th.sq || 0); th.lead = clamp(wrap(C.chest.x - rawC) * 0.6, 0, 0.8) * keep; th.leadH = clamp(wrap(C.hip.x - rawH) * 0.8, 0, 0.9) * lerp(1, 0.5, 1 - keep); }
   }
   const early = ease((th.t + 0.16) / 0.32);
   const trim = th.trim || 0, rH = rawH + (th.leadH || 0) * (1 - early) - (th.loaded ? 0.2 * ease((th.t + 0.12) / 0.12) * (1 - ease(th.t / 0.25)) : 0), rC = rawC + (th.lead || 0) * (1 - early) + trim * (1 - ease((th.t + 0.02) / 0.4));
@@ -527,9 +605,18 @@ function driveThrow(C, th, T, hipG, chestG, dt, init) {
   else {
     const pre = th.t < 0;
     // Track the curve plus the gap that was there, which closes gently.
-    track(C.chest, goalC, th, "c", dt, pre ? (th.loaded ? 13.5 : 12) : 13.5, 170);
-    const tw = wrap(C.chest.x - goalH);
-    track(C.hip, goalH + tw - clamp(tw, -1.1, 1.1), th, "h", dt, pre ? 7.5 : 9, 110);
+    const op = th.open || 0;
+    track(C.chest, goalC, th, "c", dt, pre ? (th.loaded ? 13.5 : lerp(12, 15, op)) : 13.5, lerp(170, 230, op));
+    let gH = goalH;
+    // Standing, the hips open no further than the planted feet will bear,
+    // short of wringing his trunk.
+    if (th.gone && th.t > 0 && C.v < 1.8 && th.S.name !== "run") {
+      const [L, R] = C.feet, lx = L.x - R.x, ly = L.y - R.y, k = C.k, most = Math.atan2(ly, lx) - Math.PI / 2;
+      const over = wrap(gH - most);
+      if (over > 0 && over < 2) gH -= Math.min(over, Math.max(0, 0.78 - wrap(C.chest.x - goalH))) * smooth(0.15, 0.3, hyp(lx, ly) / k) * (1 - smooth(1.2, 1.8, C.v));
+    }
+    const tw = wrap(C.chest.x - gH), lim = lerp(1.1, 1.2, op);
+    track(C.hip, gH + tw - clamp(tw, -lim, lim), th, "h", dt, (pre ? 7.5 : 9) + 2.5 * op, 110 + 30 * op);
   }
   // Past halfway round the nearer way may swap; keep the one taken.
   const rc = C.chest.x - rawC;
@@ -547,10 +634,11 @@ function track(S, g, th, key, dt, rate, acc) {
   let e = wrap(g - S.x) - ff * dt;
   // Keep whichever way round the chest set off.
   if (th.rcN !== undefined && Math.abs(th.rcN) > 2 && th.t < 0.2) e = -th.rcN + wrap(e + th.rcN);
-  const close = th.t < 0.3 ? (th.loaded ? (th.gone && key === "c" ? 14 : 11) : 8) : 6;
+  const k = th.t < 0.3 && key === "c" ? th.sq || 0 : 0;
+  const close = th.t < 0.3 ? (th.loaded ? (th.gone && key === "c" ? 14 : 11) : lerp(8, th.mesh ? 22 : 16, k)) : 6;
   // Do not wind further away from the target when there is no time.
-  const fwd = th.t > -0.2 && !th.loaded ? Math.max(ff, -1) : ff;
-  const most = th.loaded && th.gone && key === "c" ? 10 : 7.5;
+  const fwd = th.t > -0.2 && !th.loaded ? Math.max(ff, -1 - 8 * k) : ff;
+  const most = th.loaded && th.gone && key === "c" ? 10 : 7.5 + (th.mesh ? 7.5 : 4.5) * k;
   const want = clamp(fwd + clamp(e * close, -most, most), -rate, rate);
   S.v += clamp(want - S.v, -acc * dt, acc * dt);
   S.x += S.v * dt;
@@ -565,7 +653,7 @@ function home(C, i, k, X, Y) {
     o = C.underC ? off(DOWNFIELD, sg * 0.22, sg * 0.04) : off(DOWNFIELD, sg * 0.23, sg * 0.08);
     yaw = DOWNFIELD + sg * 0.2;
   } else if (past) {
-    o = off(hip, sg * 0.15, sg * 0.08); yaw = hip + sg * 0.2;
+    const fin = th && !th.done ? 0.14 + 0.06 * ease(th.t / 0.3) : 0.08; o = off(hip + (fin - 0.08) * 4, sg * (0.15 + (fin - 0.08) * 0.5), sg * fin); yaw = hip + sg * 0.2;
   } else {
     // qb_set's spacing, laid along hips turned a little further closed.
     const setHip = C.line.x + S.hip - 0.35, way = th && !th.done ? th.aim - 0.75 : setHip;
@@ -582,7 +670,7 @@ function home(C, i, k, X, Y) {
     // left one crosses in front of the right.
     const n = Math.max(hyp(C.vx, C.vy), 1e-3), ux = C.vx / n, uy = C.vy / n;
     const l = off(hip, 1, 0), fw = off(hip, 0, 1), cross = Math.abs(ux * l[0] + uy * l[1]);
-    const x = C.crossK, w = lerp(0.13 + 0.12 * cross, 0.03, x), fore = sg * 0.1 * x;
+    const x = C.crossK, w = lerp(0.14 + 0.08 * cross, 0.08, x), fore = sg * (0.16 * x + 0.04 * cross * (1 - x));
     o = [lerp(o[0], l[0] * sg * w + fw[0] * fore, mv), lerp(o[1], l[1] * sg * w + fw[1] * fore, mv)];
     yaw += wrap(hip + sg * 0.12 - yaw) * mv;
   }
@@ -598,7 +686,7 @@ function feet(C, m, dt, init) {
   const k = m.frame.k, v = C.v, A = C.feet, BX = C.X + C.ox.x, BY = C.Y + C.oy.x;
   const th = C.th && !C.th.done ? C.th : null, casting = !!th && th.S.name !== "run";
   const spd = hyp(C.vx, C.vy) || 1e-3, ux = C.vx / spd, uy = C.vy / spd;
-  const l = off(C.hipOut, 1, 0), crossG = smooth(0.5, 0.85, Math.abs(ux * l[0] + uy * l[1])) * smooth(1.5, 3, v);
+  const l = off(C.hipOut, 1, 0), crossG = smooth(0.5, 0.85, Math.abs(ux * l[0] + uy * l[1])) * smooth(2.4, 3.8, v) * (1 - ease(C.ending)) * (th && th.gone ? 0 : 1);
   C.crossK = init ? crossG : C.crossK + (crossG - C.crossK) * damp(0.08, dt);
   if (init) {
     for (const ft of A) {
@@ -626,10 +714,11 @@ function feet(C, m, dt, init) {
       th.strided = true;
       const g = at(0.12, S.stride), far = hyp(g[0] - L.x, g[1] - L.y) / k, q = Math.min(1, 0.3 / (far || 1));
       if (far > 0.18 && S.stride > 0.2) lift(C, L, 0.12, 0.05, [lerp(L.x, g[0], q), lerp(L.y, g[1], q), th.aim - 0.3]);
-    } else if (!th.through && th.t > 0.12 && v < 1.6 && !L.sw) {
+    } else if (!th.through && th.t > 0.06 && v < 1.6 && !L.sw) {
       th.through = th.strided = true;
       if (S.through > 0 && !R.sw) {
-        const g = at(-0.2, lerp(0.05, 0.3, S.through)), far = hyp(g[0] - R.x, g[1] - R.y) / k;
+        const fa = off(th.aim, 0, 1), la = off(th.aim, 1, 0), ll = ((L.x - C.X) * la[0] + (L.y - C.Y) * la[1]) / k, lf = ((L.x - C.X) * fa[0] + (L.y - C.Y) * fa[1]) / k;
+        const g = at(Math.min(-0.2, Math.max(-0.45, ll - 0.36)) - 0.04, Math.min(lerp(0.0, 0.2, S.through), lf)), far = hyp(g[0] - R.x, g[1] - R.y) / k;
         if (far > 0.15) lift(C, R, clamp(0.24 + far * 0.2, 0.28, 0.42), 0.06 + S.kick, [g[0], g[1], th.aim + 0.1]);
       }
     } else if (th.t > 0.14 && S.through === 0) th.through = true;
@@ -655,10 +744,12 @@ function feet(C, m, dt, init) {
       C.gait = 0;
       const hi = plant ? 1 : G[0].err >= G[1].err ? 0 : 1, i = C.pulse > 0.1 && G[0].err > 0.05 ? 0 : hi;
       const tol = C.pulse > 0.1 ? 0.05 : C.fixing ? 0.1 : C.mode === "after" ? 0.24 : C.mode === "stance" ? 0.12 : 0.16;
-      const may = !held || (G[i].out > 0.65 && th.t > 0.12);
+      // Feet left crossed under hips that turned step out at once.
+      const lw = off(C.hipOut, 1, 0), tangled = !!th && th.gone && th.t > 0.12 && ((A[0].x - A[1].x) * lw[0] + (A[0].y - A[1].y) * lw[1]) < 0.06 * k;
+      const may = !held || (G[i].out > 0.65 && th.t > 0.12) || tangled;
       // The first step out of the snap is the back foot going.
       const opening = C.dropping && C.t < 0.35 && !C.n && C.depth > 1 && C.fake.x < 0.01;
-      if (may && !opening && G[i].err > tol && C.rest > 0.04) {
+      if (may && !opening && (G[i].err > tol || (tangled && G[i].err > 0.04)) && C.rest > (tangled ? 0.01 : 0.04)) {
         lift(C, A[i], clamp(0.18 + G[i].err * 0.3, 0.2, 0.34), clamp(0.04 + G[i].err * 0.12, 0.045, 0.1)); C.fixing = true;
       } else {
         if (C.rest > 0.1) C.fixing = false;
@@ -687,7 +778,7 @@ function feet(C, m, dt, init) {
           const brake = v > 0.3 ? clamp(1 + (((C.ax * ux + C.ay * uy) / spd) * rem), 0.4, 1.5) : 1;
           const NX = BX + C.vx * rem * brake, NY = BY + C.vy * rem * brake;
           g = home(C, ft.i, k, NX, NY);
-          let a = half * smooth(0.4, 1.0, v) * clamp(brake, 0.4, 1.2) * (1 - 0.5 * ease(C.ending) * (1 - smooth(2.5, 4, v)));
+          let a = half * smooth(0.4, 1.0, v) * clamp(brake, 0.4, 1.2) * (1 - 0.5 * ease(C.ending) * (1 - smooth(2.5, 4, v))) * (1 - 0.12 * C.crossK);
           // The front foot reaches out to brake through a moving throw.
           if (S.brace === undefined) S.brace = th && ft.i === 0 && th.t < 0.05 && v > 0.8 ? clamp(v * 0.1, 0.12, 0.3) * k : 0;
           if (S.brace) {
@@ -695,6 +786,9 @@ function feet(C, m, dt, init) {
             a = Math.max(a, S.brace);
           }
           g[0] += ux * a; g[1] += uy * a;
+          // How far a foot may cross the midline.
+          const lw = off(C.hipOut, 1, 0), over = -0.16 - (((g[0] - NX) * lw[0] + (g[1] - NY) * lw[1]) * ft.sg) / k;
+          if (over > 0 && !S.brace) { g[0] += lw[0] * over * ft.sg * k; g[1] += lw[1] * over * ft.sg * k; }
           const far = hyp(g[0] - NX, g[1] - NY) / (0.46 * k);
           if (far > 1) { g[0] = NX + (g[0] - NX) / far; g[1] = NY + (g[1] - NY) / far; }
         }
@@ -702,7 +796,19 @@ function feet(C, m, dt, init) {
         S.tx += (g[0] - S.tx) * kk; S.ty += (g[1] - S.ty) * kk; S.tyaw += wrap(g[2] - S.tyaw) * kk; S.set = true;
       }
       const u = S.u, e = ease(u), arc = Math.sin(Math.PI * u), up = Math.sin(Math.PI * (u + 0.1 * arc));
-      ft.x = lerp(S.x, S.tx, e); ft.y = lerp(S.y, S.ty, e); ft.yaw = S.yaw + wrap(S.tyaw - S.yaw) * e;
+      ft.x = lerp(S.x, S.tx, e); ft.y = lerp(S.y, S.ty, e);
+      // Carried round the other foot, the left one in front.
+      if (!S.by) {
+        const o = A[1 - ft.i], px = S.tx - S.x, py = S.ty - S.y, pl = hyp(px, py) || 1e-6, qx = px / pl, qy = py / pl;
+        const along = ((o.x - S.x) * qx + (o.y - S.y) * qy) / pl, aside = ((o.x - S.x) * -qy + (o.y - S.y) * qx) / k;
+        const fw = off(C.hipOut, 0, ft.sg), want = (-qy * fw[0] + qx * fw[1]) >= 0 ? 1 : -1;
+        const way = Math.abs(aside) > 0.06 ? -Math.sign(aside) : want;
+        const miss = aside * -way, bend = along > 0.05 && along < 0.95 && !S.loose && pl > 0.08 * k ? clamp(0.2 - miss, 0, 0.14) : 0;
+        S.by = [-qy * way * bend * k, qx * way * bend * k];
+        if (o.sw) { S.by[0] *= 0.6; S.by[1] *= 0.6; }
+      }
+      if (arc > 0) { const b = arc * arc; ft.x += S.by[0] * b; ft.y += S.by[1] * b; }
+      ft.yaw = S.yaw + wrap(S.tyaw - S.yaw) * e;
       ft.lift = S.l * (1 - e) + S.h * lerp(0.8 * up * up + 0.2 * (1 - (1 - arc) ** 2), 0.35 * up * up + 0.5 * arc + 0.15 * Math.sqrt(Math.max(arc, 0)), S.to ? 0 : smooth(0.06, 0.1, S.h));
       ft.heel = lerp(S.heel, 0.1, e) + 0.3 * arc * clamp(S.h * 6, 0, 1);
       sw += ft.sg * (2 * u - 1) * arc;
@@ -779,6 +885,7 @@ function build(C, m, F, dt) {
   for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
 
   // Legs.
+  const legs = [];
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], ft = C.feet[i], A = feetAt[i], hp = P(g, S.leg.a);
     let a = A.a;
@@ -789,14 +896,43 @@ function build(C, m, F, dt) {
       a = [hp[0] + d[0] * q, a[1], hp[2] + d[2] * q];
       const w0 = toWorld(f, A.a), w1 = toWorld(f, a); ft.x += w1[0] - w0[0]; ft.y += w1[1] - w0[1];
     }
-    const dir = norm(sub(a, hp), [0, -1, 0]);
+    const soft = lerp(0.012, 0.006, C.watch.x);
     let k = wrap(C.hipOut + clamp(wrap(ft.yaw - C.hipOut), -1.1, 1.1) * 0.6 + S.sg * 0.12);
+    // Crossed over, the trailing knee follows its foot and the leading one stays out.
+    const lw = off(C.hipOut, 1, 0), P0 = C.feet[i], P1 = C.feet[1 - i], end = (F_) => (F_.sw ? [F_.sw.tx, F_.sw.ty] : [F_.x, F_.y]);
+    const sep = (p, q) => (((p[0] - q[0]) * lw[0] + (p[1] - q[1]) * lw[1]) * S.sg) / f.k;
+    const over = smooth(0.05, -0.2, Math.min(sep([P0.x, P0.y], [P1.x, P1.y]), (sep(end(P0), end(P1)) + sep([P0.x, P0.y], [P1.x, P1.y])) / 2));
+    if (over > 0) k += (i ? -0.55 : -0.35) * over;
+    legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
+  }
+  const poleOf = (L, k) => { const p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)]; return norm(perp(p, L.dir), p); };
+  clearKnees(C, sk, legs, poleOf, dt, first);
+  for (let i = 0; i < 2; i++) {
+    const A = feetAt[i], L = legs[i];
+    let k = wrap(L.k + C.part[i]);
     if (!first) k = C.knees[i] + clamp(wrap(k - C.knees[i]), -12 * dt, 12 * dt);
     C.knees[i] = k;
-    const pole = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)];
-    setLeg(sk, o, g, i, a, norm(perp(pole, dir), pole), A.fq, A.tq, lerp(0.012, 0.006, C.watch.x));
+    setLeg(sk, o, g, i, L.a, poleOf(L, k), A.fq, A.tq, L.soft);
   }
   arms(C, m, F, dt, first, cq, up4, th, T);
+}
+
+// Turns the knees apart where crossing legs would run into each other.
+function clearKnees(C, sk, legs, poleOf, dt, first) {
+  const at = (i, r) => { const L = legs[i], G = sk.sides[i].leg, s = solve2(L.hp, L.a, G.lu, G.ll, poleOf(L, L.k + r), L.soft); return [mix(L.hp, s.mid, 0.55), mix(L.hp, s.mid, 0.8), s.mid, mix(s.mid, s.end, 0.33), mix(s.mid, s.end, 0.66), s.end]; };
+  const gapOf = (X, Y) => { let m = 1; for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) if (i < 5 || j < 5) { const a = X[i], b = Y[j], d = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2; if (d < m) m = d; } return Math.sqrt(m); };
+  const need = 0.17, X0 = at(0, 0), Y0 = at(1, 0);
+  let best = [0, 0];
+  if (gapOf(X0, Y0) < need + 0.04 || Math.abs(C.part[0]) + Math.abs(C.part[1]) > 0.02) {
+    const A = [-0.6, -0.3, 0, 0.3, 0.6, 0.9], B = [-0.9, -0.6, -0.3, 0, 0.3, 0.6];
+    const XS = A.map((a) => at(0, a)), YS = B.map((b) => at(1, b));
+    let cost = Infinity;
+    A.forEach((a, i) => B.forEach((b, j) => {
+      const c = Math.max(0, need - gapOf(XS[i], YS[j])) * 14 + (Math.abs(a) + Math.abs(b) + Math.max(0, -a) + Math.max(0, b)) * 0.2 + (Math.abs(a - C.part[0]) + Math.abs(b - C.part[1])) * 0.3;
+      if (c < cost) { cost = c; best = [a, b]; }
+    }));
+  }
+  for (let i = 0; i < 2; i++) C.part[i] = first ? best[i] : C.part[i] + clamp((best[i] - C.part[i]) * damp(0.045, dt), -9 * dt, 9 * dt);
 }
 
 function armOf(sk, g, i) {
@@ -930,7 +1066,7 @@ export function holdQb(C, m, dt, size, below) {
   const s = get3(pose.s, 0), q = get4(pose.q, 108), th = C.th, swing = I.ball.on;
   const style = !C.want ? I.ball.style : C.faking ? "belly" : C.grip.style;
   if (w >= 1) {
-    stepGrip(grip, swing ? style : "", swing, th ? 0 : 1, dt, m.cut);
+    stepGrip(grip, swing ? style : "", swing, th ? 0 : 1, dt, m.cut || !!C.took);
     if (grip.on <= 0) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); }
   } else {
     const ids = [8, 9, 10, 11, 16, 18, 19, 20, 21, 26], keep = ids.map((b) => pose.q.slice(b * 4, b * 4 + 4));

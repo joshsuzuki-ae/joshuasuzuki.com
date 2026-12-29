@@ -16,8 +16,8 @@
 // time, `s.t + (o.deadFor || 0)` or `o.t`, where `o` is update()'s fourth
 // argument.
 import { createContact, DT } from "./index.js";
-import { Pose, blendPose, followWay } from "./rig.js";
-import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap } from "./math.js";
+import { Pose, blendPose, followWay, fwdOf } from "./rig.js";
+import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
 import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay } from "./sim-adapter.js";
 import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js";
@@ -44,6 +44,8 @@ const span = (P) => [P.at(6, [0, 0.08, 0.04]), [(P.p[14][0] + P.p[24][0]) / 2, (
 const scaleEdit = (e, k) => (k === 1 ? e : { ...e, tx: e.tx * k, ty: e.ty * k, tz: e.tz * k, dx: e.dx * k, dy: e.dy * k });
 const facing = (p, q) => Math.abs(wrap(Math.atan2(q.y - p.y, q.x - p.x) - p.yaw)) < 1.3;
 const blank = () => ({ x: 0, v: 0 });
+// Radians off his facing at which a spot has gone by him, and radians a second he turns after one.
+const PASSED = 2, TURN = 3.5;
 const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
 
 // Lays one recorded entry over the pose a man would have.
@@ -84,9 +86,16 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
       // It has to be gone by the end of the fade even where the new pose is itself fading out.
       const u = e.over, left = 1 - smoother((e.age / fade - 0.3) / 0.65);
       if (u.edit) { for (const k of ["w", "reach", "dx", "dy"]) u.edit[k] *= left; B0 = applyEdit(new Pose(B0.build), B0, u.edit); }
-      else B0 = compose({ pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(`${id}|under`, u.way));
+      else {
+        // It keeps turning the way it was turning while it was on top.
+        const key = `${id}|under`, held = kept && kept.get(id);
+        if (held && u.way && held.track === u.from) kept.set(key, held);
+        B0 = compose({ pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(key, u.way));
+      }
     }
-    slots.set(id, slotOf(id, e, compose(e, B0, undefined, B0 ? wayOf(id, e.way) : e.way)));
+    const way = B0 ? wayOf(id, e.way) : e.way;
+    if (kept && B0 && way) way.track = e.from;
+    slots.set(id, slotOf(id, e, compose(e, B0, undefined, way)));
   }
   if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace("|under", ""))) kept.delete(id);
   return slots;
@@ -275,6 +284,24 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     e.goal = Math.max(e.goal, o.w || 0); e.join = Math.max(e.join, o.join || 0);
     e.ox += o.dx || 0; e.oy += o.dy || 0;
   }
+  // After the whistle a man may run right past the spot he reaches for.
+  // He turns after it no faster than a body can and, once it is behind
+  // his shoulder, lets it go for good.
+  function aimAt(e, id, dx, dy) {
+    const P = raw(id), A = e.aim || (e.aim = { off: null, far: 0, x: e.tx, y: e.ty, passed: false, gone: blank() });
+    spring(A.gone, A.passed ? 1 : 0, 10, DT);
+    if (!P) return A;
+    const x = P.p[1][0] / scale + dx, y = P.p[1][1] / scale + dy, f = fwdOf(P.q[4]), face = Math.atan2(f[1], f[0]);
+    const off = wrap(Math.atan2(e.ty - y, e.tx - x) - face), far = Math.hypot(e.tx - x, e.ty - y);
+    if (A.off === null) { A.off = off; A.far = far; }
+    if (Math.abs(off) > PASSED) A.passed = true;
+    if (!A.passed) A.off += clamp((off - A.off) * 0.3, -TURN * DT, TURN * DT);
+    // Reached for at arm's length or more, so that drawing him a little
+    // off this spot, as a replay may, hardly turns him.
+    A.far += (Math.max(1.5, far) - A.far) * 0.1;
+    A.x = x + Math.cos(face + A.off) * A.far; A.y = y + Math.sin(face + A.off) * A.far;
+    return A;
+  }
   function think() {
     for (const e of edits.values()) Object.assign(e, { goal: 0, join: 0, ox: 0, oy: 0, best: -1 });
     const c = anticipation ? carrierOf(s) : null;
@@ -303,9 +330,14 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const [gx, gy] = clampLen([e.ox, e.oy, 0], 2);
       const ws = e.meta.kind === "space" || e.meta.kind === "help" ? (gx || gy ? 12 : 6) : 8;
       spring(e.x, gx, ws, DT); spring(e.y, gy, ws, DT);
-      const dx = e.x.x, dy = e.y.x, ww = Math.min(1, w + j);
+      const dx = e.x.x, dy = e.y.x;
+      let ww = Math.min(1, w + j), tx = e.tx, ty = e.ty;
+      if (fall && e.role === "rush" && (ww > 0 || e.aim)) {
+        const A = aimAt(e, id, dx, dy);
+        tx = A.x; ty = A.y; ww *= 1 - sat(A.gone.x);
+      }
       if (ww < 0.005 && Math.hypot(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); live.delete(id); continue; }
-      e.now = { role: e.role, w: ww, reach: e.role === "rush" ? 0.85 * ww : 0, tx: e.tx, ty: e.ty, tz: e.tz, dx, dy };
+      e.now = { role: e.role, w: ww, reach: e.role === "rush" ? 0.85 * ww : 0, tx, ty, tz: e.tz, dx, dy };
       live.set(id, { edit: e.now, meta: e.meta });
       recording.edit(tick, id, e.meta, scaleEdit(e.now, scale));
     }

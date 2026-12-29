@@ -1,6 +1,6 @@
 // Preview page: a few real snaps through the new renderer, with an instant
 // replay after notable plays.
-//   play=pass|tackle|sack|deep|pick   cam=game|eyes   renderer=old
+//   play=pass|tackle|sack|deep|pick|undercenter|playaction   cam=game|eyes   renderer=old
 //   wear=lush|light|worn|<0..1.5>   quality=0..2 (fixed)   ui=0   stats   vision
 //   loop (repeat one snap without replays)   replay (open on the replay)
 //   manual (frames advance only through window.gfx)
