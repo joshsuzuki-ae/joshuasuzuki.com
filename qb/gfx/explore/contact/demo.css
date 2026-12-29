@@ -1,0 +1,10 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: #eee; font: 14px/1.3 system-ui, sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+nav { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: rgba(10, 12, 16, 0.7); }
+nav div { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+button { font: inherit; color: inherit; border: 0; border-radius: 6px; padding: 6px 11px; background: rgba(255, 255, 255, 0.1); cursor: pointer; white-space: nowrap; }
+button:hover { background: rgba(255, 255, 255, 0.2); }
+button[aria-pressed="true"] { background: #f2f2ee; color: #111; }
+[hidden] { display: none !important; }
+.note { position: fixed; right: 10px; top: 8px; margin: 0; font: 12px ui-monospace, monospace; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.labels span { position: fixed; transform: translateX(-50%); font-weight: 600; padding: 3px 9px; border-radius: 5px; background: rgba(10, 12, 16, 0.6); pointer-events: none; }
