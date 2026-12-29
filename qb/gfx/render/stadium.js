@@ -45,10 +45,10 @@ function shellMaterial(light, assets) {
       vec2 uv = vec2(dot(vGxW, T), dot(vGxW, Bt));
       vec4 m = texture2D(tN, uv / 37.0);
       float px = length(fwidth(uv));
-      if (k < 5) {
-        float sc = k == 0 ? 4.0 : k == 1 ? 3.5 : k == 2 ? 3.0 : k == 3 ? 5.0 : 3.0;
+      if (k < 4) {
+        float sc = k == 0 ? 4.0 : k == 1 ? 3.5 : k == 2 ? 3.0 : 3.0;
         vec3 s = texture(tSurf, vec3(uv / sc, float(k))).rgb;
-        float amt = k == 4 ? 0.5 : 1.3;
+        float amt = k == 3 ? 0.5 : 1.3;
         diffuseColor.rgb *= (1.0 + (s.b - 0.5) * amt) * (0.82 + 0.36 * m.r);
         if (k == 0 && an.z < 0.7) {
           // Formwork joints and rain streaks.
@@ -58,10 +58,10 @@ function shellMaterial(light, assets) {
         }
         vec2 n = (s.rg * 2.0 - 1.0) * vec2(1.0, -1.0) * (k == 1 ? 1.0 : 0.7);
         gBump = T * n.x + Bt * n.y;
-      } else if (k == 5) {
+      } else if (k == 4) {
         vec2 j = abs(fract(uv / 2.5) - 0.5) * 2.5;
         diffuseColor.rgb *= (0.93 + 0.1 * m.g) * (1.0 - 0.12 * (1.0 - smoothstep(0.02, 0.06 + px, j.x)));
-      } else if (k == 7) {
+      } else if (k == 6) {
         float per = 0.5, f = fract(uv.x / per);
         float vis = 1.0 - smoothstep(0.1, 0.4, px / per);
         diffuseColor.rgb *= mix(0.85, mix(0.4, 1.05, smoothstep(0.1, 0.25, f) * (1.0 - smoothstep(0.85, 1.0, f))) * (0.85 + 0.3 * texture2D(tN, vec2(floor(uv.x / per) * 0.137, 0.3)).b), vis);
@@ -72,7 +72,7 @@ function shellMaterial(light, assets) {
     normal: "normal = normalize((viewMatrix * vec4(normalize(normalize(vWN) + gBump), 0.0)).xyz);",
     // Light bounced around the bowl reaches a little of the occluded parts.
     light: `reflectedLight.indirectDiffuse += diffuseColor.rgb * mix(vec3(0.05, 0.045, 0.04), uSkyAvg * 0.25, vFin.x) * (0.4 + 0.6 * vFin.x);
-      if (vSurf > 4.5 && vSurf < 5.5) reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.45;`,
+      if (vSurf > 3.5 && vSurf < 4.5) reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.45;`,
   });
 }
 

@@ -58,7 +58,7 @@ function pieces(t0, t1) {
   return out;
 }
 
-export const SURF = { concrete: 0, metal: 1, floor: 2, grime: 3, panel: 4, fabric: 5, plain: 6, slat: 7 };
+export const SURF = { concrete: 0, metal: 1, floor: 2, panel: 3, fabric: 4, plain: 5, slat: 6 };
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -162,7 +162,7 @@ export function buildStadium({ home, second }) {
   const steel = [0.075, 0.08, 0.09], white = [0.62, 0.62, 0.6], dark = [0.025, 0.026, 0.03], alu = [0.4, 0.41, 0.43];
   const trim = mix3(home, [0.08, 0.08, 0.08], 0.25).map((v) => v * 0.8), trimD = mix3(home, [0.03, 0.03, 0.035], 0.72);
   const gold = second.map((v) => v * 0.65), lamp = [1, 0.93, 0.82];
-  const { concrete, metal, floor, grime, panel, fabric, plain, slat } = SURF;
+  const { concrete, metal, floor, panel, fabric, plain, slat } = SURF;
 
   const inward = (t) => { const a = normalAt(t); return [-Math.cos(a), -Math.sin(a), 0]; };
   const outward = (t) => { const a = normalAt(t); return [Math.cos(a), Math.sin(a), 0]; };

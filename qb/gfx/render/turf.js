@@ -32,15 +32,15 @@ function numerals() {
     const n = i < 5 ? i + 1 : i - 4, d = i < 5 ? 1 : -1;
     g.setTransform(k, 0, 0, k, ((i % 3) + 0.5) * w * k, (Math.floor(i / 3) + 0.5) * h * k);
     const glyph = (n, x, s) => {
-      g.save(); g.translate(x - 2 / 3, -1); g.scale(1 / 3, 1 / 3);
+      g.save(); g.translate(x - 0.72, -1); g.scale(0.36, 1 / 3);
       g.lineWidth = s; g.lineCap = g.lineJoin = "round";
       g.stroke(new Path2D(GLYPHS[n])); g.restore();
     };
     const all = (grow) => {
-      glyph(n, -0.95, 0.95 + grow * 6); glyph(0, 0.95, 0.95 + grow * 6);
+      glyph(n, -1.05, 1.05 + grow * 6); glyph(0, 1.05, 1.05 + grow * 6);
       if (n < 5) {
         g.beginPath();
-        g.moveTo(d * 1.95, -0.95); g.lineTo(d * 1.95, -0.45); g.lineTo(d * 2.95, -0.7); g.closePath();
+        g.moveTo(d * 2.1, -0.95); g.lineTo(d * 2.1, -0.45); g.lineTo(d * 3.1, -0.7); g.closePath();
         g.fill();
         if (grow) { g.lineWidth = grow * 2; g.stroke(); }
       }
@@ -77,7 +77,7 @@ function endZone(label) {
     g.textAlign = "center"; g.textBaseline = "alphabetic"; g.lineJoin = "miter"; g.miterLimit = 3;
     const m = g.measureText(text), cap = m.actualBoundingBoxAscent || 70;
     const natural = m.width / cap;
-    const w = Math.min(FW - 13, natural * 5.6 * 1.45), h = Math.min(5.6, (w / natural) * 1.25);
+    const w = Math.min(FW - 14, natural * 5.6 * 1.45), h = Math.min(5.6, (w / natural) * 1.25);
     const sy = h / cap, sx = w / m.width;
     const put = (dx, dy, stroke, color) => {
       g.save(); g.translate(dx, dy + h / 2); g.transform(sx, 0, -sx * 0.12, sy, h * 0.06, 0);
@@ -262,7 +262,9 @@ const SURFACE = /* glsl */ `
 roughnessFactor = 0.85;
 float contactOcc = 1.0;
 for (int i = 0; i < 22; i++) { vec2 cd = gp - uContact[i].xy; float cr = uContact[i].z; if (cr > 0.0) contactOcc *= 1.0 - 0.6 * exp(-dot(cd, cd) / (cr * cr) * 2.5); }
-gxAo = contactOcc * (0.9 + 0.2 * mac1.r);
+vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X + 13 - 24)}, 50.0);
+float toWall = 24.0 - length(max(bq, 0.0)) - min(max(bq.x, bq.y), 0.0);
+gxAo = contactOcc * (0.9 + 0.2 * mac1.r) * (0.45 + 0.55 * smoothstep(0.0, 4.0, toWall));
 `;
 const NORMAL = /* glsl */ `
 {
@@ -310,14 +312,16 @@ varying vec4 vBlade;
 `;
 const BLADE_MAIN = /* glsl */ `
 {
-  const float S = 12.0;
-  vec2 root = uAround + mod(aRoot.xy * S - uAround + S * 0.5, S) - S * 0.5;
+  bool core = fract(aRoot.z * 7.77) < 0.5;
+  float S = core ? 6.0 : 12.0;
+  vec2 mid = core ? mix(cameraPosition.xy, uAround, 0.55) : uAround;
+  vec2 root = mid + mod(aRoot.xy * S - mid + S * 0.5, S) - S * 0.5;
   float dist = distance(vec3(root, 0.0), cameraPosition);
   float r1 = fract(aRoot.z * 17.31), r2 = fract(aRoot.z * 91.7), r3 = fract(aRoot.z * 53.3);
   vec3 fld = textureLod(tField, gFieldUv(root), 0.0).rgb;
   vec3 mac = textureLod(tMacro, root / 6.0, 2.0).rgb;
   float wear = gWear(fld, mac);
-  float keep = (1.0 - smoothstep(0.0, 1.0, (dist - 4.0) / 5.0 - r1 * 0.4)) * (1.0 - smoothstep(5.0, 6.0, distance(root, uAround))) * step(wear * 0.9 + mac.g, r3 + 0.02);
+  float keep = (1.0 - smoothstep(0.0, 1.0, (dist - 4.0) / 5.0 - r1 * 0.4)) * (1.0 - smoothstep(S * 0.4, S * 0.5, distance(root, mid))) * step(wear * 0.9 + mac.g, r3 + 0.02);
   float inX = min(root.x, ${f(FW)} - root.x), inY = min(root.y, 100.0 - root.y);
   float inF = min(inX, min(root.y + 10.0, 110.0 - root.y));
   vec2 lean = gLean(root, 0.15) * step(0.0, inF);
@@ -327,7 +331,7 @@ const BLADE_MAIN = /* glsl */ `
   float wdt = (0.005 + dist * 0.0008) * keep;
   float tip = position.y;
   vec2 bend = (lean * 0.55 + vec2(-side.y, side.x) * (r3 - 0.3) * 1.4) * h;
-  transformed = vec3(root + side * position.x * wdt + bend * tip, h * tip - 0.004);
+  float tall = 1.0;
   vBlade = vec4(0.0);
   if (h > 0.0) {
     vec3 V = normalize(cameraPosition - vec3(root, 0.0));
@@ -347,11 +351,14 @@ const BLADE_MAIN = /* glsl */ `
     }
     float nm; vec2 nuv = gNumUv(root, nm);
     float ln = max(gLines(root, vec2(0.002), inX, inY, inF, 0.002, on), step(0.5, textureLod(tNums, nuv, 0.0).r) * nm);
-    c = mix(c, vec3(0.5, 0.51, 0.48) * (0.8 + 0.3 * r2), ln * (0.75 + 0.2 * tip));
+    c = mix(c, vec3(0.46, 0.47, 0.44) * (0.85 + 0.2 * r2), ln * (0.75 + 0.2 * tip));
+    tall = 1.0 - 0.5 * ln;
     float occ = 1.0;
     for (int i = 0; i < 22; i++) { vec2 cd = root - uContact[i].xy; float cr = uContact[i].z; if (cr > 0.0) occ *= 1.0 - 0.6 * exp(-dot(cd, cd) / (cr * cr) * 2.5); }
     vBlade = vec4(c * mix(0.5, 1.55, tip), occ);
   }
+  h *= tall;
+  transformed = vec3(root + side * position.x * wdt + bend * tall * tip, h * tip - 0.004);
   // (Same arithmetic as project_vertex, which ran before this.)
   mvPosition = modelViewMatrix * vec4(transformed, 1.0);
   gl_Position = projectionMatrix * mvPosition;
@@ -406,7 +413,7 @@ export function createTurf({ light, assets, theme, aniso, bounds }) {
       reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * pow(1.0 - saturate(V.z), 3.0) * 0.35;
       ${OVERLAY} }`,
   });
-  const COUNT = 100000;
+  const COUNT = 120000;
   const blades = new THREE.Mesh(bladeGeometry(COUNT), bmat);
   blades.frustumCulled = false;
   blades.receiveShadow = true;
