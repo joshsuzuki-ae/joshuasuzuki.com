@@ -4644,8 +4644,8 @@ function frame(now, paint = true) {
     }
   }
   s = app.state;
-  if (!s) syncYardage(null);
   if (!s) replayCam.leave();
+  if (!s) syncYardage(null);
   if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
     previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;
