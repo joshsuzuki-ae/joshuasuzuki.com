@@ -117,9 +117,14 @@ function sync() {
   ui.querySelector("[data-act=vision]").hidden = mode === "eyes";
   if (!q.has("stats")) $("[data-note]").textContent = mode === "eyes" ? "Drag to look around" : "";
 }
-let shown = q.get("turf") || "default";
-const swapBtn = ui.querySelector("[data-act=look]");
-const label = () => (swapBtn.textContent = shown === "proto" ? "New turf" : "Prototype turf");
+let shown = q.get("turf") || "default", mine = shown === "proto" ? "default" : shown;
+const swapBtn = ui.querySelector("[data-act=look]"), wearBtn = ui.querySelector("[data-act=wear]");
+const label = () => {
+  swapBtn.textContent = shown === "proto" ? "New turf" : "Prototype turf";
+  wearBtn.textContent = mine === "worn" ? "Lush field" : "Worn field";
+  wearBtn.hidden = shown === "proto";
+};
+const swap = (n) => { shown = n; label(); swapTurf(world, theme, n === "default" ? undefined : n, q.get("tier"), share); };
 label();
 ui.querySelector("[data-act=bodies]").textContent = standIn ? "New players" : "Old players";
 ui.querySelector("[data-act=bodies]").hidden = old;
@@ -135,7 +140,8 @@ const acts = {
   pause: () => (paused = !paused),
   slow: () => (speed = speed < 1 ? 1 : 0.3),
   vision: () => (useVision = !useVision),
-  look: () => { shown = shown === "proto" ? "default" : "proto"; label(); swapTurf(world, theme, shown === "default" ? undefined : shown, q.get("tier"), share); },
+  look: () => swap(shown === "proto" ? mine : "proto"),
+  wear: () => swap((mine = mine === "worn" ? "default" : "worn")),
   bodies: () => go((n) => (standIn ? n.delete("players") : n.set("players", "standin"))),
 };
 ui.addEventListener("click", (e) => {
