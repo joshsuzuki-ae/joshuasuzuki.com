@@ -251,12 +251,12 @@ export function createStadium({ light, assets, theme, snap }) {
       const v = Math.abs(lit);
       // Dimly lit rooms behind glass.
       const span = [t + 0.06 / grow(t), t + w];
-      const g = 0.3 + 0.7 * v;
+      const g = v < 0.3 ? 0.08 : 0.15 + 0.35 * v;
       B.use([0.05, 0.034, 0.022], { glow: g, grain: 0.0, rough: 0.15 });
       band(clubD - 0.08, z0 + 1.1, clubD - 0.08, z1 - 0.95, 0.5, 0.6, span);
-      B.use([1.0, 0.75, 0.5], { glow: 0.12 * g + 0.03, grain: 0 });
+      B.use([1.0, 0.75, 0.5], { glow: 0.25 * g, grain: 0 });
       band(clubD - 0.1, z1 - 1.3, clubD - 0.1, z1 - 1.15, 1, 1, [t + w * 0.2, t + w * 0.8]);
-      if (rnd() < 0.2) { B.use([0.35, 0.5, 0.9], { glow: 0.06, grain: 0 }); band(clubD - 0.1, z0 + 2.5, clubD - 0.1, z0 + 3.0, 1, 1, [t + w * 0.3, t + w * 0.7]); }
+      if (rnd() < 0.2) { B.use([0.35, 0.5, 0.9], { glow: 0.05, grain: 0 }); band(clubD - 0.1, z0 + 2.5, clubD - 0.1, z0 + 3.0, 1, 1, [t + w * 0.3, t + w * 0.7]); }
       // People standing at the glass.
       B.use([0.012, 0.012, 0.014], { grain: 0 });
       for (let k = 0; k < 2; k++) if (rnd() < 0.45) { const u = t + w * (0.15 + 0.5 * rnd() + k * 0.2), pw = 0.42 / grow(t); band(clubD - 0.13, z0 + 1.1, clubD - 0.13, z0 + 2.5 + rnd() * 0.25, 1, 1, [u, u + pw]); }

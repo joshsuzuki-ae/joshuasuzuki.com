@@ -1,7 +1,8 @@
-// Stand-in players and ball: the current Gameday character, motion and
-// ball, driven as scene.js drives them and lit by the new pipeline. This is
-// the one file the glTF characters replace.
+// Players and ball: the current Gameday motion and ball, driven as scene.js
+// drives them and lit by the new pipeline. The bodies are the glTF
+// characters (characters.js) or, with none given, the stand-ins.
 import { THREE } from "./shared.js";
+import { createCharacters, loadCharacters } from "./characters.js";
 import { editLast } from "./lighting.js";
 import { DT } from "../../js/sim/engine.js";
 import { seen, memoryFade } from "../../js/sim/vision.js";
@@ -16,7 +17,7 @@ import { createBodies } from "../../js/gameday/bodies.js";
 import { separatePresnapDefense } from "../../js/gameday/scene.js";
 
 const asset = (n) => new URL(`../../js/gameday/assets/${n}`, import.meta.url).href;
-export const loadPlayers = () => Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin"))]).then(([model, clips]) => ({ model, clips }));
+export const loadPlayers = (standIn) => Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), standIn ? null : loadCharacters()]).then(([model, clips, chars]) => ({ model, clips, chars }));
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
 
@@ -79,6 +80,7 @@ export function createPlayers({ light, theme, loaded, aniso }) {
   editLast(numbers.material, "calm", calm);
   editLast(helmet, "calm", calmHelmet);
   editLast(stripe, "calm", calmHelmet);
+  const chars = loaded.chars ? createCharacters({ light, theme, data: loaded.chars, numbers }) : null;
   const captured = createCaptured(loaded.clips);
   const ball = createBall((p) => light.std({ ...p, emissiveIntensity: 0.3, roughness: 0.55 }, { player: true, tag: "ball" }));
   const gm = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide, emissive: "#556070" });
@@ -86,12 +88,13 @@ export function createPlayers({ light, theme, loaded, aniso }) {
   ghosts.group.traverse((o) => o.isInstancedMesh && o.setColorAt(0, new THREE.Color("#fff")));
   const group = new THREE.Group();
   group.add(skinned.group, ball.group, ghosts.group);
+  if (chars) group.add(chars.group);
 
   const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), wasNear = new Set(), lying = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   const fwd = new THREE.Vector3();
-  let drawnAt = null, wasLoose = false, snapFrom = null, maxNear = 10;
+  let hadOld = false, drawnAt = null, wasLoose = false, snapFrom = null, maxNear = 10;
 
   function update(frame, camera, pxH) {
     const s = frame.state, now = frame.now || 0, scale = frame.scale || 1, tape = frame.tape || null;
@@ -173,12 +176,21 @@ export function createPlayers({ light, theme, loaded, aniso }) {
     wasNear.clear();
     for (const it of list) if (it.near) wasNear.add(it.p.id);
     const running = play.phase === "live" || play.phase === "air" || play.phase === "yac";
-    const draw = () => skinned.update(list, scale, running && !frame.cut && !frame.nearPx ? 1 : Infinity);
+    // (The man the camera sits in keeps the stand-in body, which is made for that view.)
+    const old = chars ? list.filter((it) => it.headless) : list;
+    const wasOld = hadOld; hadOld = old.length > 0;
+    const draw = () => (!chars || old.length || wasOld ? skinned.update(old, scale, running && !frame.cut && !frame.nearPx ? 1 : Infinity) : new Map());
     let info = draw();
     const me = frame.eyes !== undefined ? info.get(frame.eyes) : null;
     if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = draw();
+    const holder = ballHolder(play);
+    if (chars) {
+      const own = me && info.get(frame.eyes);
+      info = new Map(chars.update(list.filter((it) => !it.headless), scale, { state: play, dt: playDt, cut, lead: pLead, holder, deadFor: loose ? ctx.deadFor : 0, releaseIn: frame.releaseIn }));
+      if (own) info.set(frame.eyes, own);
+    }
     ghosts.update(ghostList, scale);
-    const holder = ballHolder(play), hi = holder && info.get(holder.id);
+    const hi = holder && info.get(holder.id);
     const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
     if (play.phase === "presnap") snapFrom = centerSpot(play, info.get("o_C"), ctx.huddle);
     else if (frame.cut || ctx.replay || !snapFrom) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
@@ -186,5 +198,5 @@ export function createPlayers({ light, theme, loaded, aniso }) {
     const ballAt = ball.update(play, held, frame.ballScale || scale, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: ctx.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: ctx.replay });
     return { info, ballAt, list, deadFor: ctx.deadFor };
   }
-  return { group, update, setNear: (n) => (maxNear = n), near: () => skinned.drawn.near };
+  return { group, update, setNear: (n) => (maxNear = n), near: () => (chars || skinned).drawn.near };
 }

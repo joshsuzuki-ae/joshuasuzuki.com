@@ -21,7 +21,7 @@ export const LEVELS = [
   { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3 },
 ];
 
-export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense } = {}) {
+export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -42,7 +42,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   };
 
   const ready = (async () => {
-    const [assets, loaded] = await Promise.all([loadAssets(aniso), loadPlayers()]);
+    const [assets, loaded] = await Promise.all([loadAssets(aniso), loadPlayers(standIn)]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = createStadium({ light, assets, theme, snap });
@@ -74,6 +74,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     setQuality(i) { const k = Math.max(0, Math.min(LEVELS.length - 1, i | 0)); if (k !== level) { level = k; size(); } },
     draw(frame, camera) {
       const s = frame.state, now = frame.now || 0;
+      if (!parts) return { players: new Map(), ball: null };
       if (camera.aspect !== W / H) { camera.aspect = W / H; camera.updateProjectionMatrix(); }
       camera.updateMatrixWorld(true);
       const out = parts.players.update(frame, camera, pipe.target.height);

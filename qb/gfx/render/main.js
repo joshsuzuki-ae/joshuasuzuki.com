@@ -1,6 +1,7 @@
 // Prototype page: one real snap through the new renderer.
 //   cam=game|eyes|classic   renderer=old   vision   ui=0   stats
 //   manual (frames advance only through window.gfx), quality=0..2
+//   players=standin
 import { DT, command, step, createSnap, autoThrowType } from "../../js/sim/engine.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { createGame, snapSetup } from "../../js/sim/game.js";
@@ -10,13 +11,12 @@ import { createWorld as createOldWorld } from "../../js/gameday/world.js";
 import { cameraGoal, easePose } from "../../js/gameday/rigs.js";
 import { flightScale } from "../../fp/js/view.js";
 import { createWorld } from "./world.js";
-import { createGameCamera, createEyeCamera } from "./cameras.js";
-import { LOOK } from "./lighting.js";
+import { createGameCamera, createEyeCamera, createClock } from "./cameras.js";
 
 const q = new URLSearchParams(location.search);
 const $ = (s) => document.querySelector(s);
 const canvas = $("[data-canvas]");
-const manual = q.has("manual"), old = q.get("renderer") === "old";
+const manual = q.has("manual"), old = q.get("renderer") === "old", standIn = q.get("players") === "standin";
 const DATE = "2027-01-12", BOOK = "reid";
 
 const book = (await (await fetch(new URL(`../../data/first-snaps/${DATE}.json`, import.meta.url))).json()).books[BOOK];
@@ -25,13 +25,10 @@ const sc = book.scenarios[0];
 const read = sc.analysis.reads.find((r) => r.id === sc.analysis.bestId) || sc.analysis.reads[0];
 const theme = resolveTheme({ playbook: BOOK, seedKey: game.seedKey, weather: game.weather, road: game.road });
 
-const tune = (o, pre) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "number" && q.has(pre + k) ? Number(q.get(pre + k)) : v]));
-const world = old ? createOldWorld(canvas) : createWorld(canvas, { theme, snap: sc, look: tune(LOOK, "l."), preserve: manual });
+const world = old ? createOldWorld(canvas) : createWorld(canvas, { theme, snap: sc, preserve: manual, standIn });
 if (old) world.setQuality(0);
-else {
-  world.setQuality(Number(q.get("quality") || 0));
-  Object.assign(world.settings, tune(world.settings, "p."));
-}
+// Quality is fixed for the session: nothing here switches it by itself.
+else world.setQuality(Number(q.get("quality") || 0));
 const camera = world.camera({ near: 0.06 });
 const gameCam = createGameCamera(), eyeCam = createEyeCamera(), classic = {};
 eyeCam.look.yaw = Number(q.get("yaw") || 0);
@@ -98,8 +95,11 @@ function frame(dt, blind = false) {
     hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - camera.position.x, p.y - camera.position.y) < 1.3).map((p) => p.id));
   }
   const v = useVision && mode !== "eyes" && (s.phase === "live" || s.phase === "air") ? visionFor(s, KNOBS) : null;
-  const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes" };
-  if (!old) { f.blind = blind; if (manual) f.nearPx = 90; }
+  // The page knows when this snap's throw comes, so the windup can start early.
+  const tgt = s.byId[read.id];
+  const releaseIn = !thrown && s.phase === "live" ? { t: Math.max(0, read.idealT - s.t - lead), aim: Math.atan2(tgt.y - s.qb.y, tgt.x - s.qb.x) } : null;
+  const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes", releaseIn };
+  if (!old) { f.blind = blind; if (manual) f.nearPx = 70; }
   drawn = world.draw(f, camera);
   eyeCam.seen(drawn.players.get(s.qb.id));
   cut = false;
@@ -112,20 +112,25 @@ function sync() {
   const on = { pause: paused, slow: speed < 1, vision: useVision };
   for (const [k, val] of Object.entries(on)) ui.querySelector(`[data-act=${k}]`).setAttribute("aria-pressed", val);
   ui.querySelector("[data-act=vision]").hidden = mode === "eyes";
+  if (!q.has("stats")) $("[data-note]").textContent = mode === "eyes" ? "Drag to look around" : "";
 }
 ui.querySelector("[data-act=look]").textContent = old ? "New renderer" : "Old renderer";
+ui.querySelector("[data-act=bodies]").textContent = standIn ? "New players" : "Old players";
+ui.querySelector("[data-act=bodies]").hidden = old;
+function go(edit) {
+  const n = new URLSearchParams(location.search);
+  n.set("cam", mode);
+  if (useVision) n.set("vision", ""); else n.delete("vision");
+  edit(n);
+  location.search = n.toString();
+}
 const acts = {
   replay: restart,
   pause: () => (paused = !paused),
   slow: () => (speed = speed < 1 ? 1 : 0.3),
   vision: () => (useVision = !useVision),
-  look: () => {
-    const n = new URLSearchParams(location.search);
-    n.set("cam", mode);
-    if (old) n.delete("renderer"); else n.set("renderer", "old");
-    if (useVision) n.set("vision", ""); else n.delete("vision");
-    location.search = n.toString();
-  },
+  look: () => go((n) => (old ? n.delete("renderer") : n.set("renderer", "old"))),
+  bodies: () => go((n) => (standIn ? n.delete("players") : n.set("players", "standin"))),
 };
 ui.addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -188,9 +193,10 @@ window.gfx = {
   image: (type = "image/jpeg", k = 0.92) => canvas.toDataURL(type, k),
 };
 if (!manual) {
-  ui.hidden = q.get("ui") === "0";
+  ui.hidden = $("[data-credits]").hidden = q.get("ui") === "0";
   sync();
   let prev = performance.now(), avg = 16;
+  const steady = createClock();
   const note = $("[data-note]");
   const loop = (t) => {
     requestAnimationFrame(loop);
@@ -198,7 +204,8 @@ if (!manual) {
     prev = t;
     avg += (ms - avg) * 0.05;
     if (deadFor > 3.5 && !paused) restart();
-    frame(paused ? 0 : (ms / 1000) * speed);
+    const dt = steady(ms) / 1000;
+    frame(paused ? 0 : dt * speed);
     if (q.has("stats")) { const st = world.stats(); note.textContent = `${(1000 / avg).toFixed(0)} fps · ${st.calls} draws · ${Math.round(st.triangles / 1000)}k tris`; }
   };
   requestAnimationFrame(loop);

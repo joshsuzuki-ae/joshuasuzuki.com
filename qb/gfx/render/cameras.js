@@ -14,6 +14,36 @@ export function spring(st, goal, t, dt) {
   st.x = goal + (d + k) * e;
   return st.x;
 }
+// The ball carried forward between simulation steps.
+function ballAhead(s, lead, out) {
+  const b = s.ball || {}, f = b.from, t = b.target;
+  out[0] = b.x ?? s.qb.x; out[1] = b.y ?? s.qb.y; out[2] = b.z ?? 1.5;
+  if (!(lead > 0)) return out;
+  const c = s.phase === "yac" && s.carrier ? s.byId[s.carrier] : b.state === "held" ? s.qb : null;
+  if (c) { out[0] += (c.vx || 0) * lead; out[1] += (c.vy || 0) * lead; }
+  else if (b.state === "air" && f && t && b.T > 0) { out[0] += ((t.x - f.x) / b.T) * lead; out[1] += ((t.y - f.y) / b.T) * lead; }
+  return out;
+}
+
+// Steadies frame lengths: jitter around the display's period is averaged
+// away and paid back slowly, so the clock never drifts from real time.
+export function createClock() {
+  let period = 0, owed = 0, off = 0;
+  return (ms) => {
+    if (Math.abs(ms - period) > period * 0.3) {
+      if (++off > 3 || !period) { period = ms; off = 0; }
+      const out = ms + owed; owed = 0; return out;
+    }
+    off = 0;
+    owed += ms - period;
+    period += (ms - period) * 0.05;
+    const pay = owed * 0.05;
+    owed -= pay;
+    return period + pay;
+  };
+}
+
+const ahead = [0, 0, 0];
 const KEYS = ["x", "y", "z", "lx", "ly", "lz", "fov"];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -39,7 +69,11 @@ export function gameGoal(s, aspect, lead = 0, cam = null) {
   const c = s.carrier && s.byId[s.carrier] && (s.phase === "yac" || s.phase === "dead") ? s.byId[s.carrier] : null;
   let tx, ty;
   if (c) { tx = c.x + c.vx * lead; ty = c.y + c.vy * lead; }
-  else if (b.target && b.x !== undefined) { const k = s.phase === "air" ? 0.75 : 1; tx = b.x + (b.target.x - b.x) * k; ty = b.y + (b.target.y - b.y) * k; }
+  else if (b.target && b.x !== undefined) {
+    // Aim between the ball and where it will land, never so far ahead that the ball leaves the frame.
+    ballAhead(s, lead, ahead);
+    const span = Math.hypot(b.target.x - ahead[0], b.target.y - ahead[1]) || 1;
+    const k = s.phase === "air" ? Math.min(0.8, 7 / span) : 1; tx = ahead[0] + (b.target.x - ahead[0]) * k; ty = ahead[1] + (b.target.y - ahead[1]) * k; }
   else { tx = b.x ?? s.qb.x; ty = b.y ?? s.qb.y; }
   if (s.phase === "dead" && cam && cam.rest) return cam.rest;
   tx = clamp(CENTER_X + (tx - CENTER_X) * 0.85, 10, 43);
@@ -77,24 +111,24 @@ export function createEyeCamera() {
   const view = createView();
   const cam = {};
   const look = { yaw: 0, pitch: 0 };
-  const ctx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false, aspect: 1 };
+  const ctx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false, aspect: 1 };
   const yaw = { x: 0, v: 0 }, pitch = { x: 0, v: 0 }, fov = { x: 0, v: 0 };
   return {
     look,
     update(camera, s, { aspect, dt, now, cut, lead = 0, deadFor = 0 }) {
       if (cut) { ctx.eye = ctx.head = null; view.snapped = true; }
       ctx.qbX = s.qb.x + s.qb.vx * lead; ctx.qbY = s.qb.y + s.qb.vy * lead;
-      ctx.ball[0] = s.ball.x ?? s.qb.x; ctx.ball[1] = s.ball.y ?? s.qb.y; ctx.ball[2] = s.ball.z ?? 1.5;
+      ballAhead(s, lead, ctx.ball);
       ctx.deadFor = deadFor; ctx.aspect = aspect;
       updateView(view, s, ctx, cut ? 0 : dt);
       cameraOf(view, now, cam, aspect);
-      // Turns the game makes on its own are eased in; the player's own
-      // dragging is not delayed.
-      const auto = s.phase === "air" || s.phase === "yac" || s.phase === "dead";
-      if (cut || !auto) { yaw.x = cam.yaw; pitch.x = cam.pitch; yaw.v = pitch.v = 0; }
-      else { spring(yaw, yaw.x + wrap(cam.yaw - yaw.x), 0.16, dt); spring(pitch, cam.pitch, 0.16, dt); }
+      // Turns the view makes on its own are eased in; the visitor's own
+      // dragging is added afterward, undelayed.
+      if (cut) { yaw.x = cam.yaw; pitch.x = cam.pitch; yaw.v = pitch.v = 0; }
+      else { spring(yaw, yaw.x + wrap(cam.yaw - yaw.x), 0.2, dt); spring(pitch, cam.pitch, 0.2, dt); }
       if (cut) { fov.x = cam.fov; fov.v = 0; } else spring(fov, cam.fov, 0.3, dt);
-      const cp = Math.cos(pitch.x), sp = Math.sin(pitch.x), cy = Math.cos(yaw.x), sy = Math.sin(yaw.x);
+      const hy = yaw.x + look.yaw, hp = clamp(pitch.x + look.pitch, -1.3, 1.3);
+      const cp = Math.cos(hp), sp = Math.sin(hp), cy = Math.cos(hy), sy = Math.sin(hy);
       camera.position.set(cam.x, cam.y, cam.z);
       camera.up.set(-cy * sp, -sy * sp, cp);
       camera.lookAt(cam.x + cy * cp, cam.y + sy * cp, cam.z + sp);
