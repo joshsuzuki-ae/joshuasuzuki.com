@@ -2000,7 +2000,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
   assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
-  assert.match(mainSrc, /clear\(hudTl\)\.append\(\.\.\.parts\);\s*if \(sitMode\) updateSituationClockHud\(hudTl, app\.game, panel, sitLiveElapsed\(s\)\);/, "a rebuilt scorebug keeps the live clock");
+  assert.match(mainSrc, /scoreboard\.show\(parts, sitMode && \(\(bug\) => updateSituationClockHud\(bug, app\.game, panel, sitLiveElapsed\(s\)\)\)\);/, "a refreshed scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
@@ -4018,7 +4018,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=13 \.\/broadcast\.css\?v=2(?: \.\/[a-z-]+\.css\?v=\d+)*"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=11"/, "main.js cache-bust query string bumped once for this PR");
 });
 

@@ -24,7 +24,7 @@ import { createFpSound } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
-import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, clockText, spotText } from "../../js/sim/series.js";
+import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, spotText } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
 import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationSummaryModal } from "../../js/ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
@@ -40,6 +40,7 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createScoreboard } from "./scoreboard/index.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
@@ -783,16 +784,10 @@ function clearSitBanner() {
   cancel(app.bannerTimer);
 }
 
+const scoreboard = createScoreboard({ app, stage, bar: topbarEl, bug: hudTl, clock: hudTr, banner: hudCenter, card: sitBoard, refit: syncBottomClearance, tick: () => isSituation() && updateSituationClockHud(hudTl, app.game, panel, sitLiveElapsed(app.state)) });
+
 function sitVideoboard(game, sub) {
-  const ser = game && game.sitGame ? game.sitGame.series : null;
-  if (!ser || !game.situation) return null;
-  const homeScore = game.road ? ser.them : ser.us;
-  const awayScore = game.road ? ser.us : ser.them;
-  return {
-    top: `Q${ser.quarter} · ${clockText(ser.clock)}`,
-    main: `${homeScore} – ${awayScore}`,
-    sub: String(sub || "").toUpperCase(),
-  };
+  return scoreboard.said(game, sub);
 }
 
 function nextPossessionSub(game) {
@@ -820,6 +815,9 @@ function enterSideline(kind, { banner, tone = "", tag, lines = [], board = null 
   clearBark();
   clearSitBanner();
   app.postPlay = null;
+  // The sideline view takes over from any replay still running.
+  flow.stopReplay();
+  flow.stopLoopReplay();
   lowerThird.hidden = true;
   radio.hidden = true;
   playCard.close();
@@ -2563,8 +2561,7 @@ function refreshHud() {
     wornTheme = app.theme;
     tv.wear(stage, ourLook(app.theme));
   }
-  clear(hudTl).append(...parts);
-  if (sitMode) updateSituationClockHud(hudTl, app.game, panel, sitLiveElapsed(s));
+  scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
   hudTl.hidden = !parts.length;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
@@ -2576,8 +2573,9 @@ function refreshHud() {
       right.push(h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
   }
-  clear(hudTr).append(...right);
+  scoreboard.showClock(right);
   hudTr.hidden = !right.length;
+  scoreboard.fit();
   syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
   stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac" || !!app.postPlay || incompletionTailActive(s)));
@@ -2594,11 +2592,7 @@ function refreshHud() {
 
 // Seconds of the play the series' clock has yet to take off, or null.
 function sitLiveElapsed(s) {
-  if (s.phase === "presnap" || app.appliedFor === s || app.lastEntry || app.replay || app.loopReplay || app.sitSnap || app.sideline) return null;
-  if (app.scenario && app.scenario.isTwoPt) return null;
-  if (s.incompleteTail && Number.isFinite(s.incompleteTail.missT)) return s.incompleteTail.missT;
-  if (s.phase === "dead" && (!s.result || s.result.kind === "delay")) return null;
-  return Math.max(0, s.t || 0);
+  return scoreboard.elapsed(s);
 }
 
 // The parts of the HUD that change during a play, a few times a second.
@@ -2609,11 +2603,7 @@ function tickHud() {
     const liveElapsed = sitLiveElapsed(s);
     updateSituationClockHud(hudTl, app.game, panel, liveElapsed);
   }
-  const pc = hudTr.querySelector("[data-playclock]");
-  if (pc && s.phase === "presnap") {
-    pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
-    pc.classList.toggle("low", s.playClock < 5 && (!s.huddleFrozen || isSituation()));
-  }
+  scoreboard.tickClock();
   tickPressure(s);
   syncAll22Scrubber();
 
@@ -4267,6 +4257,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       eyes: ss.state.qb.id,
       hide: hidden.size ? hidden : undefined,
       lines: showLines(),
+      board: scoreboard.board(),
       ballScale: ss.state.ball.state === "air" ? 1 + 0.5 * Math.sin(Math.PI * clamp((ss.t - 0.34) / 0.16, 0, 1)) : 1,
     });
     if (!preview && app.state && playersReady()) firstFrameState = app.state;
@@ -4309,6 +4300,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.eyeOff = null;
     placeMarks(null, null);
     helmetEl.classList.add("off");
+    scoreboard.place(picture, clearOf, hudScale);
     return;
   }
   const helmet = view.mode === "helmet";
@@ -4362,7 +4354,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
   } finally {
     restoreNearLens(nearShifts);
   }
@@ -4949,6 +4941,7 @@ function frame(now, paint = true) {
       window.__fpBench = { ...meter.summary(), seconds: bench.t, level: governor.level, calls: st.calls, tris: st.triangles, renderer: picture.gpu, dpr: window.devicePixelRatio };
     }
   }
+  if (!clock.manual && ui.dirty && scoreboard.stale(app)) (app.sideline ? flushUI : refreshHud)();
   if (clock.manual) flushUI();
   else if (ui.dirty && !ui.scheduled) {
     ui.scheduled = true;
