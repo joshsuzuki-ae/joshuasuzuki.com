@@ -242,7 +242,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   for (const [at, p] of T.after) {
     ts.push(at);
     // On an upright screen the arm keeps to its own side and drops sooner.
-    ps.push(K.tall > 0 ? spot(K, p, undefined, (0.95 - p[0]) * 0.6 * K.tall, -0.35 * K.tall * smooth(-1.5, 0, p[1])) : spot(K, p));
+    const k = K.tall * smooth(0, 0.2, at);
+    ps.push(k > 0 ? spot(K, p, undefined, (0.95 - p[0]) * 0.6 * k, -0.3 * k * smooth(-1.5, 0, p[1])) : spot(K, p));
   }
   copyLayout(o, R0);
   const H = o.hands[1];
