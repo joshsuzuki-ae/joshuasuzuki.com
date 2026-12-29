@@ -41,7 +41,7 @@ function planTackle(spec, poses) {
   if (Math.abs(bend) > 1.0) wy = yawOf(n) + Math.sign(bend);
   const W = dir(wy), X = left(W);
   // Ground covered after the whistle stays near the spot.
-  const travel = clamp(0.6 + 0.24 * len(V), 0.9, 2.1) * (sack ? 0.9 : 1);
+  const travel = clamp(0.5 + 0.19 * len(V), 0.8, 1.7) * (sack ? 0.9 : 1);
   const power = clamp((hitV - 0.5 * dot(vc, n)) / 8, 0.45, 1.3);
 
   const yawC0 = spec.enter ? spec.enter[0].yaw : c.yaw, yawD0 = spec.enter ? spec.enter[1].yaw : d.yaw;

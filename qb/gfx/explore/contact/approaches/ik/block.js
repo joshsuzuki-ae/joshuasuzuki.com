@@ -82,7 +82,7 @@ export function blockPair(spec, poses) {
       const vel = [(A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 0];
       const M = [(A.x + Bm.x) / 2, (A.y + Bm.y) / 2, 0];
       // Spacing the two bodies need so arms have room to work.
-      const want = clamp(big + 0.32, 0.78, 1.0);
+      const want = clamp(big + 0.26, 0.78, 1.0);
       if (first) { axis.x = gap > 0.3 ? rawAxis : A.yaw; mid.x = M.slice(); mid.v = vel.slice(); gapS.x = want; gapS.v = -1.4; }
       if (!out) {
         axis.x = rawAxis + wrap(axis.x - rawAxis); drive(axis, rawAxis, 14);
@@ -113,7 +113,7 @@ export function blockPair(spec, poses) {
         } else m.yaw.x = yaw0;
         if (out) { const g2 = m.yaw.x + clamp(wrap(yawG - m.yaw.x), -0.9, 0.9); drive(m.yaw, g2, 9); }
         const yaw = m.yaw.x, f = dir(yaw), l = dir(yaw + Math.PI / 2);
-        let pitchG = (m.k ? 0.76 : 0.7) + 0.18 * adv + 0.08 * s * Math.sin(t * 5.5 + lead), riseG = -0.03 * Math.max(0, adv) + 0.03 * Math.max(0, -adv);
+        let pitchG = (m.k ? 0.8 : 0.8) + 0.1 * adv + 0.08 * s * Math.sin(t * 5.5 + lead), riseG = -0.03 * Math.max(0, adv) + 0.03 * Math.max(0, -adv);
         let twG = torque.x * s * 0.4 + torque.x * 0.6 + 0.1 * Math.sin(t * 5 + k * 2);
         if (out) {
           if (out === "shed") { if (k) { pitchG = 0.5; twG = -shedSide * 0.7 * (1 - ramp(ot, 0.4, 0.8)); riseG = -0.04; } else { pitchG = 0.95 - 0.4 * ramp(ot, 0.2, 0.6); twG = -shedSide * 0.4; riseG = -0.06; } }
@@ -122,7 +122,7 @@ export function blockPair(spec, poses) {
         const side = sway.x * s * 1.2 + clamp(-(evel.x[0] * l[0] + evel.x[1] * l[1]) * 0.1, -0.15, 0.15);
         const pitch = drive(m.pitch, pitchG, 12, 0.7), rise = drive(m.rise, riseG, 12, 0.6), tw = drive(m.twist, twG, 12, 0.8), roll = drive(m.roll, side - lead * 0.06, 10, 0.8);
         const bob = 0.02 * Math.sin(t * 13 + k * 1.7) * clamp(Math.abs(go) + 0.3, 0, 1.5);
-        const hz = ((P.build === "lineman" ? 0.84 : 0.83) + rise + bob) * P.k;
+        const hz = ((P.build === "lineman" ? 0.8 : 0.8) + rise + bob) * P.k;
         // The contact point stays put: leaning further pulls the hips back.
         let pelvis = madd([base[0], base[1], hz], f, -Math.sin(pitch) * 0.52 * P.k + 0.1);
         pelvis = madd(pelvis, l, lead * 0.09 * (1 - exit)); // heads pass on one side
@@ -132,7 +132,7 @@ export function blockPair(spec, poses) {
         const feet = m.feet.update(pelvis, v2, yaw, { cfg: { back: 0.12 + 0.16 * Math.max(0, adv), stagger: 0.16, heel: 0.15 * Math.max(0, adv), dur: adv > 0 ? 0.19 : 0.21, drag: 0.85, chop: out ? 0 : 0.42 }, urgency: 0.75 });
         for (const [i, ft] of feet.entries()) { ft.pole = norm(add(add(f, mul(l, 0.45 * SIDES[i].sg)), [0, 0, 0.1])); ft.soft = 0.06; }
         const lookAt = [inp[1 - k].x - pelvis[0], inp[1 - k].y - pelvis[1], 0.35];
-        const hip = tipped(yaw, pitch * 0.55, roll * 0.5, -lead * 0.12 + tw * 0.4), chest = tipped(yaw, pitch, roll + lead * 0.05, tw);
+        const hip = tipped(yaw, pitch * 0.75, roll * 0.5, -lead * 0.12 + tw * 0.4), chest = tipped(yaw, pitch, roll + lead * 0.05, tw);
         const near = madd(norm(add(norm(lookAt), f)), l, lead * 0.35), away = add(f, [0, 0, -0.1]);
         const head = lookFrame(chest, mix(near, away, out === "shed" ? ramp(ot, 0, 0.2) : 0), 1.0, mix(axes(chest).U, UP, 0.6));
         return { pos: pelvis, hip, chest, head, feet, yaw, hands: null, f, l, reach: 0.4 };

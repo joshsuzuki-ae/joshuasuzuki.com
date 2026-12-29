@@ -11,7 +11,7 @@ const args = process.argv.slice(2), ji = args.indexOf("--json"), jsonOut = ji >=
 const ri = args.indexOf("--rec"), rec = ri >= 0 ? args.splice(ri, 2)[1] : null;
 const bench = args.includes("--bench"); if (bench) args.splice(args.indexOf("--bench"), 1);
 const names = args[0] && args[0] !== "all" ? args[0].split(",") : Object.keys(APPROACHES);
-const filt = args[1] ? new RegExp(args[1]) : null;
+const filt = args[1] && args[1] !== "all" ? new RegExp(args[1]) : null;
 const clips = await load();
 await init();
 const all = [...(rec ? [] : Object.values(SCENARIOS).map((f) => f())), ...fromRecording(JSON.parse(fs.readFileSync(rec || new URL("./recorded.json", import.meta.url))))].filter((s) => !filt || filt.test(s.name) || filt.test(s.kind));
