@@ -135,7 +135,7 @@ test("three snaps teach everything, each lesson confirmed by doing it", async ()
   v = r.wait(1);
   assert.deepEqual([v.id, v.mode, v.pre, v.first], ["throw", "card", "line", true]);
   assert.equal(r.go(0.3).cue, "wait");
-  assert.equal(r.at(1.3).cue, "throw");
+  assert.equal(r.at(1.5).cue, "throw");
   assert.equal(r.at(2.4).cue, "now");
   v = r.throw();
   assert.deepEqual([v.mode, v.what, v.live], ["ok", "throw", true]);
@@ -147,7 +147,7 @@ test("three snaps teach everything, each lesson confirmed by doing it", async ()
   v = r.wait(1);
   assert.deepEqual([v.id, v.pre], ["lob", "huddle"]);
   assert.equal(r.line().id, "lob");
-  assert.equal(r.go(1.4).cue, "either");
+  assert.equal(r.go(1.5).cue, "either");
   assert.equal(r.set({ lobReady: true }).cue, "release");
   assert.equal(r.throw("lob").what, "lob");
   assert.equal(r.end(), null);

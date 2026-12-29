@@ -91,6 +91,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   let copy = null;
   let anchor = null;
   let scene = "";
+  let partNow = "";
   let size = { w: 0, h: 0 };
   let at = "";
   let ringAt = "";
@@ -109,6 +110,8 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   const mo = typeof MutationObserver === "function" ? new MutationObserver((list) => {
     for (const m of list) {
       if (m.target === card || m.target === ring || card.contains(m.target)) continue;
+      // A thumb on the stick changes its look, never its place.
+      if (m.attributeName === "class" && m.target.classList.contains("fp-stick")) continue;
       stale = hudStale = true;
       if (m.target === stage && m.type === "childList") watch();
       return;
@@ -231,10 +234,15 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       }
     }
     const dock = q("[data-actions]");
+    let first = null;
     if (shownEl(dock)) for (const el of dock.children) {
       const r = rectOf(el, all);
-      if (r) hard.push(r);
+      if (!r) continue;
+      hard.push(r);
+      if (!el.classList.contains("fp-cam") && (!first || r.left < first.left)) first = r;
     }
+    // Scramble joins the dock a moment into the play: its place is kept.
+    if (first && scene === "live" && copy && copy.touch && !/scramble/i.test(dock.textContent)) hard.push({ ...first, left: first.left - 115 * (scale() || 1) });
     // Whatever else another part of the game has put over the field.
     for (const el of extras) {
       if (!el.isConnected || !shownEl(el) || seen.has(el) || [...seen].some((s) => el.contains(s))) continue;
@@ -343,8 +351,11 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       }
       return hud;
     },
-    show(c, { done = 0, total = 7, scene: sc, cam, targets }) {
+    show(c, { done = 0, total = 7, scene: sc, part = sc, cam, targets }) {
       const same = copy && copy.id === c.id && copy.mode === c.mode && scene === sc;
+      // Carried from the huddle to the line, a card goes home once the call has cleared.
+      const moved = same && part !== partNow;
+      partNow = part;
       // Each lesson finds its own home; a change within one holds still.
       const held = scene === "live" && !!anchor;
       if (!same && !(scene === "live" && sc === "live")) anchor = null;
@@ -356,7 +367,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       inner.classList.remove("in", "swap");
       void inner.offsetWidth;
       inner.classList.add(same ? "swap" : "in");
-      if (!same && !(held && sc === "live")) settle = 0.6;
+      if (moved || (!same && !(held && sc === "live"))) settle = 0.6;
       layout(!same);
       stale = true; // the HUD catches up a frame later
       waited = 0;

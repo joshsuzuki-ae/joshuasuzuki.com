@@ -20,7 +20,7 @@ function how(o) {
     stick: touch && !!o.stickMode,
     press: touch ? gesture("tap", "Tap") : kb ? keys(nums) : gesture("click", "Click"),
     hold: touch ? gesture("hold", "Hold") : kb ? keys("Shift", nums) : gesture("hold", "Hold"),
-    who: touch ? "a receiver's tag" : kb ? "a receiver's number" : "a receiver",
+    who: touch ? "a receiver" : kb ? "a receiver's number" : "a receiver",
     verb: touch ? "Tap" : kb ? "Press" : "Click",
     move: touch ? (o.stickMode ? gesture("stick", "Stick") : button("Scramble")) : keys("W", "A", "S", "D"),
   };
@@ -76,7 +76,7 @@ function liveCopy(v, o, c) {
       return { tone: "go", icon: "arc", title: "Let go to lob" };
     case "move":
       if (c.touch && !c.stick) return { tone: "go", icon: "tap", title: "Tap Scramble", point: "scramble" };
-      if (c.stick) return { tone: "go", icon: "stick", title: "Nudge the stick", point: "stick" };
+      if (c.stick) return { tone: "go", icon: "stick", title: "Drag the stick", point: "stick" };
       return { tone: "go", input: c.move, title: "One quick step" };
     case "choose":
       return { tone: "go", icon: "move", title: o.canClimb ? "Pick Step up" : "Pick a direction", point: o.canClimb ? "climb" : null };
@@ -127,7 +127,7 @@ function cardCopy(v, o, c) {
       };
     case "move": {
       const act = snapAct(o, c, v.pre);
-      const text = c.touch && !c.stick ? "Pick Step up, then throw" : c.stick ? "Nudge once, then throw" : "One quick step, then throw";
+      const text = c.touch && !c.stick ? "Pick Step up, then throw" : c.stick ? "Drag it briefly, then throw" : "One quick step, then throw";
       return { icon: "move", title: "Move to dodge pressure", rows: [{ input: c.move, text }], act };
     }
     case "snap": {

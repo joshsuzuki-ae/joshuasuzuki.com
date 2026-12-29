@@ -58,6 +58,8 @@ body.fp .fp-stage .fp-guide {
   text-transform: none;
   pointer-events: none;
   will-change: transform;
+  /* Placed and measured in the same frame, whatever the page does to motion. */
+  transition: none !important;
 }
 
 body.fp .fp-stage.grown > .fp-guide {
@@ -159,7 +161,7 @@ body.fp .fp-stage .fp-guide .fpg-skip {
   min-width: 0;
   min-height: var(--ds-control-sm, 32px);
   height: auto;
-  margin: 0;
+  margin: 0 0 0 auto;
   padding: 0 6px 0 10px;
   border: 1px solid var(--g-line-2);
   border-radius: var(--g-r);
@@ -582,6 +584,7 @@ body.fp .fp-stage .fp-guide-ring {
   top: 0;
   z-index: var(--hud-z-float, 7);
   pointer-events: none;
+  transition: none !important;
 }
 
 .fp-guide-ring::before,
@@ -693,6 +696,9 @@ body.fp .fp-stage .fp-guide-ring {
 .fp-guide.fpg-tight .fpg-act { padding-top: 0; border-top: 0; }
 .fp-guide.fpg-tight .fpg-score { font-size: 30px; }
 .fp-guide.fpg-tighter :is(.fpg-act, .fpg-pips) { display: none; }
+/* Looking is the one lesson whose action is only on the card. */
+.fp-guide.fpg-tighter[data-step="look"] .fpg-act { display: flex; }
+.fp-guide.fpg-tighter[data-step="look"] .fpg-text { display: none; }
 .fp-guide.fpg-tighter:not([data-step="grade"]) .fpg-aside { display: none; }
 .fp-guide.fpg-tighter .fpg-text:has(+ .fpg-rows) { display: none; }
 

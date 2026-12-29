@@ -4,7 +4,7 @@
 //
 // A play is live for two or three seconds, too short to read in. So each
 // live lesson is explained before the snap, on the same card that asks for
-// the snap, and in play it shrinks to a few words in the same place.
+// the snap, and in play it shrinks to a few words held in one place.
 
 export const GUIDE_STORE = "qb-fp:guide:v1";
 export const LESSONS = Object.freeze(["call", "look", "snap", "throw", "grade", "lob", "move"]);
@@ -20,9 +20,13 @@ export const TUNING = Object.freeze({
   confirm: 0.85, // seconds a confirmation holds before the next prompt
   confirmLive: 1.3,
   gradeSeen: 1.2, // seconds on the grade card before moving on counts
-  cue: 0.05, // seconds before he is set that "throw" is cued
-  cueFrom: 0.8, // drops shorter than this cue at once
-  hurry: 0.9, // seconds after he is set that "throw now" comes
+  // Seconds from when he is set to the "throw" cue. Chosen over every shipped
+  // first snap so that a throw half a second after the cue is usually on time.
+  cue: 0.15,
+  cueEarly: -0.1, // after a fake or on a boot, where the throw comes sooner
+  cueQuick: -0.15, // on drops shorter than cueFrom
+  cueFrom: 0.8,
+  hurry: 1.0, // seconds after he is set that "throw now" comes
   moveFrom: 0.9, // shortest drop the move lesson prefers
   moveLead: 0.25, // seconds before he is set that the step is cued
   moveFor: 0.9, // seconds after he is set that the step is asked for
@@ -44,7 +48,7 @@ export function guideGate({ params, bench = false, nav = null } = {}) {
 }
 
 export function blankProgress() {
-  return { status: "new", learned: [], tries: {}, snaps: 0, sideways: false, stick: false };
+  return { status: "new", learned: [], tries: {}, snaps: 0, sideways: false };
 }
 
 export function loadProgress(storage) {
@@ -57,7 +61,6 @@ export function loadProgress(storage) {
     if (raw.tries && typeof raw.tries === "object") for (const l of LESSONS) if (Number.isFinite(raw.tries[l]) && raw.tries[l] > 0) p.tries[l] = Math.min(9, Math.floor(raw.tries[l]));
     if (Number.isFinite(raw.snaps) && raw.snaps > 0) p.snaps = Math.min(99, Math.floor(raw.snaps));
     p.sideways = raw.sideways === true;
-    p.stick = raw.stick === true;
   } catch {
     /* unreadable: start fresh */
   }
@@ -75,8 +78,9 @@ export function saveProgress(storage, p) {
 // When the live "throw" cue comes, in seconds after the snap. From the
 // drop's own rhythm alone, never from the answer key.
 export function cueAt(play) {
-  if (!play || play.kind !== "pass" || play.setTime < TUNING.cueFrom) return 0;
-  return Math.max(0, play.setTime - TUNING.cue);
+  if (!play || play.kind !== "pass") return 0;
+  const off = play.setTime < TUNING.cueFrom ? TUNING.cueQuick : play.fake || play.boot ? TUNING.cueEarly : TUNING.cue;
+  return Math.max(0, play.setTime + off);
 }
 
 const isPre = (o) => !!o && (o.phase === "huddle" || o.phase === "line");
@@ -362,7 +366,8 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
     }
     if (o.lobReady) return cue("release");
     if (play.kind === "rpo") return cue("quick");
-    if (o.t < cueAt(play)) return cue("wait");
+    // (Too short a wait to read on a quick throw.)
+    if (o.t < cueAt(play)) return play.setTime < TUNING.cueFrom ? null : cue("wait");
     if (o.t > play.setTime + TUNING.hurry) return cue("now");
     return cue(l === "lob" ? "either" : "throw");
   }
@@ -498,16 +503,15 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
     get idle() {
       return !on || (!running && !cur && !after && p.sideways);
     },
+    get resting() {
+      return !running && !cur && !after;
+    },
     get progress() {
       return p;
     },
     tick(o, dt) {
       now = o;
       if (!on) return (shown = null);
-      if (o.stick && !p.stick) {
-        p.stick = true;
-        persist();
-      }
       if (o.held) {
         // Leaving the last snap for the summary ends its card.
         if (cur && o.over && cur.gradeOffered && running) {
@@ -532,7 +536,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
       else if (kind === "move" && detail && ["climb", "left", "right", "run", "stick", "keys"].includes(detail.move)) onMove(detail.move, o);
     },
     replay(o = now) {
-      p = { ...blankProgress(), status: "active", stick: p.stick };
+      p = { ...blankProgress(), status: "active" };
       on = running = true;
       status = "active";
       flash = after = carry = shown = cur = null;

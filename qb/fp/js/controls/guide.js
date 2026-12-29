@@ -23,14 +23,12 @@ export function createGuide(ctx) {
   const win = typeof window !== "undefined" ? window : null;
   const gate = guideGate({ params: ctx.params, bench: ctx.bench, nav: win && win.navigator });
   const storage = win ? storageOf() : null;
-  const kept = loadProgress(storage);
-  const steps = createSteps({ progress: gate.fresh ? { ...blankProgress(), stick: kept.stick } : kept, enabled: gate.on, save: (p) => saveProgress(storage, p) });
+  const steps = createSteps({ progress: gate.fresh ? blankProgress() : loadProgress(storage), enabled: gate.on, save: (p) => saveProgress(storage, p) });
   const reader = createReader(ctx);
   let ui = null;
   let drawn = "";
   let told = `${steps.status}|`;
   let seenKey = 0;
-  let stickSeen = kept.stick;
   let greeted = false;
   let chimed = "";
   let broken = false;
@@ -45,29 +43,19 @@ export function createGuide(ctx) {
     if (ctx.changed) ctx.changed();
   };
 
-  const option = () => {
-    try {
-      return ctx.controls && ctx.controls.get ? ctx.controls.get("touchStick") : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
   function read(dt) {
     const hud = ui.hud(dt);
     env.w = w;
     env.h = hgt;
     env.wide = hud.wide;
     env.labels = hud.labels;
-    const opt = option();
-    const there = !!hud.stick && opt !== false;
-    if (there) stickSeen = true;
-    env.stick = there;
-    const o = reader.read(env);
+    // The stick only shows in play, so before the snap its setting says whether it will.
     const s = ctx.app.state;
-    // In play the stick has to be there by the time it is asked for.
-    const due = s && s.phase === "live" && o.play && s.t >= o.play.setTime;
-    o.stickMode = there || (opt === true && stickSeen && !due);
+    const wanted = !!hud.stick && !!ctx.controls && ctx.controls.get("touchStick") === true;
+    const due = !!s && s.phase === "live" && !!s.drop && s.t >= s.drop.setTime;
+    env.stick = wanted && (hud.stick === "shown" || !due);
+    const o = reader.read(env);
+    o.stickMode = env.stick;
     return o;
   }
 
@@ -108,6 +96,8 @@ export function createGuide(ctx) {
 
   function tick(dt) {
     if (steps.idle || broken) return;
+    // Lessons over: only an upright phone has anything left to hear.
+    if (steps.resting && !ctx.app.touch) return;
     mount();
     if (!ui) return;
     const o = read(dt);
@@ -125,7 +115,7 @@ export function createGuide(ctx) {
         drawn = k;
         if (c) {
           const scene = o.phase === "post" ? "post" : c.live ? "live" : "pre";
-          ui.show(c, { done: v.done || 0, total: LESSONS.length, scene, cam: o.cam, targets });
+          ui.show(c, { done: v.done || 0, total: LESSONS.length, scene, part: o.phase, cam: o.cam, targets });
           const chime = `${o.key}:${c.id}`;
           if (c.mode === "ok" && !c.live && chime !== chimed) {
             chimed = chime;
