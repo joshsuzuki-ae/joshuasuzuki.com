@@ -6,22 +6,22 @@ import { THREE, CENTER_X } from "./shared.js";
 import { loadAssets } from "./assets.js";
 import { createLighting, LOOK } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
-import { createTurf } from "./turf.js";
+import { createTurf, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
-import { createSideline, loadSidelineAssets } from "./sideline.js";
-import { createPlayers, loadPlayers } from "./players.js";
+import { createSideline, loadSideline } from "../sideline/index.js";
+import { createPlayers, loadPlayers } from "../anim/players.js";
 
-export { THREE };
+export { THREE, WEAR };
 
 // No change between these recompiles a shader.
 export const LEVELS = [
-  { scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10, blades: 1 },
-  { scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6, blades: 0.6 },
-  { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3, blades: 0 },
+  { scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10, turf: "high" },
+  { scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6, turf: "medium" },
+  { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3, turf: "low" },
 ];
 
-export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false } = {}) {
+export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false, dense, standIn = false, wear = "light", anim = {} } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -29,7 +29,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   const scene = new THREE.Scene();
   const pipe = createPipeline(renderer, { exposure: look.exposure });
   const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
-  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null;
+  let W = 1, H = 1, ratio = 1, level = 0, parts = null, seat = null, last = {}, lost = null, cone = null, coneAt = 0, cheer = 0, cheerAt = null, worn = wear, ballMesh = null;
   canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (lost) lost(); });
 
   const size = () => {
@@ -38,21 +38,24 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     pipe.resize(w, h, L);
-    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); if (parts.turf.quality) parts.turf.quality(L.blades); }
+    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); parts.turf.quality(L.turf); }
   };
 
   const ready = (async () => {
-    const [assets, loaded, crowdData, sidelineData] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), loadCrowdAssets(), loadSidelineAssets()]);
+    const [assets, loaded, crowdData, sidelineData] = await Promise.all([loadAssets(aniso), loadPlayers(standIn, anim), loadCrowdAssets(), loadSideline()]);
     const light = createLighting(renderer, scene, assets, look);
-    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }});
+    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }, wear: worn });
     const stadium = createStadium({ light, assets, theme, snap });
     const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense, data: crowdData });
-    const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material, data: sidelineData });
+    const sideline = createSideline({ light, theme, snap, loaded: sidelineData });
     const players = createPlayers({ light, theme, loaded, aniso });
+    ballMesh = players.group.getObjectByName("football") || null;
+    await turf.ready; // the light captured below includes its bounce
+    turf.wear(worn);
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
     light.follow(CENTER_X, snap.los);
-    if (turf.quality) turf.quality(0);
+    turf.quality(0);
     light.capture([players.group], [CENTER_X, snap.los]);
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
@@ -72,6 +75,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       if (w === W && h === H && r === ratio) return;
       W = w; H = h; ratio = r; size();
     },
+    setWear(w) { worn = w; if (parts) parts.turf.wear(w); },
     setQuality(i) { const k = Math.max(0, Math.min(LEVELS.length - 1, i | 0)); if (k !== level) { level = k; size(); } },
     draw(frame, camera) {
       const s = frame.state, now = frame.now || 0;
@@ -88,6 +92,8 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       seat = me ? { id: frame.eyes, eye: me.eye } : null;
       parts.turf.lines(s, frame.lines !== false);
       parts.turf.contact(out.list, frame.scale || 1);
+      // Say where the ball is drawn; the turf's own search expects the older one.
+      if (ballMesh) parts.turf.ball(out.ballAt ? ballMesh : null);
       // The shown cone turns smoothly; what is seen still follows the simulation.
       const vis = frame.vision && frame.vision.v;
       if (vis) {
@@ -104,6 +110,7 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
       cheer = cheerAt === null || frame.cut ? want : cheer + (want - cheer) * (1 - Math.exp(-Math.min(0.1, Math.max(0, now - cheerAt)) * 2));
       cheerAt = now;
       parts.crowd.update(now, cheer);
+      parts.sideline.update(now, camera);
       if (!frame.blind) last = pipe.render(scene, camera);
       return { players: out.info, ball: out.ballAt };
     },

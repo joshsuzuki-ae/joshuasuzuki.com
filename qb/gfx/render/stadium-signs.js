@@ -2,7 +2,7 @@
 // padding and banners. Words and plain shapes only; the businesses named
 // are made up.
 import { THREE, dice } from "./shared.js";
-import { FONT } from "./turf.js";
+import { FONT } from "../turf/marks.js";
 import { ATLAS, signs } from "./stadium-build.js";
 
 const SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif", SERIF = "Georgia, 'Times New Roman', serif";

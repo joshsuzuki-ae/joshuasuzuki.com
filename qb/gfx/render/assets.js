@@ -7,7 +7,6 @@ import { tileNoise } from "../../js/gameday/field-paint.js";
 // sun cut out, scaled so its light on level ground is 1, stored as
 // pow(v / range, 1 / gamma).
 export const SKY = { range: 5, gamma: 2.4, sunU: 0.595, sunElev: 47.9, avg: [0.271, 0.317, 0.467] };
-export const GRASS = { mean: [0.127, 0.161, 0.034], worn: [0.082, 0.049, 0.009], height: 0.638, shade: 0.54 };
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
@@ -72,13 +71,8 @@ export async function loadAssets(aniso = 8) {
   const fontReady = font
     ? font.load().then((f) => document.fonts.add(f), () => null)
     : null;
-  const [sky, grass, worn, canopy, macro, field, concrete, surfaces, stadiumAo] = await Promise.all([
+  const [sky, concrete, surfaces, stadiumAo] = await Promise.all([
     load("sky.jpg"),
-    load("grass-color.jpg", { srgb: true, repeat: true, aniso }),
-    load("grass-worn.jpg", { srgb: true, repeat: true, aniso }),
-    load("turf-canopy.jpg", { repeat: true, aniso }),
-    load("turf-macro.jpg", { repeat: true, aniso }),
-    load("turf-field.jpg"),
     load("concrete.jpg", { repeat: true, aniso: 4 }),
     load("surfaces.jpg").then(layers),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
@@ -89,5 +83,5 @@ export async function loadAssets(aniso = 8) {
   // (Mip levels would draw a seam where the sky wraps.)
   sky.minFilter = THREE.LinearFilter;
   sky.generateMipmaps = false;
-  return { sky, grass, worn, canopy, macro, field, concrete, surfaces, stadiumAo, noise: noiseTexture() };
+  return { sky, concrete, surfaces, stadiumAo, noise: noiseTexture() };
 }
