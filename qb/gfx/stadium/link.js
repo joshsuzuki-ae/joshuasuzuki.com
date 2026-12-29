@@ -5,6 +5,8 @@ import { CENTER_X } from "../render/shared.js";
 import { wonBy } from "../../js/gameday/motion.js";
 import { loadStadium } from "./load.js";
 
+export { prepareStadium } from "./build.js";
+
 // The renderer's shared assets with the stadium's own beside them.
 export async function withStadium(assets, aniso) {
   const [a, stadium] = await Promise.all([assets, loadStadium(aniso)]);
