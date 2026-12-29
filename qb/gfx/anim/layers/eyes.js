@@ -61,7 +61,7 @@ function tapedCock(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0 };
   const lay = newLayout(), from = newLayout();
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
   let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0;
@@ -75,6 +75,8 @@ export default function create() {
   function sense(m, F, dt, cut) {
     const s = F.play, I = m.intent, d = s.drop || {}, ti = s.throwInfo, t = s.phase === "presnap" ? 0 : s.t + playLead(F.ctx);
     S.t = t; S.snap = snapDuration(s); S.under = S.snap <= SNAP_TIME.center;
+    S.lean = 0;
+    if (t < S.snap + 0.6 && Number.isFinite(s.ballX + s.los) && s.los - I.y > 1) S.lean = clamp(wrap(Math.atan2(s.los - I.y, s.ballX - I.x) - V.face), -0.8, 0.8);
     S.set = d.setTime > 0 && !d.boot ? d.setTime : 0;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
 
@@ -181,6 +183,8 @@ export default function create() {
     }
     if (w < 1) sink(K, lay, 1 - smooth(0, 1, w));
     lay.floor = K.floor;
+    // A guessed camera may sit a little lower than the eye.
+    lay.pad = V.seen ? 0.2 : 0.45;
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
     return on;

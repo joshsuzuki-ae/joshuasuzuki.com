@@ -54,7 +54,7 @@ export function trackView(V, F, cut = false, dt = 0) {
     const dz = L.z - eye[2];
     // Once seated it may stray further before the hands let go of it.
     const slack = V.seen ? 1.4 : 1;
-    if (Math.hypot(dx, dy) <= 0.6 * k * slack && dz > -0.5 * k * slack && dz < 1.6 * k * slack) {
+    if (Math.hypot(dx, dy) <= 0.6 * k * slack && dz > -0.5 * k * slack && dz < 1.9 * k * slack) {
       V.at[0] += dx; V.at[1] += dy; V.at[2] = L.z;
       const flat = Math.hypot(L.fwd[0], L.fwd[1]);
       if (flat > 1e-3) V.yaw = Math.atan2(L.fwd[1], L.fwd[0]);

@@ -25,7 +25,7 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // body: where the middle of the shoulders sits from its usual place (arm
 // lengths), and how the chest turns (twist > 0 brings the right shoulder
 // forward), leans forward and rolls.
-export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0) });
+export const newLayout = () => ({ c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2 });
 
 const HN = ["on", "slide", "gap", "back", "curl", "pull", "bend"], HD = ["out", "along", "fwd", "palm", "pole"];
 export function mixLayout(o, a, b, t) {
@@ -148,7 +148,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   if (g > cap) give = mul(give, cap / g);
   // Never so far that a shoulder or the collar comes into the picture.
   // `floor` is the inward normal of the picture's lower edge.
-  const pad = 0.2 * L, fl = lay.floor;
+  const pad = lay.pad * L, fl = lay.floor;
   const over = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad;
   if (over > 0) give = mad(give, fl, -over);
   mid = add(mid, give);
