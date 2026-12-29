@@ -38,7 +38,7 @@ const OVERCAST = {
   env: 1.25,
   stands: null, crowd: 1.0, roof: 0,
   lamp: 1.3, glow: 0.45, led: 0.9, glass: 1.15, house: 1.2,
-  rim: 0.5, lines: 1.2,
+  lines: 1.2,
   vis: null,
   post: { bloom: 0.14, vignette: 0.3, clarity: 0.4 },
 };
@@ -91,8 +91,6 @@ function wetNight(kind) {
     post: { ...N.post, bloom: snow ? 0.24 : 0.34 },
   };
 }
-
-export const NAME = (time, kind) => (kind === "clear" ? time : `${time}-${kind}`);
 
 // The weather behind one of this folder's looks, or null.
 // "night", "night-wind", "day-rain", "dusk-snow" and so on.

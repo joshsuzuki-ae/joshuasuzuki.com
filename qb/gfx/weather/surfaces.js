@@ -52,7 +52,7 @@ function banksUse(L, k, occ, gloss = "1.0") {
   vec3 wAlb = material.diffuseContribution, wD = vec3(0.0), wS = vec3(0.0);
 ${BANKS.slice(1).map((B, i) => `  wxBank(${v3(dirOf(B))}, ${num(L.banks[i] * k)}, gwn, wAlb, wV, wnv, ${occ} * wpool, material.roughness, wD, wS);`).join("\n")}
   reflectedLight.directDiffuse = reflectedLight.directDiffuse * wpool + wD;
-  reflectedLight.directSpecular = reflectedLight.directSpecular * wpool + wS * ${gloss} * ${num(0)};
+  reflectedLight.directSpecular = reflectedLight.directSpecular * wpool + wS * ${gloss};
 }`;
 }
 

@@ -15,11 +15,12 @@ const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const source = (file) => fs.readFileSync(path.join(qb, file), "utf8");
 
 // A canvas that takes every call and draws nothing.
+let pixels = null;
 function blank() {
   const fn = function () { return any; };
   const kept = new Map();
   const any = new Proxy(fn, {
-    get: (_, k) => (kept.has(k) ? kept.get(k) : k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : k === Symbol.iterator ? [][Symbol.iterator] : k === "data" ? new Uint8ClampedArray(4096 * 4096 * 4) : k === "length" ? 0 : any),
+    get: (_, k) => (kept.has(k) ? kept.get(k) : k === Symbol.toPrimitive ? () => 0 : k === "then" ? undefined : k === Symbol.iterator ? [][Symbol.iterator] : k === "data" ? (pixels ||= new Uint8ClampedArray(4096 * 4096 * 4)) : k === "length" ? 0 : any),
     set: (_, k, v) => (kept.set(k, v), true),
     apply: () => any,
   });

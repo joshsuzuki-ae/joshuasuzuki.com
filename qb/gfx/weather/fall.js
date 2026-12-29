@@ -24,7 +24,7 @@ export function createFall(L) {
   const dim = !L.night && L.time === "dusk" ? 0.8 : 1;
   const U = {
     uNow: { value: 0 }, uDrift: { value: new THREE.Vector2() }, uTall: { value: 720 },
-    uCol: { value: new THREE.Vector4(...col.map((v) => v * dim), snow ? 0.8 : L.night ? 0.3 : 0.3) },
+    uCol: { value: new THREE.Vector4(...col.map((v) => v * dim), snow ? 0.8 : 0.3) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
