@@ -4,7 +4,7 @@
 import { tipped, leftOf, upOf, fwdOf, SIDES, B as BONE } from "../../rig.js";
 import { add, sub, mul, madd, dot, cross, len, norm, reject, mix, dir, flat, clamp, lerp, ramp, wrap, sat, qm, qi, qa, qrot, slerp, yawOf } from "../../math.js";
 import { PEL, HL, CH, SL, HEAD, EL, WL, KL, AL, NP, N, TRUNK, UPPER } from "./solver.js";
-import { get } from "./man.js";
+import { get, entryPose } from "./man.js";
 import { createPair, advance } from "./pair.js";
 
 const UP = [0, 0, 1];
@@ -39,7 +39,9 @@ export function tackleContact(spec, mode) {
   const excess = [va, vb].map((v) => madd(v, D, -travel / tau));
 
   // The carrier's arms as they were, in chest space. The right keeps the ball.
-  const E = S.enter[0], ic = qi(E.q[4]), loc = (i) => qrot(ic, sub(E.p[i], E.p[4]));
+  const near = (P) => len(sub(P.p[BONE.hand_r], P.p[4])) < 0.55 * A.s;
+  const E = near(S.enter[0]) ? S.enter[0] : entryPose({ ...spec, a: { ...ia, vx: 3, vy: 0 } }, 0, true);
+  const ic = qi(E.q[4]), loc = (i) => qrot(ic, sub(E.p[i], E.p[4]));
   const held = SIDES.map((s) => ({ w: loc(s.hand), e: loc(s.arm.b), q: qm(ic, E.q[s.hand]) }));
   const twoHanded = len(sub(held[0].w, held[1].w)) < 0.4;
   const tuck = mul(sub([-0.15 * A.s, 0.14 * A.s, (A.g.chestFront + 0.08) * A.s], loc(BONE.socket_ball)), 0.6);

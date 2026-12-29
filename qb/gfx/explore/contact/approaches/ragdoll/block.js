@@ -48,7 +48,7 @@ export function blockContact(spec, mode) {
     for (let i = 0; i < NP; i++) W.damp[M.o + i] = i < HEAD ? 4 : 3;
     return {
       M, o, grips, gait: createGait(M, S.enter[k]), yaw: M.yaw, stag: R() < 0.5 ? 1 : -1, turn: 0,
-      spot: [0, 1].map(() => ({ u: 0, v: 0, tu: 0, tv: 0, next: 0.6 + R() * 1.2, t0: -9 })),
+      spot: [0, 1].map(() => ({ u: 0, v: 0, tu: 0, tv: 0, next: 0.35 + R() * 0.5, t0: -9, ph: R() * 6.3, hz: 6 + R() * 4 })),
       lean: { x: 0.45, v: 0 }, twist: { x: 0, v: 0 }, ph: R() * 6.3, fore: M.radius("farm_l"),
     };
   });
@@ -80,9 +80,9 @@ export function blockContact(spec, mode) {
       W.maxPush = lerp(0.004, 0.015, ramp(t, 0, 0.4));
 
       if (live && t > next) {
-        eff = { k: R() < 0.5 + win.x * 0.3 ? 0 : 1, t0: t, pow: 0.6 + R() * 0.6, lat: (R() - 0.5) * 2, up: R() - 0.3, dur: 0.35 + R() * 0.35 };
+        eff = { k: R() < 0.5 + win.x * 0.3 ? 0 : 1, t0: t, pow: 0.6 + R() * 0.6, lat: (R() < 0.5 ? -1 : 1) * (0.5 + R() * 0.5), up: R() - 0.3, dur: 0.35 + R() * 0.35 };
         if (R() < 0.35) st[eff.k].stag *= -1; // swap the lead foot
-        next = t + eff.dur + 0.1 + R() * 0.4;
+        next = t + eff.dur + R() * 0.2;
       }
       const eu = (t - eff.t0) / eff.dur, e = eu > 0 && eu < 1 ? Math.sin(Math.PI * Math.pow(eu, 0.6)) * eff.pow : 0;
       spring(push, e * (eff.k ? -1 : 1) * 0.1, 12, DT);
@@ -93,7 +93,8 @@ export function blockContact(spec, mode) {
         const adv = k ? -win.x : win.x; // > 0 when gaining ground
         const mine = eff.k === k ? e : -e * 0.7;
         const lat = 0.07 * side;
-        let px = mx - (fwd[0] * want) / 2 + f[0] * push.x + lft[0] * lat, py = my - (fwd[1] * want) / 2 + f[1] * push.x + lft[1] * lat;
+        const sway = 0.08 * Math.sin(t * 5.2 + st[0].ph);
+        let px = mx - (fwd[0] * want) / 2 + f[0] * push.x + lft[0] * lat + l[0] * sway, py = my - (fwd[1] * want) / 2 + f[1] * push.x + lft[1] * lat + l[1] * sway;
         let yawGoal = base;
         if (!live) {
           // Never chase the spot through the other man; the hand-over covers that.
@@ -107,9 +108,9 @@ export function blockContact(spec, mode) {
         }
         s.yaw += clamp(wrap(yawGoal - s.yaw) * 0.25, -0.14, 0.14);
         const bulk = M.build === "lineman";
-        let lean = 0.4 + 0.14 * adv + 0.14 * mine + 0.03 * Math.sin(t * 5 + s.ph) + (bulk ? 0 : 0.08);
+        let lean = 0.4 + 0.14 * adv + 0.14 * mine + 0.06 * Math.sin(t * 6 + s.ph) + 0.04 * Math.sin(t * 9.7 + s.ph) + (bulk ? 0 : 0.08);
         let h = (0.84 - 0.04 * Math.max(0, adv) + 0.03 * (eff.k === k ? e * eff.up : 0) + 0.012 * Math.sin(t * 9 + s.ph)) * M.s;
-        let twist = -side * 0.15 + (eff.k === k ? 0.3 : -0.25) * e * eff.lat + 0.05 * Math.sin(t * 3.1 + s.ph);
+        let twist = -side * 0.15 + (eff.k === k ? 0.38 : -0.32) * e * eff.lat + 0.12 * Math.sin(t * 4.3 + s.ph) + 0.06 * Math.sin(t * 7.1 + 2 * s.ph);
         if (shed) { lean = lerp(lean, k ? 0.55 : 0.6, off); twist *= 1 - off; }
         else if (!live) { lean = lerp(lean, 0.35, off); twist *= 1 - off; h = lerp(h, 0.92 * M.s, off); }
         spring(s.lean, lean, 14, DT); spring(s.twist, twist, 12, DT);
@@ -125,7 +126,7 @@ export function blockContact(spec, mode) {
         for (const i of TRUNK) M.drive(i, lerp(10, i < 4 ? 22 : 15, on) * sup, 24 * sup, 160, sup);
         if (tone) { for (const i of UPPER) M.muscle(i, 25); M.muscle(HEAD, 25); }
         // The shoving man drives his shoulders in; the other is shoved back.
-        const shove = add(madd(mul(fwd, mine * 20), lft, e * eff.lat * 8), [0, 0, mine * eff.up * 8]);
+        const shove = add(madd(mul(fwd, mine * 20), lft, e * eff.lat * 14), [0, 0, mine * eff.up * 8]);
         M.push(SL, shove); M.push(SR, shove);
         if (t < 0.15 && live) { const hit = mul(fwd, 10 * (1 - t / 0.15)); M.push(SL, hit); M.push(SR, hit); }
 
@@ -166,15 +167,17 @@ export function blockContact(spec, mode) {
         const w = ramp(t, 0, 0.2) * (live ? 1 : 1 - ramp(left, hold, hold + 0.18)) * tone;
         for (let i = 0; i < 2; i++) {
           const sg = i ? -1 : 1, sp = s.spot[i];
-          if (live && t > sp.next) { sp.t0 = t; sp.tu = (R() - 0.5) * 0.1; sp.tv = (R() - 0.5) * 0.12; sp.next = t + 0.6 + R() * 1.0; }
-          const ru = (t - sp.t0) / 0.22, lift = ru > 0 && ru < 1 ? Math.sin(Math.PI * ru) : 0;
-          if (lift > 0) { sp.u += (sp.tu - sp.u) * 0.2; sp.v += (sp.tv - sp.v) * 0.2; }
+          if (live && t > sp.next) { sp.t0 = t; sp.tu = (sp.u > 0 ? -1 : 1) * (0.02 + R() * 0.05); sp.tv = (sp.v > 0 ? -1 : 1) * (0.02 + R() * 0.06); sp.next = t + 0.35 + R() * 0.5; }
+          const ru = (t - sp.t0) / 0.2, lift = ru > 0 && ru < 1 ? Math.sin(Math.PI * ru) : 0;
+          if (lift > 0) { sp.u += (sp.tu - sp.u) * 0.25; sp.v += (sp.tv - sp.v) * 0.25; }
+          // Jostling while gripped.
+          const ju = 0.035 * Math.sin(t * sp.hz + sp.ph), jv = 0.04 * Math.sin(t * sp.hz * 0.77 + 2 * sp.ph);
           // The left hand meets the other man's right side.
-          const from = madd(madd(oC, ou, (inside ? 0.18 : 0.27) * O.s + sp.v * 0.5), ol, -sg * ((inside ? 0.12 : 0.28) * O.s + sp.u * 0.3));
+          const from = madd(madd(oC, ou, (inside ? 0.18 : 0.27) * O.s + sp.v + jv), ol, -sg * ((inside ? 0.13 : 0.27) * O.s + sp.u * (inside ? 0.7 : 0.8) + ju));
           const nrm = norm(madd(madd(of, ol, -sg * (inside ? 0.15 : 0.7)), ou, inside ? 0.25 : 0.45));
           const fing = norm(reject(madd(madd(ou, ol, sg * (inside ? 0.3 : 0.2)), of, inside ? -0.2 : -0.6), nrm));
-          const palm = madd(surface(sh, from, nrm), nrm, 0.02 + 0.035 * lift);
-          const wrist = madd(madd(palm, fing, -0.08 * M.s), nrm, s.fore * 0.6);
+          const palm = madd(surface(sh, from, nrm), nrm, 0.01 + 0.035 * lift);
+          const wrist = madd(madd(palm, fing, -0.08 * M.s), nrm, s.fore * 0.5);
           const grip = s.grips[i];
           grip.off = sub(wrist, mid); grip.om = 60 * w;
           // Elbow target, and where the arm goes once it lets go.

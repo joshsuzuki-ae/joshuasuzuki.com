@@ -31,13 +31,13 @@ export function limb(X, iM, iE, o, target, pole, A, C, soft = 0.02) {
   put(X, iM, madd(madd(o, n, x), pv, h)); put(X, iE, madd(o, n, r));
 }
 
-export const entryPose = (spec, k) => {
-  if (spec.enter && spec.enter[k]) return spec.enter[k];
+export const entryPose = (spec, k, own) => {
+  if (!own && spec.enter && spec.enter[k]) return spec.enter[k];
   const m = k ? spec.b : spec.a, sp = Math.hypot(m.vx, m.vy), c = spec.clips || {};
   let name = sp < 0.5 ? "ready" : sp > 4.6 ? "run" : sp > 2.1 ? "jog" : "walk";
   if (!k && spec.kind === "sack") name = sp < 0.5 ? "qb_set" : "jog_hold";
   else if (!k && spec.kind === "tackle" && sp >= 0.5) name = name === "walk" ? "jog_carry" : name + "_carry";
-  const clip = c[name] || c.ready || c.idle || { rot: [], mov: [], duration: 1 };
+  const clip = [c[name], c.ready, c.idle].find((x) => x && x.rot) || { rot: [], mov: [], duration: 1 };
   return clipPose(new Pose(spec.builds[k]), clip, 0.1 * k, [m.x, m.y, 0], m.yaw);
 };
 
