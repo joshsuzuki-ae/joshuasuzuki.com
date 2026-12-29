@@ -191,6 +191,9 @@ export function align(c) {
   return c;
 }
 
+// Minimum height of a swinging foot `t` seconds from its nearest contact.
+export const clearance = (t, speed) => (0.048 + 0.004 * Math.min(speed, 8)) * smooth(0, 0.09, t);
+
 // Pins each stance foot to a straight line moving at exactly ground speed,
 // blending the correction into the swing.
 export function pinFeet(ctx, c, { width = null, shift = 0 } = {}) {
@@ -210,8 +213,9 @@ export function pinFeet(ctx, c, { width = null, shift = 0 } = {}) {
     const sx = width !== null ? (s ? -width : width) - ax : 0;
     const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
     ax += sx + fx * shift; az += fz * shift;
+    const floorAt = (i) => Math.max(l.ballH, l.ankleH + off[i][1] - 0.005);
     const corr = (i) => {
-      const u = at(i), h = Math.max(l.ballH, l.ankleH + off[i][1] - 0.005);
+      const u = at(i), h = floorAt(i);
       return [ax - vx * u * dt - ball[i][0], h - ball[i][1], az - vz * u * dt - ball[i][2]];
     };
     const i0 = idx(Math.ceil(a - 1e-6)), i1 = idx(Math.floor(a + L));
@@ -222,7 +226,24 @@ export function pinFeet(ctx, c, { width = null, shift = 0 } = {}) {
       if (u <= L) d = corr(i);
       else { const t = (u - L) / (P - L); d = mix(c1, c0, t * t * (3 - 2 * t)); }
       let b = add(ball[i], d);
+      if (u > L) {
+        // Clear the turf promptly after toe-off and come down crisply.
+        const edge = Math.min(u - L, P - u) * dt, clear = floorAt(i) + clearance(edge, c.speed);
+        if (b[1] < clear) b[1] = clear;
+      }
       targets[i][s] = [b[0] - off[i][0], b[1] - off[i][1], b[2] - off[i][2]];
+    }
+  });
+  // Ease the swing path so knee and ankle do not snap.
+  rig.legs.forEach((l, s) => {
+    const [a, L] = c.wins[s], off = K.map((k) => rot(gq(k, l.ft), Array.from(rig.rest.subarray(l.ba * 3, l.ba * 3 + 3))));
+    const sm = [0, 1, 2].map((m) => blur(targets.map((t) => t[s][m]), 0.022 / dt, false, true));
+    for (let i = 0; i < P; i++) {
+      const u = (((i - a) % P) + P) % P;
+      if (u <= L) continue;
+      const wgt = smooth(0, 0.05, Math.min(u - L, P - u) * dt);
+      targets[i][s] = targets[i][s].map((v, m) => v + (sm[m][i] - v) * wgt);
+      targets[i][s][1] = Math.max(targets[i][s][1], l.ankleH - 0.005, l.ballH - off[i][1]);
     }
   });
   fitLegs(ctx, F, K, targets, true);
@@ -301,9 +322,9 @@ export function style(ctx, c, o = {}) {
       if (sw >= 0) {
         const bell = Math.sin(Math.PI * sw);
         // Heel recovery early in the swing, reach late in the swing.
-        const rec = (o.kick || 0) * Math.max(0, Math.sin(Math.PI * clamp(sw / 0.6, 0, 1)));
-        const reach = (o.reach || 0) * Math.max(0, Math.sin(Math.PI * clamp((sw - 0.35) / 0.65, 0, 1)));
-        extraY = rec + (o.lift || 0) * bell + (o.drive || 0) * Math.max(0, Math.sin(Math.PI * clamp((sw - 0.2) / 0.7, 0, 1)));
+        const bump = (a0, a1) => Math.sin(Math.PI * clamp((sw - a0) / (a1 - a0), 0, 1)) ** 2;
+        const rec = (o.kick || 0) * bump(0, 0.7), reach = (o.reach || 0) * bump(0.3, 1);
+        extraY = rec + (o.lift || 0) * bell * bell + (o.drive || 0) * 1.1 * bump(0.15, 0.95);
         extra = reach - rec * 0.4;
       }
       along = along * stretch + extra;
@@ -386,7 +407,9 @@ export function makeShuffle(ctx, base, { speed, dur, duty, hip, lift, width }) {
       const [a, L] = c.wins[s], u = (((i - a) % P) + P) % P, half = (speed * L * dt) / 2, cx = s ? -width : width;
       let x, y = 0.13, tilt = 0;
       if (u <= L) { x = cx + half - speed * u * dt; tilt = -0.25 * (x / 0.5); }
-      else { const t = (u - L) / (P - L); x = cx - half + 2 * half * t * t * (3 - 2 * t); y += lift * Math.sin(Math.PI * t) ** 1.2; tilt = -0.2 * (x / 0.5); }
+      else {
+        const t = (u - L) / (P - L), m = -speed * (P - L) * dt * 0.6, t2 = t * t, t3 = t2 * t; // Hermite swing with carried velocity
+        x = cx - half + 2 * half * (3 * t2 - 2 * t3) + m * (t3 - 2 * t2 + t) + m * (t3 - t2); y += lift * Math.sin(Math.PI * t) ** 1.2; tilt = -0.2 * (x / 0.5); }
       const fq = qmul2(yawQ((s ? -0.15 : 0.3) + 0.1), qmul2(axQ([0, 0, 1], tilt), axQ([1, 0, 0], 0.18)));
       solveLeg(rig, f, fkA, l, x, y, 0.02, s ? -0.25 : 0.35, fq);
     });

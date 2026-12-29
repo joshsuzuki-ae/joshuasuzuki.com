@@ -2,14 +2,13 @@
 import { B, makeFK, forward } from "../rig.js";
 import { clamp, smooth, qnorm } from "../math.js";
 import { clone, mirrorFrame, blur, pct, at3, gq, rot, yawQ, UP } from "./retarget.mjs";
-import { lerpFrame, fitLegs, addLean, armAt } from "./cycle.mjs";
+import { lerpFrame, fitLegs, addLean, armAt, clearance } from "./cycle.mjs";
 
 // `type` drives the graph ("start", "stop", "cut", "turn"); every take feeds
 // motion matching. `use`: picked for the blend-space state machine.
-// `fast`: also store a quickened copy, since the sim runs faster than the takes.
 export const TAKES = [
   { src: "127_03", type: "start", use: true }, { src: "102_30", type: "start", use: true }, { src: "Male2_D6", type: "start" },
-  { src: "Male1_C01", type: "start" }, { src: "Male1_C27", type: "start", use: true, low: true }, { src: "143_03", type: "start" },
+  { src: "Male1_C01", type: "start" }, { src: "143_03", type: "start" },
   { src: "127_05", type: "stop", to: 1.5 }, { src: "143_02", type: "stop", use: true }, { src: "Male2_D3", type: "stop" },
   { src: "Male1_C02", type: "stop", use: true }, { src: "16_57", type: "stop", use: true },
   { src: "Male1_C11", type: "cut", use: true }, { src: "Male1_C12", type: "cut", use: true }, { src: "Male1_C13", type: "cut", use: true, after: 80 },
@@ -17,7 +16,7 @@ export const TAKES = [
   { src: "Male2_C12", type: "cut" }, { src: "16_51", type: "cut" }, { src: "127_15", type: "cut" }, { src: "127_10", type: "cut" }, { src: "127_12", type: "cut" },
   { src: "Male1_C09", type: "turn", use: true }, { src: "Male2_C9", type: "turn" },
   ...["Male1_C10", "Male2_C10", "127_18", "127_20", "128_05", "Male1_C05", "Male2_C5", "102_03", "102_13", "Male1_C18", "102_23", "102_24", "102_25", "102_26", "102_27", "102_28",
-    "Male1_C07", "Male2_C8", "127_08", "16_46"].map((src) => ({ src, type: "free" })),
+    "Male1_C08"].map((src) => ({ src, type: "free" })),
   { src: "Male2_B1", type: "free" }, { src: "143_42", type: "free" },
 ];
 
@@ -144,31 +143,22 @@ export function quicken(ctx, c, { stretch = 1, rate = 1 } = {}) {
         const A = pv ? corr[pv[1]] : [0, 0, 0], C = nx ? corr[nx[0]] : [0, 0, 0];
         if (pv && nx && nx[0] - pv[1] <= 40) { const t = smooth(pv[1], nx[0], i); d = A.map((v, m) => v + (C[m] - v) * t); }
         else { const wa = pv ? 1 - smooth(0, 14, i - pv[1]) : 0, wc = nx ? 1 - smooth(0, 14, nx[0] - i) : 0; d = A.map((v, m) => v * wa + C[m] * wc); }
-        d = [d[0], Math.max(d[1], floor(i)), d[2]];
+        const edge = Math.min(pv ? i - pv[1] : 99, nx ? nx[0] - i : 99) / (c.fps * rate);
+        d = [d[0], Math.max(d[1], floor(i) + clearance(edge, sp(F[i])) * smooth(0.3, 1.2, sp(F[i]))), d[2]];
       }
       const l = local(i, [ball[i][0] + d[0], ball[i][1] + d[1], ball[i][2] + d[2]]);
       T[i][s] = [l[0] - off[i][0], l[1] - off[i][1], l[2] - off[i][2]];
     }
+  });
+  rig.legs.forEach((_, s) => {
+    const sm = [0, 1, 2].map((m) => blur(T.map((t) => t[s][m]), 1.5));
+    T.forEach((t, i) => { if (!(out[i].c[s] > 0.5)) t[s] = [sm[0][i], sm[1][i], sm[2][i]]; });
   });
   fitLegs(ctx, out, K, T, false);
   return velocities({ ...c, frames: out, fps: c.fps * rate });
 }
 
 export const mirrorTake = (c) => velocities({ ...c, frames: c.frames.map(mirrorFrame) });
-
-// Where in a loop this frame matches best, in cycles.
-function poseKey(ctx, f) {
-  forward(ctx.rig, f, fk);
-  const g = fk.gp, o = [];
-  for (const L of ctx.rig.legs) for (const b of [L.ca, L.ft]) o.push(g[b * 3] - g[3], g[b * 3 + 1] - g[4], g[b * 3 + 2] - g[5]);
-  return o;
-}
-export function bestPhase(ctx, frame, loop) {
-  const a = poseKey(ctx, frame); let bi = 0, bv = 1e9;
-  loop.keys ||= loop.frames.map((f) => poseKey(ctx, f));
-  loop.keys.forEach((b, i) => { let s = 0; for (let k = 0; k < a.length; k++) s += (a[k] - b[k]) ** 2; if (s < bv) { bv = s; bi = i; } });
-  return bi / loop.frames.length;
-}
 
 export function resample(c, fps) {
   const n = Math.max(2, Math.round(c.dur * fps) + 1), src = c.frames.length - 1, out = [];

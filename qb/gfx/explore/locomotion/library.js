@@ -1,5 +1,5 @@
 // The baked motion library: clips sampled on a uniform grid.
-import { NB, makeRig } from "./rig.js";
+import { NB, makeRig, makePose, makeFK, forwardLegs } from "./rig.js";
 import { qnlerp } from "./math.js";
 
 // Stored per frame: 26 rotations (root and socket_ball stay at identity),
@@ -100,3 +100,24 @@ export function channel(lib, c, t, k) {
   return va + (X[(c.at + b) * STRIDE + k] - va) * f;
 }
 export const clipSpeed = (lib, c, t) => Math.hypot(channel(lib, c, t, 8), channel(lib, c, t, 9));
+
+// Leg layout of a frame relative to the pelvis, for matching steps.
+function legKey(lib, c, t, out, o) {
+  const tmp = (lib.tmp ||= { pose: makePose(), fk: makeFK() }), g = forwardLegs(lib.rig, sample(lib, c, t, tmp.pose), tmp.fk).gp;
+  for (const b of [13, 14, 23, 24]) { out[o++] = g[b * 3] - g[3]; out[o++] = g[b * 3 + 1] - g[4]; out[o++] = g[b * 3 + 2] - g[5]; }
+}
+// The phase of the forward cycles whose legs best match clip c at time t.
+export function phaseAt(lib, c, t) {
+  if (!lib.keys) { lib.keys = new Float32Array(36 * 12); lib.key = new Float32Array(12); for (let i = 0; i < 36; i++) legKey(lib, lib.byName.run, (i / 36) * lib.byName.run.dur, lib.keys, i * 12); }
+  const k = Math.round(t * 20);
+  c.phases ||= [];
+  if (c.phases[k] !== undefined) return c.phases[k];
+  legKey(lib, c, k / 20, lib.key, 0);
+  let best = 0, be = 1e9;
+  for (let i = 0; i < 36; i++) { let e = 0; for (let m = 0; m < 12; m++) e += (lib.keys[i * 12 + m] - lib.key[m]) ** 2; if (e < be) { be = e; best = i; } }
+  return (c.phases[k] = best / 36);
+}
+export function leftFootBack(lib, c) {
+  if (c.lBack === undefined) { const k = new Float32Array(12); legKey(lib, c, 0.1, k, 0); c.lBack = k[5] < k[11]; }
+  return c.lBack;
+}

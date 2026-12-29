@@ -6,7 +6,7 @@ import { makeCtx, clone, mirrorFrame } from "./retarget.mjs";
 import { findLoop, makeLoop, makeHalfLoop, smoothLoop, labelContacts, style, makeShuffle, resampleLoop } from "./cycle.mjs";
 import { take, sourceName } from "./sources.mjs";
 import { CYCLES } from "./recipes.mjs";
-import { TAKES, prepare, dressTake, quicken, mirrorTake, turnCenter, bestPhase, resample } from "./oneshot.mjs";
+import { TAKES, prepare, dressTake, quicken, mirrorTake, turnCenter, resample } from "./oneshot.mjs";
 import { packLibrary } from "../library.js";
 
 const rig = loadRig(), clips = loadClips(), ctx = makeCtx(rig, clips);
@@ -40,17 +40,12 @@ for (const n of ["run_carry", "jog_hold", "throw", "catch"]) fromGlb(n, "layer",
 meta.find((m) => m.name === "throw").mark = clips.throw.release;
 meta.find((m) => m.name === "catch").mark = clips.catch.catch;
 
-function glbCycle(name, as) {
-  fromGlb(name, "cycle", as, 40);
-}
-
 function addCycle(name, c, src, type = "cycle") {
   const F = resampleLoop(c.frames, 36);
   for (const f of F) { f.root = [0, 0, 0]; f.v = [Math.sin(c.heading) * c.speed, Math.cos(c.heading) * c.speed]; }
   add({ name, type, loop: true, dur: c.dur, speed: c.speed, dir: c.heading, duty: c.duty, src }, F);
   console.log(name.padEnd(22), c.speed.toFixed(2), "yd/s", c.dur.toFixed(2), "s");
 }
-const loops = {};
 for (const r of CYCLES) {
   let c;
   if (r.shuffle) c = makeShuffle(ctx, sampleGlb(clips.ready, rig, 0), r.shuffle);
@@ -59,7 +54,6 @@ for (const r of CYCLES) {
     c = r.half ? makeHalfLoop(ctx, F, r.heading || 0, o) : makeLoop(ctx, F, findLoop(rig, F, o), r.heading || 0);
     smoothLoop(c, 1); labelContacts(ctx, c); style(ctx, c, r.style);
   }
-  loops[r.name] = c;
   addCycle(r.name, c, r.src ? sourceName(r.src) : "authored", r.alt ? "alt" : "cycle");
   if (r.shuffle) {
     // Mirror and shift half a cycle so phase 0 stays the left strike.
@@ -67,10 +61,8 @@ for (const r of CYCLES) {
     addCycle(r.name.replace("_l", "_r"), { ...c, heading: -c.heading, frames: [...M.slice(h), ...M.slice(0, h)] }, "authored");
   }
 }
-glbCycle("kick_slide", "kick_slide");
+fromGlb("kick_slide", "cycle", "kick_slide", 40);
 
-const fwd = Object.entries(loops).filter(([k, c]) => c.heading === 0 && k !== "sprint_alt" && k !== "drive").map(([, c]) => c);
-const nearest = (v) => fwd.reduce((a, b) => (Math.abs(b.speed - v) < Math.abs(a.speed - v) ? b : a));
 const sp = (f) => Math.hypot(f.v[0], f.v[1]);
 
 for (const t of TAKES) {
@@ -83,13 +75,10 @@ for (const t of TAKES) {
     const F = v.frames, n = F.length;
     const m = { name, type: t.type, loop: false, dur: v.dur, peak: v.peak, src: sourceName(t.src) };
     if (t.use) m.use = true;
-    if (t.low) m.low = true;
     if (t.type !== "free") {
       const mid = t.type === "cut" || t.type === "turn" ? turnCenter(v) : t.type === "start" ? F.findIndex((f) => sp(f) > 1) : Math.max(0, F.findIndex((f) => sp(f) < 1));
       const exit = Math.round(n * 0.85), entry = Math.round(n * 0.1);
       m.mid = mid / v.fps; m.turn = F[n - 1].root[2];
-      m.exitPhase = bestPhase(ctx, F[exit], nearest(sp(F[exit])));
-      m.entryPhase = bestPhase(ctx, F[entry], nearest(sp(F[entry])));
       m.vin = sp(F[entry]); m.vout = sp(F[exit]);
       if (t.use) console.log(name.padEnd(14), t.type.padEnd(6), v.dur.toFixed(2), "mid", m.mid.toFixed(2), "turn", Math.round(m.turn * 57.3), "v", sp(F[0]).toFixed(1), m.vin.toFixed(1), sp(F[mid]).toFixed(1), m.vout.toFixed(1));
     }
