@@ -41,12 +41,13 @@ const CALM = {
   mirror: { low: [0.1, 0.1, 0.1], high: [0.3, 0.4, 0.6] },
   bowl: { hw: CENTER_X + 13, hl: 74, depth: 70, top: 50 },
   ball: 1,         // scale for the ball's own glow
+  rigged: false,   // lighting applies floodlight and overcast shading itself (look.rig)
 };
 
 function glslFor(W) {
   const lit = W.banks.some((b) => !b.key && b.color.some((c) => c > 0));
   const glints = W.banks.some((b) => b.glint > 0);
-  const defs = [["WX_ON", W.active], ["WX_RELIT", W.relit], ["WX_WET", W.wet > 0], ["WX_SNOW", W.snow > 0], ["WX_OVERCAST", W.overcast > 0], ["WX_NIGHT", W.night > 0], ["WX_FLOOD", lit]]
+  const defs = [["WX_ON", W.active], ["WX_RELIT", W.relit], ["WX_WET", W.wet > 0], ["WX_SNOW", W.snow > 0], ["WX_OVERCAST", W.overcast > 0], ["WX_NIGHT", W.night > 0], ["WX_FLOOD", lit], ["WX_RIGGED", W.rigged]]
     .filter(([, on]) => on).map(([n]) => `#define ${n}`).join("\n");
   return /* glsl */ `
 #ifndef WX_INPUTS
@@ -223,6 +224,7 @@ export function createWeatherInputs(spec = {}) {
   // Snippet for `o.light` of a standard material: the extra banks, falloff
   // and, on players, rim and fill. Needs wx.glsl in fPars.
   W.stdLight = ({ player = false, occ = player ? "mix(0.5, 1.0, gxAo)" : "mix(0.3, 1.0, gxAo)", scale = 1, gloss = 1 } = {}) => {
+    if (W.rigged) return "";
     if (W.lit) return `{
   float wxK = wxFalloff(vGxW.xy);
   vec3 wxD = vec3(0.0), wxS = vec3(0.0);

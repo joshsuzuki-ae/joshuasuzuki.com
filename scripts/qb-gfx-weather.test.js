@@ -312,9 +312,11 @@ for (const [time, kind] of BUILT) {
     if (kind !== "wind") {
       const want = [...(b.owned.stadium ? [] : ["crowd", "rails", "shell", "shell-flag", "led", "glass"]), ...(b.owned.turf ? [] : ["sward"]), ...(b.owned.cloth ? [] : ["xs-props-fade"]), ...(b.owned.people ? [] : ["xs-people-fade"])];
       for (const t of want) assert.ok(b.tags.has(t), `no material tagged "${t}"`);
-      for (const s of b.shaders) if (/\bgxGround\s*\(/.test(s.fragmentShader) || (!anyOwn && s.fragmentShader.includes("vGxW"))) assert.ok(s.fragmentShader.includes("gxGroundWas("));
-      assert.equal(!!b.L.cross, b.strokes.plain > 0);
-      if (b.L.cross) assert.ok(b.strokes.posed > b.strokes.plain);
+      const rigged = b.look.weather.rigged;
+      if (!rigged) for (const s of b.shaders) if (/\bgxGround\s*\(/.test(s.fragmentShader) || (!anyOwn && s.fragmentShader.includes("vGxW"))) assert.ok(s.fragmentShader.includes("gxGroundWas("));
+      if (rigged && b.L.cross) assert.ok(b.look.rig.floods.shadows > 0);
+      else assert.equal(!!b.L.cross, b.strokes.plain > 0);
+      if (b.L.cross && !rigged) assert.ok(b.strokes.posed > b.strokes.plain);
       if (!b.owned.turf) {
         assert.ok(b.shaders.some((s) => /vec3 lit = wxLight\(/.test(s.fragmentShader)));
         assert.ok(b.shaders.some((s) => /vec3 sun = wxBlade\(/.test(s.vertexShader)));
