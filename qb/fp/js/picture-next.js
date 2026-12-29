@@ -1,10 +1,11 @@
-// First person's picture with ?gfx=new: the same surface as picture.js,
-// drawn by the new renderer wherever chooseRenderer() allows it and by
-// today's otherwise. Nothing here runs without the flag.
+// First person's picture with the new renderer (?gfx=new, or no flag once
+// GFX_DEFAULT is on): the same surface as picture.js, drawn by the new
+// renderer wherever chooseRenderer() allows it and by today's otherwise.
+// Nothing here runs while gfxAsked() says no.
 import { createPicture } from "./picture.js";
 import { createWorld, THREE } from "../../js/gameday/world.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
-import { createGate, createSwitchingWorld, probeDevice, gfxFlag, gfxAsked, GFX_CREDITS } from "../../js/gameday/gfx-gate.js";
+import { createGate, createSwitchingWorld, probeDevice, deviceSide, gfxFlag, gfxAsked, GFX_CREDITS } from "../../js/gameday/gfx-gate.js";
 import { NEXT_LEVELS, createNextPacer } from "../../js/gameday/gfx-pace.js";
 import { h } from "../../js/ui/dom.js";
 
@@ -15,13 +16,13 @@ const FIELD_W = 160 / 3;
 // grows with little to see.
 const MOST_PIXELS = 4.2e6;
 
-// The gate for this visit, or null without the flag.
+// The gate for this visit, or null where the new renderer is not asked for.
 export function nextGate(search, opts = {}) {
   const flag = gfxFlag(search);
-  if (!gfxAsked(flag)) return null;
+  if (!gfxAsked(flag, opts.byDefault)) return null;
   let device = opts.device || null;
   const probe = () => (device ||= (opts.probe || probeDevice)());
-  return Object.assign(createGate({ patient: true, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
+  return Object.assign(createGate({ patient: true, side: opts.probe ? null : deviceSide, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
 }
 export const creditsWith = (gate, credits) => (gate ? [...credits, ...GFX_CREDITS] : credits);
 
