@@ -1,32 +1,265 @@
-// The football as the new renderer draws it. Stand-in over the earlier
-// model until the new look lands; the interface is the one ball.js uses.
-import { createFootball } from "./model.js";
+// The football as the new renderer draws it: broken-in pebbled leather on
+// four panels, raised laces, smooth spin blur, help for following it far
+// off, and a smear in its own color behind it. Motion belongs to the caller.
+import { clamp, cross, smooth, sub, dot, length } from "./flight.js";
+import { ballTextures, stepTextures, dropTextures, texturesMade, GRAIN, HIDE } from "./look-tex.js";
+import { ballShape, dropShape } from "./look-mesh.js";
+import { V_PARS, V_MAIN, F_PARS, COLOR, SURFACE, NORMAL, LIGHT, HIDE_COLOR, HIDE_FAR, LACE_COLOR } from "./look-glsl.js";
+import { createSmear, shareOfView } from "./look-trail.js";
+
+const LENGTH = 0.31;
+const CALM = { wet: 0, snow: 0, overcast: 0, night: 0, ball: 1, banks: [], uniforms: {}, glsl: "", stdLight: () => "" };
+
+const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
+const rgb = (u, d) => {
+  const v = u && u.value;
+  if (!v) return d.slice();
+  return Array.isArray(v) || ArrayBuffer.isView(v) ? [v[0], v[1], v[2]] : [num(v.x, d[0]), num(v.y, d[1]), num(v.z, d[2])];
+};
+
+// The light around the ball, as radiance off a white matte face.
+function lightAround(light, wx) {
+  const U = light.U || {};
+  const rig = light.version >= 2 && light.rig ? light.rig : null;
+  const role = (s) => num(s && typeof s === "object" ? s.ball : s, 1);
+  const kk = rig ? role(rig.key) : 1, ka = rig ? role(rig.ambient) : 1;
+  const key = rgb(U.uSunCol, [6.5, 5.6, 4.6]).map((v) => (v / Math.PI) * kk);
+  const amb = rgb(U.uSkyAvg, [0.32, 0.38, 0.55]).map((v) => v * ka);
+  const banks = rig && Array.isArray(rig.banks) ? rig.banks : (wx.banks || []).filter((b) => !b.key);
+  const k = rig ? role(rig.floods) : num(wx.onPlayers, 1);
+  for (const b of banks) if (b && b.color) for (let i = 0; i < 3; i++) amb[i] += (num(b.color[i]) / Math.PI) * 0.3 * k;
+  const level = amb.map((v, i) => v + key[i] * 0.4);
+  return { key, amb, level };
+}
+
+function texture(THREE, data, w, h, wrapT, aniso) {
+  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = wrapT ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = aniso;
+  t.needsUpdate = true;
+  return t;
+}
+
+function geometry(THREE, s) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(s.position, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(s.normal, 3));
+  g.setAttribute("aSkin", new THREE.BufferAttribute(s.aSkin, 4));
+  g.setAttribute("aFold", new THREE.BufferAttribute(s.aFold, 3));
+  g.setAttribute("aCord", new THREE.BufferAttribute(s.aCord, 2));
+  g.setIndex(new THREE.BufferAttribute(s.index, 1));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0.52);
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(-0.33, -0.5, -0.33), new THREE.Vector3(0.33, 0.5, 0.33));
+  return g;
+}
+
+// Gives the page a turn. A message port is not held back as nested timers are.
+const later = () => new Promise((r) => {
+  if (typeof MessageChannel === "undefined" || typeof document === "undefined") { setTimeout(r, 0); return; }
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); r(); };
+  c.port2.postMessage(0);
+});
+// Flat stand-ins while the maps are still being made.
+function blank(n, c) { const d = new Uint8Array(n * 4); new Uint32Array(d.buffer).fill(new Uint32Array(new Uint8Array(c).buffer)[0]); return d; }
+const SLICE = 6; // ms of work between turns given to the page
+const fillLater = async (tick) => {
+  await later();
+  while (!stepTextures(SLICE)) { if (tick) tick(); await later(); }
+  return ballTextures();
+};
+let loading = null;
+// Makes the textures and shape ahead of createBallLook(), a few
+// milliseconds at a time. Hand the result to createBallLook() as `data`.
+// progressed (optional) is called between slices.
+export function loadBallLook(opts) {
+  const { aniso = 8, progressed } = opts || {};
+  const tick = typeof progressed === "function" ? progressed : null;
+  loading ||= (async () => {
+    await later();
+    const shape = ballShape();
+    if (tick) tick();
+    const tex = await fillLater(tick);
+    return { tex, shape, onWorldGone() { loading = null; dropTextures(); dropShape(); } };
+  })();
+  return loading.then((d) => ({ ...d, aniso }));
+}
 
 // light: the renderer's light (std, shade, U, glsl, look, version?).
 // wx: weatherInputs(light). aniso: texture anisotropy.
-export function createBallLook(THREE, { light, wx, aniso = 8 }) {
-  const f = createFootball(THREE, {
-    material: (p) => light.std({ ...p, emissiveIntensity: 0.3, roughness: 0.55 }, { player: true, tag: "ball" }),
-    stripes: true, fill: 0.2, rim: 0.4,
+// stripes: half-round stripes over the two panels beside the laces, which
+//   carry the spin. true (default) always; "auto" only while the ball is
+//   small on screen; false never.
+// data: what loadBallLook() resolved to. Without it the same is made here.
+export function createBallLook(THREE, { light, wx, data, aniso = (data && data.aniso) || 8, stripes = true } = {}) {
+  wx = wx || CALM;
+  const shape = (data && data.shape) || ballShape();
+  // In a page, maps nobody loaded ahead are made over the next few tasks.
+  let tex = (data && data.tex) || texturesMade();
+  if (!tex && typeof document === "undefined") tex = ballTextures();
+  const grain = texture(THREE, tex ? tex.grain.data : blank(GRAIN.size * GRAIN.size, [128, 128, 158, 120]), GRAIN.size, GRAIN.size, true, aniso);
+  const hide = texture(THREE, tex ? tex.hide.data : blank(HIDE.width * HIDE.height, [128, 0, 107, 128]), HIDE.width, HIDE.height, false, Math.min(aniso, 4));
+  grain.name = "football-grain"; hide.name = "football-hide";
+  const L = lightAround(light, wx);
+  const glow = num(wx.ball, 1), snow = num(wx.snow), night = num(wx.night), wet = num(wx.wet);
+
+  const U = {
+    tFbGrain: { value: grain },
+    tFbHide: { value: hide },
+    uFbSpin: { value: new THREE.Vector4() },
+    uFbHold: { value: new THREE.Vector4() },
+    uFbMark: { value: new THREE.Vector4(stripes === true ? 1 : 0, 0, 0, 0.3) },
+    uFbLevel: { value: new THREE.Vector3(...L.level) },
+    uFbLook: { value: new THREE.Vector4(glow, snow > 0 && night < 0.5 ? 0.5 : 0.7, snow > 0 && night < 0.5 ? 0.1 : 0.3, num(wx.overcast)) },
+    uFbHand: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+  };
+  const flood = typeof wx.stdLight === "function" ? wx.stdLight({ player: true, gloss: 0.6 }) : "";
+  const mat = light.std({ color: 0xffffff, roughness: 0.6, metalness: 0 }, {
+    tag: "ball", player: true, role: "ball", weather: "own",
+    gloss: 0.6, occ: "gxAo", fill: 0.7, rim: 0.6, wrap: 0.5, cloth: "0.35",
+    uniforms: { ...U, ...(wx.uniforms || {}) },
+    vPars: V_PARS, vMain: V_MAIN,
+    fPars: (wx.glsl || "") + F_PARS,
+    color: COLOR, surface: SURFACE, normal: NORMAL,
+    light: `${flood}\n${LIGHT}`,
   });
+  mat.userData.weather = "own";
+
+  // Both levels of detail share one geometry; the draw range picks one.
+  const geo = geometry(THREE, shape), ranges = shape.ranges;
+  const detail = (low, bare) => { const r = ranges[low ? 1 : 0]; geo.setDrawRange(r.start, bare ? r.shellCount : r.count); };
+  detail(false, false);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "football";
+  mesh.castShadow = true;
+  mesh.scale.setScalar(LENGTH);
+
+  const dim = wet > 0 ? 0.75 : 1;
+  const body = HIDE_COLOR.map((v, i) => (v * 0.4 + HIDE_FAR[i] * 0.6) * dim);
+  const lift = L.amb.map((v, i) => v + L.level[i] * (0.5 + 0.3 * num(wx.overcast) + 0.2 * night) * glow);
+  const trail = createSmear(THREE, light, { name: "football-trail", key: L.key, amb: lift, body, pale: LACE_COLOR, streaks: 0.36, falloff: 1.7, head: 0.06 });
+  const blur = createSmear(THREE, light, { name: "football-blur", segments: 6, key: L.key, amb: lift, body, pale: LACE_COLOR, streaks: 0.15, falloff: 1.2, head: 0.15, renderOrder: 5 });
+
+  const group = new THREE.Group();
+  group.name = "football-group";
+  group.add(mesh, trail.mesh, blur.mesh);
+
+  let freed = false;
+  const free = () => {
+    if (freed) return;
+    freed = true;
+    grain.dispose(); hide.dispose();
+    geo.dispose();
+  };
+  mat.addEventListener("dispose", free);
+  const ready = tex ? Promise.resolve() : fillLater().then((t) => {
+    if (freed) return;
+    grain.image.data = t.grain.data; grain.needsUpdate = true;
+    hide.image.data = t.hide.data; hide.needsUpdate = true;
+  });
+
+  const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
+  let quality = 0, eye = null;
+
   return {
-    group: f.group, // holds mesh and every extra; the caller toggles group.visible
-    mesh: f.mesh, // named "football", one unit long on local +Y, laces on +X, opaque
+    ready, // resolves once the maps are filled in
+    group, // holds mesh and every extra; the caller toggles group.visible
+    mesh, // named "football", one unit long on local +Y, laces on +X, opaque
     // at [x,y,z]; pose {nose, lace}; size: drawn length in yards.
     // smear: radians of spin blur. vel: world velocity yd/s or null.
-    // dt: seconds of play since the last frame (0 when held).
+    // dt: seconds of play since the last frame (0 when held). Nothing here
+    //   carries over between frames, so a held frame draws the same picture.
     // camera, pxH: the view and its height in pixels.
     // far: 0..1 how much readability help to give (0 in the hand, 1 in flight).
     // eyes: 0..1 the ball is in the first-person hands.
     // grip: 0..1 hands are closed on it.
     // dirt: 0..1 grass and soil picked up from the turf.
-    show(o) { f.show(o); },
+    // hands (optional): up to two world points where hands touch the ball.
+    show(o) {
+      const { at, pose } = o, size = num(o.size, LENGTH);
+      mesh.position.set(at[0], at[1], at[2]);
+      mesh.scale.setScalar(size);
+      const z = cross(pose.lace, pose.nose);
+      M.makeBasis(X.set(pose.lace[0], pose.lace[1], pose.lace[2]), Y.set(pose.nose[0], pose.nose[1], pose.nose[2]), Z.set(z[0], z[1], z[2]));
+      mesh.quaternion.setFromRotationMatrix(M);
+
+      const smear = clamp(Math.abs(num(o.smear)), 0, 1.5);
+      const eyes = clamp(num(o.eyes)), grip = clamp(num(o.grip)), dirt = clamp(num(o.dirt));
+      const vel = o.vel && Number.isFinite(o.vel[0]) ? o.vel : null;
+      const speed = vel ? length(vel) : 0;
+      const cam = o.camera || null;
+      eye = cam;
+      const away = cam ? Math.hypot(cam.position.x - at[0], cam.position.y - at[1], cam.position.z - at[2]) : 0;
+      const share = cam ? shareOfView(cam, size, away) : 0.05;
+      const px = share * num(o.pxH, 1080);
+
+      // Help belongs to a ball that is small in the picture.
+      const want = o.far === undefined || o.far === null ? (smear > 0.02 ? 1 : 0) : clamp(num(o.far));
+      const small = 1 - smooth((share - 0.04) / 0.12);
+      // A ball carried or lying far off keeps a little of it.
+      const help = Math.max(want, cam ? 0.4 * (1 - smooth((share - 0.03) / 0.05)) : 0) * small * (1 - eyes);
+      const cue = want * (1 - smooth((share - 0.045) / 0.08)) * (1 - eyes);
+      const mark = stripes === true ? 1 : stripes === false ? 0 : cue;
+
+      // Past a certain size on screen, or while it spins, the raised laces
+      // give way to their painted stand-in.
+      const fold = Math.max(smooth((smear - 0.03) / 0.12), 1 - smooth((px - 30) / 25), cue);
+      U.uFbSpin.value.set(smear, fold, help, quality);
+      U.uFbHold.value.set(eyes, grip, dirt, cue);
+
+      // Blur of the ball's own travel over a short shutter.
+      let run = 0;
+      if (vel && speed > 4 && grip < 0.5 && eyes < 0.5) run = Math.min(speed * 0.008, size * 0.5) * smooth((speed - 4) / 8);
+      // Marks on the skin smear only a little, and only across the view.
+      let along = 0;
+      if (run > 0 && cam) {
+        const vx = cam.position.x - at[0], vy = cam.position.y - at[1], vz = cam.position.z - at[2];
+        const c = (vx * vel[0] + vy * vel[1] + vz * vel[2]) / (Math.max(away, 1e-3) * speed);
+        along = Math.min(0.018, (Math.abs(dot(vel, pose.nose)) / speed) * (run / size) * 0.05) * Math.sqrt(Math.max(0, 1 - c * c));
+      }
+      const ground = 1 - smooth((at[2] / Math.max(size, 1e-3) - 0.3) / 0.35);
+      U.uFbMark.value.set(mark, along, ground, share);
+
+      for (let i = 0; i < 2; i++) {
+        const h = o.hands && o.hands[i];
+        if (h) { const d = sub(h, at); U.uFbHand.value[i].set(dot(d, pose.lace) / size, dot(d, pose.nose) / size, dot(d, z) / size, 1); }
+        else U.uFbHand.value[i].set(0, 0, 0, 0);
+      }
+
+      // Coarser shape when the ball is small; no raised laces once folded.
+      detail(cam ? px < (quality >= 2 ? 160 : 90) : quality >= 2, fold >= 1);
+
+      trail.hide();
+      blur.hide();
+      if (run > 0 && cam && quality < 2) {
+        const d = [vel[0] / speed, vel[1] / speed, vel[2] / speed], back = run + size * 0.4;
+        blur.show({
+          at: (k) => { const b = back * (1 - k); return [at[0] - d[0] * b, at[1] - d[1] * b, at[2] - d[2] * b]; },
+          size, camera: cam, alpha: 0.5 * smooth(run / (size * 0.3)), close: 0.8, width: 0.6, tail: 0.6, least: 0.1,
+        });
+      }
+    },
     // Called after show(), only while a trail is wanted.
     // at(k): point from the far end (0) to the ball (1). strength 0..1.
-    trail({ at, size, camera, strength = 1, tint = 0xffffff }) {
-      return f.trail({ at, size, camera, alpha: 0.34 * strength, tint });
+    trail({ at, size = mesh.scale.x, camera = eye, strength = 1, tint = 0xffffff }) {
+      const on = trail.show({ at, size, camera, alpha: 0.65 * clamp(num(strength, 1)), tint, close: 0.5 });
+      if (on) blur.hide();
+      return on;
     },
-    setQuality(level) {}, // 0 best .. 2; must not recompile
-    dispose() { f.dispose(); },
+    setQuality(level) { // 0 best .. 2; must not recompile
+      quality = clamp(Math.round(num(level)), 0, 2);
+      U.uFbSpin.value.w = quality;
+      if (quality >= 2) blur.hide();
+    },
+    dispose() {
+      free();
+      mat.dispose();
+      trail.dispose();
+      blur.dispose();
+    },
   };
 }
