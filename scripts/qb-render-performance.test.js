@@ -1,5 +1,6 @@
 // The new renderer's default switch, the player's choice of graphics, its
-// screen rule and how it gives up on a device that cannot keep up.
+// screen rule, how it gives up on a device that cannot keep up, and how
+// it loads and lets go of memory.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +15,7 @@ const src = (file) => fs.readFileSync(path.join(root, "qb", file), "utf8");
 const load = (file) => import(url(file));
 
 const [policy, gateMod, pace, next] = await Promise.all(["js/gameday/policy.js", "js/gameday/gfx-gate.js", "js/gameday/gfx-pace.js", "fp/js/picture-next.js"].map(load));
+const [follow, progress, assets, mem, loader, slicer, { THREE }, { LEVELS }] = await Promise.all(["gfx/render/follow.js", "gfx/render/progress.js", "gfx/render/assets.js", "gfx/perf/memory.js", "gfx/perf/load.js", "gfx/perf/pace.js", "gfx/render/shared.js", "gfx/render/world.js"].map(load));
 const { chooseRenderer, gfxAsked, gfxSide, GFX_REST_MS, GFX_FORGET_MS, RETRY_MS } = policy;
 const { createGate, gfxFellAt, gfxFalls, rememberGfxFall } = gateMod;
 
@@ -21,7 +23,9 @@ const theme = { key: "a", time: "dusk", weather: "clear", road: false, home: {} 
 const GOOD = { side: 900, memory: 8, webgl: true, hardware3d: true, halfFloat: true };
 const DAY = 24 * 3600 * 1000;
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+// Bound now: inPage() unrefs the game's timers, and a nap must keep the test alive.
+const later = setTimeout;
+const nap = (ms) => new Promise((r) => later(r, ms));
 const snapAt = (p, ms, secs = 4) => {
   for (let t = 0, i = 0; t < secs * 1000; i++) {
     const g = typeof ms === "function" ? ms(i) : ms;
@@ -435,4 +439,303 @@ test("First Person hands the choice to menus that collect settings", async () =>
   const none = { addEventListener() {} };
   next.nextGate("?gfx=old", { page: none });
   assert.equal(none.fpMenusQueue, undefined);
+});
+
+// ---------------------------------------------------------------- loading
+
+const tex = (free = false, n = 4) => {
+  const t = new THREE.DataTexture(new Uint8Array(n * n * 4), n, n);
+  t.needsUpdate = true;
+  if (free) t.userData.freeAfterUpload = true;
+  return t;
+};
+const disposals = (x) => { const c = { n: 0 }; x.addEventListener("dispose", () => c.n++); return c; };
+function fakeRenderer() {
+  const props = new Map();
+  return {
+    up: [], props,
+    properties: { has: (m) => props.has(m), get: (m) => { if (!props.has(m)) props.set(m, {}); return props.get(m); } },
+    initTexture(t) { this.up.push(t); assert.notEqual(t.image.data, null, "uploaded before its pixels went"); },
+    getContext: () => ({ isContextLost: () => false }),
+  };
+}
+const deferred = () => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
+
+test("First Person fetches the renderer's code early, only where it would be used", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const open = async (search, o = {}) => {
+    const r = { loads: 0, probes: 0 };
+    const localStorage = o.localStorage || memory();
+    r.gate = next.nextGate(search, { early: true, storage: o.storage || memory(), page: { localStorage }, probe: () => (r.probes++, o.device || GOOD), load: () => { r.loads++; if (o.broken) throw new Error("offline"); return { createWorld: () => fakeWorld("new") }; } });
+    await nap(1);
+    return r;
+  };
+  const r = await open("?gfx=new");
+  assert.equal(r.loads, 1);
+  await r.gate.load();
+  assert.equal(r.loads, 1, "the world takes the module fetched early");
+  assert.equal((await open("?gfx=old")).gate, null);
+  if (!policy.GFX_DEFAULT) assert.equal((await open("")).loads, 0);
+  const saved = memory(), chose = memory(), fell = memory();
+  saved.setItem("qb-fp:v1", JSON.stringify({ quality: "low" }));
+  chose.setItem("qb.gfx.choice", "standard");
+  rememberGfxFall(Date.now(), fell);
+  for (const [q, o] of [["?gfx=new&quality=low", {}], ["?gfx=new", { localStorage: saved }], ["?gfx=new", { storage: chose }], ["?gfx=new", { storage: fell }]]) {
+    const x = await open(q, o);
+    assert.deepEqual([x.loads, x.probes], [0, 0], q);
+  }
+  assert.equal((await open("?gfx=new&quality=high", { localStorage: saved })).loads, 1);
+  for (const d of [{ hardware3d: false }, { side: 400 }, { memory: 4 }]) assert.equal((await open("?gfx=new", { device: { ...GOOD, ...d } })).loads, 0);
+  const bad = await open("?gfx=new", { broken: true });
+  const w = gateMod.createSwitchingWorld({}, { gate: bad.gate, first: null, mount: () => fakeWorld("current"), swap: () => ({}) });
+  assert.equal((await w.change(theme)).reason, "load-failed");
+  assert.equal(bad.loads, 1);
+});
+
+test("loading progress only moves forward", () => {
+  let now = 0;
+  const s = progress.createStages(() => now);
+  assert.equal(s.now, null);
+  s.at("build", 0.5);
+  assert.equal(s.now, null, "nothing to tell between builds");
+  s.begin();
+  s.creep("assets", 1000);
+  let last = s.now.share;
+  const step = (fn) => { fn(); const p = s.now; assert.ok(p.share >= last && p.share <= 1); last = p.share; return p; };
+  for (let i = 0; i < 20; i++) step(() => { now += 100; s.at("assets", 0.05); });
+  assert.ok(last > progress.STAGES.assets[0] + 0.1, "creeps on while told the same");
+  step(() => s.at("build", 0.5));
+  assert.equal(step(() => s.at("assets", 1)).stage, "build");
+  step(() => s.begin());
+  step(() => s.at("shaders", 0.3));
+  assert.deepEqual(step(() => s.at("ready", 1)), { stage: "ready", share: 1 });
+  s.end();
+  assert.equal(s.now, null);
+  s.begin();
+  assert.equal(s.now.share, progress.STAGES.assets[0]);
+});
+
+test("the picture tells how far loading has come", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const mod = deferred();
+  let job = deferred();
+  const w = Object.assign(fakeWorld("new"), { isReady: false, progress: null, seats: [] });
+  w.seat = (s) => w.seats.push(s);
+  w.prepare = (th) => {
+    if (w.at === th) return Promise.resolve();
+    w.at = th; w.isReady = false; w.progress = { stage: "assets", share: 0.2 };
+    return job.p.then(() => { w.isReady = true; w.progress = null; });
+  };
+  const gate = next.nextGate("?gfx=new", { device: GOOD, storage: memory(), load: () => mod.p });
+  const p = next.createNextPicture({}, {}, { gate, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
+  assert.equal(p.progress, null);
+  const done = p.prepare(theme);
+  assert.equal(p.progress.stage, "code");
+  mod.ok({ createWorld: () => w });
+  await nap(1);
+  assert.deepEqual(p.progress, { stage: "assets", share: 0.2 });
+  const snap = { offense: [], qb: {} };
+  p.world.draw({ state: snap }, {});
+  assert.deepEqual(w.seats, [snap], "a snap drawn meanwhile reaches the build");
+  w.progress = { stage: "shaders", share: 0.7 };
+  assert.equal(p.progress.share, 0.7);
+  w.progress = { stage: "build", share: 0.5 };
+  assert.equal(p.progress.share, 0.7);
+  job.ok();
+  await job.p; await null;
+  assert.deepEqual(p.progress, { stage: "ready", share: 1 });
+  await done;
+  assert.equal(p.progress, null);
+  const same = p.prepare(theme);
+  assert.equal(p.progress, null, "asking again for the world in hand loads nothing");
+  await same;
+  job = deferred();
+  const other = p.prepare({ ...theme, key: "b" });
+  await nap(1);
+  assert.equal(p.progress.share, 0.2);
+  p.world.fall("skipped", "x");
+  assert.equal(p.progress, null);
+  await other;
+});
+
+test("a look's own files and sky are fetched as soon as the look is known", async () => {
+  const asked = [];
+  const skies = loader.createSkies((href = "default") => { asked.push(href); return href === "bad" ? Promise.reject(new Error("bad")) : Promise.resolve({ href }); }, () => ({ plain: true }));
+  const own = deferred();
+  let got = null;
+  const look = { skyMap: { url: "https://x/sky.jpg" }, load: (o) => { got = o; return own.p; } };
+  const f = loader.fetchLook(Promise.resolve(look), { aniso: 8, theme, skies });
+  await nap(1);
+  assert.deepEqual(got, { aniso: 8, theme });
+  assert.deepEqual(asked, ["https://x/sky.jpg"], "the sky does not wait for the look's files");
+  own.ok({ a: 1 });
+  const r = await f;
+  assert.deepEqual([r.look, r.own, (await r.sky).href], [look, { a: 1 }, "https://x/sky.jpg"]);
+  await skies.get(look);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(await skies.get({ skyMap: false }), { plain: true });
+  assert.equal((await skies.get({})).href, "default");
+  await assert.rejects(skies.get({ skyMap: { url: "bad" } }));
+  await assert.rejects(skies.get({ skyMap: { url: "bad" } }));
+  assert.equal(asked.filter((a) => a === "bad").length, 2, "a failed sky is asked for again");
+  const plain = assets.plainSky();
+  assert.deepEqual([plain.image.width, plain.image.height, plain.version > 0], [1, 1, true]);
+});
+
+test("body.js may bring its own loader for the players' models", () => {
+  let got = null;
+  const data = { models: {} };
+  assert.equal(loader.playerModels(undefined, { loadPlayerModels: (o) => ((got = o), data), loadModels: assert.fail }), data);
+  assert.deepEqual(got, { readBody: progress.readBody, progressed: progress.progressed });
+});
+
+test("a slicer breathes when its time is up and stops a cancelled build", async () => {
+  let now = 0, alive = true;
+  const rest = slicer.createSlicer(20, () => alive, () => now);
+  let ticked = false;
+  setTimeout(() => (ticked = true), 0);
+  await rest();
+  assert.equal(ticked, false);
+  now = 25;
+  await rest();
+  await nap(2);
+  alive = false;
+  await assert.rejects(rest(), /cancelled/);
+});
+
+// ---------------------------------------------------------------- memory
+
+test("textures anywhere in loaded data outlive a build", () => {
+  const deep = tex(), inMap = tex(), inSet = tex(), own = tex();
+  let data = { models: { qb: { prims: [{ material: { map: deep } }] } } };
+  for (let i = 0; i < 8; i++) data = { wrap: data };
+  data.self = data;
+  data.more = new Map([["a", { t: inMap }]]);
+  data.set = new Set([inSet]);
+  data.big = new Float32Array(8);
+  const keep = follow.texturesIn(data);
+  assert.deepEqual([...keep].map((x) => x.id).sort(), [deep, inMap, inSet].map((x) => x.id).sort());
+  const a = disposals(deep), b = disposals(own);
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: deep, normalMap: own })));
+  follow.disposeTree(g, keep);
+  assert.deepEqual([a.n, b.n], [0, 1]);
+});
+
+test("marked textures go up in slices and then give up their pixels", async () => {
+  const r = fakeRenderer();
+  const free = tex(true), stay = tex(), twin = free.clone();
+  twin.userData = {};
+  twin.wrapS = THREE.RepeatWrapping;
+  twin.needsUpdate = true;
+  const target = new THREE.WebGLRenderTarget(4, 4);
+  const m = new THREE.MeshStandardMaterial({ map: free, normalMap: stay });
+  const hidden = tex(true), hooked = tex(true);
+  r.properties.get(m).uniforms = { tA: { value: hooked }, tB: { value: target.texture } };
+  const list = mem.texturesFor(r, [m], [{ tC: { value: [stay] } }, null], [hidden, twin, tex()]);
+  assert.ok(![...list].some((x) => x !== hidden && x !== twin && x !== free && x !== stay && x !== hooked && x !== target.texture));
+  let rests = 0;
+  const told = [];
+  const n = await mem.uploadAll(r, list, async () => { rests++; }, (k) => told.push(k), [twin]);
+  assert.equal(n, 5);
+  assert.equal(rests, 4);
+  assert.equal(told.at(-1), 1);
+  assert.ok(r.up.includes(twin) && !r.up.includes(target.texture));
+  assert.deepEqual(free.image, { width: 4, height: 4, depth: 1, data: null });
+  assert.equal(free.source.dataReady, false);
+  assert.ok(mem.isFreed(twin) && mem.isFreed(hidden) && mem.isFreed(hooked));
+  assert.ok(!mem.isFreed(stay) && stay.image.data);
+  assert.equal(mem.freeLate(r, [m]), 0);
+  const late = tex(true);
+  assert.equal(mem.freeLate(r, [new THREE.MeshBasicMaterial({ map: late })]), 1);
+  assert.ok(mem.isFreed(late) && r.up.includes(late));
+  const arr = new THREE.DataArrayTexture(new Uint8Array(2 * 2 * 3 * 4), 2, 2, 3);
+  assert.ok(mem.freeTexture(arr));
+  assert.equal(arr.image.depth, 3);
+  const img = new THREE.Texture({ width: 8, height: 2 });
+  mem.freeTexture(img);
+  assert.deepEqual(img.image, { width: 8, height: 2, depth: 1 });
+});
+
+test("marked geometry keeps its bounds and gives up its arrays after upload", () => {
+  const g = new THREE.BoxGeometry(2, 2, 2), other = new THREE.BoxGeometry(1, 1, 1);
+  g.userData.freeAfterUpload = true;
+  const count = g.attributes.position.count;
+  let heard = 0;
+  g.index.onUpload(() => heard++);
+  const root = new THREE.Group();
+  root.add(new THREE.Mesh(g), new THREE.Mesh(other));
+  mem.freeMarkedGeometry(root);
+  assert.ok(g.boundingSphere.radius > 1 && g.boundingBox.max.x === 1);
+  assert.ok(g.attributes.position.array.length > 0, "kept until uploaded");
+  g.attributes.position.onUploadCallback();
+  g.index.onUploadCallback();
+  other.attributes.position.onUploadCallback();
+  assert.equal(g.attributes.position.array.length, 0);
+  assert.ok(g.attributes.position.array instanceof Float32Array);
+  assert.equal(g.attributes.position.count, count);
+  assert.deepEqual([g.index.array.length, heard], [0, 1]);
+  assert.ok(other.attributes.position.array.length > 0);
+});
+
+test("onWorldGone runs once the last world is gone", (t) => {
+  t.mock.method(console, "warn", () => {});
+  let n = 0;
+  const map = tex(), gone = disposals(map);
+  const cache = { map, onWorldGone() { assert.equal(this, cache); n++; } };
+  const a = mem.enterWorld(), b = mem.enterWorld();
+  a.note(cache); b.note(cache);
+  b.note({ inner: { onWorldGone() { throw new Error("x"); } } });
+  a.leave(); a.leave();
+  assert.equal(n, 0);
+  b.leave();
+  assert.deepEqual([n, gone.n], [1, 1]);
+  // What a look loads for one build is the look's to dispose.
+  const c = mem.enterWorld(), once = tex(), left = disposals(once);
+  c.note({ once, onWorldGone: () => n++ }, undefined, true);
+  c.leave();
+  assert.deepEqual([n, left.n], [2, 0]);
+  const ball = { onWorldGone() {} };
+  assert.deepEqual(mem.sharedIn(mem.modelsOf({ model: {}, clips: {}, ball, anim: { lib: { onWorldGone() {} }, data: { map }, pairs: {} } })).gone, [ball]);
+  // Loaded after its world went.
+  let late = 0;
+  a.note({ onWorldGone: () => late++ }, null);
+  assert.equal(late, 1);
+});
+
+test("one material per program outlives its build, emptied", () => {
+  const r = fakeRenderer();
+  const p1 = { id: 1 }, p2 = { id: 2 }, freed = [];
+  const mat = (...ps) => {
+    const m = new THREE.MeshStandardMaterial({ map: tex() });
+    m.onBeforeCompile = () => {};
+    r.props.set(m, { programs: new Map(ps.map((p) => [p.id, p])), uniforms: { a: 1 } });
+    m.addEventListener("dispose", () => { freed.push(m); r.props.delete(m); });
+    return m;
+  };
+  const k = mem.createProgramKeeper(r);
+  const a = mat(p1), b = mat(p1), c = mat(p1, p2), kept = mat({ id: 3 }), watched = mat({ id: 4 });
+  watched.addEventListener("dispose", () => {});
+  const after = k.hold([a, b, c, kept, watched]);
+  for (const m of [a, b, c, watched, a]) m.dispose();
+  after();
+  assert.equal(k.size, 2);
+  assert.deepEqual(freed, [b, watched]);
+  assert.equal(a.map, null);
+  assert.ok(!Object.hasOwn(a, "onBeforeCompile") && !Object.hasOwn(kept, "dispose"));
+  const d = mat(p1);
+  const again = k.hold([d]);
+  d.dispose();
+  again();
+  assert.deepEqual(freed, [b, watched, a, c]);
+  k.clear();
+  assert.equal(freed.at(-1), d);
+});
+
+test("every quality level names itself and keeps one sample count", () => {
+  LEVELS.forEach((q, i) => {
+    assert.equal(q.level, i);
+    assert.equal(q.samples, LEVELS[0].samples);
+    if (i) assert.ok(q.scale < LEVELS[i - 1].scale);
+  });
 });
