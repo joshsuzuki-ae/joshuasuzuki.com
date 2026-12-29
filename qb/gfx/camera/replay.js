@@ -128,8 +128,9 @@ export function analyze(tape) {
 // ------------------------------------------------------------------- time
 
 // Playback speed through a shot: `slow` around `key`, `fast` elsewhere.
+const pace = (t, key, fast, slow, width) => (key === null || slow >= fast ? fast : lerp(slow, fast, smooth((Math.abs(t - key) - width * 0.5) / (width * 1.4))));
 function timing(t0, t1, key, fast, slow, width = 0.45, hold = 0) {
-  const speed = (t) => (key === null || slow >= fast ? fast : lerp(slow, fast, smooth((Math.abs(t - key) - width * 0.5) / (width * 1.4))));
+  const speed = (t) => pace(t, key, fast, slow, width);
   const ts = [], vs = [];
   let t = t0;
   const step = 1 / 120;
@@ -346,12 +347,13 @@ export function judge(tape, A, shot, beat, opt) {
     wsum += w;
   }
   const covered = beat.type === "catch" && beat.other ? coveredBy(tape, shot, beat) : 0;
+  const held = beat.type === "catch" ? heldFor(tape, shot, beat) : 0;
   const mid = shot.poseAt(shot.dur / 2), tgt = tape.P(beat.subject, shot.timeAt(shot.dur / 2)[0]);
   const view = ang(mid, tgt);
   // Yaw travel, a proxy for how busy the shot is.
   const p0 = shot.poseAt(0), p1 = shot.poseAt(shot.dur);
   const pan = Math.abs(wrap(Math.atan2(p1.ly - p1.y, p1.lx - p1.x) - Math.atan2(p0.ly - p0.y, p0.lx - p0.x))) / shot.dur;
-  return { paint: paint / wsum, hidden: hidden / 6, covered, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
+  return { paint: paint / wsum, hidden: hidden / 6, covered, held, lost: lost / wsum, vis: vis / wsum, occ: occ / wsum, worst, size: size / wsum, crowd: crowd / wsum, post: post / wsum, face: face / wsum, back: back / wsum, view, pan, ex: mid.x - tgt.x };
 }
 
 // How much the paired man stands in front of the catcher through the
@@ -392,6 +394,42 @@ function paintShare(b, p) {
   return hit / 3;
 }
 
+// Seconds on screen that another player hides the catcher, from the start
+// of the shot through the catch. Samples keep to a fixed grid of tape time
+// that ends by the whistle, which no recorded fall moves.
+function heldFor(tape, shot, beat) {
+  const K = tape.scale || 1, step = 1 / 20, e = {};
+  if (!beat.approach) {
+    beat.approach = [];
+    const end = Math.min(beat.t1, beat.key + 0.15);
+    for (let i = -Math.floor((beat.key - beat.t0) / step + 1e-6); beat.key + i * step <= end + 1e-6; i++) {
+      const t = beat.key + i * step, all = tape.everyone(t);
+      beat.approach.push({ t, all, p: all[tape.idx.get(beat.subject)], w: step / pace(t, beat.key, beat.fast, beat.slow, beat.width) });
+    }
+  }
+  let sum = 0;
+  for (const { t, all, p, w } of beat.approach) {
+    shot.poseAt(shot.clockAt(t), e);
+    const dx = p.x - e.x, dy = p.y - e.y, len = Math.hypot(dx, dy) || 1;
+    let c = 0;
+    for (const q of all) {
+      if (q === p) continue;
+      const along = ((q.x - e.x) * dx + (q.y - e.y) * dy) / len, gap = len - along;
+      if (along <= 1 || gap <= 0.1) continue;
+      const k = len / along, off = ((Math.abs((q.x - e.x) * dy - (q.y - e.y) * dx) / len) * k) / K;
+      if (off >= 0.65) continue;
+      const over = (e.z + ((q.down > 0 ? 0.6 : 2) * K - e.z) * k) / K;
+      const share = (1 - smooth((off - 0.2) / 0.45)) * clamp((over - 0.6) / 1.2, 0, 1);
+      c = Math.max(c, smooth((share - 0.25) / 0.4) * smooth((gap - 0.1) / 0.3));
+    }
+    sum += c * w;
+  }
+  return sum;
+}
+// A passing overlap is free. Beyond a third of a second the cost climbs
+// until it outweighs any leaning toward one kind of shot.
+const heldCost = (j) => Math.max(0, j.held - 0.35) * 5;
+
 const sideOf = (view) => (Math.abs(Math.cos(view)) > 0.35 ? Math.sign(Math.cos(view)) : 0);
 
 function rate(j, beat, kind, prev, opt) {
@@ -401,6 +439,7 @@ function rate(j, beat, kind, prev, opt) {
   // A catch seen past the other man's back costs as any other blocked
   // shot does, though never enough by itself to cross the line.
   s -= Math.min(0.9, Math.max(0, j.covered - 0.15) * 3.5);
+  s -= heldCost(j);
   if (beat.type !== "wide") s -= j.paint * 0.6;
   s -= Math.min(2, j.crowd) * 1.2 + j.post * 4;
   const want = beat.want || 0.33;
@@ -419,6 +458,36 @@ function rate(j, beat, kind, prev, opt) {
   }
   if (opt.recent && opt.recent.includes(kind) && beat.type !== "wide") s -= 0.3;
   return s;
+}
+
+// The opening is chosen first and may leave no clear view of the catch on
+// its side of the line. When a hidden catcher is in contention, try other
+// openings together with the catch each one allows. Replaces shots[0] if a
+// pair is clearly better and returns the catch shot to use.
+function reopen(shots, [first, beat], best, home, opt) {
+  const open = shots[0], tried = beat.tried;
+  const crossed = (side, sh) => side * sideOf(sh.j.view) < 0;
+  const top = (ok, by = (sh) => sh.score) => tried.reduce((b, sh) => (ok(sh) && (!b || by(sh) > by(b)) ? sh : b), null);
+  // The margin keeps near ties from deciding whether to look.
+  if (!tried.some((sh) => heldCost(sh.j) > 0 && sh.score + heldCost(sh.j) > best.score - 0.3)) return best;
+  // This cost alone never sends a cut across the line.
+  const was = top(() => true, (sh) => sh.score + heldCost(sh.j));
+  if (crossed(open.sideOf, best) && !crossed(open.sideOf, was)) best = top((sh) => !crossed(open.sideOf, sh));
+  let pick = null, most = open.score + best.score + 0.4;
+  for (const a of first.tried) {
+    if (a === open) continue;
+    const prev = { kind: a.kind, j: a.j, sideOf: sideOf(a.j.view) };
+    let b = null, score = -Infinity;
+    for (const sh of tried) {
+      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0);
+      if (v > score) { score = v; b = sh; }
+    }
+    if (a.score + score > most && !crossed(prev.sideOf, b) && heldCost(b.j) <= heldCost(best.j)) { most = a.score + score; pick = { a, b, score, sideOf: prev.sideOf }; }
+  }
+  if (!pick) return best;
+  shots[0] = Object.assign(pick.a, { state: open.state, start: open.start, beatInfo: open.beatInfo, sideOf: pick.sideOf });
+  pick.b.score = pick.score;
+  return pick.b;
 }
 
 // -------------------------------------------------------------- the edit
@@ -572,11 +641,17 @@ export function createReplay(s, frames, o = {}) {
     for (const [k, side, v] of cands) {
       const sh = bake(tape, A, beat, k, side, v, opt);
       sh.j = judge(tape, A, sh, beat, opt);
+      (beat.tried ||= []).push(sh);
       const off = sideOf(sh.j.view) * home > 0;
       sh.score = rate(sh.j, beat, k, prev, opt) - (off ? 0.15 : 0);
       if (!best || sh.score > best.score) best = sh;
     }
     best.state = { ...s, result: s.result && { ...s.result } };
+    if (shots.length === 1 && beat.type === "catch" && cands.length > 1) {
+      const { state } = best;
+      best = reopen(shots, beats, best, home, opt);
+      best.state = state; prev = shots[0]; clock = prev.dur;
+    }
     best.start = clock; clock += best.dur; best.beatInfo = { t0: beat.t0, t1: beat.t1, key: beat.key, other: beat.other || null };
     best.sideOf = sideOf(best.j.view) || (prev ? prev.sideOf : 0);
     // Only the crossing itself needs saying.
