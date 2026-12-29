@@ -3,7 +3,7 @@
 import { THREE, dice } from "../../../../render/shared.js";
 import { LIGHT_GLSL } from "../../../../render/lighting.js";
 import { image, floatTex } from "../load.js";
-import { runs, palette } from "../seating.js";
+import { runs, palette, cloth } from "../seating.js";
 import { COMMON_F } from "../shaders.js";
 
 export async function loadStrips() {
@@ -31,9 +31,9 @@ export function createStrips({ light, seats, theme, loaded }) {
   const pal = palette(theme);
   const NA = meta.az.length, NE = meta.el.length;
   const arr = (a) => `float[${a.length}](${a.map((d) => ((d * Math.PI) / 180).toFixed(4)).join(", ")})`;
-  const calm = (c) => { const v = new THREE.Vector3(...c); const s = Math.min(1, 0.4 / Math.max(...c)); return v.multiplyScalar(s * 0.85).addScalar(0.02); };
+  const calm = (c) => new THREE.Vector3(...cloth(c));
   const U = { ...light.U, tColor: { value: loaded.color }, tShade: { value: loaded.shade }, tMask: { value: loaded.mask }, tRect: { value: floatTex(meta.rects.flat()) },
-    uTime: { value: 0 }, uCheer: { value: 0.1 }, uLook: { value: new THREE.Vector4(1, 1.2, 0.4, 0) },
+    uTime: { value: 0 }, uCheer: { value: 0.1 }, uLook: { value: new THREE.Vector4(1, 1.2, 0.4, 0.85) },
     uTeam: { value: [...pal.home, ...pal.away].map(calm) } };
   const V = (q) => `${q} vec4 vL; ${q} vec3 vV;`;
   const m = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, alphaToCoverage: true, uniforms: U,
@@ -80,7 +80,7 @@ void main(){
   vec2 e = s.rg * 2.0 - 1.0; vec3 n = normalize(vec3(e, sqrt(max(0.02, 1.0 - dot(e, e)))));
   // Light in the strip's own frame.
   float nl = dot(n, vL.xyz), diff = clamp((nl + 0.18) / 1.18, 0.0, 1.0), self = smoothstep(0.15, 0.85, s.b);
-  vec3 Ls = uSunCol * 0.3183 * vL.w;
+  vec3 Ls = uSunCol * 0.3183 * vL.w * uLook.w;
   float nz = n.y * sqrt(1.0 - vV.x * vV.x) + n.z * vV.x;
   float back = clamp(-vL.z, 0.0, 1.0), e1 = 1.0 - n.z;
   vec3 c = alb * (Ls * diff * mix(0.3, 1.0, self) + (uSkyAvg * (0.8 + 0.4 * nz) * uLook.y + Ls * 0.05) * (0.1 + 0.95 * s.b));
