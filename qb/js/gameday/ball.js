@@ -2,7 +2,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
 import { FORMATIONS } from "../sim/offense.js";
 import { ballHeightAt } from "../sim/ball.js";
-import { isFlip, deadBall, releaseLag, catchEased, ballHolder } from "./motion.js";
+import { isFlip, deadBall, releaseLag, catchEased, catchBent, ballHolder } from "./motion.js";
 import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
 
 // The football in the Gameday world. This file reads the play (where the
@@ -106,6 +106,23 @@ const UP = [0, 0, 1];
 export function heldShare(scale, carried = false) {
   if (carried) return 0.72;
   return 0.72 - 0.07 * clamp((scale - 1.2) / 0.5, 0, 1);
+}
+
+// `path` moved over by `by` [x, y] as it reaches its end.
+function bentPath(path, lag, by) {
+  const span = Math.max(1e-6, path.T - lag);
+  return {
+    T: path.T,
+    at(t) {
+      const p = path.at(t);
+      const k = clamp((t - lag) / span, 0, 1);
+      return [p[0] + by[0] * k, p[1] + by[1] * k, p[2]];
+    },
+    vel(t) {
+      const v = path.vel(t);
+      return [v[0] + by[0] / span, v[1] + by[1] / span, v[2]];
+    },
+  };
 }
 
 // `material(opts)` makes a lit material that takes part in the vision fog.
@@ -226,6 +243,11 @@ export function createBall(material) {
           at = [down.x, down.y, down.z];
         }
         const same = shot && shot.id === b.releaseT && b.T;
+        // (Thrown to a man drawn off his spot: from there back onto its fall.)
+        if (same && shot.bent) {
+          const keep = 1 - ease(tailSince / 0.4);
+          at = [at[0] + shot.bent[0] * keep, at[1] + shot.bent[1] * keep, at[2]];
+        }
         const arc = b.T && b.from && b.target ? (same ? shot.arc : arcOf(b)) : null;
         const hit = arc ? Math.min(src.t - b.releaseT, b.T) : 0;
         const lag = same ? shot.lag : releaseLag(b);
@@ -295,10 +317,14 @@ export function createBall(material) {
               shot.path = drawnPath(shot.arc, { lag, offset: keepOff, over: (b.T - lag) * (eyesThrow ? 0.6 : 0.8) });
             } else shot.path = drawnPath(shot.arc);
           }
-          const path = shot.path;
-          const v = path ? path.vel(since) : shot.arc.vel(0);
           const t = Math.max(0, since - lag);
           const span = b.T - lag;
+          // (A pass to a man still going round the quarterback ends where
+          // he is drawn.)
+          const bent = !eyesThrow && !flip ? catchBent(state) : null;
+          shot.bent = bent && shot.path ? [bent.dx, bent.dy] : null;
+          const path = shot.bent ? bentPath(shot.path, lag, shot.bent) : shot.path;
+          const v = path ? path.vel(since) : shot.arc.vel(0);
           pose = spiralPose(shot.style, v, t, span, { phase: shot.phase });
           key = "fly";
           rate = spinSign() * spinRate(shot.style, t);
@@ -314,7 +340,9 @@ export function createBall(material) {
             if (!shot.wind) entry = { over: Math.min(TURN, 0.6 * span), place: lag <= 0 };
           }
           const s0 = shot.s0;
-          size = path ? s0 + (LENGTH * scale - s0) * ease(t / Math.min(GROW, 0.6 * span)) : s0;
+          // (An oversized ball starts smaller and takes longer over it.)
+          const more = fromEyes ? 1 : (1 - heldK) / 0.28;
+          size = path ? s0 + (LENGTH * scale - s0) * ease(t / Math.min(GROW, 0.6 * span * more)) : s0;
           if (eyesThrow && hand && !flip && heldSize > 0) {
             // Near true size leaving his hand, growing as it gets away from him.
             const away = Math.hypot(at[0] - camera.position.x, at[1] - camera.position.y, at[2] - camera.position.z);
@@ -397,7 +425,13 @@ export function createBall(material) {
       Object.assign(last, { on: true, state: b.state, key, who: whoId, play, clock, tailT, at: shown.at, size: shown.size, pose: shown.pose, rate, smear, inEyes, dt: dt > 1e-5 ? dt : last.dt });
       // (Where a flight ends, for the catch that follows it.)
       last.end = null;
-      if (flying && b.T - (state.t - b.releaseT) < 0.1) last.end = [b.target.x, b.target.y, Math.max(0.12, ballHeightAt(b, b.T))];
+      if (flying && b.T - (state.t - b.releaseT) < 0.1) {
+        last.end = [b.target.x, b.target.y, Math.max(0.12, ballHeightAt(b, b.T))];
+        if (shot && shot.bent) {
+          last.end[0] += shot.bent[0];
+          last.end[1] += shot.bent[1];
+        }
+      }
       return { x: shown.at[0], y: shown.at[1], z: shown.at[2], flying, snapping: !!(sn && sn.kind === "snap") };
     },
   };

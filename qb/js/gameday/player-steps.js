@@ -284,8 +284,11 @@ export function throwBase(P, t, build) {
 
 // A runner's foot that is down stays where it came down, for as long as
 // that is near where his stride has it. `st` is kept per man.
+// `drags`: a foot that has gone as far as it can while still down is
+// dragged at that limit and stays held, so it never stops and goes and
+// stops again in one step.
 const PLANT = { on: 0.1, off: 0.125, most: 0.22, lets: 14 };
-export function plantFeet(J, st, on, dt) {
+export function plantFeet(J, st, on, dt, drags = false) {
   const k = J.k;
   const l1 = DIM.thigh * k;
   const l2 = DIM.shin * k;
@@ -294,7 +297,29 @@ export function plantFeet(J, st, on, dt) {
     const A = L.ankle, H = L.hip, K = L.knee;
     const F = st[i] || (st[i] = { held: false, x: 0, y: 0, ox: 0, oy: 0 });
     const z = A[2] / k;
-    if (F.held) {
+    if (drags && F.held && on && z <= PLANT.off) {
+      let ox = F.x - A[0];
+      let oy = F.y - A[1];
+      const most = PLANT.most * k;
+      const o = Math.hypot(ox, oy);
+      if (o > most) {
+        ox *= most / o;
+        oy *= most / o;
+      }
+      const hz = H[2] - A[2];
+      const far = (LEG - 0.01) * k;
+      const flat = Math.sqrt(Math.max(0, far * far - hz * hz));
+      // (Never nearer his hip than the stride itself has the foot.)
+      const lim = Math.max(flat, Math.hypot(A[0] - H[0], A[1] - H[1]));
+      const hx = A[0] + ox - H[0];
+      const hy = A[1] + oy - H[1];
+      const h = Math.hypot(hx, hy);
+      if (h > lim) {
+        ox = H[0] + (hx * lim) / h - A[0];
+        oy = H[1] + (hy * lim) / h - A[1];
+      }
+      [F.x, F.y, F.ox, F.oy] = [A[0] + ox, A[1] + oy, ox, oy];
+    } else if (F.held) {
       const ox = F.x - A[0];
       const oy = F.y - A[1];
       const hx = H[0] - F.x, hy = H[1] - F.y, hz = H[2] - A[2];

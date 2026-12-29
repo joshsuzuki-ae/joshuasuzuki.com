@@ -1,5 +1,6 @@
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
+import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -5532,9 +5533,14 @@ export function createApart() {
 // clear: how far apart they pass. beside: how far either side of him that
 // is kept whole. reach, back: how far before him the bend starts and how
 // far past him it ends. rate: the fastest the
-// bend moves him (yards a second). lets: seconds before a catch over which
-// its receiver is back on his line.
-export const ROUND_QB = { clear: 0.82, beside: 0.4, reach: 3.4, back: 2.8, rate: 9, lets: 0.35 };
+// bend moves him (yards a second). lets: seconds over which the receiver of
+// a pass comes back onto his line, ending at the catch when the flight is
+// long enough; on a shorter one he goes on after the catch and the ball
+// flies to where he is drawn. home: yards a second he comes back onto his
+// line at the least, [a, b, c], or (b + c * speed) of his speed. turns: the
+// share of the bend he turns into. steered: [farthest, fastest] once the
+// player steers the quarterback himself.
+export const ROUND_QB = { clear: 0.82, beside: 0.4, reach: 3.4, back: 2.8, rate: 9, lets: 0.6, home: [0.3, 0.2, 0.12], turns: 0.7, steered: [0.85, 3] };
 
 // (Drawn larger, the room between them grows less than they do.)
 const roomAt = (scale) => 1 + (scale - 1) * 0.6;
@@ -5551,6 +5557,24 @@ export function roundQb(l, a, scale = 1) {
   return (C - l) * near * mine;
 }
 
+// How much of his bend the receiver of a pass of `T` seconds keeps, `since`
+// seconds after it was thrown.
+function keptFor(T, since) {
+  return 1 - smooth(clamp((since - Math.max(0, T - ROUND_QB.lets)) / ROUND_QB.lets, 0, 1));
+}
+
+// Where a man stood at the snap. One caught in jet motion left `home`
+// behind: his route is laid out from the spot he was snapped at.
+function snappedAt(state, p) {
+  const m = state.motion;
+  const pts = (p.route && p.route.pts) || [];
+  if (p.jetSnap && m && m.path && m.path.length && pts.length) {
+    const ahead = buildRoutePath("flat", p.route.side, state.qbStart.x, state.los, { ...(p.routeMod || {}), jet: true }).pts[0].x - state.qbStart.x;
+    return { x: pts[0].x - ahead, y: m.path[Math.min(m.idx || 0, m.path.length - 1)].y };
+  }
+  return p.home || state.qbStart;
+}
+
 // The way a man comes by the quarterback and the side he passes on. Both
 // are read off what the play fixed at the snap (where each lined up, where
 // each is headed), so the same side is taken at any frame rate and when a
@@ -5558,11 +5582,21 @@ export function roundQb(l, a, scale = 1) {
 function laneBy(state, p) {
   const from = state.qbStart;
   const to = state.dropTarget || from;
-  const home = p.home || from;
+  const home = snappedAt(state, p);
   const hx = home.x - from.x;
   const route = p.route || {};
   // (A window in the zone is moved during the play.)
   const pts = (route.pts || []).filter((w) => !w.window);
+  if (p.jetSnap && home !== p.home && pts.length) {
+    // Caught in jet motion: across in front of him from far enough off to
+    // get there, else behind him. He is at full speed, so the bend is long.
+    const way = route.side;
+    let [ux, uy] = [pts[0].x - home.x, (pts[0].y - home.y) * 1.6];
+    const l = Math.hypot(ux, uy) || 1;
+    [ux, uy] = [ux / l, uy / l];
+    const sg = (ux < 0 ? -1 : 1) * (-hx * way > 2.3 ? 1 : -1);
+    return { ux, uy, nx: -uy * sg, ny: ux * sg, long: 1.5 };
+  }
   if (Math.abs(hx) > 1.5 && pts.length) {
     // Lined up wide of him: across in front of him, upfield of the spot.
     let ux = pts[0].x - home.x;
@@ -5589,22 +5623,34 @@ function laneBy(state, p) {
   return { ux: 0, uy: 1, nx: side, ny: 0 };
 }
 
+// How far createRoundQb last moved the man a pass was thrown to, for each
+// play (by its offense): { id, dx, dy }.
+const bentFor = new WeakMap();
+export const catchBent = (state) => (state && state.offense && bentFor.get(state.offense)) || null;
+
 // One of these for each picture. update() moves the teammates in `list`
 // ([{ p, x, y }]) before anyone is eased apart; get(id) is how far one was
 // moved, which stays for createAfter to start him from at the whistle.
+// A man going round is given the speed he is drawn at (it.bendV) and how
+// far to turn into the bend (it.bend).
 export function createRoundQb() {
   const lanes = new Map();
   let of = null;
+  const forget = () => {
+    if (of) bentFor.delete(of);
+  };
   return {
     reset() {
       lanes.clear();
+      forget();
     },
     get: (id) => {
       const L = lanes.get(id);
-      return L ? [L.dx, L.dy] : null;
+      return L && (L.dx || L.dy) ? [L.dx, L.dy] : null;
     },
     update(list, state, { scale = 1, dt = 0, lead = 0, cut = false, eyes } = {}) {
       const q = state.qb;
+      forget();
       if (!q || state.phase === "presnap" || meshing(state.drop) || !state.qbStart) {
         lanes.clear();
         return;
@@ -5617,46 +5663,102 @@ export function createRoundQb() {
       const qx = qi ? qi.x : aheadX(q, lead);
       const qy = qi ? qi.y : aheadY(q, lead);
       const room = roomAt(scale);
-      const far = ROUND_QB.reach * room;
+      const far = ROUND_QB.reach * room * 1.5;
       const t = state.t + lead;
       const ti = state.throwInfo;
       const b = state.ball || {};
-      const air = b.state === "air" || (state.phase === "air" && !!ti);
-      const since = ti ? t - ti.t : 0;
+      // (On the tape throwInfo is known before the throw.)
+      const thrown = !!ti && !!ti.targetId && b.T > 0 && state.phase !== "live" && b.state !== "held";
+      const since = thrown ? t - ti.t : 0;
+      const keeps = thrown ? keptFor(b.T, since) : 1;
+      const el = Math.max(0, dt);
       let on = smooth(clamp(t / 0.25, 0, 1));
       if (state.phase === "yac" || (state.phase === "dead" && state.carrier)) on *= 1 - smooth(clamp((t - (state.yacStart ?? (ti ? ti.t + (b.T || 0) : t))) / 0.5, 0, 1));
+      const fading = thrown && !own && !state.qbRunner && !(q.down > 0);
       if (own || state.qbRunner || q.down > 0) on = 0;
+      // Steered by the player, the quarterback can run into the side a man
+      // took: that man gives way less and more gently.
+      const steer = state.steered && t >= state.steered.since ? smooth(clamp((t - state.steered.since) / 0.4, 0, 1)) : 0;
       for (const it of list) {
         const p = it.p;
         if (p.side !== "O" || p.pos === "OL" || p.id === q.id || it.fixed) continue;
-        const dx = it.x - qx;
-        const dy = it.y - qy;
+        let dx = it.x - qx;
+        let dy = it.y - qy;
         let L = lanes.get(p.id);
-        const inside = Math.hypot(dx, dy) < far && on > 0;
+        const aimed = thrown && ti.targetId === p.id;
+        const cf = state.catchFrom;
+        if (aimed && state.carrier === p.id && cf && cf.id === p.id && state.catchPoint) {
+          // (Read on from where he was as he caught it: the hop onto the
+          // ball that the simulation gives him leaves his bend alone.)
+          dx = aheadX(p, lead) - state.catchPoint.x + cf.x - qx;
+          dy = aheadY(p, lead) - state.catchPoint.y + cf.y - qy;
+        }
+        let all = on;
+        // (The man who caught it comes back at his own pace.)
+        if (aimed && state.carrier === p.id) all = own || q.down > 0 ? 0 : 1;
+        const inside = Math.hypot(dx, dy) < far && all > 0;
         if (!L) {
           if (!inside) continue;
-          lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0 }));
+          lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0, v: 0, turn: 0 }));
         }
-        let k = p.down > 0 && !(it.pose && it.pose.beaten) ? 0 : on;
-        if (state.carrier === p.id) k = 0;
-        else if (air && ti && ti.targetId === p.id && b.T) k *= smooth(clamp((b.T - since) / ROUND_QB.lets, 0, 1));
-        const off = k > 0 ? k * roundQb(dx * L.nx + dy * L.ny, dx * L.ux + dy * L.uy, room) : 0;
+        let k = p.down > 0 && !(it.pose && it.pose.beaten) ? 0 : all;
+        if (aimed) k *= keeps;
+        else if (state.carrier === p.id) k = 0;
+        const a = dx * L.ux + dy * L.uy;
+        let want = k > 0 ? k * roundQb(dx * L.nx + dy * L.ny, a / (L.long || 1), room) : 0;
+        const cap = ROUND_QB.steered[0] * room;
+        if (steer > 0 && want > cap) want -= (want - cap) * steer;
+        const was = L.dx * L.nx + L.dy * L.ny;
+        const pvx = p.vx || 0;
+        const pvy = p.vy || 0;
+        let off = want;
+        // (He comes back onto his line only as he runs: slowed or stopped,
+        // and left behind by the drop, he eases back.)
+        if (!cut && was > want && (k >= 1 || (fading && !(p.down > 0) && (aimed || (state.carrier !== p.id && on > 0))))) {
+          const sp = Math.hypot(pvx, pvy);
+          const pace = (aimed ? keeps < 1 : on < 1) ? Math.max(2.5 * room, 0.6 * sp) : Math.max(ROUND_QB.home[0] * room, (ROUND_QB.home[1] + ROUND_QB.home[2] * sp) * sp) + 3 * Math.max(0, was - want - 0.3 * room); // (hurrying a little once far behind)
+          off = Math.max(want, was - pace * el);
+        }
         let mx = L.nx * off - L.dx;
         let my = L.ny * off - L.dy;
         const step = Math.hypot(mx, my);
-        const most = cut ? Infinity : ROUND_QB.rate * room * Math.max(0, dt);
+        const rate = ROUND_QB.rate + (ROUND_QB.steered[1] - ROUND_QB.rate) * Math.min(1, 4 * steer);
+        const most = cut ? Infinity : rate * room * el;
         if (step > most) {
           mx *= most / step;
           my *= most / step;
         }
         L.dx += mx;
         L.dy += my;
-        if (Math.abs(L.dx) + Math.abs(L.dy) < 1e-6) {
-          lanes.delete(p.id);
-          continue;
+        const gone = Math.abs(L.dx) + Math.abs(L.dy) < 1e-6;
+        if (gone) L.dx = L.dy = 0;
+        else {
+          it.x += L.dx;
+          it.y += L.dy;
+          if (aimed && b.state === "air" && state.offense) bentFor.set(state.offense, { id: p.id, dx: L.dx, dy: L.dy });
         }
-        it.x += L.dx;
-        it.y += L.dy;
+        if (it.pose) {
+          const moved = el > 0 ? (mx * L.nx + my * L.ny) / el : L.v;
+          L.v += (moved - L.v) * (1 - Math.exp(-el * 10));
+          if (gone && Math.abs(L.v) < 0.05) L.v = 0;
+          const vx = pvx + L.nx * L.v;
+          const vy = pvy + L.ny * L.v;
+          const sp = Math.hypot(pvx, pvy);
+          const kind = it.pose.kind;
+          let turn = 0;
+          if (kind === "run" && sp > 1) {
+            const face = it.pose.face ?? p.facing;
+            const way = Math.atan2(pvy, pvx);
+            // (Only a man running the way he faces.)
+            const square = 1 - smooth(clamp((Math.abs(angleDiff(way, face)) - 0.5) / 0.5, 0, 1));
+            turn = ROUND_QB.turns * square * smooth(clamp((sp - 1.5) / 1.5, 0, 1)) * clamp(angleDiff(Math.atan2(vy, vx), way), -0.6, 0.6);
+          }
+          L.turn += clamp((turn - L.turn) * (1 - Math.exp(-el * 8)), -3 * el, 3 * el);
+          if (gone && L.v === 0 && Math.abs(L.turn) < 0.005) L.turn = 0;
+          if (L.v !== 0 && (kind === "run" || kind === "catch" || kind === "carry")) it.bendV = [L.nx * L.v, L.ny * L.v];
+          if (L.turn !== 0) it.bend = L.turn;
+        } else L.v = L.turn = 0;
+        if (gone && L.v === 0 && L.turn === 0) lanes.delete(p.id);
       }
     },
   };

@@ -2,7 +2,7 @@ import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
-import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead } from "./motion.js";
+import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent } from "./motion.js";
 
 export { FALL };
 
@@ -1459,7 +1459,7 @@ export function createCaptured(lib) {
     // (After the whistle his legs lose their speed no faster than a man
     // can, STOPS: see it.)
     r.sp = jump ? speed : Math.max(r.sp + (speed - r.sp) * (1 - Math.exp(-dt * 12)), state.phase === "dead" && !ctx.replay ? r.sp - STOPS * dt : 0);
-    const face = pose.face ?? p.facing;
+    const face = (pose.face ?? p.facing) + (it.bend || 0);
     const cf = Math.cos(face);
     const sf = Math.sin(face);
     const dF = speed > 0.3 ? (vx * cf + vy * sf) / speed : 1;
@@ -1771,7 +1771,10 @@ export function createCaptured(lib) {
         // (Which way he goes against his facing, eased.)
         const dropping = drops && own && g !== "fwd";
         if (own && speed > 0.3) {
-          const ang = Math.atan2(-dR, dF);
+          let ang = Math.atan2(-dR, dF);
+          // (Going round the quarterback his stride leans the way he is
+          // drawn going, on the same gait.)
+          if (it.bendV && !it.v) ang += clamp(angleDiff(Math.atan2(vy + it.bendV[1], vx + it.bendV[0]), Math.atan2(vy, vx)), -0.5, 0.5) * smooth(1, 3, speed);
           // (Dropping, that way is kept on the field, so his feet hold
           // their line while he turns.)
           if (dropping && !jump && r.dropped) {
@@ -1793,8 +1796,10 @@ export function createCaptured(lib) {
             L[1] = 0;
             const was = !jump && r.dropped ? r.dropped.open : dropOpen(way);
             open = was + (dropOpen(way) - was) * (1 - Math.exp(-dt * 8));
+            // (Into the drop or out of it on the same gait: eased over.)
+            if (!jump && r.onSteps && !r.dropped) restep = true;
             r.dropped = { way: face + way, open };
-          }
+          } else if (!jump && r.dropped) restep = true;
           stepLegs(L, style, r.ph, sp, way, build, open);
           stepped = true;
         } else if (g !== "fwd") {
@@ -1892,6 +1897,11 @@ export function createCaptured(lib) {
         r.turnedAt = r.clock;
         if (k > 0) key += ":catch";
         if (ball.target && Number.isFinite(ball.vz0) && tta < MEET.from) meet = { at: [ball.target.x, ball.target.y, ballHeightAt(ball, ball.T)], w: 1 - smooth(MEET.by, MEET.from, tta), air: true };
+          const bent = meet && catchBent(state);
+          if (bent && bent.id === p.id) {
+            meet.at[0] += bent.dx;
+            meet.at[1] += bent.dy;
+        }
       } else if (state.catchFrom && state.catchFrom.id === p.id && state.carrier === p.id) {
         // And bringing it in: the recorded hands go on for a quarter of a
         // second after the catch, letting go to the way he carries it.
@@ -2216,7 +2226,7 @@ export function createCaptured(lib) {
     const plants = runs && r.sp > 1.5 && r.rise < 0 && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && !(pose.rise < 1) && (key.startsWith("free:") || key.startsWith("held:"));
     if (plants || r.plant) {
       if (!r.plant) r.plant = [];
-      plantFeet(J, r.plant, plants, dt);
+      plantFeet(J, r.plant, plants, dt, !!state.qb && state.qb.id === p.id);
       if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
     r.ends = heldTo(J, reset ? null : ends, x, y, dt, threw || key === "throw", clocked);
