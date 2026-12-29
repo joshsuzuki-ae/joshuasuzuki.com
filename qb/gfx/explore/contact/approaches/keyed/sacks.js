@@ -13,7 +13,7 @@ const tuckIn = (t, f = 0.3, o = 0.1, u = 0.16, ax = [0.25, -0.45, 0.85], opt) =>
 // the rusher hits high, lifts him off his heels and buries him on his back.
 const sackFront = {
   name: "sack-front", kind: "sack", builds: ["quarterback", "lineman"], ball: "hold",
-  dur: 1.9, from: 14, align: 0.7, momentum: 3.8, close: 6.5, warp: 0.3,
+  dur: 1.9, from: 14, align: 0.7, momentum: 3.8, close: 6.5, warp: 0.26, reach: 0.85,
   travel: [[0, 0, 0, { vel: [-0.5, 0] }], [0.2, -0.3, 0], [0.5, -0.68, 0.04], [0.9, -1.0, 0.1], [1.4, -1.1, 0.12]],
   bind: [[0, 0, 0.02], [0.1, 1, 0], [0.8, 1, 0.01], [1.3, 0.5, 0.02], [1.9, 0.3, 0.02]],
   fit: { give: 0.5 },
@@ -65,10 +65,10 @@ const sackFront = {
         [0.3, 0.58, 0.26, 0.96],
         [0.5, 0.58, 0.28, 0.94],
         [0.7, 0.54, 0.38, 0.72],
-        [0.9, 0.5, 0.48, 0.46, { vel: [-0.1, 0.3, 0] }],
-        [1.04, 0.48, 0.58, 0.44],
-        [1.4, 0.42, 0.7, 0.3],
-        [1.9, 0.4, 0.74, 0.26],
+        [0.9, 0.46, 0.48, 0.46, { vel: [-0.3, 0.3, 0] }],
+        [1.04, 0.4, 0.6, 0.44],
+        [1.4, 0.32, 0.74, 0.3],
+        [1.9, 0.3, 0.78, 0.26],
       ],
       rot: [[0, 194, 12, 0], [0.12, 198, 22, 0], [0.32, 200, 26, 4], [0.52, 198, 40, 6], [0.72, 198, 60, 10], [0.92, 200, 80, 14], [1.1, 200, 80, 20], [1.5, 192, 86, 32], [1.9, 192, 87, 36]],
       chest: [[0, 0, 8, 0], [0.12, 8, 12, -8], [0.35, 10, 4, -10], [0.6, 10, 10, -10], [0.92, 8, 12, -8], [1.3, 8, 10, -6], [1.9, 10, 12, -4]],
@@ -92,7 +92,7 @@ const sackFront = {
 // onto his side.
 const sackSide = {
   name: "sack-side", kind: "sack", builds: ["quarterback", "lineman"], ball: "hold",
-  dur: 2.0, from: -80, align: 0.7, momentum: 3.8, close: 6.5, warp: 0.32,
+  dur: 2.0, from: -80, align: 0.7, momentum: 3.8, close: 6.5, warp: 0.28, reach: 0.85,
   travel: axis(65, [[0, 0, 0], [0.25, 0.36, 0], [0.6, 0.8, 0], [1.0, 1.08, 0], [1.5, 1.16, 0]]),
   bind: [[0, 0, 0.01], [0.12, 1, 0], [1.0, 1, 0.01], [1.5, 0.4, 0.02]],
   fit: { give: 0.5 },
@@ -174,7 +174,7 @@ const sackSide = {
 // driven face first into the turf.
 const sackBlind = {
   name: "sack-blind", kind: "sack", builds: ["quarterback", "lineman"], ball: "hold",
-  dur: 1.9, from: 128, align: 0.75, momentum: 4, close: 7, warp: 0.32,
+  dur: 1.9, from: 128, align: 0.75, momentum: 4, close: 7, warp: 0.28, reach: 0.85,
   travel: axis(-52, [[0, 0, 0], [0.2, 0.34, 0], [0.5, 0.78, 0], [0.9, 1.12, 0], [1.4, 1.22, 0]]),
   bind: [[0, 0, 0.01], [0.1, 1, 0], [0.85, 1, 0.01], [1.3, 0.4, 0.03], [1.9, 0.2, 0.03]],
   fit: { give: 0.55 },

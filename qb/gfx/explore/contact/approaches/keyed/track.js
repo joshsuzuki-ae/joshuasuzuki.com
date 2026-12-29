@@ -15,7 +15,7 @@ export function hermite(v1, m1, v2, m2, h, u) {
   return (2 * u3 - 3 * u2 + 1) * v1 + (u3 - 2 * u2 + u) * h * m1 + (-2 * u3 + 3 * u2) * v2 + (u3 - u2) * h * m2;
 }
 
-// keys: [[t, ...values, opts?], ...]. opts: v (tangent scale, 0 stops dead),
+// keys: [[t, ...values, opts?], ...]. opts: k (tangent scale, 0 stops dead),
 // vel (explicit tangent, an array), ease ("in" accelerates, "out" slows).
 // A looping track wraps over `period`; its last key is the first repeated.
 export function track(keys, period = 0) {

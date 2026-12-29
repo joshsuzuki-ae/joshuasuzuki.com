@@ -205,16 +205,19 @@ export function bake(def, builds = def.builds, mirror = false) {
       play = TRACK.rec.map((v) => blur(v, 1, loop, false).map((x) => norm(x)));
     }
     TRACK = { play, i: 0 };
+    WRIST = { rec: [] };
+    ctx.frames.forEach((F, i) => { TRACK.i = i; poseFrame(ctx, F); });
+    WRIST = { play: smoothWrists(WRIST.rec, r, loop), i: 0 };
   }
   for (let i = 0; i < n; i++) {
     const F = ctx.frames[i];
-    if (TRACK) TRACK.i = i;
+    if (TRACK) TRACK.i = WRIST.i = i;
     poseFrame(ctx, F);
     clip.travel[i * 2] = F.tv[0]; clip.travel[i * 2 + 1] = F.tv[1];
     men.forEach((M, m) => store(clip.man[m], i * STRIDE, M.P, F.tv));
   }
-  TRACK = null;
-  if (def.soften !== false) soften(clip);
+  TRACK = WRIST = null;
+  if (def.soften !== false || loop) soften(clip, loop);
   clip.start = startOf(clip);
   if (!mirror) return clip;
   const out = mirrorClip(clip);
@@ -349,8 +352,8 @@ function arms(ctx, F, t, m) {
       if (ball) return ballHand(ctx, S, local, k);
       if (k.o.f) return handFrame(S, local(S, k.o.f), local(S, k.o.n || [0, -1, 0]));
       if (e.n) {
-        const want = madd(fore, e.up, k.o.up ?? 0.15), fl = reject(want, e.n);
-        return handFrame(S, norm(madd(fl, fore, 0.15)), mul(e.n, -1));
+        const want = madd(madd(fore, e.up, k.o.up ?? 0.25), local(S, [0, -0.3, 0]), 1), fl = reject(want, e.n);
+        return handFrame(S, norm(madd(fl, fore, 0.2), fore), mul(e.n, -1));
       }
       return handFrame(S, fore, local(S, k.o.n || [0.1, -1, -0.35]));
     };
@@ -405,12 +408,31 @@ function poseArm(P, S, h, sw) {
     const f0 = qrot(q, S.handDir), z = clamp((0.035 - P.p[S.hand][2]) / (0.16 * P.k), -1, 0.9), fl = norm([f0[0], f0[1], 0], norm([fore[0], fore[1], 0], X)), k = Math.sqrt(1 - z * z);
     q = qm(qbetween(f0, [fl[0] * k, fl[1] * k, z]), q);
   }
+  const L = S.arm.L;
+  let rel = qm(qi(P.q[S.arm.b]), q);
+  if (rel[3] < 0) rel = rel.map((x) => -x);
+  let tw = 2 * Math.atan2(dot(rel, L), rel[3]);
+  const id = P.slot * 2 + S.i;
+  if (WRIST && WRIST.play) { rel = WRIST.play[id].q[WRIST.i]; tw = WRIST.play[id].tw[WRIST.i]; }
+  else {
+    // Keep the wrist inside a comfortable twist.
+    const lim = h.ball ? 2.4 : 1.8, keepT = tw * lerp(1, 0.4, smooth((Math.abs(tw) - 2.3) / 0.84)), ct = h.ball ? tw : lim * Math.tanh(keepT / lim);
+    if (ct !== tw) rel = qm(qa(L, ct - tw), rel);
+    tw = ct;
+    if (WRIST) { const R = (WRIST.rec[id] = WRIST.rec[id] || { q: [], tw: [] }); R.q.push(rel); R.tw.push([tw]); }
+    tw = [tw];
+  }
+  q = qm(P.q[S.arm.b], rel);
   P.q[S.hand] = q;
-  // Share wrist twist with the forearm, smoothly.
-  const rel = qm(qi(P.q[S.arm.b]), q), L = S.arm.L, pr = dot(rel, L);
-  let tw = 2 * Math.atan2(pr, rel[3]);
-  tw = Math.atan2(Math.sin(tw), Math.cos(tw));
-  P.q[S.arm.b] = qm(P.q[S.arm.b], qa(L, 1.1 * Math.sin(tw / 2) * (Math.abs(tw) > 2.6 ? 1 - smooth((Math.abs(tw) - 2.6) / 0.54) : 1)));
+  // Share wrist twist with the forearm.
+  P.q[S.arm.b] = qm(P.q[S.arm.b], qa(L, tw[0] * 0.5));
+}
+let WRIST = null;
+function smoothWrists(rec, r, loop) {
+  return rec.map(({ q, tw }) => {
+    const ref = q[Math.floor(q.length / 2)], sg = q.map((v) => (v[0] * ref[0] + v[1] * ref[1] + v[2] * ref[2] + v[3] * ref[3] < 0 ? v.map((x) => -x) : v));
+    return { q: blur(sg, r, loop, false).map(qn), tw: blur(tw, r, loop, false) };
+  });
 }
 
 function sockFor(ctx, S) {
@@ -577,14 +599,16 @@ function fit(ctx) {
 }
 
 // Takes the edge off single-frame kinks left by the fitting.
-function soften(c) {
+function soften(c, armsOnly) {
+  const arm = new Set(SIDES.flatMap((S) => [S.clav, S.pad, S.arm.a, S.arm.b, S.hand].map((b) => HEAD + b * 4)));
   for (const D of c.man) {
     const src = D.slice(), n = c.n, idx = (i) => (c.loop ? (i + n) % n : clamp(i, 0, n - 1)) * STRIDE;
     for (let i = 0; i < n; i++) {
       if (!c.loop && (i === 0 || i === n - 1)) continue;
       const o = i * STRIDE, a = idx(i - 1), b = idx(i + 1);
-      for (let k = 0; k < 3; k++) D[o + k] = 0.2 * src[a + k] + 0.6 * src[o + k] + 0.2 * src[b + k];
+      if (!armsOnly) for (let k = 0; k < 3; k++) D[o + k] = 0.2 * src[a + k] + 0.6 * src[o + k] + 0.2 * src[b + k];
       for (let k = HEAD + 4; k < STRIDE; k += 4) {
+        if (armsOnly && !arm.has(k)) continue;
         const sg = (j) => (src[j] * src[o + k] + src[j + 1] * src[o + k + 1] + src[j + 2] * src[o + k + 2] + src[j + 3] * src[o + k + 3] < 0 ? -0.22 : 0.22);
         const sa = sg(a + k), sb = sg(b + k);
         D.set(qn([0, 1, 2, 3].map((d) => sa * src[a + k + d] + 0.56 * src[o + k + d] + sb * src[b + k + d])), o + k);
