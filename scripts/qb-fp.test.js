@@ -3350,7 +3350,7 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
   assert.match(mainSrc, /const LOB_HOLD_MS = 260;/, "hold-for-lob threshold is ~260ms, so an unhurried click stays a bullet");
   assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "pre-snap secondary adjustments tuck behind one compact Adjust toggle");
-  assert.match(mainSrc, /"Point Mike"[\s\S]*"Slide Lion ◀"[\s\S]*"Slide Ram ▶"[\s\S]*"Audible"[\s\S]*"Hard count"[\s\S]*"Dummy call"/, "Adjust popover exposes full protection and line-call controls");
+  assert.match(mainSrc, /presnapHud\.drawer\(s, \{[\s\S]*mike: then\(pointMike\)[\s\S]*slide: then\(setSlide\)[\s\S]*type: "maxProtect"[\s\S]*audible: \(\) => openAudibles\(\)[\s\S]*type: "kill"[\s\S]*type: "hardCount"[\s\S]*type: "dummy"/, "Adjust popover exposes full protection and line-call controls");
   assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
   assert.match(html, /data-all22/, "HTML mounts dedicated post-play All-22 replay bar");
   assert.match(picSrc, /calmCrowd = true/, "first person enables calmer stadium crowd contrast by default");
@@ -3435,7 +3435,10 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*color: var\(--muted\);/, "All-22 coverage sits quietly on the secondary line");
-  assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
+  assert.match(playCardSrc, /class: "pc-field"/, "play card draws its own field surface");
+  const presnapCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-presnap.css"), "utf8");
+  assert.match(presnapCss, /--ps-field: color-mix\(in srgb, var\(--hud-ink\)/, "play card uses the HUD's dark surface");
+  assert.match(presnapCss, /\.pc-field \{ fill: var\(--ps-field\); \}/, "play card field takes that surface");
 });
 
 test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play diagram, near-zero live pocket HUD, and minimal post-play replay bar", () => {
