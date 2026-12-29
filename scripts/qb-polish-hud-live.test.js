@@ -184,6 +184,7 @@ test("fixed lines from the game and from Situations", async () => {
   const merged = W.mergeToast(call, W.toastOf("They reset."), 0);
   assert.deepEqual([merged.text, merged.note], ["Zulu! Zulu!", "They reset"]);
   assert.equal(W.mergeToast(call, W.toastOf("They reset."), 2000).text, "They reset");
+  assert.equal(W.toastLine(W.mergeToast(W.toastOf("H in motion."), W.toastOf("They reset."), 130)), "H in motion They reset");
   const tuck = W.toastOf("Tucks it and runs.");
   assert.equal(W.mergeToast(tuck, W.toastOf("Scramble drill!"), 200), tuck);
   assert.equal(W.mergeToast(call, W.toastOf("X didn't get it: he heard the dummy as a real check."), 0).kind, "bad");

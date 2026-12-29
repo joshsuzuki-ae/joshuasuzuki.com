@@ -172,6 +172,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     banner.style.setProperty("--hud-bx", "0px");
     if (stage.classList.contains("sideline") && stage.classList.contains("sb-placed")) {
       // The scoreboard has put it clear of the far screen.
+      banner.style.removeProperty("--hud-bw");
     } else if (card) {
       // Sit just above the sideline card, wherever that card is.
       banner.style.setProperty("--hud-bw", `${Math.round(card.right - card.left)}px`);
@@ -364,8 +365,11 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     t = merged;
     cur = t;
     curAt = now;
-    const stay = t.kind === "live" || t.kind === "quiet" ? Math.min(ms, 1400) : readTime(toastLine(t), ms);
+    // A prompt for what comes next waits behind the banner.
+    const waits = !!t.waits && !banner.hidden;
+    const stay = (t.kind === "live" || t.kind === "quiet" ? Math.min(ms, 1400) : readTime(toastLine(t), ms)) + (waits ? Math.max(0, bannerEnds - now) : 0);
     toast.dataset.kind = t.kind;
+    toast.classList.toggle("waits", waits);
     toast.classList.toggle("leaving", false);
     toast.classList.toggle("hud-away", false);
     toast.replaceChildren(
@@ -398,6 +402,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   banner.classList.add("hud-banner");
   let shownBanner = null;
   let bannerAt = -1e9;
+  let bannerEnds = 0;
   let bannerLeave = null;
 
   function announce(text, tone, { persist = false, belowBoard = false, state = null, ms = 1100 } = {}) {
@@ -405,6 +410,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     if (!persist && shownBanner && !banner.hidden && shownBanner.title === b.title) return false;
     shownBanner = b;
     bannerAt = clock.now();
+    bannerEnds = persist ? bannerAt : bannerAt + ms;
     const detail = state ? bannerDetail(b, state) : b.detail;
     banner.dataset.tone = b.tone;
     banner.dataset.kind = b.kind;
@@ -525,11 +531,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   // ------------------------------------------------------------ scramble choice
   const timer = h("i");
   const mode = h("span", { class: "hud-ch-mode" });
-  const cancelBtn = h("button", { class: "hud-ch-cancel", type: "button", "aria-label": "Stay in the pocket", onclick: () => {
-      cue("back");
-      onCancelChoice();
-    },
-  }, h("span", { text: "Cancel" }), kbd("Esc"));
+  const cancelBtn = h("button", { class: "hud-ch-cancel", type: "button", "aria-label": "Stay in the pocket", onclick: onCancelChoice }, h("span", { text: "Cancel" }), kbd("Esc"));
   const head = h("div", { class: "hud-ch-head" }, h("b", { text: "Scramble" }), mode, cancelBtn);
   const pad = h("div", { class: "hud-ch-pad" });
   const moves = {};

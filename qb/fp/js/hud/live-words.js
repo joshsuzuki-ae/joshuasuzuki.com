@@ -52,7 +52,7 @@ const RULES = [
   [/^(?:Knelt it|Victory formation) — (.+)$/, (m) => T("info", "clock", "Kneel", cap(bare(m[1])))],
   [/^Going for two (.+?)!?$/, (m) => T("info", "flag", "Going for two", cap(m[1]))],
   [/^Defense calls timeout \((\d+) left\)\.?$/, (m) => T("info", "clock", "Defense timeout", `${m[1]} left`)],
-  [/^Touchdown! Kick the PAT \(1\) or go for 2 \(2\)\.?$/, () => T("good", "flag", "Touchdown", "Kick the extra point or go for two", "", { about: "td" })],
+  [/^Touchdown! Kick the PAT \(1\) or go for 2 \(2\)\.?$/, () => T("good", "flag", "Touchdown", "Kick the extra point or go for two", "", { about: "td", waits: true })],
   [/^Tempo: (.+?)(?: \((.+)\))?\.?$/, (m) => T("info", "clock", "Tempo", cap(bare(m[1])), m[2] ? cap(m[2]) : "")],
   [/^Clock expired/, (m, t) => T("bad", "clock", "", bare(t))],
   [/^(No timeouts|Cannot |Already called|Trailing —|Out of field goal range|Punt is only|Inside opponent)|unavailable right now/, (m, t) => T("warn", "alert", "", bare(t))],
@@ -88,7 +88,7 @@ export function mergeToast(prev, next, age) {
   if (!prev || !next) return next;
   // Once he has tucked it, the receivers breaking off is not the news.
   if (next.yields && prev.kind === "live" && age < 1500) return prev;
-  if (next.follow && prev.kind === "call" && age < 900) {
+  if (next.follow && (prev.kind === "call" || prev.kind === "quiet") && age < 900) {
     return { ...prev, kind: next.kind === "bad" ? "bad" : prev.kind, icon: next.kind === "bad" ? "alert" : prev.icon, note: [next.text, next.note].filter(Boolean).join(": ") };
   }
   return next;

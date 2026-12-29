@@ -444,6 +444,10 @@ body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].leaving {
   opacity: 0;
 }
 
+body.fp .fp-stage:has(> .banner:not([hidden])) > .toast.hud-toast.waits {
+  visibility: hidden;
+}
+
 body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].hud-away {
   visibility: hidden;
 }

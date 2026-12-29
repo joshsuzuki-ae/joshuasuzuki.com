@@ -526,7 +526,6 @@ const flow = createSnapFlow({
     banner: (text, tone) => {
       playBanner = text !== "Delay of game";
       if (!(playBanner && postPlayAll22Active())) showPlayBanner(text, tone);
-      else if (text === "Dime") foldBanner(text);
     },
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
