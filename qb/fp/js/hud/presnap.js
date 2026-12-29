@@ -70,7 +70,7 @@ export function createPresnap(deps) {
 
   // ------------------------------------------------------------ dock
 
-  const dock = { sig: "", items: new Map(), bar: null, mode: "" };
+  const dock = { sig: "", items: new Map(), bar: null, first: null, mode: "" };
 
   function tools(ctrl, opts) {
     return situationTools(ctrl.availableActions(), opts).map((t) => ({ ...t, id: `sit-${t.id}`, keys: t.key ? [t.key] : [], run: () => TOOL_RUN[t.id](ctrl), sit: t.id }));
@@ -132,11 +132,16 @@ export function createPresnap(deps) {
   function paintItem(rec, it) {
     rec.it = it;
     const el = rec.el;
-    setClass(el, cls("ps-btn", it.primary && "primary", it.id === "go" && "go", it.on && "on", it.wait && "wait", it.role && `is-${it.role}`, it.group === "tool" && "tool", it.tone && `t-${it.tone}`, it.mine && "mine", it.sub && "two", it.lead && "lead"));
+    setClass(el, cls("ps-btn", it.primary && "primary", it.id === "go" && "go", it.on && "on", it.wait && "wait", it.role && `is-${it.role}`, it.group === "tool" && "tool", it.tone && `t-${it.tone}`, it.mine && "mine", it.sub && "two", it.lead && "lead", it.big && "big", rec.aside && "fp-cam"));
     setText(rec.label, it.label);
     setText(rec.sub, it.sub || "");
     rec.sub.hidden = !it.sub;
     if (el.disabled !== !!it.disabled) el.disabled = !!it.disabled;
+    if (it.pips !== undefined && it.pips !== rec.pips) {
+      rec.pips = it.pips;
+      if (!rec.pipEl) rec.el.prepend((rec.pipEl = h("span", { class: "ps-pips", "aria-hidden": "true" }, h("i"), h("i"), h("i"))));
+      [...rec.pipEl.children].forEach((p, i) => p.classList.toggle("on", i < it.pips));
+    }
     if ((it.icon || "") !== rec.ico) {
       if (rec.icoEl) rec.icoEl.remove();
       rec.ico = it.icon || "";
@@ -165,14 +170,16 @@ export function createPresnap(deps) {
     const mode = ctx.live ? "live" : ctx.hold ? "hold" : app.runFilm ? "film" : s ? (s.phase === "presnap" ? (app.huddle ? "huddle" : "line") : s.phase) : "";
     // Between possessions the choices keep their order, 1 before 2.
     const rank = (it) => (it.sit ? 6 : it.id === "go" ? 9 : it.primary && !ctx.live ? 8 : RANK[it.role] ?? 5);
-    const main = items.filter((it) => it.group !== "tool").map((it, i) => [it, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+    // In play the camera switch keeps the left corner, under the touch stick.
+    const aside = mode === "live" || mode === "film" ? items.find((it) => it.role === "cam") : null;
+    const main = items.filter((it) => it.group !== "tool" && it !== aside).map((it, i) => [it, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     const extra = items.filter((it) => it.group === "tool");
-    const sig = `${mode}|${main.map((it) => it.id).join(",")}|${extra.map((it) => it.id).join(",")}`;
-    // Text of the same length leaves the dock's size alone.
-    const look = items.map((it) => `${it.label.length}/${(it.sub || "").length}/${it.keys}`).join(",");
+    const sig = `${mode}|${aside ? "cam" : ""}|${main.map((it) => it.id).join(",")}|${extra.map((it) => it.id).join(",")}`;
+    // Any new text may change the dock's size.
+    const look = items.map((it) => `${it.label}/${it.sub}/${it.keys}`).join(",");
     dock.live = !!ctx.live;
 
-    if (sig !== dock.sig || (dock.bar && dock.bar.parentNode !== actions)) {
+    if (sig !== dock.sig || (dock.first && dock.first.parentNode !== actions)) {
       dock.sig = sig;
       const same = mode === dock.mode;
       dock.mode = mode;
@@ -180,20 +187,23 @@ export function createPresnap(deps) {
       dock.items = new Map();
       const take = (it) => {
         const rec = (same && keep.get(it.id)) || buildItem(it);
+        rec.aside = it === aside;
         dock.items.set(it.id, rec);
         paintItem(rec, it);
         return rec.el;
       };
-      if (!items.length) {
-        dock.bar = null;
-        clear(actions);
-      } else {
+      dock.bar = dock.first = null;
+      clear(actions);
+      if (aside) actions.append((dock.first = take(aside)));
+      if (main.length || extra.length) {
         const row = h("div", { class: "ps-row" }, main.map(take));
         const strip = extra.length ? h("div", { class: "ps-tools", "data-n": String(Math.min(extra.length, 6)), role: "group", "aria-label": "Clock and special teams" }, extra.map(take)) : null;
         dock.bar = h("div", { class: cls("ps-bar", `m-${mode}`, strip && "has-tools", !same && "enter"), "data-n": String(main.length), role: "toolbar", "aria-label": ctx.live ? "Pocket moves" : "Actions" }, strip, row);
-        clear(actions).append(dock.bar);
+        actions.append(dock.bar);
+        dock.first = dock.first || dock.bar;
       }
       setAttr(bottom, "data-ps", mode);
+      layout.invalidate();
       dirty = true;
     } else {
       for (const it of items) paintItem(dock.items.get(it.id), it);
@@ -240,9 +250,13 @@ export function createPresnap(deps) {
     const group = (name, title, key, shows = false) => {
       const state = h("b", { class: "ps-state" });
       const note = h("p", { class: "ps-note" });
+      const brief = h("p", { class: "ps-note brief" });
       const body = h("div", { class: "ps-ctl" });
-      const el = h("section", { class: `ps-group g-${name}`, "aria-label": title }, h("div", { class: "ps-ghead" }, h("h3", { class: "hud-label", text: title }), shows ? state : null, note, key ? kbd(key) : null), body);
-      return { el, state, note, body };
+      const el = h("section", { class: `ps-group g-${name}`, "aria-label": title }, h("div", { class: "ps-ghead" }, h("h3", { class: "hud-label", text: title }), shows ? state : null, note, brief, key ? kbd(key) : null), body);
+      return { el, state, body, say: (g) => {
+        setText(note, g.note);
+        setText(brief, g.brief);
+      } };
     };
     const mike = group("mike", "Mike", "M", true);
     const slide = group("slide", "Slide");
@@ -323,10 +337,12 @@ export function createPresnap(deps) {
       setClass(by, cls("ps-by", m.mine && "mine"));
 
       setText(mike.state, m.mike.num);
-      setText(mike.note, m.mike.note);
+      mike.say(m.mike);
       const ids = m.mike.men.map((d) => d.id).join(",");
       if (ids !== men) {
         men = ids;
+        const n = m.mike.men.length;
+        mike.body.style.setProperty("--cols", String(n > 4 ? Math.ceil(n / 2) : Math.max(1, n)));
         clear(mike.body).append(
           ...m.mike.men.map((d) => press({ class: "ps-mike hud-num", "aria-label": `Point Mike ${d.num}`, text: d.num, onclick: (ev) => {
             if (ev.currentTarget.getAttribute("aria-pressed") === "true") return;
@@ -337,9 +353,9 @@ export function createPresnap(deps) {
       }
       m.mike.men.forEach((d, i) => setAttr(mike.body.children[i], "aria-pressed", String(d.on)));
 
-      setText(slide.note, m.slide.note);
+      slide.say(m.slide);
       m.slide.options.forEach((o, i) => setAttr(slideEls[i], "aria-pressed", String(o.on)));
-      setText(prot.note, m.protect.note);
+      prot.say(m.protect);
       m.protect.options.forEach((o, i) => {
         setAttr(protEls[i], "aria-pressed", String(o.on));
         protEls[i].disabled = m.protect.off;
@@ -384,7 +400,8 @@ export function createPresnap(deps) {
     const build = () => {
       const size = PREVIEW[shape];
       const was = Math.max(0, at);
-      thumbs = shape === "narrow";
+      // Phones give every row its own small diagram.
+      thumbs = shape !== "wide";
       at = -1;
       const view = h("div", { class: "ps-view" });
       focus = (j, sound = false) => {

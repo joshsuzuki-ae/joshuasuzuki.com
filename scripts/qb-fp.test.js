@@ -3433,7 +3433,7 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(css, /\.fp-all22-cov \{[\s\S]*color: var\(--muted\);/, "All-22 coverage sits quietly on the secondary line");
   assert.match(playCardSrc, /class: "pc-field"/, "play card draws its own field surface");
   const presnapCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-presnap.css"), "utf8");
-  assert.match(presnapCss, /--ps-field: color-mix\(in srgb, var\(--hud-ink\)/, "play card uses the HUD's dark surface");
+  assert.match(presnapCss, /--ps-field: var\(--hud-surface-2\)/, "play card uses the HUD's dark surface");
   assert.match(presnapCss, /\.pc-field \{ fill: var\(--ps-field\); \}/, "play card field takes that surface");
 });
 

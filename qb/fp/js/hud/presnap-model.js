@@ -58,7 +58,7 @@ export function drawerModel(s) {
     title: "Audible",
     key: "A",
     cost: costText(COST.audible),
-    note: s.audibled ? "Used this snap" : !audibles ? "None for this play" : late ? "Late: risky call" : "Pick another play",
+    note: s.audibled ? "Used on this play" : !audibles ? "None for this play" : late ? "Late: risky call" : "Pick another play",
     off: !!s.audibled || !audibles,
     warn: !s.audibled && !!audibles && late,
   };
@@ -78,7 +78,7 @@ export function drawerModel(s) {
     title: "Hard count",
     key: "H",
     cost: costText(COST.hardCount),
-    note: s.silent ? "Silent on the road" : s.hardCounts ? "Used: no effect now" : "Bait with fake snap",
+    note: s.silent ? "Silent on the road" : s.hardCounts ? "Used: no effect now" : "Draw them offside",
     off: !!s.silent,
     spent: !s.silent && s.hardCounts > 0,
   };
@@ -99,11 +99,13 @@ export function drawerModel(s) {
       num: c.mike,
       key: "M",
       note: cands.length ? "Extra man your line blocks" : "No one to point out",
+      brief: cands.length ? "Extra man to block" : "No one to point out",
       men: cands.map((d) => ({ id: d.id, num: numOf(d), on: d.id === s.mikeId })),
     },
     slide: {
       left: sum.left,
       note: backBlocks ? `Line goes ${way}, back picks up ${other}` : `Line goes ${way}`,
+      brief: backBlocks ? `Line ${way}, back ${other}` : `Line goes ${way}`,
       options: [
         { id: "left", value: -1, title: "Lion", sub: "Left", key: "Q", on: sum.left, name: "Slide Lion, left" },
         { id: "right", value: 1, title: "Ram", sub: "Right", key: "E", on: !sum.left, name: "Slide Ram, right" },
@@ -114,6 +116,7 @@ export function drawerModel(s) {
       key: "P",
       off: !extra.length,
       note: !extra.length ? "No backs or tight ends" : sum.max ? "Backs and tight ends block" : "As the play was called",
+      brief: !extra.length ? "No extra blockers" : sum.max ? "All stay in" : "As called",
       options: [
         { id: "base", value: false, title: "Base", sub: "Standard", on: !sum.max, name: "Base protect" },
         { id: "max", value: true, title: "Max", sub: "Extra blockers", on: sum.max, name: "Max protect" },
@@ -261,7 +264,7 @@ export function situationTools(info, { phase, tempoKey = "T" } = {}) {
   const stops = (r) => !!(r && (r.hitsTwoMin || r.expires || r.hitsQuarter));
   if (info.timeout) {
     const urgent = phase === "dead" && !!(info.nextRunoff && info.nextRunoff.expires);
-    out.push(tool("timeout", "Timeout", "O", { sub: `${s.timeouts} left`, primary: urgent, title: `Call timeout (${s.timeouts} left)` }));
+    out.push(tool("timeout", "Timeout", "O", { sub: `${s.timeouts} left`, pips: Math.max(0, Math.min(3, s.timeouts | 0)), primary: urgent, title: `Call timeout (${s.timeouts} left)` }));
   }
   if (info.spike) {
     const r = runoffWords(info.spikeRunoff);
@@ -295,14 +298,14 @@ export function dockItem({ label, keys = [], cls = "", disabled = false, role = 
   if (role === "card") return { ...it, label: "Play card", short: "Card", icon: "card" };
   if (role === "adjust") return { ...it, label: "Adjust", icon: "sliders" };
   if (role === "cam") return { ...it, icon: label === "Helmet" ? "helmet" : "camera" };
-  if (live) return { ...it, icon: LIVE_ICONS[label] || "", lead: label === "Give" };
+  if (live) return { ...it, icon: LIVE_ICONS[label] || "", lead: label === "Give", big: label === "Give" || label === "Keep" || label === "Slide" };
   if (label.startsWith("Next Snap")) {
     const r = runoffWords(runoff);
     return { ...it, id: "go", label: "Next snap", sub: r.text, tone: r.tone, title: r.long || "" };
   }
   if (it.primary || has("go")) it.id = "go";
-  if (label === "Reading… held") return { ...it, label: "Queued", sub: "Snaps when set", wait: true };
-  if (label === "Reading…") return { ...it, label: "Get set…", wait: true };
+  if (label === "Reading… held") return { ...it, label: "Reading…", sub: "Snap queued", wait: true };
+  if (label === "Reading…") return { ...it, wait: true };
   if (label === "Snap armed") return { ...it, label: "Snap armed", sub: "After motion", wait: true };
   if (label === "Stop tape") return { ...it, icon: "stop" };
   if (label === "Skip the run") return { ...it, icon: "skip" };
@@ -324,9 +327,9 @@ export function screenShape(w, h) {
 // Widths the panels are built for, and the size of an audible's preview.
 export const PANEL = {
   drawer: { wide: 700, short: 820, narrow: 420 },
-  audibles: { wide: 700, short: 640, narrow: 420 },
+  audibles: { wide: 700, short: 620, narrow: 420 },
 };
-export const PREVIEW = { wide: { w: 290, h: 170 }, short: { w: 270, h: 164 }, narrow: { w: 80, h: 42 } };
+export const PREVIEW = { wide: { w: 290, h: 170 }, short: { w: 80, h: 40 }, narrow: { w: 80, h: 40 } };
 
 // Where the play card and an open panel go, in HUD pixels.
 //   w, h    the stage
