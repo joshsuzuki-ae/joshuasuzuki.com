@@ -128,7 +128,6 @@ export class Man {
   arm(X, i, at, pole) { limb(X, this.o + EL + i, this.o + WL + i, get(X, this.o + SL + i), at, pole, this.ua, this.fa); }
   leg(X, i, at, pole, soft) { limb(X, this.o + KL + i, this.o + AL + i, get(X, this.o + HL + i), at, pole, this.th, this.sh, soft); }
   at(i) { return get(this.W.x, this.o + i); }
-  vel(i) { return get(this.W.v, this.o + i); }
 
   read(P) {
     const X = this.W.x, o = this.o;

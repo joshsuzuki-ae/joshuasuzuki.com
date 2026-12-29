@@ -31,9 +31,8 @@ function surface(sh, p, n) {
   return madd(p, n, r);
 }
 
-export function blockContact(spec, mode) {
+export function blockContact(spec) {
   const S = createPair(spec), { W, men, T, R } = S, [A, B] = men;
-  const sup = mode === "active" ? 1 : 0, tone = mode === "limp" ? 0 : 1;
   W.margin = 0;
   const g0x = spec.b.x - spec.a.x, g0y = spec.b.y - spec.a.y;
   let axis = Math.hypot(g0x, g0y) > 1e-3 ? Math.atan2(g0y, g0x) : spec.a.yaw;
@@ -123,8 +122,8 @@ export function blockContact(spec, mode) {
         put(T, M.o + HEAD, madd(madd(get(T, M.o + HEAD), leftOf(chest), side * 0.08 * M.s * (1 - off)), fwd, -0.06 * M.s * (1 - off)));
 
         // Motors: the legs' hold over the spot.
-        for (const i of TRUNK) M.drive(i, lerp(10, i < 4 ? 22 : 15, on) * sup, 24 * sup, 160, sup);
-        if (tone) { for (const i of UPPER) M.muscle(i, 25); M.muscle(HEAD, 25); }
+        for (const i of TRUNK) M.drive(i, lerp(10, i < 4 ? 22 : 15, on), 24, 160, 1);
+        for (const i of UPPER) M.muscle(i, 25); M.muscle(HEAD, 25);
         // The shoving man drives his shoulders in; the other is shoved back.
         const shove = add(madd(mul(fwd, mine * 20), lft, e * eff.lat * 14), [0, 0, mine * eff.up * 8]);
         M.push(SL, shove); M.push(SR, shove);
@@ -142,8 +141,7 @@ export function blockContact(spec, mode) {
         for (let i = 0; i < 2; i++) {
           const F = s.gait.feet[i], sg = i ? -1 : 1, j = M.o + AL + i, foot = M.feet[i];
           M.leg(T, i, F.at, norm(madd(bf, bl, 0.35 * sg)), 0.004);
-          foot.yaw = F.yaw; foot.pitch = F.pitch + (F.planted ? 0 : 0.25 * Math.sin(Math.PI * F.phase)); foot.flat = sup;
-          if (!sup) { W.fric[j] = 1.2; M.muscle(KL + i, 30 * tone); M.muscle(AL + i, 30 * tone); continue; }
+          foot.yaw = F.yaw; foot.pitch = F.pitch + (F.planted ? 0 : 0.25 * Math.sin(Math.PI * F.phase));
           W.gr[j] = 0.1 * M.s;
           const pin = F.planted && t > 0.25;
           // Ease the ankle onto its spot before pinning it.
@@ -164,7 +162,7 @@ export function blockContact(spec, mode) {
         const ml = leftOf(M.chest), mu = upOf(M.chest), mf = fwdOf(M.chest);
         const mid = mix(O.at(SL), O.at(SR), 0.5), lag = sub(get(T, O.o + CH), oC);
         const hold = shed && inside ? 0.06 : 0;
-        const w = ramp(t, 0, 0.2) * (live ? 1 : 1 - ramp(left, hold, hold + 0.18)) * tone;
+        const w = ramp(t, 0, 0.2) * (live ? 1 : 1 - ramp(left, hold, hold + 0.18));
         for (let i = 0; i < 2; i++) {
           const sg = i ? -1 : 1, sp = s.spot[i];
           if (live && t > sp.next) { sp.t0 = t; sp.tu = (sp.u > 0 ? -1 : 1) * (0.02 + R() * 0.05); sp.tv = (sp.v > 0 ? -1 : 1) * (0.02 + R() * 0.06); sp.next = t + 0.35 + R() * 0.5; }
@@ -187,7 +185,7 @@ export function blockContact(spec, mode) {
             : madd(madd(madd(shd, mu, -0.36 * M.s), mf, 0.28 * M.s), ml, sg * 0.06);
           const pole = norm(add(madd(mul(mu, -1), ml, sg * (inside ? 0.3 : 0.75)), mul(mf, -0.3)));
           M.arm(T, i, mix(rest, madd(wrist, lag, 0.5), smoother(w)), pole);
-          M.muscle(EL + i, 22 * tone); M.muscle(WL + i, 25 * (1 - w) * tone);
+          M.muscle(EL + i, 22); M.muscle(WL + i, 25 * (1 - w));
           M.hands[i].f = fing; M.hands[i].n = mul(nrm, -1); M.hands[i].mix = w;
           M.pose.curl[i] = lerp(0.5, inside ? 0.35 : 0.5, w); M.pose.grip[i] = w > 0.5 ? palm : null;
         }

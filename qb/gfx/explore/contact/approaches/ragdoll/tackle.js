@@ -14,9 +14,9 @@ function perp(v, n, fb) {
 }
 const nod = (turn, pitch) => qm(qa([0, 1, 0], turn), qa([1, 0, 0], pitch));
 
-export function tackleContact(spec, mode) {
+export function tackleContact(spec) {
   const S = createPair(spec), { W, men, T, R } = S, [A, B] = men, [ia, ib] = [spec.a, spec.b];
-  const sack = spec.kind === "sack", guide = mode === "active" ? 1 : 0, tone = mode === "limp" ? 0 : 1;
+  const sack = spec.kind === "sack";
   const pa = A.at(PEL), pb = B.at(PEL), va = [ia.vx || 0, ia.vy || 0, 0], vb = [ib.vx || 0, ib.vy || 0, 0];
   const gap = len(flat(sub(pa, pb))), d = norm(flat(sub(pa, pb)), dir(ib.yaw));
   const vC = mul(add(mul(va, A.mass), mul(vb, B.mass)), 1 / (A.mass + B.mass));
@@ -63,7 +63,7 @@ export function tackleContact(spec, mode) {
       const t = S.t, warm = ramp(t, 0, 0.12), u = sat((t - t0) / dur);
       const f = 0.3 * u * u * (3 - 2 * u) + 0.7 * Math.pow(u, 1.5); // gains speed like a toppling body
       const hit = ramp(t, 0, tHit + 0.1), down = ramp(t, land - 0.1, land + 0.35), slack = ramp(t, land - 0.05, land + 0.3);
-      const bow = Math.sin(Math.PI * u), calm = guide ? ramp(t, land, land + 0.45) : 0;
+      const bow = Math.sin(Math.PI * u), calm = ramp(t, land, land + 0.45);
       W.maxPush = lerp(0.006, 0.016, ramp(t, 0, 0.2));
       W.air = lerp(0.1, 3, ramp(t, land + 0.2, land + 0.8));
       const C = madd(mid0, D, travel * (1 - Math.exp(-t / tau)));
@@ -73,10 +73,9 @@ export function tackleContact(spec, mode) {
 
       const blow = sat((t - tHit * 0.5) / 0.15);
       if (blow > 0 && blow < 1) {
-        const k = Math.sin(Math.PI * blow) * (guide ? 0.7 : 1.4);
+        const k = Math.sin(Math.PI * blow) * 0.7;
         for (const i of UPPER) A.push(i, mul(D, (25 + 3 * close) * k));
         for (const i of TRUNK) B.push(i, mul(d, 14 * k));
-        if (!guide) for (const i of UPPER) B.push(i, mul(D, 20 * k));
       }
 
       // Carrier.
@@ -96,7 +95,7 @@ export function tackleContact(spec, mode) {
       chestB = roll(chestB, 0.2 + 0.4 * slide); hipB = roll(hipB, 0.5 * slide);
       const turn = ramp(t, 0, 0.2);
       chestB = slerp(q0c, chestB, Math.max(turn, 0.15)); hipB = slerp(q0h, hipB, Math.max(turn, 0.15));
-      const posB = madd(madd(mix(goalA, A.at(CH), 0.35 * guide), apart, -fit - 0.06), upOf(hipB), -B.spine);
+      const posB = madd(madd(mix(goalA, A.at(CH), 0.35), apart, -fit - 0.06), upOf(hipB), -B.spine);
       posB[0] += L[0] * flank * 0.12; posB[1] += L[1] * flank * 0.12;
       posB[2] = Math.max(posB[2] - 0.03, lerp(0.8 * B.s, 0.3, f));
       // Coming to rest alongside and partly over the carrier.
@@ -108,7 +107,7 @@ export function tackleContact(spec, mode) {
       men.forEach((M, k) => {
         const hq = k ? hipB : hipA, hl = leftOf(hq), hu = upOf(hq), hf = fwdOf(hq), span = M.th + M.sh, p0 = k ? pb : pa;
         const off = k ? ramp(t, tHit + 0.08, tHit + 0.4) : ramp(t, tHit, tHit + 0.25);
-        const steer = guide * lerp(0.35, 1, warm) * lerp(1, 0.4, down);
+        const steer = lerp(0.35, 1, warm) * lerp(1, 0.4, down);
         for (let i = 0; i < 2; i++) {
           const sg = i ? -1 : 1, hp = get(T, M.o + HL + i), j = jit[k][i], lead = i === (jit[k][2] < 0.5 ? 0 : 1), outer = sg === flank;
           // Feet working, then legs trailing with one knee bent.
@@ -123,7 +122,7 @@ export function tackleContact(spec, mode) {
           air[2] = lerp(Math.max(air[2], 0.14), 0.1, slack);
           const pole = supine ? madd(hf, hl, sg * 0.3) : madd(hf, hl, sg * lerp(0.3, bent ? 1.6 : 0.5, slack));
           M.leg(T, i, mix(foot, air, off), norm(pole), 0.01);
-          W.mus[M.o + KL + i] = W.mus[M.o + AL + i] = tone * lerp(k ? 14 : 12, 3, slack) * lerp(0.4, 1, warm);
+          W.mus[M.o + KL + i] = W.mus[M.o + AL + i] = lerp(k ? 14 : 12, 3, slack) * lerp(0.4, 1, warm);
           if (calm > 0 && !supine) {
             // Legs trail out behind the hips.
             const rp = M.at(HL + i), ra = M.at(AL + i), along = norm(flat(sub(M.at(PEL), M.at(CH))));
@@ -131,17 +130,15 @@ export function tackleContact(spec, mode) {
             const pull = [(wish[0] - ra[0]) * 25 * calm, (wish[1] - ra[1]) * 25 * calm, 0];
             M.push(AL + i, pull); M.push(KL + i, mul(pull, 0.6));
           }
-          const g = guide * (1 - off) * warm;
+          const g = (1 - off) * warm;
           M.drive(AL + i, (k ? 14 : 10) * g, 14 * g, 200, g);
           Object.assign(M.feet[i], { flat: (1 - off) * ramp(t, 0, 0.25), yaw: k ? yawB : yawA, pitch: 0.5 });
         }
         // Steering; vertical support gives way to gravity partway down.
-        for (const i of TRUNK) M.drive(i, (i < 4 ? 13 : 12) * steer, lerp(15, 8, ramp(u, 0.5, 0.9)) * steer, 120, guide * (1 - ramp(u, 0.5, 0.95)));
-        for (const i of UPPER) M.muscle(i, tone * lerp(18, 10, down));
-        M.muscle(HEAD, tone ? 16 : 4);
+        for (const i of TRUNK) M.drive(i, (i < 4 ? 13 : 12) * steer, lerp(15, 8, ramp(u, 0.5, 0.9)) * steer, 120, (1 - ramp(u, 0.5, 0.95)));
+        for (const i of UPPER) M.muscle(i, lerp(18, 10, down));
+        M.muscle(HEAD, 16);
         for (let i = 0; i < NP; i++) W.damp[M.o + i] = i >= EL ? lerp(1, 7, down) : lerp(2.5, 8, down);
-        // Without steering, braking stands in for feet digging in.
-        if (!guide && tone && t < 0.7) for (const i of TRUNK) { const v = M.vel(i); M.push(i, [-4 * v[0], -4 * v[1], 0]); }
       });
       A.relHead = slerp(A.relHead, back ? nod(0, lerp(0.45, 0.1, down)) : nod(-flank * 0.7 * down, -0.35 * (1 - down)), 0.12);
       B.relHead = slerp(B.relHead, nod(flank * 0.45 * hit, lerp(-0.4, -0.15, down)), 0.12);
@@ -162,7 +159,7 @@ export function tackleContact(spec, mode) {
           at = mix(holdAt, open, free); pole = norm(mix(holdPole, norm(madd(mul(tu, -0.8), tl, 0.6)), free), holdPole);
         }
         A.arm(T, i, at, pole);
-        const s = lerp(hold ? (tone || 0.8) * 32 : 0, tone * 14, free) * lerp(1, i ? 0.9 : 0.35, slack);
+        const s = lerp(hold ? 32 : 0, 14, free) * lerp(1, i ? 0.9 : 0.35, slack);
         A.muscle(EL + i, s); A.muscle(WL + i, s);
         Object.assign(A.hands[i], { q: qm(A.chest, H.q), mix: 1 - free, exact: hold });
         A.pose.curl[i] = i ? 0.45 : 0.35;
@@ -186,7 +183,7 @@ export function tackleContact(spec, mode) {
         grips[i].om = 32 * w * lerp(1, sg === flank ? 0.15 : 0.35, slack);
         const sh = get(T, B.o + SL + i);
         B.arm(T, i, mix(madd(madd(sh, bf, 0.4), bl, 0.25 * sg), at, w), norm(madd(madd(mul(bl, sg), bu, -0.5), bf, -0.3)));
-        B.muscle(EL + i, (tone || 0.5) * 14 * warm); B.muscle(WL + i, (tone || 0.5) * 10 * warm);
+        B.muscle(EL + i, 14 * warm); B.muscle(WL + i, 10 * warm);
         Object.assign(B.hands[i], { f: madd(mul(across, -sg * Math.sin(th)), around, -Math.cos(th)), n: mul(n, -1), mix: 0.8 * w });
         B.pose.curl[i] = lerp(0.35, 0.6, w); B.pose.grip[i] = w > 0.5 ? at : null;
       }
