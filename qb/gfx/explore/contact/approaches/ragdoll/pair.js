@@ -77,7 +77,7 @@ export function createPair(spec, substeps = 4) {
   const seed = typeof spec.seed === "number" ? spec.seed : hash(String(spec.seed ?? 1));
   const S = { W, men, T: new Float64Array(N * 3), T0: new Float64Array(N * 3), R: rng(seed * 7919 + 17), t: 0, limit: 1, turf: false, n: 0, spec, enter: enter.map((p) => p.clone()) };
   S.poses = men.map((M) => M.pose);
-  S.from = enter.map((p) => p.clone()); S.raw = enter.map((p) => p.clone());
+  S.from = enter.map((p) => p.clone()); S.raw = enter.map((p) => p.clone()); S.mem = [[], []];
   return S;
 }
 
@@ -99,7 +99,7 @@ export function advance(S, ease = 0.22) {
     if (S.t < ease) {
       if (S.t === 0) { M.pose.copy(e); return; }
       const cur = S.raw[k].copy(M.pose), from = S.from[k].copy(e).shift([cur.p[1][0] - e.p[1][0], cur.p[1][1] - e.p[1][1], 0]);
-      blendPose(M.pose, from, cur, smoother(S.t / ease));
+      blendPose(M.pose, from, cur, smoother(S.t / ease), S.mem[k]);
     }
   });
   S.n++; S.t = S.n * DT;
