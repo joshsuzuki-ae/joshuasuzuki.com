@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="robots" content="noindex" />
+    <title>Sideline exploration</title>
+    <link rel="stylesheet" href="../../../render/page.css" />
+  </head>
+  <body>
+    <canvas data-canvas></canvas>
+    <p class="loading" data-loading>Loading…</p>
+    <nav data-ui hidden>
+      <button data-cam="game">Gameplay</button>
+      <button data-cam="eyes">First person</button>
+      <span></span>
+      <button data-act="replay">Replay</button>
+      <button data-act="pause">Pause</button>
+      <button data-act="slow">Slow motion</button>
+      <button data-act="vision">Vision</button>
+      <button data-act="bodies">Old players</button>
+      <button data-act="look">Old renderer</button>
+    </nav>
+    <details data-credits hidden>
+      <summary>Credits</summary>
+      <p>Motion: The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.</p>
+      <p><a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data">Open Motion Project</a> by ACCAD / The Ohio State University, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, modified.</p>
+      <p>MakeHuman, Quaternius, Poly Haven and ambientCG assets, CC0.</p>
+    </details>
+    <p class="note" data-note></p>
+    <script type="module" src="preview.js"></script>
+  </body>
+</html>
