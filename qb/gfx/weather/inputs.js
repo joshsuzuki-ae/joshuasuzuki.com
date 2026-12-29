@@ -41,12 +41,13 @@ const CALM = {
   mirror: { low: [0.1, 0.1, 0.1], high: [0.3, 0.4, 0.6] },
   bowl: { hw: CENTER_X + 13, hl: 74, depth: 70, top: 50 },
   ball: 1,         // scale for the ball's own glow
+  rigged: false,   // lighting applies floodlight and overcast shading itself (look.rig)
 };
 
 function glslFor(W) {
   const lit = W.banks.some((b) => !b.key && b.color.some((c) => c > 0));
   const glints = W.banks.some((b) => b.glint > 0);
-  const defs = [["WX_ON", W.active], ["WX_RELIT", W.relit], ["WX_WET", W.wet > 0], ["WX_SNOW", W.snow > 0], ["WX_OVERCAST", W.overcast > 0], ["WX_NIGHT", W.night > 0], ["WX_FLOOD", lit]]
+  const defs = [["WX_ON", W.active], ["WX_RELIT", W.relit], ["WX_WET", W.wet > 0], ["WX_SNOW", W.snow > 0], ["WX_OVERCAST", W.overcast > 0], ["WX_NIGHT", W.night > 0], ["WX_FLOOD", lit], ["WX_RIGGED", W.rigged]]
     .filter(([, on]) => on).map(([n]) => `#define ${n}`).join("\n");
   return /* glsl */ `
 #ifndef WX_INPUTS
@@ -187,7 +188,8 @@ function blankShade() {
 export function createWeatherInputs(spec = {}) {
   const W = { ...CALM, ...spec, glow: { ...CALM.glow, ...spec.glow }, mirror: { ...CALM.mirror, ...spec.mirror }, bowl: { ...CALM.bowl, ...spec.bowl } };
   W.version = WEATHER_INPUTS;
-  W.banks = W.banks.map((b) => ({ key: false, glint: 0, ...b }));
+  W.banks = W.banks.slice(0, 4).map((b) => ({ key: false, glint: 0, ...b }));
+  while (W.banks.length && W.banks.length < 4) W.banks.push({ dir: [0, 0, 1], at: [CENTER_X, MID_Y, 60], color: [0, 0, 0], key: false, glint: 0 });
   const B = W.bowl, G = W.glow;
   const share = W.banks.map((b) => (b.key ? 0 : (b.color[0] + b.color[1] + b.color[2]) * Math.max(b.dir[2], 0)));
   const total = share.reduce((s, v) => s + v, 0);
@@ -222,6 +224,7 @@ export function createWeatherInputs(spec = {}) {
   // Snippet for `o.light` of a standard material: the extra banks, falloff
   // and, on players, rim and fill. Needs wx.glsl in fPars.
   W.stdLight = ({ player = false, occ = player ? "mix(0.5, 1.0, gxAo)" : "mix(0.3, 1.0, gxAo)", scale = 1, gloss = 1 } = {}) => {
+    if (W.rigged) return "";
     if (W.lit) return `{
   float wxK = wxFalloff(vGxW.xy);
   vec3 wxD = vec3(0.0), wxS = vec3(0.0);
