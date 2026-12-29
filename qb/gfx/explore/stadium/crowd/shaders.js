@@ -9,7 +9,7 @@ precision highp sampler2D;
 uniform highp sampler2D tFan, tPose, tRect, tList;
 uniform float uTime, uCheer, uPivot, uViewH;
 uniform float uHist[${HIST}];
-uniform vec4 uTune; // x: unused, y: distance calming, z: width of view blending, w: arm swing
+uniform vec4 uTune; // x: gain that matches cards to 3D fans, y: distance calming, z: width of view blending, w: arm swing
 ${FETCH("tFan")}
 ${FETCH("tPose")}
 ${FETCH("tRect")}
@@ -197,11 +197,17 @@ void main(){
     else { v0 = e0 * NA + aa; v1 = e1 * NA + aa; tb = te; }
     if (tb > 0.995) { v0 = v1; tb = 0.0; } else if (tb < 0.005) { v1 = v0; tb = 0.0; }
   }
-  int p0 = F.on >= 1.0 ? act : F.idle, p1 = act;
-  float tp = F.on >= 1.0 ? 0.0 : F.on;
-  // A fan getting up slides from one pose's height to the other's.
-  float lift = (tPoseF(F.act * 12 + 1).z - tPoseF(F.idle * 12 + 1).z) * (pi.x != pa.x ? 0.6 : 0.0);
-  vec2 ls = tp > 0.0 ? vec2(lift * tp, lift * (tp - 1.0)) : vec2(0.0);
+  bool moving = F.on > 0.0 && F.on < 1.0;
+  // A fan getting up: both pictures travel together with heads aligned
+  // and dissolve briefly half way, so there is no lingering double image.
+  bool gets = moving && pi.x != pa.x;
+  float tp = smoothstep(gets ? 0.3 : 0.2, gets ? 0.7 : 0.8, F.on);
+  float lift = gets ? (tPoseF(F.act * 12 + 1).z - tPoseF(F.idle * 12 + 1).z) * 0.75 * cos(clamp(el, -0.6, 1.0)) : 0.0;
+  float l0 = lift * (F.on - (tp >= 1.0 ? 1.0 : 0.0));
+  int p0 = tp >= 1.0 ? act : F.idle, p1 = act;
+  bool done = tp >= 1.0;
+  if (!moving || done) tp = 0.0;
+  vec2 ls = vec2(l0, tp > 0.0 ? lift * (F.on - 1.0) : 0.0);
   vec4 q0 = rectQ(p0, v0);
   vec2 lo = q0.xy + vec2(0.0, ls.x), hi = q0.xy + q0.zw + vec2(0.0, ls.x);
   if (tb > 0.0) { vec4 q1 = rectQ(p0, v1); lo = min(lo, q1.xy + vec2(0.0, ls.x)); hi = max(hi, q1.xy + q1.zw + vec2(0.0, ls.x)); }
@@ -216,7 +222,7 @@ void main(){
   vec3 rt = normalize(cross(vec3(0.0, 0.0, 1.0), vc)), up = cross(vc, rt);
   float d = length(cameraPosition - piv);
   float px = 0.5 * uViewH * abs(projectionMatrix[1][1]) / max(d, 0.5);
-  vPull = vec4(0.0, 0.0, km, 0.0);
+  vPull = vec4(done ? 1.0 : 0.0, 0.0, km, 0.0);
   ${mode === "warp" ? "vPull.w = F.on > 0.0 ? 1.0 : 0.0;" : ""}
   vec3 off = (rt * q.x * sx + up * q.y) * F.scale;
   // Where on the body this corner roughly is.
@@ -286,8 +292,8 @@ void layer(int pose, int vw, vec2 q, float w, bool moving){
 void main(){
   accC = vec4(0.0); accN = vec3(0.0); accA = 0.0; accL = 0.0;
   float tb = vMix.x, tp = vMix.y;
-  bool m0 = vIdx.x == vIdx.y;
   vec2 q0 = vQ - vec2(0.0, vMix.z), q1 = vQ - vec2(0.0, vMix.w);
+  bool m0 = vPull.x > 0.5;
   layer(vIdx.x, vIdx.z, q0, (1.0 - tb) * (1.0 - tp), m0);
   layer(vIdx.x, vIdx.w, q0, tb * (1.0 - tp), m0);
   layer(vIdx.y, vIdx.z, q1, (1.0 - tb) * tp, true);
@@ -308,7 +314,7 @@ void main(){
   if (vMisc.y < 1.0 && dither(gl_FragCoord.xy) >= vMisc.y) discard;
   if (alpha < 0.06) discard;
   vec4 c4 = accC / accA;
-  vec3 c = shadeFan(c4.rgb, normalize(accN / accA + 1e-4), vView, c4.a, vH, vOcc.w, vAmb, vOcc.xyz, vMisc.x, vMisc.w);
+  vec3 c = shadeFan(c4.rgb, normalize(accN / accA + 1e-4), vView, c4.a, vH, vOcc.w, vAmb, vOcc.xyz, vMisc.x, vMisc.w) * uTune.x;
   outC = vec4(gxAir(c, vW), alpha);
 }`,
   };
@@ -338,11 +344,16 @@ void swing(int A, int B, float side, float w, float t, vec3 pa, vec3 pb, vec3 na
   int j = side > 0.0 ? 6 : 7;
   vec3 sa = tPoseF(A * 12 + j).xyz, sb = tPoseF(B * 12 + j).xyz, ha = tPoseF(A * 12 + j + 2).xyz, hb = tPoseF(B * 12 + j + 2).xyz;
   vec3 da = normalize(ha - sa + 1e-5), db = normalize(hb - sb + 1e-5);
-  vec3 q = mix(sa, sb, t) + mix(turn(pa - sa, da, db, t), turn(pb - sb, db, da, 1.0 - t), t);
+  // Wide moves pass in front of the body and a little outward.
+  float sg = sign(side), cd = dot(da, db), wide = smoothstep(0.9, 0.3, cd);
+  vec3 dm = normalize(da + db + vec3(0.8, 0.9 * sg, 0.0) * (1.0 - cd) * 0.5 + vec3(0.01, 0.0, 0.0));
+  vec3 dc = t < 0.5 ? turn(da, da, dm, t * 2.0) : turn(dm, dm, db, t * 2.0 - 1.0);
+  dc = normalize(mix(turn(da, da, db, t), dc, wide) + 1e-5);
+  vec3 q = mix(sa, sb, t) + mix(turn(pa - sa, da, dc, 1.0), turn(pb - sb, db, dc, 1.0), t);
   // Hands close to the shoulder give an unsteady direction.
   w *= smoothstep(0.1, 0.25, min(length(ha - sa), length(hb - sb)));
   p = mix(mix(pa, pb, t), q, w);
-  n = mix(mix(na, nb, t), mix(turn(na, da, db, t), turn(nb, db, da, 1.0 - t), t), w);
+  n = mix(mix(na, nb, t), mix(turn(na, da, dc, 1.0), turn(nb, db, dc, 1.0), t), w);
 }
 void main(){
   vec2 iFan = listAt();

@@ -89,7 +89,8 @@ export function populate(seats, meta, density = 0.93, seed = 99) {
   const { fans, poses } = meta;
   const idle = (sit, club) => {
     const out = [];
-    fans.forEach((f, i) => f.idle.forEach((p) => { if (!!poses[p].sit === sit) out.push({ p, w: (club ? (f.club ? 4 : f.style === "jersey" ? 0.3 : 1) : f.club ? 0.6 : 1) / (f.idle.length > 1 ? 1.5 : 1) }); }));
+    // Someone already standing does not sit down to cheer.
+    fans.forEach((f, i) => f.idle.forEach((p) => { if (!!poses[p].sit === sit && (sit || !poses[f.act].sit)) out.push({ p, w: (club ? (f.club ? 4 : f.style === "jersey" ? 0.3 : 1) : f.club ? 0.6 : 1) / (f.idle.length > 1 ? 1.5 : 1) }); }));
     return out;
   };
   const pools = [idle(false, false), idle(true, false), idle(false, true), idle(true, true)];

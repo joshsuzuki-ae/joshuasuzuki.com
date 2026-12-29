@@ -21,7 +21,8 @@ export const DEFAULTS = {
   blend: 0.16,      // half width of the crossfade between baked views (0 = hard switch)
   rise: 0.7,        // seconds a fan takes to change pose (0 = at once)
   soft: 1, calm: 1, cull: true,
-  look: [1, 1.5, 0.4, 1], meshAo: 1, swing: 1,
+  look: [1, 1.3, 0.4, 0.92], meshAo: 1, swing: 1,
+  cardGain: 0.87,   // brings the cards' brightness level with the 3D fans'
   // Baked light per seat: what the brightest seats get, as a share of
   // uSkyAvg, and how much of the difference between seats is kept.
   amb: [1.0, 0.45],
@@ -109,7 +110,7 @@ export function createCrowd({ light, seats, theme, density = 0.93, loaded, optio
     uAtlas: { value: new THREE.Vector2(meta.W, meta.H) }, uPivot: { value: meta.pivot },
     uTime: { value: 0 }, uCheer: { value: 0.1 }, uViewH: { value: 1000 }, uSoft: { value: o.soft },
     tBody: { value: loaded.body || null }, tBodyMask: { value: loaded.bodymask || null },
-    uHist: { value: new Float32Array(HIST).fill(0.1) }, uTune: { value: new THREE.Vector4(0, o.calm, o.blend, o.swing) },
+    uHist: { value: new Float32Array(HIST).fill(0.1) }, uTune: { value: new THREE.Vector4(o.cardGain, o.calm, o.blend, o.swing) },
     uLook: { value: new THREE.Vector4(...o.look) }, uMeshAo: { value: o.meshAo },
   };
 
