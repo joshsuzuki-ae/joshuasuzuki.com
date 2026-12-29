@@ -27,9 +27,17 @@ export function chooseLook({ setting = "auto", webgl = false, hardware3d = false
 // table. A game whose time and weather are not here keeps today's renderer.
 export const GFX_LOOKS = {
   "day/clear": "midday",
-  "day/wind": "midday",
+  "day/wind": "day-wind",
+  "day/rain": "day-rain",
+  "day/snow": "day-snow",
   "dusk/clear": "afternoon",
-  "dusk/wind": "afternoon",
+  "dusk/wind": "dusk-wind",
+  "dusk/rain": "dusk-rain",
+  "dusk/snow": "dusk-snow",
+  "night/clear": "night",
+  "night/wind": "night-wind",
+  "night/rain": "night-rain",
+  "night/snow": "night-snow",
 };
 
 // The new renderer's look for a theme, or null.

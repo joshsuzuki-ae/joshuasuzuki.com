@@ -24,7 +24,21 @@ import { gfxLook } from "../../../js/gameday/policy.js";
 
 // Entries are looks, or functions that resolve to one, such as
 // () => import("../../weather/night.js").then((m) => m.default).
-export const LOOKS = { midday, afternoon };
+const weather = (name, base) => () => import("../../weather/index.js").then((m) => m.weatherLook(name, base));
+
+export const LOOKS = {
+  midday, afternoon,
+  "day-wind": weather("day-wind", midday),
+  "day-rain": weather("day-rain"),
+  "day-snow": weather("day-snow"),
+  "dusk-wind": weather("dusk-wind", afternoon),
+  "dusk-rain": weather("dusk-rain"),
+  "dusk-snow": weather("dusk-snow"),
+  night: weather("night"),
+  "night-wind": weather("night-wind"),
+  "night-rain": weather("night-rain"),
+  "night-snow": weather("night-snow"),
+};
 
 export const DEFAULT_LOOK = "afternoon";
 
