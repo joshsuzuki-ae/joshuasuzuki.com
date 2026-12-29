@@ -32,13 +32,14 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, moveMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
@@ -249,7 +250,6 @@ const app = {
   mouseLook: createMouseLook(),
   // Where the head is easing to by itself (the opening look, an escape), until he steers.
   ease: null,
-  lift: 0,
   aimId: null,
   aimMikeId: null,
   pocket: createPocket(),
@@ -448,7 +448,6 @@ const flow = createSnapFlow({
       app.mouseLook = createMouseLook();
       app.mouseLook.held = true;
       app.ease = null;
-      app.lift = 0;
       replaySpeed = 1;
       if (app.touch) app.lookSource = "touch";
       view.mode = camPref();
@@ -4403,6 +4402,9 @@ function firstHints(s) {
   }
 }
 
+// Frame stamps' wobble is evened out before anything moves by them.
+const frameClock = createFrameClock();
+let paceOwed = 0;
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
   if (!clock.manual) queued = requestAnimationFrame(frame);
@@ -4413,9 +4415,18 @@ function frame(now, paint = true) {
   last += gap;
   clock.at = last;
   runTimers();
-  const dtReal = Math.min(0.1, gap / 1000);
+  let paced = gap;
+  if (clock.manual) paceOwed = 0;
+  else {
+    paced = frameClock.next(gap);
+    paceOwed = gap > 250 ? 0 : paceOwed + gap - paced;
+    now -= paceOwed;
+  }
+  const dtReal = Math.min(0.1, paced / 1000);
   const t0 = performance.now();
-  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap)) applyScale();
+  const phaseNow = app.state ? app.state.phase : "";
+  const inPlay = !!app.replay || !!app.sitSnap || phaseNow === "live" || phaseNow === "air" || phaseNow === "yac" || (!!app.postPlay && !app.postPlay.settled) || !!flow.loopTape;
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
   if (lostLayer) app.paused = true;
@@ -4583,7 +4594,11 @@ function frame(now, paint = true) {
     viewCtx.ball[0] = s.ball.x ?? s.qb.x;
     viewCtx.ball[1] = s.ball.y ?? s.qb.y;
     viewCtx.ball[2] = s.ball.z ?? 1.5;
+    viewCtx.glide = true;
+    viewCtx.lead = isReplaying ? activeTape.fraction * DT : ahead;
+    viewCtx.softLook = !!app.ease || (app.lookSource !== "mouse" && app.lookSource !== "touch") || null;
     viewCtx.deadFor = isReplaying ? 0 : deadFor;
+    if (!isReplaying) ballAhead(s, ahead, viewCtx.ball);
     viewCtx.calm = reduceMotion.matches;
     viewCtx.aspect = picture.size.w / picture.size.h;
     // A frame that isn't drawn leaves the world's word on his eyes a frame
@@ -4609,8 +4624,7 @@ function frame(now, paint = true) {
     viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
-    if (!held) app.lift += ((pp && pp.blocked ? 0.6 : 0) - app.lift) * (1 - Math.exp(-dtReal * 5));
-    viewCtx.lift = isReplaying ? 0 : app.lift;
+    viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));

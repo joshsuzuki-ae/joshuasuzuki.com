@@ -3,6 +3,7 @@
 // the snap, then wherever the engine's eyes go through the progression, then
 // after the ball. No DOM or WebGL here, so it runs under node for tests.
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
+import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -44,13 +45,13 @@ const smooth = (k) => {
 // How far the view is lifted right now (yards). `deadFor` is the time since
 // the whistle. Only a thrown ball lifts it: never the pocket, a scramble, a
 // handoff or a throwaway.
-export function deepBallRise(s, deadFor = 0) {
+export function deepBallRise(s, deadFor = 0, lead = 0) {
   const ti = s.throwInfo;
   if (!RISE.on || !ti || ti.throwaway || !ti.aim || !ti.qb || s.phase === "presnap" || s.phase === "live") return 0;
   const far = Math.hypot(ti.aim.x - ti.qb.x, ti.aim.y - ti.qb.y);
   const amount = smooth((far - RISE.from) / (RISE.full - RISE.from));
   if (!amount) return 0;
-  return RISE.height * amount * smooth((s.t - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
+  return RISE.height * amount * smooth((s.t + lead - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
 }
 
 // Seeing his receivers over his own line. His eyes are level with his
@@ -236,6 +237,11 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //   deadFor      seconds since the whistle
 //   calm         no head bob or shake (reduced motion)
 //   aspect       the picture's width over its height, for the film camera
+//   glide        moves gather and lose speed (see glideView)
+//   lead         seconds past the simulation's last step, with glide
+//   softLook     with glide: true while keys or the game turn the look,
+//                false when the player has taken it over
+let glidedLift = null;
 function goal(view, s, ctx, out) {
   const eye = ctx.eye;
   out.x = eye ? eye[0] : ctx.qbX;
@@ -275,8 +281,9 @@ function goal(view, s, ctx, out) {
     out.fov = FOV.live + (FOV.underCenter - FOV.live) * ucKeep;
     if (!view.snapped && view.fov > FOV.live) out.fov = Math.min(view.fov, out.fov);
   }
-  out.z += deepBallRise(s, ctx.deadFor);
-  if (ctx.lift) out.z += ctx.lift;
+  out.z += deepBallRise(s, ctx.deadFor, ctx.glide ? ctx.lead || 0 : 0);
+  if (glidedLift !== null) out.z += glidedLift;
+  else if (ctx.lift) out.z += ctx.lift;
   let tx = null;
   let ty = 0;
   let tz = 1.2;
@@ -362,6 +369,10 @@ function goal(view, s, ctx, out) {
     const c = s.byId[s.carrier];
     tx = c.x;
     ty = c.y;
+    if (ctx.glide && ctx.lead > 0) {
+      tx += (c.vx || 0) * ctx.lead;
+      ty += (c.vy || 0) * ctx.lead;
+    }
     out.fov = FOV.yac;
     out.k = 7;
   } else if (s.ball && s.ball.target) {
@@ -850,6 +861,72 @@ export function tappedMan(trail, at, x, y, reach = THUMB.reach) {
 
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 
+// With ctx.glide the view builds up speed and gives it up again, where a
+// plain ease is at full speed on the first frame. `pace` turns an ease rate
+// into a follower's that arrives about as soon. `turn` and `tip` cap the
+// automatic look's speed (radians a second).
+const GLIDE = { pace: 2.8, turn: 5, tip: 2.5, look: 55, high: 36, sky: 12, most: 0.1, lift: 14 };
+const glides = new WeakMap();
+const CHANNELS = ["x", "y", "z", "yaw", "pitch", "roll", "fov", "lift"];
+const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+
+// The ball where the picture has it `lead` seconds after the last step, for
+// ctx.ball while it flies. False when it isn't in flight.
+export function ballAhead(s, lead, out) {
+  const b = s.ball;
+  if (!b || b.state !== "air" || !arcAt(b, s.t + lead, ARC)) return false;
+  out[0] = ARC.x;
+  out[1] = ARC.y;
+  out[2] = ARC.z;
+  return true;
+}
+
+function glideOf(view) {
+  let gl = glides.get(view);
+  if (!gl) {
+    // `aim` is added to the drawn camera only, while he can still aim.
+    gl = { on: false, soft: false, aim: { yaw: 0, pitch: 0, z: 0 } };
+    for (const c of CHANNELS) gl[c] = createFollow();
+    glides.set(view, gl);
+  }
+  return gl;
+}
+function glideRest(view, gl, lift = 0) {
+  for (const c of CHANNELS) followSet(gl[c], c === "lift" ? lift : view[c]);
+  gl.aim.yaw = gl.aim.pitch = gl.aim.z = 0;
+  gl.on = gl.soft = false;
+}
+// Moves one channel of the view, from wherever anything else left it.
+function glideBy(view, gl, c, to, w, dt, top) {
+  const f = gl[c];
+  if (f.out.x !== view[c]) followSet(f, view[c]);
+  view[c] = followTo(f, to, w, dt, top);
+  return view[c];
+}
+// Whether the view can still bear on where the simulation is told he looks.
+const canAim = (s) => s.phase === "presnap" || (s.phase === "live" && !s.qbRunner);
+
+// While he can aim, the view eases exactly as ever and his aim is read from
+// that. Only the drawn camera is softened, a little off it at most.
+function glideAim(view, gl, c, was, to, w, dt, most, use) {
+  const f = gl[c];
+  const off = gl.aim[c];
+  if (Math.abs(f.out.x - (was + off)) > 1e-9) followSet(f, was + off, off ? f.out.v : 0);
+  if (use) {
+    const v = followTo(f, to, w, dt);
+    gl.aim[c] = clamp(v - view[c], -most, most);
+    if (gl.aim[c] !== v - view[c]) {
+      f.out.x = view[c] + gl.aim[c];
+      f.mid.x = clamp(f.mid.x, view[c] - most, view[c] + most);
+    }
+    return;
+  }
+  const left = Math.abs(off) < 1e-4 ? 0 : off * Math.exp(-dt * 20);
+  const v = dt > 0 ? (view[c] + left - (was + off)) / dt : 0;
+  gl.aim[c] = left;
+  followSet(f, view[c] + left, clamp(v, -GLIDE.turn, GLIDE.turn));
+}
+
 export function updateView(view, s, ctx, dt) {
   const sky = view.mode === "sky";
   const sack = isSack(s);
@@ -860,41 +937,98 @@ export function updateView(view, s, ctx, dt) {
   } else if (view.sackYaw === null) {
     view.sackYaw = view.yaw;
   }
+  const gl = ctx.glide ? glideOf(view) : glides.get(view);
+  if (gl && !ctx.glide) glides.delete(view);
+  const aim = !!ctx.glide && canAim(s);
+  const free = !!ctx.glide && !cut && !aim;
+  if (free && !gl.on) {
+    // From here the view itself is the drawn one.
+    view.yaw = gl.yaw.out.x = view.yaw + gl.aim.yaw;
+    view.pitch = gl.pitch.out.x = view.pitch + gl.aim.pitch;
+    view.z = gl.z.out.x = view.z + gl.aim.z;
+    gl.aim.yaw = gl.aim.pitch = gl.aim.z = 0;
+    followSet(gl.x, view.x);
+    followSet(gl.y, view.y);
+  }
+  if (gl) {
+    if (aim && gl.on) glideRest(view, gl);
+    gl.on = free;
+  }
+  const heldLift = ctx.lift;
+  glidedLift = free && !sky ? followTo(gl.lift, heldLift || 0, GLIDE.lift, dt) : null;
   const g = sky ? skyGoal(s, ctx, G) : goal(view, s, ctx, G);
+  glidedLift = null;
   const px = view.x;
   const py = view.y;
-  // In the helmet the camera is his eyes, wherever the world put them; only
-  // the height is eased, so a change of stance isn't a jolt, except rising
-  // out of his stance on the snap or sitting on the world's guarded eye on a sack.
-  const kp = cut || !sky ? 1 : ease(dt, 4);
-  view.x += (g.x - view.x) * kp;
-  view.y += (g.y - view.y) * kp;
+  const wasYaw = view.yaw;
+  const wasPitch = view.pitch;
+  const wasZ = view.z;
+  if (free && sky) {
+    glideBy(view, gl, "x", g.x, GLIDE.sky, dt);
+    glideBy(view, gl, "y", g.y, GLIDE.sky, dt);
+  } else {
+    // In the helmet the camera is his eyes, wherever the world put them; only
+    // the height is eased, so a change of stance isn't a jolt, except rising
+    // out of his stance on the snap or sitting on the world's guarded eye on a sack.
+    const kp = cut || !sky ? 1 : ease(dt, 4);
+    view.x += (g.x - view.x) * kp;
+    view.y += (g.y - view.y) * kp;
+  }
   const moved = cut ? 0 : Math.hypot(view.x - px, view.y - py);
   const rising = !sky && watchingSnap(s) && g.z > view.z;
   if (cut || rising || (!sky && sack)) {
     view.z = g.z;
+    if (free) followSet(gl.z, g.z);
+  } else if (free) {
+    glideBy(view, gl, "z", g.z, sky ? GLIDE.sky : GLIDE.high, dt);
   } else {
     view.z += (g.z - view.z) * ease(dt, sky ? 4 : 14);
   }
   standTall(view, s, ctx, sky, cut, dt);
   const ka = cut ? 1 : ease(dt, g.k);
   let turn = angleDiff(view.yaw, g.yaw) * ka;
-  if (!cut && !sky && sack) {
-    const maxTurn = SACK.yawSpeed * dt;
-    turn = clamp(turn, -maxTurn, maxTurn);
+  if (free) {
+    const w = g.k * GLIDE.pace;
+    const cap = sack ? SACK.yawSpeed : GLIDE.turn;
+    turn = glideBy(view, gl, "yaw", view.yaw + angleDiff(view.yaw, g.yaw), w, dt, cap) - wasYaw;
+    glideBy(view, gl, "pitch", g.pitch, w, dt, sack ? GLIDE.tip * 2 : GLIDE.tip);
+    glideBy(view, gl, "roll", g.roll, 8 * GLIDE.pace, dt);
+    glideBy(view, gl, "fov", g.fov, 4 * GLIDE.pace, dt);
+  } else {
+    if (!cut && !sky && sack) {
+      const maxTurn = SACK.yawSpeed * dt;
+      turn = clamp(turn, -maxTurn, maxTurn);
+    }
+    view.yaw += turn;
+    view.pitch += (g.pitch - view.pitch) * ka;
+    view.roll += (g.roll - view.roll) * (cut ? 1 : ease(dt, 8));
+    if (aim && !cut && !sky) glideBy(view, gl, "fov", g.fov, 4 * GLIDE.pace, dt);
+    else view.fov += (g.fov - view.fov) * (cut ? 1 : ease(dt, 4));
   }
-  view.yaw += turn;
   view.yawRate = dt > 0 ? turn / dt : 0;
-  view.pitch += (g.pitch - view.pitch) * ka;
-  view.roll += (g.roll - view.roll) * (cut ? 1 : ease(dt, 8));
-  view.fov += (g.fov - view.fov) * (cut ? 1 : ease(dt, 4));
   // A little head bob with his footwork, by distance covered; never while
   // driven back and falling on a sack.
   if (!sack) view.bob += moved * 4.2;
-  view.stride = ctx.calm || sky || sack ? 0 : clamp(moved / Math.max(dt, 1e-3) / 6, 0, 1);
+  let stride = ctx.calm || sky || sack ? 0 : clamp(moved / Math.max(dt, 1e-3) / 6, 0, 1);
+  if (ctx.glide && !cut && !sky) stride = (view.stride || 0) + (stride - (view.stride || 0)) * ease(dt, 12);
+  view.stride = stride;
   view.sacked = !sky && sack;
   view.shake = view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
   view.snapped = false;
+  if (ctx.glide) {
+    if (cut || (aim && sky)) glideRest(view, gl, heldLift || 0);
+    else if (aim) {
+      // An automatic turn, once softened, stays softened until the drawn
+      // look has caught up.
+      const far = Math.abs(angleDiff(view.yaw, g.yaw)) + Math.abs(gl.aim.yaw) + Math.abs(g.pitch - view.pitch) + Math.abs(gl.aim.pitch);
+      gl.soft = !!ctx.softLook || (gl.soft && ctx.softLook !== false && far > 0.004);
+      glideAim(view, gl, "yaw", wasYaw, view.yaw + angleDiff(view.yaw, g.yaw), GLIDE.look, dt, GLIDE.most, gl.soft);
+      glideAim(view, gl, "pitch", wasPitch, g.pitch, GLIDE.look, dt, GLIDE.most, gl.soft);
+      glideAim(view, gl, "z", wasZ, g.z, GLIDE.high, dt, 0.15, !rising);
+      followSet(gl.roll, view.roll);
+      followSet(gl.lift, heldLift || 0);
+    }
+  }
   return view;
 }
 
@@ -973,6 +1107,12 @@ export function cameraOf(view, time, out, aspect = 0) {
   out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
   out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
   out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;
+  const gl = glides.get(view);
+  if (gl) {
+    out.z += gl.aim.z;
+    out.yaw += gl.aim.yaw;
+    out.pitch += gl.aim.pitch;
+  }
   out.fov = view.mode === "sky" ? view.fov : lensFor(view.fov, aspect);
   return out;
 }

@@ -1,6 +1,7 @@
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createCamera, updateBasis, project, unproject } from "../render/camera.js";
 import { predictRoute } from "../sim/engine.js";
+import { createFollow, followSet, followTo } from "./interpolate.js";
 
 // Camera rigs. A rig answers one question: for this moment of the play, where
 // is the camera and what is it looking at? It returns a pose
@@ -13,6 +14,22 @@ import { predictRoute } from "../sim/engine.js";
 
 const near = (list, x, y, r) => list.filter((p) => Math.hypot(p.x - x, p.y - y) < r);
 const at = (list) => list.map((p) => [p.x, p.y]);
+// With shot.soft a man coming within reach is drawn into the shot over the
+// last `FEATHER` yards, so the camera's goal doesn't jump when he crosses.
+const FEATHER = 4;
+function around(list, x, y, r, shot) {
+  if (!shot.soft) return at(near(list, x, y, r));
+  const pts = [];
+  const core = r - 1.5;
+  for (const p of list) {
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d >= core + FEATHER) continue;
+    const u = Math.max(0, (d - core) / FEATHER);
+    const k = 1 - u * u * (3 - 2 * u);
+    pts.push([x + (p.x - x) * k, y + (p.y - y) * k]);
+  }
+  return pts;
+}
 const held = new WeakMap();
 
 // What has to be in the shot.
@@ -42,15 +59,15 @@ export function framePoints(state, shot) {
     return f.pts;
   }
   const b = s.ball;
-  if (s.qbRunner && s.phase !== "dead") return at(near(all, s.qb.x, s.qb.y, 9)).concat([[s.qb.x, s.qb.y + 6]]);
+  if (s.qbRunner && s.phase !== "dead") return around(all, s.qb.x, s.qb.y, 9, shot).concat([[s.qb.x, s.qb.y + 6]]);
   if (s.carrier && (s.phase === "yac" || s.phase === "dead")) {
     const c = s.byId[s.carrier];
-    return at(near(all, c.x, c.y, 9)).concat([[c.x, c.y + 5]]);
+    return around(all, c.x, c.y, 9, shot).concat([[c.x, c.y + 5]]);
   }
   if ((s.phase === "air" || s.phase === "dead") && b && b.target && s.throwInfo && !s.throwInfo.throwaway) {
     // Follow the ball to the catch: the ball, the target and whoever is there.
     const t = b.target;
-    const pts = at(near(all, t.x, t.y, 7.5)).concat([[t.x, t.y], [t.x - 3, t.y - 2], [t.x + 3, t.y + 2]]);
+    const pts = around(all, t.x, t.y, 7.5, shot).concat([[t.x, t.y], [t.x - 3, t.y - 2], [t.x + 3, t.y + 2]]);
     if (s.phase === "air" && b.x !== undefined) pts.push([b.x, b.y], [b.x, b.y - 1.5]);
     return pts;
   }
@@ -372,8 +389,24 @@ export function cameraGoal(mode, state, shot) {
   return (RIGS[mode] || broadcast)(state, shot);
 }
 
+// The camera gathers speed into a move and sheds it coming out, and arrives
+// in about the time a plain ease of 3.4 a second would.
+const GLIDE = 11.5;
+const glides = new WeakMap();
 export function easePose(cam, goal, dt, snap) {
-  const k = snap ? 1 : 1 - Math.exp(-dt * 3.4);
-  for (const key of POSE) cam[key] = cam[key] === undefined || Number.isNaN(cam[key]) ? goal[key] : cam[key] + (goal[key] - cam[key]) * k;
+  let g = glides.get(cam);
+  if (!g) {
+    g = POSE.map(() => createFollow());
+    glides.set(cam, g);
+  }
+  for (let i = 0; i < POSE.length; i++) {
+    const key = POSE[i];
+    const f = g[i];
+    if (snap || cam[key] === undefined || Number.isNaN(cam[key])) cam[key] = followSet(f, goal[key]);
+    else {
+      if (f.out.x !== cam[key]) followSet(f, cam[key]);
+      cam[key] = followTo(f, goal[key], GLIDE, dt);
+    }
+  }
   return cam;
 }

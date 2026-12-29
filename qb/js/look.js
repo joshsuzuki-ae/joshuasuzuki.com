@@ -13,6 +13,7 @@
 // once. A game with its own camera mounts ./gameday/world.js instead.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
+import { createFrameClock } from "./gameday/interpolate.js";
 import { LOOKS, BOTTOM, chooseLook, createWatch, createScaler, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
 
 // The credit lines the players' model and motion ask for: show them
@@ -293,7 +294,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   const rung = L.pin >= 0 ? L.pin : Math.min(BOTTOM, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now, cheer.level || 0);
   if (!playing || L.pin >= 0) return;
-  const verdict = L.watch.push(dt, rung, { canRaise: L.boost > 0 });
+  const verdict = L.watch.push(dt, rung, typeof L.live === "boolean" ? { canRaise: L.boost > 0, live: L.live } : { canRaise: L.boost > 0 });
   if (verdict === "lower") L.boost = Math.min(Math.max(0, BOTTOM - base), L.boost + 1);
   else if (verdict === "floor") L.boost = Math.max(0, BOTTOM - base);
   else if (verdict === "raise") L.boost = Math.max(0, L.boost - 1);
@@ -339,7 +340,17 @@ function togglePerf() {
 // The game's own quality scaler, judged against this screen's pace.
 export function qualityScaler(opts) {
   const scaler = createScaler(opts);
-  return (dtMs, now) => scaler.push(dtMs, now, L.idle ? null : L.pace);
+  return (dtMs, now, live = null) => {
+    L.live = live;
+    return scaler.push(dtMs, now, L.idle ? null : L.pace, live);
+  };
+}
+
+// The frame gap the game advances by (ms): evened out for the 3D picture
+// (gameday/interpolate.js, createFrameClock) and as it came for 2D.
+const frameClock = createFrameClock();
+export function pacedGap(ms) {
+  return on3d() && ms > 0 ? frameClock.next(ms) : ms;
 }
 
 // For the bench page and tests.

@@ -7,7 +7,7 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, CREDITS } from "./look.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, pacedGap, CREDITS } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -2227,13 +2227,15 @@ let last = performance.now();
 // Time spent with the game held under a menu, taken out of the clock the picture animates on.
 let heldMs = 0;
 let hudTimer = 0;
+let paceOwed = 0; // ms the picture's clock runs behind the page's
 // The scaler in gameday/policy.js. A step down needs a quarter of
 // recent frames to miss (a few long frames at load or a snap don't); a step
 // back up needs three seconds of clean frames, which a 60 Hz display meets
 // at 16.7 ms. A level that fails right after a step up isn't retried.
 const scaleQuality = qualityScaler({ steps: QUALITY.length, start: quality });
 function adaptQuality(dtMs, now) {
-  const next = scaleQuality(dtMs, now);
+  const ph = app.state && !app.paused ? app.state.phase : "";
+  const next = scaleQuality(dtMs, now, !!app.replay || ph === "live" || ph === "air" || ph === "yac");
   if (next === quality) return;
   quality = next;
   resize();
@@ -2241,14 +2243,16 @@ function adaptQuality(dtMs, now) {
 
 function frame(now) {
   const gap = now - last;
-  const dtReal = Math.min(0.1, gap / 1000);
   last = now;
-  if (!document.hidden) adaptQuality(dtReal * 1000, now);
+  if (!document.hidden) adaptQuality(Math.min(100, gap), now);
+  const paced = pacedGap(gap);
+  paceOwed += gap - paced;
+  const dtReal = Math.min(0.1, paced / 1000);
   const t0 = app.perfLog ? performance.now() : 0;
   const s = app.sitPreview || app.state || app.preview;
   const activeTheme = app.sitTheme || app.theme;
-  if (s && s === app.state && app.paused) heldMs += gap;
-  const pictureNow = (now - heldMs) / 1000;
+  if (s && s === app.state && app.paused) heldMs += paced;
+  const pictureNow = (now - paceOwed - heldMs) / 1000;
   if (s && s === app.state && !app.paused) {
     if (app.replay && tape) tickTape(dtReal, now);
     else flow.tick(dtReal, now);
@@ -2332,7 +2336,7 @@ function frame(now) {
     ctx.fillStyle = "#0d1526";
     ctx.fillRect(0, 0, app.W, app.H);
   }
-  cheer.level *= 0.995;
+  cheer.level *= Math.pow(0.995, Math.max(0, paced) * 0.06);
   if (app.perfLog) app.perfLog.push({ ms: performance.now() - t0, q: quality, phase: s ? s.phase : "" });
   if (ui.dirty && !ui.scheduled) {
     // After this frame paints: rebuild panels without delaying the field.

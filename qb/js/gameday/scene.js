@@ -14,6 +14,7 @@ import { createBall, centerSpot } from "./ball.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
+import { createInterpolator, createAngleTrack } from "./interpolate.js";
 import { atmosphereFor } from "./atmosphere.js";
 
 // The Gameday scene: the field, the stadium, the 22, the ball and the art on
@@ -839,6 +840,21 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     });
   const motion = createMotion();
   const catchEase = createCatchEase();
+  // Abrupt changes in the simulation's paths are taken up over a few
+  // frames (interpolate.js). The catch keeps its own ease, and the
+  // quarterback, whose eyes the picture can sit in, and a back on a play
+  // fake, whom First Person moves off the lens, are left exactly on theirs.
+  let interpFor = null;
+  const interp = createInterpolator({
+    step: DT,
+    soften: { hop: 0.3 },
+    skipHop: (st, id) => !!st.catchFrom && st.catchFrom.id === id && Math.abs(st.t - st.catchFrom.t) < 0.1,
+    exact: (p) => p.pos === "QB" || ((p.pos === "RB" || p.pos === "FB") && interpFor.eyes !== undefined && interpFor.fake),
+  });
+  interpFor = { eyes: undefined, fake: false };
+  const coneTurn = createAngleTrack({ step: DT, sweep: 40 });
+  let cone = null;
+  let coneOf = null;
   const meshEase = createMeshEase();
   const apart = createApart();
   const presnapOff = new Map();
@@ -1096,7 +1112,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const hide = frame.hide || null;
     const theme = view.theme;
     setTheme(theme);
-    const vis = view.vision;
+    const eyesOn = view.vision;
     const presnap = s.phase === "presnap";
     const aids = view.aids || {};
 
@@ -1109,6 +1125,18 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     losLine.visible = frame.lines !== false;
     turfU.uGainEdge.value = gainLine.visible ? gainLine.position.y : 0;
 
+    // Where he looks turns only on the simulation's steps. Drawn, the cone
+    // sweeps between them; what is remembered of the defense is untouched.
+    let vis = eyesOn;
+    if (eyesOn && eyesOn.v && !tape && !view.replay) {
+      cone = { ...eyesOn.v, angle: coneTurn.sample(s.offense, s.t, eyesOn.v.angle, lead, !!frame.cut || coneOf !== s.offense) };
+      if (s.qb && Math.abs(s.qb.x - cone.x) + Math.abs(s.qb.y - cone.y) < 0.01) {
+        cone.x = aheadX(s.qb, lead);
+        cone.y = aheadY(s.qb, lead);
+      }
+      coneOf = s.offense;
+      vis = { ...eyesOn, v: cone };
+    } else coneOf = null;
     if (vis) {
       U.uVis.value.set(vis.v.x, vis.v.y, vis.v.angle, 1);
       U.uVisCone.value.set(vis.v.sharp, vis.v.periph);
@@ -1226,6 +1254,14 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const cut = baseCut || rewound;
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
     ctx.playDt = playDt;
+    ctx.gentleTurns = true;
+    const ph = play.phase;
+    const flowing = !tape && !ctx.replay && !ctx.huddle && (ph === "live" || ph === "air" || ph === "yac");
+    if (flowing) {
+      interpFor.eyes = frame.eyes;
+      interpFor.fake = !!(s.drop && s.drop.fake > 0);
+      interp.sample(s, pLead, { cut });
+    } else interp.reset();
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     // (A tape that doesn't say what it is showing is timed from the frame the
@@ -1252,6 +1288,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
       const it = { p, uni, cold, build: built(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
+      const tr = flowing && !on ? interp.get(p.id) : null;
+      if (tr && tr.soft) {
+        it.x = tr.x;
+        it.y = tr.y;
+      }
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;
@@ -1454,7 +1495,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     }
     const coach = !!view.coach;
     // His eyes, when the fog is off and the picture isn't from his helmet or a coach's view.
-    if (eyeWedgeShown(s, { huddle: view.huddle, fog: !!vis, eyes: frame.eyes, coach })) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
+    if (eyeWedgeShown(s, { huddle: view.huddle, fog: !!vis, eyes: frame.eyes, coach })) art.wedge(flowing ? aheadX(s.qb, lead) : s.qb.x, flowing ? aheadY(s.qb, lead) : s.qb.y, flowing ? coneTurn.sample(s.offense, s.t, s.qbEyes.angle, lead, cut) : s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
     // The pocket clock under the quarterback: how long until he is hit
     // (full at the line, before anyone is coming).
     if (pocketClockShown(s, { huddle: view.huddle, coach })) {
