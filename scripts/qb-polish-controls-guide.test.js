@@ -136,7 +136,8 @@ test("three snaps teach everything, each lesson confirmed by doing it", async ()
   assert.deepEqual([v.id, v.mode, v.pre, v.first], ["throw", "card", "line", true]);
   assert.equal(r.go(0.3).cue, "wait");
   assert.equal(r.at(1.5).cue, "throw");
-  assert.equal(r.at(2.4).cue, "now");
+  assert.equal(r.at(2.4).cue, "throw");
+  assert.equal(r.at(2.8).cue, "now");
   v = r.throw();
   assert.deepEqual([v.mode, v.what, v.live], ["ok", "throw", true]);
   v = r.end();
@@ -345,6 +346,10 @@ test("words fit the device and stay short", async () => {
       assert.ok(copyKey(v, o));
     }
   }
+  // The throw prompt leaves the moment to the player.
+  const th = { id: "throw", mode: "live", cue: "throw" };
+  for (const o of devices) assert.match(copyFor(th, o).title, /open/);
+  assert.match(copyFor({ id: "lob", mode: "card", pre: "line" }, devices[2]).rows[1].text, /tag/);
   const mv = { id: "move", mode: "live", cue: "move" };
   assert.equal(copyFor(mv, devices[2]).point, "scramble");
   assert.equal(copyFor(mv, devices[3]).point, "stick");

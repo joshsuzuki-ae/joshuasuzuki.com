@@ -26,7 +26,7 @@ export const TUNING = Object.freeze({
   cueEarly: -0.1, // after a fake or on a boot, where the throw comes sooner
   cueQuick: -0.15, // on drops shorter than cueFrom
   cueFrom: 0.8,
-  hurry: 1.0, // seconds after he is set that "throw now" comes
+  hurry: 1.4, // seconds after he is set that "throw now" comes: past the best throw on 97% of shipped first snaps
   moveFrom: 0.9, // shortest drop the move lesson prefers
   moveLead: 0.25, // seconds before he is set that the step is cued
   moveFor: 0.9, // seconds after he is set that the step is asked for

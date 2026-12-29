@@ -63,9 +63,11 @@ function liveCopy(v, o, c) {
   const target = "a receiver";
   switch (v.cue) {
     case "wait":
-      return { tone: "wait", icon: "clock", title: v.id === "move" ? "Get set…" : "Wait for it…" };
+      return v.id === "move" ? { tone: "wait", icon: "clock", title: "Get set…" } : { tone: "wait", icon: "eye", title: "Watch your receivers" };
     case "throw":
-      return v.id === "move" ? throwCue(`Now ${c.verb.toLowerCase()} ${target}`, "Now throw") : throwCue(`${c.verb} ${target}`);
+      // The guide knows the drop's rhythm and nothing of who is open, so the
+      // moment is left to the player.
+      return v.id === "move" ? throwCue(`Now ${c.verb.toLowerCase()} ${target}`, "Now throw") : throwCue(`${c.verb} an open receiver`, "Throw when open");
     case "now":
       return throwCue("Throw now", "Throw now");
     case "quick":
@@ -110,8 +112,8 @@ function cardCopy(v, o, c) {
       return {
         icon: "target",
         title: v.retry ? "Try a pass this time" : "Pick an open receiver",
-        text: quick ? "This is a quick play, so throw right away." : "Plays move fast. Throw soon after you're set.",
-        rows: [{ input: c.press, text: c.kb ? "Throw to that number" : `${cap(c.who)} to throw` }],
+        text: quick ? "This is a quick play. Throw as soon as one is open." : "Get set, then throw when a receiver comes open.",
+        rows: [{ input: c.press, text: c.kb ? "Throw to that number" : c.touch ? "A receiver's tag to throw" : `${cap(c.who)} to throw` }],
         act,
       };
     }
@@ -121,7 +123,7 @@ function cardCopy(v, o, c) {
         title: "Bullet or lob",
         rows: [
           { input: c.press, icon: "bolt", head: "Bullet", text: "Fast and flat" },
-          { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "High arc, let go to throw" : "High arc over defenders" },
+          { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "Hold his tag, then let go" : "High arc over defenders" },
         ],
         act: snapAct(o, c, v.pre),
       };
