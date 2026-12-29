@@ -69,7 +69,9 @@ export function createPost(rig) {
   return {
     rig, fk: makeFK(), pose: makePose(),
     sdx: S(), sdz: S(), keep: S(0.8), warp: S(), tiltX: S(), tiltZ: S(), sink: S(), splay: S(),
-    drop: S(), feet: [0, 1].map(() => ({ on: false, hold: false, wx: 0, wy: 0, px: 0, py: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0, step: -1, dur: 0.25, sx: 0, sy: 0 })),
+    drop: S(), fk2: makeFK(), age: 9,
+    feet: [0, 1].map(() => ({ on: false, grip: false, wx: 0, wy: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0,
+      step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0 })),
   };
 }
 
@@ -83,11 +85,16 @@ const tg = new Float64Array(6), fqs = [new Float64Array(4), new Float64Array(4)]
 export function postProcess(body, a, src, dt, opt) {
   const rig = body.rig, P = copyPose(body.pose, src), fk = body.fk, gq = fk.gq, gp = fk.gp;
 
-  // Original feet, before any warping.
+  // Original feet, before any warping. With locking on they come from the
+  // clip itself: a switch is crossed as one offset per foot, which can wait
+  // for the foot to be in the air.
   forwardLegs(rig, P, fk);
+  const SF = opt.lock ? forwardLegs(rig, a.raw, body.fk2).gp : gp;
+  const jumped = opt.lock && a.jump > 0 && body.feet[0].seen;
+  body.age = (jumped ? 0 : body.age) + dt;
   for (let s = 0; s < 2; s++) {
     const o = rig.legs[s].ft;
-    tg[s * 3] = gp[o * 3]; tg[s * 3 + 1] = gp[o * 3 + 1]; tg[s * 3 + 2] = gp[o * 3 + 2];
+    tg[s * 3] = SF[o * 3]; tg[s * 3 + 1] = SF[o * 3 + 1]; tg[s * 3 + 2] = SF[o * 3 + 2];
     for (let m = 0; m < 4; m++) fqs[s][m] = gq[o * 4 + m];
   }
 
@@ -150,56 +157,82 @@ export function postProcess(body, a, src, dt, opt) {
   // Foot locking.
   const sc = a.scale;
   for (let s = 0; s < 2; s++) {
-    const L = rig.legs[s], F = body.feet[s], O = body.feet[1 - s], f = fqs[s];
+    const L = rig.legs[s], F = body.feet[s], O = body.feet[1 - s], f = fqs[s], o = F.o, ov = F.ov;
     qrot(tv, 0, f, 0, rig.rest[L.ba * 3], rig.rest[L.ba * 3 + 1], rig.rest[L.ba * 3 + 2]);
     let x = tg[s * 3] + tv[0], y = tg[s * 3 + 1] + tv[1], z = tg[s * 3 + 2] + tv[2];
     const floor = Math.max(L.ballH, L.ankleH + tv[1] - 0.01);
     y = Math.max(y, floor);
-    if (opt.lock && dt > 0) {
-      const con = src.c[s] > (F.on ? 0.4 : 0.6) && y < 0.16, still = a.speed < 0.6;
-      const trans = a.inertia.live > a.inertia.half * 3.5;
-      if (con && !F.on && F.step < 0 && (!F.hold || F.since > 0.5)) {
-        F.on = true; F.hold = false; F.since = 0; F.extra = 0;
-        F.wx = toWorldX(a, x + F.o[0], z + F.o[2]); F.wy = toWorldY(a, x + F.o[0], z + F.o[2]);
-      }
-      if (!con && F.step < 0) F.hold = false;
-      const ex = (F.wx - a.x) / sc, ez = (F.wy - a.y) / sc;
-      const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z;
-      if (F.on) {
-        const err = Math.hypot(mx, mz); let kx = mx, kz = mz;
-        // Never let a sudden jump in the target carry the foot away.
-        const cap = 0.42; if (err > cap) { kx *= cap / err; kz *= cap / err; }
-        const h = L.th * 3, reachXZ = Math.hypot(x + kx - tv[0] - gp[h], z + kz - tv[2] - gp[h + 2]);
-        const over = reachXZ > 0.55 + 0.025 * Math.min(8, a.speed) && err > 0.1, far = over || err > (still ? 0.28 : 0.24 + 0.015 * a.speed);
-        // Through a transition a foot near the ground stays planted a moment longer.
-        const keep = con || (trans && y < 0.12 && err < 0.22 && F.extra < 0.2);
-        F.extra = con ? 0 : F.extra + dt;
-        F.o[0] = kx; F.o[2] = kz;
-        if (!keep || (far && (still ? O.step < 0 || err > cap : true))) {
-          F.on = false; F.since = 0;
-          if (keep && O.step < 0) { F.step = 0; F.sx = kx; F.sy = kz; F.dur = clamp(0.16 + err, 0.2, 0.36); } // replant
-          else { F.hold = keep; F.ov[0] = inward(kx, clamp(-a.lvx, -3, 3)); F.ov[2] = inward(kz, clamp(-a.lvz, -3, 3)); F.ov[1] = 0; F.half = 0.07 + 0.15 * Math.min(err, 0.4); }
+    if (opt.lock) {
+      // The foot is tracked at its ball, as an offset from where the clip puts it.
+      const up = y - floor, last = F.seen && dt > 0;
+      if (last) {
+        const con = src.c[s] > 0.5 && y < 0.16;
+        let ex = (F.qx - a.x) / sc, ez = (F.qy - a.y) / sc;
+        if (jumped) {
+          // Continue from where the foot was heading.
+          o[0] = -ex * a.sin + ez * a.cos + F.vx * dt - x; o[2] = ex * a.cos + ez * a.sin + F.vz * dt - z; o[1] = F.qh - up;
+          ov.fill(0); F.step = -1;
+          F.half = 0.06 + 0.15 * Math.min(Math.hypot(o[0], o[2]), 0.5);
+        }
+        if (con) {
+          if (F.on) F.grip = false;
+          else if (F.step < 0) plant(F, a, x + o[0], z + o[2], false);
+        } else if (!F.on && F.step < 0 && F.since + dt > 0.06 && up + o[1] < 0.03 && (Math.hypot(o[0], o[2]) > 0.02 || body.age < 0.5)) {
+          // A displaced foot resting on the turf holds until it is lifted.
+          plant(F, a, x + o[0], z + o[2], true);
+        }
+        F.since += dt;
+        if (F.on) {
+          ex = (F.wx - a.x) / sc; ez = (F.wy - a.y) / sc;
+          const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z, err = Math.hypot(mx, mz);
+          const kk = err > 0.6 ? 0.6 / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
+          // A moving body carries a larger offset through to the next swing.
+          const mv = smooth(0.3, 1.5, a.speed);
+          const far = (reach > 0.6 + 0.1 * mv + 0.02 * Math.min(8, a.speed) && err > 0.12) || err > 0.26 + 0.12 * mv + 0.012 * a.speed;
+          F.extra = con ? 0 : F.extra + dt;
+          const keep = con || (F.grip ? up + o[1] < 0.045 && F.extra < 0.4 : up < 0.05 && err < 0.2 && body.age < 0.4 && F.extra < 0.12);
+          if (keep) {
+            o[0] = mx * kk; o[2] = mz * kk;
+            if (far && (O.step < 0 || err > 0.6)) startStep(F, clamp(0.16 + err * 0.5, 0.22, 0.4));
+          } else if (err > 0.25 && up + o[1] < 0.04 && !F.grip && O.step < 0) { o[0] = mx * kk; o[2] = mz * kk; startStep(F, 0.3); }
+          else {
+            F.on = false; F.since = 0;
+            // Letting go on cue keeps last frame's offset, so the part of this
+            // frame already spent in the air is not pressed into it.
+            if (jumped || !(F.grip || F.extra <= dt)) { o[0] = mx * kk; o[2] = mz * kk; }
+            ov.fill(0); F.half = 0.045 + 0.12 * Math.min(err, 0.4);
+          }
+        }
+        F.lift = 0;
+        if (F.on) o[1] += (-up - o[1]) * damp(Math.max(F.grip ? 0.06 : 0.015, Math.abs(o[1] + up) * 0.3), dt);
+        else if (F.step >= 0) {
+          // A corrective step: travel between lifting and setting down.
+          F.step = Math.min(1, F.step + dt / F.dur);
+          const u = 1 - smooth(0.1, 0.9, F.step);
+          o[0] = F.sx * u; o[2] = F.sy * u; o[1] = F.sh * (1 - smooth(0, 1, F.step));
+          F.lift = 0.09 * Math.sin(Math.PI * F.step);
+          if (F.step >= 1) { F.step = -1; F.since = 0; F.lift = 0; ov.fill(0); }
+        } else {
+          decay(o, ov, 1, 0.06, dt);
+          // Sideways corrections mostly wait until the foot is off the turf.
+          const g = 0.1 + 0.9 * smooth(0, 0.08, up + o[1]);
+          decay(o, ov, 0, F.half, dt * g); decay(o, ov, 2, F.half, dt * g);
         }
       }
-      F.since += dt;
-      let lift = 0;
-      if (F.on) F.o[1] += (floor - y - F.o[1]) * damp(0.015, dt);
-      else if (F.step >= 0) {
-        F.step = Math.min(1, F.step + dt / F.dur);
-        const u = 1 - smooth(0, 1, F.step);
-        F.o[0] = F.sx * u; F.o[2] = F.sy * u; F.o[1] *= Math.exp(-dt * 15);
-        lift = 0.08 * Math.sin(Math.PI * F.step) ** 1.5;
-        if (F.step >= 1) { F.step = -1; F.ov.fill(0); }
-      } else { decay(F.o, F.ov, 0, F.half, dt); decay(F.o, F.ov, 1, 0.05, dt); decay(F.o, F.ov, 2, F.half, dt); }
-      // A free foot carried across the turf is lifted clear of it.
-      const wx = toWorldX(a, x + F.o[0], z + F.o[2]), wy = toWorldY(a, x + F.o[0], z + F.o[2]);
-      const gs = F.seen ? Math.hypot(wx - F.px, wy - F.py) / dt : 0;
-      F.seen = true; F.px = wx; F.py = wy;
-      const cl = F.on || !opt.clear ? 0 : 0.06 * smooth(0.5, 3, gs);
-      F.cl += (cl - F.cl) * damp(F.on ? 0.015 : 0.03, dt);
-      const hgt = Math.max(0, y - floor + F.o[1]);
-      x += F.o[0]; z += F.o[2]; y = floor + Math.max(hgt, F.cl) + lift;
-    } else if (!opt.lock) F.on = false;
+      x += o[0]; z += o[2];
+      const wx = toWorldX(a, x, z), wy = toWorldY(a, x, z), hgt = Math.max(0, up + o[1]);
+      if (last) {
+        const ex = (wx - F.qx) / sc, ez = (wy - F.qy) / sc;
+        F.vx = clamp((-ex * a.sin + ez * a.cos) / dt, -12, 12); F.vz = clamp((ex * a.cos + ez * a.sin) / dt, -12, 12);
+      }
+      F.seen = true; F.qx = wx; F.qy = wy; F.qh = hgt + F.lift;
+      if (opt.clear) {
+        // Off by default: lift any free foot that moves over the turf.
+        const cl = F.on ? 0 : 0.06 * smooth(0.5, 3, Math.hypot(F.vx, F.vz) * sc);
+        F.cl += (cl - F.cl) * damp(F.on ? 0.015 : 0.03, dt);
+      }
+      y = floor + Math.max(hgt, F.cl) + F.lift;
+    }
     tg[s * 3] = x - tv[0]; tg[s * 3 + 1] = y - tv[1]; tg[s * 3 + 2] = z - tv[2];
   }
 
@@ -208,8 +241,8 @@ export function postProcess(body, a, src, dt, opt) {
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s], h = L.th * 3, r = L.reach * 0.975;
     const hz = Math.hypot(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]);
-    const w = body.feet[s].on ? 1 : src.c[s];
-    need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * clamp(w, 0, 1));
+    const w = clamp(body.feet[s].on ? 1 : src.c[s], 0, 1);
+    need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * w);
   }
   P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
   forwardLegs(rig, P, fk);
@@ -223,3 +256,9 @@ function chainSpine(rig, P, fk) {
   for (let i = 2; i <= 6; i++) forwardBone(rig, P.q, fk, i);
 }
 function chainFrom(rig, P, fk, i0) { for (let i = i0; i <= 6; i++) forwardBone(rig, P.q, fk, i); }
+function plant(F, a, x, z, grip) {
+  F.on = true; F.grip = grip; F.since = 0; F.extra = 0; F.wx = toWorldX(a, x, z); F.wy = toWorldY(a, x, z);
+}
+function startStep(F, dur) {
+  F.on = false; F.since = 0; F.step = 0; F.dur = dur; F.sx = F.o[0]; F.sh = F.o[1]; F.sy = F.o[2];
+}

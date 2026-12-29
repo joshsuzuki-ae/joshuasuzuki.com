@@ -39,7 +39,61 @@ export function parseLibrary(buf) {
   }
   const lib = { Q, X, N, rig: makeRig(head.rest), clips: head.clips, byName: {}, sources: head.sources };
   for (const [i, c] of head.clips.entries()) { c.index = i; c.dt = c.loop ? c.dur / c.n : c.dur / (c.n - 1); lib.byName[c.name] = c; }
+  lib.sets = groupClips(lib);
   return lib;
+}
+
+// Sorts the clips into what the selectors play. Nothing here depends on a
+// gait's name, so swapped-in clips join by their metadata:
+//   role   "gait" (default for cycles), "drive", "kick" or "off"
+//   dir    travel direction of a cycle, which picks its ladder
+//   use    a one-shot the state machine may play
+const SECTOR = ["forward", "left", "right", "backward"];
+export const sectorOf = (dir = 0) => (Math.abs(dir) < 0.8 ? 0 : Math.abs(dir) > 2.35 ? 3 : dir > 0 ? 1 : 2);
+export const roleOf = (c) => c.role || (c.type === "alt" ? "off" : c.name === "drive" ? "drive" : c.name === "kick_slide" ? "kick" : "gait");
+export function groupClips(lib) {
+  const sets = { ladders: [[], [], [], []], drive: [], kick: [], start: [], stop: [], cut: [], turn: [] };
+  for (const c of lib.clips) {
+    if (c.loop && c.speed > 0 && (c.type === "cycle" || c.type === "alt")) {
+      const role = roleOf(c);
+      if (role === "gait") sets.ladders[sectorOf(c.dir)].push(c);
+      else if (role === "drive" || role === "kick") sets[role].push(c);
+      c.win ||= findWindow(lib, c);
+    } else if (!c.loop && c.use && sets[c.type]) sets[c.type].push(c);
+  }
+  const bySpeed = (a, b) => a.speed - b.speed;
+  for (const l of [...sets.ladders, sets.drive]) l.sort(bySpeed);
+  sets.ladders.forEach((l, i) => { if (!l.length) throw new Error(`no gait cycles for direction ${SECTOR[i]}`); });
+  return sets;
+}
+
+// Left and right contact windows of a cycle, [start, length] each, in cycles.
+function findWindow(lib, c) {
+  const w = [], on = (i, s) => lib.X[(c.at + ((i + c.n) % c.n)) * STRIDE + 3 + s] > 0.5;
+  for (let s = 0; s < 2; s++) {
+    let a = 0, n = 0;
+    for (let i = 0; i < c.n; i++) { if (on(i, s)) n++; if (on(i, s) && !on(i - 1, s)) a = i; }
+    w.push(a / c.n, Math.min(0.9, n / c.n));
+  }
+  return w;
+}
+
+// Where in cycle c to read foot s (0 left, 1 right) at shared gait phase `ph`.
+// The shared phase lands that foot at s/2 and lifts it `duty` later, so any
+// two blended cycles touch down and lift off together.
+export function syncTime(c, ph, duty, s) {
+  const d = c.win[s * 2 + 1], u = (ph - s * 0.5 + 2) % 1;
+  if (d <= 0.02 || d >= 0.98) return ph * c.dur;
+  return ((c.win[s * 2] + (u < duty ? (u * d) / duty : d + ((u - duty) * (1 - d)) / (1 - duty))) % 1) * c.dur;
+}
+export const dutyOf = (c) => (c.win[1] + c.win[3]) / 2;
+
+// Gait phase (0 = left touchdown, 0.5 = right) of a clip with a `clock`.
+export function clockPhase(c, t) {
+  const k = c.clock; let i = 0;
+  while (i < k.length - 2 && t > k[i + 1][0]) i++;
+  const v = (k[i][1] + ((k[i + 1][1] - k[i][1]) * (t - k[i][0])) / (k[i + 1][0] - k[i][0])) / 2;
+  return v - Math.floor(v);
 }
 
 export function packLibrary(head, frames) {
@@ -105,9 +159,15 @@ function legKey(lib, c, t, out, o) {
   const tmp = (lib.tmp ||= { pose: makePose(), fk: makeFK() }), g = forwardLegs(lib.rig, sample(lib, c, t, tmp.pose), tmp.fk).gp;
   for (const b of [13, 14, 23, 24]) { out[o++] = g[b * 3] - g[3]; out[o++] = g[b * 3 + 1] - g[4]; out[o++] = g[b * 3 + 2] - g[5]; }
 }
-// The phase of the forward cycles whose legs best match clip c at time t.
+// The gait phase of clip c at time t: from its footfalls when known, else the
+// phase of a run cycle whose legs match best.
 export function phaseAt(lib, c, t) {
-  if (!lib.keys) { lib.keys = new Float32Array(36 * 12); lib.key = new Float32Array(12); for (let i = 0; i < 36; i++) legKey(lib, lib.byName.run, (i / 36) * lib.byName.run.dur, lib.keys, i * 12); }
+  if (c.clock) return clockPhase(c, t);
+  if (!lib.keys) {
+    lib.keys = new Float32Array(36 * 12); lib.key = new Float32Array(12);
+    const run = lib.sets.ladders[0].reduce((a, b) => (Math.abs(b.speed - 5.8) < Math.abs(a.speed - 5.8) ? b : a));
+    for (let i = 0; i < 36; i++) legKey(lib, run, (i / 36) * run.dur, lib.keys, i * 12);
+  }
   const k = Math.round(t * 20);
   c.phases ||= [];
   if (c.phases[k] !== undefined) return c.phases[k];
@@ -119,4 +179,28 @@ export function phaseAt(lib, c, t) {
 export function leftFootBack(lib, c) {
   if (c.lBack === undefined) { const k = new Float32Array(12); legKey(lib, c, 0.1, k, 0); c.lBack = k[5] < k[11]; }
   return c.lBack;
+}
+
+// The reverse of packLibrary, for tools that edit a baked library.
+export function unpackLibrary(lib) {
+  return lib.clips.map(({ index, dt, at, n, phases, lBack, yaw, ...meta }) => ({
+    meta,
+    frames: Array.from({ length: n }, (_, i) => {
+      const f = makePose(), o = (at + i) * STRIDE;
+      f.q.set(lib.Q.subarray((at + i) * 112, (at + i + 1) * 112));
+      f.p.set(lib.X.subarray(o, o + 3)); f.c.set(lib.X.subarray(o + 3, o + 5));
+      f.root = Array.from(lib.X.subarray(o + 5, o + 8)); f.v = Array.from(lib.X.subarray(o + 8, o + 10));
+      return f;
+    }),
+  }));
+}
+export function repackLibrary(list, rest) {
+  const frames = [], clips = list.map(({ meta, frames: F }) => { const c = { ...meta, at: frames.length, n: F.length }; for (const f of F) frames.push(f); return c; });
+  return packLibrary({ rest: Array.from(rest, (v) => +v.toFixed(5)), clips, sources: [...new Set(clips.map((c) => c.src))] }, frames);
+}
+
+// What each selector will play, for tools.
+export function describeSets(lib) {
+  const cyc = (l) => l.map((c) => `${c.name} ${c.speed}`).join(", ") || "(none)", shot = (l) => l.map((c) => c.name).join(", ") || "(none)", S = lib.sets;
+  return [...S.ladders.map((l, i) => `${SECTOR[i].padEnd(9)}${cyc(l)}`), ...["drive", "kick"].map((k) => `${k.padEnd(9)}${cyc(S[k])}`), ...["start", "stop", "cut", "turn"].map((k) => `${k.padEnd(9)}${shot(S[k])}`)].join("\n");
 }

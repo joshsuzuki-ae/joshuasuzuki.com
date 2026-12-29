@@ -8,7 +8,7 @@ import { createBlend } from "./blend.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
-export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true, clear: true };
+export const DEFAULTS = { inertia: true, lock: true, stride: true, warp: true, lean: true, plant: true, shots: true, clear: false };
 
 const ARMS = Float32Array.from(UPPER);
 const RIGHT_ARM = new Float32Array(NB); for (const i of [17, 18, 19, 20, 21, 26]) RIGHT_ARM[i] = 1;
@@ -21,6 +21,7 @@ export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG
 // opts.seed desynchronizes players.
 // update() takes { x, y, vx, vy, face, flags } and optionally
 // ahead(t, out) to fill a known future [x, y, face], and
+// route { out, turn, ahead }, a break coming up (route.js), and
 // action { clip, t, w } for a throw or catch laid over the upper body.
 export function createAnimator(lib, opts = {}) {
   const opt = { mode: "blend", scale: 1, seed: 1, ...DEFAULTS, ...opts };
@@ -30,20 +31,20 @@ export function createAnimator(lib, opts = {}) {
     ctl: { stride: 1, dirX: 0, dirZ: 1, warp: 0, keepChest: 0.85, sink: 0, splay: 0, lean: 1 },
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
-    plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, dice: opt.seed * 2654435761 >>> 0,
-    pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, burst: false, switches: 0,
+    plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, diceSeq: opt.seed * 2654435761 >>> 0,
+    pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, surge: 0, raw0: 0, burst: false, switches: 0,
   };
   const sel = createBlend(a);
   a.sel = sel;
   a.update = (inp, dt) => update(a, inp, dt);
   a.reset = () => { a.started = false; };
   // Restarts so the same seed and inputs give the same motion.
-  a.reseed = (seed) => { a.started = false; a.dice = seed * 2654435761 >>> 0; a.time = (seed * 0.618) % 1 * 3; };
+  a.reseed = (seed) => { a.started = false; a.diceSeq = seed * 2654435761 >>> 0; a.time = (seed * 0.618) % 1 * 3; };
   a.joints = (out, o = 0) => writeJoints(a, out, o);
   return a;
 }
 
-export function rand(a) { a.dice = (a.dice * 1664525 + 1013904223) >>> 0; return a.dice / 4294967296; }
+export function rand(a) { a.diceSeq = (a.diceSeq * 1664525 + 1013904223) >>> 0; return a.diceSeq / 4294967296; }
 // Selector hook: the source changed this frame and a.before holds the new
 // source one step back.
 export function cutTo(a, half = 0.1) { a.jump = a.opt.inertia ? half : 0; }
@@ -68,7 +69,7 @@ export function predict(a, t, out = fut) {
 
 function update(a, inp, dt) {
   dt = clamp(dt, 0, 0.05);
-  a.ahead = inp.ahead || null; a.flags = inp.flags || 0;
+  a.ahead = inp.ahead || null; a.route = a.opt.route === false ? null : inp.route || null; a.flags = inp.flags || 0;
   if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
   if (!a.started) {
@@ -90,6 +91,9 @@ function update(a, inp, dt) {
     a.pdir = dir;
     a.goalRate += (clamp(wrap(inp.face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
   }
+  // Acceleration straight from the input, quicker to read than `along`.
+  const raw0 = Math.hypot(vxIn, vyIn);
+  a.surge = a.started && dt > 0 ? a.surge + (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt) : 0; a.raw0 = raw0;
   a.pvx = a.vx; a.pvy = a.vy;
   a.x = inp.x; a.y = inp.y; a.faceGoal = inp.face; a.time += dt;
   a.speed = Math.hypot(a.vx, a.vy) / a.scale;

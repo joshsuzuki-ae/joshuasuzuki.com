@@ -13,6 +13,7 @@ import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
 import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
 import { createIntent, readIntent } from "./intent.js";
 import { fitLibrary } from "./fit.js";
+import { routeBreak } from "./route.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
 export const buildFor = (pos) => (pos === "QB" ? "quarterback" : pos === "OL" || pos === "DL" || pos === "EDGE" ? "lineman" : "receiver");
@@ -70,7 +71,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       pose: newPose(sk), fk: makeFK(), base: newPose(sk), src: newPose(sk), run: newPose(sk), prev: newPose(sk),
       runFk: makeFK(), srcFk: makeFK(),
       anim: locomotion && b.lib ? createAnimator(b.lib, { ...loco, scale: k, seed }) : null,
-      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0 },
+      inp: { x: 0, y: 0, vx: 0, vy: 0, face: 0, flags: 0, match: null, sink: 0, route: null }, bend: { out: 0, turn: 0, ahead: 0 },
       about: [0, 0], grab: [0, 0, 0], elbow: null, sim: [it.p.x, it.p.y], simBefore: [it.p.x, it.p.y],
       knees: [null, null], shift: [0, 0, 0], dt: 0, lean: [0, 0, 0], room: { room: 0.45 }, memo: createBridgeMemo(), grip: createGrip(), key: new Float32Array(12),
       legs: 0, top: 0, arm: 0, look: 0, chest: 0, bow: 0, fade: FADE.out, warm: false,
@@ -84,6 +85,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   function runLoco(m, dt, from) {
     const a = m.anim, I = m.intent, inp = m.inp, sk = m.sk;
     inp.x = I.x; inp.y = I.y; inp.vx = I.vx; inp.vy = I.vy; inp.face = I.face; inp.match = null;
+    inp.route = I.legs && !m.it.v ? routeBreak(m.bend, m.it.p, F.play, F.ctx.replay) : null;
     inp.flags = I.ball.on ? FLAG.BALL : 0;
     const sink = I.kind === "rush" ? 0.07 : 0;
     inp.sink = a.started && m.dressed ? inp.sink + (sink - inp.sink) * damp(0.12, dt) : sink;
@@ -269,7 +271,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       else if (I.stance && !I.eyes && I.speed < 0.5) {
         if (!m.warm) m.anim.reseed(m.seed);
         const a = m.anim, inp = m.inp;
-        Object.assign(inp, { x: I.x, y: I.y, vx: 0, vy: 0, face: I.face, match: null, sink: 0, flags: I.stance === "three" || I.stance === "two" ? FLAG.STANCE_LOW : FLAG.STANCE_WR });
+        Object.assign(inp, { x: I.x, y: I.y, vx: 0, vy: 0, face: I.face, match: null, sink: 0, route: null, flags: I.stance === "three" || I.stance === "two" ? FLAG.STANCE_LOW : FLAG.STANCE_WR });
         a.scale = m.frame.k; a.update(inp, dt);
         m.dressed = false;
         m.warm = true;

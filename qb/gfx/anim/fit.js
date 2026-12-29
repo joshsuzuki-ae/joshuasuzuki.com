@@ -1,7 +1,7 @@
 // Fits the baked locomotion to a skeleton with other proportions or another
 // bind pose. The shared rig gets the library back untouched.
 import { B, BONES, NB, PARENT, createSkeleton } from "./skeleton.js";
-import { STRIDE } from "./locomotion/library.js";
+import { STRIDE, groupClips } from "./locomotion/library.js";
 import { get3, dot, norm, ID, qi, qm, between } from "./vec.js";
 
 // The child each bone points at.
@@ -42,5 +42,7 @@ export function fitLibrary(lib, sk) {
     clips = lib.clips.map((c) => ({ ...c, speed: c.speed && c.speed * k, vin: c.vin && c.vin * k, phases: undefined }));
     byName = Object.fromEntries(clips.map((c) => [c.name, c]));
   }
-  return { Q, X, N: lib.N, rig: sk.rig, clips, byName, sources: lib.sources };
+  const out = { Q, X, N: lib.N, rig: sk.rig, clips, byName, sources: lib.sources };
+  out.sets = groupClips(out);
+  return out;
 }
