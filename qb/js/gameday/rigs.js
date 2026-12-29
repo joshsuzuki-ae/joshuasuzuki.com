@@ -14,22 +14,6 @@ import { createFollow, followSet, followTo } from "./interpolate.js";
 
 const near = (list, x, y, r) => list.filter((p) => Math.hypot(p.x - x, p.y - y) < r);
 const at = (list) => list.map((p) => [p.x, p.y]);
-// With shot.soft a man coming within reach is drawn into the shot over the
-// last `FEATHER` yards, so the camera's goal doesn't jump when he crosses.
-const FEATHER = 4;
-function around(list, x, y, r, shot) {
-  if (!shot.soft) return at(near(list, x, y, r));
-  const pts = [];
-  const core = r - 1.5;
-  for (const p of list) {
-    const d = Math.hypot(p.x - x, p.y - y);
-    if (d >= core + FEATHER) continue;
-    const u = Math.max(0, (d - core) / FEATHER);
-    const k = 1 - u * u * (3 - 2 * u);
-    pts.push([x + (p.x - x) * k, y + (p.y - y) * k]);
-  }
-  return pts;
-}
 const held = new WeakMap();
 
 // What has to be in the shot.
@@ -59,15 +43,15 @@ export function framePoints(state, shot) {
     return f.pts;
   }
   const b = s.ball;
-  if (s.qbRunner && s.phase !== "dead") return around(all, s.qb.x, s.qb.y, 9, shot).concat([[s.qb.x, s.qb.y + 6]]);
+  if (s.qbRunner && s.phase !== "dead") return at(near(all, s.qb.x, s.qb.y, 9)).concat([[s.qb.x, s.qb.y + 6]]);
   if (s.carrier && (s.phase === "yac" || s.phase === "dead")) {
     const c = s.byId[s.carrier];
-    return around(all, c.x, c.y, 9, shot).concat([[c.x, c.y + 5]]);
+    return at(near(all, c.x, c.y, 9)).concat([[c.x, c.y + 5]]);
   }
   if ((s.phase === "air" || s.phase === "dead") && b && b.target && s.throwInfo && !s.throwInfo.throwaway) {
     // Follow the ball to the catch: the ball, the target and whoever is there.
     const t = b.target;
-    const pts = around(all, t.x, t.y, 7.5, shot).concat([[t.x, t.y], [t.x - 3, t.y - 2], [t.x + 3, t.y + 2]]);
+    const pts = at(near(all, t.x, t.y, 7.5)).concat([[t.x, t.y], [t.x - 3, t.y - 2], [t.x + 3, t.y + 2]]);
     if (s.phase === "air" && b.x !== undefined) pts.push([b.x, b.y], [b.x, b.y - 1.5]);
     return pts;
   }
@@ -389,9 +373,9 @@ export function cameraGoal(mode, state, shot) {
   return (RIGS[mode] || broadcast)(state, shot);
 }
 
-// The camera gathers speed into a move and sheds it coming out, and arrives
-// in about the time a plain ease of 3.4 a second would.
-const GLIDE = 11.5;
+// The camera gathers speed into a move and sheds it coming out, arriving
+// about when an exponential ease at 3.4 a second would.
+const GLIDE = 10.5;
 const glides = new WeakMap();
 export function easePose(cam, goal, dt, snap) {
   let g = glides.get(cam);

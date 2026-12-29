@@ -216,7 +216,7 @@ export function createScaler({ steps = 4, start = 0, late = 21 } = {}) {
         if (live === null) {
           if (now - raisedAt < 5000) best = next;
         } else if (played < SCALER.probation) {
-          wait *= 2;
+          wait *= 3;
           if (wait > SCALER.most) best = next;
           played = Infinity;
         }

@@ -155,7 +155,7 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
         if (live === null) {
           if (g.sinceRaise < 4000) g.wait = Math.min(g.wait * 2, 120000);
         } else if (g.sinceRaise < 15000) {
-          g.wait = Math.min(Math.max(g.wait, PLAY_WAIT) * 2, 120000);
+          g.wait = Math.min(Math.max(g.wait, PLAY_WAIT) * 3, 120000);
           g.sinceRaise = Infinity;
         }
         quick = false;

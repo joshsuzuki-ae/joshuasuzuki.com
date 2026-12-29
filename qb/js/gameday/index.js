@@ -193,7 +193,7 @@ export function createGameday(stage, opts = {}) {
       // run after a catch and a handoff's run are followed there too.
       const tape = replay && lastView ? lastView.tape : null;
       const shown = tape && lastState && lastState.byId === state.byId ? momentOf(lastState, tape) : state;
-      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w), holdBottom: !!o.holdBottom, soft: true });
+      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w), holdBottom: !!o.holdBottom });
     },
     ease: easePose,
     project,
@@ -227,8 +227,8 @@ export function createGameday(stage, opts = {}) {
       camera.position.set(cam.x, cam.y, cam.z);
       if (view.shake) {
         // A hit: the picture jolts, at the same pace on any screen.
-        camera.position.x += (Math.sin(now * 71) * 0.7 + Math.sin(now * 43 + 1) * 0.3) * view.shake * 0.45;
-        camera.position.z += (Math.sin(now * 83 + 2) * 0.7 + Math.sin(now * 51) * 0.3) * view.shake * 0.3;
+        camera.position.x += (Math.sin(now * 47) * 0.7 + Math.sin(now * 29 + 1) * 0.3) * view.shake * 0.4;
+        camera.position.z += (Math.sin(now * 53 + 2) * 0.7 + Math.sin(now * 37) * 0.3) * view.shake * 0.28;
       }
       camera.lookAt(cam.lx, cam.ly, cam.lz);
       camera.updateProjectionMatrix();

@@ -865,7 +865,7 @@ const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 // plain ease is at full speed on the first frame. `pace` turns an ease rate
 // into a follower's that arrives about as soon. `turn` and `tip` cap the
 // automatic look's speed (radians a second).
-const GLIDE = { pace: 2.8, turn: 5, tip: 2.5, look: 55, high: 36, sky: 12, most: 0.1, lift: 14 };
+const GLIDE = { pace: 2.2, quickest: 24, turn: 4, tip: 2, look: 55, high: 36, sky: 12, most: 0.1, lift: 14 };
 const glides = new WeakMap();
 const CHANNELS = ["x", "y", "z", "yaw", "pitch", "roll", "fov", "lift"];
 const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -988,7 +988,7 @@ export function updateView(view, s, ctx, dt) {
   const ka = cut ? 1 : ease(dt, g.k);
   let turn = angleDiff(view.yaw, g.yaw) * ka;
   if (free) {
-    const w = g.k * GLIDE.pace;
+    const w = sack ? g.k * 2.8 : Math.min(GLIDE.quickest, g.k * GLIDE.pace);
     const cap = sack ? SACK.yawSpeed : GLIDE.turn;
     turn = glideBy(view, gl, "yaw", view.yaw + angleDiff(view.yaw, g.yaw), w, dt, cap) - wasYaw;
     glideBy(view, gl, "pitch", g.pitch, w, dt, sack ? GLIDE.tip * 2 : GLIDE.tip);

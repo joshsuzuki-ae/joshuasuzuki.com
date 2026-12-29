@@ -6817,3 +6817,54 @@ test("the sideline camera keeps clear of the chains and the down marker across t
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(main, /sidelineCamera\([^;]*cam, ser \? ser\.togo : s\.togo\)/, "the camera knows where the sticks are");
 });
+
+test("the gliding view leaves his aim alone and turns gently after the throw", async () => {
+  const v = await fp("view.js");
+  const { state } = await daily();
+  const { command, step } = await snapIt(state);
+  const look = { yaw: 0, pitch: 0 };
+  const base = () => ({ eye: [state.qb.x, state.qb.y, 1.8], qbX: 0, qbY: 0, look, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true });
+  const [a, b, ca, cb] = [v.createView(), v.createView(), base(), { ...base(), glide: true, lead: 0, softLook: true }];
+  for (let i = 0; i < 400 && state.phase === "live"; i++) {
+    if (i === 90) command(state, { type: "throw", id: state.reads[state.reads.length - 1].id });
+    step(state);
+    look.yaw = Math.min(0.7, i * 0.03);
+    look.pitch = -0.1;
+    for (const c of [ca, cb]) {
+      c.eye = [state.qb.x, state.qb.y, 1.8 + (i > 30 ? 0.1 : 0)];
+      c.ball = [state.ball.x || 0, state.ball.y || 0, state.ball.z || 0];
+    }
+    if (state.phase !== "live") break;
+    v.updateView(a, state, ca, 1 / 60);
+    v.updateView(b, state, cb, 1 / 60);
+    assert.deepEqual([b.yaw, b.pitch, b.z], [a.yaw, a.pitch, a.z], "the aim reads the same view");
+  }
+  assert.equal(state.phase, "air");
+  const start = v.cameraOf(b, 0, {}).yaw;
+  const firstA = (v.updateView(a, state, ca, 1 / 60), Math.abs(a.yawRate));
+  const camB = v.cameraOf(v.updateView(b, state, cb, 1 / 60), 0, {});
+  assert.ok(firstA > 0.5);
+  assert.ok(Math.abs(camB.yaw - start) * 60 < firstA / 2, "the turn gathers speed");
+  for (let i = 0; i < 60; i++) {
+    v.updateView(a, state, ca, 1 / 60);
+    v.updateView(b, state, cb, 1 / 60);
+  }
+  assert.ok(Math.abs(v.angleDiff(a.yaw, b.yaw)) < 0.02, "and arrives");
+});
+
+test("the quality scaler earns its way back up in play", async () => {
+  const { createGovernor } = await fp("perf.js");
+  const g = createGovernor({ levels: 7 });
+  const feed = (ms, live, gap) => {
+    for (let t = 0; t < ms; t += 16.7) g.tick(typeof gap === "function" ? gap(g.level) : gap, live);
+  };
+  feed(3000, false, 16.7);
+  feed(5000, true, (l) => (l < 1 ? 28 : 16.7));
+  assert.equal(g.level, 1);
+  feed(15000, false, 16.7);
+  assert.equal(g.level, 1, "quiet frames between plays don't bring it back");
+  feed(12000, true, 16.7);
+  assert.equal(g.level, 1, "it waits for the whistle");
+  g.tick(16.7, false);
+  assert.equal(g.level, 0);
+});

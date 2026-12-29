@@ -60,7 +60,7 @@ export function followTo(f, goal, w, dt, top = Infinity) {
     // (Past `reach` the pull is that of a goal `reach` away, which cruises at `top`.)
     let g = goal;
     if (top < Infinity) {
-      const reach = (top * 2) / w;
+      const reach = (top * 2) / w + (top * h) / 2;
       g = f.mid.x + clamp(goal - f.mid.x, -reach, reach);
     }
     spring(f.out, spring(f.mid, g, w, h), w, h);
@@ -546,3 +546,48 @@ export function createFrameClock({ window: size = 24 } = {}) {
     },
   };
 }
+
+// Steadies a camera in a player's head. His body goes where it goes without
+// delay; how his head sits over it follows gently, so a change of pose
+// doesn't throw the view. `by` is the eye offset from the body; place()
+// returns the steady one, within `most` yards of it. With `on` false the
+// offset is passed through (easing back onto it if it had been steadied).
+export function createSteadyEye({ w = 14, most = 0.15 } = {}) {
+  const x = createFollow();
+  const y = createFollow();
+  const out = [0, 0];
+  let loose = 0;
+  return {
+    place(dx, dy, dt, on, cut = false) {
+      if (cut || (!on && loose <= 0)) {
+        followSet(x, dx);
+        followSet(y, dy);
+        loose = 0;
+      } else if (on) {
+        loose = 1;
+        followTo(x, dx, w, dt);
+        followTo(y, dy, w, dt);
+        const ex = dx - x.out.x;
+        const ey = dy - y.out.x;
+        const far = Math.hypot(ex, ey);
+        if (far > most) {
+          const k = 1 - most / far;
+          x.out.x += ex * k;
+          x.mid.x += ex * k;
+          y.out.x += ey * k;
+          y.mid.x += ey * k;
+        }
+      } else {
+        const before = smoothstep(loose);
+        loose = Math.max(0, loose - dt * 6);
+        const mix = before > 0 ? smoothstep(loose) / before : 0;
+        followSet(x, dx + (x.out.x - dx) * mix);
+        followSet(y, dy + (y.out.y - dy) * mix);
+      }
+      out[0] = x.out.x;
+      out[1] = y.out.x;
+      return out;
+    },
+  };
+}
+const smoothstep = (u) => u * u * (3 - 2 * u);

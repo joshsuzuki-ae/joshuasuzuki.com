@@ -118,6 +118,7 @@ node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-paths.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-smooth.test.js
 node scripts/qb-state-dice.test.js
 # The simulation's own math (qb/js/sim/math.js): its six functions held to
 # recorded bits, and nothing in qb/js/sim using the engine's.
