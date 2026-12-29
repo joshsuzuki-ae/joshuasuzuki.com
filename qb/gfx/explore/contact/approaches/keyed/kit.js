@@ -17,3 +17,16 @@ export const cover = (t, opt) => [t, "N", 0.05, 0.1, -0.02, { p: [-0.2, 0.8, -1]
 
 // Repeats the previous key at time t.
 export const keep = (k, t) => [t, ...k.slice(1)];
+
+// Places keys written along and across a fall heading on the ground:
+// [[t, along, left, z, opt]] about heading `deg`.
+export const axis = (deg, keys) => {
+  const r = (deg * Math.PI) / 180, co = Math.cos(r), si = Math.sin(r), to = (a, l) => [+(a * co - l * si).toFixed(3), +(a * si + l * co).toFixed(3)];
+  return keys.map(([t, a, l, ...rest]) => {
+    if (rest.length && typeof rest[rest.length - 1] === "object") {
+      const o = rest.pop();
+      rest.push(o.vel ? { ...o, vel: [...to(o.vel[0], o.vel[1]), ...o.vel.slice(2)] } : o);
+    }
+    return [t, ...to(a, l), ...rest];
+  });
+};

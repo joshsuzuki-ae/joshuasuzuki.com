@@ -63,7 +63,7 @@ function struggle(name, { v = [0, 0], win = 0, feet = {}, side = 0 }) {
   const d = win; // -1 driven back .. 1 driving
   const xa = -0.62 - 0.05 * d, xb = 0.62 - 0.05 * d;
   return {
-    name, kind: "block", builds: ["lineman", "lineman"], dur: DUR, loop: true, fps: 30, v,
+    name, kind: "block", builds: ["lineman", "lineman"], dur: DUR, loop: true, fps: 30, v, soften: false,
     fit: { give: 0.5, tol: -0.1, legs: false }, bind: [[0, 1, 0.02], [0.42, 1, -0.03], [0.82, 1, 0.05], [1.58, 1, -0.03], [2.02, 1, 0.05], [2.4, 1, 0.02]],
     make: (builds) => {
       const slim = (b) => (b === "lineman" ? 0 : 1), sA = slim(builds[0]), sB = slim(builds[1]);

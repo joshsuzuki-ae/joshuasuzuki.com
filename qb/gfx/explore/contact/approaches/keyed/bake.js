@@ -5,7 +5,8 @@
 // at contact, y to his left, z up. Angles in degrees.
 //
 // An actor:
-//   pos    [[t, x, y, z]]               pelvis
+//   pos    [[t, x, y, z]]               pelvis (with rel: x, y from the
+//                                       first man's pelvis)
 //   rot    [[t, yaw, tilt, spin]]       tip forward by `tilt` toward `yaw`,
 //                                       then turn about the spine by `spin`
 //                                       (upright facing = yaw + spin)
@@ -171,7 +172,7 @@ export function bake(def, builds = def.builds, mirror = false) {
       const alt = A.alt || [A.hands[1], A.hands[0]];
       A = { ...A, hands: alt, chest: A.altChest || A.chest, head: A.altHead || A.head };
     }
-    return actor(A, def, builds[m]);
+    const M = actor(A, def, builds[m]); M.P.slot = m; return M;
   });
   const ctx = { def, men, S, sock, ballSide: mirror ? 0 : 1, mirror, frames: [], memo: {} };
   const travel = def.travel ? track(def.travel) : () => [0, 0];
@@ -191,12 +192,29 @@ export function bake(def, builds = def.builds, mirror = false) {
     if (k) { trunks(ctx, ctx.frames[Math.min(n - 1, Math.round(k.t * fps))], k.t); keyAt(ctx, m, i, k); }
   }));
   if (def.fit !== false && !globalThis.KEYED_NOFIT) fit(ctx);
+  TRACK = null;
+  if (def.soften !== false) {
+    TRACK = { rec: [], mem: {} };
+    ctx.frames.forEach((F) => poseFrame(ctx, F));
+    const r = Math.max(1, Math.round(fps * 0.08));
+    let play = TRACK.rec.map((v) => blur(v, r, loop, false).map((x) => norm(x)));
+    // Lift back out whatever the smoothing let under the turf.
+    for (let pass = 0; pass < 2; pass++) {
+      TRACK = { rec: [], mem: {}, prior: play, i: 0 };
+      ctx.frames.forEach((F, i) => { TRACK.i = i; poseFrame(ctx, F); });
+      play = TRACK.rec.map((v) => blur(v, 1, loop, false).map((x) => norm(x)));
+    }
+    TRACK = { play, i: 0 };
+  }
   for (let i = 0; i < n; i++) {
     const F = ctx.frames[i];
+    if (TRACK) TRACK.i = i;
     poseFrame(ctx, F);
     clip.travel[i * 2] = F.tv[0]; clip.travel[i * 2 + 1] = F.tv[1];
     men.forEach((M, m) => store(clip.man[m], i * STRIDE, M.P, F.tv));
   }
+  TRACK = null;
+  if (def.soften !== false) soften(clip);
   clip.start = startOf(clip);
   if (!mirror) return clip;
   const out = mirrorClip(clip);
@@ -218,7 +236,8 @@ function trunks(ctx, F, t) {
     const M = ctx.men[m], p = M.pos(t), hip = M.rot(t), c = M.chest(t), h = M.head(t);
     const chest = qm(hip, relRot(c[0], c[1], c[2]));
     M.face0 = M.face(t)[0] * D2R;
-    M.fig = { pos: add([p[0] * ctx.S, p[1] * ctx.S, p[2] * M.P.k / BUILDS[ctx.def.builds[m]].scale], F.fix[m]), hip, chest, head: qm(chest, relRot(h[0], h[1], h[2])), yaw: M.face0, shrug: M.shrug(t)[0] };
+    const base = m === 1 && M.A.rel ? [ctx.men[0].fig.pos[0] - F.fix[0][0], ctx.men[0].fig.pos[1] - F.fix[0][1], 0] : [0, 0, 0];
+    M.fig = { pos: add(add(base, [p[0] * ctx.S, p[1] * ctx.S, p[2] * (M.P.k / BUILDS[ctx.def.builds[m]].scale)]), F.fix[m]), hip, chest, head: qm(chest, relRot(h[0], h[1], h[2])), yaw: M.face0, shrug: M.shrug(t)[0] };
     setTrunk(M.P, M.fig);
   }
 }
@@ -285,15 +304,13 @@ function legs(ctx, F, t, m) {
     at = add(at, F.limb[m][2 + S.i]);
     const pitch = scalar(K, g, (k) => k.o.pitch || 0) * D2R, turn = scalar(K, g, (k) => k.o.turn || 0) * D2R * S.sg;
     const free = scalar(K, g, (k) => k.o.free ?? (k.s === "G" || k.s === "W" ? 0 : 1));
-    at[2] = Math.max(at[2], lerp(ANKLE + 0.14 * Math.max(0, Math.sin(pitch)) , 0.1, free) * P.k);
+    at[2] = Math.max(at[2], lerp(ANKLE + 0.15 * Math.max(0, Math.sin(pitch)), 0.11, sat(free)) * P.k);
     const kv = vector(K, g, (k) => k.o.p || [1, 0.25, 0]);
-    let pole = norm(qrot(P.q[1], gl(kv[0], kv[1] * S.sg, kv[2])));
-    // Near the turf a knee turns sideways instead of digging in.
-    const lowK = 1 - smooth((P.p[S.leg.a][2] - 0.3) / 0.3);
-    if (lowK > 0 && pole[2] < 0) pole = norm(add(pole, madd(mul(norm([pole[0], pole[1], 0], mul(leftOf(P.q[1]), S.sg)), -pole[2] * lowK), Z, -pole[2] * 0.9 * lowK)));
+    const pole = norm(qrot(P.q[1], gl(kv[0], kv[1] * S.sg, kv[2])));
     const a0 = K[g.i], b0 = K[g.j], planted = a0.s === "W" && (g.i === g.j || same(a0, b0)) && free < 0.5;
     (F.L[m] = F.L[m] || [])[S.i] = { at, pole, planted };
-    const sw = F.swing[m][2 + S.i], bendTo = sw ? qrot(qa(norm(sub(at, P.p[S.leg.a])), sw), pole) : pole;
+    const sw = F.swing[m][2 + S.i];
+    const bendTo = settleMid(P, S.leg, at, sw ? qrot(qa(norm(sub(at, P.p[S.leg.a])), sw), pole) : pole, limbR(P, 3) * 0.9, mul(leftOf(P.q[1]), S.sg));
     solveLimb(P, S.leg, at, bendTo, 0.03);
     const shinQ = P.q[S.leg.b];
     const loose = qm(qm(shinQ, qa(X, pitch + 0.35 * free)), qa(Y, turn));
@@ -315,10 +332,8 @@ function arms(ctx, F, t, m) {
     if (sw && g.i !== g.j) at = madd(at, local(S, sw), P.k * (0.5 - 0.5 * Math.cos(2 * Math.PI * g.u)));
     at = add(at, F.limb[m][S.i]);
     const hold = scalar(K, g, (k) => (ATTACHED.has(k.s) ? 1 : 0));
-    if (at[2] < 0.07) at = [at[0], at[1], 0.07];
-    let pole = norm(local(S, vector(K, g, (k) => k.o.p || [-0.3, 0.7, -1])));
-    const lowE = 1 - smooth((P.at(S.clav, BONES[S.arm.a].at)[2] - 0.25) / 0.25);
-    if (lowE > 0 && pole[2] < 0) pole = norm(madd(pole, Z, -pole[2] * 0.85 * lowE));
+    at = [at[0], at[1], floorSoft(at[2], (K[g.i].s === "B" ? 0.12 : 0.08) * P.k)];
+    const pole = norm(local(S, vector(K, g, (k) => k.o.p || [-0.3, 0.7, -1])));
     const curl = scalar(K, g, (k) => k.o.c ?? (k.s === "B" ? 0.15 : ATTACHED.has(k.s) ? 0.45 : 0.4));
     const root = P.at(S.clav, BONES[S.arm.a].at);
     const A = K[g.i], Bk = K[g.j], u = smooth(g.u), ball = A.s === "B";
@@ -328,6 +343,7 @@ function arms(ctx, F, t, m) {
     // Never fold the wrist into the shoulder.
     const dv = sub(wrist, root), dl = len(dv), min = 0.2 * P.k;
     if (!ball && dl < min) wrist = madd(root, norm(add(dv, mul(local(S, [1, 0.5, -0.5]), (min - dl) * 2))), min);
+    if (wrist[2] < 0.07) wrist = [wrist[0], wrist[1], 0.07];
     const orient = (k, fore) => {
       const e = ev(k);
       if (ball) return ballHand(ctx, S, local, k);
@@ -345,13 +361,50 @@ function arms(ctx, F, t, m) {
   for (const S of SIDES) { poseArm(P, S, H[S.i], F.swing[m][S.i]); P.curl[S.i] = H[S.i].curl; }
   return H;
 }
+const limbR = (P, i) => SHAPES[P.build][5 + i].r * P.k;
+// Holds a height above the turf, rounding off the approach.
+// (for ankles the limit stays hard so planted feet sit exactly).
+function floorSoft(z, lo, e = 0.05) { const d = z - lo; return d >= e ? z : d <= -e ? lo : lo + ((d + e) * (d + e)) / (4 * e); }
+// Final pass: each limb's bend direction is recorded over the whole clip,
+// smoothed there, and played back.
+let TRACK = null;
+function settleMid(P, L, at, pole, lo, out) {
+  if (TRACK && TRACK.prior) pole = qrot(P.q[BONES[L.a].parent], TRACK.prior[P.slot * 4 + (L === SIDES[0].leg ? 2 : L === SIDES[1].leg ? 3 : L === SIDES[0].arm ? 0 : 1)][TRACK.i]);
+  const p = clearMid(P, L, at, pole, lo, out);
+  if (!TRACK) return p;
+  const par = P.q[BONES[L.a].parent], ax = norm(sub(at, P.p[L.a])), id = P.slot * 4 + (L === SIDES[0].leg ? 2 : L === SIDES[1].leg ? 3 : L === SIDES[0].arm ? 0 : 1);
+  if (TRACK.rec) { (TRACK.rec[id] = TRACK.rec[id] || []).push(qrot(qi(par), norm(reject(p, ax), out))); return p; }
+  return qrot(par, TRACK.play[id][TRACK.i]);
+}
+// Bends a knee or elbow around its reach until it clears the turf.
+function clearMid(P, L, at, pole, lo, out) {
+  solveLimb(P, L, at, pole, 0.03);
+  if (P.p[L.b][2] >= lo) return pole;
+  const root = P.p[L.a], ax = norm(sub(P.p[L.c], root)), mid = madd(root, ax, dot(sub(P.p[L.b], root), ax));
+  const r = sub(P.p[L.b], mid), hr = len(r), up = reject(Z, ax), ul = len(up);
+  if (hr < 1e-4 || ul < 0.05) return pole;
+  const U = mul(up, 1 / ul), V = cross(ax, U), bn = mul(r, 1 / hr);
+  const want = clamp((lo - mid[2]) / (hr * ul), -1, 0.8), cu = dot(bn, U);
+  if (cu >= want) return pole;
+  let cv = dot(bn, V) + 0.4 * dot(out, V);
+  if (TRACK && TRACK.rec) { const prev = TRACK.mem[L.a + P.slot * 32]; if (prev && P.p[L.b][2] < lo - 0.02) cv += 1.2 * dot(qrot(P.q[BONES[L.a].parent], prev), V); }
+  const res = madd(mul(U, want), V, (cv >= 0 ? 1 : -1) * Math.sqrt(1 - want * want));
+  if (TRACK && TRACK.rec) TRACK.mem[L.a + P.slot * 32] = qrot(qi(P.q[BONES[L.a].parent]), res);
+  return res;
+}
 function poseArm(P, S, h, sw) {
-  const pole = sw ? qrot(qa(norm(sub(h.at, P.p[S.arm.a])), sw), h.pole) : h.pole;
+  const pole = settleMid(P, S.arm, h.at, sw ? qrot(qa(norm(sub(h.at, P.p[S.arm.a])), sw), h.pole) : h.pole, limbR(P, 0) * 0.8, mul(leftOf(P.q[4]), S.sg));
   solveLimb(P, S.arm, h.at, pole, 0.04);
   const fore = norm(sub(P.p[S.hand], P.p[S.arm.b]));
   let q = h.orient(fore);
   const fd = qrot(q, S.handDir), bend = Math.acos(clamp(dot(fd, fore), -1, 1));
   if (bend > h.limit) q = slerp(q, qm(qbetween(fd, fore), q), 1 - h.limit / bend);
+  // Keep the fingertips out of the turf.
+  const tip = P.p[S.hand][2] + qrot(q, S.handDir)[2] * 0.16 * P.k;
+  if (tip < 0.035) {
+    const f0 = qrot(q, S.handDir), z = clamp((0.035 - P.p[S.hand][2]) / (0.16 * P.k), -1, 0.9), fl = norm([f0[0], f0[1], 0], norm([fore[0], fore[1], 0], X)), k = Math.sqrt(1 - z * z);
+    q = qm(qbetween(f0, [fl[0] * k, fl[1] * k, z]), q);
+  }
   P.q[S.hand] = q;
   // Share wrist twist with the forearm, smoothly.
   const rel = qm(qi(P.q[S.arm.b]), q), L = S.arm.L, pr = dot(rel, L);
@@ -474,7 +527,7 @@ function fit(ctx) {
         let end = h.at.slice();
         const measure = (ang) => {
           const ax = norm(sub(end, root));
-          solveLimb(P, L, end, ang ? qrot(qa(ax, ang), h.pole) : h.pole, soft);
+          solveLimb(P, L, end, clearMid(P, L, end, ang ? qrot(qa(ax, ang), h.pole) : h.pole, limbR(P, leg ? 3 : 0) * (leg ? 0.9 : 0.75), mul(leftOf(P.q[leg ? 1 : 4]), S.sg)), soft);
           let cost = 0, push = [0, 0, 0];
           limbCaps(P, S, leg).forEach((me, j) => {
             for (const c of others) {
@@ -485,8 +538,8 @@ function fit(ctx) {
               const gain = j ? 0.5 + 0.6 * v.s : 0.8 + v.s;
               push = madd(push, v.n, d * share(c) * gain * 0.7);
             }
-            const fl = me.r * 0.9 - Math.min(me.a[2], me.b[2]);
-            if (fl > 0) { cost += fl * fl * 800; push[2] += fl * (j ? 0.8 : 1.2); }
+            const fl = me.r * 0.85 - Math.min(me.a[2], me.b[2]);
+            if (fl > 0) { cost += fl * fl * 800; push[2] += fl * (j ? 0.8 : 1.5); }
           });
           const tot = base + ang, cont = ang - prevSw[m][l];
           return { cost: cost + (leg ? 0.5 : 0.15) * tot * tot + 0.5 * cont * cont, push };
@@ -502,9 +555,9 @@ function fit(ctx) {
           }
         }
         prevSw[m][l] = best; swing[i][m][l] = best;
-        if (!h.ball) {
+        {
           let acc = [0, 0, 0];
-          const cap = leg ? 0.22 : h.hold > 0.5 ? 0.08 : 0.16;
+          const cap = leg ? 0.22 : h.ball ? 0.07 : h.hold > 0.5 ? 0.08 : 0.16;
           for (let it = 0; it < 3; it++) {
             acc = add(acc, (it ? measure(best) : bm).push);
             if (len(acc) > cap) acc = mul(acc, cap / len(acc));
@@ -519,6 +572,23 @@ function fit(ctx) {
     for (let m = 0; m < 2; m++) {
       for (let l = 0; l < 4; l++) blur(pushL.map((p) => p[m][l]), r, loop, round < 2).forEach((v, i) => (frames[i].limb[m][l] = add(frames[i].limb[m][l], v)));
       blur(swing.map((s) => s[m]), r + 1, loop, round === 0).forEach((v, i) => { frames[i].swing[m] = frames[i].swing[m].map((x, l) => x + v[l]); });
+    }
+  }
+}
+
+// Takes the edge off single-frame kinks left by the fitting.
+function soften(c) {
+  for (const D of c.man) {
+    const src = D.slice(), n = c.n, idx = (i) => (c.loop ? (i + n) % n : clamp(i, 0, n - 1)) * STRIDE;
+    for (let i = 0; i < n; i++) {
+      if (!c.loop && (i === 0 || i === n - 1)) continue;
+      const o = i * STRIDE, a = idx(i - 1), b = idx(i + 1);
+      for (let k = 0; k < 3; k++) D[o + k] = 0.2 * src[a + k] + 0.6 * src[o + k] + 0.2 * src[b + k];
+      for (let k = HEAD + 4; k < STRIDE; k += 4) {
+        const sg = (j) => (src[j] * src[o + k] + src[j + 1] * src[o + k + 1] + src[j + 2] * src[o + k + 2] + src[j + 3] * src[o + k + 3] < 0 ? -0.22 : 0.22);
+        const sa = sg(a + k), sb = sg(b + k);
+        D.set(qn([0, 1, 2, 3].map((d) => sa * src[a + k + d] + 0.56 * src[o + k + d] + sb * src[b + k + d])), o + k);
+      }
     }
   }
 }
