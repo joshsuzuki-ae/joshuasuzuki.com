@@ -1,6 +1,7 @@
 // Sacks of a quarterback standing in the pocket. Each clip starts at
 // contact with the quarterback at the origin facing +x.
 import { g, h, c, surf, hold, cover, axis } from "./kit.js";
+import { MORE_SACKS } from "./sack-variants.js";
 
 const OPEN = { p: [-0.2, 1, -0.7], c: 0.2 };
 const WRAP = { p: [0, 1, -0.6], c: 0.6 };
@@ -12,7 +13,7 @@ const tuckIn = (t, f = 0.3, o = 0.1, u = 0.16, ax = [0.25, -0.45, 0.85], opt) =>
 // Front sack. The quarterback sees it coming and hunches over the ball;
 // the rusher hits high, lifts him off his heels and buries him on his back.
 const sackFront = {
-  name: "sack-front", kind: "sack", builds: ["quarterback", "lineman"], ball: "hold",
+  name: "sack-front", family: "sack-front", kind: "sack", builds: ["quarterback", "lineman"], ball: "hold",
   dur: 1.9, from: 14, align: 0.7, momentum: 3.8, close: 6.5, warp: 0.26, reach: 0.75,
   travel: [[0, 0, 0, { vel: [-0.5, 0] }], [0.2, -0.3, 0], [0.5, -0.68, 0.04], [0.9, -1.0, 0.1], [1.4, -1.1, 0.12]],
   bind: [[0, 0, 0.02], [0.1, 1, 0], [0.8, 1, 0.01], [1.3, 0.5, 0.02], [1.9, 0.3, 0.02]],
@@ -247,4 +248,4 @@ const sackBlind = {
   ],
 };
 
-export const SACKS = [sackFront, sackSide, sackBlind];
+export const SACKS = [sackFront, ...MORE_SACKS, sackSide, sackBlind];
