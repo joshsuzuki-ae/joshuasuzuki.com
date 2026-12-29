@@ -67,7 +67,8 @@ const t1 = new Float64Array(4), t2 = new Float64Array(4), foot = new Float64Arra
 // Two-bone IK that moves the ankle of `leg` to (tx, ty, tz), keeps the
 // bend plane of the animated pose (turning it by `twist` radians about Y)
 // and keeps the foot's orientation `fq` (defaults to the current one).
-export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null) {
+// With `bend` [x, y, z, w] the knee bends toward that rig-space point by w.
+export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, bend = null) {
   const { th, ca, ft, ba, l1, l2 } = leg, gp = fk.gp, gq = fk.gq;
   const hx = gp[th * 3], hy = gp[th * 3 + 1], hz = gp[th * 3 + 2];
   const kx = gp[ca * 3], ky = gp[ca * 3 + 1], kz = gp[ca * 3 + 2];
@@ -107,6 +108,18 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null) {
   qx -= nx * d; qy -= ny * d; qz -= nz * d;
   l = Math.hypot(qx, qy, qz) || 1;
   qx /= l; qy /= l; qz /= l;
+  if (bend && bend[3] > 0) {
+    let bx = bend[0] - hx, by = bend[1] - hy, bz = bend[2] - hz;
+    d = bx * nx + by * ny + bz * nz;
+    bx -= nx * d; by -= ny * d; bz -= nz * d;
+    l = Math.hypot(bx, by, bz);
+    if (l > 1e-3) {
+      const w = bend[3] * Math.min(1, l / 0.08);
+      bx = qx + (bx / l - qx) * w; by = qy + (by / l - qy) * w; bz = qz + (bz / l - qz) * w;
+      l = Math.hypot(bx, by, bz);
+      if (l > 1e-3) { qx = bx / l; qy = by / l; qz = bz / l; }
+    }
+  }
   const along = (l1 * l1 - l2 * l2 + nd * nd) / (2 * nd), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   const mx = hx + nx * along + qx * out, my = hy + ny * along + qy * out, mz = hz + nz * along + qz * out;
   const ex = hx + nx * nd, ey = hy + ny * nd, ez = hz + nz * nd;

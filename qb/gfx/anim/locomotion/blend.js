@@ -13,6 +13,7 @@ const phDist = (p, q) => Math.abs(ph01(p - q + 0.5) - 0.5);
 
 function sectorFor(rel, v, cur) {
   const r = Math.abs(rel), side = rel > 0 ? 1 : 2;
+  if (v > 6.2) return 0; // nobody pedals this fast: the body is coming round
   if (v > 5 && r < 2.2) return 0; // too fast to shuffle: open the hips and run
   if (cur === 0 && r < (v > 4.5 ? 2.4 : 1.05)) return 0;
   if (cur === 3 && r > 2.05) return 3;
@@ -94,6 +95,20 @@ export function createBlend(a) {
     recent.fill(0); recentAt = 0; recentT = 0; frame = 0;
   }
   const relOf = () => Math.atan2(a.lvx, a.lvz);
+  // The gait to play: the way the steering chose, taken up once the body
+  // has come far enough round for it.
+  function sectorNow(rel, v, cur) {
+    const S = a.steer;
+    if (!S.live || S.way < 0 || S.given) return sectorFor(rel, v, cur);
+    const off = Math.abs(wrap(rel - SECTORS[S.way]));
+    if (S.way === 0) {
+      if (cur === 0 || off < 1.75 || v > 6.5) return 0;
+      if (cur < 0) return off < 2.3 || v > 4 ? 0 : sectorFor(rel, v, cur);
+      return cur;
+    }
+    if (cur === S.way || off < 1.2) return S.way;
+    return cur < 0 ? sectorFor(rel, v, cur) : cur;
+  }
   const pick = (lad, v) => { let i = 0; while (i < lad.length - 2 && v > lad[i + 1].speed) i++; return i; };
   const mixOf = (x, y, v) => (x === y ? 0 : clamp((v - x.speed) / (y.speed - x.speed), 0, 1));
 
@@ -157,11 +172,54 @@ export function createBlend(a) {
   }
   function enter(mode, half) { st.mode = mode; st.age = 0; st.cut = half; st.wait = 0; st.go = 0; }
   function toIdle(idle, half) { st.idle = idle; enter("idle", half); }
-  function toLoco(half, ph = st.phase, sector = sectorFor(relOf(), a.speed, -1)) {
+  // The phase of the cycle just entered whose legs lie nearest where the
+  // legs are now and move the same way. `keep` biases toward `ph`.
+  const now = new Float64Array(8), then = new Float64Array(8);
+  function feetOf(pose, out, turn) {
+    const g = forwardLegs(L.rig, pose, probe.fk).gp, c = Math.cos(turn), s = Math.sin(turn);
+    for (let i = 0; i < 2; i++) {
+      const b = (14 + i * 10) * 3, x = g[b] - g[3], z = g[b + 2] - g[5];
+      out[i * 4] = x * c + z * s; out[i * 4 + 1] = g[b + 1]; out[i * 4 + 2] = -x * s + z * c; out[i * 4 + 3] = pose.c[i];
+    }
+    return out;
+  }
+  function noteFeet() {
+    const B = a.body;
+    if (!B.feet[0].seen) return false;
+    feetOf(B.pose, now, 0);
+    for (let i = 0; i < 2; i++) {
+      const F = B.feet[i];
+      now[i * 4 + 3] = F.on ? 1 : 0;
+      // Where the foot was heading, relative to the body, a twelfth of a second on.
+      then[i * 4] = now[i * 4] + (F.vx - a.lvx) * 0.08; then[i * 4 + 2] = now[i * 4 + 2] + (F.vz - a.lvz) * 0.08;
+    }
+    return true;
+  }
+  const got = new Float64Array(8);
+  function matchPhase(ph, keep) {
+    if (!noteFeet()) return ph;
+    const lim = st.sector === 0 ? 1 : 0.6, turn = clamp(wrap(relOf() - SECTORS[st.sector]), -lim, lim);
+    let best = ph, be = 1e9;
+    const N = 20;
+    for (let i = 0; i < N; i++) {
+      const q = ph01(ph + i / N);
+      st.phase = q; feetOf(gaitNow(probe.pose, 0), got, turn);
+      let e = keep * phDist(q, ph);
+      for (let k = 0; k < 8; k += 4) e += (got[k] - now[k]) ** 2 + 1.5 * (got[k + 1] - now[k + 1]) ** 2 + (got[k + 2] - now[k + 2]) ** 2 + 0.08 * Math.abs(got[k + 3] - now[k + 3]);
+      if (e >= be) continue;
+      feetOf(gaitNow(probe.pose, -0.08), got, turn);
+      for (let k = 0; k < 8; k += 4) e += 0.5 * ((got[k] - then[k]) ** 2 + (got[k + 2] - then[k + 2]) ** 2);
+      if (e < be) { be = e; best = q; }
+    }
+    return best;
+  }
+  function toLoco(half, ph = st.phase, sector = sectorNow(relOf(), a.speed, -1), fit = 0.3) {
     st.sector = sector; st.kick = sector === 3 && !!(a.flags & 1); st.phase = ph01(ph); sp.x = ease.x = a.speed; sp.v = ease.v = 0;
     // Leave a start still driving.
     if (st.mode === "start" && st.c.full && drive.length) st.drive = 0.85 * smooth(3, 7.5, a.along);
-    loco(0); enter("loco", half);
+    loco(0);
+    if (half && fit >= 0 && a.started) st.phase = matchPhase(st.phase, fit);
+    enter("loco", half);
   }
   function shot(mode, c, t, end, rate, half = 0.1) { st.guided = false; st.free = 1e9; st.c = c; st.t = t; st.end = Math.min(end, c.dur - 0.02); st.rate = rate; st.mix = mode === "cut" && !c.full ? 0.55 + 0.25 * smooth(4.5, 8, a.speed) : 0; enter(mode, half); }
   function timeAtSpeed(c, v, from, to) {
@@ -186,6 +244,7 @@ export function createBlend(a) {
 
   function tryShot(v) {
     foresee(0.4);
+    if (a.steer.live && !a.steer.given && (st.sector !== 0 || a.steer.flip || Math.abs(relOf()) > 1.2)) return false;
     if (st.sector !== 0) {
       if (st.sinceBack > 0.5 || v < 1.5) return false;
       // How far the hips will have opened toward the direction of travel.
@@ -319,7 +378,7 @@ export function createBlend(a) {
       const c = pickStart(st.idle, back);
       if (c.full) shot("start", c, c.from ? (v > 0.5 ? timeAtSpeed(c, v, c.mid, c.mid + 0.25) : c.mid) : timeAtSpeed(c, v, 0, c.mid + 0.15), c.dur - 0.08, 1, c.from === st.idle.name ? 0.07 : 0.1);
       else shot("start", c, timeAtSpeed(c, v, 0, c.mid + 0.15), c.dur * 0.85, 1.1, 0.09);
-    } else toLoco(0.13, back ? 0.3 : 0.8);
+    } else toLoco(0.13, back ? 0.3 : 0.8, undefined, 0.1);
   }
 
   function update(dt) {
@@ -339,9 +398,9 @@ export function createBlend(a) {
       // A start may run into a known break, and a braking player may still cut.
       foresee(0.4); st.phase = phaseAt(L, st.c, st.t); sp.x = ease.x = v; sp.v = ease.v = 0; tryCut(v);
     } else if (st.mode === "loco" && !(on && st.cool <= 0 && st.age > 0.15 && tryShot(v))) {
-      const sec = v > 0.6 ? sectorFor(rel, v, st.sector) : st.sector;
+      const sec = v > 0.6 ? sectorNow(rel, v, st.sector) : st.sector;
       if (v < 0.3) toIdle(idle, 0.16);
-      else if (st.age > 0.2 && (sec !== st.sector || st.kick !== (sec === 3 && !!(a.flags & 1)))) toLoco(0.13, st.phase, sec);
+      else if (st.age > (a.steer.flip ? 0.1 : 0.2) && (sec !== st.sector || st.kick !== (sec === 3 && !!(a.flags & 1)))) toLoco(0.13, st.phase, sec, 0.02);
     }
     st.sinceBack = st.mode === "loco" && st.sector === 3 ? 0 : st.sinceBack + dt;
 
@@ -380,7 +439,7 @@ export function createBlend(a) {
       if ((leave || st.t >= st.end) && st.age > 0) {
         st.cool = st.mode === "cut" ? 0.5 : 0.25;
         if (v < 0.8 && a.along < 1) toIdle(idle, 0.18);
-        else toLoco(0.12, st.mix > 0.4 ? st.phase : phaseAt(L, c, st.t), st.mode === "turn" && Math.abs(rel) < 2.2 ? 0 : undefined);
+        else toLoco(0.12, st.mix > 0.4 ? st.phase : phaseAt(L, c, st.t), st.mode === "turn" && Math.abs(rel) < 2.2 ? 0 : undefined, c.clock ? -1 : 0.3);
       } else {
         if (st.mix > 0.5) {
           cv = st.nominal; cx = 0; cz = 1; ctl.warp = clamp(rel, -0.5, 0.5);
@@ -396,9 +455,17 @@ export function createBlend(a) {
     } else if (st.mode === "loco") loco(step);
 
     if (st.mode === "loco") {
-      const d = SECTORS[st.sector], lim = st.sector === 0 ? 1 : 0.6;
+      const S = a.steer, steered = S.live && !S.given && S.way >= 0;
+      const d = SECTORS[st.sector], lim = st.sector === 0 ? (steered ? 0.8 : 1) : steered ? 0.7 : 0.6;
       cx = Math.sin(d); cz = Math.cos(d); cv = st.nominal;
-      ctl.warp = clamp(wrap(rel - d), -lim, lim) * smooth(0.4, 1.2, v);
+      let off = wrap(rel - d);
+      if (steered && S.flip) {
+        // Through a hip flip the hips go round with the body: the old gait
+        // lets go of its line and the new one reaches only a little ahead.
+        if (off * S.flip < 0 && Math.abs(off) > 2) off += S.flip * 2 * Math.PI;
+        off = st.sector === 0 ? clamp(off, -0.5, 0.5) : 0;
+      }
+      ctl.warp = clamp(off, -lim, lim) * smooth(0.4, 1.2, v);
       ctl.keepChest = st.sector === 0 ? 0.5 : 0.85;
       ctl.lean = 1 - 0.6 * st.drive * (st.sector === 0 ? 1 : 0);
     }
@@ -414,7 +481,7 @@ export function createBlend(a) {
       a.raw.fall = st.mode === "cut" && st.c.full ? 2.2 : 1;
       evalNow(a.before, dt); cutTo(a, st.cut); a.switches++;
     }
-    a.state = st.mode === "loco" ? NAMES[st.sector] : st.mode;
+    a.state = st.mode === "loco" ? (a.steer.live && a.steer.flipT < 0.45 && a.steer.way === 0 ? "turn" : NAMES[st.sector]) : st.mode;
     a.clip = st.mode === "loco" ? (w > 0.5 ? c1 : c0).name : st.mode === "idle" ? st.idle.name : st.c.name;
   }
   // Enters the cycle at the phase whose legs are nearest `key`: left knee,

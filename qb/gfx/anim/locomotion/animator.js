@@ -5,6 +5,7 @@ import { NB, UPPER, makePose } from "./rig.js";
 import { sample } from "./library.js";
 import { createInertia, transition, applyInertia, createPost, postProcess, copyPose } from "./post.js";
 import { createBlend } from "./blend.js";
+import { createSteer, resetSteer, steer } from "./steer.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
@@ -21,7 +22,8 @@ export const idleFor = (flags) => (flags & FLAG.POCKET ? "qb_set" : flags & FLAG
 // opts.seed desynchronizes players.
 // update() takes { x, y, vx, vy, face, flags } and optionally
 // ahead(t, out) to fill a known future [x, y, face], and
-// route { out, turn, ahead }, a break coming up (route.js), and
+// route { out, turn, ahead }, a break coming up (route.js),
+// steer (steer.js) to choose the body's heading from what he watches, and
 // action { clip, t, w } for a throw or catch laid over the upper body.
 export function createAnimator(lib, opts = {}) {
   const opt = { mode: "blend", scale: 1, seed: 1, ...DEFAULTS, ...opts };
@@ -32,6 +34,7 @@ export function createAnimator(lib, opts = {}) {
     vx: 0, vy: 0, speed: 0, lvx: 0, lvz: 0, ax: 0, ay: 0, accX: 0, accZ: 0, time: (opt.seed * 0.618) % 1 * 3,
     face: { x: 0, v: 0 }, faceGoal: 0, flags: 0, turnRate: 0, jump: 0, state: "idle", clip: "",
     plantT: 9, layerW: [0, 0, 0], started: false, ahead: null, diceSeq: opt.seed * 2654435761 >>> 0,
+    steer: createSteer(), prior: makePose(), dx: 0, dy: 0,
     pvx: 0, pvy: 0, pdir: 0, goalRate: 0, along: 0, surge: 0, raw0: 0, burst: false, switches: 0,
   };
   const sel = createBlend(a);
@@ -72,7 +75,9 @@ function update(a, inp, dt) {
   a.ahead = inp.ahead || null; a.route = a.opt.route === false ? null : inp.route || null; a.flags = inp.flags || 0;
   if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
+  const S = inp.steer && inp.steer.on && !(a.flags & 24) ? inp.steer : null;
   if (!a.started) {
+    resetSteer(a.steer);
     a.x = inp.x; a.y = inp.y; a.vx = a.pvx = vxIn; a.vy = a.pvy = vyIn; a.ax = a.ay = 0; a.turnRate = a.goalRate = 0;
     a.face.x = a.faceGoal = inp.face; a.face.v = 0; a.plantT = 9;
     a.inertia = createInertia(); a.body = createPost(a.lib.rig); a.sel.reset(); a.layerW.fill(0);
@@ -89,18 +94,23 @@ function update(a, inp, dt) {
     const dir = Math.atan2(a.vy, a.vx), sp0 = Math.hypot(a.vx, a.vy);
     a.turnRate += ((sp0 > 1.5 ? clamp(wrap(dir - a.pdir) / dt, -8, 8) : 0) - a.turnRate) * damp(0.06, dt);
     a.pdir = dir;
-    a.goalRate += (clamp(wrap(inp.face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
+    if (!S) a.goalRate += (clamp(wrap(inp.face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
   }
   // Acceleration straight from the input, quicker to read than `along`.
   const raw0 = Math.hypot(vxIn, vyIn);
   a.surge = a.started && dt > 0 ? a.surge + (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt) : 0; a.raw0 = raw0;
   a.pvx = a.vx; a.pvy = a.vy;
-  a.x = inp.x; a.y = inp.y; a.faceGoal = inp.face; a.time += dt;
+  a.dx = inp.x - a.x; a.dy = inp.y - a.y;
+  a.x = inp.x; a.y = inp.y; if (!S) a.faceGoal = inp.face; a.time += dt;
   a.speed = Math.hypot(a.vx, a.vy) / a.scale;
 
   // Facing: a rate-limited spring, quicker at speed.
   const prevH = a.face.x;
-  if (dt > 0) {
+  if (S) {
+    if (!a.steer.live) resetSteer(a.steer);
+    a.faceGoal = steer(a, S, inp.face, dt, !a.started);
+  } else if (a.steer.live) resetSteer(a.steer);
+  if (!S && dt > 0) {
     const half = a.speed > 3 ? 0.05 : 0.08, max = 11;
     // Lead the goal by the spring's own lag so a steady turn is tracked.
     const err = wrap(a.faceGoal + a.goalRate * half * 0.9 - prevH);
@@ -129,7 +139,7 @@ function update(a, inp, dt) {
   a.sel.update(dt);
 
   let src = a.raw;
-  if (a.opt.inertia) { if (a.jump) transition(a.inertia, a.raw, a.before, dt, a.jump); src = applyInertia(a.inertia, a.raw, dt); }
+  if (a.opt.inertia) { if (a.jump) { copyPose(a.prior, a.before); transition(a.inertia, a.raw, a.before, dt, a.jump); } src = applyInertia(a.inertia, a.raw, dt); }
 
   // Upper-body layers.
   const f = a.flags;

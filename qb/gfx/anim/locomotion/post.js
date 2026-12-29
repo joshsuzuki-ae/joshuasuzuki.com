@@ -1,6 +1,7 @@
 // The layers every selector shares: inertialization, orientation and stride
 // warping, lean and foot locking.
 import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spring } from "./math.js";
+import { createFollow, follow, settleFollow } from "./steady.js";
 import { makePose, makeFK, forward, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
@@ -74,9 +75,10 @@ export function createPost(rig) {
   return {
     rig, fk: makeFK(), pose: makePose(),
     sdx: S(), sdz: S(), keep: S(0.8), warp: S(), tiltX: S(), tiltZ: S(), sink: S(), splay: S(),
-    drop: S(), fk2: makeFK(), age: 9,
+    drop: S(), fk2: makeFK(), age: 9, ease: 0,
     feet: [0, 1].map(() => ({ on: false, grip: false, wx: 0, wy: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0,
-      step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0 })),
+      step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0,
+      ankle: createFollow(), knee: createFollow() })),
   };
 }
 
@@ -84,7 +86,7 @@ export function createPost(rig) {
 export const toWorldX = (a, x, z) => a.x + (z * a.cos - x * a.sin) * a.scale;
 export const toWorldY = (a, x, z) => a.y + (z * a.sin + x * a.cos) * a.scale;
 
-const tg = new Float64Array(6), fqs = [new Float64Array(4), new Float64Array(4)], R = new Float64Array(4);
+const tg = new Float64Array(6), fqs = [new Float64Array(4), new Float64Array(4)], R = new Float64Array(4), was = new Float64Array(12), aim = new Float64Array(4), keepQ = new Float64Array(12);
 
 // a: the animator. its `ctl` holds what the selector asks of these layers.
 export function postProcess(body, a, src, dt, opt) {
@@ -102,9 +104,22 @@ export function postProcess(body, a, src, dt, opt) {
     tg[s * 3] = SF[o * 3]; tg[s * 3 + 1] = SF[o * 3 + 1]; tg[s * 3 + 2] = SF[o * 3 + 2];
     for (let m = 0; m < 4; m++) fqs[s][m] = gq[o * 4 + m];
   }
+  if (jumped && dt > 0 && a.prior) {
+    // How the new clip moved each knee and ankle over the last step.
+    for (let s = 0; s < 2; s++) for (let j = 0; j < 2; j++) for (let m = 0; m < 3; m++) was[s * 6 + j * 3 + m] = SF[(rig.legs[s].ca + j) * 3 + m];
+    const B = forwardLegs(rig, a.prior, body.fk2).gp;
+    for (let s = 0; s < 2; s++) for (let j = 0; j < 2; j++) for (let m = 0; m < 3; m++) was[s * 6 + j * 3 + m] = (was[s * 6 + j * 3 + m] - B[(rig.legs[s].ca + j) * 3 + m]) / dt;
+  }
 
   // Orientation warp: hips and legs turn toward travel, chest stays.
-  const warp = spring(body.warp, opt.warp ? a.ctl.warp : 0, 0.09, dt);
+  let warp = opt.warp ? a.ctl.warp : 0;
+  if (a.steer && a.steer.live && !a.steer.given) {
+    // Hips turn no faster in all than a body can: the warp gives way to the turn.
+    const w0 = body.warp.x, most = (a.steer.flipT < 0.7 ? 12 : 14) * dt, turn = a.face.v * dt;
+    warp = spring(body.warp, warp, 0.09, dt);
+    const dw = clamp(warp - w0, Math.min(0, -most - turn), Math.max(0, most - turn));
+    if (dw !== warp - w0) { warp = body.warp.x = w0 + dw; body.warp.v = dw / dt; }
+  } else warp = spring(body.warp, warp, 0.09, dt);
   const sx = spring(body.sdx, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
   const sz = spring(body.sdz, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
   const stride = 1 + sx + sz, keep = spring(body.keep, a.ctl.keepChest, 0.1, dt);
@@ -252,9 +267,68 @@ export function postProcess(body, a, src, dt, opt) {
   }
   P.p[1] -= spring(body.drop, clamp(need, 0, 0.14), need > body.drop.x ? 0.04 : 0.1, dt);
   forwardLegs(rig, P, fk);
-  for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s], true);
+  if (opt.lock && opt.steady !== false) steadyLegs(body, a, P, fk, dt, jumped && dt > 0 && !!a.prior, c, s_);
+  else for (let s = 0; s < 2; s++) solveLeg(rig, P, fk, rig.legs[s], tg[s * 3], tg[s * 3 + 1], tg[s * 3 + 2], 0, fqs[s]);
   forward(rig, P, fk);
   return P;
+}
+// Acceleration knees and ankles may take while a change is under way, and
+// otherwise, in rig units a second squared. 400 is about 10 cm a 1/60 s step.
+const EASE = 300, CALM = 450, EASE_FOR = 0.45;
+function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
+  const rig = body.rig, gp = fk.gp, sc = a.scale, co = a.cos, si = a.sin, ox = a.x / sc, oy = a.y / sc;
+  const bx = dt > 0 ? a.dx / sc / dt : 0, by = dt > 0 ? a.dy / sc / dt : 0;
+  let busy = body.age < EASE_FOR;
+  for (let s = 0; s < 2; s++) {
+    const F = body.feet[s];
+    const off = Math.hypot(F.o[0], F.o[2]);
+    if (F.step >= 0 || off > (F.since < 0.15 ? 0.1 : 0.18)) busy = true;
+  }
+  if (Math.abs(a.face.v) > 5) busy = true;
+  body.ease = busy ? 1 : Math.max(0, body.ease - dt * 4);
+  // Steady running keeps its own snap, all but the harshest.
+  const calm = CALM + 150 * smooth(5, 7, a.speed);
+  const acc = (calm + (EASE - calm) * body.ease) / Math.max(1, sc);
+  for (let s = 0; s < 2; s++) {
+    const L = rig.legs[s], F = body.feet[s], A = F.ankle, K = F.knee, o = s * 3, w = s * 6;
+    let x = tg[o], y = tg[o + 1], z = tg[o + 2];
+    // Bring the target within reach first, so the follower sees where the ankle can go.
+    const h = L.th * 3, far = Math.hypot(x - gp[h], y - gp[h + 1], z - gp[h + 2]), most = L.reach * (0.995 - 0.005 * body.ease);
+    if (far > most) { const k = most / far; x = gp[h] + (x - gp[h]) * k; y = gp[h + 1] + (y - gp[h + 1]) * k; z = gp[h + 2] + (z - gp[h + 2]) * k; }
+    let gx = 0, gy = 0, gz = 0;
+    if (jumped) {
+      const vx = was[w + 3] * c + was[w + 5] * s_, vz = -was[w + 3] * s_ + was[w + 5] * c;
+      if (!F.on) { gx = bx + vz * co - vx * si; gy = by + vz * si + vx * co; gz = was[w + 4]; }
+    }
+    // A foot set down in a steady stride stops dead, as it should. One set
+    // down at a run through a change is held firmer than a swinging one.
+    const lim = !F.on || F.grip ? acc : body.ease <= 0 && !A.off ? 0 : acc * (1 + 0.4 * smooth(4, 7, a.speed));
+    if (follow(A, ox + z * co - x * si, oy + z * si + x * co, y, lim, dt, !jumped, gx, gy, gz)) {
+      const ex = A.p[0] - ox, ey = A.p[1] - oy;
+      x = -ex * si + ey * co; z = ex * co + ey * si;
+      // Held back from where it belongs, it skims clear of the turf.
+      const lag = Math.hypot(x - tg[o], z - tg[o + 2]);
+      const low = Math.min(y, L.ankleH) + (F.on ? 0 : 0.05 * smooth(0.03, 0.12, lag) * smooth(2, 5, a.speed));
+      y = Math.max(A.p[2], Math.min(low, A.p[2] + 1.5 * dt), Math.min(y, L.ankleH));
+      if (y !== A.p[2]) settleFollow(A, A.p[0], A.p[1], y, dt);
+    }
+    const q0 = L.th * 4, k3 = L.ca * 3;
+    for (let m = 0; m < 12; m++) keepQ[m] = P.q[q0 + m];
+    solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s]);
+    if (A.off) settleFollow(A, ox + gp[k3 + 5] * co - gp[k3 + 3] * si, oy + gp[k3 + 5] * si + gp[k3 + 3] * co, gp[k3 + 4], dt);
+    if (jumped) {
+      const vx = was[w] * c + was[w + 2] * s_, vz = -was[w] * s_ + was[w + 2] * c;
+      gx = bx + vz * co - vx * si; gy = by + vz * si + vx * co; gz = was[w + 1];
+    }
+    if (follow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], acc, dt, !jumped, gx, gy, gz)) {
+      const ex = K.p[0] - ox, ey = K.p[1] - oy;
+      aim[0] = -ex * si + ey * co; aim[1] = K.p[2]; aim[2] = ex * co + ey * si; aim[3] = 1;
+      for (let m = 0; m < 12; m++) P.q[q0 + m] = keepQ[m];
+      for (let b = L.th; b <= L.ba; b++) forwardBone(rig, P.q, fk, b);
+      solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s], aim);
+      settleFollow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], dt);
+    }
+  }
 }
 function chainSpine(rig, P, fk) {
   for (let m = 0; m < 4; m++) fk.gq[4 + m] = P.q[4 + m];
