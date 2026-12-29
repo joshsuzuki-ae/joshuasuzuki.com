@@ -296,3 +296,68 @@ test("cut in before his eyes are known, the view takes them at once; a blocked c
     v.RISE.on = true;
   }
 });
+
+test("the rise sets off with the throw, over his eyes, and clears his follow-through", () => {
+  const s = snap("2026-12-31", "reid");
+  const c = camera();
+  let early = 0, off = 0;
+  play(s, [c], {
+    after: 5,
+    each(st) {
+      if (st.phase !== "air") return;
+      off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
+      if (st.t - st.throwInfo.t < 0.25) early = Math.max(early, c.view.z - 1.8);
+    },
+  });
+  assert.ok(early > 0.1, `up ${early} yd a quarter second after the release`);
+  assert.ok(off < 1e-6, "the camera stays over his eyes");
+});
+
+test("the film camera pulls up at the whistle and draws back into a replay held on that moment", () => {
+  const k = feel.createTrack(0);
+  k.v = k.gv = 6;
+  const stop = feel.trackStop(k, -2, 0.9, 0.5);
+  let was = 0;
+  for (let i = 0; i < 80; i++) {
+    const x = feel.trackTo(k, stop, 0, 4.6, DT);
+    assert.ok(x >= was - 1e-6, "no turning back");
+    was = x;
+  }
+  assert.ok(Math.abs(was - stop) < 1e-6);
+
+  const s = snap("2026-12-31", "reid");
+  const c = camera("sky");
+  play(s, [c]);
+  assert.equal(s.phase, "dead");
+  const live = { ...c.view };
+  const pose = (v) => [v.x, v.y, v.z, v.pitch, v.fov];
+  const tape = (t, phase) => v.replayViewState(s, { t, phase });
+  const own = camera("sky", { polish: false, under: 0.2 });
+  v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
+  assert.ok(Math.abs(own.view.fov - live.fov) > 2, "the live camera had come in");
+
+  Object.assign(c.ctx, { taped: true, under: 0.2, deadFor: 0 });
+  c.view.snapped = true;
+  v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
+  pose(c.view).forEach((x, i) => assert.ok(Math.abs(x - pose(live)[i]) < 1e-9, "no jump on the first frame"));
+  const held = pose(c.view);
+  v.updateView(c.view, tape(s.t, "dead"), c.ctx, 0);
+  assert.deepEqual(pose(c.view), held, "a paused frame holds");
+  for (let i = 0; i < 120; i++) {
+    v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
+    v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
+  }
+  assert.deepEqual(pose(c.view), pose(own.view), "then the replay's own framing");
+
+  // A replay that opens at the snap cuts there.
+  const d = camera("sky");
+  const s2 = snap("2026-12-31", "reid");
+  play(s2, [d], { after: 20 });
+  Object.assign(d.ctx, { taped: true, under: 0.2, deadFor: 0 });
+  d.view.snapped = true;
+  const start = v.replayViewState(s2, { t: DT, phase: "live" });
+  v.updateView(d.view, start, d.ctx, DT);
+  own.view.snapped = true;
+  v.updateView(own.view, start, own.ctx, DT);
+  assert.deepEqual(pose(d.view), pose(own.view));
+});

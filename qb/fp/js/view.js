@@ -5,7 +5,7 @@
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
-import { createFeel, feelBefore, feelAfter, feelOn } from "./camera/feel.js";
+import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -957,6 +957,7 @@ const AT_LINE = { phase: "presnap", los: 0, ballX: 0 };
 function feelView(view, s, ctx, dt, cut) {
   let f = feels.get(view);
   if (!f) feels.set(view, (f = createFeel()));
+  handOff(f, view);
   const sky = view.mode === "sky";
   const aspect = ctx.aspect > 0 ? ctx.aspect : 16 / 9;
   KIT.aim = canAim(s);
@@ -1016,7 +1017,10 @@ export function updateView(view, s, ctx, dt) {
     feelAfter(feels.get(view), view, s, ctx, dt, cut, KIT);
     return view;
   }
-  feels.delete(view);
+  if (feels.has(view)) {
+    handOff(feels.get(view), view);
+    feels.delete(view);
+  }
   return moveView(view, s, ctx, dt);
 }
 
