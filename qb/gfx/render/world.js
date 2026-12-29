@@ -38,13 +38,13 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
     pipe.resize(w, h, L);
-    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); parts.turf.quality(L.blades); }
+    if (parts) { parts.light.quality(L.shadow); parts.players.setNear(L.near); if (parts.turf.quality) parts.turf.quality(L.blades); }
   };
 
   const ready = (async () => {
     const [assets, loaded] = await Promise.all([loadAssets(aniso), loadPlayers(standIn)]);
     const light = createLighting(renderer, scene, assets, look);
-    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
+    const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }});
     const stadium = createStadium({ light, assets, theme, snap });
     const crowd = createCrowd({ light, assets, seats: stadium.seats, theme, density: dense });
     const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material });
@@ -52,8 +52,8 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);
     light.bake();
     light.follow(CENTER_X, snap.los);
+    if (turf.quality) turf.quality(0);
     light.capture([players.group], [CENTER_X, snap.los]);
-    scene.add(turf.blades);
     parts = { light, turf, stadium, crowd, sideline, players, assets };
     size();
     return parts;
@@ -86,7 +86,6 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
         camera.updateMatrixWorld(true);
       }
       seat = me ? { id: frame.eyes, eye: me.eye } : null;
-      parts.turf.follow(camera);
       parts.turf.lines(s, frame.lines !== false);
       parts.turf.contact(out.list, frame.scale || 1);
       // The shown cone turns smoothly; what is seen still follows the simulation.

@@ -378,7 +378,7 @@ function bladeGeometry(count) {
 }
 
 const U = (c) => ({ value: c });
-export function createTurf({ light, assets, theme, aniso, bounds }) {
+export function createTurf({ light, assets, theme, aniso, bounds}) {
   const z = endZoneColors(theme.home);
   // Paint on grass is never as bright or pure as the swatch.
   const muted = (hex, k = 0.7) => { const c = new THREE.Color(hex); const l = c.r * 0.3 + c.g * 0.6 + c.b * 0.1; return c.lerp(new THREE.Color(l, l, l), 0.12).multiplyScalar(k); };
@@ -418,18 +418,20 @@ export function createTurf({ light, assets, theme, aniso, bounds }) {
   blades.frustumCulled = false;
   blades.receiveShadow = true;
   blades.renderOrder = 2.5;
-  const dir = new THREE.Vector3();
-  let on = true;
+  blades.position.set(-CENTER_X, -50, 0);
+  mesh.add(blades);
+  const dir = new THREE.Vector3(), eye = new THREE.Vector3();
+  let count = COUNT;
+  blades.onBeforeRender = (r, s, camera) => {
+    camera.getWorldPosition(eye);
+    blades.geometry.instanceCount = eye.z < 6 && eye.z > 0 ? count : 0;
+    camera.getWorldDirection(dir);
+    const l = Math.hypot(dir.x, dir.y) || 1, a = 5.0 * l;
+    uniforms.uAround.value.set(eye.x + (dir.x / l) * a, eye.y + (dir.y / l) * a);
+  };
   return {
-    mesh, blades,
-    follow(camera) {
-      blades.visible = on && camera.position.z < 6 && camera.position.z > 0;
-      if (!blades.visible) return;
-      camera.getWorldDirection(dir);
-      const l = Math.hypot(dir.x, dir.y) || 1, a = 5.0 * l;
-      uniforms.uAround.value.set(camera.position.x + (dir.x / l) * a, camera.position.y + (dir.y / l) * a);
-    },
-    quality(share) { on = share > 0; blades.geometry.instanceCount = Math.round(COUNT * share); },
+    mesh,
+    quality(share) { count = Math.round(COUNT * share); blades.visible = count > 0; },
     // Sky hidden from the grass under each player.
     contact(list, scale) {
       uniforms.uContact.value.forEach((c, i) => { const it = list[i]; if (!it || it.hideBody) c.set(0, 0, 0); else c.set(it.J ? it.J.pelvis[0] : it.x, it.J ? it.J.pelvis[1] : it.y, 0.75 * scale); });
