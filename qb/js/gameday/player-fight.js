@@ -26,21 +26,26 @@ export const FIGHT = {
   // seconds braced between bursts.
   takes: 0.155,
   rests: 0.03,
-  holds: [0.35, 0.8],
+  holds: [0.3, 0.48],
   idleTakes: 0.2,
   idleRests: 0.14,
   lifts: 0.13,
   wide: 0.165,
   swap: 0.1,
   // How near another man's legs a foot may land.
-  clear: 0.3,
+  clear: 0.32,
   // Ground speed (yards a second) over which the stride takes over.
   strides: [2.2, 3.2],
   // Seconds a shove and its recovery take for the quickest and the slowest
   // pair, and seconds the shove itself takes.
   beats: [0.8, 1.4],
   hits: 0.16,
-  shifts: [0.7, 1.5],
+  // Seconds a shift of weight to the other side takes, and how much of
+  // that shift the feet go with.
+  moves: 0.28,
+  follows: 0.7,
+  // The furthest the trunk and the head tip sideways.
+  tips: [0.09, 0.05],
   // Hands: seconds a cycle for each hand, and how much of it a reset takes.
   cycle: 1.25,
   resets: 0.46,
@@ -54,8 +59,8 @@ export const FIGHT = {
 // they wander over; the elbow's swing. Trunk: lean at rest, forward
 // driving and back when driven; travel with it; roll; shift of the hips sideways;
 // crouch at rest, with each step and driving; twist.
-const BLOCKER = { back: 0.4, down: [0.01, 0.16], out: [-0.06, 0.1], away: 0, elbow: [-0.1, 0.25], lean: [0.03, 0.13, 0.08], go: [0.05, 0.02], roll: 0.15, side: 0.1, crouch: [0.02, 0.03, 0.04], twist: 0.14 };
-const RUSHER = { back: 0.1, down: [-0.02, 0.08], out: [0.02, 0.07], away: 0.03, elbow: [-0.05, 0.25], lean: [0, 0.1, 0.05], go: [0.05, 0.0], roll: 0.14, side: 0.1, crouch: [0.01, 0.025, 0.03], twist: 0.06 };
+const BLOCKER = { back: 0.4, down: [0.01, 0.16], out: [-0.06, 0.1], elbow: [-0.1, 0.25], lean: [0.03, 0.13, 0.08], go: [0.05, 0.02], roll: 0.1, side: 0.14, crouch: [0.02, 0.03, 0.04], twist: 0.14 };
+const RUSHER = { back: 0.09, down: [-0.02, 0.08], out: [0.02, 0.07], elbow: [-0.05, 0.25], lean: [0, 0.1, 0.05], go: [0.05, 0.0], roll: 0.09, side: 0.14, crouch: [0.01, 0.025, 0.03], twist: 0.06 };
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -89,7 +94,7 @@ export function createFight(id, side, snap = "") {
     man: null, pair: 0, from: null, room: 0.5, heads: 0.5, square: 1, gain: 0,
     chop: 0, weight: 0, drove: 0.5, left: 0, burst: 0, chops: 0, brief: false, stands: 0, rush: false, at: null,
     hands: [[0, 0, 0, 0], [0, 0, 0, 0]],
-    trunk: { fwd: 0, side: 0, down: 0, pitch: 0, roll: 0, twist: 0, nod: 0, tip: 0, shift: 0 }, axis: [0, 0],
+    trunk: { fwd: 0, side: 0, down: 0, pitch: 0, roll: 0, twist: 0, nod: 0, tip: 0, shift: 0, going: 0 }, axis: [0, 0],
   };
 }
 
@@ -103,9 +108,11 @@ function resetAt(F, h) {
   return u < 0.6 ? smooth(0, 0.6, u) : 1 - smooth(0.6, 1, u);
 }
 
+// How much of a shift of weight is left by the next.
+const SETTLES = 0.75;
 // The exchange of a pair at `clock`. push: +1 the defender drives, -1 the
 // blocker. side: where the pair's weight is, in -1..1, to the defender's
-// right. lead: how much ground the defender is gaining (-1..1).
+// right; going: where this shove is taking it. lead: how much ground the defender is gaining (-1..1).
 function exchange(seed, clock, lead, out) {
   const len = FIGHT.beats[0] + (FIGHT.beats[1] - FIGHT.beats[0]) * deal(seed, -1);
   const x = clock / len + seed * 7, n = Math.floor(x);
@@ -119,21 +126,23 @@ function exchange(seed, clock, lead, out) {
   const odds = 0.5 + 0.32 * lead;
   const who = 2 * smooth(-0.06, 0.06, odds - deal(seed, b * 3)) - 1;
   out.push = who * force * (0.8 + 0.3 * deal(seed, b * 3 + 2));
-  // (Weight changes sides on a beat of its own, most often crossing over.)
-  const len2 = FIGHT.shifts[0] + (FIGHT.shifts[1] - FIGHT.shifts[0]) * deal(seed, -2);
-  const y = clock / len2 + seed * 13, c = Math.floor(y), s2 = (y - c) * len2;
+  // (The same shove carries the pair's weight to the side, most often
+  // across to the other one.)
   const flip = (q) => deal(seed, q * 7 + 0.25) < 0.25;
-  const level = (q) => {
+  const full = (q) => {
     let d = ((q + Math.floor(seed * 10)) & 1 ? 1 : -1);
     for (let j = (q & ~3); j <= q; j++) if (flip(j)) d = -d;
-    return d * (0.6 + 0.4 * deal(seed, q * 5 + 0.5));
+    return d * (0.7 + 0.3 * deal(seed, q * 5 + 0.5));
   };
-  const dur = 0.3 + 0.3 * deal(seed, c * 5 + 1.5);
-  const moved = level(c - 1) + (level(c) - level(c - 1)) * smooth(0, Math.min(dur, len2 * 0.8), s2);
-  out.side = 0.9 * moved + 0.5 * sway(clock, 0.7 + 0.6 * deal(seed, -5), seed);
+  // (It sets off quickly and settles back a little after.)
+  const to1 = full(b), from1 = SETTLES * full(b - 1), over = FIGHT.moves * (0.85 + 0.4 * deal(seed, b * 5 + 1.5));
+  const moved = s < over ? from1 + (to1 - from1) * smooth(0, over, s) : to1 * (1 - (1 - SETTLES) * smooth(over, span, s));
+  const easy = 0.4 * sway(clock, 0.7 + 0.6 * deal(seed, -5), seed);
+  out.side = 0.9 * moved + easy;
+  out.going = 0.9 * (s < over ? to1 : moved) + easy;
   return out;
 }
-const EX = { push: 0, side: 0 };
+const EX = { push: 0, side: 0, going: 0 };
 
 // One step of a man's fight.
 // o: { engaged, man, idle, clock (the play's time), dt, sought (a frame
@@ -192,7 +201,7 @@ export function stepFight(F, o) {
     const lift = 0.5 + 0.5 * sway(t, 1.0 + 0.4 * F.tempo, s * 2 + h * 0.61);
     H[0] = w * pull * K.back;
     H[1] = w * (K.down[0] + K.down[1] * lift);
-    H[2] = w * (K.out[0] + K.out[1] * grip + K.away * pull);
+    H[2] = w * (K.out[0] + K.out[1] * grip);
     H[3] = w * (K.elbow[0] + K.elbow[1] * (u < 1 ? Math.sin(Math.PI * u) : 0));
   }
 
@@ -203,22 +212,25 @@ export function stepFight(F, o) {
   const push = EX.push * sign, sway2 = EX.side * sign;
   const wins = Math.max(0, F.gain), loses = Math.max(0, -F.gain);
   const drive = Math.max(0, push), give = Math.max(0, -push);
-  // (Off the square, on the edge, there is less room to work in.)
-  const amp = w * (0.6 + 0.4 * F.square);
+  // (Off the square there is less room to lean in.)
+  const amp = w * (0.9 + 0.1 * F.square), lean = w * (0.7 + 0.3 * F.square);
   // (Seen from further off, the hips travel further.)
-  const far = 1 + 0.35 * smooth(1, 1.14, o.size);
+  const far = 1.1 + 0.3 * smooth(1, 1.14, o.size);
   const strike = resetAt(F, 1) - resetAt(F, 0);
   // Driving, his weight carries on in; driven, he is rocked back.
-  const fwd = Math.min(1, drive * (0.8 + 0.4 * wins) + 0.2 * wins) * (0.4 + 0.6 * F.square);
+  const fwd = Math.min(1, drive * (0.8 + 0.4 * wins) + 0.2 * wins) * (0.5 + 0.5 * F.square);
   const back = give * (0.8 + 0.5 * loses);
-  T.pitch = amp * ((K.lean[0] + fwd * K.lean[1]) * F.heads - back * K.lean[2]) + calm * 0.035 * sway(t, 0.6, s);
-  T.fwd = F.stands * amp * (drive * K.go[0] * F.room - back * K.go[1]);
-  T.roll = amp * sway2 * K.roll + (amp * 0.02 + calm * 0.04) * F.weight;
+  T.pitch = lean * ((K.lean[0] + fwd * K.lean[1]) * F.heads - back * K.lean[2]) + calm * 0.035 * sway(t, 0.6, s);
+  T.fwd = F.stands * lean * (drive * K.go[0] * F.room - back * K.go[1]);
+  T.roll = clamp(amp * (sway2 * K.roll + 0.02 * F.weight), -FIGHT.tips[0], FIGHT.tips[0]) + calm * 0.04 * F.weight;
   // (The pair shift together, so their arms keep their spacing.)
-  T.shift = F.stands * amp * sway2 * K.side * far;
+  const hip = F.stands * w * K.side * far;
+  T.shift = hip * sway2;
+  // (Where the shift is going, for his feet to be there with it.)
+  T.going = hip * EX.going * sign;
   T.side = F.stands * calm * 0.03 * F.weight;
   // (His head carries a little further than his trunk.)
-  T.tip = amp * sway2 * 0.12 * far;
+  T.tip = clamp(amp * sway2 * 0.05 * far, -FIGHT.tips[1], FIGHT.tips[1]);
   T.nod = amp * (drive * 0.03 - give * (0.14 + 0.1 * loses));
   T.down = F.stands * (amp * (K.crouch[0] + K.crouch[1] * F.chop + K.crouch[2] * Math.max(drive, 0.6 * wins)) + calm * (0.01 + 0.02 * F.chop));
   T.twist = amp * (strike * K.twist + 0.06 * EX.side) + calm * 0.12 * sway(t, 0.5, s * 4.1);
@@ -286,6 +298,7 @@ export function rockBody(J, F, fx, fy, jointed) {
   };
   const moved = Math.hypot(ox, oy, oz) / k;
   F.over = [ox, oy];
+  F.went = [qx * T.going * k, qy * T.going * k];
   // (A little ahead, so that a straight leg bends forward.)
   const ahead = [ox * 0.5 + fx * 0.08 * k, oy * 0.5 + fy * 0.08 * k, oz * 0.5];
   for (const L of J.legs) {

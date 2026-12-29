@@ -10272,7 +10272,7 @@ test("engaged linemen fight: their feet chop, their hands work and their trunks 
       const chest = sp.reduce((a, b) => a + b, 0) / sp.length;
       assert.ok(S.hand / S.t > 0.68, `${tag}: hands move ${(S.hand / S.t).toFixed(2)} yd/s`);
       assert.ok(S.up / S.t > 1.8, `${tag}: feet take turns ${(S.up / S.t).toFixed(1)} times a second`);
-      assert.ok(chest > 0.012, `${tag}: chests rock ${chest.toFixed(3)} yd`);
+      assert.ok(chest > 0.009, `${tag}: chests rock ${chest.toFixed(3)} yd`);
     }
     // Let go once the play is over.
     for (let i = 0; i < 900 && P.state.phase !== "dead"; i++) P.next(() => {});
@@ -10362,6 +10362,21 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
     const drift = Math.max(dist(sought.J.chest, held.J.chest), ...legs(sought.J).map((v, i) => dist(v, legs(held.J)[i])));
     assert.ok(drift < 0.02, `${tag}: a sought frame drifts ${drift.toFixed(3)} yd`);
 
+    // Sought forward by the clock alone, everyone takes up the fight, and
+    // drops it again sought on past the whistle.
+    const ahead = m.captured.createCaptured(lib), view = Object.create(state);
+    const show = (at, phase, dt) => {
+      view.t = at; view.phase = phase; now += DT;
+      const ctx = { state: view, lead: 0, playDt: dt, snap: false, replay: true };
+      for (const { p, pose, x, y } of list) ahead.joints({ p, pose, x, y }, ctx, now, scale);
+      return list.filter((it) => ahead.surge(it.p.id) !== 0).length;
+    };
+    const coldly = list.filter((it) => cold.surge(it.p.id) !== 0).length;
+    show(0.5, "live", DT);
+    show(0.5 + DT, "live", DT);
+    assert.equal(show(state.t, state.phase, 0.1), coldly, `${tag}: seeking forward leaves men out of the fight`);
+    assert.equal(show(state.t + 0.5, "dead", 0.1), 0, `${tag}: seeking past the whistle keeps the fight`);
+
     // He goes down out of the fight.
     const before = legs(last.J), ctxDown = { state, lead: 0, playDt: DT, snap: false, fallers: new Set([last.p.id]), deadFor: 0, replay: false };
     const pose = { ...last.pose, kind: "down", role: "tackler", fall: 0, engaged: false, handTarget: null };
@@ -10378,17 +10393,19 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
   const run = (gain) => {
     const f = F.createFight("d_LE", "D", "7");
     const o = { engaged: true, man: "o_LT", idle: false, clock: 0, dt: DT, gap: 1.2, heads: 0.7, square: 1, ax: 1, ay: 0, gain, size: 1.14, stands: true };
-    let sum = 0, rise = 0, fall = 0, prev = 0;
+    let sum = 0, rise = 0, fall = 0, prev = 0, lean = 0, shift = 0;
     for (let i = 0; i < 1200; i++) {
       o.clock += DT;
       const d = Math.abs(F.stepFight(f, o).trunk.pitch);
+      lean = Math.max(lean, Math.abs(f.trunk.roll)); shift = Math.max(shift, Math.abs(f.trunk.shift));
       if (i > 120) { sum += f.trunk.pitch; rise = Math.max(rise, d - prev); fall = Math.max(fall, prev - d); }
       prev = d;
     }
-    return { mean: sum / 1080, rise, fall };
+    return { mean: sum / 1080, rise, fall, lean, shift };
   };
   const [up, lose] = [run(1.2), run(-1.2)];
   assert.ok(up.mean > lose.mean + 0.03, `lean ${up.mean.toFixed(3)} gaining ground, ${lose.mean.toFixed(3)} losing it`);
+  assert.ok(up.lean <= 0.1 && up.shift > 0.1, `weight shifts ${up.shift.toFixed(2)} yd with ${up.lean.toFixed(2)} rad of lean`);
   assert.ok(lose.rise > lose.fall * 1.5, "a shove lands faster than it lets go");
   const g = F.createFight("o_RG", "O", "7");
   g.w = 1;
@@ -10397,5 +10414,5 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
     rest += DT;
     if (F.chopDue(g, rest)) { if (n) { longest = Math.max(longest, rest); shortest = Math.min(shortest, rest); } F.nextChop(g); rest = 0; n++; }
   }
-  assert.ok(shortest < 0.1 && longest > 0.3, `rests between steps run ${shortest.toFixed(2)} to ${longest.toFixed(2)} s`);
+  assert.ok(shortest < 0.1 && longest > 0.25 && longest < 0.6, `rests between steps run ${shortest.toFixed(2)} to ${longest.toFixed(2)} s`);
 });
