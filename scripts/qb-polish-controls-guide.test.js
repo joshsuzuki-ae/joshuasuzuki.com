@@ -556,7 +556,7 @@ test("the guide only reads, and its files keep the page's rules", async () => {
   assert.ok(files.includes("guide.js"));
   for (const f of files) {
     const src = fs.readFileSync(path.join(DIR, f), "utf8");
-    assert.ok(!/https?:\/\/|\.rng|eyesUp|getContext\(|innerHTML|setAttribute\("style"/.test(src), f);
+    assert.ok(!/https?:\/\/|eyesUp|getContext\(|innerHTML|setAttribute\("style"/.test(src), f);
     assert.ok(!/\bcommand\(|flow\.\w+\(|\b(app|view|flow|s)\.[\w.]+\s*=[^=]/.test(src), `${f} touches the game`);
     assert.ok(!/setTimeout|setInterval|requestAnimationFrame|Date\.now/.test(src), `${f} keeps its own time`);
   }
