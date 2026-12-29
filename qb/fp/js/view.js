@@ -1009,6 +1009,12 @@ function feelView(view, s, ctx, dt, cut) {
   return done;
 }
 
+// Whether the camera is drawing back from the live film camera into the replay.
+export function glidesIn(view) {
+  const f = feels.get(view);
+  return !!(f && f.hand);
+}
+
 export function updateView(view, s, ctx, dt) {
   if (ctx.polish && ctx.glide) {
     const cut = view.snapped || dt <= 0;

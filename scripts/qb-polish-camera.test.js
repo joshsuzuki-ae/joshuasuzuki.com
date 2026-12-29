@@ -11,6 +11,7 @@ import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import * as feel from "../qb/fp/js/camera/feel.js";
 import * as side from "../qb/fp/js/camera/sideline.js";
+import { createCarryOn } from "../qb/fp/js/camera/carry-on.js";
 import { createClearance } from "../qb/gfx/camera/clearance.js";
 import { chainSpots, CHAINS } from "../qb/js/gameday/sideline.js";
 
@@ -43,7 +44,7 @@ function see(ctx, s) {
 const finite = (c) => ["x", "y", "z", "yaw", "pitch", "roll", "fov"].every((k) => Number.isFinite(c[k]));
 
 // Plays a snap out with one or more cameras watching.
-function play(s, cams, { throwType = "bullet", after = 70, each = () => {} } = {}) {
+function play(s, cams, { throwType = "bullet", after = 70, each = () => {}, drift = 0 } = {}) {
   let dead = 0, thrown = false;
   const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
   for (let i = 0; i < 1500 && dead < after; i++) {
@@ -55,6 +56,7 @@ function play(s, cams, { throwType = "bullet", after = 70, each = () => {} } = {
     else step(s);
     for (const c of cams) {
       see(c.ctx, s);
+      c.ctx.eye[0] += drift * i;
       c.ctx.deadFor = dead * DT;
       v.updateView(c.view, s, c.ctx, DT);
       v.cameraOf(c.view, i * DT, c.cam, c.ctx.aspect);
@@ -306,6 +308,7 @@ test("the rise sets off with the throw, over his eyes, and clears his follow-thr
   let early = 0, off = 0;
   play(s, [c], {
     after: 5,
+    drift: 0.03,
     each(st) {
       if (st.phase !== "air") return;
       off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
@@ -313,7 +316,7 @@ test("the rise sets off with the throw, over his eyes, and clears his follow-thr
     },
   });
   assert.ok(early > 0.1, `up ${early} yd a quarter second after the release`);
-  assert.ok(off < 1e-6, "the camera stays over his eyes");
+  assert.ok(off < 1e-6, "the camera stays over his eyes, also while they move");
 });
 
 test("the film camera pulls up at the whistle and draws back into a replay held on that moment", () => {
@@ -343,6 +346,7 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
   c.view.snapped = true;
   v.updateView(c.view, tape(s.t, "dead"), c.ctx, DT);
   pose(c.view).forEach((x, i) => assert.ok(Math.abs(x - pose(live)[i]) < 1e-9, "no jump on the first frame"));
+  assert.ok(v.glidesIn(c.view));
   const held = pose(c.view);
   v.updateView(c.view, tape(s.t, "dead"), c.ctx, 0);
   assert.deepEqual(pose(c.view), held, "a paused frame holds");
@@ -351,6 +355,8 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
     v.updateView(own.view, tape(s.t, "dead"), own.ctx, DT);
   }
   assert.deepEqual(pose(c.view), pose(own.view), "then the replay's own framing");
+  assert.ok(!v.glidesIn(c.view));
+  assert.ok(feel.HAND.most < 1.1, "landed before the hold ends");
 
   // A replay that opens at the snap cuts there.
   const d = camera("sky");
@@ -363,6 +369,119 @@ test("the film camera pulls up at the whistle and draws back into a replay held 
   own.view.snapped = true;
   v.updateView(own.view, start, own.ctx, DT);
   assert.deepEqual(pose(d.view), pose(own.view));
+  assert.ok(!v.glidesIn(d.view));
+});
+
+test("while the camera glides into the replay the players carry on, until the tape moves", () => {
+  const s = { phase: "dead" };
+  const frames = [0, 1, 2, 3];
+  const held = () => ({ i: 3, hold: 1.1, paused: false });
+  // One play's end: watched live, then handed to the replay.
+  const open = ({ sky = true, glides = true, loopReplay = held(), gradeWait = null } = {}) => {
+    const c = createCarryOn();
+    const app = { postPlay: { state: s }, loopReplay: null, gradeWait: null, frames, replay: null };
+    const frame = (cam = true, g = false) => c.frame(s, app, cam, g);
+    frame(sky);
+    assert.ok(!c.holds(s));
+    Object.assign(app, { postPlay: null, loopReplay, gradeWait });
+    frame(true, glides);
+    return { c, app, frame };
+  };
+
+  let { c, app, frame } = open();
+  assert.ok(c.holds(s));
+  assert.equal(c.cut(true), false, "no cut for the world");
+  frame();
+  assert.equal(c.cut(false), false);
+  app.loopReplay.paused = true;
+  frame();
+  assert.ok(c.holds(s), "pausing keeps them where they are");
+  Object.assign(app.loopReplay, { i: 0, hold: 0, paused: false });
+  frame();
+  assert.ok(!c.holds(s));
+  assert.equal(c.cut(false), true, "the tape takes over with a cut");
+  Object.assign(app.loopReplay, { i: 3, hold: 0.55 });
+  frame(true, true);
+  assert.ok(!c.holds(s), "later holds are the tape's");
+  assert.equal(c.cut(false), false);
+
+  // Scrubbing, another camera, the teach tape.
+  ({ c, app, frame } = open());
+  c.cut(true);
+  app.loopReplay.hold = 0;
+  frame();
+  assert.ok(!c.holds(s) && c.cut(false));
+  ({ c, app, frame } = open());
+  frame(false);
+  assert.ok(!c.holds(s) && c.cut(true), "a switch before the first drawn frame still cuts");
+  ({ c, app, frame } = open());
+  Object.assign(app, { loopReplay: null, replay: {} });
+  frame();
+  assert.ok(!c.holds(s) && c.cut(false));
+  ({ c, app, frame } = open());
+  c.cut(true);
+  const next = { phase: "presnap" };
+  c.frame(next, { ...app, loopReplay: null }, true, false);
+  assert.ok(!c.holds(s) && !c.holds(next));
+  assert.equal(c.cut(true), true, "the next snap keeps its own cut");
+
+  // Waiting on the grade first.
+  ({ c, app, frame } = open({ loopReplay: null, gradeWait: { state: s } }));
+  assert.ok(c.holds(s) && !c.cut(true));
+  Object.assign(app, { gradeWait: null, loopReplay: held() });
+  frame();
+  assert.ok(c.holds(s));
+  ({ c, app, frame } = open({ loopReplay: null, gradeWait: { state: s } }));
+  Object.assign(app, { gradeWait: null, loopReplay: { i: 0, hold: 0 } });
+  frame();
+  assert.ok(!c.holds(s) && c.cut(false));
+
+  // From the helmet, on a camera cut, or opening at the snap: as before.
+  for (const o of [{ sky: false }, { glides: false }, { loopReplay: { i: 0, hold: 0 } }]) {
+    ({ c } = open(o));
+    assert.ok(!c.holds(s));
+    assert.equal(c.cut(true), true);
+  }
+
+  const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /carryOn\.frame\(s, app,/);
+  assert.match(main, /app\.cut = carryOn\.cut\(app\.cut\);/);
+  assert.match(main, /!carryOn\.holds\(s\) \? app\.game\.sitGame\.series/);
+});
+
+test("brought down on a scramble, the view takes the hit and has nearly settled by the cut", () => {
+  const s = snap("2026-12-27", "shanahan");
+  const c = camera();
+  let moved = false;
+  for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
+    if (!moved && s.t > 1.2) {
+      moved = true;
+      command(s, { type: "move", x: 0.3, y: 1, manual: true });
+    }
+    v.updateView(c.view, s, see(c.ctx, s), DT);
+    step(s);
+  }
+  assert.equal(s.result.kind, "scramble");
+  assert.ok(s.result.by);
+  const from = { ...c.view };
+  const n = Math.round(v.postPlayTiming(s).replay / DT);
+  let was = { ...c.view }, peak = 0, last = 0;
+  for (let i = 1; i <= n; i++) {
+    c.ctx.deadFor = i * DT;
+    c.ctx.eye = [s.qb.x, s.qb.y, 1.8 - 1.2 * (i / n)];
+    c.ctx.head = [1, 0.3, -0.6];
+    v.updateView(c.view, s, c.ctx, DT);
+    assert.ok(finite(c.view));
+    last = Math.hypot(c.view.yaw - was.yaw, c.view.pitch - was.pitch) / DT;
+    peak = Math.max(peak, last);
+    was = { ...c.view };
+  }
+  assert.ok(Math.abs(c.view.pitch - from.pitch) > 0.08 && Math.abs(c.view.roll) > 0.05, "the hit shows");
+  assert.ok(Math.abs(c.view.yaw - from.yaw) < feel.FALL.turn + 0.05);
+  assert.ok(peak < 1.2 && last < peak / 3, `turn peaks at ${peak} and ends at ${last} rad/s`);
+  assert.ok(c.view.z < 1.2, "goes down with him");
+  v.updateView(c.view, s, c.ctx, 0);
+  assert.deepEqual([c.view.yaw, c.view.pitch, c.view.roll], [was.yaw, was.pitch, was.roll]);
 });
 
 const BOARDS = [{ at: [26.67, 161.35, 42.73], w: 38, h: 19 }, { at: [26.67, 160, 38], w: 40, h: 20, facing: [0, -1, 0] }];

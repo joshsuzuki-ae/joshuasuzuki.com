@@ -13,6 +13,7 @@ import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeFilm } from "../qb/fp/js/camera/replay-film.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { replayAngles, connectReplay } from "../qb/fp/js/camera/replay.js";
+import { createCarryOn } from "../qb/fp/js/camera/carry-on.js";
 
 const DT = 1 / 60;
 const PHASES = ["live", "air", "yac", "dead"];
@@ -430,9 +431,97 @@ test("a play watched from the live film camera glides into the held end spot", (
   const far = enter(60);
   assert.ok(near(far.R.tick(), far.end), "a far move is cut");
   const held = enter();
-  held.R.tick();
+  const mid = held.R.tick();
   held.R.app.loopReplay.paused = true;
-  assert.ok(near(held.R.tick(), held.end), "pausing ends the glide");
+  was = held.R.tick();
+  assert.ok(Math.hypot(was.x - mid.x, was.y - mid.y, was.z - mid.z) < 0.6 && !near(was, held.end), "pausing lets the glide go on");
+  for (let i = 0; i < 80; i++) was = held.R.tick();
+  assert.ok(near(was, held.end), "and finish");
+  const scrubbed = enter();
+  scrubbed.R.tick();
+  scrubbed.R.app.loopReplay.hold = 0;
+  assert.ok(near(scrubbed.R.tick(), scrubbed.end), "a scrub to the same moment ends it");
   const again = enter(8, { i: 0, hold: 0 });
   assert.ok(near(again.R.tick(), bakeFilm(P.play, { aspect: 16 / 9, ...again.R.room, calm: false }).at(0)), "a restart at the snap is cut");
+});
+
+test("the glide says so from its first frame, so the players carry on through the hold", () => {
+  const P = PLAYS[1];
+  // Wired as main.js wires the two.
+  const open = ({ move = 8, wait = false, calm = false, picture } = {}) => {
+    const R = rig(P, picture);
+    const end = bakeFilm(P.play, { aspect: 16 / 9, ...R.room, calm: false }).at(P.play.len);
+    const carry = createCarryOn();
+    const frame = () => {
+      R.cam.update(P.s, DT);
+      carry.frame(P.s, R.app, R.view.mode === "sky" && !R.cam.casting, R.cam.glides);
+      return carry.holds(P.s);
+    };
+    const hold = () => Object.assign(R.start(P.play.last), { hold: 1.1 });
+    Object.assign(R.view, { ...end, y: end.y - move, z: end.z + 4, fov: 42, snapped: false });
+    R.active = false;
+    R.calm = calm;
+    R.app.postPlay = { state: P.s };
+    frame();
+    assert.equal(R.cam.glides, false);
+    R.app.postPlay = null;
+    R.active = true;
+    R.view.snapped = true;
+    if (wait) R.app.gradeWait = { state: P.s };
+    else hold();
+    return { R, end, carry, frame, hold };
+  };
+
+  const { R, end, carry, frame } = open();
+  assert.equal(frame(), true);
+  assert.equal(R.cam.glides, true, "true on the first frame");
+  assert.equal(carry.cut(true), false);
+  assert.equal(R.cam.extra.lens, false);
+  let was = [...R.cam.extra.focus];
+  assert.ok(Math.hypot(was[0] - P.s.ball.x, was[1] - P.s.ball.y) < 1e-6, "shadows stay centred where the live camera had them");
+  const whole = Math.hypot(end.fx - was[0], end.fy - was[1]);
+  R.app.loopReplay.paused = true;
+  let n = 0;
+  while (R.cam.glides && n++ < 200) {
+    assert.equal(frame(), true, "paused, the players carry on");
+    const f = [...R.cam.extra.focus];
+    assert.ok(Math.hypot(f[0] - was[0], f[1] - was[1]) <= whole * 0.1 + 1e-9);
+    was = f;
+  }
+  assert.ok(n > 40 && n < 90, `glide of ${n} frames`);
+  assert.ok(Math.hypot(was[0] - end.fx, was[1] - end.fy) < 1e-6);
+  assert.equal(frame(), true, "the hold outlasts the glide");
+  Object.assign(R.app.loopReplay, { i: 0, hold: 0, paused: false });
+  assert.equal(frame(), false);
+  assert.equal(carry.cut(false), true);
+
+  for (const o of [{ move: 60 }, { calm: true }]) {
+    const c = open(o);
+    assert.equal(c.frame(), false);
+    assert.equal(c.R.cam.glides, false);
+  }
+
+  const w = open({ wait: true });
+  assert.equal(w.frame(), true, "through a wait for the grade");
+  w.R.app.gradeWait = null;
+  w.hold();
+  assert.equal(w.frame(), true);
+  assert.equal(w.R.cam.glides, true);
+  w.R.active = false;
+  w.frame();
+  assert.equal(w.R.cam.glides, false);
+
+  // Broadcast chosen before its edit is ready: the cut takes the camera too.
+  const cut = { ready: false, failed: false, work() {}, shotAt: () => "", at: () => ({}) };
+  const b = open({ picture: { size: { w: 1280, h: 720 }, isNew: true, building: false, world: { world: { fpReplay: () => cut } } } });
+  assert.equal(b.frame(), true);
+  b.carry.cut(true);
+  replayAngles.select("broadcast");
+  assert.equal(b.R.cam.casting, true);
+  assert.equal(b.frame(), false);
+  assert.equal(b.R.cam.glides, false);
+  assert.equal(b.carry.cut(false), true);
+
+  const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /carryOn\.frame\(s, app, [^,]*!replayCam\.casting[^,]*, replayCam\.on \? replayCam\.glides : glidesIn\(view\)\);/);
 });

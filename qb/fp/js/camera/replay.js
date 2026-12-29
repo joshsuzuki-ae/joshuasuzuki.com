@@ -202,7 +202,7 @@ export function connectReplay(game) {
   let told = "";
   let shot = "";
   let glide = null;
-  const before = { s: null, cam: {} }; // the live film camera, last seen
+  const before = { s: null, cam: {}, fx: 0, fy: 0 }; // the live film camera, last seen
 
   function load(s) {
     const f = app.frames;
@@ -331,6 +331,16 @@ export function connectReplay(game) {
       if (s && !app.replay && view.mode === "sky" && !app.sitSnap && !app.sideline && !view.snapped && view.z > 5) {
         before.s = s;
         copy(view, before.cam);
+        // Where the world centres its shadows for that camera (focusFor() in picture-next.js).
+        const b = s.ball || {};
+        if (Number.isFinite(b.x) && b.x > -50 && b.y > -30 && b.y < 130) {
+          before.fx = b.x;
+          before.fy = b.y;
+        } else {
+          const d = view.pitch < -0.05 ? Math.min(60, view.z / Math.tan(-view.pitch)) : 20;
+          before.fx = view.x + Math.cos(view.yaw) * d;
+          before.fy = view.y + Math.sin(view.yaw) * d;
+        }
       }
       return false;
     }
@@ -365,7 +375,10 @@ export function connectReplay(game) {
     const jumped = !fresh && (t < was - 1e-6 ? !lp || !lp.paused || was - t > JUMP : t - was > JUMP);
     if (jumped && (!lp || !lp.paused)) app.cut = true;
     const cut = fresh || angle !== shown || view.snapped;
-    if (glide && (cut || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && lp.paused) || want.calm)) glide = null;
+    // A scrub or another angle ends the glide on the cut that hands the
+    // players back to the tape (carry-on.js). Pausing the replay leaves
+    // them carrying on, so the camera finishes its move.
+    if (glide && (cut || cast || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && !(lp.hold > 0)) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
       const c = director.cut.at(t, want, dt, cut || (jumped && !(lp && lp.paused)), pose);
@@ -403,17 +416,14 @@ export function connectReplay(game) {
       }
       if (from) mix(from.at(t, A), path.at(t, B), smoother(k), pose);
       else path.at(t, pose);
-      if (fresh && angle === "all22" && !want.calm && before.s === s && t > play.len - 0.25 && !(lp && lp.paused)) {
+      if (fresh && angle === "all22" && !want.calm && before.s === s && t > play.len - 0.25 && !(lp && (lp.paused || !(lp.hold > 0)))) {
         glide = glideIn(before.cam, pose, play.px(play.subject, play.last), play.py(play.subject, play.last));
+        if (glide) Object.assign(glide.from, { fx: before.fx, fy: before.fy });
       } else if (glide) glide.t += Math.max(0, dt);
       // The end spot stays up long enough to be seen once the glide lands.
       if (glide && lp && lp.hold > 0) lp.hold = Math.max(lp.hold, glide.T - glide.t + GLIDE_IN.rest);
       if (glide && glide.t >= glide.T) glide = null;
-      if (glide) {
-        glide.from.fx = pose.fx;
-        glide.from.fy = pose.fy;
-        mix(glide.from, pose, arrive(glide.t / glide.T), pose);
-      }
+      if (glide) mix(glide.from, pose, arrive(glide.t / glide.T), pose);
       extra.hideNearPost = false;
       extra.lens = undefined;
       if (angle === "all22") {
@@ -439,6 +449,10 @@ export function connectReplay(game) {
     leave,
     get on() {
       return on;
+    },
+    // Whether the camera is gliding in from the live film camera.
+    get glides() {
+      return on && !!glide;
     },
     get extra() {
       if (!on) return undefined;
