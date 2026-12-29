@@ -979,7 +979,21 @@ function feelView(view, s, ctx, dt, cut) {
       KIT.down = RISE.down;
     }
   }
+  const gl = glideOf(view);
+  const take = !KIT.aim && !KIT.keep && !cut && !f.free;
+  if (take) {
+    // From here the view itself is the drawn one.
+    view.yaw += gl.aim.yaw;
+    view.pitch += gl.aim.pitch;
+    view.z += gl.aim.z;
+    if (gl.soft) KIT.yawRate = gl.yaw.out.v;
+  }
   const done = feelBefore(f, view, s, ctx, g, dt, cut, KIT);
+  if (take && !done) {
+    view.yaw -= gl.aim.yaw;
+    view.pitch -= gl.aim.pitch;
+    view.z -= gl.aim.z;
+  }
   if (done) {
     standTall(view, s, ctx, sky, cut, dt);
     view.stride = 0;
@@ -988,7 +1002,7 @@ function feelView(view, s, ctx, dt, cut) {
     view.sackTracked = false;
     view.shake = view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
     view.snapped = false;
-    glideRest(view, glideOf(view), ctx.lift || 0);
+    glideRest(view, gl, ctx.lift || 0);
     feelAfter(f, view, s, ctx, dt, cut, KIT);
   }
   return done;

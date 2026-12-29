@@ -1,0 +1,298 @@
+// First person's camera feel (qb/fp/js/camera-feel.js, through ctx.polish).
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createGame, startSnap, nextScenario } from "../qb/js/sim/game.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { command, createSnap, step } from "../qb/js/sim/engine.js";
+import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { unpack } from "../qb/js/app/first-snaps.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
+import * as v from "../qb/fp/js/view.js";
+import * as feel from "../qb/fp/js/camera-feel.js";
+
+const DT = 1 / 60;
+const DOWNFIELD = Math.PI / 2;
+
+const reads = new WeakMap();
+function snap(dateKey = "2026-12-29", playbook = "reid") {
+  const day = JSON.parse(fs.readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
+  const prebuilt = unpack(day.books[playbook]);
+  const game = createGame("daily", KNOBS, { dateKey, playbook, prebuilt, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+  const s = startSnap(game, nextScenario(game));
+  reads.set(s, prebuilt.scenarios[0].analysis.reads.filter((r) => /^o_/.test(r.id) && Number.isFinite(r.idealT)));
+  command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
+    command(s, { type: "hut" });
+    step(s);
+  }
+  assert.equal(s.phase, "live");
+  return s;
+}
+const context = (more = {}) => ({ eye: [0, 0, 1.8], qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: false, glide: true, lead: 0, softLook: false, aspect: 16 / 9, frame: true, polish: true, ...more });
+function see(ctx, s) {
+  ctx.eye = [s.qb.x, s.qb.y, 1.8];
+  ctx.qbX = s.qb.x;
+  ctx.qbY = s.qb.y;
+  ctx.ball = [s.ball.x ?? s.qb.x, s.ball.y ?? s.qb.y, s.ball.z ?? 1.5];
+  return ctx;
+}
+const finite = (c) => ["x", "y", "z", "yaw", "pitch", "roll", "fov"].every((k) => Number.isFinite(c[k]));
+
+// Plays a snap out with one or more cameras watching.
+function play(s, cams, { throwType = "bullet", after = 70, each = () => {} } = {}) {
+  let dead = 0, thrown = false;
+  const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
+  for (let i = 0; i < 1500 && dead < after; i++) {
+    if (!thrown && s.phase === "live" && s.t >= read.idealT) {
+      thrown = true;
+      command(s, { type: "throw", id: read.id, throwType });
+    }
+    if (s.phase === "dead") dead++;
+    else step(s);
+    for (const c of cams) {
+      see(c.ctx, s);
+      c.ctx.deadFor = dead * DT;
+      v.updateView(c.view, s, c.ctx, DT);
+      v.cameraOf(c.view, i * DT, c.cam, c.ctx.aspect);
+      assert.ok(finite(c.cam), `camera is finite in ${s.phase}`);
+    }
+    each(s, i);
+  }
+}
+const camera = (mode = "helmet", more = {}) => ({ view: Object.assign(v.createView(), { mode }), ctx: context(more), cam: {} });
+
+// Where a point falls in the picture, -1..1 each way.
+function onScreen(c, aspect, x, y, z) {
+  const dx = x - c.x, dy = y - c.y, dz = z - c.z;
+  const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+  const f = (dx * cy + dy * sy) * cp + dz * sp;
+  const r = dx * sy - dy * cy;
+  const u = -(dx * cy + dy * sy) * sp + dz * cp;
+  const t = Math.tan((c.fov * Math.PI) / 360);
+  return { x: r / f / (t * aspect), y: u / f / t, f };
+}
+
+test("a planned move leaves at the speed it had and arrives at rest", () => {
+  const k = feel.createTrack(0);
+  feel.trackPlan(k, 1, 0, 0.6);
+  let was = 0, rate = 0, kick = 0;
+  for (let i = 0; i < 18; i++) {
+    const x = feel.trackTo(k, 1, 0, 10, DT);
+    kick = Math.max(kick, Math.abs((x - was) / DT - rate));
+    rate = (x - was) / DT;
+    was = x;
+  }
+  let goal = 1.4;
+  feel.trackPlan(k, goal, 0.5, 0.6);
+  for (let i = 0; i < 90; i++) {
+    const x = feel.trackTo(k, goal, 0.5, 10, DT);
+    kick = Math.max(kick, Math.abs((x - was) / DT - rate));
+    rate = (x - was) / DT;
+    was = x;
+    goal += 0.5 * DT;
+  }
+  assert.ok(kick < 0.8, `no kick (${kick})`);
+  assert.ok(Math.abs(k.x - (goal - 0.5 * DT)) < 1e-3, "a steady goal is not left behind");
+});
+
+test("while he can aim the view is untouched and the drawn camera never turns sideways", () => {
+  for (const mode of ["helmet", "sky"]) {
+    const s = snap();
+    const a = camera(mode, { polish: false }), b = camera(mode);
+    let weight = 0;
+    for (let i = 0; i < 150 && s.phase === "live"; i++) {
+      if (i === 60) command(s, { type: "move", x: 1, y: 0, manual: true });
+      step(s);
+      for (const c of [a, b]) {
+        see(c.ctx, s);
+        c.ctx.look.yaw = 0.4 * Math.sin(i / 20);
+        v.cameraOf(v.updateView(c.view, s, c.ctx, DT), i * DT, c.cam, c.ctx.aspect);
+      }
+      assert.deepEqual([b.view.x, b.view.y, b.view.z, b.view.yaw, b.view.pitch], [a.view.x, a.view.y, a.view.z, a.view.yaw, a.view.pitch]);
+      assert.equal(b.cam.yaw, a.cam.yaw);
+      assert.equal(b.cam.fov, a.cam.fov);
+      assert.ok(Math.abs(b.cam.z - b.view.z) < 0.2 && Math.abs(b.cam.roll) < 0.02 && Math.abs(b.cam.pitch - a.cam.pitch) < 0.012);
+      weight = Math.max(weight, Math.abs(b.cam.roll));
+    }
+    if (mode === "helmet") assert.ok(weight > 0.002, "his steps carry some weight");
+    else assert.equal(weight, 0);
+  }
+});
+
+test("after the throw the helmet camera keeps the ball and the catch in view", () => {
+  for (const [date, book, throwType] of [["2026-12-29", "mccarthy", "lob"], ["2026-12-30", "johnson", "bullet"], ["2027-01-02", "shanahan", "lob"]]) {
+    const s = snap(date, book);
+    const c = camera();
+    let air = 0, out = 0, was = null, jump = 0;
+    play(s, [c], {
+      throwType,
+      each(st) {
+        if (st.phase === "air" && st.t - st.throwInfo.t > 0.35) {
+          air++;
+          const b = onScreen(c.cam, c.ctx.aspect, st.ball.x, st.ball.y, st.ball.z);
+          const t = onScreen(c.cam, c.ctx.aspect, st.ball.target.x, st.ball.target.y, 1.2);
+          if (Math.abs(b.y) > 1 || Math.abs(b.x) > 1) out++;
+          assert.ok(t.f > 0 && Math.abs(t.x) < 0.9 && Math.abs(t.y) < 0.95, "the catch point is in view");
+          assert.ok(onScreen(c.cam, c.ctx.aspect, st.ball.target.x, st.ball.target.y, 0.2).y > -0.62, "above the facemask's bar");
+        }
+        if (was && st.phase !== "live") jump = Math.max(jump, Math.abs(c.cam.fov - was.fov) / DT);
+        was = { ...c.cam };
+      },
+    });
+    assert.ok(air > 0, "the ball was thrown");
+    assert.ok(out / air < 0.15, `ball out of view ${out}/${air}`);
+    assert.ok(jump < 40, `the lens moves gently (${jump} deg/s)`);
+  }
+});
+
+test("a throw outside the picture comes into view quickly", () => {
+  const s = snap();
+  for (let i = 0; i < 400 && s.phase === "live"; i++) {
+    if (i === 90) command(s, { type: "throw", id: s.reads[s.reads.length - 1].id });
+    step(s);
+  }
+  assert.equal(s.phase, "air");
+  const aspect = 390 / 844;
+  const half = Math.atan(Math.tan((v.lensFor(66, aspect) * Math.PI) / 360) * aspect);
+  const to = Math.atan2(s.ball.target.y - s.qb.y, s.ball.target.x - s.qb.x);
+  const c = camera("helmet", { aspect });
+  c.ctx.look.yaw = to - 1.1 - DOWNFIELD;
+  v.updateView(c.view, { ...s, phase: "live" }, see(c.ctx, s), DT);
+  const thrown = { ...s, ball: { ...s.ball, T: 0.5 } };
+  let seen = Infinity;
+  for (let i = 1; i <= 60; i++) {
+    v.updateView(c.view, thrown, c.ctx, DT);
+    if (seen === Infinity && Math.abs(v.angleDiff(c.view.yaw, to)) < half) seen = i * DT;
+  }
+  assert.ok(seen <= 0.2, `in view after ${seen} s`);
+});
+
+test("the view rises over men in the way, within its limit, and not with the rise off", () => {
+  const man = (id, x, y) => ({ id, x, y, vx: 0, vy: 0 });
+  const qb = man("qb", 20, 10);
+  const s = { qb, offense: [qb, man("a", 20, 25)], defense: [] };
+  assert.ok(feel.clearHeight(s, 20, 10, 1.8, 20, 40, null) > 2.2);
+  assert.equal(feel.clearHeight(s, 20, 10, 1.8, 30, 40, null), 1.8);
+  assert.equal(feel.clearHeight(s, 20, 10, 1.8, 20, 40, "a"), 1.8);
+  assert.equal(feel.overLimit(5), 0);
+  assert.ok(feel.overLimit(60) <= feel.OVER.most);
+  const top = () => {
+    let most = 0;
+    const c = camera();
+    play(snap(), [c], { each: () => (most = Math.max(most, c.view.z - 1.8)) });
+    return most;
+  };
+  assert.ok(top() <= feel.OVER.most + 0.05);
+  v.RISE.on = false;
+  try {
+    assert.ok(top() < 1e-6);
+  } finally {
+    v.RISE.on = true;
+  }
+});
+
+test("the film camera follows the play in and keeps the ball in view", () => {
+  for (const aspect of [16 / 9, 390 / 844, 844 / 390]) {
+    const s = snap();
+    const c = camera("sky", { aspect });
+    let first = null, tight = Infinity;
+    play(s, [c], {
+      each(st) {
+        if (st.phase === "live") first = { ...c.cam };
+        if (st.phase === "air" || st.phase === "yac") {
+          tight = Math.min(tight, c.cam.fov);
+          const who = st.phase === "air" ? st.ball.target : st.byId[st.carrier];
+          const p = onScreen(c.cam, aspect, who.x, who.y, 1);
+          assert.ok(Math.abs(p.x) < 1 && Math.abs(p.y) < 1, `${aspect}: subject in view`);
+        }
+      },
+    });
+    assert.ok(tight < first.fov * 0.97, "it comes in");
+  }
+});
+
+test("switching, pausing and reduced motion stay sound", () => {
+  const s = snap();
+  const c = camera(), calm = camera("helmet", { calm: true });
+  play(s, [c, calm], {
+    each(st, i) {
+      assert.equal(calm.cam.roll, 0);
+      assert.ok(Math.abs(calm.cam.z - calm.view.z) < 0.16);
+      if (i === 50 || i === 130 || i === 150) {
+        c.view.mode = c.view.mode === "helmet" ? "sky" : "helmet";
+        c.view.snapped = true;
+        v.updateView(c.view, st, c.ctx, DT);
+        assert.equal(c.view.z > 10, c.view.mode === "sky");
+      }
+      if (i === 140) {
+        const was = { ...v.cameraOf(c.view, 0, {}, 16 / 9) };
+        v.updateView(c.view, st, c.ctx, 0);
+        assert.deepEqual(v.cameraOf(c.view, 0, {}, 16 / 9), was, "a held frame holds");
+      }
+    },
+  });
+  // Without ctx.polish nothing of it is left on the camera.
+  c.ctx.polish = false;
+  c.view.snapped = true;
+  v.updateView(c.view, s, c.ctx, 0);
+  const out = v.cameraOf(c.view, 0, {}, 16 / 9);
+  assert.equal(out.z, c.view.z + c.view.over);
+});
+
+test("the page asks for it, and leaves replays to their own cameras", () => {
+  const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /viewCtx\.polish = true;/);
+  assert.match(main, /viewCtx\.taped = isReplaying;/);
+  const s = snap();
+  const a = camera("sky", { polish: false }), b = camera("sky", { taped: true });
+  play(s, [a, b], { each: () => assert.deepEqual([b.view.x, b.view.y, b.view.fov], [a.view.x, a.view.y, a.view.fov]) });
+});
+
+test("a handoff is followed without a whip or a rise", () => {
+  const s = createSnap({ seed: 7, knobs: KNOBS, auto: false, ballX: 26.67, dir: 1, formation: "iPro", concept: "zoneRun", runType: "wideZone", kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, ...SNAP_OPTIONS, playerEyes: true });
+  command(s, { type: "set" });
+  const c = camera();
+  let film = null, was = null, turn = 0, seen = 0;
+  for (let i = 0; i < 700 && !(film && film.done); i++) {
+    if (i === 10) command(s, { type: "snap" });
+    if (film) film.step(DT);
+    else step(s, DT);
+    if (!film && s.phase === "dead") film = createRunFilm(s);
+    v.cameraOf(v.updateView(c.view, s, see(c.ctx, s), DT), i * DT, c.cam, c.ctx.aspect);
+    if (film) {
+      assert.ok(Math.abs(c.view.z - 1.8) < 0.02);
+      if (was !== null) turn = Math.max(turn, Math.abs(v.angleDiff(was, c.cam.yaw)) / DT);
+      was = c.cam.yaw;
+      const rb = s.byId[s.carrier];
+      if (film.t > 0.7 && Math.abs(onScreen(c.cam, c.ctx.aspect, rb.x, rb.y, 1.1).x) < 0.6) seen++;
+    }
+  }
+  assert.ok(film && seen > 10, `the back is watched (${seen})`);
+  assert.ok(turn < 3, `turns at ${turn} rad/s`);
+});
+
+test("cut in before his eyes are known, the view takes them at once; a blocked carrier is lifted over", () => {
+  const s = snap();
+  const read = reads.get(s)[0];
+  for (let i = 0; i < 400 && s.phase === "live"; i++) {
+    if (s.t >= read.idealT) command(s, { type: "throw", id: read.id, throwType: "bullet" });
+    step(s);
+  }
+  assert.equal(s.phase, "air");
+  const c = camera();
+  see(c.ctx, s).eye = null;
+  v.updateView(c.view, s, c.ctx, DT);
+  c.ctx.eye = [s.qb.x + 0.1, s.qb.y + 0.3, 1.75];
+  v.updateView(c.view, s, c.ctx, DT);
+  assert.ok(Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]) < 0.01);
+  for (let i = 0; i < 900 && s.phase !== "dead"; i++) step(s);
+  const rest = camera(), up = camera("helmet", { lift: 0.6 });
+  v.RISE.on = false;
+  try {
+    for (const k of [rest, up]) v.updateView(k.view, s, see(k.ctx, s), DT);
+    assert.ok(up.view.z > rest.view.z + 0.5);
+  } finally {
+    v.RISE.on = true;
+  }
+});

@@ -71,11 +71,10 @@ export function trackSet(k, x, v = 0) {
 // Start a planned move from where the channel is onto `goal`, which is
 // where the goal will be at the end of the frame about to be advanced.
 export function trackPlan(k, goal, gv, T, most = Infinity) {
-  const v = clamp(k.v - gv, -most, most);
   k.g = k.raw = goal;
   k.gv = gv;
   k.fresh = true;
-  k.move = settleFrom(k.x - goal, v, clamp(k.a, -most * 8, most * 8), Math.max(0.05, T));
+  k.move = settleFrom(k.x - goal, clamp(k.v - gv, -most, most), clamp(k.a, -most * 8, most * 8), Math.max(0.05, T));
 }
 // Advance. `gv` is the goal's speed, `w` how quickly the filtered goal
 // closes on it. `top` caps the filtered goal's speed.
@@ -87,8 +86,7 @@ export function trackTo(k, goal, gv, w, dt, top = Infinity) {
     // Back up one frame along the goal's path.
     k.fresh = false;
     k.g = k.raw = goal - k.gv * dt;
-    k.move.e += k.gv * dt;
-    Object.assign(k.move, settleFrom(k.move.e, k.move.v, k.move.a, k.move.T));
+    k.move = settleFrom(k.x - k.g, k.move.v, k.move.a, k.move.T);
   }
   const g0 = k.raw;
   for (let i = 1; i <= n; i++) {
@@ -123,7 +121,7 @@ export function trackTo(k, goal, gv, w, dt, top = Infinity) {
 
 // The lens for watching a man `far` yards off: he fills about `fill` of the
 // picture's height, between `tight` and `wide` degrees.
-export const WATCH = Object.freeze({ fill: 0.118, tight: 37, wide: 60, body: 2.05, seat: 0.1, chest: 1.15 });
+export const WATCH = Object.freeze({ fill: 0.118, tight: 37, wide: 60, close: 66, body: 2.05, seat: 0.1, chest: 1.15 });
 export function watchLens(far) {
   const half = WATCH.body / (2 * WATCH.fill);
   // (Eased toward the limits, so a runner going away doesn't stop the zoom dead.)
@@ -132,15 +130,17 @@ export function watchLens(far) {
   const hi = Math.log(tanOf(WATCH.wide));
   const mid = (lo + hi) / 2;
   const span = (hi - lo) / 2;
-  return fovOf(Math.exp(mid + span * Math.tanh((want - mid) / span)));
+  const fov = fovOf(Math.exp(mid + span * Math.tanh((want - mid) / span)));
+  // Right beside him the whole man needs the pocket's lens.
+  return lerp(fov, WATCH.close, 1 - smooth((far - 3) / 6));
 }
 
 // ------------------------------------------------------------ seeing over men
 
 // How far the view may rise over his eyes to see the catch past the men in
-// between. `most` yards in all, the deep ball's rise included; less on a
-// short throw (`near` to `full` yards).
-export const OVER = Object.freeze({ most: 1.25, short: 0.75, near: 10, full: 24, top: 2.0, see: 1.45, core: 0.4, edge: 1.0, gap: 2.6, from: 1.3 });
+// between. `most` yards in all, the deep ball's rise included, for a catch
+// `full` yards off; `short` at `near` yards; nothing inside `none`.
+export const OVER = Object.freeze({ most: 1.2, short: 0.7, none: 8, near: 14, full: 24, top: 2.1, see: 1.3, core: 0.4, edge: 1.0, gap: 2.6, from: 1.3 });
 
 // The eye height that sees a point `see` high at (x, y) over everyone
 // between, looking `ahead` seconds on.
@@ -171,13 +171,14 @@ export function clearHeight(s, ex, ey, ez, x, y, skip, ahead = 0) {
   }
   return need;
 }
-export const overLimit = (far) => lerp(OVER.short, OVER.most, smooth((far - OVER.near) / (OVER.full - OVER.near)));
+export const overLimit = (far) => lerp(OVER.short, OVER.most, smooth((far - OVER.near) / (OVER.full - OVER.near))) * smooth((far - OVER.none) / (OVER.near - OVER.none));
 
 // ------------------------------------------------------------ state
 
 export function createFeel() {
   return {
     on: false,
+    kept: false,
     of: null,
     mode: "",
     // weight, on the drawn camera
@@ -190,6 +191,7 @@ export function createFeel() {
     px: 0,
     py: 0,
     dip: { x: 0, v: 0 },
+    knock: 0,
     lean: createFollow(),
     nod: createFollow(),
     z: 0,
@@ -200,7 +202,6 @@ export function createFeel() {
     joltT: 9,
     shaken: 0,
     arrive: 1,
-    arriveBy: 0,
     phase: "",
     // free camera
     free: false,
@@ -211,7 +212,13 @@ export function createFeel() {
     high: createTrack(),
     fx: createTrack(),
     fy: createTrack(),
-    fz: createTrack(),
+    ox: 0,
+    oy: 0,
+    gap: 0,
+    mx: 0,
+    my: 0,
+    hx: 0,
+    hy: 0,
     cvx: 0,
     cvy: 0,
     since: 0,
@@ -222,16 +229,17 @@ export function createFeel() {
     ey: 0,
     ez: 1.8,
     held: null,
-    base: null,
-    rest: 0,
+    stopped: false,
+    blind: false,
+    seen: 1.8,
   };
 }
 
 function rest(f, view) {
-  f.stride = f.vx = f.vy = f.svx = f.svy = 0;
+  f.stride = f.vx = f.vy = f.svx = f.svy = f.mx = f.my = 0;
   f.px = view.x;
   f.py = view.y;
-  f.dip.x = f.dip.v = 0;
+  f.dip.x = f.dip.v = f.knock = 0;
   followSet(f.lean, 0);
   followSet(f.nod, 0);
   f.z = f.pitch = f.roll = f.fov = 0;
@@ -240,9 +248,7 @@ function rest(f, view) {
   f.over = 0;
   f.arc = null;
   f.held = null;
-  f.base = null;
   f.since = 0;
-  f.rest = 0;
 }
 
 // ------------------------------------------------------------ weight
@@ -257,13 +263,15 @@ function weigh(f, view, s, ctx, dt, live) {
   f.px = view.x;
   f.py = view.y;
   const moved = Math.hypot(dx, dy);
+  f.mx = moved > 1.5 ? 0 : dx / dt;
+  f.my = moved > 1.5 ? 0 : dy / dt;
   const calm = !!ctx.calm || !live || moved > 1.5;
   // His body's speed, from the simulation where it has one: the drawn eye
   // carries the sway of his head.
   const qb = s.qb || {};
   const sim = s.phase !== "presnap" && s.phase !== "dead";
-  const vx = calm ? 0 : sim ? qb.vx || 0 : dx / dt;
-  const vy = calm ? 0 : sim ? qb.vy || 0 : dy / dt;
+  const vx = calm ? 0 : sim ? qb.vx || 0 : clamp(dx / dt, -9, 9);
+  const vy = calm ? 0 : sim ? qb.vy || 0 : clamp(dy / dt, -9, 9);
   const k = ease(dt, 14);
   f.vx += (vx - f.vx) * k;
   f.vy += (vy - f.vy) * k;
@@ -285,7 +293,8 @@ function weigh(f, view, s, ctx, dt, live) {
   followTo(f.lean, clamp(-side / 5, -1, 1) * WEIGHT.lean, 12, dt);
   followTo(f.nod, clamp(-push / 4, -1, 1) * WEIGHT.nod, 12, dt);
   // Knees give as he sets off and as he plants.
-  spring(f.dip, -WEIGHT.dip * smooth(brake / 4.5), 11, dt);
+  f.knock *= Math.exp(-dt * 9);
+  spring(f.dip, -WEIGHT.dip * smooth(brake / 4.5) - f.knock, 13, dt);
 
   const g = f.gait;
   // Each footfall: a soft low point and a rounder top.
@@ -299,6 +308,11 @@ function weigh(f, view, s, ctx, dt, live) {
 // ------------------------------------------------------------ after the release
 
 const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+
+// Where a throw sits in the picture, as shares of the half height: the ball
+// no higher than `top`, the receiver's feet no lower than `feet` (the
+// facemask's upper bar crosses at about 0.6 under the middle).
+export const ARC_ROOM = Object.freeze({ top: 0.72, feet: 0.55, widen: 18, most: 0.26 });
 
 // How a throw's arc sits in the picture from (ex, ey, ez). Returns the lens
 // to watch it through and, along the flight, how far to tilt up for it.
@@ -319,35 +333,37 @@ function planArc(b, ex, ey, ez, wider, lens) {
     top = Math.max(top, el[i]);
   }
   // Widen part of the way toward holding the whole arc.
-  const span = Math.max(0, top - low);
-  const fit = fovOf(Math.tan(Math.min(1.2, span / 2 / 0.8)) / wider);
-  const fov = clamp(Math.max(lens, Math.min(fit, lens + 14)), WATCH.tight, 64);
-  const half = (fovOf(tanOf(fov) * wider) * DEG) / 2;
+  const span = Math.min(1.6, Math.max(0, top - low));
+  const fit = fovOf(Math.tan(span / 2) / ((ARC_ROOM.top + ARC_ROOM.feet) / 2) / wider);
+  const fov = clamp(Math.max(lens, Math.min(fit, lens + ARC_ROOM.widen + 8 * smooth((span - 0.5) / 0.25))), WATCH.tight, 66);
+  // A long, high throw is watched wide and closed in on as it comes down.
+  const land = (b.T || 0) > 2.2 ? Math.max(lens, fov - 12) : fov;
   const tilt = new Float64Array(N + 1);
-  const rest = restPitch(ez, far, half);
-  // The receiver's feet stay inside the bottom of the picture.
-  const most = Math.max(0, low + half * 0.78 - rest);
-  const cap = Math.min(most, 0.3);
-  for (let i = 0; i <= N; i++) tilt[i] = clamp(el[i] - half * 0.62 - rest, 0, cap);
+  for (let i = 0; i <= N; i++) {
+    const t = tanOf(lerp(fov, land, smooth((i / N - 0.5) / 0.3))) * wider;
+    const rest = restPitch(ez, far, Math.atan(t));
+    const most = Math.max(0, low + Math.atan(ARC_ROOM.feet * t) - rest);
+    tilt[i] = clamp(el[i] - Math.atan(ARC_ROOM.top * t) - rest, 0, Math.min(most, ARC_ROOM.most));
+  }
   // One unhurried lift and fall: reach ahead of the ball and round it off.
   const wide = new Float64Array(N + 1);
   for (let i = 0; i <= N; i++) {
     let m = 0;
-    for (let j = Math.max(0, i - 3); j <= Math.min(N, i + 5); j++) m = Math.max(m, tilt[j]);
+    for (let j = Math.max(0, i - 2); j <= Math.min(N, i + 6); j++) m = Math.max(m, tilt[j]);
     wide[i] = m;
   }
   const out = new Float64Array(N + 1);
   for (let i = 0; i <= N; i++) {
     let sum = 0;
     let wsum = 0;
-    for (let j = -5; j <= 5; j++) {
-      const w = Math.exp(-(j * j) / 10);
+    for (let j = -4; j <= 4; j++) {
+      const w = Math.exp(-(j * j) / 8);
       sum += w * wide[clamp(i + j, 0, N)];
       wsum += w;
     }
-    out[i] = (sum / wsum) * (1 - smooth((i / N - 0.7) / 0.3));
+    out[i] = (sum / wsum) * (1 - smooth((i / N - 0.75) / 0.25));
   }
-  return { fov, tilt: out, N, T: b.T || 1, at: Number.isFinite(b.releaseT) ? b.releaseT : 0 };
+  return { fov, land, tilt: out, N, T: b.T || 1, at: Number.isFinite(b.releaseT) ? b.releaseT : 0 };
 }
 function tiltAt(arc, t) {
   if (!arc) return 0;
@@ -356,16 +372,16 @@ function tiltAt(arc, t) {
   return lerp(arc.tilt[i], arc.tilt[i + 1], u - i);
 }
 // The pitch that seats a man `far` off a little under the middle.
-const restPitch = (ez, far, half) => clamp(Math.atan2(WATCH.chest - ez, Math.max(3, far)) + Math.atan(WATCH.seat * Math.tan(half)), -0.4, 0.3);
+const restPitch = (ez, far, half) => clamp(Math.atan2(WATCH.chest - ez, Math.max(2.5, far)) + Math.atan(WATCH.seat * smooth((far - 4) / 10) * Math.tan(half)), -0.4, 0.3);
 
 // How long the turn onto a throw takes.
 export function turnTime(off, flight, half) {
   const a = Math.abs(off);
-  let T = 0.34 + 0.42 * Math.sqrt(a);
+  let T = 0.38 + 0.45 * Math.sqrt(a);
   // Outside the picture it has to be there well before the ball is.
   const out = smooth((a - half * 0.55) / (half * 0.8));
   const due = Math.max(0.26, flight * lerp(0.95, 0.62, out));
-  T = Math.min(T, Math.max(due, lerp(0.5, 0.3, out)));
+  T = Math.min(T, Math.max(due, lerp(0.58, 0.3, out)));
   return Math.max(T, (1.875 * a) / lerp(5, 11, out));
 }
 
@@ -375,6 +391,9 @@ const who = (s) => (s.carrier && s.byId && s.byId[s.carrier] && s.carrier !== s.
 function subject(s, ctx) {
   if (s.phase === "presnap" || s.phase === "live") return null;
   if (s.result && s.phase === "dead" && (s.result.kind === "sack" || s.result.kind === "scramble" || s.result.kind === "delay")) return null;
+  if (s.qbRunner) return null;
+  // Put on the ground himself, he goes down with his head.
+  if (s.phase === "dead" && ctx.eye && ctx.head && ctx.eye[2] < 1.2) return null;
   const b = s.ball;
   if (s.phase === "air" && b && b.target && ctx.ball) return "air";
   if (s.incompleteTail && (s.incompleteTail.active || s.phase === "dead") && ctx.ball) return "tail";
@@ -391,10 +410,10 @@ function wantOver(s, f, x, y, skip, ahead, far) {
   return clamp(need - ez, 0, overLimit(far));
 }
 
-// Drives the helmet camera once the ball is gone. `g` is view.js's goal,
-// `rise` the deep ball's rise in it and `may` whether the view may rise at
-// all. `wider` is how much an upright screen widens the lens. Returns false
-// to leave the frame to view.js.
+// Drives the helmet camera once the ball is gone. `g` is view.js's goal.
+// Of `kit`, `riseFull` is the deep ball's whole rise, `may` whether the view
+// may rise at all and `wider` how much an upright screen widens the lens.
+// Returns false to leave the frame to view.js.
 function watch(f, view, s, ctx, g, dt, cut, kit) {
   const what = subject(s, ctx);
   if (!what) return false;
@@ -404,7 +423,8 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
   const now = s.t + lead;
   const b = s.ball || {};
   const eye = ctx.eye;
-  const rawZ = eye ? eye[2] : 1.85;
+  // (Bent over in his follow-through, the view doesn't sink with him.)
+  const rawZ = eye ? clamp(eye[2], 1.72, 2.05) : f.free && !cut ? f.ez : f.seen;
   const thrown = !!s.throwInfo && !s.throwInfo.throwaway && !b.throwaway;
   const begin = !f.free || cut;
 
@@ -414,30 +434,49 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
   const ox = g.x - bx;
   const oy = g.y - by;
   if (begin) {
-    const from = cut ? g : view;
-    f.ox = from.x - bx;
-    f.oy = from.y - by;
+    // From where the camera was, carried on a frame. Under center that can
+    // be a step behind his eyes; the gap closes slowly.
+    f.ox = cut ? ox : view.x + f.mx * dt - bx;
+    f.oy = cut ? oy : view.y + f.my * dt - by;
+    f.gap = Math.hypot(f.ox - ox, f.oy - oy);
+    if (f.gap > 3) {
+      f.ox = ox;
+      f.oy = oy;
+      f.gap = 0;
+    }
     f.ez = rawZ;
     f.over = 0;
     f.overT = 0;
     f.arc = null;
     f.since = 0;
-    f.rest = 0;
     f.held = null;
+    f.stopped = false;
+    f.blind = cut && !eye;
+  } else if (f.blind && eye) {
+    // Cut in before the world had said where his eyes are: take them at once.
+    f.blind = false;
+    f.ox = ox;
+    f.oy = oy;
+    f.gap = 0;
+    trackSet(f.high, f.high.x + rawZ - f.ez);
+    f.ez = rawZ;
+    f.since += dt;
   } else {
     const k = ease(dt, 2.5);
     f.ox += (ox - f.ox) * k;
     f.oy += (oy - f.oy) * k;
-    // (Within reach of his eyes, so the world keeps carrying the camera.)
-    const ex = f.ox - ox;
-    const ey = f.oy - oy;
-    const e = Math.hypot(ex, ey);
-    if (e > 0.16) {
-      f.ox = ox + (ex / e) * 0.16;
-      f.oy = oy + (ey / e) * 0.16;
-    }
+    f.gap *= Math.exp(-dt * 2);
     f.ez += (rawZ - f.ez) * ease(dt, 3);
     f.since += dt;
+  }
+  // (Within reach of his eyes, so the world keeps carrying the camera.)
+  const ex = f.ox - ox;
+  const ey = f.oy - oy;
+  const e = Math.hypot(ex, ey);
+  const reach = Math.max(0.12, f.gap);
+  if (e > reach) {
+    f.ox = ox + (ex / e) * reach;
+    f.oy = oy + (ey / e) * reach;
   }
   f.ex = bx + f.ox;
   f.ey = by + f.oy;
@@ -482,15 +521,22 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
     f.cvx += (tvx - f.cvx) * k;
     f.cvy += (tvy - f.cvy) * k;
   }
+  const near = Math.hypot(tx - f.ex, ty - f.ey);
+  // A man right beside him is watched a few yards up the way he is going,
+  // so the head doesn't whip round as he passes.
+  const back = c && c.side === "D" ? -1 : 1;
+  const push = Math.max(0, 5 - near);
+  const ahead5 = (push * push) / 5;
+  tx += f.cvx * 0.12 * (push / 5);
+  ty += back * ahead5 + f.cvy * 0.12 * (push / 5);
   const dx = tx - f.ex;
   const dy = ty - f.ey;
-  const far = Math.hypot(dx, dy);
-  if (far < 1.5 && !begin) return hold(f, view, dt);
-  if (far < 1.5) return false;
+  const far = Math.max(1.5, Math.hypot(dx, dy));
 
   // Height.
   const rise = kit.riseFull;
-  if (kit.may && (thrown || what === "carry") && what !== "tail" && what !== "spot") {
+  // (As with the deep ball's rise, only after a throw.)
+  if (kit.may && thrown && what !== "tail" && what !== "spot" && (!dead || begin)) {
     f.overT -= dt;
     if (begin || f.overT <= 0) {
       f.overT = 0.1;
@@ -500,11 +546,12 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
   }
   if (!kit.may) f.over = 0;
   const down = 1 - smooth(((ctx.deadFor || 0) - kit.hold) / kit.down);
-  const over = Math.max(rise, f.over) * down;
-  const z = f.ez + over;
+  // (After the whistle the page asks for more when he is still hidden.)
+  const over = Math.max(rise, ctx.calm ? f.over * 0.6 : f.over) * down;
+  const z = f.ez + Math.max(over, Math.min(Math.max(over, OVER.most) + 0.3, over + (ctx.lift || 0)));
 
   // Lens.
-  let fov = watchLens(far);
+  let fov = watchLens(near);
   if (what === "air") {
     if (!f.arc || begin) {
       const flight = b.T || 1;
@@ -513,17 +560,20 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
       f.arc = planArc(b, f.ex, f.ey, z, wider, lerp(Math.min(view.fov, 66), fov, thrown ? part : part * 0.5));
       if (!Number.isFinite(b.releaseT)) f.arc.at = now;
     }
-    fov = f.arc.fov;
+    fov = lerp(f.arc.fov, f.arc.land, smooth(((now - f.arc.at) / f.arc.T - 0.5) / 0.3));
     f.held = fov;
   } else if (what === "carry" && !dead) {
-    // Out of a widened arc the lens comes in; it doesn't open again at the catch.
-    if (f.arc && fov > f.arc.fov) fov = Math.max(f.arc.fov, Math.min(fov, f.arc.fov + (fov - f.arc.fov) * 0.5));
+    // Out of a flick's wider lens it comes in; it opens only halfway at the catch.
+    if (f.arc && fov > f.arc.land) fov = (fov + f.arc.land) / 2;
     f.held = fov;
-  } else {
-    // The play is over: the lens stays where it was going.
-    if (f.held === null) f.held = fov;
-    fov = f.held;
-  }
+  } else if (f.held === null) fov = f.held = fov;
+  else if (!f.stopped && !begin) {
+    // The play is over: the lens coasts to a stop.
+    const going = fovOf(Math.exp(f.lens.x + f.lens.v * 0.25));
+    fov = f.held = ctx.calm ? 60 + (going - 60) * 2 : going;
+  } else fov = f.held;
+  const stop = (dead || what === "tail" || what === "spot") && !f.stopped;
+  f.stopped = dead || what === "tail" || what === "spot";
   if (ctx.calm) fov = lerp(fov, 60, 0.5);
   const lens = Math.log(tanOf(fov));
   const half = Math.atan(tanOf(fov) * wider);
@@ -531,11 +581,11 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
 
   // Aim.
   const yaw = Math.atan2(dy, dx);
-  const rate = (dx * f.cvy - dy * f.cvx) / (far * far);
+  const rate = clamp((dx * f.cvy - dy * f.cvx) / (far * far), -2.5, 2.5) * smooth((near - 1.5) / 4);
   let tip = restPitch(z, far, half);
   if (what === "air") tip += tiltAt(f.arc, now + 0.12) * (ctx.calm ? 0.6 : 1);
   if (what === "tail") tip -= half * 0.06;
-  const tipRate = ((z - WATCH.chest) / (far * far + (z - WATCH.chest) ** 2)) * ((dx * f.cvx + dy * f.cvy) / far);
+  const tipRate = clamp(((z - WATCH.chest) / (far * far + (z - WATCH.chest) ** 2)) * ((dx * f.cvx + dy * f.cvy) / far), -0.5, 0.5);
 
   if (cut) {
     trackSet(f.yaw, yaw);
@@ -544,35 +594,39 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
     trackSet(f.high, z);
     f.yaw.gv = rate;
   } else if (begin) {
-    trackSet(f.yaw, view.yaw, clamp(kit.yawRate, -3, 3));
+    trackSet(f.yaw, view.yaw, clamp(kit.yawRate, -6, 6));
     trackSet(f.tip, view.pitch);
     trackSet(f.lens, Math.log(tanOf(view.fov)));
     trackSet(f.high, view.z);
     const goal = view.yaw + wrap(yaw - view.yaw);
     const flight = what === "air" ? Math.max(0.2, ahead) : 0.8;
-    const T = turnTime(goal - view.yaw, flight, across);
-    trackPlan(f.yaw, goal, rate, T, 3);
+    const T = Math.max(turnTime(goal - view.yaw, flight, across), lerp(0.9, 0, smooth((near - 3) / 5)));
+    trackPlan(f.yaw, goal, rate, T, 6);
     trackPlan(f.tip, tip, tipRate, Math.max(T, 0.5), 1);
-    const zoom = what === "air" ? clamp(flight * 1.05, 0.75, 1.7) : 0.9;
-    trackPlan(f.lens, lens, 0, zoom + 0.25 * smooth(Math.abs(goal - view.yaw) / 1.2), 1);
-    trackPlan(f.high, z, 0, what === "air" ? clamp(flight * 0.8, 0.45, 0.9) : 0.7, 3);
+    // A long zoom takes its time: never much past 30 degrees a second.
+    const span = (1.875 * Math.abs(fov - view.fov)) / (30 / Math.sqrt(wider));
+    const zoom = Math.max(span, what === "air" ? clamp(flight * 1.1, 0.8, 1.8) : 1);
+    trackPlan(f.lens, lens, 0, Math.min(2.4, zoom) + 0.25 * smooth(Math.abs(goal - view.yaw) / 1.2), 1);
+    trackPlan(f.high, z, 0, Math.max(0.55 + 0.4 * Math.abs(z - view.z), what === "air" ? clamp(flight * 0.8, 0.55, 1) : 0.8), 3);
   } else if (f.what !== what) {
     const goal = f.yaw.g + wrap(yaw - f.yaw.g);
-    const T = Math.abs(goal - f.yaw.x) > 0.25 ? turnTime(goal - f.yaw.x, 0.8, across) : 0.55;
+    const left = f.yaw.move ? f.yaw.move.T - f.yaw.move.t : 0;
+    const T = Math.max(left, Math.abs(goal - f.yaw.x) > 0.25 ? turnTime(goal - f.yaw.x, 0.8, across) : 0.55, lerp(0.8, 0, smooth((near - 3) / 5)));
     // (The planned move carries on from the speed and push the camera has.)
-    trackPlan(f.yaw, goal, rate, T, 6);
-    trackPlan(f.tip, tip, tipRate, 0.6, 2);
-    trackPlan(f.lens, lens, 0, 1.1, 1);
-    trackPlan(f.high, z, 0, 0.8, 3);
-  }
+    trackPlan(f.yaw, goal, rate, T, 12);
+    trackPlan(f.tip, tip, tipRate, 0.6, 3);
+    trackPlan(f.lens, lens, 0, stop ? 0.8 : 1.2, 1);
+    // A move still under way to the same place carries on.
+    if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, 0.9, 3);
+  } else if (stop) trackPlan(f.lens, lens, 0, 0.8, 1);
   f.free = true;
   f.what = what;
   if (!cut) {
     const goal = f.yaw.raw + wrap(yaw - f.yaw.raw);
-    trackTo(f.yaw, goal, clamp(rate, -2.5, 2.5), what === "carry" ? 9 : 10, dt, 4);
-    trackTo(f.tip, tip, clamp(tipRate, -0.5, 0.5), 8, dt, 1.5);
+    trackTo(f.yaw, goal, rate, what === "carry" ? 9 : 10, dt, 4);
+    trackTo(f.tip, tip, tipRate, 8, dt, 1.5);
     trackTo(f.lens, lens, 0, 3.2, dt, 0.5);
-    trackTo(f.high, z, 0, 4.5, dt, 2.5);
+    trackTo(f.high, z, 0, 5.5, dt, 2.4);
   }
   const was = view.yaw;
   view.x = f.ex;
@@ -586,36 +640,28 @@ function watch(f, view, s, ctx, g, dt, cut, kit) {
   return true;
 }
 
-function hold(f, view, dt) {
-  const was = view.yaw;
-  view.x = f.ex;
-  view.y = f.ey;
-  view.yaw = trackTo(f.yaw, f.yaw.g, 0, 8, dt);
-  view.pitch = trackTo(f.tip, f.tip.g, 0, 8, dt);
-  view.yawRate = dt > 0 ? (view.yaw - was) / dt : 0;
-  return true;
-}
-
 // ------------------------------------------------------------ the film camera in play
 
 // Once the ball is gone the film camera goes with it: `along` of the way
-// downfield past where it stood, `across` of the way toward its side, and
-// in by up to `push` of its lens.
-export const CHASE = Object.freeze({ along: 0.72, across: 0.4, push: 0.2, from: 8, most: 11, w: 3.4 });
+// downfield past `from` yards beyond the line, `across` of the way toward
+// its side (at most `most` yards), and in by `push` of its lens. An upright
+// screen, where the men are specks, comes in further and follows closer.
+export const CHASE = Object.freeze({ along: 0.72, across: 0.4, push: 0.18, from: 8, most: 11, w: 4.6 });
 
-function chase(f, view, s, ctx, g, dt, cut, kit) {
+function chase(f, view, s, ctx, dt, cut, kit) {
   const b = s.ball || {};
   const c = who(s);
   const runner = s.qbRunner && s.phase === "live" ? s.qb : null;
-  const tail = s.incompleteTail && (s.incompleteTail.active || s.phase === "dead");
+  const dead = s.phase === "dead";
+  const tail = s.incompleteTail && (s.incompleteTail.active || dead);
+  const lead = ctx.lead || 0;
   let x;
   let y;
   let vx = 0;
   let vy = 0;
-  const dead = s.phase === "dead";
   if (s.phase === "air" && b.target) {
     // Toward where it comes down, a little behind the ball's own progress.
-    const u = b.T > 0 && Number.isFinite(b.releaseT) ? clamp((s.t - b.releaseT) / b.T, 0, 1) : 1;
+    const u = b.T > 0 && Number.isFinite(b.releaseT) ? clamp((s.t + lead - b.releaseT) / b.T, 0, 1) : 1;
     const from = b.from || s.qb;
     const k = 0.45 + 0.55 * u;
     x = lerp(from.x, b.target.x, k);
@@ -627,44 +673,58 @@ function chase(f, view, s, ctx, g, dt, cut, kit) {
     if (!dead) {
       vx = p.vx || 0;
       vy = p.vy || 0;
+      x += vx * lead;
+      y += vy * lead;
     }
-  } else if (tail && ctx.ball) {
-    x = b.target ? b.target.x : ctx.ball[0];
-    y = b.target ? b.target.y : ctx.ball[1];
-  } else if (f.free && f.held) {
-    x = f.held.x;
-    y = f.held.y;
+  } else if ((tail || (dead && s.throwInfo)) && b.target) {
+    x = b.target.x;
+    y = b.target.y;
+  } else if (f.free) {
+    x = f.hx;
+    y = f.hy;
   } else return false;
-  f.held = { x, y };
+  f.hx = x;
+  f.hy = y;
 
   const base = kit.base;
   const begin = !f.free || cut;
   if (begin) {
-    f.since = 0;
+    f.since = cut ? 9 : 0;
     f.cvx = vx;
     f.cvy = vy;
+  } else {
+    f.since += dt;
+    const k = ease(dt, 3);
+    f.cvx += (vx - f.cvx) * k;
+    f.cvy += (vy - f.cvy) * k;
   }
-  f.since += cut ? 9 : dt;
-  const k = ease(dt, 4);
-  f.cvx += (vx - f.cvx) * k;
-  f.cvy += (vy - f.cvy) * k;
 
   const calm = ctx.calm ? 0.5 : 1;
-  const narrow = 1 / Math.max(1, kit.wider);
-  const past = Math.max(0, y - (s.los + CHASE.from));
-  // (Soft at the knee, so crossing it is not felt.)
+  const tall = smooth((kit.wider - 1) / 1.6); // 0 on a wide window, 1 on an upright phone
+  const share = lerp(CHASE.across, 0.75, tall) * calm;
+  const most = lerp(CHASE.most, 16, tall);
   const knee = y - (s.los + CHASE.from);
-  const on = knee > 6 ? past : knee < -6 ? 0 : ((knee + 6) * (knee + 6)) / 24;
-  const along = Math.min(on, 110 - (s.los + CHASE.from)) * CHASE.along * calm;
-  const side = clamp((x - base.x) * CHASE.across * narrow * calm, -CHASE.most, CHASE.most);
-  const inn = smooth(f.since / 1.4) * CHASE.push * calm * (s.phase === "live" ? 0.6 : 1);
+  // (Soft at the knee, so crossing it is not felt.)
+  const on = knee > 6 ? knee : knee < -6 ? 0 : ((knee + 6) * (knee + 6)) / 24;
+  const room = Math.max(0, 108 - (s.los + CHASE.from));
+  const along = Math.min(on, room) * CHASE.along * calm;
+  const want = (x - base.x) * share;
+  const side = most * Math.tanh(want / most);
+  const inn = smooth(f.since / lerp(1.6, 2.2, tall)) * lerp(CHASE.push, 0.45, tall) * calm * (runner ? 0.6 : 1);
   const fov = fovOf(tanOf(base.fov) * (1 - inn));
   // Keep the man a little over the middle as the camera comes in.
   const gy = base.y + along;
-  const reach = base.z / Math.tan(-base.pitch);
-  const seen = gy + reach;
-  const want = Math.atan2(-base.z, Math.max(14, lerp(seen, y + 2, 0.35 * smooth(f.since / 1.2)) - gy));
-  const tip = clamp(want, Math.min(base.pitch, -0.95), -0.4);
+  const seen = gy + base.z / Math.tan(-base.pitch);
+  const aimAt = lerp(seen, y + 2, lerp(0.35, 0.8, tall) * smooth(f.since / 1.4));
+  let tip = clamp(Math.atan2(-base.z, Math.max(14, aimAt - gy)), Math.min(base.pitch, -0.95), Math.max(base.pitch, -0.4));
+  // A very high throw lifts the top of the picture after it.
+  if (begin) f.over = 0;
+  let lift = 0;
+  if (s.phase === "air" && b.T > 0 && Number.isFinite(b.releaseT) && arcAt(b, s.t + lead + 0.35, ARC)) {
+    lift = Math.max(0, Math.atan2(ARC.z - base.z, Math.max(10, ARC.y - gy)) - 0.85 * (fov * DEG) / 2 - tip);
+  }
+  f.over = cut ? lift : f.over + (lift - f.over) * ease(dt, 4);
+  tip = Math.min(-0.2, tip + f.over);
 
   if (cut) {
     trackSet(f.fx, base.x + side);
@@ -672,21 +732,22 @@ function chase(f, view, s, ctx, g, dt, cut, kit) {
     trackSet(f.tip, tip);
     trackSet(f.lens, fov);
   } else {
+    const sx = f.cvx * share * (1 - (side / most) ** 2);
+    const sy = on < room ? f.cvy * CHASE.along * calm * clamp((knee + 6) / 12, 0, 1) : 0;
     if (begin) {
       trackSet(f.fx, view.x);
       trackSet(f.fy, view.y);
       trackSet(f.tip, view.pitch);
       trackSet(f.lens, view.fov);
-      trackPlan(f.fx, base.x + side, 0, 1.3, 20);
-      trackPlan(f.fy, gy, 0, 1.3, 30);
+      trackPlan(f.fx, base.x + side, sx, 1.3, 20);
+      trackPlan(f.fy, gy, sy, 1.3, 30);
       trackPlan(f.tip, tip, 0, 1.3, 1);
       trackPlan(f.lens, fov, 0, 0.6, 20);
     }
-    const w = CHASE.w + 1.5;
-    trackTo(f.fx, base.x + side, f.cvx * CHASE.across * narrow * calm, w, dt, 14);
-    trackTo(f.fy, gy, on > 3 ? f.cvy * CHASE.along * calm : 0, w, dt, 24);
-    trackTo(f.tip, tip, 0, w, dt, 0.4);
-    trackTo(f.lens, fov, 0, 5, dt, 12);
+    trackTo(f.fx, base.x + side, sx, CHASE.w, dt, 16);
+    trackTo(f.fy, gy, sy, CHASE.w, dt, 26);
+    trackTo(f.tip, tip, 0, CHASE.w, dt, 0.4);
+    trackTo(f.lens, fov, 0, 5, dt, 30);
   }
   f.free = true;
   f.what = "chase";
@@ -709,7 +770,7 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   const of = s.offense || s;
   const fresh = !f.on || f.of !== of || f.mode !== view.mode;
   if (fresh) {
-    const switched = f.on && f.of === of && f.mode !== view.mode;
+    const switched = f.on && f.of === of && f.mode !== view.mode && !(kit.keep && !f.kept);
     rest(f, view);
     f.arrive = switched && !ctx.calm && !(view.mode === "sky" && kit.aim) ? 0 : 1;
     f.jolt = 0;
@@ -719,15 +780,17 @@ export function feelBefore(f, view, s, ctx, g, dt, cut, kit) {
   f.on = true;
   f.of = of;
   f.mode = view.mode;
+  f.kept = kit.keep;
   if (view.shake > f.shaken + 0.05 && !ctx.calm) {
     f.jolt = view.shake;
     f.joltT = 0;
   }
   const sky = view.mode === "sky";
+  if (!sky && ctx.eye && ctx.eye[2] > 1.4) f.seen = clamp(ctx.eye[2], 1.72, 2.05);
   let done = false;
   if (!kit.aim && !kit.keep) {
     if (cut && f.free) done = true; // a held frame stays as it is
-    else done = sky ? chase(f, view, s, ctx, g, dt, cut, kit) : watch(f, view, s, ctx, g, dt, cut, kit);
+    else done = sky ? chase(f, view, s, ctx, dt, cut, kit) : watch(f, view, s, ctx, g, dt, cut, kit);
   }
   if (!done && f.free) {
     f.free = false;
@@ -749,9 +812,9 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
     f.joltT += dt;
     if (f.arrive < 1) f.arrive = Math.min(1, f.arrive + dt / ARRIVE.time);
     if (!sky) {
-      const live = s.phase === "presnap" || s.phase === "live";
-      if (s.phase === "live" && f.phase === "presnap" && !ctx.calm) f.dip.v -= 0.22;
-      if (s.phase === "air" && f.phase === "live" && !ctx.calm) f.dip.v -= 0.3;
+      const live = !kit.keep && (s.phase === "presnap" || s.phase === "live");
+      if (s.phase === "live" && f.phase === "presnap" && !ctx.calm) f.knock = 0.03;
+      if (s.phase === "air" && f.phase === "live" && !ctx.calm) f.knock = 0.04;
       weigh(f, view, s, ctx, dt, live);
     }
   }
