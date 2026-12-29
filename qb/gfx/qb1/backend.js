@@ -14,6 +14,28 @@ export const MAX_RATIO = 1.5;
 // True size on the screens the director was tuned on, larger where the
 // field is small and where the director looks down steeply (below 1.15).
 export const figureScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 || aspect < 1.15 ? 1.3 : 1);
+// The ball against the players, as today's host draws it.
+export const BALL_SCALE = 1.7;
+
+const DT = 1 / 60;
+// Whether play jumped ahead to its whistle between two frames, as when a
+// run is skipped. The same measure makes that a cut for the players
+// (shouldCutDeadJump in js/gameday/scene.js).
+export function skippedAhead(phase, t, s, dt) {
+  if (s.phase !== "dead" || phase === "dead") return false;
+  const ahead = phase === "presnap" && (!s.result || s.result.kind !== "delay") ? s.t : s.t - t;
+  return ahead > Math.max(Math.min(0.1, Math.max(0, dt)), DT) + 1.5 * DT;
+}
+
+// Drops what the players recorded of this play's contact, through the
+// slot's own reset() (gfx/anim/contact.js). Contact then starts over from
+// the next frame, so a tackle follows the whistle.
+export function forgetContact(world) {
+  const core = world.records && world.parts && world.parts.players && world.parts.players.core;
+  const slot = core && core.contact;
+  if (!slot || !slot.reset) return false;
+  try { slot.reset(); return true; } catch (err) { console.warn("[gfx] could not drop recorded contact:", err); return false; }
+}
 
 // Behind this line a camera looks through the near goal post, so play
 // leaves the post out, where today's stadium does (js/gameday/stadium.js).
@@ -53,6 +75,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
   let asked = null, lastNow = 0, lastTick = null, jump = true, before = null;
   let cone = null, coneOf = null;
   let whole = null, lastT = 0; // the play animated here from its snap on
+  let lastPhase = null, lastSeen = 0;
   let ran = false;
   let film = null;             // the directed replay's frame on screen
   let told = false;
@@ -169,8 +192,13 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
         jump = true;
         replays.drop();
         whole = s.phase === "presnap" ? s.offense : null;
-      } else if (whole && !view.replay && s.t - lastT > 0.5) whole = null; // a run skipped
-      if (!view.replay) lastT = s.t;
+      } else if (!view.replay && skippedAhead(lastPhase, lastT, s, f.now - lastSeen)) {
+        // A run skipped: what was recorded before the jump would put the
+        // tackle early. From here contact records the fall at the whistle.
+        whole = null;
+        forgetContact(world);
+      } else if (whole && !view.replay && s.t - lastT > 0.5) whole = null;
+      if (!view.replay) { lastT = s.t; lastPhase = s.phase; lastSeen = f.now; }
       watchPace(s, gap);
       // Held under a menu, the picture keeps its cone, so whoever was
       // hidden stays hidden there.
@@ -182,7 +210,7 @@ export function createBackend(world, { page, pace, steady = false, onSpent = () 
       postHidden = !view.replay && hidesPost(f.camera.position.y, postHidden && !jump);
       const drawn = draw({
         state: s, theme, now: f.now, lead: f.lead, cut: jump || (f.cut && !!view.replay), focus: cam.focus(), cheer: f.cheer,
-        scale: size, ballScale: 1.5 * size, huddle: !!view.huddle, replay: !!view.replay, tape: view.tape || null,
+        scale: size, ballScale: BALL_SCALE * size, huddle: !!view.huddle, replay: !!view.replay, tape: view.tape || null,
         vision, coach: !!view.coach, art: artOf(view), lines: true, hideNearPost: postHidden,
       }, f.camera);
       jump = false;

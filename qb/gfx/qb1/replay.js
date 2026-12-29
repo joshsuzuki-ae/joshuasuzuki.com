@@ -1,5 +1,6 @@
-import { whoFalls } from "../../js/gameday/motion.js";
+import { whoFalls, wonBy } from "../../js/gameday/motion.js";
 import { replayJob } from "../camera/replay.js";
+import { crowdCheer, RESTING_CHEER } from "../render/follow.js";
 
 // The directed instant replay QB1 offers after a big play on the new
 // renderer. It is apart from the teach tape: the players stand on the
@@ -23,6 +24,14 @@ export function notable(s) {
   const r = s && s.result;
   if (!r || s.phase !== "dead" || r.kind === "delay" || s.runAwaitingFilm) return false;
   return !!r.td || r.kind === "int" || r.kind === "sack" || (r.yards || 0) >= 15;
+}
+
+// How loud the crowd was at this play's whistle: the game's cheer
+// (js/app/snap-flow.js) and the home crowd's own, as live play shows them.
+export function cheerFor(s, theme) {
+  const r = s.result;
+  const cheer = crowdCheer({ cheer: r.td ? 1 : r.kind === "complete" && r.yards > 15 ? 0.6 : 0, won: wonBy(s), road: !!(theme && theme.road) });
+  return cheer > RESTING_CHEER ? cheer : 0;
 }
 
 export const fits = (s, frames) => notable(s) && !!frames && frames.length >= SHORTEST && frames[0].length === (s.offense.length + s.defense.length) * SLOTS + 5;
@@ -89,7 +98,7 @@ export function createReplays(world, { steady = false, budget = 3, clock = () =>
     } catch (err) { give(err); }
   }
   function roll(now, theme) {
-    Object.assign(on, { rolling: true, now, fallers: whoFalls(R.s), theme });
+    Object.assign(on, { rolling: true, now, fallers: whoFalls(R.s), theme, cheer: cheerFor(R.s, theme) });
     recent = [...R.replay.shots.map((x) => x.kind), ...recent].slice(0, 4);
   }
 
@@ -145,7 +154,7 @@ export function createReplays(world, { steady = false, budget = 3, clock = () =>
       const frame = {
         state: at.view.state, replay: at.view.replay, tape: at.view.tape && { ...at.view.tape },
         now: on.now, lead: 0, cut: on.cut || at.pose.cut, scale: R.scale, ballScale: 1.1 * R.scale,
-        focus: at.pose.focus, lines: false, cheer: 0.6, coach: true, art: null, vision: null, huddle: false,
+        focus: at.pose.focus, lines: false, cheer: at.after > 0 ? on.cheer : 0, coach: true, art: null, vision: null, huddle: false,
         theme: on.theme,
         ...(at.after > 0 ? { contactReplay: true, fallers: on.fallers, deadFor: at.after } : null),
       };

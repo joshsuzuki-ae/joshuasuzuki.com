@@ -732,10 +732,7 @@ function refreshActions(changed) {
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
   } else if (s.phase === "dead") {
     if (isSituation()) {
-      if (g.over) {
-        out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
-        if (app.lastEntry && filmOffered()) out.push(filmButton());
-      }
+      if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
       else {
         const info = sitCtrl.availableActions();
         const nr = info && info.nextRunoff;
