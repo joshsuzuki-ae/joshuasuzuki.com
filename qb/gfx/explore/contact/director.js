@@ -461,6 +461,11 @@ export function createSession(approach, opts = {}) {
         const h = new Map(), note = (id) => { const P = seen.has(id) ? seen.get(id) : read(id); if (P) h.set(id, seen.has(id) ? P : P.clone()); };
         for (const id of seen.keys()) note(id);
         if (who) for (const p of who.side === "D" ? [who, ...s.offense] : [who, ...s.defense]) if (!h.has(p.id) && gapOf(p, who) <= 4 * scale) note(p.id);
+        // And blockers about to meet a man.
+        if (s.phase !== "dead") for (const o of s.offense) {
+          if (h.has(o.id) || !(o.block || o.screenBlock) || (slots.has(o.id) && !slots.get(o.id).edit)) continue;
+          for (const d of s.defense) if (gapOf(o, d) < 2.6 * scale && !slots.has(d.id)) { if (!h.has(o.id)) note(o.id); if (!h.has(d.id)) note(d.id); }
+        }
         hist = [h, hist[0]];
       }
       lastT = t;

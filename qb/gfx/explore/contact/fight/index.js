@@ -152,8 +152,8 @@ export function fight(spec) {
   }
 
   const api = {
-    poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.4, holdOut: 0.25, holdFor: { shed: 0.65 },
-    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 5, ends: true, maxLin: 5 } },
+    poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.55, holdOut: 0.25, holdFor: { shed: 0.65 },
+    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 8 } },
     step(A, Bm, outcome) {
       const inp = [A, Bm];
       if (outcome && !out) leave(A, Bm, outcome);
