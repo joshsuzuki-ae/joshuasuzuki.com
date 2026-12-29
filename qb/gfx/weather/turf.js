@@ -112,12 +112,13 @@ function paint(src, L) {
   s = swap(s, "vec3 white = vec3(0.56, 0.57, 0.54)", "vec3 white = mix(WXLINE, WXSNOW, 0.08)");
   s = swap(s, "float w = ln * keep;", "float w = ln * max(keep, 0.92);");
   s = swap(s, "painted = max(painted, w);", "// The white border lies under the snow.\n  float bd = gBand(ins.z + 1.0, 1.0, bpx);\n  alb = mix(alb, WXSNOW * 1.08, bd * 0.6);\n  painted = max(painted, w);");
-  return before(s, "vec3 tPaint(", `const vec3 WXSNOW = ${v3(L.snowCol || [0.56, 0.58, 0.62])};\nconst vec3 WXLINE = ${v3(L.lineCol || [0.04, 0.043, 0.05])};`);
+  return before(s, "vec3 tPaint(", `const vec3 WXSNOW = ${v3([0.56, 0.58, 0.62])};\nconst vec3 WXLINE = ${v3([0.04, 0.043, 0.05])};`);
 }
 
 const overlays = (b) => b.includes("= tOverlay(");
 function overlay(src, L) {
-  // The lines of play, where the turf draws them, keep an even brightness
+  // The lines of play are the overlay pass's. Only when a host turns that
+  // off does the turf draw them (uLines.z), and then at an even brightness
   // whatever the light on the grass.
   return src.replace(/vec3 tOverlay\([^{]*\{/, (h) => `${h}\n  lit = ${num(L.lines)} * (0.55 + 0.4 * lit);`).replace("ft.x) * 0.82;", "ft.x) * 0.9;");
 }
@@ -190,6 +191,7 @@ function blades(o, L, banks) {
     fPars += "\n" + crossFn(L);
     b = swap(b, "vec3 sLit = max(vSun, 0.0) * sL * sVis", `vec3 sLit = max(vSun, 0.0) * sL * mix(sVis, 1.0 - wxCross(vAt.xy), ${num(share(L, banks))})`);
   }
-  if (L.snow && overlays(b)) b = before(b, "  sLit = tOverlay(", `  { float e = max(gBand(back.y - uLines.x, 0.23, 0.01), uLines.w > 0.5 ? gBand(back.y - uLines.y, 0.23, 0.01) : 0.0) * gEdge(min(back.x, ${num(FW)} - back.x), 0.01); sLit *= 1.0 - 0.8 * e; }`);
+  if (L.snow && overlays(b)) b = before(b, "  sLit = tOverlay(", `  // Only where the turf draws the lines of play.
+  if (uLines.z > 0.5) { float e = max(gBand(back.y - uLines.x, 0.23, 0.01), uLines.w > 0.5 ? gBand(back.y - uLines.y, 0.23, 0.01) : 0.0) * gEdge(min(back.x, ${num(FW)} - back.x), 0.01); sLit *= 1.0 - 0.8 * e; }`);
   return { ...o, vPars: v, vMain: m, fPars, body: b };
 }

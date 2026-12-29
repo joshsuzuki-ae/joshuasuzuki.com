@@ -137,6 +137,12 @@ for (const [time, kind] of [["night", "clear"], ["night", "rain"], ["night", "sn
       assert.ok(b.shaders.some((s) => /vec3 lit = wxLight\(/.test(s.fragmentShader)));
       assert.ok(b.shaders.some((s) => /vec3 sun = wxBlade\(/.test(s.vertexShader)));
     }
+    if (kind === "snow") {
+      // Edges of the lines of play show only while the turf draws those lines.
+      const edges = b.shaders.flatMap((s) => s.fragmentShader.split("\n").filter((l) => /gBand\([^)]*uLines\.x, (ew|0\.23)/.test(l)).map((l) => [s.fragmentShader, l]));
+      assert.ok(edges.some(([, l]) => l.includes("ew")) && edges.some(([, l]) => l.includes("back.y")));
+      for (const [src, l] of edges) assert.match(src.slice(src.indexOf(l) - 240, src.indexOf(l)), /if \(uLines\.z > 0\.5\) \{[^}]*$/);
+    }
     assert.equal(!!b.extra.group.getObjectByName("lamp glow"), time === "night");
     b.extra.dispose();
   });
