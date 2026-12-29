@@ -98,11 +98,11 @@ vec3 gxSky(vec3 d) {
 
 const EXTRA_PARS = /* glsl */ `
 ${GROUND_GLSL}
-uniform vec3 uBounce;   // radiance off sunlit turf
-uniform vec2 uAmb;      // x: sunlight around the environment probe, y: 1 once baked
+uniform vec3 uGxBounce;   // radiance off sunlit turf
+uniform vec2 uGxAmb;      // x: sunlight around the environment probe, y: 1 once baked
 // Over the field, read the prefiltered shade where the light ray lands.
 float gxFieldSun(vec3 w, vec3 n) {
-  if (w.z < 5.0 && uAmb.y > 0.5) {
+  if (w.z < 5.0 && uGxAmb.y > 0.5) {
     vec2 g = gxGround(w.xy - uSunDir.xy / max(uSunDir.z, 0.2) * w.z).rg;
     g.y *= 1.0 - smoothstep(3.5, 5.0, w.z);
     if (g.y > 0.995) return g.x;
@@ -150,11 +150,11 @@ const AMBIENT_GLSL = `if (vGxW.z < 30.0) {
     // Sunlight thrown back up off the turf around this spot, over what the
     // captured environment holds, and less of it deep in shade.
     float lowK = 1.0 - smoothstep(8.0, 30.0, vGxW.z);
-    float around = mix(uAmb.x, gxGround(vGxW.xy + gwn.xy * 2.0).b, uAmb.y);
+    float around = mix(uGxAmb.x, gxGround(vGxW.xy + gwn.xy * 2.0).b, uGxAmb.y);
     float under = 0.5 - 0.5 * gwn.z;
-    float delta = (around - uAmb.x) * lowK;
+    float delta = (around - uGxAmb.x) * lowK;
     reflectedLight.indirectDiffuse *= clamp(1.0 + delta * (0.15 + 0.5 * under), 0.65, 1.2);
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * (1.0 - metalnessFactor) * uBounce * 1.5 * around * (under + 0.06) * lowK;
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * (1.0 - metalnessFactor) * uGxBounce * 1.5 * around * (under + 0.06) * lowK;
   }`;
 
 export function createLighting(renderer, scene, assets, look = LOOK) {
@@ -193,12 +193,12 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     uSky: { value: assets.sky },
     uSkyK: { value: new THREE.Vector4(SKY.sunU - look.yaw / (Math.PI * 2), look.sky, 0, 0) },
     uSkyTint: { value: tint },
-    uGround: { value: ground.texture },
+    uGxGround: { value: ground.texture },
     // How depth in the live map changes per uv along level ground.
-    uLiveK: { value: (up.z / dir.z) * ((LIVE_HALF * 2) / LIVE_RANGE) },
+    uGxLiveK: { value: (up.z / dir.z) * ((LIVE_HALF * 2) / LIVE_RANGE) },
     // Sunlight off the turf, its green held back so uniforms keep color.
-    uBounce: { value: new THREE.Vector3(0.1, 0.13, 0.055).multiply(sunCol).multiplyScalar(dir.z / Math.PI) },
-    uAmb: { value: new THREE.Vector2(1, 0) },
+    uGxBounce: { value: new THREE.Vector3(0.1, 0.13, 0.055).multiply(sunCol).multiplyScalar(dir.z / Math.PI) },
+    uGxAmb: { value: new THREE.Vector2(1, 0) },
   };
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
@@ -302,7 +302,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     renderer.render(scene, cam);
     scene.overrideMaterial = null;
     ground.bake(scene, cam, bakedM, m, 0.016);
-    U.uAmb.value.y = 1;
+    U.uGxAmb.value.y = 1;
     renderer.setRenderTarget(null);
     sun.shadow.autoUpdate = true;
     m.dispose();
@@ -327,7 +327,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
         if (v > best) { best = v; spot = [CENTER_X + x, y]; }
       }
     }
-    U.uAmb.value.x = ground.around(spot[0], spot[1]);
+    U.uGxAmb.value.x = ground.around(spot[0], spot[1]);
     const was = hide.map((h) => h.visible);
     for (const h of hide) h.visible = false;
     sun.shadow.autoUpdate = false;

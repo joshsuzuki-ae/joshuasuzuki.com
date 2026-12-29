@@ -15,12 +15,12 @@ const v2 = ([x, y]) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`;
 // so edges hold steady while the camera moves.
 const LIVE_HEAD = /* glsl */ `
 #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
-uniform float uLiveK;  // depth per uv along y, on level ground
+uniform float uGxLiveK;  // depth per uv along y, on level ground
 float gxTap(vec3 c, vec2 o, float slope) { return texture(directionalShadowMap[0], vec3(c.xy + o, c.z + slope * o.y)); }
 `;
 const liveFn = (body) => `${LIVE_HEAD}
 float gxLive(vec4 coord, vec2 size, float strength, float bias, float level) {
-  float slope = uLiveK * level;
+  float slope = uGxLiveK * level;
   vec3 c = coord.xyz / coord.w;
   c.z += bias;
   if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
@@ -48,7 +48,7 @@ export const LIVE_NEAR_GLSL = liveFn(`
 // edge stop after five taps.
 const probes = ring(4, 0.88, 0.39);
 const blocked = (f, i, j) => `(1.0 - (gxTap(${f}, vec2(0.0), slope) + gxTap(${f}, p${i}, slope) + gxTap(${f}, p${j}, slope)) / 3.0)`;
-const kernel = [...ring(4, 0.86, 1.175), ...ring(2, 0.45, 0.78)];
+const kernel = [...ring(4, 0.86, 1.175), ...ring(4, 0.45, 0.78)];
 export const LIVE_SOFT_GLSL = liveFn(`
   // Off level ground the kernel stays narrower, clear of the surface.
   float r0 = max(0.03 * k, texel * 0.9), r1 = max(mix(0.06, 0.11, level) * k, texel * 1.6);
@@ -64,20 +64,19 @@ export const LIVE_SOFT_GLSL = liveFn(`
     float t = clamp(0.55 * min(t1, 1.0) + 0.6 * min(t2, 1.0), 0.0, 1.0);
     // Inside the probes' reach, so the early exit leaves no seam.
     float r = mix(r0, r1, t);
-    const vec2 D[6] = vec2[6](${kernel.map(v2).join(", ")});
-    for (int i = 0; i < 6; i++) s += gxTap(c, D[i] * r, slope);
-    // The first taps join in as the kernel widens.
-    s = (s + (q0 + q1 + q2 + q3) * t) / (7.0 + 4.0 * t);
+    const vec2 D[8] = vec2[8](${kernel.map(v2).join(", ")});
+    for (int i = 0; i < 8; i++) s += gxTap(c, D[i] * r, slope);
+    s /= 9.0;
   } else s = step(0.5, wide);`);
 
 // Reads the prefiltered ground map. r: sunlight reaching the ground,
 // softened by the distance to what blocks it. g: 1 where that holds for
 // anything standing nearby. b: sunlight averaged over the surroundings.
-const GROUND_GLSL = /* glsl */ `
-uniform sampler2D uGround;
+export const GROUND_GLSL = /* glsl */ `
+uniform sampler2D uGxGround;
 vec3 gxGround(vec2 p) {
   vec2 uv = (p - vec2(${GROUND.x0.toFixed(3)}, ${GROUND.y0.toFixed(3)})) / vec2(${GROUND.w.toFixed(1)}, ${GROUND.h.toFixed(1)});
-  vec3 g = textureLod(uGround, uv, 0.0).rgb;
+  vec3 g = textureLod(uGxGround, uv, 0.0).rgb;
   vec2 e = min(uv, 1.0 - uv);
   g.g *= step(0.02, min(e.x, e.y));
   return g;
@@ -131,8 +130,8 @@ export function createGroundMap(renderer) {
           nearest = min(nearest, abs(g));
         }
         float r = n > 0.0 ? clamp(sum / n * ${spread.toFixed(4)}, 0.08, 1.3) : 0.3;
-        float vis = 0.0;
-        for (int i = 0; i < 32; i++) vis += step(gap(c, vogel(i, 32) * r * K), 0.0);
+        float vis = n > 0.0 ? 0.0 : 32.0;
+        if (n > 0.0) for (int i = 0; i < 32; i++) vis += step(gap(c, vogel(i, 32) * r * K), 0.0);
         gl_FragColor = vec4(vis / 32.0, smoothstep(9.0, 16.0, nearest), texture2D(tLo, vUv).r, 1.0);`);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));

@@ -173,13 +173,12 @@ void main(){
   k *= vig; glow *= vig;
 
   vec3 c = tone(h * k + glow);
-  // Neighbors go through the same ratio as the center, saving four curves.
-  vec3 ratio = c / max(h * k + glow, 1e-4);
-  vec3 n = min(ratio * (texture2D(tColor, vUv + vec2(0, uTexel.y)).rgb * k + glow), 1.0);
-  vec3 s = min(ratio * (texture2D(tColor, vUv - vec2(0, uTexel.y)).rgb * k + glow), 1.0);
-  vec3 e = min(ratio * (texture2D(tColor, vUv + vec2(uTexel.x, 0)).rgb * k + glow), 1.0);
-  vec3 w = min(ratio * (texture2D(tColor, vUv - vec2(uTexel.x, 0)).rgb * k + glow), 1.0);
-  float lc = dot(c, Y), ln = dot(n, Y), ls = dot(s, Y), le = dot(e, Y), lw = dot(w, Y);
+  // Neighbors' brightness scales by the center's ratio, which saves four
+  // passes through the curve.
+  float lc = dot(c, Y), ky = dot(k, Y), gy = dot(glow, Y);
+  float ratio = lc / max(dot(h, Y) * ky + gy, 1e-4);
+  #define NB(o) min(ratio * (dot(texture2D(tColor, vUv + (o) * uTexel).rgb, Y) * ky + gy), 1.0)
+  float ln = NB(vec2(0, 1)), ls = NB(vec2(0, -1)), le = NB(vec2(1, 0)), lw = NB(vec2(-1, 0));
   float lo = min(lc, min(min(ln, ls), min(le, lw))), hi = max(lc, max(max(ln, ls), max(le, lw)));
   float amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-3), 0.0, 1.0)) * (-0.16 * uSharp);
   float sh = clamp((lc + (ln + ls + le + lw) * amp) / (1.0 + 4.0 * amp), 0.0, 1.0);
