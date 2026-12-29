@@ -12,6 +12,7 @@ import { add, sub, mul, mad, mix, len, norm, perp, put3, put4, get3, get4, ID, q
 import { BALL, createGrip, stepGrip, hold, clearChest } from "./grip.js";
 import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
+import { readArms, mixArms } from "./layers/passer/hands.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -182,6 +183,7 @@ function leave(C, m) {
 
 function mixOver(C, m) {
   const { sk, base, fk } = m, w = C.w, g = fkOf(sk, C.pose, C.fk), A = copy(C.tmp, base);
+  const under = m.intent.down ? null : readArms(sk, base, fk);
   const below = sk.sides.map((S) => [P(fk, S.foot), Q(fk, S.foot), Q(fk, S.toe), P(fk, S.leg.b), P(fk, S.leg.a)]);
   blend(base, A, C.pose, w);
   const a = get4(A.q, 4), b = get4(C.pose.q, 4), ya = yawOf(a), d = wrap(yawOf(b) - ya);
@@ -195,6 +197,7 @@ function mixOver(C, m) {
     const hint = qv(Q(fk, 1), [S.sg * 0.2, 0, 1]);
     setLeg(sk, base, fk, i, t, mad(mix(norm(pa, hint), norm(pb, hint), w), norm(perp(hint, n), hint), 0.4), qs(B[1], Q(g, S.foot), w), qs(B[2], Q(g, S.toe), w), 0.006);
   }
+  if (under) mixArms(sk, base, fk, under, readArms(sk, C.pose, g), w);
 }
 
 // ---- Reading the play.
@@ -1070,8 +1073,18 @@ export function holdQb(C, m, dt, size, below) {
     if (grip.on <= 0) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); }
   } else {
     const ids = [8, 9, 10, 11, 16, 18, 19, 20, 21, 26], keep = ids.map((b) => pose.q.slice(b * 4, b * 4 + 4));
+    const mine = I.down || own > 0 ? null : readArms(sk, pose, fk);
     below();
     const two = grip.on > 0;
+    if (mine) {
+      const theirs = readArms(sk, pose, fk);
+      ids.forEach((b, j) => pose.q.set(qs(get4(pose.q, b * 4), keep[j], w), b * 4));
+      fkOf(sk, pose, fk);
+      // m.base already holds the mix; this adds what the hold beneath did.
+      mixArms(sk, pose, fk, theirs, mine, w);
+      if (!two) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); }
+      return;
+    }
     ids.forEach((b, j) => pose.q.set(qs(get4(pose.q, b * 4), keep[j], w), b * 4));
     put3(pose.s, 0, two ? mix(get3(pose.s, 0), s, w) : sk.socket); put4(pose.q, 108, two ? qs(get4(pose.q, 108), q, w) : ID);
   }
