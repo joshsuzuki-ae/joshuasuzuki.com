@@ -22,7 +22,20 @@ const PAGES = [
   { page: "qb/fp/index.html", name: "first-person" },
   { page: "playbook/index.html", name: "playbook" },
 ];
-const LAZY = { "qb/js/gameday/index.js": "gameday" };
+// Modules that ship as a file of their own, fetched by import(). The first
+// one a page reaches is its entry's `lazy`; all are in `chunks`.
+const LAZY = {
+  "qb/js/gameday/index.js": "gameday",
+  "qb/gfx/render/world.js": "gfx",
+  "qb/gfx/qb1/index.js": "gfx-qb1",
+};
+// Addresses in developer-only loaders that no host calls:
+// qb/gfx/render/world.js names the models itself, and contact ships through
+// qb/gfx/anim/bundled.js. In the bundle they throw.
+const UNPLACED = {
+  "qb/gfx/anim/body.js": /new URL\(\s*(n)\s*,\s*import\.meta\.url\s*\)/g,
+  "qb/gfx/anim/contact.js": /new URL\(\s*("\.\.\/render\/assets\/characters\/animations\.glb")\s*,\s*import\.meta\.url\s*\)/g,
+};
 const BUNDLES = "bundles";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const NO_STORE = "no-cache, no-store, must-revalidate";
@@ -52,6 +65,7 @@ const URL_RE = /new URL\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`)\s*,\s*import
 
 async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
   root = fs.realpathSync(root);
+  const base = root;
   out = path.resolve(out);
   prefix = prefix.replace(/^\/+|\/+$/g, "");
   const abs = (rel) => path.join(root, rel);
@@ -126,7 +140,8 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
 
   // Points each import.meta.url address at the hashed copy of its target.
   const rewrite = async (file, dir) => {
-    const src = read(file).toString("utf8");
+    let src = read(file).toString("utf8");
+    if (UNPLACED[file]) src = src.replace(UNPLACED[file], '((name) => { throw new Error(`unplaced asset ${name}`); })($1)');
     if (!src.includes("import.meta")) return src;
     const here = posix.dirname(file);
     let text = "";
@@ -230,82 +245,135 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     return new Set(Object.keys(r.metafile.inputs));
   };
 
+  // Finds every lazy module reachable from an entry. One is reached over
+  // any number of others; modules it shares with those that lead to it
+  // are taken from them, so each exists once.
+  const LAZY_DYN = /import\(\s*["'](\.[^"']+)["']\s*\)/g;
+  const importsOf = (from) => {
+    const hits = new Set();
+    for (const f of from) {
+      for (const m of read(f).toString("utf8").matchAll(LAZY_DYN)) {
+        const target = posix.join(posix.dirname(f), m[1]);
+        if (LAZY[target] && fs.existsSync(abs(target))) hits.add(target);
+      }
+    }
+    return hits;
+  };
+  const staticOf = (file) => once(`graph:${file}`, () => graph(file));
+
   const entry = async (file, name) => {
     const dir = bundlesOf(file);
     const own = await graph(file);
-    const lazy = [];
-    for (const [target, lazyName] of Object.entries(LAZY)) {
-      if (!fs.existsSync(abs(target)) || own.has(target)) continue;
-      const used = [...own].some((f) => {
-        const src = read(f).toString("utf8");
-        return [...src.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)].some((m) => posix.join(posix.dirname(f), m[1]) === target);
-      });
-      if (used) lazy.push({ target, lazyName });
-    }
-    if (lazy.length > 1) throw new Error(`${file}: more than one lazy module`);
-    if (!lazy.length) {
+    const targets = Object.keys(LAZY);
+    const direct = importsOf(own);
+    const firsts = targets.filter((t) => direct.has(t) && !own.has(t));
+    if (!firsts.length) {
       const r = await build(abs(file), [loader(dir)]);
-      return { file: emit(dir, name, ".js", r.outputFiles[0].text), lazy: null };
+      return { file: emit(dir, name, ".js", r.outputFiles[0].text), lazy: null, chunks: {} };
     }
 
-    // The lazy file takes the modules the entry already holds from the
-    // entry, so both share one copy of each.
-    const { target, lazyName } = lazy[0];
     const MAIN = "./__ENTRY_BUNDLE__.js";
-    const LAZY_AT = "./__LAZY_BUNDLE__.js";
-    const ids = new Map([...own].sort().map((f, i) => [f, i]));
-    const shared = new Map();
-    const lazyBuild = await build(abs(target), [
-      {
-        name: "shared",
-        setup(b) {
-          b.onResolve({ filter: /^\./, namespace: "file" }, async (a) => {
-            const dep = rel(path.resolve(a.resolveDir, a.path));
-            if (!own.has(dep)) return null;
-            if (!shared.has(dep)) shared.set(dep, { id: ids.get(dep), names: exportsOf(dep) });
-            return { path: dep, namespace: "shared" };
-          });
-          b.onResolve({ filter: /__ENTRY_BUNDLE__/ }, () => ({ path: MAIN, external: true }));
-          b.onLoad({ filter: /.*/, namespace: "shared" }, async (a) => {
-            const s = shared.get(a.path);
-            const names = await s.names;
-            const list = names.map((n) => `__s${s.id}_${n} as ${n}`).join(", ");
-            return { contents: `export { ${list} } from "${MAIN}";`, loader: "js" };
-          });
-        },
-      },
-      loader(dir),
-    ]);
+    const at = (i) => (i ? `./__LAZY_BUNDLE_${i}__.js` : "./__LAZY_BUNDLE__.js");
+    const tag = (i) => (i < 0 ? "__s" : `__l${i}s`);
+    const root = { file, out: MAIN, tag: tag(-1), own, ids: new Map([...own].sort().map((f, i) => [f, i])), shared: new Map(), uses: new Set(firsts) };
+    const chunks = [];
 
-    let wrapper = `export * from ${JSON.stringify(abs(file))};\n`;
-    if ((await exportsOf(file)).includes("default")) wrapper += `export { default } from ${JSON.stringify(abs(file))};\n`;
-    for (const [dep, s] of [...shared].sort((a, b) => a[1].id - b[1].id)) {
-      const names = await s.names;
-      wrapper += `export { ${names.map((n) => `${n} as __s${s.id}_${n}`).join(", ")} } from ${JSON.stringify(abs(dep))};\n`;
+    // Discover in order: the entry's own first, then theirs.
+    const queue = firsts.map((t) => ({ t, up: [root] }));
+    while (queue.length) {
+      const { t, up } = queue.shift();
+      const known = chunks.find((c) => c.file === t);
+      if (known) {
+        // Reached two ways: share only what both ways hold.
+        known.up = known.up.filter((u) => up.includes(u));
+        continue;
+      }
+      const all = await staticOf(t);
+      const c = { file: t, up, all, uses: new Set() };
+      chunks.push(c);
+      for (const next of targets) if (next !== t && importsOf(all).has(next) && !all.has(next)) { c.uses.add(next); queue.push({ t: next, up: [...up, c] }); }
     }
-    const mainBuild = await build("entry", [
-      {
-        name: "entry",
-        setup(b) {
-          b.onResolve({ filter: /^entry$/ }, (a) => (a.kind === "entry-point" ? { path: "entry", namespace: "entry" } : null));
-          b.onLoad({ filter: /.*/, namespace: "entry" }, () => ({ contents: wrapper, loader: "js", resolveDir: root }));
-          b.onResolve({ filter: /^\./, namespace: "file" }, (a) => {
-            if (a.kind !== "dynamic-import" || rel(path.resolve(a.resolveDir, a.path)) !== target) return null;
-            return { path: LAZY_AT, external: true };
-          });
+    chunks.forEach((c, i) => {
+      c.out = at(i);
+      c.tag = tag(i);
+      c.owner = (dep) => c.up.find((u) => u.own.has(dep)) || null;
+      c.own = new Set([...c.all].filter((f) => !c.owner(f)));
+      c.ids = new Map([...c.own].sort().map((f, k) => [f, k]));
+      c.shared = new Map();
+    });
+    const linkTo = (c, a) => {
+      if (a.kind !== "dynamic-import") return null;
+      const dep = rel(path.resolve(a.resolveDir, a.path));
+      if (!c.uses.has(dep)) return null;
+      return { path: chunks.find((o) => o.file === dep).out, external: true };
+    };
+
+    const wrap = async (c, plugins) => {
+      if (c !== root && !c.shared.size) return (await build(abs(c.file), plugins)).outputFiles[0].text;
+      let wrapper = `export * from ${JSON.stringify(abs(c.file))};\n`;
+      if ((await exportsOf(c.file)).includes("default")) wrapper += `export { default } from ${JSON.stringify(abs(c.file))};\n`;
+      for (const [dep, s] of [...c.shared].sort((a, b) => a[1].id - b[1].id)) {
+        const names = await s.names;
+        wrapper += `export { ${names.map((n) => `${n} as ${c.tag}${s.id}_${n}`).join(", ")} } from ${JSON.stringify(abs(dep))};\n`;
+      }
+      const r = await build("entry", [
+        {
+          name: "entry",
+          setup(b) {
+            b.onResolve({ filter: /^entry$/ }, (a) => (a.kind === "entry-point" ? { path: "entry", namespace: "entry" } : null));
+            b.onLoad({ filter: /.*/, namespace: "entry" }, () => ({ contents: wrapper, loader: "js", resolveDir: base }));
+          },
         },
-      },
+        ...plugins,
+      ]);
+      return r.outputFiles[0].text;
+    };
+
+    // Deepest first, so a chunk knows what those below it borrow.
+    for (const c of [...chunks].reverse()) {
+      c.text = await wrap(c, [
+        {
+          name: "shared",
+          setup(b) {
+            b.onResolve({ filter: /^\./, namespace: "file" }, async (a) => {
+              const link = linkTo(c, a);
+              if (link) return link;
+              const dep = rel(path.resolve(a.resolveDir, a.path));
+              const u = c.owner(dep);
+              if (!u) return null;
+              if (!u.shared.has(dep)) u.shared.set(dep, { id: u.ids.get(dep), names: exportsOf(dep) });
+              return { path: dep, namespace: "shared" };
+            });
+            b.onResolve({ filter: /__(ENTRY|LAZY)_BUNDLE/ }, (a) => ({ path: a.path, external: true }));
+            b.onLoad({ filter: /.*/, namespace: "shared" }, async (a) => {
+              const u = c.owner(a.path);
+              const s = u.shared.get(a.path);
+              const names = await s.names;
+              const list = names.map((n) => `${u.tag}${s.id}_${n} as ${n}`).join(", ");
+              return { contents: `export { ${list} } from "${u.out}";`, loader: "js" };
+            });
+          },
+        },
+        loader(dir),
+      ]);
+    }
+    root.text = await wrap(root, [
+      { name: "links", setup(b) { b.onResolve({ filter: /^\./, namespace: "file" }, (a) => linkTo(root, a)); } },
       loader(dir),
     ]);
-    const mainText = mainBuild.outputFiles[0].text;
-    const lazyText = lazyBuild.outputFiles[0].text;
-    if (!mainText.includes(LAZY_AT)) throw new Error(`${file}: the lazy module was not split out`);
-    const h = hash(`${mainText}\0${lazyText}`);
-    const mainName = `${dir}/${name}-${h}.js`;
-    const lazyFile = `${dir}/${lazyName}-${h}.js`;
-    files.set(mainName, Buffer.from(mainText.split(LAZY_AT).join(relTo(dir, lazyFile))));
-    files.set(lazyFile, Buffer.from(lazyText.split(MAIN).join(relTo(dir, mainName))));
-    return { file: mainName, lazy: lazyFile };
+    for (const c of chunks.slice(0, firsts.length)) {
+      if (!root.text.includes(c.out)) throw new Error(`${file}: the lazy module was not split out`);
+    }
+    const h = hash([root, ...chunks].map((c) => c.text).join("\0"));
+    root.name = `${dir}/${name}-${h}.js`;
+    for (const c of chunks) c.name = `${dir}/${LAZY[c.file]}-${h}.js`;
+    const all = [root, ...chunks];
+    for (const c of all) {
+      let text = c.text;
+      for (const o of all) text = text.split(o.out).join(relTo(dir, o.name));
+      files.set(c.name, Buffer.from(text));
+    }
+    return { file: root.name, lazy: chunks[0].name, chunks: Object.fromEntries(chunks.map((c) => [c.file, c.name])) };
   };
 
   const boot = emit(`${GAMES[0]}/${BUNDLES}`, "dir-boot", ".js", read("dir-boot.js"));
@@ -380,7 +448,7 @@ if (require.main === module) {
   }
   bundleGames({ root, out, prefix: opt("--prefix", DEFAULT_PREFIX) }).then(
     (r) => {
-      for (const e of r.entries) console.log(`${e.page} -> ${e.file}${e.lazy ? ` (lazy ${e.lazy})` : ""}`);
+      for (const e of r.entries) console.log(`${e.page} -> ${e.file}${e.lazy ? ` (lazy ${Object.values(e.chunks).join(", ")})` : ""}`);
       for (const w of r.workers) console.log(`${w.source} -> ${w.file}`);
       console.log(`${r.files.length} hashed files in ${r.out}`);
     },
