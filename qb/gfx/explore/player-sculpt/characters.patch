@@ -1,0 +1,49 @@
+diff --git a/qb/gfx/render/characters.js b/qb/gfx/render/characters.js
+index f2a624cd..72605ae0 100644
+--- a/qb/gfx/render/characters.js
++++ b/qb/gfx/render/characters.js
+@@ -6,7 +6,10 @@ import { THREE, LIVE_SHADOW, dice } from "./shared.js";
+ import { readGlb } from "./gltf.js";
+ import { dressOf } from "../../js/gameday/looks.js";
++import { loadSculptedCharacters, createSculptedKit } from "../explore/player-sculpt/render-adapter.js";
+ 
+ const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };
+ export async function loadCharacters() {
++  const sculpted = await loadSculptedCharacters(new URL("./assets/characters/animations.glb", import.meta.url).href);
++  if (sculpted) return sculpted;
+   const file = (n) => readGlb(new URL(`./assets/characters/${n}.glb`, import.meta.url).href);
+   const [anims, ...models] = await Promise.all(["animations", ...Object.keys(BUILDS)].map(file));
+@@ -74,4 +77,5 @@ function meanOf(img) {
+ 
+ export function createCharacters({ light, theme, data, numbers }) {
++  const sculpted = data.sculpted ? createSculptedKit({ light, data, numbers, shadowLayer: LIVE_SHADOW }) : null;
+   const group = new THREE.Group();
+   const rig = data.models.receiver.bones, NB = rig.length;
+@@ -208,5 +212,5 @@ export function createCharacters({ light, theme, data, numbers }) {
+   const rnd = dice(7);
+   function make(it) {
+-    const p = it.p, name = buildFor(p), d = dressOf(p, it.uni), g = kit(name, p.side);
++    const p = it.p, name = buildFor(p), d = dressOf(p, it.uni), g = sculpted ? null : kit(name, p.side);
+     const root = new THREE.Group(), tilt = new THREE.Group();
+     tilt.rotation.x = Math.PI / 2;
+@@ -228,8 +232,13 @@ export function createCharacters({ light, theme, data, numbers }) {
+       tilt.add(m); me.lods[l].push(m);
+     });
++    if (sculpted) {
++      const O = p.side === "O";
++      sculpted.dress(me, { name, tilt, skeleton: sk, colors: colorsFor(O ? theme.offense : theme.defense, O !== !!theme.road ? theme.home : theme.away), dress: d, number: numbers.cell(p.side, p.num || 0) });
++    } else {
+     const gear = gearFor(g.mat, new THREE.Vector4(...numbers.cell(p.side, p.num || 0)), new THREE.Color(d.gloveR || d.skin));
+     add(g, gear);
+     for (const s of skins[name]) add(s.geos, s.mat.name === "skin" ? skinFor(tone) : texMat(s.mat));
+     tilt.add(shadowOnly(casters[name], sk));
++    }
+     group.add(root);
+     men.set(p.id, me);
+@@ -336,5 +345,5 @@ export function createCharacters({ light, theme, data, numbers }) {
+       const fresh = cut || me.face === null;
+       const [vx, vy] = it.v || (s.phase === "dead" ? [0, 0] : [p.vx || 0, p.vy || 0]);
+-      const raw = Math.hypot(vx, vy), k = BUILDS[me.name] * scale;
++      const raw = Math.hypot(vx, vy), k = (sculpted ? sculpted.scale(me.name) : BUILDS[me.name]) * scale;
+       me.speed = fresh ? raw : me.speed + (raw - me.speed) * (1 - Math.exp(-dt * 14));
+       if (raw > 0.3) me.dir = Math.atan2(vy, vx); else if (me.dir === undefined) me.dir = p.facing;
