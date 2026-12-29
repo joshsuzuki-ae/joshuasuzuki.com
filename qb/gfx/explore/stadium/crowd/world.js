@@ -10,9 +10,7 @@ import { createPipeline } from "../../../render/pipeline.js";
 import { createTurf } from "../../../render/turf.js";
 import { createStadium, BOWL } from "../../../render/stadium.js";
 import { createCrowd as oldCrowd } from "../../../render/crowd.js";
-import { createCrowd, loadCrowd } from "./index.js";
-import { loadFrom } from "./load.js";
-import { tagSeats, crowdOptions, make } from "./preview-seats.js";
+import { load, make } from "./preview-seats.js";
 import { createSideline } from "../../../render/sideline.js";
 import { createPlayers, loadPlayers } from "../../../render/players.js";
 
@@ -46,14 +44,12 @@ export function createWorld(canvas, { theme, snap, look = LOOK, preserve = false
   };
 
   const ready = (async () => {
-    const q = new URLSearchParams(location.search), alt = q.get("pack");
-    const at = (f) => new URL(`./alt/${alt}/${f}`, import.meta.url);
-    const [assets, loaded, fans] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), q.has("old") ? null
-      : alt ? loadFrom({ meta: at("crowd.json"), bin: at("crowd.bin"), color: at("color.webp"), shade: at("shade.webp"), mask: at("mask.webp") }) : loadCrowd()]);
+    const q = new URLSearchParams(location.search);
+    const [assets, loaded, fans] = await Promise.all([loadAssets(aniso), loadPlayers(standIn), load(q)]);
     const light = createLighting(renderer, scene, assets, look);
     const turf = createTurf({ light, assets, theme, aniso, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 } });
     const stadium = createStadium({ light, assets, theme, snap });
-    const crowd = fans ? make({ light, assets, seats: tagSeats(stadium.seats), theme, density: dense, loaded: fans, options: crowdOptions(q) }, q, createCrowd) : oldCrowd({ light, assets, seats: stadium.seats, theme, density: dense });
+    const crowd = fans ? make({ light, assets, seats: stadium.seats, theme, density: dense, loaded: fans }, q) : oldCrowd({ light, assets, seats: stadium.seats, theme, density: dense });
     const sideline = createSideline({ light, theme, snap, model: loaded.model, material: stadium.material });
     const players = createPlayers({ light, theme, loaded, aniso });
     scene.add(players.group, turf.mesh, sideline.group, stadium.group, crowd.mesh);

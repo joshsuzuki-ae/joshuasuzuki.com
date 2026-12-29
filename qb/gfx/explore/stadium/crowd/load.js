@@ -61,31 +61,44 @@ export async function loadFrom(files) {
 
 // Everything a crowd mesh needs goes into one float texture, read by
 // vertex index. Layout: per character its indices (3 a texel) and vertex
-// colours (2 a vertex), then per pose one texel a vertex.
+// colours (2 a vertex), then per pose one texel a vertex and one of which
+// baked views see that vertex.
 function unpack(bin, meta, L) {
   const dv = new DataView(bin), u8 = new Uint8Array(bin);
   let n = 0;
   for (const c of L.chars) { c.at = n; n += c.nt; c.stAt = n; n += c.nv * 2; }
-  const poseAt = L.poses.map((_, i) => { const o = n; n += L.chars[meta.poses[i].fan].nv; return o; });
+  const visAt = [];
+  const poseAt = L.poses.map((_, i) => { const nv = L.chars[meta.poses[i].fan].nv, o = n; n += nv; if (L.seen[i] !== null) { visAt[i] = n; n += Math.ceil(nv / 4); } return o; });
   const rows = Math.ceil(n / TEXW), f = new Float32Array(rows * TEXW * 4);
+  const q = 1 / meta.quant;
   for (const c of L.chars) {
-    for (let i = 0; i < c.nt; i++) for (let k = 0; k < 3; k++) f[(c.at + i) * 4 + k] = dv.getUint16(c.idx + (i * 3 + k) * 2, true);
+    let run = 0;
+    for (let i = 0; i < c.nt * 3; i++) f[(c.at + ((i / 3) | 0)) * 4 + (i % 3)] = run += dv.getInt16(c.idx + i * 2, true);
     for (let v = 0; v < c.nv; v++) {
-      for (let k = 0; k < 4; k++) f[(c.stAt + v * 2) * 4 + k] = u8[c.st + v * 8 + k] / 255;
-      for (let k = 0; k < 4; k++) f[(c.stAt + v * 2 + 1) * 4 + k] = u8[c.st + v * 8 + 4 + k] / 255;
+      for (let k = 0; k < 4; k++) f[(c.stAt + v * 2) * 4 + k] = u8[c.st + v * 6 + k] / 255;
+      for (let k = 0; k < 2; k++) f[(c.stAt + v * 2 + 1) * 4 + k] = u8[c.st + v * 6 + 4 + k] / 255;
     }
   }
+  // Each pose: positions as differences along the vertex order, split into
+  // high and low byte columns, then normal x, normal y and occlusion.
   L.poses.forEach((off, i) => {
-    const nv = L.chars[meta.poses[i].fan].nv;
-    for (let v = 0; v < nv; v++) {
-      const s = off + v * 10, d = (poseAt[i] + v) * 4;
-      f[d] = dv.getInt16(s, true) / 10000; f[d + 1] = dv.getInt16(s + 2, true) / 10000; f[d + 2] = dv.getInt16(s + 4, true) / 10000;
-      f[d + 3] = u8[s + 6] * 65536 + u8[s + 7] * 256 + u8[s + 8];
+    const nv = L.chars[meta.poses[i].fan].nv, d0 = poseAt[i] * 4;
+    for (let k = 0; k < 3; k++) {
+      let run = 0;
+      for (let v = 0; v < nv; v++) {
+        const j = off + k * nv + v;
+        run += ((u8[j] << 24) >> 16) | u8[j + 3 * nv];
+        f[d0 + v * 4 + k] = run * q;
+      }
     }
+    const o = off + 6 * nv;
+    for (let v = 0; v < nv; v++) f[d0 + v * 4 + 3] = u8[o + v] * 65536 + u8[o + nv + v] * 256 + u8[o + 2 * nv + v];
+    const s = L.seen[i];
+    if (s !== null) for (let v = 0; v < nv; v++) f[visAt[i] * 4 + v] = u8[s + v] + u8[s + nv + v] * 256 + u8[s + 2 * nv + v] * 65536;
   });
   const tex = new THREE.DataTexture(f, TEXW, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
-  return { chars: L.chars, poseAt, maxTri: L.maxTri, tex };
+  return { chars: L.chars, poseAt, visAt, maxTri: L.maxTri, tex };
 }
 
 let once = null;

@@ -106,7 +106,7 @@ function frame(dt, blind = false) {
   const releaseIn = !thrown && s.phase === "live" ? { t: Math.max(0, read.idealT - s.t - lead), aim: Math.atan2(tgt.y - s.qb.y, tgt.x - s.qb.x) } : null;
   const f = { state: s, theme, now, lead, cut, scale, ballScale, eyes, eyesUp, hide, focus, vision: v ? { v, mem, now } : null, lines: mode !== "eyes", releaseIn };
   if (cheerAt !== null) f.cheer = cheerAt;
-if (!old) { f.blind = blind; if (manual) f.nearPx = 70; }
+  if (!old) { f.blind = blind; if (manual) f.nearPx = 70; }
   drawn = world.draw(f, camera);
   eyeCam.seen(drawn.players.get(s.qb.id));
   cut = false;
