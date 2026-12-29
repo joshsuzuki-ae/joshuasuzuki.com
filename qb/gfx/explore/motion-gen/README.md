@@ -17,6 +17,15 @@ Run one of the two. `hook.mjs` edits that one file so `loadCharacters` calls `wi
 
 Cuts, starts, falls and get-ups carry their own travel, and the prototype has no slot for them. Its `characters.js` would shrink their travel to 30% and start them at a random time. They are meant for a locomotion runtime.
 
+`tools/swap.mjs` in the locomotion runtime (`qb/gfx/explore/locomotion/`, branch `cursor/gfx-explore-locomotion-651d`, commit `7174a5af`) reads this file directly:
+
+```sh
+node tools/swap.mjs ../motion-gen --out new.bin                                         # 15 clips
+node tools/swap.mjs ../motion-gen --only 'gen_start_(receiver|ready|lineman)$' --out new.bin   # starts only
+```
+
+The `contact` windows stored on the running cycles cover only the part of each step that was locked. `swap.mjs` reads longer windows off the feet when a `--map` file sets `"contact": null` for those clips.
+
 In the characters loader: `loadPlayers({ clips: [CLIPS_URL.href] })`.
 
 ## Preview
