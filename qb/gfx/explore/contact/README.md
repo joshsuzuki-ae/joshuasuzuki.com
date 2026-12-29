@@ -48,7 +48,7 @@ const dir = createDirector(APPROACHES[DEFAULT], { clock: true });
 for (const [id, pose] of dir.update(dt, state, (id) => readPose(men.get(id)), { deadFor })) apply(men.get(id), pose);
 ```
 
-- `dir.slots` and `dir.bodies` describe each man and where he is drawn: `{ x, y, yaw, head, chest, pelvis, hands, feet, ball, radius, down, ... }`. `lyingPoints(bodies)` in `replay.js` gives the list `motion.js` walks men around.
+- `dir.slots` and `dir.bodies` describe each man and where he is drawn: `{ x, y, yaw, head, chest, pelvis, hands, feet, ball, radius, down, ... }`. `lyingPoints(bodies)` in `replay.js` gives the list of bodies on the ground that the game walks other men around after the whistle.
 - `dir.slotsAt(t, poseOf)` shows any recorded moment. `createSession` follows a game from play to play and serves replay frames from what each play recorded.
 - `renderer-hook.js` does this inside `qb/gfx/render/characters.js` with two added lines.
 - `createContact` in `index.js` runs a single pair. Options: `bounds: { lo, hi }` keeps the ball between two lines, `clip` forces a takedown, `enterWas` gives the entry poses one step earlier.

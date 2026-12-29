@@ -21,7 +21,7 @@ export function bodyOf(P, o = {}) {
   };
 }
 // The flat [head x, y, hips x, y, feet x, y, ...] of men on the ground that
-// motion.js walks others round.
+// after-whistle code walks others round.
 export function lyingPoints(bodies, out = []) {
   for (const b of bodies.values()) if (b.down) out.push(b.head[0], b.head[1], b.pelvis[0], b.pelvis[1], (b.feet[0][0] + b.feet[1][0]) / 2, (b.feet[0][1] + b.feet[1][1]) / 2);
   return out;
