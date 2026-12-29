@@ -1,4 +1,4 @@
-// First person's camera feel (qb/fp/js/camera-feel.js, through ctx.polish).
+// First person's camera feel (qb/fp/js/camera/feel.js, through ctx.polish).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { createRunFilm } from "../qb/js/sim/run-film.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
-import * as feel from "../qb/fp/js/camera-feel.js";
+import * as feel from "../qb/fp/js/camera/feel.js";
 
 const DT = 1 / 60;
 const DOWNFIELD = Math.PI / 2;

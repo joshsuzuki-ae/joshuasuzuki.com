@@ -5,7 +5,7 @@
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
-import { createFeel, feelBefore, feelAfter, feelOn } from "./camera-feel.js";
+import { createFeel, feelBefore, feelAfter, feelOn } from "./camera/feel.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -242,7 +242,7 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //   lead         seconds past the simulation's last step, with glide
 //   softLook     with glide: true while keys or the game turn the look,
 //                false while the mouse or a thumb has it
-//   polish       with glide: the weight and the free cameras of camera-feel.js
+//   polish       with glide: the weight and the free cameras of camera/feel.js
 //   taped        with polish: a replay is showing
 let glidedLift = null;
 function goal(view, s, ctx, out) {
@@ -953,7 +953,7 @@ const KIT = { aim: false, keep: false, wider: 1, may: false, riseFull: 0, hold: 
 const BASE = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 const AT_LINE = { phase: "presnap", los: 0, ballX: 0 };
 
-// The frame as camera-feel.js has it, or false for view.js's own.
+// The frame as camera/feel.js has it, or false for view.js's own.
 function feelView(view, s, ctx, dt, cut) {
   let f = feels.get(view);
   if (!f) feels.set(view, (f = createFeel()));

@@ -9,7 +9,7 @@
 // planned turn onto the catch, one lens chosen for how far away it is, a
 // tilt that keeps a high throw in the picture, and a rise over the men
 // standing in the way.
-import { arcAt, createFollow, followSet, followTo, spring } from "../../js/gameday/interpolate.js";
+import { arcAt, createFollow, followSet, followTo, spring } from "../../../js/gameday/interpolate.js";
 
 const DOWNFIELD = Math.PI / 2;
 const DEG = Math.PI / 180;
