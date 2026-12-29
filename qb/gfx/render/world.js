@@ -18,6 +18,7 @@ import { createCrowd, loadCrowdAssets } from "./crowd.js";
 import { createSideline, loadSideline } from "../sideline/index.js";
 import { crewSpots, crewDown } from "../sideline/layout.js";
 import { createClearance } from "../camera/clearance.js";
+import { createFpReplay } from "../camera/fp-replay.js";
 import { createOverlay } from "../overlay/index.js";
 import { createPlayers, loadPlayers } from "../anim/players.js";
 import { BUILDS } from "../anim/core.js";
@@ -303,6 +304,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     // Animates a live frame unseen, to record its contact.
     rehearse(frame) { if (built && built.players.core) built.players.core.update(frame); },
     fall(state, scale = 1) { return built ? recordedFall(built.players.core, state, scale) : null; },
+    fpReplay(state, frames, o) { return createFpReplay(this, state, frames, o); },
     setWear(w) { wearing = w; if (built) built.turf.wear(w); },
     setQuality(i) { const k = Math.max(0, Math.min(LEVELS.length - 1, i | 0)); if (k !== level) { level = k; size(); } },
     draw(frame, camera) {

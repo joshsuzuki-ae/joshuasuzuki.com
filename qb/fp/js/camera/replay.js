@@ -347,8 +347,10 @@ export function connectReplay(game) {
       app.cut = true;
       game.refresh();
     }
+    game.room(size, fresh || began, room);
+    const want = { aspect: size.w / Math.max(1, size.h), under: room.under, over: room.over, side: room.side, calm: !!game.calm() };
     if (hasCast && !director.cut.ready) {
-      director.cut.work(cast ? 6 : 2);
+      director.cut.work(cast ? 6 : 2, want);
       if (director.cut.failed) game.refresh();
     }
     // Until the edit is ready the All-22 camera holds the picture.
@@ -359,20 +361,18 @@ export function connectReplay(game) {
     const jumped = !fresh && (t < was - 1e-6 ? !lp || !lp.paused || was - t > JUMP : t - was > JUMP);
     if (jumped && (!lp || !lp.paused)) app.cut = true;
     const cut = fresh || angle !== shown || view.snapped;
-
-    game.room(size, fresh || began, room);
-    const want = { aspect: size.w / Math.max(1, size.h), under: room.under, over: room.over, side: room.side, calm: !!game.calm() };
     if (glide && (cut || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && lp.paused) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
-      const c = director.cut.at(t, want, dt, cut || jumped, pose);
+      const c = director.cut.at(t, want, dt, cut || (jumped && !(lp && lp.paused)), pose);
       if (c.cut) app.cut = true;
       shot = c.shot || "";
       focus[0] = c.fx;
       focus[1] = c.fy;
       extra.focus = focus;
       extra.hideNearPost = !!c.hideNearPost;
-      extra.lens = c.lens;
+      // Route lines asked for stay sharp.
+      extra.lens = castLines ? false : c.lens;
       path = null;
       from = null;
     } else {
