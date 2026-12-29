@@ -5,7 +5,7 @@ import { readGlb } from "../../render/gltf.js";
 import { createWorld } from "../../render/world.js";
 import { command, createSnap } from "../../../js/sim/engine.js";
 import { KNOBS } from "../../../js/sim/knobs.js";
-import { createGame } from "../../../js/sim/game.js";
+import { createGame, snapSetup } from "../../../js/sim/game.js";
 import { resolveTheme } from "../../../js/render/teams.js";
 import { createBody, apply, KITS } from "./bind.js";
 import { loadClips } from "./loco.js";

@@ -1,4 +1,5 @@
-// node tools/eval.mjs [approach,approach] [scenarioFilter] [--json out]
+// node tools/eval.mjs [approach,approach|all] [scenarioFilter] [--json out] [--bench] [--rec file]
+// With --rec only the recordings in that file are run.
 import fs from "node:fs";
 import { clips as load } from "./load.mjs";
 import { run } from "../harness.js";
@@ -7,12 +8,13 @@ import { SCENARIOS, fromRecording } from "../scenarios.js";
 import { APPROACHES, init } from "../approaches/index.js";
 
 const args = process.argv.slice(2), ji = args.indexOf("--json"), jsonOut = ji >= 0 ? args.splice(ji, 2)[1] : null;
+const ri = args.indexOf("--rec"), rec = ri >= 0 ? args.splice(ri, 2)[1] : null;
 const bench = args.includes("--bench"); if (bench) args.splice(args.indexOf("--bench"), 1);
 const names = args[0] && args[0] !== "all" ? args[0].split(",") : Object.keys(APPROACHES);
 const filt = args[1] ? new RegExp(args[1]) : null;
 const clips = await load();
 await init();
-const all = [...Object.values(SCENARIOS).map((f) => f()), ...fromRecording(JSON.parse(fs.readFileSync(new URL("./recorded.json", import.meta.url))))].filter((s) => !filt || filt.test(s.name) || filt.test(s.kind));
+const all = [...(rec ? [] : Object.values(SCENARIOS).map((f) => f())), ...fromRecording(JSON.parse(fs.readFileSync(rec || new URL("./recorded.json", import.meta.url))))].filter((s) => !filt || filt.test(s.name) || filt.test(s.kind));
 const KEYS = ["coreMax", "coreDeep", "limbMax", "limbDeep", "heldCore", "heldLimb", "floor", "pops", "twist", "popMax", "jerk", "slide", "touch", "drift", "driftMax", "down", "downB", "msFirst", "ms", "msP95"];
 const res = {};
 const sig = (fr) => { let h = 0; for (let i = 0; i < fr.length; i += 7) for (const p of fr[i].poses) for (const v of p.p) h = (h * 31 + Math.round((v[0] + v[1] * 3 + v[2] * 7) * 1e6)) % 1e12; return h; };
