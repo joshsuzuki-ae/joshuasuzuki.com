@@ -1,0 +1,174 @@
+/* The score bug, the play clock and the sideline view's layout
+   (js/scoreboard/). Loads after fp.css and broadcast.css. */
+
+/* Barlow Condensed's figures, each of one width, so a ticking clock holds
+   still. Cut from ../fonts/barlow-condensed-latin-*-normal.woff2 (OFL). */
+@font-face {
+  font-family: "Scoreboard Figures";
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("fonts/scoreboard-digits-700.woff2") format("woff2");
+  unicode-range: U+30-3A;
+}
+
+@font-face {
+  font-family: "Scoreboard Figures";
+  font-weight: 800 900;
+  font-display: swap;
+  src: url("fonts/scoreboard-digits-800.woff2") format("woff2");
+  unicode-range: U+30-3A;
+}
+
+.fp .fp-topbar .scorebug,
+.fp .fp-topbar .clockbug {
+  --sb-face: "Scoreboard Figures", var(--face);
+  --sb-pad: 10px;
+  font-family: var(--sb-face);
+}
+
+.fp .fp-topbar .scorebug > span {
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.fp .fp-topbar .scorebug .qtr,
+.fp .fp-topbar .scorebug .team > i,
+.fp .fp-topbar .clockbug .playclock {
+  font-family: var(--sb-face);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp .fp-topbar .scorebug .team > i {
+  min-width: 1.12em;
+  text-align: center;
+}
+
+/* Room for the widest thing each cell says, so the bug keeps its size. */
+.fp .fp-topbar .scorebug [data-sb="clock"] {
+  min-width: calc(3.16em + 12px + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .scorebug [data-sb="clock-long"] {
+  min-width: calc(3.69em + 12px + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .scorebug [data-sb="down"] {
+  min-width: calc(3.86em + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .scorebug [data-sb="spot"] {
+  min-width: calc(3.1em + 2 * var(--sb-pad));
+}
+
+.fp .fp-stage:not(.is-situation) .fp-topbar .scorebug [data-sb="spot"] {
+  min-width: calc(3.56em + 2 * var(--sb-pad));
+}
+
+.fp .fp-topbar .clockbug .playclock {
+  min-width: calc(1.1em + 2 * var(--sb-pad));
+}
+
+/* Narrow windows: tighter first, then on two rows. */
+.fp .fp-topbar .scorebug[data-fit] {
+  --sb-pad: 5px;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+.fp .fp-topbar .scorebug[data-fit] > span {
+  padding: 0 var(--sb-pad);
+}
+
+.fp .fp-topbar .scorebug[data-fit] .team {
+  gap: 3px;
+  font-size: 12px;
+}
+
+.fp .fp-topbar .scorebug[data-fit] .team > i {
+  font-size: 13px;
+}
+
+.fp .fp-topbar .scorebug[data-fit] .team .to-pips {
+  margin-left: 1px;
+  gap: 1px;
+}
+
+.fp .fp-topbar .scorebug[data-fit] .team .to-pips i {
+  width: 4px;
+}
+
+.fp .fp-topbar .scorebug[data-fit] .clock-live {
+  gap: 4px;
+}
+
+.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"],
+.fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+  min-width: 0;
+}
+
+.fp .fp-topbar:has(.scorebug[data-fit="rows"]) {
+  align-items: flex-start;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"]:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  height: auto;
+  max-width: var(--sb-room, none);
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] > span {
+  height: 26px;
+  min-width: 0;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] > .dd {
+  grid-column: 1 / span 2;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] > .dd:last-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 760px) {
+  .fp .fp-topbar .scorebug,
+  .fp .fp-topbar .clockbug {
+    --sb-pad: 6px;
+  }
+}
+
+/* ------------------------------------------------------------ sideline view */
+/* Banner and card stand together under the stadium's far screen. */
+.fp .fp-stage.sideline.sb-placed > .banner {
+  inset: 0;
+  justify-items: center;
+  padding: var(--sb-top) 12px 0;
+}
+
+.fp .fp-stage.sideline.sb-placed > .banner .big {
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+  top: var(--sb-card);
+}
+
+@media (max-height: 520px) {
+  .fp .fp-stage.sideline.sb-placed > .banner .big {
+    padding: 5px 16px 4px;
+    font-size: clamp(20px, 6.5vh, 28px);
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+    width: min(520px, calc(100vw - 32px));
+    padding: 7px 12px;
+    gap: 2px;
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card p {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+}

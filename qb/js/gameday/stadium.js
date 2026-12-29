@@ -6,6 +6,7 @@ import { sidelinePeople, cheering, chainSpots, BENCHES, CHAINS, CHEER, TEAM_AREA
 import { clothAt } from "./atmosphere.js";
 import { SHADOW_LAYER } from "./skinned.js";
 import { tileNoise } from "./field-paint.js";
+import { boardContent, paintScreen } from "./scoreboard.js";
 
 // Sideline sticks and down marker dimensions (field yards): 10-foot poles
 // that clear the sideline players, high-contrast targets and flip-box
@@ -670,6 +671,8 @@ function paintBoard(canvas, home, away, snap) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
+  // First Person's live board.
+  if (snap && snap.board && snap.board.live) return paintScreen(g, boardContent(snap), 0, 0, W, H, { font: SIGN });
 
   g.fillStyle = "#0b0d11";
   g.fillRect(0, 0, W, H);
@@ -2660,10 +2663,12 @@ export function createStadium({ scene, renderer, small = false, sidelines: hasSi
 
   const paintBoardFor = (snap) => {
     if (!teams) return;
+    const live = snap && snap.board && snap.board.live;
     const b = snap && snap.board ? `${snap.board.top || ""}|${snap.board.main || ""}|${snap.board.sub || ""}` : "";
-    const bk = `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}|${b}` : "0"}`;
+    const bk = live ? `${teamKey}|live|${snap.board.key}` : `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}|${b}` : "0"}`;
     if (bk === boardKey) return;
     boardKey = bk;
+    boardTex.anisotropy = live ? bowlAniso : 1;
     paintBoard(boardCanvas, teams.home, teams.away, snap);
     boardTex.needsUpdate = true;
   };
