@@ -47,3 +47,44 @@ export function findTackle(s) {
   }
   return b ? { a, b, kind: r.kind === "sack" ? "sack" : "tackle" } : null;
 }
+
+// Something that differs from snap to snap and holds for the length of one.
+export const snapSeed = (s) => `${s.setup ? s.setup.seed : ""}|${s.los}|${s.togo}`;
+
+// The man carrying the ball into contact, if anyone is.
+export function carrierOf(s) {
+  if (s.phase === "yac") { const c = s.byId[s.carrier]; return c && c.side === "O" ? c : null; }
+  return s.phase === "live" && s.t > 0.6 && s.ball && s.ball.state === "held" ? s.qb : null;
+}
+
+// Whether a defender is coming for the carrier.
+export const chasing = (s, d) => !(d.down > 0) && (s.phase === "yac" || !!(d.rush && d.rush.phase === "free"));
+
+// Seconds before an engaged rusher is due to win.
+export function shedIn(s, b) {
+  const r = b.rush;
+  if (s.phase !== "live" || !r || r.phase !== "engaged" || !Number.isFinite(r.winT)) return Infinity;
+  return (r.winT - r.engagedT) / (1 + (s.pocketCollapse || 0) * 0.8 + (s.qbDrift || 0) * 0.6 * (r.edge ? 1 : 0.2));
+}
+
+// Which of the blocker's sides is outside, +1 for his left.
+export function outsideOf(s, a, b) {
+  const side = (b.rush && b.rush.side) || (a.x < (s.ballX ?? 26.65) ? -1 : 1);
+  // The blocker's left is the line to the rusher turned a quarter left.
+  return -(b.y - a.y) * side > 0 ? 1 : -1;
+}
+
+// A spare blocker standing free beside an engaged rusher.
+export const isSpare = (s, p) => p.side === "O" && !!p.block && !p.block.engaged && !(p.down > 0) && s.phase === "live" && !(p.screenBlock && p.screenBlock.released) && !p.block.rusherId;
+
+// The stretch of the field (in y) that the ball must stay in to agree
+// with the result.
+export function boundsOf(s) {
+  const r = s.result;
+  if (!r || !Number.isFinite(s.los)) return null;
+  const spot = s.los + (r.yards || 0), line = s.los + s.togo;
+  let lo = spot > 0 ? 0 : -Infinity, hi = spot < 100 ? 100 : Infinity;
+  if (lo === -Infinity) hi = Math.min(hi, 0);
+  if (Number.isFinite(line) && line < 100) { if ((r.yards || 0) >= s.togo) lo = Math.max(lo, line); else hi = Math.min(hi, line); }
+  return { lo, hi };
+}

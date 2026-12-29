@@ -128,7 +128,7 @@ export function fight(spec) {
     if (!act) api.move = "hold";
     for (const m of men) {
       // Larger, less frequent shifts of weight.
-      if (t >= m.nextShift) { m.goalShift = (m.goalShift > 0 ? -1 : 1) * (0.05 + R() * 0.06); m.nextShift = t + 0.55 + R() * 0.8; }
+      if (t >= m.nextShift) { m.goalShift = (m.goalShift > 0 ? -1 : 1) * (0.06 + R() * 0.08); m.nextShift = t + 0.45 + R() * 0.6; }
       // Bursts of two or three strikes, then a braced hold.
       if (t >= m.nextHand) {
         const busy = act && act.def.name !== "drive";
@@ -137,12 +137,12 @@ export function fight(spec) {
         if (!m.strikes[i]) {
           const fast = Math.abs(C.go.x), names = m.k ? (i === 0 ? ["club", "chop", "punch"] : ["chop", "club", "punch"]) : fast > 0.8 ? ["punch", "punch", "slip"] : ["punch", "chop", "slip"];
           const s = MV.STRIKES[names[Math.floor(R() * 3)]];
-          m.strikes[i] = { s, t0: t, rate: (0.85 + 0.3 * R()) * (1 + clamp(C.go.x * m.s * 0.15, -0.15, 0.2)), amp: (busy ? 0.55 : 0.95 + R() * 0.4) * (m.k ? 1.25 : 1) };
+          m.strikes[i] = { s, t0: t, rate: (0.85 + 0.3 * R()) * (1 + clamp(C.go.x * m.s * 0.15, -0.15, 0.2)), amp: (busy ? 0.55 : 1.05 + R() * 0.4) * (m.k ? 1.25 : 1) };
           m.lastHand = i;
           const o = men[1 - m.k];
           if (s !== MV.STRIKES.punch && !o.strikes[i ^ 1] && R() < 0.7) o.strikes[i ^ 1] = { s: MV.STRIKES.slip, t0: t + 0.16, rate: 1, amp: 0.9 };
           if (s === MV.STRIKES.punch) o.turn.v += (m.k ? -1 : 1) * SIDES[i].sg * 2.5;
-          m.turn.v += -SIDES[i].sg * 3;
+          m.turn.v += -SIDES[i].sg * 3.5; m.pitch.v += (m.k ? 2 : 4) * (s === MV.STRIKES.slip ? -1 : 1); m.roll.v += SIDES[i].sg * (m.k ? 1 : 3);
           const h = m.hands[i]; h.gh = (R() - 0.5) * 0.2; h.ga = (R() - 0.3) * 0.5;
         }
         m.burst--;
@@ -153,7 +153,7 @@ export function fight(spec) {
 
   const api = {
     poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.4, holdOut: 0.25, holdFor: { shed: 0.65 },
-    inertia: { in: { stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 5, ends: true, maxLin: 5 } },
+    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 5, ends: true, maxLin: 5 } },
     step(A, Bm, outcome) {
       const inp = [A, Bm];
       if (outcome && !out) leave(A, Bm, outcome);
@@ -210,14 +210,14 @@ export function fight(spec) {
           sg = 0;
         } else if (out) { pg = -0.3; rg = 0.1; tg = og = sg = 0; }
         const hold = !act && !out ? 1 : 0, tr = 0.008 * hold;
-        const pitch = clamp(m.lean + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * 1.3 + (k && help ? -0.05 : 0), 22, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
+        const pitch = clamp(m.lean + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * (k ? 1.3 : 1.7) + (k && help ? -0.05 : 0), 22, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
         const turn = to(m.turn, clamp(tg * 1.35, -0.8, 0.8), 20, 0.8);
-        const rise = to(m.rise, rg - 0.03 * sat(go), 20, 0.7);
+        const rise = to(m.rise, rg * (k ? 1.2 : 1.8) - 0.03 * sat(go), 20, 0.7);
         const shift = to(m.shift, sg, 16);
-        const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 9);
+        const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 12);
         // A helper on that side keeps him from swinging into it.
         const shiftC = help ? (help > 0 ? Math.min(shift, 0.05) : Math.max(shift, -0.05)) : shift;
-        const roll = clamp(to(m.roll, og - clamp(C.across.x * s, -1.5, 1.5) * -0.05 + hipS * 1.8 + 0.06 * Math.sin(t * (2 + drift[0]) + k * 3), 16, 0.8), -0.22, 0.22) * (edge ? 0.8 : 1);
+        const roll = clamp(to(m.roll, og - clamp(C.across.x * s, -1.5, 1.5) * -0.05 + hipS * 1.8 + 0.06 * Math.sin(t * (2 + drift[0]) + k * 3), 16, 0.8), -0.28, 0.28) * (edge ? 0.8 : 1);
         let yaw = ax + (k ? Math.PI : 0) + shiftC * s * 1.3;
         if (out) {
           const goal = out === "shed" ? (k ? I.yaw : m.y0 + way * 1.1 * ramp(ot, 0.05, 0.6)) : m.y0;
@@ -230,7 +230,7 @@ export function fight(spec) {
         // Contact point at the chest; the hips hang back from it with the lean.
         let at = madd(madd(madd(mid, F, -s * 0.2), L, shiftC), l, lead * (0.15 - 0.04 * sat(pair.room.x)) * (1 - free) + hipS);
         const hz = Math.max(0.7, m.hip + rise + m.bob.x + tr * Math.sin(t * 23 + k)) * P.k;
-        const pos0 = madd([at[0], at[1], hz], f, -Math.sin(pitch) * 0.6 * P.k);
+        const pos0 = madd([at[0], at[1], hz], f, -(Math.sin(pitch) * 0.6 - (k ? 0.1 : 0.35) * (pitch - m.lean)) * P.k);
         const pos = out ? exitAt(m, pos0, I, inp) : pos0;
         m.at = pos;
         const hip = tipped(yaw, pitch * 1.05, roll * 0.4, turn * 0.45);

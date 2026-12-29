@@ -1,237 +1,211 @@
-// Paired keyframes: a small library of hand-authored two-man animations,
-// baked ahead of play and sampled at runtime. Nothing here solves
-// collisions or reaches for targets while playing; the clip is chosen
-// once, placed on the pair, and its roots are warped onto the authored
-// alignment.
-import { Pose, BUILDS, fwdOf } from "../rig.js";
-import { clamp, sat, smoother, smooth, wrap, hash } from "../math.js";
-import { STRIDE, makeFrame, sample, sampleTravel, mixFrames, writePose } from "./keyed/clip.js";
-import { getClip, LIB } from "./keyed/store.js";
+// Paired takedowns: a library of hand-authored two-man animations, baked
+// ahead of play and sampled at runtime. The clip is chosen and fitted once,
+// placed on the pair, and its roots are warped onto the authored alignment.
+// Blocks are played by fight/, where authored exchanges drive stepping
+// bodies.
+import { Pose, BUILDS, B, fwdOf } from "../rig.js";
+import { clamp, smoother, smooth, wrap, hash, rng } from "../math.js";
+import { STRIDE, makeFrame, sample, sampleTravel, writePose } from "./keyed/clip.js";
+import { getClip, LIB, warmUp as unpack } from "./keyed/store.js";
 import { fight } from "../fight/index.js";
 
-export { preload, warmUp } from "./keyed/store.js";
+export { preload } from "./keyed/store.js";
+
+// Unpacks the takedowns and traces their ball paths.
+export function warmUp() {
+  unpack();
+  for (const d of Object.values(LIB)) if (d.kind !== "block") for (const b of [d.builds, ...(d.also || []), ...(d.kind === "tackle" ? [["receiver", "lineman"]] : [])]) for (const m of [false, true]) ballPath(getClip(d.name, b, m), b[0]);
+}
 
 const DT = 1 / 60;
-const seedOf = (s) => hash(String(s ?? 0));
+const NOSE = 0.16; // half a football
 const facing = (P) => { const f = fwdOf(P.q[1]); return Math.atan2(f[1], f[0]); };
-const limit = (x, y, cap) => { const l = Math.hypot(x, y); return l > cap ? [x * cap / l, y * cap / l] : [x, y]; };
+const limit = (x, y, cap) => { const l = Math.hypot(x, y); return l > cap ? [(x * cap) / l, (y * cap) / l] : [x, y]; };
+const famOf = (d) => d.family || d.name;
 
-// Chooses a takedown for the way the two men met.
-export function choose(kind, a, b) {
+function meeting(a, b) {
   const va = Math.hypot(a.vx, a.vy), vb = Math.hypot(b.vx, b.vy), gap = Math.hypot(b.x - a.x, b.y - a.y) || 1e-3;
   const way = Math.atan2(b.y - a.y, b.x - a.x);
   const head = va > 1.5 ? Math.atan2(a.vy, a.vx) : a.yaw;
-  const rel = wrap(way - head);
   const close = ((a.vx - b.vx) * (b.x - a.x) + (a.vy - b.vy) * (b.y - a.y)) / gap;
   // Speed of the pair's middle along the carrier's heading.
   const along = ((a.vx + b.vx) / 2) * Math.cos(head) + ((a.vy + b.vy) / 2) * Math.sin(head);
-  let best = null;
-  for (const d of Object.values(LIB)) {
-    if (d.kind !== kind) continue;
-    const extra = d.bias ? d.bias[0] + d.bias[1] * clamp(along, d.bias[2], d.bias[3]) : 0;
-    for (const mirror of [false, true]) {
-      const from = (d.from * Math.PI) / 180 * (mirror ? -1 : 1), err = Math.abs(wrap(rel - from));
-      const cost = err + extra + (mirror ? 0.01 : 0);
-      if (!best || cost < best.cost) best = { def: d, mirror, err, cost };
-    }
-  }
-  return { ...best, way, head, rel, va, vb, close, gap };
+  return { way, head, rel: wrap(way - head), va, vb, close, gap, along };
 }
 
-function down({ kind, builds, a, b, enter }) {
-  const pick = choose(kind, a, b), clip = getClip(pick.def.name, builds, pick.mirror), def = pick.def;
+// Leaning among relatives, in [constant, per yd/s of speed beyond a
+// mark, mark]. Short takedowns suit slower meetings.
+const LEAN = { "chase-drag": [0, 0.05, 7], "chase-roll": [0.08, 0, 0], "sack-spin": [0.05, 0.06, 3.5] };
+
+// Every takedown for this kind of meeting, best first. The closest fit
+// picks the `family` and its side; a seed then shuffles near fits within
+// the family, away from `avoid`.
+function candidates(kind, g, { seed, avoid, clip, builds } = {}) {
+  const R = rng(hash(`pick|${seed ?? 0}`)), all = [], fam = new Map();
+  for (const d of Object.values(LIB)) {
+    if (d.kind !== kind || (LIB[clip] && d.name !== clip)) continue;
+    // Refits onto a lineman carrying the ball are rough: stay with the original.
+    if (d.family && d.family !== d.name && builds && builds[0] === "lineman" && !LIB[clip]) continue;
+    const extra = d.bias ? d.bias[0] + d.bias[1] * clamp(g.along, d.bias[2], d.bias[3]) : 0;
+    const L = LEAN[d.name], whim = seed === undefined ? 0 : R() * 0.5 + (L ? L[0] + L[1] * clamp(Math.abs(g.along) - L[2], -3, 4) : 0) + (d.name === avoid ? 0.6 : 0);
+    for (const mirror of [false, true]) {
+      const err = Math.abs(wrap(g.rel - ((d.from * Math.PI) / 180) * (mirror ? -1 : 1)));
+      const c = { def: d, family: famOf(d), mirror, err, cost: err + extra + (mirror ? 0.01 : 0), whim };
+      all.push(c);
+      const top = fam.get(c.family);
+      if (!top || c.cost < top.cost) fam.set(c.family, c);
+    }
+  }
+  const best = [...fam.values()].reduce((p, q) => (q.cost < p.cost ? q : p));
+  const rank = (c) => {
+    const top = fam.get(c.family);
+    return (top === best ? -100 : top.cost * 10) + (c.mirror === top.mirror ? 0 : 5) + c.cost - top.cost + c.whim;
+  };
+  return all.sort((x, y) => rank(x) - rank(y));
+}
+
+// The takedown for the way the two men met.
+export function choose(kind, a, b, o) {
+  const g = meeting(a, b);
+  return { ...candidates(kind, g, o)[0], ...g };
+}
+
+// Where the ball goes in a clip, in clip space without its travel.
+function ballPath(clip, build) {
+  if (clip.ballPath) return clip.ballPath;
+  const P = new Pose(build), F = makeFrame(), out = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = (clip.dur * i) / 24, tv = sampleTravel(clip, t, [0, 0]);
+    writePose(P, sample(F, clip, 0, t), 0, 0, 0, clip.socket);
+    out.push({ t, x: P.p[B.socket_ball][0], y: P.p[B.socket_ball][1], tx: tv[0], ty: tv[1] });
+  }
+  return (clip.ballPath = out);
+}
+
+// Fits one candidate onto the meeting.
+function plan(pick, g, { builds, a, b, enter, bounds }, swing = 0, tightFit = false) {
+  const def = pick.def, clip = getClip(def.name, builds, pick.mirror);
   const [s0, s1] = clip.start, line = Math.atan2(s1.y - s0.y, s1.x - s0.x);
   // Split the angular mismatch between turning the carrier and swinging
   // the line of contact.
-  const byLine = wrap(pick.way - line), share = def.align ?? 0.5;
-  const yaw = pick.head + wrap(byLine - pick.head) * share;
+  const byLine = wrap(g.way - line), share = def.align ?? 0.5;
+  const yaw = g.head + wrap(byLine - g.head) * share + swing;
   const co = Math.cos(yaw), si = Math.sin(yaw);
   const W = (x, y) => [co * x - si * y, si * x + co * y];
   const mid = W((s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
   const ox = (a.x + b.x) / 2 - mid[0], oy = (a.y + b.y) / 2 - mid[1];
 
   // Root travel and pace follow the momentum brought into the hit.
-  const ma = BUILDS[builds[0]].mass, mb = BUILDS[builds[1]].mass;
-  const mvx = (a.vx * ma + b.vx * mb) / (ma + mb), mvy = (a.vy * ma + b.vy * mb) / (ma + mb);
+  const mass = builds.map((x) => BUILDS[x].mass), M = mass[0] + mass[1];
+  const mvx = (a.vx * mass[0] + b.vx * mass[1]) / M, mvy = (a.vy * mass[0] + b.vy * mass[1]) / M;
   const end = W(clip.travel[clip.n * 2 - 2], clip.travel[clip.n * 2 - 1]), el = Math.hypot(end[0], end[1]) || 1;
   const along = (mvx * end[0] + mvy * end[1]) / el, nominal = def.momentum ?? 2;
   const scale = (def.reach ?? 1) * clamp(1 + (def.stretch ?? 0.16) * (along - nominal), 0.55, 1.3);
-  const pace = clamp(1 + 0.025 * (pick.close - (def.close ?? 8)), 0.88, 1.08);
+  const pace = clamp(1 + 0.025 * (g.close - (def.close ?? 8)), 0.88, 1.08);
 
-  const poses = builds.map((x) => new Pose(x)), F = makeFrame(), tv = [0, 0], tv1 = [0, 0];
-  sampleTravel(clip, 1 / clip.fps, tv1);
+  const tv1 = sampleTravel(clip, 1 / clip.fps, [0, 0]);
   let vx = 0, vy = 0;
+  const F = makeFrame();
   const men = [a, b].map((m, k) => {
-    const s = clip.start[k], p0 = W(s.x, s.y), P = poses[k];
+    const s = clip.start[k], P = new Pose(builds[k]);
     const at0 = enter ? [enter[k].p[1][0], enter[k].p[1][1]] : [m.x, m.y];
     const f2 = clip.man[k].subarray(STRIDE, STRIDE * 2);
     const cv = W((f2[0] + tv1[0] * scale - s.x) * clip.fps * pace, (f2[1] + tv1[1] * scale - s.y) * clip.fps * pace);
-    const mk = (k ? mb : ma) / (ma + mb);
-    vx += (m.vx - cv[0]) * mk; vy += (m.vy - cv[1]) * mk;
+    vx += ((m.vx - cv[0]) * mass[k]) / M; vy += ((m.vy - cv[1]) * mass[k]) / M;
     const y0 = enter ? facing(enter[k]) : m.yaw;
     writePose(P, sample(F, clip, k, 0), ox, oy, yaw);
-    return {
-      ox: at0[0] - P.p[1][0], oy: at0[1] - P.p[1][1], x0: ox + p0[0], y0: oy + p0[1],
-      vx: m.vx - cv[0], vy: m.vy - cv[1], dyaw: clamp(wrap(y0 - facing(P)), -1.1, 1.1) * 0.6,
-      e0: enter ? enter[k].root.slice() : [m.x, m.y, 0],
-    };
+    return { ox: at0[0] - P.p[1][0], oy: at0[1] - P.p[1][1], vx: m.vx - cv[0], vy: m.vy - cv[1], dyaw: clamp(wrap(y0 - facing(P)), -1.1, 1.1) * 0.6 };
   });
   // The speed both men share carries on and bleeds off, so it moves the
   // pair together. Speed between them is kept only very briefly.
-  [vx, vy] = limit(vx, vy, 6);
+  [vx, vy] = tightFit ? [0, 0] : limit(vx, vy, 6);
   for (const w of men) [w.vx, w.vy] = limit((w.vx - vx) * 0.6, (w.vy - vy) * 0.6, 3);
   // Men met closer than the clip starts open onto its spacing at once.
-  const tight = pick.gap < Math.hypot(s1.x - s0.x, s1.y - s0.y);
+  const tight = g.gap < Math.hypot(s1.x - s0.x, s1.y - s0.y);
   const warpT = tight ? 0.16 : def.warp ?? 0.26;
+  const P = { pick, def, clip, yaw, co, si, ox, oy, scale, pace, men, vx, vy, warpT, push: 0, pushT: [0, 1], cost: 0 };
+  if (!bounds) return P;
 
-  let t = 0;
-  const core = {
-    poses, clip: def.name, mirrored: pick.mirror, scale, pace, blendIn: 0.3, inertia: { in: { maxV: 25, maxLin: 8 } }, enterAt: men.map((w) => w.e0.slice()),
-    step() {
-      const ct = t * pace, keepW = 1 - smoother(t / warpT), keepY = 1 - smoother(t / 0.2);
-      const shared = (1 - Math.exp(-t / 0.08)) * 0.08, own = t * Math.exp(-t / 0.03);
-      sampleTravel(clip, ct, tv);
-      for (let k = 0; k < 2; k++) {
-        sample(F, clip, k, ct);
-        const fx = F[0] + tv[0] * scale, fy = F[1] + tv[1] * scale, w = men[k];
-        const x = ox + co * fx - si * fy + w.ox * keepW + w.vx * own + vx * shared;
-        const y = oy + si * fx + co * fy + w.oy * keepW + w.vy * own + vy * shared;
-        F[0] = F[1] = 0;
-        writePose(poses[k], F, x, y, yaw + w.dyaw * keepY, k ? null : clip.socket);
-        core.enterAt[k][0] = w.e0[0] + (x - w.x0 - w.ox); core.enterAt[k][1] = w.e0[1] + (y - w.y0 - w.oy);
-      }
-      t += DT;
-    },
-  };
-  return core;
+  // Keep the ball between the lines the result left it between.
+  const lo = (bounds.lo ?? -Infinity) + NOSE + 0.04, hi = (bounds.hi ?? Infinity) - NOSE - 0.04;
+  const path = ballPath(clip, builds[0]), w0 = men[0];
+  const ys = (k) => path.map((q) => {
+    const t = q.t / pace, shared = (1 - Math.exp(-t / 0.08)) * 0.08;
+    return oy + si * (q.x + q.tx * k) + co * (q.y + q.ty * k) + w0.oy * (1 - smoother(t / warpT)) + vy * shared;
+  });
+  const over = (Y, from = 0) => Y.reduce((m, y, i) => (path[i].t < from ? m : Math.max(m, y - hi, lo - y)), 0);
+  let Y = ys(scale);
+  P.cost = Math.abs(swing) * 0.6 + (tightFit ? 0.1 : 0);
+  if (over(Y, 0.35) <= 0) return P;
+  if (!tightFit) return plan(pick, g, { builds, a, b, enter, bounds }, swing, true);
+  // First travel less.
+  let k = scale;
+  while (k > scale * 0.35 && over(Y, 0.35) > 0) { k = Math.max(scale * 0.3, k - scale * 0.1); Y = ys(k); }
+  P.scale = k;
+  P.cost += 0.25 + 0.8 * (1 - k / scale);
+  // Then move the pair as a whole, while it is still falling anyway.
+  const later = Y.filter((_, i) => path[i].t >= 0.4), top = Math.max(...later), bottom = Math.min(...later);
+  const c = top > hi ? hi - top : bottom < lo ? lo - bottom : 0;
+  if (c) {
+    let found = null;
+    for (let j = 16; j >= 4 && !found; j -= 2) {
+      const t1 = path[j].t, t0 = t1 * 0.15;
+      if (over(Y.map((y, i) => y + c * smooth((path[i].t - t0) / (t1 - t0))), 0.4) <= 0.02) found = [t0, t1];
+    }
+    P.push = c; P.pushT = found || [0, path[5].t];
+    P.cost += 0.4 + Math.abs(c) * 1.5 + (found ? 0 : 0.5);
+  }
+
+  return P;
 }
 
-// Critically damped follower for a point on the ground.
-const follower = (x, y, vx, vy) => ({ x, y, vx, vy });
-function follow(f, x, y, vx, vy, rate) {
-  const w = rate, ax = w * w * (x - f.x) + 2 * w * (vx - f.vx), ay = w * w * (y - f.y) + 2 * w * (vy - f.vy);
-  f.vx += ax * DT; f.vy += ay * DT; f.x += f.vx * DT; f.y += f.vy * DT;
+function choosePlan(spec) {
+  const g = meeting(spec.a, spec.b), list = candidates(spec.kind, g, spec);
+  const base = list[0], first = plan(base, g, spec);
+  if (first.cost <= 0.1) return first;
+  // Near a line, look for a relative or a nearby bearing that stays clear.
+  let best = first, score = first.cost;
+  for (const c of list.filter((c) => c.family === base.family || c.cost - base.cost < 0.6)) {
+    const near = c.family === base.family;
+    const extra = c === base ? 0 : (near ? 0.05 + 0.3 * clamp(c.whim - base.whim, 0, 1) : 0.5 + c.cost - base.cost) + (near && c.mirror !== base.mirror ? 0.15 : 0);
+    for (const sw of [0, 0.35, -0.35, 0.7, -0.7]) {
+      const p = plan(c, g, spec, sw);
+      const s = p.cost + extra;
+      if (s < score) { best = p; score = s; }
+    }
+  }
+  return best;
 }
 
-function block({ builds, seed, a, b }) {
-  const h = seedOf(seed), flip = (h >>> 7) % 2 === 1;
-  const poses = builds.map((x) => new Pose(x));
-  const back = getClip("driven", builds, flip), still = getClip("anchor", builds, flip), fwd = getClip("driving", builds, flip);
-  const slideL = getClip("slide", builds, false), slideR = getClip("slide", builds, true);
-  const F = [makeFrame(), makeFrame()], G = makeFrame(), last = [makeFrame(), makeFrame()], E = makeFrame();
-  const size = builds.reduce((s, x) => s + (x === "lineman" ? 0.5 : 0.4), 0);
-  const mean = limit((a.vx + b.vx) / 2, (a.vy + b.vy) / 2, 3);
-  const C = follower((a.x + b.x) / 2, (a.y + b.y) / 2, mean[0], mean[1]);
-  let yaw = Math.atan2(b.y - a.y, b.x - a.x), spin = 0, svx = mean[0], svy = mean[1];
-  let t = 0, clock = ((h % 997) / 997) * still.dur, fu = 0, fv = 0;
-  const E0 = [a, b].map((m) => follower(m.x, m.y, ...limit(m.vx, m.vy, 6)));
-  let exit = null;
+function down(spec) {
+  const { builds } = spec;
+  const pl = choosePlan(spec);
+  const { def, clip, yaw, co, si, ox, oy, scale, pace, men, vx, vy, warpT } = pl;
+  const poses = builds.map((x) => new Pose(x)), F = makeFrame(), tv = [0, 0];
 
-  // Speeds the driving and sliding loops were authored at, for this pair.
-  const S1 = still.size, pace1 = LIB.driven.v, pace2 = LIB.slide.v;
-
-  const core = {
-    poses, blendIn: 0.3, holdOut: 0.55, blendOut: 0.4, enterAt: [[a.x, a.y, 0], [b.x, b.y, 0]],
-    step(A, Bm, outcome) {
-      if (outcome && !t) core.step(A, Bm, null);
-      if (outcome && !exit) exit = begin(A, Bm, outcome);
-      if (exit) { leave(A, Bm); return; }
-      // The frozen entry poses carry on a moment and then follow the pair.
-      if (t > 0 && t < 0.4) for (let k = 0; k < 2; k++) {
-        const m = k ? Bm : A;
-        follow(E0[k], m.x, m.y, svx, svy, 10);
-        core.enterAt[k][0] = E0[k].x; core.enterAt[k][1] = E0[k].y;
-      }
-      const mx = (A.x + Bm.x) / 2, my = (A.y + Bm.y) / 2, line = Math.atan2(Bm.y - A.y, Bm.x - A.x);
-      const co = Math.cos(yaw), si = Math.sin(yaw);
-      if (t > 0) {
-        const [vx, vy] = limit((A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 4);
-        const ks = 1 - Math.exp(-DT * 10);
-        svx += (vx - svx) * ks; svy += (vy - svy) * ks;
-        follow(C, mx, my, svx, svy, 9 + 6 * smooth(t / 0.5));
-        spin += clamp((64 * wrap(line - yaw) - 16 * spin) * DT, -0.3, 0.3);
-        spin = clamp(spin, -3.5, 3.5);
-        yaw += spin * DT;
-        const k = 1 - Math.exp(-DT * 6);
-        fu += (co * C.vx + si * C.vy - fu) * k; fv += (-si * C.vx + co * C.vy - fv) * k;
-      } else { fu = co * C.vx + si * C.vy; fv = -si * C.vx + co * C.vy; }
-
-      // Blend space over travel velocity, with cadence matched to speed.
-      const v1 = Math.abs(pace1[0]) * S1, v2 = pace2[1] * S1;
-      const sp = Math.hypot(fu / v1, fv / v2), rate = clamp(sp, 0.8, 1.6);
-      clock += DT * (t ? rate : 0);
-      const wl = sat(Math.abs(fv) / (v2 * rate)) * smooth((Math.abs(fv) - Math.abs(fu) * 0.3) / 0.4), sl = fv > 0 ? slideL : slideR;
-      const rest = fu - wl * pace2[0] * S1 * rate;
-      const ax = rest < 0 ? back : fwd, wa = sat(Math.abs(rest) / (v1 * rate * Math.max(0.2, 1 - wl)));
-      // Contact shock: both men sink into the hit and come back up.
-      const shock = t < 0.8 ? Math.sin(Math.PI * Math.min(1, t / 0.8)) ** 2 * Math.exp(-t * 2) * 0.06 : 0;
-      for (let m = 0; m < 2; m++) {
-        sample(F[m], still, m, clock);
-        if (wa > 0.001) mixFrames(F[m], F[m], sample(G, ax, m, clock), wa);
-        if (wl > 0.001) mixFrames(F[m], F[m], sample(G, sl, m, clock), wl);
-        F[m][0] -= (m ? 1 : -1) * shock * 0.5;
-        F[m][2] -= shock * 0.6;
-        last[m].set(F[m]);
-        writePose(poses[m], F[m], C.x, C.y, yaw);
-      }
-      t += DT;
-    },
+  const at = (t, out) => {
+    const ct = t * pace, keepW = 1 - smoother(t / warpT), keepY = 1 - smoother(t / 0.2);
+    const shared = (1 - Math.exp(-t / 0.08)) * 0.08, own = t * Math.exp(-t / 0.03);
+    const push = pl.push ? pl.push * smooth((ct - pl.pushT[0]) / (pl.pushT[1] - pl.pushT[0])) : 0;
+    sampleTravel(clip, ct, tv);
+    for (let k = 0; k < 2; k++) {
+      sample(F, clip, k, ct);
+      const fx = F[0] + tv[0] * scale, fy = F[1] + tv[1] * scale, w = men[k];
+      const x = ox + co * fx - si * fy + w.ox * keepW + w.vx * own + vx * shared;
+      const y = oy + si * fx + co * fy + w.oy * keepW + w.vy * own + vy * shared + push;
+      F[0] = F[1] = 0;
+      writePose(out[k], F, x, y, yaw + w.dyaw * keepY, k ? null : clip.socket);
+    }
+    return out;
   };
-
-  function begin(A, Bm, outcome) {
-    const co = Math.cos(yaw), si = Math.sin(yaw);
-    const men = last.map((L) => follower(C.x + co * L[0] - si * L[1], C.y + si * L[0] + co * L[1], C.vx, C.vy));
-    return {
-      x: C.x, y: C.y, yaw, co, si, shed: outcome === "shed", clip: null, side: 1, t0: 0, t: 0, apart: 0, turn: [0, 0], men,
-      // Offset from each simulated spot to where the clip had him.
-      off: [A, Bm].map((m, i) => [men[i].x - m.x, men[i].y - m.y]),
-    };
-  }
-  function leave(A, Bm) {
-    const X = exit, { co, si } = X;
-    X.t += DT;
-    // Simulation positions in the frame the pair had when it broke.
-    const L = [A, Bm].map((m) => [co * (m.x - X.x) + si * (m.y - X.y), -si * (m.x - X.x) + co * (m.y - X.y), co * m.vx + si * m.vy, -si * m.vx + co * m.vy]);
-    if (!X.clip) {
-      // Give the simulation a moment to show which way the rusher goes.
-      const d = L[1][1] - L[0][1] + 0.15 * (L[1][3] - L[0][3]);
-      if (!X.shed || Math.abs(d) > 0.08 || X.t >= 0.1) {
-        if (X.shed) X.side = Math.abs(d) > 0.03 ? Math.sign(d) : flip ? -1 : 1;
-        X.clip = getClip(X.shed ? "shed" : "release", builds, X.shed ? X.side < 0 : flip);
-        X.t0 = X.t;
-      }
-    }
-    const et = X.clip ? X.t - X.t0 : 0, wIn = smoother(et / (X.shed ? 0.18 : 0.3));
-    if (X.shed) {
-      // While the two overlap along the line, keep the sideways room the
-      // clip gives them.
-      const ahead = L[1][0] - L[0][0], near = 1 - smooth((-ahead - 0.7 * size) / 0.9);
-      const open = Math.max(smoother(X.t / 0.2), 1 - smooth((ahead - 0.6) / 0.8));
-      const room = 1.25 * size * open * near;
-      const want = Math.max(0, room - X.side * (L[1][1] - L[0][1]));
-      X.apart += (want - X.apart) * (1 - Math.exp(-DT * (want > X.apart ? 25 : 5)));
-    }
-    [A, Bm].forEach((m, i) => {
-      let ax = L[i][0], ay = L[i][1];
-      if (X.shed) ay += (i ? 0.5 : -0.5) * X.side * X.apart;
-      else ax += (i ? 1 : -1) * 0.1 * Math.sin(Math.PI * sat(et / 0.6));
-      // Hold the spacing they were engaged at and ease out of it.
-      const off = 1 - smoother(X.t / 0.6), M = X.men[i];
-      follow(M, X.x + co * ax - si * ay + X.off[i][0] * off, X.y + si * ax + co * ay + X.off[i][1] * off, m.vx * 0.8, m.vy * 0.8, 14);
-      F[i].set(last[i]); F[i][0] = F[i][1] = 0;
-      if (X.clip) {
-        sample(E, X.clip, i, et); E[0] = E[1] = 0;
-        mixFrames(F[i], F[i], E, wIn);
-      }
-      // Turn with the simulation once he is clear, at a bounded rate.
-      if (!X.shed || i === 1) {
-        const base = X.yaw + (i ? Math.PI : 0), goal = clamp(wrap(m.yaw - base), -1.2, 1.2) * smooth((X.t - 0.25) / 0.5);
-        X.turn[i] += clamp((goal - X.turn[i]) * DT * 5, -2.5 * DT, 2.5 * DT);
-      }
-      writePose(poses[i], F[i], M.x, M.y, X.yaw + X.turn[i]);
-    });
-  }
-  return core;
+  let t = 0, rest = null;
+  return {
+    poses, clip: def.name, family: pl.pick.family, mirrored: pl.pick.mirror, scale, pace, push: pl.push,
+    blendIn: 0.32, inertia: { in: { maxV: 20, maxLin: 3 } },
+    // Where the two come to rest.
+    get rest() { return rest || (rest = at(clip.dur / pace + 0.5, builds.map((x) => new Pose(x)))); },
+    step() { at(t, poses); t += DT; },
+  };
 }
 
 export function keyed(spec) {

@@ -86,16 +86,29 @@ function inertial(core, spec) {
   let hold = core.holdOut ?? 0, n = 0, acc = 0, outcome = null, left = 0, phase = 0, shown = null;
   const api = {
     core, poses: out, done: false, leaving: false, outcome: null,
+    // The same poses without the way out baked in, and how much of them
+    // is left: for playback over some other pose.
+    kept: (k) => (phase < 2 ? out[k] : now[k]), get share() { return phase >= 2 ? gone[0].left : 1; },
     get t() { return (n - 1) * DT; },
     end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; api.leaving = hold <= 0; },
     step(a, b, exit) {
-      if (n === 0) core.step(a, b, outcome);
-      for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
-      core.step(a, b, outcome);
-      if (n === 0 && spec.enter) for (let k = 0; k < 2; k++) {
-        const E = spec.enter[k], m = k ? b : a;
-        const E0 = (spec.enterWas && spec.enterWas[k]) || E.clone().shift([-m.vx * DT, -m.vy * DT, 0]);
-        inn[k].start(E, now[k], { fromV: [E0, E], toV: [now[k], core.poses[k]] });
+      if (n === 0 && spec.enter) {
+        core.step(a, b, outcome);
+        for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
+        core.step(a, b, outcome);
+        const [A, Z] = now.map((P) => P.p[1]), gap = Math.hypot(Z[0] - A[0], Z[1] - A[1]);
+        const toward = core.inertia.in && core.inertia.in.brake && gap > 0.1 ? [(Z[0] - A[0]) / gap, (Z[1] - A[1]) / gap] : null;
+        for (let k = 0; k < 2; k++) {
+          const E = spec.enter[k], m = k ? b : a;
+          const E0 = (spec.enterWas && spec.enterWas[k]) || E.clone().shift([-m.vx * DT, -m.vy * DT, 0]);
+          // `enterLate`: the entry pose was on screen a step ago.
+          inn[k].start(E, now[k], { fromV: [E0, E], toV: [now[k], core.poses[k]], ahead: !!spec.enterLate, toward: toward && (k ? [-toward[0], -toward[1]] : toward) });
+        }
+        if (spec.enterLate) { for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]); core.step(a, b, outcome); }
+      } else {
+        if (n === 0) core.step(a, b, outcome);
+        for (let k = 0; k < 2; k++) now[k].copy(core.poses[k]);
+        core.step(a, b, outcome);
       }
       if (outcome) { left += DT; if (left >= hold) api.leaving = true; }
       // Watch the exit poses for one step to learn their speed.

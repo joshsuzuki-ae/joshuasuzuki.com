@@ -12,7 +12,7 @@
 
 const hand = (away, up, out) => ({ away, up, out });
 
-// A drive: share in quickly, recover slowly.
+// A drive: in quickly, recover slowly.
 export function driveMove(by, size) {
   const w = by ? "b" : "a", l = by ? "a" : "b", s = by ? -1 : 1;
   return {

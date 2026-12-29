@@ -41,14 +41,14 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
     const limit = 0.62 * k;
     st.landed = -1;
     if (st.burst <= 0 && (st.wait -= DT) <= 0) st.burst = 2 + Math.floor(R() * 3);
-    const busy = feet.some((f) => f.t < lerp(0.6, 0.45, sat((sp - 0.4) / 1.6)));
+    const busy = feet.some((f) => f.t < lerp(0.55, 0.42, sat((sp - 0.4) / 1.6)));
     const ahead = (tt) => [base[0] + vel[0] * tt, base[1] + vel[1] * tt, 0];
     const land = (f, tt) => {
       // Land half a stance ahead of the hips.
       let g = home(f, ahead(tt + 0.11), yaw, o.back, o.wide);
       const F = dir(yaw), L = dir(yaw + Math.PI / 2), c = ahead(tt), rel = [g[0] - c[0], g[1] - c[1]];
       let u = rel[0] * F[0] + rel[1] * F[1], v = (rel[0] * L[0] + rel[1] * L[1]) * f.S.sg;
-      u = clamp(u, -0.38 * k, 0.38 * k); v = clamp(v, 0.1 * k, (o.wide < 0.9 ? 0.3 : 0.42) * k);
+      u = clamp(u, -0.44 * k, 0.4 * k); v = clamp(v, 0.1 * k, (o.wide < 0.9 ? 0.3 : 0.42) * k);
       g = [c[0] + F[0] * u + L[0] * v * f.S.sg, c[1] + F[1] * u + L[1] * v * f.S.sg, floor];
       for (const n of o.others) {
         const dx = g[0] - n[0], dy = g[1] - n[1], d = Math.hypot(dx, dy);
@@ -67,16 +67,16 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
       const chop = st.burst > 0 && f.rest > st.gapT && !o.free;
       if (f.t >= 1 && (need || chop)) {
         // A fresh spot each step, away from the last one.
-        if (!o.free) { f.bias = [(f.bias[0] > 0 ? -1 : 1) * (0.12 + R() * 0.1) * k, (f.bias[1] > 0 ? -1 : 1) * (0.04 + R() * 0.08) * k]; } else f.bias = [0, 0];
+        if (!o.free) { f.bias = [(f.bias[0] > 0 ? -1 : 1) * (0.15 + R() * 0.12) * k, (f.bias[1] > 0 ? -1 : 1) * (0.06 + R() * 0.1) * k]; } else f.bias = [0, 0];
         const strain = Math.min(1, errs[i] / 0.4);
         f.from = f.at.slice(); f.fy = f.yaw; f.t = 0;
-        { const w0 = land(f, d0), d = clampLen([w0[0] - f.at[0], w0[1] - f.at[1], 0], 0.62 * k); f.to = [f.at[0] + d[0], f.at[1] + d[1], floor]; }
+        { const w0 = land(f, d0), d = clampLen([w0[0] - f.at[0], w0[1] - f.at[1], 0], 0.72 * k); f.to = [f.at[0] + d[0], f.at[1] + d[1], floor]; }
         const len = Math.hypot(f.to[0] - f.at[0], f.to[1] - f.at[1]);
         // Longer steps take longer, so no step jerks.
-        f.dur = clamp(Math.max(d0 * (0.9 + R() * 0.25) * (1 - 0.1 * strain), 0.1 + len * 0.3), 0.17, 0.28);
+        f.dur = clamp(Math.max(d0 * (0.9 + R() * 0.25) * (1 - 0.1 * strain), 0.08 + len * 0.26), 0.17, 0.28);
         f.lift = lift * (0.75 + R() * 0.5) * (0.9 + 0.3 * strain) * k;
         st.last = i; st.gapT = R() * 0.05;
-        if (--st.burst <= 0) { st.burst = 0; st.wait = 0.05 + R() * (sp > 0.6 ? 0.13 : 0.25); }
+        if (--st.burst <= 0) { st.burst = 0; st.wait = 0.05 + R() * (sp > 0.6 ? 0.1 : 0.2); }
       }
     }
     return feet.map((f) => {
@@ -84,7 +84,7 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
       if (f.t < 1) {
         f.t = Math.min(1, f.t + DT / f.dur);
         const want = land(f, f.dur * (1 - f.t));
-        const far = clampLen([want[0] - f.from[0], want[1] - f.from[1], 0], 0.62 * k), adj = 0.2 * (1 - f.t);
+        const far = clampLen([want[0] - f.from[0], want[1] - f.from[1], 0], 0.72 * k), adj = 0.2 * (1 - f.t);
         const to = f.to = [lerp(f.to[0], f.from[0] + far[0], adj), lerp(f.to[1], f.from[1] + far[1], adj), floor];
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;

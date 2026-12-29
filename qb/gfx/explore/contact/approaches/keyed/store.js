@@ -40,10 +40,8 @@ export function preload(kind, builds) {
   for (const d of CATALOG) if (!kind || d.kind === kind) for (const m of [false, true]) getClip(d.name, builds || d.builds, m);
 }
 
-// What a typical snap needs first: every baked take and linemen blocking
-// smaller men.
+// What a typical snap needs first. Blocks need no clips.
 export function warmUp() {
-  preload();
+  preload("tackle"); preload("sack");
   preload("tackle", ["receiver", "lineman"]);
-  preload("block", ["lineman", "receiver"]);
 }

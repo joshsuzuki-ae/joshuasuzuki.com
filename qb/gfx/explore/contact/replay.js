@@ -1,0 +1,99 @@
+// Everything contact did in one play, kept tick by tick so that any
+// moment can be shown again in any order. The simulation's replay tape
+// carries no block history, so this is what replays and scrubbing read.
+import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf } from "./rig.js";
+import { lerp } from "./math.js";
+
+const HZ = 60, ROW = NB * 4 + 9;
+const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
+
+// Where a body is drawn, in world yards.
+export function bodyOf(P, o = {}) {
+  const feet = SIDES.map((S) => P.p[S.foot].slice());
+  const head = P.at(B.head, [0, 0.06, 0.04]), pelvis = P.p[1].slice();
+  const pts = [head, pelvis, ...feet, ...SIDES.map((S) => P.p[S.hand])];
+  let r = 0;
+  for (const p of pts) r = Math.max(r, Math.hypot(p[0] - pelvis[0], p[1] - pelvis[1]));
+  return {
+    x: pelvis[0], y: pelvis[1], yaw: P.yaw, head, pelvis, feet, hands: SIDES.map((S) => P.at(S.hand, S.palmAt)),
+    chest: P.at(B.spine_03, [0, 0.2, 0]), look: fwdOf(P.q[B.head]), ball: P.p[B.socket_ball].slice(),
+    radius: r + 0.15 * P.k, down: pelvis[2] < 0.55 * P.k, ...o,
+  };
+}
+// The flat [head x, y, hips x, y, feet x, y, ...] of men on the ground that
+// motion.js walks others round.
+export function lyingPoints(bodies, out = []) {
+  for (const b of bodies.values()) if (b.down) out.push(b.head[0], b.head[1], b.pelvis[0], b.pelvis[1], (b.feet[0][0] + b.feet[1][0]) / 2, (b.feet[0][1] + b.feet[1][1]) / 2);
+  return out;
+}
+
+// One man's stretch of recorded frames.
+function makeTrack(id, from, meta) { return { id, from, n: 0, rows: [], holds: false, ...meta }; }
+
+export function createRecording(scale = 1) {
+  const tracks = [], open = new Map(), L = { rot: new Float32Array(NB * 4), pelvis: [0, 0, 0], socket: [0, 0, 0] };
+  let last = -1;
+  const begin = (id, meta, tick) => {
+    let tr = open.get(id);
+    if (tr && (tr.key !== meta.key || tr.from + tr.n !== tick)) tr = null;
+    if (!tr) { tr = makeTrack(id, tick, meta); tracks.push(tr); open.set(id, tr); }
+    return tr;
+  };
+  const cache = new Map();
+  const buf = (tr) => { let c = cache.get(tr); if (!c) cache.set(tr, (c = { a: new Pose(tr.build), b: new Pose(tr.build) })); return c; };
+  const decode = (tr, row, P) => {
+    P.k = tr.k;
+    fromLocal(P, { rot: row.subarray(0, NB * 4), pelvis: [row[112], row[113], row[114]], socket: [row[115], row[116], row[117]] }, [row[118], row[119], 0], row[120]);
+    return P;
+  };
+  return {
+    scale, tracks, deadAt: null,
+    get end() { return last / HZ; },
+    tick(i) { last = Math.max(last, i); },
+    // meta: { key, kind, role, partner }. `share` is the weight left on the way out.
+    pose(tick, id, meta, P, share = 1) {
+      const tr = begin(id, meta, tick);
+      tr.build = P.build; tr.k = P.k;
+      toLocal(P, L);
+      const row = new Float32Array(ROW + 1);
+      row.set(L.rot); row.set(L.pelvis, 112); row.set(L.socket, 115); row.set([L.x, L.y, L.yaw, share], 118);
+      tr.rows.push(row); tr.n++;
+      return tr;
+    },
+    edit(tick, id, meta, e) {
+      const tr = begin(id, meta, tick);
+      tr.edit = e.role; tr.kind = meta.kind; tr.partner = meta.partner;
+      tr.rows.push(Float32Array.from(FIELDS, (f) => e[f] ?? (f === "tz" ? 1.15 : 0))); tr.n++;
+    },
+    // Map id -> { pose | edit, w, kind, role, partner } at `sec` seconds,
+    // blended between the two ticks around it.
+    at(sec) {
+      const out = new Map(), x = sec * HZ, i = Math.floor(x + 1e-6), f = Math.max(0, x - i);
+      for (const tr of tracks) {
+        let j = i - tr.from;
+        if (j < 0 || (j >= tr.n && !tr.holds)) continue;
+        if (out.has(tr.id) && out.get(tr.id).from > tr.from) continue;
+        j = Math.min(j, tr.n - 1);
+        const A = tr.rows[j], C = tr.rows[Math.min(j + 1, tr.n - 1)], g = C === A || f < 1e-6 ? 0 : f;
+        const o = { from: tr.from, kind: tr.kind, role: tr.role, partner: tr.partner, clip: tr.clip || null, w: 1 };
+        const next = tracks.some((u) => u.id === tr.id && u.from === tr.from + tr.n);
+        if (tr.edit) {
+          o.edit = { role: tr.edit };
+          FIELDS.forEach((k, n) => { o.edit[k] = lerp(A[n], C[n], g); });
+          // Fade across the ends of the stretch.
+          const fade = j === tr.n - 1 && !next ? 1 - f : 1;
+          if (fade < 1) for (const k of ["w", "reach", "dx", "dy"]) o.edit[k] *= fade;
+        } else {
+          const c = buf(tr);
+          decode(tr, A, c.a);
+          o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
+          o.w = lerp(A[ROW], C[ROW], g);
+          if (j === tr.n - 1 && !tr.holds && !next) o.w *= 1 - f;
+        }
+        out.set(tr.id, o);
+      }
+      return out;
+    },
+    clear() { this.deadAt = null; tracks.length = 0; open.clear(); cache.clear(); last = -1; },
+  };
+}
