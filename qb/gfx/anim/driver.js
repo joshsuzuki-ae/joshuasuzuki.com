@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../../js/sim/vision.js";
 import { buildOf } from "../../js/gameday/rig.js";
 import { createCaptured, createEyeGuard } from "../../js/gameday/captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY, stepPlayClock, animDt } from "../../js/gameday/motion.js";
-import { separatePresnapDefense } from "../../js/gameday/scene.js";
+import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
 
@@ -17,7 +17,8 @@ export function createDriver(clips, theme) {
   const motion = createMotion(), catchEase = createCatchEase(), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-  let drawnAt = null, wasLoose = false;
+  let drawnAt = null, wasLoose = false, seenAt = 0;
+  const lastSeen = { play: null, t: null, phase: null, replay: false };
 
   // frame: as scene.js and the renderer take it.
   function update(frame) {
@@ -36,6 +37,11 @@ export function createDriver(clips, theme) {
     const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));
     drawnAt = now;
     const loose = play.phase === "dead" && !ctx.replay && !tail;
+    // Skipping ahead to the end of a play is a cut. Playing on past the
+    // whistle is not, though the clock below starts over when leaving it.
+    if (!first && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); }
+    if (!ctx.replay) Object.assign(lastSeen, { play, t: play.t, phase: play.phase });
+    lastSeen.replay = ctx.replay;
     const pLead = loose ? 0 : lead;
     const baseCut = ctx.snap || first || wasLoose;
     const leap = !loose && clock.at !== null && (tape || frame.replay || frame.seek) && play.t + pLead - clock.at > Math.min(0.25, Math.max(SEEK, dt * 4 + 0.02));
@@ -47,6 +53,10 @@ export function createDriver(clips, theme) {
       if (play.phase === "dead" && !(play.incompleteTail && (ctx.replay || tail))) playDt = dt;
     }
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
+    // Seconds the play moved, also when a held tape is dragged forward
+    // into its last moment, where animDt() is zero.
+    const moment = play.t + pLead, shift = moment - seenAt;
+    seenAt = moment;
     ctx.playDt = playDt;
     const cut = baseCut || rewound;
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay });
@@ -80,7 +90,7 @@ export function createDriver(clips, theme) {
     }
     if (!loose) {
       separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
-      apart.update(list, scale, dt, cut, !presnap, playDt);
+      apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
     } else offsets.clear();
     wasLoose = loose;
     lying.length = 0;
@@ -98,7 +108,9 @@ export function createDriver(clips, theme) {
       // Seconds the play's own animation moved; zero on a held frame.
       dt: animDt(ctx, dt), wall: dt,
       // A break in time: nothing carries over.
-      cut: !!ctx.snap || first || rewound, rewound };
+      // `ctx.snap` covers the caller's cut; `baseCut` above is only for
+      // the game's own spacing and is true on every frame after the whistle.
+      cut: !!ctx.snap || first || rewound, rewound, tape, shift };
   }
   return { update, captured, eyeGuard };
 }

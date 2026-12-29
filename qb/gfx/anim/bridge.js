@@ -34,7 +34,8 @@ export function bridge(sk, out, J, F, memo, ctx = {}) {
   const W = (v) => { const dx = (v[0] - F.x) / F.k, dy = (v[1] - F.y) / F.k; return [-dx * s + dy * c, v[2] / F.k, dx * c + dy * s]; };
   // Source figure scaled onto this skeleton about its own ground spot.
   const top = sk.fit / J.k;
-  const M = (v) => { const dx = (v[0] - F.x) * top, dy = (v[1] - F.y) * top; return [-dx * s + dy * c, v[2] * top, dx * c + dy * s]; };
+  const G = ctx.about || [F.x, F.y], gx = (G[0] - F.x) / F.k, gy = (G[1] - F.y) / F.k;
+  const M = (v) => { const dx = gx + (v[0] - G[0]) * top, dy = gy + (v[1] - G[1]) * top; return [-dx * s + dy * c, v[2] * top, dx * c + dy * s]; };
   const fk = fk2, q = out.q;
   for (let i = 0; i < q.length; i += 4) { q[i] = q[i + 1] = q[i + 2] = 0; q[i + 3] = 1; }
   put3(out.s, 0, sk.socket);

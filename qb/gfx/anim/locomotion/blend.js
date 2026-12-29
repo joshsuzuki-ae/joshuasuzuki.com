@@ -260,5 +260,5 @@ export function createBlend(a) {
     st.phase = best;
   }
   reset();
-  return { update, reset, st, enterAt };
+  return { update, reset, st };
 }

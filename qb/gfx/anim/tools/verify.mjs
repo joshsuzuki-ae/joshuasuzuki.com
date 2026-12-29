@@ -9,7 +9,7 @@ import path from "node:path";
 import { setup, imp, bytes, here } from "./load.mjs";
 import { parseGlb } from "../gltf.js";
 import { P, Q, NB, makeFK, fkOf, toWorld } from "../skeleton.js";
-import { adoptDirector } from "../contact.js";
+import { adoptDirector, localOf, worldOf } from "../contact.js";
 import { createSeating } from "../ball.js";
 import { releaseLag, isFlip } from "../../../js/gameday/motion.js";
 import { dist, qv } from "../vec.js";
@@ -23,6 +23,7 @@ let contact = null;
 if (process.env.CONTACT) {
   const at = (f) => imp(path.join(process.env.CONTACT, f));
   const [d, rig, ap, loco] = await Promise.all(["director.js", "rig.js", "approaches/index.js", "loco.js"].map(at));
+  if (ap.init) await ap.init();
   const clips = loco.loadClips((await parseGlb(bytes(here("../../render/assets/characters/animations.glb")), false)).clips);
   contact = () => adoptDirector({ ...rig, createDirector: d.createDirector }, ap.APPROACHES[ap.DEFAULT], clips);
 }
@@ -35,7 +36,7 @@ class Stat {
     return { n: s.length, mean: s.length ? +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(d) : null, p50: q(0.5), p99: q(0.99), min: q(0), max: q(1) };
   }
 }
-const fails = [], worst = [];
+const fails = [], worst = [], loose = new Set();
 const fail = (what) => { if (fails.length < 40) fails.push(what); fail.n = (fail.n || 0) + 1; };
 const stats = {}, S = (k) => (stats[k] ||= new Stat()), count = {}, C = (k, n = 1) => (count[k] = (count[k] || 0) + n);
 
@@ -75,13 +76,14 @@ function check(d, where, hist, stage) {
       if (I.down && now[1][2] < 0.6 && Math.abs(m.it.J.spine[2]) < 0.4) {
         S("lying.headCm").add(now[1][2] * CM); S("lying.pelvisCm").add(toWorld(m.frame, P(m.fk, 1))[2] * CM);
         S("lying.lowestFootCm").add(low * CM);
+        S("lying.sourceLowestFootCm").add(Math.min(m.it.J.legs[0].ankle[2], m.it.J.legs[1].ankle[2]) * CM);
       } else if (!I.down && I.kind !== "dive" && m.wL === 0 && !I.stance && I.speed < 0.3) S("standing.lowerAnkleOverRestCm").add((low - S0.ankle * m.frame.k) * CM);
     }
     // Grip: distance from ball to right palm.
     if (I.ball.held && m.grip.on === 1 && !m.cut) {
       const gap = dist(info.ball, info.hands[1]);
       S(`${stage}.ballToRightPalm/ballLength`).add(gap / info.ballSize);
-      if (gap > info.ballSize * 0.6) C(`${stage}.ballLoose:${I.kind}`);
+      if (gap > info.ballSize * 0.6) { C(`${stage}.ballLoose:${I.kind}`); if (loose.size < 12) loose.add(`${tag} ${m.grip.style}`); }
       if (m.grip.tuck > 0.95) S(`${stage}.ballToLeftPalm/ballLength`).add(dist(info.ball, info.hands[0]) / info.ballSize);
       if (I.eyes) S("eyes.ballFromEyeYd").add(dist(info.ball, info.eye));
       C(`grip.${m.grip.style}`);
@@ -156,6 +158,7 @@ function run(s, stage) {
     const f = { state: st, now, cut: i === 0, ballScale: stage === "eyes" ? 1 : 1.5, eyes: stage === "eyes" ? st.qb.id : undefined };
     const d = core.update(f);
     check(d, `${s.id}:${i}`, hist, stage);
+    if (keep && d.loose) { C("after.frames"); if (d.cut || d.men.some((m) => m.cut)) fail(`cut while playing on past the whistle ${s.id}:${i}`); }
     if (stage === "eyes" && !d.info.get(st.qb.id)) fail(`no eye ${s.id}:${i}`);
     if (keep) {
       ball(d, `${s.id}:${i}`);
@@ -225,13 +228,19 @@ function scrub(s, { sim, core, tape, now }) {
     x = at; play(5, 1);
     d = draw(at, true, true);
     // Where the game's own figure comes out the same, so does the pose.
-    let runner = 0;
+    // Runners wholly on locomotion do not depend on that figure.
+    let runner = 0, shown = 0;
     for (const m of d.men) {
       const A = a.get(m.id), B = src.get(m.id);
-      if (srcProbes(m.it.J).flat().some((v, i) => Math.abs(v - B[i]) > 1e-4)) { C("scrub.repeatSourceDiffers"); continue; }
-      probes(m).flat().forEach((v, i) => (runner = Math.max(runner, Math.abs(v - A[i]) * CM)));
+      let e0 = 0, e1 = 0;
+      probes(m).flat().forEach((v, i) => (e0 = Math.max(e0, Math.abs(v - A[i]) * CM)));
+      srcProbes(m.it.J).flat().forEach((v, i) => (e1 = Math.max(e1, Math.abs(v - B[i]) * CM)));
+      shown = Math.max(shown, e1);
+      if (m.wT === 1 && m.arm === 0) { C("scrub.repeatRunners"); runner = Math.max(runner, e0); continue; }
+      if (e1 > 0.01) { C("scrub.repeatSourceDiffers"); continue; }
+      C("scrub.repeatOthers"); runner = Math.max(runner, e0);
     }
-    S("scrub.repeatDiffCm").add(runner);
+    S("scrub.repeatDiffCm").add(runner); S("scrub.repeatSourceDiffCm").add(shown);
     x = at;
     C("scrub.jumps", 2);
   }
@@ -241,6 +250,45 @@ function scrub(s, { sim, core, tape, now }) {
   check(core.update({ state: st, now }), `${s.id}:back`, new Map(), "tape");
 }
 
+// Skipping ahead to the whistle is a cut, and the slot hands poses through
+// unchanged in both of its forms.
+function slotCheck(s) {
+  const sim = T.sim(s), log = [];
+  // A stand-in for the contact module: its Pose only wraps the local form.
+  const mods = {
+    Pose: class {}, toLocal: (P) => ({ ...P.L }),
+    fromLocal: (P, L, r, yaw) => (P.L = { rot: Float32Array.from(L.rot), pelvis: L.pelvis, socket: L.socket, x: r[0], y: r[1], yaw }),
+  };
+  const inner = adoptDirector(mods, null, null, {
+    replays: true, make: () => ({}),
+    step: (o, v, poseOf) => new Map(v.list.map((m) => [m.id, poseOf(m.id)])),
+  });
+  const core = T.core(s, { contact: { reset: inner.reset, update: (v) => (log.push({ phase: v.state.phase, cut: v.cut, replay: v.replay, dt: v.dt, rewound: v.rewound, tape: !!v.tape }), inner.update(v)) } });
+  for (let i = 0; i < s.frames; i++) {
+    const st = sim.advance(), f = { state: st, now: (i + 1) / 60, cut: i === 0 };
+    const n = log.length, d = core.update(f), a = new Map();
+    for (const m of d.men) if (!m.grip.on) a.set(m.id, Float64Array.from(probes({ frame: m.frame, fk: fkOf(m.sk, m.base, chk) }).flat()));
+    if (d.men.some((m) => m.owned === 1)) C("slot.roundTrips");
+    if (moved(a, d).w > 0.05) { fail(`slot changed a pose handed through ${s.id}:${i}`); break; }
+    if (d.cut || d.dt) if (log.length !== n + 1 || log[n].cut !== d.cut) { fail(`slot missed a frame ${s.id}:${i}`); break; }
+  }
+  const st = sim.state;
+  inner.reset();
+  core.update({ state: st, now: 100, replay: true, tape: { t: 40 / 60, step: 39, fraction: 0, phase: "live" } });
+  core.update({ state: st, now: 100.016, replay: true, tape: { t: 41 / 60, step: 40, fraction: 0, phase: "live" } });
+  core.update({ state: st, now: 100.033, replay: true, tape: { t: 20 / 60, step: 19, fraction: 0, phase: "live", holding: true } });
+  const [x, y, z] = log.slice(-3);
+  if (!(x.cut && x.replay && x.tape && !y.cut && y.dt > 0 && z.cut && z.rewound)) fail(`slot replay frames wrong ${s.id}`);
+  const m = core.men.values().next().value, L = localOf(m.base, m.frame);
+  if (L.rot.length !== 112 || !worldOf(m, 1).every(Number.isFinite)) fail("slot helpers");
+  const sim2 = T.sim(s), c2 = T.core(s);
+  let t = null, i = 0;
+  for (; !t || t.phase === "presnap" || t.t < 0.3; i++) { t = sim2.advance(); c2.update({ state: t, now: (i + 1) / 60, cut: i === 0 }); }
+  while (t.phase !== "dead" && i++ < 5000) t = sim2.advance();
+  if (!(t.incompleteTail && t.incompleteTail.active) && !c2.update({ state: t, now: 50 }).cut) fail(`skip to the end is no cut ${s.id}`);
+}
+
+if (snaps[0] && only.includes("contact")) slotCheck(snaps[0]);
 for (const s of snaps) {
   const r = only.includes("live") || only.includes("tape") ? run(s, "live") : null;
   if (only.includes("tape")) scrub(s, r);
@@ -251,7 +299,7 @@ for (const s of snaps) {
 worst.sort((a, b) => b.extra - a.extra);
 const by = {}; for (const w of worst) { const k = w.at.split(" ").filter((_, i) => [0, 3, 5].includes(i)).join(" "); by[k] = (by[k] || 0) + 1; }
 const res = {
-  snaps: snaps.length, failures: fail.n || 0, fails,
+  snaps: snaps.length, failures: fail.n || 0, fails, loose: [...loose],
   count: Object.fromEntries(Object.entries(count).sort()), stats: Object.fromEntries(Object.keys(stats).sort().map((k) => [k, stats[k].out()])),
   metrics: metrics.report().overall, baseline: base.report().overall,
   extraPopsBy: Object.fromEntries(Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 25)), worst: worst.slice(0, 30),
