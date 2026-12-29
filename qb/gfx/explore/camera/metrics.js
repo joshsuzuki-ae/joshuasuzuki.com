@@ -25,7 +25,7 @@ export function pointIn(b, x, y, z, r = SCREEN) {
 // smoothness study.
 export function createJerk(aspect, H = 900) {
   const W = H * aspect;
-  let p1 = null, p2 = null;
+  let p1 = null, p2 = null, dt1 = 1 / 60;
   const nx = [0, -0.5, 0.5, 0, 0], ny = [0, 0, 0, -0.4, 0.4];
   return (pose, cut, dt = 1 / 60) => {
     const b = basis(pose, aspect, {});
@@ -42,14 +42,14 @@ export function createJerk(aspect, H = 900) {
         const x = p1.x + dx * t, y = p1.y + dy * t, z = p1.z + dz * t;
         const A = project(p2, x, y, z, {}), B = project(p1, x, y, z, {}), C = project(b, x, y, z, {});
         if (A.d < 1 || C.d < 1) continue;
-        const k = 1 / 60 / dt;
+        const k = 1 / 60 / dt, k1 = 1 / 60 / dt1, ka = 1 / 30 / (dt + dt1);
         const vx = (C.u - B.u) * W * k, vy = (C.v - B.v) * H * k;
-        j += ((vx - (B.u - A.u) * W * k) ** 2 + (vy - (B.v - A.v) * H * k) ** 2) * k * k;
+        j += ((vx - (B.u - A.u) * W * k1) ** 2 + (vy - (B.v - A.v) * H * k1) ** 2) * ka * ka;
         v += Math.hypot(vx, vy); n++;
       }
       if (n) out = { sq: j / n, speed: v / n };
     }
-    p2 = p1; p1 = b;
+    p2 = p1; p1 = b; dt1 = dt;
     return out;
   };
 }

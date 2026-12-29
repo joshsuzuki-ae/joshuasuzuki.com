@@ -5,6 +5,9 @@
 //   const pose = dir.update(state, frame, { dt, aspect, safe });
 //   applyPose(camera, pose);
 //
+// More options per frame: `safe` (screen fractions left clear by the HUD),
+// `mode: "all22"`, `huddle`, `routes` (drawn routes to frame pre-snap),
+// `scale` (players drawn larger than life) and `cut`.
 // `frame` is the { t, dt, cut, players, ball } frame from
 // js/gameday/interpolate.js; pass null to have the director sample its own.
 // The director only reads the simulation.
@@ -143,6 +146,19 @@ export function createDirector(opts = {}) {
     // Room for the drop that follows, so the snap itself need not move the shot.
     const drop = s.drop ? s.drop.setDepth || 7 : 7;
     addBody(pts, s.ballX, s.los - Math.max(drop, s.los - s.qb.y) - 0.6, h, P.pad);
+    // The first breaks of routes drawn on the turf (gameday's view.routes).
+    if (M.routes && !tall()) {
+      const xs = M.all.map((p) => p.x), xa = Math.min(...xs) - 1, xb = Math.max(...xs) + 1;
+      for (const r of M.routes) if (!r.block && r.readNum) for (const q of r.pts.slice(0, 4)) pts.push([clamp(q.x, xa, xb), Math.min(q.y, s.los + 13), 0]);
+    }
+    // A held read frames the first stretch of every route now, so the snap
+    // moves nothing.
+    if (P.track === "held") for (const r of eligible(s)) {
+      if (r.route && r.route.block) continue;
+      const [ax, ay] = alongRoute(r, s, P.ahead);
+      addBody(pts, ax, ay, h, P.pad);
+      if (P.above) pts.push([ax, Math.min(109, ay + P.above), h * 0.8]);
+    }
     return pts;
   }
 
@@ -177,7 +193,7 @@ export function createDirector(opts = {}) {
   // A shot of one moment around (x, y).
   function closeRig(x, y, half, fov, pitch, at, yaw = DOWNFIELD, side = P.cutSide) {
     const L = lens(fov, pitch);
-    half *= 1 + Math.max(0, 1.5 - aspect) * 0.9;
+    half *= 1 + Math.max(0, 1.5 - aspect) * 0.6 + Math.max(0, 0.83 - (safe.bottom - safe.top)) * 0.6;
     const tv = tanHalf(L.fov);
     const px = MID_X + (x - MID_X) * side;
     // Put (px, y) at screen height `at`.
@@ -205,20 +221,25 @@ export function createDirector(opts = {}) {
     const c = ball.aim && !ball.throwaway ? { x: lerp(ball.aim.x, ball.target.x, 0.5), y: lerp(ball.aim.y, ball.target.y, 0.5) } : ball.target;
     const ang = Math.atan2(c.y - ball.from.y, c.x - ball.from.x) - DOWNFIELD;
     const yaw = DOWNFIELD + clamp(ang, -1.2, 1.2) * (tall() ? 0 : P.yaw);
-    const rise = c.y - ball.from.y > 20 ? P.rise : 0;
     const tg = tgt ? pos(tgt, fr) : null;
     const rx = tg ? (c.x - tg.x) / left : 0, ry = tg ? (c.y - tg.y) / left : 0;
     const moving = !!tg && tgt.status !== "settled" && Math.hypot(rx, ry) > 2.5;
     const vx = moving ? clamp(rx * P.carry * P.cutSide, -6, 6) : 0, vy = moving ? clamp(ry * P.carry, -2, 8) : 0;
     const half = P.catchHalf * (ball.throwaway ? 1.6 : 1);
-    const g0 = closeRig(c.x, c.y, half, P.catchFov, P.catchPitch + rise, 0.55, yaw);
+    const g0 = closeRig(c.x, c.y, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const span = (Math.hypot(g0.px - cur.px, g0.py - cur.py) / (half * 2)) * 0.32 + 0.7;
     const T = Math.max(clamp(Math.max(P.minMove, Math.min(span, 1.7)), 0, 2.2), left * P.arrive + clamp((ball.apex || 0) - 6, 0, 14) * 0.035);
     const ex = c.x + vx * (T - left), ey = c.y + vy * (T - left);
-    const g = closeRig(ex, ey, half, P.catchFov, P.catchPitch + rise, 0.55, yaw);
+    const g = closeRig(ex, ey, half, P.catchFov, P.catchPitch, P.catchAt, yaw);
     const pl = plan(g, T, { px: vx, py: vy });
+    if (P.close > 0) {
+      // Stay wide in flight and close in near the catch.
+      const wait = left * P.close;
+      pl.move.d = delayed(cur.d, F.d.out.v, g.d, wait, T);
+      pl.move.fov = delayed(cur.fov, F.fov.out.v, g.fov, wait, T);
+    }
     const N = Math.ceil(T * 30), h = T / N;
-    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: 0.94 };
+    const guard = { left: 0.07, right: 0.93, top: 0.05, bottom: Math.min(0.94, safe.bottom + 0.02) };
     const base = [], sets = [];
     for (let i = 0; i <= N; i++) {
       const t = i * h, here = { pz: 0 };
@@ -230,7 +251,7 @@ export function createDirector(opts = {}) {
       if (t <= left + 1e-6 && i > 0) {
         arcAt(ball, now + t, ball2);
         pts.push([ball2.x, ball2.y, ball2.z]);
-        if (tg) { const k = t / left; addBody(pts, lerp(tg.x, c.x, k), lerp(tg.y, c.y, k), 2 * scale, 0.8, here.o); }
+        if (tg) { const k = t / left; addBody(pts, lerp(tg.x, c.x, k), lerp(tg.y, c.y, k), 2.5 * scale, 1, here.o); }
       }
       base.push(here); sets.push(pts);
     }
@@ -310,8 +331,8 @@ export function createDirector(opts = {}) {
 
   function huddleRig(s) {
     const pts = [];
-    addBody(pts, s.ballX - 3, s.los - 11, 2.2, 0.5); addBody(pts, s.ballX + 3, s.los - 7, 2.2, 0.5);
-    for (const d of s.defense) addBody(pts, d.x, Math.min(d.y, s.los + 14), 2.2, 1);
+    addBody(pts, s.ballX - 3.6, s.los - 11.6, 2.2 * scale, 0.5); addBody(pts, s.ballX + 3.6, s.los - 6.4, 2.2 * scale, 0.5);
+    for (const d of s.defense) addBody(pts, d.x, d.y, 2.2 * scale, 1);
     return legal(fitRig(pts, { ...readOpts(), anchorV: 0.6 }));
   }
 
@@ -350,8 +371,9 @@ export function createDirector(opts = {}) {
       if (snap) setRig(M.huddle); else follow(M.huddle, P.w, dt);
     } else if (phase === "presnap") {
       pose.shot = "presnap";
-      if (!M.pre || !same(M.preSafe, safe)) {
+      if (!M.pre || !same(M.preSafe, safe) || M.routes !== (o.routes || null)) {
         M.preSafe = { ...safe };
+        M.routes = o.routes || null;
         const pts = preFit(s);
         lockLens(pts);
         M.ext = measure(pts);
@@ -374,11 +396,11 @@ export function createDirector(opts = {}) {
       if (!M.live || resized) {
         const shell = M.shell || (s.t < 0.3 ? s.defense.map((d) => [d.x, d.y]) : []);
         M.shellPts = [];
-        for (const [x, y] of shell) if (P.keepShell !== false) addBody(M.shellPts, x, y, P.head * scale, P.pad * 0.5);
+        for (const [x, y] of shell) addBody(M.shellPts, x, y, P.head * scale, P.pad * 0.5);
         const pts = liveFit(s, fr, P.ahead);
         if (!M.R || resized) { lockLens(pts); M.ext = null; }
-        M.ext = P.track !== "free" && M.ext && P.keepPre ? mergeExtents(M.ext, measure(pts)) : measure(pts);
-        M.live = solveRig(M.ext, M.R);
+        if (P.track === "held" && M.pre && !resized) M.live = M.pre;
+        else { M.ext = measure(pts); M.live = solveRig(M.ext, M.R); }
       } else if (P.track === "open") {
         M.live = solveRig(mergeExtents(M.ext, measure(liveFit(s, fr, P.ahead))), M.R);
       } else if (P.track === "free") {
@@ -392,7 +414,7 @@ export function createDirector(opts = {}) {
       subject = s.ball.targetId || s.qb.id;
       if (snap) {
         const c = s.ball.target;
-        setRig(closeRig(lerp(fr.ball.x, c.x, 0.6), lerp(fr.ball.y, c.y, 0.6), Math.max(P.catchHalf, Math.hypot(c.x - fr.ball.x, c.y - fr.ball.y) * 0.4), P.catchFov, P.catchPitch, 0.55));
+        setRig(closeRig(lerp(fr.ball.x, c.x, 0.6), lerp(fr.ball.y, c.y, 0.6), Math.max(P.catchHalf, Math.hypot(c.x - fr.ball.x, c.y - fr.ball.y) * 0.4), P.catchFov, P.catchPitch, P.catchAt));
         M.move = startThrow(s, fr);
       } else if (!M.move) M.move = startThrow(s, fr);
       if (s.ball.releaseT + s.ball.T - fr.t < 0.25) pose.shot = "catch";
@@ -513,6 +535,13 @@ function envelope(need, sigma, gain) {
   }
   return out;
 }
+// A channel that starts late in a move of T seconds.
+function delayed(p0, v0, p1, wait, T) {
+  if (Math.abs(v0) > 1) wait = 0;
+  const m = quintic(p0, wait ? 0 : v0, 0, p1, 0, T - wait);
+  return { T, at: (t) => (t <= wait ? p0 : m.at(t - wait)), vel: (t) => (t <= wait ? 0 : m.vel(t - wait)) };
+}
+
 // A planned channel plus sampled corrections, which are zero at both ends.
 function track(baseMove, from, to, h) {
   const n = to.length - 1, c = to.map((v, i) => (i === 0 || i === n ? 0 : v - from[i]));

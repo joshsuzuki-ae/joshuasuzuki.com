@@ -1,5 +1,5 @@
 // Plays a recorded Daily snap the same way every time, for the viewer and
-// the measurements. A script is { date, book, pick, delay, los }.
+// the measurements. A script is { date, book, pick, pre, los }.
 import { DT, command, step, createSnap, autoThrowType } from "../../../js/sim/engine.js";
 import { KNOBS } from "../../../js/sim/knobs.js";
 import { createGame, snapSetup } from "../../../js/sim/game.js";
@@ -39,7 +39,7 @@ export function createDriver(day, script = {}) {
   command(s, { type: "set" });
   const frames = [];
   const pre = script.pre ?? 1.5;
-  let wait = 0, done = !plan, film = null, filmed = false, steps = 0, release = null;
+  let wait = 0, done = !plan, film = null, filmed = false, steps = 0;
 
   function record() {
     const all = [...s.offense, ...s.defense];
@@ -55,8 +55,6 @@ export function createDriver(day, script = {}) {
     get steps() { return steps; },
     get over() { return s.phase === "dead"; },
     get filmed() { return !!film; },
-    set release(t) { release = t; },
-    get release() { return release; },
     tick() {
       if (film) { if (s.phase !== "dead") { film.step(DT); record(); steps++; } return; }
       if (s.phase === "dead") return;
@@ -72,13 +70,18 @@ export function createDriver(day, script = {}) {
       }
       step(s, DT);
       if (s.phase === "dead" && s.result && s.result.kind === "run" && s.run && !filmed) {
-        record();
         filmed = true;
         s.runAwaitingFilm = false;
         film = createRunFilm(s);
         return;
       }
       if (s.phase !== "presnap") record();
+    },
+    // Puts a recorded step back on the players, as snap-flow's tape does.
+    show(i) {
+      const f = frames[i], all = [...s.offense, ...s.defense], o = all.length * 7;
+      all.forEach((p, j) => { const k = j * 7; p.x = f[k]; p.y = f[k + 1]; p.facing = f[k + 2]; p.vx = f[k + 3]; p.vy = f[k + 4]; p.down = f[k + 5]; });
+      s.ball.x = f[o]; s.ball.y = f[o + 1]; s.ball.z = f[o + 2]; s._replayBallAir = f[o + 3] === 1;
     },
     run(each) {
       let n = 0;

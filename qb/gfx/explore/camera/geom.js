@@ -249,14 +249,3 @@ export function blur(a, sigma) {
   }
   return out;
 }
-// Lower envelope: each sample at most the minimum of its neighbourhood,
-// then smoothed, so the result stays under `a` almost everywhere.
-export function minBlur(a, sigma, sign = 1) {
-  const n = a.length, R = Math.ceil(sigma * 1.6), m = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let v = Infinity;
-    for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) v = Math.min(v, a[j] * sign);
-    m[i] = v * sign;
-  }
-  return blur(m, sigma);
-}

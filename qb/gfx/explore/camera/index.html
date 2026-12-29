@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; font-src 'self'" />
+    <meta name="robots" content="noindex" />
+    <title>Camera explorer</title>
+    <link rel="stylesheet" href="viewer.css" />
+  </head>
+  <body>
+    <canvas data-canvas></canvas>
+    <p class="loading" data-loading>Loading…</p>
+    <p class="chip" data-chip hidden></p>
+    <nav data-ui hidden>
+      <select data-pick="play" aria-label="Play"></select>
+      <select data-pick="cam" aria-label="Camera"></select>
+      <button data-act="restart">Restart</button>
+      <button data-act="replay">Replay</button>
+      <button data-act="pause">Pause</button>
+      <button data-act="vision">Vision</button>
+    </nav>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
