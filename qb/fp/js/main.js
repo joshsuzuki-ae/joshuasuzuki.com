@@ -2636,6 +2636,11 @@ const liveHud = hudLive.createLiveHud({
   scale: () => hudScale,
   clock,
   calm: () => reduceMotion.matches,
+  board: hudLive.createBoardWatch({
+    picture: () => picture,
+    camera: (c, aspect) => (app.sideline || app.sitSnap ? null : cameraOf(view, 0, c, aspect)),
+    los: () => (app.state ? app.state.los : NaN),
+  }),
   els: { radio, radioText, radioMeta, toast: bark, banner: hudCenter, yardage: yardageEl, choice: choiceEl, helmet: helmetEl, edges },
   onCancelChoice: () => {
     closeChoice(app.pocket);
@@ -4970,6 +4975,7 @@ function frame(now, paint = true) {
     if (k < 1) restorePlayers(s);
     if (flow.loopTape) syncAll22Scrubber();
     if (app.pocket.mode === "choose") liveHud.countdown(app.pocket);
+    liveHud.keepClear();
   }
   guide.tick(dtReal);
   syncAudio();
