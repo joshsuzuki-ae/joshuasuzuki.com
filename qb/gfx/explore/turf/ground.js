@@ -1,0 +1,194 @@
+// The ground plane, for each way of giving the canopy depth.
+import { CENTER_X } from "../../render/shared.js";
+import { f } from "./marks.js";
+import { COMMON, PAINT } from "./glsl.js";
+import { CAN } from "./canopy-meta.js";
+
+export const LIGHT_IN = /* glsl */ `
+vec3 tSun(out float shadow){
+  shadow = gxSun;
+  vec3 c = vec3(0.0);
+#if NUM_DIR_LIGHTS > 0
+  c = directionalLights[0].color;
+  #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  if (receiveShadow && shadow > 0.0) {
+    DirectionalLightShadow s = directionalLightShadows[0];
+    shadow *= getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
+  }
+  #endif
+#endif
+  return c;
+}
+vec3 tIrr(vec3 n){
+  vec3 i = getAmbientLightIrradiance(ambientLightColor);
+  #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+  i += getIBLIrradiance(n);
+  #endif
+  return i;
+}
+`;
+
+export const groundPars = (mode) => `#define MODE_${mode.toUpperCase()}\n` + COMMON + PAINT + /* glsl */ `
+#ifdef MODE_SCAN
+uniform sampler2D tScan, tScanN;
+uniform float uScanT;
+uniform vec4 uScanM;
+#endif
+const vec2 BM = vec2(${f(CAN.bmean[0])}, ${f(CAN.bmean[1])});
+#ifdef MODE_POM
+const float SLAB = 0.7;
+#else
+const float SLAB = 1.0;
+#endif
+const float REACH = ${f(CAN.reach)};
+`;
+
+export const groundBody = /* glsl */ `
+vec2 gp = vGxW.xy;
+vec2 dx = dFdx(gp), dy = dFdy(gp);
+vec2 ft = max(abs(dx) + abs(dy), vec2(1e-4));
+float px = sqrt(max(length(dx) * length(dy), 1e-10));
+vec3 V = cameraPosition - vGxW;
+float dist = length(V); V /= dist;
+vec2 gx = dx * uQ.w, gy = dy * uQ.w;
+bool hiQ = uQ.z > 0.5;
+Ground g = tFetch(gp, gx, gy, hiQ);
+
+float nearK = 1.0 - smoothstep(0.005, 0.016, px);
+vec2 off = tOff(gp);
+vec2 cp = gp;
+float reach = 1.0 - smoothstep(uQ.y * 0.45, uQ.y, dist);
+float slab = DEP * SLAB * g.relief * reach * (1.0 - g.divot);
+vec2 run = -V.xy / max(V.z, 0.28) * slab;
+float lod = max(0.0, log2(px * CT * 1024.0));
+vec3 cn = CM;
+vec2 root = vec2(0.0), nrm = vec2(0.0);
+float cav = 1.0, grain = 1.0, hv = CM.x;
+vec3 grass;
+
+#ifdef MODE_SCAN
+  vec3 sc = textureGrad(tScan, (gp + off) * uScanT, gx * uScanT, gy * uScanT).rgb;
+  vec3 sn = textureGrad(tScanN, (gp + off) * uScanT, gx * uScanT, gy * uScanT).rgb;
+  vec3 sc2 = textureGrad(tScan, ROT * gp * uScanT * 0.37, gx * uScanT * 0.37, gy * uScanT * 0.37).rgb;
+  float midK = mix(0.25, 0.7, smoothstep(0.003, 0.012, px));
+  sc = sc / uScanM.xyz * mix(1.0, dot(sc2, vec3(0.25, 0.6, 0.15)) / uScanM.w, midK);
+  grain = dot(sc * uScanM.xyz, vec3(0.25, 0.6, 0.15)) / uScanM.w;
+  grass = g.col * mix(vec3(grain), sc, 0.5);
+  nrm = (sn.xy * 2.0 - 1.0) * 0.4 * nearK;
+  root = (sn.xy * 2.0 - 1.0) * 0.015;
+  hv = sn.b;
+#else
+  bool done = false;
+#if defined(MODE_POM)
+  if (slab > 0.0004) {
+    int N = clamp(int(uQ.x * (1.3 - 0.7 * V.z)), 3, 16);
+    float st = 1.0 / float(N);
+    vec2 o = gp - run * 0.5;
+    float t = 0.0, prev = 1.0 - textureLod(tCan, (o + off) * CT, lod).r;
+    for (int i = 0; i < 16; i++) {
+      if (i >= N) break;
+      float t1 = t + st;
+      float gap = 1.0 - t1 - textureLod(tCan, (o + off + run * t1) * CT, lod).r;
+      if (gap <= 0.0) { t += st * saturate(prev / max(prev - gap, 1e-4)); break; }
+      t = t1; prev = gap;
+    }
+    cp = o + run * t;
+  }
+#endif
+#if defined(MODE_VOLUME)
+  if (slab > 0.0004) {
+    // Slices through the canopy, composited front to back. Each covers the
+    // share of its footprint standing above it, so it stays smooth in mips.
+    int N = clamp(int(uQ.x * (1.25 - 0.6 * V.z) * (0.5 + 0.5 * reach)), 3, 12);
+    float invN = 1.0 / float(N);
+    float w = 0.04 + ${f(CAN.sd)} * 1.4 * sqrt(1.0 - exp2(-0.8 * lod));
+    vec2 o = gp - run * 0.6;
+    vec2 shear = g.lean * slab * 0.5;
+    float T = 1.0;
+    vec3 cs = vec3(0.0); vec2 acc = vec2(0.0);
+    float gain = (9.0 + 8.0 * (1.0 - V.z)) * invN;
+    for (int i = 0; i < 12; i++) {
+      if (i >= N) break;
+      float z = 0.95 - 0.75 * (float(i) + 0.5) * invN;
+      vec2 q = o + run * (1.0 - z);
+      vec3 c = textureLod(tCan, (q + off - shear * z) * CT, lod + 0.3).rgb;
+      float cov = smoothstep(z - w, z + w, c.r);
+      float k = i == N - 1 ? T : T * min(1.0, cov * gain);
+      cs += c * k; acc.x += (1.0 - z) * k; T *= 1.0 - min(1.0, cov * gain);
+      if (i == N - 1) T = 0.0;
+      if (T < 0.04) { cs /= 1.0 - T; acc.x /= 1.0 - T; break; }
+    }
+    cp = o + run * acc.x;
+    off -= shear * (1.0 - acc.x);
+    cn = cs - vec3(0.0, 0.04 * mix(0.5, 1.1, 1.0 - V.z), 0.0);
+    done = true;
+  }
+#endif
+  // Past this footprint the fine layer is its mean.
+  float fineK = 1.0 - smoothstep(0.03, 0.045, px);
+  if (!done && fineK > 0.0) cn = mix(CM, textureGrad(tCan, (cp + off) * CT, gx * CT, gy * CT).rgb, fineK);
+#if defined(MODE_VOLUME)
+  else if (reach < 0.999) cn = mix(textureGrad(tCan, (cp + off) * CT, gx * CT, gy * CT).rgb, cn, smoothstep(0.0, 0.6, reach));
+#endif
+#if defined(MODE_POM)
+  cn.g -= 0.032 * reach * reach * (1.2 - V.z);
+#endif
+  hv = cn.r;
+  if (nearK > 0.0 && hiQ) {
+    vec3 nb = textureGrad(tCanN, (cp + off) * CT, gx * CT, gy * CT).rgb;
+    root = (nb.xy * 2.0 - 1.0 - BM) * REACH;
+    nrm = (nb.xy * 2.0 - 1.0 - BM) * 0.2 * nearK;
+    cav = nb.b / ${f(CAN.ao)};
+  } else root = (cn.rg - CM.xy) * 0.03;
+  // The same canopy, several times larger, carries texture out to mid field.
+  float midK = smoothstep(0.0025, 0.014, px);
+  // Shifted per band with the fine layer so no row of repeats runs on.
+  vec2 m2 = gp.yx + tOff(gp).yx * 3.1;
+  float c2 = textureGrad(tCan, m2 * CT * 0.36, gx.yx * CT * 0.36, gy.yx * CT * 0.36).g - CM.y;
+  float mid = c2 * 2.0 * mix(0.45, 2.0, midK);
+  if (hiQ && px > 0.008) {
+    vec2 m3 = ROT * gp * CT * 0.13;
+    float c3 = textureGrad(tCan, m3, gx * CT * 0.13, gy * CT * 0.13).g - CM.y;
+    mid += c3 * 3.2 * smoothstep(0.008, 0.03, px);
+  }
+  mid = clamp(mid, -0.45, 0.5);
+  float ck = 0.6 + 1.1 * smoothstep(0.0015, 0.01, px);
+  grain = max(0.2, 1.0 + (cn.g - CM.y) * 2.0 * ck + mid);
+  grass = tBladeCol(g.col, cn, ck) * max(0.3, 1.0 + mid);
+#endif
+
+float sunVis; vec3 sunL = tSun(sunVis);
+float micro = 1.0;
+#if !defined(MODE_SCAN)
+if (uQ.z > 1.5 && nearK > 0.0 && sunVis > 0.0) {
+  float h1 = textureLod(tCan, (cp + off + uSunW.xy / max(uSunW.z, 0.4) * DEP * 0.25) * CT, lod + 0.5).r;
+  micro = mix(1.0, clamp(1.0 - (h1 - hv) * 0.8, 0.4, 1.4), nearK);
+}
+micro *= mix(1.0, clamp(cav, 0.6, 1.4), 0.25 * nearK);
+#endif
+float sheen = tSheen(g.lean, V);
+nrm -= g.lean * 0.06;
+if (g.divot > 0.005) {
+  // Bare soil shows first between the blades, then swallows them.
+  float bare = saturate(g.divot * 1.25 - (hv - CM.x) * 1.6 * nearK - (grain - 1.0) * 0.4);
+  float d2 = hiQ ? textureGrad(tWear, ROT * (gp + uSunW.xy * 0.018) * WS, gx * WS, gy * WS).r : g.d0;
+  float rim = clamp((g.d0 - d2) * 3.0, -1.0, 1.0);
+  vec3 soil = textureGrad(tSoil, cp * 0.8, gx * 0.8, gy * 0.8).rgb * (1.1 + 0.4 * rim) * mix(1.0, clamp(grain, 0.6, 1.4), 0.6 - 0.4 * nearK);
+  grass = mix(grass, soil, bare);
+  nrm *= 1.0 - bare; micro = mix(micro, 1.0, bare);
+  g.divot = bare;
+}
+float edgeK = 1.0 - smoothstep(0.012, 0.035, px);
+vec2 pp = cp + root * 0.5 * edgeK;
+float cov = mix(0.92, 0.68 + 0.32 * smoothstep(0.2, 0.6, hv), nearK);
+float pshade = clamp(1.0 + (grain - 1.0) * 0.7 + (hv - CM.x) * 0.35 * nearK, 0.5, 1.3);
+float painted;
+vec3 alb = tPaint(grass, g, pp, gx, gy, max(ft, vec2(0.007)), nearK, cov, pshade, painted);
+
+float con = tOpen(gp);
+vec2 bq = abs(gp - vec2(${f(CENTER_X)}, 50.0)) - vec2(${f(CENTER_X - 11)}, 50.0);
+float wall = 0.45 + 0.55 * smoothstep(0.0, 4.0, 24.0 - length(max(bq, 0.0)) - min(max(bq.x, bq.y), 0.0));
+float ao = (1.0 + (clamp(cav, 0.5, 1.6) - 1.0) * 0.5 * nearK) * con * wall;
+vec3 lit = tLight(alb, normalize(vec3(nrm, 1.0)), V, sunVis * micro * mix(1.0, con, 0.45), ao, sheen, max(painted, g.divot), sunL, tIrr(normal));
+reflectedLight.directDiffuse = tOverlay(lit, gp, ft, (0.7 + 0.5 * sunVis) * mix(0.6, 1.0, con) * (0.92 + 0.08 * grain));
+`;
