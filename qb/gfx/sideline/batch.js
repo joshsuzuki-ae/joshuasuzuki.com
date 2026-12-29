@@ -77,10 +77,11 @@ export function createBatch(items, layout, fill, capacity) {
       a.addUpdateRange(it.first * 3, (it.last - it.first) * 3);
       a.needsUpdate = true;
     },
-    write() {
+    // `bake` leaves out what shades itself.
+    write(bake = false) {
       main.t = both.t = 0;
       for (const it of items) {
-        if (it.level < 0) continue;
+        if (it.level < 0 || (bake && it.ownShade)) continue;
         const r = it.ranges[it.level];
         if (it.from >= 0) {
           const o = it.ranges[it.from];
@@ -122,7 +123,7 @@ export function createChooser(items, budget) {
   const frustum = new THREE.Frustum(), M = new THREE.Matrix4(), q = new THREE.Vector3(), seen = [];
   const order = (a, b) => b.rank - a.rank;
   const api = {
-    seen, budget,
+    seen, budget, reach: 1, // above 1, detail is kept for nearer things
     choose(camera) {
       frustum.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const focal = 360 * camera.projectionMatrix.elements[5];
@@ -134,8 +135,8 @@ export function createChooser(items, budget) {
         if (it.off || it.away || !frustum.intersectsSphere(it.at)) { it.want = -1; continue; }
         const d = Math.max(0.5, -q.copy(it.at.center).applyMatrix4(camera.matrixWorldInverse).z);
         it.scale = focal / d;
-        it.px = it.scale * (it.bias || 1);
-        if (it.scale < (it.cut || 0) * (was === -1 ? 1 : 0.9)) { it.want = -1; continue; }
+        it.px = (it.scale * (it.bias || 1)) / api.reach;
+        if (it.scale < (it.cut || 0) * api.reach * (was === -1 ? 1 : 0.9)) { it.want = -1; continue; }
         // What already holds detail keeps its place in line a little longer.
         it.rank = it.px * (was === 0 ? 1.25 : was === 1 ? 1.1 : 1);
         it.want = 2;

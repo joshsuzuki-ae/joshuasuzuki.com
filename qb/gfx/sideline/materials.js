@@ -1,7 +1,9 @@
 // The materials: recolorable palettes read in the vertex shader, layered
-// PBR detail on props, idle motion on people, contact shading on the turf.
+// PBR detail on props, skinned people, contact shading on the turf.
 import { THREE } from "../render/shared.js";
 import { LIGHT_GLSL, editLast } from "../render/lighting.js";
+import { NB } from "./rig.js";
+import { RUN, MESH_W, RIG } from "./skin.js";
 
 // A small float table read by texelFetch(entry, texel).
 export function createTable(width, texels = 1) {
@@ -13,6 +15,7 @@ export function createTable(width, texels = 1) {
 vec4 ${name}At(int i, int k) { return texelFetch(${name}, ivec2((i % ${cols}) * ${texels} + k, i / ${cols}), 0); }`;
   return {
     tex, data, glsl,
+    at: (i, k = 0) => ((i % cols) * texels + k + Math.floor(i / cols) * w) * 4,
     set(i, ...v) { for (let t = 0; t < texels; t++) for (let c = 0; c < 4; c++) data[((i % cols) * texels + t + Math.floor(i / cols) * w) * 4 + c] = v[t * 4 + c] || 0; tex.needsUpdate = true; },
   };
 }
@@ -87,22 +90,52 @@ function crossfade(o, vMain, more = {}) {
   return { ...o, ...more, tag: `${o.tag}-fade`, vPars: `${o.vPars} ${more.vPars || ""} ${FADE_V}`, vMain: `${o.vMain} ${vMain}`, fPars: `${o.fPars} ${FADE_V}`, color: `${FADE_F} ${o.color}` };
 }
 
-// ---- people. tRig holds each figure's joints and angles (motion.js).
-// aRig: how much a vertex follows the upper body, head, right and left arm.
-export function peopleMaterial(light, maps, pal, rig, faded = false) {
+// ---- people. Each vertex number names a run (tRuns: person, first vertex,
+// fading out, palette) and so one vertex of the shared meshes (tMesh).
+// tRig holds each person's bones (skin.js).
+const RIG_COLS = Math.floor(512 / RIG);
+const SKIN_PARS = `uniform highp sampler2D tMesh, tRuns, tRig;
+  ivec2 rigAt;
+  vec4 rig(int k) { return texelFetch(tRig, ivec2(rigAt.x + k, rigAt.y), 0); }
+  void bone(uint b, float w, inout vec4 r0, inout vec4 r1, inout vec4 r2) {
+    int k = int(b) * 3;
+    r0 += rig(k) * w; r1 += rig(k + 1) * w; r2 += rig(k + 2) * w;
+  }`;
+const SKIN_MOVE = `
+    vec4 run = texelFetch(tRuns, ivec2((gl_VertexID / ${RUN}) % 512, gl_VertexID / ${RUN * 512}), 0);
+    int fi = int(run.x + 0.5), mv = (int(run.y + 0.5) + gl_VertexID % ${RUN}) * 2;
+    rigAt = ivec2((fi % ${RIG_COLS}) * ${RIG}, fi / ${RIG_COLS});
+    ivec2 mt = ivec2(mv % ${MESH_W}, mv / ${MESH_W});
+    vec4 m0 = texelFetch(tMesh, mt, 0);
+    uvec4 m1 = uvec4(texelFetch(tMesh, mt + ivec2(1, 0), 0));
+    uint mn = uint(m0.w);
+    vec4 mp = vec4(m0.xyz, 1.0);
+    vec3 nr = vec3(mn & 255u, (mn >> 8u) & 255u, mn >> 16u) / 127.5 - 1.0;
+    vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
+    bone(m1.z & 31u, float(m1.w & 255u) / 255.0, r0, r1, r2);
+    if ((m1.w >> 8u) > 0u) bone((m1.z >> 5u) & 31u, float((m1.w >> 8u) & 255u) / 255.0, r0, r1, r2);
+    if ((m1.w >> 16u) > 0u) bone((m1.z >> 10u) & 31u, float(m1.w >> 16u) / 255.0, r0, r1, r2);
+    moved = vec3(dot(r0, mp), dot(r1, mp), dot(r2, mp));
+    objectNormal = normalize(vec3(dot(r0.xyz, nr), dot(r1.xyz, nr), dot(r2.xyz, nr)));
+    vec4 who = rig(${NB * 3});`;
+
+export function peopleMaterial(light, maps, pal, rig, faded = false, skins = null) {
   const o = {
     tag: "xs-people",
     player: true,
-    uniforms: { tPal: { value: pal.tex }, tRig: { value: rig.tex }, tCloth: { value: maps.cloth } },
-    vPars: `attribute vec3 aWho; attribute vec2 aUv; attribute float aShade; attribute vec4 aRig;
-      ${pal.glsl("tPal")} ${rig.glsl("tRig")}
-      varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;
-      mat2 turnZ(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
-      vec3 about(vec3 v, vec3 ax, float a) { float c = cos(a), s = sin(a); return v * c + cross(ax, v) * s; }`,
-    vMain: `vCol = tPalAt(int(aWho.x + 0.5), 0); vAlt = vec4(tPalAt(int(aWho.y + 0.5), 0).rgb, aShade * 1.4167); vUv = aUv * 32.0 - 16.0;`,
-    fPars: "uniform sampler2D tCloth; varying vec4 vCol; varying vec4 vAlt; varying vec2 vUv;",
+    uniforms: { tPal: { value: pal.tex }, tRig: { value: rig.tex }, tCloth: { value: maps.cloth }, tTint: { value: maps.tint || maps.cloth }, tMesh: { value: skins && skins.mesh }, tRuns: { value: skins && skins.runs } },
+    vPars: `${pal.glsl("tPal")} ${SKIN_PARS}
+      varying vec4 vCol; varying vec4 vAlt; varying vec4 vUv;`,
+    vMain: `int pal0 = int(run.w + 0.5);
+      vCol = tPalAt(pal0 + int((m1.x >> 16u) & 31u), 0);
+      float low = mix(1.0, 0.78 + 0.22 * clamp((moved.z - who.z) / 0.8, 0.0, 1.0), who.w);
+      vAlt = vec4(tPalAt(pal0 + int(m1.y >> 16u), 0).rgb, float(m1.z >> 15u) / 180.0 * low);
+      uint calm = m1.x >> 21u;
+      vUv = vec4(vec2(m1.xy & 65535u) / 65535.0, calm == 1u ? 0.92 : 0.8, calm == 1u ? 0.42 : calm == 2u ? 0.4 : 0.85);`,
+    fPars: "uniform sampler2D tCloth; uniform sampler2D tTint; varying vec4 vCol; varying vec4 vAlt; varying vec4 vUv;",
     // Part of the baked shading darkens the albedo so it holds in the sun.
-    color: `vec3 pd = texture2D(tCloth, vUv).rgb;
+    color: `vec3 pd = vec3(texture2D(tCloth, vUv.xy).rg, texture2D(tTint, vUv.xy).r);
+      pd.g = 0.8 + (pd.g - mix(vUv.z, 0.8, pd.r)) * vUv.w;
       float pshade = vAlt.a * pd.g * 1.25;
       vec3 pc = mix(vCol.rgb, vAlt.rgb, pd.r) * mix(vec3(1.0), vec3(1.12, 0.82, 0.8), pd.b);
       diffuseColor.rgb = pc * (0.4 + 0.6 * pshade);`,
@@ -112,42 +145,7 @@ export function peopleMaterial(light, maps, pal, rig, faded = false) {
       float nv = saturate(dot(normal, geometryViewDir)), sky = saturate(gwn.z * 0.5 + 0.5);
       reflectedLight.indirectDiffuse -= material.diffuseContribution * uSkyAvg * uFill * (0.4 + 0.6 * nv) * (0.5 + 0.8 * sky) * mix(1.5, 1.0, gxSun) * (1.0 - (0.3 + 0.7 * occ));`,
   };
-  return standard(light, { roughness: 0.8, side: THREE.DoubleSide }, `
-    int fi = int(floor(aWho.z / 4.0 + 0.01));
-    vec4 hip = tRigAt(fi, 2), feet = tRigAt(fi, 1), face = tRigAt(fi, 5);
-    // Turning about this axis lifts what lies ahead.
-    vec3 sideAx = vec3(face.y, -face.x, 0.0);
-    if (aRig.y > 0.0) {
-      vec4 hd = tRigAt(fi, 0);
-      mat2 R = turnZ(hd.w * aRig.y);
-      moved = hd.xyz + about(moved - hd.xyz, sideAx, -face.w * aRig.y);
-      objectNormal = about(objectNormal, sideAx, -face.w * aRig.y);
-      moved.xy = hd.xy + R * (moved.xy - hd.xy);
-      objectNormal.xy = R * objectNormal.xy;
-    }
-    if (aRig.z + aRig.w > 0.0) {
-      vec4 ar = tRigAt(fi, 3), al = tRigAt(fi, 4);
-      bool lf = aRig.w > aRig.z;
-      vec4 el = lf ? al : ar;
-      float w = max(aRig.z, aRig.w);
-      if (al.w > 0.0) {
-        // Both forearms swing apart to clap.
-        mat2 R = turnZ((lf ? 1.0 : -1.0) * el.w * w);
-        moved.xy = el.xy + R * (moved.xy - el.xy);
-        objectNormal.xy = R * objectNormal.xy;
-      } else {
-        moved = el.xyz + about(moved - el.xyz, sideAx, el.w * w);
-        objectNormal = about(objectNormal, sideAx, el.w * w);
-      }
-    }
-    if (aRig.x > 0.0) {
-      mat2 R = turnZ(hip.w * aRig.x);
-      moved = hip.xyz + about(moved - hip.xyz, sideAx, -face.z * aRig.x);
-      moved.xy = hip.xy + R * (moved.xy - hip.xy);
-      objectNormal.xy = R * objectNormal.xy;
-    }
-    moved.xy += sideAx.xy * feet.w * clamp((moved.z - feet.z) / max(hip.z - feet.z, 0.3), 0.0, 1.3);`,
-    faded ? crossfade(o, fadeV("tRigAt(fi, 6)", "mod(aWho.z, 4.0)")) : o);
+  return standard(light, { roughness: 0.8, side: THREE.DoubleSide }, SKIN_MOVE, faded ? crossfade(o, "vFade = vec2(who.y, run.z);") : o);
 }
 
 // ---- sky hidden from the turf under things, multiplied over it.
