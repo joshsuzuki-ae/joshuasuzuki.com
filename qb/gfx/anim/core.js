@@ -221,7 +221,10 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   function step(m, it, dt, cut, old) {
     const I = readIntent(m.intent, it, F), sk = m.sk;
     m.it = it;
-    const jump = !m.fresh && Math.hypot(I.x - m.frame.x, I.y - m.frame.y) > 1.5;
+    const rel = it.J.release, lim = 1.5 * Math.max(1, F.scale);
+    let jump = !m.fresh && Math.hypot(I.x - m.frame.x, I.y - m.frame.y) > lim;
+    // Getting up moves the root under the body on purpose.
+    if (jump && rel && Math.hypot(I.x - rel[0] - m.frame.x, I.y - rel[1] - m.frame.y) <= lim) jump = false;
     cut = cut || m.fresh || I.eyes !== m.eyes;
     if (jump) cut = true;
     m.eyes = I.eyes;
@@ -446,7 +449,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (held && !dt && !d.cut && !d.shift && same === held.on && held.of === f.state.offense && d.list.every((it, i) => it.p.id === held.list[i].p.id && (!d.loose || Math.abs(it.x - held.list[i].x) + Math.abs(it.y - held.list[i].y) < 0.01))) return Object.assign(d, { men: list, info });
     held = { on: same, of: f.state.offense, list: d.list };
     tick++;
-    Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut });
+    Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut, scale });
     list = [];
     for (const it of d.list) {
       if (it.headless && (it.hideBody || it.pose.kind === "down")) {

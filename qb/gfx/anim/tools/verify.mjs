@@ -1,7 +1,7 @@
 // Plays recorded snaps through the animation layer and checks the poses:
 // live play, the view from the quarterback's eyes, held frames, and replay
 // tapes played, held and scrubbed.
-//   HARNESS=<dir> node --no-warnings tools/verify.mjs [--n 60] [--from 0] [--to 60] [--out r.json]
+//   HARNESS=<dir> node --no-warnings tools/verify.mjs [--n 60] [--from 0] [--to 60] [--scale 1] [--ball 1.5] [--out r.json]
 // MODEL=<glb> checks another character; CONTACT=<dir> fills the contact slot
 // with the contact exploration's director.
 import fs from "node:fs";
@@ -17,6 +17,7 @@ import { dist, qv } from "../vec.js";
 const T = await setup();
 const CM = 91.44, DT = 1 / 60;
 const only = T.flag("--only", "live,eyes,tape,contact");
+const scale = +T.flag("--scale", 1);
 const snaps = T.snaps.slice(+T.flag("--from", 0), +T.flag("--to", 1e9));
 
 let contact = null;
@@ -155,7 +156,7 @@ function run(s, stage) {
     const st = sim.advance();
     now += DT;
     if (keep && st.phase !== "presnap" && (tape.length === 0 || tape.at(-1).phase !== "dead")) tape.push({ phase: st.phase, ball: [st.ball.x, st.ball.y, st.ball.z].map((v) => v ?? 0), p: [...st.offense, ...st.defense].map((p) => [p.x, p.y, p.facing, p.vx, p.vy, p.down > 0 ? p.down : 0]) });
-    const f = { state: st, now, cut: i === 0, ballScale: stage === "eyes" ? 1 : 1.5, eyes: stage === "eyes" ? st.qb.id : undefined };
+    const f = { state: st, now, cut: i === 0, scale, ballScale: stage === "eyes" ? scale : +T.flag("--ball", 1.5) * scale, eyes: stage === "eyes" ? st.qb.id : undefined };
     const d = core.update(f);
     check(d, `${s.id}:${i}`, hist, stage);
     if (keep && d.loose) { C("after.frames"); if (d.cut || d.men.some((m) => m.cut)) fail(`cut while playing on past the whistle ${s.id}:${i}`); }
@@ -194,7 +195,7 @@ function scrub(s, { sim, core, tape, now }) {
     men.forEach((p, j) => ([p.x, p.y, p.facing, p.vx, p.vy, p.down] = t.p[j]));
     [st.ball.x, st.ball.y, st.ball.z] = t.ball;
     now += DT;
-    const d = core.update({ state: st, now, replay: true, cut, tape: { t: (x + 1) * DT, step: i, fraction: i < N ? x - i : 0, phase: t.phase, holding } });
+    const d = core.update({ state: st, now, replay: true, cut, scale, tape: { t: (x + 1) * DT, step: i, fraction: i < N ? x - i : 0, phase: t.phase, holding } });
     check(d, `${s.id}@${x.toFixed(1)}`, hist, "tape");
     return d;
   };
@@ -247,7 +248,7 @@ function scrub(s, { sim, core, tape, now }) {
   // Leave the tape.
   now += DT;
   men.forEach((p, j) => ([p.x, p.y, p.facing, p.vx, p.vy, p.down] = tape[N].p[j]));
-  check(core.update({ state: st, now }), `${s.id}:back`, new Map(), "tape");
+  check(core.update({ state: st, now, scale }), `${s.id}:back`, new Map(), "tape");
 }
 
 // Skipping ahead to the whistle is a cut, and the slot hands poses through

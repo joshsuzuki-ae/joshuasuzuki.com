@@ -34,6 +34,8 @@ HARNESS=<harness dir> node --no-warnings tools/refit.mjs --n 6
 HARNESS=<harness dir> node --no-warnings tools/cuts.mjs --n 60
 ```
 
+With `--scale 1.14 --ball 1.7` (or `--scale 1.75`), `verify.mjs` uses the enlarged figures of QB1.
+
 ## Credits
 
 The locomotion runtime and `locomotion/assets/locomotion.bin` come from the locomotion exploration (branch `cursor/gfx-explore-locomotion-651d`, commit `7174a5af`), including its authored runs, starts and cuts; its bake tools and the source list are there. Here the runtime has only its blend-space mode, restarts from a seed, can enter a stride at a matching phase and takes a `route` input for choosing cuts (`route: false` ignores it). A foot left more than 0.6 yd from the new clip on a switch now steps across that gap instead of jumping into range.
