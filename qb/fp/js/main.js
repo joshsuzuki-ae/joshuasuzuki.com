@@ -318,7 +318,7 @@ const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLe
 const gfx = nextGate(location.search);
 const CREDITS = creditsWith(gfx, WORLD_CREDITS);
 const governor = gfx
-  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow() }), () => !!(picture && picture.isNew))
+  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew))
   : createGovernor(paced);
 
 
