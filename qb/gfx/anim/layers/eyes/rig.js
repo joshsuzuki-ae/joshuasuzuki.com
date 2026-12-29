@@ -156,7 +156,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
   if (lay.low > 0) {
     const A = sk.sides[1].arm, e = dot(solve2(add(add(sh[1], give), gain(1)), h[1].wrist, A.lu, A.ll, lay.hands[1].pole, 0.012, 0.16).mid, fl) + 0.02 * L;
     // A soft knee and a soft ceiling, so the shoulders never jerk.
-    const knee = 0.1 * L, most = 0.6 * L, x = 1.8 * (e > knee ? e : e > -knee ? (e + knee) ** 2 / (4 * knee) : 0);
+    const knee = 0.1 * L, most = 0.7 * L, x = 2.6 * (e > knee ? e : e > -knee ? (e + knee) ** 2 / (4 * knee) : 0);
     give = mad(give, fl, -most * Math.tanh(x / most) * lay.low);
   }
   mid = add(mid, give);
