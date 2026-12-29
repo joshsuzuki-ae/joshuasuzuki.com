@@ -81,9 +81,10 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     if (e.edit && !B0) continue;
     // Start from what was on him before: a reach, or a block half let go.
     if (B0 && e.over) {
-      const u = e.over;
-      if (u.edit) B0 = applyEdit(new Pose(B0.build), B0, u.edit);
-      else B0 = compose({ pose: u.pose, w: u.w * smoother(u.age / fade) }, B0, undefined, wayOf(`${id}|under`, u.way));
+      // It has to be gone by the end of the fade even where the new pose is itself fading out.
+      const u = e.over, left = 1 - smoother((e.age / fade - 0.3) / 0.65);
+      if (u.edit) { for (const k of ["w", "reach", "dx", "dy"]) u.edit[k] *= left; B0 = applyEdit(new Pose(B0.build), B0, u.edit); }
+      else B0 = compose({ pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(`${id}|under`, u.way));
     }
     slots.set(id, slotOf(id, e, compose(e, B0, undefined, B0 ? wayOf(id, e.way) : e.way)));
   }
