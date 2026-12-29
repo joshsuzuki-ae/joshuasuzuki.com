@@ -6,7 +6,6 @@ import { THREE } from "../render/shared.js";
 import * as old from "../render/players.js";
 import { numberColorsFor } from "../../js/gameday/looks.js";
 import { paintNumber } from "../../js/gameday/field-paint.js";
-import { loadModel } from "../../js/gameday/skinned.js";
 import { loadClips } from "../../js/gameday/captured.js";
 import { releaseLag, catchEased, isFlip } from "../../js/gameday/motion.js";
 import { createBall, centerSpot, snapBall } from "../../js/gameday/ball.js";
@@ -33,8 +32,8 @@ const bundledContact = () => import("./bundled.js").then((m) => m.loadContact())
 export async function loadPlayers(standIn, opts = {}) {
   if (standIn) return old.loadPlayers(true);
   const bundled = opts.contact === undefined || opts.contact === true;
-  const [model, clips, lib, data, pairs] = await Promise.all([loadModel(asset("player.bin")), loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null]);
-  return { model, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs } };
+  const [clips, lib, data, pairs] = await Promise.all([loadClips(asset("mocap.bin")), loadLibrary(), opts.data || loadModels(opts.models), bundled ? bundledContact() : null]);
+  return { model: null, clips, anim: { lib, data, builds: describeBuilds(data.models, lib), opts, pairs } };
 }
 
 function plates(light, theme, aniso) {
