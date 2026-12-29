@@ -394,7 +394,7 @@ const linear = (c, out = new THREE.Color()) => {
 // Loads one player. `src` is a URL or bytes, an array of parts layered on
 // one skeleton, or { lods: [lod0, lod1, lod2] } where each level is a file
 // or an array of files.
-export async function loadSculpted(src, { anisotropy = 8, maxAtlas = 4096, scale, build, numberBox = {} } = {}) {
+export async function loadSculpted(src, { anisotropy = 8, maxAtlas = 4096, scale, build, splay, numberBox = {} } = {}) {
   const levels = src && src.lods ? src.lods.map((l) => [].concat(l)) : [[].concat(src)];
   const files = await Promise.all(levels.map((l) => Promise.all(l.map(async (s) => readModel(await bytesOf(s))))));
   const separate = !!src.lods;
@@ -403,6 +403,9 @@ export async function loadSculpted(src, { anisotropy = 8, maxAtlas = 4096, scale
   const model = all.find((f) => f.rigged) || all[0];
   const find = (k) => { for (const f of all) if (f.extras[k] !== undefined) return f.extras[k]; };
   const extras = Object.assign({}, ...all.map((f) => f.extras).reverse());
+  // Layered parts take splay from whichever part carries one.
+  const open = Number(splay ?? (all.map((f) => Number(f.extras.splay) || 0).find((v) => v !== 0) ?? 0)) || 0;
+  if (splay !== undefined || find("splay") !== undefined) extras.splay = open;
 
   // Slots: one per distinct material. LOD files of a part share theirs.
   const byKey = new Map(), imgs = new Map(), slots = [];
@@ -501,7 +504,7 @@ export async function loadSculpted(src, { anisotropy = 8, maxAtlas = 4096, scale
 
   const slotTable = sharedUniforms(slots, palette.length, atlas.maps, { ...NUMBER_BOX, ...(extras.numberBox || {}), ...numberBox });
   return {
-    name: model.name, extras, build: build || find("build") || model.name, scale: scale ?? (Number(find("scale")) || 1), hasScale: scale !== undefined || Number(find("scale")) > 0,
+    name: model.name, extras, build: build || find("build") || model.name, scale: scale ?? (Number(find("scale")) || 1), hasScale: scale !== undefined || Number(find("scale")) > 0, splay: open,
     bones: model.bones, inverse: model.inverse, rigged: model.rigged, clips: model.clips,
     slots: slots.map(({ prims, tex, set, ...s }) => ({ ...s, mapped: CHANNELS.filter((c) => tex[c]) })), palette, maps: atlas.maps, geometries, bound, box,
     triangles: lists.map((I) => I.length / 3), vertices: n, atlas: { tiles: atlas.tiles, size: atlas.size }, computedTangents: computed,
@@ -574,7 +577,7 @@ attribute vec3 aCol; varying vec3 vSpVc;
 #endif
 }`,
     fPars: `${defs}${vary}uniform sampler2D tSpBase; uniform sampler2D tSpNormal; uniform sampler2D tSpOrm; uniform sampler2D tSpMask; uniform sampler2D tSpNum;
-uniform vec4 uSpBox; uniform vec4 uSpCell; uniform vec4 uSpLook; uniform vec4 uSpGain; uniform float uSpDebug;
+uniform vec4 uSpBox; uniform vec4 uSpCell; uniform vec4 uSpLook; uniform vec4 uSpGain; uniform vec4 uSpLayer; uniform float uSpDebug;
 #ifdef SP_VCOL
 varying vec3 vSpVc;
 #endif
@@ -629,7 +632,7 @@ vec3 spOrm = vec3(1.0); vec3 spMask = vec3(0.0);`,
   reflectedLight.directDiffuse *= mix(1.0, ao, uSpGain.w);
   reflectedLight.directSpecular *= mix(1.0, ao, uSpGain.w);
   ${sh.sheen ? "sheenSpecularIndirect *= ao; sheenSpecularDirect *= mix(1.0, ao, uSpGain.w);" : ""}
-  ${sh.coat ? "clearcoatSpecularIndirect *= ao;" : ""}
+  ${sh.coat ? "clearcoatSpecularIndirect *= computeSpecularOcclusion(saturate(dot(geometryClearcoatNormal, geometryViewDir)), ao, material.clearcoatRoughness) * uSpLayer.w; clearcoatSpecularDirect *= mix(1.0, ao, uSpGain.w);" : ""}
 }`,
   };
 }
@@ -648,18 +651,30 @@ function finishShader(f) {
     .replace("#include <lights_physical_pars_fragment>", LAYERED)
     .replace("#include <lights_fragment_maps>", LAYERED_MAPS)
     .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = uSpDebug == 6.0 ? 0.0 : spOrm.b * vSpFin.y;\n#ifdef USE_SHEEN\nspCloth = uSpDebug == 6.0 ? 0.0 : vSpFin.z * uSpLook.x;\n#endif")
-    // Lobe detail from the normal map belongs under the coat on a helmet's vents and seams.
-    .replace("#include <clearcoat_normal_fragment_begin>", "#include <clearcoat_normal_fragment_begin>\n#ifdef USE_CLEARCOAT\nclearcoatNormal = normalize(mix(nonPerturbedNormal, normal, 0.6));\n#endif")
+    // Creases, seams and vents live in the normal map, so the coat follows it.
+    .replace("#include <clearcoat_normal_fragment_begin>", "#include <clearcoat_normal_fragment_begin>\n#ifdef USE_CLEARCOAT\nclearcoatNormal = normalize(mix(nonPerturbedNormal, normal, uSpLayer.y));\n#endif")
     .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+float spSpec = 1.0;
 #ifdef USE_SHEEN
-  // Fibers scatter mostly their own hue, with a little white.
-  material.sheenColor = min(vec3(1.0), (diffuseColor.rgb * 1.3 + 0.06) * spCloth);
+  // Fibers scatter their own hue, lifted for dark cloth, with very little
+  // white. Part of the broad specular moves into that sheen, so red stays red.
+  vec3 spHue = diffuseColor.rgb / max(max3(diffuseColor.rgb), 0.25);
+  material.sheenColor = min(vec3(1.0), (diffuseColor.rgb * 1.2 + spHue * 0.2 + 0.025) * spCloth);
   material.sheenRoughness = uSpLook.y;
+  spSpec *= mix(1.0, uSpLayer.x, saturate(vSpFin.z));
 #endif
 #ifdef USE_CLEARCOAT
-  material.clearcoat = uSpDebug == 6.0 ? 0.0 : saturate(vSpFin.w * uSpLook.z);
+  // The coat carries the gloss: the paint beneath reflects less, and the
+  // coat thins out deep inside vents and under clips.
+  material.clearcoat = uSpDebug == 6.0 ? 0.0 : saturate(vSpFin.w * uSpLook.z) * mix(0.5, 1.0, smoothstep(0.1, 0.5, spOrm.r));
   material.clearcoatRoughness = min(max(vSpAux.x, 0.045) + geometryRoughness, 1.0);
-#endif`)
+  spSpec *= mix(1.0, uSpLayer.z, material.clearcoat);
+#endif
+if (uSpDebug != 6.0) {
+  material.specularColor *= spSpec;
+  material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+  material.specularF90 = mix(spSpec, 1.0, metalnessFactor);
+}`)
     // Debug views go in ahead of the prototype's haze and vision.
     .replace(/(vec3 outgoingLight = [^;]*;[\s\S]*?)(#include <opaque_fragment>)/, (_, a, b) => {
       const dbg = `if (uSpDebug > 0.5 && uSpDebug != 6.0) outgoingLight = uSpDebug == 1.0 ? diffuseColor.rgb : uSpDebug == 2.0 ? inverseTransformDirection(normal, viewMatrix) * 0.5 + 0.5 : uSpDebug == 3.0 ? vec3(spOrm.r) : uSpDebug == 4.0 ? vec3(roughnessFactor) : uSpDebug == 5.0 ? vec3(metalnessFactor) : uSpDebug == 7.0 ? spMask + 0.02 : vec3(fract(vSpUv), 0.0);`;
@@ -703,8 +718,14 @@ const HEX = (c) => `#${linear(c).getHexString()}`;
 let blank = null;
 
 // Look controls shared as defaults. `gain` scales albedo; `occlusion` is how
-// much of the baked AO also reaches direct light.
-export const LOOK = { sheen: 0.7, sheenRough: 0.45, coat: 1, gain: 1, normal: 1, mask: 1, ao: 1, occlusion: 0.3 };
+// much of the baked AO also reaches direct light. `clothSpec` and `baseSpec`
+// scale the plain specular under sheen and under clearcoat, `coatRelief` is
+// how fully the coat follows the normal map, `coatReflect` its reflections.
+export const LOOK = { sheen: 0.7, sheenRough: 0.45, coat: 1, gain: 1, normal: 1, mask: 1, ao: 1, occlusion: 0.4, clothSpec: 0.6, coatRelief: 1, baseSpec: 0.6, coatReflect: 1 };
+// The same in the renderer prototype's light, matched to the gear it draws
+// itself: slightly lower albedo and stronger reflections on gloss.
+export const WORLD_LOOK = { gain: 0.92, coatReflect: 1.6 };
+export const WORLD_SKIN_GAIN = 1.5;
 
 // Fills one player's palette. `skin` is the tone wanted; `skinTint` multiplies directly.
 function paletteFor(asset, { kit = KITS.home, colors = null, skin = null, skinTint = null, skinGain = 1 } = {}, out) {
@@ -742,6 +763,7 @@ export function createSculptedMaterial(asset, o = {}) {
     tSpNum: { value: blank }, uSpCell: { value: new THREE.Vector4(0, 0, 0, 0) },
     uSpLook: { value: new THREE.Vector4(L.sheen, L.sheenRough, L.coat, L.gain) },
     uSpGain: { value: new THREE.Vector4(L.normal, L.mask, L.ao, L.occlusion) },
+    uSpLayer: { value: new THREE.Vector4(L.clothSpec, L.coatRelief, L.baseSpec, L.coatReflect) },
     uSpDebug: { value: DEBUG[o.debug] || 0 },
   };
   const tag = `sculpted-${sh.cap}-${[sh.normal, sh.mask, sh.color, sh.sheen, sh.coat, sh.cut].map(Number).join("")}`;
@@ -764,6 +786,7 @@ export function createSculptedMaterial(asset, o = {}) {
     setLook(next) {
       Object.assign(L, next);
       U.uSpLook.value.set(L.sheen, L.sheenRough, L.coat, L.gain); U.uSpGain.value.set(L.normal, L.mask, L.ao, L.occlusion);
+      U.uSpLayer.value.set(L.clothSpec, L.coatRelief, L.baseSpec, L.coatReflect);
     },
     setDebug(mode) { U.uSpDebug.value = DEBUG[mode] || 0; },
     // n: a number or string to paint, { map, cell: [u, v, w, h], fill, outline, value }, or null.
@@ -793,22 +816,39 @@ function bindClip(asset, clip) {
   let b = per.get(clip);
   if (!b) {
     const id = new Map(asset.bones.map((x, i) => [x.name, i]));
-    per.set(clip, (b = clip.tracks.filter((t) => id.has(t.bone) && t.times.length).map((t) => ({ ...t, i: id.get(t.bone) }))));
+    b = clip.tracks.filter((t) => id.has(t.bone) && t.times.length).map((t) => ({ ...t, i: id.get(t.bone) }));
+    // Broad builds carry their limbs wider, except where hands are planted or meet another player.
+    b.open = new Map();
+    if (!clip.pair && !clip.fitted) for (const [n, k] of SPLAY) {
+      const i = id.get(n);
+      if (i === undefined) continue;
+      b.open.set(i, k);
+      if (!b.some((t) => t.i === i && t.path === "rotation")) b.push({ i, bone: n, path: "rotation", times: [0], values: asset.bones[i].rot });
+    }
+    per.set(clip, b);
   }
   return b;
 }
+// Shares of `extras.splay` (radians), turned about +Z in each bone's parent space.
+const SPLAY = [["upperarm_l", 1], ["upperarm_r", -1], ["thigh_l", 0.45], ["foot_l", -0.45], ["thigh_r", -0.45], ["foot_r", 0.45]];
+const FORWARD = new THREE.Vector3(0, 0, 1), qs = new THREE.Quaternion();
 // Sets bones (in the asset's order) to `time` seconds of a clip, by bone
-// name. A weight below 1 blends over the current pose.
-export function samplePose(asset, bones, clip, time, { weight = 1, loop = clip && clip.loop } = {}) {
+// name, with the model's splay. A weight below 1 blends over the current pose.
+export function samplePose(asset, bones, clip, time, { weight = 1, loop = clip && clip.loop, splay = asset.splay || 0 } = {}) {
   if (weight >= 1) bones.forEach((b, i) => { const r = asset.bones[i]; b.position.fromArray(r.at); b.quaternion.fromArray(r.rot); b.scale.fromArray(r.scale); });
   if (!clip) return;
   const D = clip.duration || 0;
   time = D <= 0 ? 0 : loop ? ((time % D) + D) % D : Math.min(D, Math.max(0, time));
-  for (const t of bindClip(asset, clip)) {
+  const tracks = bindClip(asset, clip);
+  for (const t of tracks) {
     const k = seek(t.times, time), k1 = Math.min(k + 1, t.times.length - 1);
     const f = k1 > k && !t.step ? Math.min(1, Math.max(0, (time - t.times[k]) / (t.times[k1] - t.times[k]))) : 0;
     const b = bones[t.i];
-    if (t.path === "rotation") { qa.fromArray(t.values, k * 4).slerp(qb.fromArray(t.values, k1 * 4), f); b.quaternion.slerp(qa, weight); }
+    if (t.path === "rotation") {
+      qa.fromArray(t.values, k * 4).slerp(qb.fromArray(t.values, k1 * 4), f);
+      if (splay && tracks.open.has(t.i)) qa.premultiply(qs.setFromAxisAngle(FORWARD, splay * tracks.open.get(t.i)));
+      b.quaternion.slerp(qa, weight);
+    }
     else { va.fromArray(t.values, k * 3).lerp(vb.fromArray(t.values, k1 * 3), f); (t.path === "scale" ? b.scale : b.position).lerp(va, weight); }
   }
 }
@@ -824,7 +864,7 @@ const at = new THREE.Vector3();
 let casterMat = null;
 
 // One player. `object` stands in model space (+Y up) at the asset's scale.
-// o: everything createSculptedMaterial takes, plus { clips, lod, scale, shadows, shadowLayer }.
+// o: everything createSculptedMaterial takes, plus { clips, lod, scale, splay, shadows, shadowLayer }.
 export function createSculptedPlayer(asset, o = {}) {
   const object = new THREE.Group();
   object.name = asset.name;
@@ -842,6 +882,7 @@ export function createSculptedPlayer(asset, o = {}) {
   else mesh.castShadow = o.shadows !== false;
   const clips = { ...asset.clips, ...(o.clips || {}) };
   let lod = o.lod || 0, now = null, prev = null, fade = 1, span = 0.2;
+  const splay = o.splay ?? asset.splay;
   const find = (c) => (typeof c === "string" ? clips[c] || null : c || null);
   const player = {
     asset, object, mesh, caster, bones, skeleton, clips, material: look.material, uniforms: look.uniforms,
@@ -859,7 +900,7 @@ export function createSculptedPlayer(asset, o = {}) {
     setSkin: (skin, more = {}) => look.setColors({ skin, ...more }),
     setColors: look.setColors, setLook: look.setLook, setDebug: look.setDebug, setNumber: look.setNumber,
     // Holds one moment of a clip; null returns to the rest pose.
-    pose(clip, time = 0, opts) { now = prev = null; samplePose(asset, bones, find(clip), time, opts); },
+    pose(clip, time = 0, opts) { now = prev = null; samplePose(asset, bones, find(clip), time, { splay, ...opts }); },
     play(clip, { fade: f = 0.2, time = 0, rate = 1 } = {}) {
       const c = find(clip);
       if (!c || (now && now.c === c)) return !!c;
@@ -869,8 +910,8 @@ export function createSculptedPlayer(asset, o = {}) {
     update(dt) {
       if (!now) return;
       now.t += dt * now.rate;
-      if (prev && fade < 1) { prev.t += dt * prev.rate; fade = Math.min(1, fade + dt / span); samplePose(asset, bones, prev.c, prev.t); samplePose(asset, bones, now.c, now.t, { weight: fade * fade * (3 - 2 * fade) }); }
-      else { prev = null; samplePose(asset, bones, now.c, now.t); }
+      if (prev && fade < 1) { prev.t += dt * prev.rate; fade = Math.min(1, fade + dt / span); samplePose(asset, bones, prev.c, prev.t, { splay }); samplePose(asset, bones, now.c, now.t, { splay, weight: fade * fade * (3 - 2 * fade) }); }
+      else { prev = null; samplePose(asset, bones, now.c, now.t, { splay }); }
     },
     dispose() { object.removeFromParent(); look.dispose(); skeleton.dispose(); },
   };

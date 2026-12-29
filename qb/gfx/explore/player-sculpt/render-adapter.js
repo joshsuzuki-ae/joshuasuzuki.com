@@ -7,7 +7,7 @@
 // (a folder holding receiver.glb and lineman.glb, optionally quarterback.glb).
 // With none of them the prototype keeps its own players.
 import * as THREE from "../../../js/gameday/vendor/three.module.min.js";
-import { loadSculpted, loadClips, createSculptedMaterial, BUILD_SCALE } from "./sculpted-players.js";
+import { loadSculpted, loadClips, createSculptedMaterial, BUILD_SCALE, WORLD_LOOK, WORLD_SKIN_GAIN } from "./sculpted-players.js";
 
 let config = null;
 // { models: { receiver, lineman?, quarterback? }, clips?, look?, gain?, skinGain?, lod? }
@@ -42,15 +42,16 @@ export async function loadSculptedCharacters(defaultClips) {
     if (!a.rigged || a.bones.length !== rig.bones.length || a.bones.some((b, i) => b.name !== rig.bones[i].name)) throw new Error(`sculpted players: ${k} needs the same skeleton as the other models`);
     assets[k] = a;
     scales[k] = have[k] && a.hasScale ? a.scale : BUILD_SCALE[k];
-    models[k] = { bones: rig.bones, inverse: Float32Array.from(rig.inverse.flatMap((m) => m.elements)), prims: [], extras: have[k] ? a.extras : {} };
+    models[k] = { bones: rig.bones, inverse: Float32Array.from(rig.inverse.flatMap((m) => m.elements)), prims: [],
+      // Splay belongs to the mesh, so a borrowed model keeps it.
+      extras: { ...(have[k] ? a.extras : {}), splay: a.splay } };
   }
   return { clips, models, sculpted: { assets, scales, config: c } };
 }
 
 export function createSculptedKit({ light, data, numbers, shadowLayer = 1 }) {
   const { assets, scales, config } = data.sculpted;
-  // The prototype tones its players' albedo down to sit in its light.
-  const look = { gain: config.gain ?? 0.88, ...(config.look || {}) };
+  const look = { ...WORLD_LOOK, gain: config.gain ?? WORLD_LOOK.gain, ...(config.look || {}) };
   const caster = new THREE.MeshBasicMaterial();
   return {
     scale: (name) => scales[name],
@@ -59,7 +60,7 @@ export function createSculptedKit({ light, data, numbers, shadowLayer = 1 }) {
       const a = assets[name];
       // The prototype paints gloves in the color dressOf() picked for this player.
       const kit = { ...colors, gloves: dress.gloveR || dress.skin };
-      const m = createSculptedMaterial(a, { std: light.std, kit, skin: dress.skin, skinGain: config.skinGain ?? 1.5, look, number: { map: numbers.material.map, cell: number } });
+      const m = createSculptedMaterial(a, { std: light.std, kit, skin: dress.skin, skinGain: config.skinGain ?? WORLD_SKIN_GAIN, look, number: { map: numbers.material.map, cell: number } });
       const add = (g, mat) => { const s = new THREE.SkinnedMesh(g, mat); s.bind(skeleton, new THREE.Matrix4()); s.boundingSphere = a.bound.clone(); tilt.add(s); return s; };
       a.geometries.forEach((_, l) => {
         const g = a.geometries[config.lod ?? l];
