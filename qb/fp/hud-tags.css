@@ -1,1 +1,480 @@
-/* On the field: receiver and Mike tags, edge cues and the throw prompt. */
+/* On the field: receiver and Mike tags, edge cues and the throw prompt.
+   Sizes here match SIZES in js/hud/tags-model.js; the element itself is the
+   box the layout placed, and only what is inside it animates. */
+
+body.fp .fp-stage .fp-marks {
+  --tag-num: 22px;
+  --tag-chev: 16px;
+  --tag-type: var(--hud-t-lg);
+  --tag-word: var(--hud-t-md);
+  --tag-tip: 6px;
+  --tag-edge: color-mix(in srgb, var(--hud-ink) 70%, transparent);
+  --tag-lift: 0 2px 8px color-mix(in srgb, var(--hud-ink) 45%, transparent);
+}
+
+body.fp .fp-stage .fp-marks[data-tags="film"] {
+  --tag-num: 18px;
+  --tag-chev: 14px;
+  --tag-type: var(--hud-t-md);
+  --tag-word: var(--hud-t-sm);
+  --tag-tip: 5px;
+}
+
+body.fp .fp-stage .fp-marks[data-tags="thumb"] {
+  --tag-num: 26px;
+  --tag-chev: 16px;
+  --tag-type: calc(var(--hud-t-xl) * 0.92);
+  --tag-word: calc(var(--hud-t-lg) * 0.9);
+  --tag-tip: 7px;
+}
+
+body.fp .fp-stage .fp-marks[data-tags="thumb-sky"] {
+  --tag-num: 20px;
+  --tag-chev: 16px;
+  --tag-type: calc(var(--hud-t-lg) * 0.95);
+  --tag-word: var(--hud-t-md);
+  --tag-tip: 5px;
+}
+
+/* ------------------------------------------------------------ the box */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag {
+  box-sizing: border-box;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--hud-r);
+  background: none;
+  box-shadow: none;
+  color: var(--hud-text);
+  font: 800 var(--tag-type) / 1 var(--hud-display);
+  letter-spacing: 0;
+  text-shadow: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+  translate: none;
+  transform-origin: 0 0;
+  opacity: 1;
+  animation: none;
+  transition: opacity var(--hud-slow) ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag::before,
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag::after {
+  content: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-face {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: fit-content;
+  min-width: 100%;
+  height: 100%;
+  border-radius: var(--hud-r);
+  background: var(--hud-panel);
+  box-shadow: inset 0 0 0 1px var(--hud-line-2), 0 0 0 1px var(--tag-edge), var(--tag-lift);
+  transform-origin: 50% 100%;
+  transition: scale var(--hud-fast) var(--hud-ease);
+}
+
+/* The pointer under a tag. */
+body.fp .fp-stage .fp-marks .fp-tag-tip {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: calc(var(--tag-tip) * 2);
+  height: var(--tag-tip);
+  margin: 1px 0 0 calc(var(--tag-tip) * -1);
+  background: var(--c, var(--hud-text));
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------ receivers */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag .fp-tag-face > .fp-tgt-num {
+  box-sizing: border-box;
+  position: static;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tag-num);
+  min-width: 0;
+  height: auto;
+  padding: 1px 0 0;
+  border: 0;
+  border-radius: var(--hud-r) 0 0 var(--hud-r);
+  background: var(--c, var(--hud-raised-3));
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--hud-ink) 22%, transparent);
+  color: var(--hud-text);
+  font: 800 var(--tag-type) / 1 var(--hud-display);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 1px color-mix(in srgb, var(--hud-ink) 55%, transparent);
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag[data-dark] .fp-tag-face > .fp-tgt-num {
+  color: var(--hud-ink);
+  text-shadow: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag .fp-tag-face > .fp-tgt-num[hidden],
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag .fp-tag-face > .fp-tgt-num:empty {
+  display: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag .fp-tag-face > .fp-tgt-lbl {
+  flex: 1 0 auto;
+  display: grid;
+  place-items: center;
+  padding-top: 1px;
+  border-radius: 0 var(--hud-r) var(--hud-r) 0;
+  font: 700 var(--tag-type) / 1 var(--hud-display);
+  letter-spacing: 0.02em;
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.check .fp-tag-face > .fp-tgt-num {
+  background: var(--hud-text-3);
+  color: var(--hud-ink);
+  text-shadow: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.plain .fp-tag-face > .fp-tgt-lbl {
+  border-radius: var(--hud-r);
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.plain .fp-tag-tip {
+  background: var(--hud-text-3);
+}
+
+/* Behind a nearer man. */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.far {
+  opacity: 0.6;
+}
+
+@media (hover: hover) {
+  body.fp:not(.touch) .fp-stage .fp-marks .fp-mark.fp-tag.fp-target:not(.on, .holding):hover {
+    opacity: 1;
+  }
+  body.fp:not(.touch) .fp-stage .fp-marks .fp-tag.fp-target:not(.on, .holding):hover .fp-tag-face {
+    box-shadow: 0 0 0 2px var(--hud-text), 0 0 0 3px var(--tag-edge), var(--tag-lift);
+  }
+  body.fp:not(.touch) .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.fp-target:not(.on, .holding):hover .fp-tag-face > .fp-tgt-lbl {
+    background: var(--hud-raised-3);
+    color: var(--hud-text);
+  }
+}
+
+/* The man a press throws to. */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-target:is(.on, .holding) {
+  z-index: 2;
+  opacity: 1;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target:is(.on, .holding) .fp-tag-face {
+  scale: 1.12;
+  background: var(--hud-accent);
+  box-shadow: 0 0 0 2px var(--hud-accent), 0 0 0 3.5px var(--tag-edge), 0 0 16px 2px color-mix(in srgb, var(--hud-accent) 45%, transparent);
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.fp-target:is(.on, .holding) .fp-tag-face > .fp-tgt-lbl {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+  font-weight: 800;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.fp-target:is(.on, .holding) .fp-tag-face > .fp-tgt-num {
+  box-shadow: inset -2px 0 0 var(--hud-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target:is(.on, .holding) .fp-tag-tip {
+  width: calc(var(--tag-tip) * 2.8);
+  height: calc(var(--tag-tip) * 1.4);
+  margin: 2px 0 0 calc(var(--tag-tip) * -1.4);
+  background: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target.holding .fp-tag-face {
+  scale: 1.04;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target.holding.lob .fp-tag-face {
+  scale: 1.16;
+}
+
+/* He has tucked it and gone. */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.tucked {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--hud-slow) var(--hud-ease-in);
+}
+
+/* ------------------------------------------------------------ past an edge */
+body.fp .fp-stage .fp-marks .fp-tag-chev {
+  display: none;
+  position: relative;
+  flex: none;
+  width: var(--tag-chev);
+  color: var(--c, var(--hud-text-2));
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-chev::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--tag-chev) * 0.55);
+  height: calc(var(--tag-chev) * 0.9);
+  background: currentColor;
+  clip-path: polygon(100% 0, 100% 24%, 42% 50%, 100% 76%, 100% 100%, 0 50%);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.edge .fp-tag-chev {
+  display: block;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.edge .fp-tag-face {
+  transform-origin: 50% 50%;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.edge.left .fp-tag-chev {
+  order: -1;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.edge.left .fp-tag-face > .fp-tgt-num {
+  border-radius: 0;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.edge.right .fp-tag-chev::before {
+  scale: -1 1;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.edge.right .fp-tag-face > .fp-tgt-lbl,
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag.edge.left.plain .fp-tag-face > .fp-tgt-lbl {
+  border-radius: 0;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target.edge:is(.on, .holding) .fp-tag-chev {
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-target.edge:is(.on, .holding) .fp-tag-face {
+  scale: 1.04;
+}
+
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-cue {
+  pointer-events: none;
+  animation: fp-tag-in var(--hud-mid) var(--hud-ease);
+}
+
+/* Under a thumb the whole of a 44px square answers. */
+body.fp.touch .fp-stage .fp-marks .fp-mark.fp-tag.fp-target::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: var(--hud-r-lg);
+}
+
+body.fp.touch .fp-stage .fp-marks[data-tags="thumb-sky"] .fp-mark.fp-tag.fp-target::before {
+  inset: -9px -6px;
+}
+
+/* ------------------------------------------------------------ words */
+body.fp .fp-stage .fp-marks .fp-tag-what {
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hud-s1);
+  padding: 1px var(--hud-s2) 0;
+  font: 800 var(--tag-word) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-ico {
+  width: 1.05em;
+  height: 1.05em;
+  margin: -1px 0 0 -2px;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.mike .fp-tag-face {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+  box-shadow: 0 0 0 1px var(--tag-edge), var(--tag-lift);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.mike .fp-tag-tip {
+  background: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.key .fp-tag-face {
+  background: var(--hud-info);
+  color: var(--hud-ink);
+  box-shadow: 0 0 0 1px var(--tag-edge), var(--tag-lift);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.key .fp-tag-tip {
+  background: var(--hud-info);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.tele .fp-tag-what::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: -1px 2px 0 0;
+  border-radius: 2px;
+  background: var(--c, var(--hud-text));
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.tele .fp-tag-face {
+  box-shadow: inset 0 -2px 0 var(--c, var(--hud-text)), inset 0 0 0 1px var(--hud-line-2), 0 0 0 1px var(--tag-edge), var(--tag-lift);
+}
+
+/* The throw just made. */
+body.fp .fp-stage .fp-marks .fp-tag-who {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: calc(var(--tag-num) + 4px);
+  padding: 1px 6px 0;
+  border-radius: var(--hud-r) 0 0 var(--hud-r);
+  background: var(--hud-text);
+  color: var(--hud-ink);
+  font: 800 var(--tag-type) / 1 var(--hud-display);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-pill.lob .fp-tag-who {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-pill.lob .fp-tag-ico {
+  color: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-pill.lob .fp-tag-tip {
+  background: var(--hud-accent);
+}
+
+body.fp .fp-stage .fp-marks[data-tags="eyes"] .fp-tag.fp-pill:not(.hold) .fp-tag-what {
+  font-size: calc(var(--hud-t-lg) * 0.9);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-pill .fp-tag-face {
+  animation: fp-tag-pop var(--hud-mid) var(--hud-ease);
+}
+
+/* A press being held: the bar fills toward a lob. */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-pill.hold {
+  z-index: 3;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.fp-pill.hold .fp-tag-face {
+  overflow: hidden;
+  transform-origin: 50% 50%;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.hold.bullet .fp-tag-what {
+  background: var(--hud-text);
+  color: var(--hud-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.hold.lob .fp-tag-what {
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.hold.lob .fp-tag-ico {
+  color: var(--hud-accent-ink);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-next {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--hud-s1);
+  padding: 1px var(--hud-s2) 0;
+  color: var(--hud-text);
+  font: 800 var(--tag-word) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-next > :not(.fp-tag-fill) {
+  position: relative;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--hud-accent) 32%, transparent);
+  box-shadow: inset 0 -3px 0 var(--hud-accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag.hold.lob .fp-tag-fill {
+  display: none;
+}
+
+/* ------------------------------------------------------------ leaders */
+body.fp .fp-stage .fp-marks .fp-tag-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-line {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 100px;
+  height: 2px;
+  background: var(--hud-text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hud-ink) 50%, transparent);
+  opacity: 0.8;
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-line.far {
+  opacity: 0.45;
+}
+
+body.fp .fp-stage .fp-marks .fp-tag-line.on {
+  background: var(--hud-accent);
+  opacity: 1;
+}
+
+@keyframes fp-tag-in {
+  from {
+    opacity: 0.3;
+  }
+}
+
+@keyframes fp-tag-pop {
+  from {
+    scale: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage .fp-marks .fp-mark.fp-tag,
+  body.fp .fp-stage .fp-marks .fp-tag-face {
+    animation: none;
+    transition: none;
+  }
+}

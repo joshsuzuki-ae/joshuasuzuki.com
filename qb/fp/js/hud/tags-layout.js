@@ -1,0 +1,672 @@
+// Where the tags over players go, frame after frame. No DOM here, so it runs
+// under Node.
+//
+// Every tag has a home just over its man's helmet. Tags take their places in
+// the order they are given (the read order), which never changes with where
+// the men are or whom the quarterback is looking at. A tag whose home is
+// taken steps out of the way in one direction and remembers it: it keeps
+// stepping that way for as long as that works, and comes home only once home
+// has been clearly free for a moment. What is drawn eases toward that place
+// at a capped speed, as an offset from home, so a tag still moves with the
+// picture exactly.
+
+export const LAYOUT = Object.freeze({
+  gap: 6, // between two tags
+  pad: 8, // between a tag and a piece of the HUD
+  slack: 10, // how much clearer home must be before a tag returns to it
+  dwell: 0.22, // seconds a better place must stay better
+  settle: 0.35, // seconds after a move before a tag moves again by choice
+  ease: 0.075, // seconds to cover about two thirds of the way
+  speed: 420, // most pixels a second a tag's offset changes
+  creep: 40, // least pixels a second, so it arrives
+  cut: 0.25, // a frame this late starts over in place
+  glide: 28, // furthest a tag changing sides slides in from
+  ahead: 0.12, // seconds of approach a tag makes room for
+});
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+// Ways out: [dx, dy] the push, [lx, ly] a shift across it in tag widths and
+// heights, what a pixel that way costs and what taking it costs.
+const WAYS = [
+  { dx: 0, dy: 0, lx: 0, ly: 0, k: 1, c: 0 },
+  { dx: 0, dy: -1, lx: 0, ly: 0, k: 1, c: 0 },
+  { dx: -1, dy: 0, lx: 0, ly: 0, k: 1.2, c: 6 },
+  { dx: 1, dy: 0, lx: 0, ly: 0, k: 1.2, c: 6 },
+  { dx: 0, dy: 1, lx: 0, ly: 0, k: 2.2, c: 24 },
+  { dx: 0, dy: -1, lx: -0.6, ly: 0, k: 1.1, c: 10 },
+  { dx: 0, dy: -1, lx: 0.6, ly: 0, k: 1.1, c: 10 },
+  { dx: -1, dy: 0, lx: 0, ly: -1.1, k: 1.2, c: 14 },
+  { dx: 1, dy: 0, lx: 0, ly: -1.1, k: 1.2, c: 14 },
+  { dx: 0, dy: 1, lx: -0.6, ly: 0, k: 2.2, c: 30 },
+  { dx: 0, dy: 1, lx: 0.6, ly: 0, k: 2.2, c: 30 },
+  { dx: -1, dy: 0, lx: 0, ly: 1.1, k: 2.2, c: 34 },
+  { dx: 1, dy: 0, lx: 0, ly: 1.1, k: 2.2, c: 34 },
+];
+const FREE = -1; // found by a search of the whole picture
+const HUD = 0;
+const COL = 1;
+const TAG = 2;
+
+export function createTagLayout(options = {}) {
+  const o = { ...LAYOUT, ...options };
+  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
+}
+
+export function resetTagLayout(L) {
+  L.tags.clear();
+  L.n = 0;
+}
+
+function take(L, l, t, r, b, kind, T = null) {
+  let q = L.taken[L.n];
+  if (!q) q = L.taken[L.n] = { l: 0, t: 0, r: 0, b: 0, kind: 0, T: null };
+  q.l = l;
+  q.t = t;
+  q.r = r;
+  q.b = b;
+  q.kind = kind;
+  q.T = T;
+  L.n++;
+}
+
+// The first taken rect a box centered at x, y touches, grown by mx, my.
+function hit(L, x, y, hw, hh, mx, my, from = 0) {
+  const l = x - hw - mx + 0.01;
+  const r = x + hw + mx - 0.01;
+  const t = y - hh - my + 0.01;
+  const b = y + hh + my - 0.01;
+  for (let i = from; i < L.n; i++) {
+    const q = L.taken[i];
+    if (l < q.r && r > q.l && t < q.b && b > q.t) return q;
+  }
+  return null;
+}
+
+// How far across a push a tag makes room early: more for what closes in fast.
+function lead(L, T, q, vertical) {
+  const o = L.o;
+  const rv = q.T ? (vertical ? T.vx - q.T.vx : T.vy - q.T.vy) : vertical ? T.vx : T.vy;
+  const toward = vertical ? ((q.l + q.r) / 2 - T.hx) * rv : ((q.t + q.b) / 2 - T.hy) * rv;
+  const most = (vertical ? T.hw : T.hh) * 1.6;
+  return toward > 0 ? Math.min(most, Math.abs(rv) * o.ahead) : 0;
+}
+
+// Follow one way out from home. Leaves the place in L.at.
+function follow(L, T, way, box, stick, early) {
+  const W = WAYS[way];
+  const { hw, hh } = T;
+  let x = clamp(T.hx + W.lx * hw * 2, box.left + hw, box.right - hw);
+  let y = clamp(T.hy + W.ly * hh * 2, box.top + hh, box.bottom - hh);
+  L.at.by = -1;
+  for (let pass = 0; pass <= L.n; pass++) {
+    let moved = false;
+    for (let i = 0; i < L.n; i++) {
+      const q = L.taken[i];
+      let m = stick;
+      if (early && W.dy) m = Math.max(m, lead(L, T, q, true));
+      const mx = W.dx ? 0 : m;
+      const my = W.dy ? 0 : m;
+      if (x - hw - mx + 0.01 < q.r && x + hw + mx - 0.01 > q.l && y - hh - my + 0.01 < q.b && y + hh + my - 0.01 > q.t) {
+        if (L.at.by < 0 || q.kind === TAG) L.at.by = q.kind;
+        if (!way) return false;
+        if (W.dx < 0) x = q.l - hw;
+        else if (W.dx > 0) x = q.r + hw;
+        else if (W.dy < 0) y = q.t - hh;
+        else y = q.b + hh;
+        if (x < box.left + hw - 0.01 || x > box.right - hw + 0.01 || y < box.top + hh - 0.01 || y > box.bottom - hh + 0.01) return false;
+        moved = true;
+      }
+    }
+    if (!moved) {
+      L.at.x = x;
+      L.at.y = y;
+      return true;
+    }
+  }
+  return false;
+}
+
+function costOf(L, T, way) {
+  const W = WAYS[way];
+  const dx = L.at.x - T.hx;
+  const dy = L.at.y - T.hy;
+  let d = Math.hypot(dx, dy);
+  // Men run across the picture: stepping aside from one only puts off
+  // stepping over him.
+  if (W.dx && L.at.by === TAG) d = Math.max(d, T.hw * 2) + T.hw * 2;
+  let c = d * W.k + W.c * L.k;
+  const px = T.kx;
+  const py = T.ky;
+  if (T.placed && T.way) {
+    if (px * dx < 0 && Math.abs(px) > 4) c += 24 * L.k;
+    if (py * dy < 0 && Math.abs(py) > 4) c += 30 * L.k;
+  }
+  return c;
+}
+
+// The nearest free place anywhere, on a coarse grid.
+function search(L, T, box, from) {
+  const { hw, hh } = T;
+  const sx = Math.max(8, hw * 0.5);
+  const sy = Math.max(6, hh * 0.5);
+  let best = Infinity;
+  L.at.x = T.hx;
+  L.at.y = T.hy;
+  for (let y = box.top + hh; y <= box.bottom - hh + 0.01; y += sy) {
+    if (Math.abs(y - T.hy) >= best) continue;
+    for (let x = box.left + hw; x <= box.right - hw + 0.01; x += sx) {
+      const d = Math.hypot(x - T.hx, y - T.hy);
+      if (d < best && !hit(L, x, y, hw, hh, 0, 0, from)) {
+        best = d;
+        L.at.x = x;
+        L.at.y = y;
+      }
+    }
+  }
+  return best < Infinity;
+}
+
+function choose(L, T, box, skip, early) {
+  let best = Infinity;
+  let pick = -2;
+  let bx = 0;
+  let by = 0;
+  for (let w = 1; w < WAYS.length; w++) {
+    // The slanted ways are for when the straight ones fail or go far.
+    if (w === 5 && best < T.hh * 5) break;
+    if (w === skip || !follow(L, T, w, box, 0, early)) continue;
+    if (early && L.at.by < 0) continue;
+    const c = costOf(L, T, w);
+    if (c < best) {
+      best = c;
+      pick = w;
+      bx = L.at.x;
+      by = L.at.y;
+    }
+  }
+  L.at.x = bx;
+  L.at.y = by;
+  L.cost = best;
+  return pick;
+}
+
+function settleOn(L, T, way, x, y) {
+  if (way !== T.way) {
+    T.way = way;
+    T.since = L.time;
+  }
+  T.gx = x;
+  T.gy = y;
+  T.want = 0;
+}
+
+// Whether anything is at home or about to be.
+function crowded(L, T) {
+  for (let i = 0; i < L.n; i++) {
+    const q = L.taken[i];
+    const gx = Math.max(q.l - (T.hx + T.hw), T.hx - T.hw - q.r);
+    const gy = Math.max(q.t - (T.hy + T.hh), T.hy - T.hh - q.b);
+    if (gx < -0.01 && gy < -0.01) return true;
+    if (gy < -0.01 && gx < T.hw * 1.6 && gx < lead(L, T, q, true)) return true;
+  }
+  return false;
+}
+
+function placeOne(L, T, box, dt, fresh) {
+  const o = L.o;
+  const slack = o.slack * L.k;
+  if (!fresh && T.way !== 0) {
+    let ok;
+    let now = 0;
+    if (T.way === FREE) {
+      L.at.x = clamp(T.fx, box.left + T.hw, box.right - T.hw);
+      L.at.y = clamp(T.fy, box.top + T.hh, box.bottom - T.hh);
+      ok = !hit(L, L.at.x, L.at.y, T.hw, T.hh, 0, 0, T.loose ? L.hud : 0);
+      now = Math.hypot(L.at.x - T.hx, L.at.y - T.hy) * 1.3 + 20;
+    } else {
+      ok = follow(L, T, T.way, box, slack, true);
+      // The extra room may not fit where the plain way does.
+      if (!ok) ok = follow(L, T, T.way, box, 0, false);
+      if (ok) now = costOf(L, T, T.way);
+    }
+    if (ok) {
+      const x = L.at.x;
+      const y = L.at.y;
+      let better = -2;
+      let bx = 0;
+      let by = 0;
+      if (!T.hold) {
+        if (!hit(L, T.hx, T.hy, T.hw, T.hh, slack, slack) && !crowded(L, T)) {
+          better = 0;
+          bx = T.hx;
+          by = T.hy;
+        } else if (now > T.hh * 4 && L.time - T.since > o.settle) {
+          const w = choose(L, T, box, T.way, true);
+          if (w > 0 && L.cost < now * 0.6 && now - L.cost > 24 * L.k) {
+            better = w;
+            bx = L.at.x;
+            by = L.at.y;
+          }
+        }
+      }
+      if (better >= 0) {
+        T.want += dt;
+        if (T.want >= o.dwell) {
+          T.loose = false;
+          settleOn(L, T, better, bx, by);
+          return;
+        }
+      } else T.want = 0;
+      T.gx = x;
+      T.gy = y;
+      return;
+    }
+  }
+  if (!crowded(L, T) || (fresh && !hit(L, T.hx, T.hy, T.hw, T.hh, 0, 0))) {
+    T.loose = false;
+    settleOn(L, T, 0, T.hx, T.hy);
+    return;
+  }
+  T.loose = false;
+  let w = choose(L, T, box, -1, !fresh);
+  if (w < 0 && !fresh) {
+    if (!hit(L, T.hx, T.hy, T.hw, T.hh, 0, 0)) {
+      settleOn(L, T, 0, T.hx, T.hy);
+      return;
+    }
+    w = choose(L, T, box, -1, false);
+  }
+  if (w < 0) {
+    w = FREE;
+    if (!search(L, T, box, 0)) {
+      // Nowhere clear of the HUD: keep clear of the other tags at least.
+      T.loose = true;
+      search(L, T, box, L.hud);
+    }
+    T.fx = L.at.x;
+    T.fy = L.at.y;
+  }
+  settleOn(L, T, w, L.at.x, L.at.y);
+}
+
+// The men past one edge, in a column down it in the order given. The column
+// starts at `level` and slides as one to the nearest stretch the HUD leaves.
+function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
+  const n = list.length;
+  if (!n) return;
+  let hw = 0;
+  let hh = 0;
+  for (const T of list) {
+    if (T.hw > hw) hw = T.hw;
+    if (T.hh > hh) hh = T.hh;
+  }
+  const x = side < 0 ? box.left + hw : box.right - hw;
+  const top = box.top + hh;
+  const bottom = Math.max(top, box.bottom - hh);
+  const ch = hh + extra;
+  const pitch = ch * 2;
+  const put = (T, y) => {
+    T.gx = side < 0 ? box.left + T.hw : box.right - T.hw;
+    T.gy = T.ey = y;
+    take(L, x - hw, y - ch, x + hw, y + ch, COL);
+  };
+  const want = clamp(above ? level - (n - 1) * pitch : level, top, Math.max(top, bottom - (n - 1) * pitch));
+  if (rows > 0) {
+    // Every man has a row of his own, counted up from the bottom, so nobody
+    // moves when another comes or goes.
+    const all = (rows - 1) * pitch;
+    const y0 = clamp(above ? level - all : level, top, Math.max(top, bottom - all));
+    const fits = (y) => y >= top - 0.01 && y + all <= bottom + 0.01 && !hit(L, x, y + all / 2, hw, ch + all / 2, 0, 0);
+    let at = fits(y0) ? y0 : null;
+    if (at === null) {
+      let bd = Infinity;
+      for (let i = 0; i < L.n; i++) {
+        const q = L.taken[i];
+        for (let s = 0; s < 2; s++) {
+          const y = s ? q.t - ch - all : q.b + ch;
+          if (Math.abs(y - y0) < bd && fits(y)) {
+            bd = Math.abs(y - y0);
+            at = y;
+          }
+        }
+      }
+    }
+    if (at !== null) {
+      for (const T of list) put(T, at + (rows - 1 - Math.min(rows - 1, T.row)) * pitch);
+      return;
+    }
+  }
+  if (sticky) {
+    // Under a thumb a chip that is there stays there; one arriving takes the
+    // free place nearest where it left the picture.
+    const base = L.n;
+    let ok = true;
+    for (const T of list) {
+      T.kept = !T.fresh && T.wasSide === side && T.ey >= top - 0.01 && T.ey <= bottom + 0.01 && !hit(L, x, T.ey, hw, ch, 0, 0);
+      if (T.kept) put(T, T.ey);
+    }
+    let next = want;
+    for (const T of list) {
+      if (T.kept) continue;
+      // Arriving later it takes the nearest free place to where it left,
+      // but not down among the tags in view.
+      const from = T.fresh ? next : above ? Math.min(T.cy, level) : T.cy;
+      const y = freeInColumn(L, x, clamp(from, top, bottom), hw, ch, top, bottom, above);
+      if (y === null) {
+        ok = false;
+        break;
+      }
+      put(T, y);
+      next = y + pitch;
+    }
+    if (ok) return;
+    L.n = base;
+  }
+  const span = (n - 1) * pitch;
+  const fits = (y0) => y0 >= top - 0.01 && y0 + span <= bottom + 0.01 && !hit(L, x, y0 + span / 2, hw, ch + span / 2, 0, 0);
+  let start = null;
+  if (fits(want)) start = want;
+  else {
+    let bd = Infinity;
+    for (let i = 0; i < L.n; i++) {
+      const q = L.taken[i];
+      for (let s = 0; s < 2; s++) {
+        const y0 = s ? q.t - ch - span : q.b + ch;
+        const d = Math.abs(y0 - want);
+        if (d < bd && fits(y0)) {
+          bd = d;
+          start = y0;
+        }
+      }
+    }
+  }
+  if (start !== null) {
+    for (let i = 0; i < n; i++) put(list[i], start + i * pitch);
+    return;
+  }
+  // No one stretch holds them all: one after another around what is there.
+  let y = top;
+  for (const T of list) {
+    let f = freeInColumn(L, x, clamp(y, top, bottom), hw, ch, top, bottom);
+    if (f === null) f = clamp(y, top, bottom);
+    put(T, f);
+    y = f + pitch;
+  }
+}
+
+function freeInColumn(L, x, want, hw, hh, top, bottom, up = false) {
+  if (!hit(L, x, want, hw, hh, 0, 0)) return want;
+  let best = null;
+  let bd = Infinity;
+  for (let i = 0; i < L.n; i++) {
+    const q = L.taken[i];
+    if (x + hw <= q.l || x - hw >= q.r) continue;
+    for (let s = 0; s < 2; s++) {
+      const y = s ? q.t - hh : q.b + hh;
+      if (y < top - 0.01 || y > bottom + 0.01) continue;
+      const d = Math.abs(y - want) * (up && y > want ? 2 : 1) + (s ? 0.5 : 0);
+      if (d < bd && !hit(L, x, y, hw, hh, 0, 0)) {
+        bd = d;
+        best = y;
+      }
+    }
+  }
+  return best;
+}
+
+function tagFor(L, id) {
+  let T = L.tags.get(id);
+  if (!T) {
+    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0 };
+    L.tags.set(id, T);
+  }
+  return T;
+}
+
+// Lay out one frame.
+//   items  [{ id, x, y, w, h, lift, side, hold, glide }] in the order they
+//          take precedence. x, y is the top of the helmet; the tag's bottom
+//          rests `lift` above it. side -1 or 1 puts it in that edge's column.
+//          glide: false lets a tag that changes sides appear in place.
+//   box    { left, top, right, bottom } every tag stays inside.
+//   avoid  rects { left, top, right, bottom } of the HUD.
+//   dt     seconds since the last frame.
+//   opts   { level, above, rows, edgeGap, sticky, scale, gap }
+// Each item gets cx, cy (its center as drawn) and gx, gy (where it is going).
+export function layoutTags(L, items, box, avoid, dt, opts = {}) {
+  const o = L.o;
+  const k = opts.scale || 1;
+  const gap = (opts.gap ?? o.gap) * k;
+  const cut = !(dt >= 0) || dt > o.cut;
+  const step = cut ? 0 : dt;
+  L.time += cut ? 1 : dt;
+  L.frame++;
+  L.n = 0;
+  const area = (box.right - box.left) * (box.bottom - box.top);
+  const pad = o.pad * k - gap / 2;
+  if (avoid) {
+    for (const r of avoid) {
+      const a = (r.right - r.left) * (r.bottom - r.top);
+      // Something over most of the picture is a backdrop, not a piece to dodge.
+      if (!(a > 0) || a > area * 0.6) continue;
+      take(L, r.left - pad, r.top - pad, r.right + pad, r.bottom + pad, HUD);
+    }
+  }
+  L.hud = L.n;
+  const left = L.cols.l;
+  const right = L.cols.r;
+  left.length = right.length = 0;
+  // Boxes are grown by half the gap, and the bounds with them.
+  const g = gap / 2;
+  const inner = L.inner;
+  L.k = k;
+  inner.left = box.left - g;
+  inner.top = box.top - g;
+  inner.right = box.right + g;
+  inner.bottom = box.bottom + g;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const T = tagFor(L, it.id);
+    T.fresh = cut || !T.placed || T.seen !== L.frame - 1;
+    T.seen = L.frame;
+    T.wasSide = T.side;
+    T.side = it.side || 0;
+    T.hw = it.w / 2 + g;
+    T.hh = it.h / 2 + g;
+    T.hold = !!it.hold;
+    T.row = it.row || 0;
+    if (T.side) {
+      (T.side < 0 ? left : right).push(T);
+      continue;
+    }
+    const px = T.hx;
+    const py = T.hy;
+    T.hx = clamp(it.x, inner.left + T.hw, Math.max(inner.left + T.hw, inner.right - T.hw));
+    T.hy = clamp(it.y - (it.lift || 0) - it.h / 2, inner.top + T.hh, Math.max(inner.top + T.hh, inner.bottom - T.hh));
+    if (T.fresh || T.wasSide) T.vx = T.vy = 0;
+    else if (step > 0) {
+      const a = 1 - Math.exp(-step / 0.08);
+      T.vx += ((T.hx - px) / step - T.vx) * a;
+      T.vy += ((T.hy - py) / step - T.vy) * a;
+    }
+  }
+  const level = opts.level ?? (box.top + box.bottom) / 2;
+  const extra = Math.max(0, (opts.edgeGap ?? o.gap) * k - gap) / 2;
+  placeColumn(L, left, -1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
+  placeColumn(L, right, 1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const T = L.tags.get(it.id);
+    const moved = !T.fresh && T.wasSide !== T.side;
+    if (T.side) {
+      T.hx = T.gx;
+      T.hy = T.gy;
+      T.way = 0;
+      T.kx = T.ky = 0;
+    } else {
+      if (T.fresh || moved) {
+        T.way = 0;
+        T.placed = false;
+        T.kx = T.ky = 0;
+      }
+      if ((T.fresh || moved) && !cut) {
+        // A tag coming into view appears clear of where the others are drawn.
+        const base = L.n;
+        for (let j = i + 1; j < items.length; j++) {
+          const U = L.tags.get(items[j].id);
+          if (!U.side && !U.fresh && !U.wasSide) take(L, U.cx - U.hw, U.cy - U.hh, U.cx + U.hw, U.cy + U.hh, TAG, U);
+        }
+        placeOne(L, T, inner, step, true);
+        L.n = base;
+      } else placeOne(L, T, inner, step, T.fresh || moved);
+      T.kx = T.gx - T.hx;
+      T.ky = T.gy - T.hy;
+      take(L, T.gx - T.hw, T.gy - T.hh, T.gx + T.hw, T.gy + T.hh, TAG, T);
+    }
+    const tx = T.gx - T.hx;
+    const ty = T.gy - T.hy;
+    if (T.fresh || (moved && it.glide === false)) {
+      T.ox = tx;
+      T.oy = ty;
+    } else {
+      // A column's place is fixed on screen, so its offset carries the move.
+      if (T.side || moved) {
+        T.ox = T.cx - T.hx;
+        T.oy = T.cy - T.hy;
+      }
+      if (moved) {
+        // Only the last stretch of the way, so it doesn't cross the picture.
+        const ex = T.ox - tx;
+        const ey = T.oy - ty;
+        const d = Math.hypot(ex, ey);
+        const most = o.glide * k;
+        if (d > most) {
+          T.ox = tx + (ex / d) * most;
+          T.oy = ty + (ey / d) * most;
+        }
+      }
+      const ex = tx - T.ox;
+      const ey = ty - T.oy;
+      const d = Math.hypot(ex, ey);
+      if (d > 0) {
+        const most = o.speed * k * step;
+        const by = Math.min(d, most, Math.max(d * (1 - Math.exp(-step / o.ease)), o.creep * k * step));
+        T.ox += (ex / d) * by;
+        T.oy += (ey / d) * by;
+      }
+    }
+    T.placed = true;
+    T.cx = clamp(T.hx + T.ox, inner.left + T.hw, Math.max(inner.left + T.hw, inner.right - T.hw));
+    T.cy = clamp(T.hy + T.oy, inner.top + T.hh, Math.max(inner.top + T.hh, inner.bottom - T.hh));
+    T.ox = T.cx - T.hx;
+    T.oy = T.cy - T.hy;
+    it.cx = T.cx;
+    it.cy = T.cy;
+    it.gx = T.gx;
+    it.gy = T.gy;
+  }
+  if (L.tags.size > items.length + 12) for (const [id, T] of L.tags) if (T.seen < L.frame - 120) L.tags.delete(id);
+  return items;
+}
+
+// A place for a small prompt beside a tag, clear of the other tags and the
+// HUD: over it, under it, or to either side. `was` is kept while it fits.
+export function besideTag(L, host, w, h, box, gap, was = -1) {
+  const hw = w / 2;
+  const hh = h / 2;
+  const spot = (i) => {
+    let x = host.cx;
+    let y = host.cy;
+    if (i === 0) y -= host.h / 2 + gap + hh;
+    else if (i === 1) x += host.w / 2 + gap + hw;
+    else if (i === 2) x -= host.w / 2 + gap + hw;
+    else y += host.h / 2 + gap + hh;
+    if (i === 0 || i === 3) x = clamp(x, box.left + hw, Math.max(box.left + hw, box.right - hw));
+    return { x, y, i };
+  };
+  const free = (p) => {
+    if (p.x - hw < box.left - 0.01 || p.x + hw > box.right + 0.01 || p.y - hh < box.top - 0.01 || p.y + hh > box.bottom + 0.01) return false;
+    for (let i = 0; i < L.n; i++) {
+      const q = L.taken[i];
+      if (Math.abs((q.l + q.r) / 2 - host.gx) < 0.01 && Math.abs((q.t + q.b) / 2 - host.gy) < 0.01) continue;
+      if (p.x - hw < q.r && p.x + hw > q.l && p.y - hh < q.b && p.y + hh > q.t) return false;
+    }
+    return true;
+  };
+  if (was >= 0) {
+    const p = spot(was);
+    if (free(p)) return p;
+  }
+  for (let i = 0; i < 4; i++) {
+    const p = spot(i);
+    if (free(p)) return p;
+  }
+  const p = spot(0);
+  if (p.y - hh < box.top) return spot(3);
+  return p;
+}
+
+// ---------------------------------------------------------------- steadiness
+
+export const EDGE = Object.freeze({
+  out: 6, // pixels from the side at which a man in view counts as gone
+  back: 34, // pixels inside before he counts as back
+  over: 0.25, // share of the height past the top or bottom a tag still holds on
+  sure: 120, // this far inside he is back at once
+  cone: 1.12, // radians off the middle of the view
+  coneOut: 1.16,
+  coneBack: 1.08,
+  rest: 0.3, // seconds at an edge before coming back near it
+  behind: 2.2, // radians: right behind him a man keeps his side
+});
+
+// Which edge a man is past (-1 left, 1 right, 0 in view), given the edge he
+// was past and for how long. `pt` is his helmet on screen or null behind the
+// camera, `off` his bearing off the middle of the view (left positive).
+// `seen` is whether he is in the clear view this instant; left out, it is
+// worked out here. `cone` false keeps every man whose helmet is in the picture.
+export function edgeOf(prev, held, pt, off, w, h, seen, inset = 0, cone = true) {
+  const a = Math.abs(off);
+  const side = off > 0 ? -1 : 1;
+  const depth = pt ? Math.min(pt.x - inset, w - inset - pt.x) : -1e9;
+  const tall = pt ? Math.min(pt.y, h - pt.y) : -1e9;
+  const lim = cone ? EDGE.cone : Math.PI / 2;
+  const over = -EDGE.over * h;
+  if (seen === undefined) seen = depth >= EDGE.out && tall >= 0 && a <= lim;
+  if (!prev) {
+    if (seen) return 0;
+    return depth >= EDGE.out && tall >= over && a <= (cone ? EDGE.coneOut : lim) ? 0 : side;
+  }
+  const inView = seen || (depth >= EDGE.out && tall >= over / 2 && a <= lim);
+  if (inView && depth >= EDGE.back && a <= (cone ? EDGE.coneBack : lim)) return held < EDGE.rest && depth < EDGE.sure ? prev : 0;
+  seen = inView;
+  if (seen || side === prev || a > EDGE.behind) return prev;
+  // Straight over or under the picture he keeps the side he had.
+  return a < 0.5 ? prev : side;
+}
+
+export const DIM = Object.freeze({ on: 0.25, off: 0.4, hold: 0.7 });
+
+// A yes/no that changes only after the new answer has lasted, and not again
+// soon after it changed.
+export function steady(S, raw, dt, on = DIM.on, off = DIM.off, hold = DIM.hold) {
+  if (S.v === undefined) {
+    S.v = !!raw;
+    S.t = 0;
+    S.age = hold;
+    return S.v;
+  }
+  S.age += dt;
+  if (!!raw === S.v) {
+    S.t = Math.max(0, S.t - dt);
+    return S.v;
+  }
+  S.t += dt;
+  if (S.t >= (raw ? on : off) && S.age >= hold) {
+    S.v = !!raw;
+    S.t = 0;
+    S.age = 0;
+  }
+  return S.v;
+}
