@@ -334,3 +334,16 @@ test("maps no field reads are let go and come back when needed", async (t) => {
   day.turf.dispose();
   maps.onWorldGone();
 });
+
+test("wet grass keeps all its blades", async () => {
+  const m = await all();
+  const b = await build(m, "day-rain");
+  assert.equal(await b.turf.attach(b.renderer), true);
+  b.turf.quality("high");
+  const full = draw(m, b);
+  b.turf.lean(true);
+  assert.equal(b.turf.lighter.on, true);
+  assert.equal(draw(m, b), full);
+  assert.equal(b.turf.lighter.uniforms.uLeanB.value.x, 0);
+  b.turf.dispose();
+});

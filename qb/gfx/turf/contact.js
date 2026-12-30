@@ -124,6 +124,7 @@ export function createContact(centerX) {
   // and `show` is handed the texture to read. A frame drawn without that
   // step is painted here as before.
   let stamp = null, show = null, onCpu = true;
+  const stamped = (then) => { stamp.end(then); show(stamp.texture); };
   const use = (cpu) => {
     if (cpu === onCpu) return;
     onCpu = cpu;
@@ -148,7 +149,7 @@ export function createContact(centerX) {
       dirty = false;
       if (stamp) use(then === undefined);
       if (!list.length) {
-        if (!onCpu) { stamp.begin(); stamp.end(then); return; }
+        if (!onCpu) { stamp.begin(); stamped(then); return; }
         if (!empty) { dyn.data.fill(0); dyn.t.needsUpdate = true; empty = true; }
         return;
       }
@@ -188,7 +189,7 @@ export function createContact(centerX) {
         put(cx, cy, 0.3 * g, 0.25 * g, ax, ay, 0.75 * (1 - lift * 1.8), 0, 0.06 * scale);
         put(cx, cy, 0.19 * g, 0.17 * g, ax, ay, 0.9 * Math.max(0, 1 - lift * 4), 1, 0.09 * scale);
       }
-      if (onCpu) dyn.t.needsUpdate = true; else stamp.end(then);
+      if (onCpu) dyn.t.needsUpdate = true; else stamped(then);
       if (tread) trample.step(bodies, shoes, limbs, list, scale);
     },
   };

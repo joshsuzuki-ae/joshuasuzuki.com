@@ -14,11 +14,13 @@ export const LEAN = {
   broadGain: 1.5, broadFill: 0.3, snowBroad: 0.75,
   grain: 1.1,
   // Where blades were left out: `bed` of their shade stays, the ground's
-  // grain runs `stand` stronger, and `hide` holds back what the blades
-  // covered (the wet sheen, or snow).
-  dry: { bed: 0.2, stand: 1, hide: 0 },
-  wet: { bed: 0.6, stand: 0.6, hide: 0.4 },
-  snow: { bed: 1, stand: 0.5, hide: 0.05 },
+  // fine grain runs `stand` stronger, and `hide` holds back the snow the
+  // blades stood out of. `tele` holds what differs through a long lens.
+  // Wet grass keeps every blade: how much sheen they hide changes too
+  // much with the view to stand in for.
+  dry: { bed: 0.3, stand: 3, hide: 0, tele: { bed: 0.65 } },
+  night: { bed: 0.15, stand: 3, hide: 0, tele: { bed: 0.65 } },
+  snow: { bed: 1, stand: 0, hide: 0.06, tele: { hide: 0.05 } },
   // By tier: taps, and how far out blades run past the nearest ground in
   // view, as a share `end` of what the tier draws. They stay at full
   // density over the share `from` of that.
@@ -112,16 +114,18 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
   }
 
   let T = TIERS.high, S = K.tiers[2];
+  const kind = W.snow ? "snow" : W.wet ? "" : W.night ? "night" : "dry";
   const trim = (lim, k, z, out) => {
     reachOf(S, lim, k, z, out);
     U.uLean.value.z = out.from;
-    U.uLeanB.value.x = lim;
+    const C = K[kind], F = C.tele || C, t = 1 - THREE.MathUtils.smoothstep(k, 0.4, 1.1);
+    const mix = (n) => C[n] + ((F[n] ?? C[n]) - C[n]) * t;
+    U.uLeanB.value.set(lim, mix("bed"), mix("stand"), mix("hide"));
   };
   function grade() {
     S = K.tiers[T.detail] || K.tiers[2];
     U.uLean.value.set(on ? 1 : 0, S.aniso, U.uLean.value.z, on && trodden && tramples(T, W) ? 1 : 0);
-    const cut = on && S.end < 1;
-    const C = W.snow ? K.snow : W.wet ? K.wet : K.dry;
+    const C = K[kind], cut = on && S.end < 1 && !!C;
     if (cut) U.uLeanB.value.set(U.uLeanB.value.x, C.bed, C.stand, C.hide); else U.uLeanB.value.set(0, 1, 0, 0);
     sward.trim(cut ? trim : null);
   }

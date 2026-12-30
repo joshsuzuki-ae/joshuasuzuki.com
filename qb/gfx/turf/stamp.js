@@ -6,6 +6,10 @@ import { kitFor, shared, unshare } from "../render/lighting-warm.js";
 
 const N = 512; // texels a side
 const REACH = Math.sqrt(4 / 1.2); // radii out to where e reaches 4, as in blot.js
+// Maps drawn in turn. The blades read the map in their vertex shader, and
+// on Apple GPUs redrawing the one the last frame read holds up the next
+// frame by over half a millisecond.
+const TURN = 3;
 const STRIDE = 8; // x, y, rx, ry, ax, ay, k (negative for g), run
 
 const VERT = /* glsl */ `
@@ -42,8 +46,10 @@ function material() {
 
 // Blotches are given in texels of a 512 x 512 map, as to blot(). `most`
 // is several times what a crowded line of scrimmage lists.
-export function createStamp(renderer, most = 1024) {
-  const target = new THREE.WebGLRenderTarget(N, N, { format: THREE.RGFormat, type: THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+export function createStamp(renderer, most = 1024, turn = TURN) {
+  const make = () => new THREE.WebGLRenderTarget(N, N, { format: THREE.RGFormat, type: THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const targets = Array.from({ length: turn }, make);
+  let target = targets[0], at = 0;
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -61,6 +67,7 @@ export function createStamp(renderer, most = 1024) {
   let count = 0, drawn = -1, owed = null, first = null, gone = false;
 
   function draw(then) {
+    at = (at + 1) % turn; target = targets[at];
     const back = then || renderer.getRenderTarget(), auto = renderer.autoClear, alpha = renderer.getClearAlpha();
     renderer.getClearColor(clear);
     renderer.setRenderTarget(target);
@@ -92,7 +99,9 @@ export function createStamp(renderer, most = 1024) {
   };
 
   const api = {
-    texture: target.texture, target,
+    get texture() { return target.texture; },
+    get target() { return target; },
+    get bytes() { return turn * N * N * 2; },
     get count() { return count; },
     get list() { return buf.subarray(0, count * STRIDE); },
     begin() { count = 0; },
@@ -115,12 +124,12 @@ export function createStamp(renderer, most = 1024) {
       owed = fn;
     },
     // Makes the target and its program before the first frame.
-    warm() { count = 1; buf.fill(0, 0, STRIDE); buf[2] = buf[3] = buf[4] = 1; draw(null); count = 0; draw(null); },
+    warm() { count = 1; buf.fill(0, 0, STRIDE); buf[2] = buf[3] = buf[4] = 1; draw(null); count = 0; for (let i = 0; i < turn; i++) draw(null); },
     dispose() {
       gone = true;
       if (kit.ahead === ahead) kit.ahead = first;
       first = owed = null;
-      target.dispose(); g.dispose(); unshare(renderer, "turf-stamp", mat);
+      for (const t of targets) t.dispose(); g.dispose(); unshare(renderer, "turf-stamp", mat);
     },
   };
   return api;

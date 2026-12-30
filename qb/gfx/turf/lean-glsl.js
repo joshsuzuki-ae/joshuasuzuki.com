@@ -5,7 +5,6 @@
 import { CENTER_X, HASH_LEFT, HASH_RIGHT } from "../render/shared.js";
 import { common } from "./glsl.js";
 import { f } from "./marks.js";
-import { GATE } from "./tiers.js";
 
 const n = (v) => { const r = +(+v).toFixed(5); return Number.isInteger(r) ? r.toFixed(1) : String(r); };
 
@@ -105,7 +104,7 @@ void main(){
 
 const UNIFORMS = /* glsl */ `
 uniform vec4 uLean;  // x: on, y: most taps a lookup takes, z: where blades start to fade, w: 1 once feet have marked the field
-uniform vec4 uLeanB; // x: where the full turf's blades end (0: all drawn), y: share of their bed kept, z: grain in their place, w: what they hid
+uniform vec4 uLeanB; // x: where the full turf's blades end (0: all drawn), y: share of their bed kept, z: grain in their place, w: snow they stood out of
 `;
 
 // tLeanFetch stands in for tFetch. `blade` reads at one fixed footprint.
@@ -158,8 +157,8 @@ function fetchGlsl(W, K, blade) {
   }
   // Scuffs and footprints, which change too finely or too often to bake.
   const lived = `  float k0 = ${at.lean};
-  if (live + g.scuff > 0.0) {
-    float dw = live * (0.04 + 0.1 * W) + g.scuff * (0.15 + 0.3 * W), tram = saturate(live * (0.3 + 0.5 * W) + g.scuff * 0.7);
+  if (${W.snow ? "live" : "live + g.scuff"} > 0.0) {
+    float dw = live * (0.04 + 0.1 * W)${W.snow ? "" : " + g.scuff * (0.15 + 0.3 * W)"}, tram = ${W.snow ? "live * (0.3 + 0.5 * W)" : "saturate(live * (0.3 + 0.5 * W) + g.scuff * 0.7)"};
     g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
     k0 *= (1.0 - 0.6 * tram) * (1.0 - 0.5 * dw / (1.0 - 0.5 * g.wear));
     g.wear = saturate(g.wear + dw);
@@ -252,19 +251,16 @@ tLeanCap(gx, gy, uLean.y);`);
 
   b = must(b, "Ground g = tFetch(gp, gx, gy);", "Ground g = tLeanFetch(gp, gx, gy);");
 
-  // The canopy, without its second lookup from the side.
-  const side = new RegExp(`if \\(obl > 0\\.0 && ${GATE.side.replace(/[().*]/g, "\\$&")}\\) \\{[\\s\\S]*?\\n  \\}\\n`);
-  b = must(b, side, "");
+  // The canopy.
   const broad = W.snow
     ? `(tf.b * ${n(K.snowBroad)} + tf.g * ${n(K.snowBroad * 0.4)})`
     : `(tLeanBroad * mix(${n(K.broadGain)}, 1.0, smoothstep(0.06, 0.3, px)) + tf.b * ${n(K.broadFill)})`;
   b = must(b, /if \(hiQ && midK > 0\.0\) \{[\s\S]*?\n\}/, `broad = ${broad} * step(0.001, midK);`);
   // The baked layers run a little smoother from above, and the ground
   // stands in for the blades left out.
-  b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * (mix(${n(K.grain)}, 1.0, lowCam) + uLeanB.z * tLeanGone));`);
+  b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * mix(${n(K.grain)}, 1.0, lowCam) + (tone * ck + mid * 0.25) * uLeanB.z * tLeanGone);`);
   b = must(b, /float under = [^;]+;/, "float under = uSward.z * (1.0 - smoothstep(tLeanFull * 0.55, tLeanFull, tLeanE) - (1.0 - uLeanB.y) * max(smoothstep(uLean.z * 0.92, uSward.y, tLeanE) - smoothstep(tLeanFull * 0.55, tLeanFull, tLeanE), 0.0)) * min(1.0, uSward.w * 2.0);");
-  // Blades break up the wet sheen and stand out of the snow.
-  if (W.wet) b = b.replace("lit += tMirror(", "lit += (1.0 - uLeanB.w * tLeanGone) * tMirror(");
+  // Blades stand out of the snow.
   if (W.snow) b = b.replace("tCov = smoothstep(0.5 - soft, 0.5 + soft, c)", "tCov = smoothstep(0.5 - soft, 0.5 + soft, c - uLeanB.w * tLeanGone * saturate((1.08 - g.site) * 1.7))");
 
   // Paint.
