@@ -1,5 +1,6 @@
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
+import { meshOnTape } from "./replay-jumps-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
@@ -748,32 +749,37 @@ export function upTimes(pose, id, stays = false) {
   return { rise, up: rise + (pose.back ? GET_UP.back : GET_UP.front) };
 }
 
+const MESH_RULES = { momentOf, rides: (state) => !!meshWith(state) && !state.drop.run };
+
 // The simulation leaves the back standing a step and a half from the
 // quarterback through the mesh. Drawn, he steps in to the ball for the ride
 // and back out after it. One of these for each picture; call update once a
 // frame. Returns null, or whom to move and by how much: { id, dx, dy }.
+// `tape`, when it carries its recording, times the ease by the tape alone.
 export function createMeshEase() {
   let k = 0;
   let last = null;
   let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
   return {
-    update(state, now = 0, cut = false, replay = false) {
+    update(state, now = 0, cut = false, replay = false, tape = null) {
       const dt = last === null ? 0 : clamp(now - last, 0, 0.1);
       last = now;
       const b = meshBack(state);
+      const taped = b && tape && tape.recording ? meshOnTape(state, b, tape, MESH_RULES) : null;
       const replaying = replay || !!state.tape;
       const r = state.phase === "dead" ? state.result || state : null;
-      if (!replaying) {
+      if (!replaying && taped === null) {
         if (cut) skipped = r;
         else if (!r || r !== skipped) skipped = null;
       }
-      if (!b || state.phase === "presnap" || cut || (!replaying && skipped)) {
+      if (taped === null && (!b || state.phase === "presnap" || cut || (!replaying && skipped))) {
         k = 0;
         return null;
       }
       // (On a called run he comes to the ball himself.)
-      k += ((meshWith(state) && !state.drop.run ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
+      if (taped !== null) k = taped;
+      else k += ((meshWith(state) && !state.drop.run ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
       if (k < 0.01) return null;
       const dx = state.qb.x - b.x;
       const dy = state.qb.y - b.y;

@@ -1289,7 +1289,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // ball is first drawn caught.)
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: deadJump || (rewound && ctx.replay) });
     // And a back in the mesh is drawn stepping in to the ball.
-    const meshed = meshEase.update(play, now, deadJump || rewound, ctx.replay);
+    const meshed = meshEase.update(play, now, deadJump || rewound, ctx.replay, tape);
     // And a man who made the tackle from a step off, diving the rest.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
