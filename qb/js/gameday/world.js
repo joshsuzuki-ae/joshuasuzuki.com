@@ -16,6 +16,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
 import { createSteadyEye, seatedWithin } from "./interpolate.js";
+import { restScene } from "./weight-rest.js";
 
 export { THREE };
 // The credit lines the players' model and motion ask for: a game that
@@ -68,6 +69,7 @@ export function createWorld(canvas, opts = {}) {
   let H = 1;
   let lost = null;
   let disposed = false;
+  if (opts.weight) restScene(scene, canvas, opts.weight);
   canvas.addEventListener("webglcontextlost", (ev) => {
     ev.preventDefault();
     if (!disposed && lost) lost();

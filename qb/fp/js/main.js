@@ -47,6 +47,7 @@ import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, 
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createPacing, pacingMode } from "./weight/pacing.js";
+import { restPicture } from "./weight/rest.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
@@ -4697,6 +4698,7 @@ const pacing = createPacing({
   kick: () => sitKickSeen, driving: () => !!input.st.drive, angle: () => (replayCam.casting ? "cast" : view.mode),
 });
 wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
+const endRest = restPicture({ weight, app, clock, pacing, overlay, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer });
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
   if (!clock.manual) {
@@ -5027,6 +5029,7 @@ if (params.has("debug")) {
       clock.manual = true;
       cancelAnimationFrame(queued);
       pacing.stop();
+      endRest();
     },
     // `paint` false skips the drawing, for scripted runs.
     tick(ms = 1000 / 60, paint = true) {
