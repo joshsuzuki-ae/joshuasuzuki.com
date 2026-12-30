@@ -12,13 +12,13 @@ import { BALL } from "../grip.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
-import { createBody, settle, wait, launch, switchTo, drive, draw, sepOf } from "./stance/getoff.js";
+import { createBody, settle, wait, launch, switchTo, drive, draw, sepOf, OPEN } from "./stance/getoff.js";
 import { matchStart, createCarry, carryFrom, carryOn } from "./stance/handover.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
 const END = 1.3; // nobody is still getting off after this
 const IN = 0.35, OUT = 0.25; // settling into a stance and leaving it before the snap
-const REC = 7, RECS = 80; // t, x, y, vx, vy, face, strike
+const REC = 8, RECS = 80; // t, x, y, vx, vy, face, strike, room
 // The sway the game lays over set defenders (motion.js createBefore).
 const SWAY = { far: 0.12, pace: 1.7, comes: 0.5, goes: 0.3 };
 const ease = (t) => t * t * (3 - 2 * t);
@@ -184,10 +184,30 @@ export default function create() {
     return best;
   }
 
+  // How far ahead the nearest man in his way stands, a moment from now.
+  function roomOf(m, F, G, x, y) {
+    const p = m.it.p, c = Math.cos(G.h), n = Math.sin(G.h), k = G.k, items = F.items;
+    let room = OPEN;
+    for (let i = 0; i < items.length; i++) {
+      const o = items[i];
+      if (o.p.side === p.side) continue;
+      const dx = (o.x - x) / k, dy = (o.y - y) / k, f = dx * c + dy * n;
+      if (f < -0.2 || f > OPEN) continue;
+      const l = Math.abs(-dx * n + dy * c);
+      if (l > 1.1) continue;
+      const closing = Math.max(0, ((G.vx - (o.p.vx || 0)) * c + (G.vy - (o.p.vy || 0)) * n) / k);
+      const ahead = Math.max(0, f - Math.min(0.5, closing * 0.16));
+      // A man off to one side, or already alongside, leaves him room.
+      const aside = Math.max(smooth(0.45, 1.1, l), 1 - smooth(0, 0.4, f));
+      room = Math.min(room, ahead + (OPEN - ahead) * aside);
+    }
+    return room;
+  }
+
   function record(R, G) {
     if (R.n >= RECS || (R.n && t - R.path[(R.n - 1) * REC] < 0.015)) return;
     const o = R.n++ * REC, a = R.path;
-    a[o] = t; a[o + 1] = G.x; a[o + 2] = G.y; a[o + 3] = G.vx; a[o + 4] = G.vy; a[o + 5] = G.aim; a[o + 6] = G.strikeTo;
+    a[o] = t; a[o + 1] = G.x; a[o + 2] = G.y; a[o + 3] = G.vx; a[o + 4] = G.vy; a[o + 5] = G.aim; a[o + 6] = G.strikeTo; a[o + 7] = G.room;
   }
 
   // Plays the get-off again from the snap up to now, after a cut.
@@ -201,6 +221,7 @@ export default function create() {
     let ex = 0, ey = 0;
     if (have) { let j = 0; while (j < R.n - 1 && a[j * REC] < t) j++; ex = x - a[j * REC + 1]; ey = y - a[j * REC + 2]; }
     else if (tr) { let j = 0; while (j < tr.length - 1 && tr[j].t < t) j++; ex = x - tr[j].x; ey = y - tr[j].y; }
+    const room = have ? OPEN : roomOf(m, F, G, x, y);
     for (let u = h; u < t - 1e-4; u += h) {
       const k = u / t;
       let px, py, vx, vy, face;
@@ -209,9 +230,10 @@ export default function create() {
         const o = i * REC, b = o + REC, f = clamp((u - a[o]) / Math.max(1e-4, a[b] - a[o]), 0, 1);
         px = a[o + 1] + (a[b + 1] - a[o + 1]) * f + ex * k; py = a[o + 2] + (a[b + 2] - a[o + 2]) * f + ey * k;
         vx = a[o + 3] + (a[b + 3] - a[o + 3]) * f; vy = a[o + 4] + (a[b + 4] - a[o + 4]) * f;
-        face = a[o + 5] + wrap(a[b + 5] - a[o + 5]) * f; G.strikeTo = a[o + 6];
+        face = a[o + 5] + wrap(a[b + 5] - a[o + 5]) * f; G.strikeTo = a[o + 6]; G.room = a[o + 7] + (a[b + 7] - a[o + 7]) * f;
       } else {
         face = face0 + wrap(I.face - face0) * smooth(0, 0.6, k);
+        G.room = Math.min(OPEN, room + (1 - k) * 1.2);
         if (tr) {
           while (i < tr.length - 1 && tr[i + 1].t < u) i++;
           const A = tr[i], C = tr[Math.min(i + 1, tr.length - 1)], f = C.t > A.t ? clamp((u - A.t) / (C.t - A.t), 0, 1) : 0;
@@ -424,6 +446,7 @@ export default function create() {
     }
     x -= P.lagX; y -= P.lagY;
     G.strikeTo = strikeOf(m, F, G);
+    G.room = roomOf(m, F, G, x, y);
     G.lookTo = clamp(I.look, -1, 1); G.twistTo = clamp(I.chest, -0.6, 0.6) * 0.6;
     G.aim = I.face;
 
