@@ -104,7 +104,7 @@ test("after the opponent's drive the card tells both drives and where you take o
   assert.deepEqual(own.points, { n: 7, by: "us", tone: "good" });
   assert.deepEqual([theirs.side, theirs.title, theirs.plays, theirs.yards, theirs.time], ["them", "Touchdown", d.plays, d.yards, clockText(d.timeUsed)]);
   assert.deepEqual(theirs.points, { n: d.points, by: "them", tone: "bad" });
-  assert.match(theirs.detail, /Touchback|Kickoff return/);
+  assert.match(theirs.detail, /^From (their|your) \d+ · /);
   assert.deepEqual([m.next.label, m.next.main, m.next.spot, m.next.los], ["You take over", "1st & 10", spotText(r.series.los), r.series.los]);
   assert.equal(m.next.note, d.returnKick.touchback ? "Touchback" : "Kickoff return");
   assert.deepEqual([m.score.us, m.score.them], [r.series.us, r.series.them]);
@@ -156,7 +156,7 @@ test("a field goal and an extra point show the drive and what comes next", () =>
   assert.deepEqual([m.next.main, m.next.note], ["Kickoff", `${them} receives`]);
   assert.equal(m.score.words, "Down 7");
   m = model(kick(no), "fg");
-  assert.deepEqual([m.next.label, m.next.main, m.next.spot, m.next.los], [`${them} takes over`, "1st & 10", "OPP 37", 63]);
+  assert.deepEqual([m.next.label, m.next.main, m.next.spot, m.next.los], [`${them} takes over`, "1st & 10", "THEIR 37", 63]);
   assert.equal(model(kick(yes, { clock: 12 }), "fg").next.main, "Final");
   assert.equal(model(kick(yes, { quarter: 2, clock: 12 }), "fg").next.main, "Halftime");
 

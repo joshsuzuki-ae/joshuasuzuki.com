@@ -236,7 +236,8 @@ test("after the whistle every tool keeps the dock's words, order, action and key
       const alone = resultTools(labels);
       alone.forEach(({ tool }, i) => {
         const quarter = [info.spikeRunoff, info.kickRunoff].some((r) => r && r.hitsQuarter);
-        if (quarter) assert.equal(tool.id, want[i].id);
+        const giveaway = tool.id === "kneel" && want[i].sub === "Loses ball";
+        if (quarter || giveaway) assert.equal(tool.id, want[i].id);
         else assert.equal(said(tool), said(want[i]), labels[alone[i].at]);
       });
       if (info.nextRunoff) {

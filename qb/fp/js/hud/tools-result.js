@@ -3,6 +3,7 @@ import { show } from "./result-kit.js";
 import { cls } from "./presnap-kit.js";
 import { h, clear } from "../../../js/ui/dom.js";
 import { paintTool, toolClass, TOOLS_NAME } from "./tools-dock.js";
+import { kneelGivesAway } from "./tools-model.js";
 import { resultTools, nextRunoffText } from "./tools-result-model.js";
 
 const labelOf = (b) => (b.firstChild && b.firstChild.nodeType === 3 ? b.firstChild.textContent : "");
@@ -77,9 +78,10 @@ export function createTools({ actions, top, next, host }) {
     // gets a row of its own under the result.
     const list = v.tools || [];
     const raw = list.map((el) => el.outerHTML).join("");
-    // The game's labels don't tell a quarter's end from plain seconds.
+    // The game's labels don't tell a quarter's end from plain seconds, or a
+    // kneel that gives the ball away.
     const info = list.length ? read() : null;
-    const key = info ? `${raw}|${JSON.stringify([info.spikeRunoff, info.kickRunoff])}` : raw;
+    const key = info ? `${raw}|${JSON.stringify([info.spikeRunoff, info.kickRunoff, kneelGivesAway(info.series)])}` : raw;
     if (key !== toolsKey) {
       toolsKey = key;
       const phase = (v.s && v.s.phase) || "dead";
