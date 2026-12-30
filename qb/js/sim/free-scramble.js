@@ -69,6 +69,7 @@ export const FREE = {
   regainTurn: 0.1,
   regainClear: 0.3,
   regainFor: 2,
+  shed: 0.12, // seconds the drop's pace across his way out takes to die
   // Speeds, as shares of attrs.speed (8.0).
   pace: 0.93, // behind the line, ball up
   run: 1, // as a runner: tucked or across the line
@@ -233,6 +234,7 @@ export function startFree(state) {
       spent: 0, // seconds spent in breakouts from the drop
       rest: null, // where the drop would have brought him to rest
       path: null, // the drop going on without him meanwhile
+      shed: null, // the drop's pace still dying away after a breakout
     },
     trail: [{ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) }],
   };
@@ -509,6 +511,37 @@ function keepAlong(qb, ux, uy) {
   qb.vy = uy * along;
 }
 
+// The drop's pace that doesn't go his way dies off over a few ticks. It
+// rides on top of his own stride, which starts as promptly as ever.
+function takeShed(state) {
+  const d = state.free.body.shed;
+  const qb = state.qb;
+  if (!d || !d.on) return;
+  if (qb.vx === d.on.vx && qb.vy === d.on.vy) {
+    qb.vx = d.on.ox;
+    qb.vy = d.on.oy;
+  } else state.free.body.shed = null; // something else moved him
+}
+
+function giveShed(state, dt) {
+  const k = state.free.body;
+  const d = k.shed;
+  if (!d) return;
+  slow(d, d.rate, dt);
+  if (!d.vx && !d.vy) {
+    k.shed = null;
+    return;
+  }
+  const qb = state.qb;
+  const ox = qb.vx;
+  const oy = qb.vy;
+  capPace(d, ox, oy, legsOf(qb));
+  qb.vx = ox + d.vx;
+  qb.vy = oy + d.vy;
+  holdLine(state, dt);
+  d.on = { vx: qb.vx, vy: qb.vy, ox, oy };
+}
+
 // He breaks out of the drop toward `mv`. Returns where the drop would
 // have set him.
 export function freeBreak(state, mv, dt) {
@@ -528,6 +561,8 @@ export function freeBreak(state, mv, dt) {
     if (k.out && r && !k.named) k.spent += Math.max(0, k.clock - FREE.dwell);
   }
   const { ux, uy } = readInput(mv);
+  const vx = qb.vx;
+  const vy = qb.vy;
   keepAlong(qb, ux, uy);
   if (r) {
     const own = Math.max(0, r.vx * ux + r.vy * uy);
@@ -536,6 +571,10 @@ export function freeBreak(state, mv, dt) {
       qb.vy = uy * own;
     }
   }
+  const sx = vx - qb.vx;
+  const sy = vy - qb.vy;
+  const rate = hypot(sx, sy) / Math.max(dt, FREE.shed);
+  k.shed = rate > 0 ? { vx: sx, vy: sy, rate, on: null } : null;
   f.home.x = qb.x;
   f.home.y = qb.y;
   f.ride = null;
@@ -576,6 +615,7 @@ export function freeResume(state, mv, dt) {
   const g = k.path;
   k.out = false;
   k.path = null;
+  k.shed = null;
   f.abandoned = null;
   if (f.firstBroke === undefined) f.firstBroke = f.broke; // when he first broke out, kept for drawing replays
   f.broke = null;
@@ -810,7 +850,9 @@ export function freeMove(state, mv, dt) {
     f.ride = null;
   }
   press(f, mv, dt);
+  takeShed(state);
   stride(state, f, dt);
+  giveShed(state, dt);
 }
 
 function stride(state, f, dt) {
@@ -846,7 +888,14 @@ function stride(state, f, dt) {
 // One step of an assisted move (climb, escape, run) or of the lane he
 // takes when let go as a runner, on the same feet.
 export function freeAssist(state, mv, dt) {
-  const f = startFree(state);
+  startFree(state);
+  takeShed(state);
+  assist(state, mv, dt);
+  giveShed(state, dt);
+}
+
+function assist(state, mv, dt) {
+  const f = state.free;
   const k = f.body;
   const qb = state.qb;
   const legs = legsOf(qb);
@@ -876,6 +925,12 @@ export function freeAssist(state, mv, dt) {
 }
 
 export function freeBrake(state, dt) {
+  takeShed(state);
+  ease(state, dt);
+  giveShed(state, dt);
+}
+
+function ease(state, dt) {
   const f = state.free;
   const k = f.body;
   const qb = state.qb;
@@ -909,6 +964,7 @@ export function freeBrake(state, dt) {
 export function freePlant(state) {
   const f = state.free;
   f.body.tap = 0;
+  f.body.shed = null;
   f.body.fresh = false;
   f.body.gap = Math.max(f.body.gap, 1);
   f.body.built = 0;
@@ -1090,8 +1146,9 @@ export function freeTrack(state, mv, dt) {
   const qb = state.qb;
   // Only his own pace counts, not the drop's.
   const was = f.ride && f.ride.lag && f.ride.lag.was;
-  const vx = f.ride ? f.ride.vx + (was ? was.vx : 0) : k.coast ? 0 : qb.vx;
-  const vy = f.ride ? f.ride.vy + (was ? was.vy : 0) : k.coast ? 0 : qb.vy;
+  const on = k.shed && k.shed.on && k.shed.on.vx === qb.vx && k.shed.on.vy === qb.vy ? k.shed.on : null;
+  const vx = f.ride ? f.ride.vx + (was ? was.vx : 0) : k.coast ? 0 : on ? on.ox : qb.vx;
+  const vy = f.ride ? f.ride.vy + (was ? was.vy : 0) : k.coast ? 0 : on ? on.oy : qb.vy;
   const sp = hypot(vx, vy);
   f.own.vx = vx;
   f.own.vy = vy;
