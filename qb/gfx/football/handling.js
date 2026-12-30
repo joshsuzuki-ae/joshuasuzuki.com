@@ -1,7 +1,6 @@
 // The ball going into and out of hands: the snap's path, the catch that
 // carries its speed into the grip, and the turn between two attitudes.
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, swing, angleAbout, angleBetween, endToward, cross, flipped, blendPose } from "./flight.js";
-import { restHeight } from "./loose.js";
 
 const TAU = Math.PI * 2;
 
@@ -170,44 +169,6 @@ export function createAim() {
         a = mix(a, rel, f);
       }
       return mix(a, rel, tight ? smooth((k - 0.2) / 0.75) : smooth((k - 0.55) / 0.4));
-    },
-  };
-}
-
-// A ball stripped loose. It is knocked out of the hand, drops to the turf
-// just beyond where the man who recovers it comes down, hops once and is
-// gathered in. Laid out about his hand, so it never has far to come back.
-// from: where it was knocked loose. dir: level direction it goes.
-// at(t, hand, size, scale) -> { at, pose, share, landed }; `share` runs to
-// 1 as it is gathered back in. Call it in order of time.
-export const STRIP = 0.85;
-export function createStrip(from, dir, pose0, hand0, g = 10.73) {
-  const off = sub(from, hand0), drop = 0.4, hop = 0.26;
-  let lead = [from[0], from[1]], was = 0;
-  const across = unit(cross(dir, [0, 0, 1]), [1, 0, 0]);
-  return {
-    at(t, hand, size, scale = 1) {
-      const out = 0.45 * scale * (1 - Math.exp(-t / 0.1));
-      const spin = 13 * (t < drop ? t : drop + 0.15 * (1 - Math.exp(-(t - drop) * 5)));
-      const nose = turn(pose0.nose, across, spin), lace = turn(pose0.lace, across, spin);
-      const floor = restHeight(nose, size);
-      const carryOn = 1 - smooth(t / drop);
-      let z;
-      if (t < drop) {
-        const u = t / drop;
-        z = from[2] + (floor - from[2]) * u * u + 0.5 * g * drop * drop * u * (1 - u) * 0.9;
-      } else {
-        const u = clamp((t - drop) / hop);
-        z = floor + 0.5 * g * hop * hop * u * (1 - u);
-      }
-      const share = smooth((t - 0.45) / (STRIP - 0.45));
-      // Smoothed, so a jerking hand does not jerk the loose ball.
-      const goal = [hand[0] + off[0] * carryOn + dir[0] * out, hand[1] + off[1] * carryOn + dir[1] * out];
-      const f = 1 - Math.exp(-Math.max(0, t - was) * 18);
-      was = Math.max(was, t);
-      lead = [lead[0] + (goal[0] - lead[0]) * f, lead[1] + (goal[1] - lead[1]) * f];
-      const p = [lead[0], lead[1], z];
-      return { at: mix(p, hand, share), pose: { nose, lace }, share, landed: t >= drop };
     },
   };
 }

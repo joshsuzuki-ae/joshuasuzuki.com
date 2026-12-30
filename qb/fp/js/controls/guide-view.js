@@ -18,6 +18,8 @@ function svg(tag, attrs, ...kids) {
 const ICONS = {
   check: "M5.5 12.5l4.2 4.2 8.8-9.4",
   left: "M19 12H5.5M11 6.5L5.5 12l5.5 5.5",
+  up: "M12 19V5.5M6.5 11L12 5.5l5.5 5.5",
+  down: "M12 5v13.5M6.5 13l5.5 5.5 5.5-5.5",
   right: "M5 12h13.5M13 6.5l5.5 5.5-5.5 5.5",
   radio: "M5 13v-1a7 7 0 0 1 14 0v1M5 13h3v5H6.5A1.5 1.5 0 0 1 5 16.5zM19 13h-3v5h1.5a1.5 1.5 0 0 0 1.5-1.5zM17.5 18c0 1.5-1.5 2.5-4.5 2.5",
   eye: "M3 12s3.3-6 9-6 9 6 9 6-3.3 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
@@ -39,16 +41,18 @@ const ICONS = {
   close: "M7 7l10 10M17 7L7 17",
 };
 
+export const addIcons = (more) => Object.assign(ICONS, more);
 function icon(name) {
-  return svg("svg", { class: "fpg-ico", viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" }, svg("path", { d: ICONS[name] || ICONS.info, fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  return svg("svg", { class: "fpg-ico", viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" }, svg("path", { d: ICONS[name] || (/^[Mm][\d .-]/.test(name || "") ? name : ICONS.info), fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
 }
 
 const SCALE = [[-2, "danger"], [-1.5, "danger"], [-1, "danger"], [-0.5, "minus"], [0, "even"], [0.5, "plus"], [1, "dime"], [1.5, "dime"], [2, "dime"]];
 
-const cap = (k) => (k === "left" || k === "right" ? h("kbd", { class: "fpg-key", "aria-label": `${k} arrow` }, icon(k)) : h("kbd", { class: "fpg-key", text: k }));
+const cap = (k) => (k === "left" || k === "right" || k === "up" || k === "down" ? h("kbd", { class: "fpg-key", "aria-label": `${k} arrow` }, icon(k)) : h("kbd", { class: "fpg-key", text: k }));
 
 function inputEl(i) {
   if (!i) return null;
+  if (i.pad) return h("span", { class: "fpg-keys fpg-pad" }, [].concat(i.pad).map((b) => h("kbd", { class: "fpg-key fpg-padkey", "data-pad": String(b), text: String(b) })));
   if (i.keys) return h("span", { class: "fpg-keys" }, i.keys.map(cap));
   if (i.button) return h("span", { class: "fpg-btnref", text: i.button });
   return h("span", { class: "fpg-gesture" }, icon(i.gesture), h("span", { text: i.label }));
@@ -71,10 +75,11 @@ function labelOf(el) {
 export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   const body = h("div", { class: "fpg-body" });
   const skipKey = cap("Backspace");
+  const skipWord = h("span", { text: "Skip" });
   const skip = h(
     "button",
     { class: "fpg-skip", type: "button", "data-fp-ui": "", "data-audio-cue": "none", "aria-label": "Skip tutorial", "aria-keyshortcuts": "Backspace", onmousedown: (ev) => ev.preventDefault(), onclick: (ev) => { ev.currentTarget.blur(); onSkip(); } },
-    h("span", { text: "Skip" }),
+    skipWord,
     skipKey
   );
   const pips = h("span", { class: "fpg-pips", "aria-hidden": "true" });
@@ -150,6 +155,14 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
   };
 
   function targetOf(point) {
+    if (point && typeof point === "object") {
+      if (point.sel) return [...stage.querySelectorAll(point.sel)].find(shownEl) || null;
+      if (point.text) {
+        const want = point.text instanceof RegExp ? point.text : new RegExp(String(point.text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        return [...stage.querySelectorAll("button")].find((b) => !card.contains(b) && shownEl(b) && want.test(b.textContent)) || null;
+      }
+      return null;
+    }
     if (point === "primary" || point === "next") return primary();
     if (point === "breakdown") return q("[data-breakdown-btn]");
     if (point === "stick") return q(".fp-stick-base") || q(".fp-stick");
@@ -165,6 +178,9 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
     card.dataset.tone = c.tone || (c.grade ? c.grade.tone : "");
     card.classList.toggle("fpg-live", !!c.live);
     head.hidden = !isCard;
+    card.classList.toggle("fpg-tip", !!c.tip);
+    skipWord.textContent = c.tip ? "Got it" : "Skip";
+    skip.setAttribute("aria-label", c.tip ? "Dismiss tip" : "Skip tutorial");
     meter = null;
     meterAt = -1;
     clear(body);
@@ -190,7 +206,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
       } else body.append(h("div", { class: "fpg-lead" }, h("span", { class: "fpg-badge" }, icon(c.icon)), h("strong", { class: "fpg-title", text: c.title })));
       if (c.text) body.append(h("p", { class: "fpg-text", text: c.text }));
       if (c.rows) body.append(h("div", { class: `fpg-rows${c.rows.length > 1 ? " two" : ""}` }, c.rows.map((r) => h("div", { class: "fpg-row" }, inputEl(r.input), r.head ? h("b", { class: "fpg-name" }, r.icon ? icon(r.icon) : null, r.head) : null, h("span", { class: "fpg-what", text: r.text })))));
-      if (c.id === "look") {
+      if (c.id === "look" || c.meter) {
         meter = h("div", { class: "fpg-meter", "aria-hidden": "true" }, Array.from({ length: 8 }, () => h("i")));
         body.append(meter);
       }
@@ -323,10 +339,10 @@ export function createGuideView({ stage, onSkip, scale = () => 1 }) {
     const r = t && shownEl(t) && !t.disabled ? rectOf(t, all) : null;
     ring.hidden = !r;
     if (r) {
-      const k = `${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0},${point}`;
+      const k = `${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0},${typeof point === "object" ? point.sel || point.text : point}`;
       if (k !== ringAt) {
         ringAt = k;
-        ring.classList.toggle("round", point === "stick");
+        ring.classList.toggle("round", point === "stick" || !!point.round);
         ring.style.transform = `translate(${r.left.toFixed(1)}px, ${r.top.toFixed(1)}px)`;
         ring.style.width = `${(r.right - r.left).toFixed(1)}px`;
         ring.style.height = `${(r.bottom - r.top).toFixed(1)}px`;

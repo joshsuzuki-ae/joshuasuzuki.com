@@ -95,8 +95,10 @@ export const COLOR = /* glsl */ `
   mat3 toV = mat3(X, Y, Z);
   vec3 dPx = dFdx(P), dPy = dFdy(P);
   vec3 Nl = normalize(vec3(dot(vNormal, X), dot(vNormal, Y), dot(vNormal, Z)));
-  fbT = normalize(toV * T);
-  fbB = normalize(cross(normalize(vNormal), fbT));
+  vec3 Tv = toV * T;
+  fbT = dot(Tv, Tv) > 1e-12 ? normalize(Tv) : X;
+  vec3 Bv = cross(normalize(vNormal), fbT);
+  fbB = dot(Bv, Bv) > 1e-12 ? normalize(Bv) : Y;
   vec3 Bl = normalize(cross(Nl, T) + vec3(0.0, 1e-5, 0.0));
   // Footprint of a pixel on the skin, across and along.
   vec2 gx = vec2(dot(dPx, T), dot(dPx, Bl)), gy = vec2(dot(dPy, T), dot(dPy, Bl));

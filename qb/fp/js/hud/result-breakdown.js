@@ -1,15 +1,26 @@
 // The breakdown of a finished play, drawn from result-model.js.
 import { chip, stats, notes } from "./result-kit.js";
-import { h, clear } from "../../../js/ui/dom.js";
-import { icon } from "./kit.js";
+import { h, kbd, clear } from "../../../js/ui/dom.js";
+import { cue, icon } from "./kit.js";
 import { breakdownOf } from "./result-model.js";
 import { ownCard } from "./result-situation-card.js";
+import { pagesOf, pageFor } from "./breakdown-pages.js";
 export { chip } from "./result-kit.js";
 export { situationCard } from "./result-situation-card.js";
+export { pagesOf, pageFor } from "./breakdown-pages.js";
 
-const ICON = { decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", notes: "info" };
+const ICON = { decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", alert: "shield", notes: "info" };
 const man = (who) => h("b", { class: "rs-man", text: who });
 const worth = (r) => (r.worth ? h("span", { class: "rs-answer-worth hud-num", dataset: { tier: r.tier }, title: "What this throw grades", text: r.worth }) : null);
+const calls = (t) => (t ? h("div", { class: "rs-answer-calls", title: "The call before the snap" }, icon("shield"), h("span", { text: t })) : null);
+// A bullet is the usual throw; only the others need naming.
+const throwType = (t) => (t && t !== "Bullet" ? t : "");
+
+function figures(list) {
+  const el = stats(list);
+  if (el) list.forEach((x, i) => x.hint && el.children[i].setAttribute("title", x.hint));
+  return el;
+}
 
 function answer(a) {
   if (!a) return null;
@@ -17,13 +28,13 @@ function answer(a) {
     "div",
     { class: "rs-answer" },
     h("div", { class: "rs-answer-head" }, h("span", { class: "hud-label", text: a.title }), a.under ? h("span", { class: "rs-sub", text: a.under }) : null),
-    a.calls ? h("div", { class: "rs-answer-calls" }, icon("shield"), h("span", { text: a.calls })) : null,
+    calls(a.calls),
     a.rows.map((r, i) =>
       h(
         "div",
         { class: `rs-answer-row${r.hit ? " hit" : ""}` },
         man(r.who),
-        h("span", { class: "rs-answer-what" }, h("span", { text: r.route || "–" }), h("small", { text: [a.lead || (i ? "Second choice" : ""), r.type, r.hit ? "Your throw" : ""].filter(Boolean).join(" · ") })),
+        h("span", { class: "rs-answer-what" }, h("span", { text: r.route || "–" }), h("small", { text: [a.lead || (i ? "Second" : ""), throwType(r.type), r.hit ? "Your throw" : ""].filter(Boolean).join(" · ") })),
         r.at ? h("span", { class: "rs-answer-at hud-num", text: r.at }) : null,
         worth(r)
       )
@@ -63,14 +74,18 @@ function reads(sec, title) {
             { class: "rs-read-who" },
             man(r.who),
             h("span", { class: "rs-read-route", text: r.route }),
-            r.thrown ? h("span", { class: "rs-thrown", title: "Your throw" }, icon("arc"), h("span", { text: "Thrown" })) : null
+            r.thrown ? h("span", { class: "rs-thrown", title: "Your throw" }, icon("arc"), h("span", { class: "hud-sr", text: "Thrown" })) : null
           ),
           r.lead
-            ? h("span", { class: "rs-read-tags" }, r.tag ? chip(r.tag, r.tone) : null, worth(r), r.type ? h("small", { class: "rs-sub", text: r.type }) : null, r.at ? h("span", { class: "rs-answer-at hud-num", text: r.at }) : null)
+            ? h("span", { class: "rs-read-tags" }, r.tag ? chip(r.tag, r.tone) : null, worth(r), throwType(r.type) ? h("small", { class: "rs-sub", text: r.type }) : null, r.at ? h("span", { class: "rs-answer-at hud-num", text: r.at }) : null)
             : r.tag ? chip(r.tag, r.tone) : null
         ),
         r.open ? h("span", { class: `rs-open ${r.open.word}`, title: "How open he was at release" }, h("i", { vars: { "--fill": r.open.fill.toFixed(2) } }), h("span", { text: r.open.word })) : sec.hasOpen ? h("span", { class: "rs-open none" }) : null,
-        r.odds ? h("div", { class: "rs-odds hud-num", role: "img", "aria-label": r.odds.map((v, i) => `${sec.columns[i]} ${v}`).join(", ") }, r.odds.map((v) => h("span", { text: v }))) : sec.hasOdds ? h("div", { class: "rs-odds none" }) : null
+        r.odds
+          ? h("div", { class: "rs-odds hud-num", role: "img", "aria-label": r.odds.map((v, i) => `${sec.columns[i]} ${v}`).join(", ") }, r.odds.map((v) => h("span", { text: v })))
+          : sec.hasOdds
+            ? h("div", { class: "rs-odds none" }, h("span", { text: "Not in the answer key" }))
+            : null
       )
     )
   );
@@ -79,102 +94,114 @@ function reads(sec, title) {
 function body(sec, title) {
   switch (sec.id) {
     case "decision":
-      return [sec.why ? h("p", { class: "rs-why", text: sec.why }) : null, eyes(sec.eyes), stats(sec.stats), answer(sec.answer), notes(sec.notes), sec.basis ? h("p", { class: "rs-basis", text: sec.basis }) : null];
+      return [figures(sec.stats), sec.why ? h("p", { class: "rs-why", text: sec.why }) : null, eyes(sec.eyes), answer(sec.answer), notes(sec.notes), sec.basis ? h("p", { class: "rs-basis", text: sec.basis }) : null];
     case "reads":
-      return [reads(sec, title), notes(sec.notes)];
+      return [sec.under || sec.calls ? h("div", { class: "rs-reads-under" }, sec.under ? h("span", { class: "rs-sub", text: sec.under }) : null, calls(sec.calls)) : null, reads(sec, title), notes(sec.notes)];
     case "defense":
       return [
-        stats(sec.stats),
+        figures(sec.stats),
         sec.text ? h("p", { class: "rs-text", text: sec.text }) : null,
         sec.key ? h("p", { class: "rs-text rs-key" }, h("strong", { text: "Key" }), " ", sec.key) : null,
         notes(sec.notes),
       ];
     default:
-      return [stats(sec.stats), notes(sec.notes)];
+      return [figures(sec.stats), notes(sec.notes)];
   }
 }
 
-// The grade's place on the -2..+2 scale, a pip for each half point.
-function scale(g) {
-  if (g.value === null) return h("span", { class: "rs-sub", text: "Not graded" });
-  const at = Math.round(Math.max(-2, Math.min(2, g.value)) * 2);
-  const pips = [];
-  for (let i = -4; i <= 4; i++) {
-    const on = i === 0 || (at > 0 ? i > 0 && i <= at : i < 0 && i >= at);
-    pips.push(h("i", { class: on ? "on" : "" }));
-  }
-  return h("div", { class: "rs-scale", role: "img", "aria-label": `Decision grade ${g.text} on a scale from -2 to +2` }, h("span", { text: "-2" }), h("span", { class: "rs-pips" }, pips), h("span", { text: "+2" }));
-}
-
-export function breakdownHead(model, onClose) {
-  return [
-    h("div", { class: "rs-head-title" }, h("span", { class: "hud-label", text: "Breakdown" }), model.play ? h("strong", { text: model.play }) : null),
-    scale(model.grade),
-    h("button", { class: "hud-btn quiet sm icon rs-close", type: "button", "aria-label": "Close breakdown", title: "Close (B)", onclick: onClose }, icon("close")),
-  ];
-}
-
-const lines = (t) => (t ? Math.ceil(t.length / 52) : 0);
-
-// Roughly how tall a section draws, in lines, to deal them into two columns.
-function weight(sec) {
-  let n = 3 + (sec.stats && sec.stats.length ? 3 : 0) + lines(sec.why) + lines(sec.basis) + lines(sec.text);
-  for (const t of sec.notes || []) n += lines(t);
-  if (sec.answer) n += 2 + sec.answer.rows.length * 2 + (sec.answer.calls ? 1 : 0) + sec.answer.notes.reduce((a, t) => a + lines(t), 0);
-  if (sec.eyes) n += 1 + lines(sec.eyes.text);
-  if (sec.rows) n += 1 + sec.rows.length * 1.6;
-  if (sec.key) n += lines(sec.key);
-  return n;
-}
-
-// Which column each section goes in: the first two lead a column each and
-// the rest fill the shorter one.
-export function columnsOf(sections) {
-  const tall = [0, 0];
-  return sections.map((sec, i) => {
-    const c = i < 2 ? i : tall[1] < tall[0] ? 1 : 0;
-    tall[c] += weight(sec);
-    return c;
-  });
-}
-
-// The table of reads runs the panel's whole width, with what matters more
-// above it and the rest below.
-export function bandsOf(sections) {
-  const at = sections.findIndex((x) => x.id === "reads" && x.hasOdds);
-  if (at < 0) return [sections];
-  return [sections.slice(0, at), [sections[at]], sections.slice(at + 1)].filter((b) => b.length);
-}
-
-function section(sec, i) {
+function section(sec, carried = null) {
   const bad = (v) => !!v && /warn|bad/.test(v.tone);
-  const verdicts = bad(sec.timing) && !bad(sec.verdict) ? [sec.timing, sec.verdict] : [sec.verdict, sec.timing];
+  const call = sec.verdict || (carried && carried.verdict) || null;
+  const beat = sec.timing || null;
+  const verdicts = bad(beat) && !bad(call) ? [beat, call] : [call, beat];
+  const schedule = sec.schedule || (carried && carried.schedule);
+  const table = sec.id === "reads" && sec.hasOdds;
   const title = h(
     "header",
     {},
-    icon(ICON[sec.id]),
+    table ? null : icon(ICON[sec.id]),
     h("h3", { text: sec.title }),
     sec.name ? h("strong", { class: "rs-def", text: sec.name }) : null,
     sec.disguised ? chip("Disguised", "warn") : null,
-    sec.schedule ? chip(sec.schedule, "good") : null,
     ...verdicts.map((v) => (v ? chip(v.text, v.tone) : null)),
+    schedule ? chip(schedule, "good") : null,
     sec.hasOpen && !sec.hasOdds ? h("span", { class: "hud-label", text: "At release" }) : null
   );
+  const kids = body(sec, title).filter(Boolean);
   // The table's own heading row carries its title.
-  const table = sec.id === "reads" && sec.hasOdds;
-  return h("section", { class: `rs-sec rs-sec-${sec.id}`, "aria-label": sec.title, vars: { "--rs-i": i } }, table ? null : title, h("div", { class: "rs-sec-body" }, body(sec, title)));
+  return h("section", { class: `bd-sec bd-${sec.id}`, "aria-label": sec.title }, table ? null : title, kids.length ? h("div", { class: "bd-in" }, kids) : null);
+}
+
+function page(p, i, tabbed) {
+  const table = p.side.find((x) => x.id === "reads");
+  // The read's verdict leads the first column when the table was holding it.
+  const carried = table && (table.verdict || table.schedule) ? table : null;
+  const lead = p.lead.map((x, k) => section(x, k === 0 && x.id !== "alert" ? carried : null));
+  if (carried && (!p.lead.length || p.lead[0].id === "alert")) lead.unshift(section({ id: "decision", title: "Decision", verdict: carried.verdict, schedule: carried.schedule, stats: [], notes: [] }));
+  const side = p.side.map((x) => section(x === table ? { ...x, verdict: null, schedule: "" } : x));
+  const kind = table ? (table.hasOdds ? "table" : "list") : side.length ? "pair" : "solo";
+  return h(
+    "div",
+    {
+      class: `bd-page bd-${kind}${lead.length ? "" : " bare"}${i > 0 ? " off" : ""}`,
+      id: tabbed ? `bd-page-${p.id}` : null,
+      role: tabbed ? "tabpanel" : null,
+      "aria-labelledby": tabbed ? `bd-tab-${p.id}` : null,
+      dataset: { page: p.id },
+      inert: i > 0,
+    },
+    lead.length ? h("div", { class: "bd-lead" }, lead) : null,
+    side.length ? h("div", { class: "bd-side" }, side) : null
+  );
+}
+
+export function breakdownHead(model, onClose, onPage = null) {
+  const pages = pagesOf(model.sections);
+  const tabs =
+    pages.length > 1
+      ? h(
+          "div",
+          { class: "bd-tabs", role: "tablist", "aria-label": "Breakdown" },
+          pages.map((p, i) =>
+            h(
+              "button",
+              {
+                class: "bd-tab",
+                type: "button",
+                role: "tab",
+                id: `bd-tab-${p.id}`,
+                "aria-controls": `bd-page-${p.id}`,
+                "aria-selected": String(i === 0),
+                "aria-keyshortcuts": "E",
+                dataset: { tab: p.id },
+                onclick: (ev) => {
+                  // A clicked tab lets go, so Enter still moves the game on.
+                  if (ev.detail) ev.currentTarget.blur();
+                  if (onPage) onPage(i);
+                },
+              },
+              h("span", { text: p.label }),
+              p.name ? h("span", { class: "bd-tab-cov", text: p.name }) : null,
+              p.flag ? h("i", { class: `bd-flag ${p.flag}`, "aria-hidden": "true" }) : null
+            )
+          )
+        )
+      : h("span", { class: "hud-label bd-label", text: "Breakdown" });
+  return [
+    tabs,
+    pages.length > 1 ? h("span", { class: "bd-key", "aria-hidden": "true", title: "Switch tab (E)" }, kbd("E")) : null,
+    h("div", { class: "rs-head-title" }, model.grade.value === null ? h("span", { class: "rs-sub", text: "Not graded" }) : null, model.play ? h("strong", { text: model.play }) : null),
+    h("button", { class: "hud-btn quiet sm icon rs-close", type: "button", "aria-label": "Close breakdown", title: "Close (B)", onclick: onClose }, icon("close")),
+  ].filter(Boolean);
 }
 
 export function breakdownBody(model) {
-  const at = (sec) => section(sec, model.sections.indexOf(sec));
-  const bands = bandsOf(model.sections).map((band) => {
-    if (band.length === 1) return h("div", { class: "rs-band one" }, at(band[0]));
-    const cols = [h("div", { class: "rs-col" }), h("div", { class: "rs-col" })];
-    const where = columnsOf(band);
-    band.forEach((sec, i) => cols[where[i]].append(at(sec)));
-    return h("div", { class: "rs-band" }, cols);
-  });
-  return h("div", { class: "rs-body", dataset: { tier: model.grade.tier } }, bands);
+  const pages = pagesOf(model.sections);
+  return h(
+    "div",
+    { class: "rs-body bd", dataset: { tier: model.grade.tier } },
+    pages.map((p, i) => page(p, i, pages.length > 1))
+  );
 }
 
 // The side panel: the breakdown, or a drive's card alone.
@@ -183,13 +210,35 @@ export function createPanel(host) {
   const head = h("div", { class: "rs-head" });
   let card = null;
   let cardFor = null;
+  let at = 0;
+
+  const count = () => (card ? card.children.length : 0);
+
+  function turn(i) {
+    if (!card || i === at || i < 0 || i >= count()) return;
+    at = i;
+    cue("tab");
+    [...card.children].forEach((p, k) => {
+      p.classList.toggle("off", k !== i);
+      p.inert = k !== i;
+    });
+    const focused = head.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
+    head.querySelectorAll("[role=tab]").forEach((t, k) => {
+      t.setAttribute("aria-selected", String(k === i));
+      if (k === i && focused) t.focus();
+    });
+    scroll.scrollTop = 0;
+    // The game works out whether more lies below on a scroll.
+    scroll.dispatchEvent(new Event("scroll"));
+  }
 
   function breakdown(s, entry) {
     if (cardFor !== entry) {
       const model = breakdownOf(s, entry, { eyes: host.eyes(s) });
       cardFor = entry;
+      at = 0;
       card = breakdownBody(model);
-      clear(head).append(...breakdownHead(model, () => host.toggleBreakdown()));
+      clear(head).append(...breakdownHead(model, () => host.toggleBreakdown(), turn));
       panel.dataset.tier = model.grade.tier;
     }
     return card;
@@ -224,9 +273,18 @@ export function createPanel(host) {
 
   // True when the key was the panel's.
   function key(code, take) {
-    if ((code === "ArrowUp" || code === "ArrowDown" || code === "PageUp" || code === "PageDown") && !panel.hidden && panel.classList.contains("rs-panel")) {
-      const by = code.startsWith("Page") ? 320 : 90;
-      take(() => scroll.scrollBy({ top: code.endsWith("Up") ? -by : by }), true);
+    if (panel.hidden || !panel.classList.contains("rs-panel")) return false;
+    if (code === "ArrowUp" || code === "ArrowDown" || code === "PageUp" || code === "PageDown") {
+      const up = code.endsWith("Up");
+      take(() => {
+        const by = code.startsWith("Page") ? Math.max(90, scroll.clientHeight - 24) : 60;
+        scroll.scrollBy({ top: up ? -by : by });
+      }, true);
+      return true;
+    }
+    const to = pageFor(code, at, count());
+    if (to >= 0) {
+      take(() => turn(to));
       return true;
     }
     return false;
