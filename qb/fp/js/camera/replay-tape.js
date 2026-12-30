@@ -85,6 +85,22 @@ export function blur(a, sigma) {
   return out;
 }
 
+// Brings a baked path to rest on its last sample, where the tape stops and
+// the picture is held. `hz` is samples a second. Over the last `time`
+// seconds the path's own pace falls smoothly to nothing.
+export function rest(a, hz, time = 0.8) {
+  const n = a.length - 1;
+  const m = Math.min(Math.round(time * hz), Math.floor(n * 0.5));
+  if (m < 3) return a;
+  const out = Float64Array.from(a);
+  let x = n - m;
+  for (let j = 1; j <= m; j++) {
+    x += 1 - smooth((j - 0.5) / m);
+    out[n - m + j] = sampleAt(a, x);
+  }
+  return out;
+}
+
 // The largest value within R samples either side.
 export function widen(a, R) {
   const n = a.length;
