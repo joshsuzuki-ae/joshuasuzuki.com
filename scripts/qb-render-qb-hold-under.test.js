@@ -133,7 +133,7 @@ test("the ball is carried up into the real hold without vanishing or jumping", (
   for (const q of run) {
     assert.ok(q.ball && q.ball.stage === `hold:${c.id}`, `held at ${q.t}`);
     assert.ok(dist(q.ball.at, q.info.ball) < 0.01);
-    if (q.o && q.o.w < 0.5) assert.ok(q.v[1] > -1.1 && q.v[1] < -0.5, `in view at ${q.t}: ${q.v}`);
+    if (q.o && q.o.w < 0.5) assert.ok(q.v[1] > -1.1 && q.v[1] < (q.o.w > 0 ? 0 : -0.5), `in view at ${q.t}: ${q.v}`);
     if (q.o) trunkHidden(q);
   }
   assert.ok(jump(run) < 0.1, `jumped ${jump(run)}`);
@@ -222,10 +222,12 @@ test("a paused frame holds still, slow motion moves smoothly and a throw takes o
   const w = camera().run(0.5), id = w.s.reads[0].id;
   w.run(0.75, () => ({ windup: { id, lob: false } }));
   assert.ok(!w.last.o, "a windup is the real body's");
-  const e = camera().run(0.55);
+  const e = camera(["2026-12-31", "johnson"]).run(0.1);
   assert.ok(M.engine.command(e.s, { type: "throw", id: e.s.reads[0].id, throwType: "bullet" }));
-  e.run(1.2);
-  assert.ok(e.s.throwInfo && e.frames.filter((q) => q.t > e.s.throwInfo.t + 0.2).every((q) => !q.o));
+  e.run(1.0);
+  assert.ok(e.s.throwInfo);
+  assert.ok(e.frames.filter((q) => q.t > e.s.throwInfo.t + 0.12).every((q) => !q.o), "gone by the release");
+  for (const q of held(e)) if (q.o && q.t < e.s.throwInfo.t && q.o.w < 0.5) assert.ok(q.v[1] > -1.1, `kept in view at ${q.t}`);
 });
 
 test("staged snaps, replays, other views and shotgun snaps are untouched", () => {
@@ -244,6 +246,7 @@ test("staged snaps, replays, other views and shotgun snaps are untouched", () =>
   assert.ok(late.frames.every((q) => !q.o));
   const fresh = M.under.createUnderHands({ builds, theme, core: c.core });
   assert.ok(!fresh.step(f, d, { ...lens, z: 12 }));
+  assert.ok(fresh.step(f, d, lens));
   assert.ok(camera(GUN).run(0.1).frames.every((q) => !q.o));
   assert.equal(M.under.createUnderHands({ builds, theme, opts: { layers: false } }), null);
 });

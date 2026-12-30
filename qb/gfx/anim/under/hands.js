@@ -213,7 +213,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const end = () => { spent = s.offense; if (real) handed = { man: T.man, real }; T = null; return null; };
     if (!real && (!hidden || !holding)) return end();
     if (real && (real.sk !== T.R.sk || Math.abs(real.frame.k - T.k) > 1e-3 || !real.intent.eyes)) return end();
-    if (real && !(real.grip.on > 0.5) && (holding || T.back < 0)) return end();
+    if (real && !(real.grip.on > 0.3) && (holding || T.back < 0)) return end();
     if (real && !holding && T.back < 0 && s.ball.state !== "air") return end();
     if (T.out && d.dt <= 0 && el === T.el && !!real === (T.back >= 0)) return T.out(d);
     const dt = T.el < 0 ? 0 : Math.max(0, d.dt || 0);
@@ -274,11 +274,19 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const ready = el > TAKE.hit + 0.04 && (!F || el >= F.home - 0.06);
       // A hold still on its way up from under the picture is met up in it.
       if (T.coming && (G[1] > A[1] - 0.02 || T.back > 0.55 || (G[1] > -1.3 && T.climb < 1.2))) T.coming = false;
-      if (T.hurried) {
-        const left = !holding && s.ball.T > 0 ? Math.max(0.03, releaseLag(s.ball) - (el - s.ball.releaseT)) : TAKE.hurry;
-        const r = !holding ? ((1 - T.u) * dt) / Math.max(dt, left + dt) : dt / TAKE.hurry;
-        T.u = Math.min(1, T.u + r); T.g = Math.min(1, T.g + Math.max(r, dt / TAKE.hurry));
-        T.guard = Math.max(0, T.guard - (!holding ? 1 : dt / 0.12));
+      if (T.hurried && !holding) {
+        // Done before the ball leaves his hand.
+        const b = s.ball, from = Number.isFinite(b.releaseT) ? b.releaseT : s.throwInfo ? s.throwInfo.t : el;
+        const left = b.state === "air" && b.T > 0 ? releaseLag(b) - (el - from) - 0.02 : 0;
+        const k = left <= dt ? 1 : dt / left;
+        T.u += (1 - T.u) * k; T.g += (1 - T.g) * k; T.guard *= 1 - k;
+        if (k >= 1) T.u = T.g = 1;
+      } else if (T.hurried) {
+        // A throw called early waits up here for the real hands to rise.
+        const wait = T.coming && !!(f.windup || s.throwQueue);
+        T.g = Math.min(1, T.g + dt / TAKE.hurry);
+        T.u = Math.min(1, T.u + (dt / TAKE.hurry) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
+        if (!wait) T.guard = Math.max(0, T.guard - dt / 0.12);
       } else if (ready) {
         // Hands settle into the new grip once it is near enough to read.
         if (G[1] > -1.8 || T.back > 0.15) T.g = Math.min(1, T.g + dt / TAKE.over);
@@ -295,15 +303,15 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       w = ease(T.u);
       const g = ease(T.g);
       const h = mixHold(T.f, from, goal, w, g, roll, size, g, spin);
-      if (!T.hurried || lift > 0) {
+      if (holding || lift > 0) {
         const z = lerp(A[2], G[2], w), x = lerp(A[0], G[0], w), y = lerp(A[1], G[1] + lift, w);
         h.c = add(add(mul(cf, z), mul(cr, x * z * tv)), mul(cu, y * z * tv));
       }
       const off = smooth(0, 0.08, lift * w), done = Math.min(w, g);
       const free = Math.max(1 - smooth(0.6, 1, done), off);
       pose(T.f, T.R, h, X, V.floor, { src: real, keep: smooth(0.3, 1, g), exact: smooth(0.7, 1, done) * (1 - off), free, size });
-      const grip = T.grip;
-      grip.on = el < TAKE.hit ? smooth(TAKE.hit - 0.04, TAKE.hit + 0.03, el) : holding ? 1 : real.grip.on;
+      const grip = Object.assign(T.grip, real.grip);
+      grip.on = el < TAKE.hit ? smooth(TAKE.hit - 0.04, TAKE.hit + 0.03, el) : holding ? Math.max(real.grip.on, 1 - g) : real.grip.on;
       Object.assign(man, real, { pose: T.R.pose, fk: T.R.fk, grip, intent: g < 0.5 ? T.intent : real.intent });
     }
     man.frame = frame; man.size = T.size;
