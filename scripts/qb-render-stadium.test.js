@@ -89,6 +89,18 @@ test("geometry is sound and within budget", () => {
   }
 });
 
+test("every other backdrop stays within budget", () => {
+  const seen = new Set(built.map((b) => b.v.shape));
+  for (const key of teams.TEAM_KEYS) {
+    const v = venues.venueOf({ homeKey: key });
+    if (seen.has(v.shape)) continue;
+    seen.add(v.shape);
+    const far = venues.buildVenue(v).S.far.done();
+    assert.ok(far.idx.length / 3 < 40000, `${key}: scenery`);
+    assert.ok(far.pos.every(Number.isFinite), `${key}: a corner of the scenery is not a number`);
+  }
+});
+
 test("cameras keep their room", () => {
   for (const { key, G, S } of built) {
     const P = G.shell.pos;
