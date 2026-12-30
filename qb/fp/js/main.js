@@ -3743,6 +3743,15 @@ const menus = tv.createMenus({
   result: () => (isSituation() ? showSituationSummary() : showPostgame()),
   quit: quitGame,
   settle: settleNow,
+  count: () => settlePostPlay(app.postPlay),
+  clearPanels() {
+    closeDrawer();
+    closeMenu();
+    playCard.expand(false);
+    playCard.hold(false);
+    syncPlayCard();
+    refreshAll();
+  },
   elapsed: () => sitLiveElapsed(app.state),
   sound: () => audio.enabled,
   setSound,

@@ -142,10 +142,16 @@ export function createMenus(host) {
     if (!adopted) {
       adopted = true;
       adopt(host.settings);
-      registerSetting({ id: "guide", group: "Game", order: 90, type: "action", label: "Tutorial", hint: "Walk through the basics again on your next snap.", button: "Replay", when: () => !!guideOf(window) && !(held() && !live()), run: () => guide() });
+      registerSetting({ id: "guide", group: "Game", order: 90, type: "action", label: "Tutorial", hint: (c) => guideHint(c.inGame), button: "Start", when: () => !!guideOf(window) && !(held() && !live()), run: () => guide() });
       // (The start menu has a place of its own for these.)
       registerSetting({ id: "credits", group: "Game", order: 95, type: "action", label: "Credits", hint: "Who made the assets this game is built with.", button: "View", when: () => !shell.has("home"), run: () => api.open("credits") });
     }
+  }
+  function guideHint(inGame) {
+    const g = guideOf(window);
+    const status = g && (g.status || (window.fpControls && window.fpControls.guide && window.fpControls.guide.status));
+    const what = status === "new" ? "Walk through the basics" : status === "active" ? "Start the walk through the basics over" : "Walk through the basics again";
+    return inGame ? `${what} on your next snap.` : `${what} in today's five.`;
   }
   const exposed = exposeMenus(window, { guide: registerGuide, open: (what, arg) => api.open(what, arg) });
   watchGuide(window);
@@ -264,7 +270,10 @@ export function createMenus(host) {
       return false;
     };
     if (live()) {
-      if (begin()) host.close();
+      if (begin()) {
+        if (host.clearPanels) host.clearPanels();
+        host.close();
+      }
       return;
     }
     const st = state();
@@ -438,6 +447,8 @@ export function createMenus(host) {
     menu() {
       ready();
       coming = null;
+      // A play that is over counts before the menu sums the game up.
+      if (host.count && app.game && app.game.mode === "daily") host.count();
       const g = held();
       if (g) return shell.show(pause(g), { kind: "pause", dress: dress(matchup(app.theme, g.weather)) });
       return shell.show(home(), { kind: "home", dress: dress(today()) });
