@@ -1613,7 +1613,7 @@ test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card se
   assert.match(css, /\.fp-choice button kbd \{/, "scramble choice keys have high-contrast kbd styling");
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
-  assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
+  assert.match(mainSrc, /hudTl\.hidden = !hudTl\.firstChild;/, "scorebug unhides once snap HUD renders");
   assert.match(mainSrc, /clear: clearOf/, "overhead badges clamp cleanly below the compact top strip");
   assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", "tags.js"), "utf8"), /layout\.measure\(\)/, "and keep clear of the HUD's pieces");
   assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty && \(clock\.manual \|\| playersReady\(\)\)\)/, "static menu preview paints once instead of spinning WebGL");
