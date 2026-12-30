@@ -1851,17 +1851,19 @@ const SKY_DOWNFIELD = 10; // yards past the line
 const onHalfYard = (v) => Math.round(v * 2) / 2;
 function steerEyesFromSky(s) {
   const at = { x: ((app.mouse.nx + 1) / 2) * stage.clientWidth, y: ((app.mouse.ny + 1) / 2) * stage.clientHeight };
+  // (On the frame after a switch from the helmet, the picture is still his.)
+  const lens = stillCam.lens(picture);
   if (s.phase === "presnap" && !app.huddle) {
-    const men = mikeCandidates(s).map((d) => ({ id: d.id, ...picture.screen(d.x, d.y, 1.1) }));
+    const men = mikeCandidates(s).map((d) => ({ id: d.id, ...lens.screen(d.x, d.y, 1.1) }));
     const d = nearestMark(men, at.x, at.y, SKY_AIM_PX);
     app.aimMikeId = d && d.id !== s.mikeId ? d.id : null;
     return;
   }
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue) return;
-  const chip = nearestMark(app.visibleTargets, at.x, at.y, SKY_AIM_PX);
+  const chip = nearestMark(stillCam.marks(app.visibleTargets, picture, lens, tagFrame.players), at.x, at.y, SKY_AIM_PX);
   app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: chip ? chip.id : null });
   if (chip) return command(s, { type: "look", id: chip.id });
-  const spot = picture.ground(at.x, at.y);
+  const spot = lens.ground(at.x, at.y);
   if (!spot) return;
   const x = onHalfYard(clamp(spot.x, 0, FIELD_WIDTH));
   const y = onHalfYard(spot.y < s.los ? s.los + SKY_DOWNFIELD : Math.min(spot.y, s.los + 45));
@@ -4270,6 +4272,7 @@ function syncYardage(yd) {
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false, gainMark = null } = {}) {
+  stillCam.forget();
   const ser = !app.postPlay && !incompletionTailActive(s) && isSituation() && app.game && app.game.sitGame && !carryOn.holds(s) ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;

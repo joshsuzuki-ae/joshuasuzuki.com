@@ -339,7 +339,7 @@ const KNOWN = {
     says: {
       full: "You feel your steps, and a jolt when you're hit.",
       reduced: "The same motion at a little under half strength.",
-      off: "Turns this motion off for the steadiest view.",
+      off: "Turns this motion off.",
     },
     draw: (v) => {
       const k = { full: 1, reduced: 0.45 }[v] || 0;

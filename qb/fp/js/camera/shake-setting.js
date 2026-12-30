@@ -20,7 +20,7 @@ export function createShakeSetting({ calm = null, asked = null, changed = () => 
     default: calm && calm.matches ? "off" : "full",
     follows: true,
     hint: "How much the helmet view moves with you.",
-    about: "Full adds the weight of your steps and a jolt when you're hit. Reduced keeps less than half of it. Off gives the steadiest view.",
+    about: "Full adds the weight of your steps and a jolt when you're hit. Reduced keeps less than half of it. Off turns this motion off.",
     override: () => over,
     set: () => { over = null; },
     onChange: () => changed(),

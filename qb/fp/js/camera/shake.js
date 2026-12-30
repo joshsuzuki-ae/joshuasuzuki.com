@@ -67,6 +67,7 @@ export function createShake(make = createModel) {
     on: 0, // 0..1, how far in
     gain: 0,
     room: 0, // 0 aim limits .. 1 free limits
+    pace: 1, // the pace its strength goes by
     was: "",
     wasSim: "",
     seen: 0,
@@ -149,6 +150,7 @@ function begin(h, s, view) {
   h.i.since = 0;
   h.i.turn = h.i.tip = h.i.push = h.i.pushRight = h.i.effort = 0;
   h.ax = h.ay = 0;
+  h.pace = 1;
   h.simT = s.phase === "presnap" ? 0 : s.t || 0;
   h.vx = s.qb.vx || 0;
   h.vy = s.qb.vy || 0;
@@ -315,7 +317,11 @@ export function stepShake(h, view, s, ctx, dt, cut) {
   const aim = i.canThrow || phase === "line";
   const room = !aim ? 1 : i.canThrow ? 0.5 * smooth((i.effort - 0.5) / 0.5) : 0;
   h.room = room > h.room ? (aim ? h.room + (room - h.room) * ease(real, 10) : room) : Math.max(room, h.room - real / FADE);
-  const slow = 1 - (1 - SLOW_GAIN) * clamp((1 - scale) / 0.8, 0, 1);
+  // Slow motion ends at once with the live phase. Strength comes back from
+  // it as fast as it does when slow motion ends within that phase.
+  h.pace = s.phase === "live" || h.pace === 1 ? scale : h.pace + (1 - h.pace) * ease(real, 16);
+  if (s.phase !== "live" && h.pace > 0.995) h.pace = 1;
+  const slow = 1 - (1 - SLOW_GAIN) * clamp((1 - h.pace) / 0.8, 0, 1);
   const g = h.gain * smooth(h.on) * slow;
   for (const c of CHANNELS) {
     const most = SHAKE_LIMITS.aim[c] + (SHAKE_LIMITS.free[c] - SHAKE_LIMITS.aim[c]) * h.room;

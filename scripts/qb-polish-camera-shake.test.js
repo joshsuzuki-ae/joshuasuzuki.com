@@ -92,6 +92,32 @@ test("reduced is smaller, slow motion slows it, and switching eases", () => {
   assert.equal(e.live, false);
 });
 
+test("strength eases back when the live phase ends in slow motion", () => {
+  const go = (pace, end) => {
+    const s = fake(), w = view(), ctx = { shake: "full", pace }, h = createShake(wild(0.01));
+    stepShake(h, w, s, ctx, DT, true);
+    stepShake(h, w, s, ctx, DT, false);
+    s.phase = end;
+    const rows = [];
+    for (let k = 0; k < 40; k++) { stepShake(h, w, s, ctx, DT, false); rows.push(h.out.pitch); }
+    assert.equal(h.i.scale, 1, "the model's clock runs at full speed at once");
+    return { rows, h, s, w, ctx };
+  };
+  for (const end of ["air", "dead"]) {
+    assert.ok(go(1, end).rows.every((p) => p === 0.01), "normal play is untouched");
+    const { rows, h, s, w, ctx } = go(0.2, end);
+    assert.ok(rows[0] > 0.005 && rows[0] < 0.007, `${rows[0]}`);
+    for (let k = 1; k < rows.length; k++) assert.ok(rows[k] >= rows[k - 1]);
+    assert.equal(rows.at(-1), 0.01);
+    s.phase = "live";
+    stepShake(h, w, s, ctx, DT, false);
+    s.phase = end;
+    stepShake(h, w, s, ctx, DT, true);
+    stepShake(h, w, s, ctx, DT, false);
+    assert.equal(h.out.pitch, 0.01, "a cut starts afresh");
+  }
+});
+
 test("speed and acceleration come from how he actually moves", () => {
   const s = fake(), w = view(), ctx = { shake: "full" };
   let seen;
