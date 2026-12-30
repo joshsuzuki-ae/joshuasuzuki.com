@@ -281,9 +281,10 @@ body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-f
   box-shadow: 0 2px 0 -1px var(--rd);
 }
 
-/* Cut off at 15: the note takes the place of what went unheard. */
-body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut .radio-text .rw:not(.said),
-body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut .hud-cg.lost {
+/* Cut off at 15: the note takes the place of what went unheard. A replay,
+   and a call cut before its first word, keep their words ("whole"). */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut:not(.whole) .radio-text .rw:not(.said),
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut:not(.whole) .hud-cg.lost {
   display: none;
 }
 

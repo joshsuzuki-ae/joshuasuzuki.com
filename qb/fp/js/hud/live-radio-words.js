@@ -56,6 +56,13 @@ function leadOf(g) {
   return g.words[0].kind === "personnel" ? "Personnel" : "";
 }
 
+// Whether a cut at 15 takes the unheard words out of the compact caption.
+// A replay holds only what may be heard again, so it keeps every word, and
+// so does a call cut before its first word: no caption is left without any.
+export function dropsUnheard(groups, heard, replay = false) {
+  return !replay && groups.some((g) => heard > g.words[0].i);
+}
+
 // Who is speaking, in a word, for the compact caption.
 export function radioTag(who, relay) {
   if (relay) return "Huddle";

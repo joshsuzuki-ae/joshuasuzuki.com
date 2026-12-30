@@ -222,3 +222,253 @@ test("the caption's styles move only transform, opacity and translate", () => {
   assert.ok(!/getBoundingClientRect|offset|getComputedStyle/.test(/function catchCut\(\) \{([\s\S]*?)\n {2}\}/.exec(js)[1]));
   assert.ok(!/getBoundingClientRect|offset|getComputedStyle/.test(frame));
 });
+
+// Just enough of a page to run the caption itself.
+class FakeNode {
+  constructor(cls = "") {
+    this.kids = [];
+    this.parent = null;
+    this.cls = new Set(cls.split(" ").filter(Boolean));
+    this.text = "";
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.hidden = false;
+    const c = this.cls;
+    this.classList = {
+      contains: (k) => c.has(k),
+      add: (k) => c.add(k),
+      remove: (...ks) => ks.forEach((k) => c.delete(k)),
+      toggle: (k, on) => (on ? c.add(k) : c.delete(k)),
+    };
+  }
+  set className(v) {
+    this.cls.clear();
+    for (const k of v.split(" ").filter(Boolean)) this.cls.add(k);
+  }
+  set textContent(v) {
+    this.text = v;
+  }
+  get textContent() {
+    return this.text;
+  }
+  get firstChild() {
+    return this.kids[0] || null;
+  }
+  get children() {
+    return this.kids;
+  }
+  setAttribute(k, v) {
+    if (k === "class") this.className = v;
+  }
+  append(...ns) {
+    for (const n of ns) {
+      if (n.parent) n.parent.removeChild(n);
+      n.parent = this;
+      this.kids.push(n);
+    }
+  }
+  prepend(n) {
+    n.parent = this;
+    this.kids.unshift(n);
+  }
+  replaceChildren(...ns) {
+    this.kids = [];
+    this.append(...ns);
+  }
+  removeChild(n) {
+    this.kids.splice(this.kids.indexOf(n), 1);
+    n.parent = null;
+  }
+  all(k) {
+    return this.kids.flatMap((n) => [...(n.cls.has(k) ? [n] : []), ...n.all(k)]);
+  }
+  querySelector(sel) {
+    return this.all(sel.slice(1))[0] || null;
+  }
+}
+
+const CALL = [["personnel", "11"], ["formation", "Gun Split Right"], ["protection", "60 Ram"], ["concept", "Curl-Flat"], ["tag", "X Curl"], ["tag", "H Flat"], ["kill", "Kill Dragon"], ["count", "On one"]].map(([kind, text]) => ({ kind, text }));
+const HURRY = { kind: "hurry", start: 25, huddle: false, holdAt: 0, lineAt: 25, jog: 0 };
+
+// The caption on one screen, driven as tickRadio() in snap-flow.js drives it.
+async function captionOn(L, len = 500) {
+  const { C } = await mods();
+  const { createRadio } = await load("qb/fp/js/hud/live-radio.js");
+  globalThis.Node = FakeNode;
+  globalThis.document = { createElement: () => new FakeNode(), createElementNS: () => new FakeNode(), querySelector: () => ({ namespaceURI: "svg" }) };
+  const radio = new FakeNode("radio");
+  const src = new FakeNode("radio-src");
+  const radioMeta = new FakeNode();
+  const radioText = new FakeNode("radio-text");
+  src.append(radioMeta);
+  radio.append(src, radioText);
+  radio.hidden = true;
+  const placed = new Map();
+  const layout = { w: L.W, h: L.H, rects: new Map() };
+  const measure = sizer(len, L.z);
+  const app = { flow: null, radioShown: null };
+  let talk = null;
+  const arrange = () => talk.placeRadio();
+  const placer = {
+    layout, placed, arrange, appear: arrange,
+    scale: () => L.z, edge: () => L.edge, fixed: () => L.obs, topOf: () => L.top,
+    size: (el, cap) => measure(el.dataset.form, cap, parseFloat(el.style.minWidth) || 0),
+    put: (name, el, x, y, w, h) => (placed.set(name, rect(name, x, y, w, h)), placed.get(name)),
+  };
+  talk = createRadio(placer, { els: { radio, radioText, radioMeta }, clock: { now: () => 0, later: () => 1, cancel() {} }, snapped: () => false, calm: () => true, board: L.seen ? () => L.seen : null, app });
+  const state = { playClock: 25 };
+  let reported = -1;
+  let cutSent = false;
+  const show = () => {
+    const f = app.flow;
+    app.radioShown = "call";
+    reported = -1;
+    cutSent = false;
+    talk.caption(f.script.lines, f.lineReplay ? "Replay" : f.replaying ? "Replay · clock held" : "Coordinator", false);
+  };
+  return {
+    state, app, talk, radio,
+    start(plan = HURRY) {
+      app.flow = C.createFlow(plan, C.callScript(C.callTokens(CALL)), {});
+      show();
+    },
+    again(call) {
+      if (call) app.flow.script = C.callScript(C.callTokens(call, { headsetCut: true }));
+      assert.ok(C.replayCall(app.flow));
+      show();
+    },
+    tick(dt = 0.05) {
+      const f = app.flow;
+      C.advanceFlow(f, state, dt);
+      const n = C.wordsSaid(f);
+      if (n !== reported) {
+        reported = n;
+        talk.said(n);
+        if (f.cut && !cutSent) {
+          cutSent = true;
+          talk.cut();
+        }
+      }
+      talk.keepClear();
+    },
+    run() {
+      for (let i = 0; i < 600 && app.flow.stage === "call"; i++) this.tick();
+      assert.notEqual(app.flow.stage, "call");
+    },
+    // The words the stylesheet leaves in view.
+    seen() {
+      const drops = radio.dataset.form !== "full" && radio.cls.has("cut") && !radio.cls.has("whole");
+      return radioText.all("hud-cg").filter((g) => !(drops && g.cls.has("lost"))).flatMap((g) => g.all("rw")).filter((w) => !drops || w.cls.has("said")).map((w) => w.text);
+    },
+    lit: () => radioText.all("rw").filter((w) => w.cls.has("said")).length,
+    notes: () => radioText.all("hud-radio-cut").length,
+  };
+}
+
+function screens() {
+  const open = desk(1440, 900);
+  open.obs.push(rect("drawer", 384, 658, 672, 156));
+  const crowded = desk(1280, 720);
+  crowded.obs.push(rect("audibles", 400, 200, 560, 430));
+  return [[desk(1440, 900), 500], [open, 500], [open, 1500], [crowded, 1200], [phone(390, 844), 500], [phone(844, 390), 500], [{ ...phone(844, 390), seen: { rect: rect("board", 379, 90, 100, 34), heads: 150 } }, 900]];
+}
+const wordsOf = (W, lines) => W.callGroups(lines).flatMap((g) => g.words.map((w) => w.text));
+
+test("a replay of a call cut at 15 shows all its words in every form", async () => {
+  const { W } = await mods();
+  const forms = new Set();
+  for (const [L, len] of screens()) {
+    const c = await captionOn(L, len);
+    c.start();
+    forms.add(c.radio.dataset.form);
+    for (let i = 0; i < 40; i++) c.tick();
+    c.state.playClock = 15;
+    c.tick();
+    const heard = wordsOf(W, c.app.flow.script.lines);
+    assert.ok(c.app.flow.cut && heard.length > 1 && heard.length < CALL.length);
+    if (c.radio.dataset.form !== "full") assert.deepEqual(c.seen(), heard, "the cut itself drops what went unheard");
+    assert.equal(c.notes(), 1);
+
+    c.again();
+    assert.deepEqual(c.seen(), heard, "from the replay's first frame");
+    c.tick();
+    assert.deepEqual(c.seen(), heard);
+    for (let i = 0; i < 15; i++) c.tick();
+    assert.deepEqual(c.seen(), heard);
+    assert.equal(c.lit(), 1, "and they light up as spoken");
+    assert.ok(!c.radio.cls.has("done"));
+    c.run();
+    assert.deepEqual(c.seen(), heard);
+    assert.equal(c.lit(), heard.length);
+    assert.equal(c.notes(), 1);
+
+    // After a kill or an audible the new call may run longer than what was heard.
+    const next = [...CALL, { kind: "formation", text: "Back Strong" }, { kind: "motion", text: "H Orbit" }, { kind: "concept", text: "Mesh" }];
+    c.again(next);
+    const all = wordsOf(W, c.app.flow.script.lines);
+    assert.ok(all.length > heard.length);
+    c.tick();
+    assert.deepEqual(c.seen(), all);
+    c.run();
+    assert.deepEqual(c.seen(), all);
+    assert.equal(c.lit(), all.length, "every word of the new call is lit at the end");
+  }
+  for (const f of Object.keys(FORMS)) assert.ok(forms.has(f), f);
+});
+
+test("a replay in the huddle of a cut call keeps its words too", async () => {
+  const { W } = await mods();
+  const c = await captionOn(phone(390, 844));
+  c.start({ ...HURRY, huddle: true, holdAt: null });
+  for (let i = 0; i < 40; i++) c.tick();
+  c.state.playClock = 15;
+  c.tick();
+  assert.equal(c.app.flow.stage, "relay");
+  c.again();
+  assert.ok(c.app.flow.replaying);
+  c.tick();
+  assert.deepEqual(c.seen(), wordsOf(W, c.app.flow.script.lines));
+  c.run();
+  assert.equal(c.seen().length, c.app.flow.cutAt);
+  // A replay of a call that was never cut stays plain.
+  c.state.playClock = 25;
+  c.start();
+  c.run();
+  c.again();
+  c.tick();
+  assert.ok(!c.radio.cls.has("cut") && c.notes() === 0);
+  assert.equal(c.seen().length, CALL.length);
+});
+
+test("a cut before any word is heard leaves no empty caption", async () => {
+  const { W } = await mods();
+  const groups = W.callGroups(CALL);
+  assert.equal(W.dropsUnheard(groups, 0), false);
+  assert.equal(W.dropsUnheard(groups, 1), true);
+  assert.equal(W.dropsUnheard(groups, 3, true), false);
+  for (const [L, len] of screens()) {
+    const c = await captionOn(L, len);
+    c.state.playClock = 14;
+    c.start();
+    c.tick();
+    assert.equal(c.app.flow.cutAt, 0);
+    assert.ok(c.radio.cls.has("cut"));
+    assert.equal(c.notes(), 1);
+    assert.deepEqual(c.seen(), wordsOf(W, CALL));
+    assert.equal(c.lit(), 0);
+    // The next caption starts clean.
+    c.state.playClock = 25;
+    c.start();
+    assert.ok(!c.radio.cls.has("cut") && !c.radio.cls.has("whole") && c.notes() === 0);
+  }
+  // A cut reported with no flow behind it.
+  const c = await captionOn(phone(844, 390));
+  c.talk.caption(CALL, "Coordinator", false);
+  c.talk.cut();
+  assert.equal(c.seen().length, CALL.length);
+  c.talk.caption(CALL, "Replay", false);
+  c.talk.cut();
+  assert.equal(c.seen().length, CALL.length);
+  const css = fs.readFileSync(path.join(ROOT, "qb/fp/hud-live-radio.css"), "utf8");
+  for (const [sel] of css.matchAll(/[^{}]*(?:\.lost|\.rw:not\(\.said\))[^{]*(?=\{)/g)) assert.equal(sel.match(/\.cut/g).length, (sel.match(/\.cut:not\(\.whole\)/g) || []).length);
+});

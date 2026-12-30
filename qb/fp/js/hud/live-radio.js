@@ -1,7 +1,7 @@
 // The radio caption.
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
-import { callGroups, radioSource, radioTag, balancedWidth } from "./live-radio-words.js";
+import { callGroups, dropsUnheard, radioSource, radioTag, balancedWidth } from "./live-radio-words.js";
 import { radioShape, radioSpot, mayHold, panelOf, boardJumped } from "./radio-spot.js";
 
 const CUT = "Radio off at 15";
@@ -15,7 +15,7 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
   function balance(cap) {
     radioText.style.maxWidth = "";
     radio.style.width = "";
-    if (groups.length < 3) return;
+    if (radioText.children.length < 3) return;
     const z = scale();
     const cs = getComputedStyle(radio);
     const frame = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 2;
@@ -158,10 +158,8 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
   // frame, and the toast stays quiet for a caption that is up.
   function catchCut() {
     if (app.flow !== hearing || app.radioShown !== "call" || radio.hidden) hearing = null;
-    else if (hearing.cut) {
-      said(hearing.cutAt);
-      cut();
-    } else if (hearing.stage !== "call") hearing = null;
+    else if (hearing.cut) cut();
+    else if (hearing.stage !== "call") hearing = null;
   }
 
   const src = radio.querySelector(".radio-src");
@@ -177,6 +175,9 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
   let words = [];
   let groups = [];
   let saidN = -1;
+  let total = 0; // lines in the caption
+  let replay = false; // the caption is the call heard again
+  let source = null; // the flow whose call is up
   let settleT = null;
   const finished = () => {
     radio.classList.add("done");
@@ -191,6 +192,7 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
     srcTag.textContent = radioTag(who, relay);
     srcNote.textContent = s.note;
     words = [];
+    total = (lines || []).length;
     groups = callGroups(lines).map((g) => {
       const el = h(
         "span",
@@ -207,13 +209,17 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
           })
         )
       );
-      return { el, from: g.words[0].i, to: g.words[g.words.length - 1].i };
+      return { el, words: g.words, from: g.words[0].i, to: g.words[g.words.length - 1].i };
     });
     clear(radioText).append(...groups.map((g) => g.el));
     clock.cancel(settleT);
-    radio.classList.remove("cut", "done", "hud-away");
+    radio.classList.remove("cut", "whole", "done", "hud-away");
     radio.classList.toggle("relay", !!relay);
     radio.hidden = false;
+    const flow = (!relay && app && app.flow) || null;
+    source = flow && flow.script && flow.script.lines === lines ? flow : null;
+    // Kept here: the flow forgets it was a replay as soon as it ends.
+    replay = !relay && (radioTag(who, relay) === "Replay" || !!(source && (source.lineReplay || source.replaying)));
     saidN = -1;
     said(0);
     placed.delete("radio");
@@ -221,8 +227,9 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
     held = home = seen = null;
     fresh = true;
     watchUntil = 0;
-    const flow = !relay && app && app.flow;
-    hearing = flow && flow.script && flow.script.lines === lines && flow.plan && !flow.plan.noCut && !flow.lineReplay && !flow.replaying ? flow : null;
+    hearing = source && !replay && source.plan && !source.plan.noCut ? source : null;
+    // A replay of a cut call says so from its first frame and holds its size.
+    if (replay && source && source.cut) markCut(true);
     unveil();
     appear();
     // The camera cuts to this snap on the next frame: wait for it there.
@@ -233,6 +240,9 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
   }
 
   function said(n) {
+    // When a replay ends the flow reports where the first call was cut,
+    // which says nothing of the call heard after a kill or an audible.
+    if (replay && source && source.cut && source.stage !== "call") n = total;
     if (n === saidN) return;
     saidN = n;
     for (const w of words) {
@@ -246,18 +256,27 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
     if (words.length && n > words[words.length - 1].i) settleT = clock.later(finished, 500);
   }
 
+  function markCut(whole) {
+    radio.classList.add("cut");
+    radio.classList.toggle("whole", whole);
+    srcNote.textContent = CUT;
+    // The compact caption says so where the unheard words were.
+    for (const g of groups) g.el.classList.toggle("lost", !whole && saidN <= g.from);
+    radioText.append(cutNote);
+  }
+
   function cut() {
     hearing = null;
     if (radio.classList.contains("cut")) return;
-    clock.cancel(settleT);
-    radio.classList.add("cut");
-    srcNote.textContent = CUT;
-    finished();
-    // The compact caption says so where the unheard words were.
-    for (const g of groups) {
-      g.el.classList.toggle("lost", saidN <= g.from);
+    // The flow reports an old cut on every replay. Nothing cuts a replay:
+    // its words stay and light up as they are spoken.
+    if (replay) markCut(true);
+    else {
+      if (source && source.cut && source.cutAt >= 0) said(source.cutAt);
+      clock.cancel(settleT);
+      finished();
+      markCut(!dropsUnheard(groups, saidN));
     }
-    radioText.append(cutNote);
     const was = held;
     forget();
     held = home = null;
