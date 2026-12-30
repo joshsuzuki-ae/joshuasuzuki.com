@@ -185,38 +185,177 @@ body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-break {
   font-weight: 800;
 }
 
-@media (max-width: 760px) {
-  body.fp .fp-stage > .radio.hud-radio[data-radio] {
-    padding: 9px 12px 10px;
-  }
-
-  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
-    gap: 8px 12px;
-    font-size: 17px;
-  }
-
-  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag {
-    font-size: 15px;
-  }
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-wait] {
+  opacity: 0;
 }
 
-@media (max-height: 520px) {
-  body.fp .fp-stage > .radio.hud-radio[data-radio] {
-    padding: 7px 12px 8px;
-  }
+body.fp .fp-stage .hud-radio :is(.hud-radio-tag, .hud-radio-cut, .hud-cg-pre) {
+  display: none;
+}
 
-  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-src {
-    margin-bottom: 6px;
-  }
+/* ------------------------------------------------------------ compact
+   One run of words as they are spoken: over an open panel ("strip") and on
+   phones ("compact", and "tight" where room is short). */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) {
+  --rf: 17px;
+  --rl: 22px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 14px 7px 12px;
+  border-radius: var(--hud-r);
+  box-shadow: inset 3px 0 0 var(--rd), var(--hud-shadow);
+}
 
-  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
-    gap: 6px 12px;
-    font-size: 16px;
-  }
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .radio-src {
+  flex: none;
+  gap: 6px;
+  height: var(--rl);
+  margin: 0;
+  white-space: nowrap;
+}
 
-  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag {
-    font-size: 15px;
-  }
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) :is(.hud-radio-note, .hud-wave) {
+  display: none;
+}
+
+/* Still read out by screen readers. */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) [data-radio-meta] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .hud-radio-tag {
+  display: block;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .radio-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px 14px;
+  font-size: var(--rf);
+  line-height: var(--rl);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .hud-cg {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .hud-cg-label {
+  display: none;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .hud-cg-pre {
+  display: block;
+  flex: none;
+  color: var(--hud-text-2);
+  font: 700 12px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .hud-cg-kill.on .hud-cg-pre {
+  color: var(--cg);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) :is(.hud-cg-words, .hud-cg-tags .hud-cg-words) {
+  gap: 2px 0.35em;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .radio-text .rw {
+  white-space: nowrap;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .radio-text .rw-tag {
+  padding: 0 5px;
+  font-size: calc(var(--rf) - 1px);
+  line-height: var(--rl);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]) .radio-text .rw.now:not(.rw-tag) {
+  box-shadow: 0 2px 0 -1px var(--rd);
+}
+
+/* Cut off at 15: the note takes the place of what went unheard. A replay,
+   and a call cut before its first word, keep their words ("whole"). */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut:not(.whole) .radio-text .rw:not(.said),
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut:not(.whole) .hud-cg.lost {
+  display: none;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="strip"], [data-form="dense"], [data-form="compact"], [data-form="tight"]).cut .hud-radio-cut {
+  display: block;
+  color: var(--hud-bad);
+  font: 800 14px / var(--rl) var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Over a panel the strip spans it, with a rule after who is speaking. */
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="strip"] .radio-src {
+  padding-right: 10px;
+  border-right: 1px solid var(--hud-line-2);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="dense"] {
+  --rf: 16px;
+  --rl: 20px;
+  gap: 9px;
+  padding: 6px 12px 6px 12px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="dense"] .radio-text {
+  gap: 2px 12px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="dense"] .hud-radio-tag {
+  display: none;
+}
+
+/* On phones who is speaking runs on with the words. */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="compact"], [data-form="tight"]) {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="compact"], [data-form="tight"]) .radio-text {
+  display: contents;
+  font-size: var(--rf);
+  line-height: var(--rl);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="compact"] {
+  --rf: 16px;
+  --rl: 20px;
+  gap: 2px 11px;
+  padding: 5px 10px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="tight"] {
+  --rf: 14px;
+  --rl: 18px;
+  gap: 1px 9px;
+  padding: 4px 9px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="tight"] .radio-text .rw-tag {
+  padding: 0 4px;
+}
+
+/* The icon says who speaks; the huddle keeps its name. */
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="compact"], [data-form="tight"]):not(.relay) .hud-radio-tag,
+body.fp .fp-stage > .radio.hud-radio[data-radio][data-form="tight"] .hud-radio-tag {
+  display: none;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio]:is([data-form="compact"], [data-form="tight"]) .radio-src {
+  margin-right: -3px;
 }
 
 @media (prefers-reduced-motion: reduce) {
