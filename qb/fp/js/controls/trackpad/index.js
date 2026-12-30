@@ -15,6 +15,7 @@ export const AWAY_HINT = "Press T to throw the ball away.";
 
 const FIELDS = "input, select, textarea, [contenteditable='true'], [data-controls-block], [role='slider'], [role='listbox']";
 const BRAKES = /^(Tab|Space|Enter|ArrowLeft|ArrowRight|Escape|KeyV|Digit[1-6])$/;
+const THROWS = /^Key[XZYHFC]$/; // in play only
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // Whether T would throw the ball away now, or keep the press until it can.
@@ -216,10 +217,7 @@ export function create(host, env = globalThis) {
     },
     key(ev, code) {
       if (code === "KeyT" && host.live(app.state) && host.canPass(app.state) && !ev.fpSynthetic) learn();
-      else if (BRAKES.test(code) && (owed || g.axis === "x")) {
-        // Before the snap the arrows look too; in play they move his feet.
-        if (!/^Arrow/.test(code) || !host.live(app.state)) stop();
-      }
+      else if ((owed || g.axis === "x") && (BRAKES.test(code) || (THROWS.test(code) && host.live(app.state)))) stop();
       return undefined;
     },
     rightClick(ev) {
