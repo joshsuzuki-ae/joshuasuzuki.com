@@ -4,6 +4,15 @@ const num = (v) => { const r = +(+v).toFixed(5); return Number.isInteger(r) ? r.
 const FOUR = [0, 1, 2, 3];
 const tintOf = (c) => { const m = Math.max(...c, 1e-3); return c.map((v) => v / m); };
 
+// The shortcuts below copy parts of weather's shaders. Each is used only
+// while that shader still reads as it did when copied.
+const body = (glsl, sig) => {
+  const i = (glsl || "").indexOf(sig);
+  return i < 0 ? "" : glsl.slice(i, glsl.indexOf("\n}", i) + 2).replace(/\s+/g, " ");
+};
+const GUST_WAS = "float wxGustAt(vec2 p){ float s = dot(p, uWxAir.xy), c = dot(p, vec2(-uWxAir.y, uWxAir.x)), t = uWxGust.x * (4.0 + uWxAir.w); return clamp(0.5 + 0.3 * sin((s - t) * 0.11 + sin(c * 0.07) * 1.5) + 0.2 * sin((s - t * 1.3) * 0.29 + c * 0.13), 0.0, 1.0); }";
+const MIRROR_WAS = "vec3 wxReflect(vec3 p, vec3 R, float rough){ vec3 env = mix(uWxMirrorLo.rgb, uWxMirrorHi.rgb, smoothstep(0.05, 0.4, R.z)); float wide = mix(0.05, 0.3, rough); vec2 a = normalize(R.xy + 1e-5); for (int i = 0; i < 4; i++) { vec3 D = normalize(uWxBankAt[i].xyz - p); vec2 b = normalize(D.xy + 1e-5); float side = a.x * b.y - a.y * b.x, up = R.z - D.z; float f = step(0.0, dot(a, b)) * exp(-(side * side) / (wide * wide) - up * up / (0.04 + 0.5 * rough)); env += uWxBankCol[i].rgb / max(max(uWxBankCol[i].r, max(uWxBankCol[i].g, uWxBankCol[i].b)), 1e-3) * (f * uWxBankCol[i].w); } return env; }";
+
 // The main wave of wxGustAt, as strong overall as both of its waves. It
 // stays in step with the gusts that bend the blades.
 const GUST = /* glsl */ `
@@ -56,7 +65,7 @@ float tRainStreak(int i, vec2 p, vec2 a, float z, float kw, float ku){
   float side = (a.x * D.y - a.y * D.x) * inversesqrt(h2), up = z - D.z * inversesqrt(h2 + D.z * D.z);
   return step(0.0, dot(a, D.xy)) * exp(-(side * side * kw + up * up * ku)) * uWxBankCol[i].w;
 }`;
-  const body = /* glsl */ `vec3 env = mix(uWxMirrorLo.rgb, uWxMirrorHi.rgb, smoothstep(0.05, 0.4, R.z));
+  const code = /* glsl */ `vec3 env = mix(uWxMirrorLo.rgb, uWxMirrorHi.rgb, smoothstep(0.05, 0.4, R.z));
   vec2 a = R.xy * inversesqrt(max(dot(R.xy, R.xy), 1e-10));
   // The lamps over each end zone, drawn out down the length of the field.
   float ew = mix(0.18, 0.1, pool), eu = R.z - 0.42;
@@ -69,14 +78,23 @@ float tRainStreak(int i, vec2 p, vec2 a, float z, float kw, float ku){
   if (max(sc.z, sc.w) > max(sc.x, sc.y)) bi = bj;
   ${streak("bi")}${more}
   env += tRainTint(0) * gl;`;
-  return { pars, body };
+  return { pars, body: code };
 }
+
+// Weather's own wxReflect, with the same lamps over each end zone.
+const sharedMirror = (glints) => ({
+  pars: "",
+  body: "vec3 env = wxReflect(vec3(p, 0.0), R, mix(0.5, 0.25, pool));" + (glints ? `
+  vec2 ea = normalize(R.xy + 1e-5);
+  float ew = mix(0.18, 0.1, pool), eu = R.z - 0.42;
+  env += wxBankCol(0) / max(max(wxBankCol(0).r, max(wxBankCol(0).g, wxBankCol(0).b)), 1e-3) * (0.4 * exp(-(ea.x * ea.x) / (ew * ew) - eu * eu * 4.0));` : ""),
+});
 
 // C: { wx, light, wet, snow, relit, rig, floods, cloud, soft, wind, night }.
 export function wetTurf(W, C) {
   const { wx, night } = C;
   // Gusts show only above 3 yd/s, and faintly in the winds rain comes with.
-  if (W.cover && W.cover.includes("wxGustAt(gp)")) W.cover = GUST;
+  if (W.cover && W.cover.includes("wxGustAt(gp)") && body(wx.glsl, "float wxGustAt(") === GUST_WAS) W.cover = GUST;
   W.site = /* glsl */ `
   {
     vec3 lo = tN(textureGrad(tMacro, ROT * p * (MT * 0.6) + 0.11, dx * (MT * 0.6), dy * (MT * 0.6)).rgb);
@@ -100,7 +118,8 @@ export function wetTurf(W, C) {
   g.divot = saturate(g.divot * 1.3);`;
   W.over = "alb *= mix(vec3(1.0), mix(vec3(0.6, 0.74, 0.68), vec3(0.88), painted), wxWet);";
   const banks = wx.banks || [];
-  const M = banks.some((b) => b.glint > 0) ? nightMirror(banks) : { pars: "", body: "vec3 env = wxReflect(vec3(p, 0.0), R, mix(0.5, 0.25, pool));" };
+  const glints = banks.some((b) => b.glint > 0);
+  const M = glints && body(wx.glsl, "vec3 wxReflect(") === MIRROR_WAS ? nightMirror(banks) : sharedMirror(glints);
   W.pars = /* glsl */ `${M.pars}
 vec3 tMirror(vec2 p, vec3 V, vec2 jit, float wet, float pool, float grain, float sheen, float ao){
   vec3 N = vec3(jit, 1.0);

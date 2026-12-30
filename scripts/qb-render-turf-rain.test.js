@@ -52,7 +52,7 @@ for (const time of ["day", "dusk", "night"]) {
     assert.match(W.fetch, /g\.wear/);
     assert.match(W.over, /alb \*= /);
     assert.match(W.after, /lit \+= tMirror\(/);
-    assert.match(W.cover, /uWxAir\.w > 3\.0/);
+    assert.match(W.cover, /uWxAir\.w > 3\.0|wxGustAt\(gp\)/);
     assert.match(W.cover, /sheen \+= /);
     assert.match(W.bladeH, /wxGustAt\(root\)/);
     assert.match(W.bladeLit, /vAmb \+= /);
@@ -78,9 +78,28 @@ test("by day the ground mirrors the sky through wxReflect", async () => {
   }
 });
 
-test("at night one bank at a time is mirrored", async () => {
+// The shortcuts step aside when weather rewrites what they copy.
+const copied = (W) => W.pars.includes("tRainStreak(");
+const known = async () => copied(await wet("night"));
+
+test("rewritten weather shaders are followed", async () => {
+  const { createWeatherInputs } = await load("gfx/weather/inputs.js");
+  const { turfWeather } = await load("gfx/weather/turf.js");
+  const wx = createWeatherInputs({ id: "night-rain", kind: "rain", time: "night", active: true, relit: true, wet: 1, overcast: 1, night: 1, flood: 1, banks: CORNERS });
+  const glsl = wx.glsl.replace(/(float wxGustAt\(vec2 p\)\s*\{)/, "$1\n  p += 0.0;").replace(/(vec3 wxReflect\([^)]*\)\s*\{)/, "$1\n  R.z += 0.0;");
+  assert.notEqual(glsl, wx.glsl);
+  const W = turfWeather({ ...wx, glsl });
+  await sound(W);
+  assert.match(W.cover, /wxGustAt\(gp\)/);
+  assert.match(W.pars, /wxReflect\(vec3\(p, 0\.0\), R,/);
+  assert.match(W.pars, /wxBankCol\(0\)/);
+  assert.equal(streaks(W.pars), 0);
+});
+
+test("at night one bank at a time is mirrored", async (t) => {
   const { bankPartners } = await load("gfx/turf/rain.js");
   assert.deepEqual(bankPartners(CORNERS), [-1, -1, -1, -1]);
+  if (!(await known())) return t.skip("weather rewrote wxReflect");
   for (const light of [undefined, { version: 2, rig: { floodlit: true, overcast: 1 } }]) {
     const W = await wet("night", CORNERS, light);
     await sound(W);
@@ -94,9 +113,10 @@ test("at night one bank at a time is mirrored", async () => {
   }
 });
 
-test("banks hung side by side are mirrored together", async () => {
+test("banks hung side by side are mirrored together", async (t) => {
   const { bankPartners } = await load("gfx/turf/rain.js");
   assert.deepEqual(bankPartners(PAIRED), [2, -1, 0, -1]);
+  if (!(await known())) return t.skip("weather rewrote wxReflect");
   const W = await wet("night", PAIRED);
   await sound(W);
   assert.equal(streaks(W.pars), 2);
@@ -106,8 +126,10 @@ test("banks hung side by side are mirrored together", async () => {
 test("odd sets of banks still build", async () => {
   const few = await wet("night", [bank(40), bank(200, { color: [2, 1.5, 1] })]);
   await sound(few);
-  assert.match(few.pars, /1e6/);
-  assert.match(few.pars, /tRainTint\(bi\)/);
+  if (await known()) {
+    assert.match(few.pars, /1e6/);
+    assert.match(few.pars, /tRainTint\(bi\)/);
+  }
   const dark = await wet("night", CORNERS.map((b) => ({ ...b, glint: 0 })));
   assert.match(dark.pars, /wxReflect\(/);
 });
