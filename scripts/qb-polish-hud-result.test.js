@@ -331,15 +331,15 @@ test("a longer caption holds longer", async () => {
 
 test("a Situation's buttons read as a name over its detail", async () => {
   const { M } = await setup();
-  assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · -13s", tone: "" });
-  assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "-2s", tone: "" });
+  assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · −13s", tone: "" });
+  assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "−2s", tone: "" });
   assert.deepEqual(M.toolOf("Timeout (2)"), { group: "clock", name: "Timeout", detail: "2 left", tone: "" });
   assert.deepEqual(M.toolOf("Tempo: Hurry"), { group: "clock", name: "Tempo", detail: "Hurry-up", tone: "" });
-  assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock expires", tone: "bad" });
+  assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock runs out", tone: "bad" });
   assert.equal(M.toolOf("40-yd FG · 2MW").detail, "To 2:00 warning");
   assert.equal(M.toolOf("Kneel · ices it").tone, "good");
-  assert.deepEqual(M.toolOf("Kick PAT · up 3"), { group: "", name: "Kick PAT", detail: "Up 3", tone: "" });
-  assert.equal(M.toolOf("Onside kick (7.5%)").detail, "7.5%");
+  assert.deepEqual(M.toolOf("Kick PAT · up 3"), { group: "", name: "Kick extra point", detail: "Up 3", tone: "" });
+  assert.equal(M.toolOf("Onside kick (7.5%)").detail, "7.5% chance");
   assert.deepEqual(M.toolOf("Continue"), { group: "", name: "Continue", detail: "", tone: "" });
 });
 
