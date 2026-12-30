@@ -22,7 +22,7 @@ const NIGHT_RAIN = {
   env: 1.25, exposure: 0.9, fill: 0.45, rim: 1.6,
   skyAvg: [0.12, 0.135, 0.17], probeFill: [0.12, 0.135, 0.165],
   // Wet turf mirrors the lit air low down and draws the banks out into streaks.
-  glint: 1.5,
+  glint: 1.1,
   inputs: { mirror: { low: [0.095, 0.106, 0.135], high: [0.12, 0.132, 0.165] }, glow: { lamp: 3.5 } },
   skyLook: {
     pic: "storm", lift: 0.22, bias: -0.15, contrast: 1.9, cloud: 0.95, relief: 1.4,
@@ -35,10 +35,10 @@ const NIGHT_RAIN = {
     cloudCol: [0.022, 0.026, 0.036], ground: [0.02, 0.025, 0.02], scud: 0.5,
   },
   haze: 0.003, hazeCol: [0.026, 0.032, 0.046], hazeGlow: 0.06,
-  air: { start: 22, most: 0.65, beams: 1.6, height: 0, glow: RAIN_AIR, from: 20, full: 55, reach: [100, 140], low: 0.38, high: 32, top: [60, 120], toward: 0.9, patch: 0.3, down: 0.12, aloft: 0.72, veil: 0.3 },
+  air: { start: 22, most: 0.65, beams: 1.6, height: 0, glow: RAIN_AIR, from: 20, full: 65, reach: [100, 140], low: 0.38, high: 32, top: [60, 120], toward: 0.9, down: 0.1, aloft: 0.72, veil: 0.3 },
   stands: RAIN_STANDS, crowd: 1, roof: 0.14,
-  lamp: 1.5, glow: 1.2, led: 0.8, glass: 1.5, house: 1.6,
-  flare: { core: 1, halo: 2.2, streak: 0.45, beam: 1.25 },
+  lamp: 1.5, glow: 1.4, led: 0.8, glass: 1.5, house: 1.6,
+  flare: { core: 0.85, halo: 1.75, streak: 0.38, beam: 1.25 },
   drops: { col: [1.15, 1.22, 1.36], alpha: 0.62, veil: [0.32, 0.35, 0.42, 0.24] },
   sheen: 1.4, lines: 1.25,
   vis: { tint: [0.002, 0.003, 0.007], amt: 0.68 },
@@ -46,14 +46,14 @@ const NIGHT_RAIN = {
   grade: { contrast: 0.46, vib: 0.18, sat: 1.06, green: 0.3, olive: 0, teal: 0.1, shadow: [-0.012, 0, 0.02], high: [0.008, 0.006, 0.002], lift: 0.002 },
   venues: {
     // The ring roof already glows.
-    halo: { air: { glow: by(RAIN_AIR, 0.85) }, stands: by(RAIN_STANDS, 0.92), flare: { halo: 1.9, beam: 1.1 }, led: 0.74 },
+    halo: { air: { glow: by(RAIN_AIR, 0.85) }, stands: by(RAIN_STANDS, 0.92), flare: { halo: 1.55, beam: 1.1 }, led: 0.74 },
     // Dark stands under deep roofs, and sea air.
-    span: { air: { glow: by(RAIN_AIR, 1, TEAL) }, stands: by(RAIN_STANDS, 1.12, TEAL), flare: { halo: 2, beam: 1.05 }, skyLook: { over: by(RAIN_OVER, 1, TEAL), glow: by(RAIN_GLOW, 1.1, TEAL) } },
+    span: { air: { glow: by(RAIN_AIR, 1, TEAL) }, stands: by(RAIN_STANDS, 1.12, TEAL), flare: { halo: 1.6, beam: 1.05 }, skyLook: { over: by(RAIN_OVER, 1, TEAL), glow: by(RAIN_GLOW, 1.1, TEAL) } },
     mast: { flare: { beam: 1.05 }, air: { glow: by(RAIN_AIR, 1, [1.03, 1, 0.97]) } },
     // Open to the river and the town beyond.
     open: { hazeCol: [0.022, 0.027, 0.04], skyLook: { city: [0.03, 0.022, 0.016], glow: by(RAIN_GLOW, 1.1) }, stands: by(RAIN_STANDS, 1.08) },
     // Colder air, and peaks that stand off the cloud.
-    DEN: { hazeCol: [0.05, 0.058, 0.08], air: { glow: by(RAIN_AIR, 0.92, COOL) }, skyLook: { city: [0.012, 0.012, 0.016], glow: by(RAIN_GLOW, 0.85, COOL), clear: 0.2 }, stands: by(RAIN_STANDS, 1.02) },
+    DEN: { air: { glow: by(RAIN_AIR, 0.92, COOL), far: [0.016, 0.019, 0.026] }, skyLook: { city: [0.012, 0.012, 0.016], glow: by(RAIN_GLOW, 0.85, COOL), clear: 0.2 }, stands: by(RAIN_STANDS, 1.02) },
     // Warmer light on old stone.
     heritage: { air: { glow: by(RAIN_AIR, 1.05, WARM) }, stands: by(RAIN_STANDS, 1.1, WARM), skyLook: { over: by(RAIN_OVER, 1.05, WARM), glow: by(RAIN_GLOW, 1.1, WARM) } },
   },
@@ -82,21 +82,21 @@ const NIGHT_SNOW = {
   haze: 0.0024, hazeCol: [0.055, 0.062, 0.084], hazeGlow: 0.05,
   air: { start: 26, most: 0.5, beams: 1, height: 0, glow: SNOW_AIR, from: 24, full: 60, reach: [100, 140], low: 0.8, high: 20, top: [35, 100], toward: 0.5, down: 0.1, aloft: 0.75, veil: 0.15 },
   stands: SNOW_STANDS, crowd: 1.05, roof: 0.18,
-  lamp: 1.4, glow: 1, led: 0.75, glass: 1.4, house: 1.5,
-  flare: { core: 0.85, halo: 1.9, streak: 0.35, beam: 0.9 },
+  lamp: 1.4, glow: 1.12, led: 0.75, glass: 1.4, house: 1.5,
+  flare: { core: 0.76, halo: 1.7, streak: 0.3, beam: 0.9 },
   drops: { col: [1.6, 1.6, 1.62], alpha: 0.95, veil: [0.34, 0.35, 0.4, 0.12] },
   lines: 1.25,
   vis: { tint: [0.002, 0.003, 0.007], amt: 0.68 },
   post: { bloom: 0.28, vignette: 0.4, clarity: 0.44 },
   grade: { contrast: 0.4, vib: 0.22, sat: 1.06, green: 0.4, olive: 0, teal: 0.08, shadow: [-0.01, 0, 0.02], high: [0.01, 0.006, 0], lift: 0.002, gain: 0.975 },
   venues: {
-    halo: { air: { glow: by(SNOW_AIR, 0.85) }, stands: by(SNOW_STANDS, 0.9), flare: { halo: 1.7, beam: 0.8 }, led: 0.7 },
+    halo: { air: { glow: by(SNOW_AIR, 0.85) }, stands: by(SNOW_STANDS, 0.9), flare: { halo: 1.5, beam: 0.8 }, led: 0.7 },
     span: { air: { glow: by(SNOW_AIR, 1.05, TEAL) }, stands: by(SNOW_STANDS, 1.1, TEAL), skyLook: { over: by(SNOW_OVER, 1, TEAL) } },
     mast: { flare: { beam: 0.8 }, stands: by(SNOW_STANDS, 0.96) },
     // The town stands clear of the glow behind it.
     open: { hazeCol: [0.04, 0.046, 0.064], skyLook: { city: [0.07, 0.048, 0.034], glow: by(SNOW_GLOW, 1.15) }, stands: by(SNOW_STANDS, 1.06) },
     // Snowy peaks stand pale against a deeper sky.
-    DEN: { haze: 0.003, hazeCol: [0.13, 0.14, 0.175], air: { most: 0.6, glow: by(SNOW_AIR, 0.9, COOL) }, skyLook: { city: [0.015, 0.015, 0.02], clear: 0.4, contrast: 0.7, over: by(SNOW_OVER, 0.55, COOL), glow: by(SNOW_GLOW, 0.45, COOL), mist: [0.05, 0.056, 0.075] }, stands: by(SNOW_STANDS, 1, COOL) },
+    DEN: { hazeCol: [0.08, 0.088, 0.112], air: { glow: by(SNOW_AIR, 0.9, COOL), far: [0.06, 0.066, 0.084] }, skyLook: { city: [0.015, 0.015, 0.02], clear: 0.4, contrast: 0.7, over: by(SNOW_OVER, 0.55, COOL), glow: by(SNOW_GLOW, 0.45, COOL), mist: [0.05, 0.056, 0.075] }, stands: by(SNOW_STANDS, 1, COOL) },
     heritage: { air: { glow: by(SNOW_AIR, 1.05, WARM) }, stands: by(SNOW_STANDS, 1.08, WARM), skyLook: { over: by(SNOW_OVER, 1.05, WARM), glow: by(SNOW_GLOW, 1.1, WARM) } },
   },
 };

@@ -19,47 +19,56 @@ const CORNER = "vec2(0.838, 0.545)";
 //   low, high        share of the glow at the ground, and the height it is full at
 //   top              height over which the glow dies away above the rim
 //   toward, beams    extra glow in the corners under the banks, and looking up at them
-//   patch            how unevenly the glow hangs around the bowl
 //   down             share of the glow left when looking steeply down
 //   aloft            share of the glow left for a camera above the field
 //   veil             how much of what lies behind the glow hides
+//   far              light added to scenery well beyond the bowl
 export function wetAir(L, { num, v3 }) {
   const A = L.air;
   if (!A || !A.glow) return null;
   const most = A.most ?? 0.8, [rx, ry] = A.reach || [95, 135];
   const [z0, z1] = A.top || [60, 120];
-  const mid = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`;
+  const from = A.from ?? 15, start = A.start ?? 20;
+  const mid = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`, sc = `vec2(${num(1 / rx)}, ${num(1 / ry)})`;
+  // Runs for every pixel of the stands and the crowd, so it stays lean.
   const body = /* glsl */ `vec3 d = w - cameraPosition;
   float dist = length(d);
-  vec3 dir = d / max(dist, 1e-3);
-  float f = ${num(most)} * (1.0 - exp(-max(dist - ${num(A.start ?? 20)}, 0.0) * uHaze * ${num(1 / most)}));
-  // Yards of lit air along the ray. The light thins outward from midfield
-  // as 1 - r*r, summed exactly over the stretch inside.
-  vec2 o = (cameraPosition.xy - ${mid}) * vec2(${num(1 / rx)}, ${num(1 / ry)});
-  vec2 v = dir.xy * vec2(${num(1 / rx)}, ${num(1 / ry)});
-  float a = max(dot(v, v), 4e-6), b = dot(o, v);
-  float tm = -b / a, h = max(1.0 - (dot(o, o) + b * tm), 0.0);
-  float half_ = sqrt(h / a);
-  float t0 = clamp(${num(A.from ?? 15)}, tm - half_, tm + half_), t1 = max(clamp(dist, tm - half_, tm + half_), t0);
-  float u0 = t0 - tm, u1 = t1 - tm;
-  float lit = max((u1 - u0) * (h - a * (u0 * u0 + u0 * u1 + u1 * u1) * 0.33333), 0.0);
-  // Where along the stretch the light is judged: nearer its far end.
-  vec3 p = cameraPosition + dir * mix(t0, t1, 0.75);
-  float z = max(p.z, 0.0);
-  lit *= mix(${num(A.low ?? 0.5)}, 1.0, smoothstep(0.0, ${num(A.high ?? 30)}, z)) * (1.0 - smoothstep(${num(z0)}, ${num(z1)}, z));
-  float g = 1.0 - exp(-lit * ${num(1 / (A.full ?? 100))});
-  // Brightest in the corners under the banks and looking up into them.
-  vec2 q = p.xy - ${mid};
-  vec2 hz = abs(q) / max(length(q), 1.0);
-  float tw = clamp((dot(hz, ${CORNER}) - 0.86) * 7.0, 0.0, 1.0) * smoothstep(10.0, 50.0, length(q));
-  float lb = max(dot(vec3(abs(dir.xy), dir.z), vec3(0.594, 0.386, 0.706)), 0.0);
-  lb *= lb; lb *= lb; lb *= lb;
-  g *= (1.0 + ${num(A.toward ?? 0.5)} * tw * tw + ${num(A.beams ?? 1)} * lb) * mix(1.0, ${num(A.down ?? 0.5)}, smoothstep(0.04, 0.3, -dir.z)) * mix(1.0, ${num(A.aloft ?? 1)}, smoothstep(4.0, 16.0, cameraPosition.z));${A.patch ? `
-  g *= 1.0 + ${num(A.patch)} * sin(q.x * 0.11 + q.y * 0.07 + 1.3 * sin(q.y * 0.05 - q.x * 0.04)) * sin(q.y * 0.13 - q.x * 0.09 + 2.0);` : ""}
-  // QB1's vision cone stays clear of it.
-  g *= uVis.w > 0.5 ? 0.25 : 1.0;
-  float keep = (1.0 - f) * (1.0 - min(g * ${num(A.veil ?? 0.2)}, 0.6));
-  return col * keep + uHazeCol * f + ${v3(A.glow)} * g;`;
+  float keep = 1.0;
+  vec3 add = vec3(0.0);
+  if (dist > ${num(Math.min(from, start))}) {
+    vec3 dir = d / dist;
+    float f = ${num(most)} * (1.0 - exp(-max(dist - ${num(start)}, 0.0) * uHaze * ${num(1 / most)}));
+    // Yards of lit air along the ray. The light thins outward from
+    // midfield as 1 - r*r over the stretch inside.
+    vec2 o = (cameraPosition.xy - ${mid}) * ${sc};
+    vec2 v = dir.xy * ${sc};
+    float a = max(dot(v, v), 4e-6), b = dot(o, v);
+    float tm = -b / a, h = max(1.0 - (dot(o, o) + b * tm), 0.0);
+    float hw = sqrt(h / a);
+    float t0 = clamp(${num(from)}, tm - hw, tm + hw), t1 = max(clamp(dist, tm - hw, tm + hw), t0);
+    vec2 um = o + v * (0.5 * (t0 + t1));
+    float lit = (t1 - t0) * max(1.0 - dot(um, um) - a * (t1 - t0) * (t1 - t0) * 0.08333, 0.0);
+    // Where along the stretch the light is judged: nearer its far end.
+    vec3 p = cameraPosition + dir * mix(t0, t1, 0.75);
+    float z = max(p.z, 0.0);
+    lit *= mix(${num(A.low ?? 0.5)}, 1.0, smoothstep(0.0, ${num(A.high ?? 30)}, z)) * (1.0 - smoothstep(${num(z0)}, ${num(z1)}, z));
+    float g = 1.0 - exp(-lit * ${num(1 / (A.full ?? 100))});
+    // Brightest in the corners under the banks and looking up into them.
+    vec2 q = p.xy - ${mid};
+    float ql = max(length(q), 1.0);
+    float tw = clamp((dot(abs(q) / ql, ${CORNER}) - 0.86) * 7.0, 0.0, 1.0) * clamp((ql - 10.0) / 40.0, 0.0, 1.0);
+    float lb = max(dot(vec3(abs(dir.xy), dir.z), vec3(0.594, 0.386, 0.706)), 0.0);
+    lb *= lb; lb *= lb; lb *= lb;
+    g *= (1.0 + ${num(A.toward ?? 0.5)} * tw * tw + ${num(A.beams ?? 1)} * lb)
+      * mix(1.0, ${num(A.down ?? 0.5)}, clamp((-dir.z - 0.04) / 0.26, 0.0, 1.0))
+      * mix(1.0, ${num(A.aloft ?? 1)}, clamp((cameraPosition.z - 4.0) / 12.0, 0.0, 1.0));
+    // QB1's vision cone stays clear of it.
+    g *= uVis.w > 0.5 ? 0.25 : 1.0;
+    keep = (1.0 - f) * (1.0 - min(g * ${num(A.veil ?? 0.2)}, 0.6));
+    add = uHazeCol * f + ${v3(A.glow)} * g;${A.far ? `
+    add += ${v3(A.far)} * clamp((length(w.xy - ${mid}) - 300.0) / 200.0, 0.0, 1.0);` : ""}
+  }
+  return col * keep + add;`;
   return { body };
 }
 
