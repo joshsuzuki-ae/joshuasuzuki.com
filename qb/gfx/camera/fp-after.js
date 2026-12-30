@@ -333,5 +333,5 @@ export function endPoints(list, shot, tape, A, t, { tail, stopped }) {
 export function afterFrame(world, s, tape, shot) {
   const E = endingOf(shot, tape);
   if (!E || !s.result) return null;
-  return { state: { ...s, result: { ...s.result } }, replay: false, tape: null, lead: 0, contactReplay: true, fallers: new Set(E.fallers), deadFor: 0 };
+  return { state: { ...s, result: { ...s.result } }, replay: false, tape: null, lead: 0, contactReplay: true, fallers: new Set(E.fallers), deadFor: 0, handover: true };
 }
