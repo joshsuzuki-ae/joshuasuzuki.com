@@ -25,30 +25,30 @@ const fovOf = (t) => (2 * Math.atan(t)) / DEG;
 //   least   the least share of the picture's height the screen keeps
 //   move    the drift: `slide` across, `push` in, `lift` up, `zoom` closed
 export const VENUE_VIEWS = Object.freeze({
-  // A steep closed bowl: nearer the sideline and lower, among the stands.
-  cauldron: { crown: 20, flank: 35, inset: 5, along: [30, 45], up: 3.6, least: 0.155, move: { slide: 4.2, push: 2.4, lift: 0.8, zoom: 0.02 } },
+  // A steep closed bowl under curved canopies: the tightest of the six.
+  cauldron: { crown: 22, flank: 35, inset: 7, along: [30, 42], up: 4.5, least: 0.172, move: { slide: 4.2, push: 2.4, lift: 0.8, zoom: 0.02 } },
   // An open park, the screen hung between masts.
-  mast: { crown: 24, flank: 36, inset: 6, along: [30, 45], up: 4, least: 0.15, move: { slide: 4.6, push: 1.6, lift: 1, zoom: 0.02 } },
+  mast: { crown: 24, flank: 36, inset: 6, along: [30, 45], up: 4, least: 0.175, move: { slide: 4.6, push: 1.6, lift: 1, zoom: 0.02 } },
   // Arches the length of the field: further back, so they meet overhead.
-  span: { crown: 34, flank: 38, inset: 7, along: [22, 35], up: 4.2, least: 0.145, move: { slide: 3.6, push: 3, lift: 1.2, zoom: 0.015 } },
+  span: { crown: 34, flank: 38, inset: 7, along: [22, 35], up: 4.2, least: 0.15, move: { slide: 3.6, push: 3, lift: 1.2, zoom: 0.015 } },
   // A ring of light around the screen under a ring roof.
-  halo: { crown: 32, flank: 40, inset: 7, along: [25, 40], up: 4.2, least: 0.145, move: { slide: 4.4, push: 2, lift: 1, zoom: 0.02 } },
+  halo: { crown: 32, flank: 40, inset: 7, along: [25, 40], up: 4.2, least: 0.15, move: { slide: 4.4, push: 2, lift: 1, zoom: 0.02 } },
   // The far end opens on a city or on mountains: back and in, so the view
   // out stands larger beside the screen.
-  open: { crown: 22, flank: 42, inset: 12, along: [22, 34], up: 5, least: 0.15, move: { slide: 5, push: 1.2, lift: 1.2, zoom: 0.015 } },
+  open: { crown: 22, flank: 42, inset: 13, along: [20, 32], up: 5, least: 0.172, move: { slide: 5, push: 1.2, lift: 1.2, zoom: 0.015 } },
   // A classical front with a pediment between towers.
-  heritage: { crown: 30, flank: 38, inset: 6, along: [25, 40], up: 4.2, least: 0.145, move: { slide: 3.8, push: 2.6, lift: 0.8, zoom: 0.02 } },
+  heritage: { crown: 30, flank: 38, inset: 6, along: [25, 40], up: 4.2, least: 0.15, move: { slide: 3.8, push: 2.6, lift: 0.8, zoom: 0.02 } },
 });
 
 // Any venue built later.
-export const ANY_VENUE = Object.freeze({ crown: 24, flank: 37, inset: 6, along: [28, 42], up: 4, least: 0.145, move: { slide: 4, push: 2.2, lift: 0.9, zoom: 0.02 } });
+export const ANY_VENUE = Object.freeze({ crown: 24, flank: 37, inset: 6, along: [28, 42], up: 4, least: 0.165, move: { slide: 4, push: 2.2, lift: 0.9, zoom: 0.02 } });
 
 // Shares of the picture. The crown comes no higher than `head` (nor than
 // `headPx` pixels). The screen takes at most `most` of the height, and
 // between `narrow` and `across` of the width. `grow` is the most the drift
 // may enlarge it. `room` and `ahead` are the yards kept from anything
 // standing beside the camera and in front of it.
-export const FIT = Object.freeze({ head: 0.04, headPx: 24, most: 0.185, narrow: 0.52, across: 0.57, tight: 40, wide: 62, widest: 80, grow: 0.05, room: 3, ahead: 12 });
+export const FIT = Object.freeze({ head: 0.04, headPx: 24, most: 0.2, narrow: 0.5, across: 0.57, tight: 40, wide: 62, widest: 80, grow: 0.05, room: 3, ahead: 12 });
 
 // The venue a world was built as, or null.
 export function venueIn(world) {
@@ -57,7 +57,7 @@ export function venueIn(world) {
   if (!st || typeof st.venue !== "string" || !st.venue) return null;
   const own = Object.prototype.hasOwnProperty.call(VENUE_VIEWS, st.venue) ? VENUE_VIEWS[st.venue] : ANY_VENUE;
   const top = st.bowl && Number.isFinite(st.bowl.top) ? st.bowl.top : null;
-  const banks = Array.isArray(st.banks) ? st.banks.filter((b) => b && b.at && b.at.every(Number.isFinite)) : [];
+  const banks = Array.isArray(st.banks) ? st.banks.filter((b) => b && Array.isArray(b.at) && b.at.length >= 3 && b.at.every(Number.isFinite)) : [];
   return { kind: st.venue, view: own, top, banks };
 }
 
@@ -71,7 +71,7 @@ export function crownOf(venue, board) {
   return clamp(z - over, 12, 34);
 }
 
-// The half-width tangent of a lens that shows elevation `lo` at share
+// The half-height tangent of a lens that shows elevation `lo` at share
 // `foot` of the height and elevation `hi` at share `head`.
 export function lensFor(lo, hi, foot, head) {
   const a = 1 - 2 * foot;
@@ -154,27 +154,38 @@ export function frameVenue(venue, cam, board, aspect, height, { boardBox, SEAT }
   const hi = Math.atan2(bz + board.h / 2 - cam.z, d);
   const lo = Math.atan2(bz - board.h / 2 - cam.z, d);
   const crown = Math.atan2(bz + board.h / 2 + crownOf(venue, board) - cam.z, d);
-  const tall = Math.tan((hi - lo) / 2);
   const halfW = ((board.w / 2) * Math.abs(Math.sin(cam.yaw))) / d;
 
-  let t = clamp(lensFor(lo, crown, foot, head), tall / FIT.most, tall / V.least);
+  const sized = (share) => lensFor(lo, hi, foot, foot - share);
+  let t = clamp(lensFor(lo, crown, foot, head), sized(FIT.most), sized(V.least));
   t = clamp(t, tanOf(FIT.tight), tanOf(FIT.wide));
   // What flanks the screen, as far as the screen stays readable.
   const across = clamp((board.w / 2 / V.flank) * 0.96, FIT.narrow, FIT.across);
   t = Math.max(t, halfW / across / aspect);
-  t = Math.max(t, tall / (foot - top - 0.02));
+  t = Math.max(t, sized(foot - top - 0.01));
   t = Math.min(t, tanOf(FIT.widest));
   cam.fov = fovOf(t);
 
   // The middle of the screen over the middle of the banner.
   cam.pitch = lo - Math.atan((1 - 2 * foot) * t);
   const box = {};
-  for (let i = 0; i < 4; i++) {
+  const seat = () => {
+    for (let i = 0; i < 4; i++) {
+      boardBox(cam, aspect, board, box);
+      const c = (box.left + box.right) / 2;
+      cam.yaw -= Math.atan((2 * c - 1) * t * aspect);
+      const want = Math.max(foot - box.bottom, top - box.top);
+      cam.pitch += Math.atan((1 - 2 * box.bottom) * t) - Math.atan((1 - 2 * (box.bottom + want)) * t);
+    }
     boardBox(cam, aspect, board, box);
-    const c = (box.left + box.right) / 2;
-    cam.yaw -= Math.atan((2 * c - 1) * t * aspect);
-    const want = Math.max(foot - box.bottom, top - box.top);
-    cam.pitch += Math.atan((1 - 2 * box.bottom) * t) - Math.atan((1 - 2 * (box.bottom + want)) * t);
+  };
+  seat();
+  // Seen at a slant the screen stands taller than its middle does.
+  const over = (box.bottom - box.top) / V.least;
+  if (over > 1.01 && t < tanOf(FIT.wide)) {
+    t = Math.min(tanOf(FIT.wide), t * over);
+    cam.fov = fovOf(t);
+    seat();
   }
   return cam;
 }
