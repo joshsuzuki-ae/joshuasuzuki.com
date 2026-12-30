@@ -333,12 +333,13 @@ const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLe
 const gfx = nextGate(location.search);
 const CREDITS = creditsWith(gfx, WORLD_CREDITS);
 const governor = gfx
-  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew))
+  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew), () => !picture.building && !previewDirty && !pendingCloseOverlay)
   : createGovernor(paced);
 
 
 function preparePicture(snap = null, list = false) {
   if (!gfx || !picture || !app.theme) return;
+  if (governor.end()) applyScale();
   picture.prepare(app.theme, snap, list);
   firstFrameState = null;
   previewDirty = true;
@@ -360,6 +361,7 @@ function createGfxPicture(c, opts) {
     quality,
     swap: swapCanvasFor,
     onReady() { previewDirty = true; },
+    live: () => app.state,
     onBroken() { pictureLost(); },
     onSwap(which, choice) {
       governor.next.clear();
@@ -2094,6 +2096,14 @@ const resultHud = hudResult.createResultHud({
   redraw: () => (previewDirty = true),
   refresh: () => refreshAll(),
   quiet: () => clearBark(),
+  layout: hudLayout,
+  scale: () => hudScale,
+  drive: () => sitUiCtrl,
+  setSpeed: (v) => {
+    replaySpeed = v;
+    if (app.loopReplay) app.loopReplay.speed = v;
+    syncAll22Scrubber();
+  },
   scrubbed: () => {
     previewDirty = true;
     const st = app.state;
@@ -2274,7 +2284,7 @@ function refreshAll22Bar() {
     slow: grading && !!app.gradeWait.long,
     open: !!app.breakdownOpen,
     over: hold && hold.series ? hold.series.over : null,
-    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout) },
+    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout), runoff: nr, done },
     tools: sit && !grading ? situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }) : null,
   });
 }
@@ -2493,6 +2503,7 @@ const liveHud = hudLive.createLiveHud({
   settling: () => !!app.postPlay || ui.dirty,
   flush: () => app.state && flushUI(),
   snapped: () => !!app.state && app.state.phase !== "presnap",
+  app,
   board: hudLive.createBoardWatch({
     picture: () => picture,
     camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect)),
@@ -4499,7 +4510,8 @@ function frame(now, paint = true) {
   const t0 = performance.now();
   const phaseNow = app.state ? app.state.phase : "";
   const inPlay = !!app.replay || !!app.sitSnap || phaseNow === "live" || phaseNow === "air" || phaseNow === "yac" || (!!app.postPlay && !app.postPlay.settled) || !!flow.loopTape;
-  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay)) applyScale();
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay, app.sideline ? null : app.state)) applyScale();
+  else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
   if (lostLayer) app.paused = true;

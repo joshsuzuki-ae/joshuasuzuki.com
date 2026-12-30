@@ -1,0 +1,227 @@
+/* The radio caption. */
+
+/* ------------------------------------------------------------ radio */
+body.fp .fp-stage > .radio.hud-radio[data-radio] {
+  --rd: var(--hud-good);
+  left: var(--hud-x, 50%);
+  top: var(--hud-y, 70%);
+  right: auto;
+  bottom: auto;
+  transform: none;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: var(--hud-maxw, 680px);
+  margin: 0;
+  padding: 10px 16px 12px;
+  border: 1px solid var(--hud-line);
+  border-radius: var(--hud-r-lg);
+  background: var(--hud-panel);
+  box-shadow: inset 0 2px 0 var(--rd), var(--hud-shadow-lg);
+  animation: hud-slide-up var(--hud-mid) var(--hud-ease);
+}
+
+/* Moves in at full strength, so the call is readable from its first frame. */
+@keyframes hud-slide-up {
+  from {
+    translate: 0 8px;
+  }
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio][hidden] {
+  display: none;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio].hud-away {
+  visibility: hidden;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio].relay { --rd: var(--hud-text); }
+body.fp .fp-stage > .radio.hud-radio[data-radio].cut { --rd: var(--hud-bad); }
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-src {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+  color: var(--rd);
+  font: 800 13px / 1 var(--hud-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-dot {
+  display: none;
+}
+
+.hud-radio-ico {
+  font-size: 15px;
+}
+
+.hud-radio-note {
+  color: var(--hud-text-3);
+  font-weight: 700;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio].cut .hud-radio-note {
+  color: var(--hud-bad);
+}
+
+.hud-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.hud-wave i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  animation: hud-wave 0.5s ease-in-out infinite alternate;
+}
+
+.hud-wave i:nth-child(2) { animation-delay: -0.2s; }
+.hud-wave i:nth-child(3) { animation-delay: -0.35s; }
+.hud-wave i:nth-child(4) { animation-delay: -0.1s; }
+
+body.fp .fp-stage > .radio.hud-radio[data-radio].done .hud-wave i {
+  animation: none;
+  transform: scaleY(0.25);
+  opacity: 0.5;
+}
+
+@keyframes hud-wave {
+  from { transform: scaleY(0.3); }
+  to { transform: scaleY(1); }
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 0;
+  font: 700 19px / 1.15 var(--hud-display);
+  letter-spacing: 0.01em;
+}
+
+.hud-cg {
+  --cg: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hud-cg-play { --cg: var(--hud-accent); }
+.hud-cg-kill { --cg: #ffb86b; }
+.hud-cg-protect { --cg: var(--hud-info); }
+.hud-cg-break {
+  --cg: var(--hud-text-2);
+  justify-content: flex-end;
+}
+
+.hud-cg-label {
+  font: 700 12px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track-wide);
+  text-transform: uppercase;
+  color: var(--hud-text-3);
+  transition: color var(--hud-fast) ease;
+}
+
+.hud-cg.now .hud-cg-label {
+  color: var(--rd);
+}
+
+.hud-cg-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 0.4em;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw {
+  margin: 0;
+  color: #a9b0bb;
+  transition: color 120ms linear, background-color 120ms linear;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw.said {
+  color: var(--cg);
+}
+
+/* The word being spoken. */
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw.now:not(.rw-tag) {
+  box-shadow: 0 3px 0 -1px var(--rd);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag.now {
+  box-shadow: inset 0 0 0 1px var(--rd);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .hud-cg-play .rw {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.hud-cg-tags .hud-cg-words {
+  gap: 4px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag {
+  padding: 1px 6px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-raised);
+  font-size: 17px;
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag.said {
+  background: var(--hud-raised-2);
+}
+
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-break {
+  font-weight: 800;
+}
+
+@media (max-width: 760px) {
+  body.fp .fp-stage > .radio.hud-radio[data-radio] {
+    padding: 9px 12px 10px;
+  }
+
+  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
+    gap: 8px 12px;
+    font-size: 17px;
+  }
+
+  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag {
+    font-size: 15px;
+  }
+}
+
+@media (max-height: 520px) {
+  body.fp .fp-stage > .radio.hud-radio[data-radio] {
+    padding: 7px 12px 8px;
+  }
+
+  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-src {
+    margin-bottom: 6px;
+  }
+
+  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
+    gap: 6px 12px;
+    font-size: 16px;
+  }
+
+  body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag {
+    font-size: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage :is(.hud-radio, .hud-wave i, .hud-radio.hud-radio),
+  body.fp .fp-stage > .radio.hud-radio[data-radio] {
+    animation: none;
+  }
+}
