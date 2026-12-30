@@ -6,6 +6,7 @@ import { replayAngles } from "../qb/fp/js/camera/replay.js";
 import { createCarryOn, paceAfter } from "../qb/fp/js/camera/carry-on.js";
 import { venueOf } from "../qb/fp/js/camera/venue.js";
 import { rest } from "../qb/fp/js/camera/replay-tape.js";
+import { replayViewState, createStateOverlay } from "../qb/fp/js/view.js";
 import { createReplay } from "../qb/gfx/camera/replay.js";
 
 const P = played(...PLAYS_OF.best);
@@ -71,4 +72,15 @@ test("a path brought to rest stops on its last sample", () => {
   assert.ok(a[99] - a[98] < 0.01 && a[50] === 50);
   play(snap(), [camera()], { after: 5 });
   assert.ok(SHAPES.length);
+});
+
+test("a replayed state keeps the play's result aside", () => {
+  const overlay = createStateOverlay();
+  for (const o of [null, overlay, overlay]) {
+    const d = replayViewState(P.s, { t: 0.5, phase: "live" }, o);
+    assert.equal(d.result, null);
+    assert.equal(d.carrier, null);
+    assert.equal(d.keptResult, P.s.result);
+    assert.equal(d.keptCarrier, P.s.carrier || null);
+  }
 });

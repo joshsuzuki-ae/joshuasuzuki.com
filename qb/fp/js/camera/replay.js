@@ -317,9 +317,10 @@ export function connectReplay(game) {
     }
     if (!s || s.phase !== "dead" || app.replay || !game.active(s) || !load(s)) {
       leave();
+      const seen = before.s;
       before.s = null;
       if (s && !app.replay && view.mode === "sky" && !app.sitSnap && !app.sideline && !view.snapped && view.z > 5) {
-        noteSpeed(before, view, before.s === s, dt);
+        noteSpeed(before, view, seen === s, dt);
         before.s = s;
         copy(view, before.cam);
         // Where the world centres its shadows for that camera (focusFor() in picture-next.js).
