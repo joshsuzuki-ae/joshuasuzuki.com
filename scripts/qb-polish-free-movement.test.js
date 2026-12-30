@@ -503,6 +503,26 @@ test("taking the drop up again turns him round no harder than a first step", () 
   assert.ok(n >= 30, `${n} drops resumed`);
 });
 
+test("breaking out of the drop sheds its backward pace over a few ticks", () => {
+  const s = opened({ formation: "ucDoubles" });
+  wait(s, 0.3);
+  const v0 = s.qb.vy;
+  assert.ok(v0 < -3.5, `dropping at ${v0}`);
+  go(s, 1, 0, DT, 1);
+  assert.ok(s.free.broke !== null && s.qb.vx >= FREE.push - 1e-6, "goes his way at once");
+  assert.equal(s.free.own.vy, 0);
+  let was = v0;
+  let ticks = 0;
+  while (s.qb.vy < 0 && ticks < 30) {
+    assert.ok(s.qb.vy - was <= -v0 / 5, `lost ${s.qb.vy - was} yd/s in a tick`);
+    was = s.qb.vy;
+    step(s);
+    ticks++;
+  }
+  within(ticks * DT, 0.08, 0.16, "seconds to shed it");
+  assert.equal(s.qb.vy, 0);
+});
+
 test("a sustained breakout leaves the drop at once and for good", () => {
   for (const [key, call] of longDrops) {
     const end = rest(call);
@@ -510,7 +530,7 @@ test("a sustained breakout leaves the drop at once and for good", () => {
     const t0 = s.t;
     const y0 = s.qb.y;
     go(s, 1, 0, DT, 1);
-    assert.ok(!s.free.ride && s.qb.vx >= FREE.push - 1e-6, `${key} at once`);
+    assert.ok(!s.free.ride && s.free.own.vx >= FREE.push - 1e-6, `${key} at once`);
     assert.deepEqual(Object.keys(s.free.abandoned).sort(), ["short", "t"]);
     const gone = { ...s.free.abandoned };
     within(gone.t - t0, -1e-6, DT + 1e-6, `${key} t`);
