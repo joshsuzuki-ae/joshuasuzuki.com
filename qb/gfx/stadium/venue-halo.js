@@ -1,7 +1,7 @@
 // Halo: a flowing sun-belt showpiece. One undulating ring of translucent
-// cushions rides on branching white columns and soars over both ends,
-// where lens-shaped boards float inside a ring of light, in front of
-// open sky to the north and tall glazing to the south.
+// cushions rides on branching white columns and soars over both ends.
+// To the north a lens-shaped board floats inside a ring of light before
+// open sky; to the south a winged gateway stands before tall glazing.
 import { CENTER_X, MID_Y, mix3 } from "../render/shared.js";
 import { PERIMETER, LEGS, at, normalAt, runAt, EAST, NORTH, WEST, SOUTH } from "./bowl.js";
 import { K, add, sub, cross, norm, dot, lerp, dist, mix, clamp, smooth, UP, DOWN, inward, outward, along } from "./kit.js";
@@ -31,7 +31,8 @@ const vivid = (a, b, c) => chroma(a) > 0.5 && chroma(c) < 0.6 && luma(b) < 0.03;
 const full = (a) => { const m = Math.max(...a); return mix3(a.map((v) => v / m), [1, 0.8, 0.6], 0.12); };
 const light = (a, b, c) => {
   if (!vivid(a, b, c)) return c;
-  const u = full(a), k = clamp(0.6 / luma(u), 1, 2.5);
+  // Pushed much past 1 a deep red washes out to pink.
+  const m = Math.max(...a), u = a.map((v) => (v / m) ** 1.5), k = clamp(0.25 / luma(u), 0.8, 1.1);
   return u.map((v) => v * k);
 };
 const second = (a, b, c) => held(vivid(a, b, c) ? full(a) : luma(b) < 0.03 ? c : b, 0.12, 0.42);
@@ -681,7 +682,7 @@ function wingSurround(S, F, { TOP, BOT, zFloor, glow, trimS, trim2S, frameM }) {
   // from the pylons.
   const hh = 10.5, hw = hh * 2, hz = TOP + 4.2;
   const A = S.housing(F, 0, 1.5, 6, hz, hh, [[hw, S.sign(F, "hero", 1, M.video, 0.95)]], { lip: 0.6, deep: 0.3, body: GRAPH });
-  use([P.trim[0], K.lattice, { extra: 0.5 }]); F.slab([[-9, TOP - 0.5], [9, TOP - 0.5], [hw / 2, A.z0 + 0.4], [-hw / 2, A.z0 + 0.4]], 3.2, 5.6, { rear: true });
+  use([P.trim[0], K.lattice, { extra: 0.5 }]); F.slab([[-9, TOP - 1.3], [9, TOP - 1.3], [hw / 2, A.z0 + 0.4], [-hw / 2, A.z0 + 0.4]], 3.2, 5.6, { rear: true });
   sweepF(S, F, [[-23, TOP + 0.5, 3.4], [-12, A.z0 - 0.6, 2.2], [0, A.z0 - 1.0, 2.0], [12, A.z0 - 0.6, 2.2], [23, TOP + 0.5, 3.4]], { w: 1.0, d: 1.4, mats: ringM, k: (u) => 1.3 - 0.5 * Math.sin(u * PI) });
   sweepF(S, F, [[-hw / 2 - 3, A.z1 - 2.5, 3.6], [-hw / 2, A.z1 + 1.0, 3.0], [0, A.z1 + 2.2, 2.8], [hw / 2, A.z1 + 1.0, 3.0], [hw / 2 + 3, A.z1 - 2.5, 3.6]], { w: 1.1, d: 1.4, mats: ringM, flip: -1, k: (u) => 0.25 + 0.95 * Math.sin(u * PI) });
   use(BONE);
@@ -826,16 +827,16 @@ function clubFront(S, { c, z0, cut, zL, pt, run, wall, card, T, rail }) {
     use(PEARL); B.bar(pt(m, O - 0.3, z0), pt(m, O - 0.3, zL(m) + 0.1), 0.42, 6);
   };
 
-  const mid = south ? 11 : 11.5;
+  const mid = south ? 9 : 11.5;
   if (south) chev(-mid, mid); else words(-mid, mid, 2, 0);
-  const lay = south ? [[glass, 6.5], [(a, b) => words(a, b, 1, 3), 10.5], [green, 0]] : [[glass, 6.5], [chev, 7.5], [glass, 0]];
+  const lay = south ? [[(a, b) => words(a, b, 1, a > 0 ? 6 : 3), 10.5], [glass, 7], [green, 0]] : [[glass, 6.5], [chev, 7.5], [glass, 0]];
   for (const sg of [-1, 1]) {
     let f = mid;
     const take = (w) => { const s = sg > 0 ? [f, f + w] : [-f - w, -f]; f += w; return s; };
     for (const [bay, w] of lay) { pier(...take(1)); bay(...take(w || cut - f)); }
   }
   // Fans in loose groups along the rail, clear of the words.
-  for (const [a, b] of south ? [[-19, -12.5], [12.5, 19]] : [[-19.5, -13], [13, 19.5], [-34, -29], [29, 34]]) S.standArc(T(a), T(b), rail, rail + 1.6, z0, { gap: 1.2, rows: 2, upper: true });
+  for (const [a, b] of south ? [[-30, -24], [24, 30]] : [[-19.5, -13], [13, 19.5], [-34, -29], [29, 34]]) S.standArc(T(a), T(b), rail, rail + 1.6, z0, { gap: 1.2, rows: 2, upper: true });
 }
 
 // ---- The venue -------------------------------------------------------------------
