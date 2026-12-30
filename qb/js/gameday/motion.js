@@ -4,6 +4,7 @@ import { meshOnTape } from "./tape-mesh.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
 import { scrubbable, createCatchClock } from "./tape-scrub.js";
+import { blocking } from "./tape-blocker.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -2899,7 +2900,7 @@ function wantFace(p, state, was, replay) {
     return sp > 1.5 && !drifting ? p.facing : was;
   }
   if (selling(p, state)) return Math.PI / 2;
-  if ((p.status !== "blocking" && p.pos !== "OL") || takingIt(p, state)) return p.facing;
+  if ((!blocking(p, state) && p.pos !== "OL") || takingIt(p, state)) return p.facing;
   if (phase === "dead") return was;
   if (phase === "yac") {
     const c = state.carrier ? state.byId[state.carrier] : null;
@@ -3715,7 +3716,7 @@ function target(p, ctx, r, now) {
     const drives = running && p.side === "O" && !!blockMan(p, state);
     const fights = running && p.side === "D" ? fighting(p, state) : null;
     const leads = !running && leading(p, state);
-    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
+    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (blocking(p, state) || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has. A
       // run block comes forward instead of sitting back.
