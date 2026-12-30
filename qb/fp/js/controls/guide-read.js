@@ -1,6 +1,7 @@
 // What the guide sees of the game, as plain values. It only reads.
 import { pocketMoves } from "../pocket.js";
 import { explainGrade } from "./guide-grade.js";
+import { isShort } from "./guide-place.js";
 
 const GOAL = 100;
 
@@ -101,6 +102,7 @@ export function createReader(ctx) {
       o.busy = !!(app.drawer || app.menu || wide);
 
       o.situation = sit;
+      o.daily = !sit && g.mode === "daily";
       o.over = !!(g.over || (sit && g.sitGame && g.sitGame.over));
       o.last = !sit && Number.isFinite(g.total) && g.index >= g.total - 1;
       o.clock = Number.isFinite(s.playClock) ? s.playClock : 20;
@@ -113,7 +115,12 @@ export function createReader(ctx) {
       o.huts = huts;
       o.count = s.snapCount || 1;
       o.armed = pre && huts > 0 && huts >= o.count;
-      o.reading = pre && !sit && !(app.scenario && app.scenario.analysis) && !app.keying;
+      // The play is still being worked out: the snap's first key, or the one
+      // made again after a call at the line. The dock waits on the same.
+      o.rereading = pre && !!app.keying;
+      o.reading = pre && ((!sit && !(app.scenario && app.scenario.analysis)) || o.rereading);
+      // A snap pressed during that wait is kept and fired after it.
+      o.queued = o.rereading && o.armed;
 
       o.t = s.t || 0;
       o.holding = !!(s.ball && s.ball.state === "held");
@@ -137,6 +144,10 @@ export function createReader(ctx) {
       }
       o.grade = grade;
       o.labels = labels;
+      // Whether the result bar is on screen; null where nothing says.
+      o.barUp = labels && typeof labels.bar === "boolean" ? labels.bar : null;
+      // The radio caption holds the top strip of a short screen.
+      o.captionUp = !!(labels && labels.radio) && isShort(w, h);
       o.reads = s.reads ? s.reads.length : 0;
       return o;
     },

@@ -30,6 +30,8 @@ export const TUNING = Object.freeze({
   nudge: 3.5,
   farewell: 3.2,
   sideways: 4,
+  caption: 20, // longest a lesson waits for the radio caption to clear
+  backGrace: 1, // seconds after a menu closes that Backspace is still "back"
 });
 
 // Whether the guide runs on this page, and whether it starts over.
@@ -68,6 +70,7 @@ export function loadProgress(storage) {
     if (Number.isFinite(raw.snaps) && raw.snaps > 0) p.snaps = Math.min(99, Math.floor(raw.snaps));
     p.sideways = raw.sideways === true;
     if (raw.returning === true) p.returning = true;
+    if (raw.asked === true) p.asked = true;
   } catch {
     /* unreadable: start fresh */
   }
@@ -82,6 +85,23 @@ export function saveProgress(storage, p) {
   }
 }
 
+// Backspace also backs out of menus, so a press just after one closes, and
+// each press that follows close behind it, is let go.
+export function createBackGuard(grace = TUNING.backGrace) {
+  let left = 0;
+  return {
+    tick(held, dt) {
+      left = held ? grace : Math.max(0, left - Math.max(0, dt || 0));
+    },
+    // True when this press may skip.
+    press(held) {
+      if (!held && left <= 0) return true;
+      left = grace;
+      return false;
+    },
+  };
+}
+
 const isPre = (o) => !!o && (o.phase === "huddle" || o.phase === "line");
 // The film camera already shows the whole field.
 const lookable = (o) => o.cam !== "sky";
@@ -91,12 +111,12 @@ const lookable = (o) => o.cam !== "sky";
 export function createSteps({ progress = blankProgress(), enabled = true, returning = false, save = () => {} } = {}) {
   let p = progress;
   let on = enabled;
-  let status = p.status === "done" || p.status === "skipped" ? p.status : "new";
+  let status = p.status === "done" || p.status === "skipped" || (on && p.status === "active") ? p.status : "new";
   if (on && p.status === "new" && returning && !p.returning) {
     p.returning = true;
     save(p);
   }
-  let running = on && status === "new" && !(p.status === "new" && p.returning);
+  let running = on && (status === "active" || (status === "new" && !(p.status === "new" && p.returning)));
   let cur = null; // this snap
   let waitFor = null; // a snap to sit out
   let flash = null; // { id, what, left, live }
@@ -105,6 +125,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
   let carry = null; // a confirmation owed at the start of the next snap
   let deferred = null; // the snap moving was put off on
   let now = null;
+  let hushed = false; // a lesson waits behind the radio caption
 
   const learned = (l) => p.learned.includes(l);
   const tries = (l) => p.tries[l] || 0;
@@ -165,7 +186,8 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     if (!running || status !== "active") return false;
     const core = !open("throw") && !open("grade");
     const left = LESSONS.some((l) => reachable(l, o));
-    if (!left || p.snaps >= TUNING.snaps || (gameOver && core)) {
+    // A guide he asked for carries what is left into the next game.
+    if (!left || p.snaps >= TUNING.snaps || (gameOver && core && !p.asked)) {
       end("done");
       return true;
     }
@@ -202,6 +224,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       postFor: 0,
       nudge: null,
       farewell: false,
+      hushedFor: 0,
       last: o,
     };
     if (!cur.lesson && deferred === null && o.play && o.play.kind === "pass" && open("move") && moveFits(o)) deferred = o.key;
@@ -300,6 +323,12 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
 
     // At the line.
     trackLook(o);
+    if (hushed) {
+      // While the coach is still talking, the control alone in one line.
+      if (o.stage !== "call" || o.busy || !cur.lesson) return null;
+      const cue = cur.kind === "rpo" ? "quick" : cur.lesson === "lob" ? "either" : cur.lesson;
+      return { id: cur.lesson, mode: "note", cue, brief: true };
+    }
     if (open("look") && lookable(o) && cur.look >= TUNING.lookNeed) {
       learn("look");
       if (cur.lookOffered && !cur.lookOver) confirm("look", "look");
@@ -442,7 +471,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     if (cur && cur.key !== o.key) leave(o);
     if (!cur) {
       if (!running) return aside(o, dt);
-      if (waitFor === o.key) return null;
+      if (waitFor === o.key) return o.phase === "post" && !o.breakdown ? { id: "soon", mode: "note" } : null;
       if (!isPre(o)) {
         waitFor = o.key;
         return null;
@@ -461,7 +490,12 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       }
       return null;
     }
-    if (flash) {
+    // On a phone on its side a call read at the line and a card share one strip.
+    if (o.phase === "line" && o.captionUp && (o.stage === "call" || cur.hushedFor > 0) && cur.hushedFor < TUNING.caption) {
+      cur.hushedFor += dt;
+      hushed = true;
+    }
+    if (flash && !hushed) {
       flash.left -= dt;
       if (flash.left <= 0) flash = null;
     }
@@ -497,6 +531,9 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     get running() {
       return running;
     },
+    get hushed() {
+      return hushed;
+    },
     // Whether there is nothing left to watch for.
     get idle() {
       return !on || (!running && !cur && !after && p.sideways);
@@ -509,10 +546,13 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     },
     tick(o, dt) {
       now = o;
+      hushed = false;
       if (!on) return (shown = null);
       if (o.held) {
-        // Leaving the last snap for the summary ends its card.
+        // Leaving the last snap for the summary ends its lesson. A pause
+        // looks the same from here, so the card is there if he comes back.
         if (cur && o.over && cur.gradeOffered && running) {
+          if (!cur.gradeDone) cur.gradeKept = true;
           closeGrade();
           maybeFinish(o, true);
         }
@@ -534,7 +574,7 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       else if (kind === "move" && detail && ["climb", "left", "right", "run", "stick", "keys"].includes(detail.move)) onMove(detail.move, o);
     },
     replay(o = now) {
-      p = { ...blankProgress(), status: "active" };
+      p = { ...blankProgress(), status: "active", asked: true };
       on = running = true;
       status = "active";
       flash = after = carry = shown = cur = null;

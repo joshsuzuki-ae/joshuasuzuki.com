@@ -181,7 +181,7 @@
 .qm .qm-final-situation .sf-drive-words p { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
 .qm .qm-final-situation .sf-drive-words b { font: 700 max(17px, calc(var(--u) * 21)) / 1.05 var(--disp); letter-spacing: 0.03em; text-transform: uppercase; }
 .qm .qm-final-situation .sf-drives li:not([data-ours]) .sf-drive-words b { color: var(--ds-text-muted); }
-.qm .qm-final-situation .sf-drive-words em, .qm .qm-final-situation .sf-out em { padding: 3px 6px; border-radius: var(--ds-radius-sm); background: var(--ds-fill-2); color: var(--ds-text); font: 700 max(12px, calc(var(--u) * 13)) / 1 var(--disp); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.qm .qm-final-situation .sf-drive-words em { padding: 3px 6px; border-radius: var(--ds-radius-sm); background: var(--ds-fill-2); color: var(--ds-text); font: 700 max(12px, calc(var(--u) * 13)) / 1 var(--disp); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .qm .qm-final-situation .sf-drive-words small { font-size: var(--sf-sm); color: var(--ds-text-faint); font-variant-numeric: tabular-nums; }
 .qm .qm-final-situation .sf-drive-words .sf-extra { color: var(--ds-text-muted); }
 .qm .qm-final-situation .sf-lane { position: relative; height: max(22px, calc(var(--u) * 28)); padding: 0 var(--sf-zone); border-radius: 3px; background: linear-gradient(90deg, var(--za) 0 var(--sf-zone), #18261f var(--sf-zone) calc(100% - var(--sf-zone)), var(--zb) calc(100% - var(--sf-zone))); box-shadow: inset 0 0 0 1px var(--ds-border); }

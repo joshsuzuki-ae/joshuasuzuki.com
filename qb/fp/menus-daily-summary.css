@@ -179,7 +179,6 @@
 .qm .qm-final-daily .dsum-out { grid-area: out; display: flex; flex-direction: row-reverse; align-items: baseline; gap: 10px; text-align: right; white-space: nowrap; }
 .qm .qm-final-daily .dsum-out b { font: 800 max(17px, calc(var(--u) * 22)) / 1.05 var(--disp); letter-spacing: 0.03em; text-transform: uppercase; }
 .qm .qm-final-daily .dsum-out span { font-size: max(12px, calc(var(--u) * 14)); line-height: 1.2; color: var(--ds-text-muted); }
-.qm .qm-final-daily .dsum-out span[data-first] { color: var(--ds-success); font-weight: 600; }
 .qm .qm-final-daily .dsum-why { grid-area: why; font-size: max(14px, calc(var(--u) * 16)); line-height: 1.35; color: #e4e7ec; text-wrap: pretty; overflow-wrap: anywhere; }
 .qm .qm-final-daily .dsum-caret { grid-area: caret; width: 18px; height: 18px; color: var(--ds-text-faint); transition: transform var(--ds-mid) var(--ds-ease); }
 .qm .qm-final-daily [data-open] > .dsum-row .dsum-caret { transform: rotate(180deg); color: #fff; }

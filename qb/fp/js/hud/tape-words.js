@@ -34,6 +34,7 @@ const SHORT = [
   [/^The best of what was left was /, "Best left was "],
   [/^The best of what was left/, "Best left"],
   [/, before he was on time\.$/, ", too early."],
+  [/, a beat early: it was there too\.$/, ", open a beat early too."],
   [/: it was there too\.$/, ", still there."],
   // Interceptions.
   [/^Picked\. /, ""],
@@ -76,6 +77,16 @@ const SHORT = [
   [/A rusher came free and the hot throw was there\./, "A rusher came free. The hot throw was there."],
   [/Still made a play with your legs\./, "Made a play anyway."],
   [/^Called run: nothing for the QB to grade\.$/, "Called run. Nothing to grade."],
+  // The clock's calls: what it cost stays, the setup gives way.
+  [/^Tackled in bounds short of the goal with (?:no timeouts and )?([\d:]+) left: /, "Tackled in bounds, $1 left: "],
+  [/^A throw in bounds short of the goal with (?:no timeouts and )?([\d:]+) left: /, "Throw in bounds, $1 left: "],
+  [/^A throw that usually ends in bounds short of the goal with (?:no timeouts and )?[\d:]+ left: /, "This throw usually ends in bounds: "],
+  [/^Tackled in bounds with ([\d:]+) left and no timeouts: /, "Tackled in bounds, $1 left: "],
+  [/^A throw in bounds burns clock you can't spare with ([\d:]+) left and no timeouts\./, "Throw in bounds at $1 burns clock you can't spare."],
+  [/^A throw that usually ends in bounds burns clock you can't spare with [\d:]+ left(?: and no timeouts)?\./, "Throw usually ends in bounds, burning clock you can't spare."],
+  [/^With a lead, this sideline throw stops the clock (\d+% of the time)\./, "With a lead, a sideline throw stops the clock $1."],
+  [/^Threw it away with time protecting a lead: stopping the clock gives them a free stop\./, "Throwaway with a lead gives them a free stop."],
+  [/^No clock-legal answer: throwing it away stops the clock for the next down\./, "No clock-legal answer. Throwaway stops the clock."],
 ];
 
 export function shorten(t) {
@@ -111,4 +122,73 @@ export function glance(t, room = TAPE_ROOM) {
     out += ` ${parts[i]}`;
   }
   return stop(out);
+}
+
+// "No good answer after the audible, with max protect on, so a scramble
+// was right": the calls at the line give way before the verdict does.
+const NO_ANSWER = /^(No good answer)( .+?)?((?:, so (?:a scramble|throwing it away) was right)|(?:: made a play with your legs))\.$/;
+function keepVerdict(t, room) {
+  const m = t.length > room && NO_ANSWER.exec(t);
+  if (!m) return t;
+  const [, none, calls = "", verdict] = m;
+  const fewer = `${none}${calls.replace(/, with .+$/, "")}${verdict}.`;
+  return fewer.length <= room ? fewer : `${none}${verdict}.`;
+}
+
+// A second sentence that carries part of the grade: credit won back, the
+// call at the line, the man who was open.
+const WEIGHTY = /^(?:Won it back with your legs|Made a play anyway|Then a |Your call beat the look|\S+ was the open man)/;
+// Kept beside the first when the result bar shows them too.
+const BESIDE = /^(?:\S+ was better|His moment was|\d+% of (?:these )?throws|\S+ was the answer|The hot throw was there too)/;
+const READ = /^(?:Right read|Sound read|Best left|On time|On the move|With anticipation|A (?:beat|hair) )/;
+
+// Given up one at a time, least telling first, until both sentences fit.
+const GIVE = [
+  [/, (?:under pressure|[\d.]+-yd window)/, ""],
+  [/, rest after the catch/, ""],
+  [/, (?:past|short of) the sticks/, ""],
+  [/^Held too long: (\S+) was (?:the answer|best left) at ([\d.]+ s)\.$/, "Held too long ($1 at $2)."],
+  [/^(Then a [^,:.]+)(?:, [^:.]+)?(?:: .+)?\.$/, "$1."],
+  [/ was the open man on the /, " was open on the "],
+  [/: (\d+) yd in the air\.$/, ": $1-yd throw."],
+  [/ was better: (.+?) (?:success|catch rate)\.$/, " was better ($1)."],
+  [/ was better: the .+ gets picked (\d+)% of the time\.$/, " was better (yours picked $1%)."],
+  [/ \(on time (?:from|at) [\d.]+ s\)/, ""],
+  [/ was open on the .+\.$/, " was open."],
+  [/: (?:\d+-yd throw(?: past the sticks)?|short throw|caught in the end zone|throw(?:n toward| to) the end zone)\.$/, "."],
+  [/ was better(?: \(.+\)|: .+)\.$/, " was better."],
+];
+
+const colons = (t) => (t.match(/: /g) || []).length;
+
+function pair(a, b, room) {
+  const fits = () => a.length + 1 + b.length <= room && colons(`${a} ${b}`) <= 1;
+  for (const [re, to] of GIVE) {
+    if (fits()) break;
+    a = a.replace(re, to);
+    b = b.replace(re, to);
+  }
+  return fits() ? `${a} ${b}` : "";
+}
+
+// The grade's reason ({ text, full } from reasonOf) as a caption. Where
+// two sentences share the explaining, each is cut down so both stay.
+export function reasonWords(why, room = TAPE_ROOM) {
+  const shown = sentences(shorten(why && why.text));
+  if (!shown.length) return "";
+  const all = sentences(shorten((why && why.full) || ""));
+  const [first] = shown;
+  const lead = keepVerdict(first, room);
+  // What the result bar had no room for still counts here.
+  const next = shown[1] || (all[0] === first && WEIGHTY.test(all[1] || "") ? all[1] : "");
+  if (next) {
+    const whole = `${lead} ${next}`;
+    const matters = WEIGHTY.test(next) || BESIDE.test(next) || (/^Your call beat the look\.$/.test(lead) && READ.test(next));
+    if (matters && (whole.length > room || colons(whole) > 1)) {
+      const both = pair(lead, next, room);
+      if (both) return both;
+    }
+    if (matters) return shown[1] ? glance(shown.join(" "), room) : whole;
+  }
+  return glance([lead, ...shown.slice(1)].join(" "), room);
 }

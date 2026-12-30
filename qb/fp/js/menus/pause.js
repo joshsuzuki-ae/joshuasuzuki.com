@@ -4,6 +4,7 @@ import { spoken, press, soundButton, mainLink, scoreboard, playArt } from "./par
 import { DIAGRAM, bookCard, situationCard, verdictOf, toneOf, downWords, plural, signed } from "./model.js";
 import { cue } from "./bridge.js";
 import { DIRS, move, focusOn } from "./nav.js";
+import { tendenciesOf } from "./pickers.js";
 import { dayCeiling, bandOf } from "../../../js/sim/grading.js";
 import { gameGrade } from "../../../js/sim/game.js";
 import { downLabel } from "../../../js/sim/field.js";
@@ -212,7 +213,7 @@ function bookTile(id) {
     { class: "pz-tile pz-book", vars: wearVars(b.look) },
     h("div", { class: "pz-book-head" }, h("div", {}, eyebrow("Playbook"), h("b", { text: b.name }), h("small", { text: `${b.style} · ${plural(b.plays.length, "play")}` })), h("div", { class: "pz-art pz-book-art" }, playArt(id, 0))),
     h("p", { class: "pz-say", text: b.say }),
-    h("dl", { class: "pz-tends" }, b.tendencies.map((t) => h("div", {}, h("dt", { text: t.label }), h("dd", { text: t.text }))))
+    h("dl", { class: "pz-tends" }, tendenciesOf(b).map((t) => h("div", {}, h("dt", { text: t.label }), h("dd", { text: t.text }))))
   );
 }
 
@@ -236,7 +237,7 @@ function snapRows(list, { most = Infinity, open = 0, next = false, raw = [] } = 
   const rows = list.slice(-most).map((x) => {
     const r = raw[x.n - 1] || {};
     const sc = r.scenario;
-    const where = sc && !sc.isTwoPt && num(sc.down) !== null && num(sc.los) !== null && num(sc.togo) !== null ? downWords(sc.down, sc.togo, sc.los) : "";
+    const where = sc && !sc.isTwoPt && num(sc.down) !== null && num(sc.los) !== null && num(sc.togo) !== null ? downWords(sc.down, sc.togo, sc.los) : (r.told && typeof r.told.down === "string" && r.told.down) || "";
     const sub = [where, x.coverage ? `vs ${x.coverage}` : ""].filter(Boolean).join(" · ");
     return h(
       "li",
@@ -296,7 +297,7 @@ function dailyNow(g, x) {
         "div",
         { class: "pz-final", "data-tone": g.tone },
         h("div", { class: "pz-final-words" }, h("div", { class: "pz-kicker" }, over(g.over, "qm-over-hot"), chip(x.kept ? "Replay" : "Final", "hot")), h("h2", { class: "qm-title", text: "All five played" }), x.kept ? h("p", { class: "pz-say", text: x.kept }) : null),
-        h("div", { class: "pz-final-score" }, gradeFigure(g.grade ?? "–", g.band || "Not graded", g.tone, "Day grade"), ceilingMeter(x.ceil, true))
+        h("div", { class: "pz-final-score" }, gradeFigure(g.grade ?? "–", g.band || "Not graded", g.tone, x.kept ? "Replay grade" : "Day grade"), ceilingMeter(x.ceil, true))
       ),
       stats(g.stats),
       h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapStrip(g.snaps)),
@@ -321,8 +322,8 @@ function dailyNow(g, x) {
     h(
       "div",
       { class: "pz-status", "data-tone": g.tone },
-      h("div", { class: "pz-head-words" }, over(g.over, "qm-over-hot"), last ? h("h2", { class: "qm-title pz-title-next" }, h("span", { text: "Next: " }), `snap ${g.snap} of ${g.total}`) : h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
-      h("div", { class: "pz-score" }, gradeFigure(g.grade ?? "–", g.grade === null ? "Not graded" : g.band, g.tone, "Day grade"), ceilingMeter(x.ceil, false))
+      h("div", { class: "pz-head-words" }, x.kept ? h("div", { class: "pz-kicker" }, over(g.over, "qm-over-hot"), chip("Replay")) : over(g.over, "qm-over-hot"), last ? h("h2", { class: "qm-title pz-title-next" }, h("span", { text: "Next: " }), `snap ${g.snap} of ${g.total}`) : h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
+      h("div", { class: "pz-score" }, gradeFigure(g.grade ?? "–", g.grade === null ? "Not graded" : g.band, g.tone, x.kept ? "Replay grade" : "Day grade"), ceilingMeter(x.ceil, false))
     ),
     stats(g.stats),
     h("div", { class: side ? "pz-cols pz-cols-play" : "pz-cols" }, side, h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapRows(g.snaps, { raw: x.raw, open: side ? Math.min(open, Math.max(1, 4 - g.played)) : 0, next: last ? "Up next" : true }))),

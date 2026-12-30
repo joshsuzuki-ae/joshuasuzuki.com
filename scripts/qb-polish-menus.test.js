@@ -134,7 +134,7 @@ test("leaving a game asks first, and says whether progress is kept", async () =>
   assert.equal(leaveAsk(g, "book", { dateKey: DAY, book: "reid" }).danger, true);
   assert.equal(leaveAsk(g, "quit", { dateKey: DAY }).danger, false);
   assert.match(leaveAsk(g, "quit", { dateKey: DAY }).say, /saved/);
-  assert.equal(leaveAsk(daily(), "main", { dateKey: DAY }), null);
+  assert.equal(leaveAsk(daily(), "main", { dateKey: DAY }).danger, false);
   for (const what of ["quit", "main", "switch"]) assert.equal(leaveAsk(g, what, { dateKey: DAY, to: "x", pending: true }).danger, true, what);
   assert.equal(leaveAsk(daily([], { over: true }), "quit", { dateKey: DAY }), null);
   assert.equal(leaveAsk(null, "quit", { dateKey: DAY }), null);
@@ -523,6 +523,7 @@ test("the menus word a snap as the result bar does, also after a resume", async 
   const { reasonOf } = await load("fp/js/hud/result-model.js");
   const a = snap(1.2, "complete", 13), b = snap(-0.5, "incomplete", 0), c = snap(-1.5, "sack", -7);
   a.firstDown = true;
+  a.scenario = { down: 3, togo: 12, los: 30 };
   a.grade.why = "The right read.";
   b.result.why = "thrown away";
   b.grade.label = "Throwaway";
@@ -538,6 +539,8 @@ test("the menus word a snap as the result bar does, also after a resume", async 
   const again = daily();
   assert.equal(applyDailyResume(again, JSON.parse(JSON.stringify(snapshotDaily(g, DAY)))), true);
   assert.deepEqual(said(again), said(g));
+  assert.equal(again.snaps[0].told.down, "3rd & 12");
+  assert.equal(snapRow({ ...a, told: {} }).outcome, said(g)[0][0], "a damaged record falls back");
   assert.equal(snapRow({ result: { kind: "int", yards: 0, pick6: true }, grade: { play: -2, label: "Pick" } }).outcome, "Pick six");
   assert.equal(snapRow({ result: {}, grade: {} }).outcome, "");
 });
@@ -555,8 +558,27 @@ test("the pause menu agrees with the score bug and the card in play", async () =
   assert.equal(at({ us: us + 8 }).need, "Two scores");
   assert.equal(at({ us: us + 14 }).need, "Touchdown to tie");
   assert.equal(at({ us: us + 22 }).need, "Run out the clock");
+  assert.equal(at({ clock: 0, over: { kind: "clock" } }).need, "", "nothing is needed after the final whistle");
+  assert.equal(at({ clock: 100, over: { kind: "int" } }).need, "Three scores");
   assert.equal(at({ clock: 100 }, {}, 2).clock, "1:38");
   assert.equal(at({ clock: 100, untimedDown: true }, {}, 2).clock, "1:40");
+});
+
+test("what a situation still needs counts the points scored and the goal it is judged on", async () => {
+  const { needLive, situationCards, situationCard } = await menus("model.js");
+  for (const c of situationCards()) assert.equal(needLive(c.sit, c.sit.start), c.need, c.id);
+  const after = (sit, us, them) => needLive(sit, { ...sit.start, us: sit.start.us + us, them: sit.start.them + them });
+  const td = situationCard("2016-wc-packers-q2-halftime-td").sit;
+  assert.equal(after(td, 7, 0), "No more points");
+  assert.equal(after(td, 3, 0), "Field goal before the half");
+  assert.equal(after(td, 3, 7), "Touchdown before the half");
+  assert.equal(after(td, 0, 8), "Two scores before the half", "no two-point try is offered");
+  assert.equal(after(situationCard("sb57-eagles-q2-halftime-fg").sit, 7, 7), "No more points");
+  const win = situationCards().find((c) => c.sit.goal.kind === "win").sit;
+  assert.equal(after(win, 0, 3), "Touchdown to win");
+  assert.equal(after(win, 0, 6), "Touchdown to win");
+  assert.equal(after(win, 0, 7), "Two scores", "no two-point try is offered");
+  assert.equal(after(win, 0, 14), "Three scores");
 });
 
 test("a snap whose film is still running counts in the question about leaving", async () => {

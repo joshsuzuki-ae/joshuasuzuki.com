@@ -8,6 +8,7 @@ import { steer, integrate } from "../../../../js/sim/players.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
+import { arcLift } from "../../../football/lift.js";
 
 const shared = new WeakMap();
 
@@ -19,7 +20,7 @@ function flightOf(F) {
       T: 0, lag: 0, now: 0, left: 0, meetT: 0, step: DT, bx: 0, by: 0, fx: 0, fy: 0, tx: 0, ty: 0, ux: 0, uy: 1, len: 1,
       along: 0, across: 0,
       at: [0, 0, 0], meet: [0, 0, 0], vel: [0, 0, 0], last: [0, 0, 0], lastT: 0, seen: false,
-      since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0], rest: [0, 0, 0], run: null, rival: 0, whole: false, scale: 1,
+      since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0], rest: [0, 0, 0], run: null, rival: 0, whole: false, scale: 1, lift: null,
       rec: null, foe: null, foeD: 99, recAt: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, recT: -1, settle: 0, shown: 0, skew: 0, other: "", stamp: null,
       wrap: { ball: null, result: { why: "" }, t: 0 },
     };
@@ -33,13 +34,13 @@ export function flightAt(f, t, o = [0, 0, 0]) {
   const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
   o[0] = f.fx + (f.tx - f.fx) * k + f.bx * k;
   o[1] = f.fy + (f.ty - f.fy) * k + f.by * k;
-  o[2] = Math.max(0.12, ballHeightAt(f.b, k * f.T));
+  o[2] = Math.max(0.12, f.lift ? ballHeightAt(f.b, k * f.T) + f.lift.at(k * f.T) : ballHeightAt(f.b, k * f.T));
   return o;
 }
 export function flightVel(f, t, o = [0, 0, 0]) {
   const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
   o[0] = (f.tx - f.fx + f.bx) / span; o[1] = (f.ty - f.fy + f.by) / span;
-  o[2] = ((f.b.vz0 - GRAVITY * k * f.T) * f.T) / span;
+  o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - GRAVITY * k * f.T) * f.T) / span;
   return o;
 }
 
@@ -105,6 +106,7 @@ export function stepFlight(F, dt, cut) {
   const fresh = cut || !f.on || f.of !== s.offense || f.key !== b.releaseT;
   if (fresh) begin(f, F, s, b);
   f.b = b; f.scale = F.scale || 1;
+  if (fresh || f.scale !== (f.lift ? f.lift.scale : 1)) f.lift = BENDS ? arcLift(b, f.scale, ballHeightAt) : null;
   if (dt > 0.002) f.step = dt;
   const lead = F.ctx.lead || 0;
   f.rec = f.id ? itemOf(F, f.id) : null;
@@ -262,6 +264,7 @@ function fallen(f, F, s, lead) {
   const keep = f.seen ? 1 - smooth(0, 0.4, since) : 0;
   if (!Number.isFinite(d.x + d.y + d.z)) { f.fall[0] = f.meet[0]; f.fall[1] = f.meet[1]; f.fall[2] = f.meet[2]; return; }
   f.fall[0] = d.x + f.bx * keep; f.fall[1] = d.y + f.by * keep; f.fall[2] = Math.max(0.12, d.z);
+  if (f.lift) f.fall[2] += f.lift.at(Math.min(f.T, f.endT)) * (1 - smooth(0, 0.5, since));
 }
 
 // When the simulation will first let a defender at (x, y) moving at
@@ -282,7 +285,8 @@ export function laneAt(f, x, y, vx, vy, reach, over = 0.5) {
   for (t += t0; t <= t1; t += DT) {
     const e = t - f.now, k = (t - DT) / f.T;
     if (Math.hypot(f.fx + (f.tx - f.fx) * k - x - vx * e, f.fy + (f.ty - f.fy) * k - y - vy * e) > 0.96) return 0;
-    const z = ballHeightAt(f.b, t - DT);
+    // (`reach` is in true yards, so a lifted ball is read against the body.)
+    const z = f.lift ? (ballHeightAt(f.b, t - DT) + f.lift.at(t - DT)) / f.lift.scale : ballHeightAt(f.b, t - DT);
     if (z >= 0.4 && z <= reach) return t;
   }
   return 0;

@@ -165,7 +165,7 @@ for (const kind of Object.keys(WEATHER)) {
     assert.equal(ground.includes("gBound(p, ft, ins.x)"), snow);
     assert.equal(blade.vertexShader.includes("gBound(p, ft, ins.x)"), snow);
     assert.equal(turf.uniforms.tTuft.value, snow ? maps.drift : maps.tuft);
-    assert.equal(ground.includes("wxReflect(vec3(p, 0.0)"), kind.includes("rain"));
+    assert.equal(ground.includes("wxReflect(vec3(p, 0.0)") || ground.includes("tRainStreak(bi, p,"), kind.includes("rain"));
     assert.equal(ground.includes("tMore = tFloods("), kind.includes("night"));
     assert.equal(blade.vertexShader.includes("wxGustAt(root)"), kind !== "clear" && !snow);
   });

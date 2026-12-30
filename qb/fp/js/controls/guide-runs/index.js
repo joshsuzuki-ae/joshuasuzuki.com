@@ -1,7 +1,8 @@
 // Tips for the plays that aren't a plain dropback pass: called runs, run-pass
 // options, bootlegs, screens and deep play action. Each is explained once,
 // before the snap, the first time it is called. While the guide's lessons
-// run, the same card stands in for the lesson's card and keeps its controls.
+// run, the same card stands in for the throw lesson's card and keeps its
+// controls. The lob and move lessons keep theirs.
 // (See ../guide-tips.js and ../guide-kit.js.)
 import { CONCEPTS } from "../../../../js/sim/offense.js";
 import { cap, how, snapAct } from "../guide-kit.js";
@@ -60,9 +61,8 @@ function lessonFor(p, core) {
   if (!p || !core || core.mode !== "card") return null;
   if (p.id === "run") return core.id === "snap" && core.special === "run" ? "snap" : null;
   if (p.id === "rpo") return core.id === "throw" || (core.id === "snap" && core.special === "rpo") ? core.id : null;
-  if (core.id === "throw") return "throw";
-  if (p.id === "playaction") return null;
-  return core.id === "lob" || core.id === "move" ? core.id : null;
+  // Lobbing or stepping around sits badly with a screen's or a bootleg's advice.
+  return core.id === "throw" ? "throw" : null;
 }
 
 // The words about the play itself: eyebrow, icon, title, text for a card of
@@ -80,9 +80,9 @@ function about(p) {
       return { eyebrow: "Bootleg", icon: way, title: `You'll roll out ${way}`, text: "After a fake handoff you roll outside on your own. Throw on the move.", how: "a receiver on the move", short: "You roll outside on your own." };
     }
     case "screen":
-      if (p.kind === "bubble") return { eyebrow: "Quick screen", icon: "bolt", title: "Get this screen out fast", text: "One receiver takes a short pass outside. Throw right after the snap.", how: "him right after the snap", lead: "One receiver takes a short pass outside.", short: "Throw to him right after the snap." };
-      if (p.kind === "end") return { eyebrow: "Screen pass", icon: "shield", title: "Let the screen set up", text: "Your tight end slips out behind the line. Throw as soon as he's out.", how: "your tight end as he slips out", lead: "He waits a moment behind the line.", short: "Throw as your tight end slips out." };
-      return { eyebrow: "Screen pass", icon: "shield", title: "Let the rush come", text: "Your line lets rushers by on purpose. Throw to your back as he slips out.", how: "your back as he slips out", lead: "Your line lets rushers by on purpose.", short: "Throw to your back as he slips out." };
+      if (p.kind === "bubble") return { eyebrow: "Quick screen", icon: "bolt", title: "Get this screen out fast", text: "One receiver takes a short pass outside. Throw within a second.", how: "him within a second", lead: "One receiver takes a short pass outside." };
+      if (p.kind === "end") return { eyebrow: "Screen pass", icon: "shield", title: "Let the screen set up", text: "Your tight end slips out behind the line. Throw as soon as he's out.", how: "your tight end as he slips out", lead: "He waits a moment behind the line." };
+      return { eyebrow: "Screen pass", icon: "shield", title: "Let the rush come", text: "Your line lets rushers by on purpose. Throw to your back as he slips out.", how: "your back as he slips out", lead: "Your line lets rushers by on purpose." };
     default:
       return { eyebrow: "Play action", icon: "clock", title: "Be patient on this one", text: "You fake a handoff first. These routes take over two seconds to develop.", how: "a receiver after two seconds", lead: "You fake a handoff first." };
   }
@@ -119,19 +119,8 @@ export function copyFor(p, o, lesson = null) {
   }
   if (!lesson) return card;
   card.act = snapAct(o);
-  if (lesson === "throw") {
-    card.text = a.lead || a.short;
-    card.rows = [throwRow(c, a.how)];
-  } else if (lesson === "lob") {
-    card.text = a.short;
-    card.rows = [
-      { input: c.press, icon: "bolt", head: "Bullet", text: "Fast and flat" },
-      { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "Hold his tag, then let go" : "High arc over defenders" },
-    ];
-  } else {
-    card.text = a.short;
-    card.rows = [{ input: c.move, text: c.touch && !c.stick ? "If defenders close in, pick a direction" : c.stick ? "If defenders close in, drag briefly" : "If defenders close in, take a quick step" }];
-  }
+  card.text = a.lead || a.short;
+  card.rows = [throwRow(c, a.how)];
   return card;
 }
 

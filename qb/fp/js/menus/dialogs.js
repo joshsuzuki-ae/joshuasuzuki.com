@@ -1,6 +1,7 @@
 // What stands in front of everything else: a question or a fault.
 import { h, icon, button, link, mark } from "./kit.js";
 import { cue } from "./bridge.js";
+import { firstInput } from "./shell.js";
 
 const card = (cls, props, ...kids) => h("div", { class: `qm-dialog ${cls}`.trim(), role: "alertdialog", "aria-modal": "true", ...props }, ...kids);
 
@@ -64,6 +65,6 @@ export function lostLayer({ again, inGame, restore, reload, href }) {
     say: again ? "The browser still isn't giving the game its 3D graphics. Wait a moment and try again, or reload the page." : `The browser interrupted the 3D graphics, which can happen after switching apps.${inGame ? " Your game is paused where you left it." : ""}`,
     acts: [go, again ? button({ label: "Reload", nav: "reload", glyph: "restart", go: reload }) : null, link({ label: "Play the main game", href })].filter(Boolean),
   });
-  const el = h("div", { class: "tv qm", dataset: { kind: "fault", input: "keys" }, "data-audio-cue": "none" }, h("div", { class: "qm-shade", "aria-hidden": "true" }), s.el);
+  const el = h("div", { class: "tv qm", dataset: { kind: "fault", input: firstInput() }, "data-audio-cue": "none" }, h("div", { class: "qm-shade", "aria-hidden": "true" }), s.el);
   return { el, go };
 }
