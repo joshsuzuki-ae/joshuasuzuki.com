@@ -316,3 +316,27 @@
   .qm .qm-situations .spk-facts:has(.spk-rec) .spk-fact:first-child > span:first-child { display: block; }
   .qm .qm-situations .spk-act .qm-btn { flex: none; min-width: 140px; min-height: 40px; font-size: 18px; }
 }
+@media (max-height: 520px) and (min-width: 560px) and (max-width: 780px) and (orientation: landscape) {
+  .qm .qm-situations .qm-body { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 10px; }
+  .qm .qm-situations .qm-tab { padding: 0 6px; }
+  .qm .qm-situations .qm-tab small { display: none; }
+  .qm .qm-situations .spk-side, .qm .qm-situations .spk-side[data-side="them"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 4px; padding: 6px 10px 8px; }
+  .qm .qm-situations .spk-side[data-side="them"] { grid-template-columns: auto minmax(0, 1fr); }
+  .qm .qm-situations .spk-side[data-side="them"] .spk-code { grid-column: 2; grid-row: 1; justify-self: end; }
+  .qm .qm-situations .spk-side[data-side="them"] .spk-pts { grid-column: 1; grid-row: 1; }
+  .qm .qm-situations .spk-who { display: contents; }
+  .qm .qm-situations .spk-outs { grid-column: 1 / -1; grid-row: 2; gap: 6px; min-height: 15px; }
+  .qm .qm-situations [data-side="them"] .spk-outs { justify-content: flex-end; }
+  .qm .qm-situations .spk-outs .qm-timeouts i { width: 10px; }
+  .qm .qm-situations .spk-you { padding: 2px 4px 1px; }
+  .qm .qm-situations .spk-code { font-size: 19px; }
+  .qm .qm-situations .spk-pts { font-size: 30px; }
+  .qm .qm-situations .spk-mid { min-width: 90px; padding: 4px 8px; }
+  .qm .qm-situations .spk-mid span { letter-spacing: 0.02em; }
+  .qm .qm-situations .spk-stakes { grid-template-columns: auto minmax(0, 1fr); }
+  .qm .qm-situations .spk-fig, .qm .qm-situations .spk-note { display: none; }
+  .qm .qm-situations .spk-facts { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .qm .qm-situations .spk-facts:has(.spk-rec) .spk-fact:first-child > span:first-child { display: none; }
+  .qm .qm-situations .spk-rec { display: flex; gap: 6px; align-items: baseline; }
+  .qm .qm-situations .spk-act .qm-btn { flex: 1; min-width: 0; padding: 0 10px; }
+}
