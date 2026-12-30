@@ -147,6 +147,7 @@ async function toGameday(strict) {
     toClassic("3D could not start in this browser.");
   }
   L.pending = false;
+  if (L.follow && L.gameday && L.gameday.follow) L.gameday.follow(L.follow);
 }
 
 function apply() {
@@ -211,6 +212,13 @@ export function setLook(value) {
 // gfxSetting()), or null where the new renderer is not on offer.
 export function lookGraphics() {
   return L.gfx && L.gameday && L.gameday.setting ? L.gameday.setting() : null;
+}
+// Keeps that row current in the settings sheet just opened in `overlay`,
+// also once 3D arrives after it opened (gameday/gfx-row.js).
+export function followGraphics(overlay, choice, resized) {
+  if (!L.gfx) return;
+  const ask = (L.follow = { sheet: [...overlay.querySelectorAll(".tv-sheet")].pop(), choice, resized, closed: () => L.follow === ask && (L.follow = null) });
+  if (L.gameday && L.gameday.follow) L.gameday.follow(ask);
 }
 
 // The Look control for the settings row.
