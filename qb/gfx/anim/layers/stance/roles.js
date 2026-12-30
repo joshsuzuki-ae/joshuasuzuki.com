@@ -134,10 +134,15 @@ export function build(B, C, seed, env = {}) {
   // Sprinter's arms: one driven forward, the other drawn back.
   const drive1 = (sg, k = 1) => hand(sg, from(sg, -0.02 + clear, -0.62 + 0.06 * k, 0.22 + 0.36 * k), dir(sg, 0.4, -1, -0.6), { curl: 0.7 });
   const draw1 = (sg, k = 1) => hand(sg, from(sg, 0.12 + clear, -0.84 + 0.08 * k, -0.1 - 0.3 * k), dir(sg, 0.35, 0.3, -1), { curl: 0.7 });
-  const guard = (sg, x = -0.08, y = -0.45, z = 0.5, o = {}) => hand(sg, from(sg, x + clear * 0.5, y, z), dir(sg, 0.5, -1, -0.4), { d: dir(sg, -0.15, 0.6, 0.8), n: dir(sg, -0.75, -0.2, 0.6), grip: 0.6, curl: o.curl ?? 0.3 });
+  // Hands held ready: high up the palms turn out to meet a man, lower down
+  // the fingers follow the forearm and the palms face each other.
+  const guard = (sg, x = -0.08, y = -0.45, z = 0.5, o = {}) => {
+    const hi = smooth(-0.75, -0.4, y), fy = -0.45 + 1.25 * hi;
+    hand(sg, from(sg, x + clear * 0.5, y, z), dir(sg, 0.4, -1, -0.4), { d: dir(sg, -0.15, fy, 0.9 - 0.3 * hi), n: dir(sg, -0.95 + 0.45 * hi, -0.25 - 0.15 * hi, 0.05 + 0.85 * hi), grip: 0.7 + 0.15 * hi, curl: o.curl ?? 0.3 });
+  };
   const onHip = (sg) => {
     const H = hip(sg), d = dir(sg, thick * 1.25 + 0.03 * u, 0.1 * u, 0.02 * u);
-    hand(sg, [H[0] + d[0], H[1] + d[1], H[2] + d[2]], dir(sg, 1, 0.1, -0.35), { d: dir(sg, -0.1, -0.8, 0.6), n: dir(sg, -1, 0, 0), grip: 0.8, curl: 0.3 });
+    hand(sg, [H[0] + d[0], H[1] + d[1], H[2] + d[2]], dir(sg, 1, 0.1, -0.6), { d: dir(sg, -0.4, -0.9, 0.25), n: dir(sg, -0.9, 0.3, -0.3), grip: 0.85, curl: 0.3 });
   };
   // Lowers or raises the trunk until the shoulders ride `h` off the turf.
   const shouldersAt = (h, fwd = null) => {
@@ -169,9 +174,11 @@ export function build(B, C, seed, env = {}) {
     const style = o.style ?? one(1, 3), v = j(16) * 0.08;
     // The free arm: drawn back beside the ribs, hanging loose, or held out
     // ready in front of the knee.
-    if (style === 0) hand(F, from(F, 0.1 + clear, -0.62 + v * 0.6, -0.04 + v * 0.6), dir(F, 0.45, 0.2, -1), { curl: 0.65 });
-    else if (style === 1) hand(F, from(F, 0.06 + clear, -0.7 + v, 0.02 + v), dir(F, 0.5, 0.3, -1), { curl: 0.6 });
-    else hand(F, from(F, 0.02 + clear, -0.6 + v, 0.24 + v), dir(F, 0.7, 0.1, -1), { d: dir(F, -0.2, -0.5, 0.85), n: dir(F, -0.7, -0.6, -0.2), grip: 0.5, curl: 0.45 });
+    // The elbow stays in over the thigh and the wrist gives a little, so
+    // the palm faces across the body and the thumb leads.
+    if (style === 0) hand(F, from(F, 0.1 + clear, -0.62 + v * 0.6, -0.04 + v * 0.6), dir(F, 0.1, 0.1, -1), { d: dir(F, -0.25, -0.95, 0.2), n: dir(F, -1, 0.1, -0.25), grip: 0.6, curl: 0.65 });
+    else if (style === 1) hand(F, from(F, 0.06 + clear, -0.7 + v, 0.02 + v), dir(F, 0.15, 0.1, -1), { d: dir(F, -0.25, -0.95, 0.25), n: dir(F, -1, 0.1, -0.25), grip: 0.6, curl: 0.6 });
+    else hand(F, from(F, 0.02 + clear, -0.6 + v, 0.24 + v), dir(F, 0.3, 0, -1), { d: dir(F, -0.2, -0.75, 0.65), n: dir(F, -0.85, -0.3, -0.4), grip: 0.7, curl: 0.45 });
     life = { sway: 0.4, breath: 1.3, scan: 0.18, every: 2.8, hands: 0.5, bob: 0 };
   };
   // A coiled two-point crouch with foot F in front.

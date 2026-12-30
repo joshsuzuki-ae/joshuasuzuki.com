@@ -212,7 +212,7 @@ export function setArm(sk, pose, fk, i, T, pole, { palm = false, hand = null, cu
   const sol = solve2(S, T, L.lu, l2, pole, soft, 0.16);
   const fa = setLimb(sk, pose, fk, L, S, sol);
   let hq = hand;
-  if (!hq) hq = handQ(s, fa, mul(sol.hinge, -s.sg)); // thumb leads the bend
+  if (!hq) hq = handQ(s, fa, mul(sol.hinge, s.sg)); // thumb leads the bend
   else {
     // The forearm takes part of the hand's roll.
     const lq = Q(fk, L.b), a0 = perp(qv(lq, s.thumb), fa), a1 = perp(qv(qm(between(qv(hq, s.fwd), fa), hq), s.thumb), fa);
