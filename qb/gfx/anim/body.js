@@ -6,6 +6,10 @@ import { readGlb } from "./gltf.js";
 import { dressOf } from "../../js/gameday/looks.js";
 import { B, NB, BONES, PARENT } from "./skeleton.js";
 import { BUILDS } from "./core.js";
+import { createPackedSquad, loadPlayerModels } from "../players/squad.js";
+
+// The players' own loader: one pack of bodies, faces and gear.
+export { loadPlayerModels };
 
 // Finish of textured kit under this renderer's sun.
 const FINISH = {
@@ -32,8 +36,10 @@ const atlasOf = (m) => (m.prims && (m.prims.find(mapped) || {}).material) || nul
 
 // sources: { receiver, quarterback?, lineman?, ... }, each a URL, a parsed
 // model, or { url, low?, scale?, calibration? }. A build left out borrows
-// the receiver's model. Without sources: the prototype's own characters.
+// the receiver's model. Without sources: the players' pack, or the
+// prototype's own characters if it cannot be read.
 export async function loadModels(sources = null) {
+  if (!sources) { const own = await loadPlayerModels().catch(() => null); if (own) return own; }
   const at = (n) => new URL(n, import.meta.url).href;
   sources ||= Object.fromEntries(Object.keys(BUILDS).map((n) => [n, { url: at(`../render/assets/characters/${n}.glb`), low: at(`./assets/${n}_lod1.glb`), skinSet: "characters" }]));
   const one = (s) => (typeof s === "string" || s instanceof URL ? readGlb(String(s)) : Promise.resolve(s));
@@ -195,6 +201,7 @@ export function placeRoot(root, f) {
 // colors, dress, number, light, player }) } that fills me.lods[0..2] with
 // meshes, as the sculpted players' adapter does.
 export function createSquad({ light, theme, data, numbers, kit = null }) {
+  if (data.pack && !kit) return createPackedSquad({ light, theme, data });
   const group = new THREE.Group();
   group.name = "players";
   const all = kit ? [] : [...new Set(Object.values(data.models))];

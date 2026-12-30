@@ -41,6 +41,7 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
@@ -333,12 +334,13 @@ const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLe
 const gfx = nextGate(location.search);
 const CREDITS = creditsWith(gfx, WORLD_CREDITS);
 const governor = gfx
-  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew))
+  ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew), () => !picture.building && !previewDirty && !pendingCloseOverlay)
   : createGovernor(paced);
 
 
 function preparePicture(snap = null, list = false) {
   if (!gfx || !picture || !app.theme) return;
+  if (governor.end()) applyScale();
   picture.prepare(app.theme, snap, list);
   firstFrameState = null;
   previewDirty = true;
@@ -360,6 +362,7 @@ function createGfxPicture(c, opts) {
     quality,
     swap: swapCanvasFor,
     onReady() { previewDirty = true; },
+    live: () => app.state,
     onBroken() { pictureLost(); },
     onSwap(which, choice) {
       governor.next.clear();
@@ -808,10 +811,7 @@ function renderSidelineCard() {
     sitBoard.hidden = true;
     return;
   }
-  clear(sitBoard).append(
-    h("span", { class: "sit-sl-tag", text: sl.tag }),
-    ...(sl.lines || []).filter(Boolean).map((line) => h("p", { text: line }))
-  );
+  clear(sitBoard).append(...scoreboard.card(sl));
   sitBoard.hidden = false;
 }
 
@@ -2028,6 +2028,7 @@ function pocketMove(move) {
 // The snap as the teach tape is showing it: the flow has put the players and
 // the ball back where they were, and says which moment that is (flow.tape).
 const replayOverlay = createStateOverlay();
+const tapeRoom = createTapeRoom(tapeCaption, stage);
 function replayState(s) {
   return replayViewState(s, flow.tape, replayOverlay);
 }
@@ -2427,7 +2428,7 @@ function refreshHud() {
     tv.wear(stage, ourLook(app.theme));
   }
   scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
-  hudTl.hidden = !parts.length;
+  hudTl.hidden = !hudTl.firstChild;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
     if (hold.recap) lowerThird.hidden = true;
@@ -2438,8 +2439,7 @@ function refreshHud() {
       right.push(h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
   }
-  scoreboard.showClock(right);
-  hudTr.hidden = !right.length;
+  hudTr.hidden = !scoreboard.showClock(right);
   scoreboard.fit();
   syncBottomClearance();
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
@@ -4203,13 +4203,13 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
-    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
+    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game))) });
     sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
-    const board = app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game));
+    const board = scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game)));
     const boardPatch = ser
       ? { phase: "dead", down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99), board }
       : { phase: "dead", board };
@@ -4508,7 +4508,8 @@ function frame(now, paint = true) {
   const t0 = performance.now();
   const phaseNow = app.state ? app.state.phase : "";
   const inPlay = !!app.replay || !!app.sitSnap || phaseNow === "live" || phaseNow === "air" || phaseNow === "yac" || (!!app.postPlay && !app.postPlay.settled) || !!flow.loopTape;
-  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay)) applyScale();
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay, app.sideline ? null : app.state)) applyScale();
+  else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
   if (lostLayer) app.paused = true;
@@ -4708,7 +4709,7 @@ function frame(now, paint = true) {
     viewCtx.frame = true;
     // (The slab comes up a frame after the cut; the framing is there for the cut.)
     viewCtx.film = postPlayAll22Active(s) ? footprintOf(s) : null;
-    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : 0;
+    viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : tapeRoom.under(app.replay, picture.size);
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
