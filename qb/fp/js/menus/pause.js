@@ -321,7 +321,7 @@ function dailyNow(g, x) {
     h(
       "div",
       { class: "pz-status", "data-tone": g.tone },
-      h("div", { class: "pz-head-words" }, over(g.over, "qm-over-hot"), h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
+      h("div", { class: "pz-head-words" }, over(g.over, "qm-over-hot"), last ? h("h2", { class: "qm-title pz-title-next" }, h("span", { text: "Next: " }), `snap ${g.snap} of ${g.total}`) : h("h2", { class: "qm-title", text: `Snap ${g.snap} of ${g.total}` }), marks),
       h("div", { class: "pz-score" }, gradeFigure(g.grade ?? "–", g.grade === null ? "Not graded" : g.band, g.tone, "Day grade"), ceilingMeter(x.ceil, false))
     ),
     stats(g.stats),

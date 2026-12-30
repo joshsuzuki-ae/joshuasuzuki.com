@@ -67,6 +67,8 @@
 
 .qm .qm-pause .qm-title { font-size: max(30px, calc(var(--p) * 46)); }
 .qm .qm-pause .qm-title-long { font-size: max(26px, calc(var(--p) * 38)); }
+.qm .qm-pause .pz-title-next { font-size: max(26px, calc(var(--p) * 40)); }
+.qm .qm-pause .pz-title-next span { color: var(--ds-text-muted); }
 .qm .qm-pause .qm-section { margin-bottom: calc(var(--p) * 10); }
 .qm .qm-pause .pz-eyebrow, .qm .qm-pause .pz-grade small, .qm .qm-pause .pz-ceil-top span, .qm .qm-pause :is(.pz-tends, .pz-facts) dt { font: 700 var(--pz-xs) / 1.1 var(--disp); letter-spacing: var(--ds-track); text-transform: uppercase; color: var(--ds-text-faint); }
 .qm .qm-pause .pz-say { color: var(--ds-text-muted); font-size: var(--pz-sm); line-height: 1.4; text-wrap: pretty; }
@@ -369,6 +371,7 @@
   .qm .qm-pause[data-game="situation"][data-pz="play"] .qm-title-long { font-size: 22px; }
   .qm .qm-pause .pz-status .pz-head-words { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .qm .qm-pause .pz-status .pz-head-words .qm-over { grid-column: 1 / -1; }
+  .qm .qm-pause .pz-title-next { font-size: 24px; }
   .qm .qm-pause .pz-status .qm-pips { gap: 4px; }
   .qm .qm-pause .pz-status .qm-pips i { width: 24px; }
   .qm .qm-pause .pz-need { flex-wrap: nowrap; gap: 10px; padding: 6px 10px; }
