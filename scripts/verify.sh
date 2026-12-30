@@ -24,7 +24,7 @@ fi
 #                           own, the concept keys with shard 0)
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow,
 #                           split into two shards via QB_FLOW_SHARDS, the
-#                           first also running playbook-ball) and
+#                           second also running playbook-ball) and
 #                           the Gameday and players suites (world); either
 #                           may be given alone
 QB_SUITES="${QB_SUITES:-}"
@@ -178,9 +178,8 @@ run_flow_shard() {
       # The shipped first snaps: a spread of three dates checked here; every date
       # is checked in CI's "first snaps" job (build-first-snaps.mjs --check).
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-first-snaps.test.js
-      # The Playbook designer's ball handling, moved here from the verify job,
-      # which was within a minute of its ten-minute limit on slow runners.
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-oracle.test.js
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
       # First Person presentation tests run on this lighter shard.
       for t in scripts/qb-polish-*.test.js; do
         [ -e "$t" ] || continue
@@ -189,11 +188,12 @@ run_flow_shard() {
       ;;
     1)
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-oracle.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-end-zone-scoring.test.js
+      # The Playbook designer's ball handling, moved here from the verify job,
+      # which was within a minute of its ten-minute limit on slow runners.
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
       # Renderer tests for each part of qb/gfx run on this lighter shard.
       for t in scripts/qb-render-*.test.js; do
         [ -e "$t" ] || continue
