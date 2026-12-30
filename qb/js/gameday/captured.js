@@ -1532,7 +1532,7 @@ export function createCaptured(lib, later = null) {
     counts.woken++; counts.caught += n;
     if (S.dropped) counts.cut++;
     rewind(S);
-    // Hands let go of a man that long ago have come back by now.
+    // Hands let go of a man before the frames kept are taken as back.
     const H = S.dropped ? handState.get(S.id) : null;
     if (H) for (const a of H.arms) a.active = a.wasEng = false;
     let J = null;
@@ -1561,7 +1561,7 @@ export function createCaptured(lib, later = null) {
     if (!later) return step1(it, ctx, now, scale);
     const id = it.p.id;
     let S = waiting.get(id);
-    if (S !== undefined && (now - S.awake >= LATER.stays || now < S.awake) && S.n < LATER.limit && mayWait(it, ctx, now, S.r) && later.may(it, ctx)) {
+    if (S !== undefined && LATER.on && (now - S.awake >= LATER.stays || now < S.awake) && S.n < LATER.limit && mayWait(it, ctx, now, S.r) && later.may(it, ctx)) {
       const R = wait(S, it, frames.of(ctx, now), ctx, now, scale);
       R.rush = it.pose.kind === "rush" && !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
       const C = clocks(S.r, it, ctx, now, scale);

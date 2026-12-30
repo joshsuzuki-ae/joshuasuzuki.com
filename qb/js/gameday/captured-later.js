@@ -9,8 +9,9 @@
 // frame, so the figure is the one that would have been drawn.
 //
 // Frames older than LATER.keeps seconds are let go, from a frame on which
-// no fade was under way. Only where a runner's planted foot was held can
-// then differ, by a little and for a step.
+// no fade was under way. Where a runner's planted foot was held, and how
+// far a lineman's hands still trail after a block, can then differ for a
+// moment.
 //
 // Until then the player carries a stand-in: his last figure, moved and
 // turned with him. Its points (pelvis, chest, neck, head, legs, arms) serve
@@ -21,8 +22,8 @@
 // keeps: seconds of waiting frames kept at least. most: frames kept before
 // older ones may go sooner. fewest: frames kept at least. limit: frames
 // kept whatever happens. stays: seconds a figure once asked for goes on
-// being made at once.
-export const LATER = { keeps: 0.5, most: 48, fewest: 6, limit: 240, stays: 0.25 };
+// being made at once. on: false makes every figure at once (for tests).
+export const LATER = { on: true, keeps: 0.5, most: 48, fewest: 6, limit: 240, stays: 0.25 };
 
 export const LATER_MARK = Symbol("later");
 

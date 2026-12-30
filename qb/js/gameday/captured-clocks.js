@@ -43,7 +43,7 @@ export function createClocks(clips, K) {
     r.seen = ctx.replay && !ctx.huddle && phase !== "presnap" ? state.t + ahead : undefined;
     const moved = hypot2(it.x - r.x, it.y - r.y);
     r.t = now; r.x = it.x; r.y = it.y;
-    r.ends = null; r.slid = null;
+    r.slid = null;
     const whistled = phase === "dead" && !ctx.replay;
     const after = whistled ? Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : 1;
     const vx = it.v ? it.v[0] : it.joltV ? it.joltV[0] : (p.vx || 0) * after;
