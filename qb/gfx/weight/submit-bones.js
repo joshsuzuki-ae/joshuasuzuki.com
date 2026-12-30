@@ -82,7 +82,7 @@ export function createSharedBones({ renderer, squad, bones }) {
   let rows = 0, table = null;
   const size = (n) => {
     if (table) table.dispose();
-    rows = n === width ? n + 1 : n;
+    rows = n === width ? n - 1 : n;
     table = new THREE.DataTexture(data.subarray(0, rows * stride), width, rows, THREE.RGBAFormat, THREE.FloatType);
     table.needsUpdate = true;
   };
@@ -97,7 +97,7 @@ export function createSharedBones({ renderer, squad, bones }) {
   let on = true, broken = null, pass = -1, due = false;
 
   function patch(m) {
-    if (!m || !m.isMaterial || Array.isArray(m)) return false;
+    if (!m || !m.isMaterial) return false;
     const P = patched.get(m);
     if (P) return P.ok;
     if (m.isRawShaderMaterial || m.isNodeMaterial) return false;
@@ -142,8 +142,8 @@ export function createSharedBones({ renderer, squad, bones }) {
     sk.boneMatrices = mine;
     const E = { me, sk, row, at, mine, pass: -1, own: null, seen: -1, had: Object.hasOwn(sk, "update") ? sk.update : null, update: null };
     // three.js works out the bones of those in view before it draws.
-    const update = sk.update, info = renderer.info.render;
-    sk.update = E.update = function () { E.seen = info.frame; return update.call(sk); };
+    const update = sk.update;
+    sk.update = E.update = function () { E.seen = renderer.info.render.frame; return update.call(sk); };
     known.set(sk, E); list.push(E);
     patch(me.main.material);
     if (me.visor) patch(me.visor.material);
@@ -164,7 +164,7 @@ export function createSharedBones({ renderer, squad, bones }) {
     for (let i = list.length - 1; i >= 0; i--) {
       const E = list[i];
       if (E.sk.boneMatrices !== E.mine || E.sk.boneTexture) { strangers.add(E.sk); leave(E); }
-      else if (squad.men.get(E.me.id) !== E.me) leave(E);
+      else if (squad.men.get(E.me.id) !== E.me) { leave(E); patched.delete(E.me.main.material); }
     }
     if (squad.men.size !== list.length) squad.men.forEach(enter);
   }
@@ -190,9 +190,6 @@ export function createSharedBones({ renderer, squad, bones }) {
     if (broken) return;
     broken = e || new Error("submit: failed");
     console.warn("[gfx] submit: each player sends his own bones again:", broken);
-    stop();
-  }
-  function stop() {
     while (list.length) leave(list[list.length - 1]);
     unpatch();
   }
