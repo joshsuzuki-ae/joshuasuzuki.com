@@ -164,7 +164,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   const running = () => !!mixer && (rest && rest.resting ? rest.waking : mixer.ctx.state === "running" || !!context);
   const inGame = () => !game || !!(game.app && game.app.game) || !!(game.loadingScreen && game.loadingScreen());
   const need = () => {
-    if (rest && rest.resting) rest.need();
+    if (rest) rest.need();
   };
   const covered = () => !!game && game.covered();
   const gate = createCallGate(
@@ -321,7 +321,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     unlock() {
       if (rest && audio.enabled) {
         rest.input();
-        if (rest.resting) return;
+        // (While a resume is pending, the press still asks for one of its own.)
+        if (rest.asleep) return;
       }
       raw.unlock();
     },
@@ -470,7 +471,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
         else window.addEventListener("fp-menus-ready", (e) => credit(e.detail || window.fpMenus), { once: true });
         const unlock = (ev) => {
           if (!audio.enabled) return;
-          if (rest && rest.resting) return;
+          if (rest && rest.asleep) return;
           const act = navigator.userActivation;
           // A touch or a bare modifier grants nothing yet: the next event will.
           if (!running() && act && !act.isActive && !act.hasBeenActive && ev.type !== "click" && ev.type !== "touchend") return;

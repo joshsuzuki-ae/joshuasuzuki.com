@@ -3,7 +3,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { CALL, KINDS, bankIndex, fakeBank, fakeContext, handPlay, manifest, packIndex, seeded, serve, tick } from "./qb-audio/fp/test-kit.mjs";
-import { createLightBank, DULL, KEEP, WARM } from "../qb/fp/js/audio/light-bank.js";
+import { createLightBank, DULL, KEEP, RETRY_MS, WARM } from "../qb/fp/js/audio/light-bank.js";
 import { createRest, MENU_FADE, MENU_IDLE, PAUSE_FADE, PAUSE_LINGER } from "../qb/fp/js/audio/idle-rest.js";
 import { ALWAYS_LIGHT, VOICE_LEAST, VOICE_SECONDS, VOICE_SPARE, stageOf, stagedLines } from "../qb/fp/js/audio/voice-stages.js";
 import { withLightSfx } from "../qb/fp/js/audio/light-sfx.js";
@@ -147,6 +147,46 @@ test("at the menu only the clap and the preview wait decoded beside the crowd", 
   assert.equal(decoded.n, 2, "going back to the menu decodes nothing");
   const c = bank.takes("catch")[0];
   assert.ok(Math.abs(c.buf.getChannelData(0)[Math.round(c.s * SR) + 5] - mark(Math.round(c.at * SR) + 5)) < 1e-6);
+});
+
+test("field sounds that fail to decode at game start are tried again, a few times", async (t) => {
+  let fails = 0;
+  const decode = (ctx) => {
+    if (fails-- > 0) throw new Error("no decoder");
+    return whole(ctx);
+  };
+  const { bank, light, decoded } = await lightBank(t, { only: ["field"], active: false, decode });
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const wait = async (ms) => {
+      mock.timers.tick(ms);
+      await bank.idle();
+    };
+    fails = 2;
+    await light.setActive(true);
+    assert.ok(!bank.takes("throw")[0].buf);
+    assert.equal(bank.busy, false, "waiting to retry holds nothing up");
+    await wait(RETRY_MS[0]);
+    assert.equal(decoded.n, 3);
+    await wait(RETRY_MS[1]);
+    assert.ok(bank.takes("throw")[0].buf);
+
+    await light.setActive(false);
+    fails = Infinity;
+    const n = decoded.n;
+    await light.setActive(true);
+    for (const ms of [...RETRY_MS, 600000]) await wait(ms);
+    assert.equal(decoded.n - n, 1 + RETRY_MS.length, "then it gives up");
+
+    await light.setActive(false);
+    await light.setActive(true);
+    await light.setActive(false);
+    const m = decoded.n;
+    await wait(600000);
+    assert.equal(decoded.n, m, "back at the menu nothing is retried");
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("reactions pair the same takes the full cache would", async (t) => {
@@ -336,9 +376,9 @@ test("a shared effect not decoded is decoded when asked for", async (t) => {
 function resting(t, { lean = true, silent = false } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const ctx = fakeContext();
-  const st = { lean, silent, busy: false, ms: 0, calm: [] };
+  const st = { lean, silent, busy: false, able: true, ms: 0, calm: [] };
   const mixer = { cueEnds: 0, calm: (on, s) => st.calm.push([on, s]) };
-  const rest = createRest({ ctx, mixer, lean: () => st.lean, silent: () => st.silent, busy: () => st.busy, now: () => st.ms });
+  const rest = createRest({ ctx, mixer, lean: () => st.lean, able: () => st.able, silent: () => st.silent, busy: () => st.busy, now: () => st.ms });
   const pass = async (sec) => {
     for (let i = 0; i < Math.round(sec * 10); i++) {
       st.ms += 100;
@@ -465,6 +505,116 @@ test("at full weight only true silence sleeps", async (t) => {
   assert.equal(ctx.state, "suspended");
   rest.reset();
   assert.equal(rest.resting, false);
+});
+
+test("a suspend still landing when the context is handed over and back is undone", async (t) => {
+  const { ctx, st, rest, pass } = resting(t);
+  let land = null;
+  ctx.suspend = () => new Promise((r) => (land = () => ((ctx.state = "suspended"), r())));
+  rest.scene("pause");
+  await pass(PAUSE_FADE + 1);
+  assert.ok(rest.asleep && ctx.state === "running");
+  st.able = false;
+  rest.reset();
+  st.able = true;
+  rest.resume();
+  land();
+  await flush();
+  assert.equal(ctx.state, "running");
+
+  rest.scene("play");
+  rest.scene("pause");
+  land = null;
+  await pass(PAUSE_FADE + 1);
+  assert.ok(land);
+  st.able = false;
+  rest.reset();
+  st.able = true;
+  rest.resume();
+  st.able = false;
+  rest.reset();
+  land();
+  await flush();
+  assert.equal(ctx.state, "suspended", "hidden again, it stays suspended");
+});
+
+function gameSound({ context = fakeContext(), ...opts } = {}) {
+  const ui = createUiAudio({ store: null, target: null });
+  const weight = createWeight(true);
+  const ctx = context || opts.ctx;
+  const sound = createFpSound({ context, ui, light: true, voices: lightVoices(), bank: { open: sprites(ctx).open, packs: [] } });
+  const app = { game: null, state: null, frames: [], pocket: { mode: "set", slow: false, scale: 1 }, paused: false, loopReplay: null, replay: null };
+  sound.attach({ app, view: {}, flow: {}, events: createGameEvents(), weight, covered: () => true, menuOpen: () => true, loadingScreen: () => false, lobArmed: () => false });
+  return { ctx, ui, sound, a: sound.audio, app };
+}
+async function passMocked(ctx, sec) {
+  for (let i = 0; i < sec * 10; i++) {
+    if (ctx.state === "running") ctx.currentTime += 0.1;
+    mock.timers.tick(100);
+    await flush();
+  }
+}
+
+test("a press while a resume is pending still unlocks the usual way", async (t) => {
+  serve(t);
+  const ctx = fakeContext();
+  const on = {};
+  const listen = (type, fn) => (on[type] ||= []).push(fn);
+  const fire = (type) => (on[type] || []).forEach((fn) => fn({ type }));
+  globalThis.window = { AudioContext: function () { return ctx; }, requestIdleCallback() {}, addEventListener: listen };
+  const prev = globalThis.document;
+  globalThis.document = { hidden: false, addEventListener: listen, createElement: () => ({}), head: { append() {} }, querySelector: () => null };
+  try {
+    const { a, ui, app } = gameSound({ context: null, ctx });
+    a.unlock();
+    Object.assign(app, { game: { mode: "daily" }, state: handPlay() });
+    mock.timers.enable({ apis: ["setTimeout"] });
+    app.paused = true;
+    a.setPaused(true);
+    await passMocked(ctx, PAUSE_LINGER + 1.5);
+    assert.equal(ctx.state, "suspended");
+    let asked = 0;
+    ctx.resume = () => (asked++, new Promise(() => {}));
+    fire("keydown");
+    a.unlock();
+    assert.equal(asked, 0, "asleep in pause, a bare key asks for nothing");
+    ui.api.cue("select");
+    assert.equal(asked, 1);
+    a.unlock();
+    assert.equal(asked, 2);
+    fire("keydown");
+    assert.equal(asked, 3);
+    ctx.resume = async () => (ctx.state = "running");
+    fire("pointerdown");
+    assert.equal(ctx.state, "running");
+  } finally {
+    mock.timers.reset();
+    if (prev === undefined) delete globalThis.document;
+    else globalThis.document = prev;
+  }
+});
+
+test("a game sound asked for while the crowd fades brings it back", async (t) => {
+  serve(t, new Set(), { bank: true });
+  let ms = 1000;
+  t.mock.method(performance, "now", () => ms);
+  const { ctx, sound, a } = gameSound();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    a.unlock();
+    sound.tick();
+    const level = sound.mixer.amb.gain.value;
+    ms += MENU_IDLE * 1000;
+    await passMocked(ctx, 1);
+    assert.equal(sound.mixer.amb.gain.value, 0, "fading");
+    assert.equal(ctx.state, "running");
+    a.sfx("snap");
+    assert.equal(sound.mixer.amb.gain.value, level);
+    await passMocked(ctx, MENU_FADE + 2);
+    assert.equal(ctx.state, "running");
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("the game's sound sleeps in pause and answers a cue at once", async (t) => {

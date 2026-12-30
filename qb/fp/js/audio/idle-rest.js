@@ -176,10 +176,13 @@ export function createRest({ ctx, mixer, lean = () => false, able = () => true, 
       asleep = false;
       waking = null;
       restore(BACK);
-        inputAt = quietAt = now();
+      inputAt = quietAt = now();
     },
     resume() {
       inputAt = quietAt = now();
+      // A suspend asked for before reset() may land after the context was
+      // handed back.
+      if (falling) falling.then(() => !asleep && able() && ctx.state !== "running" && Promise.resolve(ctx.resume()).catch(() => {}));
       if (IDLE.has(scene) && !asleep) later(LOOK);
     },
   };

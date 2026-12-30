@@ -14,6 +14,7 @@ const EDGE = 0.01; // seconds kept on each side of a clip
 export const REMEMBERED = 45; // seconds of reactions the full cache held
 export const KEEP = 16; // seconds of reactions held decoded
 export const WARM = 4; // reactions decoded ahead
+export const RETRY_MS = [1000, 4000, 15000]; // waits before decoding a field sprite again
 
 // Under -40 dB of what is heard of these lies above 10 kHz.
 export const DULL = new Set(["breath", "heartbeat", "sack", "lob", "whoosh", "slowIn", "slowOut", "bounce", "bounceSoft", "punt", "snapUnder"]);
@@ -83,6 +84,8 @@ export function createLightBank({ active = true, warm: warmCount = WARM } = {}) 
   let step = "step";
   let tending = null;
   let again = false;
+  let retry = 0;
+  let tries = 0;
 
   const wanted = (c) => inner.has(c) && (active ? !STEPS.has(c.group) || c.group === step : AT_MENU.has(c.group));
 
@@ -102,17 +105,33 @@ export function createLightBank({ active = true, warm: warmCount = WARM } = {}) 
     arrange(sp, sp.list.some((c) => !c.buf && wanted(c)) ? await sp.decode() : null);
   }
   function tendAll() {
+    clearTimeout(retry);
+    retry = 0;
     if (tending) {
       again = true;
       return tending;
     }
     tending = (async () => {
+      let failed;
       do {
-        again = false;
-        await Promise.all(field.map((sp) => tend(sp).catch((e) => console.warn("QB1 audio:", e))));
+        again = failed = false;
+        await Promise.all(field.map((sp) => tend(sp).catch((e) => {
+          failed = true;
+          console.warn("QB1 audio:", e);
+        })));
       } while (again);
+      if (!failed) tries = 0;
+      else if (tries < RETRY_MS.length) {
+        retry = setTimeout(tendAll, RETRY_MS[tries++]);
+        if (retry && retry.unref) retry.unref();
+      }
     })().finally(() => (tending = null));
     return tending;
+  }
+  // What is wanted has changed: failures get their retries afresh.
+  function retend() {
+    tries = 0;
+    return tendAll();
   }
 
   function remember(c) {
@@ -165,7 +184,7 @@ export function createLightBank({ active = true, warm: warmCount = WARM } = {}) 
     steps(name) {
       if (name === step) return;
       step = name;
-      if (active) tendAll();
+      if (active) retend();
     },
     get active() {
       return active;
@@ -175,7 +194,7 @@ export function createLightBank({ active = true, warm: warmCount = WARM } = {}) 
       if (on === active) return tending || Promise.resolve();
       active = on;
       if (!on) inner.release();
-      return tendAll();
+      return retend();
     },
 
     // A weather loop stays out of the cache of reactions, where it would
