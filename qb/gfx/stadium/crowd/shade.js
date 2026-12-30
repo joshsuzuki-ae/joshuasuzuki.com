@@ -257,7 +257,7 @@ void main(){
     float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, k) : step(0.5, k), w = 0.0;
     int fa = k > 0.5 ? act : idle, fb = fa;
     bool posing = pose > 0.0 && pose < 1.0;
-    if (posing) { fa = idle; fb = act; w = pose; vb = va; }
+    if (posing) { fa = idle; fb = act; w = pose; if (across > 0.5) va = vb; vb = va; }
     else if (vb != va) {
       // The same two layers carry one angle over into the next.
       if (uFrom.w > 0.5 && across > 0.02 && across < 0.98) w = across;
@@ -341,7 +341,7 @@ void main(){
       float sunny = kl / max(kl + al, 1e-4) * smoothstep(-0.1, 0.4, L3.z);
       vec2 off = clamp(-L3.xy / max(L3.z, 0.5), -1.2, 1.2) * 0.2 * sunny + vec2(0.0, -0.06);
       // Just behind the body and in front of whatever stands behind it.
-      p = at.xyz + (vec3(0.0, 0.0, ${f(P)}) + right * (s2.x + off.x) + upv * (s2.y + off.y - ${f(P)}) + toward * clamp(A.pl.x - 0.25, -0.12, 0.1) + lean) * sc;
+      p = at.xyz + (vec3(0.0, 0.0, ${f(P)}) + right * (s2.x + off.x) + upv * (s2.y + off.y - ${f(P)}) + toward * clamp(mix(A.pl.x, B.pl.x, w) - 0.25, -0.12, 0.1) + lean) * sc;
       pull = 0.0;
       castK = uCalm.z * mix(0.6, 1.0, sunny) * smoothstep(uFrom.y, uFrom.y * 1.8, size);
     }
@@ -417,12 +417,14 @@ void main(){
     vec3 s = textureLod(tAtlas, vUv.xy, lod).rgb;
     float cov = s.b, skin = s.g, sh = s.r, wb = 0.0, crisp = vSplit.w;
     // Folds and features stand out from the blur around them.
-    if (crisp > 0.01 && b <= 0.0) sh = clamp(sh + (sh - textureLod(tAtlas, vUv.xy, lod + 2.0).r) * 0.7 * crisp, 0.0, 1.0);
+    float lift = 0.7 * crisp;
+    if (lift > 0.01) sh = clamp(sh + (sh - textureLod(tAtlas, vUv.xy, lod + 2.0).r) * lift, 0.0, 1.0);
     if (b > 0.0) {
       vec3 s2 = textureLod(tAtlas, vUv.zw, lod).rgb;
       float ca = s.b * crIn(vLoc.xy) * (1.0 - b), cb = s2.b * crIn(vLoc.zw) * b;
       cov = ca + cb;
       wb = cb / max(cov, 1e-3);
+      if (lift > 0.01) s2.r = clamp(s2.r + (s2.r - textureLod(tAtlas, vUv.zw, lod + 2.0).r) * lift, 0.0, 1.0);
       skin = mix(skin, s2.g, wb); sh = mix(sh, s2.r, wb);
       // Keep the outline whole while one figure gives way to the other.
       cov = min(1.0, cov * (1.0 + 3.2 * b * (1.0 - b)));

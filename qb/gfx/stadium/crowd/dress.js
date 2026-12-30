@@ -2,6 +2,8 @@
 // { x, y, z, yaw, sky, section, upper, row } with optional `stand` and
 // `club`; neighbors are found by position.
 import { CENTER_X, MID_Y, lin, mix3 } from "../../render/shared.js";
+import { packColor } from "./atlas.js";
+import { arrange } from "./pick.js";
 
 const SKINS = ["#e2b294", "#d4a182", "#c5906e", "#b78363", "#a6765a", "#98694f", "#865a43", "#774e3a"];
 const NEUTRAL = ["#34363b", "#4a4d54", "#7c7a77", "#8a867f", "#2c2d31", "#3a3c42", "#5a5d63", "#6c6e72", "#33405a", "#56647a", "#80766a", "#4b5446", "#6a4a3c", "#2f3136"];
@@ -31,18 +33,6 @@ function seedOf(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
   return h >>> 0;
-}
-// Smooth repeatable noise in [0, 1].
-function noise(x, y, z, size, seed) {
-  x /= size; y /= size; z /= size * 0.6;
-  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
-  let u = x - X, v = y - Y, w = z - Z;
-  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
-  const o = X + seed * 101;
-  const a = hash(o, Y, Z), b = hash(o + 1, Y, Z), c = hash(o, Y + 1, Z), d = hash(o + 1, Y + 1, Z);
-  const e = hash(o, Y, Z + 1), f = hash(o + 1, Y, Z + 1), g = hash(o, Y + 1, Z + 1), h = hash(o + 1, Y + 1, Z + 1);
-  const lo = a + (b - a) * u + (c + (d - c) * u - a - (b - a) * u) * v, hi = e + (f - e) * u + (g + (h - g) * u - e - (f - e) * u) * v;
-  return lo + (hi - lo) * w;
 }
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 export const luma = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
@@ -86,6 +76,30 @@ export const FLAG = { empty: 1, terrace: 2, away: 4, front: 8, loud: 16, club: 3
 
 // Shares of all seats given to the visitors and to each loud home block.
 export const BLOCKS = { visit: 0.025, loud: 0.012, loud2: 0.01 };
+// A table of repeatable random numbers. Each crowd reads it from its own
+// place, and each seat takes a run of them.
+const DICE_N = 16384, DICE_M = DICE_N - 1, RUN = 16;
+const DICE = (() => {
+  const d = new Float32Array(DICE_N + RUN);
+  let x = 0x2545f491;
+  for (let i = 0; i < DICE_N; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; d[i] = (x >>> 8) / 16777216; }
+  d.copyWithin(DICE_N, 0, RUN);
+  return d;
+})();
+
+// Smooth noise from a small lattice.
+const LATTICE = Float32Array.from({ length: 1024 }, (_, i) => hash(i & 31, i >> 5, 11));
+function noise(x, y, z, size, seed) {
+  const k = 1 / size;
+  x = x * k + z * k * 0.7 + seed * 7.3 + 4096; y = y * k - z * k * 0.5 + seed * 3.1 + 4096;
+  const X = x | 0, Y = y | 0;
+  let u = x - X, v = y - Y;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+  const x0 = X & 31, x1 = (X + 1) & 31, y0 = (Y & 31) << 5, y1 = ((Y + 1) & 31) << 5;
+  const a = LATTICE[y0 | x0], b = LATTICE[y0 | x1], c = LATTICE[y1 | x0], d = LATTICE[y1 | x1];
+  const lo = a + (b - a) * u, hi = c + (d - c) * u;
+  return lo + (hi - lo) * v;
+}
 
 // What depends on the seats alone, worked out once for each list.
 const layouts = new WeakMap();
@@ -96,64 +110,86 @@ function layoutOf(seats) {
   const step = Math.max(1, seats.length / 100000);
   const list = step > 1 ? seats.filter((_, i) => Math.floor(i / step) !== Math.floor((i - 1) / step)) : seats;
   const N = list.length;
-  const X = new Float32Array(N), Yy = new Float32Array(N), Z = new Float32Array(N), yaw = new Float32Array(N), cx = new Float32Array(N), cy = new Float32Array(N);
+  const P = new Float32Array(N * 4), X = new Float32Array(N), Yy = new Float32Array(N), Z = new Float32Array(N), cx = new Float32Array(N), cy = new Float32Array(N);
   const groups = [], ids = new Map(), of = new Uint16Array(N), joins = new Uint8Array(N), bits = new Uint8Array(N), rows = new Uint8Array(N), sky = new Float32Array(N);
-  let clubbed = 0, lastSec, lastUp = -1, g = null;
+  let clubbed = 0, lastSec, lastUp = -1, g = null, gid = 0, lastYaw = NaN, c = 1, sn = 0, px = 0, py = 0, pz = 0, pg = -1;
   for (let i = 0; i < N; i++) {
-    const s = list[i], u = s.upper ? 1 : 0;
-    if (!g || s.section !== lastSec || u !== lastUp) {
-      let m = ids.get(s.section);
-      if (!m) ids.set(s.section, (m = [null, null]));
-      if (!m[u]) groups.push((m[u] = { n: 0, lo: Infinity, hi: -Infinity, x: 0, y: 0, z: 0, upper: !!u, clubs: 0, stands: 0, club: false, terrace: false, id: groups.length, at: 0 }));
-      g = m[u]; lastSec = s.section; lastUp = u;
+    const s = list[i], u = s.upper ? 1 : 0, sec = s.section;
+    if (!g || sec !== lastSec || u !== lastUp) {
+      let m = ids.get(sec);
+      if (!m) ids.set(sec, (m = [null, null]));
+      if (!m[u]) groups.push((m[u] = { n: 0, lo: 1e9, hi: -1e9, x: 0.5, y: 0.5, z: 0.5, upper: !!u, clubs: 0, stands: 0, club: false, terrace: false, taken: false, id: groups.length, at: 0 }));
+      g = m[u]; gid = g.id; lastSec = sec; lastUp = u;
     }
-    of[i] = g.id;
+    of[i] = gid;
     const x = s.x, y = s.y, z = s.z, a = s.yaw || 0;
-    X[i] = x; Yy[i] = y; Z[i] = z; yaw[i] = a; cx[i] = Math.cos(a); cy[i] = Math.sin(a);
+    if (a !== lastYaw) { lastYaw = a; c = Math.cos(a); sn = Math.sin(a); }
+    X[i] = x; Yy[i] = y; Z[i] = z; cx[i] = c; cy[i] = sn;
+    const o = i * 4;
+    P[o] = x; P[o + 1] = y; P[o + 2] = z; P[o + 3] = a;
     g.n++; g.x += x; g.y += y; g.z += z;
     if (z < g.lo) g.lo = z;
     if (z > g.hi) g.hi = z;
-    if (s.club) { clubbed++; g.clubs++; }
-    if (s.stand) g.stands++;
-    bits[i] = (s.stand !== undefined ? (s.stand ? 1 : 2) : 0) | (s.club ? 4 : 0) | (u ? 8 : 0);
-    rows[i] = Math.min(255, s.row || 0); sky[i] = clamp(s.sky ?? 1);
-    if (i > 0 && of[i - 1] === g.id && Math.abs(z - Z[i - 1]) <= 0.1 && (x - X[i - 1]) ** 2 + (y - Yy[i - 1]) ** 2 <= 2.5) joins[i] = 1;
+    const club = s.club, stand = s.stand;
+    let b = u << 3;
+    if (club) { clubbed++; g.clubs++; b |= 4; }
+    if (stand !== undefined) { if (stand) { g.stands++; b |= 1; } else b |= 2; }
+    bits[i] = b;
+    const row = s.row || 0;
+    rows[i] = row > 255 ? 255 : row;
+    const k = s.sky;
+    sky[i] = k === undefined || k > 1 ? 1 : k < 0 ? 0 : k;
+    const dx = x - px, dy = y - py;
+    if (pg === gid && Math.abs(z - pz) <= 0.1 && dx * dx + dy * dy <= 2.5) joins[i] = 1;
+    px = x; py = y; pz = z; pg = gid;
   }
   // A group on one flat floor, where the rest of the stadium is raked, is
   // standing room.
   let raked = 0, at = 0;
-  for (const q of groups) { if (q.hi - q.lo > 0.2) raked += q.n; q.club = q.clubs > q.n / 2; q.x /= q.n; q.y /= q.n; q.z /= q.n; q.at = at; at += q.n; }
-  for (const q of groups) q.terrace = raked > N / 2 && q.n >= 4 && q.hi - q.lo < 0.05;
-  const members = new Int32Array(N), fillAt = Int32Array.from(groups, (q) => q.at);
-  for (let i = 0; i < N; i++) {
-    members[fillAt[of[i]]++] = i;
-    let b = bits[i];
-    if (!(b & 3) && groups[of[i]].terrace) b |= 1;
-    if (b & 4 || (!clubbed && !(b & 8) && rows[i] >= 18 && Math.abs(X[i] - CENTER_X) > 40 && Math.abs(Yy[i] - MID_Y) < 35)) b |= 16;
-    bits[i] = b;
+  const fillAt = new Int32Array(groups.length), flat = new Uint8Array(groups.length);
+  for (const q of groups) {
+    if (q.hi - q.lo > 0.2) raked += q.n;
+    q.club = q.clubs > q.n / 2; q.x = (q.x - 0.5) / q.n; q.y = (q.y - 0.5) / q.n; q.z = (q.z - 0.5) / q.n;
+    q.at = fillAt[q.id] = at; at += q.n;
   }
-
+  for (const q of groups) { q.terrace = raked > N / 2 && q.n >= 4 && q.hi - q.lo < 0.05; flat[q.id] = q.terrace ? 1 : 0; }
+  const members = new Int32Array(N);
   // Occupancy grid, to know who has someone in front.
-  const cellKey = (x, y, z) => ((Math.imul(Math.floor(x), 73856093) ^ Math.imul(Math.floor(y), 19349663) ^ Math.imul(Math.floor(z / 6), 83492791)) >>> 0) & 65535;
-  const head = new Int32Array(65536).fill(-1), next = new Int32Array(N);
-  for (let i = 0; i < N; i++) { const k = cellKey(X[i], Yy[i], Z[i]); next[i] = head[k]; head[k] = i; }
-  const cover = new Int8Array(N).fill(-1);
-  const covered = (j) => {
-    if (cover[j] >= 0) return cover[j] === 1;
-    const x = X[j] + cx[j] * 0.95, y = Yy[j] + cy[j] * 0.95, z = Z[j];
-    let hit = 0;
-    for (let dz = 0; dz < 2 && !hit; dz++) {
-      for (let i = head[cellKey(x, y, z - 0.4 - dz * 1.2)]; i >= 0; i = next[i]) {
-        if (Z[i] < z - 0.1 && Z[i] > z - 1.6 && Math.abs(X[i] - x) < 1.2 && Math.abs(Yy[i] - y) < 1.2) { hit = 1; break; }
-      }
-      if (Math.floor((z - 0.4) / 6) === Math.floor((z - 1.6) / 6)) break;
-    }
-    cover[j] = hit;
-    return hit === 1;
-  };
-  Y = { len: seats.length, N, X, Y: Yy, Z, yaw, cx, cy, groups, of, joins, members, bits, rows, sky, covered };
+  const head = new Int32Array(32768).fill(-1), next = new Int32Array(N);
+  for (let i = 0; i < N; i++) {
+    const id = of[i];
+    members[fillAt[id]++] = i;
+    let b = bits[i];
+    if ((b & 3) === 0) b |= flat[id];
+    if ((b & 4) || (!clubbed && !(b & 8) && rows[i] >= 18 && Math.abs(X[i] - CENTER_X) > 40 && Math.abs(Yy[i] - MID_Y) < 35)) b |= 16;
+    bits[i] = b;
+    const k = cellKey(X[i], Yy[i], Z[i]);
+    next[i] = head[k]; head[k] = i;
+  }
+  const { order, chunks } = arrange(P, N);
+  const slot = new Int32Array(N);
+  for (let i = 0; i < N; i++) slot[order[i]] = i;
+  Y = { len: seats.length, N, P, X, Y: Yy, Z, cx, cy, groups, joins, members, bits, rows, sky, head, next, cover: new Int8Array(N).fill(-1), chunks, slot };
   layouts.set(seats, Y);
   return Y;
+}
+function cellKey(x, y, z) {
+  return (Math.imul((x + 8192) | 0, 73856093) ^ Math.imul((y + 8192) | 0, 19349663) ^ Math.imul(((z + 600) / 6) | 0, 83492791)) & 32767;
+}
+function covered(L, j) {
+  const known = L.cover[j];
+  if (known >= 0) return known;
+  const X = L.X, Y = L.Y, Z = L.Z, x = X[j] + L.cx[j] * 0.95, y = Y[j] + L.cy[j] * 0.95, z = Z[j];
+  let hit = 0;
+  const k0 = cellKey(x, y, z - 0.4), k1 = cellKey(x, y, z - 1.6);
+  for (let n = 0; n < 2 && !hit; n++) {
+    for (let i = L.head[n ? k1 : k0]; i >= 0; i = L.next[i]) {
+      if (Z[i] < z - 0.1 && Z[i] > z - 1.6 && Math.abs(X[i] - x) < 1.2 && Math.abs(Y[i] - y) < 1.2) { hit = 1; break; }
+    }
+    if (k0 === k1) break;
+  }
+  L.cover[j] = hit;
+  return hit;
 }
 
 // Marks about `want` seats around a spot: the nearest section of the
@@ -193,12 +229,18 @@ function block(Y, mark, tag, x, y, want) {
   }
 }
 
-// Returns flat arrays, one entry per drawn seat.
-export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 0, night = 0, cast = PLAIN } = {}) {
+const pack = (c, m = 1) => packColor(c[0] * m, c[1] * m, c[2] * m);
+const u8 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
+const FAN_K = 12, BODY_K = 16, AVG_K = 16;
+
+// Returns one entry per drawn seat, neighbors kept together: `rows` holds
+// sixteen numbers each as the shaders read them (place and facing; top,
+// trousers, skin, head; trim, average, figures and flags, temper; seed,
+// size, sky, turn), `pos` and `kind` serve pick.js.
+export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 0, night = 0, cast = PLAIN, width = 256 } = {}) {
   if (!cast || !cast.length) cast = PLAIN;
   const D = crowdOf(theme);
   let diceAt = (99 ^ D.seed) | 0 || 1;
-  // A cheap repeatable generator; each seat draws about twenty numbers.
   const rnd = () => { diceAt ^= diceAt << 13; diceAt ^= diceAt >>> 17; diceAt ^= diceAt << 5; return (diceAt >>> 8) / 16777216; };
   const pick = (a) => a[(rnd() * a.length) | 0];
   const homeT = theme.home || {}, awayT = theme.away || {};
@@ -210,149 +252,214 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
   const clubSeat = scale3(mix3(home2, [0.1, 0.1, 0.1], 0.6), 0.7);
   const outCol = [home, home2, mix3(white, home, 0.12)][D.out];
 
-  const Y = layoutOf(seats), { N, X, Z, of, joins, bits, rows, covered } = Y, Ys = Y.Y, yaws = Y.yaw, cxs = Y.cx, cys = Y.cy, skies = Y.sky, groups = Y.groups;
+  const Y = layoutOf(seats), N = Y.N;
   // Visitors sit together in one corner off their sideline; the loudest
   // home section, all in one color, fills a block behind an end zone.
   const mark = new Uint8Array(N);
-  for (const g of groups) g.taken = false;
+  for (const g of Y.groups) g.taken = false;
   block(Y, mark, 1, CENTER_X + 45, MID_Y + 62, N * BLOCKS.visit);
   block(Y, mark, 2, CENTER_X + D.side * 22, MID_Y + 80, N * BLOCKS.loud);
   if (D.share > 0.4) block(Y, mark, 2, CENTER_X - D.side * 44, MID_Y - 30, N * BLOCKS.loud2);
 
   // How cold it feels, and what that has people wear.
   const cold = clamp(Math.max(D.cold * 0.7 + (night > 0.5 ? 0.15 : 0), snow > 0 ? 1 : wet > 0 ? 0.8 : 0));
-  const table = (fan, club) => cast.map((c, i) => {
-    let w = Math.exp(-(((c.warm - cold) / 0.5) ** 2)) + 0.2;
-    w *= fan ? 0.4 + c.fan : 1.4 - c.fan * 0.9;
-    w *= c.fem ? 0.85 : 1.1;
-    if (c.hat === 2) w *= 0.1 + cold * cold * 1.3;
-    else if (c.hat) w *= 1 + wet * 0.5;
-    if (club) w *= c.club ? 2 : 0.8;
-    return [i, w];
-  });
-  const castPick = [table(0, 0), table(1, 0), table(0, 1), table(1, 1)].map(cumulative);
-  const skin0 = Int8Array.from(cast, (c) => c.skin[0]), skins1 = Int8Array.from(cast, (c) => c.skin[1] - c.skin[0] + 1);
-  const hatted = Uint8Array.from(cast, (c) => (c.hat ? 1 : 0)), greys = Uint8Array.from(cast, (c) => (c.grey ? 1 : 0)), broads = Uint8Array.from(cast, (c) => (c.broad ? 1 : 0));
+  const castPick = new Uint8Array(1024);
+  for (let t = 0; t < 4; t++) {
+    const fan = t & 1, club = t & 2;
+    castPick.set(cumulative(cast.map((c, i) => {
+      let w = Math.exp(-(((c.warm - cold) / 0.5) ** 2)) + 0.2;
+      w *= fan ? 0.4 + c.fan : 1.4 - c.fan * 0.9;
+      w *= c.fem ? 0.85 : 1.1;
+      if (c.hat === 2) w *= 0.1 + cold * cold * 1.3;
+      else if (c.hat) w *= 1 + wet * 0.5;
+      if (club) w *= c.club ? 2 : 0.8;
+      return [i, w];
+    })), t * 256);
+  }
 
+  // A wardrobe made up front: each person of the cast in a dozen outfits
+  // of each side's colors and in every plain color.
+  const NC = cast.length, NN = neutral.length, PER = (FAN_K + NN) * NC;
+  const body = new Float32Array(NC * BODY_K * 3);
+  for (let w = 0, o = 0; w < NC; w++) for (let k = 0; k < BODY_K; k++, o += 3) {
+    const c = cast[w], tone = c.skin[0] + ((rnd() * (c.skin[1] - c.skin[0] + 1)) | 0);
+    body[o] = pack(pick(pants)); body[o + 1] = pack(skins[tone]);
+    body[o + 2] = pack(hair[c.grey && rnd() < 0.35 ? 7 : tone > 4 ? (rnd() * 3) | 0 : (rnd() * 7.2) | 0]);
+  }
+  const wear = new Float32Array(3 * PER * 3), avgs = new Float32Array(3 * AVG_K);
+  const sides = [[home, home2], [away, away2], [outCol, D.out === 1 ? home : home2]];
+  for (let s = 0; s < 3; s++) {
+    const [main, second] = sides[s], loud = s === 2;
+    let o = s * PER * 3;
+    for (let w = 0; w < NC; w++) for (let k = 0; k < FAN_K + NN; k++, o += 3) {
+      const fan = k < FAN_K, alt = fan && !loud && (k + 0.5) / FAN_K < D.second;
+      const shirt = fan ? (alt ? second : main) : neutral[k - FAN_K];
+      const tone = loud ? 0.6 + rnd() * 0.5 : 0.75 + rnd() * 0.42, tr = rnd();
+      const trim = fan ? (alt ? main : tr < 0.35 ? second : tr < 0.65 ? white : black) : tr < 0.25 ? main : tr < 0.5 ? white : tr < 0.8 ? black : scale3(shirt, 0.7);
+      wear[o] = pack(shirt, tone);
+      // Broad panels of trim stay close to the top.
+      wear[o + 1] = pack(mix3(shirt, trim, cast[w].broad ? 0.6 : 0.85), tone);
+      if (cast[w].hat) {
+        const hr = rnd();
+        wear[o + 2] = pack(hr < (loud ? 0.6 : fan ? 0.4 : 0.25) ? main : hr < 0.5 && fan ? second : pick(caps)) + 1;
+      }
+    }
+    for (let k = 0; k < AVG_K; k++) {
+      const share = k / (AVG_K - 1);
+      avgs[s * AVG_K + k] = pack(mix3(mix3(neutralAvg, second, D.second * share), main, share * (1 - D.second)));
+    }
+  }
+
+  const T = new Float32Array(Math.max(1, Math.ceil(N / width)) * width * 16);
   const F = {
-    n: 0, count: 0, seat, clubSeat, crowd: D,
-    pos: new Float32Array(N * 4), col: new Float32Array(N * 18),
-    idle: new Uint8Array(N), act: new Uint8Array(N), flag: new Uint8Array(N), turn: new Float32Array(N),
-    seed: new Float32Array(N), eager: new Float32Array(N), delay: new Float32Array(N), scale: new Float32Array(N), sky: new Float32Array(N),
-    group: new Uint16Array(N),
+    n: N, count: 0, seat, clubSeat, crowd: D, rows: T, chunks: Y.chunks,
+    pos: new Float32Array(N * 3), kind: new Uint8Array(N),
+    idle: new Uint8Array(N), act: new Uint8Array(N), flag: new Uint8Array(N),
   };
-  const C3 = F.col;
-  // top, trim, trousers, skin, hair or hat, local average
-  const put = (i, k, c, m = 1) => { const o = i * 18 + k * 3; C3[o] = c[0] * m; C3[o + 1] = c[1] * m; C3[o + 2] = c[2] * m; };
-  const blendPut = (i, k, a, b, t, m = 1) => { const o = i * 18 + k * 3; C3[o] = (a[0] + (b[0] - a[0]) * t) * m; C3[o + 1] = (a[1] + (b[1] - a[1]) * t) * m; C3[o + 2] = (a[2] + (b[2] - a[2]) * t) * m; };
-  let last = -1, last2 = -1;
+  const K = {
+    Y, F, T, mark, castPick, body, wear, avgs, PER, NN, seatCol: pack(seat), start: (D.seed >>> 3) & DICE_M,
+    density, energy: D.energy, homeShare: D.share,
+    wobble: 0.3 * Math.min(1, (1 - density) * 8), thin: 0.02 * Math.min(1, (1 - density) * 10), damp: snow > 0 || wet > 0 ? 0.85 : 1,
+  };
+  const dropped = fill(K);
+  if (dropped) compact(F, width);
+  return F;
+}
+
+function fill(K) {
+  const { Y, F, T, mark, castPick, body, wear, avgs, PER, NN, seatCol, density, energy, homeShare, wobble, thin, damp } = K;
+  const { N, P, X, Z, cx: cxs, cy: cys, joins, bits, rows, sky, slot } = Y, Ys = Y.Y;
+  const { pos, kind, idle, act, flag } = F, R = DICE, W = FAN_K + NN;
   // Who was dressed in each patch of the stands, so the same person does
   // not turn up again a row behind.
   const worn = new Int16Array(4096).fill(-1);
-  const patch = (x, y, z) => (Math.imul((x * 0.77 + 4096) | 0, 73856093) ^ Math.imul((y * 0.77 + 4096) | 0, 19349663) ^ Math.imul((z * 0.33 + 4096) | 0, 83492791)) & 4095;
-
-  const dark = [0.5, 0.5, 0.5], altShare = D.second, energy = D.energy, homeShare = D.share, loudSecond = D.out === 1 ? home : home2;
-  const wobble = 0.3 * Math.min(1, (1 - density) * 8), thin = 0.02 * Math.min(1, (1 - density) * 10), damp = snow > 0 || wet > 0 ? 0.85 : 1;
-  const P = F.pos;
-  let left = 0;
-  const G = { big: 0.5, small: 0.5, lead: 0.5, fill: 0.5, here: 0.5, fan: 0.5, up: 0.5, eager: 0.5, delay: 0.5, family: neutral[0], away: false, act: 0.5, covered: false, turn: 0.5 };
+  let at = K.start, at2 = (K.start * 7 + 4099) & DICE_M, left = 0, last = -1, last2 = -1, count = 0, dropped = 0;
+  let share0 = 0.5, lead = 1, fillK = 0.5, here0 = 0.5, fan0 = 0.5, up0 = 0.5, eager0 = 0.5, delay0 = 0.5, act0 = 0.5, turn0 = 0.5, family = 0, stray = false, open = false;
   for (let j = 0; j < N; j++) {
-    const b = bits[j], terrace = (b & 1) !== 0, upper = (b & 8) !== 0, club = (b & 16) !== 0, clubFlag = b & 4 ? FLAG.club : 0;
-    const x = X[j], y = Ys[j], z = Z[j], row = rows[j], cx = cxs[j], cy = cys[j];
+    const b = bits[j], terrace = (b & 1) !== 0, upper = (b & 8) !== 0, club = (b & 16) !== 0;
+    const x = X[j], y = Ys[j], z = Z[j], cx = cxs[j], cy = cys[j];
+    at = (at + 7) & DICE_M; at2 = (at2 + 11) & DICE_M;
 
     // Friends come in twos to fives.
-    if (left <= 0 || !joins[j]) {
-      left = 1 + Math.floor(rnd() * rnd() * 6) + (rnd() < 0.6 ? 1 : 0);
-      G.big = noise(x, y, z, 14, 1); G.small = noise(x, y, z, 4, 2);
-      G.lead = noise(x, y, z, 8, 4);
-      G.fill = noise(x, y, z, 6, 3);
-      G.here = rnd(); G.fan = rnd(); G.up = rnd(); G.eager = rnd(); G.delay = rnd();
-      G.family = pick(neutral); G.away = rnd() < 0.008;
-      G.act = rnd();
-      G.covered = covered(j);
+    if (left <= 0 || joins[j] === 0) {
+      left = 1 + ((R[at] * R[at + 1] * 6) | 0) + (R[at + 2] < 0.6 ? 1 : 0);
+      share0 = homeShare + (noise(x, y, z, 14, 1) - 0.5) * 0.6 + (noise(x, y, z, 4, 2) - 0.5) * 0.35;
+      lead = energy * (0.4 + noise(x, y, z, 8, 4) * 1.2);
+      fillK = density + (noise(x, y, z, 6, 3) - 0.5) * wobble - (upper ? thin : 0);
+      here0 = R[at + 3]; fan0 = R[at + 4]; up0 = R[at + 5]; eager0 = R[at + 6] * 0.5; delay0 = R[at + 7] * 0.6;
+      family = FAN_K + ((R[at + 8] * NN) | 0); stray = R[at + 9] < 0.008;
+      act0 = R[at + 10];
+      open = terrace || !covered(Y, j);
       const tx = CENTER_X - x, ty = MID_Y - y;
-      G.turn = clamp(Math.atan2(cx * ty - cy * tx, cx * tx + cy * ty), -0.5, 0.5);
+      turn0 = clamp(Math.atan2(cx * ty - cy * tx, cx * tx + cy * ty), -0.5, 0.5);
+      at = (at + 11 + ((R[at + 11] * 7) | 0)) & DICE_M; at2 = (at2 + 5 + ((R[at + 12] * 13) | 0)) & DICE_M;
     }
     left--;
 
-    const fill = Math.min(1, density + (G.fill - 0.5) * wobble - (upper ? thin : 0));
-    const here = (rnd() < 0.6 ? G.here : rnd()) < fill;
-    if (terrace && !here) continue;
-    const i = F.n++;
-    F.group[i] = of[j];
-    F.sky[i] = skies[j];
-    F.seed[i] = rnd();
-    P[i * 4] = x; P[i * 4 + 1] = y; P[i * 4 + 2] = z; P[i * 4 + 3] = yaws[j];
-    const open = terrace || !G.covered;
-    if (!here) {
-      F.flag[i] = FLAG.empty | (open ? FLAG.front : 0) | clubFlag; F.scale[i] = 1; F.eager[i] = 2;
-      for (let k = 0; k < 6; k++) put(i, k, seat);
+    const i = slot[j], o = i * 16, q = j * 4, seed = R[at];
+    T[o] = pos[i * 3] = P[q]; T[o + 1] = pos[i * 3 + 1] = P[q + 1]; T[o + 2] = pos[i * 3 + 2] = P[q + 2]; T[o + 3] = P[q + 3];
+    T[o + 12] = seed; T[o + 14] = sky[j];
+    let fl = (open ? FLAG.front : 0) | (b & 4 ? FLAG.club : 0);
+    const r1 = R[at + 1];
+    if ((r1 < 0.6 ? here0 : (r1 - 0.6) * 2.5) >= fillK) {
+      if (terrace) { flag[i] = 255; dropped++; continue; }
+      fl |= FLAG.empty;
+      flag[i] = fl;
+      T[o + 4] = T[o + 5] = T[o + 6] = T[o + 7] = T[o + 8] = T[o + 9] = seatCol;
+      T[o + 10] = fl * 4096; T[o + 11] = 255 + 255 * 65536; T[o + 13] = 1;
       continue;
     }
-    F.count++;
+    count++;
+    const m = mark[j], visit = m === 1, loud = m === 2, isAway = visit || (stray && !club && !loud);
+    const side = isAway ? 1 : loud ? 2 : 0;
+    fl |= (terrace ? FLAG.terrace : 0) | (isAway ? FLAG.away : 0) | (loud ? FLAG.loud : 0);
+    flag[i] = fl; kind[i] = terrace ? 2 : 1;
 
-    const visit = mark[j] === 1, isLoud = mark[j] === 2;
-    const isAway = visit || (G.away && !club && !isLoud);
-    F.flag[i] = (terrace ? FLAG.terrace : 0) | (isAway ? FLAG.away : 0) | (open ? FLAG.front : 0) | (isLoud ? FLAG.loud : 0) | clubFlag;
-    const main = isAway ? away : isLoud ? outCol : home, second = isAway ? away2 : isLoud ? loudSecond : home2;
-    let share = isAway ? (visit ? 0.55 : 0.8) : isLoud ? 0.68 : homeShare + (G.big - 0.5) * 0.6 + (G.small - 0.5) * 0.35;
+    let share = (isAway ? (visit ? 0.55 : 0.8) : loud ? 0.68 : share0) * damp;
     if (club) share *= 0.85;
-    share *= damp;
-    share = clamp(share, 0.15, isLoud ? 0.8 : 0.68);
-    const r = rnd() < 0.2 ? G.fan : rnd();
-    const fan = r < share;
-    const alt = fan && !isLoud && rnd() < altShare;
-    const base = fan ? (alt ? second : main) : rnd() < 0.35 ? G.family : pick(neutral);
-    const choose = castPick[(club ? 2 : 0) + (fan ? 1 : 0)];
-    let who = choose[(rnd() * 256) | 0];
-    // No twins side by side or just behind.
-    const here0 = patch(x, y, z), fore = patch(x + cx * 1.1, y + cy * 1.1, z - 0.5);
-    for (let t = 0; t < 4 && (who === last || who === last2 || who === worn[here0] || who === worn[fore]); t++) who = choose[(rnd() * 256) | 0];
-    last2 = last;
-    last = who;
-    worn[here0] = who;
-    const tone = isLoud ? 0.6 + rnd() * 0.5 : 0.75 + rnd() * 0.42;
-    const shirt = base;
-    const tr = rnd();
-    const trim = fan ? (alt ? main : tr < 0.35 ? second : tr < 0.65 ? white : black) : tr < 0.25 ? main : tr < 0.5 ? white : tr < 0.8 ? black : dark;
-    if (trim === dark) { dark[0] = shirt[0] * 0.7; dark[1] = shirt[1] * 0.7; dark[2] = shirt[2] * 0.7; }
+    const most = loud ? 0.8 : 0.68;
+    share = share < 0.15 ? 0.15 : share > most ? most : share;
+    const r2 = R[at + 2], fan = (r2 < 0.2 ? fan0 : (r2 - 0.2) * 1.25) < share;
 
-    let up = terrace ? 1 : (upper ? 0.18 : row < 12 ? 0.42 : 0.22) * energy * (0.4 + G.lead * 1.2);
-    if (!terrace) { if (isLoud) up = 0.5; if (club) up *= 0.85; if (visit) up += 0.1; }
-    const standing = terrace || (rnd() < 0.45 ? G.up : rnd()) < up;
-    const first = who * POSES;
+    // No twins side by side or just behind.
+    const choose = ((club ? 2 : 0) + (fan ? 1 : 0)) * 256;
+    let pickAt = (R[at + 3] * 256) | 0, who = castPick[choose + pickAt];
+    const mine = (Math.imul((x * 0.77 + 4096) | 0, 73856093) ^ Math.imul((y * 0.77 + 4096) | 0, 19349663) ^ Math.imul((z * 0.33 + 4096) | 0, 83492791)) & 4095;
+    const fore = (Math.imul(((x + cx * 1.1) * 0.77 + 4096) | 0, 73856093) ^ Math.imul(((y + cy * 1.1) * 0.77 + 4096) | 0, 19349663) ^ Math.imul(((z - 0.5) * 0.33 + 4096) | 0, 83492791)) & 4095;
+    for (let t = 0; t < 4 && (who === last || who === last2 || who === worn[mine] || who === worn[fore]); t++) {
+      pickAt = (pickAt + 97) & 255; who = castPick[choose + pickAt];
+    }
+    last2 = last; last = who; worn[mine] = who;
+
+    const r4 = R[at + 4];
+    const outfit = fan ? (r4 * FAN_K) | 0 : r4 < 0.35 ? family : FAN_K + (((r4 - 0.35) / 0.65) * NN) | 0;
+    const w = (side * PER + who * W + outfit) * 3, bd = (who * BODY_K + ((R[at + 5] * BODY_K) | 0)) * 3;
+    T[o + 4] = wear[w]; T[o + 5] = body[bd]; T[o + 6] = body[bd + 1];
+    T[o + 7] = wear[w + 2] > 0 ? wear[w + 2] - 1 : body[bd + 2];
+    T[o + 8] = wear[w + 1]; T[o + 9] = avgs[side * AVG_K + ((share * (AVG_K - 1) + 0.5) | 0)];
+
+    let standing = terrace;
+    if (!terrace) {
+      let up = loud ? 0.5 : (upper ? 0.18 : rows[j] < 12 ? 0.42 : 0.22) * lead;
+      if (club) up *= 0.85;
+      if (visit) up += 0.1;
+      const r6 = R[at + 6];
+      standing = (r6 < 0.45 ? up0 : (r6 - 0.45) / 0.55) < up;
+    }
     // Some only get to their feet.
-    const loudness = (rnd() < 0.4 ? G.act : rnd()) + (isLoud ? -0.3 : 0) + (club ? 0.25 : 0) + (fan ? -0.1 : 0.1);
-    F.idle[i] = first + (standing ? 1 : 0);
-    F.act[i] = first + (standing || loudness < 0.62 ? 2 : 1);
+    const r7 = R[at2 + 0];
+    const loudness = (r7 < 0.4 ? act0 : (r7 - 0.4) / 0.6) + (loud ? -0.3 : 0) + (club ? 0.25 : 0) + (fan ? -0.1 : 0.1);
+    const first = who * POSES, a0 = first + (standing ? 1 : 0), a1 = first + (standing || loudness < 0.62 ? 2 : 1);
+    idle[i] = a0; act[i] = a1;
+    T[o + 10] = a0 + a1 * 64 + fl * 4096;
 
     // The keenest react first and to the least.
-    let eager = (G.eager * 0.5 + rnd() * 0.5) * 0.95;
-    if (isLoud) eager *= 0.45;
+    let eager = (eager0 + R[at2 + 1] * 0.5) * 0.95;
+    if (loud) eager *= 0.45;
     if (fan) eager *= 0.85;
     if (club) eager = 0.3 + eager * 0.7;
     if (standing) eager *= 0.8;
-    F.eager[i] = clamp(eager, 0.02, 0.98);
-    F.delay[i] = clamp(G.delay * 0.6 + rnd() * 0.25 + F.eager[i] * 0.3);
-    F.scale[i] = 0.97 + rnd() * 0.09;
+    eager = eager < 0.02 ? 0.02 : eager > 0.98 ? 0.98 : eager;
+    const delay = delay0 + R[at2 + 2] * 0.25 + eager * 0.3;
+    // About half take a loss to heart.
+    let glum = seed * 7.31; glum -= glum | 0;
+    T[o + 11] = u8(eager) + u8(delay) * 256 + (glum < 0.55 ? u8(0.05 + glum * 0.8) : 255) * 65536;
+    T[o + 13] = 0.97 + R[at2 + 3] * 0.09;
 
     // People never sit dead center, and turn a little toward the middle.
     if (terrace) {
-      const off = (rnd() - 0.5) * 0.3, fwd = (rnd() - 0.5) * 0.3;
-      P[i * 4] += cx * fwd - cy * off; P[i * 4 + 1] += cy * fwd + cx * off;
+      const off = (R[at2 + 5] - 0.5) * 0.3, fwd = (R[at2 + 6] - 0.5) * 0.3;
+      T[o] = pos[i * 3] = x + cx * fwd - cy * off; T[o + 1] = pos[i * 3 + 1] = y + cy * fwd + cx * off;
     }
-    F.turn[i] = G.turn * (standing ? 0.5 : 0.2) + (rnd() - 0.5) * (terrace ? 0.6 : 0.3);
-
-    const tone8 = skin0[who] + ((rnd() * skins1[who]) | 0);
-    const hr = rnd();
-    const hat = hr < (isLoud ? 0.6 : fan ? 0.4 : 0.25) ? main : hr < 0.5 && fan ? second : pick(caps);
-    put(i, 0, shirt, tone);
-    // Broad panels of trim stay close to the top.
-    blendPut(i, 1, shirt, trim, broads[who] ? 0.6 : 0.85, tone);
-    put(i, 2, pick(pants)); put(i, 3, skins[tone8]);
-    put(i, 4, hatted[who] ? hat : hair[greys[who] && rnd() < 0.35 ? 7 : tone8 > 4 ? (rnd() * 3) | 0 : (rnd() * 7.2) | 0]);
-    const o = i * 18 + 15, a2 = altShare * share, a1 = share * (1 - altShare);
-    for (let k = 0; k < 3; k++) { const v = neutralAvg[k] + (second[k] - neutralAvg[k]) * a2; C3[o + k] = v + (main[k] - v) * a1; }
+    T[o + 15] = turn0 * (standing ? 0.5 : 0.2) + (R[at2 + 4] - 0.5) * (terrace ? 0.6 : 0.3);
   }
-  return F;
+  F.count = count;
+  return dropped;
+}
+
+// Closes the gaps that empty standing room leaves.
+function compact(F, width) {
+  const { rows: T, pos, kind, idle, act, flag } = F, chunks = [];
+  let n = 0;
+  for (const c of F.chunks) {
+    const s = n;
+    let run = c.s;
+    for (let i = c.s; i <= c.e; i++) {
+      if (i < c.e && flag[i] !== 255) continue;
+      const len = i - run;
+      if (len > 0) {
+        if (run !== n) {
+          T.copyWithin(n * 16, run * 16, i * 16); pos.copyWithin(n * 3, run * 3, i * 3);
+          kind.copyWithin(n, run, i); idle.copyWithin(n, run, i); act.copyWithin(n, run, i); flag.copyWithin(n, run, i);
+        }
+        n += len;
+      }
+      run = i + 1;
+    }
+    if (n > s) chunks.push({ ...c, s, e: n });
+  }
+  F.n = n; F.chunks = chunks;
+  F.kind = kind.subarray(0, n); F.idle = idle.subarray(0, n); F.act = act.subarray(0, n); F.flag = flag.subarray(0, n);
+  F.pos = pos.subarray(0, n * 3);
+  F.rows = T.subarray(0, Math.max(1, Math.ceil(n / width)) * width * 16);
 }

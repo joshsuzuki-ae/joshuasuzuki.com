@@ -161,7 +161,7 @@ export function createReactions() {
   const S = { clock: 0, ball: [0, 0, 1], replay: false, at: 0, outcome: null, mood, watch };
   const V = { phase: "live", ball: [0, 0, 1], los: 0, down: 1, togo: 10, won: null, outcome: null, since: 0, road: false, calm: false, replay: true };
   const picked = { side: "D", size: 1, kind: "int", home: false };
-  let play = null, was = null, wasReplay = false, t = 0, after = 0, carry = 0, base = 0, cheer = 0, shownAt = NaN, version = 0, shownVersion = -1, on = false;
+  let play = null, was = null, wasReplay = false, t = 0, after = 0, carry = 0, base = 0, cheer = 0, roared = 0, shownAt = NaN, version = 0, shownVersion = -1, on = false;
 
   const begin = (L, live) => {
     play = { live, los: L.los ?? 35, down: L.down || 1, togo: L.togo ?? 10, road: !!L.road, n: 0, rec: new Float32Array(ROOM * 3),
@@ -208,7 +208,7 @@ export function createReactions() {
     V.los = p.los; V.down = p.down; V.togo = p.togo; V.road = p.road;
     if (at >= from && o) {
       V.phase = "dead"; V.won = V.outcome = o; V.since = at - from;
-      return moodOf(V, cheer, out);
+      return moodOf(V, roared, out);
     }
     V.won = V.outcome = null; V.since = 0;
     if (p.n === 0 || at < 0 || V.calm) { V.phase = "live"; V.ball[1] = p.los; return moodOf(V, cheer, out); }
@@ -261,7 +261,7 @@ export function createReactions() {
       if (!play || (entered && (phase === "presnap" || !same)) || (L.length > 0 && play.tape > 0 && Math.abs(L.length - play.tape) > 0.05)) {
         begin(L, false); t = given; base = S.clock - given;
       } else if (entered) base = S.clock - (dead && was === "dead" && play.len >= 0 ? play.len + Math.max(given - play.len, play.past - lead(), 0) : given);
-      if (entered) { shownAt = NaN; cheer = L.cheer || 0; }
+      if (entered) { shownAt = NaN; roared = L.cheer || 0; cheer = dead ? 0 : roared; }
       if (L.length > 0) {
         play.tape = L.length;
         if (play.len < 0) { play.len = L.length; version++; }
@@ -292,7 +292,10 @@ export function createReactions() {
           if (!blank && (!play.live || t > play.n / RATE + 0.2)) record(t, b, phase);
         }
       }
-      if (Math.abs((L.cheer || 0) - cheer) > 0.02) { cheer = L.cheer || 0; version++; }
+      // A cheer raised at the whistle belongs after it.
+      const heard = L.cheer || 0;
+      if (!dead && Math.abs(heard - cheer) > 0.02) { cheer = roared = heard; version++; }
+      else if (dead && Math.abs(heard - roared) > 0.02) { roared = heard; version++; }
       if (V.calm !== !!L.calm) { V.calm = !!L.calm; version++; }
       const at = dead ? play.len + after : t;
       S.at = at;

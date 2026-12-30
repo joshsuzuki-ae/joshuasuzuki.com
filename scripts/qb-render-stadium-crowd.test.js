@@ -91,8 +91,8 @@ test("the crowd fills its seats with groups, standers, visitors and a loud secti
   const seen = new Set();
   each(F, (i) => { seen.add(Math.floor(F.idle[i] / 3)); assert.equal(Math.floor(F.idle[i] / 3), Math.floor(F.act[i] / 3)); assert.ok(F.act[i] > F.idle[i]); });
   assert.equal(seen.size, cast.length);
-  assert.ok(F.col.every(Number.isFinite));
-  assert.deepEqual(dress.dressCrowd(seats.slice(0, 500), theme, { cast }).col, dress.dressCrowd(seats.slice(0, 500), theme, { cast }).col);
+  assert.ok(F.rows.every(Number.isFinite));
+  assert.deepEqual(dress.dressCrowd(seats.slice(0, 500), theme, { cast }).rows, dress.dressCrowd(seats.slice(0, 500), theme, { cast }).rows);
 });
 
 test("each home crowd dresses its own way", () => {

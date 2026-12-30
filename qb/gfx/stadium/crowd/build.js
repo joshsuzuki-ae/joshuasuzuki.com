@@ -5,55 +5,18 @@ import { THREE, CENTER_X, MID_Y } from "../../render/shared.js";
 import { LIGHT_GLSL } from "../../render/lighting.js";
 import { weatherInputs } from "../../weather/inputs.js";
 import { dressCrowd, FLAG } from "./dress.js";
-import { dataTexture, pack3, packColor, prepare, SHEETS, sheetOf } from "./atlas.js";
+import { dataTexture, prepare, SHEETS, sheetOf } from "./atlas.js";
 import { createReactions, moodOf, TICKS } from "./react.js";
-import { arrange, createSelector } from "./pick.js";
+import { createSelector } from "./pick.js";
 import { FANS_W, TUNE, lightFor, crowdShaders } from "./shade.js";
-
-const u8 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
-
-// Four texels per spectator: place and facing; top, trousers, skin, head;
-// trim, average, figures and flags, temper; seed, size, sky, turn.
-export function packFans(F, order) {
-  return fansTexture(packRows(F, order));
-}
-const fansTexture = (T) => dataTexture(T, FANS_W * 4, T.length / (FANS_W * 16));
-function packRows(F, order) {
-  const rows = Math.max(1, Math.ceil(F.n / FANS_W)), T = new Float32Array(rows * FANS_W * 16), C = F.col;
-  const col = (o) => packColor(C[o], C[o + 1], C[o + 2]);
-  for (let j = 0; j < F.n; j++) {
-    const i = order[j], o = j * 16, c = i * 18;
-    T[o] = F.pos[i * 4]; T[o + 1] = F.pos[i * 4 + 1]; T[o + 2] = F.pos[i * 4 + 2]; T[o + 3] = F.pos[i * 4 + 3];
-    T[o + 4] = col(c); T[o + 5] = col(c + 6); T[o + 6] = col(c + 9); T[o + 7] = col(c + 12);
-    T[o + 8] = col(c + 3); T[o + 9] = col(c + 15);
-    T[o + 10] = F.idle[i] + F.act[i] * 64 + F.flag[i] * 4096;
-    // About half take a loss to heart.
-    let glum = F.seed[i] * 7.31; glum -= glum | 0;
-    T[o + 11] = pack3(u8(F.eager[i]), u8(F.delay[i]), glum < 0.55 ? u8(0.05 + glum * 0.8) : 255);
-    T[o + 12] = F.seed[i]; T[o + 13] = F.scale[i]; T[o + 14] = F.sky[i]; T[o + 15] = F.turn[i];
-  }
-  return T;
-}
-
-function seatCrowd(seats, theme, how) {
-  const F = dressCrowd(seats, theme, how);
-  const { order, chunks } = arrange(F.pos, F.n);
-  const pos = new Float32Array(F.n * 3), kind = new Uint8Array(F.n);
-  for (let j = 0; j < F.n; j++) {
-    const i = order[j], fl = F.flag[i];
-    pos[j * 3] = F.pos[i * 4]; pos[j * 3 + 1] = F.pos[i * 4 + 1]; pos[j * 3 + 2] = F.pos[i * 4 + 2];
-    kind[j] = fl & FLAG.empty ? 0 : fl & FLAG.terrace ? 2 : 1;
-  }
-  return { rows: packRows(F, order), pos, kind, chunks, count: F.count, seat: F.seat, clubSeat: F.clubSeat };
-}
 
 const SHAPES = SHEETS.map(sheetOf);
 
 export function buildCrowd(light, seats, theme, density, data) {
   const wx = weatherInputs(light), how = lightFor(light, wx), glsl = light.glsl || LIGHT_GLSL;
   const own = !data.shared, S = data.shared || prepare(data.meta);
-  const F = seatCrowd(seats || [], theme || {}, { density, wet: wx.wet, snow: wx.snow, night: wx.night, cast: S.meta.cast });
-  const fans = fansTexture(F.rows);
+  const F = dressCrowd(seats || [], theme || {}, { density, wet: wx.wet, snow: wx.snow, night: wx.night, cast: S.meta.cast, width: FANS_W });
+  const fans = dataTexture(F.rows, FANS_W * 4, F.rows.length / (FANS_W * 16));
   const sel = createSelector(F.pos, F.chunks, F.kind);
   const R = createReactions(), mood = R.mood;
 
