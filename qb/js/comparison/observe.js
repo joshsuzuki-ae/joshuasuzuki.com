@@ -132,7 +132,10 @@ export function observeSnap(state, grade = null) {
   const men = offered(state, ti, key, grade && typeof grade === "object" && Array.isArray(grade.film) ? grade.film : null);
   const targetId = targeted ? ti.targetId : midThrow ? midThrow.id : null;
   const marks = grade && typeof grade === "object" && grade.checks ? grade.checks : null;
-  const credited = !key && targeted && !!marks && marks.decision === "right" && marks.timing === "on";
+  // A screen thrown past the line with blockers out (sim/screen-rules.js) is
+  // never the right throw, flag or no flag, and one plainly a foul is risky.
+  const foul = targeted && ti.screen && ti.screen.zone !== "legal" ? ti.screen : null;
+  const credited = !key && targeted && !foul && !!marks && marks.decision === "right" && marks.timing === "on";
   // What a quarterback with no leanings does with this throw (see the top).
   const onAnswer = (!!best && (targetId === best.id || isAnswer(targetId))) || credited;
   const others = best ? men.filter((o) => o.id !== best.id && !isAnswer(o.id)) : men;
@@ -164,7 +167,7 @@ export function observeSnap(state, grade = null) {
   else if (beats) moment = beats.reduce((near, b) => (Math.abs(decisionT - b) < Math.abs(decisionT - near) ? b : near), beats[0]);
   const gap = moment === null ? null : decisionT - moment;
   const over = gap === null || credited ? 0 : gap > width ? gap - width : gap < -ON_TIME_EARLY ? gap + ON_TIME_EARLY : 0;
-  const right = onAnswer && targeted && over === 0;
+  const right = onAnswer && targeted && over === 0 && !foul;
   if (key || marks) obs.right = right ? 1 : 0;
   if (beats && moment !== null) {
     obs.off = round(gap, 2);
@@ -223,7 +226,7 @@ export function observeSnap(state, grade = null) {
   // The answer's read on time is what the snap asked for, so it is never a
   // risky throw, whatever came of it. Thrown outside its window it can be.
   const intoCoverage = !!man && man.covered;
-  obs.risk = !right && (r.kind === "int" || (keyed && keyed.grade === "T") || intoCoverage) ? 1 : 0;
+  obs.risk = !right && (r.kind === "int" || (keyed && keyed.grade === "T") || intoCoverage || (foul && foul.zone === "clear")) ? 1 : 0;
   obs.expect.risk = onAnswer ? 0 : round(expected((o) => o.danger, 0) ?? obs.risk, 3);
   return obs;
 }

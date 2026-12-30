@@ -8,6 +8,17 @@ import { DAILY_DRAW } from "../../js/sim/game.js";
 // leaves today's alone.
 export const RESUME_DAYS = 5;
 
+// What a flag on a screen left on the result (sim/screen-rules.js).
+function keptFlag(r) {
+  if (r.declined === true) return { declined: true };
+  if (r.kind !== "penalty") return {};
+  const was = r.calledBack;
+  return {
+    ...(typeof r.why === "string" ? { why: r.why.slice(0, 60) } : {}),
+    ...(was && typeof was === "object" ? { calledBack: { kind: was.kind || "complete", yards: Number.isFinite(was.yards) ? was.yards : 0, td: !!was.td } } : {}),
+  };
+}
+
 function cleanSnap(sn) {
   if (!sn || !sn.grade || !sn.result) return null;
   // What the result bar said of it, for the menus.
@@ -23,6 +34,7 @@ function cleanSnap(sn) {
       kind: sn.result.kind || "incomplete",
       yards: Number.isFinite(sn.result.yards) ? sn.result.yards : 0,
       td: !!sn.result.td,
+      ...keptFlag(sn.result),
     },
     grade: {
       play: sn.grade.play ?? null,

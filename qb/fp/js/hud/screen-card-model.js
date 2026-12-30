@@ -113,7 +113,8 @@ export function screenFacts(s, entry, { mode = "", over = null } = {}) {
   const cost = Math.max(0, Math.round(num(pen.yards) ? pen.yards : accepted && num(r.yards) ? -r.yards : num(c.yards) ? c.yards : SCREEN.penalty));
   const zone = c.zone === "clear" ? "clear" : "grey";
   const limit = screenCap({ zone });
-  const told = notes.some((n) => n === SCREEN_WORDS.coachRun || n === SCREEN_WORDS.coachAway);
+  const only = !!c.noAway || notes.includes(SCREEN_WORDS.coachOnly);
+  const told = only || notes.some((n) => n === SCREEN_WORDS.coachRun || n === SCREEN_WORDS.coachAway);
   return {
     outcome,
     accepted,
@@ -135,6 +136,8 @@ export function screenFacts(s, entry, { mode = "", over = null } = {}) {
     who: name(catcherId) || said("who"),
     by: name(c.by) || said("by"),
     run: told ? notes.includes(SCREEN_WORDS.coachRun) : !!(s && s.setup && s.setup.scramble),
+    // A throwaway was a way out.
+    away: !only && down < 4 && !((entry && entry.twoPt) || sc.isTwoPt),
     why: screenWhy(g.why),
     play: num(g.play) ? g.play : null,
     cap: num(c.cap) ? c.cap : limit.cap,
@@ -190,8 +193,8 @@ export const SCREEN_LINES = {
     T("coach-screen", () => true, () => "Get the screen out while he's still behind the line."),
   ],
   late: [
-    T("late-run", (f) => f.run, () => "Once he's past the line with blockers out, throw it away or run."),
-    T("late-away", (f) => !f.run, () => "Once he's past the line with blockers out, throw it away."),
+    T("late-run", (f) => f.away && f.run, () => "Once he's past the line with blockers out, throw it away or run."),
+    T("late-away", (f) => f.away && !f.run, () => "Once he's past the line with blockers out, throw it away."),
   ],
   // The breakdown's facts. (The headline already gives the usual cost.)
   cost: [

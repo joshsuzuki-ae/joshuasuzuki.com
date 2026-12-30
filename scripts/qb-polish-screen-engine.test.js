@@ -10,6 +10,8 @@ import { recordSnap } from "../qb/js/sim/game.js";
 import { gradeSnap, TIER_LABEL } from "../qb/js/sim/grading.js";
 import { keepsWorth, LATE } from "../qb/js/sim/read-ladder.js";
 import { SCREEN, FOUL, SCREEN_WORDS as W, foulRisk, foulZone, foulYards, declines, enforceScreen, judgeScreen, screenContact, screenCap, screenFeedback, passWords, contactWords } from "../qb/js/sim/screen-rules.js";
+import { newSeries } from "../qb/js/sim/series.js";
+import { clockContextOf } from "../qb/js/sim/situations.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { BROKEN } from "./qb-sim/hud-snaps.mjs";
 import { SCREENS, screenGame, screenSetup, screenKey, screenSnap, playScreen, playedScreens } from "./qb-sim/screen-snaps.mjs";
@@ -187,6 +189,7 @@ test("held too long he works upfield, through the grey area to a clear foul", ()
   assert.ok(grey.some((p) => p.call.flag) && grey.some((p) => !p.call.flag), "some close calls go each way");
   for (const p of RISKY) {
     assert.ok(p.call.pass > 0 && p.call.contact > 1 && !p.call.safe);
+    assert.equal(!!p.call.noAway, p.s.down >= 4);
     assert.ok(p.s.screen.stalk.includes(p.call.by));
     if (!p.call.caught) assert.ok(!p.call.flag && p.s.result.kind !== "penalty");
     else if (p.call.zone === "clear") assert.ok(p.call.flag);
@@ -274,7 +277,7 @@ function checkWords(s, c, r, g) {
   assert.equal(said.length, 1, JSON.stringify(c));
   const who = s.byId[c.caught ? c.catcher : s.throwInfo.targetId].label;
   const blocker = s.byId[c.by].label;
-  const want = [use(said[0], ...(ARGS[said[0]] ? ARGS[said[0]](c, r) : [])), use(c.caught ? "caught" : "thrown", who, passWords(c.pass), blocker, contactWords(c.contact)), use(s.setup.scramble ? "coachRun" : "coachAway"), use("rule")];
+  const want = [use(said[0], ...(ARGS[said[0]] ? ARGS[said[0]](c, r) : [])), use(c.caught ? "caught" : "thrown", who, passWords(c.pass), blocker, contactWords(c.contact)), use(c.noAway || s.down >= 4 ? "coachOnly" : s.setup.scramble ? "coachRun" : "coachAway"), use("rule")];
   assert.deepEqual(notes, want);
   const at = r.kind === "penalty" ? 0 : 1;
   assert.deepEqual(g.notes.slice(at, at + 4), want);
@@ -301,8 +304,8 @@ test("every sentence about a risky screen is true over hundreds of snaps", () =>
     const keep = { result: s.result, setup: s.setup, down: s.down, togo: s.togo, flag: rules(s).flag, call: rules(s).call };
     const R = rules(s);
     const ran = { kind: "complete", catcher: call.catcher, yards: [-2, 0.2, 6, 14][i % 4], ...(i % 8 === 7 ? { td: true } : {}) };
-    for (const [flag, down, scramble] of [[true, 1, true], [true, 4, false], [false, 2, true]]) {
-      const c = { ...call, flag, outcome: flag ? "flag" : "none", yards: [10, 6, 1, 0][(i >> 1) % 4], pass: [0.1, 1.2, 3.4][i % 3], contact: [1.1, 1.4, 2.6, 7][i % 4] };
+    for (const [flag, down, scramble] of [[true, 1, true], [true, 4, false], [true, 3, false], [false, 2, true]]) {
+      const c = { ...call, noAway: false, flag, outcome: flag ? "flag" : "none", yards: [10, 6, 1, 0][(i >> 1) % 4], pass: [0.1, 1.2, 3.4][i % 3], contact: [1.1, 1.4, 2.6, 7][i % 4] };
       Object.assign(R, { flag, call: c });
       Object.assign(s, { down, togo: 10, setup: { ...keep.setup, scramble } });
       s.throwInfo.screen = c;
@@ -331,4 +334,28 @@ test("holding the screen never beats throwing it on time", () => {
     sum.late += value(playScreen(screenSnap(setup, { calm: true }), after(i % 2 ? 0.3 : 0.9)).result);
   }
   assert.ok(sum.late < sum.on, JSON.stringify(sum));
+});
+
+test("no advice to throw it away where that gives the game away", () => {
+  const s = screenSnap(screenSetup(2).setup, { calm: true });
+  const R = rules(s);
+  while (s.t < R.turnAt + 0.5) step(s);
+  const b = s.screen.stalk[0];
+  const at = { x: s.byId[R.id].x, y: s.los + 4 };
+  const judge = (down, more) => {
+    s.down = down;
+    s.clockCtx = more ? clockContextOf(newSeries({ los: 50, down, togo: 8, timeouts: 0, ...more })) : null;
+    R.contacts = { [b]: { by: b, on: s.defense[0].id, x: at.x, y: at.y, depth: 4, t: s.t, last: s.t } };
+    s.throwInfo = { targetId: R.id, t: s.t };
+    s.ball.target = at;
+    const c = judgeScreen(s, false, null);
+    assert.equal(c.zone, "clear");
+    return screenFeedback(s, c, { kind: "incomplete", yards: 0 })[2];
+  };
+  const usual = s.setup.scramble ? W.coachRun : W.coachAway;
+  assert.equal(judge(2), usual);
+  assert.equal(judge(2, { quarter: 1, clock: 600, us: 7, them: 7 }), usual);
+  assert.equal(judge(4), W.coachOnly);
+  assert.equal(judge(2, { quarter: 4, clock: 3, us: 14, them: 20 }), W.coachOnly, "the last play");
+  assert.equal(judge(2, { quarter: 4, clock: 90, us: 20, them: 14 }), W.coachOnly, "protecting a lead");
 });

@@ -20,6 +20,7 @@ import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { steer, brake, speedOf, integrate } from "./players.js";
 import { hypot } from "./math.js";
 import { LATE } from "./read-ladder.js";
+import { noThrowaway } from "./clock-grade.js";
 
 export const SCREEN = {
   // The deepest a protected throw may come down (yards from the line).
@@ -371,6 +372,8 @@ export function judgeScreen(state, caught, catcherId) {
     flag: R.flag,
     outcome: R.flag ? "flag" : "none", // "flag" while the play runs out, then "accepted" or "declined"
     yards: foulYards(state.los),
+    // (Where a throwaway was no way out: 4th down, the last play, protecting a lead.)
+    ...(risk > 0 && (state.down >= 4 || noThrowaway(state)) ? { noAway: true } : null),
   };
   R.call = ti.screen;
   return ti.screen;
@@ -435,9 +438,11 @@ export const SCREEN_WORDS = {
   // The facts: caught, not caught.
   caught: (who, far, blocker, deep) => `${who} caught it ${far} past the line, and ${blocker} was already blocking ${deep} downfield.`,
   thrown: (who, far, blocker, deep) => `The throw to ${who} was headed ${far} past the line, and ${blocker} was already blocking ${deep} downfield.`,
-  // The coaching, by whether he may run; then the rule, on every one.
+  // The coaching, by whether he may run or a throwaway was no way out; then
+  // the rule, on every one.
   coachAway: "Get the screen out while he's behind the line. Once he's past it with blockers out, throw it away.",
   coachRun: "Get the screen out while he's behind the line. Once he's past it with blockers out, throw it away or run.",
+  coachOnly: "Get the screen out while he's behind the line.",
   rule: "When a pass crosses the line, blocking more than a yard downfield before the catch is a foul.",
 };
 
@@ -460,5 +465,5 @@ export function screenFeedback(state, call, r) {
     : call.caught ? W.noFlag
     : W.notCaught;
   const facts = (call.caught ? W.caught : W.thrown)(name(call.catcher || state.throwInfo.targetId), passWords(call.pass), name(call.by), contactWords(call.contact));
-  return [said, facts, state.setup.scramble ? W.coachRun : W.coachAway, W.rule];
+  return [said, facts, call.noAway || state.down >= 4 ? W.coachOnly : state.setup.scramble ? W.coachRun : W.coachAway, W.rule];
 }

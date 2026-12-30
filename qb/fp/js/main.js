@@ -68,6 +68,7 @@ import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { screenPractice, practiceGuideParams } from "./screen-practice.js";
 import { createInterfaceInput } from "./interface/input.js";
 import { createLayout } from "./hud/kit.js";
 
@@ -81,6 +82,7 @@ import * as hudLive from "./hud/live.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
+const practice = screenPractice(params);
 const stage = $("[data-stage]");
 let canvas = $("[data-canvas]");
 // What listens on the canvas moves with it when a lost picture gets a new one.
@@ -1061,6 +1063,7 @@ function buildSitSnapState(kind, base, series) {
     ball: { state: "held", x: bx, y: los - 0.5, z: 0.16, target: null, throwaway: false },
     result: null,
     throwInfo: null,
+    screen: null,
   };
 }
 
@@ -1417,7 +1420,7 @@ function triggerSitAdvance({ onside = false } = {}) {
     suppressSitBarkAudio = false;
     suppressSitBannerAudio = false;
   }
-  if (!step) return null;
+  if (!step || step.kind === "practice") return step;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
       sitKick("onside");
@@ -3973,7 +3976,7 @@ const menus = tv.createMenus({
   about: BRAND.description,
   preview: (sit) => previewSituation(sit),
   picker: () => showSituationPicker(),
-  deepLink: params.get("situation"),
+  deepLink: practice ? practice.id : params.get("situation"),
   autoStart: params.has("autostart") || params.has("bench"),
 });
 
@@ -4624,7 +4627,7 @@ const guide = createGuide({
   flow,
   stage,
   overlay,
-  params,
+  params: practiceGuideParams(params),
   prefs,
   clock,
   clearOf,
@@ -4645,7 +4648,7 @@ const guide = createGuide({
 controls.attachGuide(guide);
 // Once each, the first time he is at the line.
 function firstHints(s) {
-  if (guide.owns) return;
+  if (guide.owns || (app.game && app.game.practice)) return;
   if (!atTheLine(s) || s.noPass || bench || !radio.hidden) return;
   const upright = app.touch && uprightness(aspectNow()) > 0.5;
   if (app.touch && !prefs.thumbsShown) {
@@ -5067,7 +5070,7 @@ async function ensurePicture(loadingText = "Setting the field…") {
   return initPicture({ preview: false });
 }
 
-const sitParam = params.get("situation");
+const sitParam = practice || params.get("situation");
 if (sitParam) {
   showLoading("Setting the field…");
   paintProbed().then(() => {

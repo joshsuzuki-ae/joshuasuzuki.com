@@ -114,14 +114,14 @@ test("every sentence of the engine's is recognized, whatever fills it", () => {
 
 test("one template at most holds in each group, and each is used", () => {
   const used = new Set();
-  const always = ["why", "coach", "late", "zone", "tape"];
+  const always = ["why", "coach", "zone", "tape"];
   for (const { s, entry, mode, over } of MADE) {
     const f = M.screenFacts(s, entry, { mode, over });
     assert.ok(f);
     for (const [group, list] of Object.entries(M.SCREEN_LINES)) {
       const hits = list.filter((t) => t.when(f));
       assert.ok(hits.length <= 1, `${group}: ${hits.map((t) => t.id)}`);
-      const must = always.includes(group) || (["back", "after"].includes(group) ? f.accepted : ["call", "gist"].includes(group) ? !f.accepted : false);
+      const must = always.includes(group) || (["back", "after"].includes(group) ? f.accepted : ["call", "gist"].includes(group) ? !f.accepted : group === "late" ? f.down < 4 && !f.two : false);
       if (must) assert.equal(hits.length, 1, `${group} for ${f.outcome}`);
       for (const t of hits) {
         used.add(t.id);
