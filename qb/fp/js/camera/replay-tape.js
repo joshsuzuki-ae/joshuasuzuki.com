@@ -8,6 +8,7 @@
 // The taped ball is (0, 0, 0) while held and stays where it was caught.
 import { CENTER_X, FIELD_WIDTH } from "../../../js/sim/field.js";
 import { NO_YARDAGE_KINDS } from "../yardage.js";
+import { freeTakeoff } from "./free-scramble-tape.js";
 
 export { CENTER_X, FIELD_WIDTH };
 export const HZ = 60;
@@ -254,7 +255,7 @@ export function readPlay(s, frames) {
   // When the quarterback took off with it.
   let takeoff = -1;
   if (!thrown && !handed) {
-    const t = [s.tucked, s.crossedAt, s.optionKeep && s.scramble ? s.scramble.t0 : 0, r.kind === "scramble" && s.scramble ? s.scramble.t0 : 0].filter((v) => Number.isFinite(v) && v > 0);
+    const t = freeTakeoff(s, [s.tucked, s.crossedAt, s.optionKeep && s.scramble ? s.scramble.t0 : 0, r.kind === "scramble" && s.scramble ? s.scramble.t0 : 0]).filter((v) => Number.isFinite(v) && v > 0);
     if (t.length && (r.kind === "scramble" || s.qbRunner || s.tucked)) takeoff = frameOf(Math.min(...t));
     else if (r.kind === "scramble") {
       takeoff = dead;

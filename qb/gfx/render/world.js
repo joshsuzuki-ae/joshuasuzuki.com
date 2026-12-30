@@ -388,7 +388,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
         F.steadyAt = now;
         if (o[0] !== me.eye[0] - bx || o[1] !== me.eye[1] - by) me.eye = [bx + o[0], by + o[1], me.eye[2]];
       }
-      const to = me && F.seat && F.seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], F.seat.eye, me.eye) : null;
+      const to = me && F.seat && F.seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], F.seat.eye, me.eye, frame) : null;
       if (to) { camera.position.x = to[0]; camera.position.y = to[1]; camera.updateMatrixWorld(true); }
       F.seat = me ? { id: frame.eyes, eye: me.eye } : null;
 
