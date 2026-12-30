@@ -167,7 +167,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   async function build(key, { theme: t, snap: s }, alive) {
     stages.begin("assets");
     stages.creep("assets", 2500);
-    const turfShared = sharedTurfMaps(8);
+    const turfShared = sharedTurfMaps(8, key);
     life.note(turfShared, null);
     const maps = Promise.resolve(turfShared.ready).then((m) => { arrived++; return note(m); });
     maps.catch(() => {});

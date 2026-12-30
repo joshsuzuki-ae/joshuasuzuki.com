@@ -32,10 +32,13 @@ function flat([r, g, b]) {
   t.needsUpdate = true;
   return t;
 }
+// Maps only some weather uses, fetched when a field first needs them.
+const LATER = { drift: (look) => /snow/i.test(look) };
+const needs = new WeakMap();
 export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
-  const maps = {};
+  const maps = {}, asked = {};
   const loader = new THREE.TextureLoader();
-  maps.ready = Promise.all(names.map(async (n) => {
+  const one = (n) => (asked[n] ||= (async () => {
     const t = await loader.loadAsync(MAPS[n][0].href).catch(() => {
       throw new Error(`could not load ${n}.jpg`);
     });
@@ -48,20 +51,26 @@ export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
     t.needsUpdate = true;
     t.userData.freeAfterUpload = true;
     maps[n] = t;
-  })).then(() => { drawDigits(); maps.loaded = true; return maps; });
+  })().catch((e) => { delete asked[n]; throw e; }));
+  maps.ready = Promise.all(names.map(one)).then(() => { drawDigits(); maps.loaded = true; return maps; });
+  needs.set(maps, (more) => Promise.all([maps.ready, ...more.map(one)]).then(() => maps));
   return maps;
 }
 // Start fetching with the module, so the maps tend to be in before the
 // world captures its light.
+// `key` ends in the name of the look about to be built (buildKey in
+// ../render/follow.js), so maps only that look uses come too.
 let shared = null;
-export const sharedTurfMaps = (aniso) => {
+export const sharedTurfMaps = (aniso, key) => {
   if (!shared) {
-    const maps = (shared = loadTurfMaps(aniso));
+    const maps = (shared = loadTurfMaps(aniso, Object.keys(MAPS).filter((n) => !LATER[n])));
     // A failed load is asked for again by whoever asks next.
     maps.ready.catch(() => { if (shared === maps) shared = null; });
     maps.onWorldGone = () => { if (shared === maps) shared = null; };
   }
-  return shared;
+  const more = key ? Object.keys(LATER).filter((n) => LATER[n](String(key).split("|").pop())) : [];
+  if (!more.length) return shared;
+  return { ready: needs.get(shared)(more), onWorldGone: shared.onWorldGone };
 };
 const sharedMaps = sharedTurfMaps;
 if (typeof document !== "undefined") sharedMaps(8).ready.catch(() => {});
@@ -115,7 +124,8 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
   };
   for (const [k, n] of Object.entries(slots)) u[k] = U(tex[n] || flat(MAPS[n][1]));
   let dressed = false;
-  const ready = tex.ready.then(() => {
+  const need = needs.get(tex);
+  const ready = (need ? need(Object.values(slots)) : tex.ready).then(() => {
     for (const [k, n] of Object.entries(slots)) { tex[n].anisotropy = aniso; u[k].value = tex[n]; }
     dressed = true;
   });
