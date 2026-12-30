@@ -18,7 +18,7 @@ export function gripsOf(head, pieces) {
     const m = /^(.+)\/(hand|glove)_([lr])$/.exec(k);
     if (m && head.grips && head.grips[m[1]]) { G = head.grips[m[1]]; kinds[m[3] === "r" ? 1 : 0] = m[2]; }
   }
-  return G ? { pair: createPair(handRig(G), kinds), free: [[0, 0], [0, 0]], man: null, dt: 0, snap: true, due: false } : null;
+  return G ? { pair: createPair(handRig(G), kinds), free: [[0, 0], [0, 0]], man: null, dt: 0, snap: true, due: false, set: false } : null;
 }
 
 // What hand `i` (0 left) does away from the ball: [open, fist]. Seen from
@@ -54,8 +54,10 @@ export function noteGrip(g, man, dt, snap, near) {
   g.man = man; g.dt += dt; g.snap ||= snap || !g.near; g.near = near; g.due = true;
   return true;
 }
+// The center over the ball before the snap.
+const atSnap = (man) => man.id === "o_C" && !!man.intent.stance;
 // Whether the drawn ball matters to him this frame.
-export const holds = (g) => g.man.grip.on > 0.01 || g.pair.hands[0].on > 0 || g.pair.hands[1].on > 0;
+export const holds = (g) => g.man.grip.on > 0.01 || g.pair.hands[0].on > 0 || g.pair.hands[1].on > 0 || atSnap(g.man);
 
 // Moves the fingers on and writes them. mesh: the drawn ball, or null to
 // take the ball at the socket. seat: six floats, how far each hand moves.
@@ -64,13 +66,18 @@ export function stepGrip(g, mesh, out, o, seat) {
   g.due = false;
   handShape(man, 0, g.free[0]); handShape(man, 1, g.free[1]);
   let b = null;
-  if (grip.on > 0.01) {
+  const stage = (mesh && mesh.parent && mesh.parent.userData.stage) || "";
+  // Before the snap the center holds the ball set on the ground, and he
+  // lets go of it quickly as he comes out of his stance.
+  const set = (stage === "set" || (g.set && stage === "snap")) && atSnap(man);
+  if (g.set && !set) for (const h of g.pair.hands) h.quick = true;
+  g.set = set;
+  if (grip.on > 0.01 || set) {
     fkOf(sk, pose, fk);
     for (let i = 0; i < 2; i++) { at[i] = P(fk, sk.sides[i].hand); turn[i] = Q(fk, sk.sides[i].hand); }
-    let on = grip.on;
+    let on = set ? 1 : grip.on;
     if (mesh) {
-      const stage = (mesh.parent && mesh.parent.userData.stage) || "";
-      if (!mesh.visible || (mesh.parent && !mesh.parent.visible) || LOOSE.test(stage) || (stage.startsWith("hold:") && stage !== `hold:${man.id}`)) on = 0;
+      if (!mesh.visible || (mesh.parent && !mesh.parent.visible) || (!set && LOOSE.test(stage)) || (stage.startsWith("hold:") && stage !== `hold:${man.id}`)) on = 0;
       const w = mesh.position.toArray(), n = qv(mesh.quaternion.toArray(), [0, 1, 0]);
       ball.c = toLocal(frame, w);
       ball.n = norm(sub(toLocal(frame, [w[0] + n[0], w[1] + n[1], w[2] + n[2]]), ball.c));
