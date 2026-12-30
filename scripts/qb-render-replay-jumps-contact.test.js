@@ -1,9 +1,10 @@
 "use strict";
 
-// A tackle or sack in First Person is recorded at its whistle or later,
-// however the whistle reaches the contact director
-// (qb/gfx/anim/pairs/director.js). Recorded early, it drags the carrier to the tackle spot
-// from that moment on in every replay.
+// A tackle or sack in First Person is recorded at its whistle or later
+// when it is recorded for a replay or after a long gap in live frames
+// (qb/gfx/anim/pairs/director.js). Recorded early, it drags the carrier to
+// the tackle spot from that moment on in every replay. Ordinary live
+// frames stamp it as they always have.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -195,7 +196,7 @@ test("other readers of the fall find it at the whistle", () => {
 });
 
 test("a long gap in live frames up to the whistle stamps the fall at the whistle", () => {
-  for (const [id, P] of Object.entries(plays)) for (const left of [1.5, 0.6, 0.3, 0.2, 0.1, 3 * DT, 2 * DT]) {
+  for (const [id, P] of Object.entries(plays)) for (const left of [1.5, 0.6, 0.3, 0.2, 0.15, 7 * DT]) {
     const R = slotRig(P), at = P.last - Math.round(left * 60), what = `${id} gap of ${left.toFixed(2)} s`;
     R.watch(at - 12, at);
     assert.ok(fell(R.live(P.last, Math.min(0.1, left)).get(P.hit.a)), `${what}: shown on the frame that brings the whistle`);
@@ -221,21 +222,47 @@ test("a replay opened before any frame showed the whistle has no early fall", ()
   }
 });
 
-test("slow frames and off-grid frames stamp the fall at or after the whistle", () => {
-  const P = plays.give;
-  for (const hz of [10, 15, 20, 24, 30, 45, 60, 90, 144]) for (const off of [0, 0.3, 0.7]) {
-    const R = slotRig(P), dt = 1 / hz, W = P.end.t;
-    let dead = null;
-    for (let T = W - 0.5 + off * DT; T < W + 0.2; T += dt) {
-      if (T < W - 1e-6) {
-        const s = P.live(Math.floor(T * 60 + 1e-6) - 1);
-        R.slot.update({ state: s, live: s, frame: FP, ctx: { lead: Math.max(0, T - s.t) }, dt, scale: 1, deadFor: 0, replay: false, get: none });
-      } else {
-        dead ??= T;
-        assert.ok(fell(R.live(P.last, dt, T - dead).get(P.hit.a)), `${hz} Hz: shown at once`);
-      }
+// Plays the last moments live at `hz`, with the simulation stepping at
+// 60 Hz underneath as snap-flow.js steps it. A frame falls `late` ticks
+// after the whistle. Returns how many ticks after the whistle the fall
+// was stamped (below 0: before it) and everything recorded.
+function stamped(P, hz, late, frame) {
+  const R = slotRig(P, frame), dt = 1 / hz, W = P.end.t, T0 = W + late * DT;
+  let dead = null;
+  for (let n = -Math.ceil(0.3 / dt); T0 + n * dt < W + 0.15; n++) {
+    const T = T0 + n * dt, i = P.last + Math.floor((T - W) * 60 + 1e-6);
+    if (dead === null && i < P.last) {
+      const s = P.live(i);
+      R.slot.update({ state: s, live: s, frame, ctx: { lead: Math.max(0, T - s.t) }, dt, scale: 1, deadFor: 0, replay: false, get: none });
+      continue;
     }
-    onTime(P, R.slot, `${hz} Hz`);
+    dead ??= T;
+    assert.ok(fell(R.live(P.last, dt, T - dead).get(P.hit.a)), `${hz} Hz: shown at once`);
+  }
+  const rec = R.slot.recording;
+  const all = rec.tracks.map((tr) => [tr.id, tr.kind, tr.from, tr.n, Array.from(tr.rows[tr.n - 1])]);
+  return { at: Math.round((rec.deadAt - W) * 60) || 0, all };
+}
+
+test("ordinary live frames at 30 Hz stamp the fall exactly as before", () => {
+  // The fall is stamped on the director's next tick, a tick early when a
+  // frame lands on the whistle. These ticks are what was stamped before
+  // `onTime` existed.
+  for (const [id, P] of Object.entries(plays)) for (const [late, at] of [[0, -1], [0.4, 0], [1, 0], [1.4, 1]]) {
+    const mine = stamped(P, 30, late, FP);
+    assert.equal(mine.at, at, `${id}, frame ${late} ticks after the whistle`);
+    assert.deepEqual(mine, stamped(P, 30, late, {}), `${id}, frame ${late} ticks after the whistle`);
+  }
+});
+
+test("ordinary live frames at every other rate stamp the fall as before", () => {
+  for (const id of ["give", "scramble"]) {
+    const P = plays[id];
+    // At 10 Hz a frame covers all the 0.1 s that main.js allows.
+    assert.equal(stamped(P, 10, 0, FP).at, -5, id);
+    for (const hz of [10, 12, 20, 24, 45, 60, 144]) for (const late of [0, 0.4, 1]) {
+      assert.deepEqual(stamped(P, hz, late, FP), stamped(P, hz, late, {}), `${id} at ${hz} Hz`);
+    }
   }
 });
 
@@ -256,9 +283,11 @@ test("a whistle in the first half second is kept to as well", () => {
       assert.ok(at !== null && at >= t - 1e-4 && at <= t + 3 * DT, `${what}, ${how}: stamped at ${at}`);
       for (const tr of slot.recording.tracks.filter(fell)) assert.ok(tr.from * DT >= t - 1e-4);
     };
-    const joined = contact();
-    joined.update({ state: s, live: s, frame: FP, dt: DT, scale: 1, deadFor: 0, get: none });
-    check(joined, "joined live");
+    if (t > 0.1) {
+      const joined = contact();
+      joined.update({ state: s, live: s, frame: FP, dt: DT, scale: 1, deadFor: 0, get: none });
+      check(joined, "joined live");
+    }
 
     const paced = contact();
     paced.paceFall(s);
@@ -324,10 +353,15 @@ function coreRig(P) {
   return R;
 }
 
-test("skipping the run's film leaves the back on his path through loops and scrubbing", async () => {
+async function bodies() {
+  if (env) return;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   const theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "jumps", kickoff: "day", weather: { kind: "clear" } });
   env = { clips: M.cap.parseClips(bytes("js/gameday/assets/mocap.bin")), theme, builds, layers: false };
+}
+
+test("skipping the run's film leaves the back on his path through loops and scrubbing", async () => {
+  await bodies();
   const P = plays.give, R = coreRig(P), dt = 1 / 20;
   const mesh = P.steps.findIndex((x) => x.run);
   assert.ok(mesh > 0);
@@ -357,4 +391,34 @@ test("skipping the run's film leaves the back on his path through loops and scru
   lp.paused = false; lp.speed = 0.5; R.seek(P.last - 20); R.cut = true;
   while (lp.i < P.last - 1) { R.step(dt); if (lp.i < P.last - 1) held(); }
   assert.equal(R.core.contactError, null);
+});
+
+test("blocks carried across a short gap before the whistle do not hop", async () => {
+  await bodies();
+  // On this handoff a man let out of a block used to hop a yard.
+  const P = simulate({ seed: 3 });
+  for (const live of [false, true]) {
+    const left = 14, R = coreRig(P), at = P.last - left, what = live ? "live" : "replay";
+    R.view.mode = "sky";
+    for (let i = at - 70; i <= at; i++) { P.live(i); R.draw(DT); }
+    P.live(P.last);
+    if (live) R.draw(DT);
+    R.cut = true;
+    R.app.loopReplay = { i: P.last, speed: 1, paused: false, hold: 0.3 };
+    for (let i = 0; i < 5; i++) R.step(DT);
+    onTime(P, R.core.contact, what);
+    const rec = R.core.contact.recording, W = Math.round(rec.deadAt * 60);
+    let seen = 0;
+    for (const tr of rec.tracks) {
+      if (tr.edit || fell(tr)) continue;
+      for (let j = 1; j < tr.n; j++) {
+        if (tr.from + j <= W - left || tr.from + j > W) continue;
+        // Columns 118 and 119 of a recorded row are the ground spot.
+        const A = tr.rows[j - 1], B = tr.rows[j], hop = Math.hypot(B[118] - A[118], B[119] - A[119]);
+        seen++;
+        assert.ok(hop < 0.25, `${what}: ${tr.id} (${tr.kind}) hops ${hop.toFixed(2)} yd`);
+      }
+    }
+    assert.ok(seen > 20, `${what}: blocks run through the gap`);
+  }
 });
