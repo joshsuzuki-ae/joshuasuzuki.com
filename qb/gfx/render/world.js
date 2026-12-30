@@ -186,6 +186,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     if (!alive()) return null;
     const lit = { ...assets, sky };
     await prepareStadium(t, lit, aniso);
+    if (!alive()) return null;
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
     stages.at("build");

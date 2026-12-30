@@ -20,7 +20,8 @@ export function useDyes(b) { book = b; }
 
 // A color from the team's colors: fn(home, second, bright).
 export function dye(fn) {
-  const c = fn(...REF);
+  // A copy, so a recipe may hand back one of its colors.
+  const c = fn(...REF).slice(0, 3);
   if (!book || book.length >= DYES) return c;
   c.dye = book.length; c.fn = fn;
   book.push(fn);
