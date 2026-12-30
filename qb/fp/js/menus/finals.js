@@ -90,6 +90,16 @@ export function snapDetail(x) {
     let key = "";
     const tag = (v) => v && v.text && !tags.some((t) => t.text === v.text) && tags.push({ text: v.text, tone: v.tone || "" });
     const note = (n) => str(n) && !notes.includes(n) && notes.push(n);
+    // The result card leaves out a verdict its own wording of the reason
+    // gives. The row here shows the reason as written, so faults come back.
+    const k = g.checks || {};
+    if (str(g.why) && (k.timing || k.decision)) {
+      const bare = breakdownOf(s, { ...entry, grade: { ...entry.grade, why: "-" } }).sections;
+      const said = sections.some((sec) => sec.verdict && /read$|^Best left$/.test(sec.verdict.text));
+      for (const v of bare.flatMap((sec) => [sec.verdict, sec.timing])) {
+        if (v && (v.tone === "warn" || v.tone === "bad") && !(said && v.text === "Worse read")) tag(v);
+      }
+    }
     for (const sec of sections) {
       tag(sec.verdict);
       tag(sec.timing);
@@ -452,7 +462,6 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
   );
 
   let stop = () => {};
-  const scroll = scrollKeys(box);
   const scrolls = (e) => e.scrollHeight - e.clientHeight > 1 && /auto|scroll/.test(getComputedStyle(e).overflowY);
   const go = (ev, to) => {
     ev.preventDefault();
@@ -490,17 +499,24 @@ export function dailyFinalScreen(f, { again, menu, href, share, info = null, sit
       if (code === "PageUp" || code === "PageDown") return scrollKeys(scrolls(main) ? main : (focus && lead.contains(focus) && [lead, side].find(scrolls)) || box)(ev, code);
       if (!focus) return false;
       const stacked = getComputedStyle(main).display === "flex";
+      // With no snap to stop on, the arrows scroll the list.
+      const loose = pressable.length ? null : [main, box].find(scrolls) || null;
+      const roll = loose && scrollKeys(loose);
+      const above = loose && loose.scrollTop > 1;
+      const below = loose && loose.scrollHeight - loose.clientHeight - loose.scrollTop > 1;
       if (foot.contains(focus)) {
-        if (!up) return down ? (ev.preventDefault(), true) : false;
-        if (!pressable.length && !stacked && scrolls(box)) return scroll(ev, code);
+        if (down) return below ? roll(ev, code) : (ev.preventDefault(), true);
+        if (!up) return false;
+        if (above) return roll(ev, code);
         return go(ev, stacked ? pressable[pressable.length - 1] || copy : entry() || copy);
       }
       if (focus === copy) {
-        if (down) return go(ev, stacked && pressable.length ? pressable[0] : againBtn);
+        if (down) return below ? roll(ev, code) : go(ev, stacked && pressable.length ? pressable[0] : againBtn);
         if (code === "ArrowRight" && !stacked && pressable.length) return go(ev, entry());
         const pick = picks && picks.getClientRects().length ? picks.querySelector("button") : null;
         if (up && pick) return go(ev, pick);
         if (up) {
+          if (above) return roll(ev, code);
           const s = [main, lead, side].find(scrolls) || side;
           return scrolls(s) && s.scrollTop > 0 ? scrollKeys(s)(ev, code) : (ev.preventDefault(), true);
         }
