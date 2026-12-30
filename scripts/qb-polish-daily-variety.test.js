@@ -7,9 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dailyPlan, hasDailyPlan, nearIdentical, slotReserves, DAILY_PLAN_FROM, PLAN_EPOCH } from "../qb/js/sim/daily-plan.js";
-import { dailyPlays, dailyPlay, playFits, dailyKills } from "../qb/js/sim/daily-plays.js";
+import { dailyPlays, dailyPlay, playFits, dailyKills, dailyPackage, dailyCoverages } from "../qb/js/sim/daily-plays.js";
+import { dailyTip, dailyTipChoices, RARE_TIPS } from "../qb/js/sim/daily-tips.js";
+import { COVERAGES, FAMILY_NAMES, isMan, beatsSituation } from "../qb/js/sim/defense.js";
+import { CONCEPT_VALUE } from "../qb/js/sim/concept-beats.js";
 import { MOMENTS, MOMENT_IDS } from "../qb/js/sim/daily-moments.js";
-import { DAILY_DRAW, createGame, addDailySnap, replaceSnap, replayScenario, snapSetup, tendencies, rollWeather } from "../qb/js/sim/game.js";
+import { DAILY_DRAW, createGame, addDailySnap, replaceSnap, replayScenario, snapSetup, tendencies, rollWeather, buildScenario, startSnap } from "../qb/js/sim/game.js";
 import { createRng } from "../qb/js/sim/rng.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
 import { CONCEPTS, FORMATIONS, fitPlayName } from "../qb/js/sim/offense.js";
@@ -17,6 +20,7 @@ import { isValidNflScore, elapsedMinutes } from "../qb/js/sim/scores.js";
 import { keyHasAnswer } from "../qb/js/sim/key-answer.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
+import { wristbandRows } from "../qb/js/app/snap-flow.js";
 import { keyOptions } from "../qb/fp/js/options.js";
 import { shippedDates } from "./qb-sim/build-first-snaps.mjs";
 
@@ -265,6 +269,8 @@ test("a real draw follows the plan one snap at a time, and a replacement keeps t
   game.scenarios.forEach((sc, i) => {
     assertPlanned(sc, plan, i);
     assert.ok(keyHasAnswer(sc.analysis));
+    const seen = game.scenarios.slice(0, i).map((e) => e.coverage);
+    assert.ok([false, true].some((narrow) => sc.tip === dailyTip(sc, dailyCoverages(sc.tendencies.calls, dailyPlay(book, sc.concept), sc, seen, narrow))), `snap ${i + 1}: ${sc.tip}`);
   });
   const plain = createGame("daily", knobs, { dateKey, playbook: book, firstOnly: true });
   assert.deepEqual(plain.scenarios[0], game.scenarios[0], "terminology and snap options don't move the draw");
@@ -276,4 +282,80 @@ test("a real draw follows the plan one snap at a time, and a replacement keeps t
   assert.notEqual(rep.seed, game.scenarios[1].seed);
   assert.notEqual(rep.concept, game.scenarios[0].concept);
   assertPlanned(rep, plan, 1);
+});
+
+// The first draw of a planned snap, as plannedSnap makes it, without the key.
+function firstDraw(book, d, i) {
+  const slot = plans[book][d].slots[i];
+  const sit = { daily: true, ...slot.situation, moment: slot.moment };
+  const dice = createRng(`daily:${dateAt(d)}:${book}:${i}:draw`);
+  const drawn = dailyCoverages(tendencies(sit, KNOBS).calls, dailyPlay(book, slot.concept), sit);
+  const sc = buildScenario(dice, sit, KNOBS, { package: dailyPackage(book, slot), coverage: dice.weighted(drawn), dir: slot.dir, drawn });
+  return { sc, drawn };
+}
+
+const familyOf = (k) => FAMILY_NAMES[COVERAGES[k].family === "FZ" ? "C3" : COVERAGES[k].family];
+const isLook = (t, k) => (t === "man" ? isMan(k) : t === "zone" ? !isMan(k) : t === "blitz" ? !!COVERAGES[k].pressure : t === "single-high" ? String(COVERAGES[k].shell) === "1" : FAMILY_NAMES[COVERAGES[k].family] === t);
+
+test("coach tips on planned snaps hold up against the odds drawn from and the concept table", () => {
+  const count = { love: 0, pressure: 0, kill: 0, own: 0, rare: 0, none: 0 };
+  for (const book of PLAYBOOK_ORDER) {
+    for (let d = 0; d < 60; d++) {
+      for (let i = 0; i < 5; i++) {
+        const { sc, drawn } = firstDraw(book, d, i);
+        const where = `${book} ${dateAt(d)} snap ${i + 1} ${sc.concept}`;
+        const total = drawn.reduce((a, [, w]) => a + w, 0);
+        const odds = (f) => drawn.reduce((a, [k, w]) => a + (f(k) ? w / total : 0), 0);
+        const { own, general, spare } = dailyTipChoices(sc, drawn);
+        const all = [...own, ...general, ...(spare ? [spare] : [])];
+        assert.equal(sc.tip, dailyTip(sc, drawn), where);
+        assert.equal(dailyTip({ ...sc, coverage: "cover0" }, drawn), sc.tip, `${where}: the tip doesn't read the coverage drawn`);
+        if (sc.tip === null) count.none++;
+        else assert.ok(all.includes(sc.tip), where);
+        if (dailyPlay(book, sc.concept).rare) {
+          count.rare++;
+          assert.deepEqual(all, [RARE_TIPS[sc.concept]], where);
+          assert.doesNotMatch(sc.tip, /cover|man\b|zone|blitz|pressure|kill|high/i, where);
+          continue;
+        }
+        for (const tip of all) {
+          const at = `${where}: ${tip}`;
+          assert.doesNotMatch(tip, /clock|sideline|out of bounds|ends it/i, at);
+          let m;
+          if ((m = /^They love (.+) here/.exec(tip))) {
+            count.love++;
+            assert.ok(odds((k) => familyOf(k) === m[1]) >= 0.8 * sc.tendencies.families[0][1] - 1e-9, at);
+          } else if (/^Watch for pressure/.test(tip)) {
+            count.pressure++;
+            assert.ok(odds((k) => COVERAGES[k].pressure) > 0.22, at);
+          } else if ((m = /^If it's (.+?), don't/.exec(tip))) {
+            count.kill++;
+            const table = CONCEPT_VALUE[beatsSituation(sc)];
+            const gain = Object.keys(table[sc.concept]).filter((k) => isLook(m[1], k)).reduce((a, k) => a + table[sc.kill][k] - table[sc.concept][k], 0);
+            assert.ok(gain > 0, at);
+            if (sc.moment.id === "scriptedShot") assert.ok(dailyPlay(book, sc.kill).shot, at);
+          }
+          if (sc.moment.id === "backedUp") assert.doesNotMatch(tip, /early|quick|on time|hold it|get it out/i, at);
+        }
+        count.own += own.length ? 1 : 0;
+      }
+    }
+  }
+  for (const k of ["love", "pressure", "kill", "own", "rare"]) assert.ok(count[k] > 0, `${k} tips are given`);
+  assert.ok(count.none < 150, `${count.none} of 1500 snaps without a tip`);
+});
+
+test("a planned snap's wristband decoys come from the Daily's plays, any other snap's from the book", () => {
+  const game = { knobs: KNOBS, options: {} };
+  for (const book of PLAYBOOK_ORDER) {
+    const d = plans[book].findIndex((p) => !dailyPlay(book, p.slots[0].concept).own);
+    const { sc } = firstDraw(book, d, 0);
+    const names = (list) => new Set(list.map((p) => fitPlayName(p.name, { formation: sc.formation })));
+    const decoys = (x) => wristbandRows(startSnap(game, x), x).rows.filter((r) => !r.real).map((r) => r.name);
+    const planned = decoys(sc);
+    assert.equal(planned.length, 5);
+    for (const n of planned) assert.ok(names(dailyPlays(book)).has(n), `${book}: ${n}`);
+    const { moment, ...plain } = sc;
+    for (const n of decoys(plain)) assert.ok(names(PLAYBOOKS[book].plays).has(n), `${book}: ${n}`);
+  }
 });

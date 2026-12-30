@@ -16,7 +16,8 @@
 //   air      air yards the answer should travel; the draw looks for one
 //   often    weight on how often it comes up
 //   worth    about what the answer is worth here, for balancing a day
-//   tips     coach tips of its own
+//   tips     coach tips of its own, each said only where it holds
+//            (daily-tips.js)
 
 const at = (q, m, s = 0) => (q - 1) * 900 + (900 - (m * 60 + s));
 
@@ -45,13 +46,16 @@ export const MOMENTS = {
     label: "Backed up", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 5, 10, 1]], los: [6, 12], margin: [-7, 7], run: [0.5, 0.85],
     lean: { runRead: 0.65 }, prefer: { pa: 1.5 }, worth: 0.52,
-    tips: ["Backed up near our own goal. Get it out on time and don't hold it."],
+    tips: [
+      "Backed up near our own goal. Be patient and let this one develop.",
+      "Backed up near our own goal. There's room to work, so look downfield.",
+      "Backed up near our own goal. Expect one safety deep most of the time.",
+    ],
   },
   shortField: {
     label: "Short field", slots: [0, 1, 2, 3],
     downs: [FIRST(3), [2, 4, 8, 1]], los: [58, 76], margin: [-7, 7], run: [0.5, 0.85],
     lean: { runRead: 0.6 }, prefer: { pa: 1.5 }, worth: 0.5,
-    tips: ["Short field after the takeaway. Come away with points."],
   },
   behindChains: {
     label: "Behind the chains", slots: MIDDLE,
@@ -84,22 +88,22 @@ export const MOMENTS = {
     prefer: { dropback: 1.4, quick: 1.2 }, worth: 0.52,
   },
   redZone: {
-    label: "Into the red zone", slots: [0, 1, 2, 3],
+    label: "Red zone", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 4, 9, 2], [3, 3, 7, 1]], los: [80, 88], margin: [-7, 7], run: [0.4, 0.8],
     prefer: { pa: 1.4, quick: 1.3, deep: 0.6 }, worth: 0.38,
-    tips: ["Red zone. The field's shorter now, so take what's there."],
+    tips: ["Red zone. They play more man coverage here than usual, so watch the matchups."],
   },
   beforeHalf: {
     label: "Points before the half", slots: [2], at: [at(2, 1, 50), at(2, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1]], los: [30, 55], margin: [-7, 7], run: [0.2, 0.4],
     lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.38,
-    tips: ["Last chance before halftime. Get us into range for points."],
+    tips: ["Before the half, expect two safeties deep more often than not."],
   },
   twoMinute: {
     label: "Two-minute drill", slots: [4], at: [at(4, 1, 55), at(4, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1], [3, 4, 8, 1]], los: [25, 60], margin: [-7, -1], run: [0.2, 0.4],
     lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.48,
-    tips: ["Two-minute drill. They know we're throwing, so find the soft spot."],
+    tips: ["Two-minute drill. Expect two safeties deep more often than not."],
   },
   sealWin: {
     label: "Seal the win", slots: [4], at: [at(4, 3, 30), at(4, 1, 30)],
