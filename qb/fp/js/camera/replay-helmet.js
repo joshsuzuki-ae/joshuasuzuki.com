@@ -11,10 +11,12 @@
 //
 // The camera stands over his body at a steady height and his own body is
 // left out, so the picture at a moment never depends on how the animation
-// got there. Men who would come onto the lens are eased off it.
+// got there. Men who would come onto the lens are eased around it
+// (helmet-berth.js).
 import { snapDuration, SNAP_TIME, UC_FRAMING, clearNearLens, restoreNearLens, uprightness } from "../view.js";
 import { DOWNFIELD, SLOTS, HZ, clamp, lerp, smooth, smoother, tanHalf, fovOf, wrap, openArea, blur, rest, envelope, sampleAt, grid } from "./replay-tape.js";
 import { chooseStand, clearSight, SIGHT } from "./helmet-sight.js";
+import { keepOff } from "./helmet-berth.js";
 
 export const HELMET_CAM = Object.freeze({
   eye: 1.8,
@@ -424,12 +426,13 @@ export function bakeHelmet(play, shape) {
       close();
     }
   }
-  const hiddenAt = (id, t) => spans.some((h) => h.id === id && t >= h.t0 && t <= h.t1);
 
-  // ---- A back crossing his hip on a play-action fake is eased aside, and
-  // anyone else who reaches him is kept off the lens.
+  // ---- Anyone who reaches him is eased off the lens, a back crossing his
+  // hip on a play-action fake to the side the live view gives him.
   const camAt = (t) => ({ x: sampleAt(X, G.at(t)), y: sampleAt(Y, G.at(t)) });
-  const shifts = under && s.drop && s.drop.fake > 0 && !play.handed ? bakeShifts(play, camAt, Math.min(gone, leaves)) : [];
+  const fakeEnd = Math.min(gone, leaves, play.len);
+  const fakes = under && s.drop && s.drop.fake > 0 && !play.handed ? fakeSides(play, camAt, fakeEnd) : null;
+  const shifts = [];
   if (watches) {
     clearSight(play, shifts, {
       gone,
@@ -444,10 +447,22 @@ export function bakeHelmet(play, shape) {
       },
     });
   }
-  keepOff(play, shifts, (t) => {
-    const g = G.at(t);
-    return { x: sampleAt(X, g), y: sampleAt(Y, g), z: sampleAt(sz, g), yaw: DOWNFIELD + sampleAt(sy, g) };
-  }, hiddenAt);
+  const eyeAt = { x: 0, y: 0, z: 0 };
+  keepOff(play, shifts, {
+    cam: (i) => {
+      const g = G.at(i / HZ);
+      eyeAt.x = sampleAt(X, g);
+      eyeAt.y = sampleAt(Y, g);
+      eyeAt.z = sampleAt(sz, g);
+      return eyeAt;
+    },
+    hidden: (id, i) => spans.some((h) => h.id === id && i / HZ >= h.t0 && i / HZ <= h.t1),
+    berth: C.berth,
+    hitBerth: C.hitBerth,
+    gone,
+    fakes,
+    fakeEnd: Math.floor(fakeEnd * HZ),
+  });
 
   return {
     at(t, out = {}) {
@@ -495,91 +510,17 @@ export function restoreShifts(shifts) {
   }
 }
 
-const track = (play, id) => ({ id, x: new Float64Array(play.last + 1), y: new Float64Array(play.last + 1) });
-
-// Pushes each man who comes within `berth` of the lens straight out from it.
-function keepOff(play, shifts, camAt, hiddenAt) {
-  const n = play.last + 1;
-  const cams = [];
-  for (let i = 0; i < n; i++) cams.push(camAt(i / HZ));
-  for (let j = 0; j < play.n; j++) {
-    if (j === play.qb) continue;
-    const id = play.all[j].id;
-    const R = j >= play.nO && !play.thrown && !play.handed ? HELMET_CAM.hitBerth : HELMET_CAM.berth;
-    let sh = shifts.find((q) => q.id === id);
-    let near = false;
-    for (let i = 0; i < n && !near; i++) {
-      const c = cams[i];
-      if (c.z < 2.8 && Math.abs(play.px(j, i) - c.x) < R + 1 && Math.abs(play.py(j, i) - c.y) < R + 1) near = true;
-    }
-    if (!near) continue;
-    const px = new Float64Array(n);
-    const py = new Float64Array(n);
-    let dx = 0;
-    let dy = 1;
-    let known = false;
-    let any = false;
-    for (let i = 0; i < n; i++) {
-      const c = cams[i];
-      const ox = play.px(j, i) + (sh ? sh.x[i] : 0) - c.x;
-      const oy = play.py(j, i) + (sh ? sh.y[i] : 0) - c.y;
-      const d = Math.hypot(ox, oy);
-      const r = R * (1 - smooth((c.z - 2.2) / 0.6));
-      if (d >= r + 0.6) {
-        known = false;
-        continue;
-      }
-      if (d > 0.45 * R || !known) {
-        if (d > 0.05) {
-          dx = ox / d;
-          dy = oy / d;
-        } else {
-          dx = Math.cos(c.yaw);
-          dy = Math.sin(c.yaw);
-        }
-        known = true;
-      }
-      if (d >= r || hiddenAt(id, i / HZ)) continue;
-      // Out along the way he came from, to the edge of the berth.
-      const along = ox * dx + oy * dy;
-      const across = ox * ox + oy * oy - along * along;
-      const push = Math.max(0, Math.sqrt(Math.max(0, r * r - across)) - along);
-      px[i] = dx * push;
-      py[i] = dy * push;
-      any = true;
-    }
-    if (!any) continue;
-    // Eased in ahead of time and out after, never short of what is needed.
-    const mag = px.map((v, i) => Math.hypot(v, py[i]));
-    const env = envelope(mag, 6);
-    const ux = blur(px, 6);
-    const uy = blur(py, 6);
-    if (!sh) shifts.push((sh = track(play, id)));
-    for (let i = 0; i < n; i++) {
-      const u = Math.hypot(ux[i], uy[i]);
-      if (u < 1e-4) {
-        sh.x[i] += px[i];
-        sh.y[i] += py[i];
-        continue;
-      }
-      const m = Math.max(env[i], mag[i]);
-      sh.x[i] += (ux[i] / u) * m;
-      sh.y[i] += (uy[i] / u) * m;
-    }
-  }
-}
-
-// Runs view.js's clearNearLens over the tape once, so the shift at any
-// moment is the same however that moment was reached.
-function bakeShifts(play, camAt, until) {
+// Runs view.js's clearNearLens over the tape once to learn which backs it
+// eases aside on a play-action fake, and to which side.
+function fakeSides(play, camAt, until) {
   const s = play.s;
   const end = Math.min(play.last, Math.floor(Math.min(until, play.len) * HZ));
-  if (end < 2) return [];
+  const sides = new Map();
+  if (end < 2) return sides;
   const copies = play.all.map((p) => ({ ...p }));
   const byId = Object.fromEntries(copies.map((p) => [p.id, p]));
   const st = { ...s, offense: copies.slice(0, play.nO), defense: copies.slice(play.nO), byId, qb: copies[play.qb], rushers: (s.rushers || []).map((r) => byId[r.id]).filter(Boolean), phase: "live", carrier: null, t: 0 };
   const mem = new Map();
-  const tracks = new Map();
   for (let i = 0; i <= end; i++) {
     const f = play.frames[i];
     copies.forEach((p, j) => {
@@ -592,17 +533,8 @@ function bakeShifts(play, camAt, until) {
     st.t = (i + 1) / HZ;
     const got = clearNearLens(st, camAt(i / HZ), mem, 0, 1 / HZ);
     if (!got) continue;
-    for (const [p, was] of got) {
-      if (!tracks.has(p.id)) tracks.set(p.id, track(play, p.id));
-      tracks.get(p.id).x[i] = p.x - was;
-    }
+    for (const [p, was] of got) if (!sides.has(p.id)) sides.set(p.id, p.x > was ? 1 : -1);
     restoreNearLens(got);
   }
-  const out = [];
-  for (const sh of tracks.values()) {
-    // Ease out before the ball goes.
-    for (let i = Math.max(0, end - 15); i <= end; i++) sh.x[i] *= (end - i) / 15;
-    out.push(sh);
-  }
-  return out;
+  return sides;
 }

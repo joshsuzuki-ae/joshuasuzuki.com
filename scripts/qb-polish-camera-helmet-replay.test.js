@@ -1,10 +1,12 @@
-// The helmet replay camera (qb/fp/js/camera/replay-helmet.js, helmet-sight.js).
+// The helmet replay camera (qb/fp/js/camera/replay-helmet.js, helmet-sight.js, helmet-berth.js).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { command, step } from "../qb/js/sim/engine.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { SIGHT } from "../qb/fp/js/camera/helmet-sight.js";
-import { plays, SHAPES, KEYS, DT, inside } from "./qb-camera-plays.js";
+import { BERTH } from "../qb/fp/js/camera/helmet-berth.js";
+import { plays, played, snap, record, SHAPES, KEYS, DT, inside } from "./qb-camera-plays.js";
 
 const PLAYS = plays();
 const WIDE = SHAPES[0];
@@ -14,6 +16,35 @@ const CALM = { ...WIDE, calm: true };
 const goOf = (p) => (p.thrown ? p.release : p.handed ? p.handoff : Infinity);
 const watched = PLAYS.filter(({ play }) => goOf(play) < Infinity && !play.away && play.subject !== play.qb);
 const thrown = watched.filter(({ play }) => play.thrown && play.flight > 8);
+
+// A play kept in his hands, with one move made at `at` seconds.
+function kept(date, book, at, move) {
+  const s = snap(date, book);
+  command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
+    command(s, { type: "hut" });
+    step(s);
+  }
+  const frames = [];
+  let done = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!done && s.phase === "live" && s.t > at) {
+      done = true;
+      command(s, { ...move, decidedAt: s.t });
+    }
+    step(s);
+    record(s, frames);
+  }
+  assert.equal(s.phase, "dead");
+  return { s, frames, play: T.readPlay(s, frames) };
+}
+
+// Plays on which a man runs straight through the lens.
+const CROSSING = [
+  { ...played("2027-01-15", "shanahan", "deep"), who: "o_RB" },
+  { ...kept("2026-12-28", "johnson", 1.0, { type: "escape", dir: 1 }), who: "o_RB" },
+  { ...kept("2027-01-24", "mcvay", 1.2, { type: "move", x: 0.3, y: 1, manual: true }), who: "d_RDT" },
+];
 
 // How far each man is drawn off his true place at frame i.
 function shiftsAt(cam, play, i) {
@@ -100,12 +131,14 @@ test("men in the line of sight are eased aside slowly and the carrier is left al
     const cam = bakeHelmet(play, WIDE);
     const panel = bakeHelmet(play, PANEL);
     let was = null;
-    for (let i = Math.ceil((play.release + 0.3) * 60); i <= play.last; i++) {
+    for (let i = 0; i <= play.last; i++) {
       const off = shiftsAt(cam, play, i);
-      assert.deepEqual(off[play.subject], [0, 0]);
+      const after = i >= Math.ceil((play.release + 0.3) * 60);
+      if (after) assert.deepEqual(off[play.subject], [0, 0]);
+      const pace = after ? SIGHT.pace * 1.6 : BERTH.pace * 1.2;
       off.forEach(([x, y], j) => {
         assert.ok(Math.hypot(x, y) <= SIGHT.most + 0.05);
-        if (was) assert.ok(Math.hypot(x - was[j][0], y - was[j][1]) / DT < SIGHT.pace * 1.6, `${play.all[j].id} slides`);
+        if (was) assert.ok(Math.hypot(x - was[j][0], y - was[j][1]) / DT < pace, `${play.all[j].id} slides at ${(i * DT).toFixed(2)} s`);
       });
       was = off;
       if (i % 10 === 0) assert.deepEqual(shiftsAt(panel, play, i), off, "opening a panel moves no one");
@@ -117,6 +150,57 @@ test("men in the line of sight are eased aside slowly and the carrier is left al
     }
   }
   assert.ok(raw > 0 && seen < raw * 0.7, `blocked ${seen} of ${raw}`);
+});
+
+test("no man eased off the lens jumps anywhere on the tape, hidden or shown", () => {
+  let edges = 0;
+  for (const { play } of [...PLAYS, ...CROSSING]) {
+    const cam = bakeHelmet(play, WIDE);
+    let was = shiftsAt(cam, play, 0);
+    let hid = cam.hide(0, new Set());
+    for (let i = 1; i <= play.last; i++) {
+      const off = shiftsAt(cam, play, i);
+      const now = cam.hide(i * DT, new Set());
+      off.forEach(([x, y], j) => {
+        const id = play.all[j].id;
+        const v = Math.hypot(x - was[j][0], y - was[j][1]) / DT;
+        assert.ok(v < BERTH.pace * 1.2, `${play.kind}: ${id}'s shift changes at ${v.toFixed(1)} yd/s`);
+        if (now.has(id) !== hid.has(id) && Math.hypot(x, y) > 0.1) edges++;
+      });
+      was = off;
+      hid = now;
+    }
+  }
+  assert.ok(edges > 0, "some man is hidden or shown while eased aside");
+});
+
+test("a man running through the lens curves around one side of it", () => {
+  for (const { play, who } of CROSSING) {
+    const cam = bakeHelmet(play, WIDE);
+    const j = play.of(who);
+    const rel = (i) => {
+      const c = cam.at(i * DT);
+      return [play.px(j, i) - c.x, play.py(j, i) - c.y];
+    };
+    let k = 0;
+    for (let i = 1; i <= play.last; i++) if (Math.hypot(...rel(i)) < Math.hypot(...rel(k))) k = i;
+    assert.ok(Math.hypot(...rel(k)) < 0.4, `${who} runs through the lens`);
+    const [x0, y0] = rel(k - 12);
+    const [x1, y1] = rel(k + 12);
+    const way = Math.hypot(x1 - x0, y1 - y0);
+    const wx = (x1 - x0) / way;
+    const wy = (y1 - y0) / way;
+    const [px, py] = shiftsAt(cam, play, k)[j];
+    const push = Math.hypot(px, py);
+    assert.ok(push > 0.5 && push < 1.4, `${who} is eased ${push.toFixed(2)} yd`);
+    for (let i = k - 24; i <= k + 24; i++) {
+      const [x, y] = shiftsAt(cam, play, i)[j];
+      const [ox, oy] = rel(i);
+      assert.ok(Math.hypot(ox + x, oy + y) > HELMET_CAM.berth * 0.95, `${who} stays off the lens`);
+      assert.ok(Math.abs(x * wx + y * wy) < 0.3, `${who} is neither held back nor hurried`);
+      assert.ok((x * px + y * py) / push > -0.01, `${who} keeps to one side`);
+    }
+  }
 });
 
 test("the same moment gives the same picture however it is reached", () => {
