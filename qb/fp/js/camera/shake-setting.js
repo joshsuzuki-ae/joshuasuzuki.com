@@ -27,5 +27,6 @@ export function createShakeSetting({ calm = null, asked = null, changed = () => 
   });
   offer();
   if (calm && calm.addEventListener) calm.addEventListener("change", () => { offer(); settingChanged(SHAKE_ID); changed(); });
-  return { level: () => settingValue(SHAKE_ID) || "off" };
+  const level = () => settingValue(SHAKE_ID) || "off";
+  return { level, gain: () => SHAKE_LEVELS[level()] || 0 };
 }

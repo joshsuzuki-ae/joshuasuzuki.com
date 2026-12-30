@@ -77,6 +77,9 @@ export function createWorld(canvas, opts = {}) {
   let seat = null;
   const steady = createSteadyEye();
   let steadyAt = 0;
+  // Where the camera will be once it is carried with his eyes, for the
+  // hands and the ball he sees from there (helmet-hold.js).
+  const lens = { windup: null, bob: 1, view: null, at: [0, 0, 0], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1], half: 0.65, aspect: 1 };
 
   return {
     // A perspective camera set up for this world (z up). Aim it with
@@ -137,6 +140,9 @@ export function createWorld(canvas, opts = {}) {
     //            carried that much higher, so it stays in the picture
     //   steadyEye  true: while the ball is in the air
     //            and run with, his eye is steadied over his body
+    //   windup   { id, lob } while a throw is being held, so the hands
+    //            seen from his helmet start back
+    //   handBob  0..1: how much those hands bob with his steps (default 1)
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -167,6 +173,40 @@ export function createWorld(canvas, opts = {}) {
         camera.updateProjectionMatrix();
       }
       camera.updateMatrixWorld(true);
+      // His eye steadied over his body, worked out once a frame.
+      let steadied = null;
+      const steadyOf = (eye) => {
+        if (steadied) return steadied;
+        const p = s.byId[frame.eyes];
+        const lead = Math.min(0.05, Math.max(0, frame.tape ? frame.tape.fraction / 60 : frame.lead || 0));
+        const bx = p.x + (p.vx || 0) * lead;
+        const by = p.y + (p.vy || 0) * lead;
+        const phase = frame.tape ? frame.tape.phase : s.phase;
+        const at = frame.now || 0;
+        const fresh = !!frame.cut || !seat || seat.id !== frame.eyes;
+        const o = steady.place(eye[0] - bx, eye[1] - by, Math.min(0.1, Math.max(0, at - steadyAt)), phase === "air" || phase === "yac", fresh);
+        steadyAt = at;
+        steadied = o[0] !== eye[0] - bx || o[1] !== eye[1] - by ? [bx + o[0], by + o[1], eye[2]] : eye;
+        return steadied;
+      };
+      let helmet = null;
+      if (frame.steadyEye && s.qb && frame.eyes === s.qb.id && !view.coach && s.byId && s.byId[frame.eyes]) {
+        const e = camera.matrixWorld.elements;
+        lens.r = [e[0], e[1], e[2]];
+        lens.u = [e[4], e[5], e[6]];
+        lens.f = [-e[8], -e[9], -e[10]];
+        lens.half = Math.tan((camera.fov * Math.PI) / 360);
+        lens.aspect = camera.aspect;
+        lens.windup = frame.windup || null;
+        lens.bob = Number.isFinite(frame.handBob) ? frame.handBob : 1;
+        lens.view = (eye) => {
+          const c = [camera.position.x, camera.position.y];
+          const to = eye && seat && seat.id === frame.eyes ? carried(c, seat.eye, steadyOf(eye), frame) : null;
+          lens.at = [to ? to[0] : c[0], to ? to[1] : c[1], camera.position.z];
+          return lens;
+        };
+        helmet = lens;
+      }
       const out = scene.update({
         state: s,
         view,
@@ -185,9 +225,11 @@ export function createWorld(canvas, opts = {}) {
         deadFor: frame.deadFor,
         lines: frame.lines,
         board: frame.board || null,
+        helmet,
       });
       const me = frame.eyes === undefined ? null : out.info.get(frame.eyes);
-      if (frame.steadyEye && me && me.eye && s.byId[frame.eyes]) {
+      if (steadied && me && me.eye) me.eye = steadied;
+      else if (frame.steadyEye && me && me.eye && s.byId[frame.eyes]) {
         const p = s.byId[frame.eyes];
         const lead = Math.min(0.05, Math.max(0, frame.tape ? frame.tape.fraction / 60 : frame.lead || 0));
         const bx = p.x + (p.vx || 0) * lead;

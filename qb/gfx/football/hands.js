@@ -1,7 +1,7 @@
 // The ball in the quarterback's hands: taking a long snap, how a held
 // ball sits in the grip, and the wind-up and release.
 // `c` and what a stage returns are described in stage.js.
-import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
+import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
 import { rollAt, rateAt } from "./spiral.js";
 import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
@@ -57,6 +57,11 @@ export function createHands() {
           pose = { nose, lace: carry(pose.lace, pose.nose, nose) };
         }
       }
+      // From his own eyes it is already end-on as it lands.
+      if (own && hi.ballPose && c.seenGrip && c.seenGrip.locked && k > 0.6) {
+        const nose = swing(pose.nose, endToward(hi.ballPose, pose.nose).nose, smooth((k - 0.6) / 0.4) * 0.85);
+        pose = { nose, lace: square(nose, carry(pose.lace, pose.nose, nose)) };
+      }
       const held = hi.ballSize || full * 0.72;
       // Coming at the eye it keeps its size until it is close.
       const size = own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
@@ -87,19 +92,22 @@ export function createHands() {
       // A body with no socket holds it a touch lower in first person.
       const at = inEyes && !hi.ballPose ? [hi.ball[0], hi.ball[1], hi.ball[2] - 0.025] : hi.ball;
       const size = hi.ballSize || full * 0.72;
-      const came = changed ? arrive({ at, pose: sock, size }, hv) : null;
+      const own = inEyes && hi.ballPose && c.seenGrip && c.seenGrip.locked ? c.seenGrip : null;
+      const held = own && own.show ? { nose: sock.nose, lace: turn(sock.lace, sock.nose, own.show) } : sock;
+      const came = changed ? arrive({ at, pose: held, size }, hv) : null;
       if (fresh || changed) {
         take.cancel();
         hold.flip = changed && dot(last.pose.nose, sock.nose) < 0;
         hold.roll = 0;
-        if (came && came.take) take.start(now - dt, last.pose, last.rate, came.take);
-      } else if (hold.ref && !take.active) {
+        if (came && came.take) take.start(now - dt, last.pose, last.rate, own ? { ...came.take, keep: 0 } : came.take);
+      } else if (own && !take.active) hold.flip = false;
+      else if (hold.ref && !take.active) {
         const cur = hold.flip ? -dot(sock.nose, hold.ref) : dot(sock.nose, hold.ref);
         if (cur < -0.4) { hold.flip = !hold.flip; hold.roll = -hold.roll; }
       }
       let pose, taking = null;
       if (take.active) {
-        taking = take.apply(now, sock);
+        taking = take.apply(now, held);
         hold.flip = taking.flip; hold.roll = taking.roll; pose = taking.pose;
         hold.ref = pose.nose;
       } else {
@@ -108,7 +116,7 @@ export function createHands() {
           hold.roll *= Math.exp(-dt * (inEyes ? 7 : carried ? 1.5 : 3.5));
           if (Math.abs(hold.roll) < 1e-3) hold.roll = 0;
         }
-        const to = hold.flip ? flipped(sock) : sock;
+        const to = hold.flip ? flipped(sock) : held;
         hold.ref = to.nose;
         pose = hold.roll ? { nose: to.nose, lace: turn(to.lace, to.nose, hold.roll) } : to;
       }
@@ -125,7 +133,8 @@ export function createHands() {
     // { since, passer, flip }
     begin(c, shot, { since }) {
       const { last, full } = c;
-      shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall : full * 0.72;
+      shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall * (c.seenGrip ? c.seenGrip.grow : 1) : full * 0.72;
+      shot.locked = !!(shot.seen && shot.eyes && c.seenGrip && c.seenGrip.locked);
       shot.grip = since - c.dt;
       shot.gripAt = shot.seen ? last.at : null;
       shot.wind = shot.seen ? createWindup(last.pose) : null;
@@ -138,6 +147,16 @@ export function createHands() {
       const { lag, st } = shot, o = c.o, t = since - lag;
       shot.wound = true; shot.grip = since; shot.gripAt = hand;
       const u = clamp(since / Math.max(1e-3, lag));
+      if (shot.locked && passer && passer.ballPose) {
+        // From his own eyes the ball stays in the grip, the same end
+        // leading, and comes fully onto the line as it leaves.
+        const sock = poseOf(passer.ballPose.nose, passer.ballPose.lace), show = c.seenGrip && c.seenGrip.locked ? c.seenGrip.show : 0;
+        const p = show ? { nose: sock.nose, lace: turn(sock.lace, sock.nose, show) } : sock;
+        shot.phase = angleAbout(steady0.lace, carry(p.lace, p.nose, steady0.nose), steady0.nose) - rollAt(st, 0);
+        shot.unfinished = true;
+        o.rate = 0; o.grip = 1; o.eyes = eyesThrow ? 1 : 0;
+        return { stage: "wind", out: { at: hand, pose: p, size: shot.s0 } };
+      }
       // Follows the hand first, then comes round onto the line.
       // Too short a wind-up finishes turning just out of the hand.
       const share = clamp(lag / 0.09, 0.5, 1);

@@ -100,9 +100,14 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
     const full = LENGTH * ballK;
     const eyesId = f.eyes === undefined || f.eyes === null ? null : f.eyes;
     const who = holder ? holder.id : null;
-    const hi = holder ? info.get(who) || null : null;
     const inEyes = eyesId !== null && who === eyesId;
     const qb = s.qb;
+    // Seen from the quarterback's own eyes his grip sets the ball's size
+    // and keeps its laces under his fingers (layers/eyes.js).
+    const seer = eyesId !== null && qb && eyesId === qb.id && d.men ? d.men.find((m) => m.id === eyesId) : null;
+    const seenGrip = seer && seer.layer === "eyes" && seer.grip && seer.grip.eyes ? seer.grip.eyes : null;
+    let hi = holder ? info.get(who) || null : null;
+    if (seenGrip && inEyes && hi && hi.ballSize) hi = { ...hi, ballSize: hi.ballSize * seenGrip.grow };
     const item = (k) => d.list.find((it) => it.p.id === k) || null;
     const man = (k) => (d.men ? d.men.find((m) => m.id === k) : null) || null;
     const gripOf = (k, h) => { if (!h || !h.ballPose) return 0; const m = man(k); return m && m.grip ? clamp(m.grip.on) : 1; };
@@ -127,10 +132,10 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
 
     if (b.state === "held") fromEyes = inEyes;
     const under = snapDuration(s) <= SNAP_TIME.center;
-    const c = { f, d, view, s, b, r, ctx, info, holder, who, hi, qb, eyesId, inEyes, now, dt, lead, el, deadFor, tape, staged, tail, spot, sn, under, hiddenQb, fresh, broken, last, scale, ballK, full, eyesBall, item, man, gripOf, velOf, away, readable, o, dirt };
+    const c = { f, d, view, s, b, r, ctx, info, holder, who, hi, qb, eyesId, inEyes, now, dt, lead, el, deadFor, tape, staged, tail, spot, sn, under, hiddenQb, fresh, broken, last, scale, ballK, full, eyesBall, item, man, gripOf, velOf, away, readable, o, dirt, seenGrip };
     const use = (q) => { stage = q.stage; out = q.out; entry = q.entry || null; taking = q.taking || null; };
     c.outcome = f.outcome || replayed.of(f);
-    const own = (f.kick ? kicks.step(c) : fumble.before(c)) || (hiddenQb && !(sn && sn.kind !== "snap") ? center.unseen(c) : null);
+    const own = (f.kick ? kicks.step(c) : fumble.before(c)) || (d.underHands ? d.underHands.ball(c, hands) : null) || (hiddenQb && !(sn && sn.kind !== "snap") ? center.unseen(c) : null);
     if (own === "hide") return hide();
 
     if (own) use(own);

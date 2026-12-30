@@ -22,10 +22,12 @@ const POSES = {
   open: { t: [52, 20, -10, 0, -4, 0], f: [[17, 0, 6], [2, -2, 5], [-13, 0, 6], [-28, 2, 8]] },
   fist: { t: [-39, 34, -92, 0, 24, 1], f: [[-3, 72, 92], [-3, 72, 94], [-3, 74, 94], [-2, 76, 94]] },
   hold: { t: [36, 22, -12, 2, 14, 0], f: [[12, 18, 22], [1, 18, 23], [-13, 20, 23], [-27, 23, 23]] },
+  // Waiting for a snap: spread, the thumb out and the fingers softly curled.
+  wait: { t: [54, 20, -10, 0, 2, 0], f: [[16, 12, 26], [2, 12, 28], [-13, 14, 30], [-27, 16, 30]] },
 };
 const TIP = 0.58; // bend at the last joint for each degree at the middle one
 const flat = (p, k = 1) => Float64Array.from([...p.t, ...p.f.flatMap(([s, a, b]) => [s, a * k, b * k])]);
-const REST = flat(POSES.rest), OPEN = flat(POSES.open), HOLD = flat(POSES.hold);
+const REST = flat(POSES.rest), OPEN = flat(POSES.open), HOLD = flat(POSES.hold), WAIT = flat(POSES.wait);
 const NP = REST.length;
 
 // ------------------------------------------------------------ the ball
@@ -177,7 +179,7 @@ let sunk = 0; // how deep the chain last costed lies in the ball
 // What the search is fitting. small: 1 for the small ball seen from
 // inside the head, 0 for a full-size one. both: whether the other hand
 // holds it too. pull1, arc: weights that follow from `small`.
-const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false };
+const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false, fit: null, pull: 1 };
 
 function chainCost(rad, i, from, pull, give) {
   let pen = 0, worst = 0, tip = 1e9, mid = 1e9, base = 0, hit = 0;
@@ -243,7 +245,7 @@ const spreadOf = (i, fan) => -6 + (HOLD[3 + i * 3] + 6) * job.wide + fan;
 function fingerCost() {
   const a = cur[0], b = cur[1], s = cur[2], { rig, S, i, o, was } = job;
   fingerJoints(rig, i, s, a, b, Jt);
-  let c = chainCost(S.rad, i, 0, 1, 0.4 * rig.size);
+  let c = chainCost(S.rad, i, 0, job.pull, 0.4 * rig.size);
   c += job.tie * (0.5 * sq((a - job.a0) / 20) + 0.7 * sq((b - job.b0) / 20)) + 1.5 * sq((s - job.s0) / 10);
   // One even arc, loosely enough for the whole finger to lie on the ball.
   c += job.arc * sq((b - 0.95 * a - 7) / 20);
@@ -285,8 +287,13 @@ function fitFinger(i, keep, out, near) {
   job.s0 = spreadOf(i, job.fan); job.a0 = HOLD[o + 1] + lerp(3, 8, small); job.b0 = HOLD[o + 2] + (i - 1) * 1.5 + lerp(7, 4, small);
   // Neighbors bend alike.
   job.tie = near ? 1.6 : 1;
-  if (near) { job.a0 += (near[0] - job.a0) * 0.7; job.b0 += (near[1] - job.b0) * 0.7; }
-  FLIM[4] = job.s0 - 3.5; FLIM[5] = job.s0 + 3.5;
+  let room = 3.5;
+  if (job.fit) {
+    // An authored grip says where each finger goes.
+    const F = job.fit.f[i - 1];
+    job.s0 = F[0]; job.a0 = F[1]; job.b0 = F[2]; job.tie = F[3] ?? 1; job.pull = F[4] ?? 1; room = 3;
+  } else if (near) { job.a0 += (near[0] - job.a0) * 0.7; job.b0 += (near[1] - job.b0) * 0.7; }
+  FLIM[4] = job.s0 - room; FLIM[5] = job.s0 + room;
   best = 1e18;
   if (was) offer(fingerCost, was[o + 1], was[o + 2], clamp(was[o], FLIM[4], FLIM[5]));
   rescue(i, keep, fingerCost, FLIM, searchFinger);
@@ -332,8 +339,8 @@ function thumbCost() {
   const e = cur[0], a = cur[1], b = cur[2], { rig, S, was, small } = job;
   setThumb(Tp, e, a, b);
   thumbJoints(rig, Tp, 0, Jt);
-  let c = chainCost(S.rad, 0, 2, 1, 0.5 * rig.size);
-  c += lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + lerp(0.5, 1.2, small) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20);
+  let c = chainCost(S.rad, 0, 2, job.fit ? job.pull : 1, 0.5 * rig.size);
+  c += lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + (job.fit ? job.lean : lerp(0.5, 1.2, small)) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20);
   // Leave a web of space between thumb and forefinger.
   c += 3 * job.web * sq((Math.max(0, 26 - a) * (1 - smooth(30, 60, e))) / 10);
   if (was) c += job.stay * (0.6 * sq((a - was[0]) / 10) + 0.6 * sq((e - was[1]) / 10) + 0.5 * sq((b - was[4]) / 10));
@@ -346,7 +353,7 @@ function twistFor(rig, e, a) {
   const w = mad(to, d, -dot(to, d));
   if (dot(w, w) < 1e-4) return HOLD[2];
   const ang = Math.atan2(dot(cross(pad, w), d), dot(pad, w)) / RAD;
-  return lerp(HOLD[2], clamp(ang, -50, 20), lerp(0.5, job.side ? lerp(0.3, 0.6, job.both) : 0.6, job.small));
+  return lerp(HOLD[2], clamp(ang, -50, 20), job.fit ? 0.6 : lerp(0.5, job.side ? lerp(0.3, 0.6, job.both) : 0.6, job.small));
 }
 function fitThumb(keep, out) {
   const { rig, was, small } = job;
@@ -363,6 +370,11 @@ function fitThumb(keep, out) {
   job.lean = right ? along : small;
   job.root = (right ? 0.4 : 0.5) * along;
   TLIM[3] = lerp(64, 56, end);
+  if (job.fit && job.fit.t) {
+    const T = job.fit.t;
+    job.ta = T[0]; job.te = T[1]; job.tb = T[2]; job.root = T[3] || 0; job.lean = T[4] ?? 2; job.pull = T[5] ?? 1; job.web = 0;
+    TLIM[0] = 0; TLIM[3] = 80; TLIM[5] = 40;
+  }
   job.tw = keep ? twistFor(rig, was[1], was[0]) : twistFor(rig, job.te, job.ta);
   best = 1e18;
   if (was) offer(thumbCost, clamp(was[1], TLIM[0], TLIM[1]), Math.min(was[0], TLIM[3]), Math.min(was[4], TLIM[5]));
@@ -405,6 +417,7 @@ export function reach(H, c, n, L, hold) {
   if (hold <= 0.01 || Math.hypot(c[0], c[1] - 10, c[2]) > L * 0.5 + 25) return 0;
   placeBall(c, n, L);
   const k = H.rig.size, gap = palmGap(H.S);
+  if (H.own) return smooth(0.05, 0.7, hold) * (1 - smooth(5 * k, 10 * k, gap));
   // The part of the ball's axis beside the palm.
   const mid = [0, 0.75 * H.rig.knuckle, H.S.face];
   const t = clamp(dot(sub(mid, c), n), -0.3 * L, 0.3 * L), q = mad(c, n, t);
@@ -421,6 +434,20 @@ const smallness = (rig, L) => 1 - smooth(18, 26, L / rig.size);
 // returns the shift.
 function seatFor(H, out) {
   const { rig, S } = H, k = rig.size, c = [ball.x, ball.y, ball.z], n = [ball.ax, ball.ay, ball.az];
+  if (H.own) {
+    // An authored grip keeps the hand where it was put, only clear of the ball.
+    H.room = 0;
+    const air = (H.own.air ?? 0) * k;
+    let d = 0;
+    for (let it = 0; it < 8; it++) {
+      const g = palmGap(S) - air;
+      if (Math.abs(g) < 0.02) break;
+      d = clamp(d - clamp(g * 1.1, -3, 3), -(H.own.sink ?? 1.5) * k, 5 * k);
+      ball.z = c[2] + d;
+    }
+    out[0] = 0; out[1] = 0; out[2] = d;
+    return out;
+  }
   const small = smallness(rig, ball.L), one = 1 - H.both;
   const mid = [0, 0.8 * rig.knuckle, S.face];
   const t = clamp(dot(sub(mid, c), n), -0.25 * ball.L, 0.25 * ball.L), q = mad(c, n, t * 0.25);
@@ -460,10 +487,17 @@ function drift(V, b) {
   const flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
   return Math.hypot(ball.x - V[0], ball.y - V[1], ball.z - V[2]) + 8 * Math.hypot(b.n[0] * flip - V[3], b.n[1] * flip - V[4], b.n[2] * flip - V[5]) + Math.abs(b.L - V[6]);
 }
-// Moves hand H on by dt. free: [open, fist]. b: { c, n, L, hold, eyes } or null.
+// Takes up the authored fit `b` asks of hand H.
+function ownOf(H, b) {
+  const own = (b && b.fit) || null;
+  if (b && own !== (H.own || null)) { H.own = own; H.stale = true; H.refit = true; }
+  return own;
+}
+// Moves hand H on by dt. free: [open, fist, wait]. b: { c, n, L, hold, eyes } or null.
 // avoid: spheres of the other hand in this hand's frame.
 export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
   const { rig, S, p } = H;
+  const own = ownOf(H, b);
   const target = b ? reach(H, b.c, b.n, b.L, b.hold) : 0;
   const ease = (r) => (snap ? 1 : 1 - Math.exp(-dt * r));
   // `quick` lets go of a ball in a few frames.
@@ -481,7 +515,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     // somewhere else in the hand.
     const held = H.fitted && !snap;
     const anew = eyes && held && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
-    const keep = held && moved < 6 && !anew;
+    const keep = held && moved < 6 && !anew && !H.refit; H.refit = false;
     if (!keep || moved > 0.08 || H.stale) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
       const W = H.want, nb = [0, 0], by = (i) => { nb[0] = W[4 + i * 3]; nb[1] = W[5 + i * 3]; return nb; };
@@ -489,15 +523,19 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       // Seen from outside, only a finger well inside is worth moving.
       job.deep = (eyes ? 0.6 : 1.2) * rig.size; job.gave = false; job.stuck = keep && H.stuck && drift(H.stuckAt, b) < 2 ? H.stuck : 0;
       // A hand already on the ball leans toward the grip it has.
-      job.was = held ? W.slice() : null; job.stay = keep ? 1 : 0.4;
+      job.was = held && !(own && !keep) ? W.slice() : null; job.stay = keep ? 1 : 0.4;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
       job.pull1 = lerp(0.4, 0.6, small); job.arc = lerp(0.8, 0.6, small);
-      H.fan = fanFor(H.fan, keep);
-      job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
+      job.fit = own;
+      if (own) { H.fan = job.fan = 0; job.arc = 0.3; job.pull1 = 0.6; }
+      else {
+        H.fan = fanFor(H.fan, keep);
+        job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
+      }
       fitFinger(2, keep, W, null); fitFinger(3, keep, W, by(2));
       fitFinger(1, keep, W, by(2)); fitFinger(4, keep, W, by(3));
       fitThumb(keep, W);
-      nOthers = 0; job.was = null;
+      nOthers = 0; job.was = null; job.fit = null; job.pull = 1;
       V.set([ball.x, ball.y, ball.z, b.n[0] * flip, b.n[1] * flip, b.n[2] * flip, b.L]);
       if (!keep) H.from.set(V);
       H.stuck = job.stuck;
@@ -512,7 +550,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     H.fitted = true;
   } else if (H.on === 0) { H.fitted = false; H.off[0] = H.off[1] = H.off[2] = 0; }
 
-  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), k = ease(H.on > 0.5 ? 50 : 16);
+  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), wait = free[2] || 0, k = ease(H.on > 0.5 ? 50 : 16);
   // No joint turns faster than a finger can.
   const most = snap ? 1e9 : 300 * Math.max(0, dt);
   let diff = 0;
@@ -520,6 +558,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     // The thumb crosses over once the fingers have curled.
     const f = j < 6 ? fist * fist * (0.4 + 0.6 * fist) : fist;
     let v = REST[j] + (OPEN[j] - REST[j]) * open + (S.fist[j] - REST[j]) * f;
+    if (wait > 0) v += (WAIT[j] - v) * wait;
     if (H.on > 0) v += (H.fit[j] - v) * H.on;
     const lim = j === 5 ? most / 50 : most, d = clamp((v - p[j]) * k, -lim, lim);
     p[j] += d; diff += Math.abs(d) * (j === 5 ? 50 : 1);
@@ -591,7 +630,8 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
       const d = sub(b.c, at[i]);
       if (dot(d, d) < (b.L * 0.5 + 0.4) ** 2) {
         invs[i] = qi(turn[i]);
-        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes };
+        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes, fit: b.fit ? b.fit[i] : null };
+        ownOf(hands[i], mines[i]);
       }
     }
   }

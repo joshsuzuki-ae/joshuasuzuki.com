@@ -12,6 +12,7 @@ import { loadLibrary } from "./locomotion/library.js";
 import { loadModels, createSquad, adoptSculpted } from "./body.js";
 import { createCore, describeBuilds } from "./core.js";
 import { createAnimBall, loadAnimBall } from "./ball.js";
+import { createUnderHands } from "./under/hands.js";
 
 export { adoptSculpted };
 
@@ -73,6 +74,7 @@ export function createPlayers(args) {
   try { const c = contact === undefined || contact === true ? A.pairs : contact; slot = (typeof c === "function" ? c() : c) || null; } catch (err) { noContact(err); }
   const core = createCore({ ...opts, clips: loaded.clips, theme, builds: A.builds, contact: slot });
   const ball = createAnimBall(THREE, { light, aniso, core });
+  const under = A.data.pack && !shelf ? createUnderHands({ builds: A.builds, theme, core, opts }) : null;
   const gm = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide, emissive: "#556070" });
   const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: gm, skin: gm, shoe: gm } });
   ghosts.group.traverse((o) => o.isInstancedMesh && o.setColorAt(0, new THREE.Color("#fff")));
@@ -113,9 +115,9 @@ export function createPlayers(args) {
       core.look(lens);
       const d = (last = core.update(frame));
       detail(d.list, frame, camera, pxH, scale);
-      squad.update(d.men);
+      const shown = under ? under.draw(squad, core.drawn || frame, d, lens) : (squad.update(d.men), d);
       ghosts.update(d.ghostList, scale);
-      const ballAt = drawBall(core.drawn || frame, d, camera, pxH);
+      const ballAt = drawBall(core.drawn || frame, shown, camera, pxH);
       ms = performance.now() - t0;
       return { info: d.info, ballAt, list: d.list, deadFor: d.ctx.deadFor };
     },
