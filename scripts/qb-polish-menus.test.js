@@ -239,7 +239,7 @@ test("settings queued before the menu exists are taken in", async () => {
   const S = await menus("settings.js");
   const win = new EventTarget();
   let v = "enhanced";
-  win.fpMenusQueue = [{ id: "graphics.renderer", type: "choice", label: "Graphics mode", options: [["enhanced", "Enhanced"], ["standard", "Standard"]], get: () => v, set: (x) => (v = x) }, { id: "" }];
+  win.fpMenusQueue = [{ id: "graphics.renderer", group: "Graphics", type: "choice", label: "Graphics mode", options: [["enhanced", "Enhanced"], ["standard", "Standard"]], get: () => v, set: (x) => (v = x) }, { id: "" }];
   const heard = [];
   win.addEventListener("fp-setting-change", (e) => heard.push(e.detail.id));
   const warn = console.warn;

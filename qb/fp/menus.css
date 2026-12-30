@@ -183,8 +183,9 @@
 .qm-board-team { display: flex; flex-direction: column; align-items: flex-start; gap: calc(var(--u) * 5); min-width: 0; }
 .qm-board-side[data-side="them"] .qm-board-team { align-items: flex-end; }
 .qm-board-code { font: italic 800 max(24px, calc(var(--u) * 36)) / 0.95 var(--disp); }
-.qm-board-city { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: max(12px, calc(var(--u) * 14)); font-weight: 600; line-height: 1.1; opacity: 0.92; }
-.qm-board-you { text-transform: lowercase; }
+.qm-board-city { display: flex; max-width: 100%; white-space: nowrap; font-size: max(12px, calc(var(--u) * 14)); font-weight: 600; line-height: 1.1; opacity: 0.92; }
+.qm-board-city > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qm-board-you { flex: none; white-space: pre; text-transform: lowercase; }
 .qm-board-pts { font: 800 max(36px, calc(var(--u) * 56)) / 0.9 var(--disp); font-variant-numeric: tabular-nums; }
 .qm-board-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 4); padding: calc(var(--u) * 8) calc(var(--u) * 16); }
 .qm-board-mid b { font: 800 max(24px, calc(var(--u) * 34)) / 1 var(--disp); font-variant-numeric: tabular-nums; text-transform: uppercase; }
@@ -861,7 +862,7 @@
   .qm-pips b { font-size: 13px; }
   .qm-stats > div { padding: 8px 0 8px 10px; }
   .qm-stats dd { font-size: 22px; }
-  .qm-board-side { padding: 8px 12px 12px; }
+  .qm-board-side { padding: 8px 10px 12px; gap: 6px; }
   .qm-board-code { font-size: 22px; }
   .qm-board-pts { font-size: 32px; }
   .qm-board-city { font-size: 12px; }
