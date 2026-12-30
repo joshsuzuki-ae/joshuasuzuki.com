@@ -4,6 +4,9 @@ import { AIM, GUARD, pickTarget, centeredTarget, cycleOrder, cycleTarget, yawToS
 import { LOOK, steerMouse, edgeTurn, steerThumb, steerKeys, restLook } from "./look.js";
 import { keepEarly, earlyNow, turnMove } from "./moves.js";
 import { LOB_HOLD } from "./settings.js";
+import { keepPace } from "./footing/pace.js";
+import { createTaps, keepsTurn, steerNote } from "./footing/feet.js";
+import { freeOn } from "../../../js/sim/free-scramble.js";
 import { LOOK_LIMIT, clamp, anchorMouseLook, eligible, halfAcross } from "../view.js";
 
 // Panels over the field: the pointer on its way to one leaves the head alone.
@@ -14,6 +17,7 @@ const PAIR_MS = 300; // two keys pressed this close together are one diagonal
 export function createInput({ app, view, values, now, manual = () => false }) {
   const guard = createGuard();
   const ramp = { t: 0, way: 0 };
+  const taps = createTaps();
   const st = {
     x: null, // the pointer in the picture's pixels
     y: null,
@@ -32,6 +36,8 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     blurred: false,
     said: -Infinity,
     drive: null, // a movement vector from another device
+    from: "", // what moved him last: "keys", "stick" or "drive"
+    asking: false, // steering is held, whether or not his feet are free yet
   };
   // Hooks of the further parts (host.js), once the page has attached them.
   const ask = (k, ...a) => (api.hooks && api.hooks.has(k) ? api.hooks.first(k, ...a) : undefined);
@@ -62,7 +68,8 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     reset() {
-      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null });
+      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null, from: "", asking: false });
+      taps.clear();
       ramp.t = 0;
     },
 
@@ -302,8 +309,25 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     move(v, s, from = "") {
       let out = !v.x && !v.y && st.drive ? st.drive : v;
       if (out === st.drive) from = "drive";
+      st.from = from;
+      st.asking = !!(out.x || out.y);
       if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) out = turnMove(out, app.look.yaw);
-      return has("move") ? pass("move", out, s, from) : out;
+      return has("move") ? pass("move", out, s, from) : keepPace(out);
+    },
+    // A fresh press of a movement key, and the keys' vector with any tap
+    // that fell between two frames.
+    pressed: (dir, s) => taps.press(dir, s),
+    keyed: (keys, s, choosing = false) => taps.keys(keys, s, choosing),
+    // He is steered this frame. `began`: he wasn't the frame before. Returns
+    // what to tell the guide, or null.
+    steered(v, s, began) {
+      const free = freeOn(s);
+      const tied = values.moveRelative === "view" && view.mode === "helmet";
+      if (!keepsTurn(app.ease, s, { picked: !!st.cycled, tied })) app.ease = null; // on his own feet now
+      if (!free || !began) return null;
+      // Setting off himself after an early press for the choice: the later wish wins.
+      if (st.early && st.early.kind === "scramble" && st.early.of === s && !st.early.moving) st.early = null;
+      return steerNote(v, st.from, app.inputDevice || (app.touch ? "touch" : "desktop"), !s.steered);
     },
     // The key that picked in the choice does nothing more by itself. A second
     // key across it, pressed with it, makes the pair a diagonal.
@@ -317,8 +341,11 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.picked = null;
     },
     lifted(dir = null) {
+      if (dir !== null) taps.lift(dir, app.state);
       if (dir === null) {
+        taps.clear();
         st.drive = null;
+        st.asking = false;
         if (has("release")) api.hooks.all("release");
       }
       if (st.picked && (dir === null || dir === st.picked.dir)) st.picked = null;
@@ -327,6 +354,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       if (st.early && st.early.kind === kind && st.early.of === s) return true;
       // (A press that can't be kept leaves the one that was.)
       const e = keepEarly(kind, s);
+      if (e && freeOn(s)) e.moving = !!app.wasdSent || st.asking || !!st.drive || !!(app.wasd && Object.values(app.wasd).some(Boolean));
       if (e) st.early = e;
       return !!e;
     },

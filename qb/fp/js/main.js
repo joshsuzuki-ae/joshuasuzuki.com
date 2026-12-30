@@ -54,6 +54,7 @@ import { createInput, OVER_UI } from "./controls/input.js";
 import { attachControls } from "./controls/host.js";
 import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
+import { keepsThroughTuck } from "./controls/footing/feet.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
@@ -2072,7 +2073,7 @@ function clearWasd(stop = false) {
 }
 
 function syncWasdMove(s) {
-  const keys = wasdVector(app.wasd);
+  const keys = input.keyed(wasdVector(app.wasd), s, app.pocket.mode === "choose");
   const v = keys.x || keys.y ? input.move(keys, s, "keys") : input.move(stick.vector(), s, "stick");
   const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
   if (active) {
@@ -2080,13 +2081,17 @@ function syncWasdMove(s) {
       closeChoice(app.pocket);
       refreshAll();
     }
+    const told = input.steered(v, s, !app.wasdSent);
     if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y || app.wasdLastPace !== v.pace) {
       command(s, v.pace === undefined ? { type: "move", x: v.x, y: v.y, manual: true } : { type: "move", x: v.x, y: v.y, manual: true, pace: v.pace });
       app.wasdLastPace = v.pace;
-      app.ease = null; // on his own feet now: the opening turn lets go
       app.wasdSent = true;
       app.wasdLastX = v.x;
       app.wasdLastY = v.y;
+    }
+    if (told) {
+      guide.note("move", told);
+      more.note("move", told);
     }
   } else if (app.wasdSent) {
     if (s && s.phase === "live" && s.ball && s.ball.state === "held") {
@@ -2112,7 +2117,9 @@ function pocketMove(move) {
     input.rest();
     guide.note("move", { move });
     more.note("move", { move });
-    clearWasd(false);
+    // Tucked on his way downfield, he goes on the way he is steered.
+    if (move === "run" && app.wasdSent && app.pocket.mode !== "choose" && keepsThroughTuck(s, app.wasdLastX, app.wasdLastY)) app.wasdLastX = NaN; // sent again next frame
+    else clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
       const to = escapeYaw(move === "left" ? -1 : 1);
@@ -2800,6 +2807,7 @@ window.addEventListener("keydown", (ev) => {
     }
     if (!ev.repeat) input.pairWith(app.wasd, WASD[code]);
     pressWasd(app.wasd, WASD[code], ev.repeat);
+    if (!ev.repeat) input.pressed(WASD[code], s);
     return;
   }
   if (code === "Tab" && s.phase === "presnap") {
@@ -3249,7 +3257,7 @@ function lookAtSnap(s) {
   if (!to && !follow) return;
   const quick = !!(s.drop && s.drop.rpo);
   // (The exchange itself is watched: the turn starts as the ball reaches him.)
-  app.ease = { to, from: quick ? 0.15 : snapDuration(s) * 0.8, rate: quick ? 16 : 7, most: quick ? 7 : 4, until: follow ? Math.max(1, (s.drop.setTime || 1) + 0.3) : 0 };
+  app.ease = { to, from: quick ? 0.15 : snapDuration(s) * 0.8, rate: quick ? 16 : 7, most: quick ? 7 : 4, until: follow ? Math.max(1, (s.drop.setTime || 1) + 0.3) : 0, opening: true };
 }
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.

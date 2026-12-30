@@ -3,7 +3,8 @@
 import { nearest, focusables, focusOn, move, FOCUSABLE } from "../../menus/nav.js";
 import { pocketMoves } from "../../pocket.js";
 import { stickVector, STICK } from "../stick.js";
-import { FEEL, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, createEcho, holdStep, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
+import { freeOn } from "../../../../js/sim/free-scramble.js";
+import { FEEL, STRIDE, strideBy, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, createEcho, holdStep, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
 import { setConnected } from "./options.js";
 import { padCopy } from "./words.js";
 import { createView, shown } from "./view.js";
@@ -15,6 +16,7 @@ const PICKS = `${TOOLS}, .sit-tools button, .rs-hold`;
 const MENU_CAPS = { Arrows: "D-pad", Enter: "A", Space: "A", Esc: "B", Q: "LB", E: "RB", "?": "X", S: "Y" };
 const PLAYING = new Set(["pass", "choose", "option", "run"]);
 const BETWEEN = new Set(["huddle", "line", "hold", "post"]);
+const MENUS = new Set(["menu", "drawer", "audibles", "focus"]);
 
 export function create(host) {
   const win = typeof window !== "undefined" ? window : null;
@@ -44,6 +46,7 @@ export function create(host) {
   let can = pocketMoves(null);
   let give = false;
   let way = null;
+  let stride = null; // the push held where he may scramble freely
   let driving = false;
   let stickSpent = false;
   let tucking = false;
@@ -68,7 +71,11 @@ export function create(host) {
     if (driving) host.drive(0, 0);
     driving = false;
     way = null;
+    stride = null;
   }
+  const restAt = () => (freeOn(app.state) ? STRIDE.rest : FEEL.rest);
+  // A throw on its way out: he keeps running under it, as with keys or a thumb.
+  const winding = (s) => freeOn(s) && s.phase === "live" && !!s.throwQueue && !!s.ball && s.ball.state === "held" && !host.held() && !app.replay;
 
   function connect() {
     if (on || !findPad(pads())) return;
@@ -357,9 +364,12 @@ export function create(host) {
       reader.hold();
       drawIn = 0;
       // A stick held into the choice, or out of it, waits to be let go.
-      if (m === "choose" || (same && was === "choose")) stickSpent = Math.hypot(reader.out.lx, reader.out.ly) > FEEL.rest;
-      else if (!PLAYING.has(m) || !same) stickSpent = false;
-      if (!PLAYING.has(m) || m === "choose") stop();
+      const through = same && m === "idle" && winding(s);
+      if (m === "choose" || (same && was === "choose")) stickSpent = Math.hypot(reader.out.lx, reader.out.ly) > restAt();
+      // (So does one that was working a menu when the ball was snapped.)
+      else if (freeOn(s) && PLAYING.has(m) && MENUS.has(mode)) stickSpent = Math.hypot(reader.out.lx, reader.out.ly) > restAt();
+      else if ((!PLAYING.has(m) && !through) || !same) stickSpent = false;
+      if ((!PLAYING.has(m) && !through) || m === "choose") stop();
       enter();
     }
     if (resumed) {
@@ -399,7 +409,7 @@ export function create(host) {
   function sticks(r, dt) {
     const s = app.state;
     const far = Math.hypot(r.lx, r.ly);
-    if (stickSpent && far < FEEL.rest) stickSpent = false;
+    if (stickSpent && far < restAt()) stickSpent = false;
 
     if (mode === "choose") {
       if (r.wayPressed && !stickSpent) {
@@ -418,7 +428,15 @@ export function create(host) {
       tap(r.lx < 0 ? "ArrowLeft" : "ArrowRight", { repeat: true });
     }
 
-    if (mode === "pass" || mode === "run" || mode === "option") {
+    const feet = mode === "pass" || mode === "run" || mode === "option";
+    if (freeOn(s) && (feet || (mode === "idle" && winding(s)))) {
+      stride = stickSpent ? null : strideBy(r.lx, r.ly, stride);
+      if (stride) {
+        driving = true;
+        host.drive(stride.x, stride.y, stride.pace);
+      } else stop();
+    } else if (mode === "idle" && driving) stop();
+    else if (feet) {
       const v = !stickSpent && far >= (driving ? FEEL.rest : FEEL.move) ? stickVector(r.lx * STICK.travel, r.ly * STICK.travel, way) : null;
       if (v && v.way !== null) {
         way = v.way;
@@ -520,10 +538,12 @@ export function create(host) {
       // The game let go of his feet: a stick still pushed waits for a new push.
       // (Tucking it on the move keeps the stick steering him.)
       const s = app.state;
-      const runs = tucking && s && (s.tucked || s.qbRunner);
-      if (driving && !runs && Math.hypot(reader.out.lx, reader.out.ly) > FEEL.rest) stickSpent = true;
+      // (Where he scrambles freely the page decides, and doesn't let go then.)
+      const runs = tucking && s && (s.tucked || s.qbRunner) && !freeOn(s);
+      if (driving && !runs && Math.hypot(reader.out.lx, reader.out.ly) > restAt()) stickSpent = true;
       driving = false;
       way = null;
+      stride = null;
     },
     noTarget(s, text) {
       return active ? "Press LB or RB to pick a receiver, or a receiver's button to throw." : text;

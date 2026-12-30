@@ -150,6 +150,37 @@
   pointer-events: none;
 }
 
+/* Where he may scramble freely. A light push steps in the pocket: the knob
+   stays pale and the rim is faint. A firm push, out over the dashed ring,
+   runs: both light up. */
+.fp-stick.free .fp-stick-base::before {
+  inset: 22%;
+  border-style: dashed;
+}
+
+.fp-stick.free.held:not(.firm) i {
+  background: var(--ds-text, #f5f6f8);
+  border-color: var(--ds-border-max, rgba(255, 255, 255, 0.36));
+}
+
+.fp-stick.free.held:not(.firm) i::after {
+  border-color: var(--ds-text-faint, #959ca9);
+  opacity: 1;
+}
+
+.fp-stick.free.going:not(.firm) .fp-stick-arc {
+  opacity: calc(0.3 + 0.4 * var(--stick-pace, 0));
+}
+
+.fp-stick.free.firm .fp-stick-base {
+  border-color: var(--ds-accent, #ffc83d);
+}
+
+.fp-stick.free.firm .fp-stick-base::before {
+  border-color: var(--ds-accent, #ffc83d);
+  opacity: 0.6;
+}
+
 /* Sideways it sits beside the camera button, under the tags. */
 @media (max-height: 520px) {
   .fp-stick {

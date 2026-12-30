@@ -1,5 +1,6 @@
 // Reading a standard gamepad: its buttons, its sticks, and which button
 // does what in each moment of play. No DOM.
+import { paceFor, wayFor, slackSteps } from "../footing/pace.js";
 
 // Buttons by their index in the standard mapping.
 export const BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "up", "down", "left", "right"];
@@ -60,6 +61,27 @@ export function lookBy(x, y, dt, { sensitivity = 1, invertY = false } = {}) {
   const yaw = -v.x * k * FEEL.yaw * gain * dt;
   const pitch = -v.y * k * FEEL.pitch * gain * dt * (invertY ? -1 : 1);
   return { yaw: yaw || 0, pitch: pitch || 0 };
+}
+
+// The left stick where he may scramble freely. A smaller dead zone than
+// FEEL.move leaves room for a light push before the firm one.
+export const STRIDE = Object.freeze({
+  dead: 0.22, // it moves him from here
+  rest: 0.17, // and stops him back under this
+  at: Object.freeze([0.48, 0.56, 0.64, 0.72]), // where each quarter of pace begins: a pocket step before, a full scramble after
+  back: 0.06, // how much nearer the middle before it eases off again
+  slack: 0.05, // sideways tremor that keeps his line
+});
+
+// Direction and pace for the left stick, or null at rest. `was` is the
+// answer held before, or null.
+export function strideBy(x, y, was = null) {
+  x = Number(x) || 0;
+  y = Number(y) || 0;
+  const far = Math.hypot(x, y);
+  if (!(far >= (was ? STRIDE.rest : STRIDE.dead))) return null;
+  const w = wayFor(x, y, was ? was.way : null, slackSteps(STRIDE.slack, far));
+  return { ...w, pace: paceFor(far, was ? was.pace : null, STRIDE) };
 }
 
 // The direction a stick points, or "".

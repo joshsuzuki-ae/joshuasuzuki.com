@@ -1,7 +1,10 @@
 // A thumbstick for moving in the pocket on a touch screen. It gives the same
-// direction the movement keys give, so the engine hears nothing new.
+// direction the movement keys give. Where he may scramble freely it also
+// says how hard he is pushed: a light push steps, a firm one scrambles.
 import { canManualMove } from "../pocket.js";
 import { cos, sin } from "../../../js/sim/math.js";
+import { freeOn } from "../../../js/sim/free-scramble.js";
+import { paceFor, wayFor, slackSteps, wayDegrees } from "./footing/pace.js";
 
 export const STICK = Object.freeze({
   travel: 32, // pixels from the middle to the rim
@@ -33,11 +36,36 @@ export function stickVector(dx, dy, was = null) {
   return { x: round(cos(way * STEP)), y: round(sin(way * STEP)), way, ...knob };
 }
 
+// The same stick where he may scramble freely: a longer throw, with room
+// in it for a light push and a firm one.
+export const FREE_STICK = Object.freeze({
+  travel: 50, // pixels from the middle to the rim
+  dead: 9, // pixels of rest in the middle
+  rest: 7, // back under this a moving thumb has stopped
+  at: Object.freeze([30, 36]), // pixels at which a pocket step becomes a half run, then a full scramble
+  back: 7, // pixels nearer the middle before it eases off again
+  leash: 56, // past this the middle follows the thumb
+  slack: 2.5, // pixels sideways a thumb may tremble on one line
+  drawn: 30, // pixels the knob is drawn from the middle at full travel
+});
+
+// Direction and pace for a thumb `dx`, `dy` pixels from the middle. `was` is
+// the answer held before ({ way, pace }), or null.
+export function freeStickVector(dx, dy, was = null) {
+  const far = Math.hypot(dx, dy);
+  const k = far > FREE_STICK.travel ? FREE_STICK.travel / far : 1;
+  const knob = { kx: dx * k, ky: dy * k };
+  const held = !!was && was.way !== null && was.way !== undefined;
+  if (!(far >= (held ? FREE_STICK.rest : FREE_STICK.dead))) return { x: 0, y: 0, way: null, pace: 0, ...knob };
+  const { x, y, way } = wayFor(dx, dy, held ? was.way : null, slackSteps(FREE_STICK.slack, far));
+  return { x, y, way, pace: paceFor(far, held ? was.pace : null, FREE_STICK), ...knob };
+}
+
 // The middle a thumb at `x`, `y` steers from, dragged along past the leash.
-export function leashed(mid, x, y) {
+export function leashed(mid, x, y, leash = STICK.leash) {
   const far = Math.hypot(x - mid.x, y - mid.y);
-  if (far <= STICK.leash) return mid;
-  const k = STICK.leash / far;
+  if (far <= leash) return mid;
+  const k = leash / far;
   return { x: x - (x - mid.x) * k, y: y - (y - mid.y) * k };
 }
 
@@ -105,8 +133,24 @@ export function createStick(stage) {
   let state = "off";
   let box = null;
   let age = 0;
+  let free = false;
+  let runner = false;
+  let pace = 0;
+  let drawnAt = { x: 0, y: 0 };
 
   const draw = (kx, ky) => {
+    if (free) {
+      drawnAt = { x: kx, y: ky };
+      const k = (box ? Math.min(1, (box.right - box.left) / 108) : 1) * (FREE_STICK.drawn / FREE_STICK.travel);
+      knob.style.transform = `translate(${(kx * k).toFixed(1)}px, ${(ky * k).toFixed(1)}px)`;
+      el.classList.toggle("going", way !== null);
+      el.classList.toggle("firm", way !== null && (runner || pace >= 1));
+      if (way !== null) {
+        arc.style.transform = `rotate(${(90 - wayDegrees(way)).toFixed(1)}deg)`;
+        el.style.setProperty("--stick-pace", String(runner ? 1 : pace));
+      }
+      return;
+    }
     // (A smaller stick draws the same push shorter.)
     const k = box ? Math.min(1, (box.right - box.left) / 108) * 0.8 : 1;
     knob.style.transform = `translate(${(kx * k).toFixed(1)}px, ${(ky * k).toFixed(1)}px)`;
@@ -114,6 +158,15 @@ export function createStick(stage) {
     if (way !== null) arc.style.transform = `rotate(${(90 - (way * 360) / STICK.ways).toFixed(1)}deg)`;
   };
   const follow = (ev) => {
+    if (free) {
+      mid = leashed(mid, ev.clientX, ev.clientY, FREE_STICK.leash);
+      const n = freeStickVector(ev.clientX - mid.x, ev.clientY - mid.y, { way, pace });
+      if (n.way !== way || n.pace !== pace) v = n.way === null ? { x: 0, y: 0 } : { x: n.x, y: n.y, pace: n.pace };
+      way = n.way;
+      pace = n.pace;
+      draw(n.kx, n.ky);
+      return;
+    }
     mid = leashed(mid, ev.clientX, ev.clientY);
     const n = stickVector(ev.clientX - mid.x, ev.clientY - mid.y, way);
     v = { x: n.x, y: n.y };
@@ -125,6 +178,7 @@ export function createStick(stage) {
     id = null;
     v = { x: 0, y: 0 };
     way = null;
+    pace = 0;
     el.classList.remove("held");
     draw(0, 0);
   };
@@ -167,6 +221,23 @@ export function createStick(stage) {
     // dims it and lets go while the scramble choice is up.
     sync(s, show, aside = false) {
       const next = show ? stickState(s) : "off";
+      if (next !== "off") {
+        const f = freeOn(s);
+        if (f !== free) {
+          release();
+          free = f;
+          el.classList.toggle("free", f);
+          if (!f) {
+            el.classList.remove("firm");
+            el.style.removeProperty("--stick-pace");
+          }
+        }
+        const runs = !!(s.tucked || s.qbRunner);
+        if (runs !== runner) {
+          runner = runs;
+          if (free && way !== null) draw(drawnAt.x, drawnAt.y);
+        }
+      }
       if (next !== "off" && aside !== el.classList.contains("aside")) {
         el.classList.toggle("aside", aside);
         if (aside) release();
