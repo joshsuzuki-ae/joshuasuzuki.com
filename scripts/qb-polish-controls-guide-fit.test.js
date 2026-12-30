@@ -328,8 +328,8 @@ test("on a phone held sideways a lesson waits for the radio caption", async () =
   assert.equal(reader.read({ w: 1440, h: 900, labels: { radio: true } }).captionUp, false);
   assert.equal(reader.read({ w: 390, h: 844, labels: { radio: true } }).captionUp, false);
   const r = game(S);
-  assert.equal(r.line({ captionUp: true, clock: 25 }), null);
-  assert.equal(r.set({}, 6), null);
+  assert.equal(r.line({ captionUp: true, clock: 25, stage: "call", busy: true }), null);
+  assert.equal(r.set({ busy: false, stage: "line" }, 6), null);
   assert.equal(r.g.hushed, true);
   assert.equal(r.set({ captionUp: false }).id, "look", "the wait costs the lesson no time");
   assert.equal(r.g.hushed, false);
@@ -342,7 +342,9 @@ test("on a phone held sideways a lesson waits for the radio caption", async () =
   assert.deepEqual([v.id, v.cue, v.brief], ["throw", "throw", true]);
   const c = copyFor(v, TOUCH);
   assert.ok(c.brief && !c.live && !c.point);
-  assert.equal(t.set({ captionUp: false, stage: "line" }).mode, "card");
+  assert.equal(t.set({ stage: "line" }), null);
+  assert.equal(t.set({ captionUp: false }).mode, "card");
+  assert.equal(t.line({ captionUp: true, urgent: true }).mode, "card", "the tail of a huddle's call holds nothing");
   const inset = { left: 47, right: 47, top: 12, bottom: 21 };
   const hard = [R(47, 18, 365, 50), R(677, 12, 797, 56), R(297, 66, 651, 181), R(47, 130, 287, 305)];
   const at = rowSpot({ w: 844, cw: 240, ch: 34, hard, inset, gap: 10 });

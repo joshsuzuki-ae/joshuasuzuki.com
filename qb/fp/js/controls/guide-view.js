@@ -384,7 +384,7 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     const radioUp = rects.some((r) => r.name === "radio");
     // The call being taught keeps its place on an upright phone; elsewhere
     // the floating pieces make way.
-    const giveWay = floats() && yields && (scene !== "pre" || (short ? partNow === "huddle" || (partNow === "line" && (copy.tip || !radioUp)) : W > H && W >= 1000 * z));
+    const giveWay = floats() && yields && (scene !== "pre" || (short ? partNow === "line" || partNow === "huddle" : W > H && W >= 1000 * z));
     const hard = giveWay ? rects.filter((r) => !FLOATS[r.name]) : rects;
     const soft = [];
     // After the play the receivers left over from it don't move the card.

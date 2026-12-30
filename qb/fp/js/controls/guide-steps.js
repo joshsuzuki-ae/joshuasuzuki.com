@@ -490,8 +490,8 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       }
       return null;
     }
-    // On a phone on its side the caption and a card share one strip.
-    if (o.phase === "line" && o.captionUp && cur.hushedFor < TUNING.caption) {
+    // On a phone on its side a call read at the line and a card share one strip.
+    if (o.phase === "line" && o.captionUp && (o.stage === "call" || cur.hushedFor > 0) && cur.hushedFor < TUNING.caption) {
       cur.hushedFor += dt;
       hushed = true;
     }
