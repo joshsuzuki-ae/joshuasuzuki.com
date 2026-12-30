@@ -13,7 +13,7 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
-import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
+import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
@@ -3598,11 +3598,6 @@ function pocketCommand(state, cmd) {
       log(state, "tuck", "Tucks it and runs.");
       return true;
     case "plant":
-      if (state.free && !state.qbRunner && !state.tucked && !state.escapeDir && !state.moveUntil && !booting) {
-        state.moveInput = null;
-        freePlant(state);
-        return true;
-      }
       if (state.qbRunner || state.tucked || !(state.escapeDir || state.moveUntil || booting)) return false;
       state.escapeDir = 0;
       state.moveUntil = 0;
@@ -4406,6 +4401,10 @@ function updateFreeQb(state, dt) {
     if (state.hitchUntil > t) state.hitchUntil = t;
   }
   if (!state.steered) state.steered = { since: t, gaveBack: 0, retreated: 0, backing: false };
+  if (f.broke !== null && freeResume(state, manual, dt)) {
+    state.qbDrift = 0;
+    if (state.drop.boot) state.bootPlanted = false;
+  }
   if (f.broke === null) {
     const assisted = input && !input.manual && (input.x || input.y);
     if (assisted && (state.qbSet || t > state.drop.setTime * 0.6)) {
@@ -4418,7 +4417,19 @@ function updateFreeQb(state, dt) {
       const wasSet = state.qbSet;
       const riding = freeRiding(state);
       if (riding && freeRide(state, manual, dt)) {
-        if (!wasSet && t >= state.drop.setTime) {
+        if (f.ride.again) {
+          // The drop taken up again after a brief breakout.
+          if (t < state.drop.setTime) state.platform = "dropping";
+          else if (state.drop.boot) {
+            state.platform = "moving";
+            state.resetUntil = t + 0.22;
+          } else if (f.ride.lag) state.platform = "resetting";
+          else {
+            state.platform = "set";
+            log(state, "set", "Top of the drop.");
+            freeSettle(state);
+          }
+        } else if (!wasSet && t >= state.drop.setTime) {
           state.qbSet = true;
           state.platform = "set";
           state.setPoint = { x: qb.x - f.ride.ox, y: qb.y - f.ride.oy };

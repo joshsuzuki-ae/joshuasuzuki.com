@@ -313,7 +313,8 @@ export function rushStep(state, r, dt) {
   }
   if (rs.contain) {
     const d = hypot(qb.x - r.x, qb.y - r.y);
-    if (d > 4.5 && !state.qbSet && state.t < 2.3) {
+    // (state.free.ride with qbSet: a drop taken up again after a brief breakout.)
+    if (d > 4.5 && (!state.qbSet || (state.free && state.free.ride && state.t < state.drop.setTime)) && state.t < 2.3) {
       // Stay home: squeeze to the spot the boot is headed for; attack once
       // he pulls up to throw.
       r.faceTarget = { x: qb.x, y: qb.y };

@@ -363,6 +363,7 @@ export function freeDefenseTick(state, dt) {
           D.ax = hx;
           D.ay = hy;
         }
+        if (f.body && f.body.out) return; // a breakout from the drop he may yet take back
         if (!breaks(state, D, set, sp, own) && !drifts(state, D, set, sp, own) && !fakes(state, D, sp, own)) return;
       }
     }
