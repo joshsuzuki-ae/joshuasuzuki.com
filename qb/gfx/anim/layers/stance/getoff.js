@@ -38,6 +38,7 @@ export function createBody(B, k) {
     spec: newSpec(), from: newSpec(), to: newSpec(), abs: newSpec(), pins: new Float64Array(6), pinW: new Float64Array(6), pin0: new Float64Array(6),
     feet: [newFoot(), newFoot()],
     x: 0, y: 0, h: 0, hv: 0, h0: 0, x0: 0, y0: 0, // body on the field
+    turned: 0, // how far the game has turned him from h0, unwrapped
     vx: 0, vy: 0, v: 0, acc: 0, lx: 0, lz: 0, // velocity, world and body (rig units)
     t: -1, mode: "", M: MODES.cover, delay: 0, steps: 0, last: -1, first: -1,
     go: 0, strike: 0, strikeTo: 0, hit: { x: 0, v: 0 }, room: OPEN, give: { x: 0, v: 0 }, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
@@ -54,7 +55,7 @@ const bZ = (G, x, y) => ((x - G.x) * Math.cos(G.h) + (y - G.y) * Math.sin(G.h)) 
 // Sets him down in stance S at (x, y) facing `face`.
 export function settle(G, S, x, y, face) {
   const P = S.plan, yaw = P[YAW], c = Math.cos(yaw), n = Math.sin(yaw);
-  G.S = S; G.x = G.x0 = x; G.y = G.y0 = y; G.h = G.h0 = face + yaw; G.hv = 0;
+  G.S = S; G.x = G.x0 = x; G.y = G.y0 = y; G.h = G.h0 = face + yaw; G.hv = G.turned = 0;
   G.vx = G.vy = G.v = G.acc = G.lx = G.lz = 0;
   G.t = -1; G.mode = ""; G.steps = 0; G.last = G.first = -1; G.go = G.strike = G.strikeTo = G.swing = G.drop = G.px = G.pz = 0;
   G.hit.x = G.hit.v = 0; G.room = OPEN; G.give.x = G.give.v = 0;
@@ -185,7 +186,7 @@ export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
 export function launch(G, mode, delay, snap, under) {
   G.from.set(G.spec);
   G.t = 0; G.mode = mode; G.M = MODES[mode]; G.delay = delay; G.snap = snap; G.snapUnder = under;
-  G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = 0;
+  G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = G.turned = 0;
   G.steps = 0; G.last = G.first = -1; G.pin0.set(G.pinW); G.px = G.pz = 0; G.switched = false; G.t0 = 0; G.want = -1; G.waits = false;
   for (const f of G.feet) { f.lead = 0; f.rest = 1; }
 }
@@ -196,7 +197,7 @@ export function switchTo(G, mode) {
   G.from.set(G.spec);
   G.from[DROP] = 0;
   for (let i = 0; i < 2; i++) G.from[A0 + i * AN + PIN] = 0;
-  G.mode = mode; G.M = MODES[mode]; G.t0 = G.t; G.switched = true;
+  G.mode = mode; G.M = MODES[mode]; G.t0 = G.t; G.switched = true; G.turned = 0;
 }
 
 // Off the mark hard, but gathering speed over the first instant.
@@ -389,7 +390,10 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   let goal = face;
   if (G.mode === "set" || G.mode === "fire") {
     const lim = lerp(0.35, 1.3, smooth(0.1, 0.6, t));
-    goal = G.h0 + clamp(wrap(face - G.h0), -lim, lim);
+    // Past half a turn he stays on the side he was turning to.
+    const r = wrap(face - G.h0);
+    G.turned += wrap(r - G.turned);
+    goal = G.h0 + clamp(Math.abs(G.turned) > Math.PI ? G.turned : r, -lim, lim);
     if (G.mode === "set" && G.edge) goal += -G.inside * 0.18 * smooth(0, 0.25, tt) * (1 - smooth(0.4, 0.8, t));
   }
   const err = wrap(goal - G.h), want = clamp(err * 9, -M.turn, M.turn) * smooth(0, 0.08, tt + 0.02);
