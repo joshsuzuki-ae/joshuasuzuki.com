@@ -170,26 +170,138 @@ test("read colors keep their hue and gain strength on grass", () => {
   assert.ok(gain[0] > 0.9 && gain[1] > 0.7 && gain[2] < 0.3, "first down stays yellow");
 });
 
-test("every route draws a sound path with its head pointing the right way", () => {
-  const sh = M.shapes.createShapes(), n = M.shapes.STRIDE;
-  for (const key of Object.keys(M.routes.ROUTES)) for (const x of [4, 12, 24]) for (const los of [40, 92]) {
+// ---- Routes as drawn.
+const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+const turnOf = (a, b, c) => { const t = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x); return Math.abs(Math.atan2(Math.sin(t), Math.cos(t))); };
+const offPath = (q, path) => {
+  let best = Infinity;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], L2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1e-9;
+    const t = Math.max(0, Math.min(1, ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / L2));
+    best = Math.min(best, Math.hypot(q.x - a.x - (b.x - a.x) * t, q.y - a.y - (b.y - a.y) * t));
+  }
+  return best;
+};
+// The path and arrowhead the pass draws for one route.
+function drawnRoute(s, rt, { scale = 1, focus = false, read = true, known = false } = {}) {
+  const one = { ...rt, id: "r", readNum: read ? 1 : 0 };
+  const frame = known
+    ? { state: { ...s, phase: "live", byId: { r: { x: rt.x, y: rt.y } } }, art: { knownRoutes: [one] } }
+    : { state: s, art: { routes: [one], focusId: focus ? "r" : null } };
+  const rs = ribbons(laid({ ...frame, scale, coach: true, lines: false }), known ? "TRACE" : focus ? "FOCUS" : "ROUTE");
+  assert.ok(rs.length > 0, `${rt.key} is drawn`);
+  assert.ok(rs.every((r) => r.every(Number.isFinite)));
+  const last = rs[rs.length - 1];
+  const path = [...rs.map((r) => ({ x: r[0], y: r[1] })), { x: last[0] + last[2] * last[4], y: last[1] + last[3] * last[4] }];
+  return { path, recs: rs.map((r) => r.slice(0, 5)), head: last[20], half: last[21], h: last[5], dx: last[2], dy: last[3] };
+}
+// Desktop, a narrow window and portrait, as qb/gfx/qb1/backend.js scales figures.
+const SIZES = [1, 1.3, 1.75].flatMap((scale) => [false, true].flatMap((focus) => [true, false].map((read) => ({ scale, focus, read }))));
+
+function checkRoute(s, rt, sizes = SIZES) {
+  const pts = M.turf.clipDepth([{ x: rt.x, y: rt.y + 0.4 }, ...rt.pts], s.los + 21);
+  const truth = pts.filter((p, i) => !i || gap(p, pts[i - 1]) > 1e-3);
+  if (truth.length < 2) return null;
+  const what = `${rt.key} from ${rt.x.toFixed(1)}, ${rt.y.toFixed(1)}`;
+  const end = truth[truth.length - 1], n = truth.length;
+  const first = drawnRoute(s, rt, sizes[0]);
+  const stray = gap(first.path[first.path.length - 1], end);
+  assert.ok(stray <= 1.001, `${what}: tip strays ${stray.toFixed(2)} yd`);
+  assert.ok(gap(first.path[0], truth[0]) < 1e-3);
+  assert.ok(first.path.length <= 40, `${what}: ${first.path.length} points`);
+  const l2 = gap(truth[n - 2], end), turn = n > 2 ? turnOf(truth[n - 3], truth[n - 2], end) : 0;
+  if (turn <= 1.9) assert.ok(stray <= 0.61, `${what}: tip of a break strays ${stray.toFixed(2)} yd`);
+  // Every real corner is still there.
+  for (let i = 1; i < n - 1; i++) {
+    const a = truth[i - 1], b = truth[i], c = truth[i + 1], t = turnOf(a, b, c);
+    if (t < 0.3 || gap(a, b) < 1 || gap(b, c) < 1) continue;
+    const off = offPath(b, first.path);
+    assert.ok(off < 0.8, `${what}: corner ${i} lost by ${off.toFixed(2)} yd`);
+  }
+  // A real final break keeps its heading.
+  if (n > 2 && l2 >= 1 && turn > 0.45 && turn <= 1.9) {
+    const ux = (end.x - truth[n - 2].x) / l2, uy = (end.y - truth[n - 2].y) / l2;
+    assert.ok(first.dx * ux + first.dy * uy > 0.97, `${what}: final break turned away`);
+  }
+  if (n > 2 && turn > 2.1) {
+    const l1 = gap(truth[n - 3], truth[n - 2]), ux = (truth[n - 2].x - truth[n - 3].x) / l1, uy = (truth[n - 2].y - truth[n - 3].y) / l1;
+    assert.ok(first.dx * ux + first.dy * uy < -0.3, `${what}: hook does not come back`);
+  }
+  for (const size of sizes) {
+    const r = size === sizes[0] ? first : drawnRoute(s, rt, size);
+    assert.deepEqual(r.recs, first.recs, `${what}: ${JSON.stringify(size)} moves the path`);
+    assert.ok(r.head > 0 && r.half > r.h, `${what}: head ${r.head} at ${JSON.stringify(size)}`);
+  }
+  return first;
+}
+
+test("every route keeps its shape and its end at every size, focused or not", () => {
+  const base = snap().state;
+  let count = 0;
+  for (const key of Object.keys(M.routes.ROUTES)) for (const [x, back] of [[6, 0], [9, 0], [14, 0], [20, 0], [24, 5]]) for (const los of [40, 92]) {
     const r = M.routes.buildRoutePath(key, -1, x, los);
     if (r.block || !r.pts || !r.pts.length) continue;
-    const pts = M.turf.clipDepth([{ x, y: los + 0.4 }, ...r.pts], los + 21);
-    const p = M.shapes.smooth(pts, { bend: 1.1, room: 1.7 });
-    if (p.length < 2) continue;
-    assert.ok(p.length <= 40, `${key}: ${p.length} points`);
-    assert.deepEqual(p[0], { x, y: los + 0.4 });
-    const end = pts[pts.length - 1];
-    assert.ok(Math.hypot(p.at(-1).x - end.x, p.at(-1).y - end.y) < 2.6, `${key} at ${x}, ${los} ends astray`);
-    sh.begin();
-    sh.ribbon(p, M.shapes.RIB.ROUTE, "#ff0000", 0.4, 1, null, { head: 1.5, half: 0.75 });
-    assert.ok(sh.data.subarray(0, sh.count * n).every(Number.isFinite));
-    const last = (sh.count - 1) * n;
-    assert.ok(sh.data[last + 20] > 0, `${key} has a head`);
-    if (los === 40 && ["hitch", "stick", "curl", "comeback"].includes(key)) assert.ok(sh.data[last + 3] < -0.4, `${key} comes back to the quarterback`);
+    const s = { ...base, los };
+    // Every size in the open field; the two extremes near the goal line.
+    if (checkRoute(s, { key, x, y: los - back, pts: r.pts, check: r.check }, los === 40 ? SIZES : [SIZES[0], SIZES[10]])) count++;
   }
+  assert.ok(count > 300, `${count} routes`);
   assert.deepEqual(M.shapes.smooth([{ x: 0, y: 0 }, { x: NaN, y: 1 }]), []);
+});
+
+test("routes of real plays keep their shape at every size", () => {
+  const days = fs.readdirSync(path.join(qb, "data/first-snaps")).filter((f) => f.endsWith(".json")).sort();
+  let count = 0;
+  for (const f of days.filter((_, i) => i % 6 === 4)) {
+    const day = JSON.parse(text(`data/first-snaps/${f}`));
+    for (const book of Object.keys(day.books)) {
+      const s = M.plays.createPlay(day, { book, pick: "hold", pre: 0.05 }).state;
+      for (const p of s.offense) {
+        if (p.pos === "OL" || p.pos === "QB") continue;
+        const key = p.routeKey || "checkdown", r = M.routes.buildRoutePath(key, p.x < s.ballX ? -1 : 1, p.x, s.los);
+        if (r.block || !r.pts.length) continue;
+        if (checkRoute(s, { key, x: p.x, y: p.y, pts: r.pts, check: r.check }, [SIZES[0], SIZES[2], SIZES[8], SIZES[10], SIZES[11]])) count++;
+      }
+    }
+  }
+  assert.ok(count > 100, `${count} routes`);
+});
+
+test("short breaks survive and hooks end near the spot", () => {
+  const s = { ...snap().state, los: 40 };
+  const route = (key, mod) => ({ key, x: 16, y: 40, pts: M.routes.buildRoutePath(key, -1, 16, 40, mod).pts });
+  for (const scale of [1, 1.75]) for (const focus of [false, true]) {
+    // The snag's last 1.56 yd turns in.
+    for (const mod of [null, { depth: 4 }, { depth: 9 }]) {
+      const rt = route("snag", mod), [b, c] = rt.pts, r = drawnRoute(s, rt, { scale, focus });
+      assert.ok(offPath(b, r.path) < 0.1, "the snag's corner is kept");
+      assert.ok(r.dx * (c.x - b.x) / gap(b, c) + r.dy * (c.y - b.y) / gap(b, c) > 0.99, "the snag's head follows its break");
+      assert.ok(gap(r.path[r.path.length - 1], c) < 0.5);
+    }
+    for (const key of ["stick", "hitch", "curl", "comeback"]) {
+      const rt = route(key), r = drawnRoute(s, rt, { scale, focus }), end = rt.pts[rt.pts.length - 1];
+      assert.ok(r.dy < -0.4, `${key} comes back to the quarterback`);
+      assert.ok(gap(r.path[r.path.length - 1], end) <= (key === "stick" || key === "hitch" ? 1.001 : 0.6), `${key} ends near the spot`);
+      assert.ok(r.head >= 0.95, `${key} keeps a head that reads`);
+    }
+    // A short last leg takes a smaller head than a long one.
+    const long = drawnRoute(s, route("go"), { scale, focus }).head;
+    assert.ok(Math.abs(long - 1.5 * (focus ? 1.15 : 1) * (1 + (scale - 1) / 2)) < 1e-4, "a long leg keeps the full head");
+    assert.ok(drawnRoute(s, route("stick"), { scale, focus }).head < long);
+    if (scale > 1) for (const key of ["hitch", "snag"]) assert.ok(drawnRoute(s, route(key), { scale, focus }).head < long);
+  }
+  // A fitted head still grows with focus and with the figures.
+  const stick = (o) => drawnRoute(s, route("stick"), o).head;
+  assert.ok(stick({ focus: true }) > stick({}) && stick({ scale: 1.75 }) > stick({}));
+  // Remembered after the snap, a route has the same end.
+  for (const key of ["stick", "snag", "out"]) {
+    const rt = { ...route(key), y: 40.4 }, pre = drawnRoute(s, { ...rt, y: 40 }), post = drawnRoute(s, rt, { known: true, scale: 1.75 });
+    assert.ok(gap(pre.path[pre.path.length - 1], post.path[post.path.length - 1]) < 1e-3);
+  }
+  // However large a head is asked for, the tip stays put.
+  const rt = route("stick"), pts = [{ x: 16, y: 40.4 }, ...rt.pts];
+  const far = M.shapes.smooth(pts, { bend: 1.5, room: 4 });
+  assert.ok(gap(far[far.length - 1], pts[2]) <= M.shapes.STRAY + 1e-6);
 });
 
 test("cues hold their pixels, grow with the figures and stay few", () => {
@@ -225,6 +337,61 @@ test("the gain mark grows smoothly behind the carrier", () => {
     assert.ok(head - was < 0.4 && head >= was - 1e-6, `head jumps at ${span}`);
     was = head;
   }
+});
+
+test("remembered routes are held back on snow and any other rectangle still draws", () => {
+  const s = snap().state, snow = { id: "day-snow", overlay: { snow: true } };
+  const r = s.offense[s.offense.length - 1], rt = { id: r.id, x: r.x, y: r.y, pts: [{ x: r.x, y: r.y + 12 }], readNum: 1 };
+  const frame = { state: { ...s, phase: "live" }, coach: true, lines: false, art: { knownRoutes: [rt] } };
+  const clear = ribbons(laid(frame), "TRACE")[0], white = ribbons(laid(frame, snow), "TRACE")[0];
+  assert.ok(white[15] < clear[15] && white[15] > 0.45, "a little softer on snow, still there");
+  assert.ok(white[24] > clear[24] && white[25] > clear[25] && white[25] < 0.7, "a keyline, lighter than other snow edges");
+
+  const sh = M.shapes.createShapes(), art = M.style.createStyler(sh);
+  sh.begin(); art.begin({ s, snow: false, scale: 1 });
+  art.cue("later");
+  art.rect(30, 50, 20, 44, "#ff8800", 0.2, 0.6);
+  art.rect(0, 0, 0, 5, "#ff8800");
+  art.rect(0, 0, 5, 5, "#ff8800", 0, 0);
+  art.end();
+  assert.equal(sh.count, 1);
+  const b = Array.from(sh.data.subarray(0, M.shapes.STRIDE));
+  assert.deepEqual([b[16], b[17], b[0], b[1], b[3], b[4], b[5]], [M.shapes.KIND.BAND, 1, 25, 50, -1, 6, 5]);
+  assert.ok(Math.abs(b[6] - 0.2) < 1e-6 && Math.abs(b[7] - 0.6) < 1e-6, "it fades from its first edge");
+  // The gain mark keeps its one band.
+  const mark = laid({ state: s, coach: true, lines: false, art: { gainMark: { fromY: 40, toY: 48, x: 20 } } }).filter((q) => q[16] === M.shapes.KIND.BAND);
+  assert.deepEqual(mark.map((q) => q[17]), [0]);
+});
+
+test("shapes given numbers that are not finite are left out", () => {
+  const sh = M.shapes.createShapes(), { RIB, DIAL } = M.shapes, pts = [{ x: 0, y: 0 }, { x: 0, y: 5 }, { x: 5, y: 5 }];
+  sh.begin();
+  sh.ribbon(pts, RIB.ROUTE, "#ffffff", Infinity, 1);
+  sh.ribbon(pts, RIB.ROUTE, "#ffffff", 0.3, 1, null, { dash: [NaN, 1] });
+  sh.ribbon(pts, RIB.ROUTE, "#ffffff", 0.3, 1, null, { fade: NaN });
+  sh.dial(0, 0, 1, 0.1, DIAL.CLOCK, "#ffffff", 1, null, { share: NaN });
+  sh.dial(0, 0, Infinity, 0.1, DIAL.RING, "#ffffff", 1);
+  sh.beam(0, 0, 1, 0.2, NaN, "#ffffff", 0.5);
+  sh.band(0, 0, 10, 5, "#ffffff", NaN, 1, 5);
+  assert.equal(sh.count, 0);
+  sh.dial(0, 0, 1, 0.1, DIAL.RING, "#ffffff", 1);
+  assert.equal(sh.count, 1);
+});
+
+test("reduced motion is followed when it changes", () => {
+  const s = until(snap(), (q) => q.phase === "live" && q.t > 0.5), sh = M.shapes.createShapes(), n = M.shapes.STRIDE;
+  const frame = { state: { ...s, t: 1.11, pressure: { ...s.pressure, ttc: 0.3 } }, lines: false };
+  const glow = () => { M.overlay.layDown(sh, frame); for (let i = 0; i < sh.count; i++) if (sh.data[i * n + 16] === M.shapes.KIND.DIAL) return sh.data[i * n + 27]; };
+  const query = { matches: false };
+  globalThis.matchMedia = () => query;
+  try {
+    const beating = glow();
+    query.matches = true;
+    const still = glow();
+    assert.ok(beating > still);
+    query.matches = false;
+    assert.equal(glow(), beating);
+  } finally { delete globalThis.matchMedia; }
 });
 
 test("the shader and the records agree", () => {

@@ -793,14 +793,48 @@ function sitKick(kind) {
 const sitWorld = () => (picture && picture.isNew && picture.world?.world) || null;
 const sitKicks = () => sitWorld()?.parts?.ball?.userData.kicks || null;
 let sitKickSeen = null;
+// While a kicked ball is up, the score bug and the stadium's screens may
+// keep what they showed before it. Leaving the view, a replay, or six
+// seconds of play end that whatever the kick does.
+let sitKept = null;
+function sitKeepScores(game, board) {
+  sitFreeScores();
+  const kept = (sitKept = { game, board, view: null, left: 6000, timer: null });
+  const free = () => { if (sitKept === kept) sitFreeScores(); };
+  const watch = () => {
+    if (!app.paused) kept.left -= 100;
+    if (kept.left <= 0) free();
+    else if (sitScoresKept()) kept.timer = later(watch, 100);
+  };
+  kept.timer = later(watch, 100);
+  return free;
+}
+function sitFreeScores() {
+  if (!sitKept) return;
+  cancel(sitKept.timer);
+  sitKept = null;
+  refreshAll();
+}
+function sitScoresKept() {
+  const kept = sitKept;
+  if (!kept) return null;
+  kept.view ||= app.sideline;
+  if (kept.view && app.sideline === kept.view && app.game === kept.game && !app.replay && !app.loopReplay && sitKicks()) return kept;
+  sitFreeScores();
+  return null;
+}
+const sitSideBoard = () => sitScoresKept()?.board || scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game)));
 function sitShowKick(kind, e) {
   const kicks = sitKicks();
   sitKickSeen = null;
+  const was = sitKept && sitKept.game === app.game ? sitKept.board : sitWorld()?.parts?.spot?.board || null;
+  sitFreeScores();
   if (!kicks) return;
   const g = app.game, s = app.state;
   try {
-    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: sitWorld(), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
+    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: sitWorld(), banner: hudCenter, card: sitBoard, buttons: bottomEl, keep: () => sitKeepScores(g, was), paused: () => !!app.paused, replaying: () => !!(app.replay || app.loopReplay), shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
   } catch (err) { console.warn(err); }
+  if (!sitKickSeen) sitFreeScores();
   if (sitKickSeen && sitReactTimer && sitKickSeen.react > 0) sitReact(sitReactKind, sitKickSeen.react);
 }
 function sitKickFrame(s, now, dt) {
@@ -811,7 +845,15 @@ function sitKickFrame(s, now, dt) {
     const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: sitWorld(), state: s, extra });
     if (extra.aimed) picture.aim(cam);
     return kick ? { ...extra, kick } : undefined;
-  } catch (err) { console.warn(err); sitKickSeen = null; return undefined; }
+  } catch (err) { console.warn(err); sitKickSeen = null; sitFreeScores(); return undefined; }
+}
+// Seats the banner and card as the camera the kick returns to sees them.
+function sitKickSeated(kicked) {
+  if (!kicked || !kicked.seat) return false;
+  try {
+    scoreboard.place({ isNew: picture.isNew, world: picture.world, size: picture.size, screen: kicked.seat }, clearOf, hudScale);
+    return true;
+  } catch (err) { console.warn(err); return false; }
 }
 
 // The crowd answers a kick once the ball has come down.
@@ -2488,7 +2530,7 @@ function refreshHud() {
     wornTheme = app.theme;
     tv.wear(stage, ourLook(app.theme));
   }
-  scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
+  if (!sitScoresKept()) scoreboard.show(parts, sitMode && ((bug) => updateSituationClockHud(bug, app.game, panel, sitLiveElapsed(s))));
   hudTl.hidden = !hudTl.firstChild;
   const right = [];
   if (hold && !app.postPlay && !incompletionTailActive(s)) {
@@ -2526,11 +2568,12 @@ function sitLiveElapsed(s) {
 function tickHud() {
   const s = app.state;
   if (!s) return;
-  if (isSituation()) {
+  const kept = sitScoresKept();
+  if (isSituation() && !kept) {
     const liveElapsed = sitLiveElapsed(s);
     updateSituationClockHud(hudTl, app.game, panel, liveElapsed);
   }
-  scoreboard.tickClock();
+  if (!kept) scoreboard.tickClock();
   tickPressure(s);
   syncAll22Scrubber();
 
@@ -4255,14 +4298,14 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   if (app.sideline && !replay) {
     sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam, ser ? ser.togo : s.togo);
-    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game))) });
+    if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: sitSideBoard() });
     sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
     const kicked = sitKickFrame(s, now, dt);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
-    const board = scoreboard.sideline(() => sitVideoboard(app.game, nextPossessionSub(app.game)));
+    const board = sitSideBoard();
     const boardPatch = ser
       ? { phase: "dead", down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99), board }
       : { phase: "dead", board };
@@ -4287,7 +4330,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     app.eyeOff = null;
     placeMarks(null, null);
     helmetEl.classList.add("off");
-    scoreboard.place(picture, clearOf, hudScale);
+    if (!sitKickSeated(kicked)) scoreboard.place(picture, clearOf, hudScale);
     return;
   }
   const helmet = view.mode === "helmet" && !(preview && previewAim.y);

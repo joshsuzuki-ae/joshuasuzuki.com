@@ -130,7 +130,7 @@ def("flex", "flex", 0.6, 1.8, (S, t, v) => {
   const c = S.c, p = beat(t, 2.6) * tire(t, 1.2, 0.3);
   c[DROP] = 0.14 + 0.03 * p; c[LEAN] = 0.3 + 0.08 * p; c[ROUND] = -0.08; c[HPITCH] = -0.3; c[WIDE] = 0.32; c[KNEES] = 0.4; c[TOE] = 0.35;
   c[SHRUG] = 0.1; c[GAZE] = 0.5; c[TWIST] = 0.12 * sin(t * 3 + v.ph);
-  for (let i = 0; i < 2; i++) palm(hand(S, i, ARM, 0.42 + 0.06 * v.a, 0.38 + 0.06 * p, 0.3, 1, -0.5, 0.1, FIST), -0.3, 1, 0, -1, -0.2, 0.2, 0.8);
+  for (let i = 0; i < 2; i++) palm(hand(S, i, ARM, 0.42 + 0.06 * v.a, 0.38 + 0.06 * p, 0.3, 1, -0.5, 0.1, FIST), -0.2, 1, 0.2, -1, -0.2, 0.1, 0.9);
 });
 def("roar", "flex", 0.3, 1.6, (S, t, v) => {
   // Bent forward, fists driven down.
@@ -205,7 +205,7 @@ def("offerBall", "point", 1, 2.0, (S, t, v) => {
   const c = proud(S, t, v), p = snap(t, 1.8) * tire(t, 1.2, 0.3);
   c[TWIST] = -0.3; c[LEAN] = -0.12; c[HPITCH] = -0.1;
   hand(S, 0, AIM, 1.0 - 0.12 * p, 0.35, 0.15, 0.6, -0.8, -0.2, 0.3);
-  palm(hand(S, 1, ARM, 0.8, 0.1, 0.1, 0.3, -1, -0.4, OPEN), 1, 0.1, 0.1, 0, -0.3, 1, 0.7);
+  palm(hand(S, 1, ARM, 0.8, 0.1, 0.1, 0.3, -1, -0.4, OPEN), 0.9, 0.4, 0.2, 0, -0.2, 1, 0.7);
   S.ball = 1;
 });
 def("ballWings", "wide", 1, 2.0, (S, t, v) => {
@@ -222,7 +222,8 @@ def("ballHop", "high", 0, 1.8, (S, t, v) => {
 });
 def("cradle", "calm", 1, 3, (S, t, v) => {
   const c = easy(S, t, v);
-  hand(S, 0, ARM, 0.2 + v.girth, -0.82, 0.25, 0.4, -0.2, -1, 0.3);
+  // Held clear of the thigh, since the ball sits inside the palm.
+  hand(S, 0, ARM, 0.32 + v.girth, -0.78, 0.32, 0.4, -0.2, -1, 0.3);
   rest(S, 1, v, t, v.b * 0.7);
   S.ball = 1;
 });
@@ -232,14 +233,14 @@ def("firstDown", "point", 0.8, 1.7, (S, t, v) => {
   const c = S.c, p = snap(t, 2.4, 0.15) * tire(t, 1.2, 0.35);
   c[DROP] = 0.08 + 0.03 * p; c[LEAN] = 0.12 + 0.08 * p; c[TWIST] = -0.2 - 0.1 * p; c[WIDE] = 0.25; c[STAG] = 0.25; c[KNEES] = 0.3;
   c[HPITCH] = -0.05; c[GAZE] = 0.8;
-  hand(S, 0, AIM, 1.05 - 0.16 * (1 - p), 0.12 + 0.05 * p, 0, 0.7, -0.7, -0.3, 0.15);
+  hand(S, 0, AIM, 1.05 - 0.16 * (1 - p), 0.12 + 0.05 * p, 0, 0.25, -1, -0.3, 0.15);
   guard(S, 1, v, 0.4 * p);
 });
 def("firstDown2", "point", 0.5, 1.6, (S, t, v) => {
   // Both arms driven downfield.
   const c = S.c, p = snap(t, 2.2, 0.15) * tire(t, 1.2, 0.35);
   c[DROP] = 0.1; c[LEAN] = 0.2; c[WIDE] = 0.26; c[STAG] = 0.2; c[KNEES] = 0.3; c[HPITCH] = -0.1; c[GAZE] = 0.8;
-  for (let i = 0; i < 2; i++) hand(S, i, AIM, 1.0 - 0.18 * (1 - p), 0.1 + (i ? -0.12 : 0.05), 0.12, 0.7, -0.7, -0.2, 0.2);
+  for (let i = 0; i < 2; i++) hand(S, i, AIM, 1.0 - 0.18 * (1 - p), 0.1 + (i ? -0.12 : 0.05), 0.12, 0.25, -1, -0.2, 0.2);
 });
 
 // ================================================================ defense
@@ -262,13 +263,13 @@ def("wag", "one", 1, 1.6, (S, t, v) => {
 def("swat", "fist", 0.7, 1.3, (S, t, v) => {
   const c = S.c, p = snap(t, 1.6, 0.05);
   c[DROP] = 0.08; c[LEAN] = 0.1 + 0.2 * p; c[TWIST] = 0.3 - 0.7 * p; c[WIDE] = 0.26; c[STAG] = -0.2; c[GAZE] = 0.6;
-  palm(hand(S, 0, ARM, lerp(0.6, -0.5, p), lerp(0.7, -0.5, p), lerp(0.3, 0.7, p), 1, -0.3, -0.3, OPEN), -0.5, 0.3 - p, 0.8, -0.5, -0.8, 0.3, 0.6);
+  palm(hand(S, 0, ARM, lerp(0.6, -0.5, p), lerp(0.7, -0.5, p), lerp(0.3, 0.7, p), 1, -0.3, -0.3, OPEN), lerp(0.2, -0.6, p), lerp(0.8, -0.4, p), lerp(0.55, 0.7, p), -0.5, lerp(-0.4, -0.6, p), lerp(0.8, -0.6, p), 0.6);
   guard(S, 1, v, p);
 });
 def("ourBall", "point", 0.8, 1.7, (S, t, v) => {
   const c = S.c, p = snap(t, 2.2, 0.15);
   c[DROP] = 0.1; c[LEAN] = 0.15; c[TWIST] = -0.3; c[WIDE] = 0.27; c[STAG] = 0.25; c[GAZE] = 0.7;
-  hand(S, 0, AIM, 1.05 - 0.2 * (1 - p), 0.2, 0.05, 0.7, -0.7, -0.3, 0.2);
+  hand(S, 0, AIM, 1.05 - 0.2 * (1 - p), 0.2, 0.05, 0.25, -1, -0.3, 0.2);
   hand(S, 1, ARM, 0.35, 0.85 - 0.2 * p, 0.2, 1, -0.4, -0.2, FIST);
 });
 
@@ -295,7 +296,7 @@ def("plead", "wide", 0.8, 1.6, (S, t, v) => {
   // Arms thrown up at the officials.
   const c = S.c, p = beat(t, 1.8) * tire(t, 1.2, 0.4);
   c[DROP] = 0.05; c[LEAN] = 0.1; c[HPITCH] = -0.1; c[WIDE] = 0.24; c[SHRUG] = 0.1; c[GAZE] = 1;
-  for (let i = 0; i < 2; i++) palm(hand(S, i, ARM, 0.7, 0.25 + 0.3 * p - i * 0.15 * v.b, 0.5, 0.6, -0.8, -0.2, OPEN), 0.5, 0.6, 0.6, -0.3, 0.3, -0.8, 0.7);
+  for (let i = 0; i < 2; i++) palm(hand(S, i, ARM, 0.7, 0.25 + 0.3 * p - i * 0.15 * v.b, 0.5, 0.4, -1, -0.2, OPEN), 0.55, 0.6, 0.55, -0.8, 0.6, 0.1, 0.8);
 });
 def("chop", "fist", 0.9, 1.3, (S, t, v) => {
   const c = low(S, t, v, 0.7), p = snap(t, 1.5, 0.02);
@@ -384,7 +385,7 @@ def("mask", "calm", 0.6, 2.5, (S, t, v) => {
   const c = easy(S, t, v), k = ramp(0, 0.4, t) * (1 - ramp(1.6, 2.1, t));
   c[HPITCH] = -0.1 * k; c[HROLL] = 0.08 * k;
   const a = toward(hand(S, 0, ARM, 0.13 + v.girth, -0.9, 0.1, 0.5, -1, 0.1, LOOSE), k, HEAD, 0.25, -0.95, 0.95);
-  palm(a, -0.2, 0.8, -0.5, -0.3, 0.3, -0.9, k);
+  palm(a, -0.4, 0.9, -0.15, -0.3, 0, -1, k * k);
   rest(S, 1, v, t, v.b * 0.7);
 });
 def("stretch", "calm", 0, 3, (S, t, v) => {
@@ -442,7 +443,7 @@ def("urge", "one", 1, 2, (S, t, v) => {
   // Waves a teammate on.
   const c = easy(S, t, v, 0.3), p = beat(t, 2.2);
   c[DROP] = 0.07; c[LEAN] = 0.15; c[HYAW] = 0; c[HPITCH] = -0.05; c[HEEL] = 0.2 * p;
-  palm(hand(S, 0, ARM, 0.3, 0.5 + 0.35 * p, 0.55 - 0.2 * p, 0.8, -0.6, -0.2, OPEN), 0, 1, 0.3 - 0.6 * p, 0, 0, -1, 0.6);
+  palm(hand(S, 0, ARM, 0.3, 0.5 + 0.35 * p, 0.55 - 0.2 * p, 0.8, -0.6, -0.2, OPEN), -0.1, 1, lerp(0.75, 0.25, p), -0.4, lerp(-0.5, -0.2, p), 0.9, 0.7);
   guard(S, 1, v, 0.2);
 });
 def("alert", "calm", 0, 3, (S, t, v) => {
@@ -451,7 +452,7 @@ def("alert", "calm", 0, 3, (S, t, v) => {
   c[DROP] = 0.1 + 0.05 * v.a + 0.012 * b; c[LEAN] = 0.22 + 0.1 * v.b; c[WIDE] = 0.26; c[STAG] = (v.c - 0.5) * 0.25; c[KNEES] = 0.3; c[SHIFT] = 0.03 * sin(t * 2.5 + v.ph);
   for (let i = 0; i < 2; i++) {
     if (v.d < 0.4 && i === 0) palm(hand(S, i, ARM, 0.3, 0.55 + 0.1 * b, 0.45, 0.8, -0.6, -0.2, OPEN), 0, 1, 0.2, 0, 0, 1);
-    else if (v.d < 0.75) palm(hand(S, i, CHEST, 0.7, -0.3 + 0.03 * b, 0.4, 0.7, -0.7, -0.2, 0.05), -0.2, 0.8, 0.5, -0.4, 0, 1, 0.7);
+    else if (v.d < 0.75) palm(hand(S, i, CHEST, 0.75, -0.2 + 0.03 * b, 0.4, 0.5, -0.9, -0.2, 0.05), -0.3, 0.9, 0.4, -0.7, -0.1, 0.7, 0.85);
     else hand(S, i, ARM, 0.25, -0.7, 0.3, 0.5, -0.3, -0.8, 0.2);
   }
 });
@@ -560,7 +561,8 @@ def("huddleCall", "calm", 0, 99, (S, t, v) => {
   c[DROP] = 0.08; c[LEAN] = 0.3; c[ROUND] = 0.08; c[WIDE] = 0.22; c[KNEES] = 0.25;
   c[HYAW] = 0.45 * sin(t * 0.9 + v.ph); c[HPITCH] = 0.05 + 0.08 * g * talk; c[GAZE] = 0.3;
   const a = toward(onKnee(S, 0, 0.6), talk, CHEST, 0.5 + 0.4 * sin(t * 1.7), -0.45 + 0.2 * g, 0.5);
-  palm(a, -0.2, 0.3, 1, -0.6, 0.6, 0, talk);
+  // On the knee at rest, turned up to talk.
+  palm(a, lerp(-0.35, -0.5, talk), lerp(-0.8, 0.1, talk), lerp(0.45, 0.85, talk), lerp(-0.1, -0.8, talk), lerp(-0.5, 0.5, talk), lerp(-0.85, -0.4, talk), 1 - 0.15 * talk);
   onKnee(S, 1, 0.6);
 });
 def("breakClap", "clap", 1, 0.5, (S, t, v) => {

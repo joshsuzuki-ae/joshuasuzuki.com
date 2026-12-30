@@ -1,6 +1,6 @@
 // The first-time guide: a few lessons over the first snaps, each taught by
 // doing. It watches play and never touches it.
-import { createSteps, createBackGuard, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS } from "./guide-steps.js";
+import { createSteps, createBackGuard, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS, TUNING } from "./guide-steps.js";
 import { createReader } from "./guide-read.js";
 import { copyFor, copyKey, namedAct } from "./guide-copy.js";
 import { createGuideView, addIcons } from "./guide-view.js";
@@ -66,6 +66,7 @@ export function createGuide(ctx) {
   let drawn = "";
   let told = `${steps.status}|`;
   let seenKey = 0;
+  let waited = 0;
   let greeted = false;
   let chimed = "";
   let broken = false;
@@ -103,7 +104,7 @@ export function createGuide(ctx) {
     win.addEventListener("resize", () => {
       w = win.innerWidth;
       hgt = win.innerHeight;
-      ui.reset();
+      ui.reset(true);
     });
     // Backspace is no key of the game's. Every other key passes untouched.
     win.addEventListener("keydown", (ev) => {
@@ -186,10 +187,17 @@ export function createGuide(ctx) {
     const o = read(dt);
     if (o.key !== seenKey) {
       seenKey = o.key;
+      waited = 0;
       ui.reset();
     }
     const v = steps.tick(o, dt);
-    const tip = more ? tips.tick(o, dt, v || (steps.hushed ? HUSHED : null), steps.running) : null;
+    // Tips wait out a call read at the line, as lessons do. One already up
+    // steps aside and comes back after it.
+    if (!o.captionUp) waited = 0;
+    else if (o.phase === "line" && (o.stage === "call" || o.replayed || waited > 0)) waited += Math.max(dt || 0, 1e-3);
+    const wait = o.phase === "line" && waited > 0 && waited < TUNING.caption;
+    const parked = wait && !!tips.showing && (!v || !!v.brief);
+    const tip = more && !parked ? tips.tick(o, dt, v || (steps.hushed || wait ? HUSHED : null), steps.running) : null;
     if (tip) showTip(tip, o, dt);
     else if (!v) hide();
     else {

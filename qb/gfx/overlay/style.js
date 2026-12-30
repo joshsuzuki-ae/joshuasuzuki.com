@@ -2,7 +2,7 @@
 // hands over the shapes today's renderer draws; this turns them into
 // broadcast graphics: translucent paint with a keyline and a soft glow.
 import { FIELD_WIDTH } from "../../js/sim/field.js";
-import { RIB, DIAL, FLAG, tint, smooth, tidy, pathLength } from "./shapes.js";
+import { RIB, DIAL, FLAG, ROOM, tint, smooth, tidy, pathLength } from "./shapes.js";
 
 // The pocket clock's three states, in the interface's own green and red.
 const CLOCK = { "#3ddc84": "#3dd68c", "#ff4d4d": "#ff5d52" };
@@ -57,6 +57,8 @@ function finishes(snow) {
     focus: f(0.045, 0.5, 0.65, 0.45, 3.2),
     minor: f(0.035, 0.42, 0.25, 0.1, 2.0),
     trace: f(0.03, 0.35, 0.2, 0.16, 2.0),
+    // Remembered routes: on snow their dark edges are held back.
+    known: snow ? { key: 0.05, keyA: 0.56, glow: 0.1, glowA: 0.07, least: 2.1, flags: 0 } : f(0.03, 0.35, 0.2, 0.16, 2.0),
     link: f(0.04, 0.45, 0.25, 0.2, 1.8),
     mark: f(0.05, 0.5, 0.6, 0.3, 2.6),
     rail: f(0.04, 0.35, 0.3, 0.18, 1.6),
@@ -79,10 +81,11 @@ export function drawLines(shapes, lines, snow) {
   }
 }
 
-// Smoothed routes, kept while the same route is shown.
+// Smoothed routes, kept while the same route is shown. One shape serves
+// every size and focus; only the stroke and the head grow.
 const paths = new Map();
-function routePath(pts, room, bend) {
-  let key = `${room}|${bend}`;
+function routePath(pts) {
+  let key = "";
   for (const p of pts) {
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return [];
     key += `|${p.x.toFixed(2)},${p.y.toFixed(2)}`;
@@ -90,7 +93,7 @@ function routePath(pts, room, bend) {
   let got = paths.get(key);
   if (!got) {
     if (paths.size > 64) paths.clear();
-    paths.set(key, (got = smooth(pts, { bend, room })));
+    paths.set(key, (got = smooth(pts, { bend: 1.1, room: ROOM, keep: 2.1 })));
   }
   return got;
 }
@@ -126,6 +129,7 @@ export function createStyler(shapes, { calm = false } = {}) {
   }
 
   const api = {
+    calm,
     begin(frame) {
       F = frame; snow = !!F.snow; fin = FINISH[snow ? 1 : 0];
       // Larger figures ask for somewhat heavier strokes.
@@ -147,16 +151,16 @@ export function createStyler(shapes, { calm = false } = {}) {
         const { read, focus, dim } = about;
         const width = (read ? 0.42 : 0.3) * (focus ? 1.25 : 1) * big;
         const head = (read ? 1.5 : 1.15) * (focus ? 1.15 : 1) * big;
-        const path = routePath(pts, head * 1.15, 1.1 * big);
+        const path = routePath(pts);
         const len = pathLength(path);
         const draw = () => shapes.ribbon(path, focus ? RIB.FOCUS : RIB.ROUTE, col(color), width, (read ? (snow ? 0.95 : 0.9) : 0.8) * (dim ? 0.55 : 1),
           focus ? fin.focus : read ? fin.route : fin.minor,
-          { dash: dash ? [0.9 * big, 0.55 * big] : null, head, half: head * 0.5, tail: Math.min(3.5, len * 0.3) });
+          { dash: dash ? [0.9 * big, 0.55 * big] : null, head, half: head * 0.5, fit: true, tail: Math.min(3.5, len * 0.3) });
         if (focus) later.push(draw); else draw();
       } else if (name === "known") {
         // Remembered routes stay faint, so the field reads first.
-        const path = routePath(pts, 1.2 * big, 1);
-        shapes.ribbon(path, RIB.TRACE, col(color), 0.28 * big, 0.62, fin.trace, { dash: [0.6 * big, 0.6 * big], head: 1.0 * big, half: 0.5 * big, tail: 2 });
+        const path = routePath(pts);
+        shapes.ribbon(path, RIB.TRACE, col(color), (snow ? 0.26 : 0.28) * big, snow ? 0.56 : 0.62, fin.known, { dash: [0.6 * big, 0.6 * big], head: 1.0 * big, half: 0.5 * big, fit: true, tail: 2 });
       } else if (name === "ghost") {
         const path = tidy(pts, 0.2);
         if (path.length < 2) return;
@@ -200,7 +204,10 @@ export function createStyler(shapes, { calm = false } = {}) {
     wedge(x, y, angle, half, len, color, alpha) {
       shapes.beam(x, y, angle, half, len, col(color), alpha * 1.3, fin.none);
     },
-    rect() {},
+    rect(x0, y0, x1, y1, color, a0 = 1, a1 = a0) {
+      if (name === "gain" || !(Math.max(a0, a1) > 0.002)) return;
+      shapes.band(x0, y0, x1, y1, col(color), clamp(a0, 0, 1), clamp(a1, 0, 1), (x0 + x1) / 2, fin.none, true);
+    },
     blob() {},
   };
   return api;

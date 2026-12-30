@@ -68,7 +68,7 @@ export const weightOf = (a, w) => { a[A_ON] = w; return a; };
 export const level = (a, w) => { a[A_LEVEL] = w; return a; };
 
 // ---- Per-man state.
-const armState = () => ({ p: v3(), e: v3(), q: q4(), dp: v3(), de: v3(), dq: q4(), w: 0, dw: 0, curl: 0, dc: 0, live: false, pole: v3() });
+const armState = () => ({ p: v3(), e: v3(), q: q4(), dp: v3(), de: v3(), dq: q4(), w: 0, dw: 0, curl: 0, dc: 0, live: false, pole: new Float64Array(8) });
 export function createBody() {
   return {
     c: new Float64Array(NCH), dc: new Float64Array(NCH), carry: 0, jump: false, live: false,
@@ -77,7 +77,7 @@ export function createBody() {
     planted: false, yaw: 0, gaze: 0, nod: 0, gazeW: 0, aimRel: 0, aimHi: 0, rel: 0,
     // What the controller asks.
     w: 0, stand: 0, keepFeet: false, face: 0, look: 0, lookW: 0, lookDown: 0, aim: 0, aimUp: 0,
-    freeArm: [1, 1], amp: 1, ballPole: v3(), flip: 1, blend: 0.35, carryT: 0,
+    freeArm: [1, 1], amp: 1, ballPole: new Float64Array(8), flip: 1, blend: 0.35, carryT: 0,
     held: { p: v3(), e: v3(), dp: v3(), de: v3(), live: false, jump: false },
   };
 }
@@ -206,7 +206,7 @@ function resolve(sk, fk, i, a) {
   const r = clamp(Math.sqrt(R.p[0] ** 2 + R.p[1] ** 2 + R.p[2] ** 2), 0.3 * L, L * 0.99);
   const x = (S.arm.lu ** 2 - S.arm.ll ** 2 + r * r) / (2 * r), h = Math.sqrt(Math.max(0, S.arm.lu ** 2 - x * x));
   vnorm(vset(t1, t0[0] * (r - x) - R.e[0] * h, t0[1] * (r - x) - R.e[1] * h, t0[2] * (r - x) - R.e[2] * h));
-  vset(t2, (R.e[1] * t0[2] - R.e[2] * t0[1]) * -sg, (R.e[2] * t0[0] - R.e[0] * t0[2]) * -sg, (R.e[0] * t0[1] - R.e[1] * t0[0]) * -sg);
+  vset(t2, (R.e[1] * t0[2] - R.e[2] * t0[1]) * sg, (R.e[2] * t0[0] - R.e[0] * t0[2]) * sg, (R.e[0] * t0[1] - R.e[1] * t0[0]) * sg);
   qmul(R.q, qframe(rq, t1[0], t1[1], t1[2], t2[0], t2[1], t2[2]), S.invHand);
   if (given) {
     qmul(rq2, qframe(rq, dirF[0], dirF[1], dirF[2], dirN[0], dirN[1], dirN[2]), S.invHand);
@@ -240,8 +240,18 @@ function swing(o, a, b, w, sg, L, r0, r1) {
   return o;
 }
 
+const ROLL = 2.25; // radians a hand rolls off the elbow's neutral
+// How far hand `aq` is rolled about forearm `fa`.
+function rollOf(S) {
+  qrot(th1, qmul(q1, qfromto(q1, hf[0], hf[1], hf[2], fa[0], fa[1], fa[2]), aq), S.thumb[0], S.thumb[1], S.thumb[2]);
+  vnorm(vperp(th1, fa), th0[0], th0[1], th0[2]);
+  const cr = (th0[1] * th1[2] - th0[2] * th1[1]) * fa[0] + (th0[2] * th1[0] - th0[0] * th1[2]) * fa[1] + (th0[0] * th1[1] - th0[1] * th1[0]) * fa[2];
+  return Math.atan2(cr, th0[0] * th1[0] + th0[1] * th1[1] + th0[2] * th1[2]);
+}
+
 // Lays one arm by IK, mixed over what the pose has by `w`.
-// p: wrist from the shoulder. `pole` is the caller's memory of the elbow.
+// p: wrist from the shoulder. `mem` is the caller's memory of the elbow
+// (0..2), of the hand's roll (3) and of the hand against its forearm (4..7).
 function layArm(sk, pose, fk, i, p, e, q, curl, w, mem, dt, keepCurl) {
   const S = sk.sides[i], sg = S.sg, L = S.arm.lu + S.arm.ll, g = fk.gp, sh = S.arm.a * 3, el = S.arm.b * 3, wr = S.hand * 3;
   const ids = ARM_BONES[i];
@@ -264,7 +274,8 @@ function layArm(sk, pose, fk, i, p, e, q, curl, w, mem, dt, keepCurl) {
   } else { vset(sp1, p[0], p[1], p[2]); vset(t2, e[0], e[1], e[2]); qcopy(aq, q); }
   vnorm(vset(t0, sp1[0], sp1[1], sp1[2]));
   vnorm(vperp(t2, t0), sg, 0, 0);
-  if (mem && dt > 0 && (mem[0] || mem[1] || mem[2])) {
+  const known = mem && dt > 0 && (mem[0] || mem[1] || mem[2]);
+  if (known) {
     // Elbows turn only so fast.
     vnorm(vperp(qrot(t3, uq, mem[0], mem[1], mem[2]), t0), t2[0], t2[1], t2[2]);
     const d = clamp(t3[0] * t2[0] + t3[1] * t2[1] + t3[2] * t2[2], -1, 1), ang = Math.acos(d), max = 16 * dt;
@@ -285,10 +296,28 @@ function layArm(sk, pose, fk, i, p, e, q, curl, w, mem, dt, keepCurl) {
   // The forearm takes part of the roll.
   getG(bq, fk, S.arm.b);
   vnorm(vperp(qrot(th0, bq, S.thumb[0], S.thumb[1], S.thumb[2]), fa), 1, 0, 0);
-  qrot(th1, qmul(q1, qfromto(q1, hf[0], hf[1], hf[2], fa[0], fa[1], fa[2]), aq), S.thumb[0], S.thumb[1], S.thumb[2]);
-  vnorm(vperp(th1, fa), th0[0], th0[1], th0[2]);
-  const cr = (th0[1] * th1[2] - th0[2] * th1[1]) * fa[0] + (th0[2] * th1[0] - th0[0] * th1[2]) * fa[1] + (th0[0] * th1[1] - th0[1] * th1[0]) * fa[2];
-  const roll = clamp(Math.atan2(cr, th0[0] * th1[0] + th0[1] * th1[1] + th0[2] * th1[2]), -1.7, 1.7) * 0.55;
+  // A wrist rolls only so far and turns only so fast, so that two poses
+  // mixed half a turn apart never flip the hand.
+  let roll = rollOf(S), to = clamp(roll, -ROLL, ROLL);
+  if (known) {
+    const was = mem[3], on = was + wrap(roll - was), most = 22 * dt;
+    // Past the limit it waits there, until it is far enough round to come back.
+    if (Math.abs(to) >= ROLL && Math.abs(on) < 3.8) to = clamp(on, -ROLL, ROLL);
+    to = was + clamp(to - was, -most, most);
+  }
+  if (to !== roll) { qmul(aq, qaxis(q1, fa[0], fa[1], fa[2], to - roll), aq); roll = to; }
+  qrel(q2, bq, aq);
+  if (known) {
+    qcopy(q3, mem, 4);
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(q3[0] * q2[0] + q3[1] * q2[1] + q3[2] * q2[2] + q3[3] * q2[3]))), most = 26 * dt;
+    if (ang > most) {
+      qmix(q2, q3, q2, most / ang);
+      qmul(aq, bq, q2); qrot(hf, aq, S.fwd[0], S.fwd[1], S.fwd[2]);
+      roll = rollOf(S);
+    }
+  }
+  if (mem) { mem[3] = roll; qput(mem, 4, q2); }
+  roll = clamp(roll, -1.7, 1.7) * 0.55;
   setG(sk, pose, fk, S.arm.b, qmul(bq, qaxis(q1, fa[0], fa[1], fa[2], roll), bq));
   setG(sk, pose, fk, S.hand, aq);
   if (!keepCurl) qput(pose.q, S.fingers * 4, qaxis(q1, S.curl[0], S.curl[1], S.curl[2], curl));

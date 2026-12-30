@@ -111,13 +111,15 @@ export function layTrunk(sk, pose, fk, o) {
 
 // Turns the head toward a point in rig space. Returns nothing; `st` keeps
 // the smoothed { yaw, pitch } off the chest.
-export function lookAt(sk, fk, target, st, k, side, over = 2.3) {
+// `given`, when set, is the yaw off the chest already worked out; `most`
+// caps how far the yaw moves this frame.
+export function lookAt(sk, fk, target, st, k, side, over = 2.3, given = NaN, most = Infinity) {
   const c = chestYaw(fk), eye = at(fk, 6, sk.head.eye), d = sub(target, eye);
-  let yaw = wrap(Math.atan2(d[0], d[2]) - c);
+  let yaw = given === given ? given : wrap(Math.atan2(d[0], d[2]) - c);
   if (side && yaw * side < -over) yaw += side * 2 * Math.PI;
   yaw = clamp(yaw, -1.25, 1.25);
   const pitch = clamp(-Math.atan2(d[1], Math.max(0.25, Math.hypot(d[0], d[2]))), -0.6, 0.7);
-  st.yaw += (yaw - st.yaw) * k; st.pitch += (pitch - st.pitch) * k;
+  st.yaw += clamp((yaw - st.yaw) * k, -most, most); st.pitch += (pitch - st.pitch) * k;
 }
 export function layHead(sk, pose, fk, st, w) {
   if (w <= 1e-3) return;

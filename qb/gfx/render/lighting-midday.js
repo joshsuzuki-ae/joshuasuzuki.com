@@ -5,7 +5,8 @@
 //            brightest light rolls off, so white uniforms keep their
 //            folds and strong colors their hue. Upright sides facing the
 //            sun take a little more of it and the far side falls away,
-//            which keeps form under a high sun.
+//            which keeps form under a high sun. On the packed body the
+//            folds pass through that rolloff (lighting-kit.js).
 //   Turf     Grass reads a touch less electric, mown bands a touch
 //            quieter, and some sky reaches into players' shadows so they
 //            keep their texture. Where the shade under several bodies
@@ -15,6 +16,7 @@
 // shares of the look's own sunlight, so they follow a retuned sun.
 import { THREE } from "./shared.js";
 import { baseTag } from "./lighting-rig.js";
+import { KIT_LOOK, KIT_PARS, kitInputs, kitUniforms, kitFold } from "./lighting-kit.js";
 
 export const MIDDAY = {
   hold: 0.18,    // how much direct light the brightest kit gives up
@@ -29,6 +31,7 @@ export const MIDDAY = {
   cool: 0.25,    // coolness of grass in shade
   touch: 0.7,    // strength of the broad shade where bodies crowd together
   spec: 0.85,    // scale of sunlight glinting off cloth
+  ...KIT_LOOK,   // folds in cloth (lighting-kit.js)
 };
 
 const PARS = /* glsl */ `
@@ -57,33 +60,61 @@ vec3 gxMidShade(vec3 sun, float vis) {
 }
 `;
 
-const body = (side) => /* glsl */ `
+// `kit` (see kitInputs in lighting-kit.js) lets folds in cloth pass
+// through the rolloff.
+const body = (side, kit = null) => {
+  const folds = kit && kit.cloth;
+  return /* glsl */ `
 #ifdef STANDARD
 { vec3 mAlb = material.diffuseContribution;
   vec3 mDir = reflectedLight.directDiffuse, mAmb = reflectedLight.indirectDiffuse;
-  float mNl = dot(gwn, uSunDir);
+  float mNl = dot(gwn, uSunDir);${folds ? `${kitFold(kit)}
+  vec3 mN = normalize(mix(gwn, gwn0, kCloth * uGxKit.x));
+  float mTurn = dot(mN, uSunDir);` : ""}
   // A high sun piles onto shoulders and leaves upright sides dim, so
   // some of it moves from the one to the other. Bare arms take less.
-  float mUp = smoothstep(0.3, 0.85, gwn.z);
-  mDir *= 1.0 + uGxMidD.x * mix(smoothstep(0.0, 0.5, mNl) * ${side}, -0.6, mUp);
-  // Bright kit gives up some of the sun evenly, so its shading stays.
-  mDir *= 1.0 - uGxMidA.x * smoothstep(0.25, 0.7, gxMidPeak(mAlb));
+  float mUp = smoothstep(0.3, 0.85, ${folds ? "mN" : "gwn"}.z);
+  mDir *= 1.0 + uGxMidD.x * mix(smoothstep(0.0, 0.5, ${folds ? "mTurn" : "mNl"}) * ${side}, -0.6, mUp);
+  // Bright kit gives up some of the sun evenly, so its shading stays.${folds ? `
+  float kHold = uGxMidA.x * mix(1.0, uGxKit.w * (1.0 + 0.25 * kPale), kCloth);
+  mDir *= 1.0 - min(kHold, 1.0) * smoothstep(0.25, 0.7, gxMidPeak(kAlb));` : `
+  mDir *= 1.0 - uGxMidA.x * smoothstep(0.25, 0.7, gxMidPeak(mAlb));`}
   // The far side falls away.
-  mAmb *= 1.0 - uGxMidA.w * (1.0 - smoothstep(-0.6, 0.3, mNl));
-  float mV = gxMidPeak(mDir + mAmb) / uGxMidC.w, mK = uGxMidA.y;
+  mAmb *= 1.0 - uGxMidA.w * (1.0 - smoothstep(-0.6, 0.3, ${folds ? "mTurn" : "mNl"}));
+  float mV = gxMidPeak(mDir + mAmb) / uGxMidC.w, mK = uGxMidA.y;${folds ? `
+  // The rolloff follows the broad light, so folds keep their depth. On
+  // pale kit their bright side still rolls off, short of clipping.
+  float kKeep = uGxKit.x * (kFold > 1.0 ? 1.0 - kPale : 1.0);
+  float mB = max(mV / pow(kFold, kKeep), 1e-4), mS = 1.0;
+  if (mB > mK) {
+    float mX = (mB - mK) / uGxMidA.z;
+    mS = (mK + uGxMidA.z * mX / (1.0 + mX)) / mB;
+  }
+  mS *= pow(min(kFold, 1.0), mix(uGxKit.y, uGxKit.z, kPale) * smoothstep(0.2, 0.45, mB));
+  mDir *= mS; mAmb *= mS;` : `
   if (mV > mK) {
     float mX = (mV - mK) / uGxMidA.z;
     float mTo = mK + uGxMidA.z * mX / (1.0 + mX);
     float mS = mTo / mV;
     mDir *= mS; mAmb *= mS;
-  }
+  }`}
   reflectedLight.directDiffuse = mDir; reflectedLight.indirectDiffuse = mAmb;
   reflectedLight.directSpecular *= mix(1.0, uGxMidC.z, smoothstep(0.3, 0.55, material.roughness));
 }
 #endif
 `;
+};
 
 const KIT = body("1.0"), SKIN = body("0.3");
+const bodies = new Map();
+function bodyFor(o) {
+  if (/^skin/.test(baseTag(o.tag))) return SKIN;
+  const kit = kitInputs(o);
+  if (!kit.skin && !kit.cloth) return KIT;
+  const key = JSON.stringify(kit);
+  if (!bodies.has(key)) bodies.set(key, body(kit.skin ? `mix(1.0, 0.3, ${kit.skin})` : "1.0", kit));
+  return bodies.get(key);
+}
 
 // Each edit leaves the turf as it is where its anchor is missing.
 const swap = (src, from, to) => (typeof src === "string" && src.includes(from) ? src.replace(from, () => to) : src);
@@ -141,15 +172,16 @@ export function middayExt({ look, rig, sunCol }) {
       uGxMidB: { value: new THREE.Vector4(M.shade, M.stripe, M.calm, M.warm) },
       uGxMidC: { value: new THREE.Vector4(M.cool, M.touch, M.spec, full) },
       uGxMidD: { value: new THREE.Vector4(M.side, 0, 0, 0) },
+      ...kitUniforms(M, THREE.Vector4),
     },
-    pars: PARS,
+    pars: PARS + KIT_PARS,
     shade(o, m) {
       if (o.role === "field") {
         if (m && (o.tag === "g-flat" || o.tag === "sward")) ground.add(m);
         return turf(o);
       }
       // After the material's own light, which scales what reaches here.
-      if (isBody(o.role, o.tag)) return { ...o, light: `${o.light || ""}\n${/^skin/.test(baseTag(o.tag)) ? SKIN : KIT}` };
+      if (isBody(o.role, o.tag)) return { ...o, light: `${o.light || ""}\n${bodyFor(o)}` };
       return o;
     },
     edit(sh, tag, m) {

@@ -167,14 +167,27 @@ function cardCopy(v, o, c) {
 // A tip's huddle action takes the button's own name, as the lessons' does.
 export function namedAct(c, o) {
   const a = c && c.act;
+  if (a && a.input && o.phase === "line" && a.point === "primary" && o.labels && o.labels.wait) {
+    const act = snapAct(o, how(o), "line");
+    return { ...c, act };
+  }
   if (!a || o.phase !== "huddle" || a.text !== "Go to the line" || !a.input || !a.input.keys) return c;
   return { ...c, act: { ...a, text: (o.labels && o.labels.primary) || "To the line" } };
+}
+
+// How to snap, in one line, while the coach is talking.
+function briefSnap(v, o, c) {
+  const what = v.special === "run" ? "to hand off" : v.special === "option" ? "to snap the option" : "to snap";
+  if (!c.touch) return { input: keys("Space"), title: what };
+  const label = (o.labels && !o.labels.wait && o.labels.primary) || (o.count === 2 ? "Hut" : "Snap");
+  return { input: button(label), title: v.special === "run" ? "to hand off" : "to start" };
 }
 
 function soonCopy(o, c) {
   const l = o.labels || {};
   const title = o.over ? "Tutorial starts in your next game" : "Tutorial starts on your next snap";
-  if (o.sitHold || (l.bar && !l.primary)) return { tone: "info", icon: "info", title };
+  // No urging the next snap when the clock runs out before it.
+  if (o.sitHold || (o.sitEnds && !o.over) || (l.bar && !l.primary)) return { tone: "info", icon: "info", title };
   const next = nextLabel(o);
   const text = o.over ? `${next} finishes this one.` : `${c.touch ? "Tap" : "Press"} ${next} to begin.`;
   return { tone: "info", icon: "info", input: c.touch ? null : keys("Space"), title, text, point: "next" };
@@ -192,7 +205,7 @@ export function copyFor(v, o) {
   }
   if (v.mode === "note") {
     if (v.brief) {
-      const l = liveCopy(v, o, c);
+      const l = v.cue === "snap" ? briefSnap(v, o, c) : liveCopy(v, o, c);
       return l && { ...base, ...l, tone: "info", point: null, brief: true };
     }
     if (v.id === "done") return { ...base, tone: "ok", icon: "check", title: "You're ready", text: "Replay the tutorial anytime from the menu." };
@@ -209,5 +222,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }

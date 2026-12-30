@@ -325,7 +325,12 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
     trackLook(o);
     if (hushed) {
       // While the coach is still talking, the control alone in one line.
-      if (o.stage !== "call" || o.busy || !cur.lesson) return null;
+      if ((o.stage !== "call" && !o.replayed) || o.busy) return null;
+      if (!cur.lesson) {
+        const special = cur.kind && cur.kind !== "pass";
+        if (!special && !cur.firstSnap) return null;
+        return { id: "snap", mode: "note", cue: cur.kind === "rpo" ? "quick" : "snap", special: special ? cur.kind : "", brief: true };
+      }
       const cue = cur.kind === "rpo" ? "quick" : cur.lesson === "lob" ? "either" : cur.lesson;
       return { id: cur.lesson, mode: "note", cue, brief: true };
     }
@@ -491,7 +496,8 @@ export function createSteps({ progress = blankProgress(), enabled = true, return
       return null;
     }
     // On a phone on its side a call read at the line and a card share one strip.
-    if (o.phase === "line" && o.captionUp && (o.stage === "call" || cur.hushedFor > 0) && cur.hushedFor < TUNING.caption) {
+    if (!o.captionUp) cur.hushedFor = 0;
+    if (o.phase === "line" && o.captionUp && (o.stage === "call" || o.replayed || cur.hushedFor > 0) && cur.hushedFor < TUNING.caption) {
       cur.hushedFor += dt;
       hushed = true;
     }
