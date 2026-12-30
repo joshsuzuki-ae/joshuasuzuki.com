@@ -7,6 +7,8 @@ import * as v from "../qb/fp/js/view.js";
 import * as M from "../qb/fp/js/hud/tags-model.js";
 import { createTurn, stepTurn } from "../qb/fp/js/camera/head-turn.js";
 import { createModel } from "../qb/fp/js/camera/head-turn-model.js";
+import { createShake, stepShake } from "../qb/fp/js/camera/shake.js";
+import { stepTurnedShake, drawnShake } from "../qb/fp/js/camera/head-turn-shake.js";
 import { createStill } from "../qb/fp/js/camera/shake-still.js";
 import { createTurnTags, createPhase, stepPhase, cueSide, foresee, TURN_TAGS } from "../qb/fp/js/camera/head-turn-tags.js";
 import { tagAt, bodyOf } from "../qb/fp/js/camera/head-turn-input.js";
@@ -163,7 +165,7 @@ function run(s, rigs, secs, each = () => {}) {
 
 // `look` starts the snap with his eyes turned toward a receiver.
 const pair = (at, o = {}, look = 0) => {
-  const s = snap(...at), A = rig(s, { make: outAndBack(), ...o }), B = rig(s, o);
+  const s = snap(...at), A = rig(s, { make: outAndBack(), ...o }), B = rig(s, { ...o, make: null });
   if (look) for (const R of [A, B]) { R.app.look.yaw = look; R.c.view.yaw = Math.PI / 2 + look; }
   return { s, A, B };
 };
@@ -207,14 +209,15 @@ test("the unseen board keeps the shake and leaves out the turn", () => {
   assert.ok(shook > 0, "shake is in it");
 });
 
-for (const [name, make] of [["out and back", outAndBack(165, 1)], ["the other way", outAndBack(175, -1)], ["all the way round", spin(1)]]) {
+for (const [name, make, more] of [["out and back", outAndBack(165, 1)], ["the other way", outAndBack(175, -1)], ["all the way round", spin(1)], ["with shake on", outAndBack(165, 1), { shake: "full" }]]) {
   test(`${name}: marks match through the turn and the board is handed back whole`, () => {
     for (const o of [{}, { w: 390, h: 844, touch: true }]) {
-      const { s, A, B } = pair(BOOT, { make, ...o });
+      const { s, A, B } = pair(BOOT, { make, ...more, ...o });
       const own = A.tags.board;
       let frames = 0, last = null;
       run(s, [A, B], 2.4, (i) => {
         same(A, B, `frame ${i}`);
+        if (more) assert.deepEqual(v.cameraOf(A.c.view, 0, {}, 16 / 9, "unturned"), v.cameraOf(B.c.view, 0, {}, 16 / 9), `shake ${i}`);
         if (i === 0) assert.ok(A.turn.on && A.tags.board !== own, "from the first live frame");
         if (A.turn.on) {
           frames++;
@@ -227,6 +230,32 @@ for (const [name, make] of [["out and back", outAndBack(165, 1)], ["the other wa
     }
   });
 }
+
+test("the drawn shake feels the turned head and comes home to the plain one", () => {
+  const s = snap(...BOOT);
+  const c = camera("helmet", { shake: "full" });
+  const f = { body: createShake(), turn: { live: true, play: {}, off: 0 } };
+  const plain = createShake();
+  for (const b of [f.body, plain]) stepShake(b, c.view, s, c.ctx, DT, true);
+  let most = 0, last = 0;
+  for (let i = 0; i < 80; i++) {
+    step(s);
+    v.updateView(c.view, s, see(c.ctx, s), DT);
+    f.turn.off = 2.5 * Math.sin((Math.PI * i) / 79);
+    stepTurnedShake(f, c.view, s, c.ctx, DT, false);
+    stepShake(plain, c.view, s, c.ctx, DT, false);
+    assert.deepEqual(f.body.out, plain.out);
+    const d = drawnShake(f).out;
+    const gap = Math.abs(d.pitch - plain.out.pitch) + Math.abs(d.roll - plain.out.roll) + Math.abs(d.yaw - plain.out.yaw);
+    most = Math.max(most, gap);
+    last = gap;
+  }
+  assert.ok(most > 1e-4, `the drawn shake differs by ${most}`);
+  assert.equal(last, 0);
+  f.twin.k = 1;
+  f.turn.live = false;
+  assert.equal(drawnShake(f), f.body);
+});
 
 test("keys and Tab pick the same man", () => {
   const { s, A, B } = pair(DEEP, { source: "keys" });
