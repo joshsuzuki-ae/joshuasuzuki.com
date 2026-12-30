@@ -230,25 +230,28 @@ test("walkers have clear stretches off the field and inside the wall", () => {
   for (const [los, clubs] of plans) {
     const plan = layout.layout({ los, togo: 6, down: 2, ballX: 26 }, shared.dice(41), clubs);
     const roles = plan.lanes.map((l) => l.role);
-    for (const r of ["coach", "pace", "drift", "camera"]) assert.ok(roles.includes(r), r);
+    for (const r of ["coach", "pace", "drift", "camera", "cart"]) assert.ok(roles.includes(r), r);
     assert.ok(plan.people.filter((p) => p.look.kind === "coach").length >= 10, `coaches at ${los}`);
     for (const l of plan.lanes) {
+      assert.ok(l.len > 5, `a ${l.role}'s way is cut to ${l.len} at ${los}`);
       for (let u = 0; u <= l.len; u += 0.5) {
         const x = l.x + l.dx * u, y = l.y + l.dy * u;
         assert.ok(x < -2 || x > shared.FIELD_WIDTH + 3 || y > 113 || y < -13, `${l.role} near the field at ${x},${y}`);
         assert.ok(insideWall(x, y), `${l.role} outside the wall at ${x},${y}`);
-        for (const o of plan.lanes) if (o !== l) assert.ok(offLane(o, x, y) > 1, `${l.role} crosses ${o.role}`);
+        for (const o of plan.lanes) if (o !== l) assert.ok(offLane(o, x, y) > (l.wide || o.wide ? 3 : 1.4), `${l.role} crosses ${o.role}`);
       }
       for (const p of plan.people) {
         if (p.lane === l || p.z || p.post !== undefined) continue;
-        assert.ok(offLane(l, p.x, p.y) > 0.9, `${p.fig} stands in a ${l.role}'s way at ${los}`);
+        // Seated players' feet reach well out in front of them.
+        const room = (l.wide || 1.35) + (/sit/.test(p.fig) ? 0.5 : 0);
+        assert.ok(offLane(l, p.x, p.y) > room, `${p.fig} stands in a ${l.role}'s way at ${los}`);
       }
       for (const p of plan.props) {
-        if (p.z || p.post !== undefined || p.big || offLane(l, p.x, p.y) > 5) continue;
+        if (p.z || p.track || p.post !== undefined || p.big || offLane(l, p.x, p.y) > 5) continue;
         const b = loaded.props[p.name].box, c = Math.cos(p.yaw), n = Math.sin(p.yaw);
         for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
           const fx = b[0] + ((b[3] - b[0]) * i) / 6, fy = b[1] + ((b[4] - b[1]) * j) / 6;
-          assert.ok(offLane(l, p.x + c * fx - n * fy, p.y + n * fx + c * fy) > 0.55, `${p.name} in a ${l.role}'s way`);
+          assert.ok(offLane(l, p.x + c * fx - n * fy, p.y + n * fx + c * fy) > (l.wide ? 1.3 : 0.75), `${p.name} in a ${l.role}'s way`);
         }
       }
     }
@@ -491,9 +494,14 @@ test("people walk, follow the ball and take sides", async () => {
   // On to the next snap part way through the replay.
   const coach = roamers.find((it) => it.lane.role === "coach"), c0 = coach.y, to = Math.round(c0 - 10);
   Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: to, ball: [26, to - 4, 1], t: 0, length: 0 });
-  const t0 = performance.now();
-  s.setSnap({ los: to, togo: 10, down: 1, ballX: 26 });
-  assert.ok(performance.now() - t0 < 50);
+  // The best of several, so one busy moment on the machine is forgiven.
+  let best = Infinity;
+  for (let i = 0; i < 5 && best >= 50; i++) {
+    const t0 = performance.now();
+    s.setSnap({ los: to, togo: 10, down: 1, ballX: 26 });
+    best = Math.min(best, performance.now() - t0);
+  }
+  assert.ok(best < 50, `setSnap took ${best} ms`);
   const obs = s.obstacles();
   for (let y = to; y <= c0; y += 1) assert.ok(obs.some((o) => Math.hypot(o.x - coach.x, o.y - y) < o.r + 1), "the coach's way is left open");
   F.tick();
@@ -507,6 +515,45 @@ test("people walk, follow the ball and take sides", async () => {
   // A lens right beside a walker looks past them.
   s.update(L.now + 0.1, camera([coach.x + 1, coach.y, 1.7], [coach.x, coach.y, 1]));
   assert.equal(coach.level, -1);
+  s.dispose();
+});
+
+test("camera carts roll with the play and repeat it in replays", async () => {
+  const w = await build(), { s } = w;
+  s.setSnap({ los: 60, togo: 10, down: 1, ballX: 26 });
+  const cam = camera([26, 50, 30], [10, 85, 0], 100);
+  const F = feed((L) => { s.watch(L); s.update(L.now, cam); }, cam, true), L = F.L;
+  assert.equal(s.carts.length, 2);
+  const k = s.carts[0], P = s.group.getObjectByName("sideline props").geometry.attributes.position.array;
+  const under = s.group.getObjectByName("sideline contact").geometry.attributes.position.array;
+  const vy = () => P[k.it.first * 3 + 1] - k.it.y, qy = () => under[k.it.quad * 3 + 1] - k.it.y;
+  F.run(1);
+  const y0 = k.it.y, v0 = vy(), q0 = qy(), seen = [];
+  let last = y0;
+  for (let i = 0; i < 210; i++) {
+    F.show(i / 30); F.tick();
+    assert.ok(Math.abs(k.it.y - last) < 0.3, "the cart jumps");
+    last = seen[i] = k.it.y;
+  }
+  assert.ok(k.it.y > y0 + 5, `the cart moved ${k.it.y - y0}`);
+  assert.ok(k.it.y <= k.c.y + k.c.len);
+  assert.ok(Math.abs(vy() - v0) < 1e-3 && Math.abs(qy() - q0) < 1e-3, "the cart's mesh or shade stayed behind");
+  assert.ok(Math.abs(bones(w)[k.rider.bone + rig.B.plant * 12 + 7] - (k.it.y + k.off)) < 1e-3, "the operator stayed behind");
+  assert.ok(Math.abs(k.caster.y - k.it.y) < 1e-6 && k.caster.n > 5);
+  F.show(7); L.won = TD; F.run(1);
+  Object.assign(L, { won: null, replay: true, cut: true, length: 7 });
+  for (const i of [150, 90, 180, 120]) {
+    L.cut = true; F.show(i / 30); F.tick();
+    assert.ok(Math.abs(k.it.y - seen[i]) < 0.01, `scrubbed to ${i}: ${k.it.y} for ${seen[i]}`);
+  }
+  L.paused = true; F.run(0.5);
+  assert.ok(Math.abs(k.it.y - seen[120]) < 0.01);
+  Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: 30, ball: [26, 26, 1], t: 0, length: 0 });
+  s.setSnap({ los: 30, togo: 10, down: 1, ballX: 26 });
+  const obs = s.obstacles();
+  F.tick();
+  assert.ok(k.it.y < y0);
+  for (let d = 0; d < 10; d++) assert.ok(obs.some((o) => Math.hypot(o.x - k.it.x, o.y - k.it.y - d) < o.r), "the cart's way is left open");
   s.dispose();
 });
 
