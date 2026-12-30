@@ -608,6 +608,12 @@ export function createHelmetHold() {
       r.c = rel;
       r.o = end;
     }
+    // In an upright picture the hand leans partway onto the line of its
+    // forearm, so the wrist bends no further than a wrist does.
+    if (F.tall > 0 && up > 0) {
+      const along = unit(mix(r.R.along, mul(unit(TALL_THROWN), -1), 0.4 * up * F.tall));
+      r.R = { ...r.R, along, face: square(along, r.R.face) };
+    }
     return r;
   }
 

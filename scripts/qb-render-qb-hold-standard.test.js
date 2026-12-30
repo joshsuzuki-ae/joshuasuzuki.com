@@ -424,6 +424,7 @@ test("on an upright phone the forearms keep a natural length and end out of view
         assert.ok(e[1] <= 0 || !inView([e[0] / e[1] / (half * aspect), e[2] / e[1] / half]), `${k} ${r.t.toFixed(2)} shows an elbow`);
       }
     }
+    for (const r of P.rows) if (r.tag === "throw") assert.ok(bendOf(r.arms[1]) < 55, `${k} ${r.t.toFixed(2)} throwing wrist ${bendOf(r.arms[1]).toFixed(0)}`);
   }
 });
 
