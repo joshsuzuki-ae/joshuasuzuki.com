@@ -233,6 +233,8 @@ export function createBall(material) {
           } else if (hold) {
             // It comes into his hands at the size and angle they take it.
             size = LENGTH * scale + (hold.size - LENGTH * scale) * ease((sn.k - 0.5) / 0.5);
+            const round = hold.turn && hold.turn.snap(at, hold.at, sn.k);
+            if (round) { at = round.at; pose = round.pose(pose); }
             const settle = ease((sn.k - 0.6) / 0.4);
             if (settle > 0) {
               pose = blendPose(pose, hold.pose, settle);
@@ -346,6 +348,7 @@ export function createBall(material) {
           const gripAt = shot.hold && hold ? hold.at : hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
           if (shot.hold && hold && hold.rel && !shot.path && since >= lag) {
             shot.path = drawnPath(shot.arc, { lag, offset: sub(hold.rel, shot.arc.at(0)), over: (b.T - lag) * 0.6 });
+            if (hold.turn) shot.path = hold.turn.path(shot.path, lag, hold.rel);
           } else if (shot.seen && !shot.path && since >= lag) {
             if (lag > 0) {
               // Let go where the hand was at the instant of release.

@@ -22,6 +22,7 @@ import { scrambling, freeRunner, freeSince } from "./free-animation.js";
 import { snapDuration, SNAP_TIME } from "./ball.js";
 import { basePose } from "./rig.js";
 import { weight, createGait, stepGait } from "./helmet-gait.js";
+import { createOffer, keepOffer, stepOffer, acrossStill, offerOver, shouldersWith, ballTurn, windPace, swingFrom, farOff } from "./helmet-turn.js";
 
 const RAD = Math.PI / 180;
 const REST = 0.07;
@@ -339,7 +340,7 @@ function carryAt(s, t, T, under, mv) {
   p = turned(p, [0, 0, 1], -0.3 * side - 0.1 * dropping);
   p = turned(p, [0, 1, 0], 0.04 * sway * beat);
   if (d.fake && !d.mesh) {
-    const end = fakeEnd(d, T);
+    const end = fakeEnd(d, T), bare = p;
     const k = span(t, T + 0.05, T + 0.32) * (1 - span(t, end - 0.05, end + 0.25));
     if (k > 0) {
       // Out toward the side the back comes from, or the side he opens to.
@@ -353,6 +354,7 @@ function carryAt(s, t, T, under, mv) {
     // And back in to the belly before it comes up.
     const back = span(t, end, end + 0.15) * (1 - span(t, end + 0.15, end + 0.35));
     if (back > 0) p = shifted(p, 0, -0.04 * back, -0.03 * back);
+    if (mv.offer) p = offerOver(mv.offer, bare, p, POSES.fake, mixPose, shifted);
   }
   if (d.mesh) return p;
   if (under) {
@@ -361,7 +363,8 @@ function carryAt(s, t, T, under, mv) {
     return mixPose(POSES.seat, p, span(held, HOLD.seat, rise));
   }
   if (held < HOLD.give) return mixPose(POSES.catch, POSES.give, 1 - (1 - clamp(held / HOLD.give)) ** 2);
-  return mixPose(POSES.give, p, span(held, HOLD.give, HOLD.found));
+  const found = mv.offer ? lerp(HOLD.found, 0.34, smooth(mv.offer.own)) : HOLD.found;
+  return mixPose(POSES.give, p, span(held, HOLD.give, found));
 }
 
 // The share of the windup at which the hands part.
@@ -402,8 +405,8 @@ function reachArm(sh, wrist, la, lb, hint) {
 
 // ------------------------------------------------------------ the holder
 
-const still = () => ({ of: null, t: -1, wind: 0, lob: 0, w: 0, side: 0, gait: 0, step: 0, gain: 1, ran: null, from: null, shot: null, last: null, was: "", lowering: false });
-const moved = (M) => ({ side: M.side, gait: M.gait, step: M.step, gain: M.gain });
+const still = () => ({ of: null, t: -1, wind: 0, lob: 0, w: 0, side: 0, gait: 0, step: 0, gain: 1, ran: null, from: null, shot: null, last: null, was: "", lowering: false, offer: null });
+const moved = (M) => ({ side: M.side, gait: M.gait, step: M.step, gain: M.gain, offer: M.offer && keepOffer(M.offer) });
 // Whether the whistle ended his run with the ball still in his hands.
 function keptAtWhistle(s) {
   const r = s.result;
@@ -454,7 +457,13 @@ export function createHelmetHold() {
     // How fast and which way he moves, across the view, and his steps.
     const v0 = lens.view(null);
     const vx = s.qb.vx || 0, vy = s.qb.vy || 0, speed = Math.hypot(vx, vy);
-    const side = vx * v0.r[0] + vy * v0.r[1];
+    // Turning his head through a fake (helmet-turn.js).
+    if (!M.offer && lens.headTurn && !tape && s.drop && s.drop.fake && !s.drop.mesh && s.phase === "live") {
+      const T = snapDuration(s);
+      M.offer = createOffer(s, lens.headTurn, T, T <= SNAP_TIME.center, t > T + 0.05, t);
+    }
+    if (M.offer) stepOffer(M.offer, s, lens.headTurn, v0, t, step, lead, { thrown: !ph || ph.kind === "throw", winding: !!ph && !ph.flying && (ph.kind === "windup" || !!lens.windup || M.wind > 0), running: !!ph && ph.kind === "run", left: leftAt(s, t) !== null });
+    const side = M.offer ? acrossStill(M.offer, v0, vx, vy) : vx * v0.r[0] + vy * v0.r[1];
     const ahead = vx * v0.f[0] + vy * v0.f[1];
     M.side = fresh || tape ? side : M.side + (side - M.side) * (1 - Math.exp(-step * 9));
     if (tape) {
@@ -472,8 +481,8 @@ export function createHelmetHold() {
       const q = ph.kind === "windup";
       const pressing = !q && !tape && !!lens.windup && !ph.flying && ph.kind !== "run" && !isShovel(s, lens.windup.id);
       if (tape) M.wind = q ? clamp(ph.since / HOLD.wind) : 0;
-      else if (q || pressing) M.wind = Math.max(clamp(M.wind + step / HOLD.wind), q && fresh ? clamp(ph.since / HOLD.wind) : 0);
-      else M.wind = clamp(M.wind - step / HOLD.unwind);
+      else if (q || pressing) M.wind = Math.max(clamp(M.wind + (M.offer ? windPace(M.offer, M.wind) : 1) * step / HOLD.wind), q && fresh ? clamp(ph.since / HOLD.wind) : 0);
+      else M.wind = clamp(M.wind - ((M.offer ? windPace(M.offer, M.wind) : 1) * step) / HOLD.unwind);
       // (A replay knows the kind of throw only from the throw itself.)
       const type = q ? s.throwQueue.throwType ?? (s.tape && s.throwInfo ? s.throwInfo.type : null) : null;
       const lob = type === "lob" || (pressing && lens.windup.lob) ? 1 : 0;
@@ -569,17 +578,22 @@ export function createHelmetHold() {
       const pump = free(place(F, [-0.4 + 0.06 * sw, -1.05 + 0.32 * sw, 0.44 + 0.06 * sw], [-0.22 + 0.03 * sw, -0.98 + 0.18 * sw, 0.46 + 0.05 * sw]),
         [0.35, 0.8, 0.45 + 0.3 * sw], [0.9, -0.3, -0.2], [-0.4, -0.6, -1], 0.4, 0.6, 0.4);
       r.L = mixHand(r.L, pump, k);
+      if (M.offer) r.with = shouldersWith(M.offer, r.c, place(F, POSES.carry.at, POSES.carry.tall), 1 - k);
       return r;
     }
-    return wound(p, M.wind, M.lob);
+    const r = wound(p, M.wind, M.lob);
+    if (M.offer) r.with = shouldersWith(M.offer, r.c, place(F, POSES.carry.at, POSES.carry.tall), 1 - span(M.wind, 0, PART));
+    return r;
   }
 
   function throwAt(F, H, L, T, under, wound, guideFree) {
     const { s, ph } = now;
     const b = s.ball;
     const type = RELEASE[b.type] ? b.type : "bullet";
-    const p0 = carryAt(s, b.releaseT, T, under, M.from.mv);
-    const w0 = M.from.wind;
+    const O = M.from.mv.offer, w0 = M.from.wind;
+    const far = O && !M.from.tuck && w0 < PART ? farOff(O) * (1 - w0 / PART) : 0;
+    const q0 = carryAt(s, b.releaseT, T, under, M.from.mv);
+    const p0 = far > 0 ? swingFrom(q0, POSES.carry, far) : q0;
     const vel = launch(b);
     const fly = dirIn(F, spiralNose(SPIRALS[type] || SPIRALS.bullet, vel, 0, b.T - ph.lag));
     const rel = place(F, RELEASE[type][0], RELEASE[type][1]);
@@ -624,7 +638,16 @@ export function createHelmetHold() {
       up *= e;
     }
     r.up = up;
-    const from = w0 > PART ? start.L : mixHand(start.L, guideFree(), span(k, 0, 0.6));
+    let left = null, was = null;
+    if (far > 0 && k < 1) {
+      was = wound(q0, w0, M.lob);
+      const c = mix(add(r.c, mul(sub(was.c, start.c), 1 - k)), mix(was.c, rel, k), far);
+      r.R = { ...r.R, at: add(r.R.at, sub(c, r.c)) };
+      r.c = c;
+      left = sub(was.c, start.c);
+    }
+    if (O) r.with = shouldersWith(O, far > 0 ? add(start.c, left || [0, 0, 0]) : start.c, place(F, POSES.carry.at, POSES.carry.tall), (1 - span(w0, 0, PART)) * (1 - span(k, 0, far > 0 ? 1 : Math.max(pre, 0.5))) * (A ? 0 : 1));
+    const from = w0 > PART ? start.L : was ? mixHand(was.L, guideFree(), clamp(k / 0.9)) : mixHand(start.L, guideFree(), span(k, 0, 0.6));
     r.L = mixHand(from, tuckL, span(ph.since, ph.lag * 0.5, ph.lag + 0.16));
     if (A) r.L = mixHand(A.L, r.L, span(ph.since, 0, ph.lag + 0.16));
     r.rel = rel;
@@ -675,7 +698,8 @@ export function createHelmetHold() {
       const wrist = alongBy(h.at, h.along, -H.wrist);
       const up = i ? r.up || 0 : 0;
       const home = F.tall > 0 ? mix(SHOULDERS[i], TALL_SHOULDERS[i], F.tall) : SHOULDERS[i];
-      const root = mul(up ? mix(home, THROWN, up * (1 - 0.6 * F.tall)) : home, z);
+      let root = mul(up ? mix(home, THROWN, up * (1 - 0.6 * F.tall)) : home, z);
+      if (r.with) root = alongBy(root, r.with, 1 - F.tall);
       // The elbow swings part of the way behind the hand, so the wrist
       // bends no further than a wrist does.
       const down = F.tall > 0 ? mix(unit(h.elbow), [i ? 0 : -0.2, -0.2, -1], 0.5 * F.tall) : unit(h.elbow);
@@ -727,6 +751,7 @@ export function createHelmetHold() {
     hold.scale = g;
     hold.ball = { at: put(r.c), pose: o, size: L, w: now.w, kind: ph ? ph.kind : hold.tag, lower: hold.lower,
       rel: r.rel ? out(F, r.rel) : null, end: r.end ? { nose: dirOut(F, r.end.nose), lace: dirOut(F, r.end.lace) } : null };
+    if (M.offer) hold.ball.turn = ballTurn(M.offer, F.at);
     return hold;
   }
 
