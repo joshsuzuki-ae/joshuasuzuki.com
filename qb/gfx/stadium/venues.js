@@ -12,7 +12,7 @@ import * as cauldron from "./venue-cauldron.js";
 
 export const VENUES = { mast, halo, span, open, heritage, cauldron };
 // Where a kind's teams play while its own venue is still a stand-in.
-const STAND_IN = { halo: "mast", span: "cauldron", open: "mast", heritage: "cauldron" };
+const STAND_IN = { halo: "mast", open: "mast", heritage: "cauldron" };
 const built = (kind) => (STAND_IN[kind] && VENUES[kind].build === mast.build ? STAND_IN[kind] : kind);
 
 const HOMES = {
@@ -50,7 +50,7 @@ export function venueOf(theme) {
   const scenery = SCENERY[key] || VENUES[kind].sceneryKind || "city", water = WATER.has(key);
   // Everything the geometry depends on.
   const look = VENUES[kind].vary ? i % VENUES[kind].vary : 0;
-  return { kind, key, seed: 1 + (h % 997), style: h % 4, name: NAMES[own][i % 4], scenery, water, variant: look, shape: `${kind}|${scenery}|${water ? 1 : 0}|${look}` };
+  return { kind, key, seed: 1 + (h % 997), style: h % 4, name: NAMES[kind][i % 4], scenery, water, variant: look, shape: `${kind}|${scenery}|${water ? 1 : 0}|${look}` };
 }
 
 // A venue's `build` may be a generator that yields between its parts.

@@ -234,7 +234,7 @@ const fakeRenderer = () => ({
 
 test("createStadium keeps its interface and repaints only the board", async () => {
   const theme = themeOf("KC"), snap = { los: 40, togo: 10, down: 1, ballX: 26 };
-  await build.prepareStadium(theme);
+  await link.prepareStadium(theme, {}, 4);
   const G = build.stadiumGeometry(theme);
   assert.equal(build.stadiumGeometry(themeOf("KC", { kickoff: "night" })).shell, G.shell, "geometry is kept across weather");
   assert.ok(G.seats.every((s) => s.sky > 0 && s.sky <= 1));
