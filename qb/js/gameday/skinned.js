@@ -1776,8 +1776,8 @@ export function createSkinned(opts) {
       const hideBody = !!(it.headless && (it.hideBody || it.pose.kind === "down"));
       // His own arms, seen from his helmet, are always the whole body's:
       // the far copy's few long faces tear this close to the eye.
-      const own = !!it.hold && !!it.headless && !hideBody;
-      let near = (!!it.near || own) && !hideBody;
+      const own = !!it.hold && !!it.headless && (!hideBody || !!it.hold.lower);
+      let near = (!!it.near || own) && (!hideBody || own);
       if (near && !(pl.near && pl.near.dressed === pl.dressed)) {
         if (own || builds-- > 0) {
           if (!pl.near) nearBody(pl);
@@ -1798,18 +1798,20 @@ export function createSkinned(opts) {
       grip[1] = has;
       up.fromArray(J.headUp);
       fw.fromArray(J.headFwd);
-      pose(pl.bones, J, k, near, !!it.headless, it.hold && it.headless && !hideBody ? it.hold : null);
+      pose(pl.bones, J, k, near, !!it.headless, own ? it.hold : null);
       if (it.standIn) show.shade[pl.n] = 0;
       const tucked = holding && near;
       if (tucked) show.number[pl.n] = 0;
       if (near) {
         pl.near.mesh.visible = true;
-        const faces = tucked && it.spare && holding.w >= 1 ? armFaces() : base.index;
+        const faces = tucked && (it.spare || hideBody) && holding.w >= 1 ? armFaces() : base.index;
         if (pl.near.mesh.geometry.index !== faces) pl.near.mesh.geometry.setIndex(faces);
         pl.near.mesh.skeleton.boneMatrices.set(pl.bones);
         if (tucked) tuckTrunk(pl.near.mesh.skeleton.boneMatrices, k);
         pl.near.mesh.skeleton.boneTexture.needsUpdate = true;
       }
+      // (His hidden body, and its shadow, stay as they are.)
+      if (hideBody && holding) pose(pl.bones, J, k, false, true);
 
       // Helmet, on his own head. The player the camera sits in has neither:
       // a stand-in throws his helmet's shadow.

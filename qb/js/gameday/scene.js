@@ -1389,6 +1389,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       mine = list.find((it) => it.p.id === frame.eyes) || null;
       if (!mine && hide && hide.has(frame.eyes) && skinned) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
       if (mine && !mine.hideBody) hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut, standIn: !!standIn });
+      // (At the whistle his arms alone stay a moment, lowering the ball.)
+      else if (mine && play.phase === "dead" && !ctx.replay && drawnAs !== "drawn") hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut: ctx.snap });
       else helmetHold.begin(ctx, null, "");
       if (standIn && hold) list.push(standIn);
       else standIn = null;

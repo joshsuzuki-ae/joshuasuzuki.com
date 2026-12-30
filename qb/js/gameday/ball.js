@@ -439,7 +439,7 @@ export function createBall(material) {
         }
       }
       const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
-      const hide = !at || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
+      const hide = !at || (deadInEyes && !(hold && hold.lower)) || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) {
         last.on = false;
@@ -455,6 +455,9 @@ export function createBall(material) {
           const from = { at: entry.from || last.at, pose: last.pose, size: last.size };
           glide.start(now, from, shown, { over: entry.over, rate: last.rate, place: !!entry.place });
         }
+      } else if (!fresh && key.startsWith("hold:") && inEyes !== last.inEyes && hold && hold.w >= 1) {
+        // (Cut back into his eyes, it is in his grip at once.)
+        glide.cancel();
       } else if (!fresh && key.startsWith("hold:") && inEyes !== last.inEyes && angleBetween(pose.nose, endToward(last.pose, pose.nose).nose) > 0.2) {
         // (Cut into or out of his eyes.)
         glide.start(now, last, shown, { over: TURN, place: false });
