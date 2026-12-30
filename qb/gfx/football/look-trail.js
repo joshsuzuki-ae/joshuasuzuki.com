@@ -28,7 +28,9 @@ varying vec2 vUv;
 varying vec3 vAcross;
 varying vec3 vW;
 void main() {
-  float u = vUv.x, c = vUv.y * 2.0 - 1.0;
+  // Multisampling can read past the ribbon's ends, and pow() of a negative
+  // number blooms into a white speck on some GPUs.
+  float u = clamp(vUv.x, 0.0, 1.0), c = clamp(vUv.y * 2.0 - 1.0, -1.0, 1.0);
   // Treat the ribbon as the round body swept along its path.
   vec3 V = normalize(cameraPosition - vW);
   vec3 A = normalize(vAcross);

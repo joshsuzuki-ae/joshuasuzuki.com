@@ -158,6 +158,7 @@ test("weather and newer lighting reach the material", async () => {
   assert.ok(!hand.made[0].o.fPars.includes("#define FB_RIG"), "hand-lit looks keep the older shading");
   assert.ok(v2.made[0].o.uniforms.uFbLevel.value.toArray().every((v) => v > 0 && Number.isFinite(v)));
   assert.ok(L.group.getObjectByName("football-trail").material.fragmentShader.includes("gxVision("));
+  assert.ok(L.group.getObjectByName("football-trail").material.fragmentShader.includes("clamp(vUv.x, 0.0, 1.0)"), "no pow() of a negative at the trail's end");
   L.dispose();
 });
 
