@@ -9,6 +9,7 @@ import { STYLES, choose } from "./styles.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { arrival } from "./flight.js";
 import { BENDS, paceX, paceY } from "./drawn.js";
+import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
 
 const TUCK = 0.24; // seconds from both hands into the carry
@@ -42,7 +43,7 @@ export function createCatcher(m, def) {
     arms: [new Float32Array(24), new Float32Array(24)], bend: { b: [null, null], dt: 0 },
     under: null, aimY: 0, aimX: 0, aimZ: 0, aimP: 0, aimR: 0, aimT: 0, aimH: 0, posed: false, looked: false, relSet: false, relYaw: 0, rebuilt: false,
     two0: 1, hands0: 1, lat: 0, slip: [0, 0, 0], ix: 0, iy: 0, px: 0, py: 0, mx: 0, mz: 0, mset: false, hit: 0, w: 0,
-    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1,
+    way: 0, off: NaN, at: null, spread: 0, shed: false, chases: false, draw: [0, 0, 0], watch: 0, round: 0, face0: 0, home: 0, rise: 0, dodge: [0, 0, 0], pull: 0, quick: 0, keepS: STYLES.high, dice: (m.seed * 0.6180339) % 1, apart: createApart(),
   };
 }
 
@@ -51,6 +52,7 @@ export function resetCatcher(C) {
   C.eyes = C.body = C.hands = C.reach = C.lock = C.w = C.hop = C.hit = 0; C.live = 1; C.stays = false; C.shed = false; C.watch = C.round = C.home = C.rise = 0; C.draw[0] = C.draw[1] = C.draw[2] = 0;
   C.look.yaw = C.look.pitch = 0; C.fresh = true; C.set = false; C.predAt = -1; C.one = -1; C.two = 1; C.other = "";
   C.bend.b[0] = C.bend.b[1] = null;
+  resetApart(C.apart);
   C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
 }
@@ -193,7 +195,7 @@ export function stepCatcher(C, m, F, f, dt, cut) {
     if (f.air && !(C.lane && f.now > C.meetT + 0.06)) going(C, m, F, f, dt, cut);
     else ended(C, m, F, f, dt);
   } else if (C.mode) after(C, m, F, f, dt);
-  if (C.mode) apply(C, m);
+  if (C.mode) { stepApart(C, m, F, f, dt, cut); apply(C, m); }
 }
 
 function going(C, m, F, f, dt, cut) {
@@ -287,7 +289,9 @@ function going(C, m, F, f, dt, cut) {
   }
   const n = Math.hypot(gx, gy);
   if (n > cap) { gx *= cap / n; gy *= cap / n; }
+  C.apart.gx = gx; C.apart.gy = gy;
   const placeW = lerp(1 - smooth(lead(C, 0.1), lead(C, C.def ? 0.7 : 1.0), left), 1, quick);
+  C.apart.ramp = placeW;
   gx *= placeW; gy *= placeW;
   if (snap && cut) { C.ox = gx; C.oy = gy; }
   else {
@@ -440,17 +444,18 @@ function after(C, m, F, f, dt) {
   }
   // And drift back onto his spot as he runs.
   const n = Math.hypot(C.ox, C.oy);
-  if (n > 0 && t > 0.12) {
-    const pace = C.stays ? 0 : (0.25 + 0.18 * I.speed) * smooth(0.12, 0.4, t) * (ok ? 1 : 2.5) * dt;
+  const shed = n > 0 ? shedRate(C) : 0;
+  if (n > 0 && (t > 0.12 || shed > 0)) {
+    const pace = C.stays ? 0 : ((0.25 + 0.18 * I.speed) * smooth(0.12, 0.4, t) * (ok ? 1 : 2.5) + 0.6 * shed * smooth(0, 0.2, t)) * dt;
     const k = Math.max(0, n - pace) / n;
     C.ox *= k; C.oy *= k;
   }
-  if (C.mode === "out" && !C.stays && Math.abs(C.turned) < 0.01 && n < 0.01 && !C.hands && !C.body && !C.eyes) resetCatcher(C);
+  if (C.mode === "out" && !C.stays && Math.abs(C.turned) < 0.01 && n < 0.01 && !apartOn(C.apart) && !C.hands && !C.body && !C.eyes) resetCatcher(C);
 }
 
 function apply(C, m) {
   const I = m.intent;
-  I.x += C.ox; I.y += C.oy;
+  I.x += C.ox + C.apart.x; I.y += C.oy + C.apart.y;
   if (C.turned) I.face = wrap(I.face + C.turned);
   C.w = Math.max(C.hands, C.body * 0.5) * C.live;
   const busy = C.mode === "go" ? C.hands > 0.01 || C.body > 0.3 : C.mode === "held" || (C.mode === "miss" && C.hands > 0.05);
@@ -577,6 +582,17 @@ export function poseTrunk(C, m, F, f, dt) {
       roll += clamp(lx * 0.7, -0.3, 0.3);
       const sh = qv(ch, [clamp(lx * 0.4, -room, room), 0, clamp(lz * 0.4, -room, room)]);
       sx = sh[0]; sz = sh[2]; sy += dy;
+      // Giving way to the other man, he leans less into him.
+      const Ap = C.apart;
+      if (Ap.on > 0.01) {
+        const c = Math.cos(m.frame.face), sn = Math.sin(m.frame.face), g = Ap.on * smooth(0.3, 0.85, Ap.give);
+        const ax = -Ap.ax * sn + Ap.ay * c, az = Ap.ax * c + Ap.ay * sn, into = Math.min(0, sx * ax + sz * az);
+        sx -= ax * into * g; sz -= az * into * g;
+        const fc = Math.cos(hip + hips + twist), fs = Math.sin(hip + hips + twist);
+        const fz = ax * fs + az * fc, fx = ax * fc - az * fs;
+        if (pitch > 0 && fz < 0) pitch *= 1 + 0.8 * g * fz;
+        if (roll * fx < 0) roll *= 1 - 0.8 * g * Math.abs(fx);
+      }
       C.aimY = sy; C.aimX = sx; C.aimZ = sz; C.aimP = pitch; C.aimR = roll; C.aimT = twist; C.aimH = hips;
     } else {
       sy += C.aimY * (1 - smooth(0.03, 0.4, u)); sx = C.aimX * (1 - smooth(0.03, 0.35, u)); sz = C.aimZ * (1 - smooth(0.03, 0.35, u));
