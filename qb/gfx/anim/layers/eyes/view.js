@@ -1,7 +1,7 @@
 // Where the first-person camera is this frame, and how the hands hang
 // from it. Everything the hands do is laid out in "view space": rig units
 // from the camera, +X left, +Y up, +Z the way the hands face.
-import { createSteadyEye } from "../../../../js/gameday/interpolate.js";
+import { createSteadyEye, seatedWithin } from "../../../../js/gameday/interpolate.js";
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
 
 const SEATED = 0.2; // as carried() in js/gameday/world.js
@@ -49,7 +49,7 @@ export function trackView(V, F, cut = false, dt = 0) {
     // Where this frame will be drawn from: the world carries a seated
     // camera along with the eye and leaves any other where it is.
     let dx = L.x - eye[0], dy = L.y - eye[1];
-    if (V.has && V.of === id && Math.hypot(L.x - V.was[0], L.y - V.was[1]) <= SEATED) { dx = L.x - V.was[0]; dy = L.y - V.was[1]; }
+    if (V.has && V.of === id && Math.hypot(L.x - V.was[0], L.y - V.was[1]) <= seatedWithin(F.frame, SEATED)) { dx = L.x - V.was[0]; dy = L.y - V.was[1]; }
     else if (cut && Math.hypot(dx, dy) <= SEATED) dx = dy = 0; // the next frame seats it
     const dz = L.z - eye[2];
     // Once seated it may stray further before the hands let go of it.

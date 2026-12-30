@@ -6,6 +6,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, createSnap, step } from "../qb/js/sim/engine.js";
 import { freeReady, startFree } from "../qb/js/sim/free-scramble.js";
 import { carried } from "../qb/js/gameday/world.js";
+import { createView as createHands, trackView } from "../qb/gfx/anim/layers/eyes/view.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
@@ -84,7 +85,7 @@ function page(s, { bridge = true, ...more } = {}) {
       seat = off = null;
     } else {
       const me = [st.qb.x + st.qb.vx * lead, st.qb.y + st.qb.vy * lead + 0.2, 1.8];
-      P.shown = carried([cam.x, cam.y], seat, me) || [cam.x, cam.y];
+      P.shown = carried([cam.x, cam.y], seat, me, { state: st }) || [cam.x, cam.y];
       P.me = seat = me;
       if (hidden && bridge) off = [cam.x - me[0], cam.y - me[1], 0];
       else if (off) {
@@ -190,6 +191,46 @@ test("however early the drop ends, the gap to his eyes closes smoothly", () => {
   s.t = s.drop.setTime + 0.1;
   heldBack(view, s, 30, 31);
   assert.equal(letGo(view, s, ctx, { x: 0, y: 31 }).y, 31);
+});
+
+test("the world takes the view with him while it closes on his eyes", () => {
+  const s = clear(snap(UNDER));
+  const at = [10, 19.5], was = [10, 20, 1.8], now = [10.1, 20.1, 1.8];
+  assert.equal(carried(at, was, now, { state: s }), null, "not before he steers");
+  startFree(s);
+  const to = carried(at, was, now, { state: s });
+  assert.ok(to && Math.abs(to[0] - 10.1) < 1e-9 && Math.abs(to[1] - 19.6) < 1e-9);
+  for (const more of [{ replay: true }, { tape: {} }, { cut: true }]) assert.equal(carried(at, was, now, { state: s, ...more }), null);
+  assert.equal(carried([10, 10], was, now, { state: s }), null, "nor a camera far off");
+  // The hands of the new renderer hang from the same spot.
+  const V = createHands();
+  const F = { eye: was, ctx: { eyes: "q" }, scale: 1, play: s, frame: { state: s }, lens: { x: 10, y: 19.5, z: 1.8, fwd: [0, 1, 0], fov: 66, aspect: 1.7 } };
+  trackView(V, F, false, DT);
+  F.eye = now;
+  trackView(V, F, false, DT);
+  assert.ok(V.seen && Math.abs(V.at[0] - to[0]) < 1e-9 && Math.abs(V.at[1] - to[1]) < 1e-9);
+
+  // Over the whole way in the gap only shrinks.
+  const q = clear(snap(UNDER));
+  const P = page(q);
+  let left = Infinity, first = 0;
+  const go = steer(q, [[1, 0.2, secs(3)]]);
+  run(q, () => {
+    if (!q.free && q.t >= 0.3) {
+      startFree(q);
+      q.free.broke = q.t;
+      q.qbSet = true;
+      q.setPoint = { x: q.qb.x, y: q.qb.y };
+    }
+    go();
+  }, [P], { fps: 30, most: 1.6, each: () => {
+    if (!P.me) return;
+    const gap = Math.hypot(P.shown[0] - P.me[0], P.shown[1] - P.me[1]);
+    assert.ok(gap <= left + 1e-6, `gap grew from ${left} to ${gap}`);
+    first ||= gap;
+    left = gap;
+  } });
+  assert.ok(first > 0.3 && left < 0.02);
 });
 
 test("scrambling, cutting and stopping, the view stays on his eyes and holds its heading", () => {

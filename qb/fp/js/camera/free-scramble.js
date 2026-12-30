@@ -66,14 +66,15 @@ export function letGo(view, s, ctx, out) {
 
 // ------------------------------------------------------------ the throw
 
-// The world carries along a camera that stood within 0.2 yd of his eyes a
-// frame ago (carried() in gameday/world.js). At a scramble that is less than
-// he covers in a slow frame, so where the view was last seated is kept.
+// On a snap he steered the world carries along a camera that stood within
+// 3 yd of his eyes a frame ago (seatedWithin() in gameday/interpolate.js).
+// At a scramble he covers more than 0.2 yd in a slow frame, so where the
+// view was last seated is kept.
 const seats = new WeakMap();
 
 // Called each frame he holds the ball: `out` is where the view goes.
 export function seat(view, s, ctx, out) {
-  if (ctx.eye && !ctx.taped && Math.hypot(out.x - ctx.eye[0], out.y - ctx.eye[1]) <= 0.2) seats.set(view, { of: s.offense, x: out.x, y: out.y });
+  if (ctx.eye && !ctx.taped && Math.hypot(out.x - ctx.eye[0], out.y - ctx.eye[1]) <= 3) seats.set(view, { of: s.offense, x: out.x, y: out.y });
   else seats.delete(view);
 }
 
