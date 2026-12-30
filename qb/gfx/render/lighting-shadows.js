@@ -121,6 +121,11 @@ vec3 gxGround(vec2 p) {
 }
 `;
 
+// Where no stadium shade is baked, gxGround() answers 1 without reading
+// the map, which may then hold cross shadows drawn this frame. Reading it
+// per vertex makes the GPU finish that draw before any vertex runs.
+export const openGround = (src) => src.replace(/vec3 gxGround\(vec2 p\) \{[\s\S]*?\n\}/, "vec3 gxGround(vec2 p) { return vec3(1.0); }");
+
 const VERT = `varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const BW = 44, BH = 78;
 

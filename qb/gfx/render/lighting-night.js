@@ -1,5 +1,6 @@
 // What shade() adds under overcast skies and floodlights.
 import { glf, glv } from "./lighting-rig.js";
+import { openGround } from "./lighting-shadows.js";
 
 const k = (v) => (Number.isFinite(v) ? Math.max(0, v) : 1);
 const times = (v) => (k(v) === 1 ? "" : ` * ${glf(k(v))}`);
@@ -58,6 +59,13 @@ export function floodGlsl(rig, o, role, tag, body) {
 }
 
 // More for a build whose look brings a rig (see `extend` in lighting.js).
-export function nightExt(ctx) {
-  return null;
+export function nightExt({ rig }) {
+  if (rig.stadiumShadow) return null;
+  return {
+    // Edits stay out of the program cache key, so this marks them.
+    pars: "// open ground",
+    // Turf reads the ground map per blade vertex. `key` and `lit` never
+    // reach it, so the read comes out in the last edit.
+    edit(sh) { sh.vertexShader = openGround(sh.vertexShader); },
+  };
 }
