@@ -696,6 +696,8 @@ export function freePlant(state) {
   if (f.ride) {
     f.ride = null;
     f.broke = state.t;
+    f.body.coast = true;
+    f.trail = [{ t: state.t, x: state.qb.x, y: state.qb.y, r: rushNow(state) }];
   }
 }
 
