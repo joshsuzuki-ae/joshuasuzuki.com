@@ -107,7 +107,7 @@ function paint(cv, theme, look = {}) {
   const each = (name, fn) => { for (let i = 0; i < count(name); i++) { const [x, y, w, h] = box0(name, i); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x, y); fn(w, h, i); g.restore(); } };
   const words = home.split(" "), two = words.length > 1 ? [words[0], words.slice(1).join(" ")] : [home];
   const hz = old ? 40 : hal ? 42 : 50, nf = old ? f : face(kind ? "heavy" : "ital"), tf = old ? f : face("lite");
-  const tall = hal ? face("heavy") : f; // narrow panels keep condensed type
+  const tall = hal ? face("heavy") : old ? face("slabS") : f; // narrow panels keep condensed type
   const shade = (col, x0, y0, x1, y1) => lin(x0, y0, x1, y1, mix(col, "#ffffff", 0.1), col, mix(col, "#000000", 0.35));
   const both = (w, fn) => { at(0, 0, 0, 1, 1, fn); at(w, 0, 0, -1, 1, fn); };
   const slant = kind === 0 || kind === 5;
@@ -158,7 +158,7 @@ function paint(cv, theme, look = {}) {
           else if (hal) rect(lin(x - 170, 0, x + 170, 0, al(H, 0), al(H, 0.9), al(H, 0)), x - 170, 0, 340, h);
           else { rect(M, x - 158, 0, 316, h); rect(trim, x - 158, 0, 5, h); rect(trim, x + 153, 0, 5, h); }
         }
-        const col = tone === 0 && !hot ? acc : ink;
+        const col = tone === 0 && !hot ? (i === 3 ? mix(acc, W, 0.55) : acc) : ink;
         head(s, x, y, hz, col, { max: 264, flat: tone === 2 });
       });
       for (const x of [t3, 2 * t3, 0, w]) if (!(tone === 0 && slant && x > 0 && x < w)) sep(x, y, 13, tone === 2 ? ink : trim);
@@ -208,9 +208,9 @@ function paint(cv, theme, look = {}) {
     } else if (i === 1) {
       rect(hal ? lin(0, 0, w, 0, pb, mix(pb, H, 0.8), pb) : lin(0, 0, 0, h, ph, pa), 0, 0, w, h);
       // Heritage hangs this one squeezed, so it is drawn a little wide.
-      if (old) { box(soft, 3, 10, 10, w - 20, h - 20); star(soft, 44, 48, 14); star(soft, w - 44, 48, 14); }
+      if (old) { box(soft, 3, 10, 10, w - 20, h - 20); star(soft, 38, 48, 13); star(soft, w - 38, 48, 13); }
       else if (!hal) both(w, () => { bar(pb, -40, 0, 80, h, 0.3); bar(soft, 46, 0, 10, h, 0.3); bar(al(soft, 0.5), 62, 0, 4, h, 0.3); });
-      head(home, w / 2, y + 1, 74, pw, { max: 340, ...(old ? { sx: 1.08 } : {}) });
+      head(home, w / 2, y + 1, 74, pw, { max: old ? 370 : 360, ...(old ? { sx: 1.05 } : {}) });
     } else if (i === 2) {
       if (slant) { rect(pa, 0, 26, w, 40); bars(al(pb, 0.6), 0, 26, w, 40, 64, 22, 0.5); rect(soft, 0, 20, w, 4); rect(soft, 0, 68, w, 4); }
       else if (kind === 1) each4((x) => { curve(ph, 12, x, 56, x + 64, 16, x + 128, 56); curve(soft, 4, x, 70, x + 64, 30, x + 128, 70); });
@@ -247,7 +247,7 @@ function paint(cv, theme, look = {}) {
   // Stacked poster type. The `hot` line takes the accent or a plate.
   const poster = (rows, x, y, w, h, ink, acc, o = {}) => {
     const ff = o.f || tall, plate = o.plate && !hal && !old;
-    stack(rows, x, y, w, h, { f: ff, cap: o.cap || 120, gap: plate || old ? 0.3 : 0.14 }, (s, xx, yy, z, j, chh) => {
+    stack(rows, x, y, w, h, { f: ff, cap: o.cap || 120, gap: plate ? 0.26 : old ? 0.28 : 0.12 }, (s, xx, yy, z, j, chh) => {
       const hot = j === (o.hot ?? 1), q = { f: ff, tr: 0.01, a: o.a || 0 };
       if (hot && plate) { slab(A, (o.a ? xx : xx - w / 2) - 8, yy - chh / 2 - z * 0.12, w + 16, chh + z * 0.24); say(s, xx, yy, z, on(A, W), q); }
       else head(s, xx, yy, z, hot ? acc : ink, q);
@@ -286,26 +286,24 @@ function paint(cv, theme, look = {}) {
 
   // Wings: even ones stand left of the board, odd ones right.
   each("wing", (w, h, i) => {
-    const top = 236, rows = stk(i), tone = [1, 0, 0, 2][i], a = ads[(i + 2) % 8], m = old ? 26 : 16, tw = w - 2 * m;
+    const top = 244, rows = stk(i), tone = [1, 0, 0, 2][i], a = ads[(i + 2) % 8], m = old ? 24 : 12, tw = w - 2 * m;
     clipR(0, 0, w, top, () => {
       const [ink, acc] = ground(w, top, hal && tone === 2 ? 1 : tone, i);
       if (i === 1) {
-        emblem(w / 2, 88, 60, hal ? T : A, D, W);
-        head(ha, w / 2, 188, 68, ink, { max: tw, f: tall });
+        emblem(w / 2, 90, 64, hal ? T : A, D, W);
+        head(ha, w / 2, 196, 76, ink, { max: tw, f: tall });
       } else if (i === 2) {
         // The team's letters over a cheer.
         ghost(ha, w / 2, 110, 200, al(ink, 0.16), { f: tall });
         head(ha, w / 2, 92, 130, ink, { max: tw, f: tall, edge: hal ? T : mix(M, INK, 0.2) });
         tag(cheer(9), w / 2, 180, 32, A, { max: tw + 8 });
       } else {
-        small(i ? home : "GAMEDAY", w / 2, old ? 40 : 26, 22, tone === 2 ? ink : acc, { max: tw });
-        poster(rows, w / 2, old ? 62 : 50, tw, old ? 146 : 164, ink, acc, { plate: i === 0 });
+        poster(rows, w / 2, old ? 30 : 18, tw, old ? 186 : ind ? 200 : 210, ink, acc, { plate: i === 0, cap: 130 });
       }
     });
     adGround(a, 0, top, w, h - top, i);
     rect(trim, 0, top - 3, w, 5);
-    brand(a, w / 2, top + 34, 38, w - 24);
-    say(a[5], w / 2, top + 64, 17, al(a[1], 0.85), { f: tf, tr: 0.12, max: w - 26 });
+    brand(a, w / 2, top + 40, 46, w - 18);
   });
 
   each("banner", (w, h, i) => {
@@ -373,8 +371,8 @@ function paint(cv, theme, look = {}) {
     say(String((i < 4 ? 101 : 301) + ((i * 7 + seed) % 30)), w / 2, h / 2, 56, "#f0f0f0", { f: nf, max: 100, tr: 0.06, sx: 0.6 });
   });
   each("crest", (w, h, i) => {
-    strip(w, h, i ? 1 : 0);
-    const tw = head(i ? `${home} FOOTBALL` : venue, w / 2, 32, 54, W, { tr: 0.14, max: 640 });
+    strip(w, h, i || old ? 1 : 0);
+    const tw = head(i ? `${home} FOOTBALL` : venue, w / 2, 32, 54, W, { tr: old ? 0.1 : 0.14, max: 680 });
     const len = w / 2 - tw / 2 - 138;
     both(w, () => {
       emblem(62, 32, 23, hal ? T : trim, D, W);
@@ -394,6 +392,7 @@ export function createSigns(theme, look, aniso = 4) {
   paint(cv, theme, look);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
-  t.userData.sign = [hold(palette(theme).M, 0.12), palette(theme).T];
+  const P = palette(theme);
+  t.userData.sign = [hold(P.M, 0.1), P.T];
   return t;
 }

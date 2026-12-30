@@ -12,8 +12,10 @@ const PADS = [1, 2, 3, 4, 5, 7, 6, 0, 1, 4, 6, 2, 5, 0, 3, 7];
 export function padRun(k, next, fill, lead) {
   const n = Math.max(1, Math.round(k * 4)), out = [];
   if (k < 0.15) return [{ share: 1, uv: signUV("pad", 0, 0, Math.max(k, 0.01)) }];
-  const whole = Math.floor(n / 4), spare = n - whole * 4;
-  const plain = (c) => { if (c > 0) out.push({ share: c / n, uv: signUV("pad", fill(), 0, c / 4) }); };
+  let whole = Math.floor(n / 4);
+  if (lead && whole && whole % 2 === 0) whole--; // an odd count centers the lead
+  const spare = n - whole * 4;
+  const plain = (c) => { for (; c > 0; c -= 4) { const q = Math.min(4, c); out.push({ share: q / n, uv: signUV("pad", fill(), 0, q / 4) }); } };
   const front = Math.floor(spare / 2);
   plain(front);
   for (let j = 0; j < whole; j++) out.push({ share: 4 / n, uv: signUV("pad", lead ? lead(j, whole) : next()) });
@@ -55,8 +57,8 @@ export function signParts({ arc, ex, signs, live, rnd, seed, M, liveEx }) {
     for (const p of pieces(a, b)) {
       const k = p.len / (padH * aspect("pad")), end = (p.leg === 2 || p.leg === 6) && p.len > 20;
       // Behind the end zone the home name leads, mirrored about the middle.
-      const lead = end ? (j, n) => { const m = Math.min(j, n - 1 - j); return n === 2 ? (j ? 4 : 1) : m === Math.floor((n - 1) / 2) ? 1 : [4, 2, 7][m % 3]; } : null;
-      lay(padRun(k, next, fill, lead), p.a, p.b, 0, 0, padH, () => e);
+      const lead = end ? (j, n) => [1, 4, 7][Math.min(2, Math.abs(j - (n - 1) / 2))] : null;
+      lay(padRun(k, next, end ? () => 2 : fill, lead), p.a, p.b, 0, 0, padH, () => e);
     }
   };
   return { ribbon, padding };

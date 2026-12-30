@@ -46,9 +46,7 @@ export function palette(theme) {
   V = chroma(V) < 0.12 ? "#3a3f48" : hold(V, 0.05, 0.19);
   if (mono && !grey && L(Q) < 0.1) A = hold(P, 0.42, 0.42, 0.9);
   return {
-    M, D, S: mix(D, M, 0.5), H: hold(M, L(M) * 1.7), A: hold(A, 0.2, 0.6), T: hold(A, 0.42, 0.72), V,
-    mono,
-  };
+    M, D, S: mix(D, M, 0.5), H: hold(M, L(M) * 1.7), A: hold(A, 0.2, 0.6), T: hold(A, 0.42, 0.72), V };
 }
 
 const SERIF = "Georgia, 'Times New Roman', 'Liberation Serif', serif";
@@ -57,7 +55,7 @@ const WIDE = "'Avenir Next', Futura, 'Century Gothic', 'Helvetica Neue', Arial, 
 const F = {
   ital: ["italic 700", FONT, 1, 0.7], heavy: ["800", FONT, 1, 0.7], lite: ["600", FONT, 1, 0.7],
   wide: ["800", FONT, 1.22, 0.7], thin: ["600", FONT, 1.25, 0.7],
-  serif: ["700", SERIF, 0.92, 0.7], serifI: ["italic 700", SERIF, 0.95, 0.7],
+  serif: ["700", SERIF, 0.88, 0.7], slabS: ["700", SERIF, 0.78, 0.7], serifI: ["italic 700", SERIF, 0.95, 0.7],
   sans: ["800", WIDE, 1, 0.72], sansL: ["600", WIDE, 1, 0.72], air: ["400", SANS, 1, 0.72],
 };
 export const face = (k) => F[k];
@@ -132,7 +130,7 @@ export function kit(g) {
     let zs = rows.map((r) => fit(r, cap, w, f, o.tr || 0));
     const tot = zs.reduce((s, z) => s + z * (f[3] + gap), -zs[0] * gap), k = Math.min(1, h / tot);
     zs = zs.map((z) => z * k);
-    let yy = y + (o.top ? 0 : (h - tot * k) / 2);
+    let yy = y + (h - tot * k) / 2;
     rows.forEach((r, i) => { const z = zs[i], ch = z * f[3]; each(r, x, yy + ch / 2, z, i, ch); yy += ch + z * gap; });
     return tot * k;
   };

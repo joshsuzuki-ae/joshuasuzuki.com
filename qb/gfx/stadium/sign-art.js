@@ -2,8 +2,8 @@
 import { kit, palette, face, mix, al, hold, on, L, INK } from "./sign-kit.js";
 
 export const KINDS = ["cauldron", "mast", "halo", "open", "heritage", "span"];
-// head face, small face, tracking, lean
-const TYPE = [["ital", "lite", 0.01, 0.3], ["heavy", "sansL", 0.03, 0], ["wide", "thin", 0.06, 0], ["heavy", "lite", 0.02, 0], ["serif", "serif", 0.04, 0], ["heavy", "lite", 0.04, 0.5]];
+// head face, small face, tracking
+const TYPE = [["ital", "lite", 0.01], ["heavy", "sansL", 0.03], ["wide", "thin", 0.06], ["heavy", "lite", 0.02], ["serif", "serif", 0.04], ["heavy", "lite", 0.04]];
 
 export function art(g, theme, look) {
   const K = kit(g), C = palette(theme);
@@ -30,8 +30,8 @@ export function art(g, theme, look) {
     const q = { f, tr, ...o };
     if (o.flat || L(c) < 0.2) return say(s, x, y, z, c, q);
     if (hal) return say(s, x, y, z, c, { ol: [al(o.edge || T, 0.3), 0.12], ...q });
-    const e = o.edge || (old ? mix(A, INK, 0.55) : "rgba(0,0,0,0.5)"), d = kind === 1 ? [0, 0.05] : old ? [0.07, 0.07] : [0.05, 0.06];
-    return say(s, x, y, z, c, { sh: [e, ...d], ...q });
+    const e = o.edge || (old ? mix(A, INK, 0.6) : "rgba(0,0,0,0.5)"), d = kind === 1 ? [0, 0.05] : old ? [0.07, 0.07] : [0.05, 0.06];
+    return say(s, x, y, z, c, { sh: [e, ...d], ...(old ? { ol: [c, 0.035] } : {}), ...q });
   };
   const small = (s, x, y, z, c = W, o = {}) => say(s, x, y, z, c, { f: sm, tr: old ? 0.12 : 0.16, ...o });
   const ghost = (s, x, y, z, c, o = {}) => say(s, x, y, z, null, { f, ol: [c, 0.018], ...o });
