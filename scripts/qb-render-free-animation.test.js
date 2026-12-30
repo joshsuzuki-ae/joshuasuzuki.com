@@ -39,7 +39,7 @@ const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 const yawOf = (l, r) => Math.atan2(r[0] - l[0], l[1] - r[1]);
 
 // A snap steered by hand. moves: [[from, x, y], ...]; throwAt and side.
-function snap({ moves = [], throwAt = 0, side = 1, free = true, opts } = {}) {
+function snap({ moves = [], throwAt = 0, side = 1, free = true, opts, calm = false } = {}) {
   const { command, step, createSnap, autoThrowType } = M.E;
   const s = createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "verts", kill: "drive", coverage: "cover3",
     ...(opts || { ...M.O.SNAP_OPTIONS, playerEyes: true, freeScramble: free }) });
@@ -52,6 +52,7 @@ function snap({ moves = [], throwAt = 0, side = 1, free = true, opts } = {}) {
     tick() {
       n++;
       if (s.phase === "live") {
+        if (calm) for (const d of s.defense) d.down = 99;
         let i = -1;
         moves.forEach((m, j) => { if (s.t >= m[0] - 1e-6) i = j; });
         if (i >= 0 && (i !== k || n % 10 === 0)) { k = i; command(s, { type: "move", x: moves[i][1], y: moves[i][2], manual: true, pace: 1 }); }
@@ -76,7 +77,15 @@ function snap({ moves = [], throwAt = 0, side = 1, free = true, opts } = {}) {
 const RIGHT = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: 1 };
 const ACROSS = { moves: [[0.3, 1, 0]], throwAt: 1.8, side: -1 };
 const CUT = { moves: [[0.4, 1, 0], [1.2, -1, 0.1], [2.0, 0, 0]], throwAt: 2.6, side: -1 };
-const CROSS = { moves: [[0.5, 0.7, 0], [1.1, 0.5, 1]] };
+const CROSS = [[[0.5, 0.7, 0], [1.1, 0.5, 1]], [[0.5, -0.7, 0], [1.1, -0.5, 1]], [[0.6, 1, 0], [1.4, 0.3, 1]], [[0.5, 0, 1]]];
+// The first way out that takes him over the line on this simulation.
+function crossing() {
+  for (const calm of [false, true]) for (const moves of CROSS) {
+    const P = snap({ moves, calm }).finish();
+    if (Number.isFinite(P.s.crossedAt) && P.s.crossedAt > 1 && P.frames.length / 60 > P.s.crossedAt + 0.5) return P;
+  }
+  return assert.fail("crossed");
+}
 
 // The two renderers behind one face: draw(frame) -> (id) -> body.
 function newer(o) {
@@ -105,7 +114,7 @@ function older() {
   return {
     draw(f) {
       const s = f.state, play = f.tape ? Mo.momentOf(s, f.tape) : s, lead = f.tape ? f.tape.fraction * DT : 0;
-      const ctx = { state: play, lead, huddle: false, fallers: null, deadFor: 0, replay: !!f.replay, snap: !!f.cut, eyes: f.eyes, eyesUp: 0, alone: false, playDt: f.cut ? 0 : f.playDt ?? DT, gentleTurns: true };
+      const ctx = { state: play, lead, huddle: false, fallers: null, deadFor: 0, replay: !!f.replay, snap: !!f.cut, eyes: f.eyes, eyesYaw: f.eyesYaw, eyesUp: 0, alone: false, playDt: f.cut ? 0 : f.playDt ?? DT, gentleTurns: true };
       const list = [];
       for (const [team, uni] of [[s.offense, M.theme.offense], [s.defense, M.theme.defense]]) for (const p of team) {
         if (f.hide && f.hide.has(p.id)) continue;
@@ -119,7 +128,7 @@ function older() {
         assert.ok(raw.every(Number.isFinite), "finite pose");
         return { root: [it.x, it.y], hip: J.pelvis.slice(), chest: A.sh.map((v, i) => (v + B.sh[i]) / 2), head: J.head.slice(), feet: [L.ankle.slice(), R.ankle.slice()], toes: [L.toe.slice(), R.toe.slice()], hand: B.hand.slice(),
           hipYaw: yawOf(L.hip, R.hip), chestYaw: yawOf(A.sh, B.sh), headYaw: Math.atan2(J.headFwd[1], J.headFwd[0]), ball: rig.ballInHands(J, it.pose), held: true, kind: it.pose.kind,
-          free: !!it.pose.free, dropping: false, raw };
+          free: !!it.pose.free, dropping: false, raw, face: it.pose.face, helmet: !!it.pose.helmet };
       } };
     },
     done() {},
@@ -323,8 +332,7 @@ for (const [name, build] of RENDERERS) {
   });
 
   test(`${name}: slowed tape and crossing the line`, () => {
-    const P = snap(CROSS).finish(), at = P.s.crossedAt;
-    assert.ok(Number.isFinite(at), "crossed");
+    const P = crossing(), at = P.s.crossedAt;
     const F = taped(build(), P, at - 0.8, at + 0.5, { speed: 0.5, raw: true });
     assert.ok(F.filter((f) => f.t < at - 0.05).every((f) => f.kind !== "carry"), "ball up behind the line");
     assert.ok(pop(F) < 0.15, `pop ${pop(F)}`);
@@ -375,4 +383,42 @@ test("seen from inside his helmet the scramble draws cleanly", () => {
     if (m) assert.ok(m.fk.gp.every(Number.isFinite));
   }
   assert.deepEqual(core.layerErrors, []);
+});
+
+test("standard: from inside his helmet the ball stays in front of the view", () => {
+  const { freeHelmet } = M.free;
+  const s = { t: 1, phase: "live", ball: { state: "held" }, qb: { x: 10, y: 0, vx: 7, vy: 0, facing: UP - 0.9 }, qbEyes: { angle: UP } };
+  assert.equal(freeHelmet(s, s.qb, UP), null, "unsteered");
+  s.free = { since: 0.5 };
+  assert.equal(freeHelmet(s, s.qb, 1.2), 1.2);
+  assert.equal(freeHelmet(s, s.qb), UP, "without a camera, where his eyes are");
+  assert.equal(freeHelmet({ ...s, throwQueue: { id: "x" } }, s.qb, UP), null, "a throw turns him to his man");
+  assert.equal(freeHelmet({ ...s, qbRunner: true }, s.qb, UP), null);
+
+  const R = older(), P = snap(RIGHT), hide = only(P), eyes = P.s.qb.id;
+  let seen = 0, last = null;
+  const check = (o, yaw) => {
+    assert.ok(o.helmet);
+    assert.ok(off(o.face, yaw) < 0.13, `body with the view (${off(o.face, yaw)})`);
+    assert.ok(off(Math.atan2(o.ball[1] - o.head[1], o.ball[0] - o.head[0]), yaw) < 0.3, "ball ahead of the view");
+    seen++;
+  };
+  for (let i = 0; P.s.t < 2.2 && P.s.phase !== "dead"; i++) {
+    P.tick();
+    const yaw = UP - 0.5 * Math.min(1, Math.max(0, P.s.t - 0.8) * 2);
+    const o = R.draw({ state: P.s, now: 1 + i * DT, cut: i === 0, hide, eyes, eyesYaw: yaw }).of(eyes);
+    const since = P.s.free ? M.free.freeSince(P.s.free) : Infinity;
+    if (P.s.t < since) assert.equal(o.helmet, false);
+    else if (P.s.t > since + 0.4 && !P.s.throwQueue && !P.s.throwInfo) check(o, yaw);
+    if (last !== null) assert.ok(off(o.face, last) < 0.25, "turns at a body's pace");
+    last = o.face;
+  }
+  assert.ok(seen > 20);
+  P.finish();
+  const T = older(), ov = M.V.createStateOverlay();
+  seen = 0;
+  for (let i = 0; i < 40; i++) {
+    const tape = P.at(1.0 + i * DT);
+    check(T.draw({ state: M.V.replayViewState(P.s, tape, ov), tape, replay: true, now: 50 + i * DT, cut: i === 0, hide, eyes, eyesYaw: UP + 0.3 }).of(eyes), UP + 0.3);
+  }
 });

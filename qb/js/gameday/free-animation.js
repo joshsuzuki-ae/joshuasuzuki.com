@@ -62,6 +62,27 @@ export function freeEyes(s, p = s.qb) {
   return DOWNFIELD + face - clamp(clamp(rel, -1.7, 1.7), -0.9, 0.9) * w * 0.7;
 }
 
+// Seen from his own helmet the ball rides in front of his body, so his
+// body has to face where the camera looks. The simulation turns it into
+// the run, which would carry the ball out of the picture. `yaw` is the
+// camera's heading when known. Null when the simulation's facing stands.
+export function freeHelmet(s, p, yaw) {
+  if (!freePasser(s) || s.qbRunner || s.throwQueue) return null;
+  return Number.isFinite(yaw) ? yaw : freeEyes(s, p);
+}
+
+// How far the helmet body turns this frame toward `swing` radians off.
+// It comes round gently at first and then stays close behind the view.
+export function freeHelmetTurn(H, swing, dt) {
+  if (!(dt > 0)) return 0;
+  H.t += dt;
+  let go = clamp(swing * (1 - Math.exp(-dt * (12 + 28 * smooth(0, 0.3, H.t)))), -14 * dt, 14 * dt);
+  const left = swing - go;
+  if (Math.abs(left) <= 0.12) H.near = true;
+  else if (H.near) go += left - Math.sign(left) * 0.12;
+  return go;
+}
+
 // Which way round his hips turn from his eyes to the way he runs. He
 // opens to the side of the field he runs to; straight back, to his
 // throwing side, as a passer drops. `side` is the side kept so far (0 for

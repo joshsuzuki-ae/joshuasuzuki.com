@@ -2,7 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest } from "./free-animation.js";
+import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetTurn } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -6090,10 +6090,17 @@ export function createMotion() {
       if (ctx.snap) r.way = null;
       // Free scrambling: the quarterback's hips go with him, and the rest
       // of the field watches him.
-      let free = null, minds = null;
+      let free = null, minds = null, helmet = null;
       if (ctx.state.free && !on && scrambling(ctx.state) && ctx.state.phase !== "dead" && !(p.down > 0)) {
         const S = ctx.state;
         if (p === S.qb) {
+          if (ctx.eyes === p.id && !isFlip(S) && !meshWith(S)) {
+            helmet = freeHelmet(S, p, ctx.eyesYaw);
+            if (helmet !== null) {
+              want = helmet;
+              if (!r.helmet) r.helmet = { t: 0 };
+            }
+          }
           if (ctx.eyes !== p.id && !isFlip(S) && !meshWith(S) && (S.phase === "live" || (S.phase === "air" && S.throwInfo && S.t - S.throwInfo.t < 1.2))) {
             const fresh = !r.free || jump || ctx.snap;
             free = r.free = steerFree(r.free || createFreeBody(), S, p, vx, vy, r.face, dt, fresh, playLead(ctx));
@@ -6113,6 +6120,7 @@ export function createMotion() {
         }
       }
       if (!free && r.free) r.free = null;
+      if (helmet === null && r.helmet) r.helmet = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
@@ -6190,6 +6198,10 @@ export function createMotion() {
       if (jump || ctx.snap) {
         r.face = want;
         r.faceV = 0;
+        if (helmet !== null) r.helmet = { t: 1, near: true };
+      } else if (helmet !== null) {
+        r.face += freeHelmetTurn(r.helmet, swing, dt);
+        if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       } else if (trenchTurn) {
         if (turnDt > 0) {
           const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
@@ -6354,6 +6366,7 @@ export function createMotion() {
       }
       if (free) r.freeChest = free.chest;
       if (st.free && p === st.qb && !on && st.phase === "live" && scrambling(st) && !meshWith(st) && T.kind !== "down") T.room = true;
+      if (helmet !== null) T.helmet = true;
       const [twist, yaw] = overShoulder(T.look, T.chest);
       r.twisted = twist;
       if (twist) {
@@ -6459,6 +6472,7 @@ export function createMotion() {
       c.chest = T.chest;
       if (T.free || c.free) c.free = T.free || null;
       if (T.room || c.room) c.room = !!T.room;
+      if (T.helmet || c.helmet) c.helmet = !!T.helmet;
       c.back = T.back;
       c.wrap = T.wrap;
       c.steps = T.steps;
