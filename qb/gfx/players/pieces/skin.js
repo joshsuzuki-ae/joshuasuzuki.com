@@ -137,8 +137,7 @@ const meanOf = (c) => (c.head && c.head.skinMean) || [0.5, 0.3, 0.21];
 const floods = (c) => !!(c.wx && c.wx.lit && !c.wx.rigged);
 
 const pars = (c) => `
-${hasPores(c) ? `uniform sampler2D tSkinPores;
-varying vec3 vSkinN;` : ""}
+${hasPores(c) ? "uniform sampler2D tSkinPores;" : ""}
 const vec3 SKIN_MEAN = ${v3(meanOf(c))};
 const vec3 SKIN_WRAP = ${v3(S.wrap)};
 const vec3 SKIN_BLEED = ${v3(S.bleed)};
@@ -166,9 +165,10 @@ vec2 skinPatch = vec2(0.5);
 ${hasPores(c) ? `if ((plK == 3 || plK == 4) && uPlQ.x > 0.0) {
   skinPatch = textureGrad(tSkinPores, skinQ * 5.0, skinGx * 5.0, skinGy * 5.0).gb;
   if (skinNear > 0.0) {
-    // Pores lie flat on the two planes the surface faces most.
+    // Pores lie flat on the two planes the surface faces most. clothN is
+    // the rest normal, which the cloth already carries.
     float skinS = ${f(S.pores)};
-    vec3 w = abs(normalize(vSkinN)); w *= w; w *= w; w /= w.x + w.y + w.z;
+    vec3 w = abs(clothN); w *= w; w *= w; w /= w.x + w.y + w.z;
     vec3 p = vPlRest * skinS, dx = skinD0 * skinS, dy = skinD1 * skinS;
     float h = 0.0;
     if (w.x > 0.02) h += w.x * (textureGrad(tSkinPores, p.zy, dx.zy, dy.zy).r - 0.6);
@@ -306,8 +306,6 @@ export default {
   shared: (c) => (hasPores(c) ? { tSkinPores: { value: c.maps.skinPores } } : {}),
   blocks: { skin: skinBlock, skinLight: light },
   add: {
-    vPars: (c) => (hasPores(c) ? "varying vec3 vSkinN;" : ""),
-    vMain: (c) => (hasPores(c) ? "vSkinN = normal;" : ""),
     prep, fPars: pars, color, light: before, lit,
   },
 };

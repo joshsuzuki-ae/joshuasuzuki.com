@@ -72,5 +72,6 @@ test("the shader builds for every kind of light, with and without the pore map",
     assert.ok(!/NaN|undefined|Infinity/.test(src));
     assert.equal(src.includes("tSkinPores"), !!m.skinPores);
     assert.equal(!!o.uniforms.tSkinPores, !!m.skinPores);
+    if (m.skinPores) assert.ok(src.indexOf("vec3 clothN") >= 0 && src.indexOf("vec3 clothN") < src.indexOf("abs(clothN);"));
   }
 });
