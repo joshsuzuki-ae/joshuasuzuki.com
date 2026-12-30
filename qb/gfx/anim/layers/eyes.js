@@ -248,6 +248,13 @@ export default function create() {
     if (!gone) size0 = size;
     else if (cut || !size0) size0 = size / flight(F, b, since);
     const T = throwOf(ti ? lobOf(ti.type) : 0);
+    // Nothing of the last snap's throw or handoff carries over to the
+    // next, which may come without a cut. Left over, a windup would hold
+    // the hands up in the picture before the snap.
+    if (mode === "ready") {
+      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = 0;
+      held = grace = wait = 0;
+    }
     // Through the snap and the throw the hands keep close to the picture.
     const want = mode === "throw" ? 1 - smooth(lag + throwLength(T), lag + throwLength(T) + 0.4, since)
       : push ? 1 - smooth(pushLength(mode), pushLength(mode) + 0.4, since)

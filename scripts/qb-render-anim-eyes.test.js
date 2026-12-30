@@ -140,6 +140,27 @@ test("the ball leaves the hand inside the picture, a lob higher and longer than 
   assert.equal(b.c.man.grip.on, 0);
 });
 
+test("the next snap's hands wait out of view after a throw and come up as on the first", () => {
+  for (const o of [{}, { aspect: 0.46 }, { more: { scale: 1.75, ballScale: 1.5 } }]) {
+    // The same snap on a fresh core, and after a throw on one core.
+    const watch = (core, now) => {
+      const play = meshPlay("smash", "gunDoubles"), c = camera(play, { ...o, core }), s = play.state, w = stepper(c);
+      c.now = now;
+      for (let i = 0; i < 30; i++) c.draw();
+      assert.equal(c.man.layer, "eyes");
+      for (const h of c.info.hands) assert.ok(c.see(h)[1] < -1.3, `a hand waits at ${c.see(h)}`);
+      const seen = [];
+      c.run(live(M.ball.snapDuration(s)), undefined, () => { w.each(); seen.push(c.see(c.info.hands[1])); });
+      assert.ok(w.most < 0.15 * (o.more ? o.more.scale : 1), `a hand jumped ${w.most}`);
+      return seen;
+    };
+    const first = watch(newCore(), 1), { c } = throwOf("lob", o);
+    const next = watch(c.core, c.now);
+    assert.equal(next.length, first.length);
+    next.forEach((p, i) => assert.ok(dist(p, first[i]) < 0.05, `${p} against ${first[i]}`));
+  }
+});
+
 test("the eye stays where it was and other players are left alone", () => {
   const play = newPlay(), s = play.state, a = newCore(), b = newCore(false);
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p.id !== play.plan.id).map((p) => p.id));
