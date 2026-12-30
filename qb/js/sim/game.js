@@ -12,7 +12,7 @@ import { keyHasAnswer } from "./key-answer.js";
 import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
 import { dailyPlan, slotReserves } from "./daily-plan.js";
-import { momentLean, momentTips } from "./daily-moments.js";
+import { momentLean, momentTips, momentAir } from "./daily-moments.js";
 import { dailyPlay, dailyPackage, dailyBookSetup, dailyCoverages, RARE_RUN_CREDIBILITY } from "./daily-plays.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
@@ -239,6 +239,9 @@ export function replaceSnap(game, index, snapOptions) {
 // tests are designedSnap's and never relax. `options.drawCap` counts the
 // analyses spent before that last resort.
 //
+// Where the moment asks for a throw downfield (`air`), a shorter answer is
+// only kept in hand, and the draw gets one more try to find a longer one.
+//
 // A replacement (`avoid` is the coverage it replaces) keeps to its own
 // reserves, so two drawn at once can't take the same concept; with none
 // left it holds its concept longer before the last resort.
@@ -254,6 +257,7 @@ function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = nu
   const seen = existing.map((e) => e.coverage);
   if (avoid) seen.push(avoid);
   const tend = tendencies(sit, game.knobs);
+  const air = momentAir(sit);
   const calls = [first, ...reserves.filter((c) => c.concept !== first.concept && !existing.some((e) => e.concept === c.concept)).slice(0, PLAN_RESERVES)];
   for (const call of calls) {
     const play = dailyPlay(book, call.concept);
@@ -271,11 +275,20 @@ function plannedSnap(game, rng, sit, slot, first, reserves, existing, avoid = nu
       return sc;
     };
     let best = null;
-    const tries = play.type === "quick" ? PLAN_TRIES_QUICK : PLAN_TRIES;
+    let bestRank = 0;
+    let tries = play.type === "quick" ? PLAN_TRIES_QUICK : PLAN_TRIES;
+    let extra = air !== null;
     for (let k = 0; k < tries && budget > 0; k++) {
       const sc = draw(false);
-      if (sc && sc.analysis.clear) return sc;
-      if (sc && (!best || sc.analysis.reads[0].value > best.analysis.reads[0].value)) best = sc;
+      if (!sc) continue;
+      const short = air !== null && sc.analysis.reads[0].air < air;
+      if (sc.analysis.clear && !short) return sc;
+      if (short && extra) {
+        extra = false;
+        tries++;
+      }
+      const rank = air === null ? 0 : (short ? 0 : 2) + (sc.analysis.clear ? 1 : 0);
+      if (!best || rank > bestRank || (rank === bestRank && sc.analysis.reads[0].value > best.analysis.reads[0].value)) [best, bestRank] = [sc, rank];
     }
     if (best) return best;
     const narrow = avoid && call === calls[calls.length - 1] ? PLAN_HELD_TRIES : PLAN_NARROW_TRIES;

@@ -102,7 +102,7 @@ test("a year of plans: nothing repeats within a day or from one day to the next,
       assert.ok(plays[0].type !== "screen" && !plays[0].rare, `${where}: opener`);
       plan.slots.forEach((s, k) => {
         assert.ok(playFits(plays[k], { ...s.situation, moment: s.moment }), `${where}: ${s.concept} fits`);
-        if (s.moment.id === "scriptedShot") assert.ok(["pa", "dropback", "trick"].includes(plays[k].type), `${where}: ${s.concept} is no shot`);
+        if (s.moment.id === "scriptedShot") assert.ok(plays[k].shot && ["pa", "dropback", "trick"].includes(plays[k].type), `${where}: ${s.concept} is no shot`);
         assert.ok(plays[k].formations.includes(s.formation));
         assert.ok(dailyKills(book, s.concept, s.formation).includes(s.kill));
         assert.ok(s.dir === 1 || s.dir === -1);
@@ -211,12 +211,18 @@ test("the shipped first snaps follow the plan, and consecutive openers differ", 
   const dates = shippedDates().filter((d) => hasDailyPlan(d, "reid"));
   assert.ok(dates.length >= 30);
   let prev = null;
+  let shots = 0, downfield = 0;
   for (const d of dates) {
     const file = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${d}.json`), "utf8"));
     const today = {};
     for (const book of PLAYBOOK_ORDER) {
       const sc = (today[book] = unpack(file.books[book]).scenarios[0]);
       assertPlanned(sc, dailyPlan(d, book), 0);
+      const air = MOMENTS[sc.moment.id].air;
+      if (air) {
+        shots++;
+        if (sc.analysis.reads[0].air >= air) downfield++;
+      }
       if (prev && dateAt(1, prev.d) === d) {
         assert.notEqual(sc.concept, prev.today[book].concept, `${book} ${d}`);
         assert.notEqual(sc.moment.id, prev.today[book].moment.id, `${book} ${d}`);
@@ -225,6 +231,7 @@ test("the shipped first snaps follow the plan, and consecutive openers differ", 
     }
     prev = { d, today };
   }
+  assert.ok(downfield >= shots * 0.8, `${downfield} of ${shots} shots go downfield`);
 });
 
 test("new behavior follows the moment: names, lean and half the distance", () => {

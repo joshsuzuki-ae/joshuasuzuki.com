@@ -13,6 +13,8 @@ import { MOMENTS } from "./daily-moments.js";
 // Each play was measured in its book and formations. `clear` is about how
 // often one draw of it gives a clear key; `off` lists the spots (see
 // dailySpots) where it is too weak to call. `worth` overrides the concept's.
+// `shot: false` keeps a deep call that mostly ends underneath here out of
+// the moments that take only shots.
 
 const DEEP = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
 // Dropbacks that usually go downfield, fit for a shot beside the deep calls.
@@ -75,7 +77,7 @@ function play(name, concept, formations, type, o = {}) {
     clear: o.clear,
     worth: o.worth ?? WORTH[concept],
     deep: DEEP.has(concept),
-    shot: DEEP.has(concept) || DOWNFIELD.has(concept) || type === "pa",
+    shot: o.shot ?? (DEEP.has(concept) || DOWNFIELD.has(concept) || type === "pa"),
     sideline: SIDELINE.has(concept),
     groups: Object.keys(GROUPS).filter((g) => GROUPS[g].includes(concept)),
   };
@@ -92,9 +94,9 @@ const POOLS = {
     play("Jet Sweep RB Screen", "rbScreen", ["gunTrey"], "screen", { own: true, motion: "jet", beats: true, clear: 0.67 }),
     play("Wanda Crossers", "paCrossers", ["wing12"], "pa", { weight: 0.7, clear: 0.65 }),
     play("TE Screen", "teScreen", ["iPro"], "screen", { clear: 0.8 }),
-    play("Wanda Dig", "longDig", ["aceTwins"], "pa", { weight: 0.7, clear: 0.66 }),
+    play("Wanda Dig", "longDig", ["aceTwins"], "pa", { shot: false, weight: 0.7, clear: 0.66 }),
     play("Deep Cross", "yCross", ["ucDoubles"], "dropback", { clear: 0.6 }),
-    play("Smash", "smash", ["gunSplit21"], "dropback", { clear: 0.7 }),
+    play("Smash", "smash", ["gunSplit21"], "dropback", { shot: false, clear: 0.7 }),
     play("Four Verts", "verts", ["ucDoubles"], "dropback", { off: ["thirdLong"], clear: 0.67 }),
     play("Bunch Mesh", "mesh", ["gunBunch"], "dropback", { clear: 0.68 }),
     play("Double Slants", "lion", ["ucDoubles"], "quick", { weight: 0.7, clear: 0.52 }),
@@ -110,7 +112,7 @@ const POOLS = {
     play("RB Screen", "rbScreen", ["ucDoubles"], "screen", { own: true, clear: 0.79 }),
     play("Naked Boot", "paBoot", ["aceTwins"], "pa", { clear: 0.6 }),
     play("Mills Shot", "paShot", ["ucDoubles"], "pa", { condensed: true, clear: 0.83 }),
-    play("Long Dig", "longDig", ["aceTwins"], "pa", { weight: 0.7, clear: 0.59 }),
+    play("Long Dig", "longDig", ["aceTwins"], "pa", { shot: false, weight: 0.7, clear: 0.59 }),
     play("Deep Cross", "yCross", ["ucDoubles"], "dropback", { condensed: true, clear: 0.73 }),
     play("13 Drive", "drive", ["tight13"], "dropback", { clear: 0.61 }),
     play("Smash", "smash", ["ucDoubles"], "dropback", { worth: 0.85, condensed: true, clear: 0.63 }),
@@ -126,7 +128,7 @@ const POOLS = {
     play("Texas", "texas", ["gunDoubles"], "quick", { own: true, beats: true, clear: 0.54 }),
     play("Spacing", "spacing", ["gunEmpty"], "quick", { own: true, weight: 0.35, off: ["redZone"], clear: 0.28 }),
     play("Smash", "smash", ["gunDoubles"], "dropback", { own: true, clear: 0.76 }),
-    play("All-Go", "verts", ["gunTrips"], "dropback", { own: true, worth: 0.45, off: ["thirdLong"], clear: 0.75 }),
+    play("All-Go", "verts", ["gunTrips"], "dropback", { own: true, shot: false, worth: 0.45, off: ["thirdLong"], clear: 0.75 }),
     play("Stick", "stick", ["gunTrips"], "quick", { clear: 0.53 }),
     play("Bunch Mesh", "mesh", ["gunBunch"], "dropback", { clear: 0.73 }),
     play("Sail", "flood", ["gunTrips"], "dropback", { clear: 0.6 }),
@@ -150,7 +152,7 @@ const POOLS = {
     play("Mills", "paShot", ["gunTrips", "gunTrey"], "pa", { clear: 0.67 }),
     play("Deep Cross", "yCross", ["gunFlex12", "gunDoubles"], "dropback", { clear: 0.68 }),
     play("Flood", "flood", ["gunBunch", "gunTrey", "gunTrips"], "dropback", { clear: 0.48 }),
-    play("Smash", "smash", ["gunDoubles", "gunTrips", "gunTrey"], "dropback", { worth: 0.8, clear: 0.67 }),
+    play("Smash", "smash", ["gunDoubles", "gunTrips", "gunTrey"], "dropback", { shot: false, worth: 0.8, clear: 0.67 }),
     play("Boot", "paBoot", ["aceTwins", "gunFlex12"], "pa", { clear: 0.57 }),
     play("Drift", "drift", ["gunTrey", "wing12"], "pa", { clear: 0.75 }),
     play("Drive", "drive", ["gunFlex12", "gunDoubles"], "dropback", { clear: 0.55 }),

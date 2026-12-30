@@ -12,6 +12,7 @@
 //   lean     leanCoverage options (defense.js), applied in tendencies()
 //   prefer   weights on play types, and on `deep`, `sideline` and `gun`
 //   only     which plays it takes at all (daily-plays.js playFits)
+//   air      air yards the answer should travel; the draw looks for one
 //   often    weight on how often it comes up
 //   worth    about what the answer is worth here, for balancing a day
 //   tips     coach tips of its own
@@ -37,7 +38,7 @@ export const MOMENTS = {
   scriptedShot: {
     label: "Scripted shot", slots: [0, 1, 2], often: 0.6,
     downs: [FIRST(3), [2, 3, 6, 1]], los: [35, 60], margin: [-7, 7], run: [0.7, 0.9],
-    lean: { runRead: 0.7 }, only: "shot", prefer: { deep: 1.5 }, worth: 0.65,
+    lean: { runRead: 0.7 }, only: "shot", air: 10, prefer: { deep: 1.5 }, worth: 0.65,
   },
   backedUp: {
     label: "Backed up", slots: [0, 1, 2, 3],
@@ -124,4 +125,5 @@ export const momentOf = (sit) => {
   return id && Object.prototype.hasOwnProperty.call(MOMENTS, id) ? MOMENTS[id] : null;
 };
 export const momentLean = (sit) => (momentOf(sit) || {}).lean || null;
+export const momentAir = (sit) => (momentOf(sit) || {}).air ?? null;
 export const momentTips = (sit) => (momentOf(sit) || {}).tips || [];
