@@ -2851,8 +2851,9 @@ test("answer keys: a Daily's answers aren't sacked before the throw, early, typi
   const m = await load();
   const playbooks = await sim("playbooks.js");
   for (const book of playbooks.PLAYBOOK_ORDER) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-11-24", playbook: book });
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2027-01-20", playbook: book });
     for (const sc of game.scenarios) {
+      assert.ok(sc.moment, `${book} ${sc.concept}: drawn from the Daily's plan`);
       const rd = sc.analysis && sc.analysis.reads[0];
       assert.ok(rd, `${book} ${sc.concept}: every Daily snap has an answer`);
       const su = m.game.snapSetup(game, sc);
@@ -2872,12 +2873,14 @@ test("Dailies: every snap has a key with an answer the player can reach and that
   // Reid 14 Sep and McCarthy 27 Sep and 12 Oct 2026: the answer thrown on
   // time was picked before noPickOnRightRead.
   const cases = [["2026-11-03", "reid"], ["2026-11-25", "reid"], ["2026-09-14", "reid"], ["2026-09-27", "mccarthy"], ["2026-10-12", "mccarthy"]];
-  for (const day of ["2026-09-26", "2026-10-07", "2026-11-14", "2026-12-02", "2027-01-09", "2027-02-20"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
+  // The rest are spread over the planned draw (daily-plan.js).
+  for (const day of ["2026-12-29", "2027-01-09", "2027-02-20", "2027-04-03", "2027-06-17", "2027-09-12"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
   for (const [dateKey, book] of cases) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
     assert.equal(game.scenarios.length, 5);
     game.scenarios.forEach((sc, i) => {
       const an = sc.analysis;
+      if (dateKey >= "2026-12-27") assert.ok(sc.moment, `${book} ${dateKey} snap ${i + 1}: drawn from the Daily's plan`);
       assert.ok(an && an.bestId && an.reads[0], `${book} ${dateKey} snap ${i + 1} (${sc.concept}): no answer key`);
       assert.equal(an.reads[0].id, an.bestId, "the answer leads the reads");
       assert.ok(an.reads[0].idealT <= an.sackT - 0.25, `${book} ${dateKey} snap ${i + 1}: the answer comes after the rush`);
@@ -3539,9 +3542,10 @@ test("a man defense against a spread set lines its safeties and linebackers up o
 test("a Daily can't fail to build: with the draw capped it still gets five keyed snaps worth throwing, fair at every snap moment, and says how", async () => {
   const m = await load();
   for (const [book, cap] of [["reid", 0], ["johnson", 0], ["mcvay", 1]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2027-01-12", playbook: book, drawCap: cap });
     assert.equal(game.scenarios.length, 5);
     for (const sc of game.scenarios) {
+      assert.ok(sc.moment, `${book} cap ${cap}: ${sc.concept} keeps its planned moment`);
       assert.ok(sc.analysis && sc.analysis.bestId, `${book} cap ${cap}: ${sc.concept} is keyed`);
       assert.ok(sc.analysis.reads[0].value >= 0.25, `${book} cap ${cap}: ${sc.concept}'s answer is worth throwing`);
       if (cap === 0) assert.equal(sc.fallback, "knownGood");
@@ -3552,11 +3556,11 @@ test("a Daily can't fail to build: with the draw capped it still gets five keyed
         assert.ok(s.result.kind !== "run" && s.result.kind !== "int", `${book} ${sc.concept}: ${s.result.kind} on the answer`);
       }
     }
-    const again = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    const again = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2027-01-12", playbook: book, drawCap: cap });
     assert.deepEqual(again.scenarios.map((s) => s.seed), game.scenarios.map((s) => s.seed), "the same five every time");
   }
   // Uncapped, a Daily that goes past the cap says which step it took.
-  const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: "reid" });
+  const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2027-01-12", playbook: "reid" });
   for (const sc of real.scenarios) assert.ok([undefined, null, "newCoverage", "anyCoverage", "knownGood", "bestKeyed", "unkeyed", "reserve"].includes(sc.fallback), `${sc.fallback}`);
 });
 
