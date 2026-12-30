@@ -46,6 +46,7 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createPacing, pacingMode } from "./weight/pacing.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
@@ -114,6 +115,9 @@ const ydUnitEl = h("span", { class: "fp-yd-unit" });
 const ydTagEl = h("div", { class: "fp-yd-tag" });
 if (yardageEl) yardageEl.append(h("div", { class: "fp-yd-main" }, ydNumEl, ydUnitEl), ydTagEl);
 let previewDirty = true;
+// Asks for a frame of the picture, waking the loop if it sleeps (weight/pacing.js).
+let wakeFrames = () => {};
+const redrawSoon = () => ((previewDirty = true), wakeFrames());
 
 // What the top strip and the buttons take off each side of the picture
 // (including safe-area insets on phones): the throw chips stay clear.
@@ -240,7 +244,7 @@ const clock = {
   later(fn, ms) {
     const t = { at: clock.now() + ms, fn };
     if (clock.manual) clock.timers.push(t);
-    else t.id = setTimeout(fn, ms);
+    else t.id = setTimeout(() => { try { fn(); } finally { wakeFrames(true); } }, ms);
     return t;
   },
   cancel(t) {
@@ -329,7 +333,7 @@ const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 let picture = null;
 const view = createView();
-const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake"), changed: () => (previewDirty = true) });
+const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get("shake"), changed: redrawSoon });
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
@@ -377,7 +381,7 @@ function createGfxPicture(c, opts) {
     quality,
     weight,
     swap: swapCanvasFor,
-    onReady() { previewDirty = true; },
+    onReady: redrawSoon,
     live: () => app.state,
     onBroken() { pictureLost(); },
     onSwap(which, choice) {
@@ -401,7 +405,7 @@ function applyScale() {
   if (!picture) return;
   const r = stage.getBoundingClientRect();
   picture.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2), governor.level);
-  previewDirty = true;
+  redrawSoon();
   syncBottomClearance();
 }
 window.addEventListener("resize", applyScale);
@@ -2245,7 +2249,7 @@ const resultHud = hudResult.createResultHud({
   stopTape: () => stopTeachTape(),
   eyes: (s) => eyesOf(s),
   footprint: (s) => footprintOf(s),
-  redraw: () => (previewDirty = true),
+  redraw: redrawSoon,
   refresh: () => refreshAll(),
   quiet: () => clearBark(),
   layout: hudLayout,
@@ -3731,7 +3735,7 @@ function aimPreview() {
   const css = getComputedStyle(overlay.firstElementChild || overlay);
   previewAim.x = parseFloat(css.getPropertyValue("--aim-x")) || 0;
   previewAim.y = parseFloat(css.getPropertyValue("--aim-y")) || 0;
-  previewDirty = true;
+  redrawSoon();
 }
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
@@ -4118,6 +4122,7 @@ function perfText() {
     ...(gfx ? [`${picture.choice.renderer} renderer (${picture.choice.reason})`] : []),
     `${st.calls} draw calls  ${Math.round(st.triangles / 1000)}k triangles`,
     picture.gpu.slice(0, 84),
+    ...(pacing.mode === "off" ? [] : [pacing.text()]),
   ].join("\n");
 }
 
@@ -4678,14 +4683,23 @@ const more = attachControls({
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
 let paceOwed = 0;
+// Caps the frame rate, rests the loop on still screens and thins drawing in calm moments.
+const pacing = createPacing({
+  mode: pacingMode(params.get("fps"), !!bench), app, view, flow, clock, ui, overlay, weight, governor, meter, frame,
+  picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
+  busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: (s) => replayCam.glides || glidesIn(view) || carryOn.holds(s),
+  kick: () => sitKickSeen, driving: () => !!input.st.drive,
+});
+wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
-  if (!clock.manual) queued = requestAnimationFrame(frame);
+  if (!clock.manual && !(queued = pacing.next(now))) return;
   // Time only runs forward. A frame stamped before the last one (the first
   // frame's stamp can be earlier than the page's own clock) is a frame of no
   // time; a negative gap would hold the snap still until it was paid back.
-  const gap = Math.max(0, now - last);
+  let gap = Math.max(0, now - last);
   last += gap;
+  if (!clock.manual) gap = pacing.gap(gap);
   clock.at = last;
   runTimers();
   let paced = gap;
@@ -4915,14 +4929,19 @@ function frame(now, paint = true) {
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));
+    let drawDt = dtReal;
+    if (!clock.manual && paint && !held && pacing.mode !== "off") {
+      paint = pacing.draws(s, k, dtReal, previewDirty);
+      drawDt = pacing.dt;
+    }
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      aftermath.frame(s, activeTape, held ? 0 : dtReal);
+      aftermath.frame(s, activeTape, held ? 0 : drawDt);
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
-      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
+      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : drawDt, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();
@@ -4962,6 +4981,7 @@ function frame(now, paint = true) {
       flushUI();
     }, 0);
   }
+  if (!clock.manual) pacing.done();
 }
 
 if (params.has("debug")) {
@@ -4978,6 +4998,7 @@ if (params.has("debug")) {
     governor,
     weight,
     meter,
+    pacing,
     events,
     startSituation: (id) => startSituationGame(id),
     yardage: () => {
@@ -4993,6 +5014,7 @@ if (params.has("debug")) {
     manual() {
       clock.manual = true;
       cancelAnimationFrame(queued);
+      pacing.stop();
     },
     // `paint` false skips the drawing, for scripted runs.
     tick(ms = 1000 / 60, paint = true) {
