@@ -78,7 +78,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       mixer = createMixer(ctx);
       mixer.setVolumes(volumes, true);
       mixer.setScene(sceneNow(), 0.01);
-      stage = createStage(mixer, api, raw, { log: log.add, live: () => audio.enabled && running(), muted: () => !audio.enabled, bank });
+      stage = createStage(mixer, api, raw, { log: log.add, live: () => audio.enabled && running(), bank });
       stage.setRate(mixer.rate);
       if (game) stage.attach(game);
       if (!context) mixer.warm((fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 200)));
@@ -114,7 +114,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
 
   const audio = createAudio({ host });
   const raw = {};
-  for (const k of ["load", "unlock", "setEnabled", "setPaused", "setFocus", "playCall", "stopCall", "cutRadio", "stopPlayCall", "sfx", "react", "setSituation", "after"]) raw[k] = audio[k].bind(audio);
+  for (const k of ["load", "unlock", "setEnabled", "setPaused", "setFocus", "playCall", "stopCall", "cutRadio", "stopPlayCall", "sfx", "react", "setSituation"]) raw[k] = audio[k].bind(audio);
   const rawCalling = Object.getOwnPropertyDescriptor(audio, "calling").get;
   const hosted = audio.hosted;
 
@@ -281,11 +281,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     },
     setEnabled(on) {
       const was = audio.enabled;
+      // (Before sound is back, so what passed meanwhile stays unheard.)
+      if (on && !was && stage) stage.leave(false);
       raw.setEnabled(on);
       if (was !== audio.enabled) {
         if (mixer) log.add(on ? "sound.on" : "sound.off");
         if (!on) gate.stopCall("stopped");
-        if (!on && stage) stage.mute();
+        if (!on && stage) stage.leave();
         if (!on) slowed = false;
         else if (hosted.failed) retryNow();
         ui.inner.changed();
@@ -326,16 +328,6 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       if (audio.enabled && running()) log.add(`crowd.${kind}`);
       return raw.react(kind, extra);
     },
-    // What the wiring queues belongs to the down it was queued on: quitting,
-    // or a restart still building its first down, leaves it behind.
-    after(fn, ms) {
-      const app = game && game.app;
-      if (!app) return raw.after(fn, ms);
-      const { state, game: g } = app;
-      return raw.after(() => {
-        if (app.state && app.state === state && app.game === g) fn();
-      }, ms);
-    },
     setSituation(s) {
       raw.setSituation(s);
       if (stage) stage.setSituation(s);
@@ -354,7 +346,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
 
   // ------------------------------------------------------------ the game
 
-  const seen = { choice: false, lob: false, replay: false, drawer: false, spoke: 0, scrub: null };
+  const seen = { choice: false, lob: false, replay: false, drawer: false, scrub: null };
 
   function watch() {
     const { app, flow } = game;
@@ -366,11 +358,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     if (lob && !seen.lob) ui.inner.play("arm");
     seen.lob = lob;
     const drawer = !!(app.drawer || app.menu);
-    // A drawer that cued itself since the last frame has been heard, however late this frame is.
-    const spoke = ui.inner.toggled !== seen.spoke;
-    if (drawer !== seen.drawer && !spoke && s && s.phase === "presnap" && !app.paused) ui.inner.auto(drawer ? "open" : "close", 0);
+    if (drawer !== seen.drawer && s && s.phase === "presnap" && !app.paused) ui.inner.auto(drawer ? "open" : "close", 0);
     seen.drawer = drawer;
-    seen.spoke = ui.inner.toggled;
     const lp = app.loopReplay;
     const tape = lp && flow.loopTape;
     const replay = !!(tape || app.replay);
@@ -468,12 +457,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       const dt = lastTick ? Math.min(0.1, (now - lastTick) / 1000) : 0;
       lastTick = now;
       if (gate.holding) gate.tick(game.app.paused || covered() ? 0 : dt);
-      if (!mixer) return;
-      if (!audio.enabled) {
-        // Followed unheard, so this play's replay has sound once it is back on.
-        stage.tick(dt, { paused: paused || !!game.app.paused });
-        return;
-      }
+      if (!mixer || !audio.enabled) return;
       // Resumed with slow motion over.
       if (slowed && !slow && !paused && !game.app.paused) slowed = false;
       if (game.atEnd && game.app.game && ended !== game.app.game && game.atEnd()) sound.finish();

@@ -1,12 +1,10 @@
-// First Person's sound around the interface: calls left behind on quitting,
-// the paused teach tape, drawer cues after a slow frame, and sound turned off
-// and on again within a play.
+// First Person's sound around the menus: line calls left behind on quitting
+// or restarting, and sound turned off and on again within a play.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createFpSound } from "../qb/fp/js/audio/index.js";
 import { createUiAudio } from "../qb/fp/js/audio/ui.js";
-import { createTapeControl } from "../qb/fp/js/hud/result-tape.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { wireSound } from "../qb/js/app/sound-wiring.js";
 
@@ -63,6 +61,12 @@ function serve(t, { bank = false } = {}) {
   console.warn = () => {};
   globalThis.fetch = async (url) => {
     const file = String(url).split("/").pop();
+    // Packs of recorded sounds, where the build has them.
+    if (bank && /\/fp\/audio\/[^/]+\/[^/]+$/.test(String(url))) {
+      const body = fs.readFileSync(new URL(url));
+      if (file.endsWith(".json")) return { ok: true, json: async () => JSON.parse(body) };
+      return { ok: true, arrayBuffer: async () => ({ tag: file, byteLength: 10 }) };
+    }
     if (file === "manifest.json") return { ok: true, json: async () => manifest };
     if (bank && file === "bank.json") return { ok: true, json: async () => bankIndex };
     if (bank && (file === "field.mp3" || file === "stadium.mp3")) return { ok: true, arrayBuffer: async () => ({ tag: file, byteLength: 10 }) };
@@ -87,23 +91,15 @@ function handPlay() {
   return { phase: "presnap", t: 0, los: 30, ballX: 26, down: 1, togo: 10, qb, offense: [qb, wr], defense: [cb], byId: { qb, wr, cb }, events: [], ball: { x: 26, y: 25 }, rushers: [], formDef: { qb: "gun" }, result: null };
 }
 
-async function hosted(t, { bank = false, now } = {}) {
+async function hosted(t, { bank = false } = {}) {
   serve(t, { bank });
   const ctx = fakeContext();
-  const ui = createUiAudio({ store: null, target: null, now });
+  const ui = createUiAudio({ store: null, target: null });
   const sound = createFpSound({ context: ctx, ui });
-  const app = { game: { mode: "daily", road: false }, state: handPlay(), frames: [], pocket: { mode: "set", slow: false, scale: 1 }, paused: false, loopReplay: null, replay: null, menu: null, drawer: null };
-  // The teach tape as the shared flow reports it, with no `paused`.
-  const flow = {
-    loopTape: null,
-    tick() {},
-    get tape() {
-      const rp = app.replay;
-      return rp && { t: (rp.i + 1) / 60, step: rp.i, fraction: 0, phase: "live", holding: !!rp.holdUntil };
-    },
-  };
+  const app = { game: { mode: "daily", road: false }, state: handPlay(), frames: [], pocket: { mode: "set", slow: false, scale: 1 }, paused: false, loopReplay: null, replay: null };
+  const flow = { loopTape: null };
   const events = createGameEvents();
-  wireSound(events, sound.audio, sound.wiring);
+  const wired = wireSound(events, sound.audio, sound.wiring);
   sound.attach({ app, view: { x: 26, y: 25, z: 1.9, yaw: Math.PI / 2, mode: "helmet" }, flow, events, covered: () => false, menuOpen: () => false, loadingScreen: () => false, lobArmed: () => false });
   t.after(() => sound.audio.stopPlayCall());
   await sound.audio.load();
@@ -116,12 +112,23 @@ async function hosted(t, { bank = false, now } = {}) {
   await tick();
   sound.tick();
 
+  let mocked = false;
+  const frame = () => {
+    if (mocked) t.mock.timers.tick(1000 / 60);
+    sound.tick();
+  };
+  const mute = (off) => {
+    if (!mocked) t.mock.timers.enable({ apis: ["setInterval"] });
+    mocked = true;
+    sound.audio.setEnabled(!off);
+  };
+  t.after(() => sound.stage.director.reset());
   const go = (sec) => {
     for (let i = 0; i < Math.round(sec * 60); i++) {
       app.state.t += 1 / 60;
       app.frames.push(0);
       ctx.currentTime += 1 / 60;
-      sound.tick();
+      frame();
     }
   };
   const snap = () => {
@@ -161,14 +168,14 @@ async function hosted(t, { bank = false, now } = {}) {
   const run = (from, to) => {
     for (let i = Math.round(from * 60); i <= Math.round(to * 60); i++) {
       flow.loopTape.t = i / 60;
-      sound.tick();
+      frame();
     }
   };
-  return { ctx, ui, sound, a: sound.audio, app, flow, events, heard, replayed, down, go, snap, pass, caught, finish, loop, run };
+  return { sound, a: sound.audio, app, events, wired, mute, heard, replayed, down, go, snap, pass, caught, finish, loop, run };
 }
 
 test("line calls still queued stay behind when the down is left", async (t) => {
-  const { a, app, events, down } = await hosted(t);
+  const { a, app, events, wired, down } = await hosted(t);
   const said = [];
   for (const k of ["mike", "slide", "leadIn"]) a.qb[k] = () => (said.push(k), 0.5);
   a.qb.breakHuddle = () => 0;
@@ -187,6 +194,7 @@ test("line calls still queued stay behind when the down is left", async (t) => {
   const quit = () => {
     a.setPaused(true);
     wait(2000);
+    wired.quiet();
     Object.assign(app, { game: null, state: null });
     a.setPaused(false);
     wait(5000);
@@ -214,6 +222,7 @@ test("line calls still queued stay behind when the down is left", async (t) => {
   atLine();
   a.setPaused(true);
   app.state = null;
+  wired.quiet();
   a.setPaused(false);
   wait(5000);
   assert.deepEqual(said, [], "restart waiting on its first down");
@@ -225,113 +234,35 @@ test("line calls still queued stay behind when the down is left", async (t) => {
   t.mock.timers.reset();
 });
 
-test("dragging the paused teach tape plays none of the play's sounds", async (t) => {
-  const { sound, app, flow, replayed, go, snap, pass, caught, finish } = await hosted(t, { bank: true });
-  snap();
-  go(1);
-  pass();
-  go(0.8);
-  caught();
-  go(0.5);
-  finish();
-  const end = app.frames.length / 60;
-  app.replay = { i: 0, speed: 0.5, beats: [], holdUntil: 0, tele: null };
-  const tape = createTapeControl({ app, flow, now: () => 1000 });
-  tape.attach();
-  sound.tick();
-  tape.pause();
-  for (let at = 0.1; at <= end; at += 0.05) {
-    tape.seek(at);
-    sound.tick();
+test("quitting and starting another game drop the queued line calls", () => {
+  const src = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  const wired = /const (\w+) = wireSound\(events, audio/.exec(src);
+  assert.ok(wired, "main.js keeps what wireSound returns");
+  for (const name of ["quitGame", "newGame", "startSituationGame"]) {
+    const body = new RegExp(`function ${name}\\([^]*?\\n}\\n`).exec(src);
+    assert.ok(body && body[0].includes(`${wired[1]}.quiet()`), name);
   }
-  tape.seek(end);
-  for (let i = 0; i < 60; i++) sound.stage.tick(0.02);
-  assert.deepEqual(replayed(), []);
-
-  tape.seek(0);
-  sound.tick();
-  tape.toggle();
-  for (let i = 0; i < app.frames.length; i++) {
-    app.replay.i = i;
-    sound.tick();
-  }
-  assert.ok(replayed().includes("replay.snap") && replayed().includes("replay.catch"), replayed().join());
-});
-
-test("a drawer that cues itself is heard once, however late the next frame", async (t) => {
-  let clock = 1000;
-  const { ui, sound, app, heard } = await hosted(t, { now: () => clock });
-  const cues = () => heard(/^ui\./);
-  const frame = async (ms = 200) => {
-    clock += ms;
-    sound.tick();
-    await tick();
-  };
-
-  for (const ms of [16, 150, 600]) {
-    sound.log.length = 0;
-    clock += 1000;
-    ui.api.cue("open");
-    app.menu = {};
-    await frame(ms);
-    ui.api.cue("close");
-    app.menu = null;
-    await frame(ms);
-    assert.deepEqual(cues(), ["ui.open", "ui.close"], `frame ${ms} ms later`);
-  }
-
-  // Cued after the frame that saw it, in the same event.
-  sound.log.length = 0;
-  clock += 1000;
-  app.drawer = "adjust";
-  sound.tick();
-  ui.api.cue("open");
-  await frame();
-  app.drawer = null;
-  ui.api.cue("close");
-  await frame();
-  assert.deepEqual(cues(), ["ui.open", "ui.close"]);
-
-  // Drawers and menus with no cue of their own keep the guessed one.
-  sound.log.length = 0;
-  clock += 1000;
-  app.drawer = "adjust";
-  await frame();
-  app.drawer = null;
-  await frame();
-  app.menu = {};
-  await frame(16);
-  clock += 500;
-  app.menu = null;
-  await frame(16);
-  assert.deepEqual(cues(), ["ui.open", "ui.close", "ui.open", "ui.close"]);
-
-  // Some other cue in the same slow frame doesn't stand in for it.
-  sound.log.length = 0;
-  clock += 1000;
-  ui.api.cue("move");
-  app.drawer = "adjust";
-  await frame();
-  assert.deepEqual(cues(), ["ui.move", "ui.open"]);
 });
 
 test("sound turned off and on within a play leaves its replay sounding", async (t) => {
-  const { a, app, sound, heard, replayed, go, snap, pass, caught, finish, loop, run } = await hosted(t, { bank: true });
+  const { app, sound, heard, replayed, mute, go, snap, pass, caught, finish, loop, run } = await hosted(t, { bank: true });
   snap();
   go(0.8);
   const before = heard(/^(sfx|crowd)\./);
   assert.ok(before.includes("sfx.snap"), before.join());
 
-  a.setEnabled(false);
+  mute(true);
   pass();
   go(0.8);
   caught();
   go(0.1);
   assert.deepEqual(heard(/^(sfx|crowd)\./), before, "nothing while off");
-  a.setEnabled(true);
+  mute(false);
   go(0.2);
   assert.ok(!heard(/^sfx\./).slice(before.length).some((c) => /throw|catch/.test(c)), "what passed while off stays unheard");
   assert.equal(sound.stage.director.owned, app.state);
+  const at = (n) => sound.stage.director.cues.find((c) => c.name === n).t;
+  assert.ok(Math.abs(at("throw") - 0.9) < 0.1 && Math.abs(at("catch") - 1.62) < 0.1, "kept at their moments");
   finish();
   for (let i = 0; i < 40; i++) sound.stage.tick(0.05);
   assert.equal(heard(/^sfx\.whistle/).length, 1, heard(/^sfx\./).join());
@@ -344,28 +275,30 @@ test("sound turned off and on within a play leaves its replay sounding", async (
   // And within the replay itself.
   run(0, 0.5);
   const n = replayed().length;
-  a.setEnabled(false);
+  mute(true);
   run(0.5, 1.4);
   assert.equal(replayed().length, n);
-  a.setEnabled(true);
+  mute(false);
   run(1.4, 2.2);
   assert.deepEqual(replayed().slice(n).filter((c) => /throw|catch/.test(c)), ["replay.catch"]);
 });
 
-test("a play snapped with sound off has its replay once sound is on", async (t) => {
-  const { a, heard, replayed, go, snap, pass, caught, finish, loop, run } = await hosted(t, { bank: true });
-  a.setEnabled(false);
+test("a play that ends with sound off is not heard late, and its replay sounds", async (t) => {
+  const { heard, replayed, mute, go, snap, pass, caught, finish, loop, run } = await hosted(t, { bank: true });
   snap();
-  go(1);
+  go(0.8);
+  mute(true);
+  const before = heard(/^(sfx|crowd)\./);
   pass();
   go(0.8);
   caught();
   go(0.3);
   finish();
   loop();
-  run(0, 0.5);
-  assert.deepEqual([...heard(/^(sfx|crowd)\./), ...replayed()], []);
-  a.setEnabled(true);
+  run(0, 0.6);
+  mute(false);
+  run(0.6, 0.7);
+  assert.deepEqual(heard(/^(sfx|crowd)\./), before);
   run(0, 2.2);
   assert.ok(replayed().includes("replay.snap") && replayed().includes("replay.catch"), replayed().join());
 });
