@@ -15,46 +15,54 @@ import { DOWNFIELD, DEG, clamp, lerp, smooth, wrap } from "./track.js";
 // out    seconds it takes to get round
 // hold   seconds after the fake ends that it starts home (before: negative)
 // back   seconds after the fake ends that it is within 30 degrees of home
+// done   seconds after the fake ends that it is home at the latest
 // top    fastest it turns, degrees a second
+// lean   most degrees off home that it slows at, on the first read
 // dip    degrees the eyes drop toward the back
 // pass   share of the player's own looking that moves the head while turned
+//
+// `back` falls by the earliest throw that earns credit (0.32 s after a quick
+// fake, 0.67 boot, 0.82 long, 1.07 deep) and `done` before the earliest
+// recommended one (0.4 s later). Deep shots come home sooner than that, to
+// see the middle safety's move.
+const turn = (far, from, out, hold, back, done, top, lean, dip, pass) => Object.freeze({ far, from, out, hold, back, done, top, lean, dip, pass });
 export const TURNS = Object.freeze({
   center: Object.freeze({
-    boot: Object.freeze({ far: 145, from: 0.03, out: 0.62, hold: -0.04, back: 0.55, top: 370, dip: 7, pass: 0.65 }),
-    deep: Object.freeze({ far: 140, from: 0.04, out: 0.64, hold: 0.04, back: 0.64, top: 350, dip: 7, pass: 0.65 }),
-    long: Object.freeze({ far: 150, from: 0.05, out: 0.7, hold: -0.08, back: 0.52, top: 350, dip: 8, pass: 0.65 }),
-    quick: Object.freeze({ far: 130, from: 0.02, out: 0.52, hold: 0.06, back: 0.53, top: 390, dip: 5, pass: 0.7 }),
+    boot: turn(150, 0.02, 0.72, 0.04, 0.6, 1.0, 330, 16, 7, 0.6),
+    deep: turn(142, 0.02, 0.78, 0.12, 0.76, 1.15, 285, 24, 7, 0.6),
+    long: turn(150, 0.03, 0.84, 0.02, 0.7, 1.12, 285, 24, 7, 0.6),
+    quick: turn(105, 0, 0.46, -0.02, 0.37, 0.68, 340, 14, 5, 0.65),
   }),
   gun: Object.freeze({
-    boot: Object.freeze({ far: 80, from: 0.12, out: 0.46, hold: -0.1, back: 0.38, top: 280, dip: 6, pass: 0.7 }),
-    deep: Object.freeze({ far: 60, from: 0.1, out: 0.4, hold: -0.18, back: 0.25, top: 240, dip: 7, pass: 0.75 }),
-    long: Object.freeze({ far: 70, from: 0.1, out: 0.46, hold: -0.3, back: 0.2, top: 240, dip: 7, pass: 0.75 }),
-    quick: Object.freeze({ far: 45, from: 0.08, out: 0.34, hold: 0, back: 0.36, top: 220, dip: 5, pass: 0.8 }),
+    boot: turn(50, 0.1, 0.44, -0.15, 0.35, 0.75, 200, 14, 4, 0.7),
+    deep: turn(45, 0.06, 0.38, -0.27, 0.1, 0.4, 200, 12, 4, 0.75),
+    long: turn(45, 0.08, 0.42, -0.42, 0, 0.3, 200, 12, 4, 0.75),
+    quick: turn(35, 0.05, 0.32, -0.07, 0.25, 0.5, 180, 10, 3.5, 0.8),
   }),
 });
 
 export const UNWIND = Object.freeze({
   mark: 30 * DEG, // "back" is timed to this far off home
-  deepest: 158 * DEG, // the planned path never goes past this
-  knee: 150 * DEG, // past here the player's look is squeezed
-  most: 172 * DEG, // and never reaches this
+  deepest: 162 * DEG, // the planned path never goes past this
+  knee: 156 * DEG, // past here the player's look is squeezed
+  most: 174 * DEG, // and never reaches this
   least: 0.6, // least share of `far` travelled from a look already that way
   carry: 0.25, // share of the look at the snap that shifts the deepest point
-  auto: 0.15, // share of the game's own turn on an upright phone let through
   creep: 0.07, // most share of the turn given back while lingering
   lens: 0.06, // share added to the lens while turned under center
+  weak: 1.5, // a weaker turn shrinks by gain to this power
 });
 
 // Coming home early: fastest aimed for (degrees a second), least and most seconds.
 export const HURRIES = Object.freeze({
-  throw: Object.freeze({ top: 520, least: 0.2, most: 0.55 }),
-  move: Object.freeze({ top: 420, least: 0.24, most: 0.68 }),
-  choose: Object.freeze({ top: 440, least: 0.24, most: 0.62 }),
-  down: Object.freeze({ top: 360, least: 0.3, most: 0.75 }),
+  throw: Object.freeze({ top: 500, least: 0.22, most: 0.6 }),
+  move: Object.freeze({ top: 440, least: 0.25, most: 0.65 }),
+  choose: Object.freeze({ top: 440, least: 0.25, most: 0.65 }),
+  down: Object.freeze({ top: 380, least: 0.3, most: 0.75 }),
   off: Object.freeze({ top: 400, least: 0.24, most: 0.7 }),
 });
 
-const WEIGHTS = [3, 1.8, 1.1, 0.7, 0.5];
+const WEIGHTS = [3.4, 1.8, 1.1, 0.7, 0.5];
 
 // ------------------------------------------------------------ the path
 
@@ -83,12 +91,14 @@ export function pathAt(p, t) {
 }
 
 // Out to `far` in T seconds: a brisk start and a longer arrival.
-const RISE = 0.28, ARRIVE = 0.4;
+const RISE = 0.27, ARRIVE = 0.35;
 const OUT_SHAPE = 1 / (1 - (RISE + ARRIVE) / 2);
 
-// Home from `far`, starting at speed p.v, at top speed V. Slows to `slow`
-// by the time `rest` is left, drifts there and eases to a stop.
-function homeward(p, far, V, rest, slow, rise, fall) {
+// Home from `far`, starting at speed p.v, at top speed V. Slows by the
+// time `rest` is left, drifts there and eases to a stop over `tail` seconds.
+const DRIFT = 0.3; // share of the tail drifted at one speed
+function homeward(p, far, V, rest, tail, rise, fall) {
+  const slow = Math.min(V * 0.6, rest / (tail * (DRIFT + (1 - DRIFT) / 2)));
   const d = far - rest;
   let a = rise, b = fall;
   const need = ((p.v + V) / 2) * a + ((V + slow) / 2) * b;
@@ -98,9 +108,9 @@ function homeward(p, far, V, rest, slow, rise, fall) {
   ramp(p, cruise, V);
   ramp(p, b, slow);
   p.settled = p.t;
-  const T = rest / slow;
-  ramp(p, T * 0.3, slow);
-  ramp(p, T * 1.4, 0);
+  const T = rest / slow / (DRIFT + (1 - DRIFT) / 2);
+  ramp(p, T * DRIFT, slow);
+  ramp(p, T * (1 - DRIFT), 0);
   return p;
 }
 
@@ -117,7 +127,13 @@ function passes(p, far, left) {
 // ------------------------------------------------------------ the play
 
 const upright = (aspect) => (aspect > 0 ? clamp((0.95 - aspect) / 0.4, 0, 1) : 0);
-const bearing = (from, x, y, ahead = 3) => wrap(Math.atan2(Math.max(from.y + ahead, y) - from.y, x - from.x) - DOWNFIELD);
+// Half the width of the picture, as halfAcross in view.js has it.
+function halfAcross(aspect) {
+  const a = aspect > 0 ? aspect : 16 / 9;
+  const half = Math.tan(33 * DEG) * a;
+  return Math.atan(a < 1 ? Math.max(half, Math.min(Math.tan(27 * DEG), Math.tan(49 * DEG) * a)) : half);
+}
+const bearing = (from, x, y, ahead = 2) => wrap(Math.atan2(Math.max(from.y + ahead, y) - from.y, x - from.x) - DOWNFIELD);
 
 // About where a receiver will be `T` seconds on.
 function ahead(p, T) {
@@ -140,11 +156,15 @@ function ahead(p, T) {
   return { x: x + dx * left, y: y + dy * left };
 }
 
-// About where the quarterback will be `T` seconds after the snap.
-function qbAt(s, fake, set, T) {
+// About where the quarterback will be `T` seconds after the snap: a yard
+// back through the fake, then off toward where he sets.
+function qbAt(s, fake, T) {
   const a = s.qbStart || s.qb, b = s.dropTarget || a;
-  const k = clamp(T / set, 0, 1) * smooth((T - fake) / 0.9);
-  return { x: lerp(a.x, b.x, k), y: Math.min(a.y - 1, lerp(a.y, b.y, Math.min(1, k * 1.15))) };
+  const u = Math.max(0, T - fake - 0.1);
+  const run = u < 0.6 ? (u * u * 5.6) / 1.2 : 5.6 * (u - 0.3);
+  const dx = b.x - a.x, dy = b.y - (a.y - 1), d = Math.hypot(dx, dy) || 1;
+  const k = Math.min(1, run / d);
+  return { x: a.x + dx * k, y: a.y - 1 + dy * k };
 }
 
 // The reads that count, with where each will be seen as the head comes home.
@@ -155,22 +175,56 @@ function readsOf(play, at) {
     if (play.read) out.push({ at: play.read, later: play.read, w: WEIGHTS[0], id: null });
     return out;
   }
-  const from = qbAt(s, play.fake, play.setTime, at), then = qbAt(s, play.fake, play.setTime, at + 0.4);
+  const from = qbAt(s, play.fake, at), then = qbAt(s, play.fake, at + 0.4);
   const def = s.playDef || {};
+  // The man the play has him watch through the fake comes first.
   const held = def.holdEyes && s.byRole && s.byRole[def.holdEyes];
-  for (const r of s.reads) {
-    const p = s.byId[r.id];
-    if (!p || !p.route || p.block || p.status === "blocking" || p.route.stalk) continue;
+  const men = s.reads.map((r) => s.byId[r.id]).filter((p) => p && p.route && !p.block && p.status !== "blocking" && !p.route.stalk
     // A back waiting in his check is still behind him.
-    if (p.route.check || p.status === "check") continue;
+    && !p.route.check && p.status !== "check");
+  if (held && men.includes(held)) men.unshift(men.splice(men.indexOf(held), 1)[0]);
+  for (const p of men) {
     const q = ahead(p, at), q2 = ahead(p, at + 0.4);
     if (q.y < from.y) continue;
     let w = WEIGHTS[Math.min(out.length, WEIGHTS.length - 1)];
-    if (held && p === held) w += 0.5;
     if (p.id === s.hotId && p.route.depth === "short") w += 0.4;
     out.push({ at: bearing(from, q.x, q.y), later: bearing(then, q2.x, q2.y), w, id: p.id });
   }
   return out;
+}
+
+// About where the game turns the look on an upright phone (openingYaw in
+// view.js, which this file can't import).
+function openingOf(play) {
+  const s = play.s;
+  if (!s || !s.qb || !s.reads || !s.byId || !Number.isFinite(s.los)) return play.read || 0;
+  const until = Math.max(1, (play.setTime || 1) + 0.3);
+  const far = 3 + 7 * (until - (play.snap || 0.2) * 0.8);
+  const fromY = Math.min(s.qb.y, s.los - 6);
+  const all = [];
+  for (const r of s.reads) {
+    const p = s.byId[r.id];
+    if (!p || p.status === "blocking" || p.screenBlock || (p.route && (p.route.block || p.route.stalk || p.route.mesh))) continue;
+    let x = p.x, y = p.y, left = far;
+    const pts = (p.route && p.route.pts) || [];
+    for (let k = (p.route && p.route.idx) || 0; k < pts.length && left > 0; k++) {
+      const d = Math.hypot(pts[k].x - x, pts[k].y - y);
+      if (d >= left) { x += ((pts[k].x - x) * left) / d; y += ((pts[k].y - y) * left) / d; break; }
+      left -= d; x = pts[k].x; y = pts[k].y;
+    }
+    all.push(wrap(Math.atan2(Math.max(fromY + 5, y) - fromY, x - s.qb.x) - DOWNFIELD));
+  }
+  if (!all.length) return 0;
+  const reach = halfAcross(play.aspect) * 0.72, a = all[0];
+  let want = a, top = -1;
+  for (const other of all) {
+    for (const c of [(a + other) / 2, a, other]) {
+      if (Math.abs(c - a) > reach) continue;
+      const n = all.reduce((t, v, i) => t + (Math.abs(v - c) <= reach ? 1 + (i < 2 ? 0.6 : 0) : 0), 0) - Math.abs(c) * 0.2;
+      if (n > top + 1e-6) { top = n; want = c; }
+    }
+  }
+  return Math.abs(want) < 0.1 ? 0 : clamp(want, -1.1, 1.1);
 }
 
 // Whether the back is there to fake to, and when he draws level.
@@ -187,14 +241,24 @@ function meshOf(play) {
   return { there: true, level, runs, behind };
 }
 
-// Which way to open: +1 left, -1 right.
-function chooseWay(play, reads, mesh, look) {
+// Which way to open: +1 left, -1 right. `aim` is where the game will turn
+// the look on an upright phone, or 0.
+function chooseWay(play, reads, mesh, look, aim) {
   let lean = 0;
-  for (const r of reads) lean += r.w * clamp(lerp(r.at, r.later, 0.4) / (30 * DEG), -1, 1);
-  lean += (play.boot || 0) * 2.2;
-  if (mesh.there) lean += (play.side || 0) * (play.stance === "gun" ? 1.2 : mesh.runs ? 0.6 : 0.3);
-  // Already looking one way, he opens that way.
-  lean += clamp(look / (35 * DEG), -2, 2) * 3 * smooth(Math.abs(look) / (12 * DEG));
+  const quick = play.kind === "quick";
+  reads.forEach((r, k) => {
+    const w = quick && k > 0 ? r.w * 0.4 : r.w;
+    lean += w * clamp(lerp(r.at, r.later, 0.5) / (25 * DEG), -1, 1);
+  });
+  // A boot leans to the side he rolls to, unless a shift before the snap
+  // has taken his first read across.
+  lean += (play.boot || 0) * 1.5;
+  if (mesh.there && play.stance === "gun" && play.kind !== "boot") lean = lean * 0.5 + (play.side || 0) * 3; // a glance at the back
+  else if (mesh.there) lean += (play.side || 0) * (mesh.runs ? 0.6 : 0.3);
+  // On a phone, home is where the game is taking the look.
+  lean += clamp(aim / (10 * DEG), -1, 1) * 8;
+  // Already looking well off to one side, he opens that way.
+  lean += clamp(look / (40 * DEG), -1.5, 1.5) * 7 * smooth(Math.abs(look) / (15 * DEG));
   if (Math.abs(lean) < 0.05) return play.boot || play.side || 1;
   return Math.sign(lean);
 }
@@ -202,66 +266,71 @@ function chooseWay(play, reads, mesh, look) {
 // ------------------------------------------------------------ the plan
 
 export function planTurn(play) {
-  const T = TURNS[play.stance] && TURNS[play.stance][play.kind];
+  // From the pistol the back is behind him too.
+  const pistol = play.stance === "gun" && !!play.s && !!play.s.formDef && play.s.formDef.qb === "pistol";
+  const stance = pistol ? "center" : play.stance;
+  const T = TURNS[stance] && TURNS[stance][play.kind];
   if (!T) return null;
   const gain = clamp(Number.isFinite(play.gain) ? play.gain : 1, 0, 1);
   if (!(gain > 0)) return null;
-  const center = play.stance === "center";
+  const center = stance === "center";
+  const size = Math.pow(gain, UNWIND.weak);
   const tall = upright(play.aspect);
   const fake = clamp(play.fake || 0.75, 0.3, 1.6);
   const set = Math.max(fake + 0.5, play.setTime || fake + 1);
   const look = clamp(play.look || 0, -1.3, 1.3);
   const mesh = meshOf(play);
 
+  const quick = play.kind === "quick";
   // Timing. A longer fake holds a little longer; a weaker turn is shorter.
   const ease = lerp(0.85, 1, gain);
   const from = T.from;
-  let out = T.out * ease;
+  let out = T.out;
   let leave = fake + T.hold;
-  let due = fake + T.back * ease + 0.05 * tall;
+  let due = fake + T.back * ease;
+  const last = fake + T.done;
   // Start home as the back arrives; once he is by there is nothing to watch.
-  if (center && mesh.there && mesh.runs) leave = Math.min(leave, mesh.level - 0.15);
+  if (center && mesh.there && mesh.runs) leave = Math.min(leave, mesh.level - (play.trick ? 0 : 0.12));
   if (!center && play.kind !== "boot") leave = Math.min(leave, 0.65);
-  // Home in good time for the earliest throws that count.
-  due = Math.min(due, set - (play.kind === "quick" ? 0.36 : 0.62));
-  due = Math.min(due, leave + 0.68);
+  due = Math.min(due, set - 0.5, leave + 0.72);
 
   const reads = readsOf(play, due);
   // On an upright phone the game turns the look toward the reads itself.
-  const auto = tall > 0.5 && Math.abs(look) < 0.2 && reads.length > 0;
-  const aim = auto ? clamp(reads[0].at * 0.7, -1, 1) : look;
-  const way = chooseWay(play, reads, mesh, auto ? aim * 0.6 : look);
+  const auto = tall > 0.5 && Math.abs(look) <= 0.2;
+  const aim = auto ? openingOf(play) : look;
+  const way = chooseWay(pistol ? { ...play, stance } : play, reads, mesh, auto ? 0 : look, auto ? aim : 0);
 
   // How far.
   let far = T.far * DEG;
-  if (center && play.trick) far = Math.max(far, 150 * DEG);
   // A narrow picture needs the head further round to find the back.
-  if (center) far = lerp(far, Math.max(far, 145 * DEG), play.kind === "quick" ? 0 : tall);
+  if (center) far = lerp(far, Math.max(far, 158 * DEG), quick ? 0 : tall);
   else far *= lerp(1, 0.85, tall);
   if (!mesh.there) far *= center ? 0.9 : 0.75;
-  const top = T.top * DEG * lerp(1, 0.88, tall) * lerp(0.75, 1, gain);
+  const top = T.top * DEG * lerp(1, 0.92, tall) * lerp(0.4, 1, gain);
 
   // The deepest point off downfield, and the travel there from the look.
   const own = look * way;
-  let deep = far * gain + own * lerp(1, UNWIND.carry, gain);
-  deep = clamp(deep, Math.min(own + far * gain * UNWIND.least, UNWIND.deepest), UNWIND.deepest);
+  let deep = far * size + own * lerp(1, UNWIND.carry, gain);
+  deep = clamp(deep, Math.min(own + far * size * UNWIND.least, UNWIND.deepest), UNWIND.deepest);
   let travel = Math.max(8 * DEG, deep - own);
 
   // Fit the way out under the top speed.
-  const room = Math.max(out, Math.min(out * 1.2, leave - from));
-  out = clamp((travel * OUT_SHAPE) / top, out * 0.8, room);
+  const room = Math.max(out, Math.min(out * 1.3, leave - from + 0.03));
+  out = clamp((travel * OUT_SHAPE) / (top * 0.97), out * lerp(1.1, 0.85, gain), Math.max(room, out * lerp(1.1, 0.85, gain)));
   travel = Math.min(travel, (top * out) / OUT_SHAPE);
   const peak = from + out;
   leave = Math.max(leave, peak);
 
-  // Where the head slows on the way home: just inside the first read, so
-  // that he and the middle of the field are both in view.
+  // Where the head slows on the way home: just inside the first read on
+  // this side, so that he and the middle of the field are both in view.
   const scale = clamp(travel / (140 * DEG), 0.4, 1.1);
-  const first = reads[0] || null;
-  const rel = first ? (lerp(first.at, first.later, 0.5) - aim) * way : 0;
-  const want = rel * lerp(0.6, 0.85, tall);
-  const rest = clamp(want, 10 * DEG * scale, Math.min(lerp(28, 24, tall) * DEG, travel * 0.3));
-  const mark = Math.max(rest, Math.min(UNWIND.mark, travel * 0.3));
+  const off = (r) => (lerp(r.at, r.later, 0.6) - aim) * way;
+  const first = reads.find((r) => off(r) > -8 * DEG) || reads[0] || null;
+  const rel = first ? off(first) : 0;
+  const want = rel * lerp(0.55, 0.85, tall);
+  const most = Math.min(T.lean * DEG * lerp(0.3, 1, gain), travel * 0.3);
+  const rest = clamp(want, Math.min(12 * DEG * scale, most), most);
+  const mark = Math.max(rest, Math.min(UNWIND.mark, travel * 0.35));
 
   // Linger: give a little back while waiting.
   const wait = leave - peak;
@@ -270,25 +339,30 @@ export function planTurn(play) {
   const left = travel - creep;
 
   // Fit the way home to arrive on time.
-  const budget = Math.max(0.32, due - leave);
-  const quick = play.kind === "quick";
-  const tail = (0.18 + 0.16 * clamp(rest / (28 * DEG), 0, 1)) * (quick ? 0.7 : 1) * lerp(0.8, 1, gain);
-  const build = (V) => {
-    const slow = Math.min(V * 0.5, rest / (tail * 0.6));
+  const budget = Math.max(0.3, due - leave);
+  const build = (V, tail) => {
     const p = path(leave);
     p.v = v0;
-    return homeward(p, left, V, rest, slow, 0.34 * budget + 0.03, 0.5 * budget + 0.05);
+    return homeward(p, left, V, rest, tail, 0.32 * budget + 0.03, 0.44 * budget + 0.04);
   };
-  const timeTo = (V) => passes(build(V), left, mark) - leave;
-  let lo = 1, hi = top, V = top;
-  if (timeTo(top) < budget) {
+  const fit = (tail) => {
+    const timeTo = (V) => passes(build(V, tail), left, mark) - leave;
+    if (timeTo(top) >= budget) return top;
+    let lo = 1, hi = top;
     for (let k = 0; k < 16; k++) {
       const m = (lo + hi) / 2;
       if (timeTo(m) > budget) lo = m; else hi = m;
     }
-    V = Math.max(hi, Math.min(top, 160 * DEG * lerp(0.7, 1, gain)));
-  }
-  const home = build(V);
+    return Math.max(hi, Math.min(top, (center ? 170 : 130) * DEG * lerp(0.4, 1, gain)));
+  };
+  // The drift home fills what is left before `done`, less for a small lean.
+  const fill = lerp(0.75, 1, clamp(rest / most, 0, 1)) * lerp(0.5, 1, gain);
+  const longest = center ? 0.55 : 0.4, shortest = quick ? 0.18 : 0.22;
+  let tail = clamp((last - leave - budget) * fill, shortest, longest);
+  let V = fit(tail);
+  tail = clamp((last - build(V, tail).settled) * fill, shortest, longest);
+  V = fit(tail);
+  const home = build(V, tail);
 
   const go = path(from);
   const Vo = (travel * OUT_SHAPE) / out;
@@ -299,10 +373,10 @@ export function planTurn(play) {
 
   return {
     way, look, travel, from, peak, leave, settled: home.settled, end: home.t, rest, creep: drift.x,
-    go, drift, home, gain, tall, center,
-    dip: T.dip * DEG * gain * lerp(1, 0.8, tall) * (mesh.there ? 1 : 0.5),
+    go, drift, home, gain, tall, center, auto, aim,
+    dip: T.dip * DEG * size * lerp(1, 0.8, tall) * (mesh.there ? 1 : 0.5),
     pass: lerp(1, T.pass, gain),
-    lens: center ? UNWIND.lens * gain * (1 - tall) : 0,
+    lens: center && !pistol && gain >= 1 ? UNWIND.lens * (1 - tall) : 0,
     speed: Math.max(Vo, V),
     read: first ? first.id : null,
     reads,
@@ -323,8 +397,16 @@ function squeeze(a) {
   return a <= knee ? a : knee + (most - knee) * Math.tanh((a - knee) / (most - knee));
 }
 
+// Keeps a share of the path `x` however much is taken off it.
+function atLeast(a, x) {
+  if (!(x > 0)) return Math.max(0, a);
+  const r = a / x, lo = 0.15, soft = 0.45;
+  if (r >= soft) return a;
+  return x * (lo + (soft - lo) * Math.exp((r - soft) / (soft - lo)));
+}
+
 export function createModel() {
-  let P = null, was = 0, kept = 0;
+  let P = null, was = 0, kept = 0, shift = 0;
   return {
     unwind: true, // cut short, come home the way it went
     get plan() { return P; },
@@ -332,7 +414,7 @@ export function createModel() {
       P = planTurn(play);
       if (!P) return false;
       was = play.look || 0;
-      kept = 0;
+      kept = shift = 0;
       return true;
     },
     step(i, out) {
@@ -342,15 +424,21 @@ export function createModel() {
       const k = clamp(x / P.travel, 0, 1);
       // How firmly the turn holds the head.
       const grip = t < P.leave ? smooth((t - P.from) / (P.peak - P.from)) : smooth(k / 0.8);
-      // What the player adds with his own look is let through in part.
-      const moved = i.look - was;
+      const moved = (i.look - was) * P.way;
       was = i.look;
-      const share = !i.byHand && P.tall > 0.5 ? lerp(1, UNWIND.auto, P.gain) : P.pass;
-      kept += moved * (1 - share);
-      let drawn = i.look + P.way * x - grip * kept;
-      const a = drawn * P.way;
-      if (a > UNWIND.knee) drawn = P.way * lerp(a, squeeze(a), grip);
-      out.yaw = drawn - i.look;
+      if (!i.byHand && P.auto) shift += moved; // the game's own turn on a phone
+      else kept += moved * (1 - P.pass); // the player's own look, in part
+      // The game's turn only moves where the head comes home to: going out
+      // the head keeps to its path, coming home it bends onto that look.
+      const held = clamp(shift, -0.15 * P.travel, 0.7 * P.travel);
+      const hold = t < P.peak && held > 0 ? 1 : k;
+      // Never past home, so the turn stays on its own side.
+      const mine = clamp(kept, -40 * DEG, 0.4 * P.travel);
+      let a = x - hold * held - grip * mine;
+      if (a < x) a = atLeast(a, x);
+      const drawn = i.look * P.way + a;
+      if (drawn > UNWIND.knee) a -= drawn - squeeze(drawn);
+      out.yaw = a * P.way;
       out.home = 0;
       out.on = k;
       out.look = 1;
@@ -358,19 +446,23 @@ export function createModel() {
       const down = t < P.leave ? smooth(k) : smooth((k - 0.35) / 0.65);
       out.pitch = -P.dip * down;
       out.roll = 0;
-      out.fov = P.lens * smooth(k);
+      // Slows the game's own narrowing of the lens after the snap, so the
+      // lens drawn only ever closes.
+      out.fov = P.lens * smooth((t - 0.3) / 0.8) * (t < P.leave ? 1 : smooth(k));
     },
     hurry(why, left, speed) {
       const H = HURRIES[why] || HURRIES.off;
       const e = Math.abs(left);
       if (e < 1e-4) return 0.1;
       const v = clamp(speed, -12, 12) * Math.sign(left); // + still going out
-      const top = H.top * DEG * lerp(1, 0.85, P ? P.tall : 0);
-      // From rest the way home peaks at 1.875 times its mean speed.
-      let T = clamp((1.875 * e) / top, H.least, H.most);
-      if (v > 0) T = Math.max(H.least, Math.min(T, (1.2 * e) / v + 0.1));
+      const top = H.top * DEG * (P ? lerp(1, 0.9, P.tall) * lerp(0.5, 1, P.gain) : 1);
+      // The host's way home peaks near 1.875 e / T + 0.45 v.
+      const calm = (1.875 * e) / Math.max(top * 0.6, top - (v > 0 ? 0.48 : 0.3) * v);
+      let T = clamp(calm, H.least, H.most);
+      // Still going out, it carries on about a tenth of v T further.
+      if (v > 0) T = Math.min(T, Math.max(H.least + 0.08, (0.9 * e) / v, (200 * DEG) / v));
       // Already coming home fast: finish before it would run past home.
-      else if (v < 0) T = Math.min(T, (2.3 * e) / -v);
+      if (v < 0) T = Math.min(T, (2.4 * e) / -v);
       return clamp(T, 0.1, 1);
     },
   };
