@@ -87,6 +87,9 @@ test("every option renders on the older settings sheet and each choice sticks", 
     }
   }
   assert.ok(!a.list("touch").some((o) => o.device === "desktop"));
+  a.reset();
+  assert.equal(a.get("rightClickAway"), false);
+  assert.equal(a.set("rightClickAway", "on"), true);
 });
 
 test("the public API announces changes and steps aside for menus", async () => {
@@ -113,7 +116,15 @@ test("bindings cover both devices and follow the settings", async () => {
     for (const r of rows) assert.ok(r.action && (r.keys.length || r.gesture), r.id);
   }
   const find = (v, id) => bindingsFor("desktop", v).flatMap((g) => g.rows).find((r) => r.id === id);
-  assert.equal(find({ rightClickAway: false }, "away").gesture, "");
+  assert.equal(find({}, "away").gesture, "", "right-click throws away only when asked for");
+  assert.equal(find({ rightClickAway: true }, "away").gesture, "Right-click");
+  const said = (v) => legacyBindings("desktop", v).flatMap(([, rows]) => rows.map(([k, t]) => `${k.join(" ")} ${t}`)).join("\n");
+  assert.match(said({}), /^T Throw away$/m);
+  assert.match(said({ rightClickAway: true }), /Right-click T/);
+  assert.match(said({}), /click grass/);
+  assert.ok(!/click grass/.test(said({ clickAway: "near" })));
+  const thumbs = legacyBindings("touch", { touchStick: false }).map(([g]) => g);
+  assert.equal(new Set(thumbs.filter((g) => /Scramble/.test(g))).size, thumbs.filter((g) => /Scramble/.test(g)).length);
   assert.equal(find({ clickAway: "near" }, "throwLit").gesture, "");
   const sheet = legacyBindings("desktop", {});
   assert.equal(sheet.length, 3);
@@ -226,6 +237,7 @@ test("target picking is steady and prefers the jersey under the pointer", async 
   assert.ok(A.draggedOff(drag));
   assert.ok(!A.draggedOff({ ...drag, onChip: false }));
   assert.ok(A.draggedOff({ ...drag, x: 260, onChip: false }));
+  assert.ok(A.draggedOff({ ...drag, onChip: false, open: true }), "a drag on open grass is no throw");
 });
 
 test("presses meant for the moment before are dropped", async () => {
@@ -239,8 +251,11 @@ test("presses meant for the moment before are dropped", async () => {
   clock.t += 300;
   assert.ok(!input.stray(at(100, 100)));
   input.moved(null);
-  assert.ok(input.strayKey());
-  clock.t += 250;
+  const option = { drop: { option: true } };
+  assert.ok(input.strayKey() && input.strayKey(null, option));
+  clock.t += 120;
+  assert.ok(input.strayKey() && !input.strayKey(null, option), "Space keeps the ball on an option");
+  clock.t += 130;
   assert.ok(!input.strayKey());
   input.focused();
   assert.ok(!input.stray(at(0, 0)), "a first focus is no return");
@@ -268,8 +283,13 @@ test("one lit receiver serves click and Space", async () => {
   app.look.yaw = bearing + 0.3;
   app.visibleTargets = [{ id: one.id, x: 200, y: 300 }];
   app.aimId = input.choose(s);
-  assert.equal(app.aimId, one.id);
+  assert.equal(app.aimId, null, "with a mouse only the engine's own cone lights a man");
+  assert.equal(input.away(640, 600), null);
+  app.aimId = input.choose(s, { aimed: one.id });
   assert.equal(input.away(640, 600).id, one.id);
+  app.lookSource = "keys";
+  assert.equal(input.choose(s), one.id, "the arrow keys get the wider pick");
+  app.lookSource = "mouse";
   input.setDock({ left: 1000, right: 1200, top: 660, bottom: 700, width: 200, height: 40 }, { left: 0, top: 0 });
   assert.equal(input.away(990, 680), null);
   settings.set("clickAway", "near");
@@ -305,6 +325,61 @@ test("Tab walks every receiver and brings him into view", async () => {
     const off = v.angleDiff(Math.PI / 2, Math.atan2(p.y - s.qb.y, p.x - s.qb.x));
     assert.ok(Math.abs(off - yaw) < half, p.id);
   }
+});
+
+test("after Tab a click goes to the lit man until the pointer moves off", async () => {
+  const { live, to } = await engine();
+  const A = await ctl("aim.js");
+  const s = to(live("verts"), 1);
+  const { app, input, v } = await rig({ state: s });
+  app.visibleTargets = s.offense.filter((p) => v.eligible(s, p)).map((p, i) => ({ id: p.id, x: 200 + i * 200, y: 300 }));
+  const near = app.visibleTargets[0];
+  input.point(200, 340, true);
+  app.aimId = input.choose(s);
+  assert.equal(app.aimId, near.id);
+  const p = input.cycle(s, 1, 16 / 9);
+  assert.notEqual(p.id, near.id);
+  input.point(210, 345, true);
+  assert.equal(input.under(210, 345).id, p.id);
+  assert.equal(input.onTag(near.id, 210, 345).id, p.id);
+  assert.equal(input.under(210, 345).id, input.choose(s));
+  const all = app.visibleTargets;
+  app.visibleTargets = [near];
+  assert.equal(input.under(210, 345).id, p.id, "even before he is in view");
+  app.visibleTargets = all;
+  input.point(200, 290, true);
+  assert.equal(input.under(200, 290).id, near.id);
+  assert.equal(input.choose(s), near.id);
+  assert.equal(input.onTag(near.id, 200, 290), null);
+  assert.equal(input.onTag(p.id, 200, 290).id, near.id, "overlapping tags agree with the light");
+
+  // The pick follows the tags as placed this frame.
+  input.point(600, 600, true);
+  assert.equal(input.choose(s), null);
+  all[1].x = 600;
+  all[1].y = 600;
+  assert.equal(input.rechoose(s), all[1].id);
+  assert.equal(input.rechoose(s), undefined);
+  const box = () => {
+    const on = new Set();
+    return { on, classList: { toggle: (c, v) => (v ? on.add(c) : on.delete(c)) } };
+  };
+  for (const t of all) t.el = box();
+  const marks = box();
+  app.aimId = null;
+  input.choose(s);
+  input.placed(s, marks);
+  assert.equal(app.aimId, all[1].id);
+  assert.deepEqual(all.filter((t) => t.el.on.has("on")).map((t) => t.id), [all[1].id]);
+  input.cycle(s, 1, 16 / 9);
+  input.placed(s, marks);
+  assert.ok(marks.on.has("fp-cycled"));
+
+  // Two men crossing mid-round.
+  const order = A.cycleOrder(s);
+  const [a, b] = order.map((id) => s.byId[id]);
+  [a.x, b.x] = [b.x, a.x];
+  assert.equal(A.cycleTarget(s, order[0], 1, order).id, order[1]);
 });
 
 test("a press kept from too early is taken by the engine on every kind of drop", async () => {
@@ -391,6 +466,43 @@ test("movement keys in the choice and turned to the view", async () => {
   settings.set("moveRelative", "view");
   assert.deepEqual(input.move(fwd, {}), t);
   assert.equal(input.move(fwd, { qbRunner: true }), fwd);
+
+  const { input: k, clock } = await rig();
+  const held = {};
+  k.pickedWith("up");
+  k.pairWith(held, "left");
+  assert.deepEqual(held, { up: true }, "W and A together are a diagonal");
+  const lone = {};
+  k.pickedWith("up");
+  k.lifted("up");
+  k.pairWith(lone, "left");
+  k.pickedWith("up");
+  clock.t += 600;
+  k.pairWith(lone, "left");
+  assert.deepEqual(lone, {});
+
+  const P = await load("fp/js/pocket.js");
+  const p = P.createPocket();
+  P.openChoice(p, 1);
+  P.tickPocket(p, 0.1);
+  P.backOut(p);
+  P.openChoice(p, 1.2);
+  assert.ok(p.slow, "a double tap doesn't spend the slow motion");
+  P.backOut(p);
+  P.openChoice(p, 1.4);
+  assert.ok(!p.slow, "once a snap");
+});
+
+test("a kept press survives one that can't be kept, and yields to a charging throw", async () => {
+  const { live, to } = await engine();
+  const { input } = await rig();
+  const s = to(live("verts"), 0.1);
+  assert.ok(input.later("away", s));
+  assert.ok(!input.later("keep", s));
+  assert.equal(input.st.early.kind, "away");
+  assert.equal(input.due(s, true), null);
+  assert.equal(input.st.early, null);
+  assert.equal((await ctl("moves.js")).throwRefusal("give", { ...s, drop: { ...s.drop, option: true, mesh: 0.5 }, optionKeep: true, t: 1 }), "You kept the ball.");
 });
 
 test("keys read the same on every layout", async () => {
@@ -413,4 +525,74 @@ test("the engine's eyes stay with the head, whatever is lit", () => {
   assert.match(src, /if \(aimed\) command\(s, \{ type: "look", id: aimed\.id \}\);/);
   assert.match(src, /if \(chip\) return command\(s, \{ type: "look", id: chip\.id \}\);/);
   assert.ok(!/type: "look", id: app\.aimId/.test(src));
+});
+
+test("the thumbstick gives steady directions and shows only when his feet can move", async () => {
+  const S = await ctl("stick.js");
+  const { canManualMove } = await load("fp/js/pocket.js");
+  assert.deepEqual([S.stickVector(3, 4).x, S.stickVector(3, 4).y], [0, 0]);
+  const up = S.stickVector(0, -200);
+  assert.deepEqual([up.x, up.y, up.ky], [0, 1, -S.STICK.travel]);
+  assert.equal(S.stickVector(-30, 0).x, -1);
+  assert.deepEqual([S.stickVector(30, -29).x, S.stickVector(30, -29).y], [S.stickVector(25, -26).x, S.stickVector(25, -26).y]);
+  const { line, live, step, CONCEPTS } = await engine();
+  assert.equal(S.stickState(line("verts")), "off");
+  for (const concept of Object.keys(CONCEPTS)) {
+    const s = live(concept);
+    for (let i = 0; i < 200 && s.phase === "live"; i++) {
+      const st = S.stickState(s);
+      assert.equal(st === "on", canManualMove(s), `${concept} at ${s.t}`);
+      if (s.drop.run) assert.equal(st, "off");
+      step(s);
+    }
+    if (s.phase !== "live") assert.equal(S.stickState(s), "off");
+  }
+});
+
+test("tags keep off the thumbstick, and a tap on a jersey finds its man", async () => {
+  const S = await ctl("stick.js");
+  const A = await ctl("aim.js");
+  const box = { left: 12, right: 116, top: 640, bottom: 744 };
+  const marks = [{ x: 44, y: 700 }, { x: 44, y: 650 }, { x: 300, y: 700 }, { x: 44, y: 300 }];
+  S.clearOfStick(marks, box, 30, 54);
+  assert.ok(marks[0].y - 30 <= box.top - 30 && marks[1].y <= marks[0].y - 54);
+  assert.deepEqual([marks[2].y, marks[3].y], [700, 300]);
+  const men = [{ id: "a", body: { x: 200, top: 300, bottom: 500, halfW: 40 } }, { id: "b", body: null }];
+  assert.equal(A.tappedBody(men, 210, 400).id, "a");
+  assert.equal(A.tappedBody(men, 245, 400), null);
+  assert.equal(A.tappedBody(men, 200, 470), null);
+  assert.equal(A.tappedBody(men, 200, 520), null);
+});
+
+test("the thumbstick holds its line, follows a long push, and jersey taps stop short of the buttons", async () => {
+  const S = await ctl("stick.js");
+  const A = await ctl("aim.js");
+  const step = (Math.PI * 2) / S.STICK.ways;
+  const at = (w, was) => S.stickVector(Math.cos(w * step) * 30, -Math.sin(w * step) * 30, was);
+  assert.equal(at(0.6, 0).way, 0);
+  assert.equal(at(0.8, 0).way, 1);
+  assert.equal(at(7.6, -8).way, -8);
+  const mid = { x: 100, y: 100 };
+  assert.equal(S.leashed(mid, 120, 100), mid);
+  assert.deepEqual(S.leashed(mid, 300, 100), { x: 300 - S.STICK.leash, y: 100 });
+  const body = { x: 200, top: 300, bottom: 500, halfW: 40 };
+  assert.equal(A.tappedBody([{ id: "a", body }], 200, 400, 380), null);
+});
+
+test("controls settings and bindings fit the menus' registry", async () => {
+  const M = await load("fp/js/menus/settings.js");
+  const { createControlsApi } = await ctl("api.js");
+  const api = createControlsApi({ storage: memory(), tell() {} });
+  for (const o of api.options({ device: "all" })) {
+    const off = M.registerSetting({ ...o, id: `controls.${o.id}`, group: "Controls", get: () => api.get(o.id), set: (v) => api.set(o.id, v) });
+    assert.equal(M.settingValue(`controls.${o.id}`), o.default, o.id);
+    off();
+  }
+  M.registerControls(() => ({ keys: api.bindings({ device: "desktop" }), touch: api.bindings({ device: "touch" }) }));
+  assert.equal(M.controlsFor("keys", [])[0].id, "basics");
+  assert.ok(M.controlsFor("touch", [])[0].rows.some((r) => /stick/.test(r.gesture)));
+  M.registerControls(null);
+  const css = fs.readFileSync(path.join(ROOT, "qb/fp/js/controls/input.css"), "utf8");
+  const tokens = fs.readFileSync(path.join(ROOT, "qb/fp/menus-tokens.css"), "utf8");
+  for (const [, name] of css.matchAll(/var\((--ds-[\w-]+)/g)) assert.ok(tokens.includes(`${name}:`), name);
 });

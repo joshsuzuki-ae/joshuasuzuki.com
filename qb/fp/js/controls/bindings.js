@@ -4,7 +4,7 @@
 const row = (id, action, keys = [], gesture = "", hint = "") => ({ id, keys, gesture, action, hint });
 
 function desktop(v) {
-  const away = v.rightClickAway !== false;
+  const away = v.rightClickAway === true;
   const anywhere = v.clickAway !== "near";
   return [
     {
@@ -29,11 +29,11 @@ function desktop(v) {
         row("cancel", "Call off a throw", [], "Drag away"),
         row("away", "Throw it away", ["T"], away ? "Right-click" : ""),
         row("scramble", "Scramble choice", ["E"], "", "E again or Esc closes it"),
-        row("choose", "In the choice: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too"),
+        row("choose", "In the choice: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too, and ↓ runs"),
         row("run", "Tuck and run", ["R"], "", "↑ while escaping"),
         row("plant", "Set your feet", ["↓"], "", "While escaping"),
-        row("slide", "Slide past the line", ["Space", "↓"]),
-        row("give", "Hand off, or keep on an option", ["G", "Space"]),
+        row("slide", "Slide past the line", ["Space", "↓", "E"]),
+        row("give", "Hand off", ["G"], "", "On an option, Space keeps the ball"),
       ],
     },
     {
@@ -46,7 +46,7 @@ function desktop(v) {
         row("mike", "Point the Mike", ["M"], "Right-click a defender", "Shift+M goes back"),
         row("protect", "Slide protection left or right", ["Q", "E"]),
         row("max", "Max protect", ["P"]),
-        row("audible", "Audible", ["A"], "", "Then a number"),
+        row("audible", "Audible", ["A"], "", "Then 1–9 to pick"),
         row("kill", "Kill to the second play", ["K"]),
         row("count", "Hard count, dummy call", ["H", "D"]),
       ],
@@ -91,9 +91,9 @@ function touch(v) {
       rows: [
         row("snap", "Snap the ball", [], "Tap Snap"),
         row("look", "Look around", [], "Drag on the field"),
-        row("bullet", "Throw a bullet", [], "Tap a receiver"),
-        row("lob", "Throw a lob", [], "Hold, then let go"),
-        stick ? row("move", "Move in the pocket", [], "Use the stick") : row("move", "Move in the pocket", [], "Tap Scramble"),
+        row("bullet", "Throw a bullet", [], "Tap a receiver's tag or jersey"),
+        row("lob", "Throw a lob", [], "Hold his tag, then let go"),
+        ...(stick ? [row("move", "Move in the pocket", [], "Drag the stick", "Push past the line to run")] : []),
       ],
     },
     {
@@ -102,9 +102,10 @@ function touch(v) {
       rows: [
         row("edge", "Throw to a receiver off screen", [], "Tap the tag at the edge"),
         row("cancel", "Call off a lob", [], "Drag away"),
-        row("scramble", "Step up, get out or run", [], "Tap Scramble"),
+        row("scramble", "Step up, get out or run", [], "Tap Scramble", "Tap outside to close"),
         row("away", "Throw it away", [], "Tap Throw away"),
         row("slide", "Slide past the line", [], "Tap the field"),
+        row("give", "Keep or hand off on an option", [], "Tap Keep or Give"),
       ],
     },
     {
@@ -133,19 +134,20 @@ const FOLDED = [
     [["look"], "Look around"],
     [["bullet", "lob"], "Bullet / lob (or Shift + click)", ["Click", "Hold"]],
     [["throwKey", "check"], "Throw by key (Shift: lob)", ["1–6", "X/Z/Y/H", "C"]],
-    [["cycle", "throwLit"], "Pick receiver / throw to him", ["Tab", "Space"]],
+    [["cycle", "throwLit"], "Pick / throw to lit receiver", ["Tab", "Space"]],
     [["move"], "Move in the pocket"],
-    [["give", "away"], "Hand off / throw away", ["G", "T"]],
-    [["scramble"], "Scramble choice (again to close)"],
-    [["choose"], "In the choice: up, left, right", ["W/A/D", "↑", "←", "→"]],
-    [["run"], "Tuck and run"],
+    [["give"], "Hand off / keep on an option", ["G", "Space"]],
+    [["away"], "Throw away"],
+    [["scramble"], "Scramble choice (again to close) / slide"],
+    [["choose"], "In the choice: up, left, right, run", ["W/A/D", "↑", "←", "→", "↓"]],
+    [["run"], "Tuck and run (up arrow while escaping)", ["R", "↑"]],
     [["plant", "slide"], "Set feet / slide past the line", ["↓", "Space"]],
   ]],
   ["At the line & after", [
     [["card"], "Show or hide / enlarge play card", ["W", "Tab"]],
     [["hear"], "Hear the call again"],
-    [["adjust", "audible"], "Adjust menu / audible"],
-    [["mike"], "Point the Mike", ["M", "Right-click"]],
+    [["adjust", "audible"], "Adjust menu / audible (1–9 pick)"],
+    [["mike"], "Point the Mike (Shift+M back)", ["M", "Right-click"]],
     [["protect"], "Slide Lion ◀ / Ram ▶"],
     [["max"], "Max protect"],
     [["kill"], "Kill to second play"],
@@ -157,7 +159,7 @@ const FOLDED = [
   ["Situations & anytime", [
     [["timeout"], "Timeout / onside kick"],
     [["spike"], "Spike / kneel"],
-    [["kick"], "Field goal / punt (4th down)"],
+    [["kick"], "Field goal / 4th-down punt"],
     [["tempo", "try"], "Hurry-up · extra point / two-point try"],
     [["cam", "lines"], "Switch camera / broadcast lines"],
     [["menu"], "Menu / controls"],
@@ -173,7 +175,8 @@ export function legacyBindings(device, values = {}) {
       const own = ids.map((id) => byId.get(id)).filter(Boolean);
       const caps = keys || own.flatMap((r) => [...(r.gesture ? [SHORT[r.gesture] || r.gesture] : []), ...r.keys]);
       const away = ids.includes("away") && byId.get("away").gesture;
-      return [caps, away ? `${text} (or right-click)` : text];
+      const open = ids.includes("throwLit") && byId.get("throwLit").gesture;
+      return [caps, away ? `${text} (or right-click)` : open ? `${text} (or click grass)` : text];
     }),
   ]);
 }
