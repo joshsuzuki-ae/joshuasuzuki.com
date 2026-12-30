@@ -376,9 +376,6 @@ export function createMenus(host) {
       gs.ball = spotWords(s.los);
       gs.los = s.los;
     }
-    // Over a result, the number the score bug still shows.
-    gs.shown = gs.kind === "daily" && !!s && s.phase === "dead" && !!app.lastEntry;
-    if (gs.shown) gs.snap = Math.max(1, Math.min(g.total, g.index));
     const lead = host.lead();
     // A book changed under a running game (only from outside these menus) restarts it.
     const changed = !gs.done && g.options.playbook !== host.book();
