@@ -121,7 +121,7 @@ export function postProcess(body, a, src, dt, opt) {
     const w0 = body.warp.x, most = (a.steer.flipT < 0.7 ? 12 : 14) * dt, turn = a.face.v * dt;
     warp = spring(body.warp, warp, 0.09, dt);
     const dw = clamp(warp - w0, Math.min(0, -most - turn), Math.max(0, most - turn));
-    if (dw !== warp - w0) { warp = body.warp.x = w0 + dw; body.warp.v = dw / dt; }
+    if (dt > 0 && dw !== warp - w0) { warp = body.warp.x = w0 + dw; body.warp.v = dw / dt; }
   } else warp = spring(body.warp, warp, 0.09, dt);
   const sx = spring(body.sdx, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirX * a.ctl.dirX : 0, 0.07, dt);
   const sz = spring(body.sdz, opt.stride ? (a.ctl.stride - 1) * a.ctl.dirZ * a.ctl.dirZ : 0, 0.07, dt);
@@ -326,12 +326,12 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
       const lag = Math.hypot(x - tg[o], z - tg[o + 2]);
       const low = Math.min(y, L.ankleH) + (F.on ? 0 : 0.05 * smooth(0.03, 0.12, lag) * smooth(2, 5, a.speed));
       y = Math.max(A.p[2], Math.min(low, A.p[2] + 1.5 * dt), Math.min(y, L.ankleH));
-      if (y !== A.p[2]) settleFollow(A, A.p[0], A.p[1], y, dt);
+      if (dt > 0 && y !== A.p[2]) settleFollow(A, A.p[0], A.p[1], y, dt);
     }
     const q0 = L.th * 4, k3 = L.ca * 3;
     for (let m = 0; m < 12; m++) keepQ[m] = P.q[q0 + m];
     solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s]);
-    if (A.off) settleFollow(A, ox + gp[k3 + 5] * co - gp[k3 + 3] * si, oy + gp[k3 + 5] * si + gp[k3 + 3] * co, gp[k3 + 4], dt);
+    if (A.off && dt > 0) settleFollow(A, ox + gp[k3 + 5] * co - gp[k3 + 3] * si, oy + gp[k3 + 5] * si + gp[k3 + 3] * co, gp[k3 + 4], dt);
     if (jumped) {
       const vx = was[w] * c + was[w + 2] * s_, vz = -was[w] * s_ + was[w + 2] * c;
       gx = bx + vz * co - vx * si; gy = by + vz * si + vx * co; gz = was[w + 1];
@@ -342,7 +342,7 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
       for (let m = 0; m < 12; m++) P.q[q0 + m] = keepQ[m];
       for (let b = L.th; b <= L.ba; b++) forwardBone(rig, P.q, fk, b);
       solveLeg(rig, P, fk, L, x, y, z, 0, fqs[s], aim);
-      settleFollow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], dt);
+      if (dt > 0) settleFollow(K, ox + gp[k3 + 2] * co - gp[k3] * si, oy + gp[k3 + 2] * si + gp[k3] * co, gp[k3 + 1], dt);
     }
   }
 }

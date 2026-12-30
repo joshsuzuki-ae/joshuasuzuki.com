@@ -88,6 +88,19 @@ test("a cut into a sprint starts facing the way he runs", () => {
   assert.equal(a.state, "run");
 });
 
+test("a step of no time in mid-stride leaves the legs sound", () => {
+  const a = A.createAnimator(lib, { seed: 3 }), steer = S.createSteerInput(), J = new Float32Array(57);
+  Object.assign(steer, { on: true, watch: Math.PI, cover: true });
+  const inp = { x: 0, y: 0, vx: 0, vy: 0, face: Math.PI, flags: 0, steer };
+  for (let i = 0; i < 120; i++) {
+    inp.vx = 2 + i * 0.05; inp.vy = 1.5; inp.x += inp.vx / 60; inp.y += inp.vy / 60;
+    a.update(inp, 1 / 60);
+    a.update(inp, 0);
+    a.joints(J);
+    assert.ok(J.every(Number.isFinite), `step ${i}`);
+  }
+});
+
 test("the loco layer drives a live snap without errors", async () => {
   const [core, cap, gltf, themes, plays] = await Promise.all(["gfx/anim/core.js", "js/gameday/captured.js", "gfx/anim/gltf.js", "js/render/teams.js", "../scripts/gfx-preview/plays.js"].map(load));
   const builds = core.describeBuilds({ receiver: await gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, lib);
