@@ -82,8 +82,8 @@ export const FREE = {
   commitBack: 0.8, // yards given back that end one
   commitNear: 0.25, // the rush counts this long (s) either side of it
   // Carry.
-  carryHold: 0.1, // seconds it holds after he lets go or eases off
-  fade: 14, // then yd/s per second it fades
+  carryHold: 0.2, // seconds it holds after he lets go or eases off
+  fade: 10, // then yd/s per second it fades
   // Brushing through his own blockers.
   room: 0.8, // yards from one at which contact starts
   rub: 0.15, // share of speed it costs
