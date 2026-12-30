@@ -19,7 +19,7 @@ import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
-import { createFpSound } from "./audio/index.js";
+import { createFpSound, CREDITS as SOUND_CREDITS } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
@@ -331,7 +331,7 @@ const meter = createMeter();
 const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length };
 // ?gfx=new: the new renderer where it can draw the game (picture-next.js).
 const gfx = nextGate(location.search);
-const CREDITS = creditsWith(gfx, WORLD_CREDITS);
+const CREDITS = [...creditsWith(gfx, WORLD_CREDITS), ...SOUND_CREDITS];
 const governor = gfx
   ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew))
   : createGovernor(paced);
@@ -769,8 +769,8 @@ function sitHush() {
 }
 
 // The foot meeting the ball.
-function sitKick() {
-  audio.kick();
+function sitKick(kind) {
+  audio.kick(kind);
 }
 
 // The crowd answers a kick once the ball has come down.
@@ -1190,7 +1190,7 @@ function triggerSitFieldGoal() {
   if (g && g.specialResult && g.specialResult.kind === "fg") {
     const sp = g.specialResult;
     if (audio.enabled) {
-      sitKick();
+      sitKick("fg");
       sitReact(sp.good ? "bigPlay" : "incomplete");
     }
     enterSideline("fg", {
@@ -1239,7 +1239,7 @@ function triggerSitPunt() {
   const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
   if (ok && punted) {
     if (audio.enabled) {
-      sitKick();
+      sitKick("punt");
       if (g && !g.over) sitReact("complete");
     }
     if (g && g.recap) {
@@ -1286,7 +1286,7 @@ function triggerSitTry(kind) {
     const note = (over && over.note) || "Extra point complete.";
     const patGood = !!(over && over.tryGood);
     if (audio.enabled) {
-      sitKick();
+      sitKick("pat");
       sitReact(patGood ? "bigPlay" : "incomplete", 700);
     }
     enterSideline("pat", {
@@ -1319,11 +1319,11 @@ function triggerSitAdvance({ onside = false } = {}) {
   if (!step) return null;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
-      sitKick();
+      sitKick("onside");
       audio.sfx("bounce", { delay: 0.25 });
       sitReact(step.kind === "onsideRecovered" ? "td" : "int", 600);
     } else if (prevKind === "td" || prevKind === "fg") {
-      sitKick();
+      sitKick("kickoff");
       sitReact(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete");
     } else {
       audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
@@ -4414,6 +4414,9 @@ fpSound.attach({
   setSound: (on) => setSound(on),
   grade: (g) => gameGrade(g),
   atEnd: () => !overlay.hidden && !!overlay.querySelector(".fp-final, .sit-summary"),
+  nextRenderer: () => !!(picture && picture.isNew),
+  // The new renderer's world while it draws: parts.ball is the drawn ball.
+  drawn: () => (picture && picture.isNew && picture.world && picture.world.world) || null,
 });
 new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
 
