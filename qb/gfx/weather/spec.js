@@ -10,8 +10,8 @@ const plus = (a, b) => a.map((v, i) => v + b[i]);
 export const hangOf = (b, z = 58) => { const d = dirOf(b), r = z / d[2]; return [CENTER_X + d[0] * r, MID_Y + d[1] * r, z]; };
 
 export function specFor(L, name) {
-  const base = { id: name, time: L.time, kind: L.kind, active: true };
-  if (!L.relit) return base;
+  const base = { id: name, time: L.time, kind: L.kind, active: true, venue: L.venue || null };
+  if (!L.relit) return { ...base, ...L.inputs };
   const S = L.skyLook, wet = !!(L.rain || L.snow);
   const spec = {
     ...base, relit: true,
@@ -26,10 +26,11 @@ export function specFor(L, name) {
       : { low: times(L.skyAvg, 0.5), high: L.skyAvg.map((_, i) => (S.horizon[i] * 0.6 + S.zenith[i] * 0.4) * 1.3) },
   };
   if (L.night) Object.assign(spec, {
-    banks: BANKS.map((b, i) => ({ dir: dirOf(b), at: hangOf(b), color: times(L.sunColor, i ? L.banks[i - 1] : L.sun), key: i === 0, glint: 0.9 })),
+    banks: BANKS.map((b, i) => ({ dir: dirOf(b), at: hangOf(b), color: times(L.sunColor, i ? L.banks[i - 1] : L.sun), key: i === 0, glint: L.glint ?? 0.9 })),
     onPlayers: L.onPlayers ?? 1, rim: L.rim, lift: L.lift ?? 0.12, pool: L.pool, deepen: 0.3, stands: times(L.stands, L.crowd),
   });
-  return { ...spec, ...L.inputs };
+  const more = L.inputs || {};
+  return { ...spec, ...more, glow: { ...spec.glow, ...more.glow }, mirror: { ...spec.mirror, ...more.mirror } };
 }
 
 // The same light as a rig for lighting that takes one (look.rig).
