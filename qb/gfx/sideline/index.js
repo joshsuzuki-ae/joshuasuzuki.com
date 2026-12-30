@@ -5,7 +5,9 @@ import { THREE, BAKED_SHADOW, CENTER_X, FIELD_WIDTH, dice } from "../render/shar
 import { createBatch, createChooser, settle } from "./batch.js";
 import { createWardrobe, teamPaint } from "./colors.js";
 import { layout, crewSpots, crewDown } from "./layout.js";
-import { createMotion } from "./motion.js";
+import { createMotion, traitsOf } from "./motion.js";
+import { createWatch } from "./watch.js";
+import { restOf, homeOf } from "./gait.js";
 import { createSkinBatch, casterGeometry, RIG, RUNS } from "./skin.js";
 import { createShade, bodyCaster } from "./shade.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
@@ -20,7 +22,7 @@ const BUDGET = 78000;
 const GRADES = [[1, 1, 1], [0.72, 1.3, 1.5], [0.5, 1.8, 2.5]];
 const LOD0_KEPT = new Set(["bench", "tripodcam", "camcart"]);
 // Front rows and the far end line keep full detail for low replay shots.
-const keepsDetail = (p) => p.look.kind === "coach" || p.look.kind === "chains" || (Math.max(-p.x, p.x - FIELD_WIDTH) < 6.5 && p.y < 100) || p.y > 110;
+const keepsDetail = (p) => p.look.kind === "coach" || p.look.kind === "chains" || !!p.lane || (Math.max(-p.x, p.x - FIELD_WIDTH) < 6.5 && p.y < 100) || p.y > 110;
 const ROUGH = { skin: 0.55, top: 0.82, pants: 0.7, hair: 0.75, shoes: 0.5, hat: 0.8, white: 0.45, dark: 0.45, top2: 0.85, top3: 0.8, trim: 0.8, ptrim: 0.65, socks: 0.9, helmet: 0.3, stripe: 0.3, mask: 0.4, sleeve: 0.75, glove: 0.6, helmet2: 0.3, orange: 0.4 };
 const GREYS = [[0.06, 0.062, 0.068], [0.25, 0.25, 0.26], [0.04, 0.04, 0.045]];
 
@@ -65,7 +67,8 @@ export function createSideline({ light, theme, snap, loaded }) {
   // ---- people
   const names = Object.keys(slots).sort((a, b) => slots[a] - slots[b]), NS = names.length;
   const menPal = createTable(NS * plan.people.length), rig = createTable(plan.people.length, RIG), runs = createTable(RUNS);
-  const shade = createShade(light, 32);
+  const ROOM = 32;
+  const shade = createShade(light, ROOM);
   const men = plan.people.map((p, id) => {
     const f = figs[p.fig];
     if (!f) throw new Error(`no sideline figure ${p.fig}`);
@@ -73,13 +76,21 @@ export function createSideline({ light, theme, snap, loaded }) {
     const it = { ...p, id, f, pal: id * NS, k: p.k * f.k, lods: null, level: 1, from: -1, near: 75, mid: 11, bias: small ? 0.5 : 1.2, cut: small ? 10 : 0, scale: 0 };
     const mid = f.meshes[1];
     it.lods = [keepsDetail(p) && !small ? f.meshes[0] : mid, mid, f.meshes[2]];
-    it.at = new THREE.Sphere(new THREE.Vector3(it.x, it.y, it.z + (small ? 0.15 : 1)), small ? 0.4 : 1.7);
+    it.at = new THREE.Sphere(new THREE.Vector3(it.x, it.y, it.z + (small ? 0.15 : 1)), small ? 0.4 : p.lane ? 2.4 : 1.7);
     if (p.post !== undefined) { it.caster = shade.add(); it.joints = new Float32Array(63); }
     return it;
   });
+  // Those who walk or turn on their feet carry their own shade too.
+  let room = ROOM - shade.casters.length;
+  for (const key of ["lane", "pivot"]) for (const it of men) {
+    if (!it[key]) continue;
+    if (room > 0 && it.f.body && traitsOf(it.f).stand) { room--; it.caster = shade.add(); it.joints = new Float32Array(63); }
+    else it[key] = null;
+  }
   // The stick each of the crew holds throws its shadow with them.
   const stick = new Float64Array(16);
   const cast = (it) => {
+    if (it.post === undefined) { bodyCaster(it.caster, it.joints, it.frame, it.k, it.look.kind === "player" ? 1.2 : 1); return; }
     const [x, y] = crew[it.post], top = it.post === 1 ? 2.75 : 2.62;
     stick[0] = stick[4] = stick[8] = stick[12] = x;
     stick[1] = stick[5] = y; stick[9] = y - 0.1; stick[13] = y + 0.1;
@@ -87,19 +98,25 @@ export function createSideline({ light, theme, snap, loaded }) {
     stick[10] = stick[14] = top - 0.2; stick[11] = stick[15] = 0.17;
     bodyCaster(it.caster, it.joints, it.frame, it.k, 1, stick);
   };
-  let crew = plan.crew;
-  const motion = createMotion(men, rig, cast);
-  const watchBall = (s) => { motion.ball[0] = s.ballX ?? CENTER_X; motion.ball[1] = s.los + 4; for (const it of men) motion.seat(it); };
+  let crew = plan.crew, spot = snap;
+  const watch = createWatch(), S = watch.state;
+  const motion = createMotion(men, rig, cast, watch);
+  const watchBall = (s) => motion.settle(s.ballX ?? CENTER_X, s.los + 4, s.los);
   watchBall(snap);
   let grade = 0;
   // Everyone in view moves; those far off are posed less often.
   const animate = (all) => {
-    const t = time.value, slow = GRADES[grade][2];
+    const t = S.clock, slow = GRADES[grade][2];
     for (const it of men) {
       if (!it.traits) continue;
       if (!all) {
-        if (it.level < 0 && !it.caster) continue;
-        const every = (it.scale > 60 ? 0 : it.scale > 25 ? 1 / 30 : it.scale > 10 ? 1 / 15 : 1 / 8) * slow;
+        if (it.level < 0) {
+          // Out of view, only a shadow that may reach into it.
+          if (!it.caster || (it.walker && !near(it))) continue;
+        }
+        let every = (it.scale > 60 ? 0 : it.scale > 25 ? 1 / 30 : it.scale > 10 ? 1 / 15 : 1 / 8) * slow;
+        // Steps and cheers want more frames than breathing does.
+        if ((it.gait && it.gait.busy) || it.mood) every = Math.min(every, it.scale > 10 ? 1 / 30 : 1 / 15);
         const gap = t - it.posedAt;
         if (gap >= 0 && gap < every * (0.85 + 0.3 * ((it.id * 0.618) % 1))) continue;
       }
@@ -107,6 +124,8 @@ export function createSideline({ light, theme, snap, loaded }) {
     }
     motion.done();
   };
+  const view = new THREE.Frustum(), reach = new THREE.Sphere(new THREE.Vector3(), 5);
+  const near = (it) => { reach.center.set(it.x, it.y, 0); return view.intersectsSphere(reach); };
   animate(true);
   const menBatch = createSkinBatch(men, runs, BUDGET + 4000);
 
@@ -168,6 +187,7 @@ export function createSideline({ light, theme, snap, loaded }) {
   // `pinPeople` and `pinProps` hold every person or prop at one level, for inspection.
   // `ownShade`: what moves with the snap shades itself, so setSnap() needs no new bake.
   const api = { group, setTheme, pinPeople: null, pinProps: null, ownShade: true };
+  let watched = false, jumped = false, began = false, roamed = false;
   let stale = true, again = false, mode = "", drawnAt = 0, fading = false, baking = false;
   const everyone = () => { chooser.all(1); kitBatch.write(true); menBatch.write(); stale = baking = true; fading = false; };
   everyone();
@@ -181,8 +201,9 @@ export function createSideline({ light, theme, snap, loaded }) {
     const dt = time.value - drawnAt;
     drawnAt = time.value;
     const key = `${api.pinPeople},${api.pinProps},${chooser.budget},${grade}`;
-    const moved = stale || again || key !== mode || !now.equals(last);
+    const turned = stale || again || key !== mode || !now.equals(last), moved = turned || roamed;
     if (!moved && !fading) return;
+    roamed = false;
     if (moved) shadeDue = true;
     // Levels crossfade while the clock runs and the camera travels; on a
     // cut, or when nothing advances, they change at once.
@@ -194,6 +215,13 @@ export function createSideline({ light, theme, snap, loaded }) {
       mode = key;
       again = false;
       last.copy(now);
+      view.setFromProjectionMatrix(now);
+      for (const it of motion.walkers) {
+        it.choseAt = camera.position.distanceTo(it.at.center);
+        // A lens that comes right up to a walker looks past them.
+        it.away = tooNear(it, camera.position);
+        it.caster.on = !it.away;
+      }
       chooser.choose(camera);
       pin(men, api.pinPeople); pin(kit, api.pinProps);
     }
@@ -205,12 +233,22 @@ export function createSideline({ light, theme, snap, loaded }) {
     let woke = false;
     for (const it of items) {
       const was = it.level;
-      if (!(hold && it.from >= 0) && settle(it, dt, smooth)) changed = true;
-      if (it.traits && was < 0 && it.level >= 0 && it.posedAt !== time.value) { motion.pose(it, time.value); woke = true; }
+      // Under a still camera only the walker who moved changes level.
+      if (!(hold && it.from >= 0) && settle(it, dt, smooth && (turned || it.from >= 0 || !!it.lane))) changed = true;
+      if (it.traits && was < 0 && it.level >= 0 && it.posedAt !== S.clock) { motion.pose(it, S.clock); woke = true; }
       if (it.from >= 0) { fading = true; if (it.model) fades.set(it.id, it.fade, it.from, 0, 0); else motion.fade(it); }
     }
     if (fading || woke) motion.done();
     if (changed) write();
+  };
+  const tooNear = (it, p) => !!it.lane && p.z < 3.2 && Math.hypot(p.x - it.x, p.y - it.y) < 1.8;
+  // Whether a walker has come into view, left it, or grown or shrunk in it.
+  const roams = (it, p) => {
+    if (!it.lane) return false;
+    if (tooNear(it, p) !== !!it.away) return true;
+    if (it.away) return false;
+    if (view.intersectsSphere(it.at) !== it.want >= 0) return true;
+    return it.want >= 0 && Math.abs(p.distanceTo(it.at.center) / it.choseAt - 1) > 0.25;
   };
   const layShade = (camera) => { if (shadeDue) { shade.draw(camera); shadeDue = false; } };
   const mesh = (g, m, name, order) => {
@@ -273,11 +311,20 @@ export function createSideline({ light, theme, snap, loaded }) {
           }
         }
       }
-      crew = to;
-      watchBall(next);
+      crew = to; spot = next;
       cg.attributes.position.needsUpdate = true;
-      animate(true);
+      if (S.on) {
+        // The play goes on around them: only the crew has moved.
+        for (const it of men) if (it.post !== undefined) motion.pose(it, S.clock);
+        motion.done();
+      } else { watchBall(next); animate(true); }
       stale = shadeDue = true;
+    },
+    // What the play is doing this frame (see stadium/link.js).
+    watch(L) {
+      watch.watch(L);
+      watched = true;
+      if (S.jump) jumped = true;
     },
     quality(level) {
       const g = Math.max(0, Math.min(2, level | 0));
@@ -302,21 +349,44 @@ export function createSideline({ light, theme, snap, loaded }) {
           out.push({ x: c[0], y: c[1], r: Math.max(r, n > 1 ? (long - r * 2) / (n - 1) * 0.7 : long / 2), h: h + 0.1 });
         }
       }
-      for (const it of men) if (it.fig !== "helmet") out.push({ x: it.x, y: it.y, r: 0.5, h: it.z + it.f.head[2] * it.k + 0.3 });
+      for (const it of men) {
+        if (it.fig === "helmet") continue;
+        const h = it.z + it.f.head[2] * it.k + 0.3, w = it.lane && it.walker;
+        if (!w) { out.push({ x: it.x, y: it.y, r: 0.5, h }); continue; }
+        // Cameras ask only between snaps, so cover where a walker is likely
+        // to be before the next. A wall along the whole stretch would cost
+        // low replay shots; walkers keep away from a low lens themselves.
+        let a = it.gait.s, b = restOf(w).s;
+        if (w.role === "coach") b = homeOf(w, [spot.ballX ?? CENTER_X, spot.los], spot.los);
+        [a, b] = [Math.min(a, b), Math.max(a, b)];
+        const pad = w.role === "coach" ? 3 : w.role === "camera" ? 0 : 2;
+        a = Math.max(0, a - pad); b = Math.min(w.len, b + pad);
+        const n = Math.min(8, Math.ceil((b - a) / 2));
+        for (let i = 0; i <= n; i++) { const u = n ? a + ((b - a) * i) / n : a; out.push({ x: w.x + w.dx * u, y: w.y + w.dy * u, r: n ? 0.7 : 0.5, h }); }
+      }
       return out;
     },
     update(t, camera) {
       const moved = t !== time.value;
+      // With nothing told of the play, the sideline keeps its own time.
+      if (!S.on && moved && began) S.clock += Math.min(0.1, Math.max(0, t - time.value)) || 0;
+      began = true;
       time.value = t;
-      if (!camera) { if (moved) { animate(true); shade.draw(null); } return; }
+      const live = moved || watched, all = jumped;
+      watched = jumped = false;
+      if (live) {
+        motion.step();
+        if (camera && !baking) for (const it of motion.walkers) if (roams(it, camera.position)) { roamed = true; break; }
+      }
+      if (!camera) { if (live) { animate(true); shade.draw(null); } return; }
       if (driven !== camera) { driven = camera; for (const [o, b] of passes) o.visible = b.faded > 0; }
       camera.updateMatrixWorld();
       select(camera, true);
-      if (moved) { animate(false); shadeDue = true; }
+      if (live) { animate(all); shadeDue = true; }
       layShade(camera);
       shade.mesh.visible = shade.tiles > 0;
     },
-    chooser, items, shade,
+    chooser, items, shade, motion,
     stats() {
       const lv = (list) => [0, 1, 2].map((l) => list.filter((i) => i.level === l).length);
       return {
