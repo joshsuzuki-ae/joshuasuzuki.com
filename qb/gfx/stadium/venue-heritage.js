@@ -52,7 +52,6 @@ export function* build(S, v) {
   const GILT = [[0.62, 0.4, 0.13], K.steel, { rough: 0.3 }];
   const ROOF = brick ? [[0.07, 0.19, 0.14], K.decking] : [[0.12, 0.25, 0.2], K.decking];
   const IVY = [[0.07, 0.17, 0.035], K.hedge];
-  const IVY2 = [[0.1, 0.16, 0.03], K.hedge];
   const CEIL = [[0.38, 0.31, 0.23], K.soffit];
   const WOODC = [[0.28, 0.16, 0.075], K.wood];
   const TEAM = [P.trim[0], K.paint];
@@ -438,15 +437,22 @@ export function* build(S, v) {
     rings(F, cx, y, z, [R, R * 0.62, R * 0.46, R * 0.22, 0.01], [CLOTH, CREAM, CLOTH2, GOLD], n, PI / 2, PI * 1.5, (i) => (i % 2 ? 0.78 : 1));
   }
 
-  // A sunburst filling the head of an arch, in one plane.
-  function fanlight(F, o, m = NICHE, ray = GOLD, n = 10) {
-    const { cx, zs, r, rh, yb } = o, H = F.H(0, -1);
+  // A fanlight filling the head of an arch, its gilt spokes in one plane.
+  function fanlight(F, o, m = NICHE, ray = GOLD, n = 8) {
+    const { cx, zs, r, rh, yb } = o, H = F.H(0, -1), k = n / 2;
     const P3 = (f, u) => { const t = PI * u; return F.P(cx + Math.cos(t) * r * f, yb, zs + Math.sin(t) * rh * f); };
-    for (const [mm, odd] of [[m, 0], [ray, 1]]) {
-      use(mm);
-      for (let i = odd; i < n; i += 2) B.face(P3(0.3, i / n), P3(1, i / n), P3(1, (i + 1) / n), P3(0.3, (i + 1) / n), H);
+    const cut = (i) => [i / k + 0.12 / k, (i + 1) / k - 0.12 / k];
+    use(m);
+    for (let i = 0; i < k; i++) {
+      const [u, v] = cut(i), w = (u + v) / 2;
+      B.face(P3(0.32, u), P3(1, u), P3(1, w), P3(0.32, w), H); B.face(P3(0.32, w), P3(1, w), P3(1, v), P3(0.32, v), H);
     }
-    use(ray); B.poly(Array.from({ length: n + 1 }, (_, i) => P3(0.3, i / n)), H);
+    use(ray);
+    for (let i = 0; i <= k; i++) {
+      const u = Math.max(0, i / k - 0.12 / k), v = Math.min(1, i / k + 0.12 / k);
+      B.face(P3(0.32, u), P3(1, u), P3(1, v), P3(0.32, v), H);
+    }
+    B.poly(Array.from({ length: n + 1 }, (_, i) => P3(0.32, i / n)), H);
   }
   // The back of an arch: a card `w` by `h` set in `m` under a fanlight.
   const setIn = (F, w, h, fill, { m = NICHE, ray = GOLD, n = 10 } = {}) => (o) => {
@@ -812,7 +818,7 @@ export function* build(S, v) {
   }
   const z = L.zEnd + L.rise, cD = L.dEnd + 3.4;
   for (const c of [EAST, WEST]) walk(S, L, c - reachS, c + reachS, cD);
-  // One word of a three-word ribbon, 4.7 wide for each yard tall.
+  // One word of a three-word ribbon, WA wide for each yard tall.
   const word = (i, j = 1) => signUV("ribbon", i, j / 3 + 0.02, (j + 1) / 3 - 0.02);
   const WA = 16 * (1 / 3 - 0.04);
   // A card set in a stretch of the bowl wall, the only face there.
@@ -840,38 +846,40 @@ export function* build(S, v) {
     S.arcRail(a, b, dW + 0.2, zW, 0.9, 0);
     const bay = (t0, t1) => { use(DRESS); T.strip(t0, t1, dW, z0, dW + 0.3, z0); T.strip(t0, t1, dW + 0.3, z1, dW, z1); return dW + 0.3; };
     const pier = (t0, t1) => { use(DRESS); T.block(t0, t1, dW - 0.4, dW + 0.3, zA, z1, { top: false }); };
-    // Middle: the home side's name, large, between two arches.
+    // Middle: the home side's name, large, between fans of bunting.
     const h0 = c - 15.67, h1 = c + 15.67, wh = bh - 0.5, wm = (wh * WA) / 2 + 0.3;
     pier(c - wm - 1.0, c - wm); pier(c + wm, c + wm + 1.0);
     inset(c - wm, c + wm, bay(c - wm, c + wm), z0, z1, wh, WA, word(0, 0), S.ex(M.lit, 1.1), IRONP);
-    // Arches of the gallery: lit windows, ivy, or a fan of bunting.
-    const arches = (p, q, w, kind) => arcade(p, q, dW, z0, z1, { bay: w, head: 0.5, rise: 0.6, deep: 0.6, n: 8, rw: 0.45, key: false, impost: false, m: brick ? BRICK : WALL,
+    // Arches of the gallery: lit windows or ivy.
+    const arches = (p, q, w, k) => arcade(p, q, dW, z0, z1, { bay: w, head: 0.5, rise: 0.6, deep: 0.6, n: 8, rw: 0.45, key: false, impost: false, m: brick ? BRICK : WALL,
       pick: (i, s) => {
-        const k = kind(i, s.n);
         if (k === "ivy") return { w: s.w * 0.74, fill: IVY };
-        if (k === "swag") return { w: s.w * 0.74, back: (o) => { use(NICHE); B.poly([[o.a, o.zb], [o.b, o.zb], ...[...o.inner].reverse()].map(([x, zz]) => o.F.P(x, o.yb, zz)), o.F.H(0, -1), 0.9); swag(o.F, o.cx, o.yb - 0.5, o.zs + 0.5, Math.min(o.r - 0.1, o.zs + 0.5 - o.zb), 8); } };
         return { w: s.w * 0.74, back: (o) => { S.pane(o.F, 2)(o.a, o.b, o.yb, o.zb, o.zs); fanlight(o.F, o, NICHE, GOLD, 8); } };
       } });
-    for (const [p, q] of [[h0, c - wm - 1.0], [c + wm + 1.0, h1]]) arches(p, q, 6, () => "swag");
+    for (const [p, q] of [[h0, c - wm - 1.0], [c + wm + 1.0, h1]]) {
+      const d = bay(p, q);
+      use(brick ? IVY : NICHE); T.strip(p, q, d, z0, d, z1, { ao: [0.75, 1] });
+      swag(T.frameAt((p + q) / 2, d - 0.55), 0, 0, z1 - 0.05, Math.min(bh - 0.3, (q - p) / 2 - 0.2), 10);
+    }
     // Round the curves: an arcade, with a cheer in its middle bay.
     for (const [p, q] of [[a, h0], [h1, b]]) {
       const L3 = (q - p) / 3, u = p + L3 * 0.8, v = q - L3 * 0.8, e = 0.45 / grow(u, dW);
-      arches(p, u, 7, () => (brick ? "ivy" : "glass"));
-      arches(v, q, 7, () => (brick ? "glass" : "glass"));
+      arches(p, u, 7, brick ? "ivy" : "glass");
+      arches(v, q, 7, brick ? "ivy" : "glass");
       pier(u, u + e); pier(v - e, v);
       const W = runAt(u + e, v - e, dW + 0.3) - 0.5;
-      inset(u + e, v - e, bay(u + e, v - e), z0, z1, Math.min(bh - 0.8, W / WA), WA, word(p < c ? 3 : 8, c === NORTH ? 0 : 2), S.ex(M.lit, 1.0), IRONP);
+      inset(u + e, v - e, bay(u + e, v - e), z0, z1, Math.min(bh - 0.8, W / WA), WA, word(8, (p < c ? 0 : 1) + (c === NORTH ? 0 : 1)), S.ex(M.lit, 1.0), IRONP);
     }
     // Cheeks closing the break against the side stands.
     for (const [t, dir] of [[a, -1], [b, 1]]) {
-      const t2 = t - dir * 0.35, [x, y] = dir < 0 ? [t, t2] : [t2, t];
+      const t2 = t - dir * 0.25, [x, y] = dir < 0 ? [t, t2] : [t2, t];
       const lim = (d) => 5 + 0.55 * d, Lz = (d) => L.z0 + ((d - L.d0) / L.run) * L.rise;
       const pts = [[A.dEnd, lim(A.dEnd)], [dW - 0.5, lim(dW - 0.5)], [G2.dEnd, Math.max(zLow, Lz(G2.dEnd)) + 1.0]];
       use(WALL);
       for (let i = 0; i < 2; i++) {
         const [da, za] = pts[i], [db, zb] = pts[i + 1];
         for (const [tt, dd] of [[t, dir], [t2, -dir]]) { use(WALL); T.side(tt, dd, [[da, zA - 1], [db, zA - 1], [db, zb], [da, za]]); }
-        use(DRESS); T.strip(x, y, da, za, db, zb);
+        use(WALL2); T.strip(x, y, da, za, db, zb);
       }
       const zb = pts[2][1];
       use(WALL);
@@ -936,7 +944,7 @@ export function* build(S, v) {
   let clubTop = 0;
   for (const [, a, b] of sides) {
     const hA = 5.0;
-    // Round the corners every other arch holds a fan of bunting or ivy.
+    // Round the corners every third arch holds a fan of bunting or ivy.
     const list = arcade(a, b, cD, z, z + hA, {
       bay: 7, head: 0.8, rise: 0.55, deep: 1.4, n: 6, rw: 0.5, key: false, impost: false, m: BASE, glass: 2,
       pick: (i, q) => (q.curved ? (q.k % 3 === 1 ? { fill: brick ? IVY : NICHE, glass: -1, key: true } : {}) : i % 6 === 3 ? { fill: IVY, glass: -1 } : {}),
@@ -1176,8 +1184,9 @@ export function* build(S, v) {
     for (const s of [-1, 1]) {
       const [x0, x1] = span(s, mid, hp), xm = (x0 + x1) / 2, mw = 9.0, mh = 6.0, mz = zP - 1.0 - mh;
       // A mural held high, clear of the crowd, in a stone frame.
+      use(brick ? IVY : BASE); F.front(x0, x1, yP, zLow, mz - 0.5);
       use(BASE);
-      F.opening(x0, x1, zLow, zP, xm - mw / 2 - 0.5, xm + mw / 2 + 0.5, mz - 0.5, mz + mh + 0.5, yP, 0.5, (p, q, y, r0, r1) => {
+      F.opening(x0, x1, mz - 0.5, zP, xm - mw / 2 - 0.5, xm + mw / 2 + 0.5, mz - 0.5, mz + mh + 0.5, yP, 0.5, (p, q, y, r0, r1) => {
         use(GOLD); F.opening(p, q, r0, r1, p + 0.5, q - 0.5, r0 + 0.5, r1 - 0.5, y, 0.25, S.sign(F, "mural", s > 0 ? 1 : 0, M.lit, 0.85));
       });
       use(DRESS); F.box(xm - mw / 2 - 0.8, xm + mw / 2 + 0.8, yP - 0.5, yP, mz - 1.0, mz - 0.5);
@@ -1284,7 +1293,7 @@ export function* build(S, v) {
       const te = s > 0 ? a : b, tw = 7, td = 12, dF = 34.6;
       const g = grow(te + s * 0.1, dF);
       const G = T.frameAt(te + (s * (tw + 1.0)) / g, dF);
-      const champ = end > 0 ? (s < 0 ? 0 : 2) : (s < 0 ? 1 : 0);
+      const champ = end > 0 ? (s < 0 ? 0 : 1) : (s < 0 ? 2 : 0);
       // The great arch, holding a championship banner under a gilt fanlight.
       const great = (H, hw, z0, z1) => {
         archBay(H, -hw, hw, 0, z0, z1, { w: 8.4, sill: 1.0, head: 1.5, rise: 0.8, deep: 1.0, n: 12, rw: 1.0, ring: DRESS,
@@ -1293,13 +1302,13 @@ export function* build(S, v) {
       };
       const base = (H, hw, z0, z1) => {
         for (const [x0, x1] of [[-hw, 0], [0, hw]]) archBay(H, x0, x1, 0, z0, z1, { w: 4.4, sill: 1.6, head: 1.2, rise: 1, deep: 0.9, n: 8, rw: 0.6, m: BASE, impost: false,
-          back: (q) => { S.pane(H, 2)(q.a, q.b, q.yb, q.zb, q.zs); fanlight(H, q, NICHE, GOLD, 8); } });
+          back: (q) => { if (brick) { use(IVY); H.front(q.a, q.b, q.yb, q.zb, q.zs); } else S.pane(H, 2)(q.a, q.b, q.yb, q.zb, q.zs); fanlight(H, q, NICHE, GOLD, 8); } });
       };
       const top = pavilion(G, tw, td, zLow, [
         { h: zS - zLow, kind: "arch", draw: base, m: BASE, pil: false },
         { h: 20.0, kind: "great", draw: great, side: "arch" },
         { h: 7.6, kind: "clock", inner: brick ? clock : roundel, side: "arch", rs: 0.8 },
-      ], { crown: brick ? "spire" : "dome", k: 1.0, H: brick ? 10 : 9, rich: true });
+      ], { crown: brick ? "spire" : "dome", k: 1.0, H: brick ? 11 : 10.5, rich: true });
       pennant(G.P(0, td / 2, top), { pole: 4.5, len: 8, tall: 2.4, k: s > 0 ? 1 : 0 });
       // A link that ties the tower to the board's frame.
       const inner = G.P(-s * tw, 3, 0), o = F.P(0, 0, 0), ex = F.H(1, 0), ey = F.H(0, 1);
