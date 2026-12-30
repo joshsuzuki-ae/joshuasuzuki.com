@@ -96,7 +96,7 @@ test("under center he turns his back; in the gun he glances", () => {
     const r = run(s);
     assert.ok(r.peak > 20 * DEG && r.peak <= 45 * DEG + 1e-6, `${nameOf(s)} ${r.peak / DEG}`);
     assert.ok(r.speed < 210 * DEG, `${nameOf(s)} ${r.speed / DEG}`);
-    if (r.play.kind !== "boot") assert.equal(r.way, r.play.side, nameOf(s));
+    assert.equal(r.way, r.play.side, nameOf(s));
   }
 });
 

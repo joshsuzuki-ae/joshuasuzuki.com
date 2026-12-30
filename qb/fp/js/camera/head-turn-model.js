@@ -241,11 +241,13 @@ function chooseWay(play, reads, mesh, look, aim) {
     const w = quick && k > 0 ? r.w * 0.4 : r.w;
     lean += w * clamp(lerp(r.at, r.later, 0.5) / (25 * DEG), -1, 1);
   });
-  // A boot leans to the side he rolls to, unless a shift before the snap
-  // has taken his first read across.
-  lean += (play.boot || 0) * 1.5;
-  if (mesh.there && play.stance === "gun" && play.kind !== "boot") lean = lean * 0.5 + (play.side || 0) * 3; // a glance at the back
-  else if (mesh.there) lean += (play.side || 0) * (mesh.runs ? 0.6 : 0.3);
+  if (mesh.there && play.stance === "gun") lean = lean * 0.5 + (play.side || 0) * 3; // a glance at the back
+  else {
+    // A boot leans to the side he rolls to, unless a shift before the snap
+    // has taken his first read across.
+    lean += (play.boot || 0) * 1.5;
+    if (mesh.there) lean += (play.side || 0) * (mesh.runs ? 0.6 : 0.3);
+  }
   // On a phone, home is where the game is taking the look.
   lean += clamp(aim / (10 * DEG), -1, 1) * 8;
   // Already looking well off to one side, he opens that way.
