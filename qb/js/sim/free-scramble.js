@@ -227,6 +227,7 @@ export function startFree(state) {
       carryAt: -1,
       rub: 0,
       assist: false,
+      chosen: false, // the assisted choice made the breakout final
       coast: false, // what pace he has is the drop's
       fresh: false, // just out of the drop
       rode: null, // when the press that took him out of the drop began
@@ -648,6 +649,7 @@ export function freeBreak(state, mv, dt) {
     // Only his own steering may be taken back. What a key took to build
     // up counts toward how long he has been at it.
     k.out = !!mv.manual;
+    k.chosen = !k.out;
     k.path = k.out ? ghostOf(g) : null;
     if (k.out && r && !k.named) k.spent += Math.max(0, k.clock - FREE.dwell);
   }
@@ -688,6 +690,7 @@ export function freeResume(state, mv, dt) {
   const helped = (input && !input.manual && (input.x || input.y) && !stepsUp(state, input)) || state.hitchUntil > state.t || k.assist;
   if (state.scramble || isRunner(state) || helped || state.throwQueue || k.spent >= FREE.brief - 1e-6) {
     k.out = false;
+    k.chosen = !!(helped || state.tucked);
     k.path = null;
     return false;
   }

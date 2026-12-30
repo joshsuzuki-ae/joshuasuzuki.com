@@ -480,8 +480,9 @@ export function cutShort(state) {
   if (!a || !Number.isFinite(a.t) || !Number.isFinite(a.short) || a.short < THROW.short) return null;
   const m = f.footwork;
   if (m && m.out && pressed(m.outAt)) return null;
-  // (The assisted choice breaks out a moment after it is made.)
-  if (Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;
+  // (The assisted choice breaks out a moment after it is made. Leaving the
+  // pocket under his own steering dates state.decidedAt too.)
+  if (f.body && f.body.chosen && Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;
   return { t: a.t, short: a.short };
 }
 
