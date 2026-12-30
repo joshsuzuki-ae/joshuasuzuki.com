@@ -372,11 +372,14 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
   // Text and rows share the line beside the title while each fits in two
   // lines there. Otherwise the rows go under it.
   function share() {
-    if (!cramped()) return;
     const t = body.querySelector(".fpg-text");
     const rows = body.querySelector(".fpg-rows");
+    if (!t || !rows) return;
+    // Several rows beside the text are as tall as under it, and narrower.
+    const pair = rows.classList.contains("two");
+    if (!cramped(pair ? 1 : 2)) return;
     const what = rows.querySelector(".fpg-what");
-    if (t && what && !rows.classList.contains("two")) {
+    if (what && !pair) {
       const room = t.offsetWidth + rows.offsetWidth;
       const fixed = rows.offsetWidth - what.offsetWidth;
       const one = (el) => {
@@ -395,11 +398,11 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
   }
 
   // How the text and the rows' words run when they share one line.
-  function cramped() {
-    return [...body.querySelectorAll(".fpg-text, .fpg-what")].map((el) => {
+  function cramped(most = 2) {
+    return [...body.querySelectorAll(most > 1 ? ".fpg-text, .fpg-what" : ".fpg-what")].some((el) => {
       const st = getComputedStyle(el);
-      return Math.round(el.offsetHeight / (parseFloat(st.lineHeight) || parseFloat(st.fontSize) * 1.2 || 16));
-    }).some((n) => n > 2);
+      return Math.round(el.offsetHeight / (parseFloat(st.lineHeight) || parseFloat(st.fontSize) * 1.2 || 16)) > most;
+    });
   }
 
   function layout(fresh) {
