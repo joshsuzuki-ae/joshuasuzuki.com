@@ -305,7 +305,7 @@ test("disposing, losing the context or cancelling stops the work", async (tt) =>
 
 test("a device that ran out of time skips compression on later visits", async (tt) => {
   quiet(tt);
-  assert.ok(MOST_MS >= 4000 && MOST_MS <= 5000);
+  assert.ok(MOST_MS >= 5000 && MOST_MS <= 10000);
   const disk = storage();
   let now = 1e12;
   const visit = () => deviceMemory(disk, () => now);

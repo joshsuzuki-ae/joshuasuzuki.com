@@ -157,7 +157,7 @@ export async function encodeAll(enc, src, o) {
 // ---------------------------------------------------------------- a world
 
 const busy = new WeakMap(); // texture -> the conversion under way, whichever world began it
-export const MOST_MS = 5000; // of work in all; what is left after that stays as it was
+export const MOST_MS = 8000; // of work in all; what is left after that stays as it was
 const SOFT_MS = 120000; // the same on software renderers
 const HIDDEN = 4; // times as long on a page that was out of sight
 const mb = (n) => +(n / 1048576).toFixed(2);
