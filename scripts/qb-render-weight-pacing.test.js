@@ -9,6 +9,7 @@ import { createGovernor, createMeter } from "../qb/fp/js/perf.js";
 import { createSplitGovernor, createNextPacer } from "../qb/fp/js/picture-next.js";
 import { createFrameClock } from "../qb/js/gameday/interpolate.js";
 import { createWeight } from "../qb/js/gameday/weight.js";
+import { createCarryOn, paceAfter } from "../qb/fp/js/camera/carry-on.js";
 
 const DT = 1 / 60;
 const eased = (rate) => (rate === "slow" ? "calm" : rate); // either calmer rate
@@ -423,6 +424,21 @@ test("only the hold at a replay's end slows, and not while a fall plays out", ()
   g.s.result = { fumble: true };
   lp.hold = 2;
   assert.equal(g.run(1, 1, g.roll).rate, "calm", "a loose ball");
+});
+
+test("the broadcast angle's aftermath counts as moving for as long as it shows", () => {
+  const on = createCarryOn();
+  const s = { phase: "dead", offense: [], defense: [] };
+  const lp = { i: 9, hold: 1, paused: false };
+  const app = { state: s, loopReplay: lp, frames: new Array(10) };
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), false);
+  paceAfter(lp, { t: 2.1, len: 2 });
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), true);
+  paceAfter(lp, null);
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), false);
 });
 
 // ---- the loop
