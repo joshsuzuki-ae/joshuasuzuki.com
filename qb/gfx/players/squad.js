@@ -2,10 +2,16 @@
 // A player's own index list strings together the pieces he wears at every
 // level of detail.
 import { THREE, LIVE_SHADOW } from "../render/shared.js";
-import { B, NB, BONES, PARENT } from "../anim/skeleton.js";
+import { NB, BONES, PARENT } from "../anim/skeleton.js";
 import { lookOf, paint, kitColors, graded, linear, TEXELS } from "./dress.js";
-import { createMaterials, playerUniforms, detailMap } from "./material.js";
+import { createMaterials, detailMap } from "./material.js";
 import { loadPack } from "./pack.js";
+import { clamp, smooth } from "./util.js";
+import { call, chain, merged, hooked, layout } from "./hooks.js";
+import { FINGER_TEXELS } from "./hands.js";
+import { readyGrips, gripsOf, handShape, findBall, noteGrip, holds, stepGrip } from "./grip.js";
+
+export { handShape };
 
 // Per quality level: men at full and middle detail, and the least height
 // in pixels for each. The rest wear the far mesh.
@@ -14,13 +20,12 @@ export const DETAIL = [
   { full: 3, fullPx: 160, mid: 6, midPx: 80, fine: 1 },
   { full: 1, fullPx: 260, mid: 4, midPx: 110, fine: 0 },
 ];
+call("detail", DETAIL);
 const ROWS = 48;
 const FULL = 0, MID = 1, FAR = 2, INSIDE = 3, CAST = 4;
-const HANDS = ["open", "fist", "grip", "eyes", "tuck"];
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-const swap = (head, k, l) => {
+const swap = (head, k, l) => chain("swap", swapHand(head, k, l), head, k, l);
+const swapHand = (head, k, l) => {
   if (l !== INSIDE || !/\/hand_[lr]$/.test(k)) return k;
   const own = k.replace("/hand_", "/fphand_");
   return head.pieces[own] ? own : k;
@@ -36,6 +41,8 @@ export function modelsOf(pack) {
 export async function loadPlayerModels(opts = {}) {
   const pack = await loadPack(opts);
   pack.maps.fine = detailMap();
+  Object.assign(pack.maps, merged("maps", pack));
+  readyGrips(pack.head);
   return modelsOf(pack);
 }
 
@@ -76,33 +83,17 @@ export function drive(sk, q, out, D) {
   return out;
 }
 
-// What hand `i` (0 left) is doing: weights of open, fist, grip, eyes and
-// tuck. Without a tuck shape the grip serves for it.
-export function handShape(man, i, out = [0, 0, 0, 0, 0], tucks = false) {
-  const I = man.intent, H = I.hands, g = man.grip, S = man.sk.sides[i], q = man.pose.q, o = S.fingers * 4;
-  const hold = smooth(0, 1, g.on) * (i ? 1 : g.tuck);
-  const curl = 2 * Math.asin(clamp((q[o] * S.curl[0] + q[o + 1] * S.curl[1] + q[o + 2] * S.curl[2]) * (q[o + 3] < 0 ? -1 : 1), -1, 1));
-  let open = Math.max(H.open || 0, (H.press || 0) * 0.6, (H.reach || 0) * 0.7, I.stance === "three" ? 0.5 : 0, I.eyes ? 0.6 : 0, smooth(-0.02, -0.14, curl) * 0.6);
-  if (I.kind === "qbUnder" || I.kind === "clap") open = Math.max(open, 0.8);
-  const fist = (1 - open) * Math.max(smooth(0.3, 0.8, curl) * 0.7, smooth(2.5, 6, I.speed || 0) * 0.65) * (I.down ? 0.3 : 1);
-  const free = 1 - hold, eyes = I.eyes ? 1 : 0;
-  const one = tucks ? 1 - smooth(0.2, 0.8, g.tuck) : 0;
-  out[0] = open * free; out[1] = fist * free; out[2] = hold * (1 - eyes) * (1 - one); out[3] = hold * eyes; out[4] = hold * (1 - eyes) * one;
-  return out;
-}
-
 export function createPackedSquad({ light, theme, data }) {
   const pack = data.pack, { head } = pack;
   const group = new THREE.Group();
   group.name = "players";
-  const width = Math.max(1, head.mats.length) * TEXELS;
+  const width = layout(head, TEXELS, FINGER_TEXELS).width;
   const pal = new Float32Array(width * ROWS * 4);
   const palette = new THREE.DataTexture(pal, width, ROWS, THREE.RGBAFormat, THREE.FloatType);
   palette.needsUpdate = true;
-  const mats = createMaterials(light, pack, palette), wx = mats.wx;
+  const mats = createMaterials(light, pack, palette, theme), wx = mats.wx;
   const cold = theme.time === "night" || theme.weather === "snow" || wx.snow > 0 || wx.night > 0.5;
   const D = Object.fromEntries(head.drivers.map((n, i) => [n, i]));
-  const at = ["l", "r"].map((s) => HANDS.map((h) => D[`${h}_${s}`] ?? 0));
   const kits = { O: kitColors(theme.offense, theme.road ? theme.away : theme.home), D: kitColors(theme.defense, theme.road ? theme.home : theme.away) };
 
   const bound = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.6);
@@ -123,8 +114,12 @@ export function createPackedSquad({ light, theme, data }) {
   warm.visible = false;
   {
     const bone = new THREE.Bone(), sk = new THREE.Skeleton([bone]), idx = new THREE.BufferAttribute(new Uint32Array(3), 1);
-    const m = mats.body(playerUniforms());
-    m.addEventListener("dispose", () => palette.dispose());
+    const m = mats.body(mats.uniforms());
+    m.addEventListener("dispose", () => {
+      palette.dispose();
+      // A list no mesh shows just now would otherwise stay on the GPU.
+      for (const l of built.values()) { const g = new THREE.BufferGeometry(); g.setIndex(l.attr); g.dispose(); }
+    });
     warm.add(bone, mesh(geometry(idx), m, sk));
     if (Object.keys(head.pieces).some((k) => k.endsWith("/visor"))) warm.add(mesh(geometry(idx), mats.visor(), sk));
     group.add(warm);
@@ -132,12 +127,24 @@ export function createPackedSquad({ light, theme, data }) {
 
   const built = new Map(), free = Array.from({ length: ROWS }, (_, i) => ROWS - 1 - i);
   const men = new Map(), drawn = { near: 0 };
-  let level = 0;
+  let level = 0, ball = null;
+  const picks = hooked("pick");
+  const ctx = { head, pack, maps: pack.maps, theme, light, wx, group, mats, kits, cold, D, at: mats.at, pal, men, touch: () => (palette.needsUpdate = true), data: (me, i) => (me.row * width + i) * 4, level: () => level, ball: () => ball };
+  const parts = hooked("squad").map((p) => p.squad(ctx) || {});
+  const each = (k, ...a) => { for (const p of parts) if (p[k]) p[k](...a); };
 
   function listOf(keys, levels) {
     const key = `${levels}|${keys}`;
-    if (!built.has(key)) { const a = assemble(pack, keys, levels); built.set(key, { attr: new THREE.BufferAttribute(a.index, 1), ranges: a.ranges }); }
-    return built.get(key);
+    if (!built.has(key)) { const a = assemble(pack, keys, levels); built.set(key, { key, users: 0, attr: new THREE.BufferAttribute(a.index, 1), ranges: a.ranges }); }
+    const l = built.get(key);
+    l.users++;
+    return l;
+  }
+  // Frees a geometry's hold on its index list and leaves the shared vertices.
+  function release(g, list) {
+    for (const k in pack.attrs) g.deleteAttribute(k);
+    if (list && --list.users === 0) { built.delete(list.key); g.setIndex(list.attr); } else g.setIndex(null);
+    g.dispose();
   }
 
   function make(man) {
@@ -148,7 +155,8 @@ export function createPackedSquad({ light, theme, data }) {
     const L = lookOf(head, p, uni, { build: man.build, cold: cold || !!man.it.cold, colors: kits[p.side] || kits.O, others });
     const body = head.bodies[L.body];
     const used = new Set(), has = new Set();
-    for (const k of new Set([...L.pieces, ...L.pieces.map((k) => swap(head, k, INSIDE))])) { for (const m of head.pieces[k].m) used.add(m); for (const d of head.pieces[k].d) has.add(d); }
+    for (const k of new Set([...L.pieces, ...[FULL, MID, FAR, INSIDE].flatMap((l) => L.pieces.map((k) => swap(head, k, l)))])) { for (const m of head.pieces[k].m) used.add(m); for (const d of head.pieces[k].d) has.add(d); }
+    pal.fill(0, row * width * 4, (row + 1) * width * 4);
     paint(head, L, used, pal, row * width * 4);
     palette.needsUpdate = true;
 
@@ -160,9 +168,9 @@ export function createPackedSquad({ light, theme, data }) {
     const w = man.sk.rig.world;
     const sk = new THREE.Skeleton(bones, BONES.map((_, i) => new THREE.Matrix4().makeTranslation(-w[i * 3], -w[i * 3 + 1], -w[i * 3 + 2])));
 
-    const { attr, ranges } = listOf(L.pieces, [FULL, MID, FAR, CAST]);
+    const list = listOf(L.pieces, [FULL, MID, FAR, CAST]), { attr, ranges } = list;
 
-    const u = playerUniforms(), faces = body.faces || [], F = faces[L.face];
+    const u = mats.uniforms(), faces = body.faces || [], F = faces[L.face];
     u.uPlFace.value.set(F ? F.at[0] - faces[0].at[0] : 0, F ? F.at[1] - faces[0].at[1] : 0, F ? F.morph || 0 : 0, row);
     const N = L.number;
     u.uPlNum.value.set(N.n < 10 ? N.n : Math.floor(N.n / 10), N.n < 10 ? -1 : N.n % 10, N.weight, 0);
@@ -179,29 +187,39 @@ export function createPackedSquad({ light, theme, data }) {
     if (L.visor) {
       const v = listOf(L.visor, [FULL, MID, FAR]);
       visor = mesh(geometry(v.attr, v.ranges[FAR]), mats.visor(), sk);
-      visor.userData.ranges = v.ranges; visor.receiveShadow = false;
+      visor.userData.ranges = v.ranges; visor.userData.list = v; visor.receiveShadow = false;
       tilt.add(visor);
     }
     const me = {
       id: p.id, side: p.side, name: man.build, build: man.build, num: p.num, root, tilt, bones, skeleton: sk, lods: [[main], [main], [main]], lod: -1, atlas: true, inner: [main], inside: false, shown: null,
       slots: BONES.map((_, i) => i), odd: false,
-      look: L, row, main, cast, visor, attr, ranges, u, seen: -1, of: null,
+      look: L, row, main, cast, visor, attr, ranges, list, u, seen: -1, of: null,
       bends: ["hip_l", "hip_r", "knee_l", "knee_r", "arm_l", "arm_r"].some((k) => has.has(k)),
-      hands: ["l", "r"].map((s) => HANDS.some((h) => has.has(`${h}_${s}`))),
-      tucks: ["l", "r"].map((s) => has.has(`tuck_${s}`)),
-      hand: [HANDS.map(() => 0), HANDS.map(() => 0)],
-      seat: ["l", "r"].map((s) => { const own = L.pieces.find((k) => k.endsWith(`_${s}`) && /\/(hand|glove)_/.test(k)), S = own && (head.seats || {})[own.split("/")[0]]; return S ? HANDS.map((h) => S[`${h}_${s}`] || null) : null; }),
-      sways: L.worn.some((n) => /^(towel|hair)/.test(n)), towel: (L.worn.find((n) => n.startsWith("towel_")) || "").slice(6), trail: [0, 0, 0], swing: L.phase,
+      grip: gripsOf(head, L.pieces), has, dt: 0, snap: false, moved: false,
+      sways: L.worn.some((n) => /^(towel|hair)/.test(n)) || L.pieces.some((k) => head.pieces[k].sway), towel: (L.worn.find((n) => n.startsWith("towel_")) || "").slice(6), trail: [0, 0, 0], swing: L.phase,
     };
+    // The ball is placed after the players, so a holder's fingers wait
+    // until he is drawn.
+    if (me.grip) main.onBeforeRender = () => { if (me.grip.due) fingers(me); };
     group.add(root);
     men.set(p.id, me);
+    each("make", me, man);
     return me;
   }
 
+  function fingers(me) {
+    if (stepGrip(me.grip, ball, pal, (me.row * width + mats.at.fingers) * 4, me.u.uPlSeat.value)) palette.needsUpdate = true;
+  }
+
   function drop(me) {
+    each("drop", me);
     group.remove(me.root);
     me.skeleton.dispose();
     me.main.material.dispose();
+    release(me.main.geometry, me.list);
+    release(me.cast.geometry, null);
+    if (me.innerList) release(geometry(me.innerList.attr), me.innerList);
+    if (me.visor) release(me.visor.geometry, me.visor.userData.list);
     free.push(me.row);
     men.delete(me.id);
   }
@@ -211,19 +229,6 @@ export function createPackedSquad({ light, theme, data }) {
     drop(men.values().next().value);
   }
 
-  const want = HANDS.map(() => 0), off = [0, 0, 0], turnQ = new THREE.Quaternion();
-  // Moves hand `i` off the ball as its hold was authored.
-  function seat(me, i, bone) {
-    off[0] = off[1] = off[2] = 0;
-    me.seat[i].forEach((v, j) => { if (v) for (let c = 0; c < 3; c++) off[c] += v[c] * me.hand[i][j]; });
-    const O = me.u.uPlSeat.value;
-    if (off[0] || off[1] || off[2]) {
-      turnQ.identity();
-      for (let b = bone; b > 0; b = PARENT[b]) turnQ.premultiply(me.bones[b].quaternion);
-      turn([turnQ.x, turnQ.y, turnQ.z, turnQ.w], 0, off, off);
-    }
-    O[i * 3] = off[0]; O[i * 3 + 1] = off[1]; O[i * 3 + 2] = off[2];
-  }
   function wear(me, man) {
     const { pose, frame: f } = man;
     // A body far from its root stays inside its culling sphere by moving
@@ -246,18 +251,8 @@ export function createPackedSquad({ light, theme, data }) {
     const fresh = me.of !== man || man.tick < me.seen, moved = fresh || man.tick !== me.seen;
     const dt = moved ? man.dt || 0 : 0, snap = fresh || (moved && man.cut);
     me.of = man; me.seen = man.tick;
-    for (let i = 0; i < 2; i++) {
-      if (!me.hands[i]) continue;
-      const S = man.sk.sides[i], h = me.hand[i];
-      me.bones[S.fingers].quaternion.identity();
-      if (moved) {
-        handShape(man, i, want, me.tucks[i]);
-        const k = snap ? 1 : 1 - Math.exp(-dt * 18);
-        for (let j = 0; j < HANDS.length; j++) h[j] += (want[j] - h[j]) * k;
-      }
-      for (let j = 0; j < HANDS.length; j++) W[at[i][j]] = h[j];
-      if (me.seat[i]) seat(me, i, B[i ? "hand_r" : "hand_l"]);
-    }
+    me.dt = dt; me.snap = snap; me.moved = moved;
+    if (me.grip) for (const S of man.sk.sides) me.bones[S.fingers].quaternion.identity();
     if (me.sways && moved) {
       const I = man.intent, c = Math.cos(f.face), s = Math.sin(f.face), gust = 0.4 + 0.3 * (wx.wind.gust || 0);
       // Air past him: against his run and along the wind.
@@ -274,13 +269,14 @@ export function createPackedSquad({ light, theme, data }) {
       me.swing = (me.swing + dt * (6 + sp * 1.6)) % 6283;
       me.u.uPlSway.value.set(T[0], T[1], T[2], me.swing);
     }
+    each("wear", me, man, dt, snap, moved);
   }
 
   function show(me, lod) {
     me.lod = lod;
     me.inside = lod === -2;
     // Only the body the camera sits in needs the headless list.
-    const list = me.inside ? listOf(me.look.pieces, [INSIDE]) : me, r = list.ranges[me.inside ? INSIDE : lod], g = me.main.geometry;
+    const list = me.inside ? (me.innerList ||= listOf(me.look.pieces, [INSIDE])) : me, r = list.ranges[me.inside ? INSIDE : lod], g = me.main.geometry;
     if (g.index !== list.attr) g.setIndex(list.attr);
     g.setDrawRange(r[0], r[1]);
     me.main.frustumCulled = lod !== -2;
@@ -288,6 +284,7 @@ export function createPackedSquad({ light, theme, data }) {
       me.visor.visible = lod !== -2;
       if (lod >= 0) { const v = me.visor.userData.ranges[lod]; me.visor.geometry.setDrawRange(v[0], v[1]); }
     }
+    each("show", me, lod);
   }
 
   const order = [], present = new Set();
@@ -298,27 +295,35 @@ export function createPackedSquad({ light, theme, data }) {
     for (const me of men.values()) me.root.visible = false;
     order.length = 0; present.clear();
     for (const man of list) { order.push(man); present.add(man.id); }
+    if (!ball || !ball.parent) ball = findBall(group);
+    each("update", list);
+    // Faces avoid those already taken, so new men are made in a fixed order.
+    const fresh = order.filter((man) => { const me = men.get(man.id); return !me || me.build !== man.build || me.num !== man.it.p.num; });
+    if (fresh.length) for (const man of fresh.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))) { const me = men.get(man.id); if (me) drop(me); make(man); }
     order.sort((a, b) => b.it.tall - a.it.tall);
     for (const man of order) {
-      let me = men.get(man.id);
-      if (me && (me.build !== man.build || me.num !== man.it.p.num)) { drop(me); me = null; }
-      me ||= make(man);
+      const me = men.get(man.id) || make(man);
       wear(me, man);
       me.root.visible = true;
       const tall = man.it.tall || 0;
       const over = (l, px) => tall * (me.lod >= 0 && me.lod <= l ? 1.15 : 1) > px;
       let lod = FAR;
       if (man.intent.eyes) lod = -2;
-      else if (full < Q.full && over(FULL, Q.fullPx)) { lod = FULL; full++; }
-      else if (mid < Q.mid && over(MID, Q.midPx)) { lod = MID; mid++; }
+      else if (full < Q.full && over(FULL, Q.fullPx)) lod = FULL;
+      else if (mid < Q.mid && over(MID, Q.midPx)) lod = MID;
+      if (picks.length) lod = chain("pick", lod, man, me, { Q, full, mid, tall, level });
+      if (lod === FULL) full++; else if (lod === MID) mid++;
       if (lod < FAR) drawn.near++;
       if (lod !== me.lod) show(me, lod);
+      if (me.grip && (me.moved || me.grip.pair.fresh || (!me.grip.near && lod < FAR)) && noteGrip(me.grip, man, me.dt, me.snap, lod < FAR)) {
+        if (!ball || me.grip.pair.fresh || !holds(me.grip)) fingers(me);
+      }
       me.root.updateMatrixWorld(true);
     }
     return men;
   }
   return {
     group, update, drawn, men,
-    quality(i) { level = clamp(i | 0, 0, DETAIL.length - 1); mats.quality.value.x = DETAIL[level].fine; },
+    quality(i) { level = clamp(i | 0, 0, DETAIL.length - 1); mats.quality.value.x = DETAIL[level].fine; each("quality", level); },
   };
 }
