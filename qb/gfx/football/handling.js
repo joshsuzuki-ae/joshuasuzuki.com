@@ -242,10 +242,18 @@ export function viewFrame(fwd) {
 // round on the way, so the ball takes only a share of that swing with it.
 // step(live, line, w, dt) -> { pose, phase }. The pose returned is labelled
 // with the end that will lead as its nose; phase is its roll about line.nose.
-export function createWindup(from) {
+// `firm`: the hand brings the ball over itself, so it keeps to the hand
+// and comes onto the line only as it leaves.
+export function createWindup(from, firm = false) {
   let q = null, was = null, lean = null;
   return {
     step(live, line, w, dt = 1) {
+      if (firm) {
+        if (!q) q = { flip: dot(live.nose, from.nose) < 0 };
+        const held = q.flip ? flipped(live) : live;
+        const phase = angleAbout(line.lace, carry(held.lace, held.nose, line.nose), line.nose);
+        return { pose: blendPose(held, { nose: line.nose, lace: turn(line.lace, line.nose, phase) }, smooth((w - 0.6) / 0.4)), phase };
+      }
       if (!q) { q = endToward(from, line.nose); was = endToward(live, q.nose); lean = q; }
       was = endToward(live, was.nose);
       // Lean part of the way with the hand, never more than a little.

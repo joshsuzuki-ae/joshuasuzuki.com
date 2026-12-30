@@ -177,7 +177,7 @@ let sunk = 0; // how deep the chain last costed lies in the ball
 // What the search is fitting. small: 1 for the small ball seen from
 // inside the head, 0 for a full-size one. both: whether the other hand
 // holds it too. pull1, arc: weights that follow from `small`.
-const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false };
+const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, deep: 0, stuck: 0, gave: false, grip: null };
 
 function chainCost(rad, i, from, pull, give) {
   let pen = 0, worst = 0, tip = 1e9, mid = 1e9, base = 0, hit = 0;
@@ -239,7 +239,7 @@ const sq = (v) => v * v;
 const lerp = (a, b, t) => a + (b - a) * t;
 
 const FLIM = new Float64Array([-20, 75, 4, 75, 0, 0, 1, 1, 0.4]);
-const spreadOf = (i, fan) => -6 + (HOLD[3 + i * 3] + 6) * job.wide + fan;
+const spreadOf = (i, fan) => (job.grip ? job.grip.spread[i - 1] + fan : -6 + (HOLD[3 + i * 3] + 6) * job.wide + fan);
 function fingerCost() {
   const a = cur[0], b = cur[1], s = cur[2], { rig, S, i, o, was } = job;
   fingerJoints(rig, i, s, a, b, Jt);
@@ -286,7 +286,10 @@ function fitFinger(i, keep, out, near) {
   // Neighbors bend alike.
   job.tie = near ? 1.6 : 1;
   if (near) { job.a0 += (near[0] - job.a0) * 0.7; job.b0 += (near[1] - job.b0) * 0.7; }
-  FLIM[4] = job.s0 - 3.5; FLIM[5] = job.s0 + 3.5;
+  let play = 3.5;
+  // An authored grip keeps its own spread and lets each finger find its bend.
+  if (job.grip) { job.tie = 0.6; play = 2; }
+  FLIM[4] = job.s0 - play; FLIM[5] = job.s0 + play;
   best = 1e18;
   if (was) offer(fingerCost, was[o + 1], was[o + 2], clamp(was[o], FLIM[4], FLIM[5]));
   rescue(i, keep, fingerCost, FLIM, searchFinger);
@@ -363,6 +366,11 @@ function fitThumb(keep, out) {
   job.lean = right ? along : small;
   job.root = (right ? 0.4 : 0.5) * along;
   TLIM[3] = lerp(64, 56, end);
+  if (job.grip) {
+    const T = job.grip.thumb;
+    job.ta = T[0]; job.te = T[1]; job.tb = T[2]; job.root = T[3]; job.lean = 1; job.web = 0.5;
+    TLIM[0] = Math.max(0, T[1] - 16); TLIM[3] = Math.min(80, T[0] + 14); TLIM[5] = 40;
+  }
   job.tw = keep ? twistFor(rig, was[1], was[0]) : twistFor(rig, job.te, job.ta);
   best = 1e18;
   if (was) offer(thumbCost, clamp(was[1], TLIM[0], TLIM[1]), Math.min(was[0], TLIM[3]), Math.min(was[4], TLIM[5]));
@@ -395,7 +403,7 @@ export function createHand(rig, i, kind) {
   const S = rig.surf[kind] || rig.surf.hand || rig.surf.glove;
   return {
     rig, S, i, p: Float64Array.from(REST), fit: Float64Array.from(HOLD), want: Float64Array.from(HOLD),
-    on: 0, off: [0, 0, 0], fitted: false, seen: new Float64Array(7), from: new Float64Array(7), quick: false, stuck: 0, stuckAt: new Float64Array(7), stale: true, both: 0, room: 0, fan: 0, J: new Float64Array(60),
+    on: 0, off: [0, 0, 0], fitted: false, seen: new Float64Array(7), from: new Float64Array(7), quick: false, stuck: 0, stuckAt: new Float64Array(7), stale: true, grip: null, relaid: false, both: 0, room: 0, fan: 0, J: new Float64Array(60),
   };
 }
 
@@ -419,8 +427,21 @@ const smallness = (rig, L) => 1 - smooth(18, 26, L / rig.size);
 
 // Where the ball should sit for the palm to rest on it: moves `ball` and
 // returns the shift.
-function seatFor(H, out) {
+function seatFor(H, out, grip = null) {
   const { rig, S } = H, k = rig.size, c = [ball.x, ball.y, ball.z], n = [ball.ax, ball.ay, ball.az];
+  if (grip) {
+    // An authored grip lies where it was laid, with its own air under the palm.
+    H.room = 0;
+    let d = 0;
+    for (let it = 0; it < 8; it++) {
+      const g = palmGap(S) - grip.air * k;
+      if (Math.abs(g) < 0.02) break;
+      d = clamp(d - clamp(g * 1.1, -3, 3), -4 * k, 6 * k);
+      ball.z = c[2] + d;
+    }
+    out[0] = 0; out[1] = 0; out[2] = d;
+    return out;
+  }
   const small = smallness(rig, ball.L), one = 1 - H.both;
   const mid = [0, 0.8 * rig.knuckle, S.face];
   const t = clamp(dot(sub(mid, c), n), -0.25 * ball.L, 0.25 * ball.L), q = mad(c, n, t * 0.25);
@@ -472,7 +493,9 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
   if (target > 0.02 || H.on === 0) H.quick = false;
   if (target > 0.02) {
     placeBall(b.c, b.n, b.L);
-    seatFor(H, shift);
+    const grip = b.grip || null;
+    if (grip !== H.grip) { H.grip = grip; H.stale = true; H.relaid = true; }
+    seatFor(H, shift, grip);
     if (avoid) for (let m = 0; m < count * 4; m += 4) { avoid[m] += shift[0]; avoid[m + 1] += shift[1]; avoid[m + 2] += shift[2]; }
     const V = H.seen, flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
     const moved = drift(V, b), small = smallness(rig, b.L), eyes = b.eyes ?? small > 0.9;
@@ -481,23 +504,24 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     // somewhere else in the hand.
     const held = H.fitted && !snap;
     const anew = eyes && held && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
-    const keep = held && moved < 6 && !anew;
+    const keep = held && moved < 6 && !anew && !H.relaid;
     if (!keep || moved > 0.08 || H.stale) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
       const W = H.want, nb = [0, 0], by = (i) => { nb[0] = W[4 + i * 3]; nb[1] = W[5 + i * 3]; return nb; };
-      job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = H.both;
+      job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = grip ? 0 : H.both; job.grip = grip;
       // Seen from outside, only a finger well inside is worth moving.
       job.deep = (eyes ? 0.6 : 1.2) * rig.size; job.gave = false; job.stuck = keep && H.stuck && drift(H.stuckAt, b) < 2 ? H.stuck : 0;
       // A hand already on the ball leans toward the grip it has.
-      job.was = held ? W.slice() : null; job.stay = keep ? 1 : 0.4;
+      job.was = held && !(grip && H.relaid) ? W.slice() : null; job.stay = keep ? 1 : 0.4;
+      H.relaid = false;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
       job.pull1 = lerp(0.4, 0.6, small); job.arc = lerp(0.8, 0.6, small);
-      H.fan = fanFor(H.fan, keep);
-      job.fan = H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
+      H.fan = grip ? 0 : fanFor(H.fan, keep);
+      job.fan = grip ? 0 : H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
       fitFinger(2, keep, W, null); fitFinger(3, keep, W, by(2));
       fitFinger(1, keep, W, by(2)); fitFinger(4, keep, W, by(3));
       fitThumb(keep, W);
-      nOthers = 0; job.was = null;
+      nOthers = 0; job.was = null; job.grip = null;
       V.set([ball.x, ball.y, ball.z, b.n[0] * flip, b.n[1] * flip, b.n[2] * flip, b.L]);
       if (!keep) H.from.set(V);
       H.stuck = job.stuck;
@@ -579,7 +603,8 @@ const avoid = new Float64Array(4 * 24), mines = [null, null], invs = [ID, ID];
 
 // Steps both hands of one man and writes their bones. at, turn: each
 // wrist's place and rotation in rig space. free: [open, fist] per hand.
-// b: { c, n, L, hold: [l, r], eyes } in rig space, or null. Returns whether
+// b: { c, n, L, hold: [l, r], eyes, grips } in rig space, or null. `grips`
+// (optional, per hand) lays an authored hold: { air, spread[4], thumb[4] }. Returns whether
 // anything was written.
 export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
   const { rig, hands } = pair;
@@ -591,7 +616,7 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
       const d = sub(b.c, at[i]);
       if (dot(d, d) < (b.L * 0.5 + 0.4) ** 2) {
         invs[i] = qi(turn[i]);
-        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes };
+        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes, grip: b.grips ? b.grips[i] : null };
       }
     }
   }

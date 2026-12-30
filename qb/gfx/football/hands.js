@@ -6,6 +6,10 @@ import { rollAt, rateAt } from "./spiral.js";
 import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
 
+// Whether the quarterback's own hands, seen from his eyes, lay the ball
+// out themselves (anim/layers/eyes). The laces then stay under his fingers.
+const laidOut = (c, id) => { const m = c.man && c.man(id); return !!m && m.layer === "eyes" && !!m.grip && !!m.grip.eyes; };
+
 export function createHands() {
   const take = createTake(), aim = createAim();
   let snap = null;
@@ -67,7 +71,7 @@ export function createHands() {
     // How a long snap comes to rest in the hands.
     arrival(c, out, hv) {
       return {
-        take: { over: 0.18, wait: 0, keep: c.inEyes ? 0.6 : 1 },
+        take: { over: 0.18, wait: 0, keep: c.inEyes ? (laidOut(c, c.who) ? 0 : 0.6) : 1 },
         entry: { over: 0.12, vel: sub(c.last.vel || [0, 0, 0], hv), give: (c.inEyes ? 0.025 : 0.06) * c.scale, place: gapOf(c.last.at, out.at) < 3, hv },
       };
     },
@@ -93,7 +97,7 @@ export function createHands() {
         hold.flip = changed && dot(last.pose.nose, sock.nose) < 0;
         hold.roll = 0;
         if (came && came.take) take.start(now - dt, last.pose, last.rate, came.take);
-      } else if (hold.ref && !take.active) {
+      } else if (hold.ref && !take.active && !(inEyes && laidOut(c, who))) {
         const cur = hold.flip ? -dot(sock.nose, hold.ref) : dot(sock.nose, hold.ref);
         if (cur < -0.4) { hold.flip = !hold.flip; hold.roll = -hold.roll; }
       }
@@ -128,7 +132,7 @@ export function createHands() {
       shot.s0 = shot.seen ? last.size : shot.eyes ? LENGTH * 0.6 * c.eyesBall : full * 0.72;
       shot.grip = since - c.dt;
       shot.gripAt = shot.seen ? last.at : null;
-      shot.wind = shot.seen ? createWindup(last.pose) : null;
+      shot.wind = shot.seen ? createWindup(last.pose, shot.eyes && !!c.qb && laidOut(c, c.qb.id)) : null;
       shot.from = shot.seen ? last.pose : null;
       if (!shot.seen) shot.path = drawnPath(shot.arc, { lag: shot.lag });
     },

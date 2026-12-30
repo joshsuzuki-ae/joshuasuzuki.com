@@ -1,8 +1,10 @@
 // The quarterback's own hands and throw, seen from his eyes.
 // See index.js for the hooks a layer may have.
 //
-// The ball and both hands are laid out against the camera (eyes/view.js,
-// eyes/motion.js) and the body is fitted under them (eyes/rig.js).
+// Each hold is posed on a real body (eyes/body.js, eyes/hold.js), carried
+// with the weight of his steps (eyes/gait.js), brought into the camera's
+// picture (eyes/view.js, eyes/motion.js) and the body fitted under it
+// (eyes/rig.js).
 // Handoffs and shovels are its own too. Falls keep the motion underneath.
 import { releaseLag, playLead, isFlip } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
@@ -13,7 +15,8 @@ import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
-import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
+import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength, fingersOf } from "./eyes/motion.js";
+import { createGait, createWeight } from "./eyes/gait.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
 const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
@@ -110,11 +113,11 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, weight: null };
   const lay = newLayout(), from = newLayout();
+  const gait = createGait(), W0 = createWeight(), own = fingersOf(lay);
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
   let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
-  const vel = [0, 0], kick = [0, 0];
 
   function reset(m) {
     if (!R || R.sk !== m.sk) R = createRig(m.sk);
@@ -131,20 +134,14 @@ export default function create() {
     S.broke = broke;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
 
-    // Footwork. The stride runs on the play's clock.
+    // Footwork, in step with the head (eyes/gait.js).
     const sp = I.speed;
     S.gait = ease(S.gait, broke >= 0 ? smooth(0.4, 5, sp) + 0.4 * smooth(4.5, 7.5, sp) : smooth(0.4, 5, sp), 0.08);
-    S.stride = t * 2 * Math.PI * 1.7;
+    S.stride = gait.out.stride;
+    S.weight = gait.out;
     const c = Math.cos(V.face), n = Math.sin(V.face);
-    const left = -I.vx * n + I.vy * c, fwd = I.vx * c + I.vy * n;
-    if (cut) { vel[0] = left; vel[1] = fwd; kick[0] = kick[1] = 0; }
-    // What the body has not caught up with yet.
-    vel[0] = ease(vel[0], left, 0.12); vel[1] = ease(vel[1], fwd, 0.12);
-    kick[0] = ease(kick[0], clamp((left - vel[0]) * 0.02, -0.08, 0.08), 0.04);
-    kick[1] = ease(kick[1], clamp((fwd - vel[1]) * 0.012, -0.05, 0.05), 0.04);
-    S.sway[0] = clamp(-kick[0] - left * 0.008 - V.turn * 0.012, -0.12, 0.12);
-    S.sway[1] = -Math.abs(kick[1]) * 0.6;
-    S.sway[2] = -kick[1];
+    // The ball trails a turn of the head a little.
+    S.sway[0] = clamp(-V.turn * 0.012, -0.08, 0.08);
 
     const live = s.phase === "live";
     if (live || cut) {
@@ -293,12 +290,13 @@ export default function create() {
           S.aim = mode === "flip" ? aimAcross(b) : 0;
         }
         off = mode === "flip" ? 0.5 * (S.aim || aimAcross(b)) : 0.7 * S.side * Math.max(0.5, S.ride);
+        keepWeight(known);
         swung = true;
       }
       if (since < pushLength(mode) + 0.3) {
-        const now = S.t; S.t = fromT; S.cock = cock0;
+        const now = S.t; S.t = fromT; S.cock = cock0; S.weight = W0;
         carry(K, S, from);
-        S.t = now;
+        S.t = now; S.weight = gait.out;
         pushing(K, mode, from, since, off, lay);
       } else resting(K, S, lay);
       // Looking down after the runner, the dropped hands stay under the picture.
@@ -310,14 +308,15 @@ export default function create() {
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
         if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; }
+        keepWeight(s.tape || cut);
         swung = true;
       }
       const end = lag + throwLength(T) + 0.3;
       if (since < end) {
         // The layout the swing left, framed as the picture is now.
-        const now = S.t; S.t = ti.t; S.cock = cock0;
+        const now = S.t; S.t = ti.t; S.cock = cock0; S.weight = W0;
         carry(K, S, from);
-        S.t = now;
+        S.t = now; S.weight = gait.out;
         throwing(K, T, from, cock0, since, lag, aimOf(b, T), lay);
       } else resting(K, S, lay);
       on = since < lag + KEEP;
@@ -333,6 +332,12 @@ export default function create() {
     return on;
   }
 
+  // The swing leaves from where the ball rode as it began.
+  function keepWeight(still) {
+    const w = still ? createWeight() : gait.out;
+    Object.assign(W0, w, { lag: w.lag.slice(), way: w.way.slice() });
+  }
+
   // The way the ball flies, kept near the authored line.
   function aimOf(b, T) {
     const own = norm(T.let.nose);
@@ -343,7 +348,13 @@ export default function create() {
   }
 
   return {
-    frame(F, dt, cut) { trackView(V, F, cut, dt); },
+    frame(F, dt, cut) {
+      trackView(V, F, cut, dt);
+      const s = F.play, id = F.ctx.eyes;
+      if (!s || ((id === undefined || id === null) && !gait.on())) return;
+      const L = F.lens, yaw = V.seen ? V.yaw : L && L.fwd ? Math.atan2(L.fwd[1], L.fwd[0]) : V.yaw;
+      gait.step(s, yaw, s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx), dt, cut, !!F.windup);
+    },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
       // A camera standing off behind him sees the body as others do.
@@ -360,7 +371,7 @@ export default function create() {
     hold(m, F, dt, size, below) {
       if (!m.intent.eyes || who !== m) return false;
       const cut = fresh || (m.cut && !carryOn);
-      if (!mode && (cut || w <= 0)) { w = 0; fresh = true; return false; }
+      if (!mode && (cut || w <= 0)) { w = 0; fresh = true; m.grip.eyes = null; return false; }
       if (!V.seen) guessView(V, m, F, dt, cut);
       if (cut) {
         // Taking over from the motion underneath, the body blends across
@@ -368,17 +379,18 @@ export default function create() {
         w = m.cut ? 1 : 1e-3 + dt / FADE;
         if (!m.cut) S.rise = 1;
       } else w = clamp(w + ((mode ? 1 : -1) * dt) / FADE, 0, 1);
-      if (w <= 0) { fresh = true; return false; }
+      if (w <= 0) { fresh = true; m.grip.eyes = null; return false; }
       const was = mode;
       if (!mode) {
         mode = last;
         // What it was letting go of is no longer there to follow.
-        if (mode === "give" ? givenAt(F.play) < 0 : (mode === "flip" || mode === "throw") && !F.play.throwInfo) { w = 0; fresh = true; return false; }
+        if (mode === "give" ? givenAt(F.play) < 0 : (mode === "flip" || mode === "throw") && !F.play.throwInfo) { w = 0; fresh = true; m.grip.eyes = null; return false; }
       }
       const on = build(m, F, dt, size, cut);
       last = mode; mode = was;
       fresh = false;
       const g = m.grip;
+      g.eyes = fingersOf(lay, own);
       if (w >= 1) {
         copy(m.pose, R.pose);
         m.fk.gq.set(R.fk.gq); m.fk.gp.set(R.fk.gp);

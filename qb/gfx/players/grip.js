@@ -46,7 +46,7 @@ export function findBall(group) {
 }
 
 const LOOSE = /^(fly|air|fall|loose|rest|spike|spot|set)$/;
-const fk = makeFK(), ball = { c: [0, 0, 0], n: [0, 0, 1], L: 0.3, hold: [0, 0], eyes: false }, at = [null, null], turn = [null, null];
+const fk = makeFK(), ball = { c: [0, 0, 0], n: [0, 0, 1], L: 0.3, hold: [0, 0], eyes: false, grips: null }, at = [null, null], turn = [null, null];
 
 // Notes this frame's pose. Returns whether the fingers should move.
 export function noteGrip(g, man, dt, snap, near) {
@@ -65,6 +65,9 @@ export function stepGrip(g, mesh, out, o, seat) {
   const man = g.man, { sk, pose, grip, frame } = man;
   g.due = false;
   handShape(man, 0, g.free[0]); handShape(man, 1, g.free[1]);
+  // The quarterback's own hands, seen from his eyes, bring their own hold.
+  const own = man.intent.eyes && man.layer === "eyes" ? grip.eyes || null : null;
+  if (own) for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) g.free[i][k] += (own.free[i][k] - g.free[i][k]) * own.loose[i];
   let b = null;
   const stage = (mesh && mesh.parent && mesh.parent.userData.stage) || "";
   // Before the snap the center holds the ball set on the ground, and he
@@ -88,6 +91,8 @@ export function stepGrip(g, mesh, out, o, seat) {
     // Either hand closes on a ball that lies in it.
     ball.hold[0] = ball.hold[1] = on;
     ball.eyes = !!man.intent.eyes;
+    ball.grips = own ? own.grips : null;
+    if (own) { ball.hold[0] = on * own.hold[0]; ball.hold[1] = on * own.hold[1]; }
     if (on > 0 && ball.L > 0.05) b = ball;
   }
   const wrote = stepPair(g.pair, at, turn, g.free, b, g.dt, g.snap, out, o);
