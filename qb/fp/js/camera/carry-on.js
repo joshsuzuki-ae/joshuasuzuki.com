@@ -24,6 +24,7 @@ export function createCarryOn() {
   let of = null; // the snap whose aftermath is carried on
   let loop = null; // the replay it is carried on through (null while the play is graded)
   let cut = null; // what the next drawn frame is told of a cut
+  let drawn = null; // the time the world was last drawn at
 
   return {
     // Once a frame, after the camera is placed. `app` is the game's state
@@ -51,6 +52,12 @@ export function createCarryOn() {
     // Whether the aftermath of `s` is to be drawn. The world knows it by the
     // snap's own state object, so that is what has to be drawn.
     holds: (s) => !!of && s === of,
+    // The time to draw the next frame at. Paused, the players stand still
+    // with the replay. Leaving always cuts, so the clock may then catch up.
+    clock(now) {
+      if (!(of && loop && loop.paused && drawn !== null)) drawn = now;
+      return drawn;
+    },
     // The cut to draw the next frame with, given the one the game asked for.
     cut(asked) {
       const c = cut === null ? asked : cut;

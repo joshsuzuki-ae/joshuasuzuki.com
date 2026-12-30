@@ -381,8 +381,9 @@ export function connectReplay(game) {
     if (jumped && (!lp || !lp.paused)) app.cut = true;
     const cut = fresh || angle !== shown || view.snapped;
     // A scrub or another angle ends the glide on the cut that hands the
-    // players back to the tape (carry-on.js). Pausing the replay leaves
-    // them carrying on, so the camera finishes its move.
+    // players back to the tape (carry-on.js). Pausing the replay stops
+    // them where they are, and the camera still finishes its move so the
+    // paused picture is fully framed.
     if (glide && (cut || cast || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && !(lp.hold > 0)) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
@@ -446,6 +447,7 @@ export function connectReplay(game) {
     before.s = null;
     if (!fresh && angle !== shown) app.cut = true;
     shown = angle;
+    for (const key of KEYS) if (!Number.isFinite(pose[key])) throw new Error(`replay camera ${key} is ${pose[key]}`);
     copy(pose, view);
     view.snapped = false;
     view.over = view.lift = view.shake = view.stride = view.yawRate = 0;
@@ -454,8 +456,25 @@ export function connectReplay(game) {
     return true;
   }
 
+  // A play these cameras cannot film is left to view.js.
+  function guarded(s, dt) {
+    try {
+      return update(s, dt);
+    } catch (e) {
+      console.warn(e);
+      play = null;
+      cast = false;
+      leave();
+      before.s = null;
+      view.snapped = true;
+      app.cut = true;
+      game.refresh();
+      return false;
+    }
+  }
+
   return {
-    update,
+    update: guarded,
     leave,
     get on() {
       return on;

@@ -536,3 +536,24 @@ test("the glide says so from its first frame, so the players carry on through th
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /carryOn\.frame\(s, app, [^,]*!replayCam\.casting[^,]*, replayCam\.on \? replayCam\.glides : glidesIn\(view\)\);/);
 });
+
+test("a play the replay cameras cannot film is left to view.js", () => {
+  const cut = { ready: true, failed: false, work() {}, shotAt: () => "", at: () => { throw new Error("broken"); } };
+  const R = rig(PLAYS[1], { size: { w: 1280, h: 720 }, isNew: true, building: false, world: { world: { fpReplay: () => cut } } });
+  R.start(30);
+  R.tick();
+  replayAngles.select("broadcast");
+  R.app.cut = false;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal(R.cam.update(R.app.state, DT), false);
+  } finally {
+    console.warn = warn;
+  }
+  assert.ok(R.view.snapped && R.app.cut);
+  assert.equal(R.cam.on, false);
+  assert.equal(replayAngles.available, false);
+  assert.equal(R.cam.update(R.app.state, DT), false);
+  assert.ok(Number.isFinite(R.view.x));
+});

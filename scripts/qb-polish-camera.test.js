@@ -393,11 +393,14 @@ test("while the camera glides into the replay the players carry on, until the ta
   assert.equal(c.cut(true), false, "no cut for the world");
   frame();
   assert.equal(c.cut(false), false);
+  assert.equal(c.clock(100), 100);
   app.loopReplay.paused = true;
   frame();
   assert.ok(c.holds(s), "pausing keeps them where they are");
+  assert.equal(c.clock(900), 100, "and stops their clock");
   Object.assign(app.loopReplay, { i: 0, hold: 0, paused: false });
   frame();
+  assert.equal(c.clock(950), 950);
   assert.ok(!c.holds(s));
   assert.equal(c.cut(false), true, "the tape takes over with a cut");
   Object.assign(app.loopReplay, { i: 3, hold: 0.55 });
@@ -446,6 +449,7 @@ test("while the camera glides into the replay the players carry on, until the ta
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /carryOn\.frame\(s, app,/);
   assert.match(main, /app\.cut = carryOn\.cut\(app\.cut\);/);
+  assert.match(main, /draw\(on \? s : ds, carryOn\.clock\(now\),/);
   assert.match(main, /!carryOn\.holds\(s\) \? app\.game\.sitGame\.series/);
 });
 

@@ -4732,7 +4732,7 @@ function frame(now, paint = true) {
       previewDirty = false;
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
-      draw(on ? s : ds, now, { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
+      draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });
       if (pendingCloseOverlay) {
         if (ui.dirty) flushUI();
         if (stageReady()) closeOverlay();
