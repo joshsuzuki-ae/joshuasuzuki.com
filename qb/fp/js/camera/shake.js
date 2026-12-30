@@ -126,7 +126,7 @@ function begin(h, s, view) {
   h.i.since = 0;
   h.i.turn = h.i.tip = h.i.push = h.i.pushRight = h.i.effort = 0;
   h.ax = h.ay = 0;
-  h.simT = s.t || 0;
+  h.simT = s.phase === "presnap" ? 0 : s.t || 0;
   h.vx = s.qb.vx || 0;
   h.vy = s.qb.vy || 0;
   h.room = h.was === "line" || h.was === "drop" || h.was === "pocket" || h.was === "scramble" ? 0 : 1;
@@ -235,9 +235,13 @@ export function stepShake(h, view, s, ctx, dt, cut) {
   i.right = vx * sy - vy * cy;
   // The simulation steps at 60 Hz whatever the frame rate, so its change
   // of speed is taken over its own time.
+  // (The clock starts over at the snap.)
   const simT = s.t || 0;
   if (s.phase === "presnap" || s.phase === "dead") {
     h.ax *= Math.exp(-i.dt * 12); h.ay *= Math.exp(-i.dt * 12);
+    const pre = s.phase === "presnap";
+    h.vx = pre ? 0 : vx; h.vy = pre ? 0 : vy; h.simT = pre ? 0 : simT;
+  } else if (simT < h.simT) {
     h.vx = vx; h.vy = vy; h.simT = simT;
   } else if (simT > h.simT + 1e-6) {
     const span = simT - h.simT, a = ease(span, 12);
