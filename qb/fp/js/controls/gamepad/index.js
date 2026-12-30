@@ -3,7 +3,7 @@
 import { nearest, focusables, focusOn, move, FOCUSABLE } from "../../menus/nav.js";
 import { pocketMoves } from "../../pocket.js";
 import { stickVector, STICK } from "../stick.js";
-import { FEEL, DIRS, MAPS, glyph, findPad, lookBy, createReader, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
+import { FEEL, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
 import { setConnected } from "./options.js";
 import { padCopy } from "./words.js";
 import { createView, shown } from "./view.js";
@@ -23,6 +23,7 @@ export function create(host) {
   const doc = stage.ownerDocument;
   const now = () => host.clock.now();
   const reader = createReader();
+  const carry = createCarry();
 
   let on = false; // a pad is connected
   let active = false; // and in the player's hands
@@ -294,9 +295,11 @@ export function create(host) {
     if (now() - since < FEEL.guard && (what === "Space" || /^Digit|^KeyC$/.test(what)) && (PLAYING.has(mode) || what === "Space")) {
       if (!(mode === "option" && now() - since >= 90)) return;
     }
+    if (mode === "choose") carry.pick(b);
+    else if (PLAYING.has(mode) && carry.rests(b, now())) return;
     if (mode === "pass") {
       tucking = what === "KeyR" || what === "KeyE";
-      const took = tap(what, { shift: reader.held("LT") && (what === "Space" || /^Digit|^KeyC$/.test(what)) });
+      const took = tap(what, { shift: carry.lob(reader.held("LT")) && (what === "Space" || /^Digit|^KeyC$/.test(what)) });
       tucking = false;
       return took;
     }
@@ -326,6 +329,7 @@ export function create(host) {
       seen = s;
       // (Not for the first look, nor between two steps of the same stop.)
       if (was && !(same && (was === "drawer" || was === "audibles" || was === "breakdown" || was === "choose"))) since = now();
+      carry.change(was, m, same, !!s && s.phase === "live", now());
       leave();
       reader.hold();
       drawIn = 0;
@@ -369,6 +373,7 @@ export function create(host) {
     if (mode === "choose") {
       if (r.wayPressed && !stickSpent) {
         act(r.wayPressed);
+        carry.pick("");
         stickSpent = true;
       }
       return;
@@ -427,7 +432,7 @@ export function create(host) {
     }
     const s = app.state;
     const sit = !!host.isSituation();
-    const rows = legendFor(mode, { sit, slots, lob: reader.held("LT"), run: can.run, plant: can.plant, slide: can.slide });
+    const rows = legendFor(mode, { sit, slots, lob: carry.lob(reader.held("LT")), run: can.run, plant: can.plant, slide: can.slide });
     if (mode === "pass" && s && !(s.setup && s.setup.scramble)) rows.splice(rows.findIndex((r) => r[1] === "Move"), 1);
     const fresh = view.show(rows);
     // Measuring the HUD costs a layout: only when it or the legend changed,
@@ -457,6 +462,7 @@ export function create(host) {
     if (doc.hidden) return stop();
     sync();
     keep();
+    carry.lob(reader.held("LT"));
     for (const b of r.pressed.slice()) {
       act(b);
       const was = base;

@@ -56,8 +56,9 @@ export function fits(id, s, game, situation) {
 }
 
 // Outside live play R starts the teach tape or replays the call, and in a
-// Situation T switches the tempo. A gamepad's buttons are its own.
-export const clashes = (id, o) => o.device !== "touch" && !o.pad && o.phase !== "live" && (id === "tuck" || (id === "away" && !!o.situation));
+// Situation T switches the tempo. On a gamepad both are D-pad directions,
+// which scrub the replay or move between buttons outside live play.
+export const clashes = (id, o) => (o.pad ? o.phase !== "live" && (id === "tuck" || id === "away") : o.device !== "touch" && o.phase !== "live" && (id === "tuck" || (id === "away" && !!o.situation)));
 
 // `boot`: the play about to be run is a bootleg, where the dock offers Run itself.
 export function cardFor(id, o, { later = false, lost = 5, boot = false } = {}) {
@@ -206,7 +207,7 @@ export function create(ctx) {
         if (o.urgent || o.armed || o.stage === "recall") return null;
         if (id !== "delay" && !passPlay(s)) return null;
         // In a Situation the key for throwing away waits for the play.
-        if (id === "away" && o.situation && o.device !== "touch" && !o.pad) return null;
+        if (id === "away" && o.situation && (o.pad || o.device !== "touch")) return null;
         const inCall = o.phase === "huddle" && (o.stage === "call" || o.stage === "relay") && !o.cramped;
         if (t.learning ? quiet < TUNING.quiet : o.phase === "huddle" && !inCall) return null;
       } else if (o.phase === "live") {

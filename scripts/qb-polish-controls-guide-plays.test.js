@@ -636,7 +636,7 @@ test("the words are short, calm in play and fit the device", () => {
         sound(c, o);
         // Outside live play these keys do something else.
         const taken = ["R", ...(situation ? ["T", "O", "X", "N", "G", "U"] : []), ...(phase === "post" ? ["B", "P", "H"] : [])];
-        if (!o.pad) for (const row of c.rows || []) for (const k of (row.input && row.input.keys) || []) assert.ok(!taken.includes(k), `${id} shows ${k} at ${phase}`);
+        for (const row of c.rows || []) for (const k of (row.input && row.input.keys) || []) assert.ok(!taken.includes(k), `${id} shows ${k} at ${phase}`);
       }
       if (id !== "delay") for (const choosing of [false, true]) for (const st of [null, s]) sound(M.pocket.liveFor(id, { ...o, choosing }, st), o);
     }

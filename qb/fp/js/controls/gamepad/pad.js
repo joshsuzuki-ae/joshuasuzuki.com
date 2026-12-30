@@ -23,6 +23,7 @@ export const FEEL = Object.freeze({
   repeatEvery: 110,
   scrubEvery: 120,
   guard: 250, // ms after a change of moment in which a press is dropped
+  after: 300, // ms after the scramble choice closes in which its buttons rest
 });
 
 // The first pad that speaks the standard mapping.
@@ -139,6 +140,33 @@ export function createReader() {
       waySpent = false;
       out.pressed.length = out.repeated.length = 0;
       Object.assign(out, { way: "", wayPressed: "", wayRepeated: "", any: false, lx: 0, ly: 0, rx: 0, ry: 0 });
+    },
+  };
+}
+
+// What the scramble choice and the snap leave behind. The button that closed
+// the choice, and B, rest a moment so a second press doesn't throw or tuck.
+// LT held from before the snap makes no lob until it is let go.
+export function createCarry() {
+  let picked = "";
+  let closed = -Infinity;
+  let early = false;
+  return {
+    // A button pressed in the choice.
+    pick(b) {
+      picked = b;
+    },
+    // The moment changed from `was` to `m`. `same`: within one snap.
+    change(was, m, same, live, now) {
+      closed = same && was === "choose" ? now : -Infinity;
+      if (m === "choose") picked = "";
+      if (!same || !live) early = true;
+    },
+    rests: (b, now) => now - closed < FEEL.after && (b === "B" || b === picked),
+    // Whether LT, held or not, makes the throw a lob.
+    lob(held) {
+      if (!held) early = false;
+      return held && !early;
     },
   };
 }

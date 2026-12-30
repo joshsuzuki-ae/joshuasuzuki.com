@@ -130,10 +130,13 @@ test("the legend keeps clear of the HUD", async () => {
 
 test("tips name the pad button for the move they teach", async () => {
   const { padCopy } = await ctl("gamepad/words.js");
-  const { cardFor } = await ctl("guide-pocket/index.js");
+  const { cardFor, liveFor } = await ctl("guide-pocket/index.js");
   const post = { device: "desktop", source: "keys", pad: true, reads: 4, phase: "post" };
-  assert.deepEqual(padCopy(cardFor("tuck", post), post).rows[0].input.pad, ["▲"]);
-  assert.deepEqual(padCopy(cardFor("away", post), post).rows[0].input.pad, ["◀"]);
+  const live = { ...post, phase: "live" };
+  assert.equal(cardFor("tuck", post).rows, undefined);
+  assert.equal(cardFor("away", post).rows, undefined);
+  assert.deepEqual(padCopy(liveFor("tuck", live), live).input.pad, ["▲"]);
+  assert.deepEqual(padCopy(liveFor("away", live), live).input.pad, ["◀"]);
   const one = (k, o, c = {}) => padCopy({ ...c, rows: [{ input: { keys: [k] }, text: "" }] }, { ...post, situation: true, ...o }).rows[0].input.pad[0];
   assert.equal(one("O", {}), "D-pad");
   assert.equal(one("G", { phase: "line" }), "D-pad");
@@ -141,4 +144,32 @@ test("tips name the pad button for the move they teach", async () => {
   assert.equal(one("T", {}, { eyebrow: "After a sack" }), "◀");
   assert.equal(one("2", { sitHold: true }), "D-pad");
   assert.equal(one("1–4", { phase: "line" }), "A");
+});
+
+test("buttons that closed the scramble choice rest a moment, and LT held from before the snap makes no lob", async () => {
+  const { createCarry, FEEL } = await ctl("gamepad/pad.js");
+  const c = createCarry();
+  c.change("", "line", false, false, 0);
+  assert.equal(c.lob(true), false);
+  c.change("line", "idle", true, true, 100);
+  c.change("idle", "pass", true, true, 200);
+  assert.equal(c.lob(true), false, "held through the snap");
+  assert.equal(c.lob(false), false);
+  assert.equal(c.lob(true), true, "pressed again in play");
+  assert.equal(c.rests("B", 210), false);
+
+  c.change("pass", "choose", true, true, 1000);
+  assert.equal(c.lob(true), true, "a hold in play lasts through the choice");
+  c.pick("left");
+  c.change("choose", "pass", true, true, 1200);
+  assert.equal(c.rests("left", 1370), true);
+  assert.equal(c.rests("B", 1370), true);
+  assert.equal(c.rests("A", 1370), false);
+  assert.equal(c.rests("left", 1200 + FEEL.after), false);
+
+  // Timed out: only B rests.
+  c.change("pass", "choose", true, true, 2000);
+  c.change("choose", "pass", true, true, 3000);
+  assert.equal(c.rests("B", 3050), true);
+  assert.equal(c.rests("left", 3050), false);
 });
