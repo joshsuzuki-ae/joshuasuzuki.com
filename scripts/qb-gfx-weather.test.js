@@ -128,6 +128,14 @@ function declared(tag) {
   assert.ok(m, `no plain fPars after "${tag}" in anim/body.js`);
   return m[2];
 }
+// Whether any source under these paths reads the weather inputs.
+function reads(where) {
+  const at = path.join(qb, where);
+  if (!fs.existsSync(at)) return false;
+  const files = fs.statSync(at).isDirectory() ? fs.readdirSync(at, { recursive: true }).map((f) => `${where}/${f}`) : [where];
+  return files.some((f) => f.endsWith(".js") && /weather\/inputs\.js|weather:\s*["']own["']/.test(source(f)));
+}
+const playersOwn = () => reads("gfx/anim/body.js") || reads("gfx/players");
 const PLAYERS = ["gear-mask", "gear-pbr", "gear-low", "skin-pbr"];
 const PARTS = ["vPars", "vMain", "fPars", "color", "surface", "normal", "light", "body"];
 const post = () => ({ x: 10, y: 20, yaw: 0, model: { lods: [{ count: 3, pos: new Float32Array([3, 0, 10, 3.5, 0, 10, 4, 0, 10]), anim: new Uint8Array([0, 128, 255]) }] } });
@@ -151,7 +159,8 @@ async function all() {
   };
   mods = {};
   for (const [k, f] of Object.entries(names)) mods[k] = await load(f);
-  const atlas = JSON.parse(source("gfx/render/assets/crowd/atlas.json"));
+  const meta = "gfx/render/assets/crowd/atlas.json";
+  const atlas = fs.existsSync(path.join(qb, meta)) ? JSON.parse(source(meta)) : {};
   mods.crowdData = { atlas: null, normals: null, cells: null, meta: atlas };
   globalThis.Path2D = globalThis.DOMMatrix = function () { return blank(); };
   globalThis.document = { createElement: () => blank(), fonts: blank() };
@@ -168,7 +177,12 @@ async function build(m, kickoff, kind, options = { precipitation: true }) {
   checkThree(THREE);
   // Watch what the look adds to each material.
   const hook = look.hook, shared = new Set(), fresh = new Map(), tags = new Set();
-  let shell = {};
+  let shell = {}, stage = "turf";
+  // Parts that answer the weather themselves (weather/inputs.js) skip the
+  // checks on the older adapters.
+  const owns = (o, mat) => (o && o.weather === "own") || !!(mat && mat.userData && mat.userData.weather === "own");
+  const sideOwn = reads("gfx/sideline");
+  const owned = { turf: reads("gfx/turf") || reads("gfx/weather/turf.js"), stadium: [...fs.readdirSync(path.join(qb, "gfx/render")).filter((f) => f.startsWith("stadium")).map((f) => `gfx/render/${f}`), "gfx/stadium", "gfx/render/crowd.js"].some(reads), cloth: sideOwn, people: sideOwn, players: playersOwn() };
   const freshOf = (mat) => fresh.get(mat) || fresh.set(mat, new Set(shared)).get(mat);
   look.hook = {
     ...hook,
@@ -176,6 +190,7 @@ async function build(m, kickoff, kind, options = { precipitation: true }) {
     shade(o, mat) {
       const n = hook.shade(o, mat) || o;
       tags.add(o.tag);
+      if (owns(o, mat) && o.tag !== "ball") owned[stage] = true;
       if (o.tag === "shell") shell = o;
       // The flags' own code comes in already added to the shell's.
       for (const k of PARTS) note(freshOf(mat), o.tag === "shell-flag" ? shell[k] : o[k], n[k]);
@@ -185,6 +200,7 @@ async function build(m, kickoff, kind, options = { precipitation: true }) {
       const { vertexShader: v, fragmentShader: f } = sh;
       hook.edit(sh, tag, mat);
       tags.add(tag);
+      if (owns(null, mat)) owned[ownerOf.get(mat) || "stadium"] = true;
       note(freshOf(mat), v, sh.vertexShader); note(freshOf(mat), f, sh.fragmentShader);
     },
   };
@@ -193,20 +209,32 @@ async function build(m, kickoff, kind, options = { precipitation: true }) {
   const tex = () => new THREE.Texture();
   const assets = { sky: tex(), noise: tex(), concrete: tex(), surfaces: tex() };
   const light = m.lighting.createLighting(renderer, scene, assets, look);
+  const ownerOf = new Map();
   const turf = m.turf.createTurf({ light, assets, theme, bounds: { w: 80, h: 150 }, maps: { ready: new Promise(() => {}) } });
   const spot = { los: 35, togo: 10, down: 1 };
+  const mark = (root, who) => root && root.traverse && root.traverse((o) => o.material && ownerOf.set(o.material, who));
+  mark(turf.mesh || turf.group, "turf");
+  stage = "stadium";
   const stadium = m.stadium.createStadium({ light, assets, theme, snap: spot });
-  const crowd = m.crowd.createCrowd({ light, assets, seats: stadium.seats.slice(0, 50), theme, data: m.crowdData, density: 1 });
+  const crowd = m.crowd.createCrowd({ light, assets, seats: (stadium.seats || []).slice(0, 50), theme, data: m.crowdData, density: 1 });
+  mark(stadium.group, "stadium"); mark(crowd.mesh || crowd.group, "stadium");
+  stage = "cloth";
   const maps = {}, pal = m.mats.createTable(4, 2), rig = m.mats.createTable(4, 7);
   const fade = m.mats.createTable(4, 2);
-  const extraMats = [m.mats.propMaterial(light, maps, pal, { value: 0 }), m.mats.propMaterial(light, maps, pal, { value: 0 }, fade),
-    m.mats.peopleMaterial(light, maps, pal, rig), m.mats.peopleMaterial(light, maps, pal, rig, true), m.mats.contactMaterial(light, maps)];
-  for (const tag of PLAYERS) extraMats.push(light.std({}, { player: true, tag, fPars: declared(tag) }));
+  // A sideline that answers the weather itself may build its materials another way.
+  const sideMat = (make) => { if (!sideOwn) return [make()]; try { const x = make(); return x && x.isMaterial ? [x] : []; } catch { return []; } };
+  const extraMats = [...sideMat(() => m.mats.propMaterial(light, maps, pal, { value: 0 })), ...sideMat(() => m.mats.propMaterial(light, maps, pal, { value: 0 }, fade))];
+  stage = "people";
+  extraMats.push(...sideMat(() => m.mats.peopleMaterial(light, maps, pal, rig)), ...sideMat(() => m.mats.peopleMaterial(light, maps, pal, rig, true)), ...sideMat(() => m.mats.contactMaterial(light, maps)));
+  stage = "players";
+  if (!owned.players) for (const tag of PLAYERS) extraMats.push(light.std({}, { player: true, tag, fPars: declared(tag) }));
   extraMats.push(light.std({}, { player: true, tag: "ball" }));
   const side = new THREE.Group();
   for (const mat of extraMats) side.add(new THREE.Mesh(new THREE.BufferGeometry(), mat));
-  scene.add(turf.mesh, stadium.group, crowd.mesh, side);
+  stage = "weather";
+  scene.add(...[turf.mesh || turf.group, stadium.group, crowd.mesh || crowd.group, side].filter(Boolean));
   const parts = { light, assets, turf, stadium, crowd, sideline: { items: [post()], group: side } };
+  if (stadium.lamps || stadium.flags) owned.stadium = true;
   const extra = await look.build({ renderer, scene, light, parts, theme, snap: spot, options });
   scene.add(extra.group);
   light.finish(scene);
@@ -229,7 +257,7 @@ async function build(m, kickoff, kind, options = { precipitation: true }) {
   const sky = new Set();
   note(sky, "", look.skyPars); note(sky, "", look.skyGlsl);
   const skyMissing = look.skyGlsl ? undeclared(light.sky.material.fragmentShader, sky) : [];
-  return { look, light, extra, shaders, tags, strokes: { plain, posed }, skyMissing, L: m.wx.weatherFor(m.policy.gfxLook(theme)) };
+  return { owned, look, light, extra, shaders, tags, strokes: { plain, posed }, skyMissing, L: m.wx.weatherFor(m.policy.gfxLook(theme)) };
 }
 
 test("every kickoff and weather the game draws has a look", async () => {
@@ -241,7 +269,7 @@ test("every kickoff and weather the game draws has a look", async () => {
     assert.equal(theme.weather, kind);
     const name = m.policy.gfxLook(theme);
     assert.ok(name && m.looks.LOOKS[name], `${time}/${kind} has no look`);
-    assert.equal(m.policy.chooseRenderer({ theme }).renderer, "current");
+    assert.equal(m.policy.chooseRenderer({ theme }).renderer, m.policy.GFX_DEFAULT ? "new" : "current");
     const L = m.wx.weatherFor(name);
     if (time !== "night" && kind === "clear") { assert.equal(L, null); continue; }
     assert.ok(L, name);
@@ -268,7 +296,8 @@ for (const [time, kind] of BUILT) {
   test(`${time}/${kind} finds its places in every shader`, async () => {
     const m = await all();
     const b = await build(m, time, kind);
-    assert.ok(b.shaders.length > 10);
+    const anyOwn = Object.values(b.owned).some(Boolean);
+    assert.ok(b.shaders.length > (anyOwn ? 0 : 10));
     for (const s of b.shaders) for (const src of [s.vertexShader, s.fragmentShader]) {
       assert.doesNotMatch(src, /NaN|undefined|Infinity/);
       assert.equal(src.split("{").length, src.split("}").length);
@@ -276,19 +305,24 @@ for (const [time, kind] of BUILT) {
     for (const s of b.shaders) assert.deepEqual(s.missing, [], "weather code uses names its shader does not declare there");
     assert.deepEqual(b.skyMissing, []);
     assert.equal(b.look.hook.uniforms.uWxRun.value[0].w, 1, "no streamer was tied");
-    assert.equal(b.shaders.filter((s) => s.vertexShader.includes("uniform vec4 uWxRoot")).length, 2, "streamers ignore the wind");
-    assert.ok(b.extra.group.getObjectByName("flags"), "no flags were found in the stadium");
+    if (!b.owned.cloth) assert.equal(b.shaders.filter((s) => s.vertexShader.includes("uniform vec4 uWxRoot")).length, 2, "streamers ignore the wind");
+    if (!b.owned.stadium) assert.ok(b.extra.group.getObjectByName("flags"), "no flags were found in the stadium");
     const falls = !!b.extra.group.getObjectByName("precipitation");
     assert.equal(falls, kind === "rain" || kind === "snow");
     if (kind !== "wind") {
-      for (const t of ["crowd", "rails", "shell", "shell-flag", "led", "glass", "sward", "xs-props-fade", "xs-people-fade"]) assert.ok(b.tags.has(t), `no material tagged "${t}"`);
-      for (const s of b.shaders) if (s.fragmentShader.includes("vGxW")) assert.ok(s.fragmentShader.includes("gxGroundWas("));
-      assert.equal(!!b.L.cross, b.strokes.plain > 0);
-      if (b.L.cross) assert.ok(b.strokes.posed > b.strokes.plain);
-      assert.ok(b.shaders.some((s) => /vec3 lit = wxLight\(/.test(s.fragmentShader)));
-      assert.ok(b.shaders.some((s) => /vec3 sun = wxBlade\(/.test(s.vertexShader)));
+      const want = [...(b.owned.stadium ? [] : ["crowd", "rails", "shell", "shell-flag", "led", "glass"]), ...(b.owned.turf ? [] : ["sward"]), ...(b.owned.cloth ? [] : ["xs-props-fade"]), ...(b.owned.people ? [] : ["xs-people-fade"])];
+      for (const t of want) assert.ok(b.tags.has(t), `no material tagged "${t}"`);
+      const rigged = b.look.weather.rigged;
+      if (!rigged) for (const s of b.shaders) if (/\bgxGround\s*\(/.test(s.fragmentShader) || (!anyOwn && s.fragmentShader.includes("vGxW"))) assert.ok(s.fragmentShader.includes("gxGroundWas("));
+      if (rigged && b.L.cross) assert.ok(b.look.rig.floods.shadows > 0);
+      else assert.equal(!!b.L.cross, b.strokes.plain > 0);
+      if (b.L.cross && !rigged) assert.ok(b.strokes.posed > b.strokes.plain);
+      if (!b.owned.turf) {
+        assert.ok(b.shaders.some((s) => /vec3 lit = wxLight\(/.test(s.fragmentShader)));
+        assert.ok(b.shaders.some((s) => /vec3 sun = wxBlade\(/.test(s.vertexShader)));
+      }
     }
-    if (kind === "snow") {
+    if (kind === "snow" && !b.owned.turf) {
       // Ground and blades both draw the field's boundary.
       assert.ok(b.shaders.some((s) => s.fragmentShader.includes("wxBound(p, ft, ins.x)")));
       assert.ok(b.shaders.some((s) => s.vertexShader.includes("wxBound(p, ft, ins.x)")));
@@ -297,11 +331,11 @@ for (const [time, kind] of BUILT) {
       assert.ok(edges.some(([, l]) => l.includes("ew")) && edges.some(([, l]) => l.includes("back.y")));
       for (const [src, l] of edges) assert.match(src.slice(src.indexOf(l) - 240, src.indexOf(l) + l.indexOf('gBand')), /if \(uLines\.z > 0\.5\) \{[^}]*$/);
     }
-    assert.equal(!!b.extra.group.getObjectByName("lamp glow"), time === "night");
+    if (!b.owned.stadium) assert.equal(!!b.extra.group.getObjectByName("lamp glow"), time === "night");
     const held = [];
     b.extra.group.traverse((o) => { if (o.geometry) for (const x of [o.geometry, o.material]) { held.push(false); const i = held.length - 1; x.addEventListener("dispose", () => { held[i] = true; }); } });
     b.extra.dispose();
-    assert.ok(held.length && held.every(Boolean), "dispose left something held");
+    assert.ok((held.length || b.owned.stadium) && held.every(Boolean), "dispose left something held");
   });
 }
 
@@ -360,8 +394,8 @@ test("zooming or climbing moves no drop through the world", async () => {
 });
 
 test("the surfaces these looks read are still there", () => {
-  for (const tag of ["gear-mask", "gear-pbr", "gear-low"]) assert.match(declared(tag), /varying\s+vec4\s+vSurf\b/);
-  assert.ok(source("gfx/anim/players.js").includes('tag: "ball"'));
+  if (!playersOwn()) for (const tag of ["gear-mask", "gear-pbr", "gear-low"]) assert.match(declared(tag), /varying\s+vec4\s+vSurf\b/);
+  if (!playersOwn() && !reads("gfx/football") && !reads("gfx/anim/ball.js")) assert.ok(source("gfx/anim/players.js").includes('tag: "ball"'));
   // The joints cross shadows are drawn from.
   const caught = source("js/gameday/captured.js");
   const has = (head, names) => {

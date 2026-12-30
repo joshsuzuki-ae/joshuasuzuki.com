@@ -7,7 +7,7 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, qualityScaler, pacedGap, lookHolds, lookReplay, CREDITS } from "./look.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, lookGraphics, qualityScaler, pacedGap, lookHolds, lookReplay, CREDITS } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -1743,6 +1743,7 @@ function showSettings(closed = null) {
     { label: "Volume", value: VOLUMES[prefs.volume] ? prefs.volume : "high", options: [["low", "Low"], ["medium", "Medium"], ["high", "High"]], set: (v) => ((prefs.volume = v), savePrefs(), applyVolume()) },
     { label: "Crowd", value: CROWDS[prefs.crowd] ? prefs.crowd : "high", options: [["low", "Low"], ["medium", "Medium"], ["high", "High"]], set: (v) => ((prefs.crowd = v), savePrefs(), applyVolume()) },
     { label: "Look", value: lookValue(), options: [["auto", "Auto"], ["gameday", "3D"], ["classic", "2D"]], set: setLook },
+    ...[lookGraphics()].filter(Boolean),
     { label: "Camera", value: app.cam.mode, options: [["broadcast", "Broadcast"], ["all22", "All-22"]], set: (v) => app.cam.mode !== v && toggleView() },
     { label: "Huddle", value: prefs.huddleStyle || "standard", options: [["standard", "Radio call"], ["recall", "Recall"], ["wristband", "Wristband"]], set: (v) => ((prefs.huddleStyle = v), savePrefs()), note: "Recall: repeat the call from memory. Wristband: find the play by its number." },
     {

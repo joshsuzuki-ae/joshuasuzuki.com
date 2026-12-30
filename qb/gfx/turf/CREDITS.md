@@ -1,7 +1,6 @@
 # Turf credits
 
-| File in `assets/` | Source | License |
+| File | Source | License |
 |---|---|---|
-| `canopy.jpg`, `canopy-n.jpg`, `meso.jpg`, `wear.jpg`, `field.jpg` | Baked procedurally for this project | Made here |
-| `clumps.jpg` | Procedural, mixed with detail from [Grass004](https://ambientcg.com/view?id=Grass004), ambientCG | CC0 |
-| `soil.jpg` | [Ground048](https://ambientcg.com/view?id=Ground048), ambientCG | CC0 |
+| `assets/canopy.jpg`, `tuft.jpg`, `macro.jpg`, `scars.jpg`, `field.jpg`, `drift.jpg` | Baked procedurally for this project | Made here |
+| `outlines.js` | Outlines taken from Barlow Condensed (Bold for numerals, ExtraBold for letters and punctuation), Copyright 2017 The Barlow Project Authors ([jpt/barlow](https://github.com/jpt/barlow)) | SIL Open Font License 1.1, see `../../fonts/OFL.txt` |

@@ -588,7 +588,7 @@ export function createDirector(opts = {}) {
         safe = { ...nextSafe };
         M.restSafe = { ...safe };
         const c = s.carrier && s.byId[s.carrier];
-        if (!again) { M.dead = 0; M.g0 = M.move ? { ...M.move.end } : { ...cur }; }
+        if (!again) { M.dead = 0; M.g0 = snap ? null : M.move ? { ...M.move.end } : { ...cur }; } // none after a cut
         else if (snap) M.g0 = null;
         const g0 = snap ? null : M.g0;
         M.after = null;
