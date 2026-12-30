@@ -89,6 +89,8 @@ export function createPipeline(renderer, opts = {}) {
   return {
     settings,
     get target() { return hdr; },
+    // Gives back the storage of what each frame draws anew; the next render() takes it again.
+    rest: free,
     // Starts compiling, all at once, what a frame of these `meshes` of
     // `scene` needs, with the passes over it the first time. Resolves
     // when they are ready.
