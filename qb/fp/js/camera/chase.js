@@ -105,7 +105,7 @@ export function chase(f, view, s, ctx, dt, cut, kit) {
     if (begin) {
       trackSet(f.fx, view.x);
       trackSet(f.fy, view.y);
-      if (s.free) rideOn(f, view, s);
+      if (s.free) rideOn(f, view, s, ctx, dt);
       trackSet(f.tip, view.pitch);
       trackSet(f.lens, view.fov);
       trackPlan(f.fx, base.x + side, sx, 1.3, 20);

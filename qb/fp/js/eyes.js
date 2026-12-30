@@ -127,6 +127,9 @@ export function eyesLine(w, s, mouse, grade = null) {
   // under it has none), the card says so, and this line has nothing to send
   // his eyes to: it says nothing.
   if (s.keyUnderCalls && !answerReads(s).length) return null;
+  // Run out of the pocket himself, the safety went back over the top
+  // (longDown in coverage.js), so where he ended up isn't the eyes' doing.
+  if (s.free && s.scramble) return null;
   const to = s.byId[w.target];
   if (!to || !DEEP_ROUTES.has(to.routeKey)) return null;
   const jumped = commitOf(w, s);

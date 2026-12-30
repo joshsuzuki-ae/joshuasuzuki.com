@@ -104,36 +104,41 @@ const his = (s) => !!s.free && !!s.qb && Number.isFinite(s.qb.x) && Number.isFin
 // `floor` is the furthest back it may stand; past that it tips down.
 export function keepInFilm(s, ctx, out, floor = -Infinity) {
   if (!his(s)) return out;
-  const w = ctx.taped ? 1 : smooth((s.t - s.free.since) / ROOM.come);
-  if (!(w > 0)) return out;
   // (Over the tape it glides after him, so it aims a little ahead.)
   const lead = s.phase !== "live" || !ctx.glide ? 0 : ctx.taped ? ROOM.ahead : clamp(ctx.lead || 0, 0, 0.05);
+  const t = s.t + (ctx.taped ? 0 : lead);
+  const w = ctx.taped ? 1 : smooth((t - s.free.since) / ROOM.come);
+  if (!(w > 0)) return out;
   const x = s.qb.x + (s.qb.vx || 0) * lead;
-  const y = s.qb.y + (s.qb.vy || 0) * lead;
+  const y = Math.max(Math.min(s.qb.y, LAST), s.qb.y + (s.qb.vy || 0) * lead);
   if (ridesWith(s, ctx)) {
     // How fast that carries the camera, for the chase to take over.
     const h = 0.05;
     const on = place({ x: out.x, y: out.y, z: out.z, pitch: out.pitch, fov: out.fov }, ctx, x + (s.qb.vx || 0) * h, y + (s.qb.vy || 0) * h, w, floor);
     place(out, ctx, x, y, w, floor);
-    if (s.offense) rides.set(s.offense, { t: s.t, x: out.x, y: out.y, vx: (on.x - out.x) / h, vy: (on.y - out.y) / h });
+    if (s.offense) rides.set(s.offense, { t, x: out.x, y: out.y, vx: (on.x - out.x) / h, vy: (on.y - out.y) / h });
     return out;
   }
   return place(out, ctx, x, y, w, floor);
 }
 
+const LAST = END_LINE_OWN + 0.5; // where the engine stops him
 const rides = new WeakMap();
 // The chase (chase.js) sets off at the pace the camera was riding with him.
-export function rideOn(f, view, s) {
+// `dt` is real seconds, which in slow motion is more than the play moved on.
+export function rideOn(f, view, s, ctx, dt) {
   const r = s.free && s.offense ? rides.get(s.offense) : null;
   if (!r) return;
   rides.delete(s.offense);
-  if (s.t < r.t || s.t - r.t > 0.1 || Math.hypot(view.x - r.x, view.y - r.y) > 0.01) return;
-  trackSet(f.fx, view.x, clamp(r.vx, -10, 10));
-  trackSet(f.fy, view.y, clamp(r.vy, -10, 10));
+  const gone = s.t + clamp(ctx.lead || 0, 0, 0.05) - r.t;
+  if (gone < 0 || gone > 0.1 || Math.hypot(view.x - r.x, view.y - r.y) > 0.01) return;
+  const k = gone > 0 && dt > 0 ? Math.min(1, gone / dt) : 1;
+  trackSet(f.fx, view.x, clamp(r.vx, -10, 10) * k);
+  trackSet(f.fy, view.y, clamp(r.vy, -10, 10) * k);
 }
 
 function place(out, ctx, x, y, w, floor) {
-  const into = clamp(END_LINE_OWN + 0.5 + ROOM.stop - y, 0, ROOM.stop);
+  const into = clamp(LAST + ROOM.stop - y, 0, ROOM.stop);
   const deep = y + (into * into * into) / (3 * ROOM.stop * ROOM.stop);
   const tv = tanOf(out.fov);
   const low = clamp(ROOM.low - 2 * clamp(ctx.under || 0, 0, 0.4), 0.1, ROOM.low);
