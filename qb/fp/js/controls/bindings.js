@@ -16,7 +16,7 @@ function desktop(v) {
         row("look", "Look around", ["←", "→"], "Move the mouse"),
         row("bullet", "Throw a bullet", [], "Click a receiver"),
         row("lob", "Throw a lob", ["Shift"], "Hold the click", "Or Shift with a click"),
-        row("move", "Move in the pocket", ["W", "A", "S", "D"], "", v.moveRelative === "view" ? "W goes where you look" : "W goes downfield"),
+        row("move", "Move in the pocket", ["W", "A", "S", "D"], "", v.moveRelative === "view" ? "W goes where you look. E for Scramble, then R for Run" : "W goes downfield. E for Scramble, then R for Run"),
       ],
     },
     {
@@ -30,7 +30,7 @@ function desktop(v) {
         row("cancel", "Call off a throw", [], "Drag away"),
         row("away", "Throw it away", ["T"], away ? "Right-click" : ""),
         row("scramble", "Scramble choice", ["E"], "", "E again or Esc closes it"),
-        row("choose", "In the choice: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too, and ↓ runs"),
+        row("choose", "In the choice: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too. R or ↓ picks Run"),
         row("run", "Tuck and run", ["R"], "", "↑ while escaping"),
         row("plant", "Set your feet", ["↓"], "", "While escaping"),
         row("slide", "Slide past the line", ["Space", "↓", "E"]),
@@ -94,7 +94,7 @@ function touch(v) {
         row("look", "Look around", [], "Drag on the field"),
         row("bullet", "Throw a bullet", [], "Tap a receiver's tag or jersey"),
         row("lob", "Throw a lob", [], "Hold his tag, then let go"),
-        ...(stick ? [row("move", "Move in the pocket", [], "Drag the stick", "Push past the line to run")] : []),
+        ...(stick ? [row("move", "Move in the pocket", [], "Drag the stick", "To run, tap Scramble, then Run")] : []),
       ],
     },
     {
