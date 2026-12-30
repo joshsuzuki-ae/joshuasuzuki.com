@@ -48,6 +48,7 @@ export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {},
   const seats = [];
   let ear = { x: 26.67, y: 20, z: 1.9, yaw: Math.PI / 2, inside: true };
   let placed = null;
+  let told = false;
 
   // Outside the helmet the bowl sits fixed around the picture.
   const seatPan = (bearing, i) => (ear.inside ? standPan(ear, bearing) : i ? 0.7 : -0.7);
@@ -77,6 +78,11 @@ export function createBed(ctx, dest, bank, { dice = Math.random, log = () => {},
           src.start(ctx.currentTime, c.s + c.d * ((dice() * 0.4 + i * 0.5) % 1));
           seats.push({ src, p, g: sg, bearing, i, k });
         });
+      }
+      if (layers.murmur && !told) {
+        told = true;
+        const from = bank.takes("bed.murmur")[0].sprite;
+        log("bed", { takes: seats.length, ...(from && from !== "stadium" ? { pack: from } : null) });
       }
       return !!layers.murmur;
     },

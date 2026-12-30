@@ -1,0 +1,8 @@
+{"version": 1, "sprites": {"bed": {"url": "bed.mp3", "sr": 32000, "marker": 0.05, "bytes": 1210680, "ch": 1}}, "clips": {
+  "bed.murmur.1": {"sprite": "bed", "s": 0.13, "d": 29.0, "loop": 1},
+  "bed.murmur.2": {"sprite": "bed", "s": 29.61, "d": 24.5, "loop": 1},
+  "bed.excite.1": {"sprite": "bed", "s": 54.59, "d": 18.5, "loop": 1},
+  "bed.excite.2": {"sprite": "bed", "s": 73.57, "d": 15.5, "loop": 1},
+  "bed.roar.1": {"sprite": "bed", "s": 89.55, "d": 16.5, "loop": 1},
+  "bed.roar.2": {"sprite": "bed", "s": 106.53, "d": 14.0, "loop": 1}
+}}
