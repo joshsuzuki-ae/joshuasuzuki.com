@@ -4696,6 +4696,7 @@ const pacing = createPacing({
   picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
   busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: () => replayCam.glides || glidesIn(view),
   kick: () => sitKickSeen, driving: () => !!input.st.drive, angle: () => (replayCam.casting ? "cast" : view.mode),
+  onward: (s) => aftermath.on || carryOn.onward(s),
 });
 wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
 const endRest = restPicture({ weight, app, clock, pacing, overlay, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer });

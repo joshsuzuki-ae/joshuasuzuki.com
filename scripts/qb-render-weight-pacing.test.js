@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capDivisor, calmDivisor, createCap, createRefresh } from "../qb/fp/js/weight/refresh.js";
+import { capDivisor, calmDivisor, slowDivisor, createCap, createRefresh } from "../qb/fp/js/weight/refresh.js";
 import { CALM, createCalm } from "../qb/fp/js/weight/calm.js";
 import { LINGER } from "../qb/fp/js/weight/linger.js";
 import { guardGovernor, createOverrun, GUARD } from "../qb/fp/js/weight/guard.js";
@@ -9,8 +9,10 @@ import { createGovernor, createMeter } from "../qb/fp/js/perf.js";
 import { createSplitGovernor, createNextPacer } from "../qb/fp/js/picture-next.js";
 import { createFrameClock } from "../qb/js/gameday/interpolate.js";
 import { createWeight } from "../qb/js/gameday/weight.js";
+import { createCarryOn, paceAfter } from "../qb/fp/js/camera/carry-on.js";
 
 const DT = 1 / 60;
+const eased = (rate) => (rate === "slow" ? "calm" : rate); // either calmer rate
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} is not near ${b}`);
 
 // Runs `seconds` of a screen at `hz` through a cap. Returns the stamps run on.
@@ -42,6 +44,16 @@ test("calm moments draw near 30, and never well under it", () => {
   assert.equal(calmDivisor(1000 / 30), 1);
 });
 
+test("the stillest moments draw near 20, a whole number of frames apart", () => {
+  for (const [hz, want] of [[60, 20], [120, 20], [144, 24], [165, 20.6], [240, 20], [360, 20], [59.94, 20]]) {
+    const frame = (1000 / hz) * capDivisor(1000 / hz);
+    near(1000 / (frame * slowDivisor(frame)), want, 0.1, `${hz} Hz`);
+    assert.ok(frame * slowDivisor(frame) < 55);
+  }
+  for (const fps of [30, 50, 60, 72, 75, 90, 100, 110]) assert.ok(slowDivisor(1000 / fps) >= calmDivisor(1000 / fps));
+  assert.equal(slowDivisor(1000 / 30), 1);
+});
+
 test("a frame that runs long on a fast screen is followed at once", () => {
   const { cap, ran } = screen(120, 2);
   const t = ran[ran.length - 1] + 25;
@@ -67,14 +79,14 @@ function game() {
   const s = { phase: "presnap", events: [], callsMade: [], offense: [{ x: 0, y: 4, vx: 0, vy: 0 }], defense: [{ x: 0, y: 8, vx: 0, vy: 0 }] };
   const app = { state: s, look: { yaw: 0, pitch: 0 }, held: {}, wasd: {}, frames: new Array(300), loopReplay: null, cut: false, paused: false, preview: null, game: {} };
   const view = { x: 0, y: 0, z: 1.8, yaw: 1.5, pitch: 0, fov: 70, mode: "helmet", snapped: false };
-  const o = { s, app, view, busy: false, glide: false, kick: null, drive: false };
+  const o = { s, app, view, busy: false, glide: false, kick: null, drive: false, onward: false };
   o.flow = { toggleLoopPause(v) {
     const lp = app.loopReplay;
     lp.paused = v;
     if (!v && lp.i >= app.frames.length - 1) { lp.i = 0; lp.hold = 0; }
     return v;
   } };
-  o.host = { app, view, flow: o.flow, busy: () => o.busy, gliding: () => o.glide, kick: () => o.kick, driving: () => o.drive };
+  o.host = { app, view, flow: o.flow, busy: () => o.busy, gliding: () => o.glide, kick: () => o.kick, driving: () => o.drive, onward: () => o.onward };
   o.calm = createCalm(o.host);
   o.run = (sec, k = 1, each = null) => {
     let out;
@@ -95,7 +107,7 @@ function game() {
 
 test("live play and the aftermath keep full rate", () => {
   const g = game();
-  assert.equal(g.run(2, 0).rate, "calm");
+  assert.equal(g.run(2, 0).rate, "slow");
   for (const phase of ["live", "air", "yac", "dead"]) {
     g.s.phase = phase;
     assert.equal(g.run(2).rate, "full", phase);
@@ -116,7 +128,7 @@ test("huddle, walk out, settled line and replay sit at the calm rate nearly thro
   const share = (sec, k, each) => {
     let calm = 0;
     const n = Math.round(sec * 60);
-    for (let i = 0; i < n; i++) if (g.run(DT, typeof k === "function" ? k(i / n) : k, each).rate === "calm") calm++;
+    for (let i = 0; i < n; i++) if (eased(g.run(DT, typeof k === "function" ? k(i / n) : k, each).rate) === "calm") calm++;
     return calm / n;
   };
   let i = 0;
@@ -183,12 +195,12 @@ test("only pre-snap movement that crosses the picture quickly is drawn in full",
   assert.equal(man({ vx: 3 }), "calm", "a jog ten yards off");
   assert.equal(man({ y: 20, vx: 8 }), "calm", "a sprint far off");
   assert.equal(man({ vy: -6 }), "calm", "running straight at him");
-  assert.equal(man({ x: 4, y: -3, vx: 9 }), "calm", "behind him");
+  assert.equal(eased(man({ x: 4, y: -3, vx: 9 })), "calm", "behind him");
   assert.equal(man({ y: 4, vx: 9 }), "full", "jet motion across his face");
   assert.equal(man({ y: 10, vx: 4 }), "full", "held on a little slower");
   assert.equal(man({ y: 10, vx: 2 }), "calm");
   assert.equal(man({ y: 10, vx: 4 }), "calm", "not begun again for that");
-  assert.equal(man({ x: 6, y: 0, vy: 9 }), "calm", "beside him");
+  assert.equal(eased(man({ x: 6, y: 0, vy: 9 })), "calm", "beside him");
   view.yaw = 0;
   assert.equal(g.run(DT).rate, "full", "until he looks that way");
   view.yaw = Math.PI / 2;
@@ -252,7 +264,8 @@ test("a replay left alone finishes its loop and rests on the last frame", () => 
   const g = game();
   const lp = g.replay();
   lp.i = 299; lp.hold = 1.1; // as many replays open
-  g.run(20, 1, g.roll);
+  g.run(12, 1, g.roll);
+  assert.equal(lp.paused, false);
   g.calm.press();
   const took = linger(g);
   assert.ok(took >= LINGER.alone && took < LINGER.alone + 6, `rested after ${took}`);
@@ -330,10 +343,102 @@ test("a kick on the sideline is drawn in full", () => {
   g.s.phase = "dead";
   g.app.sideline = {};
   g.view.snapped = true; // as the game leaves it there
-  assert.equal(g.run(2).rate, "calm");
+  assert.equal(g.run(0.8).rate, "calm");
+  assert.equal(g.run(1).rate, "slow");
+  g.app.sideline = {};
+  assert.equal(g.run(DT).rate, "calm", "the next card");
   g.kick = { react: 2000 };
   assert.equal(g.run(4).rate, "full");
-  assert.equal(g.run(5).rate, "calm");
+  assert.equal(g.run(5).rate, "slow");
+});
+
+test("the standing huddle slows after a moment and is back before it breaks", () => {
+  const g = game();
+  g.app.flow = { stage: "call", broke: false };
+  assert.equal(g.run(0.4, 0).rate, "calm");
+  assert.equal(g.run(0.4, 0).rate, "slow");
+  g.app.look.yaw += 0.02;
+  assert.equal(g.run(DT, 0).rate, "full");
+  assert.equal(g.run(0.6, 0).rate, "calm");
+  assert.equal(g.run(0.5, 0).rate, "slow");
+  g.calm.press();
+  const out = g.run(DT, 0);
+  assert.deepEqual([out.rate, out.now], ["calm", true]);
+  assert.equal(g.run(1, 0).rate, "slow");
+  Object.assign(g.app.flow, { stage: "relay", relayT: 0, relay: { tailAt: 2 } });
+  assert.equal(g.run(1.5, 0, () => (g.app.flow.relayT += DT)).rate, "slow");
+  assert.equal(g.run(0.3, 0, () => (g.app.flow.relayT += DT)).rate, "calm", "ahead of the break");
+  g.app.flow.stage = "break";
+  assert.equal(g.run(1.5, 0.5).rate, "calm", "the walk out");
+});
+
+test("the line slows only while nobody in view moves", () => {
+  const g = game();
+  const { s, view } = g;
+  view.yaw = Math.PI / 2;
+  g.run(1, 0.5);
+  assert.equal(g.run(0.6).rate, "calm", "settling on arrival");
+  assert.equal(g.run(0.4).rate, "slow");
+  s.motion = { done: false };
+  s.offense[0].vx = 2;
+  assert.equal(g.run(DT).rate, "calm", "slow motion in view");
+  assert.equal(g.run(2).rate, "calm");
+  s.offense[0].vx = 0; s.motion.done = true;
+  assert.equal(g.run(1).rate, "slow");
+  s.realign = { active: true };
+  Object.assign(s.defense[0], { x: 0, y: 25, vx: 1 });
+  assert.equal(g.run(DT).rate, "calm", "a defender realigning far off");
+  Object.assign(s.defense[0], { x: 5, y: -5, vx: 3 });
+  assert.equal(g.run(1).rate, "slow", "out of view");
+  Object.assign(s.defense[0], { x: 0, y: 8, vx: 0 });
+  assert.equal(g.run(1).rate, "slow");
+  s.defense[0].x += 0.1;
+  assert.equal(g.run(0.2).rate, "slow", "a shuffle");
+  s.defense[0].x += 0.6;
+  assert.equal(g.run(DT).rate, "calm", "a real step");
+  assert.equal(g.run(1).rate, "slow");
+  assert.equal(g.run(1, 1, () => (view.yaw += 0.005)).rate, "calm", "the camera drifting");
+  assert.equal(g.run(1).rate, "slow");
+  g.calm.press();
+  assert.equal(g.run(DT).rate, "full");
+  assert.equal(g.run(1).rate, "slow");
+  s.phase = "live";
+  assert.equal(g.run(DT).rate, "full");
+});
+
+test("only the hold at a replay's end slows, and not while a fall plays out", () => {
+  const g = game();
+  const lp = g.replay();
+  assert.equal(g.run(4.9, 1, g.roll).rate, "calm");
+  assert.equal(g.run(0.2, 1, g.roll).rate, "calm");
+  assert.ok(lp.hold > 0);
+  assert.equal(g.run(0.2, 1, g.roll).rate, "slow");
+  g.onward = true;
+  assert.equal(g.run(DT, 1, g.roll).rate, "calm");
+  g.onward = false;
+  assert.equal(g.run(0.2, 1, g.roll).rate, "slow");
+  const out = g.run(0.1, 1, g.roll);
+  assert.equal(out.rate, "calm", "the next loop");
+  lp.i = 299; lp.hold = 1.5;
+  assert.equal(g.run(1, 1, () => { g.roll(); g.view.y += 0.1; }).rate, "calm", "the camera moving");
+  g.s.result = { fumble: true };
+  lp.hold = 2;
+  assert.equal(g.run(1, 1, g.roll).rate, "calm", "a loose ball");
+});
+
+test("the broadcast angle's aftermath counts as moving for as long as it shows", () => {
+  const on = createCarryOn();
+  const s = { phase: "dead", offense: [], defense: [] };
+  const lp = { i: 9, hold: 1, paused: false };
+  const app = { state: s, loopReplay: lp, frames: new Array(10) };
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), false);
+  paceAfter(lp, { t: 2.1, len: 2 });
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), true);
+  paceAfter(lp, null);
+  on.frame(s, app, false, false);
+  assert.equal(on.onward(s), false);
 });
 
 // ---- the loop
@@ -485,6 +590,7 @@ test("a still screen stops the loop and whatever needs a frame starts it", async
 
 test("calm moments skip showing only, and hand the time on", () => {
   const p = page();
+  p.s.offense[0].vx = 1; // someone in view moves
   p.go(1.5);
   p.dts.length = 0;
   const was = p.time;
@@ -506,6 +612,36 @@ test("calm moments skip showing only, and hand the time on", () => {
     assert.deepEqual(p.count(DT), { ticks: 1, drawn: 1 });
     assert.deepEqual(p.count(1), { ticks: 60, drawn: 60 });
   }
+});
+
+test("the slowest rate draws every third frame and gives way at once", () => {
+  for (const hz of [60, 120, 240]) {
+    const p = page({ hz });
+    p.go(2);
+    p.dts.length = 0;
+    assert.deepEqual(p.count(2), { ticks: 120, drawn: 40 }, `${hz} Hz`);
+    for (const d of p.dts) near(d, 3 * DT, 1e-6, "drawn dt");
+    for (const extra of [0, 1, 2]) {
+      p.s.phase = "presnap";
+      p.go(1.5 + extra * DT);
+      assert.equal(p.pacing.state().every, 3);
+      p.s.phase = "live";
+      assert.deepEqual(p.count(DT), { ticks: 1, drawn: 1 });
+      assert.deepEqual(p.count(0.5), { ticks: 30, drawn: 30 });
+    }
+  }
+  const p = page({ hz: 144 });
+  p.go(2);
+  assert.deepEqual(p.count(1), { ticks: 72, drawn: 24 });
+  const q = page();
+  q.go(2);
+  q.dts.length = 0;
+  for (let i = 0; i < 40; i++) q.go(DT, i % 5 ? 1000 / 60 : 24);
+  for (const d of q.dts) assert.ok(d < 0.06, `a late frame hands on ${d}`);
+  q.go(1);
+  q.s.offense[0].vx = 1;
+  assert.equal(q.count(DT).drawn, 1, "back to 30 at once");
+  assert.equal(q.count(1).drawn, 30);
 });
 
 test("the loop sleeps with a rested replay and wakes to any press", () => {
@@ -546,6 +682,7 @@ test("the loop sleeps with a rested replay and wakes to any press", () => {
 
 test("on a 120 Hz screen play runs at 60 and calm moments draw 30", () => {
   const p = page({ hz: 120 });
+  p.s.offense[0].vx = 1;
   p.go(2);
   assert.deepEqual(p.count(2), { ticks: 120, drawn: 60 });
   p.s.phase = "live";
