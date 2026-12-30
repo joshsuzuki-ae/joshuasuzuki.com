@@ -7,7 +7,8 @@ import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, lookGraphics, qualityScaler, pacedGap, lookHolds, lookReplay, CREDITS } from "./look.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookValue, setLook, lookGraphics, qualityScaler, pacedGap, lookHolds, lookReplay, lookState, CREDITS } from "./look.js";
+import { bodyAt, drawnScale } from "./body-pick.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -1226,7 +1227,8 @@ function playerAt(ev, filter) {
       best = p;
     }
   }
-  return best;
+  // Past that reach, anywhere on his drawn body.
+  return best || bodyAt(sx, sy, [...s.offense, ...s.defense], filter, (x, y, z) => project(app.cam, x, y, z), drawnScale(canvas, app.cam, app.W, app.H, figScale(), lookState));
 }
 
 canvas.addEventListener("pointermove", (ev) => {
