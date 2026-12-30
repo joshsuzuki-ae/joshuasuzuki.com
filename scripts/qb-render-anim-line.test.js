@@ -202,3 +202,46 @@ test("in a real play contact drives the line and replays it", async () => {
   for (const [id, q] of kept.r) { const b = rec.get(id); if (b && b.kind === q.kind && gap(b.pelvis, q.pelvis) < 0.01) same++; }
   assert.ok(same >= kept.r.size - 1 && same > 4, `${same} of ${kept.r.size} replayed`);
 });
+
+test("a blocker leaving his set beside a sack gives way, live and replayed", async () => {
+  const [dir, ways] = await Promise.all(["gfx/anim/pairs/director.js", "gfx/anim/pairs/approaches/index.js"].map(load));
+  await ways.init();
+  const run = (scale, seen) => {
+    const man = (id, side, pos, x, y, o) => ({ id, side, pos, x: x * scale, y: y * scale, vx: 0, vy: 0, facing: side === "O" ? Math.PI / 2 : -Math.PI / 2, ...o });
+    const q = man("q", "O", "QB", 26, 34), b = man("b", "O", "OL", 26.8, 33.6, { block: { engaged: false } }), d = man("d", "D", "DL", 26.5, 34.9);
+    const s = { phase: "live", t: 0, los: 40 * scale, togo: 10 * scale, qb: q, carrier: "q", ball: { state: "held" }, offense: [q, b], defense: [d], byId: { q, b, d } };
+    const own = {};
+    for (const p of [q, b, d]) own[p.id] = dir.rescale(M.set.createSet({ seed: 9, build: p === q ? "quarterback" : "lineman" }).step({ x: p.x / scale, y: p.y / scale, vx: 0, vy: 0, yaw: p.facing, foes: [], around: [] }).clone(), scale);
+    const poseOf = (id) => (seen || id !== "q" ? own[id] : null);
+    const look = (id) => { const p = s.byId[id]; return poseOf(id) && { x: p.x, y: p.y, vx: 0, vy: 0, yaw: p.facing, set: p === b, down: false }; };
+    const c = dir.createDirector(ways.APPROACHES.keyed, { scale, clock: true, sets: true, lone: true, between: true });
+    const step = (t) => c.update(DT, s, poseOf, { t, look });
+    for (let i = 0; i <= 90; i++) { s.t = i * DT; step(s.t); }
+    assert.equal(c.slots.get("b").kind, "set");
+    Object.assign(s, { phase: "dead", result: { kind: "sack", by: "d", yards: -6 } });
+    const rows = [];
+    for (let i = 1; i <= 60; i++) {
+      const t = s.t + i * DT;
+      step(t);
+      const x = c.slots.get("b");
+      rows.push({ t, kind: x && x.kind, at: (x ? x.shown : own.b).p[1].slice() });
+    }
+    return { c, rows, own: own.b, poseOf };
+  };
+  for (const scale of [1, 1.75]) {
+    const { c, rows, own, poseOf } = run(scale, true);
+    const off = (r) => gap(r.at, own.p[1]) / scale;
+    assert.ok(rows.some((r) => r.kind === "set" && off(r) > 0.15), "moves off while leaving his set");
+    assert.ok(rows.at(-1).kind === "clear" && off(rows.at(-1)) > 0.2, "and stays off once out of it");
+    for (let i = 2; i < rows.length; i++) {
+      const [a, b, e] = [rows[i - 2].at, rows[i - 1].at, rows[i].at];
+      const j = Math.hypot(e[0] - 2 * b[0] + a[0], e[1] - 2 * b[1] + a[1]) / scale;
+      assert.ok(j < 0.04, `jerk ${j} at ${i} (${rows[i - 1].kind} to ${rows[i].kind})`);
+    }
+    for (const r of rows.slice(32)) assert.ok(gap(c.slotsAt(r.t, poseOf, 0.3).get("b").shown.p[1], r.at) < 0.01 * scale, "replayed");
+    const tr = c.recording.tracks.find((x) => x.id === "b" && x.aside), j = tr.n - 1;
+    assert.ok(gap(c.slotsAt((tr.from + j) * DT, poseOf).get("b").shown.p[1], rows.find((r) => Math.round(r.t * 60) === tr.from + j).at) < 0.03 * scale, "replayed on the way out");
+  }
+  // Seen from inside the quarterback, nothing is moved for him.
+  assert.ok(!run(1, false).c.recording.tracks.some((x) => x.aside));
+});

@@ -25,6 +25,8 @@ const ENTER = 4, LEAVE = 5;
 const SETTLE = 6, GRACE = 8;
 const IN = { stiff: 5, ends: true, maxLin: 4, maxV: 8, steady: {}, swing: 0.05, knees: true };
 const OUT = { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.06, knees: true };
+// After the whistle the pose underneath may turn about sharply to get clear of a fall.
+const DONE = { ...OUT, steady: { most: 1, turn: 2 } };
 
 export function createWatch(host) {
   const { scale, shown, before } = host;
@@ -145,7 +147,7 @@ export function createWatch(host) {
       // Nobody keeps his own pose from then while he is in his set, so it
       // is taken to have travelled as he does.
       const B1 = host.own(id, { ago: true }) || behind(B0, L), fromV = [W.was || behind(W.keep, L), W.keep];
-      W.ease = createInertia(L.down ? 0.3 : 0.5, OUT);
+      W.ease = createInertia(L.down ? 0.3 : 0.5, s.phase === "dead" && !L.down ? DONE : OUT);
       W.ease.start(W.keep, W.current ? B0 : B1, { fromV, toV: [B1, B0], ahead: !W.current });
       W.left = { P: W.keep, x: L.x, y: L.y };
     }
@@ -172,6 +174,8 @@ export function createWatch(host) {
   return {
     sets,
     has: (id) => sets.has(id),
+    // Whether he is on his way out of his set.
+    leaving(id) { const W = sets.get(id); return !!W && W.out; },
     // Whether he is in his set or about to be, so that nothing else reaches for him.
     covers(p) {
       if (sets.has(p.id)) return true;

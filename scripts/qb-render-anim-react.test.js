@@ -150,3 +150,141 @@ test("hidden defenders play no part", () => {
   const sc = driven(d)[0].react.scene;
   for (const id of hidden) assert.ok(!sc.by.has(id) && sc.hero !== id);
 });
+
+// The games' huddle and break (placeHuddle in either main.js).
+function huddle(s, fp) {
+  const H = Math.PI / 2;
+  const spot = (p) => {
+    const cx = s.ballX, cy = s.los - (fp ? 8 : 9), line = p.pos === "OL";
+    if (p.pos === "QB") return fp ? { x: cx, y: cy - 3.6, f: H } : { x: cx, y: cy + 1.7, f: -H };
+    const row = s.offense.filter((q) => (q.pos === "OL") === line && q.pos !== "QB");
+    const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : fp ? 1.1 : 1.05);
+    if (fp) return { x: cx + x, y: line ? cy + 0.5 - Math.abs(x) * 0.22 : cy + 1.7 - Math.abs(x) * 0.2, f: -H };
+    return { x: cx + x, y: line ? cy - 1.1 - Math.abs(x) * 0.12 : cy + 0.1 - Math.abs(x) * 0.18, f: H };
+  };
+  const men = s.offense.map((p, i) => ({ p, h: spot(p), x: p.x, y: p.y, f: p.facing, delay: p.pos === "OL" ? 0 : fp && p.pos === "QB" ? 0.28 : 0.08 + (i % 5) * 0.04 }));
+  return (k) => {
+    for (const m of men) {
+      const { p, h } = m, u = Math.max(0, Math.min(1, (k - m.delay) / 0.72)), e = u * u * (3 - 2 * u), dx = m.x - h.x, dy = m.y - h.y, a = Math.atan2(dy, dx);
+      const sp = u > 0 && u < 1 ? (Math.hypot(dx, dy) / (1.6 * 0.72)) * 9 * u * (1 - u) : 0;
+      Object.assign(p, { x: h.x + dx * e, y: h.y + dy * e, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, facing: sp > 0 ? a : u <= 0 ? h.f : m.f });
+    }
+  };
+}
+const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+// Waits in the huddle, breaks and settles at the line.
+function breakHuddle(s, fp, more, dt, each) {
+  const put = huddle(s, fp), c = core();
+  s.atLine = false; s.t = 3; put(0);
+  const v = show(c, s, { ...more, huddle: true });
+  for (let t = 0; t < 0.4; t += dt) { s.t += dt; v.frame(dt); }
+  const before = v.d;
+  sane(c, before);
+  const seen = driven(before).filter((m) => m.it.p.side === "O" && m.it.p !== s.qb).map((m) => ({ move: m.react.move.name, off: off(m.react.face, Math.atan2(s.qb.y - m.frame.y, s.qb.x - m.frame.x)) }));
+  const waiting = driven(before).filter((m) => m.it.p.side === "D").length;
+  let cuts = 0;
+  const watch = (d) => { for (const m of d.men) if (m.cut) cuts++; };
+  for (let t = dt; t < 1.6; t += dt) { put(t / 1.6); s.t += dt; const d = v.frame(dt); watch(d); if (each) each(d, t); }
+  sane(c, v.d);
+  put(1); s.atLine = true; s.t = 0;
+  let left = -1;
+  for (let t = 0; t < 0.8; t += dt) { s.t += dt; const d = v.frame(dt, { huddle: false }); watch(d); if (left < 0) left = driven(d).length; }
+  sane(c, v.d);
+  return { seen, waiting, cuts, left, d: v.d };
+}
+
+test("the huddle faces the quarterback in varied poses, keeps out of his eye and eases into the stance", () => {
+  const s = snap("pass").state;
+  // Under center, the back's straight way runs through the quarterback.
+  const rb = s.offense.find((p) => p.pos === "RB");
+  const put = (p, x, y) => { p.x = s.ballX + x; p.y = s.los + y; p.home = { x: p.x, y: p.y }; };
+  put(s.qb, 0, -0.9); put(rb, 0, -7);
+  let game = 9, drawn = 9, clap = false;
+  const r = breakHuddle(s, true, { eyes: s.qb.id }, 1 / 30, (d) => {
+    const m = d.men.find((q) => q.id === rb.id);
+    game = Math.min(game, Math.hypot(rb.x - s.qb.x, rb.y - s.qb.y));
+    drawn = Math.min(drawn, Math.hypot(m.frame.x - s.qb.x, m.frame.y - s.qb.y));
+    if (d.men.some((q) => q.react && q.react.move && q.react.move.name === "breakClap")) clap = true;
+    assert.ok(!driven(d).some((q) => q.intent.eyes));
+  });
+  assert.equal(r.seen.length, 10);
+  assert.ok(new Set(r.seen.map((o) => o.move)).size >= 5);
+  assert.ok(r.seen.every((o) => o.off < 0.2), "everyone faces the caller");
+  assert.ok(r.waiting >= 8, "defenders wait about");
+  assert.ok(clap);
+  assert.ok(game < 0.8 && drawn > 1.1, `passes ${drawn.toFixed(2)} yd off, was ${game.toFixed(2)}`);
+  assert.equal(r.cuts, 0, "nobody is cut on the way or on arriving");
+  assert.ok(r.left > 10, "the stance fades in");
+  assert.equal(driven(r.d).length, 0);
+  assert.ok(r.d.men.every((m) => !m.react || !m.react.mode));
+});
+
+test("the huddle seen from outside holds up enlarged, at 20 fps, in slow motion and with defenders hidden", () => {
+  const s = snap("tackle").state;
+  const r = breakHuddle(s, false, { scale: 1.75 }, 1 / 20);
+  assert.equal(r.seen.length, 10);
+  assert.ok(r.seen.every((o) => o.off < 0.2));
+  assert.equal(r.cuts, 0);
+  assert.equal(driven(r.d).length, 0);
+
+  const t = snap("pass").state, put = huddle(t, false), c = core();
+  put(0); t.atLine = false;
+  const hide = new Set(t.defense.slice(0, 6).map((p) => p.id));
+  const v = show(c, t, { huddle: true, hide });
+  for (let i = 0; i < 20; i++) { t.t += 0.004; v.frame(0.004); }
+  const d = v.d;
+  sane(c, d);
+  const H = driven(d)[0];
+  assert.ok(H);
+  const was = H.fk.gp.slice();
+  assert.deepEqual(v.frame(0).men.find((m) => m.id === H.id).fk.gp, was);
+  assert.ok(!d.men.some((m) => hide.has(m.id)));
+  // First seen halfway to the line.
+  put(0.5);
+  const c2 = core(), w = show(c2, t, { huddle: true });
+  for (let k = 0.5; k < 0.9; k += 0.02) { put(k); t.t += 1 / 30; w.frame(1 / 30); }
+  assert.ok(driven(w.d).length >= 10);
+  sane(c2, w.d);
+});
+
+test("men left behind the play watch it, and carry that over the whistle", () => {
+  const p = snap("tackle"), s = p.state, c = core();
+  while (s.phase !== "yac" && !p.over) p.tick();
+  assert.equal(s.phase, "yac");
+  const v = show(c, s);
+  const seen = new Set(), moves = new Set();
+  let last = [];
+  while (!p.over && s.phase !== "dead") {
+    p.tick(); p.tick();
+    if (s.phase === "dead") break;
+    const d = v.frame(1 / 30);
+    last = driven(d).filter((m) => m.react.free > 0);
+    for (const m of last) {
+      assert.ok(m.id !== s.carrier && m.it.p !== s.qb && !m.intent.why);
+      seen.add(m.id); moves.add(m.react.move.name);
+    }
+  }
+  sane(c, v.d);
+  assert.ok(seen.size >= 2, `${seen.size} men idle`);
+  assert.ok(moves.size >= 2);
+  assert.equal(s.phase, "dead");
+  assert.ok(last.length > 0);
+  const id = last[0].id, w = last[0].react.w;
+  const m = v.frame(1 / 30).men.find((q) => q.id === id);
+  assert.equal(m.react.mode, "after");
+  assert.ok(m.react.w > w - 0.2, "no snap back at the whistle");
+  sane(c, v.step(0.5));
+});
+
+test("before the throw, blockers and rushers are left alone", () => {
+  const p = snap("deep"), s = p.state, c = core();
+  while (s.t < 1.1) p.tick();
+  const v = show(c, s);
+  while (s.phase === "live" || s.phase === "air") {
+    p.tick(); p.tick();
+    if (s.phase !== "live" && s.phase !== "air") break;
+    for (const m of driven(v.frame(1 / 30))) assert.ok(m.it.p.pos !== "OL" && !m.it.p.rush, m.id);
+  }
+  sane(c, v.d);
+});
