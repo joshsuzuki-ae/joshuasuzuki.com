@@ -7,8 +7,9 @@ import { lightenPack } from "./scene/players.js";
 import { sourceOf, watchStadium, releaseStadium } from "./scene/stadium.js";
 import { trimPeople, restoreProps, watchSideline, releaseSideline } from "./scene/sideline.js";
 
-// The most detail players get in the lighter picture.
-export const LEAN_DETAIL = { full: 2, fullPx: 200, mid: 5, midPx: 95 };
+// The most detail players get in the lighter picture: three in full
+// detail keep the center and both guards as they are.
+export const LEAN_DETAIL = { full: 3, fullPx: 160, mid: 6, midPx: 80 };
 // The quality level crowd and sideline take in it.
 export const LEAN_LEVEL = 2;
 

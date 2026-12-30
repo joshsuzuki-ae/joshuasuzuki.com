@@ -149,7 +149,7 @@ test("shared vertices outlive a build and go with the world", async () => {
 test("the lighter picture lowers detail and gives it back", async () => {
   const { DETAIL } = M.squad, before = DETAIL.map((q) => ({ ...q }));
   const T = M.scene.leanDetail();
-  assert.deepEqual(T[0], { ...DETAIL[0], full: 2, fullPx: 200, mid: 5, midPx: 95 });
+  assert.deepEqual(T[0], { ...DETAIL[0], full: 3, fullPx: 160, mid: 6, midPx: 80 });
   T.forEach((q, i) => { assert.ok(q.full <= DETAIL[i].full && q.mid <= DETAIL[i].mid && q.fullPx >= DETAIL[i].fullPx && q.midPx >= DETAIL[i].midPx); assert.equal(q.fine, DETAIL[i].fine); });
 
   const weight = M.weight.createWeight(false), h = M.scene.hooks({ weight, anim: {} });
@@ -165,7 +165,7 @@ test("the lighter picture lowers detail and gives it back", async () => {
   grade(0); s.update(d.men);
   assert.deepEqual([got.crowd, got.sideline, count(s, 0), count(s, 1)], [0, 0, DETAIL[0].full, DETAIL[0].mid]);
   weight.set(true); grade(0); s.update(d.men);
-  assert.deepEqual([got.crowd, got.sideline, count(s, 0), count(s, 1)], [2, 2, 2, 5]);
+  assert.deepEqual([got.crowd, got.sideline, count(s, 0), count(s, 1)], [2, 2, 3, 6]);
   assert.deepEqual(DETAIL, before, "the shared table is left alone");
   grade(2); s.update(d.men);
   assert.deepEqual([count(s, 0), count(s, 1)], [DETAIL[2].full, DETAIL[2].mid]);
