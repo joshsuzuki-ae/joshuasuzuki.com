@@ -1,50 +1,66 @@
 // How the head turns through a play-action fake (see head-turn.js). It
-// follows the footwork. On an under-center boot he reverse pivots: opens
-// away from the side he will boot to, shows his back to the defense and
-// keeps turning the same way round, so he comes out facing the boot side.
-// On every other fake he opens toward the back and unwinds.
+// follows the footwork. On an under-center boot he pivots all the way
+// round: opens toward the run fake, away from the side he will boot to,
+// shows his back to the defense and keeps turning the same way, so he
+// comes out facing the boot side. On every other fake he opens toward the
+// back and unwinds.
 import { DEG, clamp, lerp, smooth, settleFrom } from "./track.js";
 
 const TAU = Math.PI * 2;
 
-// Per kind. `far` degrees off downfield at the mesh; `from` seconds after
-// the snap he starts; `out` seconds to get round; `hold` seconds past the
-// end of the fake he stays; `due` seconds before he is set that he is back
-// within 30 degrees; `top` the fastest he turns, degrees a second; `dip`
-// degrees he looks down at the mesh.
+// Per kind. `far` degrees off downfield at the mesh; `calm` the same at
+// reduced strength; `from` seconds after the snap he starts; `out` seconds
+// to get round; `hold` seconds past the end of the fake he stays; `due`
+// seconds before he is set that he is back within 30 degrees; `top` the
+// fastest he turns, degrees a second; `dip` degrees he looks down at the
+// mesh; `stay` the latest the fake counts as ending for `hold`.
 // The earliest sound throw in the answer keys comes 0.18 s before setTime
-// on every kind, and its window opens 0.4 s before that.
+// on every kind, and credit for it opens 0.4 s before that.
 export const TURNS = Object.freeze({
   center: Object.freeze({
-    boot: Object.freeze({ round: true, far: 150, from: 0.02, out: 0.62, hold: 0, due: 0.6, top: 360, dip: 5 }),
-    deep: Object.freeze({ far: 150, from: 0.03, out: 0.7, hold: 0.05, due: 0.9, top: 370, dip: 6 }),
-    long: Object.freeze({ far: 165, from: 0.03, out: 0.78, hold: 0.02, due: 0.72, top: 370, dip: 7 }),
-    quick: Object.freeze({ far: 85, from: 0.02, out: 0.44, hold: 0, due: 0.48, top: 370, dip: 4 }),
+    // `far` is used only when a boot has no side to boot to.
+    boot: Object.freeze({ round: true, far: 120, calm: 45, from: 0.02, out: 0.62, hold: 0.05, due: 0.6, top: 360, dip: 6 }),
+    // On a dropback shot the safety's deciding move can start 1 s before
+    // he is set, so he is back well ahead of the first throw.
+    deep: Object.freeze({ far: 130, calm: 42, from: 0.02, out: 0.76, hold: 0.05, due: 0.9, top: 285, dip: 6 }),
+    long: Object.freeze({ far: 145, calm: 45, from: 0.03, out: 0.84, hold: -0.03, due: 0.8, top: 300, dip: 7 }),
+    quick: Object.freeze({ far: 60, calm: 30, from: 0.01, out: 0.4, hold: -0.04, due: 0.7, top: 280, dip: 4 }),
   }),
-  // In the gun the back is beside him and ahead by 0.6 s: a glance toward
-  // him as the ball arrives that follows him back to the middle.
+  // In the gun the back is beside him and goes straight upfield, about 20
+  // degrees off downfield by 0.5 s: a glance that meets him and follows
+  // him back to the middle.
   gun: Object.freeze({
-    boot: Object.freeze({ far: 60, from: 0.12, out: 0.4, hold: -0.2, due: 0.9, top: 280, dip: 4 }),
-    deep: Object.freeze({ far: 55, from: 0.12, out: 0.4, hold: -0.2, due: 1.2, top: 280, dip: 4 }),
-    long: Object.freeze({ far: 65, from: 0.12, out: 0.44, hold: -0.3, due: 1.1, top: 280, dip: 5 }),
-    quick: Object.freeze({ far: 40, from: 0.1, out: 0.32, hold: -0.03, due: 0.55, top: 250, dip: 3 }),
+    boot: Object.freeze({ stay: 0.8, far: 42, calm: 18, from: 0.06, out: 0.4, hold: -0.25, due: 1.1, top: 200, dip: 4 }),
+    deep: Object.freeze({ stay: 0.8, far: 42, calm: 18, from: 0.06, out: 0.4, hold: -0.25, due: 1.4, top: 200, dip: 4 }),
+    long: Object.freeze({ stay: 1.05, far: 45, calm: 20, from: 0.06, out: 0.44, hold: -0.35, due: 1.2, top: 200, dip: 4 }),
+    quick: Object.freeze({ stay: 0.5, far: 30, calm: 14, from: 0.05, out: 0.34, hold: -0.05, due: 0.62, top: 180, dip: 3 }),
   }),
 });
 
+// What changes under center on an upright phone, where the frame is 54
+// degrees across.
+export const UPRIGHT = Object.freeze({
+  boot: Object.freeze({ far: 60, calm: 28, due: 0.64, top: 300 }),
+  deep: Object.freeze({ far: 60, calm: 26, out: 0.6, top: 200 }),
+  long: Object.freeze({ far: 65, calm: 28, out: 0.7, top: 200 }),
+  quick: Object.freeze({ far: 40, calm: 20, top: 200 }),
+});
+
 export const FEEL = Object.freeze({
-  look: 0.65, // share of the player's own looking that moves the head mid-turn
-  auto: 0.15, // share of the game's own turn toward the reads on an upright screen
+  look: 0.6, // share of the player's own looking that moves the head mid-turn
+  calmLook: 0.75, // the same at reduced strength
+  calmTop: 130, // fastest a reduced turn goes, degrees a second
   keep: 0.25, // share of the look held at the snap that the mesh point keeps
   least: 0.5, // share of `far` he still turns when already looking that way
-  more: 20, // degrees past `far` he may travel when looking the other way
+  more: 0.2, // share past `far` he may travel when looking the other way
   most: 175, // degrees off downfield an out-and-back never passes
-  narrow: 0.72, // share of `far` on an upright phone
-  slow: 0.85, // share of `top` on an upright phone
+  narrow: 0.8, // share of `far` in the gun on an upright phone
   empty: 0.6, // share of `far` with no back in the backfield
-  mesh: 0.8, // speed through the mesh of a full turn, as a share of its cruise
+  mesh: 0.75, // speed through the mesh of a full turn, as a share of its cruise
+  meet: 168, // degrees into a full turn where he slows for the mesh
   commit: 135, // degrees into a full turn after which an early throw carries on round
   wide: 0.08, // share added to the lens through a full turn
-  late: 0.1, // seconds a full turn may run past `due` to stay under `top`
+  late: 0.06, // seconds a full turn may run past `due` to stay under `top`
   phoneRound: true,
 });
 
@@ -99,9 +115,9 @@ function legLeft(L, left) {
 
 function roundPlan(K, play, l0, top) {
   const t0 = K.from;
-  const mid = Math.PI + FEEL.keep * l0;
+  const mid = FEEL.meet * DEG + FEEL.keep * l0;
   const d1 = mid - l0, d2 = TAU - d1;
-  const A_ = [0.42, 0.45], B_ = [0.4, 0.5];
+  const A_ = [0.4, 0.45], B_ = [0.4, 0.45];
   const build = (due) => {
     // Share the time by distance, with a little more for the way home.
     const w1 = d1 / (1 - A_[0] / 2), w2 = (d2 * 1.04) / (1 - B_[1] / 2);
@@ -126,27 +142,30 @@ function roundPlan(K, play, l0, top) {
   return { round: true, A: p.A, B: p.B, home: TAU, end: p.B.t0 + p.B.T, top: p.top };
 }
 
-const OUT = [0.45, 0.55], BACK = [0.4, 0.6];
+const OUT = [0.38, 0.5], BACK = [0.4, 0.52];
+const SOFT_OUT = [0.45, 0.55], SOFT_BACK = [0.42, 0.58];
 
 function backPlan(K, play, l0, far, top, keep) {
   const t0 = K.from;
   // Where the head is at the mesh.
   let peak = far + keep * l0;
   peak = Math.max(peak, l0 + FEEL.least * far);
-  peak = Math.min(peak, l0 + far + FEEL.more * DEG, Math.max(FEEL.most * DEG, l0 + 10 * DEG));
+  peak = Math.min(peak, l0 + far * (1 + FEEL.more), Math.max(FEEL.most * DEG, l0 + 10 * DEG));
   let d = Math.max(1e-3, peak - l0);
+  // Short turns gather and settle over more of their length.
+  const [O, H] = far < 90 * DEG ? [SOFT_OUT, SOFT_BACK] : [OUT, BACK];
   const due = play.setTime - K.due;
   const make = (d) => {
     const stretch = clamp(Math.sqrt(d / Math.max(far, 1e-3)), 0.9, 1.25);
-    const T1 = Math.max(K.out * stretch, legTop(leg(0, 1, 0, d, 0, 0, ...OUT)) / top);
-    const B0 = leg(0, 1, 0, d, 0, 0, ...BACK);
+    const T1 = Math.max(K.out * stretch, legTop(leg(0, 1, 0, d, 0, 0, ...O)) / top);
+    const B0 = leg(0, 1, 0, d, 0, 0, ...H);
     const u = legLeft(B0, Math.min(30 * DEG, d * 0.4));
     const least = Math.max(0.35, legTop(B0) / top);
-    const most = Math.max(least, Math.min(1.05, 0.45 + 0.25 * d));
+    const most = Math.max(least, Math.min(1.05, 0.4 + 0.27 * d));
     // Too little time: give up the hold first.
-    const leave = Math.max(t0 + T1, Math.min(play.fake + K.hold, due - least * u));
+    const leave = Math.max(t0 + T1, Math.min(Math.min(play.fake, K.stay ?? Infinity) + K.hold, due - least * u));
     const T2 = clamp((due - leave) / u, least, most);
-    return { A: leg(t0, T1, l0, d, 0, 0, ...OUT), B: leg(leave, T2, l0 + d, d, 0, 0, ...BACK), at: leave + T2 * u };
+    return { A: leg(t0, T1, l0, d, 0, 0, ...O), B: leg(leave, T2, l0 + d, d, 0, 0, ...H), at: leave + T2 * u };
   };
   let p = make(d);
   // Still too late for the first throw: turn less far.
@@ -154,7 +173,8 @@ function backPlan(K, play, l0, far, top, keep) {
   return { round: false, A: p.A, B: p.B, home: 0, end: p.B.t0 + p.B.T, top: Math.max(legTop(p.A), legTop(p.B)) };
 }
 
-const upright = (aspect) => clamp((1.1 - aspect) / 0.5, 0, 1);
+// As uprightness() in view.js.
+const upright = (aspect) => clamp((0.95 - aspect) / 0.4, 0, 1);
 
 function hasBack(play) {
   const rb = play.rb, s = play.s;
@@ -167,25 +187,38 @@ function hasBack(play) {
 
 // The plan for a play, or null.
 export function planTurn(play) {
-  const K = TURNS[play.stance] && TURNS[play.stance][play.kind];
+  // From the pistol the back is behind him too.
+  const pistol = !!(play.s && play.s.formDef && play.s.formDef.qb === "pistol");
+  const under = play.stance === "center" || pistol;
+  let K = TURNS[under ? "center" : play.stance] && TURNS[under ? "center" : play.stance][play.kind];
   if (!K || !(play.gain > 0)) return null;
   const up = upright(play.aspect);
   const back = hasBack(play);
-  const gain = clamp(play.gain, 0, 1);
-  const round = !!K.round && !!play.boot && gain >= 0.99 && (FEEL.phoneRound || up < 0.5);
+  const full = clamp((play.gain - 0.5) * 2, 0, 1); // 0 reduced, 1 full
+  const round = !!K.round && !!play.boot && play.gain >= 0.99 && (FEEL.phoneRound || up < 0.5);
+  if (up > 0) {
+    const U = under ? UPRIGHT[play.kind] : { far: K.far * FEEL.narrow, calm: K.calm * FEEL.narrow };
+    K = { ...K };
+    for (const k in U) K[k] = lerp(K[k], U[k], up);
+  }
+  // A boot that only goes part way opens the same way, toward where the
+  // deep cross comes from. On an upright screen, where the game itself
+  // turns to the boot side, it goes that way instead.
   let way;
-  if (play.kind === "boot" && play.boot) way = round ? -play.boot : play.stance === "gun" && back ? play.side || -play.boot : -play.boot;
+  if (round) way = -play.boot;
+  else if (play.kind === "boot" && play.boot) way = !under && back && play.side ? play.side : up > 0.5 ? play.boot : -play.boot;
   else way = play.side || (play.read ? Math.sign(play.read) : 1);
   const l0 = way * clamp(play.look || 0, -1.4, 1.4);
-  const top = K.top * DEG * lerp(1, FEEL.slow, up);
-  let p;
-  if (round) p = roundPlan(K, play, l0, top);
+  let p, size = 1;
+  if (round) p = roundPlan(K, play, l0, K.top * DEG);
   else {
-    const far = K.far * DEG * gain * lerp(1, FEEL.narrow, up) * (back ? 1 : FEEL.empty);
-    p = backPlan(K, play, l0, far, top * lerp(0.75, 1, gain), lerp(FEEL.keep, 0.6, 1 - gain));
+    const far = lerp(K.calm, K.far, full) * Math.min(1, play.gain * 2) * DEG * (back ? 1 : FEEL.empty);
+    const top = lerp(Math.min(FEEL.calmTop, K.top), K.top, full) * DEG;
+    p = backPlan(K, play, l0, far, top, lerp(0.6, FEEL.keep, full));
+    size = clamp(p.A.far / (K.far * DEG), 0, 1);
   }
-  const size = p.round ? 1 : clamp(p.A.far / (K.far * DEG), 0, 1);
-  return Object.assign(p, { way, l0, up, dip: K.dip * DEG * size, wide: p.round ? FEEL.wide : play.stance === "center" ? FEEL.wide * 0.6 * size : 0 });
+  const wide = round ? lerp(FEEL.wide, 0.12, up) : under && full > 0 ? FEEL.wide * 0.75 * size : 0;
+  return Object.assign(p, { way, l0, up, dip: K.dip * DEG * size, wide, look: lerp(FEEL.calmLook, FEEL.look, full) });
 }
 
 // ------------------------------------------------------------ hurry
@@ -217,13 +250,13 @@ export function hurryTime(why, left, speed) {
 // ------------------------------------------------------------ model
 
 export function createModel() {
-  let P = null, was = 0, hid = 0;
+  let P = null, was = 0, hand = 0, soft = 0;
   return {
     begin(play) {
       P = planTurn(play);
       if (!P) return false;
       was = play.look || 0;
-      hid = 0;
+      hand = soft = 0;
       return true;
     },
     step(i, out) {
@@ -236,22 +269,32 @@ export function createModel() {
       const x = P.l0 + A.far * ga + (P.round ? 1 : -1) * B.far * gb;
       const on = ga * (1 - gb);
 
-      // What the player does with the look since the snap.
+      // What has moved the look since the snap.
       const moved = i.look - was;
       was = i.look;
-      const auto = !i.byHand && P.up > 0.5;
-      hid += moved * (1 - (auto ? FEEL.auto : FEEL.look));
-      const drawn = way * x + (i.look - way * P.l0) - on * hid;
+      if (!i.byHand && P.up > 0.5) soft += moved; else hand += moved;
+      // The game's own turn toward the reads on an upright screen waits
+      // and is taken up on the way: over the whole of a full turn, and
+      // otherwise mostly over the leg it shortens.
+      let taken;
+      if (P.round) taken = (A.far * ga + B.far * gb) / (A.far + B.far);
+      else {
+        const early = 0.8 - 0.6 * smooth(0.5 + (way * soft) / (20 * DEG));
+        taken = early * ga + (1 - early) * gb;
+      }
+      const held = on * (1 - P.look);
+      const drawn = way * x + hand * (1 - held) + soft * taken;
 
       out.on = on;
-      out.look = FEEL.look;
+      out.look = P.look;
       out.home = P.round && x < FEEL.commit * DEG ? 0 : way * P.home;
-      out.yaw = drawn - (1 - on * (1 - FEEL.look)) * i.look;
+      out.yaw = drawn - (1 - held) * i.look;
       // Eyes drop to the mesh and are level again before the receivers show.
       const low = P.round ? smooth(ga * 1.1) * (1 - smooth(gb * 1.8)) : smooth(ga) * (1 - smooth(gb * 1.6));
       out.pitch = -P.dip * low;
-      // The game narrows its lens after an under-center snap; hold some of it.
-      if (P.wide) out.fov = P.wide * smooth(ua) * (1 - smooth(ub));
+      // The game narrows its lens over the second after an under-center
+      // snap; hold some of that width back while he is turned.
+      if (P.wide) out.fov = P.wide * smooth((t - 0.25) / 0.6) * (1 - smooth(ub));
     },
     hurry: hurryTime,
   };
