@@ -51,35 +51,28 @@ const OK = {
   throw: "Pass thrown",
   bullet: "Bullet thrown",
   lob: "Lob thrown",
-  moved: "Good. Now throw",
+  moved: "Nice move",
   move: "Moved and thrown",
   run: "You're on the run",
   grade: "Got it",
 };
 
 function liveCopy(v, o, c) {
-  // The words carry the verb, so the gesture is only a picture beside them.
-  const throwCue = (text, bare = "Throw") => (c.kb ? { tone: "go", input: c.press, title: bare } : { tone: "go", icon: c.press.gesture, title: text });
-  const target = "a receiver";
+  // A reminder of the control, worded as a legend: the moment is the player's.
+  const remind = (input, title, point) => ({ tone: "calm", input, title, ...(point ? { point } : {}) });
   switch (v.cue) {
-    case "wait":
-      return v.id === "move" ? { tone: "wait", icon: "clock", title: "Get set…" } : { tone: "wait", icon: "eye", title: "Watch your receivers" };
     case "throw":
-      // The guide knows the drop's rhythm and nothing of who is open, so the
-      // moment is left to the player.
-      return v.id === "move" ? throwCue(`Now ${c.verb.toLowerCase()} ${target}`, "Now throw") : throwCue(`${c.verb} an open receiver`, "Throw when open");
-    case "now":
-      return throwCue("Throw now", "Throw now");
+      return remind(c.press, c.kb ? "to throw" : c.touch ? "a tag to throw" : "a receiver to throw");
     case "quick":
-      return throwCue(`${c.verb} fast, or hand off`, "Fast, or hand off");
+      // (On an RPO the handoff comes by itself, so this one is urgent.)
+      return c.kb ? { tone: "go", input: c.press, title: "Fast, or hand off" } : { tone: "go", icon: c.press.gesture, title: `${c.verb} fast, or hand off` };
     case "either":
-      return { tone: "go", pair: [{ input: c.press, text: "Bullet" }, { input: c.hold, text: "Lob" }] };
+      return { tone: "calm", pair: [{ input: c.press, text: "Bullet" }, { input: c.hold, text: "Lob" }] };
     case "release":
       return { tone: "go", icon: "arc", title: "Let go to lob" };
     case "move":
-      if (c.touch && !c.stick) return { tone: "go", icon: "tap", title: "Tap Scramble", point: "scramble" };
-      if (c.stick) return { tone: "go", icon: "stick", title: "Drag the stick", point: "stick" };
-      return { tone: "go", input: c.move, title: "One quick step" };
+      if (c.stick) return remind(gesture("stick", "Drag"), "to dodge pressure", "stick");
+      return remind(c.move, "to dodge pressure", c.touch ? "scramble" : null);
     case "choose":
       return { tone: "go", icon: "move", title: o.canClimb ? "Pick Step up" : "Pick a direction", point: o.canClimb ? "climb" : null };
     case "keep":
@@ -112,7 +105,7 @@ function cardCopy(v, o, c) {
       return {
         icon: "target",
         title: v.retry ? "Try a pass this time" : "Pick an open receiver",
-        text: quick ? "This is a quick play. Throw as soon as one is open." : "Get set, then throw when a receiver comes open.",
+        text: quick ? "This is a quick play. Throw as soon as one is open." : "Let the routes develop. Throw when a receiver comes open.",
         rows: [{ input: c.press, text: c.kb ? "Throw to that number" : c.touch ? "A receiver's tag to throw" : `${cap(c.who)} to throw` }],
         act,
       };
@@ -129,7 +122,7 @@ function cardCopy(v, o, c) {
       };
     case "move": {
       const act = snapAct(o, c, v.pre);
-      const text = c.touch && !c.stick ? "Pick Step up, then throw" : c.stick ? "Drag it briefly, then throw" : "One quick step, then throw";
+      const text = c.touch && !c.stick ? "If defenders close in, pick a direction" : c.stick ? "If defenders close in, drag briefly" : "If defenders close in, take a quick step";
       return { icon: "move", title: "Move to dodge pressure", rows: [{ input: c.move, text }], act };
     }
     case "snap": {

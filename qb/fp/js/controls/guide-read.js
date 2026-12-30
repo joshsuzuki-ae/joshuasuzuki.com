@@ -1,5 +1,5 @@
 // What the guide sees of the game, as plain values. It only reads.
-import { canManualMove, pocketMoves } from "../pocket.js";
+import { pocketMoves } from "../pocket.js";
 import { explainGrade } from "./guide-grade.js";
 
 const GOAL = 100;
@@ -13,7 +13,6 @@ export function playOf(s) {
     setTime: Number.isFinite(d.setTime) ? d.setTime : 1,
     boot: !!d.boot,
     drift: s.dropKey === "screenDrift",
-    fake: !!d.fake,
     canMove: !!(s.setup && s.setup.scramble),
   };
 }
@@ -48,7 +47,7 @@ export function createReader(ctx) {
     pressed() {
       skippedAt = clockNow();
     },
-    read({ w = 16, h = 9, stick = false, wide = false, labels = null } = {}) {
+    read({ w = 16, h = 9, wide = false, labels = null } = {}) {
       const s = app.state;
       const g = app.game;
       o.held = !!(ctx.held && ctx.held());
@@ -95,7 +94,6 @@ export function createReader(ctx) {
       o.source = app.lookSource;
       o.cam = view && view.mode === "sky" ? "sky" : "helmet";
       o.upright = !!app.touch && h > 0 && (0.95 - w / h) / 0.4 > 0.5;
-      o.stick = stick;
       o.cramped = h <= 520 || (w < h && h < 800);
       o.yaw = app.look ? app.look.yaw : 0;
       o.easing = !!app.ease;
@@ -123,14 +121,12 @@ export function createReader(ctx) {
       o.canPass = s.phase === "live" && (ctx.canPass ? !!ctx.canPass(s) : o.holding && !s.noPass && !s.qbRunner);
       o.thrown = pre ? null : thrownOf(s);
       o.moved = pre || play.kind !== "pass" ? null : movedOf(s, app);
-      o.canMove = o.lobReady = false;
+      o.lobReady = false;
       o.canClimb = false;
       if (s.phase === "live") {
         const hold = ctx.holding ? ctx.holding() : null;
         o.lobReady = !!(hold && hold.lob);
-        const can = pocketMoves(s);
-        o.canClimb = can.climb;
-        o.canMove = app.touch && !stick ? can.climb || can.escape : canManualMove(s);
+        o.canClimb = pocketMoves(s).climb;
       }
       o.result = s.result ? s.result.kind : null;
       o.breakdown = !!app.breakdownOpen;

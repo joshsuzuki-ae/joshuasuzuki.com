@@ -5,6 +5,11 @@
 // A play is live for two or three seconds, too short to read in. So each
 // live lesson is explained before the snap, on the same card that asks for
 // the snap, and in play it shrinks to a few words held in one place.
+//
+// Those few words say how to throw and never when. The moment a throw is on
+// time lasts well under a second on most snaps, less than a newcomer needs
+// to read a cue and find a receiver, so any timed cue would lead some of
+// them into a bad throw. The line is there from the snap and doesn't change.
 
 export const GUIDE_STORE = "qb-fp:guide:v1";
 export const LESSONS = Object.freeze(["call", "look", "snap", "throw", "grade", "lob", "move"]);
@@ -20,16 +25,8 @@ export const TUNING = Object.freeze({
   confirm: 0.85, // seconds a confirmation holds before the next prompt
   confirmLive: 1.3,
   gradeSeen: 1.2, // seconds on the grade card before moving on counts
-  // Seconds from when he is set to the "throw" cue. Chosen over every shipped
-  // first snap so that a throw half a second after the cue is usually on time.
-  cue: 0.15,
-  cueEarly: -0.1, // after a fake or on a boot, where the throw comes sooner
-  cueQuick: -0.15, // on drops shorter than cueFrom
-  cueFrom: 0.8,
-  hurry: 1.4, // seconds after he is set that "throw now" comes: past the best throw on 97% of shipped first snaps
   moveFrom: 0.9, // shortest drop the move lesson prefers
-  moveLead: 0.25, // seconds before he is set that the step is cued
-  moveFor: 0.9, // seconds after he is set that the step is asked for
+  moveFor: 0.9, // seconds after he is set that the move reminder gives way to the throw's
   nudge: 3.5,
   farewell: 3.2,
   sideways: 4,
@@ -47,6 +44,15 @@ export function guideGate({ params, bench = false, nav = null } = {}) {
   return { on: !off, fresh: false };
 }
 
+// Whether this browser has played first person before the guide existed:
+// a day's result, a day left part way, or the mark the old first-snap hint
+// left, which is all that Situations leave behind. Settings alone don't count.
+export function playedBefore(prefs) {
+  if (!prefs || typeof prefs !== "object") return false;
+  const some = (v) => !!v && typeof v === "object" && Object.keys(v).length > 0;
+  return some(prefs.daily) || some(prefs.dailyResume) || prefs.keysShown === true || prefs.thumbsShown === true || prefs.sidewaysShown === true;
+}
+
 export function blankProgress() {
   return { status: "new", learned: [], tries: {}, snaps: 0, sideways: false };
 }
@@ -61,6 +67,7 @@ export function loadProgress(storage) {
     if (raw.tries && typeof raw.tries === "object") for (const l of LESSONS) if (Number.isFinite(raw.tries[l]) && raw.tries[l] > 0) p.tries[l] = Math.min(9, Math.floor(raw.tries[l]));
     if (Number.isFinite(raw.snaps) && raw.snaps > 0) p.snaps = Math.min(99, Math.floor(raw.snaps));
     p.sideways = raw.sideways === true;
+    if (raw.returning === true) p.returning = true;
   } catch {
     /* unreadable: start fresh */
   }
@@ -75,23 +82,21 @@ export function saveProgress(storage, p) {
   }
 }
 
-// When the live "throw" cue comes, in seconds after the snap. From the
-// drop's own rhythm alone, never from the answer key.
-export function cueAt(play) {
-  if (!play || play.kind !== "pass") return 0;
-  const off = play.setTime < TUNING.cueFrom ? TUNING.cueQuick : play.fake || play.boot ? TUNING.cueEarly : TUNING.cue;
-  return Math.max(0, play.setTime + off);
-}
-
 const isPre = (o) => !!o && (o.phase === "huddle" || o.phase === "line");
 // The film camera already shows the whole field.
 const lookable = (o) => o.cam !== "sky";
 
-export function createSteps({ progress = blankProgress(), enabled = true, save = () => {} } = {}) {
+// `returning`: he played before there was a guide. It waits to be started
+// from Controls. A guide he has begun or asked for carries on regardless.
+export function createSteps({ progress = blankProgress(), enabled = true, returning = false, save = () => {} } = {}) {
   let p = progress;
   let on = enabled;
   let status = p.status === "done" || p.status === "skipped" ? p.status : "new";
-  let running = on && status === "new";
+  if (on && p.status === "new" && returning && !p.returning) {
+    p.returning = true;
+    save(p);
+  }
+  let running = on && status === "new" && !(p.status === "new" && p.returning);
   let cur = null; // this snap
   let waitFor = null; // a snap to sit out
   let flash = null; // { id, what, left, live }
@@ -359,16 +364,9 @@ export function createSteps({ progress = blankProgress(), enabled = true, save =
     const play = o.play;
     if (o.choosing) return l === "move" && !cur.moved ? cue("choose") : null;
     if (!o.canPass) return null;
-    if (l === "move") {
-      if (cur.moved) return cue("throw");
-      if (o.t > play.setTime + TUNING.moveFor) return cue("now");
-      return cue(o.t < play.setTime - TUNING.moveLead || !o.canMove ? "wait" : "move");
-    }
+    if (l === "move") return cue(cur.moved || o.t > play.setTime + TUNING.moveFor ? "throw" : "move");
     if (o.lobReady) return cue("release");
     if (play.kind === "rpo") return cue("quick");
-    // (Too short a wait to read on a quick throw.)
-    if (o.t < cueAt(play)) return play.setTime < TUNING.cueFrom ? null : cue("wait");
-    if (o.t > play.setTime + TUNING.hurry) return cue("now");
     return cue(l === "lob" ? "either" : "throw");
   }
 

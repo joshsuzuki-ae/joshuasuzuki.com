@@ -498,7 +498,7 @@ body.fp .fp-stage .fp-guide:not([data-mode="card"]) {
 
 .fp-guide[data-tone="ok"] { --g-tone: var(--g-good); --g-tone-soft: var(--g-good-soft); }
 .fp-guide[data-tone="info"] { --g-tone: var(--g-info); --g-tone-soft: var(--g-info-soft); }
-.fp-guide[data-tone="wait"] { --g-tone: var(--g-muted); --g-tone-soft: var(--g-fill-2); }
+.fp-guide[data-tone="calm"] { --g-tone: var(--g-muted); --g-tone-soft: var(--g-fill-2); }
 
 .fp-guide:not([data-mode="card"]) .fpg-inner {
   padding: 8px 16px 8px 8px;
@@ -537,10 +537,6 @@ body.fp .fp-stage .fp-guide:not([data-mode="card"]) {
   color: var(--g-muted);
 }
 
-.fp-guide[data-tone="wait"] .fpg-cue strong {
-  color: var(--g-muted);
-}
-
 .fp-guide.fpg-live:not([data-mode="card"]) .fpg-inner {
   padding: 10px 20px 10px 12px;
 }
@@ -549,11 +545,15 @@ body.fp .fp-stage .fp-guide:not([data-mode="card"]) {
   font-size: var(--ds-text-xl, 26px);
 }
 
-.fp-guide.fpg-live .fpg-gesture {
+.fp-guide.fpg-live :is(.fpg-gesture, .fpg-btnref) {
   height: 30px;
   font-size: 17px;
-  background: var(--g-accent);
-  color: var(--g-accent-ink);
+}
+
+/* A reminder of a control: quieter than a prompt to act. */
+.fp-guide.fpg-live[data-tone="calm"] .fpg-cue strong {
+  font-size: 22px;
+  letter-spacing: 0.04em;
 }
 
 .fp-guide[data-tone="go"] .fpg-cue .fpg-badge {
@@ -662,6 +662,7 @@ body.fp .fp-stage .fp-guide-ring {
   .fp-guide .fpg-score { font-size: 38px; }
   .fp-guide .fpg-track, .fp-guide .fpg-track i.on { height: 12px; }
   .fp-guide.fpg-live .fpg-cue strong { font-size: 22px; }
+  .fp-guide.fpg-live[data-tone="calm"] .fpg-cue strong { font-size: 19px; }
   .fp-guide.fpg-live:not([data-mode="card"]) .fpg-inner { padding: 8px 14px 8px 10px; }
   .fp-guide .fpg-pair + .fpg-pair { margin-left: 2px; padding-left: 12px; }
 }
@@ -683,6 +684,7 @@ body.fp .fp-stage .fp-guide-ring {
   .fp-guide .fpg-text { font-size: 14px; line-height: 1.25; }
   .fp-guide .fpg-score { font-size: 32px; }
   .fp-guide.fpg-live .fpg-cue strong { font-size: 20px; }
+  .fp-guide.fpg-live[data-tone="calm"] .fpg-cue strong { font-size: 18px; }
   .fp-guide.fpg-live:not([data-mode="card"]) .fpg-inner { padding: 6px 14px 6px 8px; }
 }
 
@@ -708,5 +710,41 @@ body.fp .fp-stage .fp-guide-ring {
   body.fp .fp-stage .fp-guide .fpg-inner:is(.in, .swap) {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* "Start tutorial" beside Done on the controls sheet. */
+.tv-sheet header > .fp-guide-replay {
+  min-height: 48px;
+  margin: 0 8px 0 auto;
+  padding: 0 14px;
+  background: #e1e4e8;
+  color: var(--dark, #0c1016);
+  text-align: center;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.tv-sheet header > .fp-guide-replay:hover {
+  background: var(--line, #d3d7dc);
+}
+
+@media (min-width: 761px) and (max-height: 820px) {
+  .tv-sheet:has(.tv-controls ~ .tv-controls) header > .fp-guide-replay {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 480px) {
+  .tv-sheet header:has(> .fp-guide-replay) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .tv-sheet header > .fp-guide-replay {
+    order: 1;
+    flex: 1 0 100%;
+    min-height: 44px;
+    margin: 0 0 4px;
   }
 }

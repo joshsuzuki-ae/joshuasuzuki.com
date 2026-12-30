@@ -1,6 +1,6 @@
 // The first-time guide: a few lessons over the first snaps, each taught by
 // doing. It watches play and never touches it.
-import { createSteps, guideGate, loadProgress, saveProgress, blankProgress, LESSONS } from "./guide-steps.js";
+import { createSteps, guideGate, loadProgress, saveProgress, playedBefore, blankProgress, LESSONS } from "./guide-steps.js";
 import { createReader } from "./guide-read.js";
 import { copyFor, copyKey } from "./guide-copy.js";
 import { createGuideView } from "./guide-view.js";
@@ -23,7 +23,9 @@ export function createGuide(ctx) {
   const win = typeof window !== "undefined" ? window : null;
   const gate = guideGate({ params: ctx.params, bench: ctx.bench, nav: win && win.navigator });
   const storage = win ? storageOf() : null;
-  const steps = createSteps({ progress: gate.fresh ? blankProgress() : loadProgress(storage), enabled: gate.on, save: (p) => saveProgress(storage, p) });
+  const progress = gate.fresh ? blankProgress() : loadProgress(storage);
+  if (!gate.fresh && ctx.prefs && ctx.prefs.sidewaysShown === true) progress.sideways = true;
+  const steps = createSteps({ progress, enabled: gate.on, returning: !gate.fresh && playedBefore(ctx.prefs), save: (p) => saveProgress(storage, p) });
   const reader = createReader(ctx);
   let ui = null;
   let drawn = "";

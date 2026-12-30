@@ -18,7 +18,7 @@ const memory = (init = {}) => {
   return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => (data[k] = String(v)) };
 };
 const params = (q) => new URLSearchParams(q);
-const PASS = { kind: "pass", setTime: 1.3, boot: false, drift: false, fake: false, canMove: true };
+const PASS = { kind: "pass", setTime: 1.3, boot: false, drift: false, canMove: true };
 const GRADE = { id: "worse", value: -0.5, text: "-0.5", headline: "Below expected", tone: "minus", line: "Another receiver was the better choice.", basis: "Basis.", at: 0.4 };
 
 // A stand-in game that feeds the steps one snap at a time.
@@ -56,11 +56,11 @@ function rig(S, opts = {}) {
       return r.set({ yaw: 0.45 });
     },
     go(t = 0) {
-      r.set({ phase: "live", t: 0, canPass: o.play.kind === "pass" || o.play.kind === "rpo", canMove: false });
+      r.set({ phase: "live", t: 0, canPass: o.play.kind === "pass" || o.play.kind === "rpo" });
       return r.at(t);
     },
     at(t) {
-      return r.set({ t, canMove: t >= o.play.setTime * 0.6, canClimb: true });
+      return r.set({ t, canClimb: true });
     },
     throw(type = "bullet") {
       o = { ...o, thrown: type, holding: false, canPass: false };
@@ -119,6 +119,31 @@ test("progress is kept, and unreadable storage starts fresh", async () => {
   S.saveProgress(broken, S.blankProgress());
 });
 
+test("a returning player isn't started on the guide, and can start it", async () => {
+  const S = await ctl("guide-steps.js");
+  for (const p of [null, {}, { playbook: "x", sound: false, cam: "sky" }, { daily: {}, dailyResume: {} }]) assert.equal(S.playedBefore(p), false);
+  for (const p of [{ daily: { "2026-12-01": { done: true } } }, { dailyResume: { "2026-12-29": { index: 2 } } }, { keysShown: true }, { thumbsShown: true }]) assert.equal(S.playedBefore(p), true);
+
+  const r = rig(S, { returning: true });
+  assert.equal(r.snap(), null);
+  assert.equal(r.line(), null);
+  assert.equal(r.go(1), null);
+  assert.equal(r.g.status, "new", "Controls offers to start it");
+  assert.equal(r.g.owns, true, "and the old hint stays away");
+  const st = memory();
+  S.saveProgress(st, r.saved.at(-1));
+  assert.equal(S.createSteps({ progress: S.loadProgress(st) }).running, false, "remembered");
+  r.snap();
+  assert.equal(r.g.replay(r.o), true);
+  assert.equal(r.wait().id, "call");
+  assert.equal(S.createSteps({ progress: S.loadProgress((S.saveProgress(st, r.saved.at(-1)), st)), returning: true }).running, true, "a guide he started carries on");
+
+  const mid = rig(S, { returning: true, progress: { ...S.blankProgress(), status: "active", learned: ["call", "look", "snap", "throw"] } });
+  assert.equal(mid.snap().id, "lob", "a newcomer reloading mid-guide keeps it");
+  const off = rig(S, { returning: true, enabled: false });
+  assert.equal(off.saved.length, 0);
+});
+
 test("three snaps teach everything, each lesson confirmed by doing it", async () => {
   const S = await ctl("guide-steps.js");
   const r = rig(S);
@@ -134,10 +159,8 @@ test("three snaps teach everything, each lesson confirmed by doing it", async ()
   assert.deepEqual([v.id, v.mode], ["look", "ok"]);
   v = r.wait(1);
   assert.deepEqual([v.id, v.mode, v.pre, v.first], ["throw", "card", "line", true]);
-  assert.equal(r.go(0.3).cue, "wait");
-  assert.equal(r.at(1.5).cue, "throw");
-  assert.equal(r.at(2.4).cue, "throw");
-  assert.equal(r.at(2.8).cue, "now");
+  assert.equal(r.go(0).cue, "throw");
+  for (const t of [0.3, 1.5, 2.4, 2.8, 4]) assert.equal(r.at(t).cue, "throw", "the same line all play long");
   v = r.throw();
   assert.deepEqual([v.mode, v.what, v.live], ["ok", "throw", true]);
   v = r.end();
@@ -148,14 +171,15 @@ test("three snaps teach everything, each lesson confirmed by doing it", async ()
   v = r.wait(1);
   assert.deepEqual([v.id, v.pre], ["lob", "huddle"]);
   assert.equal(r.line().id, "lob");
-  assert.equal(r.go(1.5).cue, "either");
+  assert.equal(r.go(0.1).cue, "either");
+  assert.equal(r.at(3).cue, "either");
   assert.equal(r.set({ lobReady: true }).cue, "release");
   assert.equal(r.throw("lob").what, "lob");
   assert.equal(r.end(), null);
 
   assert.equal(r.snap().id, "move");
   r.line();
-  assert.equal(r.go(0.2).cue, "wait");
+  assert.equal(r.go(0.2).cue, "move");
   assert.equal(r.at(1.3).cue, "move");
   assert.equal(r.move().what, "moved");
   assert.equal(r.wait(0.8).cue, "throw");
@@ -332,7 +356,7 @@ test("words fit the device and stay short", async () => {
     { id: "look", mode: "ok", what: "look" },
     ...[undefined, "run", "option", "rpo"].map((special) => ({ id: "snap", mode: "card", pre: "line", special })),
     ...["throw", "lob", "move"].flatMap((id) => ["huddle", "walk", "line"].map((pre) => ({ id, mode: "card", pre }))),
-    ...["wait", "throw", "now", "quick", "either", "release", "move", "choose", "keep"].map((cue) => ({ id: "move", mode: "live", cue })),
+    ...["throw", "quick", "either", "release", "move", "choose", "keep"].map((cue) => ({ id: "move", mode: "live", cue })),
   ];
   const words = (c) => [c.title, c.text, c.aside, c.act && c.act.text, ...(c.rows || []).map((x) => x.text), ...(c.pair || []).map((x) => x.text)].filter(Boolean).join(" ");
   for (const o of devices) {
@@ -346,9 +370,18 @@ test("words fit the device and stay short", async () => {
       assert.ok(copyKey(v, o));
     }
   }
-  // The throw prompt leaves the moment to the player.
-  const th = { id: "throw", mode: "live", cue: "throw" };
-  for (const o of devices) assert.match(copyFor(th, o).title, /open/);
+  // In play the guide says how and leaves the moment to the player.
+  for (const o of devices) {
+    for (const id of ["throw", "lob", "move"]) {
+      for (const cue of ["throw", "either", "move"]) {
+        const c = copyFor({ id, mode: "live", cue }, o);
+        assert.equal(c.tone, "calm");
+        assert.ok(!/\b(now|wait|go|hurry|quick)\b/i.test(words(c)), words(c));
+      }
+    }
+    assert.ok(!/\bnow\b/i.test(copyFor({ id: "move", mode: "ok", what: "moved" }, o).title));
+    assert.match(copyFor({ id: "throw", mode: "live", cue: "throw" }, o).title, /throw/);
+  }
   assert.match(copyFor({ id: "lob", mode: "card", pre: "line" }, devices[2]).rows[1].text, /tag/);
   const mv = { id: "move", mode: "live", cue: "move" };
   assert.equal(copyFor(mv, devices[2]).point, "scramble");
