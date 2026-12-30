@@ -331,9 +331,8 @@ test("an early throw leaves cleanly from the offer", () => {
     const name = `${k} ${curve}`;
     const tap = play({ ...CALLS[k], curve, acts: [{ at: 0.65, type: "throw", id: "o_Z" }], until: 1.6 });
     assert.deepEqual(cuts(tap), ["throw"]);
-    // (Across the body from the left in a tenth of a second.)
     const t = worst(tap, (r) => r.tag === "throw");
-    assert.ok(t.hand < 0.19 && t.turn < 45, `${name} tap ${t.hand.toFixed(3)} ${t.turn.toFixed(0)}`);
+    assert.ok(t.hand < 0.16 && t.turn < 40, `${name} tap ${t.hand.toFixed(3)} ${t.turn.toFixed(0)}`);
     const lag = M.Mo.releaseLag(tap.s.ball), t0 = tap.s.ball.releaseT;
     const out = tap.rows.filter((r) => r.state === "air" && r.t - t0 >= lag && r.t - t0 < lag + 0.3);
     assert.ok(out.length > 10);
@@ -362,10 +361,11 @@ test("a scramble or a tuck takes the ball back in cleanly", () => {
     const P = play({ curve, acts: [{ at: 0.5, type: "move", x: 1, y: 0 }], until: 1.8 });
     assert.deepEqual(cuts(P), ["move"]);
     assert.ok(at(P, 1.2).at[1] < 0.6, "back in");
+    // (The plain scramble reaches about 0.0104 here.)
     clean(P, `scramble ${curve}`, "desk", 0.015);
     const R = play({ ...CALLS.quick, curve, acts: [{ at: 0.85, type: "run" }], until: 1.8 });
     assert.equal(R.rows.at(-1).tag, "run");
-    clean(R, `tuck ${curve}`, "desk", 0.015);
+    clean(R, `tuck ${curve}`);
   }
 });
 
