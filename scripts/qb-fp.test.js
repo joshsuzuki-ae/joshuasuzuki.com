@@ -1571,7 +1571,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
-  assert.match(mainSrc, /text: PLAYBOOKS\[id\]\.displayName, selected: id === flow\.currentBook\(\)/, "Menu names the playbook by its displayName");
+  const menuSrc = (f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", f), "utf8");
+  assert.match(menuSrc("model.js"), /name: b\.displayName/, "Menu names the playbook by its displayName");
   assert.match(mainSrc, /say: "New playbook: this starts a new five\.", act: "Start"/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
   assert.match(mainSrc, /Slide Ram ▶/, "Adjust drawer exposes named Slide Ram action");
@@ -1581,7 +1582,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
   assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
-  assert.match(mainSrc, /small\("Controls", \(\) => showHelp\(\)\)/, "Menu exposes Controls (? hotkey)");
+  assert.match(menuSrc("home.js"), /"controls",[^)]*"Controls"/, "Menu exposes Controls (? hotkey)");
+  assert.match(menuSrc("pause.js"), /"controls",[^)]*"Controls"/, "and so does the pause menu");
 });
 
 test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
@@ -2012,7 +2014,8 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /if \(g && isSituation\(\)\) \{[\s\S]*?\n  \}\n[\s\S]*passerRating\(g\.stats\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
-  assert.match(mainSrc, /showSituationPicker\(\)/, "Menu includes Situations picker trigger");
+  assert.match(mainSrc, /picker: \(\) => showSituationPicker\(\)/, "Menu includes Situations picker trigger");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "home.js"), "utf8"), /ctx\.open\("situations"\)/, "on the start menu");
 });
 
 test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sideline kick camera, clean audio, 720p summary & panel layout, and Menu displayName", async () => {
@@ -2049,7 +2052,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(resultSrc("result-model.js"), /delay: "Delay of game"/, "Lower-third capitalizes Delay penalty");
   assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
   assert.match(mainSrc, /showLoading\("Setting the field…"\)/, "Cold ?situation= deep link shows immediate loading spinner");
-  assert.match(mainSrc, /class: "sit-summary-body"/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "menus", "parts.js"), "utf8"), /scroller\("qm-final-scroll", body\)[\s\S]*h\("footer", \{ class: "qm-final-foot" \}/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
   assert.match(css, /\.fp \.modal\.sit-summary \{\s*display: flex;[\s\S]*overflow: hidden;/, "Summary modal uses flex column layout");
   assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
   assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");
@@ -4085,7 +4088,7 @@ test("Situations opened during a game goes back to the game, and otherwise to th
   const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const picker = src.slice(src.indexOf("function showSituationPicker()"), src.indexOf("function showSituationSummary()"));
   assert.match(picker, /const back = \(\) => \(app\.game && !app\.game\.over \? closeOverlay\(\) : showMenu\(\)\);/);
-  assert.match(picker, /openOverlay\(list\.el, list\.go, back, list\.keys\);/, "Escape does what Back does");
+  assert.match(picker, /menus\.situations\(back\);/, "Escape does what Back does");
 });
 
 test("the broadcast graphics stand on their own: every class drawn has its rules, the fonts are there, and QB1 can use both files as they are", async () => {
@@ -4096,6 +4099,9 @@ test("the broadcast graphics stand on their own: every class drawn has its rules
   const drawn = new Set((js + page).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...css.matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
   drawn.delete("tv-loading"); // (Only a mark, for main.js to know it by.)
+  // (Only QB1's menu draws these now.)
+  drawn.add("tv-credits");
+  drawn.add("tv-extra");
   assert.deepEqual([...drawn].filter((c) => !styled.has(c)), []);
   assert.deepEqual([...styled].filter((c) => !drawn.has(c)), []);
   const fonts = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(dir, m[1]));

@@ -13,7 +13,7 @@ import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X, FIELD_WIDTH, downLabel } from "../../js/sim/field.js";
 import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
+import { PLAYBOOKS } from "../../js/sim/playbooks.js";
 import { resolveTheme, situationRoad } from "../../js/render/teams.js";
 import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
@@ -25,7 +25,7 @@ import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
 import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, spotText } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
-import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationSummaryModal } from "../../js/ui/situations-ui.js";
+import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools } from "../../js/ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
@@ -53,10 +53,9 @@ import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
-import { legacyBindings } from "./controls/bindings.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
-import * as tv from "./broadcast.js";
+import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 import { createLayout } from "./hud/kit.js";
 
@@ -1428,8 +1427,10 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
     if (onRetry) onRetry();
     else showLoading(text, true);
   };
-  const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
-  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
+  // (A Situation with no snap under it was given up for the Daily being built.)
+  const toMenu = () => (!app.state && app.game && app.game.mode === "situation" ? quitGame() : showMenu());
+  const leave = onClose || (() => (app.state ? closeOverlay() : toMenu()));
+  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: toMenu, onClose: leave });
   const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }) : null;
   openOverlay(tv.page(sheet), out ? out.go : retry, leave, null, "slow");
   onLeaveSlow = onLeave;
@@ -1509,6 +1510,7 @@ function nextSnap() {
 function buildDots() {
   const g = app.game;
   if (!g) return;
+  if (app.lastEntry && app.state && g.snaps.includes(app.lastEntry)) tv.tellSnap(app.lastEntry, app.state);
   if (!app.runFilm && g.mode === "daily") {
     // The name the play was called by, for the end screen.
     const last = g.snaps[g.snaps.length - 1];
@@ -3440,34 +3442,12 @@ function closeOverlay() {
   if (app.state) app.paused = false;
 }
 
-// Settings or controls, over the page they were asked for on, or over the game.
-function openSheet(title, body, closed = null) {
-  let under = overlay.hidden ? null : overlay.querySelector(".tv");
-  const alone = !under;
-  if (alone) openOverlay((under = tv.page()));
-  const from = document.activeElement;
-  const covered = [...under.children];
-  closeSheet = () => {
-    closeSheet = null;
-    if (alone) return app.game ? closeOverlay() : showMenu();
-    el.remove();
-    for (const x of covered) x.inert = false;
-    if (closed) closed();
-    if (from && from.isConnected) from.focus({ preventScroll: true });
-  };
-  const el = tv.sheet(title, closeSheet, ...body);
-  for (const x of covered) x.inert = true;
-  under.append(el);
-  syncMore();
-  el.focus({ preventScroll: true });
-}
 // (What it covers can't be pressed, so a press beside it lands on the page itself.)
 overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv") && closeSheet());
 
 function showHelp() {
   if (!overlay.hidden && (overlayName === "loading" || overlayName === "slow")) return;
-  const list = legacyBindings(app.touch ? "touch" : "desktop", ctl);
-  openSheet("Controls", [...(app.touch ? [tv.controlList(null, list)] : list.map(([title, rows]) => tv.controlList(title, rows))), replayGuideButton()].filter(Boolean));
+  menus.help();
 }
 
 const THUMB_CONTROLS = [
@@ -3569,10 +3549,9 @@ function openOverlay(node, go = null, esc = null, keys = null, name = null) {
   aimPreview();
 }
 
-// A page says in broadcast.css how far the middle of the picture belongs from
-// the middle of the screen (--aim-x, --aim-y, as shares of it), so what it lays
-// over the stadium covers grass and stands and not the line of scrimmage. The
-// camera behind the first screen turns that much.
+// How far the middle of the picture belongs from the middle of the screen
+// (--aim-x, --aim-y, as shares of it), so the formation stands in the window
+// the menu leaves open. Any --aim-y at all picks the menu's own camera.
 const previewAim = { x: 0, y: 0 };
 let gameViewDrawn = false;
 function aimPreview() {
@@ -3585,16 +3564,7 @@ window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
   const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
-  const list = tv.situationList({
-    play: async (sit) => {
-      if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
-      startSituationGame(sit);
-    },
-    back,
-    preview: previewSituation,
-  });
-  openOverlay(list.el, list.go, back, list.keys);
-  list.shown();
+  menus.situations(back);
 }
 
 function showSituationSummary() {
@@ -3608,6 +3578,8 @@ function showSituationSummary() {
   stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
   sitHush();
+  menus.ends(g);
+  syncAudio();
   if (audio.enabled) {
     sitWhistle("whistle");
     const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
@@ -3615,28 +3587,7 @@ function showSituationSummary() {
     if (achieved) audio.react("td", { offenseHome: sitOffenseHome() });
     else audio.react("sack", { offenseHome: true });
   }
-  const again = () => startSituationGame(g.situation);
-  const modal = situationSummaryModal(g, {
-    onReplay: again,
-    onPickAnother: () => showSituationPicker(),
-    onDaily: () => newGame(),
-    onMenu: () => showMenu(),
-  });
-  // Keep verdict + headline pinned above and all 4 CTA buttons pinned below
-  // inside a single scrollable body so long comebacks never clip buttons at 720p.
-  const cta = modal.querySelector(".cta");
-  const head = modal.querySelector("h1");
-  if (cta && head) {
-    const body = h("div", { class: "sit-summary-body" });
-    let node = head.nextSibling;
-    while (node && node !== cta) {
-      const next = node.nextSibling;
-      body.append(node);
-      node = next;
-    }
-    modal.insertBefore(body, cta);
-  }
-  openOverlay(modal, again, () => showMenu());
+  menus.situationFinal(g);
 }
 
 function setSound(on) {
@@ -3665,6 +3616,7 @@ const settings = () => [
     options: [["off", "Off in helmet"], ["on", "On"]],
     set(v) {
       linesOverride = null;
+      skyLines = null;
       prefs.lines = v === "on";
       savePrefs();
       syncLinesButton();
@@ -3682,7 +3634,6 @@ const settings = () => [
     },
   },
   { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
-  ...controls.legacySettings(),
 ];
 
 function resumeDaily() {
@@ -3716,51 +3667,125 @@ function menuLead() {
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
   previewSituation(null);
-  const inGame = !!app.game && !app.game.over;
-  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
-  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
-  const startOver = extra("Start over", () => newGame({ fresh: true }));
-  const sound = small("", () => {
-    setSound(!audio.enabled);
-    sync();
-  });
-  const book = h(
-    "select",
-    {
-      onchange: () => {
-        prefs.playbook = book.value;
-        savePrefs();
-        if (dailyWarmed) flow.buildDaily(dateKey);
-        sync();
-        if (!app.state) showPreview();
-      },
-    },
-    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
-  );
-  const third = tv.lowerThird({
-    tag: showTag(),
-    lead: tv.leadButton(menuLead()),
-    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
-    strip: [
-      h("label", {}, h("span", { text: "Playbook" }), book),
-      startOver,
-      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
-      sound,
-      small("Settings", () => openSheet("Settings", [...fpSound.settingsRows(settings().map(tv.choice)), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
-      small("Controls", () => showHelp()),
-      h("a", { href: "../" }, "Main game"),
-    ],
-  });
-  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
-  function sync() {
-    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
-    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
-    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
-    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
-  }
-  sync();
-  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
+  menus.menu();
 }
+
+// A snap that is over counts before he leaves. True when its grade is still to come.
+// `asking`: he may yet stay, so the teach tape and a film still running are
+// left as they are. "film" when that film's snap is yet to be counted.
+function settleNow(asking = false) {
+  if (asking && app.runFilm && app.afterFilm && app.game.index < app.game.total - 1) return "film";
+  if (app.replay && !asking) flow.stopReplay();
+  if (app.runFilm) flow.skipFilm();
+  settlePostPlay(app.postPlay);
+  const s = app.state;
+  return !!s && s.phase === "dead" && awaitsGrade(s);
+}
+
+// Out of the game and back to the start menu. A Daily's finished snaps are kept.
+function quitGame() {
+  // (A game given up while the next one builds has no snap left to settle.)
+  if (!app.state) Object.assign(app, { replay: null, loopReplay: null, runFilm: null, afterFilm: null, postPlay: null });
+  settleNow();
+  if (app.game && app.game.mode === "daily") {
+    if (app.game.over) clearDailyResume(prefs, dateKey);
+    else buildDots();
+    savePrefs();
+  }
+  flow.stopWaiting();
+  flow.stopLoopReplay();
+  closeMenu();
+  closeDrawer();
+  cancelHoldThrow();
+  holdLook();
+  clearWasd(false);
+  sitHush();
+  clearBark();
+  clearSitBanner();
+  closeAll22Bar();
+  pendingResume = null;
+  firstFrameState = hudState = null;
+  Object.assign(app, { game: null, state: null, scenario: null, replay: null, loopReplay: null, runFilm: null, afterFilm: null, keying: null, flow: null, lastEntry: null, huddle: false, frames: [], deadAt: null, postPlay: null, gradeWait: null, keyWait: 0, sitSnap: null, sideline: null, throwPill: null, breakdownOpen: false, pocket: createPocket() });
+  ui.dirty = false;
+  for (const el of [panelScroll, actions, hudTl, hudTr, lowerThird]) clear(el);
+  for (const el of [panel, lowerThird, tapeCaption, radio, choiceEl, sitBoard]) if (el) el.hidden = true;
+  for (const el of Object.values(edges)) el.style.opacity = "0";
+  stage.classList.remove("is-situation", "sideline", "live-hud", "slow");
+  playCard.close();
+  playKey = "";
+  syncPlayCard();
+  placeMarks(null, null);
+  view.mode = camPref();
+  view.snapped = true;
+  audio.setSituation?.({ phase: "huddle", down: 1, lateClose: false, redZone: false });
+  previewSit = null;
+  if (pictureReady) showPreview();
+  showMenu();
+}
+
+const menus = tv.createMenus({
+  app,
+  prefs,
+  dateKey,
+  overlay,
+  open: (root, go, esc, keys) => openOverlay(root, go, esc, keys),
+  sheet: (close) => (closeSheet = close),
+  close() {
+    if (app.game && !app.state) {
+      closeOverlay();
+      return nextSnap();
+    }
+    closeOverlay();
+  },
+  menu: () => showMenu(),
+  blocked: () => !!lostLayer,
+  wake: () => audio.enabled && audio.unlock(),
+  aim: () => aimPreview(),
+  rebuild: () => !app.state && pictureReady && showPreview(),
+  settings,
+  previewGame: () => previewGame(),
+  themeFor,
+  situationTheme: (sit) => themeFor({ mode: "situation", situation: sit, weather: null, road: situationRoad(sit) }),
+  picture: () => picture,
+  book: () => flow.currentBook(),
+  setBook(id) {
+    prefs.playbook = id;
+    savePrefs();
+    if (dailyWarmed) flow.buildDaily(dateKey);
+    if (!app.state && pictureReady) showPreview();
+  },
+  daily: ({ fresh }) => (fresh ? newGame({ fresh: true }) : resumeDaily()),
+  async situation(sit) {
+    if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
+    startSituationGame(sit);
+  },
+  result: () => (isSituation() ? showSituationSummary() : showPostgame()),
+  quit: quitGame,
+  settle: settleNow,
+  count: () => settlePostPlay(app.postPlay),
+  clearPanels() {
+    closeDrawer();
+    closeMenu();
+    playCard.expand(false);
+    playCard.hold(false);
+    syncPlayCard();
+    refreshAll();
+  },
+  elapsed: () => sitLiveElapsed(app.state),
+  sound: () => audio.enabled,
+  setSound,
+  lead: menuLead,
+  keptText: (g) => keptText(g),
+  keys: KEY_CONTROLS,
+  thumbs: THUMB_CONTROLS,
+  credits: () => CREDITS.map((line) => line),
+  name: BRAND.wordmark,
+  about: BRAND.description,
+  preview: (sit) => previewSituation(sit),
+  picker: () => showSituationPicker(),
+  deepLink: params.get("situation"),
+  autoStart: params.has("autostart") || params.has("bench"),
+});
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
 // a minus play, a danger play, and a snap with nothing to grade (a called run).
@@ -3808,70 +3833,15 @@ function shareText(g) {
 // A replayed day copies the result that was kept.
 const keptText = (g) => g.kept.share || `${shareTitle(g)}\n${shareMarks(g.kept.marks || [])}\n${g.kept.grade == null ? "" : `Grade ${g.kept.grade.toFixed(1)} · `}${(g.kept.rating || 0).toFixed(1)} rating`;
 
-// The end of the day, dressed as a postgame show around showSummary's words.
+// The end of the day: showSummary keeps it, and the postgame screen shows it.
 function showPostgame() {
   showSummary();
   const g = app.game;
-  const el = overlay.firstElementChild;
-  if (!g || !el || !el.classList.contains("modal")) return;
-  const s = g.stats;
-  const grade = gameGrade(g);
-  const day = dayCeiling(g.snaps.map((x) => x.grade));
-  const head = el.querySelector("h1");
-  const paras = [...el.querySelectorAll(":scope > p:not(.marks)")];
-  const statLine = paras.pop();
-  statLine.remove();
-  const list = el.querySelector("ol");
-  const cta = el.querySelector(".cta");
-  el.querySelector(".marks").remove();
-  el.classList.add("fp-final");
-  el.dataset.tone = grade === null ? "even" : grade >= 70 ? "good" : grade >= 60 ? "even" : "bad";
-  if (app.theme) tv.wear(el, ourLook(app.theme));
-  if (grade !== null) clear(head).append(h("span", { class: "fp-final-num", text: grade.toFixed(1) }), h("span", { class: "fp-final-band", text: `${g.kept ? "Replay · " : ""}${bandOf(grade)}` }));
-  const meterEl = grade !== null && day.best !== null ? h("div", { class: "fp-final-meter", "aria-hidden": "true", vars: { "--got": `${clamp(grade, 0, 100)}%`, "--best": `${clamp(day.best, 0, 100)}%` } }, h("i"), h("b")) : null;
-  const tile = (label, value) => h("div", {}, h("dt", { text: label }), h("dd", { text: String(value) }));
-  const book = PLAYBOOKS[g.options.playbook];
-  const lead = h(
-    "section",
-    { class: "fp-final-lead" },
-    h("div", { class: "fp-final-tag" }, h("b", { text: "Final" }), h("span", { text: `Daily No. ${dailyNumber(g.options.dateKey || dateKey)}${book ? ` · ${book.displayName}` : ""}` })),
-    head,
-    meterEl,
-    ...paras,
-    h("dl", { class: "fp-final-stats" }, tile("Comp", `${s.comp}/${s.att}`), tile("Yards", Math.round(s.yds)), tile("TD", s.td), tile("INT", s.ints), tile("Rating", passerRating(s).toFixed(1)))
-  );
-  [...list.children].forEach((li, i) => {
-    const x = g.snaps[i];
-    const r = x.result;
-    const kind = r.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
-    const yds = r.kind === "incomplete" || r.kind === "int" || !Number.isFinite(r.yards) ? "" : ` ${yardsText(r.yards)}`;
-    li.className = `g-${mark(x.grade.play)}`;
-    clear(li).append(
-      h("b", { class: "fp-final-grade", text: figures(playText(x.grade.play)) }),
-      h("span", { class: "fp-final-play" }, h("strong", { text: x.called || x.concept }), h("small", { text: `vs ${x.coverage}` })),
-      h("span", { class: "fp-final-out" }, h("strong", { text: `${kind}${yds}` }), h("small", { text: x.grade.label || "" }))
-    );
-  });
-  const share = g.kept ? keptText(g) : shareText(g);
-  const copy = h("button", { class: "btn", type: "button", text: "Copy result" });
-  copy.addEventListener("click", () => {
-    if (!navigator.clipboard) return (copy.textContent = "Can't copy here");
-    navigator.clipboard.writeText(share).then(() => (copy.textContent = "Copied"), () => (copy.textContent = "Can't copy here"));
-  });
-  cta.firstElementChild.after(copy);
-  clear(el).append(lead, list, cta);
+  menus.dailyFinal(g, g.kept ? keptText(g) : shareText(g));
 }
 
 function showUnsupported() {
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: "First person needs WebGL 2" }),
-      h("p", { class: "lede", text: "The first-person view draws real 3D, and this browser didn't give it a WebGL 2 context. Current Safari, Chrome, Edge and Firefox all have it; check that hardware acceleration is on." }),
-      h("div", { class: "cta" }, h("a", { class: "btn primary", href: "../" }, "Play the main game"))
-    )
-  );
+  menus.unsupported();
 }
 
 // The browser took the 3D context away (a phone does after a spell in another
@@ -3890,17 +3860,7 @@ function pictureLost() {
 
 function showLost(again) {
   const inGame = !!app.state && !!app.game && !app.game.over;
-  const go = h("button", { class: "btn primary", type: "button", onclick: () => restorePicture(go) }, inGame ? "Resume" : "Try again");
-  const lede = again
-    ? "The browser still isn't giving the game its 3D graphics. Wait a moment and try again, or reload the page."
-    : `The browser interrupted the 3D graphics, which can happen after switching apps.${inGame ? " Your game is paused where you left it." : ""}`;
-  const modal = h(
-    "div",
-    { class: "modal", role: "alertdialog", "aria-modal": "true", "aria-label": "Graphics interrupted" },
-    h("h1", { text: "Graphics interrupted" }),
-    h("p", { class: "lede", text: lede }),
-    h("div", { class: "cta" }, go, again ? h("button", { class: "btn", type: "button", onclick: () => location.reload() }, "Reload") : null, h("a", { class: "btn", href: "../" }, "Play the main game"))
-  );
+  const { el: modal, go } = menus.lost({ again, inGame, restore: restorePicture, reload: () => location.reload() });
   if (!lostLayer) {
     lostLayer = h("div", { class: "overlay fp-lost" });
     overlay.after(lostLayer);
@@ -4077,8 +4037,9 @@ function previewSituation(sit) {
 function showPreview() {
   const sit = previewSit;
   const game = previewGame();
-  const at = sit ? sit.start : { down: 1, togo: 10, los: 35, ballX: CENTER_X };
-  const scenario = buildScenario(createRng(7), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { book: flow.currentBook() });
+  const spot = sit ? { seed: 7, at: sit.start, more: {} } : tv.backdropSpot({ dateKey, book: flow.currentBook(), game, centerX: CENTER_X });
+  const at = spot.at;
+  const scenario = buildScenario(createRng(spot.seed), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { ...spot.more, book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
   if (sit) {
@@ -4240,15 +4201,13 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     scoreboard.place(picture, clearOf, hudScale);
     return;
   }
-  const helmet = view.mode === "helmet";
+  const helmet = view.mode === "helmet" && !(preview && previewAim.y);
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
   if (preview) {
-    const half = Math.tan((cam.fov * Math.PI) / 360);
-    cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
-    cam.pitch += Math.atan(2 * previewAim.y * half);
+    if (previewAim.y) menus.backdrop(cam, s, previewAim, picture.size.w / picture.size.h);
   } else if (!helmet && !panel.hidden) {
     // The replay moves into the part of the picture the breakdown leaves open.
     const half = Math.tan((cam.fov * Math.PI) / 360);
@@ -4268,8 +4227,6 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     (s.phase === "presnap"
       ? cam.y < s.qb.y - 0.15
       : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
-  // (With the first screen's camera turned down he would see himself, and the pocket's clock around him.)
-  if (preview && previewAim.y) hidden.add(s.qb.id);
   if (hideQb) {
     hidden.add(s.qb.id);
     if (cam.y < s.qb.y - 0.25 && s.phase === "presnap") {
@@ -4406,7 +4363,7 @@ function placeMarks(s, players) {
 const heard = { paused: false, focus: 0 };
 function syncAudio() {
   const g = app.game;
-  const paused = (!overlay.hidden || !!lostLayer) && !!app.state && !!g && !g.over && !(g.sitGame && g.sitGame.over) && overlayName !== "loading";
+  const paused = (!overlay.hidden || !!lostLayer) && !!app.state && !!g && ((!g.over && !(g.sitGame && g.sitGame.over)) || (!lostLayer && menus.holds())) && overlayName !== "loading";
   if (paused !== heard.paused) {
     heard.paused = paused;
     audio.setPaused?.(paused);
@@ -4452,21 +4409,6 @@ const guide = createGuide({
   changed: () => controls.guideChanged(),
 });
 controls.attachGuide(guide);
-// Until the menus offer it themselves: the guide again, from the controls sheet.
-function replayGuideButton() {
-  if (controls.ownSettings || bench || guide.available === false) return null;
-  return h("button", {
-    class: "btn fp-guide-replay",
-    type: "button",
-    text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
-    onclick: () => {
-      guide.replay();
-      if (closeSheet) closeSheet();
-      menuLead().go();
-    },
-  });
-}
-
 // Once each, the first time he is at the line.
 function firstHints(s) {
   if (guide.owns) return;
