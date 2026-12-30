@@ -146,6 +146,21 @@ test("frames nobody asked about, and frames others own, pass through", () => {
   assert.equal(A.frame(f), f);
 });
 
+test("a fall already showing live carries on, also when drawn through a copy", () => {
+  const s = snap("sack").finish().state;
+  for (const shown of [s, { ...s, down: 2, togo: 17, los: s.los - 5 }]) {
+    const A = M.after.createAftermath({ contact: null });
+    A.tell({ state: s, keep: true });
+    A.frame({ state: shown, now: 5 }); A.frame({ state: shown, now: 5.5 });
+    assert.ok(Math.abs(A.tell({ state: s, id: 1, dt: DT, last: 9, onward: true }) - (M.after.LENGTH - 0.5)) < 1e-6);
+    const los = shown.los, f = { state: shown === s ? { ...s, result: null } : Object.assign(shown, { los: 1, result: null }), now: 5.6, replay: true, tape: { step: 9, holding: true } };
+    const g = A.frame(f);
+    assert.ok(g.deadFor > 0.5 && !g.contactReplay, "carries on");
+    assert.equal(g.state.result, s.result);
+    assert.equal(g.state.los, los);
+  }
+});
+
 test("the page leaves other views alone and survives a broken renderer", () => {
   const s = { phase: "dead", result: { kind: "sack" } };
   const side = { tell: (n) => (n ? 1.4 : 0) };

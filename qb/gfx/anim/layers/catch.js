@@ -3,6 +3,7 @@
 import { BALL } from "../grip.js";
 import { createReach, defend } from "../reach.js";
 import { stepFlight } from "./catch/flight.js";
+import { clearCrowd } from "./catch/apart.js";
 import { createCatcher, resetCatcher, start, stepCatcher, resume, poseTrunk, holdCatch } from "./catch/catcher.js";
 
 export default function create() {
@@ -10,6 +11,7 @@ export default function create() {
   return {
     frame(F, dt, cut) {
       f = stepFlight(F, dt, cut);
+      if (cut) clearCrowd(f);
       if (f.on) busy = 3; else if (busy > 0) busy -= dt;
     },
     intent(m, F, dt, cut) {
@@ -40,6 +42,7 @@ export default function create() {
       // First Person shrinks the ball back as it arrives.
       if (C.mode === "go") C.size = (BALL * F.ballK * 0.72) / m.frame.k;
       if (C.w > 0.01 || C.mode === "held") m.layer = "catch";
+      else if ((!m.layer || m.layer === "loco") && Math.abs(C.apart.x) + Math.abs(C.apart.y) > 0.03) m.layer = "contest";
     },
     base(m, F, dt) {
       const C = m.catcher;

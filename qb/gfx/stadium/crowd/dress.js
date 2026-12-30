@@ -423,7 +423,7 @@ function fill(K) {
     const delay = delay0 + R[at2 + 2] * 0.25 + eager * 0.3;
     // About half take a loss to heart.
     let glum = seed * 7.31; glum -= glum | 0;
-    T[o + 11] = u8(eager) + u8(delay) * 256 + (glum < 0.55 ? u8(0.05 + glum * 0.8) : 255) * 65536;
+    T[o + 11] = u8(eager) + u8(delay) * 256 + (glum < 0.6 ? u8(0.04 + glum * 0.7) : 255) * 65536;
     T[o + 13] = 0.97 + R[at2 + 3] * 0.09;
 
     // People never sit dead center, and turn a little toward the middle.

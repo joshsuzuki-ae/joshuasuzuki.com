@@ -1,6 +1,7 @@
 // The inside of the helmet and the rush felt at its edges. Both are drawn
 // once and only faded or moved afterward. The pure parts run under Node.
 import { svg } from "./kit.js";
+import { frameCanvas } from "./frame-bitmap.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const f = (v) => (Math.round(v * 10) / 10).toString();
@@ -41,7 +42,14 @@ export function frameShape(aspect) {
   return { W, H, u, hole, shell, bar };
 }
 
+// The frame is painted once into a canvas right after `el`, which stays the
+// element the game turns on and off; the canvas follows its `off` class
+// (hud-live-choice.css). `el` in the result is what shows the frame, for
+// whatever goes over it.
 export function createFrame(el) {
+  const frame = frameCanvas();
+  // With no canvas to paint on, the page's own shading and bars stay.
+  if (!frame) return { build() {}, el };
   let built = 0;
   function build() {
     const w = el.clientWidth || window.innerWidth;
@@ -49,40 +57,14 @@ export function createFrame(el) {
     const aspect = w / Math.max(1, h);
     if (Math.abs(aspect - built) < 0.02) return;
     built = aspect;
-    const s = frameShape(aspect);
-    const stop = (o, c, a) => svg("stop", { offset: o, "stop-color": c, "stop-opacity": a });
-    const blur = (id, r) => svg("filter", { id, x: "-20%", y: "-20%", width: "140%", height: "140%", "color-interpolation-filters": "sRGB" }, svg("feGaussianBlur", { stdDeviation: f(r * s.u) }));
-    const defs = svg(
-      "defs",
-      {},
-      blur("hud-fr-soft", 20),
-      blur("hud-fr-wide", 60),
-      blur("hud-fr-bar", 9),
-      svg("linearGradient", { id: "hud-fr-fade", x1: 0, x2: 1, y1: 0, y2: 0 }, stop(0, "#fff", 1), stop(0.14, "#fff", 0.9), stop(0.3, "#fff", 0.3), stop(0.42, "#fff", 0), stop(0.58, "#fff", 0), stop(0.7, "#fff", 0.3), stop(0.86, "#fff", 0.9), stop(1, "#fff", 1)),
-      svg("mask", { id: "hud-fr-mask", maskUnits: "userSpaceOnUse", x: 0, y: 0, width: s.W, height: s.H }, svg("rect", { x: 0, y: 0, width: s.W, height: s.H, fill: "url(#hud-fr-fade)" })),
-      svg("linearGradient", { id: "hud-fr-rim", x1: 0, x2: 0, y1: 0, y2: 1 }, stop(0, "#8fa3c0", 0.04), stop(0.5, "#8fa3c0", 0.08), stop(1, "#a9bad2", 0.26))
-    );
-    const mask = svg(
-      "g",
-      { mask: "url(#hud-fr-mask)" },
-      svg(
-        "g",
-        { filter: "url(#hud-fr-bar)", fill: "none", "stroke-linecap": "round" },
-        svg("path", { d: s.bar, stroke: "#07080b", "stroke-width": f(34 * s.u), opacity: 0.7 }),
-        svg("path", { d: s.bar, stroke: "#a9b9d0", "stroke-width": f(7 * s.u), opacity: 0.3, transform: `translate(0,${f(-12 * s.u)})` })
-      )
-    );
-    const shade = svg("path", { d: s.hole, fill: "none", stroke: "#050608", "stroke-width": f(70 * s.u), opacity: 0.45, filter: "url(#hud-fr-wide)" });
-    const shell = svg("path", { d: s.shell, fill: "#050608", "fill-rule": "evenodd", stroke: "#050608", "stroke-width": f(24 * s.u), filter: "url(#hud-fr-soft)" });
-    const rim = svg("path", { d: s.hole, fill: "none", stroke: "url(#hud-fr-rim)", "stroke-width": f(8 * s.u), filter: "url(#hud-fr-bar)", transform: `translate(${f(s.W * 0.006)},${f(s.H * 0.004)}) scale(0.988,0.986)` });
-    el.setAttribute("viewBox", `0 0 ${s.W} ${s.H}`);
-    el.setAttribute("preserveAspectRatio", "xMidYMid slice");
-    el.classList.add("hud-frame");
-    el.replaceChildren(defs, shade, mask, shell, rim);
+    frame.paint(frameShape(aspect));
   }
   build();
+  el.classList.add("hud-frame");
+  el.replaceChildren();
+  el.after(frame.el);
   window.addEventListener("resize", build);
-  return { build };
+  return { build, el: frame.el };
 }
 
 // ---------------------------------------------------------------- pressure

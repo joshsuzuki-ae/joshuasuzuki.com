@@ -4,7 +4,7 @@
 import { THREE, CENTER_X, MID_Y } from "../../render/shared.js";
 import { LIGHT_GLSL } from "../../render/lighting.js";
 import { weatherInputs } from "../../weather/inputs.js";
-import { dressCrowd, FLAG } from "./dress.js";
+import { dressCrowd } from "./dress.js";
 import { dataTexture, prepare, SHEETS, sheetOf } from "./atlas.js";
 import { createReactions, moodOf, TICKS } from "./react.js";
 import { createSelector } from "./pick.js";
@@ -57,7 +57,7 @@ export function buildCrowd(light, seats, theme, density, data) {
   });
 
   // Near and mid spectators throw a soft shade behind them.
-  const shadeMat = new THREE.ShaderMaterial({ ...cast, uniforms: U, side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending,
+  const shadeMat = new THREE.ShaderMaterial({ ...cast, uniforms: U, side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, blending: THREE.CustomBlending,
     blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   shadeMat.userData.gxTag = "crowd-shade"; shadeMat.userData.weather = "own";
   shadeMat.customProgramCacheKey = () => "gx-crowd-shade";
