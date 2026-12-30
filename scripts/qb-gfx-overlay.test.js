@@ -176,54 +176,93 @@ test("rings sit under the drawn player", async () => {
 });
 
 // ---- Shapes.
-const records = (sh) => Array.from({ length: sh.count }, (_, i) => Array.from(sh.data.subarray(i * 20, i * 20 + 20)));
+const records = (sh) => { const n = mods.shapes.STRIDE; return Array.from({ length: sh.count }, (_, i) => Array.from(sh.data.subarray(i * n, i * n + n))); };
+const laid = (frame, look = null, core = null) => { const sh = mods.shapes.createShapes(); mods.overlay.layDown(sh, { lines: false, ...frame }, core, look); return records(sh); };
+const is = (kind, how) => (r) => r[16] === mods.shapes.KIND[kind] && (how === undefined || r[17] === (kind === "DIAL" ? mods.shapes.DIAL : mods.shapes.RIB)[how]);
+const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
 
-test("shapes cover the ground turf-art covers", () => {
-  const THREE = mods.three, real = mods.turf.createTurfArt(), mine = mods.shapes.createShapes(2);
-  const pts = [{ x: 10, y: 40 }, { x: 10, y: 48 }, { x: 18, y: 53 }];
-  // Area of today's triangles in one call.
-  const area = (f) => {
-    real.begin(); f(real); real.end();
-    const g = real.mesh.geometry, P = g.attributes.position.array, I = g.index.array;
-    let A = 0;
-    for (let i = 0; i < g.drawRange.count; i += 3) {
-      const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3];
-      A += Math.abs((P[b] - P[a]) * (P[c + 1] - P[a + 1]) - (P[c] - P[a]) * (P[b + 1] - P[a + 1])) / 2;
+test("styled shapes lie where today's shapes lie", () => {
+  const THREE = mods.three, { RIB, DIAL } = mods.shapes;
+  const d = snap(1), s = d.state, routes = routesOf(s);
+  // Every round mark today draws has one of ours on the same spot, about as large.
+  const sameSpots = (frame) => {
+    const mine = laid(frame).filter(is("DIAL"));
+    const theirs = drawn(frame).filter((c) => c[0] === "ring" || c[0] === "disc");
+    for (const c of theirs) {
+      const m = mine.find((r) => near(r[0], c[1]) && near(r[1], c[2]));
+      assert.ok(m, `${s.phase}: nothing at ${c[1]}, ${c[2]}`);
+      assert.ok(m[4] > c[3] * 0.6 && m[4] < c[3] * 1.6, `${s.phase}: radius ${m[4]} for ${c[3]}`);
     }
-    mine.begin(); f(mine);
-    let B = 0;
-    for (const r of records(mine)) {
-      const [L, h, p, q] = r.slice(4, 8);
-      if (r[16] === mods.shapes.KIND.BAR) {
-        for (let t = 0; t < L; t += 0.001) if (p <= 0 || (t + 0.0005 + r[10]) % q < p) B += 0.002 * h;
-        if (r[8] < 50) B += Math.PI * h * h; // today's joint disc
-      } else if (r[16] === mods.shapes.KIND.OVAL) B += p > 0 ? Math.PI * ((L + p) * (h + p) - (L - p) * (h - p)) * q : Math.PI * L * h;
-      else B += L * h;
-    }
-    return [A, B];
+    return mine;
   };
-  for (const f of [
-    (a) => a.line(pts, "#ff0000", 0.36, 0.9, null, 1.1),
-    (a) => a.line(pts, "#ff0000", 0.25, 0.9, [0.7, 0.5], 0.85),
-    (a) => a.ring(20, 50, 1.35, 0.17, "#3ddc84", 0.95, 40, 1.35, 0.4),
-    (a) => a.ring(20, 50, 6, 0.12, "#5aa0ff", 0.75, 40, 4),
-    (a) => a.disc(20, 50, 3.6, "#ffbe3c", 0.13, 28, 2.6),
-    (a) => a.wedge(20, 50, 1.2, 0.16, 16, "#ffffff", 0.1),
-    (a) => a.rect(0.4, 50, 50, 44, "#58c8ff", 0.16, 0.34),
-  ]) {
-    const [A, B] = area(f);
-    assert.ok(Math.abs(A - B) / A < 0.03, `${f}: ${A} vs ${B}`);
-  }
-  mine.begin();
-  mine.rect(0, 50, 10, 44, "#58c8ff", 0.16, 0.34);
-  mine.ring(0, 0, 1, 0.1, "#ffffff", 1, 40, 1, 0);
-  mine.line([{ x: NaN, y: 0 }, { x: 1, y: 1 }], "#ffffff", 1);
-  const [r, least] = records(mine);
-  assert.equal(mine.count, 2);
-  assert.deepEqual([r[3], +r[15].toFixed(2), +r[17].toFixed(2)], [-1, 0.16, 0.34], "a band fades from its first edge");
-  assert.ok(Math.abs(least[7] - 1 / 40) < 1e-6, "an empty clock keeps one step, as today");
-  const c = new THREE.Color("#58c8ff"), got = new THREE.Color().setRGB(r[12], r[13], r[14], THREE.SRGBColorSpace);
+  const pre = { state: s, art: { routes, hoverId: s.defense[6].id, keyDefender: s.defense[7].id } };
+  sameSpots(pre);
+  const heads = laid(pre).filter((r) => is("RIBBON")(r) && r[20] > 0);
+  const ends = drawn(pre).filter((c) => c[0] === "line" && c[2] !== "#101418").map((c) => c[1][c[1].length - 1]);
+  assert.equal(heads.length, ends.length, "one arrowhead to a route");
+  heads.forEach((r, i) => assert.ok(Math.hypot(r[0] + r[2] * r[4] - ends[i].x, r[1] + r[3] * r[4] - ends[i].y) < 2.5));
+  until(d, (q) => q.phase === "live" && q.t > 0.8);
+  const live = { state: { ...s, pressure: { ...s.pressure, ttc: 1.04 } } };
+  const beam = laid(live).find(is("BEAM")), wedge = drawn(live).find((c) => c[0] === "wedge");
+  assert.ok(near(beam[0], wedge[1]) && near(beam[1], wedge[2]) && near(Math.atan2(beam[3], beam[2]), Math.atan2(Math.sin(wedge[3]), Math.cos(wedge[3]))));
+  assert.ok(near(beam[4], wedge[5]) && near(beam[5], wedge[4]));
+  assert.ok(near(sameSpots(live).find(is("DIAL", "CLOCK"))[7], 0.4));
+  until(d, (q) => q.phase === "air");
+  assert.ok(sameSpots({ state: s }).some(is("DIAL", "RETICLE")));
+  d.finish();
+  const keep = s.defense.map((p) => p.ai);
+  s.zones = { ...s.zones, zz: { kind: "deep", lx: 10, ld: 15 } };
+  s.defense[0].ai = { assign: { t: "zone", zone: "zz" } };
+  const zone = sameSpots({ state: s, art: { reveal: true } }).find((r) => is("DIAL", "ZONE")(r) && near(r[0], 10));
+  assert.deepEqual([zone[4], zone[5]], [6, 4]);
+  s.defense.forEach((p, i) => (p.ai = keep[i]));
+  const mark = laid({ state: s, art: { gainMark: { fromY: 50, toY: 44, x: 30 } } }), band = mark.find(is("BAND"));
+  assert.deepEqual([band[1], band[3], band[4]], [50, -1, 6], "a band fades from its first edge");
+  assert.ok(band[6] < band[7]);
+  assert.ok(near(band[0] - band[8] * band[3], 30), "the band knows where the spot is");
+  const c = new THREE.Color("#58c8ff"), got = new THREE.Color().setRGB(band[12], band[13], band[14], THREE.SRGBColorSpace);
   assert.equal(got.getHex(), c.getHex());
+  assert.ok(mark.some(is("RIBBON", "ARROW")) && mark.some(is("DIAL", "SPOT")));
+
+  const mine = mods.shapes.createShapes(2);
+  mine.begin();
+  mine.ribbon([{ x: NaN, y: 0 }, { x: 1, y: 1 }], RIB.ROUTE, "#ffffff", 1, 1);
+  mine.ribbon([{ x: 0, y: 0 }, { x: 0, y: 0 }], RIB.ROUTE, "#ffffff", 1, 1);
+  mine.dial(NaN, 0, 1, 0.1, DIAL.RING, "#ffffff", 1);
+  assert.equal(mine.count, 0);
+  const empty = laid({ state: { ...s, phase: "live", ball: { ...s.ball, state: "held" }, pressure: { ttc: 0 } } }).find(is("DIAL", "CLOCK"));
+  assert.ok(near(empty[7], 1 / 40), "an empty clock keeps one step, as today");
+});
+
+test("the styled pass shows the same cues in the same phases", () => {
+  const d = snap(), s = d.state, routes = routesOf(s);
+  const kinds = (frame) => [...new Set(laid({ state: s, ...frame }).map((r) => {
+    const kind = Object.keys(mods.shapes.KIND)[r[16]];
+    return kind === "DIAL" ? Object.keys(mods.shapes.DIAL)[r[17]] : kind === "RIBBON" ? Object.keys(mods.shapes.RIB)[r[17]] : kind;
+  }))].sort();
+  assert.deepEqual(kinds({}), ["CLOCK"]);
+  assert.deepEqual(kinds({ art: { routes } }), ["CLOCK", "ROUTE"]);
+  assert.deepEqual(kinds({ art: { routes, focusId: routes.find((r) => !r.block).id } }), ["CLOCK", "FOCUS", "ROUTE"]);
+  assert.deepEqual(kinds({ huddle: true, art: { routes } }), []);
+  assert.deepEqual(kinds({ coach: true }), []);
+  assert.deepEqual(kinds({ eyes: s.qb.id }), ["CLOCK"]);
+  assert.deepEqual(kinds({ lines: true, coach: true }), ["LINE"]);
+  assert.deepEqual(kinds({ lines: false, coach: true }), []);
+  assert.deepEqual(kinds({ coach: true, art: { hoverId: s.defense[6].id, keyDefender: s.defense[7].id, reveal: true } }), ["KEY", "RING"]);
+  until(d, (q) => q.phase === "live" && q.t > 0.6);
+  assert.deepEqual(kinds({}), ["BEAM", "CLOCK"]);
+  assert.deepEqual(kinds({ art: { aids: { ghost: 0.5 } } }), ["BEAM", "CLOCK", "TRACE"]);
+  assert.deepEqual(kinds({ vision: visionOn(s, -1.5), art: { knownRoutes: routes } }), ["CLOCK", "TRACE"]);
+  assert.deepEqual(kinds({ huddle: true }), []);
+  until(d, (q) => q.phase === "air");
+  assert.deepEqual(kinds({ eyes: s.qb.id }), ["RETICLE"]);
+  assert.deepEqual(kinds({ state: { ...s, ball: { ...s.ball, throwaway: true } }, eyes: s.qb.id }), []);
+  d.finish();
+  assert.deepEqual(kinds({}), []);
+  assert.ok(kinds({ art: { reveal: true } }).length > 0);
+  const tape = { step: 20, fraction: 0.5, phase: "live" };
+  assert.deepEqual(kinds({ replay: true, tape, art: { tele: [{ x: 10, y: 70 }] } }), ["TELE"]);
+  assert.deepEqual(kinds({ state: { phase: "dead", los: 25 } }), []);
 });
 
 test("snow asks for the heavier outlines", () => {
@@ -233,10 +272,15 @@ test("snow asks for the heavier outlines", () => {
   const clear = records(sh);
   mods.overlay.layDown(sh, frame, null, look);
   const snow = records(sh);
-  assert.equal(snow.length, clear.length + 1);
-  assert.equal(snow.filter((r) => r[16] === mods.shapes.KIND.SEAL).length, 1);
+  assert.equal(snow.length, clear.length);
   assert.equal(snow.filter((r) => r[18] === mods.shapes.FLAG.FOG).length, 2);
-  assert.ok(Math.abs(snow[3][5] - clear[2][5] - 0.04) < 1e-5 && Math.abs(snow[3][15] - 0.7) < 1e-5);
+  let edged = 0;
+  snow.forEach((r, i) => {
+    if (clear[i][24] <= 0) return;
+    edged++;
+    assert.ok(r[24] > clear[i][24] && r[25] > clear[i][25], "wider and darker keylines on snow");
+  });
+  assert.ok(edged > 5);
 });
 
 // ---- The pass.
@@ -264,7 +308,7 @@ test("one draw for a full frame and none for an empty one", async () => {
   const mesh = gpu.scene.children[0];
   assert.ok(o.count > 256);
   assert.equal(mesh.geometry.instanceCount, o.count);
-  assert.equal(mesh.geometry.attributes.iE.data.array.length >= o.count * 20, true);
+  assert.equal(mesh.geometry.attributes.iE.data.array.length >= o.count * mods.shapes.STRIDE, true);
   assert.deepEqual([mesh.material.uniforms.uVis.value.w, mesh.material.uniforms.uVisCone.value.z], [1, 0.5]);
   // First Person between possessions.
   const board = createStateOverlay()(s, { phase: "dead", down: 1, togo: 10, los: 25, board: {} }, { state: "dead", x: -999, y: -999, z: -10 });
