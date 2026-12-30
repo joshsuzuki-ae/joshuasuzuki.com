@@ -76,6 +76,8 @@ export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 
     sinceRaise: Infinity,
     seen: 0,
     prev: 16.7,
+    // Whether a descent is being tried out.
+    get trying() { return !!trial; },
     // One frame: `gapMs` since the last one. Returns true when the level changed.
     // `live` (optional) says whether a play is running. Frames between plays
     // are cheaper, so then only time in play counts as calm, or as a step up
