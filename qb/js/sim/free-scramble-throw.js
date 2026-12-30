@@ -73,6 +73,8 @@ export const THROW = {
   grace: 0.3,
   // A hard run in a clean pocket, and what it takes off a plus.
   hardGrade: 5.6,
+  // Seconds after a hard run in which a throw still on the run counts as one.
+  hardFor: 0.4,
   hardCost: 0.5,
   // Running into the man who sacks him: pace, share of it toward him, and
   // seconds that count before the sack.
@@ -213,6 +215,9 @@ export function freeThrow(state, aim, typeKey) {
   const press = f.throwPress || null;
   const pressedAt = press ? press.t : state.throwQueue ? state.throwQueue.t0 : state.t;
   const feet = f.footwork || null;
+  const now = rushRead(state);
+  // (Letting go just before the press doesn't undo a hard run.)
+  const hard = pace >= THROW.hardGrade || (!!feet && !!feet.go && feet.hardAt !== null && pressedAt - feet.hardAt <= THROW.hardFor);
   return {
     sd,
     label,
@@ -241,11 +246,11 @@ export function freeThrow(state, aim, typeKey) {
       // The rush when this run began, when he committed to leaving, and now.
       go: rush(feet ? feet.go : f.go),
       left: commitment(state),
-      now: rushRead(state),
+      now,
       // The rush when he began escaping it inside the pocket.
       dodge: feet && feet.dodge && pressedAt - feet.dodge.t <= THROW.escapeFor ? rush(feet.dodge) : null,
       // Running hard with nobody near him, then or now.
-      needless: gait === "run" && !boot && pace >= THROW.hardGrade && !pressed(rushRead(state)) && !(feet && feet.go && pressed(feet.go)) && !state.hotFree,
+      needless: gait === "run" && !boot && hard && !pressed(now) && !(feet && feet.go && pressed(feet.go)) && !state.hotFree,
     },
   };
 }
@@ -275,7 +280,7 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, up: 0, went: 0, dodge: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, hardAt: null, up: 0, went: 0, dodge: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
 }
 
 // Each step while he holds the ball: what the grade will read of his feet,
@@ -305,6 +310,7 @@ export function trackFeet(state, dt) {
     const since = t - Math.min(f.held || 0, 0.6);
     const first = m.seen.find((p) => p.t >= since - 0.1) || rushRead(state);
     m.go = rush(first);
+    m.hardAt = null;
     m.up = 0;
     m.went = 0;
     m.slow = 0;
@@ -313,6 +319,7 @@ export function trackFeet(state, dt) {
     if (m.slow >= THROW.settleFor) m.go = null;
   }
   if (m.go) {
+    if (pace >= THROW.hardGrade) m.hardAt = t;
     m.up += vy * dt;
     m.went += sp * dt;
     if (m.went >= THROW.dodge && pressed(m.go) && !state.scramble && !onBoot(state, vx)) m.dodge = m.go;

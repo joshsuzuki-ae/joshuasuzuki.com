@@ -120,6 +120,8 @@ function decisionNotes(c, notes, reason, covers) {
     if (/^Threw it away( with time| once the rush closed| outside the pocket)?\.$/.test(n)) continue;
     if (/^Escaped a clean pocket and threw it away\.$/.test(n)) continue;
     if (c.feet) {
+      // (Charged for running in a clean pocket: no word of pressure beside it.)
+      if (c.feet.fault === "hard" && /^Hot throw against pressure/.test(n)) continue;
       n = n.replace(/^You ran toward the defense from a clean pocket\. /, "");
       if (/^Escaped pressure, then was run down/.test(why)) n = n.replace(/^He ran you down outside the pocket\. /, "");
       if ((m = /^You covered \d+ yards wandering in the pocket\. (.*)$/.exec(n)) && /Wandered/.test(said)) n = m[1];

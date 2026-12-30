@@ -718,6 +718,7 @@ function freeGrade(state, checks, ctx, out) {
   if (ctx.none) return gain < 0 ? out(gain, what) : out(0, `${noAnswerWords(state)}: the expected play.`);
   if (passedUp(state, ctx)) {
     charge("held", 0.5);
+    if (k.inside) gain = Math.min(gain, 0.5);
     return afterTheAnswer(state, ctx, out, gain, what);
   }
   if (!k.pressed) {

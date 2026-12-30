@@ -368,8 +368,12 @@ function explain(why, c, st) {
   if (st.held && out.length > 1 && st.worth) out[1] = `Then a ${low(out[1])}`;
   else if (c.feet && c.feet.fault === "left" && out.length > 1 && st.worth) {
     // The fault leads; a catch that won some of it back follows.
-    if (c.kind === "complete") out[1] = `Then a ${low(out[1])}`;
-    else out.splice(1, 1);
+    if (c.kind !== "complete" || c.play < 0) out.splice(1, 1);
+    else {
+      out[1] = `Then a ${low(out[1])}`;
+      // (Short enough that the slab keeps it.)
+      if (out[0].length + out[1].length + 3 > REASON_ROOM) out[1] = out[1].split(": ")[0].replace(/, on the move$/, "");
+    }
   }
   // A throwaway and the answer it passed up read as one line, as a hold does.
   if (out.length > 1 && /^(Threw it away with time|Left a clean pocket too soon)$/.test(out[0]) && /^\S+ was the answer/.test(out[1])) out.splice(0, 2, `${out[0]}: ${out[1]}`);
