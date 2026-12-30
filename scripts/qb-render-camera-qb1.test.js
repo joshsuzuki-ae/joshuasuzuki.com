@@ -183,6 +183,39 @@ test("leaving All-22 or resizing mid-read lands on a shot that holds the receive
   if (s.phase === "live") check(SQUARE, pose);
 });
 
+test("a small resize after the snap or a snap during the glide does not pull the read back early", () => {
+  const view = { aspect: 620 / 862, safe: { left: 0.05, right: 0.95, top: 0.1, bottom: 0.86 }, scale: 1 };
+  const shorter = { ...view, aspect: 620 / 852 };
+  const at = (c, s) => MT.sizeOf(c.b, s.ballX, s.los, 2);
+  for (const snap of [["2027-01-17", "mcvay"], ["2027-01-10", "reid"], ["2027-01-11", "mcvay"]]) {
+    const P = play(snap, "hold"), s = P.state, plain = camera(shorter), moved = camera(view);
+    toSnap(P, [plain, moved]);
+    const before = at(plain, s);
+    let one = 0, late = 0;
+    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) {
+      plain.step(s);
+      moved.step(s, i >= 9 ? { aspect: shorter.aspect } : {});
+      if (i >= 9) G.basis(moved.pose, shorter.aspect, moved.b);
+      for (const r of D.eligible(s)) assert.ok(moved.holds(r), `${snap} at ${s.t.toFixed(2)} s: ${r.id} outside`);
+      if (i === 60) one = at(moved, s) / at(plain, s);
+      late = at(moved, s) / before;
+      P.tick();
+    }
+    assert.ok(one > 0.9, `${snap}: ${one.toFixed(2)} of the undisturbed read at 1 s`);
+    assert.ok(late < 0.95, `${snap}: opens later (${late.toFixed(2)})`);
+  }
+  for (const snap of [["2027-01-14", "shanahan"], ["2027-01-25", "mcvay"], ["2027-01-11", "mcvay"]]) for (const v of [LAPTOP, view]) {
+    const P = play(snap, "hold", 0.05), s = P.state, c = camera(v);
+    for (let i = 0; i < 20; i++) c.step(s, { huddle: true });
+    toSnap(P, [c]);
+    for (let i = 0; i < 180 && s.phase === "live" && !s.qbRunner; i++) {
+      c.step(s);
+      if (i >= 60) for (const r of D.eligible(s)) assert.ok(c.holds(r), `${snap} glide at ${s.t.toFixed(2)} s: ${r.id} outside`);
+      P.tick();
+    }
+  }
+});
+
 test("a receiver's track follows his route and stops where he settles", () => {
   const P = play(SNAPS[0], "hold"), s = P.state;
   while (s.phase === "presnap" || s.t < 0.5) P.tick();

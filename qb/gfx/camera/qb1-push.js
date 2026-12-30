@@ -274,10 +274,23 @@ export function createRead(cfg, s, shell, view, scale, pre, eligible) {
   return {
     w: C.w,
     // `from` is the rig the move starts at, or null to begin on the fit.
-    start(s, pos, from) {
+    // `still` is how many seconds that fit will be held before step().
+    start(s, pos, from, still = 0) {
       if (from) { goal = eye(from); m = magOf(goal[2]); }
       look(s, pos, !from);
-      if (!from) { m = want; closed = true; }
+      if (!from) {
+        // Begun on the fit, as after a resize, it opens no further than the
+        // coming moments need and then opens gradually, as from a rig.
+        const more = Math.ceil(still / STEP - 1e-6);
+        if (more > n - b) lim = want;
+        else if (more > 0) {
+          for (let i = b + 1; i <= b + more; i++) mergeExtents(win, E[i]);
+          lim = Math.min(lim, nearest(win));
+          for (let i = b + more + 1; i <= Math.min(n, c + more); i++) lim = Math.min(lim, nearest(mergeExtents(mergeExtents(null, E[i]), E[i - 1])) + C.early * (i - b - more) * STEP);
+        }
+        m = Math.max(want, Math.min(0, lim));
+        closed = true;
+      }
       return solve();
     },
     step(s, pos, dt) {
