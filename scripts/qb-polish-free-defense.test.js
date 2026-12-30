@@ -396,7 +396,7 @@ test("missed tackles are believable", () => {
   assert.ok(at(0, 0.8) < side);
 });
 
-test("a running quarterback is pursued and tackled", () => {
+test("a running quarterback is pursued and tackled", () => tuned({ bust: 0 }, () => {
   let total = 0;
   let n = 0;
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
@@ -413,6 +413,43 @@ test("a running quarterback is pursued and tackled", () => {
   }
   assert.ok(n >= 5);
   assert.ok(total / n > 2 && total / n < 20, `yards a run ${total / n}`);
+}));
+
+test("now and then the defense fits a run poorly and he breaks away", () => {
+  const crossed = (z) => z.qbRunner && z.free.def.runAt !== null;
+  const runs = (bust) => tuned({ bust }, () => {
+    let total = 0;
+    let n = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const s = set({ seed, coverage: seed % 2 ? "cover3" : "cover1" }, { quiet: true });
+      go(s, 1, 0, 3, 1, (z) => off(z) > 8);
+      go(s, 0.5, 1, 3, 1, crossed);
+      if (!crossed(s)) continue;
+      assert.equal(s.free.def.bust, bust > 0);
+      go(s, 0, 1, 12, 1);
+      assert.equal(s.result.kind, "scramble");
+      total += s.result.yards;
+      n++;
+    }
+    assert.ok(n >= 4);
+    return total / n;
+  });
+  const plain = runs(0);
+  const poor = runs(1);
+  assert.ok(poor > plain + 8, `${poor} yards against ${plain}`);
+  assert.ok(DEFEND.bust > 0 && DEFEND.bust < 0.15);
+  // Never on a screen or a sneak.
+  tuned({ bust: 1 }, () => {
+    const s = wait(snap({ concept: "rbScreen" }, { quiet: true }), 1.4);
+    go(s, -s.screen.side, 0, 3, 1, out);
+    go(s, -s.screen.side * 0.4, 1, 3, 1, crossed);
+    assert.ok(crossed(s));
+    assert.equal(s.free.def.bust, false);
+    const k = wait(snap({ formation: "ucDoubles" }, { quiet: true }), 2, freeReady);
+    go(k, 0, 1, 3, 1, crossed);
+    assert.ok(crossed(k) && k.free.def.sneak);
+    assert.equal(k.free.def.bust, false);
+  });
 });
 
 test("a sneak from under center is met at once", () => {
