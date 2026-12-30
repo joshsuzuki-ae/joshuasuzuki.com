@@ -11,7 +11,7 @@ const f = (v) => { const r = +(+v).toFixed(5); return Number.isInteger(r) ? r.to
 export const FANS_W = 256; // spectators per row of the table, four texels each
 
 // How the light and the sheets are shaped.
-export const TUNE = { sun: 1.0, amb: 1.15, flood: 1.25, low: 0.4, gain: 1.08, pull: 0.1, anchor: 0.6, relief: 1.0, calm: 0.5, hold: 0.35, cast: 0.6, self: 1.0 };
+export const TUNE = { sun: 1.0, amb: 1.15, flood: 1.25, low: 0.36, gain: 1.0, pull: 0.1, anchor: 0.6, relief: 1.0, calm: 0.5, hold: 0.5, cast: 0.6, form: 1.0 };
 
 const roleScale = (v) => (typeof v === "number" ? v : (v && v.stands) ?? 1);
 
@@ -25,7 +25,7 @@ export function lightFor(light, wx) {
     key: rig ? roleScale(rig.key) : 1, amb: rig ? roleScale(rig.ambient) : 1,
     banks: rig && rig.floods ? roleScale(rig.floods) : 0,
     tuned: !!(rig && light.U && light.U.uGxTune),
-    wrap: 0.2 + 0.3 * ((rig ? rig.overcast : wx.overcast) || 0),
+    wrap: 0.2 + 0.2 * ((rig ? rig.overcast : wx.overcast) || 0),
   };
 }
 
@@ -36,10 +36,10 @@ function lightGlsl({ more, rig, flood, key, amb, banks, tuned }) {
     : `vis = gxBaked(w + vec3(0.0, 0.0, 0.3), vec3(0.0));
   key = uSunCol * (0.3183 * vis * uTune.x);`;
   const rigged = !rig ? plain : `#ifdef GX_LIGHT
-  amb = (gxAmbient(w, face) + gxBounce(w, face) * 0.5) * (sky * ${f(amb)} * uTune.y);
+  amb = (gxAmbient(w, face) + gxBounce(w, face) * 0.3) * (sky * ${f(amb)} * uTune.y);
 #if GX_FLOODLIT
   vis = 1.0; dir = spillDir;
-  key = gxSpill(w, spillDir) * (1.1 * (0.35 + 0.65 * sky) * uTune.z);
+  key = gxSpill(w, spillDir) * (1.0 * (0.35 + 0.65 * sky) * uTune.z);
   ${key > 0 ? `key += gxKey(w, uSunDir, 1.0) * ${f(key * 0.6)};` : ""}
   ${banks > 0 ? `key += gxFloods(w, spillDir) * ${f(banks)};` : ""}
 #else
@@ -65,7 +65,7 @@ void crLight(vec3 w, vec3 face, float sky, out vec3 key, out vec3 amb, out vec3 
 export function crowdShaders(glsl, wx, how, S) {
   const M = S.meta, V = M.views, [GX, GY] = M.grid, P = M.pivot;
   const B0 = (V[0][0] + V[1][0]) / 2, B1 = (V[1][0] + V[2][0]) / 2, B2 = (V[3][0] + V[4][0]) / 2, BT = (V[0][1] + V[3][1]) / 2 + 0.02;
-  const VARY = `varying vec4 vUv, vLoc, vTop, vPants, vSkin, vHead, vTrim, vL, vKey, vAmb, vAdd, vUp, vStep;`;
+  const VARY = `varying vec4 vUv, vLoc, vTop, vPants, vSkin, vHead, vTrim, vL, vKey, vAmb, vAdd, vUp, vSplit;`;
   const NL = Math.log2(M.nscale || 0.5);
   const out = {
     vertexShader: /* glsl */ `
@@ -78,11 +78,11 @@ uniform sampler2D tGrid;
 uniform vec4 uHist[${TICKS}];
 uniform vec4 uMood;   // x: phase between samples, y: anyone reacting, z: anyone dismayed, w: motion
 uniform vec4 uLook;   // x: calm, y: time, z: pixels per yard at one yard, w: extra softening
-uniform vec4 uFrom;   // sizes from which the near, mid and flat sheets are used; w: blend between views
+uniform vec4 uFrom;   // sizes from which the near, mid and flat sheets are used; w: blend between poses
 uniform vec4 uBall;   // where heads turn; w: how much
 uniform vec4 uTune;   // sun, ambient, flood, shade low down
 uniform vec4 uSheet;  // gain, pull toward the eye, anchoring, relief
-uniform vec4 uCalm;   // x: calming far off, y: holding back highlights, z: thrown shade, w: self shade
+uniform vec4 uCalm;   // x: calming far off, y: holding back highlights, z: thrown shade, w: shaping by the sky
 uniform vec3 uSkyAvg, uSeat, uSeat2;
 ${VARY}
 ${lightGlsl(how)}
@@ -108,17 +108,10 @@ vec3 crCalm(vec3 c, vec3 avg, float k){
   return mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), uLook.x * 0.12 + wxSnow * 0.12);
 }
 
-// The baked view for an angle, and the one across the nearest edge.
-void crView(float turn, float tilt, float band, out int a, out int b, out float w){
-  float e0 = turn - ${f(B0)}, e1 = turn - ${f(B1)}, e2 = turn - ${f(B2)}, et = tilt - ${f(BT)};
-  int lo = e0 < 0.0 ? 0 : e1 < 0.0 ? 1 : 2, hi = e2 < 0.0 ? 3 : 4;
-  bool high = et > 0.0;
-  a = high ? hi : lo;
-  float e = high ? e2 : (abs(e0) < abs(e1) ? e0 : e1);
-  int o = high ? 7 - hi : (abs(e0) < abs(e1) ? 1 - lo : 3 - lo);
-  if (abs(et) < abs(e)) { e = et; o = high ? lo : hi; }
-  b = o;
-  w = band > 0.0 ? 0.5 * (1.0 - smoothstep(0.0, band, abs(e))) : 0.0;
+// The baked view for an angle.
+int crView(float turn, float tilt){
+  if (tilt > ${f(BT)}) return turn < ${f(B2)} ? 3 : 4;
+  return turn < ${f(B0)} ? 0 : turn < ${f(B1)} ? 1 : 2;
 }
 
 struct Layer { vec4 uv; vec4 rc; vec4 pl; vec4 vw; float flip; vec2 map; };
@@ -199,7 +192,7 @@ void main(){
   float castK = 0.0;
   vAdd = vec4(add, float(kind));
   vUp = vec4(0.0, 1.0, 0.0, snow);
-  vStep = vec4(0.0);
+  vSplit = vec4(0.0);
 
   if (kind > 0) {
     // The chair, turned a little to the eye so it keeps its width.
@@ -226,7 +219,7 @@ void main(){
     vec3 col = (flag & 32) != 0 ? uSeat2 : uSeat;
     vUv = vec4(aV.xy, 0.0, 0.0);
     vLoc = vec4(n, 0.0);
-    vTop = vec4(col, empty ? 1.0 : 0.7); vPants = vec4(0.0); vSkin = vec4(0.0, 0.0, 0.0, p.z - at.z); vHead = vec4(0.0, 0.0, 0.0, far); vTrim = vec4(0.0, 0.0, 0.0, line);
+    vTop = vec4(col, empty ? 1.0 : 0.5); vPants = vec4(0.0); vSkin = vec4(0.0, 0.0, 0.0, p.z - at.z); vHead = vec4(0.0, 0.0, 0.0, far); vTrim = vec4(0.0, 0.0, 0.0, line);
     vL = vec4(dir, open);
     vKey = vec4(key, 1.0); vAmb = vec4(amb, 1.0);
     pull *= 0.5;
@@ -243,12 +236,11 @@ void main(){
       k = crFollow(c, e.x, e.y);
       if (uMood.z > 0.5 && e.z < 0.99) glum = crFollow(c + 2, e.z, e.y) * (1.0 - k);
     }
-    int va, vb; float w;
-    crView(abs(rel) + jit, tilt + jit * 0.5, 0.0, va, vb, w);
-    float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, k) : step(0.5, k);
+    int va = crView(abs(rel) + jit, tilt + jit * 0.5);
+    float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, k) : step(0.5, k), w = 0.0;
     int fa = k > 0.5 ? act : idle, fb = fa;
-    if (pose > 0.0 && pose < 1.0) { fa = idle; fb = act; vb = va; w = pose; }
-    int ca = fa * 5 + va, cb = fb * 5 + vb;
+    if (pose > 0.0 && pose < 1.0) { fa = idle; fb = act; w = pose; }
+    int ca = fa * 5 + va, cb = fb * 5 + va;
     Layer A = crLayer(ca, side, own), B = A;
     vec4 figA = crTab(${S.figsAt} + fa), figB = figA;
     bool two = w > 0.002;
@@ -270,9 +262,7 @@ void main(){
     vec4 fig = figA;
     if (two) {
       vec4 gb = crRelief(B, cb, lb, r);
-      if (B.flip != A.flip) gb.yz = gb.zy;
       g = mix(g, gb, w);
-      bakedYaw = mix(bakedYaw, B.vw.x * B.flip, w); bakedTilt = mix(bakedTilt, B.vw.y, w);
       fig = mix(figA, figB, w);
     }
 
@@ -318,17 +308,18 @@ void main(){
       vec3 L3 = vec3(dot(dir, right), dot(dir, upv), dot(dir, toward));
       float kl = dot(key, vec3(0.33)), al = dot(amb, vec3(0.33));
       float sunny = kl / max(kl + al, 1e-4) * smoothstep(-0.1, 0.4, L3.z);
-      vec2 off = clamp(-L3.xy / max(L3.z, 0.5), -1.2, 1.2) * 0.22 * sunny + vec2(0.0, -0.06);
-      p = at.xyz + (vec3(0.0, 0.0, ${f(P)}) + right * (s2.x + off.x) + upv * (s2.y + off.y - ${f(P)}) + toward * (A.pl.x - 0.3) + lean) * sc;
+      vec2 off = clamp(-L3.xy / max(L3.z, 0.5), -1.2, 1.2) * 0.2 * sunny + vec2(0.0, -0.06);
+      // Just behind the body and in front of whatever stands behind it.
+      p = at.xyz + (vec3(0.0, 0.0, ${f(P)}) + right * (s2.x + off.x) + upv * (s2.y + off.y - ${f(P)}) + toward * clamp(A.pl.x - 0.25, -0.12, 0.1) + lean) * sc;
       pull = 0.0;
-      castK = uCalm.z * mix(0.55, 1.0, sunny) * smoothstep(uFrom.y, uFrom.y * 1.8, size);
+      castK = uCalm.z * mix(0.6, 1.0, sunny) * smoothstep(uFrom.y, uFrom.y * 1.8, size);
     }
 #endif
 
     float texels = mix(A.vw.z, B.vw.z, w) / sc * depth / uLook.z;
     float lod = clamp(log2(max(texels, 1e-3)) + far * 0.4 + uLook.w + uLook.x * 0.2 * far, 0.0, 3.5);
-    // Atlas units per yard, and how much the body shades itself.
-    vStep = vec4(A.uv.z / A.rc.z * A.flip, -A.uv.w / A.rc.w, uCalm.w * (1.0 - smoothstep(0.6, 1.6, lod)) * (two ? 0.0 : 1.0), castK);
+    // Height on each layer above which the shared mask means the head.
+    vSplit = vec4(A.pl.w, B.pl.w, castK, 0.0);
     vUv = vec4(crUv(A, la), crUv(B, lb));
     vLoc = vec4(la, lb);
     vec4 c1 = crFan(id, 1);
@@ -349,24 +340,23 @@ void main(){
   gl_Position = clip;
 }`,
     fragmentShader: /* glsl */ `
-uniform sampler2D tAtlas, tNor;
+uniform sampler2D tAtlas, tNor, tMask;
 uniform vec4 uTune, uCalm;
 ${VARY}
 const vec3 CR_SNOW = vec3(${(wx.snowColor || [0.6, 0.62, 0.66]).map(f).join(", ")});
 float crIn(vec2 l){ return step(0.0, l.x) * step(l.x, 1.0) * step(0.0, l.y) * step(l.y, 1.0); }
-// m: trousers, head, trim (shares of what is not skin), depth.
-void crRead(vec2 uv, float lod, float flip, out vec4 m, out vec2 n){
-  vec2 u = vec2(uv.x, uv.y * 0.5);
-  float ml = clamp(lod + ${f(NL)}, 0.0, 2.5);
-  vec3 a = textureLod(tNor, u, ml).rgb, b = textureLod(tNor, u + vec2(0.0, 0.5), ml).rgb;
-  m = vec4(b.rg, smoothstep(0.15, 0.85, b.b), (a.b * 2.0 - 1.0) * ${f(M.range)});
-  n = (a.rg * 2.0 - 1.0) * vec2(flip, 1.0);
+// m: trousers, head, trim, as shares of what is not skin.
+void crRead(vec2 uv, float lod, float flip, float up, out vec3 m, out vec2 n){
+  vec2 b = textureLod(tMask, uv, lod).rg;
+  float hi = step(0.0, up);
+  m = vec3(b.r * (1.0 - hi), b.r * hi, smoothstep(0.1, 0.9, b.g));
+  n = (textureLod(tNor, uv, clamp(lod + ${f(NL)}, 0.0, 2.5)).rg * 2.0 - 1.0) * vec2(flip, 1.0);
 }
 void main(){
   float hz = vSkin.w, far = vHead.w, open = vL.w, kind = vAdd.w;
   float low = mix(uTune.w + 0.22 * open, 1.0, smoothstep(0.05, 1.3, hz));
   float reach = mix(0.5, 1.0, smoothstep(vTrim.w - 0.25, vTrim.w + 0.2, hz));
-  vec3 alb, n; float ao, alpha = 1.0, up, lit = 1.0;
+  vec3 alb, n; float ao, alpha = 1.0, up, form = 1.0;
   if (kind > 0.5) {
     vec2 q = vUv.xy;
     alb = vTop.rgb; n = normalize(vLoc.xyz); up = n.z;
@@ -405,33 +395,24 @@ void main(){
     float edge = mix(max(fwidth(cov), 0.08), 0.7, far);
     alpha = clamp((cov - 0.45) / edge + 0.5, 0.0, 1.0);
     if (alpha < 0.04) discard;
-    vec4 m; vec2 nxy;
-    crRead(vUv.xy, lod, vKey.w, m, nxy);
-    if (b > 0.0) { vec4 m2; vec2 n2; crRead(vUv.zw, lod, vAmb.w, m2, n2); m = mix(m, m2, wb); nxy = mix(nxy, n2, wb); }
+    vec3 m; vec2 nxy;
+    crRead(vUv.xy, lod, vKey.w, vLoc.y - vSplit.x, m, nxy);
+    if (b > 0.0) { vec3 m2; vec2 n2; crRead(vUv.zw, lod, vAmb.w, vLoc.w - vSplit.y, m2, n2); m = mix(m, m2, wb); nxy = mix(nxy, n2, wb); }
     float sum = m.x + m.y + m.z;
     vec3 worn = (vPants.rgb * m.x + vHead.rgb * m.y + vTrim.rgb * m.z) / max(sum, 1.0) + vTop.rgb * max(1.0 - sum, 0.0);
     alb = mix(worn, vSkin.rgb, skin);
     nxy *= 1.0 - far * 0.6;
     n = normalize(vec3(nxy, sqrt(max(0.03, 1.0 - dot(nxy, nxy)))));
     up = dot(n, vUp.xyz);
-    alb = mix(alb, CR_SNOW, vUp.w * 0.25 * smoothstep(0.3, 0.8, up) * (1.0 - 0.5 * far));
-    ao = mix(min(sh * 1.2, 1.15), 0.8, far * 0.7) * low;
-    // Arms, chin and knees shade what lies behind them.
-    if (vStep.z > 0.01 && vL.z > -0.3) {
-      float hit = 0.0;
-      for (int i = 1; i <= 4; i++) {
-        float t = 0.012 + 0.016 * float(i * i);
-        vec2 uv = vUv.xy + vL.xy * t * vStep.xy;
-        float d = (textureLod(tNor, vec2(uv.x, uv.y * 0.5), 0.5).b * 2.0 - 1.0) * ${f(M.range)} - (m.w + vL.z * t);
-        hit = max(hit, smoothstep(0.02, 0.07, d) * (1.0 - smoothstep(0.3, 0.5, d)));
-      }
-      lit = 1.0 - 0.6 * hit * vStep.z;
-    }
+    alb = mix(alb, CR_SNOW, vUp.w * 0.2 * smoothstep(0.35, 0.85, up) * (1.0 - 0.5 * far));
+    ao = mix(min(sh * 1.2, 1.15), 0.7, far * 0.7) * low;
+    // Sky from above and the open bowl ahead shape the body even in shade.
+    form = mix(1.0, 0.62 + 0.42 * n.z + 0.22 * up, uCalm.w * (1.0 - 0.6 * far));
   }
-  float nl = clamp(dot(n, vL.xyz) * ${f(1 - how.wrap)} + ${f(how.wrap)}, 0.0, 1.0);
+  float nl = clamp(dot(n, vL.xyz) * ${f(1 - how.wrap)} + ${f(how.wrap)}, 0.0, 1.0)${how.wrap > 0.2 ? ` * ${f(0.45 / (0.3125 * (1 - how.wrap) + how.wrap))}` : ""};
   float back = kind > 0.5 ? 0.0 : (1.0 - n.z) * (1.0 - n.z) * clamp(-vL.z + 0.1, 0.0, 1.0) * (1.0 - far);
-  vec3 direct = vKey.rgb * ((nl * mix(0.5, 1.0, low) * lit + back * 0.2) * reach);
-  vec3 amb = vAmb.rgb * (0.85 + 0.4 * up);
+  vec3 direct = vKey.rgb * ((nl * mix(0.5, 1.0, low) + back * 0.2) * reach);
+  vec3 amb = vAmb.rgb * ((0.85 + 0.4 * up) * form);
   vec3 c = alb * ao * (direct + amb);
   // Holds bright cloth back so the players stay the brightest thing.
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -439,6 +420,7 @@ void main(){
   gl_FragColor = vec4(c + vAdd.rgb, alpha);
 }`,
   };
+  // The soft shade each near body throws on what is behind it.
   out.cast = {
     vertexShader: "#define CR_CAST\n" + out.vertexShader,
     fragmentShader: `
@@ -449,7 +431,7 @@ void main(){
   float lod = clamp(vTop.w + 2.5, 2.5, 3.5);
   float cov = textureLod(tAtlas, vUv.xy, lod).b * crIn(vLoc.xy);
   if (vPants.w > 0.0) cov = mix(cov, textureLod(tAtlas, vUv.zw, lod).b * crIn(vLoc.zw), vPants.w);
-  float k = smoothstep(0.05, 0.7, cov) * vStep.w;
+  float k = smoothstep(0.05, 0.7, cov) * vSplit.z;
   if (k < 0.01) discard;
   gl_FragColor = vec4(vec3(1.0 - k), 1.0);
 }`,

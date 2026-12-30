@@ -3,8 +3,8 @@
 // `club`; neighbors are found by position.
 import { CENTER_X, MID_Y, lin, mix3 } from "../../render/shared.js";
 
-const SKINS = ["#e2b294", "#d4a182", "#c5906e", "#b78363", "#a6765a", "#93644b", "#7a503b", "#5f3d2c"];
-const NEUTRAL = ["#34363b", "#4d5057", "#8a8884", "#9c9891", "#2c2d31", "#3a3c42", "#5f6268", "#77797d", "#33405a", "#5d6c82", "#8f8473", "#4b5446", "#6a4a3c", "#2f3136"];
+const SKINS = ["#e2b294", "#d4a182", "#c5906e", "#b78363", "#a6765a", "#98694f", "#865a43", "#774e3a"];
+const NEUTRAL = ["#34363b", "#4a4d54", "#7c7a77", "#8a867f", "#2c2d31", "#3a3c42", "#5a5d63", "#6c6e72", "#33405a", "#56647a", "#80766a", "#4b5446", "#6a4a3c", "#2f3136"];
 const PANTS = ["#3a465c", "#4a5870", "#303135", "#7a7262", "#4d4e52", "#343b4a", "#5b6880"];
 const HAIR = ["#1c1613", "#1c1613", "#2b1f17", "#3a2a1f", "#4a3526", "#6b5036", "#8c7250", "#77736e"];
 
@@ -69,7 +69,7 @@ export function crowdOf(theme = {}) {
   const key = String(theme.homeKey || (theme.home && theme.home.abbr) || "");
   const h = seedOf(key), r = (k) => hash(h, k, 7);
   const [share, second, cold, energy, out] = CROWDS[key] || [0.4 + r(1) * 0.15, 0.15 + r(2) * 0.15, 0.3 + r(3) * 0.4, 0.95 + r(4) * 0.15, 0];
-  return { key, seed: h, share: 0.34 + (share - 0.34) * 0.6, second, cold, energy, out, side: r(5) < 0.5 ? -1 : 1 };
+  return { key, seed: h, share: 0.34 + (share - 0.34) * 0.5, second, cold, energy, out, side: r(5) < 0.5 ? -1 : 1 };
 }
 
 const cumulative = (t) => {
@@ -103,14 +103,14 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
   const home = cloth(lin(homeT.primary || "#7a2030")), home2 = mix3(cloth(lin(homeT.secondary || "#c8c8c8")), [0.08, 0.08, 0.08], 0.28);
   const tame = (c) => scale3(c, Math.min(1, 0.13 / Math.max(luma(c), 1e-3)));
   const away = tame(cloth(lin(awayT.primary || "#20307a"))), away2 = tame(cloth(lin(awayT.secondary || "#c8c8c8")));
-  const neutral = NEUTRAL.map((c) => cloth(lin(c))), skins = SKINS.map((c) => { const l = lin(c, 0.85), g = luma(l); return mix3(l, [g, g, g], 0.05); });
+  const neutral = NEUTRAL.map((c) => cloth(lin(c))), skins = SKINS.map((c) => { const l = lin(c, 0.74), g = luma(l); return mix3(l, [g, g, g], 0.08); });
   const pants = PANTS.map((c) => cloth(lin(c))), hair = HAIR.map((c) => lin(c));
-  const white = scale3(cloth(lin("#d8d4cc")), 0.85), black = cloth(lin("#26272b"));
+  const white = scale3(cloth(lin("#d8d4cc")), 0.75), black = cloth(lin("#26272b"));
   const mean = (a) => [0, 1, 2].map((k) => a.reduce((s, c) => s + c[k], 0) / a.length);
   const neutralAvg = mean(neutral), caps = [0, 1, 4, 5, 6, 8].map((i) => scale3(neutral[i], 0.85));
   // Seats in the colors the stands are built in.
-  const seat = scale3(mix3(lin(homeT.primary || "#7a2030"), [0.12, 0.12, 0.12], 0.55), 0.5);
-  const clubSeat = scale3(mix3(home2, [0.1, 0.1, 0.1], 0.5), 0.75);
+  const seat = scale3(mix3(home, [0.1, 0.1, 0.11], 0.6), 0.75);
+  const clubSeat = scale3(mix3(home2, [0.1, 0.1, 0.1], 0.6), 0.7);
   const outCol = [home, home2, mix3(white, home, 0.12)][D.out];
 
   // Far more seats than usual: thin them out evenly to hold the budget.
@@ -144,7 +144,7 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
   // Visitors sit together in one corner off their sideline; the loudest
   // home section, all in one color, fills a block behind an end zone.
   const visit = sectionNear(groups, CENTER_X + 45, MID_Y + 62, null);
-  const loud = sectionNear(groups, CENTER_X + D.side * 14, MID_Y + 80, visit);
+  const loud = sectionNear(groups, CENTER_X + D.side * 22, MID_Y + 80, visit);
   const loud2 = D.share > 0.4 ? sectionNear(groups, CENTER_X - D.side * 44, MID_Y - 30, visit) : null;
   const within = (g, s, most, r) => g && (g.n < list.length * most || Math.hypot(s.x - g.x / g.n, s.y - g.y / g.n, s.z - g.z / g.n) < r);
 
@@ -189,6 +189,10 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
   const put = (i, k, c, m = 1) => { const o = i * 18 + k * 3; C3[o] = c[0] * m; C3[o + 1] = c[1] * m; C3[o + 2] = c[2] * m; };
   const blendPut = (i, k, a, b, t, m = 1) => { const o = i * 18 + k * 3; C3[o] = (a[0] + (b[0] - a[0]) * t) * m; C3[o + 1] = (a[1] + (b[1] - a[1]) * t) * m; C3[o + 2] = (a[2] + (b[2] - a[2]) * t) * m; };
   let last = -1, last2 = -1;
+  // Who was dressed in each patch of the stands, so the same person does
+  // not turn up again a row behind.
+  const worn = new Int16Array(4096).fill(-1);
+  const patch = (x, y, z) => ((Math.imul(Math.floor(x / 1.3), 73856093) ^ Math.imul(Math.floor(y / 1.3), 19349663) ^ Math.imul(Math.floor(z / 3), 83492791)) >>> 0) & 4095;
 
   let left = 0, prev = null;
   const G = { big: 0, small: 0, lead: 0, fill: 0, here: 0, fan: 0, up: 0, eager: 0, delay: 0, family: null, away: false, act: 0, covered: false, turn: 0 };
@@ -231,32 +235,34 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
     F.count++;
 
     const isAway = (g === visit && within(g, s, 0.06, 12)) || (G.away && !club && g !== loud);
-    const isLoud = !isAway && ((g === loud && within(g, s, 0.04, 10)) || (g === loud2 && within(g, s, 0.03, 8)));
+    const isLoud = !isAway && ((g === loud && within(g, s, 0.025, 8)) || (g === loud2 && within(g, s, 0.03, 8)));
     F.flag[i] = (terrace ? FLAG.terrace : 0) | (isAway ? FLAG.away : 0) | (open ? FLAG.front : 0) | (isLoud ? FLAG.loud : 0) | (s.club ? FLAG.club : 0);
     const main = isAway ? away : isLoud ? outCol : home, second = isAway ? away2 : isLoud && D.out === 1 ? home : home2;
-    let share = isAway ? (g === visit ? 0.55 : 0.8) : isLoud ? 0.8 : D.share + (G.big - 0.5) * 0.55 + (G.small - 0.5) * 0.3;
+    let share = isAway ? (g === visit ? 0.55 : 0.8) : isLoud ? 0.68 : D.share + (G.big - 0.5) * 0.6 + (G.small - 0.5) * 0.35;
     if (club) share *= 0.85;
     if (snow > 0 || wet > 0) share *= 0.85;
-    share = clamp(share, 0.12, isLoud ? 0.9 : 0.72);
-    const r = rnd() < 0.3 ? G.fan : rnd();
+    share = clamp(share, 0.15, isLoud ? 0.8 : 0.68);
+    const r = rnd() < 0.2 ? G.fan : rnd();
     const fan = r < share;
     const alt = fan && !isLoud && rnd() < D.second;
     const base = fan ? (alt ? second : main) : rnd() < 0.35 ? G.family : pick(neutral);
     const choose = castPick[(club ? 2 : 0) + (fan ? 1 : 0)];
     let who = choose(rnd());
-    // No twins side by side.
-    for (let t = 0; t < 3 && (who === last || who === last2); t++) who = choose(rnd());
+    // No twins side by side or just behind.
+    const here0 = patch(s.x, s.y, s.z), fore = patch(s.x + cx * 1.1, s.y + cy * 1.1, s.z - 0.5);
+    for (let t = 0; t < 4 && (who === last || who === last2 || who === worn[here0] || who === worn[fore]); t++) who = choose(rnd());
     last2 = last;
     last = who;
+    worn[here0] = who;
     const C = cast[who];
-    const tone = isLoud ? 0.72 + rnd() * 0.46 : 0.78 + rnd() * 0.4;
+    const tone = isLoud ? 0.6 + rnd() * 0.5 : 0.75 + rnd() * 0.42;
     const shirt = base;
     const tr = rnd();
-    const trim = fan ? (alt ? main : tr < 0.35 ? second : tr < 0.7 ? white : black) : tr < 0.25 ? main : tr < 0.5 ? white : tr < 0.8 ? black : scale3(shirt, 0.7);
+    const trim = fan ? (alt ? main : tr < 0.35 ? second : tr < 0.65 ? white : black) : tr < 0.25 ? main : tr < 0.5 ? white : tr < 0.8 ? black : scale3(shirt, 0.7);
 
     const row = s.row || 0;
-    let up = terrace ? 1 : (s.upper ? 0.15 : row < 8 ? 0.32 : 0.18) * D.energy * (0.4 + G.lead * 1.2);
-    if (!terrace) { if (isLoud) up = 0.4; if (club) up *= 0.7; if (isAway && g === visit) up += 0.1; }
+    let up = terrace ? 1 : (s.upper ? 0.18 : row < 12 ? 0.42 : 0.22) * D.energy * (0.4 + G.lead * 1.2);
+    if (!terrace) { if (isLoud) up = 0.5; if (club) up *= 0.85; if (isAway && g === visit) up += 0.1; }
     const standing = terrace || (rnd() < 0.45 ? G.up : rnd()) < up;
     const first = who * POSES;
     // Some only get to their feet.
@@ -272,7 +278,7 @@ export function dressCrowd(seats, theme = {}, { density = 0.93, wet = 0, snow = 
     if (standing) eager *= 0.8;
     F.eager[i] = clamp(eager, 0.02, 0.98);
     F.delay[i] = clamp(G.delay * 0.6 + rnd() * 0.25 + F.eager[i] * 0.3);
-    F.scale[i] = 0.95 + rnd() * 0.09;
+    F.scale[i] = 0.97 + rnd() * 0.09;
 
     // People never sit dead center, and turn a little toward the middle.
     if (terrace) {

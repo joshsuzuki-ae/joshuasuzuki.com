@@ -51,7 +51,7 @@ export function buildCrowd(light, seats, theme, density, data) {
   const U = {
     ...(light.more || {}), ...light.U, ...wx.uniforms,
     tFans: { value: fans }, tTab: { value: S.table }, tGrid: { value: S.grid },
-    tAtlas: { value: data.atlas || null }, tNor: { value: data.normals || null },
+    tAtlas: { value: data.atlas || null }, tNor: { value: data.normals || null }, tMask: { value: data.masks || null },
     uHist: { value: mood.hist },
     uMood: { value: new THREE.Vector4(0, 0, 0, 1) },
     uLook: { value: new THREE.Vector4(0, 0, 600, 0) },
@@ -59,7 +59,7 @@ export function buildCrowd(light, seats, theme, density, data) {
     uBall: { value: new THREE.Vector4(CENTER_X, MID_Y, 1, 0.5) },
     uTune: { value: new THREE.Vector4(TUNE.sun, TUNE.amb, TUNE.flood, TUNE.low) },
     uSheet: { value: new THREE.Vector4(TUNE.gain, TUNE.pull, TUNE.anchor, TUNE.relief) },
-    uCalm: { value: new THREE.Vector4(TUNE.calm, TUNE.hold, TUNE.cast, TUNE.self) },
+    uCalm: { value: new THREE.Vector4(TUNE.calm, TUNE.hold, TUNE.cast, TUNE.form) },
     uSeat: { value: new THREE.Vector3(...F.seat) },
     uSeat2: { value: new THREE.Vector3(...F.clubSeat) },
   };
@@ -84,9 +84,11 @@ export function buildCrowd(light, seats, theme, density, data) {
     return mesh;
   });
 
+  // Near and mid spectators throw a soft shade behind them.
   const shadeMat = new THREE.ShaderMaterial({ ...cast, uniforms: U, side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending,
     blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   shadeMat.userData.gxTag = "crowd-shade"; shadeMat.userData.weather = "own";
+  shadeMat.customProgramCacheKey = () => "gx-crowd-shade";
   const casters = [0, 1].map((i) => {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute("aV", new THREE.BufferAttribute(SHAPES[3].V, 4));
@@ -99,7 +101,7 @@ export function buildCrowd(light, seats, theme, density, data) {
   });
 
   const show = () => {
-    casters.forEach((m, i) => { m.geometry.instanceCount = sel.counts[i]; m.visible = sel.counts[i] > 0; });
+    casters.forEach((m, i) => { m.geometry.instanceCount = sel.counts[i]; m.visible = sel.counts[i] > 0 && sel.budget.cast > 0; });
     const u = U.uFrom.value;
     u.x = sel.from[0]; u.y = sel.from[1]; u.z = sel.from[2];
     meshes.forEach((mesh, i) => {
@@ -124,7 +126,7 @@ export function buildCrowd(light, seats, theme, density, data) {
   }
 
   return {
-    mesh: group, count: F.count, sel, U,
+    mesh: group, count: F.count,
     watch(state) {
       L = state;
       const first = !watched;
@@ -155,11 +157,11 @@ export function buildCrowd(light, seats, theme, density, data) {
       U.uLook.value.w = b.soft; U.uFrom.value.w = b.blend;
     },
     // What the last frame drew.
-    stats: () => ({ sheets: sel.counts.slice(), from: sel.from.slice(), triangles: SHAPES.reduce((s, g, i) => s + g.tris * sel.counts[i], 0), mood: [...mood.level] }),
+    stats: () => ({ sheets: sel.counts.slice(), from: sel.from.slice(), triangles: SHAPES.reduce((s, g, i) => s + g.tris * sel.counts[i], 0) + casters.reduce((s, m) => s + (m.visible ? 2 * m.geometry.instanceCount : 0), 0), mood: [...mood.level] }),
     dispose() {
       group.removeFromParent();
-      for (const m of meshes) m.geometry.dispose();
-      material.dispose();
+      for (const m of [...meshes, ...casters]) m.geometry.dispose();
+      material.dispose(); shadeMat.dispose();
       fans.dispose();
       if (own) { S.table.dispose(); S.grid.dispose(); }
     },

@@ -6,9 +6,9 @@
 // sheets, and the pixels per yard (on a 720-line picture) from which
 // each is used.
 export const BUDGETS = [
-  { most: [350, 2200, 9000], from: [42, 13, 7], soft: 0, blend: 1 },
-  { most: [160, 1200, 6000], from: [50, 16, 9], soft: 0.15, blend: 1 },
-  { most: [0, 500, 3000], from: [1e4, 22, 12], soft: 0.3, blend: 0 },
+  { most: [300, 1800, 9000], from: [42, 12, 7], soft: 0, blend: 1, cast: 1 },
+  { most: [140, 1000, 6000], from: [50, 15, 9], soft: 0.15, blend: 1, cast: 1 },
+  { most: [0, 400, 3000], from: [1e4, 22, 12], soft: 0.3, blend: 0, cast: 0 },
 ];
 export const MOST = [0, 1].map((l) => Math.max(...BUDGETS.map((b) => b.most[l])));
 export const NEVER = 1e4;
@@ -117,7 +117,6 @@ export function createSelector(pos, chunks, kind) {
   return {
     lists, counts, from, select, all,
     get budget() { return budget; },
-    force(b) { budget = b; stale = true; },
     quality(level) { const b = BUDGETS[Math.max(0, Math.min(BUDGETS.length - 1, level | 0))]; if (b !== budget) { budget = b; stale = true; } return budget; },
   };
 }

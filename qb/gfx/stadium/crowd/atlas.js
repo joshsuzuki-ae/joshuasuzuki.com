@@ -43,8 +43,8 @@ export function prepare(meta, relief = null) {
   const rw = ACROSS * GX, rh = Math.ceil(NC / ACROSS) * GY, R = new Uint8Array(rw * rh * 4);
   for (let i = 0; i < NC; i++) {
     const src = typeof meta.cells[i] === "number" ? meta.cells[i] : i, c = meta.cells[src], v = meta.views[src % NV];
-    const [px, py, w, h, x0, y0, cw, ch, mean, a0, bu, bv] = c;
-    T.set([px / W, py / H, w / W, h / H, x0, y0, cw, ch, a0, bu, bv, mean, v[0], v[1], w / cw, src], i * CELL * 4);
+    const [px, py, w, h, x0, y0, cw, ch, , a0, bu, bv, split = 0.5] = c;
+    T.set([px / W, py / H, w / W, h / H, x0, y0, cw, ch, a0, bu, bv, split, v[0], v[1], w / cw, src], i * CELL * 4);
     for (let j = 0; j < GY; j++) for (let k = 0; k < GX; k++) {
       const o = (((Math.floor(i / ACROSS)) * GY + j) * rw + (i % ACROSS) * GX + k) * 4;
       if (have) for (let q = 0; q < 4; q++) R[o + q] = relief[src * g + (j * GX + k) * 4 + q];

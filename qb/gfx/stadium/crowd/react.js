@@ -35,6 +35,10 @@ export function moodOf(L, cheer) {
       // Home fans get up when their defense needs a stop.
       if (homeDefends && (tense || red)) out[0] = Math.max(out[0], 0.12 + (tense ? 0.14 : 0) + (red ? 0.08 : 0) + ((L.down || 1) === 4 ? 0.1 : 0));
       else if (!homeDefends && red && tense) out[0] = Math.max(out[0], 0.1);
+    } else if (L.phase === "yac" && L.outcome && L.outcome.side === "D") {
+      // An interception is being run back.
+      out[L.outcome.home ? 0 : 1] = Math.max(out[L.outcome.home ? 0 : 1], 0.7);
+      out[L.outcome.home ? 3 : 2] = 0.4;
     } else if (L.phase === "air" || L.phase === "yac") {
       const gain = (L.ball ? L.ball[1] : 0) - (L.los || 0);
       const k = clamp((gain - 12) / 30) * 0.55 + (L.ball && L.ball[1] > 90 ? 0.15 : 0);

@@ -7,19 +7,36 @@ import { buildCrowd } from "../stadium/crowd/build.js";
 
 const FILES = {
   atlas: new URL("./assets/crowd/atlas.webp", import.meta.url).href,
+  masks: new URL("./assets/crowd/masks.webp", import.meta.url).href,
   normals: new URL("./assets/crowd/normals.webp", import.meta.url).href,
   relief: new URL("./assets/crowd/relief.bin", import.meta.url).href,
   meta: new URL("./assets/crowd/atlas.json", import.meta.url).href,
 };
 
-const texture = (name) => new THREE.TextureLoader().loadAsync(FILES[name]).catch(() => {
+const image = (name) => new THREE.ImageLoader().loadAsync(FILES[name]).catch(() => {
   throw new Error(`could not load crowd ${name}`);
-}).then((t) => {
-  progressed();
+}).then((img) => { progressed(); return img; });
+const kept = (t) => { t.userData.freeAfterUpload = true; t.needsUpdate = true; return t; };
+const texture = (name) => image(name).then((img) => {
+  const t = new THREE.Texture(img);
   t.flipY = false;
   t.colorSpace = THREE.NoColorSpace;
-  t.userData.freeAfterUpload = true;
-  return t;
+  return kept(t);
+});
+// Two channels of an image, at half the memory.
+const pair = (name) => image(name).then((img) => {
+  const { width: w, height: h } = img, cv = document.createElement("canvas");
+  cv.width = w; cv.height = h;
+  const g = cv.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, w, h).data, out = new Uint8Array(w * h * 2);
+  for (let i = 0, o = 0; i < px.length; i += 4, o += 2) { out[o] = px[i]; out[o + 1] = px[i + 1]; }
+  cv.width = cv.height = 0;
+  const t = new THREE.DataTexture(out, w, h, THREE.RGFormat, THREE.UnsignedByteType);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  return kept(t);
 });
 const bytes = (name) => fetch(FILES[name]).then((r) => {
   if (!r.ok) throw new Error(`could not load crowd ${name}: ${r.status}`);
@@ -32,8 +49,8 @@ export async function loadCrowdAssets() {
     const meta = JSON.parse(new TextDecoder().decode(m));
     return { meta, shared: prepare(meta, new Uint8Array(r)) };
   });
-  const [atlas, normals, { meta, shared }] = await Promise.all([texture("atlas"), texture("normals"), built]);
-  return { atlas, normals, meta, shared };
+  const [atlas, masks, normals, { meta, shared }] = await Promise.all([texture("atlas"), pair("masks"), pair("normals"), built]);
+  return { atlas, masks, normals, meta, shared };
 }
 
 export function createCrowd({ light, seats, theme, density = 0.93, data }) {
