@@ -19,13 +19,22 @@ const safely = (fn) => {
   }
 };
 
+// The mix's channels (CHANNELS in ../audio/ui.js), which `fpAudio` doesn't list itself.
+export const MIX = [
+  { id: "master", label: "Volume", hint: "Everything you hear" },
+  { id: "voice", label: "Voices", hint: "The coach on the radio and the quarterback" },
+  { id: "crowd", label: "Crowd", hint: "The stadium and its reactions" },
+  { id: "effects", label: "Effects", hint: "The ball, hits, footsteps, whistles and weather" },
+  { id: "ui", label: "Interface", hint: "Menu and button sounds" },
+];
+
 function joinAudio(a) {
-  const channels = Array.isArray(a.CHANNELS) ? a.CHANNELS : [];
+  const channels = Array.isArray(a.CHANNELS) ? a.CHANNELS : MIX;
   if (typeof a.getVolume !== "function" || typeof a.setVolume !== "function") return;
   channels.forEach((c, i) => {
     const id = `audio.${c.id}`;
     if (hasSetting(id)) return;
-    safely(() => registerSetting({ id, group: "Audio", order: 20 + i, type: "range", label: c.label || c.id, hint: c.hint || "", min: 0, max: 1, step: 0.05, default: 1, format: (v) => `${Math.round(v * 100)}%`, get: () => a.getVolume(c.id), set: (v) => a.setVolume(c.id, v) }));
+    safely(() => registerSetting({ id, group: "Audio", order: 20 + i, type: "range", label: c.label || c.id, hint: c.hint || "", min: 0, max: 1, step: 0.05, default: 1, format: (v) => `${Math.round(v * 100)}%`, dim: () => a.enabled === false, get: () => a.getVolume(c.id), set: (v) => a.setVolume(c.id, v) }));
   });
   if (channels.length) a.ownSettings = true;
   if (channels.length && typeof a.resetVolumes === "function") registerSetting({ id: "audio.reset", group: "Audio", order: 900, type: "action", label: "Reset volumes", hint: "Every channel back to full.", button: "Reset", done: "Reset", run: () => (a.resetVolumes(), settingChanged()) });

@@ -9,6 +9,7 @@ import { passerRating, bandOf, playText, dayCeiling, tierOf, TIER_LABEL } from "
 import { dailyNumber, gameGrade } from "../../../js/sim/game.js";
 import { TEAMS, PLAYBOOK_TEAMS, teamByCode } from "../../../js/render/teams.js";
 import { ALL, GROUPS, byId, teamLook } from "../situation-words.js";
+import { gfxFlag } from "../../../js/gameday/gfx-gate.js";
 import { savedDailyFor, snapshotDaily } from "../resume.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -23,7 +24,7 @@ export const playGrade = (v) => playText(v).replace("−", "-");
 
 // The link to the main game keeps the renderer that was asked for.
 export function mainGameHref(search = "") {
-  const gfx = new URLSearchParams(search).get("gfx");
+  const gfx = gfxFlag(search);
   return gfx ? `../?gfx=${encodeURIComponent(gfx)}` : "../";
 }
 
@@ -437,7 +438,8 @@ export function situationFinal(g) {
     grade: grade === null ? null : one(grade),
     band: grade === null ? "No passing snaps graded" : bandOf(grade),
     gradeTone: toneOf(grade),
-    stats: statLine(g.stats),
+    // (No rating where nothing was thrown.)
+    stats: statLine(g.stats).slice(0, g.stats && g.stats.att > 0 ? 5 : 4),
     real: sit.outcome ? { head: [sit.game, dateText(sit.date, { year: true })].filter(Boolean).join(" · "), text: sit.outcome } : null,
     drives: (over.drives || []).map((d) => {
       const kind = (d.over && d.over.kind) || d.outcome || d.kind || "";

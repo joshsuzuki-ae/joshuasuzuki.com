@@ -50,7 +50,6 @@ import { createInput, OVER_UI } from "./controls/input.js";
 import { draggedOff, insideRect } from "./controls/aim.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
-import { legacyBindings } from "./controls/bindings.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
@@ -3697,7 +3696,6 @@ const settings = () => [
     },
   },
   { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
-  ...controls.legacySettings(),
 ];
 
 function resumeDaily() {
@@ -4581,21 +4579,6 @@ const guide = createGuide({
   changed: () => controls.guideChanged(),
 });
 controls.attachGuide(guide);
-// Until the menus offer it themselves: the guide again, from the controls sheet.
-function replayGuideButton() {
-  if (controls.ownSettings || bench || guide.available === false) return null;
-  return h("button", {
-    class: "btn fp-guide-replay",
-    type: "button",
-    text: guide.status === "done" || guide.status === "skipped" ? "Replay tutorial" : "Start tutorial",
-    onclick: () => {
-      guide.replay();
-      if (closeSheet) closeSheet();
-      menuLead().go();
-    },
-  });
-}
-
 // Once each, the first time he is at the line.
 function firstHints(s) {
   if (guide.owns) return;

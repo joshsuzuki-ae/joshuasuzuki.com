@@ -355,3 +355,71 @@ test("main.js hands the menus everything they ask of it", () => {
   const asked = new Set([...read("js/menus/index.js").matchAll(/host\.(\w+)/g)].map((m) => m[1]));
   for (const k of asked) assert.match(given, new RegExp(`\\n  (async )?${k}\\b`), `host.${k}`);
 });
+
+test("the game's own controls, volumes and graphics choice each get one row and work", async () => {
+  const B = await menus("bridge.js");
+  const S = await menus("settings.js");
+  const { createControlsApi } = await load("fp/js/controls/api.js");
+  const { createGuide } = await load("fp/js/controls/guide.js");
+  const { createUiAudio, CHANNELS } = await load("fp/js/audio/ui.js");
+  const { nextGate } = await load("fp/js/picture-next.js");
+  const drop = (id) => S.registerSetting({ id, label: "x" })();
+  drop("graphics.renderer");
+  const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
+
+  const win = new EventTarget();
+  win.fpControls = createControlsApi({ storage: memory(), tell() {} });
+  win.fpAudio = createUiAudio({ store: memory(), target: null }).api;
+  const device = { side: 900, memory: 8, webgl: true, hardware3d: true, halfFloat: true };
+  const gate = nextGate("?gfx=new", { device, storage: memory(), page: win, load: () => ({}) });
+  S.exposeMenus(win);
+  B.watchGuide(win);
+  const guide = createGuide({ app: {}, params: new URLSearchParams(), bench: false });
+  win.fpControls.attachGuide(guide);
+  assert.equal(!!B.guideOf(win), guide.available !== false);
+  B.joinOthers(win);
+  B.joinOthers(win);
+  assert.deepEqual(win.fpControls.legacySettings(), []);
+  assert.ok(win.fpAudio.ownSettings);
+
+  const rows = (ctx) => S.settingGroups(ctx).flatMap((g) => g.items);
+  for (const touch of [false, true]) {
+    const all = rows({ touch });
+    assert.equal(new Set(all.map((d) => d.label)).size, all.length, "no row twice");
+    const opts = win.fpControls.options({ device: touch ? "touch" : "desktop" });
+    assert.deepEqual(all.filter((d) => d.group === "Controls").map((d) => d.id), [...opts.map((o) => `controls.${o.id}`), "controls.reset"]);
+    for (const o of opts) {
+      const next = o.kind === "toggle" ? !o.default : o.kind === "range" ? o.max : o.choices.find((c) => c.value !== o.default).value;
+      S.setSetting(`controls.${o.id}`, next);
+      assert.equal(win.fpControls.get(o.id), next, o.id);
+      assert.equal(S.settingValue(`controls.${o.id}`), next, o.id);
+    }
+    all.find((d) => d.id === "controls.reset").run();
+    for (const o of opts) assert.equal(S.settingValue(`controls.${o.id}`), o.default, o.id);
+  }
+
+  const all = rows({});
+  assert.deepEqual(B.MIX, CHANNELS.map((c) => ({ ...c })));
+  const audio = all.filter((d) => d.group === "Audio");
+  assert.deepEqual(audio.map((d) => d.id), [...CHANNELS.map((c) => `audio.${c.id}`), "audio.reset"]);
+  for (const c of CHANNELS) {
+    S.setSetting(`audio.${c.id}`, 0.4);
+    assert.equal(win.fpAudio.getVolume(c.id), 0.4);
+  }
+  audio.at(-1).run();
+  assert.equal(S.settingValue("audio.master"), 1);
+
+  assert.deepEqual(all.filter((d) => d.group === "Graphics").map((d) => d.id), ["graphics.renderer"]);
+  assert.equal(S.settingValue("graphics.renderer"), "enhanced");
+  S.setSetting("graphics.renderer", "standard");
+  assert.equal(gate.setting().value, "standard");
+  gate.setting().set("enhanced");
+  assert.equal(S.settingValue("graphics.renderer"), "enhanced");
+
+  for (const [kind, dev] of [["keys", "desktop"], ["touch", "touch"]]) {
+    const want = win.fpControls.bindings({ device: dev }).filter((g) => g.rows.length);
+    assert.deepEqual(S.controlsFor(kind, []).map((g) => [g.id, g.rows.length]), want.map((g) => [g.id, g.rows.length]));
+  }
+  for (const d of [...rows({ touch: true }), ...rows({ touch: false })]) drop(d.id);
+  S.registerControls(null);
+});

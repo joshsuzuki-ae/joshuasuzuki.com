@@ -56,7 +56,7 @@ export { backdropCam };
 // ------------------------------------------------------------ the game's own settings
 
 const OWN = {
-  Sound: { id: "sound", group: "Audio", order: 10, type: "toggle", hint: "All game sound on or off.", about: "Turns every sound in the game on or off: the coordinator's call, the crowd, the hits and the menus." },
+  Sound: { id: "sound", group: "Audio", order: 10, type: "toggle", hint: () => (window.fpAudio && window.fpAudio.status === "failed" ? "Sound couldn't load. The game will try again." : "All game sound on or off."), about: "Turns every sound in the game on or off: the coordinator's call, the crowd, the hits and the menus." },
   Camera: { id: "camera", group: "Game", order: 10, hint: "Where each snap starts.", about: "Helmet puts you behind the quarterback's eyes. Film cam looks down from behind the offense. You can switch at any time during a game." },
   "Broadcast lines": { id: "lines", group: "Game", order: 20, hint: "The lines of scrimmage and to gain on the turf.", about: "Draws the line of scrimmage and the first-down line on the field. Film cam always shows them." },
   Helmet: { id: "helmet", group: "Game", order: 30, hint: "The facemask at the edge of your view.", about: "Shows the inside of the helmet and its facemask around the view, or clears it away." },
@@ -417,14 +417,14 @@ export function createMenus(host) {
     dailyFinal(g, share) {
       coming = null;
       ended = g;
-      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: () => host.menu(), href, share }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
+      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
     },
 
     situationFinal(g) {
       coming = null;
       ended = g;
       shell.show(
-        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: () => host.menu() }),
+        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: leave }),
         { kind: "final", dress: dress(matchup(app.theme, g.weather)) }
       );
     },

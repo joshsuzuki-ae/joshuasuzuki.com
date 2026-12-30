@@ -104,6 +104,7 @@ function settingRow(def, ctx, told) {
   const show = api.sync;
   api.sync = () => {
     show();
+    if (def.dim) row.toggleAttribute("data-dim", !!def.dim());
     if (note && typeof def.hint === "function") note.textContent = hintOf(def, ctx);
   };
   api.sync();
@@ -242,7 +243,7 @@ export function controlsScreen({ keys, touch, onTouch, back, kicker, guide = nul
   }
   fill();
   const bar = tabs([{ id: "keys", name: "Keyboard & mouse" }, { id: "touch", name: "Touch" }], device, (d) => ((device = d), fill()), "Device");
-  const acts = [guide ? button({ label: guide.label, kind: "primary", glyph: "help", nav: "guide", sound: "start", go: guide.go }) : null, tune ? button({ label: "Control settings", kind: "quiet", glyph: "sliders", nav: "tune", go: tune }) : null].filter(Boolean);
+  const acts = [guide ? button({ label: guide.label, kind: "primary", glyph: "help", nav: "guide", sound: "start", go: guide.go }) : null, tune ? button({ label: "Control settings", "aria-label": "Control settings", title: "Control settings", kind: "quiet", glyph: "sliders", nav: "tune", go: tune }) : null].filter(Boolean);
   const { el } = frame({ id: "controls", title: "Controls", kicker, back, side: [bar.el, acts.length ? h("div", { class: "qm-ctl-acts" }, acts) : null], keys: [[["↑", "↓"], "Scroll"], [["Q", "E"], "Device"], ["Esc", "Back"]] }, box);
   const scroll = scrollKeys(box);
   return {
