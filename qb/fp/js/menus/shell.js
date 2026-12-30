@@ -312,8 +312,15 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
   // Space presses a button as it comes up; it was pressed on the way down.
   window.addEventListener("keyup", (ev) => live() && codeOf(ev) === "Space" && document.activeElement.tagName !== "TEXTAREA" && ev.preventDefault(), true);
   window.addEventListener("pointerdown", (ev) => setInput(ev.pointerType === "mouse" ? "mouse" : "touch"), true);
-  // A double press that opened a screen doesn't also act on what it opened.
-  window.addEventListener("click", (ev) => { if (ev.detail === 1) pressed = top(); }, true);
+  // A double press that opened or closed a screen doesn't also act on what came up under it.
+  // Keys and gamepads click with a detail of 0.
+  window.addEventListener("click", (ev) => {
+    if (ev.detail === 1) pressed = top();
+    else if (ev.detail > 1 && input !== "touch" && live() && !blocked() && (pressed ? pressed.id : null) !== top().id) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
+  }, true);
   window.addEventListener("dblclick", (ev) => { if (live() && pressed !== top()) ev.stopPropagation(); }, true);
   window.addEventListener("pointermove", (ev) => ev.pointerType === "mouse" && (ev.movementX || ev.movementY) && setInput("mouse"), { capture: true, passive: true });
   new MutationObserver(() => root && !live() && drop()).observe(overlay, { childList: true, attributes: true, attributeFilter: ["hidden"] });
