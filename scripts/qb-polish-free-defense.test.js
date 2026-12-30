@@ -9,7 +9,7 @@ import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
 import { freeReady } from "../qb/js/sim/free-scramble.js";
 import { coverageStep } from "../qb/js/sim/coverage.js";
 import { rushStep } from "../qb/js/sim/rush.js";
-import { DEFEND, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freePressure } from "../qb/js/sim/free-scramble-defense.js";
+import { DEFEND, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freePressure, freeRally } from "../qb/js/sim/free-scramble-defense.js";
 
 // `quiet` puts the rush on the ground, so that the rest can be watched.
 function snap(more = {}, { quiet = false } = {}) {
@@ -63,6 +63,7 @@ test("the hooks do nothing before he is steered", () => {
   assert.equal(freeTackler(s, {}), undefined);
   assert.equal(freeMiss(s, r), 0.28);
   assert.equal(freePressure(s, null), null);
+  assert.equal(freeRally(s, cover(s)[0]), false);
 });
 
 test("pocket steps leave the defense asleep", () => {
@@ -212,6 +213,60 @@ test("leaving a boot's roll wakes the defense, and following it doesn't", () => 
   const b = boot();
   go(b, 0, -1, 3, 1, awake);
   assert.ok(awake(b) && !b.scramble);
+});
+
+test("turning up out of a boot's roll brings the defenders over that side down", () => {
+  for (const coverage of ["cover3", "cover1", "cover4"]) {
+    const s = wait(snap({ concept: "paBoot", formation: "ucDoubles", coverage }, { quiet: true }), 3, (z) => z.t >= z.drop.setTime);
+    const x = s.bootSide * 0.4;
+    go(s, x, 1, 2, 1, awake);
+    assert.ok(awake(s) && !s.scramble && depth(s) > 3, `${coverage} read early`);
+    go(s, x, 1, 1, 1, (z) => chasing(z).length >= 2);
+    assert.ok(chasing(s).length >= 2 && !s.qbRunner, `${coverage} defenders come before he crosses`);
+    assert.ok(chasing(s).every((d) => men(s)[d.id].why === "fit"));
+    // Pulled up, they go back to their coverage.
+    go(s, s.bootSide, -0.3, 1.2, 1, (z) => z.free.threat === null);
+    assert.equal(s.free.threat, null);
+    assert.equal(chasing(s).length, 0, `${coverage} let go`);
+  }
+  // Carried on, he is met well short of a long run.
+  const s = wait(snap({ concept: "paBoot", formation: "ucDoubles" }, { quiet: true }), 3, (z) => z.t >= z.drop.setTime);
+  go(s, s.bootSide * 0.4, 1, 8, 1);
+  assert.ok(s.phase !== "live" && s.qb.y - s.los < 15, `gained ${s.qb.y - s.los}`);
+});
+
+test("on a screen the defense leaves the screen for a quarterback who takes off", () => {
+  const calls = [{ concept: "teScreen", formation: "aceTwins" }, { concept: "rbScreen" }, { concept: "bubbleScreen" }];
+  for (const call of calls) {
+    const s = wait(snap(call, { quiet: true }), 1.4);
+    assert.ok(s.screen, call.concept);
+    const side = -s.screen.side;
+    go(s, side, 0, 3, 1, out);
+    go(s, side, 0, 1, 1, (z) => chasing(z).length >= 2);
+    assert.ok(chasing(s).length >= 2 && !s.qbRunner, `${call.concept} rallies`);
+    assert.equal(s.free.def.ripe, 0);
+    for (const d of chasing(s)) assert.ok(freeRally(s, d));
+    // A block made now holds only briefly, and he isn't taken again at once.
+    const d = chasing(s)[0];
+    d.blockedUntil = s.t + 3;
+    wait(s, DT);
+    assert.ok(d.blockedUntil <= s.t + DEFEND.scrHold);
+    d.blockedUntil = s.t + 3;
+    wait(s, DT);
+    assert.ok(d.blockedUntil <= s.t);
+  }
+  // A rusher who had read the screen comes back for him.
+  const s = wait(snap(calls[0]), 1.4);
+  for (const r of s.rushers) r.down = 99;
+  go(s, -s.screen.side, 0, 3, 1, out);
+  wait(s, 0.5);
+  const r = s.rushers[0];
+  Object.assign(r.rush, { readsScreen: true, phase: "free", blockerId: null });
+  r.down = 0;
+  assert.ok(s.screen.releasedAt != null);
+  assert.equal(freeRush(s, r, DT), true);
+  // Other concepts keep their own answer.
+  assert.equal(go(set({}, { quiet: true }), 1, 0, 2, 1, awake).free.def.fit, null);
 });
 
 test("attacking the line raises the threat and brings defenders up", () => {
