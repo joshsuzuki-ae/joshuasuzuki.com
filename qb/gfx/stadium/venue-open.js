@@ -865,16 +865,18 @@ function lodge(G, p, w, h, yaw, i) {
   for (const k of [-0.25, 0.25]) if ((i + (k > 0)) % 3) nightLight(G, add(add(add(p, f, k * w), o, w * 0.35 + 0.8), UP, h * 0.55), 1.8, 1.6, k3(c, 0.5));
 }
 
-// Ground all round, leaving out what `skip` claims.
-function apron(G, c, skip) {
+// Ground all round, cut off at the bank `bank(x)` so none of it lies in
+// the water's plane.
+function apron(G, c, bank) {
   G.use(c, K.hill);
   const n = 48;
+  const p = (t, d) => { const q = at(t, d, -0.6); q[1] = Math.min(q[1], MID_Y + bank(q[0] - CENTER_X) - 0.5); return q; };
   for (let i = 0; i < n; i++) {
     const a0 = (i / n) * PERIMETER, a1 = ((i + 1) / n) * PERIMETER;
     for (const [d0, d1] of [[15, 70], [70, 200], [200, 450], [450, 820]]) {
       const m = at((a0 + a1) / 2, (d0 + d1) / 2);
-      if (skip && d0 > 60 && skip(m[0] - CENTER_X, m[1] - MID_Y)) continue;
-      G.face(at(a0, d0, -0.6), at(a1, d0, -0.6), at(a1, d1, -0.6), at(a0, d1, -0.6), UP);
+      if (d0 > 60 && m[1] - MID_Y > bank(m[0] - CENTER_X) - 80) continue;
+      G.face(p(a0, d0), p(a1, d0), p(a1, d1), p(a0, d1), UP);
     }
   }
 }
@@ -1066,7 +1068,7 @@ function riverView(S, kind, flip) {
     return 345 + 150 * smooth(0, -300, q) - 45 * smooth(20, 140, q) + 50 * smooth(240, 600, q) + 6 * Math.sin(q / 60);
   };
   const WZ = -0.6, GZ = -0.1;
-  apron(G, [0.1, 0.1, 0.08], (x, y) => y > nearB(x) - 80);
+  apron(G, [0.1, 0.1, 0.08], nearB);
   const xs = []; for (let i = 0; i <= 64; i++) xs.push(spread(i / 64, -820, 820, 0.5));
   // Keep everything inside a disc of about 900.
   const lim = (x, y, z) => { const r = Math.hypot(x, y), k = r > 880 ? 880 / r : 1; return W3(x * k, y * k, z); };

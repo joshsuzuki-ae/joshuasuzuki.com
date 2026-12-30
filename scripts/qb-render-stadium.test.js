@@ -9,9 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, looks, teams, bowl, venues, build, parts, signs, stadium, link, camera] = await Promise.all(
+const [shared, lighting, looks, teams, bowl, venues, build, parts, signs, stadium, link, camera, kit] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "gfx/render/looks/index.js", "js/render/teams.js", "gfx/stadium/bowl.js", "gfx/stadium/venues.js",
-    "gfx/stadium/build.js", "gfx/stadium/parts.js", "gfx/stadium/signs.js", "gfx/render/stadium.js", "gfx/stadium/link.js", "gfx/camera/geom.js"].map(load),
+    "gfx/stadium/build.js", "gfx/stadium/parts.js", "gfx/stadium/signs.js", "gfx/render/stadium.js", "gfx/stadium/link.js", "gfx/camera/geom.js", "gfx/stadium/kit.js"].map(load),
 );
 const { THREE, CENTER_X, MID_Y, BAKED_SHADOW } = shared;
 
@@ -212,6 +212,28 @@ test("no sign, screen or pane lies close over another face", () => {
     const found = crowded(G);
     assert.equal(found.length, 0, `${key}: ${found.slice(0, 5).join("; ")}`);
   }
+});
+
+test("no land lies in the plane of the water", () => {
+  let wet = 0;
+  for (const { key, G } of built) {
+    const C = G.far, water = [], land = [];
+    each(C, (a, b, c, P) => {
+      if (Math.abs(P[a + 2] - P[b + 2]) > 0.01 || Math.abs(P[a + 2] - P[c + 2]) > 0.01 || P[a + 2] > 2) return;
+      (C.mat[(a / 3) * 4] === kit.K.water ? water : land).push([a, b, c]);
+    });
+    if (water.length) wet++;
+    const P = C.pos;
+    const over = (from, onto) => {
+      for (const t of from) for (let k = 0; k < 3; k++) {
+        // Just inside each corner, where a sliver of overlap shows.
+        const [x, y, z] = [0, 1, 2].map((q) => P[t[k] + q] * 0.9 + (P[t[(k + 1) % 3] + q] + P[t[(k + 2) % 3] + q]) * 0.05);
+        for (const [a, b, c] of onto) if (Math.abs(P[a + 2] - z) < 0.3 && hit(P, a, b, c, [x, y, z + 1], [0, 0, -2])) assert.fail(`${key}: land and water share a plane at ${x.toFixed(0)}, ${y.toFixed(0)}`);
+      }
+    };
+    over(water, land); over(land, water);
+  }
+  assert.ok(wet > 0, "some venue has water");
 });
 
 test("lamps, flags and one floodlight bank over each corner", () => {
