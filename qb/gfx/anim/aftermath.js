@@ -87,7 +87,9 @@ export function createAftermath(core) {
         if (on || !f.cut) { run.t += step; run.now += step; }
       } else { run.t += step; run.now += step; }
       clock = run.now;
-      return { ...f, state: run.state, replay: false, tape: null, lead: 0, now: run.now, contactReplay: !run.on, fallers: run.fallers, deadFor: run.t, pacedFall: true };
+      // Coming off the tape, bodies are eased across as into the broadcast
+      // ending: a detour round the quarterback ends here at once.
+      return { ...f, state: run.state, replay: false, tape: null, lead: 0, now: run.now, contactReplay: !run.on, fallers: run.fallers, deadFor: run.t, pacedFall: true, handover: !run.on };
     },
   };
 }
