@@ -9,8 +9,9 @@ import { createDriver } from "../qb/gfx/anim/driver.js";
 import { tapeEase } from "../qb/gfx/anim/ease.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
-import { createCatchEase, createApart, createMotion, momentOf, catchEased, aheadX, aheadY } from "../qb/js/gameday/motion.js";
+import { createCatchEase, createApart, createRoundQb, createMotion, momentOf, catchEased, aheadX, aheadY } from "../qb/js/gameday/motion.js";
 import { rememberApart } from "../qb/js/gameday/tape-kept.js";
+import { rememberRoundQb } from "../qb/js/gameday/tape-kept-round.js";
 import { scrubbable, spacingDt } from "../qb/js/gameday/tape-scrub.js";
 import { DT, PHASES, PLAYS_OF, played } from "./qb-camera-plays.js";
 
@@ -238,4 +239,18 @@ test("the new renderer spaces players alike however the moment is reached", () =
   };
   const seen = playThrough((x) => at(x, false, x === 0), 150);
   for (const x of [60, 120, 90, 140, 30]) assert.ok(gap(at(x, true), seen[x]) < 1e-4, `step ${x}`);
+});
+
+test("the bend round the quarterback is put back on a seek", () => {
+  const P = SACK, n = Math.min(200, P.frames.length - 1);
+  const plain = () => spacer(P, { round: createRoundQb() });
+  const at = spacer(P, { round: rememberRoundQb(createRoundQb()) }), seen = playThrough(at, n);
+  playThrough(plain(), n).forEach((s, x) => assert.equal(gap(s, seen[x]), 0, `first pass unchanged at ${x}`));
+  const [was, x] = worstStep(P, seen, plain);
+  assert.ok(was > 0.1, `settling afresh differs (${was})`);
+  assert.ok(gap(at(x, { paused: true }), seen[x]) < 1e-9);
+  assert.ok(gap(at(x + 15, { paused: true }), seen[x + 15]) < 1e-9);
+  assert.ok(gap(at(x, { paused: true }), seen[x]) < 1e-9);
+  for (let i = x + 1; i <= x + 20; i++) assert.ok(gap(at(i), seen[i]) < 1e-6, `plays on as before at ${i}`);
+  assert.match(src("js/gameday/scene.js"), /rememberRoundQb\(createRoundQb\(\)\)[\s\S]*roundQb\.frame\(play, pLead, frame\.eyes, figScale, dt\);\n\s*roundQb\.update\(/);
 });

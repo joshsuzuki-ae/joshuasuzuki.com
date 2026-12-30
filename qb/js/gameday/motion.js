@@ -5730,6 +5730,8 @@ export function createRoundQb() {
       lanes.clear();
       forget();
     },
+    // What it carries from frame to frame, for tape-kept-round.js to keep.
+    carried: () => ({ lanes, take(offense) { lanes.clear(); of = offense; } }),
     get: (id) => {
       const L = lanes.get(id);
       return L && (L.dx || L.dy) ? [L.dx, L.dy] : null;
