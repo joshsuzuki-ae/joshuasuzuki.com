@@ -56,12 +56,18 @@ function fakeClock() {
   };
 }
 
-// A shipped snap played out by the simulation, as snap-flow would run it.
+// A Daily snap played out by the simulation, as snap-flow would run it.
 // how: "best" throws the answer, "lob" lobs late, "run" scrambles, "hold" waits.
 async function realPlay({ date, book, how, at }) {
-  const res = await fetch(`/qb/data/first-snaps/${date}.json`);
-  // (Old dates leave the shipped set and are drawn again.)
-  const prebuilt = res.ok ? unpack((await res.json()).books[book]) : (({ scenarios, weather }) => ({ scenarios: scenarios.slice(), weather }))(createGame("daily", KNOBS, { dateKey: date, playbook: book, firstOnly: true }));
+  // The usual plays are kept as fixtures; other scenarios read the shipped set,
+  // and dates that have left it are drawn again.
+  let kept = null;
+  for (const dir of ["/scripts/fixtures/first-snaps", "/qb/data/first-snaps"]) {
+    const res = await fetch(`${dir}/${date}.json`);
+    kept = res.ok ? (await res.json()).books[book] : null;
+    if (kept) break;
+  }
+  const prebuilt = kept ? unpack(kept) : (({ scenarios, weather }) => ({ scenarios: scenarios.slice(), weather }))(createGame("daily", KNOBS, { dateKey: date, playbook: book, firstOnly: true }));
   const g = createGame("daily", KNOBS, { dateKey: date, playbook: book, prebuilt, snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true } });
   const sc = g.scenarios[0];
   const s = startSnap(g, sc);

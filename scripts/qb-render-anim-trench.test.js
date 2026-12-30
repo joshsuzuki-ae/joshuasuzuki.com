@@ -33,7 +33,7 @@ test.before(async () => {
 const core = (layers = ["loco", "trench"]) => M.core.createCore({ ...env, layers });
 const snap = (id = "deep") => {
   const spec = M.plays.PLAYS.find((p) => p.id === id);
-  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre: 0.1 });
+  return M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre: 0.1 });
 };
 const pads = (m) => (m.fk.gp[25] + m.fk.gp[55]) / 2;
 const lean = (m) => M.shape.leanOf(m.sk, m.fk, M.shape.chestYaw(m.fk));

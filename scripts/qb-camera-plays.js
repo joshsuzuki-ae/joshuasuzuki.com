@@ -1,4 +1,5 @@
-// Plays and rigs shared by the camera tests.
+// Plays and rigs shared by the camera tests. The plays are kept in
+// scripts/fixtures/first-snaps.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createGame, startSnap, nextScenario } from "../qb/js/sim/game.js";
@@ -27,7 +28,7 @@ export function record(s, frames) {
 }
 
 export function played(dateKey, playbook, how) {
-  const day = JSON.parse(fs.readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
+  const day = JSON.parse(fs.readFileSync(new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
   const prebuilt = unpack(day.books[playbook]);
   const game = createGame("daily", KNOBS, { dateKey, playbook, prebuilt, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
   const s = startSnap(game, nextScenario(game));
@@ -129,7 +130,7 @@ export const DOWNFIELD = Math.PI / 2;
 
 export const reads = new WeakMap();
 export function snap(dateKey = "2026-12-29", playbook = "reid") {
-  const day = JSON.parse(fs.readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
+  const day = JSON.parse(fs.readFileSync(new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
   const prebuilt = unpack(day.books[playbook]);
   const game = createGame("daily", KNOBS, { dateKey, playbook, prebuilt, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
   const s = startSnap(game, nextScenario(game));

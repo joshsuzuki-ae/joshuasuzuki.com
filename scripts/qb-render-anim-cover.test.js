@@ -24,7 +24,7 @@ test.before(async () => {
 const make = (layers = ["loco", "cover"]) => core.createCore({ ...env, layers });
 const snap = (id = "pass") => {
   const P = plays.PLAYS.find((p) => p.id === id);
-  days[P.date] ||= JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8"));
+  days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
   return plays.createPlay(days[P.date], { ...P, pre: 0.05 });
 };
 const sane = (c, d) => {
@@ -141,7 +141,7 @@ test("a hand carried part way never flips over in one frame", async () => {
 });
 
 test("a defender trailing just out of reach keeps his arms in", () => {
-  const day = JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-02-05.json"), "utf8"));
+  const day = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-02-05.json"), "utf8"));
   const c = make(), P = plays.createPlay(day, { book: "johnson", pick: "hold", pre: 0.05 });
   let held = 0, d;
   for (let i = 0; i < 500 && P.state.phase !== "dead"; i++) {

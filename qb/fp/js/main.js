@@ -8,7 +8,7 @@ import { DT, command, mikeCandidates } from "../../js/sim/engine.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
-import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
+import { createGame, startSnap, buildScenario, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X, FIELD_WIDTH, downLabel } from "../../js/sim/field.js";
 import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
@@ -23,6 +23,7 @@ import { createFpSound, CREDITS as SOUND_CREDITS } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
+import { createDailyClock, createDaySync } from "../../js/app/daily-clock.js";
 import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, spotText } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
 import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools } from "../../js/ui/situations-ui.js";
@@ -171,9 +172,10 @@ function readStore(key) {
 }
 const prefs = readStore(STORE);
 const shared = readStore(MAIN_STORE);
+const daySync = createDaySync(prefs, STORE, { maps: ["daily", "dailyResume"] });
 function savePrefs() {
   try {
-    localStorage.setItem(STORE, JSON.stringify(prefs));
+    daySync.save();
   } catch {
     /* private mode */
   }
@@ -219,7 +221,10 @@ function clipsDue() {
 }
 const events = createGameEvents();
 const wired = wireSound(events, audio, fpSound.wiring);
-const dateKey = params.get("date") || todayKey();
+// Today, which moves on at midnight (rollDay). A game keeps the day it began on.
+const dailyClock = createDailyClock({ pinned: params.get("date") });
+let dateKey = dailyClock.today();
+const gameDay = (g) => (g && g.options && g.options.dateKey) || dateKey;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 // The game's clock and timers, which the shared flow runs on too. A
@@ -468,6 +473,7 @@ const flow = createSnapFlow({
   sitHooks,
   prefs,
   savePrefs,
+  syncPrefs: daySync.pull,
   // First person's snaps stay out of the main game's quarterback comparison.
   tendencies: createTendencies(null),
   dateKey,
@@ -1568,8 +1574,25 @@ function warmDaily() {
   flow.warmBooks(dateKey, (day) => hasShippedForDate(day));
 }
 
+let warmOwed = false;
+// Moves `dateKey` on when the day has turned, and returns today.
+function rollDay() {
+  const now = dailyClock.today();
+  if (now === dateKey) return dateKey;
+  dateKey = now;
+  daySync.pull();
+  warmOwed = warmOwed || dailyWarmed;
+  dailyWarmed = false;
+  if (warmOwed && !(app.game && !app.game.over)) warmDaily();
+  if (!app.game && !app.state && pictureReady && overlayName !== "loading") showPreview();
+  return dateKey;
+}
+
 let pendingResume = null;
-async function newGame({ resume = null, fresh = false } = {}) {
+// The day this game is for is settled once, before anything is awaited.
+async function newGame({ resume = null, fresh = false, dateKey: asked = null } = {}) {
+  const today = rollDay();
+  const day = asked || (resume && resume.dateKey) || today;
   app.preview = null;
   app.state = null;
   wired.quiet();
@@ -1580,7 +1603,7 @@ async function newGame({ resume = null, fresh = false } = {}) {
   warmDaily();
   if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
   if (fresh) {
-    clearDailyResume(prefs, dateKey);
+    clearDailyResume(prefs, day);
     savePrefs();
   }
   pendingResume = resume || null;
@@ -1588,7 +1611,7 @@ async function newGame({ resume = null, fresh = false } = {}) {
     showLoading("Building today's five…");
     await Promise.race([verdictsRead, new Promise((r) => setTimeout(r, VERDICTS_WAIT_MS))]);
   }
-  return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook(), snapOptions) });
+  return flow.newGame({ dateKey: day, gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, day, flow.currentBook(), snapOptions) });
 }
 
 function nextSnap() {
@@ -1604,7 +1627,7 @@ function buildDots() {
     // The name the play was called by, for the end screen.
     const last = g.snaps[g.snaps.length - 1];
     if (last && !last.called && app.state && last.scenario && last.scenario === app.scenario) last.called = snapPlayName(app.state, app.scenario);
-    saveDailyResume(prefs, g, dateKey);
+    saveDailyResume(prefs, g, gameDay(g));
     savePrefs();
   }
 }
@@ -3756,9 +3779,9 @@ const settings = () => [
   { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
 ];
 
-function resumeDaily() {
-  const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
-  return newGame(saved ? { resume: saved } : { fresh: true });
+function resumeDaily(day = rollDay()) {
+  const saved = savedDailyFor(prefs, day, flow.currentBook());
+  return newGame(saved ? { resume: saved, dateKey: day } : { fresh: true, dateKey: day });
 }
 
 // The menu's main button: where he stands, and what pressing it does.
@@ -3771,13 +3794,14 @@ function menuLead() {
     if (bookChanged) return { over, title: name, say: "New playbook: this starts it again.", act: "Restart", go: () => startSituationGame(g.situation) };
     return { over, title: name, say: event, act: "Resume", go: () => closeOverlay() };
   }
-  const five = { over: `Daily No. ${dailyNumber(dateKey)}`, title: "Today's five", go: resumeDaily };
+  const five = { over: `Daily No. ${dailyNumber(dateKey)}`, title: "Today's five", go: () => resumeDaily() };
   const today = prefs.daily && prefs.daily[dateKey];
   const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
-  if (g && !bookChanged) return { ...five, say: `Snap ${Math.min(g.index + 1, g.total)} of ${g.total}${g.snaps.length ? ` · ${passerRating(g.stats).toFixed(1)} rating` : ""}`, act: "Resume", go: () => closeOverlay() };
+  if (g && !bookChanged) return { ...five, over: `Daily No. ${dailyNumber(gameDay(g))}`, say: `Snap ${Math.min(g.index + 1, g.total)} of ${g.total}${g.snaps.length ? ` · ${passerRating(g.stats).toFixed(1)} rating` : ""}`, act: "Resume", go: () => closeOverlay() };
   if (saved) return { ...five, say: `You're on snap ${saved.index + 1} of ${saved.total}`, act: "Resume" };
   const other = prefs.dailyResume && prefs.dailyResume[dateKey];
-  if (g || (today && !today.done && other && other.playbook !== flow.currentBook())) return { ...five, say: "New playbook: this starts a new five.", act: "Start" };
+  if (g) return { ...five, over: `Daily No. ${dailyNumber(gameDay(g))}`, say: "New playbook: this starts a new five.", act: "Start", go: () => resumeDaily(gameDay(g)) };
+  if (today && !today.done && other && other.playbook !== flow.currentBook() && savedDailyFor(prefs, dateKey, other.playbook)) return { ...five, say: "New playbook: this starts a new five.", act: "Start" };
   if (today && !today.done) return { ...five, say: "Start today's five again.", act: "Start" };
   if (today) return { ...five, say: today.grade != null ? `Your grade today: ${today.grade.toFixed(1)}` : "Played today", act: "Play again" };
   const { home, away } = themeFor(previewGame());
@@ -3785,7 +3809,9 @@ function menuLead() {
 }
 
 function showMenu() {
-  if (app.game && !isSituation()) warmDaily();
+  rollDay();
+  daySync.pull();
+  if ((app.game && !isSituation()) || (!app.game && warmOwed)) warmDaily();
   previewSituation(null);
   menus.menu();
 }
@@ -3808,7 +3834,8 @@ function quitGame() {
   if (!app.state) Object.assign(app, { replay: null, loopReplay: null, runFilm: null, afterFilm: null, postPlay: null });
   settleNow();
   if (app.game && app.game.mode === "daily") {
-    if (app.game.over) clearDailyResume(prefs, dateKey);
+    // (A Daily whose day is over can't be picked up again.)
+    if (app.game.over || gameDay(app.game) < dailyClock.today()) clearDailyResume(prefs, gameDay(app.game));
     else buildDots();
     savePrefs();
   }
@@ -3848,6 +3875,12 @@ const menus = tv.createMenus({
   app,
   prefs,
   dateKey,
+  today: () => dateKey,
+  rollDay,
+  pinned: dailyClock.pinned,
+  forget(day) {
+    if (clearDailyResume(prefs, day)) savePrefs();
+  },
   overlay,
   open: (root, go, esc, keys) => openOverlay(root, go, esc, keys),
   sheet: (close) => (closeSheet = close),
@@ -3864,7 +3897,7 @@ const menus = tv.createMenus({
   aim: () => aimPreview(),
   rebuild: () => !app.state && pictureReady && showPreview(),
   settings,
-  previewGame: () => previewGame(),
+  previewGame: (day) => previewGame(day),
   themeFor,
   situationTheme: (sit) => themeFor({ mode: "situation", situation: sit, weather: null, road: situationRoad(sit) }),
   picture: () => picture,
@@ -3875,7 +3908,7 @@ const menus = tv.createMenus({
     if (dailyWarmed) flow.buildDaily(dateKey);
     if (!app.state && pictureReady) showPreview();
   },
-  daily: ({ fresh }) => (fresh ? newGame({ fresh: true }) : resumeDaily()),
+  daily: ({ fresh, dateKey: day }) => (fresh ? newGame({ fresh: true, dateKey: day }) : resumeDaily(day)),
   async situation(sit) {
     if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
     startSituationGame(sit);
@@ -3908,6 +3941,9 @@ const menus = tv.createMenus({
   autoStart: params.has("autostart") || params.has("bench"),
 });
 
+dailyClock.watch(() => menus.follow());
+daySync.watch(() => menus.follow());
+
 // The share marks, as the main game has them: a dime, a plus play, expected,
 // a minus play, a danger play, and a snap with nothing to grade (a called run).
 const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
@@ -3923,9 +3959,11 @@ function showSummary() {
   // A perfect day can land anywhere from the 70s to the 90s, so the day's ceiling is said under the grade.
   const day = dayCeiling(g.snaps.map((x) => x.grade));
   const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
-  clearDailyResume(prefs, dateKey);
+  const played = (g.options && g.options.dateKey) || dateKey;
+  clearDailyResume(prefs, played);
   savePrefs();
-  const again = () => newGame({ fresh: true });
+  const again = () => newGame({ fresh: true, dateKey: played });
+  const onward = () => showMenu();
   openOverlay(
     h(
       "div",
@@ -3936,9 +3974,9 @@ function showSummary() {
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
-      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "../" }, "Main game"))
+      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onward }, "Menu", kbd("Space")), h("button", { class: "btn", type: "button", onclick: again }, "Play it again"), h("a", { class: "btn", href: "../" }, "Main game"))
     ),
-    again
+    onward
   );
 }
 
@@ -4158,9 +4196,9 @@ function restorePlayers(s) {
 
 let prevLineK = 1;
 
-function previewGame() {
-  const weather = rollWeather(createRng(`daily:${dateKey}`));
-  return createGame("daily", KNOBS, { dateKey, prebuilt: { scenarios: [], weather }, playbook: flow.currentBook() });
+function previewGame(day = dateKey) {
+  const weather = rollWeather(createRng(`daily:${day}`));
+  return createGame("daily", KNOBS, { dateKey: day, prebuilt: { scenarios: [], weather }, playbook: flow.currentBook() });
 }
 
 let previewSit = null;

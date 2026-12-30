@@ -11,6 +11,7 @@ import { rememberAll } from "../sim/vision.js";
 import { createRunFilm } from "../sim/run-film.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { killWord } from "../sim/audible-codes.js";
+import { dailyPlays } from "../sim/daily-plays.js";
 import { createRng } from "../sim/rng.js";
 import { EV } from "./game-events.js";
 import { dailyRequest } from "./daily-request.js";
@@ -155,12 +156,14 @@ export function snapPlayName(state, scenario) {
 // Build the six wristband tiles: the live call named identically to the
 // situation card, plus five distinct decoys in the same book's vocabulary
 // fitted only to the on-field formation (no uncalled motion or shift words).
+// A planned Daily snap takes its decoys from the plays that Daily calls.
 export function wristbandRows(s, scenario, dice = flowDice(s)) {
   const realName = snapPlayName(s, scenario);
   const bookId = (s.book && s.book.id) || (scenario && scenario.book);
   const book = bookId && PLAYBOOKS[bookId];
+  const plays = book && ((scenario && scenario.moment && dailyPlays(bookId)) || book.plays);
   const rawPool = book
-    ? book.plays.filter((p) => p.concept !== s.concept).map((p) => fitPlayName(p.name, { formation: s.formation }))
+    ? plays.filter((p) => p.concept !== s.concept).map((p) => fitPlayName(p.name, { formation: s.formation }))
     : PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => fitPlayName(CONCEPTS[p.p1].name, { formation: s.formation }));
   const others = [...new Set(rawPool)].filter((name) => name && name !== realName);
   const usedNums = new Set();
@@ -183,7 +186,7 @@ export function wristbandRows(s, scenario, dice = flowDice(s)) {
   return { num, rows, found: false };
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null }) {
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null, syncPrefs = null }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -581,6 +584,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function saveDaily() {
     const g = app.game;
     const day = g.options.dateKey || dateKey;
+    // (Another tab may have finished this day meanwhile.)
+    if (syncPrefs) syncPrefs();
     prefs.daily = prefs.daily || {};
     if (prefs.daily[day] && prefs.daily[day].done) {
       g.kept = prefs.daily[day];

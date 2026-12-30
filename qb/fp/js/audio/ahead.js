@@ -7,6 +7,7 @@ import { mikeCandidates } from "../../../js/sim/engine.js";
 import { lateClose, startSnap } from "../../../js/sim/game.js";
 import { createRng } from "../../../js/sim/rng.js";
 import { callScript, callTokens, relayTokens } from "../../../js/app/call-flow.js";
+import { momentMood } from "../../../js/ui/daily-moment.js";
 
 const mikeId = (num, has) => (has(qbIds.mike(num)) ? qbIds.mike(num) : qbIds.mike(54));
 
@@ -86,7 +87,7 @@ export function nextSlot(app) {
 export function nextAhead(game, sc) {
   const s = startSnap(game, sc);
   const goal = s.los + s.togo >= 100;
-  const tier = intensityTier({ down: s.down, redZone: sc.los >= 80, goal, lateClose: lateClose(sc) });
+  const tier = intensityTier({ down: s.down, redZone: sc.los >= 80, goal, lateClose: lateClose(sc), ...momentMood(sc) });
   const calls = [callScript(callTokens(s.call)).lines];
   return { calls, callOpts: { down: s.down, togo: s.togo, goal, tier } };
 }

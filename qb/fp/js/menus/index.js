@@ -8,7 +8,7 @@ import { createShell, firstInput } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
-import { mainGameHref, matchup, dailyState, history, bookCard, situationCard, situationCount, featuredFor, gameState, leaveAsk, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
+import { mainGameHref, matchup, dailyState, history, bookCard, poolFor, situationCard, situationCount, featuredFor, gameState, leaveAsk, pastDay, isReplay, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
 import { situations } from "./parts.js";
 import { createBackdrop } from "./backdrop-view.js";
 import { integrate } from "./integration.js";
@@ -91,12 +91,30 @@ function adopt(list) {
 
 // `host`: see createMenus's call in main.js.
 export function createMenus(host) {
-  const { app, prefs, dateKey } = host;
+  const { app, prefs } = host;
+  let dateKey = host.dateKey;
   const href = mainGameHref(location.search);
   let adopted = false;
   let coming = null; // what was just started, for the wait that follows
   let drawnOnce = false;
   let featured = null;
+  let retry = 0;
+
+  // Brings the menus' today up to the clock's.
+  const roll = () => {
+    if (host.rollDay) host.rollDay();
+    const now = host.today ? host.today() : dateKey;
+    if (now !== dateKey) {
+      dateKey = now;
+      featured = null;
+    }
+    return dateKey;
+  };
+  const dayOf = (g) => (g && g.options && g.options.dateKey) || dateKey;
+  // Leaving a Daily whose day is over gives it up.
+  const letGo = (g) => {
+    if (g && host.forget && pastDay(g, roll())) host.forget(dayOf(g));
+  };
 
   const over = (g) => !!g.over || !!(g.sitGame && g.sitGame.over);
   const live = () => (app.game && !over(app.game) ? app.game : null);
@@ -118,6 +136,7 @@ export function createMenus(host) {
         return;
       }
       if (s.id === "home") host.preview(null);
+      if (s.follow) s.follow();
       // Anything over the first screen is a sheet to the game's own keys.
       host.sheet(shell.depth > 1 || shell.root.dataset.kind === "alone" ? () => shell.back() : null);
       backdrop.shown(shell.root, s);
@@ -127,7 +146,7 @@ export function createMenus(host) {
   });
 
   // What any screen may read about the game around it. Read only.
-  const info = () => ({ app, game: app.game || null, prefs, dateKey, theme: app.theme || null, touch: !!app.touch, inGame: !!live(), book: host.book(), href, picture: host.picture() });
+  const info = () => ({ app, game: app.game || null, prefs, dateKey: roll(), theme: app.theme || null, touch: !!app.touch, inGame: !!live(), book: host.book(), href, picture: host.picture() });
   const backdrop = createBackdrop({ redraw: () => host.aim(), rebuild: () => host.rebuild && host.rebuild(), info });
   let beside = null;
   const aimAt = (s) => backdrop.aim(shell.root, s);
@@ -179,19 +198,20 @@ export function createMenus(host) {
     const was = live();
     const { pending, filmed } = was ? settle(was) : { pending: false, filmed: false };
     if (was && !live()) return host.result();
-    const q = leaveAsk(was, what, { dateKey, pending, filmed, ...more });
+    const q = leaveAsk(was, what, { dateKey: roll(), pending, filmed, replay: isReplay(was, prefs), ...more });
     ask(q && { ...q, what, game: was, pending }, () => {
       if (!was || was.mode !== "daily") return yes();
       host.settle();
       if (filmed && !live()) return host.result();
+      if (what === "switch") letGo(was);
       yes();
     });
   }
   const back = () => shell.back();
   const kicker = () => (shell.has("pause") ? "Paused" : shell.has("home") ? "Main menu" : "");
 
-  const today = () => {
-    const g = host.previewGame();
+  const today = (day = dateKey) => {
+    const g = host.previewGame(day);
     return matchup(host.themeFor(g), g.weather);
   };
   // A situation's matchup before its game exists, under that game's own sky.
@@ -204,19 +224,23 @@ export function createMenus(host) {
     const m = matchup(app.theme, g.weather);
     return m && { ...m, us: c.us, them: c.them };
   };
-  const state = () => dailyState(prefs, dateKey, host.book());
+  const state = (day = roll()) => dailyState(prefs, day, host.book());
 
   // ---- starting things
 
   // `start` holds until the new game's first snap: the game left behind and
   // the saved run being picked up.
-  const dailyComing = (st, fresh) => ({ over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily", start: { after: app.game || null, resume: !fresh && st.status === "resume" ? st.progress : null } });
+  const dailyComing = (st, fresh, day = dateKey) => ({ over: `Daily No. ${st.number}`, title: "Today's five", dateKey: day, match: today(day), kind: "daily", start: { after: app.game || null, resume: !fresh && st.status === "resume" ? st.progress : null } });
 
-  function startDaily({ fresh = false } = {}) {
-    const st = state();
+  // `dateKey`: the day to play. Left out, it is today as the press lands.
+  function startDaily({ fresh = false, dateKey: asked = null } = {}) {
+    const day = asked || roll();
+    const st = state(day);
     const run = () => {
-      coming = dailyComing(state(), fresh);
-      host.daily({ fresh });
+      // The day turned while he was being asked: what he agreed to was about the old one.
+      if (!asked && roll() !== day) return startDaily();
+      coming = dailyComing(state(day), fresh, day);
+      host.daily({ fresh, dateKey: day });
     };
     const g = live();
     if (g) {
@@ -242,7 +266,7 @@ export function createMenus(host) {
     const g = live();
     if (!g) return;
     if (g.mode === "situation") startSituation(g.situation);
-    else startDaily({ fresh: true });
+    else startDaily({ fresh: true, dateKey: dayOf(g) });
   }
 
   function leave() {
@@ -262,11 +286,12 @@ export function createMenus(host) {
     if (!g && ev.detail && shell.has("pause") && shell.fresh(600)) return ev.preventDefault();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const { pending, filmed } = settle(g);
-    const q = leaveAsk(g, "main", { dateKey, pending, filmed });
+    const q = leaveAsk(g, "main", { dateKey: roll(), pending, filmed, replay: isReplay(g, prefs) });
     if (!q) return;
     ev.preventDefault();
     ask({ ...q, what: "main", game: g, pending }, () => {
       if (filmed) host.settle();
+      letGo(g);
       location.assign(href);
     });
   }
@@ -288,11 +313,13 @@ export function createMenus(host) {
       }
       return;
     }
-    const st = state();
+    const day = roll();
+    const st = state(day);
     const run = () => {
       if (!begin()) return;
-      coming = dailyComing(st, false);
-      host.daily({ fresh: false });
+      const now = roll();
+      coming = dailyComing(state(now), false, now);
+      host.daily({ fresh: false, dateKey: now });
     };
     if (st.status === "other") return ask(discardAsk(st, host.book()), run);
     run();
@@ -315,8 +342,9 @@ export function createMenus(host) {
           coming = c ? { over: c.event, title: c.name, match: under(c, g), kind: "situation", situation: c } : null;
           host.situation(g.situation);
         } else {
-          coming = dailyComing(state(), true);
-          host.daily({ fresh: true });
+          const day = dayOf(g);
+          coming = dailyComing(state(day), true, day);
+          host.daily({ fresh: true, dateKey: day });
         }
       });
     }
@@ -341,20 +369,28 @@ export function createMenus(host) {
   };
   const common = () => ({ sound, href, toMain, open: (what, arg) => api.open(what, arg), info: info() });
 
+  const savedNow = () => JSON.stringify([state(), history(prefs, dateKey, 4)]);
+
   function home() {
-    const st = state();
+    const day = roll();
+    shownSaved = savedNow();
+    const st = state(day);
+    // A press meant for the day on screen, landing just after it turned, starts the new one.
+    const press = (o) => () => startDaily(roll() === day ? o : {});
     const lead = host.lead();
     const all = situations();
     const past = history(prefs, dateKey, 4);
     // (Whoever has finished no Daily, as the start menu reckons it.)
     const pick = featuredFor(all, st.number, !past.played);
     featured = pick.id;
-    return homeScreen({
+    const screen = homeScreen({
       ...common(),
+      pinned: !!host.pinned,
+      turned: () => shell.top === screen && follow(),
       lead,
       state: st,
       match: today(),
-      book: bookCard(host.book()),
+      book: bookCard(host.book(), poolFor(day)),
       past,
       count: situationCount,
       featured: pick,
@@ -366,16 +402,47 @@ export function createMenus(host) {
         if (c) startSituation(c.sit);
       },
       share: st.result ? host.keptText({ options: { dateKey }, kept: prefs.daily[dateKey] }) : "",
-      play: () => startDaily(),
-      startOver: () => startDaily({ fresh: true }),
+      play: press({}),
+      startOver: press({ fresh: true }),
       resumeOther: () => {
-        host.setBook(st.progress.book);
+        if (roll() === day) host.setBook(st.progress.book);
         startDaily();
       },
     });
+    shownDay = day;
+    return screen;
+  }
+
+  // Brings whatever is open up to today. A game under it is left alone.
+  function follow() {
+    clearTimeout(retry);
+    const s = shell.top;
+    const day = roll();
+    if (!s) return;
+    if (shell.asking || host.blocked()) {
+      retry = setTimeout(follow, 1000);
+      return;
+    }
+    if (s.follow) return s.follow();
+    if (shell.has("home") && (shownDay !== day || shownSaved !== savedNow())) {
+      dress(today())(shell.root);
+      shell.root.removeAttribute("data-bd-light");
+      shell.renew(home());
+    } else if (shell.has("pause") && held() && shownDay !== day) shell.renew(pause(held()));
+  }
+  let shownDay = dateKey;
+  let shownSaved = "";
+
+  // The newer day's Daily to offer after `g`, unless that one is played too.
+  function nextDaily(g) {
+    const day = roll();
+    if (!pastDay(g, day)) return null;
+    const st = state(day);
+    return st.status === "done" ? null : { number: st.number, go: () => startDaily() };
   }
 
   function pause(g) {
+    shownDay = roll();
     const gs = gameState(g, app.theme, dateKey, host.elapsed ? host.elapsed() : null);
     gs.done = over(g);
     const s = app.state;
@@ -432,6 +499,8 @@ export function createMenus(host) {
         info: info(),
         open: (what, arg) => api.open(what, arg),
         current: g ? g.options.playbook : host.book(),
+        // The plays of the game this was opened over, as its pause menu counts them.
+        pool: poolFor(dateKey, held()),
         pick: pickBook,
         back,
         kicker: kicker(),
@@ -463,9 +532,13 @@ export function createMenus(host) {
     holds: () => !!held(),
     ends: (g) => (ended = g),
 
+    // The day turned, or another tab saved something.
+    follow,
+
     menu() {
       ready();
       coming = null;
+      roll();
       // A play that is over counts before the menu sums the game up.
       if (host.count && app.game && app.game.mode === "daily") host.count();
       const g = held();
@@ -498,7 +571,15 @@ export function createMenus(host) {
     dailyFinal(g, share) {
       coming = null;
       ended = g;
-      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share, info: info(), situations: () => api.open("situations"), open: (what, arg) => api.open(what, arg) }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
+      let next = nextDaily(g);
+      const screen = dailyFinalScreen(dailyFinal(g, dateKey), { next, again: () => startDaily({ fresh: true, dateKey: dayOf(g) }), menu: leave, href, share, info: info(), situations: () => api.open("situations"), open: (what, arg) => api.open(what, arg) });
+      screen.follow = () => {
+        const now = nextDaily(g);
+        if ((now && now.number) === (next && next.number)) return;
+        next = now;
+        screen.offer(next);
+      };
+      shell.show(screen, { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
     },
 
     situationFinal(g) {
@@ -530,7 +611,7 @@ export function createMenus(host) {
       const g = app.game;
       if (g && !g.over) {
         const c = g.mode === "situation" && g.situation ? situationCard(g.situation.id) : null;
-        return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: c ? under(c, g) : matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
+        return { over: c ? c.event : `Daily No. ${state(dayOf(g)).number}`, title: c ? c.name : "Today's five", match: c ? under(c, g) : matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
       }
       const c = host.deepLink && !app.game ? situationCard(host.deepLink) : null;
       if (c) return { over: c.event, title: c.name, match: ahead(c), kind: "situation", situation: c };

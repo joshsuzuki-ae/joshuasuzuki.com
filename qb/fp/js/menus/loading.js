@@ -213,7 +213,7 @@ export function loadFacts({ text = "", about = null, info = null, fromMenu = fal
   if (info && kind === "daily") {
     const id = (ours && g.options && g.options.playbook) || info.book;
     facts.book = bookOf(id);
-    facts.date = info.dateKey ? dateText((ours && g.options && g.options.dateKey) || info.dateKey, { weekday: true }) : "";
+    facts.date = info.dateKey ? dateText((ours && g.options && g.options.dateKey) || about.dateKey || info.dateKey, { weekday: true }) : "";
   }
   return facts;
 }

@@ -21,7 +21,8 @@ const freeze = (o) => {
 
 test("a saved Daily shows its running grade, line and snaps", async () => {
   const { runFacts } = await menus("home.js");
-  const run = { dateKey: DAY, playbook: "mccarthy", total: 5, index: 2, stats: { att: 2, comp: 2, yds: 31, td: 1, ints: 0 }, snaps: [snap(1.2, "complete", 22, true), snap(0.6, "complete", 9)] };
+  const { DAILY_DRAW } = await import(pathToFileURL(path.join(DIR, "..", "js", "sim", "game.js")).href);
+  const run = { dateKey: DAY, draw: DAILY_DRAW, playbook: "mccarthy", total: 5, index: 2, stats: { att: 2, comp: 2, yds: 31, td: 1, ints: 0 }, snaps: [snap(1.2, "complete", 22, true), snap(0.6, "complete", 9)] };
   const prefs = freeze({ dailyResume: { [DAY]: run } });
   const f = runFacts(prefs, DAY, "mccarthy");
   assert.ok(f.grade > 70);

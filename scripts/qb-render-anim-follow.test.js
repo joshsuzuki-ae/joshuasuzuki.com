@@ -28,7 +28,7 @@ test.before(async () => {
   M.theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "follow", kickoff: "day", weather: { kind: "clear" } });
   const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
   make = () => M.core.createCore({ clips, theme: M.theme, builds, layers: ["catch"], passer: false });
-  day = JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${DROP.date}.json`), "utf8"));
+  day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${DROP.date}.json`), "utf8"));
 });
 
 // The drop as First Person records it, with its tail after the whistle.

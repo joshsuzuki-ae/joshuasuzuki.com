@@ -19,7 +19,8 @@ function diagramOf(book, i) {
   if (!diagrams.has(k)) {
     let men = [];
     try {
-      men = bookDiagram(book, i);
+      // (backdrop.js counts its plays in the book's own list.)
+      men = bookDiagram(book, i, "book");
     } catch {
       men = [];
     }

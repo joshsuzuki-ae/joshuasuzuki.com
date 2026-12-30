@@ -26,7 +26,7 @@ test.before(async () => {
   M.theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "passer", kickoff: "day", weather: { kind: "clear" } });
   const clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
   make = () => M.core.createCore({ clips, theme: M.theme, builds });
-  day = fs.readFileSync(path.join(qb, `data/first-snaps/${M.plays.PLAYS[0].date}.json`), "utf8");
+  day = fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${M.plays.PLAYS[0].date}.json`), "utf8");
 });
 
 const DT = 1 / 60;

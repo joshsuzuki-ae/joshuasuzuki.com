@@ -33,7 +33,7 @@ test.before(async () => {
 const heading = (fk, face) => { const g = fk.gp; return face + Math.atan2(-(g[38] - g[68]), g[36] - g[66]); };
 
 test("the right tackle turns smoothly after an RPO give", () => {
-  const E = M.engine, day = JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-01-18.json"), "utf8")), b = day.books.reid, sc = b.scenarios[0];
+  const E = M.engine, day = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-01-18.json"), "utf8")), b = day.books.reid, sc = b.scenarios[0];
   const game = M.game.createGame("daily", M.knobs.KNOBS, { dateKey: day.date, playbook: "reid", snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true }, prebuilt: { scenarios: b.scenarios, weather: b.weather } });
   const s = E.createSnap({ ...M.game.snapSetup(game, sc), playClock: 20 });
   s.analysis = sc.analysis;

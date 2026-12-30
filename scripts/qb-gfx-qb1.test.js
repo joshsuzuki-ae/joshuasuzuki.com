@@ -25,7 +25,7 @@ test.before(async () => {
   M.plays = await import(url("scripts/gfx-preview/plays.js"));
 });
 
-const day = (date) => JSON.parse(src(`qb/data/first-snaps/${date}.json`));
+const day = (date) => JSON.parse(src(`scripts/fixtures/first-snaps/${date}.json`));
 const play = (id, pre = 0.1) => {
   const spec = M.plays.PLAYS.find((p) => p.id === id);
   return M.plays.createPlay(day(spec.date), { ...spec, pre });

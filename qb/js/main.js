@@ -2,7 +2,7 @@ import { leadPoint, motionPath } from "./sim/engine.js";
 import { createRng } from "./sim/rng.js";
 import { CENTER_X } from "./sim/field.js";
 import { KNOBS } from "./sim/knobs.js";
-import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "./sim/game.js";
+import { createGame, startSnap, buildScenario, dailyNumber, gameGrade } from "./sim/game.js";
 import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
@@ -22,6 +22,7 @@ import { createGameEvents, EV } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
+import { createDailyClock, createDaySync, shiftDay } from "./app/daily-clock.js";
 import { MAX_FG_DIST, fieldGoal } from "./sim/series.js";
 import { SITUATIONS } from "./sim/situations.js";
 import { createSituationsController } from "./app/situations-flow.js";
@@ -86,6 +87,7 @@ const STORE = "qb-game:v1";
 // are dropped from older saves.
 const RETIRED_PREFS = ["diff", "fastClock"];
 const prefs = loadPrefs();
+const daySync = createDaySync(prefs, STORE, { slots: ["resume"] });
 // What the new renderer is told under ?gfx=new (gfx/qb1/backend.js).
 const gfxPage = {
   covered: () => !overlay.hidden,
@@ -151,7 +153,7 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
-    localStorage.setItem(STORE, JSON.stringify(prefs));
+    daySync.save();
   } catch {
     /* private mode */
   }
@@ -215,7 +217,18 @@ stackObserver.observe(actions);
 stackObserver.observe(strip);
 window.addEventListener("resize", measureStack);
 
-const dateKey = todayKey();
+// Today, which moves on at midnight (rollDay). A game keeps the day it began on.
+const dailyClock = createDailyClock();
+let dateKey = dailyClock.today();
+function rollDay() {
+  daySync.pull();
+  const now = dailyClock.today();
+  if (now !== dateKey) {
+    dateKey = now;
+    if (!activeGame()) refreshPreview();
+  }
+  return dateKey;
+}
 
 // ---------------------------------------------------------------- game flow
 
@@ -235,6 +248,7 @@ const flow = createSnapFlow({
   shippedFirst: (day, book) => shippedFirstSnap(day, book),
   prefs,
   savePrefs,
+  syncPrefs: daySync.pull,
   tendencies,
   dateKey,
   ui: {
@@ -289,7 +303,8 @@ const { currentBook, buildDaily, nextSnap, act, replayTheCall, skipAhead, skipFi
 // A Daily left partway today picks up where it was, unless he asks for a fresh one.
 let resuming = null;
 async function newGame(opts = {}) {
-  const day = opts.dateKey || dateKey;
+  const today = rollDay();
+  const day = opts.dateKey || today;
   resuming = null;
   const kept = opts.resume ? keptDaily(prefs, day, currentBook()) : null;
   if (kept) {
@@ -309,7 +324,7 @@ async function newGame(opts = {}) {
 let resumeWait = null;
 function saveResume() {
   const g = app.game;
-  if (!g || g.mode !== "daily" || (g.options.dateKey || dateKey) !== dateKey) return;
+  if (!g || g.mode !== "daily" || (g.options.dateKey || dateKey) !== dailyClock.today()) return;
   const kept = keepDaily(g);
   if (kept) prefs.resume = kept;
   else delete prefs.resume;
@@ -387,7 +402,7 @@ const showTag = () => h("b", { text: BRAND.wordmark });
 const ourLook = (theme) => teamLook(theme.road ? theme.away : theme.home);
 
 function previewGame() {
-  return createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
+  return createGame("daily", KNOBS, { dateKey, prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
 }
 
 function refreshPreview() {
@@ -430,7 +445,7 @@ function gameReady(game) {
   }
   const kept = resuming;
   resuming = null;
-  if (kept && game.mode === "daily" && kept.playbook === game.options.playbook && kept.total === game.total) {
+  if (kept && game.mode === "daily" && kept.dateKey === game.options.dateKey && kept.playbook === game.options.playbook && kept.total === game.total) {
     game.snaps = kept.snaps.slice();
     game.stats = { ...game.stats, ...kept.stats };
     game.index = game.snaps.length;
@@ -1629,6 +1644,7 @@ function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : nu
   audio.setPaused(!!app.state && !!activeGame() && name !== "loading" && name !== "slow");
   if (!isTv) {
     dressPostgame(node);
+    offerNextDaily(node);
     node.setAttribute("role", "dialog");
     node.setAttribute("aria-modal", "true");
     node.tabIndex = -1;
@@ -1655,6 +1671,7 @@ function openSheet(title, body, { name = null, closed = null } = {}) {
     app.overlayName = prevName;
     if (closed) closed();
     if (from && from.isConnected) from.focus({ preventScroll: true });
+    followDay();
   };
   closeSheet = done;
   const el = tv.sheet(title, done, ...body);
@@ -1733,10 +1750,11 @@ function updateThemeLive() {
 }
 
 function pastDays() {
+  const today = rollDay();
   return Array.from({ length: 21 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - i - 1);
-    return { d, key: todayKey(d) };
+    const key = shiftDay(today, -i - 1);
+    const [y, m, d] = key.split("-").map(Number);
+    return { d: new Date(y, m - 1, d, 12), key };
   }).filter(({ key }) => dailyNumber(key) >= 1);
 }
 
@@ -1933,7 +1951,29 @@ function showPause(g) {
   menu.first.focus({ preventScroll: true });
 }
 
+// The menu on screen, to bring up to date when the day turns under it.
+let shownMenu = null;
+
+// Brings an open menu or end screen up to today. A game under it is left alone.
+function followDay() {
+  rollDay();
+  if (overlay.hidden || closeSheet) return;
+  const end = overlay.querySelector("[data-postgame]");
+  if (end) return offerNextDaily(end);
+  if (app.overlayName !== "menu" || !shownMenu) return;
+  if (shownMenu.day !== dateKey) showMenu();
+  else if (shownMenu.sync && shownMenu.seen !== savedNow()) {
+    const focused = !!document.activeElement && !!document.activeElement.closest(".tv-lead");
+    shownMenu.seen = savedNow();
+    shownMenu.sync();
+    if (focused) overlay.querySelector(".tv-lead").focus({ preventScroll: true });
+  }
+}
+const savedNow = () => JSON.stringify([prefs.daily && prefs.daily[dateKey], prefs.resume]);
+
 function showMenu() {
+  rollDay();
+  shownMenu = { day: dateKey, sync: null, seen: savedNow() };
   app.sitPickerOpen = false;
   scheduleDailyWarm(250);
   const g = activeGame();
@@ -1969,7 +2009,8 @@ function showMenu() {
     sound.textContent = audio.enabled ? "Sound on" : "Sound off";
   }
   sync();
-  openOverlay(tv.page(third), { name: "menu", go: () => menuLead().go(), onClose: null });
+  shownMenu.sync = sync;
+  openOverlay(tv.page(third), { name: "menu", go: () => (rollDay(), menuLead().go()), onClose: null });
 }
 
 const TOUCH_CONTROLS = [
@@ -2156,6 +2197,22 @@ function showSummary() {
       )
     )
   );
+}
+
+// After an earlier day's Daily, today's is the way on, unless it is played too.
+function offerNextDaily(node) {
+  const bar = node.hasAttribute("data-postgame") && node.querySelector(".cta");
+  const g = app.game;
+  if (!bar || !g || g.mode !== "daily") return;
+  const today = rollDay();
+  const had = bar.querySelector("[data-next-daily]");
+  const done = prefs.daily && prefs.daily[today] && prefs.daily[today].done;
+  const want = g.options.dateKey < today && !done ? today : null;
+  if ((had ? had.dataset.nextDaily : null) === want) return;
+  if (had) had.remove();
+  bar.firstElementChild.classList.toggle("primary", !want);
+  bar.toggleAttribute("data-many", !!want);
+  if (want) bar.prepend(h("button", { class: "btn primary", type: "button", "data-next-daily": want, text: `Play Daily No. ${dailyNumber(want)}`, onclick: () => newGame({ resume: true }) }));
 }
 
 // The end screen's headline, set as a broadcast graphic: the number large, the band beside it.
@@ -2457,6 +2514,8 @@ function frame(now) {
 }
 
 resize();
+dailyClock.watch(followDay);
+daySync.watch(followDay);
 const params = new URLSearchParams(location.search);
 if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, audio, events };
 {

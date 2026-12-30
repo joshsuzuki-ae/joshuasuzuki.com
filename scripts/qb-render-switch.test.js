@@ -20,7 +20,7 @@ const POSE = ["x", "y", "z", "lx", "ly", "lz", "fov"];
 
 const play = (id, pick) => {
   const spec = PLAYS.find((p) => p.id === id);
-  const day = JSON.parse(fs.readFileSync(path.join(root, `qb/data/first-snaps/${spec.date}.json`), "utf8"));
+  const day = JSON.parse(fs.readFileSync(path.join(root, `scripts/fixtures/first-snaps/${spec.date}.json`), "utf8"));
   return createPlay(day, { ...spec, pick: pick || spec.pick, pre: 0.1 });
 };
 const sound = (c, what) => {

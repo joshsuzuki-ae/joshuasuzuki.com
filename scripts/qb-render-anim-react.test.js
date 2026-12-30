@@ -31,7 +31,7 @@ test.before(async () => {
 const core = (o = {}) => mods.core.createCore({ ...env, layers: ["react"], ...o });
 const snap = (id) => {
   const P = mods.plays.PLAYS.find((p) => p.id === id);
-  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
 };
 // A core showing one state, `step(seconds)` moving it on.
 function show(c, state, more = {}) {

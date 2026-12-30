@@ -24,7 +24,7 @@ test.before(async () => {
 
 const snap = (i = 0) => {
   const P = M.plays.PLAYS[i];
-  return M.plays.createPlay(JSON.parse(text(`data/first-snaps/${P.date}.json`)), { ...P, pre: 0.05 });
+  return M.plays.createPlay(JSON.parse(text(`../scripts/fixtures/first-snaps/${P.date}.json`)), { ...P, pre: 0.05 });
 };
 const until = (d, done) => { for (let i = 0; i < 3000 && !d.over && !done(d.state); i++) d.tick(); return d.state; };
 const routesOf = (s) => s.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB").map((p) => {

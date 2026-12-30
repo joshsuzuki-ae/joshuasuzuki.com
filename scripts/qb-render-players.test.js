@@ -30,7 +30,7 @@ test.before(async () => {
   theme = M.teams.resolveTheme({ playbook: "reid", seedKey: "players", kickoff: "day", weather: { kind: "clear" } });
   core = M.core.createCore({ clips: M.cap.parseClips(bytes("js/gameday/assets/mocap.bin")), theme, builds: M.core.describeBuilds(data.models), locomotion: false });
   const P = M.plays.PLAYS[0];
-  play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
 });
 
 // Stands in for the renderer's lighting and keeps what it was asked for.

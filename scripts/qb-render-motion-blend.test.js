@@ -164,7 +164,7 @@ test("the memory is made once and reused", () => {
 
 test("the animation core holds the carrier's way and forgets it on a cut or a new slot", () => {
   const P = M.plays.PLAYS.find((p) => p.id === "tackle");
-  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   while (s.phase === "presnap") play.tick();
   const who = s.offense.find((p) => p.pos !== "QB" && p.pos !== "OL").id;

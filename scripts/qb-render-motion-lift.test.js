@@ -46,7 +46,7 @@ const THROWS = () => [thrown("bullet", 8), thrown("bullet", 25), thrown("touch",
 const days = {};
 function snap(spec) {
   const P = typeof spec === "string" ? M.plays.PLAYS.find((p) => p.id === spec) : spec;
-  const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")));
+  const day = (days[P.date] ||= JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")));
   const play = M.plays.createPlay(day, { ...P, pre: 0.05 });
   for (let i = 0; i < 2000 && !play.state.throwInfo && !play.over; i++) play.tick();
   assert.equal(play.state.ball.state, "air");

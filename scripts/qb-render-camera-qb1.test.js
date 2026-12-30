@@ -36,7 +36,7 @@ const SNAPS = [
 
 const days = new Map();
 function play([date, book], pick = "best", pre = 0.3) {
-  if (!days.has(date)) days.set(date, JSON.parse(fs.readFileSync(path.join(root, `qb/data/first-snaps/${date}.json`), "utf8")));
+  if (!days.has(date)) days.set(date, JSON.parse(fs.readFileSync(path.join(root, `scripts/fixtures/first-snaps/${date}.json`), "utf8")));
   return PLAYS.createPlay(days.get(date), { book, pick, pre });
 }
 

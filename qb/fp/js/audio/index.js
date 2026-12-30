@@ -4,6 +4,7 @@
 import { createAudio } from "../../../js/ui/audio.js";
 import { EV } from "../../../js/app/game-events.js";
 import { RADIO_CUT } from "../../../js/app/call-flow.js";
+import { momentMood } from "../../../js/ui/daily-moment.js";
 import { createMixer } from "./mixer.js";
 import { createCallGate } from "./call-gate.js";
 import { wireMenuCues } from "./menu-cues.js";
@@ -372,6 +373,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       getMood() {
         const g = game && game.app.game;
         const ser = g && g.mode === "situation" && g.sitGame && g.sitGame.series;
+        const mood = g && g.mode === "daily" && momentMood(game.app.scenario);
+        if (mood) return mood;
         return { twoMinute: !!ser && (ser.quarter === 2 || ser.quarter === 4) && ser.clock <= 120, hurryUp: !!ser && !!g.tempo };
       },
     },

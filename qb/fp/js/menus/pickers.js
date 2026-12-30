@@ -4,7 +4,7 @@ import { h, svg, icon, button, setLabel, wear, wearVars, over, chip, frame, scro
 import { along, focusOn, reveal } from "./nav.js";
 import { cue } from "./bridge.js";
 import { books } from "./parts.js";
-import { bookDiagram, bookRoutes, DIAGRAM, plural } from "./model.js";
+import { bookPlays, bookDiagram, bookRoutes, DIAGRAM, plural } from "./model.js";
 import { PLAYBOOKS, formationWord } from "../../../js/sim/playbooks.js";
 import { CONCEPTS, FORMATIONS, MOTION_WORD, alignFormation } from "../../../js/sim/offense.js";
 import { ROUTES, routeLabel } from "../../../js/sim/routes.js";
@@ -51,15 +51,15 @@ export function callSheet(plays) {
   return groups;
 }
 
-const srcPlays = (id) => (PLAYBOOKS[id] && PLAYBOOKS[id].plays) || [];
+const ofCard = (c) => bookPlays(c.id, c.pool);
 const formOf = (p) => FORMATIONS[p.formations[0]] || {};
-const count = (id, is) => srcPlays(id).filter(is).length;
+const count = (c, is) => ofCard(c).filter(is).length;
 const underCenter = (p) => formOf(p).qb === "center";
 
 // The personnel groups a book's plays line up in, the most used first.
-export function personnelOf(id) {
+export function personnelOf(id, pool = "daily") {
   const n = {};
-  for (const p of srcPlays(id)) {
+  for (const p of bookPlays(id, pool)) {
     const code = formOf(p).personnel;
     if (code) n[code] = (n[code] || 0) + 1;
   }
@@ -81,20 +81,31 @@ const LEANS = {
   dropback: ["Dropback", "Longer-developing passes"],
 };
 
+// The kind of play a book leans toward: the one its own plays have most of.
+// The Daily's longer lists are mostly dropback passes in every book, so
+// they keep the kind that sets the book apart.
+function leanOf(card) {
+  const most = (list) => {
+    const of = (type) => list.filter((p) => p.type === type).length;
+    return Object.keys(LEANS).reduce((a, b) => (of(b) > of(a) ? b : a));
+  };
+  const kind = most(bookPlays(card.id, "book"));
+  return count(card, (p) => p.type === kind) ? kind : most(ofCard(card));
+}
+
 // What a book's calls lean toward: where the quarterback usually stands and
-// the kind of play it has most of, both counted from its plays, and the rate
+// the kind of play it favors, both counted from its plays, and the rate
 // the game rolls for motion. `like` measures this book on another's terms.
 export function tendenciesOf(card, like = card) {
   const book = PLAYBOOKS[card.id];
   if (!book || !PLAYBOOKS[like.id]) return card.tendencies.map((t) => ({ ...t, say: "", unit: "pts" }));
-  const all = book.plays.length || 1;
+  const all = ofCard(card).length || 1;
   const counted = ([label, say], is) => {
-    const n = count(card.id, is);
+    const n = count(card, is);
     return { label, say, n, value: n / all, text: `${n} of ${all}`, unit: "plays" };
   };
-  const under = count(like.id, underCenter) * 2 >= srcPlays(like.id).length;
-  const of = (type) => count(like.id, (p) => p.type === type);
-  const main = Object.keys(LEANS).reduce((a, b) => (of(b) > of(a) ? b : a));
+  const under = count(like, underCenter) * 2 >= ofCard(like).length;
+  const main = leanOf(like);
   const m = (book.tendencies && book.tendencies.motion) || 0;
   return [
     under ? counted(["Under center", "Plays from behind the center"], underCenter) : counted(["Shotgun", "Plays from a few yards back"], (p) => formOf(p).qb === "gun"),
@@ -117,7 +128,7 @@ export function signatures(cards) {
   ];
   const rate = (c) => (PLAYBOOKS[c.id] && PLAYBOOKS[c.id].tendencies && PLAYBOOKS[c.id].tendencies.motion) || 0;
   const table = figs.map(([, is]) => {
-    const vals = cards.map((c) => (is ? count(c.id, is) / (srcPlays(c.id).length || 1) : rate(c)));
+    const vals = cards.map((c) => (is ? count(c, is) / (ofCard(c).length || 1) : rate(c)));
     const mean = vals.reduce((x, y) => x + y, 0) / (vals.length || 1);
     const top = Math.max(...vals);
     const only = vals.filter((v) => v > 0).length === 1 ? 1 : 0;
@@ -142,7 +153,7 @@ export function signatures(cards) {
   cards.forEach((c, i) => {
     const f = best.pick[i];
     if (f < 0 || table[f][i].v <= 0) out[c.id] = { value: String(c.plays.length), label: "Plays" };
-    else if (figs[f][1]) out[c.id] = { value: `${count(c.id, figs[f][1])} of ${srcPlays(c.id).length}`, label: figs[f][0] };
+    else if (figs[f][1]) out[c.id] = { value: `${count(c, figs[f][1])} of ${ofCard(c).length}`, label: figs[f][0] };
     else out[c.id] = { value: pct(table[f][i].v), label: figs[f][0] };
   });
   return out;
@@ -203,17 +214,17 @@ function apart(pts, gap, fixed = []) {
 }
 
 const plays = new Map();
-let sigKept = null;
+const sigKept = new Map();
 
 // "a and b", "a, b and c".
 export const listed = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 // Everything the diagram and its notes say about play `i` of a book.
-export function playFacts(id, i) {
-  const k = `${id}:${i}`;
+export function playFacts(id, i, pool = "daily") {
+  const k = `${pool}:${id}:${i}`;
   if (plays.has(k)) return plays.get(k);
   const book = PLAYBOOKS[id];
-  const p = book.plays[i];
+  const p = bookPlays(id, pool)[i];
   const form = p.formations[0];
   const c = CONCEPTS[p.concept] || {};
   const f = FORMATIONS[form] || {};
@@ -222,7 +233,7 @@ export function playFacts(id, i) {
   let routes = {};
   let outlet = null;
   try {
-    men = bookDiagram(id, i);
+    men = bookDiagram(id, i, pool);
     roles = alignFormation(form, 1, CENTER_X, 40, { condensed: !!p.condensed });
     ({ routes, outlet } = bookRoutes(p.concept, form));
   } catch (e) {
@@ -323,7 +334,7 @@ export function playFacts(id, i) {
   spots.forEach((s) => (keep(s), (s.m.mark = { x: s.x, y: s.y })));
 
   const word = formationWord(id, form);
-  const more = book.mechanics && book.mechanics.includes("windowDressing") ? p.formations.slice(1).map((x) => formationWord(id, x)) : [];
+  const more = pool === "daily" || (book.mechanics && book.mechanics.includes("windowDressing")) ? p.formations.slice(1).map((x) => formationWord(id, x)) : [];
   const facts = {
     men: drawn,
     view: [n1(left), n1(top), n1(half * 2), n1(bottom - top)],
@@ -456,21 +467,23 @@ function keyArt(kind) {
 // ------------------------------------------------------------ the screen
 
 // `pick(id)` takes the book. `saved(id)` is a word for a book with progress kept.
-export function playbookScreen({ current, pick, back, kicker, note = "", saved = () => "" }) {
-  const all = books();
+// `pool`: which of the book's lists of plays (model.js poolFor).
+export function playbookScreen({ current, pick, back, kicker, pool = "daily", note = "", saved = () => "" }) {
+  const all = books(pool);
   const mine = all.find((b) => b.id === current) || null;
   let at = mine || all[0];
   let play = 0;
   let order = [];
   let calls = [];
-  const sig = (sigKept ||= signatures(all));
+  if (!sigKept.has(pool)) sigKept.set(pool, signatures(all));
+  const sig = sigKept.get(pool);
 
   const rows = all.map((b, i) => {
     const kept = saved(b.id);
     const s = sig[b.id];
     return button(
       { cls: "qm-book pb-card", nav: `book-${b.id}`, sound: null, vars: { ...wearVars(b.look), "--pb-i": String(i) }, "data-book": b.id, onfocus: () => show(b), go: () => show(b, { sound: true }), ondblclick: () => take() },
-      h("span", { class: "pb-card-bg", "aria-hidden": "true" }, b.plays.length ? sketch(playFacts(b.id, 0)) : null),
+      h("span", { class: "pb-card-bg", "aria-hidden": "true" }, b.plays.length ? sketch(playFacts(b.id, 0, pool)) : null),
       h("span", { class: "pb-card-edge", "aria-hidden": "true" }),
       h("span", { class: "qm-book-words pb-card-words" }, h("b", { text: b.short }), h("small", {}, b.style, b.id === current ? h("span", { class: "qm-book-on pb-card-on", title: "Installed" }, icon("check"), h("span", { class: "qm-sr", text: ", installed" })) : null), kept ? h("em", { class: "pb-card-kept", text: kept }) : null),
       h("span", { class: "pb-card-sig" }, h("b", { text: s.value }), h("span", { text: s.label }))
@@ -527,7 +540,7 @@ export function playbookScreen({ current, pick, back, kicker, note = "", saved =
   function drawPlay() {
     const p = order[play];
     if (!p) return;
-    const f = playFacts(at.id, p.i);
+    const f = playFacts(at.id, p.i, pool);
     artName.textContent = p.name;
     const form = f.shape ? `${p.formation} (${f.shape})` : p.formation;
     artKind.textContent = [p.kind, form, f.personnel ? `${f.personnel} personnel` : "", ...f.tags].filter(Boolean).join(" · ");
@@ -643,8 +656,8 @@ export function playbookScreen({ current, pick, back, kicker, note = "", saved =
         return h("li", {}, tr.title ? h("b", { text: tr.title }) : null, h("span", { text: tr.text }));
       }))
     );
-    const groupsOf = personnelOf(b.id);
-    const had = other ? personnelOf(mine.id).map((g) => g.code) : [];
+    const groupsOf = personnelOf(b.id, pool);
+    const had = other ? personnelOf(mine.id, pool).map((g) => g.code) : [];
     crew.replaceChildren(
       h("h3", { class: "pb-h" }, "Personnel", h("span", { class: "pb-crew-key" }, [["rb", "Back"], ["te", "Tight end"], ["wr", "Wideout"]].map(([k, w]) => h("span", {}, h("i", { "data-p": k, "aria-hidden": "true" }), w)))),
       h(
