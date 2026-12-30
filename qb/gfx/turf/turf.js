@@ -173,7 +173,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     touch.placeBall(scene);
     sward.place(camera, fx, fy, dressed);
     for (const p of parts) if (p.place) p.place(renderer, scene, camera);
-    lean.place(camera, fx, fy);
+    lean.place();
   };
 
   const mat = make({ roughness: 0.9 }, { tag: "g-flat", uniforms: u, fPars: groundPars(W), body: groundBody(W) });
@@ -191,7 +191,7 @@ export function createTurf({ light, assets, theme, aniso = 8, bounds, tier, maps
     sward.set(still ? 0 : T.near, T.reach);
     u.uQ.value.set(T.detail, T.grad, tramples(T, W) ? 1 : 0, tierW(T, W));
     for (const p of parts) if (p.quality) p.quality(T, still);
-    if (lean) lean.quality(T, still);
+    if (lean) lean.quality(T);
   };
   lean = createLean({ mesh, uniforms: u, W, sward, ready, apply });
   apply();

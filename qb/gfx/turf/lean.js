@@ -10,21 +10,37 @@ import { BOX, bakeGlsl, leanGround, leanBlades } from "./lean-glsl.js";
 export const LEAN = {
   per: 6, perB: 4,          // texels a yard in the finer and the coarser map
   bakeFp: 0.025, bakeSoft: 0.8,
-  scarNear: 0.04, scarFar: 0.012, scuff: true,
-  can: [0.03, 0.05], canSnow: [0.03, 0.05],
-  snowSide: false, micro: true,
-  broad: "baked", broadGain: 1.5, broadFill: 0.3, snowBroad: 0.75, lowBroad: true,
-  grain: 1, highCap: 0,
-  paint: true, shadow: false, shadowMost: 1, sky: false, floods: true,
-  bladeFetch: true, bladeTaps: 3, bladeSky: false, jitter: 0.05, pad: 1, tip: 0,
-  // By tier: taps, share of the tier's blades and reach, and what makes
-  // up for the blades left out (width, brightness, bed shade, contrast).
+  scarNear: 0.04, scarFar: 0.012,
+  broadGain: 1.5, broadFill: 0.3, snowBroad: 0.75,
+  grain: 1.1,
+  // Where blades were left out: `bed` of their shade stays, the ground's
+  // grain runs `stand` stronger, and `hide` holds back what the blades
+  // covered (the wet sheen, or snow).
+  dry: { bed: 0.2, stand: 1, hide: 0 },
+  wet: { bed: 0.6, stand: 0.6, hide: 0.4 },
+  snow: { bed: 1, stand: 0.5, hide: 0.05 },
+  // By tier: taps, and how far out blades run past the nearest ground in
+  // view, as a share `end` of what the tier draws. They stay at full
+  // density over the share `from` of that.
   tiers: {
-    2: { aniso: 4, near: 1, reach: 0.7, fix: [1, 1, 1, 1] },
-    1: { aniso: 4, near: 1, reach: 1, fix: [1, 1, 1, 1] },
-    0: { aniso: 2, near: 1, reach: 1, fix: [1, 1, 1, 1] },
+    2: { aniso: 8, end: 0.55, from: 0.4 },
+    1: { aniso: 4, end: 1, from: 0.6 },
+    0: { aniso: 2, end: 1, from: 0.6 },
   },
 };
+
+// Where the blades end and where they start to fade, in frame heights.
+// `lim`: the tier's own end. `k`: frame heights a yard. `z`: eye height.
+// Counted from about where the bottom of the frame meets the ground, so
+// that raised cameras keep their near blades too. The guess ignores
+// pitch, so looking up or down never slides the blades in and out.
+export function reachOf(S, lim, k, z, out = {}) {
+  const down = Math.min(1.5, Math.atan(k / 2) + 0.05 + 0.05 * Math.max(0, z - 2));
+  const o = Math.min((z * k) / Math.sin(down), lim * 0.6);
+  out.end = o + (lim - o) * S.end;
+  out.from = Math.min(o + (out.end - o) * S.from, lim * 0.6);
+  return out;
+}
 
 const VERT = "varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
@@ -41,7 +57,7 @@ function trial(m, renderer) {
 export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LEAN) {
   const ground = mesh.material, blades = sward.meshes[0] && sward.meshes[0].material;
   const U = {
-    uLean: { value: new THREE.Vector4(0, 4, 1, 0) }, uLeanB: { value: new THREE.Vector4(1, 1, 1, 1) },
+    uLean: { value: new THREE.Vector4(0, 4, 9, 0) }, uLeanB: { value: new THREE.Vector4(0, 1, 0, 0) },
     tLeanA: { value: null }, tLeanB: { value: null },
   };
   let renderer = null, kit = null, targets = null, on = false, want = false, ok = false, gone = false;
@@ -71,7 +87,7 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
     try {
       targets.forEach((t, i) => {
         const texel = BOX.w / t.width;
-        kit.own.uLeanBake.value.set(i, texel, texel * 0.3, 0);
+        kit.own.uLeanBake.value.set(i, texel, 0, 0);
         kit.mat.uniformsNeedUpdate = true;
         renderer.setRenderTarget(t);
         renderer.render(kit.scene, kit.cam);
@@ -95,15 +111,19 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
     for (let i = 0; i < w.length; i++) if (w[i] !== 0) { trodden = true; return; }
   }
 
-  let T = TIERS.high, still = false, low = 0;
+  let T = TIERS.high, S = K.tiers[2];
+  const trim = (lim, k, z, out) => {
+    reachOf(S, lim, k, z, out);
+    U.uLean.value.z = out.from;
+    U.uLeanB.value.x = lim;
+  };
   function grade() {
-    const S = K.tiers[T.detail] || K.tiers[2];
-    U.uLean.value.set(on ? 1 : 0, S.aniso, 1 / S.reach, on && trodden && tramples(T, W) ? 1 : 0);
-    if (on) {
-      U.uLeanB.value.fromArray(S.fix);
-      if (S.low) for (let i = 0; i < 4; i++) U.uLeanB.value.setComponent(i, S.fix[i] + (S.low[i] - S.fix[i]) * low);
-      if (!still) sward.set(T.near * (S.near + ((S.lowNear ?? S.near) - S.near) * low), T.reach * S.reach, S.fade);
-    } else U.uLeanB.value.set(1, 1, 1, 1);
+    S = K.tiers[T.detail] || K.tiers[2];
+    U.uLean.value.set(on ? 1 : 0, S.aniso, U.uLean.value.z, on && trodden && tramples(T, W) ? 1 : 0);
+    const cut = on && S.end < 1;
+    const C = W.snow ? K.snow : W.wet ? K.wet : K.dry;
+    if (cut) U.uLeanB.value.set(U.uLeanB.value.x, C.bed, C.stand, C.hide); else U.uLeanB.value.set(0, 1, 0, 0);
+    sward.trim(cut ? trim : null);
   }
 
   function wrap(m, edit) {
@@ -155,22 +175,14 @@ export function createLean({ mesh, uniforms: u, W, sward, ready, apply }, K = LE
       apply();
     },
     // After the turf applied a tier.
-    quality(t, s) { T = t; still = s; if (ok) grade(); },
+    quality(t) { T = t; if (ok) grade(); },
     // After the wear changed.
     wear() { if (on && !baked.equals(u.uLook.value)) bake(); },
     // Each frame, once the blades are placed.
-    place(cam, fx, fy) {
+    place() {
       if (!on) return;
-      const S = K.tiers[T.detail] || K.tiers[2];
-      if (S.low || S.lowNear) {
-        const z = cam.matrixWorld.elements[14], k = 2 / cam.projectionMatrix.elements[5];
-        const next = 1 - THREE.MathUtils.smoothstep(z * k, 1.0, 2.1);
-        if (Math.abs(next - low) > 0.02 || (next !== low && (next === 0 || next === 1))) { low = next; grade(); if (!still) sward.place(cam, fx, fy, true); }
-      }
       look();
       U.uLean.value.w = trodden && tramples(T, W) ? 1 : 0;
-      // Blades and bed keep the character of the tier's own density.
-      if (!still) u.uSward.value.w = Math.max(T.near, 0.01);
     },
     clear() { trodden = false; seen = -1; U.uLean.value.w = 0; },
     dispose() {

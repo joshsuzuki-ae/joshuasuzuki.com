@@ -134,14 +134,25 @@ test("switching compiles nothing, bakes once per wear and gives the full turf ba
   assert.ok(b.turf.lighter.bytes > 0 && b.turf.lighter.bytes < 5e6);
   const thin = draw(m, b);
   assert.ok(thin > 0 && thin < full, `${thin} of ${full}`);
-  assert.equal(b.turf.uniforms.uSward.value.w, 1);
+  const sw = b.turf.uniforms.uSward.value;
+  assert.equal(sw.w, 1, "near blades stay as dense");
+  assert.equal(U.uLeanB.value.x, 15);
+  assert.ok(U.uLean.value.z < sw.y && sw.y < 15);
   assert.deepEqual(b.turf.uniforms.uQ.value.toArray(), q);
 
-  for (const t of ["medium", "low", "high"]) { b.turf.quality(t); b.turf.lean(true); draw(m, b); }
+  for (const t of ["medium", "low"]) {
+    b.turf.quality(t); b.turf.lean(true);
+    const n = draw(m, b);
+    assert.equal(U.uLeanB.value.x, 0, "lower tiers keep their blades");
+    b.turf.lean(false);
+    assert.equal(draw(m, b), n);
+  }
+  b.turf.quality("high"); b.turf.lean(true); draw(m, b);
   b.turf.lean(false);
   assert.equal(draw(m, b), full);
   assert.equal(U.uLean.value.x, 0);
-  assert.deepEqual(U.uLeanB.value.toArray(), [1, 1, 1, 1]);
+  assert.equal(b.turf.uniforms.uSward.value.y, 15);
+  assert.deepEqual(U.uLeanB.value.toArray(), [0, 1, 0, 0]);
   b.turf.lean(true);
   assert.equal(b.renderer.drawn.length, 2);
   b.turf.wear("worn");
@@ -165,6 +176,29 @@ test("switching compiles nothing, bakes once per wear and gives the full turf ba
   b.renderer.drawn[0].addEventListener("dispose", () => freed++);
   b.turf.dispose();
   assert.equal(freed, 1);
+});
+
+test("blades end sooner, counted from about the nearest ground in view", async () => {
+  const m = await all();
+  const S = m.lean.LEAN.tiers[2], k = 2 * Math.tan((32 * Math.PI) / 180);
+  const eyes = m.lean.reachOf(S, 15, k, 1.8), raised = m.lean.reachOf(S, 15, k, 4);
+  assert.ok(eyes.end > 9 && eyes.end < 12, `${eyes.end}`);
+  assert.ok(eyes.from > 5 && eyes.from < eyes.end);
+  assert.ok(raised.end > eyes.end && raised.from > eyes.from);
+  for (const z of [0.3, 1, 2, 3, 4.5, 5.8]) for (const kk of [0.2, 0.4, 0.8, 1.25, 1.6]) {
+    const r = m.lean.reachOf(S, 11, kk, z);
+    assert.ok(r.from > 0 && r.from < r.end && r.end <= 11 && r.from <= 6.6 + 1e-9);
+  }
+  // Tilting the view leaves the reach where it is.
+  const b = await build(m, "midday");
+  await b.turf.attach(b.renderer);
+  b.turf.quality("high"); b.turf.lean(true);
+  draw(m, b);
+  const end = b.turf.uniforms.uSward.value.y, c = eye(m);
+  c.lookAt(26, 50, 0); c.updateMatrixWorld(true);
+  b.turf.mesh.onBeforeRender({ ...b.renderer, getRenderTarget: () => ({ height: 720 }) }, b.scene, c);
+  assert.equal(b.turf.uniforms.uSward.value.y, end);
+  b.turf.dispose();
 });
 
 test("only a world with a weight takes part", async () => {

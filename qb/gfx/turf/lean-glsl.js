@@ -2,8 +2,7 @@
 // drawn once into two small maps over the field, and the ground reads
 // them back in place of tFetch's lookups. The lighter body is made from
 // the finished program, so whatever a look changed in it carries over.
-import { FIELD_WIDTH as FW, CENTER_X, HASH_LEFT, HASH_RIGHT } from "../render/shared.js";
-import { LIVE_HALF, LIVE_RANGE } from "../render/lighting-shadows.js";
+import { CENTER_X, HASH_LEFT, HASH_RIGHT } from "../render/shared.js";
 import { common } from "./glsl.js";
 import { f } from "./marks.js";
 import { GATE } from "./tiers.js";
@@ -17,7 +16,6 @@ function must(src, from, to) {
   if (!hit) throw new Missing(String(from));
   return src.replace(from, typeof to === "function" ? to : () => to);
 }
-const may = (src, from, to) => src.replace(from, typeof to === "function" ? to : () => to);
 const attempt = (fn) => { try { return fn(); } catch (e) { if (e instanceof Missing) return null; throw e; } };
 
 // The stretch of ground the maps cover, in yards.
@@ -60,21 +58,12 @@ export function bakeGlsl(W, K) {
     const head = all.slice(0, all.indexOf(FETCH));
     fetch = must(fetch, "float fp = sqrt(length(dx) * length(dy));", `float fp = ${n(K.bakeFp)};`);
     fetch = must(fetch, /float live = [^;]+;/, "float live = 0.0;");
-    // Scuffs are a few centimetres across: average more of them than
-    // there are samples of everything else.
-    if (K.scuff && !W.snow) {
+    // Scuffs are a few centimetres across. Grass reads them live; under
+    // snow, where only their average counts, they are baked in.
+    if (!W.snow) {
       fetch = must(fetch, "if (show > 0.0) {", "if (false) {");
       if (W.wet) fetch = must(fetch, /g\.scuff = step[^;]+;/, "");
-    } else
-    fetch = must(fetch, /g\.scuff = tRank\(sc\.g \* \(1\.0 \+ 0\.5 \* blur\), saturate\(k \* 1\.1 \+ 0\.1 \* seam\), 0\.12 \+ 0\.1 \* blur\);/, `{
-      float ks = saturate(k * 1.1 + 0.1 * seam), acc = 0.0;
-      for (int i = 0; i < 6; i++) {
-        float an = float(i) * 2.399963 + 0.7;
-        vec2 o = vec2(cos(an), sin(an)) * sqrt((float(i) + 0.5) / 6.0) * uLeanBake.z;
-        acc += tRank(textureGrad(tScar, su + o * ST, dx * ST, dy * ST).g * (1.0 + 0.5 * blur), ks, 0.12 + 0.1 * blur);
-      }
-      g.scuff = acc / 6.0;
-    }`);
+    }
     fetch = must(fetch, MOW, (_, p, rest) => `tLeanN = ${rest};`);
     fetch = must(fetch, WORN, (_, k) => `g.lean = vec2((1.0 + tLeanN * inField) * ${k}, show);`);
     const value = {
@@ -86,7 +75,7 @@ export function bakeGlsl(W, K) {
     return /* glsl */ `
 #include <common>
 varying vec2 vUv;
-uniform vec4 uLeanBake; // x: which map, y: yards a texel spans, z: reach of the scuff samples
+uniform vec4 uLeanBake; // x: which map, y: yards a texel spans
 float tLeanN = 0.0;
 ${head}
 ${fetch}
@@ -115,7 +104,8 @@ void main(){
 // ---------------------------------------------------------------- reading
 
 const UNIFORMS = /* glsl */ `
-uniform vec4 uLean;  // x: on, y: most taps a lookup takes, z: share of blades drawn, w: 1 once feet have marked the field
+uniform vec4 uLean;  // x: on, y: most taps a lookup takes, z: where blades start to fade, w: 1 once feet have marked the field
+uniform vec4 uLeanB; // x: where the full turf's blades end (0: all drawn), y: share of their bed kept, z: grain in their place, w: what they hid
 `;
 
 // tLeanFetch stands in for tFetch. `blade` reads at one fixed footprint.
@@ -138,7 +128,6 @@ function fetchGlsl(W, K, blade) {
   vec4 A = textureLod(tLeanA, uv, lod), B = textureLod(tLeanB, uv, max(lod - ${n(Math.log2(per / perB))}, 0.0));`;
   const worn = W.wet ? "mix(vec3(0.068, 0.082, 0.032), vec3(0.052, 0.042, 0.027), 0.7 * wxWet)" : W.snow ? "vec3(0.0646, 0.082, 0.032)" : "vec3(0.068, 0.082, 0.032)";
   let weather = "";
-  const scuff = K.scuff && !W.snow;
   if (W.snow) {
     weather = /* glsl */ `
   g.churn = ${at.churn};
@@ -161,20 +150,14 @@ function fetchGlsl(W, K, blade) {
     vec3 sc = textureGrad(tScar, su, dx * ST, dy * ST).rgb;
     float seam = smoothstep(0.05, 0.4, abs(gNear(p.y, 10.0)));
     float k = show * seam;
-    ${scuff ? "g.scuff = tRank(sc.g * (1.0 + 0.5 * blur), saturate(k * 1.1 + 0.1 * seam), 0.12 + 0.1 * blur);" : ""}
+    g.scuff = tRank(sc.g * (1.0 + 0.5 * blur), saturate(k * 1.1 + 0.1 * seam), 0.12 + 0.1 * blur);
     g.divot = tRank(sc.r * (1.0 + 1.6 * blur), k, 0.05 + 0.1 * blur) * (1.0 - 0.35 * blur);
     ${W.wet ? "g.divot = saturate(g.divot * 1.3);" : ""}
     g.soil = (sc.b - 0.5) * 6.25;
-  }${scuff ? ` else if (show > 0.002) g.scuff = (0.003 + 0.055 * smoothstep(0.02, 0.08, fp) * (1.0 - 0.6 * smoothstep(0.08, 0.2, fp)) + show * 0.1) * smoothstep(0.002, 0.008, show);` : ""}`;
+  } else if (show > 0.002) g.scuff = (0.003 + 0.055 * smoothstep(0.02, 0.08, fp) * (1.0 - 0.6 * smoothstep(0.08, 0.2, fp)) + show * 0.1) * smoothstep(0.002, 0.008, show);`;
   }
-  const LIVED0 = `  float k0 = ${at.lean};
-  if (live > 0.0) {
-    float dw = live * (0.04 + 0.1 * W), tram = live * (0.3 + 0.5 * W);
-    g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
-    k0 *= (1.0 - 0.6 * tram) * (1.0 - 0.5 * dw / (1.0 - 0.5 * g.wear));
-    g.wear = saturate(g.wear + dw);
-  }`;
-  const LIVED = `  float k0 = ${at.lean};
+  // Scuffs and footprints, which change too finely or too often to bake.
+  const lived = `  float k0 = ${at.lean};
   if (live + g.scuff > 0.0) {
     float dw = live * (0.04 + 0.1 * W) + g.scuff * (0.15 + 0.3 * W), tram = saturate(live * (0.3 + 0.5 * W) + g.scuff * 0.7);
     g.col = mix(g.col, ${worn}, dw * 0.8 / (1.0 - 0.8 * g.wear)) * (1.0 - 0.05 * tram);
@@ -183,7 +166,7 @@ function fetchGlsl(W, K, blade) {
   }`;
   return /* glsl */ `
 uniform sampler2D tLeanA, tLeanB;
-float tLeanBroad = 0.0;
+${at.broad && !blade ? "float tLeanBroad = 0.0;" : ""}
 Ground tLeanFetch(vec2 p, vec2 dx, vec2 dy){
   float fy = length(vec2(dx.y, dy.y)), fx = length(vec2(dx.x, dy.x));
   float fp = sqrt(length(dx) * length(dy));
@@ -198,10 +181,11 @@ Ground tLeanFetch(vec2 p, vec2 dx, vec2 dy){
   g.wear = ${at.wear};
   g.tone = ${tone};
   g.divot = 0.0; g.scuff = 0.0; g.soil = 0.0; g.site = 0.0; g.churn = 0.0; g.heat = 0.0; g.mac = vec3(0.0);
-  ${at.broad ? `tLeanBroad = ${at.broad};` : ""}
+  ${at.broad && !blade ? `tLeanBroad = ${at.broad};` : ""}
   float live = uLean.w > 0.5 ? textureLod(tLive, (p - uLive.xy) * uLive.zw, 0.0).r : 0.0;
   g.live = live;
-${scuff ? weather + "\n" + LIVED : LIVED0 + "\n  " + weather}
+${weather}
+${lived}
   ${mow}
   g.lean = lean * k0;
   g.relief = (1.0 - 0.45 * g.wear) * clamp(1.0 + 0.08 * g.tone, 0.8, 1.2);
@@ -225,46 +209,6 @@ bool tLeanPainted(vec2 p, vec2 ft){
   if (abs(ins.x - 11.0) < 1.41 + ft.x && abs(p.y - clamp(floor(p.y / 10.0 + 0.5), 1.0, 9.0) * 10.0) < 3.61 + ft.y) return true;
   return cx < 0.5 + m.x && ins.y < 2.0 + LW + m.y;
 }`;
-
-// Players' shadows with fewer taps: four probes around the middle one,
-// and a short ring only along an edge. `src` is the program, whose own
-// kernel gives the radii.
-function shadowGlsl(src, K) {
-  const m = /float r0 = max\(([\d.]+) \* k, texel \* [\d.]+\), r1 = max\(mix\([\d.]+, ([\d.]+), level\) \* k, texel \* [\d.]+\);/.exec(src);
-  if (!m) return "";
-  const r0 = +m[1], r1 = +m[2];
-  if (r1 > K.shadowMost) return "";
-  const ring = (cnt, rot) => Array.from({ length: cnt }, (_, i) => { const a = rot + (i * 2 * Math.PI) / cnt; return [Math.cos(a), Math.sin(a)]; });
-  const v2 = ([x, y], s = 1) => `vec2(${(x * s).toFixed(4)}, ${(y * s).toFixed(4)})`;
-  const probes = ring(4, 0.39);
-  const cnt = r1 > 0.25 ? 8 : 6;
-  const inner = Array.from({ length: cnt }, (_, i) => { const r = Math.sqrt((i + 0.7) / cnt), a = 1.1 + i * 2.399963; return [Math.cos(a) * r, Math.sin(a) * r]; });
-  const k = (v) => (v / (LIVE_HALF * 2)).toFixed(6);
-  return /* glsl */ `
-#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
-float tLeanLive(vec4 coord, vec2 size, float strength, float bias) {
-  float slope = uGxLiveK;
-  vec3 c = coord.xyz / coord.w;
-  c.z += bias;
-  if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
-  float texel = 1.0 / size.x;
-  float r0 = max(${k(r0)}, texel * 1.1), r1 = max(${k(r1)}, texel * 1.9);
-  float s = gxTap(c, vec2(0.0), slope);
-  float wide = (s ${probes.map((d) => `+ gxTap(c, ${v2(d, 0.85)} * r1, slope)`).join(" ")}) * 0.2;
-  if (wide > 0.001 && wide < 0.999) {
-    float far_ = 1.0 - 0.5 * (gxTap(vec3(c.xy, c.z - ${(1.1 / LIVE_RANGE).toFixed(6)}), ${v2(probes[1], 0.5)} * r1, slope) + gxTap(vec3(c.xy, c.z - ${(1.1 / LIVE_RANGE).toFixed(6)}), ${v2(probes[3], 0.5)} * r1, slope));
-    float t = saturate(far_ * 1.6);
-    float r = mix(r0, r1, t);
-    ${inner.map((d) => `s += gxTap(c, ${v2(d)} * r, slope);`).join(" ")}
-    s = mix(s / ${n(cnt + 1)}, wide, 0.15 * t);
-  } else s = step(0.5, wide);
-  vec2 e = abs(c.xy * 2.0 - 1.0);
-  s = mix(s, 1.0, smoothstep(0.9, 0.99, max(e.x, e.y)));
-  return mix(1.0, s, strength);
-}
-#endif
-`;
-}
 
 // Fixed banks of floodlight add up to one matrix times the normal.
 function floodGlsl(src) {
@@ -296,86 +240,43 @@ void tLeanCap(inout vec2 a, inout vec2 b, float most){
   }
 }`;
 
-// Sky light from straight above, the same at every point of the turf.
-const SKY_V = /* glsl */ `
-varying vec3 vLeanSky;
-#ifdef USE_ENVMAP
-uniform samplerCube envMap;
-uniform float envMapIntensity;
-uniform mat3 envMapRotation;
-vec3 tLeanSky(){ return 3.141592653589793 * textureLod(envMap, envMapRotation * vec3(0.0, 0.0, 1.0), 20.0).rgb * envMapIntensity; }
-#else
-vec3 tLeanSky(){ return vec3(0.0); }
-#endif
-`;
-const IRR = /i \*= (clamp\(1\.0 \+ \(mix\(uGxAmb\.x, gxGround\(vGxW\.xy\)\.b, uGxAmb\.y\) - uGxAmb\.x\) \* [\d.]+, [\d.]+, [\d.]+\));/;
-
 const START = "vec2 gp = vGxW.xy;", DERIV = "vec2 dx = dFdx(gp), dy = dFdy(gp);", END = "vec3 totalDiffuse";
 
-function groundBody(src, body, W, K, sky) {
-  let pars = fetchGlsl(W, K, false) + CAP, b = body;
-  b = must(b, "if (uQ.w > 0.5) tTiersCap(gx, gy);", K.highCap ? `tLeanCap(gx, gy, mix(${n(K.highCap)}, uLean.y, lowCam));` : "tLeanCap(gx, gy, uLean.y);");
+function groundBody(src, body, W, K) {
+  let pars = fetchGlsl(W, K, false) + CAP + PAINT_NEAR, b = body;
+  b = must(b, "if (uQ.w > 0.5) tTiersCap(gx, gy);", `float tLeanE = dist * uSward.x;
+float tLeanFull = uLeanB.x > 0.0 ? uLeanB.x : uSward.y;
+// The share of the full turf's blades left out here.
+float tLeanGone = uLeanB.x > 0.0 ? uSward.z * max(smoothstep(uLean.z, uSward.y, tLeanE) - smoothstep(tLeanFull * 0.6, tLeanFull, tLeanE), 0.0) : 0.0;
+tLeanCap(gx, gy, uLean.y);`);
+
   b = must(b, "Ground g = tFetch(gp, gx, gy);", "Ground g = tLeanFetch(gp, gx, gy);");
 
-  // The canopy.
-  const [c0, c1] = W.snow ? K.canSnow : K.can;
-  b = must(b, "float fineK = 1.0 - smoothstep(0.03, 0.05, px);", `float fineK = 1.0 - smoothstep(${n(c0)}, ${n(c1)}, px);`);
+  // The canopy, without its second lookup from the side.
   const side = new RegExp(`if \\(obl > 0\\.0 && ${GATE.side.replace(/[().*]/g, "\\$&")}\\) \\{[\\s\\S]*?\\n  \\}\\n`);
-  if (!(W.snow && K.snowSide) && !K.side) b = must(b, side, "");
-  const broad = /if \(hiQ && midK > 0\.0\) \{[\s\S]*?\n\}/;
-  if (K.broad === "baked") {
-    const v = W.snow
-      ? `(tf.b * ${n(K.snowBroad)} + tf.g * ${n(K.snowBroad * 0.4)})`
-      : `(tLeanBroad * mix(${n(K.broadGain)}, 1.0, smoothstep(0.06, 0.3, px)) + tf.b * ${n(K.broadFill)})`;
-    b = must(b, broad, `broad = ${v} * step(0.001, midK) * ${K.lowBroad ? "1.0" : "float(hiQ)"};`);
-  } else if (K.broad === "tf") b = must(b, broad, "broad = tf.b * 0.9 * step(0.001, midK);");
-  if (!K.micro) b = must(b, /if \(uQ\.x > 1\.5 && nearK > 0\.0 && sunVis > 0\.0\) \{[\s\S]*?\n\}/, "");
-  if (K.grain !== 1) b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * mix(${n(K.grain)}, 1.0, lowCam));`);
-
-  if (K.lod) {
-    pars += `vec3 tLeanTap(sampler2D t, vec2 uv, vec2 a, vec2 b){
-  vec2 sz = vec2(textureSize(t, 0)); a *= sz; b *= sz;
-  float la = dot(a, a), lb = dot(b, b);
-  return textureLod(t, uv, 0.5 * log2(max(max(max(la, lb) / ${n(K.lod * K.lod)}, min(la, lb)), 1.0))).rgb;
-}\n`;
-    b = b.replace(/textureGrad\((t(?:Tuft|Can)), ([^;]*?)\)\.rgb/g, "tLeanTap($1, $2)");
-  }
-  if (K.tuftFar) b = must(b, "vec3 tf = tN(textureGrad(tTuft, (gp + off) * TT, gx * TT * 1.1, gy * TT * 1.1).rgb);", `vec3 tf = vec3(0.0);
-if (px < ${n(K.tuftFar)}) tf = tN(textureGrad(tTuft, (gp + off) * TT, gx * TT * 1.1, gy * TT * 1.1).rgb) * (1.0 - smoothstep(${n(K.tuftFar * 0.6)}, ${n(K.tuftFar)}, px));`);
-
-  // The bed under fewer blades.
-  b = must(b, /float under = [^;]+;/, (s) => `${K.bedReach ? s.replace(/uSward\.y/g, "(uSward.y * uLean.z)") : K.fade ? s.replace("uSward.y * 0.55", `uSward.y * ${n(K.fade * 0.92)}`) : s}\nunder *= uLeanB.z;`);
+  b = must(b, side, "");
+  const broad = W.snow
+    ? `(tf.b * ${n(K.snowBroad)} + tf.g * ${n(K.snowBroad * 0.4)})`
+    : `(tLeanBroad * mix(${n(K.broadGain)}, 1.0, smoothstep(0.06, 0.3, px)) + tf.b * ${n(K.broadFill)})`;
+  b = must(b, /if \(hiQ && midK > 0\.0\) \{[\s\S]*?\n\}/, `broad = ${broad} * step(0.001, midK);`);
+  // The baked layers run a little smoother from above, and the ground
+  // stands in for the blades left out.
+  b = must(b, "float grain = max(0.25, 1.0 + tone * ck + mid);", `float grain = max(0.25, 1.0 + (tone * ck + mid) * (mix(${n(K.grain)}, 1.0, lowCam) + uLeanB.z * tLeanGone));`);
+  b = must(b, /float under = [^;]+;/, "float under = uSward.z * (1.0 - smoothstep(tLeanFull * 0.55, tLeanFull, tLeanE) - (1.0 - uLeanB.y) * max(smoothstep(uLean.z * 0.92, uSward.y, tLeanE) - smoothstep(tLeanFull * 0.55, tLeanFull, tLeanE), 0.0)) * min(1.0, uSward.w * 2.0);");
+  // Blades break up the wet sheen and stand out of the snow.
+  if (W.wet) b = b.replace("lit += tMirror(", "lit += (1.0 - uLeanB.w * tLeanGone) * tMirror(");
+  if (W.snow) b = b.replace("tCov = smoothstep(0.5 - soft, 0.5 + soft, c)", "tCov = smoothstep(0.5 - soft, 0.5 + soft, c - uLeanB.w * tLeanGone * saturate((1.08 - g.site) * 1.7))");
 
   // Paint.
-  if (K.paint) {
-    pars += PAINT_NEAR;
-    b = must(b, /vec3 alb = tPaint\(grass, g, pp, \(uQ\.w > 0\.5 \? tTiersX : gx\), \(uQ\.w > 0\.5 \? tTiersY : gy\), (max\(ft, vec2\(0\.006\)\)), (.*)\);/, (_, ft, rest) =>
-      `vec3 alb = grass;\npainted = 0.0;\nif (tLeanPainted(pp, ${ft})) alb = tPaint(grass, g, pp, tTiersX, tTiersY, ${ft}, ${rest});\nelse { ${W.under} ${W.over} }`);
-  } else b = must(b, "(uQ.w > 0.5 ? tTiersX : gx), (uQ.w > 0.5 ? tTiersY : gy)", "tTiersX, tTiersY");
+  b = must(b, /vec3 alb = tPaint\(grass, g, pp, \(uQ\.w > 0\.5 \? tTiersX : gx\), \(uQ\.w > 0\.5 \? tTiersY : gy\), (max\(ft, vec2\(0\.006\)\)), (.*)\);/, (_, ft, rest) =>
+    `vec3 alb = grass;\npainted = 0.0;\nif (tLeanPainted(pp, ${ft})) alb = tPaint(grass, g, pp, tTiersX, tTiersY, ${ft}, ${rest});\nelse { ${W.under} ${W.over} }`);
 
-  // Light.
-  const sun = fnText(src, "vec3 tSun(out float shadow){");
-  const sh = K.shadow && sun.includes("gxLive(") ? shadowGlsl(src, K) : "";
-  if (sh) {
-    pars += sh + sun.replace("vec3 tSun(", "vec3 tLeanSun(").replace("gxLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, 1.0)", "tLeanLive(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias)");
-    b = must(b, "tSun(sunVis)", "tLeanSun(sunVis)");
-  }
-  if (sky) {
-    const irr = IRR.exec(fnText(src, "vec3 tIrr(vec3 n){"));
-    if (irr) b = must(b, "tIrr(normal)", `(vLeanSky * ${irr[1]})`);
-  }
-  if (K.floods && b.includes("tFloods(gp, N)")) {
+  if (b.includes("tFloods(gp, N)")) {
     const fl = floodGlsl(src);
     if (fl) { pars += fl; b = b.replace("tFloods(gp, N)", "tLeanFloods(gp, N)"); }
   }
   return { pars, body: b };
 }
-
-const addVertex = (v, pars, main) => {
-  const i = v.lastIndexOf("}");
-  return must(v.slice(0, i), "void main() {", `${pars}\nvoid main() {`) + `${main}\n` + v.slice(i);
-};
-const skyOk = (src, K) => K.sky && src.includes("i += getIBLIrradiance(n);") && src.includes("vec3 i = getAmbientLightIrradiance(ambientLightColor);");
 
 // -> { vertexShader, fragmentShader } with the lighter ground beside the
 // full one, or null where the program is not as expected.
@@ -384,51 +285,24 @@ export function leanGround(sh, W, K) {
     const src = sh.fragmentShader, i = src.indexOf(START), j = src.indexOf(END, i);
     if (i < 0 || j < 0) throw new Missing(START);
     const body = must(src.slice(i, j), DERIV, "vec2 dx = tLeanDx, dy = tLeanDy;");
-    const sky = skyOk(src, K) && IRR.test(src);
-    const L = groundBody(src, body, W, K, sky);
-    const head = must(src.slice(0, i), "void main() {", `${UNIFORMS}uniform vec4 uLeanB;\n${sky ? "varying vec3 vLeanSky;\n" : ""}${L.pars}\nvoid main() {`);
+    const L = groundBody(src, body, W, K);
+    const head = must(src.slice(0, i), "void main() {", `${UNIFORMS}${L.pars}\nvoid main() {`);
     return {
-      vertexShader: sky ? addVertex(sh.vertexShader, SKY_V, "vLeanSky = tLeanSky();") : sh.vertexShader,
-      fragmentShader: K.solo ? `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\n${L.body}\n${src.slice(j)}` : `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\nif (uLean.x > 0.5) {\n${L.body}\n} else {\n${body}\n}\n${src.slice(j)}`,
+      vertexShader: sh.vertexShader,
+      fragmentShader: `${head}vec2 tLeanDx = dFdx(vGxW.xy), tLeanDy = dFdy(vGxW.xy);\nif (uLean.x > 0.5) {\n${L.body}\n} else {\n${body}\n}\n${src.slice(j)}`,
     };
   });
 }
 
 // ---------------------------------------------------------------- blades
 
-// uLeanB: x blade width, y blade brightness, z bed shade, w blade contrast.
 export function leanBlades(sh, W, K) {
   return attempt(() => {
-    let v = sh.vertexShader, fr = sh.fragmentShader;
+    let v = sh.vertexShader;
     const fetch = fnText(v, FETCH);
-    const sky = skyOk(fr, K) && K.bladeSky && IRR.test(fr) && v.includes("float tShadeAt(vec3 w){");
-    v = must(v, fetch, `${fetch}\n${UNIFORMS}uniform vec4 uLeanB;\n${K.bladeFetch ? fetchGlsl(W, K, true) : ""}`);
-    if (K.bpaint) { v = must(v, "float tLeanBroad = 0.0;", "float tLeanBroad = 0.0;" + PAINT_NEAR); v = must(v, "vec3 alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.86 + 0.14 * r2, 0.92 + 0.12 * r5, painted);", `vec3 alb = c; painted = 0.0; if (tLeanPainted(look, ft)) alb = tPaint(c, g, look, vec2(ft.x, 0.0), vec2(0.0, ft.y), ft, 0.86 + 0.14 * r2, 0.92 + 0.12 * r5, painted); else { ${W.under} ${W.over} }`); }
-    if (K.bladeFetch) v = must(v, "Ground g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));", "Ground g;\n    if (uLean.x > 0.5) g = tLeanFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03)); else g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));");
-    v = must(v, /(float kg = [^;]+;)/, (s) => `${s}\n    kk *= uLeanB.w; kg *= uLeanB.w;`);
-    v = must(v, /(float hw = max\([^;]+;)/, (s) => `${s}\n    hw *= uLeanB.x;`);
-    if (K.pad !== 1 || K.tip !== 0) v = must(v, "float x = position.x * (hw * (1.0 - 0.4 * t) + 1.0);", `float x = position.x * (uLean.x > 0.5 ? hw * (1.0 - ${n(0.4 + K.tip)} * t) + ${n(K.pad)} : hw * (1.0 - 0.4 * t) + 1.0);`);
-    v = must(v, /(tJit = root \+ \(vec2\(r1, r3\) - 0\.5\) \* )0\.05;/, (_, a) => `${a}(uLean.x > 0.5 ? ${n(K.jitter)} : 0.05);\n    vSun *= uLeanB.y; vAmb *= uLeanB.y;`);
-
-    if (K.fade) v = must(v, "smoothstep(uSward.y * 0.6, uSward.y, e)", `smoothstep(uSward.y * (uLean.x > 0.5 ? ${n(K.fade)} : 0.6), uSward.y, e)`);
-    let pars = UNIFORMS;
-    if (K.edge) fr = must(fr, "gBand(vEdge.x, bw, 1.8)", "(uLean.x > 0.5 ? gBox(vEdge.x, bw, 2.1) : gBand(vEdge.x, bw, 1.8))");
-    if (K.keep) fr = must(fr, "if (ba < 0.01) discard;", "if (ba < 0.01 && uLean.x < 0.5) discard;");
-    if (K.bladeTaps === 1 && fr.includes("float tLive(vec4 coord")) {
-      const live = fnText(fr, "float tLive(vec4 coord, vec2 size, float strength, float bias) {");
-      const one = must(must(live, "float tLive(", "float tLeanTap("), /float t = 0\.0;[\s\S]*?vec2 e/, "float t = gxTap(c, vec2(0.0), uGxLiveK);\n  vec2 e").replace("t / 3.0", "t");
-      fr = must(fr, live + "\n#endif", `${live}\n${one}\n#endif`);
-      fr = must(fr, "shadow *= tLive(", "shadow *= uLean.x > 0.5 ? tLeanTap(vDirectionalShadowCoord[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias) : tLive(");
-      fr = fr.replace(/shadow \*= (uLean[^;]*);/, "shadow *= ($1);");
-    }
-    if (sky) {
-      const irr = IRR.exec(fr)[1].replace("vGxW.xy", "transformed.xy");
-      v = must(v, "float tShadeAt(vec3 w){", `${SKY_V}\nfloat tShadeAt(vec3 w){`);
-      v = must(v, "if (transformed.z > -0.5) {", `vLeanSky = vec3(0.0);\nif (transformed.z > -0.5) { if (uLean.x > 0.5) vLeanSky = tLeanSky() * ${irr};`);
-      pars += "varying vec3 vLeanSky;\n";
-      fr = must(fr, "tIrr(viewMatrix[2].xyz)", "(uLean.x > 0.5 ? vLeanSky : tIrr(viewMatrix[2].xyz))");
-    }
-    fr = must(fr, "vec3 tSun(out float shadow", `${pars}\nvec3 tSun(out float shadow`);
-    return { vertexShader: v, fragmentShader: fr };
+    v = must(v, fetch, `${fetch}\n${UNIFORMS}${fetchGlsl(W, K, true)}`);
+    v = must(v, "Ground g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));", "Ground g;\n    if (uLean.x > 0.5) g = tLeanFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03)); else g = tFetch(root, vec2(0.03, 0.0), vec2(0.0, 0.03));");
+    v = must(v, "smoothstep(uSward.y * 0.6, uSward.y, e)", "smoothstep(uLeanB.x > 0.0 ? uLean.z : uSward.y * 0.6, uSward.y, e)");
+    return { vertexShader: v, fragmentShader: sh.fragmentShader };
   });
 }
