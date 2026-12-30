@@ -54,6 +54,8 @@ export function createSidelinePlacer({ stage, banner, card }) {
     if (of === view && k === key) return;
     of = view; key = k;
     stage.classList.add("sb-placed");
+    const tone = big && ["good", "bad"].find((t) => big.classList.contains(t));
+    if (tone) card.setAttribute("data-tone", tone); else card.removeAttribute("data-tone");
     const gap = h <= 520 ? 6 : 8;
     const bh = big ? big.offsetHeight : 0;
     const ch = card.getBoundingClientRect().height;

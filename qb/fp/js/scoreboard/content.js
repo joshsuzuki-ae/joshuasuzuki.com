@@ -37,7 +37,7 @@ function teamsOf(game, theme) {
   return [mine, theirs];
 }
 
-function newsOf(game, ser) {
+export function newsOf(game, ser) {
   if (game.pendingTwoPt) return ["2-PT TRY", ""];
   if (ser.pendingTry) return ["TOUCHDOWN", "good"];
   if (!ser.over) return ["", ""];

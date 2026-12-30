@@ -1,5 +1,7 @@
 // Keeps the score bug and the play clock steady: their parts are changed
 // in place, and the bug is fitted to the room the top bar leaves it.
+import { boardColors } from "../../../js/gameday/scoreboard.js";
+import { newsOf } from "./content.js";
 
 const kindOf = (n) => (n.nodeType === 3 ? "#text" : `${n.nodeName}.${(n.getAttribute("class") || "").split(" ")[0]}`);
 
@@ -40,16 +42,73 @@ export function showPlayClock(el, s, situation) {
   el.classList.toggle("low", playClockLow(s, situation));
 }
 
-// Marks the cells the stylesheet holds to a steady width.
-export function dress(parts, game) {
+// Team color as light: a wash white figures read on, and an edge.
+function tint(el, primary, secondary) {
+  const c = boardColors({ primary: primary.trim(), secondary: secondary.trim() });
+  el.style.setProperty("--sb-team", c.ground);
+  el.style.setProperty("--sb-edge", c.trim);
+}
+
+// Marks the cells the stylesheet holds to a steady width, gives each team
+// its colors and says how a drive ended.
+export function dress(parts, game, theme = null) {
   const ser = game && game.mode === "situation" && game.sitGame ? game.sitGame.series : null;
   for (const p of parts) {
     const cls = p.getAttribute("class") || "";
     if (cls.includes("clock-live")) p.setAttribute("data-sb", ser && ser.clock > 599 ? "clock-long" : "clock");
-    else if (cls === "dd") p.setAttribute("data-sb", "down");
-    else if (!cls) p.setAttribute("data-sb", "spot");
+    else if (cls === "dd") {
+      p.setAttribute("data-sb", "down");
+      const [news, tone] = ser ? newsOf(game, ser) : ["", ""];
+      if (news && !game.pendingTwoPt) p.setAttribute("data-tone", tone || "over");
+    } else if (!cls) p.setAttribute("data-sb", "spot");
+    else if (cls.includes("sit-team")) tint(p, p.style.getPropertyValue("--tc"), p.style.getPropertyValue("--ts"));
+    else if (cls === "snap-num" && theme) {
+      const t = theme.road ? theme.away : theme.home;
+      if (t && t.primary) tint(p, t.primary, t.secondary || "#c8ccd2");
+    }
   }
   return parts;
+}
+
+// Sets the quarter apart from the clock's figures. The cell's text stays
+// "Q4 9:55", and the figures stay its last node, where the shared clock
+// writer puts the whole line again.
+export function splitClock(el) {
+  const text = el && el.lastChild;
+  if (!text || text.nodeType !== 3) return el;
+  const m = /^(Q\d+)( \d+:\d\d)$/.exec(text.nodeValue);
+  if (!m) return el;
+  let q = el.querySelector(".sb-q");
+  if (!q) {
+    q = document.createElement("b");
+    q.setAttribute("class", "sb-q");
+    el.removeChild(text);
+    el.appendChild(q);
+    el.appendChild(text);
+  }
+  if (q.textContent !== m[1]) q.textContent = m[1];
+  text.nodeValue = m[2];
+  return el;
+}
+
+// Which side's score went up since the last look at the same game.
+export function createScoreWatch() {
+  let of = null, was = [0, 0];
+  return function scored(game) {
+    const ser = game && game.mode === "situation" && game.sitGame ? game.sitGame.series : null;
+    if (!ser) return [];
+    const now = [ser.us, ser.them];
+    const up = of === game ? [0, 1].filter((i) => now[i] > was[i]) : [];
+    of = game; was = now;
+    return up;
+  };
+}
+
+// Lifts a score that has just changed.
+export function liftScore(cell) {
+  const fig = cell && cell.children[1];
+  if (!fig || !fig.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  fig.animate([{ transform: "translateY(7px) scale(1.25)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 420, easing: "cubic-bezier(0.3, 1.3, 0.5, 1)" });
 }
 
 // What, changing, must reach the score bug in the same frame.
@@ -71,7 +130,8 @@ export function createWatch() {
 
 // Fits the score bug beside the play clock and the menu: as it is, then
 // tighter, then on two rows. The room for the play clock is kept while it
-// is away, so the fit holds through a whole play.
+// is away, so the fit holds through a whole play. A short window starts
+// tight, to leave the middle of the picture open.
 export function createFitter({ bar, bug, clock }) {
   let clockRoom = 0, seen = "";
   const set = (k) => { if (k) bug.setAttribute("data-fit", k); else bug.removeAttribute("data-fit"); };
@@ -84,10 +144,12 @@ export function createFitter({ bar, bug, clock }) {
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0;
     const inner = parseFloat(getComputedStyle(right).columnGap) || 0;
     const room = Math.floor(bar.clientWidth - right.offsetWidth - (own || !clockRoom ? 0 : clockRoom + inner) - gap);
-    const sig = `${room}|${[...bug.children].map((c) => c.textContent.length).join()}`;
+    const short = bar.ownerDocument && bar.ownerDocument.documentElement.clientHeight <= 520;
+    const sig = `${room}|${short}|${[...bug.children].map((c) => c.textContent.length).join()}`;
     if (!force && sig === seen) return;
     seen = sig;
     const steps = bug.querySelector(".sit-team") ? ["", "tight", "rows"] : ["", "tight"];
+    if (short) steps.shift();
     for (const k of steps) {
       set(k);
       if (k === "rows") bug.style.setProperty("--sb-room", `${room}px`);
