@@ -172,7 +172,9 @@ test("live view plays the strip once a play; a replay's own aftermath plays it e
     R.cut = true;
     R.run(0.3, (i) => R.tape(2.7 + i * DT, {}, false));
     R.deadFor = 0;
-    assert.equal(strips(R.run(1, () => R.live())), 0);
+    const out = R.run(1, () => R.live());
+    assert.equal(strips(out), 0);
+    R.with(out[0]);
   }
   // A clock given on the tape itself drives the strip there.
   const R = rig();

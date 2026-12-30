@@ -55,7 +55,8 @@ export function createFumble() {
   // tape's last frame.
   // field: the state the play was live on. again: a copy of it a replay
   // draws its own aftermath on. own: this frame is such an aftermath.
-  let mem = null, field = null, own = false;
+  // back: the first live frame after a replay.
+  let mem = null, field = null, own = false, back = false;
   const memory = (s) => {
     const of = s.offense || s;
     if (!mem || mem.of !== of) mem = { of, spent: false, carry: -1, end: null, again: null, taped: false };
@@ -147,7 +148,7 @@ export function createFumble() {
     before(c) {
       const { s, f, ctx, b } = c;
       const r = c.r || (ctx.replay ? c.outcome : null);
-      own = false;
+      own = back = false;
       if (!ctx.replay && s.phase !== "dead" && f) field = f.state;
       if (!r || !r.fumble) {
         if (mem) {
@@ -159,6 +160,7 @@ export function createFumble() {
       const M = memory(s);
       if (!ctx.replay) {
         own = aftermath(f, M);
+        back = M.taped;
         M.taped = false;
         M.end = null;
         if (s.phase !== "dead") { M.carry = -1; return null; }
@@ -195,7 +197,11 @@ export function createFumble() {
         const dir = turn(unit([out.at[0] - m[0], out.at[1] - m[1], 0], [0, 1, 0]), UP, seedOf(s.t, last.at[0]) % 2 ? 0.5 : -0.5);
         loose = { run: createStrip(last.at, dir, last.pose, out.at, GRAVITY), t0: deadFor - dt };
       }
-      if (!(loose && stripped && deadFor - loose.t0 < STRIP)) return false;
+      if (!(loose && stripped && deadFor - loose.t0 < STRIP)) {
+        // Out of a replay left early, the ball is simply back with its man.
+        if (stripped && back && h.changed && !own) { h.entry = h.taking = null; return true; }
+        return false;
+      }
       const q = loose.run.at(deadFor - loose.t0, out.at, out.size, scale);
       let qp = q.pose;
       if (q.share > 0) {
