@@ -5,6 +5,7 @@ import { createFeet, shape } from "./pursuit/body.js";
 
 const S = () => ({ x: 0, v: 0 });
 const FAR = 30; // yards off beyond which a chaser runs as he did
+const GRAB = 0.8; // seconds an arm stays out after a carrier it can't touch
 const TUCK = 0.5; // seconds defenders take to read a quarterback tucking it
 
 // Whether the quarterback has become a runner. A tape may call him one
@@ -55,7 +56,10 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
 
   const soon = Math.max((1 - smooth(0.4, 1.0, eta)) * smooth(0.5, 3, closing) * meets * (1 - smooth(11, 15, gap)), 1 - smooth(3, 6, gap));
   o.gather = soon * square;
-  const grab = Math.max(1 - smooth(3, 6, gap), (1 - smooth(0.35, 0.85, eta)) * smooth(1, 3, closing) * meets * (1 - smooth(6, 9, gap)));
+  // Out of arm's length he reaches only while he is gaining; otherwise
+  // both arms keep pumping.
+  const gains = smooth(0.3, 1.8, closing);
+  const grab = Math.max(1 - smooth(1.6 + 1.4 * gains, 2.8 + 2.4 * gains, gap), (1 - smooth(0.35, 0.85, eta)) * smooth(1, 3, closing) * meets * (1 - smooth(6, 9, gap)));
   o.reach = grab * (1 - square);
   o.close = 1 - smooth(1.0, 3.2, gap);
   const toward = v > 0.1 ? (vx * ux + vy * uy) / v : 0;
@@ -65,7 +69,7 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
 
 const KEYS = ["drive", "gather", "reach", "close", "look"];
 function create(m) {
-  return { on: false, drive: S(), gather: S(), reach: S(), close: S(), look: S(), rush: 0, to: 0, held: 0, side: 0, pref: m.seed & 1 ? 1 : -1,
+  return { on: false, drive: S(), gather: S(), reach: S(), close: S(), look: S(), rush: 0, to: 0, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1,
     feet: createFeet(), o: { drive: 0, gather: 0, reach: 0, close: 0, side: 1, to: 0, rush: 0, look: 0, beat: 0 } };
 }
 function ease(s, goal, up, down, dt, snap) {
@@ -130,7 +134,7 @@ export default function make() {
       if (!P) men.set(m, (P = create(m)));
       const snap = !P.on && cut;
       if (!P.on) {
-        P.on = true; P.rush = 0; P.held = 0; P.side = 0; P.to = Math.atan2(ry, rx);
+        P.on = true; P.rush = 0; P.held = 0; P.out = 0; P.spent = false; P.side = 0; P.to = Math.atan2(ry, rx);
         P.feet.x.fill(0); P.feet.y.fill(0); P.feet.any = false; P.feet.had = NaN; P.feet.fresh = true; P.feet.sw.fill(0);
         for (const k of KEYS) { P[k].x = 0; P[k].v = 0; }
       }
@@ -173,6 +177,20 @@ export default function make() {
         // Nothing to reach for behind his back.
         goal.reach *= 1 - smooth(1.6, 2.3, Math.abs(rel));
         goal.gather *= 1 - smooth(1.3, 2.2, Math.abs(rel));
+        // A grab that finds nothing is given up, until he is on the carrier
+        // or a fresh chance comes.
+        const near = 1 - smooth(1.2, 1.8, Math.hypot(rx, ry));
+        if (P.spent) {
+          P.out = goal.reach < 0.2 ? P.out - h : Math.max(P.out, 0.6);
+          if (P.out <= 0) { P.spent = false; P.out = 0; }
+        } else if (P.reach.x > 0.4 && near < 0.5) {
+          if ((P.out += h) > GRAB) P.spent = true;
+        } else P.out = Math.max(0, P.out - 0.5 * h);
+        if (P.spent) {
+          const kept = goal.reach * near;
+          goal.drive = Math.min(1, goal.drive + 0.7 * (goal.reach - kept) * smooth(2.5, 5.5, I.speed));
+          goal.reach = kept;
+        }
         ease(P.close, goal.close, 0.06, 0.12, h, snap);
         ease(P.look, w * Math.max(goal.drive, goal.gather, goal.reach) * (1 - smooth(10, 20, Math.hypot(rx, ry))) * 0.7, 0.1, 0.15, h, snap);
       } else ease(P.look, 0, 0.1, 0.15, h, snap);
