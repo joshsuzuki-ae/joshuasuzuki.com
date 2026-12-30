@@ -1,7 +1,7 @@
 // Posing pieces for a catch: the trunk over planted feet, the head, and
 // hands laid on a ball.
 import { P, Q, at, setQ, place, fkOf, setArm, setLeg, handQ } from "../../skeleton.js";
-import { add, sub, mul, mad, mix, len, norm, perp, cross, dot, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../../vec.js";
+import { add, sub, mul, mad, mix, len, norm, perp, cross, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, wrap, smooth, qnlerp } from "../../locomotion/math.js";
 import { yawOf } from "../../twist.js";
 
@@ -76,7 +76,10 @@ export function layTrunk(sk, pose, fk, o) {
   const fwd = qv(qa(UP, hip), FWD), left = qv(qa(UP, hip), LEFT);
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], F = feet[i], H = P(fk, S.leg.a);
-    let T = [F.p[0], F.p[1] + lift, F.p[2]], fq = F.q, tq = F.t, knee = F.k;
+    // A foot kicked up high comes down with the hips, so that leg is
+    // folded no tighter.
+    const down = Math.min(0, sy) * smooth(0.3, 0.6, F.p[1] - S.ankle);
+    let T = [F.p[0], F.p[1] + lift + down, F.p[2]], fq = F.q, tq = F.t, knee = F.k;
     if (hips) {
       // A foot in the air comes round with the hips; one on the turf less.
       const k = 0.25 + 0.6 * smooth(0.03, 0.25, F.p[1] - S.ankle), at1 = [pose.p[0], 0, pose.p[2]];
@@ -84,19 +87,19 @@ export function layTrunk(sk, pose, fk, o) {
       T = add(at1, qv(R1, sub(T, at1))); fq = qm(R2, fq); tq = qm(R2, tq);
       knee = add(at1, qv(qa(UP, hips * 0.7), sub(F.k, at1)));
     }
-    const air = smooth(0, 0.08, lift);
+    const air = smooth(0, 0.16, lift);
     if (air > 0 || o.knee > 0) {
       // In the air one knee drives up and the other leg trails.
       const drive = i === o.leg;
       const hang = drive ? add(H, add(mul(fwd, 0.14 * z.leg), [left[0] * S.sg * 0.04, -0.6 * z.leg, left[2] * S.sg * 0.04]))
         : add(H, add(mul(fwd, -0.2 * z.leg), [left[0] * S.sg * 0.03, -0.95 * z.leg, left[2] * S.sg * 0.03]));
-      const k = Math.max(air * (drive ? 0.6 : 0.9), drive ? o.knee * w : o.knee * w * 0.8);
+      const k = Math.max(air * (drive ? 0.6 : 0.9), o.knee * w * (drive ? 1 : 0.9));
       T = mix(T, hang, k);
       T[1] = Math.max(T[1], S.ankle);
       const tip = qa(left, (drive ? 0.35 : 0.6) * k);
       fq = qm(tip, qs(F.q, qa(UP, hip), k * 0.7)); tq = qm(tip, qs(F.t, qa(UP, hip), k * 0.7));
     }
-    const n = norm(hips ? sub(T, H) : sub(F.p, F.h), [0, -1, 0]);
+    const n = norm(hips ? sub(T, [H[0], H[1] + down, H[2]]) : sub(F.p, F.h), [0, -1, 0]);
     // A nearly straight leg says little about where its knee points.
     const bent = perp(sub(knee, hips ? H : F.h), n), sure = smooth(0.03, 0.15, len(bent));
     const ahead = norm(perp(cross(n, left), n), fwd);
@@ -108,10 +111,10 @@ export function layTrunk(sk, pose, fk, o) {
 
 // Turns the head toward a point in rig space. Returns nothing; `st` keeps
 // the smoothed { yaw, pitch } off the chest.
-export function lookAt(sk, fk, target, st, k, side) {
+export function lookAt(sk, fk, target, st, k, side, over = 2.3) {
   const c = chestYaw(fk), eye = at(fk, 6, sk.head.eye), d = sub(target, eye);
   let yaw = wrap(Math.atan2(d[0], d[2]) - c);
-  if (side && yaw * side < -2.3) yaw += side * 2 * Math.PI;
+  if (side && yaw * side < -over) yaw += side * 2 * Math.PI;
   yaw = clamp(yaw, -1.25, 1.25);
   const pitch = clamp(-Math.atan2(d[1], Math.max(0.25, Math.hypot(d[0], d[2]))), -0.6, 0.7);
   st.yaw += (yaw - st.yaw) * k; st.pitch += (pitch - st.pitch) * k;
