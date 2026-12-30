@@ -6,6 +6,31 @@ body.fp .fp-stage .fp-helmet.hud-frame {
   contain: strict;
 }
 
+/* The element the game turns on and off draws nothing itself. */
+body.fp .fp-stage svg.fp-helmet.hud-frame {
+  will-change: auto;
+}
+
+/* The painted frame follows the element the game turns on and off, and
+   takes none of the field canvas's treatment. */
+body.fp .fp-stage .fp-helmet.off + canvas.hud-frame {
+  display: none;
+}
+
+body.fp .fp-stage canvas.fp-helmet.hud-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  filter: none;
+}
+
+body.fp:has(.fp-final) .fp-stage > canvas.fp-helmet.hud-frame {
+  visibility: hidden;
+}
+
 /* ------------------------------------------------------------ rush */
 body.fp .fp-stage .fp-edge.hud-rush {
   z-index: var(--hud-z-frame);
