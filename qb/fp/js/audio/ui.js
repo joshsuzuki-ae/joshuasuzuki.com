@@ -45,6 +45,7 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
   const last = new Map();
   let backend = null;
   let explicitAt = -1e9;
+  let toggled = 0;
   let auto = null;
 
   const snapshot = () => ({ enabled: api.enabled, volumes: { ...volumes } });
@@ -78,6 +79,7 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
     cue(name) {
       if (!isCue(name)) return false;
       explicitAt = now();
+      if (name === "open" || name === "close") toggled++;
       auto = null;
       return sound(name);
     },
@@ -145,6 +147,10 @@ export function createUiAudio({ store = defaultStore(), target = typeof window !
       }, 0);
     },
     play: sound,
+    // How many "open" and "close" cues have been asked for by name.
+    get toggled() {
+      return toggled;
+    },
     get recent() {
       return now() - Math.max(explicitAt, ...last.values(), -1e9);
     },

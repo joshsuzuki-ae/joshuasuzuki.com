@@ -21,7 +21,8 @@ const FIELD_TRIES = 3;
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // raw: the shared engine's { sfx, react }. live(): sound is on and running.
-export function createStage(mixer, hosted, raw, { log = () => {}, live = () => true, dice = Math.random, bank: bankOpts = {} } = {}) {
+// muted(): sound is off.
+export function createStage(mixer, hosted, raw, { log = () => {}, live = () => true, muted = () => false, dice = Math.random, bank: bankOpts = {} } = {}) {
   const ctx = mixer.ctx;
   const bank = createBank(hosted, {
     dice,
@@ -55,6 +56,8 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
 
   const hasField = () => bank.has("field");
   const canDirect = () => hasField() && live();
+  // With sound off the director still follows the play, unheard.
+  const canFollow = () => canDirect() || (hasField() && muted());
 
   function oldCrowd() {
     if (skipped && !hosted.has("crowd")) {
@@ -128,7 +131,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
       ear,
       home,
       step: () => ambience.weather.step,
-      lift: (v) => crowd.setLift(v),
+      lift: (v) => !muted() && crowd.setLift(v),
       drop: () => crowd.drop(),
       cut: () => field.hush(0.12, false, true),
       cutReplay: () => field.hushReplay(),
@@ -145,12 +148,17 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     { dice }
   );
 
+  function mute() {
+    field.hush(0.2);
+    crowd.hush();
+  }
+
   const framesNow = () => (game && game.app.frames ? game.app.frames.length : null);
   function owns() {
     if (!game) return false;
     const { app } = game;
     if (app.sitSnap) return false;
-    return director.owns(app.state, canDirect() && !app.replay && !app.loopReplay, framesNow());
+    return director.owns(app.state, canFollow() && !app.replay && !app.loopReplay, framesNow());
   }
 
   function listen() {
@@ -175,7 +183,8 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     if (!t) return null;
     tape.t = t.t;
     tape.holding = !!t.holding;
-    tape.paused = !!t.paused;
+    // The HUD pauses the teach tape by holding it for good (hud/result-tape.js).
+    tape.paused = !!t.paused || (!!app.replay && app.replay.holdUntil === Infinity);
     tape.key = key;
     tape.duration = t.duration || 0;
     return tape;
@@ -315,20 +324,23 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     },
     leave() {
       director.reset();
-      field.hush(0.2);
-      crowd.hush();
+      mute();
     },
+    // Sound is off: all goes quiet, and the play's cues are kept for its replay.
+    mute,
     tick(dt, { paused = false, slow = false } = {}) {
       if (!game) return;
       const { app } = game;
       listen();
-      ambience.follow(app.game && app.state ? app.game : null, app.theme);
-      if (crowd.on) {
-        ambience.tick(ear);
-        crowd.tick(ear);
+      if (!muted()) {
+        ambience.follow(app.game && app.state ? app.game : null, app.theme);
+        if (crowd.on) {
+          ambience.tick(ear);
+          crowd.tick(ear);
+        }
       }
       if (paused) return;
-      if (slow && hasField() && ctx.currentTime >= heartAt) {
+      if (slow && !muted() && hasField() && ctx.currentTime >= heartAt) {
         heartAt = ctx.currentTime + BEAT;
         field.play("heartbeat");
       }
@@ -343,7 +355,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
       frame.tape = aside ? null : tapeNow();
       frame.dt = dt;
       frame.tempo = s && s.phase === "live" && app.pocket && app.pocket.scale > 0 ? app.pocket.scale : 1;
-      frame.ready = canDirect();
+      frame.ready = canFollow();
       if (s && s.phase !== "dead" && !frame.tape) Object.assign(before, ear);
       director.tick(frame);
     },
