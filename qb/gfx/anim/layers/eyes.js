@@ -325,6 +325,8 @@ export default function create() {
     lay.floor = K.floor;
     // A guessed camera may sit a little lower than the eye.
     lay.pad = V.seen ? 0.2 : 0.45;
+    // Winding up, the shoulders keep further under the picture.
+    if (V.seen) lay.pad += 0.1 * (mode === "throw" ? smooth(0, 0.4, cock0) * (1 - smooth(0, 0.15, since)) : gone ? 0 : smooth(0, 0.4, S.cock));
     // Hands reaching out after a ball draw the pads toward the picture.
     if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);

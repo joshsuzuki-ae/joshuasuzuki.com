@@ -61,7 +61,6 @@ export function laceFor(g, nose, out) {
 export const FINGERS = {
   pass: { air: 0.8, spread: [3, -1, -5, -9], thumb: [50, 62, 28, 0.8], firm: 3 },
   light: { air: 0.8, spread: [9, 0, -9, -18], thumb: [70, 42, 32, 0.6], bend: [18, 26], pull: 0.85, firm: 3 },
-  cup: { air: 0.3, spread: [10, 1, -8, -16], thumb: [60, 40, 20, 0.5], firm: 3 },
   clamp: { air: 0.2, spread: [6, 0, -6, -12], thumb: [50, 45, 20, 0.5], firm: 3 },
 };
 

@@ -85,8 +85,8 @@ export const HOLDS = {
   // Meeting a shotgun snap end on.
   catch: hold({
     lean: 0.15, at: [-0.05, -0.1, 0.7], nose: [0.05, -0.5, 0.866], palm: [-0.92, 0, -0.45],
-    r: grip(1, { at: -0.12, round: 70, skew: 2, tilt: -24, reach: 1.5, fingers: FINGERS.cup }),
-    l: grip(0, { at: -0.04, round: 234, skew: 1, tilt: -18, reach: 1.6, fingers: FINGERS.cup }),
+    r: grip(1, { at: -0.12, round: 70, skew: 2, tilt: -24, reach: 1.5, fingers: FINGERS.pass }),
+    l: grip(0, { at: -0.04, round: 234, skew: 1, tilt: -18, reach: 1.6, fingers: FINGERS.light }),
     pole: [[0.3, -0.95, 0], [-0.3, -0.95, 0]], curl: [-0.2, -0.2],
     view: { show: [0.04, -0.72, 0.95], ...MET, keep: 1, reach: [0, -0.168, 0.222], pole: SIDES },
   }),
@@ -105,18 +105,18 @@ export const HOLDS = {
   load: seen({
     twist: -0.85, lean: 0.05, at: [-0.53, -0.135, 0.38], nose: [-0.27, -0.935, -0.23], palm: [-0.49, 0.29, -1],
     pole: [[0.63, -0.9, -0.49], [-0.65, -0.85, 0.3]], ease: 0.5,
-    view: { show: [0.62, -0.84, 0.82], nose: [0.05, -1, -0.08], palm: [-0.85, 0.24, -0.47], keep: 0.5, reach: [0, 0.05, -0.05], pole: [[0.5, -0.83, -0.23], [-0.25, -0.96, -0.1]] },
+    view: { show: [0.62, -0.84, 0.82], nose: [0.05, -1, -0.08], palm: [-0.85, 0.24, -0.47], keep: 0.35, reach: [-0.15, -0.15, -0.13], pole: [[0.5, -0.83, -0.23], [-0.25, -0.96, -0.1]] },
   }),
   // Cocked: the nose back, the hand over the ball, the elbow up.
   cock: seen({
     twist: -1.1, lean: 0, roll: 0.05, at: [-0.8, 0.17, -0.16], nose: [-0.5, -0.37, -0.78], palm: [0, 0.75, -0.66],
     free: OPEN, pole: [[0.6, -0.8, 0], [-0.8, -0.5, -0.3]], curl: [-0.3, 0.25], ease: 0.35,
-    view: { show: [1.0, -0.68, 0.84], nose: [-0.32, -0.93, -0.15], palm: [-0.82, 0.2, -0.53], keep: 0.35, reach: [0.1, 0.03, -0.08], free: SHOWN, pole: DRAWN },
+    view: { show: [1.0, -0.68, 0.84], nose: [-0.32, -0.93, -0.15], palm: [-0.82, 0.2, -0.53], keep: 0.3, reach: [0.15, -0.22, -0.23], free: SHOWN, pole: DRAWN },
   }),
   cockLob: seen({
     twist: -1.15, lean: -0.05, roll: 0.08, at: [-0.79, 0.05, -0.21], nose: [-0.51, -0.47, -0.72], palm: [0.17, 0.9, -0.39],
     free: { ...OPEN, at: [-0.12, 0, 0.58] }, pole: [[0.6, -0.8, 0], [-0.8, -0.6, -0.3]], curl: [-0.3, 0.25], ease: 0.35,
-    view: { show: [0.96, -0.72, 0.82], nose: [-0.35, -0.91, -0.22], palm: [-0.8, 0.2, -0.56], keep: 0.35, reach: [0.1, 0.03, -0.08], free: { ...SHOWN, at: [-0.22, -1.04, 0.88] }, pole: DRAWN },
+    view: { show: [0.96, -0.72, 0.82], nose: [-0.35, -0.91, -0.22], palm: [-0.8, 0.2, -0.56], keep: 0.3, reach: [0.15, -0.22, -0.23], free: { ...SHOWN, at: [-0.22, -1.04, 0.88] }, pole: DRAWN },
   }),
 
   // High and tight to run: fingers over the top tip, the other tip back
