@@ -109,6 +109,15 @@ test("intro frames paint cleanly and differ from the settled one", () => {
   }
 });
 
+test("ribbons give long names and headlines room to be read", () => {
+  for (const [a, b] of PAIRS) {
+    for (const kind of EVENT_KINDS) {
+      const r = paint(RIBBONS[0], content(kind, teamsOf(a, b)));
+      for (const t of r.said) assert.ok(t.px / 0.64 >= 55, `${a}-${b} ${kind}: "${t.s}" at ${t.px / 0.64}`);
+    }
+  }
+});
+
 test("an event it doesn't know leaves the usual layout", () => {
   const c = boardContent(spot(live({ news: "PUNT", event: { key: "x" } })));
   const r = recorder(), P = pen(r.g, "x"), pal = c.teams.map(boardColors);

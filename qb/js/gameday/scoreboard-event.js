@@ -372,31 +372,39 @@ export function paintEventRibbon(g, P, c, pal, W, H) {
   const e = c.event;
   if (!known(e)) return false;
   const long = W / H >= 11;
-  const side = Math.round(W * (long ? 0.27 : 0.26)), mid = W - 2 * side;
-  c.teams.forEach((t, i) => {
-    const x0 = i ? W - side : 0, p = pal[i];
-    P.fill(p.ground, x0, 0, side, H);
-    P.fill(p.trim, i ? x0 : x0 + side - 10, 0, 10, H);
-    const box = long ? 150 : 104, bx = i ? x0 + 10 : x0 + side - 10 - box;
-    P.fill("rgba(0,0,0,0.5)", bx, 0, box, H);
-    P.figures(t.points, bx + box / 2, 50, 84, PAPER, { max: box - 16 });
-    const room = side - 10 - box;
-    P.text(long ? t.name : t.abbr, (i ? x0 + 10 + box : x0) + room / 2, 50, 72, PAPER, { max: room - 30 });
-  });
   const p = pal[e.side] || pal[0];
   let bg = GOLD, fg = "#14110a", words = e.title;
   if (e.family === "score") { bg = p.trim; fg = p.onTrim; }
   else if (e.family === "kick") { bg = e.good ? GOOD : BAD; fg = PAPER; words = `${long ? e.title : e.title.replace(/^\d+-YD /, "")} ${e.line}`; }
   else if (e.family === "steal") { bg = BAD; fg = PAPER; }
   else if (e.kind === "halftime") { bg = ICE; fg = "#0d1b2e"; }
+
+  // Each part takes the width its words need. Long names give way to
+  // abbreviations, for both teams at once.
+  const box = long ? 116 : 100, pad = long ? 28 : 18, fixed = 10 + box + pad;
+  const need = (names, px) => fixed + Math.max(...names.map((n) => P.width(n, px)));
+  const ask = P.width(words, long ? 78 : 66) + (long ? 80 : 36);
+  let names = c.teams.map((t) => (long && t.name) || t.abbr || t.name || "");
+  if (long && need(names, 58) > (W - ask) / 2) names = c.teams.map((t) => t.abbr || t.name || "");
+  const least = Math.min(W * 0.36, need(names, long ? 58 : 50));
+  const side = Math.round(clamp((W - ask) / 2, least, Math.max(least, Math.min(W * 0.34, need(names, 78)))));
+  const mid = W - 2 * side;
+  c.teams.forEach((t, i) => {
+    const x0 = i ? W - side : 0, q = pal[i];
+    P.fill(q.ground, x0, 0, side, H);
+    P.fill(q.trim, i ? x0 : x0 + side - 10, 0, 10, H);
+    const bx = i ? x0 + 10 : x0 + side - 10 - box;
+    P.fill("rgba(0,0,0,0.5)", bx, 0, box, H);
+    P.figures(t.points, bx + box / 2, 50, 86, PAPER, { max: box - 12 });
+    const room = side - 10 - box;
+    P.text(names[i], (i ? bx + box : 0) + room / 2, 50, 78, PAPER, { max: room - pad });
+  });
   P.fill(bg, side, 0, mid, H);
-  const size = P.fit(words, 80, mid - (long ? 160 : 40)), tw = P.width(words, size);
-  if (long) {
-    const run = (mid - tw) / 2 - 50, edge = "rgba(0,0,0,0.28)";
-    if (run > 40) {
-      stripes(g, edge, side + 16, 14, run, H - 28, 44, 20);
-      stripes(g, edge, side + mid - 16 - run, 14, run, H - 28, 44, 20);
-    }
+  const size = P.fit(words, 80, mid - (long ? 60 : 28)), tw = P.width(words, size);
+  const run = (mid - tw) / 2 - 50;
+  if (long && run > 60) {
+    stripes(g, "rgba(0,0,0,0.28)", side + 16, 14, run, H - 28, 44, 20);
+    stripes(g, "rgba(0,0,0,0.28)", side + mid - 16 - run, 14, run, H - 28, 44, 20);
   }
   P.text(words, W / 2, 50, size, fg);
   return true;
