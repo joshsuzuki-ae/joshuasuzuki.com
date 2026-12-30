@@ -79,10 +79,13 @@ test("with two samples the overlay and kit.ahead still get the scene's targets",
   const run = () => { r.draws.length = 0; let ctx; p.render(scene, cam, (a, b, c) => (ctx = c)); return { ctx, fin: r.draws[r.draws.length - 1].mat }; };
   sized(p, 1280, 800, 0);
   const four = run(), src = four.fin.fragmentShader, version = four.fin.version;
+  assert.equal(four.fin.uniforms.uEdges.value, 0);
+  assert.match(src, /uniform float uEdges;/);
   sized(p, 2160, 1350, 0);
   let ahead = null;
   warm.kitFor(r).ahead = (t) => { ahead = t; };
   const two = run();
+  assert.equal(two.fin.uniforms.uEdges.value, 1, "the fuller edge smoothing takes over");
   assert.equal(ahead, p.target);
   assert.equal(two.ctx.color, p.target.texture);
   assert.equal(two.ctx.depth, p.target.depthTexture);
@@ -91,5 +94,7 @@ test("with two samples the overlay and kit.ahead still get the scene's targets",
   assert.equal(two.fin, four.fin);
   assert.equal(two.fin.fragmentShader, src);
   assert.equal(two.fin.version, version, "a new sample count compiles nothing");
+  sized(p, 1280, 800, 0);
+  assert.equal(run().fin.uniforms.uEdges.value, 0);
   p.dispose();
 });

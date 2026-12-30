@@ -48,7 +48,7 @@ export function createPipeline(renderer, opts = {}) {
   // around; left null, it follows the light the scene was built with.
   const BASE = { exposure: 0.62, bloom: 0.08, ao: 1, sharp: 0.5, vignette: 0.3, grade: 1, clarity: 0.35, adapt: 0.4, meter: null, local: 0.4, aa: 0.8, grain: 0.15, dof: 1, motion: 1 };
   const settings = { ...BASE, ...opts };
-  const finP = pass(FINAL, { tColor: null, tAo: null, tBloom: null, tLocal: null, tMeter: null, tLens: null, uFilm: new THREE.Vector4(), uMore: new THREE.Vector4(), tDepth: null, tLut: makeLut(), uProj: aoP.uniforms.uProj.value, uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
+  const finP = pass(FINAL, { uEdges: 0, tColor: null, tAo: null, tBloom: null, tLocal: null, tMeter: null, tLens: null, uFilm: new THREE.Vector4(), uMore: new THREE.Vector4(), tDepth: null, tLut: makeLut(), uProj: aoP.uniforms.uProj.value, uClarity: 0, uTexel: V2(), uExposure: 1, uBloom: 0, uAo: 0, uSharp: 0, uVignette: 0, uGrade: 1 });
 
   const light = lightFormat(renderer);
   const bytes = light.format === THREE.RGBFormat ? 4 : 8, choose = sampleChooser({ bytes, counts: sampleCounts(renderer, bytes) });
@@ -121,6 +121,7 @@ export function createPipeline(renderer, opts = {}) {
       useBloom = q.bloom ?? useBloom;
       level = q.level ?? (useAo ? 0 : 2);
       asked = s;
+      // Fewer samples where a large picture would pass the memory budget.
       const n = choose(s, w, h, q.scale);
       if (w === W && h === H && n === samples && hdr) return;
       samples = n;
@@ -242,6 +243,7 @@ export function createPipeline(renderer, opts = {}) {
       const u = finP.uniforms;
       if (dt > 0) tick = (tick + 1) % 64;
       u.uFilm.value.set(film ? 1 : 0, film && bloom ? k01(settings.local) * (lit && lit.floodlit ? 0.4 : 1) : 0, film ? k01(settings.aa) : 0, film && level < 2 ? k01(settings.grain) : 0);
+      u.uEdges.value = samples < 4 ? 1 : 0;
       u.uMore.value.set(adapt ? 1 : 0, lensOn ? 1 : 0, tick, middle);
       u.tMeter.value = adapt ? meters[metered].texture : hdr.texture;
       u.tLens.value = lensOn ? lensT.texture : hdr.texture;

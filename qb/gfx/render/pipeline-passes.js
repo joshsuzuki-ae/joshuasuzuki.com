@@ -182,6 +182,7 @@ export const FINAL = /* glsl */ `
 uniform sampler2D tColor, tAo, tBloom, tLocal, tMeter, tLens; uniform highp sampler2D tDepth; uniform highp sampler3D tLut;
 uniform vec2 uTexel; uniform vec4 uProj; uniform float uExposure, uBloom, uAo, uSharp, uVignette, uGrade, uClarity; varying vec2 vUv;
 uniform vec4 uFilm; // x: 1 for the newer finish, y: local tone mapping, z: anti-aliasing, w: grain
+uniform float uEdges; // 1 where the scene has fewer than four samples
 uniform vec4 uMore; // x: metering on, y: lens on, z: grain seed, w: middle grey in stops
 const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
 vec3 curve(vec3 c){ return max((c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081), 0.0); }
@@ -228,6 +229,37 @@ float occlusion(){
 float noise(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 // Brightness squeezed toward what the eye sees, for finding edges.
 float seen(vec3 c, float e){ float y = dot(c, Y) * e; return sqrt(y / (1.0 + y)); }
+// How far along an edge its step lies, from two readings at 1.5 and 4 texels.
+float edgeRun(float a, float b, float thr){
+  a = abs(a); b = abs(b);
+  return a > thr ? 1.5 * thr / a : b > thr ? 1.5 + 2.5 * (thr - a) / max(b - a, 1e-4) : 6.0;
+}
+// Smoothing for a scene drawn with two samples a pixel. It reaches
+// gentler contrast than the four-sample path, leans on detail finer than
+// a pixel, and follows long steps only halfway, since MSAA has already
+// covered part of each texel.
+vec3 smoothEdge(vec3 h, vec3 hn, vec3 hs, vec3 he, vec3 hw, float expo, out float edge){
+  float m = seen(h, expo), n = seen(hn, expo), s = seen(hs, expo), e = seen(he, expo), w = seen(hw, expo);
+  float lo = min(m, min(min(n, s), min(e, w))), hi = max(m, max(max(n, s), max(e, w))), span = hi - lo;
+  edge = smoothstep(0.08, 0.22, span) * min(uFilm.z * 1.25, 1.0);
+  if (edge <= 0.0) return h;
+  float lone = clamp(abs((n + s + e + w) * 0.25 - m) / span, 0.0, 1.0);
+  bool level = abs(n + s - 2.0 * m) >= abs(e + w - 2.0 * m);
+  bool up = level ? abs(n - m) > abs(s - m) : abs(e - m) > abs(w - m);
+  vec3 cn = level ? (up ? hn : hs) : (up ? he : hw);
+  vec2 dir = (level ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * (up ? 1.0 : -1.0);
+  vec2 along = vec2(dir.y, dir.x) * uTexel, at = vUv + dir * uTexel * 0.5;
+  float g0 = seen((h + cn) * 0.5, expo), thr = span * 0.3;
+  float g1 = seen(textureLod(tColor, at + along * 1.5, 0.0).rgb, expo) - g0, g2 = seen(textureLod(tColor, at - along * 1.5, 0.0).rgb, expo) - g0;
+  float g3 = seen(textureLod(tColor, at + along * 4.0, 0.0).rgb, expo) - g0, g4 = seen(textureLod(tColor, at - along * 4.0, 0.0).rgb, expo) - g0;
+  float d1 = edgeRun(g1, g3, thr), d2 = edgeRun(g2, g4, thr), d = min(d1, d2);
+  float gEnd = d1 < d2 ? (d1 < 1.5 ? g1 : g3) : (d2 < 1.5 ? g2 : g4);
+  float stair = d < 6.0 && ((gEnd < 0.0) != (m < g0)) ? 0.5 * (0.5 - d / (d1 + d2)) : 0.0;
+  h = mix(h, cn, max(stair, lone * lone * 0.5) * edge);
+  float top = max(max(n, s), max(e, w));
+  if (m > top) h = mix(h, (hn + hs + he + hw) * 0.25, edge * 0.4 * smoothstep(0.1, 0.35, m - top));
+  return max(h, 0.0);
+}
 void main(){
   vec3 h = max(texture2D(tColor, vUv).rgb, 0.0);
   float ao = occlusion();
@@ -237,7 +269,8 @@ void main(){
   vec3 hn = texture2D(tColor, vUv + vec2(0, 1) * uTexel).rgb, hs = texture2D(tColor, vUv + vec2(0, -1) * uTexel).rgb;
   vec3 he = texture2D(tColor, vUv + vec2(1, 0) * uTexel).rgb, hw = texture2D(tColor, vUv + vec2(-1, 0) * uTexel).rgb;
   float edge = 0.0, soft = 0.0;
-  if (uFilm.z > 0.0) {
+  if (uFilm.z > 0.0 && uEdges > 0.5) h = smoothEdge(h, hn, hs, he, hw, expo, edge);
+  else if (uFilm.z > 0.0) {
     // What MSAA leaves: hard steps inside surfaces and lone bright texels.
     float m = seen(h, expo), n = seen(hn, expo), s = seen(hs, expo), e = seen(he, expo), w = seen(hw, expo);
     float lo = min(m, min(min(n, s), min(e, w))), hi = max(m, max(max(n, s), max(e, w))), span = hi - lo;
