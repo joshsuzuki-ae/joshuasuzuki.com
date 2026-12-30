@@ -274,6 +274,13 @@
   .qm .qm-settings .st-art { border-radius: var(--ds-radius-lg) var(--ds-radius-lg) 0 0; }
   .qm .qm-settings .st-copy { overflow: hidden; }
   .qm .qm-settings .st-copy > * { flex: none; }
+  .qm .qm-settings .st-title:has(.st-now[data-long]) { flex-wrap: wrap; row-gap: 4px; }
+  .qm .qm-settings .st-now[data-long] { max-width: 100%; }
+  /* Five cards keep their plain choices beside the words, so all five fit. */
+  .qm .qm-settings .qm-set-list[data-full] .qm-set { min-height: calc(var(--u) * 84); padding-block: calc(var(--u) * 14); }
+  .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) { flex-direction: row; align-items: center; }
+  .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) .qm-seg { flex: none; }
+  .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) .qm-seg-opt { flex: none; white-space: nowrap; }
 }
 @media (hover: hover) and (min-width: 1181px) and (min-height: 521px) {
   .qm .qm-settings .qm-set[data-tiles] .qm-seg-opt:not([aria-checked="true"]):hover { background: var(--ds-fill-2); }

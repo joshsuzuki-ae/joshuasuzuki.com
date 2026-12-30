@@ -351,6 +351,7 @@ export function needLive(sit, s, goingForTwo = false) {
     const short = 1 - margin;
     return short > (goal.tryChoice ? 8 : 7) ? scoresIn(goal, short) : `${scoresIn(goal, short)} to win`;
   }
+  if (goal.tryChoice === false && margin < -7) return scoresIn(goal, -margin);
   if (margin < -16) return "Three scores";
   if (margin < -8) return "Two scores";
   if (margin === -8) return "Touchdown and two to tie";

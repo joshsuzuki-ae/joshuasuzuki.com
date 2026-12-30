@@ -7,7 +7,13 @@ import { along, focusOn, focusables, touchSlide } from "./nav.js";
 let lastGroup = null;
 
 const gfx = (def) => def.id === "graphics.renderer";
-const hintOf = (def, ctx) => (typeof def.hint === "function" ? def.hint(ctx) : def.hint) || (gfx(def) ? GFX_HINT : "");
+// On an upright screen the view turns toward the reads on any pass play
+// (openingYaw and uprightness in view.js); elsewhere only on RPOs and screens.
+const upright = () => typeof innerWidth === "number" && innerHeight > 0 && innerWidth / innerHeight < 0.75;
+const hintOf = (def, ctx) => {
+  const hint = (typeof def.hint === "function" ? def.hint(ctx) : def.hint) || (gfx(def) ? GFX_HINT : "");
+  return def.id === "controls.openingTurn" && /^On quick throws/.test(hint) && upright() ? "The view turns toward your reads at the snap." : hint;
+};
 const aboutOf = (def) => (typeof def.about === "string" && def.about) || (gfx(def) ? GFX_ABOUT : "");
 const dimmed = (def, ctx) => !!def.dim && !!def.dim(ctx);
 const val = (id, or) => (hasSetting(id) ? settingValue(id) : or);
@@ -477,7 +483,7 @@ const KNOWN = {
   },
   "controls.openingTurn": {
     type: "toggle",
-    says: { true: "In the helmet view, your head turns toward the play at the snap when the reads are off to one side.", false: "At the snap the view stays where you left it." },
+    says: { false: "At the snap the view stays where you left it." },
     draw: (v) => {
       const x = 180;
       const y = 230;
@@ -487,6 +493,7 @@ const KNOWN = {
           v ? [P("st-ref", line([[x, y], [x, y - 170]])), P("st-hot", `M${x} ${y - 120}A120 120 0 0 1 ${polar(x, y, 120, 30).map(n1).join(" ")}`), arrow("st-gold", ...polar(x, y, 120, 28), ...polar(x, y, 120, 38), 14)] : null,
           man(x, y, "st-me", 13)),
         tags: [tag(380, 64, "The play", v ? "st-tag-hot" : "")],
+        say: !v ? "" : upright() ? "In helmet view, your head turns toward your reads at the snap." : "In the helmet view, your head turns toward the play at the snap on RPOs and screens run to one side.",
       };
     },
   },
@@ -832,7 +839,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
       art,
       h("div", { class: "st-copy" },
         h("div", { class: "st-top" }, over(def.group), changed ? chip("Changed", "hot") : null),
-        h("div", { class: "st-title" }, h("h2", { text: def.label }), now ? h("b", { class: "st-now", text: now }) : null),
+        h("div", { class: "st-title" }, h("h2", { text: def.label }), now ? h("b", { class: "st-now", "data-long": now.length > 14 ? "" : null, text: now }) : null),
         h("p", { class: `st-brief${why || fresh ? " st-brief-warn" : ""}`, text: brief }),
         why ? h("p", { class: "st-why", text: why }) : null,
         fresh ? h("p", { class: "qm-set-news", text: fresh }) : null,
@@ -910,6 +917,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
       kids.push(r.row);
     }
     list.dataset.size = !roomy ? "long" : items.length <= 2 ? "few" : "short";
+    list.toggleAttribute("data-full", items.length === 5);
     list.replaceChildren(...kids);
     box.scrollTop = 0;
     telling = null;
