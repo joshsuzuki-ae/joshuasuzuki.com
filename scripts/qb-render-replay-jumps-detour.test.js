@@ -63,6 +63,52 @@ test("a first playing broken off is carried on smoothly and kept whole", () => {
   for (let i = 0; i <= LAST; i += 5) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
 });
 
+// Drags a held tape forward, a few frames at a time.
+const drag = (R, from, to, into = []) => { for (let i = from; i <= to; i += 4) into[i] = R.show(i, { held: true }); return into; };
+
+test("dragging a held tape forward from the snap is not kept", () => {
+  const R = rig(), free = rig({});
+  for (const r of [R, free]) r.seek(0);
+  const dragged = drag(R, 4, LAST), loose = drag(free, 4, LAST);
+  assert.ok(most(dragged) > 0.1, "someone detours while dragged");
+  for (let i = 4; i <= LAST; i += 4) assert.ok(gap(dragged[i], loose[i]) < 1e-6, `dragged to ${i}`);
+  // Nothing was kept, so a look back is worked out afresh.
+  let off = 0;
+  for (let i = 20; i <= 100; i += 4) { const m = R.seek(i); off = Math.max(off, gap(m, dragged[i])); assert.ok(gap(m, free.seek(i)) < 1e-6, `looked back at ${i}`); }
+  assert.ok(off > 0.1, `the drag differs from a fresh look (${off})`);
+  // The first real playing is what stays.
+  const run = R.play(0, LAST);
+  for (let i = 0; i <= LAST; i += 5) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
+});
+
+test("dragging on past where a playing stopped does not extend what is kept", () => {
+  const whole = rig().play(0, LAST);
+  const R = rig(), run = R.play(0, 30);
+  R.show(30, { held: true });
+  const dragged = drag(R, 34, 130);
+  const free = rig();
+  free.play(0, 30);
+  for (let i = 50; i <= 130; i += 8) assert.ok(gap(R.seek(i), free.seek(i)) < 1e-6, `looked back at ${i}`);
+  assert.ok(most(dragged) > 0.1);
+  // Playing on through it extends the record as if nothing was dragged.
+  R.seek(20);
+  R.play(21, LAST, run, false);
+  for (let i = 31; i <= LAST; i++) assert.ok(gap(run[i], whole[i]) < 0.15, `at ${i} it is ${gap(run[i], whole[i])} yd off an unbroken playing`);
+  for (let i = 0; i <= LAST; i += 5) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
+});
+
+test("a tape that opens held and stops on captions is still kept", () => {
+  const R = rig(), run = [];
+  R.seek(1); R.show(1, { held: true });
+  for (let i = 2; i <= LAST; i++) {
+    if (i === 40 || i === 80) { R.show(i, { held: true }); R.show(i, { held: true }); continue; }
+    run[i] = R.show(i);
+  }
+  assert.ok(most(run) > 0.5);
+  for (let i = 41; i < 80; i++) assert.ok(gap(run[i], run[i === 41 ? 39 : i - 1]) < 0.15, `moves on smoothly at ${i}`);
+  for (let i = 2; i <= LAST; i += 3) if (run[i]) assert.ok(gap(R.seek(i), run[i]) < 1e-6, `scrubbed to ${i}`);
+});
+
 test("games other than First Person work the detour out afresh as before", () => {
   const R = rig({}), run = R.play(0, LAST);
   let worst = 0;
