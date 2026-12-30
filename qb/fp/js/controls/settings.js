@@ -22,7 +22,7 @@ export const OPTIONS = Object.freeze(withOptions([
   { id: "dragStyle", kind: "choice", label: "Drag to look", hint: "Whether your head or the field follows your finger.", default: "steer", choices: pick(["steer", "Head follows"], ["grab", "Field follows"]), device: "touch" },
   { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner for moving in the pocket.", default: true, device: "touch" },
   { id: "moveRelative", kind: "choice", label: "Forward moves me", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
-  { id: "openingTurn", kind: "toggle", label: "Auto-turn toward play at snap", hint: "On quick throws the view turns toward the play at the snap.", default: true, device: "all" },
+  { id: "openingTurn", kind: "toggle", label: "Auto-turn toward play at snap", hint: "The view turns toward the play at the snap when your reads are off to one side.", default: true, device: "all" },
 ]));
 
 const BY_ID = new Map(OPTIONS.map((o) => [o.id, o]));
