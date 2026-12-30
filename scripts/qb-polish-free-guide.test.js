@@ -130,13 +130,7 @@ test("the lesson is offered on ordinary passes and kept off screens, bootlegs an
   assert.ok(offered(scenario("drive", "shanahan")));
   const tried = () => progress(BEFORE, { tries: { move: 1 } });
   for (const c of ["rbScreen", "teScreen", "bubbleScreen", "paBoot", "fleaFlicker", "rpoSlants"]) assert.ok(!offered(scenario(c), tried()), c);
-  // Deep play action waits one snap for a better play.
-  const deep = scenario("burnerPost");
-  assert.ok(M.R.playOf(fresh(deep)).deep);
-  const r = rig().begin(deep);
-  assert.equal(r.core, null);
-  r.begin(deep);
-  assert.equal(r.core.id, "move");
+  assert.ok(offered(scenario("burnerPost")), "a step keeps the drop, so deep play action suits too");
 });
 
 test("the reminder comes up with control and gives way to the throw", () => {
@@ -146,17 +140,11 @@ test("the reminder comes up with control and gives way to the throw", () => {
     assert.equal(play.from, M.FREE.freeFrom(s));
     const w = M.F.cueWindow(play);
     assert.ok(w.from >= play.from - M.F.FREE_GUIDE.lead - 1e-9, `${s.dropKey} not long before control`);
-    assert.ok(w.from <= Math.max(play.from, play.setTime), `${s.dropKey} before the top of the drop`);
+    assert.ok(w.from <= play.from, `${s.dropKey} up by the time he can move`);
     assert.ok(w.until - Math.max(w.from, play.from) >= 1.2, `${s.dropKey} stays up long enough`);
     assert.ok(w.until <= play.setTime + 1.2, `${s.dropKey} gives way in time`);
   }
-  const under = { ...M.R.playOf(fresh(scenario("drive", "shanahan"))), from: 0.35, setTime: 1.45, deep: false };
-  assert.ok(under.under);
-  assert.ok(M.F.cueWindow({ ...under, halts: false }).from <= 0.35, "a step that keeps the drop is offered at once");
-  assert.ok(M.F.cueWindow({ ...under, halts: true }).from > 0.5, "one that ends it waits for some depth");
   const gun = M.R.playOf(fresh(GUN()));
-  assert.ok(!gun.under);
-  assert.ok(M.F.cueWindow(gun).from <= gun.from, "from the gun it is up by the time he can move");
   const r = rig().begin(GUN()).snap();
   r.live(gun.from + 0.1);
   assert.equal(r.core.cue, "move");
@@ -211,7 +199,7 @@ test("before the lesson a stray step doesn't count, and a scramble does", () => 
   assert.ok(a.steps.progress.learned.includes("move"));
 });
 
-const PLAY = { kind: "pass", setTime: 1.3, boot: false, drift: false, canMove: true, free: true, from: 0.3, under: false, screen: false, trick: false, deep: false };
+const PLAY = { kind: "pass", setTime: 1.3, boot: false, drift: false, canMove: true, free: true, from: 0.3, screen: false, trick: false };
 const BASE = { device: "desktop", source: "mouse", cam: "helmet", play: PLAY, clock: 20, count: 2, huts: 0, reads: 4, canClimb: true, phase: "line", labels: { primary: "Hut" } };
 const DEVICES = {
   mouse: BASE,
@@ -255,7 +243,7 @@ test("the words teach both ways to move on every device and stay short", () => {
     const card = M.K.wordsOf(M.C.copyFor(views[2], o));
     assert.match(card, /throw on the run/);
     assert.match(card, /break out at speed/);
-    assert.match(card, way === "keys" ? /Tap.*Hold/ : /lightly.*firmly/);
+    assert.match(card, { keys: /Tap.*Hold/, stick: /Short drag.*Longer drag/, pad: /lightly.*firmly/ }[way]);
     sound(M.F.newsCard(way), o, name);
     for (const phase of ["post", "huddle", "line"]) for (const situation of [false, true]) sound(M.pocket.cardFor("tuck", { ...o, phase, situation }, { later: true }), { ...o, phase, situation }, name);
     sound(M.pocket.liveFor("tuck", { ...o, phase: "live" }, null), { ...o, phase: "live" }, name);
@@ -352,7 +340,17 @@ test("controls lists teach direct movement first and call the old choice assiste
   const desk = bindingsFor("desktop", {});
   assert.match(check(desk.flatMap((g) => g.rows), "move", "scramble").hint, /Tap.*hold/);
   const touch = bindingsFor("touch", { touchStick: true });
-  assert.match(check(touch.flatMap((g) => g.rows), "move", "scramble").hint, /lightly.*firmly/);
+  assert.match(check(touch.flatMap((g) => g.rows), "move", "scramble").hint, /Short drag.*longer drag/);
+  // Forward is downfield, a throw begun before the line goes, and the
+  // scramble button tucks once he is out.
+  const row = (rows, id) => rows.find((r) => r.id === id || r.id === `gamepad-${id}`);
+  for (const rows of [desk.flatMap((g) => g.rows), touch.flatMap((g) => g.rows), padRows({})]) {
+    assert.match(row(rows, "move").hint, /downfield/);
+    assert.match(row(rows, "runThrow").hint, /before the line still goes/);
+  }
+  assert.match(row(desk.flatMap((g) => g.rows), "run").hint, /E does too/);
+  assert.match(row(padRows({}), "run").hint, /▼ does too/);
+  assert.equal(row(touch.flatMap((g) => g.rows), "run").gesture, "Tap Run");
   assert.match(check(padRows({}), "gamepad-move", "gamepad-scramble").hint, /lightly.*firmly/);
   const bare = bindingsFor("touch", { touchStick: false }).flatMap((g) => g.rows);
   assert.ok(!bare.some((r) => /stick/i.test(r.gesture + r.hint)));
@@ -398,12 +396,14 @@ test("loading tips and settings speak of the new movement", async () => {
     const titles = list.map((t) => t[0]);
     assert.ok(titles.indexOf("Escape the rush") >= 0 && titles.indexOf("Escape the rush") < titles.indexOf("Assisted scramble"));
   }
-  assert.match(said(stick), /stick firmly/);
+  assert.match(said(stick), /longer drag on the stick/);
+  for (const list of [keys, stick]) assert.match(said(list), /Tuck it and run/);
+  for (const list of [keys, stick]) assert.match(said(list), /before crossing the line still goes/);
   assert.ok(!/\bstick\b/i.test(said(bare)));
   assert.match(said(bare), /Tap Scramble/);
   assert.ok(bare.every((t) => !t[2] && !/click|Shift|\bpress\b/i.test(t[1])));
   const k = knownFor({ id: "controls.touchStick", type: "toggle" });
-  assert.match(k.says.true, /scramble/);
+  assert.match(k.says.true, /short drag.*longer drag scrambles/);
   assert.match(k.says.false, /assisted scramble/);
 });
 

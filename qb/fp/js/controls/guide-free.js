@@ -5,13 +5,7 @@
 // (The tip is a pack; see guide-tips.js and guide-kit.js.)
 
 export const FREE_GUIDE = Object.freeze({
-  deep: 2, // shortest play-action drop the lesson would rather put off
   lead: 0.3, // seconds before his feet are his that the reminder comes up
-  // Where a step ends the drop (`play.halts`), an early one from under
-  // center leaves him among his linemen: the reminder waits for this share
-  // of the drop.
-  under: 0.45,
-  underDeep: 0.65,
   span: 1.5, // seconds the reminder stays up at least, from when it can be followed
   after: 0.6, // ...and at least this long past the top of the drop
   quick: 0.9, // drops shorter than this are quick throws
@@ -34,14 +28,12 @@ export function wayOf(o) {
 // Screens and trick plays have no room for running about.
 export const freeFits = (play) => !play.free || (!play.screen && !play.trick);
 
-// Deep play action asks for patience, so the lesson waits a snap for another.
-export const freeLate = (play) => !!play.free && !!play.deep;
-
-// When the reminder comes up and when it gives way to the throw's.
+// When the reminder comes up and when it gives way to the throw's. A step
+// taken during the drop only shifts it, so the reminder is there as soon
+// as his feet are.
 export function cueWindow(play) {
   const open = Number.isFinite(play.from) ? play.from : 0.3;
-  const share = play.halts && play.under ? (play.deep ? FREE_GUIDE.underDeep : FREE_GUIDE.under) : 0;
-  const from = Math.max(0, open - FREE_GUIDE.lead, play.setTime * share);
+  const from = Math.max(0, open - FREE_GUIDE.lead);
   const until = play.setTime < FREE_GUIDE.quick ? play.setTime + FREE_GUIDE.quickFor : Math.max(Math.max(from, open) + FREE_GUIDE.span, play.setTime + FREE_GUIDE.after);
   return { from, until };
 }
@@ -63,7 +55,14 @@ export function moveInput(way, label) {
   return { keys: ["W", "A", "S", "D"] };
 }
 
-const both = (way) => (way === "keys" ? "Tap for a small step. Hold to break out at speed and throw on the run." : "Push lightly to step. Push firmly to break out at speed and throw on the run.");
+// Keys tell a step from a scramble by time held, the thumbstick by how far
+// it is dragged, and a gamepad's stick by how hard it is pushed.
+const BOTH = {
+  keys: "Tap for a small step. Hold to break out at speed and throw on the run.",
+  stick: "Short drag to step. Longer drag to break out at speed and throw on the run.",
+  pad: "Push lightly to step. Push firmly to break out at speed and throw on the run.",
+};
+const both = (way) => BOTH[way] || BOTH.keys;
 
 export function lessonCard(way) {
   return { icon: "move", title: "Move to escape pressure", rows: [{ input: moveInput(way), text: both(way) }] };
@@ -72,13 +71,14 @@ export function lessonCard(way) {
 // In play: the small step, and what it is for. Breaking out of a clean
 // pocket costs, so the reminder never asks for that outright.
 export function lessonCue(way) {
-  if (way === "stick") return { input: stick("Light push"), title: "to dodge pressure", point: "stick" };
+  if (way === "stick") return { input: stick("Short drag"), title: "to dodge pressure", point: "stick" };
   return { input: moveInput(way), title: way === "pad" ? "push lightly to dodge pressure" : "tap to dodge pressure" };
 }
 
 // The one line before the snap, where there was no room for the card.
 export function lessonBrief(way) {
-  return { input: moveInput(way), title: way === "keys" ? "tap to step, hold to scramble" : "push lightly to step, firmly to scramble" };
+  if (way === "stick") return { input: stick("Short drag"), title: "steps, longer drag scrambles" };
+  return { input: moveInput(way), title: way === "pad" ? "light push steps, firm push scrambles" : "tap to step, hold to scramble" };
 }
 
 // After he has broken out.
@@ -90,9 +90,10 @@ export const FREE_OK = Object.freeze({
 });
 
 // Advice after a sack: take off on your own.
-export const escapeRow = (way) => ({ input: moveInput(way), text: way === "keys" ? "In play, hold to break out" : "In play, push firmly to break out" });
+const ESCAPE = { keys: "In play, hold to break out", stick: "In play, a long drag breaks out", pad: "In play, push firmly to break out" };
+export const escapeRow = (way) => ({ input: moveInput(way), text: ESCAPE[way] || ESCAPE.keys });
 export function escapeCue(way) {
-  if (way === "stick") return { input: stick("Firm push"), title: "to escape if nobody's open", point: "stick" };
+  if (way === "stick") return { input: stick("Long drag"), title: "to escape if nobody's open", point: "stick" };
   return { input: moveInput(way), title: way === "pad" ? "push firmly to escape pressure" : "hold to escape if nobody's open" };
 }
 

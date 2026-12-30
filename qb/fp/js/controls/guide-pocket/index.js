@@ -9,7 +9,7 @@ import { clockRegime } from "../../../../js/sim/series.js";
 import { CONCEPTS } from "../../../../js/sim/offense.js";
 import { pocketMoves } from "../../pocket.js";
 import { how, keys, button, snapAct } from "../guide-kit.js";
-import { wayOf, escapeRow, escapeCue, cueWindow } from "../guide-free.js";
+import { wayOf, escapeRow, escapeCue } from "../guide-free.js";
 
 const PACK = "pocket";
 export const TUNING = Object.freeze({
@@ -165,7 +165,7 @@ export function create(ctx) {
 
   // On his own steering the reminder waits for the routes to get going, as
   // the assisted run always has.
-  const canRun = (o, s) => (wayOf(o) ? !o.choosing && !o.broke && o.t >= Math.max(o.play.from || 0, cueWindow(o.play).from, o.play.setTime * TUNING.cueFrom) : pocketMoves(s).run);
+  const canRun = (o, s) => (wayOf(o) ? !o.choosing && !o.broke && o.t >= Math.max(o.play.from || 0, o.play.setTime * TUNING.cueFrom) : pocketMoves(s).run);
   const canCue = (id, o, s) => id !== "delay" && passPlay(s) && o.canPass && !o.thrown && !s.tucked && (id !== "tuck" || canRun(o, s));
 
   function cue(id, o, free) {

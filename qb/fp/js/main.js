@@ -3574,8 +3574,9 @@ const THUMB_CONTROLS = [
   ["Film / Helmet", "Switch cameras"],
   ["Tap the field", "Skip the huddle, or slide"],
   ["Adjust", "Mike, slide, audible, kill"],
-  ["Drag the stick", "Light push steps, firm push scrambles"],
+  ["Drag the stick", "Short drag steps, longer drag scrambles"],
   ["Scramble", "Assisted scramble: step up, get out or run"],
+  ["Run", "Tuck it once out of the pocket"],
   ["Tap the play card", "Enlarge it"],
 ];
 
@@ -3607,7 +3608,7 @@ const KEY_CONTROLS = [
       [["W", "A", "S", "D"], "Tap to step, hold to scramble"],
       [["←", "→"], "Look around after the snap"],
       [["G", "T"], "Give / Throw away (or right-click)"],
-      [["E"], "Assisted scramble / Slide"],
+      [["E"], "Assisted scramble / Tuck once out / Slide"],
       [["↑", "←", "→"], "Assisted: climb or escape"],
       [["↓", "↑"], "Set feet or Slide / Assisted run"],
       [["R"], "Assisted run · Start/stop Teach Tape"],

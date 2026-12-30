@@ -770,7 +770,7 @@ test("first person WASD: vector normalization, dropback/mesh gating, and live-on
   assert.match(mainSrc, /const throwType = ev\.shiftKey \? "lob" : "bullet";/, "Shift stays lob throw");
   assert.match(mainSrc, /if \(pocketMoves\(s\)\.slide\) return pocketMove\("slide"\);/, "Space slides past the LOS");
   assert.match(mainSrc, /\["W", "A", "S", "D"\], "Tap to step, hold to scramble"/, "controls help documents WASD");
-  assert.match(mainSrc, /\["E"\], "Assisted scramble \/ Slide"/, "controls help documents E");
+  assert.match(mainSrc, /\["E"\], "Assisted scramble \/ Tuck once out \/ Slide"/, "controls help documents E");
 });
 
 test("first person WASD: a steered runner keeps the view downfield, stays a runner on tape, and only fresh presses move him", async () => {

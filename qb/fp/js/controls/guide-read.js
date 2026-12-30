@@ -1,6 +1,6 @@
 // What the guide sees of the game, as plain values. It only reads.
 import { CONCEPTS } from "../../../js/sim/offense.js";
-import { FREE, freeOn, freeFrom } from "../../../js/sim/free-scramble.js";
+import { freeOn, freeFrom } from "../../../js/sim/free-scramble.js";
 import { pocketMoves } from "../pocket.js";
 import { FREE_GUIDE } from "./guide-free.js";
 import { explainGrade } from "./guide-grade.js";
@@ -26,13 +26,8 @@ export function playOf(s) {
     ...play,
     free: true,
     from: Number.isFinite(from) ? from : 0.3,
-    under: !!(s.formDef && s.formDef.qb === "center"),
-    // Whether a step during the drop ends it. An engine that lets a step
-    // shift the drop says how far in FREE.rideMax.
-    halts: !(FREE.rideMax > 0),
     screen: c.family === "screen",
     trick: !!c.trick,
-    deep: !!d.fake && play.setTime >= FREE_GUIDE.deep,
   };
 }
 
