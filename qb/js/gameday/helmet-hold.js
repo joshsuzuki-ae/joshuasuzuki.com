@@ -106,10 +106,10 @@ export const POSES = {
     { ...THROW, elbow: [0.4, -0.2, -1] }, { ...GUIDE, elbow: [-0.4, -0.1, -1] }),
   // Parted and held back beside the shoulder, in the same grip.
   cock: pose([0.62, -0.62, 0.5], [0.52, -0.52, 0.49], [0.35, 0.42, -0.84], [0.93, 0.08, 0.36], { ...THROW, elbow: [0.4, -0.1, -1] }),
-  // High and tight: the top tip up and forward, the right fingers hooked
-  // over it and the forearm lying along its outside.
-  tuck: pose([0.42, -0.8, 0.5], [0.42, -0.7, 0.5], [0.35, -0.55, -0.75], [1, 0, 0.3],
-    grip(-0.7, 30, 110, { curl: 0.85, spread: 0.8, thumb: 1, open: -0.2, lift: -0.2, roll: 0, off: 0.003, elbow: [0.06, -0.51, -0.86], lie: 1 })),
+  // High and tight: the top tip up, forward and in, the right fingers
+  // hooked over it and the forearm lying along its outside.
+  tuck: pose([0.42, -0.79, 0.54], [0.34, -0.7, 0.57], [0.65, -0.45, -0.6], [1, 0, 0.3],
+    grip(-0.7, 50, 100, { curl: 0.85, spread: 0.6, thumb: 1, open: -0.9, lift: -0.2, roll: 0, off: 0.003, elbow: [0.48, -0.34, -0.81], lie: 1 })),
 };
 // Coming over the top on the way to the release.
 const OVER = poseOf([0.15, 0.9, -0.4], [0.95, 0.05, 0.35]);
@@ -658,7 +658,7 @@ export function createHelmetHold() {
         // (Through the throw it leaves by the right edge.)
         if (up > 0) drop = unit(mix(drop, unit(TALL_THROWN), 0.85 * up));
         const elbow = alongBy(wrist, drop, lb);
-        const sh = alongBy(elbow, unit(mix([(i ? 0.1 : -0.1), -1, -0.6], [0.3, -0.6, -1], h.lie || 0)), la);
+        const sh = alongBy(elbow, unit(mix([(i ? 0.1 : -0.1), -1, -0.6], [0.6, -0.4, -0.8], h.lie || 0)), la);
         a = { sh: mix(a.sh, sh, F.tall), elbow: mix(a.elbow, elbow, F.tall), wrist, reach: lerp(a.reach, length(sub(wrist, sh)) / (la + lb), F.tall), drawn: length(sub(a.sh, root)) * (1 - F.tall) };
       }
       return { sh: out(F, a.sh), elbow: out(F, a.elbow), wrist: out(F, a.wrist), at: out(F, h.at), along: dirOut(F, h.along), face: dirOut(F, h.face),

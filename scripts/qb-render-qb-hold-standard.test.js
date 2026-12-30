@@ -341,14 +341,15 @@ test("tucking or crossing the line eases into a one-handed carry in view", () =>
 
 test("tucked, the fingers hook over the top tip and the forearm lies along the outside", () => {
   for (const view of ["desk", "phone"]) moment({ ...CASES.run, view }, 2.4, ({ s, h, lens, row }) => {
-    const F = fingers(s, h, "r"), a = row.arms[1];
+    const F = fingers(s, h, "r"), a = row.arms[1], axis = lens.dir(h.ball.pose.nose);
+    const off = (v) => M.V.sub(v, axis.map((x) => x * M.V.dot(v, axis)));
     for (const fn of ["middle", "ring"]) {
       const [k, , j, tip] = F[fn].map((f) => M.V.sub(lens.local(f.q), row.at));
       assert.ok(F[fn][2].s < -0.9, `${view} ${fn} over the tip`);
-      assert.ok(k[0] > 0 && tip[0] < -0.02 && tip[2] < j[2], `${view} ${fn} hooks down the far side`);
+      assert.ok(M.V.dot(off(k), off(tip)) < 0 && tip[0] < -0.02 && tip[2] < j[2] && F[fn][3].s > F[fn][2].s, `${view} ${fn} hooks down the far side`);
     }
     const fore = M.V.unit(M.V.sub(a.elbow, a.wrist));
-    assert.ok(M.V.angleBetween(fore, lens.dir(h.ball.pose.nose)) * DEG < 25, `${view} forearm along the ball`);
+    assert.ok(M.V.angleBetween(fore, axis) * DEG < 25, `${view} forearm along the ball`);
     assert.ok(a.wrist[0] > row.at[0] + 0.03, `${view} on its outside`);
     const gap = h.gap(M.V.mix(h.arms[1].wrist, h.arms[1].elbow, 0.25));
     assert.ok(gap > 0.01 && gap < 0.05, `${view} forearm ${gap.toFixed(3)} off the ball`);
