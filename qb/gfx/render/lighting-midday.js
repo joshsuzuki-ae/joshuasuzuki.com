@@ -17,17 +17,17 @@ import { THREE } from "./shared.js";
 import { baseTag } from "./lighting-rig.js";
 
 export const MIDDAY = {
-  hold: 0.15,    // how much direct light the brightest kit gives up
-  knee: 0.45,    // where light on bodies starts to roll off, in shares of full sun
+  hold: 0.18,    // how much direct light the brightest kit gives up
+  knee: 0.42,    // where light on bodies starts to roll off, in shares of full sun at exposure 0.75
   room: 0.4,     // how far above the knee it may climb
-  carve: 0.2,    // how much darker the side turned from the sun
-  side: 0.15,    // extra sunlight on upright sides that face the sun
-  shade: 0.1,    // share of sunlight, as sky, left inside shadows on the turf
-  stripe: 0.8,   // strength of the mown bands
-  calm: 0.08,    // how far the grass's green is calmed
+  carve: 0.25,   // how much darker the side turned from the sun
+  side: 0.25,    // sunlight moved from shoulders to upright sides facing the sun
+  shade: 0.11,   // share of sunlight, as sky, left inside shadows on the turf
+  stripe: 0.76,  // strength of the mown bands
+  calm: 0.04,    // how far the grass's green is calmed
   warm: 0.12,    // warmth of sunlit grass
-  cool: 0.2,     // coolness of grass in shade
-  touch: 0.8,    // strength of the broad shade bodies lay on the turf
+  cool: 0.25,    // coolness of grass in shade
+  touch: 0.7,    // strength of the broad shade where bodies crowd together
   spec: 0.85,    // scale of sunlight glinting off cloth
 };
 
@@ -50,7 +50,7 @@ float gxMidTouch(float open, float k) {
   float o = clamp((1.0 - open) * k, 0.0, 1.0);
   return 1.0 - o * mix(1.0, uGxMidC.y, smoothstep(0.2, 0.9, o));
 }
-// Light left in a shadow on the turf, in the sky's color.
+// Sunlight reaching a spot on the turf, with some sky left in shadows.
 vec3 gxMidShade(vec3 sun, float vis) {
   vec3 sky = vec3(1.0 - 0.5 * uGxMidC.x, 1.0, 1.0 + 1.5 * uGxMidC.x);
   return sun * (vis + uGxMidB.x * (1.0 - clamp(vis, 0.0, 1.0)) * sky);
@@ -153,7 +153,7 @@ export function middayExt({ look, rig, sunCol }) {
       return o;
     },
     edit(sh, tag, m) {
-      if (m && ground.has(m)) sh.fragmentShader = turfBody(sh.fragmentShader, tag);
+      if (m && ground.has(m) && sh.fragmentShader.includes("gx-midday")) sh.fragmentShader = turfBody(sh.fragmentShader, tag);
     },
   };
 }
