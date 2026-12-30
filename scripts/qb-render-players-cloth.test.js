@@ -14,7 +14,7 @@ const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const M = {};
 let pack;
 test.before(async () => {
-  const files = { cloth: "gfx/players/pieces/cloth.js", weave: "gfx/players/pieces/cloth/weave.js", util: "gfx/players/util.js", pack: "gfx/players/pack.js", mat: "gfx/players/material.js", dress: "gfx/players/dress.js", shared: "gfx/render/shared.js", weather: "gfx/weather/inputs.js", teams: "js/render/teams.js" };
+  const files = { cloth: "gfx/players/pieces/cloth.js", weave: "gfx/players/pieces/cloth/weave.js", util: "gfx/players/util.js", pack: "gfx/players/pack.js", mat: "gfx/players/material.js", shared: "gfx/render/shared.js", weather: "gfx/weather/inputs.js" };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const b = fs.readFileSync(path.join(qb, "gfx/players/assets/players.bin"));
   pack = await M.pack.unpack(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), { images: false });
@@ -54,28 +54,27 @@ test("the weave map is small and averages out with distance", () => {
   assert.ok((t.image.width * t.image.height * 4 * 4) / 3 <= 2 ** 20);
 });
 
-test("other blocks still find fine, blot and the shared names", () => {
+test("other blocks still find fine, blot and clothN", () => {
   const dry = asked(null);
-  for (const name of ["vec4 fine", "float blot", "float plWeave"]) assert.ok(dry.color.includes(name), name);
-  assert.ok("tCloth" in dry.uniforms && "uCloth" in dry.uniforms);
-  const banks = [0, 1, 2, 3].map((i) => ({ dir: [0, 0.6, 0.8], at: [0, 0, 50], color: [1, 1, 1], key: i === 0 }));
-  const all = [dry, asked({ active: true, relit: true, wet: 1, overcast: 1 }), asked({ active: true, relit: true, snow: 1, overcast: 1 }), asked({ active: true, relit: true, wet: 1, night: 1, banks }), asked({ active: true, relit: true, night: 1, banks, rigged: true }, { version: 2, rig: { apply: true, given: true, key: { player: 0.7 } } })];
-  assert.ok(all[1].color.includes("float plWet"));
-  assert.ok(all[3].light.includes("clothWas = ") && !all[4].light.includes("clothWas = "));
+  for (const name of ["vec4 fine", "float blot", "vec3 clothN"]) assert.ok(dry.color.includes(name), name);
+  assert.ok("tCloth" in dry.uniforms);
+  const banks = [0, 1, 2, 3].map((i) => ({ dir: [0, 0.6, 0.8], at: [0, 0, 50], color: [1, 1, 1], key: i === 0, glint: 0.9 }));
+  const rig = { version: 2, rig: { apply: true, given: true, key: { player: 0.7 } } };
+  const all = [dry, asked({ active: true, relit: true, wet: 1, overcast: 1 }), asked({ active: true, relit: true, snow: 1, overcast: 1 }), asked({ active: true, relit: true, wet: 1, night: 1, banks }), asked({ active: true, relit: true, night: 1, banks, rigged: true }, rig), asked({ active: true, relit: true, wet: 1, overcast: 1, night: 1, banks, rigged: true }, rig)];
+  assert.ok(all[1].color.includes("float damp") && all[1].light.includes("uWxMirrorLo") && all[2].normal.includes("float drift"));
+  assert.ok(!dry.color.includes("float damp") && !dry.light.includes("uWxMirrorLo") && !dry.normal.includes("float drift"));
   for (const o of all) {
     const src = [o.vPars, o.vMain, o.fPars, o.color, o.normal, o.light].join("\n");
     assert.ok(!/NaN|undefined|Infinity/.test(src));
   }
 });
 
-test("each man's grain falls in a place of his own, the same every time", () => {
-  const uni = M.teams.uniform(M.teams.TEAMS.KC, true);
-  const of = (i) => M.dress.lookOf(pack.head, { id: `o_${i}`, pos: "OL", num: 60 + i, side: "O" }, uni).cloth;
-  const a = [0, 1, 2, 3].map(of);
-  assert.deepEqual(a, [0, 1, 2, 3].map(of));
-  assert.ok(new Set(a.map((w) => w.x)).size > 1);
-  const me = { look: { cloth: a[0] }, u: M.mat.playerUniforms() };
-  M.cloth.default.squad({}).make(me);
-  assert.equal(me.u.uCloth.value.x, a[0].x);
-  M.cloth.default.squad({}).make({});
+test("the cloth's fragment code stays small", () => {
+  const piece = M.cloth.default, K = { sun: 0.86, creases: 0.7, spec: 0.45, clothMin: 0.42, sheen: 0.3, shell: 0.8, gloss: 1.5 };
+  const c = { head: pack.head, K, wx: M.weather.createWeatherInputs({}), light: { look: {} } };
+  const text = (v) => (typeof v === "function" ? v(c, "") : v);
+  const dry = ["fine", "shade", "weave", "height", "lightBase", "sheen"].map((b) => text(piece.blocks[b])).concat(text(piece.add.fPars), text(piece.add.lit)).join("\n");
+  assert.ok(!/const \w+ \w+\[/.test(dry), "no indexed tables");
+  assert.equal((dry.match(/texture\w*\(tCloth/g) || []).length, 1);
+  assert.ok(dry.split("\n").length < 90);
 });
