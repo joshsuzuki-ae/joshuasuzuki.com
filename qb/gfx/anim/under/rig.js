@@ -9,7 +9,6 @@ import { setSocket } from "../grip.js";
 
 const GIRTH = 0.305;
 const girthAt = (x) => GIRTH * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) * 2), 1.95)), 0.72);
-const extent = (nose, u, size) => { const c = dot(nose, u), a = 0.5 * size * c; return Math.sqrt(a * a + (GIRTH * size) ** 2 * Math.max(0, 1 - c * c)); };
 const square = (n, v) => { const p = perp(v, n); return dot(p, p) > 1e-8 ? norm(p) : norm(cross(n, Math.abs(n[1]) < 0.9 ? UP : FWD)); };
 const swing = (a, b, t) => (t <= 0 ? a : t >= 1 ? b : norm(qv(qs([0, 0, 0, 1], between(a, b), t), a), a));
 const soft = (x, r) => (x >= r ? x : x <= -r ? 0 : ((x + r) * (x + r)) / (4 * r));
@@ -28,52 +27,61 @@ const palmOf = (f, i, wrist, q) => mad(wrist, qv(q, f.sk.sides[i].fwd), f.palm);
 const wristOf = (f, i, palm, q) => mad(palm, qv(q, f.sk.sides[i].fwd), -f.palm);
 
 // The hold of an authored key with the ball at `c`. `turn` carries the
-// key's directions into view space; `open` parts the hands.
+// key's directions into view space; `open` parts the hands to take it.
 export function keyHold(f, k, c, size, turn, open = 0) {
   const D = (v) => qv(turn, v);
   const nose = D(k.nose), lace = square(nose, D(k.lace));
   const hands = [k.l, k.r].map((g, i) => {
-    const o = norm(mad(D(g.out), nose, -dot(D(g.out), nose) * 0.8), square(nose, LEFT));
-    const d = square(o, D(g.along));
-    const r = Math.max(girthAt(g.slide) * size, extent(nose, o, size) * 0.85);
-    const deep = r * 0.95 + 0.22 * f.palm + open * f.L * (i ? 0.07 : 0.13);
-    let at = mad(mad(mul(nose, g.slide * size), o, deep), d, (1 - g.back) * f.palm);
-    let dir = d;
+    const o = square(nose, D(g.out)), d = square(o, D(g.along));
+    const deep = girthAt(g.slide) * size * 0.95 + 0.22 * f.palm;
+    let at = mad(mad(mul(nose, g.slide * size), o, deep), d, (1 - g.back) * f.palm), dir = d;
     if (open > 0) {
-      // A wedge: heels together, fingers spread apart toward the ball.
-      dir = norm(mad(d, o, (i ? 0.35 : 0.6) * open));
-      at = mad(at, o, 0.3 * f.palm * open);
+      // A wedge: heels stay together and the fingers part.
+      const O = k.open[i];
+      dir = norm(mad(d, o, O[0] * open));
+      at = mad(mad(at, o, O[1] * f.L * open), d, O[2] * f.palm * open);
     }
-    return { at, q: handQ(f.sk.sides[i], dir, mul(o, -1)), hang: D(k.hang[i]), pole: null, curl: lerp(k.curl[i], -0.35, open) };
+    return { at, q: handQ(f.sk.sides[i], dir, mul(o, -1)), hang: D(k.hang[i]), pole: null, curl: lerp(k.curl[i], 0.05, open) };
   });
   return { c, nose, lace, hands, mid: null, chest: qm(qa(UP, k.twist), qa(LEFT, k.lean)) };
 }
 
 // How far round its axis the laces go from a to b.
-export function rollOf(a, b) {
-  return angleAbout(square(b.nose, qv(between(a.nose, b.nose), a.lace)), b.lace, b.nose);
+export function rollOf(a, b, ra = a.lace, rb = b.lace) {
+  return angleAbout(square(b.nose, qv(between(a.nose, b.nose), ra)), square(b.nose, rb), b.nose);
 }
 export const flip = (h) => ({ ...h, nose: mul(h.nose, -1) });
+// The side of the ball the hands hold it from, whatever the laces do.
+export const sideOf = (h) => square(h.nose, sub(h.hands[1].at, len(h.hands[0].at) < 1.6 * len(h.hands[1].at) ? h.hands[0].at : [0, 0, 0]));
+const round = (a, b, ra, rb, nose, r, t) => square(nose, qv(qa(nose, -r * (1 - t)), square(nose, qv(between(b.nose, nose), rb))));
 
-// Between two holds. `t` moves the ball and the shoulders, `g` the grip.
-export function mixHold(f, a, b, t, g = t, roll = null, size = 0.18) {
-  const nose = swing(a.nose, b.nose, g);
-  const l1 = square(nose, qv(between(b.nose, nose), b.lace));
-  const r = roll === null ? rollOf(a, b) : roll;
-  const lace = square(nose, qv(qa(nose, -r * (1 - g)), l1));
+// Between two holds. `t` moves the ball and the shoulders, `turn` turns
+// the ball and `g` moves the hands over it. Hands on the ball ride round
+// with it; the laces may roll on their own inside them.
+export function mixHold(f, a, b, t, g = t, roll = null, size = 0.18, turn = g, spin = null) {
+  const nose = swing(a.nose, b.nose, turn);
+  const lace = round(a, b, a.lace, b.lace, nose, roll === null ? rollOf(a, b) : roll, turn);
+  const sa = sideOf(a), sb = sideOf(b);
+  const now = socketQ(nose, round(a, b, sa, sb, nose, spin === null ? rollOf(a, b, sa, sb) : spin, turn));
+  const fromA = qm(now, qi(socketQ(a.nose, sa))), fromB = qm(now, qi(socketQ(b.nose, sb)));
   const hands = [0, 1].map((i) => {
     const A = a.hands[i], C = b.hands[i], ra = len(A.at), rc = len(C.at);
-    let at = mix(A.at, C.at, g);
-    // Round the ball rather than through it.
     const near = 1 - smooth(0.9 * size, 1.6 * size, Math.max(ra, rc));
-    if (near > 0 && ra > 1e-4 && rc > 1e-4) at = mix(at, mul(swing(mul(A.at, 1 / ra), mul(C.at, 1 / rc), g), lerp(ra, rc, g)), near);
+    let at = mix(A.at, C.at, g), q = qs(A.q, C.q, g);
+    if (near > 0 && ra > 1e-4 && rc > 1e-4) {
+      const pa = qv(fromA, A.at), pc = qv(fromB, C.at);
+      const on = mul(swing(mul(pa, 1 / ra), mul(pc, 1 / rc), g), lerp(ra, rc, g));
+      const qon = qs(qm(fromA, A.q), qm(fromB, C.q), g);
+      at = near >= 1 ? on : mix(at, on, near);
+      q = near >= 1 ? qon : qs(q, qon, near);
+    }
     return {
-      at, q: qs(A.q, C.q, g), curl: lerp(A.curl, C.curl, g),
-      hang: A.hang && C.hang ? norm(mix(A.hang, C.hang, g), A.hang) : null,
-      pole: A.pole && C.pole ? norm(mix(A.pole, C.pole, g), C.pole) : null,
+      at, q, curl: lerp(A.curl, C.curl, g),
+      hang: A.hang && C.hang ? norm(mix(A.hang, C.hang, turn), A.hang) : null,
+      pole: A.pole && C.pole ? norm(mix(A.pole, C.pole, t), C.pole) : null,
     };
   });
-  return { c: mix(a.c, b.c, t), nose, lace, hands, mid: a.mid && b.mid ? mix(a.mid, b.mid, t) : null, chest: qs(a.chest, b.chest, t) };
+  return { c: mix(a.c, b.c, t), nose, lace, hands, mid: a.mid && b.mid ? mix(a.mid, b.mid, t) : null, chest: qs(a.chest, b.chest, turn) };
 }
 
 const shoulders = (f, mid, chest) => { const s = qv(chest, [f.half, 0, 0]); return [add(mid, s), sub(mid, s)]; };
