@@ -59,6 +59,7 @@ export const SCREEN = {
   near: 18, // yards from the catch within which a block counts
   recent: 1.5, // seconds before the release that contact still counts
   touch: 1.3, // yards between a blocker and a defender that count as contact
+  coming: 4, // yards between them at which the live cue expects contact
   penalty: 10,
   // The most a throw that risks the foul can grade.
   greyCap: -0.5,
@@ -78,7 +79,6 @@ const rulesFor = (state, r) => {
   const R = rulesOf(state);
   return R && R.id === r.id ? R : null;
 };
-const drilling = (state) => !!state.scramble && state.t - state.scramble.t0 > 0.3;
 
 // ---------------------------------------------------------------- the route
 
@@ -103,7 +103,8 @@ export function startScreenRules(state, r) {
     upX: 0,
     upY: 0,
     safe: false, // the throw in the air was pressed on time
-    contacts: {}, // blocker id -> the deepest contact he made lately
+    contacts: {}, // blocker id -> the deepest contact he made lately, then the one judged
+    trail: {}, // blocker id -> his contacts lately, a record for each tenth of a second
     call: null,
     flag: false,
   };
@@ -180,7 +181,8 @@ function mayTurn(state, R) {
   return !(q && q.id === R.id && q.t0 <= R.turnAt);
 }
 
-// The screen man's step. False when the usual scramble drill has him.
+// The screen man's step. He keeps to his own path in a scramble too, so a
+// late throw leads him no farther there.
 export function screenManStep(state, r, dt) {
   const R = rulesFor(state, r);
   if (!R) return false;
@@ -191,8 +193,6 @@ export function screenManStep(state, r, dt) {
     r.route.idx = r.route.pts.length;
     r.status = "route";
   }
-  // Once upfield, a scramble drill takes him as it takes any receiver.
-  if (R.turned && drilling(state)) return false;
   const g = ghost(r);
   move(state, r, g, state.t, dt, turn);
   r.vx = g.vx;
@@ -211,7 +211,6 @@ export function screenManAhead(state, r, T, thrown) {
   if (!R) return null;
   const held = thrown && (state.t <= R.turnAt || R.safe);
   if (R.turned && held) return { x: r.x, y: Math.min(r.y, R.holdY) };
-  if (R.turned && drilling(state)) return null;
   const g = ghost(r);
   for (let t = 0; t < T - 1e-9; t += STEP) {
     const h = Math.min(STEP, T - t);
@@ -290,12 +289,15 @@ export function screenContact(state) {
     const x = (b.x + d.x) / 2;
     const y = (b.y + d.y) / 2;
     const depth = y - state.los;
-    const was = R.contacts[id];
-    if (was && state.t - was.t <= SCREEN.recent && was.depth > depth) {
-      was.last = state.t;
-      continue;
-    }
-    R.contacts[id] = { by: id, on: d.id, x, y, depth, t: state.t, last: state.t };
+    const since = (state.phase === "air" && state.throwInfo ? state.throwInfo.t : state.t) - SCREEN.recent;
+    const trail = (R.trail[id] || []).filter((c) => c.t >= since);
+    const end = trail[trail.length - 1];
+    if (end && end.on === d.id && state.t - end.t < 0.1) {
+      end.last = state.t;
+      if (depth > end.depth) Object.assign(end, { x, y, depth });
+    } else trail.push({ by: id, on: d.id, x, y, depth, t: state.t, last: state.t });
+    R.trail[id] = trail;
+    R.contacts[id] = trail.reduce((m, c) => (c.depth >= m.depth ? c : m));
   }
 }
 
@@ -312,21 +314,39 @@ export function foulRisk(pass, contact) {
 export const foulZone = (risk) => (risk <= 0 ? "legal" : risk >= 1 ? "clear" : "grey");
 
 // The block that matters most for a pass arriving at `at`.
-function worstBlock(state, at, since) {
+function worstBlock(state, at, since, coming = []) {
   const R = rulesOf(state);
   const pass = at.y - state.los;
   let block = null;
   let risk = 0;
-  for (const id of state.screen.stalk) {
-    const c = R.contacts[id];
-    if (!c || c.last < since || hypot(c.x - at.x, c.y - at.y) > SCREEN.near) continue;
+  const weigh = (c) => {
+    if (c.t < since || hypot(c.x - at.x, c.y - at.y) > SCREEN.near) return;
     const k = foulRisk(pass, c.depth);
     if (!block || k > risk || (k === risk && c.depth > block.depth)) {
       block = c;
       risk = k;
     }
-  }
+  };
+  for (const id of state.screen.stalk) for (const c of R.trail[id] || []) weigh(c);
+  for (const c of coming) weigh(c);
   return { block, risk };
+}
+
+// Contact likely before a throw pressed now arrives: blockers about to reach
+// a defender.
+function comingBlocks(state) {
+  const out = [];
+  for (const id of state.screen.stalk) {
+    const b = state.byId[id];
+    if (!b || !b.screenBlock) continue;
+    for (const o of state.defense) {
+      if (o.down > 0 || o.pos === "DL" || o.pos === "EDGE" || (o.rush && o.rush.phase !== "dropped")) continue;
+      if (hypot(o.x - b.x, o.y - b.y) > SCREEN.coming) continue;
+      const y = (b.y + o.y) / 2;
+      out.push({ by: id, on: o.id, x: (b.x + o.x) / 2, y, depth: y - state.los, t: state.t, last: state.t });
+    }
+  }
+  return out;
 }
 
 // What a throw arriving at `at` would risk now: { risk, zone }.
@@ -334,7 +354,7 @@ export function screenRiskNow(state, at) {
   const R = rulesOf(state);
   if (!R) return null;
   if (state.t <= R.turnAt) return { risk: 0, zone: "legal" };
-  const { risk } = worstBlock(state, at || state.byId[R.id], state.t - SCREEN.recent);
+  const { risk } = worstBlock(state, at || state.byId[R.id], state.t - SCREEN.recent, comingBlocks(state));
   return { risk, zone: foulZone(risk) };
 }
 
@@ -357,12 +377,16 @@ export function judgeScreen(state, caught, catcherId) {
   const which = state.setup.throwSeed !== undefined ? state.setup.throwSeed : `${ti.targetId || "away"}:${Math.round(ti.t * 60)}`;
   R.flag = !!caught && risk > 0 && createRng(`${state.setup.seed ?? 1}:flag:${which}`).next() < risk;
   const zone = foulZone(risk);
+  if (block) R.contacts[block.by] = block;
   // (Rounded figures stay on the side of each edge the call was made on.)
-  const shown = (v, edge) => (v > edge ? Math.max(round1(v), edge + 0.1) : round1(v));
+  const shown = (v, edge, clear) => {
+    const n = v > edge ? Math.max(round1(v), edge + 0.1) : round1(v);
+    return v < clear ? Math.min(n, clear - 0.1) : n;
+  };
   ti.screen = {
     safe: R.safe,
-    pass: shown(at.y - state.los, 0),
-    contact: block ? shown(block.depth, SCREEN.legalContact) : null,
+    pass: shown(at.y - state.los, 0, SCREEN.clearPass),
+    contact: block ? shown(block.depth, SCREEN.legalContact, SCREEN.clearContact) : null,
     by: block ? block.by : null,
     on: block ? block.on : null,
     risk: zone === "grey" ? Math.min(0.99, Math.round(risk * 100) / 100) : risk,
@@ -412,7 +436,7 @@ export function enforceScreen(state, result) {
 
 const yd = (n) => `${n} ${n === 1 ? "yard" : "yards"}`;
 // (On its own 1 there is no yard left to take.)
-const costs = (n) => (n > 0 ? `it costs ${yd(n)}` : "the down is replayed");
+const costs = (n) => (n > 0 ? `it costs ${yd(n)}` : "the play is wiped out");
 // How far past the line, in words: never "0 yards" past it, and never
 // "1 yard" for contact that had to be more than one.
 export const passWords = (pass) => (pass < 1 ? "less than a yard" : yd(Math.round(pass)));
@@ -420,11 +444,12 @@ export const contactWords = (contact) => (contact < 1.5 ? "just over a yard" : y
 
 // Every sentence this rule adds. One predicate each (screenFeedback, screenCap).
 export const SCREEN_WORDS = {
-  // The result's own line when the flag is accepted.
-  note: (n) => `Offensive pass interference: ${n > 0 ? `${yd(n)}, ` : ""}replay the down.`,
+  // The result's own line when the flag is accepted. (True in a Daily, where
+  // the snap is used, and in a drive, where the down is replayed.)
+  note: (n) => `Offensive pass interference: ${n > 0 ? `${yd(n)}, ` : ""}catch called back.`,
   // The grade's reason: a clear foul, a close one.
-  whyClear: "Threw the screen past the line with receivers blocking downfield.",
-  whyGrey: "Risked a flag: threw the screen past the line with receivers blocking.",
+  whyClear: "Threw the screen past the line with a receiver blocking downfield.",
+  whyGrey: "Risked a flag: threw the screen past the line with a receiver blocking.",
   // The tape's caption for the release.
   release: "Threw the screen past the line.",
   // What the officials did: accepted with no gain, with a gain, on a
@@ -440,9 +465,11 @@ export const SCREEN_WORDS = {
   thrown: (who, far, blocker, deep) => `The throw to ${who} was headed ${far} past the line, and ${blocker} was already blocking ${deep} downfield.`,
   // The coaching, by whether he may run or a throwaway was no way out; then
   // the rule, on every one.
-  coachAway: "Get the screen out while he's behind the line. Once he's past it with blockers out, throw it away.",
-  coachRun: "Get the screen out while he's behind the line. Once he's past it with blockers out, throw it away or run.",
-  coachOnly: "Get the screen out while he's behind the line.",
+  // (Tied to his turn upfield: a throw just after it crosses the line even
+  // while he is still behind it.)
+  coachAway: "Throw the screen on time so he catches it behind the line. Once he turns upfield with blockers out, throw it away.",
+  coachRun: "Throw the screen on time so he catches it behind the line. Once he turns upfield with blockers out, throw it away or run.",
+  coachOnly: "Throw the screen on time so he catches it behind the line.",
   rule: "When a pass crosses the line, blocking more than a yard downfield before the catch is a foul.",
 };
 

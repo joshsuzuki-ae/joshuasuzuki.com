@@ -34,7 +34,7 @@ import { describeUnlisted } from "./situation-words.js";
 export const SCREENS = {
   bubble: {
     concept: "bubbleScreen", book: "reid", formation: "gunTrips", name: "Bubble screen", seed: "bubble-1",
-    brief: "Every snap is a bubble screen. Throw it on time, while he's behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
+    brief: "Every snap is a bubble screen. Throw it on time so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
     coverages: ["cover4", "cover6", "palms", "tampa2"],
     draws: [
       [94859862, "tampa2", 1],
@@ -49,7 +49,7 @@ export const SCREENS = {
   },
   rb: {
     concept: "rbScreen", book: "mcvay", formation: "ucDoubles", name: "RB screen", seed: "rb-1",
-    brief: "Every snap is an RB screen. Throw it on time, while he's behind the line. To draw a flag, back up from the snap and throw near 3.3 seconds.",
+    brief: "Every snap is an RB screen. Throw it on time so he catches it behind the line. To draw a flag, back up from the snap and throw near 3.3 seconds.",
     coverages: ["cover2", "tampa2", "cover3Match", "cover4", "cover1Blitz"],
     draws: [
       [839951454, "cover2", 1],
@@ -64,7 +64,7 @@ export const SCREENS = {
   },
   te: {
     concept: "teScreen", book: "johnson", formation: "aceTwins", name: "TE screen", seed: "te-1",
-    brief: "Every snap is a TE screen. Throw it on time, while he's behind the line. Hold it to just under 3 seconds and the catch draws a flag.",
+    brief: "Every snap is a TE screen. Throw it on time so he catches it behind the line. Hold it to just under 3 seconds and the catch draws a flag.",
     coverages: ["cover3", "cover3Match", "cover4", "tampa2"],
     draws: [
       [545620032, "cover3", -1],
@@ -81,7 +81,7 @@ export const SCREENS = {
 const ORDER = Object.keys(SCREENS);
 const ALL_SEED = "all-1";
 const ALIASES = { 1: "all", all: "all", bubble: "bubble", rb: "rb", te: "te" };
-const ALL_BRIEF = "Bubble, RB and TE screens in turn. Throw on time, while he's behind the line. Hold it most of a second after he turns upfield and the catch draws a flag. On the RB screen, back up from the snap to have that time.";
+const ALL_BRIEF = "Bubble, RB and TE screens in turn. Throw on time so the catch is behind the line. Hold it most of a second after he turns upfield and the catch draws a flag. On the RB screen, back up from the snap to have that time.";
 
 export const PRACTICE_START = { quarter: 1, clock: 900, us: 0, them: 0, timeouts: 0, oppTimeouts: 0, los: 35, down: 1, togo: 10, ballX: CENTER_X, running: false, clockStart: "snap", playClock: PLAY_CLOCK.normal };
 

@@ -90,6 +90,7 @@ test("only a blocking receiver's contact before the pass arrives counts", () => 
   const man = s.byId[R.id];
   while (s.t < R.turnAt + 0.5) step(s);
   R.contacts = {};
+  R.trail = {};
   const at = { x: man.x, y: s.los + 4 };
   const judge = (caught = true) => {
     s.throwInfo = { targetId: R.id, t: s.t };
@@ -99,7 +100,7 @@ test("only a blocking receiver's contact before the pass arrives counts", () => 
   assert.equal(judge().zone, "legal", "no contact, no foul");
   const b = s.screen.stalk[0];
   const d = s.defense[s.defense.length - 1];
-  const put = (more) => (R.contacts = { [b]: { by: b, on: d.id, x: at.x, y: s.los + 4, depth: 4, t: s.t, last: s.t, ...more } });
+  const put = (more) => (R.trail = { [b]: [{ by: b, on: d.id, x: at.x, y: s.los + 4, depth: 4, t: s.t, last: s.t, ...more }] });
   put({ depth: 0.8, y: s.los + 0.8 });
   assert.equal(judge().zone, "legal");
   put({ t: s.t - 3, last: s.t - 3 });
@@ -115,8 +116,18 @@ test("only a blocking receiver's contact before the pass arrives counts", () => 
   put({ depth: 1.02 });
   const edge = judge();
   assert.ok(edge.zone === "grey" && edge.contact > 1 && edge.risk < 1);
+  put({ depth: 2.48 });
+  const near = judge();
+  assert.ok(near.zone === "grey" && near.contact < SCREEN.clearContact, "a close call never reads as a clear one");
+  // A deep block long ago neither counts nor hides a later one.
+  put({ t: s.t - 1.6, last: s.t - 1.55 });
+  R.trail[b].push({ ...R.trail[b][0], y: s.los + 2, depth: 2, t: s.t, last: s.t });
+  const later = judge();
+  assert.ok(later.zone === "grey" && later.contact === 2);
+  assert.equal(R.contacts[b], R.trail[b][1], "the judged block is kept");
   // A lineman's block is never recorded.
   R.contacts = {};
+  R.trail = {};
   const ol = s.byId[s.screen.ol[0]];
   Object.assign(ol, { x: d.x, y: d.y });
   ol.screenBlock.engaged = d.id;
@@ -190,6 +201,7 @@ test("held too long he works upfield, through the grey area to a clear foul", ()
   for (const p of RISKY) {
     assert.ok(p.call.pass > 0 && p.call.contact > 1 && !p.call.safe);
     assert.equal(!!p.call.noAway, p.s.down >= 4);
+    assert.equal(foulZone(foulRisk(p.call.pass, p.call.contact)), p.call.zone, "the figures shown agree with the call");
     assert.ok(p.s.screen.stalk.includes(p.call.by));
     if (!p.call.caught) assert.ok(!p.call.flag && p.s.result.kind !== "penalty");
     else if (p.call.zone === "clear") assert.ok(p.call.flag);
@@ -279,6 +291,10 @@ function checkWords(s, c, r, g) {
   const blocker = s.byId[c.by].label;
   const want = [use(said[0], ...(ARGS[said[0]] ? ARGS[said[0]](c, r) : [])), use(c.caught ? "caught" : "thrown", who, passWords(c.pass), blocker, contactWords(c.contact)), use(c.noAway || s.down >= 4 ? "coachOnly" : s.setup.scramble ? "coachRun" : "coachAway"), use("rule")];
   assert.deepEqual(notes, want);
+  // The advice fits the throw: it came after he turned upfield, and the same
+  // throw on time would have been safe.
+  assert.ok(rules(s).turned && s.throwInfo.commandT > rules(s).turnAt && !c.safe);
+  assert.ok(!/while he's|once he's past/i.test(notes[2]));
   const at = r.kind === "penalty" ? 0 : 1;
   assert.deepEqual(g.notes.slice(at, at + 4), want);
   assert.equal(g.why, use(c.zone === "clear" ? "whyClear" : "whyGrey"));
@@ -345,7 +361,7 @@ test("no advice to throw it away where that gives the game away", () => {
   const judge = (down, more) => {
     s.down = down;
     s.clockCtx = more ? clockContextOf(newSeries({ los: 50, down, togo: 8, timeouts: 0, ...more })) : null;
-    R.contacts = { [b]: { by: b, on: s.defense[0].id, x: at.x, y: at.y, depth: 4, t: s.t, last: s.t } };
+    R.trail = { [b]: [{ by: b, on: s.defense[0].id, x: at.x, y: at.y, depth: 4, t: s.t, last: s.t }] };
     s.throwInfo = { targetId: R.id, t: s.t };
     s.ball.target = at;
     const c = judgeScreen(s, false, null);
@@ -358,4 +374,42 @@ test("no advice to throw it away where that gives the game away", () => {
   assert.equal(judge(4), W.coachOnly);
   assert.equal(judge(2, { quarter: 4, clock: 3, us: 14, them: 20 }), W.coachOnly, "the last play");
   assert.equal(judge(2, { quarter: 4, clock: 90, us: 20, them: 14 }), W.coachOnly, "protecting a lead");
+});
+
+test("a late throw on the move leads him no farther than one from the pocket", () => {
+  let n = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = screenSnap(screenSetup(i).setup, { calm: true });
+    const t = rules(s).turnAt + [0.15, 0.4, 1.2][i % 3];
+    let y = null;
+    let drilled = false;
+    playScreen(s, () => t, {
+      move: 0.8,
+      each: (x) => {
+        if (x.phase !== "live") return;
+        y = x.byId[rules(x).id].y;
+        drilled = !!x.scramble && x.t - x.scramble.t0 > 0.3;
+      },
+    });
+    if (!s.throwInfo || !drilled) continue;
+    n++;
+    assert.ok(s.throwInfo.aim.y - y <= SCREEN.upLead + 0.3, `led ${s.throwInfo.aim.y - y}`);
+  }
+  assert.ok(n >= 6, `${n} scrambles`);
+});
+
+test("a risky screen that is picked keeps no excuse and names no blocker as open", () => {
+  const picks = RISKY.filter((p) => p.s.result.kind === "int");
+  for (let i = 0; i < 160 && picks.length < 6; i++) {
+    const s = screenSnap(screenSetup(i).setup, { calm: true, extra: { throwSeed: 900 + i } });
+    playScreen(s, after(0.3 + (i % 5) * 0.2), { move: i % 2 ? 0.8 : null });
+    const call = callOf(s);
+    if (s.result.kind === "int" && call && call.zone !== "legal") picks.push({ s, call, g: gradeSnap(s) });
+  }
+  assert.ok(picks.length >= 3, `${picks.length} picks`);
+  for (const { g, call } of picks) {
+    assert.ok(g.play <= screenCap(call).cap);
+    assert.ok(!/was the open man then/.test(g.why), g.why);
+    for (const n of g.notes) assert.ok(!/^(Graded on the decision|Right time to leave|Right read|Rhythm)/.test(n), n);
+  }
 });

@@ -18,7 +18,7 @@ export function ruledScreen(s) {
 }
 
 const yards = (n) => (n === 1 ? "a yard" : `${n} yards`);
-const TITLE = "Throw before he crosses";
+const TITLE = "Throw it on time";
 const FOULS = "Past the line, downfield blocks risk a flag.";
 const GREY = "Just past it is a grey area.";
 
@@ -43,7 +43,7 @@ const clear = (f) => f.why.startsWith(SCREEN_WORDS.whyClear);
 
 // What the rule did to a grade. One predicate each.
 export const RULE_LINES = [
-  ["screen-flag", (f) => ruled(f) && flagged(f), "That throw drew a flag. Get screens out behind the line."],
+  ["screen-flag", (f) => ruled(f) && flagged(f), "That throw drew a flag. Throw screens on time."],
   ["screen-declined", (f) => ruled(f) && !flagged(f) && f.declined, "The flag was declined, but that risky throw still costs you."],
   ["screen-clear", (f) => ruled(f) && !flagged(f) && !f.declined && clear(f), "On a screen, throwing past the line with blockers out costs you."],
   ["screen-grey", (f) => ruled(f) && !flagged(f) && !f.declined && !clear(f), "Risking a flag on a screen costs you, flag or no flag."],

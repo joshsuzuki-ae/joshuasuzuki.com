@@ -341,9 +341,9 @@ test("the banner, toasts and yardage show the penalty", () => {
   assert.equal(bannerDetail(b, s), `Pass interference · -${cost} yds`);
   assert.equal(bannerOf("Delay of game").kind, "delay");
   assert.match(bannerDetail(bannerOf("2-Pt Failed"), s), /pass interference/);
-  assert.deepEqual([toastOf(W.note(10)).text, toastOf(W.note(10)).note], ["10 yards", "Replay the down"]);
+  assert.deepEqual([toastOf(W.note(10)).text, toastOf(W.note(10)).note], ["10 yards", "Catch called back"]);
   assert.equal(toastOf(W.note(1)).text, "1 yard");
-  assert.equal(toastOf(W.note(0)).text, "Replay the down");
+  assert.equal(toastOf(W.note(0)).text, "Catch called back");
   const ev = s.events.find((e) => e.kind === "flag");
   assert.equal(toastOf(ev.text, ev.kind).label, "Flag");
   const yd = yardageState(s, { entry });

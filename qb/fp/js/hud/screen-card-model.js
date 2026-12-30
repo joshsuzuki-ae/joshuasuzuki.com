@@ -172,7 +172,7 @@ export const SCREEN_LINES = {
   why: [
     T("why-caught", (f) => f.caught && f.pass > 0 && f.contact > 0, (f) => `${Who(f)} caught it ${at(f)} while ${By(f)} blocked ${blk(f)}.`),
     T("why-thrown", (f) => !f.caught && f.pass > 0 && f.contact > 0, (f) => `The throw${f.who ? ` to ${f.who}` : ""} was headed ${at(f)} while ${By(f)} blocked ${blk(f)}.`),
-    T("why-bare", (f) => !(f.pass > 0 && f.contact > 0), () => "Thrown past the line with receivers blocking downfield."),
+    T("why-bare", (f) => !(f.pass > 0 && f.contact > 0), () => "Thrown past the line with a receiver blocking downfield."),
   ],
   // What the officials did when the play stood.
   call: [
@@ -190,11 +190,11 @@ export const SCREEN_LINES = {
   ],
   // The coaching.
   coach: [
-    T("coach-screen", () => true, () => "Get the screen out while he's still behind the line."),
+    T("coach-screen", () => true, () => "Throw the screen on time so he catches it behind the line."),
   ],
   late: [
-    T("late-run", (f) => f.away && f.run, () => "Once he's past the line with blockers out, throw it away or run."),
-    T("late-away", (f) => f.away && !f.run, () => "Once he's past the line with blockers out, throw it away."),
+    T("late-run", (f) => f.away && f.run, () => "Once he turns upfield with blockers out, throw it away or run."),
+    T("late-away", (f) => f.away && !f.run, () => "Once he turns upfield with blockers out, throw it away."),
   ],
   // The breakdown's facts. (The headline already gives the usual cost.)
   cost: [
@@ -358,10 +358,10 @@ export function screenHelp(mode = "") {
     id: "screens",
     title: "Screen passes",
     rows: [
-      row("Throw while he's behind the line", "An on-time screen is always caught behind the line. Hold it too long and he drifts upfield."),
+      row("Throw it on time", "An on-time screen is always caught behind the line. Hold it too long and he drifts upfield."),
       row(FOUL_NAME, `A catch past the line while a receiver blocks more than ${spelled(SCREEN.legalContact)} downfield. ${cost}`),
       row("The grey area", `Just past the line, or with a block just past ${spelled(SCREEN.legalContact)}, officials sometimes let it go. From ${spelled(SCREEN.clearPass)} past the line with a block ${spelled(SCREEN.clearContact)} downfield, a catch always draws a flag.`),
-      row("The risk is graded", "A throw that risks a flag costs grade whether or not one is thrown. Once he's past the line with blockers out, throw it away."),
+      row("The risk is graded", "A throw that risks a flag costs grade whether or not one is thrown. Once he turns upfield with blockers out, throw it away."),
     ],
   };
 }

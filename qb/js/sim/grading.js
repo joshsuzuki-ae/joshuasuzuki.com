@@ -43,7 +43,7 @@ function screenGrade(state, call) {
   } else g = gradePlay(state);
   const picked = r.kind === "int";
   // (No praise or other advice beside the foul.)
-  if (!picked) g.notes = g.notes.filter((n) => !/^(Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
+  g.notes = g.notes.filter((n) => !/^(Graded on the decision|Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
   const { cap, why } = screenCap(call);
   const was = g.play;
   if (was !== null) {
@@ -380,7 +380,9 @@ function gradePlay(state) {
     // What the field at the release says of the man he threw to, key or no key.
     checks.picture = tOpen >= top.open && tOpen >= 0.45 ? "right" : tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     if (moving) {
-      if (top.id && top.id !== ti.targetId && state.byId[top.id]) openThen = state.byId[top.id].label;
+      // (On a risky screen the man left open is often a blocker.)
+      const risky = ti.screen && ti.screen.zone !== "legal";
+      if (!risky && top.id && top.id !== ti.targetId && state.byId[top.id]) openThen = state.byId[top.id].label;
     } else if (oracleRead) {
       checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[view.tag(oracleRead)];
       if (view.tag(oracleRead) === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
