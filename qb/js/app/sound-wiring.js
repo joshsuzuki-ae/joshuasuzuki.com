@@ -10,8 +10,9 @@ const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "pena
 //   catchOnYac  the catch sounds on contact and a tackle has its hit
 //   getState    () => the snap's state, to tell a hut that snaps from one held for a motion
 //   getMood     () => ({ twoMinute, hurryUp }) for the voices' intensity
+//   ownsPlay    () => true while the caller sounds the play's field and crowd itself
 // Returns { situationCue(kind) } for Situations actions, which have no events.
-export function wireSound(events, audio, { catchOnYac = false, getState = null, getMood = null } = {}) {
+export function wireSound(events, audio, { catchOnYac = false, getState = null, getMood = null, ownsPlay = null } = {}) {
   const on = (name, fn) => events.on(name, fn);
   let home = true;
   let qbLine = null;
@@ -208,34 +209,36 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
   on(EV.SHIFT, (d) => audio.qb.bark(d.text));
 
   // The field.
+  const fx = (...args) => (ownsPlay && ownsPlay() ? 0 : audio.sfx(...args));
+  const cheerNow = (...args) => (ownsPlay && ownsPlay() ? undefined : audio.react(...args));
   on(EV.SNAP, () => {
     quiet();
     stopRadioAndRelay();
     if (hutHeld) audio.qb.hut({ first: false });
     hutHeld = false;
-    audio.sfx("snap");
-    audio.sfx("lineClash", { gainValue: 0.5, delay: 0.25 });
+    fx("snap");
+    fx("lineClash", { gainValue: 0.5, delay: 0.25 });
   });
   for (const name of [EV.THROW, EV.THROWAWAY]) {
     on(name, () => {
       thrown = true;
-      audio.sfx("throw");
+      fx("throw");
     });
   }
   const contact = () => {
     if (caught) return;
     caught = true;
-    audio.sfx("catch");
+    fx("catch");
   };
   on(EV.CATCH, contact);
   if (catchOnYac) {
     on(EV.INTERCEPTION, contact);
     on(EV.TOUCHDOWN, (d) => (d.kind === "complete" || (thrown && d.kind === undefined)) && contact());
   }
-  on(EV.INCOMPLETE, () => audio.sfx("bounce"));
-  on(EV.TACKLE_MISS, () => audio.sfx("hit"));
-  on(EV.SACK, () => audio.sfx("sack"));
-  on(EV.HITCH, () => audio.sfx("tick"));
+  on(EV.INCOMPLETE, () => fx("bounce"));
+  on(EV.TACKLE_MISS, () => fx("hit"));
+  on(EV.SACK, () => fx("sack"));
+  on(EV.HITCH, () => fx("tick"));
   on(EV.BEAT, (d) => audio.sfx("tick", { accent: d.index === 0 }));
   // The whistle comes just ahead of what happened: it waits a tick for that,
   // then sounds a beat after the contact, short on an ordinary play.
@@ -244,7 +247,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     if (!whistleDue) return;
     whistleDue = false;
     // (First Person's own whistle gate counts on no delay.)
-    audio.sfx(big ? "whistle" : "whistleShort", catchOnYac ? { delay: 0.2 } : undefined);
+    fx(big ? "whistle" : "whistleShort", catchOnYac ? { delay: 0.2 } : undefined);
   };
   on(EV.WHISTLE, () => {
     quiet();
@@ -253,7 +256,7 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
   });
   on(EV.PENALTY, () => {
     blow(true);
-    audio.react("penaltyOffense", { offenseHome: home });
+    cheerNow("penaltyOffense", { offenseHome: home });
   });
 
   // The crowd.
@@ -262,10 +265,10 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     const kind = d.td ? "td" : gain ? (d.yards >= 20 ? "bigPlay" : d.firstDown ? "firstDown" : d.yards > 0 ? "complete" : "incomplete") : REACT[d.kind];
     if (catchOnYac && !d.td && (ran || d.kind === "int" || d.kind === "run")) {
       const s = getState && getState();
-      if (!(s && s.result && s.result.oob)) audio.sfx("hit");
+      if (!(s && s.result && s.result.oob)) fx("hit");
     }
     blow(kind === "td" || kind === "bigPlay" || kind === "int" || kind === "sack" || kind === "penaltyOffense");
-    if (kind) audio.react(kind, { offenseHome: home });
+    if (kind) cheerNow(kind, { offenseHome: home });
   });
 
   const cheer = (kind, ms) => after(() => audio.react(kind, { offenseHome: home }), ms);

@@ -6,6 +6,7 @@ import { LOOK_LIMIT, MOUSE_LOOK, THUMB, clamp, anchorMouseLook, mousePitch, mous
 export const LOOK = Object.freeze({
   edge: 0.9, // across the picture, where a pointer with no room left keeps turning him
   edgeRate: 1.6, // radians a second at the very edge
+  edgeTop: -0.6, // down the picture, above which the top corners' buttons are
   pitchBleed: 1 / 160, // share of a held nod given back per pixel moved
   takeOver: 6, // pixels of movement that take the head from an automatic turn
   dockReach: 150, // pixels around the live buttons where heading for them holds the head

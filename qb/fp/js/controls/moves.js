@@ -83,6 +83,7 @@ export function throwRefusal(kind, s, key = "") {
   if (!s || s.phase !== "live" || s.throwQueue) return "";
   if (kind === "give") {
     if (!s.drop || s.ball.state !== "held" || s.drop.run) return "";
+    if (s.drop.option && s.optionKeep) return "You kept the ball.";
     if (s.drop.rpo || s.drop.option) return s.t >= s.drop.mesh + 0.1 ? "Too late to hand off." : "";
     return "No handoff on this play.";
   }

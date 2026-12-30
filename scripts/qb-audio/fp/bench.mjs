@@ -59,10 +59,15 @@ for (const s of scenarios) {
   const f = path.join(out, s.name);
   fs.writeFileSync(f + ".raw", Buffer.from(res.pcm, "base64"));
   execSync(`ffmpeg -y -v error -f f32le -ar 48000 -ac 2 -i ${f}.raw -c:a pcm_f32le ${f}.wav && rm ${f}.raw`);
-  const L = { ...loud(f + ".wav", ...s.win), step: res.step, clipped: res.clipped, log: res.log };
+  const L = { ...loud(f + ".wav", ...s.win), step: res.step, clipped: res.clipped, log: res.log, memory: res.memory };
   all[s.name] = L;
   rows.push(`| ${s.name} | ${L.I} | ${L.M} | ${L.TP} | ${L.step} | ${L.clipped} |`);
   console.log(rows.at(-1));
+  for (const [n, ss, t] of s.parts || []) {
+    const P = (all[`${s.name}.${n}`] = loud(f + ".wav", ss, t));
+    rows.push(`| ${s.name}.${n} | ${P.I} | ${P.M} | ${P.TP} | | |`);
+    console.log(rows.at(-1));
+  }
 }
 fs.writeFileSync(path.join(out, "bench.md"), rows.join("\n") + "\n");
 fs.writeFileSync(path.join(out, "bench.json"), JSON.stringify(all, null, 1));
