@@ -160,6 +160,22 @@ test("today's numbers for lines and snow edges", () => {
   assert.deepEqual(linesFor({ state: { los: 95, togo: 5 } }).map((l) => l.y), [95], "goal to go");
 });
 
+// The styled pass sets its own colors and weights, so the numbers above do
+// not reach the picture. What it draws keeps their intent.
+test("the lines drawn keep the intent of today's lines", () => {
+  const { LINES } = mods.plan;
+  const [los, gain] = laid({ state: { los: 40, togo: 10 }, lines: true });
+  assert.ok(is("RIBBON", "LINE")(los) && is("RIBBON", "LINE")(gain));
+  assert.deepEqual([los[1], gain[1], los[4]], [40, 50, Math.fround(mods.field.FIELD_WIDTH)]);
+  for (const [r, was] of [[los, LINES.los], [gain, LINES.gain]]) {
+    const c = mods.shapes.tint(was.color), top = (v) => v.indexOf(Math.max(...v));
+    assert.equal(top(r.slice(12, 15)), top(c), "same leading channel");
+    assert.ok(Math.hypot(r[12] - c[0], r[13] - c[1], r[14] - c[2]) < 0.2, "near today's color");
+    assert.ok(Math.abs(r[15] - was.alpha) < 0.15, "near today's strength");
+    assert.ok(r[5] * 2 > LINES.width * 0.7 && r[5] * 2 < LINES.width * 1.6, "near today's width");
+  }
+});
+
 test("rings sit under the drawn player", async () => {
   const { toWorld } = await load("gfx/anim/skeleton.js"), s = snap().state, d = s.defense[6];
   const frame = { x: d.x + 0.3, y: d.y, face: 0.7, k: 1.75 };
@@ -200,7 +216,7 @@ test("styled shapes lie where today's shapes lie", () => {
   const heads = laid(pre).filter((r) => is("RIBBON")(r) && r[20] > 0);
   const ends = drawn(pre).filter((c) => c[0] === "line" && c[2] !== "#101418").map((c) => c[1][c[1].length - 1]);
   assert.equal(heads.length, ends.length, "one arrowhead to a route");
-  heads.forEach((r, i) => assert.ok(Math.hypot(r[0] + r[2] * r[4] - ends[i].x, r[1] + r[3] * r[4] - ends[i].y) < 2.5));
+  heads.forEach((r, i) => assert.ok(Math.hypot(r[0] + r[2] * r[4] - ends[i].x, r[1] + r[3] * r[4] - ends[i].y) <= 1.01));
   until(d, (q) => q.phase === "live" && q.t > 0.8);
   const live = { state: { ...s, pressure: { ...s.pressure, ttc: 1.04 } } };
   const beam = laid(live).find(is("BEAM")), wedge = drawn(live).find((c) => c[0] === "wedge");
