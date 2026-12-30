@@ -169,6 +169,8 @@ test("hands close on the ball and open to block", () => {
   const block = as({ hands: { press: 1 } });
   assert.ok(block[0] > 0.5 && block[1] < 0.3);
   assert.ok(as({ speed: 7 })[1] > 0.5, "a runner's hands close");
+  const S = man.sk.sides[1], curled = (a) => { const q = Array.from(man.pose.q), s = Math.sin(a / 2); q.splice(S.fingers * 4, 4, S.curl[0] * s, S.curl[1] * s, S.curl[2] * s, Math.cos(a / 2)); return M.grip.handShape({ ...man, pose: { ...man.pose, q }, intent: { hands: {}, eyes: true } }, 1); };
+  assert.ok(curled(0.25)[0] > 0.4 && curled(0.8)[1] > 0.7, "in first person only an authored fist closes");
 
   const G = Object.values(src.head.grips);
   assert.ok(G.length >= 1, "finger rigs");

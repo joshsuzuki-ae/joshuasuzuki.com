@@ -21,11 +21,12 @@ export function gripsOf(head, pieces) {
   return G ? { pair: createPair(handRig(G), kinds), free: [[0, 0], [0, 0]], man: null, dt: 0, snap: true, due: false } : null;
 }
 
-// What hand `i` (0 left) does away from the ball: [open, fist].
+// What hand `i` (0 left) does away from the ball: [open, fist]. Seen from
+// his own eyes a hand stays half open unless a fist is authored.
 export function handShape(man, i, out = [0, 0]) {
   const I = man.intent, H = I.hands || {}, S = man.sk.sides[i], q = man.pose.q, o = S.fingers * 4;
   const curl = 2 * Math.asin(clamp((q[o] * S.curl[0] + q[o + 1] * S.curl[1] + q[o + 2] * S.curl[2]) * (q[o + 3] < 0 ? -1 : 1), -1, 1));
-  let open = Math.max(H.open || 0, (H.press || 0) * 0.6, (H.reach || 0) * 0.7, I.stance === "three" ? 0.5 : 0, I.eyes ? 0.5 : 0, smooth(-0.02, -0.3, curl) * 0.9);
+  let open = Math.max(H.open || 0, (H.press || 0) * 0.6, (H.reach || 0) * 0.7, I.stance === "three" ? 0.5 : 0, I.eyes ? 0.5 * smooth(0.7, 0.4, curl) : 0, smooth(-0.02, -0.3, curl) * 0.9);
   if (I.kind === "qbUnder" || I.kind === "clap") open = Math.max(open, 0.8);
   const fist = (1 - open) * Math.max(smooth(0.3, 0.85, curl) * 0.85, smooth(2.5, 6, I.speed || 0) * 0.65) * (I.down ? 0.3 : 1);
   out[0] = open; out[1] = fist;
