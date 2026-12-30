@@ -111,7 +111,7 @@ function follower(session) {
     const c = who && v.get(who), h = c && !c.cut ? c : null;
     const now = h ? read(h, h.prev, h.before) : null, then = h && past.id === h.id ? past.P : null;
     past.id = v.holder && who === v.holder.id && h ? h.id : null; past.P = past.id ? now : null;
-    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay ? null : watching(v) }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
+    return session.update({ ...v, lead: v.ctx ? v.ctx.lead : 0, look: v.replay && !(v.frame && v.frame.pacedFall) ? null : watching(v) }, (id) => { const m = v.get(id); return m ? read(m) : null; }, (id, i) => (h && id === h.id ? (i ? then : now) : null));
   };
 }
 

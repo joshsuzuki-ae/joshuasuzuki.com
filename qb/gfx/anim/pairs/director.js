@@ -660,7 +660,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
   // Whether the men still stand where the whistle found them.
   const atSpot = (P) => menOf(P.state).every((p, i) => Math.abs(p.x - P.spot[i][0]) + Math.abs(p.y - P.spot[i][1]) < 0.05);
   // Records on to `until`, at most `most` ticks in this call.
-  const carry = (c, until, most, read = null) => {
+  const carry = (c, until, most, read = null, look = null) => {
     const P = c.pace, d = c.dir, s = P.state, end = s.t + 2.8;
     const to = Math.min(end, until, d.time + most * DT);
     if (to <= d.time + 1e-6 || !atSpot(P)) return;
@@ -670,7 +670,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       if (Q) { Q = Q.clone(); c.kept.set(id, Q); return Q; }
       return o.prior ? null : c.kept.get(id) || null;
     };
-    d.update(DT, s, poseOf, { t: to, blind: !read });
+    d.update(DT, s, poseOf, { t: to, blind: !read, look });
   };
   // Stands in for finish() on a paced play once a frame showing its fall
   // (`mine`) has come. Other drawn frames wait; anyone reading the fall
@@ -686,7 +686,9 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     if (mine) {
       // A few ticks ahead of what is shown, and a little more each frame.
       const want = Math.max(t + 4 * DT, d.time + 2 * DT), fresh = d.recording.deadAt === null;
-      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, t - d.time > -0.15 ? read : null);
+      const sees = t - d.time > -0.15;
+      // With `look`, blockers in their set let go of it as they do live.
+      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null);
     } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
     else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);
   };
