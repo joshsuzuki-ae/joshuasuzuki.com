@@ -1,10 +1,12 @@
 // The pieces every venue is put together from: seating, walls, suites,
-// decks, tunnels, boards, roofs, lights and scenery.
-import { CENTER_X, MID_Y, dice, mix3 } from "../render/shared.js";
-import { BOWL, PERIMETER, at, normalAt, grow, samples, bays, pieces, runAt, tOf, outside } from "./bowl.js";
+// decks, tunnels, boards, roofs and lights.
+import { CENTER_X, MID_Y, dice } from "../render/shared.js";
+import { BOWL, PERIMETER, at, normalAt, grow, samples, bays, runAt, tOf, outside } from "./bowl.js";
 import { K, shell, cards, tools, inward, outward, along, back, add, sub, norm, lerp, dist, mix, clamp, UP, DOWN } from "./kit.js";
-import { signUV, ribbonRun, aspect, SIGN } from "./signs.js";
+import { signUV, aspect, SIGN } from "./signs.js";
+import { signParts } from "./sign-parts.js";
 import { grey, scale } from "./dye.js";
+import { backdropParts } from "./backdrop.js";
 
 export { grey, scale, tame, blend, dye } from "./dye.js";
 
@@ -47,7 +49,7 @@ export function createSite(pal, seed = 1) {
   const { sweep, strip, wall, rear, deck, under, side, sideBox, block, frame, frameAt } = T;
   const rnd = dice(seed);
   const seats = [], screens = [], lamps = [], flags = [], banks = [];
-  let section = 0, ribbonI = seed % 10, padI = seed;
+  let section = 0;
   const use = (m, o) => (Array.isArray(m[0]) ? B.use(m[0], m[1], o ? { ...m[2], ...o } : m[2]) : B.use(m, K.paint, o));
   const P = {
     conc: [grey(0.32, 0.04), K.concrete], concD: [grey(0.18, 0.03), K.concrete], concL: [grey(0.44, 0.04), K.concrete],
@@ -111,28 +113,7 @@ export function createSite(pal, seed = 1) {
     const w = runAt(t0, t1, d);
     arc(glass, t0, t1, d, z0, z1, [0, 0, w, z1 - z0], [w, z1 - z0, rnd() * 100, kind], 0, [1, 0, 1, 0]);
   };
-  // A ribbon board along the bowl, the only face there.
-  const ribbon = (t0, t1, d, z0, z1, { gain = 0.95, pick, game = true } = {}) => {
-    const h = z1 - z0, full = h * 16;
-    const run = (a, b) => {
-      if (b - a < 0.05) return;
-      // Ribbons read against the direction of t.
-      let e = b;
-      for (const { share, uv } of ribbonRun(runAt(a, b, d) / full, () => (pick ? pick(ribbonI++) : ribbonI++), () => ribbonI++)) {
-        const s = Math.max(a, e - share * (b - a));
-        arc(signs, s, e, d, z0, z1, uv, ex(M.ribbon, gain, rnd()), s * 2);
-        e = s;
-      }
-    };
-    for (const p of pieces(t0, t1)) {
-      // The middle of each straight run shows the score.
-      if (game && !p.curved && p.len > full * 1.5) {
-        const m = (p.a + p.b) / 2;
-        arc(live, m - full / 2, m + full / 2, d, z0, z1, [0, 0, 1, 1], liveEx("ribbon"));
-        run(p.a, m - full / 2); run(m + full / 2, p.b);
-      } else run(p.a, p.b);
-    }
-  };
+  const { ribbon, padding } = signParts({ arc, ex, signs, live, rnd, seed, M, liveEx });
   const rail = (a, b, h = 1.1, style = 0, off = 0, tone = P.railTone ?? (style === 1 ? 1 : 0.3)) => {
     const l = dist(a, b);
     rails.quad(a, b, [b[0], b[1], b[2] + h], [a[0], a[1], a[2] + h], [off, 0, off + l, h], [style, h, tone, 1]);
@@ -313,12 +294,7 @@ export function createSite(pal, seed = 1) {
       use(P.floor); strip(a, b, 0.45, Tr.z0, Tr.d0, Tr.z0);
       if (a > t0 || t0 !== 0 || t1 !== PERIMETER) { use(cap); sideBox(a, -1, 0, 0.45, 0, top); sideBox(b, 1, 0, 0.45, 0, top); }
       arcRail(a, b, 0.25, top, 1.1, railStyle);
-      for (const s of bays(a, b, 0, padH * aspect("pad"))) {
-        const k = s.w / (padH * aspect("pad")), end = s.leg === 2 || s.leg === 6;
-        let i = order[padI++ % order.length];
-        if (end && s.n > 1) i = s.k === 0 ? 1 : s.k === 1 ? 4 : 2;
-        arc(signs, s.a, s.b, 0, 0, padH, k < 0.7 ? signUV("pad", 0, 0, k) : signUV("pad", i), ex(M.print, led ? 0.25 : 0.04));
-      }
+      padding(a, b, padH, order, led);
     }
   }
 
@@ -588,44 +564,6 @@ export function createSite(pal, seed = 1) {
       F.box(x - 0.8, x + 0.8, yy - 0.5, yy + 0.5, zz - 0.5, zz, { rear: true });
     }
   }
-  // A blob of foliage.
-  function blob(G, c, r, sq = 0.8, n = 7) {
-    const rings = [];
-    for (let j = 0; j <= 4; j++) {
-      const v = -Math.PI / 2 + (j / 4) * Math.PI, ring = [];
-      for (let i = 0; i <= n; i++) {
-        const a = ((i % n) / n) * Math.PI * 2, q = j === 0 || j === 4 ? 0 : r * (0.85 + 0.3 * Math.sin(i * 12.9 + j * 7.1 + c[0]));
-        ring.push([c[0] + Math.cos(a) * Math.cos(v) * q, c[1] + Math.sin(a) * Math.cos(v) * q, c[2] + Math.sin(v) * r * sq]);
-      }
-      rings.push(ring);
-    }
-    G.sheet(rings, (j, i, p) => (j === 0 ? sub(rings[1][i], c) : sub(p, c)), { ao: (j) => 0.5 + j * 0.13 });
-  }
-  function tree(p, h = 8, { kind = "round", G = B, c = [0.06, 0.11, 0.035] } = {}) {
-    G.use([0.12, 0.09, 0.07], K.wood);
-    if (kind === "palm") {
-      const lean = [Math.sin(p[0]) * 0.8, Math.cos(p[1]) * 0.8, 0], top = add(add(p, lean), UP, h);
-      G.tube([p, add(add(p, lean, 0.3), UP, h / 2), top], (u) => 0.3 - 0.12 * u, 5);
-      G.use(c, K.leaf);
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * 6.283 + p[0], d = [Math.cos(a), Math.sin(a), 0], s = [-d[1], d[0], 0], L = h * 0.38;
-        const m = add(add(top, d, L * 0.5), UP, 0.6), e = add(add(top, d, L), UP, -1.4);
-        for (const hint of [UP, DOWN]) {
-          G.face(top, add(m, s, 0.6), e, add(m, s, -0.6), hint);
-        }
-      }
-      return;
-    }
-    G.bar(p, add(p, UP, h * 0.5), h * 0.035, 5);
-    G.use(c, K.leaf);
-    if (kind === "pine") {
-      for (let k = 0; k < 3; k++) G.bar(add(p, UP, h * (0.2 + k * 0.22)), add(p, UP, h * (0.62 + k * 0.19)), h * (0.26 - k * 0.06), 7, 0.01);
-      return;
-    }
-    blob(G, add(p, UP, h * 0.68), h * 0.3);
-    blob(G, add(p, [h * 0.15, h * 0.08, h * 0.55]), h * 0.22);
-  }
-
   // ---- Roofs -------------------------------------------------------------------------
   // A canopy along the bowl. edge(t) and backD give depths; zf(t, u) the
   // height at u = 0 (back) .. 1 (edge).
@@ -693,56 +631,5 @@ export function createSite(pal, seed = 1) {
     return { Pt, bays: bs, zAt: (t, d) => zf(t, clamp((backD - d) / (backD - edge(t)))) };
   }
 
-  // ---- Scenery -----------------------------------------------------------------------
-  // Ground beyond the stadium, and what stands on it. Drawn apart, casts no shadow.
-  function ground(c = [0.07, 0.08, 0.06], { water } = {}) {
-    const R0 = 60, n = 32;
-    for (let i = 0; i < n; i++) {
-      const a0 = (i / n) * PERIMETER, a1 = ((i + 1) / n) * PERIMETER;
-      const p = (t, d) => at(t, d, -0.5);
-      const mid = at((a0 + a1) / 2, 200);
-      const wet = water && water(mid);
-      far.use(c, K.hill); far.face(p(a0, 20), p(a1, 20), p(a1, R0 + 60), p(a0, R0 + 60), UP);
-      if (wet) far.use([0.03, 0.05, 0.07], K.water); else far.use(c, K.hill);
-      far.face(p(a0, R0 + 60), p(a1, R0 + 60), p(a1, 700), p(a0, 700), UP);
-    }
-  }
-  // A cluster of towers around bearing `a` (radians) at distance r.
-  function skyline(a, r, { n = 26, spread = 0.5, h = 90, c = [0.3, 0.32, 0.35] } = {}) {
-    for (let i = 0; i < n; i++) {
-      const q = (rnd() - 0.5) * 2, ang = a + q * spread, rr = r + rnd() * 160;
-      const x = CENTER_X + Math.cos(ang) * rr, y = MID_Y + Math.sin(ang) * rr;
-      const H = h * (0.3 + 0.7 * rnd()) * (1 - 0.6 * Math.abs(q)), w = 10 + rnd() * 12, dd = 10 + rnd() * 10;
-      const F = TF.frame([x, y, 0], ang + (rnd() - 0.5) * 0.8);
-      const col = mix3(scale(c, 0.6 + rnd() * 0.7), rnd() < 0.3 ? [0.35, 0.28, 0.22] : [0.2, 0.26, 0.33], 0.4);
-      far.use(col, K.tower); F.box(-w, w, -dd, dd, -1, H, { bot: false, top: false });
-      far.use(scale(col, 0.7), K.paint); F.top(-w, w, -dd, dd, H);
-      const k = rnd();
-      if (k < 0.35) { far.use(col, K.tower); F.box(-w * 0.6, w * 0.6, -dd * 0.6, dd * 0.6, H, H * 1.18, { bot: false }); }
-      else if (k < 0.5) { far.use(scale(col, 0.8), K.steel); far.bar([x, y, H], [x, y, H * 1.3], w * 0.5, 4, 0.5); }
-    }
-  }
-  // Ridges around the horizon between bearings a0 and a1.
-  function hills(a0, a1, r, h, { c = [0.16, 0.15, 0.1], peaks = 0, n = 48, snow = false } = {}) {
-    const ph = rnd() * 10, G = [[], [], []];
-    for (let i = 0; i <= n; i++) {
-      const u = i / n, a = mix(a0, a1, u), env = Math.sin(u * Math.PI) ** 0.5;
-      let z = 0.55 + 0.25 * Math.sin(u * 9 + ph) + 0.15 * Math.sin(u * 23 + ph * 2) + 0.08 * Math.sin(u * 51 + ph);
-      if (peaks) z = z * 0.6 + 0.6 * Math.abs(Math.sin(u * peaks * Math.PI + ph)) ** 2 + 0.1 * (rnd() - 0.5);
-      z *= h * env;
-      const p = (rr, zz) => [CENTER_X + Math.cos(a) * rr, MID_Y + Math.sin(a) * rr, zz];
-      G[0].push(p(r - 120, -2)); G[1].push(p(r - 40, z * 0.55)); G[2].push(p(r + (rnd() - 0.5) * 30, z));
-    }
-    const hint = (j, i, p) => [CENTER_X - p[0], MID_Y - p[1], 200];
-    far.use(c, K.hill); far.sheet([G[0], G[1]], hint, { flat: !!peaks });
-    far.use(snow ? [0.6, 0.62, 0.66] : scale(c, 1.1), K.hill); far.sheet([G[1], G[2]], hint, { flat: !!peaks });
-  }
-  function treeline(a0, a1, r, n = 40, o = {}) {
-    for (let i = 0; i < n; i++) {
-      const a = mix(a0, a1, (i + rnd()) / n), rr = r + rnd() * 60;
-      tree([CENTER_X + Math.cos(a) * rr, MID_Y + Math.sin(a) * rr, -1], 14 + rnd() * 12, { G: far, ...o });
-    }
-  }
-
-  return Object.assign(S, { arc, ex, sign, board, pane, solid, lampFace, row, rowW, housing, arcGlass, ribbon, rail, arcRail, band, stand, standArc, standIn, portal, seating, fieldWall, tunnel, suites, upperDeck, cheekWall, screenFrame, mainScreen, wing, auxBoard, adBoard, lampBank, facing, mainBank, lightTower, flag, banner, speakers, blob, tree, canopy, ground, skyline, hills, treeline });
+  return Object.assign(S, { arc, ex, sign, board, pane, solid, lampFace, row, rowW, housing, arcGlass, ribbon, rail, arcRail, band, stand, standArc, standIn, portal, seating, fieldWall, tunnel, suites, upperDeck, cheekWall, screenFrame, mainScreen, wing, auxBoard, adBoard, lampBank, facing, mainBank, lightTower, flag, banner, speakers, canopy }, backdropParts(S));
 }

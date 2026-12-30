@@ -5,7 +5,8 @@
 import { PERIMETER, at, normalAt, EAST, NORTH, WEST, SOUTH, bays, grow } from "./bowl.js";
 import { K, mix, smooth, clamp, UP, DOWN } from "./kit.js";
 import { tier, grey, dye, bankAt, M } from "./parts.js";
-import { sideSpan, endSpan, lowerBowl, walk, deckOver, scenery, MEMBRANE, boardWing, boxTruss } from "./common.js";
+import { sideSpan, endSpan, lowerBowl, walk, deckOver, MEMBRANE, boardWing, boxTruss } from "./common.js";
+import { backdrop } from "./backdrop.js";
 import { spline, ribbonBand, rib, girderAlong, flowRim, liveFascia, prow, colonnade, arcSign, array } from "./forms.js";
 
 export const sceneryKind = "hills";
@@ -132,7 +133,7 @@ export function* build(S, v) {
     board(S, end, zc, { fins, slats });
     yield;
   }
-  scenery(S, v.scenery, Math.PI / 2 - 0.3, { water: v.water });
+  backdrop(S, v);
   return { top: Math.round(top), depth: 68 };
 }
 
