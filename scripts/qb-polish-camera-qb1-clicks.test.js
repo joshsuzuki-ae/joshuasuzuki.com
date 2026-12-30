@@ -33,8 +33,8 @@ const man = (id, x, y, more = {}) => ({ id, x, y, side: "O", facing: Math.PI / 2
 const ours = (p) => p.side === "O";
 
 // The real playerAt() over a broadcast camera. look: "new", "std" or "2d".
-function rig(W, H, offense, { look = "new", defense = [], chips = [], mode = "broadcast", back = 30 } = {}) {
-  const cam = Object.assign(createCamera(), { x: 26, y: 50 - back, z: back * 0.36, lx: 26, ly: 55, lz: 0, fov: 34, mode });
+function rig(W, H, offense, { look = "new", defense = [], chips = [], mode = "broadcast", back = 30, pose = null } = {}) {
+  const cam = Object.assign(createCamera(), { x: 26, y: 50 - back, z: back * 0.36, lx: 26, ly: 55, lz: 0, fov: 34, mode, ...pose });
   updateBasis(cam, W, H);
   const app = { cam, W, H, chips, state: { offense, defense } };
   const host = look === "2d" ? null : {};
@@ -49,7 +49,7 @@ function rig(W, H, offense, { look = "new", defense = [], chips = [], mode = "br
   return { app, scale, at, pick, was: (x, y) => before(app, x, y, ours) };
 }
 
-const SIZES = [[1280, 650], [1440, 900], [1920, 1080], [2560, 1440], [3840, 2160], [1100, 1000], [800, 600], [390, 844]];
+const SIZES = [[1280, 650], [1440, 900], [1920, 1080], [2560, 1440], [3840, 2160], [1100, 1000], [840, 600], [600, 900], [390, 844]];
 
 test("every height of a receiver's body picks him at every window size, on every renderer", () => {
   for (const look of ["new", "std", "2d"]) for (const [W, H] of SIZES) for (const facing of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
@@ -78,6 +78,29 @@ test("enlarged figures are measured at the size they are drawn", () => {
   const q = g.at(r.x, r.y, 2.0 * 1.3);
   assert.equal(g.pick(q.x, q.y), r);
   assert.equal(bodyAt(q.x, q.y, [r], ours, g.at, 1), null);
+});
+
+// The game's own cameras and receivers on the first snap of 2027-01-12 (reid).
+const ENLARGED = [
+  { W: 600, H: 762, scale: 1.75, pose: { x: 26.7, y: 16.8, z: 44.2, lx: 26.7, ly: 78.7, fov: 40 }, men: [[12, 63.3, 1.57], [18.9, 62.6, 1.57], [33.6, 63.3, 1.57], [41.3, 62.6, 1.57], [31.2, 59, 1.57]] },
+  { W: 600, H: 752, scale: 1.75, pose: { x: 26.3, y: 22, z: 36.5, lx: 26.3, ly: 73.1, fov: 40 }, men: [[25.1, 68.2, 0.18], [33.6, 73, 1.57], [41.3, 74.3, 1.57], [30.9, 62, 1.43]] },
+  { W: 840, H: 600, scale: 1.3, pose: { x: 26.5, y: 30.8, z: 12.1, lx: 26.5, ly: 66.1, fov: 34 }, men: [[25.1, 68.2, 0.18], [33.6, 73, 1.57], [41.3, 74.3, 1.57], [30.9, 62, 1.43]] },
+];
+
+test("just below the top of an enlarged receiver's helmet picks him, before and after the snap", () => {
+  for (const look of ["new", "std"]) for (const { W, H, scale, pose, men } of ENLARGED) {
+    const team = men.map(([x, y, facing], i) => man(`m${i}`, x, y, { facing }));
+    const g = rig(W, H, team, { look, pose });
+    assert.equal(g.scale, scale);
+    let missed = 0;
+    for (const r of team) for (const lean of [0, 0.45]) {
+      const foot = g.at(r.x, r.y), head = g.at(r.x + Math.cos(r.facing) * lean * scale, r.y + Math.sin(r.facing) * lean * scale, 1.9 * scale);
+      const x = head.x, y = head.y + 0.08 * Math.hypot(head.x - foot.x, head.y - foot.y);
+      if (!g.was(x, y)) missed++;
+      assert.equal(g.pick(x, y), r, `${look} ${W}x${H} ${r.id}`);
+    }
+    if (scale === 1.75) assert.ok(missed >= team.length, `${missed} missed before`);
+  }
 });
 
 test("clicks that picked someone before pick the same man, and badges keep priority", () => {
@@ -159,6 +182,11 @@ test("the scale follows the renderer on screen without asking the standard one e
   assert.equal(ask(), 1.3);
   st = { name: "gameday", stats: { figures: 1 } };
   assert.equal(ask(), 1);
+  // Asked while the new renderer still loads, it is asked again later.
+  host = {}; st = { name: "gameday", stats: { renderer: "new", loading: true } };
+  ask();
+  st = { name: "gameday", stats: { renderer: "new", figures: 1.75 } };
+  assert.equal(ask(), 1.75);
   host = null; st = { name: "classic", stats: null };
   assert.equal(ask(), 1.25);
 });

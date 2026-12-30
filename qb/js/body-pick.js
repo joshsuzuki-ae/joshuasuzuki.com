@@ -20,9 +20,11 @@ export function standardScale(mode, w, h) {
 const reported = (st) => (st.stats && st.stats.figures > 0 ? st.stats.figures : 0);
 
 // The scale the picture on screen draws players at. `look` is lookState()
-// and `flat` the 2D renderer's scale. The new renderer reports its own.
-// The standard one asks WebGL for the GPU's name each time it is asked, so
-// it is asked once for each picture gameday/host.js puts beside the canvas.
+// and `flat` the 2D renderer's scale. The new renderer reports its own,
+// which holds through a resize until the next play. The standard one asks
+// WebGL for the GPU's name each time it is asked, so it is asked once for
+// each picture gameday/host.js puts beside the canvas. While the new one
+// loads it names itself (gameday/gfx-switch.js) but reports no scale yet.
 let asked = { host: null, next: false };
 export function drawnScale(canvas, cam, w, h, flat, look) {
   const host = canvas.parentNode ? canvas.parentNode.querySelector(".gameday-view") : null;
@@ -30,7 +32,7 @@ export function drawnScale(canvas, cam, w, h, flat, look) {
   if (!host || asked.host !== host) {
     st = look();
     if (st.name !== "gameday") return flat;
-    asked = { host, next: reported(st) > 0 };
+    asked = { host, next: reported(st) > 0 || (!!st.stats && st.stats.renderer === "new") };
   }
   if (!asked.next) return standardScale(cam.mode, w, h);
   return reported(st || look()) || 1;
