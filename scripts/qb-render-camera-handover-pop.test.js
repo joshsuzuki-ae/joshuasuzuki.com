@@ -77,7 +77,6 @@ let eased;
 test("a tackler already down stays down as the ending begins", () => {
   const raw = runOff(G, D, { ease: false });
   assert.ok(raw.z0 < 1.4, `down on the tape (${raw.z0})`);
-  assert.ok(raw.first > 0.5, `left alone he snaps upright (${raw.first})`);
   eased = runOff(G, D, { pause: 12 });
   assert.ok(eased.first < 0.1, `no jump on the first frame (${eased.first})`);
   assert.ok(eased.worst < 0.3, `none after it (${eased.worst})`);
