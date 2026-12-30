@@ -752,9 +752,23 @@ export function createBodies(opts) {
         const L = J.legs[s];
         o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, calfScale, bk, thigh);
       }
+      // The arms of the quarterback the camera sits in (helmet-hold.js).
+      let hold = null;
+      let arms = J.arms;
+      if (it.hold && it.headless && !hideBody) {
+        const er = 0.15 * k * (0.97 + b.w * 0.03);
+        const ef = norm(J.headFwd);
+        hold = it.hold.fit({ eye: [J.head[0] + ef[0] * er * 0.55, J.head[1] + ef[1] * er * 0.55, J.head[2] + ef[2] * er * 0.55 + er * 0.1], upper: DIM.upperArm * k, fore: DIM.foreArm * k, wrist: 0.1 * k, skin: 0.014 * k, fit: 1.25 });
+        if (hold) {
+          hold.ball.own = ballInHands(J, spec);
+          const to = (a, c) => [a[0] + (c[0] - a[0]) * hold.w, a[1] + (c[1] - a[1]) * hold.w, a[2] + (c[2] - a[2]) * hold.w];
+          arms = J.arms.map((A, s) => ({ sh: to(A.sh, hold.arms[s].sh), elbow: to(A.elbow, hold.arms[s].elbow), hand: to(A.hand, hold.arms[s].wrist) }));
+        }
+      }
+      const ak = hold ? bk * (1 + (hold.scale - 1) * hold.w) : bk;
       for (let s = 0; s < 2; s++) {
-        const A = J.arms[s];
-        o = limb(o, A.sh, A.elbow, A.hand, ARM, SEG_ARM, J.spine, b.limb, bk);
+        const A = arms[s];
+        o = limb(o, A.sh, A.elbow, A.hand, ARM, SEG_ARM, J.spine, b.limb, ak);
       }
       // Torso: rings up the spine, turning from the hips to the shoulders.
       const T = J.spine;
@@ -819,7 +833,7 @@ export function createBodies(opts) {
       // The player the camera sits in has no helmet or face to look through;
       // a stand-in still throws his head's shadow.
       const hs = it.headless ? 0 : hr;
-      if (it.headless && headShadow) {
+      if (it.headless && headShadow && !it.standIn) {
         headShadow.visible = true;
         headShadow.position.set(J.head[0], J.head[1], J.head[2]);
         headShadow.scale.setScalar(hr);
@@ -863,7 +877,7 @@ export function createBodies(opts) {
               { hip: J.legs[0].hip, knee: J.legs[0].knee, ankle: J.legs[0].ankle },
               { hip: J.legs[1].hip, knee: J.legs[1].knee, ankle: J.legs[1].ankle },
             ],
-            leftArm: { elbow: J.arms[0].elbow, wrist: J.arms[0].hand },
+            leftArm: { elbow: arms[0].elbow, wrist: arms[0].hand },
             headless: !!it.headless,
             bare,
           });
@@ -878,13 +892,22 @@ export function createBodies(opts) {
         basis(M, r, u, f, k * b.limb, k, k, (L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, cz);
         shoe.setMatrixAt(si, M);
         shoe.setColorAt(si++, tmpC.set(dr.cleat));
-        const A = J.arms[s];
-        const hf = norm([A.hand[0] - A.elbow[0], A.hand[1] - A.elbow[1], A.hand[2] - A.elbow[2]]);
+        const A = arms[s];
+        let hf = norm([A.hand[0] - A.elbow[0], A.hand[1] - A.elbow[1], A.hand[2] - A.elbow[2]]);
         let hrr = cross(hf, [0, 0, 1]);
         if (Math.hypot(hrr[0], hrr[1], hrr[2]) < 0.1) hrr = cross(hf, [1, 0, 0]);
         hrr = norm(hrr);
+        let hk = k;
+        if (hold) {
+          const G = hold.arms[s], w = hold.w, sg = s === 0 ? 1 : -1;
+          hf = norm([hf[0] + (G.along[0] - hf[0]) * w, hf[1] + (G.along[1] - hf[1]) * w, hf[2] + (G.along[2] - hf[2]) * w]);
+          const want = [G.face[0] * sg, G.face[1] * sg, G.face[2] * sg];
+          const m = [hrr[0] + (want[0] - hrr[0]) * w, hrr[1] + (want[1] - hrr[1]) * w, hrr[2] + (want[2] - hrr[2]) * w];
+          hrr = norm(cross(hf, cross(m, hf)));
+          hk = ak;
+        }
         const hu = cross(hrr, hf);
-        basis(M, hrr, hu, hf, k, k, k, A.hand[0] - hf[0] * 0.012 * k, A.hand[1] - hf[1] * 0.012 * k, A.hand[2] - hf[2] * 0.012 * k);
+        basis(M, hrr, hu, hf, hk, hk, hk, A.hand[0] - hf[0] * 0.012 * hk, A.hand[1] - hf[1] * 0.012 * hk, A.hand[2] - hf[2] * 0.012 * hk);
         hands[s].setMatrixAt(n, M);
         const glv = s === 0 ? dr.gloveL : dr.gloveR;
         hands[s].setColorAt(n, tmpC.set(glv || dr.skin));
@@ -894,8 +917,8 @@ export function createBodies(opts) {
         eye: [J.head[0] + fw[0] * hr * 0.55, J.head[1] + fw[1] * hr * 0.55, J.head[2] + fw[2] * hr * 0.55 + hr * 0.1],
         look: fw,
         chest: J.chest,
-        hands: [J.arms[0].hand, J.arms[1].hand],
-        ball: ballInHands(J, spec),
+        hands: [arms[0].hand, arms[1].hand],
+        ball: hold ? hold.ball.at : ballInHands(J, spec),
         kind: spec.kind,
       });
     });
