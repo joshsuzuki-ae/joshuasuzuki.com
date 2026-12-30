@@ -14,8 +14,8 @@ const load = (file) => import(pathToFileURL(path.join(dir, file)).href);
 let mods;
 async function all() {
   if (mods) return mods;
-  const [shared, lighting, rig, cross, bodies] = await Promise.all(["shared", "lighting", "lighting-rig", "lighting-cross", "lighting-cross-bodies"].map((f) => load(`${f}.js`)));
-  return (mods = { ...shared, lighting, rig, cross, bodies });
+  const [shared, lighting, rig, cross] = await Promise.all(["shared", "lighting", "lighting-rig", "lighting-cross"].map((f) => load(`${f}.js`)));
+  return (mods = { ...shared, lighting, rig, cross });
 }
 
 function fakeRenderer() {
@@ -150,4 +150,28 @@ test("many banks and placed banks stay within one draw", async () => {
   light.frame({}, null, { out: { list: Array.from({ length: 22 }, (_, i) => ({ x: 10 + i * 1.5, y: 40 + (i % 5) })) } });
   assert.equal(r.draws.length, n + 1);
   for (const s of strokes(r)) assert.ok(s.ch >= 0 && s.ch < 4 && [...s.a, ...s.b, ...s.w].every(Number.isFinite));
+});
+
+test("turf that lights itself gets a little more depth over its finished color", async () => {
+  const m = await all();
+  const frag = (mat) => {
+    const lib = m.THREE.ShaderLib.standard, sh = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} };
+    mat.onBeforeCompile(sh, null);
+    return sh.fragmentShader;
+  };
+  const OVER = /outgoingLight \*= 1\.0 - ([\d.]+) \* gxCrossSeen;/;
+  const depth = (look) => {
+    const { light } = build(m, look);
+    const src = frag(light.std({}, { tag: "g-flat", role: "field", ownFloods: true, body: "tMore = tFloods(gp, N);" }));
+    // After the chunk turf replaces.
+    assert.ok(src.search(OVER) > src.indexOf("vec3 totalDiffuse"));
+    assert.doesNotMatch(frag(light.std({}, { tag: "xs-shade", role: "field", ownFloods: true })), OVER);
+    assert.doesNotMatch(frag(light.std({}, { tag: "t", role: "prop" })), OVER);
+    return +src.match(OVER)[1];
+  };
+  const dry = depth(night());
+  assert.ok(dry > 0.05 && dry < 0.25, `dry ${dry}`);
+  assert.ok(depth({ ...night(), weather: { wet: 1 } }) > dry);
+  assert.ok(depth({ ...night(), weather: { snow: 1 } }) > dry);
+  assert.ok(depth(night(undefined, { shadows: 0.5 })) < dry);
 });

@@ -13,13 +13,13 @@ const BONES = ["pelvis", "spine_03", "neck_01", "head",
   "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r"];
 const OPTIONAL = new Set([TOE, TOE + 4]);
 // Skeleton units to the units the limb radii are given in.
-const FIT = 1.08;
+const FIT = 1.1;
 
 export function createBodies(most = 48) {
   const pts = new Float32Array(most * SLOTS * 3), size = new Float32Array(most);
   const out = { pts, size, count: 0, stride: SLOTS * 3 };
   const known = new WeakMap();
-  let squad = null, wait = 0;
+  let squad = null;
 
   const put = (o, i, x, y, z) => { const j = o + i * 3; pts[j] = x; pts[j + 1] = y; pts[j + 2] = z; };
   const putV = (o, i, v) => put(o, i, v[0], v[1], v[2]);
@@ -27,8 +27,6 @@ export function createBodies(most = 48) {
   function find(scene) {
     if (squad && squad.parent && squad.parent.parent) return squad;
     squad = null;
-    if (wait-- > 0) return null;
-    wait = 30;
     for (const a of scene.children) for (const b of a.children) if (b.name === "players") return (squad = b);
     return null;
   }
@@ -39,12 +37,7 @@ export function createBodies(most = 48) {
     const by = {};
     root.traverse((o) => { if (o.isBone) by[o.name === "Head" ? "head" : o.name] = o; });
     const bones = BONES.map((n) => by[n] || null);
-    rig = bones.every((b, i) => b || OPTIONAL.has(i)) ? { bones, fingers: [by.fingers_l, by.fingers_r], girth: 1 } : null;
-    if (rig) {
-      // Broader builds throw broader shadows.
-      const span = Math.abs(bones[SHOULDER].position.x) + Math.abs(bones[SHOULDER].parent && bones[SHOULDER].parent.isBone ? bones[SHOULDER].parent.position.x : 0);
-      if (span > 0.1) rig.girth = Math.min(1.2, Math.max(0.88, 0.5 + 0.5 * (span / 0.22)));
-    }
+    rig = bones.every((b, i) => b || OPTIONAL.has(i)) ? { bones, fingers: [by.fingers_l, by.fingers_r] } : null;
     known.set(root, rig);
     return rig;
   }
@@ -65,7 +58,7 @@ export function createBodies(most = 48) {
       const f = rig.fingers[s];
       if (f) { const m = f.matrixWorld.elements; put(o, HAND + s * 3, m[12], m[13], m[14]); }
     }
-    size[out.count++] = k * rig.girth;
+    size[out.count++] = k;
   }
 
   function fromJoints(J, scale) {

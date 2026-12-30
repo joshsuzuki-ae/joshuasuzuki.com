@@ -11,16 +11,17 @@ const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t
 
 // How the shadows look. Lengths are in yards for a player of size 1.
 export const CROSS = {
-  depth: 1.8,    // darkness of one bank's shadow against the key light's own
+  depth: 1.6,    // darkness of one bank's shadow against the key light's own
   even: 0.6,     // how far weaker banks are brought up to the strongest
-  least: 0.45, most: 0.88, // bounds on one bank's share in gxCross
+  least: 0.45, most: 0.85, // bounds on one bank's share in gxCross
   beside: 0.5,   // what is left of a bank that hangs beside the key light
-  wet: 1.1, snow: 0.85, // depth on wet grass and on snow
+  over: 0.15,    // more depth laid over the turf's finished color
+  wet: 0.1, snow: 0.12, // and what wet grass and snow add to that
   base: 0.02,    // half width of the penumbra at the ground
-  spread: 0.055, // and what each yard from the blocker adds
-  fade: 0.1,     // strength lost per yard from the blocker
+  spread: 0.05,  // and what each yard from the blocker adds
+  fade: 0.07,    // strength lost per yard from the blocker
   girth: 1.25,   // limbs a little fuller than life, so they read from afar
-  reach: 1.15,   // shadows thrown a little long, so the fan opens up
+  reach: 1.2,    // shadows thrown a little long, so the fan opens up
   hold: 0.55,    // share of a limb's radius the penumbra never eats into
 };
 
@@ -34,17 +35,20 @@ export const crossUniforms = (rig) => ({ uGxRCross: { value: null }, uGxRBox: { 
 // gxCross(p): how much of the extra banks' light is blocked at a point on
 // the ground, 0 in the open. Each channel of the map holds one bank's
 // share; where shadows cross, the darkest counts in full and the others
-// in part.
+// in part. The map's border is kept clear, so outside it reads 0.
 // `cross` names the sampler that holds the map.
 export const crossGlsl = (rig, cross) => `${cross === "uGxRCross" ? "uniform sampler2D uGxRCross;" : ""}
-uniform vec4 uGxRBox;${rig.bridge ? "\nuniform vec4 uGxRShare;" : ""}
+uniform vec4 uGxRBox;
+${rig.bridge ? `uniform vec4 uGxRShare;
 float gxCross(vec2 p) {
-  vec2 uv = (p - uGxRBox.xy) * uGxRBox.zw;
-${rig.bridge ? `  vec2 e = min(uv, 1.0 - uv);
-  return dot(textureLod(${cross}, uv, 0.0), uGxRShare) * smoothstep(0.0, 0.03, min(e.x, e.y));` : `  vec4 c = textureLod(${cross}, uv, 0.0);
+  vec2 uv = (p - uGxRBox.xy) * uGxRBox.zw, e = min(uv, 1.0 - uv);
+  return dot(textureLod(${cross}, uv, 0.0), uGxRShare) * smoothstep(0.0, 0.03, min(e.x, e.y));
+}` : `float gxCrossSeen = 0.0; // the last answer, for crossExt's post
+float gxCross(vec2 p) {
+  vec4 c = textureLod(${cross}, (p - uGxRBox.xy) * uGxRBox.zw, 0.0);
   float m = max(max(c.x, c.y), max(c.z, c.w));
-  return min(m * ${glf(1 - PILE)} + dot(c, vec4(${glf(PILE)})), ${glf(MOST)});`}
-}`;
+  return gxCrossSeen = min(m * ${glf(1 - PILE)} + dot(c, vec4(${glf(PILE)})), ${glf(MOST)});
+}`}`;
 // The share of the banks' light left at `w`, inside gxFloods().
 export const crossKeep = (rig) => "(1.0 - gxCross(w.xy) * (1.0 - smoothstep(0.1, 0.8, w.z)))";
 
@@ -60,7 +64,7 @@ export function crossWeights(rig, key = null, C = CROSS) {
     if (key && key.light > 1e-4) {
       const all = key.light + total + key.ambient;
       // As dark on the ground as the key light's shadow, times `depth`.
-      const dark = ((key.light * key.shadow) / all) * C.depth * (key.gain || 1) * (own / mean);
+      const dark = ((key.light * key.shadow) / all) * C.depth * (own / mean);
       w = clamp((dark * all) / total, C.least, C.most);
       const h = Math.hypot(b.dir[0], b.dir[1]) * Math.hypot(key.dir[0], key.dir[1]);
       if (h > 1e-4) w *= C.beside + (1 - C.beside) * smooth(0.97, 0.8, (b.dir[0] * key.dir[0] + b.dir[1] * key.dir[1]) / h);
@@ -69,23 +73,46 @@ export function crossWeights(rig, key = null, C = CROSS) {
   });
 }
 
+// What a shadow takes of the turf's finished color on top of gxCross.
+// gxCross reaches only the extra banks' light, which leaves the rest,
+// and the sheen of wet grass, untouched. Scaled by how much light lies
+// outside the extra banks (about 0.46 in the clear night look).
+export function crossOver(rig, key, C = CROSS) {
+  const total = rig.banks.reduce((s, b) => s + luma(b.color) * Math.max(b.dir[2], 0.05), 0);
+  const rest = key.light + key.ambient, outside = rest / Math.max(rest + total, 1e-4);
+  const k = C.over + C.wet * clamp(key.wet || 0, 0, 1) + C.snow * clamp(key.snow || 0, 0, 1);
+  return Math.min(0.4, k * clamp(outside / 0.46, 0, 1.4) * clamp(key.shadow / 0.85, 0.5, 1.2) * rig.floods.shadows);
+}
+
 const built = new WeakMap();
+const READS = /\b(tFloods|gxFloods|gxCross)\s*\(/;
 
 // More for a floodlit build (see `extend` in lighting.js): tells the
-// shadows about the key light and where the players' skeletons hang.
+// shadows about the key light and where the players' skeletons hang, and
+// deepens them on turf that lights itself.
 export function crossExt({ scene, look, rig, dir, sunCol, skyAvg }) {
   const cross = built.get(rig);
   if (!cross) return null;
   const wx = look.weather || {};
-  const arr = (v) => (v.toArray ? v.toArray() : v);
-  cross.tune({
-    dir: arr(dir), shadow: rig.shadow,
-    light: luma(arr(sunCol)) * Math.max(dir.z, 0.05) * rig.key.field,
+  const key = {
+    dir: dir.toArray(), shadow: rig.shadow,
+    light: luma(sunCol.toArray()) * Math.max(dir.z, 0.05) * rig.key.field,
     // The captured bowl gives back about twice what the open sky does.
-    ambient: luma(arr(skyAvg)) * (look.env ?? 1) * rig.ambient.field * Math.PI * 2,
-    wet: wx.wet || 0, snow: wx.snow || 0,
-  }, scene);
-  return { frame(fr, camera, ctx) { cross.see(fr, ctx); } };
+    ambient: luma(skyAvg.toArray()) * (look.env ?? 1) * rig.ambient.field * Math.PI * 2,
+    wet: +wx.wet || 0, snow: +wx.snow || 0,
+  };
+  cross.tune(key, scene);
+  const over = crossOver(rig, key);
+  return {
+    frame: (fr) => { if (fr && fr.cut) cross.cut(); },
+    // Turf drops `key` and `lit`, so this goes over its finished color.
+    // It reuses what the turf's own read of gxFloods found.
+    post: (o, role) => {
+      if (role !== "field" || !o.ownFloods || o.body === undefined || over < 0.005) return "";
+      const early = !READS.test(o.body) && READS.test(`${o.vMain || ""}${o.atVertex || ""}`);
+      return `outgoingLight *= 1.0 - ${glf(over)} * ${early ? "gxCross(vGxW.xy)" : "gxCrossSeen"};`;
+    },
+  };
 }
 
 // For a field that lights itself and knows nothing of the rig: the pool
@@ -112,7 +139,11 @@ for (const s of [0, 1]) {
   LIMBS.push([HIP + l, KNEE + l, 0.125, 0.09], [KNEE + l, ANKLE + l, 0.09, 0.07], [ANKLE + l, TOE + l, 0.065, 0.06],
     [SHOULDER + a, ELBOW + a, 0.085, 0.068], [ELBOW + a, HAND + a, 0.065, 0.055]);
 }
-const FOOT = new Set([ANKLE, ANKLE + 4, TOE, TOE + 4]);
+// With more bodies than the map's buffer holds, these are left out.
+const FEWER = LIMBS.filter(([a]) => a !== ELBOW && a !== ELBOW + 3 && a !== HEAD);
+// How high a planted foot's joints stand.
+const REST = new Float32Array(18);
+REST[ANKLE] = REST[ANKLE + 4] = 0.11; REST[TOE] = REST[TOE + 4] = 0.06;
 
 // Sizes the map's sides step through, in yards.
 const SIZES = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 200];
@@ -146,7 +177,7 @@ export function createCross(renderer, rig) {
   const attrs = ["aA", "aB", "aC", "aD"].map(attr), [A, B, C, D] = attrs.map((a) => a.array);
   const box = new THREE.Vector4(0, 0, 1 / 40, 1 / 40);
   const mat = shared(renderer, "cross", () => new THREE.ShaderMaterial({
-    uniforms: { uBox: { value: null }, uHold: { value: 0 } },
+    uniforms: { uBox: { value: null } },
     side: THREE.DoubleSide, forceSinglePass: true, depthTest: false, depthWrite: false, transparent: true,
     blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     blendEquationAlpha: THREE.MaxEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
@@ -165,86 +196,75 @@ export function createCross(renderer, rig) {
         vM = vec4(equal(vec4(aC.z), vec4(0.0, 1.0, 2.0, 3.0)));
         gl_Position = vec4((p - uBox.xy) * uBox.zw * 2.0 - 1.0, 0.0, 1.0);
       }`,
-    fragmentShader: `uniform float uHold; varying vec3 vP; varying vec4 vR; varying vec2 vW; varying vec4 vM;
+    fragmentShader: `varying vec3 vP; varying vec4 vR; varying vec2 vW; varying vec4 vM;
       void main(){
         float t = clamp(vP.x / max(vP.z, 1e-4), 0.0, 1.0);
         vec2 m = mix(vR.xz, vR.yw, t);
         float d = length(vec2(vP.x - t * vP.z, vP.y));
-        float c = 1.0 - smoothstep(max(m.x - m.y, m.x * uHold), m.x + m.y, d);
-        gl_FragColor = vM * (c * mix(vW.x, vW.y, t));
+        float c = 1.0 - smoothstep(max(m.x - m.y, m.x * ${glf(CROSS.hold)}), m.x + m.y, d);
+        vec2 e = min(gl_FragCoord.xy, ${glf(RES)} - gl_FragCoord.xy);
+        gl_FragColor = vM * (c * mix(vW.x, vW.y, t) * step(2.0, min(e.x, e.y)));
       }`,
   }));
   const mesh = new THREE.Mesh(g, mat), scene = new THREE.Scene(), cam = new THREE.Camera();
   mesh.frustumCulled = false;
   scene.add(mesh);
 
-  const banks = rig.banks.map((b, i) => ({ b, ch: i % 4, w: 0, hx: 1, hy: 0, s: 1, tx: 0, ty: 0 }));
+  let banks = rig.banks.map((b) => ({ b, ch: 0, w: 0, hx: 1, hy: 0, s: 1, tx: 0, ty: 0 }));
   const aim = (L, x, y, z) => {
-    const h = Math.hypot(x, y), run0 = (h / Math.max(z, 1e-3)) * CROSS.reach, s = clamp(1 / Math.hypot(1, run0), 0.35, 1);
+    const h = Math.hypot(x, y), s = clamp(1 / Math.hypot(1, (h / Math.max(z, 1e-3)) * CROSS.reach), 0.35, 1);
     L.hx = h > 1e-4 ? -x / h : 1; L.hy = h > 1e-4 ? -y / h : 0; L.s = s;
     const run = Math.sqrt(1 - s * s) / s;
     L.tx = L.hx * run; L.ty = L.hy * run;
   };
   for (const L of banks) aim(L, ...L.b.dir);
+  const all = banks;
+  const weigh = (key) => {
+    crossWeights(rig, key).forEach((w, i) => (all[i].w = w));
+    // One channel each: past four banks the strongest cast.
+    banks = all.filter((L) => L.w > 0.004);
+    if (banks.length > 4) banks = [...banks].sort((p, q) => q.w - p.w).slice(0, 4);
+    banks.forEach((L, i) => (L.ch = i));
+  };
+  weigh(null);
 
-  const bodies = createBodies(), P = bodies.pts;
+  const bodies = createBodies(), P = bodies.pts, Z = new Float32Array(18);
   const ax = axis(), ay = axis();
-  let key = null, world = null, fresh = true, level = 0;
-  const weigh = () => {
-    const gain = key ? 1 + (CROSS.wet - 1) * key.wet + (CROSS.snow - 1) * key.snow : 1;
-    crossWeights(rig, key && { ...key, gain }).forEach((w, i) => (banks[i].w = w));
-    for (const L of banks) aim(L, ...L.b.dir);
-  };
-  weigh();
-
-  let n = 0, x0, y0, x1, y1;
+  let world = null, fresh = true;
   const clear = new THREE.Color();
-  const soft = clamp(Math.sqrt((rig.softness || 1.2) / 1.2), 0.7, 1.8);
-
-  // Height a joint throws from: a planted foot starts at the ground.
-  const lift = (i, z, k) => {
-    if (!FOOT.has(i)) return Math.max(z, 0);
-    const rest = (i === ANKLE || i === ANKLE + 4 ? 0.11 : 0.06) * k;
-    return Math.max(z - rest, 0);
-  };
+  const { base, fade, girth } = CROSS, spread = CROSS.spread * clamp(Math.sqrt((rig.softness || 1.2) / 1.2), 0.7, 1.8);
 
   const api = {
     texture: target.texture, box,
-    tune(k, where) { key = k; world = where || null; weigh(); },
-    retune: weigh,
-    see(fr, ctx) { if (fr && fr.cut) fresh = true; level = (ctx && ctx.level) || 0; },
+    tune(key, where) { world = where || null; weigh(key); },
+    cut() { fresh = true; },
     // `then`: the target to leave bound afterwards.
     draw(items, scale = 1, then) {
-      n = 0;
-      x0 = y0 = Infinity; x1 = y1 = -Infinity;
+      let n = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       const count = bodies.gather(items, scale, world);
-      const { base, spread, fade, girth } = CROSS;
       // No edge finer than the map can hold.
-      const fine = Math.max(ax.size || 48, ay.size || 32) / RES;
-      const many = count * banks.length * LIMBS.length > MAX;
-      for (let i = 0; i < count; i++) {
+      const floor = (Math.max(ax.size || 48, ay.size || 32) / RES) * 0.8;
+      const limbs = count * banks.length * LIMBS.length > MAX ? FEWER : LIMBS;
+      for (let i = 0; i < count && n + banks.length * limbs.length <= MAX; i++) {
         const o = i * bodies.stride, k = bodies.size[i];
+        // A planted foot throws from the ground.
+        for (let j = 0; j < 18; j++) Z[j] = Math.max(P[o + j * 3 + 2] - REST[j] * k, 0);
         for (const L of banks) {
-          if (L.w <= 0.004) continue;
           if (L.b.placed) aim(L, L.b.at[0] - P[o], L.b.at[1] - P[o + 1], L.b.at[2]);
-          const qx = -L.hy, qy = L.hx, floor = fine * 0.8;
-          for (let j = 0; j < LIMBS.length; j++) {
-            if (n >= MAX) break;
-            const [ia, ib, ra, rb] = LIMBS[j];
-            if (many && (ia === ELBOW || ia === ELBOW + 3 || ia === HEAD)) continue;
-            const a = o + ia * 3, b = o + ib * 3;
-            const za = lift(ia, P[a + 2], k), zb = lift(ib, P[b + 2], k);
-            const gx0 = P[a] + L.tx * za, gy0 = P[a + 1] + L.ty * za, gx1 = P[b] + L.tx * zb, gy1 = P[b + 1] + L.ty * zb;
-            const da = za / L.s / k, db = zb / L.s / k;
-            const pa = Math.max((base + spread * soft * da) * k, floor), pb = Math.max((base + spread * soft * db) * k, floor);
-            const Ra = ra * girth * k, Rb = rb * girth * k;
+          const hx = L.hx, hy = L.hy, s = L.s, tx = L.tx, ty = L.ty, far = 1 / (s * k);
+          for (let j = 0; j < limbs.length; j++) {
+            const M = limbs[j], ia = M[0], ib = M[1], a = o + ia * 3, b = o + ib * 3, za = Z[ia], zb = Z[ib];
+            const gx0 = P[a] + tx * za, gy0 = P[a + 1] + ty * za, gx1 = P[b] + tx * zb, gy1 = P[b + 1] + ty * zb;
+            const da = za * far, db = zb * far;
+            const pa = Math.max((base + spread * da) * k, floor), pb = Math.max((base + spread * db) * k, floor);
+            const Ra = M[2] * girth * k, Rb = M[3] * girth * k;
             const e = n++ * 4;
-            A[e] = gx0 * qx + gy0 * qy; A[e + 1] = (gx0 * L.hx + gy0 * L.hy) * L.s;
-            A[e + 2] = gx1 * qx + gy1 * qy; A[e + 3] = (gx1 * L.hx + gy1 * L.hy) * L.s;
+            A[e] = gy0 * hx - gx0 * hy; A[e + 1] = (gx0 * hx + gy0 * hy) * s;
+            A[e + 2] = gy1 * hx - gx1 * hy; A[e + 3] = (gx1 * hx + gy1 * hy) * s;
             B[e] = Ra; B[e + 1] = Rb; B[e + 2] = pa; B[e + 3] = pb;
             C[e] = L.w / (1 + fade * da); C[e + 1] = L.w / (1 + fade * db); C[e + 2] = L.ch;
-            D[e] = L.hx; D[e + 1] = L.hy; D[e + 2] = L.s;
-            const r = Math.max(Ra + pa, Rb + pb) / L.s;
+            D[e] = hx; D[e + 1] = hy; D[e + 2] = s;
+            const r = Math.max(Ra + pa, Rb + pb) / s;
             x0 = Math.min(x0, gx0 - r, gx1 - r); x1 = Math.max(x1, gx0 + r, gx1 + r);
             y0 = Math.min(y0, gy0 - r, gy1 - r); y1 = Math.max(y1, gy0 + r, gy1 + r);
           }
@@ -262,7 +282,7 @@ export function createCross(renderer, rig) {
       renderer.setRenderTarget(target);
       renderer.setClearColor(0x000000, 0);
       renderer.clear(true, false, false);
-      if (n) { mat.uniforms.uBox.value = box; mat.uniforms.uHold.value = CROSS.hold; renderer.autoClear = false; renderer.render(scene, cam); }
+      if (n) { mat.uniforms.uBox.value = box; renderer.autoClear = false; renderer.render(scene, cam); }
       renderer.setClearColor(clear, alpha);
       renderer.autoClear = auto;
       renderer.setRenderTarget(was);
