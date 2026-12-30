@@ -91,6 +91,8 @@ test("every call at the line and in the huddle reads cleanly over hundreds of sn
       E.command(s, c);
       for (let k = 0; k < 10; k++) E.step(s);
     }
+    // Motion is called out when it ends, which takes longer than those steps.
+    for (let k = 0; k < 300 && s.motion && !s.motion.done; k++) E.step(s);
     let prev = null;
     for (const ev of s.events) {
       if (!SHOWN.has(ev.kind)) continue;
