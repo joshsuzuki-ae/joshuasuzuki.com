@@ -2,6 +2,7 @@
 // The bar is built once a play and patched in place after that.
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon, replayAngles } from "./kit.js";
+import { keyCode } from "../controls/keys.js";
 import { outcomeOf, gradeOf, reasonOf, breakdownOf, tapeCaption, timelineMarks, transportState, clockOf, holdFor, toolOf } from "./result-model.js";
 import { breakdownHead, breakdownBody, chip } from "./result-breakdown.js";
 import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
@@ -645,7 +646,7 @@ export function createResultHud(host) {
       if (ev.ctrlKey || ev.metaKey || ev.altKey || !host.keysFree()) return;
       const t = ev.target;
       if (t && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && t.type !== "range"))) return;
-      const code = ev.code || ev.key;
+      const code = keyCode(ev);
       const take = (fn, repeat = false) => {
         ev.preventDefault();
         ev.stopImmediatePropagation();

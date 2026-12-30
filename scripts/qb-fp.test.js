@@ -1614,7 +1614,8 @@ test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card se
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
   assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
-  assert.match(mainSrc, /clamp\(pt\.y, 56, maxY\)/, "overhead badges clamp cleanly below the compact top strip");
+  assert.match(mainSrc, /clear: clearOf/, "overhead badges clamp cleanly below the compact top strip");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", "tags.js"), "utf8"), /layout\.measure\(\)/, "and keep clear of the HUD's pieces");
   assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty && \(clock\.manual \|\| playersReady\(\)\)\)/, "static menu preview paints once instead of spinning WebGL");
 });
 
@@ -3350,7 +3351,7 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   assert.match(mainSrc, /const LOB_HOLD_MS = 260;/, "hold-for-lob threshold is ~260ms, so an unhurried click stays a bullet");
   assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "pre-snap secondary adjustments tuck behind one compact Adjust toggle");
   assert.match(mainSrc, /"Point Mike"[\s\S]*"Slide Lion ◀"[\s\S]*"Slide Ram ▶"[\s\S]*"Audible"[\s\S]*"Hard count"[\s\S]*"Dummy call"/, "Adjust popover exposes full protection and line-call controls");
-  assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", "tags-model.js"), "utf8"), /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
   assert.match(html, /data-all22/, "HTML mounts dedicated post-play All-22 replay bar");
   assert.match(picSrc, /calmCrowd = true/, "first person enables calmer stadium crowd contrast by default");
 });
@@ -6400,7 +6401,7 @@ test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HU
   assert.match(fpMain, /const targetEls = new Map\(\);/, "target chips are keyed by receiver ID so lob holds never shift across pool slots");
   assert.match(fpMain, /inVisionCone\(cam\.yaw, cam\.x, cam\.y, at\.head\[0\], at\.head\[1\], pt, w, hStage\)/, "vision cone uses rendered camera pose");
   assert.match(fpMain, /input\.under\(cx, cy\)/, "canvas click uses chip + 3D body picking");
-  assert.match(fpMain, /numEl\.hidden = !t\.readTag;/, "non-read route runners hide empty read-number badge");
+  assert.match(fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", "tags.js"), "utf8"), /numEl\.hidden = !it\.readTag;/, "non-read route runners hide empty read-number badge");
   assert.match(fpCss, /\.fp-marks\s*\{[^}]*z-index:\s*5;/, "floating marks layer sits above helmet shading and below menus/topbars");
   assert.doesNotMatch(fpCss, /\.fp-mark\.fp-target\s*\{[^}]*transition:[^;]*transform/, "desktop receiver chips move immediately with the 3D picture without transform lag");
   assert.match(fpCss, /\.fp-tgt-num\[hidden\],\s*\.fp-tgt-num:empty\s*\{\s*display:\s*none;\s*\}/, "empty target read badge stays hidden");
@@ -6609,8 +6610,11 @@ test("opening looks and edge cues read only the offense's own progression", asyn
   assert.doesNotMatch(body, /analysis|bestId|defense|coverage/);
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const marks = main.slice(main.indexOf("function placeMarks"), main.indexOf("// The sound follows the game"));
-  assert.match(marks, /cues\.push/);
+  assert.match(marks, /tags\.chip\(/);
   assert.doesNotMatch(marks, /analysis|bestId/);
+  const model = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", "tags-model.js"), "utf8");
+  assert.match(model, /m\.cue = !!side/);
+  assert.doesNotMatch(model, /analysis|bestId|defense|coverage/);
 
   const a = (await called("gunTrips", "flood", "cover3")).state;
   const b = (await called("gunTrips", "flood", "cover1")).state;

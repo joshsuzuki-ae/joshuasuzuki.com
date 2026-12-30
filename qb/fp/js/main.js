@@ -15,8 +15,7 @@ import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme, situationRoad } from "../../js/render/teams.js";
-import { readColor } from "../../js/render/read-colors.js";
-import { situationLine, resultCard } from "../../js/ui/panels.js";
+import { situationLine } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
@@ -33,10 +32,10 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
-import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
+import { nextMike, aimedMike, protectionCalls } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
@@ -4312,203 +4311,71 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
 
 // Labels over the picture: floating clickable receiver target chips inside
 // the clear vision cone during live play, throw-type pill in flight, Mike at
-// the line, and Teach Tape telestration markers.
-const markPool = [];
+// the line, and Teach Tape telestration markers. hud/tags.js lays them out
+// and draws them.
 const targetEls = new Map();
-const CHIP_LIFT_PX = 22;
-// How far over its point a chip's middle is drawn (its margins in fp.css): what a press or the pointer is near.
-const CHIP_UP_PX = { helmet: 25, sky: 20 };
-// Under thumbs: chips big enough to hit, further apart, and none out of reach
-// (the men he can't see are at the edge they are past).
-const THUMB_UP_PX = { helmet: 30, sky: 22 };
-const THUMB_CHIP = { gap: 54, edge: 32, over: 56 };
-// Where each man's chip is, and has been for the last third of a second, while
+// Where each man's chip has been for the last third of a second, while
 // this play is seen from this camera on a screen this size.
-const chips = { of: null, mode: "", w: 0, h: 0, at: 0, places: new Map(), trail: [] };
+const chips = { of: null, mode: "", w: 0, h: 0, trail: [] };
 function chipsFor(s, w, h) {
-  if (chips.of !== s || chips.mode !== view.mode || chips.w !== w || chips.h !== h) {
-    Object.assign(chips, { of: s, mode: view.mode, w, h, at: clock.now(), trail: [] });
-    chips.places.clear();
-  }
+  if (chips.of !== s || chips.mode !== view.mode || chips.w !== w || chips.h !== h) Object.assign(chips, { of: s, mode: view.mode, w, h, trail: [] });
   return chips;
 }
-const chipUp = () => (app.touch ? THUMB_UP_PX : CHIP_UP_PX)[view.mode === "sky" ? "sky" : "helmet"];
+const tags = hudTags.createTags({ root: marksEl, els: targetEls, layout: hudLayout, hold: LOB_HOLD_MS, thumbHold: THUMB_LOB_HOLD_MS });
+const tagFrame = { screen: (x, y, z) => picture.screen(x, y, z) };
+const blockers = [];
+const occluded = (pt) => blockers.some((b) => b.depth < pt.depth - 1.2 && Math.abs(b.x - pt.x) < 34 && Math.abs(b.y - pt.y) < 64);
 function placeMarks(s, players) {
-  let n = 0;
   app.visibleTargets = [];
-  const blockers = [];
-  if (s && !app.replay && !app.loopReplay && view.mode === "helmet" && canPass(s)) {
-    for (const p of [...s.defense, ...s.offense]) {
-      if (p === s.qb || eligible(s, p)) continue;
-      const at = players.get(p.id);
+  const tele = s && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
+  if (!s || (!tele && (app.replay || app.loopReplay))) return tags.clear();
+  const { w, h: hStage } = tags.size(stage);
+  const sky = view.mode === "sky";
+  Object.assign(tagFrame, { s, of: app.state, players, cam, w, h: hStage, now: clock.now(), sky, touch: !!app.touch, scale: hudScale, clear: clearOf, aim: app.aimId, hold: holdThrow && !holdThrow.fired ? holdThrow : null, pill: app.throwPill, canPass: !tele && canPass(s), huddle: !!app.huddle, tele });
+  tags.begin(tagFrame);
+  const men = tele ? null : tags.chips();
+  if (men) {
+    blockers.length = 0;
+    if (!sky) {
+      for (const team of [s.defense, s.offense]) {
+        for (const p of team) {
+          if (p === s.qb || eligible(s, p)) continue;
+          const at = players.get(p.id);
+          if (!at) continue;
+          const hd = picture.screen(at.head[0], at.head[1], at.head[2] - 0.35);
+          if (hd && hd.depth < 14) blockers.push(hd);
+        }
+      }
+    }
+    for (const r of men) {
+      const at = players.get(r.id);
       if (!at) continue;
-      const hd = picture.screen(at.head[0], at.head[1], at.head[2] - 0.35);
-      if (hd && hd.depth < 14) blockers.push(hd);
+      const pt = tags.crown(r.id);
+      const seen = sky || inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage);
+      // Past the edge of the picture he gets a mark on that side, the same for every one of his men.
+      tags.chip(r, at, pt, seen, !!pt && !sky && occluded(pt));
     }
   }
-  const occluded = (pt) => blockers.some((b) => b.depth < pt.depth - 1.2 && Math.abs(b.x - pt.x) < 34 && Math.abs(b.y - pt.y) < 52);
-  const w = stage.clientWidth || 1280;
-  const hStage = stage.clientHeight || 720;
-  const maxX = Math.max(28, w - 28);
-  const maxY = Math.max(64, hStage - 76);
-  const items = [];
-  const targets = [];
-  const cues = [];
-  const pushItem = (cls, text, color, x, y) => items.push({ cls, text, color, x, y });
-  const put = (id, cls, text, color, checkOccluded = false) => {
-    const at = players.get(id);
-    const pt = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.28);
-    if (!pt) return;
-    const fullCls = checkOccluded && occluded(pt) ? `${cls} far` : cls;
-    pushItem(fullCls, text, color, clamp(pt.x, 28, maxX), clamp(pt.y, 56, maxY));
-  };
-  if (s && app.replay && app.replay.tele && app.replay.tele.length) {
-    const teleMinX = 64;
-    const teleMaxX = Math.max(teleMinX, w - 64);
-    for (const m of app.replay.tele) {
-      if (!m || !m.label) continue;
-      const pt = picture.screen(m.x, m.y, m.label === "ball" ? 0.55 : 2.15);
-      if (!pt) continue;
-      pushItem("fp-mark tele", m.label, m.color || "#ffffff", clamp(pt.x, teleMinX, teleMaxX), clamp(pt.y, 56, maxY));
-    }
-    separateMarks(items, { minY: 56, maxY, gapX: 72, gapY: 24 });
-  } else if (s && !app.replay && !app.loopReplay) {
-    const sky = view.mode === "sky";
-    if (s.phase === "presnap" && !app.huddle) {
-      const showKey = (s.drop.rpo || s.drop.option) && s.conflictId;
-      if (s.mikeId) put(s.mikeId, "fp-mark mike", showKey && s.conflictId === s.mikeId ? "MIKE · READ" : "MIKE");
-      if (showKey && s.conflictId !== s.mikeId) put(s.conflictId, "fp-mark key", "READ");
-    }
-    if (s.phase === "live" && s.conflictId && s.ball.state === "held") put(s.conflictId, "fp-mark key", "READ");
-    if (canPass(s)) {
-      const focusId = app.aimId;
-      const minTargetX = Math.min(20, w * 0.5);
-      const maxTargetX = Math.max(minTargetX, w - minTargetX);
-      const minTargetY = Math.ceil(clearOf.top + (sky ? 40 : 50));
-      const maxTargetY = Math.max(minTargetY + 20, hStage - Math.max(64, Math.ceil(clearOf.bottom + 14)));
-      const box = app.touch
-        ? { left: clearOf.left + THUMB_CHIP.edge, right: w - clearOf.right - THUMB_CHIP.edge, top: clearOf.top + THUMB_CHIP.over, bottom: hStage - Math.max(76, clearOf.bottom + 12) }
-        : null;
-      const rack = box && chipsFor(s, w, hStage);
-      const pushTarget = (p, readTag, color) => {
-        const at = players.get(p.id);
-        const head = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.52);
-        // Half a yard over the helmet of a man beside him is most of the way up the picture: held near the helmet.
-        const crown = head && !sky && picture.screen(at.head[0], at.head[1], at.head[2] + 0.04);
-        if (crown) head.y = Math.max(head.y, crown.y - CHIP_LIFT_PX);
-        const was = box && rack.places.get(p.id);
-        const side = box && at && !sky ? sideOfEdge(was ? was.side : 0, head, angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)), box) : 0;
-        const pt = sky ? skyMark(head, w, hStage) : head;
-        if (!side && (!pt || (!sky && !box && !inVisionCone(cam.yaw, cam.x, cam.y, at.head[0], at.head[1], pt, w, hStage)))) {
-          // Past the edge of the picture: a small mark on that side, the same for every one of his men.
-          if (at && !sky && !box) cues.push({ side: angleDiff(cam.yaw, Math.atan2(at.head[1] - cam.y, at.head[0] - cam.x)) > 0 ? -1 : 1, text: readTag ? `${readTag} ${p.label}` : String(p.label), color, x: 0, y: 0 });
-          return;
-        }
-        const holding = !!(holdThrow && holdThrow.id === p.id && !holdThrow.fired);
-        const seen = side ? ` edge ${side < 0 ? "left" : "right"}` : occluded(pt) ? " far" : "";
-        const cls = `fp-mark fp-target${sky ? " sky" : ""}${p.id === focusId ? " on" : ""}${seen}${holding ? (holdThrow.lob ? " holding lob" : " holding") : ""}${s.tucked && !holding ? " tucked" : ""}`;
-        let body = null;
-        if (!side && !sky && at) {
-          const bodyTop = picture.screen(at.head[0], at.head[1], at.head[2] + 0.08);
-          const bodyBot = picture.screen(at.head[0], at.head[1], Math.max(0.35, at.head[2] - 1.35));
-          if (bodyTop && bodyBot && bodyBot.y > bodyTop.y) {
-            const bodyH = bodyBot.y - bodyTop.y;
-            body = { x: (bodyTop.x + bodyBot.x) * 0.5, top: bodyTop.y - 12, bottom: bodyBot.y + 12, halfW: clamp(bodyH * 0.34, 22, 54) };
-          }
-        }
-        const mark = { id: p.id, label: p.label, readTag, color, cls, side, rx: 0, ry: 0, x: 0, y: 0, body };
-        if (!side) {
-          mark.x = mark.rx = box ? clamp(pt.x, box.left, box.right) : clamp(pt.x, minTargetX, maxTargetX);
-          mark.y = mark.ry = box ? clamp(pt.y, box.top, box.bottom) : clamp(pt.y, minTargetY, maxTargetY);
-        }
-        targets.push(mark);
-      };
-      const seenIds = new Set();
-      for (const r of s.reads) {
-        const p = s.byId[r.id];
-        if (p && eligible(s, p)) {
-          seenIds.add(p.id);
-          pushTarget(p, String(r.n), readColor(r.n));
-        }
-      }
-      const back = checkdownBack(s);
-      if (back && !seenIds.has(back.id) && eligible(s, back)) {
-        seenIds.add(back.id);
-        pushTarget(back, "C", "#6b7890");
-      }
-      for (const p of s.offense) {
-        if (!seenIds.has(p.id) && eligible(s, p)) {
-          seenIds.add(p.id);
-          pushTarget(p, "", "#7d93b2");
-        }
-      }
-      if (box) {
-        // Level with a man far downfield, whose helmet is about as high as his own eyes.
-        const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
-        const level = (far ? far.y : hStage / 2) - CHIP_LIFT_PX;
-        const at = clock.now();
-        placeChips(rack.places, targets, box, THUMB_CHIP.gap, level, Math.max(0, at - rack.at) / 1000);
-        rack.at = at;
-        rack.trail.push({ at, marks: targets.map((t) => ({ id: t.id, x: t.x, y: t.y - chipUp() })) });
-        while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
-      } else separateMarks(targets, sky ? { minY: minTargetY, maxY: maxTargetY, gapX: 32, gapY: 32 } : { minY: minTargetY, maxY: maxTargetY, gapX: 44, gapY: 42 });
-    }
-    if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
-      put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
-    }
-    separateMarks(items, { minY: 56, maxY, gapX: 28, gapY: 28 });
-    if (cues.length) {
-      const far = picture.screen(cam.x + Math.cos(cam.yaw) * 30, cam.y + Math.sin(cam.yaw) * 30, cam.z);
-      const room = { left: 0, right: w, top: clearOf.top + 24, bottom: Math.max(clearOf.top + 60, hStage - Math.max(90, clearOf.bottom + 24)) };
-      for (const side of [-1, 1]) {
-        for (const c of edgeColumn(cues.filter((q) => q.side === side), side, room, (far ? far.y : hStage / 2) - 40, 28)) {
-          pushItem(`fp-mark fp-cue ${side < 0 ? "left" : "right"}${s.tucked ? " tucked" : ""}`, c.text, c.color, c.x, c.y);
-        }
+  const rack = app.touch && men ? chipsFor(s, w, hStage) : null;
+  const trail = rack ? [] : null;
+  tags.end("fp-mark tele", (t, el) => {
+    let body = null;
+    if (!t.side && !sky) {
+      const at = t.at;
+      const bodyTop = picture.screen(at.head[0], at.head[1], at.head[2] + 0.08);
+      const bodyBot = picture.screen(at.head[0], at.head[1], Math.max(0.35, at.head[2] - 1.35));
+      if (bodyTop && bodyBot && bodyBot.y > bodyTop.y) {
+        const bodyH = bodyBot.y - bodyTop.y;
+        body = { x: (bodyTop.x + bodyBot.x) * 0.5, top: bodyTop.y - 12, bottom: bodyBot.y + 12, halfW: clamp(bodyH * 0.34, 22, 54) };
       }
     }
-    const lob = holdThrow && holdThrow.lob && targets.find((t) => t.id === holdThrow.id);
-    if (lob) pushItem("fp-mark fp-pill lob", "Let go to lob", "#f5b83c", clamp(lob.x, 56, w - 56), Math.max(62, lob.y - THUMB_CHIP.over));
-  }
-  for (const item of items) {
-    let el = markPool[n];
-    if (!el) {
-      el = markPool[n] = h("span");
-      marksEl.append(el);
-    }
-    n++;
-    if (el.className !== item.cls) el.className = item.cls;
-    if (el.textContent !== item.text) el.textContent = item.text;
-    el.style.setProperty("--c", item.color || "");
-    el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px)`;
-    el.hidden = false;
-  }
-  for (let i = n; i < markPool.length; i++) markPool[i].hidden = true;
-
-  const activeIds = new Set();
-  for (const t of targets) {
-    activeIds.add(t.id);
-    let el = targetEls.get(t.id);
-    if (!el) {
-      el = h("button", { type: "button", class: "fp-mark fp-target" }, h("span", { class: "fp-tgt-lbl" }), h("i", { class: "fp-tgt-num" }));
-      el.dataset.targetId = t.id;
-      marksEl.append(el);
-      targetEls.set(t.id, el);
-    }
-    if (el.dataset.targetId !== t.id) el.dataset.targetId = t.id;
-    el.setAttribute("aria-label", `Throw to ${t.label} (click bullet, hold lob)`);
-    if (el.className !== t.cls) el.className = t.cls;
-    const lblEl = el.firstChild;
-    const numEl = el.lastChild;
-    if (lblEl.textContent !== t.label) lblEl.textContent = t.label;
-    if (numEl.textContent !== t.readTag) numEl.textContent = t.readTag;
-    numEl.hidden = !t.readTag;
-    el.style.setProperty("--c", t.color || "");
-    el.style.transform = `translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px)`;
-    el.hidden = false;
-    app.visibleTargets.push({ id: t.id, label: t.label, x: t.x, y: t.y - chipUp(), el, body: t.body });
-  }
-  for (const [id, el] of targetEls) {
-    if (!activeIds.has(id)) el.hidden = true;
+    app.visibleTargets.push({ id: t.id, label: t.label, x: t.cx, y: t.cy, el, body });
+    if (trail) trail.push({ id: t.id, x: t.cx, y: t.cy });
+  });
+  if (rack) {
+    const at = clock.now();
+    rack.trail.push({ at, marks: trail });
+    while (rack.trail.length > 1 && rack.trail[1].at < at - 400) rack.trail.shift();
   }
 }
 
