@@ -79,14 +79,15 @@ const ADS = [
   ["#4d1a31", "#f4dfb4", "#d98a4e", "Copperleaf", "serifI", "KITCHEN & TAPROOM", 6],
   ["#22361d", "#ece6cc", "#e07a3a", "FERNHILL", "heavy", "OUTFITTERS", 7],
 ];
-const CHEERS = ["GET LOUD|DEFENSE|STAND UP|LOUDER|ALL IN|BRING IT|LET'S GO|RISE UP|ONE TEAM|GO TIME|HOLD ON|BELIEVE",
+// Any of these may celebrate a big play, so none calls on one side of the ball.
+const CHEERS = ["GET LOUD|OUR HOUSE|STAND UP|LOUDER|ALL IN|BRING IT|LET'S GO|RISE UP|ONE TEAM|GO TIME|GO GO GO|BELIEVE",
   "RISE UP|LET'S GO|ALL IN|GAME ON|BRING IT|ONE TEAM|GO BIG|BELIEVE|STAND UP|FLY HIGH|LOUDER|OUR TIME",
   "LIGHT UP|RISE UP|ALL IN|BE BOLD|LET'S GO|GO TIME|ONE TEAM|BELIEVE|LOUDER|SHINE ON|GAME ON|OUR TIME",
-  "HOLD FAST|DIG IN|BRING IT|IRON WILL|STAND UP|DEFENSE|GET LOUD|ALL GRIT|NO QUIT|LOUDER|HOLD ON|WORK HARD",
-  "STAND TALL|HOLD FAST|ONWARD|DEFENSE|FIGHT ON|ALL HAIL|VICTORY|HONOR|FORWARD|BELIEVE|STEADFAST|HURRAH",
-  "GET LOUD|STAND TALL|DEFENSE|ALL IN|LOUDER|RISE UP|BRING IT|ONE TEAM|STAND UP|LET'S GO|GO TIME|BELIEVE"];
-const STACKS = ["MAKE|SOME|NOISE;THIS|IS|OURS;ONE|MORE|STOP;ALL|IN|NOW", "RISE|UP|NOW;OWN|THE|DAY;ALL|IN|HERE;BRING|THE|HEAT", "LIGHT|IT|UP;OWN|THE|NIGHT;ALL|EYES|HERE;RISE|UP|NOW",
-  "BUILT|TO|LAST;HOLD|THE|LINE;EARN|EVERY|YARD;NO|DAYS|OFF", "HAIL|TO|THEE;STAND|AND|CHEER;PRIDE|OF|HOME;ON|TO|GLORY", "RAISE|THE|ROOF;MAKE|SOME|NOISE;HOLD|THE|LINE;ALL|IN|NOW"];
+  "HOLD FAST|DIG IN|BRING IT|IRON WILL|STAND UP|OUR HOUSE|GET LOUD|ALL GRIT|NO QUIT|LOUDER|GO GO GO|WORK HARD",
+  "STAND TALL|HOLD FAST|ONWARD|OUR HOUSE|FIGHT ON|ALL HAIL|VICTORY|HONOR|FORWARD|BELIEVE|STEADFAST|HURRAH",
+  "GET LOUD|STAND TALL|OUR HOUSE|ALL IN|LOUDER|RISE UP|BRING IT|ONE TEAM|STAND UP|LET'S GO|GO TIME|BELIEVE"];
+const STACKS = ["MAKE|SOME|NOISE;THIS|IS|OURS;HEAR|US|ROAR;ALL|IN|NOW", "RISE|UP|NOW;OWN|THE|DAY;ALL|IN|HERE;BRING|THE|HEAT", "LIGHT|IT|UP;OWN|THE|NIGHT;ALL|EYES|HERE;RISE|UP|NOW",
+  "BUILT|TO|LAST;TAKE|IT|HOME;EARN|EVERY|YARD;NO|DAYS|OFF", "HAIL|TO|THEE;STAND|AND|CHEER;PRIDE|OF|HOME;ON|TO|GLORY", "RAISE|THE|ROOF;MAKE|SOME|NOISE;TAKE|IT|HOME;ALL|IN|NOW"];
 
 function paint(cv, theme, look = {}) {
   look = look || {};
@@ -247,7 +248,7 @@ function paint(cv, theme, look = {}) {
   // Stacked poster type. The `hot` line takes the accent or a plate.
   const poster = (rows, x, y, w, h, ink, acc, o = {}) => {
     const ff = o.f || tall, plate = o.plate && !hal && !old;
-    stack(rows, x, y, w, h, { f: ff, cap: o.cap || 120, gap: plate ? 0.26 : old ? 0.28 : 0.12 }, (s, xx, yy, z, j, chh) => {
+    stack(rows, x, y, w, h, { f: ff, tr: 0.01, cap: o.cap || 120, gap: plate ? 0.26 : old ? 0.28 : 0.12 }, (s, xx, yy, z, j, chh) => {
       const hot = j === (o.hot ?? 1), q = { f: ff, tr: 0.01, a: o.a || 0 };
       if (hot && plate) { slab(A, (o.a ? xx : xx - w / 2) - 8, yy - chh / 2 - z * 0.12, w + 16, chh + z * 0.24); say(s, xx, yy, z, on(A, W), q); }
       else head(s, xx, yy, z, hot ? acc : ink, q);
@@ -263,9 +264,9 @@ function paint(cv, theme, look = {}) {
         tag(venue, w / 2, 250, 30, A, { max: 480 });
       } else {
         ghost(ha, w - 150, 150, 330, al(W, 0.12));
-        emblem(530, 150, 72, A, D, W);
-        rect(A, 44, 52, 40, 6); small(`WELCOME TO ${venue}`, 96, 55, 24, ink, { a: -1, max: 340 });
-        poster(two.length > 1 ? two : [home, "FOOTBALL"], 44, 84, 400, 150, ink, acc, { a: -1, cap: 170 });
+        emblem(538, 150, 68, A, D, W);
+        rect(A, 44, 52, 40, 6); small(`WELCOME TO ${venue}`, 96, 55, 24, ink, { a: -1, max: 330 });
+        poster(two.length > 1 ? two : [home, "FOOTBALL"], 44, 84, 384, 150, ink, acc, { a: -1, cap: 170 });
         tag(cheer(3), 48, 270, 30, A, { a: -1, max: 380 });
       }
     } else {
