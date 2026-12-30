@@ -68,7 +68,7 @@ function freedom(m) {
   return w;
 }
 
-const G = q4(), T = v3(), O = v3(), pole = v3(), fing = v3(), palm = v3(), f2 = v3(), p2 = v3(), e2 = v3();
+const G = q4(), T = v3(), O = v3(), pole = v3(), fing = v3(), palm = v3(), f2 = v3(), p2 = v3(), e2 = v3(), guide = v3();
 
 // A point of another player's pose in this one's rig space.
 function from(o, f, fk, b, to) {
@@ -239,13 +239,13 @@ export default function make() {
       const mem = C.arms[i];
       if (r <= 1e-3 && h <= 1e-3) { mem.on = false; continue; }
       const Sd = sk.sides[i], sg = Sd.sg, sh = Sd.arm.a * 3, wr = Sd.hand * 3;
-      let x = 0, y = 0, z = 0;
+      // The wrist from the shoulder: out, up and forward, in arm lengths.
+      let out = 0, up = 0, fw = 0, u = 0;
       if (r > 1e-3) {
         // A little of the stride stays in the hands.
         const sw = clamp(((g[wr] - g[sh]) * cz + (g[wr + 2] - g[sh + 2]) * cx) / reach, -0.8, 0.8) * smooth(0.5, 2.5, v);
         const bob = 0.025 * Math.sin(t * 7 + C.ph + i * 1.3);
-        const out = (0.22 + C.wide) * sg, up = -0.3 + C.high + bob + 0.1 * sw, fw = 0.55 + 0.15 * sw;
-        x = g[sh] + (cx * out + cz * fw) * reach; y = g[sh + 1] + up * reach; z = g[sh + 2] + (-cz * out + cx * fw) * reach;
+        out = 0.22 + C.wide; up = -0.3 + C.high + bob + 0.1 * sw; fw = 0.55 + 0.15 * sw;
         vset(pole, cx * 0.6 * sg - cz * 0.4, -0.8, -cz * 0.6 * sg - cx * 0.4);
         vset(fing, -cx * 0.25 * sg + cz * 0.8, 0.55, cz * 0.25 * sg + cx * 0.8);
         vset(palm, -cx * 0.75 * sg + cz * 0.6, -0.2, cz * 0.75 * sg + cx * 0.6);
@@ -255,19 +255,47 @@ export default function make() {
         // Fingers up and forward across him, palm flat on him.
         vnorm(vset(f2, cz * 0.7 - nx * 0.7 * (cz * nx + cx * nz), 0.7, cx * 0.7 - nz * 0.7 * (cz * nx + cx * nz)), 0, 1, 0);
         vset(p2, nx, -0.1, nz);
-        vset(e2, cx * 0.45 * sg - cz * 0.35, -1, -cz * 0.45 * sg - cx * 0.35);
         const back = Sd.palmLen;
-        const tx = g[sh] + C.at[0] * cx + C.at[2] * cz - f2[0] * back, ty = g[sh + 1] + C.at[1] - f2[1] * back, tz = g[sh + 2] - C.at[0] * cz + C.at[2] * cx - f2[2] * back;
+        const to = (C.at[0] * sg - (f2[0] * cx - f2[2] * cz) * sg * back) / reach, tu = (C.at[1] - f2[1] * back) / reach, tf = (C.at[2] - (f2[0] * cz + f2[2] * cx) * back) / reach;
+        within(to, tu, tf);
         if (r > 1e-3) {
-          const u = h / Math.max(h, r);
-          x += (tx - x) * u; y += (ty - y) * u; z += (tz - z) * u;
-          for (let c = 0; c < 3; c++) { pole[c] += (e2[c] - pole[c]) * u; fing[c] += (f2[c] - fing[c]) * u; palm[c] += (p2[c] - palm[c]) * u; }
-          carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35 - 0.25 * u, Math.max(h, r), mem);
-        } else carryArm(sk, P, fk, i, tx, ty, tz, e2, f2, p2, 0.1, h, mem);
-      } else carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35, r, mem);
+          u = h / Math.max(h, r);
+          out += (B[0] - out) * u; up += (B[1] - up) * u; fw += (B[2] - fw) * u;
+          for (let c = 0; c < 3; c++) { fing[c] += (f2[c] - fing[c]) * u; palm[c] += (p2[c] - palm[c]) * u; }
+        } else { u = 1; out = B[0]; up = B[1]; fw = B[2]; vset(fing, f2[0], f2[1], f2[2]); vset(palm, p2[0], p2[1], p2[2]); }
+        elbow(out, up, fw);
+        vset(e2, cx * B[0] * sg + cz * B[2], B[1], -cz * B[0] * sg + cx * B[2]);
+        if (u < 1) { vnorm(pole); for (let c = 0; c < 3; c++) pole[c] += (e2[c] - pole[c]) * u; }
+        else vset(pole, e2[0], e2[1], e2[2]);
+      }
+      const x = g[sh] + (cx * out * sg + cz * fw) * reach, y = g[sh + 1] + up * reach, z = g[sh + 2] + (-cz * out * sg + cx * fw) * reach;
+      vset(guide, cx * 0.75 * sg + cz * 0.25, -0.6, -cz * 0.75 * sg + cx * 0.25);
+      carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35 - 0.25 * u, Math.max(h, r), mem, guide, dt);
     }
     seat(sk, P, fk);
   }
+}
+
+const B = v3();
+// Keeps a wrist where the arm holds it easily: out to the side or ahead,
+// clear of the shoulder and not straight under it. Leaves it in B.
+function within(o, u, f) {
+  let az = Math.atan2(o, f), hz = Math.sqrt(o * o + f * f);
+  if (az < -2) az += 2 * Math.PI; // round behind him counts as behind
+  az = clamp(az, -0.5, 2.2);
+  hz = Math.max(hz, 0.4);
+  u = clamp(u, -1.15 * hz, 0.2 * hz);
+  const r = Math.sqrt(hz * hz + u * u), k = r < 0.5 ? 0.5 / r : 1;
+  B[0] = Math.sin(az) * hz * k; B[1] = u * k; B[2] = Math.cos(az) * hz * k;
+}
+// Where the elbow goes for a wrist at (o, u, f): hanging under the arm and
+// a little out, turning back as the hand drops beside him. It is worked
+// out from the way the arm reaches, so it always lies across that way.
+function elbow(o, u, f) {
+  const r = Math.sqrt(o * o + u * u + f * f) || 1, hz = Math.sqrt(o * o + f * f) || 1e-3;
+  const ho = o / hz, hf = f / hz, nu = u / r, nh = hz / r;
+  const a = 0.6 + 0.9 * smooth(0.45, 0.9, -nu) * (1 - smooth(0.2, 0.9, hf)), ca = Math.cos(a), sa = Math.sin(a);
+  B[0] = ho * nu * ca + hf * sa; B[1] = -nh * ca; B[2] = hf * nu * ca - ho * sa;
 }
 
 // How well a man `far` off and `off` radians round from his chest can be
@@ -293,16 +321,20 @@ function spot(C, m, o, dt, cx, cz, reach, follow) {
   const mid = (ok.chest.front - ok.chest.back) / 2, deep = (ok.chest.front + ok.chest.back) / 2, wide = ok.chest.half;
   const ea = along / deep, ec = across / wide, rad = (1 / Math.sqrt(ea * ea + ec * ec) + 0.02) * sc;
   const x = bx + ofx * mid * sc - nx * rad - g[sh], z = bz + ofz * mid * sc - nz * rad - g[sh + 2];
-  let y = clamp(by - g[sh + 1], -0.6 * reach, 0.1 * reach);
+  let y = clamp(by - g[sh + 1], -0.5 * reach, 0.1 * reach);
   // Out to his side and forward, in arm lengths.
   const sg = Sd.sg;
-  let out = Math.max((x * cx - z * cz) * sg, -0.2 * reach), fw = Math.max(x * cz + z * cx, -0.3 * reach);
-  const r = Math.sqrt(out * out + y * y + fw * fw), lo = 0.55 * reach, hi = 1.15 * reach;
-  if (r < lo) {
-    // Too near: out and down, so the arm does not fold against the shoulder.
-    const push = (lo - r) / Math.max(r, 0.3 * reach);
-    out += Math.max(out, 0.3 * reach) * push; fw += 0.3 * reach * push; y -= 0.4 * reach * push;
-  } else if (r > hi) { out *= hi / r; y *= hi / r; fw *= hi / r; }
+  let out = (x * cx - z * cz) * sg, fw = x * cz + z * cx;
+  // Round his side, never across his chest nor far behind him, and not so
+  // near that the arm folds against the shoulder.
+  const hz0 = Math.sqrt(out * out + fw * fw), lean = Math.max(0, 0.6 * reach - hz0) + 0.05 * reach;
+  let az = Math.atan2(out + (nx * cx - nz * cz) * sg * lean, fw + (nx * cz + nz * cx) * lean), hz = hz0;
+  if (az < -2) az += 2 * Math.PI;
+  az = clamp(az, -0.4, 2.15);
+  hz = Math.max(hz, 0.45 * reach);
+  out = Math.sin(az) * hz; fw = Math.cos(az) * hz;
+  const r = Math.sqrt(hz * hz + y * y), hi = 1.15 * reach;
+  if (r > hi) { out *= hi / r; y *= hi / r; fw *= hi / r; }
   let no = (nx * cx - nz * cz) * sg, nf = nx * cz + nz * cx;
   no = Math.max(no, -0.2); nf = Math.max(nf, -0.3);
   const nl = Math.sqrt(no * no + nf * nf) || 1;
