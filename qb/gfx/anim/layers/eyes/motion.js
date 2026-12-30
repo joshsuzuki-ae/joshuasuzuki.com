@@ -49,13 +49,16 @@ function trunk(o, k) { set(o.body, k.body); o.twist = k.twist; o.lean = k.lean; 
 // On an upright screen the carry rides a little higher, clear of the
 // controls along the bottom.
 const lift = (K) => 0.22 * K.tall;
+// There the shoulders hang lower, so the throwing elbow tucks in under
+// the wrist.
+const TUCKED = norm([-0.1, -1, -0.4]);
 
 export function keyed(K, k, o, dx = 0, dy = 0, dd = 0) {
   set(o.nose, k.nose); set(o.lace, k.lace);
   let up = dy + lift(K);
   if (k.top) up -= extent(k.nose, K.up, K.size) / (depth(K, k.at[2] + dd) * K.tv);
   spot(K, k.at, o.c, dx, up, dd);
-  hold(o.hands[1], k.r, k.pole[1], k.curl[1]);
+  hold(o.hands[1], k.r, K.tall > 0 && k !== TUCK ? mixDir(k.pole[1], TUCKED, K.tall) : k.pole[1], k.curl[1]);
   if (k.free) loose(K, o.hands[0], k.free, k.pole[0], k.curl[0]);
   else hold(o.hands[0], k.l, k.pole[0], k.curl[0]);
   trunk(o, k);
@@ -253,7 +256,10 @@ const line = [0, 0, 1];
 function released(K, T, o, aim, go) {
   const R = T.let;
   set(line, aim || norm(R.nose));
-  const B = byNose(R.grip, add(line, [R.trail[0], R.trail[1], 0]), R.palm);
+  let B = byNose(R.grip, add(line, [R.trail[0], R.trail[1], 0]), R.palm);
+  // On an upright screen the forearm comes in from the side, so the hand
+  // rolls a little further round the ball to meet it.
+  if (K.tall > 0) B = qm(qa(qv(B, UP), -0.35 * K.tall), B);
   set(o.nose, qv(B, UP)); set(o.lace, qv(B, LEFT));
   // Thrown on the run to the left, a little lower and wider.
   const wide = Math.max(0, -go);
@@ -287,7 +293,12 @@ function path(ts, ps, t) {
 const R0 = newLayout(), H0 = {}, H1 = {};
 // On an upright screen the side edge is nearer than the lower one, so the
 // forearm runs out that way.
-function aside(K, o) { o.out = K.tall; o.hang[0] += 1.2 * K.tall; }
+// It hangs more steeply under the wrist while the ball is in hand.
+function aside(K, o, s = 0) {
+  o.out = K.tall;
+  const k = smooth(0, 0.12, s);
+  o.hang[0] += lerp(0.7, 1.2, k) * K.tall; o.hang[2] += 0.3 * (1 - k) * K.tall;
+}
 const REACH = [0.15, 1, 0.75, 0]; // share of the extra reach at each point after the release
 const SETTLE = 0.14; // least seconds the forearm takes to settle under the wrist
 // `from` is the layout the swing left; `since` seconds after the
@@ -327,7 +338,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o, go = 0) {
     // the forearm covers less of the picture. On an upright screen it
     // keeps to its own side and drops sooner.
     const k = K.tall * smooth(0, 0.2, at), edge = K.tall * (j ? 1 : 0.5);
-    ps.push(spot(K, p, undefined, (1.3 - p[0]) * 0.6 * edge, (-0.3 * k - 0.06 * edge - 0.1 * out) * smooth(-1.5, 0, p[1]), (0.42 + 0.12 * K.tall) * out));
+    ps.push(spot(K, p, undefined, (1.3 - p[0]) * 0.6 * edge + (j ? 0 : 0.12 * K.tall), (-0.3 * k - 0.06 * edge - 0.1 * out) * smooth(-1.5, 0, p[1]), (0.42 + 0.12 * K.tall) * out));
   }
   copyLayout(o, R0);
   const H = o.hands[1];
@@ -349,7 +360,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o, go = 0) {
   set(o.hang, mix(R0.hang, T.end.hang, k));
   // The elbow stays out under the wrist, and toward the edge of an upright screen.
   o.hang[2] += 0.5 * k;
-  aside(K, o);
+  aside(K, o, s);
   set(o.body, mix(mix(R0.body, T.end.body, k), [0, 0, 0], back));
   o.twist = lerp(lerp(R0.twist, T.end.twist, k), 0, back);
   o.lean = lerp(lerp(R0.lean, T.end.lean, k), 0.1, back);
