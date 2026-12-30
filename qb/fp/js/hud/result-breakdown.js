@@ -1,22 +1,13 @@
 // The breakdown of a finished play, drawn from result-model.js.
-import { h } from "../../../js/ui/dom.js";
+import { chip, stats, notes } from "./result-kit.js";
+import { h, clear } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
+import { breakdownOf } from "./result-model.js";
+import { ownCard } from "./result-situation-card.js";
+export { chip } from "./result-kit.js";
+export { situationCard } from "./result-situation-card.js";
 
 const ICON = { decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", notes: "info" };
-
-export const chip = (text, tone = "") => h("span", { class: `rs-chip${tone ? ` ${tone}` : ""}`, text });
-
-const stats = (list) =>
-  list && list.length
-    ? h(
-        "dl",
-        { class: "rs-stats" },
-        list.map((x) => h("div", { class: `rs-stat${x.tone ? ` ${x.tone}` : ""}` }, h("dt", { text: x.label }), h("dd", { class: "hud-num", text: x.value })))
-      )
-    : null;
-
-const notes = (list) => (list && list.length ? h("ul", { class: "rs-notes" }, list.map((n) => h("li", { text: n }))) : null);
-
 const man = (who) => h("b", { class: "rs-man", text: who });
 const worth = (r) => (r.worth ? h("span", { class: "rs-answer-worth hud-num", dataset: { tier: r.tier }, title: "What this throw grades", text: r.worth }) : null);
 
@@ -186,53 +177,60 @@ export function breakdownBody(model) {
   return h("div", { class: "rs-body", dataset: { tier: model.grade.tier } }, bands);
 }
 
-// ------------------------------------------------------------- Situation
+// The side panel: the breakdown, or a drive's card alone.
+export function createPanel(host) {
+  const { app, panel, scroll, foot } = host;
+  const head = h("div", { class: "rs-head" });
+  let card = null;
+  let cardFor = null;
 
-const side = (code, n) =>
-  h("span", { class: "rs-sit-side" }, h("b", { text: code }), h("span", { class: "rs-sit-pips", "aria-hidden": "true" }, [0, 1, 2].map((i) => h("i", { class: i < n ? "on" : "" }))));
-
-function timeouts(t) {
-  if (!t) return null;
-  return h(
-    "div",
-    { class: "rs-stat rs-sit-to" },
-    h("dt", { text: "Timeouts" }),
-    h("dd", { role: "img", "aria-label": `${t.us} ${t.mine}, ${t.them} ${t.theirs}` }, side(t.us, t.mine), side(t.them, t.theirs))
-  );
-}
-
-// The Situation's card: alone beside the field, or a strip under the breakdown.
-export function situationCard(m) {
-  const need = m.need.text ? chip(m.need.text, m.need.tone) : null;
-  const facts = m.timeouts ? h("dl", { class: "rs-stats rs-sit-facts" }, timeouts(m.timeouts), h("div", { class: "rs-stat" }, h("dt", { text: "Tempo" }), h("dd", { text: m.tempo }))) : null;
-  if (m.compact) {
-    return h(
-      "section",
-      { class: "rs-sec rs-sit compact", "aria-label": "Situation" },
-      h("header", {}, icon("flag"), h("h3", { text: "Situation" }), h("strong", { class: "rs-def", text: m.name }), need),
-      h("div", { class: "rs-sec-body" }, facts)
-    );
+  function breakdown(s, entry) {
+    if (cardFor !== entry) {
+      const model = breakdownOf(s, entry, { eyes: host.eyes(s) });
+      cardFor = entry;
+      card = breakdownBody(model);
+      clear(head).append(...breakdownHead(model, () => host.toggleBreakdown()));
+      panel.dataset.tier = model.grade.tier;
+    }
+    return card;
   }
-  const g = m.grade;
-  return h(
-    "section",
-    { class: "rs-sit", "aria-label": "Situation" },
-    m.news.map((n) => h("div", { class: `rs-sit-news ${n.tone}` }, h("strong", { text: n.title }), notes(n.lines))),
-    h(
-      "header",
-      { class: "rs-sit-head" },
-      h("div", { class: "rs-sit-top" }, h("span", { class: "hud-label", text: m.event || "Situation" }), need),
-      h("h3", { text: m.name })
-    ),
-    m.intro ? h("p", { class: "rs-text", text: m.intro }) : null,
-    facts,
-    m.stats.length
-      ? h(
-          "div",
-          { class: "rs-sit-day", dataset: { tier: g ? g.tier : "none" } },
-          g ? h("div", { class: "rs-sit-grade" }, h("span", { class: "hud-label", text: "QB grade" }), h("b", { class: "hud-num", text: g.text }), h("span", { text: g.band })) : null,
-          stats(m.stats)
-        )
-      : null
-  );
+
+  // Put the cards in the side panel. The same breakdown stays as it is,
+  // scrolled where it was. True when something new went in.
+  function fill(cards, own) {
+    panel.classList.toggle("rs-panel", !!own);
+    panel.classList.toggle("rs-drive", !own);
+    if (own) {
+      if (head.parentNode !== panel) panel.prepend(head);
+    } else {
+      head.remove();
+      delete panel.dataset.tier;
+    }
+    if (scroll.parentNode !== panel) panel.append(scroll, foot);
+    const list = cards.filter(Boolean).map((el) => ownCard(app, el));
+    if (own && scroll.firstChild === own) {
+      const rest = [...scroll.children].slice(1);
+      const want = list.slice(1);
+      if (rest.map((e) => e.outerHTML).join() !== want.map((e) => e.outerHTML).join()) {
+        for (const e of rest) e.remove();
+        scroll.append(...want);
+      }
+      return false;
+    }
+    clear(scroll).append(...list);
+    scroll.scrollTop = 0;
+    return true;
+  }
+
+  // True when the key was the panel's.
+  function key(code, take) {
+    if ((code === "ArrowUp" || code === "ArrowDown" || code === "PageUp" || code === "PageDown") && !panel.hidden && panel.classList.contains("rs-panel")) {
+      const by = code.startsWith("Page") ? 320 : 90;
+      take(() => scroll.scrollBy({ top: code.endsWith("Up") ? -by : by }), true);
+      return true;
+    }
+    return false;
+  }
+
+  return { breakdown, fill, key };
 }

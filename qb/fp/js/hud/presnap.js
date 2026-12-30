@@ -3,44 +3,14 @@
 // from one refresh to the next and lays it out around the rest of the HUD.
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
-import { keyCode } from "../controls/keys.js";
-import { renderDiagram, renderPlayCard, playDiagram } from "../play-card.js";
-import { arrange, screenShape, PANEL, PREVIEW, drawerModel, audibleModel, audiblePreview, protectionSummary, situationTools, dockItem, dockMode } from "./presnap-model.js";
+import { arrange, screenShape, PANEL, protectionSummary, dockItem, dockMode } from "./presnap-model.js";
+import { setText, setAttr, setClass, cls, px, press, put } from "./presnap-kit.js";
+import { createDrawer } from "./presnap-drawer.js";
+import { createAudibles } from "./presnap-audibles.js";
+import { dockTools as tools, paintTool, toolStrip } from "./tools-dock.js";
+import { createCardView } from "./card-view.js";
 
 export const part = "presnap";
-
-const setText = (el, t) => {
-  if (el.textContent !== t) el.textContent = t;
-};
-const setAttr = (el, k, v) => {
-  if (v === null || v === undefined || v === false) {
-    if (el.hasAttribute(k)) el.removeAttribute(k);
-  } else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
-};
-const setClass = (el, c) => {
-  if (el.className !== c) el.className = c;
-};
-const cls = (...a) => a.filter(Boolean).join(" ");
-const px = (v) => `${Math.round(v)}px`;
-
-// A press with the mouse leaves no focus behind, so a later Enter or Space
-// stays the game's.
-const noFocus = (ev) => ev.preventDefault();
-const press = (props, ...kids) => h("button", { type: "button", onmousedown: noFocus, ...props }, ...kids);
-
-const TOOL_RUN = {
-  next: (c) => c.nextSnap(),
-  pat: (c) => c.chooseTry("pat"),
-  two: (c) => c.chooseTry("two"),
-  onside: (c) => c.advancePossessionStep({ onside: true }),
-  kickoff: (c) => c.advancePossessionStep({ onside: false }),
-  timeout: (c) => c.callOffenseTimeout(),
-  spike: (c) => c.doSpike(),
-  kneel: (c) => c.doKneel(),
-  fg: (c) => c.doFieldGoal(),
-  punt: (c) => c.doPunt(),
-  tempo: (c) => c.toggleTempo(),
-};
 
 const RANK = { cam: 0, card: 1, adjust: 2 };
 
@@ -52,17 +22,14 @@ export function createPresnap(deps) {
   let dirty = true;
   let placed = null;
   let drawn = "";
-  let diagram = null;
-  let diagramKey = "";
   let panel = null; // { kind, el, update, natural }
   let cardOn = false;
-  let look = "";
-  let called = "";
+  const cardView = createCardView(deps, () => !!panel);
 
   // A new snap: nothing drawn for the last one is trusted.
   const invalidate = () => {
     dirty = true;
-    diagramKey = look = called = "";
+    cardView.invalidate();
   };
   const relayout = () => {
     dirty = true;
@@ -72,10 +39,6 @@ export function createPresnap(deps) {
   // ------------------------------------------------------------ dock
 
   const dock = { sig: "", items: new Map(), bar: null, first: null, mode: "" };
-
-  function tools(ctrl, opts) {
-    return situationTools(ctrl.availableActions(), opts).map((t) => ({ ...t, id: `sit-${t.id}`, keys: t.key ? [t.key] : [], run: () => TOOL_RUN[t.id](ctrl), sit: t.id }));
-  }
 
   function read(el, ctx) {
     if (!el) return null;
@@ -138,11 +101,6 @@ export function createPresnap(deps) {
     setText(rec.sub, it.sub || "");
     rec.sub.hidden = !it.sub;
     if (el.disabled !== !!it.disabled) el.disabled = !!it.disabled;
-    if (it.pips !== undefined && it.pips !== rec.pips) {
-      rec.pips = it.pips;
-      if (!rec.pipEl) rec.el.prepend((rec.pipEl = h("span", { class: "ps-pips", "aria-hidden": "true" }, h("i"), h("i"), h("i"))));
-      [...rec.pipEl.children].forEach((p, i) => p.classList.toggle("on", i < it.pips));
-    }
     if ((it.icon || "") !== rec.ico) {
       if (rec.icoEl) rec.icoEl.remove();
       rec.ico = it.icon || "";
@@ -158,7 +116,8 @@ export function createPresnap(deps) {
     setAttr(el, "title", it.title || null);
     setAttr(el, "aria-label", it.name || (it.sub ? `${it.label}, ${it.sub}` : null));
     setAttr(el, "aria-keyshortcuts", keys || null);
-    if (it.role === "card" || it.sit === "tempo") setAttr(el, "aria-pressed", String(!!it.on));
+    if (it.role === "card") setAttr(el, "aria-pressed", String(!!it.on));
+    if (it.sit) paintTool(rec, it);
     if (it.role === "adjust") setAttr(el, "aria-expanded", String(!!it.expanded));
   }
 
@@ -197,7 +156,7 @@ export function createPresnap(deps) {
       if (aside) actions.append((dock.first = take(aside)));
       if (main.length || extra.length) {
         const row = h("div", { class: "ps-row" }, main.map(take));
-        const strip = extra.length ? h("div", { class: "ps-tools", "data-n": String(Math.min(extra.length, 6)), role: "group", "aria-label": "Clock and special teams" }, extra.map(take)) : null;
+        const strip = extra.length ? toolStrip(extra.map(take)) : null;
         dock.bar = h("div", { class: cls("ps-bar", `m-${mode}`, strip && "has-tools", !same && "enter"), "data-n": String(main.length), role: "toolbar", "aria-label": ctx.live ? "Pocket moves" : "Actions" }, strip, row);
         actions.append(dock.bar);
         dock.first = dock.first || dock.bar;
@@ -216,10 +175,6 @@ export function createPresnap(deps) {
   }
 
   // ------------------------------------------------------------ panels
-
-  function closeBtn(onClose, key) {
-    return press({ class: "ps-x", "aria-label": "Close", title: `Close (${key})`, onclick: onClose }, kbd(key), icon("close"));
-  }
 
   function mount(kind, el, rest = {}) {
     el.setAttribute("data-fp-ui", "");
@@ -245,218 +200,22 @@ export function createPresnap(deps) {
     relayout();
   }
 
-  // on: { mike(id), slide(v), protect(on), audible(), kill(), hardCount(), dummy(), hear(), close() }
-  function drawer(s, on) {
-    const group = (name, title, key, shows = false) => {
-      const state = h("b", { class: "ps-state" });
-      const note = h("p", { class: "ps-note" });
-      const brief = h("p", { class: "ps-note brief" });
-      const body = h("div", { class: "ps-ctl" });
-      const el = h("section", { class: `ps-group g-${name}`, "aria-label": title }, h("div", { class: "ps-ghead" }, h("h3", { class: "hud-label", text: title }), shows ? state : null, note, brief, key ? kbd(key) : null), body);
-      return { el, state, body, say: (g) => {
-        setText(note, g.note);
-        setText(brief, g.brief);
-      } };
-    };
-    const mike = group("mike", "Mike", "M", true);
-    const slide = group("slide", "Slide");
-    const prot = group("protect", "Protection", "P");
-    mike.body.classList.add("ps-mikes");
-
-    const segs = (g, list, run, sound) => {
-      g.body.classList.add("ps-seg");
-      g.body.setAttribute("role", "group");
-      return list.map((o) => {
-        const arrow = o.id === "left" ? icon("left") : o.id === "right" ? icon("right") : null;
-        const words = h("span", { class: "ps-seg-t" }, h("b", { text: o.title }), h("span", { text: o.sub }));
-        const el = press(
-          { class: `ps-opt o-${o.id}`, "aria-label": o.name, "aria-keyshortcuts": o.key || null, onclick: () => {
-            if (el.getAttribute("aria-pressed") === "true") return;
-            cue(sound(o));
-            run(o.value);
-          } },
-          o.id === "left" ? [o.key ? kbd(o.key) : null, arrow, words] : [words, arrow, o.key ? kbd(o.key) : null]
-        );
-        g.body.append(el);
-        return el;
-      });
-    };
-
-    const calls = (name, title, list) => {
-      const recs = list.map((c) => {
-        const r = { c };
-        r.word = h("span", { class: "ps-word" });
-        r.cost = h("span", { class: "ps-cost hud-num", text: c.cost, title: "Play clock" });
-        r.note = h("span", { class: "ps-note" });
-        r.el = press(
-          { class: `ps-call c-${c.id}`, "aria-keyshortcuts": c.key, onclick: () => {
-            if (r.c.off) return cue("error");
-            if (c.id !== "audible") cue("select");
-            on[c.id]();
-          } },
-          h("span", { class: "ps-call-t" }, h("b", { text: c.title }), r.word),
-          r.cost,
-          kbd(c.key),
-          r.note
-        );
-        return r;
-      });
-      return { recs, el: h("section", { class: `ps-group g-${name}`, "aria-label": title }, h("div", { class: "ps-ghead" }, h("h3", { class: "hud-label", text: title })), h("div", { class: "ps-calls" }, recs.map((r) => r.el))) };
-    };
-
-    const m0 = drawerModel(s);
-    const slideEls = segs(slide, m0.slide.options, on.slide, () => "adjust");
-    const protEls = segs(prot, m0.protect.options, on.protect, (o) => (o.value ? "toggleOn" : "toggleOff"));
-    const line = calls("calls", "Calls at the line", m0.calls);
-    const cadence = calls("cadence", "Cadence", m0.cadence);
-    const by = h("span", { class: "ps-by" });
-    const head = h(
-      "header",
-      { class: "ps-head" },
-      h("h2", { text: "Adjust" }),
-      by,
-      press({ class: "ps-hear", "aria-label": "Hear call", "aria-keyshortcuts": "R", title: "Hear the call again (R)", onclick: on.hear }, icon("speaker"), h("span", { text: "Hear call" }), kbd("R")),
-      closeBtn(on.close, "Esc")
-    );
-    const el = h(
-      "div",
-      { class: "fp-drawer ps-panel hud-panel", role: "dialog", "aria-label": "Adjust at the line", dataset: { drawer: "adjust" } },
-      head,
-      h("div", { class: "ps-body" }, h("div", { class: "ps-col c1" }, mike.el, slide.el, prot.el), h("div", { class: "ps-col c2" }, line.el, cadence.el))
-    );
-
-    let seen = "";
-    let men = "";
-    const update = (st) => {
-      const m = drawerModel(st);
-      const key = JSON.stringify(m);
-      if (key === seen) return;
-      const first = !seen;
-      seen = key;
-      setText(by, m.by);
-      setClass(by, cls("ps-by", m.mine && "mine"));
-
-      setText(mike.state, m.mike.num);
-      mike.say(m.mike);
-      const ids = m.mike.men.map((d) => d.id).join(",");
-      if (ids !== men) {
-        men = ids;
-        const n = m.mike.men.length;
-        mike.body.style.setProperty("--cols", String(n > 4 ? Math.ceil(n / 2) : Math.max(1, n)));
-        clear(mike.body).append(
-          ...m.mike.men.map((d) => press({ class: "ps-mike hud-num", "aria-label": `Point Mike ${d.num}`, text: d.num, onclick: (ev) => {
-            if (ev.currentTarget.getAttribute("aria-pressed") === "true") return;
-            cue("adjust");
-            on.mike(d.id);
-          } }))
-        );
-      }
-      m.mike.men.forEach((d, i) => setAttr(mike.body.children[i], "aria-pressed", String(d.on)));
-
-      slide.say(m.slide);
-      m.slide.options.forEach((o, i) => setAttr(slideEls[i], "aria-pressed", String(o.on)));
-      prot.say(m.protect);
-      m.protect.options.forEach((o, i) => {
-        setAttr(protEls[i], "aria-pressed", String(o.on));
-        protEls[i].disabled = m.protect.off;
-      });
-
-      for (const [recs, list] of [[line.recs, m.calls], [cadence.recs, m.cadence]]) {
-        recs.forEach((r, i) => {
-          const c = (r.c = list[i]);
-          setText(r.word, c.word ? `“${c.word}”` : "");
-          r.word.hidden = !c.word;
-          setText(r.note, c.note);
-          setClass(r.el, cls("ps-call", `c-${c.id}`, c.off && "off", c.warn && "warn", c.spent && "spent"));
-          setAttr(r.el, "aria-disabled", c.off ? "true" : null);
-        });
-      }
-      // Most changes leave the drawer's height alone.
-      if (!first && panel && (panel.el.classList.contains("scrolls") || panel.el.offsetHeight !== panel.natural)) {
+  const host = {
+    app,
+    mount,
+    get shape() {
+      return shape;
+    },
+    resized() {
+      if (panel && (panel.el.classList.contains("scrolls") || panel.el.offsetHeight !== panel.natural)) {
         panel.natural = 0;
         dirty = true;
       }
-    };
-    update(s);
-    return mount("drawer", el, { update });
-  }
-
-  function audibles(s, { name, pick, close }) {
-    const m = audibleModel(s, name);
-    const cache = new Map();
-    const preview = (k) => {
-      if (!cache.has(k)) cache.set(k, audiblePreview(s, k));
-      return cache.get(k);
-    };
-    const cost = h("span", { class: "ps-cost hud-num", text: m.cost });
-    const costNote = h("span", { class: "ps-cost-note", text: m.costNote });
-    const costBox = h("span", { class: cls("ps-price", m.late && "warn") }, icon("clock"), cost, costNote);
-    const el = h("div", { class: "fp-menu ps-panel ps-menu hud-panel", role: "dialog", "aria-label": "Audibles" });
-    let rows = [];
-    let at = -1;
-    let focus = () => {};
-    let thumbs = false;
-
-    const build = () => {
-      const size = PREVIEW[shape];
-      const was = Math.max(0, at);
-      // Phones give every row its own small diagram.
-      thumbs = shape !== "wide";
-      at = -1;
-      const view = h("div", { class: "ps-view" });
-      focus = (j, sound = false) => {
-        if (j === at || !rows[j]) return;
-        if (rows[at]) rows[at].classList.remove("at");
-        at = j;
-        if (thumbs) return;
-        rows[j].classList.add("at");
-        if (sound) cue("move");
-        const d = preview(m.rows[j].concept);
-        clear(view);
-        if (d) view.append(renderDiagram(d, { w: size.w, h: size.h }));
-      };
-      rows = m.rows.map((r, j) => {
-        const d = thumbs ? preview(r.concept) : null;
-        return press(
-          { class: cls("ps-aud", r.name.length > 12 && "long"), "aria-keyshortcuts": String(r.n), "aria-label": `${r.name}${r.code ? `, code ${r.code}` : ""}`, onclick: () => {
-            cue("select");
-            pick(r.i);
-          }, onpointermove: (ev) => ev.pointerType === "mouse" && focus(j), onfocus: () => focus(j) },
-          h("span", { class: "ps-n hud-num", text: String(r.n) }),
-          h("span", { class: "ps-what" }, h("b", { text: r.name }), r.kind ? h("span", { class: "ps-kind", text: r.kind }) : null),
-          r.code ? h("span", { class: "ps-code", text: r.code }) : null,
-          d ? h("span", { class: "ps-thumb", "aria-hidden": "true" }, renderDiagram(d, { w: size.w, h: size.h, mini: true })) : null
-        );
-      });
-      clear(el);
-      // The rows come first in the page; the header is drawn above them.
-      el.append(h("div", { class: "ps-auds" }, rows.length ? rows : h("p", { class: "ps-note", text: "No audibles for this play" })));
-      if (!thumbs && rows.length) el.append(h("div", { class: "ps-preview", "aria-hidden": "true" }, view));
-      el.append(h("header", { class: "ps-head" }, h("h2", { text: "Audible" }), costBox, thumbs ? null : h("span", { class: "ps-hint" }, kbd("↑", "↓"), "Preview"), closeBtn(close, "Esc")));
-      focus(was);
-    };
-    build();
-
-    // Up and down move the preview while the menu is open.
-    const onKey = (ev) => {
-      if (thumbs || !rows.length || app.paused || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const code = keyCode(ev);
-      if (code !== "ArrowUp" && code !== "ArrowDown") return;
-      const over = document.querySelector("[data-overlay]");
-      if (over && !over.hidden) return;
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      if (!ev.repeat) focus((at + (code === "ArrowDown" ? 1 : rows.length - 1)) % rows.length, true);
-    };
-    window.addEventListener("keydown", onKey, true);
-    const update = (st) => {
-      const late = st.playClock < 3;
-      if (late === costBox.classList.contains("warn")) return;
-      setText(costNote, audibleModel(st, name).costNote);
-      costBox.classList.toggle("warn", late);
-    };
-    return mount("audibles", el, { update, build, drop: () => window.removeEventListener("keydown", onKey, true) });
-  }
+    },
+  };
+  // on: { mike(id), slide(v), protect(on), audible(), kill(), hardCount(), dummy(), hear(), close() }
+  const drawer = (s, on) => createDrawer(host, s, on);
+  const audibles = (s, on) => createAudibles(host, s, on);
 
   // ------------------------------------------------------------ layout
 
@@ -475,12 +234,6 @@ export function createPresnap(deps) {
     // The card rests on the same line as the dock.
     const low = dock ? Math.max(12, Math.round(ht - dock.bottom)) : edge(c.left);
     return { w, h: ht, z, top: top || (c.top || 48) / z, inset: { left: edge(c.left), right: edge(c.right), bottom: low }, dock };
-  }
-
-  function put(el, box) {
-    el.style.left = px(box.left);
-    el.style.bottom = px(box.bottom);
-    el.style.width = px(box.w);
   }
 
   function paintCardBtn(on) {
@@ -531,10 +284,7 @@ export function createPresnap(deps) {
       deps.refresh();
     }
     setAttr(bottom, "data-shape", shape);
-    if (open && (key !== diagramKey || !diagram)) {
-      diagramKey = key;
-      diagram = deps.diagram ? deps.diagram(s) : playDiagram(s, null);
-    }
+    const diagram = open ? cardView.read(s, key) : null;
     const input = { ...room, touch: !!app.touch, align: app.touch ? "right" : "center", card: open ? { expanded, facts: !!(diagram && diagram.facts.length) } : null, panel: null };
     if (panel) {
       const w = Math.min(room.w - room.inset.left - room.inset.right, PANEL[panel.kind][shape]);
@@ -555,37 +305,7 @@ export function createPresnap(deps) {
     const c = placed.card;
     paintCardBtn(!!c);
     if (!c) play.hidden = true;
-    else {
-      put(play, c);
-      play.classList.toggle("wide", c.expanded);
-      const want2 = `${key}|${c.dw}x${c.dh}|${c.expanded}|${c.side}|${hear}`;
-      const call = `${s.concept}|${s.killed ? 1 : 0}|${s.audibled || ""}`;
-      const fresh = !!called && call !== called;
-      called = call;
-      if (want2 !== look || !play.firstChild) {
-        look = want2;
-        const was = !play.hidden && play.firstChild ? play.firstChild.classList.contains("big") : null;
-        const el = renderPlayCard(diagram, {
-            onExpand: () => {
-              cue(c.expanded ? "close" : "open");
-              if (c.expanded) deps.card.hold(false);
-              else if (panel && deps.card.expanded) deps.dismiss();
-              deps.card.expand(!c.expanded);
-              deps.sync();
-            },
-            onHear: hear ? deps.hear : null,
-            expanded: c.expanded,
-            side: c.side,
-            w: c.dw,
-            h: c.dh,
-          });
-        if (was !== null && was !== c.expanded) el.classList.add(c.expanded ? "grow" : "shrink");
-        // A new play called at the line is marked on the card.
-        if (fresh) el.classList.add("fresh");
-        clear(play).append(el);
-      }
-      play.hidden = false;
-    }
+    else cardView.draw(s, key, c, hear);
     layout.invalidate();
   }
 

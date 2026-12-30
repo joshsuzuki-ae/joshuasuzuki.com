@@ -173,10 +173,10 @@ test("the card's details: a safety, halftime, an ungraded day and no passes", ()
 });
 
 test("the HUD swaps in its own card and styles it", () => {
-  const js = read("qb/fp/js/hud/result.js");
+  const js = read("qb/fp/js/hud/result-situation-card.js");
   const ui = read("qb/js/ui/situations-ui.js");
-  const css = read("qb/fp/hud-result.css");
-  assert.match(js, /\.map\(ownCard\)/);
+  const css = read("qb/fp/hud-result.css") + read("qb/fp/hud-result-situation.css");
+  assert.match(read("qb/fp/js/hud/result-breakdown.js"), /ownCard\(app, el\)/);
   for (const c of ["sit-panel", "sit-panel-compact"]) {
     assert.ok(ui.includes(c), `the main game's card is still .${c}`);
     assert.ok(js.includes(`contains("${c}")`));

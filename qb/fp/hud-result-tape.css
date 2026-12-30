@@ -1,0 +1,83 @@
+/* The teach tape. */
+
+/* ------------------------------------------------------------ teach tape */
+body.fp .fp-stage .rs-tape { z-index: var(--hud-z-float); pointer-events: auto; animation: hud-rise var(--hud-mid) var(--hud-ease) both; }
+body.fp .fp-stage .rs-t-root { display: flex; flex-direction: column; }
+body.fp .fp-stage .rs-t-cap { display: flex; flex-direction: column; gap: 6px; min-height: 92px; padding: var(--hud-s3) var(--hud-s4) 10px; }
+body.fp .fp-stage .rs-t-cap.in > * { animation: hud-fade var(--hud-slow) var(--hud-ease) both; }
+body.fp .fp-stage .rs-t-meta { order: 9; display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--hud-accent); }
+body.fp .fp-stage .rs-t-meta .hud-label { color: var(--hud-accent); }
+body.fp .fp-stage .rs-t-count { color: var(--hud-text-3); font: 700 var(--hud-t-sm) / 1 var(--hud-display); }
+body.fp .fp-stage .rs-t-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hud-s1) 10px; }
+body.fp .fp-stage .rs-t-step { color: var(--hud-text-3); font: 800 var(--hud-t-lg) / 1 var(--hud-display); letter-spacing: var(--hud-track-tight); text-transform: uppercase; }
+body.fp .fp-stage .rs-t-head { font: 800 var(--hud-t-lg) / 1.1 var(--hud-display); letter-spacing: var(--hud-track-tight); text-transform: uppercase; }
+body.fp .fp-stage .rs-t-head:empty, body.fp .fp-stage .rs-t-text:empty { display: none; }
+body.fp .fp-stage .rs-t-text { color: var(--hud-text-2); font-size: var(--hud-t-md); line-height: var(--hud-leading); text-wrap: pretty; transition: opacity var(--hud-slow) ease; }
+body.fp .fp-stage .rs-t-root.between .rs-t-text { opacity: 0.7; }
+
+body.fp .fp-stage .rs-steps { display: flex; gap: var(--hud-s1); padding: 0 var(--hud-s4) 10px; }
+body.fp .fp-stage .rs-step {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0;
+  padding: 0 var(--hud-s2);
+  border: 0;
+  border-top: 3px solid var(--hud-raised-3);
+  border-radius: 0 0 var(--hud-r-sm) var(--hud-r-sm);
+  background: var(--hud-raised);
+  color: var(--hud-text-3);
+  font: 700 var(--hud-t-sm) / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.fp .fp-stage .rs-step:hover { background: var(--hud-raised-2); color: var(--hud-text); }
+body.fp .fp-stage .rs-step i { font-style: normal; opacity: 0.7; }
+body.fp .fp-stage .rs-step span { overflow: hidden; text-overflow: ellipsis; }
+body.fp .fp-stage .rs-step.past { border-top-color: var(--hud-line-3); color: var(--hud-text-2); }
+body.fp .fp-stage .rs-step.on { border-top-color: var(--hud-accent); background: var(--hud-accent-soft); color: var(--hud-text); }
+body.fp .fp-stage .rs-step.on i { color: var(--hud-accent); opacity: 1; }
+body.fp .fp-stage .rs-t-deck { gap: 6px; }
+body.fp .fp-stage .rs-t-deck .rs-restart { margin-left: 0; }
+body.fp .fp-stage .rs-deck .rs-t-stop { background: var(--hud-raised-2); }
+
+/* ------------------------------------------------------- narrower windows */
+@media (max-width: 960px) {
+  body.fp .fp-stage .rs-t-deck .rs-t-cam kbd { display: none; }
+}
+
+/* Phones held upright and narrow windows. */
+@media (max-width: 720px) {
+  body.fp .fp-stage .rs-t-cap { min-height: 140px; padding: var(--hud-s3); }
+  body.fp .fp-stage .rs-t-meta { order: -1; flex: 1 0 100%; min-height: 32px; padding-right: 112px; }
+  body.fp .fp-stage .rs-t-deck .rs-t-stop { position: absolute; top: var(--hud-s2); right: var(--hud-s2); }
+  body.fp .fp-stage .rs-steps { padding: 0 var(--hud-s3) var(--hud-s2); }
+  body.fp .fp-stage .rs-step { justify-content: center; padding: 0 4px; font-size: var(--hud-t-xs); letter-spacing: 0.03em; }
+  body.fp .fp-stage .rs-step i { display: none; }
+  body.fp .fp-stage .rs-t-deck .rs-restart, body.fp .fp-stage .rs-t-deck .rs-time { display: none; }
+  body.fp .fp-stage .rs-t-deck .rs-t-stop { margin: 0; }
+  body.fp .fp-stage .rs-t-deck { justify-content: space-between; }
+}
+
+/* Short windows: phones on their side. */
+@media (max-height: 520px) and (min-width: 600px) {
+  body.fp .fp-stage .rs-t-cap { min-height: 0; gap: 3px; padding: 6px var(--hud-s3); }
+  body.fp .fp-stage .rs-t-meta { display: none; }
+  body.fp .fp-stage :is(.rs-t-step, .rs-t-head) { font-size: var(--hud-t-md); }
+  body.fp .fp-stage .rs-t-text { font-size: 13px; line-height: 1.3; }
+  body.fp .fp-stage .rs-steps { padding: 0 var(--hud-s3) 4px; }
+  body.fp .fp-stage .rs-step { height: 24px; }
+  body.fp .fp-stage .rs-t-deck .rs-time { display: block; }
+  body.fp .fp-stage .rs-t-deck .rs-t-stop { position: static; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.fp .fp-stage :is(.rs-tape, .rs-tape.rs-tape.rs-tape),
+  body.fp .fp-stage .rs-t-cap.in > * { animation: none; }
+  body.fp .fp-stage .rs-t-text { transition: none; }
+}

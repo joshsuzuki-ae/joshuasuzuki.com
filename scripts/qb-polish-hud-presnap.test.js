@@ -369,10 +369,11 @@ test("the camera switch keeps its corner from the snap to the result", () => {
 // ---------------------------------------------------------------- wiring
 
 test("the pre-snap HUD keeps its hooks and styles through the shared tokens", () => {
-  const view = read("qb", "fp", "js", "hud", "presnap.js");
-  const model = read("qb", "fp", "js", "hud", "presnap-model.js");
+  const all = (dir, re) => fs.readdirSync(path.join(ROOT, ...dir)).filter((n) => re.test(n)).map((n) => read(...dir, n)).join("\n");
+  const view = all(["qb", "fp", "js", "hud"], /^(presnap|card-|tools-dock)/);
+  const model = all(["qb", "fp", "js", "hud"], /^(presnap.*-model|presnap-shared|tools-model|card-size)/);
   const main = read("qb", "fp", "js", "main.js");
-  const css = read("qb", "fp", "hud-presnap.css");
+  const css = all(["qb", "fp"], /^hud-(presnap|tools).*\.css$/);
   const tokens = read("qb", "fp", "hud.css");
   for (const hook of ["data-play-btn", "data-drawer-btn", "fp-drawer ", "fp-menu ", "data-fp-ui"]) assert.ok(view.includes(hook), hook);
   assert.match(view, /stage\.append\(el\)/, "panels are direct children of the stage");
