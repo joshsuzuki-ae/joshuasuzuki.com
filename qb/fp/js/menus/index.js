@@ -8,7 +8,7 @@ import { createShell, firstInput } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
 import { registerSetting, settingChanged, exposeMenus, settingGroups, onSettingChange } from "./settings.js";
 import { cue, joinOthers, registerGuide, watchGuide, guideOf } from "./bridge.js";
-import { mainGameHref, matchup, dailyState, history, bookCard, situationCard, situationCount, gameState, leaveAsk, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
+import { mainGameHref, matchup, dailyState, history, bookCard, situationCard, situationCount, featuredFor, gameState, leaveAsk, discardAsk, dailyFinal, situationFinal, downWords, spotWords } from "./model.js";
 import { situations } from "./parts.js";
 import { createBackdrop } from "./backdrop-view.js";
 import { integrate } from "./integration.js";
@@ -345,16 +345,19 @@ export function createMenus(host) {
     const st = state();
     const lead = host.lead();
     const all = situations();
-    featured = all[(st.number * 7) % all.length].id;
+    const past = history(prefs, dateKey, 4);
+    // (Whoever has finished no Daily, as the start menu reckons it.)
+    const pick = featuredFor(all, st.number, !past.played);
+    featured = pick.id;
     return homeScreen({
       ...common(),
       lead,
       state: st,
       match: today(),
       book: bookCard(host.book()),
-      past: history(prefs, dateKey, 4),
+      past,
       count: situationCount,
-      featured: all[(st.number * 7) % all.length],
+      featured: pick,
       situations: all,
       guide: guideAct(),
       ask,
