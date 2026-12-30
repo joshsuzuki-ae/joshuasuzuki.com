@@ -101,6 +101,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   const grade = (b) => {
     const L = LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
+    b.players.squad?.quality?.(level);
     if (b.extra && b.extra.quality) b.extra.quality(level, L);
   };
 
