@@ -268,6 +268,34 @@ function rushAim(state, r) {
   return { x: ax, y: ay };
 }
 
+// Once the quarterback has been steered, a shift of his drop can bend an
+// assigned rusher's path around his blocker. Such a rusher goes through
+// the blocker instead, and is picked up as he draws level with him.
+const MEET_MISS = 0.9; // yards off his path from which the blocker would be missed
+const MEET_REACH = 2.2; // yards from which the blocker gets a hand on him as he draws level
+function meetBlocker(state, r, b, aim, dt) {
+  // (Linemen releasing on a screen let their men through.)
+  if (!b.block || (state.screen && state.screen.ol.includes(b.id))) return false;
+  const dx = aim.x - r.x;
+  const dy = aim.y - r.y;
+  const l = hypot(dx, dy) || 1;
+  const bx = b.x - r.x;
+  const by = b.y - r.y;
+  const g = hypot(bx, by);
+  const along = (bx * dx + by * dy) / l;
+  const off = Math.abs(bx * dy - by * dx) / l;
+  const level = r.y <= b.y + 0.3;
+  if (g < 1.15 || (g < MEET_REACH && (level || along < 0.5))) {
+    r.rush.phase = "engaged";
+    r.rush.engagedT = 0;
+    b.block.engaged = true;
+    return true;
+  }
+  if (off < MEET_MISS && along > 0 && along < l) return false;
+  steer(r, b.x, b.y, dt, { arrive: false, speedFrac: 0.92 });
+  return true;
+}
+
 const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
 
 export function rushStep(state, r, dt) {
@@ -322,6 +350,7 @@ export function rushStep(state, r, dt) {
   }
   if (rs.phase === "approach") {
     const aim = rushAim(state, r);
+    if (state.free && meetBlocker(state, r, b, aim, dt)) return;
     steer(r, aim.x, aim.y, dt, { arrive: false, speedFrac: 0.92 });
     // A twist: the man taking the crasher (and the looper, if the line passed
     // it) is waiting for him and gets a hand on him as he comes across. A
