@@ -4489,7 +4489,7 @@ function frame(now, paint = true) {
   const t0 = performance.now();
   const phaseNow = app.state ? app.state.phase : "";
   const inPlay = !!app.replay || !!app.sitSnap || phaseNow === "live" || phaseNow === "air" || phaseNow === "yac" || (!!app.postPlay && !app.postPlay.settled) || !!flow.loopTape;
-  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay)) applyScale();
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap, inPlay, app.sideline ? null : app.state)) applyScale();
   else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;

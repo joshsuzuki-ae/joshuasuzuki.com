@@ -64,7 +64,7 @@ export const nextLevel = (quality, fixed = null) => (fixed !== null ? Math.max(0
 // builds nothing.
 export function createSplitGovernor(today, next, isNext, still = () => true) {
   const on = () => (isNext() ? next : today);
-  let rested = 0;
+  let rested = 0, open = null;
   return {
     today, next,
     get level() { return on().level; },
@@ -72,7 +72,17 @@ export function createSplitGovernor(today, next, isNext, still = () => true) {
     get enabled() { return on().enabled; },
     set enabled(v) { today.enabled = next.enabled = v; },
     get cap() { return on().cap; },
-    tick: (ms, live) => { rested = 0; return on().tick(ms, live); },
+    // `snap`: the state of the snap on screen. Its play and the replay
+    // after it are one play to the new renderer's pacer, however they
+    // pause in between, so each snap gets one verdict.
+    tick(ms, live, snap = null) {
+      rested = 0;
+      if (!isNext()) { open = null; return today.tick(ms, live); }
+      if (live) open = snap;
+      else if (open && snap === open && snap.phase === "dead") return false;
+      else open = null;
+      return next.tick(ms, live);
+    },
     // A frame while `game` is held under a menu or its summary. The last
     // play of a finished game is judged here.
     rest(ms, game) {

@@ -283,6 +283,36 @@ test("First Person judges the last play under the summary and before the next ga
   assert.match(main, /governor\.end\(\)[^]*?picture\.prepare\(/);
 });
 
+test("First Person gives a snap and the replay after it one verdict", () => {
+  for (const [secs, tail] of [[4, 1.5], [2, 1.2], [1, 0.8]]) {
+    let falls = 0, at = 0;
+    const g = next.createSplitGovernor({ tick: assert.fail }, pace.createNextPacer({ onTooSlow: () => falls++ }), () => true);
+    for (let i = 1; i <= 6 && !at; i++) {
+      const s = { phase: "presnap" };
+      g.tick(80, false, s);
+      s.phase = "live";
+      for (let t = 0; t < secs * 1000; t += 80) g.tick(80, true, s);
+      s.phase = "dead";
+      for (let k = 0; k < 5; k++) assert.equal(g.tick(80, false, s), false);
+      for (let t = 0; t < tail * 1000; t += 80) g.tick(80, true, s);
+      g.tick(80, false, { phase: "presnap" });
+      if (falls) at = i;
+    }
+    assert.ok(at >= 3 && at <= 4, `${secs} s: ${at}`);
+  }
+  // Leaving for the sideline closes the play, and today's governor hears every frame.
+  const p = pace.createNextPacer(), heard = [];
+  let on = true;
+  const g = next.createSplitGovernor({ tick: (...a) => heard.push(a) }, p, () => on), s = { phase: "dead" };
+  for (let i = 0; i < 50; i++) g.tick(80, true, s);
+  assert.equal(g.tick(80, false, s), false);
+  assert.equal(g.tick(80, false, null), true);
+  on = false;
+  g.tick(16, false, s);
+  assert.deepEqual(heard, [[16, false]]);
+  assert.match(src("fp/js/main.js"), /governor\.tick\(gap, inPlay, [^)]*app\.state\)/);
+});
+
 test("on a 120 Hz screen 60 fps stays the target", () => {
   for (const ms of [1000 / 120, 1000 / 90, (i) => (i % 2 ? 1000 / 120 : 1000 / 60), 1000 / 60]) {
     const p = pace.createNextPacer({ onTooSlow: assert.fail });
