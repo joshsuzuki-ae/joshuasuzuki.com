@@ -5,6 +5,7 @@
 // full call. This file is what is first person's own: its inputs, its HUD
 // and its frame loop.
 import { DT, command, mikeCandidates } from "../../js/sim/engine.js";
+import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
@@ -14,7 +15,7 @@ import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme, situationRoad } from "../../js/render/teams.js";
-import { situationLine } from "../../js/ui/panels.js";
+import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
@@ -31,12 +32,12 @@ import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
-import { createView, updateView, ballAhead, cameraOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { nextMike, aimedMike } from "./line.js";
+import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
-import { createPlayCard, playDiagram } from "./play-card.js";
+import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";

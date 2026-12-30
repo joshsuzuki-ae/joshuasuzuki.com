@@ -1300,7 +1300,7 @@ test("first person draws with the shared world and keeps no football of its own"
     assert.ok(!/getContext\(/.test(text), `${name}: the world owns the canvas`);
   }
   // The voices, the call language and the code words are the shared ones.
-  assert.match(src[path.join("hud", "presnap-model.js")], /from "\.\.\/\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
+  assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
   assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: true \}/);
   assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "no base rhythm-bar override");
