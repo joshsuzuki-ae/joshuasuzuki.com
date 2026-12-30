@@ -1266,6 +1266,8 @@ export function stopShake(view) {
   const f = feels.get(view);
   if (f) { dropShake(f.body); dropTurn(f.turn); }
 }
+// The host of a turn under way, from its first frame, or null.
+export const turnHost = (view) => { const f = feels.get(view); return f && f.turn && f.turn.live && view.mode !== "sky" ? f.turn : null; };
 // The turn of the head on a play fake (camera/head-turn.js), or undefined.
 export function headTurn(view) {
   const f = feels.get(view);

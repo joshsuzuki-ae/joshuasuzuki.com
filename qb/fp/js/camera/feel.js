@@ -187,9 +187,11 @@ export function feelAfter(f, view, s, ctx, dt, cut, kit) {
 export const ARRIVE = Object.freeze({ time: 0.32, helmet: 0.05, sky: -0.06 });
 
 // Adds the feel to the drawn camera. `still` gives the camera as it is with
-// the shake off, for whatever decides from it.
+// the shake off, for whatever decides from it; "unturned" keeps the shake
+// and leaves out only the turn of the head.
 export function feelOn(f, view, out, still = false) {
   if (f.turn && !still) turnOn(f.turn, view, out);
+  if (still === "unturned") still = false;
   const sky = view.mode === "sky";
   const left = still ? 1 : shakeLeft(f.body);
   if (left < 1 && !sky) {
