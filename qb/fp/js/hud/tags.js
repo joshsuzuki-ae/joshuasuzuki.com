@@ -19,6 +19,11 @@ const px = (v) => Math.round(v * 4) / 4;
 const show = (e, on) => {
   if (e.hidden !== !on) e.hidden = !on;
 };
+// Pointers and leaders come and go often, so they stay laid out.
+const reveal = (e, on) => {
+  const v = on ? "" : "hidden";
+  if (e.style.visibility !== v) e.style.visibility = v;
+};
 const text = (e, t) => {
   if (e.textContent !== t) e.textContent = t;
 };
@@ -180,14 +185,14 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     const t = lead.line || it.side ? null : Math.round(lead.tip / B.k);
     if (d.t !== t) {
       d.t = t;
-      if (t === null) show(d.tip, false);
+      if (t === null) reveal(d.tip, false);
       else {
-        show(d.tip, true);
+        reveal(d.tip, true);
         d.tip.style.transform = `translateX(${t}px)`;
       }
     }
     if (!lead.line || it.tucked) {
-      if (d.line) show(d.line, false);
+      if (d.line) reveal(d.line, false);
       return;
     }
     if (!d.line) {
@@ -200,12 +205,12 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       d.tr = tr;
       d.line.style.transform = tr;
     }
-    show(d.line, true);
+    reveal(d.line, true);
   }
 
   function hide(d) {
     show(d.e, false);
-    if (d.line) show(d.line, false);
+    if (d.line) reveal(d.line, false);
   }
 
   function drawChip(d, it, cls) {
@@ -292,9 +297,12 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
           let d = map.get(it.id);
           if (!d) map.set(it.id, (d = chipTag(it.id, it.cue)));
           if (it.cue) {
-            drawChip(d, it, it.cls.replace("fp-target", "fp-cue"));
-            show(d.tip, false);
-            d.t = null;
+            if (d.cls !== it.cls) {
+              d.cls = it.cls;
+              d.cueCls = it.cls.replace("fp-target", "fp-cue");
+            }
+            drawChip(d, it, d.cueCls);
+            reveal(d.tip, false);
             continue;
           }
           drawChip(d, it, it.cls);

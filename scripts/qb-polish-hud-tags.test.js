@@ -150,6 +150,22 @@ test("a chip travels the whole way to and from an edge", async () => {
   }
 });
 
+test("two chips leaving an edge together keep their order", async () => {
+  const { L } = await mods;
+  const box = { left: 10, top: 70, right: 380, bottom: 760 };
+  const lay = L.createTagLayout();
+  const opts = { level: 374, above: true, sticky: true, gap: 12, edgeGap: 12 };
+  const items = [tag("a", 130, 400, { side: -1, near: 2 }), tag("b", 135, 400, { side: -1, near: 1.2 })];
+  L.layoutTags(lay, items, box, [], Infinity, opts);
+  assert.ok(items[0].cy < items[1].cy);
+  for (const t of items) t.side = 0;
+  for (let f = 0; f < 60; f++) {
+    L.layoutTags(lay, items, box, [], DT, opts);
+    clear(items, box, [], "leaving together");
+    assert.ok(items[0].cy < items[1].cy, `frame ${f}: the upper chip stays above`);
+  }
+});
+
 test("a tag on the edge of a conflict does not oscillate", async () => {
   const { L } = await mods;
   const lay = L.createTagLayout();
@@ -400,6 +416,10 @@ test("tucked tags go quickly and a held one stays", async () => {
   let items = frame(M, V, B, f);
   assert.match(items[0].cls, /^fp-mark fp-target\b.* on\b.* holding lob/);
   assert.equal(B.prompt.text, "LOB LET GO");
+  f.aim = items[1].id;
+  f.now = 8;
+  items = frame(M, V, B, f);
+  assert.deepEqual(items.filter((t) => t.on).map((t) => t.id), [id], "only the held chip is lit");
   for (let k = 0; k < 120 && !s.tucked; k++) {
     engine.step(s);
     engine.command(s, { type: "run", decidedAt: s.t });
@@ -446,6 +466,12 @@ test("a back swaying across the edge nearby does not blink in and out", async ()
 test("the stylesheet keeps to the shared tokens", () => {
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-tags.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /backdrop-filter|#[0-9a-f]{3,8}\b|rgba?\(/i);
-  for (const [, props] of css.matchAll(/transition:([^;]+);/g)) assert.doesNotMatch(props, /transform|all|width|left|top/);
+  for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    for (const [, props] of body.matchAll(/transition:([^;]+);/g)) {
+      assert.doesNotMatch(props, /\ball\b|width|left|top|background|shadow|color/);
+      // The box itself follows the picture with no lag.
+      if (!/\.fp-tag-face\s*$/.test(sel)) assert.doesNotMatch(props, /transform/);
+    }
+  }
   assert.match(css, /prefers-reduced-motion/);
 });

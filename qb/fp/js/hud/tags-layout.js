@@ -56,7 +56,7 @@ const TAG = 2;
 
 export function createTagLayout(options = {}) {
   const o = { ...LAYOUT, ...options };
-  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, order: [], seq: 0, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
+  return { o, tags: new Map(), taken: [], n: 0, hud: 0, frame: 0, time: 0, cols: { l: [], r: [] }, at: { x: 0, y: 0, by: 0 }, cost: 0, order: [], seq: 0, k: 1, sticky: false, inner: { left: 0, top: 0, right: 0, bottom: 0 } };
 }
 
 export function resetTagLayout(L) {
@@ -323,6 +323,9 @@ function placeOne(L, T, box, dt, fresh) {
 
 const nearer = (a, b) => a.near - b.near;
 const earlier = (a, b) => a.seq - b.seq;
+// Chips leaving a column together take their places from the lowest up, as
+// they were drawn, so they don't cross on the way in.
+const lowestFirst = (a, b) => (a.enters && b.enters ? b.cy - a.cy || a.seq - b.seq : a.seq - b.seq);
 
 // The men past one edge, in a column down it in the order given. The column
 // starts at `level` and slides as one to the nearest stretch the HUD leaves.
@@ -455,7 +458,7 @@ function freeInColumn(L, x, want, hw, hh, top, bottom, up = false) {
 function tagFor(L, id) {
   let T = L.tags.get(id);
   if (!T) {
-    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false, from: 0, slid: 0 };
+    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false, from: 0, slid: 0, enters: false };
     L.tags.set(id, T);
   }
   return T;
@@ -467,12 +470,20 @@ const resting = (T) => !T.side && !T.fresh && !T.wasSide && T.way === 0 && !T.ho
 function rank(L, items) {
   const order = L.order;
   order.length = 0;
+  const first = L.seq;
+  let enter = 0;
   for (let i = 0; i < items.length; i++) {
     const T = L.tags.get(items[i].id);
+    T.enters = L.sticky && !T.side && !T.fresh && !!T.wasSide;
+    if (T.enters) enter++;
     if (!T.side && (T.fresh || T.wasSide)) T.seq = ++L.seq;
     order.push(T);
   }
-  order.sort(earlier);
+  if (enter > 1 && enter === L.seq - first) {
+    order.sort(lowestFirst);
+    let seq = first;
+    for (let i = 0; i < order.length; i++) if (order[i].enters) order[i].seq = ++seq;
+  } else order.sort(earlier);
   const lower = L.o.lower * L.k;
   for (let j = 1; j < order.length; j++) {
     const U = order[j];
@@ -561,6 +572,7 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
   const g = gap / 2;
   const inner = L.inner;
   L.k = k;
+  L.sticky = !!opts.sticky;
   inner.left = box.left - g;
   inner.top = box.top - g;
   inner.right = box.right + g;
@@ -627,6 +639,12 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
       T.kx = T.gx - T.hx;
       T.ky = T.gy - T.hy;
       take(L, T.gx - T.hw, T.gy - T.hh, T.gx + T.hw, T.gy + T.hh, TAG, T);
+      // A chip still on its way also holds the place it is drawn in.
+      if (L.sticky && !T.fresh && !moved && Math.hypot(T.ox - T.kx, T.oy - T.ky) > T.hh / 2) {
+        const x = T.hx + T.ox;
+        const y = T.hy + T.oy;
+        take(L, x - T.hw, y - T.hh, x + T.hw, y + T.hh, TAG, T);
+      }
     }
     const tx = T.gx - T.hx;
     const ty = T.gy - T.hy;
