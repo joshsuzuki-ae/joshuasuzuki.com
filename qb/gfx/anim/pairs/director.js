@@ -78,7 +78,8 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     return way;
   };
   for (const [id, e] of recording.at(t, true, fade * 60)) {
-    if (fade && e.pose && e.age < fade) e.w *= smoother(e.age / fade);
+    const share = e.w, into = fade && e.pose && e.age < fade ? smoother(e.age / fade) : 1;
+    e.w *= into;
     let B0 = poseOf && (e.edit || e.w < 0.999) ? poseOf(id, {}) : null;
     if (e.edit && !B0) continue;
     // Start from what was on him before: a reach, or a block half let go.
@@ -95,9 +96,19 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
     if (kept && B0 && way) way.track = e.from;
-    slots.set(id, slotOf(id, e, compose(e, B0, undefined, way)));
+    const P = compose(e, B0, undefined, way);
+    // The game often jolts a man as he is taken. While he eases in, his
+    // body goes the way it was recorded going and only works off the gap.
+    if (kept && B0 && into < 1 && e.role !== "carrier" && P !== e.pose) {
+      const key = `${id}|gap`, since = Math.round((t - e.age) * 60), dx = B0.p[1][0] - e.pose.p[1][0], dy = B0.p[1][1] - e.pose.p[1][1];
+      let g = kept.get(key);
+      if (!g || g.since !== since) kept.set(key, (g = { since, dx, dy }));
+      const k = (1 - e.w) * share;
+      P.shift([(g.dx - dx) * k, (g.dy - dy) * k, 0]);
+    }
+    slots.set(id, slotOf(id, e, P));
   }
-  if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace("|under", ""))) kept.delete(id);
+  if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
   return slots;
 }
 
