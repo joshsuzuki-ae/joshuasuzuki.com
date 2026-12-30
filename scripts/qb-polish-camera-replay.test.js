@@ -169,7 +169,10 @@ test("the helmet looks at the target by the release and follows without whipping
         cam.at(play.release, c);
         const i = Math.round(play.release * 60);
         const j = play.target >= 0 ? play.target : play.subject;
-        assert.ok(Math.abs(T.wrap(c.yaw - Math.atan2(play.py(j, i) - c.y, play.px(j, i) - c.x))) < 0.3, "on the target at the release");
+        // He looks where he throws, with the receiver still in the picture.
+        const area = T.openArea(shape);
+        const off = (x, y) => Math.abs((T.project(c, shape.aspect, x, y, 1).u - area.left) / (area.right - area.left) - 0.5) * 2;
+        assert.ok(off(play.px(j, i), play.py(j, i)) < 0.8 && off(play.land.x, play.land.y) < 0.7, "on the target at the release");
       }
       assert.ok(cam.hide(1, new Set()).has(play.s.qb.id));
     }
