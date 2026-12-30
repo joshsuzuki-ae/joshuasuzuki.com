@@ -46,6 +46,7 @@ export const UNWIND = Object.freeze({
   deepest: 164 * DEG, // the planned path never goes past this
   knee: 160 * DEG, // past here the player's look is squeezed
   most: 175 * DEG, // and never reaches this
+  across: 176 * DEG, // deepest on a narrow picture, opening away from the back
   least: 0.6, // least share of `far` travelled from a look already that way
   carry: 0.25, // share of the look at the snap that shifts the deepest point
   creep: 0.07, // most share of the turn given back while lingering
@@ -296,37 +297,44 @@ export function planTurn(play) {
   // On an upright phone the game turns the look toward the reads itself.
   const auto = tall > 0.5 && Math.abs(look) <= 0.2;
   const aim = auto ? openingOf(play) : look;
-  const way = chooseWay(pistol ? { ...play, stance } : play, reads, mesh, auto ? 0 : look, auto ? aim : 0);
+  let way = chooseWay(pistol ? { ...play, stance } : play, reads, mesh, auto ? 0 : look, auto ? aim : 0);
+  // A narrow picture misses a back who goes by on the other side. Where
+  // the game's own turn is small he opens to the back's side; elsewhere he
+  // goes further round to find him.
+  const narrow = center && !quick && mesh.there && !!play.side;
+  if (narrow && auto && Math.abs(aim) < 20 * DEG) way = play.side;
+  const across = narrow && play.side === -way ? tall : 0;
+  const deepest = lerp(UNWIND.deepest, UNWIND.across + 2 * DEG, across);
 
   // How far.
   let far = T.far * DEG;
   // A quick fake held longer has time for a deeper turn.
   if (center && quick) far += clamp(fake - 0.45, 0, 0.3) * 70 * DEG;
   // A narrow picture needs the head further round to find the back.
-  if (center) far = lerp(far, Math.max(far, 162 * DEG), quick ? 0 : tall);
+  if (center) far = lerp(far, Math.max(far, across ? UNWIND.across : 162 * DEG), quick ? 0 : tall);
   else far *= lerp(1, 0.85, tall);
   if (!mesh.there) far *= center ? 0.9 : 0.75;
   // Glancing away from the back in the gun would only hide him.
   else if (!center && play.side === -way) far *= 0.6;
   // That further turn is given a little more speed to get there in time.
-  const full = T.top * DEG * lerp(1, center && !quick ? Math.max(0.95, 300 / T.top) : 0.95, tall);
+  const full = T.top * DEG * lerp(1, center && !quick ? Math.max(0.95, 300 / T.top) + 0.08 * across : 0.95, tall);
   const top = lerp(Math.min(full, 125 * DEG) * Math.min(1, gain * 2), full, clamp(gain * 2 - 1, 0, 1));
 
   // The deepest point off downfield, and the travel there from the look.
   const own = look * way;
   let deep = far * size + own * lerp(1, UNWIND.carry, gain);
-  deep = clamp(deep, Math.min(own + far * size * UNWIND.least, UNWIND.deepest), UNWIND.deepest);
+  deep = clamp(deep, Math.min(own + far * size * UNWIND.least, deepest), deepest);
   let travel = Math.max(8 * DEG, deep - own);
   // How much of that the game's own turn is expected to cover.
   const swung = auto ? clamp((aim - look) * way, 0, 1.1) : 0;
   const lead = center ? swung : 0;
-  if (lead > 0) travel = Math.max(travel, Math.min(lead + far * size * 0.5, UNWIND.deepest - own));
+  if (lead > 0) travel = Math.max(travel, Math.min(lead + far * size * 0.5, deepest - own));
   // In the gun that turn comes late and does most of the glancing itself.
   if (!center) travel *= lerp(1, 0.35, smooth(swung / (30 * DEG)));
 
   // Fit the way out under the top speed.
   const least = out * lerp(1.1, 0.9, gain);
-  const room = Math.max(least, out, Math.min(out * 1.3, leave - from + 0.03));
+  const room = Math.max(least, out, Math.min(out * 1.3, leave - from + 0.03 + 0.08 * across));
   out = clamp((travel * OUT_SHAPE) / (top * 0.98), least, room);
   travel = Math.min(travel, (top * out) / OUT_SHAPE);
   const peak = from + out;
@@ -387,6 +395,7 @@ export function planTurn(play) {
   return {
     way, look, travel, from, peak, leave, settled: home.settled, end: home.t, rest, creep: drift.x, lead: given,
     go, drift, home, gain, tall, center, auto, aim,
+    knee: lerp(UNWIND.knee, UNWIND.across, across),
     dip: T.dip * DEG * size * lerp(1, 0.8, tall) * (mesh.there ? 1 : 0.5),
     pass: lerp(1, T.pass, gain),
     lens: center && !pistol && gain >= 1 ? UNWIND.lens * (1 - tall) : 0,
@@ -406,9 +415,9 @@ export function travelAt(P, t) {
 }
 
 // Squeezes what lies past the knee.
-function squeeze(a) {
-  const { knee, most } = UNWIND;
-  return a <= knee ? a : knee + (most - knee) * Math.tanh((a - knee) / (most - knee));
+function squeeze(a, knee) {
+  const room = UNWIND.most - UNWIND.knee;
+  return a <= knee ? a : knee + room * Math.tanh((a - knee) / room);
 }
 
 // Keeps a share of the path `x` however much is taken off it.
@@ -455,8 +464,12 @@ export function createModel() {
       // leads; coming home it bends from there onto that look.
       const held = clamp(shift, -0.15 * P.travel, 0.8 * P.travel);
       let base = x;
-      if (held !== 0) {
-        if (t >= P.peak || held < 0) base = x * (1 - held / P.travel);
+      if (held < 0) {
+        // Against the turn it is taken up whole going out.
+        const back = Math.max(shift, -0.6);
+        base = t < P.peak ? x - back : (x / P.travel) * (P.travel - back);
+      } else if (held !== 0) {
+        if (t >= P.peak) base = x * (1 - held / P.travel);
         else base = floorAt(x - held, Math.min(held, 0.15 * P.travel, 0.9 * (P.travel - held)));
       }
       // Never past home, so the turn stays on its own side.
@@ -464,7 +477,7 @@ export function createModel() {
       let a = base - grip * mine;
       if (a < base) a = atLeast(a, base);
       const drawn = i.look * P.way + a;
-      if (drawn > UNWIND.knee) a = Math.max(0, a - (drawn - squeeze(drawn)));
+      if (drawn > P.knee) a = Math.max(0, a - (drawn - squeeze(drawn, P.knee)));
       out.yaw = a * P.way;
       out.home = 0;
       out.on = k;

@@ -199,7 +199,7 @@ test("on an upright phone the game's own turn moves where the head comes home", 
       if (t > 0.11) look += Math.max(-4 * DT, Math.min(4 * DT, (to - look) * (1 - Math.exp(-DT * 7))));
       w.yaw = UP + look;
     } });
-    if (Math.abs(to) > 0.2) assert.equal(r.way, Math.sign(to), nameOf(s));
+    if (Math.abs(r.plan.aim) >= 20 * DEG && Math.abs(to) > 0.2) assert.equal(r.way, Math.sign(to), nameOf(s));
     let dir = 0, flips = 0, top = 0;
     for (let k = 1; k < r.rows.length; k++) {
       const vel = (r.rows[k].head - r.rows[k - 1].head) / DT;
@@ -208,10 +208,15 @@ test("on an upright phone the game's own turn moves where the head comes home", 
     }
     assert.equal(flips, 1, nameOf(s));
     assert.ok(top < 400 * DEG, `${nameOf(s)} ${top / DEG}`);
-    assert.ok(Math.max(...r.rows.map((f) => f.head * r.way)) < UNWIND.most);
+    assert.ok(Math.max(...r.rows.map((f) => f.head * r.way)) <= UNWIND.across + 1e-6);
     assert.equal(r.past, 0);
   }
   for (const s of GUN) assert.ok(run(s, { aspect: PHONE }).peak < 45 * DEG);
+  // A back going by on the far side is looked for further round.
+  const far = planTurn(playWith([14, 16], { kind: "boot", boot: 1, side: -1, aspect: PHONE }));
+  const near = planTurn(playWith([14, 16], { kind: "boot", boot: 1, side: 1, aspect: PHONE }));
+  assert.equal(far.way, 1);
+  assert.ok(far.travel > near.travel + 8 * DEG);
 });
 
 test("cut short at any moment, the head unwinds home", () => {
