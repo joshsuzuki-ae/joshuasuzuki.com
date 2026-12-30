@@ -47,6 +47,7 @@ function sheetKeys(el) {
   el.addEventListener("keydown", (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const code = ev.code || ev.key;
+    if (code === "Tab" || DIRS[code]) el.dataset.input = "keys";
     if (code === "Tab") return trapTab(el, ev);
     const dir = DIRS[code];
     if (!dir) return;
