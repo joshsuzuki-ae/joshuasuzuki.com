@@ -13,7 +13,9 @@ const { pathToFileURL } = require("node:url");
 const ROOT = path.join(__dirname, "..");
 const load = (file) => import(pathToFileURL(path.join(ROOT, "qb", file)).href);
 const fp = (file) => load(`fp/js/${file}`);
-const resultSrc = (file) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", file), "utf8");
+// The result HUD is spread over several files; read together, in this order.
+const RESULT_FILES = { "result.js": ["result.js", "result-transport.js", "result-tape-view.js"], "result-model.js": ["result-words.js", "result-model.js", "result-breakdown-model.js"] };
+const resultSrc = (file) => (RESULT_FILES[file] || [file]).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", f), "utf8")).join("\n");
 const sim = (file) => load(`js/sim/${file}`);
 
 const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true };
@@ -3436,7 +3438,7 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*color: var\(--muted\);/, "All-22 coverage sits quietly on the secondary line");
   assert.match(playCardSrc, /class: "pc-field"/, "play card draws its own field surface");
-  const presnapCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "hud-presnap.css"), "utf8");
+  const presnapCss = ["hud-presnap.css", "hud-presnap-card.css"].map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", f), "utf8")).join("\n");
   assert.match(presnapCss, /--ps-field: var\(--hud-surface-2\)/, "play card uses the HUD's dark surface");
   assert.match(presnapCss, /\.pc-field \{ fill: var\(--ps-field\); \}/, "play card field takes that surface");
 });
