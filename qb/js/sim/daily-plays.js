@@ -2,6 +2,7 @@ import { CONCEPTS, fitPlayName, motionAllowed } from "./offense.js";
 import { PLAYBOOKS, bookSetup } from "./playbooks.js";
 import { CONCEPT_VALUE } from "./concept-beats.js";
 import { beatsSituation } from "./defense.js";
+import { MOMENTS } from "./daily-moments.js";
 
 // The plays each playbook calls in the Daily (daily-plan.js plans them,
 // game.js draws them). A list of its own: the book's pass plays and about
@@ -11,9 +12,11 @@ import { beatsSituation } from "./defense.js";
 //
 // Each play was measured in its book and formations. `clear` is about how
 // often one draw of it gives a clear key; `off` lists the spots (see
-// dailySpots) where it is too weak to call.
+// dailySpots) where it is too weak to call. `worth` overrides the concept's.
 
 const DEEP = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
+// Dropbacks that usually go downfield, fit for a shot beside the deep calls.
+const DOWNFIELD = new Set(["dagger", "zIn", "yCross", "smash", "flood"]);
 const SIDELINE = new Set(["flood", "smash", "curlFlat", "stick", "daggerStick", "slantFlat"]);
 
 // Concepts whose usual answer looks alike. A day takes one of each group,
@@ -28,31 +31,35 @@ const GROUPS = {
   postDig: ["zIn", "paShot", "burnerPost", "longDig"],
   rpo: ["rpoSlants", "rpoStick", "shovel"],
 };
-const GROUP_CAP = { shanahan: { deepCross: 2 }, mcvay: { deepCross: 2 }, johnson: { deepCross: 2 } };
+const GROUP_CAP = { shanahan: { deepCross: 2 }, mcvay: { deepCross: 2 }, johnson: { deepCross: 2 }, reid: { rpo: 2 } };
 export const groupCap = (bookId, group) => (GROUP_CAP[bookId] && GROUP_CAP[bookId][group]) || 1;
 
 // About what a concept's answer is worth (read-ladder.js readWorth), so a
 // day's five can be balanced.
 const WORTH = {
-  allGoSpecial: 0.61, bubbleScreen: 0, burnerPost: 0.6, curlFlat: 0.39, dagger: 0.61, daggerStick: 0.39, drift: 0.72,
-  drive: 0.42, fleaFlicker: 1.5, flood: 0.65, leakShot: 0.58, lion: 0.19, longDig: 0.61, mesh: 0.3, overWheel: 0.89,
-  paBoot: 0.72, paCrossers: 0.8, paShot: 0.76, rbScreen: 0, rpoSlants: 0, rpoStick: 0.09, shovel: 0, slantFlat: 0.13,
-  smash: 0.68, spacing: 0.18, stick: 0.31, teScreen: 0, texas: 0.46, verts: 0.74, yCross: 0.65, yankee: 1.02, zIn: 0.71,
+  allGoSpecial: 0.5, bubbleScreen: 0, burnerPost: 0.58, curlFlat: 0.4, dagger: 0.56, daggerStick: 0.41, drift: 0.62,
+  drive: 0.4, fleaFlicker: 1.5, flood: 0.62, leakShot: 0.62, lion: 0.2, longDig: 0.62, mesh: 0.42, overWheel: 0.88,
+  paBoot: 0.68, paCrossers: 0.85, paShot: 0.72, rbScreen: 0, rpoSlants: 0, rpoStick: 0.09, shovel: 0, slantFlat: 0.12,
+  smash: 0.68, spacing: 0.19, stick: 0.32, teScreen: 0, texas: 0.5, verts: 0.88, yCross: 0.66, yankee: 0.95, zIn: 0.71,
 };
 
 // Two plays that only work in a few spots against a few coverages. They come
 // up about once a week, there and nowhere else, with the front expecting run.
+// `coverages` weighs the looks they are drawn against.
 const RARE = {
   shovel: {
     fits: (s) => s.los >= 18 && s.los < 80 && ((s.down === 3 && s.togo <= 3) || (s.down === 2 && s.togo <= 5)),
-    coverages: (s) => (s.down === 3 ? ["cover3", "cover3Match", "cover6"] : ["cover3Match", "tampa2", "cover3"]),
+    coverages: (s) => (s.down === 3 ? { cover3: 1, cover3Match: 1, cover6: 1 } : { cover3Match: 1, tampa2: 1, cover3: 1 }),
   },
   fleaFlicker: {
     fits: (s) => s.los >= 20 && s.los <= 70 && (s.down === 1 || (s.down === 2 && s.togo <= 10)),
-    coverages: () => ["cover3", "simPressure"],
+    coverages: () => ({ cover3: 2, simPressure: 1 }),
   },
 };
 export const RARE_RUN_CREDIBILITY = 0.9;
+
+// Spots where a concept is weak in every book that calls it.
+const OFF = { dagger: ["redZone"], overWheel: ["redZone"], smash: ["thirdLong"] };
 
 function play(name, concept, formations, type, o = {}) {
   return {
@@ -62,12 +69,13 @@ function play(name, concept, formations, type, o = {}) {
     weight: o.weight ?? (o.signature ? 2 : o.own ? 1.3 : 1),
     condensed: !!o.condensed,
     motion: o.motion || null,
-    off: o.off || [],
+    off: [...(OFF[concept] || []), ...(o.off || [])],
     beats: !!o.beats,
     rare: !!o.rare,
     clear: o.clear,
-    worth: WORTH[concept],
+    worth: o.worth ?? WORTH[concept],
     deep: DEEP.has(concept),
+    shot: DEEP.has(concept) || DOWNFIELD.has(concept) || type === "pa",
     sideline: SIDELINE.has(concept),
     groups: Object.keys(GROUPS).filter((g) => GROUPS[g].includes(concept)),
   };
@@ -83,7 +91,7 @@ const POOLS = {
     play("Shallow", "drive", ["ucDoubles"], "dropback", { own: true, clear: 0.52 }),
     play("Jet Sweep RB Screen", "rbScreen", ["gunTrey"], "screen", { own: true, motion: "jet", beats: true, clear: 0.67 }),
     play("Wanda Crossers", "paCrossers", ["wing12"], "pa", { weight: 0.7, clear: 0.65 }),
-    play("Wanda Wheel", "overWheel", ["aceTwins"], "pa", { weight: 0.7, clear: 0.79 }),
+    play("TE Screen", "teScreen", ["iPro"], "screen", { clear: 0.8 }),
     play("Wanda Dig", "longDig", ["aceTwins"], "pa", { weight: 0.7, clear: 0.66 }),
     play("Deep Cross", "yCross", ["ucDoubles"], "dropback", { clear: 0.6 }),
     play("Smash", "smash", ["gunSplit21"], "dropback", { clear: 0.7 }),
@@ -98,15 +106,15 @@ const POOLS = {
     play("Over-Wheel", "overWheel", ["aceTwins"], "pa", { signature: true, clear: 0.81 }),
     play("Drift", "drift", ["ucDoubles"], "pa", { own: true, condensed: true, clear: 0.87 }),
     play("Mesh", "mesh", ["gunBunch"], "dropback", { own: true, condensed: true, clear: 0.49 }),
-    play("Snap-Motion Slant-Flat", "slantFlat", ["gunTrips"], "quick", { own: true, condensed: true, motion: "jet", beats: true, clear: 0.33 }),
+    play("Snap-Motion Slant-Flat", "slantFlat", ["gunTrips"], "quick", { own: true, condensed: true, motion: "jet", off: ["backedUp"], beats: true, clear: 0.33 }),
     play("RB Screen", "rbScreen", ["ucDoubles"], "screen", { own: true, clear: 0.79 }),
     play("Naked Boot", "paBoot", ["aceTwins"], "pa", { clear: 0.6 }),
     play("Mills Shot", "paShot", ["ucDoubles"], "pa", { condensed: true, clear: 0.83 }),
     play("Long Dig", "longDig", ["aceTwins"], "pa", { weight: 0.7, clear: 0.59 }),
     play("Deep Cross", "yCross", ["ucDoubles"], "dropback", { condensed: true, clear: 0.73 }),
     play("13 Drive", "drive", ["tight13"], "dropback", { clear: 0.61 }),
-    play("Smash", "smash", ["ucDoubles"], "dropback", { condensed: true, clear: 0.63 }),
-    play("Four Verts", "verts", ["ucDoubles"], "dropback", { condensed: true, off: ["thirdLong"], clear: 0.55 }),
+    play("Smash", "smash", ["ucDoubles"], "dropback", { worth: 0.85, condensed: true, clear: 0.63 }),
+    play("TE Screen", "teScreen", ["tight13"], "screen", { clear: 0.8 }),
     play("13 Curl-Flat", "curlFlat", ["tight13"], "dropback", { off: ["thirdShort"], clear: 0.79 }),
     play("Stick", "stick", ["gunTrips"], "quick", { clear: 0.52 }),
     play("Flood", "flood", ["gunTrips"], "dropback", { condensed: true, clear: 0.55 }),
@@ -116,9 +124,9 @@ const POOLS = {
     play("Lion", "lion", ["gunDoubles"], "quick", { signature: true, clear: 0.41 }),
     play("Drive", "drive", ["gunDoubles"], "dropback", { signature: true, clear: 0.58 }),
     play("Texas", "texas", ["gunDoubles"], "quick", { own: true, beats: true, clear: 0.54 }),
-    play("Spacing", "spacing", ["gunEmpty"], "quick", { own: true, clear: 0.28 }),
+    play("Spacing", "spacing", ["gunEmpty"], "quick", { own: true, weight: 0.35, off: ["redZone"], clear: 0.28 }),
     play("Smash", "smash", ["gunDoubles"], "dropback", { own: true, clear: 0.76 }),
-    play("All-Go", "verts", ["gunTrips"], "dropback", { own: true, off: ["thirdLong"], clear: 0.75 }),
+    play("All-Go", "verts", ["gunTrips"], "dropback", { own: true, worth: 0.45, off: ["thirdLong"], clear: 0.75 }),
     play("Stick", "stick", ["gunTrips"], "quick", { clear: 0.53 }),
     play("Bunch Mesh", "mesh", ["gunBunch"], "dropback", { clear: 0.73 }),
     play("Sail", "flood", ["gunTrips"], "dropback", { clear: 0.6 }),
@@ -142,10 +150,10 @@ const POOLS = {
     play("Mills", "paShot", ["gunTrips", "gunTrey"], "pa", { clear: 0.67 }),
     play("Deep Cross", "yCross", ["gunFlex12", "gunDoubles"], "dropback", { clear: 0.68 }),
     play("Flood", "flood", ["gunBunch", "gunTrey", "gunTrips"], "dropback", { clear: 0.48 }),
-    play("Smash", "smash", ["gunDoubles", "gunTrips", "gunTrey"], "dropback", { clear: 0.67 }),
+    play("Smash", "smash", ["gunDoubles", "gunTrips", "gunTrey"], "dropback", { worth: 0.8, clear: 0.67 }),
     play("Boot", "paBoot", ["aceTwins", "gunFlex12"], "pa", { clear: 0.57 }),
     play("Drift", "drift", ["gunTrey", "wing12"], "pa", { clear: 0.75 }),
-    play("Over-Wheel", "overWheel", ["gunTrey", "gunTrips"], "pa", { weight: 0.7, clear: 0.75 }),
+    play("Drive", "drive", ["gunFlex12", "gunDoubles"], "dropback", { clear: 0.55 }),
     play("RB Screen", "rbScreen", ["gunTrips", "gunDoubles"], "screen", { clear: 0.87 }),
   ],
   johnson: [
@@ -157,8 +165,8 @@ const POOLS = {
     play("Stick", "stick", ["gunTrips"], "quick", { own: true, clear: 0.47 }),
     play("TE Screen", "teScreen", ["aceTwins"], "screen", { own: true, clear: 0.86 }),
     play("PA Mills", "paShot", ["aceTwins"], "pa", { clear: 0.65 }),
-    play("PA Drift", "drift", ["wing12"], "pa", { clear: 0.75 }),
-    play("PA Over-Wheel", "overWheel", ["wing12"], "pa", { weight: 0.7, clear: 0.75 }),
+    play("PA Drift", "drift", ["wing12"], "pa", { worth: 0.85, clear: 0.75 }),
+    play("RB Screen", "rbScreen", ["ucDoubles"], "screen", { clear: 0.85 }),
     play("Deep Cross", "yCross", ["ucDoubles"], "dropback", { clear: 0.66 }),
     play("Dagger", "dagger", ["gunTrey"], "dropback", { clear: 0.71 }),
     play("Drive", "drive", ["tight13"], "dropback", { clear: 0.71 }),
@@ -233,6 +241,8 @@ export function dailySpots({ down, togo, los }) {
 
 // Whether a play may be called in this situation.
 export function playFits(p, sit) {
+  const moment = MOMENTS[sit.id || (sit.moment && sit.moment.id)];
+  if (moment && moment.only === "shot" && !p.shot) return false;
   if (p.rare) return RARE[p.concept].fits(sit);
   const { down, togo, los } = sit;
   const long = (down >= 3 && togo >= 6) || (down === 2 && togo >= 11);
@@ -276,7 +286,7 @@ export function dailyCoverages(calls, p, sit, seen = [], narrow = false) {
   const row = CONCEPT_VALUE[beatsSituation(sit)][p.concept];
   if (p.rare) {
     const only = RARE[p.concept].coverages(sit);
-    menu = calls.filter(([k]) => only.includes(k)).map(([k]) => [k, 1]);
+    menu = calls.filter(([k]) => only[k]).map(([k]) => [k, only[k]]);
   } else if (!row) menu = calls;
   else if (narrow || p.beats) {
     const values = Object.values(row);

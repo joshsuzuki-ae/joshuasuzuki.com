@@ -11,6 +11,8 @@
 //   run      runCredibility range
 //   lean     leanCoverage options (defense.js), applied in tendencies()
 //   prefer   weights on play types, and on `deep`, `sideline` and `gun`
+//   only     which plays it takes at all (daily-plays.js playFits)
+//   often    weight on how often it comes up
 //   worth    about what the answer is worth here, for balancing a day
 //   tips     coach tips of its own
 
@@ -30,44 +32,44 @@ const MIDDLE = [1, 2, 3];
 export const MOMENTS = {
   openingDrive: {
     label: "Opening drive", slots: [0], at: [at(1, 14, 30), at(1, 11)],
-    downs: [FIRST(3), [2, 5, 9, 1]], los: [25, 42], margin: [0, 0], run: [0.5, 0.8], worth: 0.38,
+    downs: [FIRST(3), [2, 5, 9, 1]], los: [25, 42], margin: [0, 0], run: [0.5, 0.8], worth: 0.5,
   },
   scriptedShot: {
-    label: "Scripted shot", slots: [0, 1, 2],
+    label: "Scripted shot", slots: [0, 1, 2], often: 0.6,
     downs: [FIRST(3), [2, 3, 6, 1]], los: [35, 60], margin: [-7, 7], run: [0.7, 0.9],
-    lean: { runRead: 0.7 }, prefer: { pa: 2, deep: 2.5, screen: 0.2, quick: 0.2, rpo: 0.3 }, worth: 0.53,
+    lean: { runRead: 0.7 }, only: "shot", prefer: { deep: 1.5 }, worth: 0.65,
   },
   backedUp: {
     label: "Backed up", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 5, 10, 1]], los: [6, 12], margin: [-7, 7], run: [0.5, 0.85],
-    lean: { runRead: 0.65 }, prefer: { pa: 1.5 }, worth: 0.44,
+    lean: { runRead: 0.65 }, prefer: { pa: 1.5 }, worth: 0.52,
     tips: ["Backed up near our own goal. Get it out on time and don't hold it."],
   },
   shortField: {
     label: "Short field", slots: [0, 1, 2, 3],
     downs: [FIRST(3), [2, 4, 8, 1]], los: [58, 76], margin: [-7, 7], run: [0.5, 0.85],
-    lean: { runRead: 0.6 }, prefer: { pa: 1.5 }, worth: 0.42,
+    lean: { runRead: 0.6 }, prefer: { pa: 1.5 }, worth: 0.5,
     tips: ["Short field after the takeaway. Come away with points."],
   },
   behindChains: {
     label: "Behind the chains", slots: MIDDLE,
     downs: [[2, 11, 15, 1]], los: [20, 70], margin: [-10, 7], run: [0.3, 0.6],
-    lean: { runRead: 0.3 }, prefer: { dropback: 2, pa: 2 }, worth: 0.55,
+    lean: { runRead: 0.3 }, prefer: { dropback: 2, pa: 2 }, worth: 0.58,
   },
   aheadOfChains: {
     label: "Ahead of the chains", slots: [0, 1, 2, 3],
     downs: [[2, 2, 4, 1]], los: [22, 72], margin: [-7, 7], run: [0.65, 0.95],
-    lean: { runRead: 0.7 }, prefer: { pa: 1.6, deep: 1.4, rpo: 1.5 }, worth: 0.5,
+    lean: { runRead: 0.7 }, prefer: { pa: 1.2, rpo: 1.5 }, worth: 0.55,
   },
   moneyDown: {
     label: "Money down", slots: MIDDLE,
     downs: [[3, 3, 7, 1]], los: [25, 75], margin: [-7, 7], run: [0.3, 0.7],
-    prefer: { dropback: 1.5, screen: 0.6 }, worth: 0.45,
+    prefer: { dropback: 1.3 }, worth: 0.52,
   },
   thirdAndLong: {
-    label: "Third and long", slots: MIDDLE,
+    label: "Third and long", slots: MIDDLE, often: 0.7,
     downs: [[3, 8, 12, 1]], los: [25, 72], margin: [-10, 7], run: [0.25, 0.5],
-    prefer: { pa: 1.4, dropback: 1.2 }, worth: 0.55,
+    prefer: { pa: 1.4, dropback: 1.2 }, worth: 0.65,
   },
   shortYardage: {
     label: "Short yardage", slots: MIDDLE,
@@ -77,41 +79,41 @@ export const MOMENTS = {
   fieldGoalRange: {
     label: "Into field goal range", slots: MIDDLE,
     downs: [[2, 6, 10, 1], [3, 4, 8, 1.2]], los: [52, 62], margin: [-7, 7], run: [0.35, 0.7],
-    prefer: { dropback: 1.4, quick: 1.2 }, worth: 0.4,
+    prefer: { dropback: 1.4, quick: 1.2 }, worth: 0.52,
   },
   redZone: {
     label: "Into the red zone", slots: [0, 1, 2, 3],
     downs: [FIRST(2), [2, 4, 9, 2], [3, 3, 7, 1]], los: [80, 88], margin: [-7, 7], run: [0.4, 0.8],
-    prefer: { pa: 1.4, quick: 1.3, deep: 0.6 }, worth: 0.32,
+    prefer: { pa: 1.4, quick: 1.3, deep: 0.6 }, worth: 0.38,
     tips: ["Red zone. The field's shorter now, so take what's there."],
   },
   beforeHalf: {
     label: "Points before the half", slots: [2], at: [at(2, 1, 50), at(2, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1]], los: [30, 55], margin: [-7, 7], run: [0.2, 0.4],
-    lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.34,
-    tips: ["Under two minutes in the half. Work the sideline and stop the clock."],
+    lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.38,
+    tips: ["Last chance before halftime. Get us into range for points."],
   },
   twoMinute: {
     label: "Two-minute drill", slots: [4], at: [at(4, 1, 55), at(4, 0, 50)],
     downs: [FIRST(1), [2, 5, 10, 1], [3, 4, 8, 1]], los: [25, 60], margin: [-7, -1], run: [0.2, 0.4],
-    lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.35,
-    tips: ["Two-minute drill. Get to the sideline and stop the clock."],
+    lean: { runRead: 0.25 }, stopClock: true, prefer: { dropback: 2, pa: 0.4, gun: 2, sideline: 1.5 }, worth: 0.48,
+    tips: ["Two-minute drill. They know we're throwing, so find the soft spot."],
   },
   sealWin: {
     label: "Seal the win", slots: [4], at: [at(4, 3, 30), at(4, 1, 30)],
     downs: [[3, 2, 6, 1]], los: [20, 60], margin: [1, 7], run: [0.7, 0.95],
-    lean: { runRead: 0.8 }, prefer: { pa: 2, dropback: 1.5, deep: 0.3, screen: 0.6 }, worth: 0.42,
-    tips: ["One first down ends it. They'll be selling out to stop us."],
+    lean: { runRead: 0.8 }, prefer: { pa: 1.6, quick: 1.5, deep: 0.3 }, worth: 0.5,
+    tips: ["A first down here goes a long way. They'll be selling out to stop us."],
   },
   comeback: {
     label: "Two-score comeback", slots: [4], at: [at(4, 12), at(4, 6)],
     downs: [FIRST(2), [2, 6, 10, 1], [3, 4, 10, 1]], los: [20, 65], margin: [-17, -10], run: [0.25, 0.5],
-    lean: { runRead: 0.25, hitDeep: true }, prefer: { dropback: 2, pa: 0.6, gun: 1.5 }, worth: 0.31,
+    lean: { runRead: 0.25, hitDeep: true }, prefer: { dropback: 2, pa: 0.6, gun: 1.5 }, worth: 0.46,
   },
   goAhead: {
     label: "Go-ahead drive", slots: [4], at: [at(4, 7), at(4, 3)],
     downs: [FIRST(1), [2, 5, 10, 1], [3, 3, 9, 1.5]], los: [40, 74], margin: [-6, 0], run: [0.35, 0.7],
-    prefer: { dropback: 1.3, pa: 1.2 }, worth: 0.42,
+    prefer: { dropback: 1.3, pa: 1.2 }, worth: 0.48,
   },
 };
 

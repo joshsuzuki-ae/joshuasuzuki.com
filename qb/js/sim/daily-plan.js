@@ -134,7 +134,7 @@ function scoreline(rng, ids, times) {
 const MOMENT_AGE = [0, 0, 0.7, 1.2, 2, 3.2, 5, 8];
 const hasMoment = (day, id) => day.some((s) => s.id === id);
 const BY_SLOT = [0, 1, 2, 3, 4].map((i) => MOMENT_IDS.filter((id) => MOMENTS[id].slots.includes(i)));
-const WORTH_AIM = 0.43;
+const WORTH_AIM = 0.49;
 
 function clockText(t) {
   const q = Math.min(3, Math.floor(t / 900));
@@ -195,13 +195,30 @@ function dayScore(day, weights) {
   if (downs[2] === 2) score += 1;
   // A short-yardage snap and an early down in the open field most days, so
   // every kind of play (the rare ones too) has somewhere to go.
-  const later = day.slice(1).filter((s) => s.los >= 20 && s.los <= 70 && !MOMENTS[s.id].stopClock);
+  const later = day.slice(1, 4).filter((s) => s.los >= 20 && s.los <= 70 && !MOMENTS[s.id].stopClock);
   if (later.some((s) => (s.down === 3 && s.togo <= 3) || (s.down === 2 && s.togo <= 5))) score += 1.5;
   if (later.some((s) => s.down < 3 && s.togo <= 10)) score += 1.5;
   const zones = new Set(day.map((s) => zoneOf(s.los))).size;
   score += zones * 1.2;
   const off = (worth - WORTH_AIM) * 40;
   return score - off * off;
+}
+
+function anyDay(rng, barred, avoid) {
+  const ids = MOMENT_IDS.filter((id) => !barred.has(id));
+  if (ids.length < 5) return null;
+  const day = [];
+  for (let i = 0; i < 5; i++) {
+    const id = ids.splice(rng.int(0, ids.length - 1), 1)[0];
+    let spot = null;
+    for (let los = 20; los <= 78 && !spot; los++) {
+      for (const [down, togo] of [[1, 10], [2, 6], [3, 5], [2, 10], [3, 9], [2, 3], [3, 2]]) {
+        if (!spot && !avoid.some((o) => nearIdentical({ down, togo, los }, o))) spot = { down, togo, los };
+      }
+    }
+    day.push({ id, ...(spot || { down: 1, togo: 10, los: 30 }) });
+  }
+  return day;
 }
 
 // `ahead`: the next epoch's first days; `gap`: how many days off they are.
@@ -216,6 +233,7 @@ function planSituations(dayNo, past, ahead, gap) {
     weights[id] = MOMENT_AGE[Math.min(age, MOMENT_AGE.length - 1)] || 1;
     // Moments with one slot of their own need a push to come up as often.
     if (MOMENTS[id].slots.length === 1 && MOMENTS[id].slots[0] !== 4) weights[id] *= 2.2;
+    weights[id] *= MOMENTS[id].often ?? 1;
     // Two days before the next epoch, share its first day's moments, so the
     // day between has room.
     if (gap === 2 && hasMoment(ahead[0], id)) weights[id] *= 12;
@@ -232,9 +250,13 @@ function planSituations(dayNo, past, ahead, gap) {
     }
     if (best) break;
   }
-  if (!best) throw new Error(`daily plan: no situations for day ${dayNo}`);
+  // Never expected. Last, any moments in any slots; failing even that, the
+  // day keeps the original draw (dailyPlan).
+  const stray = !best;
+  if (stray) best = anyDay(rng, barred, avoid);
+  if (!best) throw new Error("no situations");
   const times = best.map((s, i) => {
-    const [lo, hi] = MOMENTS[s.id].at || SLOT_WINDOWS[i];
+    const [lo, hi] = (!stray && MOMENTS[s.id].at) || SLOT_WINDOWS[i];
     return rng.int(lo, hi);
   });
   const line = scoreline(rng, best.map((s) => s.id), times);
@@ -257,6 +279,9 @@ function planSituations(dayNo, past, ahead, gap) {
 const PLAY_AGE = [0, 0, 0.8, 1.1, 2, 4, 8, 14];
 const hasPlay = (day, concept) => day.some((c) => c.concept === concept);
 const RESERVES_KEPT = 2;
+// About what each book's answers were worth before the wider pools, a
+// little over where the pool can't reach it without leaning on screens.
+const ANSWER_AIM = { shanahan: 0.46, mcvay: 0.43, mccarthy: 0.4, reid: 0.36, johnson: 0.45 };
 
 function preference(p, sit) {
   const M = MOMENTS[sit.id];
@@ -267,8 +292,14 @@ function preference(p, sit) {
   if (pref.gun && p.formations.some((f) => FORMATIONS[f].qb === "gun")) w *= pref.gun;
   const short = p.type === "quick" || p.type === "screen" || p.type === "rpo";
   if (sit.down === 3 && sit.togo <= 4) w *= short ? 1.8 : 0.8;
+  if (sit.down === 2 && sit.togo <= 5) w *= short ? 1.6 : 1;
   if (sit.down === 3 && sit.togo >= 6 && sit.togo <= 7 && p.type === "quick") w *= 0.6;
-  if (p.type === "screen") w *= 1.6;
+  // The pools lean downfield; short calls get a push to keep the mix near
+  // what the books called before.
+  if (p.type === "screen") w *= 2;
+  if (p.type === "rpo") w *= 2.5;
+  if (p.type === "quick") w *= 1.5;
+  if (!M.only && p.worth >= 0.7) w *= 0.7;
   return w;
 }
 
@@ -356,10 +387,21 @@ function playsScore(calls, ctx) {
   if (own < 2) score -= 5 * (2 - own);
   if (reused < ctx.reuseNeed) score -= 6 * (ctx.reuseNeed - reused);
   score += forms.size * 0.5 + types.size * 0.8;
-  const off = (worth - ctx.worthAim) * 12;
+  const off = (worth - ctx.worthAim) * 22;
   score -= off * off;
   if (clear < ctx.clearAim) score -= (ctx.clearAim - clear) * 30;
   return score;
+}
+
+// Never expected: any five plays the neighbors don't call.
+function anyPlays(ctx, pool, barred) {
+  const free = pool.filter((p) => !p.rare && !barred.has(p.concept));
+  if (free.length < 5) return null;
+  return ctx.sits.map((sit) => {
+    const k = Math.max(0, free.findIndex((p) => playFits(p, sit)));
+    const [p] = free.splice(k, 1);
+    return { play: p, concept: p.concept, formation: p.formations[0] };
+  });
 }
 
 function pickKill(rng, bookId, concept, formation, sit, used) {
@@ -406,7 +448,7 @@ function planPlays(bookId, dayNo, sits, past, ahead, gap, wantRare) {
   let rareSlot = -1;
   const rarePlay = wantRare && pool.find((p) => p.rare);
   if (rarePlay && !barred.has(rarePlay.concept)) {
-    const slots = [1, 2, 3, 4].filter((i) => playFits(rarePlay, sits[i]) && !sits[i].stopClock);
+    const slots = [1, 2, 3].filter((i) => playFits(rarePlay, sits[i]) && !sits[i].stopClock);
     if (slots.length) {
       rare = rarePlay;
       rareSlot = weighted(rng, slots.map((i) => [i, 0.2 + sits[i].runCredibility]));
@@ -430,7 +472,7 @@ function planPlays(bookId, dayNo, sits, past, ahead, gap, wantRare) {
     sits, fits, base, rare, rareSlot, reuse, reuseNeed,
     // One signature a day where the book has only two to alternate.
     maxSigs: count(regular, (p) => p.signature) > 2 ? 2 : 1,
-    worthAim: regular.reduce((a, p) => a + p.worth * p.weight, 0) / regular.reduce((a, p) => a + p.weight, 0),
+    worthAim: Math.min(ANSWER_AIM[bookId], regular.reduce((a, p) => a + p.worth * p.weight, 0) / regular.reduce((a, p) => a + p.weight, 0)),
     clearAim: regular.reduce((a, p) => a + p.clear, 0) / regular.length - 0.03,
   };
   let best = null;
@@ -445,7 +487,8 @@ function planPlays(bookId, dayNo, sits, past, ahead, gap, wantRare) {
     }
     if (best) break;
   }
-  if (!best) throw new Error(`daily plan: no plays for ${bookId} on day ${dayNo}`);
+  if (!best) best = anyPlays(ctx, pool, barred);
+  if (!best) throw new Error("no plays");
   const kills = [];
   const flip = rng.chance(0.5) ? 1 : -1;
   const odd = rng.int(0, 4);
@@ -515,11 +558,40 @@ function dealReserves(bookId, dayNo, sits, today, prev, next) {
   return out;
 }
 
+// The reserves slot `i` may fall back on, in order: its own, then (unless
+// `ownOnly`) those dealt to other slots that fit here too. Reserves are
+// never planned for any slot, so the caller need only skip the ones an
+// earlier snap took. A replacement keeps to its own: two can be drawn at
+// once, and this way they can't take the same one.
+export function slotReserves(plan, i, ownOnly = false) {
+  const slot = plan.slots[i];
+  if (ownOnly) return slot.reserves;
+  const sit = { ...slot.situation, id: slot.moment.id };
+  const screen = plan.slots.some((s) => dailyPlay(plan.book, s.concept).type === "screen");
+  const out = slot.reserves.slice();
+  for (let k = 1; k < plan.slots.length; k++) {
+    for (const r of plan.slots[(i + k) % plan.slots.length].reserves) {
+      const p = dailyPlay(plan.book, r.concept);
+      if (playFits(p, sit) && !(p.type === "screen" && (i === 0 || screen))) out.push(r);
+    }
+  }
+  return out;
+}
+
 // The five slots of a day's Daily for one book, or null where the original
 // draw applies. Each slot: { moment, situation, concept, formation, dir,
 // kill, reserves: [{ concept, formation, kill }] }.
 export function dailyPlan(dateKey, bookId) {
   if (!hasDailyPlan(dateKey, bookId)) return null;
+  // A Daily can't fail to build: without a plan, game.js draws as it used to.
+  try {
+    return planFor(dateKey, bookId);
+  } catch {
+    return null;
+  }
+}
+
+function planFor(dateKey, bookId) {
   const dayNo = dayIndex(dateKey) - START;
   const epoch = Math.floor(dayNo / PLAN_EPOCH);
   const i = dayNo - epoch * PLAN_EPOCH;
