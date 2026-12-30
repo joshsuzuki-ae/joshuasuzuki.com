@@ -107,6 +107,18 @@ export const THROW = {
   stand: 0.6,
   // Yards short of his drop's depth from which abandoning it costs on an early sack.
   short: 1.5,
+  // Broke out of his drop and kept running: a sack costs one `fault`, the
+  // hold timed `brokeFor` seconds back, unless he stood `stand` seconds or
+  // went upfield by more than `brokeUp` of his way.
+  brokeFor: 3,
+  brokeUp: 0.85,
+  // Moved away from a rush he could see during his drop: pressure showing,
+  // or a rusher nobody blocks within `fleeNear` yards. `flee` yards of it
+  // count. A sack then costs what one at that moment did, the hold timed
+  // `fleeFor` seconds back at most.
+  fleeNear: 9,
+  flee: 0.75,
+  fleeFor: 4,
   // What leaving a clean pocket, cutting the drop short, running into a
   // rusher, drifting and circling cost.
   fault: 0.5,
@@ -322,7 +334,7 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, outAt: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, rest: 0, out: false, outAt: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0, broke: null, flee: null, fled: null };
 }
 
 // An escape inside the pocket: ground covered under pressure, away from the
@@ -382,6 +394,63 @@ function trackDodge(state, m, vx, vy, sp, dt) {
   m.slip = { at: now, x: vx * dt, y: vy * dt, ux: dx / l, uy: dy / l };
 }
 
+// The rush he could see: pressure showing, or the nearest rusher nobody
+// blocks. A screen lets the rush through on purpose.
+function seenRush(state) {
+  if (state.screen) return null;
+  const p = state.pressure;
+  if (p && p.level && p.level !== "clean") return rushNow(state);
+  let near = null;
+  let best = THROW.fleeNear;
+  for (const r of state.rushers || []) {
+    if (!r.rush || r.rush.phase !== "free" || r.down > 0 || r.rush.readsScreen || r.rush.chaseFake) continue;
+    const d = hypot(r.x - state.qb.x, r.y - state.qb.y);
+    if (d < best) [near, best] = [r, d];
+  }
+  return near ? { t: state.t, pressure: "muddy", ttc: Math.min(p.ttc, best / Math.max(4, near.attrs.speed * 0.9)), rusherId: near.id } : null;
+}
+
+// A move away from a rush he saw, begun before his drop was over.
+function trackFlee(state, m, vx, vy, sp, dt) {
+  if (m.fled || !state.drop) return;
+  const moving = sp > THROW.still;
+  if (m.flee && (state.t - m.flee.at.t > THROW.dodgeOver || m.rest > THROW.dodgeGap)) m.flee = null;
+  if (!m.flee) {
+    if (!moving || state.scramble || state.t >= state.drop.setTime + THROW.grace || onBoot(state, vx)) return;
+    // (A run or a breakout begun in a clean pocket stays one.)
+    if (m.calm && state.t - m.calm.t > THROW.dodgeEarly + 1e-9) return;
+    if (state.free.abandoned && state.t - state.free.abandoned.t > THROW.dodgeEarly + 1e-9) return;
+    const at = seenRush(state);
+    if (!at) return;
+    const r = at.rusherId && state.byId[at.rusherId];
+    const dx = r ? r.x - state.qb.x : 0;
+    const dy = r ? r.y - state.qb.y : 1;
+    const l = hypot(dx, dy) || 1;
+    m.flee = { at, x: 0, y: 0, ux: dx / l, uy: dy / l };
+  }
+  const k = m.flee;
+  k.x += vx * dt;
+  k.y += vy * dt;
+  const d = hypot(k.x, k.y);
+  const away = d > 1e-6 ? -(k.x * k.ux + k.y * k.uy) / d : 0;
+  if (d >= THROW.flee && away >= THROW.dodgeAway) Object.assign(m, { fled: k.at, flee: null });
+  else if (d > 0.5 && moving && away < THROW.dodgeAway && (vx * k.x + vy * k.y) / (sp * d) < 0.5) m.flee = null;
+}
+
+// How he carried on after breaking out of his drop.
+function trackBreak(state, m, vx, vy, sp, dt) {
+  const b = m.broke;
+  if (!b) return;
+  if (b.for < THROW.calmStep + 0.15) {
+    b.for += dt;
+    b.x += vx * dt;
+    b.y += vy * dt;
+  }
+  if (state.t - b.t < 0.3) return;
+  b.idle = sp < THROW.settle ? b.idle + dt : Math.max(0, b.idle - dt);
+  if (b.idle > THROW.stand) b.stood = true;
+}
+
 // Each step while he holds the ball: what the grade will read of his feet,
 // kept in state.free.footwork.
 export function trackFeet(state, dt) {
@@ -394,8 +463,11 @@ export function trackFeet(state, dt) {
   const t = state.t;
   const m = f.footwork || (f.footwork = newFeet());
   // A brief breakout taken back: the drop has that ground again.
-  if (m.out && !f.abandoned) Object.assign(m, { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, into: {} });
-  if (!m.out && f.abandoned) m.outAt = rushRead(state);
+  if (m.out && !f.abandoned) Object.assign(m, { go: null, hardAt: null, up: 0, climb: 0, dodge: null, slip: null, idle: 0, stood: false, calm: null, into: {}, broke: null, flee: null, fled: null });
+  if (!m.out && f.abandoned) {
+    m.outAt = rushRead(state);
+    m.broke = { t, x: 0, y: 0, for: 0, idle: 0, stood: false };
+  }
   m.out = !!f.abandoned;
   // His own steering alone: a step laid over the drop leaves the drop's pace out.
   const { vx, vy } = f.own || qb;
@@ -425,6 +497,8 @@ export function trackFeet(state, dt) {
     m.up += vy * dt;
   }
   if (!state.scramble) trackDodge(state, m, pace > 0 ? vx : 0, pace > 0 ? vy : 0, pace > 0 ? sp : 0, dt);
+  trackFlee(state, m, pace > 0 ? vx : 0, pace > 0 ? vy : 0, pace > 0 ? sp : 0, dt);
+  trackBreak(state, m, vx, vy, sp, dt);
   if (!state.scramble) {
     m.path += sp * dt;
     if (sp > 1.5) {
@@ -467,7 +541,27 @@ export function commitment(state) {
   if (m && m.commit) return { ...m.commit };
   const left = f.left || { t: sc.t0, pressure: sc.pressure, ttc: sc.ttc, rusherId: sc.rusherId };
   const at = Number.isFinite(state.decidedAt) && state.decidedAt < left.t - 1e-9 ? state.decidedAt : left.t;
-  return { ...rush(left), t: Math.min(sc.t0, at) };
+  const c = { ...rush(left), t: Math.min(sc.t0, at) };
+  // Moved away from a rush he saw: he left under it.
+  const fled = m && (m.fled || (m.flee && hypot(m.flee.x, m.flee.y) > 0.3 && -(m.flee.x * m.flee.ux + m.flee.y * m.flee.uy) / hypot(m.flee.x, m.flee.y) >= THROW.dodgeAway ? m.flee.at : null));
+  if (fled && !pressed(c) && c.t - fled.t <= THROW.escapeFor) return { ...rush(fled), t: Math.min(c.t, fled.t) };
+  return c;
+}
+
+// The rush he saw and moved away from during his drop, or null.
+export function fledAt(state) {
+  const m = state.free && state.free.footwork;
+  return m && m.fled ? rush(m.fled) : null;
+}
+
+// When he broke out of his drop, if he kept running from then on and didn't
+// go straight upfield. Null otherwise.
+export function brokeAt(state) {
+  const f = state.free;
+  const b = f && f.abandoned && f.footwork && f.footwork.broke;
+  if (!b || b.stood || (state.drop && state.drop.boot)) return null;
+  const d = hypot(b.x, b.y);
+  return d > 1e-6 && b.y / d <= THROW.brokeUp ? b.t : null;
 }
 
 // When he abandoned his drop well short of its depth, and how short:
@@ -482,6 +576,7 @@ export function cutShort(state) {
   // Partway through a drop a rusher can read as near in a clean pocket, so
   // only a rush the player could see counts.
   if (m && m.out && m.outAt && m.outAt.pressure && m.outAt.pressure !== "clean") return null;
+  if (m && m.out && m.fled && m.fled.t <= a.t + THROW.dodgeEarly + 1e-9) return null;
   // (The assisted choice breaks out a moment after it is made. Leaving the
   // pocket under his own steering dates state.decidedAt too.)
   if (f.body && f.body.chosen && Number.isFinite(state.decidedAt) && state.decidedAt <= a.t + 1e-9 && pressed(commitment(state))) return null;
