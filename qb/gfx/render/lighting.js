@@ -13,7 +13,7 @@ import { bankPars, nightExt } from "./lighting-night.js";
 import { createCross, fieldPost, crossExt } from "./lighting-cross.js";
 import { TUNE, tuneUniforms, airFor, dayExt } from "./lighting-day.js";
 import { castElev, venueExt } from "./lighting-venue.js";
-import { warmStandIn, warmCasters, stillCompiling, compiled, askReady, drained } from "./lighting-load.js";
+import { warmStandIn, warmCasters, stillCompiling, compiled, askReady } from "./lighting-load.js";
 import { skyLook, skyUniforms, SKY_LOOK_PARS, SKY_LOOK_GLSL, SKY_PROBE_GLSL } from "./lighting-sky.js";
 import { parallel, kitFor, shared, unshare, letGo, warmUp, warmed, generatorFor, restGenerator, blankCapture, captureInto, rehearseCapture, warmShadows } from "./lighting-warm.js";
 
@@ -644,7 +644,6 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     restGenerator(renderer);
     // Made only now: the capture skips the live shadow, which expects none.
     liveMap(sun.shadow.mapSize.x);
-    if (blank) await drained(renderer, alive);
   }
 
   // Keep the live shadow box on the play, in whole texels.
