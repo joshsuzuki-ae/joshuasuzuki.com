@@ -10,6 +10,7 @@
 //   coverage  zone defenders drift with him and match the receivers in his
 //             vision, man defenders plaster theirs; the nearest second-level
 //             defenders trigger when he attacks the line (state.free.threat)
+//   boots and screens  the nearest defenders come down at once to meet him
 //   receivers each takes a spot in his vision and works to it
 //
 // state.free.def holds what the defense knows; `men[id]` and `drill[id]`
@@ -128,6 +129,30 @@ export const DEFEND = {
   aidLag: 0.45, // extra seconds late chasers read him
   aidFor: 2.5, // seconds over which that fades
   aidTrig: 0.9, // extra seconds before defenders trigger on it
+
+  // Boots. The roll carries him outside the end while the coverage carries
+  // its routes deep, so the defenders over that side read a climb out of
+  // it and come down to meet him.
+  bootClimb: 1, // yards climbed off the roll that wake them
+  bootDepth: 5, // once he is inside this far behind the line
+  bootRead: 0.15, // seconds before the nearest comes
+  bootMan: 0.2, // extra seconds for a man defender
+  bootMax: 4, // how many come before he crosses
+  bootRange: 26, // yards from where he will cross
+  bootRun: 0.4, // share of the recognition left once he crosses
+  bootPace: 1.08,
+  bootBurst: 0.5, // extra share of acceleration
+  // Screens. Every route is short or a block, so once he takes off the
+  // defense leaves the screen and rallies to him.
+  scrRead: 0.2,
+  scrMax: 4,
+  scrRange: 20,
+  scrRun: 0.5,
+  scrPace: 1.04,
+  scrBurst: 0.5,
+  scrHold: 0.6, // seconds a screen block still holds once he has taken off
+  scrAgain: 1, // seconds before a blocker can take that man again
+  fitNext: 0.1, // seconds between one of them coming and the next
 
   // Pressure read.
   ttcAway: 0.45, // share of his speed away from a chaser that buys time
@@ -314,7 +339,7 @@ export function freeDefenseTick(state, dt) {
   if (state.optionKeep || state.drop.run || state.drop.option) return;
   let D = f.def;
   const h = f.home || { x: 0, y: 0 };
-  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false };
+  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fit: state.drop.boot ? "boot" : state.screen ? "scr" : null, fitAt: null, held: {} };
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
   const left = !!(state.scramble || state.tucked || state.qbRunner);
@@ -351,8 +376,8 @@ export function freeDefenseTick(state, dt) {
   if (D.awake === null) {
     if (!left) {
       if (state.drop.boot) {
-        // On a boot only leaving its roll wakes them early.
-        if (!leavesRoll(state, D, sp, own)) return;
+        // On a boot only leaving its roll, or turning up out of it, wakes them early.
+        if (!leavesRoll(state, D, sp, own) && !climbsOut(state, D, sp, own)) return;
       } else {
         if (sp < 1) {
           // Set again after a step: the next one is measured from here.
@@ -382,6 +407,8 @@ export function freeDefenseTick(state, dt) {
     // is a way out too.
     const began = go ? Math.max(go.t, t - 0.6) : t;
     D.ripe = D.escape || (!D.cutAny && began >= DEFEND.angleFrom && ((!!go && go.ttc < DEFEND.angleSoon) || began >= (state.lastBeat ?? 0))) ? 1 : 0;
+    // Boots and screens have their own ways out.
+    if (D.fit) D.ripe = 0;
     D.low = !D.escape && state.los - qb.y < DEFEND.shallow;
   } else if (!left) {
     // Back under control inside the pocket: the rush goes back to work.
@@ -508,6 +535,16 @@ function leavesRoll(state, D, sp, v) {
   return (-gy > DEFEND.driftBackGain && v.vy / sp < -DEFEND.lookWay) || (-gx > DEFEND.driftOutGain + 1 && (v.vx / sp) * b.side < -DEFEND.lookWay);
 }
 
+// Turning upfield off a boot's roll.
+function climbsOut(state, D, sp, v) {
+  const f = state.free;
+  if (!f.boot || sp < DEFEND.lookMin || v.vy / sp < DEFEND.lookWay || (f.body && f.body.out)) return false;
+  const depth = state.los - state.qb.y;
+  const gy = D.py - D.ay;
+  // (After standing down close to the line, half a yard is enough.)
+  return (gy > DEFEND.bootClimb && depth < DEFEND.bootDepth) || (gy > 0.5 && depth < DEFEND.driftNear + 0.5);
+}
+
 function standDown(state, D) {
   for (const r of state.rushers) {
     const m = D.men[r.id];
@@ -518,7 +555,7 @@ function standDown(state, D) {
     if (m.cut0) Object.assign(m, { on: null, chase: null, why: null, shedAt: null, mark: null });
     else delete D.men[id];
   }
-  Object.assign(D, { awake: null, x0: D.px, y0: D.py, ax: D.px, ay: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0, low: false, forced: false, fake: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false });
+  Object.assign(D, { awake: null, x0: D.px, y0: D.py, ax: D.px, ay: D.py, path: 0, still: 0, side: 0, flow: 0, calm: 0, edge: null, cut: null, long: 0, flee: 0, low: false, forced: false, fake: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fitAt: null });
   state.free.threat = null;
 }
 
@@ -531,7 +568,7 @@ function readThreat(state, D, dt) {
   }
   const depth = state.los - qb.y;
   const sp = speedOf(qb);
-  const outside = !!state.scramble;
+  const outside = !!state.scramble || !!f.boot; // a boot's pocket runs wide
   const reach = outside ? DEFEND.threatOut : DEFEND.threatDepth;
   const up = qb.vy > DEFEND.threatSpeed && qb.vy > sp * (outside ? 0.45 : 0.6);
   const near = depth < reach || depth / Math.max(qb.vy, 0.1) < DEFEND.threatTime;
@@ -652,7 +689,8 @@ export function freeRush(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
   const t = state.t;
-  if ((rs.chaseFake && t < 0.9) || (rs.readsScreen && state.screen && state.screen.releasedAt != null && rs.phase !== "engaged")) return false;
+  if (rs.chaseFake && t < 0.9) return false;
+  // (A rusher who read a screen comes back for a quarterback who takes off.)
   const m = man(state, D, r);
   const edge = edgeOf(D, r);
   if (m.on === null) m.on = D.awake + (edge ? DEFEND.edgeRead : DEFEND.rushRead) * vary(r);
@@ -759,6 +797,9 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   const mix = run ? DEFEND.trendMix * clamp((g - 2) / 6, 0, 1) : 0;
   const vx = lerp(seen.vx, D.tvx, mix);
   const vy = run ? Math.max(lerp(seen.vy, D.tvy, mix), 3 * mix) : seen.vy;
+  // Rallying to him on a boot or a screen.
+  const fit = D.fit && (run || !d.rush) ? fitOf(D) : null;
+  if (fit) pace = Math.max(pace, fit.pace);
   let frac = Math.min(DEFEND.boostMax, pace + urgency(state, D));
   const close = Math.max(DEFEND.fleeClose * D.flee, DEFEND.longClose * D.long);
   if (close > 0 && g > 1e-6) {
@@ -805,7 +846,7 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   }
   d.faceTarget = null;
   steer(d, tx, ty, dt, { arrive: false, speedFrac: f });
-  const burst = run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke : (slip > 0 ? 0 : edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst);
+  const burst = (fit ? fit.burst : 0) + (run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke : (slip > 0 ? 0 : edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst));
   if (burst > 0 && !(d.down > 0)) steer(d, tx, ty, dt * burst, { arrive: false, speedFrac: f });
 }
 
@@ -863,7 +904,8 @@ function readCover(state, D) {
   const depth = state.los - qb.y;
   const age = t - D.awake;
   const late = clamp(((D.runAt ?? t) - DEFEND.lateFrom) / DEFEND.lateOver, 0, 1);
-  const quick = lerp(1, DEFEND.lateRead, late) * (D.sneak ? DEFEND.sneakRead : 1);
+  const quick = lerp(1, DEFEND.lateRead, late) * (D.sneak ? DEFEND.sneakRead : 1) * (D.fit ? fitOf(D).run : 1);
+  if (D.fit === "scr") loosen(state, D);
 
   for (const d of state.defense) {
     if (!isCover(d)) continue;
@@ -907,8 +949,10 @@ function readCover(state, D) {
     } else hunt++;
   }
 
+  if (D.fit) readFit(state, D, depth);
+
   const most = DEFEND.trigMax + (late > 0.6 ? 1 : 0);
-  if (f.threat !== null && trig < most) {
+  if (!D.fit && f.threat !== null && trig < most) {
     const since = t - f.threat;
     const cross = { x: qb.x + qb.vx * clamp(depth / Math.max(qb.vy, 2), 0, 1), y: state.los };
     const cands = [];
@@ -998,6 +1042,74 @@ function readCover(state, D) {
     D.planAt = t + DEFEND.replan;
     plan(state, D);
   }
+}
+
+// The knobs for the kind of play he is running out of.
+const fitOf = (D) => D.fit === "boot"
+  ? { read: DEFEND.bootRead, man: DEFEND.bootMan, most: DEFEND.bootMax, range: DEFEND.bootRange, run: DEFEND.bootRun, pace: DEFEND.bootPace, burst: DEFEND.bootBurst }
+  : { read: DEFEND.scrRead, man: 0, most: DEFEND.scrMax, range: DEFEND.scrRange, run: DEFEND.scrRun, pace: DEFEND.scrPace, burst: DEFEND.scrBurst };
+
+// The defenders nearest where he will cross come down to meet him: on a
+// boot while he attacks the line, on a screen once he has broken out.
+function readFit(state, D, depth) {
+  const f = state.free;
+  const qb = state.qb;
+  const t = state.t;
+  const boot = D.fit === "boot";
+  if (D.fitAt === null) {
+    if (f.threat !== null || !boot) D.fitAt = t;
+    else return;
+  } else if (boot && f.threat === null) {
+    D.fitAt = null;
+    for (const id in D.men) if (D.men[id].why === "fit") Object.assign(D.men[id], { chase: null, why: null });
+    return;
+  }
+  const K = fitOf(D);
+  let n = 0;
+  for (const id in D.men) if (D.men[id].why === "fit") n++;
+  if (n >= K.most) return;
+  const since = t - D.fitAt - n * DEFEND.fitNext;
+  const cross = { x: qb.x + qb.vx * clamp(depth / Math.max(qb.vy, 3), 0, 1.2), y: state.los + 2 };
+  let pick = null;
+  let bk = Infinity;
+  for (const d of state.defense) {
+    if (!isCover(d) || d.down > 0 || d.blockedUntil > t) continue;
+    const m = D.men[d.id];
+    if (m.why === "fit") continue;
+    const g = gap(d, cross);
+    if (g > K.range) continue;
+    const kind = kindOf(state, d);
+    if (since < (K.read + (kind === "man" ? K.man : 0)) * vary(d)) continue;
+    const k = g + (kind === "under" ? 0 : 2);
+    if (k < bk) {
+      bk = k;
+      pick = m;
+    }
+  }
+  if (pick) go(pick, t, "fit");
+}
+
+// Screen blocks are timed to the catch. With the ball kept, defenders
+// work off them and aren't taken again at once.
+function loosen(state, D) {
+  const t = state.t;
+  for (const d of state.defense) {
+    if (!(d.blockedUntil > t)) continue;
+    const until = D.held[d.id];
+    if (until === d.blockedUntil) continue;
+    if (until !== undefined && t < until + DEFEND.scrAgain) {
+      d.blockedUntil = t;
+      continue;
+    }
+    d.blockedUntil = D.held[d.id] = Math.min(d.blockedUntil, t + DEFEND.scrHold);
+  }
+}
+
+// Whether a defender rallying to a bubble has seen the quarterback take off.
+export function freeRally(state, d) {
+  const D = awake(state);
+  const m = D && D.men[d.id];
+  return !!m && (m.chase !== null || (!!state.qbRunner && state.t - D.runAt > DEFEND.scrRead));
 }
 
 // The two nearest pursuers ahead of him after the first take a side each.
