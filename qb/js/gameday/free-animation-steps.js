@@ -441,3 +441,27 @@ export function keepFree(S, P, J, x, y, face) {
   J.legs.forEach((L, i) => { const b = i ? 10 : 6; put(b, L.hip); put(b + 1, L.knee); put(b + 2, L.ankle); put(b + 3, L.toe); });
   S.face = face;
 }
+
+// Seen from his own helmet, a change of gait under him (from dropping back
+// to going across) threw his whole body up and down, and the ball with it.
+// While `on`, his hips keep to `level` (in his own size) and come to it
+// gently from `was`, where they were drawn. Leaving, what is left of that
+// dies away. `H` is kept from frame to frame, or null to begin.
+// `jointed(a, b, m, l1, l2)` bends a leg. Returns H, or null once done.
+export function levelFree(H, J, on, level, was, dt, jointed) {
+  const k = J.k, z = J.pelvis[2] / k;
+  if (!H) { if (!on) return null; H = { z: was ?? z, d: 0 }; }
+  if (on) H.z += clamp((level - H.z) * (1 - Math.exp(-dt * 6)), -0.3 * dt, 0.3 * dt);
+  H.d = on ? H.z - z : H.d * Math.exp(-dt * 10);
+  if (!on) { H.z = z + H.d; if (Math.abs(H.d) < 1e-3) return null; }
+  const d = H.d * k;
+  for (const a of [J.pelvis, J.chest, J.neck, J.head]) shift(a, d);
+  for (const A of J.arms) { shift(A.sh, d); shift(A.elbow, d); shift(A.hand, d); }
+  for (const L of J.legs) {
+    shift(L.hip, d);
+    const a = L.ankle, [knee, got] = jointed(L.hip, a, L.knee, DIM.thigh * k, DIM.shin * k);
+    L.toe = [L.toe[0] + got[0] - a[0], L.toe[1] + got[1] - a[1], Math.max(0.03 * k, L.toe[2] + got[2] - a[2])];
+    L.knee = knee; L.ankle = got;
+  }
+  return H;
+}

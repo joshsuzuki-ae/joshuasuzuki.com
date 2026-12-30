@@ -1,7 +1,7 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
-import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree } from "./free-animation-steps.js";
+import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
 import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
@@ -1561,7 +1561,11 @@ export function createCaptured(lib) {
     }
     // A freely scrambled quarterback (free-animation-steps.js).
     const free = pose.free && !going && !floored && r.rise < 0 && (kind === "pocket" || kind === "carry" || kind === "load" || kind === "throw") ? (r.free ||= createFreeSteps()) : null;
-    if (!free && r.free) r.free = null;
+    if (!free && r.free) {
+      // Left in the middle of a throw, he eases out of it.
+      if (r.free.on && r.free.throwing && !ctx.driven) restep = true;
+      r.free = null;
+    }
     if (free) {
       if (!free.on && r.has && !jump) {
         seedFree(free, r.out, r.faceWas ?? face);
@@ -1569,7 +1573,7 @@ export function createCaptured(lib) {
       }
       const throws = kind === "throw" || kind === "load";
       if (throws) {
-        const c = clips.throw, lag = releaseLag(state.ball), since = kind === "throw" && ti ? Math.max(0, state.t - ti.t + ahead) : 0;
+        const c = clips.throw, lag = releaseLag(state.ball), since = kind === "throw" && ti ? Math.max(0, state.t - ti.t + ahead + (pose.free.past || 0)) : 0;
         const at = kind !== "throw" ? c.mark - COCKED : since >= lag || jump ? c.mark + FULL_REACH + since - lag : c.mark - COCKED + (COCKED + FULL_REACH) * (since / lag);
         throwFree(free, sample("throw", at, P), pose.free, face, build, kind === "throw" ? since - lag : -1, dt, jump);
         key = "throw";
@@ -2181,7 +2185,12 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
-    if (free) { stepFree(free, J, x, y, vx, vy, face, k, dt, jump || !free.on); legsFree(free, J); keepFree(free, r.out, J, x, y, face); r.plant = null; }
+    if (!ctx.driven && ctx.eyes === p.id && (pose.helmet || r.level)) {
+      const on = !!pose.helmet && kind === "pocket" && !going && !floored && r.rise < 0;
+      if (jump) r.level = null;
+      r.level = going || floored ? null : levelFree(r.level || null, J, on, POCKET_HIPS + TALLER, r.drawn && !jump ? r.drawn.pelvis[2] / k : null, dt, jointed);
+    } else if (r.level) r.level = null;
+    if (free) { const c = pose.free.coast ?? 1, [fx, fy] = c < 1 ? [(p.vx || 0) * c, (p.vy || 0) * c] : [vx, vy]; stepFree(free, J, x, y, fx, fy, face, k, dt, jump || !free.on); legsFree(free, J); keepFree(free, r.out, J, x, y, face); r.plant = null; }
     const stepDt = (pose.beaten || it.glide) && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
     const set = kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going;
     // The fight in the trenches (player-fight.js).

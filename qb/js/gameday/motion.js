@@ -2,7 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn } from "./free-animation.js";
+import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -3493,7 +3493,7 @@ function target(p, ctx, r, now) {
   // (Live play too, when the picture keeps the play's clock: see animDt.)
   const beat = state.tape ? state.t + (ctx.lead || 0) : r.beatAt ?? now;
   const ti = state.throwInfo;
-  const since = ti && isQb ? state.t - ti.t + (state.t >= ti.t ? playLead(ctx) : 0) : 99;
+  const since = ti && isQb ? state.t - ti.t + (state.t >= ti.t ? playLead(ctx) + (r.free && r.free.past ? r.free.past : 0) : 0) : 99;
   const holding = !took && isQb && !state.carrier && ball.state === "held";
   const carrying = took ? took === p : state.carrier === p.id || holding;
 
@@ -6091,7 +6091,21 @@ export function createMotion() {
       // Free scrambling: the quarterback's hips go with him, and the rest
       // of the field watches him.
       let free = null, minds = null, helmet = null;
-      if (ctx.state.free && !on && scrambling(ctx.state) && ctx.state.phase !== "dead" && !(p.down > 0)) {
+      // A pass that dies mid-throw: he finishes the throw on his own feet.
+      // (ctx.driven: the newer figures pose that themselves.)
+      const cutNow = jump || ctx.snap;
+      const past = !ctx.driven && ctx.state.free && ctx.state.phase === "dead" && p === ctx.state.qb && ctx.eyes !== p.id && !(p.down > 0) && !ctx.huddle && !(ctx.fallers && ctx.fallers.has(p.id)) && (r.free || cutNow) && scrambling(ctx.state) && !isFlip(ctx.state) && !meshWith(ctx.state)
+        ? freeFinish(cutNow ? null : r.free, ctx.state, dt, !!(ctx.replay || (ctx.state.incompleteTail && ctx.state.incompleteTail.active)), on ? LETS_GO : Infinity) : -1;
+      if (past >= 0) {
+        const B = r.free || createFreeBody();
+        // Stopped where he stood, he pulls up as everyone does.
+        const rolls = !!on || !!ctx.replay || !!(ctx.state.incompleteTail && ctx.state.incompleteTail.active);
+        B.past = past;
+        B.coast = rolls ? 1 : Math.max(0, 1 - past * 2.2);
+        free = r.free = steerFree(B, ctx.state, p, vx * B.coast, vy * B.coast, r.face, dt, cutNow || !r.free, past);
+        want = free.hips;
+        r.settles = 0.8;
+      } else if (ctx.state.free && !on && scrambling(ctx.state) && ctx.state.phase !== "dead" && !(p.down > 0)) {
         const S = ctx.state;
         if (p === S.qb) {
           if (ctx.eyes === p.id && !isFlip(S) && !meshWith(S)) {
@@ -6106,6 +6120,8 @@ export function createMotion() {
           if (ctx.eyes !== p.id && !isFlip(S) && !meshWith(S) && (S.phase === "live" || (S.phase === "air" && S.throwInfo && S.t - S.throwInfo.t < 1.2))) {
             const fresh = !r.free || jump || ctx.snap;
             free = r.free = steerFree(r.free || createFreeBody(), S, p, vx, vy, r.face, dt, fresh, playLead(ctx));
+            free.past = 0;
+            free.coast = 1;
             want = free.hips;
           }
         } else if (ctx.eyes !== p.id && !(r.cur && (r.cur.engaged || r.cur.handTarget || r.cur.beaten))) {
@@ -6122,6 +6138,9 @@ export function createMotion() {
         }
       }
       if (!free && r.free) r.free = null;
+      // Handed back after it, he comes round gently.
+      if (r.settles > 0 && !free) r.settles = cutNow || ctx.state.phase !== "dead" ? 0 : r.settles - dt;
+      const settles = !!free || r.settles > 0;
       if (helmet === null && r.helmet) r.helmet = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
         if (ctx.state.phase === "dead") {
@@ -6230,7 +6249,7 @@ export function createMotion() {
             }
           }
         }
-      } else if ((ctx.gentleTurns || free) && !plan && !on && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac")) {
+      } else if ((ctx.gentleTurns || settles) && !plan && (!on || settles) && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac" || settles)) {
         if (dt > 0) {
           const turns = free ? FREE_TURNS : r.cur && r.cur.kind === "pocket" && st.phase === "live" && !st.throwQueue && !st.qbRunner ? DROPPING : GENTLE;
           const cap = Math.min(free ? free.rate : turns[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
