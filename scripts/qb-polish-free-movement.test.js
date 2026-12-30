@@ -477,6 +477,32 @@ test("a brief breakout let go in the pocket takes the drop up again", () => {
   within(late.qb.y - rest(CALLS.get("uc3")).y, -0.3, 0.3, "late depth");
 });
 
+test("taking the drop up again turns him round no harder than a first step", () => {
+  let n = 0;
+  for (const [key, call] of longDrops) {
+    for (const [x, y, sec, pace] of [[1, 0, 0.25, 1], [0, 1, 0.15, 1], [-0.7, 0.7, 0.2, 1], [0.6, -0.8, 0.25, 1], [-1, 0, 0.4], [0, 1, 0.35]]) {
+      const s = go(opened(call), x, y, sec, pace);
+      const what = `${key} ${x},${y} ${sec}s`;
+      const broke = s.free.broke;
+      steer(s, 0, 0);
+      let most = 0;
+      for (let i = 0; i < 150 && s.phase === "live"; i++) {
+        const { vx, vy } = s.qb;
+        step(s);
+        if (i === 0 && !s.free.ride) break;
+        most = Math.max(most, Math.hypot(s.qb.vx - vx, s.qb.vy - vy));
+        assert.ok(speed(s) <= Math.max(s.qb.attrs.speed, FREE.regain) + 1e-6, `${what} at ${speed(s)}`);
+        if (!s.free.ride || !s.free.ride.lag) break;
+      }
+      if (s.free.firstBroke === undefined) continue;
+      n++;
+      assert.equal(s.free.firstBroke, broke, what);
+      assert.ok(most <= FREE.regainPlant * DT + 1e-6 && most < FREE.push, `${what} changed ${most} yd/s in a tick`);
+    }
+  }
+  assert.ok(n >= 30, `${n} drops resumed`);
+});
+
 test("a sustained breakout leaves the drop at once and for good", () => {
   for (const [key, call] of longDrops) {
     const end = rest(call);

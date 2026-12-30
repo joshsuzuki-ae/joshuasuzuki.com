@@ -18,6 +18,7 @@
 //   carry    { vx, vy, speed }: the pace his feet still carry, which fades
 //            after he lets go, for the cost of a throw on the run
 //   broke    when he left his designed drop for his own feet, or null
+//   firstBroke  when he first broke out, on snaps that took the drop up again
 //   abandoned  { t, short }: he gave up his designed drop before it was
 //            done. `t` is when he broke out of it and `short` how many
 //            yards short of the drop's depth he was then (0 or more). Null
@@ -55,12 +56,18 @@ export const FREE = {
   // A breakout let go within `brief` seconds (all such together, a key's
   // build-up included) takes the drop up again, if he is still in the
   // pocket and hasn't pressed on to within `briefNear` yards of the line.
-  // He catches up with it at up to `regain` yd/s, `regainAccel` yd/s per
-  // second, for `regainFor` seconds at most.
+  // He turns back to it over at most `regainTurn` seconds, changing his
+  // velocity by `regainPlant` yd/s per second (half a first step a tick),
+  // and catches up with it at up to `regain` yd/s, `regainAccel` yd/s per
+  // second, for `regainFor` seconds at most. For `regainClear` seconds
+  // after he lets go, a blocked rusher he glides past can't sack him.
   brief: 0.3,
   briefNear: 0.6,
   regain: 7,
-  regainAccel: 16,
+  regainAccel: 24,
+  regainPlant: 90,
+  regainTurn: 0.1,
+  regainClear: 0.3,
   regainFor: 2,
   // Speeds, as shares of attrs.speed (8.0).
   pace: 0.93, // behind the line, ball up
@@ -334,7 +341,7 @@ function regain(state, r, dt) {
   const g = r.g;
   const l = r.lag;
   const d = hypot(l.x, l.y);
-  const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.7 * d), d / dt);
+  const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.8 * d), d / dt);
   let wx = g.vx - (d > 1e-6 ? (l.x / d) * close : 0);
   let wy = g.vy - (d > 1e-6 ? (l.y / d) * close : 0);
   const w = hypot(wx, wy);
@@ -348,9 +355,10 @@ function regain(state, r, dt) {
   const ex = wx - vx;
   const ey = wy - vy;
   const e = hypot(ex, ey);
-  const sp = hypot(vx, vy);
-  const turns = sp > 0.5 && (vx * wx + vy * wy < 0.7 * sp * hypot(wx, wy) || w < sp);
-  const most = (turns ? FREE.brake : FREE.regainAccel) * dt;
+  // The turn back is spread over a few ticks.
+  const turning = l.turning && state.t - l.from < FREE.regainTurn - 1e-6;
+  const most = (turning ? FREE.regainPlant : FREE.regainAccel) * dt;
+  if (e <= most) l.turning = false;
   const k = e > most ? most / e : 1;
   vx += ex * k;
   vy += ey * k;
@@ -359,11 +367,23 @@ function regain(state, r, dt) {
   l.x += l.vx * dt;
   l.y += l.vy * dt;
   slow(l.was, FREE.brake, dt);
-  if ((hypot(l.x, l.y) < 0.08 && hypot(l.vx, l.vy) < 0.8) || state.t > l.until) {
+  const left = hypot(l.vx, l.vy);
+  if ((hypot(l.x, l.y) < 0.08 && left <= FREE.regainAccel * dt) || state.t > l.until) {
     r.ox += l.x;
     r.oy += l.y;
+    // What pace is left dies away with the step's.
+    if (left > FREE.regainAccel * dt) {
+      r.vx += l.vx;
+      r.vy += l.vy;
+    }
     r.lag = null;
   }
+}
+
+// Whether a blocked rusher lets him by while he turns back to the drop.
+export function freeClears(state, r) {
+  const l = state.free.ride && state.free.ride.lag;
+  return !!l && state.t - l.from < FREE.regainClear && !!r.rush && r.rush.phase === "engaged";
 }
 
 // One tick of a step laid over the drop. `mv` is the input or null.
@@ -561,22 +581,14 @@ export function freeResume(state, mv, dt) {
   f.broke = null;
   // Of the ground he took he keeps what a step could have, sideways or
   // back. A boot goes back onto its own path.
-  const glide = hypot(qb.vx, qb.vy) / (2 * FREE.brake);
+  const glide = hypot(qb.vx, qb.vy) / (2 * FREE.regainPlant);
   const dx = qb.x - g.x;
   const dy = qb.y - g.y;
   const most = state.drop.boot ? 0 : FREE.rideMax;
   const ox = clamp(dx + qb.vx * glide, -most, most);
   const oy = clamp(dy, -most, 0);
-  const lag = { x: dx - ox, y: dy - oy, vx: qb.vx - g.vx, vy: qb.vy - g.vy, was: { vx: qb.vx, vy: qb.vy }, until: state.t + FREE.regainFor };
-  const d = hypot(lag.x, lag.y);
-  if (d > 0.1) {
-    // He plants and pushes off back to the drop, as he did leaving it.
-    const ux = -lag.x / d;
-    const uy = -lag.y / d;
-    const along = Math.max(qb.vx * ux + qb.vy * uy, Math.min(FREE.push, d * 6));
-    lag.vx = ux * along - g.vx;
-    lag.vy = uy * along - g.vy;
-  }
+  // He keeps the pace he has and turns it round over the next ticks.
+  const lag = { x: dx - ox, y: dy - oy, vx: qb.vx - g.vx, vy: qb.vy - g.vy, was: { vx: qb.vx, vy: qb.vy }, from: state.t, turning: true, until: state.t + FREE.regainFor };
   f.ride = { g, ox, oy, vx: 0, vy: 0, again: true, lag };
   f.trail = [mark(state, f, ox, oy, 1)];
   k.rode = null;
