@@ -39,16 +39,24 @@ export function ceilingCurve(n = 4097, knee = 0.6) {
   return c;
 }
 
+let settling = false;
+const SETTLED = 12; // time constants after which a glide has arrived
+
 export function glide(param, v, at, time = 0.05) {
   if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(at);
   else {
     param.cancelScheduledValues(at);
     param.setValueAtTime(param.value, at);
   }
-  param.setTargetAtTime(v, at, Math.max(0.003, time));
+  const tau = Math.max(0.003, time);
+  param.setTargetAtTime(v, at, tau);
+  // An open-ended glide keeps costing the audio thread long after it arrives.
+  if (settling) param.setValueAtTime(v, at + tau * SETTLED);
 }
 
-export function createMixer(ctx) {
+// `light`: hold fewer drawn cues and end glides once they arrive.
+export function createMixer(ctx, { light = false } = {}) {
+  if (light) settling = true;
   const gain = (v, to) => {
     const g = ctx.createGain();
     g.gain.value = v;
@@ -105,6 +113,8 @@ export function createMixer(ctx) {
   const send = gain(1, verb);
 
   let scene = "play";
+  let calm = 1; // how much of the crowd and weather is let through
+  let cueEnds = 0;
   let recorded = null; // name -> { buf, s, d, gain } or null
   let volumes = {};
   const cues = new Map();
@@ -115,7 +125,8 @@ export function createMixer(ctx) {
       if (!data) return null;
       b = ctx.createBuffer(1, data.length, SYNTH_RATE);
       b.getChannelData(0).set(data);
-      cues.set(name, b);
+      // (The end of a game is heard once.)
+      if (!light || !name.startsWith("end.")) cues.set(name, b);
     }
     return b;
   };
@@ -154,12 +165,35 @@ export function createMixer(ctx) {
       scene = name;
       const t = ctx.currentTime;
       const k = time ?? (was === "pause" ? 0.12 : was === "slow" ? 0.1 : s.time);
-      glide(crowdLevel.gain, db(s.crowd[0]), t, k);
+      if (calm) glide(crowdLevel.gain, db(s.crowd[0]), t, k);
       glide(crowdTone.frequency, Math.min(top, s.crowd[1]), t, k);
       glide(fieldLevel.gain, s.field[0] <= -60 ? 0 : db(s.field[0]), t, Math.min(k, 0.06));
       glide(fieldTone.frequency, Math.min(top, s.field[1]), t, k);
-      glide(amb.gain, db(TRIM.amb + s.amb), t, k);
+      if (calm) glide(amb.gain, db(TRIM.amb + s.amb), t, k);
       return true;
+    },
+    // Fades the crowd and the weather out, or back in.
+    calm(on, seconds) {
+      if (!!calm === on) return;
+      calm = on ? 1 : 0;
+      const s = SCENES[scene];
+      const t = ctx.currentTime;
+      for (const [g, v] of [[crowdLevel.gain, db(s.crowd[0])], [amb.gain, db(TRIM.amb + s.amb)]]) {
+        const from = g.value;
+        g.cancelScheduledValues(0);
+        g.setValueAtTime(from, t);
+        g.linearRampToValueAtTime(on ? v : 0, t + seconds);
+      }
+    },
+    // Context time the last cue ends.
+    get cueEnds() {
+      return cueEnds;
+    },
+    // Bytes of drawn cues held.
+    memory() {
+      let n = 0;
+      for (const b of cues.values()) n += b.length * 4;
+      return n;
     },
     fade(on, seconds = 0.05) {
       const t = ctx.currentTime;
@@ -169,8 +203,9 @@ export function createMixer(ctx) {
       g.linearRampToValueAtTime(on ? 1 : 0, t + seconds);
     },
     // Draws the cues ahead of need, one at a time, so none costs a frame.
+    // (`light` leaves out the transitions: recordings stand in for the short ones.)
     warm(later) {
-      const left = [...CUES, ...TRANSITIONS];
+      const left = light ? [...CUES] : [...CUES, ...TRANSITIONS];
       const next = () => {
         while (left.length && cues.has(left[0])) left.shift();
         if (!left.length) return;
@@ -193,6 +228,7 @@ export function createMixer(ctx) {
         src.playbackRate.value = rate;
         src.connect(gain(level * rec.gain)).connect(game ? vol.effects : ui);
         src.start(ctx.currentTime + delay, rec.s, rec.d);
+        cueEnds = Math.max(cueEnds, ctx.currentTime + delay + rec.d / rate);
         return src;
       }
       const b = cueBuffer(name);
@@ -202,6 +238,7 @@ export function createMixer(ctx) {
       src.playbackRate.value = rate;
       (level === 1 ? src : src.connect(gain(level))).connect(game ? vol.effects : ui);
       src.start(ctx.currentTime + delay);
+      cueEnds = Math.max(cueEnds, ctx.currentTime + delay + b.duration / rate);
       return src;
     },
   };

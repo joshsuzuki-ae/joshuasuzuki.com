@@ -65,6 +65,8 @@ export function mp3Rate(arrayBuffer) {
 //                         opts.slack bounds how far decoding may delay it)
 //   host.voices           decodes voice clips one at a time (fp/js/audio/voice-cache.js)
 //                         and feeds a call its words as they arrive
+//   host.light            true: the host never calls setFocus, finished
+//                         lines are let go, and glides end once they arrive
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href, host = null } = {}) {
   let ctx = null;
   let manifest = null;
@@ -197,7 +199,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       if (!c) return null;
       item.opts = { ...opts, cut: c };
     }
-    groupOf(set).items.push(item);
+    const items = groupOf(set).items;
+    if (host.light && items.length && frozenAt === null) {
+      const g = groupOf(set);
+      g.items = items.filter((it) => it.at + it.len / it.rate > ctx.currentTime);
+      g.items.push(item);
+    } else items.push(item);
     return frozenAt !== null ? { hosted: true } : startItem(set, item, at, 0);
   }
   function startItem(set, item, when, skip) {
@@ -330,9 +337,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     // short duck while he talks (separate from the radio's helmet duck).
     // Slow-motion focus (setFocus), a brief dip under impacts, and a cut in
     // the speech band while the QB talks: each on its own node.
-    bus.focusCut = filter("lowpass", 18000, bus.helmet);
-    bus.focus = gain(1, bus.focusCut);
-    bus.impact = gain(1, bus.focus);
+    if (host && host.light) bus.impact = gain(1, bus.helmet);
+    else {
+      bus.focusCut = filter("lowpass", 18000, bus.helmet);
+      bus.focus = gain(1, bus.focusCut);
+      bus.impact = gain(1, bus.focus);
+    }
     bus.speech = filter("peaking", 2000, bus.impact);
     if (bus.speech.Q) bus.speech.Q.value = 0.9;
     if (bus.speech.gain) bus.speech.gain.value = 0;
@@ -361,6 +371,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (ctx) applyFocus();
   }
   function applyFocus() {
+    if (!bus.focus) return;
     const now = ctx.currentTime;
     const g = bus.focus.gain;
     const f = bus.focusCut.frequency;
@@ -620,6 +631,10 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
 
   // ---------- coach on the radio ----------
 
+  // An open-ended glide keeps costing the audio thread long after it arrives.
+  const endGlide = (param, v, at, tau) => {
+    if (host && host.light) param.setValueAtTime(v, at + tau * 12);
+  };
   function radioDuck(on, at, keep) {
     if (!ctx) return;
     const f = bus.helmet.frequency;
@@ -630,6 +645,10 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     }
     f.setTargetAtTime(on ? 900 : 18000, at, on ? 0.05 : 0.15);
     g.setTargetAtTime(on ? LEVELS.crowd * 0.45 : LEVELS.crowd, at, on ? 0.05 : 0.2);
+    if (!on) {
+      endGlide(f, 18000, at, 0.15);
+      endGlide(g, LEVELS.crowd, at, 0.2);
+    }
   }
 
   // The pause jitter is a hash of the call, so callDuration() and playCall()
@@ -847,16 +866,19 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   function staticLoop(when, dest = bus.radio) {
     const c = clip("radio.static");
     if (!c || !buffers.sfx) return null;
-    const { buf, shift } = buffers.sfx;
+    const cut = buffers.sfx.lazy ? voices.get("radio.static") : null;
+    if (buffers.sfx.lazy && !cut) return null;
+    const buf = cut ? cut.buf : buffers.sfx.buf;
+    const from = cut ? cut.s : c.s + buffers.sfx.shift;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
-    src.loopStart = c.s + shift;
-    src.loopEnd = c.s + shift + c.d;
+    src.loopStart = from;
+    src.loopEnd = from + c.d;
     // The NFL's radio is digital: a trace of hiss, not analog crackle.
     const g = gain(0.18);
     src.connect(g).connect(dest);
-    src.start(when, c.s + shift + Math.random() * c.d);
+    src.start(when, from + Math.random() * c.d);
     return { src, g };
   }
 
@@ -999,6 +1021,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     if (!g) return;
     g.cancelScheduledValues(at);
     g.setTargetAtTime(on ? -4 : 0, at, on ? 0.04 : 0.2);
+    if (!on) endGlide(g, 0, at, 0.2);
   }
 
   function huddleDip(on, at) {
@@ -1006,6 +1029,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.cancelScheduledValues(at);
     const dip = Math.min(RELAY_CROWD_DIP, 10 ** (-voiceDip() / 20));
     g.setTargetAtTime(on ? LEVELS.crowd * dip : LEVELS.crowd, at, on ? 0.08 : 0.25);
+    if (!on) endGlide(g, LEVELS.crowd, at, 0.25);
     speechCut(on, at);
     // A chant is speech too: it drops further while he talks.
     if (beds.chant && !swellTimer) rampLayer("chant", crowdTarget(situation).chant * (on ? 0.35 : 1), on ? 0.25 : 0.8);
@@ -1051,8 +1075,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     g.cancelScheduledValues(at);
     g.setTargetAtTime(10 ** (-db / 20), at, 0.03);
     g.setTargetAtTime(1, at + seconds, 0.15);
+    endGlide(g, 1, at + seconds, 0.15);
     speechCut(true, at);
-    if (bus.speech.gain) bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
+    if (bus.speech.gain) {
+      bus.speech.gain.setTargetAtTime(0, at + seconds, 0.2);
+      endGlide(bus.speech.gain, 0, at + seconds, 0.2);
+    }
   }
 
   let lineWait = null; // a QB line still decoding
@@ -1067,6 +1095,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       const g = bus.duck.gain;
       g.cancelScheduledValues(now);
       g.setTargetAtTime(1, now, 0.15);
+      endGlide(g, 1, now, 0.15);
       speechCut(false, now);
     }
     return had;
@@ -1235,10 +1264,15 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     teamClap: "sfx.teamclap",
   };
 
-  function sfx(name, { gainValue = 1, delay = 0, pan = 0, cutoff = 0, accent = false } = {}) {
+  function sfx(name, { gainValue = 1, delay = 0, pan = 0, cutoff = 0, accent = false } = {}, chosen = null) {
     if (name === "tick") return tick(accent);
-    const id = typeof SFX[name] === "function" ? SFX[name]() : SFX[name];
+    const id = chosen || (typeof SFX[name] === "function" ? SFX[name]() : SFX[name]);
     if (!id || !ctx) return 0;
+    if (!chosen && enabled && undecoded([id]).length) {
+      const asked = ctx.currentTime;
+      whenDecoded([id], DECODE_LINE_MS, (got) => got && got.has(id) && sfx(name, { gainValue, delay: Math.max(0, delay - (ctx.currentTime - asked)), pan, cutoff }, id));
+      return clipDur(id);
+    }
     const at = ctx.currentTime + delay;
     const src = play(id, { when: at, gainValue: gainValue * (SFX_TRIM[name] || 1), rate: name === "hit" ? 0.92 + rng() * 0.16 : 1, pan, cutoff });
     if (src && SFX_SNAPPY[name]) transient(at, SFX_SNAPPY[name][0], SFX_SNAPPY[name][1] * gainValue);
