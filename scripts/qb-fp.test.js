@@ -1348,7 +1348,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias, \.\.\.\(weight \? \{ weight \} : \{\}\) \}\)/);
   assert.match(src["main.js"], /const small = Math\.min\(window\.innerWidth, window\.innerHeight\) < 600;/, "phone-size check matches QB1 (short side under 600)");
   assert.match(src["main.js"], /antialias: aaParam !== null \? aaParam !== "0" : \(window\.devicePixelRatio \|\| 1\) < 2,/, "antialiasing turns off on dense screens (dpr >= 2) unless ?aa is set");
   assert.match(src["main.js"], /small,\n\s*sidelines: true,/, "first person takes phone small savings while keeping sideline benches and people");
@@ -3446,7 +3446,7 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
 
   assert.match(picSrc, /small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false/, "first person opts into calmCrowd/vibrant, keeps sidelines on by default, and skips standing-crowd textures it never shows");
-  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
+  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias, \.\.\.\(weight \? \{ weight \} : \{\}\) \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");
