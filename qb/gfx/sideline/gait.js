@@ -245,9 +245,9 @@ export function think(w, t, S) {
         if (gap > 0 && gap < 4 && (m.s1 - c) * m.way > -2.5 && halt(w, t, facing(w, here, F))) { w.next = endOf(w).t + 2; return; }
       }
     }
-    // Coaches pull up at the snap; others when something big happens.
+    // Coaches pull up at the snap, and most others soon after.
     const stop = w.role === "coach" || w.role === "pace" ? S.live && S.t > 0.2 + w.seed * 0.5 && S.t < 1.5
-      : w.role === "drift" && busy && (S.early.size >= 0.7 || S.late.size >= 0.7) && hash(w.seed * 11 + S.id) < 0.75;
+      : w.role === "drift" && (S.live || busy) && S.t > 0.5 + w.seed * 1.2 && hash(w.seed * 11 + S.id) < 0.8;
     if (stop && w.halted !== S.id) {
       w.halted = S.id;
       const m = w.moves.find((q) => q.kind === 1 && q.t1 > t);
@@ -327,7 +327,7 @@ export function think(w, t, S) {
       return;
     }
     default: {
-      if (t < w.next || (busy && hash(w.seed * 11 + S.id) < 0.75)) { attend(0.8, 1.5); return; }
+      if (t < w.next || ((busy || S.live) && hash(w.seed * 11 + S.id) < 0.8)) { attend(0.8, 1.5); return; }
       go(about((4 + r(3) * 6) * (r(4) < 0.8 ? -w.dir : w.dir)), {}, 4 + r(5) * 6);
     }
   }
