@@ -182,9 +182,9 @@ body.fp .fp-stage .rs-read-head > .rs-open-head { text-align: right; }
   body.fp .fp-stage .fp-side.rs-panel:has(> .fp-side-actions:not([hidden])) .rs-head-title { margin-right: 0; min-width: 128px; }
   body.fp.touch .fp-stage .fp-side.rs-panel:has(> .fp-side-actions:not([hidden])) .rs-head-title { min-width: 104px; }
   body.fp .fp-stage .fp-side.rs-panel:has(> .fp-side-actions:not([hidden])) .rs-head-title .rs-sub { display: none; }
-  body.fp .fp-stage .rs-body.bd { display: block; padding: 10px; }
-  body.fp .fp-stage .bd-page, body.fp .fp-stage .bd-page.bd-table { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  body.fp .fp-stage .bd-page.off { display: none; }
+  body.fp .fp-stage .rs-body.bd { padding: 10px; }
+  /* The pages still share one cell, so the tabs stay under the thumb. */
+  body.fp .fp-stage .bd-page, body.fp .fp-stage .bd-page.bd-table { grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: 10px; }
   /* Figures run along one line. */
   body.fp .fp-stage .bd-table .bd-lead .bd-sec:not(.bd-alert), body.fp .fp-stage .bd-table .bd-lead .bd-sec:not(.bd-alert) > .bd-in { display: contents; }
   body.fp .fp-stage .bd-table .bd-lead { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px var(--hud-s3); }
