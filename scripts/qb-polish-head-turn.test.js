@@ -110,6 +110,13 @@ test("a full turn round cut short goes on round when that is nearer", () => {
   assert.ok(r.h.off > 3.6);
 });
 
+test("a turn that unwinds, cut short, goes back the way it came", () => {
+  const r = rig(out(3.3)).go(0.6);
+  r.ctx.holding = true;
+  r.go(0.1);
+  assert.ok(r.h.off < 3.3);
+});
+
 test("no turn begins late, in film cam, on tape or when off", () => {
   assert.ok(!rig(out(), { t: 0.5 }).go(0.3).h.live);
   for (const ctx of [{ turn: "off" }, { turn: "full", taped: true }, { turn: "full", film: {} }, { turn: "full", under: 0.2 }]) assert.ok(!rig(out(), {}, ctx).go(0.3).h.live);

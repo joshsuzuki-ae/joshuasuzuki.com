@@ -222,10 +222,11 @@ function homeAt(m, t) {
 }
 
 function hurryHome(h, why) {
-  // The nearer way round, leaning to the way he is already turning and to
-  // the way the turn was going to end.
+  // A turn that unwinds goes back the way it came. A full turn round takes
+  // the nearer way, leaning to the way he is already turning and to the
+  // way the turn was going to end.
   const lean = h.off + h.speed * 0.15 + (h.end - h.off) * 0.2;
-  const to = Math.round(lean / TAU) * TAU;
+  const to = h.end ? Math.round(lean / TAU) * TAU : 0;
   const left = h.off - to;
   const H = HURRY[why];
   let T = clamp(Math.abs(left) / H.speed + 0.1, H.least, H.most);
