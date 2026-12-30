@@ -15,7 +15,7 @@ import { createGfxSwitch, createVeil } from "./gfx-switch.js";
 // opts.onLost: called if the browser takes the WebGL context away.
 // opts.gfx: from a game that can use the new renderer (gfxPage in main.js).
 export function createGameday(stage, opts = {}) {
-  const flag = opts.gfx ? gfxFlag() : null;
+  const flag = opts.gfx ? gfxFlag() : "old";
   if (gfxAsked(flag)) {
     gate ||= createGate({ flag, load: () => import("../../gfx/qb1/index.js"), patient: !!opts.gfx.wayOut });
     return createGfxSwitch({ gate, page: opts.gfx, onLost: opts.onLost, veil: createVeil(stage), current: (more) => createToday(stage, { ...opts, ...more }), options: { stage, hud: opts.hud, screen: opts.screen } });

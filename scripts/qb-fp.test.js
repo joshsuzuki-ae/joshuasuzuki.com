@@ -816,9 +816,9 @@ test("first person WASD: a steered runner keeps the view downfield, stays a runn
   assert.match(mainSrc, /pressWasd\(app\.wasd, WASD\[code\], ev\.repeat\);/);
   assert.match(mainSrc, /if \(openChoice\(app\.pocket, s\.t\)\) \{[^}]*clearWasd\(true\);/, "opening the choice stops the keys");
   assert.match(mainSrc, /if \(r && canPass\(s\)\) throwTo\(r\.id, throwType\);/);
-  assert.equal((mainSrc.match(/act\(\{ type: "throwAway" \}\)/g) || []).length, 3);
-  assert.match(mainSrc, /if \(canPass\(s\)\) act\(\{ type: "throwAway" \}\);/);
-  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+act\(\{ type: "throwAway" \}\);/);
+  assert.equal((mainSrc.match(/throwAwaySoon\(\)/g) || []).length, 6, "every way to throw away goes through one function");
+  assert.match(mainSrc, /if \(canPass\(s\)\) throwAwaySoon\(\);/);
+  assert.match(mainSrc, /else if \(canPass\(s\)\) \{\n\s+throwAwaySoon\(\);/);
 });
 
 test("after the play, the protection line says what the calls did", async () => {
@@ -2002,7 +2002,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
   assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
-  assert.match(mainSrc, /clear\(hudTl\)\.append\(\.\.\.parts\);\s*if \(sitMode\) updateSituationClockHud\(hudTl, app\.game, panel, sitLiveElapsed\(s\)\);/, "a rebuilt scorebug keeps the live clock");
+  assert.match(mainSrc, /scoreboard\.show\(parts, sitMode && \(\(bug\) => updateSituationClockHud\(bug, app\.game, panel, sitLiveElapsed\(s\)\)\)\);/, "a refreshed scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
@@ -2069,7 +2069,7 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
   assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
   assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
-  assert.match(mainSrc, /btn\("Throw away", null, \(\) => act\(\{ type: "throwAway" \}\)\)/, "Live Throw away micro-button exists");
+  assert.match(mainSrc, /btn\("Throw away", null, \(\) => throwAwaySoon\(\)\)/, "Live Throw away micro-button exists");
   assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap/, "Help modal documents Skip huddle / Hut / Snap");
 
   // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
@@ -6401,7 +6401,7 @@ test("outside receivers stay eligible, visible inside wide-FOV cone, clear of HU
   const fpCss = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(fpMain, /const targetEls = new Map\(\);/, "target chips are keyed by receiver ID so lob holds never shift across pool slots");
   assert.match(fpMain, /inVisionCone\(cam\.yaw, cam\.x, cam\.y, at\.head\[0\], at\.head\[1\], pt, w, hStage\)/, "vision cone uses rendered camera pose");
-  assert.match(fpMain, /pickVisibleTarget\(app\.visibleTargets, cx, cy, 68\)/, "canvas click uses chip + 3D body picking");
+  assert.match(fpMain, /input\.under\(cx, cy\)/, "canvas click uses chip + 3D body picking");
   assert.match(fpMain, /numEl\.hidden = !t\.readTag;/, "non-read route runners hide empty read-number badge");
   assert.match(fpCss, /\.fp-marks\s*\{[^}]*z-index:\s*5;/, "floating marks layer sits above helmet shading and below menus/topbars");
   assert.doesNotMatch(fpCss, /\.fp-mark\.fp-target\s*\{[^}]*transition:[^;]*transform/, "desktop receiver chips move immediately with the 3D picture without transform lag");

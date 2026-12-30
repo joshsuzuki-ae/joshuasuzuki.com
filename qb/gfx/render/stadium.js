@@ -3,8 +3,9 @@
 // end. Shape in stadium-build.js, lettering in stadium-signs.js.
 import { THREE, BAKED_SHADOW, lin } from "./shared.js";
 import { LIGHT_GLSL } from "./lighting.js";
-import { buildStadium } from "./stadium-build.js";
+import { buildStadium, signs } from "./stadium-build.js";
 import { signTexture } from "./stadium-signs.js";
+import { createScoreboard, scoreboardMaterial, splitCards, DEPTH_PULL } from "../scoreboard/board.js";
 
 export { BOWL, PERIMETER, at } from "./stadium-build.js";
 
@@ -98,13 +99,14 @@ function geometry(C, arrays = false) {
 function ledMaterial(light, map) {
   return light.std({ map, roughness: 0.6 }, {
     tag: "led", vision: false,
-    vPars: "attribute vec4 aEx; varying float vBig; varying vec2 vL;", vMain: "vBig = aEx.x; vL = uv * 4096.0;",
+    vPars: "attribute vec4 aEx; varying float vBig; varying vec2 vL;", vMain: `vBig = aEx.x; vL = uv * 4096.0; ${DEPTH_PULL}`,
     fPars: "varying float vBig; varying vec2 vL; vec3 gLed;",
     color: `gLed = diffuseColor.rgb; diffuseColor.rgb = vec3(0.02);
       { float per = vBig > 0.5 ? 96.0 : 64.0; vec2 q = vL / per; float px = length(fwidth(q));
-        vec2 e = abs(fract(q) - 0.5); float vis = 1.0 - smoothstep(0.05, 0.25, px);
+        vec2 e = 0.5 - abs(fract(q) - 0.5); float vis = 1.0 - smoothstep(0.03, 0.15, px);
         float h = fract(sin(dot(floor(q), vec2(12.99, 78.23))) * 437.5);
-        gLed *= mix(1.0, (0.95 + 0.08 * h) * (1.0 - 0.35 * step(0.485, max(e.x, e.y))), vis); }`,
+        float seam = (1.0 - smoothstep(0.0, 0.015 + px, min(e.x, e.y))) * min(1.0, 0.03 / max(px, 1e-4));
+        gLed *= mix(1.0, (0.95 + 0.08 * h) * (1.0 - 0.35 * seam), vis); }`,
     surface: "totalEmissiveRadiance += pow(gLed, vec3(1.1)) * 1.9;",
   });
 }
@@ -202,20 +204,24 @@ export function createStadium({ light, assets, theme, snap }) {
   const map = signTexture({ theme, snap });
   const matte = new THREE.Mesh(geometry(built.matte), light.std({ map, roughness: 0.55, side: THREE.DoubleSide }, { tag: "pad", vision: false, surface: "gxAo = 0.45 + 0.55 * smoothstep(0.0, 2.5, vGxW.z);" }));
   const glass = new THREE.Mesh(geometry(built.glass), glassMaterial(light));
-  const led = new THREE.Mesh(geometry(built.lit), ledMaterial(light, map));
+  // The main screens and the game ribbons show the live board.
+  const board = createScoreboard({ theme, snap }), S = signs().uv;
+  const cards = splitCards(built.lit, [...S.screen.map((from) => ({ from, to: board.uv.screen })), ...S.ribbon.filter((_, i) => i % 4 === 2).map((from) => ({ from, to: board.uv.ribbon }))]);
+  const led = new THREE.Mesh(geometry(cards.rest), ledMaterial(light, map));
+  const live = new THREE.Mesh(geometry(cards.taken), scoreboardMaterial(light, board.texture));
   const rails = new THREE.Mesh(geometry(built.rails), railMaterial(light));
   rails.renderOrder = 5;
-  group.add(shell, matte, glass, led, rails);
+  group.add(shell, matte, glass, led, live, rails);
   // Redraws the scoreboard for another snap.
   function setSnap(next) {
-    map.userData.redraw({ theme, snap: next });
+    board.setSnap(next);
   }
   const material = surfaceMaterial(light, assets);
   function dispose() {
     group.removeFromParent();
     for (const o of group.children) { o.geometry.dispose(); o.material.dispose(); }
-    map.dispose(); material.dispose();
+    map.dispose(); material.dispose(); board.dispose();
   }
   // `screens`: the main screens' middles and sizes, the far end first.
-  return { group, seats, screens: built.screens, material, setSnap, dispose };
+  return { group, seats, screens: built.screens, material, setSnap, dispose, board };
 }

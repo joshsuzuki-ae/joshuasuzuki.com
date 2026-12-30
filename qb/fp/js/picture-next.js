@@ -1,10 +1,11 @@
-// First person's picture with ?gfx=new: the same surface as picture.js,
-// drawn by the new renderer wherever chooseRenderer() allows it and by
-// today's otherwise. Nothing here runs without the flag.
+// First person's picture with the new renderer (?gfx=new, or no flag once
+// GFX_DEFAULT is on): the same surface as picture.js, drawn by the new
+// renderer wherever chooseRenderer() allows it and by today's otherwise.
+// Nothing here runs while gfxAsked() says no.
 import { createPicture } from "./picture.js";
 import { createWorld, THREE } from "../../js/gameday/world.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
-import { createGate, createSwitchingWorld, probeDevice, gfxFlag, gfxAsked, GFX_CREDITS } from "../../js/gameday/gfx-gate.js";
+import { createGate, createSwitchingWorld, probeDevice, deviceSide, gfxFlag, gfxAsked, GFX_CREDITS, GFX_CHOICES } from "../../js/gameday/gfx-gate.js";
 import { NEXT_LEVELS, createNextPacer } from "../../js/gameday/gfx-pace.js";
 import { h } from "../../js/ui/dom.js";
 
@@ -15,13 +16,32 @@ const FIELD_W = 160 / 3;
 // grows with little to see.
 const MOST_PIXELS = 4.2e6;
 
-// The gate for this visit, or null without the flag.
+// The gate for this visit, or null where the new renderer is not asked for.
 export function nextGate(search, opts = {}) {
   const flag = gfxFlag(search);
-  if (!gfxAsked(flag)) return null;
+  if (!gfxAsked(flag, opts.byDefault)) return null;
   let device = opts.device || null;
   const probe = () => (device ||= (opts.probe || probeDevice)());
-  return Object.assign(createGate({ patient: true, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
+  const gate = Object.assign(createGate({ patient: true, side: opts.probe ? null : deviceSide, ...opts, flag, probe }), { hasWebgl: () => !!probe().webgl });
+  offerChoice(gate, opts.page || globalThis.window);
+  return gate;
+}
+
+// Offers the choice between enhanced and standard graphics to menus that
+// take settings from window.fpMenusQueue. Menus without it ignore this.
+function offerChoice(gate, page) {
+  if (!page || typeof page.addEventListener !== "function") return;
+  const id = "graphics.renderer";
+  gate.moved = () => { if (page.fpMenus && page.fpMenus.changed) page.fpMenus.changed(id); };
+  (page.fpMenusQueue ||= []).push({
+    id, group: "Graphics", order: 5, type: "choice", label: "Graphics mode",
+    options: Object.entries(GFX_CHOICES), default: "enhanced",
+    about: "Enhanced draws a more detailed stadium and players. Standard is lighter on your device.",
+    hint: () => { const row = gate.setting(); return row ? row.note : ""; },
+    when: () => !!gate.setting(),
+    get: () => { const row = gate.setting(); return row ? row.value : "standard"; },
+    set: (v) => { const row = gate.setting(); if (row) row.set(v); },
+  });
 }
 export const creditsWith = (gate, credits) => (gate ? [...credits, ...GFX_CREDITS] : credits);
 
@@ -129,7 +149,11 @@ export function createNextPicture(canvas, opts, host) {
     },
     options: () => ({ cheerCrowd: opts.cheerCrowd }),
     camera: ({ fov, near }) => { const c = new THREE.PerspectiveCamera(fov, 1, near, 1700); c.up.set(0, 0, 1); return c; },
-    onSwap: (which, choice) => { side = null; host.onSwap(which, choice); },
+    onSwap: (which, choice) => {
+      side = null;
+      host.onSwap(which, choice);
+      if (host.gate.moved) queueMicrotask(host.gate.moved);
+    },
   });
   const outer = createPicture(canvas, { world });
   const isNew = () => world.renderer === "new";
