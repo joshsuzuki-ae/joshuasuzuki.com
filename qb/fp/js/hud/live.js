@@ -3,10 +3,12 @@
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
 import { icon, cue } from "./kit.js";
-import { toastOf, toastLine, mergeToast, readTime, bannerOf, bannerDetail, callGroups, radioSource, findSpot, freeSpan, balancedWidth, yardTag } from "./live-words.js";
+import { toastOf, toastLine, mergeToast, readTime, bannerOf, bannerDetail, callGroups, radioSource, findSpot, freeSpan, balancedWidth, yardTag, overlaps } from "./live-words.js";
+import { toastSpot, toastFloor, createBoardDodge } from "./live-board.js";
 import { createFrame, createRush, rushCue, rushAmount, rushMark } from "./live-frame.js";
 
-export { bannerOf, bannerPlan, bannerHold, earlyBanner, BANNER_MIN } from "./live-words.js";
+export { bannerOf, bannerPlan, bannerHold, dimeHold, earlyBanner, BANNER_MIN } from "./live-words.js";
+export { createBoardWatch } from "./live-board.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -40,7 +42,10 @@ export function rushSide(s) {
 
 const MOVABLE = new Set(["toast", "radio", "banner"]);
 
-export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice }) {
+// `board(w, h)` says where the stadium's far screen is (live-board.js).
+// `settling()` is true until the result of a play is laid out. `flush()`
+// lays out any pending HUD now. `snapped()` is true once the play is on.
+export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancelChoice, board = null, settling = () => false, flush = null, snapped = () => false }) {
   const { radio, radioText, radioMeta, toast, banner, yardage, choice, helmet, edges } = els;
 
   // ------------------------------------------------------------ placement
@@ -96,6 +101,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
 
   function placeRadio() {
     if (radio.hidden) return placed.delete("radio");
+    // About to go: it stays put while the dock clears.
+    if (placed.has("radio") && snapped()) return layout.rects.set("radio", placed.get("radio"));
     const obs = fixed();
     const z = scale();
     const m = edge();
@@ -198,8 +205,78 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     }
   }
 
-  function placeToast() {
+  const dodge = createBoardDodge();
+  let home = ""; // the kind of view the toast was placed for
+  let kept = null;
+  let keptCap = 0;
+  let settledAt = 0;
+  let dodgedAt = -1e9;
+  let lastBoard = null;
+  let stuck = false; // nowhere clear of the screen
+  const forget = () => {
+    home = "";
+    kept = null;
+  };
+
+  // A spot clear of the far screen, reshaping the toast when that helps.
+  function clearOfBoard(seen, { w, h: hh, most, cx, y, bounds, obs, gap, from, live }) {
+    const z = scale();
+    const H = layout.h;
+    const bar = obs.find((o) => o.name === "score") || obs.find((o) => o.name === "clock");
+    const ask = { cx, y, bounds, obstacles: obs, board: seen.rect, gap, air: 10 * z, strip: bar ? Math.min(bar.top, bounds.top) : null, floor: toastFloor(seen, H, z, live), high: y <= bounds.top + 0.5, from, view: H };
+    if (from) {
+      const cap = kept ? Math.min(keptCap, bounds.right - bounds.left) : most;
+      const s = cap === most ? { w, h: hh } : size(toast, cap);
+      const spot = toastSpot({ ...ask, w: s.w, h: s.h });
+      if (spot) return { w: s.w, h: s.h, cap, spot };
+      if (cap !== most) size(toast, most);
+      ask.from = null;
+    }
+    let best = { w, h: hh, cap: most, spot: toastSpot({ ...ask, w, h: hh }) };
+    if (best.spot && !best.spot.low) return best;
+    const tries = [];
+    // Wider and shorter to fit under the screen, narrower to fit beside it.
+    if (w >= most - 2 && bounds.right - bounds.left > most + 40) tries.push(Math.min(bounds.right - bounds.left, most * 1.3));
+    const under = Math.max(bounds.top, seen.rect.bottom + ask.air);
+    const span = freeSpan(obs, under, under + hh, bounds.left, bounds.right, gap);
+    for (const room of [bounds.right - seen.rect.right - ask.air, seen.rect.left - ask.air - bounds.left, span ? span.right - span.left : 0]) if (room >= 200 * z && room < w) tries.push(Math.floor(room));
+    let now = most;
+    for (const cap of tries) {
+      const s = size(toast, cap);
+      now = cap;
+      const spot = toastSpot({ ...ask, w: s.w, h: s.h });
+      if (spot && (!best.spot || spot.cost + H * 0.05 < best.spot.cost)) best = { w: s.w, h: s.h, cap, spot: { ...spot, cost: spot.cost + H * 0.05 } };
+    }
+    if (now !== best.cap) size(toast, best.cap);
+    return best.spot ? best : null;
+  }
+
+  // After the camera has moved: off the far screen if it came across.
+  function keepClear() {
+    if (!board || toast.hidden || !placed.has("toast") || toast.classList.contains("leaving") || toast.classList.contains("waits")) return;
+    const now = clock.now();
+    if (now - dodgedAt < 40 && now - settledAt > 450) return;
+    dodgedAt = now;
+    const seen = board(layout.w, layout.h);
+    const was = placed.get("toast");
+    const r0 = seen && seen.rect;
+    // A jump of the screen across the picture is a cut to another camera.
+    if (r0 && lastBoard && Math.hypot(r0.left - lastBoard.left, r0.bottom - lastBoard.bottom) > layout.h * 0.2) settledAt = now;
+    lastBoard = r0;
+    const young = now - settledAt <= 450;
+    // While the camera settles it keeps its full margin.
+    if (!dodge.due(!!r0 && overlaps(was, r0, young ? 5 * scale() : 0), now, stuck ? Infinity : now - settledAt)) return;
+    if (young) forget();
+    const r = placeToast(young ? null : was);
+    if (!young && r && (Math.abs(r.left - was.left) > 1 || Math.abs(r.top - was.top) > 1) && !calm() && toast.animate) {
+      const z = scale();
+      toast.animate([{ translate: `${(was.left - r.left) / z}px ${(was.top - r.top) / z}px` }, { translate: "0 0" }], { duration: 220, easing: "cubic-bezier(0.2,0.8,0.2,1)" });
+    }
+  }
+
+  function placeToast(from = null) {
     if (toast.hidden) return placed.delete("toast");
+    if (toast.classList.contains("waits") && banner.hidden && !settling()) toast.classList.remove("waits");
     const obs = fixed();
     for (const n of ["radio", "banner"]) if (placed.has(n)) obs.push(placed.get(n));
     const z = scale();
@@ -214,8 +291,26 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     const most = Math.min((cur && cur.kind === "hint" ? 640 : 560) * z, right - m);
     let { w, h: hh } = size(toast, most);
     const live = stage.classList.contains("live-hud");
-    // In play it stays high in the stands; before the snap it clears the video board.
+    // In play it stays high in the stands; before the snap it sits under the video board.
     const y = H <= 520 ? top : live ? top : Math.max(top, 134 * z, H * 0.27);
+    const kind = `${live}|${W}|${H}|${obs.map((o) => o.name).sort().join()}`;
+    const seen = board ? board(W, H) : null;
+    lastBoard = seen && seen.rect;
+    if (seen) {
+      const was = from || (kind === home && clock.now() - settledAt > 450 ? kept : null);
+      const fit = clearOfBoard(seen, { w, h: hh, most, cx: (m + right) / 2, y, bounds, obs, gap, from: was, live });
+      if (fit) {
+        toast.classList.toggle("hud-away", false);
+        home = kind;
+        stuck = false;
+        keptCap = fit.cap;
+        kept = put("toast", toast, fit.spot.left, fit.spot.top, fit.w, fit.h);
+        return kept;
+      }
+      ({ w, h: hh } = size(toast, most));
+    }
+    forget();
+    stuck = !!seen;
     const seek = () => findSpot({ w, h: hh, cx: (m + right) / 2, y, dir: 1, bounds, obstacles: obs, gap });
     let spot = seek();
     // On a crowded screen it wraps narrower before it gives up.
@@ -265,6 +360,23 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     layout.measure();
     if (layout.version !== seen) arrange();
   }
+  layout.onChange = follow;
+
+  // A piece that has just appeared is placed around the HUD it will share
+  // the screen with, before either is painted.
+  let fresh = false;
+  function appear() {
+    arrange();
+    if (!flush || fresh) return;
+    fresh = true;
+    queueMicrotask(() => {
+      fresh = false;
+      flush();
+    });
+  }
+  // The banner's face is asked for early, so the first one doesn't reflow.
+  const fonts = stage.ownerDocument && stage.ownerDocument.fonts;
+  if (fonts && fonts.load) for (const f of ['italic 800 40px "Barlow Condensed"', '600 16px "Barlow"', '500 16px "Barlow"']) fonts.load(f).catch(() => {});
 
   // ------------------------------------------------------------ radio
   const src = radio.querySelector(".radio-src");
@@ -314,7 +426,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     radio.hidden = false;
     saidN = -1;
     said(0);
-    arrange();
+    placed.delete("radio");
+    appear();
   }
 
   function said(n) {
@@ -365,8 +478,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     t = merged;
     cur = t;
     curAt = now;
-    // A prompt for what comes next waits behind the banner.
-    const waits = !!t.waits && !banner.hidden;
+    // A prompt for what comes next waits behind the banner, until the result is up.
+    const waits = !!t.waits && (!banner.hidden || settling());
     const stay = (t.kind === "live" || t.kind === "quiet" ? Math.min(ms, 1400) : readTime(toastLine(t), ms)) + (waits ? Math.max(0, bannerEnds - now) : 0);
     toast.dataset.kind = t.kind;
     toast.classList.toggle("waits", waits);
@@ -387,7 +500,12 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     if (t.kind === "warn" && !again && t.about !== "cut") cue("error");
     clock.cancel(leave);
     leave = clock.later(() => toast.classList.add("leaving"), Math.max(0, stay - 160));
-    arrange();
+    if (!again) {
+      forget();
+      dodge.reset();
+      settledAt = now;
+    }
+    appear();
     return stay;
   }
 
@@ -395,6 +513,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     clock.cancel(leave);
     leave = null;
     cur = null;
+    forget();
     placed.delete("toast");
   }
 
@@ -435,7 +554,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
         hush();
       } else if (label) label.remove();
     }
-    arrange();
+    appear();
     return true;
   }
 
@@ -446,7 +565,6 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   yardage.append(ydTrack);
   let ydAt = -1;
   let ydTone = "";
-  let folded = "";
 
   function yards(yd, s) {
     if (!yd) {
@@ -467,12 +585,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     if (yardage.classList.contains("final") !== !!yd.final) yardage.classList.toggle("final", !!yd.final);
   }
 
-  const tagOf = (yd, s) => yardTag(yd, yardsNeeded(yd, s), folded);
-
-  function fold(text) {
-    folded = text ? bannerOf(text).title : "";
-    yardage.classList.toggle("folded", !!folded);
-  }
+  const tagOf = (yd, s) => yardTag(yd, yardsNeeded(yd, s));
 
   // ------------------------------------------------------------ frame and rush
   createFrame(helmet);
@@ -588,5 +701,5 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     panel.classList.toggle("ending", v < 60);
   }
 
-  return { caption, said, cut, say, hush, announce, yards, tagOf, fold, pressure, calmRush, choosing, countdown, follow, arrange };
+  return { caption, said, cut, say, hush, announce, yards, tagOf, pressure, calmRush, choosing, countdown, follow, keepClear, arrange };
 }

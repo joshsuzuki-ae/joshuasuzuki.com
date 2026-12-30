@@ -1605,7 +1605,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     }
     if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
     else U.uPool.value.w = 0;
-    stadium.setSnap(s);
+    stadium.setSnap(frame.board ? { los: s.los, togo: s.togo, down: s.down, ballX: s.ballX, board: frame.board } : s);
     // (The sideline of the side that has just scored, or taken the ball
     // away, is on its feet: the home team's is at x = 0.)
     const won = play.phase === "dead" && !ctx.replay ? wonBy(play) : null;

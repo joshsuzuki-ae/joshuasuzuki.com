@@ -241,7 +241,7 @@ test("every kickoff and weather the game draws has a look", async () => {
     assert.equal(theme.weather, kind);
     const name = m.policy.gfxLook(theme);
     assert.ok(name && m.looks.LOOKS[name], `${time}/${kind} has no look`);
-    assert.equal(m.policy.chooseRenderer({ theme }).renderer, "current");
+    assert.equal(m.policy.chooseRenderer({ theme }).renderer, m.policy.GFX_DEFAULT ? "new" : "current");
     const L = m.wx.weatherFor(name);
     if (time !== "night" && kind === "clear") { assert.equal(L, null); continue; }
     assert.ok(L, name);

@@ -2,7 +2,7 @@
 // tags-model.js decides what shows and tags-layout.js where; this draws it,
 // touching the page only where something changed.
 import { icon } from "./kit.js";
-import { addChip, addLineMarks, addTele, addThrown, beginFrame, chipName, chipsUp, createBoard, crownOf, darkInk, endFrame, leaderOf, lobMs, roster, sizeName } from "./tags-model.js";
+import { addChip, addLineMarks, addTele, addThrown, beginFrame, chipName, chipsUp, createBoard, crownOf, darkInk, endFrame, leaderOf, roster, sizeName } from "./tags-model.js";
 
 export const part = "tags";
 
@@ -324,15 +324,9 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
         const d = promptTag();
         if (holdRec !== f.hold) {
           holdRec = f.hold;
-          holdAt = f.now;
-          const c = window.fpControls;
-          let set;
-          try {
-            set = c && c.get ? c.get("lobHold") : undefined;
-          } catch {
-            set = undefined;
-          }
-          holdFor = lobMs(set, f.touch ? thumbHold : hold);
+          holdAt = Number.isFinite(f.hold.began) ? f.hold.began : f.now;
+          // The press carries the wait the player's setting gave it.
+          holdFor = f.hold.wait > 0 ? f.hold.wait : f.touch ? thumbHold : hold;
         }
         setWord(d, "hold", p.cls, p.text, p.label, p.word);
         // A quick click is over before the prompt would be read.

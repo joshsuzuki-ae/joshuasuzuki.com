@@ -225,11 +225,6 @@ body.fp .fp-stage .fp-yardage.hud-yd[data-tone="td"] .fp-yd-num {
   color: var(--hud-accent);
 }
 
-body.fp .fp-stage .fp-yardage.hud-yd.folded.final .fp-yd-tag {
-  background: var(--hud-tier-dime);
-  color: var(--hud-ink);
-}
-
 .hud-yd-track {
   grid-area: bar;
   height: 5px;
@@ -352,8 +347,16 @@ body.fp .fp-stage > .hud-banner[data-tone="score"] .hud-big-title {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 60%);
 }
 
+body.fp .fp-stage > .banner.hud-banner[data-hud-center][data-kind="dime"] .big.hud-big {
+  background: var(--hud-tier-dime);
+  box-shadow: 0 0 48px color-mix(in srgb, var(--hud-tier-dime) 35%, transparent), var(--hud-shadow-lg);
+  color: var(--hud-ink);
+  font-size: clamp(34px, min(5vw, 7.4vh), 68px);
+}
+
 body.fp .fp-stage > .hud-banner[data-kind="dime"] .hud-big-title {
   letter-spacing: 0.16em;
+  margin-right: -0.16em;
 }
 
 .hud-big-title {
@@ -444,7 +447,7 @@ body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].leaving {
   opacity: 0;
 }
 
-body.fp .fp-stage:has(> .banner:not([hidden])) > .toast.hud-toast.waits {
+body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind].waits {
   visibility: hidden;
 }
 
@@ -496,7 +499,7 @@ body.fp .fp-stage > .toast.hud-toast[data-bark][data-kind]:is([data-kind="quiet"
   min-height: 32px;
   padding: 5px 14px 5px 10px;
   border-radius: var(--hud-r);
-  background: var(--hud-glass);
+  background: var(--hud-panel);
   font-size: 16px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -633,6 +636,10 @@ body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text {
 .hud-cg-play { --cg: var(--hud-accent); }
 .hud-cg-kill { --cg: #ffb86b; }
 .hud-cg-protect { --cg: var(--hud-info); }
+.hud-cg-break {
+  --cg: var(--hud-text-2);
+  justify-content: flex-end;
+}
 
 .hud-cg-label {
   font: 700 12px / 1 var(--hud-display);
@@ -692,8 +699,8 @@ body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-tag.said {
   background: var(--hud-raised-2);
 }
 
-body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-break.said {
-  color: var(--hud-text-2);
+body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw-break {
+  font-weight: 800;
 }
 
 /* ------------------------------------------------------------ scramble choice */

@@ -393,7 +393,8 @@ async function inPage(key, search, o, fn) {
   }
 }
 test("without the flag, with another value, and for a game that lends nothing, look.js never asks for the new renderer", async () => {
-  for (const [i, [search, hc]] of [["?look=gameday", false], ["?look=gameday&gfx=old", false], ["?look=gameday&gfx=new", true]].entries()) {
+  const off = (await load("js/gameday/policy.js")).GFX_DEFAULT ? "?look=gameday&gfx=1" : "?look=gameday";
+  for (const [i, [search, hc]] of [[off, false], ["?look=gameday&gfx=old", false], ["?look=gameday&gfx=new", true], ["?look=gameday", true]].entries()) {
     await inPage(`__gfxOff${i}`, search, { hc }, async ({ look, fake, frame }) => {
       assert.equal(frame(), "current");
       assert.equal(fake.asked, 0);
