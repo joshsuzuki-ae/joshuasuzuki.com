@@ -46,7 +46,7 @@ function desktop(v) {
         row("mike", "Point the Mike", ["M"], "Right-click a defender", "Shift+M goes back"),
         row("protect", "Slide protection left or right", ["Q", "E"]),
         row("max", "Max protect", ["P"]),
-        row("audible", "Audible", ["A"], "", "Then a number"),
+        row("audible", "Audible", ["A"], "", "Then a number; ↑ and ↓ preview"),
         row("kill", "Kill to the second play", ["K"]),
         row("count", "Hard count, dummy call", ["H", "D"]),
       ],

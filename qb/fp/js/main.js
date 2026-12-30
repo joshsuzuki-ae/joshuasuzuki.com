@@ -5,7 +5,6 @@
 // full call. This file is what is first person's own: its inputs, its HUD
 // and its frame loop.
 import { DT, command, mikeCandidates } from "../../js/sim/engine.js";
-import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
@@ -35,9 +34,9 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createView, updateView, ballAhead, cameraOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { nextMike, aimedMike, protectionCalls } from "./line.js";
+import { nextMike, aimedMike } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
-import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
+import { createPlayCard, playDiagram } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";

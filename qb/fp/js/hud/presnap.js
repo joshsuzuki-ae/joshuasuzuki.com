@@ -3,6 +3,7 @@
 // from one refresh to the next and lays it out around the rest of the HUD.
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
+import { keyCode } from "../controls/keys.js";
 import { renderDiagram, renderPlayCard, playDiagram } from "../play-card.js";
 import { arrange, screenShape, PANEL, PREVIEW, drawerModel, audibleModel, audiblePreview, protectionSummary, situationTools, dockItem } from "./presnap-model.js";
 
@@ -440,7 +441,7 @@ export function createPresnap(deps) {
     // Up and down move the preview while the menu is open.
     const onKey = (ev) => {
       if (thumbs || !rows.length || app.paused || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const code = ev.code || ev.key;
+      const code = keyCode(ev);
       if (code !== "ArrowUp" && code !== "ArrowDown") return;
       const over = document.querySelector("[data-overlay]");
       if (over && !over.hidden) return;
