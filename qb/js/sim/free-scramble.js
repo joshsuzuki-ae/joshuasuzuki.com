@@ -104,7 +104,7 @@ export const FREE = {
   bootDeep: 4, // and behind its depth
   // Commitment.
   commitMax: 1.5, // the furthest back (s) a commitment is dated
-  commitGap: 0.45, // seconds without gaining ground that end a move
+  commitGap: 0.35, // seconds without gaining ground that end a move
   commitBack: 0.8, // yards given back that end one
   commitPause: 0.2, // seconds let go after which steps before a run are apart from it
   commitLead: 0.4, // most seconds of stepping that lead into a run

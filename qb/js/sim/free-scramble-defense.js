@@ -58,8 +58,8 @@ export const DEFEND = {
   vary: 0.25, // share each player's recognition varies by, either way
 
   // Rush recognition and shedding (seconds).
-  rushRead: 0.22,
-  edgeRead: 0.12, // the edge rusher on the side he breaks to
+  rushRead: 0.35,
+  edgeRead: 0.35, // the edge rusher on the side he breaks to
   shed: 0.8, // the longest a block holds once its rusher has read the break
   shedEdge: 0.6, // share of that for the edge rusher on his side
   shedSide: 0.65, // for the others on that side
@@ -191,7 +191,7 @@ export const DEFEND = {
   runPace: 1,
   lateFrom: 2.6, // seconds into the play after which a run is read sooner
   lateOver: 1.5,
-  lateRead: 0.55, // share of the recognition left by then
+  lateRead: 0.6, // share of the recognition left by then
   lateRange: 6, // extra yards from which defenders trigger by then
   overTop: 0.35, // extra lead a deep pursuer keeps
   breakdown: 4, // yards inside which a pursuer meeting him gathers
