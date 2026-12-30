@@ -1,5 +1,3 @@
-import { bodyOf } from "../anim/pairs/replay.js";
-
 // Where recorded contact lays the men brought down in a finished play,
 // for createReplay(). Ends the recording of that play, so ask only on
 // the way into a replay. Returns null when nobody was brought down.
@@ -41,6 +39,14 @@ export function recordedFall(core, s, scale) {
   return { hz, still, ids: [...paths.keys()], at: (id, t) => { const at = paths.get(id); return at ? at[Math.min(n, Math.max(0, Math.round(t * hz)))] : null; } };
 }
 
+// Bones of the skeleton contact is recorded on (anim/pairs/rig.js), read
+// here without loading that code, which players load apart.
+const BONES = 28, HEAD = 6, HIPS = 1, FEET = [14, 24];
+function bodyOf(P) {
+  if (!P.p || P.p.length !== BONES || typeof P.at !== "function") return null;
+  const hips = P.p[HIPS];
+  return { x: hips[0], y: hips[1], down: hips[2] < 0.55 * P.k, pts: [P.at(HEAD, [0, 0.06, 0.04]), hips, ...FEET.map((i) => P.p[i])].map((q) => [q[0], q[1], q[2]]) };
+}
 
 // The same reading taken straight off the recording, leaving whatever the
 // contact slot is showing alone. `shown` is the frame the players were
@@ -56,15 +62,18 @@ export function readFall(core, s, shown, { need = 1.6, place = (run) => run() } 
   try {
     if (rec.end < s.t + need) {
       if (!shown.ctx || !shown.ctx.replay) return null;
-      place(() => slot.update({ state: s, live: s, dt: 0, scale: rec.scale || 1, cut: true, replay: true, deadFor: 0.02, get: () => null }));
+      const view = { state: s, live: s, dt: 0, scale: rec.scale || 1, cut: true, replay: true, deadFor: 0.02, get: () => null };
+      place(() => slot.update(view));
+      // Playback picks up where it was.
+      slot.update({ ...view, state: shown.play, live: (shown.frame && shown.frame.state) || s, deadFor: shown.ctx.deadFor || 0 });
     }
     const hz = 15, n = Math.ceil(need * hz), paths = new Map();
     for (let i = 0; i <= n; i++) {
       for (const [id, e] of rec.at(s.t + Math.max(0.02, i / hz))) {
         if (!e.pose || (e.kind !== "tackle" && e.kind !== "sack") || !s.byId[id]) continue;
-        const b = bodyOf(e.pose);
+        const row = bodyOf(e.pose);
+        if (!row) return null;
         let at = paths.get(id);
-        const row = { x: b.x, y: b.y, down: b.down, pts: [b.head, b.pelvis, ...b.feet].map((p) => [p[0], p[1], p[2]]) };
         if (!at) paths.set(id, (at = Array.from({ length: i }, () => row)));
         while (at.length <= i) at.push(row);
       }

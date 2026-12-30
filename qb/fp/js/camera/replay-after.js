@@ -8,7 +8,7 @@ export const AFTER_REST = 0.3;
 const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);
 
 export function createAfter() {
-  let after = null; // { lp, t, len, rested, lined, bare }
+  let after = null; // { lp, D, t, len, rested, lined, bare }
   let rolling = false; // the tape was playing on the last frame
 
   function end() {
@@ -26,7 +26,7 @@ export function createAfter() {
     // screen the frame before. Returns seconds past the tape's end.
     follow(app, D, lp, play, dt, same) {
       const rests = !!lp && lp.hold > 0 && lp.i >= play.last;
-      if (after && (!rests || after.lp !== lp)) {
+      if (after && (!rests || after.lp !== lp || after.D !== D)) {
         end();
         app.cut = true;
       } else if (after) {
@@ -36,9 +36,14 @@ export function createAfter() {
         }
       } else if (rests && rolling && same && !lp.paused && D.tail > 0 && D.after) {
         // Only when play ran off the end: scrubbing there shows the tape.
-        const frame = D.after();
+        let frame = null;
+        try {
+          frame = D.after();
+        } catch (e) {
+          console.warn(e);
+        }
         if (frame) {
-          after = { lp, t: 0, len: D.tail, rested: 0, lined: { ...frame }, bare: { ...frame } };
+          after = { lp, D, t: 0, len: D.tail, rested: 0, lined: { ...frame }, bare: { ...frame } };
           paceAfter(lp, after);
         }
       }
