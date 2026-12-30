@@ -24,7 +24,7 @@
 //            turn is cut short ("throw", "move", "choose", "down", "off").
 //            `left` is how far off home the head is, in radians.
 // The drawn head points at yaw + look * (1 - on * (1 - share)).
-import { DOWNFIELD, DEG, clamp, wrap, tanOf, fovOf, settleFrom } from "./track.js";
+import { DOWNFIELD, DEG, clamp, wrap, tanOf, fovOf } from "./track.js";
 import { createModel } from "./head-turn-model.js";
 
 export const TURN_LEVELS = Object.freeze({ full: 1, reduced: 0.5, off: 0 });
@@ -32,11 +32,11 @@ export const TURN_LIMITS = Object.freeze({ pitch: 0.3, roll: 0.06, fov: 0.12 });
 // Coming home early: the least and most seconds, and the mean speed aimed
 // for (radians a second).
 export const HURRY = Object.freeze({
-  throw: Object.freeze({ least: 0.22, most: 0.42, speed: 420 * DEG }),
-  move: Object.freeze({ least: 0.25, most: 0.5, speed: 330 * DEG }),
-  choose: Object.freeze({ least: 0.25, most: 0.45, speed: 360 * DEG }),
-  down: Object.freeze({ least: 0.3, most: 0.55, speed: 300 * DEG }),
-  off: Object.freeze({ least: 0.25, most: 0.5, speed: 330 * DEG }),
+  throw: Object.freeze({ least: 0.2, most: 0.55, speed: 340 * DEG }),
+  move: Object.freeze({ least: 0.25, most: 0.6, speed: 310 * DEG }),
+  choose: Object.freeze({ least: 0.25, most: 0.6, speed: 310 * DEG }),
+  down: Object.freeze({ least: 0.3, most: 0.65, speed: 280 * DEG }),
+  off: Object.freeze({ least: 0.25, most: 0.6, speed: 310 * DEG }),
 });
 const LATE = 0.2; // seconds after the snap past which no turn begins
 const TAU = Math.PI * 2;
@@ -181,27 +181,44 @@ function broke(h, e) {
 }
 
 // What cuts the turn short, or "". `ctx.asked` is a press kept for later
-// ("away", "run", "scramble"), or "steer" when movement follows the view.
+// ("away", "run", "scramble"), "choose" in the scramble choice, or "steer"
+// when movement follows the view.
 function cutShort(s, ctx) {
   if (s.phase === "dead") return s.throwInfo ? "throw" : "down";
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held" || s.throwQueue || ctx.holding || ctx.asked === "away") return "throw";
-  if (ctx.pace > 0 && ctx.pace < 0.95) return "choose";
-  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || (ctx.asked && ctx.asked !== "steer")) return "move";
+  if (ctx.asked === "choose" || (ctx.pace > 0 && ctx.pace < 0.95)) return "choose";
+  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.climbs || (ctx.asked && ctx.asked !== "steer")) return "move";
+  const mv = s.moveInput, steered = !!mv && !!mv.manual && !!(mv.x || mv.y);
+  // Going with a boot's roll is the boot. Movement tied to the view can't
+  // be read while the view is turned.
+  const along = steered && ctx.asked !== "steer" && !!s.drop.boot && !!s.bootSide && mv.x * s.bootSide > 0 && mv.y >= -0.2;
+  if (along) return "";
   const f = s.free;
+  if (s.bootPlanted) return "move";
   if (f && (f.broke != null || Number.isFinite(f.firstBroke))) return "move";
-  const mv = s.moveInput;
-  if (mv && mv.manual && (mv.x || mv.y) && !s.blind && s.t >= s.drop.fake) {
-    // Movement tied to the view can't be read while the view is turned.
-    if (ctx.asked === "steer") return "move";
-    // Going with a boot's roll is the boot.
-    if (!(s.drop.boot && s.bootSide && mv.x * s.bootSide > 0 && mv.y >= -0.2)) return "move";
-  }
-  return "";
+  return steered && !s.blind && s.t >= s.drop.fake ? "move" : "";
 }
 
-function settleAt(m, t) {
+// The way home: the speed he had dies away while a brisk, even turn takes
+// over, quicker to start than to stop. Shares of the time spent starting
+// and stopping.
+const RISE = 0.3, FALL = 0.5;
+const ramp = (u) => u * u * u * (1 - u / 2); // distance under a smoothstep
+function homeFrom(e, v, T) {
+  let C = Math.min(T * 0.6, 0.3);
+  // Carrying on toward home covers most of the way at most.
+  if (v * e < 0) C = clamp((2.4 * Math.abs(e)) / Math.abs(v), 0.02, C);
+  const carry = (v * C) / 3;
+  return { e, C, carry, rest: -e - carry, T };
+}
+function homeAt(m, t) {
   if (t >= m.T) return 0;
-  return m.e + t * (m.v + t * (m.a / 2 + t * (m.c3 + t * (m.c4 + t * m.c5))));
+  const c = Math.min(1, t / m.C), u = t / m.T;
+  let d;
+  if (u < RISE) d = RISE * ramp(u / RISE);
+  else if (u < 1 - FALL) d = u - RISE / 2;
+  else d = 1 - RISE / 2 - FALL / 2 - FALL * ramp((1 - u) / FALL);
+  return m.e + m.carry * (1 - (1 - c) ** 3) + (m.rest * d) / (1 - RISE / 2 - FALL / 2);
 }
 
 function hurryHome(h, why) {
@@ -211,13 +228,13 @@ function hurryHome(h, why) {
   const to = h.model.unwind ? h.end : Math.round(lean / TAU) * TAU;
   const left = h.off - to;
   const H = HURRY[why];
-  let T = clamp(Math.abs(left) / H.speed + 0.12, H.least, H.most);
+  let T = clamp(Math.abs(left) / H.speed + 0.1, H.least, H.most);
   if (h.model.hurry) {
     const own = h.model.hurry(why, left, h.speed);
     if (Number.isFinite(own) && own > 0) T = clamp(own, 0.1, 1);
   }
   h.why = why;
-  h.home = { to, t: 0, T, move: settleFrom(left, clamp(h.speed, -12, 12), 0, T), on: h.on, pitch: h.pitch, roll: h.roll, fov: h.fov };
+  h.home = { to, t: 0, T, move: homeFrom(left, clamp(h.speed, -12, 12), T), on: h.on, pitch: h.pitch, roll: h.roll, fov: h.fov };
 }
 
 const num = (v, most) => (Number.isFinite(v) ? clamp(v, -most, most) : 0);
@@ -264,7 +281,7 @@ export function stepTurn(h, view, s, ctx, dt, cut) {
       const m = h.home;
       m.t += real;
       if (m.t >= m.T) return clear(h);
-      h.off = m.to + settleAt(m.move, m.t);
+      h.off = m.to + homeAt(m.move, m.t);
       const k = 1 - m.t / m.T, e = k * k * (3 - 2 * k);
       h.on = m.on * e; h.pitch = m.pitch * e; h.roll = m.roll * e; h.fov = m.fov * e;
       h.t += real * scale;
