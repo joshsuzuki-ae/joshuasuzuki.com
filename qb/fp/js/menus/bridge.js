@@ -3,6 +3,7 @@
 // Either may be missing, and then nothing of it shows.
 import * as gate from "../../../js/gameday/gfx-gate.js";
 import { registerSetting, settingChanged, registerControls, hasSetting } from "./settings.js";
+import { loadProgress as keptGuide, guideGate } from "../controls/guide-steps.js";
 
 // An interface sound, where the game has them.
 export function cue(name, win = globalThis) {
@@ -35,6 +36,9 @@ function joinAudio(a) {
 function joinControls(c) {
   if (typeof c.options === "function") {
     const all = safely(() => c.options({ device: "all" })) || [];
+    let touch = false; // which device the list was last asked for
+    // On touch only the stick moves him, so how forward is read rests with it.
+    const idle = () => touch && c.get("touchStick") === false;
     all.forEach((o, i) => {
       const id = `controls.${o.id}`;
       if (hasSetting(id)) return;
@@ -48,7 +52,11 @@ function joinControls(c) {
           get: () => c.get(o.id),
           set: (v) => c.set(o.id, v),
           onChange: null,
-          when: (ctx) => !o.device || o.device === "all" || o.device === (ctx.touch ? "touch" : "desktop"),
+          ...(o.id === "moveRelative" && !o.dim ? { dim: idle } : {}),
+          when: (ctx) => {
+            touch = !!ctx.touch;
+            return !o.device || o.device === "all" || o.device === (ctx.touch ? "touch" : "desktop");
+          },
         })
       );
     });
@@ -130,10 +138,19 @@ export function loadProgress(picture) {
   return { stage: p.stage || "", share: Math.max(0, Math.min(1, p.share)), words: STAGES[p.stage] || "" };
 }
 
-// The first-time guide, when the game has one: { label, replay() }.
+// The first-time guide, when the game has one: { label, status, replay() }.
+// `status` is "new", "active", "done" or "skipped", or "" for a guide that doesn't say.
 // `replay()` is false when there turned out to be none, and then it isn't offered again.
 let ownGuide = null;
 const refused = new WeakSet();
+const inner = new WeakMap(); // the guide behind its public face
+const watchers = new Set();
+const guideMoved = () => watchers.forEach((fn) => safely(fn));
+// fn() when a guide is attached, taken away or found missing. Returns a function that stops it.
+export function onGuideMoved(fn) {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
+}
 // A guide that says of itself it isn't there, before its public face does.
 export function watchGuide(win = globalThis) {
   const c = win.fpControls;
@@ -142,23 +159,39 @@ export function watchGuide(win = globalThis) {
   c.attachGuide = (g) => {
     if (!g || g.available === false) refused.add(c.guide);
     else refused.delete(c.guide);
-    return attach.call(c, g);
+    if (g) inner.set(c.guide, g);
+    else inner.delete(c.guide);
+    const out = attach.call(c, g);
+    guideMoved();
+    return out;
   };
 }
 export function registerGuide(guide) {
   ownGuide = guide && typeof guide.replay === "function" ? guide : null;
+  guideMoved();
+}
+// Lessons begun on an earlier visit read "new" until the next snap picks them up.
+function carried(g, win) {
+  const behind = inner.get(g);
+  if (!behind || behind.owns !== true) return false;
+  return !!safely(() => {
+    const params = new URLSearchParams((win.location && win.location.search) || "");
+    return !guideGate({ params }).fresh && keptGuide(win.localStorage).status === "active";
+  });
 }
 export function guideOf(win = globalThis) {
   const g = ownGuide || (win.fpControls && win.fpControls.guide);
   if (!g || typeof g.replay !== "function" || g.available === false || refused.has(g)) return null;
-  const fresh = g.status === "new";
+  const status = g.status === "new" && !ownGuide && carried(g, win) ? "active" : g.status || "";
   return {
-    label: g.label || (fresh ? "How to play" : "Replay tutorial"),
+    label: g.label || (status === "new" ? "How to play" : status === "active" ? "Restart tutorial" : "Replay tutorial"),
+    status,
     replay() {
       const ok = safely(() => g.replay());
       if (ok === false || ok === null) {
         refused.add(g);
         settingChanged();
+        guideMoved();
         return false;
       }
       return true;
