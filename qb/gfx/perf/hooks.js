@@ -45,8 +45,9 @@ import * as frame from "./frame.js";
 import * as pipeline from "../weight/pipeline.js";
 import * as scenery from "../weight/scene.js";
 import * as anim from "../weight/anim.js";
+import * as turf from "../weight/turf.js";
 
-const MODULES = [start, stalls, compile, rebuild, memory, life, frame, pipeline, scenery, anim];
+const MODULES = [start, stalls, compile, rebuild, memory, life, frame, pipeline, scenery, anim, turf];
 const AWAITED = ["begin", "loaded", "part", "made", "lit", "dressed", "compiled", "ready"];
 const PLAIN = ["failed", "freeing", "freed", "graded", "moved", "before", "frame", "after", "dispose"];
 const nothing = () => {};
