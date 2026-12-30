@@ -16,25 +16,26 @@ function desktop(v) {
         row("look", "Look around", ["←", "→"], "Move the mouse"),
         row("bullet", "Throw a bullet", [], "Click a receiver"),
         row("lob", "Throw a lob", ["Shift"], "Hold the click", "Or Shift with a click"),
-        row("move", "Move in the pocket", ["W", "A", "S", "D"], "", v.moveRelative === "view" ? "W goes where you look. E for Scramble, then R for Run" : "W goes downfield. E for Scramble, then R for Run"),
+        row("move", "Move and scramble", ["W", "A", "S", "D"], "", `Tap to step, hold to break out. ${v.moveRelative === "view" ? "W goes where you look" : "W goes downfield"}`),
       ],
     },
     {
       id: "pocket",
-      title: "In the pocket",
+      title: "In play",
       rows: [
+        row("runThrow", "Throw on the run", ["W", "A", "S", "D"], "", "Keep moving as you throw. A throw begun before the line still goes"),
         row("throwKey", "Throw by number or letter", ["1–6", "X", "Z", "Y", "H", "F"], "", "Add Shift for a lob"),
         row("check", "Throw to the checkdown", ["C"]),
         row("cycle", "Pick the next receiver", ["Tab"], "", "Shift+Tab goes back"),
         row("throwLit", "Throw to the highlighted receiver", ["Space"], anywhere ? "Click open field" : "", "Add Shift for a lob"),
         row("cancel", "Call off a throw", [], "Drag away"),
         row("away", "Throw it away", ["T"], away ? "Right-click" : ""),
-        row("scramble", "Scramble choice", ["E"], "", "E again or Esc closes it"),
-        row("choose", "In the choice: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too. R or ↓ picks Run"),
-        row("run", "Tuck and run", ["R"], "", "↑ while escaping"),
-        row("plant", "Set your feet", ["↓"], "", "While escaping"),
-        row("slide", "Slide past the line", ["Space", "↓", "E"]),
-        row("give", "Hand off", ["G"], "", "On an option, Space keeps the ball"),
+        row("scramble", "Assisted scramble", ["E"], "", "Slows time to pick a move. E again or Esc closes it"),
+        row("choose", "In assisted scramble: step up, left, right", ["W", "A", "D"], "", "Arrow keys work too. R or ↓ picks Run"),
+        row("run", "Assisted run", ["R"], "", "Tucks it to run, and steers for you unless you're headed downfield. E does too once you've scrambled out, ↑ during an assisted escape"),
+        row("plant", "Set your feet", ["↓"], "", "During an assisted escape or a bootleg"),
+        row("slide", "Slide past the line", ["↓", "E", "Space"], "", "Space works a moment after crossing"),
+        row("give", "Hand off", ["G"], "", "On an option, Space keeps the ball. On an RPO, moving keeps it"),
       ],
     },
     {
@@ -94,20 +95,22 @@ function touch(v) {
         row("look", "Look around", [], "Drag on the field"),
         row("bullet", "Throw a bullet", [], "Tap a receiver's tag or jersey"),
         row("lob", "Throw a lob", [], "Hold his tag, then let go"),
-        ...(stick ? [row("move", "Move in the pocket", [], "Drag the stick", "To run, tap Scramble, then Run")] : []),
+        ...(stick ? [row("move", "Move and scramble", [], "Drag the stick", `Short drag steps, longer drag breaks out. ${v.moveRelative === "view" ? "Up goes where you look" : "Up goes downfield"}`)] : []),
       ],
     },
     {
       id: "pocket",
-      title: "In the pocket",
+      title: "In play",
       rows: [
+        ...(stick ? [row("runThrow", "Throw on the run", [], "Tap a tag as you move", "A throw begun before the line still goes")] : []),
         row("edge", "Throw to a receiver off screen", [], "Tap the tag at the edge"),
         row("cancel", "Call off a lob", [], "Drag away"),
-        row("scramble", "Step up, get out or run", [], "Tap Scramble", "Tap outside to close"),
-        row("escape", "Set your feet or run", [], "Tap Set feet or Run", "While escaping"),
+        row("scramble", "Assisted scramble", [], "Tap Scramble", stick ? "Pick a move in slow motion. Tap outside to close" : "Step up, get out or run. Tap outside to close"),
+        ...(stick ? [row("run", "Assisted run", [], "Tap Run", "Tucks it once you've scrambled out. Steers for you unless you're headed downfield")] : []),
+        row("escape", "Set your feet or run", [], "Tap Set feet or Run", "During an assisted escape or a bootleg"),
         row("away", "Throw it away", [], "Tap Throw away"),
-        row("slide", "Slide past the line", [], "Tap the field"),
-        row("give", "Hand off", [], "Tap Give", "On an option, Keep takes the ball"),
+        stick ? row("slide", "Slide past the line", [], "Tap Slide", "Or tap the field a moment after crossing") : row("slide", "Slide past the line", [], "Tap the field"),
+        row("give", "Hand off", [], "Tap Give", stick ? "On an option, Keep takes the ball. On an RPO, moving keeps it" : "On an option, Keep takes the ball"),
       ],
     },
     {
@@ -137,12 +140,12 @@ const FOLDED = [
     [["bullet", "lob"], "Bullet / lob (or Shift + click)", ["Click", "Hold"]],
     [["throwKey", "check"], "Throw by key (Shift: lob)", ["1–6", "X/Z/Y/H", "C"]],
     [["cycle", "throwLit"], "Pick / throw to lit receiver", ["Tab", "Space"]],
-    [["move"], "Move in the pocket"],
+    [["move"], "Tap to step, hold to scramble"],
     [["give"], "Hand off / keep on an option", ["G", "Space"]],
     [["away"], "Throw away"],
-    [["scramble"], "Scramble choice (again to close) / slide"],
-    [["choose"], "In the choice: up, left, right, run", ["W/A/D", "↑", "←", "→", "↓"]],
-    [["run"], "Tuck and run (up arrow while escaping)", ["R", "↑"]],
+    [["scramble"], "Assisted scramble (again to close) / slide"],
+    [["choose"], "Assisted: up, left, right, run", ["W/A/D", "↑", "←", "→", "↓"]],
+    [["run"], "Assisted run (E once scrambled out)", ["R", "↑"]],
     [["plant", "slide"], "Set feet / slide past the line", ["↓", "Space"]],
   ]],
   ["At the line & after", [
@@ -170,9 +173,11 @@ const FOLDED = [
 export function legacyBindings(device, values = {}) {
   return withLegacy(device, values, folded(device, values));
 }
+// The older touch sheet has no hints, so these lines carry their own.
+const FOLDED_TOUCH = { move: "Short drag steps, longer drag scrambles", scramble: "Assisted scramble: step up, get out or run" };
 function folded(device, values) {
   const rows = bindingsFor(device, values).flatMap((g) => g.rows);
-  if (device === "touch") return rows.map((r) => [r.gesture, r.action]);
+  if (device === "touch") return rows.map((r) => [r.gesture, FOLDED_TOUCH[r.id] || r.action]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   return FOLDED.map(([title, lines]) => [
     title,

@@ -30,9 +30,10 @@ import * as calls from "./guide-calls/index.js";
 import * as situations from "./guide-situations/index.js";
 import * as runs from "./guide-runs/index.js";
 import * as pocket from "./guide-pocket/index.js";
+import * as free from "./guide-free.js";
 
 export const TIPS_STORE = "qb-fp:tips:v1";
-export const PACKS = { situations, runs, calls, pocket };
+export const PACKS = { situations, runs, calls, pocket, free };
 export const TIP_TUNING = Object.freeze({
   seen: 1.5, // seconds on screen that count as shown
   seenLive: 0.4,
@@ -62,7 +63,7 @@ const partOf = (o) => (o.phase === "huddle" || o.phase === "line" ? "pre" : o.ph
 
 // `allowed`: whether tips run for this player. `only`: a pack or tip id to
 // show alone, every time, for trying one out.
-export function createTips({ ctx = {}, storage = null, allowed = true, fresh = false, only = "", packs = PACKS } = {}) {
+export function createTips({ ctx = {}, storage = null, allowed = true, fresh = false, only = "", packs = PACKS, progress = null } = {}) {
   let mem = fresh ? { seen: {}, off: false, on: true, snaps: 0 } : loadTips(storage);
   if (allowed && !mem.on) mem.on = true;
   const save = () => {
@@ -112,6 +113,10 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
     dt: 0,
     core: null, // what the guide's lessons show now, or null
     learning: false, // the lessons are still running
+    // The guide's own progress, where known.
+    get progress() {
+      return progress ? progress() : null;
+    },
     get snaps() {
       return mem.snaps;
     },

@@ -2,6 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -61,6 +62,10 @@ export function momentOf(state, tape) {
   // came out when the mesh ended.
   const qb = state.qb;
   m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || Math.hypot(qb.vx || 0, qb.vy || 0) > 4.5);
+  // Rounding can put a live step at the very moment of the throw.
+  if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = { id: ti.targetId, t0: ti.commandT ?? ti.t };
+  // Scrambling freely he runs at that pace with the ball still up.
+  if (phase === "live" && state.free && t >= freeSince(state.free) - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
   m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
   return m;
 }
@@ -3488,7 +3493,7 @@ function target(p, ctx, r, now) {
   // (Live play too, when the picture keeps the play's clock: see animDt.)
   const beat = state.tape ? state.t + (ctx.lead || 0) : r.beatAt ?? now;
   const ti = state.throwInfo;
-  const since = ti && isQb ? state.t - ti.t + (state.t >= ti.t ? playLead(ctx) : 0) : 99;
+  const since = ti && isQb ? state.t - ti.t + (state.t >= ti.t ? playLead(ctx) + (r.free && r.free.past ? r.free.past : 0) : 0) : 99;
   const holding = !took && isQb && !state.carrier && ball.state === "held";
   const carrying = took ? took === p : state.carrier === p.id || holding;
 
@@ -3576,6 +3581,7 @@ function target(p, ctx, r, now) {
     // the hand finishes across the body and the back foot follows.
     const k = clamp(since / 0.09, 0, 1);
     const f = smooth(clamp((since - 0.09) / 0.36, 0, 1));
+    const legs = r.free && n > 0.2 ? o.feet : null;
     o.kind = "throw";
     o.pelvisZ = 0.97;
     o.pitch = 0.08 + 0.14 * k + 0.2 * f;
@@ -3584,10 +3590,12 @@ function target(p, ctx, r, now) {
     o.feet = [[0.34, -0.13, A], [-0.3 + 0.36 * f, 0.15, A + 0.09 * Math.sin(Math.PI * f)]];
     const hand = since < 0.09 ? [-0.12 + k * 0.62, 0.26 - k * 0.04, 1.74 + k * 0.26] : [0.5 - f * 0.08, 0.22 - f * 0.52, 2.0 - f * 1.05];
     o.hands = [[0.18, -0.2, 1.15], hand];
+    if (legs) o.feet = legs;
     o.rate = 45;
     o.limbRate = 60;
   } else if (holding && state.throwQueue && !state.qbRunner) {
     // Loaded: ball back by the ear, front shoulder to the target.
+    const legs = r.free && n > 0.2 ? o.feet : null;
     o.kind = "load";
     o.pelvisZ = 0.96;
     o.pitch = 0.08;
@@ -3595,9 +3603,10 @@ function target(p, ctx, r, now) {
     o.roll = 0;
     o.feet = [[0.22, -0.14, A], [-0.2, 0.16, A]];
     o.hands = [[0.28, -0.1, 1.3], [-0.12, 0.26, 1.74]];
+    if (legs) o.feet = legs;
     o.rate = 24;
     o.limbRate = 26;
-  } else if (holding && !state.qbRunner && !over) {
+  } else if (holding && !state.qbRunner && !over && !(r.free && r.free.mode === "carry")) {
     // Dropping, in the pocket or rolling out to throw: the ball in both
     // hands in front of his chest, shoulders turned to throw, feet alive
     // under him.
@@ -3636,10 +3645,12 @@ function target(p, ctx, r, now) {
       o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
       o.pelvisZ = POCKET_HIPS + 0.012 * Math.sin(beat * 9);
     }
+    if (r.free) freeCarry(o, r.free, face);
   } else if (carrying) {
     // Ball tucked high and tight; the other arm keeps pumping.
     o.kind = "carry";
     o.hands[1] = [0.16, 0.19, 1.16];
+    if (r.free) freeTuck(o, r, r.free, face, n);
     if (!isQb && runPlaying(state) && state.t - (state.yacStart ?? -9) < 0.3) {
       // Just handed it: both arms closed over the ball for his first steps.
       o.hands = [[0.2, -0.06, 1.1], [0.2, 0.08, 1.04]];
@@ -4190,6 +4201,7 @@ export function createApart() {
   const seen = new Set();
   const byId = new Map();
   let jumpResets = 0;
+  let room = null;
   return {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
     // last frame; cut: the picture jumps on this frame, so nothing is
@@ -4225,6 +4237,7 @@ export function createApart() {
           }
         }
       }
+      let roomFor = null;
       if (apart) {
         // (A rusher going by the man he has beaten is drawn to one side of
         // where he is put, before anyone is eased off anyone. BY.)
@@ -4232,7 +4245,14 @@ export function createApart() {
           const to = it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.gives);
           if (to) [it.x, it.y] = [it.x + to[0] * scale, it.y + to[1] * scale];
         }
-        separate(list, scale);
+        // A freely scrambled quarterback stays where he is.
+        for (const it of list) if (it.pose && it.pose.room) { roomFor = it; break; }
+        if (roomFor) {
+          const was = roomFor.fixed;
+          roomFor.fixed = true;
+          separate(list, scale);
+          roomFor.fixed = was;
+        } else separate(list, scale);
       }
       const prevOff = freePairs ? new Map() : null;
       const partnerOf = freePairs ? new Map() : null;
@@ -5531,6 +5551,9 @@ export function createApart() {
           }
         }
       }
+      // His own men make room for him at once.
+      if (roomFor) (room ||= createFreeRoom()).update(list, roomFor, scale, pDt, cut, true);
+      else if (room) room.settle(list, scale, pDt, cut || !apart);
       for (const it of list) {
         const d = drawn.get(it.p.id);
         const dx = it.x - it.ox;
@@ -5561,6 +5584,7 @@ export function createApart() {
     // stepping aside: createAfter has him slow from it.
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,
     reset() {
+      if (room) room.reset();
       off.clear();
       drawn.clear();
       glides.clear();
@@ -5834,6 +5858,46 @@ function heldHands(o) {
     [f - af + nf, r + ar, z + az + nf + lift],
   ];
 }
+// A freely scrambled quarterback leans the way he runs, and the ball rides
+// with his chest.
+function freeLean(o, B, face) {
+  const c = Math.cos(face), s = Math.sin(face);
+  const f = B.lean[0] * c + B.lean[1] * s, rt = B.lean[0] * s - B.lean[1] * c;
+  const was = o.pitch, wasR = o.roll || 0;
+  o.pitch = 0.12 + f * 0.9;
+  o.roll = rt * 0.9;
+  const df = (Math.sin(o.pitch) - Math.sin(was)) * DIM.torso, dr = (Math.sin(o.roll) - Math.sin(wasR)) * DIM.torso;
+  for (const h of o.hands) { h[0] += df; h[1] += dr; }
+}
+function freeCarry(o, B, face) {
+  o.pelvisF = 0;
+  o.pelvisZ = POCKET_HIPS - 0.04 * B.run;
+  o.twist = CARRY.twist * (1 - 0.7 * B.run);
+  o.headPitch = 0;
+  freeLean(o, B, face);
+  o.headPitch = -o.pitch * 0.7;
+  // On the run the ball comes in nearer the middle of his chest.
+  for (const h of o.hands) { h[0] += 0.03 * B.run; h[1] -= 0.1 * B.run; h[2] -= 0.03 * B.run; }
+}
+function freeTuck(o, r, B, face, n) {
+  const k = smooth(B.carry), ph = r.ph;
+  o.pelvisF = 0;
+  o.pelvisZ = POCKET_HIPS - 0.04 * B.run;
+  o.twist = 0.12 * n * Math.sin(ph);
+  const u = -Math.sin(ph) * Math.min(1, 0.25 + n);
+  o.hands = [[0.12 + 0.26 * u, -0.25, 1.05 + 0.18 * n + 0.2 * u * n], [0.16, 0.19, 1.2]];
+  o.pitch = 0.12; o.roll = 0;
+  freeLean(o, B, face);
+  o.headPitch = -o.pitch * 0.7;
+  if (k < 1) {
+    const held = heldHands(o);
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) o.hands[i][j] = held[i][j] + (o.hands[i][j] - held[i][j]) * k;
+    o.tuck = 1 - k;
+    o.carries = 1 - k;
+  }
+  o.rate = 14; o.limbRate = 16;
+}
+
 // Where a pose's eyes are in his own space: [forward, up].
 function eyesOf(o) {
   const up = DIM.torso + DIM.neck;
@@ -5872,6 +5936,8 @@ const GENTLE = [11, 150];
 // The same for a quarterback with the ball in the pocket, who opens more
 // gradually into his drop.
 const DROPPING = [6.5, 50];
+// A quarterback scrambling freely turns as a runner does.
+const FREE_TURNS = [11, 90];
 // And a man walking back after the whistle.
 const TURN_EASY = 5;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
@@ -6022,6 +6088,60 @@ export function createMotion() {
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
       if (ctx.snap) r.way = null;
+      // Free scrambling: the quarterback's hips go with him, and the rest
+      // of the field watches him.
+      let free = null, minds = null, helmet = null;
+      // A pass that dies mid-throw: he finishes the throw on his own feet.
+      // (ctx.driven: the newer figures pose that themselves.)
+      const cutNow = jump || ctx.snap;
+      const past = !ctx.driven && ctx.state.free && ctx.state.phase === "dead" && p === ctx.state.qb && ctx.eyes !== p.id && !(p.down > 0) && !ctx.huddle && !(ctx.fallers && ctx.fallers.has(p.id)) && (r.free || cutNow) && scrambling(ctx.state) && !isFlip(ctx.state) && !meshWith(ctx.state)
+        ? freeFinish(cutNow ? null : r.free, ctx.state, dt, !!(ctx.replay || (ctx.state.incompleteTail && ctx.state.incompleteTail.active)), on ? LETS_GO : Infinity) : -1;
+      if (past >= 0) {
+        const B = r.free || createFreeBody();
+        // Stopped where he stood, he pulls up as everyone does.
+        const rolls = !!on || !!ctx.replay || !!(ctx.state.incompleteTail && ctx.state.incompleteTail.active);
+        B.past = past;
+        B.coast = rolls ? 1 : Math.max(0, 1 - past * 2.2);
+        free = r.free = steerFree(B, ctx.state, p, vx * B.coast, vy * B.coast, r.face, dt, cutNow || !r.free, past);
+        want = free.hips;
+        r.settles = 0.8;
+      } else if (ctx.state.free && !on && scrambling(ctx.state) && ctx.state.phase !== "dead" && !(p.down > 0)) {
+        const S = ctx.state;
+        if (p === S.qb) {
+          if (ctx.eyes === p.id && !isFlip(S) && !meshWith(S)) {
+            helmet = freeHelmet(S, p, ctx.eyesYaw);
+            if (helmet === null && r.helmet) helmet = freeHelmetAfter(S, p, r.helmet);
+            if (helmet !== null) {
+              want = helmet;
+              if (!r.helmet) r.helmet = { t: 0 };
+              r.helmet.load = !!S.throwQueue || S.phase !== "live";
+            }
+          }
+          if (ctx.eyes !== p.id && !isFlip(S) && !meshWith(S) && (S.phase === "live" || (S.phase === "air" && S.throwInfo && S.t - S.throwInfo.t < 1.2))) {
+            const fresh = !r.free || jump || ctx.snap;
+            free = r.free = steerFree(r.free || createFreeBody(), S, p, vx, vy, r.face, dt, fresh, playLead(ctx));
+            free.past = 0;
+            free.coast = 1;
+            want = free.hips;
+          }
+        } else if (ctx.eyes !== p.id && !(r.cur && (r.cur.engaged || r.cur.handTarget || r.cur.beaten))) {
+          minds = freeWatch(S, p, want, freeNotice(S));
+          if (minds && p.side === "D") want += angleDiff(minds.to, want) * minds.w * (sp > 1.2 ? 0.6 : 0.8);
+          else if (minds && sp < 4.5) {
+            // A receiver who has slowed opens his hips back toward him.
+            let to = angleDiff(minds.to, want);
+            const had = angleDiff(r.face, want);
+            if (Math.abs(had) > 0.3 && to * had < 0 && Math.abs(to) > 2.2) to += Math.sign(had) * 2 * Math.PI;
+            const most = 1.8 - 1.4 * smooth(clamp((sp - 1.5) / 3, 0, 1));
+            want += clamp(to * 0.7, -most, most) * minds.w * (1 - smooth(clamp((sp - 3.5) / 1, 0, 1)));
+          }
+        }
+      }
+      if (!free && r.free) r.free = null;
+      // Handed back after it, he comes round gently.
+      if (r.settles > 0 && !free) r.settles = cutNow || ctx.state.phase !== "dead" ? 0 : r.settles - dt;
+      const settles = !!free || r.settles > 0;
+      if (helmet === null && r.helmet) r.helmet = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
@@ -6031,6 +6151,11 @@ export function createMotion() {
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
         } else r.way = null;
       } else r.way = null;
+      if (free) looks = free.look;
+      else if (minds) {
+        if (p.side === "D") looks = looks === null ? null : looks + angleDiff(minds.to, looks) * minds.w;
+        else looks = want + clamp(angleDiff(minds.to, want), -2.1, 2.1) * minds.w;
+      }
       // A lineman in his set has his head on a free man he turns to, and
       // on one a little farther off before he turns to him (BY.sees):
       // from where he is drawn, given way or not.
@@ -6094,6 +6219,10 @@ export function createMotion() {
       if (jump || ctx.snap) {
         r.face = want;
         r.faceV = 0;
+        if (helmet !== null) r.helmet = { t: 1, near: true };
+      } else if (helmet !== null) {
+        r.face += freeHelmetTurn(r.helmet, swing, dt, r.helmet.load);
+        if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       } else if (trenchTurn) {
         if (turnDt > 0) {
           const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
@@ -6120,12 +6249,12 @@ export function createMotion() {
             }
           }
         }
-      } else if (ctx.gentleTurns && !plan && !on && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac")) {
+      } else if ((ctx.gentleTurns || settles) && !plan && (!on || settles) && !r.stanced && p.id !== ctx.eyes && (st.phase === "live" || st.phase === "air" || st.phase === "yac" || settles)) {
         if (dt > 0) {
-          const turns = r.cur && r.cur.kind === "pocket" && st.phase === "live" && !st.throwQueue && !st.qbRunner ? DROPPING : GENTLE;
-          const cap = Math.min(turns[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
+          const turns = free ? FREE_TURNS : r.cur && r.cur.kind === "pocket" && st.phase === "live" && !st.throwQueue && !st.qbRunner ? DROPPING : GENTLE;
+          const cap = Math.min(free ? free.rate : turns[0], r.cur && r.cur.pivots ? BY.pivots : TURN) * riseG;
           const alpha = turns[1] * riseG;
-          const gain = turns === DROPPING ? 12 : want === p.facing && !turning ? 24 : 12;
+          const gain = free ? 16 : turns === DROPPING ? 12 : want === p.facing && !turning ? 24 : 12;
           const subN = Math.max(1, Math.ceil(dt * 120 - 1e-9));
           const h = dt / subN;
           let rem = swing;
@@ -6243,6 +6372,22 @@ export function createMotion() {
         if (!T.beaten && r.chest !== null && Math.abs(r.chest - wants) < 1e-3) r.chest = null;
       }
       T.chest = r.chest ?? null;
+      if (free) {
+        const wants = freeChest(free, T.look);
+        if (free.fresh !== false && !jump && !ctx.snap && r.twisted !== undefined) { free.chest = r.twisted; free.fresh = false; }
+        free.chest = jump || ctx.snap || free.fresh !== false ? wants : free.chest + clamp((wants - free.chest) * e(free.aim !== null ? 30 : 14), -16 * dt, 16 * dt);
+        free.fresh = false;
+        T.chest = free.chest;
+        T.free = free;
+      }
+      else if (r.freeChest !== undefined) {
+        // Handed back, his shoulders come round from where they were.
+        if (!jump && !ctx.snap && r.chest == null) T.chest = r.chest = clamp(r.freeChest, -ROUND[1], ROUND[1]);
+        r.freeChest = undefined;
+      }
+      if (free) r.freeChest = free.chest;
+      if (st.free && p === st.qb && !on && st.phase === "live" && scrambling(st) && !meshWith(st) && T.kind !== "down") T.room = true;
+      if (helmet !== null) T.helmet = true;
       const [twist, yaw] = overShoulder(T.look, T.chest);
       r.twisted = twist;
       if (twist) {
@@ -6346,6 +6491,9 @@ export function createMotion() {
       c.face = T.face;
       c.look = T.look;
       c.chest = T.chest;
+      if (T.free || c.free) c.free = T.free || null;
+      if (T.room || c.room) c.room = !!T.room;
+      if (T.helmet || c.helmet) c.helmet = !!T.helmet;
       c.back = T.back;
       c.wrap = T.wrap;
       c.steps = T.steps;

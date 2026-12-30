@@ -1,8 +1,9 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
+import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
 import { cycleAt, stepLegs, dropOpen, turnStride, throwBase, plantFeet } from "./player-steps.js";
-import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent } from "./motion.js";
+import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry, animDt, onPlayClock, playLead, catchBent, CARRY } from "./motion.js";
 
 export { FALL };
 
@@ -1558,7 +1559,32 @@ export function createCaptured(lib) {
       r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
-    if (kind === "throw" || kind === "load") {
+    // A freely scrambled quarterback (free-animation-steps.js).
+    const free = pose.free && !going && !floored && r.rise < 0 && (kind === "pocket" || kind === "carry" || kind === "load" || kind === "throw") ? (r.free ||= createFreeSteps()) : null;
+    if (!free && r.free) {
+      // Left in the middle of a throw, he eases out of it.
+      if (r.free.on && r.free.throwing && !ctx.driven) restep = true;
+      r.free = null;
+    }
+    if (free) {
+      if (!free.on && r.has && !jump) {
+        seedFree(free, r.out, r.faceWas ?? face);
+        stepFree(free, r.drawn || place(r.out, it.x, it.y, r.faceWas ?? face, k, build), r.drawn ? r.drawnX : it.x, r.drawn ? r.drawnY : it.y, vx, vy, face, k, 0, false, r.drawn ? r.drawnV : null);
+      }
+      const throws = kind === "throw" || kind === "load";
+      if (throws) {
+        const c = clips.throw, lag = releaseLag(state.ball), since = kind === "throw" && ti ? Math.max(0, state.t - ti.t + ahead + (pose.free.past || 0)) : 0;
+        const at = kind !== "throw" ? c.mark - COCKED : since >= lag || jump ? c.mark + FULL_REACH + since - lag : c.mark - COCKED + (COCKED + FULL_REACH) * (since / lag);
+        throwFree(free, sample("throw", at, P), pose.free, face, build, kind === "throw" ? since - lag : -1, dt, jump);
+        key = "throw";
+      } else {
+        free.throwing = false;
+        trunkFree(free, P, pose.free, face, build, CARRY, it.x, it.y, dt, jump);
+        key = "held:fwd";
+      }
+      easeFree(free, P, throws ? "throw" : "held", face, dt, jump, throws ? (kind === "throw" ? Math.max(0.08, releaseLag(state.ball)) : 0.16) : 0.25);
+      r.key = key; r.fade = 1; r.cross = false; r.gait = "fwd"; r.stepped = "fwd";
+    } else if (kind === "throw" || kind === "load") {
       // The throw. He carries the ball up by his shoulder, so cocking the
       // arm is a short pull back, and that is where he holds it while the
       // simulation waits for his eyes to be on his man. When it lets the
@@ -2159,6 +2185,12 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
+    if (!ctx.driven && ctx.eyes === p.id && (pose.helmet || r.level)) {
+      const on = !!pose.helmet && kind === "pocket" && !going && !floored && r.rise < 0;
+      if (jump) r.level = null;
+      r.level = going || floored ? null : levelFree(r.level || null, J, on, POCKET_HIPS + TALLER, r.drawn && !jump ? r.drawn.pelvis[2] / k : null, dt, jointed);
+    } else if (r.level) r.level = null;
+    if (free) { const c = pose.free.coast ?? 1, [fx, fy] = c < 1 ? [(p.vx || 0) * c, (p.vy || 0) * c] : [vx, vy]; stepFree(free, J, x, y, fx, fy, face, k, dt, jump || !free.on); legsFree(free, J); keepFree(free, r.out, J, x, y, face); r.plant = null; }
     const stepDt = (pose.beaten || it.glide) && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
     const set = kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going;
     // The fight in the trenches (player-fight.js).
@@ -2223,13 +2255,17 @@ export function createCaptured(lib) {
     } else if (!meet) r.met = null;
     if (jump) r.plant = null;
     const runs = state.phase !== "dead" && state.phase !== "presnap";
-    const plants = runs && r.sp > 1.5 && r.rise < 0 && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && !(pose.rise < 1) && (key.startsWith("free:") || key.startsWith("held:"));
+    const plants = !free && runs && r.sp > 1.5 && r.rise < 0 && ctx.eyes !== p.id && !CLOSE[kind] && !TRENCH_MEN[p.pos] && !pose.walks && !(pose.rise < 1) && (key.startsWith("free:") || key.startsWith("held:"));
     if (plants || r.plant) {
       if (!r.plant) r.plant = [];
       plantFeet(J, r.plant, plants, dt, !!state.qb && state.qb.id === p.id);
       if (!plants && Math.abs(r.plant[0].ox) + Math.abs(r.plant[0].oy) < 1e-3 && Math.abs(r.plant[1].ox) + Math.abs(r.plant[1].oy) < 1e-3) r.plant = null;
     }
     r.ends = heldTo(J, reset ? null : ends, x, y, dt, threw || key === "throw", clocked);
+    if (!free && p === state.qb && (state.free || (state.setup && state.setup.freeScramble))) {
+        r.drawnV = r.drawn && !jump && dt > 0 ? J.legs.map((L, i) => [(L.ankle[0] - r.drawn.legs[i].ankle[0]) / dt, (L.ankle[1] - r.drawn.legs[i].ankle[1]) / dt]) : null;
+        r.faceWas = face; r.drawn = J; r.drawnX = x; r.drawnY = y;
+      }
     if (plainly) r.fought = { was: plainly, now: drawnOf(J), face, k };
     if (now !== legsAt) {
       legsAt = now;

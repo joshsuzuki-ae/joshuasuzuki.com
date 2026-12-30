@@ -18,7 +18,7 @@ const RESULT_FILES = { "result.js": ["result.js", "result-transport.js", "result
 const resultSrc = (file) => (RESULT_FILES[file] || [file]).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", f), "utf8")).join("\n");
 const sim = (file) => load(`js/sim/${file}`);
 
-const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true };
+const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true };
 
 async function daily(snapOptions = OPTIONS) {
   const [{ createGame, startSnap, nextScenario }, { KNOBS }] = await Promise.all([sim("game.js"), sim("knobs.js")]);
@@ -769,8 +769,8 @@ test("first person WASD: vector normalization, dropback/mesh gating, and live-on
   assert.doesNotMatch(mainSrc, /else if \(code === "KeyS"\) scramble\(\);/, "S no longer opens slow-mo scramble");
   assert.match(mainSrc, /const throwType = ev\.shiftKey \? "lob" : "bullet";/, "Shift stays lob throw");
   assert.match(mainSrc, /if \(pocketMoves\(s\)\.slide\) return pocketMove\("slide"\);/, "Space slides past the LOS");
-  assert.match(mainSrc, /\["W", "A", "S", "D"\], "Move in pocket & scramble"/, "controls help documents WASD");
-  assert.match(mainSrc, /\["E"\], "Slow-mo scramble choice \/ Slide"/, "controls help documents E");
+  assert.match(mainSrc, /\["W", "A", "S", "D"\], "Tap to step, hold to scramble"/, "controls help documents WASD");
+  assert.match(mainSrc, /\["E"\], "Assisted scramble \/ Tuck once out \/ Slide"/, "controls help documents E");
 });
 
 test("first person WASD: a steered runner keeps the view downfield, stays a runner on tape, and only fresh presses move him", async () => {
@@ -995,7 +995,7 @@ async function fixtureFirstOf(dateKey, book) {
 test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
   const [fk, opt, { SIM_ID }, verdicts, { pack }] = await Promise.all([fp("first-key.js"), fp("options.js"), load("js/app/sim-id.js"), import(pathToFileURL(path.join(ROOT, "scripts", "qb-fp-first-verdicts.mjs")).href), load("js/app/first-snaps.js")]);
   assert.deepEqual({ ...opt.SNAP_OPTIONS }, OPTIONS, "the options first person plays under");
-  assert.equal(opt.optionsMark(), "fullCall=true,playerEyes=false,protectionCalls=true,scramble=true");
+  assert.equal(opt.optionsMark(), "freeScramble=true,fullCall=true,playerEyes=false,protectionCalls=true,scramble=true");
   assert.equal(opt.optionsMark({ ...OPTIONS, playerEyes: true }), opt.optionsMark(), "the key is the engine's read whoever works the eyes: one set of verdicts");
   assert.notEqual(opt.optionsMark({ ...OPTIONS, scramble: false }), opt.optionsMark());
 
@@ -1319,7 +1319,7 @@ test("first person draws with the shared world and keeps no football of its own"
   // same look is the same command on every engine.
   assert.match(src["main.js"], /import \{ cos, sin \} from "\.\.\/\.\.\/js\/sim\/math\.js";/);
   assert.ok(!/type: "look"[^\n]*Math\./.test(src["main.js"]), "no look command from the engine's own math");
-  assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true \}\)/);
+  assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true, freeScramble: true \}\)/);
   // The game flow and the cards are the main game's.
   assert.match(src["main.js"], /createSnapFlow\(/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);

@@ -1268,6 +1268,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
     ctx.playDt = playDt;
     ctx.gentleTurns = true;
+    // Scrambling freely, the body under his helmet faces where he looks.
+    if (play.free && frame.eyes !== undefined && frame.eyes !== null && camera && play.qb && Math.hypot(camera.position.x - play.qb.x, camera.position.y - play.qb.y) < 4) {
+      camera.getWorldDirection(camFwd);
+      if (Math.hypot(camFwd.x, camFwd.y) > 1e-3) ctx.eyesYaw = Math.atan2(camFwd.y, camFwd.x);
+    }
     const ph = play.phase;
     const flowing = !tape && !ctx.replay && !ctx.huddle && (ph === "live" || ph === "air" || ph === "yac");
     if (flowing) {
@@ -1456,7 +1461,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     else if (frame.cut || ctx.replay || !snapFrom || Math.hypot(snapFrom.x - play.ballX, snapFrom.y - play.los) > 1) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
+    const faced = holder && play.free && frame.eyes === holder.id ? list.find((it) => it.p.id === holder.id && it.pose.helmet) : null;
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, faced ? faced.pose.face : holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
 
     // Art on the turf.
     art.begin();

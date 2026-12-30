@@ -2,6 +2,8 @@
 // See index.js for the hooks a layer may have.
 import { clamp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, shape } from "./pursuit/body.js";
+import { freeNotice, freeLeft } from "../../../js/gameday/free-animation.js";
+import { freeChase } from "../free-animation.js";
 
 const S = () => ({ x: 0, v: 0 });
 const FAR = 30; // yards off beyond which a chaser runs as he did
@@ -79,7 +81,7 @@ function ease(s, goal, up, down, dt, snap) {
 
 export default function make() {
   const men = new WeakMap(), goal = { drive: 0, gather: 0, reach: 0, close: 0 };
-  let since = -1, live = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, step = 0;
+  let since = -1, live = false, loose = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, step = 0;
 
   // How free he is to be shaped.
   function freeOf(m, F, cut) {
@@ -105,7 +107,7 @@ export default function make() {
   return {
     frame(F, dt, cut) {
       step = dt || (F.tape ? clamp(F.shift || 0, 0, 0.25) : 0);
-      live = false;
+      live = loose = false;
       const s = F.play, H = F.holder;
       if (H && H.side === "O" && (s.phase === "yac" || (s.phase === "live" && (s.qbRunner || s.tucked > 0)))) {
         const items = F.items;
@@ -120,6 +122,19 @@ export default function make() {
           break;
         }
       }
+      // A freely scrambled quarterback with the ball still up draws the
+      // defenders already closing on him.
+      if (!live && s.free && H && s.qb && H.id === s.qb.id && freeNotice(s) > 0) {
+        const items = F.items;
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          if (it.p.id !== H.id) continue;
+          since = s.t - freeLeft(s.free);
+          cx = it.x; cy = it.y; cvx = it.p.vx || 0; cvy = it.p.vy || 0;
+          runs = false; live = loose = true;
+          break;
+        }
+      }
       if (live) busy = 4; else if (cut) busy = 0; else if (busy > 0) busy -= step;
     },
     intent(m, F, dt, cut) {
@@ -131,6 +146,7 @@ export default function make() {
       if (!m.anim || I.eyes) { if (P) P.on = false; return; }
       const rx = cx - I.x, ry = cy - I.y;
       if ((!P || !P.on) && (rx * rx + ry * ry > FAR * FAR)) return;
+      if (loose && (!P || !P.on) && rx * rx + ry * ry > 14 * 14) return;
       if (!P) men.set(m, (P = create(m)));
       const snap = !P.on && cut;
       if (!P.on) {
@@ -161,6 +177,11 @@ export default function make() {
       if (live) {
         w = freeOf(m, F, cut) * smooth(0, 0.3, since);
         readChase(goal, rx, ry, I.vx, I.vy, cvx, cvy);
+        if (loose) {
+          const gap = Math.hypot(rx, ry) || 1e-3;
+          w *= 0.7 * freeChase(F.play, gap, ((I.vx - cvx) * rx + (I.vy - cvy) * ry) / gap);
+          goal.reach *= 0.5;
+        }
         // Near the first-person eye, arms stay in.
         if (F.eye) {
           const e = Math.hypot(F.eye[0] - I.x, F.eye[1] - I.y) / (F.scale || 1);

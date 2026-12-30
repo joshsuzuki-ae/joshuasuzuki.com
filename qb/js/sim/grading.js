@@ -8,6 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
+import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort } from "./free-scramble-throw.js";
 
 export { readWorth };
 
@@ -53,8 +54,12 @@ export function gradeSnap(state) {
   // A call the huddle heard wrong never pays more than the answer as called.
   const bustCap = an ? bustCapOf(state) : Infinity;
   const worthOf = (rd) => Math.min(bustCap, readWorth(state, rd).value);
+  // Under free scrambling, what his feet did (freeGrade).
+  const free = freeGraded(state);
+  const inside = free ? escapeInside(state, an, view, none) : null;
+  if (free) checks.feet = feetFacts(state, inside);
   // Held past the answer: the notes after it don't praise what followed.
-  const held = passedUp(state, { an, view });
+  const held = passedUp(state, inside ? { an, view, inside } : { an, view });
   let best = null;
   if (an && an.reads.length) {
     const b = view.lead;
@@ -124,7 +129,7 @@ export function gradeSnap(state) {
     best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
-  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, view, oracleRead, none, keyed, bustCap, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? worthOf(view.lead) : null, view);
+  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, view, oracleRead, none, keyed, bustCap, inside, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? worthOf(view.lead) : null, view);
   // The play as the audible menu named it.
   const playName = fitPlayName((state.book && state.book.conceptNames && state.book.conceptNames[state.concept]) || concept.name, { formation: state.formation });
 
@@ -230,6 +235,18 @@ export function gradeSnap(state) {
     notes.unshift(r.note);
     return done("Flag", { kind: "delay" });
   }
+  if (r.kind === "sack" && free) {
+    const g = done(r.fumble ? "Strip sack" : "Sack", { kind: "sack" });
+    // (Told to take the full drop: no advice to set his feet early beside it.)
+    const contain = checks.feet.fault === "short" ? notes.findIndex((n) => n.startsWith("The end stayed home on the boot.")) : -1;
+    if (contain >= 0) notes.splice(contain, 1);
+    notes.unshift(freeSackNote(state, an && view.last, checks.feet));
+    notes.push(retreated(state) ? "Don't give ground: step up, get out or throw it away." : freePocketNote(state, checks.feet, g));
+    if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
+    // (Told to set his feet or finish his drop, he isn't told to throw it away too.)
+    if (state.down === 3 && checks.feet.fault !== "into" && checks.feet.fault !== "short") notes.push(state.los >= 65 && state.los + (r.yards || 0) < 75 ? "Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it." : "Live for the next down: throw it away.");
+    return g;
+  }
   if (r.kind === "sack") {
     notes.unshift(sackNote(state, an && view.last));
     if (state.setup.scramble) notes.push(retreated(state) ? "Don't give ground: step up, get out or throw it away." : pocketNote(state));
@@ -239,7 +256,7 @@ export function gradeSnap(state) {
     return done(r.fumble ? "Strip sack" : "Sack", { kind: "sack" });
   }
 
-  const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
+  const offSchedule = free ? !!inside || (freeOff(state) && state.scramble) : state.setup.scramble && state.scramble && !state.optionKeep;
   if (r.kind === "scramble") {
     notes.unshift(r.td ? "Scrambled in for the touchdown." : r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
     if (ranBack(state)) notes.splice(1, 0, RAN_BACK_NOTE);
@@ -266,7 +283,8 @@ export function gradeSnap(state) {
   if (offSchedule && ti) {
     // Out of the pocket there is no beat to be on: the play is off schedule.
     checks.timing = "on";
-    notes.push(scrambleNote(state, held && !!(an && an.reads.length)));
+    if (inside) notes.push(dodgeNote(state, inside));
+    else notes.push(free && none && !leftUnderPressure(state) ? FEET_WORDS.noneLeft : scrambleNote(state, held && !!(an && an.reads.length)));
   } else if (ti && oracleRead) {
     // Where the press falls on the read's ladder (beatVerdict).
     const v = verdictOf(state, an, oracleRead, ti.commandT ?? ti.t, view);
@@ -351,6 +369,8 @@ export function gradeSnap(state) {
     }
   }
 
+  if (free && ti) notes.push(...feetNotes(state, checks, !!offSchedule));
+
   // (He picks the man, not the aim point or the ball: no advice he can't follow.)
   if (state.ball && state.ball.windDrift > 1.5) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards.`);
 
@@ -358,12 +378,12 @@ export function gradeSnap(state) {
   // fixed, feet, eyes) moved it. Keyed throws ignore it (throwGrade).
   // (On the move there is no beat, and the grade comes from the throw.)
   const onTime = offSchedule ? null : onTimeAnswer(state, an, ti, view);
-  const own = ownError(state);
+  const own = ownError(state, !!inside);
   const missed = (r.kind === "incomplete" && MISSES.has(r.why)) || (r.kind === "int" && state.catchInfo && state.catchInfo.kind === "int" && own);
   checks.accuracy = missed && own ? "miss" : "on";
 
   if (r.kind === "int") {
-    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state));
+    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state, !(free && offSchedule && !held)));
     const g = done("Pick", { kind: "throw", onTime, optionRead, offSchedule, openThen });
     if (g.play !== null && g.play > -1 && !offSchedule && oracleRead && oracleRead.int < DANGER_INT) {
       g.notes.push(`Graded on the decision (${pct(oracleRead.int)} pick risk on that read), not the bounce: not a danger play.`);
@@ -405,7 +425,7 @@ export function gradeSnap(state) {
   }
   // (Once the grade is known: a throw the card marks down isn't absolved by what the receiver did with it.)
   const saved = r.savedPick && !offSchedule;
-  const plain = incNote(saved || !r.savedPick ? r : { ...r, savedPick: false }, state, g.play < 0, g.release);
+  const plain = incNote(saved || !r.savedPick ? r : { ...r, savedPick: false }, state, g.play < 0 || !!(free && checks.feet.fault), g.release);
   if (!clause) notes.unshift(plain);
   else if (saved) notes.unshift(plain.replace("the defender got a hand on it", `${stop.who} got a hand on it in the air`));
   else notes.unshift(`${clause}${r.why === "tipped" && eyesAreHis(state) ? " Move him with your eyes." : ""}`);
@@ -463,9 +483,18 @@ const MISSES = new Set(["off target", "overthrown", "uncatchable", "out of bound
 // Returns { value, why, kind } (value null on a called handoff).
 function playGrade(state, checks, ctx) {
   const out = (value, why) => ({ value: value === null ? null : clamp(Math.round(value * 2) / 2, -2, 2), why, kind: ctx.kind });
-  let raw = rawPlayGrade(state, checks, ctx, out);
+  let raw = checks.feet ? freeGrade(state, checks, ctx, out) : rawPlayGrade(state, checks, ctx, out);
   if (raw.value !== null && raw.value > ctx.bustCap) raw = out(ctx.bustCap, `${raw.why.replace(/\.$/, "")}, but worth no more than the ${signed(ctx.bustCap)} the answer was worth as called.`);
-  return state.clockCtx ? applyClockDecision(state, raw, ctx, out) : raw;
+  if (!state.clockCtx) return raw;
+  let g = applyClockDecision(state, raw, ctx, out);
+  // An escape excuses the hold, but a sack that ends the game still costs.
+  if (checks.feet && raw.why === FEET_WORDS.escaped && g === raw) {
+    const late = applyClockDecision(state, { ...raw, value: -1 }, ctx, out);
+    if (late.why !== raw.why) g = late;
+  }
+  // (Where the clock gives the reason, his feet didn't.)
+  if (checks.feet && checks.feet.fault && g.why !== raw.why && !g.why.startsWith(raw.why)) Object.assign(checks.feet, { fault: null, cost: 0 });
+  return g;
 }
 
 function rawPlayGrade(state, checks, ctx, out) {
@@ -534,6 +563,279 @@ function rawPlayGrade(state, checks, ctx, out) {
       }
       return throwGrade(state, checks, ctx, out, lift);
   }
+}
+
+// ------------------------------------------------------------ free scrambling
+// Graded only on a snap the player steered under setup.freeScramble
+// (free-scramble-throw.js). Every sentence added here is in FEET_WORDS.
+//   A pocket step, then the right read on time: full credit, never picked.
+//   The same while running hard in a clean pocket: half a point off a plus,
+//     never below 0, and still never picked. Under pressure, full credit.
+//   Off schedule the key's study no longer holds and nothing is protected.
+//     Only a completion earns a plus, and never more than the answer.
+//   Leaving a clean pocket early costs half a point whatever follows.
+//   A late throw after escaping the rush inside the pocket is graded as one
+//     after escaping outside it, worth 0 at most (escapeInside, escapeThrow).
+//   Sacked after running into a rusher, cutting his drop short, drifting back
+//     or wandering in the pocket: half a point. After escaping pressure, out
+//     of the pocket or inside it, the hold is timed at the commitment, unless
+//     he stood still after escaping inside it.
+export const FEET_WORDS = {
+  hard: "Threw on the run in a clean pocket.",
+  hardNear: "Broke into a run before the rush came.",
+  left: "Left a clean pocket with the play still on.",
+  missed: "Incomplete on the move: the expected play.",
+  missedSet: "Incomplete off schedule: the expected play.",
+  missedDodge: "Incomplete after escaping the rush: the expected play.",
+  dodged: "Escaped the rush in the pocket and got it out: the expected play.",
+  dodgeNote: (who, away, t) => `${who} was ${away} s from you when you moved at ${t} s.`,
+  into: "Ran into the defense from a clean pocket.",
+  leftSack: "Left a clean pocket with the play still on and was sacked.",
+  short: (n) => `Cut his drop ${n} yards short before the sack.`,
+  drift: (n) => `Drifted ${n} yards behind his drop before the sack.`,
+  circle: (n) => `Wandered ${n} yards around the pocket before the sack.`,
+  escaped: "Escaped pressure, then was run down.",
+  noneLeft: "No good answer was there, so you took off and threw on the move.",
+  across: "You threw across your body on the run. That throw misses more often.",
+  back: "You threw on the retreat. That throw misses more often.",
+  intoNote: "You ran toward the defense from a clean pocket. Set your feet and throw.",
+  shortNote: "You broke off your drop early. Take the full drop and let the play develop.",
+  driftNote: "You gave ground in the pocket. Climb or get out to the side.",
+  circleNote: (n) => `You covered ${n} yards wandering in the pocket. Reset and get rid of it.`,
+};
+
+const yardsOf = (v) => Math.round(v);
+
+// What the card reads of his feet. `fault`: what they cost him, or null.
+function feetFacts(state, inside = null) {
+  const ti = state.throwInfo;
+  const run = (ti && ti.run) || null;
+  const off = !!inside || freeOff(state);
+  const c = inside || (off ? commitment(state) : null);
+  const m = state.free.footwork || null;
+  return {
+    off,
+    inside: !!inside,
+    leftAt: c ? c.t : null,
+    pressed: c ? pressed(c) : null,
+    gait: run ? run.gait : null,
+    way: run ? run.way : null,
+    speed: run ? run.speed : 0,
+    boot: !!(run && run.boot),
+    drift: m ? m.drift : 0,
+    path: m ? m.path : 0,
+    circled: circled(state),
+    cutAt: null,
+    fault: null,
+    cost: 0,
+  };
+}
+
+function feetNotes(state, checks, off) {
+  const run = state.throwInfo.run;
+  const k = checks.feet;
+  const out = [];
+  if (run && run.gait === "run" && !run.boot && state.result.kind !== "complete") {
+    if (run.way === "across") out.push(FEET_WORDS.across);
+    if (run.way === "back") out.push(FEET_WORDS.back);
+  }
+  if (!off && checks.timing === "late" && checks.lateBy > LATE) {
+    if (k.circled) out.push(FEET_WORDS.circleNote(yardsOf(k.path)));
+    else if (k.drift >= THROW.drift) out.push(FEET_WORDS.driftNote);
+  }
+  return out;
+}
+
+// His own error under free scrambling. A pocket step's is too small to
+// charge, and after escaping pressure neither the rush nor running with the
+// flow is his fault.
+function freeError(state, inside) {
+  const b = state.ball;
+  if (!b || !b.error) return false;
+  const run = state.throwInfo && state.throwInfo.run;
+  const escaped = inside || (freeOff(state) && pressed(commitment(state)));
+  return b.error.parts.some((p) => {
+    if (!PLAYER_ERROR.has(p.label)) return false;
+    if (!run) return true;
+    if (p.label === "resetting feet" || (run.boot && p.label === run.label)) return false;
+    if (escaped && (p.label === "pressure" || p.label === "hit as he threw" || p.label === "throwing on the run")) return false;
+    return true;
+  });
+}
+
+function freeGrade(state, checks, ctx, out) {
+  const k = checks.feet;
+  const charge = (fault, cost) => {
+    k.fault = fault;
+    k.cost = cost;
+  };
+  const r = state.result;
+  switch (ctx.kind) {
+    case "sack":
+      return freeSack(state, checks, ctx, out, charge);
+    case "scramble":
+    case "away": {
+      const g = rawPlayGrade(state, checks, ctx, out);
+      if (/^Left a clean pocket/.test(g.why)) charge("left", THROW.fault);
+      else if (/^Held it/.test(g.why)) charge("held", 0.5);
+      return g;
+    }
+    case "throw":
+      break;
+    default:
+      return rawPlayGrade(state, checks, ctx, out);
+  }
+  if (!ctx.offSchedule) {
+    const g = rawPlayGrade(state, checks, ctx, out);
+    const run = state.throwInfo && state.throwInfo.run;
+    if (!run || !run.needless || !(THROW.hardCost > 0) || !(g.value > 0)) return g;
+    // (Only a read that kept its worth, or a throw with no key.)
+    if (ctx.keyed && !checks.keeps) return g;
+    const from = Math.min(g.value, ctx.bustCap);
+    if (!(from > 0)) return g;
+    const v = Math.max(0, from - THROW.hardCost);
+    charge("hard", from - v);
+    return out(v, `${g.why} ${run.near || state.throwInfo.hit ? FEET_WORDS.hardNear : FEET_WORDS.hard}`);
+  }
+  if (k.inside) return escapeThrow(state, checks, ctx, out, charge);
+  const t = unkeyedThrow(state, checks, ctx, out, out);
+  let gain = t.value;
+  let what = t.why;
+  if (gain > 0 && r.kind !== "complete") [gain, what] = [0, k.gait === "set" ? FEET_WORDS.missedSet : FEET_WORDS.missed];
+  const plain = what.replace(/:? the expected play\.$/, ".");
+  if (ctx.none) return gain < 0 ? out(gain, what) : out(0, `${noAnswerWords(state)}: the expected play.`);
+  if (passedUp(state, ctx)) {
+    charge("held", 0.5);
+    return afterTheAnswer(state, ctx, out, gain, what);
+  }
+  if (!k.pressed) {
+    charge("left", THROW.fault);
+    const v = gain <= -1 ? gain - THROW.fault : Math.max(-0.5, gain - THROW.fault);
+    return capped(state, ctx, out, v, `${FEET_WORDS.left} ${plain}`);
+  }
+  return capped(state, ctx, out, gain, what);
+}
+
+// The escape inside the pocket this snap is graded on, or null. A throw made
+// from the pocket soon after he ran from the rush there, once the answer's
+// moment has passed or on a key with no answer, is graded as one made after
+// escaping outside. A throw that keeps its worth on the key never is.
+function escapeInside(state, an, view, none) {
+  const ti = state.throwInfo;
+  const r = state.result;
+  const run = ti && ti.run;
+  if (!an || !run || !run.dodge || run.off || run.boot || ti.throwaway || r.savedPick) return null;
+  if (r.kind !== "complete" && r.kind !== "incomplete" && r.kind !== "int") return null;
+  const t = ti.commandT ?? ti.t;
+  const rd = an.reads.find((x) => x.id === ti.targetId);
+  if (rd && keepsWorthAt(verdictOf(state, an, rd, t, view))) return null;
+  if (none) return run.dodge;
+  return view.last && t > view.last.idealT + state.knobs.rhythmWidth + HELD_PAST ? run.dodge : null;
+}
+
+// That throw: graded as thrown, the hold timed when he moved, worth 0 at most.
+function escapeThrow(state, checks, ctx, out, charge) {
+  const t = unkeyedThrow(state, checks, ctx, out, out);
+  const [gain, what] = t.value > 0 && state.result.kind !== "complete" ? [0, checks.feet.gait === "set" ? FEET_WORDS.missedDodge : FEET_WORDS.missed] : [t.value, t.why];
+  if (ctx.none) return gain < 0 ? out(gain, what) : out(0, `${noAnswerWords(state)}: the expected play.`);
+  if (passedUp(state, ctx)) {
+    charge("held", 0.5);
+    return afterTheAnswer(state, ctx, out, Math.min(gain, 0.5), what);
+  }
+  return gain > 0 ? out(0, FEET_WORDS.dodged) : out(gain, what);
+}
+
+function dodgeNote(state, at) {
+  const from = at.rusherId ? state.byId[at.rusherId] : null;
+  return FEET_WORDS.dodgeNote(from ? (from.num ? `No. ${from.num}` : from.label) : "The rush", rushAway(Math.min(at.ttc, 9), true), at.t.toFixed(2));
+}
+
+// The escape a sack followed, outside the pocket or inside it. Inside, one
+// that drifted back, wandered about or ended in standing still is no escape.
+function sackEscape(state, k) {
+  if (k.off) return k.pressed ? commitment(state) : null;
+  if (k.drift >= THROW.drift || k.circled || retreated(state)) return null;
+  return dodgeHeld(state, state.result.t);
+}
+
+function freeSack(state, checks, ctx, out, charge) {
+  const r = state.result;
+  const k = checks.feet;
+  const m = state.free.footwork || null;
+  const answer = ctx.an && ctx.view.last;
+  const there = !ctx.none && (!answer || answer.value >= 0.25);
+  // Cutting the drop well short is his doing unless the rush made him.
+  const cut = there ? cutShort(state) : null;
+  // After escaping pressure the hold is timed at the commitment, for as long
+  // as THROW.escapeFor.
+  const esc = cut ? null : sackEscape(state, k);
+  const at = esc ? Math.max(esc.t, r.t - THROW.escapeFor) : r.t;
+  const g = sackGrade(state, checks, ctx, at);
+  // (A sack charged to the protection either way owes nothing to the escape.)
+  if (esc && !k.off && (g.value === 0 || /^Held it/.test(g.why) || sackGrade(state, checks, ctx).value !== g.value)) Object.assign(k, { inside: true, leftAt: esc.t, pressed: true });
+  const back = retreated(state);
+  const backValue = back >= 15 ? -2 : back >= 10 ? -1.5 : -1;
+  const backed = () => {
+    charge("back", -backValue);
+    return out(backValue, `Backed up ${back} yards behind his drop and took a ${Math.round(-r.yards)}-yard loss.${r.fumble ? " And the ball came out." : ""}`);
+  };
+  if (g.value < 0) {
+    if (back && g.value > backValue) return backed();
+    if (/^Held it/.test(g.why)) {
+      charge("held", -g.value);
+      // (Out of the pocket before the hold began: he kept it out there.)
+      if (k.off && !passedUp(state, ctx)) k.early = true;
+    }
+    return g;
+  }
+  if (back) return backed();
+  const lost = r.fumble ? " And the ball came out." : "";
+  if (there) {
+    const cost = THROW.fault * (r.fumble ? 2 : 1);
+    const clean = k.off ? !k.pressed : !!(m && m.go && !pressed(m.go));
+    if ((clean && ranInto(state, r.by)) || (!k.off && !esc && climbed(state))) {
+      charge("into", cost);
+      return out(-cost, `${FEET_WORDS.into}${lost}`);
+    }
+    if (k.off && !k.pressed) {
+      charge("left", cost);
+      return out(-cost, `${FEET_WORDS.leftSack}${lost}`);
+    }
+    if (cut) {
+      charge("short", cost);
+      k.cutAt = cut.t;
+      return out(-cost, `${FEET_WORDS.short(yardsOf(cut.short))}${lost}`);
+    }
+    if (!k.off && k.drift >= THROW.drift && Math.round(-r.yards) > 0) {
+      charge("drift", THROW.fault);
+      return out(-THROW.fault, FEET_WORDS.drift(yardsOf(k.drift)));
+    }
+    if (!k.off && k.circled) {
+      charge("circle", THROW.fault);
+      return out(-THROW.fault, FEET_WORDS.circle(yardsOf(k.path)));
+    }
+  }
+  if (esc && !r.oob && !/^Not his: the ball/.test(g.why) && !ctx.none) return out(0, FEET_WORDS.escaped);
+  // (Left clean with no answer to leave: the plain reason.)
+  if (k.off && g.why === "Run down outside the pocket.") return out(0, ctx.none ? `${noAnswerWords(state)}: the sack costs nothing.` : "The sack costs nothing.");
+  return g;
+}
+
+function freeSackNote(state, answer, k) {
+  const n = sackNote(state, answer);
+  return k.fault !== "held" && (k.off || k.inside || k.fault) && /You got to the last beat/.test(n) ? `Sacked at ${state.result.t.toFixed(2)} s.` : n;
+}
+
+function freePocketNote(state, k, g) {
+  if (k.fault === "into") return FEET_WORDS.intoNote;
+  if (k.fault === "left") return scrambleNote(state);
+  if (k.fault === "short") return FEET_WORDS.shortNote;
+  if (k.fault === "drift") return FEET_WORDS.driftNote;
+  if (k.fault === "circle" || (!k.off && k.circled && k.fault === "held")) return FEET_WORDS.circleNote(yardsOf(k.path));
+  if (!k.off && k.fault === "held" && k.drift >= THROW.drift) return FEET_WORDS.driftNote;
+  // (A sack charged to the protection keeps the advice on it.)
+  if (k.inside && (g.play === 0 || k.fault === "held")) return dodgeNote(state, dodgeAt(state, state.result.t));
+  return pocketNote(state);
 }
 
 // A runner the player steered backward (engine.js state.steered) and who
@@ -912,7 +1214,7 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const at = b && b.aim ? b.aim : state.catchPoint;
   const air = at ? Math.max(0, at.y - state.los) : 0;
   const goal = at ? at.y >= GOAL_OPP : false;
-  const room = windowAt(state, ci);
+  const room = windowAt(state, ci, !!ctx.inside);
   const pressured = ti.pressure !== "clean" || !!ti.hit;
   let v = 0;
   // Out of the pocket there's no beat to be on time to; "on the money" only
@@ -933,9 +1235,9 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
 
 // The yards between the ball and the nearest coverage defender where he put
 // it (where it landed, when his own error moved it).
-function windowAt(state, ci) {
+function windowAt(state, ci, inside = false) {
   const b = state.ball;
-  if (ownError(state) && ci && ci.sep !== undefined) return ci.sep;
+  if (ownError(state, inside) && ci && ci.sep !== undefined) return ci.sep;
   if (b && b.aim) return windowAround(state, b.aim);
   return ci && ci.sep !== undefined ? ci.sep : 9;
 }
@@ -952,6 +1254,10 @@ function passedUp(state, ctx) {
   const ti = state.throwInfo;
   // Timed at the decision: the press that left the pocket (decidedAt, from a
   // game that slows time for the choice) or the throw's press.
+  if (state.free && (state.scramble || ctx.inside) && freeGraded(state)) {
+    const at = ctx.inside ? ctx.inside.t : freeOff(state) ? commitment(state).t : ti ? (ti.commandT ?? ti.t) : null;
+    return at !== null && at > a.idealT + state.knobs.rhythmWidth + HELD_PAST;
+  }
   const left = state.scramble ? Math.min(state.scramble.t0, state.decidedAt ?? Infinity) : null;
   const t = left ?? (ti ? (ti.commandT ?? ti.t) : null);
   return t !== null && t > a.idealT + state.knobs.rhythmWidth + HELD_PAST;
@@ -986,15 +1292,15 @@ function capped(state, ctx, out, v, why) {
 // would have blocked the rusher (said first: it's what the key asked for), or
 // left a free rusher unanswered. A strip of a
 // ball he held too long is a danger play; the rest are 0.
-function sackGrade(state, checks, ctx) {
+function sackGrade(state, checks, ctx, at = state.result.t) {
   const r = state.result;
   const out = (value, why) => ({ value, why, kind: "sack" });
   const answer = ctx.an && ctx.view.last;
   // A press the rusher beat is excused only if it came inside the allowance.
   const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
   const queued = !!state.throwQueue && state.throwQueue.t0 <= limit;
-  const heldPast = answer && answer.value >= 0.25 && r.t > limit && !queued;
-  const heldLong = !answer && r.t > limit && !queued;
+  const heldPast = answer && answer.value >= 0.25 && at > limit && !queued;
+  const heldLong = !answer && at > limit && !queued;
   if (heldPast || heldLong) {
     const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
@@ -1026,10 +1332,11 @@ function onTimeAnswer(state, an, ti, view) {
 
 // What a throw's error owes to the player: he could have called protection,
 // set his feet, stayed in the pocket or looked at him. The rest is the dice.
-const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "resetting feet", "throwing across his body", "throwing on the run", "eyes not on the target"]);
+const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "resetting feet", "throwing across his body", "throwing on the retreat", "throwing on the run", "eyes not on the target"]);
 
-function ownError(state) {
+function ownError(state, inside = false) {
   const b = state.ball;
+  if (state.free && freeGraded(state)) return freeError(state, inside);
   return !!(b && b.error && b.error.parts.some((p) => PLAYER_ERROR.has(p.label)));
 }
 
@@ -1191,7 +1498,8 @@ function releaseVerdict(state, checks, best) {
   return rightMan(state, checks);
 }
 function rightMan(state, checks) {
-  if (state.setup.scramble && state.scramble && !state.optionKeep) return checks.decision === "worse" ? "Thrown on the move." : "Right man, on the move.";
+  if (checks.feet && checks.feet.off) return checks.decision === "worse" || checks.feet.fault ? "Thrown on the move." : "Right man, on the move.";
+  if (!checks.feet && state.setup.scramble && state.scramble && !state.optionKeep) return checks.decision === "worse" ? "Thrown on the move." : "Right man, on the move.";
   const late = checks.timing === "late" && checks.lateBy > LATE;
   switch (checks.verdict) {
     case "early":
@@ -1340,6 +1648,7 @@ function protectionNotes(state, notes, needsMax = false) {
 
 // The scramble option: did he leave the pocket because he had to?
 function leftUnderPressure(state) {
+  if (state.free && freeGraded(state)) return pressed(commitment(state));
   const sc = state.scramble;
   return sc.pressure !== "clean" || sc.ttc < CLOSE;
 }
@@ -1356,7 +1665,8 @@ function rushAway(ttc, pressed) {
 }
 
 function scrambleNote(state, held = false) {
-  const sc = state.scramble;
+  const c = state.free && freeGraded(state) ? commitment(state) : null;
+  const sc = c ? { ...c, t0: c.t, ttc: Math.min(c.ttc, 9) } : state.scramble;
   const from = sc.rusherId ? state.byId[sc.rusherId] : null;
   // (After holding past the answer, the fact alone.)
   if (held && leftUnderPressure(state)) return `${from ? `${from.num ? `No. ${from.num}` : from.label} was` : "The rush was"} ${rushAway(sc.ttc, true)} s from you when you left at ${sc.t0.toFixed(2)} s.`;
@@ -1382,12 +1692,13 @@ function stepPickNote(state, rd) {
   return `Picked${who ? ` by ${who}` : ""}: the ball was out before the ${routeWord(state, rd)} came clear${who ? " of him" : ""}. Wait for the beat.`;
 }
 
-function intNote(state) {
+function intNote(state, beats = true) {
   const ci = state.catchInfo;
   const ti = state.throwInfo;
   // (The stare is his own only when the game hands him the eyes; QB1's quarterback works them himself.)
   if (ti && ti.stare > 0.8) return eyesAreHis(state) ? "Picked. You stared him down and the defender read your eyes all the way." : "Picked. His eyes had been on that man the whole way, and the defender read them.";
-  if (ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
+  // (Off schedule in good time, under free scrambling, no beat was missed.)
+  if (beats && ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
   if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage.`;
   return "Picked off in the throwing lane. Find the underneath defender before you let it go.";
 }

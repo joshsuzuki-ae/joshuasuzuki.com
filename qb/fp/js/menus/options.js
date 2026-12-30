@@ -12,6 +12,7 @@ const gfx = (def) => def.id === "graphics.renderer";
 const upright = () => typeof innerWidth === "number" && innerHeight > 0 && innerWidth / innerHeight < 0.75;
 const hintOf = (def, ctx) => {
   const hint = (typeof def.hint === "function" ? def.hint(ctx) : def.hint) || (gfx(def) ? GFX_HINT : "");
+  if (def.id === "controls.touchStick" && /moving in the pocket|push lightly/i.test(hint)) return "A stick in the corner: a short drag steps, a longer drag scrambles.";
   return def.id === "controls.openingTurn" && /^On quick throws/.test(hint) && upright() ? "The view turns toward your reads at the snap." : hint;
 };
 const aboutOf = (def) => (typeof def.about === "string" && def.about) || (gfx(def) ? GFX_ABOUT : "");
@@ -482,7 +483,7 @@ const KNOWN = {
   "controls.touchStick": {
     type: "toggle",
     bind: "move",
-    says: { true: "Drag the stick in the lower left to move in the pocket.", false: "The stick is hidden. You can still get out of the pocket with the scramble choice." },
+    says: { true: "A short drag takes a small step. A longer drag scrambles, and you can throw on the run.", false: "The stick is hidden. Tap Scramble for an assisted scramble out of the pocket." },
     draw: (v) => ({
       art: stage(R("st-body", 110, 50, 260, 170, 18), P("st-yard", "M112 120H368M112 150H368M112 185H368"),
         v ? G("", C("st-ring", 160, 172, 30), C("st-me", 170, 162, 13), arrow("st-gold", 190, 142, 226, 106, 12)) : C("st-ghost", 160, 172, 30)),

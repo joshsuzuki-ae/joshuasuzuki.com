@@ -183,3 +183,10 @@ export function keepsWorth(state, an, rd, t) {
   if (!an || !rd || !an.reads.length) return false;
   return keepsWorthAt(verdictOf(state, an, rd, t));
 }
+// The same under free scrambling. Inside the pocket his feet change nothing:
+// the right read on time keeps its worth and is never picked. Off schedule
+// (`off`, free-scramble-throw.js offSchedule) the key's study from the pocket
+// no longer holds, so the throw keeps neither.
+export function keepsWorthFree(state, an, rd, t, off) {
+  return !off && keepsWorth(state, an, rd, t);
+}

@@ -1,5 +1,6 @@
 // The live film camera once the ball is gone (see feel.js).
 import { arcAt } from "../../../js/gameday/interpolate.js";
+import { rideOn } from "./free-scramble.js";
 import { DOWNFIELD, DEG, clamp, lerp, smooth, ease, tanOf, fovOf, who, trackSet, trackPlan, trackTo, trackStop } from "./track.js";
 
 const ARC = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
@@ -104,6 +105,7 @@ export function chase(f, view, s, ctx, dt, cut, kit) {
     if (begin) {
       trackSet(f.fx, view.x);
       trackSet(f.fy, view.y);
+      if (s.free) rideOn(f, view, s, ctx, dt);
       trackSet(f.tip, view.pitch);
       trackSet(f.lens, view.fov);
       trackPlan(f.fx, base.x + side, sx, 1.3, 20);

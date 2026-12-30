@@ -17,6 +17,7 @@ import { snapDuration, SNAP_TIME, UC_FRAMING, clearNearLens, restoreNearLens, up
 import { DOWNFIELD, SLOTS, HZ, clamp, lerp, smooth, smoother, tanHalf, fovOf, wrap, openArea, blur, rest, envelope, sampleAt, grid } from "./replay-tape.js";
 import { chooseStand, clearSight, SIGHT } from "./helmet-sight.js";
 import { keepOff } from "./helmet-berth.js";
+import { FREE_TAPE, freePlay, roamLean, runHeading, easeRoam } from "./free-scramble-tape.js";
 
 export const HELMET_CAM = Object.freeze({
   eye: 1.8,
@@ -67,7 +68,8 @@ export function bakeHelmet(play, shape) {
   // The moment the ball leaves him.
   const gone = play.thrown ? play.release : play.handed ? play.handoff : Infinity;
   const runs = play.takeoff >= 0 ? play.takeoff : Infinity;
-  const leaves = Math.min(runs, play.left >= 0 ? play.left : Infinity);
+  const roam = freePlay(s) && !s.optionKeep ? roamLean(play) : null;
+  const leaves = Math.min(runs, play.left >= 0 ? play.left : Infinity, roam ? s.free.since : Infinity);
   // Under center the view waits a step behind the line until the drop passes it.
   const held = G.make();
   if (under) {
@@ -85,6 +87,10 @@ export function bakeHelmet(play, shape) {
     play.at(play.qb, G.t(i), P);
     X[i] = P.x;
     Y[i] = P.y - back[i];
+  }
+  if (roam) {
+    easeRoam(play, X, G, blur);
+    easeRoam(play, Y, G, blur);
   }
   const bearing = (i, x, y) => wrap(Math.atan2(y - Y[i], x - X[i]) - DOWNFIELD);
   const far = (i, x, y) => Math.hypot(x - X[i], y - Y[i]);
@@ -194,6 +200,7 @@ export function bakeHelmet(play, shape) {
   };
   // Heading of a runner, from where he will be shortly.
   const heading = (t) => {
+    if (roam) return runHeading(play, t, P, Q);
     play.at(play.qb, t - 0.3, P);
     play.at(play.qb, t + 0.7, Q);
     const dx = Q.x - P.x;
@@ -210,7 +217,10 @@ export function bakeHelmet(play, shape) {
       const w = smoother((t - L.t0 + 0.15) / 0.75);
       if (w > 0) y = lerp(y, readYaw(L.j, Math.min(t, L.t1 + 0.6)), w);
     }
-    if (play.left >= 0 && t > play.left && s.scramble && s.scramble.dir) {
+    if (roam) {
+      const lean = roam(t);
+      y = lerp(y, lean, 0.7 * smooth(Math.abs(lean) / (FREE_TAPE.lean * 0.6)));
+    } else if (play.left >= 0 && t > play.left && s.scramble && s.scramble.dir) {
       // Rolling out, he looks to that side.
       y = lerp(y, -Math.sign(s.scramble.dir) * 0.4, smoother((t - play.left) / 0.8) * 0.7);
     }
@@ -337,7 +347,7 @@ export function bakeHelmet(play, shape) {
       if (t >= runs - 0.3) {
         const hd = heading(Math.max(t, runs));
         if (hd !== null) lastHead = hd;
-        const w = smoother((t - runs + 0.3) / 0.8);
+        const w = smoother((t - runs + 0.3) / (roam ? FREE_TAPE.hand : 0.8));
         y = lerp(y, lastHead, w);
         p = lerp(p, base - 0.04, w);
         l = lerp(l, lens(66), w);

@@ -547,6 +547,15 @@ export function createFrameClock({ window: size = 24 } = {}) {
   };
 }
 
+// How near where his eyes were a camera has to be to go with him (yards).
+// Once he has steered out of his drop himself (state.free) the view may
+// stand a step off his eyes while it closes on them, and goes with him all
+// the way, so that it doesn't jump when it comes within `near`.
+export function seatedWithin(frame, near) {
+  const s = frame && frame.state;
+  return s && s.free && s.phase !== "presnap" && !frame.replay && !frame.tape && !frame.cut ? 3 : near;
+}
+
 // Steadies a camera in a player's head. His body goes where it goes without
 // delay; how his head sits over it follows gently, so a change of pose
 // doesn't throw the view. `by` is the eye offset from the body; place()

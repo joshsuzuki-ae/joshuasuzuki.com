@@ -3,6 +3,7 @@
 // drawn arrows), { gesture, label } or { button } (a button on screen).
 
 import { gradeHeadline, gradeName, gradeShown, gradeLesson, GRADE_SCALE, DAY_LESSON } from "./guide-grade.js";
+import { wayOf, lessonCard, lessonCue, lessonBrief, RUN_CUE, FREE_OK } from "./guide-free.js";
 
 const keys = (...k) => ({ keys: k });
 const gesture = (g, label) => ({ gesture: g, label });
@@ -66,6 +67,7 @@ const OK = {
   move: "Moved and thrown",
   run: "You're on the run",
   grade: "Got it",
+  ...FREE_OK,
 };
 
 function liveCopy(v, o, c) {
@@ -81,7 +83,10 @@ function liveCopy(v, o, c) {
       return { tone: "calm", pair: [{ input: c.press, text: "Bullet" }, { input: c.hold, text: "Lob" }] };
     case "release":
       return { tone: "go", icon: "arc", title: "Let go to lob" };
+    case "runThrow":
+      return remind(c.press, RUN_CUE);
     case "move":
+      if (wayOf(o)) return { tone: "calm", ...lessonCue(wayOf(o)) };
       if (c.stick) return remind(gesture("stick", "Drag"), "to dodge pressure", "stick");
       return remind(c.move, "to dodge pressure", c.touch ? "scramble" : null);
     case "choose":
@@ -133,6 +138,7 @@ function cardCopy(v, o, c) {
       };
     case "move": {
       const act = snapAct(o, c, v.pre);
+      if (wayOf(o)) return { ...lessonCard(wayOf(o)), act };
       const text = c.touch && !c.stick ? "If defenders close in, pick a direction" : c.stick ? "If defenders close in, drag briefly" : "If defenders close in, take a quick step";
       return { icon: "move", title: "Move to dodge pressure", rows: [{ input: c.move, text }], act };
     }
@@ -208,7 +214,7 @@ export function copyFor(v, o) {
   }
   if (v.mode === "note") {
     if (v.brief) {
-      const l = v.cue === "snap" ? briefSnap(v, o, c) : liveCopy(v, o, c);
+      const l = v.cue === "snap" ? briefSnap(v, o, c) : v.cue === "move" && wayOf(o) ? lessonBrief(wayOf(o)) : liveCopy(v, o, c);
       return l && { ...base, ...l, tone: "info", point: null, brief: true };
     }
     if (v.id === "done") return { ...base, tone: "ok", icon: "check", title: "You're ready", text: "Replay the tutorial anytime from the menu." };
@@ -225,5 +231,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.sitEnds, o.canClimb, o.reads, play.kind, play.setTime < 0.8, wayOf(o), l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, o.daily, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }

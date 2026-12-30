@@ -42,7 +42,7 @@ import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
@@ -57,6 +57,7 @@ import { createInput, OVER_UI } from "./controls/input.js";
 import { attachControls } from "./controls/host.js";
 import { draggedOff, insideRect, tappedBody } from "./controls/aim.js";
 import { createStick } from "./controls/stick.js";
+import { keepsThroughTuck } from "./controls/footing/feet.js";
 import { choiceMove, lineRefusal, throwRefusal } from "./controls/moves.js";
 import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
@@ -1780,6 +1781,16 @@ function throwToEyes(throwType = "bullet") {
   else showBark(input.noTarget(s, app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw."));
 }
 
+// A throw pressed just after he ran over the line doesn't slide him.
+function lateThrow(s, begun = false) {
+  const late = input.lateThrow(s, begun);
+  if (late && late !== "drop") {
+    flow.pumpEvents(); // what the play said before this doesn't cover it
+    showBark(late, 1300);
+  }
+  return !!late;
+}
+
 function refuse(text) {
   if (text && !sitNews && input.mayRefuse()) showBark(text, 1300);
 }
@@ -1832,6 +1843,7 @@ function primary(throwType = "bullet") {
   // (Not before the snap's key is there: the button says so for the moment it takes.)
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
+    if (pocketMoves(s).slide && lateThrow(s)) return;
     if (pocketMoves(s).slide) return pocketMove("slide");
     if (s.drop.option && !s.qbPulled) return keepSoon();
     return throwToEyes(throwType);
@@ -2100,20 +2112,25 @@ function clearWasd(stop = false) {
 }
 
 function syncWasdMove(s) {
-  const keys = wasdVector(app.wasd);
+  const keys = input.keyed(wasdVector(app.wasd), s, app.pocket.mode === "choose");
   const v = keys.x || keys.y ? input.move(keys, s, "keys") : input.move(stick.vector(), s, "stick");
-  const active = (v.x !== 0 || v.y !== 0) && canManualMove(s);
+  const active = (v.x !== 0 || v.y !== 0) && (canManualMove(s) || canPull(s));
   if (active) {
     if (app.pocket.mode === "choose") {
       closeChoice(app.pocket);
       refreshAll();
     }
-    if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y) {
-      command(s, { type: "move", x: v.x, y: v.y, manual: true });
-      app.ease = null; // on his own feet now: the opening turn lets go
+    const told = input.steered(v, s, !app.wasdSent);
+    if (!app.wasdSent || app.wasdLastX !== v.x || app.wasdLastY !== v.y || app.wasdLastPace !== v.pace) {
+      command(s, v.pace === undefined ? { type: "move", x: v.x, y: v.y, manual: true } : { type: "move", x: v.x, y: v.y, manual: true, pace: v.pace });
+      app.wasdLastPace = v.pace;
       app.wasdSent = true;
       app.wasdLastX = v.x;
       app.wasdLastY = v.y;
+    }
+    if (told) {
+      guide.note("move", told);
+      more.note("move", told);
     }
   } else if (app.wasdSent) {
     if (s && s.phase === "live" && s.ball && s.ball.state === "held") {
@@ -2137,9 +2154,12 @@ function pocketMove(move) {
   if (ok) {
     input.drop();
     input.rest();
+    input.helped(move, s);
     guide.note("move", { move });
     more.note("move", { move });
-    clearWasd(false);
+    // Tucked on his way downfield, he goes on the way he is steered.
+    if (move === "run" && app.wasdSent && app.pocket.mode !== "choose" && keepsThroughTuck(s, app.wasdLastX, app.wasdLastY)) app.wasdLastX = NaN; // sent again next frame
+    else clearWasd(false);
     closeChoice(app.pocket);
     if ((move === "left" || move === "right") && app.lookSource === "touch" && uprightness(aspectNow()) > 0.5) {
       const to = escapeYaw(move === "left" ? -1 : 1);
@@ -2516,8 +2536,8 @@ function refreshActions() {
     if (can.slide) {
       out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
       hasPrimary = true;
-    } else if (can.plant) {
-      out.push(btn("Set feet", null, () => pocketMove("plant")));
+    } else if (can.plant || (can.run && ownExit(s))) {
+      if (can.plant) out.push(btn("Set feet", null, () => pocketMove("plant")));
       out.push(btn("Run", null, () => pocketMove("run")));
     } else if (can.climb || can.escape || can.run) {
       out.push(btn("Scramble", null, () => scramble()));
@@ -2827,6 +2847,7 @@ window.addEventListener("keydown", (ev) => {
     }
     if (!ev.repeat) input.pairWith(app.wasd, WASD[code]);
     pressWasd(app.wasd, WASD[code], ev.repeat);
+    if (!ev.repeat) input.pressed(WASD[code], s);
     return;
   }
   if (code === "Tab" && s.phase === "presnap") {
@@ -3276,7 +3297,7 @@ function lookAtSnap(s) {
   if (!to && !follow) return;
   const quick = !!(s.drop && s.drop.rpo);
   // (The exchange itself is watched: the turn starts as the ball reaches him.)
-  app.ease = { to, from: quick ? 0.15 : snapDuration(s) * 0.8, rate: quick ? 16 : 7, most: quick ? 7 : 4, until: follow ? Math.max(1, (s.drop.setTime || 1) + 0.3) : 0 };
+  app.ease = { to, from: quick ? 0.15 : snapDuration(s) * 0.8, rate: quick ? 16 : 7, most: quick ? 7 : 4, until: follow ? Math.max(1, (s.drop.setTime || 1) + 0.3) : 0, opening: true };
 }
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
@@ -3368,6 +3389,7 @@ onCanvas("pointerdown", (ev) => {
   if (app.runFilm) return flow.skipFilm();
   if (s.phase === "live") {
     if (input.stray(ev)) return;
+    if (pocketMoves(s).slide && lateThrow(s)) return;
     if (pocketMoves(s).slide) return pocketMove("slide");
     if (s.drop.option && !s.qbPulled) return keepSoon();
     if (canPass(s)) {
@@ -3449,6 +3471,7 @@ function tapField(body = null) {
   if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
   if (app.runFilm) return flow.skipFilm();
   if (s.phase !== "live") return;
+  if (pocketMoves(s).slide && lateThrow(s, !!body)) return;
   if (pocketMoves(s).slide) return pocketMove("slide");
   if (s.drop.option && !s.qbPulled) keepSoon();
   else if (body && live(s) && eligible(s, s.byId[body])) throwTo(body, "bullet");
@@ -3494,6 +3517,7 @@ function tickInput(s, dt) {
   else if (due === "run") pocketMove("run");
   else if (due === "keep") act({ type: "keep" });
   else if (due === "away") throwAwaySoon();
+  if (input.feet(s, dt * app.pocket.scale, aspectNow(), !!holdThrow && !holdThrow.fired)) throwTo(holdThrow.id, "bullet");
   stick.sync(s, app.touch && ctl.touchStick && !app.runFilm && !app.sideline, app.pocket.mode === "choose");
   if (s.phase === "live" && !app.touch && (dockSeen -= dt) <= 0) seeDock();
 }
@@ -3601,7 +3625,9 @@ const THUMB_CONTROLS = [
   ["Film / Helmet", "Switch cameras"],
   ["Tap the field", "Skip the huddle, or slide"],
   ["Adjust", "Mike, slide, audible, kill"],
-  ["Scramble", "Step up, get out or run"],
+  ["Drag the stick", "Short drag steps, longer drag scrambles"],
+  ["Scramble", "Assisted scramble: step up, get out or run"],
+  ["Run", "Tuck it once out of the pocket"],
   ["Tap the play card", "Enlarge it"],
 ];
 
@@ -3625,18 +3651,18 @@ const KEY_CONTROLS = [
     ],
   ],
   [
-    "Pocket & tape",
+    "In play & tape",
     [
       [["Click", "Hold"], "Bullet / Lob on receiver tag"],
       [["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"],
       [["Space"], "Throw to eyes (Shift: lob) / Slide"],
-      [["W", "A", "S", "D"], "Move in pocket & scramble"],
-      [["←", "→"], "Look around in the pocket"],
+      [["W", "A", "S", "D"], "Tap to step, hold to scramble"],
+      [["←", "→"], "Look around after the snap"],
       [["G", "T"], "Give / Throw away (or right-click)"],
-      [["E"], "Slow-mo scramble choice / Slide"],
-      [["↑", "←", "→"], "In the choice: climb or escape"],
-      [["↓", "↑"], "Set feet or Slide / Tuck & run"],
-      [["R"], "Tuck & run · Start/stop Teach Tape"],
+      [["E"], "Assisted scramble / Tuck once out / Slide"],
+      [["↑", "←", "→"], "Assisted: climb or escape"],
+      [["↓", "↑"], "Set feet or Slide / Assisted run"],
+      [["R"], "Assisted run · Start/stop Teach Tape"],
       [["P", "←", "→", "H"], "Replay: pause / scrub / half speed"],
       [["B"], "Breakdown"],
     ],
@@ -4619,7 +4645,7 @@ function firstHints(s) {
   } else if (!app.touch && !prefs.keysShown) {
     prefs.keysShown = true;
     savePrefs();
-    showBark("Mouse to look, WASD to move. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
+    showBark("Mouse to look, WASD to move and scramble. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
 

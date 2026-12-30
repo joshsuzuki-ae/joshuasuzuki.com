@@ -7,6 +7,7 @@ import * as gamepad from "./gamepad/index.js";
 import * as access from "./access/index.js";
 import * as touch from "./touch/index.js";
 import * as footing from "./footing/index.js";
+import { cleanPace, keepPace } from "./footing/pace.js";
 
 const MAKERS = { access, gamepad, trackpad, keyboard, touch, footing };
 
@@ -31,9 +32,13 @@ const MAKERS = { access, gamepad, trackpad, keyboard, touch, footing };
 //   mike(s, x, y, men, id)   the defender a right-click points
 //   rightClick(ev, where)    a right-click in play ("tag" or "field"): true took it
 //   miss(x, y)               a click in play that threw to nobody
-//   move(v, s, from)         the movement vector; `from` "keys" or "stick"
+//   move(v, s, from)         the movement vector { x, y, pace? }; `from`
+//                            "keys", "stick" or "drive". An answer without
+//                            `pace` keeps the one it was given.
 //   release()                every held input is let go
-//   note(kind, detail)       "throw" { id, type } or "move" { move } was taken
+//   note(kind, detail)       "throw" { id, type } or "move" { move } was taken.
+//                            Steering himself is "move" { move: "keys"|"stick",
+//                            direct: true, from, device, x, y, pace, analog, first }
 //   copy(c, o)               the guide's words, changed or not
 //   copyKey(o)               a string that changes when those words would
 const CHAINED = { choose: 2, away: 2, fallback: 1, noTarget: 1, drag: 1, chip: 2, tapped: 4, mike: 4, move: 0, copy: 0 };
@@ -79,7 +84,7 @@ export function createHooks(parts = []) {
       if (list) {
         for (const h of list) {
           const r = call(h, args);
-          if (r !== undefined) args[at] = r;
+          if (r !== undefined) args[at] = k === "move" ? keepPace(r, args[at]) : r;
         }
       }
       return args[at];
@@ -146,8 +151,10 @@ export function attachControls(page, makers = MAKERS) {
       input.turn(dYaw, dPitch);
     },
     // A movement vector from another device, used while no key or thumb moves him.
-    drive(x = 0, y = 0) {
-      input.st.drive = x || y ? { x, y } : null;
+    // `pace` (0..1) is a stick's push; left out, it moves as a key does.
+    drive(x = 0, y = 0, pace) {
+      const p = cleanPace(pace);
+      input.st.drive = x || y ? (p === undefined ? { x, y } : { x, y, pace: p }) : null;
     },
     cycle: (way = 1) => (page.live(app.state) && page.canPass(app.state) && !app.state.throwQueue && app.pocket.mode !== "choose" ? input.cycle(app.state, way, page.aspect()) : null),
     cue(name) {

@@ -7,6 +7,7 @@
 // stance has handed him over, so his feet stay put, and under reactions,
 // catches and contact.
 // See index.js for the hooks a layer may have.
+import { scrambling, freeRunner } from "../../../js/gameday/free-animation.js";
 import { clamp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { q4, v3, yawOf, vnorm, vset, getG, fk1 } from "./react/kin.js";
 import { lower, bendTrunk, bendHead, refresh, seat, carryArm, createArm } from "./cover/pose.js";
@@ -24,6 +25,9 @@ export function covering(s) {
   if (!s) return false;
   if (s.phase === "air") return true;
   if (s.phase !== "live" || s.carrier) return false;
+  // Scrambling freely he may still throw until he tucks it or crosses.
+  if (s.free && scrambling(s) && freeRunner(s)) return false;
+  if (s.free && scrambling(s)) return !((s.run || s.rpoGave) && (!s.tape || s.t >= (Number.isFinite(s.handoffT) ? s.handoffT : 0.4)));
   if (s.scramble && past(s, s.scramble.t0 ?? true)) return false;
   if (past(s, s.tucked)) return false;
   if (s.tape ? s.qbRunner && !s.tucked && !s.scramble && s.qb && s.qb.y > s.los : s.qbRunner) return false;

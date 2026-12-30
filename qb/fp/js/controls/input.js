@@ -4,6 +4,11 @@ import { AIM, GUARD, pickTarget, centeredTarget, cycleOrder, cycleTarget, yawToS
 import { LOOK, steerMouse, edgeTurn, steerThumb, steerKeys, restLook } from "./look.js";
 import { keepEarly, earlyNow, turnMove } from "./moves.js";
 import { LOB_HOLD } from "./settings.js";
+import { keepPace, runnerPace } from "./footing/pace.js";
+import { createTaps, createBearing, keepsTurn, exitTurn, steerNote, takesSteer } from "./footing/feet.js";
+import { justCrossed, throwBeforeLine, PAST_LINE } from "./footing/line.js";
+import { noteFeet } from "../pocket.js";
+import { freeOn } from "../../../js/sim/free-scramble.js";
 import { LOOK_LIMIT, clamp, anchorMouseLook, eligible, halfAcross } from "../view.js";
 
 // Panels over the field: the pointer on its way to one leaves the head alone.
@@ -14,6 +19,8 @@ const PAIR_MS = 300; // two keys pressed this close together are one diagonal
 export function createInput({ app, view, values, now, manual = () => false }) {
   const guard = createGuard();
   const ramp = { t: 0, way: 0 };
+  const taps = createTaps();
+  const bearing = createBearing();
   const st = {
     x: null, // the pointer in the picture's pixels
     y: null,
@@ -32,6 +39,11 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     blurred: false,
     said: -Infinity,
     drive: null, // a movement vector from another device
+    from: "", // what moved him last: "keys", "stick" or "drive"
+    asking: false, // steering is held, whether or not his feet are free yet
+    looked: -Infinity, // when the player last turned his head
+    left: null, // the snap on which he has been seen out of the pocket
+    warned: null, // the snap on which a late throw was answered
   };
   // Hooks of the further parts (host.js), once the page has attached them.
   const ask = (k, ...a) => (api.hooks && api.hooks.has(k) ? api.hooks.first(k, ...a) : undefined);
@@ -62,7 +74,9 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     reset() {
-      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null });
+      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null, from: "", asking: false, looked: -Infinity, left: null, warned: null });
+      taps.clear();
+      bearing.clear();
       ramp.t = 0;
     },
 
@@ -292,6 +306,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
     // Steering by hand gives the pick back to the view.
     letGo() {
+      st.looked = now();
       if (!st.cycled) return;
       const f = st.cycledFrom;
       if (app.lookSource === "mouse" && f && st.x !== null && !leftSpot(st.x, st.y)) return;
@@ -302,8 +317,57 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     move(v, s, from = "") {
       let out = !v.x && !v.y && st.drive ? st.drive : v;
       if (out === st.drive) from = "drive";
-      if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) out = turnMove(out, app.look.yaw);
-      return has("move") ? pass("move", out, s, from) : out;
+      st.from = from;
+      st.asking = !!(out.x || out.y);
+      if (out.pace !== undefined && freeOn(s)) out = runnerPace(out, s);
+      if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) {
+        // (A bearing is only kept once his feet take it.)
+        const yaw = freeOn(s) && takesSteer(s) ? bearing.yaw(out, app.look.yaw) : app.look.yaw;
+        out = turnMove(out, yaw);
+      }
+      return has("move") ? pass("move", out, s, from) : keepPace(out);
+    },
+    // A fresh press of a movement key, and the keys' vector with any tap
+    // that fell between two frames.
+    pressed: (dir, s) => taps.press(dir, s),
+    keyed: (keys, s, choosing = false) => taps.keys(keys, s, choosing),
+    // He is steered this frame. `began`: he wasn't the frame before. Returns
+    // what to tell the guide, or null.
+    steered(v, s, began) {
+      const free = freeOn(s);
+      const tied = values.moveRelative === "view" && view.mode === "helmet";
+      if (!keepsTurn(app.ease, s, { picked: !!st.cycled, tied })) app.ease = null; // on his own feet now
+      if (!free) return null;
+      noteFeet(s, false);
+      if (!began) return null;
+      // Setting off himself after an early press for the choice: the later wish wins.
+      if (st.early && st.early.kind === "scramble" && st.early.of === s && !st.early.moving) st.early = null;
+      return steerNote(v, st.from, app.inputDevice || (app.touch ? "touch" : "desktop"), !s.steered && !s.free);
+    },
+    // An assisted move was taken.
+    helped(move, s) {
+      if (move === "left" || move === "right" || move === "run") noteFeet(s, true);
+    },
+    // Each frame before he moves: the turn after his own way out, and
+    // whether a throw being charged has to go before the line.
+    feet(s, dt, aspect, charging = false) {
+      if (!freeOn(s) || s.phase !== "live") return false;
+      if (s.scramble && st.left !== s) {
+        st.left = s;
+        const helmet = view.mode === "helmet";
+        const turn = helmet && exitTurn(s, { touch: app.lookSource === "touch", aspect, yaw: app.look.yaw, since: now() - st.looked, tied: values.moveRelative === "view", picked: !!st.cycled });
+        if (turn) app.ease = turn;
+      }
+      return charging && throwBeforeLine(s, dt);
+    },
+    // A throw input where it would slide him. "" slides; otherwise it is
+    // dropped, with the words to show the first time. `begun`: the press
+    // came down before he crossed.
+    lateThrow(s, begun = false) {
+      if (!justCrossed(s) && !(begun && freeOn(s) && s.free && s.qbRunner && !s.tucked && !s.optionKeep)) return "";
+      if (st.warned === s) return "drop";
+      st.warned = s;
+      return PAST_LINE;
     },
     // The key that picked in the choice does nothing more by itself. A second
     // key across it, pressed with it, makes the pair a diagonal.
@@ -317,8 +381,12 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.picked = null;
     },
     lifted(dir = null) {
+      if (dir !== null) taps.lift(dir, app.state);
       if (dir === null) {
+        taps.clear();
+        bearing.clear();
         st.drive = null;
+        st.asking = false;
         if (has("release")) api.hooks.all("release");
       }
       if (st.picked && (dir === null || dir === st.picked.dir)) st.picked = null;
@@ -327,6 +395,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       if (st.early && st.early.kind === kind && st.early.of === s) return true;
       // (A press that can't be kept leaves the one that was.)
       const e = keepEarly(kind, s);
+      if (e && freeOn(s)) e.moving = !!app.wasdSent || st.asking || !!st.drive || !!(app.wasd && Object.values(app.wasd).some(Boolean));
       if (e) st.early = e;
       return !!e;
     },

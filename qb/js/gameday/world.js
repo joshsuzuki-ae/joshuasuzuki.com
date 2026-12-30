@@ -15,7 +15,7 @@
 // the goal lines), z up. Cameras are three.js cameras with z up.
 import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
-import { createSteadyEye } from "./interpolate.js";
+import { createSteadyEye, seatedWithin } from "./interpolate.js";
 
 export { THREE };
 // The credit lines the players' model and motion ask for: a game that
@@ -42,8 +42,8 @@ const SEATED = 0.2;
 // eyes were when it was aimed and `now` where they are (each [x, y, ...]).
 // Returns where it goes, or null if it isn't in his eyes. Height is left to
 // the game, which may ease it.
-export function carried(at, was, now) {
-  if (!was || !now || Math.hypot(at[0] - was[0], at[1] - was[1]) > SEATED) return null;
+export function carried(at, was, now, frame = null) {
+  if (!was || !now || Math.hypot(at[0] - was[0], at[1] - was[1]) > seatedWithin(frame, SEATED)) return null;
   return [at[0] + now[0] - was[0], at[1] + now[1] - was[1]];
 }
 
@@ -199,7 +199,7 @@ export function createWorld(canvas, opts = {}) {
         steadyAt = at;
         if (o[0] !== me.eye[0] - bx || o[1] !== me.eye[1] - by) me.eye = [bx + o[0], by + o[1], me.eye[2]];
       }
-      const to = me && seat && seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], seat.eye, me.eye) : null;
+      const to = me && seat && seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], seat.eye, me.eye, frame) : null;
       if (to) {
         camera.position.x = to[0];
         camera.position.y = to[1];
