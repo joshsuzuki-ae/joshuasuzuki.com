@@ -11,7 +11,8 @@ import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing,
 import { seedOf, roughness, throwStyle, steadyPose, flightPose, rollAt, rateAt, blurFor } from "../football/spiral.js";
 import { createSettle, createTake, createWindup, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, createStrip, STRIP, createAim, growShare, eyesSize, floorSize, reachBend, contestShare, bendShare, viewFrame } from "../football/handling.js";
 import { looseRun, restHeight, isKnock, melt } from "../football/loose.js";
-import { createBallLook } from "../football/look.js";
+import { createBallLook, loadBallLook } from "../football/look.js";
+import { progressed } from "../render/progress.js";
 import { weatherInputs } from "../weather/inputs.js";
 
 const LENGTH = 0.31;
@@ -232,6 +233,8 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
             const gap = sub(came, run.at(Math.max(0, t0)).at);
             if (length(gap) < 3) {
               fall.gap = gap; fall.s0 = last.size; fall.t0 = t0;
+              // Growing back after a drop is spread out so it does not pulse.
+              fall.ease = knock && last.size < size ? 0.7 : 0.3;
               if (!knock) {
                 const q = flightPose(st, arc.vel(hit + since), Math.max(0, hit - lag) + since, src.T - lag, phase);
                 const p = endToward(last.pose, q.nose), spin = (p === last.pose ? 1 : -1) * last.rate * dt;
@@ -251,7 +254,7 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
         let size = readable(fall.size, at, eyesId !== null);
         if (fall.gap) {
           at = along(at, melt(fall.gap, age, fall.knock ? 0.5 : 0.6), 1);
-          size = fall.s0 + (size - fall.s0) * smooth(age / 0.3);
+          size = fall.s0 + (size - fall.s0) * smooth(age / fall.ease);
         }
         at = [at[0], at[1], Math.max(at[2], restHeight(pose.nose, size))];
         stage = falling ? "fall" : "loose";
@@ -554,7 +557,11 @@ export function createBallMotion({ eyesBall = 0.78 } = {}) {
   return { step };
 }
 
+// Makes the ball's maps and shape ahead of createAnimBall(), in slices.
+export const loadAnimBall = () => loadBallLook({ progressed }).catch((err) => { console.warn("[anim] ball maps will be made later:", err); return null; });
+
 // The drawn ball. core: the animation core, for its first-person size.
+// data: what loadAnimBall() resolved to, or null.
 export function createAnimBall(THREE, { light, aniso = 8, core = null, data = null }) {
   const look = createBallLook(THREE, { light, wx: weatherInputs(light), aniso, data });
   const motion = createBallMotion({ eyesBall: core && core.eyesBall ? core.eyesBall : 0.78 });
@@ -567,7 +574,8 @@ export function createAnimBall(THREE, { light, aniso = 8, core = null, data = nu
       group.visible = !!o;
       if (!o) return null;
       if (mesh.parent) mesh.parent.userData.stage = o.stage;
-      look.show({ at: o.at, pose: o.pose, size: o.size, smear: o.smear, vel: o.vel, dt: o.dt, camera, pxH: pxH || 720, far: o.far, eyes: o.eyes, grip: o.grip, dirt: o.dirt });
+      const by = o.grip > 0 && d.holder ? d.info.get(d.holder.id) : null;
+      look.show({ at: o.at, pose: o.pose, size: o.size, smear: o.smear, vel: o.vel, dt: o.dt, camera, pxH: pxH || 720, far: o.far, eyes: o.eyes, grip: o.grip, dirt: o.dirt, hands: by && by.hands });
       if (o.trail) look.trail({ at: o.trail.at, size: o.size, camera, strength: o.trail.strength, tint: o.trail.tint });
       return { x: o.at[0], y: o.at[1], z: o.at[2], flying: o.flying, snapping: o.snapping };
     },
