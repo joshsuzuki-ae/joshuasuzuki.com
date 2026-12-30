@@ -36,9 +36,6 @@ function joinAudio(a) {
 function joinControls(c) {
   if (typeof c.options === "function") {
     const all = safely(() => c.options({ device: "all" })) || [];
-    let touch = false; // which device the list was last asked for
-    // On touch only the stick moves him, so how forward is read rests with it.
-    const idle = () => touch && c.get("touchStick") === false;
     all.forEach((o, i) => {
       const id = `controls.${o.id}`;
       if (hasSetting(id)) return;
@@ -52,11 +49,7 @@ function joinControls(c) {
           get: () => c.get(o.id),
           set: (v) => c.set(o.id, v),
           onChange: null,
-          ...(o.id === "moveRelative" && !o.dim ? { dim: idle } : {}),
-          when: (ctx) => {
-            touch = !!ctx.touch;
-            return !o.device || o.device === "all" || o.device === (ctx.touch ? "touch" : "desktop");
-          },
+          when: (ctx) => !o.device || o.device === "all" || o.device === (ctx.touch ? "touch" : "desktop"),
         })
       );
     });

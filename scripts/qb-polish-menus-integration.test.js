@@ -109,14 +109,3 @@ test("the start menu is built again when the tutorial arrives or changes", async
   await settle();
   assert.equal(builds, 2, "not once the menu has closed");
 });
-
-test("how forward is read rests on touch while the stick is off", async () => {
-  const { B, win } = await page();
-  const S = await load("menus/settings.js");
-  B.joinOthers(win);
-  const row = (touch) => S.settingGroups({ touch }).flatMap((g) => g.items).find((d) => d.id === "controls.moveRelative");
-  assert.equal(row(true).dim(), false);
-  S.setSetting("controls.touchStick", false);
-  assert.equal(row(true).dim(), true);
-  assert.equal(row(false).dim(), false, "keys still move him");
-});
