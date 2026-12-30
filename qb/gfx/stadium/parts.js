@@ -78,8 +78,8 @@ export function createSite(pal, seed = 1) {
   const board = (F, face = "screen") => (x0, x1, y, z0, z1) => F.card(live, x0, x1, y, z0, z1, [0, 0, 1, 1], liveEx(face));
   const pane = (F, kind = 0) => (x0, x1, y, z0, z1) => F.card(glass, x0, x1, y, z0, z1, [0, 0, x1 - x0, z1 - z0], [x1 - x0, z1 - z0, rnd() * 100, kind], [1, 0, 1, 0]);
   const solid = (F, m, uv) => (x0, x1, y, z0, z1) => { use(m); F.front(x0, x1, y, z0, z1, uv ? { uv } : undefined); };
-  const lampFace = (F, cols, rows, power = 1, glow = 2) => (x0, x1, y, z0, z1) => {
-    B.use([0.5, 0.5, 0.5], K.lamp, { glow });
+  const lampFace = (F, cols, rows, power = 1, glow = 2, cast = true) => (x0, x1, y, z0, z1) => {
+    B.use([0.5, 0.5, 0.5], K.lamp, cast ? { glow } : { glow, cast });
     F.front(x0, x1, y, z0, z1, { uv: [0, 0, cols, rows] });
     const c = F.P((x0 + x1) / 2, y, (z0 + z1) / 2);
     lamps.push({ at: c, aim: norm(sub([CENTER_X, MID_Y, 0], c)), w: x1 - x0, h: z1 - z0, cols, rows, power, draw: "glare" });
@@ -535,14 +535,18 @@ export function createSite(pal, seed = 1) {
   }
 
   // ---- Lights, flags, dressing -------------------------------------------------------
-  function lampBank(F, x, y, z, w, h, { power = 1, cols = Math.round(w / 1.1), rows = Math.max(1, Math.round(h / 1.1)), body = P.steel } = {}) {
-    return housing(F, x, y, y + 0.8, z, h, [[w, lampFace(F, cols, rows, power, power >= 1 ? 2.4 : 1.6)]], { lip: 0.2, deep: 0.15, body });
+  // The same material, throwing no shadow.
+  const uncast = (m) => (Array.isArray(m[0]) ? [m[0], m[1], { ...m[2], cast: false }] : [m, K.paint, { cast: false }]);
+  // `cast: false` keeps a bank from throwing a shadow, as under a roof that throws none.
+  function lampBank(F, x, y, z, w, h, { power = 1, cols = Math.round(w / 1.1), rows = Math.max(1, Math.round(h / 1.1)), body = P.steel, cast = true } = {}) {
+    const skin = cast ? { body } : { body: uncast(body), face: uncast(P.dark) };
+    return housing(F, x, y, y + 0.8, z, h, [[w, lampFace(F, cols, rows, power, power >= 1 ? 2.4 : 1.6, cast)]], { lip: 0.2, deep: 0.15, ...skin });
   }
   // A frame at p facing midfield.
   const facing = (p) => frame([p[0], p[1], 0], Math.atan2(p[1] - MID_Y, p[0] - CENTER_X));
-  function mainBank(i, p, { w = 12, h = 4.4, body, yaw } = {}) {
+  function mainBank(i, p, { w = 12, h = 4.4, body, yaw, cast } = {}) {
     const F = yaw === undefined ? facing(p) : frame([p[0], p[1], 0], yaw);
-    lampBank(F, 0, 0, p[2] - h / 2, w, h, { power: 1, body });
+    lampBank(F, 0, 0, p[2] - h / 2, w, h, { power: 1, body, cast });
     banks[i] = { at: [...p], yaw: BANK_DIRS[i].yaw, elev: BANK_DIRS[i].elev };
     return F;
   }
@@ -571,19 +575,20 @@ export function createSite(pal, seed = 1) {
     use(P.alu); B.bar(p, [p[0], p[1], p[2] + pole], 0.09, 4);
     flags.push({ at: [p[0], p[1], p[2] + pole - 0.1], len, tall, color: k % 3 === 1 ? P.flag2 : k % 3 === 2 ? [0.7, 0.7, 0.7] : P.flag, trim: P.flag2, kind: "flag" });
   }
-  // A banner hanging from z, seen from both sides.
-  function banner(F, x, y, z, h = 6, i = 0, hang = 0) {
+  // A banner hanging from z, seen from both sides. `o` goes to its
+  // rods' finish, as it does to the speakers' below.
+  function banner(F, x, y, z, h = 6, i = 0, hang = 0, o) {
     const w = h / 2, uv = signUV("banner", i), e = ex(M.cloth, 0.3, rnd());
     F.card(signs, x - w / 2, x + w / 2, y, z - h, z, uv, e);
     signs.quad(F.P(x + w / 2, y, z - h), F.P(x - w / 2, y, z - h), F.P(x - w / 2, y, z), F.P(x + w / 2, y, z), uv, e);
-    use(P.steel); F.bar([x - w / 2 - 0.1, y, z + 0.05], [x + w / 2 + 0.1, y, z + 0.05], 0.06, 4);
+    use(P.steel, o); F.bar([x - w / 2 - 0.1, y, z + 0.05], [x + w / 2 + 0.1, y, z + 0.05], 0.06, 4);
     if (hang) for (const s of [-0.35, 0.35]) F.bar([x + s * w, y, z], [x + s * w, y, z + hang], 0.03, 3);
   }
-  function speakers(F, x, y, z, hang = 3) {
-    use(P.steel); F.bar([x, y, z], [x, y, z + hang], 0.05, 3);
+  function speakers(F, x, y, z, hang = 3, o) {
+    use(P.steel, o); F.bar([x, y, z], [x, y, z + hang], 0.05, 3);
     for (let k = 0; k < 6; k++) {
       const zz = z - k * 0.55, yy = y + k * k * 0.025;
-      B.use([0.05, 0.05, 0.055], K.grille);
+      B.use([0.05, 0.05, 0.055], K.grille, o);
       F.box(x - 0.8, x + 0.8, yy - 0.5, yy + 0.5, zz - 0.5, zz, { rear: true });
     }
   }
