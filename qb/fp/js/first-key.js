@@ -81,15 +81,15 @@ export const dailyUrl = (dateKey, book) => new URL(`../data/dailies/${dateKey}-$
 // The whole Dailies and their keys drawn ahead of time for the dates the
 // verdicts cover (shipped-daily.js), for the flow's `shippedDaily`. With no
 // verdicts nothing is asked for. `read`: loadVerdicts()'s promise.
-export function shippedDailies(read, opts = {}) {
+export function shippedDailies(read, { fetchImpl = (u, o) => globalThis.fetch(u, o), waitMs } = {}) {
   let verdicts = null;
   return createShippedDailies({
     known: (dateKey) => Promise.resolve(read).then((v) => !!(verdicts = v) && v.dates.has(dateKey)),
-    url: dailyUrl,
+    fetchDaily: (dateKey, book) => fetchImpl(dailyUrl(dateKey, book), { cache: "no-cache" }),
     agrees: (dateKey, book, entry) => entry.firstReplaced === (firstSnapVerdict(verdicts, dateKey, book) === "replaced"),
     mark: optionsMark(),
     snapOptions: keyOptions(),
-    ...opts,
+    waitMs,
   });
 }
 

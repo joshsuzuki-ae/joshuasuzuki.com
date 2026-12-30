@@ -137,15 +137,15 @@ function within(load, ms) {
 }
 
 // `known(dateKey)`: whether the date has files (may be a promise).
-// `url(dateKey, book)`: where one is. `agrees(dateKey, book, entry)`: a
+// `fetchDaily(dateKey, book)`: the response for one. `agrees(dateKey, book, entry)`: a
 // further check of the game's own.
-export function createShippedDailies({ known, url, agrees = () => true, mark, snapOptions, fetchImpl = (...a) => globalThis.fetch(...a), waitMs = SHIPPED_WAIT_MS }) {
+export function createShippedDailies({ known, fetchDaily, agrees = () => true, mark, snapOptions, waitMs = SHIPPED_WAIT_MS }) {
   const bySeed = new Map();
   const drawn = new Map();
 
   async function load(dateKey, book) {
     if (!(await known(dateKey))) return null;
-    const res = await fetchImpl(url(dateKey, book), { cache: "no-cache" });
+    const res = await fetchDaily(dateKey, book);
     if (!res.ok) return null;
     const entry = readShippedDaily(await res.json(), { dateKey, book, mark, snapOptions });
     return entry && agrees(dateKey, book, entry) ? entry : null;
