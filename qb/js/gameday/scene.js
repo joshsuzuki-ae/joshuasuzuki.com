@@ -1389,6 +1389,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       if (!mine && hide && hide.has(frame.eyes) && skinned) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
       if (mine && !mine.hideBody) hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut, standIn: !!standIn });
       else helmetHold.begin(ctx, null, "");
+      // (His far copy throws his shadow too, where there is one.)
+      if (hold) mine.unshaded = !rung.shadow;
       if (standIn && hold) list.push(standIn);
       else standIn = null;
     }

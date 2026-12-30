@@ -431,6 +431,7 @@ test("the far copy and the drawn bodies hold it too", () => {
     assert.ok(dist(info.ball, h.ball.at) < 1e-9);
     const P = partsOf(M.sk, M.model, s.qb.id);
     assert.ok(dist(P.bone("hand_r"), h.arms[1].wrist) < 1e-3);
+    assert.ok(dist(P.bone("pelvis"), h.under) < 1e-3, "its trunk is out of the view");
     const d = M.bd.update([item], 1).get(s.qb.id);
     assert.ok(dist(d.hands[1], h.arms[1].wrist) < 1e-9 && dist(d.ball, h.ball.at) < 1e-9);
     return true;
