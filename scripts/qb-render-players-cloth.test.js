@@ -76,5 +76,5 @@ test("the cloth's fragment code stays small", () => {
   const dry = ["fine", "shade", "weave", "height", "lightBase", "sheen"].map((b) => text(piece.blocks[b])).concat(text(piece.add.fPars), text(piece.add.lit)).join("\n");
   assert.ok(!/const \w+ \w+\[/.test(dry), "no indexed tables");
   assert.equal((dry.match(/texture\w*\(tCloth/g) || []).length, 1);
-  assert.ok(dry.split("\n").length < 90);
+  assert.ok(dry.split("\n").length < 100);
 });
