@@ -23,17 +23,43 @@ export function callGroups(lines) {
     let text = clean(l && l.text);
     if (!text) return;
     let [id, label] = GROUPS[l.kind] || ["other", ""];
-    if (l.kind === "wristband") text = text.replace(/^Wristband\s+/i, "");
+    let lead = "";
+    if (l.kind === "wristband") {
+      lead = "Wristband";
+      text = text.replace(/^Wristband\s+/i, "");
+    }
     if (l.kind === "kill") {
+      lead = /^Check\s/i.test(text) ? "Check" : "Kill";
       text = text.replace(/^(Kill|Check)\s+/i, "");
     }
     const last = out[out.length - 1];
     const word = { i, kind: l.kind, text };
     if (last && last.id === id) last.words.push(word);
-    else out.push({ id, label, words: [word] });
+    else out.push({ id, label, lead, words: [word] });
   });
-  for (const g of out) if (g.id === "tags" && g.words.length === 1) g.label = "Route";
+  for (const g of out) {
+    if (g.id === "tags" && g.words.length === 1) g.label = "Route";
+    g.lead = leadOf(g);
+  }
   return out;
+}
+
+// The one label a group keeps in the compact caption, where the call runs
+// on as it is spoken: the word taken off its front, or a name for words
+// that say too little alone.
+function leadOf(g) {
+  if (g.lead) return g.lead;
+  const text = g.words.map((w) => w.text).join(" ");
+  if (g.id === "count") return /^silent$/i.test(text) ? "Count" : "";
+  if (!/^[\d\s-]+$/.test(text)) return "";
+  if (g.id === "protect" || g.id === "play") return g.label;
+  return g.words[0].kind === "personnel" ? "Personnel" : "";
+}
+
+// Who is speaking, in a word, for the compact caption.
+export function radioTag(who, relay) {
+  if (relay) return "Huddle";
+  return /^Replay/.test(who || "") ? "Replay" : "Coach";
 }
 
 export function radioSource(who, relay) {
