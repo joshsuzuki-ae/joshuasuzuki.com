@@ -429,6 +429,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       b.turf.contact(out.list, frame.scale || 1, undefined, frame.focus && (frame.eyes !== undefined || frame.replay || frame.contactReplay) ? frame.focus : null);
       // Say where the ball is drawn; the turf's own search expects the older one.
       if (b.ball) b.turf.ball(out.ballAt ? b.ball : null);
+      if (b.turf.frame) b.turf.frame(frame, camera, out);
       // The shown cone turns smoothly; what is seen still follows the simulation.
       const vis = frame.vision && frame.vision.v;
       if (vis) {
