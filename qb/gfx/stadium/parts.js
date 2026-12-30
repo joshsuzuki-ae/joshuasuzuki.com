@@ -118,7 +118,7 @@ export function createSite(pal, seed = 1) {
       if (b - a < 0.05) return;
       // Ribbons read against the direction of t.
       let e = b;
-      for (const { share, uv } of ribbonRun(runAt(a, b, d) / full, () => (pick ? pick(ribbonI++) : ribbonI++))) {
+      for (const { share, uv } of ribbonRun(runAt(a, b, d) / full, () => (pick ? pick(ribbonI++) : ribbonI++), () => ribbonI++)) {
         const s = Math.max(a, e - share * (b - a));
         arc(signs, s, e, d, z0, z1, uv, ex(M.ribbon, gain, rnd()), s * 2);
         e = s;

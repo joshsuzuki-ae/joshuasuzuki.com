@@ -260,6 +260,13 @@ test("ribbons of any length keep their proportions", () => {
   }
 });
 
+test("short ribbons in a row show different words", () => {
+  let i = 0;
+  const seen = new Set();
+  for (let n = 0; n < 8; n++) seen.add(signs.ribbonRun(1 / 3, () => i++)[0].uv.join());
+  assert.equal(seen.size, 8);
+});
+
 test("signs keep inside their sheet", () => {
   for (const name of ["ribbon", "pad", "hero", "wing", "banner", "mural", "ad", "sign", "num", "crest"]) for (let i = 0; i < signs.count(name); i++) {
     const [u0, v0, u1, v1] = signs.signUV(name, i);

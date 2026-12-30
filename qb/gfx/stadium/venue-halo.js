@@ -248,7 +248,7 @@ function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95, plain } = {
   const fill = (a, b) => {
     const len = runAt(a, b, dm);
     if (len < 1) return;
-    const parts = ribbonRun(len / (h * 16), () => { const k = next(S, "rib"); return pick ? pick(k) : k; });
+    const parts = ribbonRun(len / (h * 16), () => { const k = next(S, "rib"); return pick ? pick(k) : k; }, () => next(S, "rib"));
     const qa = qU(a), qb = qU(b);
     let q = qb;
     parts.forEach(({ share, uv }, i) => {
