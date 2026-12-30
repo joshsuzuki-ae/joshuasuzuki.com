@@ -86,6 +86,23 @@ test("a tackler presses as he closes, and the free side gets the stiff arm", () 
   assert.equal(moveFor(0, 7), "cover");
 });
 
+test("no stiff arm at a blocked tackler, and one answer for a tackler who stays alongside", () => {
+  const { createRunner, read } = M.carry;
+  const m = { id: "c", frame: { x: 0, y: 0, face: 0, k: 1 }, intent: { vx: 7, vy: 0, speed: 7 }, it: { p: { side: "O" } } };
+  const run = (took) => {
+    const R = createRunner(), seen = [];
+    const it = { x: 0.6, y: 1, pose: { kind: "run" }, p: { id: "d", side: "D", vx: 7, vy: 0 } };
+    const F = { scale: 1, items: [it], last: () => ({ owned: took ? 1 : 0, took }) };
+    for (let i = 0; i < 180; i++) { read(R, m, F, DT, false); seen.push(R.move); }
+    return seen;
+  };
+  const free = run(null);
+  assert.equal(free[60], "stiff", "the arm stays out past 0.8 s");
+  assert.equal(free[170], "");
+  assert.ok(!free.includes("cover"));
+  assert.deepEqual([...new Set(run({ kind: "block", partner: "b" }))], ["cover"]);
+});
+
 test("the ball rides tight in the hand, he answers tacklers, and lets go after the whistle", () => {
   const was = carry({ layers: ["catch"], post: 0.1 }), now = carry();
   assert.ok(now.caught && now.driven > 60 && now.n > 40);

@@ -3,6 +3,7 @@ import { chip, stats, notes } from "./result-kit.js";
 import { h } from "../../../js/ui/dom.js";
 import { icon } from "./kit.js";
 import { situationOf } from "./result-situation.js";
+import { stepAside } from "./sidecard-tape.js";
 
 const side = (code, n) =>
   h("span", { class: "rs-sit-side" }, h("b", { text: code }), h("span", { class: "rs-sit-pips", "aria-hidden": "true" }, [0, 1, 2].map((i) => h("i", { class: i < n ? "on" : "" }))));
@@ -57,5 +58,6 @@ export function situationCard(m) {
 // The main game's Situation card gives way to the HUD's own.
 export function ownCard(app, el) {
   if (!el || !el.classList.contains("sit-panel") || !app.game || !app.game.sitGame) return el;
+  stepAside(app);
   return situationCard(situationOf(app.game, { compact: el.classList.contains("sit-panel-compact") }));
 }
