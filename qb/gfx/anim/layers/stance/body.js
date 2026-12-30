@@ -346,10 +346,12 @@ function yawOf(q, i) {
 // Lays `top` (with its FK `topFk`) over `o` (with `fk`) by weight w. Legs
 // may take their own weight `wl`. Feet and hands travel straight between
 // the two poses, or with `carry` each foot rides that far off the one
-// underneath.
-export function mixOver(B, o, fk, top, topFk, w, wl = w, wa = w, carry = null) {
+// underneath. `held` ({ on, d }), kept by the caller for one player,
+// holds the hips to the way they began turning for the length of a blend.
+export function mixOver(B, o, fk, top, topFk, w, wl = w, wa = w, carry = null, held = null) {
   const sk = B.sk;
   if (w >= 1 && wl >= 1 && wa >= 1) {
+    if (held) held.on = false;
     o.q.set(top.q); o.p.set(top.p); o.c.set(top.c); if (o.s && top.s) o.s.set(top.s);
     fk.gq.set(topFk.gq); fk.gp.set(topFk.gp);
     return;
@@ -362,7 +364,12 @@ export function mixOver(B, o, fk, top, topFk, w, wl = w, wa = w, carry = null) {
     qnlerp(o.q, j, under, j, top.q, j, k);
   }
   // Turn the hips the short way round.
-  const wp = (w + wl) / 2, ya = yawOf(under, 4), d = wrap(yawOf(top.q, 4) - ya);
+  const wp = (w + wl) / 2, ya = yawOf(under, 4);
+  let d = wrap(yawOf(top.q, 4) - ya);
+  if (held) {
+    if (held.on) { const u = held.d + wrap(d - held.d); if (Math.abs(u) > Math.PI) d = u; }
+    held.d = d; held.on = true;
+  }
   if (Math.abs(d) > 1.2) {
     qaxis(q1, 0, 0, 1, 0, -ya); qmul(q2, 0, q1, 0, under, 4);
     qaxis(q1, 0, 0, 1, 0, -ya - d); qmul(q3, 0, q1, 0, top.q, 4);
