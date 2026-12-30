@@ -6,6 +6,7 @@ import { stepGrip, setSocket } from "../../grip.js";
 import { add, sub, mul, mad, mix, dot, len, dist, norm, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, lerp, wrap, smooth, damp, qnlerp } from "../../locomotion/math.js";
 import { STYLES, choose } from "./styles.js";
+import { resetFollow, missDt, beginFollow, turnAfter, homeLeft, lookAfter, lookAhead } from "./follow.js";
 import { DT } from "../../../../js/sim/engine.js";
 import { arrival } from "./flight.js";
 import { BENDS, paceX, paceY } from "./drawn.js";
@@ -167,6 +168,7 @@ function pick(C, m, F, f) {
 // ---------------------------------------------------------------- intent
 export function start(C, m, f) {
   resetCatcher(C);
+  resetFollow(C);
   C.mode = "go"; C.key = f.key; C.of = f.of; C.face = m.intent.face; C.chases = false; C.mx = C.mz = 0; C.mset = false; C.dodge = [0, 0, 0]; C.pull = C.quick = 0; C.aimT = C.aimH = 0; C.keepS = C.S;
   C.span = clamp(f.T, 0.18, 1);
   setMeet(C, f.meet, f.vel, f.meetT);
@@ -345,22 +347,9 @@ function ended(C, m, F, f, dt) {
   C.miss = f.air ? "past" : f.taker ? "taken" : f.touched ? "off" : "past";
   if (C.hands * C.live < 0.05) C.mode = "out";
   C.hands0 = C.hands;
-  if (follows(C, f)) {
-    // Which way round he goes after it, settled once.
-    const d = wrap(afterBall(C, I, f) - C.face0);
-    C.round = Math.abs(d) > 2.4 && Math.abs(C.aimT) > 0.3 ? Math.sign(C.aimT) : Math.sign(d) || C.side;
-  }
-}
-
-// Heading from him to where the loose ball comes down, allowing for what
-// he will still cover.
-function afterBall(C, I, f) {
-  const go = 0.25 * (1 - smooth(0, 0.5, C.t));
-  let dx = f.rest[0] - I.x - C.ox - I.vx * go, dy = f.rest[1] - I.y - C.oy - I.vy * go;
-  // Down at his feet, it is still the way the ball was going.
-  const n = Math.hypot(dx, dy), push = Math.max(0, 1 - n);
-  dx += f.ux * push; dy += f.uy * push;
-  return Math.atan2(dy, dx);
+  C.follow.missed = true; missDt(C, F, dt);
+  // Which way round he goes after it, settled once.
+  if (follows(C, f)) beginFollow(C, m, F, f);
 }
 
 // The game may whip him round the moment he has it; take that over a
@@ -373,6 +362,7 @@ function easeTurn(C, I, dt) {
 
 function after(C, m, F, f, dt) {
   const I = m.intent, s = F.play;
+  dt = missDt(C, F, dt);
   C.t += dt;
   const t = C.t, ok = free(I) ? 1 : 0;
   C.live = toward(C.live, ok, dt / 0.15, dt / 0.2);
@@ -416,24 +406,10 @@ function after(C, m, F, f, dt) {
   } else if (C.mode === "miss" && follows(C, f) && ok) {
     // He comes round after the ball that got away, as far as his stride
     // allows, and only then back to the game's heading.
-    const len = missLen(C);
-    let d = wrap(afterBall(C, I, f) - C.face0);
-    if (d * C.round < -1.6) d += C.round * 2 * Math.PI;
-    const most = lerp(C.def ? 1.4 : 2.6, 0.9, smooth(3.5, 8.5, I.speed));
-    const want = clamp(d - clamp(d, -0.35, 0.35), -most, most);
-    C.watch += clamp((want - C.watch) * damp(0.1, dt), -5.5 * dt, 5.5 * dt) * smooth(0.04, 0.22, t);
-    const to = C.face0 + C.watch;
-    const back = smooth(len * 0.95, len + 0.75, t);
-    // The way home is settled once too.
-    if (back > 0 && !C.home) C.home = Math.sign(wrap(I.face - to)) || 1;
-    let h = wrap(I.face - to);
-    if (h * C.home < -2.2) h += C.home * 2 * Math.PI;
-    const e = wrap(to + h * back - C.face), rate = lerp(5.5, 4.5, back) * dt;
-    C.face = wrap(C.face + clamp(e, -rate, rate));
-    C.turned = wrap(C.face - I.face);
+    turnAfter(C, m, F, f, dt, missLen(C));
   } else {
     if (hold < 1) {
-      const d = wrap(I.face - C.face), rate = (C.mode === "held" ? 6 : 4.5) * dt * (1 - hold);
+      const d = homeLeft(C, I), rate = (C.mode === "held" ? 6 : 4.5) * dt * (1 - hold);
       C.face = wrap(C.face + clamp(d * damp(0.1, dt) * (1 - hold) + Math.sign(d) * Math.min(Math.abs(d), 0.5 * dt), -rate, rate));
     }
     C.turned = wrap(C.face - I.face);
@@ -508,6 +484,7 @@ function ahead(C) {
 }
 
 export function poseTrunk(C, m, F, f, dt) {
+  if (C.follow.missed) dt = C.follow.dt;
   const { sk, base, fk } = m, z = sizeOf(sk), S = C.S, o = C.trunk, live = C.live;
   const w = C.body * live, cut = m.cut;
   const ball = toLocal(m.frame, C.meet);
@@ -631,8 +608,9 @@ export function poseTrunk(C, m, F, f, dt) {
     if (C.round && f.loose) {
       // Eyes go ahead of the ball to where it will land.
       tgt = mix(tgt, toLocal(m.frame, f.rest), 0.5 * smooth(0, 0.2, C.t));
-      lookAt(sk, fk, tgt, C.look, k, C.round, lerp(2.3, 1.6, smooth(0, 0.2, C.t)));
-    } else lookAt(sk, fk, tgt, C.look, k, C.side);
+      lookAfter(C, m, tgt, k, dt);
+    } else if (C.mode === "go") lookAhead(C, m, tgt, k, dt);
+    else lookAt(sk, fk, tgt, C.look, k, C.side);
     C.looked = true;
     layHead(sk, base, fk, C.look, ew);
     fkOf(sk, base, fk);
