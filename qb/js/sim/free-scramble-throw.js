@@ -25,7 +25,7 @@ export const THROW = {
   backPace: 0.4,
 
   // Error (yd, one standard deviation) of a pocket step.
-  stepSd: 0.07,
+  stepSd: 0.05,
   stepAcross: 0.02,
   stepBack: 0.01,
 
@@ -35,11 +35,11 @@ export const THROW = {
   lengthShare: 0.3,
   drop: 7,
   // Error of a full run with the flow, and what across the body or backing away adds.
-  runSd: [0.36, 0.58, 1.8, 2.2],
-  acrossSd: [0.75, 0.75, 0.6, 0.6],
-  backSd: [0.65, 0.65, 0.5, 0.5],
+  runSd: [0.26, 0.58, 1.6, 2],
+  acrossSd: [0.7, 0.65, 0.4, 0.4],
+  backSd: [0.6, 0.55, 0.35, 0.35],
   // Share of arm speed a full run loses, and what across or back adds.
-  arm: [0.03, 0.05, 0.11, 0.12],
+  arm: [0.03, 0.05, 0.1, 0.11],
   armOff: [0.03, 0.03, 0.03, 0.03],
   // Share of his longest throw a full run loses.
   reach: 0.12,
@@ -88,6 +88,8 @@ export const THROW = {
   circleTurns: 2,
   // Seconds an escape from pressure is given before a sack is a hold again.
   escapeFor: 3,
+  // Yards of a run begun under pressure that make it an escape in the pocket.
+  dodge: 1.5,
   // What leaving a clean pocket, running into a rusher, drifting and circling cost.
   fault: 0.5,
 };
@@ -240,6 +242,8 @@ export function freeThrow(state, aim, typeKey) {
       go: rush(feet ? feet.go : f.go),
       left: commitment(state),
       now: rushRead(state),
+      // The rush when he began escaping it inside the pocket.
+      dodge: feet && feet.dodge && pressedAt - feet.dodge.t <= THROW.escapeFor ? rush(feet.dodge) : null,
       // Running hard with nobody near him, then or now.
       needless: gait === "run" && !boot && pace >= THROW.hardGrade && !pressed(rushRead(state)) && !(feet && feet.go && pressed(feet.go)) && !state.hotFree,
     },
@@ -271,7 +275,7 @@ export function pressThrow(state) {
 }
 
 function newFeet() {
-  return { go: null, up: 0, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
+  return { go: null, up: 0, went: 0, dodge: null, slow: 0, seen: [], commit: null, path: 0, turns: 0, leg: null, into: {}, drift: 0, back: 0 };
 }
 
 // Each step while he holds the ball: what the grade will read of his feet,
@@ -288,7 +292,9 @@ export function trackFeet(state, dt) {
   // His own steering alone: a step laid over the drop leaves the drop's pace out.
   const { vx, vy } = f.own || qb;
   const sp = hypot(vx, vy);
-  const pace = paceOf({ vx, vy, speed: sp });
+  // (The game's own step up into the pocket is no run.)
+  const mv = state.moveInput;
+  const pace = mv && !mv.manual && !mv.sprint && !state.scramble ? 0 : paceOf({ vx, vy, speed: sp });
   const last = m.seen[m.seen.length - 1];
   if (!m.commit && (!last || t - last.t >= 0.1 - 1e-6)) {
     m.seen.push({ ...rushRead(state), x: qb.x, y: qb.y });
@@ -300,12 +306,17 @@ export function trackFeet(state, dt) {
     const first = m.seen.find((p) => p.t >= since - 0.1) || rushRead(state);
     m.go = rush(first);
     m.up = 0;
+    m.went = 0;
     m.slow = 0;
   } else if (m.go) {
     m.slow = sp < THROW.settle ? m.slow + dt : 0;
     if (m.slow >= THROW.settleFor) m.go = null;
   }
-  if (m.go) m.up += vy * dt;
+  if (m.go) {
+    m.up += vy * dt;
+    m.went += sp * dt;
+    if (m.went >= THROW.dodge && pressed(m.go) && !state.scramble && !onBoot(state, vx)) m.dodge = m.go;
+  }
   if (!state.scramble) {
     m.path += sp * dt;
     if (sp > 1.5) {

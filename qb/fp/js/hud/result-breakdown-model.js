@@ -163,7 +163,8 @@ const FEET_WAY = { flow: "On the run", across: "Across body", back: "Retreating"
 function feetStats(c) {
   const k = c.feet;
   const out = [];
-  if (k.off && num(k.leftAt)) out.push({ ...stat("Took off", sec(k.leftAt, 2), k.fault === "left" ? "warn" : ""), hint: k.pressed ? "When you took off, with the rush coming" : "When you took off from a clean pocket" });
+  if (k.inside && num(k.leftAt)) out.push({ ...stat("Escaped", sec(k.leftAt, 2)), hint: "When you moved away from the rush in the pocket" });
+  else if (k.off && num(k.leftAt)) out.push({ ...stat("Took off", sec(k.leftAt, 2), k.fault === "left" ? "warn" : ""), hint: k.pressed ? "When you took off, with the rush coming" : "When you took off from a clean pocket" });
   if (c.throw && k.gait === "run" && FEET_WAY[k.way]) out.push({ ...stat("Your feet", FEET_WAY[k.way], !k.boot && (k.way !== "flow" || k.fault === "hard") ? "warn" : ""), hint: "Throwing on the run costs accuracy, more so across your body or retreating" });
   return out;
 }

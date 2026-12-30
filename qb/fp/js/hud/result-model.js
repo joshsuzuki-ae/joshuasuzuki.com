@@ -297,6 +297,7 @@ function reword(line, c, st) {
   if (t === "Threw on the run in a clean pocket") return (st.hard = true), "";
   if (t === "Incomplete on the move: the expected play") return "Sound throw on the move";
   if (t === "Incomplete on the move") return "";
+  if (t === "Escaped the rush in the pocket and got it out: the expected play") return "Escaped the rush and got it out";
   if (t === "Left a clean pocket with the play still on and was sacked") return "Left a clean pocket too soon";
   if ((m = /^Drifted (\d+) yards? behind his drop before the sack$/.exec(t))) return `Drifted ${m[1]} yd behind the drop`;
   if ((m = /^Wandered (\d+) yards? around the pocket before the sack$/.exec(t))) return `Wandered ${m[1]} yd around the pocket`;
@@ -445,10 +446,11 @@ function linkOf(id, c, st, said) {
       // Off schedule only a catch earns more.
       if (c.feet && c.moving && id === "miss-even") {
         if (c.g.best && c.g.best.none) return { text: "", covers: null };
+        if (c.feet.inside) return { text: FATE[c.r.why] ? `${FATE[c.r.why]}. Graded on the escape.` : "Graded on the escape.", covers: MISS_NOTE };
         const only = "Off schedule, only a catch earns extra.";
         return { text: FATE[c.r.why] ? `${FATE[c.r.why]}. ${only}` : only, covers: MISS_NOTE };
       }
-      if ((m = find(SAVED))) return { text: `${cap(m[1])} got a hand on it. ${m[2] === "T" ? "That one's his." : "Nothing to change."}`, covers: SAVED };
+      if ((m = find(SAVED))) return { text: `${cap(m[1])} got a hand on it. ${m[2] === "T" || (c.feet && c.feet.fault) ? "That one's his." : "Nothing to change."}`, covers: SAVED };
       const same = "graded the same caught or not.";
       if ((m = find(STOPPED))) return { text: `${cap(m[1])} ${m[2]}, but ${same}`, covers: STOPPED };
       if (/off the mark|defender got to/i.test(said)) return { text: cap(same), covers: null };
