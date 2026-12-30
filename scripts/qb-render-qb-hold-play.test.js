@@ -193,7 +193,7 @@ test("a replayed change of direction eases the ball across", () => {
   c.run(live(2.6), {}, keep);
   while (s.t < 3.6 && s.phase === "live") M.E.step(s, M.E.DT);
   assert.ok(M.E.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" }));
-  for (let n = 0; n < 1500 && s.phase !== "dead"; n++) { M.E.step(s, M.E.DT);
+  for (let n = 0; n < 1500 && s.phase !== "dead"; n++) { M.E.step(s, M.E.DT); }
   const show = (i, cut = false) => {
     const f = tape[i];
     [q.x, q.y, q.facing, q.vx, q.vy, s.ball.x, s.ball.y, s.ball.z] = f;
