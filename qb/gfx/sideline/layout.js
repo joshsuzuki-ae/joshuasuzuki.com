@@ -73,6 +73,13 @@ for (const [b, list] of [
 ]) for (const n of list.split(" ")) BODY[n] = b;
 const BARE = /^p_(bare|carry|drink|talk3|kneel4|sit$|sit3|sit4|sit5|sit8|sit10|sit11)/;
 
+// How far the middle of someone keeps from the path of a walker, or of a
+// camera cart: room for both bodies and a stride's worth of air.
+export function roomFor(l, fig = "") {
+  const low = /lunge/.test(fig) ? 0.6 : /sit/.test(fig) ? 0.55 : /kneel|knees|squat|stool|ready|point|talk/.test(fig) ? 0.3 : 0;
+  return (l.wide || 1.4) + low;
+}
+
 // `clubs`: { seeds: [home, away], weather } to set each side out its own way.
 export function layout(snap, rnd, clubs = {}) {
   const props = [], people = [];
@@ -101,7 +108,7 @@ export function layout(snap, rnd, clubs = {}) {
   const man = (fig, x, y, yaw, look, o = {}) => { const p = { fig, x, y, yaw, z: 0, k: 1, look, seed: R(), ...o }; people.push(p); return p; };
   const lanes = [];
   const offLane = (l, x, y) => { const u = clamp((x - l.x) * l.dx + (y - l.y) * l.dy, 0, l.len); return Math.hypot(l.x + l.dx * u - x, l.y + l.dy * u - y); };
-  const clearOf = (x, y, r = 0.95) => lanes.every((l) => offLane(l, x, y) >= r);
+  const clearOf = (x, y, r = 0, fig = "") => lanes.every((l) => offLane(l, x, y) >= Math.max(r, roomFor(l, fig)));
   // How far a spot is from the nearest equipment.
   const offKit = (x, y) => {
     let d = 9;
@@ -114,7 +121,7 @@ export function layout(snap, rnd, clubs = {}) {
     }
     return d;
   };
-  const free = (x, y, r, kit = 0.4) => clearOf(x, y) && !people.some((p) => !p.z && Math.hypot(p.x - x, p.y - y) < r + (p.room || 0)) && offKit(x, y) >= kit;
+  const free = (x, y, r, kit = 0.4, fig = "") => clearOf(x, y, 0, fig) && !people.some((p) => !p.z && Math.hypot(p.x - x, p.y - y) < r + (p.room || 0)) && offKit(x, y) >= kit;
   // Someone who walks a straight stretch kept clear for them.
   const roamer = (fig, role, x0, y0, x1, y1, face, look, at = 0.5, o = {}) => {
     const len = Math.hypot(x1 - x0, y1 - y0), lane = { role, x: x0, y: y0, dx: (x1 - x0) / len, dy: (y1 - y0) / len, len, face, s: len * at };
@@ -131,9 +138,14 @@ export function layout(snap, rnd, clubs = {}) {
   // Their stretches are kept clear before anyone else is placed.
   const crewLook = () => ({ kind: "media", n: Math.floor(R() * 1000) });
   roamer("f_video", "camera", 6, 119.5, 24, 119.5, -PI / 2, crewLook(), 0.6);
-  roamer("f_video", "camera", X(-1, 4.4), 71.5, X(-1, 4.4), 91.5, 0, crewLook(), 0.3);
+  roamer("f_video", "camera", X(-1, 3.9), 72, X(-1, 3.9), 90, 0, crewLook(), 0.3);
   roamer("f_video", "camera", X(1, 4.8), 8, X(1, 4.8), 28.5, PI, crewLook(), 0.7);
-  roamer("f_video", "camera", X(1, 4.8), 71.5, X(1, 4.8), 92.5, PI, crewLook(), 0.4);
+  roamer("f_video", "camera", X(1, 4.6), 71.5, X(1, 4.6), 90, PI, crewLook(), 0.4);
+
+  // Camera carts roll along tracks of their own beyond the team areas,
+  // where the quarterback sees them.
+  const track = (side, off, y0, y1) => { const l = { role: "cart", x: X(side, off), y: y0, dx: 0, dy: 1, len: y1 - y0, face: toField(side), wide: 2.3, s: 0 }; lanes.push(l); return l; };
+  const tracks = [track(-1, 7.2, 75, 99), track(1, 7.9, 82, 101)];
 
   let homeGap = -1;
   for (const side of [-1, 1]) {
@@ -148,7 +160,7 @@ export function layout(snap, rnd, clubs = {}) {
     const size = (fig) => (BODY[fig] === "b" ? 0.99 + R() * 0.05 : BODY[fig] === "a" || BODY[fig] === "c" ? 0.95 + R() * 0.07 : 0.96 + R() * 0.06);
     const stand = (fig, off, y, kind = "player", yaw, o, r = 1.0) => {
       const x = X(side, off);
-      if (!o?.force && !free(x, y, r)) return null;
+      if (!o?.force && !free(x, y, r, 0.4, fig)) return null;
       return man(fig, x, y, yaw ?? watch(x, y), look(kind), { k: size(fig), watch: true, ...o });
     };
     // The nearest free spot to one wanted.
@@ -171,13 +183,14 @@ export function layout(snap, rnd, clubs = {}) {
     const lane = (fig, role, off, y0, y1, kind, at, o, n) => roamer(fig, role, X(side, off), y0, X(side, off), y1, fwd, look(kind, n), at, o);
     lane(lead, "coach", front, 31, 69, "coach", (hc - 31) / 38, {}, 10 + team * 3);
     const a0 = (side < 0 ? 54 : 35) + R() * 5;
-    lane(D.pace(), "pace", front + 1.15, a0, a0 + 9, "coach", 0.4, {}, 12 + team * 3);
-    // Staff walk before one bench; a player loosens up past the end of the
-    // area, which leaves the rest of the depth for groups to gather in.
-    const turnAt = Math.floor(R() * 3), by = BENCHES[turnAt].y + jit(2);
-    lane(side < 0 ? "s_bottle" : pick(["s_stand", "s_bottle", "s_hips"]), "drift", 7.7, by - 5.5, by + 5.5, "staff", 0.3 + R() * 0.4);
+    lane(D.pace(), "pace", front + 1.5, a0, a0 + 9, "coach", 0.4, {}, 12 + team * 3);
+    // Staff walk before one bench, well clear of seated players' feet; a
+    // player loosens up past the end of the area, which leaves the rest of
+    // the depth for groups to gather in.
+    const turnAt = Math.floor(R() * 3), by = BENCHES[turnAt].y + jit(1.5);
+    lane(side < 0 ? "s_bottle" : pick(["s_stand", "s_bottle", "s_hips"]), "drift", BENCHES[turnAt].off - 2.1, by - 4.5, by + 4.5, "staff", 0.3 + R() * 0.4);
     const drifter = pick(["p_bare", "p_stand", "p_hips", "p_pads", "p_carry2"]);
-    const [d0, d1] = side < 0 ? [13, 27] : [73.5, 86.5];
+    const [d0, d1] = side < 0 ? [13, 27] : [6, 19.5];
     lane(drifter, "drift", side < 0 ? 6.2 : 6.6, d0, d1, "player", 0.3 + R() * 0.4, { k: size(drifter) });
 
     // ---- equipment
@@ -188,7 +201,7 @@ export function layout(snap, rnd, clubs = {}) {
       return p;
     };
     for (const [name, off, y, turn = 0, z = 0] of ENDS) {
-      if (name === "duffel" && R() < 0.4) continue;
+      if (name === "duffel" && (R() < 0.4 || side < 0)) continue;
       const p = put(name, off, Y(y), T(turn), z);
       if (name === "bike" && y < 70) man("p_bike", p.x, p.y, p.yaw, look("player"));
     }
@@ -249,14 +262,14 @@ export function layout(snap, rnd, clubs = {}) {
     });
 
     // ---- coaches just behind the head coach's stretch
-    const lo = front + 1.05, hi = 7.75, line = Math.max(lo + 0.1, 4.4); // players keep behind the dashed line
+    const lo = front + 1.4, hi = 7.75, line = Math.max(lo + 0.1, 4.4); // players keep behind the dashed line
     const flip = hc > 50 ? -1 : 1;
     const coachAt = (fig, d, deep, i, o) => {
       const want = clamp(hc + d * flip, TEAM_AREA.from + 1, TEAM_AREA.to - 1), off = lo + 0.1 + deep, x = X(side, off);
       let y = want;
       for (let k = 0; k < 200; k++) {
         y = want + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.4;
-        if (y > TEAM_AREA.from + 0.5 && y < TEAM_AREA.to - 0.5 && free(x, y, 1.2)) break;
+        if (y > TEAM_AREA.from + 0.5 && y < TEAM_AREA.to - 0.5 && free(x, y, 1.2, 0.4, fig)) break;
       }
       return stand(fig, off, y, "coach", undefined, { force: true, look: look("coach", 10 + i + team * 3), ...o });
     };
@@ -271,7 +284,7 @@ export function layout(snap, rnd, clubs = {}) {
         const a = k * 2.4, d = (reach * k) / 50, cx = X(side, clamp(off + Math.cos(a) * d * 0.5, lo + 0.4, 11.8)), cy = y + Math.sin(a) * d;
         const turn = R() * 6.28, rad = who.length > 2 ? 0.72 : 0.6;
         const P = who.map((_, i) => { const t = turn + (i * 2 * PI) / who.length; return [cx + Math.cos(t) * rad, cy + Math.sin(t) * rad]; });
-        if (!P.every(([x, yy]) => free(x, yy, 1.0) && Math.max(-x, x - FIELD_WIDTH) >= lo)) continue;
+        if (!P.every(([x, yy], i) => free(x, yy, 1.0, 0.4, who[i][0]) && Math.max(-x, x - FIELD_WIDTH) >= lo)) continue;
         P.forEach(([x, yy], i) => man(who[i][0], x, yy, face(x, yy, cx, cy) + jit(0.15), look(who[i][1]), { k: size(who[i][0]) }));
         return true;
       }
@@ -288,7 +301,7 @@ export function layout(snap, rnd, clubs = {}) {
       else near(who, off, y, "player", yaw, { watch: false }, 1, 2);
     }
     stand("s_clip", 8.6, Y(30.4), "staff", fwd + jit(0.5), { force: true });
-    near(D.staff(), 8.4, Y(74.4), "staff", undefined, undefined, 1, 2);
+    near(D.staff(), side < 0 ? 10.4 : 8.4, Y(side < 0 ? 79 : 74.4), "staff", undefined, undefined, 1, 2);
     near(D.staff(), 10.6, Y(22 + 3.2), "staff", undefined, undefined, 1, 2.5);
 
     // ---- reserve players: a crowd near the ball, a few smaller knots and
@@ -342,6 +355,7 @@ export function layout(snap, rnd, clubs = {}) {
     taken.push([hy2, 1]);
     huddle(6.6, hy2, [[D.talk(), "player"], [listener(), "player"]], 3);
     group(spotFor(0.5, 2.5), 1, R() < 0.4, R() * 2, 0.5);
+    group(spotFor(1.2, 1), side < 0 ? 2 : 4, R() < 0.4, 0.4 + R(), 1.6);
     // A couple more stand in the gaps between the benches.
     for (let i = 0; i < 2; i++) {
       const y = (BENCHES[i].y + BENCHES[i + 1].y) / 2 + jit(1.5);
@@ -349,11 +363,10 @@ export function layout(snap, rnd, clubs = {}) {
     }
 
     // A kicker and a receiver stretch past the end of the bench area.
-    const wy = (side < 0 ? 19 : 80) + jit(3), woff = side < 0 ? 8.2 : 8.6;
+    const wy = (side < 0 ? 19 : 12) + jit(3), woff = side < 0 ? 8.2 : 9.2;
     near("p_lunge", woff, wy, "player", fwd + T(1.3 + jit(0.4)), { room: 0.5 }, 1.4, 4);
     near(pick(["p_knees", "p_knees3", "p_ready"]), woff + 0.8, wy + T(3.4), "player", fwd + T(-0.8 + jit(0.5)), undefined, 1.2, 4);
 
-    if (side < 0) at("reel", 9.0, 83, 0, 0, { team: 2 });
   }
   R = dice((seeds[0] ^ seeds[1] ^ 0x2545f491) >>> 0);
 
@@ -365,14 +378,13 @@ export function layout(snap, rnd, clubs = {}) {
     prop("coil", ...rel(p, -0.6, -1.0), 0, 2, { small: true });
     return p;
   };
-  const cart = (x, y, yaw) => {
-    const p = prop("camcart", x, y, yaw, 2);
-    man("f_oper", ...rel(p, -0.64, -0.2), yaw, crewLook(), { z: 0.53 });
+  const cart = (x, y, yaw, track = null) => {
+    const p = prop("camcart", x, y, yaw, 2, { track });
+    man("f_oper", ...rel(p, -0.64, -0.2), yaw, crewLook(), { z: 0.53, rides: track && p });
     return p;
   };
-  cart(X(-1, 8.5), 80.5, 0);
-  cart(X(1, 8.5), 19, PI);
-  tripod(X(-1, 8.0), 90); tripod(X(1, 9), 90);
+  for (const l of tracks) cart(l.x, l.y, l.face, l);
+  tripod(X(-1, 7.5), 105); tripod(X(1, 7.5), 106.5);
 
   cart(31.5, 119.5, -PI / 2);
   prop("case_g", 34, 120.2, 0.3, 2);
@@ -382,10 +394,10 @@ export function layout(snap, rnd, clubs = {}) {
   for (const k of ["kneel", "stool", "rest", "half", "tall"]) P[k] = deck(POOLS[k]);
   const gear = (m, back, aside) => {
     const [x, y] = rel(m, -back, aside);
-    if (clearOf(x, y, 1.1) && offKit(x, y) > 0.4 && !people.some((p) => p !== m && Math.hypot(p.x - x, p.y - y) < 0.85)) prop(pick(["bag", "lenscase", "bag", "lenscase"]), x, y, R() * 6, 2, { small: true });
+    if (clearOf(x, y, 1.3) && offKit(x, y) > 0.4 && !people.some((p) => p !== m && Math.hypot(p.x - x, p.y - y) < 0.85)) prop(pick(["bag", "lenscase", "bag", "lenscase"]), x, y, R() * 6, 2, { small: true });
   };
   const shooter = (x, y, fig, yaw) => {
-    if (!free(x, y, 0.98)) return null;
+    if (!free(x, y, 0.98, 0.4, fig)) return null;
     const m = man(fig, x, y, yaw ?? face(x, y, bx, los + 6) + jit(0.12), crewLook());
     if (fig.startsWith("f_stool")) prop("stool", ...rel(m, -0.08, 0), m.yaw + jit(0.5), 2, { small: true });
     if (R() < 0.4) gear(m, R() < 0.5 ? 1.0 + R() * 0.4 : 0.3, (R() < 0.5 ? -1 : 1) * (0.6 + R() * 0.4));
@@ -446,10 +458,30 @@ export function layout(snap, rnd, clubs = {}) {
   const lx = 8 + R() * 14;
   shooter(Math.abs(lx - cx) < 4 ? (cx > 15 ? cx - 5 : cx + 5) : lx, 117.4 + R() * 0.8, pick(["f_stand", "f_up"]));
   line(12, 22, -14.6, 2, -1); line(32, 43, -14.8, 2, -1);
-  knot(X(-1, 5.6), 95.5 + jit(1), 2, [-1, 0]);
-  knot(X(1, 5.6), 95.5 + jit(1), 1 + (R() < 0.5 ? 1 : 0), [1, 0]);
+  knot(X(-1, 3.4), 95.5 + jit(1), 2, [-1, 0]);
+  knot(X(1, 4.0), 95.5 + jit(1), 1 + (R() < 0.5 ? 1 : 0), [1, 0]);
   knot(X(-1, 5.2), 6 + jit(1.5), 1, [-1, 0]);
-  man("f_help", X(-1, 7.4), 83.6, face(X(-1, 7.4), 83.6, bx, los), crewLook());
+  man("f_help", X(-1, 10.6), 86, face(X(-1, 10.6), 86, bx, los), crewLook());
+  prop("case_g", X(-1, 11), 87.4, 0.3, 2);
+
+  // Whatever still crowds a path cuts that path short.
+  for (const p of people) {
+    const l = p.lane;
+    if (!l) continue;
+    const n = Math.ceil(l.len / 0.25), step = l.len / n;
+    const crowd = people.filter((o) => o !== p && !o.lane && !o.z && offLane(l, o.x, o.y) < roomFor(l, o.fig) - 0.01);
+    let best = [0, -1], from = 0;
+    for (let i = 0; i <= n + 1; i++) {
+      const x = l.x + l.dx * i * step, y = l.y + l.dy * i * step;
+      if (i <= n && offKit(x, y) >= 0.9 && !crowd.some((o) => Math.hypot(o.x - x, o.y - y) < roomFor(l, o.fig) - 0.01)) continue;
+      if (i - 1 - from > best[1] - best[0]) best = [from, i - 1];
+      from = i + 1;
+    }
+    if (best[1] - best[0] === n || best[1] < 0) continue;
+    const s0 = best[0] * step;
+    l.x += l.dx * s0; l.y += l.dy * s0; l.len = Math.max(0.01, (best[1] - best[0]) * step); l.s = clamp(l.s - s0, 0, l.len);
+    p.x = l.x + l.dx * l.s; p.y = l.y + l.dy * l.s;
+  }
 
   // ---- the chain crew
   const c = chainSpots(snap);
