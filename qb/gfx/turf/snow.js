@@ -26,8 +26,12 @@ const SNOW_LINES = /* glsl */ `
 `;
 
 // C: { wx, light, wet, snow, relit, rig, floods, cloud, soft, wind, night }.
+// Under floodlights and at dusk the trodden middle settles into a softer,
+// greyer cover, so a ball crossing it stands out.
+const late = (C) => !!C.night || ((C.wx && C.wx.night) || 0) >= 0.5;
 export function snowTurf(W, C) {
-  W.contact = "0.6"; W.sole = "0.45"; // Snow throws light back into every hollow.
+  const dusk = late(C), pick = (day, dim) => (dusk ? dim : day);
+  W.contact = pick("0.6", "0.8"); W.sole = pick("0.45", "0.65"); // Snow throws light back into every hollow.
   // A dark edge keeps the lines of play readable on white.
   W.overlayEdge = "float ew = 0.14 + max(0.09, ft.y); float oe = gBand(da, ew, ft.y); if (uLines.w > 0.5) oe = max(oe, gBand(db, ew, ft.y)); col *= 1.0 - 0.8 * oe * inside;";
   W.head = /* glsl */ `
@@ -56,31 +60,36 @@ const vec3 TLINE = vec3(0.034, 0.037, 0.045);`;
     W.fetch = "g.col *= vec3(0.95, 1.0, 1.0);";
     W.cover = /* glsl */ `{
   // Snow fills the gaps between blades first; far off that settles to its share.
-  float farS = smoothstep(0.01, 0.05, px);
+  float farS = smoothstep(0.01, 0.05, px);${pick("", `
+  // Calmer from a few yards off, and most from above.
+  float tCalm = max(smoothstep(0.004, 0.02, px) * 0.6, smoothstep(4.5, 8.0, cameraPosition.z));`)}
   vec2 sunH = uSunW.xy / max(length(uSunW.xy), 0.3);
   // The slope across the light, which the relief leaves unused, breaks up
   // the cover without another lookup. It eases off as a finer map would.
   float speck = dot(tf.gb, vec2(-sunH.y, sunH.x)) * mix(1.0, 0.7, smoothstep(0.005, 0.025, px));
   float fine = ((0.5 - hv) * 1.3 * nearK + (1.0 - clamp(1.0 + tone * 3.0, 0.6, 1.4)) * 0.9 + speck * 0.06 + tf.r * 0.06 + broad * 0.04) * (0.7 + 0.7 * g.churn);
-  float c = g.site + fine * mix(1.0, 0.55, farS) - g.scuff * 0.12;
-  float soft = mix(0.15, 0.38, smoothstep(0.003, 0.05, px));
+  float c = g.site + fine * mix(1.0, 0.55, farS)${pick("", " * (1.0 - 0.5 * tCalm)")} - g.scuff * 0.12;
+  float soft = mix(0.15, 0.38, smoothstep(0.003, 0.05, px))${pick("", " + 0.12 * tCalm")};
   tCov = smoothstep(0.5 - soft, 0.5 + soft, c) * 0.95;
   // Grass showing through still wears a dusting.
   grass = mix(grass, vec3(0.07, 0.076, 0.05), 0.35 * g.churn);
-  grass = mix(grass, TSNOW * 0.8, 0.07 * saturate(g.site) * (0.6 + hv * 0.8));
+  grass = mix(grass, TSNOW * 0.8, 0.07 * saturate(g.site) * (0.6 + hv * 0.8));${pick("", `
+  grass = mix(grass, mix(g.col, TSNOW * 0.7, 0.28), 0.65 * tCalm * saturate(g.site * 1.3));`)}
   under *= 1.0 - tCov;
   // Packed snow is greyer and bluer than fresh.
   float pack = saturate(g.churn * 0.7 + g.scuff * 0.4 + g.live * 0.4);
   tPack = pack;
   // Relief, rougher where it has been trodden. Hollows hold less sky.
-  float rough = 0.5 + 0.9 * pack;
-  tLump = 1.0 + rough * (0.1 * dot(tf.gb, -sunH) + 0.045 * tf.r + 0.035 * broad + 0.035 * speck) - 0.07 * g.scuff + 0.4 * tone;
+  float rough = ${pick("0.5 + 0.9 * pack", "(0.5 + 0.9 * pack) * (1.0 - 0.45 * tCalm)")};
+  tLump = 1.0 + rough * (0.1 * dot(tf.gb, -sunH) + 0.045 * tf.r + 0.035 * broad + 0.035 * speck) - 0.07 * g.scuff + 0.4 * tone${pick("", " * (1.0 - 0.6 * tCalm)")};
   nrm = mix(nrm, -tf.gb * 0.14 * rough, tCov);
   micro = mix(micro, 1.0, tCov);
 }`;
     W.pars = "float tPack = 0.0, tLump = 1.0;";
     W.under = /* glsl */ `
-  vec3 snowC = TSNOW * mix(vec3(1.0), vec3(0.84, 0.87, 0.93), tPack) * (clamp(tLump, 0.7, 1.2) * (1.0 + 0.025 * g.tone));
+  vec3 snowC = TSNOW * mix(vec3(1.0), vec3(0.84, 0.87, 0.93), tPack) * (clamp(tLump, 0.7, 1.2) * (1.0 + 0.025 * g.tone));${pick("", `
+  // Seen from above, the field sits a shade under white cloth.
+  snowC *= mix(vec3(1.0), vec3(0.88, 0.9, 0.94), smoothstep(4.5, 8.0, cameraPosition.z));`)}
   alb = mix(alb, snowC, tCov);`;
     W.zone = "alb = mix(alb, snowC, tCov * zone);";
     W.lines = SNOW_LINES;
