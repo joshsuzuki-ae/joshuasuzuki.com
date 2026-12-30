@@ -316,6 +316,8 @@ export function connectReplay(game) {
         teaching = true;
       }
     }
+    // The tape is over, or its camera gave up: the angles below take over.
+    if (teaching) leave();
     if (!s || s.phase !== "dead" || app.replay || !game.active(s) || !load(s)) {
       leave();
       const seen = before.s;
