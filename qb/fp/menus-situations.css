@@ -22,6 +22,7 @@
 @media (hover: hover) { .qm .qm-situations .qm-sit:not([aria-current="true"]):hover { background: linear-gradient(90deg, color-mix(in srgb, var(--spk-wash) 40%, #262a35), #262a35 55%); } }
 .qm .qm-situations .qm-sit-words b { font-size: max(18px, calc(var(--u) * 22)); }
 .qm .qm-situations .spk-sub { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: max(12px, calc(var(--u) * 14)); white-space: nowrap; }
+.qm .qm-situations .qm-sit[data-featured] .spk-bars { display: none; }
 .qm .qm-situations .spk-sub-need { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .qm .qm-situations .qm-sit[aria-current="true"] .spk-sub { color: #e6e8ec; }
 .qm .qm-situations .spk-done { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--ds-success); color: #07130d; }
@@ -109,8 +110,9 @@
   box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.45); }
 .qm .qm-situations .spk-turf::before, .qm .qm-situations .spk-turf::after { content: ""; position: absolute; left: 0; right: 0; top: 36%; height: 6px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 1%); }
 .qm .qm-situations .spk-turf::after { top: auto; bottom: 36%; }
-.qm .qm-situations .spk-nums { position: absolute; inset: auto 0 7% 0; height: 1em; font: 700 max(12px, calc(var(--u) * 16)) / 1 var(--disp); color: rgba(255, 255, 255, 0.55); letter-spacing: 0.08em; }
-.qm .qm-situations .spk-nums span { position: absolute; left: var(--x); transform: translateX(-50%); }
+.qm .qm-situations .spk-nums { position: absolute; inset: auto 0 7% 0; height: 1em; font: 700 max(12px, calc(var(--u) * 16)) / 1 var(--disp); color: #d3e0d6; letter-spacing: 0.06em; z-index: 1; }
+.qm .qm-situations .spk-nums span { position: absolute; left: var(--x); transform: translateX(-50%); padding: 1px 3px 0 4px; border-radius: 3px; background: #1f4e2f; }
+.qm .qm-situations .spk-field[data-kind="kick"] .spk-nums span:nth-child(n + 6) { background: #1a4460; }
 .qm .qm-situations .spk-range { position: absolute; inset: 0 0 0 var(--from); border-left: 2px dashed var(--ds-info); background: repeating-linear-gradient(135deg, rgba(108, 182, 255, 0.16) 0 8px, transparent 8px 16px), rgba(20, 60, 110, 0.55); }
 .qm .qm-situations .spk-range span { position: absolute; top: 8%; right: 10px; display: flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 3px; background: rgba(8, 14, 24, 0.85); color: #a9d2ff; font: 700 max(12px, calc(var(--u) * 14)) / 1 var(--disp); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
 .qm .qm-situations .spk-los, .qm .qm-situations .spk-first { position: absolute; top: 0; bottom: 0; left: var(--los); width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.5); }
@@ -140,6 +142,7 @@
   .qm .qm-situations { --spk-pad: 16px; --spk-gap: 12px; }
   .qm .qm-situations .qm-body { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 14px; }
   .qm .qm-situations .qm-sit { gap: 8px; padding: 8px 10px 8px 14px; }
+  .qm .qm-situations .qm-sit[data-featured] .spk-bars { display: inline-flex; }
   .qm .qm-situations .spk-hot span, .qm .qm-situations .spk-tally span, .qm .qm-situations .spk-city { display: none; }
   .qm .qm-situations .spk-title, .qm .qm-situations .spk-title[data-long] { font-size: 32px; }
   .qm .qm-situations .spk-mid { min-width: 96px; padding: 6px 10px; }
@@ -147,6 +150,7 @@
   .qm .qm-situations .spk-pts { font-size: 40px; }
   .qm .qm-situations .spk-facts { gap: 12px; flex-wrap: wrap; }
   .qm .qm-situations .spk-act .qm-btn { min-width: 140px; }
+  .qm .qm-situations .spk-in > .spk-field { max-height: 420px; }
 }
 @media (max-height: 800px) and (min-height: 521px) and (min-width: 701px) {
   .qm .qm-situations { --spk-gap: 12px; }
@@ -160,7 +164,7 @@
   .qm .qm-situations .spk-who { gap: 3px; }
   .qm .qm-situations .spk-code { font-size: max(22px, calc(var(--u) * 30)); }
   .qm .qm-situations .spk-pts { font-size: max(42px, calc(var(--u) * 64)); }
-.qm .qm-situations .spk-stakes { min-height: 48px; }
+  .qm .qm-situations .spk-stakes { min-height: 48px; }
   .qm .qm-situations .spk-need { gap: 3px; padding-top: 6px; padding-bottom: 6px; }
   .qm .qm-situations .spk-pitch { min-height: 96px; }
   .qm .qm-situations .spk-brief { line-height: 1.4; }
@@ -183,14 +187,12 @@
   .qm .qm-situations .qm-tab[aria-selected="true"]::after { left: 8px; right: 8px; }
   .qm .qm-situations .qm-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 0.8fr) minmax(0, 1.6fr); gap: 8px; }
   .qm .qm-situations .qm-sit-list { grid-template-rows: minmax(0, 1fr); gap: 0; }
-  .qm .qm-situations .spk-sort { flex: 1; padding: 2px; }
-  .qm .qm-situations .spk-sort-opt { flex: 1; min-height: 38px; padding: 0 6px; font-size: 15px; }
-  .qm .qm-situations .spk-tally span { display: none; }
   .qm .qm-situations .qm-sit { min-height: 52px; padding: 5px 10px 5px 14px; gap: 10px; }
   .qm .qm-situations .qm-sit-words b { font-size: 18px; }
   .qm .qm-situations .qm-sit-team { height: 18px; }
   .qm .qm-situations .spk-sub { gap: 6px; }
-  .qm .qm-situations .qm-sit[data-featured] .spk-sub-need { white-space: normal; line-height: 1.15; }
+  .qm .qm-situations .qm-sit[data-featured]:not([data-playing]) .spk-sub-need { display: none; }
+  .qm .qm-situations .qm-sit[data-featured] .spk-bars { display: inline-flex; }
   .qm .qm-situations .qm-sit-scroll[data-above] { --fa: 14px; }
   .qm .qm-situations .qm-sit-scroll[data-below] { --fb: 18px; }
   .qm .qm-situations .spk-in > .spk-hero { gap: 4px; padding-top: 12px; padding-bottom: 0; }
@@ -218,13 +220,12 @@
   .qm .qm-situations .spk-mid b { font-size: 26px; }
   .qm .qm-situations .spk-mid small { letter-spacing: 0.06em; }
   .qm .qm-situations .spk-mid span { letter-spacing: 0.02em; }
-.qm .qm-situations .spk-stakes { min-height: 44px; }
+  .qm .qm-situations .spk-stakes { grid-template-columns: auto minmax(0, 1fr); min-height: 44px; }
   .qm .qm-situations .spk-stand { padding: 0 10px 0 12px; }
   .qm .qm-situations .spk-stand b { font-size: 18px; }
   .qm .qm-situations .spk-need { gap: 2px; padding: 6px 10px; }
   .qm .qm-situations .spk-need b { font-size: 19px; }
   .qm .qm-situations .spk-fig { display: none; }
-.qm .qm-situations .spk-stakes { grid-template-columns: auto minmax(0, 1fr); }
   .qm .qm-situations .spk-in > .spk-field { flex: none; gap: 6px; }
   .qm .qm-situations .spk-field-head b { font-size: 17px; }
   .qm .qm-situations .spk-pitch { --zone: 24px; min-height: 84px; }
@@ -252,8 +253,9 @@
   .qm .qm-situations .qm-tab small { display: none; }
   .qm .qm-situations .spk-pts { font-size: 30px; }
   .qm .qm-situations .spk-code { font-size: 19px; }
-  .qm .qm-situations .spk-hot span, .qm .qm-situations .spk-cycle .qm-icon { display: none; }
+  .qm .qm-situations .spk-cycle .qm-icon { display: none; }
   .qm .qm-situations .qm-head-title h1 { font-size: 24px; }
+  .qm .qm-situations .spk-sub-need { white-space: normal; line-height: 1.15; }
 }
 
 /* ------------------------------------------------------------ phones on their side */
@@ -268,13 +270,14 @@
   .qm .qm-situations .qm-body { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); grid-template-rows: minmax(0, 1fr); gap: 12px; }
   .qm .qm-situations .qm-sit-list { grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
   .qm .qm-situations .spk-sort { flex: 1; padding: 2px; }
-  .qm .qm-situations .spk-sort-opt { flex: 1; min-height: 36px; padding: 0 6px; font-size: 14px; }
+  .qm .qm-situations .spk-sort-opt { flex: 1; min-height: 38px; padding: 0 6px; font-size: 14px; }
   .qm .qm-situations .spk-tally span, .qm .qm-situations .spk-hot span { display: none; }
   .qm .qm-situations .qm-sit { min-height: 50px; padding: 4px 10px 4px 14px; gap: 8px; }
   .qm .qm-situations .qm-sit-words { gap: 3px; }
   .qm .qm-situations .qm-sit-words b { font-size: 17px; letter-spacing: 0.02em; }
   .qm .qm-situations .spk-sub { gap: 6px; }
-  .qm .qm-situations .spk-sub-need { white-space: normal; line-height: 1.15; }
+  .qm .qm-situations .spk-sub-need, .qm .qm-situations .qm-sit[data-featured]:not([data-playing]) .spk-sub-need { display: block; white-space: normal; line-height: 1.15; }
+  .qm .qm-situations .qm-sit[data-featured] .spk-bars { display: none; }
   .qm .qm-situations .qm-sit-team { height: 18px; grid-template-columns: 36px 22px; }
   .qm .qm-situations .qm-sit-clock { width: 42px; }
   .qm .qm-situations .spk-in > .spk-hero { gap: 3px; padding-top: 10px; padding-bottom: 0; }
@@ -290,7 +293,7 @@
   .qm .qm-situations .spk-pts { font-size: 36px; }
   .qm .qm-situations .spk-mid { min-width: 100px; gap: 2px; padding: 4px 12px; }
   .qm .qm-situations .spk-mid b { font-size: 24px; }
-.qm .qm-situations .spk-stakes { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 36px; }
+  .qm .qm-situations .spk-stakes { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 36px; }
   .qm .qm-situations .spk-stand { padding: 0 12px 0 14px; }
   .qm .qm-situations .spk-stand b, .qm .qm-situations .spk-need b { font-size: 18px; }
   .qm .qm-situations .spk-need { padding: 5px 12px; }

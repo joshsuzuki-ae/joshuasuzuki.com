@@ -86,6 +86,7 @@ test("the shared record is read with care", async () => {
   assert.deepEqual(S.recordWords(got.get(ids[1])), { done: false, head: "Not cleared yet", more: "1 try" });
   assert.equal(got.get(ids[2]).tries, 2);
   assert.equal(S.recordWords(got.get(ids[3])), null);
+  assert.deepEqual(S.recordWords(S.readCleared(JSON.stringify({ [ids[0]]: { tries: "2", cleared: true, best: "64.0" } }), ids).get(ids[0])), { done: true, head: "Cleared", more: "2 tries · Best 64.0" });
   assert.ok(!/setItem/.test(fs.readFileSync(path.join(ROOT, "qb/fp/js/menus/situations.js"), "utf8")), "the picker only reads");
 });
 

@@ -11,9 +11,12 @@ import { dailyNumber } from "../../../js/sim/game.js";
 
 export const CLEARED_KEY = "qb-fp:menus-cleared:v1";
 
-const count = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const count = (v) => {
+  const n = typeof v === "string" && /^\d{1,6}$/.test(v) ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.min(99999, Math.floor(n)) : 0;
+};
 function bestText(v) {
-  if (typeof v === "number") return Number.isFinite(v) ? v.toFixed(1) : "";
+  if (typeof v === "number") return Number.isFinite(v) && Math.abs(v) < 1000 ? v.toFixed(1) : "";
   return typeof v === "string" && /^[\w.+-]{1,6}$/.test(v.trim()) ? v.trim() : "";
 }
 
@@ -31,7 +34,7 @@ export function readCleared(raw, ids) {
   for (const id of ids) {
     const r = Object.prototype.hasOwnProperty.call(all, id) ? all[id] : null;
     if (!r || typeof r !== "object" || Array.isArray(r)) continue;
-    const cleared = count(r.cleared);
+    const cleared = r.cleared === true ? 1 : count(r.cleared);
     const tries = Math.max(count(r.tries), cleared);
     if (!tries) continue;
     out.set(id, { tries, cleared, best: bestText(r.best), last: typeof r.last === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.last) ? r.last : "" });
@@ -59,7 +62,7 @@ export function featuredId(all, { featured = null, at = null, known = null, date
   if (!at || (featured && featured !== at)) return featured || null;
   if (known) return known;
   const n = dateKey ? dailyNumber(dateKey) : NaN;
-  const s = Number.isFinite(n) ? all[(n * 7) % all.length] : null;
+  const s = Number.isFinite(n) && n >= 0 ? all[(n * 7) % all.length] : null;
   return s ? s.id : null;
 }
 
@@ -234,6 +237,7 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
         sound: null,
         "data-id": s.id,
         "data-featured": hot ? "" : null,
+        "data-playing": s.id === playing ? "" : null,
         "data-cleared": done ? "" : null,
         vars: { "--spk-wash": s.us.wash, "--spk-glow": s.us.glow },
         "aria-label": `${s.name}. ${s.us.city} ${s.us.points}, ${s.them.city} ${s.them.points}, ${s.clock} left. ${s.need}. ${s.level}. ${said}`.trim(),
@@ -250,7 +254,7 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
           { class: "spk-sub" },
           done ? h("span", { class: "spk-done" }, icon("check")) : null,
           hot ? h("span", { class: "spk-hot" }, star(), h("span", { text: "Featured" })) : null,
-          hot ? null : bars(s.difficulty),
+          bars(s.difficulty),
           h("span", { class: "spk-sub-need", text: s.id === playing ? "In progress" : s.group === "run-out" ? `${s.level} · ${s.ball}` : s.need })
         )
       ),
@@ -281,6 +285,7 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
   function markRows() {
     for (const r of rows.children) r.setAttribute("aria-current", String(r.dataset.id === at.id));
   }
+  const inSight = (r) => r.offsetTop >= listBox.scrollTop && r.offsetTop + r.offsetHeight <= listBox.scrollTop + listBox.clientHeight;
   // The chosen row near the middle of the list, with a whole row at the top.
   function center() {
     const r = current();
@@ -288,18 +293,21 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
     const room = listBox.clientHeight;
     const edge = rows.firstChild.offsetTop;
     let top = 0;
-    if (r.offsetTop + r.offsetHeight > room - 24) {
+    const end = r.offsetTop + r.offsetHeight;
+    const clear = Math.min(28, Math.max(0, (room - r.offsetHeight) / 2));
+    if (end > room - clear && listBox.scrollHeight > room) {
       const want = r.offsetTop - (room - r.offsetHeight) / 2;
       let best = Infinity;
       for (const x of rows.children) {
         const t = x.offsetTop - edge;
-        if (Math.abs(t - want) < best && r.offsetTop + r.offsetHeight <= t + room) {
+        if (Math.abs(t - want) < best && end <= t + room - clear) {
           best = Math.abs(t - want);
           top = t;
         }
       }
     }
     listBox.scrollTop = top;
+    if (!inSight(r)) reveal(r);
     listBox.sync();
   }
 
@@ -332,13 +340,14 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
     markRows();
     const r = current();
     if (focus) focusOn(r, { scroll: false });
-    if (r.isConnected) reveal(r, Math.min(40, Math.max(8, (listBox.clientHeight - r.offsetHeight) / 2)));
+    // (Focus coming back to the chosen row leaves it where it was put.)
+    if (r.isConnected && (fresh || focus || !inSight(r))) reveal(r, Math.min(40, Math.max(8, (listBox.clientHeight - r.offsetHeight) / 2)));
     if (!fresh) return;
     wear(detail, s.us);
     wear(detail, s.them, "--o");
     const k = stakesOf(s);
     const rec = recordWords(kept.get(s.id));
-    const day = dateText(s.sit.date, { year: !/\d{4}/.test(s.event) });
+    const day = dateText(s.sit.date, { year: !String(s.event).includes(String(s.sit.date).slice(0, 4)) });
     inner.replaceChildren(
       h(
         "div",
@@ -350,7 +359,7 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
           day ? h("span", { class: "spk-date", text: day }) : null,
           h("span", { class: "spk-tags" }, s.id === playing ? chip("In progress", "even") : null, s.id === pick ? h("span", { class: "qm-chip spk-chip", "data-tone": "hot" }, star(), "Featured") : null, rec && rec.done ? h("span", { class: "qm-chip spk-chip", "data-tone": "good" }, icon("check"), "Cleared") : null)
         ),
-        h("h2", { class: "spk-title", "data-long": s.name.length > 21 ? "" : null, text: s.name })
+        h("h2", { class: "qm-title spk-title", "data-long": s.name.length > 21 ? "" : null, text: s.name })
       ),
       h("div", { class: "spk-bug" }, board(s), stakes(s, k)),
       field(s, k),
@@ -397,7 +406,7 @@ export function situationsScreen({ play, back, preview = null, kicker, playing =
     shown: (again) => {
       bar.set(at.group);
       if (again) {
-        reveal(current());
+        if (!inSight(current())) center();
         aim();
       } else center();
     },
