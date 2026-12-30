@@ -651,13 +651,16 @@ test("the picture tells how far loading has come", async (t) => {
     return job.p.then(() => { w.isReady = true; w.progress = null; });
   };
   const gate = next.nextGate("?gfx=new", { device: GOOD, storage: memory(), load: () => mod.p });
-  const p = next.createNextPicture({}, {}, { gate, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
+  const live = () => null;
+  let given = null;
+  const p = next.createNextPicture({}, {}, { gate, live, mount: () => fakeWorld("current"), quality: () => "auto", swap: () => ({}), onSwap() {} });
   assert.equal(p.progress, null);
   const done = p.prepare(theme);
   assert.equal(p.progress.stage, "code");
-  mod.ok({ createWorld: () => w });
+  mod.ok({ createWorld: (el, o) => ((given = o), w) });
   await nap(1);
   assert.deepEqual(p.progress, { stage: "assets", share: 0.2 });
+  assert.equal(given.live, live, "the build may ask for the snap to come");
   const snap = { offense: [], qb: {} };
   p.world.draw({ state: snap }, {});
   assert.deepEqual(w.seats, [snap], "a snap drawn meanwhile reaches the build");
@@ -727,6 +730,18 @@ test("a slicer breathes when its time is up and stops a cancelled build", async 
   await assert.rejects(rest(), /cancelled/);
 });
 
+test("programs still compiling are waited for without holding the page", async () => {
+  let polls = 0, asked = 0;
+  const slow = { program: {}, isReady: () => ++polls > 2, getUniforms: () => { assert.ok(polls > 2); asked++; } };
+  const r = { info: { programs: [slow, { program: null }] }, getContext: () => ({ isContextLost: () => false }) };
+  await slicer.settleShaders(r, slicer.createSlicer(20), progress.createStages());
+  assert.equal(asked, 1);
+  let now = 0;
+  await slicer.awaitShaders({ ...r, info: { programs: [{ program: {}, isReady: () => false }] } }, async () => { now += 50; }, 100, () => now);
+  assert.equal(now, 100);
+  await assert.rejects(slicer.awaitShaders({ ...r, info: { programs: [{ program: {}, isReady: () => false }] } }, slicer.createSlicer(20, () => false)), /cancelled/);
+});
+
 // ---------------------------------------------------------------- memory
 
 test("textures anywhere in loaded data outlive a build", () => {
@@ -770,7 +785,11 @@ test("marked textures go up in slices and then give up their pixels", async () =
   assert.ok(mem.isFreed(twin) && mem.isFreed(hidden) && mem.isFreed(hooked));
   assert.ok(!mem.isFreed(stay) && stay.image.data);
   assert.equal(mem.freeLate(r, [m]), 0);
-  const late = tex(true);
+  const late = tex(true), listed = tex(true);
+  const lights = new THREE.MeshStandardMaterial();
+  const untouched = new Proxy([{}], { get: (a, k) => (k === "0" ? assert.fail("three.js's light lists stay untouched") : Reflect.get(a, k)) });
+  r.properties.get(lights).uniforms = { directionalLights: { value: untouched }, tList: { value: [listed] } };
+  assert.equal(mem.freeLate(r, [lights]), 1);
   assert.equal(mem.freeLate(r, [new THREE.MeshBasicMaterial({ map: late })]), 1);
   assert.ok(mem.isFreed(late) && r.up.includes(late));
   const arr = new THREE.DataArrayTexture(new Uint8Array(2 * 2 * 3 * 4), 2, 2, 3);
