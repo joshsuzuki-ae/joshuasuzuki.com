@@ -310,3 +310,16 @@ test("the link tells a replay's outcome from a result kept aside", () => {
   frame({ phase: "live", keptResult });
   assert.equal(L.state.outcome, null, "ignored outside a replay");
 });
+
+test("the link notices a touchdown marked after the whistle", () => {
+  const L = link.createLink({ theme: {}, stadium: {}, crowd: {}, sideline: {} }, { calm: true });
+  const play = { phase: "dead", los: 88, down: 1, togo: 10, qb: { x: 20, y: 84 }, byId: { o_X: { side: "O" } }, carrier: "o_X", result: { kind: "complete", yards: 11.9 } };
+  L.frame({ state: play }, null, { now: 1, cheer: 0 });
+  L.frame({ state: play }, null, { now: 1.05, cheer: 0 });
+  assert.equal(L.state.won.size, 0.4);
+  play.result.td = true;
+  L.frame({ state: play }, null, { now: 1.1, cheer: 0 });
+  assert.equal(L.state.won.size, 1);
+  assert.equal(L.state.outcome.kind, "td");
+  assert.ok(L.state.since > 0);
+});

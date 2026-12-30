@@ -20,6 +20,7 @@ export function outcomeOf(s) {
   if (!r) return { side: null, size: 0, kind: "" };
   const won = s.byId ? wonBy(s) : null, kind = r.td ? "td" : r.kind || "";
   if (won) return { side: won, size: 1, kind };
+  if (r.td && (r.kind === "complete" || r.kind === "run" || r.kind === "scramble") && !r.turnover) return { side: "O", size: 1, kind };
   const yards = r.yards || 0;
   if (kind === "sack") return { side: "D", size: 0.7, kind };
   if (kind === "delay") return { side: null, size: 0, kind };
@@ -52,7 +53,7 @@ export function outcomeOf(s) {
 export function createLink(b, { calm = false } = {}) {
   const L = { now: 0, dt: 0, cut: true, replay: false, phase: "presnap", ball: [CENTER_X, 40, 1], los: 35, down: 1, togo: 10, cheer: 0, won: null, since: 0, road: !!b.theme.road, calm, camera: null, height: 720,
     t: 0, paused: false, length: 0, outcome: null };
-  let seen = null, at = null, known = null, ahead = null;
+  let seen = null, at = null, known = null, ahead = null, knownTd = false, seenTd = false;
   const tell = (o) => ({ ...o, home: o.side ? (o.side === "O") !== L.road : null });
   const picked = tell({ side: "D", size: 1, kind: "int" });
   return {
@@ -78,16 +79,19 @@ export function createLink(b, { calm = false } = {}) {
       L.length = (tape && tape.duration) || 0;
       const kept = L.replay && !s.result && s.keptResult && typeof s.keptResult === "object" ? s.keptResult : null;
       const res = kept || ((L.replay || dead) && s.result ? s.result : null);
-      if (res !== known) {
-        known = res;
+      // The game may mark a touchdown on a result already read.
+      const td = !!(res && res.td);
+      if (res !== known || td !== knownTd) {
+        known = res; knownTd = td;
         // `s` may inherit its fields, so it is not spread.
         ahead = res && tell(outcomeOf(kept ? Object.assign(Object.create(s), { result: kept, carrier: s.keptCarrier ?? s.carrier }) : s));
       }
       L.outcome = ahead || (L.phase === "yac" && s.catchKind === "int" ? picked : null);
       const r = L.phase === "dead" ? s.result || null : null;
-      if (r !== seen) {
-        seen = r;
-        L.since = 0;
+      const scored = !!(r && r.td);
+      if (r !== seen || scored !== seenTd) {
+        if (r !== seen) L.since = 0;
+        seen = r; seenTd = scored;
         const o = r && outcomeOf(s);
         L.won = o ? { ...o, home: o.side ? (o.side === "O") !== L.road : null } : null;
       } else if (r) L.since = ctx && !L.replay && Number.isFinite(ctx.deadFor) ? ctx.deadFor : L.since + L.dt;
