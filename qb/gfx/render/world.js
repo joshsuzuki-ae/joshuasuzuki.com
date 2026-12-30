@@ -33,6 +33,7 @@ import { buildSlicer, warmBuild, firstFrame } from "../perf/stalls.js";
 import { gather, dressFor } from "../perf/start.js";
 import { createProgramKeeper, freeBuild } from "../perf/rebuild.js";
 import { enterWorld, freePlayers } from "../perf/life.js";
+import { drawnScale } from "../perf/frame.js";
 
 export { THREE, WEAR };
 
@@ -98,13 +99,16 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   const onContextLost = (e) => { e.preventDefault(); if (!gone && lost) lost(); };
   canvas.addEventListener("webglcontextlost", onContextLost);
 
-  let overlay = null, built = null;
+  let overlay = null, built = null, drawn = LEVELS[level];
   const size = () => {
-    const L = LEVELS[level];
-    const w = Math.max(1, Math.round(W * ratio * L.scale)), h = Math.max(1, Math.round(H * ratio * L.scale));
+    const L = LEVELS[level], k = drawnScale(L, W, H, ratio);
+    // The pipeline judges samples by the full size, so it is told the
+    // share really drawn.
+    drawn = k === L.scale ? L : { ...L, scale: k };
+    const w = Math.max(1, Math.round(W * ratio * k)), h = Math.max(1, Math.round(H * ratio * k));
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
-    pipe.resize(w, h, L);
+    pipe.resize(w, h, drawn);
     if (built) grade(built);
   };
   const grade = (b) => {
@@ -442,7 +446,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     stats() {
       const L = LEVELS[level];
       return {
-        calls: 0, triangles: 0, ...last, rung: level, scale: L.scale, shadow: L.shadow,
+        calls: 0, triangles: 0, ...last, rung: level, scale: drawn.scale, shadow: L.shadow,
         width: pipe.target ? pipe.target.width : 0, height: pipe.target ? pipe.target.height : 0,
         look: built ? built.look.id : null, crowd: built ? built.crowd.count : 0, playersMs: built ? built.frame.ms : 0,
         players: { as: "skinned", near: built ? built.players.near() : 0, motion: "captured", bytes: 0, ...holder.state },
