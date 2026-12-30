@@ -890,7 +890,7 @@ function clearSitBanner() {
   cancel(app.bannerTimer);
 }
 
-const scoreboard = createScoreboard({ app, stage, bar: topbarEl, bug: hudTl, clock: hudTr, banner: hudCenter, card: sitBoard, refit: syncBottomClearance, tick: () => isSituation() && updateSituationClockHud(hudTl, app.game, panel, sitLiveElapsed(app.state)) });
+const scoreboard = createScoreboard({ app, stage, bar: topbarEl, bug: hudTl, clock: hudTr, banner: hudCenter, card: sitBoard, refit: syncBottomClearance, tick: () => isSituation() && updateSituationClockHud(scoreboard.clockCell(), app.game, panel, sitLiveElapsed(app.state)) });
 
 function sitVideoboard(game, sub) {
   return scoreboard.said(game, sub);
@@ -2631,7 +2631,7 @@ function tickHud() {
   const kept = sitScoresKept();
   if (isSituation() && !kept) {
     const liveElapsed = sitLiveElapsed(s);
-    updateSituationClockHud(hudTl, app.game, panel, liveElapsed);
+    updateSituationClockHud(scoreboard.clockCell(), app.game, panel, liveElapsed);
   }
   if (!kept) scoreboard.tickClock();
   tickPressure(s);

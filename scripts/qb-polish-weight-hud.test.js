@@ -13,7 +13,9 @@ import { setText as presnapText } from "../qb/fp/js/hud/presnap-kit.js";
 import { createGlide, GLIDE } from "../qb/fp/js/hud/transport-glide.js";
 import { transport, createDeck } from "../qb/fp/js/hud/result-transport.js";
 import { createStillLoops } from "../qb/fp/js/hud/still-loops.js";
-import { showPlayClock } from "../qb/fp/js/scoreboard/hud.js";
+import { showPlayClock, splitClock } from "../qb/fp/js/scoreboard/hud.js";
+import { clockCell } from "../qb/fp/js/scoreboard/clock-cell.js";
+import { updateSituationClockHud } from "../qb/js/ui/situations-ui.js";
 import { createMomentStrip } from "../qb/fp/js/daily-moment/strip.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,6 +125,39 @@ test("the play clock keeps its text node", () => {
   showPlayClock(el, { playClock: 19 }, false);
   assert.equal(el.textContent, "19");
   assert.equal(count.replaced, 0);
+});
+
+test("a split game clock is written only when it changes", () => {
+  const bug = new El("div"), cell = new El("span"), q = new El("b"), fig = new Text(" 5:00");
+  let writes = 0, v = fig.data;
+  Object.defineProperty(fig, "nodeValue", { get: () => v, set: (x) => { writes++; v = x; fig.data = x; } });
+  q.className = "sb-q";
+  q.textContent = "Q4";
+  bug.querySelector = (sel) => (sel === "[data-sit-clock]" ? cell : null);
+  cell.querySelector = (sel) => (sel === ".sb-q" && cell.kids.includes(q) ? q : null);
+  Object.defineProperty(cell, "lastChild", { get: () => cell.kids[cell.kids.length - 1] || null });
+  const game = { sitGame: { series: { quarter: 4, clock: 300, running: false } } };
+  const write = (e) => { updateSituationClockHud(clockCell(bug), game, null, e); splitClock(cell); };
+
+  cell.append(fig);
+  assert.equal(clockCell(bug), bug, "an unsplit clock is written directly");
+  cell.kids = [];
+  cell.append(q, fig);
+  for (let i = 0; i < 10; i++) write(null);
+  assert.equal(writes, 0);
+  write(3);
+  write(3.2);
+  assert.equal(writes, 1);
+  assert.equal(cell.textContent, "Q4 4:57");
+  assert.ok(cell.classList.contains("running"));
+  game.sitGame.series.quarter = 5;
+  write(null);
+  assert.equal(cell.textContent, "Q5 5:00");
+  assert.ok(!cell.classList.contains("running"));
+  fig.nodeValue = "Q5 4:00";
+  write(null);
+  assert.equal(fig.nodeValue, " 5:00");
+  assert.match(read("qb/fp/js/main.js"), /updateSituationClockHud\(scoreboard\.clockCell\(\), app\.game, panel, liveElapsed\)/);
 });
 
 // ------------------------------------------------------------ the bar
