@@ -1,62 +1,16 @@
-// The stadium scoreboard: what it says and paints (qb/js/gameday/scoreboard.js),
-// its own texture and material in the new renderer (qb/gfx/scoreboard/),
-// and how a frame's board reaches either renderer.
+// The stadium board's content and painting.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { downWords, spotWords, boardTeam, liveBoard, boardKey, boardContent, boardColors, paintScreen, paintRibbon } from "../qb/js/gameday/scoreboard.js";
-import { BOARD_LAYOUT, DEPTH_PULL, createScoreboard, scoreboardMaterial, splitCards } from "../qb/gfx/scoreboard/board.js";
+import { downWords, spotWords, boardTeam, boardKey, boardContent, boardColors, paintScreen, paintRibbon } from "../qb/js/gameday/scoreboard.js";
 import { createFollower, boardFrame } from "../qb/gfx/render/follow.js";
-import { dress } from "../qb/gfx/weather/surfaces.js";
-import { weatherFor, TIMES, KINDS } from "../qb/gfx/weather/looks.js";
-import { TEAMS, resolveTheme } from "../qb/js/render/teams.js";
+import { TEAMS } from "../qb/js/render/teams.js";
+import { recorder, canvases, theme, live, spot } from "./qb-scoreboard/canvas.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
-
-// A 2D context that keeps the text drawn on it, in canvas pixels.
-function recorder() {
-  const said = [];
-  let m = [1, 0, 0], depth = 0;
-  const stack = [];
-  const size = () => parseFloat(/(\d+(?:\.\d+)?)px/.exec(g.font)[1]);
-  const own = {
-    font: "10px x", textAlign: "left",
-    save() { stack.push(m); depth++; },
-    restore() { m = stack.pop(); depth--; },
-    translate(x, y) { m = [m[0], m[1] + x * m[0], m[2] + y * m[0]]; },
-    scale(k) { m = [m[0] * k, m[1], m[2]]; },
-    measureText: (s) => ({ width: String(s).length * size() * 0.42 }),
-    fillText(s, x, y) {
-      for (const v of [x, y, size()]) assert.ok(Number.isFinite(v), `"${s}" has a place`);
-      said.push({ s: String(s), x: m[1] + x * m[0], y: m[2] + y * m[0], px: size() * m[0], w: String(s).length * size() * 0.42 * m[0] });
-    },
-    fillRect(...a) { assert.ok(a.every(Number.isFinite), `rect ${a}`); },
-    createLinearGradient: () => ({ addColorStop() {} }),
-    createRadialGradient: () => ({ addColorStop() {} }),
-    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-  };
-  const g = new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
-  return { g, said, text: () => said.map((t) => t.s).join(""), depth: () => depth };
-}
-const canvases = [];
-globalThis.document = {
-  createElement() {
-    const r = recorder(), c = { width: 0, height: 0, style: {}, r, getContext: () => r.g };
-    canvases.push(c);
-    return c;
-  },
-};
-
-const theme = resolveTheme({ team: "TB", opponent: "BAL", road: true, kickoff: "day" });
-const live = (more = {}) => liveBoard({
-  teams: [boardTeam(TEAMS.TB, { points: 21, timeouts: 3, ball: true }), boardTeam(TEAMS.BAL, { points: 30, timeouts: 2 })],
-  quarter: "Q4", clock: "9:55", down: "2ND & 1", spot: "OWN 44", los: 44, togo: 1, ...more,
-});
-const spot = (board, more = {}) => ({ los: 44, togo: 1, down: 2, ballX: 26, board, ...more });
 
 test("a live board keeps the older lines and changes its key with anything shown", () => {
   const b = live();
@@ -128,79 +82,6 @@ test("a screen partly hidden at its foot keeps its words above that", () => {
 test("the board's clock holds still as it ticks", () => {
   const at = (clock) => { const r = recorder(); paintScreen(r.g, boardContent(spot(live({ clock }))), 0, 0, 1024, 512); return r.said.find((t) => t.s === ":").x; };
   assert.equal(at("1:11"), at("4:48"));
-});
-
-test("the new renderer's board is small and repaints only on change", () => {
-  const { width, height, regions } = BOARD_LAYOUT;
-  assert.ok(width * height * 4 <= 4 * 1024 * 1024, "at most 4 MB an upload");
-  const [, , w, h] = regions.screen.box;
-  assert.equal(w / h, 2);
-  const b = createScoreboard({ theme, snap: spot(null) });
-  assert.equal(b.content.kind, "plain");
-  for (const [name, [u0, v0, u1, v1]] of Object.entries(b.uv)) {
-    assert.ok(u0 >= 0 && v0 >= 0 && u1 <= 1 && v1 <= 1 && u1 > u0 && v1 > v0, name);
-  }
-  assert.deepEqual(b.uv.screen, [0, 1 - 512 / 768, 1, 1]);
-  const v = b.texture.version;
-  assert.equal(b.setSnap(spot(null, { ballX: 30 })), false);
-  assert.equal(b.texture.version, v);
-  assert.equal(b.setSnap(spot(live())), true);
-  assert.equal(b.texture.version, v + 1);
-  assert.equal(b.setSnap(spot(live())), false);
-  assert.ok(b.canvas.r.text().includes("9:55"));
-  b.dispose();
-  assert.equal(b.setSnap(spot(live({ clock: "9:00" }))), false);
-  const own = createScoreboard({ theme, snap: spot(live()), layout: { width: 512, height: 256, regions: { big: { box: [0, 0, 512, 256], kind: "screen" } } } });
-  assert.deepEqual(own.uv.big, [0, 0, 1, 1]);
-});
-
-test("the board's material has its own program and takes every weather look", () => {
-  let o;
-  const light = { shade: (m, opts) => ((o = opts), m) };
-  const m = scoreboardMaterial(light, null);
-  assert.equal(o.tag, "led");
-  assert.equal(o.vision, false);
-  assert.ok(o.vMain.includes(DEPTH_PULL));
-  assert.notEqual(m.customProgramCacheKey(), new m.constructor().customProgramCacheKey());
-  assert.notEqual(m.customProgramCacheKey(), scoreboardMaterial(light, null, { pull: false }).customProgramCacheKey());
-  assert.equal(o.vMain, "");
-  scoreboardMaterial(light, null);
-  let lit = 0;
-  for (const t of TIMES) for (const k of KINDS) {
-    const L = weatherFor(`${t}-${k}`);
-    if (!L || !L.relit) continue;
-    lit++;
-    assert.ok(dress(o, L).surface.includes("gLed"), `${t}-${k}`);
-  }
-  assert.ok(lit > 0);
-});
-
-test("the depth pull covers many depth steps at First Person's near plane", () => {
-  const [, base, per, most] = /min\(([\d.]+) \+ ([\d.]+) \* sbFar, ([\d.]+)\)/.exec(DEPTH_PULL).map(Number);
-  for (const d of [20, 80, 150, 200]) {
-    const step = (d * d) / (0.06 * 2 ** 24), pull = Math.min(base + per * d, most);
-    assert.ok(pull > 8 * step, `${d} yd`);
-    assert.ok(pull <= 0.5);
-  }
-});
-
-test("cards move to the board's texture with their shape and facing", () => {
-  const C = { pos: [], uv: [], ex: [], idx: [] };
-  const quad = (x, [u0, v0, u1, v1]) => {
-    const i = C.pos.length / 3;
-    C.pos.push(x, 0, 0, x + 1, 0, 0, x + 1, 0, 1, x, 0, 1);
-    C.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    for (let k = 0; k < 4; k++) C.ex.push(x, 0, 0, 0);
-    C.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
-  };
-  quad(0, [0, 0, 0.1, 0.1]); quad(1, [0.5, 0.5, 0.75, 0.75]); quad(2, [0.2, 0, 0.3, 0.1]);
-  const { rest, taken } = splitCards(C, [{ from: [0.5, 0.5, 0.75, 0.75], to: [0, 0.5, 1, 1] }]);
-  assert.deepEqual(taken.uv, [0, 0.5, 1, 0.5, 1, 1, 0, 1]);
-  assert.deepEqual(taken.pos, C.pos.slice(12, 24));
-  assert.deepEqual(taken.idx, [0, 1, 2, 0, 2, 3]);
-  assert.deepEqual(rest.idx, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
-  assert.deepEqual(rest.uv, [...C.uv.slice(0, 8), ...C.uv.slice(16)]);
-  assert.equal(rest.ex[16], 2);
 });
 
 test("a frame's board reaches the world in place of the state's", () => {

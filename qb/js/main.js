@@ -1817,6 +1817,7 @@ function showSettings(closed = null) {
     ],
     { name: "settings", closed }
   );
+  followGraphics(overlay, tv.choice, syncMore);
 }
 
 // The menu's main button: where he stands, and what pressing it does.

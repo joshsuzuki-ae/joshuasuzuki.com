@@ -23,7 +23,10 @@ const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
 // turn:  signed angle of the whole break, positive to the left
 // ahead: yards to the corner, negative once past it
 // run:   yards from the corner to where the route stops, or Infinity
-export const createBreakHint = () => ({ out: 0, turn: 0, ahead: 0, run: Infinity });
+// stem:  yards of straight running into the corner
+// sure:  false while the coverage may still have him stop at the corner
+// plain: false when the coverage may change what he does at the corner
+export const createBreakHint = () => ({ out: 0, turn: 0, ahead: 0, run: Infinity, stem: 0, sure: true, plain: true });
 
 // Angle turned at corner i, 0 at the end of the route or on a degenerate leg.
 function corner(pts, home, i) {
@@ -38,8 +41,9 @@ const joins = (pts, home, i) => {
 
 // `o` is filled and returned, or null comes back when there is no break to
 // act on. On a replay the same players are moved along their old path after
-// the route has been run, so `replay` finds the corner by position.
-export function routeBreak(o, p, s, replay = false) {
+// the route has been run, so `replay` finds the corner by position. `into`
+// is how many yards before a corner it is told.
+export function routeBreak(o, p, s, replay = false, into = INTO) {
   const r = p.route, pts = r && r.pts;
   if (!pts || pts.length < 2 || r.block || r.stalk || p.side === "D" || p.pos === "QB" || p.pos === "OL") return null;
   if (p.screenBlock || (s.phase !== "live" && s.phase !== "air")) return null;
@@ -59,8 +63,8 @@ export function routeBreak(o, p, s, replay = false) {
     if (!replay && (from > r.idx || j < r.idx - 2)) continue;
     const a = from ? pts[from - 1] : home, w = pts[from], e = pts[j], b = pts[j + 1];
     if (!a || gap(a, w) < 0.8 || gap(e, b) < 0.3) continue;
-    const into = dirOf(a, w), out = dirOf(e, b);
-    let turn = wrap(out - into);
+    const way = dirOf(a, w), out = dirOf(e, b);
+    let turn = wrap(out - way);
     // Near a half turn, the first corner says which way round he goes.
     const lead = corner(pts, home, from);
     if (Math.abs(turn) > 2.6 && lead * turn < 0) turn += Math.sign(lead) * 2 * Math.PI;
@@ -70,11 +74,11 @@ export function routeBreak(o, p, s, replay = false) {
     for (let k = from + 1; k < pts.length && walk < 12; k++) { walk += gap(pts[k - 1], pts[k]); if (pts[k].stop) { run = walk; break; } }
     // Coming back a step to settle is a stop, not a cut.
     if (run < 2) continue;
-    const gone = wrap(now - into) * sign;
+    const gone = wrap(now - way) * sign;
     if (gone < -0.5 || gone > size + 0.5) continue; // off his route
     const past = replay ? gone > size * 0.5 : from < r.idx;
     const d = !past ? gap(p, w) : replay ? Math.min(gap(p, w), gap(p, e)) : j < r.idx ? gap(p, e) : 0;
-    if (d > (past ? OUT : INTO)) continue;
+    if (d > (past ? OUT : into)) continue;
     if (past && (gone > size - 0.35)) continue; // already through it
     // Withheld until the body is already a visible way round.
     if ((covert || w.window || b.window || (!replay && p.contact)) && (!past || gone < 0.25)) continue;
@@ -82,6 +86,11 @@ export function routeBreak(o, p, s, replay = false) {
     if (rank >= best) continue;
     best = rank;
     o.out = out; o.turn = turn; o.ahead = past ? -d : d; o.run = run;
+    let stem = gap(a, w);
+    for (let k = from - 1; k >= 0 && Math.abs(corner(pts, home, k)) < 0.3; k--) { const q = k ? pts[k - 1] : home; if (!q) break; stem += gap(q, pts[k]); }
+    o.stem = stem;
+    o.sure = !(w.settleVsZone || e.settleVsZone) || (past && gone >= 0.25);
+    o.plain = !(covert || r.check || w.window || b.window || w.settleVsZone || e.settleVsZone || (!replay && p.contact));
   }
   return best < Infinity ? o : null;
 }
