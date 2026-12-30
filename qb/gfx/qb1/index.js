@@ -10,7 +10,7 @@ export { loadProgress } from "../render/progress.js";
 
 let kept = null;
 
-export function createNext({ stage, hud, page, strict, forced, onLost, onSpent, screen }) {
+export function createNext({ stage, hud, page, strict, forced, onLost, onSpent, screen, past }) {
   let back = null;
   const host = createHost(stage, { hud, onLost }, (canvas) => {
     const q = new URLSearchParams(location.search);
@@ -23,7 +23,7 @@ export function createNext({ stage, hud, page, strict, forced, onLost, onSpent, 
       // A forced renderer is there to be looked at.
       if (pinned < 0 && forced) pinned = 0;
       // The level found earlier in this visit carries over to a later world.
-      if (!kept || kept.spent) kept = createNextPacer({ lowest, enabled: pinned < 0, start: Math.max(0, pinned) });
+      if (!kept || kept.spent) kept = createNextPacer({ lowest, enabled: pinned < 0, start: Math.max(0, pinned), past });
       const pace = kept;
       world.setQuality(pace.level);
       const r = stage.getBoundingClientRect();

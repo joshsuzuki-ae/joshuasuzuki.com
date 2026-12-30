@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
-import { GFX_LOOKS } from "../qb/js/gameday/policy.js";
+import { GFX_LOOKS, GFX_DEFAULT } from "../qb/js/gameday/policy.js";
 import { bundleGames, PAGES, IMMUTABLE, NO_STORE, DEFAULT_PREFIX } from "./game-bundle/bundle.js";
 import { publish, planRetention, RETAIN_DAYS } from "./game-bundle/publish.js";
 
@@ -323,7 +323,7 @@ test("the bundled pages load in a browser", async (t) => {
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
         return r.result.value;
       };
-      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + "/" }, sessionId);
+      await browser.send("Page.navigate", { url: base + path.posix.dirname(e.page) + (GFX_DEFAULT ? "/?gfx=old" : "/") }, sessionId);
       const until = Date.now() + 90000;
       while (!(await evaluate(READY[e.page]).catch(() => false))) {
         assert.deepEqual(errors, [], e.page);
@@ -423,7 +423,7 @@ test("in a browser the new renderer loads only when chosen, and fails back to to
     };
     const fetched = () => seen.filter((s) => own.has(s.file)).map((s) => s.file);
 
-    let p = await open("");
+    let p = await open(GFX_DEFAULT ? "gfx=old" : "");
     assert.equal((await p.evaluate(choice)).renderer, "default");
     assert.deepEqual(fetched(), [], "nothing of the new renderer without the flag");
     await p.done();

@@ -15,7 +15,7 @@ const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) =
 const [policy, gateMod, follow, looks, next, picture, perf, view, teams, clearance, layout] = await Promise.all(
   ["js/gameday/policy.js", "js/gameday/gfx-gate.js", "gfx/render/follow.js", "gfx/render/looks/index.js", "fp/js/picture-next.js", "fp/js/picture.js", "fp/js/perf.js", "fp/js/view.js", "js/render/teams.js", "gfx/camera/clearance.js", "gfx/sideline/layout.js"].map(load),
 );
-const { chooseRenderer, GFX_LOOKS, gfxLook, RETRY_MS } = policy;
+const { chooseRenderer, GFX_LOOKS, GFX_DEFAULT, gfxLook, RETRY_MS } = policy;
 const { createGate, createSwitchingWorld, gfxFlag, gfxFellAt, GFX_CREDITS } = gateMod;
 
 const theme = teams.resolveTheme({ team: "PIT", opponent: "TEN", kickoff: "dusk", weather: "clear" });
@@ -37,7 +37,8 @@ const REFUSED = [
 ];
 
 test("only ?gfx=new and ?gfx=force can bring the new renderer", () => {
-  for (const flag of [null, undefined, "", "1", "on", "NEW", "true"]) assert.equal(chooseRenderer({ flag, theme, ...GOOD }).reason, "no-flag");
+  for (const flag of [null, undefined]) assert.equal(chooseRenderer({ flag, theme, ...GOOD }).reason, GFX_DEFAULT ? "default" : "no-flag");
+  for (const flag of ["", "1", "on", "NEW", "true"]) assert.equal(chooseRenderer({ flag, theme, ...GOOD }).reason, "no-flag");
   assert.equal(chooseRenderer({ flag: "old", theme, ...GOOD }).renderer, "current");
   assert.deepEqual(chooseRenderer({ flag: "new", theme, ...GOOD }), { renderer: "new", look: gfxLook(theme), reason: "flag" });
   assert.equal(chooseRenderer({ flag: "new", theme, ...GOOD, memory: undefined }).renderer, "new", "browsers that do not tell their memory");
@@ -96,7 +97,7 @@ test("qb/gfx holds no demo pages or tools", () => {
 });
 
 test("without the flag First Person makes no gate and shows today's credits", () => {
-  for (const q of ["", "?debug", "?gfx=old", "?gfx=1"]) {
+  for (const q of [...(GFX_DEFAULT ? [] : ["", "?debug"]), "?gfx=old", "?gfx=1"]) {
     const g = next.nextGate(q, { probe: () => assert.fail("probed") });
     assert.equal(g, null);
     assert.equal(next.creditsWith(g, picture.CREDITS), picture.CREDITS);
@@ -137,7 +138,7 @@ test("the new renderer is not loaded when a rule keeps today's", async () => {
     assert.equal(r.world.renderer, "current");
     if (reason === "no-look" || reason === "quality-low") assert.equal(r.probes, 0, `${reason} needs no probe`);
   }
-  for (const flag of [null, "old"]) {
+  for (const flag of GFX_DEFAULT ? ["old"] : [null, "old"]) {
     const r = rig({ flag });
     assert.equal((await r.world.change(theme)).renderer, "current");
     assert.deepEqual([r.loads, r.probes], [0, 0]);
@@ -499,7 +500,7 @@ test("First Person's levels for the new renderer change between snaps", async ()
   assert.equal(snapAt(off, 100), false);
 });
 
-test("below 28 fps the new renderer is given up on after two snaps", async () => {
+test("below 28 fps the new renderer is given up on after three snaps", async () => {
   const pace = await load("js/gameday/gfx-pace.js");
   assert.equal(pace.createNextPacer, next.createNextPacer, "First Person uses the shared chooser");
   const verdict = (msAt, o = {}) => {
@@ -510,10 +511,10 @@ test("below 28 fps the new renderer is given up on after two snaps", async () =>
     assert.equal(p.spent, at > 0);
     return at;
   };
-  for (const ms of [37, 45, 80, 300]) assert.equal(verdict(() => ms), 2, `${ms} ms`);
-  for (const by of [[60, 45, 38], [50, 45, 40]]) assert.equal(verdict((l) => by[l]), 2);
-  assert.equal(verdict(() => 50, { start: 2 }), 2, "never on one snap");
-  assert.equal(verdict(() => 50, { lowest: 3, climb: false }), 2);
+  for (const ms of [37, 45, 80, 300]) assert.equal(verdict(() => ms), 3, `${ms} ms`);
+  for (const by of [[60, 45, 38], [50, 45, 40]]) assert.equal(verdict((l) => by[l]), 3);
+  assert.equal(verdict(() => 50, { start: 2 }), 3, "never on one or two snaps");
+  assert.equal(verdict(() => 50, { lowest: 3, climb: false }), 3);
   assert.equal(verdict((l) => (l < 2 ? 40 : 17)), 0, "the lowest level may cure it");
 
   const p = pace.createNextPacer({ onTooSlow: assert.fail });
@@ -534,7 +535,7 @@ test("below 28 fps the new renderer is given up on after two snaps", async () =>
   // Long frames that keep coming do count.
   let slow = 0;
   const rough = pace.createNextPacer({ onTooSlow: () => slow++ });
-  for (let s = 0; s < 2; s++) {
+  for (let s = 0; s < 3; s++) {
     for (let i = 0; i < 100; i++) rough.tick(i % 5 ? 20 : 150, true);
     rough.tick(20, false);
   }

@@ -30,7 +30,7 @@ const LAZY = {
   "qb/gfx/qb1/index.js": "gfx-qb1",
 };
 // Addresses in developer-only loaders that no host calls:
-// qb/gfx/render/world.js names the models itself, and contact ships through
+// qb/gfx/perf/load.js names the models itself, and contact ships through
 // qb/gfx/anim/bundled.js. In the bundle they throw.
 const UNPLACED = {
   "qb/gfx/anim/body.js": /new URL\(\s*(n)\s*,\s*import\.meta\.url\s*\)/g,
@@ -138,10 +138,18 @@ async function bundleGames({ root, out, prefix = DEFAULT_PREFIX }) {
     });
   };
 
+  // Where anim/body.js loads the players' models itself, the ones
+  // perf/load.js names are never fetched and need not ship.
+  const ownModels = () => {
+    const f = abs("qb/gfx/anim/body.js");
+    return fs.existsSync(f) && /export\s+(?:async\s+)?(?:function\s+|const\s+|let\s+|\{[^}]*\b)loadPlayerModels\b/.test(fs.readFileSync(f, "utf8"));
+  };
+
   // Points each import.meta.url address at the hashed copy of its target.
   const rewrite = async (file, dir) => {
     let src = read(file).toString("utf8");
     if (UNPLACED[file]) src = src.replace(UNPLACED[file], '((name) => { throw new Error(`unplaced asset ${name}`); })($1)');
+    if (file === "qb/gfx/perf/load.js" && ownModels()) src = src.replace(URL_RE, '({ href: "" })');
     if (!src.includes("import.meta")) return src;
     const here = posix.dirname(file);
     let text = "";

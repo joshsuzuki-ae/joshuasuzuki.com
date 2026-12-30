@@ -57,7 +57,8 @@ export function createStore(loaders) {
     }
     return held.get(name);
   };
-  return { get, all: () => Promise.all(Object.keys(loaders).map(get)) };
+  // drop(): lets go of all that was loaded.
+  return { get, all: () => Promise.all(Object.keys(loaders).map(get)), drop: () => held.clear() };
 }
 
 // One built thing at a time per key. Asking for the key in hand returns
@@ -112,6 +113,7 @@ export function createHolder({ build, free, now = () => performance.now() }) {
     close() {
       closed = true;
       clear();
+      want = null;
       // A build under way frees its own result; what it shares waits for it.
       return chain;
     },
@@ -166,11 +168,31 @@ export function disposeTree(root, keep = new Set()) {
   root.removeFromParent();
 }
 
-// Every texture reachable a few steps into loaded data.
-export function texturesIn(data, out = new Set(), depth = 5, seen = new Set()) {
-  if (!data || typeof data !== "object" || seen.has(data) || ArrayBuffer.isView(data) || data instanceof ArrayBuffer) return out;
-  seen.add(data);
-  if (data.isTexture) { out.add(data); return out; }
-  if (depth > 0) for (const v of data instanceof Map ? data.values() : Object.values(data)) texturesIn(v, out, depth - 1, seen);
+// Calls visit(value) for every object reachable inside loaded data, each
+// once. visit() returns false to leave out what lies inside that one.
+// Arrays, buffers, images and the like are passed over.
+export function walkData(data, visit, depth = 32, seen = new Set()) {
+  const todo = [[data, depth]];
+  while (todo.length) {
+    const [d, left] = todo.pop();
+    if (!d || typeof d !== "object" || seen.has(d) || ArrayBuffer.isView(d) || d instanceof ArrayBuffer) continue;
+    if (d.nodeType || d.isVector2 || d.isVector3 || d.isVector4 || d.isMatrix3 || d.isMatrix4 || d.isColor || d.isQuaternion || d.isEuler || d instanceof Promise) continue;
+    if (typeof Blob === "function" && d instanceof Blob) continue;
+    if (typeof ImageBitmap === "function" && d instanceof ImageBitmap) continue;
+    if (Array.isArray(d) && d.length > 64 && typeof d[0] !== "object") continue;
+    if (d.isWebGLRenderer || d.isWebGLRenderTarget || d.isScene) continue;
+    seen.add(d);
+    if (visit(d) === false || left <= 0) continue;
+    const inside = d instanceof Map ? d.values() : d instanceof Set ? d : Array.isArray(d) ? d : d.isObject3D ? [d.children, d.material, d.geometry, d.userData] : Object.values(d);
+    for (const v of inside) if (v && typeof v === "object") todo.push([v, left - 1]);
+  }
+}
+
+// Every texture reachable inside loaded data.
+export function texturesIn(data, out = new Set(), depth = 32, seen = new Set()) {
+  walkData(data, (d) => {
+    if (d.isTexture) { out.add(d); return false; }
+    if (d.isBufferGeometry || d.isBufferAttribute || d.isInterleavedBuffer) return false;
+  }, depth, seen);
   return out;
 }
