@@ -31,7 +31,7 @@ const DONE = { ...OUT, steady: { most: 1, turn: 2 } };
 export function createWatch(host) {
   const { scale, shown, before } = host;
   const sets = new Map(), rested = new Map(), spans = new Map(), ready = new Map();
-  let s = null, look = null, tick = 0, dealt = 0, salt = 0, seeded = false;
+  let s = null, look = null, tick = 0, dealt = 0, salt = 0, seeded = false, showing = null;
 
   const span = (id, P) => { let S = spans.get(id); if (!S) spans.set(id, (S = spanOf(P))); return S; };
   // The same pose a step earlier, had it only travelled as he does.
@@ -98,6 +98,18 @@ export function createWatch(host) {
     return { p, c, skip, n: 0, ease: null, out: false, off: 0, rise: 0, P: null, was: null, meta: { key: `set@${tick}`, kind: "set", role: "blocker", partner: null, clip: null }, I: null };
   }
 
+  // Where W has its man. Another showing of the same aftermath may take
+  // over from live play, or from an earlier showing, with him elsewhere on
+  // his way. W goes on from where it last had him.
+  function follow(W, id) {
+    const L = look && look(id);
+    if (!L) return L;
+    if (W.seen && W.showing !== showing) W.by = [W.seen[0] - L.x, W.seen[1] - L.y];
+    const M = W.by ? { ...L, x: L.x + W.by[0], y: L.y + W.by[1] } : L;
+    W.showing = showing; W.seen = [M.x, M.y];
+    return M;
+  }
+
   function advance(W, L) {
     const I = L ? input(L) : { ...W.I, vx: 0, vy: 0 };
     W.I = I; W.n++;
@@ -133,7 +145,7 @@ export function createWatch(host) {
   }
 
   function stepOne(id, W) {
-    const L = look && look(id);
+    const L = follow(W, id);
     if (!L) {
       // Nobody to hand back to: the recording eases him away.
       drop(id); return;
@@ -181,7 +193,8 @@ export function createWatch(host) {
       if (sets.has(p.id)) return true;
       return !!look && s.t >= AFTER - 0.4 && !s.run && eligible(p, look(p.id), LEAVE);
     },
-    begin(state, l, t) { s = state; look = l; tick = t; spans.clear(); },
+    // `of` names the showing `l` comes from; left out, it stays the same.
+    begin(state, l, t, of = showing) { s = state; look = l; tick = t; showing = of; spans.clear(); },
     // Forgets him without a trace, as a block takes him.
     forget(id) { sets.delete(id); },
 
@@ -197,12 +210,12 @@ export function createWatch(host) {
         o.set = undefined; return null;
       }
       o.set.at = tick;
-      return advance(o.set, look && look(o.a.id));
+      return advance(o.set, follow(o.set, o.a.id));
     },
     // Pair `o` is over. True when his set carries on from it. `P` is where
     // it left him, on this tick when `current` and a tick ago otherwise.
     after(o, P, eased, current) {
-      const id = o.a.id, L = look && look(id);
+      const id = o.a.id, L = o.set && eased ? follow(o.set, id) : look && look(id);
       if (o.set && eased && L) {
         // The step the pair took on this tick is his first here.
         if (o.set.at === tick) o.set.queue = [P];

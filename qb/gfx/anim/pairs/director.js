@@ -320,7 +320,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     let(id) { live.delete(id); shown.delete(id); before.delete(id); },
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
-  let look = null;
+  let look = null, showing = null;
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -539,7 +539,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (s.phase !== "dead") for (const p of everyone()) last.set(p.id, man(p));
     const now = new Set();
     spans.clear();
-    if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick);
+    if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     const locked = findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
       const held = [];
@@ -632,7 +632,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       let t = acc + Math.max(0, dt || 0);
       if (clock) t = Math.max(0, o.t ?? state.t + (o.deadFor || 0));
       else if (tick >= 0 && !(dt > 0)) return out;
-      s = state; get = poseOf || null; look = o.look || null; frame.clear(); blind = !!o.blind;
+      s = state; get = poseOf || null; look = o.look || null; showing = o.showing || null; frame.clear(); blind = !!o.blind;
       due = o.onTime && clock && !tackled && s.phase === "dead" && findTackle(s) ? whistleTick(s) : -1;
       if (due >= 0 && t < s.t) t = s.t;
       if (due >= 0 && tick >= 0 && s.t - time > BEHIND) {
@@ -708,7 +708,7 @@ export function createSession(approach, { fade = 0, onTime = false, ...opts } = 
   // Whether the men still stand where the whistle found them.
   const atSpot = (P) => menOf(P.state).every((p, i) => Math.abs(p.x - P.spot[i][0]) + Math.abs(p.y - P.spot[i][1]) < 0.05);
   // Records on to `until`, at most `most` ticks in this call.
-  const carry = (c, until, most, read = null, look = null) => {
+  const carry = (c, until, most, read = null, look = null, showing = null) => {
     const P = c.pace, d = c.dir, s = P.state, end = s.t + 2.8;
     // The ticks allowed are counted from the whistle at the earliest.
     const from = onTime && d.recording.deadAt === null ? Math.max(d.time, s.t) : d.time;
@@ -720,7 +720,7 @@ export function createSession(approach, { fade = 0, onTime = false, ...opts } = 
       if (Q) { Q = Q.clone(); c.kept.set(id, Q); return Q; }
       return o.prior ? null : c.kept.get(id) || null;
     };
-    d.update(DT, s, poseOf, { t: to, blind: !read, look, onTime });
+    d.update(DT, s, poseOf, { t: to, blind: !read, look, onTime, showing });
   };
   // Stands in for finish() on a paced play once a frame showing its fall
   // (`mine`) has come. Other drawn frames wait; anyone reading the fall
@@ -739,7 +739,8 @@ export function createSession(approach, { fade = 0, onTime = false, ...opts } = 
       // With `look`, blockers in their set let go of it as they do live.
       // They need it for the whole of that ease, however far ahead this is.
       const sees = t - d.time > -0.15 || d.time - s.t < 0.6;
-      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null);
+      // Each showing of the aftermath walks its men from the whistle anew.
+      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null, f.live || f.state);
     } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
     else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);
   };
