@@ -1,4 +1,5 @@
 // When and where a loose ball meets the turf, as the picture draws it.
+import { drawnBounces } from "./bounces-drawn.js";
 
 const GRAVITY = 10.73;
 export const TOUCHED = new Set(["dropped", "broken up", "contested", "tipped", "batted at the line"]);
@@ -38,7 +39,11 @@ export function bounces(b, why, t) {
 // `next`: the new renderer is drawing. `inside`: heard from the helmet.
 // `game`: what main.js lends, or null. `s` is the play's state, to be read only.
 export function missBounces(s, b, why, t, { next = false, inside = true, game = null } = {}) {
-  return bounces(b, why, t);
+  const drawn = next ? drawnBounces(b, (b && b.why) || why, t, inside) : null;
+  if (!drawn) return bounces(b, why, t);
+  drawn[0].note = { falls: Math.round(drawn[0].t * 100) / 100 };
+  // The picture leaves the ball, and the replay holds it, where the tail ends.
+  return b.duration > 0 ? drawn.filter((h, i) => !i || h.t <= b.duration) : drawn;
 }
 
 // The bounces of a ball stripped on a sack, in seconds after the whistle.
@@ -52,6 +57,9 @@ export function stripBounces(s, { next = false, inside = true, game = null } = {
 // A staged spike's bounces: [{ delay, gain, minor, note }], from when the game
 // calls for the bounce. `ss` is app.sitSnap.
 export function spikeBounces(ss, { delay = 0, gain = 1 } = {}, { next = false, game = null } = {}) {
+  // The new renderer's spike leaps back up and is still in the air when the
+  // picture moves on.
+  if (next) return [{ delay, gain: gain * 1.3 }];
   return [
     { delay: 0.2, gain: 0.5, minor: true },
     { delay, gain: gain * 1.3 },
