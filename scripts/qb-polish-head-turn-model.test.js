@@ -186,9 +186,9 @@ test("an early throw or scramble comes home promptly without overshoot", () => {
     if (!after.length) continue;
     const end = after[after.length - 1].yaw, left = end - after[0].yaw;
     assert.ok(r.end - cut < 0.8, name);
-    assert.ok(Math.abs(left) < 215 * DEG, `${name}: ${(left / DEG).toFixed(0)} to go`);
+    assert.ok(Math.abs(left) < 205 * DEG, `${name}: ${(left / DEG).toFixed(0)} to go`);
     for (const x of after) {
-      assert.ok(Math.abs(x.v) < 680 * DEG, `${name}: ${(x.v / DEG).toFixed(0)} deg/s`);
+      assert.ok(Math.abs(x.v) < 620 * DEG, `${name}: ${(x.v / DEG).toFixed(0)} deg/s`);
       if (Math.abs(left) > DEG) assert.ok((x.yaw - end) * Math.sign(left) < 0.5 * DEG, `${name} overshoots`);
     }
   }

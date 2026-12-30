@@ -38,11 +38,13 @@ export const TURNS = Object.freeze({
 });
 
 // What changes under center on an upright phone, where the frame is 54
-// degrees across.
+// degrees across. The boot keeps its full turn. A dropback would have to
+// reach about 160 degrees to show the back, too fast for so common a
+// fake, so it glances aside and comes straight back.
 export const UPRIGHT = Object.freeze({
-  boot: Object.freeze({ far: 60, calm: 28, due: 0.64, top: 300 }),
-  deep: Object.freeze({ far: 60, calm: 26, out: 0.6, top: 200 }),
-  long: Object.freeze({ far: 65, calm: 28, out: 0.7, top: 200 }),
+  boot: Object.freeze({ far: 60, calm: 28, due: 0.72, top: 300 }),
+  deep: Object.freeze({ far: 55, calm: 26, out: 0.58, hold: -0.1, due: 1.1, top: 190 }),
+  long: Object.freeze({ far: 60, calm: 28, out: 0.65, hold: -0.25, due: 1.05, top: 190 }),
   quick: Object.freeze({ far: 40, calm: 20, top: 200 }),
 });
 
@@ -58,10 +60,10 @@ export const FEEL = Object.freeze({
   empty: 0.6, // share of `far` with no back in the backfield
   mesh: 0.75, // speed through the mesh of a full turn, as a share of its cruise
   meet: 168, // degrees into a full turn where he slows for the mesh
-  commit: 150, // degrees into a full turn after which an early throw carries on round
+  commit: 165, // degrees into a full turn after which an early throw carries on round
   wide: 0.08, // share added to the lens through a full turn
   late: 0.06, // seconds a full turn may run past `due` to stay under `top`
-  phoneRound: true,
+  phoneRound: true, // false: on an upright phone a boot turns part way and back
 });
 
 // ------------------------------------------------------------ legs
@@ -104,11 +106,12 @@ function legLeft(L, left) {
 // ------------------------------------------------------------ plans
 // Plans are in the frame of the turn: + is the way he opens.
 
-function roundPlan(K, play, l0, top) {
+function roundPlan(K, play, l0, top, up) {
   const t0 = K.from;
   const mid = FEEL.meet * DEG + FEEL.keep * l0;
   const d1 = mid - l0, d2 = TAU - d1;
-  const A_ = [0.4, 0.45], B_ = [0.4, 0.45];
+  // An upright screen gets an evener pace, since the game may add to it.
+  const A_ = [lerp(0.4, 0.3, up), 0.45], B_ = [0.4, lerp(0.45, 0.4, up)];
   const build = (due) => {
     // Share the time by distance, with a little more for the way home.
     const w1 = d1 / (1 - A_[0] / 2), w2 = (d2 * 1.04) / (1 - B_[1] / 2);
@@ -117,7 +120,7 @@ function roundPlan(K, play, l0, top) {
     for (let k = 0; k < 4; k++) {
       const T1 = T * split, T2 = T - T1;
       const cruise = Math.min(d1 / T1 / (1 - A_[0] / 2), d2 / T2 / (1 - B_[1] / 2));
-      const v = FEEL.mesh * cruise;
+      const v = lerp(FEEL.mesh, 0.9, up) * cruise;
       A = leg(t0, T1, l0, d1, 0, v, ...A_);
       B = leg(t0 + T1, T2, mid, d2, v, 0, ...B_);
       T = (due - t0) / (split + (1 - split) * legLeft(B, 30 * DEG));
@@ -201,14 +204,15 @@ export function planTurn(play) {
   else way = play.side || (play.read ? Math.sign(play.read) : 1);
   const l0 = way * clamp(play.look || 0, -1.4, 1.4);
   let p, size = 1;
-  if (round) p = roundPlan(K, play, l0, K.top * DEG);
+  if (round) p = roundPlan(K, play, l0, K.top * DEG, up);
   else {
     const far = lerp(K.calm, K.far, full) * Math.min(1, play.gain * 2) * DEG * (back ? 1 : FEEL.empty);
     const top = lerp(Math.min(FEEL.calmTop, K.top), K.top, full) * DEG;
     p = backPlan(K, play, l0, far, top, lerp(0.6, FEEL.keep, full));
     size = clamp(p.A.far / (K.far * DEG), 0, 1);
   }
-  const wide = round ? lerp(FEEL.wide, 0.12, up) : under && full > 0 ? FEEL.wide * 0.75 * size : 0;
+  // An upright lens barely narrows, so there widening would be a pulse.
+  const wide = (1 - up) * (round ? FEEL.wide : under && full > 0 ? FEEL.wide * 0.75 * size : 0);
   return Object.assign(p, { way, l0, up, dip: K.dip * DEG * size, wide, look: lerp(FEEL.calmLook, FEEL.look, full) });
 }
 
@@ -239,11 +243,13 @@ export function createModel() {
       was = i.look;
       if (!i.byHand && P.up > 0.5) soft += moved; else hand += moved;
       // The game's own turn toward the reads on an upright screen waits
-      // and is taken up on the way: over the whole of a full turn, and
-      // otherwise mostly over the leg it shortens.
+      // and is taken up along the way. When it adds to a full turn more
+      // of it comes later; out and back, most comes on the leg it shortens.
       let taken;
-      if (P.round) taken = (A.far * ga + B.far * gb) / (A.far + B.far);
-      else {
+      if (P.round) {
+        const early = lerp(0.5, 0.35, smooth((way * soft) / (20 * DEG)));
+        taken = early * ga + (1 - early) * gb;
+      } else {
         const early = 0.8 - 0.6 * smooth(0.5 + (way * soft) / (20 * DEG));
         taken = early * ga + (1 - early) * gb;
       }
