@@ -1,17 +1,27 @@
 // The edit for First Person's broadcast replay angle: beats for
 // replayJob()'s `edit` option that run forward through the whole tape at
 // its own speed, each starting where the one before ended.
-import { BODY, clamp, lerp, smooth, wrap, basis, project } from "./geom.js";
+import { clamp, lerp, smooth } from "./geom.js";
+import { aloft, operator, steadyLens } from "./fp-edit-frame.js";
+import { company, everyoneAt } from "./fp-edit-judge.js";
+import { carryRig, catchRig, carryOnRig, releaseRig } from "./fp-edit-rig.js";
+
+export { lean, CROWD } from "./fp-edit-judge.js";
 
 export const SHORTEST_SHOT = 1.1; // seconds
 
 const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
-const WIDE = { broadcast: 1, skycam: 0.95, reverse: 0.6, endzone: 0.7 };
+const WIDE = { broadcast: 1, skycam: 0.95, reverse: 0.5, endzone: 0.7 };
 const RELEASE = { shoulder: 1.06, pocket: 1.0, cart: 0.8, hard: 0.85, endzone: 0.5 };
 const RUN = { headon: 0.97, cart: 1.0, chase: 1.0, hard: 0.95, slash: 0.85, skycam: 0.7 };
 const HIT = { iso: 1, pocket: 0.95, orbit: 0.75, hard: 0.85, slash: 0.8, cart: 0.7 };
 // Reduced motion: cameras that stand still, high up.
 const STILL = { broadcast: 1, endzone: 0.8, reverse: 0.6 };
+// A long flight, and cameras far enough off to bring a ball in.
+const FLIGHT = { broadcast: 1, skycam: 1.05, endzone: 0.9 };
+const CARRIED = { hard: 1.05, chase: 1.05, slash: 1.0, headon: 0.95, iso: 0.8 };
+// On the man with the ball before he breaks out.
+const CARRY = { shoulder: 1.05, chase: 1.0, hard: 0.95, skycam: 0.8 };
 
 function impact(A) {
   const m = { iso: 1, headon: 0.95, slash: 1, hard: 0.97, cart: 0.9, orbit: 0.75 };
@@ -21,16 +31,44 @@ function impact(A) {
   return m;
 }
 
-export function forwardEdit({ calm = false } = {}) {
-  return (tape, A, kit) => {
+// How far off the man a ball is, height counting for more on a wide screen.
+const gapOf = (p, b, aspect) => Math.hypot(b.x - p.x, b.y - p.y, (b.z - 1.5) * clamp(aspect, 0.8, 1.8));
+
+// The earliest second, no earlier than `most` before the catch, from which
+// the ball stays within `gap` of the man it goes to.
+function nearFrom(tape, A, gap, most, aspect) {
+  let t = A.keyT;
+  const lo = Math.max(A.airT, A.keyT - most);
+  while (t - 1 / 30 >= lo) {
+    const u = t - 1 / 30;
+    if (gapOf(tape.P(A.subject, u), aloft(tape, A, u), aspect) > gap) break;
+    t = u;
+  }
+  return t;
+}
+
+// How open the ground about a man is.
+function room(tape, id, t) {
+  const all = everyoneAt(tape, t), p = all[tape.idx.get(id)];
+  let c = 0;
+  for (const q of all) if (q !== p) c += 1 - smooth((Math.hypot(q.x - p.x, q.y - p.y) - 1) / 3);
+  return c;
+}
+
+const calmLens = (W, du) => steadyLens(W, du, 0.25, 0.3);
+
+export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
+  return (tape, A, kit, { tail = 0 } = {}) => {
     const S0 = A.start, end = A.end, stop = A.whistle ?? end, { P } = tape;
+    // The last shot may be shorter on the tape when it runs on past it.
+    const lastLeast = SHORTEST_SHOT - clamp(tail || 0, 0, 0.5);
     const thrown = A.relT !== null, away = A.kind === "away";
     const loose = thrown && A.runT === null;
     let at = S0;
     const beats = [];
     // Each beat runs from where the last ended to `to`.
     const cut = (to, o) => {
-      if (to - at < SHORTEST_SHOT - 1e-6 || end - to < SHORTEST_SHOT - 1e-6) return false;
+      if (to - at < SHORTEST_SHOT - 1e-6 || end - to < lastLeast - 1e-6) return false;
       beats.push({ ...o, t0: at, t1: to });
       at = to;
       return true;
@@ -38,25 +76,53 @@ export function forwardEdit({ calm = false } = {}) {
     const close = (o) => beats.push({ ...o, t0: at, t1: end });
 
     // The whole play, with a loose ball let go once it has come down.
-    const whole = (t, ball) => {
+    const calmWhole = (t, ball) => {
       if (!loose || t <= A.landT) return kit.whole(t, ball);
       const k = smooth((t - A.landT) / 0.8), p = P(A.subject, t);
       return kit.whole(t, { x: lerp(ball.x, p.x, k), y: lerp(ball.y, p.y, k), z: lerp(ball.z, 1.2, k), air: false });
     };
+    // The same, tighter: the quarterback is let go soon after the throw.
+    const whole = (t, ball) => {
+      const pts = [];
+      if (!thrown) {
+        const q = kit.body(pts, A.subject, t, 2.2);
+        return { c: [q.x, q.y + 1.5, 1], pts };
+      }
+      if (t < A.relT) {
+        const q = kit.body(pts, A.qb, t, 2.2);
+        // Lean toward the side the ball will go, as an operator who knows the play.
+        const r = P(A.subject, A.relT), k2 = smooth(1 - (A.relT - t) / 0.8);
+        const d = Math.hypot(r.x - q.x, r.y - q.y) || 1, m = Math.min(1, 12 / d) * k2;
+        pts.push([lerp(q.x, r.x, m), lerp(q.y, r.y, m), 0.3], [lerp(q.x, r.x, m), lerp(q.y, r.y, m), 2]);
+        for (const dx of [-3.5, 3.5]) pts.push([q.x + dx, q.y + 5, 1]);
+        return { c: [lerp(q.x, r.x, m * 0.3), lerp(q.y + 2, r.y, m * 0.3), 1], pts };
+      }
+      const sub = kit.body(pts, A.subject, t, 1.5);
+      let b = ball;
+      if (loose && t > A.landT) {
+        const k = smooth((t - A.landT) / 0.8);
+        b = { x: lerp(ball.x, sub.x, k), y: lerp(ball.y, sub.y, k), z: lerp(ball.z, 1.2, k) };
+      }
+      pts.push([b.x, b.y, b.z + 0.3]);
+      const left = smooth((t - A.relT) / Math.min(0.7, A.T * 0.6));
+      pts.push([lerp(A.from.x, b.x, left), lerp(A.from.y, b.y, left), 1]);
+      const k = lerp(0.4, 0.6, smooth((t - A.relT) / (A.T * 0.6)));
+      return { c: [lerp(b.x, sub.x, k), lerp(b.y, sub.y, k), lerp(1.2, b.z, 0.3)], pts };
+    };
     // The quarterback and the first yards of a ball thrown away.
     const gone = (t, ball) => {
-      const pts = [], q = kit.body(pts, A.qb, t, 3);
+      const pts = [], q = kit.body(pts, A.qb, t, calm ? 3 : 2.4);
       if (t > A.relT) {
         const b = t > A.landT ? tape.B(A.landT - 1 / 60) : ball;
-        const dx = b.x - q.x, dy = b.y - q.y, d = Math.hypot(dx, dy) || 1, r = Math.min(d, 9) / d;
+        const dx = b.x - q.x, dy = b.y - q.y, d = Math.hypot(dx, dy) || 1, r = Math.min(d, calm ? 9 : 7) / d;
         pts.push([q.x + dx * r, q.y + dy * r, 1], [q.x + dx * r, q.y + dy * r, Math.min(b.z, 5)]);
         return { c: [q.x + dx * r * 0.35, q.y + dy * r * 0.35, 1.2], pts };
       }
       return { c: [q.x, q.y + 2, 1], pts };
     };
     // One man, and the loose ball near him after an incompletion.
-    const caught = (id, other) => {
-      const f = kit.one(id, other, 3.5, 4, A.from);
+    const caught = (id, other, reach = 3.5) => {
+      const f = kit.one(id, other, reach, 0, null);
       if (!loose) return f;
       return (t, ball) => {
         const r = f(t, ball);
@@ -67,7 +133,13 @@ export function forwardEdit({ calm = false } = {}) {
         return r;
       };
     };
-    const wide = (o = {}) => ({ type: "wide", subject: A.subject, other: A.other, key: null, ball: thrown && !away, frame: away ? gone : whole, prefer: WIDE, want: 0.13, ...o });
+    // The passer and the ball leaving his hand.
+    const passer = (t, ball) => {
+      const pts = [], q = kit.body(pts, A.qb, t, 0.7);
+      if (t >= A.airT && t < A.keyT) pts.push([ball.x, ball.y, ball.z + 0.3]);
+      return { c: [q.x, q.y, 1.15], pts };
+    };
+    const wide = (o = {}) => ({ type: "wide", subject: A.subject, other: A.other, key: null, ball: thrown && !away, frame: away ? gone : whole, prefer: WIDE, want: 0.18, scale: 0.72, ...o });
 
     // Runs from `at` to the end in one shot, or two when it is long.
     const runOut = (o) => {
@@ -77,44 +149,83 @@ export function forwardEdit({ calm = false } = {}) {
     };
     const run = (line) => ({ type: "run", subject: A.subject, other: A.tackler || null, key: stop - 0.1, line, frame: kit.one(A.subject, A.tackler || null, 4), prefer: RUN, want: 0.3 });
 
-    if (calm || end - S0 < SHORTEST_SHOT * 2) {
-      close(wide({ key: A.keyT, prefer: calm ? STILL : WIDE, ease: calm ? 2.2 : 1, want: calm ? 0.1 : 0.13, scale: calm ? 1.25 : 1 }));
+    if (calm || end - S0 < SHORTEST_SHOT + lastLeast) {
+      close(calm ? wide({ key: A.keyT, prefer: STILL, ease: 2.2, want: 0.1, scale: 1.25, frame: away ? gone : calmWhole, calm: true }) : wide({ key: A.keyT, ease: 1 }));
     } else if (away) {
-      cut(A.relT + 0.4, { type: "release", subject: A.qb, key: A.relT, frame: kit.qbF, prefer: RELEASE, want: 0.36, face: 0.3, scale: 1.1 });
-      close(wide({ key: A.keyT, prefer: { broadcast: 1, skycam: 0.9, endzone: 0.7 }, want: 0.16 }));
+      cut(A.relT + 0.4, { type: "release", subject: A.qb, key: A.relT, frame: kit.qbF, prefer: RELEASE, want: 0.36, face: 0.3, scale: 1.1, rig: releaseRig });
+      close(wide({ key: A.keyT, prefer: { broadcast: 1, skycam: 0.9, endzone: 0.7 }, want: 0.18, scale: 0.8 }));
     } else if (thrown) {
       const big = A.story === "deep" || A.story === "touchdown" || A.kind === "int" || A.yards >= 20 || A.runFor > 2.5;
-      const grab = { type: "catch", subject: A.subject, other: A.other || null, key: A.keyT, ball: true, frame: caught(A.subject, A.other || null), prefer: impact(A), want: 0.42, scale: 0.9 };
-      const lead = Math.max(S0 + SHORTEST_SHOT, Math.min(end - SHORTEST_SHOT - 0.01, A.keyT - clamp(A.T * 0.8, 0.7, 1.4)));
-      const release = { type: "release", subject: A.qb, key: A.relT, ball: true, frame: kit.qbF, prefer: RELEASE, want: 0.38, face: 0.3 };
-      const out = A.relT + Math.min(0.3, A.T * 0.3);
-      if (A.T > 0.9 && (big || A.relT - S0 < 2.6) && out - S0 >= SHORTEST_SHOT && end - out >= SHORTEST_SHOT) {
-        if (out - S0 > 3) cut(out - 1.5, wide({ subject: A.qb, other: null, ball: false, want: 0.15 }));
+      const K = P(A.subject, A.keyT), line = A.dist > 3 ? A.heading : Math.PI / 2;
+      const C = company(tape, A.subject, [[A.keyT - 0.3, 0.6], [A.keyT - 0.15, 1], [A.keyT, 1.5], [Math.min(end, A.keyT + 0.15), 0.6]]);
+      const crowd = C.some((c) => c.near.length) ? C : null;
+      // When the ball is near enough to share a close shot, and when it must.
+      const near = nearFrom(tape, A, 11, 0.9, aspect);
+      const must = clamp(nearFrom(tape, A, 9, 0.6, aspect), A.keyT - 0.6, A.keyT - 0.3);
+      const carry = (t0, how, more = {}) => {
+        const c = { air: A.airT, key: A.keyT, must, before: t0 < A.airT, how, ...more };
+        return { carry: c, operate: operator(c), seenFrom: c.must, holdsBall: true };
+      };
+      const CLOSE = { stretch: 0.3, range: 0.32, rate: 0.3, sigma: 0.9, lean: 0.55, room: 0.6 };
+      const grab = (t0) => {
+        const g = { type: "catch", subject: A.subject, other: A.other || null, key: A.keyT, ball: true, frame: caught(A.subject, A.other || null, 3), prefer: impact(A), want: 0.3, scale: 1, company: crowd };
+        const b0 = aloft(tape, A, t0), gap = gapOf(P(A.subject, t0), b0, aspect), far = gap > 12;
+        Object.assign(g, carry(t0, CLOSE, { size: 0.36, miss: 0.9, sky: 0.5 }));
+        if (far) {
+          g.prefer = CARRIED;
+          g.rig = carryRig({ K, from: b0, line, C: crowd, far });
+        } else g.rig = catchRig(crowd);
+        return g;
+      };
+      const latest = end - lastLeast - 0.01;
+      const lead = Math.max(S0 + SHORTEST_SHOT, Math.min(latest, clamp(near, A.keyT - 0.9, A.keyT - 0.55)));
+      const release = { type: "release", subject: A.qb, key: A.relT, ball: true, holdsBall: true, bias: 0.5, frame: passer, prefer: RELEASE, want: 0.38, face: 0.3, rig: releaseRig };
+      const out = A.relT + Math.min(0.24, A.T * 0.25);
+      if (A.T > 0.9 && (big || A.relT - S0 < 2.6) && out - S0 >= SHORTEST_SHOT && out <= latest) {
+        if (out - S0 > 3) cut(out - 1.5, wide({ subject: A.qb, other: null, ball: false, want: 0.18 }));
         cut(out, release);
         // A long flight is followed from high up before the close shot.
-        if (A.keyT - at > 2.4) cut(A.keyT - 1.2, wide());
+        const fly = Math.min(latest, Math.max(out + SHORTEST_SHOT, clamp(near, A.keyT - 0.9, A.keyT - 0.6)));
+        if (A.keyT - out > 1.9 && A.keyT - fly >= 0.5) {
+          const c = carry(out, { stretch: 0.35, range: 0.35, rate: 0.3, sigma: 0.8, lean: 0.4, room: 0.6 }, { under: 7, miss: 0.7, sky: 1.2, must: Math.max(must, fly) });
+          cut(fly, wide({ ...c, frame: kit.one(A.subject, null, 0), prefer: FLIGHT, want: 0.12, scale: 1, rig: carryRig({ K, from: aloft(tape, A, out), line, C: null, far: true }) }));
+        }
       } else if (A.keyT - lead >= 0.45) cut(lead, wide());
       if (A.keyT - at < 0.45 && at === S0) {
         // Too soon for a close shot of its own: one wider shot holds both.
-        const o = wide({ key: A.keyT, scale: 0.85, want: 0.17 });
+        const o = wide({ key: A.keyT, scale: 0.68, want: 0.2 });
         if (A.runFor > 2.2 && cut(Math.max(A.keyT + 0.6, S0 + SHORTEST_SHOT), o)) runOut(run(ang(A.to, A.stop)));
         else close(o);
       } else {
-        if (at === S0) grab.scale = 1.1;
-        if (A.runFor > 2.0 && cut(Math.max(A.keyT + 0.7, at + SHORTEST_SHOT), grab)) runOut(run(ang(A.to, A.stop)));
-        else close(grab);
+        const g = grab(at);
+        if (at === S0) g.scale = 1.1;
+        if (A.runFor > 2.0 && cut(Math.max(A.keyT + 0.7, at + SHORTEST_SHOT), g)) runOut(run(ang(A.to, A.stop)));
+        else close(g);
       }
     } else if (A.kind === "sack") {
-      cut(Math.max(S0 + SHORTEST_SHOT, stop - 1.4), wide({ subject: A.qb, frame: kit.one(A.qb, A.other || null, 10), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.2, scale: 0.85 }));
+      cut(Math.max(S0 + SHORTEST_SHOT, stop - 1.4), wide({ subject: A.qb, frame: kit.one(A.qb, A.other || null, 7), prefer: { skycam: 1, endzone: 0.8, broadcast: 0.8 }, want: 0.24, scale: 0.68 }));
       close({ type: "hit", subject: A.qb, other: A.other || null, key: stop, frame: kit.one(A.qb, A.other || null, 6), prefer: HIT, want: 0.32 });
     } else if (A.runT !== null) {
-      cut(Math.max(S0 + SHORTEST_SHOT, Math.min(A.runT + 0.8, stop - 2.6)), wide({ other: null, key: A.runT, want: 0.14 }));
+      // Close on the man with the ball while he finds his way out, cutting
+      // on where he has the most room about him.
+      const lo = S0 + SHORTEST_SHOT, hi = Math.min(end - lastLeast - 0.01, Math.max(lo, stop - 1.6));
+      const want = clamp(Math.min(A.runT + 0.4, stop - 2.0), lo, Math.max(lo, hi));
+      let to = want, least = Infinity;
+      for (let t = Math.max(lo, want - 0.5); t <= Math.min(hi, want + 0.5) + 1e-6; t += 0.1) {
+        const c = room(tape, A.subject, t) + room(tape, A.subject, t + 0.3) + Math.abs(t - want) * 1.5;
+        if (c < least) { least = c; to = t; }
+      }
+      to = Math.min(to, Math.max(lo, end - lastLeast - 0.01));
+      const open = { type: "release", subject: A.subject, other: null, key: clamp(A.runT, S0, to), line: Math.PI / 2, frame: kit.one(A.subject, null, 0), prefer: CARRY, want: 0.26, face: 0.3, rig: carryOnRig };
+      cut(to, open);
       runOut(run(ang(P(A.subject, at), A.stop)));
     } else close(wide({ key: A.keyT }));
 
     for (const b of beats) {
       if (b.key !== null && b.key !== undefined) b.key = clamp(b.key, b.t0, b.t1);
-      kit.add({ ...b, fast: 1, slow: 1, hold: 0, ease: b.ease || 1.15 });
+      const beat = { ...b, aspect, fast: 1, slow: 1, hold: 0, ease: b.ease || 1.15 };
+      if (!calm && b.type !== "wide" && !b.operate) beat.lens = calmLens;
+      kit.add(beat);
     }
   };
 }
@@ -128,37 +239,4 @@ export function candidates(beat, kinds, home) {
     if (i < 3) out.push([k, -home, i % 2 ? 2 : 0]);
   });
   return out;
-}
-
-// Yards within which a man crowds a low lens.
-export const CROWD = 2.6;
-
-// What a shot played at full speed asks beyond the director's own scoring:
-// nobody walking through the lens, and no whipping pan.
-export function lean(shot, beat, tape) {
-  const e = {}, b = {}, q = {};
-  let cost = 0, near = 0, whip = 0, was = null;
-  const M = clamp(Math.ceil(shot.dur * 8), 8, 40), du = shot.dur / M;
-  for (let m = 0; m <= M; m++) {
-    const u = m * du;
-    shot.poseAt(u, e);
-    const yaw = Math.atan2(e.ly - e.y, e.lx - e.x);
-    if (was !== null) whip = Math.max(whip, Math.abs(wrap(yaw - was)) / du);
-    was = yaw;
-    if (e.z > 4.5 || m % 2) continue;
-    basis(e, 16 / 9, b);
-    const t = shot.t0 + u, p = tape.P(beat.subject, t), far = Math.hypot(p.x - e.x, p.y - e.y);
-    for (const a of tape.all) {
-      if (a.id === beat.subject) continue;
-      const o = tape.P(a.id, t), d = Math.hypot(o.x - e.x, o.y - e.y);
-      if (d < CROWD) near = Math.max(near, 1);
-      else if (d < Math.min(7, far * 0.4) || d < far * 0.6) {
-        project(b, o.x, o.y, BODY * 0.6, q);
-        if (q.d > 0 && q.u > -0.1 && q.u < 1.1 && q.v > -0.2 && q.v < 1.3) near = Math.max(near, d < Math.min(7, far * 0.4) ? 0.5 : 0.3);
-      }
-    }
-  }
-  cost += near * 1.6;
-  cost += Math.max(0, whip - 0.9) * 1.5;
-  return -cost;
 }

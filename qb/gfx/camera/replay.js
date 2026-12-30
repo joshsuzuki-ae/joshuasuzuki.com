@@ -233,15 +233,23 @@ function bake(tape, A, beat, kind, side, v, opt) {
   const t1v = dirv(line + 1.2);
   const ctx = { A, beat: beat.type, side, v, key, mid, line, run, turn: Math.sign(t1v[0]) === side ? 1 : -1 };
   let S = def.make(ctx);
+  if (beat.rig) {
+    const own = beat.rig(kind, S, { ...ctx, tape, t0: beat.t0, t1: beat.t1, aspect }, def);
+    if (own) { S = own.S || S; def = own.def || def; }
+  }
   if (opt.stage && opt.stage.shot) {
     const fit = opt.stage.shot(kind, S, { ...ctx, tape, kind, t0: beat.t0, t1: beat.t1, of: beat, aspect }, def);
     if (fit) { S = fit.S || S; def = fit.def || def; }
   }
 
-  const T = [], subs = [];
-  for (let i = 0; i <= N; i++) {
-    const [t] = tm.at(i * du); T.push(t);
-    subs.push(beat.frame(t, tape.B(t)));
+  let T = [], subs = [];
+  if (opt.edit && beat.kept && beat.kept.frame === beat.frame && beat.kept.N === N) ({ T, subs } = beat.kept);
+  else {
+    for (let i = 0; i <= N; i++) {
+      const [t] = tm.at(i * du); T.push(t);
+      subs.push(beat.frame(t, tape.B(t)));
+    }
+    if (opt.edit) beat.kept = { frame: beat.frame, N, T, subs };
   }
   const sm = (arr, sg) => { const f = Float64Array.from(arr); return blur(f, sg * BAKE); };
   const cx = sm(subs.map((q) => q.c[0]), S.follow || 0.6), cy = sm(subs.map((q) => q.c[1]), S.follow || 0.6);
@@ -255,6 +263,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
     let e = S.eye(k, { x: cx[i], y: cy[i] });
     e = def.fixed ? e : settle(...e, opt.clear);
     E.push(e);
+    if (beat.operate) continue;
     let ax = q.c[0], ay = q.c[1], az = q.c[2];
     if (S.look) { const d = dirv(line); ax += d[0] * S.look * 4; ay += d[1] * S.look * 4; }
     // Centre on the angular extent of what must be seen.
@@ -281,12 +290,13 @@ function bake(tape, A, beat, kind, side, v, opt) {
       Ex[2][i] += lift;
     }
   }
-  const SY = sm(Y, sg), SP = sm(Pt, sg);
+  const own = beat.operate ? beat.operate({ T, subs, E: Ex, du, N, S, def, kind, aspect, port, sg, tape, A, beat }) : null;
+  const SY = own ? own.Y : sm(Y, sg), SP = own ? own.P : sm(Pt, sg);
   const zs = sg * (beat.type === "wide" ? 1.2 : 0.9) * BAKE;
-  let SW = blur(dilate(W, Math.round(zs)), zs * 1.1);
+  let SW = own ? own.W : blur(dilate(W, Math.round(zs)), zs * 1.1);
   // One more pass so smoothing loses no subject.
   const fix = new Float64Array(N + 1);
-  for (let i = 0; i <= N; i++) {
+  if (!own) for (let i = 0; i <= N; i++) {
     const o = orient(SY[i], SP[i]);
     let need = 0;
     for (const p of subs[i].pts) {
@@ -296,8 +306,9 @@ function bake(tape, A, beat, kind, side, v, opt) {
     }
     fix[i] = Math.max(SW[i], Math.log(Math.max(1e-3, need / 0.9)));
   }
-  SW = blur(dilate(fix, Math.round(zs * 0.8)), zs * 0.8);
-  const DD = sm(D, 0.5);
+  if (!own) SW = blur(dilate(fix, Math.round(zs * 0.8)), zs * 0.8);
+  if (beat.lens) SW = beat.lens(SW, du, beat);
+  const DD = sm(own ? own.D : D, 0.5);
   const seed = (v + 1) * 1.7 + side;
   const hh = opt.steady ? 0 : def.handheld || 0;
   const poseAt = (u, out = {}) => {
@@ -316,7 +327,9 @@ function bake(tape, A, beat, kind, side, v, opt) {
   for (let i = 0; i <= N; i++) if (T[i] >= keyT - 1e-3) { keyU = i * du; break; }
   // The reverse of timeAt, to within a baked step.
   const clockAt = (t) => { let i = 0; while (i < N - 1 && T[i + 1] < t) i++; return clamp((i + clamp((t - T[i]) / Math.max(1e-6, T[i + 1] - T[i]), 0, 1)) * du, 0, tm.dur); };
-  return { clockAt, kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
+  const made = { clockAt, kind, label: def.label, beat: beat.type, side, v, t0: beat.t0, t1: beat.t1, dur: tm.dur, keyU, subject: beat.subject, poseAt, timeAt: tm.at, focusAt: (u) => { const i = clamp(Math.round(u / du), 0, N); return [cx[i], cy[i]]; } };
+  if (own) { made.held = own.from; made.own = own; }
+  return made;
 }
 function dilate(a, R) {
   const out = new Float64Array(a.length);
@@ -342,8 +355,8 @@ export function judge(tape, A, shot, beat, opt) {
     const pose = shot.poseAt(u);
     basis(pose, opt.aspect, b);
     const all = tape.everyone(t), p = all[tape.idx.get(beat.subject)];
-    vis += w * (t < beat.seenFrom ? 1 : (pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
-    let o = occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
+    vis += w * (t < (shot.held ?? beat.seenFrom) ? 1 : (pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
+    let o = t < shot.held ? 0 : occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
     // Prefer seeing both men of a pair side by side.
     if (beat.other && m >= 6) hidden += w * occlusion(b.x, b.y, b.z, p.x, p.y, [all[tape.idx.get(beat.other)]], p.id, k);
     // End-zone lettering across the foreground swallows the subject.
@@ -444,6 +457,7 @@ function heldFor(tape, shot, beat) {
   }
   let sum = 0;
   for (const { t, all, p, w } of beat.approach) {
+    if (t < shot.held) continue;
     shot.poseAt(shot.clockAt(t), e);
     const dx = p.x - e.x, dy = p.y - e.y, len = Math.hypot(dx, dy) || 1;
     let c = 0;
@@ -666,6 +680,9 @@ function withFall(tape, A, E, style) {
 //            subject has to be in view, and `tail`, seconds run on past the tape's
 //            end without `aftermath`; kit.one, kit.whole, kit.body and
 //            kit.qbF frame them. kit.wide is the usual wide preference.
+//            A beat may also bring `rig(kind, S, ctx, def)`, which places
+//            a candidate before `stage` sees it, `operate(o)`, which aims
+//            and zooms it, and `lens(W, du, beat)`, which reshapes its zoom.
 //   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
 //   lean     (shot, beat, tape) => added to a candidate's score.
 //   split    yield between placing a candidate and judging it.

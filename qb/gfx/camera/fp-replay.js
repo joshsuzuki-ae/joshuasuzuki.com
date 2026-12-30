@@ -20,6 +20,7 @@ import { replayJob, readTape } from "./replay.js";
 import { forwardEdit, candidates, lean, CROWD } from "./fp-edit.js";
 import { afterOptions, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
 import { stageFor } from "./venue.js";
+import { operate, samples, bodyOf, steadyLens } from "./fp-edit-frame.js";
 import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, blur, postBlocks } from "./geom.js";
 
 const HZ = 60, FIT = 15;
@@ -65,6 +66,55 @@ function seat(yaw, pitch, r, u, out) {
   return out;
 }
 
+// A shot that carries the ball is framed afresh for the open part of the
+// picture, so the ball stays in it whatever its shape.
+function refit(S, tape, A, sh, { aspect, cx, cy, grow, L, R, T, B }) {
+  const { shot, clock, tail } = S, own = shot.own, C = shot.of.carry;
+  const len = clock ? clock(shot.dur) : shot.dur;
+  const N = Math.max(2, Math.ceil(len * FIT)), du = len / N;
+  const e = {}, c = {}, k = {};
+  const cams = [], ts = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i * du;
+    cams.push(read(shot, u, e, {}));
+    ts.push(shot.t0 + (clock ? clock.back(u) : u));
+  }
+  const nom = (i) => pick(own.nom, clamp((i * du) / own.du, 0, own.N)) * grow;
+  const F = samples(C, tape, A, ts, (i) => [cams[i].x, cams[i].y, cams[i].z], (i, t) => {
+    const p = tape.P(shot.subject, t), list = bodyOf(p, 0.4);
+    if (S.last) endPoints(list, shot, tape, A, t, { tail, stopped: !!clock && i === N });
+    let aim = [p.x, p.y, 1.15];
+    const w = smooth((t - C.key) / 0.5);
+    if (w > 0) {
+      // Past the catch, aim where the baked shot aimed.
+      const m = cams[i], d = Math.max(2, Math.hypot(p.x - m.x, p.y - m.y, m.z - 1.15)), cp = Math.cos(m.pitch);
+      aim = [lerp(aim[0], m.x + Math.cos(m.yaw) * cp * d, w), lerp(aim[1], m.y + Math.sin(m.yaw) * cp * d, w), lerp(aim[2], m.z - Math.sin(m.pitch) * d, w)];
+    }
+    return { man: list, aim };
+  }, nom);
+  const w = (R - L) / 2, h = (T - B) / 2;
+  const view = { w: w * 0.94, h: h * 0.94, mw: w, mh: h };
+  const o = operate(F, view, { ...own.o, du, widest: WIDEST });
+  const mx = (L + R) / 2, my = (T + B) / 2;
+  const Y = new Float64Array(N + 1), P = new Float64Array(N + 1), TV = new Float64Array(N + 1);
+  for (let i = 0; i <= N; i++) {
+    TV[i] = Math.min(WIDEST, Math.exp(o.W[i]));
+    seat(o.Y[i], o.P[i], mx * TV[i], my * TV[i], k);
+    Y[i] = k.yaw; P[i] = k.pitch;
+  }
+  return (u, out) => {
+    if (clock) u = clock(u);
+    shot.poseAt(u, e);
+    const x = clamp(u / du, 0, N);
+    out.x = e.x; out.y = e.y; out.z = e.z;
+    out.yaw = pick(Y, x);
+    out.pitch = -pick(P, x);
+    out.roll = 0;
+    out.fov = fovOf(pick(TV, x));
+    return out;
+  };
+}
+
 // Fits one shot to a shape of picture.
 function fit(S, tape, A, baked, sh) {
   const { shot, clock, tail } = S;
@@ -81,6 +131,8 @@ function fit(S, tape, A, baked, sh) {
   const L = (2 * (a.left + padX) - 1) * aspect, R = (2 * (a.right - padX) - 1) * aspect;
   const T = 1 - 2 * (a.top + padY), B = 1 - 2 * (a.bottom - padY);
 
+  if (shot.own && shot.of && shot.of.carry) return refit(S, tape, A, sh, { aspect, cx, cy, grow, L, R, T, B });
+
   const len = clock ? clock(shot.dur) : shot.dur;
   const N = Math.max(2, Math.ceil(len * FIT)), du = len / N;
   const e = {}, c = {}, o = {}, k = {};
@@ -95,6 +147,9 @@ function fit(S, tape, A, baked, sh) {
     if (thrown && t >= A.relT && t < A.keyT && (shot.beat === "wide" || (shot.beat === "catch" && t > A.keyT - 0.4))) {
       const b = tape.B(t);
       if (b.air && (shot.beat === "wide" || Math.hypot(b.x - p.x, b.y - p.y, b.z - 1.5) < 6)) list.push([b.x, b.y, b.z]);
+    } else if (thrown && shot.beat === "release" && shot.of && shot.of.holdsBall && t >= A.relT && t < A.keyT) {
+      const b = tape.B(t);
+      if (b.air) list.push([b.x, b.y, b.z]);
     }
     if (S.last) endPoints(list, shot, tape, A, t, { tail, stopped: !!clock && i === N });
     pts.push(list);
@@ -124,10 +179,12 @@ function fit(S, tape, A, baked, sh) {
     W[i] = Math.log(Math.max(1, need / (cams[i].tv * grow)));
   }
   const sg = (sh.calm ? 0.6 : 0.35) * FIT, SW = envelope(W, sg);
+  let lens = Float64Array.from(cams, (m, i) => Math.log(m.tv * grow) + SW[i]);
+  if (!sh.calm && shot.beat !== "wide") lens = steadyLens(lens, du, 0.3, 0.35);
   // Then turn just far enough to bring them in.
   const turns = [0, 1, 2, 3].map(() => new Float64Array(N + 1));
   for (let i = 0; i <= N; i++) {
-    const s = spans[i], tv = Math.min(WIDEST, cams[i].tv * grow * Math.exp(SW[i]));
+    const s = spans[i], tv = Math.min(WIDEST, Math.exp(lens[i]));
     // Positive yaw turns left, which moves the picture right.
     turns[0][i] = Math.max(0, Math.atan(L * tv) - Math.atan(s.l));
     turns[1][i] = Math.max(0, Math.atan(s.r) - Math.atan(R * tv));
@@ -138,7 +195,7 @@ function fit(S, tape, A, baked, sh) {
   const [yl, yr, pu, pd] = turns.map((v) => envelope(v, sg));
   const DY = new Float64Array(N + 1), DP = new Float64Array(N + 1), TV = new Float64Array(N + 1);
   for (let i = 0; i <= N; i++) {
-    const tv = (TV[i] = Math.min(WIDEST, cams[i].tv * grow * Math.exp(SW[i])));
+    const tv = (TV[i] = Math.min(WIDEST, Math.exp(lens[i])));
     seat(cams[i].yaw, cams[i].pitch, cx * aspect * tv, cy * tv, k);
     DY[i] = k.yaw - cams[i].yaw + yl[i] - yr[i];
     DP[i] = k.pitch - cams[i].pitch + pu[i] - pd[i];
