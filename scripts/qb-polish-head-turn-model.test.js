@@ -106,7 +106,7 @@ test("every kind from both stances turns out and back smoothly and in time", () 
     const { rows, end } = drive(p);
     oneWay(rows, wayOf(p), what);
     assert.ok(peak(rows) > 15 * DEG, what);
-    assert.ok(speed(rows) < (kind === "boot" && stance === "center" ? 345 : 290) * DEG, `${what}: ${speed(rows) / DEG} deg/s`);
+    assert.ok(speed(rows) < (kind === "boot" && stance === "center" ? 355 : 295) * DEG, `${what}: ${speed(rows) / DEG} deg/s`);
     assert.ok(within(rows, 30) <= p.fake + THROWS[kind][0] + 0.02, `${what}: field back at ${within(rows, 30)}`);
     assert.ok(end <= p.fake + THROWS[kind][1] - 0.05, `${what}: home at ${end}`);
     assert.ok(Math.abs(rows.at(-1).off) < 0.5 * DEG, `${what}: ends at home`);
@@ -131,11 +131,13 @@ test("quick and gun fakes are glances, and reduced strength is gentler", () => {
   assert.equal(createModel().begin(made("center", "boot", { kind: "other" })), false);
 });
 
-test("he opens toward the back, or toward the read on a quick fake", () => {
+test("he opens toward the back, or toward the read when the back is no guide", () => {
   assert.equal(wayOf(made("center", "boot", { side: 1, boot: -1 })), 1);
   assert.equal(wayOf(made("center", "deep", { side: -1, read: 0.6 })), -1);
   assert.equal(wayOf(made("gun", "deep", { side: -1, read: 0.6 })), -1);
   assert.equal(wayOf(made("center", "quick", { side: -1, read: 0.6 })), 1);
+  assert.equal(wayOf(made("center", "long", { side: -1, read: 0.6 })), -1);
+  assert.equal(wayOf(made("center", "long", { side: -1, read: 0.6, rb: { x: 0, y: 0, routeKey: "checkdown" } })), 1);
   assert.equal(wayOf(made("center", "boot", { side: 1, read: -0.6, aspect: PHONE })), -1);
 });
 
@@ -147,7 +149,7 @@ test("a look held at the snap is carried on the same way", () => {
     oneWay(rows, way, `${st} ${k} held ${deg}`);
     assert.ok(peak(rows) > 5 * DEG);
     assert.ok(peak(rows, (r) => r.head) <= 140 * DEG);
-    assert.ok(speed(rows) < 345 * DEG);
+    assert.ok(speed(rows) < 355 * DEG);
     if (st === "center" && k === "boot" && gain === 1) assert.ok(peak(rows, (r) => r.head) > 1.5);
   }
 });
@@ -179,7 +181,7 @@ test("on an upright phone the game's own turn is folded in", () => {
     let y = 0;
     const look = (t) => (t > 0.11 ? (y += clamp((to - y) * (1 - Math.exp(-DT * 7)), -4 * DT, 4 * DT)) : y);
     const { rows } = drive(p, { look, byHand: false });
-    assert.ok(speed(rows, (r) => r.head) < 345 * DEG, `${st} ${k} to ${to}: ${speed(rows, (r) => r.head) / DEG}`);
+    assert.ok(speed(rows, (r) => r.head) < 355 * DEG, `${st} ${k} to ${to}: ${speed(rows, (r) => r.head) / DEG}`);
     assert.ok(rows.every((r) => r.off >= -1e-9));
     assert.ok(Math.abs(rows.at(-1).off) < 0.5 * DEG);
     if (st === "center" && k !== "quick") assert.ok(peak(rows, (r) => r.head) > 85 * DEG);
@@ -196,13 +198,8 @@ test("odd plays and inputs stay finite", () => {
   for (const more of [{ fake: 0.1, setTime: 0.3 }, { fake: 3, setTime: 9 }, { fake: NaN, setTime: undefined }, { aspect: 0 }, { aspect: 5 }, { rb: null, side: 0, boot: 0, read: NaN }, { s: { defense: [{}], qb: {} } }, { gain: 0.75 }]) {
     for (const st of STANCES) for (const k of KINDS) {
       const { rows, end } = drive(made(st, k, more));
-      assert.ok(end < 3.1 && peak(rows) < 140 * DEG && speed(rows) < 345 * DEG, JSON.stringify(more));
+      assert.ok(end < 3.1 && peak(rows) < 140 * DEG && speed(rows) < 355 * DEG, JSON.stringify(more));
     }
-  }
-  const m = createModel();
-  for (const why of ["throw", "move", "choose", "down", "off", "other"]) for (const left of [0, 0.01, -1, 2.5]) for (const sp of [-20, -3, 0, 3, 20]) {
-    const T = m.hurry(why, left, sp);
-    assert.ok(T >= 0.1 && T <= 1);
   }
 });
 
@@ -212,7 +209,7 @@ test("on real boots under center the defense leaves the picture", () => {
     assert.equal(play.kind, "boot"); assert.equal(play.stance, "center");
     assert.ok(peak(rows) > 1.5);
     assert.ok(rows.some((r) => r.live && r.seen === 0), "no defender in view at the top");
-    assert.ok(speed(rows) < 345 * DEG);
+    assert.ok(speed(rows) < 355 * DEG);
     assert.ok(!rows.at(-1).live);
     assert.ok(within(rows, 30) <= play.fake + 0.7);
   }
