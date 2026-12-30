@@ -3654,8 +3654,10 @@ function showMenu() {
 }
 
 // A snap that is over counts before he leaves. True when its grade is still to come.
-// `asking`: he may yet stay, so the teach tape is left where it is.
+// `asking`: he may yet stay, so the teach tape and a film still running are
+// left as they are. "film" when that film's snap is yet to be counted.
 function settleNow(asking = false) {
+  if (asking && app.runFilm && app.afterFilm && app.game.index < app.game.total - 1) return "film";
   if (app.replay && !asking) flow.stopReplay();
   if (app.runFilm) flow.skipFilm();
   settlePostPlay(app.postPlay);
@@ -3742,7 +3744,6 @@ const menus = tv.createMenus({
   quit: quitGame,
   settle: settleNow,
   elapsed: () => sitLiveElapsed(app.state),
-  leaveTape: () => app.replay && flow.stopReplay(),
   sound: () => audio.enabled,
   setSound,
   lead: menuLead,

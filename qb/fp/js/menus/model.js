@@ -387,8 +387,10 @@ export function gameState(g, theme, dateKey, elapsed = null) {
 
 // What is asked before `what` ends the game in progress, or null when nothing
 // would be lost. `what`: "restart", "quit", "switch", "book", "main".
-export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = false } = {}) {
+// `filmed`: one more snap is over and will count as he leaves.
+export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = false, filmed = false } = {}) {
   if (!g || g.over) return null;
+  if (filmed && g.mode === "daily") g = { ...g, index: g.index + 1, snaps: [...g.snaps, { result: {}, grade: {} }] };
   const sit = g.mode === "situation";
   const n = g.snaps.length;
   const name = book && PLAYBOOKS[book] ? PLAYBOOKS[book].displayName : "";

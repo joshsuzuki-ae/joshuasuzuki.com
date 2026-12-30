@@ -158,22 +158,24 @@ export function createMenus(host) {
     root.toggleAttribute("data-drawn", drawnOnce || !!app.state);
   };
   const ask = (q, yes) => shell.ask(q && { info: info(), ...q }, yes, askView);
-  // Counts a snap just finished. True when its grade is still to come.
+  // Counts a snap just finished, for the question about leaving.
   function settle(g) {
-    if (g.mode !== "daily") return false;
+    if (g.mode !== "daily") return { pending: false, filmed: false };
     const n = g.snaps.length;
-    const pending = !!host.settle(true);
+    const r = host.settle(true);
     if (g.snaps.length !== n && live() && shell.has("pause")) shell.renew(pause(g));
-    return pending;
+    return { pending: r === true, filmed: r === "film" };
   }
   // Asks before `what` ends the game in progress. A snap just finished counts first.
   function askLeave(what, more, yes) {
     const was = live();
-    const pending = !!was && settle(was);
+    const { pending, filmed } = was ? settle(was) : { pending: false, filmed: false };
     if (was && !live()) return host.result();
-    const q = leaveAsk(was, what, { dateKey, pending, ...more });
+    const q = leaveAsk(was, what, { dateKey, pending, filmed, ...more });
     ask(q && { ...q, what, game: was, pending }, () => {
-      if (was && was.mode === "daily" && host.leaveTape) host.leaveTape();
+      if (!was || was.mode !== "daily") return yes();
+      host.settle();
+      if (filmed && !live()) return host.result();
       yes();
     });
   }
@@ -241,11 +243,14 @@ export function createMenus(host) {
   function toMain(ev) {
     const g = live();
     if (!g || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    const pending = settle(g);
-    const q = leaveAsk(g, "main", { dateKey, pending });
+    const { pending, filmed } = settle(g);
+    const q = leaveAsk(g, "main", { dateKey, pending, filmed });
     if (!q) return;
     ev.preventDefault();
-    ask({ ...q, what: "main", game: g, pending }, () => location.assign(href));
+    ask({ ...q, what: "main", game: g, pending }, () => {
+      if (filmed) host.settle();
+      location.assign(href);
+    });
   }
 
   function guide() {

@@ -9,9 +9,11 @@ export function askView(q, answer) {
   // (With no way to say no, it only tells.)
   const no = q.no ? button({ label: q.no, kind: "primary", nav: "no", sound: "back", go: () => answer(false) }) : null;
   const yes = button({ label: q.yes, kind: !no ? "primary" : q.danger ? "danger" : "", nav: "yes", sound: "select", go: () => answer(true) });
+  // Only a press that began beside the card cancels, and not a double click's second half.
+  let beside = false;
   const el = h(
     "div",
-    { class: "qm-ask", onclick: (ev) => ev.target === el && (cue("back"), answer(false)) },
+    { class: "qm-ask", onpointerdown: (ev) => (beside = ev.target === el), onclick: (ev) => ev.target === el && beside && ev.detail < 2 && (cue("back"), answer(false)) },
     card(
       "qm-ask-card",
       { "aria-labelledby": "qm-ask-title", "aria-describedby": "qm-ask-say", "data-tone": q.danger ? "bad" : null },

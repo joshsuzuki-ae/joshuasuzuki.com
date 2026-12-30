@@ -542,3 +542,11 @@ test("the pause menu agrees with the score bug and the card in play", async () =
   assert.equal(at({ clock: 100 }, {}, 2).clock, "1:38");
   assert.equal(at({ clock: 100, untimedDown: true }, {}, 2).clock, "1:40");
 });
+
+test("a snap whose film is still running counts in the question about leaving", async () => {
+  const { leaveAsk } = await menus("model.js");
+  const g = daily();
+  assert.match(leaveAsk(g, "quit", { dateKey: DAY, filmed: true }).say, /first snap is saved/);
+  assert.match(leaveAsk(g, "main", { dateKey: DAY, filmed: true }).say, /saved/);
+  assert.equal(g.snaps.length, 0);
+});
