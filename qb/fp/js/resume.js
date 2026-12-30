@@ -4,9 +4,12 @@ import { passerRating } from "../../js/sim/grading.js";
 
 function cleanSnap(sn) {
   if (!sn || !sn.grade || !sn.result) return null;
+  // What the result bar said of it, for the menus.
+  const told = sn.told && typeof sn.told.outcome === "string" && typeof sn.told.reason === "string" ? { outcome: sn.told.outcome.slice(0, 80), reason: sn.told.reason.slice(0, 400) } : null;
   return {
     concept: sn.concept || "",
     ...(sn.called ? { called: String(sn.called) } : {}),
+    ...(told ? { told } : {}),
     coverage: sn.coverage || sn.grade.coverage || "",
     firstDown: !!sn.firstDown,
     result: {

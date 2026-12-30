@@ -21,6 +21,13 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
   let frames = [];
   const frameOf = (k) => frames[k];
   const live = () => !!rp && app.replay === rp;
+  // The first frame the flow would stop on. Its own test settles rounding,
+  // or a beat a hair past a frame's time would never be reached by a jump.
+  function firstFrame(t) {
+    let f = Math.max(0, Math.ceil(t / dt - 1e-6) - 1);
+    while ((f + 1) * dt < t) f++;
+    return f;
+  }
 
   function apply() {
     rp.holdUntil = 0;
@@ -60,13 +67,19 @@ export function createTapeControl({ app, flow, now, dt = 1 / 60 }) {
 
   const ctl = {
     // Take hold of the tape the flow has just started. True when it is new.
-    attach() {
+    // `more(beats, duration)` may give one more beat to end on.
+    attach(more) {
       if (!app.replay || app.replay === rp) return false;
       rp = app.replay;
       beats = rp.beats.slice();
+      const extra = more && more(beats, app.frames.length * dt);
+      if (extra) {
+        beats.push(extra);
+        rp.beats = beats.slice();
+      }
       // The frame each beat falls on, in the order the flow takes them.
       let prev = 0;
-      frames = beats.map((b) => (prev = Math.max(prev, Math.max(0, Math.ceil(b.t / dt - 1e-6) - 1))));
+      frames = beats.map((b) => (prev = Math.max(prev, firstFrame(b.t))));
       while (frames.length && frames[frames.length - 1] > last()) {
         frames.pop();
         beats.pop();
