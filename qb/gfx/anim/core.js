@@ -407,7 +407,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
         const fell = c.kind === "tackle" || c.kind === "sack";
         if (!fell && !b.down && !(c.kind == null)) continue;
         const x = b.pelvis[0], y = b.pelvis[1];
-        if (!b.down && b.pelvis[2] / view.scale > 0.8 && b.head[2] / view.scale > 1.3) { ground.set(id, null); continue; }
+        // A tackle is in the way from the hit on, while the two are still up.
+        if (!fell && !b.down && b.pelvis[2] / view.scale > 0.8 && b.head[2] / view.scale > 1.3) { ground.set(id, null); continue; }
         const ends = [b.head[0] + (b.head[0] - x) * 0.2, b.head[1] + (b.head[1] - y) * 0.2];
         for (const p of b.feet) ends.push(p[0], p[1]);
         for (const p of b.hands || []) ends.push(p[0], p[1]);
@@ -434,9 +435,11 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       if (over) {
         // Reaching for a hit gives way to catching, throwing and falling.
         const I = m.intent, free = I.down ? 0 : 1 - Math.max(I.why === "catch" ? 1 : 0, m.memo.world, m.pass && m.pass.on ? m.pass.w : 0, m.reach ? m.reach.w : 0);
-        m.give = m.cut || !m.owned || !m.over ? free : clamp(m.give + clamp(free - m.give, -view.dt / 0.15, view.dt / 0.3), 0, 1);
+        m.give = m.cut || !(m.owned || m.held) || !m.over ? free : clamp(m.give + clamp(free - m.give, -view.dt / 0.15, view.dt / 0.3), 0, 1);
         share = ease(m.give);
       }
+      // Held off altogether, it still eases back in afterwards.
+      m.held = over && share < 1;
       if (c) {
         const w = (c.w ?? 1) * share;
         const L = c.local;

@@ -9,9 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, looks, teams, bowl, venues, build, parts, signs, stadium, link, camera, kit] = await Promise.all(
+const [shared, lighting, looks, teams, bowl, venues, build, parts, signs, stadium, link, camera, kit, dye] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "gfx/render/looks/index.js", "js/render/teams.js", "gfx/stadium/bowl.js", "gfx/stadium/venues.js",
-    "gfx/stadium/build.js", "gfx/stadium/parts.js", "gfx/stadium/signs.js", "gfx/render/stadium.js", "gfx/stadium/link.js", "gfx/camera/geom.js", "gfx/stadium/kit.js"].map(load),
+    "gfx/stadium/build.js", "gfx/stadium/parts.js", "gfx/stadium/signs.js", "gfx/render/stadium.js", "gfx/stadium/link.js", "gfx/camera/geom.js", "gfx/stadium/kit.js", "gfx/stadium/dye.js"].map(load),
 );
 const { THREE, CENTER_X, MID_Y, BAKED_SHADOW } = shared;
 
@@ -85,7 +85,19 @@ test("geometry is sound and within budget", () => {
     assert.ok(G.shell.idx.length / 3 < 170000, `${key}: ${G.shell.idx.length / 3} triangles`);
     assert.ok(G.far.idx.length / 3 < 40000, `${key}: scenery`);
     assert.ok(S.seats.length > 24000 && S.seats.length < 60000, `${key}: ${S.seats.length} seats`);
-    assert.ok(dyes.length <= 32);
+    assert.ok(dyes.length < 32, `${key}: room for every dye`);
+  }
+});
+
+test("a dye that hands back a team color stays its own", () => {
+  const team = [[0.8, 0.02, 0.02], [0.01, 0.01, 0.01], [0.6, 0.5, 0.5]];
+  for (let i = 0; i < 2; i++) {
+    const book = dye.openDyes();
+    const same = dye.dye((a, b, c) => c), other = dye.dye((a, b, c) => c);
+    const mixed = dye.blend(other, [0, 0, 0], 0.5);
+    dye.closeDyes();
+    assert.notEqual(same.dye, other.dye);
+    assert.deepEqual(book[mixed.dye](...team), [0.3, 0.25, 0.25]);
   }
 });
 

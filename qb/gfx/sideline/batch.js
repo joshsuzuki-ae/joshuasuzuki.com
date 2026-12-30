@@ -136,9 +136,9 @@ export function createChooser(items, budget) {
         const d = Math.max(0.5, -q.copy(it.at.center).applyMatrix4(camera.matrixWorldInverse).z);
         it.scale = focal / d;
         it.px = (it.scale * (it.bias || 1)) / api.reach;
-        if (it.scale < (it.cut || 0) * api.reach * (was === -1 ? 1 : 0.9)) { it.want = -1; continue; }
+        if (it.scale < (it.cut || 0) * api.reach * (was === -1 ? 1.1 : 0.8)) { it.want = -1; continue; }
         // What already holds detail keeps its place in line a little longer.
-        it.rank = it.px * (was === 0 ? 1.25 : was === 1 ? 1.1 : 1);
+        it.rank = it.px * (was === 0 ? 1.5 : was === 1 ? 1.3 : 1);
         it.want = 2;
         used += it.tris[2];
         seen.push(it);

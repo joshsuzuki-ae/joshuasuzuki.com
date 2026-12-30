@@ -109,8 +109,8 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   const grade = (b) => {
     const L = LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
-    b.players.squad?.quality?.(level);
     b.link?.quality(level);
+    b.players.squad?.quality?.(level);
     if (b.extra && b.extra.quality) b.extra.quality(level, L);
     hooks.graded(b, level, L);
   };
@@ -159,6 +159,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     if (!alive()) return null;
     const lit = { ...assets, sky };
     await prepareStadium(t, lit, aniso);
+    if (!alive()) return null;
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
     stages.at("build");
@@ -249,6 +250,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       b.turf.quality(0);
       const hide = [b.players.group, ...hidden];
       progressed();
+      if (cues) pipe.adopt(overlay ||= createOverlay({ renderer }));
       await light.capture(hide, [CENTER_X, spot.los], () => compile(meshesIn(scene)));
       progressed();
       warming = null;
@@ -399,6 +401,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       } else { F.cone = null; b.light.vision(null); }
       const focus = frame.focus || [s.qb.x, s.qb.y + 10];
       b.light.follow(focus[0], focus[1]);
+      b.light.frame(frame, camera, { out, level }); pipe.frame(frame, camera);
 
       const ctx = core && core.ctx, play = (core && core.play) || s;
       const won = ctx && play.phase === "dead" && !ctx.replay ? wonBy(play) : null;

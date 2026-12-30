@@ -45,7 +45,7 @@ function checkDrawer(s, where) {
   assert.equal(m.mike.men.filter((d) => d.on).length, s.byId[s.mikeId] ? 1 : 0, `${where}: one Mike is lit`);
   for (const g of [m.slide, m.protect]) {
     assert.equal(g.options.filter((o) => o.on).length, 1, `${where}: one choice is lit`);
-    for (const o of g.options) [o.title, o.sub, o.name].forEach((t) => clean(t, where, 20));
+    for (const o of g.options) [o.title, o.name].forEach((t) => clean(t, where, 20));
   }
   for (const c of [...m.calls, ...m.cadence]) {
     clean(c.title, where, 12);

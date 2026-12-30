@@ -1,0 +1,254 @@
+// The pass in the air as it is drawn, shared by everyone going for it.
+// While it flies this reads only the shape of the throw and the players
+// on screen. How it ended is read once it has.
+import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { DT } from "../../../../js/sim/engine.js";
+import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "../../../../js/sim/field.js";
+import { steer, integrate } from "../../../../js/sim/players.js";
+import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
+import { clamp, smooth } from "../../locomotion/math.js";
+
+const shared = new WeakMap();
+
+function flightOf(F) {
+  let f = shared.get(F);
+  if (!f) {
+    f = {
+      of: null, key: NaN, on: false, air: false, was: false, ended: false, b: null, id: "", flip: false,
+      T: 0, lag: 0, now: 0, left: 0, meetT: 0, step: DT, bx: 0, by: 0, fx: 0, fy: 0, tx: 0, ty: 0, ux: 0, uy: 1, len: 1,
+      along: 0, across: 0,
+      at: [0, 0, 0], meet: [0, 0, 0], vel: [0, 0, 0], last: [0, 0, 0], lastT: 0, seen: false,
+      since: 0, endT: 0, taker: "", loose: false, touched: false, why: "", fall: [0, 0, 0],
+      rec: null, foe: null, foeD: 99, recAt: { x: 0, y: 0, vx: 0, vy: 0, face: 0 }, recT: -1, settle: 0, shown: 0, skew: 0, other: "", stamp: null,
+      wrap: { ball: null, result: { why: "" }, t: 0 },
+    };
+    shared.set(F, f);
+  }
+  return f;
+}
+
+// Where the ball is drawn `t` seconds after the release.
+export function flightAt(f, t, o = [0, 0, 0]) {
+  const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
+  o[0] = f.fx + (f.tx - f.fx) * k + f.bx * k;
+  o[1] = f.fy + (f.ty - f.fy) * k + f.by * k;
+  o[2] = Math.max(0.12, ballHeightAt(f.b, k * f.T));
+  return o;
+}
+export function flightVel(f, t, o = [0, 0, 0]) {
+  const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
+  o[0] = (f.tx - f.fx + f.bx) / span; o[1] = (f.ty - f.fy + f.by) / span;
+  o[2] = ((f.b.vz0 - GRAVITY * k * f.T) * f.T) / span;
+  return o;
+}
+
+export const itemOf = (F, id) => {
+  const L = F.items;
+  for (let i = 0; i < L.length; i++) if (L[i].p.id === id) return L[i];
+  return null;
+};
+
+function begin(f, F, s, b) {
+  f.of = s.offense; f.key = b.releaseT; f.on = true; f.b = b;
+  f.id = s.throwInfo.targetId || b.targetId || "";
+  f.flip = isFlip(s);
+  f.T = b.T; f.fx = b.from.x; f.fy = b.from.y; f.tx = b.target.x; f.ty = b.target.y;
+  f.len = Math.max(0.1, Math.hypot(f.tx - f.fx, f.ty - f.fy));
+  f.ux = (f.tx - f.fx) / f.len; f.uy = (f.ty - f.fy) / f.len;
+  // How far the throw strayed from where it was meant to go.
+  const aim = b.aim || b.target, ex = f.tx - aim.x, ey = f.ty - aim.y;
+  f.along = ex * f.ux + ey * f.uy; f.across = -ex * f.uy + ey * f.ux;
+  f.lag = !f.flip && s.qb && itemOf(F, s.qb.id) ? releaseLag(b) : 0;
+  f.bx = f.by = 0; f.seen = false; f.air = false; f.ended = false;
+  f.since = 0; f.taker = ""; f.loose = f.touched = false; f.why = "";
+  f.foe = null; f.other = ""; f.foeD = 99; f.endT = f.T; f.recT = -1;
+  // The simulation settles the catch on its first step at or past T.
+  f.settle = clamp(Math.ceil((f.key + f.T) / DT - 1e-4) * DT - f.key, f.T, f.T + DT);
+  f.skew = 0;
+}
+
+// Seconds a tape's clock runs ahead of the simulation's, read off where
+// the tape has the ball.
+function skewOf(f, s, b) {
+  if (!s.tape || !Number.isFinite(b.x + b.y)) return 0;
+  const dx = b.x - f.fx, dy = b.y - f.fy, k = (dx * f.ux + dy * f.uy) / f.len;
+  if (k <= 0.02 || k >= 0.98 || Math.abs(-dx * f.uy + dy * f.ux) > 0.05) return f.skew;
+  const off = Math.round((s.t - f.key - k * f.T) / DT) * DT;
+  return Math.abs(off) < 0.1 ? off : 0;
+}
+
+// The last moment the ball will be drawn in flight.
+function lastShown(f, now, dt) {
+  const step = dt > 0.002 ? dt : f.step;
+  const n = Math.max(0, Math.ceil((f.settle - now) / step - 0.01) - 1);
+  f.shown = now + (n + 1) * step;
+  return Math.min(f.T, now + n * step);
+}
+
+// Once a frame.
+export function stepFlight(F, dt, cut) {
+  const f = flightOf(F);
+  if (f.stamp === F.ctx && !cut) return f;
+  f.stamp = F.ctx;
+  const s = F.play, b = s.ball, ti = s.throwInfo;
+  const thrown = !!ti && !!b && b.T > 0 && !!b.from && !!b.target && Number.isFinite(b.vz0) && Number.isFinite(b.releaseT)
+    && !b.throwaway && !ti.throwaway && s.phase !== "presnap" && s.phase !== "live" && b.state !== "held";
+  if (!thrown) { f.on = f.air = f.was = f.ended = false; f.of = null; f.rec = f.foe = null; return f; }
+  const fresh = cut || !f.on || f.of !== s.offense || f.key !== b.releaseT;
+  if (fresh) begin(f, F, s, b);
+  f.b = b;
+  if (dt > 0.002) f.step = dt;
+  const lead = F.ctx.lead || 0;
+  f.rec = f.id ? itemOf(F, f.id) : null;
+  f.was = f.air;
+  if (b.state === "air") {
+    if (f.ended) begin(f, F, s, b);
+    f.air = true;
+    f.skew = skewOf(f, s, b);
+    f.now = clamp(s.t - b.releaseT + lead, 0, f.T);
+    f.left = f.T - f.now;
+    const bent = !f.flip && !F.eye ? catchBent(s) : null;
+    f.bx = bent ? bent.dx : 0; f.by = bent ? bent.dy : 0;
+    flightAt(f, f.now, f.at);
+    f.meetT = lastShown(f, s.t - b.releaseT - f.skew + lead, dt);
+    flightAt(f, f.meetT, f.meet);
+    flightVel(f, f.meetT, f.vel);
+    f.last[0] = f.at[0]; f.last[1] = f.at[1]; f.last[2] = f.at[2]; f.lastT = f.now; f.seen = true;
+    if (f.left < 1.4) scout(f, F);
+    return f;
+  }
+  f.air = false;
+  const after = s.phase === "dead" && !F.ctx.replay ? F.ctx.deadFor || 0 : 0;
+  if (!f.ended) {
+    f.ended = true;
+    settle(f, F, s, b, lead, after);
+  } else f.since += dt || (F.tape ? clamp(F.shift || 0, 0, 0.25) : 0);
+  if (f.loose) fallen(f, F, s, lead);
+  return f;
+}
+
+// Nearest defender in view to where the ball comes down.
+function scout(f, F) {
+  const L = F.items, left = f.left, x = f.meet[0], y = f.meet[1];
+  let best = null, bd = 99;
+  for (let i = 0; i < L.length; i++) {
+    const it = L[i], p = it.p;
+    if (p.side !== "D" || (p.rush && p.rush.phase !== "dropped")) continue;
+    const d = left < 1 ? closesIn(f, F.play, it) : closes(it, x, y, left);
+    if (d < bd) { bd = d; best = it; }
+  }
+  f.foe = best; f.foeD = bd;
+  if (f.rec && f.recT !== F.play.t) { arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t; }
+  // A teammate nearer the spot than the man it was meant for.
+  f.other = "";
+  const rd = f.rec ? Math.hypot(f.recAt.x - f.tx, f.recAt.y - f.ty) : 99;
+  if (rd > 1 && left < 0.8) {
+    let od = rd - 0.3;
+    for (let i = 0; i < L.length; i++) {
+      const it = L[i], p = it.p;
+      if (p.side !== "O" || it === f.rec || p === F.play.qb || !p.route || p.status === "blocking" || p.route.stalk || p.screenBlock) continue;
+      if (Math.abs(it.x - f.tx) > 8 || Math.abs(it.y - f.ty) > 8) continue;
+      const d = Math.hypot(it.x + (p.vx || 0) * left * 0.75 - f.tx, it.y + (p.vy || 0) * left * 0.75 - f.ty);
+      if (d < od && d < 1.6) { od = d; f.other = p.id; }
+    }
+  }
+}
+
+// How near a defender will come to where the ball comes down.
+const probe = { x: 0, y: 0, vx: 0, vy: 0, face: 0 };
+export function closesIn(f, s, it) {
+  const p = it.p, d = Math.hypot(f.tx - p.x, f.ty - p.y);
+  if (d > 1.5 + f.left * 11) return d - f.left * 11;
+  if (p.faceTarget || ((p.vx || 0) * (f.tx - p.x) + (p.vy || 0) * (f.ty - p.y)) < 0.5 * d) return closes(it, f.tx, f.ty, f.left);
+  arrival(f, s, p, probe, true);
+  return Math.hypot(f.tx - probe.x, f.ty - probe.y);
+}
+
+// How near a defender will be to (x, y) in `left` seconds.
+function closes(it, x, y, left) {
+  const p = it.p, vx = p.vx || 0, vy = p.vy || 0, dx = x - it.x, dy = y - it.y, d = Math.hypot(dx, dy);
+  if (d < 1e-4) return 0;
+  const toward = (vx * dx + vy * dy) / d;
+  const gain = toward > 0 ? Math.min(d, (toward + 2.5 * left) * left) : toward * left * 0.5;
+  return Math.max(0, d - gain);
+}
+
+function settle(f, F, s, b, lead, after) {
+  const tail = s.incompleteTail || null, res = s.result;
+  const held = b.state === "carried" && F.holder && F.holder !== s.qb;
+  f.taker = held ? F.holder.id : "";
+  f.loose = b.state === "dead";
+  let t;
+  if (tail && f.loose) t = s.tape && Number.isFinite(tail.missTapeT) ? tail.missTapeT : tail.missT;
+  else if (s.catchFrom && Number.isFinite(s.catchFrom.t)) t = s.catchFrom.t + f.skew;
+  else if (Number.isFinite(s.yacStart)) t = s.yacStart + f.skew;
+  else t = f.seen ? s.t : b.releaseT + f.T;
+  f.endT = clamp(t - b.releaseT - f.skew, 0, f.T + DT);
+  // (A replay may withhold the result; the catch it settled still says.)
+  f.why = f.loose ? (tail ? tail.why : (res && res.why) || (s.catchInfo && s.catchInfo.why)) || "" : "";
+  if (f.seen) {
+    f.since = 0;
+    f.meetT = f.lastT;
+    f.meet[0] = f.last[0]; f.meet[1] = f.last[1]; f.meet[2] = f.last[2];
+  } else {
+    f.since = Math.max(0, s.t + lead - t + after);
+    f.meetT = Math.min(f.T, f.endT);
+    flightAt(f, f.meetT, f.meet);
+  }
+  f.left = 0;
+  flightVel(f, f.meetT, f.vel);
+  if (f.loose) {
+    f.wrap.ball = tail || b; f.wrap.t = tail ? tail.missT : s.t; f.wrap.result.why = f.why;
+    f.touched = deadBall(f.wrap, 0).loose;
+  }
+}
+
+function fallen(f, F, s, lead) {
+  const tail = s.incompleteTail || null;
+  let d, since;
+  if (tail) {
+    since = tail.active ? Math.max(0, tail.elapsed + lead) : F.ctx.replay ? Math.max(0, s.t + lead - tail.missTapeT) : tail.duration + (F.ctx.deadFor || 0);
+    f.wrap.ball = tail; f.wrap.t = tail.missT; f.wrap.result.why = f.why;
+    d = deadBall(f.wrap, since);
+  } else {
+    since = F.ctx.replay ? 0 : F.ctx.deadFor || 0;
+    f.wrap.ball = s.ball; f.wrap.t = s.t; f.wrap.result.why = f.why;
+    d = deadBall(f.wrap, since);
+  }
+  const keep = f.seen ? 1 - smooth(0, 0.4, since) : 0;
+  if (!Number.isFinite(d.x + d.y + d.z)) { f.fall[0] = f.meet[0]; f.fall[1] = f.meet[1]; f.fall[2] = f.meet[2]; return; }
+  f.fall[0] = d.x + f.bx * keep; f.fall[1] = d.y + f.by * keep; f.fall[2] = Math.max(0.12, d.z);
+}
+
+// Where the man thrown to will be when the ball gets there, run forward
+// on a stand-in with the steering the simulation gives him.
+const ghost = { x: 0, y: 0, vx: 0, vy: 0, facing: 0, side: "O", attrs: null, fatigue: 1, held: 1, down: 0, faceTarget: null };
+const ARRIVE = { arrive: true, brakeScale: 0.75 }, THROUGH = { arrive: false }, CLOSE = { arrive: true };
+export function arrival(f, s, p, out, def = false) {
+  const el = s.t - f.key - f.skew, left = f.T - el;
+  out.x = p.x; out.y = p.y; out.vx = p.vx || 0; out.vy = p.vy || 0; out.face = p.facing || 0;
+  // Steps still to run before the one that settles the catch, which
+  // reads where he stands before moving him.
+  const n = Math.min(100, Math.round((f.settle - el) / DT) - 1);
+  if (n <= 0) return out;
+  const A = p.attrs;
+  if (!A || !(A.speed > 0) || !(A.decel > 0) || !(A.accel > 0)) {
+    out.x += out.vx * left * 0.8; out.y += out.vy * left * 0.8;
+    return out;
+  }
+  ghost.x = p.x; ghost.y = p.y; ghost.vx = out.vx; ghost.vy = out.vy; ghost.facing = out.face; ghost.side = p.side;
+  ghost.attrs = A; ghost.fatigue = p.fatigue ?? 1; ghost.held = 1; ghost.down = p.down || 0;
+  const bx = clamp(f.tx, 0.4, FIELD_WIDTH - 0.4), by = Math.min(f.ty, END_LINE_OPP - 0.4);
+  for (let i = 0, e = el; i < n; ) {
+    const k = n - i > 40 ? 2 : 1, h = k * DT;
+    i += k; e += h;
+    if (def) steer(ghost, f.tx, f.ty, h, CLOSE);
+    else if (e > 0.12) {
+      const need = Math.hypot(bx - ghost.x, by - ghost.y) / Math.max(0.05, f.T - e);
+      steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
+    }
+    integrate(ghost, h);
+  }
+  out.x = ghost.x; out.y = ghost.y; out.vx = ghost.vx; out.vy = ghost.vy; out.face = ghost.facing;
+  return out;
+}

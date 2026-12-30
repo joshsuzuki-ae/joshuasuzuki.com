@@ -11,6 +11,9 @@
 //   byWay()       world direction the poses underneath part along
 //   urgent()      the rusher is about to hit the ball carrier
 //   help()        side of a that a helper leans in from, or 0
+//   odds()        0..1, how far the rusher is winning the rep
+//   deal          { n, o }: this pair's turn in the snap, for variety
+//   others()      names of the moves other pairs are playing
 //   move          play only this move (for inspection)
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
 import { SHAPES, GIRTH, overlap } from "../body.js";
@@ -20,9 +23,10 @@ import { onTrunk } from "../approaches/ik/common.js";
 import { spanOf, spotSpan, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
+import { pickStyles } from "./styles.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
-export const MOVES = { bull: MV.BULL, swim: MV.SWIM, rip: MV.RIP, tug: MV.TUG, stone: MV.STONE, break: { ...MV.BREAK, dur: 0.9 }, drive: MV.driveMove(0, 1), push: MV.driveMove(1, 1) };
+export const MOVES = { bull: MV.BULL, swim: MV.SWIM, rip: MV.RIP, speed: MV.SPEED, long: MV.LONG, club: MV.CLUB, duel: MV.DUEL, tug: MV.TUG, stone: MV.STONE, break: { ...MV.BREAK, dur: 0.9 }, drive: MV.driveMove(0, 1), push: MV.driveMove(1, 1) };
 
 // A follower whose stiffness can change from step to step.
 const fol = (x = 0) => ({ x, v: 0 });
@@ -31,6 +35,8 @@ function to(o, g, w, z = 1) {
   o.g = g;
   return o.x;
 }
+// Clamps with rounded corners `r` wide.
+const soft = (x, lo, hi, r) => (x < lo + r ? lo + r * Math.exp((x - lo - r) / r) : x > hi - r ? hi - r * Math.exp((hi - r - x) / r) : x);
 // Quick going out, slower coming back.
 const snap = (o, g, fast, slow) => to(o, g, Math.abs(g) > Math.abs(o.x) ? fast : slow, 0.75);
 
@@ -73,25 +79,49 @@ export function fight(spec) {
   const girth = poses.reduce((s, P) => s + GIRTH[P.build].front * P.k, 0);
   const size = (poses[0].k + poses[1].k) / 2.1 + (girth - 0.67) * 0.35;
   const grip = 0.4 + girth * 0.22;
-  const lead = R() < 0.5 ? 1 : -1;
+  const pass = !spec.run;
+  const lead0 = R() < 0.5 ? 1 : -1;
   const outward = spec.out || (R() < 0.5 ? 1 : -1);
   const edge = !!spec.edge;
+  const style = pickStyles(R, edge, spec.deal);
+  // The side of the blocker the rusher works on. `lead` moves the blocker
+  // the other way.
+  let works = edge || R() < 0.6 ? outward : -outward;
+  const lead = pass ? -works : lead0;
+  const half = pass ? style.b.half * (0.85 + R() * 0.2) : 0.15;
   const drift = [0.7 + R() * 1.9, R() * 6.28, 0.5 + R() * 1.5, R() * 6.28];
   const C = { x: fol(), y: fol(), axis: fol(), go: fol(), across: fol() };
-  const pair = { surge: fol(), sway: fol(), twist: fol(), open: fol(), room: fol(), cx: fol(), cy: fol() };
+  const pair = { surge: fol(), sway: fol(), twist: fol(), open: fol(), room: fol(), cx: fol(), cy: fol(), odds: fol(), duel: fol(), lead: fol(lead) };
+  // -1 the blocker owns the rep, +1 the rusher does.
+  const oddsNow = () => {
+    if (!pass) return 0;
+    if (spec.odds) return clamp(spec.odds() * 2 - 1, -1, 1);
+    const due = spec.shedIn ? spec.shedIn() : Infinity;
+    return clamp(0.9 - due * 0.6, -0.6, 1);
+  };
 
   let t = 0, first = true, out = null, ot = 0, way = 1;
-  let act = null, nextAct = 0.12 + R() * 0.25, nextMove = 0.35 + R() * 0.6, lastMove = "", broke = false;
+  let act = null, nextAct = 0.12 + R() * 0.25, nextMove = 0.35 + R() * 0.6, lastMove = "", broke = false, answer = false, count = 0;
+  // Most pairs open with a move, staggered so that they do not all go at once.
+  if (pass) { nextAct = 0.1 + R() * 0.15 + (spec.deal ? (spec.deal.n % 4) * 0.1 : 0); nextMove = R() < 0.8 ? nextAct : nextAct + 0.5; }
   const CV = [0, 0, 0];
 
   const men = poses.map((P, k) => {
-    const S = SHAPES[P.build];
+    const S = SHAPES[P.build], st = k ? style.b : style.a, v = pass ? 1 : 0.5;
+    const jit = (a) => (R() - 0.5) * a;
+    const foot = R() < 0.5 ? 1 : -1, tilt = R() < 0.5 ? 1 : -1;
     return {
-      k, P, s: k ? -1 : 1, r: { u: S[5].r * P.k, f: S[6].r * P.k },
-      steps: createSteps(P, R, { width: (P.build === "lineman" ? 0.22 : 0.21) + (k ? -0.01 : 0.01), stagger: k ? 0.14 : 0.1, lead: R() < 0.5 ? 1 : -1, dur: 0.27 + R() * 0.06, lift: 0.058 + R() * 0.012 }),
-      tempo: 0.94 + R() * 0.14, lean: (k ? 0.72 : 0.66) - (spec.run ? 0.06 : 0) + (R() - 0.5) * 0.06, hip: (spec.run ? 0.83 : 0.8) + (R() - 0.5) * 0.04,
+      k, P, s: k ? -1 : 1, r: { u: S[5].r * P.k, f: S[6].r * P.k }, st,
+      // In this man's own frame. The rusher leans off the blocker's middle
+      // and shows his chest that way.
+      cant: st.cant * v * (k && pass ? -1 : tilt) * (0.7 + R() * 0.6),
+      blade: st.blade * v * (pass ? (k ? -1 : 0.7 + tilt * 0.4) : tilt) * (0.7 + R() * 0.6),
+      busy: st.busy * (0.9 + R() * 0.2), load: fol(),
+      steps: createSteps(P, R, { width: (P.build === "lineman" ? 0.22 : 0.21) + (k ? -0.01 : 0.01) + st.wide * v + (pass && !k ? 0.02 : 0) + jit(0.03), stagger: (k ? 0.14 : 0.1) + st.stag * v + jit(0.04),
+        lead: pass && edge && !k ? -outward : foot, dur: (pass ? 0.23 : 0.27) + R() * 0.05, lift: 0.06 + R() * 0.015, crisp: pass, rest: pass ? 0.75 * st.tempo : 1, splay: 0.14 + R() * 0.16 }),
+      tempo: (0.94 + R() * 0.14) * st.tempo, lean: (pass ? (k ? 0.71 : 0.67) : (k ? 0.72 : 0.66) - 0.06) + st.lean * v + jit(0.08), hip: (pass ? 0.8 : 0.83) + st.hip * v + jit(0.04),
       pitch: fol(), rise: fol(), roll: fol(), turn: fol(), shift: fol(), hipS: fol(), bob: fol(), base: fol(), yaw: fol(), back: fol(), wide: fol(1), gx: fol(), gy: fol(), up: fol(), goalShift: 0, nextShift: 0.4 + R() * 0.6,
-      hands: [0, 1].map(() => ({ h: fol(), a: fol(), gh: 0, ga: 0, o: [fol(), fol(), fol()], carry: null, pole: null, push: [fol(), fol(), fol()] })),
+      hands: [0, 1].map(() => ({ h: fol(), a: fol(), gh: 0, ga: 0, fl: fol(), gf: 0, o: [fol(), fol(), fol()], carry: null, pole: null, push: [fol(), fol(), fol()] })),
       strikes: [null, null], burst: 0, nextHand: 0.1 + R() * 0.3, lastHand: 0, rel: [null, null],
     };
   });
@@ -100,6 +130,14 @@ export function fight(spec) {
   // Hand index of man k on move side `side`.
   const handOn = (k, side) => ((side > 0) === (k === 0) ? 0 : 1);
 
+  // Moves no other pair is playing, where there are any.
+  function fresh(pool) {
+    const taken = spec.others ? spec.others() : [];
+    const left = pool.filter((n) => !taken.includes(n));
+    if (left.length || !pool.length) return left;
+    const any = ["bull", "swim", "rip", "club", "long", ...(edge ? ["speed"] : [])].filter((n) => n !== lastMove && !taken.includes(n));
+    return any.length ? [any[Math.floor(R() * any.length)]] : pool;
+  }
   function choose() {
     if (spec.move) return { def: MOVES[spec.move], side: outward };
     if (spec.run) {
@@ -107,62 +145,88 @@ export function fight(spec) {
       const side = Math.abs(C.across.x) > 0.5 ? Math.sign(C.across.x) : R() < 0.5 ? 1 : -1, by = R() < clamp(0.75 - C.go.x * 0.3, 0.4, 0.95) ? 0 : 1;
       return { def: R() < 0.2 ? MV.STONE : MV.driveMove(by, 0.6 + 0.4 * sat(Math.abs(C.go.x) / 1.5)), side };
     }
-    const go = C.go.x, due = spec.shedIn ? spec.shedIn() : Infinity;
-    if (!broke && due < 0.55) { broke = true; return { def: MV.BREAK, side: outward }; }
-    const pressured = clamp(0.5 - go * 0.4, 0.15, 0.85) + (due < 1.2 ? 0.25 : 0);
-    let side = R() < (edge ? 0.75 : 0.5) ? outward : -outward;
-    if (Math.abs(C.across.x) > 0.5) side = Math.sign(C.across.x);
-    if (t >= nextMove && (R() < 0.45 + 0.5 * pressured || t > nextMove + 0.8)) {
-      const pool = (edge ? ["rip", "rip", "swim", "bull"] : ["bull", "bull", "swim", "rip"]).filter((n) => n !== lastMove);
-      lastMove = pool[Math.floor(R() * pool.length)];
-      nextMove = t + 1.3 + R() * 1.0;
-      return { def: MOVES[lastMove], side };
+    const go = C.go.x, due = spec.shedIn ? spec.shedIn() : Infinity, odds = pair.odds.x;
+    if (!broke && due < 0.75) {
+      broke = true;
+      // The move that wins goes the way he will come out.
+      const W = spec.byWay && spec.byWay(), L = dir(C.axis.x + Math.PI / 2), agree = W ? W[0] * L[0] + W[1] * L[1] : 0;
+      const side = Math.abs(agree) > 0.3 ? Math.sign(agree) : works;
+      won = works = side;
+      if (due < 0.5) return { def: MV.BREAK, side, gain: 1.1 };
+      const name = fresh(style.b.moves.filter((n) => n !== lastMove))[0] || style.b.moves[0];
+      return { def: MV.finisher(MOVES[name]), side, gain: 1.15 };
     }
-    const r = R(), amp = 0.8 + 0.5 * sat(Math.abs(go) / 1.5);
-    if (r < 0.55) return { def: MV.driveMove(R() < pressured ? 1 : 0, amp), side };
-    return { def: r < 0.8 ? MV.TUG : MV.STONE, side };
+    const pressured = clamp(0.5 + odds * 0.4 - go * 0.1, 0.1, 0.92);
+    let side = R() < (edge ? 0.8 : 0.65) ? works : -works;
+    if (!edge && Math.abs(C.across.x) > 0.8) side = Math.sign(C.across.x);
+    // Moves go off the shoulder he is already working on; now and then he
+    // crosses the blocker's face to the other.
+    const over = !edge && count > 0 && R() < 0.35;
+    if (answer) {
+      // The blocker takes the rep back.
+      answer = false;
+      const n = style.a.answers[Math.floor(R() * 3)];
+      return { def: n === "drive" ? MV.driveMove(0, 1.1 + 0.3 * sat(-odds)) : MOVES[n], side: -lastSide, gain: 1.1 };
+    }
+    if (t >= nextMove && (count === 0 || R() < 0.55 + 0.45 * pressured || t > nextMove + 0.6)) {
+      const pool = fresh(style.b.moves.filter((n) => n !== lastMove && (edge || n !== "speed")));
+      lastMove = count === 0 && R() < 0.7 ? pool[0] : pool[Math.floor(R() * pool.length)];
+      count++; side = lastSide = over ? -works : works;
+      if (over) works = side;
+      nextMove = t + 1.05 + R() * 0.7 - 0.2 * odds;
+      answer = R() < 0.75 - 0.6 * pressured;
+      return { def: MOVES[lastMove], side, gain: lerp(0.7, 1.15, pressured) };
+    }
+    const r = R(), amp = 0.9 + 0.4 * Math.abs(odds);
+    if (r < 0.3 + 0.15 * (style.b.busy - 1) + 0.1 * (style.a.busy - 1) && !(spec.others && spec.others().includes("duel"))) return { def: MV.DUEL, side: R() < 0.7 ? works : -works, gain: 1 };
+    if (r < 0.72) return { def: MV.driveMove(R() < pressured ? 1 : 0, amp), side, gain: 1 };
+    const n = style.a.answers[Math.floor(R() * 3)];
+    return { def: n === "drive" ? MV.driveMove(0, amp) : MOVES[n], side, gain: 1 };
   }
+  let lastSide = 1, won = 0, duelSide = 1;
   function think() {
-    if (act && (t - act.t0) * act.rate >= act.def.dur) {
-      act = null; nextAct = t + (spec.move ? 0.3 : 0.02 + R() * R() * 0.45);
+    if (act && !act.def.finish && (t - act.t0) * act.rate >= act.def.dur) {
+      act = null; nextAct = t + (spec.move ? 0.3 : answer ? 0 : 0.02 + R() * R() * (pass ? 0.3 : 0.45));
       for (const m of men) m.nextHand = Math.min(m.nextHand, t + 0.1);
     }
     const due = spec.shedIn && !spec.move ? spec.shedIn() : Infinity;
-    if (!act && (t >= nextAct || (!broke && due < 0.5)) || (act && !broke && due < 0.5 && t - act.t0 > 0.25)) {
+    const soon = pass ? 0.75 : 0.5;
+    if (!act && (t >= nextAct || (!broke && due < soon)) || (act && !broke && due < soon && t - act.t0 > 0.25)) {
       const c = choose();
-      act = { ...c, t0: t, rate: c.def === MV.BREAK ? 1 : 0.9 + R() * 0.25 };
+      act = { gain: 1, ...c, t0: t, rate: c.def === MV.BREAK ? 1 : c.def.finish ? clamp(c.def.hold / Math.max(0.3, due - 0.05), 0.85, 1.3) : 0.9 + R() * 0.25 };
       api.move = c.def.name; api.moves.push(c.def.name);
-      for (const m of men) { m.steps.kick(c.def.steps[m.k ? "b" : "a"] || 2); for (const h of m.hands) { h.gh = (R() - 0.5) * 0.12; h.ga = (R() - 0.4) * 0.35; } }
+      if (c.def.duel) duelSide = c.side;
+      for (const m of men) { m.steps.kick(c.def.steps[m.k ? "b" : "a"] || 2, !!c.def.rush); for (const h of m.hands) { h.gh = (R() - 0.5) * 0.12; h.ga = (R() - 0.4) * 0.35; } }
     }
     if (!act) api.move = "hold";
     for (const m of men) {
       // Larger, less frequent shifts of weight.
-      if (t >= m.nextShift) { m.goalShift = (m.goalShift > 0 ? -1 : 1) * (0.06 + R() * 0.08); m.nextShift = t + 0.45 + R() * 0.6; }
+      if (t >= m.nextShift) { m.goalShift = (m.goalShift > 0 ? -1 : 1) * (0.06 + R() * 0.08) * (pass ? m.st.shift * 1.15 : 1); m.nextShift = t + (pass ? 0.35 : 0.45) + R() * 0.55; }
       // Bursts of two or three strikes, then a braced hold.
       if (t >= m.nextHand) {
         const busy = act && act.def.name !== "drive";
         if (m.burst <= 0) m.burst = 2 + Math.floor(R() * 2);
         const i = R() < 0.8 ? m.lastHand ^ 1 : m.lastHand;
-        if (!m.strikes[i]) {
-          const fast = Math.abs(C.go.x), names = m.k ? (i === 0 ? ["club", "chop", "punch"] : ["chop", "club", "punch"]) : fast > 0.8 ? ["punch", "punch", "slip"] : ["punch", "chop", "slip"];
-          const s = MV.STRIKES[names[Math.floor(R() * 3)]];
-          m.strikes[i] = { s, t0: t, rate: (0.85 + 0.3 * R()) * (1 + clamp(C.go.x * m.s * 0.15, -0.15, 0.2)), amp: (busy ? 0.55 : 1.05 + R() * 0.4) * (m.k ? 1.25 : 1) };
+        if (!m.strikes[i] && !(act && act.def.duel && i === handOn(m.k, act.side))) {
+          const fast = Math.abs(C.go.x), names = pass ? m.st.strikes : m.k ? (i === 0 ? ["club", "chop", "punch"] : ["chop", "club", "punch"]) : fast > 0.8 ? ["punch", "punch", "slip"] : ["punch", "chop", "slip"];
+          const s = MV.STRIKES[names[Math.floor(R() * names.length)]];
+          m.strikes[i] = { s, t0: t, rate: (0.85 + 0.3 * R()) * (1 + clamp(C.go.x * m.s * 0.15, -0.15, 0.2)), amp: (busy ? (act.def.finish ? 0.3 : 0.55) : 1.05 + R() * 0.4) * (m.k ? 1.25 : pass ? 1.2 : 1) };
           m.lastHand = i;
           const o = men[1 - m.k];
           if (s !== MV.STRIKES.punch && !o.strikes[i ^ 1] && R() < 0.7) o.strikes[i ^ 1] = { s: MV.STRIKES.slip, t0: t + 0.16, rate: 1, amp: 0.9 };
           if (s === MV.STRIKES.punch) o.turn.v += (m.k ? -1 : 1) * SIDES[i].sg * 2.5;
-          m.turn.v += -SIDES[i].sg * 3.5; m.pitch.v += (m.k ? 2 : 4) * (s === MV.STRIKES.slip ? -1 : 1); m.roll.v += SIDES[i].sg * (m.k ? 1 : 3);
-          const h = m.hands[i]; h.gh = (R() - 0.5) * 0.2; h.ga = (R() - 0.3) * 0.5;
+          m.turn.v += -SIDES[i].sg * (pass ? 4.5 : 3.5); m.pitch.v += (m.k ? 2 : 4) * (s === MV.STRIKES.slip ? -1 : 1); m.roll.v += SIDES[i].sg * (m.k ? 1.5 : pass ? 4 : 3);
+          const h = m.hands[i]; h.gh = (R() - 0.5) * 0.2; h.ga = (R() - 0.3) * 0.5; h.gf = R() * 0.6;
         }
         m.burst--;
-        m.nextHand = t + (m.burst > 0 ? 0.16 + R() * 0.12 - clamp(Math.abs(C.go.x) * 0.03, 0, 0.05) : 0.25 + R() * 0.35);
+        m.nextHand = t + (m.burst > 0 ? 0.16 + R() * 0.12 - clamp(Math.abs(C.go.x) * 0.03, 0, 0.05) : 0.25 + R() * 0.35) / (pass ? m.busy : 1);
       }
     }
   }
 
   const api = {
-    poses, move: "hold", moves: [], blendIn: 0.4, blendOut: 0.55, holdOut: 0.25, holdFor: { shed: 0.65 },
-    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 4.5, maxV: 8 } },
+    poses, move: "hold", moves: [], style, blendIn: 0.4, blendOut: 0.55, holdOut: 0.25, holdFor: { shed: 0.65 },
+    inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
     // Keep holding on past `hold` while handing back would merge the two.
     holds(more, E) {
@@ -188,9 +252,12 @@ export function fight(spec) {
         const F = dir(C.axis.x), gg = clamp(CV[0] * F[0] + CV[1] * F[1], -2.5, 2.5), ga = clamp(-CV[0] * F[1] + CV[1] * F[0], -2.5, 2.5);
         if (first) { C.go.x = gg; C.across.x = ga; }
         to(C.go, gg, 5); to(C.across, ga, 5);
+        const od = oddsNow();
+        if (first) pair.odds.x = od;
+        to(pair.odds, od, 4);
         think();
       } else { ot += DT; for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
-      const sh = act ? (t - act.t0) * act.rate : 0, side = act ? act.side : 1, def = act ? act.def : {};
+      const sh = act ? Math.min((t - act.t0) * act.rate, act.def.hold ?? 9) : 0, side = act ? act.side : 1, def = act ? act.def : {}, G = act ? act.gain : 1;
       const T = (K) => MV.track(K, sh);
       const around = spec.around ? spec.around().map((n) => (n.span ? n : { ...n, span: spotSpan(n.x, n.y, (n.r || 0.4) * 0.75) })) : [], help = (!out && spec.help && spec.help()) || 0;
       const F0 = dir(C.axis.x), L0 = dir(C.axis.x + Math.PI / 2);
@@ -225,9 +292,13 @@ export function fight(spec) {
       to(pair.cx, nd[0], 10); to(pair.cy, nd[1], 10);
       to(pair.room, squeeze, 6);
       const K = 1 - 0.45 * sat(pair.room.x);
-      const surge = snap(pair.surge, T(def.surge) * K, 26, 14), sway = snap(pair.sway, T(def.sway) * side * K + 0.025 * Math.sin(t * drift[0] * 2 + drift[1]), 20, 12);
-      const twist = snap(pair.twist, T(def.twist) * side * K, 18, 11);
-      to(pair.open, T(def.open) + (edge ? 0.02 : 0), 16);
+      // Who has the leverage: the winner sits lower and takes ground.
+      const od = pair.odds.x, win = out ? 0 : od;
+      const surge = snap(pair.surge, (T(def.surge) * G - 0.14 * win) * K, 26, 14), sway = snap(pair.sway, T(def.sway) * G * side * K + 0.025 * Math.sin(t * drift[0] * 2 + drift[1]), 20, 12);
+      const twist = snap(pair.twist, clamp((T(def.twist) * G * side * (pass ? 0.8 : 1) + 0.12 * works * sat(win)) * K, -0.45, 0.45), 18, 11);
+      to(pair.open, T(def.open) + (edge ? 0.02 : 0) + 0.05 * sat(-win), 16);
+      to(pair.duel, sat(T(def.duel)), 18);
+      const ld = to(pair.lead, pass ? -works : lead, 7), wk = pass ? -ld : 1;
       const ax = C.axis.x + twist, F = dir(ax), L = dir(ax + Math.PI / 2);
       const mid = madd(madd([C.x.x + pair.cx.x, C.y.x + pair.cy.x, 0], F0, surge), L0, sway);
       const free = out ? smooth(ot / (out === "shed" ? 0.4 : 0.5)) : 0;
@@ -236,7 +307,10 @@ export function fight(spec) {
         const go = clamp(C.go.x * s, -1.5, 1.5);
         // Rotation in world terms: both turn the way the rusher is going.
         const turnS = k ? -side : side;
-        let pg = T(D.pitch), rg = T(D.rise), tg = T(D.turn) * turnS, og = T(D.roll) * side * s, sg = T(D.shift) * side;
+        // A move the blocker is beating still shows, with less of the body in it.
+        const g2 = lerp(1, G, 0.6);
+        let pg = T(D.pitch) * g2, rg = T(D.rise) * g2, tg = T(D.turn) * g2 * turnS, og = T(D.roll) * g2 * side * s, sg = T(D.shift) * G * side;
+        const adv = win * -s;
         if (out === "shed") {
           if (k) { pg = -0.12; rg = 0.04; tg = 0; og = 0.12 * -way * (1 - ramp(ot, 0.4, 0.9)); }
           else { pg = 0.22 * (1 - ramp(ot, 0.25, 0.7)) - 0.15 * ramp(ot, 0.4, 0.9); rg = -0.05 * (1 - free) + 0.03; tg = 0; og = 0; }
@@ -244,33 +318,43 @@ export function fight(spec) {
         } else if (out) { const e = ramp(ot, 0, 0.6); pg = -0.25 * e; rg = 0.07 * e; tg = og = sg = 0; }
         const hold = !act && !out ? 1 : 0, tr = 0.008 * hold;
         const pw = out && out !== "shed" ? 10 : 22;
-        const pitch = clamp(m.lean - m.up.x + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * (k ? 1.3 : 1.7) + (k && help ? -0.05 : 0), pw, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2), 0.33, 1.0);
-        const turn = to(m.turn, clamp(tg * 1.35, -0.8, 0.8), 20, 0.8);
-        const rise = to(m.rise, rg * (k ? 1.2 : 1.8) - 0.03 * sat(go), pw === 10 ? 10 : 20, 0.7);
-        const shift = to(m.shift, sg * lerp(1, 0.6, sat(pair.room.x)), 16);
-        const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 12);
+        const live = 1 - free, load = to(m.load, out ? 0 : m.steps.load, 14);
+        const lean0 = m.lean - m.up.x + 0.08 * clamp(go, -1, 1.2) + to(m.pitch, pg * (k ? 1.3 : 1.7) + (k && help ? -0.05 : 0) + (adv > 0 ? 0.08 : 0.1) * adv, pw, 0.8) + 0.05 * Math.sin(t * (2 + drift[2] * 2) + drift[3] + k * 2);
+        const pitch = pass ? soft(lean0, 0.3, 0.95, 0.1) : clamp(lean0, 0.33, 1.0);
+        // Turning stacks up fast, so a move takes over from the steady turn.
+        const steady = m.blade * wk * live + (k ? -works * 0.1 * sat(win) : works * 0.12 * sat(win));
+        const turn = to(m.turn, clamp(tg * (pass ? 1.25 : 1.35) + steady * (1 - sat(Math.abs(tg) * 2.5)), -0.7, 0.7), 20, 0.8);
+        const rise = to(m.rise, rg * (k ? 1.2 : 1.8) - 0.03 * sat(go) - 0.035 * adv, pw === 10 ? 10 : 20, 0.7);
         // A helper on that side keeps him from swinging into it.
-        const shiftC = help ? (help > 0 ? Math.min(shift, 0.05) : Math.max(shift, -0.05)) : shift;
-        const roll = clamp(to(m.roll, og - clamp(C.across.x * s, -1.5, 1.5) * -0.05 + hipS * 1.8 + 0.06 * Math.sin(t * (2 + drift[0]) + k * 3), 16, 0.8), -0.28, 0.28) * (edge ? 0.8 : 1);
-        let yaw = ax + (k ? Math.PI : 0) + shiftC * s * 1.3;
+        let want = clamp(sg * lerp(1, 0.6, sat(pair.room.x)) * (pass ? 0.6 : 1), -0.2, 0.2);
+        if (help) want = help > 0 ? Math.min(want, 0.05) : Math.max(want, -0.05);
+        const shiftC = to(m.shift, want, pass ? 13 : 16);
+        const hipS = to(m.hipS, out ? 0 : m.goalShift * K, 12);
+        const most = pass ? (k ? 0.22 : 0.28) : 0.28;
+        const rolled = to(m.roll, og + m.cant * (k ? wk : 1) * live * (1 - sat(Math.abs(og) * 5)) + load * (pass ? 0.07 : 0.03) - clamp(C.across.x * s, -1.5, 1.5) * -0.05 + hipS * 1.8 + 0.06 * Math.sin(t * (2 + drift[0]) + k * 3), 16, 0.8);
+        // Eased into its limit, so that it never stops dead.
+        const roll = (pass ? most * Math.tanh(rolled / most) : clamp(rolled, -most, most)) * (edge && !pass ? 0.8 : 1);
+        // Off to one side, each turns in toward the other.
+        let yaw = ax + (k ? Math.PI : 0) + shiftC * s * (pass ? 1.1 : 1.3) - (pass ? ld * 0.1 : 0);
         if (out) {
           const goal = out === "shed" ? (k ? I.yaw : m.y0 + way * 1.1 * ramp(ot, 0.05, 0.6)) : m.y0;
           const d = wrap(goal - m.yaw.x);
           m.yaw.v = clamp(m.yaw.v + (d * 60 - m.yaw.v * 15) * DT, -4.5, 4.5); m.yaw.x += m.yaw.v * DT;
           yaw = m.yaw.x;
-        } else m.y0 = yaw;
+        } else { m.yaw.v = first ? 0 : clamp(wrap(yaw - m.y0) / DT, -4.5, 4.5); m.y0 = yaw; }
         const f = dir(yaw), l = dir(yaw + Math.PI / 2);
         to(m.bob, 0, 16, 0.6);
         // Contact point at the chest; the hips hang back from it with the lean.
-        let at = madd(madd(madd(mid, F, -s * 0.2), L, shiftC), l, lead * (0.15 - 0.04 * sat(pair.room.x)) * (1 - free) + hipS);
+        const off = (half + (pass ? 0.025 * sat(od) - 0.03 * sat(-od) : 0)) * (1 - 0.3 * sat(pair.room.x));
+        let at = madd(madd(madd(mid, F, -s * 0.2), L, shiftC), l, ld * off * (1 - free) + hipS + load * 0.025);
         const hz = Math.max(0.7, m.hip + rise + m.bob.x + tr * Math.sin(t * 23 + k)) * P.k;
         const pos0 = madd([at[0], at[1], hz], f, -(Math.sin(pitch) * 0.6 - (k ? 0.1 : 0.35) * (pitch - m.lean)) * P.k);
         const pos1 = out ? exitAt(m, pos0, I, inp) : pos0, pos = [pos1[0] + m.gx.x, pos1[1] + m.gy.x, pos1[2]];
         m.at = pos;
-        const hip = tipped(yaw, pitch * 1.05, roll * 0.4, turn * 0.45);
+        const hip = tipped(yaw, pitch * 1.05, roll * 0.4, turn * (pass ? 0.35 : 0.45));
         const chest = tipped(yaw, pitch * 0.78, roll, turn);
         // Eyes up and turned a little off the other helmet.
-        const look = dir(yaw - lead * 0.3 * (1 - free) + turn * 0.5, k ? -0.15 : -0.1);
+        const look = dir(yaw - ld * (k || !pass ? 0.3 : 0.2) * (1 - free) + turn * 0.5, k ? -0.15 : -0.1);
         const head = lookFrame(chest, look, 1.0, mix(upOf(chest), UP, 0.65));
         return { pos, hip, chest, head, yaw, f, l, go, reach: 0.65, shrug: 0.12, hands: m.rel.every(Boolean) ? m.rel.map((r) => ({ at: add(P.p[4], r) })) : SIDES.map((S) => ({ at: madd(madd(madd(pos, f, 0.8), l, 0.25 * S.sg), UP, 0.4) })) };
       });
@@ -283,12 +367,13 @@ export function fight(spec) {
     if (first) api.step(A, Bm, null);
     out = how; act = null; api.move = how;
     const L = dir(C.axis.x + Math.PI / 2), d = (Bm.x - A.x) * L[0] + (Bm.y - A.y) * L[1], sv = (Bm.vx - A.vx) * L[0] + (Bm.vy - A.vy) * L[1];
-    way = Math.abs(d + 0.25 * sv) > 0.1 ? Math.sign(d + 0.25 * sv) : broke ? outward : lead;
+    way = Math.abs(d + 0.25 * sv) > 0.1 ? Math.sign(d + 0.25 * sv) : broke ? won || outward : lead;
     if (how === "shed") {
       // Go round on the side the poses underneath will, so handing back
       // does not cross them. With nothing said there, pick the open side.
       const W = spec.byWay && spec.byWay(), agree = W ? W[0] * L[0] + W[1] * L[1] : 0;
       if (Math.abs(agree) > 0.3) way = Math.sign(agree);
+      else if (won && Math.abs(d + 0.25 * sv) < 0.3) way = won;
       else if (spec.around && Math.abs(d + 0.25 * sv) < 0.3) {
         let lean = 0;
         for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = Math.hypot(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
@@ -300,7 +385,9 @@ export function fight(spec) {
     [A, Bm].forEach((I, k) => {
       const m = men[k];
       m.yaw.x = m.y0; m.off = [m.at[0] - m.gx.x - I.x, m.at[1] - m.gy.x - I.y, 0]; m.strikes = [null, null];
-      m.ex = [{ x: m.at[0] - m.gx.x, v: C.x.v }, { x: m.at[1] - m.gy.x, v: C.y.v }];
+      // He carries on with whatever speed the move had given him.
+      const ev = m.was ? clampLen([(m.at[0] - m.was[0]) / DT - m.gx.v, (m.at[1] - m.was[1]) / DT - m.gy.v, 0], 6) : [C.x.v, C.y.v];
+      m.ex = [{ x: m.at[0] - m.gx.x, v: ev[0] }, { x: m.at[1] - m.gy.x, v: ev[1] }];
     });
     if (how === "shed") { men[1].steps.kick(4, true); men[0].rise.v = -0.5; men[0].pitch.v += 3; }
   }
@@ -354,14 +441,14 @@ export function fight(spec) {
       const want = parting();
       part = part ? norm(mix(part, want, 0.12), want) : want;
       const need = clamp(crowding(vol(poses[0], 0.04), vol(poses[1], 0.04), part, 0.04), 0, 0.7);
-      const sm = to(parted, need, need > parted.x ? 28 : 8);
-      const c = Math.max(sm, Math.min(need - 0.06, parted.x + 0.03), 0);
+      const sm = to(parted, need, need > parted.x ? 22 : 8);
+      const c = Math.max(sm, Math.min(need - 0.08, parted.x + 0.02), 0);
       figs[0].pos = madd(figs[0].pos, part, -c * (out === "shed" ? 0.65 : 0.5)); figs[1].pos = madd(figs[1].pos, part, c * (out === "shed" ? 0.35 : 0.5));
     }
     men.forEach((m, k) => {
       const g = figs[k];
       g.pos = madd(g.pos, F, m.s * -apart * (k ? 1 - share : share));
-      m.at = g.pos;
+      m.was = m.now; m.now = m.at = g.pos;
       setTrunk(m.P, g);
       m.span = spanOf(m.P);
     });
@@ -369,17 +456,31 @@ export function fight(spec) {
     men.forEach((m, k) => {
       const g = figs[k], P = m.P;
       const want = out ? clampLen([m.ex[0].v, m.ex[1].v, 0], 6) : clampLen([C.x.v, C.y.v, 0], 4);
-      const sv = out ? [0, 0, 0] : mul(dir(C.axis.x), pair.surge.v * 0.5);
+      let sv = out ? [0, 0, 0] : mul(dir(C.axis.x), pair.surge.v * 0.5);
+      // Feet lead a burst, so the hips do not run off them: they aim where
+      // the move will have him a moment from now.
+      if (pass && !out) {
+        const G = act ? act.gain : 1, D = def[k ? "b" : "a"] || {}, ahead = Math.min(sh + 0.22 * (act ? act.rate : 1), def.hold ?? 9), K2 = 1 - 0.45 * sat(pair.room.x);
+        const dSway = (MV.track(def.sway, ahead) * G * side * K2 - pair.sway.x), dSurge = (MV.track(def.surge, ahead) * G - 0.14 * pair.odds.x) * K2 - pair.surge.x;
+        const dShift = clamp(MV.track(D.shift, ahead) * G * side * lerp(1, 0.6, sat(pair.room.x)) * 0.6, -0.2, 0.2) - m.shift.x;
+        const dTwist = clamp((MV.track(def.twist, ahead) * G * side * 0.8 + 0.12 * works * sat(pair.odds.x)) * K2, -0.45, 0.45) - pair.twist.x;
+        const F1 = dir(C.axis.x), L1 = dir(C.axis.x + Math.PI / 2), L2 = dir(C.axis.x + pair.twist.x + Math.PI / 2);
+        let go = madd(madd(mul(L1, dSway), F1, dSurge), L2, dShift - m.s * 0.6 * dTwist);
+        go = clampLen(mul(go, 3.2), 3);
+        m.lead = m.lead ? mix(m.lead, go, 0.2) : go;
+        sv = m.lead;
+      }
       const vel = add(want, sv);
       if (first) { m.steps.init(spec.enter && spec.enter[k], g.pos, g.yaw); m.back.x = 0.12 + 0.12 * sat(g.go * 0.6 + 0.4); }
-      const back = to(m.back, out ? 0.05 : 0.08 + 0.16 * sat(0.45 + g.go * 0.45) + clamp(m.pitch.x, -0.3, 0.2) * 0.4, 8);
+      const adv = -pair.odds.x * m.s;
+      const back = to(m.back, out ? 0.05 : 0.08 + 0.16 * sat(0.45 + g.go * 0.45 + adv * 0.4) + clamp(m.pitch.x, -0.3, 0.2) * 0.4, 8);
       const others = men[1 - k].steps.spots().map((p) => [p[0], p[1], 0.42 * size + 0.05]);
       for (const n of around) {
         if (Math.abs(n.x - g.pos[0]) > 2 || Math.abs(n.y - g.pos[1]) > 2) continue;
         if (n.feet) for (const p of n.feet) others.push([p[0], p[1], 0.42]); else others.push([n.x, n.y, 0.7]);
       }
       const wide = to(m.wide, 1 - 0.3 * sat(pair.room.x), 6);
-      g.feet = m.steps.update(g.pos, vel, g.yaw, { back, wide, heel: out ? 0 : 0.08 + 0.15 * sat(g.go), others, free: !!out, drag: out ? 0.8 : 0.95, tempo: m.tempo * (act ? 0.92 : 1.05) });
+      g.feet = m.steps.update(g.pos, vel, g.yaw, { back, wide, heel: out ? 0 : 0.08 + 0.15 * sat(g.go) + 0.12 * sat(adv), others, free: !!out, drag: out ? lerp(0.95, 0.8, ramp(ot, 0, 0.5)) : 0.95, tempo: m.tempo * (act ? 0.92 : 1.05) });
       if (m.steps.landed >= 0) m.bob.v = Math.max(-0.8, m.bob.v - 0.5);
       g.feet.forEach((ft, i) => {
         const sg = SIDES[i].sg, hip = P.p[SIDES[i].leg.a];
@@ -400,6 +501,7 @@ export function fight(spec) {
     });
 
     const L = dir(C.axis.x + Math.PI / 2 + pair.twist.x);
+    const dw = sat(pair.duel.x);
     // The blocker's hands work inside and are placed first.
     const headB = [cap(poses[0], SHAPES[poses[0].build][4])];
     men.forEach((m, k) => {
@@ -410,7 +512,7 @@ export function fight(spec) {
         const lat = mul(L, S.sg * m.s), fw = mul(F, m.s);
         const ch = D[i === handOn(k, side) ? "on" : "off"], st = m.strikes[i];
         const [away, up, wideH] = ["away", "up", "out"].map((c, j) => {
-          let x = ch ? T(ch[c]) : 0;
+          let x = ch ? T(ch[c]) * (act && act.gain < 1 ? lerp(1, act.gain, 0.5) : 1) : 0;
           if (st) { const u = (t - st.t0) * st.rate; if (u >= 0) x += MV.track(st.s[c], u) * st.amp; }
           return to(h.o[j], x, 28);
         });
@@ -418,19 +520,20 @@ export function fight(spec) {
         const hh = to(h.h, h.gh, 10), aa = to(h.a, h.ga, 10);
         const so = P.p[S.arm.a], reach = (S.arm.lu + S.arm.ll) * P.k * 0.97 + 0.05;
         let at, n, fd, pole;
+        const flare = pass ? m.st.flare + to(h.fl, h.gf, 9) : 0;
         if (inn) {
           // On his chest, sliding over it, and off it when drawn back or swung far.
           const side0 = dot(sub(so, o.P.p[4]), lat);
-          const e = onTrunk(o.P, clamp(1.55 + hh * 0.7 + up * 0.55, 1.4, 1.72), -S.sg * clamp(0.45 + side0 * 1.2 + aa * 0.5 + Math.max(0, wideH) * 2.5, 0.1, 1.0), m.r.f * 0.45);
+          const e = onTrunk(o.P, clamp(1.55 + hh * 0.7 + up * 0.55, 1.4, 1.72), -S.sg * clamp(0.45 + side0 * 1.2 + aa * 0.5 + Math.max(0, wideH) * 2.5, 0.1, pass ? 1.2 : 1.0), m.r.f * 0.45);
           const back = Math.max(0, away) + Math.max(0, Math.abs(up) - 0.12) * 0.7;
           const loose = sat(back * 7);
-          at = madd(madd(madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14));
+          at = madd(madd(madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14) + (pass ? 0.5 * Math.max(0, wideH) * loose : 0));
           // Overstretched, take hold nearer the point of his shoulder.
           const over = Math.hypot(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
           if (over > 0) at = mix(at, add(e.p, clampLen(sub(madd(o.P.p[os.arm.a], fw, -o.r.u), e.p), over * 1.5)), 1 - loose);
           n = norm(madd(mul(e.n, -1), fw, 0.3));
           fd = norm(reject(madd(madd(UP, fw, 0.45), lat, -0.15), n));
-          pole = norm(madd(madd([0, 0, -1], lat, -0.05 + Math.max(0, wideH) * 4), fw, -0.35));
+          pole = norm(madd(madd([0, 0, -1], lat, -0.05 + flare * 0.9 + Math.max(0, wideH) * (pass ? 6 : 4)), fw, -0.35));
         } else {
           // Clamped on the outside of his arm, nearer the elbow when the shoulder is far.
           const sh0 = o.P.p[os.arm.a], el = o.P.p[os.arm.b], far = dot(sub(sh0, so), fw);
@@ -439,21 +542,48 @@ export function fight(spec) {
           at = madd(madd(madd(on, fw, -Math.max(-0.16, away)), UP, up * 0.9), lat, Math.max(-0.02, wideH) + Math.max(0, -up - 0.12) * 0.5 + Math.max(0, -away) * 0.5);
           n = norm(madd(madd(mul(lat, -1), fw, 0.4), UP, -0.5 - up * 2));
           fd = norm(reject(madd(fw, UP, 0.4 - up), n), fw);
-          pole = norm(madd(madd(mul(lat, 1.3), UP, -0.6 + up * 4), fw, -0.2));
-          const A = def.arc, aw = A && ch && ch === D[A.hand] ? sat(T(A.w)) : 0;
+          pole = norm(madd(madd(mul(lat, 1.3), UP, -0.6 + flare * 0.5 + up * 4), fw, -0.2));
+          // The long arm: locked out into the middle of his chest.
+          const lock = def.lock && ch && ch === D[def.lock.hand] ? sat(T(def.lock.w)) : 0;
+          const lw = sat(to(h.lock || (h.lock = fol()), lock, 20));
+          if (lw > 0.01) {
+            const e = onTrunk(o.P, 1.7, -S.sg * 0.7, m.r.f * 0.6);
+            at = mix(at, e.p, lw);
+            n = norm(mix(n, norm(madd(mul(e.n, -1), fw, 0.3)), lw));
+            fd = norm(reject(mix(fd, norm(madd(UP, fw, 0.5)), lw), n), fd);
+            pole = norm(mix(pole, norm(madd([0, 0, -1], lat, 0.5)), lw));
+          }
+          // An arc cut short by another move comes down gradually.
+          const A = def.arc && ch && ch === D[def.arc.hand] ? def.arc : null, want = A ? sat(T(A.w)) : 0;
+          if (A && want >= (h.aw || 0) - 0.08) { h.aw = want; h.arc = norm(madd(madd(mul(fw, Math.cos(T(A.ang))), UP, Math.sin(T(A.ang))), lat, T(A.out))); }
+          else if (h.aw > 0) h.aw = Math.max(want, h.aw - 0.07);
+          const aw = h.aw || 0;
           if (aw > 0) {
-            const an = T(A.ang), d = norm(madd(madd(mul(fw, Math.cos(an)), UP, Math.sin(an)), lat, T(A.out)));
-            at = mix(at, madd(so, d, reach * 0.97), aw);
+            const d = h.arc;
+            at = mix(at, madd(so, d, reach * 0.88), aw);
             fd = norm(mix(fd, d, aw)); n = norm(madd(mix(n, mul(lat, -1), aw), UP, -0.8 * aw));
             pole = norm(mix(pole, norm(madd(lat, UP, -0.2)), aw));
           }
         }
+        if (dw > 0.01 && i === handOn(k, duelSide)) {
+          // Both hands meet beside the blocker's shoulder and trade swipes:
+          // one rises and chops down as the other gives and comes back.
+          const A = men[0].P.p[SIDES[handOn(0, duelSide)].arm.a], B = men[1].P.p[SIDES[handOn(1, duelSide)].arm.a];
+          const ph = t * 13 + drift[1] + (k ? Math.PI : 0), c = Math.cos(ph), sn = Math.sin(ph), kk = P.k;
+          let spot = mix(A, B, 0.45);
+          spot = madd(spot, lat, (0.42 - 0.14 * c) * kk);
+          spot = madd(madd(spot, UP, (0.1 + 0.26 * sn) * kk), fw, (k ? -0.1 : -0.08) * kk + 0.14 * c * kk);
+          at = mix(at, spot, dw);
+          n = norm(mix(n, norm(madd(madd(mul(lat, -0.7), fw, 0.6), UP, -0.5 * c)), dw));
+          fd = norm(reject(mix(fd, norm(madd(madd(fw, UP, 0.7 + 0.4 * sn), lat, -0.3)), dw), n), fd);
+          pole = norm(mix(pole, norm(madd(madd(lat, UP, -0.8), fw, -0.3)), dw));
+        }
         at = add(so, clampLen(sub(at, so), reach));
-        let q = handFrame(S, fd, n), curl = 0.55 - 0.4 * sat(away * 6);
+        let q = handFrame(S, fd, n), curl = 0.55 - 0.4 * sat(away * 6 + (i === handOn(k, duelSide) ? dw : 0));
         if (!out) h.carry = { at: qrot(qi(P.q[4]), sub(at, P.p[4])), q: qm(qi(P.q[4]), q), pole: qrot(qi(P.q[4]), pole), w: at };
         else {
           const cq = P.q[4], e = out === "shed" ? (k ? smooth(ot / 0.3) : smooth((ot - 0.05) / 0.4)) : smooth(ot / 0.35);
-          const held = mix(at, add(P.p[4], qrot(cq, h.carry.at)), smooth(ot / 0.1));
+          const held = add(P.p[4], qrot(cq, h.carry.at));
           const rest = P.at(4, [0.3 * S.sg, -0.12, GIRTH[P.build].front + 0.14]);
           const rq = handFrame(S, norm(add(fwdOf(cq), mul(upOf(cq), 0.3))), mul(leftOf(cq), -S.sg));
           const rp = norm(add(add(mul(upOf(cq), -1), mul(leftOf(cq), 0.7 * S.sg)), mul(fwdOf(cq), -0.4)));
