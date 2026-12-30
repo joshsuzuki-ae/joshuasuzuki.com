@@ -2,7 +2,6 @@
 import { THREE, CENTER_X, MID_Y } from "./shared.js";
 import { shared, unshare, warmUp } from "./lighting-warm.js";
 import { shadowTarget } from "./lighting-memory.js";
-import { leanNearBody, leanSoftBody } from "./lighting-lean.js";
 
 export { shadowTarget, BAKED_MOST, bakedSize } from "./lighting-memory.js";
 export { clearElev } from "./lighting-venue.js";
@@ -87,9 +86,6 @@ export function liveSoftGlsl(soft = 1) {
   } else s = step(0.5, wide);`);
 }
 export const LIVE_SOFT_GLSL = liveSoftGlsl(1);
-// The same with fewer taps (lighting-lean.js).
-export const leanNearGlsl = (soft = 1) => liveFn(leanNearBody(soft, LIVE_RANGE));
-export const leanSoftGlsl = (soft = 1) => liveFn(leanSoftBody(soft, LIVE_RANGE));
 
 // The original kernels, for looks that light the scene by hand.
 export const LIVE_NEAR_WAS = liveFn(`
@@ -182,8 +178,8 @@ export function fitBox(scene, cam, margin = 4) {
 // Bakes that map from the stadium's depth as the sun sees it. Programs
 // and targets are kept, and nothing is read back, so a rebake between
 // snaps never waits on the GPU.
-export function createGroundMap(renderer, share = 1) {
-  const target = new THREE.WebGLRenderTarget(Math.round(GW * share), Math.round(GH * share), { depthBuffer: false, generateMipmaps: false });
+export function createGroundMap(renderer) {
+  const target = new THREE.WebGLRenderTarget(GW, GH, { depthBuffer: false, generateMipmaps: false });
   const data = new Uint8Array(BW * BH * 4).fill(255);
   let kit = null, baked = false;
 

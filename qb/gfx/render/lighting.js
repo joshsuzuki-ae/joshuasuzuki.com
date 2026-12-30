@@ -4,9 +4,8 @@
 // haze, the vision cone, bounce light and fill for the players go in.
 import { THREE, CENTER_X, MID_Y, LIVE_SHADOW, BAKED_SHADOW } from "./shared.js";
 import { SKY } from "./assets.js";
-import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_WAS, LIVE_SOFT_WAS, GROUND_GLSL, liveNearGlsl, liveSoftGlsl, leanNearGlsl, leanSoftGlsl, createGroundMap, fitBox } from "./lighting-shadows.js";
+import { LIVE_HALF, LIVE_RANGE, LIVE_NEAR_WAS, LIVE_SOFT_WAS, GROUND_GLSL, liveNearGlsl, liveSoftGlsl, createGroundMap, fitBox } from "./lighting-shadows.js";
 import { shadowTarget, bakedSize, leanBakedSize, PROBE_SIZE } from "./lighting-memory.js";
-import { leanBaked } from "./lighting-lean.js";
 import { ROLES, roleOf, resolveRig, groundShare, rigUniforms, rigGlsl } from "./lighting-rig.js";
 import { SHADE_PARS, keyGlsl, shadeGlsl } from "./lighting-shade.js";
 import { rawStands } from "./lighting-stands.js";
@@ -234,10 +233,9 @@ function skyFor(look) {
 export function createLighting(renderer, scene, assets, look = LOOK) {
   const meta = look.skyMap || SKY;
   const rig = resolveRig(look);
-  // What a build under `weight.lean` asks to lighten (weight/pipeline.js).
-  const lean = rig.apply ? kitFor(renderer).lean || null : null;
-  const glsl = lean && lean.filter ? leanBaked(sharedFor(look, rig)) : sharedFor(look, rig);
-  const probe = (lean && lean.probe) || PROBE_SIZE;
+  // Sizes a build under `weight.lean` asks for (weight/pipeline.js).
+  const lean = (rig.apply && kitFor(renderer).lean) || {};
+  const glsl = sharedFor(look, rig);
   const hook = look.hook || {};
   const open = rig.apply && !rig.stadiumShadow;
   const crossed = rig.floods.shadows > 0;
@@ -254,8 +252,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   let baked = shadowTarget(renderer, 1);
   const was = renderer.getRenderTarget();
   renderer.setRenderTarget(baked); renderer.clear(); renderer.setRenderTarget(was);
-  const ground = open ? null : createGroundMap(renderer, (lean && lean.ground) || 1);
-  const cross = crossed ? createCross(renderer, rig, (lean && lean.cross) || undefined) : null;
+  const ground = open ? null : createGroundMap(renderer);
+  const cross = crossed ? createCross(renderer, rig, lean.cross) : null;
   const center = new THREE.Vector3(CENTER_X, MID_Y, 0);
   const cam = new THREE.OrthographicCamera(-BAKED_HALF, BAKED_HALF, BAKED_HALF, -BAKED_HALF, 50, 650);
   const aim = (d) => { cam.position.copy(center).addScaledVector(d, 350); cam.lookAt(center); cam.updateMatrixWorld(true); };
@@ -316,7 +314,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const gather = (list, o, role, tag, by = "\n") => list.map((fn) => fn(o, role, tag)).filter(Boolean).join(by);
   const extra = (open ? OPEN_PARS : lifted ? LEAN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "") + ext.map((x) => x.pars).filter(Boolean).join("\n");
   // Programs are shared by cache key, so a look with GLSL of its own needs its own.
-  const made = keyOf(`${glsl}${extra}${rig.softness}${lean && lean.filter ? "lean" : ""}`);
+  const made = keyOf(`${glsl}${extra}${rig.softness}`);
   const hookKey = look.hook ? `|#${hook.key ?? ++hooked}${rig.apply || ext.length ? `|${made}` : ""}` : `|#${made}`;
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
@@ -395,9 +393,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const sky = dome(true);
   scene.add(sky);
 
-  const thin = !!(lean && lean.filter);
-  const nearGlsl = thin ? leanNearGlsl(rig.softness) : rig.apply ? liveNearGlsl(rig.softness) : LIVE_NEAR_WAS;
-  const softGlsl = thin ? leanSoftGlsl(rig.softness) : rig.apply ? liveSoftGlsl(rig.softness) : LIVE_SOFT_WAS;
+  const nearGlsl = rig.apply ? liveNearGlsl(rig.softness) : LIVE_NEAR_WAS;
+  const softGlsl = rig.apply ? liveSoftGlsl(rig.softness) : LIVE_SOFT_WAS;
 
   // Adds the shared light to a standard material. `o` adds the material's
   // own code: uniforms, vertex and fragment declarations, and snippets.
@@ -527,7 +524,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     }
     if (cross) cross.warm();
     warmUp(renderer, sky, null, scene);
-    rehearseCapture(renderer, clear, 0.02, probe);
+    rehearseCapture(renderer, clear, 0.02, PROBE_SIZE);
   }
   function bake() {
     if (open) return;
@@ -535,7 +532,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       caster = casterMat();
       if (lifted) aim(sunDir({ yaw: look.yaw, elev: xCast.reduce((e, fn) => fn(e, scene, cam) ?? e, castElev(look, scene, cam)) }));
       const box = rig.apply ? fitBox(scene, cam, 6) : null;
-      const size = box ? (lean && lean.baked ? leanBakedSize(box, lean.baked) : bakedSize(box)) : [BAKED_SIZE, BAKED_SIZE];
+      const size = box ? (lean.baked ? leanBakedSize(box, lean.baked) : bakedSize(box)) : [BAKED_SIZE, BAKED_SIZE];
       if (box) {
         Object.assign(cam, box); cam.updateProjectionMatrix();
         place(Math.max(0.15, (1.8 * (box.right - box.left)) / size[0]));
@@ -590,7 +587,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       return t;
     };
     // An empty stand-in lets every material compile before any capture.
-    const blank = warm && parallel(renderer) ? blankCapture(renderer, probe) : null;
+    const blank = warm && parallel(renderer) ? blankCapture(renderer, PROBE_SIZE) : null;
     let first = blank ? null : skyOnly();
     envMap = blank || first;
     scene.environment = envMap.texture;
@@ -637,7 +634,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     // The capture sees the sky as scanned, as the first one did.
     const shown = sky.material;
     if (finished) sky.material = kept.material;
-    const env = captureInto(renderer, blank, scene, 0.02, 0.5, 900, { position: new THREE.Vector3(spot[0], spot[1], 3), size: probe });
+    const env = captureInto(renderer, blank, scene, 0.02, 0.5, 900, { position: new THREE.Vector3(spot[0], spot[1], 3), size: PROBE_SIZE });
     sky.material = shown;
     skyB.w = 0;
     hide.forEach((h, i) => (h.visible = was[i]));

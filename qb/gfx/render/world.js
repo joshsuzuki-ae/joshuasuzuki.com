@@ -33,7 +33,7 @@ import { buildSlicer, warmBuild, firstFrame } from "../perf/stalls.js";
 import { gather, dressFor } from "../perf/start.js";
 import { createProgramKeeper, freeBuild } from "../perf/rebuild.js";
 import { enterWorld, freePlayers } from "../perf/life.js";
-import { drawnScale } from "../perf/frame.js";
+import { drawnScale, keptShare } from "../perf/frame.js";
 import { FULL } from "../../js/gameday/weight.js";
 import { levelFor } from "../weight/pipeline.js";
 
@@ -107,6 +107,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     // The pipeline judges samples by the full size, so it is told the
     // share really drawn.
     drawn = k === L.scale ? L : { ...L, scale: k };
+    if (L.lean) L.lean.kept = keptShare(L, k, W, H, ratio);
     const w = Math.max(1, Math.round(W * ratio * k)), h = Math.max(1, Math.round(H * ratio * k));
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
