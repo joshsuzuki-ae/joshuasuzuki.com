@@ -985,6 +985,13 @@ async function shippedFirstOf(dateKey, book) {
   return drawFirst(dateKey, book);
 }
 
+// A first snap kept as it was drawn (scripts/fixtures/first-snaps), for tests
+// that replay one named play.
+async function fixtureFirstOf(dateKey, book) {
+  const { unpack } = await load("js/app/first-snaps.js");
+  return unpack(JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "first-snaps", `${dateKey}.json`), "utf8")).books[book]);
+}
+
 test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
   const [fk, opt, { SIM_ID }, verdicts, { pack }] = await Promise.all([fp("first-key.js"), fp("options.js"), load("js/app/sim-id.js"), import(pathToFileURL(path.join(ROOT, "scripts", "qb-fp-first-verdicts.mjs")).href), load("js/app/first-snaps.js")]);
   assert.deepEqual({ ...opt.SNAP_OPTIONS }, OPTIONS, "the options first person plays under");
@@ -1222,7 +1229,7 @@ test("his max protect is a play call: over a key that didn't ask for it the snap
   const idle = () => new Promise((r) => setTimeout(r, 0));
   // Johnson, Jan 28, first snap, at the line with its own key in: a call whose answer is the tight end, and whose key doesn't ask for max protect.
   async function atTheLine() {
-    const h = await flowFor({ daily: await shippedFirstOf("2027-01-28", "johnson"), dateKey: "2027-01-28", book: "johnson", gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
+    const h = await flowFor({ daily: await fixtureFirstOf("2027-01-28", "johnson"), dateKey: "2027-01-28", book: "johnson", gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
     for (let i = 0; i < 5000 && !(h.app.state && h.app.scenario.analysis); i++) await idle();
     for (let i = 0; i < 2400 && !(h.app.flow && h.app.flow.stage === "line"); i++) {
       if (h.app.huddle) h.flow.skipAhead();
@@ -2840,12 +2847,14 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
   const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
   const shipped = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
   const dates = shipped.includes("2026-12-19") ? shipped : ["2026-12-19", ...shipped];
+  // Jan 3's snap without a shift is checked as it was first drawn, beside the sweep.
+  const jan3 = await fixtureFirstOf("2027-01-03", "johnson");
   let jan3Checked = false;
   let dec19Checked = false;
-  for (const date of dates) {
+  for (const [date, kept] of [...dates.map((d) => [d, null]), ["2027-01-03", jan3]]) {
     const { knobs, options } = dailyRequest(date, "johnson");
     const snapPath = path.join(snapsDir, `${date}.json`);
-    const day = fs.existsSync(snapPath) ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books.johnson) : null;
+    const day = kept || (fs.existsSync(snapPath) ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books.johnson) : null);
     const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, ...(day ? { prebuilt: day } : {}) });
     const sc = g.scenarios[0];
     const st = createSnap(snapSetup(g, sc));
@@ -2869,7 +2878,7 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
       }
     }
     assert.equal(sawShiftBark, actualShift, `Johnson ${date}: SHIFT! bark fires iff a man actually shifts (${actualShift})`);
-    if (date === "2027-01-03") {
+    if (kept) {
       jan3Checked = true;
       assert.equal(actualShift, false, "Johnson Jan 3 has no shift");
       assert.equal(st.motionMan, null, "Johnson Jan 3 has no motion");
@@ -3226,7 +3235,7 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
   assert.deepEqual(Object.keys(verdicts.replacements || {}), verdicts.replaced, "each replaced first snap has a packed replacement");
 
   // 4. Pre-snap defense reads during continuous realignment on Jan 20 McCarthy Dragon (Gun Trips vs Cover 1, across motion)
-  const sc20 = (await shippedFirstOf("2027-01-20", "mccarthy")).scenarios[0];
+  const sc20 = (await fixtureFirstOf("2027-01-20", "mccarthy")).scenarios[0];
   const s20 = createSnap(snapSetup(fpGame, sc20));
   command(s20, { type: "set" });
   const before20 = createBefore();
@@ -3520,11 +3529,13 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   // 2. Live snap-flow integration across shipped snaps: YAC plays through naturally,
   //    deferSettle holds whistle/result on catches until tackle/OOB/TD finishes,
   //    and sacks settle immediately without deferring.
-  const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false } = {}) => {
+  // Jan 24's touchdown is kept; the December dates keep their original draw.
+  const tdDay = await fixtureFirstOf("2027-01-24", "mcvay");
+  const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false, kept = null } = {}) => {
     const snapPath = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
-    const daily = fs.existsSync(snapPath)
+    const daily = kept || (fs.existsSync(snapPath)
       ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books[book])
-      : createGame("daily", KNOBS, { dateKey, playbook: book, asyncAnalyze: true });
+      : createGame("daily", KNOBS, { dateKey, playbook: book, asyncAnalyze: true }));
     const sc = daily.scenarios[0];
     const g = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: daily, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
     const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
@@ -3596,7 +3607,7 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   assert.equal(oobRun.whistleBeforeRelease, false);
   assert.equal(oobRun.whistleAfterRelease, true);
 
-  const tdRun = runShipped("2027-01-24", "mcvay", { readIdx: 1, throwType: "bullet" });
+  const tdRun = runShipped("2027-01-24", "mcvay", { readIdx: 1, throwType: "bullet", kept: tdDay });
   assert.equal(tdRun.s.result.kind, "complete");
   assert.equal(tdRun.s.result.td, true);
   assert.ok(tdRun.yacSteps > 80, `TD catch continues through YAC into end zone (${tdRun.yacSteps} steps)`);

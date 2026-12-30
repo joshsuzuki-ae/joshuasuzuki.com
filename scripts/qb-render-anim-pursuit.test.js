@@ -28,7 +28,7 @@ test.before(async () => {
 const core = (o = {}) => mods.core.createCore({ ...env, layers: ["pursuit"], ...o });
 const snap = (id) => {
   const P = mods.plays.PLAYS.find((p) => p.id === id);
-  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  return mods.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
 };
 function show(c, state, more = {}) {
   let now = 1, cut = true, d = null;

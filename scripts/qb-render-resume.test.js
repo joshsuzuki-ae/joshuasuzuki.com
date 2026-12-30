@@ -14,7 +14,7 @@ const [{ PLAYS, createPlay }, { createBackend }] = await Promise.all(["scripts/g
 const OPEN = { left: 0.02, right: 0.98, top: 0.08, bottom: 0.85 };
 const play = (id) => {
   const spec = PLAYS.find((p) => p.id === id);
-  return createPlay(JSON.parse(fs.readFileSync(path.join(root, `qb/data/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre: 0.1 });
+  return createPlay(JSON.parse(fs.readFileSync(path.join(root, `scripts/fixtures/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre: 0.1 });
 };
 const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 

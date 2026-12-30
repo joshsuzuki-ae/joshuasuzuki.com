@@ -7316,9 +7316,16 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
     assert.ok(m.engine.readyToSnap(sJet) && sJet.motion && !sJet.motion.done, "jet motion stays snap-in-flight");
   }
 
+  // The repros below are first snaps kept as they were drawn (scripts/fixtures/first-snaps).
+  const { unpack } = await app("first-snaps.js");
+  const keptDaily = (book, dateKey) => {
+    const file = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "first-snaps", `${dateKey}.json`), "utf8"));
+    return m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, prebuilt: unpack(file.books[book]) });
+  };
+
   // 2. Landmark arrival and zero 3D frame jumps >= 0.30 yd on key Daily repros through snapSetup.
   for (const [date, bookId, lineCall] of [["2027-01-03", "reid", "dummy"], ["2027-01-17", "mccarthy", null], ["2027-01-20", "mccarthy", null]]) {
-    const game = dailyOf(m, bookId, date);
+    const game = keptDaily(bookId, date);
     const sc = game.scenarios[0];
     const s = m.engine.createSnap(m.game.snapSetup(game, sc));
     m.engine.command(s, { type: "set" });
@@ -7664,7 +7671,7 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
       ["2027-01-03", "reid", null, 0],
       ["2027-01-02", "shanahan", null, 0],
     ]) {
-      const game = dailyOf(m, bookId, date);
+      const game = keptDaily(bookId, date);
       const s = m.engine.createSnap({ ...m.game.snapSetup(game, game.scenarios[0]), playClock: 18 });
       m.engine.command(s, { type: "set" });
       const mo = createMotion();
@@ -7721,7 +7728,7 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
         }
       }
     }
-    const gSnap = dailyOf(m, "mccarthy", "2027-01-20");
+    const gSnap = keptDaily("mccarthy", "2027-01-20");
     const sSnap = m.engine.createSnap({ ...m.game.snapSetup(gSnap, gSnap.scenarios[0]), playClock: 18 });
     m.engine.command(sSnap, { type: "set" });
     let checkedCarry = false;

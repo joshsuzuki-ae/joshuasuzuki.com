@@ -31,7 +31,7 @@ test.before(async () => {
 // The "tackle" play, `lead` seconds before the catch.
 function snap(lead = 0.8) {
   const P = M.plays.PLAYS.find((p) => p.id === "tackle");
-  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
   for (let i = 0; i < 2000 && !s.throwInfo; i++) play.tick();
   while (s.ball.releaseT + s.ball.T - s.t > lead) play.tick();

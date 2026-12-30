@@ -23,7 +23,7 @@ test.before(async () => {
   clips = cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
   builds = core.describeBuilds({ receiver: await gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, lib);
   theme = themes.resolveTheme({ playbook: "reid", seedKey: "hold", kickoff: "day", weather: { kind: "clear" } });
-  day = JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${plays.PLAYS[0].date}.json`), "utf8"));
+  day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${plays.PLAYS[0].date}.json`), "utf8"));
 });
 
 const far = (a, b, from = 0) => { let e = 0; for (let i = from; i < a.length; i += 3) e = Math.max(e, Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2])); return e; };

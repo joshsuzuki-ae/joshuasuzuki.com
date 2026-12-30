@@ -22,12 +22,11 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
 
 async function load() {
-  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify, firstSnaps] = await Promise.all([
+  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify] = await Promise.all([
     ...["gameday/skinned.js", "gameday/captured.js", "gameday/rig.js", "gameday/motion.js", "sim/engine.js", "sim/knobs.js", "gameday/vendor/three.module.min.js", "gameday/scene.js", "gameday/policy.js", "gameday/world.js"].map(js),
     import(pathToFileURL(path.join(__dirname, "qb-mocap", "simplify.mjs")).href),
-    import(pathToFileURL(path.join(__dirname, "qb-sim", "build-first-snaps.mjs")).href),
   ]);
-  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify, firstSnaps };
+  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify };
 }
 
 const snapSetup = (m) => ({ seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
@@ -9540,10 +9539,8 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
   //    at every scale (down hand on turf, center hand on ball, centerSpot unchanged),
   //    two-point stances hold forward reach to 1.25 at 1.75 while keeping height & build,
   //    and 1.25 -> 1.30 moves smoothly (<= 0.02 yd beyond size ratio, <= 2 deg pitch).
-  const snapFile = path.join(root, "data", "first-snaps", "2026-12-28.json");
-  const dailyDay = fs.existsSync(snapFile)
-    ? unpack(JSON.parse(fs.readFileSync(snapFile, "utf8")).books.shanahan)
-    : m.firstSnaps.drawFirst("2026-12-28", "shanahan");
+  const snapFile = path.join(__dirname, "fixtures", "first-snaps", "2026-12-28.json");
+  const dailyDay = unpack(JSON.parse(fs.readFileSync(snapFile, "utf8")).books.shanahan);
   const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, dailyDay.scenarios[0]);
   const sPre = m.engine.createSnap(dailySetup);
   m.engine.command(sPre, { type: "set" });
@@ -10291,8 +10288,8 @@ test("on play action linemen fight in bursts on a stance no wider than their leg
   const game = await js("sim/game.js");
   // (The play on which a sacker's legs once snapped, and one with crowded legs.)
   for (const [date, book, scale] of [["2027-01-10", "mcvay", 1.14], ["2027-01-09", "mcvay", 1]]) {
-    const file = path.join(root, "data", "first-snaps", `${date}.json`);
-    const day = fs.existsSync(file) ? unpack(JSON.parse(fs.readFileSync(file, "utf8")).books[book]) : m.firstSnaps.drawFirst(date, book);
+    const file = path.join(__dirname, "fixtures", "first-snaps", `${date}.json`);
+    const day = unpack(JSON.parse(fs.readFileSync(file, "utf8")).books[book]);
     const concept = `${date} ${book}`;
     const state = m.engine.createSnap(game.snapSetup(game.createGame("daily", m.knobs.KNOBS, { dateKey: date, playbook: book, terminology: "book", prebuilt: { scenarios: [day.scenarios[0]], weather: day.weather } }), day.scenarios[0]));
     assert.ok(/^PA/.test(state.drop.name), `${concept} is play action`);

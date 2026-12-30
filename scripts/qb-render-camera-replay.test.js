@@ -32,7 +32,7 @@ function record(s, frames) {
 }
 
 function played(dateKey, playbook, how) {
-  const day = JSON.parse(fs.readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
+  const day = JSON.parse(fs.readFileSync(new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
   const prebuilt = unpack(day.books[playbook]);
   const game = createGame("daily", KNOBS, { dateKey, playbook, prebuilt, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
   const s = startSnap(game, nextScenario(game));

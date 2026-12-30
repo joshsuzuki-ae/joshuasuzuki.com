@@ -149,7 +149,7 @@ test("hands stay down while the camera zooms and dips after the throw", () => {
 
 // The same through the whole animation core, on a recorded play.
 function watched(date, o, { aspect, fov, pitch, up, turn = 0 }) {
-  const day = JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${date}.json`), "utf8"));
+  const day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${date}.json`), "utf8"));
   const play = M.plays.createPlay(day, { ...o, pre: 0.05 }).finish(), s = play.state, n = play.frames.length;
   const core = M.core.createCore({ clips, theme, builds, layers: ["eyes"] });
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb).map((p) => p.id));

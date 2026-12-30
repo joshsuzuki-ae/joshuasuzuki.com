@@ -20,7 +20,7 @@ const DOWNFIELD = Math.PI / 2;
 
 const reads = new WeakMap();
 function snap(dateKey = "2026-12-29", playbook = "reid") {
-  const day = JSON.parse(fs.readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
+  const day = JSON.parse(fs.readFileSync(new URL(`./fixtures/first-snaps/${dateKey}.json`, import.meta.url), "utf8"));
   const prebuilt = unpack(day.books[playbook]);
   const game = createGame("daily", KNOBS, { dateKey, playbook, prebuilt, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
   const s = startSnap(game, nextScenario(game));

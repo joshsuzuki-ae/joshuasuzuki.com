@@ -106,7 +106,7 @@ test("the loco layer drives a live snap without errors", async () => {
   const builds = core.describeBuilds({ receiver: await gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, lib);
   const theme = themes.resolveTheme({ playbook: "reid", seedKey: "loco", kickoff: "day", weather: { kind: "clear" } });
   const c = core.createCore({ clips: cap.parseClips(bytes("js/gameday/assets/mocap.bin")), theme, builds, layers: ["loco"] });
-  const P = plays.PLAYS[0], d = plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
+  const P = plays.PLAYS[0], d = plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   let mine = 0, o;
   for (let i = 0; i < 100; i++) {
     d.tick();

@@ -32,7 +32,7 @@ test.before(async () => {
 });
 
 const core = (layers = ["stance"]) => M.core.createCore({ ...env, layers });
-const snap = (pre = 1, spec = M.plays.PLAYS[0]) => M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre });
+const snap = (pre = 1, spec = M.plays.PLAYS[0]) => M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${spec.date}.json`), "utf8")), { ...spec, pre });
 const driven = (d) => d.men.filter((m) => m.layer === "stance");
 const pads = (m) => (m.fk.gp[25] + m.fk.gp[55]) / 2;
 // A few joints in world space.

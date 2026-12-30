@@ -23,7 +23,7 @@ test.before(async () => {
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "eyes", kickoff: "day", weather: { kind: "clear" } });
   clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
-  day = JSON.parse(fs.readFileSync(path.join(qb, `data/first-snaps/${M.plays.PLAYS[0].date}.json`), "utf8"));
+  day = JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${M.plays.PLAYS[0].date}.json`), "utf8"));
   done = newPlay().finish();
 });
 
@@ -282,7 +282,7 @@ function meshPlay(concept, formation, act = () => {}) {
   };
 }
 const once = (t, cmd) => { let did = false; return (s) => { if (!did && s.t >= t) { did = true; assert.ok(M.engine.command(s, cmd(s)), cmd(s).type); } }; };
-const shovelDay = () => JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-01-07.json"), "utf8"));
+const shovelDay = () => JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-01-07.json"), "utf8"));
 
 // Plays a mesh snap through and a while past the moment the ball leaves.
 function through(play, o) {

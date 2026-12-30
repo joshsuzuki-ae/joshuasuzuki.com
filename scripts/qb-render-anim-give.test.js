@@ -25,7 +25,7 @@ test.before(async () => {
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, lib);
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "give", kickoff: "day", weather: { kind: "clear" } });
   clips = M.cap.parseClips(bytes("js/gameday/assets/mocap.bin"));
-  day = JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-01-02.json"), "utf8"));
+  day = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/first-snaps/2027-01-02.json"), "utf8"));
 });
 
 const far = (a, b, from = 0) => { let e = 0; for (let i = from; i < a.length; i += 3) e = Math.max(e, Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2])); return e; };
