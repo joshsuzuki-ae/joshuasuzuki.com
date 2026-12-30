@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeFilm, FILM_CAM } from "../qb/fp/js/camera/replay-film.js";
 import { steady, settle, sampleTo } from "../qb/fp/js/camera/film-settle.js";
-import { plays, SHAPES, KEYS, DT, inside } from "./qb-camera-plays.js";
+import { postInWay, NEAR_POST } from "../qb/fp/js/camera/film-post.js";
+import { plays, SHAPES, KEYS, DT, inside, rig } from "./qb-camera-plays.js";
 
 const PLAYS = plays();
 const WIDE = SHAPES[0];
@@ -137,4 +138,74 @@ test("the path is the same however it is reached, with or without a venue", () =
   }
   const calm = bakeFilm(play, { ...WIDE, calm: true });
   assert.ok(KEYS.every((k) => Number.isFinite(calm.at(play.len)[k])));
+});
+
+// The same play moved back to the line of scrimmage `los`.
+function backedUp({ s, frames }, los) {
+  const d = los - s.los;
+  const o = frames[0].length - 5;
+  const moved = frames.map((f) => {
+    const g = Float32Array.from(f);
+    for (let i = 1; i < o; i += 7) g[i] += d;
+    if (g[o] || g[o + 1]) g[o + 1] += d;
+    return g;
+  });
+  const state = Object.assign(Object.create(s), { los });
+  return { s: state, frames: moved, play: T.readPlay(state, moved) };
+}
+
+test("the near goal post is hidden for the whole path when it gets in the way", () => {
+  for (const { play } of PLAYS) assert.equal(bakeFilm(play, WIDE).hideNearPost, false, `${play.kind} from the ${play.los}`);
+  const { play } = backedUp(PLAYS[4], 4);
+  for (const shape of [WIDE, SHAPES[1], { ...WIDE, calm: true }]) assert.equal(bakeFilm(play, shape).hideNearPost, true);
+
+  const area = T.openArea(WIDE);
+  const cam = (x, y, out = {}) => Object.assign(out, { x, y, z: 16, yaw: T.DOWNFIELD, pitch: -0.56, roll: 0, fov: 40 });
+  const man = (x, y) => ({ n: 1, len: 2, at: (j, t, out) => Object.assign(out, { x, y }) });
+  const nobody = { n: 0, len: 2 };
+  const mid = T.CENTER_X;
+  // Through the middle of the picture, even late in the path.
+  assert.equal(postInWay(nobody, (t, o) => cam(mid, -30, o), WIDE.aspect, area), true);
+  assert.equal(postInWay(nobody, (t, o) => cam(mid, t > 1.5 ? -30 : 5, o), WIDE.aspect, area), true);
+  assert.equal(postInWay(nobody, (t, o) => cam(mid, 5, o), WIDE.aspect, area), false);
+  // At the side it stays, unless a man stands behind an upright.
+  const side = cam(mid + 14, -30);
+  assert.equal(postInWay(nobody, (t, o) => Object.assign(o, side), WIDE.aspect, area), false);
+  const k = 1.8;
+  const behind = man(side.x + (mid + NEAR_POST.half - side.x) * k, side.y + (NEAR_POST.y - side.y) * k);
+  assert.equal(postInWay(behind, (t, o) => Object.assign(o, side), WIDE.aspect, area), true);
+});
+
+test("the post changes only on a cut and stays up through a glide in", () => {
+  const P = backedUp(PLAYS[4], 4);
+  const R = rig(P);
+  R.start(10);
+  R.tick();
+  assert.equal(R.cam.extra.hideNearPost, true);
+  R.room.under = 0.3;
+  R.app.loopReplay.i++;
+  R.tick();
+  assert.equal(R.cam.extra.hideNearPost, true);
+  R.view.mode = "helmet";
+  R.tick();
+  assert.equal(R.cam.extra.hideNearPost, false);
+
+  const G = rig(P);
+  const end = bakeFilm(P.play, { aspect: 16 / 9, ...G.room, calm: false }).at(P.play.len);
+  Object.assign(G.view, end, { y: end.y + 4, z: end.z + 2, snapped: false });
+  G.active = false;
+  G.cam.update(P.s, DT);
+  G.active = true;
+  G.view.snapped = true;
+  const lp = Object.assign(G.start(P.play.last), { hold: 1.1 });
+  G.tick();
+  assert.equal(G.cam.glides, true);
+  for (let i = 0; i < 100; i++) {
+    G.tick();
+    assert.equal(G.cam.extra.hideNearPost, false);
+  }
+  assert.equal(G.cam.glides, false);
+  Object.assign(lp, { i: 0, hold: 0 });
+  G.tick();
+  assert.equal(G.cam.extra.hideNearPost, true, "hidden once the loop cuts back to the start");
 });

@@ -10,6 +10,7 @@
 // picture the replay bar and the side panel leave open.
 import { CENTER_X, FIELD_WIDTH, DOWNFIELD, BODY, clamp, lerp, smooth, smoother, tanHalf, fovOf, openArea, blur, envelope, sampleAt, grid } from "./replay-tape.js";
 import { steady, settle, sampleTo } from "./film-settle.js";
+import { postInWay } from "./film-post.js";
 
 // fov in degrees, pitch in radians down. Distances are yards.
 export const FILM_CAM = Object.freeze({
@@ -418,21 +419,19 @@ export function bakeFilm(play, shape) {
   const Ls = calm ? blur(L, 2) : settle([blur(L, 2)], G.hz, C.settle / 2)[0];
   const read = calm ? sampleAt : sampleTo;
 
-  return {
-    fov,
-    // Writes the camera at `t` seconds into `out`.
-    at(t, out = {}) {
-      const g = G.at(t);
-      out.x = read(X, g);
-      out.y = read(Y, g);
-      out.z = read(Z, g);
-      out.yaw = DOWNFIELD;
-      out.pitch = -pitch;
-      out.roll = 0;
-      out.fov = fovOf(Math.exp(read(Ls, g)));
-      out.fx = read(fx, g);
-      out.fy = read(fy, g);
-      return out;
-    },
+  // Writes the camera at `t` seconds into `out`.
+  const at = (t, out = {}) => {
+    const g = G.at(t);
+    out.x = read(X, g);
+    out.y = read(Y, g);
+    out.z = read(Z, g);
+    out.yaw = DOWNFIELD;
+    out.pitch = -pitch;
+    out.roll = 0;
+    out.fov = fovOf(Math.exp(read(Ls, g)));
+    out.fx = read(fx, g);
+    out.fy = read(fy, g);
+    return out;
   };
+  return { fov, at, hideNearPost: postInWay(play, at, aspect, area) };
 }

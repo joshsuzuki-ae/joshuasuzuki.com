@@ -419,7 +419,8 @@ export function connectReplay(game) {
         if (glide) Object.assign(glide.from, { fx: before.fx, fy: before.fy });
       }
       if (glide && !glideOn(glide, pose, lp, dt, fresh)) glide = null;
-      extra.hideNearPost = false;
+      // The near post changes only on a cut. A glide keeps it as live play had it.
+      if (cut || (jumped && !(lp && lp.paused))) extra.hideNearPost = !glide && !!path.hideNearPost;
       extra.lens = undefined;
       if (angle === "all22") {
         focus[0] = pose.fx;
