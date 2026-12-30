@@ -5,7 +5,7 @@ import { command } from "../qb/js/sim/engine.js";
 import { createShake, stepShake, CHANNELS, SHAKE_LIMITS } from "../qb/fp/js/camera/shake.js";
 import { createModel } from "../qb/fp/js/camera/shake-model.js";
 import { STRIDES, CLIPS, LOOP, addClip } from "../qb/fp/js/camera/shake-model-curves.js";
-import { DT, snap, play, camera } from "./qb-camera-plays.js";
+import { DT, PLAYS_OF, snap, play, camera } from "./qb-camera-plays.js";
 
 const blank = () => ({ right: 0, ahead: 0, up: 0, yaw: 0, pitch: 0, roll: 0, fov: 0 });
 const input = (more = {}) => ({ dt: DT, real: DT, scale: 1, t: 2, phase: "pocket", since: 1, canThrow: true, speed: 0, ahead: 0, right: 0, push: 0, pushRight: 0, effort: 0, turn: 0, tip: 0, byHand: true, pressure: 0, pressureFrom: 0, near: 99, nearFrom: 0, drop: 1, eye: 1.8, fov: 66, aspect: 16 / 9, holding: false, events: [], s: null, ...more });
@@ -112,6 +112,30 @@ test("he dips as he takes off and as he pulls up", () => {
   assert.ok(Math.abs(peak(f.slice(200), "pitch")) < 0.001, "still after");
 });
 
+test("a quick pocket step stays light and a takeoff out of it does not", () => {
+  // A first step that jumps to 3.5 yards a second, with the host's
+  // acceleration trailing it.
+  const step = (then) => (t) => {
+    const u = t - 0.5;
+    if (u < 0) return { phase: "pocket" };
+    const v = 3.5 + (u > 0.2 ? Math.min(then, (u - 0.2) * 12) : 0);
+    return { phase: "pocket", right: v, pushRight: u > 0.2 && then ? 10 : 10 * Math.exp(-u * 12) };
+  };
+  const light = drive(step(0), 1.5), hard = drive(step(4), 1.5);
+  assert.ok(Math.abs(peak(light, "roll")) < 0.01, "light");
+  assert.ok(peak(hard.slice(40, 80), "roll") < -0.01, "takeoff");
+});
+
+test("only a stop is a plant", () => {
+  const ev = { 1: { kind: "plant" } };
+  const roll = (t) => ({ phase: t < 1 ? "drop" : "scramble", ahead: -2, right: t < 1 ? 5 : Math.max(2.6, 5 - (t - 1) * 9), pushRight: t > 1 && t < 1.27 ? -9 : 0 });
+  const a = drive(roll, 2, { events: ev }), b = drive(roll, 2);
+  assert.deepEqual(a, b, "a rollout carries on");
+  const drop = (t) => ({ phase: t < 1 ? "drop" : "pocket", ahead: t < 0.8 ? -5 : -Math.max(0, 5 - (t - 0.8) * 12), push: t > 0.8 && t < 1.2 ? 12 : 0 });
+  const c = drive(drop, 2, { events: ev }), d = drive(drop, 2);
+  assert.ok(c.some((o, k) => Math.abs(o.pitch - d[k].pitch) > 0.002), "a drop plants");
+});
+
 test("frame rate does not change it", () => {
   const at = (t) => (t < 1.2 ? { phase: "drop", ahead: -3 * Math.min(1, t * 3), push: t < 0.33 ? -9 : 0 } : { phase: "run", ahead: 8 });
   const ev = { 0: { kind: "snap" }, 2: { kind: "break", from: 1 } };
@@ -123,10 +147,11 @@ test("frame rate does not change it", () => {
 });
 
 test("on real snaps it stays inside the limits and never jumps", () => {
-  for (const [date, book, runs] of [["2026-12-29", "reid", false], ["2026-12-28", "shanahan", true]]) {
+  let most = 0;
+  for (const [[date, book], runs] of [[PLAYS_OF.best, false], [PLAYS_OF.scramble, true]]) {
     const s = snap(date, book), c = camera();
     const h = createShake();
-    let was = blank(), most = 0;
+    let was = blank();
     const act = runs ? (q) => { if (q.phase === "live" && q.t > 1.2 && !q.scramble) command(q, { type: "run", decidedAt: q.t }); } : null;
     play(s, [c], { act, after: 30, each: () => {
       stepShake(h, c.view, s, { shake: "full" }, DT, false);
@@ -138,6 +163,6 @@ test("on real snaps it stays inside the limits and never jumps", () => {
       most = Math.max(most, Math.abs(h.out.pitch));
       was = { ...h.out };
     } });
-    assert.ok(most > 0.004);
   }
+  assert.ok(most > 0.004);
 });

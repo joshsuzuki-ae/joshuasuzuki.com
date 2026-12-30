@@ -20,11 +20,17 @@ const FEET = 0, IDLE = 1, KNOCK = 2;
 // How big the strides are at a given speed.
 const slowSize = (v) => smooth((v - 0.3) / 1.7) * (0.85 + 0.15 * smooth((v - 2) / 2));
 const runSize = (v) => 0.6 + 0.4 * smooth((v - 4) / 4) + 0.08 * smooth((v - 8) / 2);
-// How hard a push-off reads, from the speed it is heading for.
+// How hard a push-off reads. A pocket step ends under about 4 yards a
+// second; past that, the speed still being added counts too.
 const pushSize = (i, v, along) => {
-  const lean = i.phase === "pocket" ? -0.3 : i.phase === "drop" ? 0 : 0.4;
-  return 0.22 + 0.78 * smooth((v + 0.12 * clamp(along, 0, 12) + lean - 3.4) / 1.8);
+  const lean = i.phase === "pocket" ? 0 : i.phase === "drop" ? 0.4 : 0.5;
+  const soon = v + 0.12 * clamp(along, 0, 10) * smooth((v + lean - 3.6) / 0.8);
+  return 0.2 + 0.8 * smooth((soon + lean - 3.9) / 1.5);
 };
+// How hard pulling up reads, from the speed he had.
+const stopSize = (top) => 0.15 + 0.95 * smooth((top - 1.4) / 6.5);
+// Whether he is about to come to rest.
+const halting = (v, top, along) => v < 1.3 || (v < 2 && (v < 0.8 * top || along < -6)) || (v < 3.6 && v < 0.75 * top && v + 0.3 * Math.min(0, along) < 1.2);
 // How hard a cut reads, from the acceleration across his path.
 const cutSize = (a) => smooth((a - 5) / 7);
 
@@ -86,7 +92,7 @@ export function createModel() {
       fwd: 0, back: 0, lat: 0, side: 1, lean: 0, nod: 0, brace: 0, braceSide: 0,
       v1: 1, v0: 1, r1: 1, r0: 1, foot: 0, steps: 0, duck: 1, duckFor: 0, ids: 0,
       cut: null, cutId: 0, cutWait: 0, cutSide: 0, cutFrom: 0, bend: 0,
-      pushA: null, pushAId: 0, pushB: null, pushBId: 0, pushed: 9, pushMost: 0, low: 0,
+      pushA: null, pushAId: 0, pushB: null, pushBId: 0, pushed: 9, pushMost: 0, low: 0, floor: 0, slipped: 9,
       moving: false, top: 0, topA: 0, topR: 0, quiet: 0, planted: 9, due: 0,
       peak: 0, owed: 0, owedG: 0, idle: 0.8, idleSide: 1, idles: 0, dropW: 0, lens: 1,
     });
@@ -122,7 +128,7 @@ export function createModel() {
     if (g <= 0.15 || m.planted < 0.4) return;
     if (m.topA < -0.3 * Math.hypot(m.topA, m.topR)) fire(CLIPS.plant, g);
     else settle(g * 0.8);
-    m.duckFor = 0.25; m.planted = 0; m.moving = false; m.top = m.peak = 0; m.owed = 0; m.quiet = 0.1; m.idle = 0.9;
+    m.duckFor = 0.25; m.planted = 0; m.moving = false; m.floor = 0; m.top = m.peak = 0; m.owed = 0; m.quiet = 0.1; m.idle = 0.9;
   }
 
   function onEvent(e, i) {
@@ -132,7 +138,12 @@ export function createModel() {
       case "snap": fire(CLIPS.snap, 1); m.quiet = 0.5; break;
       // Only a stop is a plant: a rollout carries on through it. The stop
       // may come a moment after the word.
-      case "plant": if (m.owed > 0 || !m.moving) plant(Math.max(m.peak, i.speed)); else m.due = 0.4; break;
+      case "plant": {
+        const v = i.speed, along = v > 0.3 ? (i.push * i.ahead + i.pushRight * i.right) / v : 0;
+        if (m.owed > 0 || !m.moving || halting(v, m.peak, along)) plant(Math.max(m.peak, v));
+        else m.due = 0.6;
+        break;
+      }
       case "hitch": fire(CLIPS.hitch, 1); m.quiet = 0.6; m.moving = true; m.top = 0; break;
       case "climb": fire(CLIPS.push, 0.3); m.quiet = 0.25; break;
       case "go": m.quiet = 0; break;
@@ -140,8 +151,9 @@ export function createModel() {
       case "throw": release(FEET); release(IDLE); fire(CLIPS.throw, 0.35 + 0.65 * k, 1, 1, KNOCK); break;
       case "hit": contact(CLIPS.knock, 1.0 * k, from, 0.8); break;
       case "tackle": contact(CLIPS.knock, 0.9 * k, from, 0.4); break;
-      case "break": contact(CLIPS.shrug, 1.1 * k, from, 0); m.cutWait = 0.5; break;
-      case "evade": contact(CLIPS.slip, (1.1 + 0.5 * m.fast) * k, from, 0); m.cutWait = 0.5; break;
+      // Two men missed at once are one move.
+      case "break": if (m.slipped > 0.25) { contact(CLIPS.shrug, 1.1 * k, from, 0); m.slipped = 0; } m.cutWait = 0.5; break;
+      case "evade": if (m.slipped > 0.25) { contact(CLIPS.slip, (1.1 + 0.5 * m.fast) * k, from, 0); m.slipped = 0; } m.cutWait = 0.5; break;
       case "slide": release(FEET); fire(CLIPS.slide, 1, 1, 1, KNOCK); break;
       case "score": release(FEET); fire(CLIPS.score, 1, 1, 1, KNOCK); break;
       case "out": release(FEET); fire(CLIPS.stop, 0.6 * clamp(m.top / 7, 0.3, 1), 1, 1, KNOCK); break;
@@ -158,10 +170,10 @@ export function createModel() {
     if (Math.abs(r) > 0.3) fire(CLIPS.stopSide, g * Math.abs(r), r > 0 ? 1 : -1);
   }
 
-  function pushOff(i, v, along) {
-    const a = i.ahead / v, r = i.right / v, size = pushSize(i, v, along);
-    m.pushA = a > 0.3 ? fire(CLIPS.push, a) : a < -0.3 ? fire(CLIPS.pushBack, -a) : null;
-    m.pushB = Math.abs(r) > 0.3 ? fire(CLIPS.pushSide, Math.abs(r), r > 0 ? 1 : -1) : null;
+  function pushOff(i, v, along, k = 1) {
+    const a = (i.ahead / v) * k, r = (i.right / v) * k, size = pushSize(i, v, along);
+    m.pushA = a > 0.3 * k ? fire(CLIPS.push, a) : a < -0.3 * k ? fire(CLIPS.pushBack, -a) : null;
+    m.pushB = Math.abs(r) > 0.3 * k ? fire(CLIPS.pushSide, Math.abs(r), r > 0 ? 1 : -1) : null;
     m.pushAId = start(m.pushA, size);
     m.pushBId = start(m.pushB, size);
     m.pushed = 0;
@@ -171,18 +183,19 @@ export function createModel() {
 
   function watchFeet(i, h, live, along, across) {
     const v = i.speed;
-    m.quiet -= h; m.cutWait -= h; m.planted += h; m.pushed += h;
-    if (!live) { m.moving = false; m.top = m.peak = m.owed = m.due = 0; return; }
+    m.quiet -= h; m.cutWait -= h; m.planted += h; m.pushed += h; m.slipped += h;
+    if (!live) { m.moving = false; m.top = m.peak = m.owed = m.due = m.floor = 0; return; }
     m.peak = v > m.peak ? v : m.peak - (m.peak - v) * ease(h, 0.8);
-    if (m.pushed < 0.3) {
+    if (m.pushed < 0.3 && (m.pushed < 0.16 || m.pushMost >= 0.6)) {
       const size = pushSize(i, v, along);
       if (size > m.pushMost) m.pushMost = size;
       grow(held(m.pushA, m.pushAId), size);
       grow(held(m.pushB, m.pushBId), size);
     }
     if (m.due > 0) {
-      m.due -= h;
-      if (v < 0.7 * m.peak || (along < -6 && v < 0.9 * m.peak)) { plant(m.peak); return; }
+      // Waited for while he brakes; let go if he carries on.
+      m.due -= along < -6 ? h * 0.5 : h;
+      if (v < 2.2 && halting(v, m.peak, along)) { plant(m.peak); return; }
     }
     if (m.owed > 0) {
       m.owed -= h;
@@ -194,16 +207,20 @@ export function createModel() {
         release(IDLE);
         m.moving = true; m.owed = 0; m.peak = v; m.top = v; m.topA = i.ahead; m.topR = i.right;
         m.low = 0; m.cutFrom = 0;
-        if (m.quiet <= 0) pushOff(i, v, along);
+        // Picking up again out of a slowdown is no push-off.
+        if (m.floor > 1.6) { m.low = m.floor; m.pushed = Math.max(m.pushed, 0.6); }
+        else if (m.quiet <= 0) pushOff(i, v, along);
       }
+      if (!m.moving) m.floor = Math.min(m.floor, v);
       return;
     }
     if (v >= m.top) { m.top = v; m.topA = i.ahead; m.topR = i.right; }
     else m.top -= (m.top - v) * ease(h, 1.5);
-    if (v < Math.max(0.9, m.top * 0.45) && along < 0.5) {
-      m.moving = false;
+    if (v < clamp(m.top * 0.45, 0.9, 2.6) && along < 0.5) {
+      m.moving = false; m.floor = v;
+      if (m.due > 0) { plant(Math.max(m.peak, m.top)); m.top = 0; return; }
       if (m.quiet <= 0 && m.top > 1.5) {
-        const g = clamp((m.top - 1) / 6, 0.2, 1.1);
+        const g = stopSize(m.top);
         // Inside a drop its own plant is usually on its way.
         if (i.phase === "drop") { m.owed = 0.3; m.owedG = g * 0.7; }
         else { settle(g); m.planted = 0; m.idle = 0.9; }
@@ -212,9 +229,17 @@ export function createModel() {
       return;
     }
     // Taking off out of a walk, or out of a start that looked like one.
-    if (m.pushed > 0.3 && (m.pushed > 0.6 || m.pushMost < 0.5)) {
+    const weak = m.pushMost < 0.6;
+    if (m.pushed > 0.6 || (weak && m.pushed >= 0.16)) {
       m.low = Math.min(v, m.low + (v - m.low) * ease(h, 1.5));
-      if (m.quiet <= 0 && m.low < 3.4 && v - m.low > 1.2 && v > 3.8 && along > 5 && i.ahead > -0.5 * v) pushOff(i, v, along);
+      if (m.quiet <= 0 && m.low < 4 && v - m.low > 1 && v > 4.3 && along > 5 && i.ahead > -0.5 * v) {
+        const A = held(m.pushA, m.pushAId), B = held(m.pushB, m.pushBId);
+        if (A) A.out = true;
+        if (B) B.out = true;
+        pushOff(i, v, along, 0.75);
+        m.duckFor = Math.max(m.duckFor, 0.2);
+        m.pushMost = Math.max(m.pushMost, 0.6);
+      }
     } else if (m.pushed > 0.3) m.low = v;
 
     // A cut: hard acceleration across his path, which running downfield
@@ -227,7 +252,7 @@ export function createModel() {
       grow(C, size);
       if (C.want > 0.4 && C.t < 0.2) m.duckFor = Math.max(m.duckFor, 0.05);
     }
-    if (!m.cutFrom && m.cutWait <= 0 && mag > 6 && v > 3.5 && across * side > 0) {
+    if (!m.cutFrom && m.cutWait <= 0 && mag > 6 && v > 3.5 && across * side > 0 && along > -6) {
       if (C) C.out = true;
       m.cut = fire(CLIPS.cut, 1, side);
       m.cutId = start(m.cut, size);
