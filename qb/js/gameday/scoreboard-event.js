@@ -7,6 +7,7 @@
 //   family  "score" | "kick" | "steal" | "close"
 //   side    the team the moment belongs to (0 or 1; -1 for neither)
 //   short   a shorter `line` for the low, wide screen
+//   good    true on a "steal" when the player's own defense made the stop
 //   t       how far the intro has run, 0 to 1; 1 or absent is settled
 import { INK, PAPER, DIM, GOLD, TONES, clamp, mix, contrast } from "./scoreboard-pen.js";
 
@@ -232,38 +233,47 @@ function paintKick(g, P, c, pal, W, H, wide, e, t) {
 
 // ---------------------------------------------------------------- steal
 
+// A turnover given up, and a stop made.
+const LOST = { tone: BAD, top: "#3a0f12", foot: "#14080b", glow: "rgba(255,60,50,0.22)", chevron: "255,90,79" };
+const WON = { tone: GOOD, top: "#0f3a26", foot: "#07150f", glow: "rgba(60,220,130,0.2)", chevron: "61,220,132" };
+
 function paintSteal(g, P, c, pal, W, H, wide, e, t) {
-  const p = pal[e.side] || pal[1], bar = barOf(wide), top = H - bar;
-  P.grad(0, 0, W, top, "#3a0f12", "#14080b");
+  const p = pal[e.side] || pal[1], bar = barOf(wide), top = H - bar, k = e.good ? WON : LOST;
+  P.grad(0, 0, W, top, k.top, k.foot);
   const hz = wide ? 20 : 30, drift = (1 - ease(t)) * 240;
-  P.fill(BAD, 0, 0, W, hz);
-  stripes(g, "#14080b", 0, 0, W, hz, hz * 2.4, hz * 1.2, drift);
-  glow(g, P, 0, hz, W, top - hz, "rgba(255,60,50,0.22)", W * 0.45);
+  P.fill(k.tone, 0, 0, W, hz);
+  stripes(g, k.foot, 0, 0, W, hz, hz * 2.4, hz * 1.2, drift);
+  glow(g, P, 0, hz, W, top - hz, k.glow, W * 0.45);
   // Chevrons driving toward the team that takes the ball.
   const dir = e.side === 0 ? -1 : 1, push = (1 - part(t, 0, 0.6)) * 200;
   const d = wide ? 48 : 50, w = wide ? 36 : 30, gap = wide ? 18 : 20;
   for (let i = 0; i < 3; i++) {
     const cy = hz + (top - hz) / 2, hh = (top - hz) * 0.4;
     const x = (dir > 0 ? 22 + i * (w + gap) : W - 22 - i * (w + gap)) - dir * push;
-    poly(g, `rgba(255,90,79,${(0.25 + i * 0.2).toFixed(2)})`, [x, cy - hh, x + dir * w, cy - hh, x + dir * (w + d), cy, x + dir * w, cy + hh, x, cy + hh, x + dir * d, cy]);
+    poly(g, `rgba(${k.chevron},${(0.25 + i * 0.2).toFixed(2)})`, [x, cy - hh, x + dir * w, cy - hh, x + dir * (w + d), cy, x + dir * w, cy + hh, x, cy + hh, x + dir * d, cy]);
   }
 
-  scoreBar(g, P, c, pal, W, top, bar, wide, BAD, wide ? { text: shortOf(e), bg: p.ground, fg: PAPER, icon: true } : null);
+  scoreBar(g, P, c, pal, W, top, bar, wide, k.tone, wide ? { text: shortOf(e), bg: p.ground, fg: PAPER, icon: true } : null);
 
-  const shake = t < 0.6 ? Math.round(Math.sin(t * 60) * 14 * (1 - t / 0.6)) : 0;
+  const shake = t < 0.6 && !e.good ? Math.round(Math.sin(t * 60) * 14 * (1 - t / 0.6)) : 0;
   const used = 22 + 3 * (w + gap) + d + 10, room = W - used - 40, cx = (dir > 0 ? used : 40) + room / 2;
   if (wide) {
-    big(P, e.title, cx + shake, hz + (top - hz) / 2 - 4, 190, room, PAPER, BAD, 8);
+    big(P, e.title, cx + shake, hz + (top - hz) / 2 - 4, 190, room, PAPER, k.tone, 8);
     return;
   }
   const words = e.title.split(" ");
   const lh = 88, ly = top - lh - 34, mid = (hz + ly) / 2;
   if (e.title.length > 13 && words.length > 1) {
-    const a = words[0], b = words.slice(1).join(" ");
+    // Two rows of the nearest lengths.
+    let a = words[0], b = words.slice(1).join(" ");
+    for (let i = 2; i < words.length; i++) {
+      const x = words.slice(0, i).join(" "), y = words.slice(i).join(" ");
+      if (Math.max(x.length, y.length) < Math.max(a.length, b.length)) [a, b] = [x, y];
+    }
     const size = Math.min(P.fit(a, 124, room), P.fit(b, 124, room));
-    big(P, a, cx + shake, mid - 50, size, room, PAPER, BAD, 6);
-    big(P, b, cx + shake, mid + 50, size, room, PAPER, BAD, 6);
-  } else big(P, e.title, cx + shake, mid, 180, room, PAPER, BAD, 8);
+    big(P, a, cx + shake, mid - 50, size, room, PAPER, k.tone, 6);
+    big(P, b, cx + shake, mid + 50, size, room, PAPER, k.tone, 6);
+  } else big(P, e.title, cx + shake, mid, 180, room, PAPER, k.tone, 8);
 
   if (e.line) {
     const icon = lh * 0.62, sp = 22;
@@ -374,9 +384,14 @@ export function paintEventRibbon(g, P, c, pal, W, H) {
   const long = W / H >= 11;
   const p = pal[e.side] || pal[0];
   let bg = GOLD, fg = "#14110a", words = e.title;
-  if (e.family === "score") { bg = p.trim; fg = p.onTrim; }
+  if (e.family === "score") {
+    bg = p.trim; fg = p.onTrim;
+    // The opponent's score names them, as a ribbon has little else to say whose it is.
+    const who = e.side === 1 && e.good === false && e.short && c.teams[1] && c.teams[1].abbr;
+    if (who) words = `${who} ${e.title}`;
+  }
   else if (e.family === "kick") { bg = e.good ? GOOD : BAD; fg = PAPER; words = `${long ? e.title : e.title.replace(/^\d+-YD /, "")} ${e.line}`; }
-  else if (e.family === "steal") { bg = BAD; fg = PAPER; }
+  else if (e.family === "steal") { bg = e.good ? GOOD : BAD; fg = PAPER; }
   else if (e.kind === "halftime") { bg = ICE; fg = "#0d1b2e"; }
 
   // Each part takes the width its words need. Long names give way to

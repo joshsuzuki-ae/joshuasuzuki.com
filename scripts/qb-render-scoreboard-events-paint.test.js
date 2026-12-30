@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { boardTeam, liveBoard, boardContent, boardColors, paintScreen, paintRibbon } from "../qb/js/gameday/scoreboard.js";
 import { paintEventScreen, paintEventRibbon } from "../qb/js/gameday/scoreboard-event.js";
 import { pen, TONES } from "../qb/js/gameday/scoreboard-pen.js";
-import { EVENT_KINDS, eventFor } from "../qb/fp/js/scoreboard/events-model.js";
+import { EVENT_KINDS, RECAP_KINDS, eventFor, theirEvent } from "../qb/fp/js/scoreboard/events-model.js";
 import { SITUATIONS } from "../qb/js/sim/situations.js";
 import { teamByCode } from "../qb/js/render/teams.js";
 import { recorder, live, spot } from "./qb-scoreboard/canvas.mjs";
@@ -125,4 +125,24 @@ test("an event it doesn't know leaves the usual layout", () => {
   assert.equal(paintEventRibbon(r.g, P, c, pal, 1600, 100), false);
   assert.equal(r.said.length, 0);
   assert.ok(paint(SCREENS[0], c).text().includes("PUNT"));
+});
+
+test("the opponent's drive fits every pair in the catalog, a stop in green", () => {
+  for (const [a, b] of PAIRS) {
+    const teams = teamsOf(a, b, 48, 38);
+    for (const outcome of RECAP_KINDS) {
+      for (const plays of outcome === "punt" ? [3, 6] : [6]) {
+        const event = theirEvent({ outcome, points: 8, plays }, teams);
+        const c = boardContent(spot(liveBoard({ teams, quarter: "Q4", clock: "12:48", down: "1ST & 10", event })));
+        for (const box of [...SCREENS, ...RIBBONS]) {
+          const r = paint(box, c), text = r.text();
+          inside(r, box, `${a}-${b} ${outcome}`);
+          assert.ok(text.includes("48") && text.includes("38") && !text.includes("1ST"));
+          if (event.good) assert.ok(r.colors.includes(TONES.good[0]));
+          else if (RIBBONS.includes(box)) assert.ok(r.words.includes(`${teams[1].abbr} ${event.title}`), `${a}-${b} ${outcome}: the ribbon names the scorer`);
+        }
+        for (const box of SCREENS.slice(0, 2)) inside(paint(box, { ...c, event: { ...event, t: 0.1 } }), box, `${a}-${b} ${outcome} opening`);
+      }
+    }
+  }
 });

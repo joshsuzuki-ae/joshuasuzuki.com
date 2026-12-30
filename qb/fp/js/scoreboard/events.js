@@ -6,7 +6,7 @@
 // js/gameday/scoreboard-event.js draws. `event.key` must change whenever
 // what is drawn does, and the same object should come back while it doesn't.
 import { liveBoard } from "../../../js/gameday/scoreboard.js";
-import { eventOf } from "./events-model.js";
+import { eventOf, recapEvent } from "./events-model.js";
 
 // The intro: this many steps, each this long, then the board holds still.
 export const INTRO_STEPS = 10;
@@ -35,10 +35,20 @@ export function createEvents({ now = wallClock, still = null } = {}) {
   };
   const due = () => Math.min(INTRO_STEPS, Math.max(step, Math.floor((now() - began) / STEP_MS)));
 
+  // The step an intro opens on. After a play the cut to the replay can come
+  // soon, so the intro is cut short to settle before it.
+  const opening = (app) => {
+    const pp = app.postPlay;
+    if (!pp || !Number.isFinite(pp.replayAt) || !Number.isFinite(pp.elapsed)) return 0;
+    const left = pp.blocked && !pp.holdForBanner ? 150 : (pp.replayAt - pp.elapsed) * 1000;
+    const steps = Math.floor((left * 0.7) / STEP_MS);
+    return steps >= INTRO_STEPS ? 0 : steps < 3 ? INTRO_STEPS : INTRO_STEPS - steps;
+  };
+
   function begin(board, app) {
     const game = app.game, g = game.sitGame, was = event;
     from = board;
-    event = eventOf(game, board.live.teams);
+    event = board.live.news ? eventOf(game, board.live.teams) : recapEvent(game, app.sideline, board.live.teams);
     if (!event) { out = board; step = INTRO_STEPS; return out; }
     // After the final whistle there is no series: that ends the same drive.
     if (game !== of || (g.series && g.series !== drive)) { of = game; drive = g.series || null; played.clear(); }
@@ -49,15 +59,17 @@ export function createEvents({ now = wallClock, still = null } = {}) {
     if (!calm) calm = lessMotion();
     // A teach tape or a paused picture opens on the settled frame.
     if (again || app.replay || app.paused || calm()) return frame(INTRO_STEPS);
-    began = now();
-    return frame(0);
+    const i = opening(app);
+    if (i >= INTRO_STEPS) return frame(INTRO_STEPS);
+    began = now() - i * STEP_MS;
+    return frame(i);
   }
 
   return {
     show(board, app) {
       if (board !== from) {
         const game = app && app.game;
-        if (!board || !board.live || !board.live.news || !game || game.mode !== "situation" || !game.sitGame) {
+        if (!board || !board.live || !game || !(board.live.news || (game.recap && app.sideline)) || game.mode !== "situation" || !game.sitGame) {
           from = board; event = null; out = board; step = INTRO_STEPS;
           return board;
         }

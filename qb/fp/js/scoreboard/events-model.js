@@ -90,3 +90,52 @@ export function eventOf(game, teams) {
   const yards = kind === "td" ? scoredFrom(ser) : kind === "fg" || kind === "fgMiss" ? kickFrom(game, ser) : 0;
   return eventFor(kind, teams, yards);
 }
+
+// How the opponent's drive ended, told on the sideline: [family, title, line].
+// Their scores fill the board in their colors; a stop by the player's
+// defense is in green.
+const THEIRS = {
+  td: ["score", "TOUCHDOWN", ""],
+  fg: ["score", "FIELD GOAL", ""],
+  fgMiss: ["steal", "FIELD GOAL MISSED", "BALL"],
+  punt: ["steal", "PUNT", "BALL"],
+  int: ["steal", "INTERCEPTION", "BALL"],
+  fumble: ["steal", "FUMBLE RECOVERED", "BALL"],
+  downs: ["steal", "STOPPED ON DOWNS", "BALL"],
+  safety: ["steal", "SAFETY", "+2"],
+};
+
+export const RECAP_KINDS = Object.freeze(Object.keys(THEIRS));
+
+// The event for an opponent's drive ({ outcome, points, plays }).
+export function theirEvent(drive, teams) {
+  if (!drive || !Object.hasOwn(THEIRS, drive.outcome) || !teams || teams.length < 2) return null;
+  const [family, title, say] = THEIRS[drive.outcome];
+  const [us, them] = teams;
+  const e = { key: "", kind: `their-${drive.outcome}`, family, title, line: "", short: "", good: family === "steal", side: family === "steal" ? 0 : 1, mark: "", t: 1 };
+  if (family === "score") {
+    const won = drive.points > 0 ? `+${drive.points}` : "SCORES";
+    e.line = `${nameOf(them)} ${won}`;
+    e.short = `${up(them.abbr)} ${won}`;
+  } else {
+    if (drive.outcome === "punt" && drive.plays <= 3) e.title = "3-AND-OUT";
+    e.line = `${nameOf(us)} ${say}`;
+    e.short = `${up(us.abbr)} ${say}`;
+  }
+  e.key = `${e.kind}:${e.title}:${e.line}`;
+  return e;
+}
+
+// The event of a sideline `view` between drives, or null to keep the usual
+// board. A kneel or spike that gives the ball away comes straight here,
+// with the loss as the view's first line and on its banner, so the board
+// tells that loss.
+export function recapEvent(game, view, teams) {
+  const r = game && game.mode === "situation" ? game.recap : null;
+  if (!r || !view || r.kind !== "nextPossession" || !r.opponentDrive) return null;
+  if (view.kind === "safety") return eventFor("safety", teams);
+  if (view.kind !== "opp") return null;
+  const lost = r.prevOver, lines = view.lines || [];
+  if (lost && (lost.kind === "downs" || lost.kind === "safety") && lost.note && lines[0] === lost.note) return eventFor(lost.kind, teams);
+  return r.halftime ? null : theirEvent(r.opponentDrive, teams);
+}
