@@ -235,6 +235,7 @@ export function startFree(state) {
       rest: null, // where the drop would have brought him to rest
       path: null, // the drop going on without him meanwhile
       shed: null, // the drop's pace still dying away after a breakout
+      climb: null, // the drop's path under an assisted step up out of it
     },
     trail: [{ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) }],
   };
@@ -542,6 +543,95 @@ function giveShed(state, dt) {
   d.on = { vx: qb.vx, vy: qb.vy, ox, oy };
 }
 
+// Whether `mv` is the assisted step up into the pocket.
+const stepsUp = (state, mv) => !!mv && !mv.manual && !mv.sprint && !mv.hitch && !!state.moveUntil && !state.scramble && !isRunner(state) && !state.drop.boot;
+
+// An assisted step up out of the drop goes as it does for a quarterback
+// nobody steered: the drop's pace carries on and turns round at the
+// ordinary rate. It is the game's footwork, so none of it is his own and
+// the drop doesn't count as abandoned.
+function climbOut(state, f, r, g, dt) {
+  const qb = state.qb;
+  const k = f.body;
+  const h = ghostOf(g);
+  h.facing = qb.facing;
+  h.faceTarget = qb.faceTarget;
+  const ox = qb.x - h.x;
+  const oy = qb.y - h.y;
+  const lag = r && r.lag ? { x: r.lag.x, y: r.lag.y, vx: qb.vx - h.vx, vy: qb.vy - h.vy } : null;
+  if (state.t < state.drop.setTime) {
+    const a = dropAim(state, state.t);
+    steer(h, a.x, a.y, dt, { arrive: true });
+  } else stepUp(h, dt);
+  k.climb = { g: h, lag, first: true };
+  f.abandoned = null;
+  k.out = false;
+  k.path = null;
+  k.shed = null;
+  k.tap = 0;
+  k.cut = 0;
+  k.fresh = false;
+  k.coast = true;
+  f.home.x = h.x;
+  f.home.y = h.y;
+  f.ride = null;
+  f.broke = state.t;
+  leaveRide(state, f, r, false);
+  return { x: state.dropTarget.x + ox - (lag ? lag.x : 0), y: state.dropTarget.y + oy - (lag ? lag.y : 0) };
+}
+
+function stepUp(h, dt) {
+  if (hypot(h.vx, h.vy) < 1) {
+    h.vx = 0;
+    h.vy = 2;
+  }
+  moveDir(h, 0, 1, 0.42, dt);
+}
+
+// One tick of that step up and of coming to rest after it.
+function climbStep(state, f, up, dt) {
+  const qb = state.qb;
+  const c = f.body.climb;
+  const h = c.g;
+  h.facing = qb.facing;
+  h.faceTarget = qb.faceTarget;
+  if (c.first) c.first = false;
+  else if (up) stepUp(h, dt);
+  else brake(h, dt);
+  let lx = 0;
+  let ly = 0;
+  if (c.lag) {
+    // Off the drop's path after a brief breakout, he comes back to it.
+    const l = c.lag;
+    const d = hypot(l.x, l.y);
+    const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.8 * d), d / dt);
+    const ex = (d > 1e-6 ? (-l.x / d) * close : 0) - l.vx;
+    const ey = (d > 1e-6 ? (-l.y / d) * close : 0) - l.vy;
+    const e = hypot(ex, ey);
+    const most = FREE.regainPlant * dt;
+    const w = e > most ? most / e : 1;
+    l.vx += ex * w;
+    l.vy += ey * w;
+    l.x += l.vx * dt;
+    l.y += l.vy * dt;
+    lx = l.vx;
+    ly = l.vy;
+    if (hypot(l.x, l.y) < 0.08 && hypot(l.vx, l.vy) < 0.8) c.lag = null;
+  }
+  qb.vx = h.vx + lx;
+  qb.vy = h.vy + ly;
+  holdLine(state, dt);
+  h.x += h.vx * dt;
+  h.y += h.vy * dt;
+  f.home.x = h.x;
+  f.home.y = h.y;
+  f.body.coast = true;
+  if (!up && !c.lag && hypot(h.vx, h.vy) < 0.05) {
+    f.body.climb = null;
+    f.body.coast = false;
+  }
+}
+
 // He breaks out of the drop toward `mv`. Returns where the drop would
 // have set him.
 export function freeBreak(state, mv, dt) {
@@ -550,6 +640,7 @@ export function freeBreak(state, mv, dt) {
   const k = f.body;
   const r = f.ride;
   const g = r ? r.g : qb;
+  if (stepsUp(state, mv) && (r || !state.qbSet)) return climbOut(state, f, r, g, dt);
   const spot = state.qbSet && state.setPoint ? state.setPoint : naturalSpot(state, g, dt);
   if ((r && r.again && (r.lag || !state.drop.boot)) || (!state.qbSet && state.t < state.drop.setTime)) {
     if (!k.rest) k.rest = restSpot(state, g, dt);
@@ -593,7 +684,8 @@ export function freeResume(state, mv, dt) {
   if (!k.out) return false;
   const qb = state.qb;
   const input = state.moveInput;
-  const helped = (input && !input.manual && (input.x || input.y)) || state.hitchUntil > state.t || k.assist;
+  // An assisted step up takes the drop back first, and steps up out of it.
+  const helped = (input && !input.manual && (input.x || input.y) && !stepsUp(state, input)) || state.hitchUntil > state.t || k.assist;
   if (state.scramble || isRunner(state) || helped || state.throwQueue || k.spent >= FREE.brief - 1e-6) {
     k.out = false;
     k.path = null;
@@ -851,6 +943,7 @@ export function freeMove(state, mv, dt) {
   }
   press(f, mv, dt);
   takeShed(state);
+  f.body.climb = null;
   stride(state, f, dt);
   giveShed(state, dt);
 }
@@ -902,6 +995,17 @@ function assist(state, mv, dt) {
   const { ux, uy } = readInput(mv);
   const runner = isRunner(state);
   const sprint = !mv.hitch && (runner || !!mv.sprint || !!state.scramble);
+  if (k.climb && stepsUp(state, mv)) {
+    k.assist = true;
+    k.gap += dt;
+    k.built = 0;
+    f.held = 0;
+    f.effort = Math.max(0, f.effort - FREE.drain * dt);
+    f.top = legs * FREE.climb;
+    climbStep(state, f, true, dt);
+    return;
+  }
+  k.climb = null;
   k.assist = true;
   k.tap = 0;
   k.coast = false;
@@ -942,7 +1046,8 @@ function ease(state, dt) {
   }
   letGo(f, dt);
   const sp = hypot(qb.vx, qb.vy);
-  if (k.coast) {
+  if (k.climb) climbStep(state, f, false, dt);
+  else if (k.coast) {
     // The drop's own pace dies away as it always did.
     brake(qb, dt);
     f.home.x += qb.vx * dt;

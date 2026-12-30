@@ -566,6 +566,35 @@ test("a sustained breakout leaves the drop at once and for good", () => {
   assert.ok(o.free.abandoned && !o.free.ride);
 });
 
+test("an assisted step up out of the drop goes as it does unsteered", () => {
+  const climb = (s, share) => {
+    until(s, s.drop.setTime * share);
+    assert.ok(command(s, { type: "climb" }));
+    return wait(s, 1.5);
+  };
+  for (const key of ["uc5", "uc7", "paShot", "screenDrift"]) {
+    const call = under(key);
+    for (const share of [0.65, 0.8, 0.95]) {
+      const what = `${key} ${share}`;
+      const plain = climb(snap(call), share);
+      for (const pre of [(s) => stop(go(s, 1, 0, 0.1), 0), (s) => stop(go(s, 1, 0, 0.1, 1), 0.05), (s) => go(until(s, s.drop.setTime * share - 0.1), 1, 0, 0.1, 1)]) {
+        const s = opened(call);
+        pre(s);
+        climb(s, share);
+        assert.equal(s.free.abandoned, null, what);
+        within(Math.abs(s.qb.y - plain.qb.y), 0, 0.25, `${what} depth`);
+        assert.ok(s.qbSet && !s.scramble && s.platform === "set", what);
+      }
+    }
+  }
+  // His own steering takes over from it.
+  const s = stop(go(opened(under("uc7")), 1, 0, 0.1), 0);
+  until(s, s.drop.setTime * 0.7);
+  command(s, { type: "climb" });
+  go(wait(s, 0.2), -1, 0, 0.6, 1);
+  assert.ok(s.qb.vx < -5);
+});
+
 test("a drop he finished was never abandoned", () => {
   for (const [key, call] of passDrops) {
     const s = stop(go(opened(call), 1, 0, 0.12), 3);
