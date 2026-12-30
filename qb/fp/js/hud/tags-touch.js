@@ -9,8 +9,9 @@
 //
 // A short, clear move eases. A long one, one through another chip, or one
 // from one edge to the other is a handoff: the chip appears in its new place
-// at once and `hop` counts up so the drawing can fade it over. No two chips
-// are ever drawn over each other.
+// at once and `hop` counts up so the drawing can fade it over. A chip held
+// beside a HUD piece stays flush with it, and a small correction there is no
+// handoff. No two chips are ever drawn over each other.
 
 export const TOUCH = Object.freeze({
   up: 1, // cost of a pixel up
@@ -44,6 +45,7 @@ export const TOUCH = Object.freeze({
   alts: 3, // other orders tried when the one in use does badly
   lower: 6, // how much lower a chip must be to take precedence
   brush: 10, // how deep a chip may aim into another before it hands off
+  nudge: 24, // furthest a chip steps out from under the HUD without a handoff
 });
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -516,6 +518,36 @@ function underHud(T, x, y) {
   return false;
 }
 
+// How far out of q's way T must step along one axis to stand clear on the
+// side its place is on, no further than its man carried it in.
+function out(c, g, h, lo, hi, carried) {
+  if (g - h >= hi - 0.5) return carried < 0 ? Math.min(-carried, Math.max(0, hi + h - c)) : 0;
+  if (g + h <= lo + 0.5) return carried > 0 ? -Math.min(carried, Math.max(0, c - (lo - h))) : 0;
+  return 0;
+}
+
+// A chip held beside a HUD piece while its man runs on behind it stays flush
+// with the piece, so it neither creeps in nor has to be handed off.
+function brace(T, mx, my) {
+  if (T.loose || (!mx && !my)) return;
+  for (let i = 0; i < hudN; i++) {
+    const q = Q[i];
+    const x = T.hx + T.ox;
+    const y = T.hy + T.oy;
+    if (x - T.hw >= q.r || x + T.hw <= q.l || y - T.hh >= q.b || y + T.hh <= q.t) continue;
+    const dx = out(x, T.gx, T.hw, q.l, q.r, mx);
+    const dy = out(y, T.gy, T.hh, q.t, q.b, my);
+    if (dx && dy) {
+      // Off a corner the shorter way out is enough.
+      if (Math.abs(dx) < Math.abs(dy)) T.ox += dx;
+      else T.oy += dy;
+    } else {
+      T.ox += dx;
+      T.oy += dy;
+    }
+  }
+}
+
 // Whether easing from x0, y0 to its place would carry T through another chip.
 function blocked(order, T, x0, y0) {
   for (const U of order) {
@@ -652,6 +684,7 @@ export function layoutTouch(L, items, box, avoid, dt, opts, tagFor, take) {
       continue;
     }
     const px = T.hx;
+    const py = T.hy;
     T.hx = clamp(it.x, I.left + T.hw, Math.max(I.left + T.hw, I.right - T.hw));
     T.hy = clamp(it.y - (it.lift || 0) - it.h / 2, I.top + T.hh, Math.max(I.top + T.hh, I.bottom - T.hh));
     if (!T.settled) {
@@ -663,6 +696,8 @@ export function layoutTouch(L, items, box, avoid, dt, opts, tagFor, take) {
       const a = 1 - Math.exp(-step / 0.08);
       T.vx += ((T.hx - px) / step - T.vx) * a;
     }
+    T.mx = T.settled ? T.hx - px : 0;
+    T.my = T.settled ? T.hy - py : 0;
     list.push(T);
   }
   // On an upright phone the columns would fill much of the row the chips in
@@ -745,16 +780,18 @@ export function layoutTouch(L, items, box, avoid, dt, opts, tagFor, take) {
       if (T.side || moved) {
         T.ox = T.cx - T.hx;
         T.oy = T.cy - T.hy;
-      }
+      } else brace(T, T.mx, T.my);
       const ex = tx - T.ox;
       const ey = ty - T.oy;
       const d = Math.hypot(ex, ey);
       const x0 = T.hx + T.ox;
       const y0 = T.hy + T.oy;
-      if ((moved && T.side && T.wasSide) || (d > (moved ? O.edgeGlide : O.glide) && !T.hold) || (d > 6 && (underHud(T, x0, y0) || blocked(order, T, x0, y0)))) {
+      const far = (moved && T.side && T.wasSide) || (d > (moved ? O.edgeGlide : O.glide) && !T.hold);
+      const under = !far && d > 6 && underHud(T, x0, y0);
+      if (far || under || (d > 6 && blocked(order, T, x0, y0))) {
         T.ox = tx;
         T.oy = ty;
-        T.hopped = true;
+        T.hopped = !under || d > O.nudge * k || blocked(order, T, x0, y0);
       } else if (d > 0) {
         let hurry = false;
         if (d > 2) for (const U of order) if (U !== T && !U.fresh && hits(T, x0, y0, U, 10)) hurry = true;
