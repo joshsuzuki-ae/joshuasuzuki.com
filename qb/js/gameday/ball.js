@@ -177,6 +177,8 @@ export function createBall(material) {
       const tail = state.incompleteTail || null;
       let tailSince = 0;
       const inEyes = !!(snap && snap.inEyes);
+      // In the hands seen from his own helmet (helmet-hold.js).
+      const hold = (snap && snap.hold) || null;
       const clock = (state.t || 0) + (state.phase === "dead" ? (snap && snap.replay ? lead : deadFor || 0) : lead);
       const play = state.offense || state;
       const fresh = !last.on || last.play !== play || clock < last.clock - 1e-4 || clock - last.clock > 0.25 || state.phase === "presnap";
@@ -222,6 +224,15 @@ export function createBall(material) {
             const lifted = blendPose(setPose, { nose: n0, lace: restLace(n0) }, ease(sn.el / 0.12));
             pose = { nose: lifted.nose, lace: turn(lifted.lace, lifted.nose, spinSign() * spun(SPIRALS.snap, sn.el)) };
             rate = spinSign() * spinRate(SPIRALS.snap, sn.el);
+          }
+          if (hold) {
+            // It comes into his hands at the size and angle they take it.
+            size = LENGTH * scale + (hold.size - LENGTH * scale) * ease((sn.k - 0.5) / 0.5);
+            const settle = ease((sn.k - 0.6) / 0.4);
+            if (settle > 0) {
+              pose = blendPose(endToward(pose, hold.pose.nose), hold.pose, settle);
+              rate *= 1 - settle;
+            }
           }
         }
       } else if (b.state === "dead") {
@@ -292,7 +303,14 @@ export function createBall(material) {
         } else {
           const since = clamp(state.t - b.releaseT + lead, 0, b.T);
           const lag = hand && !flip ? releaseLag(b) : 0;
-          if (!shot || shot.id !== b.releaseT) {
+          if (hold && hold.rel && (!shot || shot.id !== b.releaseT)) {
+            const arc = arcOf(b);
+            const n = unit(arc.vel(0));
+            shot = { id: b.releaseT, arc, lag, style: SPIRALS[b.type] || SPIRALS.bullet, from: hold.pose, t0: since, phase: angleAbout(restLace(n), carry(hold.end.lace, hold.end.nose, n), n), path: null, s0: hold.size, grip: since, gripAt: hold.at, seen: true, wind: lag > 0 && since < lag, hold: true };
+            heldSize = hold.size;
+            fromEyes = true;
+            glide.cancel();
+          } else if (!shot || shot.id !== b.releaseT) {
             const arc = arcOf(b);
             const seen = !fresh && last.state === "held" && since < lag + 0.1;
             shot = { id: b.releaseT, arc, lag, style: flip ? FLIP : SPIRALS[b.type] || SPIRALS.bullet, from: seen ? last.pose : null, t0: seen ? since : 0, phase: 0, path: null, s0: seen ? last.size : LENGTH * scale * heldK, grip: since - dt, gripAt: seen ? last.at : null };
@@ -306,8 +324,10 @@ export function createBall(material) {
             if (!seen) shot.path = drawnPath(arc, { lag });
             glide.cancel();
           }
-          const gripAt = hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
-          if (shot.seen && !shot.path && since >= lag) {
+          const gripAt = shot.hold && hold ? hold.at : hand ? [hand[0], hand[1], hand[2] - (inEyes ? 0.025 : 0)] : null;
+          if (shot.hold && hold && hold.rel && !shot.path && since >= lag) {
+            shot.path = drawnPath(shot.arc, { lag, offset: sub(hold.rel, shot.arc.at(0)), over: (b.T - lag) * 0.6 });
+          } else if (shot.seen && !shot.path && since >= lag) {
             if (lag > 0) {
               // Let go where the hand was at the instant of release.
               const w = shot.gripAt && since > shot.grip ? clamp((lag - shot.grip) / (since - shot.grip), 0, 1) : 1;
@@ -333,17 +353,17 @@ export function createBall(material) {
             shot.grip = since;
             shot.gripAt = gripAt;
             // Through the forward swing the nose comes round onto the line.
-            pose = blendPose(shot.from, pose, ease((since - shot.t0) / Math.max(1e-3, lag - shot.t0)));
+            pose = shot.hold && hold ? hold.pose : blendPose(shot.from, pose, ease((since - shot.t0) / Math.max(1e-3, lag - shot.t0)));
           } else {
             const p = path.at(since);
             at = [p[0], p[1], Math.max(0.12, p[2])];
-            if (!shot.wind) entry = { over: Math.min(TURN, 0.6 * span), place: lag <= 0 };
+            if (!shot.wind || shot.hold) entry = { over: Math.min(TURN, 0.6 * span), place: lag <= 0 };
           }
           const s0 = shot.s0;
           // (An oversized ball starts smaller and takes longer over it.)
           const more = fromEyes ? 1 : (1 - heldK) / 0.28;
           size = path ? s0 + (LENGTH * scale - s0) * ease(t / Math.min(GROW, 0.6 * span * more)) : s0;
-          if (eyesThrow && hand && !flip && heldSize > 0) {
+          if ((eyesThrow || shot.hold) && hand && !flip && heldSize > 0) {
             // Near true size leaving his hand, growing as it gets away from him.
             const away = Math.hypot(at[0] - camera.position.x, at[1] - camera.position.y, at[2] - camera.position.z);
             const full = Math.max(heldSize, LENGTH * scale);
@@ -383,6 +403,13 @@ export function createBall(material) {
         }
         if (inEyes) grip = 0;
         else if (grip) pose = { nose: pose.nose, lace: turn(pose.lace, pose.nose, grip) };
+        if (hold) {
+          const w = hold.w;
+          at = w >= 1 ? hold.at : mix(at, hold.at, w);
+          size += (hold.size - size) * w;
+          pose = w >= 1 ? hold.pose : blendPose(endToward(pose, hold.pose.nose), hold.pose, w);
+          if (last.key === "snap") entry = null;
+        }
       }
       const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
       const hide = !at || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");

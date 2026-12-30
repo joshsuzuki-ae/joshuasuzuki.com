@@ -11,6 +11,7 @@ import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { createBall, centerSpot } from "./ball.js";
+import { createHelmetHold } from "./helmet-hold.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -871,6 +872,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const under = [0, 0];
   const presnapOff = new Map();
   const eyeGuard = createEyeGuard();
+  const helmetHold = createHelmetHold();
   const after = createAfter();
   const before = createBefore();
   const spots = new Map();
@@ -1378,6 +1380,18 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // bring him in from.
     if (ctx.carry || (play.phase !== "dead" && !ctx.replay)) spots.clear();
     if (play.phase === "dead" && !ctx.replay) for (const it of list) spots.set(it.p.id, [it.x, it.y, it.pose.face ?? it.p.facing, it.v ? it.v[0] : 0, it.v ? it.v[1] : 0]);
+    // The hands and ball he sees from his own helmet. While the game keeps
+    // his body out of sight under center, his arms alone are drawn there.
+    let hold = null;
+    let standIn = null;
+    if (frame.helmet) {
+      let mine = list.find((it) => it.p.id === frame.eyes) || null;
+      if (!mine && hide && hide.has(frame.eyes)) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
+      if (mine && !mine.hideBody) hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut, standIn: !!standIn });
+      else helmetHold.begin(ctx, null, "");
+      if (standIn && hold) list.push(standIn);
+      else standIn = null;
+    }
     let info;
     // How tall a player stands on the screen, in the pixels drawn. Only
     // players inside the camera's forward cone upgrade to the 14.5k-tri
@@ -1442,6 +1456,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     if (skinned) skinned.takeShadows(takes);
     // From a camera in a player's eyes nobody else is on the lens: now his
     // eye is known, whoever would be is moved off it and drawn again.
+    if (standIn) info.delete(standIn.p.id);
     const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;
     if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = draw();
     if (fitted && !running && drawnAs === "skinned") skinned.prepare(list, READY_MS);
@@ -1453,7 +1468,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const hi = holder && info.get(holder.id);
     // While he is still easing onto it, the ball stays where it was caught
     // and his hands come to it.
-    const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
+    const grip = hold && hold.ball && holder === play.qb && (play.ball.state === "held" || play.ball.state === "air") ? hold.ball : null;
+    const held = grip ? grip.at : hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
     // Before the snap the ball sits at the line under the center's hands;
     // remember where he had it so the snap flies from that spot even as he
     // comes out of his stance on the first live frame.
@@ -1462,7 +1478,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
     const faced = holder && play.free && frame.eyes === holder.id ? list.find((it) => it.p.id === holder.id && it.pose.helmet) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, faced ? faced.pose.face : holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay });
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, faced ? faced.pose.face : holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id, replay: !!ctx.replay, hold: grip });
+    if (standIn) list.pop();
 
     // Art on the turf.
     art.begin();
