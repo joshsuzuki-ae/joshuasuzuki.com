@@ -3,15 +3,18 @@
 // mixed, timed and placed here.
 import { createAudio } from "../../../js/ui/audio.js";
 import { EV } from "../../../js/app/game-events.js";
+import { RADIO_CUT } from "../../../js/app/call-flow.js";
 import { createMixer } from "./mixer.js";
 import { createCallGate } from "./call-gate.js";
 import { wireMenuCues } from "./menu-cues.js";
 import { createVoiceCache } from "./voice-cache.js";
 import { linesAhead } from "./ahead.js";
-import { fpAudio, uiInner } from "./ui.js";
+import { createStage } from "./stage.js";
+import { fpAudio, guardMenuSliders, uiInner } from "./ui.js";
 
 const GESTURES = ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown", "keyup"];
 const RETRY_MS = [3000, 8000, 20000];
+export const CREDIT = "Crowd, field and weather sounds: public-domain (CC0) recordings from Freesound contributors.";
 
 export function createSoundLog(limit = 300, echo = false) {
   const entries = [];
@@ -28,9 +31,10 @@ export function createSoundLog(limit = 300, echo = false) {
 }
 
 // `context` lets an offline render supply its own AudioContext.
-export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, voices = createVoiceCache() } = {}) {
+export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, voices = createVoiceCache(), bank = {} } = {}) {
   const log = createSoundLog(300, params.has("audiolog"));
   let mixer = null;
+  let stage = null;
   let game = null; // what main.js lends: app, view, flow, ...
   let volumes = {};
   let loading = null;
@@ -39,8 +43,10 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   let sleepTimer = 0;
   let paused = false;
   let slow = false;
+  let slowed = false; // slow motion as last heard: a pause inside it doesn't end it
   let ended = null;
   let lastTick = 0;
+  let firstIn = null; // lets the bank's download go once the first call's clips are in
 
   const sleep = (ms) => {
     clearTimeout(sleepTimer);
@@ -68,10 +74,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
         return null;
       }
     },
-    wire(ctx) {
+    wire(ctx, api) {
       mixer = createMixer(ctx);
       mixer.setVolumes(volumes, true);
       mixer.setScene(sceneNow(), 0.01);
+      stage = createStage(mixer, api, raw, { log: log.add, live: () => audio.enabled && running(), bank });
+      stage.setRate(mixer.rate);
+      if (game) stage.attach(game);
       if (!context) mixer.warm((fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 200)));
       return { radio: mixer.voice, voice: mixer.voice, sfx: mixer.legacy, crowd: mixer.crowd };
     },
@@ -89,8 +98,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
         sleep(90);
       }
     },
+    get crowd() {
+      return !!stage && stage.ownCrowd;
+    },
+    clap: (when) => stage.clap(when),
     sprite(name) {
       log.add("loaded", { sprite: name });
+      if (firstIn && hosted.has("coach") && hosted.has("sfx")) firstIn();
       if (game) {
         gate.tick(0);
         prepare();
@@ -120,14 +134,26 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     {
       possible: () => audio.enabled && !hosted.failed && (!!context || (typeof window !== "undefined" && !!(window.AudioContext || window.webkitAudioContext))),
       ready: () => running() && !covered() && (hosted.has("coach") && hosted.has("sfx")),
-      patience: 6,
+      grace: 1,
+      phase() {
+        const f = game && game.app.flow;
+        const s = game && game.app.state;
+        if (!f || !s) return { t: 0, room: Infinity };
+        if (f.stage !== "call") return null;
+        const p = f.plan || {};
+        const cuts = !f.replaying && !f.lineReplay && !p.noCut && !(p.holdAt > RADIO_CUT) && Number.isFinite(s.playClock);
+        return { t: f.t || 0, room: cuts ? (f.t || 0) + s.playClock - RADIO_CUT - 0.1 : Infinity };
+      },
       log: log.add,
     }
   );
 
   function load() {
     if (loading) return loading;
-    loading = Promise.resolve(raw.load()).then((ok) => {
+    const shared = raw.load();
+    if (stage) stage.load(new Promise((r) => (firstIn = r)));
+    loading = Promise.resolve(shared).then((ok) => {
+      if (firstIn) firstIn();
       if (hosted.failed) retryLater();
       else retries = 0;
       gate.tick(0);
@@ -160,20 +186,28 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     if (paused) return "pause";
     if (!game) return "play";
     const { app, flow } = game;
-    if (ended && app.game === ended && game.menuOpen()) return "end";
+    if (ended && app.game === ended && game.menuOpen() && (!game.atEnd || game.atEnd())) return "end";
     if (!app.state || !app.game) return game.loadingScreen() ? "loading" : "menu";
     if (game.loadingScreen()) return "loading";
     if (game.menuOpen()) return "menu";
     if (slow) return "slow";
     if (app.replay) return "replay";
     const lp = app.loopReplay;
-    if (lp && flow.loopTape) return lp.paused ? "replayHeld" : lp.speed < 1 ? "replaySlow" : "replay";
+    if (lp && flow.loopTape && !app.sideline) {
+      if (lp.paused) return "replayHeld";
+      // The end of the play itself is heard in full over the cut.
+      if (stage && stage.director.sounding) return "play";
+      return lp.speed < 1 ? "replaySlow" : "replay";
+    }
     return "play";
   }
   function applyScene() {
     if (!mixer) return;
     const next = sceneNow();
-    if (mixer.setScene(next)) log.add("mix", { scene: next });
+    if (mixer.setScene(next)) {
+      stage.setRate(mixer.rate);
+      log.add("mix", { scene: next });
+    }
   }
 
   // ------------------------------------------------------------ interface
@@ -193,7 +227,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
 
   function transition(name, opts) {
     if (!mixer || !audio.enabled || !running()) return;
-    mixer.cue(name, { game: true, ...opts });
+    if (!stage.move(name)) mixer.cue(name, { game: true, ...opts });
     log.add(name);
   }
 
@@ -204,7 +238,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     if (now - previewAt < 700) return true;
     if (id === "effects" && hosted.has("sfx")) {
       previewAt = now;
-      audio.sfx("catch");
+      if (!stage.preview()) raw.sfx("catch");
       return true;
     }
     if (id === "voice" && hosted.has("qb") && !gate.calling) {
@@ -242,6 +276,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     cutRadio: gate.cutRadio,
     stopPlayCall() {
       const a = gate.holding && gate.stopCall("stopped");
+      if (stage) stage.dropClap();
       return raw.stopPlayCall() || a;
     },
     setEnabled(on) {
@@ -250,6 +285,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       if (was !== audio.enabled) {
         if (mixer) log.add(on ? "sound.on" : "sound.off");
         if (!on) gate.stopCall("stopped");
+        if (!on && stage) stage.leave();
+        if (!on) slowed = false;
         else if (hosted.failed) retryNow();
         ui.inner.changed();
       }
@@ -265,18 +302,33 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       if (game && !game.loadingScreen() && ui.inner.recent > 400) ui.inner.auto(on ? "open" : "close", 0.5);
     },
     setFocus(amount) {
-      const was = slow;
       slow = amount > 0.5;
       applyScene();
-      if (slow !== was && !paused) transition(slow ? "slow.in" : "slow.out");
+      // (The game lets go of slow motion while paused and takes it up again.)
+      if (paused || (game && game.app.paused)) return;
+      if (slow !== slowed) transition(slow ? "slow.in" : "slow.out");
+      slowed = slow;
     },
     sfx(name, opts) {
+      const own = stage ? stage.sfx(name, opts || {}) : null;
+      if (own !== null) return own;
       if (audio.enabled && running()) log.add(`sfx.${name}`);
       return raw.sfx(name, opts);
     },
+    // Without the bank a kick is a dull thump, not shoulder pads.
+    kick() {
+      if (stage && stage.kick()) return;
+      audio.sfx("bounce");
+      audio.sfx("catch", { gainValue: 0.8 });
+    },
     react(kind, extra) {
+      if (stage && stage.cheer(kind, extra || {}) !== null) return;
       if (audio.enabled && running()) log.add(`crowd.${kind}`);
       return raw.react(kind, extra);
+    },
+    setSituation(s) {
+      raw.setSituation(s);
+      if (stage) stage.setSituation(s);
     },
   });
   const CUTS_CALL = new Set(["killWord", "code", "hardCount", "hut", "spike"]);
@@ -324,8 +376,21 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       return mixer;
     },
     voices,
+    get stage() {
+      return stage;
+    },
+    // For offline renders: until the recorded sounds are in, and decoded.
+    ready: () => (stage ? stage.load() : Promise.resolve(false)),
+    get busy() {
+      return !!(voices.busy || (stage && stage.busy));
+    },
+    async idle() {
+      await voices.idle();
+      if (stage) await stage.idle();
+    },
     // Options for wireSound.
     wiring: {
+      ownsPlay: () => !!stage && stage.owns(),
       getState: () => (game ? game.app.state : null),
       getMood() {
         const g = game && game.app.game;
@@ -336,10 +401,14 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     // g: { app, view, flow, events, overlay, covered, menuOpen, loadingScreen, lobArmed, setSound }
     attach(g) {
       game = g;
+      if (stage) stage.attach(g);
       g.events.on(EV.DOWN_START, () => {
         ended = null;
         // The flow for this down is made right after it starts.
-        queueMicrotask(prepare);
+        queueMicrotask(() => {
+          prepare();
+          if (stage) stage.down();
+        });
         if (hosted.failed && !retryTimer) {
           retries = Math.min(retries, RETRY_MS.length - 1);
           retryNow();
@@ -348,7 +417,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       if (typeof window !== "undefined" && !context) {
         window.fpAudio = ui.api;
         ui.api.log = log.entries;
-        if (params.has("audiolog")) ui.api.voiceMemory = () => voices.memory();
+        if (params.has("audiolog")) {
+          ui.api.voiceMemory = () => voices.memory();
+          ui.api.bankMemory = () => (stage ? stage.bank.memory() : 0);
+        }
+        const credit = (m) => m && typeof m.credits === "function" && m.credits(CREDIT);
+        if (window.fpMenus) credit(window.fpMenus);
+        else window.addEventListener("fp-menus-ready", (e) => credit(e.detail || window.fpMenus), { once: true });
         const unlock = (ev) => {
           if (!audio.enabled) return;
           const act = navigator.userActivation;
@@ -362,7 +437,10 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
           retries = 0;
           retryNow();
         });
-        if (g.overlay) wireMenuCues({ api: ui.api, inner: ui.inner, overlay: g.overlay });
+        if (g.overlay) {
+          wireMenuCues({ api: ui.api, inner: ui.inner, overlay: g.overlay });
+          guardMenuSliders(g.overlay);
+        }
         const css = document.createElement("link");
         css.rel = "stylesheet";
         css.href = new URL("../../audio.css", import.meta.url).href;
@@ -378,8 +456,11 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       lastTick = now;
       if (gate.holding) gate.tick(game.app.paused || covered() ? 0 : dt);
       if (!mixer || !audio.enabled) return;
+      // Resumed with slow motion over.
+      if (slowed && !slow && !paused && !game.app.paused) slowed = false;
       if (game.atEnd && game.app.game && ended !== game.app.game && game.atEnd()) sound.finish();
       applyScene();
+      stage.tick(dt, { paused: paused || !!game.app.paused, slow });
       watch();
     },
     // The end screen is up. tone: "good" | "even" | "bad", or read off the game.
