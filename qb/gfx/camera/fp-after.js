@@ -2,6 +2,7 @@
 // and the seconds it may run on past the end of the tape while the hit or
 // the catch plays out. fp-replay.js calls these in order.
 import { castOf, driftOf, fallOf, SPAN } from "./fp-after-drift.js";
+import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { BODY, clamp, lerp, smooth, wrap, postBlocks } from "./geom.js";
 
 export const TAIL = 1.2; // seconds shown past the whistle
@@ -24,7 +25,7 @@ const endingOf = (shot, tape) => (shot && shot.of && endings.get(shot.of)) || (t
 
 // Whether the tape stops on the whistle of a play with more to show.
 function runsOn(s, frames) {
-  const r = s && s.result;
+  const r = s && asPlayed(s.result);
   if (!r || s.phase !== "dead" || s.incompleteTail || !KINDS.includes(r.kind) || !s.byId || !s.ball || !s.qb) return false;
   // A tape that already runs on past the whistle needs no more.
   const i = frames.length - 13;

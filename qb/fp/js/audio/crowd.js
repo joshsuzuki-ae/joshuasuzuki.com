@@ -284,6 +284,13 @@ export function createCrowd(ctx, dest, bank, { dice = Math.random, log = () => {
     prepare() {
       bank.warm(likelyReactions(situation));
     },
+    // Decodes one reaction ahead without disturbing the queue.
+    expect(kind, o = {}) {
+      for (const sh of reactionTo(kind, { ...situation, ...o }).shots) {
+        const c = bank.peek(sh.clip);
+        if (c) bank.cut(c);
+      }
+    },
     tick(listener) {
       if (!on) return;
       const now = ctx.currentTime;

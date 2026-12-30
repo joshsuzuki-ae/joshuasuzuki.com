@@ -12,6 +12,7 @@
 //
 // Everything is baked up front, so sampling is deterministic and scrubbable.
 import { createAfter, whoFalls } from "../../js/gameday/motion.js";
+import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { FIELD_W, MID_X, BODY, clamp, lerp, smooth, wrap, tanHalf, fovOf, basis, occlusion, blocked, floorAt, postBlocks, blur, orient, DEG } from "./geom.js";
 import { sizeOf, pointIn } from "./metrics.js";
 
@@ -23,7 +24,7 @@ export const TAPE_PHASES = ["live", "air", "yac", "dead"];
 // Where the picture carries everyone in the second after the whistle.
 const AFTER_HZ = 30, AFTER_N = 33;
 function drift(s, all, f, scale) {
-  if (!s.result || s.phase !== "dead" || s.result.oob) return null;
+  if (!s.result || s.phase !== "dead" || asPlayed(s.result).oob) return null;
   // A host may have rewound the players already. Borrow them for the pass.
   const K = ["x", "y", "facing", "vx", "vy", "down"], kept = all.map((p) => K.map((k) => p[k]));
   all.forEach((p, i) => K.forEach((k, j) => (p[k] = f[i * SLOTS + j])));
@@ -85,7 +86,7 @@ export function readTape(s, frames, { aftermath = false, fall = null, scale = 1 
 // For a tape that runs on past the whistle: when play stopped, when the
 // thrown ball came down, and who carried it.
 function whistleOf(tape) {
-  const { s, frames, n, last } = tape, o = n * SLOTS, r = s.result || {};
+  const { s, frames, n, last } = tape, o = n * SLOTS, r = asPlayed(s.result) || {};
   const at = (i) => (i + 1) / HZ, has = (id) => (id && tape.idx.has(id) && id !== s.qb.id ? id : null);
   let dead = last;
   if (frames[last][o + 4] === 3) while (dead > 0 && frames[dead - 1][o + 4] === 3) dead--;
@@ -108,11 +109,11 @@ function whistleOf(tape) {
 // when play stopped.
 export function analyze(tape, { whistle = false } = {}) {
   const { s, frames, n, P } = tape, o = n * SLOTS;
-  const r = s.result || {}, ti = s.throwInfo;
+  const r = asPlayed(s.result) || {}, ti = s.throwInfo;
   const first = (ph) => { const k = TAPE_PHASES.indexOf(ph); const i = frames.findIndex((f) => f[o + 4] === k); return i < 0 ? null : (i + 1) / HZ; };
   const W = whistle ? whistleOf(tape) : null;
   const end = W ? W.end : tape.len, carrier = W ? W.carrier : s.carrier;
-  const A = { kind: ti && ti.throwaway ? "away" : r.kind || "other", qb: s.qb.id, start: tape.t0, end, yards: r.yards || 0, td: !!r.td };
+  const A = { kind: ti && ti.throwaway ? "away" : r.kind || "other", qb: s.qb.id, start: tape.t0, end, yards: r.yards || 0, td: !!r.td && !r.penalty };
   const nearest = (list, x, y, t, not) => { let b = null, bd = 1e9; for (const p of list) { if (p.id === not) continue; const q = P(p.id, t), d = Math.hypot(q.x - x, q.y - y); if (d < bd) { bd = d; b = p.id; } } return { id: b, d: bd }; };
   const has = (id) => (id && tape.idx.has(id) ? id : null);
   A.airT = first("air"); A.runT = first("yac");
@@ -702,7 +703,7 @@ export function createReplay(s, frames, o = {}) {
 function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
-  if (s.result && s.result.oob) opt.aftermath = false;
+  if (s.result && asPlayed(s.result).oob) opt.aftermath = false;
   if (opt.stage && opt.stage.clear) opt.clear = opt.stage.clear;
   const tape = readTape(s, frames, opt), A = analyze(tape, opt);
   let beats = edits(tape, A, opt.style, opt.edit);

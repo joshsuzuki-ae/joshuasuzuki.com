@@ -133,7 +133,7 @@ export function createWatch() {
     S.id = p.id;
     const o = p.outcome, team = (side) => ((side === "O") !== p.road ? 0 : 1);
     let e = p.early;
-    if (e && o && o.side !== e.side && ahead) e = null;
+    if (e && o && o.side !== e.side && (ahead || o.kind === "penalty")) e = null;
     if (e && at >= e.at) { A.team = team(e.side); A.size = ahead && o && o.kind === "int" ? max(e.size, 0.9) : e.size; A.since = at - e.at; A.ran = max(0, (p.len >= 0 ? min(at, p.len) : at) - e.at); }
     if (!o || p.len < 0) return;
     const from = p.len - (ahead ? lead() : 0);
@@ -188,7 +188,7 @@ export function createWatch() {
         if (again) { S.los = play.los; }
         else if (given >= 0 && abs(S.clock - t - play.c0) > 0.25) play.c0 = S.clock - t;
         follow(t, S.ball, phase);
-        if (L.outcome && L.outcome.kind === "int") settle(L.outcome, true);
+        if (L.outcome && (L.outcome.kind === "int" || L.outcome.kind === "penalty")) settle(L.outcome, true);
       } else {
         // Dead, live.
         if (!play) {

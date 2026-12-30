@@ -162,6 +162,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
       cut: () => field.hush(0.12, false, true),
       cutReplay: () => field.hushReplay(),
       react: (kind, facts) => react(kind, { ...facts, offenseHome: home() }),
+      expect: (kind) => crowd.on && crowd.expect(kind, { offenseHome: home() }),
       play(c, delay, scale, again) {
         const from = c.held && !again ? before : ear;
         let pan = c.pan || 0;

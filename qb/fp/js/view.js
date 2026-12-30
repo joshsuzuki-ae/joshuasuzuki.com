@@ -3,6 +3,7 @@
 // the snap, then wherever the engine's eyes go through the progression, then
 // after the ball. No DOM or WebGL here, so it runs under node for tests.
 import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
+import { asPlayed, calledBack, FLAG_TIMING } from "../../js/gameday/screen-picture.js";
 import { arcAt, createFollow, followSet, followTo } from "../../js/gameday/interpolate.js";
 import { CONCEPTS, FORMATIONS } from "../../js/sim/offense.js";
 import { markGlide } from "./camera/carry-on.js";
@@ -160,6 +161,7 @@ export const POST_PLAY_TIMING = Object.freeze({
 });
 
 export function postPlayTiming(s) {
+  if (s && calledBack(s.result)) return FLAG_TIMING;
   const r = s && s.result;
   if (!r || r.kind === "sack" || r.kind === "delay") return POST_PLAY_TIMING.instant;
   if (r.kind === "complete") {
@@ -565,7 +567,7 @@ function skyGoal(s, ctx, out) {
         : (s.qbRunner || s.scramble) && s.qb && Number.isFinite(s.qb.y)
           ? s.qb.y
           : s.phase === "dead" && s.result && s.result.kind !== "incomplete" && Number.isFinite(s.result.yards)
-            ? s.los + s.result.yards
+            ? s.los + asPlayed(s.result).yards
             : s.ball && Number.isFinite(s.ball.y)
               ? s.ball.y
               : s.los + 10;

@@ -2,6 +2,7 @@
 // the run, a receiver settled in a window, a defender with nobody near.
 // Blockers and rushers keep their own poses until the ball is caught.
 import { clamp, ramp, wrap, damp } from "./kin.js";
+import { flagCall } from "../../../../js/gameday/screen-picture.js";
 import { MOVES } from "./moves.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
@@ -26,7 +27,7 @@ export function stepIdle(W, F) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (it.p.id !== id) continue;
-    W.x = it.x; W.y = it.y; W.seen = true; W.side = it.p.side; W.gain = it.y - (s.los || 0);
+    W.x = it.x; W.y = it.y; W.seen = true; W.side = it.p.side; W.gain = flagCall(s) ? 0 : it.y - (s.los || 0);
     return;
   }
 }

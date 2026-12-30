@@ -2,6 +2,7 @@
 // In every pair `a` is the blocker or the ball carrier and `b` is the
 // defender or tackler.
 
+import { asPlayed } from "../../../js/gameday/screen-picture.js";
 export const buildOf = (p) => (p.pos === "QB" ? "quarterback" : p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" ? "lineman" : "receiver");
 
 // Pairs locked in a block right now.
@@ -35,7 +36,7 @@ export function blockOutcome(s, a, b) {
 
 // The tackle or sack that ended the play, if one did.
 export function findTackle(s) {
-  const r = s.result;
+  const r = asPlayed(s.result);
   if (s.phase !== "dead" || !r || r.oob || r.td) return null;
   if (!["sack", "complete", "scramble", "run"].includes(r.kind)) return null;
   const a = r.kind === "sack" || r.kind === "scramble" ? s.qb : s.byId[s.carrier];
@@ -135,7 +136,7 @@ export const isSpare = (s, p) => p.side === "O" && !!p.block && !p.block.engaged
 // The stretch of the field (in y) that the ball must stay in to agree
 // with the result.
 export function boundsOf(s) {
-  const r = s.result;
+  const r = asPlayed(s.result);
   if (!r || !Number.isFinite(s.los)) return null;
   const spot = s.los + (r.yards || 0), line = s.los + s.togo;
   let lo = spot > 0 ? 0 : -Infinity, hi = spot < 100 ? 100 : Infinity;

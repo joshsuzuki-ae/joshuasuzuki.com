@@ -5,6 +5,7 @@
 // full call. This file is what is first person's own: its inputs, its HUD
 // and its frame loop.
 import { DT, command, mikeCandidates } from "../../js/sim/engine.js";
+import { asPlayed, calledBack, holdForFlag } from "../../js/gameday/screen-picture.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
@@ -678,7 +679,7 @@ function enterPostPlayAll22(s) {
 // to t=0 on cutover (crucial on sacks and fast plays that cut right to All-22).
 function holdReplayEnd(s) {
   const lp = app.loopReplay;
-  const r = s && s.result;
+  const r = s && asPlayed(s.result);
   if (!lp || !r || !app.frames.length) return;
   if (r.kind !== "complete" && r.kind !== "run" && r.kind !== "scramble" && r.kind !== "sack") return;
   flow.setLoopTime(lp.duration);
@@ -766,12 +767,13 @@ function tickPostPlay(s, dtReal, now) {
     return;
   }
   pp.elapsed += dtReal;
-  const r = s.result;
+  const r = asPlayed(s.result);
   if (!pp.hitPlayed && pp.elapsed >= 0.12 && r && !r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run" || (r.kind === "scramble" && r.by))) {
     pp.hitPlayed = true;
     if (audio.enabled) audio.sfx("hit");
   }
   if (!pp.settled && pp.elapsed >= pp.whistleAt) {
+    holdForFlag(pp, s.result);
     settlePostPlay(pp);
     refreshAll();
   }
@@ -4795,7 +4797,7 @@ function frame(now, paint = true) {
       }
       if (was === "air" && (s.phase === "yac" || (s.phase === "dead" && s.result && (s.result.kind === "complete" || s.result.kind === "int")))) {
         if (audio.enabled) audio.sfx("catch");
-      }
+      } else if (was === "air" && s.phase === "dead" && calledBack(s.result) && audio.enabled) audio.sfx("catch");
       if (s.phase !== "presnap") playCard.close();
       if (s.phase === "dead") {
         app.deadAt = now;

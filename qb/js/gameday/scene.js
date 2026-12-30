@@ -1,4 +1,5 @@
 import * as THREE from "./vendor/three.module.min.js";
+import { drawFlag } from "./screen-picture.js";
 import { FIELD_WIDTH, CENTER_X, HASH_LEFT } from "../sim/field.js";
 import { DT, predictRoute } from "../sim/engine.js";
 import { seen, memoryFade } from "../sim/vision.js";
@@ -1503,6 +1504,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // his drawn body.)
     const qbBody = frame.eyes === undefined ? list.find((it) => it.p.id === s.qb.id && it.J) || null : null;
     if (qbBody) underBody(qbBody.J, qbBody.x, qbBody.y, under);
+    if (!view.huddle) drawFlag(art, play, figScale);
     for (const it of list) {
       if (it.hideBody) continue;
       const x = it === qbBody ? under[0] : it.x;

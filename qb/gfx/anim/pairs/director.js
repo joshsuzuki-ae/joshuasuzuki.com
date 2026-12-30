@@ -16,6 +16,7 @@
 // time, `s.t + (o.deadFor || 0)` or `o.t`, where `o` is update()'s fourth
 // argument.
 import { createContact, DT } from "./index.js";
+import { asPlayed } from "../../../js/gameday/screen-picture.js";
 import { Pose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
@@ -248,7 +249,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       others: () => { const l = []; for (const q of pairs.values()) if (q !== o && q.c.core.move) l.push(q.c.core.move); return l; } });
     else {
       const L = lines ? boundsOf(s) : null;
-      Object.assign(spec, { bounds: L && { lo: L.lo / scale, hi: L.hi / scale }, avoid: memory.avoid, spot: L ? (s.los + (s.result.yards || 0)) / scale : undefined });
+      Object.assign(spec, { bounds: L && { lo: L.lo / scale, hi: L.hi / scale }, avoid: memory.avoid, spot: L ? (s.los + (asPlayed(s.result).yards || 0)) / scale : undefined });
     }
     o.c = createContact(approach, spec);
     o.pre = pre;

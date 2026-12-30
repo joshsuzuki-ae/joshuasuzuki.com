@@ -8,6 +8,7 @@
 // fall it recorded, recording on ahead as needed. Until a page tells it
 // something, every frame passes through untouched.
 import { whoFalls } from "../../js/gameday/motion.js";
+import { asPlayed } from "../../js/gameday/screen-picture.js";
 
 // Seconds of aftermath worth holding the replay for.
 export const LENGTH = 1.4;
@@ -15,7 +16,7 @@ const MOST = 0.1; // the longest step driver.js takes
 
 // Whether this finished play ends with a man brought down.
 export function falls(s) {
-  const r = s && s.result;
+  const r = s && asPlayed(s.result);
   if (!r || s.phase !== "dead" || r.fumble || r.td || s.incompleteTail || !s.byId || !s.qb || !s.offense || !s.defense) return false;
   return whoFalls(s).size === 2;
 }
