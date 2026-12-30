@@ -4,6 +4,7 @@ import { CENTER_X, MID_Y } from "../render/shared.js";
 import { num, v3, swap, wrap } from "./glsl.js";
 import { BANKS } from "./looks.js";
 import { dirOf } from "./spec.js";
+import { withAir } from "./air.js";
 
 const poolGlsl = (L) => L.pool ? `
 float wxPool(vec2 p){
@@ -18,13 +19,7 @@ const Q = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`;
 // Both night light and an overcast sky come from all around, so the bowl
 // throws no hard shadow.
 export function sharedGlsl(src, L) {
-  let s = wrap(src, "gxBaked", "return 1.0;");
-  s = wrap(s, "gxAir", `vec3 d = w - cameraPosition;
-  float f = 1.0 - exp(-max(length(d) - ${L.rain || L.snow ? "16.0" : "22.0"}, 0.0) * uHaze);
-  ${L.night ? `// Light hangs in the air under the banks.
-  vec3 air = uHazeCol * (1.0 + ${num(L.hazeGlow * 12)} * smoothstep(8.0, 50.0, w.z));
-  return mix(col, air, f);` : "return mix(col, uHazeCol, f);"}`);
-  return s;
+  return withAir(wrap(src, "gxBaked", "return 1.0;"), L);
 }
 
 // Floodlight spilling over the stands. `p` is a point in them.
@@ -32,7 +27,7 @@ const spill = (L) => `float wxSpill(vec3 p){
   vec2 q = p.xy - ${Q};
   // Dimmer higher up and further out, with slow swells along the rows.
   float swell = 0.86 + 0.14 * sin(atan(q.y * 0.6, q.x) * 9.0 + 1.0);
-  return ${num(L.crowd)} * swell * mix(1.15, 0.62, smoothstep(4.0, 48.0, p.z));
+  return ${num(L.crowd)} * swell * mix(1.2, 0.42, smoothstep(8.0, 46.0, p.z));
 }`;
 
 // The other three banks on a standing surface, as diffuse and one glint.
