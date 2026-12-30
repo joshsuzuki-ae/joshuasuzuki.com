@@ -126,6 +126,40 @@ export function probeDevice() {
   return out;
 }
 
+const ASIDE_MS = 4000; // the most a worker's probe is waited for
+const deviceMemory = () => (globalThis.navigator ? globalThis.navigator.deviceMemory : undefined);
+// A worker to probe in, or null. Where a test harness has replaced how
+// WebGL names the GPU on the page, only the page's own answer counts.
+function asideWorker() {
+  if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function" || typeof WebGL2RenderingContext !== "function") return null;
+  if (!/\[native code\]/.test(Function.prototype.toString.call(WebGL2RenderingContext.prototype.getParameter))) return null;
+  return new Worker(new URL("./probe-worker.js", import.meta.url), { type: "module" });
+}
+
+// probeDevice() without holding up the page. Resolves to the same facts,
+// or to null where the worker fails, stays silent or finds no WebGL and
+// probeDevice() has to answer. Null at once where there is no worker.
+export function probeAside(make = asideWorker, ms = ASIDE_MS) {
+  let worker = null;
+  try { worker = make(); } catch { /* asked on the page */ }
+  if (!worker) return null;
+  return new Promise((ok) => {
+    let over = false;
+    const end = (d) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      worker.terminate();
+      const gpu = d ? String(d.gpu || "") : "";
+      ok(d ? { side: deviceSide(), memory: deviceMemory(), webgl: true, hardware3d: !!d.fast && !isSoftwareRenderer(gpu), halfFloat: !!d.halfFloat, gpu } : null);
+    };
+    const timer = setTimeout(end, ms, null);
+    worker.onmessage = (e) => end(e.data);
+    worker.onerror = worker.onmessageerror = (e) => { if (e && e.preventDefault) e.preventDefault(); end(null); };
+    try { worker.postMessage(null); } catch { end(null); }
+  });
+}
+
 export function withTimeout(promise, ms) {
   let timer;
   const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`the new renderer took over ${ms} ms`)), ms); });
@@ -246,6 +280,19 @@ export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWo
       // (A failure here reaches whoever asks for the module next.)
       gate.load().catch(() => {});
       return true;
+    },
+    // Starts asking a worker about the GPU ahead of early(). Null where
+    // early() would not ask, or no worker can. The promise gives the
+    // facts only where they let the new renderer in; otherwise null, and
+    // the probe on the page decides, so that what a worker lacks never
+    // costs a device the new renderer.
+    ahead({ quality = "auto", ask = probeAside } = {}) {
+      if (!asked || known || failed || choiceIn(storage) === "standard") return null;
+      const t = now();
+      const may = (d) => chooseRenderer({ flag, byDefault, theme: ANY_THEME, quality, fellAt: slow ? t : gfxFellAt(storage), falls: slow ? 1 : gfxFalls(storage, t), now: t, ...d }).renderer === "new";
+      if (!may({ side: deviceSide(), memory: deviceMemory() })) return null;
+      const p = ask();
+      return p && p.then((d) => (d && may(d) && (d.gpu || gate.forced) ? d : null));
     },
     // Waits for a world being built.
     wait(promise) {

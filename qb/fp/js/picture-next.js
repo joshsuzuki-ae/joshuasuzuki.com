@@ -29,8 +29,13 @@ export function nextGate(search, opts = {}) {
   // Probing the GPU takes a while, so the page paints first.
   if (opts.early ?? (!!page && typeof page.requestAnimationFrame === "function" && !opts.load && !opts.probe && !opts.device)) {
     const go = () => gate.early({ quality: savedQuality(search, page) });
-    if (opts.early) go();
-    else page.requestAnimationFrame(() => setTimeout(go, 0));
+    const soon = () => (opts.early ? go() : page.requestAnimationFrame(() => setTimeout(go, 0)));
+    // On the page the probe waits behind the menu's first frame, so a
+    // worker asks. `probed` settles once it has answered. Whoever needs
+    // the answer sooner probes on the page.
+    const ahead = opts.aside || !opts.early ? gate.ahead({ quality: savedQuality(search, page), ask: opts.aside }) : null;
+    if (ahead) gate.probed = ahead.then((d) => { device ||= d; if (d) go(); else soon(); return !!d; });
+    else soon();
   }
   return gate;
 }

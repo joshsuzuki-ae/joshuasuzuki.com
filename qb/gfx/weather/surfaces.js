@@ -1,7 +1,8 @@
 // Floodlight, rain and snow on everything but the turf: players, the
 // stadium and what stands along the sideline.
 import { CENTER_X, MID_Y } from "../render/shared.js";
-import { num, v3, swap, wrap } from "./glsl.js";
+import { num, swap, wrap } from "./glsl.js";
+import { standsOf, ledOf, withVenue, sharesGlsl, VENUE_PARS } from "./venue-uniforms.js";
 import { withAir } from "./air.js";
 import { lightPlayer, lightProp } from "./surfaces-flood.js";
 import { spill, lightCrowd } from "./surfaces-stands.js";
@@ -73,9 +74,10 @@ export function dress(o, L, rigged = false) {
 }`);
     if (!flag) winter(n, L, `(${fabric} && vWN.z < 0.0) ? 0.0 : smoothstep(0.25, 0.6, vFin.x) * (1.0 - step(0.01, vFin.w)) * (vSurf > 0.5 && vSurf < 1.5 ? 0.5 : 1.0)`, "vWN", "texture2D(tN, vGxW.xy / 5.0).g");
     if (flag) put("normal", "if (!gl_FrontFacing) normal = -normal;");
+    if (L.night && sharesGlsl(L)) pars.push(VENUE_PARS);
     if (L.night && rigged) {
-      light.push(flag ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.12)};` : `{ float seen = 0.25 + 0.75 * vFin.x;
-  if (${fabric} && gwn.z < -0.3) reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.3183 * 0.2)} * seen;
+      light.push(flag ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * ${standsOf(L, 0.12)};` : `{ float seen = 0.25 + 0.75 * vFin.x;
+  if (${fabric} && gwn.z < -0.3) reflectedLight.indirectDiffuse += diffuseColor.rgb * ${standsOf(L, 0.3183 * 0.2)} * seen;
   reflectedLight.indirectDiffuse *= seen; reflectedLight.indirectSpecular *= seen; }`);
     } else if (L.night) {
       pars.push(spill(L));
@@ -88,13 +90,14 @@ export function dress(o, L, rigged = false) {
   float inside = 1.0 - smoothstep(62.0, 80.0, length(max(bq, 0.0)));
   reflectedLight.directDiffuse = vec3(0.0);
   reflectedLight.directSpecular *= 0.2;
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands)} * (0.3183 * face * seen * wxSpill(vGxW) * mix(0.15, 1.0, inside));
-  ${flag ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.12)};` : `if (${fabric} && gwn.z < -0.3) reflectedLight.indirectDiffuse += diffuseColor.rgb * ${v3(L.stands, 0.3183 * 0.2)} * seen;`}
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * ${standsOf(L)} * (0.3183 * face * seen * wxSpill(vGxW) * mix(0.15, 1.0, inside));
+  ${flag ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * ${standsOf(L, 0.12)};` : `if (${fabric} && gwn.z < -0.3) reflectedLight.indirectDiffuse += diffuseColor.rgb * ${standsOf(L, 0.3183 * 0.2)} * seen;`}
   reflectedLight.indirectSpecular *= seen;
 }`;
     }
   } else if (tag === "led") {
-    n.surface = swap(o.surface, "* 1.9;", `* ${num(1.9 * L.led)};`);
+    n.surface = swap(o.surface, "* 1.9;", `* ${ledOf(L)};`);
+    if (sharesGlsl(L)) pars.push(VENUE_PARS);
     if (L.night) light.push("reflectedLight.directSpecular = vec3(0.0);");
   } else if (tag === "glass") {
     n.surface = swap(o.surface, "lightC * 0.75;", `lightC * ${num(0.75 * L.glass)};`);
@@ -142,8 +145,8 @@ export function rawGlsl(tag, vert, frag, L) {
     return [v, f];
   }
   if (tag === "rails") {
-    if (L.night) f = swap(f, "uSunCol * 0.3183 * 0.6 * vI.z", `${v3(L.stands, 0.3183 * 0.6)}`);
-    return [v, f];
+    if (L.night) f = swap(f, "uSunCol * 0.3183 * 0.6 * vI.z", `${standsOf(L, 0.3183 * 0.6)}`);
+    return [v, L.night ? withVenue(f, L) : f];
   }
   throw new Error(`weather: no edits for "${tag}"`);
 }
