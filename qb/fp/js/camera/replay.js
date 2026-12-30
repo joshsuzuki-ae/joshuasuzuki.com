@@ -134,7 +134,8 @@ export function roomOf({ clearOf, sideRoom, bar, panel, stage, sync }) {
 //   settle() brings the interface up to date, changed() after a switch,
 //   refresh() asks for the interface to be rebuilt, lines() whether the
 //   player has asked for lines on the grass, caption: the teach tape's
-//   caption element }.
+//   caption element, ctx: what view.js is told (ctx.under is the share of
+//   the height covered below) }.
 export function connectReplay(game) {
   const { app, view } = game;
   const room = { under: 0, over: 0, side: 0 };
