@@ -5,7 +5,7 @@
 import { clamp } from "../../locomotion/math.js";
 import { sample, channel } from "../../locomotion/library.js";
 import { makePose, makeFK, forwardLegs } from "../../locomotion/rig.js";
-import { createPost } from "../../locomotion/post.js";
+import { createLockedFeet } from "../../locomotion/post.js";
 import { hypot2 } from "../../locomotion/hypot.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
@@ -44,7 +44,7 @@ function chosen(a) {
 // feet plant afresh. How the body leans and sinks carries on.
 function settleUnder(a) {
   a.inertia.fresh = true; a.inertia.live = 0;
-  a.body.feet = createPost(a.body.rig).feet;
+  a.body.feet = createLockedFeet();
 }
 
 // Called in the `run` hook while the get-off hides locomotion. Returns

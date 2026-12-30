@@ -8,8 +8,9 @@ import { pickThrow } from "../../qb-throw.js";
 import { shapeOf, strokeBody, after, BEGIN } from "./stroke.js";
 import { planOf, clockOf, layFeet, footAt, hurry } from "./plan.js";
 import { freeStyle, freeShapeNow, freePull, freeThrowLean } from "../../free-animation.js";
+import { hypot2 as hyp } from "../../locomotion/hypot.js";
 
-const hyp = Math.hypot, DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
+const DOWNFIELD = Math.PI / 2, TAU = 2 * Math.PI;
 const off = (a, l, f) => { const c = Math.cos(a), s = Math.sin(a); return [f * c - l * s, f * s + l * c]; };
 const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const WAIT = -0.16; // where a held throw waits

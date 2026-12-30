@@ -1,8 +1,8 @@
 // Blend-space locomotion: four phase-synced speed ladders, one per travel
 // direction, and a state machine that splices in authored or captured
 // starts, stops, cuts and backpedal turns.
-import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
-import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
+import { clamp, smooth, wrap, damp, qnlerp, springIn, aimSpring, springNow } from "./math.js";
+import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf, sampleIn, sampleNow } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
 import { hypot2 } from "./hypot.js";
@@ -32,12 +32,15 @@ const RIGHT_LEG = new Float32Array(NB);
 for (let i = 22; i <= 25; i++) RIGHT_LEG[i] = 1;
 
 // Samples cycle c in step with the shared gait phase and contact length.
-function gait(L, c, ph, duty, out, w) {
+// `gin` holds the phase, the contact length and the weight.
+const gin = new Float64Array(3);
+function gait(L, c, out) {
+  const ph = gin[0], duty = gin[1], w = gin[2];
   const t = syncTime(c, ph, duty, 0), u = syncTime(c, ph, duty, 1);
-  sample(L, c, t, out, w);
+  sampleIn[0] = t; sampleIn[1] = w; sampleNow(L, c, out, null);
   let d = (u - t) / c.dur; d -= Math.round(d);
   if (d > 0.004 || d < -0.004) {
-    sample(L, c, u, out, Math.min(w, 0.9999), RIGHT_LEG);
+    sampleIn[0] = u; sampleIn[1] = Math.min(w, 0.9999); sampleNow(L, c, out, RIGHT_LEG);
   }
 }
 
@@ -85,7 +88,8 @@ export function createBlend(a) {
     for (let t = c.mid - 0.3; t < c.mid + 0.7; t += 0.05) phaseAt(L, c, t);
   }
   const mixPose = makePose(), f1 = new Float64Array(3), f2 = new Float64Array(3), sp = { x: 0, v: 0 }, ease = { x: 0, v: 0 };
-  const st = {};
+  // Made whole, so that V8 keeps its fields in the object.
+  const st = { mode: "", sector: 0, phase: 0, t: 0, c: null, age: 0, cool: 0, rate: 1, drive: 0, end: 0, idle: null, top: 0, sinceBack: 9, wait: 0, kick: false, mix: 0, freq: 1, nominal: 1, cut: 0, go: 0, hard: 0, hardSide: 0, back: 0, aside: 0, prior: 0, guided: false, free: 1e9, family: 0 };
   // Direction of travel over the last 0.6 s, one sample every 0.05 s.
   const recent = new Float64Array(13); let recentAt = 0, recentT = 0, frame = 0;
   let c0, c1, w, d0, d1, dw, duty = 0.3;
@@ -115,12 +119,12 @@ export function createBlend(a) {
 
   function gaitNow(out, back) {
     const ph = ph01(st.phase - back * st.freq);
-    gait(L, c0, ph, duty, out, 1);
-    if (w > 0.002) gait(L, c1, ph, duty, out, w);
+    gin[0] = ph; gin[1] = duty; gin[2] = 1; gait(L, c0, out);
+    if (w > 0.002) { gin[2] = w; gait(L, c1, out); }
     if (d0) {
       const k1 = st.drive * dw, k0 = k1 < 1 ? (st.drive - k1) / (1 - k1) : 0;
-      if (k0 > 0.002) gait(L, d0, ph, duty, out, k0);
-      if (k1 > 0.002) gait(L, d1, ph, duty, out, k1);
+      if (k0 > 0.002) { gin[2] = k0; gait(L, d0, out); }
+      if (k1 > 0.002) { gin[2] = k1; gait(L, d1, out); }
     }
     // Every cycle in the mix shares one contact window.
     if (c0.win[1] > 0.02 && c0.win[1] < 0.98) {
@@ -129,9 +133,9 @@ export function createBlend(a) {
     return out;
   }
   function evalNow(out, back) {
-    if (st.mode === "idle") return sample(L, st.idle, a.time - back, out);
+    if (st.mode === "idle") { sampleIn[0] = a.time - back; sampleIn[1] = 1; return sampleNow(L, st.idle, out, null); }
     if (st.mode !== "loco") {
-      sample(L, st.c, st.t - back * st.rate, out);
+      sampleIn[0] = st.t - back * st.rate; sampleIn[1] = 1; sampleNow(L, st.c, out, null);
       // Keep the legs matched to the ground speed underneath a slower captured cut.
       if (st.mix > 0.01) blendPose(out, gaitNow(mixPose, back), st.mix, st.mix * 0.5);
       return out;
@@ -139,7 +143,8 @@ export function createBlend(a) {
     return gaitNow(out, back);
   }
   function loco(dt) {
-    const v = dt ? spring(sp, a.speed, 0.025, dt) : sp.x;
+    if (dt) { springIn[2] = dt; aimSpring(a.speed, 0.025); springNow(sp); }
+    const v = sp.x;
     // Driving acceleration pulls in a lower, harder stride.
     const top = drive.length ? drive[drive.length - 1].speed : 0;
     let want = st.sector === 0 && top ? smooth(3, 7.5, a.along) * smooth(1.2, 2.5, v) * (1 - smooth(top - 1, top + 1, v)) * 0.85 : 0;
@@ -153,7 +158,7 @@ export function createBlend(a) {
     if (v >= ease.x) { ease.x = v; ease.v = 0; }
     else if (dt) {
       const slow = 1 - smooth(2.5, 4.5, v), h = 0.025 + 0.05 * slow, most = (40 - 34 * slow) * h * 1.44;
-      u = spring(ease, Math.max(v, ease.x - most), h, dt);
+      aimSpring(Math.max(v, ease.x - most), h); springNow(ease); u = ease.x;
     } else u = ease.x;
     let i = pick(lad, u);
     c0 = lad[i]; c1 = lad[Math.min(i + 1, lad.length - 1)]; w = mixOf(c0, c1, u);
@@ -286,7 +291,7 @@ export function createBlend(a) {
     if (!dt) return;
     const dir = Math.atan2(a.vy, a.vx);
     recentT += dt;
-    if (!frame++ || v < 1.5) { recent.fill(dir); recentT = 0; }
+    if (!frame++ || v < 1.5) { for (let i = 0; i < recent.length; i++) recent[i] = dir; recentT = 0; }
     else if (recentT >= 0.05 - 1e-6) { recentT = Math.max(0, Math.min(recentT - 0.05, 0.05)); recentAt = (recentAt + 1) % recent.length; recent[recentAt] = dir; }
     const s = Math.max(0.3, hypot2(a.vx, a.vy)), lat = (a.vx * a.ay - a.vy * a.ax) / s, load = hypot2(a.ax, a.ay);
     const on = v > 2.6 && load > 12 && Math.abs(lat) > 6 && Math.abs(a.turnRate) > (a.along < -4 ? 1.7 : 2.1) && lat * a.turnRate > 0, side = lat < 0 ? -1 : 1;
@@ -368,7 +373,7 @@ export function createBlend(a) {
     return own(best);
   }
 
-  const startsFrom = (idle) => SH.start.some((c) => !c.from || c.from === idle.name);
+  const startsFrom = (idle) => { for (let i = 0; i < SH.start.length; i++) { const c = SH.start[i]; if (!c.from || c.from === idle.name) return true; } return false; };
   function settle(idle, dt) {
     if (idle !== st.idle) {
       // Hold a stance briefly after the snap so the start leaves from it.

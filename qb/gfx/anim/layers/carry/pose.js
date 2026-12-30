@@ -1,7 +1,7 @@
 // Posing a ball carrier: the ball high and tight on the right ribs, the
 // trunk answering a tackler, and the free arm on the ball or out at him.
 import { setQ, place, fkOf, setArm } from "../../skeleton.js";
-import { mark, release, own3, own4, vec, P, Q, at, handQ, socketQ, add, sub, mul, mad, mix, dot, len, norm, perp, get3, get4, put3, put4, qi, qm, qv, qa, qs, ID, UP, LEFT, FWD } from "../borrow.js";
+import { mark, release, vec, P, Q, at, handQ, socketQ, add, sub, mul, mad, mix, dot, len, norm, perp, get3, get4, put3, put4, qi, qm, qv, qa, qs, ID, UP, LEFT, FWD } from "../borrow.js";
 import { clamp, lerp, qnlerp } from "../../locomotion/math.js";
 import { ARM, chestYaw, layClav, fitOf, handNow, layArm, stash } from "../catch/body.js";
 
@@ -29,21 +29,25 @@ export function bendTrunk(sk, pose, fk, twist, pitch, roll) {
 
 // Where the ball rides, in the chest's frame from spine_03. `round` is
 // how far round the ribs from straight ahead, in radians.
-export function seat(sk, size, round, up) {
+const seated = [0.5, 0.5, 0.5];
+function seat(sk, size, round, up) {
   const C = sk.chest, r = size * 0.27, mid = (C.front - C.back) / 2, deep = (C.front + C.back) / 2;
-  return [-(C.half + r) * Math.sin(round), up, mid + (deep + r) * Math.cos(round)];
+  seated[0] = -(C.half + r) * Math.sin(round); seated[1] = up; seated[2] = mid + (deep + r) * Math.cos(round);
+  return seated;
 }
 
 // How far into the stride he is: 1 with the right knee driven up.
 export function strideOf(sk, fk) {
   const lent = mark(), inv = qi(level(fk)), g = fk.gp, L = sk.sides[0].leg.lu;
-  const d = qv(inv, vec(g[69] - g[39], g[70] - g[40], g[71] - g[41]));
+  const d = qv(inv, vec(g[69] - g[39], g[70] - g[40], g[71] - g[41])), k = clamp((d[2] + 0.5 * d[1]) / (L * 1.3), -1, 1);
   release(lent);
-  return clamp((d[2] + 0.5 * d[1]) / (L * 1.3), -1, 1);
+  return k;
 }
 
 // Lays the right arm and the ball into the carry, `w` of the way from
-// where the hold beneath left them. Returns { c, ax, fq }.
+// where the hold beneath left them. Returns { c, ax, fq }, good until the
+// next call.
+const tucked = { c: [0.5, 0.5, 0.5], ax: [0.5, 0.5, 0.5], fq: [0.5, 0.5, 0.5, 0.5] };
 export function tuck(sk, pose, fk, size, w, cover, ride) {
   const lent = mark(), S = sk.sides[1], cq = Q(fk, 4), fq = qs(level(fk), cq, 0.85);
   const shY = sk.shoulder[1] - sk.chestAt[1], A = S.arm.lu + S.arm.ll;
@@ -77,9 +81,9 @@ export function tuck(sk, pose, fk, size, w, cover, ride) {
   put4(pose.q, 108, w < 1 ? qs(q0, q1, w) : q1);
   for (let j = 1; j < 6; j++) place(sk, pose, fk, ARM[1][j]);
   fkOf(sk, pose, fk);
-  const r = { c: own3(P(fk, 27)), ax: own3(ax), fq: own4(fq) };
+  put3(tucked.c, 0, P(fk, 27)); put3(tucked.ax, 0, ax); put4(tucked.fq, 0, fq);
   release(lent);
-  return r;
+  return tucked;
 }
 
 // The free arm: across over the ball (`cover`) or shot out at a tackler

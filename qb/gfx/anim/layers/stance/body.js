@@ -78,10 +78,20 @@ export function turnQ(o, oi, yaw, pitch, roll = 0) {
   // * Z
   o[oi] = x * cr + y * sr; o[oi + 1] = y * cr - x * sr; o[oi + 2] = z * cr + w * sr; o[oi + 3] = w * cr - z * sr;
 }
-// Turn, lean forward, then twist about the leaning spine.
-function spineQ(o, oi, yaw, pitch, roll, twist) {
-  turnQ(o, oi, yaw, pitch, roll);
-  if (twist) { qaxis(q5, 0, 0, 1, 0, twist); qmul(o, oi, o, oi, q5, 0); }
+// turnQ() with its angles laid in `ang`, and with `ang[3]` a twist about
+// the leaning spine after them.
+const ang = new Float64Array(4);
+const aim = (yaw, pitch, roll, twist) => { ang[0] = yaw; ang[1] = pitch; ang[2] = roll; ang[3] = twist; };
+function turnNow(o, oi) {
+  const yaw = ang[0], pitch = ang[1], roll = ang[2], twist = ang[3];
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2), cr = Math.cos(roll / 2), sr = Math.sin(roll / 2);
+  const x = cy * sp, y = sy * cp, z = -sy * sp, w = cy * cp;
+  o[oi] = x * cr + y * sr; o[oi + 1] = y * cr - x * sr; o[oi + 2] = z * cr + w * sr; o[oi + 3] = w * cr - z * sr;
+  if (twist) {
+    const s = Math.sin(twist / 2);
+    q5[0] = 0 * s; q5[1] = 1 * s; q5[2] = 0 * s; q5[3] = Math.cos(twist / 2);
+    qmul(o, oi, o, oi, q5, 0);
+  }
 }
 function setG(pose, fk, i, q, qi) {
   const g = fk.gq, j = i * 4;
@@ -89,7 +99,17 @@ function setG(pose, fk, i, q, qi) {
   if (i === 1) { pose.q[4] = q[qi]; pose.q[5] = q[qi + 1]; pose.q[6] = q[qi + 2]; pose.q[7] = q[qi + 3]; }
   else qinvmul(pose.q, j, g, PARENT[i] * 4, q, qi);
 }
-function putG(sk, pose, fk, i, q, qi) { forwardBone(sk.rig, pose.q, fk, i); setG(pose, fk, i, q, qi); }
+// Places bone i from its parent and gives it the turn q.
+const f32 = Math.fround;
+function putG(sk, pose, fk, i, q, qi) {
+  const r = sk.rig.rest, gq = fk.gq, gp = fk.gp, o = i * 3, po = PARENT[i] * 3, a = PARENT[i] * 4;
+  const ax = gq[a], ay = gq[a + 1], az = gq[a + 2], aw = gq[a + 3], x = r[o], y = r[o + 1], z = r[o + 2];
+  const tx = 2 * (ay * z - az * y), ty = 2 * (az * x - ax * z), tz = 2 * (ax * y - ay * x);
+  gp[o] = f32(x + aw * tx + ay * tz - az * ty) + gp[po];
+  gp[o + 1] = f32(y + aw * ty + az * tx - ax * tz) + gp[po + 1];
+  gp[o + 2] = f32(z + aw * tz + ax * ty - ay * tx) + gp[po + 2];
+  setG(pose, fk, i, q, qi);
+}
 
 // ---- Two bones. Fills sol: mid xyz, end xyz, hinge xyz, n xyz. Takes
 // its numbers from `ask`: target, second length, pole, soft, minR.
@@ -155,36 +175,36 @@ export function bodyOf(sk) {
   for (let i = 0; i < NB; i++) pose.q[i * 4 + 3] = 1;
   const s = newSpec(); s[LEAN] = 1;
   for (let k = 0; k < 4; k++) {
-    trunk(B, pose, fk, s, 0);
+    trunk(B, pose, fk, s);
     const g = fk.gp, a = Math.atan2((g[26] + g[56]) / 2 - g[5], (g[25] + g[55]) / 2 - g[4]) - B.rest;
     B.gain /= a;
   }
   return B;
 }
 
-// Hips and spine. `drop` lowers the hips.
-function trunk(B, pose, fk, s, drop) {
+// Hips and spine.
+function trunk(B, pose, fk, s) {
   const sk = B.sk, g = fk.gp, gq = fk.gq;
   gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; g[0] = g[1] = g[2] = 0;
-  pose.p[0] = g[3] = s[PX]; pose.p[1] = g[4] = s[PY] - drop; pose.p[2] = g[5] = s[PZ];
+  pose.p[0] = g[3] = s[PX]; pose.p[1] = g[4] = s[PY] - 0; pose.p[2] = g[5] = s[PZ];
   const lean = s[LEAN] * B.gain, arch = s[ARCH], yaw = s[YAW], tw = s[TWIST], side = -s[SIDE], roll = -s[ROLL];
   // The deeper the fold, the more of it the hips take.
   const deep = clamp((s[LEAN] - 0.5) / 0.9, 0, 1) * 0.12;
-  spineQ(q2, 0, yaw, lean * (SHARE[0] + deep) - arch * 0.5, roll + side * 0.3, 0); setG(pose, fk, 1, q2, 0);
-  spineQ(q2, 0, yaw, lean * (SHARE[1] + deep * 0.5) - arch * 0.15, roll * 0.4 + side * 0.7, tw * 0.3); putG(sk, pose, fk, 2, q2, 0);
-  spineQ(q2, 0, yaw, lean * SHARE[2] + arch * 0.35, roll * -0.1 + side, tw * 0.65); putG(sk, pose, fk, 3, q2, 0);
-  spineQ(q2, 0, yaw, lean * SHARE[3] + arch, roll * -0.4 + side * 1.1, tw); putG(sk, pose, fk, 4, q2, 0);
+  aim(yaw, lean * (SHARE[0] + deep) - arch * 0.5, roll + side * 0.3, 0); turnNow(q2, 0); setG(pose, fk, 1, q2, 0);
+  aim(yaw, lean * (SHARE[1] + deep * 0.5) - arch * 0.15, roll * 0.4 + side * 0.7, tw * 0.3); turnNow(q2, 0); putG(sk, pose, fk, 2, q2, 0);
+  aim(yaw, lean * SHARE[2] + arch * 0.35, roll * -0.1 + side, tw * 0.65); turnNow(q2, 0); putG(sk, pose, fk, 3, q2, 0);
+  aim(yaw, lean * SHARE[3] + arch, roll * -0.4 + side * 1.1, tw); turnNow(q2, 0); putG(sk, pose, fk, 4, q2, 0);
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i];
-    turnQ(pose.q, S.clav * 4, -S.sg * s[REACH], 0, S.sg * s[SHRUG]);
+    aim(-S.sg * s[REACH], 0, S.sg * s[SHRUG], 0); turnNow(pose.q, S.clav * 4);
     forwardBones(sk.rig, pose.q, fk, S.clav, S.arm.a + 1); forwardBone(sk.rig, pose.q, fk, S.leg.a);
   }
 }
 
 // Ankle and foot turns of foot i, into ank, fq, tq.
 function footOf(B, s, i) {
-  const S = B.sk.sides[i], o = F0 + i * FN, yaw = s[o + FYAW], heel = s[o + HEEL], t = S.toeOff;
-  turnQ(q3, 0, yaw, 0); turnQ(fq, i * 4, yaw, heel); turnQ(tq, i * 4, yaw, heel * s[o + TOE]);
+  const S = B.sk.sides[i], o = F0 + i * FN, yaw = s[o + FYAW], heel = s[o + HEEL], t = load3(S.toeOff);
+  aim(yaw, 0, 0, 0); turnNow(q3, 0); aim(yaw, heel, 0, 0); turnNow(fq, i * 4); aim(yaw, heel * s[o + TOE], 0, 0); turnNow(tq, i * 4);
   qrotV(v1, 0, q3, 0, t); qrotV(v2, 0, fq, i * 4, t);
   // Raised on the toes, the foot turns about the ball of the foot.
   const k = heel > 0 ? 1 : 0;
@@ -198,7 +218,7 @@ function footOf(B, s, i) {
 export function pose(B, out, fk, s) {
   const sk = B.sk, g = fk.gp;
   footOf(B, s, 0); footOf(B, s, 1);
-  trunk(B, out, fk, s, 0);
+  trunk(B, out, fk, s);
   let need = 0;
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], h = S.leg.a * 3, o = F0 + i * FN, R = S.leg.reach * 0.985;
@@ -212,9 +232,9 @@ export function pose(B, out, fk, s) {
   }
   // Head: turned about the upright, whatever the trunk does.
   const cy = s[YAW] + s[TWIST];
-  turnQ(q3, 0, cy + s[LOOK], s[NOD], -s[TILT] - s[SIDE] * 0.5);
+  aim(cy + s[LOOK], s[NOD], -s[TILT] - s[SIDE] * 0.5, 0); turnNow(q3, 0);
   // The neck carries part of the way from chest to head.
-  turnQ(q4, 0, cy + s[LOOK] * 0.45, s[NOD] + (s[LEAN] + s[ARCH] - s[NOD]) * 0.5, -s[TILT] * 0.5 - s[SIDE] * 0.8);
+  aim(cy + s[LOOK] * 0.45, s[NOD] + (s[LEAN] + s[ARCH] - s[NOD]) * 0.5, -s[TILT] * 0.5 - s[SIDE] * 0.8, 0); turnNow(q4, 0);
   putG(sk, out, fk, 5, q4, 0); putG(sk, out, fk, 6, q3, 0);
 
   for (let i = 0; i < 2; i++) {
@@ -280,7 +300,7 @@ export function arm(B, out, fk, s, i) {
   // The elbow's way, steadied toward down and back where the given one
   // runs along the arm.
   v4[0] = s[o + EX]; v4[1] = s[o + EX + 1]; v4[2] = s[o + EX + 2]; norm3(v4);
-  qrot(v2, 0, gq, 4, S.sg * 0.6, 0, -0.8);
+  v2[0] = S.sg * 0.6; v2[1] = 0; v2[2] = -0.8; qrotV(v2, 0, gq, 4, v2);
   const ex = v4[0] + v2[0] * 0.3, ey = v4[1] - 0.12, ez = v4[2] + v2[2] * 0.3;
   ask[0] = tx; ask[1] = ty; ask[2] = tz; ask[3] = L.ll + S.palmLen; ask[4] = ex; ask[5] = ey; ask[6] = ez; ask[7] = 0.02; ask[8] = 0.24 * B.u;
   solve(g, a, L);

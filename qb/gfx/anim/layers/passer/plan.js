@@ -9,8 +9,7 @@ import { fakePlan } from "../../avoid.js";
 import { freeThrown, freePath, freeStyle } from "../../free-animation.js";
 import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.js";
 import { shapeOf, before, after, BEGIN, PLANT } from "./stroke.js";
-
-const hyp = Math.hypot;
+import { hypot2 as hyp } from "../../locomotion/hypot.js";
 const off = (a, l, f) => { const c = Math.cos(a), s = Math.sin(a); return [f * c - l * s, f * s + l * c]; };
 const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 

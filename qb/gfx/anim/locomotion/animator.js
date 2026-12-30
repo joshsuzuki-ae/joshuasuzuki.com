@@ -1,8 +1,8 @@
 // One animated player. Feed it the sim's position, velocity and facing each
 // frame; read `pose`, `x`, `y` and `heading` back.
-import { clamp, smooth, wrap, damp, springAngle } from "./math.js";
+import { clamp, smooth, wrap, damp, springIn, springNow } from "./math.js";
 import { NB, UPPER, makePose } from "./rig.js";
-import { sample } from "./library.js";
+import { sampleIn, sampleNow } from "./library.js";
 import { createInertia, transition, applyInertia, createPost, postProcess, copyPose } from "./post.js";
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
@@ -127,7 +127,7 @@ function update(a, inp, dt) {
     const half = a.speed > 3 ? 0.05 : 0.08, max = 11;
     // Lead the goal by the spring's own lag so a steady turn is tracked.
     const err = wrap(a.faceGoal + a.goalRate * half * 0.9 - prevH);
-    springAngle(a.face, prevH + clamp(err, -1.4, 1.4), half, dt);
+    springIn[0] = a.face.x + wrap(prevH + clamp(err, -1.4, 1.4) - a.face.x); springIn[1] = half; springIn[2] = dt; springNow(a.face);
     a.face.v = clamp(a.face.v, -max, max);
     a.face.x = prevH + clamp(a.face.x - prevH, -max * dt, max * dt);
   }
@@ -166,18 +166,19 @@ function update(a, inp, dt) {
   const f = a.flags;
   const want0 = f & FLAG.ENGAGED ? 0.9 : 0, want2 = f & FLAG.POCKET ? 1 : 0, want1 = f & FLAG.BALL && !want2 ? 1 : 0;
   let layered = false;
+  const ease = a.started ? damp(0.08, dt) : 0;
   for (let i = 0; i < 3; i++) {
     const w = i === 0 ? want0 : i === 1 ? want1 : want2;
-    a.layerW[i] = a.started ? a.layerW[i] + (w - a.layerW[i]) * damp(0.08, dt) : w;
+    a.layerW[i] = a.started ? a.layerW[i] + (w - a.layerW[i]) * ease : w;
     if (a.layerW[i] > 0.01) {
       if (!layered) { src = copyPose(a.before, src); layered = true; }
-      sample(a.lib, a.lib.byName[LAYERS[i][0]], a.time, src, Math.min(0.999, a.layerW[i]), LAYERS[i][1]);
+      sampleIn[0] = a.time; sampleIn[1] = Math.min(0.999, a.layerW[i]); sampleNow(a.lib, a.lib.byName[LAYERS[i][0]], src, LAYERS[i][1]);
     }
   }
   const act = inp.action;
   if (act && act.clip && act.w > 0.01) {
     if (!layered) src = copyPose(a.before, src);
-    sample(a.lib, act.clip, act.t, src, Math.min(0.999, act.w), ACTION);
+    sampleIn[0] = act.t; sampleIn[1] = Math.min(0.999, act.w); sampleNow(a.lib, act.clip, src, ACTION);
   }
   a.pose = postProcess(a.body, a, src, a.started ? dt : 0, a.opt);
   a.started = true;

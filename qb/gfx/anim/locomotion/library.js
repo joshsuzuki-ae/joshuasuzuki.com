@@ -1,6 +1,6 @@
 // The baked motion library: clips sampled on a uniform grid.
 import { NB, makeRig, makePose, makeFK, forwardLegs } from "./rig.js";
-import { qnlerp } from "./math.js";
+import { hypot2 } from "./hypot.js";
 import { packBody, unpackBody } from "./pack.js";
 
 // Stored per frame: 26 rotations (root and socket_ball stay at identity),
@@ -146,6 +146,13 @@ export function packLibrary(head, frames) {
 
 // Sample clip c at time t (seconds). With w < 1 blends into `out`.
 export function sample(lib, c, t, out, w = 1, mask = null) {
+  sampleIn[0] = t; sampleIn[1] = w;
+  return sampleNow(lib, c, out, mask);
+}
+// sample() with its time and weight laid in `sampleIn`.
+export const sampleIn = new Float64Array(2);
+export function sampleNow(lib, c, out, mask) {
+  const t = sampleIn[0], w = sampleIn[1];
   let x = t / c.dt, a, b;
   if (c.loop) { x = ((x % c.n) + c.n) % c.n; a = Math.floor(x); if (a >= c.n) a = x = 0; b = a + 1 === c.n ? 0 : a + 1; }
   else { if (x < 0) x = 0; if (x > c.n - 1) x = c.n - 1; a = Math.min(Math.floor(x), c.n - 2); b = a + 1; }
@@ -153,17 +160,27 @@ export function sample(lib, c, t, out, w = 1, mask = null) {
   a += c.at; b += c.at;
   const Q = lib.Q, X = lib.X, qa = a * 112, qb = b * 112, q = out.q;
   if (w >= 1) {
-    for (let i = 4; i < 108; i += 4) if (!mask || mask[i >> 2]) qnlerp(q, i, Q, qa + i, Q, qb + i, f);
+    const u = 1 - f;
+    for (let i = 4; i < 108; i += 4) {
+      if (mask && !mask[i >> 2]) continue;
+      const A = qa + i, B = qb + i, ax = Q[A], ay = Q[A + 1], az = Q[A + 2], aw = Q[A + 3], bx = Q[B], by = Q[B + 1], bz = Q[B + 2], bw = Q[B + 3];
+      const s = ax * bx + ay * by + az * bz + aw * bw < 0 ? -f : f;
+      const x0 = ax * u + bx * s, x1 = ay * u + by * s, x2 = az * u + bz * s, x3 = aw * u + bw * s;
+      const l = 1 / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+      q[i] = x0 * l; q[i + 1] = x1 * l; q[i + 2] = x2 * l; q[i + 3] = x3 * l;
+    }
   } else {
     for (let i = 4; i < 108; i += 4) {
       if (mask && !mask[i >> 2]) continue;
-      let d = Q[qa + i] * Q[qb + i] + Q[qa + i + 1] * Q[qb + i + 1] + Q[qa + i + 2] * Q[qb + i + 2] + Q[qa + i + 3] * Q[qb + i + 3];
+      const A = qa + i, B = qb + i, ax = Q[A], ay = Q[A + 1], az = Q[A + 2], aw = Q[A + 3], bx = Q[B], by = Q[B + 1], bz = Q[B + 2], bw = Q[B + 3];
+      let d = ax * bx + ay * by + az * bz + aw * bw;
       let s = d < 0 ? -f : f, u = 1 - f;
-      let x0 = Q[qa + i] * u + Q[qb + i] * s, x1 = Q[qa + i + 1] * u + Q[qb + i + 1] * s, x2 = Q[qa + i + 2] * u + Q[qb + i + 2] * s, x3 = Q[qa + i + 3] * u + Q[qb + i + 3] * s;
-      d = q[i] * x0 + q[i + 1] * x1 + q[i + 2] * x2 + q[i + 3] * x3;
+      let x0 = ax * u + bx * s, x1 = ay * u + by * s, x2 = az * u + bz * s, x3 = aw * u + bw * s;
+      const q0 = q[i], q1 = q[i + 1], q2 = q[i + 2], q3 = q[i + 3];
+      d = q0 * x0 + q1 * x1 + q2 * x2 + q3 * x3;
       const ww = mask ? w * mask[i >> 2] : w;
       s = (d < 0 ? -ww : ww) / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3); u = 1 - ww;
-      x0 = q[i] * u + x0 * s; x1 = q[i + 1] * u + x1 * s; x2 = q[i + 2] * u + x2 * s; x3 = q[i + 3] * u + x3 * s;
+      x0 = q0 * u + x0 * s; x1 = q1 * u + x1 * s; x2 = q2 * u + x2 * s; x3 = q3 * u + x3 * s;
       const l = 1 / Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
       q[i] = x0 * l; q[i + 1] = x1 * l; q[i + 2] = x2 * l; q[i + 3] = x3 * l;
     }
@@ -183,7 +200,13 @@ export function channel(lib, c, t, k) {
   const f = x - a, X = lib.X, va = X[(c.at + a) * STRIDE + k];
   return va + (X[(c.at + b) * STRIDE + k] - va) * f;
 }
-export const clipSpeed = (lib, c, t) => Math.hypot(channel(lib, c, t, 8), channel(lib, c, t, 9));
+export function clipSpeed(lib, c, t) {
+  let x = t / c.dt, a, b;
+  if (c.loop) { x = ((x % c.n) + c.n) % c.n; a = Math.min(Math.floor(x), c.n - 1); b = (a + 1) % c.n; }
+  else { x = x < 0 ? 0 : x > c.n - 1 ? c.n - 1 : x; a = Math.min(Math.floor(x), c.n - 2); b = a + 1; }
+  const f = x - a, X = lib.X, xa = (c.at + a) * STRIDE + 8, xb = (c.at + b) * STRIDE + 8, va = X[xa], vb = X[xa + 1];
+  return hypot2(va + (X[xb] - va) * f, vb + (X[xb + 1] - vb) * f);
+}
 
 // Leg layout of a frame relative to the pelvis, for matching steps.
 function legKey(lib, c, t, out, o) {

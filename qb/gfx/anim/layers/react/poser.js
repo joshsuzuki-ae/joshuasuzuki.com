@@ -1,6 +1,6 @@
 // Builds a pose from a few numbers: how a man stands, bends and holds his
 // hands. Every length comes from his skeleton, so another sculpt fits.
-import { clamp, lerp, ease, ramp, damp, wrap, q4, v3, qcopy, qput, qmul, qrel, qmix, qframe, yawOf, vnorm, vset, vmix, vperp, fk1, setG, getG, getP, limbIn, limbV, atGV, qframeV, qfromtoV, qrotV, qunrotV, vcopy, vnormV, vsub, kinIn, put3, put1, qyprNow, qmixNow, qaxisNow, UP, AHEAD, load3, load4 } from "./kin.js";
+import { clamp, lerp, ease, ramp, damp, wrap, q4, v3, qcopy, qput, qmul, qrel, yawOf, vnorm, vset, vmix, vperp, fk1, setG, getG, getP, limbIn, limbV, atGV, qframeV, qfromtoV, qrotV, qunrotV, vcopy, vnormV, vsub, kinIn, put3, put1, qyprNow, qmixNow, qaxisNow, UP, AHEAD, load3, load4 } from "./kin.js";
 import { hypot2 } from "../../locomotion/hypot.js";
 
 // ---- Body channels. Lengths are shares of his leg; angles radians.
@@ -445,7 +445,19 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
     layIn[2] = dt; stepFeet(B, sk, f, snap);
   } else B.planted = false;
 
-  // ---- Trunk.
+  bodyIn[0] = w; bodyIn[1] = st; bodyIn[2] = hipW; bodyIn[3] = yaw; bodyIn[4] = dt;
+  poseTrunk(B);
+  poseHips(B, sk, pose, fk, f);
+  poseHead(B, sk, pose, fk, f, first);
+  poseLegs(B, sk, pose, fk, f);
+  poseArms(B, S, sk, pose, fk, f, first, jump);
+}
+
+// The parts of poseBody(), each small enough for V8 to inline its helpers.
+const bodyIn = new Float64Array(5); // w, st, hipW, yaw, dt
+// ---- Trunk.
+function poseTrunk(B) {
+  const w = bodyIn[0], st = bodyIn[1], hipW = bodyIn[2], yaw = bodyIn[3], dt = bodyIn[4], c = B.c;
   const lean = c[LEAN], rnd = c[ROUND], tw = c[TWIST], tilt = -c[TILT];
   const hipPitch = lean * 0.55, hipYaw = tw * 0.25, hipRoll = c[SHIFT] * 0.9;
   put3(yaw + hipYaw, hipPitch, hipRoll + tilt * 0.2); qyprNow(N6[1]);
@@ -467,8 +479,11 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
     }
   }
   if (w < 1) { put1(w); for (let i = 1; i <= 4; i++) qmixNow(N6[i], G[i], N6[i]); }
-
-  // ---- Hips.
+}
+// ---- Hips.
+function poseHips(B, sk, pose, fk, f) {
+  const w = bodyIn[0], st = bodyIn[1], hipW = bodyIn[2], yaw = bodyIn[3], dt = bodyIn[4], c = B.c;
+  const legL = sk.sides[0].leg.reach, ankle = sk.sides[0].ankle, lean = c[LEAN], g = fk.gp;
   const tall = ankle + legL * 0.985 + (sk.rig.world[4] - sk.hip[1]);
   let px = pose.p[0], py = pose.p[1], pz = pose.p[2];
   const cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -505,8 +520,11 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
     py -= Math.max(0, c[DROP] - 0.05) * legL * 0.6 * hipW;
   }
   pose.p[0] = px; pose.p[1] = py; pose.p[2] = pz;
-
-  // ---- Head.
+}
+// ---- Head.
+function poseHead(B, sk, pose, fk, f, first) {
+  const w = bodyIn[0], st = bodyIn[1], hipW = bodyIn[2], yaw = bodyIn[3], dt = bodyIn[4], c = B.c;
+  const lean = c[LEAN], rnd = c[ROUND], tilt = -c[TILT];
   const chestYaw = yawOf(N6[4]);
   let gw = B.lookW * c[GAZE];
   let gy = wrap(B.look - f.face - chestYaw);
@@ -533,8 +551,11 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
   }
   if (w < 1) { put1(w); for (let i = 5; i <= 6; i++) qmixNow(N6[i], G[i], N6[i]); }
   for (let i = 1; i <= 6; i++) setG(sk, pose, fk, i, N6[i]);
-
-  // ---- Legs.
+}
+// ---- Legs.
+function poseLegs(B, sk, pose, fk, f) {
+  const w = bodyIn[0], st = bodyIn[1], hipW = bodyIn[2], yaw = bodyIn[3], dt = bodyIn[4], c = B.c;
+  const g = fk.gp;
   if (st > 0.001 || (B.keepFeet && hipW > 0)) {
     for (let i = 0; i < 2; i++) {
       const Sd = sk.sides[i], o = Sd.leg.a * 3;
@@ -563,8 +584,11 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
       setG(sk, pose, fk, Sd.toe, toeQ[i]);
     }
   } else for (let i = 0; i < 8; i++) fk1(sk, pose, fk, LEGS[i]);
-
-  // ---- Arms.
+}
+// ---- Arms.
+function poseArms(B, S, sk, pose, fk, f, first, jump) {
+  const w = bodyIn[0], st = bodyIn[1], hipW = bodyIn[2], yaw = bodyIn[3], dt = bodyIn[4], c = B.c;
+  const fl = S.flip, g = fk.gp;
   fk1(sk, pose, fk, 7); fk1(sk, pose, fk, 8); fk1(sk, pose, fk, 17); fk1(sk, pose, fk, 18);
   layIn[2] = dt; aimAt(B, fk, f, first || jump);
   frames(sk, fk, B);
@@ -665,8 +689,8 @@ export function carryBall(B, sk, pose, fk, f, dt, w, size, fresh) {
   vnorm(vset(t0, S.fwd[0] + S.palm[0] * 0.25, S.fwd[1] + S.palm[1] * 0.25, S.fwd[2] + S.palm[2] * 0.25));
   vnorm(vperp(vcopy(t1, load3(S.palm)), t0), 0, 1, 0);
   // Socket: +Z the nose, +Y into the palm.
-  qframe(q0, t1[0], t1[1], t1[2], t1[1] * t0[2] - t1[2] * t0[1], t1[2] * t0[0] - t1[0] * t0[2], t1[0] * t0[1] - t1[1] * t0[0]);
-  qput(pose.q, 108, qmix(q1, qcopy(q1, pose.q, 108), q0, k));
+  put3(t1[1] * t0[2] - t1[2] * t0[1], t1[2] * t0[0] - t1[0] * t0[2], t1[0] * t0[1] - t1[1] * t0[0]); qframeV(q0, t1, kinIn);
+  put1(k); qput(pose.q, 108, qmixNow(q1, qcopy(q1, pose.q, 108), q0));
   fk1(sk, pose, fk, 27);
   atGV(t0, fk, 20, load3(pose.s));
   fk.gp[81] = t0[0]; fk.gp[82] = t0[1]; fk.gp[83] = t0[2];

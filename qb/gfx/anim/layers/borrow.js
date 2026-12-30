@@ -67,10 +67,11 @@ export function frame(y, x) {
   let X = perp(x, y);
   if (dot(X, X) < 1e-10) X = cross(y, Math.abs(y[2]) < 0.9 ? FWD : LEFT);
   X = norm(X);
-  const o = n4();
-  qbasisV(o, 0, X, y);
-  return o;
+  BX[0] = X[0]; BX[1] = X[1]; BX[2] = X[2]; BY[0] = y[0]; BY[1] = y[1]; BY[2] = y[2];
+  qbasisV(BO, 0, BX, BY);
+  return quat(BO[0], BO[1], BO[2], BO[3]);
 }
+const BX = new Float64Array(3), BY = new Float64Array(3), BO = new Float64Array(4);
 export function angleAbout(a, b, n) {
   const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
   return Math.atan2(x * n[0] + y * n[1] + z * n[2], dot(a, b));

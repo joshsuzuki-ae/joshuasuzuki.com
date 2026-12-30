@@ -2,7 +2,7 @@
 // tackler with a stiff arm or by covering up behind a lowered shoulder.
 // See index.js for the hooks a layer may have.
 import { fkOf } from "../skeleton.js";
-import { norm } from "../vec.js";
+import { len } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { chestYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm } from "./carry/pose.js";
@@ -114,6 +114,7 @@ export function read(R, m, F, dt, cut) {
   } else if (R.move === "cover") spring(R.side, sideOf(off), 0.12, dt);
 }
 
+const way = [0.5, 0.5, 0.5];
 function pose(R, m, dt, size, share) {
   const { sk, pose: P0, fk } = m, w = ease(R.w) * share;
   if (w <= 1e-3) return;
@@ -131,7 +132,10 @@ function pose(R, m, dt, size, share) {
   R.bend.dt = dt;
   if (c + s > 1e-3) {
     const a = R.yaw + R.aim.x;
-    freeArm(sk, P0, fk, size, b, c, s, norm([Math.sin(a), -0.16, Math.cos(a)]), R.far.x, R.bend);
+    way[0] = Math.sin(a); way[1] = -0.16; way[2] = Math.cos(a);
+    const l = len(way); // never under 0.16
+    way[0] /= l; way[1] /= l; way[2] /= l;
+    freeArm(sk, P0, fk, size, b, c, s, way, R.far.x, R.bend);
   } else R.bend.b[0] = null;
   fkOf(sk, P0, fk);
 }

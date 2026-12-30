@@ -82,11 +82,12 @@ export function createPost(rig) {
     sdx: S(), sdz: S(), keep: S(0.8), warp: S(), tiltX: S(), tiltZ: S(), sink: S(), splay: S(),
     drop: S(), fk2: makeFK(), age: 9, ease: 0,
     back: false, rx: 0, ry: 0,
-    feet: [0, 1].map(() => ({ on: false, grip: false, wx: 0, wy: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0,
-      step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0,
-      ankle: createFollow(), knee: createFollow() })),
+    feet: createLockedFeet(),
   };
 }
+export const createLockedFeet = () => [0, 1].map(() => ({ on: false, grip: false, wx: 0, wy: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0,
+      step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0,
+      ankle: createFollow(), knee: createFollow() }));
 
 // Rig space (x left, y up, z fwd) <-> world (x, y, z up).
 export const toWorldX = (a, x, z) => a.x + (z * a.cos - x * a.sin) * a.scale;
@@ -246,7 +247,7 @@ function lockFeet(body, a, src, opt, fk, jumped) {
         if (jumped) {
           // Continue from where the foot was heading.
           o[0] = -ex * a.sin + ez * a.cos + F.vx * dt - x; o[2] = ex * a.cos + ez * a.sin + F.vz * dt - z; o[1] = F.qh - up;
-          ov.fill(0); F.step = -1;
+          ov[0] = ov[1] = ov[2] = 0; F.step = -1;
           F.half = 0.06 + 0.15 * Math.min(hypot2(o[0], o[2]), 0.5);
         }
         if (con) {
@@ -276,7 +277,7 @@ function lockFeet(body, a, src, opt, fk, jumped) {
             // Letting go on cue keeps last frame's offset, so the part of this
             // frame already spent in the air is not pressed into it.
             if (jumped || !(F.grip || F.extra <= dt)) { o[0] = mx * kk; o[2] = mz * kk; }
-            ov.fill(0); F.half = 0.045 + 0.12 * Math.min(err, 0.4);
+            ov[0] = ov[1] = ov[2] = 0; F.half = 0.045 + 0.12 * Math.min(err, 0.4);
           }
         }
         F.lift = 0;
@@ -287,7 +288,7 @@ function lockFeet(body, a, src, opt, fk, jumped) {
           const u = 1 - smooth(0.1, 0.9, F.step);
           o[0] = F.sx * u; o[2] = F.sy * u; o[1] = F.sh * (1 - smooth(0, 1, F.step));
           F.lift = 0.09 * Math.sin(Math.PI * F.step);
-          if (F.step >= 1) { F.step = -1; F.since = 0; F.lift = 0; ov.fill(0); }
+          if (F.step >= 1) { F.step = -1; F.since = 0; F.lift = 0; ov[0] = ov[1] = ov[2] = 0; }
         } else {
           decayIn[0] = 0.06; decayIn[1] = dt; decayNow(o, ov, 1);
           // Sideways corrections mostly wait until the foot is off the turf.
