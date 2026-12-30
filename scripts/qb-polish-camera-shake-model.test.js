@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { command } from "../qb/js/sim/engine.js";
 import { createShake, stepShake, SHAKE_LIMITS } from "../qb/fp/js/camera/shake.js";
-import { createModel, ROOM } from "../qb/fp/js/camera/shake-model.js";
-import { AXES, BANDS, CADENCE, createDice, createNoise, noiseReset, noiseStep, TICK } from "../qb/fp/js/camera/shake-model-spectrum.js";
+import { createModel, ROOM, TUNE } from "../qb/fp/js/camera/shake-model.js";
+import { AXES, BANDS, CADENCE, TARGET, createDice, createNoise, noiseReset, noiseStep, TICK } from "../qb/fp/js/camera/shake-model-spectrum.js";
 import { ENVELOPES, IMPACTS, envelopeAt, envelopeEnd } from "../qb/fp/js/camera/shake-model-impacts.js";
 import { DT, snap, play, camera } from "./qb-camera-plays.js";
 
@@ -26,16 +26,17 @@ function drive(i, seconds, { seed = 11, each = null, m = createModel() } = {}) {
 const rms = (rows, c) => Math.sqrt(rows.reduce((a, r) => a + r[c] ** 2, 0) / rows.length);
 const peak = (rows, c) => rows.reduce((a, r) => Math.max(a, Math.abs(r[c])), 0);
 
-// Share of a signal's energy between two frequencies.
+// Energy of a signal between two frequencies, as mean square.
 function energy(x, lo, hi, fs = 60) {
   let e = 0;
-  for (let f = lo; f < hi; f += fs / x.length) {
+  const df = fs / x.length;
+  for (let f = Math.ceil(lo / df - 1e-9) * df; f < hi - 1e-9; f += df) {
     let re = 0, im = 0;
     const w = (2 * Math.PI * f) / fs;
     for (let k = 0; k < x.length; k++) { re += x[k] * Math.cos(w * k); im += x[k] * Math.sin(w * k); }
     e += re * re + im * im;
   }
-  return e;
+  return (2 * e) / x.length ** 2;
 }
 
 test("the limits it keeps to are the host's", () => {
@@ -54,7 +55,7 @@ test("the same seed gives the same motion and another seed another", () => {
 
 test("each band of noise has unit RMS and stays in its band", () => {
   const dice = createDice(5);
-  for (let b = 1; b < BANDS.length; b++) {
+  for (let b = 0; b < BANDS.length; b++) {
     const f = createNoise(b);
     noiseReset(f, dice);
     const x = [];
@@ -71,9 +72,22 @@ test("a sprint nods once a step and rolls once a stride, with little above", () 
   const p = rows.map((r) => r.pitch), r = rows.map((r) => r.roll), f = CADENCE.sprint;
   const all = energy(p, 0.5, 14);
   assert.ok(energy(p, f - 0.6, f + 0.6) > 0.5 * all);
-  assert.ok(energy(p, 10, 14) < 0.02 * all);
+  assert.ok(energy(p, 8, 14) < 0.02 * all);
   assert.ok(energy(r, f / 2 - 0.5, f / 2 + 0.5) > 0.5 * energy(r, 0.5, 14));
-  assert.ok(rms(rows, "pitch") > 0.008 && rms(rows, "pitch") < 0.02);
+  assert.ok(rms(rows, "pitch") > 0.006 && rms(rows, "pitch") < 0.015);
+});
+
+test("a sprint fills each band as measured", () => {
+  const runs = [3, 4, 5].map((seed) => drive(input(), 12, { seed }).slice(120));
+  for (const c of ["yaw", "pitch", "roll"]) {
+    BANDS.forEach(([lo, hi], b) => {
+      const got = Math.sqrt(runs.reduce((a, rows) => a + energy(rows.map((r) => r[c]), lo, hi), 0) / runs.length);
+      const want = TARGET[c][b] * TUNE.share;
+      // The faintest bands take in some spill from their neighbours.
+      const slack = want < 0.001 ? 2.5 : 1.4;
+      assert.ok(got < want * slack && got > want / slack, `${c} ${lo}-${hi} Hz: ${got} for ${want}`);
+    });
+  }
 });
 
 test("strides do not repeat exactly", () => {
@@ -88,37 +102,46 @@ test("weight follows speed whatever the phase is called", () => {
   const set = rms(drive(still(), 6).slice(60), "pitch");
   const jog = at("pocket", 3), fast = at("pocket", 8), run = at("run", 8);
   assert.ok(set < jog && jog < fast, `${set} ${jog} ${fast}`);
-  assert.ok(Math.abs(fast - run) < 0.1 * run);
+  assert.ok(Math.abs(fast - at("scramble", 8)) < 0.05 * fast);
+  // Only gently steadier while he can still throw.
+  assert.ok(fast > 0.7 * run && fast <= run);
 });
 
 test("the pocket is calm, calmer while holding, and near still after the throw", () => {
   const px = 360 / Math.tan((33 * Math.PI) / 180);
   const set = drive(still(), 10).slice(60);
-  assert.ok(rms(set, "pitch") * px > 0.3 && peak(set, "pitch") * px < 4);
-  assert.ok(peak(set, "yaw") * px < 4);
+  assert.ok(rms(set, "pitch") * px > 0.1 && rms(set, "pitch") * px < 0.8 && peak(set, "pitch") * px < 2);
+  assert.ok(peak(set, "yaw") * px < 0.5);
   const held = drive(still({ holding: true }), 10).slice(60);
-  assert.ok(rms(held, "pitch") < 0.6 * rms(set, "pitch"));
+  assert.ok(rms(held, "pitch") < 0.65 * rms(set, "pitch"));
   const after = drive(input({ phase: "scramble", canThrow: true }), 3, { each: (i, k) => {
     if (k === 60) { Object.assign(i, { phase: "watch", canThrow: false, speed: 0, ahead: 0 }); i.events = [{ kind: "throw", strength: 1, from: 0 }]; }
   } });
   assert.ok(peak(after.slice(60, 90), "pitch") > 0.006);
-  assert.ok(peak(after.slice(120), "pitch") * px < 1.5);
+  assert.ok(peak(after.slice(120), "pitch") * px < 0.5);
 });
 
 test("he leans into a cut and dips as he sets off", () => {
   const mean = (rows, c) => rows.reduce((a, r) => a + r[c], 0) / rows.length;
-  const right = drive(input({ pushRight: 10 }), 3).slice(60), left = drive(input({ pushRight: -10 }), 3).slice(60);
-  assert.ok(mean(right, "roll") < -0.01 && mean(left, "roll") > 0.01);
-  const go = drive(input({ push: 10 }), 3).slice(60), even = drive(input(), 3).slice(60);
-  assert.ok(mean(go, "up") < mean(even, "up") - 0.005);
-  assert.ok(mean(go, "pitch") < mean(even, "pitch") - 0.003);
+  // The same stride with and without the push, so only the push differs.
+  const even = drive(input(), 2);
+  const more = (o, c) => mean(drive(input(), 2, { each: (i, k) => { if (k === 60) Object.assign(i, o); } }).map((r, k) => ({ [c]: r[c] - even[k][c] })).slice(66, 90), c);
+  assert.ok(more({ pushRight: 10 }, "roll") < -0.012 && more({ pushRight: -10 }, "roll") > 0.012);
+  assert.ok(Math.abs(more({ pushRight: 2 }, "roll")) < 1e-6, "a gentle curve stays level");
+  assert.ok(more({ push: 10 }, "pitch") < -0.003 && more({ push: -10 }, "pitch") < -0.003);
 });
 
 test("envelopes start and end at rest and knocks push away from the hit", () => {
   for (const [name, e] of Object.entries(ENVELOPES)) {
     assert.equal(envelopeAt(e, 0), 0, name);
     assert.equal(envelopeAt(e, envelopeEnd(e)), 0, name);
-    assert.equal(e[e.length - 1][1], 0, name);
+    assert.ok(Math.abs(Math.max(...e) - 1) < 1e-6, name);
+    assert.ok(Math.min(...e) > -0.2, `${name} rings`);
+  }
+  for (const kind of ["hit", "tackle", "break"]) {
+    const e = ENVELOPES[IMPACTS[kind].env];
+    assert.ok(e.indexOf(Math.max(...e)) * TICK < 0.1, `${kind} is quick`);
+    assert.ok(Math.min(...e) > -0.12, `${kind} goes one way`);
   }
   assert.ok(envelopeEnd(ENVELOPES[IMPACTS.tackle.env]) < 0.45);
   for (const kind of ["break", "hit", "tackle", "evade"]) {
@@ -127,8 +150,12 @@ test("envelopes start and end at rest and knocks push away from the hit", () => 
     const top = (rows) => rows.findIndex((r) => Math.abs(r.roll) === peak(rows, "roll"));
     const k = top(L);
     assert.ok(L[k].roll < -0.01 && R[top(R)].roll > 0.01, kind);
-    assert.ok(L[k].right > 0, kind);
   }
+  const hit = (from) => drive(still({ phase: "watch", canThrow: false }), 0.3, { each: (i, k) => { if (k === 1) i.events = [{ kind: "hit", strength: 0.9, from }]; } });
+  assert.ok(Math.max(...hit(0.3).map((r) => r.pitch)) > 0.02, "up when struck from in front");
+  assert.ok(Math.min(...hit(2.8).map((r) => r.pitch)) < -0.02, "down from behind");
+  const dodge = drive(still(), 0.7, { each: (i, k) => { if (k === 1) i.events = [{ kind: "evade", strength: 0.6, from: 1.5 }]; } });
+  assert.ok(peak(dodge, "roll") < 0.7 * ROOM.aim[5], "an evade from a standstill fits the aim limits");
 });
 
 test("frame rate does not change the motion", () => {

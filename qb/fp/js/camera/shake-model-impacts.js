@@ -1,67 +1,93 @@
-// Authored envelopes for the knocks, plants and follow-throughs of the body
-// motion model (see shake-model.js). Each envelope is a few turning points
-// [seconds, share of the peak], joined by eased curves that leave and reach
-// every point at rest. No DOM or WebGL here.
+// Envelopes for the knocks, plants and follow-throughs of the body motion
+// model (see shake-model.js). Each is the response of a damped spring to
+// one short push, worked out once into a table. Frequencies and damping
+// come from fits to the reference clip. No DOM or WebGL here.
+import { DEG, smooth } from "./track.js";
+import { TICK } from "./shake-model-spectrum.js";
 
-// Timings fitted to the reference clip.
-export const ENVELOPES = Object.freeze({
-  // A collision: out in about 70 ms, back by 200 ms, one small rebound.
-  knock: [[0, 0], [0.07, 1], [0.24, -0.28], [0.38, 0.08], [0.5, 0]],
-  // The last knock before the replay cuts in.
-  down: [[0, 0], [0.065, 1], [0.22, -0.2], [0.38, 0]],
-  // A juke: one way in 0.2 s, the other way 0.25 s later, settled by 0.7 s.
-  juke: [[0, 0], [0.17, 1], [0.43, -0.55], [0.72, 0]],
+// hz, damping   of the spring
+// push          seconds the push lasts
+// back          how much slower the spring is on the way back
+// end           seconds until it is wholly at rest
+export const SPRINGS = Object.freeze({
+  // A collision: out in about 70 ms, one direction, a trace of rebound.
+  knock: { hz: 3.2, damping: 0.65, push: 0.03, back: 0.7, end: 0.4 },
+  // The last knock before the replay cuts in 0.45 s later.
+  down: { hz: 3.4, damping: 0.7, push: 0.03, back: 0.7, end: 0.4 },
+  // Pulling free of a tackle: a little looser.
+  brush: { hz: 2.8, damping: 0.6, push: 0.04, back: 0.85, end: 0.45 },
+  // A juke: slower, with one soft swing the other way.
+  juke: { hz: 2, damping: 0.5, push: 0.1, back: 1, end: 0.7 },
   // The dip as he sets off.
-  dip: [[0, 0], [0.22, 1], [0.6, 0]],
-  // Planting the back foot: give, come up a little past level, settle.
-  settle: [[0, 0], [0.16, 1], [0.44, -0.3], [0.68, 0.08], [0.9, 0]],
-  // One short step.
-  step: [[0, 0], [0.12, 1], [0.34, -0.25], [0.52, 0]],
+  dip: { hz: 1.8, damping: 0.8, push: 0.12, back: 1, end: 0.6 },
+  // Planting the back foot, or one short step: gone in 0.3 s.
+  settle: { hz: 2.8, damping: 1, push: 0.07, back: 1, end: 0.4 },
   // The throwing motion carrying through.
-  follow: [[0, 0], [0.14, 1], [0.42, -0.15], [0.65, 0]],
+  follow: { hz: 2.2, damping: 0.9, push: 0.1, back: 1, end: 0.5 },
+  // Going down on purpose.
+  land: { hz: 2, damping: 0.7, push: 0.08, back: 1, end: 0.55 },
 });
 
-export function envelopeAt(e, t) {
-  if (t <= 0) return 0;
-  for (let k = 1; k < e.length; k++) {
-    if (t < e[k][0]) {
-      const a = e[k - 1], b = e[k];
-      const u = (t - a[0]) / (b[0] - a[0]);
-      return a[1] + (b[1] - a[1]) * u * u * u * (u * (u * 6 - 15) + 10);
+function bake({ hz, damping, push, back, end }) {
+  const n = Math.round(end / TICK), sub = 4, h = TICK / sub;
+  const e = new Float64Array(n + 1);
+  let x = 0, v = 0, top = 0, turned = false;
+  for (let k = 1; k <= n; k++) {
+    for (let j = 0; j < sub; j++) {
+      const t = ((k - 1) * sub + j) * h;
+      const w = 2 * Math.PI * hz * (turned ? back : 1);
+      const f = t < push ? Math.sin((Math.PI * t) / push) ** 2 : 0;
+      v += (f - w * w * x - 2 * damping * w * v) * h;
+      x += v * h;
+      if (t >= push && v < 0) turned = true;
     }
+    e[k] = x;
+    if (x > top) top = x;
   }
-  return 0;
+  for (let k = 0; k <= n; k++) e[k] = (e[k] / top) * (1 - smooth((k / n - 0.7) / 0.3));
+  e[n] = 0;
+  return e;
 }
-export const envelopeEnd = (e) => e[e.length - 1][0];
 
-// Peak offsets per event. `side` scales with which way the knock pushes
-// (+1 pushed to his left), `fore` with whether it came from in front.
-// Order: right, ahead, up, yaw, pitch, roll.
-//   flat  the same whichever way it comes
-//   side  times the sideways push (+ to his left)
-//   fore  times the push from in front (+1) or behind (-1)
+export const ENVELOPES = Object.freeze(Object.fromEntries(Object.entries(SPRINGS).map(([k, s]) => [k, bake(s)])));
+export const envelopeEnd = (e) => (e.length - 1) * TICK;
+export const envelopeAt = (e, t) => {
+  const k = Math.round(t / TICK);
+  return k > 0 && k < e.length ? e[k] : 0;
+};
+
+// Peak offsets: rotations in degrees, `up` in yards.
+//   pitch, up   the same whichever way it comes
+//   fore        pitch added when struck from in front, taken off from behind
+//   yaw, roll   away from the other man, for one square on his side
+//   floor       the least share of yaw and roll, for a knock head on
+const impact = (env, { pitch = 0, fore = 0, yaw = 0, roll = 0, up = 0, floor = 0.4 }) =>
+  ({ env, pitch: pitch * DEG, fore: fore * DEG, yaw: yaw * DEG, roll: roll * DEG, up, floor });
+
 export const IMPACTS = Object.freeze({
-  snap: { env: "dip", flat: [0, 0, -0.01, 0, -0.008, 0] },
-  plant: { env: "settle", flat: [0, -0.005, -0.014, 0, -0.008, 0], side: [0, 0, 0, 0.0015, 0, 0.004] },
-  hitch: { env: "step", flat: [0, 0.006, -0.01, 0, -0.006, 0], side: [0, 0, 0, 0, 0, 0.004] },
-  climb: { env: "step", flat: [0, 0.006, -0.01, 0, -0.006, 0], side: [0, 0, 0, 0, 0, 0.004] },
-  go: { env: "dip", flat: [0, 0.005, -0.012, 0, -0.008, 0] },
-  cross: { env: "dip", flat: [0, 0.005, -0.008, 0, -0.006, 0] },
-  throw: { env: "follow", flat: [0, 0.012, -0.012, 0.005, -0.011, 0.009] },
-  evade: { env: "juke", flat: [0, 0, -0.016, 0, -0.01, 0], side: [-0.016, 0, 0, 0.012, 0, 0.036] },
-  break: { env: "knock", flat: [0, 0, -0.02, 0, -0.018, 0], side: [-0.02, 0, 0, 0.024, 0, 0.048], fore: [0, -0.016, 0, 0, 0.016, 0] },
-  hit: { env: "knock", flat: [0, 0, -0.018, 0, -0.008, 0], side: [-0.018, 0, 0, 0.018, 0, 0.036], fore: [0, -0.014, 0, 0, 0.018, 0] },
-  tackle: { env: "down", flat: [0, 0, -0.025, 0, -0.022, 0], side: [-0.018, 0, 0, 0.02, 0, 0.038], fore: [0, -0.016, 0, 0, 0.01, 0] },
-  slide: { env: "settle", flat: [0, 0, -0.025, 0, 0.016, 0] },
-  out: { env: "settle", flat: [0, 0, -0.012, 0, -0.008, 0] },
-  score: { env: "settle", flat: [0, 0, 0.01, 0, 0.01, 0] },
+  snap: impact("dip", { pitch: -0.5 }),
+  plant: impact("settle", { pitch: -0.5, roll: 0.15, floor: 1 }),
+  hitch: impact("settle", { pitch: -0.3, roll: 0.15, floor: 1 }),
+  climb: impact("settle", { pitch: -0.3, roll: 0.15, floor: 1 }),
+  go: impact("dip", { pitch: -0.7, up: -0.006 }),
+  cross: impact("dip", { pitch: -0.4 }),
+  throw: impact("follow", { pitch: -0.8, roll: 0.3, floor: 1 }),
+  // Sized for a full run behind the line; less at a standstill.
+  evade: impact("juke", { pitch: -0.7, yaw: 0.3, roll: 2.2, up: -0.008, floor: 0.7 }),
+  break: impact("brush", { pitch: -1.5, yaw: 0.8, roll: 2.8, up: -0.01, floor: 0.6 }),
+  hit: impact("knock", { fore: 1.7, yaw: 0.9, roll: 2.3, up: -0.008 }),
+  // Sized for a tackle on a run; less out of the pocket.
+  tackle: impact("down", { fore: 2.5, yaw: 1.2, roll: 3.4, up: -0.012 }),
+  slide: impact("land", { pitch: -1.5, up: -0.012 }),
+  out: impact("follow", { pitch: -0.5 }),
+  score: impact("follow", { pitch: 0.6 }),
 });
 
 const VOICES = 8;
 
 export function createImpacts() {
   const voices = [];
-  for (let k = 0; k < VOICES; k++) voices.push({ env: null, t: 0, end: 0, amp: new Float64Array(6) });
+  for (let k = 0; k < VOICES; k++) voices.push({ env: null, k: 0, amp: new Float64Array(6) });
   return { voices, sum: new Float64Array(6) };
 }
 
@@ -70,31 +96,36 @@ export function clearImpacts(p) {
   p.sum.fill(0);
 }
 
-// `side` +1 when pushed to his left, `fore` +1 when struck from in front.
+// `side` -1..1, +1 when pushed to his left; `fore` +1 when struck from in
+// front, -1 from behind.
 export function strike(p, kind, gain, side, fore) {
   const I = IMPACTS[kind];
   if (!I || !(gain > 0)) return;
   let v = p.voices[0];
   for (const w of p.voices) {
     if (!w.env) { v = w; break; }
-    if (w.t / w.end > v.t / v.end) v = w;
+    if (w.k / w.env.length > v.k / v.env.length) v = w;
   }
   v.env = ENVELOPES[I.env];
-  v.end = envelopeEnd(v.env);
-  v.t = 0;
-  for (let c = 0; c < 6; c++) v.amp[c] = gain * (I.flat[c] + (I.side ? I.side[c] * side : 0) + (I.fore ? I.fore[c] * fore : 0));
+  v.k = 0;
+  const s = (side < 0 ? -1 : 1) * (I.floor + (1 - I.floor) * Math.min(1, Math.abs(side)));
+  const a = v.amp;
+  a[2] = gain * I.up;
+  a[3] = gain * I.yaw * s;
+  a[4] = gain * (I.pitch + (fore < -0.3 ? -1 : 1) * I.fore * (0.5 + 0.5 * Math.abs(fore)));
+  a[5] = gain * I.roll * s;
 }
 
-export function stepImpacts(p, dt) {
+// One internal step on.
+export function stepImpacts(p) {
   const sum = p.sum;
   sum.fill(0);
-  for (let k = 0; k < VOICES; k++) {
-    const v = p.voices[k];
+  for (let n = 0; n < VOICES; n++) {
+    const v = p.voices[n];
     if (!v.env) continue;
-    v.t += dt;
-    if (v.t >= v.end) { v.env = null; continue; }
-    const e = envelopeAt(v.env, v.t);
-    for (let c = 0; c < 6; c++) sum[c] += e * v.amp[c];
+    if (++v.k >= v.env.length - 1) { v.env = null; continue; }
+    const e = v.env[v.k];
+    for (let c = 2; c < 6; c++) sum[c] += e * v.amp[c];
   }
   return sum;
 }
