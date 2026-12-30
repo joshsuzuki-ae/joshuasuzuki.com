@@ -3536,9 +3536,15 @@ function steerQb(state, cmd) {
     return true;
   }
   if (freeOn(state) && freeDrop(state)) {
-    // Free scrambling: the move takes hold on the tick it first moves him.
+    // Free scrambling: a press before his feet are his waits for them, and
+    // a step in a boot leaves the designed roll going (updateFreeQb).
     state.moveInput = { x, y, sprint: !!cmd.sprint, manual: true };
     if (Number.isFinite(cmd.pace)) state.moveInput.pace = clamp(cmd.pace, 0, 1);
+    if (state.free || freeReady(state)) {
+      if (!state.steered) state.steered = { since: state.t, gaveBack: 0, retreated: 0, backing: false };
+      state.escapeDir = 0;
+      state.moveUntil = 0;
+    }
     return true;
   }
   if (!state.steered) state.steered = { since: state.t, gaveBack: 0, retreated: 0, backing: false };
@@ -4348,7 +4354,6 @@ function updateFreeQb(state, dt) {
   if (!state.free) {
     if (!manual) return false;
     startFree(state);
-    state.steered = { since: t, gaveBack: 0, retreated: 0, backing: false };
   }
   const f = state.free;
   if (manual) {
