@@ -12,7 +12,8 @@
 //                      times    snaps it may be shown on before it retires
 //                      over     may replace the guide's own card for this moment
 //                      urgent   may show while a clock presses
-//                      (Without `free`, one tip a snap and a quiet snap between.)
+//                      (Without `free`, one tip a snap and a quiet snap between.
+//                      Either way, one tip on a snap's result.)
 //                      busy     may show with a drawer or menu open
 //                      free     doesn't count against the one tip a snap
 //                      half     only the first part: counts as half seen,
@@ -100,6 +101,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
   let spent = false;
   let rest = 0;
   let lastAt = -9;
+  let after = 0; // the snap whose result has had its tip
   const here = new Set();
   const again = new Set(); // tips that may come back in play on this snap
   const full = (pack, id) => `${pack}:${id}`;
@@ -137,6 +139,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
   const count = () => {
     if (!cur || cur.counted) return;
     cur.counted = true;
+    if (cur.part === "post") after = snap;
     const k = full(cur.pack.name, cur.tip.id);
     if ((mem.seen[k] || 0) < DONE) mem.seen[k] = (mem.seen[k] || 0) + (cur.tip.half ? 0.5 : 1);
     if (!cur.tip.free) {
@@ -229,6 +232,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
         if (here.has(k) && !(partOf(o) === "live" && again.has(k))) continue;
         if (core && !tip.over) continue;
         if (!only) {
+          if (o.phase === "post" && after === snap) continue;
           if ((mem.seen[k] || 0) >= (tip.times || 1)) continue;
           if (!tip.free && (spent || mem.snaps - lastAt <= TIP_TUNING.gap)) continue;
           if (o.phase === "line" && o.clock < TIP_TUNING.clock && !tip.urgent) continue;
@@ -253,6 +257,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
       if (half) count();
       else mem.seen[k] = DONE;
       spent = true;
+      if (cur.part === "post") after = snap;
       save();
       end();
       if (!half) again.delete(k);
@@ -268,6 +273,7 @@ export function createTips({ ctx = {}, storage = null, allowed = true, fresh = f
       cur = null;
       spent = false;
       lastAt = -9;
+      after = 0;
       here.clear();
       again.clear();
       save();
