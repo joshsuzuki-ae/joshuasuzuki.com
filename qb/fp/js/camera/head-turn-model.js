@@ -4,7 +4,7 @@
 // shows his back to the defense and keeps turning the same way, so he
 // comes out facing the boot side. On every other fake he opens toward the
 // back and unwinds.
-import { DEG, clamp, lerp, smooth, settleFrom } from "./track.js";
+import { DEG, clamp, lerp, smooth } from "./track.js";
 
 const TAU = Math.PI * 2;
 
@@ -19,21 +19,21 @@ const TAU = Math.PI * 2;
 export const TURNS = Object.freeze({
   center: Object.freeze({
     // `far` is used only when a boot has no side to boot to.
-    boot: Object.freeze({ round: true, far: 120, calm: 45, from: 0.02, out: 0.62, hold: 0.05, due: 0.6, top: 360, dip: 6 }),
+    boot: Object.freeze({ round: true, far: 120, calm: 45, from: 0.02, out: 0.62, hold: 0.05, due: 0.66, top: 360, dip: 6 }),
     // On a dropback shot the safety's deciding move can start 1 s before
     // he is set, so he is back well ahead of the first throw.
-    deep: Object.freeze({ far: 130, calm: 42, from: 0.02, out: 0.76, hold: 0.05, due: 0.9, top: 285, dip: 6 }),
-    long: Object.freeze({ far: 145, calm: 45, from: 0.03, out: 0.84, hold: -0.03, due: 0.8, top: 300, dip: 7 }),
+    deep: Object.freeze({ far: 140, calm: 42, from: 0.02, out: 0.8, hold: 0.05, due: 0.85, top: 290, dip: 6 }),
+    long: Object.freeze({ far: 145, calm: 45, from: 0.03, out: 0.84, hold: -0.08, due: 0.86, top: 300, dip: 7 }),
     quick: Object.freeze({ far: 60, calm: 30, from: 0.01, out: 0.4, hold: -0.04, due: 0.7, top: 280, dip: 4 }),
   }),
   // In the gun the back is beside him and goes straight upfield, about 20
   // degrees off downfield by 0.5 s: a glance that meets him and follows
   // him back to the middle.
   gun: Object.freeze({
-    boot: Object.freeze({ stay: 0.8, far: 42, calm: 18, from: 0.06, out: 0.4, hold: -0.25, due: 1.1, top: 200, dip: 4 }),
-    deep: Object.freeze({ stay: 0.8, far: 42, calm: 18, from: 0.06, out: 0.4, hold: -0.25, due: 1.4, top: 200, dip: 4 }),
-    long: Object.freeze({ stay: 1.05, far: 45, calm: 20, from: 0.06, out: 0.44, hold: -0.35, due: 1.2, top: 200, dip: 4 }),
-    quick: Object.freeze({ stay: 0.5, far: 30, calm: 14, from: 0.05, out: 0.34, hold: -0.05, due: 0.62, top: 180, dip: 3 }),
+    boot: Object.freeze({ stay: 0.8, far: 34, calm: 16, from: 0.02, out: 0.36, hold: -0.37, due: 1.2, top: 200, dip: 4 }),
+    deep: Object.freeze({ stay: 0.8, far: 34, calm: 16, from: 0.02, out: 0.36, hold: -0.37, due: 1.6, top: 200, dip: 4 }),
+    long: Object.freeze({ stay: 1.05, far: 42, calm: 20, from: 0.04, out: 0.42, hold: -0.5, due: 1.2, top: 200, dip: 4 }),
+    quick: Object.freeze({ stay: 0.5, far: 34, calm: 16, from: 0.02, out: 0.36, hold: -0.12, due: 0.62, top: 190, dip: 3 }),
   }),
 });
 
@@ -58,19 +58,10 @@ export const FEEL = Object.freeze({
   empty: 0.6, // share of `far` with no back in the backfield
   mesh: 0.75, // speed through the mesh of a full turn, as a share of its cruise
   meet: 168, // degrees into a full turn where he slows for the mesh
-  commit: 135, // degrees into a full turn after which an early throw carries on round
+  commit: 150, // degrees into a full turn after which an early throw carries on round
   wide: 0.08, // share added to the lens through a full turn
   late: 0.06, // seconds a full turn may run past `due` to stay under `top`
   phoneRound: true,
-});
-
-// Coming home early: the fastest (degrees a second) and the most seconds.
-export const HURRIES = Object.freeze({
-  throw: Object.freeze({ top: 600, most: 0.62, pace: 1 }),
-  move: Object.freeze({ top: 500, most: 0.72, pace: 1.15 }),
-  choose: Object.freeze({ top: 520, most: 0.7, pace: 1.1 }),
-  down: Object.freeze({ top: 450, most: 0.8, pace: 1.3 }),
-  off: Object.freeze({ top: 480, most: 0.75, pace: 1.2 }),
 });
 
 // ------------------------------------------------------------ legs
@@ -221,32 +212,6 @@ export function planTurn(play) {
   return Object.assign(p, { way, l0, up, dip: K.dip * DEG * size, wide, look: lerp(FEEL.calmLook, FEEL.look, full) });
 }
 
-// ------------------------------------------------------------ hurry
-
-// Seconds for the host's minimum-jerk return from `left` at `speed`.
-export function hurryTime(why, left, speed) {
-  const H = HURRIES[why] || HURRIES.move;
-  const d = Math.abs(left);
-  const v = clamp(speed, -12, 12) * (left < 0 ? 1 : -1); // + toward home
-  const top = Math.max(H.top * DEG, Math.abs(v) * 1.1);
-  // A short way home is taken gently too.
-  let T = (0.14 + 0.22 * Math.sqrt(d)) * H.pace;
-  const peakAt = (T) => {
-    const m = settleFrom(-d, v, 0, T);
-    let peak = 0;
-    for (let k = 1; k < 24; k++) {
-      const t = (T * k) / 24;
-      peak = Math.max(peak, Math.abs(m.v + t * t * (3 * m.c3 + t * (4 * m.c4 + t * 5 * m.c5))));
-    }
-    return peak;
-  };
-  // Already on the way, a return slower than this runs past home.
-  const most = v > 0.1 ? Math.min(H.most, Math.max(0.1, (2.3 * d) / v)) : H.most;
-  T = Math.min(T, most);
-  while (T < most && peakAt(T) > top) T = Math.min(most, T + 0.02);
-  return T;
-}
-
 // ------------------------------------------------------------ model
 
 export function createModel() {
@@ -262,7 +227,7 @@ export function createModel() {
     step(i, out) {
       const { A, B, way } = P;
       const t = i.t;
-      if (t >= P.end) { out.done = true; return; }
+      if (t >= P.end) { out.yaw = out.home = way * P.home; out.done = true; return; }
       const ua = clamp((t - A.t0) / A.T, 0, 1), ub = clamp((t - B.t0) / B.T, 0, 1);
       const ga = A.far > 0 ? legAt(A, ua) / A.far : smooth(ua);
       const gb = B.far > 0 ? legAt(B, ub) / B.far : smooth(ub);
@@ -296,6 +261,5 @@ export function createModel() {
       // snap; hold some of that width back while he is turned.
       if (P.wide) out.fov = P.wide * smooth((t - 0.25) / 0.6) * (1 - smooth(ub));
     },
-    hurry: hurryTime,
   };
 }
