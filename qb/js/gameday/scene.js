@@ -12,6 +12,7 @@ import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createHelmetHold } from "./helmet-hold.js";
+import { unturned } from "./helmet-turn.js";
 import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -1286,7 +1287,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // Scrambling freely, the body under his helmet faces where he looks.
     if (play.free && frame.eyes !== undefined && frame.eyes !== null && camera && play.qb && Math.hypot(camera.position.x - play.qb.x, camera.position.y - play.qb.y) < 4) {
       camera.getWorldDirection(camFwd);
-      if (Math.hypot(camFwd.x, camFwd.y) > 1e-3) ctx.eyesYaw = Math.atan2(camFwd.y, camFwd.x);
+      if (Math.hypot(camFwd.x, camFwd.y) > 1e-3) ctx.eyesYaw = unturned(Math.atan2(camFwd.y, camFwd.x), frame.helmet && frame.helmet.headTurn);
     }
     const ph = play.phase;
     const flowing = !tape && !ctx.replay && !ctx.huddle && (ph === "live" || ph === "air" || ph === "yac");

@@ -908,7 +908,7 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(kept.line.kind, "over");
   assert.match(kept.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Your max protect kept Y in to block, so the dig was not there to hold him with: throw away from him\.$/);
   assert.ok(!/pass pro|Put your eyes on/i.test(kept.line.card), "no eyes sent to a man who is blocking");
-  assert.match(play(() => "f1").line.card, /Put your eyes on the dig through the fake, for a beat, then come back to the post\.$/, "without the call, the dig is where his eyes go first");
+  assert.match(play(() => "f1").line.card, /Put your eyes on the dig right after the fake, for a beat, then come back to the post\.$/, "without the call, the dig is where his eyes go first");
   // (In the page his max protect is a play call, so the snap is graded by a key made under it: the line reads that key, says the same where it has an answer, and nothing where it has none.)
   assert.deepEqual(kept.s.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true]]);
   const underMax = (analysis) => eyes.eyesLine(kept.w, { ...kept.s, keyUnderCalls: true, keyCalls: kept.s.callsMade, analysis }, true);
@@ -925,7 +925,7 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(stare.w.jumped, null, "eyes on the post from the snap: he never commits");
   assert.ok(stare.w.sep <= eyes.EYES.over, `and he is over it when the ball gets there (${stare.w.sep.toFixed(1)} yd)`);
   assert.equal(stare.line.kind, "over");
-  assert.match(stare.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Put your eyes on the dig through the fake, for a beat, then come back to the post\.$/);
+  assert.match(stare.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Put your eyes on the dig right after the fake, for a beat, then come back to the post\.$/);
   assert.equal(stare.line.tape, "You had stared it down: the safety was still over the post.");
 
   // Eyes on nobody (the mouse left alone, a spot straight downfield): he holds the middle, and the line says his eyes gave him nothing.

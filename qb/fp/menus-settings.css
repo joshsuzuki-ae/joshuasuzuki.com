@@ -281,6 +281,10 @@
   .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) { flex-direction: row; align-items: center; }
   .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) .qm-seg { flex: none; }
   .qm .qm-settings .qm-set-list[data-full] .qm-set[data-type="choice"]:not([data-tiles], [data-wide]) .qm-seg-opt { flex: none; white-space: nowrap; }
+  /* Seven sit closer. */
+  .qm .qm-settings .qm-set-list[data-seven] { --st-gap: calc(var(--u) * 10); }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set { min-height: calc(var(--u) * 74); padding-block: calc(var(--u) * 10); gap: calc(var(--u) * 10); }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set[data-tiles="art"] .qm-seg-opt { grid-template-columns: calc(var(--u) * 108) minmax(0, 1fr); padding: calc(var(--u) * 8); }
 }
 @media (hover: hover) and (min-width: 1181px) and (min-height: 521px) {
   .qm .qm-settings .qm-set[data-tiles] .qm-seg-opt:not([aria-checked="true"]):hover { background: var(--ds-fill-2); }
@@ -303,6 +307,10 @@
   .qm .qm-settings .qm-set-about p.st-about { font-size: 13px; }
   .qm .qm-settings .st-opts li { padding: 5px 10px; }
   .qm .qm-settings .st-facts { padding-top: 8px; }
+  .qm .qm-settings .qm-set-list[data-seven] { --st-gap: 7px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set { min-height: 58px; padding-block: 8px; gap: 8px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-seg-opt { min-height: 36px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set[data-tiles="art"] .qm-seg-opt { grid-template-columns: 84px minmax(0, 1fr); padding: 6px; }
 }
 @media (min-width: 1181px) and (min-height: 521px) and (max-height: 700px) {
   .qm .qm-settings .st-top { min-height: 0; }
@@ -317,6 +325,10 @@
   .qm .qm-settings .qm-set-list:is([data-size="few"], [data-size="short"]) .qm-seg-opt { min-height: 34px; }
   .qm .qm-settings .qm-set[data-tiles="art"] .qm-seg-opt, .qm .qm-settings .qm-set-list[data-size="few"] .qm-set[data-tiles="art"] .qm-seg-opt { grid-template-columns: 80px minmax(0, 1fr); min-height: 0; padding: 6px; }
   .qm .qm-settings .qm-set[data-tiles=""] .qm-seg-opt, .qm .qm-settings .qm-set-list[data-size="few"] .qm-set[data-tiles=""] .qm-seg-opt { min-height: 100px; padding-top: 46px; }
+  .qm .qm-settings .qm-set-list[data-seven] { --st-gap: 6px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set { min-height: 52px; padding-block: 6px; gap: 6px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-seg-opt { min-height: 34px; }
+  .qm .qm-settings .qm-set-list[data-seven] .qm-set[data-tiles="art"] .qm-seg-opt { grid-template-columns: 72px minmax(0, 1fr); padding: 5px; }
 }
 
 /* ------------------------------------------------------------ compact help: tablets and phones */

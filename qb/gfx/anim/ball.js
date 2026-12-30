@@ -13,6 +13,7 @@ import { restHeight } from "../football/loose.js";
 import { LENGTH, SET, FLAT, TINTS, bindGame, gapOf, hasArc, arcOf, styleFor, plainPose } from "../football/stage.js";
 import { createCenterSnap } from "../football/snap-center.js";
 import { createHands } from "../football/hands.js";
+import { turningSettle } from "../football/snap-turn.js";
 import { createCatch } from "../football/catch.js";
 import { createExchange } from "../football/exchange.js";
 import { createFumble } from "../football/fumble.js";
@@ -56,7 +57,7 @@ export function viewOf(camera, pxH = 720) {
 //   smear, vel, far, eyes, grip, dirt, trail } or null when hidden.
 // f: the frame. d: what core.update(f) returned. view: viewOf().
 export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}) {
-  const settle = createSettle();
+  const settle = turningSettle(createSettle());
   const center = createCenterSnap(), hands = createHands(), catching = createCatch(), swap = createExchange(), fumble = createFumble(), loose = createLoose();
   const replayed = createReplayed(fumble);
   let now = 0, last = null, play = null, clockWas = 0, preWas = false, tapeWas = false, stepWas = 1 / 60;
@@ -250,6 +251,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
     dirt = c.dirt;
 
     // ------------------------------------------------------------ settle
+    settle.see(c, stage);
     if (!fresh && stage !== last.stage) {
       settle.cancel();
       if (entry) {

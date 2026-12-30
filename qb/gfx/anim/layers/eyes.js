@@ -12,6 +12,7 @@ import { B, P, Q, fkOf, blend, toLocal, copy } from "../skeleton.js";
 import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
+import { createTurnedEyes } from "./eyes/turned.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
 import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
@@ -118,7 +119,7 @@ export default function create() {
   // are told.
   const own = { on: [1, 1], fit: [null, null], grow: GROW, show: 0, wait: 0, locked: true };
   const passing = { on: [1, 1], fit: null, grow: 1, show: 0, locked: false };
-  const G = createSteps();
+  const G = createSteps(), H = createTurnedEyes();
   let clock = 0;
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
   let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
@@ -308,8 +309,10 @@ export default function create() {
       : push ? 1 - smooth(pushLength(mode), pushLength(mode) + 0.4, since)
       : Math.max(S.cock, S.gather, mode === "hold" ? 1 - smooth(0, 0.4, s.t - snapDuration(s)) : 0);
     firm = cut ? want : lerp(firm, want, damp(0.05, dt));
+    H.before(V, dt, cut);
     followView(V, dt, cut, firm);
     sense(m, F, dt, cut);
+    H.after(V, S, F, dt, cut, firm, !gone);
     frameFor(K, V, f, size0);
 
     let on = false;
@@ -353,6 +356,7 @@ export default function create() {
         cock0 = cut || s.tape ? (s.tape ? 1 : 0) : S.cock;
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) S.lob = lobOf(ti.type);
+        if (cut) H.clear(S);
         if (s.tape || cut) { S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
         swung = true;
       }
@@ -383,13 +387,13 @@ export default function create() {
   function aimOf(b, T) {
     const own = norm(T.let.nose);
     if (!b.from || !b.target || !(b.T > 0)) return own;
-    const dx = b.target.x - b.from.x, dy = b.target.y - b.from.y, c = Math.cos(V.face), n = Math.sin(V.face);
+    const dx = b.target.x - b.from.x, dy = b.target.y - b.from.y, face = H.face(V), c = Math.cos(face), n = Math.sin(face);
     const v = norm([-dx * n + dy * c, (b.vz0 || 0) * b.T, dx * c + dy * n], own);
     return norm(mix(own, v, 0.6), own);
   }
 
   return {
-    frame(F, dt, cut) { trackView(V, F, cut, dt); tread(F, dt, cut); },
+    frame(F, dt, cut) { trackView(V, F, cut, dt); H.frame(V, F, S, dt); tread(F, dt, cut); H.counted(V); },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
       // A camera standing off behind him sees the body as others do.

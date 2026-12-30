@@ -73,7 +73,7 @@ function fillWord(face, kind, cls, all, label, word) {
 }
 
 export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
-  const B = createBoard();
+  let B = createBoard();
   const lines = el("div", "fp-tag-lines");
   root.prepend(lines);
   const chips = new Map(); // id -> drawn chip
@@ -296,6 +296,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   }
 
   function clear() {
+    if (f.turn) f.turn.end();
     if (!live) return;
     live = false;
     for (const d of chips.values()) hide(d);
@@ -306,7 +307,8 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   }
 
   return {
-    board: B,
+    get board() { return B; },
+    set board(b) { B = b; },
     clear,
     // The stage's size, from the cached layout.
     size(stage) {
@@ -339,7 +341,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
         addThrown(B);
         addLineMarks(B);
       }
-      const items = (drawn = endFrame(B));
+      const items = (drawn = f.turn ? f.turn.draw(B, endFrame(B), each) : endFrame(B));
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
         if (it.kind === "chip") {
@@ -352,12 +354,14 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
               d.cueCls = it.cls.replace("fp-target", "fp-cue");
             }
             drawChip(d, it, d.cueCls);
+            if (f.turn) f.turn.drew(it, d);
             revealTip(d, false);
             continue;
           }
           drawChip(d, it, it.cls);
           point(d, it, it.on || it.hold ? "fp-tag-line on" : it.far ? "fp-tag-line far" : "fp-tag-line");
-          if (!it.tucked) each(it, d.e);
+          if (f.turn) f.turn.drew(it, d);
+          else if (!it.tucked) each(it, d.e);
         } else {
           const d = wordFor(it.id);
           setWord(d, it.kind, it.cls, it.text, it.label, it.word);
@@ -369,7 +373,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       for (const d of chips.values()) if (d.seen !== B.frame) hide(d);
       for (const d of cues.values()) if (d.seen !== B.frame) hide(d);
       for (const d of words.values()) if (d.seen !== B.frame) hide(d);
-      const p = B.prompt;
+      const p = f.turn ? f.turn.prompt : B.prompt;
       if (p) {
         const d = promptTag();
         if (holdRec !== f.hold) {

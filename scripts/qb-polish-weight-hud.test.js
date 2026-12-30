@@ -16,6 +16,7 @@ import { LEAN, leanTenth, thins } from "../qb/fp/js/hud/transport-lean.js";
 import { markLean } from "../qb/fp/js/hud/lean-mark.js";
 import { createWeight } from "../qb/js/gameday/weight.js";
 import { carry, liftOf } from "../qb/fp/js/hud/tags-carrier.js";
+import { rankIn } from "../qb/fp/js/camera/head-turn-input.js";
 import { chipClass } from "../qb/fp/js/hud/tags-model.js";
 import { createStillLoops } from "../qb/fp/js/hud/still-loops.js";
 import { showPlayClock, splitClock } from "../qb/fp/js/scoreboard/hud.js";
@@ -354,6 +355,17 @@ test("on a touch screen the range input keeps up with a running bar", () => {
       }
     }
   } finally { delete globalThis.matchMedia; }
+});
+
+test("tags in carriers keep their order for presses through a head turn", () => {
+  const root = { children: [] };
+  const [a, b] = [0, 1].map(() => { const box = { parentNode: root }; root.children.push(box); return { parentNode: box }; });
+  assert.equal(rankIn(root, a), 0);
+  assert.equal(rankIn(root, b), 1);
+  const bare = { parentNode: root };
+  root.children.push(bare);
+  assert.equal(rankIn(root, bare), 2);
+  assert.equal(rankIn(root, undefined), 1e4);
 });
 
 test("under the lighter weight the radio's words light up without a fade", () => {
