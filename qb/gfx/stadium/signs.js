@@ -27,6 +27,32 @@ export function signUV(name, i = 0, s0 = 0, s1 = 1) {
   const [x, y, w, h] = box(name, i), e = 2.5, iw = w - 2 * e;
   return [(x + e + iw * s0) / W, 1 - (y + h - e) / H, (x + e + iw * s1) / W, 1 - (y + e) / H];
 }
+// Fills a ribbon `k` panels long without squeezing its words: whole
+// panels, then thirds of a three-word panel, then chevrons alone. Returns
+// [{ share, uv }] in reading order, shares adding up to 1.
+export function ribbonRun(k, next) {
+  const out = [], add = (w, uv) => out.push({ share: w, uv });
+  const words = (n, i) => add(n / 3, signUV("ribbon", i % 2 ? 3 : 0, 0.012, n / 3 - 0.012));
+  const marks = (w) => {
+    const n = Math.ceil(w / 0.24);
+    for (let j = 0; j < n; j++) add(w / n, signUV("ribbon", 7, 0, (w / n) * 0.9));
+  };
+  const whole = Math.round(k);
+  if (whole >= 1 && k / whole > 0.82 && k / whole < 1.25) for (let j = 0; j < whole; j++) add(1, signUV("ribbon", next()));
+  else {
+    const n = Math.floor(k), rest = k - n, thirds = Math.min(2, Math.round(rest * 3));
+    for (let j = 0; j < n; j++) add(1, signUV("ribbon", next()));
+    if (thirds && rest / (thirds / 3) > 0.82 && rest / (thirds / 3) < 1.25) words(thirds, next());
+    else {
+      const fit = Math.min(2, Math.floor(rest * 3));
+      if (fit) words(fit, next());
+      if (rest - fit / 3 > 1e-3) marks(rest - fit / 3);
+    }
+  }
+  const sum = out.reduce((s, o) => s + o.share, 0);
+  for (const o of out) o.share /= sum;
+  return out;
+}
 export const SIGN = { home: 0, visitors: 1, exit: 2, field: 3, club: 4, suites: 5, press: 6, gate: 7, tunnel: 8, concessions: 9, deck: 10, lounge: 11 };
 
 const ADS = [
@@ -93,7 +119,7 @@ function paint(cv, theme, look = {}) {
       const bg = tint(luminance(Q) < 0.05 ? hi : Q, INK, 0.18);
       fill(bg, 0, 0, w, h);
       const fg = onColor(bg);
-      for (let j = 0; j < 6; j++) { chev(30 + j * 36, h / 2, 20, fg); chev(w - 30 - j * 36, h / 2, 20, fg, -1); }
+      for (let j = 0; j < 6; j++) { chev(30 + j * 36, h / 2, 20, fg); chev(w - 30 - j * 36, h / 2, 20, fg, -1); } // ribbonRun() reuses the left six
       text(cheers[1], w / 2, h / 2, 48, fg, { max: 480, track: 6 });
     }
   });

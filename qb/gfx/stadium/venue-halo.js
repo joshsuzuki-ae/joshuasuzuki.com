@@ -7,7 +7,7 @@ import { PERIMETER, LEGS, at, normalAt, runAt, EAST, NORTH, WEST, SOUTH } from "
 import { K, add, sub, cross, norm, dot, lerp, dist, mix, clamp, smooth, UP, DOWN, inward, outward, along } from "./kit.js";
 import { bankAt, M, dye, blend, grey } from "./parts.js";
 import { sideSpan, lowerBowl, scenery } from "./common.js";
-import { signUV } from "./signs.js";
+import { signUV, ribbonRun } from "./signs.js";
 
 export const sceneryKind = "palms";
 
@@ -248,13 +248,15 @@ function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95, plain } = {
   const fill = (a, b) => {
     const len = runAt(a, b, dm);
     if (len < 1) return;
-    const n = Math.max(1, Math.round(len / (h * 16))), cs = cuts(a, b, n);
-    for (let i = 0; i < n; i++) {
-      if (plain && plain(cs[i], cs[i + 1], dF, zf, h)) continue;
-      const k = next(S, "rib"), s = len / n / (h * 16);
-      const uv = s < 0.8 ? signUV("ribbon", k % 2 ? 3 : 0, 0, (s < 0.5 ? 1 : 2) / 3) : signUV("ribbon", pick ? pick(k) : k);
-      run(cs[i], cs[i + 1], S.signs, uv, S.ex(M.ribbon, gain, S.rnd()));
-    }
+    const parts = ribbonRun(len / (h * 16), () => { const k = next(S, "rib"); return pick ? pick(k) : k; });
+    const qa = qU(a), qb = qU(b);
+    let q = qb;
+    parts.forEach(({ share, uv }, i) => {
+      const e = i ? tU(q) : b; q -= share * (qb - qa);
+      const s = i + 1 < parts.length ? tU(q) : a;
+      if (plain && plain(s, e, dF, zf, h)) return;
+      run(s, e, S.signs, uv, S.ex(M.ribbon, gain, S.rnd()));
+    });
   };
   if (game !== undefined) {
     const hw = h * 8;

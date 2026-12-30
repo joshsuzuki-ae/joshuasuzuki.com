@@ -3,7 +3,7 @@
 import { CENTER_X, MID_Y, dice, mix3 } from "../render/shared.js";
 import { BOWL, PERIMETER, at, normalAt, grow, samples, bays, pieces, runAt, tOf, outside } from "./bowl.js";
 import { K, shell, cards, tools, inward, outward, along, back, add, sub, norm, lerp, dist, mix, clamp, UP, DOWN } from "./kit.js";
-import { signUV, aspect, SIGN } from "./signs.js";
+import { signUV, ribbonRun, aspect, SIGN } from "./signs.js";
 import { grey, scale } from "./dye.js";
 
 export { grey, scale, tame, blend, dye } from "./dye.js";
@@ -116,11 +116,12 @@ export function createSite(pal, seed = 1) {
     const h = z1 - z0, full = h * 16;
     const run = (a, b) => {
       if (b - a < 0.05) return;
-      for (const s of bays(a, b, d, full)) {
-        const i = pick ? pick(ribbonI++) : ribbonI++, k = s.w / full;
-        // Short lengths show one third or two of a three-word panel.
-        if (k < 0.8) { const n = k < 0.5 ? 1 : 2; arc(signs, s.a, s.b, d, z0, z1, signUV("ribbon", i % 2 ? 3 : 0, 0, n / 3), ex(M.ribbon, gain, rnd()), s.a * 2); }
-        else arc(signs, s.a, s.b, d, z0, z1, signUV("ribbon", i), ex(M.ribbon, gain, rnd()), s.a * 2);
+      // Ribbons read against the direction of t.
+      let e = b;
+      for (const { share, uv } of ribbonRun(runAt(a, b, d) / full, () => (pick ? pick(ribbonI++) : ribbonI++))) {
+        const s = Math.max(a, e - share * (b - a));
+        arc(signs, s, e, d, z0, z1, uv, ex(M.ribbon, gain, rnd()), s * 2);
+        e = s;
       }
     };
     for (const p of pieces(t0, t1)) {

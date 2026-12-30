@@ -248,6 +248,18 @@ test("lamps, flags and one floodlight bank over each corner", () => {
   }
 });
 
+test("ribbons of any length keep their proportions", () => {
+  let i = 0;
+  for (let k = 0.02; k < 6; k += 0.013) {
+    const run = signs.ribbonRun(k, () => i++);
+    assert.ok(Math.abs(run.reduce((s, r) => s + r.share, 0) - 1) < 1e-9);
+    for (const { share, uv } of run) {
+      const drawn = (uv[2] - uv[0]) * 2.01, stretch = (share * k) / drawn;
+      assert.ok(stretch > 0.8 && stretch < 1.4, `a ribbon ${k.toFixed(2)} long stretches ${stretch.toFixed(2)}`);
+    }
+  }
+});
+
 test("signs keep inside their sheet", () => {
   for (const name of ["ribbon", "pad", "hero", "wing", "banner", "mural", "ad", "sign", "num", "crest"]) for (let i = 0; i < signs.count(name); i++) {
     const [u0, v0, u1, v1] = signs.signUV(name, i);
