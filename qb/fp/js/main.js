@@ -36,7 +36,7 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createView, updateView, ballAhead, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
-import { createSidelineDrift } from "./camera/sideline.js";
+import { createSidelineDrift, drawnWorld } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves, canManualMove, pressWasd, wasdVector } from "./pocket.js";
@@ -771,9 +771,35 @@ function sitKick() {
   audio.sfx("catch", { gainValue: 0.8 });
 }
 
+// The new renderer draws the kicked ball (gfx/football/kick.js).
+const sitKicks = () => drawnWorld(picture)?.parts?.ball?.userData.kicks || null;
+let sitKickSeen = null;
+function sitShowKick(kind, e) {
+  const kicks = sitKicks();
+  sitKickSeen = null;
+  if (!kicks) return;
+  const g = app.game, s = app.state;
+  try {
+    sitKickSeen = kicks.start({ kind, los: s ? s.los : 50, ballX: s ? s.ballX : CENTER_X, ...e, game: g, state: s, road: !!(g && g.road), calm: reduceMotion.matches, world: drawnWorld(picture), banner: hudCenter, card: sitBoard, shown: () => app.sideline, sfx: (name, o) => audio.enabled && audio.sfx(name, o), later, cancel });
+  } catch (err) { console.warn(err); }
+  if (sitKickSeen && sitReactTimer && sitKickSeen.react > 0) sitReact(sitReactKind, sitKickSeen.react);
+}
+function sitKickFrame(s, now, dt) {
+  const kicks = sitKickSeen && sitKicks();
+  if (!kicks) return undefined;
+  const extra = {};
+  try {
+    const kick = kicks.frame({ view: app.sideline, cam, dt, now: now / 1000, w: picture.size.w, h: picture.size.h, world: drawnWorld(picture), state: s, extra });
+    if (extra.aimed) picture.aim(cam);
+    return kick ? { ...extra, kick } : undefined;
+  } catch (err) { console.warn(err); sitKickSeen = null; return undefined; }
+}
+
 // The crowd answers a kick once the ball has come down.
+let sitReactKind = "";
 function sitReact(kind, ms = 1000) {
   cancel(sitReactTimer);
+  sitReactKind = kind;
   const g = app.game;
   sitReactTimer = later(() => {
     sitReactTimer = null;
@@ -1191,6 +1217,7 @@ function triggerSitFieldGoal() {
       sitKick();
       sitReact(sp.good ? "bigPlay" : "incomplete");
     }
+    sitShowKick("fg", { good: sp.good, dist: sp.dist, over: g.sitGame && g.sitGame.series && g.sitGame.series.over });
     enterSideline("fg", {
       banner: sp.good ? `${sp.dist}-yd FG GOOD!` : `${sp.dist}-yd FG Missed`,
       tone: sp.good ? "good" : "bad",
@@ -1244,6 +1271,7 @@ function triggerSitPunt() {
       const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
       const prev = g.recap.prevOver ? g.recap.prevOver.note : "Punted away.";
       const scored = g.recap.opponentDrive && g.recap.opponentDrive.points > 0;
+      sitShowKick("punt", { los: newDrive.endLos, over: newDrive.over, step: g.recap });
       enterSideline("opp", {
         banner: scored ? "Opponent scored" : "Your ball",
         tone: scored ? "bad" : "good",
@@ -1287,6 +1315,7 @@ function triggerSitTry(kind) {
       sitKick();
       sitReact(patGood ? "bigPlay" : "incomplete", 700);
     }
+    sitShowKick("pat", { good: patGood, over });
     enterSideline("pat", {
       banner: patGood ? "PAT Good" : "PAT Missed",
       tone: patGood ? "good" : "bad",
@@ -1327,6 +1356,7 @@ function triggerSitAdvance({ onside = false } = {}) {
       audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
     }
   }
+  if (step.kind !== "final" && step.kickoff) sitShowKick(onside ? "onside" : "kickoff", { kickoff: step.kickoff, over: step.prevOver, step });
   if (step.kind === "onsideRecovered") {
     enterSideline("onside", {
       banner: "ONSIDE RECOVERED!",
@@ -4278,6 +4308,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     if (gfx) picture.sideline(cam, { los: ser ? clamp(ser.los, 1, 99) : s.los, togo: ser ? ser.togo : s.togo, down: ser ? ser.down : s.down, ballX: s.ballX, board: app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game)) });
     sidelineDrift.frame(cam, app.sideline, dt, now, picture, reduceMotion.matches, ser || s);
     picture.aim(cam);
+    const kicked = sitKickFrame(s, now, dt);
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
@@ -4298,6 +4329,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       hide: hidden,
       lines: false,
       ballScale: 1,
+      ...kicked,
     });
     if (!preview && app.state && playersReady()) firstFrameState = app.state;
     app.cut = false;
@@ -4359,7 +4391,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board() });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, outcome: replay && gfx && app.state ? app.state.result : undefined, board: preview ? null : scoreboard.board() });
   } finally {
     restoreNearLens(nearShifts);
   }
