@@ -281,12 +281,15 @@ export const DEFEND = {
   // late off its routes, pursuers take flat angles and tacklers tend to
   // miss. Never on a boot, a screen or a sneak. Every other run is fitted
   // tighter, so the ordinary gain holds.
-  bust: 0.07, // chance a run is one of these
+  bust: 0.08, // chance a run is one of these
   bustRead: 2, // extra seconds before coverage comes
+  bustNear: 4, // yards within which a defender in coverage comes anyway
   bustPace: 0.9, // share of their pace pursuers have
   bustLead: 0.5, // share of the lead they take
   bustMiss: 0.9, // chance a tackler misses
   bustKeep: 0.95, // share of that kept for each miss already made
+  bustMost: 4, // misses after which tacklers have recovered
+  bustBy: 7, // seconds into the play from which they recover, over one more
   bustFor: 21, // yards past the line from which they recover
   bustOver: 5, // and over how many more they have fully
   tightRead: 0.3, // share of the recognition an ordinary run takes
@@ -1043,7 +1046,7 @@ function readCover(state, D) {
       // He had already begun to read the attack on the line.
       const early = f.threat !== null && !aided(D) ? Math.min(wait * 0.5, Math.max(0, D.runAt - f.threat)) : 0;
       wait = (wait * vary(d) + gap(d, qb) * DEFEND.runFar) * quick - early;
-      if (D.bust) wait += DEFEND.bustRead * vary(d);
+      if (D.bust && gap(d, qb) > DEFEND.bustNear) wait += DEFEND.bustRead * vary(d) * busted(state, D);
       else if (!D.fit) wait *= DEFEND.tightRead;
       if (m.force || t - D.runAt >= wait) go(m, t, "run");
     }
@@ -1262,7 +1265,7 @@ function fillSides(state, D) {
 }
 
 // How poorly the defense is still fitting this run, 0 to 1.
-const busted = (state, D) => (D.bust ? clamp(1 - (state.qb.y - state.los - DEFEND.bustFor) / DEFEND.bustOver, 0, 1) : 0);
+const busted = (state, D) => (D.bust ? clamp(Math.min(1 - (state.qb.y - state.los - DEFEND.bustFor) / DEFEND.bustOver, 1 + DEFEND.bustBy - state.t), 0, 1) : 0);
 
 const aided = (D) => D.aid && D.escape;
 
@@ -1893,7 +1896,7 @@ function runTackle(state, kit) {
     } else continue;
     if (!D.bust && !D.fit && g <= DEFEND.runReach) make = 1 - (1 - make) * DEFEND.tightMiss;
     const bust = busted(state, D);
-    if (bust > 0) {
+    if (bust > 0 && D.bustMissed < DEFEND.bustMost) {
       let slipBy = DEFEND.bustMiss * bust;
       for (let i = 0; i < D.bustMissed; i++) slipBy *= DEFEND.bustKeep;
       make = Math.min(make, 1 - slipBy);
