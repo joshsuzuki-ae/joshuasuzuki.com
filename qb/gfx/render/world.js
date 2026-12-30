@@ -47,12 +47,14 @@ const gpuOf = (gl) => { const e = gl.getExtension("WEBGL_debug_renderer_info"); 
 
 // opts:
 //   theme, snap   build at once with these (optional)
+//   live()        the snap a host will draw next, asked when a build
+//                 began without one
 //   look          a look's name or object, in place of the theme's
 //   strict        throw when only a software renderer is to be had
 //   cheerCrowd, precipitation   as js/gameday/world.js
 //   overlay   false leaves out the art on the turf
 //   wear, dense, anim, preserve            set dressing and capture
-export function createWorld(canvas, { theme, snap, look: pinned, strict = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {} } = {}) {
+export function createWorld(canvas, { theme, snap, live = null, look: pinned, strict = false, cheerCrowd = true, precipitation = true, preserve = false, overlay: cues = true, dense, wear, anim = {} } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: !!strict });
   const gpu = gpuOf(renderer.getContext());
   if (strict && isSoftwareRenderer(gpu)) {
@@ -255,7 +257,8 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       lens.lookAt(CENTER_X, spot.los + 10, 0);
       lens.updateMatrixWorld(true);
       // Dress the players now, so their programs compile with the rest.
-      const dress = hasPlayers(s) ? s : hasPlayers(seated) ? seated : null;
+      const soon = hasPlayers(s) ? s : live && live();
+      const dress = hasPlayers(soon) ? soon : hasPlayers(seated) ? seated : null;
       if (dress) b.players.update({ state: dress, theme: t, now: 0, cut: true, scale: 1 }, lens, pipe.target.height);
       freeMarkedGeometry(b.players.group);
       stages.at("shaders");
@@ -269,6 +272,14 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
         const calm = createSlicer(20);
         let begun;
         const started = new Promise((r) => (begun = r));
+        // Asked to draw nothing, the overlay starts on its program. (A
+        // pipeline with adopt() sees to that itself.)
+        if (cues && !pipe.adopt && alive() && renderer.extensions.has("KHR_parallel_shader_compile")) {
+          overlay ||= createOverlay({ renderer });
+          const was = renderer.getRenderTarget();
+          renderer.setRenderTarget(null);
+          try { overlay.draw(renderer, lens, { depth: null, width: 1, height: 1 }); } finally { renderer.setRenderTarget(was); }
+        }
         const compiled = compileAll(meshes, calm, alive, begun);
         compiled.catch(() => {});
         await started;

@@ -1,4 +1,5 @@
 // Lets the page answer input and paint while a world is being built.
+import { progressed } from "../render/progress.js";
 
 // Resolves in a later task, so the browser can draw, take input and run
 // timers in between. A message port waits its turn among those without a
@@ -31,10 +32,25 @@ export function createSlicer(ms = 24, alive = () => true, clock = () => performa
 // Thrown by a rest() that should stop without failing.
 export const STOPPED = new Error("stopped");
 
+// Waits, without holding the page, for programs still compiling. Gives
+// up after `most` ms and leaves the rest to whoever asks next.
+export async function awaitShaders(renderer, rest, most = 20000, clock = () => performance.now()) {
+  const until = clock() + most;
+  let left = renderer.info.programs.filter((p) => p.program && p.isReady && !p.isReady());
+  while (left.length && clock() < until) {
+    await new Promise((r) => setTimeout(r, 10));
+    await rest();
+    progressed();
+    if (renderer.getContext().isContextLost()) return;
+    left = left.filter((p) => p.program && !p.isReady());
+  }
+}
+
 // three.js asks after each program at its first use. This asks ahead, a
 // few at a time, and then lets the page breathe before the first frame.
 export async function settleShaders(renderer, rest, stages) {
   stages.at("shaders", 0.8);
+  await awaitShaders(renderer, rest);
   rest.mark();
   const all = [...renderer.info.programs];
   for (let i = 0; i < all.length; i++) {

@@ -4,6 +4,7 @@
 // its copy in main memory once the GPU has it. Loaded data may carry
 // `onWorldGone()`, called when the last world on the page is disposed.
 import { walkData } from "../render/follow.js";
+import { THREE } from "../render/shared.js";
 import { progressed } from "../render/progress.js";
 
 export const marked = (x) => !!(x && x.userData && x.userData.freeAfterUpload);
@@ -58,17 +59,21 @@ export function materialTextures(m, renderer, out = new Set()) {
       if (v.isTexture) { if (marked(v)) out.add(v); } else uniformTextures(v, out, true);
     }
   }
-  if (props) uniformTextures(props.uniforms, out);
+  if (props) uniformTextures(props.uniforms, out, false, true);
   return out;
 }
-export function uniformTextures(u, out = new Set(), onlyMarked = false) {
+// three.js's own lists of lights and shadows. Looking into them from here
+// once makes its matrix arithmetic slower for every frame after.
+const BUILT_IN = new Set(Object.values(THREE.UniformsLib).flatMap((g) => Object.keys(g)));
+
+export function uniformTextures(u, out = new Set(), onlyMarked = false, compiled = false) {
   if (!u) return out;
   const add = (t) => { if (t && t.isTexture && (!onlyMarked || marked(t))) out.add(t); };
   for (const k in u) {
     const v = u[k] && u[k].value;
     if (!v || typeof v !== "object") continue;
     if (v.isTexture) add(v);
-    else if (Array.isArray(v) && v.length && v[0] && v[0].isTexture) for (const x of v) add(x);
+    else if (Array.isArray(v) && v.length && !(compiled && BUILT_IN.has(k)) && v[0] && v[0].isTexture) for (const x of v) add(x);
   }
   return out;
 }
