@@ -104,6 +104,17 @@ test("speed and acceleration come from how he actually moves", () => {
   assert.ok(seen.effort > 0.3);
 });
 
+test("acceleration is read from the snap on, however long he stood at the line", () => {
+  const s = fake({ phase: "presnap", t: 12 }), w = view(), ctx = { shake: "full" };
+  let seen;
+  const h = createShake(() => ({ reset() {}, step(i) { seen = { ...i }; } }));
+  stepShake(h, w, s, ctx, DT, true);
+  stepShake(h, w, s, ctx, DT, false);
+  Object.assign(s, { phase: "live", t: 0, qbSet: false });
+  for (let k = 0; k < 20; k++) { s.t += DT; s.qb.vy -= 10 * DT; stepShake(h, w, s, ctx, DT, false); }
+  assert.ok(seen.push < -8 && seen.push > -11, `${seen.push}`);
+});
+
 test("phases and events of a scramble", () => {
   const s = snap("2026-12-28", "shanahan");
   const phases = new Set(), kinds = [];
