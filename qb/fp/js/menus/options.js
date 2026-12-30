@@ -131,7 +131,7 @@ function arrow(cls, x1, y1, x2, y2, head = 14) {
   const bx = x2 - c * head;
   const by = y2 - s * head;
   const k = head * 0.62;
-  return G(`st-arrow ${cls}`, P("st-shaft", line([[x1, y1], [bx + c * 2, by + s * 2]])), poly("st-head", [[x2, y2], [bx - s * k, by + c * k], [bx + s * k, by - c * k]]));
+  return G(`st-arrow ${cls}`, P("st-shaft", line([[x1, y1], [bx + c * 2, by + s * 2]])), poly("st-tip", [[x2, y2], [bx - s * k, by + c * k], [bx + s * k, by - c * k]]));
 }
 
 // A wedge from (x, y), `mid` degrees clockwise from straight up.

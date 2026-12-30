@@ -186,9 +186,9 @@
 .qm .qm-settings .st-pointer { fill: #fff; stroke: var(--ds-bg); stroke-width: 2; }
 .qm .qm-settings .st-arrow .st-shaft { fill: none; stroke-width: 6; stroke-linecap: round; }
 .qm .qm-settings .st-gold .st-shaft { stroke: var(--ds-accent); }
-.qm .qm-settings .st-gold .st-head { fill: var(--ds-accent); }
+.qm .qm-settings .st-gold .st-tip { fill: var(--ds-accent); }
 .qm .qm-settings .st-plain .st-shaft { stroke: #fff; }
-.qm .qm-settings .st-plain .st-head { fill: #fff; }
+.qm .qm-settings .st-plain .st-tip { fill: #fff; }
 .qm .qm-settings .st-body { fill: var(--ds-surface-3); stroke: var(--ds-border-max); stroke-width: 2.5; }
 .qm .qm-settings .st-edge { fill: none; stroke: var(--ds-border-max); stroke-width: 2.5; }
 .qm .qm-settings .st-lit { fill: var(--ds-accent); }
