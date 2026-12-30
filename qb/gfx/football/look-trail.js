@@ -111,7 +111,9 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
     // soft: [far, close] how far the edges melt away.
     // reach: share of the length kept when the ball is large on screen.
     // fade: [from, over] share of the view's height across which it turns close.
-    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3, paleFar = 1, coreFar = 0, soft = null, reach = 1, fade = [0.04, 0.1] }) {
+    // bright: scale on the core's light. fall: falloff along it.
+    // endOn: share kept when seen end on.
+    show({ at, size, camera, alpha, tint, close = 0.4, width = 0.62, tail = 0.35, least = 0.3, paleFar = 1, coreFar = 0, soft = null, reach = 1, fade = [0.04, 0.1], bright = 1, fall = falloff, endOn = 0 }) {
       mesh.visible = false;
       if (!camera || !at || !(alpha > 0.003)) return false;
       for (let i = 0; i < n; i++) { const p = at(i / segments); pts[i][0] = p[0]; pts[i][1] = p[1]; pts[i][2] = p[2]; }
@@ -122,7 +124,7 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       const dir = unit(sub(top, pts[Math.max(0, segments - 3)]));
       const c = dot(dir, unit(view));
       // Seen end on a ribbon is only a smudge beside the ball.
-      const sideOn = smooth((Math.sqrt(Math.max(0, 1 - c * c)) - 0.15) / 0.35);
+      const sideOn = Math.max(endOn, smooth((Math.sqrt(Math.max(0, 1 - c * c)) - 0.15) / 0.35));
       const big = smooth((shareOfView(camera, size, away) - fade[0]) / fade[1]);
       const near = 1 - (1 - close) * big;
       const a = clamp(alpha * sideOn * near);
@@ -150,7 +152,8 @@ export function createSmear(THREE, light, { name, segments = 16, key, amb, body,
       U.uPale.value.set(pale[0] * tintC.r, pale[1] * tintC.g, pale[2] * tintC.b);
       U.uSmear.value.x = a;
       U.uSmear.value.y = Math.min(1, streaks * (paleFar + (1 - paleFar) * big));
-      U.uCore.value.set(core[0] * tintC.r, core[1] * tintC.g, core[2] * tintC.b, coreFar * (1 - big));
+      U.uSmear.value.z = fall;
+      U.uCore.value.set(core[0] * tintC.r * bright, core[1] * tintC.g * bright, core[2] * tintC.b * bright, coreFar * (1 - big));
       U.uSoft.value = soft ? soft[0] + (soft[1] - soft[0]) * big : 0;
       mesh.visible = true;
       return true;
