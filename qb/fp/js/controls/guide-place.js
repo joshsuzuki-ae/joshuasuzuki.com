@@ -11,13 +11,113 @@ export function fieldZone(w, h, cam = "helmet", scene = "pre") {
   if (scene === "post") return { left: w * 0.3, right: w * 0.7, top: h * 0.25, bottom: h * 0.75 };
   if (cam === "sky") return { left: w * 0.18, right: w * 0.82, top: h * 0.3, bottom: h * 0.72 };
   if (w < h) return { left: 0, right: w, top: h * 0.4, bottom: h * 0.62 };
+  if (isShort(w, h)) return { left: 0, right: w, top: h * 0.42, bottom: h * 0.8 };
   return { left: w * 0.2, right: w * 0.8, top: h * 0.36, bottom: h * 0.7 };
+}
+
+// A phone on its side, where a tall card in a corner hides receivers.
+export const isShort = (w, h) => h <= 520 && w > h;
+
+// The stretches a low, wide card may take on a short screen, best first:
+// before the snap between the score and the clock, then under them; after
+// the play across the top of the result bar. Each is { left, top, width, most }.
+export function stripRooms({ w, h, hard = [], near = null, scene = "pre", inset, gap = 8, z = 1 }) {
+  const L = inset.left;
+  const R = w - inset.right;
+  const tops = hard.filter((r) => r.top < h * 0.25 && r.bottom < h * 0.4);
+  const under = tops.reduce((m, r) => Math.max(m, r.bottom), inset.top - gap) + gap;
+  const lows = hard.filter((r) => r.top >= under - 1);
+  const floor = (a, b, lim) => lows.reduce((m, r) => (r.right > a && r.left < b ? Math.min(m, r.top - gap) : m), lim);
+  const out = [];
+  if (scene === "post") {
+    const a = near ? Math.max(L, near.left) : L;
+    const b = near ? Math.min(R, near.right) : R;
+    const bottom = near ? near.top - gap : h - inset.bottom;
+    const above = hard.filter((r) => r !== near && r.top < bottom);
+    const roof = (x0, x1) => above.reduce((m, r) => (r.right > x0 && r.left < x1 ? Math.max(m, r.bottom + gap) : m), inset.top);
+    const room = (x0, x1) => {
+      const width = Math.min(x1 - x0, 640 * z);
+      const left = x1 - width;
+      const top = roof(left, x1);
+      out.push({ left, top, bottom, width, most: bottom - top, up: true });
+    };
+    room(a, b);
+    // Beside a panel that hangs over one end of the bar.
+    for (const r of above) {
+      if (r.bottom < h * 0.25) continue;
+      if (r.left - gap - a > b - (r.right + gap)) room(a, r.left - gap);
+      else room(r.right + gap, b);
+    }
+    return out;
+  }
+  // The widest free stretch in the score's own row.
+  const row = [...tops].sort((p, q) => p.left - q.left);
+  let x = L;
+  let span = null;
+  for (const r of [...row, { left: R + gap }]) {
+    const end = r.left - gap;
+    if (end - x > (span ? span[1] - span[0] : 0)) span = [x, end];
+    x = Math.max(x, r.right + gap);
+  }
+  const sky = h * 0.4;
+  if (span && span[1] - span[0] >= 400 * z) {
+    const width = Math.min(span[1] - span[0], 620 * z);
+    const left = clamp((w - width) / 2, span[0], span[1] - width);
+    out.push({ left, top: inset.top, width, most: floor(left, left + width, sky) - inset.top });
+  }
+  const width = Math.min(R - L, 760 * z);
+  const left = (L + R - width) / 2;
+  out.push({ left, top: under, width, most: floor(left, left + width, sky + h * 0.04) - under });
+  // Or beside a play card that reaches up into that stretch.
+  for (const r of lows) {
+    if (r.top > sky) continue;
+    const onLeft = r.left - L < R - r.right;
+    const a = onLeft ? r.right + gap : L;
+    const b = onLeft ? R : r.left - gap;
+    const wide = Math.min(b - a, 620 * z);
+    const x = clamp((w - wide) / 2, a, b - wide);
+    out.push({ left: x, top: under, width: wide, most: floor(x, x + wide, sky + h * 0.04) - under });
+  }
+  return out;
+}
+
+// The width a flat card's text takes beside its row, so that each runs to
+// two lines at most. `room` is what they share, `text` and `row` are their
+// widths on one line, `fixed` is what the row's control takes. Null when
+// they can't share it.
+export function shareLine(room, text, row, fixed) {
+  const a = text / 1.8;
+  const b = fixed + row / 1.8;
+  if (a + b > room) return null;
+  const w = a + ((room - a - b) * text) / (text + row || 1);
+  return Math.round(Math.max(Math.min(w, text + 2), room - (fixed + row + 2)));
+}
+
+// Where a one-line cue fits in the score's own row, over the radio caption
+// under it. Null when it doesn't.
+export function rowSpot({ w, cw, ch, hard = [], inset, gap = 8 }) {
+  const row = hard.filter((r) => r.top < inset.top + ch).sort((p, q) => p.left - q.left);
+  let x = inset.left;
+  let span = null;
+  for (const r of [...row, { left: w - inset.right + gap }]) {
+    const end = r.left - gap;
+    if (end - x > (span ? span[1] - span[0] : 0)) span = [x, end];
+    x = Math.max(x, r.right + gap);
+  }
+  if (!span || span[1] - span[0] < cw) return null;
+  const left = Math.round((span[0] + span[1] - cw) / 2);
+  const foot = row.reduce((m, r) => Math.max(m, r.bottom), inset.top + ch);
+  const top = Math.max(inset.top, Math.min(inset.top + (foot - inset.top - ch) / 2, foot - ch));
+  const box = { left, top, right: left + cw, bottom: top + ch };
+  return hard.some((r) => area(box, grow(r, gap - 1)) > 0) ? null : { left, top };
 }
 
 // scene: "pre" | "live" | "post". hard: HUD rects. soft: receivers.
 // near: the result bar. keep: the anchor held so far. inset: the HUD's own
 // margins. Returns { left, top, anchor: { x, y, ax, up }, clear }.
-export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, keep = null, scene = "pre", cam = "helmet", edge = 12, inset = null, gap = 10 }) {
+// `align` "right" sets a card over the right end of the result bar; `low`
+// keeps a short screen's card in the corner, `corner` in the top right one.
+export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, keep = null, scene = "pre", cam = "helmet", edge = 12, inset = null, gap = 10, align = "", low = false, corner = false }) {
   const m = inset || { left: edge, right: edge, top: edge, bottom: edge };
   const minX = m.left;
   const maxX = Math.max(minX, w - m.right - cw);
@@ -39,18 +139,30 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
   if (scene === "live") {
     wantX = midX;
     ax = 0.5;
+    if (near) {
+      // Beside the choice it explains.
+      wantX = clamp((near.left + near.right - cw) / 2, minX, maxX);
+      wantY = clamp(near.top - gap - ch, minY, maxY);
+    }
   } else if (scene === "post") {
     ax = 0;
     wantX = minX;
     if (near) {
-      const beside = !tall && near.left - gap - cw >= minX;
+      const right = align === "right" && !tall;
+      const beside = !tall && (right ? near.right + gap + cw <= w - m.right : near.left - gap - cw >= minX);
+      if (right) {
+        ax = 1;
+        wantX = maxX;
+      }
       if (!beside) {
-        wantX = tall ? midX : clamp(near.left, minX, maxX);
+        wantX = tall ? midX : clamp(right ? near.right - cw : near.left, minX, maxX);
         wantY = clamp(near.top - gap - ch, minY, maxY);
         if (tall) ax = 0.5;
       }
     }
-  } else if (tall) {
+  } else if (corner && isShort(w, h)) {
+    wantY = clamp(hard.reduce((y, r) => (r.bottom < h * 0.25 && r.right > maxX ? Math.max(y, r.bottom + gap) : y), minY), minY, maxY);
+  } else if (tall || (isShort(w, h) && !low)) {
     wantX = midX;
     wantY = minY;
     ax = 0.5;
@@ -68,12 +180,13 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
     for (const o of soft) c += (area(r, o) / Math.max(1, (o.right - o.left) * (o.bottom - o.top))) * 60;
     return c;
   };
+  const pinned = scene === "live" && !!near;
   const cost = (x, y) => {
     const r = box(x, y);
     const hit = hitAt(r);
     let c = hit > 0 ? 1000 + (hit / own) * 1000 : 0;
-    c += softAt(r);
-    c += (area(r, zone) / own) * (scene === "post" ? 20 : 30);
+    c += softAt(r) * (pinned ? 0.2 : 1);
+    c += (area(r, zone) / own) * (pinned ? 4 : scene === "post" ? 20 : 30);
     // Sliding along the edge it lives on is cheaper than leaving it.
     c += (Math.abs(x - wantX) / w) * (tall ? 30 : 24) + (Math.abs(y - wantY) / h) * (tall ? 30 : 45);
     return c;
@@ -85,7 +198,7 @@ export function placeCard({ w, h, cw, ch, hard = [], soft = [], near = null, kee
     const y = clamp(keep.up ? keep.y - ch : keep.y, minY, maxY);
     const r = box(x, y);
     // Held still unless something lands on it.
-    if (hitAt(r) === 0 && softAt(r) === 0) return done(x, y, true, keep);
+    if (hitAt(r) === 0 && (pinned || keep.after || softAt(r) === 0)) return done(x, y, true, keep);
   }
 
   const xs = new Set([wantX, minX, maxX, midX]);
