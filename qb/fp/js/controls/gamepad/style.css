@@ -1,1 +1,149 @@
 /* Gamepad support. */
+
+body.fp .fp-pad-legend {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-strong, rgba(255, 255, 255, 0.2));
+  border-radius: var(--ds-radius, 6px);
+  background: var(--ds-glass, rgba(12, 14, 19, 0.8));
+  box-shadow: var(--ds-shadow, 0 6px 20px rgba(0, 0, 0, 0.32));
+  color: var(--ds-text, #f2f4f8);
+  font: 600 13px / 1 var(--ds-font-body, system-ui, sans-serif);
+  pointer-events: none;
+  user-select: none;
+}
+body.fp .fp-pad-legend[hidden] {
+  display: none;
+}
+body.fp .fp-pad-legend[data-off] {
+  visibility: hidden;
+}
+body.fp .fp-pad-row,
+body.fp .fp-pad-keys {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+body.fp .fp-pad-keys {
+  gap: 3px;
+}
+body.fp .fp-pad-key {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--ds-border-max, rgba(255, 255, 255, 0.36));
+  border-radius: 5px;
+  background: var(--ds-fill, rgba(255, 255, 255, 0.08));
+  font: 700 12px / 1 var(--ds-font-display, system-ui, sans-serif);
+  letter-spacing: 0.02em;
+}
+body.fp .fp-pad-key:is([data-pad="A"], [data-pad="B"], [data-pad="X"], [data-pad="Y"]) {
+  padding: 0;
+  border-radius: 50%;
+  background: var(--ds-text, #f2f4f8);
+  color: var(--ds-accent-ink, #17110a);
+}
+@media (max-width: 700px), (max-height: 500px) {
+  body.fp .fp-pad-legend {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 10px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  body.fp .fp-pad-row:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+/* The focus ring. */
+body.fp .fp-pad-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 90;
+  box-sizing: border-box;
+  border: 3px solid var(--ds-accent, #ffc83d);
+  border-radius: 8px;
+  /* A light edge outside, so the ring shows around a yellow button too. */
+  box-shadow: 0 0 0 2px rgba(8, 9, 12, 0.95), 0 0 0 4px var(--ds-text, #f2f4f8), inset 0 0 0 2px rgba(8, 9, 12, 0.95);
+  pointer-events: none;
+}
+body.fp .fp-pad-ring[hidden] {
+  display: none;
+}
+
+/* Pad buttons in the guide. */
+body.fp .fp-stage .fp-guide kbd.fpg-key.fpg-padkey.fpg-padkey {
+  border-radius: 7px;
+  border-bottom-width: 1px;
+  text-transform: none;
+}
+body.fp .fp-stage .fp-guide kbd.fpg-key.fpg-padkey.fpg-padkey:is([data-pad="A"], [data-pad="B"], [data-pad="X"], [data-pad="Y"]) {
+  padding: 0;
+  border-radius: 50%;
+  border-color: transparent;
+  background: var(--ds-text, #f2f4f8);
+  color: var(--ds-accent-ink, #17110a);
+}
+
+/* Keycaps and read numbers already on screen show the pad's button. */
+body.fp[data-input="gamepad"] kbd[data-fp-pad] {
+  font-size: 0 !important;
+  border-radius: 999px !important;
+}
+body.fp[data-input="gamepad"] kbd[data-fp-pad] > * {
+  display: none !important;
+}
+body.fp[data-input="gamepad"] kbd[data-fp-pad]::after {
+  content: attr(data-fp-pad);
+  font: var(--ds-key-font, 700 12px / 1 system-ui, sans-serif);
+}
+body.fp[data-input="gamepad"] .overlay kbd[data-fp-pad]::after {
+  font: 700 max(12px, calc(var(--u, 1px) * 13)) / 1 var(--disp, system-ui, sans-serif);
+}
+body.fp[data-input="gamepad"] kbd[data-fp-pad=""] {
+  display: none !important;
+}
+body.fp[data-input="gamepad"] .qm-legend > span:has(> kbd[data-fp-pad=""]) {
+  display: none !important;
+}
+body.fp[data-input="gamepad"] .fp-marks .fp-tgt-num[data-fp-pad] {
+  font-size: 0 !important;
+}
+body.fp[data-input="gamepad"] .fp-marks .fp-tgt-num[data-fp-pad]::after {
+  content: attr(data-fp-pad);
+  display: grid;
+  place-items: center;
+  width: calc(var(--tag-num, 22px) - 4px);
+  height: calc(var(--tag-num, 22px) - 4px);
+  border-radius: 50%;
+  background: #0c0e13;
+  color: #fff;
+  text-shadow: none;
+  font: 800 calc(var(--tag-num, 22px) * 0.62) / 1 var(--ds-font-body, system-ui, sans-serif);
+}
+body.fp[data-input="gamepad"] .fp-marks .fp-tgt-num[data-fp-pad="▶"]::after {
+  border-radius: 4px;
+  font-size: calc(var(--tag-num, 22px) * 0.45);
+}
+body.fp[data-input="gamepad"] kbd:is([data-fp-pad="▲"], [data-fp-pad="▼"], [data-fp-pad="◀"], [data-fp-pad="▶"])::after {
+  font: 700 11px / 1 system-ui, sans-serif;
+}
+body.fp .fp-pad-key:is([data-pad="▲"], [data-pad="▼"], [data-pad="◀"], [data-pad="▶"]) {
+  font: 700 10px / 1 system-ui, sans-serif;
+}
