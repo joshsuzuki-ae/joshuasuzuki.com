@@ -13,6 +13,7 @@ import { KINDS, packable, markOf } from "../qb/gfx/textures/marks.js";
 import { MODES, modeOf, runCodes, tritsOf, quintsOf, colorLevels, weightLevels, blockMode } from "../qb/gfx/textures/astc.js";
 import { encoderFor, TABLE_W } from "../qb/gfx/textures/glsl.js";
 import { levelsOf } from "../qb/gfx/textures/gpu.js";
+import { loadCrowdAssets } from "../qb/gfx/render/crowd.js";
 import { readOnce, AS_IMAGE } from "../qb/gfx/textures/once.js";
 import { FORMATS, asked, choose, sample, halved, dbOf, sourceOf, adopt, createPacker } from "../qb/gfx/textures/index.js";
 
@@ -321,4 +322,19 @@ test("where bitmaps cannot be had, images load the old way", async (t) => {
   await assert.rejects(readOnce("a.webp", same, async () => { throw new Error("could not load"); }), /could not load/);
   f.mock.mockImplementation(async () => { throw new TypeError("offline"); });
   assert.equal(await readOnce("a.webp", same, old), "old");
+});
+
+test("the crowd reads masks and normals as bitmaps and still reports a missing atlas", async (t) => {
+  const asked = [], made = [];
+  t.mock.method(globalThis, "fetch", async (u) => new Response(fs.readFileSync(new URL(u))));
+  const img = t.mock.method(THREE.ImageLoader.prototype, "loadAsync", async (u) => { asked.push(u.split("/").pop()); return { width: 8, height: 8 }; });
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) }) }) };
+  globalThis.createImageBitmap = async () => { const b = { width: 8, height: 8, closed: false, close() { this.closed = true; } }; made.push(b); return b; };
+  t.after(() => { delete globalThis.document; delete globalThis.createImageBitmap; });
+  const c = await loadCrowdAssets();
+  assert.deepEqual(asked, ["atlas.webp"]);
+  assert.deepEqual(made.map((b) => b.closed), [true, true]);
+  assert.equal(c.masks.image.data.length, 128);
+  img.mock.mockImplementation(async () => { throw new Error("404"); });
+  await assert.rejects(loadCrowdAssets(), /could not load crowd atlas/);
 });

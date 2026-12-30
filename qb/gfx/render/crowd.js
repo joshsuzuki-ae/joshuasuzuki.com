@@ -24,7 +24,7 @@ const texture = (name) => image(name).then((img) => {
   t.flipY = false;
   t.colorSpace = THREE.NoColorSpace;
   return kept(t);
-}, () => image(name));
+});
 // Two channels of an image, at half the memory.
 const pair = (name) => readOnce(FILES[name], (img) => {
   const { width: w, height: h } = img, cv = document.createElement("canvas");
