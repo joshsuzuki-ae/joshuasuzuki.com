@@ -45,7 +45,7 @@ export function offerTimes(fake, kind, T, under) {
     const soon = Math.max(fake + (quick ? 0.12 : 0.18), from + 0.42);
     return { from, soon, late: soon + (quick ? 0.08 : 0.22) };
   }
-  const from = T + 0.02;
+  const from = T + 0.06;
   const soon = Math.max(fake - 0.05, from + 0.4);
   return { from, soon, late: soon };
 }
@@ -70,7 +70,7 @@ export function createOffer(s, told, T, under, plain, t = 0) {
   return {
     ...when, under, sx: offerSide(s, told),
     own: plain > 0 ? 0 : 1, u: 0, k: 0, dip: 0, was: false, done: false, cut: "",
-    yaw: 0, speed: 0, live: true, most: 0,
+    yaw: 0, head: Math.PI / 2, speed: 0, live: true, most: 0,
     x: 0, xv: 0, hand: 0, drag: 0, near: 0, ride: 0, shot: null, met: 0,
   };
 }
@@ -108,10 +108,10 @@ export function stepOffer(O, s, told, v, t, dt, lead, how) {
   // A windup or a tuck sets off from where the ball is.
   const held = !!(how.winding || how.running);
   if (!held) O.own = Math.min(1, O.own + step / OFFER.take);
+  const head = (O.head = headingOf(v));
   if (how.thrown) return O;
 
   const A = aimOf(O, s, v.at, lead);
-  const head = headingOf(v);
   const bearing = Math.atan2(A.y, A.x);
   const rel = wrap(head + clamp(O.speed * 0.05, -0.4, 0.4) - bearing);
   const off = Math.abs(rel);
@@ -255,36 +255,49 @@ export function snapRound(O, at, to, eye, k) {
   return { at: [eye[0] + Math.cos(a) * r, eye[1] + Math.sin(a) * r, at[2]], pose: (p) => ({ nose: turn(p.nose, UP, by), lace: turn(p.lace, UP, by) }) };
 }
 
-// A throw let go while the head is still coming home leaves along the
-// view and swings onto its true line as the head comes round.
+// A throw let go while the head is still coming home leaves from the hand
+// and crosses the view straight onto its true line as the head comes round.
 export function throwRound(O, path, lag, eye, rel) {
   O.shot = null;
-  if (Math.abs(O.yaw) < 0.1) return path;
+  const full = span(Math.abs(O.yaw), 0.05, 0.5);
+  if (full <= 0) return path;
   const left = Math.max(1e-3, path.T - lag);
-  const over = Math.min(0.36, left * 0.75), melt = Math.max(over, left * 0.6);
+  const over = Math.min(0.4, left * 0.75), melt = Math.max(over, left * 0.6);
   const S = (O.shot = { yaw: O.yaw });
-  const ex = eye[0], ey = eye[1];
+  const ex = eye[0], ey = eye[1], home = O.head - O.yaw;
   // The hand's place carried back to where it is without the turn.
   const c0 = Math.cos(-O.yaw), s0 = Math.sin(-O.yaw);
   const rx = rel[0] - ex, ry = rel[1] - ey, start = path.at(lag);
-  const fx = ex + rx * c0 - ry * s0 - start[0], fy = ey + rx * s0 + ry * c0 - start[1];
+  const fx = (ex + rx * c0 - ry * s0 - start[0]) * full, fy = (ey + rx * s0 + ry * c0 - start[1]) * full;
+  const from = wrap(Math.atan2(ry, rx) - O.head);
   const flown = (t) => clamp(t - lag, 0, left);
-  const bend = (f) => {
-    const u = clamp(f / over);
-    return S.yaw * (1 - u * u * u * (u * (u * 6 - 15) + 10));
+  const place = (t) => {
+    const p = path.at(t), f = flown(t);
+    const m = (1 - Math.min(1, f / melt)) ** 2;
+    return [p[0] + fx * m - ex, p[1] + fy * m - ey, p[2]];
+  };
+  // Which way round the line lies, settled once.
+  const mid = place(lag + over), aim = wrap(Math.atan2(mid[1], mid[0]) - home);
+  const bend = (f, x, y) => {
+    const u = clamp(f / over), e = u * u * u * (u * (u * 6 - 15) + 10);
+    const line = aim + wrap(Math.atan2(y, x) - home - aim), to = line - S.yaw;
+    // Toward where the line will be once the head is home, then onto it.
+    const g = Math.min(1, u * 1.25), way = lerp(from, line, g * g * (3 - 2 * g));
+    return (way - to) * (1 - e * e) * full;
   };
   return {
     ...path,
     at(t) {
-      const p = path.at(t), f = flown(t);
-      if (f >= melt) return p;
-      const m = (1 - f / melt) ** 2, a = bend(f), c = Math.cos(a), s = Math.sin(a);
-      const x = p[0] + fx * m - ex, y = p[1] + fy * m - ey;
-      return [ex + x * c - y * s, ey + x * s + y * c, p[2]];
+      const f = flown(t);
+      if (f >= melt) return path.at(t);
+      const [x, y, z] = place(t), a = bend(f, x, y), c = Math.cos(a), s = Math.sin(a);
+      return [ex + x * c - y * s, ey + x * s + y * c, z];
     },
     vel(t) {
-      const v = path.vel(t), a = bend(flown(t));
-      return a ? turn(v, UP, a) : v;
+      const v = path.vel(t), f = flown(t);
+      if (f >= over) return v;
+      const [x, y] = place(t);
+      return turn(v, UP, bend(f, x, y));
     },
   };
 }

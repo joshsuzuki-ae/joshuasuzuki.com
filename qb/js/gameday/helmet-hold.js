@@ -363,7 +363,7 @@ function carryAt(s, t, T, under, mv) {
     return mixPose(POSES.seat, p, span(held, HOLD.seat, rise));
   }
   if (held < HOLD.give) return mixPose(POSES.catch, POSES.give, 1 - (1 - clamp(held / HOLD.give)) ** 2);
-  const found = mv.offer ? lerp(HOLD.found, 0.28, smooth(mv.offer.own)) : HOLD.found;
+  const found = mv.offer ? lerp(HOLD.found, 0.34, smooth(mv.offer.own)) : HOLD.found;
   return mixPose(POSES.give, p, span(held, HOLD.give, found));
 }
 

@@ -114,7 +114,11 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
   L.t = s.t || 0;
   const q = s.qb, b = s.ball || {}, ti = s.throwInfo;
   const room = L.under ? LANE.room : LANE.gun;
+  const f = s.free, mv = s.moveInput;
   const runs = !!s.qbRunner || !!s.scramble;
+  const broke = runs || !!s.tucked || !!(f && (f.broke != null || Number.isFinite(f.firstBroke)));
+  // Which way across the player is taking him.
+  const steer = mv && mv.manual && t >= s.drop.fake - 0.05 && !(s.drop.boot && mv.x * s.bootSide > 0 && mv.y >= -0.2) ? mv.x || 0 : 0;
   const until = Math.max(s.drop.setTime || 1.5, s.drop.fake + 1) + 0.4;
   const on = span(t, L.from, L.from + (L.under ? 0.3 : 0.12)) * (1 - span(t, until, until + 0.6));
   let shifts = null;
@@ -163,10 +167,20 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
       // Once past, or once the quarterback runs, he only comes back.
       if (r.past || runs) want = Math.max(core, Math.min(want, r.shift));
     }
+    // Run at by the quarterback, he gives way and goes round.
+    if (!r.cross && r.took && !aimed && l < 0.4 && Math.abs(a) < 3.2 && (steer * r.side > 0.3 || (broke && rvx * r.side < -2 && soon < -0.3))) {
+      r.cross = a + rvy * 0.15 < 0 ? -1 : 1;
+      r.gives = true;
+    }
     // Pulled well across to the other side, he goes round in front or
     // behind rather than through the lens.
     if (!r.cross && r.took && l < -0.6 && Math.abs(a) < LANE.core + 0.6 && !aimed) r.cross = a < 0.4 ? -1 : 1;
-    if (r.cross) {
+    if (r.gives) {
+      const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.2, LANE.core + 0.15);
+      const gone = aimed || p.id === s.carrier || p.down > 0;
+      want = gone ? 0 : Math.max(Math.min(want, r.shift), Math.min(LANE.hold, coreBend(soon, a)) * on) * (1 - clear);
+      hurry = true;
+    } else if (r.cross) {
       // (Held on his side until there is room to go round.)
       const clear = span(a * r.cross + r.deep.shift, LANE.core - 0.4, LANE.core);
       want = Math.max(want * (1 - span(-l, 0.8, 1.8) * clear), Math.min(LANE.hold, coreBend(l, a)) * on * (1 - clear));
@@ -178,7 +192,14 @@ export function clearLane(s, cam, mem, lead, dt, pick) {
     }
     if (r.shift > 0.05) r.took = true;
     let deep = 0;
-    if (r.cross) {
+    if (r.gives) {
+      const x0 = l + r.shift, x1 = x0 + rvx * r.side * 0.35;
+      const x = x0 * x1 < 0 ? 0 : Math.min(Math.abs(x0), Math.abs(x1));
+      const over = Math.max(0, LANE.core + 0.45 - (a + rvy * 0.15) * r.cross, LANE.core + 0.45 - a * r.cross);
+      deep = aimed || p.id === s.carrier || p.down > 0 ? 0 : Math.min(3, over) * on * (1 - span(x, LANE.core, LANE.core + 1.5));
+      if (el > 0) follow(r.deep, deep, deep > r.deep.shift ? 7 : 4, deep > r.deep.shift ? 60 : LANE.grip, el);
+      deep = r.deep.shift;
+    } else if (r.cross) {
       const x = Math.min(Math.abs(l + r.shift), Math.abs(l));
       const round = LANE.core + 0.3;
       const over = Math.max(0, round - a * r.cross) * (1 - span(-a * r.cross, 0.6, 1.8));
