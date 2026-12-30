@@ -18,6 +18,7 @@ const SEEK = 0.1;
 // Less time than this between two frames is rounding in a held clock.
 const DUST = 1e-6;
 const undust = (dt) => (dt > DUST ? dt : 0);
+const NONE = [];
 
 export function createDriver(clips, theme, clear = true, avoid = true) {
   const around = clear && avoid ? createAvoid() : null;
@@ -51,14 +52,14 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const loose = play.phase === "dead" && !ctx.replay && !tail;
     // Skipping ahead to the end of a play is a cut. Playing on past the
     // whistle is not, though the clock below starts over when leaving it.
-    if (!first && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
-    if (!ctx.replay) Object.assign(lastSeen, { play, t: play.t, phase: play.phase });
+    if (!first && loose && !wasLoose && shouldCutDeadJump({ loose, wasLoose, wasReplay: lastSeen.replay, samePlay: play === lastSeen.play, lastPhase: lastSeen.phase, lastT: lastSeen.t, t: play.t, dt, resultKind: play.result ? play.result.kind : null })) { ctx.snap = true; apart.reset(); lanes.reset(); }
+    if (!ctx.replay) { lastSeen.play = play; lastSeen.t = play.t; lastSeen.phase = play.phase; }
     lastSeen.replay = ctx.replay;
     const pLead = loose ? 0 : lead;
     const baseCut = ctx.snap || first || wasLoose;
     const leap = !loose && clock.at !== null && (tape || frame.replay || frame.seek) && play.t + pLead - clock.at > Math.min(0.25, Math.max(SEEK, dt * 4 + 0.02));
     let playDt = dt, rewound = false;
-    if (loose) Object.assign(clock, { at: null, t: null, offense: null, tape: false, phase: null, rewound: false });
+    if (loose) { clock.at = clock.t = clock.offense = clock.phase = null; clock.tape = clock.rewound = false; }
     else {
       // The clock starts over as the offense reaches the line from its
       // huddle. That is the same down, so the players carry on.
@@ -77,19 +78,24 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const cut = baseCut || rewound;
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay);
-    const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
+    const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || NONE;
     if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart: spaced, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
     before.update(play, { now, cut: ctx.snap, scale, defense: theme.defense });
-    const moved = [eased, meshed, tackleEase(play, ctx.fallers, ctx.deadFor), ...out];
+    const tackled = tackleEase(play, ctx.fallers, ctx.deadFor);
     const item = (p, uni) => {
-      const run = out.find((e) => e.id === p.id) || null;
+      let run = null;
+      for (let i = 0; i < out.length; i++) if (out[i].id === p.id) { run = out[i] || null; break; }
       const on = ctx.replay || tail ? run : after.get(p.id) || run;
       const led = before.get(p.id);
-      if (!builds.has(p)) builds.set(p, buildOf(p, uni));
-      const it = { p, uni, cold: false, build: builds.get(p), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
+      let build = builds.get(p);
+      if (build === undefined) builds.set(p, (build = buildOf(p, uni)));
+      const it = { p, uni, cold: false, build, pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) { it.x += on.dx; it.y += on.dy; }
       if (led) { it.x += led.dx; it.y += led.dy; }
-      for (const e of moved) if (e && p.id === e.id && !(e !== on && out.includes(e))) { it.x += e.dx; it.y += e.dy; }
+      if (eased && p.id === eased.id) { it.x += eased.dx; it.y += eased.dy; }
+      if (meshed && p.id === meshed.id) { it.x += meshed.dx; it.y += meshed.dy; }
+      if (tackled && p.id === tackled.id) { it.x += tackled.dx; it.y += tackled.dy; }
+      for (let i = 0; i < out.length; i++) { const e = out[i]; if (e && p.id === e.id && e === on) { it.x += e.dx; it.y += e.dy; } }
       if (p.id === frame.eyes) { it.headless = it.fixed = true; it.hideBody = it.pose.kind === "down" || (play.phase === "dead" && !ctx.replay); }
       return it;
     };
@@ -105,7 +111,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       list.push(item(p, theme.defense));
     }
     if (!loose) {
-      separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
+      if (offsets.size || (presnap && !ctx.huddle)) separatePresnapDefense(list, scale, s.los, { offsets, dt, cut: cut || ctx.huddle, active: presnap && !ctx.huddle });
       if (frame.eyes !== undefined && frame.eyes !== null && !ctx.huddle && !frame.coach) lanes.update(list, play, { eyes: frame.eyes, lens, scale, dt: playDt || (tape && !cut ? Math.max(0, shift) : 0), lead: pLead, cut: !!ctx.snap || first || rewound });
       else lanes.reset();
       apart.update(list, scale, dt, cut, !presnap, play.tapeHeld && play.phase === "dead" ? 0 : playDt);
@@ -126,9 +132,11 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
         // Take the move under him now, so his root never trails a frame.
         if (loose && after.get(it.p.id)) { it.x += J.release[0]; it.y += J.release[1]; }
       }
-      if (captured.down(it.p.id) || it.pose.kind === "down") owners.push(it.p.id);
-      if (give && (captured.down(it.p.id) || it.pose.kind === "down")) noteBody(aside, J, it.p.id);
-      if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+      if (it.pose.kind === "down" || captured.down(it.p.id)) {
+        owners.push(it.p.id);
+        if (give) noteBody(aside, J, it.p.id);
+        lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+      }
     }
     captured.placeHands(list, ctx, now);
     return { list, ghostList, ctx, play, eased, holder: ballHolder(play), lead, pLead, loose, tail,
