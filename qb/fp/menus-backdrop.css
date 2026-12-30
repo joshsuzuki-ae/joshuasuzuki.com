@@ -1,1 +1,134 @@
 /* First Person menus, backdrop: styles over menus.css. */
+/* --bd-top and --bd-foot are where the hero's open band starts and ends;
+   --bd-x and --bd-y are where the formation stands (js/menus/backdrop-view.js). */
+
+.qm .qm-window.bd-window {
+  --bd-top: 14%;
+  --bd-foot: 62%;
+  --bd-x: 58%;
+  --bd-y: 38%;
+  --bd-side: 100%;
+  --bd-ink: 6, 7, 10;
+  --bd-dim: 0.12;
+  --bd-hold: 0.72;
+}
+.qm .qm-window.bd-window[data-bd-light="day"] { --bd-dim: 0.16; --bd-hold: 0.78; }
+.qm .qm-window.bd-window[data-bd-light="night"] { --bd-dim: 0.04; --bd-hold: 0.68; }
+.qm .qm-window.bd-window[data-bd-sky="snow"] { --bd-dim: 0.22; --bd-hold: 0.84; }
+
+/* ------------------------------------------------------------ shade */
+.qm .bd-window .bd-shade {
+  background:
+    linear-gradient(180deg, rgba(var(--bd-ink), 0.62) 0, rgba(var(--bd-ink), 0.3) calc(var(--bd-top) * 0.7), transparent calc(var(--bd-top) + 8%)),
+    linear-gradient(180deg, transparent calc(var(--bd-foot) - 14%), rgba(var(--bd-ink), calc(var(--bd-hold) * 0.6)) var(--bd-foot), rgba(var(--bd-ink), var(--bd-hold)) calc(var(--bd-foot) + 12%), rgba(var(--bd-ink), 0.95) 100%),
+    radial-gradient(75% 70% at var(--bd-x) var(--bd-y), transparent 45%, rgba(var(--bd-ink), 0.5) 100%),
+    linear-gradient(rgba(var(--bd-ink), var(--bd-dim)), rgba(var(--bd-ink), var(--bd-dim)));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+/* Beside the buttons the words get a pool of shade of their own. */
+.qm .bd-window[data-bd-side] .bd-shade {
+  background:
+    linear-gradient(180deg, rgba(var(--bd-ink), 0.62) 0, rgba(var(--bd-ink), 0.3) calc(var(--bd-top) * 0.7), transparent calc(var(--bd-top) + 8%)),
+    radial-gradient(calc(var(--bd-side) * 1.25) calc((100% - var(--bd-foot)) * 1.35) at 8% 100%, rgba(var(--bd-ink), 0.9) 35%, rgba(var(--bd-ink), calc(var(--bd-hold) * 0.85)) 68%, transparent 100%),
+    linear-gradient(180deg, transparent calc(var(--bd-foot) - 8%), rgba(var(--bd-ink), calc(var(--bd-hold) * 0.35)) calc(var(--bd-foot) + 4%), rgba(var(--bd-ink), var(--bd-hold)) calc(var(--bd-foot) + 20%), rgba(var(--bd-ink), 0.94) 100%),
+    radial-gradient(70% 75% at var(--bd-x) var(--bd-y), transparent 50%, rgba(var(--bd-ink), 0.5) 100%),
+    linear-gradient(rgba(var(--bd-ink), var(--bd-dim)), rgba(var(--bd-ink), var(--bd-dim)));
+}
+/* Where the hero's words carry a shade of their own, as on phones. */
+.qm .bd-window[data-bd-shaded] .bd-shade {
+  background:
+    linear-gradient(180deg, rgba(var(--bd-ink), 0.6) 0, rgba(var(--bd-ink), 0.25) calc(var(--bd-top) * 0.8), transparent calc(var(--bd-top) + 30px)),
+    linear-gradient(180deg, transparent calc(var(--bd-foot) - 16px), rgba(var(--bd-ink), calc(var(--bd-hold) * 0.3)) calc(var(--bd-foot) + 12px), rgba(var(--bd-ink), 0.6) 100%),
+    radial-gradient(90% 60% at var(--bd-x) var(--bd-y), transparent 55%, rgba(var(--bd-ink), 0.4) 100%),
+    linear-gradient(rgba(var(--bd-ink), var(--bd-dim)), rgba(var(--bd-ink), var(--bd-dim)));
+}
+
+/* The start menu's dark surround goes the moment another screen opens, so
+   the shade that replaces it arrives at once. */
+.qm[data-kind="home"]:not([data-top="home"]) .qm-shade { transition: none; }
+
+/* Behind the other screens of the main menu. Situations, pause and the end
+   screens keep their own. */
+.qm[data-kind="home"][data-drawn][data-bd-light="day"]:is([data-top="playbook"], [data-top="settings"], [data-top="controls"], [data-top="credits"]) .qm-shade {
+  background:
+    radial-gradient(70% 60% at 0% 0%, color-mix(in srgb, var(--us2-wash) 38%, transparent), transparent 70%),
+    radial-gradient(60% 60% at 100% 100%, color-mix(in srgb, var(--them-wash) 26%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(8, 9, 12, 0.9), rgba(8, 9, 12, 0.95));
+}
+
+/* ------------------------------------------------------------ reveal */
+/* Transitions, so the reveal plays once, when the first frame lands. */
+.qm .bd-window .bd-standin { transition: opacity 800ms var(--ds-ease), visibility 0s 800ms; }
+.qm[data-drawn] .bd-window .bd-standin { visibility: hidden; }
+.qm .bd-window .bd-scene { transition: transform 900ms var(--ds-ease); transform-origin: var(--bd-x) var(--bd-y); }
+.qm[data-drawn] .bd-window .bd-scene { transform: scale(1.04); }
+.qm .bd-window .bd-veil {
+  background: radial-gradient(80% 80% at var(--bd-x) var(--bd-y), rgba(var(--bd-ink), 0.35), rgba(var(--bd-ink), 0.85));
+  opacity: 1;
+  transition: opacity 1100ms var(--ds-ease) 80ms;
+}
+.qm[data-drawn] .bd-window .bd-veil { opacity: 0; }
+/* Coming back from a game, the stadium is simply there. */
+.qm .bd-window[data-bd-back] :is(.bd-standin, .bd-veil) { transition: none; }
+.qm .bd-window[data-bd-back] .bd-standin { background: var(--ds-bg); }
+.qm .bd-window[data-bd-back] .bd-lights { display: none; }
+
+/* ------------------------------------------------------------ stand-in */
+.qm .bd-window .bd-standin {
+  --bd-sky-1: #070a14;
+  --bd-sky-2: #1a2440;
+  --bd-stand: #1a2030;
+  --bd-stand-2: #121722;
+  --bd-grass: #173a25;
+  --bd-grass-2: #1c442c;
+  --bd-glow: 235, 242, 255;
+  background: linear-gradient(180deg, var(--bd-sky-1), var(--bd-sky-2) 30%);
+}
+.qm .bd-window[data-bd-light="day"] .bd-standin { --bd-sky-1: #1f3a5e; --bd-sky-2: #5b7a9c; --bd-stand: #2c3444; --bd-stand-2: #232a37; --bd-grass: #1f4a2c; --bd-grass-2: #255433; --bd-glow: 255, 246, 225; }
+.qm .bd-window[data-bd-light="dusk"] .bd-standin { --bd-sky-1: #1a1c38; --bd-sky-2: #9a5640; --bd-stand: #272433; --bd-stand-2: #1d1b28; --bd-grass: #1d3f27; --bd-grass-2: #23492d; --bd-glow: 255, 205, 150; }
+.qm .bd-window[data-bd-sky="snow"] .bd-standin { --bd-grass: #3b5246; --bd-grass-2: #455d50; }
+
+.qm .bd-window .bd-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.bd-scene path { stroke-linejoin: round; stroke-linecap: round; }
+.bd-scene .bd-aisle { fill: none; stroke: rgba(8, 9, 12, 0.55); stroke-width: 3; }
+.bd-scene .bd-upper { fill: var(--bd-stand-2); }
+.bd-scene .bd-lower { fill: var(--bd-stand); }
+.bd-scene .bd-fascia { fill: color-mix(in srgb, var(--us2-wash) 60%, #0b0d12); }
+.bd-scene .bd-crowd { fill: none; stroke: rgba(255, 255, 255, 0.14); stroke-width: 2.5; stroke-dasharray: 0.5 5 1 7 0.5 4; }
+.bd-scene .bd-crowd-2 { stroke: color-mix(in srgb, var(--us2-glow) 40%, transparent); stroke-dasharray: 0.5 9 1 13; }
+.bd-scene .bd-crowd-3 { stroke: color-mix(in srgb, var(--them-glow) 30%, transparent); stroke-dasharray: 0.5 8 1 11; }
+.bd-scene .bd-rim { fill: none; stroke: rgba(var(--bd-glow), 0.35); stroke-width: 1; }
+.bd-scene .bd-wall { fill: #0b0d12; }
+.bd-scene .bd-apron { fill: color-mix(in srgb, var(--bd-grass) 55%, #0b0d12); }
+.bd-scene .bd-turf { fill: var(--bd-grass); }
+.bd-scene .bd-mow { fill: var(--bd-grass-2); }
+.bd-scene .bd-endzone { fill: color-mix(in srgb, var(--us2-wash) 55%, #0b0d12); }
+.bd-scene .bd-yards { fill: none; stroke: rgba(255, 255, 255, 0.2); stroke-width: 1.2; }
+.bd-scene .bd-bounds { fill: none; stroke: rgba(255, 255, 255, 0.5); stroke-width: calc(2.5px * var(--bd-k, 1)); }
+.bd-scene .bd-post { fill: none; stroke: #e8c547; stroke-width: calc(2.5px * var(--bd-k, 1)); }
+.bd-scene .bd-los { fill: none; stroke: rgba(108, 182, 255, 0.55); stroke-width: calc(2.5px * var(--bd-k, 1)); }
+.bd-scene .bd-foes { fill: color-mix(in srgb, var(--them-wash) 70%, #0b0d12); stroke: color-mix(in srgb, var(--them-glow) 55%, transparent); stroke-width: 1.5; }
+.bd-scene .bd-route { fill: none; stroke: rgba(245, 246, 248, 0.75); stroke-width: calc(3px * var(--bd-k, 1)); }
+.bd-scene .bd-tip { fill: rgba(245, 246, 248, 0.8); }
+.bd-scene .bd-route-glow { fill: none; stroke: rgba(255, 200, 61, 0.22); stroke-width: calc(12px * var(--bd-k, 1)); }
+.bd-scene .bd-route.bd-lead { stroke: var(--ds-accent); stroke-width: calc(4.5px * var(--bd-k, 1)); }
+.bd-scene .bd-tip.bd-lead { fill: var(--ds-accent); }
+.bd-scene .bd-man { fill: #0f1218; stroke: rgba(245, 246, 248, 0.9); stroke-width: calc(2px * var(--bd-k, 1)); }
+.bd-scene .bd-man-line { stroke: rgba(245, 246, 248, 0.55); stroke-width: calc(2px * var(--bd-k, 1)); }
+.bd-scene .bd-man.bd-lead { fill: var(--ds-accent); stroke: var(--ds-accent); }
+
+/* Light falling in from the corners, and a little of each team's color. */
+.qm .bd-window .bd-lights {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(40% 50% at 15% -10%, rgba(var(--bd-glow), 0.22), transparent 70%),
+    radial-gradient(40% 50% at 85% -10%, rgba(var(--bd-glow), 0.18), transparent 70%),
+    radial-gradient(55% 70% at 0% 25%, color-mix(in srgb, var(--us2-wash) 40%, transparent), transparent 70%),
+    radial-gradient(45% 60% at 100% 25%, color-mix(in srgb, var(--them-wash) 32%, transparent), transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qm .bd-window .bd-standin, .qm .bd-window .bd-scene, .qm .bd-window .bd-veil { transition: none; }
+  .qm[data-drawn] .bd-window .bd-scene { transform: none; }
+}
