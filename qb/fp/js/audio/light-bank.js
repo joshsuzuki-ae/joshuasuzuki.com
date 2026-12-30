@@ -10,12 +10,14 @@
 import { createLoopStream, createPulse, PIECE } from "./loop-stream.js";
 
 // Takes decoded ahead of sounds that can come in quick succession.
-const DEPTH = { hitLight: 2, gear: 2, plant: 2, scuffle: 2, bodyfall: 2, bounce: 3, bounceSoft: 3, catch: 2 };
+const DEPTH = { hitLight: 3, gear: 2, plant: 2, scuffle: 3, bodyfall: 2, bounce: 3, bounceSoft: 3, catch: 2 };
 const STEPS = new Set(["step", "stepWet", "stepSnow"]);
 const AT_MENU = { clap: 1, catch: 1 }; // the huddle's clap and the volume preview
 // Heard once a down at most: the next take can wait for the next down.
 const ONCE = new Set(["clash", "throw", "lob", "sack", "slide", "hitHeavy", "clap"]);
-const USED = 5; // seconds of this down's takes kept for its replay
+// No replay sounds these again: their takes go first.
+const UNKEPT = new Set(["clap", "breath", "whistle", "whistleLong", "heartbeat", "slowIn", "slowOut", "whoosh"]);
+const USED = 6; // seconds of this down's takes kept for its replay
 const FLYING = 3; // background decodes at once
 const SHORT = 10; // a sprite shorter than this many seconds is kept whole
 export const REMEMBERED = 45; // seconds of reactions the full cache held
@@ -27,8 +29,9 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
   let bank = null;
   let inner = null;
   const field = new Set(); // sprites whose takes are dealt this way
-  const whole = new Set(); // of those, the ones held whole
+  const whole = new Map(); // of those, the ones held whole
   const used = new Map(); // clip -> seconds, oldest first
+  const minor = new Set(); // of those, takes only background sounds used
   const spent = new Set(); // groups of ONCE heard on this down
   let usedFor = 0;
   let step = "step";
@@ -103,14 +106,19 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
 
   // A sprite too short to cut is decoded once and kept by the clip.
   async function compact(ab, how) {
-    const buf = await how.decode(ab.slice(0));
+    let buf = await how.decode(ab.slice(0));
     const shift = how.markerShift(buf, how.marker);
     const sr = buf.sampleRate;
     const edge = Math.round(0.01 * sr);
     return {
       bytes: 0,
       whole: true,
+      // Every clip is cut: the whole decode can go.
+      done() {
+        buf = null;
+      },
       async clip(c) {
+        buf ||= await how.decode(ab.slice(0));
         const start = Math.max(0, Math.round((c.s + shift) * sr));
         const a = Math.max(0, start - edge);
         const z = Math.min(buf.length, start + Math.ceil(c.d * sr) + edge);
@@ -151,7 +159,7 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
       if (!pieces) {
         if (!(ab instanceof ArrayBuffer)) return null;
         pieces = await compact(ab, how);
-        whole.add(name);
+        whole.set(name, pieces);
       }
       field.add(name);
       return pieces;
@@ -160,7 +168,11 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
     async fill(list) {
       if (!list.length) return [];
       const name = list[0].sprite;
-      if (whole.has(name)) return Promise.all(list.map((c) => bank.cut(c)));
+      if (whole.has(name)) {
+        const got = await Promise.all(list.map((c) => bank.cut(c)));
+        whole.get(name).done();
+        return got;
+      }
       if (field.has(name)) {
         const need = [...new Set(list.map((c) => c.group))].flatMap((g) => tend(g));
         queue = queue.filter((c) => !need.includes(c));
@@ -197,30 +209,57 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
       if (whole.has(c.sprite) || STEPS.has(c.group)) return;
       if (active) {
         if (ONCE.has(c.group)) spent.add(c.group);
-        api.keep(c);
+        api.keep(c, true);
       }
       tend(c.group, true);
       pump();
     },
-    // Keeps a take until the next down.
-    keep(c) {
+    // Keeps a take until the next down. Over the limit, takes of background
+    // sounds (`lesser`) go first.
+    keep(c, lesser = false) {
       if (!active || !dealt(c) || STEPS.has(c.group)) return;
+      if (UNKEPT.has(c.group)) lesser = true;
       if (used.has(c)) used.delete(c);
-      else usedFor += c.d;
+      else {
+        usedFor += c.d;
+        if (lesser) minor.add(c);
+      }
+      if (!lesser) minor.delete(c);
       used.set(c, c.d);
-      for (const [o, d] of used) {
-        if (usedFor <= USED || o === c) break;
+      while (usedFor > USED && used.size > 1) {
+        let o = null;
+        for (const m of used.keys()) {
+          if (m === c) continue;
+          o ||= m;
+          if (minor.has(m)) {
+            o = m;
+            break;
+          }
+        }
+        usedFor -= used.get(o);
         used.delete(o);
-        usedFor -= d;
+        minor.delete(o);
         spent.delete(o.group);
         tend(o.group);
       }
+    },
+    // This take will be asked for in a moment.
+    soon(c) {
+      if (!c || c.buf || !active || !dealt(c)) return;
+      api.keep(c, !used.has(c) || minor.has(c));
+      if (!queue.includes(c)) queue.unshift(c);
+      pump();
+    },
+    // A decoded take of the same sound to stand in for one that isn't.
+    instead(c) {
+      return bank.takes(c.group).find((o) => o.buf) || null;
     },
     // A new down: the last play's takes may go.
     down() {
       if (!used.size && !spent.size) return;
       const gone = new Set([...[...used.keys()].map((c) => c.group), ...spent]);
       used.clear();
+      minor.clear();
       spent.clear();
       usedFor = 0;
       for (const g of gone) tend(g);
@@ -244,6 +283,7 @@ export function createLightBank({ open, active = true, warm: warmCount = WARM } 
       active = on;
       if (!on) {
         used.clear();
+        minor.clear();
         spent.clear();
         usedFor = 0;
         inner.release();

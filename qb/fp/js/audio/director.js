@@ -23,6 +23,7 @@ const LANDS = 0.5;
 const GAINS = new Set(["complete", "run", "scramble"]);
 const BIG = new Set(["td", "bigPlay", "int", "fumble", "sack"]);
 const AHEAD = 0.2; // cues whose sound builds up to the moment go out this early
+const FORESEE = 0.6; // seconds ahead a replay's takes are asked for
 const LED = new Set(["throw", "lob"]);
 const JUMP = 0.5; // more tape than this in one frame was skipped
 const REPLAY_LEVEL = [0.9, 0.6, 0.4];
@@ -438,6 +439,17 @@ export function createDirector(out, { dice = Math.random } = {}) {
 
   // ------------------------------------------------------------ replay
 
+  // Tells what the replay will sound next, from its start if `from` is 0.
+  function foresee(rp, from) {
+    if (!out.foresee) return;
+    const level = REPLAY_LEVEL[Math.min(Math.max(0, rp.loop + (from < 0 ? 1 : 0)), REPLAY_LEVEL.length - 1)];
+    for (let i = from < 0 ? 0 : rp.i; i < rp.sorted.length; i++) {
+      const e = rp.sorted[i];
+      if (e.t > Math.max(0, from) + FORESEE) break;
+      if (e.c.clip && !(level < 0.5 && e.c.minor)) out.foresee(e.c.clip);
+    }
+  }
+
   function replay(tape, dt, end) {
     const s = play.s;
     let rp = play.replay;
@@ -462,6 +474,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
       if (play.hold === undefined) play.hold = play.post < 0.6 ? 1 : 0;
       seek(fresh ? 0 : t);
       rp.t = t;
+      rp.seen = -1;
       // Held on the last frame at first, the replay is silent until it starts over.
       if (fresh) rp.loop++;
       else if (rp.loop < 0 && t < end - 0.03) rp.loop = 0;
@@ -471,6 +484,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
         play.due = [];
         out.cut();
       }
+      foresee(rp, rp.loop < 0 ? -1 : t);
     }
     if (tape.paused) return;
     const level = rp.loop < 0 ? 0 : REPLAY_LEVEL[Math.min(rp.loop, REPLAY_LEVEL.length - 1)];
@@ -482,6 +496,11 @@ export function createDirector(out, { dice = Math.random } = {}) {
     if (ended) {
       rp.after += dt;
       clock = t + rp.after;
+    }
+    if (out.foresee && level && (clock - rp.seen > 0.2 || rp.seen < 0)) {
+      rp.seen = clock;
+      foresee(rp, clock);
+      if (clock > end - FORESEE) foresee(rp, -1);
     }
     if (level && (moved > 0 || ended)) {
       while (rp.i < rp.sorted.length && rp.sorted[rp.i].t <= clock + 0.02) {
@@ -595,6 +614,10 @@ export function createDirector(out, { dice = Math.random } = {}) {
         return;
       }
 
+      if (out.foresee && !play.foreseen) {
+        play.foreseen = true;
+        for (const c of play.cues) if (c.clip && c.t < FORESEE) out.foresee(c.clip);
+      }
       play.post += f.dt;
       const now = play.over + play.post;
       if (!f.tape && s.incompleteTail && f.film) footsteps(s, f.dt, now, 0.7);

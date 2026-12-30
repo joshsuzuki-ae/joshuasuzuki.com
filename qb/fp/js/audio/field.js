@@ -136,13 +136,18 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
       const gain = db(def.level) * p.gain * (o.gain ?? 1) * (def.vary ? 0.92 + 0.16 * dice() : 1);
       if (gain < 0.01) return null;
       if (!room(def.rank)) return null;
-      const clip = o.clip && o.clip.group === name ? o.clip : bank.pick(name);
+      let clip = o.clip && o.clip.group === name ? o.clip : bank.pick(name);
+      if (light && clip) {
+        // A replay's take that was let go gives way to one at hand.
+        if (!clip.buf && clip === o.clip && !(o.delay > 0.05)) clip = light.instead(clip) || clip;
+        if (!o.minor && !o.foot) light.keep(clip);
+      }
       if (light && clip && !clip.buf) {
         const speed = (o.speed || 1) * (1 + (dice() * 2 - 1) * def.vary) * (def.steady ? 1 : rate);
         const where = { ...p };
         const w = { again: !!o.again, clear: !!def.clear, off: false };
         const v = { src: null, g: null, at: now + Math.max(0, o.delay || 0), end: now + Math.max(0, o.delay || 0) + clip.d / speed, w };
-        light.keep(clip);
+        light.keep(clip, true);
         waiting.push(w);
         Promise.resolve(bank.cut(clip)).then((got) => {
           waiting = waiting.filter((x) => x !== w);

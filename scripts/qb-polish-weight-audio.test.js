@@ -159,10 +159,34 @@ test("takes a play used stay for its replay and go on the next down", async (t) 
   assert.ok(used.every((c) => c.buf));
   for (let i = 0; i < 30; i++) await bank.cut(bank.pick(["whistleLong", "breath", "clash", "scuffle"][i % 4]));
   await bank.idle();
-  assert.ok(seconds(heldIn(bank, "field")) < before + 7, "what a long play keeps is capped");
+  assert.ok(seconds(heldIn(bank, "field")) < before + 8, "what a long play keeps is capped");
   light.down();
   await bank.idle();
   assert.ok(seconds(heldIn(bank, "field")) < before + 1.5);
+});
+
+test("a long play keeps its main takes, and a replay's missing take is fetched or stood in for", async (t) => {
+  const { ctx, bank, light } = await lightBank(t, { only: ["field"] });
+  const field = createField(createMixer(ctx), bank, { dice: seeded(), light });
+  const main = ["snap", "clash", "throw"].map((g) => field.play(g).clip);
+  const lesser = [];
+  for (let i = 0; i < 30; i++) {
+    const c = bank.pick(["scuffle", "slide", "bodyfall", "lob", "hitHeavy", "sack", "hit"][i % 7]);
+    await bank.cut(c);
+    lesser.push(c);
+    await bank.idle();
+  }
+  assert.ok(main.every((c) => c.buf), "main takes outlast background ones");
+  const gone = lesser.find((c) => !c.buf);
+  assert.ok(gone);
+  const n = ctx.sources.length;
+  const got = field.play(gone.group, { clip: gone, again: true });
+  assert.equal(ctx.sources.length, n + 1, "sounded at once");
+  assert.equal(got.clip.group, gone.group);
+  light.soon(gone);
+  await bank.idle();
+  assert.ok(gone.buf, "fetched ahead");
+  assert.equal(field.play(gone.group, { clip: gone, again: true }).clip, gone);
 });
 
 test("at the menu only the clap and the preview wait decoded", async (t) => {
