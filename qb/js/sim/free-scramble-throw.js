@@ -35,11 +35,11 @@ export const THROW = {
   lengthShare: 0.3,
   drop: 7,
   // Error of a full run with the flow, and what across the body or backing away adds.
-  runSd: [0.26, 0.58, 1.6, 2],
-  acrossSd: [0.7, 0.65, 0.4, 0.4],
-  backSd: [0.6, 0.55, 0.35, 0.35],
+  runSd: [0.24, 0.55, 1.4, 1.8],
+  acrossSd: [0.4, 0.6, 0.6, 0.6],
+  backSd: [0.35, 0.55, 0.5, 0.5],
   // Share of arm speed a full run loses, and what across or back adds.
-  arm: [0.03, 0.05, 0.1, 0.11],
+  arm: [0.03, 0.05, 0.09, 0.1],
   armOff: [0.03, 0.03, 0.03, 0.03],
   // Share of his longest throw a full run loses.
   reach: 0.12,
@@ -72,7 +72,7 @@ export const THROW = {
   // Seconds after committing in which an arriving rush still counts.
   grace: 0.3,
   // A hard run in a clean pocket, and what it takes off a plus.
-  hardGrade: 5.6,
+  hardGrade: 5.2,
   // Seconds after a hard run in which a throw still on the run counts as one.
   hardFor: 0.4,
   hardCost: 0.5,
@@ -88,13 +88,17 @@ export const THROW = {
   // Circling: yards covered in the pocket and changes of direction.
   circlePath: 10,
   circleTurns: 2,
-  // Seconds an escape from pressure is given before a sack is a hold again.
+  // Seconds an escape from pressure is given: before a sack is a hold again,
+  // and in which a throw or a sack inside the pocket still follows it.
   escapeFor: 3,
   // Yards of a run begun under pressure that make it an escape in the pocket.
   dodge: 1.5,
   // What leaving a clean pocket, running into a rusher, drifting and circling cost.
   fault: 0.5,
 };
+
+// The name of a run's error, by the way he runs.
+const RUN_LABEL = { flow: "throwing on the run", across: "throwing across his body", back: "throwing on the retreat" };
 
 const ramp = (v, a, b) => clamp((v - a) / (b - a), 0, 1);
 const span = (v, [a, b]) => ramp(v, a, b);
@@ -211,7 +215,7 @@ export function freeThrow(state, aim, typeKey) {
   }
   const gait = step <= 0 ? "set" : pace >= THROW.hard ? "run" : "step";
   const way = gait === "set" ? "set" : back >= 0.5 && back >= across ? "back" : across >= 0.5 ? "across" : "flow";
-  const label = gait === "set" ? null : gait === "step" ? "resetting feet" : way === "flow" ? "throwing on the run" : "throwing across his body";
+  const label = gait === "set" ? null : gait === "step" ? "resetting feet" : RUN_LABEL[way];
   const press = f.throwPress || null;
   const pressedAt = press ? press.t : state.throwQueue ? state.throwQueue.t0 : state.t;
   const feet = f.footwork || null;
@@ -248,7 +252,7 @@ export function freeThrow(state, aim, typeKey) {
       left: commitment(state),
       now,
       // The rush when he began escaping it inside the pocket.
-      dodge: feet && feet.dodge && pressedAt - feet.dodge.t <= THROW.escapeFor ? rush(feet.dodge) : null,
+      dodge: dodgeAt(state, pressedAt),
       // Running hard with nobody near him, then or now.
       needless: gait === "run" && !boot && hard && !pressed(now) && !(feet && feet.go && pressed(feet.go)) && !state.hotFree,
     },
@@ -270,6 +274,13 @@ export function offSchedule(state) {
   const ti = state.throwInfo;
   if (ti && ti.run && typeof ti.run.off === "boolean") return ti.run.off;
   return !!state.scramble && !state.optionKeep;
+}
+
+// The rush when he began escaping it inside the pocket, if that was within
+// THROW.escapeFor of `t`.
+export function dodgeAt(state, t) {
+  const m = state.free && state.free.footwork;
+  return m && m.dodge && t - m.dodge.t <= THROW.escapeFor ? rush(m.dodge) : null;
 }
 
 // He pressed throw: the pace he had then goes into the throw.
@@ -322,7 +333,8 @@ export function trackFeet(state, dt) {
     if (pace >= THROW.hardGrade) m.hardAt = t;
     m.up += vy * dt;
     m.went += sp * dt;
-    if (m.went >= THROW.dodge && pressed(m.go) && !state.scramble && !onBoot(state, vx)) m.dodge = m.go;
+    // (The first escape stands for as long as it is given.)
+    if (m.went >= THROW.dodge && pressed(m.go) && !state.scramble && !onBoot(state, vx) && (!m.dodge || m.go.t - m.dodge.t > THROW.escapeFor)) m.dodge = m.go;
   }
   if (!state.scramble) {
     m.path += sp * dt;
