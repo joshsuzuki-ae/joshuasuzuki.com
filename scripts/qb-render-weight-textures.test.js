@@ -15,10 +15,17 @@ import { encoderFor, TABLE_W } from "../qb/gfx/textures/glsl.js";
 import { levelsOf, createEncoder } from "../qb/gfx/textures/gpu.js";
 import { loadCrowdAssets } from "../qb/gfx/render/crowd.js";
 import { readOnce, AS_IMAGE } from "../qb/gfx/textures/once.js";
-import { FORMATS, asked, choose, sample, halved, dbOf, sourceOf, adopt, createPacker } from "../qb/gfx/textures/index.js";
+import { FELL_KEY, isAppleGpu, deviceMemory, watchHidden } from "../qb/gfx/textures/guard.js";
+import { GFX_FORGET_MS, chooseRenderer } from "../qb/js/gameday/policy.js";
+import { FORMATS, MOST_MS, asked, setupFor, choose, sample, halved, dbOf, sourceOf, adopt, createPacker } from "../qb/gfx/textures/index.js";
 
 const src = (f) => fs.readFileSync(new URL(`../qb/${f}`, import.meta.url), "utf8");
 const quiet = (t) => t.mock.method(console, "warn", () => {});
+const APPLE = "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)";
+const NVIDIA = "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)";
+const SOFT = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)";
+const storage = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
+const tick = (ms = 5) => new Promise((res) => setTimeout(res, ms));
 
 // ---------------------------------------------------------------- stand-ins
 
@@ -83,6 +90,29 @@ test("compression is on where asked and the address can overrule it", () => {
   assert.equal(asked(false, "?textures=on"), "");
   assert.equal(asked(true, "?textures=astc"), "astc");
   assert.equal(asked(false, "?textures=bc7"), "bc7");
+});
+
+test("unasked, only Apple GPUs compress; the address forces it anywhere", () => {
+  const memory = deviceMemory(storage());
+  const on = (gpu, q = "", option = true) => setupFor(option, gpu, q, memory);
+  for (const gpu of [APPLE, "ANGLE (Apple, ANGLE Metal Renderer: Apple Paravirtual device, Unspecified Version)", "Apple M1, or similar"]) {
+    assert.ok(isAppleGpu(gpu), gpu);
+    assert.deepEqual(on(gpu), { gpu, first: "", memory });
+    assert.equal(on(gpu, "", false), null);
+    assert.equal(on(gpu, "?textures=off"), null);
+  }
+  const others = [NVIDIA, "ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics)", "ANGLE (AMD, ANGLE Metal Renderer: AMD Radeon Pro 5500M)", "Apple GPU", "Adreno (TM) 740", "", undefined];
+  for (const gpu of others) {
+    assert.equal(on(gpu), null, gpu);
+    assert.equal(on(gpu, "?gfx=force"), null, gpu);
+    assert.deepEqual(on(gpu, "?textures=on", false), { gpu, first: "", memory: null });
+    assert.deepEqual(on(gpu, "?textures=bc7"), { gpu, first: "bc7", memory: null });
+    assert.deepEqual(on(gpu, "?textures=astc"), { gpu, first: "astc", memory: null });
+  }
+  // Test machines, which reach the new renderer only with ?gfx=force, keep the path.
+  assert.ok(on(SOFT, "?gfx=force&level=0"));
+  assert.equal(chooseRenderer({ theme: { time: "day", weather: "clear" }, hardware3d: false }).renderer, "current");
+  assert.equal(on("ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)", "?gfx=force"), null);
 });
 
 test("each GPU gets the best format it offers", () => {
@@ -271,16 +301,128 @@ test("disposing, losing the context or cancelling stops the work", async (tt) =>
   assert.equal(warned.mock.callCount(), 0);
 });
 
+// ---------------------------------------------------------------- remembering
+
+test("a device that ran out of time skips compression on later visits", async (tt) => {
+  quiet(tt);
+  assert.ok(MOST_MS >= 4000 && MOST_MS <= 5000);
+  const disk = storage();
+  let now = 1e12;
+  const visit = () => deviceMemory(disk, () => now);
+  const P = createPacker(fakeRenderer(), { ...fakeEncoder({ hang: true }), most: 20, memory: visit() });
+  await P.pack([data()]);
+  assert.equal(JSON.parse(disk.getItem(FELL_KEY)).why, "too slow");
+
+  const e = fakeEncoder(), Q = createPacker(fakeRenderer(), { ...e, memory: visit() }), t = data();
+  assert.equal(Q.on, false);
+  assert.equal(Q.report.skipped, "too slow");
+  Q.warm();
+  await Q.pack([t]);
+  assert.equal(e.made.made, 0);
+  assert.ok(t.isDataTexture);
+
+  // Forced by the address, it still runs.
+  const F = createPacker(fakeRenderer(), { ...fakeEncoder(), ...setupFor(true, APPLE, "?textures=on", visit()) });
+  await F.pack([t]);
+  assert.ok(t.isCompressedTexture);
+
+  now += GFX_FORGET_MS;
+  assert.ok(createPacker(fakeRenderer(), { ...fakeEncoder(), memory: visit() }).on);
+});
+
+test("work that holds the page past the budget counts as too slow", async (tt) => {
+  quiet(tt);
+  let ms = 0;
+  const memory = deviceMemory(storage());
+  const P = createPacker(fakeRenderer(), { ...fakeEncoder(), clock: () => (ms += 3000), memory });
+  const a = image(), b = data();
+  await P.pack([a, b]);
+  assert.ok(a.isCompressedTexture && b.isDataTexture);
+  assert.equal(memory.fell(), "too slow");
+});
+
+test("losing the context while encoding is remembered", async (tt) => {
+  quiet(tt);
+  const run = async (how) => {
+    const r = fakeRenderer(), e = fakeEncoder({ hang: how === "disposed" }), memory = deviceMemory(storage());
+    const make = () => {
+      const E = e.make(), enc = E.encode;
+      E.encode = async (s, o) => {
+        if (how === "thrown" || (how === "returned" && s.width > 32)) { r.lost = true; if (how === "thrown") throw new Error("textures: context gone"); }
+        return enc(s, o);
+      };
+      return E;
+    };
+    const P = createPacker(r, { make, memory });
+    P.warm();
+    if (how === "compiling") { r.lost = true; P.dispose(); } else {
+      const going = P.pack([data()]);
+      // The game disposes a world as soon as it hears of the loss.
+      if (how === "disposed") { await tick(); r.lost = true; P.dispose(); }
+      await going;
+      P.dispose();
+    }
+    return memory.fell();
+  };
+  for (const how of ["compiling", "disposed", "thrown", "returned"]) assert.equal(await run(how), "context lost", how);
+});
+
+test("ordinary ends and other failures are not remembered", async (tt) => {
+  quiet(tt);
+  const memory = deviceMemory(storage());
+  let P = createPacker(fakeRenderer(), { ...fakeEncoder({ hang: true }), memory });
+  const going = P.pack([data()]);
+  await tick();
+  P.dispose();
+  await going;
+
+  const r = fakeRenderer();
+  P = createPacker(r, { ...fakeEncoder(), memory });
+  await P.pack([data()]);
+  P.rest();
+  await tick();
+  r.lost = true;
+  P.dispose();
+
+  await createPacker(fakeRenderer(), { ...fakeEncoder({ fail: "no" }), memory }).pack([data()]);
+  assert.equal(memory.fell(), "");
+});
+
+test("a page out of sight gets longer and is not held against the device", async (tt) => {
+  quiet(tt);
+  const doc = Object.assign(new EventTarget(), { hidden: false }), memory = deviceMemory(storage());
+  const P = createPacker(fakeRenderer(), { ...fakeEncoder({ hang: true }), most: 20, memory, away: watchHidden(doc) });
+  P.warm();
+  const t0 = performance.now(), going = P.pack([data()]);
+  doc.hidden = true; doc.dispatchEvent(new Event("visibilitychange"));
+  doc.hidden = false; doc.dispatchEvent(new Event("visibilitychange"));
+  await going;
+  assert.ok(performance.now() - t0 >= 70);
+  assert.equal(P.on, false);
+  assert.equal(memory.fell(), "");
+});
+
+test("storage that fails or holds nonsense does no harm", () => {
+  const disk = storage();
+  disk.setItem(FELL_KEY, "{oops");
+  assert.equal(deviceMemory(disk).fell(), "");
+  const full = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
+  assert.equal(deviceMemory(full).fell(), "");
+  deviceMemory(full).remember("too slow");
+  assert.equal(deviceMemory(full).fell(), "too slow");
+});
+
 // ---------------------------------------------------------------- in a world
 
 function fakeWorld(weight, held) {
   const shared = new Map(), store = {};
   for (const k of ["players", "assets", "crowd", "sideline"]) { store[k] = { k }; shared.set(store[k], { textures: new Set(held[k] || []) }); }
-  return { weight, shared, renderer: {}, gpu: "", data: store, store: { get: async (k) => store[k] } };
+  return { weight, shared, renderer: {}, gpu: APPLE, data: store, store: { get: async (k) => store[k] } };
 }
 
 test("First Person's worlds compress and QB1's do not", async () => {
-  const r = fakeRenderer(), make = () => createPacker(r, fakeEncoder());
+  const r = fakeRenderer(), make = (_, o) => createPacker(r, { ...o, ...fakeEncoder() });
+  assert.deepEqual(hooks({ ...fakeWorld(createWeight(false), {}), gpu: NVIDIA }, make), {});
   assert.deepEqual(hooks(fakeWorld(FULL, {}), make), {});
   assert.deepEqual(hooks(fakeWorld(undefined, {}), make), {});
   const a = image(), signs = image("signs");
@@ -297,6 +439,24 @@ test("First Person's worlds compress and QB1's do not", async () => {
   assert.ok(a.isCompressedTexture && signs.isCompressedTexture);
   assert.equal(b.textures.packed.length, 2);
   H.dispose();
+});
+
+test("a world on a device that fell before leaves its textures alone", async (tt) => {
+  const disk = storage();
+  Object.defineProperty(globalThis, "localStorage", { value: disk, configurable: true });
+  tt.after(() => { delete globalThis.localStorage; });
+  const r = fakeRenderer(), make = (_, o) => createPacker(r, { ...o, ...fakeEncoder() });
+  const H = hooks(fakeWorld(createWeight(true), {}), make);
+  r.lost = true;
+  H.dispose();
+  assert.equal(JSON.parse(disk.getItem(FELL_KEY)).why, "context lost");
+  r.lost = false;
+  const t = data(), w = fakeWorld(createWeight(true), { players: [t] }), again = hooks(w, make), b = {};
+  assert.deepEqual(Object.keys(again), ["loaded"]);
+  again.loaded(b, {});
+  assert.equal(b.textures.skipped, "context lost");
+  await tick();
+  assert.ok(t.isDataTexture);
 });
 
 test("a build waits for compression only before its textures go up", async () => {

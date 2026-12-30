@@ -6,14 +6,16 @@
 // of those images, once for each family of GPUs. Where the GPU offers no
 // fitting format, or anything goes wrong, a texture stays as it was.
 //
-// `?textures=off` turns this off; `?textures=on`, `=astc` or `=bc7` turns
-// it on in any world, the last two trying that family first.
+// Unasked, this runs only on Apple GPUs (guard.js). `?textures=off` turns
+// it off; `?textures=on`, `=astc` or `=bc7` turns it on in any world and
+// on any GPU, the last two trying that family first.
 import { THREE } from "../render/shared.js";
 import { progressed } from "../render/progress.js";
 import { freeTexture, isFreed, marked, materialTextures } from "../perf/memory.js";
 import { KINDS, markOf } from "./marks.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createEncoder } from "./gpu.js";
+import { trusted, deviceMemory, watchHidden } from "./guard.js";
 
 export const FORMATS = {
   bc7: { ext: "EXT_texture_compression_bptc", three: THREE.RGBA_BPTC_Format, gl: 0x8e8c, ch: [3, 4] },
@@ -22,14 +24,26 @@ export const FORMATS = {
   eac: { ext: "WEBGL_compressed_texture_etc", three: THREE.RG11_EAC_Format, gl: 0x9272, ch: [2] },
 };
 
+const here = () => (globalThis.location ? globalThis.location.search : "");
+
 // What is asked for: null for nothing, else the family to try first (""
 // for whichever suits the GPU).
-export function asked(option, search = globalThis.location ? globalThis.location.search : "") {
+export function asked(option, search = here()) {
   const q = new URLSearchParams(search || "").get("textures");
   if (q === "off" || q === "0") return null;
   if (q === "astc" || q === "bc7") return q;
   if (q === "on" || q === "1") return "";
   return option ? "" : null;
+}
+
+// The options for createPacker() in a world on `gpu`, or null to leave
+// its textures alone. What the address forces neither heeds nor adds to
+// what the device remembers.
+export function setupFor(option, gpu, search = here(), memory = deviceMemory()) {
+  const forced = asked(false, search);
+  if (forced !== null) return { gpu, first: forced, memory: null };
+  if (asked(option, search) === null || !trusted(gpu)) return null;
+  return { gpu, first: "", memory };
 }
 
 // The formats to try, best first, for each count of channels.
@@ -143,7 +157,9 @@ export async function encodeAll(enc, src, o) {
 // ---------------------------------------------------------------- a world
 
 const busy = new WeakMap(); // texture -> the conversion under way, whichever world began it
-const MOST_MS = 10000; // of work in all; what is left after that stays as it was
+export const MOST_MS = 5000; // of work in all; what is left after that stays as it was
+const SOFT_MS = 120000; // the same on software renderers
+const HIDDEN = 4; // times as long on a page that was out of sight
 const mb = (n) => +(n / 1048576).toFixed(2);
 
 // Keeps three.js's idea of the context right around raw GL work.
@@ -162,16 +178,24 @@ function beside(renderer) {
   };
 }
 
-export function createPacker(renderer, { gpu = "", first = "", make = createEncoder, most = isSoftwareRenderer(gpu) ? 12 * MOST_MS : MOST_MS, clock = () => performance.now() } = {}) {
+// `memory` (guard.js) keeps later worlds on this device from trying again
+// once the budget ran out or the context was lost under the encoder.
+export function createPacker(renderer, { gpu = "", first = "", make = createEncoder, most = isSoftwareRenderer(gpu) ? SOFT_MS : MOST_MS, clock = () => performance.now(), memory = null, away = watchHidden() } = {}) {
   const gl = renderer.getContext();
   const report = { formats: [], packed: [], kept: [], savedMB: 0, ms: 0, error: "" };
-  const plan = choose((e) => !!renderer.extensions.get(e), { gpu, first });
+  const before = memory ? memory.fell() : "";
+  const plan = before ? { 2: [], 3: [], 4: [] } : choose((e) => !!renderer.extensions.get(e), { gpu, first });
+  if (before) report.skipped = before;
   const checked = new Map();
   let enc = null, chain = Promise.resolve(), off = !(plan[2].length || plan[3].length), spent = 0, saved = 0, late = 0, giveUp;
   const over = new Promise((r) => (giveUp = r));
 
-  const release = () => { if (enc) { enc.dispose(); enc = null; } };
+  const release = () => { away.stop(); if (enc) { enc.dispose(); enc = null; } };
+  const remember = (why) => { if (memory && !off) memory.remember(why); };
+  // The encoder lives from the first compile until the work is done.
+  const lostUnder = () => { if (enc && gl.isContextLost()) remember("context lost"); };
   const stop = (e) => {
+    lostUnder();
     if (!off && e && !gl.isContextLost()) { report.error = String(e.message || e); console.warn("[gfx] textures stay uncompressed:", report.error); }
     off = true;
     clearTimeout(late);
@@ -180,7 +204,19 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
   };
   const encoder = () => {
     if (off) throw new Error("textures: stopped");
-    return (enc ||= make(gl, { around: beside(renderer), tick: progressed }));
+    if (!enc) { enc = make(gl, { around: beside(renderer), tick: progressed }); away.start(); }
+    return enc;
+  };
+  const tooLong = () => {
+    if (gl.isContextLost()) return stop();
+    if (!away.hidden()) remember("too slow");
+    stop(new Error("textures: took too long"));
+  };
+  const watch = (t0) => {
+    const limit = away.hidden() ? most * HIDDEN : most;
+    late = setTimeout(() => {
+      if (limit === most && away.hidden()) watch(t0); else tooLong();
+    }, Math.max(0, limit - spent - (clock() - t0)));
   };
 
   const pick = (ch) => {
@@ -218,13 +254,15 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
     const name = markOf(t), K = KINDS[name], src = sourceOf(t);
     if (!src || (src.data && src.channels < K.ch) || Math.max(src.width, src.height) > renderer.capabilities.maxTextureSize) return;
     const t0 = clock();
-    late = setTimeout(() => stop(new Error("textures: took too long")), Math.max(0, most - spent));
+    away.start();
+    watch(t0);
     try {
       const kind = await pick(K.ch);
       if (!kind || (K.kinds && !K.kinds.includes(kind))) { report.kept.push(name); return; }
       const levels = await encodeAll(encoder(), src, { kind, ch: K.ch, mips: t.generateMipmaps, srgb: t.colorSpace === THREE.SRGBColorSpace, weight: K.weight, good: K.good });
       // Something may have drawn with it, or let it go, meanwhile.
-      if (off || gl.isContextLost() || !alive() || !open(t)) return;
+      if (gl.isContextLost()) stop();
+      if (off || !alive() || !open(t)) return;
       upload(t, kind, levels, src);
       if (!t.name) t.name = name;
       const after = levels.reduce((s, l) => s + l.data.length, 0), before = src.width * src.height * src.depth * (src.channels || 4) * (levels.length > 1 ? 4 / 3 : 1);
@@ -235,6 +273,8 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
       clearTimeout(late);
       spent += clock() - t0;
       report.ms = Math.round(spent);
+      // A call that held the page up leaves the timer no chance to fire.
+      if (!off && spent > (away.hidden() ? most * HIDDEN : most)) tooLong();
     }
   }
 
