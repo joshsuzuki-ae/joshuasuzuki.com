@@ -238,7 +238,7 @@ export function gradeSnap(state) {
   if (r.kind === "sack" && free) {
     const g = done(r.fumble ? "Strip sack" : "Sack", { kind: "sack" });
     notes.unshift(freeSackNote(state, an && view.last, checks.feet));
-    notes.push(retreated(state) ? "Don't give ground: step up, get out or throw it away." : freePocketNote(state, checks.feet));
+    notes.push(retreated(state) ? "Don't give ground: step up, get out or throw it away." : freePocketNote(state, checks.feet, g));
     if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
     if (state.down === 3) notes.push(state.los >= 65 && state.los + (r.yards || 0) < 75 ? "Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it." : "Live for the next down: throw it away.");
     return g;
@@ -751,8 +751,8 @@ function freeSack(state, checks, ctx, out, charge) {
   const esc = sackEscape(state, k);
   const at = esc ? Math.max(esc.t, r.t - THROW.escapeFor) : r.t;
   const g = sackGrade(state, checks, ctx, at);
-  // (A sack charged to the protection owes nothing to the escape.)
-  if (esc && !k.off && (g.value === 0 || /^Held it/.test(g.why))) Object.assign(k, { inside: true, leftAt: esc.t, pressed: true });
+  // (A sack charged to the protection either way owes nothing to the escape.)
+  if (esc && !k.off && (g.value === 0 || /^Held it/.test(g.why) || sackGrade(state, checks, ctx).value !== g.value)) Object.assign(k, { inside: true, leftAt: esc.t, pressed: true });
   const back = retreated(state);
   const backValue = back >= 15 ? -2 : back >= 10 ? -1.5 : -1;
   const backed = () => {
@@ -799,13 +799,14 @@ function freeSackNote(state, answer, k) {
   return k.fault !== "held" && (k.off || k.inside || k.fault) && /You got to the last beat/.test(n) ? `Sacked at ${state.result.t.toFixed(2)} s.` : n;
 }
 
-function freePocketNote(state, k) {
+function freePocketNote(state, k, g) {
   if (k.fault === "into") return FEET_WORDS.intoNote;
   if (k.fault === "left") return scrambleNote(state);
   if (k.fault === "drift") return FEET_WORDS.driftNote;
   if (k.fault === "circle" || (!k.off && k.circled && k.fault === "held")) return FEET_WORDS.circleNote(yardsOf(k.path));
   if (!k.off && k.fault === "held" && k.drift >= THROW.drift) return FEET_WORDS.driftNote;
-  if (k.inside) return dodgeNote(state, dodgeAt(state, state.result.t));
+  // (A sack charged to the protection keeps the advice on it.)
+  if (k.inside && (g.play === 0 || k.fault === "held")) return dodgeNote(state, dodgeAt(state, state.result.t));
   return pocketNote(state);
 }
 
