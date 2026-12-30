@@ -1,0 +1,577 @@
+// One player's body from the moment he is set through his first steps out
+// of the stance. Feet and planted hands are held in world space; the trunk
+// is carried in the body's own frame, which turns after the way he faces.
+import { clamp, lerp, smooth, wrap, damp, spring } from "../../locomotion/math.js";
+import { makeFK, newPose } from "../../skeleton.js";
+import { PX, PY, PZ, YAW, TWIST, LEAN, ARCH, SIDE, ROLL, LOOK, NOD, TILT, SHRUG, REACH, SINK, DROP, F0, FN, FX, FZ, LIFT, FYAW, HEEL, TOE, KNEE, DOWN, A0, AN, HX, EX, DX, NX, GRIP, CURL, PIN, newSpec, pose, placeArms, arm, finish } from "./body.js";
+import { jit, liven } from "./roles.js";
+
+// How each kind of get-off carries the body. Heights and lengths in yards
+// of a standard body, angles in radians, times in seconds.
+//   hip, lean, z    where the trunk ends up
+//   rise            how long the trunk takes to get there
+//   push            how far the hips surge the way he goes
+//   wide, stag      half the base and the stagger kept in it
+//   swing, lift     one step's time and height
+//   stride          how far a foot may trail before it steps
+//   arms            "up" hands ready to strike, "pump" driving swing
+//   hold, fade      when the handover starts and how long it takes
+export const MODES = {
+  set: { hip: 0.88, lean: 0.56, z: -0.1, rise: 0.4, push: 0.07, wide: 0.3, stag: 0.14, swing: 0.17, lift: 0.075, stride: 0.17, first: 0.03, arms: "up", hands: 0.28, turn: 7, hold: 0.6, fade: 0.28, toe: 0.25, knee: 0.25, heel: 0.12 },
+  fire: { hip: 0.84, lean: 0.9, z: -0.06, rise: 0.4, push: 0.16, wide: 0.24, stag: 0.06, swing: 0.17, lift: 0.09, stride: 0.2, first: 0.03, arms: "up", hands: 0.3, turn: 7, hold: 0.6, fade: 0.3, toe: 0.15, knee: 0.2, heel: 0.3 },
+  rush: { hip: 0.9, lean: 0.92, z: 0.0, rise: 0.46, push: 0.16, wide: 0.16, stag: 0, swing: 0.2, lift: 0.16, stride: 0.3, first: 0.04, arms: "pump", hands: 0.26, turn: 10, hold: 0.5, fade: 0.3, toe: 0.08, knee: 0.1, heel: 0.3 },
+  burst: { hip: 0.95, lean: 0.8, z: 0.1, rise: 0.3, push: 0.18, wide: 0.13, stag: 0, swing: 0.24, lift: 0.22, stride: 0.36, first: 0.04, arms: "pump", hands: 0.24, turn: 9, hold: 0.1, fade: 0.28, toe: 0.05, knee: 0.05, heel: 0.25 },
+  cover: { hip: 0.9, lean: 0.58, z: -0.05, rise: 0.3, push: 0.06, wide: 0.25, stag: 0.06, swing: 0.18, lift: 0.09, stride: 0.22, first: 0.06, arms: "ready", hands: 0.26, turn: 10, hold: 0.08, fade: 0.28, toe: 0.15, knee: 0.2, heel: 0.15 },
+};
+
+// Room ahead of a man with nobody in his way, and the least gap kept
+// between his chest and the chest of the man he meets.
+export const OPEN = 3;
+const GAP = 0.64;
+
+const newFoot = () => ({ x: 0, y: 0, yaw: 0, heel: 0, lift: 0, toe: 0, knee: 0, down: 1, hx: 0, hz: 0, hyaw: 0, hheel: 0,
+  on: false, t: 0, dur: 0.2, fx: 0, fy: 0, fyaw: 0, fheel: 0, flift: 0, tx: 0, ty: 0, tyaw: 0, theel: 0, up: 0.05, kick: 0, rest: 0, lead: 0, ox: 0, oy: 0 });
+
+export function createBody(B, k) {
+  return {
+    B, k, S: null, out: newPose(B.sk), fk: makeFK(),
+    spec: newSpec(), from: newSpec(), to: newSpec(), abs: newSpec(), pins: new Float64Array(6), pinW: new Float64Array(6), pin0: new Float64Array(6),
+    feet: [newFoot(), newFoot()],
+    x: 0, y: 0, h: 0, hv: 0, h0: 0, x0: 0, y0: 0, // body on the field
+    vx: 0, vy: 0, v: 0, acc: 0, lx: 0, lz: 0, // velocity, world and body (rig units)
+    t: -1, mode: "", M: MODES.cover, delay: 0, steps: 0, last: -1, first: -1,
+    go: 0, strike: 0, strikeTo: 0, hit: { x: 0, v: 0 }, room: OPEN, give: { x: 0, v: 0 }, swing: 0, drop: 0, px: 0, pz: 0, look: 0, lookTo: 0, twistTo: 0, twist: 0,
+    snap: 0, snapUnder: false, both: false, t0: 0, switched: false, j: new Float64Array(8), inside: 1, edge: false, big: false, aim: 0, idleFor: 0, want: -1, waits: false,
+  };
+}
+
+// World <-> body frame (rig units about G.x, G.y facing G.h).
+const wX = (G, x, z) => G.x + (z * Math.cos(G.h) - x * Math.sin(G.h)) * G.k;
+const wY = (G, x, z) => G.y + (z * Math.sin(G.h) + x * Math.cos(G.h)) * G.k;
+const bX = (G, x, y) => (-(x - G.x) * Math.sin(G.h) + (y - G.y) * Math.cos(G.h)) / G.k;
+const bZ = (G, x, y) => ((x - G.x) * Math.cos(G.h) + (y - G.y) * Math.sin(G.h)) / G.k;
+
+// Sets him down in stance S at (x, y) facing `face`.
+export function settle(G, S, x, y, face) {
+  const P = S.plan, yaw = P[YAW], c = Math.cos(yaw), n = Math.sin(yaw);
+  G.S = S; G.x = G.x0 = x; G.y = G.y0 = y; G.h = G.h0 = face + yaw; G.hv = 0;
+  G.vx = G.vy = G.v = G.acc = G.lx = G.lz = 0;
+  G.t = -1; G.mode = ""; G.steps = 0; G.last = G.first = -1; G.go = G.strike = G.strikeTo = G.swing = G.drop = G.px = G.pz = 0;
+  G.hit.x = G.hit.v = 0; G.room = OPEN; G.give.x = G.give.v = 0;
+  G.look = G.lookTo = G.twist = G.twistTo = G.idleFor = 0; G.snap = 0; G.t0 = 0; G.switched = false; G.both = !!S.both;
+  G.inside = S.inside; G.edge = S.role === "tackle" || S.role === "tight2" || S.role === "tight3" || S.role === "wing";
+  G.big = G.B.girth > 0.5;
+  for (let i = 0; i < 8; i++) G.j[i] = jit(S.seed, 200 + i);
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i], o = F0 + i * FN, fx = P[o + FX], fz = P[o + FZ];
+    f.hx = fx * c - fz * n; f.hz = fz * c + fx * n; f.hyaw = P[o + FYAW] - yaw; f.hheel = P[o + HEEL];
+    f.x = wX(G, f.hx, f.hz); f.y = wY(G, f.hx, f.hz); f.yaw = G.h + f.hyaw;
+    f.heel = f.hheel; f.lift = 0; f.toe = P[o + TOE]; f.knee = P[o + KNEE]; f.down = 1; f.on = false; f.rest = 1;
+  }
+  for (let i = 0; i < 2; i++) {
+    const px = S.pins[i * 3], pz = S.pins[i * 3 + 2], bx = px * c - pz * n, bz = pz * c + px * n;
+    G.pinW[i * 3] = wX(G, bx, bz); G.pinW[i * 3 + 1] = wY(G, bx, bz); G.pinW[i * 3 + 2] = S.pins[i * 3 + 1];
+  }
+}
+
+// The stance with its life, in the body's frame.
+function stanceSpec(G, s, clock) {
+  const P = G.S.plan;
+  s.set(P);
+  liven(G.B, G.S, s, clock);
+  const yaw = P[YAW], c = Math.cos(yaw), n = Math.sin(yaw), x = s[PX], z = s[PZ];
+  s[PX] = x * c - z * n; s[PZ] = z * c + x * n; s[YAW] = 0;
+}
+
+function lift(f, tx, ty, tyaw, theel, dur, up, kick) {
+  f.on = true; f.t = 0; f.dur = dur; f.up = up; f.kick = kick;
+  f.fx = f.x; f.fy = f.y; f.fyaw = f.yaw; f.fheel = f.heel; f.flift = f.lift;
+  f.tx = tx; f.ty = ty; f.tyaw = tyaw; f.theel = theel;
+}
+function swingFoot(G, f, dt) {
+  f.t = Math.min(1, f.t + dt / f.dur);
+  const t = f.t, e = t * t * (3 - 2 * t);
+  // A driving stride holds the foot back while the heel comes up.
+  const g = f.kick > 0 ? lerp(e, t * t * (2.2 - 1.2 * t), f.kick) : e;
+  f.x = lerp(f.fx, f.tx, g); f.y = lerp(f.fy, f.ty, g);
+  f.yaw = f.fyaw + wrap(f.tyaw - f.fyaw) * e;
+  const arc = Math.sin(Math.PI * Math.pow(t, lerp(1, 0.8, f.kick))) * smooth(0, 0.3 + 0.15 * f.kick, t);
+  f.lift = f.flift * (1 - e) + f.up * arc;
+  f.heel = lerp(f.fheel, f.theel, e) + arc * (0.15 + 0.55 * f.kick);
+  f.toe = arc * 0.8;
+  f.down = 1 - smooth(0, 0.25, t) * (1 - smooth(0.75, 1, t));
+  if (t >= 1) { f.on = false; f.lift = 0; f.toe = 0; f.heel = f.theel; f.down = 1; f.rest = 0; }
+}
+
+// ---- Before the snap.
+// Follows the spot he is drawn at. Feet stay put and step over when the
+// spot moves. (gx, gy): where the move ends, when that is known.
+export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
+  const S = G.S, u = G.B.u, s = G.spec, k = G.k;
+  const dx = x - G.x, dy = y - G.y;
+  if (dt > 0) { const q = damp(0.05, dt); G.vx += (dx / dt - G.vx) * q; G.vy += (dy / dt - G.vy) * q; }
+  G.x = x; G.y = y;
+  G.h += wrap(face + S.plan[YAW] - G.h) * (dt > 0 ? damp(0.08, dt) : 0);
+  const A = G.feet[0], C = G.feet[1];
+  const rx = gx - x, ry = gy - y, left = Math.hypot(rx, ry) / k, sp = Math.hypot(G.vx, G.vy) / k;
+  G.idleFor = left > 0.01 || sp > 0.1 ? 0 : G.idleFor + dt;
+  const quick = left > 0.3 || sp > 1;
+  if ((!A.on && !C.on) || (quick && (A.on ? A.t : C.t) > 0.55)) {
+    // How far each foot is from where it will stand at the end.
+    const mx = left > 0.01 ? rx : G.vx, my = left > 0.01 ? ry : G.vy, ml = Math.hypot(mx, my) || 1;
+    let best = -1, be = (G.idleFor > 0.5 ? 0.06 : 0.11) * u, bs = -1e9;
+    for (let i = 0; i < 2; i++) {
+      const f = G.feet[i];
+      if (f.on) continue;
+      const ex = wX(G, f.hx, f.hz) + rx - f.x, ey = wY(G, f.hx, f.hz) + ry - f.y;
+      const e = Math.hypot(ex, ey) / k + Math.abs(wrap(G.h + f.hyaw - f.yaw)) * 0.2;
+      if (e <= be) continue;
+      // The foot on the side he goes leads; a foot left behind comes next.
+      const sc = e + ((ex * mx + ey * my) / ml / k) * 0.5 + (i === G.last ? -0.15 : 0);
+      if (sc > bs) { bs = sc; best = i; }
+    }
+    if (best >= 0) {
+      const f = G.feet[best];
+      let tx = rx, ty = ry;
+      const most = 0.42 * u;
+      if (left > most) { tx *= most / left; ty *= most / left; }
+      else if (left <= 0.01) { tx = G.vx * 0.1; ty = G.vy * 0.1; }
+      const far = Math.hypot(wX(G, f.hx, f.hz) + tx - f.x, wY(G, f.hx, f.hz) + ty - f.y) / k;
+      f.ox = tx - rx; f.oy = ty - ry;
+      lift(f, wX(G, f.hx, f.hz) + tx, wY(G, f.hx, f.hz) + ty, G.h + f.hyaw, f.hheel, quick ? 0.15 : 0.24, clamp(0.03 + far * 0.15, 0.04, 0.1) * u, 0);
+      G.last = best;
+    }
+  }
+  let moved = 0;
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i];
+    if (f.on) {
+      // Keep aiming at the spot as it moves.
+      const q = damp(0.04, dt) * (1 - smooth(0.6, 0.95, f.t));
+      f.tx += (wX(G, f.hx, f.hz) + rx + f.ox - f.tx) * q; f.ty += (wY(G, f.hx, f.hz) + ry + f.oy - f.ty) * q;
+      swingFoot(G, f, dt);
+    } else {
+      // Never left further behind than the leg reaches.
+      const ex = f.x - wX(G, f.hx, f.hz), ey = f.y - wY(G, f.hx, f.hz), l = Math.hypot(ex, ey), most = 0.4 * u * k;
+      if (l > most) { f.x -= ex * (1 - most / l); f.y -= ey * (1 - most / l); }
+    }
+    moved = Math.max(moved, f.lift);
+  }
+  stanceSpec(G, s, clock);
+  // The hips ride over the feet.
+  const hx = (bX(G, A.x, A.y) - A.hx + bX(G, C.x, C.y) - C.hx) / 2, hz = (bZ(G, A.x, A.y) - A.hz + bZ(G, C.x, C.y) - C.hz) / 2;
+  const kq = dt > 0 ? damp(0.06, dt) : 1;
+  G.px += (hx * 0.5 - G.px) * kq; G.pz += (hz * 0.5 - G.pz) * kq;
+  s[PX] += G.px; s[PZ] += G.pz;
+  // Hands on the turf come along, lifting while the feet step.
+  for (let i = 0; i < 2; i++) {
+    const o = A0 + i * AN;
+    if (!s[o + PIN]) continue;
+    const P = S.plan, yaw = P[YAW], c = Math.cos(yaw), n = Math.sin(yaw), px = S.pins[i * 3], pz = S.pins[i * 3 + 2];
+    const bx = px * c - pz * n, bz = pz * c + px * n, tx = wX(G, bx, bz), ty = wY(G, bx, bz);
+    const far = Math.hypot(tx - G.pinW[i * 3], ty - G.pinW[i * 3 + 1]) / G.k;
+    if (S.role === "center" || far > 0.03 * u || moved > 0) {
+      const k = S.role === "center" ? 1 : damp(0.06, dt);
+      G.pinW[i * 3] += (tx - G.pinW[i * 3]) * k; G.pinW[i * 3 + 1] += (ty - G.pinW[i * 3 + 1]) * k;
+    }
+    const up = S.role === "center" ? 0 : S.pins[i * 3 + 1] + moved * 1.5;
+    if (S.role !== "center") G.pinW[i * 3 + 2] += (up - G.pinW[i * 3 + 2]) * damp(0.05, dt);
+  }
+  s[SINK] = 0.1 * u;
+}
+
+// ---- The snap.
+// mode: a key of MODES. snap: seconds the center's hand rides the ball.
+export function launch(G, mode, delay, snap, under) {
+  G.from.set(G.spec);
+  G.t = 0; G.mode = mode; G.M = MODES[mode]; G.delay = delay; G.snap = snap; G.snapUnder = under;
+  G.x0 = G.x; G.y0 = G.y; G.h0 = G.h; G.vx = G.vy = G.v = G.acc = 0; G.hv = 0;
+  G.steps = 0; G.last = G.first = -1; G.pin0.set(G.pinW); G.px = G.pz = 0; G.switched = false; G.t0 = 0; G.want = -1; G.waits = false;
+  for (const f of G.feet) { f.lead = 0; f.rest = 1; }
+}
+
+// Changes what he is doing partway, easing over from where he is.
+export function switchTo(G, mode) {
+  if (mode === G.mode) return;
+  G.from.set(G.spec);
+  G.from[DROP] = 0;
+  for (let i = 0; i < 2; i++) G.from[A0 + i * AN + PIN] = 0;
+  G.mode = mode; G.M = MODES[mode]; G.t0 = G.t; G.switched = true;
+}
+
+// Off the mark hard, but gathering speed over the first instant.
+const burstOut = (x) => {
+  x = clamp(x, 0, 1);
+  const y = (x * x) / (x + 0.12) * 1.12, r = 1 - y;
+  return 1 - r * r * (1 - 0.3 * y);
+};
+
+const soft = (v, lim) => { const a = Math.abs(v), k = lim * 0.6; return a <= k ? v : Math.sign(v) * (k + (lim - k) * Math.tanh((a - k) / (lim - k))); };
+
+// Where foot i rests under the moving body, in the body's frame.
+function homeOf(G, i, out) {
+  const M = G.M, B = G.B, u = B.u, sg = i ? -1 : 1, f = G.feet[i];
+  const run = smooth(1.5, 4.5, G.v);
+  let w = M.wide * u * (1 + 0.12 * B.girth) * (1 + G.j[0] * 0.06);
+  if (M.arms === "pump") w = lerp(Math.max(w, 0.2 * u), w, run);
+  // The foot that led in the stance leads in the set.
+  const lead = G.S.lead || 1;
+  let z = (G.mode === "set" || G.mode === "fire" ? -0.04 : G.mode === "cover" ? 0 : -0.06) * u + sg * lead * M.stag * u * (1 - run * 0.6);
+  if (G.mode === "fire") z -= 0.06 * u;
+  // Early on the base is still partly the stance's.
+  const k = smooth(0, 0.5, G.t);
+  out[0] = lerp(f.hx, sg * w, 0.6 + 0.4 * k); out[1] = lerp(f.hz, z, 0.6 + 0.4 * k);
+  return out;
+}
+const hm = new Float64Array(2);
+
+function stepTarget(G, i, left) {
+  const f = G.feet[i], M = G.M, u = G.B.u, sg = i ? -1 : 1;
+  homeOf(G, i, hm);
+  // How long this foot will stay down after landing.
+  const v = G.v, pump = M.arms === "pump", stay = clamp(M.stride * u * 1.6 / Math.max(v, 0.5), 0.1, pump ? 0.26 : 0.22);
+  const ahead = left + stay * (pump ? 0.35 : 0.5);
+  let ax = G.vx * ahead + (G.v > 0.05 ? (G.vx / (G.v * G.k)) * 0.5 * G.acc * G.k * left * left : 0);
+  let ay = G.vy * ahead + (G.v > 0.05 ? (G.vy / (G.v * G.k)) * 0.5 * G.acc * G.k * left * left : 0);
+  // The first step reaches further than the slow start of the root asks.
+  if (f.lead > 0 && G.v > 0.02) {
+    const sp = G.v * G.k, want = f.lead * u * G.k, have = Math.hypot(ax, ay);
+    if (have < want) { ax = (G.vx / sp) * want; ay = (G.vy / sp) * want; }
+  }
+  const most = (M.stride * 1.5 + 0.22) * u * G.k, l = Math.hypot(ax, ay);
+  if (l > most) { ax *= most / l; ay *= most / l; }
+  // Feet land under where the body will face.
+  const h = G.h + clamp(G.hv * left, -0.5, 0.5), c = Math.cos(h), n = Math.sin(h);
+  let x = G.x + (hm[1] * c - hm[0] * n) * G.k + ax, y = G.y + (hm[1] * n + hm[0] * c) * G.k + ay;
+  // Never cross the other foot in a shuffle.
+  const o = G.feet[1 - i];
+  if (!o.on && M.arms !== "pump") {
+    const gap = (bX(G, x, y) - bX(G, o.x, o.y)) * sg, least = 0.16 * u;
+    if (gap < least) { const d = (least - gap) * sg * G.k; x += -Math.sin(G.h) * d; y += Math.cos(G.h) * d; }
+  }
+  f.tx = x; f.ty = y; f.tyaw = h + sg * M.toe;
+}
+
+function startStep(G, i, first) {
+  const f = G.feet[i], M = G.M, u = G.B.u, v = G.v;
+  const fwd = v > 0.1 ? G.lz / v : 1;
+  const drive = M.arms === "pump" ? smooth(0.3, 0.8, fwd) : 0;
+  let dur = M.swing * (1 + G.j[1] * 0.06);
+  if (M.arms === "pump") dur = lerp(0.19, M.swing + 0.04, smooth(1, 4, v)) * (1 + G.j[1] * 0.05);
+  else dur = lerp(dur + 0.02, dur - 0.02, smooth(0.5, 3.5, v));
+  f.lead = first ? (G.mode === "set" ? (G.edge ? 0.3 : 0.2) : G.mode === "fire" ? 0.28 : G.mode === "cover" ? 0.16 : G.mode === "burst" ? 0.3 : 0.34) : 0;
+  if (first && G.mode === "set") dur = G.edge ? 0.19 : 0.16;
+  const up = (M.lift * lerp(M.arms === "pump" ? 0.6 : 0.85, 1.3, smooth(0.5, 5, v)) * (M.arms === "pump" ? lerp(0.5, 1, drive) : 1)) * u;
+  lift(f, f.x, f.y, f.yaw, M.heel, dur, up, drive * smooth(0.5, 3, v + (first ? 1 : 0)));
+  stepTarget(G, i, dur);
+  G.steps++; G.last = i;
+}
+
+function gait(G, dt) {
+  const M = G.M, u = G.B.u, v = G.v, t = G.t - G.delay;
+  const A = G.feet[0], C = G.feet[1];
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i];
+    if (f.on) {
+      const ox = f.tx, oy = f.ty;
+      stepTarget(G, i, (1 - f.t) * f.dur);
+      // Settle on the spot before landing.
+      const k = (1 - smooth(0.6, 0.95, f.t)) * damp(0.03, dt);
+      f.tx = ox + (f.tx - ox) * k; f.ty = oy + (f.ty - oy) * k;
+      swingFoot(G, f, dt);
+    } else f.rest += dt;
+  }
+  if (t < 0) return;
+  const dx = v > 0.05 ? G.lx / v : 0, dz = v > 0.05 ? G.lz / v : 1;
+  if (G.steps === 0) {
+    if (t < M.first || G.waits) return;
+    if (v < 0.12 && t < 0.3) return;
+    if (v < 0.12 && G.mode !== "set" && G.mode !== "fire") return;
+    let i;
+    const ax = bX(G, A.x, A.y), az = bZ(G, A.x, A.y), cx = bX(G, C.x, C.y), cz = bZ(G, C.x, C.y);
+    const d = (ax - cx) * dx + (az - cz) * dz; // left foot ahead along travel
+    if (G.mode === "set" && dz < 0.2) {
+      // Kick-slide: the outside foot goes first going back, the near foot
+      // going across.
+      if (Math.abs(dx) > 0.6) i = dx > 0 ? 0 : 1;
+      else if (G.edge) i = G.inside > 0 ? 1 : 0;
+      else i = d > 0 ? 0 : 1;
+    } else if (Math.abs(dx) > 0.7 && M.arms !== "pump") i = dx > 0 ? 0 : 1;
+    else if (dz < -0.3) i = d > 0.05 ? 0 : d < -0.05 ? 1 : G.j[2] > 0 ? 0 : 1;
+    else if (G.want >= 0 && Math.abs(d) < 0.25 * u) i = G.want;
+    else i = d < -0.05 ? 0 : d > 0.05 ? 1 : Math.abs(dx) > 0.25 ? (dx > 0 ? 0 : 1) : G.j[2] > 0 ? 0 : 1;
+    G.first = i; startStep(G, i, true);
+    return;
+  }
+  const flying = M.arms === "pump" ? v > 2.5 && dz > 0.6 : v > 2.2;
+  let best = -1, be = 1;
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i], o = G.feet[1 - i];
+    if (f.on) continue;
+    homeOf(G, i, hm);
+    const ex = bX(G, f.x, f.y) - hm[0], ez = bZ(G, f.x, f.y) - hm[1], far = Math.hypot(ex, ez);
+    // A leg near the end of its reach comes up whatever the other does.
+    const spent = o.on && o.t > 0.4 && Math.hypot(bX(G, f.x, f.y) - G.spec[PX], bZ(G, f.x, f.y) - G.spec[PZ]) > 0.62 * u;
+    if (o.on && !spent && !(flying && o.t > 0.75)) continue;
+    if (spent) { best = i; break; }
+    const behind = -(ex * dx + ez * dz);
+    // Short quick steps off the ball, longer as he gathers speed.
+    const reach = M.stride * u * (M.arms === "pump" ? lerp(0.55, 1.15, smooth(0.5, 5, v)) : lerp(0.8, 1.3, smooth(0.5, 3.5, v)));
+    let e = Math.max(behind / reach, far / (reach * 1.5 + 0.06 * u), Math.abs(wrap(G.h + (i ? -1 : 1) * M.toe - f.yaw)) / 0.75);
+    // Keep alternating.
+    if (i === G.last) e *= 0.55; else if (v > 0.4 && f.rest > 0.04) e += 0.25;
+    if (f.rest < 0.03) e *= 0.5;
+    if (e > be) { be = e; best = i; }
+  }
+  if (best >= 0) startStep(G, best, false);
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i];
+    if (f.on) continue;
+    const ex = bX(G, f.x, f.y) - G.spec[PX], ez = bZ(G, f.x, f.y) - G.spec[PZ], l = Math.hypot(ex, ez), most = 0.72 * u;
+    if (l > most) { const q = (1 - most / l) * G.k, c = Math.cos(G.h), n = Math.sin(G.h); f.x -= (ez * c - ex * n) * q; f.y -= (ez * n + ex * c) * q; }
+  }
+  // A planted foot rolls up onto its toes as the body passes over it.
+  for (let i = 0; i < 2; i++) {
+    const f = G.feet[i];
+    if (f.on) continue;
+    homeOf(G, i, hm);
+    const back = hm[1] - bZ(G, f.x, f.y);
+    const want = Math.max(M.heel, clamp(M.heel + back * (M.arms === "pump" ? 1.6 : 1.0) / u, 0, 0.95));
+    f.heel += (want - f.heel) * damp(0.05, dt);
+    f.knee += (M.knee - f.knee) * damp(0.12, dt);
+  }
+}
+
+function setArm(s, i, x, y, z, ex, ey, ez, A) {
+  const o = A0 + i * AN, sg = i ? -1 : 1;
+  s[o + HX] = x * sg * A; s[o + HX + 1] = y * A; s[o + HX + 2] = z * A;
+  s[o + EX] = ex * sg; s[o + EX + 1] = ey; s[o + EX + 2] = ez;
+  s[o + DX] = 0; s[o + DX + 1] = -0.3; s[o + DX + 2] = 1; s[o + NX] = -sg; s[o + NX + 1] = 0; s[o + NX + 2] = 0;
+  s[o + GRIP] = 0; s[o + CURL] = 0.7; s[o + PIN] = 0;
+}
+function guardArm(s, i, x, y, z, A, clear) {
+  const o = A0 + i * AN, sg = i ? -1 : 1;
+  setArm(s, i, x + clear, y, z, 0.4, -1, -0.4, A);
+  s[o + DX] = -0.22 * sg; s[o + DX + 1] = 0.62; s[o + DX + 2] = 0.75;
+  s[o + NX] = -0.6 * sg; s[o + NX + 1] = -0.5; s[o + NX + 2] = 0.6;
+  s[o + GRIP] = 0.8; s[o + CURL] = 0.25;
+}
+function pumpArm(s, i, p, amp, A, clear) {
+  // p: +1 hand driven forward and up, -1 elbow driven back.
+  const q = p * amp;
+  const y = q > 0 ? lerp(-0.7, -0.25, q) : lerp(-0.7, -0.7, -q);
+  const z = q > 0 ? lerp(0.12, 0.64, q) : lerp(0.12, -0.4, -q);
+  const x = (q > 0 ? lerp(0.1, -0.08, q) : lerp(0.1, 0.18, -q)) + clear;
+  setArm(s, i, x, y, z, 0.35, lerp(-1, 0.3, clamp(-q, 0, 1)), -1, A);
+  s[A0 + i * AN + CURL] = 0.8;
+}
+
+// How far the left foot is ahead of the right.
+export const sepOf = (G) => bZ(G, G.feet[0].x, G.feet[0].y) - bZ(G, G.feet[1].x, G.feet[1].y);
+
+// Where foot f is headed: a swinging foot counts as most of the way there.
+const aheadZ = (G, f) => (f.on ? lerp(bZ(G, f.x, f.y), bZ(G, f.tx, f.ty), 0.75) : bZ(G, f.x, f.y));
+
+// One step of the get-off. (x, y): where he is; (vx, vy): how he moves;
+// face: the way the game turns him; t: seconds since the snap.
+export function drive(G, x, y, vx, vy, face, t, dt) {
+  const B = G.B, u = B.u, M = G.M, s = G.spec, to = G.to, from = G.from, A = B.reach;
+  G.t = t; G.x = x; G.y = y;
+  const v0 = G.v, kv = dt > 0 ? damp(0.02, dt) : 1;
+  G.vx += (vx - G.vx) * kv; G.vy += (vy - G.vy) * kv;
+  G.v = Math.hypot(G.vx, G.vy) / G.k;
+  if (dt > 0) G.acc += (clamp((G.v - v0) / dt, -10, 10) - G.acc) * damp(0.06, dt);
+  const tt = Math.max(0, t - G.delay);
+
+  // Turning. Blockers keep their chest to the line early on.
+  let goal = face;
+  if (G.mode === "set" || G.mode === "fire") {
+    const lim = lerp(0.35, 1.3, smooth(0.1, 0.6, t));
+    goal = G.h0 + clamp(wrap(face - G.h0), -lim, lim);
+    if (G.mode === "set" && G.edge) goal += -G.inside * 0.18 * smooth(0, 0.25, tt) * (1 - smooth(0.4, 0.8, t));
+  }
+  const err = wrap(goal - G.h), want = clamp(err * 9, -M.turn, M.turn) * smooth(0, 0.08, tt + 0.02);
+  G.hv += (want - G.hv) * damp(0.04, dt);
+  G.h += G.hv * dt;
+  const c = Math.cos(G.h), n = Math.sin(G.h);
+  G.lx = (-G.vx * n + G.vy * c) / G.k; G.lz = (G.vx * c + G.vy * n) / G.k;
+  const v = G.v, dx = v > 0.05 ? G.lx / v : 0, dz = v > 0.05 ? G.lz / v : 0;
+  G.go += ((v > 0.08 ? 1 : 0) - G.go) * damp(0.05, dt);
+  // Hands go out to meet a man and come back without a jolt.
+  G.strike = clamp(spring(G.hit, G.strikeTo, G.strikeTo > G.strike ? 0.06 : 0.12, dt), 0, 1);
+
+  gait(G, dt);
+
+  // ---- Trunk.
+  const fwd = smooth(-0.2, 0.7, dz), back = smooth(0.1, 0.8, -dz), run = smooth(1, 5, v);
+  let hip = M.hip + G.j[3] * 0.02, lean = M.lean + G.j[4] * 0.06, z = M.z;
+  if (G.mode === "set") {
+    // Sit back into the kick, chest over the knees.
+    lean -= 0.04 * back; z -= 0.03 * back;
+    if (!G.big) { hip += 0.02; lean -= 0.05; }
+  } else if (G.mode === "fire") {
+    // Giving ground on a run he still keeps his pads over his toes.
+    lean -= 0.12 * back; hip += 0.03 * back; z += 0.04 * fwd;
+  } else if (G.mode === "rush") {
+    hip += 0.05 * run; lean -= 0.12 * smooth(0.3, 0.8, t); z += 0.04 * run;
+    if (!G.big) { hip += 0.04; lean -= 0.12; }
+    lean = lerp(0.6, lean, 0.4 + 0.6 * fwd * G.go); hip = lerp(0.9, hip, 0.5 + 0.5 * G.go);
+  } else if (G.mode === "burst") {
+    hip += 0.04 * run; lean -= 0.1 * smooth(0.35, 0.8, t);
+    lean = lerp(0.55, lean, fwd * G.go);
+  } else {
+    lean += 0.15 * fwd * run - 0.08 * back; z += 0.08 * fwd * run;
+  }
+  // Meeting a man: hips drop and roll through.
+  hip -= 0.02 * G.strike; lean += (G.mode === "set" ? 0.12 : 0.04) * G.strike;
+
+  const L = G.feet[0], R = G.feet[1];
+  // Stride phase from the feet: +1 with the left foot ahead. The arms
+  // drive ahead of the legs, toward where each step will land.
+  let sep = clamp((aheadZ(G, L) - aheadZ(G, R)) / (0.45 * u), -1, 1);
+  if (M.arms === "pump" && G.last >= 0 && v > 0.6) {
+    // Between steps the arms already turn over for the next one.
+    const f = G.feet[G.last], sg = G.last ? -1 : 1, go = smooth(0.3, 0.8, dz);
+    const ph = f.on ? (G.steps > 1 ? lerp(-1, 1, smooth(0, 0.8, f.t)) : smooth(0, 0.8, f.t)) : lerp(1, 0.4, smooth(0.02, 0.18, f.rest));
+    sep = lerp(sep, sg * ph, go);
+  }
+  G.swing += (sep - G.swing) * (dt > 0 ? damp(0.045, dt) : 1);
+  const sw = G.swing, pump = M.arms === "pump" ? 1 : 0;
+  const bob = (L.on ? Math.sin(Math.PI * L.t) : 0) + (R.on ? Math.sin(Math.PI * R.t) : 0);
+
+  // The surge off the ball.
+  const surge = M.push * u * Math.sin(Math.PI * clamp(tt / 0.6, 0, 1)) * G.go;
+  let sx = dx * surge * 0.6, sz = dz * surge;
+  if (G.mode === "fire") { sz = Math.max(sz, 0) + surge * 0.5 * (1 - fwd); sx *= 0.8; }
+  const kp = dt > 0 ? damp(0.05, dt) : 1;
+  G.px += (sx - G.px) * kp; G.pz += (sz - G.pz) * kp;
+
+  to[PX] = G.px + (L.on ? -1 : R.on ? 1 : 0) * 0.012 * u * Math.min(1, bob);
+  to[PY] = (hip + (pump ? 0.025 : 0.012) * Math.min(1, bob)) * u;
+  to[PZ] = z * u + G.pz;
+  to[YAW] = 0;
+  G.twist += (G.twistTo - G.twist) * kp;
+  to[TWIST] = -sw * (pump ? 0.2 : 0.06) + clamp(err, -1, 1) * 0.35 + G.twist;
+  to[LEAN] = lean;
+  to[ARCH] = G.mode === "set" ? 0.02 : 0.05;
+  to[SIDE] = clamp(G.lx * 0.05, -0.14, 0.14) + clamp(-G.hv * 0.02, -0.1, 0.1) * run;
+  to[ROLL] = (L.on ? 0.04 : R.on ? -0.04 : 0) * Math.min(1, bob);
+  G.look += (G.lookTo - G.look) * (dt > 0 ? damp(0.08, dt) : 1);
+  to[LOOK] = clamp(G.look + clamp(err, -1, 1) * 0.4 - to[TWIST] * 0.7, -1.1, 1.1);
+  to[NOD] = 0.1 + lean * 0.25;
+  to[TILT] = 0;
+  to[SHRUG] = 0.04 + 0.04 * G.strike; to[REACH] = 0.08 + 0.14 * G.strike + (M.arms === "up" ? 0.06 : 0);
+  to[SINK] = 0; to[DROP] = 0;
+
+  // ---- Arms.
+  const clear = 0.04 + 0.08 * B.girth;
+  for (let i = 0; i < 2; i++) {
+    const p = i ? sw : -sw, o = A0 + i * AN, jit2 = G.j[5 + i] * 0.04;
+    if (M.arms === "up") {
+      const low = G.mode === "fire";
+      const hy = (low ? -0.46 : -0.2) + jit2 + 0.05 * G.strike, hz = (low ? 0.6 : 0.68) + 0.2 * G.strike + p * 0.04;
+      guardArm(to, i, -0.08 + (low ? 0.04 : 0), hy, hz, A, clear * 0.6);
+    } else if (M.arms === "pump") {
+      pumpArm(to, i, clamp(p * 1.15, -1, 1), lerp(0.6, 1, G.go), A, clear);
+      const hit = G.mode === "rush" ? G.strike : 0;
+      if (G.mode === "rush") {
+        const sg = i ? -1 : 1;
+        to[o] = lerp(to[o], (-0.08 + clear) * sg * A, hit); to[o + 1] = lerp(to[o + 1], -0.24 * A, hit); to[o + 2] = lerp(to[o + 2], 0.82 * A, hit);
+        to[o + EX] = lerp(to[o + EX], 0.35 * sg, hit); to[o + EX + 1] = lerp(to[o + EX + 1], -1, hit); to[o + EX + 2] = lerp(to[o + EX + 2], -0.35, hit);
+        to[o + DX] = -0.2 * sg; to[o + DX + 1] = 0.6; to[o + DX + 2] = 0.78; to[o + NX] = -0.6 * sg; to[o + NX + 1] = -0.5; to[o + NX + 2] = 0.6;
+        to[o + GRIP] = 0.85 * hit; to[o + CURL] = lerp(0.8, 0.25, hit);
+      }
+    } else if (G.S.role === "press") {
+      guardArm(to, i, -0.06, -0.32 + jit2, 0.6 + 0.2 * G.strike, A, clear * 0.5);
+    } else {
+      pumpArm(to, i, p, 0.55, A, clear);
+      to[o + 2] += 0.1 * A;
+    }
+  }
+
+  // ---- Out of the stance.
+  const since = G.switched ? t - G.t0 : tt;
+  // The center stays down over the ball until it is gone.
+  const lag = G.snap > 0 && !G.switched ? G.snap * 0.6 : 0;
+  // Out of a hand on the turf a runner comes up more gradually.
+  const rise = M.rise * (1 + G.j[7] * 0.1) * (G.S.low ? (G.mode === "burst" ? 1.4 : 1) : 0.85);
+  const e = burstOut((since - lag) / (G.switched ? 0.3 : rise));
+  const eh = G.switched ? smooth(0, 0.3, since) : burstOut((since - 0.01) / (M.hands + (G.S.low ? 0.06 : 0)));
+  const el = smooth(0, 0.3, since);
+  for (let i = 0; i < F0; i++) s[i] = from[i] + (to[i] - from[i]) * e;
+  s[LOOK] = lerp(from[LOOK], to[LOOK], el); s[NOD] = lerp(from[NOD], to[NOD], el);
+  s[SINK] = 0;
+  for (let i = 0; i < 2; i++) {
+    const o = A0 + i * AN;
+    let k = eh;
+    const rides = G.snap > 0 && !G.switched && (i === 1 || G.both);
+    if (rides) k = smooth(G.snap * 0.8, G.snap + 0.24, t);
+    for (let j = 0; j < 14; j++) s[o + j] = from[o + j] + (to[o + j] - from[o + j]) * k;
+    // A hand that had no set turn takes the new one at once.
+    if (from[o + GRIP] < 0.05) for (let j = DX; j < GRIP; j++) s[o + j] = to[o + j];
+    else if (to[o + GRIP] < 0.05) for (let j = DX; j < GRIP; j++) s[o + j] = from[o + j];
+    s[o + PIN] = rides ? 1 - k : from[o + PIN] * (1 - k);
+    if (rides) {
+      // The snapping hand sweeps the ball back between his legs.
+      const q = clamp(t / (G.snap * 1.4), 0, 1), w = q * q * (3 - 2 * q), sweep = (G.snapUnder ? 0.3 : 0.6) * u * w;
+      const bx = G.pin0[i * 3], by = G.pin0[i * 3 + 1];
+      G.pinW[i * 3] = bx - Math.cos(G.h0) * sweep * G.k; G.pinW[i * 3 + 1] = by - Math.sin(G.h0) * sweep * G.k;
+      G.pinW[i * 3 + 2] = G.pin0[i * 3 + 2] + (G.snapUnder ? 0.3 : 0.22) * u * w * w;
+    }
+  }
+  // Keep the hips over the feet.
+  const mx = (bX(G, L.x, L.y) + bX(G, R.x, R.y)) / 2, mz = (bZ(G, L.x, L.y) + bZ(G, R.x, R.y)) / 2;
+  const lim = (pump ? 0.32 : 0.26) * u;
+  const ox = s[PX] - mx, oz = s[PZ] - mz;
+  const fixX = ox - soft(ox, lim), fixZ = oz - soft(oz, lim);
+  s[PX] -= fixX * e; s[PZ] -= fixZ * e;
+  makeRoom(G, s, mz, lim, dt);
+}
+
+// Two men meeting with their roots a yard apart would drive through each
+// other at full lean. Each keeps his chest in his own half of the gap:
+// the hips sit back and the trunk comes up, with the knees bent to stay low.
+function makeRoom(G, s, mz, lim, dt) {
+  const B = G.B, u = B.u, T = B.torso;
+  const reach = s[PZ] + T * Math.sin(s[LEAN] + B.rest), most = (G.room - GAP * u) / 2;
+  // Eased in from the stance, and held back while the center has the ball.
+  const on = smooth(G.snap * 0.5, G.snap * 0.5 + 0.12, G.t);
+  const want = clamp(reach - most, 0, 0.6 * u) * on;
+  const give = Math.max(0, spring(G.give, want, want > G.give.x ? 0.07 : 0.1, dt));
+  if (give < 1e-4) return;
+  const back = Math.min(give * 0.5, Math.max(0, s[PZ] - (mz - lim * 0.9)), 0.2 * u);
+  const left = Math.max(0, give - back), lean0 = s[LEAN];
+  const lean = Math.max(Math.min(lean0, 0.3), Math.asin(clamp(Math.sin(lean0 + B.rest) - left / T, -1, 1)) - B.rest);
+  s[PZ] -= back; s[LEAN] = lean;
+  s[PY] -= Math.min(0.1 * u, T * (Math.cos(lean) - Math.cos(lean0)) * 0.8);
+  s[NOD] -= (lean0 - lean) * 0.25;
+}
+
+// Lays the body out in rig frame `f` and poses it into G.out and G.fk.
+export function draw(G, f, dt, fresh = false) {
+  const B = G.B, s = G.spec, c = Math.cos(f.face), n = Math.sin(f.face), k = f.k;
+  const turn = wrap(G.h - f.face), tc = Math.cos(turn), tn = Math.sin(turn);
+  const ox = f.x - G.x, oy = f.y - G.y;
+  // Body origin in rig space.
+  const rx = (ox * n - oy * c) / k, rz = -(ox * c + oy * n) / k;
+  const px = s[PX], pz = s[PZ];
+  s[PX] = rx + px * tc + pz * tn; s[PZ] = rz + pz * tc - px * tn; s[YAW] = turn;
+  for (let i = 0; i < 2; i++) {
+    const F = G.feet[i], o = F0 + i * FN, dx = F.x - f.x, dy = F.y - f.y;
+    s[o + FX] = (-dx * n + dy * c) / k; s[o + FZ] = (dx * c + dy * n) / k;
+    s[o + LIFT] = F.lift; s[o + FYAW] = turn + wrap(F.yaw - G.h); s[o + HEEL] = F.heel; s[o + TOE] = F.toe; s[o + KNEE] = F.knee; s[o + DOWN] = F.down;
+    const qx = G.pinW[i * 3] - f.x, qy = G.pinW[i * 3 + 1] - f.y;
+    G.pins[i * 3] = (-qx * n + qy * c) / k; G.pins[i * 3 + 1] = G.pinW[i * 3 + 2]; G.pins[i * 3 + 2] = (qx * c + qy * n) / k;
+  }
+  const sink = s[SINK];
+  const most = G.t < 0 ? sink : 0.16 * B.u;
+  s[SINK] = 0; s[DROP] = G.drop;
+  const need = Math.min(pose(B, G.out, G.fk, s), most);
+  if (fresh) { if (Math.abs(need - G.drop) > 1e-4) { G.drop = s[DROP] = need; pose(B, G.out, G.fk, s); } }
+  else if (dt > 0) G.drop += (need - G.drop) * damp(need > G.drop ? 0.03 : 0.1, dt);
+  placeArms(B, G.fk, s, G.abs, G.pins);
+  arm(B, G.out, G.fk, G.abs, 0); arm(B, G.out, G.fk, G.abs, 1);
+  finish(B, G.out, G.fk);
+  // Back to the body's frame.
+  s[PX] = px; s[PZ] = pz; s[YAW] = 0; s[SINK] = sink; s[DROP] = 0;
+}
