@@ -136,9 +136,9 @@ test("the reason qualifies a grade that points away from the outcome", async () 
   assert.equal(M.reasonOf(s, stopped).link, "The corner closed on it, but graded the same caught or not.");
   assert.ok(!strings(M.breakdownOf(s, stopped)).some((t) => /closed on it|Graded on/.test(t)), "the breakdown leaves that line to the slab");
   r = M.reasonOf(s, as({ kind: "int", yards: 0 }, { play: -0.5, why: "Late.", notes: ["Graded on the decision (13% pick risk on that read), not the bounce: not a danger play."] }));
-  assert.match(r.link, /13% pick risk/);
+  assert.equal(r.link, "Graded on read and timing, not the interception.");
   r = M.reasonOf(s, as({ kind: "int", yards: 0 }, { play: -0.5, why: "Late.", notes: ["Graded on the decision (0% pick risk on that read), not the bounce: not a danger play."] }));
-  assert.match(r.link, /^A rare pick/);
+  assert.equal(r.link, "Graded on read and timing, not the interception.");
   r = M.reasonOf({ ...s, togo: 7 }, as({ kind: "complete", yards: 8 }, { play: 0, why: "6 yards in the air, short of the sticks." }, { firstDown: true }));
   assert.ok(!/short of the sticks/.test(r.text), r.text);
   r = M.reasonOf(s, as({ kind: "complete", yards: 10 }, { play: 0.5, why: "Through the sticks in the air: 11 yards." }, { firstDown: true }));
