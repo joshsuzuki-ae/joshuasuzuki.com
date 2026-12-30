@@ -1,6 +1,7 @@
 // Scrubbing and holding First Person's replay tapes: the spacing between
-// players stands still on a held dead frame, and the catch ease follows
-// the moment shown (qb/js/gameday/tape-scrub.js, qb/gfx/anim/ease.js).
+// players stands still on a held dead frame, the catch ease follows the
+// moment shown (qb/js/gameday/tape-scrub.js, qb/gfx/anim/ease.js), and a
+// seek puts back the spacing drawn there (tape-kept.js, tape-kept-round.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -221,11 +222,11 @@ test("spacing sought back to a played step is what was drawn there", () => {
 });
 
 test("spacing on a step never played, and on QB1's tape, is as it was", () => {
-  const run = (at, path = [150, 151, 152, 60, 61, 100, 101]) => path.map((x) => at(x, { paused: true }));
+  const run = (at, path = [150, 151, 152, 60, 61, 100, 101], paused = true) => path.map((x) => at(x, { paused }));
   const a = run(spacer(SACK)), b = run(spacer(SACK, { apart: createApart() }));
   a.forEach((s, i) => assert.equal(gap(s, b[i]), 0));
   const path = [...Array(100).keys(), 60, 61, 90];
-  const c = run(spacer(SACK, { qb1: true })), d = run(spacer(SACK, { apart: createApart(), qb1: true }));
+  const c = run(spacer(SACK, { qb1: true }), path, false), d = run(spacer(SACK, { apart: createApart(), qb1: true }), path, false);
   c.forEach((s, i) => assert.equal(gap(s, d[i]), 0));
 });
 
