@@ -2,6 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
+import { scrubbable, createCatchClock } from "./tape-scrub.js";
 import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest, freeHelmet, freeHelmetAfter, freeHelmetTurn, freeFinish } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -3913,6 +3914,7 @@ export function createCatchEase() {
   let shownAt = null;
   let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
+  const clock = createCatchClock();
   return {
     // opts: now (the picture's clock, seconds), lead (seconds past the last
     // simulation step), replay (the teach tape is playing: it runs at half
@@ -3928,6 +3930,9 @@ export function createCatchEase() {
       const air = state.ball.state === "air";
       if (state.offense) easedFor.delete(state.offense);
       const replaying = replay || !!state.tape;
+      // A tape that is scrubbed times it from the moment shown alone.
+      const taped = !replay && scrubbable(state);
+      if (taped) cut = false;
       if (!replaying) {
         if (cut) skipped = cf || null;
         else if (!cf || cf !== skipped) skipped = null;
@@ -3944,7 +3949,10 @@ export function createCatchEase() {
       let since = Infinity;
       let span = Math.max(0.1, hop / 6);
       if (hop >= 0.05) {
-        if (replay) {
+        if (taped) {
+          shownAt = null;
+          since = clock.since(state, lead);
+        } else if (replay) {
           if (air) shownAt = null;
           else if (wasAir) shownAt = now;
           if (shownAt !== null) {

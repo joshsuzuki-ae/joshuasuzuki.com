@@ -4,6 +4,7 @@
 // the first taped step that shows the catch, and keeps that timing in the
 // aftermath played on past the end of the tape.
 import { DT } from "../../js/sim/engine.js";
+import { scrubbable } from "../../js/gameday/tape-scrub.js";
 
 const MOST = 0.1; // seconds; seen later than this, the catch was skipped
 
@@ -14,6 +15,10 @@ export function tapeEase(ease) {
     // `cut`: this frame does not follow on from the last.
     update(s, o, cut) {
       const cf = s.catchFrom, tape = !!s.tape;
+      // A scrubbable tape times the ease itself, from its first step that
+      // shows the catch. The aftermath after it runs on the simulation's
+      // clock, where that same moment is cf.t.
+      if (scrubbable(s)) { next = timed = null; of = cf; return ease.update(s, o); }
       if (cut || !cf || cf !== of) timed = null;
       of = cf;
       if (cf && tape && s.ball.state === "air") {
