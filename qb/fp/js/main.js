@@ -19,7 +19,7 @@ import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { SLOW_BUILD_MS, slowBuildSheet } from "../../js/ui/slow-build.js";
 import { createOracle } from "../../js/app/oracle-client.js";
-import { createFpSound } from "./audio/index.js";
+import { createFpSound, CREDITS as SOUND_CREDITS } from "./audio/index.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
@@ -44,6 +44,7 @@ import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
+import { createAftermath } from "./motion/aftermath.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
@@ -59,6 +60,7 @@ import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { createInterfaceInput } from "./interface/input.js";
 import { createLayout } from "./hud/kit.js";
 
 import * as hudPresnap from "./hud/presnap.js";
@@ -214,7 +216,7 @@ function clipsDue() {
   if (clips.wanted && audio.enabled) loadClips();
 }
 const events = createGameEvents();
-wireSound(events, audio, fpSound.wiring);
+const wired = wireSound(events, audio, fpSound.wiring);
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -324,6 +326,7 @@ const ctl = controls.settings.values;
 const input = createInput({ app, view, values: ctl, now: clock.now, manual: () => clock.manual });
 input.syncHold(stage);
 controls.onChange(() => input.syncHold(stage));
+const uiInput = createInterfaceInput({ app, overlay, now: clock.now });
 const stick = createStick(stage);
 // ?fake=turn: on under-center play action, turn the helmet to the back at the
 // fake and back downfield (FAKE_TURN in view.js). Without it, eyes stay downfield.
@@ -333,7 +336,7 @@ const meter = createMeter();
 const paced = { start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length };
 // ?gfx=new: the new renderer where it can draw the game (picture-next.js).
 const gfx = nextGate(location.search);
-const CREDITS = creditsWith(gfx, WORLD_CREDITS);
+const CREDITS = [...creditsWith(gfx, WORLD_CREDITS), ...SOUND_CREDITS];
 const governor = gfx
   ? createSplitGovernor(createGovernor(paced), createNextPacer({ enabled: paced.enabled, start: nextLevel(quality(), fixedLevel) ?? 0, onTooSlow: () => gfx.tooSlow(), past: gfx.past }), () => !!(picture && picture.isNew), () => !picture.building && !previewDirty && !pendingCloseOverlay)
   : createGovernor(paced);
@@ -782,8 +785,8 @@ function sitHush() {
 }
 
 // The foot meeting the ball.
-function sitKick() {
-  audio.kick();
+function sitKick(kind) {
+  audio.kick(kind);
 }
 
 // The new renderer draws the kicked ball (gfx/football/kick.js).
@@ -1227,7 +1230,7 @@ function triggerSitFieldGoal() {
   if (g && g.specialResult && g.specialResult.kind === "fg") {
     const sp = g.specialResult;
     if (audio.enabled) {
-      sitKick();
+      sitKick("fg");
       sitReact(sp.good ? "bigPlay" : "incomplete");
     }
     sitShowKick("fg", { good: sp.good, dist: sp.dist, over: g.sitGame && g.sitGame.series && g.sitGame.series.over });
@@ -1277,7 +1280,7 @@ function triggerSitPunt() {
   const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
   if (ok && punted) {
     if (audio.enabled) {
-      sitKick();
+      sitKick("punt");
       if (g && !g.over) sitReact("complete");
     }
     if (g && g.recap) {
@@ -1325,7 +1328,7 @@ function triggerSitTry(kind) {
     const note = (over && over.note) || "Extra point complete.";
     const patGood = !!(over && over.tryGood);
     if (audio.enabled) {
-      sitKick();
+      sitKick("pat");
       sitReact(patGood ? "bigPlay" : "incomplete", 700);
     }
     sitShowKick("pat", { good: patGood, over });
@@ -1359,11 +1362,11 @@ function triggerSitAdvance({ onside = false } = {}) {
   if (!step) return null;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
-      sitKick();
+      sitKick("onside");
       audio.sfx("bounce", { delay: 0.25 });
       sitReact(step.kind === "onsideRecovered" ? "td" : "int", 600);
     } else if (prevKind === "td" || prevKind === "fg") {
-      sitKick();
+      sitKick("kickoff");
       sitReact(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete");
     } else {
       audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
@@ -1434,6 +1437,7 @@ const sitUiCtrl = {
 function startSituationGame(situationOrId) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -1523,6 +1527,7 @@ let pendingResume = null;
 async function newGame({ resume = null, fresh = false } = {}) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -2728,6 +2733,8 @@ window.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     code = "Space";
   }
+  // An echo of the press that closed a menu, or Space for a button reached with Tab.
+  if (code === "Space" && uiInput.key(ev)) return ev.preventDefault();
   if (code === "Space" || ARROWS[code]) ev.preventDefault();
   if (ARROWS[code]) {
     const dir = ARROWS[code];
@@ -2779,6 +2786,7 @@ window.addEventListener("keydown", (ev) => {
       playCard.hold(false);
       return syncPlayCard();
     }
+    if (!app.menu && app.breakdownOpen && app.lastEntry && postPlayAll22Active()) return toggleBreakdown();
     return app.menu ? closeMenu() : app.replay ? stopTeachTape() : showMenu();
   }
   if (ev.repeat) return;
@@ -3244,6 +3252,7 @@ window.addEventListener("pointercancel", (ev) => {
 // bullet/lob, or advances huddle/run-film/slide/sideline.
 onCanvas("pointerdown", (ev) => {
   if (byThumb(ev)) return pressField(ev);
+  if (uiInput.echo(ev)) return;
   const s = app.state;
   if (s && !app.paused && app.pocket.mode === "choose") {
     if (ev.button === 0) {
@@ -3759,6 +3768,7 @@ function quitGame() {
   cancelHoldThrow();
   holdLook();
   clearWasd(false);
+  wired.quiet();
   sitHush();
   clearBark();
   clearSitBanner();
@@ -4054,6 +4064,7 @@ const replayCam = connectReplay({
 });
 window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();
+const aftermath = createAftermath({ app, view, carryOn, picture: () => picture, calm: () => reduceMotion.matches });
 const smooth = (t) => t * t * (3 - 2 * t);
 
 // Draw the offense in the huddle, or jogging from it to the line (k: 0..1).
@@ -4466,6 +4477,9 @@ fpSound.attach({
   setSound: (on) => setSound(on),
   grade: (g) => gameGrade(g),
   atEnd: () => !overlay.hidden && !!overlay.querySelector(".fp-final, .sit-summary"),
+  nextRenderer: () => !!(picture && picture.isNew),
+  // The new renderer's world while it draws: parts.ball is the drawn ball.
+  drawn: () => (picture && picture.isNew && picture.world && picture.world.world) || null,
 });
 new MutationObserver(syncAudio).observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
 
@@ -4777,6 +4791,7 @@ function frame(now, paint = true) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
+      aftermath.frame(s, activeTape, held ? 0 : dtReal);
       app.cut = carryOn.cut(app.cut);
       const on = carryOn.holds(s);
       draw(on ? s : ds, carryOn.clock(now), { ahead, huddle: k < 1, replay: isReplaying && !on, tape: on ? null : activeTape, dt: held ? 0 : dtReal, gainMark: yd ? yd.mark : null });

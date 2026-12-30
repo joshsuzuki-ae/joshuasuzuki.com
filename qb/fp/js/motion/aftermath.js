@@ -1,0 +1,135 @@
+// Tells the new renderer's players where the replay after the whistle
+// stands, so that a sack or a tackle can play out there. `core.aftermath`
+// on the renderer's side takes it (qb/gfx/anim/aftermath.js).
+//
+// It plays on the hold the All-22 replay opens with and each time the loop
+// runs off the end of the tape. Scrubbing there shows the tape.
+
+// The longest the end of the tape is held for a fall, in real seconds.
+export const LONGEST = 1.5;
+// In slow motion, enough to see the man reach the ground.
+export const LANDS = 1.0, LONGEST_SLOW = 2;
+
+const KINDS = new Set(["sack", "complete", "scramble", "run"]);
+const ends = (s) => {
+  const r = s && s.phase === "dead" ? s.result : null;
+  return !!r && KINDS.has(r.kind) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
+};
+const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);
+
+function sideOf(game) {
+  const p = typeof game.picture === "function" ? game.picture() : null;
+  const w = p && p.isNew && p.world ? p.world.world : null;
+  const core = w && w.parts && w.parts.players ? w.parts.players.core : null;
+  const a = core && core.aftermath;
+  return a && typeof a.tell === "function" ? a : null;
+}
+
+function all22(view) {
+  if (!view || view.mode !== "sky") return false;
+  const angles = globalThis.fpReplayAngles;
+  if (!angles) return true;
+  const c = angles.current;
+  return c === "all22" || c === null || c === undefined;
+}
+
+export function createAftermath(game) {
+  let off = false, side = null, told = false;
+  let on = null; // { lp, s, id, len, real, own, set, onward }
+  let seen = null; // the loop last looked at
+  let rolling = false; // it was playing short of its end
+  let liveOf = null; // the play whose live aftermath the film camera showed
+  let count = 0;
+  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false };
+  const keep = { state: null, keep: true };
+
+  const tell = (n) => { told = !!n; return side.tell(n); };
+  const show = () => { const len = tell(news); news.state = null; return len; };
+  const quiet = () => { if (told && side) tell(null); };
+
+  function end() {
+    if (!on) return;
+    const { lp, own, set } = on;
+    on = null;
+    // Left early: give back only the time added here.
+    if (set > 0 && lp.hold > 0 && lp.hold <= set + 1e-9 && own < lp.hold) lp.hold = Math.max(1e-3, own);
+  }
+
+  // Holds the end of the tape while the fall plays.
+  function hold() {
+    const lp = on.lp, v = pace(lp);
+    const want = v < 1 ? Math.max(on.len, Math.min(on.len, LANDS) / v) : on.len;
+    const cap = v < 1 ? LONGEST_SLOW : LONGEST;
+    const left = Math.min(want, cap) - on.real;
+    if (lp.hold > on.set + 1e-9) { on.own = lp.hold; on.set = 0; } // someone else lengthened it
+    if (left > lp.hold) lp.hold = on.set = left;
+  }
+
+  function frame(s, tape, dt) {
+    const app = game.app, view = game.view;
+    if (!app) return;
+    const lp = app.loopReplay || null;
+    if (!lp && !on && !told && !(s && s.phase === "dead")) { seen = null; rolling = false; liveOf = null; return; }
+    const now = sideOf(game);
+    if (now !== side) { end(); side = now; told = false; }
+    const calm = typeof game.calm === "function" && !!game.calm();
+    if (!side || calm || !ends(s) || app.runFilm || app.sitSnap || app.sideline) {
+      end(); quiet();
+      seen = lp; rolling = false; liveOf = null;
+      return;
+    }
+    const step = dt > 0 ? Math.min(0.1, dt) : 0;
+    const open = !app.replay && all22(view);
+    const carried = !!(game.carryOn && typeof game.carryOn.holds === "function" && game.carryOn.holds(s));
+    if (!lp || !tape || app.replay) {
+      end();
+      if (!app.replay && !lp) {
+        keep.state = s; side.tell(keep); keep.state = null; told = false;
+        liveOf = open ? s : null;
+      } else { quiet(); liveOf = null; }
+      seen = lp; rolling = false;
+      return;
+    }
+    const last = app.frames ? app.frames.length - 1 : -1;
+    const rests = last >= 0 && lp.hold > 0 && lp.i >= last;
+    const fresh = lp !== seen;
+    if (on && (on.lp !== lp || on.s !== s || !rests || !open || carried)) end();
+    else if (on) {
+      if (!lp.paused) {
+        on.real += step; on.own -= step;
+        hold();
+      }
+    } else if (rests && open && !carried && !lp.paused && (fresh || rolling)) {
+      Object.assign(news, { state: s, id: ++count, dt: step, last, onward: fresh && liveOf === s });
+      const len = show();
+      if (len > 0) {
+        on = { lp, s, id: count, len, real: 0, own: lp.hold, set: 0, onward: news.onward };
+        hold();
+      } else quiet();
+      seen = lp; rolling = false; liveOf = null;
+      return;
+    }
+    seen = lp; liveOf = null;
+    rolling = !lp.paused && !(lp.hold > 0) && lp.i < last;
+    if (on) {
+      Object.assign(news, { state: s, id: on.id, dt: lp.paused ? 0 : step * pace(lp), last, onward: on.onward });
+      show();
+    } else if (rests) {
+      keep.state = s; side.tell(keep); keep.state = null; told = false;
+    } else quiet();
+  }
+
+  return {
+    // Once a frame, before the picture is drawn. `game` is { app, view,
+    // picture(), carryOn, calm() }; `s` the snap's own state, `tape` what
+    // the replay shows or null, `dt` seconds since the last frame.
+    frame(s, tape, dt) {
+      if (off) return;
+      try { frame(s, tape, dt); } catch (err) {
+        off = true;
+        try { end(); quiet(); } catch (e) { /* nothing more to undo */ }
+        console.warn("[fp] the replay's aftermath is off:", err);
+      }
+    },
+  };
+}

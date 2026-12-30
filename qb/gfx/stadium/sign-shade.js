@@ -1,5 +1,6 @@
 // The finish of signs and screens, and how the stadium's lights answer a play.
 import { THREE } from "../render/shared.js";
+import { editLast } from "../render/lighting.js";
 import { weatherInputs } from "../weather/inputs.js";
 import { HELP, MID, nightLight } from "./glsl.js";
 import { KINDS } from "./sign-art.js";
@@ -35,6 +36,9 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
   } else if (p.y > 832.0 && p.y < 1088.0 && p.x > 1536.0) {
     sz = vec2(256.0, 128.0); vec2 g = floor((p - vec2(1536.0, 832.0)) / sz); o = vec2(1536.0, 832.0) + g * sz; id = g.x + g.y * 2.0;
     to.x = g.x < 0.5 ? 256.0 : -256.0;
+  } else if (p.y > 832.0 && p.y < 1088.0) {
+    // Murals keep their picture and take a panel's soft light.
+    sz = vec2(384.0, 256.0); id = floor((p.x - 768.0) / 384.0); o = vec2(768.0 + id * 384.0, 832.0); swaps = 0.0;
   } else { o = vec2(floor(p.x / 1024.0) * 1024.0, 1216.0); swaps = 0.0; }
   vec2 l = (p - o) / sz;
   float kind = uSgK, t = uSg.x, asp = sz.x / sz.y;
@@ -63,7 +67,7 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
     vec3 h = c;
     if (turns > 0.5) h = sgAt(tx, p + win, dx, dy);
     // Chevrons of light run behind the type.
-    float sp = mix(0.45, 1.4, uSt.z), band = fract((around + abs(l.y - 0.5) * 2.5) * 0.25 - uSt.x * sp);
+    float sp = mix(0.5, 1.4, uSt.z), band = fract((around + abs(l.y - 0.5) * 2.5) * 0.25 - t * sp);
     float wv = smoothstep(0.0, 0.3, band) * (1.0 - smoothstep(0.4, 0.8, band));
     if (sz.y < 100.0) {
       float dark = 1.0 - smoothstep(0.16, 0.3, dot(h, vec3(0.3, 0.6, 0.1)));
@@ -75,6 +79,13 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
   return c;
 }`;
 
+// The share of a weather look's haze left on the live board, so the
+// score keeps its contrast through snow and rain.
+export const BOARD_HAZE = 0.4;
+// Lighting lays its haze on in this one statement, with or without `o.air`.
+const AIR = "outgoingLight = gxAir(outgoingLight, vGxW);";
+export const thinHaze = (src) => src.replace(AIR, () => `{ vec3 sgClear = outgoingLight; ${AIR} outgoingLight = mix(sgClear, outgoingLight, ${BOARD_HAZE.toFixed(2)}); }`);
+
 // Everything printed or shown on a screen, the live board included.
 // aEx: x mode (0 printed, 1 video, 2 ribbon, 3 lit sign, 4 cloth, 5 live board), y gain, z phase, w occlusion.
 export function signMaterial(light, map, { U, live, venue }) {
@@ -82,7 +93,7 @@ export function signMaterial(light, map, { U, live, venue }) {
   let mood = moods.get(U.uSt.value);
   if (!mood) moods.set(U.uSt.value, (mood = new THREE.Vector4(0, 1, 0, 0)));
   const [a, b] = (map.userData && map.userData.sign) || ["#1d3557", "#c8c8c8"];
-  return light.std({ map, roughness: 0.6 }, {
+  const m = light.std({ map, roughness: 0.6 }, {
     tag: "stadium-signs", weather: "own", role: "stands", vision: false,
     uniforms: { ...U, ...wx.uniforms, uSg: { value: live ? new THREE.Vector4() : mood }, uSgK: { value: Math.max(0, KINDS.indexOf(venue && venue.kind)) }, uSgA: { value: new THREE.Color(a) }, uSgB: { value: new THREE.Color(b) } },
     vPars: "attribute vec4 aEx; attribute vec2 aLoc; varying vec4 vEx; varying vec2 vL;",
@@ -121,7 +132,12 @@ uniform vec3 uAccent; uniform vec4 uSt; varying vec4 vEx; varying vec2 vL; vec3 
     light: wx.lit ? `if (stMode > 0.5 && stMode < 3.5) { reflectedLight.directSpecular = vec3(0.0); reflectedLight.directDiffuse = vec3(0.0); reflectedLight.indirectSpecular *= 0.3; }
   else { ${nightLight(wx, "(0.4 + 0.6 * vEx.w)")} }` : `if (stMode > 0.5 && stMode < 3.5) reflectedLight.indirectSpecular *= 0.5;`,
   });
+  // Only looks that bring air of their own; windy days keep the clear air.
+  if (live && wx.relit) editLast(m, "thin-haze", thinHaze);
+  return m;
 }
+
+const big = (o) => !!o && !!o.home && o.size >= 0.7;
 
 // Fills uSt for a frame: x seconds, y how strongly the stadium answers a
 // big home play, z 0 where the crowd is kept calm, w free.
@@ -129,18 +145,26 @@ export function stirSigns(st, L) {
   st.x = L.now % 3600;
   // Accent lights answer a big home play: a slow swell where the
   // crowd is kept calm, a chase elsewhere.
-  const w = L.won, on = w && w.home && !L.replay && w.size >= 0.7 && L.since < 6;
+  const w = L.won, on = big(w) && !L.replay && L.since < 6;
   const want = on ? w.size * (L.calm ? 0.5 : 1) : 0;
   st.z = L.calm ? 0 : 1;
   st.y = L.cut ? want : st.y + (want - st.y) * (1 - Math.exp(-L.dt * (L.calm ? 1.5 : 3)));
   const m = moods.get(st);
   if (!m) return;
+  // A replay's end celebrates too. First Person's replay drops the
+  // result, so m.w remembers it, and holds its last frame only briefly,
+  // so the cheer starts a moment early.
+  const o = L.outcome || w;
+  if (!L.replay || o) m.w = big(o) ? 1 : 0;
+  const end = L.phase === "dead" ? L.since < 6 : L.length > 0 && L.t > L.length - Math.min(L.phase === "yac" ? 0.8 : 0.4, L.length * 0.3);
+  // A held replay holds the screens still.
+  const dt = L.paused ? 0 : L.dt;
   // Where the crowd is kept calm the screens nearly hold still while
-  // the ball is live, and answer a big play with a slow wipe.
+  // the ball is live. A big play gets a quick wipe, since First Person
+  // cuts to its replay about a second after the whistle.
   const ball = L.phase === "live" || L.phase === "air" || L.phase === "yac";
-  const lively = L.calm ? (ball ? 0.15 : 0.7) : 1, cheer = on ? 1 : 0;
-  m.y = L.cut ? lively : m.y + (lively - m.y) * (1 - Math.exp(-L.dt * 2));
-  m.x = (m.x + L.dt * (L.calm && !ball ? 0.9 : m.y)) % 2400;
-  const step = L.dt / (L.calm ? 1.0 : 0.6);
-  m.z = L.cut ? cheer : cheer > m.z ? Math.min(cheer, m.z + step) : Math.max(cheer, m.z - step * 0.7);
+  const lively = L.calm ? (ball ? 0.15 : 0.7) : 1, cheer = (L.replay ? m.w > 0 && end : on) ? 1 : 0;
+  m.y = L.cut ? lively : m.y + (lively - m.y) * (1 - Math.exp(-dt * 2));
+  m.x = (m.x + dt * (L.calm && !ball ? 0.9 : m.y)) % 2400;
+  m.z = L.cut || L.paused ? cheer : cheer > m.z ? Math.min(cheer, m.z + dt / (L.calm ? 0.3 : 0.4)) : Math.max(cheer, m.z - dt * (L.calm ? 0.7 : 1.2));
 }

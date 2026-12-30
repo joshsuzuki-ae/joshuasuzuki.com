@@ -125,6 +125,7 @@ export function makeSlot(approach, opts = {}) {
     get recording() { return session.recording; },
     // Men on the ground, laid out as after-whistle code expects.
     lying: (list = []) => lyingPoints(session.bodies, list),
+    paceFall: (s) => session.paceFall(s),
     reset() { session.reset(); out.clear(); eased = new Set(); },
     update(v) {
       out.clear();

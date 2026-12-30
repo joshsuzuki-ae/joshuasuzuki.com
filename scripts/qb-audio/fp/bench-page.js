@@ -170,7 +170,7 @@ export async function setup({ shared }) {
       sound = fp.createFpSound({ context: ctx, ui });
       a = sound.audio;
       wireSound(events, a, sound.wiring);
-      sound.attach({ app, view, flow, events, covered: () => env.covered, menuOpen: () => env.menu, loadingScreen: () => false, lobArmed: () => false, atEnd: () => env.end });
+      sound.attach({ app, view, flow, events, covered: () => env.covered, menuOpen: () => env.menu, loadingScreen: () => false, lobArmed: () => false, atEnd: () => env.end, nextRenderer: () => !!(game && game.next) });
     } else {
       window.AudioContext = function () {
         return ctx;

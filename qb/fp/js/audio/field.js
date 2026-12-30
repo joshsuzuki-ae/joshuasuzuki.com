@@ -2,47 +2,9 @@
 // listener, with a cap on how many sound at once.
 import { db, glide } from "./mixer.js";
 import { place } from "./space.js";
+import { SOUNDS } from "./sounds.js";
 
-// db: level against the bank's -20 LUFS. carry: how far it travels (space.js).
-// rank: what gives way when too many sound. vary: spread of pitch between
-// plays. lead: the clip starts early so its peak lands on the moment; given
-// late, it skips at most that many seconds.
-// dip: how far the crowd gives way under it. steady: slow motion leaves its
-// pitch alone. clear: it passes around the filters of slow motion and replay.
-// keep: a replay starting lets it finish.
-const S = (level, carry, rank, vary = 0.04, more = {}) => ({ level, carry, rank, vary, ...more });
-export const SOUNDS = {
-  snap: S(0, "play", 3, 0.03, { dip: 0.85 }),
-  snapUnder: S(-2, "play", 3),
-  throw: S(1.5, "play", 3, 0.05, { lead: 0.02, dip: 0.88 }),
-  lob: S(0.5, "play", 3, 0.05, { lead: 0.06 }),
-  catch: S(3, "play", 3, 0.04, { dip: 0.8 }),
-  tip: S(1, "play", 3),
-  bounce: S(-2.5, "body", 2, 0.08),
-  handoff: S(-3, "play", 3),
-  kick: S(2, "play", 3),
-  hit: S(2, "play", 3, 0.06, { dip: 0.78 }),
-  hitHeavy: S(4, "play", 3, 0.05, { dip: 0.7 }),
-  hitLight: S(-3.5, "body", 2, 0.07),
-  clash: S(-1, "body", 2, 0.04),
-  scuffle: S(-6, "near", 1, 0.08),
-  sack: S(5, "play", 3, 0.03, { dip: 0.65 }),
-  bodyfall: S(-2, "body", 2, 0.06),
-  slide: S(-3, "body", 2),
-  step: S(-5, "feet", 0, 0.1, { dry: true }),
-  stepWet: S(-6.5, "feet", 0, 0.1, { dry: true }),
-  stepSnow: S(-5, "feet", 0, 0.1, { dry: true }),
-  plant: S(-8, "feet", 1, 0.06, { dry: true }),
-  gear: S(-6, "feet", 0, 0.08, { dry: true }),
-  breath: S(-6, "self", 1, 0.06, { dry: true }),
-  whistle: S(1.5, "play", 3, 0.015, { wet: 0.3, steady: true, keep: true }),
-  whistleLong: S(1.5, "play", 3, 0.01, { wet: 0.3, steady: true, keep: true }),
-  clap: S(-1, "play", 3, 0.03),
-  heartbeat: S(-5, "self", 3, 0.02, { dry: true, steady: true, clear: true }),
-  slowIn: S(-1, "self", 3, 0, { dry: true, steady: true, clear: true }),
-  slowOut: S(-1, "self", 3, 0, { dry: true, steady: true, lead: 0.3, clear: true }),
-  whoosh: S(-4, "self", 3, 0.04, { dry: true, steady: true, clear: true }),
-};
+export { SOUNDS };
 export const MAX_VOICES = 18;
 const SOFTEN = 9000; // takes the click off the hardest transients
 
@@ -132,7 +94,11 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
     // Plays `name`. o: { x, y, self, pan, gain, delay, carry, speed, clip, ear, again }.
     // `delay` is when the moment is. Returns what sounded, or null.
     play(name, o = {}) {
-      const def = SOUNDS[name];
+      let def = SOUNDS[name];
+      if (def && def.or && !bank.knows(name)) {
+        name = def.or;
+        def = SOUNDS[name];
+      }
       if (!def || !bank.knows(name)) return null;
       const now = ctx.currentTime;
       sweep(now);
@@ -160,7 +126,7 @@ export function createField(mixer, bank, { dice = Math.random, onImpact = null, 
       }
       const at = now + Math.max(0, delay);
       const pan = (o.pan || 0) + p.pan;
-      const v = start(clip.buf, clip.s + skip, clip.d - skip, { at, gain, pan, cutoff: p.cutoff, wet: def.dry ? 0 : def.wet ?? p.wet, speed, rank: def.rank, steady: !!def.steady, clear: !!def.clear, keep: !!def.keep, again: !!o.again, fadeIn: skip > 0 ? 0.015 : 0 });
+      const v = start(clip.buf, clip.s + skip, clip.d - skip, { at, gain: gain * (clip.gain || 1), pan, cutoff: p.cutoff, wet: def.dry ? 0 : def.wet ?? p.wet, speed, rank: def.rank, steady: !!def.steady, clear: !!def.clear, keep: !!def.keep, again: !!o.again, fadeIn: skip > 0 ? 0.015 : 0 });
       if (def.dip && onImpact && p.gain > 0.5) onImpact(def.dip, at);
       return { clip, gain, pan, dist: p.dist, at, len: v.end - at, voice: v };
     },

@@ -39,6 +39,7 @@ export function fitContact(slot) {
     get slots() { return slot.slots; },
     get recording() { return slot.recording; },
     lying: slot.lying,
+    paceFall: (s) => slot.paceFall && slot.paceFall(s),
     reset() { slot.reset(); },
     update(v) {
       view = v; seen.clear();
