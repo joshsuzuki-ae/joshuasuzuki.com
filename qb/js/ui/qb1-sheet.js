@@ -11,6 +11,7 @@ import { LATE } from "../sim/read-ladder.js";
 import { DAILY_DRAW } from "../sim/game.js";
 import { snapPlayName } from "../app/snap-flow.js";
 import { codesBlock, everyThrowTable, filmRoom, readCard, routeName, scoreText, situationLine, weatherLabel } from "./panels.js";
+import { momentSheetTag } from "./daily-moment-sheet.js";
 
 const fold = (key, title, ...body) => h("details", { class: "fold", dataset: { fold: key } }, h("summary", {}, h("span", {}, title)), ...body);
 const routeOf = (p) => (p.route ? p.route.name : routeName(p.routeKey));
@@ -55,7 +56,7 @@ function hiddenPlay(app) {
   return h(
     "div",
     { class: "card sheet" },
-    h("div", { class: "sheet-head" }, h("h3", { text: wrist ? "Wristband" : "Recall" }), h("h2", { text: wrist ? `No. ${app.wristband.num}` : `${sit.dd} on ${sit.spot.toLowerCase()}` })),
+    h("div", { class: "sheet-head" }, momentSheetTag(app), h("h3", { text: wrist ? "Wristband" : "Recall" }), h("h2", { text: wrist ? `No. ${app.wristband.num}` : `${sit.dd} on ${sit.spot.toLowerCase()}` })),
     h("p", { class: "sheet-why", text: wrist ? (asking ? "Find that number on your wristband." : "Listen for your number, then find it on your wristband.") : asking ? "The radio's quiet. Relay the call from memory, in order." : "Listen closely. When the radio goes quiet, you relay the call from memory." }),
     h("div", { class: "sheet-folds" }, tendencies(app))
   );
@@ -83,7 +84,7 @@ export function huddleSheet(app, { touch = false } = {}) {
   return h(
     "div",
     { class: "card sheet" },
-    h("div", { class: "sheet-head" }, h("h3", { text: over }), h("h2", { text: snapPlayName(state, scenario) }), h("div", { class: "sub", text: `${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}` })),
+    h("div", { class: "sheet-head" }, momentSheetTag(app), h("h3", { text: over }), h("h2", { text: snapPlayName(state, scenario) }), h("div", { class: "sub", text: `${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}` })),
     reads.length ? h("ol", { class: "reads sheet-reads", "aria-label": "Reads" }, reads) : null,
     c.keyNote ? h("p", { class: "sheet-key", text: c.keyNote }) : null,
     !state.headsetCut && scenario.tip ? h("div", { class: "tip sheet-tip" }, h("b", { text: "Coach" }), h("span", { text: scenario.tip })) : null,

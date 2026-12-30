@@ -8,6 +8,7 @@ import { dailyFinal, finalActs, history, matchup, playGrade, plural, toneOf, tie
 import { BANDS, TIER_LABEL, tierOf } from "../../../js/sim/grading.js";
 import { dailyNumber } from "../../../js/sim/game.js";
 import { outcomeOf, reasonOf, breakdownOf, tidy } from "../hud/result-model.js";
+import { momentCard, momentTag } from "../daily-moment/menu.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const one = (v) => v.toFixed(1);
@@ -143,6 +144,7 @@ export function snapCards(f, game = null) {
       full: ceiling !== null && play >= ceiling,
       yards: num(r.yards) || 0,
       where,
+      ...momentCard(x),
       // (A resumed snap keeps its reason here alone.)
       why: tidy(row.why) || "",
       more,
@@ -354,7 +356,7 @@ function snapView(c, i, toggle) {
   const id = `dsum-more-${c.n}`;
   const kids = [
     h("span", { class: "dsum-chip" }, h("small", {}, h("span", { class: "qm-sr", text: "Snap " }), String(c.n)), h("b", { text: c.grade })),
-    h("span", { class: "dsum-play" }, h("b", { text: c.play }), call ? h("span", { class: "dsum-call", "data-call": c.call }, icon(call[1]), call[0]) : null, span("dsum-cov", [c.coverage ? `vs ${c.coverage}` : "", c.why ? "" : c.where].filter(Boolean).join(" · "))),
+    h("span", { class: "dsum-play" }, momentTag(c), h("b", { text: c.play }), call ? h("span", { class: "dsum-call", "data-call": c.call }, icon(call[1]), call[0]) : null, span("dsum-cov", [c.coverage ? `vs ${c.coverage}` : "", c.why ? "" : c.where].filter(Boolean).join(" · "))),
     h("span", { class: "dsum-out" }, h("b", { text: c.outcome }), span("", c.label || TIER_LABEL[c.tier])),
     c.why ? span("dsum-why", c.why) : null,
     c.value === null ? null : h("span", { class: "dsum-scale-row" }, meter(c), worth(c)),
