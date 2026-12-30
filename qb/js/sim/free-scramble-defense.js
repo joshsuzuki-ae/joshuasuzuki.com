@@ -151,13 +151,13 @@ export const DEFEND = {
   scrRun: 0.5,
   scrPace: 1.04,
   scrBurst: 0.5,
-  // A screen off a deep drift has pulled the rush in after him, so fewer
-  // come and later.
+  // A screen off a deep drift has pulled the rush in after him, so they
+  // come a little later and less hard.
   scrDeep: 8, // yards of drop from which a screen is that kind
-  scrDeepRead: 0.5,
-  scrDeepMax: 3,
-  scrDeepRun: 0.8,
-  scrDeepBurst: 0.2,
+  scrDeepRead: 0.3,
+  scrDeepMax: 4,
+  scrDeepRun: 0.6,
+  scrDeepBurst: 0.3,
   scrHold: 0.6, // seconds a screen block still holds once he has taken off
   scrAgain: 1, // seconds before a blocker can take that man again
   fitNext: 0.1, // seconds between one of them coming and the next
