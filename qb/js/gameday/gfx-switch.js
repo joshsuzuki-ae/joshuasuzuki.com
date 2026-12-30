@@ -31,6 +31,13 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   let choice = { renderer: "current", look: null, reason: "pending" };
 
   let offerIn = null, offered = false;
+  let theme = null, again = false;
+  // The player's choice in the settings applies on the next frame, behind
+  // a menu too.
+  const detach = gate.attach ? gate.attach({
+    now: () => ({ theme, drawing: choice.renderer === "new" && !down && !gate.failed }),
+    apply: (value) => { again = !(value === "enhanced" && choice.renderer === "new" && !down && !gate.failed); },
+  }) : () => {};
 
   // The offer comes after WAY_OUT_MS of a load the player waits on, and
   // again after as long when he keeps waiting. ?gfx=force is for test
@@ -92,7 +99,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   }
   function fall(reason, why, soon = false) {
     if (gone || down) return;
-    gate.fail(why);
+    gate.fail(why, reason);
     if (!soon) return toCurrent(reason);
     down = true;
     const mine = ++turn;
@@ -144,6 +151,8 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
 
   function consider(t, s) {
     if (!t || gone || down) return;
+    theme = t;
+    if (again) { again = false; return decide(t, s); }
     // A switch made after an earlier failure (3D turned on again) still
     // decides once, for today's renderer.
     if (gate.failed && want !== null) return;
@@ -187,8 +196,10 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
     skip: () => !!back() && call(() => back().skip(), false),
     drawn: () => (cur ? cur.host.drawn() : {}),
     stats: () => ({ ...NONE, renderer: cur ? cur.kind : "new", ...(cur ? cur.host.stats() : null), why: choice.reason, loading: busy }),
+    setting: () => (gate.setting ? gate.setting() : null),
     dispose() {
       gone = true;
+      detach();
       turn++;
       wait(false);
       free(coming);

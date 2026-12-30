@@ -36,6 +36,7 @@ const CALM = {
   rim: 0,          // rim light the extra banks give players
   lift: 0,         // even fill that keeps players apart from dark stands
   pool: 0,         // how far floodlight falls off past the field's edge
+  deepen: 0,       // how far one bank's shadow also dims the others, so each reads
   stands: [0, 0, 0], // floodlight spilling into the stands
   glow: { lamp: 1, house: 1, led: 1, glass: 1 },
   mirror: { low: [0.1, 0.1, 0.1], high: [0.3, 0.4, 0.6] },
@@ -113,7 +114,9 @@ float wxFalloff(vec2 p){
 // Players' shadows from each bank on the ground: 1 lit .. 0 blocked.
 vec4 wxVisible(vec2 p){
   vec2 uv = (p - uWxShadeBox.xy) * uWxShadeBox.zw, e = min(uv, 1.0 - uv);
-  return 1.0 - textureLod(tWxShade, uv, 0.0) * smoothstep(0.0, 0.03, min(e.x, e.y));
+${W.deepen ? `  vec4 s = textureLod(tWxShade, uv, 0.0) * smoothstep(0.0, 0.03, min(e.x, e.y));
+  vec4 o = s * step(0.001, uWxShadeMix);
+  return 1.0 - max(s, vec4(max(max(o.x, o.y), max(o.z, o.w)) * ${num(W.deepen)}));` : "  return 1.0 - textureLod(tWxShade, uv, 0.0) * smoothstep(0.0, 0.03, min(e.x, e.y));"}
 }
 // The same for all extra banks together.
 float wxAddVisible(vec2 p){ return dot(wxVisible(p), uWxShadeMix); }
@@ -131,7 +134,7 @@ vec3 wxStandsAt(vec3 p){
   float swell = 0.86 + 0.14 * sin(atan(q.y * 0.6, q.x + 1e-4) * 9.0 + 1.0);
   float out_ = length(max(abs(q) - uWxBowl.zw, 0.0));
   float inside = 1.0 - smoothstep(uWxBowlK.x * 0.88, uWxBowlK.x * 1.14, out_);
-  return uWxStands.rgb * (swell * mix(1.15, 0.62, smoothstep(4.0, uWxBowlK.y, p.z)) * mix(0.15, 1.0, inside));
+  return uWxStands.rgb * (swell * mix(1.2, 0.42, smoothstep(8.0, uWxBowlK.y * 0.95, p.z)) * mix(0.15, 1.0, inside));
 }
 // The same on a face turned to N: faces looking into the bowl take more.
 vec3 wxStandsOn(vec3 p, vec3 N){

@@ -18,7 +18,8 @@ export function specFor(L, name) {
     wet: L.rain ? 1 : 0, snow: L.snow ? 1 : 0, overcast: wet ? 1 : 0,
     night: L.night ? 1 : L.time === "dusk" ? 0.35 : 0,
     flood: L.night ? 1 : L.time === "dusk" ? 0.6 : 0.35,
-    glow: { lamp: L.lamp, house: L.house, led: L.led, glass: L.glass },
+    // Lamps a venue lights itself keep the full strength they were tuned to.
+    glow: { lamp: L.night ? 3.2 : L.time === "dusk" ? 1.9 : 1.3, house: L.house, led: L.led, glass: L.glass },
     ball: L.snow ? 1.3 : 1.4,
     mirror: L.night
       ? { low: times(L.stands, 0.03), high: plus(times(S.horizon, 1.5), S.glow) }
@@ -26,7 +27,7 @@ export function specFor(L, name) {
   };
   if (L.night) Object.assign(spec, {
     banks: BANKS.map((b, i) => ({ dir: dirOf(b), at: hangOf(b), color: times(L.sunColor, i ? L.banks[i - 1] : L.sun), key: i === 0, glint: 0.9 })),
-    onPlayers: L.onPlayers ?? 1, rim: L.rim, lift: L.lift ?? 0.12, pool: L.pool, stands: times(L.stands, L.crowd),
+    onPlayers: L.onPlayers ?? 1, rim: L.rim, lift: L.lift ?? 0.12, pool: L.pool, deepen: 0.3, stands: times(L.stands, L.crowd),
   });
   return { ...spec, ...L.inputs };
 }
@@ -37,7 +38,7 @@ export function rigFor(L, W) {
     stadiumShadow: false, shadow: L.shadow, softness: L.night ? 1.2 : 3, overcast: W.overcast,
     skyAvg: L.skyAvg, bounce: L.bounce || (L.night ? [0.06, 0.085, 0.05] : [0.05, 0.065, 0.035]),
     pool: L.pool || 0,
-    air: { color: L.hazeCol, start: L.rain || L.snow ? 16 : 22, scatter: 0, rise: L.night ? L.hazeGlow * 12 : 0 },
+    air: { color: L.hazeCol, start: (L.air && L.air.start) ?? 22, scatter: 0, height: (L.air && L.air.height) || 0, rise: L.night ? L.hazeGlow * 12 : 0 },
   };
   if (W.lit) Object.assign(rig, {
     lift: times(L.sunColor, W.lift),

@@ -2,6 +2,7 @@
 // licenses are in CREDITS.md.
 import { THREE, dice } from "./shared.js";
 import { readBody, progressed } from "./progress.js";
+import { createSlicer } from "../perf/pace.js";
 import { tileNoise } from "../../js/gameday/field-paint.js";
 
 // What packing measured. Sky: upper half of an equirectangular HDRI, the
@@ -45,10 +46,14 @@ export function packChannels(src, take, flip = true) {
   }
   const { width: w, height: h } = cv, n = take.length;
   const px = cv.getContext("2d").getImageData(0, 0, w, h).data, out = new Uint8Array(w * h * n);
-  for (let y = 0, o = 0; y < h; y++) {
-    const row = (flip ? h - 1 - y : y) * w * 4;
-    for (let i = row, end = row + w * 4; i < end; i += 4) for (let k = 0; k < n; k++) out[o++] = px[i + take[k]];
+  for (let k = 0; k < n; k++) {
+    const c = take[k];
+    for (let y = 0, o = k; y < h; y++) {
+      const row = (flip ? h - 1 - y : y) * w * 4 + c;
+      for (let i = row, end = row + w * 4; i < end; i += 4, o += n) out[o] = px[i];
+    }
   }
+  if (cv !== src) cv.width = cv.height = 0;
   const t = new THREE.DataTexture(out, w, h, n === 1 ? THREE.RedFormat : THREE.RGFormat, THREE.UnsignedByteType);
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -58,11 +63,15 @@ export function packChannels(src, take, flip = true) {
 }
 
 // Three independent tiling noises and one of fine grain.
-function noiseTexture() {
-  const n = 512;
+async function noiseTexture() {
+  const n = 512, rest = createSlicer(12);
+  await rest(true);
   const a = tileNoise(n, 4, 6, 3);
+  await rest();
   const b = tileNoise(n, 8, 5, 11);
+  await rest();
   const c = tileNoise(n, 32, 4, 29);
+  await rest();
   const r = dice(5);
   const data = new Uint8Array(n * n * 4);
   for (let i = 0; i < n * n; i++) {
@@ -88,6 +97,7 @@ function layers(tex) {
   const g = cv.getContext("2d", { willReadFrequently: true });
   g.drawImage(image, 0, 0);
   const t = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, n, image.height).data.buffer), n, n, image.height / n);
+  cv.width = cv.height = 0;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -97,13 +107,27 @@ function layers(tex) {
   return t;
 }
 
+// Nothing reads these pixels once they are loaded, so they go once the
+// GPU has them.
+const once = (t) => { t.userData.freeAfterUpload = true; return t; };
+
+// Runs `load`, in which loadAssets() leaves the sky out (`sky` is null)
+// for a world that fetches the sky it needs with loadSky() and frees the
+// pixels of the rest after upload.
+let skyLater = false;
+export function withoutSky(load) {
+  skyLater = true;
+  try { return load(); } finally { skyLater = false; }
+}
+
 export async function loadAssets(aniso = 8) {
+  const withSky = !skyLater;
   const font = typeof FontFace === "function" ? new FontFace("Gfx Field", `url(${new URL("../../fonts/barlow-condensed-latin-800-normal.woff2", import.meta.url).href})`, { weight: "800" }) : null;
   const fontReady = font
     ? font.load().then((f) => document.fonts.add(f), () => null)
     : null;
-  const [sky, concrete, surfaces, stadiumAo] = await Promise.all([
-    load("sky.jpg"),
+  const [sky, concrete, surfaces, stadiumAo, noise] = await Promise.all([
+    withSky ? load("sky.jpg").then(wrapped) : null,
     load("concrete.jpg").then(({ image }) => {
       const t = packChannels(image, [0]);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -112,10 +136,11 @@ export async function loadAssets(aniso = 8) {
     }),
     load("surfaces.jpg").then(layers),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? readBody(r) : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
+    noiseTexture(),
     fontReady,
   ]);
-  wrapped(sky);
-  return { sky, concrete, surfaces, stadiumAo, noise: noiseTexture() };
+  if (!withSky) [concrete, surfaces, noise].forEach(once);
+  return { sky, concrete, surfaces, stadiumAo, noise };
 }
 
 function wrapped(sky) {
@@ -126,5 +151,13 @@ function wrapped(sky) {
   sky.generateMipmaps = false;
   return sky;
 }
-// A look's own sky, from a full URL.
-export const loadSky = (href) => load(String(href)).then(wrapped);
+// A look's own sky, from a full URL, or the default sky without one.
+export const loadSky = (href = "sky.jpg") => load(String(href)).then((t) => once(wrapped(t)));
+
+// Stands in for the sky of a look that draws its own: one texel of the
+// default sky's average.
+export function plainSky() {
+  const t = new THREE.DataTexture(new Uint8Array([...SKY.avg.map((v) => Math.round(255 * (v / SKY.range) ** (1 / SKY.gamma))), 255]), 1, 1);
+  t.needsUpdate = true;
+  return wrapped(t);
+}

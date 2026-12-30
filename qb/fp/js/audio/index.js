@@ -6,6 +6,8 @@ import { EV } from "../../../js/app/game-events.js";
 import { createMixer } from "./mixer.js";
 import { createCallGate } from "./call-gate.js";
 import { wireMenuCues } from "./menu-cues.js";
+import { createVoiceCache } from "./voice-cache.js";
+import { linesAhead } from "./ahead.js";
 import { fpAudio, uiInner } from "./ui.js";
 
 const GESTURES = ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown", "keyup"];
@@ -26,7 +28,7 @@ export function createSoundLog(limit = 300, echo = false) {
 }
 
 // `context` lets an offline render supply its own AudioContext.
-export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner } } = {}) {
+export function createFpSound({ params = new URLSearchParams(), context = null, ui = { api: fpAudio, inner: uiInner }, voices = createVoiceCache() } = {}) {
   const log = createSoundLog(300, params.has("audiolog"));
   let mixer = null;
   let game = null; // what main.js lends: app, view, flow, ...
@@ -55,6 +57,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
 
   const host = {
     pendingMs: 4000,
+    voices,
     context() {
       if (context) return context;
       const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
@@ -88,7 +91,10 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     },
     sprite(name) {
       log.add("loaded", { sprite: name });
-      if (game) gate.tick(0);
+      if (game) {
+        gate.tick(0);
+        prepare();
+      }
     },
   };
 
@@ -97,6 +103,13 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
   for (const k of ["load", "unlock", "setEnabled", "setPaused", "setFocus", "playCall", "stopCall", "cutRadio", "stopPlayCall", "sfx", "react", "setSituation"]) raw[k] = audio[k].bind(audio);
   const rawCalling = Object.getOwnPropertyDescriptor(audio, "calling").get;
   const hosted = audio.hosted;
+
+  // Decodes ahead what this down is likely to need.
+  function prepare() {
+    const s = game && game.app.state;
+    if (!s || s.phase !== "presnap" || !audio.enabled || !hosted.manifest) return;
+    voices.prepare(hosted.takes(linesAhead(s, game.app.flow, audio.hasClip)));
+  }
 
   // ------------------------------------------------------------ starting up
 
@@ -266,11 +279,14 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       return raw.react(kind, extra);
     },
   });
-  for (const k of ["killWord", "code", "hardCount", "hut", "spike"]) {
+  const CUTS_CALL = new Set(["killWord", "code", "hardCount", "hut", "spike"]);
+  for (const k of Object.keys(audio.qb)) {
     const say = audio.qb[k];
     audio.qb[k] = (...a) => {
-      if (gate.holding) gate.stopCall("stopped");
-      return say(...a);
+      if (CUTS_CALL.has(k) && gate.holding) gate.stopCall("stopped");
+      const r = say(...a);
+      if (audio.enabled && (k === "relayCall" ? r && r.duration : r > 0)) log.add(`qb.${k}`);
+      return r;
     };
   }
 
@@ -307,6 +323,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
     get mixer() {
       return mixer;
     },
+    voices,
     // Options for wireSound.
     wiring: {
       getState: () => (game ? game.app.state : null),
@@ -321,6 +338,8 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       game = g;
       g.events.on(EV.DOWN_START, () => {
         ended = null;
+        // The flow for this down is made right after it starts.
+        queueMicrotask(prepare);
         if (hosted.failed && !retryTimer) {
           retries = Math.min(retries, RETRY_MS.length - 1);
           retryNow();
@@ -329,6 +348,7 @@ export function createFpSound({ params = new URLSearchParams(), context = null, 
       if (typeof window !== "undefined" && !context) {
         window.fpAudio = ui.api;
         ui.api.log = log.entries;
+        if (params.has("audiolog")) ui.api.voiceMemory = () => voices.memory();
         const unlock = (ev) => {
           if (!audio.enabled) return;
           const act = navigator.userActivation;

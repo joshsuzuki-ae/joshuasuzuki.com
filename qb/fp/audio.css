@@ -1,11 +1,22 @@
-/* First Person's volume rows (js/audio/ui.js createControls). They take their
-   colors from whatever holds them. */
+/* First Person's volume rows (js/audio/ui.js createControls). They read the
+   design tokens (menus-tokens.css); without those they take their colors and
+   type from whatever holds them. */
 .fp-audio {
-  --fp-audio-ink: currentColor;
-  --fp-audio-track: color-mix(in srgb, currentColor 16%, transparent);
-  --fp-audio-line: var(--line, color-mix(in srgb, currentColor 18%, transparent));
+  --fp-audio-muted: var(--ds-text-muted, color-mix(in srgb, currentColor 75%, transparent));
+  --fp-audio-fill: var(--ds-accent, currentColor);
+  --fp-audio-fill-hi: var(--ds-accent-hi, currentColor);
+  --fp-audio-track: var(--ds-fill-3, color-mix(in srgb, currentColor 16%, transparent));
+  --fp-audio-thumb: var(--ds-focus, currentColor);
+  --fp-audio-round: var(--ds-radius-pill, 999px);
+  --fp-audio-ring: var(--ds-focus-ring, 0 0 0 2px #fff, 0 0 0 4px currentColor);
+  --fp-audio-fast: var(--ds-fast, 0ms);
+  --fp-audio-ease: var(--ds-ease, ease);
   display: grid;
-  padding: 2px 0 8px;
+  padding: 2px 0 var(--ds-space-2, 8px);
+  font-family: var(--ds-font-body, inherit);
+  font-size: var(--ds-text-md, 1em);
+  font-weight: var(--ds-weight-strong, inherit);
+  transition: opacity var(--ds-mid, 0ms) var(--fp-audio-ease);
 }
 
 .fp-audio.off {
@@ -13,10 +24,11 @@
 }
 
 .fp-audio-row {
+  --thumb: 16px;
   display: grid;
-  grid-template-columns: 150px 1fr 44px;
+  grid-template-columns: 150px minmax(0, 1fr) 44px;
   align-items: center;
-  min-height: 40px;
+  min-height: var(--ds-control, 40px);
   cursor: pointer;
 }
 
@@ -24,13 +36,22 @@
   cursor: default;
 }
 
+.fp-audio-label {
+  color: var(--ds-text, inherit);
+  padding-right: var(--ds-space-2, 8px);
+}
+
 .fp-audio-row + .fp-audio-row .fp-audio-label {
-  opacity: 0.75;
-  font-size: 0.9em;
+  color: var(--ds-text, inherit);
+  color: var(--fp-audio-muted);
+  font-size: var(--ds-text-sm, 0.9em);
+  font-weight: var(--ds-weight-body, inherit);
 }
 
 .fp-audio-value {
+  color: var(--ds-text, inherit);
   text-align: right;
+  font-family: var(--ds-font-display, inherit);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
@@ -41,10 +62,11 @@
   -webkit-appearance: none;
   display: block;
   width: 100%;
-  height: 40px;
+  height: var(--ds-control, 40px);
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: var(--ds-radius-sm, 0);
   background: transparent;
   color: inherit;
   cursor: inherit;
@@ -52,41 +74,68 @@
 }
 
 .fp-audio-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  background: linear-gradient(to right, var(--fp-audio-ink) var(--fill), var(--fp-audio-track) var(--fill));
+  height: 4px;
+  border-radius: var(--fp-audio-round);
+  background: linear-gradient(to right, var(--fp-audio-fill) var(--fill), var(--fp-audio-track) var(--fill));
 }
 
 .fp-audio-slider::-moz-range-track {
-  height: 6px;
+  height: 4px;
+  border-radius: var(--fp-audio-round);
   background: var(--fp-audio-track);
 }
 
 .fp-audio-slider::-moz-range-progress {
-  height: 6px;
-  background: var(--fp-audio-ink);
+  height: 4px;
+  border-radius: var(--fp-audio-round);
+  background: var(--fp-audio-fill);
 }
 
 .fp-audio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 14px;
-  height: 24px;
-  margin-top: -9px;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc(2px - var(--thumb) / 2);
   border: 0;
-  border-radius: 0;
-  background: var(--fp-audio-ink);
+  border-radius: var(--fp-audio-round);
+  background: var(--fp-audio-thumb);
+  transition: transform var(--fp-audio-fast) var(--fp-audio-ease);
 }
 
 .fp-audio-slider::-moz-range-thumb {
-  width: 14px;
-  height: 24px;
+  width: var(--thumb);
+  height: var(--thumb);
   border: 0;
-  border-radius: 0;
-  background: var(--fp-audio-ink);
+  border-radius: var(--fp-audio-round);
+  background: var(--fp-audio-thumb);
+  transition: transform var(--fp-audio-fast) var(--fp-audio-ease);
 }
 
-.fp-audio-slider:focus-visible {
-  outline: 3px solid currentColor;
+.fp-audio:not(.off) .fp-audio-row:hover {
+  --fp-audio-fill: var(--fp-audio-fill-hi);
+}
+
+.fp-audio:not(.off) .fp-audio-row:hover .fp-audio-slider::-webkit-slider-thumb,
+.fp-audio-slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+.fp-audio:not(.off) .fp-audio-row:hover .fp-audio-slider::-moz-range-thumb,
+.fp-audio-slider:active::-moz-range-thumb {
+  transform: scale(1.15);
+}
+
+.fp-audio .fp-audio-slider:focus-visible {
+  outline: 2px solid transparent;
   outline-offset: 0;
+}
+
+.fp-audio-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--fp-audio-ring);
+}
+
+.fp-audio-slider:focus-visible::-moz-range-thumb {
+  box-shadow: var(--fp-audio-ring);
 }
 
 @media (max-width: 640px) and (orientation: portrait) {
@@ -103,7 +152,7 @@
 @media (max-height: 520px) and (orientation: landscape) {
   .fp-audio {
     grid-template-columns: 1fr 1fr;
-    column-gap: 24px;
+    column-gap: var(--ds-space-5, 24px);
     padding-bottom: 4px;
   }
 
@@ -115,12 +164,12 @@
 /* In the settings sheet: the master row, then the rest two abreast. */
 .fp-audio.compact {
   grid-template-columns: 1fr 1fr;
-  column-gap: 28px;
+  column-gap: var(--ds-space-5, 28px);
   padding: 0 0 6px;
 }
 
 .fp-audio.compact .fp-audio-row {
-  --h: 32px;
+  --h: var(--ds-control-sm, 32px);
   grid-template-columns: 76px minmax(0, 1fr) 36px;
   min-height: var(--h);
 }
@@ -135,20 +184,14 @@
   height: var(--h);
 }
 
-.fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-slider::-webkit-slider-thumb {
-  width: 10px;
-  height: 18px;
-  margin-top: -6px;
-}
-
-.fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-slider::-moz-range-thumb {
-  width: 10px;
-  height: 18px;
+.fp-audio.compact .fp-audio-row + .fp-audio-row {
+  --thumb: 14px;
 }
 
 .fp-audio.compact .fp-audio-row + .fp-audio-row .fp-audio-value {
-  font-size: 0.9em;
-  opacity: 0.75;
+  color: var(--ds-text, inherit);
+  font-size: var(--ds-text-sm, 0.9em);
+  color: var(--fp-audio-muted);
 }
 
 @media (max-width: 640px) and (orientation: portrait) {

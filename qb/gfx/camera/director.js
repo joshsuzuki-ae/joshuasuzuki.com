@@ -20,6 +20,7 @@
 import { createInterpolator, createFollow, followSet, followTo, arcAt, hermite } from "./interpolate.js";
 import { FIELD_W, MID_X, clamp, lerp, tanHalf, fovOf, orient, basis, project, slopes, extents, mergeExtents, solveRig, addBody, fitRig, rigPose, floorAt, quintic, closest, room, toView, fromView, smoother } from "./geom.js";
 import { presetOf } from "./presets.js";
+import { createRead } from "./qb1-push.js";
 
 const DOWNFIELD = Math.PI / 2;
 // The glide out of the huddle begins once the walk is `from` along, as the
@@ -234,6 +235,28 @@ export function createDirector(opts = {}) {
     return legal(g);
   }
 
+  // A closer read can leave the target near the edge at release. He keeps
+  // the room he has there, which narrows to the usual guard as the move to
+  // the catch gets going.
+  function releaseGuard(guard, now, left, ball, tg, N, h) {
+    basis(rigPose(cur), aspect, b);
+    const g = { ...guard }, pts = [];
+    if (arcAt(ball, now, ball2)) pts.push([ball2.x, ball2.y, ball2.z]);
+    if (tg) addBody(pts, tg.x, tg.y, 2.5 * scale, 1);
+    for (const [x, y, z] of pts) {
+      project(b, x, y, z, q);
+      if (q.d < 1) continue;
+      g.left = clamp(q.u - 0.01, -0.02, g.left); g.right = clamp(q.u + 0.01, g.right, 1.02);
+      g.top = clamp(q.v - 0.01, -0.02, g.top); g.bottom = clamp(q.v + 0.01, g.bottom, 1.02);
+    }
+    const T = Math.min(0.8, Math.max(0.3, left)), out = [];
+    for (let i = 0; i <= N; i++) {
+      const k = smoother((i * h) / T);
+      out.push(k >= 1 ? guard : { left: lerp(g.left, guard.left, k), right: lerp(g.right, guard.right, k), top: lerp(g.top, guard.top, k), bottom: lerp(g.bottom, guard.bottom, k) });
+    }
+    return out;
+  }
+
   // The whole arc is known at release, so the move to the catch is planned
   // once: an eased path from here to the catch, then bent just enough,
   // smoothly, to keep the ball and its target in the picture.
@@ -282,7 +305,8 @@ export function createDirector(opts = {}) {
       }
       base.push(here); sets.push(pts);
     }
-    const ext = (i, o) => extents(sets[i], o, slopes(guard, base[i].tv, aspect), 5);
+    const guards = P.read && M.read ? releaseGuard(guard, now, left, ball, tg, N, h) : null;
+    const ext = (i, o) => extents(sets[i], o, slopes(guards ? guards[i] : guard, base[i].tv, aspect), 5);
     const fits = (i, o, eye) => {
       if (!sets[i].length) return true;
       const e = ext(i, o), [r, u, f] = toView(o, ...eye), m = room(e, f);
@@ -290,7 +314,7 @@ export function createDirector(opts = {}) {
     };
     if (base.every((q0, i) => fits(i, q0.o, q0.eye))) return pl;
 
-    const sig = clamp(N * 0.14, 4, 14);
+    const sig = guards ? clamp(N * 0.2, 4, 30) : clamp(N * 0.14, 4, 14);
     // 1. Tilt up about the eye on high arcs, as an operator lifts the lens.
     const lift = new Float64Array(N + 1), back = new Float64Array(N + 1);
     const cost = (i, th) => {
@@ -489,6 +513,25 @@ export function createDirector(opts = {}) {
       M.shell = s.defense.map((d) => [d.x, d.y]);
       if (arrives && !snap && !M.glide) startGlide(M.pre, GLIDE.alone);
       if (snap) setRig(M.pre); else glide(M.pre, P.w, dt);
+    } else if (phase === "live" && !s.qbRunner && P.read) {
+      // Push in after the snap and follow the receivers (qb1-push.js).
+      pose.shot = s.qbSet ? "pocket" : "dropback";
+      const at = (p) => pos(p, fr);
+      if (!M.live || resized) {
+        const shell = M.shell || (s.t < 0.3 ? s.defense.map((d) => [d.x, d.y]) : []);
+        let pre = M.pre;
+        if (!M.R || resized || !pre) {
+          M.shellPts = [];
+          for (const [x, y] of shell) addBody(M.shellPts, x, y, P.head * scale, P.pad * 0.5);
+          const pts = liveFit(s, fr, P.ahead);
+          if (!M.R || resized) { lockLens(pts); M.ext = null; }
+          pre = solveRig(measure(pts), M.R);
+        }
+        M.read = createRead(P.read, s, shell, { ...M.R, safe }, scale, pre, eligible);
+        // A glide still under way finishes on one fixed shot of the read.
+        M.live = M.read.start(s, at, snap || resized || M.glide ? null : cur);
+      } else if (!M.glide && dt > 0) M.live = M.read.step(s, at, dt);
+      if (snap) setRig(M.live); else glide(M.live, M.read.w, dt);
     } else if (phase === "live" && !s.qbRunner) {
       pose.shot = s.qbSet ? "pocket" : "dropback";
       if (!M.live || resized) {
@@ -545,7 +588,7 @@ export function createDirector(opts = {}) {
         safe = { ...nextSafe };
         M.restSafe = { ...safe };
         const c = s.carrier && s.byId[s.carrier];
-        if (!again) { M.dead = 0; M.g0 = M.move ? { ...M.move.end } : { ...cur }; }
+        if (!again) { M.dead = 0; M.g0 = snap ? null : M.move ? { ...M.move.end } : { ...cur }; } // none after a cut
         else if (snap) M.g0 = null;
         const g0 = snap ? null : M.g0;
         M.after = null;

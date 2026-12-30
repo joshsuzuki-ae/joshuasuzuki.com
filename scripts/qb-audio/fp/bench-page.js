@@ -12,7 +12,10 @@ const real = { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.b
 const cache = new Map();
 
 BaseAudioContext.prototype.decodeAudioData = function (ab, ok, bad) {
-  const k = ab.byteLength;
+  let k = ab.byteLength;
+  const bytes = new Uint8Array(ab, 0, Math.min(ab.byteLength, 4096));
+  for (let i = 0; i < bytes.length; i++) k = (Math.imul(k, 31) + bytes[i]) | 0;
+  k = `${ab.byteLength}:${k}`;
   if (!cache.has(k)) cache.set(k, real.decode.call(this, ab));
   return cache.get(k).then((b) => (ok && ok(b), b), (e) => (bad && bad(e), Promise.reject(e)));
 };
@@ -98,14 +101,26 @@ export async function setup({ shared }) {
       while (due.length && due[0][0] <= t + 1e-6) run(due.shift()[1]);
       if (sound) sound.tick();
     };
+    // Clips decoded on demand arrive before the clock moves on.
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) {
+        await null;
+        if (sound && sound.voices) await sound.voices.idle();
+        await new Promise((r) => real.setTimeout(r, 0));
+        if (!sound || !sound.voices || !sound.voices.busy) break;
+      }
+    };
     at(0);
+    await settle();
     for (let i = 1; i * STEP < len; i++) {
       const t = i * STEP;
       ctx.suspend(t).then(async () => {
         try {
           at(t);
           await null;
+          if (sound && sound.voices && sound.voices.busy) await settle();
           clock.advance(t * 1000);
+          if (sound && sound.voices && sound.voices.busy) await settle();
         } catch (e) {
           console.error(String(e.stack || e));
         }

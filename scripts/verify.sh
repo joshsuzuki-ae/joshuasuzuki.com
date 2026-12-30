@@ -23,7 +23,8 @@ fi
 #                           some of the shards: CI runs each in a job of its
 #                           own, the concept keys with shard 0)
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow,
-#                           split into two shards via QB_FLOW_SHARDS) and
+#                           split into two shards via QB_FLOW_SHARDS, the
+#                           first also running playbook-ball) and
 #                           the Gameday and players suites (world); either
 #                           may be given alone
 QB_SUITES="${QB_SUITES:-}"
@@ -126,7 +127,6 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.t
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-sim.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-app.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-random-plays.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-page.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-situations.test.js
@@ -178,6 +178,9 @@ run_flow_shard() {
       # The shipped first snaps: a spread of three dates checked here; every date
       # is checked in CI's "first snaps" job (build-first-snaps.mjs --check).
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-first-snaps.test.js
+      # The Playbook designer's ball handling, moved here from the verify job,
+      # which was within a minute of its ten-minute limit on slow runners.
+      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
       # First Person presentation tests run on this lighter shard.
       for t in scripts/qb-polish-*.test.js; do
         [ -e "$t" ] || continue

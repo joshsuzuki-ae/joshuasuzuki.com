@@ -3,13 +3,14 @@
 // chooseRenderer() has picked the new renderer. While gfxAsked() says no
 // (?gfx=old, or no flag with GFX_DEFAULT off) nothing here is called,
 // probed or fetched.
-import { GFX_DEFAULT, GFX_FORGET_MS, chooseRenderer, gfxAsked, gfxSide, isSoftwareRenderer } from "./policy.js";
+import { GFX_DEFAULT, GFX_FORGET_MS, GFX_LOOKS, chooseRenderer, gfxAsked, gfxLook, gfxRest, gfxSide, isSoftwareRenderer } from "./policy.js";
 
 export { chooseRenderer, gfxAsked };
 export { GFX_CREDITS } from "./credits.js";
 
 const FELL_KEY = "qb.gfx.fell";
 const FALLS_KEY = "qb.gfx.falls";
+const CHOICE_KEY = "qb.gfx.choice";
 export const GFX_TIMEOUT_MS = 45000; // for the module and the first world
 export const GFX_PATIENT_MS = 180000; // the most a load still progressing gets
 export const GFX_IDLE_MS = 20000; // without progress, past GFX_TIMEOUT_MS
@@ -44,6 +45,59 @@ export function forgetGfxFalls(storage = store()) {
   if (!gfxFellAt(storage)) return;
   keep(storage, FELL_KEY, 0);
   keep(storage, FALLS_KEY, 0);
+}
+
+// The player's own choice between the new renderer and today's, kept for
+// every game on this device. "standard" holds on any page. "enhanced" only
+// lets the new renderer in where gfxAsked() says yes.
+export const GFX_CHOICES = Object.freeze({ enhanced: "Enhanced", standard: "Standard" });
+const NOTES = {
+  "too-slow-before": "Enhanced graphics ran slowly on this device. Choose Enhanced to try them again.",
+  failed: "Enhanced graphics stopped working. Choose Enhanced to try them again.",
+  skipped: "You switched to standard graphics for this visit.",
+  "quality-low": "Enhanced graphics are off while Quality is Low.",
+};
+const ANY_THEME = (([time, weather]) => ({ time, weather }))(Object.keys(GFX_LOOKS)[0].split("/"));
+// What could not be stored, and the gate this page's game made.
+const unstored = new WeakMap(), nowhere = {};
+let pageGate = null;
+const listeners = new Set();
+
+function choiceIn(storage) {
+  let v = unstored.get(storage || nowhere);
+  if (!v) try { v = storage && storage.getItem(CHOICE_KEY); } catch { /* as if unset */ }
+  return Object.hasOwn(GFX_CHOICES, v) ? v : "enhanced";
+}
+function keepChoice(storage, v) {
+  try {
+    if (!storage) throw new Error("no storage");
+    storage.setItem(CHOICE_KEY, v);
+    unstored.delete(storage);
+  } catch { unstored.set(storage || nowhere, v); }
+}
+// The stored choice, "enhanced" until the player makes one.
+export function gfxChoice(storage) {
+  return choiceIn(storage !== undefined ? storage : pageGate ? pageGate.storage : store());
+}
+// Stores a choice and applies it to the picture on this page. "enhanced"
+// also ends the rest after a too-slow fall and retries after a failure.
+export function setGfxChoice(value) {
+  if (!Object.hasOwn(GFX_CHOICES, value)) return false;
+  if (pageGate) pageGate.apply(value);
+  else keepChoice(store(), value);
+  for (const fn of [...listeners]) fn(value);
+  return true;
+}
+// Calls fn(value) after each choice. Returns a function that stops it.
+export function onGfxChoice(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+// The settings row for this page's game, or null where there is nothing to
+// choose: { label, value, options, note, set(value) }.
+export function gfxSetting() {
+  const row = pageGate && pageGate.gate.setting();
+  return row || null;
 }
 
 // The side chooseRenderer() judges, as the window is now.
@@ -120,7 +174,21 @@ const loadWorld = () => import("../../gfx/render/world.js");
 //            making progress, as the entry module's loadProgress() counts
 //            it, gets up to patientMs
 export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWorld, device = null, probe = probeDevice, side = probe === probeDevice ? deviceSide : null, storage = store(), timeoutMs = flag === "force" ? GFX_FORCED_TIMEOUT_MS : GFX_TIMEOUT_MS, patient = false, patientMs = GFX_PATIENT_MS, idleMs = GFX_IDLE_MS, now = Date.now } = {}) {
-  let known = device, failed = null, slow = 0, mod = null, progress = null;
+  let known = device, failed = null, slow = 0, mod = null, progress = null, loaded = false, host = null, skipped = false;
+  const asked = gfxAsked(flag, byDefault);
+  const facts = () => { known ||= probe(); return { ...known, ...(side && !device ? { side: side() } : null) }; };
+  const apply = (value) => {
+    keepChoice(storage, value);
+    if (value === "enhanced") {
+      failed = null;
+      slow = 0;
+      if (!loaded) mod = null;
+      const t = now(), falls = gfxFalls(storage, t);
+      // The rest ends; the count stays, so another fall rests longer.
+      if (falls && t - gfxFellAt(storage) < gfxRest(falls)) keep(storage, FELL_KEY, t - gfxRest(falls));
+    }
+    if (host) host.apply(value);
+  };
   const gate = {
     flag,
     forced: flag === "force",
@@ -128,30 +196,65 @@ export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWo
     get failed() { return failed; },
     choose(theme, { quality = "auto" } = {}) {
       const t = now();
+      if (asked && choiceIn(storage) === "standard") return { renderer: "current", look: null, reason: "setting" };
       // A fall in this visit lasts the whole visit.
       const ask = { flag, byDefault, theme, quality, fellAt: slow ? t : gfxFellAt(storage), falls: slow ? 1 : gfxFalls(storage, t), now: t };
       // Rules that need no probe come first.
       const early = chooseRenderer(ask);
       if (early.renderer !== "new") return early;
       if (failed) return { renderer: "current", look: null, reason: "failed" };
-      known ||= probe();
-      return chooseRenderer({ ...ask, ...known, ...(side && !device ? { side: side() } : null) });
+      return chooseRenderer({ ...ask, ...facts() });
+    },
+    // The settings row for this gate (gfxSetting()). After a fall it shows
+    // "standard", so that choosing "enhanced" tries again.
+    setting() {
+      if (!asked) return null;
+      const at = host ? host.now() : {};
+      const theme = gfxLook(at.theme) ? at.theme : ANY_THEME;
+      if (chooseRenderer({ flag, byDefault, theme, ...facts() }).renderer !== "new") return null;
+      const { reason } = at.drawing ? { reason: "" } : gate.choose(theme, { quality: at.quality || "auto" });
+      const why = reason === "failed" && skipped ? "skipped" : reason;
+      return {
+        label: "Graphics",
+        value: why === "setting" || NOTES[why] ? "standard" : "enhanced",
+        options: Object.entries(GFX_CHOICES),
+        note: NOTES[why] || "",
+        set: (value) => (pageGate.gate === gate ? setGfxChoice(value) : Object.hasOwn(GFX_CHOICES, value) && (apply(value), true)),
+      };
+    },
+    // For what draws with this gate: now() gives { theme, quality, drawing }
+    // and apply(value) follows a choice. Returns a function that lets go.
+    attach(h) {
+      host = h;
+      return () => { if (host === h) host = null; };
     },
     // The entry module. Call only after choose() said "new".
     load() {
       if (!mod) {
-        mod = withTimeout(Promise.resolve().then(load), timeoutMs);
+        const mine = (mod = withTimeout(Promise.resolve().then(load), timeoutMs));
+        loaded = false;
+        mine.then(() => { if (mod === mine) loaded = true; }, () => {});
         if (patient && !gate.forced) mod.then((m) => { if (m && typeof m.loadProgress === "function") progress = m.loadProgress; }, () => {});
       }
       return mod;
+    },
+    // Starts fetching the entry module before any game is chosen, if
+    // this device and these settings would get the new renderer. For a
+    // host that will ask for a world shortly whatever the game.
+    early({ quality = "auto" } = {}) {
+      if (!asked || gate.choose(ANY_THEME, { quality }).renderer !== "new") return false;
+      // (A failure here reaches whoever asks for the module next.)
+      gate.load().catch(() => {});
+      return true;
     },
     // Waits for a world being built.
     wait(promise) {
       if (!patient || gate.forced) return withTimeout(promise, timeoutMs);
       return withPatience(promise, timeoutMs, { progress: () => (progress ? progress() : -1), most: patientMs, idle: idleMs, every: Math.min(1000, idleMs / 4) });
     },
-    fail(why) {
+    fail(why, reason = "") {
       failed = gfxWhy(why);
+      skipped = reason === "skipped";
       console.warn(`[gfx] back to the current renderer: ${failed}`);
     },
     // The lowest level was still too slow: the next game gets the current
@@ -167,6 +270,7 @@ export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWo
       held() { if (!gate.forced && !slow) forgetGfxFalls(storage); },
     },
   };
+  if (asked) pageGate = { gate, storage, apply };
   return gate;
 }
 
@@ -192,7 +296,23 @@ export function swapCanvas(old) {
 export function createSwitchingWorld(canvas, { gate, mount, options = () => ({}), quality = () => "auto", first = "current", camera: makeCamera = null, swap = swapCanvas, onSwap = null, later = (fn) => setTimeout(fn, 0) }) {
   let el = canvas, used = false, cur = null, kind = null, choice = { renderer: "current", look: null, reason: "pending" };
   let quit = null, size = null, rung = 0, newLevel = 0, lost = null, gone = false, turn = 0, building = null, cut = false;
-  const game = { theme: null, snap: null };
+  const game = { theme: null, snap: null, seen: null };
+  let owed = false; // "enhanced" was chosen while the quality was low
+  let since = 0, shown = 0, pending = false; // for `progress`
+  const rechoose = () => {
+    owed = false;
+    if (quit) quit();
+    api.change(game.theme, game.seen || game.snap);
+  };
+  const detach = gate.attach ? gate.attach({
+    now: () => ({ theme: game.theme, quality: quality(), drawing: kind === "new" && !gate.failed }),
+    apply: (value) => {
+      if (gone || !game.theme) return;
+      if (value === "enhanced" && kind === "new" && !gate.failed) return;
+      rechoose();
+      owed = choice.reason === "quality-low";
+    },
+  }) : () => {};
 
   const drop = () => {
     if (cur) {
@@ -233,7 +353,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
   function fall(reason, why) {
     if (gone) return;
     if (gate.failed) return;
-    gate.fail(why);
+    gate.fail(why, reason);
     if (quit) quit();
     // (Never tear a world down from inside its own draw.)
     if (reason !== "draw-failed") return toCurrent(reason);
@@ -246,6 +366,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       () => { if (mine === turn && building === p) building = null; return choice; },
       (e) => { if (mine === turn) fall("load-failed", e); return choice; },
     );
+    if (!building) { since = performance.now(); shown = 0; }
     building = p;
     return p;
   }
@@ -270,15 +391,35 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
   if (first === "current") { used = true; use(mount(el), "current"); }
 
   const empty = () => ({ players: new Map(), ball: null });
-  return {
+  const api = {
     get canvas() { return el; },
     get renderer() { return kind; },
     get choice() { return choice; },
     get building() { return !!building; },
+    // How far the new renderer's load has come: { stage, share } with
+    // share from 0 to 1, never going back, or null when nothing loads.
+    get progress() {
+      if (gone || kind !== "new") return null;
+      const w = cur && cur.world, own = (w && w.progress) || null;
+      if (!building && !own) { shown = 0; return null; }
+      let p = own;
+      if (!w) p = { stage: "code", share: 0.09 * (1 - Math.exp((since - performance.now()) / 1500)) };
+      else if (!p) {
+        // Asked again for the world in hand, or a world that tells nothing.
+        if (!shown) return null;
+        p = pending ? { stage: "assets", share: shown } : { stage: "ready", share: 1 };
+      }
+      shown = Math.max(shown, 0.001, Math.min(1, p.share || 0));
+      return { stage: p.stage, share: shown };
+    },
     get world() { return cur ? cur.world : null; },
     // Decides for a new game and gets that renderer ready for it. `snap`
     // is the state of a snap in it, when known.
     change(t, snap = null) {
+      game.theme = t;
+      game.snap = snap;
+      game.seen = null;
+      owed = false;
       if (gate.failed && choice.renderer === "new") toCurrent("draw-failed");
       const next = gate.choose(t, { quality: quality() });
       if (next.renderer !== "new") { toCurrent(next.reason); return Promise.resolve(choice); }
@@ -287,22 +428,33 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       game.theme = t;
       game.snap = snap;
       if (!cur) return building;
-      return wait(Promise.resolve().then(() => cur.world.prepare(t, snap)), turn);
+      pending = true;
+      return wait(Promise.resolve().then(() => { pending = false; return cur.world.prepare(t, snap); }), turn);
     },
     // Settles when what change() started is over.
     settled: () => building || Promise.resolve(choice),
     fall,
     tooSlow: () => gate.tooSlow(),
     camera(o) { return cur ? cur.world.camera(o) : makeCamera(o); },
-    resize(w, h, r = 1) { size = [w, h, r]; if (cur) cur.world.resize(w, h, r); },
+    resize(w, h, r = 1) {
+      size = [w, h, r];
+      if (cur) cur.world.resize(w, h, r);
+      if (owed && !gone && quality() !== "low") { owed = false; later(() => { if (!gone) rechoose(); }); }
+    },
     // Today's rung; the new world has its own.
     setQuality(i) { rung = i; if (cur && cur.which === "current") cur.world.setQuality(i); },
     setLevel(i) { newLevel = i; if (cur && cur.which === "new") cur.world.setQuality(i); },
     draw(frame, camera) {
       if (!cur) return empty();
+      if (frame.state) game.seen = frame.state;
       const w = cur.world;
       if (cut) {
-        if (cur.which === "new" && !w.isReady) return w.error ? (fall("draw-failed", w.error), empty()) : empty();
+        if (cur.which === "new" && !w.isReady) {
+          if (w.error) fall("draw-failed", w.error);
+          // The build dresses its players ahead of time from this snap.
+          else if (w.seat && frame.state) w.seat(frame.state);
+          return empty();
+        }
         cut = false;
         frame = { ...frame, cut: true };
       }
@@ -321,6 +473,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
     retryPlayers() { if (cur) cur.world.retryPlayers(); },
     stats: () => (cur ? { ...cur.world.stats(), renderer: cur.which } : { calls: 0, triangles: 0, rung: newLevel, scale: 1, shadow: 0, renderer: "new", players: { ready: false, error: "", near: 0 } }),
     gpu: () => (cur ? cur.world.gpu() : ""),
-    dispose() { gone = true; turn++; drop(); },
+    dispose() { gone = true; turn++; detach(); drop(); },
   };
+  return api;
 }
