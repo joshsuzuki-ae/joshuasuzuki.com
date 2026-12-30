@@ -192,6 +192,61 @@ test("two worlds asking for one texture compress it once", async () => {
   assert.equal(one.made.calls.length + two.made.calls.length, 2);
 });
 
+// An encoder that can keep blocks on the GPU.
+function holdingEncoder(r, { refuse = false, failFill = false } = {}) {
+  const e = fakeEncoder(), made = e.made;
+  Object.assign(made, { held: 0, freed: 0, fills: [] });
+  const up = r.initTexture;
+  r.initTexture = (t) => {
+    if (t.source.dataReady === false) { const m = t.mipmaps; t.mipmaps = m.map((l) => ({ ...l, data: true })); up(t); t.mipmaps = m; made.room = (made.room || 0) + 1; } else up(t);
+  };
+  const make = () => {
+    const E = e.make();
+    return {
+      ...E,
+      async hold(s, o) {
+        const L = await E.encode(s, o);
+        made.held++;
+        let gone = false;
+        return {
+          L, levels: L.map((l) => ({ width: l.width, height: l.height, bytes: l.data.length })),
+          fill(tex, format, layer) { assert.ok(tex && !gone); made.fills.push([format, layer]); if (failFill) r.err = 1282; },
+          free() { if (!gone) { gone = true; made.freed++; } },
+        };
+      },
+      decodeHeld: (f, H, i) => (refuse ? null : E.decode(f, H.L[i])),
+    };
+  };
+  return { made, make };
+}
+
+test("blocks stay on the GPU where they can", async () => {
+  const r = fakeRenderer(), { made, make } = holdingEncoder(r), P = createPacker(r, { make });
+  const a = image(), arr = free(new THREE.DataArrayTexture(new Uint8Array(64 * 64 * 4 * 3), 64, 64, 3), "surfaces");
+  a.colorSpace = THREE.SRGBColorSpace;
+  await P.pack([a, arr]);
+  assert.equal(made.room, 2);
+  assert.deepEqual(made.fills.sort((x, y) => x[1] - y[1]), [[FORMATS.bc7.srgb, -1], [FORMATS.bc7.gl, 0], [FORMATS.bc7.gl, 1], [FORMATS.bc7.gl, 2]]);
+  assert.equal(made.freed, made.held);
+  for (const t of [a, arr]) assert.ok(t.isCompressedTexture && isFreed(t) && t.mipmaps.every((m) => m.data === null));
+  const Q = createPacker(fakeRenderer(), fakeEncoder()), b = image();
+  await Q.pack([b]);
+  assert.equal(P.report.packed.find((x) => x.name === "players").after, Q.report.packed[0].after);
+});
+
+test("blocks come back through main memory where they cannot stay", async (tt) => {
+  quiet(tt);
+  const r = fakeRenderer(), { made, make } = holdingEncoder(r, { refuse: true }), t = data();
+  await createPacker(r, { make }).pack([t]);
+  assert.ok(t.isCompressedTexture && !made.room && !made.fills.length);
+  assert.equal(made.freed, made.held);
+
+  const q = fakeRenderer(), e = holdingEncoder(q, { failFill: true }), u = data(), P = createPacker(q, e);
+  await P.pack([u]);
+  assert.ok(!P.on && u.isDataTexture && u.image.data && u.source.dataReady && !isFreed(u));
+  assert.equal(e.made.freed, e.made.held);
+});
+
 // ---------------------------------------------------------------- falling back
 
 test("without a fitting format nothing is touched", async () => {
