@@ -7,6 +7,9 @@ import { walkData } from "../render/follow.js";
 import { THREE } from "../render/shared.js";
 import { progressed } from "../render/progress.js";
 
+export { enterWorld } from "./life.js";
+export { createProgramKeeper } from "./rebuild.js";
+
 export const marked = (x) => !!(x && x.userData && x.userData.freeAfterUpload);
 const freed = new WeakSet(); // texture sources and buffers already let go
 
@@ -168,93 +171,6 @@ export function modelsOf(got) {
   const out = [got.anim.data];
   for (const o of [got, got.anim]) for (const k in o) if (!MOTION.has(k) && o[k] !== got.anim.data) out.push(o[k]);
   return out;
-}
-
-// Worlds alive on this page, and what to call once none is.
-const worlds = new Set(), owed = new Map(), kept = new Set();
-export function enterWorld() {
-  const me = {};
-  worlds.add(me);
-  return {
-    // Remembers the onWorldGone() calls inside `data` and the textures
-    // in it. Returns what sharedIn() found.
-    // `inside` is the part of `data` to search, when not all of it.
-    // `passing`: `data` serves one build, which disposes of it itself.
-    note(data, inside = data, passing = false) {
-      const found = sharedIn(inside);
-      if (inside !== data && data && typeof data.onWorldGone === "function") found.gone.push(data);
-      for (const d of found.gone) owed.set(d, d.onWorldGone);
-      if (!passing) for (const t of found.textures) kept.add(t);
-      if (!worlds.size) settle();
-      return found;
-    },
-    leave() {
-      if (!worlds.delete(me)) return;
-      if (!worlds.size) settle();
-    },
-  };
-}
-function settle() {
-  // A texture on the GPU holds on to the renderer that put it there.
-  for (const t of kept) t.dispose();
-  kept.clear();
-  const all = [...owed];
-  owed.clear();
-  for (const [d, fn] of all) {
-    try { fn.call(d); } catch (e) { console.warn("[gfx] onWorldGone failed:", e); }
-  }
-}
-
-// ---------------------------------------------------------------- programs
-
-// Keeps compiled programs alive from one build to the next. three.js
-// drops a program with the last material that uses it, so one material
-// per program stays behind, emptied of all that tied it to its build.
-export function createProgramKeeper(renderer) {
-  const props = renderer.properties;
-  let held = [];
-  const letGo = (list) => { for (const m of list) { delete m.dispose; m.dispose(); } };
-  const empty = (m) => {
-    const p = props.get(m);
-    for (const k of ["uniforms", "uniformsList", "environment", "envMap", "fog", "lightProbeGridArray"]) if (k in p) p[k] = null;
-    for (const k of ["onBeforeCompile", "customProgramCacheKey", "onBeforeRender"]) if (Object.hasOwn(m, k)) delete m[k];
-    for (const k of Object.keys(m)) if (m[k] && m[k].isTexture) m[k] = null;
-    m.userData = {};
-    if (m.uniforms) m.uniforms = {};
-  };
-  return {
-    get size() { return held.length; },
-    // Call before a build is freed, and call what it returns afterwards.
-    // Only programs of materials that the build disposes are kept.
-    hold(materials) {
-      const before = held, kept = [], seen = new Set(), undo = [];
-      held = kept;
-      for (const m of new Set(materials)) {
-        if (!m || !props.has(m)) continue;
-        const programs = props.get(m).programs;
-        if (!programs || !programs.size) continue;
-        const own = Object.hasOwn(m, "dispose") ? m.dispose : null, free = m.dispose;
-        const back = () => { if (own) m.dispose = own; else delete m.dispose; };
-        undo.push(back);
-        m.dispose = function () {
-          back();
-          const fresh = [...programs.values()].filter((g) => !seen.has(g));
-          const listeners = (m._listeners && m._listeners.dispose) || [];
-          // Anyone else listening must hear of it now.
-          if (!fresh.length || listeners.length !== 1) return free.call(m);
-          for (const g of fresh) seen.add(g);
-          kept.push(m);
-          m.dispose = () => {};
-        };
-      }
-      return () => {
-        for (const back of undo) back();
-        for (const m of kept) { m.dispose = () => {}; empty(m); }
-        letGo(before);
-      };
-    },
-    clear() { letGo(held); held = []; },
-  };
 }
 
 // ---------------------------------------------------------------- a build

@@ -23,9 +23,14 @@ import { createSteadyEye } from "../../js/gameday/interpolate.js";
 import { wonBy } from "../../js/gameday/motion.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createStages } from "./progress.js";
-import { createSlicer, settleShaders, STOPPED } from "../perf/pace.js";
-import { playerModels, createSkies, fetchLook } from "../perf/load.js";
-import { enterWorld, createProgramKeeper, materialsIn, freeMarkedGeometry, texturesFor, uploadAll, freeLate, sharedIn, modelsOf } from "../perf/memory.js";
+import { playerModels, createSkies } from "../perf/load.js";
+import { materialsIn, freeMarkedGeometry, sharedIn, modelsOf } from "../perf/memory.js";
+import { createHooks } from "../perf/hooks.js";
+import { createCompiler, settleShaders } from "../perf/compile.js";
+import { buildSlicer, warmBuild, firstFrame } from "../perf/stalls.js";
+import { gather, dressFor } from "../perf/start.js";
+import { createProgramKeeper, freeBuild } from "../perf/rebuild.js";
+import { enterWorld, freePlayers } from "../perf/life.js";
 
 export { THREE, WEAR };
 
@@ -104,6 +109,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     const L = LEVELS[level];
     b.light.quality(L.shadow); b.players.setNear(L.near); b.turf.quality(L.turf);
     if (b.extra && b.extra.quality) b.extra.quality(level, L);
+    hooks.graded(b, level, L);
   };
 
   const lens = new THREE.PerspectiveCamera(60, 1.6, 0.1, 1200);
@@ -111,70 +117,34 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   // What the build under way does when capture() asks it to compile.
   let warming = null;
   const compile = (meshes) => (warming ? warming(meshes) : compileNow(meshes));
-  function compileNow(meshes) {
-    if (!meshes.length) return null;
-    if (renderer.extensions.has("KHR_parallel_shader_compile")) return pipe.compile(meshes, lens, scene);
-    const some = new THREE.Object3D();
-    some.traverse = (fn) => meshes.forEach(fn);
-    const was = renderer.getRenderTarget();
-    renderer.setRenderTarget(pipe.target);
-    renderer.compile(some, lens, scene);
-    renderer.setRenderTarget(was);
-    return null;
-  }
-  const meshesIn = (root) => {
-    const out = [];
-    root.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.layers.test(lens.layers)) out.push(o); });
-    return out;
-  };
-
-  // Starts on the programs a few materials at a time, so the page can
-  // answer in between. `begun()` hears once all have started.
-  async function compileAll(meshes, rest, alive, begun) {
-    const jobs = [], seen = new Set();
-    let batch = [], first = true;
-    const flush = async () => {
-      if (!batch.length || !alive()) return;
-      let job;
-      if (first || !renderer.extensions.has("KHR_parallel_shader_compile")) job = compileNow(batch);
-      else {
-        // (The pipeline's own passes started with the first.)
-        const these = batch, some = new THREE.Object3D(), was = renderer.getRenderTarget();
-        some.traverse = (fn) => these.forEach(fn);
-        renderer.setRenderTarget(pipe.target);
-        try { job = renderer.compileAsync(some, lens, scene); } finally { renderer.setRenderTarget(was); }
-      }
-      first = false;
-      if (job) { job.catch?.(() => {}); jobs.push(job); }
-      batch = [];
-      seen.clear();
-      progressed();
-      await rest();
-    };
-    try {
-      for (const o of meshes) {
-        batch.push(o);
-        for (const m of [].concat(o.material || [])) seen.add(m);
-        if (seen.size >= 6) await flush();
-      }
-      await flush();
-    } finally { begun(); }
-    return Promise.all(jobs);
-  }
+  const compiler = createCompiler({ renderer, scene, pipe, lens });
+  const compileNow = (m) => compiler.now(m), meshesIn = (r) => compiler.meshesIn(r);
 
   // Keeps compiled programs alive across a rebuild, so they are still
   // there for the new one.
   const programs = createProgramKeeper(renderer), ownedBy = new WeakMap();
+  const world = {
+    renderer, scene, pipe, lens, canvas, gpu, aniso, stages, store, skies, shared, life, programs, shaders, compiler,
+    options, cues, pinned, live, anim, levels: LEVELS,
+    get built() { return built; }, get level() { return level; }, get size() { return { w: W, h: H, ratio }; },
+    get overlay() { return overlay; }, get gone() { return gone; }, get seated() { return seated; },
+    makeOverlay: () => (overlay ||= createOverlay({ renderer })), resize: () => size(),
+  };
+  const hooks = createHooks(world);
+  let builds = 0;
 
   async function build(key, { theme: t, snap: s }, alive) {
+    const job = { key, theme: t, snap: s, alive, again: builds++ > 0 };
+    await hooks.begin(job);
     stages.begin("assets");
     stages.creep("assets", 2500);
     const turfShared = sharedTurfMaps(8);
     life.note(turfShared, null);
     const maps = Promise.resolve(turfShared.ready).then((m) => { arrived++; return note(m); });
     maps.catch(() => {});
-    const looking = fetchLook(resolveLook(pinned, t), { aniso, theme: t, skies }).then((f) => { arrived++; if (f.own) life.note(f.own, f.own, true); return f; });
-    const [[assets, loaded, crowdData, sidelineData, turfMaps], found] = await Promise.all([store.all().then(async (a) => [...a, await maps]), looking]);
+    const { data, found } = await gather(world, job, { maps, looking: resolveLook(pinned, t), arrived: () => arrived++ });
+    const { assets, players: loaded, crowd: crowdData, sideline: sidelineData, turf: turfMaps } = data;
+    job.data = data;
     let look = found.look;
     const own = found.own;
     progressed();
@@ -188,48 +158,50 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
     stages.at("build");
-    const rest = createSlicer(20, alive);
+    const rest = (job.rest = buildSlicer(alive));
 
     const spot = spotOf(s);
     const b = { theme: t, look, spot, assets: lit, frame: { seat: null, steady: createSteadyEye(), steadyAt: 0, cone: null, coneAt: 0, cheer: 0, cheerAt: null, ms: 0, fresh: true } };
-    const undo = [];
+    const undo = (job.undo = []);
     b.free = () => { for (const fn of undo.reverse()) fn(); undo.length = 0; };
     let warmed = null;
     try {
+      await hooks.loaded(b, job);
       b.light = createLighting(renderer, scene, lit, look);
       undo.push(() => b.light.dispose());
       const light = b.light;
+      await hooks.part("light", b, job);
       b.turf = createTurf({ light, assets: lit, theme: t, aniso, maps: turfMaps, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }, wear: wearing ?? look.wear ?? "light" });
       undo.push(() => b.turf.dispose());
+      await hooks.part("turf", b, job);
       stages.at("build", 0.3);
       await rest();
       b.stadium = createStadium({ light, assets: lit, theme: t, snap: spot });
       undo.push(() => b.stadium.dispose());
+      await hooks.part("stadium", b, job);
       stages.at("build", 0.55);
       await rest();
       b.crowd = createCrowd({ light, assets: lit, seats: b.stadium.seats, theme: t, density: dense, data: crowdData });
       undo.push(() => b.crowd.dispose());
+      await hooks.part("crowd", b, job);
       stages.at("build", 0.65);
       await rest();
       b.sideline = createSideline({ light, theme: t, snap: spot, loaded: sidelineData });
       undo.push(() => b.sideline.dispose());
+      await hooks.part("sideline", b, job);
       stages.at("build", 0.8);
       await rest();
-      const owned = new Set();
+      const owned = (job.owned = new Set());
       const std = (p, o) => { const m = light.std(p, o); owned.add(m); return m; };
       b.players = createPlayers({ light: { ...light, std, shade: (m, o) => (owned.add(m), light.shade(m, o)) }, theme: t, loaded, aniso });
-      const kept = new Set(), keptGeometry = [];
+      const kept = (job.kept = new Set()), keptGeometry = (job.keptGeometry = []);
       const ownFound = own ? sharedIn(own) : null;
       for (const d of [assets, loaded, crowdData, sidelineData, turfMaps, own]) {
         const f = d && (d === own ? ownFound : shared.get(d));
         if (f) { for (const x of f.textures) kept.add(x); keptGeometry.push(...f.geometry); }
       }
-      undo.push(() => {
-        // (Read again: a squad may add shared textures to its data.)
-        const keep = texturesIn(modelsOf(loaded), new Set([...kept, ...keptGeometry]));
-        disposeTree(b.players.group, keep);
-        for (const m of owned) { if (m.map && !keep.has(m.map)) m.map.dispose(); m.dispose(); }
-      });
+      undo.push(() => freePlayers(b.players, loaded, kept, keptGeometry, owned));
+      await hooks.part("players", b, job);
       b.ball = b.players.group.getObjectByName("football") || null;
       scene.add(b.players.group, b.turf.mesh, b.sideline.group, b.stadium.group, b.crowd.mesh);
       if (look.build) {
@@ -239,10 +211,11 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
           undo.push(() => { b.extra.group?.removeFromParent(); b.extra.dispose?.(); });
         }
       }
+      await hooks.made(b, job);
       await rest();
       light.finish(scene);
       freeMarkedGeometry(scene, keptGeometry);
-      const hidden = (b.extra && b.extra.hide) || [];
+      const hidden = (job.hidden = (b.extra && b.extra.hide) || []);
       b.bake = () => {
         const was = hidden.map((h) => h.visible);
         hidden.forEach((h) => (h.visible = false));
@@ -250,6 +223,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
         hidden.forEach((h, i) => (h.visible = was[i]));
       };
       b.bake();
+      await hooks.lit(b, job);
       progressed();
       await rest();
       light.follow(CENTER_X, spot.los);
@@ -257,42 +231,16 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       lens.lookAt(CENTER_X, spot.los + 10, 0);
       lens.updateMatrixWorld(true);
       // Dress the players now, so their programs compile with the rest.
-      const soon = hasPlayers(s) ? s : live && live();
-      const dress = hasPlayers(soon) ? soon : hasPlayers(seated) ? seated : null;
+      const dress = (job.dress = await dressFor(world, job));
       if (dress) b.players.update({ state: dress, theme: t, now: 0, cut: true, scale: 1 }, lens, pipe.target.height);
       freeMarkedGeometry(b.players.group);
       stages.at("shaders");
       stages.creep("shaders", 1500);
-      await rest();
-      const materials = () => materialsIn(scene, new Set(owned));
+      const materials = (job.materials = () => materialsIn(scene, new Set(owned)));
       ownedBy.set(b, materials);
-      // Programs compile and textures go up side by side, in slices.
-      // Inside capture() nothing may throw, or its first probe stays behind.
-      const warm = (meshes = meshesIn(scene)) => (warmed ||= (async () => {
-        const calm = createSlicer(20);
-        let begun;
-        const started = new Promise((r) => (begun = r));
-        // Asked to draw nothing, the overlay starts on its program. (A
-        // pipeline with adopt() sees to that itself.)
-        if (cues && !pipe.adopt && alive() && renderer.extensions.has("KHR_parallel_shader_compile")) {
-          overlay ||= createOverlay({ renderer });
-          const was = renderer.getRenderTarget();
-          renderer.setRenderTarget(null);
-          try { overlay.draw(renderer, lens, { depth: null, width: 1, height: 1 }); } finally { renderer.setRenderTarget(was); }
-        }
-        const compiled = compileAll(meshes, calm, alive, begun);
-        compiled.catch(() => {});
-        await started;
-        if (alive()) {
-          const sets = [light.U, light.more, look.hook && look.hook.uniforms, ...[b.turf, b.stadium, b.crowd, b.sideline, b.players, b.extra].map((p) => p && p.uniforms)];
-          // Without a snap to dress, the players' maps go up all the same.
-          const ahead = dress ? [] : (shared.get(loaded) || { textures: [] }).textures;
-          const list = texturesFor(renderer, materials(), sets, [sky, ...kept], ahead);
-          await uploadAll(renderer, list, () => (alive() ? calm() : Promise.reject(STOPPED)), (k) => stages.at("shaders", 0.1 + 0.5 * k), kept).catch((e) => { if (e !== STOPPED) throw e; });
-        }
-        await compiled;
-        await calm();
-      })());
+      await hooks.dressed(b, job);
+      await rest();
+      const warm = (meshes = meshesIn(scene)) => (warmed ||= warmBuild(world, b, job, meshes));
       warming = warm;
       b.turf.quality(0);
       const hide = [b.players.group, ...hidden];
@@ -302,18 +250,15 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       warming = null;
       if (alive() || warmed) await warm();
       await settleShaders(renderer, rest, stages);
+      await hooks.compiled(b, job);
       if (!alive()) throw new Error("cancelled");
       b.clear = createClearance(b.sideline.obstacles());
       b.follow = createFollower(spot, crewOf);
       overlay ||= createOverlay({ renderer });
       built = b;
       grade(b);
-      // One unseen frame uploads geometry and makes the shadow programs.
-      b.sideline.update(0, lens);
-      pipe.render(scene, lens, overlay.draw);
-      // With no snap yet the next frame may be a while off.
-      if (!dress) { renderer.setRenderTarget(null); renderer.clear(); }
-      freeLate(renderer, materials(), kept);
+      await firstFrame(world, b, job);
+      await hooks.ready(b, job);
       stages.at("ready", 1);
       shaders.settle();
       return b;
@@ -321,6 +266,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       if (built === b) built = null;
       warming = null;
       if (warmed) await warmed.catch(() => {});
+      hooks.failed(b, job, e);
       b.free();
       scene.clear();
       throw e;
@@ -329,10 +275,10 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
   const holder = createHolder({
     build,
     free(b) {
-      const release = gone ? () => {} : programs.hold(ownedBy.get(b)());
+      hooks.freeing(b);
       built = null;
-      b.free();
-      release();
+      freeBuild(b, programs, ownedBy.get(b), gone);
+      hooks.freed(b);
     },
   });
   const track = (p) => {
@@ -390,7 +336,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       W = w; H = h; ratio = r; size();
     },
     // draw() follows the snap by itself; this moves ahead of a frame.
-    setSnap(next) { const c = built && built.follow(next); if (c) moveTo(built, c); },
+    setSnap(next) { const c = built && built.follow(next); if (c) { moveTo(built, c); hooks.moved(built, c); } },
     // For createReplay(): where the sun is and what stands by the field.
     get staging() { return built ? { sun: built.look.stageSun === false ? null : built.look.yaw, clear: built.clear } : { sun: null, clear: null }; },
     // The far main screen: { at: [x, y, z], w, h }.
@@ -413,6 +359,8 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       if (F.fresh) { F.fresh = false; frame = { ...frame, cut: true }; }
       const c = b.follow(boardFrame(frame));
       if (c) moveTo(b, c);
+      if (c) hooks.moved(b, c);
+      hooks.before(b, frame, camera);
       const out = b.players.update(frame, camera, pipe.target.height);
       F.ms = F.ms ? F.ms * 0.95 + b.players.ms * 0.05 : b.players.ms;
       const core = b.players.frame;
@@ -457,8 +405,10 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       b.sideline.update(now, camera);
       if (b.extra && b.extra.update) b.extra.update(frame, camera, { focus, out, core, height: pipe.target.height, level });
       if (cues) overlay.update(frame, core, { look: b.look, camera, parts: b, out });
+      hooks.frame(b, frame, camera, out);
       if (!frame.blind) last = pipe.render(scene, camera, cues ? overlay.draw : null);
       shaders.check();
+      hooks.after(b, frame, camera, out);
       return { players: out.info, ball: out.ballAt };
     },
     screen(camera, x, y, z = 0) {
@@ -501,6 +451,7 @@ export function createWorld(canvas, { theme, snap, live = null, look: pinned, st
       };
       canvas.removeEventListener("webglcontextlost", onContextLost);
       const waiting = holder.close();
+      hooks.dispose();
       // An unfinished build finds out it is unwanted at its next step.
       end();
       // Whoever still holds this object holds none of its assets.
