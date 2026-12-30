@@ -1,4 +1,82 @@
-/* Further tips on the guide's card. */
+/* Further tips on the guide's card. Lighter than a lesson: a cool edge,
+   no progress, and a quiet way to wave it off. */
 body.fp .fp-stage .fp-guide.fpg-tip .fpg-pips {
   display: none;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip[data-mode="card"][data-tone=""] {
+  --g-tone: var(--g-info);
+  --g-tone-soft: var(--g-info-soft);
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip[data-mode="card"]:not(.fpg-wide) .fpg-inner {
+  padding: 10px 14px 12px;
+  box-shadow: inset 3px 0 0 var(--g-tone), var(--g-shadow-lg);
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-eyebrow:empty {
+  display: none;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip:not(.fpg-wide) .fpg-head {
+  margin-bottom: 6px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-body {
+  gap: 8px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-lead .fpg-badge {
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip:not(.fpg-wide, .fpg-tight) .fpg-title {
+  font-size: 22px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip:not(.fpg-wide) .fpg-act {
+  margin-top: 0;
+  padding-top: 8px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-skip {
+  border-color: transparent;
+  background: var(--g-fill-2);
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-skip:hover {
+  background: var(--g-fill-3);
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip[data-mode="note"] .fpg-inner {
+  box-shadow: inset 3px 0 0 var(--g-tone), var(--g-shadow);
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip[data-mode="note"] .fpg-say {
+  max-width: 340px;
+}
+
+body.fp .fp-stage .fp-guide.fpg-tip.fpg-wide[data-mode="card"] .fpg-inner {
+  box-shadow: inset 3px 0 0 var(--g-tone), var(--g-shadow-lg);
+}
+
+/* Gamepad buttons. */
+body.fp .fp-stage .fp-guide kbd.fpg-padkey {
+  border-radius: 999px;
+  border-bottom-width: 1px;
+}
+
+@media (max-height: 520px) {
+  body.fp .fp-stage .fp-guide.fpg-tip:not(.fpg-wide) .fpg-head { margin-bottom: 0; }
+}
+
+@media (max-width: 600px), (max-height: 520px) {
+  body.fp .fp-stage .fp-guide.fpg-tip[data-mode="card"]:not(.fpg-wide) .fpg-inner {
+    padding: 8px 10px 10px 12px;
+  }
+  body.fp .fp-stage .fp-guide.fpg-tip[data-mode="note"] .fpg-say {
+    max-width: 280px;
+  }
 }

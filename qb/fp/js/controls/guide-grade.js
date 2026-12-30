@@ -3,19 +3,50 @@
 // its checks and the reason it printed. The first line that holds is said;
 // the last lines hold for any grade. Nothing here grades anything.
 
-export const gradeText = (v) => `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}`;
+import * as bar from "../hud/result-model.js";
 
-// The headline says only where the number sits on the scale.
-export function gradeHeadline(v) {
-  if (v >= 1) return "Well above expected";
-  if (v > 0) return "Above expected";
-  if (v === 0) return "As expected";
-  if (v > -1) return "Below expected";
-  return "Well below expected";
-}
+export const gradeText = (v) => `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}`;
 
 // The game's own tiers.
 export const gradeTone = (v) => (v >= 1 ? "dime" : v >= 0.5 ? "plus" : v >= 0 ? "even" : v > -1 ? "minus" : "danger");
+
+const NAMES = { dime: "Dime", plus: "Plus play", even: "Expected", minus: "Minus play", danger: "Danger play" };
+
+// What the result bar calls a grade of this value.
+export function gradeName(v) {
+  const g = typeof bar.gradeOf === "function" ? bar.gradeOf({ play: v }) : null;
+  return (g && g.label) || NAMES[gradeTone(v)];
+}
+
+// The number as the result bar writes it.
+export function gradeShown(v) {
+  const g = typeof bar.gradeOf === "function" ? bar.gradeOf({ play: v }) : null;
+  return (g && g.text) || gradeText(v).replace("\u2212", "-");
+}
+
+// The headline ties the bar's name for the grade to what it means.
+const MEANS = { dime: "well above expected", plus: "above expected", even: "a fair result", minus: "below expected", danger: "well below expected" };
+export function gradeHeadline(v, name = gradeName(v)) {
+  return `${name}: ${MEANS[gradeTone(v)]}`;
+}
+
+// The whole scale, lowest first, as the bar names it.
+export const GRADE_SCALE = Object.freeze(
+  [["danger", -1.5, "-2 to -1"], ["minus", -0.5, "-0.5"], ["even", 0, "0"], ["plus", 0.5, "+0.5"], ["dime", 1.5, "+1 to +2"]].map(([tone, v, range]) => Object.freeze({ tone, name: gradeName(v), range }))
+);
+
+// What the grade measures, for beside a result bar that gives the reason.
+// `said` is the bar's reason: what it already explains isn't said again.
+export function gradeLesson(g, said = "") {
+  const told = /graded|caught or not|got away with it|credit for/i.test(said);
+  if (g.studied && !told) return "Your read and timing set it, caught or not.";
+  if (g.studied) return "Sharper reads and timing score higher.";
+  return "It scores your decision on each play.";
+}
+
+// In a Daily the snaps' grades make one grade for the day (dayGrade in
+// js/sim/grading.js: 0 to 100, from their average).
+export const DAY_LESSON = "Snaps combine into your day's grade out of 100.";
 
 const CLOCK_FAULT = /^(Tackled in bounds|In bounds) (short of the goal|burns clock)|protecting a lead|^Threw it away (on 4th down|when victory formation|on the last play)|^Delay of game triggered|Taking the sack (with no timeouts left no time|ran the clock out)/;
 
@@ -125,7 +156,7 @@ export const GRADE_BASIS = {
   plain: "Grades run from \u22122 to +2. 0 is what's expected.",
 };
 
-// { id, value, text, headline, tone, line, basis, at } or null when the play has no grade.
+// { id, value, text, headline, tone, line, basis, at, name, shown, studied } or null when the play has no grade.
 export function explainGrade(g, result) {
   if (!g || typeof g.play !== "number" || !Number.isFinite(g.play)) return null;
   const f = factsOf(g, result);
@@ -140,5 +171,8 @@ export function explainGrade(g, result) {
     line,
     basis: f.studied && !said && !f.clock && !(f.c.presnap < 0) ? GRADE_BASIS.studied : GRADE_BASIS.plain,
     at: Math.max(0, Math.min(1, (f.v + 2) / 4)),
+    name: gradeName(f.v),
+    shown: gradeShown(f.v),
+    studied: f.studied && !f.clock && !(f.c.presnap < 0),
   };
 }
