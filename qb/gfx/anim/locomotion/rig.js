@@ -37,27 +37,42 @@ export function makePose() {
 }
 export const makeFK = () => ({ gq: new Float32Array(NB * 4), gp: new Float32Array(NB * 3) });
 
-function chain(rig, q, fk, i) {
-  const par = PARENT[i], r = rig.rest, gq = fk.gq, gp = fk.gp, o = i * 3, po = par * 3;
-  qmul(gq, i * 4, gq, par * 4, q, i * 4);
-  qrot(gp, o, gq, par * 4, r[o], r[o + 1], r[o + 2]);
-  gp[o] += gp[po]; gp[o + 1] += gp[po + 1]; gp[o + 2] += gp[po + 2];
+const f32 = Math.fround;
+// Bones i0 up to i1, each placed from its parent.
+function chainAll(rig, q, fk, i0, i1) {
+  const r = rig.rest, gq = fk.gq, gp = fk.gp;
+  for (let i = i0; i < i1; i++) {
+    const par = PARENT[i], o = i * 3, po = par * 3, b = i * 4, a = par * 4;
+    const ax = gq[a], ay = gq[a + 1], az = gq[a + 2], aw = gq[a + 3];
+    const bx = q[b], by = q[b + 1], bz = q[b + 2], bw = q[b + 3];
+    gq[b] = aw * bx + ax * bw + ay * bz - az * by;
+    gq[b + 1] = aw * by - ax * bz + ay * bw + az * bx;
+    gq[b + 2] = aw * bz + ax * by - ay * bx + az * bw;
+    gq[b + 3] = aw * bw - ax * bx - ay * by - az * bz;
+    const x = r[o], y = r[o + 1], z = r[o + 2];
+    const tx = 2 * (ay * z - az * y), ty = 2 * (az * x - ax * z), tz = 2 * (ax * y - ay * x);
+    gp[o] = f32(x + aw * tx + ay * tz - az * ty) + gp[po];
+    gp[o + 1] = f32(y + aw * ty + az * tx - ax * tz) + gp[po + 1];
+    gp[o + 2] = f32(z + aw * tz + ax * ty - ay * tx) + gp[po + 2];
+  }
 }
+const chain = (rig, q, fk, i) => chainAll(rig, q, fk, i, i + 1);
+export { chainAll as forwardBones };
 // Forward kinematics of a whole pose.
 export function forward(rig, pose, fk) {
   const gq = fk.gq, gp = fk.gp;
   gq[0] = gq[1] = gq[2] = 0; gq[3] = 1; gp[0] = gp[1] = gp[2] = 0;
   gq[4] = pose.q[4]; gq[5] = pose.q[5]; gq[6] = pose.q[6]; gq[7] = pose.q[7];
   gp[3] = pose.p[0]; gp[4] = pose.p[1]; gp[5] = pose.p[2];
-  for (let i = 2; i < NB; i++) chain(rig, pose.q, fk, i);
+  chainAll(rig, pose.q, fk, 2, NB);
   return fk;
 }
 export function forwardLegs(rig, pose, fk) {
   const gq = fk.gq, gp = fk.gp;
   gq[4] = pose.q[4]; gq[5] = pose.q[5]; gq[6] = pose.q[6]; gq[7] = pose.q[7];
   gp[3] = pose.p[0]; gp[4] = pose.p[1]; gp[5] = pose.p[2];
-  for (let i = 12; i < 16; i++) chain(rig, pose.q, fk, i);
-  for (let i = 22; i < 26; i++) chain(rig, pose.q, fk, i);
+  chainAll(rig, pose.q, fk, 12, 16);
+  chainAll(rig, pose.q, fk, 22, 26);
   return fk;
 }
 export { chain as forwardBone };
@@ -67,12 +82,13 @@ const t1 = new Float64Array(4), t2 = new Float64Array(4), foot = new Float64Arra
 // Two-bone IK that moves the ankle of `leg` to (tx, ty, tz), keeps the
 // bend plane of the animated pose (turning it by `twist` radians about Y)
 // and keeps the foot's orientation `fq` (defaults to the current one).
-export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null) {
+// With `bend` [x, y, z, w] the knee bends toward that rig-space point by w.
+export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, bend = null) {
   const { th, ca, ft, ba, l1, l2 } = leg, gp = fk.gp, gq = fk.gq;
   const hx = gp[th * 3], hy = gp[th * 3 + 1], hz = gp[th * 3 + 2];
   const kx = gp[ca * 3], ky = gp[ca * 3 + 1], kz = gp[ca * 3 + 2];
   const ax = gp[ft * 3], ay = gp[ft * 3 + 1], az = gp[ft * 3 + 2];
-  if (fq) foot.set(fq.subarray ? fq.subarray(0, 4) : fq); else for (let k = 0; k < 4; k++) foot[k] = gq[ft * 4 + k];
+  if (fq) { foot[0] = fq[0]; foot[1] = fq[1]; foot[2] = fq[2]; foot[3] = fq[3]; } else for (let k = 0; k < 4; k++) foot[k] = gq[ft * 4 + k];
   // Old hip->ankle.
   let ox = ax - hx, oy = ay - hy, oz = az - hz;
   const od = Math.hypot(ox, oy, oz) || 1e-6;
@@ -107,6 +123,18 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null) {
   qx -= nx * d; qy -= ny * d; qz -= nz * d;
   l = Math.hypot(qx, qy, qz) || 1;
   qx /= l; qy /= l; qz /= l;
+  if (bend && bend[3] > 0) {
+    let bx = bend[0] - hx, by = bend[1] - hy, bz = bend[2] - hz;
+    d = bx * nx + by * ny + bz * nz;
+    bx -= nx * d; by -= ny * d; bz -= nz * d;
+    l = Math.hypot(bx, by, bz);
+    if (l > 1e-3) {
+      const w = bend[3] * Math.min(1, l / 0.08);
+      bx = qx + (bx / l - qx) * w; by = qy + (by / l - qy) * w; bz = qz + (bz / l - qz) * w;
+      l = Math.hypot(bx, by, bz);
+      if (l > 1e-3) { qx = bx / l; qy = by / l; qz = bz / l; }
+    }
+  }
   const along = (l1 * l1 - l2 * l2 + nd * nd) / (2 * nd), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   const mx = hx + nx * along + qx * out, my = hy + ny * along + qy * out, mz = hz + nz * along + qz * out;
   const ex = hx + nx * nd, ey = hy + ny * nd, ez = hz + nz * nd;
