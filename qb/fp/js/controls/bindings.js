@@ -58,8 +58,9 @@ function desktop(v) {
         row("breakdown", "Breakdown", ["B"]),
         row("pause", "Pause the replay", ["P"]),
         row("scrub", "Scrub the replay", ["←", "→"]),
+        row("restart", "Replay from the start", ["Home"]),
         row("slow", "Half speed", ["H"]),
-        row("tape", "Teach tape", ["R"]),
+        row("tape", "Teach tape", ["R"], "", "← and → step through its moments"),
       ],
     },
     {
@@ -151,7 +152,7 @@ const FOLDED = [
     [["count"], "Hard count / dummy call"],
     [["breakdown"], "Breakdown"],
     [["pause", "scrub", "slow"], "Replay: pause / scrub / half speed"],
-    [["tape"], "Teach tape"],
+    [["restart", "tape"], "Restart replay / teach tape"],
   ]],
   ["Situations & anytime", [
     [["timeout"], "Timeout / onside kick"],
