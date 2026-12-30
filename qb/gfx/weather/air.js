@@ -42,4 +42,4 @@ export function airBody(L) {
 
 export const withAir = (src, L) => withVenue(wrap(src, "gxAir", airBody(L)), L);
 // Under a rig the rig's own air stands in should gxAir ever change shape.
-export const withAirIf = (src, L) => (/vec3\s+gxAir\s*\(\s*vec3\s+col\s*,\s*vec3\s+w\s*\)/.test(src) ? withAir(src, L) : withVenue(src, L));
+export const withAirIf = (src, L) => (/vec3\s+gxAir\s*\(\s*vec3\s+col\s*,\s*vec3\s+w\s*\)/.test(src) ? withAir(src, L) : src);
