@@ -265,9 +265,42 @@ test("the cropped field lands where the full one does", () => {
     assert.equal(Math.min(...out.map((x) => x[2])), 25);
     assert.equal(Math.max(...out.map((x) => x[2])), 74.5);
     const coarse = fakeCanvas();
-    M.paint.paintField(M.F.windowOn(coarse, { fullW: (TEX.x1 - TEX.x0) * 6, fullH: 912 }, false), opts);
+    M.paint.paintField(M.F.windowOn(coarse, { fullW: (TEX.x1 - TEX.x0) * 6, fullH: 912 }, { dashes: false }), opts);
     assert.ok(!coarse.log.some((x) => x[0] === "fillRect" && x[3] === 0.2 && x[4] === 0.9));
   });
+});
+
+test("the clumps in the grass keep their size and place", () => {
+  const opts = { palette: M.paint.PALETTES.day, home: { primary: "#aa0000", secondary: "#ffffff", label: "KC" } };
+  const L = M.F.cropLayout(4096);
+  const painted = (o, more = {}) => {
+    const c = fakeCanvas();
+    const ctx = c.getContext("2d");
+    const seen = { tiles: [], scales: [] };
+    ctx.createPattern = (tile) => { seen.tiles.push(tile); return { setTransform: (m) => seen.scales.push(m) }; };
+    M.paint.paintField(M.F.windowOn(c, L, o), { ...opts, ...more });
+    seen.whole = c.log.filter((x) => x[0] === "fillRect" && x[3] === L.fullW).length;
+    return seen;
+  };
+  withDocument(() => {
+    const kept = painted({ grain: [2304, 4096] });
+    assert.equal(kept.whole, 2);
+    assert.ok(Math.abs(kept.scales[0].a * 2304 - L.fullW) < 1e-6 && Math.abs(kept.scales[0].d * 4096 - L.fullH) < 1e-6);
+    assert.equal(painted({ grain: null }).whole, 1);
+    assert.equal(painted({ grain: null }, { snow: 0.6 }).whole, 1);
+    // The shader's clumps are the painter's.
+    const tile = kept.tiles[0];
+    const img = tile.log.find((x) => x[0] === "putImageData")[1].data;
+    const data = M.F.clumpData();
+    const k = 1.5 * M.F.clumpStrength(opts.palette, 0);
+    for (let i = 0; i < 65536; i += 97) {
+      const dark = img[i * 4] < 128;
+      assert.ok(Math.abs(data[i * 2 + (dark ? 0 : 1)] * k - img[i * 4 + 3]) <= 1);
+      assert.equal(data[i * 2 + (dark ? 1 : 0)], 0);
+    }
+  });
+  assert.ok(M.F.clumpStrength(opts.palette, 0.6) < M.F.clumpStrength(opts.palette, 0));
+  assert.equal(M.F.clumpStrength({ noise: 0 }, 0), 0);
 });
 
 test("switching the field between cropped and full repaints it at the right size", () => {
@@ -292,7 +325,10 @@ test("switching the field between cropped and full repaints it at the right size
     field.paint(opts, false);
     assert.equal(disposed, 2);
     assert.equal(canvas.height, 4096);
-    assert.doesNotMatch(compile().fragmentShader, /uAround/);
+    const back = compile();
+    assert.doesNotMatch(back.fragmentShader, /uAround/);
+    // Going back to the cropped program, three.js reuses these uniforms.
+    for (const k of ["uAround", "uDash", "uClumps", "uClump"]) assert.equal(back.uniforms[k], s.uniforms[k]);
     assert.equal(mat.customProgramCacheKey(), "qbvis-detail");
   });
 });
