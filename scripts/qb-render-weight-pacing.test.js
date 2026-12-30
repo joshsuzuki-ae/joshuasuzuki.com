@@ -86,10 +86,9 @@ function game() {
   return o;
 }
 
-test("live play, the aftermath and the walk to the line keep full rate", () => {
+test("live play and the aftermath keep full rate", () => {
   const g = game();
   assert.equal(g.run(2, 0).rate, "calm");
-  assert.equal(g.run(2, 0.5).rate, "full");
   for (const phase of ["live", "air", "yac", "dead"]) {
     g.s.phase = phase;
     assert.equal(g.run(2).rate, "full", phase);
@@ -105,15 +104,36 @@ test("live play, the aftermath and the walk to the line keep full rate", () => {
   assert.equal(g.run(2).rate, "full");
 });
 
-test("the line settles, wakes at once for anything that moves, and settles again", () => {
+test("huddle, walk out, settled line and replay sit at the calm rate nearly throughout", () => {
+  const g = game();
+  const share = (sec, k, each) => {
+    let calm = 0;
+    const n = Math.round(sec * 60);
+    for (let i = 0; i < n; i++) if (g.run(DT, typeof k === "function" ? k(i / n) : k, each).rate === "calm") calm++;
+    return calm / n;
+  };
+  let i = 0;
+  const sway = () => { i++; g.view.yaw = 1.5 + 0.03 * Math.sin(i / 20); g.view.z = 1.8 + 0.05 * Math.sin(i / 15); };
+  g.calm.press();
+  assert.ok(share(5, 0, sway) > 0.95, "huddle");
+  g.calm.press();
+  assert.equal(share(1.5, (f) => 0.01 + f * 0.98, () => (g.view.y += 5 / 60)), 1, "walk out");
+  assert.equal(share(5, 1, sway), 1, "settled line");
+  g.s.phase = "live";
+  g.run(1);
+  g.replay();
+  assert.ok(share(6, 1, () => { g.roll(); g.view.y += 20 / 60; }) > 0.95, "replay, fast pans included");
+});
+
+test("the line wakes at once for anything that moves, and settles again", () => {
   const g = game();
   const { s, app, view } = g;
-  assert.equal(g.run(0.2).rate, "full");
-  assert.equal(g.run(1).rate, "calm");
+  assert.equal(g.run(0.05).rate, "full");
+  assert.equal(g.run(0.2).rate, "calm");
   const stirs = {
     look: [() => (app.look.yaw += 0.02), () => {}],
     keys: [() => (app.held.left = true), () => (app.held.left = false)],
-    camera: [() => (view.yaw += 0.01), () => {}],
+    camera: [() => (view.yaw += 0.03), () => {}],
     press: [() => g.calm.press(), () => {}],
     wasd: [() => (app.wasd.up = true), () => (app.wasd.up = false)],
     drive: [() => (g.drive = true), () => (g.drive = false)],
@@ -123,17 +143,24 @@ test("the line settles, wakes at once for anything that moves, and settles again
     hut: [() => (s.queuedHuts = 1), () => (s.queuedHuts = 0)],
     call: [() => s.callsMade.push({}), () => {}],
     players: [() => (s.defense[0].vx = 3), () => (s.defense[0].vx = 0)],
-    cut: [() => (app.cut = true), () => (app.cut = false)],
+    cut: [() => (view.snapped = true), () => (view.snapped = false)],
   };
   for (const [name, [on, off]] of Object.entries(stirs)) {
     on();
     assert.equal(g.calm.judge(s, 1, DT).rate, "full", name);
     off();
-    assert.equal(g.run(0.3).rate, "full", `${name} lingers`);
-    assert.equal(g.run(1).rate, "calm", `${name} settles`);
+    assert.equal(g.run(0.05).rate, "full", `${name} lingers`);
+    assert.equal(g.run(0.5).rate, "calm", `${name} settles`);
   }
-  assert.equal(g.calm.judge(s, 1, DT, true).rate, "full", "a redraw asked for");
+  assert.equal(g.run(1, 1, () => (app.look.yaw += 0.002)).rate, "full", "a slow, steady look");
   g.run(1);
+  g.calm.press();
+  assert.equal(g.run(0.2).rate, "calm", "an incidental press is brief");
+  const asked = g.calm.judge(s, 1, DT, true);
+  assert.deepEqual([asked.rate, asked.now], ["calm", true], "a redraw asked for shows at once");
+  app.cut = true;
+  assert.equal(g.calm.judge(s, 1, DT).now, true);
+  app.cut = false;
   s.phase = "live";
   assert.equal(g.calm.judge(s, 1, DT).rate, "full", "the snap's first frame");
 });
@@ -144,7 +171,7 @@ test("a replay runs calm, answers scrubbing, and rests when left alone", () => {
   g.glide = true;
   assert.equal(g.run(2).rate, "full");
   g.glide = false;
-  assert.equal(g.run(1.5, 1, g.roll).rate, "calm");
+  assert.equal(g.run(0.5, 1, g.roll).rate, "calm");
   lp.paused = true;
   assert.equal(g.run(DT).rate, "full");
   assert.equal(g.run(6).rate, "calm", "a paused replay the player studies goes on drawing");
@@ -318,7 +345,7 @@ test("a still screen stops the loop and whatever needs a frame starts it", async
   assert.equal(p.pending(), 0);
 });
 
-test("calm moments skip drawing only, and hand the time on", () => {
+test("calm moments skip showing only, and hand the time on", () => {
   const p = page();
   p.go(1.5);
   p.dts.length = 0;
@@ -327,6 +354,12 @@ test("calm moments skip drawing only, and hand the time on", () => {
   near(p.time - was, 2, 0.001, "game time");
   for (const d of p.dts) near(d, 2 * DT, 1e-6, "drawn dt");
   near(p.dts.reduce((a, b) => a + b, 0), 2, 0.001, "drawn time");
+  // A redraw asked for between drawn frames comes at once.
+  p.dirty = true;
+  assert.equal(p.count(DT).drawn, 1);
+  p.dirty = true;
+  assert.equal(p.count(DT).drawn, 1);
+  assert.equal(p.count(1).drawn, 30);
   // Whichever half of the beat it falls on, the snap is drawn at once.
   for (const extra of [0, 1]) {
     p.s.phase = "presnap";

@@ -4687,13 +4687,17 @@ let paceOwed = 0;
 const pacing = createPacing({
   mode: pacingMode(params.get("fps"), !!bench), app, view, flow, clock, ui, overlay, weight, governor, meter, frame,
   picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
-  busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: (s) => replayCam.glides || glidesIn(view) || carryOn.holds(s),
+  busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: () => replayCam.glides || glidesIn(view),
   kick: () => sitKickSeen, driving: () => !!input.st.drive,
 });
 wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
-  if (!clock.manual && !(queued = pacing.next(now))) return;
+  if (!clock.manual) {
+    const next = pacing.next(now);
+    if (!next) return;
+    queued = next;
+  }
   // Time only runs forward. A frame stamped before the last one (the first
   // frame's stamp can be earlier than the page's own clock) is a frame of no
   // time; a negative gap would hold the snap still until it was paid back.
@@ -4717,6 +4721,7 @@ function frame(now, paint = true) {
   else if (gfx && app.paused && !document.hidden && governor.rest(gap, app.game)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
+  let drawDt = dtReal, rest = false;
   if (lostLayer) app.paused = true;
   if (s && !app.paused && !pendingCloseOverlay) {
     if (app.sitSnap) {
@@ -4833,8 +4838,14 @@ function frame(now, paint = true) {
       app.feetShown = feet;
       refreshAll();
     }
+    // A calm moment's frames between drawn ones run the game and input only.
+    const shown = app.state;
+    if (!clock.manual && paint && pacing.mode !== "off" && shown && picture && !app.paused && !pendingCloseOverlay) {
+      rest = !pacing.draws(shown, app.flow && shown.phase === "presnap" && !app.sitSnap && !app.sideline ? lineProgress(app.flow) : 1, dtReal, previewDirty);
+      drawDt = pacing.dt;
+    }
     hudTimer += dtReal;
-    if (hudTimer > 0.05) {
+    if (hudTimer > 0.05 && (!rest || pacing.still)) {
       hudTimer = 0;
       tickHud();
     }
@@ -4862,7 +4873,7 @@ function frame(now, paint = true) {
     }
     draw(app.preview, now, { labels: false, dt: 0, preview: true });
   }
-  if (s && picture) {
+  if (s && picture && !rest) {
     // Seconds since the last simulation step, as the main game passes it:
     // the world draws the players and the ball that far on, and so does his eye.
     const activeTape = app.replay ? flow.tape : flow.loopTape;
@@ -4924,16 +4935,11 @@ function frame(now, paint = true) {
     const pp = app.postPlay;
     if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
     viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
-    if (!replayCam.update(s, held ? 0 : dtReal) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
+    if (!replayCam.update(s, held ? 0 : drawDt) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : drawDt);
     else stopShake(view);
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));
     const yd = currentYardage(s, ds, isReplaying, activeTape);
     syncYardage(slab ? null : yd || (!isReplaying && overlay.hidden && incompletionTailActive(s) ? INCOMPLETE_TAG : null));
-    let drawDt = dtReal;
-    if (!clock.manual && paint && !held && pacing.mode !== "off") {
-      paint = pacing.draws(s, k, dtReal, previewDirty);
-      drawDt = pacing.dt;
-    }
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (clock.manual || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
@@ -4953,7 +4959,7 @@ function frame(now, paint = true) {
     liveHud.keepClear();
   }
   more.tick(dtReal);
-  guide.tick(dtReal);
+  if (!rest) guide.tick(drawDt);
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);

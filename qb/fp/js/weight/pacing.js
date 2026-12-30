@@ -3,8 +3,9 @@
 // Always: about 60 frames a second at most on faster screens, and no
 // per-frame loop while a menu or a sheet holds a still picture. Whatever
 // needs a frame wakes the loop, and a slow heartbeat covers the rest.
-// Under a lighter weight, calm moments draw about 30 frames a second while
-// the game itself goes on ticking at its usual rate.
+// Under a lighter weight, calm moments show about 30 frames a second. The
+// game and its input go on ticking at their usual rate; the frames between
+// leave out the camera, the labels, the HUD and the drawing.
 //
 // ?fps=off turns all of it off, ?fps=cap keeps only the cap and the idle
 // stop, ?fps=on turns it on under ?bench, where it is otherwise off.
@@ -75,7 +76,7 @@ export function createPacing(host) {
   let woken = false, offset = 0, stamp = 0;
   let idleFrames = 0, idleMs = 0, loadMs = 0, pad = false;
   let gapNow = 0, avg = 0;
-  let every = 1, count = 0, owed = 0, thinned = false, drewThin = false, judged = false;
+  let every = 1, count = 0, owed = 0, thinned = false, drewThin = false, judged = false, camDt = 0;
   let px = null, py = null;
   const tally = { ticks: 0, drawn: 0, skipped: 0, sleeps: 0, wakes: 0, beats: 0 };
 
@@ -144,12 +145,12 @@ export function createPacing(host) {
   }
 
   for (const key of ["paused", "state", "preview", "game"]) watch(app, key, () => { loadMs = 0; wake(); });
-  watch(ui, "dirty", (v) => { if (v) { wake(); calm.press(); } });
+  watch(ui, "dirty", (v) => { if (v) { wake(); calm.nudge(); } });
 
   const opts = { capture: true, passive: true };
   const onPress = () => { calm.press(); wake(); };
   for (const e of PRESSES) win.addEventListener(e, onPress, opts);
-  for (const e of WAKES) win.addEventListener(e, () => { pad = hasPad(); calm.press(); wake(); }, opts);
+  for (const e of WAKES) win.addEventListener(e, () => { pad = hasPad(); calm.nudge(); wake(); }, opts);
   win.addEventListener("pointermove", (e) => {
     const d = e.movementX || e.movementY ? Math.hypot(e.movementX || 0, e.movementY || 0) : px === null ? 0 : Math.hypot(e.clientX - px, e.clientY - py);
     px = e.clientX; py = e.clientY;
@@ -171,6 +172,7 @@ export function createPacing(host) {
     mode,
     dt: 0, // seconds since the last drawn frame
     get asleep() { return asleep; },
+    get still() { return every === 0; },
     wake,
     check,
     stop() {
@@ -216,13 +218,15 @@ export function createPacing(host) {
       return g;
     },
 
-    // Whether this frame of a running game is drawn. Sets `dt`.
+    // Whether this frame of a running game is shown: asked after the game
+    // has moved and before the camera does. Sets `dt`.
     draws(s, k, dt, asked) {
       judged = true;
       owed += dt;
-      let m = 1, still = false;
+      let m = 1, still = false, soon = false;
       if (mode === "on" && host.weight && host.weight.lean) {
-        const c = calm.judge(s, k, dt, asked);
+        const c = calm.judge(s, k, dt, asked, camDt);
+        soon = c.now;
         if (c.rate !== "full" && !cap.refresh.free) {
           const frame = cap.refresh.frame;
           const live = c.where === "replay";
@@ -231,7 +235,7 @@ export function createPacing(host) {
         }
       }
       if (still) {
-        every = 0; count = 0; owed = 0; thinned = true;
+        every = 0; count = 0; owed = 0; thinned = true; camDt = 0;
         tally.skipped++;
         return false;
       }
@@ -241,8 +245,9 @@ export function createPacing(host) {
         every = m;
       }
       thinned = m > 1;
-      if (m > 1 && count++ % m !== 0) { tally.skipped++; return false; }
-      api.dt = Math.min(0.1, owed);
+      if (soon) count = 0;
+      if (m > 1 && count++ % m !== 0) { tally.skipped++; camDt = 0; return false; }
+      api.dt = camDt = Math.min(0.1, owed);
       owed = 0;
       drewThin = m > 1;
       tally.drawn++;
@@ -251,7 +256,7 @@ export function createPacing(host) {
 
     // At the end of each frame.
     done() {
-      if (!judged) { thinned = false; every = 1; owed = 0; count = 0; }
+      if (!judged) { thinned = false; every = 1; owed = 0; count = 0; camDt = 0; }
       if (beating || stopped) return;
       const p = host.picture();
       if (p && host.dirty() && (app.state || app.preview) && !p.building) {
