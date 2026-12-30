@@ -4908,6 +4908,9 @@ function initPicture({ preview = true, again = false } = {}) {
 }
 
 const paintFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+// The same, and no sooner than the GPU has been asked about.
+const paintProbed = () => (gfx && gfx.probed ? paintFrame().then(() => gfx.probed) : paintFrame());
+let previewOwed = false;
 
 async function ensurePicture(loadingText = "Setting the field…") {
   if (pictureReady) return true;
@@ -4916,15 +4919,16 @@ async function ensurePicture(loadingText = "Setting the field…") {
     clearTimeout(pictureTimer);
     pictureTimer = 0;
   }
+  previewOwed = false;
   showLoading(loadingText);
-  await paintFrame();
+  await paintProbed();
   return initPicture({ preview: false });
 }
 
 const sitParam = params.get("situation");
 if (sitParam) {
   showLoading("Setting the field…");
-  paintFrame().then(() => {
+  paintProbed().then(() => {
     if (!initPicture({ preview: false })) return;
     if (!startSituationGame(sitParam)) {
       showPreview();
@@ -4934,17 +4938,26 @@ if (sitParam) {
 } else if (bench || params.has("autostart")) {
   warmDaily();
   showLoading("Setting the field…");
-  paintFrame().then(() => {
+  paintProbed().then(() => {
     if (!initPicture({ preview: false })) return;
     newGame();
   });
 } else {
   warmDaily();
   showMenu();
-  requestAnimationFrame(() => {
+  const soon = () => requestAnimationFrame(() => {
     pictureTimer = setTimeout(() => {
       pictureTimer = 0;
       initPicture({ preview: true });
     }, 60);
   });
+  if (gfx && gfx.probed) {
+    previewOwed = true;
+    gfx.probed.then((now) => {
+      if (!previewOwed) return;
+      previewOwed = false;
+      if (now) initPicture({ preview: true });
+      else soon();
+    });
+  } else soon();
 }
