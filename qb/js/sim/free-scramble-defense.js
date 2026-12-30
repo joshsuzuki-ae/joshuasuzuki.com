@@ -244,6 +244,21 @@ export const DEFEND = {
   jukeBurst: 0.35, // added against one who jukes
   fill: 2.2, // yards to either side of him the next pursuers fill
 
+  // Breakaway runs. Now and then the defense fits a run poorly: coverage is
+  // late off its routes, pursuers take flat angles and tacklers tend to
+  // miss. Never on a boot, a screen or a sneak. Every other run is fitted
+  // a little tighter, so the ordinary gain holds.
+  bust: 0.06, // chance a run is one of these
+  bustRead: 2, // extra seconds before coverage comes
+  bustPace: 0.9, // share of their pace pursuers have
+  bustLead: 0.5, // share of the lead they take
+  bustMiss: 0.9, // chance a tackler misses
+  bustKeep: 0.95, // share of that kept for each miss already made
+  bustFor: 21, // yards past the line from which they recover
+  bustOver: 5, // and over how many more they have fully
+  tightRead: 0.7, // share of the recognition an ordinary run takes
+  tightBurst: 0.06, // extra share of acceleration its pursuers have
+
   // Tackling.
   reach: 0.85,
   miss: 0.2, // behind the line, head on at a run
@@ -447,8 +462,13 @@ export function freeDefenseTick(state, dt) {
   D.long = state.qbRunner ? 0 : Math.max(clamp((age - DEFEND.longFrom) / DEFEND.longOver, 0, 1), clock);
   readWay(state, D, behind, age);
   countEscapes(state, D);
-  if (state.qbRunner && D.runAt === null) D.runAt = t;
+  const crossed = state.qbRunner && D.runAt === null;
+  if (crossed) D.runAt = t;
   if (!D.sneak && t < DEFEND.sneakBy && !state.drop.boot && Math.abs(off) < 4.5 && (state.qbRunner || (qb.vy > DEFEND.threatSpeed && state.los - qb.y < DEFEND.charge + 1))) D.sneak = true;
+  if (crossed) {
+    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust);
+    D.bustMissed = 0;
+  }
 
   readThreat(state, D, dt);
   readRush(state, D);
@@ -808,6 +828,8 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   // Rallying to him on a boot or a screen.
   const fit = D.fit && (run || !d.rush) ? fitOf(D) : null;
   if (fit) pace = Math.max(pace, fit.pace);
+  const bust = run ? busted(state, D) : 0;
+  if (bust > 0) pace *= lerp(1, DEFEND.bustPace, bust);
   let frac = Math.min(DEFEND.boostMax, pace + urgency(state, D));
   const close = Math.max(DEFEND.fleeClose * D.flee, DEFEND.longClose * D.long);
   if (close > 0 && g > 1e-6) {
@@ -824,8 +846,9 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   if (beaten) t = clamp(g / Math.max(s, 1), 0.3, 1.2);
   t = Math.min(t, DEFEND.lead);
   if (run) t *= lerp(1, DEFEND.jukeLead, D.juke);
+  if (bust > 0) t *= lerp(1, DEFEND.bustLead, bust);
   if (cut && g > 4) t = Math.min(t + DEFEND.cutoff, DEFEND.lead + DEFEND.cutoff);
-  if (over && g > 8) t = Math.min(t + DEFEND.overTop, DEFEND.lead + DEFEND.overTop);
+  if (over && g > 8) t = Math.min(t + DEFEND.overTop * (1 - bust), DEFEND.lead + DEFEND.overTop);
   let tx = qb.x + vx * t;
   let ty = qb.y + vy * t;
 
@@ -854,7 +877,7 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   }
   d.faceTarget = null;
   steer(d, tx, ty, dt, { arrive: false, speedFrac: f });
-  const burst = (fit ? fit.burst : 0) + (run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke : (slip > 0 ? 0 : edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst));
+  const burst = (fit ? fit.burst : 0) + (run ? DEFEND.runBurst + DEFEND.jukeBurst * D.juke + (D.bust || D.fit ? 0 : DEFEND.tightBurst) : (slip > 0 ? 0 : edge ? DEFEND.containBurst : DEFEND.burst) + Math.max(D.long * DEFEND.longBurst, D.flee * DEFEND.fleeBurst));
   if (burst > 0 && !(d.down > 0)) steer(d, tx, ty, dt * burst, { arrive: false, speedFrac: f });
 }
 
@@ -933,6 +956,8 @@ function readCover(state, D) {
       // He had already begun to read the attack on the line.
       const early = f.threat !== null && !aided(D) ? Math.min(wait * 0.5, Math.max(0, D.runAt - f.threat)) : 0;
       wait = (wait * vary(d) + gap(d, qb) * DEFEND.runFar) * quick - early;
+      if (D.bust) wait += DEFEND.bustRead * vary(d);
+      else if (!D.fit) wait *= DEFEND.tightRead;
       if (m.force || t - D.runAt >= wait) go(m, t, "run");
     }
     fillSides(state, D);
@@ -1148,6 +1173,9 @@ function fillSides(state, D) {
   D.men[second.id].fill = s2;
   if (near[2]) D.men[near[2].id].fill = -s2;
 }
+
+// How poorly the defense is still fitting this run, 0 to 1.
+const busted = (state, D) => (D.bust ? clamp(1 - (state.qb.y - state.los - DEFEND.bustFor) / DEFEND.bustOver, 0, 1) : 0);
 
 const aided = (D) => D.aid && D.escape;
 
@@ -1767,9 +1795,16 @@ function runTackle(state, kit) {
       if (closing) continue;
       make = DEFEND.diveMake;
     } else continue;
+    const bust = busted(state, D);
+    if (bust > 0) {
+      let slipBy = DEFEND.bustMiss * bust;
+      for (let i = 0; i < D.bustMissed; i++) slipBy *= DEFEND.bustKeep;
+      make = Math.min(make, 1 - slipBy);
+    }
     d.tackleCd = t + DEFEND.tackleCd;
     if (state.rng.chance(make)) return { by: d, oob: false };
     d.down = DEFEND.downFor;
+    if (bust > 0) D.bustMissed++;
     // A dive that comes up short is no broken tackle.
     if (g > DEFEND.runReach) continue;
     D.escapes++;
