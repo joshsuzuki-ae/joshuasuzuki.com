@@ -263,8 +263,12 @@ export function createRadio(placer, { els, clock, snapped, calm, board, app }) {
     held = home = null;
     // It keeps its place and its edge, shrinking around the words heard.
     if (was && !radio.hidden) {
-      const cap = Math.min(was.cap, Math.max(was.w + 2, 240 * was.z));
-      const s = shape(was.form, cap, was.min);
+      let cap = Math.min(was.cap, Math.max(was.w + 2, 240 * was.z));
+      let s = shape(was.form, cap, was.min);
+      if (s.h > was.h && cap < was.cap) {
+        cap = was.cap;
+        s = shape(was.form, cap, was.min);
+      }
       const left = was.left + (was.w - s.w) / 2;
       const top = was.side === "over" || was.side === "low" ? was.top + was.h - s.h : was.top;
       const next = { ...was, cap, w: s.w, h: s.h, left, top };
