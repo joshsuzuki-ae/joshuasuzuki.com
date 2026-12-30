@@ -17,7 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
-import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen } from "./screen-rules.js";
+import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -5491,6 +5491,15 @@ function screenSafe(state, id, t) {
   const an = keyFits(state) ? state.analysis : null;
   const rd = an && an.reads.find((x) => x.id === id);
   return !!rd && keepsWorth(state, an, rd, t);
+}
+
+// What a throw to the screen man pressed now would risk: { id, risk, zone }
+// with zone "legal", "grey" or "clear", or null when there is nothing to judge.
+export function screenCue(state) {
+  const R = state.screen && state.screen.rules;
+  if (!R || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner) return null;
+  if (screenSafe(state, R.id, state.t)) return { id: R.id, risk: 0, zone: "legal" };
+  return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], "bullet")) };
 }
 
 function airStep(state, dt) {
