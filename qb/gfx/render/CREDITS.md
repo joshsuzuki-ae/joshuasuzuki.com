@@ -3,7 +3,8 @@
 | File in `assets/` | Source | License |
 |---|---|---|
 | `sky.jpg` | [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), Poly Haven. Upper half, sun removed, rescaled and range-encoded. | CC0 |
-| `sky-midday.jpg` | [Kloppenheim 05 (Pure Sky)](https://polyhaven.com/a/kloppenheim_05_puresky), Poly Haven. Upper half, sun and its halo removed, color and low sky adjusted, rescaled and range-encoded. | CC0 |
+| `sky-afternoon.jpg` | [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), Poly Haven. Upper half, sun and its halo removed, brightness evened, recolored, rescaled and range-encoded. | CC0 |
+| `sky-midday.jpg` | [Sunflowers (Pure Sky)](https://polyhaven.com/a/sunflowers_puresky), Poly Haven. Upper half, sun and its halo removed, brightness evened, recolored, rescaled and range-encoded. | CC0 |
 | `surfaces.jpg` | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008), [Brushed Concrete](https://polyhaven.com/a/brushed_concrete), [Corrugated Iron 02](https://polyhaven.com/a/corrugated_iron_02), [Factory Brick](https://polyhaven.com/a/factory_brick), [Japanese Cedar Planks](https://polyhaven.com/a/japanese_cedar_planks), [Large Sandstone Blocks 01](https://polyhaven.com/a/large_sandstone_blocks_01), [Ribbed Concrete Wall](https://polyhaven.com/a/ribbed_concrete_wall) and [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001), Poly Haven. Normal x/y and grayscale detail packed per layer. | CC0 |
 | `stadium-ao.bin` | A placeholder; each venue works out its own occlusion when built. | Made here |
 | `concrete.jpg` | [Concrete034](https://ambientcg.com/view?id=Concrete034), ambientCG. Grayscale detail. | CC0 |
