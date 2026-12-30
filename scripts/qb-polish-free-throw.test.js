@@ -619,6 +619,9 @@ test("a sack after escaping in the pocket is timed at the escape", () => {
   assert.match(after(-0.4, (s, m) => (m.drift = 3)).why, /^Held it/);
   assert.match(after(-0.4, (s, m) => Object.assign(m, { path: 12, turns: 3 })).why, /^Held it/);
   assert.match(after(0.8 - THROW.escapeFor - 0.1).why, /^Held it/);
+  // A free rusher left unanswered is still his.
+  const hot = after(-0.4, (s) => (s.hotFree = true));
+  assert.deepEqual([hot.play, hot.checks.feet.inside], [-0.5, false]);
 });
 
 // ------------------------------------------------------------ the wording
