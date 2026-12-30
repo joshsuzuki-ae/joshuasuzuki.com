@@ -58,6 +58,7 @@ import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { createInterfaceInput } from "./interface/input.js";
 import { createLayout } from "./hud/kit.js";
 
 import * as hudPresnap from "./hud/presnap.js";
@@ -213,7 +214,7 @@ function clipsDue() {
   if (clips.wanted && audio.enabled) loadClips();
 }
 const events = createGameEvents();
-wireSound(events, audio, fpSound.wiring);
+const wired = wireSound(events, audio, fpSound.wiring);
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -323,6 +324,7 @@ const ctl = controls.settings.values;
 const input = createInput({ app, view, values: ctl, now: clock.now, manual: () => clock.manual });
 input.syncHold(stage);
 controls.onChange(() => input.syncHold(stage));
+const uiInput = createInterfaceInput({ app, overlay, now: clock.now });
 const stick = createStick(stage);
 // ?fake=turn: on under-center play action, turn the helmet to the back at the
 // fake and back downfield (FAKE_TURN in view.js). Without it, eyes stay downfield.
@@ -1433,6 +1435,7 @@ const sitUiCtrl = {
 function startSituationGame(situationOrId) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -1522,6 +1525,7 @@ let pendingResume = null;
 async function newGame({ resume = null, fresh = false } = {}) {
   app.preview = null;
   app.state = null;
+  wired.quiet();
   app.postPlay = null;
   firstFrameState = null;
   hudState = null;
@@ -2719,6 +2723,8 @@ window.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     code = "Space";
   }
+  // An echo of the press that closed a menu, or Space for a button reached with Tab.
+  if (code === "Space" && uiInput.key(ev)) return ev.preventDefault();
   if (code === "Space" || ARROWS[code]) ev.preventDefault();
   if (ARROWS[code]) {
     const dir = ARROWS[code];
@@ -2770,6 +2776,7 @@ window.addEventListener("keydown", (ev) => {
       playCard.hold(false);
       return syncPlayCard();
     }
+    if (!app.menu && app.breakdownOpen && app.lastEntry && postPlayAll22Active()) return toggleBreakdown();
     return app.menu ? closeMenu() : app.replay ? stopTeachTape() : showMenu();
   }
   if (ev.repeat) return;
@@ -3235,6 +3242,7 @@ window.addEventListener("pointercancel", (ev) => {
 // bullet/lob, or advances huddle/run-film/slide/sideline.
 onCanvas("pointerdown", (ev) => {
   if (byThumb(ev)) return pressField(ev);
+  if (uiInput.echo(ev)) return;
   const s = app.state;
   if (s && !app.paused && app.pocket.mode === "choose") {
     if (ev.button === 0) {
@@ -3750,6 +3758,7 @@ function quitGame() {
   cancelHoldThrow();
   holdLook();
   clearWasd(false);
+  wired.quiet();
   sitHush();
   clearBark();
   clearSitBanner();
