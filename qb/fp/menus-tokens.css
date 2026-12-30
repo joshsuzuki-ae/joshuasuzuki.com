@@ -1,0 +1,158 @@
+/* First Person's design tokens. Every part of the interface reads these:
+   menus, the HUD, the score bug and the tutorial. Graphite surfaces, one gold
+   accent for the thing to press, team color as light, condensed capitals for
+   titles and figures. No backdrop blur anywhere. */
+
+/* Barlow and Barlow Condensed, under the license in fonts/menus/. The upright
+   condensed weights come from broadcast.css. */
+@font-face {
+  font-family: "Barlow";
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("fonts/menus/barlow-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/menus/barlow-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 700 900;
+  font-display: swap;
+  src: url("fonts/menus/barlow-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: italic;
+  font-weight: 700 900;
+  font-display: swap;
+  src: url("fonts/menus/barlow-condensed-800-italic.woff2") format("woff2");
+}
+
+:root {
+  /* Surfaces, darkest to lightest. */
+  --ds-bg: #08090c;
+  --ds-surface: #12141a;
+  --ds-surface-2: #1a1d25;
+  --ds-surface-3: #262a35;
+  --ds-glass: rgba(12, 14, 19, 0.8); /* small plates over play */
+  --ds-glass-soft: rgba(12, 14, 19, 0.62);
+  --ds-panel: rgba(15, 17, 23, 0.94); /* panels that hold reading */
+  --ds-scrim: rgba(6, 7, 10, 0.72); /* behind a dialog */
+  --ds-fill: rgba(255, 255, 255, 0.06); /* a control at rest on a surface */
+  --ds-fill-2: rgba(255, 255, 255, 0.11); /* hovered */
+  --ds-fill-3: rgba(255, 255, 255, 0.17); /* pressed, tracks */
+
+  --ds-border: rgba(255, 255, 255, 0.1);
+  --ds-border-strong: rgba(255, 255, 255, 0.2);
+  --ds-border-max: rgba(255, 255, 255, 0.36);
+
+  /* Text. */
+  --ds-text: #f5f6f8;
+  --ds-text-muted: #c2c7d0;
+  --ds-text-faint: #959ca9;
+
+  /* The one accent. */
+  --ds-accent: #ffc83d;
+  --ds-accent-hi: #ffd76e;
+  --ds-accent-ink: #17110a;
+  --ds-accent-soft: rgba(255, 200, 61, 0.14);
+
+  /* Meaning. */
+  --ds-success: #3dd68c;
+  --ds-success-soft: rgba(61, 214, 140, 0.16);
+  --ds-warning: #ff9f43;
+  --ds-warning-soft: rgba(255, 159, 67, 0.16);
+  --ds-danger: #ff5d52;
+  --ds-danger-soft: rgba(255, 93, 82, 0.18);
+  --ds-danger-ink: #ffffff;
+  --ds-danger-fill: #c9302a;
+  --ds-info: #6cb6ff;
+  --ds-info-soft: rgba(108, 182, 255, 0.16);
+
+  /* Play grades, as the share marks color them. */
+  --ds-tier-dime: #2fc27a;
+  --ds-tier-plus: #4a8cf5;
+  --ds-tier-even: #8a93a5;
+  --ds-tier-minus: #e0a91c;
+  --ds-tier-danger: #ee4d45;
+  --ds-tier-none: #4a505c;
+
+  /* Type. */
+  --ds-font-display: "Barlow Condensed", "Barlow Condensed Fallback", "Arial Narrow", sans-serif;
+  --ds-font-body: "Barlow", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
+  --ds-weight-body: 500;
+  --ds-weight-strong: 600;
+  --ds-weight-display: 800;
+  --ds-text-xs: 12px;
+  --ds-text-sm: 14px;
+  --ds-text-md: 16px;
+  --ds-text-lg: 20px;
+  --ds-text-xl: 26px;
+  --ds-text-2xl: 34px;
+  --ds-text-3xl: 48px;
+  --ds-text-4xl: 72px;
+  --ds-leading: 1.45;
+  --ds-leading-tight: 0.95;
+  --ds-track: 0.1em; /* small capitals */
+  --ds-track-tight: 0.02em; /* titles */
+
+  /* Space. */
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 24px;
+  --ds-space-6: 32px;
+  --ds-space-7: 48px;
+  --ds-space-8: 64px;
+
+  /* Shape and depth. */
+  --ds-radius-sm: 4px;
+  --ds-radius: 6px;
+  --ds-radius-lg: 10px;
+  --ds-radius-xl: 14px;
+  --ds-radius-pill: 999px;
+  --ds-slant: -12deg; /* pips, meters, ticks */
+  --ds-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --ds-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --ds-halo: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 10px rgba(0, 0, 0, 0.5); /* text straight on the picture */
+  --ds-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  /* Controls. */
+  --ds-control: 40px;
+  --ds-control-sm: 32px;
+  --ds-control-lg: 52px;
+  --ds-focus: #ffffff;
+  --ds-focus-ring: 0 0 0 2px #ffffff, 0 0 0 5px rgba(255, 200, 61, 0.35), 0 8px 28px rgba(255, 200, 61, 0.22);
+
+  /* Keycaps. */
+  --ds-key-bg: rgba(255, 255, 255, 0.08);
+  --ds-key-border: rgba(255, 255, 255, 0.22);
+  --ds-key-text: #e3e6ec;
+  --ds-key-radius: 4px;
+  --ds-key-size: 22px;
+  --ds-key-font: 700 13px / 1 var(--ds-font-display);
+
+  /* Motion. */
+  --ds-fast: 120ms;
+  --ds-mid: 200ms;
+  --ds-slow: 320ms;
+  --ds-enter: 420ms;
+  --ds-stagger: 45ms;
+  --ds-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ds-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ds-ease-pop: cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ds-fast: 0ms;
+    --ds-mid: 0ms;
+    --ds-slow: 0ms;
+    --ds-enter: 0ms;
+    --ds-stagger: 0ms;
+  }
+}

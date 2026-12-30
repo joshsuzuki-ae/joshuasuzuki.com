@@ -63,7 +63,11 @@ export function createNextPacer({ enabled = true, start = 0, lowest = NEXT_LEVEL
       return settle(mean, span);
     },
     // Drops what was measured, as when the renderer changes.
-    clear() { seen = []; sum = skip = skipped = crawls = crawled = 0; trial = null; },
+    clear() {
+      seen = []; sum = skip = skipped = crawls = crawled = 0; trial = null;
+      // Back after giving up: the player asked for another try.
+      if (p.spent) { p.spent = false; strikes = struck = held = 0; }
+    },
   };
   const go = (level) => { p.level = level; p.changes++; calm = strikes = struck = crawled = 0; return true; };
   function settle(mean, span) {

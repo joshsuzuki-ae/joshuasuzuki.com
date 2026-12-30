@@ -6,8 +6,9 @@ import { CENTER_X, MID_Y, mix3 } from "../render/shared.js";
 import { PERIMETER, LEGS, at, normalAt, runAt, EAST, NORTH, WEST, SOUTH } from "./bowl.js";
 import { K, add, sub, cross, norm, dot, lerp, dist, mix, clamp, smooth, UP, DOWN, inward, outward, along } from "./kit.js";
 import { bankAt, M, dye, blend, grey } from "./parts.js";
-import { sideSpan, lowerBowl, scenery } from "./common.js";
-import { signUV } from "./signs.js";
+import { sideSpan, lowerBowl } from "./common.js";
+import { backdrop } from "./backdrop.js";
+import { signUV, ribbonRun } from "./signs.js";
 
 export const sceneryKind = "palms";
 
@@ -248,13 +249,15 @@ function flowRibbon(S, t0, t1, dF, zf, h, { game, pick, gain = 0.95, plain } = {
   const fill = (a, b) => {
     const len = runAt(a, b, dm);
     if (len < 1) return;
-    const n = Math.max(1, Math.round(len / (h * 16))), cs = cuts(a, b, n);
-    for (let i = 0; i < n; i++) {
-      if (plain && plain(cs[i], cs[i + 1], dF, zf, h)) continue;
-      const k = next(S, "rib"), s = len / n / (h * 16);
-      const uv = s < 0.8 ? signUV("ribbon", k % 2 ? 3 : 0, 0, (s < 0.5 ? 1 : 2) / 3) : signUV("ribbon", pick ? pick(k) : k);
-      run(cs[i], cs[i + 1], S.signs, uv, S.ex(M.ribbon, gain, S.rnd()));
-    }
+    const parts = ribbonRun(len / (h * 16), () => { const k = next(S, "rib"); return pick ? pick(k) : k; }, () => next(S, "rib"));
+    const qa = qU(a), qb = qU(b);
+    let q = qb;
+    parts.forEach(({ share, uv }, i) => {
+      const e = i ? tU(q) : b; q -= share * (qb - qa);
+      const s = i + 1 < parts.length ? tU(q) : a;
+      if (plain && plain(s, e, dF, zf, h)) return;
+      run(s, e, S.signs, uv, S.ex(M.ribbon, gain, S.rnd()));
+    });
   };
   if (game !== undefined) {
     const hw = h * 8;
@@ -674,28 +677,6 @@ function podium(S, c, z0, glow, J) {
   use(P.floor); band(S, all.map(T), (t, i) => [D(all[i]) + 0.7, zT(all[i])], () => [J.back, top - 0.3], UP);
   use(SILVER); S.T.rear(T(-J.cut), T(J.cut), J.back, z0, top - 0.3);
 }
-// Distant towers with stepped and rounded crowns, tall enough to show
-// over the rim beside the halo.
-function towers(S, a, r, n, spread, h) {
-  const G = S.far, rnd = S.rnd;
-  for (let i = 0; i < n; i++) {
-    const q = ((i + rnd()) / n) * 2 - 1, ang = a + q * spread, rr = r + rnd() * 120;
-    const x = CENTER_X + Math.cos(ang) * rr, y = MID_Y + Math.sin(ang) * rr;
-    const H = h * (0.7 + 0.3 * rnd()) * (1 - 0.25 * q * q), w = 9 + rnd() * 8, k = rnd();
-    const v0 = 0.2 + rnd() * 0.2, col = mix3([v0, v0, v0 * 1.05], rnd() < 0.4 ? [0.42, 0.33, 0.24] : [0.18, 0.26, 0.36], 0.55);
-    const F = S.TF.frame([x, y, 0], ang + (rnd() - 0.5) * 0.9);
-    G.use(col, K.tower);
-    if (k < 0.3) {
-      const ring = (z, s) => range(10, (u) => [x + Math.cos(u * TAU) * w * s, y + Math.sin(u * TAU) * w * s, z]);
-      G.sheet([ring(-1, 1), ring(H, 1), ring(H + w * 0.5, 0.8), ring(H + w * 0.8, 0.3)], (j, ii, p) => [p[0] - x, p[1] - y, j > 1 ? 5 : 0]);
-    } else {
-      F.box(-w, w, -w * 0.8, w * 0.8, -1, H, { bot: false });
-      if (k < 0.7) { F.box(-w * 0.7, w * 0.7, -w * 0.55, w * 0.55, H, H * 1.1, { bot: false }); F.box(-w * 0.4, w * 0.4, -w * 0.3, w * 0.3, H * 1.1, H * 1.17, { bot: false }); }
-      else { G.use([0.5, 0.5, 0.5], K.steel); G.bar([x, y, H], [x, y, H * 1.15], 1.2, 4, 0.3); }
-    }
-  }
-}
-
 
 // ---- The venue -------------------------------------------------------------------
 
@@ -854,9 +835,6 @@ export function* build(S, v) {
     use(BONE); for (const s of [-4, 4]) F.bar([s, 0.5, zz + 1.6], [s, 0.5, zz + 3.4], 0.2, 5);
   }
   yield;
-  scenery(S, v.scenery, PI / 2 + 0.2, { water: v.water });
-  towers(S, PI / 2 - 0.5, 420, 12, 0.2, 222);
-  towers(S, PI / 2 + 0.52, 460, 9, 0.16, 218);
-  S.hills(PI / 2 - 1.3, PI / 2 + 1.3, 640, 210, { c: [0.22, 0.17, 0.12], n: 70 });
+  backdrop(S, v);
   return { top: 54, depth: 65 };
 }

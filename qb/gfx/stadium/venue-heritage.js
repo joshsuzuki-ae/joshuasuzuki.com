@@ -5,7 +5,8 @@
 import { PERIMETER, at, from, normalAt, corner, EAST, NORTH, WEST, SOUTH, bays, grow, runAt } from "./bowl.js";
 import { K, mix, clamp, lerp, UP, DOWN } from "./kit.js";
 import { tier, blend, dye, bankAt, M, grey, open } from "./parts.js";
-import { sideSpan, endSpan, walk, deckOver, plaza, scenery } from "./common.js";
+import { sideSpan, endSpan, walk, deckOver, plaza } from "./common.js";
+import { backdrop } from "./backdrop.js";
 import { SIGN, aspect, signUV } from "./signs.js";
 
 export const vary = 2;
@@ -1143,8 +1144,6 @@ export function* build(S, v) {
     yield;
   }
 
-  scenery(S, v.scenery, PI / 2 + 0.2, { water: v.water });
-  if (v.scenery === "trees") { S.treeline(PI * 0.9, PI * 2.1, 190, 50); S.treeline(-0.3, 0.5, 200, 16, { kind: "pine", c: [0.04, 0.08, 0.04] }); }
-  else if (v.scenery === "city") S.skyline(PI, 420, { n: 14, spread: 0.5, h: 110 });
+  backdrop(S, v);
   return { top: 58, depth: 66 };
 }

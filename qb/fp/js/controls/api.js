@@ -60,12 +60,19 @@ export function installControls(opts = {}) {
 }
 export const fpControls = () => current;
 
-// The controls' stylesheet, added once.
+// The controls' stylesheet, added once, after the design tokens it reads
+// (unless the page already brought those).
 export function loadControlStyles() {
   if (document.querySelector("link[data-controls-css]")) return;
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = new URL("../../controls.css", import.meta.url).href;
-  link.dataset.controlsCss = "";
-  document.head.append(link);
+  const add = (href, mark) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.dataset[mark] = "";
+    document.head.append(link);
+  };
+  const boot = document.querySelector("script[data-css]");
+  const brought = (boot && /menus-tokens/.test(boot.dataset.css)) || document.querySelector('link[href*="menus-tokens"]');
+  if (!brought) add(new URL("../../menus-tokens.css", import.meta.url).href, "controlsTokens");
+  add(new URL("../../controls.css", import.meta.url).href, "controlsCss");
 }

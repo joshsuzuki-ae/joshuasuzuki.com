@@ -35,7 +35,7 @@ export function createCrossShadows(renderer, banks, weight) {
       void main(){
         float t = clamp(vP.x / max(vP.z, 1e-4), 0.0, 1.0);
         float r = mix(vR.x, vR.y, t), q = length(vec2(vP.x - t * vP.z, vP.y)) / r;
-        float a = (1.0 - smoothstep(0.3, 1.0, q)) * mix(vR.z, vR.w, t);
+        float a = (1.0 - smoothstep(0.5, 1.0, q)) * mix(vR.z, vR.w, t);
         gl_FragColor = vC * a;
       }`,
   });
@@ -57,8 +57,8 @@ export function createCrossShadows(renderer, banks, weight) {
     const za = Math.max(a[2], 0), zb = Math.max(b[2], 0), o = n++ * 4;
     A[o] = a[0] + L.x * za; A[o + 1] = a[1] + L.y * za; A[o + 2] = b[0] + L.x * zb; A[o + 3] = b[1] + L.y * zb;
     // A bank is several yards across, so shadows soften and thin with height.
-    B[o] = (ra * 1.2 + 0.11 * za) * k + 0.03; B[o + 1] = (rb * 1.2 + 0.11 * zb) * k + 0.03;
-    B[o + 2] = L.w / (1 + 0.28 * za); B[o + 3] = L.w / (1 + 0.28 * zb);
+    B[o] = (ra * 1.35 + 0.1 * za) * k + 0.03; B[o + 1] = (rb * 1.35 + 0.1 * zb) * k + 0.03;
+    B[o + 2] = L.w / (1 + 0.1 * za); B[o + 3] = L.w / (1 + 0.1 * zb);
     C.set(L.c, o);
   }
   const top = [0, 0, 0], foot = [0, 0, 0];
@@ -69,9 +69,11 @@ export function createCrossShadows(renderer, banks, weight) {
     const texel = (size / RES) * 8;
     return [Math.round(((lo + hi) / 2 - size / 2) / texel) * texel, 1 / size];
   };
-  return {
+  const api = {
     texture: target.texture,
     box,
+    // Draws once and clears, so the program is ready before play starts.
+    warm() { api.draw([{ x: 0, y: 0 }]); api.draw([]); },
     // items: the players drawn. The map is fitted around all of them.
     draw(items) {
       n = 0;
@@ -116,4 +118,5 @@ export function createCrossShadows(renderer, banks, weight) {
     },
     dispose() { target.dispose(); g.dispose(); mat.dispose(); },
   };
+  return api;
 }

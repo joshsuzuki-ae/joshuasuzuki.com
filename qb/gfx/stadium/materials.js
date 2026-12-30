@@ -1,26 +1,10 @@
 // The stadium's materials. Each answers rain, snow and floodlight itself.
-import { THREE, CENTER_X, MID_Y } from "../render/shared.js";
+import { THREE } from "../render/shared.js";
 import { LIGHT_GLSL } from "../render/lighting.js";
 import { weatherInputs } from "../weather/inputs.js";
 import { DYES } from "./dye.js";
-
-const f = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(+v.toFixed(4)));
-const MID = `vec2(${f(CENTER_X)}, ${f(MID_Y)})`;
-
-const HELP = /* glsl */ `
-float stH(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-// Coverage of a line of half width w at distance d, filtered over px.
-float stLine(float d, float w, float px){ px = max(px, 1e-4); return (clamp(d + w, -px * 0.5, px * 0.5) - clamp(d - w, -px * 0.5, px * 0.5)) / px; }
-float stRep(float v, float p, float w, float px){ return mix(stLine(v - floor(v / p + 0.5) * p, w, px), 2.0 * w / p, smoothstep(0.3, 1.0, px / p)); }
-float stVis(float per, float px){ return 1.0 - smoothstep(0.15, 0.5, px / per); }
-`;
-
-// Floodlight on the stands where lighting's rig doesn't supply it.
-const nightLight = (wx, seen) => (wx.lit && !wx.rigged ? `
-  reflectedLight.directDiffuse = vec3(0.0);
-  reflectedLight.directSpecular *= 0.2;
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * wxStandsOn(vGxW, gwn) * (0.3183 * (${seen}));
-  reflectedLight.indirectSpecular *= ${seen};` : wx.lit ? `reflectedLight.indirectDiffuse *= ${seen}; reflectedLight.indirectSpecular *= ${seen};` : "");
+import { HELP, nightLight } from "./glsl.js";
+import { FAR_PARS, FAR_COLOR, FAR_LIGHT } from "./backdrop-shade.js";
 
 export function shellMaterial(light, { layers, noise, U }) {
   const wx = weatherInputs(light);
@@ -34,7 +18,7 @@ export function shellMaterial(light, { layers, noise, U }) {
 precision highp sampler2DArray;
 uniform sampler2DArray tSurf; uniform sampler2D tN; uniform vec3 uAccent; uniform vec3 uAccent2; uniform vec4 uSt; uniform vec4 uStQ;
 varying vec4 vCol; varying vec4 vMat; flat varying float vKind; varying vec3 vWN; varying vec2 vU;
-vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal = 0.0, stAo = 1.0, stGrain = 0.5, stOpen = 1.0, stThru = 0.0, stHaze = 0.0;`,
+vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal = 0.0, stAo = 1.0, stGrain = 0.5, stOpen = 1.0, stThru = 0.0, stHaze = 0.0;${FAR_PARS(wx)}`,
     color: `{
   int k = int(vKind + 0.5);
   vec3 N = normalize(vWN);
@@ -125,22 +109,6 @@ vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal =
     float vis = stVis(0.25, px);
     c *= mix(0.75, 0.4 + 0.7 * smoothstep(0.2, 0.35, length(q)), vis);
     c *= 1.0 - 0.5 * max(stRep(uv.x, 2.0, 0.04, px), stRep(uv.y, 2.0, 0.04, px));
-  } else if (k == 16) {
-    // Distant towers.
-    vec2 per = vec2(3.2, 4.2), q = fract(uv / per), id = floor(uv / per);
-    float vis = stVis(4.2, px);
-    float win = step(0.15, q.x) * step(q.x, 0.85) * step(0.25, q.y) * step(q.y, 0.85);
-    float h = stH(id + floor(vGxW.xy / 30.0));
-    float w = mix(0.42, win, vis);
-    c = mix(c, c * 0.35 + uSkyAvg * 0.12, w);
-    stRough = mix(0.8, 0.3, w);
-    float lit = mix(0.3, win * step(0.62, h), vis);
-    stEmit = vec3(1.0, 0.75, 0.45) * lit * 0.5 * wxNight;
-    stHaze = 1.0;
-  } else if (k == 17) {
-    vec4 l = textureGrad(tN, uv / 6.0, dx / 6.0, dy / 6.0);
-    c *= 0.55 + 0.9 * l.b * (0.6 + 0.8 * m.r);
-    bump = (l.gb - 0.5) * 1.5;
   } else if (k == 18) {
     // House lights and accent strips. ex > 0.5: an accent that answers a score.
     float pulse = ex > 0.5 ? 1.0 + uSt.y * (0.7 + uSt.z * 0.6 * sin(uSt.x * 8.0 - (vGxW.x + vGxW.y) * 0.15)) : 1.0;
@@ -168,11 +136,6 @@ vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal =
     float q = fract(uv.y / 3.0);
     float band = stLine((q - 0.5) * 3.0, 0.5, px);
     c = mix(c, uAccent2, band);
-  } else if (k == 23) {
-    vec4 l = textureGrad(tN, vGxW.xy / 160.0, dFdx(vGxW.xy) / 160.0, dFdy(vGxW.xy) / 160.0);
-    c *= 0.7 + 0.6 * l.r;
-    c = mix(c, c * vec3(1.25, 1.1, 0.8), smoothstep(0.4, 0.7, l.g));
-    stHaze = 1.0;
   } else if (k == 24) {
     // Deep upright fins.
     float per = ex > 0.5 ? 2.4 : 1.2, q = fract(uv.x / per), vis = stVis(per, px);
@@ -192,12 +155,6 @@ vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal =
     vec3 room = vec3(1.0, 0.72, 0.45) * (0.15 + 0.5 * h) * smoothstep(0.5, 6.0, q.y);
     stEmit = room * inside * uWxGlow.w * 0.8;
     c = mix(c, vec3(0.03), inside);
-  } else if (k == 26) {
-    // Water.
-    vec2 w = vGxW.xy;
-    float r = textureGrad(tN, w / vec2(60.0, 20.0), dFdx(w) / vec2(60.0, 20.0), dFdy(w) / vec2(60.0, 20.0)).b;
-    bump = vec2(r - 0.5, m.b - 0.5) * 0.3;
-    stRough = 0.15; stHaze = 1.0; stOpen = 0.0;
   } else if (k == 28) {
     // Planted wall.
     vec4 l = textureGrad(tN, uv / 5.0, dx / 5.0, dy / 5.0);
@@ -227,7 +184,7 @@ vec3 stBump = vec3(0.0); vec3 stEmit = vec3(0.0); float stRough = 0.8, stMetal =
     stEmit = uAccent * (0.1 + 0.5 * h) * (1.0 - j) * (0.1 + 0.9 * wxNight) * (1.0 + uSt.y);
     c = mix(pane, c, j);
     stRough = mix(0.2, 0.5, j);
-  }
+${FAR_COLOR(wx)}  }
   if (glow > 0.0 && k != 12 && k != 18) { stEmit += c * glow * uWxGlow.y; stOpen *= 0.0; }
   stBump = T * bump.x + Bt * bump.y;
   diffuseColor.rgb = max(c, 0.0);
@@ -245,66 +202,7 @@ ${wx.stdSurface({ open: "stOpen", grain: "stGrain" })}`,
       : wx.lit ? `reflectedLight.indirectDiffuse += diffuseColor.rgb * wxStandsAt(vGxW) * 0.3183 * 0.22 * (0.4 + 0.6 * stAo) + uAccent * 0.03 * stThru;`
       : `reflectedLight.indirectDiffuse += diffuseColor.rgb * uSkyAvg * 0.6 * stThru;`}
   }
-  if (stHaze > 0.0) {
-    // Scenery beyond the stadium sits deeper in the air.
-    float far = clamp((length(vGxW.xy - ${MID}) - 150.0) / 500.0, 0.0, 1.0);
-    vec3 air = uHazeCol;
-    float a = 0.2 + 0.45 * far;
-    reflectedLight.directDiffuse *= 1.0 - a; reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * (1.0 - a) + air * a;
-    reflectedLight.directSpecular *= 1.0 - a; reflectedLight.indirectSpecular *= 1.0 - a;
-  }
-}`,
-  });
-}
-
-// Everything printed or shown on a screen, the live board included.
-// aEx: x mode (0 printed, 1 video, 2 ribbon, 3 lit sign, 4 cloth, 5 live board), y gain, z phase, w occlusion.
-export function signMaterial(light, map, { U }) {
-  const wx = weatherInputs(light);
-  return light.std({ map, roughness: 0.6 }, {
-    tag: "stadium-signs", weather: "own", role: "stands", vision: false,
-    uniforms: { ...U, ...wx.uniforms },
-    vPars: "attribute vec4 aEx; attribute vec2 aLoc; varying vec4 vEx; varying vec2 vL;",
-    vMain: "vEx = aEx; vL = aLoc;",
-    fPars: `${wx.glsl}${HELP}
-uniform vec3 uAccent; uniform vec4 uSt; varying vec4 vEx; varying vec2 vL; vec3 stLed = vec3(0.0); float stMode = 0.0;`,
-    color: `{
-  stMode = floor(vEx.x + 0.5);
-  vec3 c = diffuseColor.rgb;
-  float px = length(fwidth(vL)) + 1e-4;
-  if (stMode > 4.5) {
-    // The live board: even and crisp, white near 1.4.
-    stLed = c * 1.45 * vEx.y * mix(1.0, uWxGlow.z, 0.5);
-    diffuseColor.rgb = vec3(0.01);
-    stMode = 1.0;
-  } else if (stMode > 0.5 && stMode < 3.5) {
-    // Cabinet seams and a faint unevenness up close.
-    vec2 q = vL / 1.25;
-    float seam = max(stRep(q.x, 1.0, 0.012, px / 1.25), stRep(q.y, 1.0, 0.012, px / 1.25));
-    float vis = stVis(1.25, px);
-    c *= (1.0 - 0.25 * seam) * mix(1.0, 0.96 + 0.08 * stH(floor(q)), vis);
-    float gain = vEx.y;
-    if (stMode > 1.5 && stMode < 2.5) {
-      // A slow sheen along the ribbons, and a chase after a home score.
-      float s = vL.x * 0.04 + vEx.z;
-      gain *= 0.94 + 0.08 * sin(s * 6.283 - uSt.x * 0.8);
-      float chase = 0.5 + 0.5 * uSt.z * sin(vL.x * 0.5 - uSt.x * 8.0);
-      c = mix(c, uAccent * (0.6 + 0.8 * chase), uSt.y * 0.5 * uSt.z);
-      gain *= 1.0 + 0.3 * uSt.y;
-    } else if (stMode < 1.5) gain *= 1.0 + 0.15 * uSt.y;
-    stLed = pow(c, vec3(1.08)) * 1.7 * gain * (stMode > 2.5 ? uWxGlow.y * 0.6 : uWxGlow.z);
-    diffuseColor.rgb = vec3(0.015);
-  } else {
-    if (stMode > 3.5) { c *= 0.9 + 0.1 * sin(vL.x * 5.0 + vEx.z * 6.0); }
-    else c *= 0.7 + 0.3 * smoothstep(0.0, 2.5, vGxW.z);
-    diffuseColor.rgb = c;
-    stLed = c * vEx.y * (0.3 + 0.7 * wxNight);
-  }
-}`,
-    surface: `totalEmissiveRadiance += stLed; gxAo = vEx.w; roughnessFactor = stMode > 3.5 ? 0.9 : stMode < 0.5 ? 0.5 : 0.55;`,
-    normal: wx.wet ? "if (stMode < 0.5) { diffuseColor.rgb *= 0.85; roughnessFactor = 0.3; }" : "",
-    light: wx.lit ? `if (stMode > 0.5 && stMode < 3.5) { reflectedLight.directSpecular = vec3(0.0); reflectedLight.directDiffuse = vec3(0.0); reflectedLight.indirectSpecular *= 0.3; }
-  else { ${nightLight(wx, "(0.4 + 0.6 * vEx.w)")} }` : `if (stMode > 0.5 && stMode < 3.5) reflectedLight.indirectSpecular *= 0.5;`,
+${FAR_LIGHT(wx)}}`,
   });
 }
 

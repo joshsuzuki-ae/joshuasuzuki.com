@@ -1,6 +1,6 @@
 // Larger assemblies the venues share: the lower bowl, board surrounds,
-// clubhouses, terraces, light rigs and the scenery beyond the walls.
-import { CENTER_X, MID_Y, mix3 } from "../render/shared.js";
+// clubhouses, terraces, and light rigs.
+import { mix3 } from "../render/shared.js";
 import { PERIMETER, ARC, SX, at, corner, EAST, NORTH, WEST, SOUTH, bays, grow } from "./bowl.js";
 import { K, add, mix, clamp, UP, DOWN, lerp, inward, outward } from "./kit.js";
 import { tier, bankAt, SCREEN, M } from "./parts.js";
@@ -260,34 +260,6 @@ export function towerBanks(S, d = 40, z = 66, o = {}) {
 
 // A row of flags along the bowl.
 export function flagRow(S, a, b, d, z, n, o) { for (let k = 0; k < n; k++) S.flag(at(mix(a, b, n > 1 ? k / (n - 1) : 0.5), d, z), o); }
-
-// What lies beyond the stadium, by the venue's scenery. `toward` is the
-// bearing (radians, PI/2 north) of the main view.
-export function scenery(S, kind, toward = PI / 2, { water = false } = {}) {
-  const dir = [Math.cos(toward), Math.sin(toward)];
-  S.ground(kind === "city" ? [0.09, 0.09, 0.085] : [0.07, 0.09, 0.05], water ? { water: (p) => ((p[0] - CENTER_X) * dir[0] + (p[1] - MID_Y) * dir[1]) > 150 } : {});
-  const a0 = toward - 1.3, a1 = toward + 1.3;
-  if (kind === "city") {
-    S.skyline(toward, 420, { n: 34, spread: 0.55, h: 150 });
-    S.skyline(toward, 260, { n: 22, spread: 1.1, h: 45 });
-    S.skyline(toward + PI, 380, { n: 16, spread: 0.8, h: 70 });
-  } else if (kind === "peaks") {
-    S.hills(a0 - 0.6, a1 + 0.6, 620, 170, { c: [0.2, 0.2, 0.22], peaks: 7, n: 90, snow: true });
-    S.hills(a0 - 1, a1 + 1, 430, 60, { c: [0.12, 0.13, 0.09], n: 60 });
-    S.treeline(a0, a1, 230, 40, { kind: "pine", c: [0.04, 0.08, 0.04] });
-  } else if (kind === "hills") {
-    S.hills(a0 - 1.2, a1 + 1.2, 560, 95, { c: [0.2, 0.17, 0.1], n: 70 });
-    S.hills(a0 - 0.8, a1 + 0.8, 400, 50, { c: [0.1, 0.13, 0.06], n: 60 });
-    if (!water) S.treeline(a0, a1, 220, 36);
-  } else if (kind === "palms") {
-    S.skyline(toward + 0.5, 450, { n: 14, spread: 0.4, h: 90, c: [0.5, 0.48, 0.44] });
-    S.treeline(a0 - 0.5, a1 + 0.5, 190, 50, { kind: "palm" });
-  } else {
-    S.hills(a0 - 1.5, a1 + 1.5, 520, 60, { c: [0.07, 0.1, 0.05], n: 60 });
-    S.treeline(a0 - 1, a1 + 1, 200, 70, { kind: "pine", c: [0.04, 0.08, 0.04] });
-    S.treeline(a0 - 1, a1 + 1, 180, 40);
-  }
-}
 
 // A leaning mast with stays fanning to points.
 export function stays(S, foot, tip, to, { m = S.P.white, r = 1 } = {}) {
