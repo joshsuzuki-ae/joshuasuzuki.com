@@ -9,6 +9,9 @@ const gesture = (g, label) => ({ gesture: g, label });
 const button = (b) => ({ button: b });
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
 
+// What a grade pays for, said before the first throw.
+const REWARD = "Your grade rewards the right read thrown on time.";
+
 const LABEL = { call: "The call", look: "Looking", snap: "The snap", throw: "Throwing", grade: "Decision grade", lob: "Two throws", move: "Moving" };
 
 function how(o) {
@@ -113,7 +116,7 @@ function cardCopy(v, o, c) {
       return {
         icon: "target",
         title: v.retry ? "Try a pass this time" : "Pick an open receiver",
-        text: quick ? "This is a quick play. Throw as soon as one is open." : "Let the routes develop. Throw when a receiver comes open.",
+        text: `${quick ? "Quick play, throw sooner." : "Let routes develop."} ${REWARD}`,
         rows: [{ input: c.press, text: c.kb ? "Throw to that number" : c.touch ? "A receiver's tag to throw" : `${cap(c.who)} to throw` }],
         act,
       };
