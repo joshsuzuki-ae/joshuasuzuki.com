@@ -220,7 +220,7 @@ test("a paused frame holds still, slow motion moves smoothly and a throw takes o
     }
   }
   const w = camera().run(0.5), id = w.s.reads[0].id;
-  w.run(0.75, () => ({ windup: { id, lob: false } }));
+  w.run(1.1, () => ({ windup: { id, lob: false } }));
   assert.ok(!w.last.o, "a windup is the real body's");
   const e = camera(["2026-12-31", "johnson"]).run(0.1);
   assert.ok(M.engine.command(e.s, { type: "throw", id: e.s.reads[0].id, throwType: "bullet" }));

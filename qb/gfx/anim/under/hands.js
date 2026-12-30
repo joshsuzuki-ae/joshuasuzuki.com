@@ -282,10 +282,10 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         T.u += (1 - T.u) * k; T.g += (1 - T.g) * k; T.guard *= 1 - k;
         if (k >= 1) T.u = T.g = 1;
       } else if (T.hurried) {
-        // A throw called early waits up here for the real hands to rise.
-        const wait = T.coming && !!(f.windup || s.throwQueue);
-        T.g = Math.min(1, T.g + dt / TAKE.hurry);
-        T.u = Math.min(1, T.u + (dt / TAKE.hurry) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
+        // An early throw or scramble waits up here for the real hands to rise.
+        const wait = T.coming && !T.mesh, span = TAKE.hurry + 0.1 * smooth(0.6, 1.8, Math.abs(A[0] - G[0]));
+        T.g = Math.min(1, T.g + dt / span);
+        T.u = Math.min(1, T.u + (dt / span) * (wait ? 1 - 0.8 * smooth(0.3, 0.7, T.u) : 1));
         if (!wait) T.guard = Math.max(0, T.guard - dt / 0.12);
       } else if (ready) {
         // Hands settle into the new grip once it is near enough to read.
