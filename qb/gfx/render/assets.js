@@ -3,6 +3,7 @@
 import { THREE, dice } from "./shared.js";
 import { readBody, progressed } from "./progress.js";
 import { createSlicer } from "../perf/pace.js";
+import { packable } from "../textures/marks.js";
 import { tileNoise } from "../../js/gameday/field-paint.js";
 
 // What packing measured. Sky: upper half of an equirectangular HDRI, the
@@ -134,7 +135,7 @@ export async function loadAssets(aniso = 8) {
       t.anisotropy = 4;
       return t;
     }),
-    load("surfaces.jpg").then(layers),
+    load("surfaces.jpg").then(layers).then((t) => packable(t, "surfaces")),
     fetch(url("stadium-ao.bin")).then((r) => (r.ok ? readBody(r) : new ArrayBuffer(0))).then((b) => new Uint8Array(b)),
     noiseTexture(),
     fontReady,

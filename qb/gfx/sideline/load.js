@@ -6,6 +6,7 @@ import { readBody, progressed } from "../render/progress.js";
 import { parseGlb } from "./glb.js";
 import { buildSkins, limbSlots } from "./skin.js";
 import { addPoses } from "./poses.js";
+import { packable } from "../textures/marks.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
@@ -141,5 +142,6 @@ export async function loadSideline() {
   ]);
   const maps = { decals, surfaces: layers(surfaces), shadows, ...clothMaps(cloth) };
   for (const t of Object.values(maps)) t.userData.freeAfterUpload = true;
+  packable(maps.decals, "decals"); packable(maps.surfaces, "props"); packable(maps.cloth, "cloth");
   return { ...readProps(props), ...readPeople(people), maps };
 }

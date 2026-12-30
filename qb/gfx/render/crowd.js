@@ -2,6 +2,7 @@
 // take the body's depth near the camera. The work is in ../stadium/crowd/.
 import { THREE } from "./shared.js";
 import { progressed, readBody } from "./progress.js";
+import { packable } from "../textures/marks.js";
 import { prepare } from "../stadium/crowd/atlas.js";
 import { buildCrowd } from "../stadium/crowd/build.js";
 
@@ -50,6 +51,7 @@ export async function loadCrowdAssets() {
     return { meta, shared: prepare(meta, new Uint8Array(r)) };
   });
   const [atlas, masks, normals, { meta, shared }] = await Promise.all([texture("atlas"), pair("masks"), pair("normals"), built]);
+  packable(atlas, "crowd"); packable(masks, "crowdMasks"); packable(normals, "crowdNormals");
   return { atlas, masks, normals, meta, shared };
 }
 

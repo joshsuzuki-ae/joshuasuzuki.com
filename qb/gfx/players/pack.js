@@ -5,6 +5,7 @@
 // File: "QBPK", header length, JSON header, then the blobs it lists.
 import { THREE } from "../render/shared.js";
 import { readBody, progressed } from "../render/progress.js";
+import { packable } from "../textures/marks.js";
 
 const TYPES = { "<u2": Uint16Array, "<i2": Int16Array, "<i4": Int32Array, "<f4": Float32Array, "<u4": Uint32Array, u1: Uint8Array, i1: Int8Array, "|u1": Uint8Array, "|i1": Int8Array };
 export const MORPH_W = 1024; // texels across the morph table, two per entry
@@ -86,11 +87,11 @@ export async function unpack(buf, { images = true, aniso = 4, step = progressed 
   if (images) {
     const [a, b, c] = await Promise.all(["a", "b", "c"].map((k) => bitmap(blob(k), head.mime)));
     step();
-    maps.a = mipped(new THREE.Texture(a), aniso);
+    maps.a = packable(mipped(new THREE.Texture(a), aniso), "players");
     const [w, h] = head.bsize, px = pixels(b, w, h), al = pixels(c, w, h);
     for (let i = 0; i < px.length; i += 4) px[i + 3] = al[i];
     b.close(); c.close();
-    maps.b = mipped(new THREE.DataTexture(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h, THREE.RGBAFormat, THREE.UnsignedByteType), aniso);
+    maps.b = packable(mipped(new THREE.DataTexture(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h, THREE.RGBAFormat, THREE.UnsignedByteType), aniso), "playerData");
     step();
   }
   // Further maps pieces of the packer add: { name: { blob, array?, mime?, repeat?, srgb?, aniso? } }.

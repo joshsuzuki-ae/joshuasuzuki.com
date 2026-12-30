@@ -13,6 +13,7 @@ import { createSward } from "./sward.js";
 import { PARTS, common, overlayOnly } from "./glsl.js";
 import { TIERS, tramples, tierW } from "./tiers.js";
 import { wearLook } from "./wear.js";
+import { packable } from "../textures/marks.js";
 
 export { FONT } from "./marks.js";
 export { TIERS } from "./tiers.js";
@@ -50,7 +51,7 @@ export function loadTurfMaps(aniso = 8, names = Object.keys(MAPS)) {
     t.anisotropy = aniso;
     t.needsUpdate = true;
     t.userData.freeAfterUpload = true;
-    maps[n] = t;
+    maps[n] = packable(t, n);
   })().catch((e) => { delete asked[n]; throw e; }));
   maps.ready = Promise.all(names.map(one)).then(() => { drawDigits(); maps.loaded = true; return maps; });
   needs.set(maps, (more) => Promise.all([maps.ready, ...more.map(one)]).then(() => maps));
