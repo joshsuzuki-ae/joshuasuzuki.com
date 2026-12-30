@@ -118,7 +118,7 @@ test("every situation has what its card shows", async () => {
   }
   assert.equal(spotWords(25), "Own 25");
   assert.equal(spotWords(50), "Midfield");
-  assert.equal(spotWords(88), "Their 12");
+  assert.equal(spotWords(88), "Opp 12");
   assert.equal(downWords(2, 7, 40), "2nd & 7");
   assert.equal(downWords(1, 10, 94), "1st & Goal");
 });
@@ -483,7 +483,10 @@ test("the game's own controls, volumes and graphics choice each get one row and 
       assert.equal(win.fpControls.get(o.id), next, o.id);
       assert.equal(S.settingValue(`controls.${o.id}`), next, o.id);
     }
+    const move = all.find((d) => d.id === "controls.moveRelative");
+    assert.equal(move.dim({ touch }), touch, "on touch the move direction dims with the stick off");
     all.find((d) => d.id === "controls.reset").run();
+    assert.equal(move.dim({ touch }), false);
     for (const o of opts) assert.equal(S.settingValue(`controls.${o.id}`), o.default, o.id);
   }
 
@@ -514,16 +517,29 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   S.registerControls(null);
 });
 
-test("a snap saved mid-Daily keeps its reason for the menus", async () => {
-  const { snapRow } = await menus("model.js");
+test("the menus word a snap as the result bar does, also after a resume", async () => {
+  const { snapRow, tellSnap } = await menus("model.js");
   const { snapshotDaily, applyDailyResume } = await load("fp/js/resume.js");
-  const a = snap(1.2), b = snap(-1.5, "int", 0), c = snap(0.2);
+  const { reasonOf } = await load("fp/js/hud/result-model.js");
+  const a = snap(1.2, "complete", 13), b = snap(-0.5, "incomplete", 0), c = snap(-1.5, "sack", -7);
+  a.firstDown = true;
   a.grade.why = "The right read.";
-  b.grade.notes = ["Forced it."];
-  const g = daily();
-  assert.equal(applyDailyResume(g, JSON.parse(JSON.stringify(snapshotDaily(daily([a, b, c]), DAY)))), true);
-  assert.deepEqual(g.snaps.map((x, i) => snapRow(x, i).why), ["The right read.", "Forced it.", ""]);
-  assert.equal(snapshotDaily(g, DAY).snaps[0].grade.reason, "The right read.");
+  b.result.why = "thrown away";
+  b.grade.label = "Throwaway";
+  c.grade.label = "Sack";
+  c.grade.why = "Held it: H was the answer at 1.92 s.";
+  const want = reasonOf(null, c).text;
+  assert.notEqual(want, c.grade.why);
+  for (const x of [a, b, c]) tellSnap(x, {});
+  const said = (g) => g.snaps.map((x, i) => { const r = snapRow(x, i); return [r.outcome, r.label, r.why]; });
+  const g = daily([a, b, c]);
+  assert.deepEqual(said(g).map((r) => r.slice(0, 2)), [["First down +13", "Dime"], ["Throwaway", "Minus play"], ["Sacked -7", "Danger play"]]);
+  assert.equal(said(g)[2][2], want);
+  const again = daily();
+  assert.equal(applyDailyResume(again, JSON.parse(JSON.stringify(snapshotDaily(g, DAY)))), true);
+  assert.deepEqual(said(again), said(g));
+  assert.equal(snapRow({ result: { kind: "int", yards: 0, pick6: true }, grade: { play: -2, label: "Pick" } }).outcome, "Pick six");
+  assert.equal(snapRow({ result: {}, grade: {} }).outcome, "");
 });
 
 test("the pause menu agrees with the score bug and the card in play", async () => {
@@ -534,7 +550,7 @@ test("the pause menu agrees with the score bug and the card in play", async () =
   const us = card.sit.start.us;
   assert.equal(at().need, "Three scores");
   const tried = at({ us: us + 6, down: 2, togo: 1, los: 99, pendingTry: { atClock: 200 } });
-  assert.deepEqual([tried.down, tried.ball, tried.los, tried.need], ["Touchdown, try next", "Their 2", 98, "Two scores after the try"]);
+  assert.deepEqual([tried.down, tried.ball, tried.los, tried.need], ["Touchdown, try next", "Opp 2", 98, "Two scores after the try"]);
   assert.equal(at({ us: us + 6, pendingTry: {} }, { pendingTwoPt: true }).down, "2-pt try");
   assert.equal(at({ us: us + 8 }).need, "Two scores");
   assert.equal(at({ us: us + 14 }).need, "Touchdown to tie");
@@ -549,4 +565,22 @@ test("a snap whose film is still running counts in the question about leaving", 
   assert.match(leaveAsk(g, "quit", { dateKey: DAY, filmed: true }).say, /first snap is saved/);
   assert.match(leaveAsk(g, "main", { dateKey: DAY, filmed: true }).say, /saved/);
   assert.equal(g.snaps.length, 0);
+});
+
+test("raising Quality from Low brings in the enhanced graphics the setting shows", async () => {
+  const { createGate, createSwitchingWorld } = await load("js/gameday/gfx-gate.js");
+  const m = new Map();
+  const world = () => ({ resize() {}, setQuality() {}, onLost() {}, dispose() {}, prepare: async () => {} });
+  const gate = createGate({ flag: "new", device: { side: 900, memory: 8, webgl: true, hardware3d: true, halfFloat: true }, storage: { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }, load: () => ({ createWorld: world }) });
+  let quality = "low";
+  const w = createSwitchingWorld({}, { gate, mount: world, swap: (c) => c, quality: () => quality, first: null, later: (fn) => fn() });
+  await w.change({ key: "a", time: "dusk", weather: "clear", road: false, home: {} });
+  assert.deepEqual([w.renderer, gate.setting().value], ["current", "standard"]);
+  w.resize(1280, 720);
+  assert.equal(w.renderer, "current");
+  quality = "high";
+  w.resize(1280, 720);
+  await w.settled();
+  assert.deepEqual([w.renderer, gate.setting().value], ["new", "enhanced"]);
+  w.dispose();
 });

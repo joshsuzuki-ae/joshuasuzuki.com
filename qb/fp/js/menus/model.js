@@ -5,11 +5,12 @@ import { CONCEPTS, alignFormation, conceptRoutes, fitPlayName } from "../../../j
 import { ROUTES, buildRoutePath } from "../../../js/sim/routes.js";
 import { CENTER_X, downLabel } from "../../../js/sim/field.js";
 import { clockText, clockRegime } from "../../../js/sim/series.js";
-import { passerRating, bandOf, playText, dayCeiling, tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
+import { passerRating, bandOf, playText, dayCeiling, tierOf } from "../../../js/sim/grading.js";
 import { dailyNumber, gameGrade } from "../../../js/sim/game.js";
 import { TEAMS, PLAYBOOK_TEAMS, teamByCode } from "../../../js/render/teams.js";
 import { ALL, GROUPS, byId, teamLook } from "../situation-words.js";
 import { gfxFlag } from "../../../js/gameday/gfx-gate.js";
+import { outcomeOf, gradeOf, reasonOf } from "../hud/result-model.js";
 import { savedDailyFor, snapshotDaily } from "../resume.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -111,16 +112,23 @@ const TIERS = ["dime", "plus", "even", "minus", "danger", "none"];
 export const tier = (m) => (TIERS.includes(m) ? m : "none");
 export const toneOf = (grade) => (grade === null ? "even" : grade >= 70 ? "good" : grade >= 60 ? "even" : "bad");
 
-const OUTCOME = { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay of game" };
+// A snap as the result bar words it: { outcome, reason }. `s` is the play
+// itself, where it is still at hand.
+export function snapWords(x, s = null) {
+  const o = x.result && x.result.kind ? outcomeOf(s, x) : null;
+  return { outcome: o ? [o.title, o.yards].filter(Boolean).join(" ") : "", reason: x.grade ? reasonOf(s, x).text : "" };
+}
+
+// Keeps those words on a snap just recorded, for the menus and a resumed Daily.
+export function tellSnap(x, s) {
+  if (x && x.grade && !x.told) x.told = snapWords(x, s);
+}
+
 export function snapRow(x, i = 0) {
-  const r = x.result || {};
   const g = x.grade || {};
-  const play = num(g.play);
-  const t = tierOf(play);
-  let outcome = r.td ? "Touchdown" : OUTCOME[r.kind] || (r.kind ? r.kind[0].toUpperCase() + r.kind.slice(1) : "");
-  if (x.twoPt) outcome = x.twoPt.good ? "2-pt good" : "2-pt no good";
-  else if (r.kind !== "incomplete" && r.kind !== "int" && num(r.yards) !== null) outcome += ` ${signed(r.yards)}`;
-  return { n: i + 1, tier: t, grade: playGrade(play), play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome, label: g.label || TIER_LABEL[t] || "", why: String(g.why || (g.notes && g.notes[0]) || g.reason || "") };
+  const { tier: t, text, label } = gradeOf(g);
+  const told = x.told || snapWords(x);
+  return { n: i + 1, tier: t, grade: text, play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome: told.outcome, label, why: told.reason };
 }
 
 export function statLine(s = {}) {
@@ -262,7 +270,7 @@ export const situationGroups = GROUPS.map((g) => ({ ...g, count: ALL.filter((s) 
 
 export function spotWords(los) {
   const y = Math.round(los);
-  return y === 50 ? "Midfield" : y < 50 ? `Own ${Math.max(1, y)}` : `Their ${Math.max(1, 100 - y)}`;
+  return y === 50 ? "Midfield" : y < 50 ? `Own ${Math.max(1, y)}` : `Opp ${Math.max(1, 100 - y)}`;
 }
 export const downWords = (down, togo, los) => `${downLabel(down)} & ${los + togo >= 100 ? "Goal" : Math.max(1, Math.round(togo))}`;
 
@@ -346,14 +354,17 @@ export function gameState(g, theme, dateKey, elapsed = null) {
     const timed = Number.isFinite(elapsed) && !trying && !ser.untimedDown;
     const moved = Number.isFinite(ser.us) && Number.isFinite(ser.them) && (trying || ser.us !== sit.start.us || ser.them !== sit.start.them);
     const los = trying ? 98 : live ? ser.los : null;
+    const us = side(sit.offense, ser.us ?? 0);
+    const them = side(sit.defense, ser.them ?? 0);
     return {
       ...base,
+      match: base.match && { ...base.match, us: { ...base.match.us, code: us.code }, them: { ...base.match.them, code: them.code } },
       kind: "situation",
       over: card ? card.event : g.situation.game,
       title: card ? card.name : g.situation.title,
       need: sg.over ? "" : moved ? needLive(sit, ser, two) : card ? card.need : "",
-      us: side(g.situation.offense, ser.us ?? 0),
-      them: side(g.situation.defense, ser.them ?? 0),
+      us,
+      them,
       clock: clockText(timed ? Math.max(0, (ser.clock ?? 0) - elapsed) : ser.clock ?? 0),
       period: ser.quarter ? `${downLabel(ser.quarter)} quarter` : "",
       down: two ? "2-pt try" : trying ? "Touchdown, try next" : live ? downWords(ser.down, ser.togo, ser.los) : "",

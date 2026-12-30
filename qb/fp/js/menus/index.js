@@ -2,6 +2,7 @@
 // (createMenus), and this file decides what each screen shows and where
 // every press leads.
 export { wear } from "../broadcast.js";
+export { tellSnap } from "./model.js";
 import { h, wear } from "./kit.js";
 import { createShell } from "./shell.js";
 import { DIRS, move, focusOn, trapTab } from "./nav.js";
@@ -67,7 +68,7 @@ const SOUND_HINT = "All game sound on or off.";
 const OWN = {
   Sound: { id: "sound", group: "Audio", order: 10, type: "toggle", calm: SOUND_HINT, hint: () => (window.fpAudio && window.fpAudio.status === "failed" ? "Sound couldn't load. The game will try again." : SOUND_HINT), about: "Turns every sound in the game on or off: the coordinator's call, the crowd, the hits and the menus." },
   Camera: { id: "camera", group: "Game", order: 10, hint: "Where each snap starts.", about: "Helmet puts you behind the quarterback's eyes. Film cam looks down from behind the offense. You can switch at any time during a game." },
-  "Broadcast lines": { id: "lines", group: "Game", order: 20, hint: "The lines of scrimmage and to gain on the turf.", about: "Draws the line of scrimmage and the first-down line on the field. Film cam always shows them." },
+  "Broadcast lines": { id: "lines", group: "Game", order: 20, hint: "The lines of scrimmage and to gain on the turf.", about: "Draws the line of scrimmage and the first-down line on the field. Film cam shows them by default." },
   Helmet: { id: "helmet", group: "Game", order: 30, hint: "The facemask at the edge of your view.", about: "Shows the inside of the helmet and its facemask around the view, or clears it away." },
   Quality: { id: "quality", group: "Graphics", order: 10, hint: "Auto keeps the frame rate steady.", about: "Auto lowers detail when frames run slow and brings it back when they recover. Pick a level to hold it there." },
 };
@@ -195,7 +196,12 @@ export function createMenus(host) {
   // A situation's matchup before its game exists, under that game's own sky.
   const ahead = (c) => {
     const m = host.situationTheme ? matchup(host.situationTheme(c.sit)) : null;
-    return { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "", ...(m && { kickoff: m.kickoff, sky: m.sky, time: m.time, weather: m.weather }) };
+    return m ? { ...m, us: c.us, them: c.them } : { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "" };
+  };
+  // The same for a situation already under way.
+  const under = (c, g) => {
+    const m = matchup(app.theme, g.weather);
+    return m && { ...m, us: c.us, them: c.them };
   };
   const state = () => dailyState(prefs, dateKey, host.book());
 
@@ -300,7 +306,7 @@ export function createMenus(host) {
         host.setBook(id);
         if (g.mode === "situation") {
           const c = situationCard(g.situation.id);
-          coming = c ? { over: c.event, title: c.name, match: matchup(app.theme, g.weather), kind: "situation", situation: c } : null;
+          coming = c ? { over: c.event, title: c.name, match: under(c, g), kind: "situation", situation: c } : null;
           host.situation(g.situation);
         } else {
           coming = { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" };
@@ -370,6 +376,9 @@ export function createMenus(host) {
       gs.ball = spotWords(s.los);
       gs.los = s.los;
     }
+    // Over a result, the number the score bug still shows.
+    gs.shown = gs.kind === "daily" && !!s && s.phase === "dead" && !!app.lastEntry;
+    if (gs.shown) gs.snap = Math.max(1, Math.min(g.total, g.index));
     const lead = host.lead();
     // A book changed under a running game (only from outside these menus) restarts it.
     const changed = !gs.done && g.options.playbook !== host.book();
@@ -403,7 +412,11 @@ export function createMenus(host) {
         back,
         kicker: kicker(),
         guide: held() && !live() ? null : guideAct(),
-        tune: settingGroups(ctx()).some((g) => g.name === "Controls") ? () => (shell.has("settings") ? shell.pop() : api.open("settings", "Controls")) : null,
+        tune: settingGroups(ctx()).some((g) => g.name === "Controls") ? () => {
+          if (!shell.has("settings")) return api.open("settings", "Controls");
+          shell.pop();
+          if (shell.top && shell.top.turnTo) shell.top.turnTo("Controls");
+        } : null,
       }),
     credits: () => creditsScreen({ lines: host.credits(), back, kicker: kicker(), name: host.name, about: host.about }),
     playbook: () => {
@@ -511,7 +524,7 @@ export function createMenus(host) {
       const g = app.game;
       if (g && !g.over) {
         const c = g.mode === "situation" && g.situation ? situationCard(g.situation.id) : null;
-        return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
+        return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: c ? under(c, g) : matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
       }
       const c = host.deepLink && !app.game ? situationCard(host.deepLink) : null;
       if (c) return { over: c.event, title: c.name, match: ahead(c), kind: "situation", situation: c };

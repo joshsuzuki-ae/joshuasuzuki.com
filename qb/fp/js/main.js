@@ -1424,8 +1424,10 @@ function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(
     if (onRetry) onRetry();
     else showLoading(text, true);
   };
-  const leave = onClose || (() => (app.state ? closeOverlay() : showMenu()));
-  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose: leave });
+  // (A Situation with no snap under it was given up for the Daily being built.)
+  const toMenu = () => (!app.state && app.game && app.game.mode === "situation" ? quitGame() : showMenu());
+  const leave = onClose || (() => (app.state ? closeOverlay() : toMenu()));
+  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: toMenu, onClose: leave });
   const out = assets && picture && picture.wayOut ? picture.wayOut({ sheet, again }) : null;
   openOverlay(tv.page(sheet), out ? out.go : retry, leave, null, "slow");
   onLeaveSlow = onLeave;
@@ -1505,6 +1507,7 @@ function nextSnap() {
 function buildDots() {
   const g = app.game;
   if (!g) return;
+  if (app.lastEntry && app.state && g.snaps.includes(app.lastEntry)) tv.tellSnap(app.lastEntry, app.state);
   if (!app.runFilm && g.mode === "daily") {
     // The name the play was called by, for the end screen.
     const last = g.snaps[g.snaps.length - 1];
@@ -3609,6 +3612,7 @@ const settings = () => [
     options: [["off", "Off in helmet"], ["on", "On"]],
     set(v) {
       linesOverride = null;
+      skyLines = null;
       prefs.lines = v === "on";
       savePrefs();
       syncLinesButton();

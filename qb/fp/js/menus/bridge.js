@@ -48,6 +48,8 @@ function joinControls(c) {
           get: () => c.get(o.id),
           set: (v) => c.set(o.id, v),
           onChange: null,
+          // On touch only the stick moves him.
+          ...(o.id === "moveRelative" && all.some((x) => x.id === "touchStick") ? { dim: (ctx) => !!(ctx && ctx.touch) && c.get("touchStick") === false } : {}),
           when: (ctx) => !o.device || o.device === "all" || o.device === (ctx.touch ? "touch" : "desktop"),
         })
       );

@@ -297,7 +297,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
   let el = canvas, used = false, cur = null, kind = null, choice = { renderer: "current", look: null, reason: "pending" };
   let quit = null, size = null, rung = 0, newLevel = 0, lost = null, gone = false, turn = 0, building = null, cut = false;
   const game = { theme: null, snap: null, seen: null };
-  let owed = false; // "enhanced" was chosen while the quality was low
+  let owed = false; // only the low quality kept the new renderer out
   let since = 0, shown = 0, pending = false; // for `progress`
   const rechoose = () => {
     owed = false;
@@ -310,7 +310,6 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       if (gone || !game.theme) return;
       if (value === "enhanced" && kind === "new" && !gate.failed) return;
       rechoose();
-      owed = choice.reason === "quality-low";
     },
   }) : () => {};
 
@@ -422,7 +421,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       owed = false;
       if (gate.failed && choice.renderer === "new") toCurrent("draw-failed");
       const next = gate.choose(t, { quality: quality() });
-      if (next.renderer !== "new") { toCurrent(next.reason); return Promise.resolve(choice); }
+      if (next.renderer !== "new") { owed = next.reason === "quality-low"; toCurrent(next.reason); return Promise.resolve(choice); }
       if (kind !== "new") return toNew(next, t, snap);
       choice = next;
       game.theme = t;

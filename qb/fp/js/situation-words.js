@@ -90,7 +90,7 @@ function describe(sit) {
     clock: clockText(s.clock),
     need: needOf(sit),
     timeouts: `You ${s.timeouts}, them ${s.oppTimeouts}`,
-    spot: `${yard === 50 ? "Midfield" : yard < 50 ? `Own ${yard}` : `Their ${100 - yard}`}, ${100 - yard} yards to go`,
+    spot: `${yard === 50 ? "Midfield" : yard < 50 ? `Own ${yard}` : `Opp ${100 - yard}`}, ${100 - yard} yards to go`,
     level: LEVELS[sit.difficulty],
     brief: sit.brief,
   };

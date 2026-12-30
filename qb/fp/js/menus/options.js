@@ -105,7 +105,7 @@ function settingRow(def, ctx, told) {
   const show = api.sync;
   api.sync = () => {
     show();
-    if (def.dim) row.toggleAttribute("data-dim", !!def.dim());
+    if (def.dim) row.toggleAttribute("data-dim", !!def.dim(ctx));
     if (note && typeof def.hint === "function") note.textContent = hintOf(def, ctx);
   };
   api.sync();
@@ -181,6 +181,13 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     el,
     first: () => (rows[0] ? rows[0].stop : backBtn),
     tab: (d) => bar.turn(d),
+    turnTo(g) {
+      if (g === at || !groups.some((x) => x.name === g)) return;
+      bar.set(g);
+      at = lastGroup = g;
+      fillRows();
+      if (rows[0]) focusOn(rows[0].stop);
+    },
     gone: () => offs.forEach((off) => off()),
     keys(ev, code, focus) {
       const r = focus && mine(focus);
