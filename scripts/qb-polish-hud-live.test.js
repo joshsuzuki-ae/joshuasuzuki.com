@@ -55,7 +55,7 @@ test("the test mirrors the lines and banners the game shows", () => {
   const flow = src("qb/js/app/snap-flow.js");
   const shown = /const SHOWN = new Set\((\[[^\]]*\])\)/.exec(flow);
   assert.deepEqual([...SHOWN], JSON.parse(shown[1]));
-  assert.ok(flow.includes('const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked"'));
+  assert.ok(flow.includes('const big = flagged ? "Flag: Pass interference" : res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked"'));
 });
 
 test("every call at the line and in the huddle reads cleanly over hundreds of snaps", async () => {

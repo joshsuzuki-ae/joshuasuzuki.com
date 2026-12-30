@@ -4,6 +4,7 @@ import { shellLabel } from "../../../js/sim/defense.js";
 import { LATE } from "../../../js/sim/read-ladder.js";
 import { num, cap, stop, bare, pct, sec, gradeText, tidy, sentences, clean, manOf, jersey, listOf, routeName, slideWord } from "./result-words.js";
 import { gradeOf, facts, readWord, WORTH, PICK_RISK, reasoned } from "./result-model.js";
+import { screenNotes, screenSection } from "./screen-card-model.js";
 import { tighten, tightenBlurb, gradedDepth, depthWords, saidAlready } from "./breakdown-words.js";
 
 const TIMING = {
@@ -346,14 +347,16 @@ function basisOf(c, reason) {
 
 // The breakdown, most important first: { play, grade, sections }. The
 // decision keeps the grade's whole reason when the slab had to cut it.
-export function breakdownOf(s, entry, { eyes = null } = {}) {
+export function breakdownOf(s, entry, { eyes = null, mode = "", over = null } = {}) {
   const c = facts(s, entry);
-  const { reason, covers } = reasoned(s, entry);
+  const { reason, covers } = reasoned(s, entry, { mode, over });
+  const screen = screenSection(s, entry, reason, { mode, over });
+  const told = screen ? screenNotes(s, entry) : null;
   const home = { decision: [], timing: [], protection: [], defense: [], notes: [] };
   let onSchedule = false;
   for (const raw of c.g.notes || []) {
     const n = clean(raw);
-    if (!n) continue;
+    if (!n || (told && told(n))) continue;
     if (/^On schedule: /.test(n)) onSchedule = true;
     const h = homeOf(n);
     if (h !== "drop" && !home[h].includes(n)) home[h].push(n);
@@ -366,6 +369,9 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
     home.notes.splice(code, 1);
   }
   let d = decisionOf(c);
+  // (A throw that risked a flag earns no praise for the read.)
+  if (screen && d && d[1] === "good") d = null;
+  if (screen) onSchedule = false;
   // (Marked down for leaving a clean pocket or holding it: no praise heads that.)
   if (d && d[1] === "good" && c.feet && (c.feet.fault === "left" || (c.feet.fault === "held" && c.moving)) && c.play < 0) d = null;
   const stats = [];
@@ -424,6 +430,7 @@ export function breakdownOf(s, entry, { eyes = null } = {}) {
     reads.schedule = decision.schedule;
   } else if (empty) empty = !decision.verdict && !decision.schedule;
   const order = timingFirst ? [timing, decision] : [decision, timing];
+  if (screen) order.unshift(screen);
   if (prot && prot.urgent) order.push(prot);
   order.push(reads, defense);
   if (prot && !prot.urgent) order.push(prot);

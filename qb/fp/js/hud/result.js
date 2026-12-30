@@ -4,7 +4,8 @@ import { setText, setAttr, show, button, chip } from "./result-kit.js";
 import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
 import { keyCode } from "../controls/keys.js";
-import { outcomeOf, gradeOf, reasonOf } from "./result-model.js";
+import { outcomeOf, gradeOf, reasonOf, screenLower } from "./result-model.js";
+import { flagMark, flagLines, lowerLines } from "./screen-card.js";
 import { createDeck } from "./result-transport.js";
 import { createTools, nextSubOf } from "./tools-result.js";
 import { createPanel } from "./result-breakdown.js";
@@ -15,6 +16,7 @@ export { cue };
 
 function headline(o) {
   return [
+    o.flag ? flagMark() : null,
     h("strong", { class: `rs-what${o.tone ? ` ${o.tone}` : ""}`, text: o.title }),
     o.yards ? h("span", { class: "rs-yds hud-num" }, o.yards, h("small", { text: o.yards === "+1" || o.yards === "-1" ? "yd" : "yds" })) : null,
     o.target ? h("span", { class: "rs-to" }, h("small", { text: "to" }), h("b", { class: "rs-man", text: o.target })) : null,
@@ -74,11 +76,16 @@ export function createResultHud(host) {
     const overKind = v.over ? v.over.kind : "";
     if (said.entry !== entry || said.grading !== v.grading || said.slow !== v.slow || said.over !== overKind) {
       said = { entry, grading: v.grading, slow: v.slow, over: overKind };
-      const o = outcomeOf(s, entry, { over: v.over });
+      const mode = app && app.game ? app.game.mode : "";
+      const o = outcomeOf(s, entry, { over: v.over, mode });
       const g = entry ? gradeOf(entry.grade) : null;
-      const r = g ? reasonOf(s, entry) : null;
+      const r = g ? reasonOf(s, entry, { over: v.over, mode }) : null;
+      const flag = r && r.screen ? r.screen : null;
       // A tag the reason goes on to explain is left to the reason.
       if (r) o.tags = o.tags.filter((t) => !(r.link && o.kind === "incomplete" && !t.tone) && !r.text.toLowerCase().includes(t.text.toLowerCase()));
+      if (flag) o.tags = o.tags.filter((t) => t.tone !== "warn");
+      why.classList.toggle("rs-flagged", !!flag);
+      why.classList.toggle("rs-flag-on", !!(flag && flag.foul));
       clear(line).append(...headline(o));
       bar.dataset.tier = g ? g.tier : "none";
       bar.dataset.kind = o.kind;
@@ -90,8 +97,8 @@ export function createResultHud(host) {
         setText(gradeNum, g.text);
         setText(gradeWord, g.label);
         grade.setAttribute("aria-label", `Decision grade ${g.text}, ${g.label}`);
-        clear(why).append(...(r.link ? [r.text, " ", h("span", { class: "rs-link" }, h("i", { "aria-hidden": "true" }), r.link)] : r.tag ? [h("span", { class: "rs-qual", text: r.tag }), " ", r.text] : [r.text]));
-        why.title = r.full;
+        clear(why).append(...(flag && flag.foul ? flagLines(flag) : r.link ? [r.text, " ", h("span", { class: "rs-link" }, h("i", { "aria-hidden": "true" }), r.link)] : r.tag ? [h("span", { class: "rs-qual", text: r.tag }), " ", r.text] : [r.text]));
+        why.title = flag && flag.foul ? "" : r.full;
       } else {
         setText(gradeNum, "");
         setText(gradeWord, v.slow ? "Still grading…" : "Grading…");
@@ -138,10 +145,15 @@ export function createResultHud(host) {
     const g = gradeOf(entry.grade);
     const r = reasonOf(s, entry);
     lowerEl.dataset.tier = g.tier;
+    const game = (app && app.game) || {};
+    const ser = game.sitGame && game.sitGame.series;
+    const flag = screenLower(s, entry, { mode: game.mode || "", over: (ser && ser.over) || null });
+    lowerEl.classList.toggle("rs-l-flagged", !!flag);
     clear(lowerEl).append(
-      h("span", { class: "rs-l-main" }, h("strong", { class: o.tone, text: o.title }), o.yards ? h("span", { class: "rs-yds hud-num", text: o.yards }) : null, o.target ? h("b", { class: "rs-man", text: o.target }) : null),
+      h("span", { class: "rs-l-main" }, o.flag ? flagMark() : null, h("strong", { class: o.tone, text: o.title }), o.yards ? h("span", { class: "rs-yds hud-num", text: o.yards }) : null, o.target ? h("b", { class: "rs-man", text: o.target }) : null),
       h("span", { class: "rs-l-grade" }, h("b", { class: "hud-num", text: g.text }), h("span", {}, h("small", { text: "Decision grade" }), chip(r.tag || g.label)))
     );
+    if (flag) lowerEl.append(lowerLines(flag));
   }
 
   // ------------------------------------------------------------------ keys

@@ -32,6 +32,7 @@ import { VERT, FRAG } from "./glsl.js";
 import { createWedgeTurn, readFrame, linesFor, drawnSpots, drawArt } from "./plan.js";
 import { STRIDE, createShapes } from "./shapes.js";
 import { createStyler, drawLines, moodOf } from "./style.js";
+import { drawFlag } from "./screen-picture.js";
 
 const stylers = new WeakMap();
 let motion = null;
@@ -51,6 +52,7 @@ export function layDown(shapes, frame, core = null, look = null, turn = null) {
   art.begin(F);
   drawArt(art, F, { spot: drawnSpots(core), turn, cut: F.cut || !!(core && core.cut) });
   art.end();
+  drawFlag(shapes, frame, { snow: F.snow, calm: still });
   return F;
 }
 

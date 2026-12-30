@@ -1,6 +1,6 @@
 // How the breakdown's sections are dealt into pages. Pure.
 
-const FRONT = new Set(["decision", "timing", "notes", "reads"]);
+const FRONT = new Set(["screen", "decision", "timing", "notes", "reads"]);
 
 // Roughly how many lines of text a column beside the table takes.
 const lines = (t) => (t ? Math.ceil(t.length / 44) : 0);

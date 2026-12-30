@@ -11,8 +11,11 @@
 //   step()                  the footstep for today's turf
 //   next()                  (optional) whether the new renderer is drawing
 //   game()                  (optional) what main.js lends
+//   ready(kind)             (optional) gets a reaction ready ahead
 // }
 import { TOUCHED, afterTape, bounces, missBounces, stripBounces } from "./bounces.js";
+import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { FLAG_ANSWER, FLAG_BLOW, FLAG_VERDICT, FLAG_WHISTLE, flagVerdict, mayFlag } from "./screen-picture.js";
 
 const WIDTH = 160 / 3;
 const DT = 1 / 60;
@@ -45,6 +48,7 @@ export { bounces };
 // What the crowd makes of a finished play.
 export function verdict(s, r = s.result) {
   if (!r) return null;
+  if (flagVerdict(r)) return FLAG_VERDICT;
   if (r.kind === "int") return "int";
   if (r.turnover || r.kind === "fumble") return "fumble";
   if (r.td) return "td";
@@ -174,6 +178,10 @@ export function createDirector(out, { dice = Math.random } = {}) {
         cue("gear", t, at(qb, { gain: 1.3, minor: true }));
         cue("plant", t + 0.04, at(qb, { minor: true }));
         break;
+      case "flag":
+        // The crowd holds off while a flag is down.
+        play.flagged = true;
+        break;
       case "catch":
       case "int":
         caught(t, e.kind === "int");
@@ -187,6 +195,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
         const d = nearest(foes, c, 4, (p) => p.down > 0) || nearest(foes, c, 4) || c;
         const lag = t - (play.caughtAt ?? -9) < 0.15 ? 0.12 : 0;
         play.missed = [cue("hitLight", t + lag, at(c, { gain: 1.5 })), cue("bodyfall", t + lag + 0.35, { x: d.x, y: d.y, gain: 0.7 })];
+        if (play.flagged) break;
         if (c !== qb || s.qbRunner) {
           if (!(t - play.gasped < 2.5) && !(play.deep && t - (play.caughtAt ?? -9) < 1)) cheer("missed", t + 0.15);
           play.gasped = t;
@@ -212,6 +221,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
     if (ti.hit) cue("hit", t + 0.08, at(s.qb, { gain: 0.9 }));
     const depth = b.target ? b.target.y - s.los : 0;
     play.deep = !ti.throwaway && depth >= 15;
+    if (out.ready && mayFlag(s)) out.ready(FLAG_VERDICT);
     if (play.deep && b.T > 1) cheer("rising", t + 0.15, { lead: b.T - 0.15 });
   }
 
@@ -226,7 +236,7 @@ export function createDirector(out, { dice = Math.random } = {}) {
     cue("catch", t, { x: p.x, y: p.y, gain: soft ? 0.85 : 1 });
     if (picked) cheer("int", t + 0.1);
     else if (s.phase !== "dead") {
-      if (play.deep) cheer("caught", t + 0.1);
+      if (play.deep && !play.flagged) cheer("caught", t + 0.1);
       else out.drop();
     }
   }
@@ -301,7 +311,8 @@ export function createDirector(out, { dice = Math.random } = {}) {
       v = (play.deep ? 0.3 : 0.08) * k;
     }
     const c = carrierOf(s);
-    if (c && (s.phase === "yac" || s.phase === "live")) {
+    if (c && play.flagged) play.speed = Math.max(speedOf(c), play.speed * 0.95);
+    else if (c && (s.phase === "yac" || s.phase === "live")) {
       const ours = c.side !== "D";
       const run = ours ? c.y - s.los : (s.catchPoint ? s.catchPoint.y : c.y) - c.y;
       const toGoal = ours ? 100 - c.y : c.y;
@@ -320,11 +331,12 @@ export function createDirector(out, { dice = Math.random } = {}) {
 
   function finish(now) {
     const s = play.s;
-    const r = s.result;
+    const r = asPlayed(s.result);
     play.over = now;
     play.due = play.due.filter((c) => !c.minor || c.t <= now);
     play.cues = play.cues.filter((c) => !c.minor || c.t <= now);
-    const kind = verdict(s, r);
+    const kind = verdict(s, s.result);
+    const flagged = kind === FLAG_VERDICT;
     play.verdict = kind;
     const facts = { why: r.why, deep: !!play.deep, pick6: !!r.pick6, yards: r.yards || 0, how: r.kind };
     let spot = s.qb;
@@ -390,11 +402,14 @@ export function createDirector(out, { dice = Math.random } = {}) {
         whistle = mine ? 0.4 : 0.75;
       }
       if (mine && !scored) cue("breath", now + 0.9, { live: true });
-      if (r.kind !== "int") cheer(kind, now + (scored ? 0.05 : 0.2), facts);
+      if (flagged) {
+        whistle = FLAG_BLOW;
+        cheer(kind, now + FLAG_ANSWER, { ...facts, why: s.result.why, yards: s.result.yards || 0, how: s.result.kind });
+      } else if (r.kind !== "int") cheer(kind, now + (scored ? 0.05 : 0.2), facts);
       else if (r.pick6) cheer("int", now + 0.05, { ...facts, again: true });
     }
     // The official nearest the spot.
-    cue(BIG.has(kind) ? "whistleLong" : "whistle", now + whistle, { x: spot.x + (spot.x < WIDTH / 2 ? 4 : -4), y: spot.y + 5, held: r.kind === "sack" });
+    cue(flagged ? FLAG_WHISTLE : BIG.has(kind) ? "whistleLong" : "whistle", now + whistle, { x: spot.x + (spot.x < WIDTH / 2 ? 4 : -4), y: spot.y + 5, held: r.kind === "sack" });
     out.lift(0);
   }
 

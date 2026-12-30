@@ -15,7 +15,7 @@ export function yardsNeeded(yd, s) {
 // Share of the way to the line to gain, for the bar under the yardage.
 export function yardProgress(yd, s) {
   const need = yardsNeeded(yd, s);
-  if (!Number.isFinite(need)) return null;
+  if (!Number.isFinite(need) || yd.flag) return null;
   return yd.td || yd.firstDown ? 1 : clamp(yd.rawYards / need, 0, 1);
 }
 

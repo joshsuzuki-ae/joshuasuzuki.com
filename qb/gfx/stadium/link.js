@@ -2,6 +2,7 @@
 // frame, beyond the calls they have always had. Every hook here is
 // optional on the parts.
 import { CENTER_X } from "../render/shared.js";
+import { calledBack, flagCall } from "../../js/gameday/screen-picture.js";
 import { wonBy } from "../../js/gameday/motion.js";
 import { loadStadium } from "./load.js";
 import { prepareStadium as prepareGeometry } from "./build.js";
@@ -24,6 +25,7 @@ export function outcomeOf(s) {
   const yards = r.yards || 0;
   if (kind === "sack") return { side: "D", size: 0.7, kind };
   if (kind === "delay") return { side: null, size: 0, kind };
+  if (calledBack(r)) return { side: "D", size: 0.5, kind };
   const made = yards >= (s.togo || 10);
   if (yards >= 20) return { side: "O", size: 0.75, kind };
   if (made) return { side: "O", size: (s.down || 1) >= 3 ? 0.6 : 0.4, kind };
@@ -56,6 +58,7 @@ export function createLink(b, { calm = false } = {}) {
   let seen = null, at = null, known = null, ahead = null, knownTd = false, seenTd = false;
   const tell = (o) => ({ ...o, home: o.side ? (o.side === "O") !== L.road : null });
   const picked = tell({ side: "D", size: 1, kind: "int" });
+  const flagged = tell({ side: null, size: 0, kind: "penalty" });
   return {
     state: L,
     quality(level) { for (const p of [b.stadium, b.crowd, b.sideline]) p.quality?.(level); },
@@ -86,7 +89,7 @@ export function createLink(b, { calm = false } = {}) {
         // `s` may inherit its fields, so it is not spread.
         ahead = res && tell(outcomeOf(kept ? Object.assign(Object.create(s), { result: kept, carrier: s.keptCarrier ?? s.carrier }) : s));
       }
-      L.outcome = ahead || (L.phase === "yac" && s.catchKind === "int" ? picked : null);
+      L.outcome = ahead || (L.phase === "yac" && s.catchKind === "int" ? picked : L.phase === "yac" && flagCall(s) ? flagged : null);
       const r = L.phase === "dead" ? s.result || null : null;
       const scored = !!(r && r.td);
       if (r !== seen || scored !== seenTd) {

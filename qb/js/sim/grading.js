@@ -8,6 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
+import { screenCap, screenFeedback, SCREEN_WORDS } from "./screen-rules.js";
 import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
 export { readWorth };
@@ -19,6 +20,54 @@ export { readWorth };
 // dropped ball keeps its grade and a dropped pick is still a danger play.
 // `play` is null on a called handoff (nothing of his to grade).
 export function gradeSnap(state) {
+  const call = state.throwInfo && state.throwInfo.screen;
+  return call && call.zone !== "legal" ? screenGrade(state, call) : gradePlay(state);
+}
+
+// setup.screenRules: a screen thrown past the line while receivers block
+// downfield. The throw is graded as any throw is, on the play as it ran, and
+// then held to what that risk allows, flag or no flag.
+function screenGrade(state, call) {
+  const r = state.result;
+  const flagged = r.kind === "penalty";
+  let g;
+  if (flagged) {
+    state.result = { ...r.calledBack, t: r.t, timeToThrow: r.timeToThrow };
+    try {
+      g = gradePlay(state);
+    } finally {
+      state.result = r;
+    }
+    // (The yards it gained don't count.)
+    g.notes = g.notes.filter((n) => !/^(Touchdown!|Moves the chains|On schedule|No gain\.|Loss of |Gain of |Short of the sticks)/.test(n));
+  } else g = gradePlay(state);
+  const picked = r.kind === "int";
+  // (No praise or other advice beside the foul.)
+  g.notes = g.notes.filter((n) => !/^(Graded on the decision|Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
+  const { cap, why } = screenCap(call);
+  const was = g.play;
+  if (was !== null) {
+    // (The risk is the reason whatever else was wrong, unless it was picked.)
+    if (was >= cap || !picked) {
+      const v = Math.min(was, cap);
+      g.play = v;
+      g.why = why;
+      g.tier = tierOf(v);
+      if (g.checks.feet) Object.assign(g.checks.feet, { fault: null, cost: 0 });
+      g.film = filmRoom(state, { value: v }, g.checks);
+    }
+    if (flagged) g.label = "Flag";
+    else if (!picked) g.label = TIER_LABEL[g.tier];
+  }
+  g.gradedAsRead = null;
+  if (!picked || /^Right read|, on the move\.$/.test(g.release || "")) g.release = SCREEN_WORDS.release;
+  g.checks.screen = { ...call, cap, was };
+  // (A play that stands leads with its result.)
+  g.notes.splice(flagged ? 0 : 1, 0, ...screenFeedback(state, call, r));
+  return g;
+}
+
+function gradePlay(state) {
   const r = state.result;
   const family = COVERAGES[state.coverageKey].family;
   const concept = CONCEPTS[state.concept];
@@ -230,7 +279,7 @@ export function gradeSnap(state) {
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
     return done(r.td ? "Touchdown" : "Handoff", { kind: optionRead ? "give" : "handoff", optionRead });
   }
-  // The only flag in the game: the QB let the play clock run out.
+  // The only flag in QB1: the QB let the play clock run out.
   if (r.kind === "delay") {
     notes.unshift(r.note);
     return done("Flag", { kind: "delay" });
@@ -331,7 +380,9 @@ export function gradeSnap(state) {
     // What the field at the release says of the man he threw to, key or no key.
     checks.picture = tOpen >= top.open && tOpen >= 0.45 ? "right" : tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     if (moving) {
-      if (top.id && top.id !== ti.targetId && state.byId[top.id]) openThen = state.byId[top.id].label;
+      // (On a risky screen the man left open is often a blocker.)
+      const risky = ti.screen && ti.screen.zone !== "legal";
+      if (!risky && top.id && top.id !== ti.targetId && state.byId[top.id]) openThen = state.byId[top.id].label;
     } else if (oracleRead) {
       checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[view.tag(oracleRead)];
       if (view.tag(oracleRead) === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");

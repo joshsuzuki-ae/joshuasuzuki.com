@@ -1,6 +1,7 @@
 // The words around play: what a toast, a banner and the radio caption say and
 // how they are laid out. No DOM, so tests run under Node.
 import { clean, bare, cap } from "./live-text.js";
+import { flagToast } from "./screen-cue-model.js";
 export * from "./live-text.js";
 export * from "./live-banner-words.js";
 export * from "./live-radio-words.js";
@@ -74,6 +75,8 @@ export function toastOf(raw, kind = "") {
     const said = (kind === "kill" ? text.replace(/^(.+?), (.+)!$/, (_, a) => `${a}! ${a}!`) : text).replace(/\.{3}/g, "…");
     return T("call", icon, label, said);
   }
+  const flag = flagToast(text, kind);
+  if (flag) return flag;
   for (const [re, make] of RULES) {
     const m = re.exec(text);
     if (m) return make(m, text);

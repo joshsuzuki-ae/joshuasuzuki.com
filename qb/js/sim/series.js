@@ -322,6 +322,8 @@ export function applyPlay(series, result, info = {}) {
   series.deadBallTimeout = { off: false, def: false };
   series.consecutiveDelays = 0;
 
+  if (result.kind === "penalty") return enforcePenalty(series, result, info, before, ev);
+
   const gained = Math.round(gainOf(result));
   const entry = { ...info, before, result, gained, firstDown: false, td: false, turnover: false, clockEvent: ev };
   series.plays.push(entry);
@@ -410,6 +412,32 @@ export function applyPlay(series, result, info = {}) {
   return entry;
 }
 
+// An accepted live-ball foul by the offense ({ kind: "penalty", yards: -10,
+// calledBack: the play as it ran }). The play is wiped out, the yards come off
+// the previous spot and the down is replayed. The time the play took stays
+// used, and a foul by the offense never extends the half (Rule 4-8-2).
+function enforcePenalty(series, result, info, before, ev) {
+  const cost = Math.max(0, Math.round(Math.abs(result.yards || 0)));
+  // Never into the end zone: half the distance at most.
+  const yards = Math.min(cost, Math.max(0, Math.floor(series.los / 2)));
+  // (info.endX is ignored: the ball goes back on the hash it was snapped from.)
+  const entry = { ...info, before, result, gained: yards ? -yards : 0, firstDown: false, td: false, turnover: false, clockEvent: ev, penalty: true };
+  series.plays.push(entry);
+  series.los -= yards;
+  series.togo += yards;
+  const was = result.calledBack;
+  const wouldRun = !was || ["complete", "run", "scramble", "sack"].includes(was.kind);
+  // The clock stops for the foul and restarts on the ready signal, except in
+  // the last two minutes of the half and five of the game (Rule 4-3-2-e),
+  // the same windows as the out-of-bounds rule.
+  const ready = wouldRun && !ev && !outOfBoundsStops(series);
+  series.running = ready;
+  series.clockStart = ready ? "ready" : "snap";
+  setPlayClock(series, PLAY_CLOCK.admin);
+  if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) expired(series);
+  return entry;
+}
+
 // Resolve an untimed Try after a touchdown when `tryChoice` is enabled
 // (Rule 4-3-2-h, 4-8-2-c, 11-3). `kind`: "pat" or "two". For "two", a live
 // 2-yard snap result may be passed as `snapResult`; otherwise `rng` resolves it.
@@ -418,7 +446,9 @@ export function applyTry(series, kind, rng = null, snapResult = null) {
   const isTwo = kind === "two";
   let good;
   if (isTwo) {
-    if (snapResult) good = !!(snapResult.td || (gainOf(snapResult) >= 2 && snapResult.kind !== "int" && !snapResult.turnover));
+    // (A foul by the offense on the try: the try fails.)
+    if (snapResult && snapResult.kind === "penalty") good = false;
+    else if (snapResult) good = !!(snapResult.td || (gainOf(snapResult) >= 2 && snapResult.kind !== "int" && !snapResult.turnover));
     else good = rng ? rng.chance(0.48) : false;
   } else {
     good = rng ? rng.chance(0.94) : true;
@@ -430,7 +460,9 @@ export function applyTry(series, kind, rng = null, snapResult = null) {
   const note = isTwo
     ? good
       ? "Touchdown, and the two-point conversion is good!"
-      : "Touchdown, but the two-point try fails."
+      : snapResult && snapResult.kind === "penalty"
+        ? "Touchdown, but the two-point try fails on a penalty."
+        : "Touchdown, but the two-point try fails."
     : good
       ? "Touchdown, and the extra point is good."
       : "Touchdown, but the extra point is no good.";

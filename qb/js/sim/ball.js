@@ -113,6 +113,12 @@ export function launch(state, aim, typeKey, opts, rng) {
   const ux = cos(throwAngle);
   const uy = sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
+  // (setup.screenRules holds the depth a screen comes down at.)
+  const hold = () => {
+    if (opts.maxY != null && target.y > opts.maxY) target.y = opts.maxY;
+    if (opts.minY != null && target.y < opts.minY) target.y = opts.minY;
+  };
+  hold();
   const armScale = opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit) : (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
@@ -127,6 +133,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     const dy = w.y * arc.T * arc.T * k;
     target.x += dx;
     target.y += dy;
+    hold();
     drift = hypot(dx, dy);
     arc = solveArc(from, target, typeKey, armScale, releaseZ);
   }
