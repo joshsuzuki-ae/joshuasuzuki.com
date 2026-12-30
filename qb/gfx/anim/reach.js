@@ -92,7 +92,7 @@ export function defend(R, m, F, f, dt, cut) {
     }
   }
   if (!C || !C.mode) { rest(R); return null; }
-  R.w = C.mode === "go" || cut ? C.w : Math.max(C.w, R.w - dt / 0.3); R.up = C.hands * C.live; R.turned = C.turned;
+  R.w = C.w; R.up = C.hands * C.live; R.turned = C.turned;
   R.on = C.mode === "go" && !C.lane && R.up > 0.5 && C.two > 0.5;
   R.took = C.mode === "held" ? C.t : -1;
   return C;

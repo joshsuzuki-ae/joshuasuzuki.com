@@ -107,6 +107,9 @@ test("each arrival calls for its own catch", () => {
   assert.equal(is({ along: -0.6 }), "low");
   assert.equal(is({ up: -1 }), "scoop");
   assert.equal(is({ up: 0.7 }), "point");
+  // A ball at the shoulders is high-pointed only when it can be taken higher.
+  assert.equal(is({ up: 0.2, along: 1 }), "high");
+  assert.equal(is({ up: 0.2, along: 1, lifts: true }), "point");
   assert.equal(is({ speed: 9, src: 2.8, T: 1.8 }), "basket");
   assert.equal(is({ speed: 7, src: 1.8, lead: -0.5 }), "back");
   assert.equal(is({ foe: 0.8 }), "contest");
@@ -210,4 +213,32 @@ test("hidden defenders play no part", () => {
     if (C && C.mode === "go" && !d.men.some((m) => m.it.p.side === "D")) assert.equal(C.g.foe, 99);
   } });
   assert.ok(hidden > 0);
+});
+
+test("elbows, swatting hands and the chest stay steady, and a high ball is taken standing", () => {
+  for (const [date, book, pick] of [["2027-01-10", "mccarthy", "o_X"], ["2027-01-22", "shanahan", "o_X"]]) {
+    const seen = new Map();
+    let jolt = 0, drop = 0, swaps = 0, flips = 0;
+    watch({ date, book, pick }, { after: 0.3, each: ({ d }) => {
+      for (const m of d.men) {
+        const C = m.catcher;
+        if (!C || !C.mode || C.mode === "out") continue;
+        const c = M.body.midOf(m.fk), e = [9, 19].map((b) => [0, 1, 2].map((i) => m.fk.gp[b * 3 + i] - c[i]));
+        const h = seen.get(m.id) || { e: [], one: -1, aim: 0 };
+        seen.set(m.id, h);
+        if (C.mode === "go" && C.hands > 0.1) {
+          if (h.one >= 0 && C.one >= 0 && h.one !== C.one && C.two < 0.5) swaps++;
+          if (C.body > 0.5 && h.aim && Math.abs(C.aimT - h.aim) > 0.8) flips++;
+          if (C.style === "point" || (C.g.up > 0.22 && C.style !== "swat")) drop = Math.max(drop, -C.trunk.shift[1] * C.trunk.w);
+        }
+        if (h.e.length === 2 && C.hands > 0.3 && C.live === 1 && !m.owned) for (let i = 0; i < 2; i++) jolt = Math.max(jolt, Math.hypot(...[0, 1, 2].map((k) => e[i][k] - 2 * h.e[1][i][k] + h.e[0][i][k])));
+        h.e = [...h.e.slice(-1), e]; h.one = C.one; h.aim = C.aimT;
+      }
+    } });
+    assert.ok(seen.size > 0, date);
+    assert.equal(swaps, 0, `${date}: swat changed hands`);
+    assert.equal(flips, 0, `${date}: chest flipped across`);
+    assert.ok(jolt < 0.22, `${date}: elbow jolted ${jolt}`);
+    assert.ok(drop < 0.08, `${date}: crouched ${drop} for a high ball`);
+  }
 });

@@ -5,8 +5,6 @@ import { createReach, defend } from "../reach.js";
 import { stepFlight } from "./catch/flight.js";
 import { createCatcher, resetCatcher, start, stepCatcher, resume, poseTrunk, holdCatch } from "./catch/catcher.js";
 
-const idle = (m) => { if (m.reach) m.reach.w = 0; };
-
 export default function create() {
   let f = null, busy = 0;
   return {
@@ -17,7 +15,7 @@ export default function create() {
     intent(m, F, dt, cut) {
       if (busy <= 0 && !m.catcher) return;
       const I = m.intent, p = m.it.p;
-      if (!m.anim || I.eyes) { if (m.catcher && m.catcher.mode) resetCatcher(m.catcher); if (m.reach) { m.reach.on = false; if (p.side !== "D") m.reach.w = 0; } return; }
+      if (!m.anim || I.eyes) { if (m.catcher && m.catcher.mode) resetCatcher(m.catcher); if (m.reach) m.reach.on = false; return; }
       let C = m.catcher;
       if (p.side === "D") {
         if (!f.on && !(C && C.mode)) return;
@@ -35,13 +33,8 @@ export default function create() {
             C = m.catcher ||= createCatcher(m, false);
             C.size = (BALL * F.ballK * 0.72) / m.frame.k;
             resume(C, m, F, f);
-          } else return idle(m);
-        } else return idle(m);
-      }
-      if (p.side !== "D") {
-        // Contact reaching in gives way to the catch and eases back after.
-        const R = (m.reach ||= createReach());
-        R.w = C && C.mode ? C.guard : 0;
+          } else return;
+        } else return;
       }
       if (!C || !C.mode) return;
       // First Person shrinks the ball back as it arrives.
