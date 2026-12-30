@@ -412,7 +412,11 @@ export function castFeet(C, m, th, dt, init) {
           else was = th.u < -0.2 ? [C.X, C.Y] : A;
         }
       } else if (th.t > -0.26) th.freed = true;
-      else if (C.v < 2.2 && hyp(C.X - P.at[0], C.Y - P.at[1]) / k < 0.5) A = P.rest;
+      else if (C.v < 2.2 && hyp(C.X - P.at[0], C.Y - P.at[1]) / k < 0.5) {
+        A = P.rest;
+        // A guessed run that would have carried him on: he stops at the spot.
+        if (P.guessed && hyp(P.rest[0] - P.at[0], P.rest[1] - P.at[1]) / k > 0.15) A = P.at;
+      }
     } else if (th.gone) th.freed = true;
     else if (C.v < 1.4 && (th.queued || th.held > 0.06) && (th.u <= -0.36 || (th.held > 0.3 && !C.feet[0].sw && !C.feet[1].sw))) A = here;
     if (A) {

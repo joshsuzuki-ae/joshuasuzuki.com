@@ -247,6 +247,16 @@ test("a throw is shaped by how it sits against the run", () => {
   assert.equal(set.k, 0);
   assert.ok(freeThrowShape(0, 0, 2.3, { gait: "run", way: "across", speed: 7, vx: 7, vy: 0 }).across > 0.7, "reads the simulation's account");
   assert.ok(freeThrowShape(7, 0, 1.2, { gait: "run", way: "back", speed: 7, vx: 7, vy: 0 }).back > 0.7);
+  // The pace the simulation reports lingers after he has stopped.
+  const run = { gait: "run", way: "flow", speed: 6, vx: 6, vy: 0 }, qb = { x: 0, y: 0, vx: 6, vy: 0, attrs: { decel: 13 } };
+  const tape = (platform, t) => ({ t, qb, free: { broke: 0.5 }, throwInfo: { t: 2, platform, run, qb: { x: 3, y: 0 } } });
+  const still = tape("set", 1.4), braking = tape("resetting", 1.4), going = tape("moving", 1.4);
+  assert.ok(M.free.freeSure(going.throwInfo) && !M.free.freeSure(still.throwInfo));
+  assert.equal(freeThrowShape(...M.free.freeThrowGuess(still, qb, still.throwInfo.qb), UP, run, false).k, 0, "stopped, he throws set");
+  assert.ok(Math.hypot(...M.anim.freePath(still, still.throwInfo, still.throwInfo.qb, null)(2).slice(2)) < 0.01);
+  const slowed = M.anim.freePath(braking, braking.throwInfo, braking.throwInfo.qb, null)(2)[2];
+  assert.ok(slowed > 1 && slowed < 5.5, `braking into the throw (${slowed})`);
+  assert.equal(M.anim.freePath(going, going.throwInfo, going.throwInfo.qb, null)(2)[2], 6);
   const S = M.throws.STYLES.drive;
   assert.equal(freeStyle(S, set), S);
   const a = freeStyle(S, flow), b = freeStyle(S, across), c = freeStyle(S, back);

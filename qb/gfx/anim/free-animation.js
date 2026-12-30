@@ -3,7 +3,7 @@
 // the field, his stride lengthens and his feet follow a cut. Throws on the
 // run are shaped by how the throw sits against the run. Everything is read
 // from positions, velocities and timestamps.
-import { scrambling, freeSince, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
+import { scrambling, freeSince, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeSure, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "./locomotion/math.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -108,10 +108,10 @@ export function freeShapeNow(C, F, aim, ti) {
   const s = F.play;
   if (ti && ti.t !== undefined && s.t > ti.t + 0.05) {
     const [vx, vy] = freeThrowGuess(s, s.qb, ti.qb || s.qb);
-    return freeThrowShape(vx, vy, aim, ti.run);
+    return freeThrowShape(vx, vy, aim, ti.run, freeSure(ti));
   }
   const Z = C.free;
-  return freeThrowShape(Z ? Z.vx : C.vx, Z ? Z.vy : C.vy, aim, ti && ti.run);
+  return freeThrowShape(Z ? Z.vx : C.vx, Z ? Z.vy : C.vy, aim, ti && ti.run, freeSure(ti));
 }
 
 // How far his hips stay toward the run through a throw, from `hip`.
@@ -184,7 +184,7 @@ export function freeHand(th, T, rc) {
 
 // ---- The path about a throw on a tape nobody watched live.
 export function freePath(s, ti, at, rec) {
-  let [vx, vy] = rec ? [rec[2], rec[3]] : ti.run && Number.isFinite(ti.run.vx) ? [ti.run.vx, ti.run.vy] : freeThrowGuess(s, s.qb, at);
+  let [vx, vy] = rec ? [rec[2], rec[3]] : ti.run && Number.isFinite(ti.run.vx) && freeSure(ti) ? [ti.run.vx, ti.run.vy] : freeThrowGuess(s, s.qb, at);
   // Seen only while he was still gathering pace, a moving throw is taken
   // to be made at a run.
   if (!rec && !(ti.run && Number.isFinite(ti.run.vx)) && ti.platform === "moving" && ti.t - s.t > 0.1) {

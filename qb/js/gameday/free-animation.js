@@ -119,10 +119,11 @@ export function freeHips(travel, look, v, side = 0) {
 //   across  0..1 throwing back across his body
 //   back    0..1 throwing while drifting away
 //   closed  0..1 moving to his left, which shuts a right-hander's hips
-// `info` is state.throwInfo.run when the simulation gives one.
-export function freeThrowShape(vx, vy, aim, info = null) {
+// `info` is state.throwInfo.run when the simulation gives one. `sure` is
+// whether its speed is the speed he threw at (freeSure).
+export function freeThrowShape(vx, vy, aim, info = null, sure = true) {
   const given = info && typeof info === "object" ? info : null;
-  if (given && Number.isFinite(given.vx) && Number.isFinite(given.vy)) { vx = given.vx; vy = given.vy; }
+  if (sure && given && Number.isFinite(given.vx) && Number.isFinite(given.vy)) { vx = given.vx; vy = given.vy; }
   const v = hyp(vx, vy);
   const dir = v > 0.3 ? Math.atan2(vy, vx) : aim;
   const rel = wrap(aim - dir);
@@ -138,11 +139,26 @@ export function freeThrowShape(vx, vy, aim, info = null) {
   return { v, vx, vy, dir, rel, k, flow: flow * k, across: across * k, back: back * k, closed: smooth(0.3, 1.2, -rel) * k };
 }
 
+// The pace in throwInfo.run lingers after he lets go of his run, so it is
+// the speed he threw at only while he was still steering.
+export const freeSure = (ti) => !ti || !ti.run || (ti.platform !== "set" && ti.platform !== "resetting");
+
 // The velocity he threw with, guessed on a tape that was not seen live.
 // Before the throw: from where he is to where he threw. After it: what is
 // left of it, with the braking put back.
 export function freeThrowGuess(s, p, at) {
   const ti = s.throwInfo, r = ti.t - s.t, vx = p.vx || 0, vy = p.vy || 0, v = hyp(vx, vy);
+  // Thrown set: he had stopped, however fast he moves now.
+  if (ti.platform === "set" && Math.abs(r) > 0.05) return [0, 0];
+  if (!freeSure(ti) && Math.abs(r) > 0.05) {
+    // He had let go, and was braking for at most a fifth of a second.
+    const dec = freeDecel(s, p), most = hyp(ti.run.vx || 0, ti.run.vy || 0) || 9;
+    const dx = r > 0 ? at.x - p.x : p.x - at.x, dy = r > 0 ? at.y - p.y : p.y - at.y, d = hyp(dx, dy);
+    const [ux, uy] = v > 0.3 ? [vx / v, vy / v] : d > 0.02 ? [dx / d, dy / d] : [0, 0];
+    const was = r > 0 ? Math.max(0, Math.max(v, Math.min(most, d / r)) - dec * Math.min(r, 0.1)) : v > 0.3 ? v - dec * r : Math.sqrt(2 * dec * d);
+    const sp = Math.min(most, was);
+    return [ux * sp, uy * sp];
+  }
   if (r > 0.05) {
     const mx = (at.x - p.x) / r, my = (at.y - p.y) / r, m = hyp(mx, my);
     if (m > 10) return [vx, vy];
@@ -322,7 +338,7 @@ export function steerFree(B, s, p, vx, vy, face, dt, cut, lead = 0) {
   } else {
     const aim = freeAim(s, p);
     if (thrown && aim !== null) {
-      if (B.thrown !== ti) { B.thrown = ti; B.shape = freeThrowShape(...freeThrowGuess(s, p, ti.qb || p), aim, ti.run); }
+      if (B.thrown !== ti) { B.thrown = ti; B.shape = freeThrowShape(...freeThrowGuess(s, p, ti.qb || p), aim, ti.run, freeSure(ti)); }
       B.mode = "throw"; B.aim = aim;
     } else if (aim !== null && s.phase === "live") {
       B.mode = "load"; B.aim = aim; B.thrown = null;
