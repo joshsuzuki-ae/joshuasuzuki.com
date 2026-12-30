@@ -11,6 +11,8 @@
 //   veil(on)      covers the field while a stadium is built
 //   options       passed on to the new renderer's createNext()
 //
+// page.game(), if given, is the game being played: each new one is judged
+// again, also in the same stadium.
 // page.wayOut(offer), if given, shows the player a way out of a long load
 // ({ say, leave, wait, go() }) and takes it away again with null.
 
@@ -31,7 +33,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   let choice = { renderer: "current", look: null, reason: "pending" };
 
   let offerIn = null, offered = false;
-  let theme = null, again = false;
+  let theme = null, again = false, game = null, due = false;
   // The player's choice in the settings applies on the next frame, behind
   // a menu too.
   const detach = gate.attach ? gate.attach({
@@ -108,6 +110,7 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   }
   function decide(t, s) {
     want = keyOf(t);
+    due = false;
     const pick = gate.choose(t);
     if (pick.renderer !== "new") return toCurrent(pick.reason);
     choice = pick;
@@ -126,9 +129,11 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
         const made = mod.createNext({
           ...options, strict: !gate.forced, forced: gate.forced, page, past: gate.past,
           onLost: () => !h.dead && fall("context-lost", "the WebGL context was lost"),
-          onSpent: () => {
+          // `ended`: on a game's last play. The next game gets today's.
+          onSpent: (ended = false) => {
             if (h.dead || down || gone) return;
             gate.tooSlow();
+            if (ended && page.game) { due = true; return; }
             down = true;
             const at = ++turn;
             later(() => { if (!gone && at === turn) toCurrent("too-slow"); });
@@ -152,13 +157,23 @@ export function createGfxSwitch({ gate, current, page, onLost = () => {}, veil =
   function consider(t, s) {
     if (!t || gone || down) return;
     theme = t;
-    if (again) { again = false; return decide(t, s); }
+    const now = page.game ? page.game() : null;
+    if (again) { again = false; game = now; return decide(t, s); }
     // A switch made after an earlier failure (3D turned on again) still
     // decides once, for today's renderer.
     if (gate.failed && want !== null) return;
     // Behind a menu the field is scenery, and browsing Situations asks for
     // other teams on every row: the picture there stays.
-    if (want !== null && (page.covered() || want === keyOf(t))) return;
+    if (want !== null && page.covered()) return;
+    const fresh = !!now && now !== game;
+    if (now) game = now;
+    if (fresh && due) { due = false; want = keyOf(t); return toCurrent("too-slow"); }
+    if (want === keyOf(t)) {
+      // Another game in the same stadium: the window may have changed.
+      if (!fresh) return;
+      const pick = gate.choose(t);
+      if (pick.renderer === choice.renderer) { choice = pick; return; }
+    }
     decide(t, s);
   }
 

@@ -71,7 +71,7 @@ function rig(opts = {}) {
   const sw = M.sw.createGfxSwitch({
     gate,
     current: ({ onLost }) => { if (opts.noToday) throw new Error("none"); const h = host("current"); h.lose = onLost; made.push(h); return h; },
-    page: { covered: () => T.covered, framing: () => ({}), changed() {}, hold: (on) => held.push(on), ...(opts.offer ? { wayOut: (o) => offers.push(o) } : null) },
+    page: { covered: () => T.covered, framing: () => ({}), changed() {}, hold: (on) => held.push(on), ...(opts.offer ? { wayOut: (o) => offers.push(o) } : null), ...(opts.games ? { game: () => T.game || null } : null) },
     ...(opts.offer ? { wayOutMs: opts.offer } : null),
     onLost: () => lost++, veil: (on) => (veil = on), later: (fn) => queue.push(fn),
   });
@@ -193,6 +193,50 @@ test("a renderer too slow at its lowest level gives way to today's", async () =>
   R.frame(lit("next"));
   await settle();
   assert.equal(R.sw.stats().why, "too-slow-before");
+});
+
+test("restarting the same game judges the window again", async () => {
+  let side = 400;
+  const R = rig({ gate: { device: null, probe: () => ({ ...DEVICE, side }), side: () => side }, games: true });
+  R.T.covered = true;
+  R.frame(lit());
+  assert.equal(R.sw.stats().why, "small-screen");
+  R.T.covered = false;
+  R.T.game = {};
+  R.frame(lit());
+  side = 900;
+  R.frame(lit());
+  await settle();
+  assert.equal(R.sw.stats().why, "small-screen", "not in the middle of a game");
+  R.T.game = {};
+  R.frame(lit());
+  await settle();
+  assert.equal(R.sw.stats().renderer, "new");
+  R.T.game = {};
+  R.frame(lit());
+  await settle();
+  assert.deepEqual(R.last().back.built, ["a"], "the same answer rebuilds nothing");
+  side = 400;
+  R.T.game = {};
+  R.frame(lit());
+  assert.equal(R.sw.stats().why, "small-screen");
+  assert.match(src("qb/js/main.js"), /game: \(\) => app\.game,/);
+});
+
+test("a renderer given up on a game's last play makes way at the next game", async () => {
+  const kept = new Map();
+  const R = rig({ games: true, gate: { storage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) } } });
+  R.T.game = {};
+  R.frame(lit());
+  await settle();
+  R.last().o.onSpent(true);
+  R.flush();
+  R.frame(lit());
+  assert.ok(M.gate.gfxFellAt({ getItem: (k) => kept.get(k) ?? null }) > 0, "remembered at once");
+  assert.equal(R.sw.stats().renderer, "new");
+  R.T.game = {};
+  R.frame(lit());
+  assert.deepEqual([R.sw.stats().renderer, R.sw.stats().why], ["current", "too-slow"]);
 });
 
 test("changing games while one loads keeps the latest; disposing leaves nothing", async () => {
@@ -945,6 +989,35 @@ test("players keep their size through a play; quality steps down between snaps",
   assert.deepEqual(await snaps(3, 33.3, { screen: 33.3 }), [[0, 0, 0], 0], "a 30 Hz screen measured at load is no fault");
   assert.deepEqual(await snaps(3, 90, { enabled: false }), [[0, 0, 0], 0]);
   assert.deepEqual(await snaps(7, 16.7, { start: 1 }), [[1, 1, 1, 1, 1, 0, 0], 0]);
+});
+
+test("a game's last play is judged before its summary, and acted on at the next game", async () => {
+  const Q = play("pass"), t = Q.state, told = [];
+  while (t.phase === "presnap") Q.tick();
+  const pace = M.pace.createNextPacer();
+  const opt = { pace, gap: 100, onSpent: (ended) => told.push(!!ended) };
+  const C = await mounted(Q, opt);
+  let game = { over: false };
+  C.page.game = () => game;
+  const draw = (phase) => { t.phase = phase; C.frame(); };
+  const last = (covered) => {
+    for (let k = 0; k < 30; k++) draw("live");
+    game.over = true;
+    C.page.isCovered = covered;
+    draw("dead"); draw("dead");
+  };
+  const again = () => { game = { over: false }; C.page.isCovered = false; draw("presnap"); };
+  last(false);
+  assert.deepEqual([pace.level, C.world.level], [2, 0], "nothing changes under the result card");
+  again();
+  assert.equal(C.world.level, 2);
+  last(true);
+  again();
+  last(true);
+  assert.deepEqual(told, [true]);
+  again();
+  draw("presnap");
+  assert.deepEqual(told, [true, false]);
 });
 
 test("during a replay Space and Enter keep to a top-bar button only after keyboard navigation", () => {
