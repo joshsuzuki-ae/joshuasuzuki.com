@@ -268,7 +268,7 @@ function playbookTile(ctx) {
 
 function inviteTile(ctx, cleared) {
   if (ctx.guide && ctx.state.status === "new") {
-    const replay = /replay/i.test(ctx.guide.label || "");
+    const replay = ctx.guide.status ? ctx.guide.status !== "new" : /replay|restart/i.test(ctx.guide.label || "");
     return press(
       "guide",
       "qm-tile st-card st-invite",
