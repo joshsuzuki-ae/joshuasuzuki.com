@@ -204,6 +204,8 @@ test("holds sit on a real body and keep natural wrists in the picture", () => {
     arms.forEach((a, i) => {
       if (lay.hands[i].on) assert.ok(a.bend < 60, `${name} hand ${i} bends ${a.bend.toFixed(0)} in view`);
       assert.ok(M.vec.len(a.wr) * 0.8 * 0.9144 > 0.15, `${name}: clear of the near plane`);
+      assert.ok(M.vec.dot(a.sh, K.floor) < -0.2 * f.L, `${name}: shoulder ${i} stays under the picture`);
+      if (["load", "cock", "cockLob"].includes(name)) assert.ok(M.vec.dot(a.sh, K.floor) < -0.3 * f.L, `${name}: shoulder ${i} keeps well under it`);
     });
   }
 });
