@@ -6,7 +6,7 @@
 import { THREE } from "../render/shared.js";
 import { readBody, progressed } from "../render/progress.js";
 
-const TYPES = { "<u2": Uint16Array, "<i2": Int16Array, "<i4": Int32Array, "<u4": Uint32Array, u1: Uint8Array, i1: Int8Array, "|u1": Uint8Array, "|i1": Int8Array };
+const TYPES = { "<u2": Uint16Array, "<i2": Int16Array, "<i4": Int32Array, "<f4": Float32Array, "<u4": Uint32Array, u1: Uint8Array, i1: Int8Array, "|u1": Uint8Array, "|i1": Int8Array };
 export const MORPH_W = 1024; // texels across the morph table, two per entry
 
 const gunzip = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
@@ -45,19 +45,27 @@ export function attributesOf({ head, A }) {
   const n = head.verts, P = new Float32Array(n * 3), k = [0, 1, 2].map((c) => (head.hi[c] - head.lo[c]) / 65535);
   for (let i = 0; i < n * 3; i++) P[i] = head.lo[i % 3] + A.pos[i] * k[i % 3];
   const at = (a, size, norm = false) => new THREE.BufferAttribute(a, size, norm);
-  return {
+  const out = {
     position: at(P, 3), normal: at(A.nor, 4, true), uv: at(A.uv, 2, true),
     skinIndex: at(A.joints, 4), skinWeight: at(A.weights, 4, true),
     aInfo: at(A.info, 4), aAux: at(A.aux, 4, true), aMorph: at(Float32Array.from(A.morphAt), 1),
   };
+  // Further attributes pieces of the packer add: { name: [array, size, normalized] }.
+  for (const [k, [arr, size, norm]] of Object.entries(head.attrs || {})) out[k] = at(A[arr], size, !!norm);
+  return out;
 }
 
-// Morph deltas as half floats: (dP, driver), (dN, 0).
+// Morph deltas as half floats: (dP, driver), (dN, 0). From `fingersAt` on,
+// (bone, bone, bone, weight) and (weight, weight, 0, 0) of finger bones.
 export function morphTable({ head, A }) {
-  const M = A.morph, n = M.length / 7, h = Math.max(1, Math.ceil((n * 2) / MORPH_W)), out = new Uint16Array(MORPH_W * h * 4);
+  const M = A.morph, n = M.length / 7, fingers = head.fingersAt ?? n, h = Math.max(1, Math.ceil((n * 2) / MORPH_W)), out = new Uint16Array(MORPH_W * h * 4);
   const half = THREE.DataUtils.toHalfFloat, kp = head.morphScale / 32767, kn = 2 / 32767;
   for (let i = 0; i < n; i++) {
     const s = i * 7, o = i * 8;
+    if (i >= fingers) {
+      for (let k = 0; k < 6; k++) out[o + k] = half(k < 3 ? M[s + k] : M[s + k] / 255);
+      continue;
+    }
     out[o] = half(M[s] * kp); out[o + 1] = half(M[s + 1] * kp); out[o + 2] = half(M[s + 2] * kp); out[o + 3] = half(M[s + 3]);
     out[o + 4] = half(M[s + 4] * kn); out[o + 5] = half(M[s + 5] * kn); out[o + 6] = half(M[s + 6] * kn);
   }
@@ -84,6 +92,18 @@ export async function unpack(buf, { images = true, aniso = 4, step = progressed 
     b.close(); c.close();
     maps.b = mipped(new THREE.DataTexture(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h, THREE.RGBAFormat, THREE.UnsignedByteType), aniso);
     step();
+  }
+  // Further maps pieces of the packer add: { name: { blob, array?, mime?, repeat?, srgb?, aniso? } }.
+  for (const [k, X] of Object.entries(head.maps || {})) {
+    if (X.array) {
+      const [w, h, c] = X.array, fmt = c === 1 ? THREE.RedFormat : c === 2 ? THREE.RGFormat : THREE.RGBAFormat;
+      maps[k] = new THREE.DataTexture(A[X.blob].slice(), w, h, fmt, THREE.UnsignedByteType);
+      maps[k].unpackAlignment = 1;
+    } else if (images) maps[k] = new THREE.Texture(await bitmap(blob(X.blob), X.mime || head.mime));
+    else continue;
+    mipped(maps[k], X.aniso || 4);
+    if (X.repeat) maps[k].wrapS = maps[k].wrapT = THREE.RepeatWrapping;
+    if (X.srgb) maps[k].colorSpace = THREE.SRGBColorSpace;
   }
   return { head, maps, attrs: attributesOf(src), index: A.index.slice(), bytes: buf.byteLength };
 }

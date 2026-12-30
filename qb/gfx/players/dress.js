@@ -4,45 +4,26 @@
 // every renderer.
 import { dressOf, gearOf, buildOf, numberColorsFor, contrastRatio, playerSeed, traitHash, traitUnit } from "../../js/gameday/looks.js";
 
-export const KIND = { gear: 0, jersey: 1, sock: 2, skin: 3, arm: 4, color: 5, hair: 6 };
-export const TEXELS = 4; // per material in the palette
+import { KIND, TEXELS, FINISH, clamp, smooth, linear, lum, graded, partsOf, skinTint } from "./util.js";
+import { call, chain, hooked } from "./hooks.js";
 
-export const FINISH = {
-  white: 0.78, sat: 1.2, // albedo scale of pale kit, saturation
-  skin: 1.3, skinMax: 0.6, eye: 0.7,
-  beard: 0.022, // albedo of dark facial hair
-};
+export { KIND, TEXELS, FINISH, linear, graded, partsOf, skinTint };
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const FIXED = { hardware: "#1e1f22", padding: "#3b3d42", sole: "#26272a", tape: "#e8e6df", metal: "#a3a7ad", laces: "#e8e6df", mouthguard: "#e8e6df", chinstrap: "#e8e6df" };
-
-export function linear(hex) {
-  let s = String(hex || "#808080").replace("#", "");
-  if (s.length === 3) s = [...s].map((c) => c + c).join("");
-  const n = parseInt(s, 16);
-  return [16, 8, 0].map((k) => { const c = ((Number.isFinite(n) ? n >> k : 128) & 255) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-}
-const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-
-// Holds back white and deepens colors, which the strong sun bleaches.
-export function graded(c) {
-  const l = lum(c), o = c.map((v) => Math.max(0, l + (v - l) * FINISH.sat));
-  const k = 1 + (FINISH.white - 1) * smooth(0.35, 0.8, Math.min(...o));
-  return o.map((v) => v * k);
-}
 
 // The colors of one side's uniform by slot.
 export function kitColors(u, team = {}) {
   const near = Math.abs(lum(linear(u.pants)) - lum(linear(u.jersey))) < 0.1;
   let stripe = near ? team.primary || u.trim : u.jersey;
   if (stripe && u.pants && contrastRatio(stripe, u.pants) < 1.6) stripe = [u.number, u.trim, u.outline, team.secondary, u.helmet].find((c) => c && contrastRatio(c, u.pants) >= 1.6) || stripe;
-  return {
+  const out = {
     jersey: u.jersey, trim: u.number || u.trim, trim2: u.outline || u.trim, pants: u.pants, pants_trim: stripe,
     pants_trim2: u.trim, belt: "#1b1c20", socks: u.socks, socks_low: u.socks, sleeves: u.socks, gloves: "#1b1c20", cleats: "#202226",
     helmet: u.helmet, helmet_stripe: u.stripe, helmet_stripe2: u.trim && u.trim !== u.stripe ? u.trim : u.stripe, facemask: u.mask,
     chinstrap: "#e8e6df", towel: "#f3f3ee",
   };
+  call("kit", out, u, team);
+  return out;
 }
 
 // Which of the pack's bodies a position wears.
@@ -53,19 +34,7 @@ export function bodyFor(head, group, build) {
   // A caller that chose another build than the position's keeps its choice.
   const usual = group === "QB" ? "quarterback" : role === "lineman" && group !== "FB_JUMBO" || group === "EDGE" ? "lineman" : "receiver";
   const name = build && build !== usual ? pick[build] || build : pick[role] || role;
-  return head.bodies[name] ? name : head.bodies[pick[build]] ? pick[build] : Object.keys(head.bodies)[0];
-}
-
-// The pieces a body can wear, by part name.
-export function partsOf(head, body) {
-  const out = {};
-  for (const set of head.bodies[body].sets) {
-    for (const key in head.pieces) {
-      const [s, part] = key.split("/");
-      if (s === set) (out[part] ||= []).push(key);
-    }
-  }
-  return out;
+  return chain("body", head.bodies[name] ? name : head.bodies[pick[build]] ? pick[build] : Object.keys(head.bodies)[0], head, group, build);
 }
 
 const SLEEVES = {
@@ -142,13 +111,23 @@ export function lookOf(head, p, uni, { build = null, cold = false, colors = null
 
   const kit = { ...(colors || kitColors(uni)), cleats: d.cleat, sleeves: d.sleeveColor, gloves: arms.r.glove || arms.l.glove || "#1b1c20", towel: g.towel ? g.towel.color : "#f3f3ee", hair: g.hair ? g.hair.color : "#1f1610" };
   const num = numberColorsFor(uni), n = clamp(Math.round(Number(p.num) || 0), 0, 99);
-  return {
+  const L = {
     body, pieces, visor, worn: [...worn], face, shape, arms, own, kit, dress: d, gear: g, beard: beardOf(faces[face], d.skinIdx, g.hair, roll(433)),
     number: { n, fill: num.fill, outline: num.outline, weight: num.outline ? clamp(num.outlineWeight * 0.5, 0.025, 0.045) : 0 },
     sock: d.twoToneSock ? { low: "#ecebe5", split: d.sockSplit } : null,
     phase: roll(431) * 6.283,
   };
+  if (LOOKS.length) {
+    const c = {
+      head, p, uni, build, cold, colors, others, seed, roll, have, B,
+      wear(...names) { const k = names.find((x) => x && have[x]); if (k && !L.worn.includes(k)) { L.worn.push(k); L.pieces.push(...have[k]); } return k || null; },
+      drop(k) { L.worn = L.worn.filter((x) => x !== k); L.pieces = L.pieces.filter((x) => !(have[k] || []).includes(x)); },
+    };
+    for (const h of LOOKS) h.look(L, c);
+  }
+  return L;
 }
+const LOOKS = hooked("look"), PAINTS = hooked("paint");
 
 // Facial hair: near black on deeper tones, with some of the face's own
 // brown or red on fairer ones.
@@ -164,11 +143,6 @@ function beardOf(F, tone, hair, u) {
   return hue.map((v) => v * k);
 }
 
-export function skinTint(head, hex) {
-  const t = linear(hex), k = Math.min(FINISH.skin, FINISH.skinMax / Math.max(t[0], 0.01));
-  return t.map((v, i) => clamp((v * k) / head.skinMean[i], 0.08, 2.4));
-}
-
 // Writes his palette for the materials `used` into `out` at `at`.
 export function paint(head, L, used, out, at = 0) {
   const tint = skinTint(head, L.dress.skin);
@@ -178,6 +152,7 @@ export function paint(head, L, used, out, at = 0) {
     const hex = L.kit[slot] || FIXED[slot];
     return hex ? graded(linear(hex)) : fallback || [0.3, 0.3, 0.3];
   };
+  const c = { head, tint, colorOf };
   for (const i of used) {
     const m = head.mats[i], o = at + i * TEXELS * 4;
     let row;
@@ -193,6 +168,7 @@ export function paint(head, L, used, out, at = 0) {
       const t = [0, 1].map((j) => (m.trims && m.trims[j] ? colorOf(m.trims[j], m, c) : c));
       row = [...c, m.kind, ...t[0], m.cloth || 0, ...t[1], m.metal || 0, m.rough ?? -1, m.bump ?? 1, 0, 0];
     }
+    for (const h of PAINTS) row = h.paint(row, m, L, c) || row;
     out.set(row, o);
   }
 }
