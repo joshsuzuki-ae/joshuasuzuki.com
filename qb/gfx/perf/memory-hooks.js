@@ -21,12 +21,9 @@ export function hooks(world, make = createPacker) {
       b.textures = packer.report;
       await packer.pack(STORED.flatMap((k) => [...held(job.data[k])]));
     },
-    // What one build makes or picks for itself.
+    // What one build paints for itself.
     async part(name, b, job) {
-      if (name === "turf") {
-        await Promise.resolve(b.turf.ready).catch(() => {});
-        await packer.pack(markedIn(b.turf.mesh, b.turf.uniforms));
-      } else if (name === "stadium") await packer.pack(markedIn(b.stadium.group), job.alive);
+      if (name === "stadium") await packer.pack(markedIn(b.stadium.group), job.alive);
     },
     ready() { packer.rest(); },
     failed() { packer.rest(); },

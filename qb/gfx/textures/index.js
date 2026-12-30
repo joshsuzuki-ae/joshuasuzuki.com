@@ -10,7 +10,7 @@
 // it on in any world, the last two trying that family first.
 import { THREE } from "../render/shared.js";
 import { progressed } from "../render/progress.js";
-import { freeTexture, isFreed, marked, materialTextures, uniformTextures } from "../perf/memory.js";
+import { freeTexture, isFreed, marked, materialTextures } from "../perf/memory.js";
 import { KINDS, markOf } from "./marks.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
 import { createEncoder } from "./gpu.js";
@@ -167,13 +167,14 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
   const report = { formats: [], packed: [], kept: [], savedMB: 0, ms: 0, error: "" };
   const plan = choose((e) => !!renderer.extensions.get(e), { gpu, first });
   const checked = new Map();
-  let enc = null, chain = Promise.resolve(), off = !(plan[2].length || plan[3].length), spent = 0, saved = 0, giveUp;
+  let enc = null, chain = Promise.resolve(), off = !(plan[2].length || plan[3].length), spent = 0, saved = 0, late = 0, giveUp;
   const over = new Promise((r) => (giveUp = r));
 
   const release = () => { if (enc) { enc.dispose(); enc = null; } };
   const stop = (e) => {
     if (!off && e && !gl.isContextLost()) { report.error = String(e.message || e); console.warn("[gfx] textures stay uncompressed:", report.error); }
     off = true;
+    clearTimeout(late);
     release();
     giveUp();
   };
@@ -216,7 +217,8 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
     if (off || !alive() || !open(t)) return;
     const name = markOf(t), K = KINDS[name], src = sourceOf(t);
     if (!src || (src.data && src.channels < K.ch) || Math.max(src.width, src.height) > renderer.capabilities.maxTextureSize) return;
-    const t0 = clock(), late = setTimeout(() => stop(new Error("textures: took too long")), Math.max(0, most - spent));
+    const t0 = clock();
+    late = setTimeout(() => stop(new Error("textures: took too long")), Math.max(0, most - spent));
     try {
       const kind = await pick(K.ch);
       if (!kind || (K.kinds && !K.kinds.includes(kind))) { report.kept.push(name); return; }
@@ -265,9 +267,9 @@ export function createPacker(renderer, { gpu = "", first = "", make = createEnco
   };
 }
 
-// The marked textures drawn with under `root` or held in `uniforms`.
-export function markedIn(root, uniforms) {
-  const out = uniformTextures(uniforms);
+// The marked textures drawn with under `root`.
+export function markedIn(root) {
+  const out = new Set();
   if (root) root.traverse((o) => { for (const m of [].concat(o.material || [])) materialTextures(m, null, out); });
   return [...out].filter(markOf);
 }

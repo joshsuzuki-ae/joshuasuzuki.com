@@ -18,10 +18,9 @@ export const KINDS = {
   decals: { ch: 3 },
   props: { ch: 3 },
   cloth: { ch: 2 },
-  canopy: { ch: 3 },
-  tuft: { ch: 3 },
-  scars: { ch: 3 },
-  drift: { ch: 3 },
+  // Left out: the turf's maps, whose contrast its shaders raise sixfold
+  // and from which each blade takes its place; skies, which band; and
+  // distance fields.
 };
 
 const marks = new WeakMap();

@@ -259,24 +259,23 @@ test("First Person's worlds compress and QB1's do not", async () => {
   const r = fakeRenderer(), make = () => createPacker(r, fakeEncoder());
   assert.deepEqual(hooks(fakeWorld(FULL, {}), make), {});
   assert.deepEqual(hooks(fakeWorld(undefined, {}), make), {});
-  const a = image(), turf = image("canopy"), unused = image("drift"), signs = image("signs");
+  const a = image(), signs = image("signs");
   const w = fakeWorld(createWeight(false), { players: [a] }), H = hooks(w, make);
   const group = new THREE.Group();
   group.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ map: signs })));
-  const b = { turf: { ready: Promise.resolve(), mesh: new THREE.Group(), uniforms: { tCan: { value: turf } } }, stadium: { group } };
-  const job = { data: { ...w.data, turf: { canopy: turf, drift: unused } }, alive: () => true };
+  const b = { stadium: { group } };
+  const job = { data: w.data, alive: () => true };
   await H.loaded(b, job);
   await H.part("turf", b, job);
   await H.part("stadium", b, job);
   H.ready();
-  assert.ok(a.isCompressedTexture && turf.isCompressedTexture && signs.isCompressedTexture);
-  assert.ok(!unused.isCompressedTexture, "a map the field does not draw stays off the GPU");
-  assert.equal(b.textures.packed.length, 3);
+  assert.ok(a.isCompressedTexture && signs.isCompressedTexture);
+  assert.equal(b.textures.packed.length, 2);
   H.dispose();
 });
 
 test("every kind has a loader that marks it", () => {
-  const all = ["players/pack.js", "render/assets.js", "render/crowd.js", "sideline/load.js", "turf/turf.js", "stadium/signs.js"].map((f) => src(`gfx/${f}`)).join("\n");
-  for (const k of Object.keys(KINDS)) assert.match(all, new RegExp(`"${k}"|\\b${k}: \\[new URL`), k);
-  assert.equal(markOf(packable({}, "macro")), null);
+  const all = ["players/pack.js", "render/assets.js", "render/crowd.js", "sideline/load.js", "stadium/signs.js"].map((f) => src(`gfx/${f}`)).join("\n");
+  for (const k of Object.keys(KINDS)) assert.match(all, new RegExp(`"${k}"`), k);
+  assert.equal(markOf(packable({}, "tuft")), null);
 });
