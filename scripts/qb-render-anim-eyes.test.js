@@ -18,7 +18,7 @@ const DT = 1 / 60, PITCH = -0.07, FOV = 66;
 
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
-    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js", sk: "gfx/anim/skeleton.js" };
+    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js", sk: "gfx/anim/skeleton.js", film: "js/sim/run-film.js", knobs: "js/sim/knobs.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "eyes", kickoff: "day", weather: { kind: "clear" } });
@@ -112,7 +112,7 @@ function throwOf(type, o) {
   assert.ok(M.engine.command(s, { type: "throw", id: play.plan.id, throwType: type }));
   c.run((q) => q.phase === "air");
   const lag = M.motion.releaseLag(s.ball);
-  let rel = null, shown = 0, high = -9, inner = 9, flare = 9;
+  let rel = null, shown = 0, high = -9, inner = 9, flare = 9, reach = 0;
   c.run((q) => q.t > q.throwInfo.t + 1.2 || q.phase !== "air", undefined, () => {
     const since = s.t - s.ball.releaseT;
     if (since < lag) assert.ok(c.man.grip.on > 0 && c.info.ballPose, "held until the release");
@@ -122,9 +122,10 @@ function throwOf(type, o) {
     if (since > lag + 0.05 && inView(h)) {
       const A = c.man.sk.sides[1].arm, far = (b) => dist(M.sk.toWorld(c.man.frame, M.sk.P(c.man.fk, b)), [c.eye[0], c.eye[1], c.lens.z]);
       flare = Math.min(flare, far(A.b) / far(A.c));
+      reach = Math.max(reach, h[2]);
     }
   });
-  return { rel, shown, high, inner, flare, c };
+  return { rel, shown, high, inner, flare, reach, c };
 }
 
 test("the ball leaves the hand inside the picture, a lob higher and longer than a bullet", () => {
@@ -199,23 +200,124 @@ test("hands come up from below when the body returns to view", () => {
   assert.ok(c.see(c.info.ball)[1] > -1.15);
 });
 
-test("falls, shovels and handoffs keep the motion underneath", () => {
+test("falls keep the motion underneath, and handing over either way blends", () => {
   const play = newPlay(), c = camera(play), s = play.state;
   c.run(live(1));
   const F = { play: s, ctx: c.d.ctx, eye: c.info.eye, frame: {}, holder: s.qb };
   assert.equal(M.eyes.modeOf(c.man, F), "hold");
-  assert.equal(M.eyes.modeOf(c.man, { ...F, play: { ...s, drop: { ...s.drop, run: true } } }), "");
-  assert.equal(M.eyes.modeOf(c.man, { ...F, play: { ...s, throwQueue: { id: "x" }, byId: { ...s.byId, x: { routeKey: "shovel" } } } }), "");
   assert.equal(M.eyes.modeOf({ ...c.man, intent: { ...c.man.intent, down: true } }, F), "");
   assert.equal(M.eyes.modeOf({ ...c.man, intent: { ...c.man.intent, eyes: false } }, F), "");
-  // Handing over fades out, and taking back comes up from below.
-  c.run(live(1.1), () => ({ coach: true }));
+  const watch = stepper(c);
+  c.run(live(1.1), () => ({ coach: true }), watch.each);
   assert.equal(c.man.layer, "eyes");
-  c.run(live(1.3), () => ({ coach: true }));
+  c.run(live(1.45), () => ({ coach: true }), watch.each);
   assert.equal(c.man.layer, "");
-  play.tick(); c.draw();
+  play.tick(); c.draw(); watch.each();
   assert.equal(c.man.layer, "eyes");
-  assert.ok(c.see(c.info.ball)[1] < -1.4);
+  assert.ok(c.man.grip.on > 0);
+  c.run(live(1.9), undefined, watch.each);
+  assert.ok(watch.most < 0.15, `a hand jumped ${watch.most}`);
+  assert.ok(c.see(c.info.ball)[1] > -1.15, `back at ${c.see(c.info.ball)}`);
+});
+
+// The furthest either hand moves against the eye in one frame.
+function stepper(c) {
+  let was = null;
+  const w = { most: 0, each() {
+    const now = c.info.hands.map((h) => [h[0] - c.info.eye[0], h[1] - c.info.eye[1], h[2] - c.info.eye[2]]);
+    if (was) for (let i = 0; i < 2; i++) w.most = Math.max(w.most, dist(now[i], was[i]));
+    was = now;
+  } };
+  return w;
+}
+
+// A snap built for the mesh, its handoff played out as the game does.
+function meshPlay(concept, formation, act = () => {}) {
+  const E = M.engine;
+  const s = E.createSnap({ knobs: M.knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "verts", coverage: "cover3", seed: 3302, auto: true, playClock: 20 });
+  E.command(s, { type: "set" });
+  const all = [...s.offense, ...s.defense], o = all.length * 7, frames = [];
+  let film = null, n = 0;
+  return { state: s, frames,
+    tick() {
+      if (film) { if (film.step(E.DT)) film = null; }
+      else {
+        if (s.phase === "presnap" && n++ % 27 === 3) E.command(s, { type: "hut" });
+        if (s.phase === "live") act(s);
+        E.step(s, E.DT);
+        if (s.phase === "dead" && s.run) { s.runAwaitingFilm = false; film = M.film.createRunFilm(s); }
+      }
+      if (s.phase === "presnap") return;
+      const f = new Float32Array(o + 5), b = s.ball;
+      all.forEach((p, i) => f.set([p.x, p.y, p.facing, p.vx, p.vy, p.down > 0 ? p.down : 0, -1], i * 7));
+      f.set([b.x ?? 0, b.y ?? 0, b.z ?? 0, b.state === "air" ? 1 : 0, ["live", "air", "yac", "dead"].indexOf(s.phase)], o);
+      frames.push(f);
+    },
+    show(i) {
+      const f = frames[i];
+      all.forEach((p, j) => { const k = j * 7; p.x = f[k]; p.y = f[k + 1]; p.facing = f[k + 2]; p.vx = f[k + 3]; p.vy = f[k + 4]; p.down = f[k + 5]; });
+      s.ball.x = f[o]; s.ball.y = f[o + 1]; s.ball.z = f[o + 2]; s._replayBallAir = f[o + 3] === 1;
+    },
+  };
+}
+const once = (t, cmd) => { let did = false; return (s) => { if (!did && s.t >= t) { did = true; assert.ok(M.engine.command(s, cmd(s)), cmd(s).type); } }; };
+const shovelDay = () => JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-01-07.json"), "utf8"));
+
+// Plays a mesh snap through and a while past the moment the ball leaves.
+function through(play, o) {
+  const c = camera(play, o), s = play.state, w = stepper(c);
+  c.hide.delete(s.offense.find((p) => p.routeKey === "mesh").id);
+  let last = null, shown = 0;
+  c.run((q) => q.phase !== "presnap" && q.phase !== "live", undefined, () => {
+    if (s.phase === "live") {
+      assert.equal(c.man.layer, "eyes"); assert.ok(c.man.grip.on > 0);
+      last = c.see(c.info.ball); w.each();
+    } else if (s.phase === "presnap") assert.equal(c.man.layer, "eyes");
+  });
+  const t0 = s.t;
+  c.run((q) => q.t > t0 + 0.8 || q.phase === "dead", undefined, () => {
+    if (s.phase === "dead") return;
+    assert.equal(c.man.layer, "eyes"); assert.equal(c.man.grip.on, 0); w.each();
+    if (c.info.hands.some((h) => inView(c.see(h)))) shown += DT;
+  });
+  return { c, last, shown, most: w.most, t0 };
+}
+
+test("a shovel is gathered in view and both hands follow it out", () => {
+  for (const aspect of [16 / 9, 0.46]) {
+    const play = M.plays.createPlay(shovelDay(), { book: "reid", pick: "best", pre: 0.05 }), r = through(play, { aspect });
+    assert.ok(M.motion.isFlip(play.state));
+    assert.ok(inView(r.last, 0.95), `flipped from ${r.last}`);
+    assert.ok(r.shown > 0.1, `hands after ${r.shown}`);
+    assert.ok(r.most < 0.15, `a hand jumped ${r.most}`);
+    if (r.c.man) for (const h of r.c.info.hands) assert.ok(!inView(r.c.see(h)), "the hands have dropped");
+    // A cut into the tape lands where playing up to it does.
+    const c = camera(play, { aspect }), at = (t, extra = {}, dt = DT) => c.draw({ replay: true, tape: tapeAt(play, t, dt === 0), ...extra }, dt);
+    const t1 = r.t0 + 0.1;
+    at(0.5, { cut: true });
+    for (let t = 0.5; t < t1; t += DT) { at(t); assert.equal(c.man.layer, "eyes"); }
+    at(t1);
+    const played = c.see(c.info.hands[1]), held = c.info.hands[1].slice();
+    at(t1, {}, 0);
+    assert.deepEqual(c.info.hands[1], held);
+    at(0.4, { cut: true }); at(t1, { cut: true });
+    const cut = c.see(c.info.hands[1]);
+    assert.ok(Math.hypot(cut[0] - played[0], cut[1] - played[1]) < 0.15, `${cut} against ${played}`);
+  }
+});
+
+test("handoffs and the zone read stay in view, given or kept", () => {
+  for (const [concept, form] of [["zoneRun", "gunTrips"], ["zoneRead", "gunDoubles"], ["rpoStick", "gunTrips"]]) {
+    const play = meshPlay(concept, form), r = through(play);
+    assert.ok(play.state.run, `${concept} was handed off`);
+    assert.ok(inView(r.last), `${concept} given at ${r.last}`);
+    assert.ok(r.most < 0.15, `${concept}: a hand jumped ${r.most}`);
+  }
+  const play = meshPlay("zoneRead", "gunTrips", once(0.55, () => ({ type: "keep" }))), c = camera(play), w = stepper(c);
+  c.run(live(0.3));
+  c.run(live(1.1), undefined, () => { assert.equal(c.man.layer, "eyes"); w.each(); });
+  assert.ok(play.state.optionKeep);
+  assert.ok(w.most < 0.15, `a hand jumped ${w.most}`);
 });
 
 test("the hands hang from the camera they are given", () => {
@@ -268,5 +370,7 @@ test("on an upright screen the follow-through keeps off the middle", () => {
     const r = throwOf(type, { aspect: 0.46 });
     assert.ok(inView(r.rel, 0.95), `${type} released at ${r.rel}`);
     assert.ok(r.inner > 0.2, `${type} hand came in to ${r.inner}`);
+    // Reaching on after the ball keeps the forearm slim in the picture.
+    assert.ok(r.reach > r.rel[2] * 1.2, `${type} hand reached ${r.reach} from ${r.rel[2]}`);
   }
 });

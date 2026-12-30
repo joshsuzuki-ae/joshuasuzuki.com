@@ -112,3 +112,35 @@ export const THROWS = {
     off: tuckIn,
   },
 };
+
+// The shovel: the ball gathered low in both hands, palms under it, then
+// pushed out underhand. `push` is where it leaves them.
+export const SHOVEL = {
+  at: [0, -0.88, 0.92], push: [0, -0.72, 1.12],
+  nose: n([0, 0.3, 1]), lace: n([0, 1, -0.3]),
+  r: grip([-0.7, -0.7, -0.05], [0.1, 0.3, 0.95], -0.05, 1.35),
+  l: grip([0.7, -0.7, -0.05], [-0.1, 0.3, 0.95], -0.05, 1.35),
+  pole: [n([0.55, -0.85, -0.1]), n([-0.55, -0.85, -0.1])], curl: [0.1, 0.1],
+  body: [0, -0.03, 0], twist: 0, lean: 0.22, roll: 0,
+};
+
+// Both hands going on after a ball let go underhand or handed off.
+// [seconds after, wrist of the right hand, fingers, palm]; the left mirrors it.
+export const PUSHES = {
+  flip: {
+    after: [
+      [0.1, [0.42, -0.86, 1.28], n([-0.15, 0.2, 0.95]), n([0.3, 0.85, 0.4])],
+      [0.2, [0.5, -0.9, 1.26], n([-0.25, 0.25, 0.95]), n([0.4, 0.8, 0.4])],
+      [0.4, [0.7, -1.7, 0.9], n([-0.2, -0.3, 0.95]), n([0.8, 0.3, 0.2])],
+    ],
+    curl: -0.3, lean: 0.22,
+  },
+  give: {
+    after: [
+      [0.1, [0.36, -0.92, 1.12], n([0.1, 0.05, 1]), n([0.7, -0.3, 0.6])],
+      [0.18, [0.42, -1.0, 1.1], n([0, -0.05, 1]), n([0.75, -0.4, 0.5])],
+      [0.36, [0.6, -1.7, 0.85], n([0.1, -0.4, 0.9]), n([0.9, -0.3, 0])],
+    ],
+    curl: -0.15, lean: 0.2,
+  },
+};
