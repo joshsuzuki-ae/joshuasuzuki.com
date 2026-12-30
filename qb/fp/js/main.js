@@ -333,6 +333,7 @@ function createGfxPicture(c, opts) {
     quality,
     swap: swapCanvasFor,
     onReady() { previewDirty = true; },
+    live: () => app.state,
     onBroken() { pictureLost(); },
     onSwap(which, choice) {
       governor.next.clear();

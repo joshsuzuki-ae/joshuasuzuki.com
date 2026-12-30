@@ -26,8 +26,11 @@ export function nextGate(search, opts = {}) {
   const page = opts.page || globalThis.window;
   offerChoice(gate, page);
   // The picture is made a few frames from now; fetch its code meanwhile.
+  // Probing the GPU takes a while, so the page paints first.
   if (opts.early ?? (!!page && typeof page.requestAnimationFrame === "function" && !opts.load && !opts.probe && !opts.device)) {
-    gate.early({ quality: savedQuality(search, page) });
+    const go = () => gate.early({ quality: savedQuality(search, page) });
+    if (opts.early) go();
+    else page.requestAnimationFrame(() => setTimeout(go, 0));
   }
   return gate;
 }
@@ -161,7 +164,7 @@ export const WAY_OUT = Object.freeze({
 
 const STEADY_MS = 900; // how long a choice in a list rests before its stadium is built
 
-// `host`: { gate, quality(), swap(canvas), onSwap(which, choice), onReady(), onBroken(error), mount? }
+// `host`: { gate, quality(), live?(), swap(canvas), onSwap(which, choice), onReady(), onBroken(error), mount? }
 // Null when the browser has no WebGL 2, as createPicture().
 export function createNextPicture(canvas, opts, host) {
   if (host.gate.hasWebgl && !host.gate.hasWebgl()) return null;
@@ -181,7 +184,8 @@ export function createNextPicture(canvas, opts, host) {
         return idleWorld();
       }
     },
-    options: () => ({ cheerCrowd: opts.cheerCrowd }),
+    // `live` gives the snap about to be drawn, which a build dresses ahead.
+    options: () => ({ cheerCrowd: opts.cheerCrowd, live: host.live || null }),
     camera: ({ fov, near }) => { const c = new THREE.PerspectiveCamera(fov, 1, near, 1700); c.up.set(0, 0, 1); return c; },
     onSwap: (which, choice) => {
       side = null;
