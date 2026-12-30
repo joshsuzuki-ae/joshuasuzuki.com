@@ -27,10 +27,10 @@ export default {
   // `finish` shapes bodies lit from behind the camera (../lighting-finish.js).
   tune: { bowl: 0.55, rim: 1.4, stands: 2.2, standsSun: 0.95, form: 1.6, standsWarm: 0.4, feet: 1.3, wrap: 0.8, bodySun: 1.2, bodyAmb: 1.05, crowd: 1.1, ends: 0.8, lean: 0.5, model: 0.9, bodyWarm: 0.12, fieldSun: 1.03, fieldAmb: 0.82, finish: 1 },
   extend: finishExt,
-  pipe: { bloom: 0.075, ao: 1.25, vignette: 0.3, clarity: 0.45, sharp: 0.5, local: 0.12, adapt: 0.3 },
+  pipe: { bloom: 0.08, ao: 1.25, vignette: 0.3, clarity: 0.45, sharp: 0.5, local: 0.12, adapt: 0.3 },
   grade: {
     contrast: 0.54, vib: 0.13, sat: 0.99, green: 0.55, olive: 0.07, teal: 0.04,
-    shadow: [-0.012, 0.0, 0.02], high: [0.046, 0.018, -0.038], mid: [0.011, 0.003, -0.011], reach: 0.55, spare: 0.8, clean: 0.6,
+    shadow: [-0.012, 0.0, 0.02], high: [0.046, 0.018, -0.038], mid: [0.011, 0.003, -0.011], reach: 0.55, spare: 0.8, clean: 0.55,
     lift: 0.004, toe: 0.05, red: 0.45, blue: 0,
   },
 };

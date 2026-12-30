@@ -10,7 +10,7 @@ export const LENS_LIMITS = { long: 16, wide: 36, steep: 0.5, steeper: 0.7 };
 // How strongly an automatic replay lens blurs at full strength, and how
 // deep a band around the subject stays sharp: at least `near` yards, or
 // `band` times half the height of the frame at the subject.
-export const LENS_LOOK = { dof: 0.55, near: 4.5, band: 1.6 };
+export const LENS_LOOK = { dof: 0.6, near: 4, band: 1.5 };
 
 // Fills `out` ({ dof, motion, focus, keep }) for this frame and returns
 // it. `dof` and `motion` are 0 when the frame stays sharp.

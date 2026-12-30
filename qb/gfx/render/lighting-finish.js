@@ -19,17 +19,17 @@ import { THREE } from "./shared.js";
 import { baseTag } from "./lighting-rig.js";
 
 export const FINISH = {
-  front: 0.1,    // sunlight given up by bodies lit from behind the camera
-  round: 0.6,    // depth of the falloff across such bodies
-  amb: 0.2,      // ambient given up by them
-  hold: 0.08,    // sunlight the palest kit gives up from any side
-  knee: 0.6,     // where light on bodies starts to roll off, in shares of full sun at exposure 0.73
+  front: 0.08,   // sunlight given up by bodies lit from behind the camera
+  round: 0.68,   // depth of the falloff across such bodies
+  amb: 0.24,     // ambient given up by them
+  hold: 0.06,    // sunlight the palest kit gives up from any side
+  knee: 0.58,    // where light on bodies starts to roll off, in shares of full sun at exposure 0.73
   room: 0.5,     // how far above the knee it may climb
-  clean: 0.6,    // how much of the sun's gold white kit is spared
-  surge: 0.07,   // sunlight grass gives up when seen with the sun behind the eye
+  clean: 0.7,    // how much of the sun's gold white kit is spared
+  surge: 0.04,   // sunlight grass gives up when seen with the sun behind the eye
   shade: 0.1,    // share of sunlight, as sky, left inside shadows on the turf
   touch: 0.62,   // strength of the broad shade where bodies crowd together
-  rich: 0.1,     // how much deeper the grass's green, seen with the sun behind the eye
+  rich: 0.12,    // how much deeper the grass's green, seen with the sun behind the eye
 };
 
 const PARS = /* glsl */ `
@@ -113,7 +113,7 @@ const CON = /float con = saturate\(1\.0 - \(1\.0 - op\.x\) \* ([\d.]+)\)/;
 function turfPars(src) {
   return swap(src, END, `{ float fT = leafy * gxFinFront(V.xy, L.xy);
     // Less of the sun's gold, so the green holds.
-    vec3 fG = max(vec3(1.0) + vec3(-0.9, 0.3, 1.6) * (uGxFinC.w * fT), 0.0);
+    vec3 fG = max(vec3(1.0) + vec3(-0.8, 0.45, 1.6) * (uGxFinC.w * fT), 0.0);
     dir *= fG * (1.0 - uGxFinC.x * fT); }
   ${END}`);
 }
