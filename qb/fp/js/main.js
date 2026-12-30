@@ -75,6 +75,7 @@ import * as hudTags from "./hud/tags.js";
 import * as hudResult from "./hud/result.js";
 import { createStillLoops } from "./hud/still-loops.js";
 import { putText } from "./hud/text.js";
+import { markLean } from "./hud/lean-mark.js";
 
 import * as hudLive from "./hud/live.js";
 
@@ -2237,6 +2238,7 @@ const resultHud = hudResult.createResultHud({
   dt: DT,
   now: () => clock.now(),
   realtime: () => !clock.manual && !app.paused && !pendingCloseOverlay && !lostLayer && !app.sitSnap,
+  weight,
   keysFree: () => !!app.state && !app.paused && overlay.hidden && !lostLayer && !closeSheet,
   active: () => postPlayAll22Active(),
   speed: () => replaySpeed,
@@ -2269,6 +2271,7 @@ const resultHud = hudResult.createResultHud({
     }
   },
 });
+markLean(stage, weight);
 createStillLoops({ stage, overlay, covered: () => !overlay.hidden || !!lostLayer, changed: () => syncAll22Scrubber() });
 function syncPanelScroll() {
   panelFoot.hidden = panelTapeBtn.hidden;

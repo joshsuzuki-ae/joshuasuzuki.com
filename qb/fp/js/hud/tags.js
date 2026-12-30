@@ -3,6 +3,7 @@
 // touching the page only where something changed.
 import { icon } from "./kit.js";
 import { setText as text } from "./text.js";
+import { carry, liftOf } from "./tags-carrier.js";
 import { addChip, addLineMarks, addTele, addThrown, beginFrame, chipName, chipsUp, createBoard, crownOf, darkInk, endFrame, leaderOf, roster, sizeName } from "./tags-model.js";
 
 export const part = "tags";
@@ -104,8 +105,8 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     const face = el("span", "fp-tag-face");
     const tip = el("i", "fp-tag-tip");
     const e = el("span", "fp-mark fp-tag", face, tip);
-    root.append(e);
-    return { e, face, tip, up: true, tipUp: true, lineUp: true, key: "", color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
+    const box = carry(root, e);
+    return { e, box, face, tip, up: true, tipUp: true, lineUp: true, key: "", color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
   }
 
   function setWord(d, kind, cls, all, label, word) {
@@ -128,6 +129,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     if (!prompt) {
       prompt = wordTag();
       prompt.tip.remove();
+      prompt.box.style.zIndex = liftOf("fp-pill hold");
     }
     return prompt;
   }
@@ -140,7 +142,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     const d = kind === "hold" ? promptTag() : wordFor(m.id);
     setWord(d, kind, cls, all, label, word);
     show(d, true);
-    d.e.style.width = "";
+    d.e.style.width = "max-content";
     d.w = 0;
     w = Math.ceil(d.face.offsetWidth);
     if (widths.size > 400) widths.clear();
@@ -160,8 +162,8 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       e.dataset.targetId = id;
       els.set(id, e);
     }
-    root.append(e);
-    return { e, face, tip, up: true, tipUp: true, lineUp: true, num, lbl, label: null, readTag: null, color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
+    const box = carry(root, e, !cue);
+    return { e, box, face, tip, up: true, tipUp: true, lineUp: true, num, lbl, label: null, readTag: null, color: null, w: 0, h: 0, x: NaN, y: NaN, t: NaN, line: null, seen: 0 };
   }
 
   function setColor(d, c) {
@@ -185,6 +187,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     if (d.ghost) d.ghost.remove();
     const g = (d.ghost = el("span", `${cls} fp-tag-ghost`, d.face.cloneNode(true)));
     g.style.cssText = d.e.style.cssText;
+    g.style.transform = d.box.style.transform;
     g.toggleAttribute("data-dark", d.e.hasAttribute("data-dark"));
     lines.append(g);
     const a = g.animate(GHOST_OUT, { duration: GHOST_MS, easing: "ease-in", fill: "forwards" });
@@ -216,7 +219,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
       d.x = x;
       d.y = y;
       d.k = k;
-      d.e.style.transform = `translate(${x}px, ${y}px)${scaled}`;
+      d.box.style.transform = `translate(${x}px, ${y}px)${scaled}`;
     }
     show(d, true);
     d.seen = B.frame;

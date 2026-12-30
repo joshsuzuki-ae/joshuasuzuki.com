@@ -12,6 +12,11 @@ import { setText as resultText } from "../qb/fp/js/hud/result-kit.js";
 import { setText as presnapText } from "../qb/fp/js/hud/presnap-kit.js";
 import { createGlide, GLIDE } from "../qb/fp/js/hud/transport-glide.js";
 import { transport, createDeck } from "../qb/fp/js/hud/result-transport.js";
+import { LEAN, leanTenth, thins } from "../qb/fp/js/hud/transport-lean.js";
+import { markLean } from "../qb/fp/js/hud/lean-mark.js";
+import { createWeight } from "../qb/js/gameday/weight.js";
+import { carry, liftOf } from "../qb/fp/js/hud/tags-carrier.js";
+import { chipClass } from "../qb/fp/js/hud/tags-model.js";
 import { createStillLoops } from "../qb/fp/js/hud/still-loops.js";
 import { showPlayClock, splitClock } from "../qb/fp/js/scoreboard/hud.js";
 import { clockCell } from "../qb/fp/js/scoreboard/clock-cell.js";
@@ -27,6 +32,7 @@ const count = { replaced: 0, writes: 0, range: 0 };
 
 class Node {
   constructor() { this.kids = []; this.parentNode = null; }
+  get children() { return this.kids; }
   get firstChild() { return this.kids[0] || null; }
   get nextSibling() { const k = this.parentNode ? this.parentNode.kids : []; return k[k.indexOf(this) + 1] || null; }
   append(...ns) { for (const n of ns) { n.parentNode = this; this.kids.push(n); } }
@@ -285,6 +291,100 @@ test("the replay's bar glides only while the game runs in real time", () => {
   plain.sync();
   assert.equal(plain.deck.find("rs-fill").anims.length, 0);
   assert.match(read("qb/fp/js/main.js"), /realtime: \(\) => !clock\.manual && !app\.paused/, "captures stepped by hand draw the bar in place");
+});
+
+// ------------------------------------------------------------ the lighter weight
+test("under the lighter weight a running bar and clock move in coarser steps and are exact when stopped", () => {
+  assert.equal(leanTenth(1.37, 10, 1), 10);
+  assert.equal(leanTenth(1.62, 10, 1), 15);
+  assert.equal(leanTenth(1.3, 10, 0.5), 12);
+  assert.equal(leanTenth(1.37, 10, 0.25), 14);
+  const weight = createWeight(true);
+  const lean = thins({ weight });
+  assert.equal(thins({})(), false);
+  const tr = transport({ what: "replay", onToggle() {}, onRestart() {}, onSpeed() {}, onSeek() {}, onGrab() {}, onDrop() {}, lean });
+  tr.track.setup(10, []);
+  const { time } = tr, range = tr.track.range;
+  let t = 1;
+  const run = () => tr.draw(t, 10, "pause", false, 1);
+  run();
+  const seen = new Set();
+  zero();
+  for (let i = 0; i < 120; i++) { pass(1000 / 60); t += 1 / 60; run(); seen.add(time.textContent); }
+  assert.ok(seen.size >= 2 && seen.size <= 2 / LEAN.clock + 1, [...seen].join());
+  assert.ok(count.range <= 2000 / LEAN.range + 1);
+  const fill = tr.track.el.find("rs-fill"), slide = tr.track.el.find("rs-slide");
+  assert.equal(fill.anims.length, 0, "the bar moves on drawn frames");
+  assert.ok(count.writes >= 2 * LEAN.bar * 1.8 && count.writes <= 2 * (2 * LEAN.bar + 1), String(count.writes));
+  pass(1000 / 60); t += 1 / 60; run();
+  range.fire("focus");
+  assert.equal(range.value, t.toFixed(3));
+  pass(1000 / 60); t += 1 / 60; run();
+
+  tr.draw(t, 10, "play", false, 0);
+  assert.equal(slide.style.transform, `translateX(${Math.round(t * 100) / 10}%)`, "stopped, the bar is exact");
+  assert.equal(range.value, t.toFixed(3));
+  tr.draw(3.3, 10, "play", false, 0);
+  assert.equal(time.textContent, "3.3 / 10.0 s");
+  assert.equal(range.value, "3.300");
+  t = 3.3; run();
+  weight.set(false);
+  run();
+  assert.equal(time.textContent, "3.3 / 10.0 s", "High counts every tenth");
+  assert.equal(fill.anims[0].playState, "running", "and glides");
+  weight.set(true);
+  pass(1000 / 60); t += 1 / 60; run();
+  assert.equal(fill.anims[0].playState, "idle");
+  assert.equal(slide.style.transform, `translateX(${Math.round(t * 100) / 10}%)`);
+  assert.match(read("qb/fp/js/hud/result-transport.js"), /lean: thins\(host\)/);
+  assert.match(read("qb/fp/js/hud/result-tape-view.js"), /lean: thins\(host\)/);
+});
+
+test("under the lighter weight the radio's words light up without a fade", () => {
+  const stage = new El("div");
+  stage.toggleAttribute = (k, on) => { if (on) stage.attrs[k] = ""; else delete stage.attrs[k]; };
+  const weight = createWeight(true);
+  markLean(stage, weight);
+  assert.ok(stage.hasAttribute("data-lean"));
+  weight.set(false);
+  assert.ok(!stage.hasAttribute("data-lean"), "High keeps the fades");
+  weight.set(true);
+  assert.ok(stage.hasAttribute("data-lean"));
+  markLean(stage, null);
+  const css = read("qb/fp/hud-live-radio.css");
+  assert.match(css, /\.fp-stage\[data-lean\] > \.radio\.hud-radio\[data-radio\] \.radio-text \.rw,\n[^}]*\.hud-cg-label \{\s*transition: none;/);
+  assert.match(css, /transition: color 120ms linear/, "the fade itself stays for High");
+  assert.match(read("qb/fp/js/main.js"), /markLean\(stage, weight\);/);
+});
+
+// ------------------------------------------------------------ tags
+test("tags ride in a bare box that keeps their stacking", () => {
+  assert.equal(liftOf(chipClass({ on: true })), "2");
+  assert.equal(liftOf(chipClass({ hold: true, lob: true })), "2");
+  assert.equal(liftOf(chipClass({ far: true, readTag: "C" })), "");
+  assert.equal(liftOf("fp-mark fp-cue fp-tag on"), "");
+  assert.equal(liftOf("fp-mark fp-pill fp-tag hold bullet"), "3");
+  assert.equal(liftOf("fp-mark fp-pill fp-tag lob"), "");
+  const css = read("qb/fp/hud-tags.css");
+  assert.deepEqual([...css.matchAll(/([^{}]+)\{[^}]*z-index: (\d)/g)].map((m) => [m[1].trim().replace(/^[\s\S]*\*\/\s*/, ""), m[2]]), [
+    ["body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-target:is(.on, .holding)", "2"],
+    ["body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-pill.hold", "3"],
+  ], "liftOf knows every stacked tag");
+
+  let seen;
+  globalThis.MutationObserver = class { constructor(fn) { seen = fn; } observe() {} };
+  const root = new El("div"), e = new El("button");
+  const box = carry(root, e, true);
+  assert.equal(e.parentNode, box);
+  assert.equal(box.parentNode, root);
+  e.className = chipClass({ on: true });
+  seen();
+  assert.equal(box.style.zIndex, "2");
+  e.classList.remove("on");
+  seen();
+  assert.equal(box.style.zIndex, "");
+  delete globalThis.MutationObserver;
+  assert.match(read("qb/fp/js/hud/tags.js"), /d\.box\.style\.transform = `translate/);
 });
 
 // ------------------------------------------------------------ endless animations

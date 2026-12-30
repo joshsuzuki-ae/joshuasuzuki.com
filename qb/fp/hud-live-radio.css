@@ -150,6 +150,13 @@ body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw {
   transition: color 120ms linear, background-color 120ms linear;
 }
 
+/* Under the lighter weight words light up at once: each fade repaints the
+   caption on every frame it lasts. */
+body.fp .fp-stage[data-lean] > .radio.hud-radio[data-radio] .radio-text .rw,
+body.fp .fp-stage[data-lean] .hud-cg-label {
+  transition: none;
+}
+
 body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw.said {
   color: var(--cg);
 }

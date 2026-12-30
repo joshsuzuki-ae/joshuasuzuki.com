@@ -5,6 +5,7 @@ import { cue, icon, replayAngles } from "./kit.js";
 import { timelineMarks, transportState, clockOf } from "./result-transport-model.js";
 import { putText } from "./text.js";
 import { createGlide, GLIDE } from "./transport-glide.js";
+import { LEAN, thins, leanTenth, leanStep } from "./transport-lean.js";
 
 const speedText = (v) => `${v}×`;
 
@@ -24,8 +25,9 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   let dur = 1;
   let drawn = -1;
   let dragging = false;
-  let owed = null; // where a gliding bar is, not yet told to the range
+  let owed = null; // where a running bar is, not yet told to the range
   let toldAt = 0;
+  let step = -1; // the step a thinned bar stands on
   const tell = () => {
     if (owed === null) return;
     range.value = owed.toFixed(3);
@@ -34,6 +36,7 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
   const rest = () => {
     if (glide.stop()) drawn = -1;
     owed = null;
+    step = -1;
   };
   range.addEventListener("focus", tell);
   range.addEventListener("keydown", tell);
@@ -84,10 +87,12 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
       );
     },
     // `rate` is how fast `t` runs in real time, or 0 to draw it here and now.
-    draw(t, held, rate = 0) {
+    draw(t, held, rate = 0, lean = false) {
       const was = glide.on;
-      if (glide.follow(t, dur, dragging || held ? 0 : rate)) {
+      const thin = lean && rate > 0 && !dragging && !held;
+      if (glide.follow(t, dur, dragging || held || thin ? 0 : rate)) {
         owed = t;
+        step = -1;
         const now = glide.now();
         if (!was || now - toldAt >= GLIDE.range) {
           toldAt = now;
@@ -99,18 +104,33 @@ function timeline({ label, onSeek, onGrab, onDrop, dataset }) {
         drawn = -1;
         owed = null;
       }
+      if (thin) {
+        owed = t;
+        const now = performance.now();
+        if (step < 0 || now - toldAt >= LEAN.range) {
+          toldAt = now;
+          tell();
+        }
+        const k = leanStep(t, rate);
+        if (k === step) return;
+        step = k;
+      } else if (step >= 0) {
+        step = -1;
+        drawn = -1;
+        owed = null;
+      }
       const f = Math.round((Math.min(dur, Math.max(0, t)) / dur) * 1000) / 10;
       if (f === drawn) return;
       drawn = f;
       const x = `translateX(${f}%)`;
       fill.style.transform = `scaleX(${f / 100})`;
       slide.style.transform = x;
-      if (!dragging && !held) range.value = t.toFixed(3);
+      if (!dragging && !held && !thin) range.value = t.toFixed(3);
     },
   };
 }
 
-export function transport({ what, onToggle, onRestart, onSpeed, onSeek, onGrab, onDrop, dataset = {} }) {
+export function transport({ what, onToggle, onRestart, onSpeed, onSeek, onGrab, onDrop, dataset = {}, lean = null }) {
   const play = button("sm rs-play", { dataset: dataset.toggle, "aria-keyshortcuts": "P", title: "Play or pause (P)", onclick: onToggle }, icon("play", "rs-i-play"), icon("pause", "rs-i-pause"), kbd("P"));
   const restart = button("sm icon quiet rs-restart", { "aria-label": `Restart ${what}`, "aria-keyshortcuts": "Home", title: "Restart (Home)", onclick: onRestart }, icon("restart"));
   const track = timeline({ label: `${what === "replay" ? "All-22 replay" : "Teach tape"} timeline`, onSeek, onGrab, onDrop, dataset: dataset.range });
@@ -133,8 +153,9 @@ export function transport({ what, onToggle, onRestart, onSpeed, onSeek, onGrab, 
       track.reset();
     },
     draw(t, dur, want, held, rate = 0) {
-      track.draw(t, held, rate);
-      const n = Math.round(Math.min(dur, Math.max(0, t)) * 10);
+      const thin = rate > 0 && !held && !track.dragging && t < dur && !!lean && lean();
+      track.draw(t, held, rate, thin);
+      const n = thin ? leanTenth(t, dur, rate) : Math.round(Math.min(dur, Math.max(0, t)) * 10);
       if (n !== tenth) {
         tenth = n;
         putText(time, clockOf(n / 10, dur));
@@ -161,6 +182,7 @@ export function createDeck(host, built) {
   const loopDur = (lt) => Math.max(dt, lt.duration || app.frames.length * dt);
   const loop = transport({
     what: "replay",
+    lean: thins(host),
     dataset: { toggle: { all22Toggle: "" }, range: { all22Range: "" }, time: { all22Time: "" }, speed: { all22Speed: "" } },
     onToggle: () => toggleLoop(),
     onRestart: () => restartLoop(),

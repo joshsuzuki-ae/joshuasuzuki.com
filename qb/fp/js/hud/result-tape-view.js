@@ -5,6 +5,7 @@ import { cue, icon } from "./kit.js";
 import { tapeCaption, holdFor, closingBeat } from "./result-tape-model.js";
 import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
 import { transport, glides } from "./result-transport.js";
+import { thins } from "./transport-lean.js";
 
 export function createTapeView(host) {
   const { app, flow, tapeEl, dt } = host;
@@ -55,6 +56,7 @@ export function createTapeView(host) {
   const tPrev = act(() => tape.prev(), "tab");
   const deckT = transport({
     what: "tape",
+    lean: thins(host),
     dataset: { range: { all22Range: "" } },
     onToggle: tToggle,
     onRestart: tRestart,
