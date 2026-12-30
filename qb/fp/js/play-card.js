@@ -11,6 +11,7 @@ import { snapPlayName } from "../../js/app/snap-flow.js";
 import { readColor } from "../../js/render/read-colors.js";
 import { h, kbd } from "../../js/ui/dom.js";
 import { svg as svgEl, icon } from "./hud/kit.js";
+import { headSpec, planHead, tagWord, textWidth } from "./hud/card-head.js";
 
 const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
 const DEPTH_BACK = 7.5;
@@ -707,26 +708,25 @@ export function renderDiagram(diagram, { w = 290, h: ht = 168, mini = false, yar
   return svg;
 }
 
-const TAG_WORDS = { "Max protect": "Max pro", Cut: "Radio cut" };
-
 // The card's frame around the diagram, in pixels.
 export const CARD_FRAME = { head: 34, headTouch: 40, facts: 46, factsSide: 132, border: 2 };
 
 // A press with the mouse leaves no focus behind for Enter to find later.
 const noFocus = (ev) => ev.preventDefault();
 
+const tagEl = (t, word) => h("span", { class: `pc-tag${t === "Cut" ? " cut" : ""}`, text: word });
+
+// What each drawn card with tags needs to fit its head once on the page.
+const HEADS = new WeakMap();
+
 // The card: the play's name over its route diagram. Expanded, it adds the
 // drop, the protection and the snap count. `w` and `h` size the diagram.
 export function renderPlayCard(diagram, { onExpand, onHear, expanded = false, w, h: ht, side = false } = {}) {
   const W = w || (expanded ? 520 : 290);
   const H = ht || Math.round(W * 0.58);
-  const cut = diagram.words.some((tk) => tk.kind === "cut");
-  const tags = cut ? [...diagram.tags, "Cut"] : diagram.tags;
   const svg = renderDiagram(diagram, { w: W, h: H, yards: expanded });
-  const long = diagram.title.length + tags.join("").length * 0.8 > (W - 80) / 9;
-  // The formation only where the whole of it fits beside the name.
-  const roomy = (side ? W + CARD_FRAME.factsSide : W) >= 440;
-  const form = expanded && diagram.formation && diagram.title.length * 10 + diagram.formation.length * 7 + tags.join("").length * 7 + (roomy ? 180 : 100) < (side ? W + CARD_FRAME.factsSide : W);
+  const spec = headSpec(diagram, { W, width: side ? W + CARD_FRAME.factsSide : W, expanded, hear: !!onHear, zoom: !!onExpand });
+  const { tags, long, form, labeled } = spec;
 
   const head = h(
     "div",
@@ -736,10 +736,10 @@ export function renderPlayCard(diagram, { onExpand, onHear, expanded = false, w,
       { class: `pc-title${long ? " long" : ""}` },
       h("b", { text: diagram.title, title: diagram.title }),
       form ? h("span", { class: "pc-form", text: diagram.formation }) : null,
-      tags.map((t) => h("span", { class: `pc-tag${t === "Cut" ? " cut" : ""}`, text: expanded ? (t === "Cut" ? "Radio cut" : t) : TAG_WORDS[t] || t }))
+      tags.map((t) => tagEl(t, tagWord(t, expanded)))
     ),
     onHear
-      ? h("button", { class: "pc-btn pc-hear", type: "button", "aria-label": "Hear the call again", "aria-keyshortcuts": "R", title: "Hear the call again (R)", onmousedown: noFocus, onclick: onHear }, icon("speaker"), expanded && roomy ? h("span", { text: "Hear call" }) : null, expanded && roomy ? kbd("R") : null)
+      ? h("button", { class: "pc-btn pc-hear", type: "button", "aria-label": "Hear the call again", "aria-keyshortcuts": "R", title: "Hear the call again (R)", onmousedown: noFocus, onclick: onHear }, icon("speaker"), labeled ? h("span", { text: "Hear call" }) : null, labeled ? kbd("R") : null)
       : null,
     onExpand
       ? h("button", { class: "pc-btn pc-zoom", type: "button", "aria-label": expanded ? "Shrink play card" : "Enlarge play card", "aria-expanded": String(expanded), title: expanded ? "Shrink (Esc)" : "Enlarge (hold Tab)", onmousedown: noFocus, onclick: onExpand }, icon(expanded ? "shrink" : "expand"))
@@ -752,5 +752,95 @@ export function renderPlayCard(diagram, { onExpand, onHear, expanded = false, w,
     expanded && diagram.facts && diagram.facts.length
       ? h("dl", { class: "pc-facts" }, diagram.facts.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v }))))
       : null;
-  return h("div", { class: `pc${expanded ? " big" : ""}${side ? " pc-beside" : ""}` }, head, sheet, facts);
+  const el = h("div", { class: `pc${expanded ? " big" : ""}${side ? " pc-beside" : ""}` }, head, sheet, facts);
+  if (tags.length) {
+    const hear = head.querySelector(".pc-hear");
+    HEADS.set(el, { diagram, spec, W, H, head, sheet, svg, hear, title: head.firstChild, kids: [...head.firstChild.childNodes], label: hear ? [...hear.childNodes].slice(1) : [], plan: null });
+  }
+  return el;
+}
+
+// Widths read off a card on the page, in its own pixels whatever the zoom
+// or the scale of an animation. Null while the card has no layout.
+function readHead(c) {
+  const { spec, head, title, hear } = c;
+  const outer = head.getBoundingClientRect().width;
+  if (!outer || !head.offsetWidth) return null;
+  const k = outer / head.offsetWidth;
+  const wide = (n) => n.getBoundingClientRect().width / k;
+  const room = wide(title);
+  const gap = spec.long ? 5 : 7;
+  for (const n of c.kids) n.style.flex = "none";
+  const used = c.kids.reduce((sum, n) => sum + wide(n), 0) + gap * (c.kids.length - 1);
+  for (const n of c.kids) n.removeAttribute("style");
+  if (used <= room) return { fits: true };
+  let bare = room;
+  if (c.label.length) {
+    const was = wide(hear);
+    for (const n of c.label) n.remove();
+    bare = room + was - wide(hear);
+    hear.append(...c.label);
+  }
+  // Each string's advance per em, read once at a large size.
+  const ems = new Map();
+  const probe = h("b", { style: { position: "absolute", visibility: "hidden", fontSize: "100px", letterSpacing: "0px" } });
+  title.append(probe);
+  const measure = (text, px, track = 0, weight = 800) => {
+    const key = `${weight}|${text}`;
+    if (!ems.has(key)) {
+      probe.textContent = text;
+      probe.style.fontWeight = String(weight);
+      const got = wide(probe) / 100;
+      ems.set(key, got || textWidth(text, 1, 0, weight));
+    }
+    return (ems.get(key) + String(text).length * track) * px;
+  };
+  return { fits: false, room, bare, width: head.offsetWidth, measure, done: () => probe.remove() };
+}
+
+// Gives the name and every tag of a card on the page room to be read. A
+// head whose name and tags already fit on one line is left as it is.
+export function fitPlayCard(el, { touch = false } = {}) {
+  const c = HEADS.get(el);
+  if (!c) return null;
+  const { spec, head, title, sheet } = c;
+  if (c.plan && !c.plan.plain) {
+    title.className = `pc-title${spec.long ? " long" : ""}`;
+    c.kids[0].removeAttribute("style");
+    title.replaceChildren(...c.kids);
+    if (c.hear) c.hear.append(...c.label);
+    if (c.strip) c.strip.remove();
+    c.strip = null;
+    if (sheet.firstChild !== c.svg) sheet.replaceChildren(c.svg);
+  }
+  const seen = readHead(c);
+  const plan = planHead(spec, { touch, seen: seen || {} });
+  if (seen && seen.done) seen.done();
+  c.plan = plan;
+  if (plan.plain) return plan;
+
+  const tags = spec.tags.map((t, i) => tagEl(t, plan.words[i]));
+  if (!plan.labeled) for (const n of c.label) n.remove();
+  const name = c.kids[0];
+  if (plan.mode === "row") {
+    title.replaceChildren(name, ...tags);
+    return plan;
+  }
+  name.style.fontSize = `${plan.size}px`;
+  const cls = `pc-tags${plan.tight ? " tight" : ""}`;
+  const group = h("div", { class: cls }, tags.slice(plan.beside));
+  if (plan.mode === "stack") {
+    title.className = "pc-title pc-stack";
+    title.replaceChildren(plan.beside ? h("div", { class: `${cls} pc-lead` }, name, tags.slice(0, plan.beside)) : name, group);
+    return plan;
+  }
+  title.className = `pc-title pc-alone${plan.wrap ? " wrap" : ""}`;
+  title.replaceChildren(name);
+  group.classList.add("pc-strip");
+  group.style.height = `${plan.strip}px`;
+  c.strip = group;
+  head.after(group);
+  // The row of tags comes out of the diagram, so the card keeps its size.
+  sheet.replaceChildren(renderDiagram(c.diagram, { w: c.W, h: c.H - plan.strip, yards: spec.expanded }));
+  return plan;
 }
