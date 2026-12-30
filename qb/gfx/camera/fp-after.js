@@ -2,7 +2,7 @@
 // and the seconds it may run on past the end of the tape while the hit or
 // the catch plays out. fp-replay.js calls these in order.
 import { castOf, driftOf, fallOf, SPAN } from "./fp-after-drift.js";
-import { BODY, clamp, lerp, smooth, postBlocks } from "./geom.js";
+import { BODY, clamp, lerp, smooth, wrap, postBlocks } from "./geom.js";
 
 export const TAIL = 1.2; // seconds shown past the whistle
 export const CHEER = 1.6; // and past a touchdown or a takeaway
@@ -13,6 +13,7 @@ const OPENS = 0.6; // seconds before the whistle that room starts to open
 // much each counts: most once the camera rests on it.
 const WATCHED = [[0.3, 0.6], [0.55, 1], [0.8, 1.3], [1.05, 1.5]];
 const HIDDEN = 2.2; // what a view wholly blocked costs a candidate
+const CRAMPED = 6; // and what one too close to hold them all costs
 const KINDS = ["complete", "sack", "scramble", "run", "int", "fumble"];
 
 // What afterOptions() was given, by the tape's first frame.
@@ -217,6 +218,31 @@ function watched(E, tail) {
   });
 }
 
+// What the camera has to hold at once as it comes to rest.
+function held(E, tail) {
+  const D = E.read(), pts = [], mid = [0, 0, 0], w = Math.max(0, tail - E.brake);
+  for (let i = 0; i <= 4; i++) for (const id of E.ids) {
+    const q = D.at(id, lerp(w, E.rest, i / 4));
+    pts.push(...q.pts, [q.x, q.y, 0.05], [q.x, q.y, BODY]);
+  }
+  for (const p of pts) for (let j = 0; j < 3; j++) mid[j] += p[j] / pts.length;
+  return { pts, mid };
+}
+
+// How far past what a lens can hold those points spread from the eye `e`,
+// 0 to 1, as when a man walks up to the lens after the whistle.
+function cramped(e, { pts, mid }) {
+  const y0 = Math.atan2(mid[1] - e.y, mid[0] - e.x);
+  let lo = Infinity, hi = -Infinity, b = Infinity, t = -Infinity, near = Infinity;
+  for (const p of pts) {
+    const x = p[0] - e.x, y = p[1] - e.y, z = p[2] - e.z, d = Math.hypot(x, y);
+    const a = wrap(Math.atan2(y, x) - y0), v = Math.atan2(z, d);
+    lo = Math.min(lo, a); hi = Math.max(hi, a); b = Math.min(b, v); t = Math.max(t, v);
+    near = Math.min(near, Math.hypot(d, z));
+  }
+  return Math.max(smooth((hi - lo - 0.75) / 0.5), smooth((t - b - 0.6) / 0.4), 1 - smooth((near - 2) / 2));
+}
+
 // Added to the score of a candidate for the last shot.
 export function endLean(shot, beat, tape) {
   const E = endings.get(beat) || endings.get(tape);
@@ -238,7 +264,8 @@ export function endLean(shot, beat, tape) {
       if (d < 3 || (d < far * 0.5 && hidden(e, q.x, q.y, 1, [o]) > 0.5)) { cost += w * 0.8; break; }
     }
   }
-  return -cost / sum;
+  E.held ||= held(E, beat.tail);
+  return -cost / sum - CRAMPED * cramped(e, E.held);
 }
 
 // A clock that slows to a stop over the last `over` seconds before `dur`.

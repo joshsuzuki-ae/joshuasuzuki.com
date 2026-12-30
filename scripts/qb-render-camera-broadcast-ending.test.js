@@ -147,7 +147,7 @@ test("any kind of last beat, however short on the tape, can end this way", () =>
   assert.equal(afterFrame(WORLD, P.s, readTape(P.s, P.frames), shot), null);
 });
 
-test("a last shot that ends looking through a bystander costs more", () => {
+test("a last shot that ends looking through a bystander, or too close, costs more", () => {
   const P = PLAYS.sack, d = build(P), { tape, shots } = d.built, beat = shots.at(-1).of;
   const D = driftOf(P.s, P.frames.at(-1)), q = D.at(beat.subject, d.tail);
   const by = D.all(d.tail).filter((o) => !D.fell(o.id)).sort((a, b) => Math.hypot(a.x - q.x, a.y - q.y) - Math.hypot(b.x - q.x, b.y - q.y))[0];
@@ -156,6 +156,9 @@ test("a last shot that ends looking through a bystander costs more", () => {
   const behind = endLean(from(q.x + (by.x - q.x) * k, q.y + (by.y - q.y) * k, 1.5), beat, tape);
   const above = endLean(from(q.x + 2, q.y + 2, 40), beat, tape);
   assert.ok(above > -0.1 && behind < above - 0.5, `${behind} against ${above}`);
+  // And so does one he ends up against.
+  const close = endLean(from(q.x + 1.5, q.y, 1.5), beat, tape);
+  assert.ok(close < above - 4, `${close} against ${above}`);
 });
 
 // A stand-in for recorded contact that lays two men 3 yards off the tape.
