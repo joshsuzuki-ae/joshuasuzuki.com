@@ -61,6 +61,8 @@ export function mp3Rate(arrayBuffer) {
 //   host.crowd            true: the host plays the crowd itself
 //   host.clap(when)       the huddle's clap; returns its length or 0
 //   host.pendingMs        how long a first call waits for its clips
+//                         (playCall's opts.from joins a call that far in, and
+//                         opts.slack bounds how far decoding may delay it)
 //   host.voices           decodes voice clips one at a time (fp/js/audio/voice-cache.js)
 export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href, host = null } = {}) {
   let ctx = null;
@@ -413,7 +415,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
       // Fetch in priority order; decodes overlap the next download.
       // (The coach comes down beside the field sounds: the first call needs both.)
       const pending = await Promise.all(SPRITE_ORDER.slice(0, 2).map(fetchAndDecode));
-      for (const name of SPRITE_ORDER.slice(2)) if (!(host && host.crowd && name === "crowd")) pending.push(await fetchAndDecode(name));
+      for (const name of SPRITE_ORDER.slice(2)) if (!(host && name === "crowd" && (host.crowd || asked.has(name)))) pending.push(await fetchAndDecode(name));
       await Promise.all(pending);
       loadLate();
       return true;
@@ -436,7 +438,9 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     settlePending();
   }
 
+  const asked = new Set(); // sprites fetched or on their way
   async function fetchAndDecode(name) {
+    asked.add(name);
     try {
       const meta = manifest.sprites[name];
       const res = await fetch(base + meta.url);
@@ -697,8 +701,12 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
           sized(before + plan.duration);
           return resolve("stopped");
         }
-        startCall(plan, opts, resolve, got);
-        sized(before + plan.duration + Math.max(0, voiceNow() - asked));
+        const took = Math.max(0, voiceNow() - asked);
+        // A call joined partway stays in step with its captions, and so does
+        // one that has no time to spare.
+        const late = opts.from > 0 ? 0 : opts.slack != null ? Math.min(took, opts.slack) : took;
+        startCall(plan, late < took ? { ...opts, from: (opts.from || 0) + took - late } : opts, resolve, got);
+        sized(before + plan.duration + late);
       });
       pendingCall = {
         go() {},
@@ -766,28 +774,46 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
   }
 
   function startCall(plan, opts, resolve, got = null) {
-    const t0 = (host ? voiceNow() : ctx.currentTime) + 0.03;
+    const now = (host ? voiceNow() : ctx.currentTime) + 0.03;
+    const from = host && opts.from > 0 ? Math.min(opts.from, plan.closeAt) : 0;
+    const t0 = now - from;
     const sources = [];
-    radioDuck(true, t0);
-    sources.push(sayIn(activeCallSources, "radio.open", { when: t0, dest: bus.radio }));
+    radioDuck(true, now);
+    sources.push(sayIn(activeCallSources, "radio.open", { when: now, dest: bus.radio }));
     let st;
     if (host) {
-      const item = { loop: true, at: t0 + 0.05, len: plan.closeAt - 0.01, rate: 1, opts: {} };
+      const item = { loop: true, at: now + 0.05, len: Math.max(0.05, plan.closeAt - from - 0.01), rate: 1, opts: {} };
       groupOf(activeCallSources).items.push(item);
       st = frozenAt === null ? startStatic(activeCallSources, item.at, item.at + item.len) : null;
     } else {
       st = staticLoop(t0 + 0.05);
       if (st) track(activeCallSources, st.src, st.g);
     }
-    for (const seg of plan.segments) sources.push(sayIn(activeCallSources, seg.id, { when: t0 + seg.at, dest: bus.radio }, got));
+    for (const seg of from ? restOf(plan.segments, from) : plan.segments) sources.push(sayIn(activeCallSources, seg.id, { when: t0 + seg.at, dest: bus.radio }, got));
     sources.push(sayIn(activeCallSources, "radio.close", { when: t0 + plan.closeAt, dest: bus.radio }));
     if (st && !host) st.src.stop(t0 + plan.closeAt + 0.04);
     radioDuck(false, t0 + plan.duration);
     call = { sources, st, t0, end: t0 + plan.duration, resolve, timer: null, cutTimer: null };
-    call.timer = later(() => finishCall("done"), plan.duration * 1000 + 30);
+    call.timer = later(() => finishCall("done"), (plan.duration - from) * 1000 + 30);
     if (opts.cutoffAfter != null && opts.cutoffAfter < plan.duration) {
       call.cutTimer = later(() => cutRadio(), Math.max(0, opts.cutoffAfter) * 1000);
     }
+  }
+
+  // What is left of a call joined `from` seconds in: from the next part of
+  // it, or the next word when that part is too far off.
+  function restOf(segs, from) {
+    const at = from > RADIO.openLead ? from + RADIO.openLead / 2 : from;
+    let i = segs.findIndex((s) => s.at >= at);
+    if (i < 0) return [];
+    const opens = (k) => k === 0 || segs[k].at - (segs[k - 1].at + segs[k - 1].dur) >= RADIO.partGap - 0.005;
+    for (let k = i; k < segs.length && segs[k].at - at < 0.8; k++) {
+      if (opens(k)) {
+        i = k;
+        break;
+      }
+    }
+    return segs.slice(i);
   }
 
   function staticLoop(when, dest = bus.radio) {
@@ -1273,7 +1299,7 @@ export function createGameAudio({ base = new URL("../../audio/", import.meta.url
     get failed() {
       return loadFailed || ["coach", "sfx"].some((n) => settled.has(n) && !buffers[n]);
     },
-    fetchSprite: (name) => (manifest && manifest.sprites[name] ? fetchAndDecode(name) : null),
+    fetchSprite: (name) => (manifest && manifest.sprites[name] && !asked.has(name) ? fetchAndDecode(name) : null),
     // Fetches again whatever failed to arrive.
     retry() {
       if (!ctx || !loading) return load();

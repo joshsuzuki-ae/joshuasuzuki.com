@@ -1,5 +1,6 @@
 /* The score bug, the play clock and the sideline view's layout
-   (js/scoreboard/). Loads after fp.css and broadcast.css. */
+   (js/scoreboard/), in the tokens of menus-tokens.css. Loads after fp.css,
+   broadcast.css and menus-tokens.css. */
 
 /* Barlow Condensed's figures, each of one width, so a ticking clock holds
    still. Cut from ../fonts/barlow-condensed-latin-*-normal.woff2 (OFL). */
@@ -19,91 +20,322 @@
   unicode-range: U+30-3A;
 }
 
+/* ------------------------------------------------------------ the plates */
 .fp .fp-topbar .scorebug,
 .fp .fp-topbar .clockbug {
-  --sb-face: "Scoreboard Figures", var(--face);
-  --sb-pad: 10px;
-  font-family: var(--sb-face);
+  --sb-face: "Scoreboard Figures", var(--ds-font-display);
+  --sb-pad: 11px;
+  height: var(--ds-control-sm);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  /* Denser than glass, so small figures hold up over snow and bright sky. */
+  background: var(--ds-panel);
+  box-shadow: var(--ds-sheen), var(--ds-shadow);
+  color: var(--ds-text);
+  font: 700 var(--ds-text-md) / 1 var(--sb-face);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.fp .fp-topbar .fp-top-right {
+  gap: var(--ds-space-2);
 }
 
 .fp .fp-topbar .scorebug > span {
   flex-shrink: 0;
   justify-content: center;
+  padding: 0 var(--sb-pad);
+  border-right: 1px solid var(--ds-border);
 }
 
+.fp .fp-topbar .scorebug > span:last-child {
+  border-right: 0;
+}
+
+/* ------------------------------------------------------------ teams */
+.fp .fp-topbar .scorebug > .team,
+.fp .fp-topbar .scorebug > .snap-num {
+  --sb-team: var(--us, var(--ds-surface-3));
+  --sb-edge: var(--us-trim, var(--ds-border-max));
+  border-right: 0;
+  background: linear-gradient(90deg, var(--sb-team), color-mix(in srgb, var(--sb-team) 45%, var(--ds-surface)) 55%, color-mix(in srgb, var(--sb-team) 15%, var(--ds-surface)));
+  box-shadow: inset 0 -3px 0 var(--sb-edge), inset -1px 0 0 var(--ds-border);
+  color: var(--ds-text);
+  text-shadow: none;
+}
+
+.fp .fp-topbar .scorebug > .team {
+  gap: 6px;
+  padding: 0 11px;
+  font-size: var(--ds-text-sm);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.fp .fp-topbar .scorebug .team > b {
+  min-width: 1.6em;
+  font-weight: 700;
+}
+
+.fp .fp-topbar .scorebug .team > i {
+  display: block;
+  min-width: 1.1em;
+  font: 800 var(--ds-text-lg) / 1 var(--sb-face);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-align: center;
+}
+
+.fp .fp-topbar .scorebug > .snap-num {
+  background: linear-gradient(180deg, var(--sb-team), color-mix(in srgb, var(--sb-team) 50%, var(--ds-surface)));
+  font-weight: 800;
+}
+
+.fp .fp-topbar .scorebug .team .to-pips {
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.fp .fp-topbar .scorebug .team .to-pips i {
+  width: 7px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--ds-fill-3);
+  transform: skewX(var(--ds-slant));
+}
+
+.fp .fp-topbar .scorebug .team .to-pips i.on {
+  background: var(--ds-accent);
+}
+
+/* ------------------------------------------------------------ clock */
 .fp .fp-topbar .scorebug .qtr,
-.fp .fp-topbar .scorebug .team > i,
 .fp .fp-topbar .clockbug .playclock {
   font-family: var(--sb-face);
   font-variant-numeric: tabular-nums;
 }
 
-.fp .fp-topbar .scorebug .team > i {
-  min-width: 1.12em;
-  text-align: center;
+.fp .fp-topbar .scorebug > .clock-live {
+  gap: 6px;
+  border-right: 0;
+  font-size: var(--ds-text-lg);
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.fp .fp-topbar .scorebug .sb-q {
+  font-size: var(--ds-text-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-muted);
+}
+
+.fp .fp-topbar .scorebug .clock-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--ds-border-strong);
+  transition: background-color var(--ds-mid) var(--ds-ease);
+}
+
+.fp .fp-topbar .scorebug .clock-live.running .clock-dot {
+  background: var(--ds-success);
+  box-shadow: 0 0 0 3px var(--ds-success-soft);
+}
+
+/* ------------------------------------------------------------ down and spot */
+/* The band the stadium's board gives the down, in the same gold. */
+.fp .fp-topbar .scorebug > .dd {
+  border-right: 0;
+  background: var(--ds-accent);
+  color: var(--ds-accent-ink);
+  font-weight: 800;
+}
+
+.fp .fp-topbar .scorebug > .dd[data-tone="good"] {
+  background: var(--ds-success);
+}
+
+.fp .fp-topbar .scorebug > .dd[data-tone="bad"] {
+  background: var(--ds-danger-fill);
+  color: var(--ds-danger-ink);
+}
+
+.fp .fp-topbar .scorebug > .dd[data-tone="over"] {
+  background: var(--ds-surface-3);
+  color: var(--ds-text);
+}
+
+.fp .fp-topbar .scorebug > [data-sb="spot"] {
+  color: var(--ds-text-muted);
 }
 
 /* Room for the widest thing each cell says, so the bug keeps its size. */
 .fp .fp-topbar .scorebug [data-sb="clock"] {
-  min-width: calc(3.16em + 12px + 2 * var(--sb-pad));
+  min-width: calc(3.54em + 2 * var(--sb-pad));
 }
 
 .fp .fp-topbar .scorebug [data-sb="clock-long"] {
-  min-width: calc(3.69em + 12px + 2 * var(--sb-pad));
+  min-width: calc(4.06em + 2 * var(--sb-pad));
 }
 
 .fp .fp-topbar .scorebug [data-sb="down"] {
-  min-width: calc(3.86em + 2 * var(--sb-pad));
+  min-width: calc(3.94em + 2 * var(--sb-pad));
 }
 
 .fp .fp-topbar .scorebug [data-sb="spot"] {
-  min-width: calc(3.1em + 2 * var(--sb-pad));
+  min-width: calc(3.14em + 2 * var(--sb-pad));
 }
 
 .fp .fp-stage:not(.is-situation) .fp-topbar .scorebug [data-sb="spot"] {
-  min-width: calc(3.56em + 2 * var(--sb-pad));
+  min-width: calc(3.64em + 2 * var(--sb-pad));
 }
 
+/* ------------------------------------------------------------ play clock and menu */
 .fp .fp-topbar .clockbug .playclock {
   min-width: calc(1.1em + 2 * var(--sb-pad));
+  padding: 0 var(--sb-pad);
+  font-size: var(--ds-text-lg);
+  font-weight: 800;
+  letter-spacing: 0;
+  color: var(--ds-text);
+  transition: background-color var(--ds-fast) var(--ds-ease);
 }
 
-/* Narrow windows: tighter first, then on two rows. */
+.fp .fp-topbar .clockbug .playclock.low {
+  background: var(--ds-danger-fill);
+  color: var(--ds-danger-ink);
+}
+
+.fp .fp-topbar .clockbug:has(.low) {
+  border-color: var(--ds-danger);
+}
+
+.fp .fp-topbar .fp-menu-btn {
+  height: var(--ds-control-sm);
+  padding: 0 14px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius);
+  background: var(--ds-panel);
+  box-shadow: var(--ds-sheen), var(--ds-shadow);
+  color: var(--ds-text);
+  font: 700 var(--ds-text-md) / 1 var(--ds-font-display);
+  letter-spacing: 0.06em;
+  transition: background-color var(--ds-fast) var(--ds-ease), border-color var(--ds-fast) var(--ds-ease);
+}
+
+.fp .fp-topbar .fp-menu-btn:hover {
+  border-color: var(--ds-border-max);
+  background: var(--ds-surface-3);
+}
+
+.fp .fp-stage .fp-topbar .fp-menu-btn:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--ds-focus-ring);
+}
+
+@media (max-width: 760px) {
+  .fp .fp-topbar .scorebug,
+  .fp .fp-topbar .clockbug {
+    --sb-pad: 8px;
+  }
+
+  .fp .fp-topbar .fp-top-right {
+    gap: 6px;
+  }
+
+  .fp .fp-topbar .fp-menu-btn {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .fp .fp-topbar .clockbug {
+    --sb-pad: 6px;
+  }
+}
+
+.fp.touch .fp-topbar .fp-menu-btn {
+  height: 44px;
+  padding: 0 14px;
+}
+
+/* ------------------------------------------------------------ narrow windows */
+/* Tighter first, then on two rows. */
 .fp .fp-topbar .scorebug[data-fit] {
   --sb-pad: 5px;
-  font-size: 14px;
+  font-size: var(--ds-text-sm);
   letter-spacing: 0.01em;
 }
 
-.fp .fp-topbar .scorebug[data-fit] > span {
-  padding: 0 var(--sb-pad);
+.fp .fp-topbar .scorebug[data-fit] > .team {
+  gap: 3px;
+  padding: 0 6px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sb-team) 85%, var(--ds-surface)), color-mix(in srgb, var(--sb-team) 20%, var(--ds-surface)));
+  box-shadow: inset 0 -2px 0 var(--sb-edge), inset -1px 0 0 var(--ds-border);
+  font-size: var(--ds-text-xs);
+  letter-spacing: 0.02em;
 }
 
-.fp .fp-topbar .scorebug[data-fit] .team {
-  gap: 3px;
-  font-size: 12px;
+.fp .fp-topbar .scorebug[data-fit] > .dd {
+  padding: 0 7px;
+}
+
+.fp .fp-topbar .scorebug[data-fit] .team > b {
+  min-width: 0;
 }
 
 .fp .fp-topbar .scorebug[data-fit] .team > i {
-  font-size: 13px;
+  font-size: var(--ds-text-md);
 }
 
 .fp .fp-topbar .scorebug[data-fit] .team .to-pips {
   margin-left: 1px;
-  gap: 1px;
+  gap: 2px;
 }
 
 .fp .fp-topbar .scorebug[data-fit] .team .to-pips i {
   width: 4px;
+  height: 4px;
 }
 
-.fp .fp-topbar .scorebug[data-fit] .clock-live {
+.fp .fp-topbar .scorebug[data-fit] > .clock-live {
   gap: 4px;
+  font-size: var(--ds-text-md);
+}
+
+.fp .fp-topbar .scorebug[data-fit] .sb-q {
+  font-size: var(--ds-text-xs);
+}
+
+/* The fit is chosen by js/scoreboard/hud.js at every width. */
+.fp .fp-topbar .scorebug:not([data-fit="rows"], [hidden]):has(.sit-team) {
+  display: flex;
+  height: var(--ds-control-sm);
+}
+
+.fp .fp-topbar .scorebug:not([data-fit="rows"]) > span {
+  height: auto;
 }
 
 .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"],
 .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
   min-width: 0;
+}
+
+@media (max-height: 520px) and (min-width: 640px) {
+  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="down"] {
+    min-width: calc(3.7em + 14px);
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+    min-width: calc(2.96em + 2 * var(--sb-pad));
+  }
+
+  .fp .fp-stage:not(.is-situation) .fp-topbar .scorebug[data-fit="tight"] > [data-sb="spot"] {
+    min-width: calc(3.4em + 2 * var(--sb-pad));
+  }
 }
 
 .fp .fp-topbar:has(.scorebug[data-fit="rows"]) {
@@ -112,14 +344,44 @@
 
 .fp .fp-topbar .scorebug[data-fit="rows"]:not([hidden]) {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: auto auto auto;
   height: auto;
   max-width: var(--sb-room, none);
 }
 
 .fp .fp-topbar .scorebug[data-fit="rows"] > span {
-  height: 26px;
+  height: 28px;
   min-width: 0;
+}
+
+/* Timeouts go under the score here. */
+.fp .fp-topbar .scorebug[data-fit="rows"] > .team {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 1px 5px;
+  padding: 0 7px 2px;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] .team > b {
+  grid-row: 1 / span 2;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] .team > i {
+  font-size: 15px;
+  line-height: 0.9;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] .team .to-pips {
+  grid-column: 2;
+  justify-content: center;
+  margin-left: 0;
+}
+
+.fp .fp-topbar .scorebug[data-fit="rows"] .team .to-pips i {
+  width: 5px;
+  height: 3px;
 }
 
 .fp .fp-topbar .scorebug[data-fit="rows"] > .dd {
@@ -130,14 +392,63 @@
   grid-column: 1 / -1;
 }
 
-@media (max-width: 760px) {
-  .fp .fp-topbar .scorebug,
-  .fp .fp-topbar .clockbug {
-    --sb-pad: 6px;
+.fp .fp-topbar .scorebug[data-fit="rows"] > :nth-child(n + 4) {
+  height: 24px;
+}
+
+@media (max-width: 340px) {
+  .fp .fp-topbar .scorebug[data-fit="rows"] > .team {
+    column-gap: 3px;
+    padding: 0 4px 2px;
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="rows"] > .clock-live {
+    gap: 3px;
+    padding: 0 4px;
+    font-size: var(--ds-text-sm);
+  }
+
+  .fp .fp-topbar .scorebug[data-fit="rows"] .clock-dot {
+    display: none;
   }
 }
 
 /* ------------------------------------------------------------ sideline view */
+.fp .fp-stage > .fp-sideline-card {
+  gap: 6px;
+  padding: 14px 20px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-panel);
+  box-shadow: var(--ds-sheen), var(--ds-shadow-lg);
+}
+
+.fp .fp-stage > .fp-sideline-card .sit-sl-tag {
+  font: 700 var(--ds-text-sm) / 1.1 var(--ds-font-display);
+  letter-spacing: var(--ds-track);
+  color: var(--ds-text-faint);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="good"] .sit-sl-tag {
+  color: var(--ds-success);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="bad"] .sit-sl-tag {
+  color: var(--ds-danger);
+}
+
+.fp .fp-stage > .fp-sideline-card p {
+  font: var(--ds-weight-strong) var(--ds-text-md) / 1.35 var(--ds-font-body);
+  color: var(--ds-text);
+  text-wrap: balance;
+}
+
+/* The last line is where things stand now. */
+.fp .fp-stage > .fp-sideline-card p:not(:last-child) {
+  font-weight: var(--ds-weight-body);
+  color: var(--ds-text-muted);
+}
+
 /* Banner and card stand together under the stadium's far screen. */
 .fp .fp-stage.sideline.sb-placed > .banner {
   inset: 0;
@@ -146,6 +457,9 @@
 }
 
 .fp .fp-stage.sideline.sb-placed > .banner .big {
+  /* Set aside what the HUD's own placement left on it. */
+  --hud-bx: 0px;
+  --hud-bw: auto;
   max-width: 100%;
   text-align: center;
   text-wrap: balance;
@@ -163,12 +477,16 @@
 
   .fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
     width: min(520px, calc(100vw - 32px));
-    padding: 7px 12px;
-    gap: 2px;
+    padding: 8px 14px 9px;
+    gap: 3px;
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card .sit-sl-tag {
+    font-size: var(--ds-text-xs);
   }
 
   .fp .fp-stage.sideline.sb-placed > .fp-sideline-card p {
-    font-size: 13px;
-    line-height: 1.3;
+    font-size: var(--ds-text-sm);
+    line-height: 1.25;
   }
 }
