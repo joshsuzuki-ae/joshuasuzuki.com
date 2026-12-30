@@ -108,6 +108,29 @@ test("a swipe that eases off and then holds its pace stays the fingers'", async 
   }
 });
 
+test("a sweep that eases into a slow crawl keeps turning", async () => {
+  const { g, feed, rate, rest } = await swiper();
+  for (const hz of [60, 120]) {
+    for (const [hi, lo] of [[14, 4], [12, 2], [20, 6], [10, 3]]) {
+      rest();
+      const k = 60 / hz;
+      const tr = [];
+      let owed = 0;
+      for (let t = 0; t < 1100; t += 1000 / hz) {
+        const v = t < 100 ? (hi * (t + 10)) / 110 : t < 300 ? hi : t < 500 ? lo + (hi - lo) * (0.5 + 0.5 * Math.cos((Math.PI * (t - 300)) / 200)) : lo;
+        owed += v * k;
+        const d = Math.floor(owed);
+        owed -= d;
+        if (d) tr.push({ t, d });
+      }
+      feed(tr.filter((e) => e.t < 800));
+      const tail = tr.filter((e) => e.t >= 800).map((e) => ({ ...e, t: e.t - 800 + 1000 / hz }));
+      assert.equal(g.coast, false, `${hz} Hz ${hi} -> ${lo}`);
+      assert.ok(feed(tail) > total(tail) * rate * 0.95, `${hz} Hz ${hi} -> ${lo}`);
+    }
+  }
+});
+
 test("a braked glide stays still, and a fresh push counts again", async () => {
   const { S, g, clock, feed, rest } = await swiper();
   const tr = flick();
@@ -157,6 +180,17 @@ test("a head turned out from under the pointer is picked up where it is", async 
     const p = at(1202);
     assert.ok(L.steerMouse(m, look, p.nx, 0.2, 2, 0, { gain, live: true, x: p.x, y: 500 }));
     assert.ok(Math.abs(look.yaw - 0.4) < 0.02, `${gain}: ${look.yaw}`);
+    // And again after the pointer has steered, now resting at the far left.
+    v.anchorMouseLook(m, 0, -0.5);
+    look.yaw = -0.5;
+    const q = at(15);
+    assert.ok(L.steerMouse(m, look, q.nx, 0.2, 2, 0, { gain, live: true, x: q.x, y: 500 }));
+    assert.ok(Math.abs(look.yaw + 0.5) < 0.03, `${gain} left: ${look.yaw}`);
+    // The head stayed put while the pointer moved away, as in the film view.
+    const was = look.yaw;
+    const r = at(900);
+    assert.ok(L.steerMouse(m, look, r.nx, 0.2, 2, 0, { gain, x: r.x, y: 500 }));
+    assert.ok(Math.abs(look.yaw - was) < 0.03, `${gain} astray: ${look.yaw}`);
   }
   // An undisturbed path maps exactly as before.
   const a = v.createMouseLook();

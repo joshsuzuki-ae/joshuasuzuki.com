@@ -12,6 +12,7 @@ export const LOOK = Object.freeze({
   dockReach: 150, // pixels around the live buttons where heading for them holds the head
   dockPad: 28,
   adrift: 0.03, // radians the head may be off its mapping before it is picked up afresh
+  astray: 0.01, // across the picture the pointer may be from where it last steered
 });
 
 // The yaw for a pointer `nx` across, turned `gain` times as fast about the anchor.
@@ -66,18 +67,27 @@ export function carryLook(m, look, nx, ny = m.ny) {
 // Where the pointer was across the picture before a move of `dx` pixels that
 // left it at `x` pixels, or null when that can't be told.
 function cameFrom(nx, dx, x) {
-  if (!(x > 0) || !(nx > -0.96 && nx < 1)) return null;
+  if (!(x > 0) || !(nx > -1 && nx < 1)) return null;
   return clamp(nx - (dx * (nx + 1)) / x, -1, 1);
+}
+
+// Where the pointer itself last left the head and its mapping.
+function leave(m, look) {
+  m.left = { nx: m.nx, yaw: look.yaw, ax: m.ax, ayaw: m.ayaw };
 }
 
 // An automatic turn pins the mapping where the pointer last steered, which
 // may be far from where it rests (on the Snap button, say). The next touch
 // of the pointer would throw the head across that distance, so a head found
-// off its mapping is pinned again where the pointer comes from.
+// off its mapping is pinned again where the pointer comes from. What the
+// pointer itself left at an edge is not such a turn. A pointer that went
+// elsewhere without steering (in the film view, say) picks the head up too.
 function catchUp(m, look, nx, dx, x, gain) {
   if (m.held) return;
   const from = cameFrom(nx, dx, x);
   if (from === null) return;
+  const l = m.left;
+  if (l && l.yaw === look.yaw && l.ax === m.ax && l.ayaw === m.ayaw && Math.abs(from - l.nx) < LOOK.astray) return;
   if (Math.abs(clamp(gainedYaw(m, from, gain), -LOOK_LIMIT, LOOK_LIMIT) - look.yaw) > LOOK.adrift) anchorMouseLook(m, from, look.yaw);
 }
 
@@ -120,6 +130,7 @@ export function steerMouse(m, look, nx, ny, dx, dy, opts = {}) {
   }
   look.pitch = m.nodOff ? clamp(want + m.nodOff, -THUMB.nod, THUMB.nod) : want;
   m.steering = true;
+  leave(m, look);
   return true;
 }
 
@@ -137,6 +148,7 @@ export function edgeTurn(m, look, dt, gain = 1) {
   look.yaw = next;
   m.ax = clamp(m.nx, -0.98, 0.98);
   m.ayaw = next;
+  leave(m, look);
   return true;
 }
 
