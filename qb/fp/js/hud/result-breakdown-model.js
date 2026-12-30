@@ -181,11 +181,20 @@ function timingSection(c, notes) {
   return { id: "timing", title: "Timing", verdict: verdict && { text: verdict[0], tone: verdict[1] }, stats, notes: rest.map(tighten) };
 }
 
+// Protection advice worth seeing beside the decision even when no rusher
+// came free and no call was missed. Praise and bare facts stay behind.
+const ADVICE = /\btwist\b|didn't pass it off|^Max protect against a sim pressure|throw hot to the flame route|before the snap to buy time/i;
+function adviceOf(notes) {
+  const out = notes.filter((n) => ADVICE.test(n));
+  // Under "Twist got home" the way out is enough.
+  return out.some((n) => /^Against a twist/.test(n)) ? out.filter((n) => !/didn't pass it off/.test(n)) : out;
+}
+
 function protectionSection(c, notes) {
   const s = c.s;
   const rv = s.protectionReview;
   if (s.drop && s.drop.run) return null;
-  if (!rv) return notes.length ? { id: "protection", title: "Protection", verdict: null, stats: [], notes } : null;
+  if (!rv) return notes.length ? { id: "protection", title: "Protection", verdict: null, stats: [], notes, advice: adviceOf(notes) } : null;
   const free = rv.free || [];
   const sack = c.kind === "sack";
   const by = manOf(s, c.r.by);
@@ -215,7 +224,8 @@ function protectionSection(c, notes) {
   }
   if (!free.length && sack && !twist) out.unshift("All accounted for, but the rush still got home.");
   if (!free.length && twist && !out.some((n) => /twist/.test(n))) out.unshift("An inside twist got home.");
-  return { id: "protection", title: "Protection", verdict, stats, notes: out.map(tighten), urgent: free.length > 0 || c.checks.presnap < 0 };
+  const said = out.map(tighten);
+  return { id: "protection", title: "Protection", verdict, stats, notes: said, urgent: free.length > 0 || c.checks.presnap < 0, advice: adviceOf(said) };
 }
 
 const READ_WORD = { B: "Answer", A: "Sound", T: "Trap", L: "Best left" };

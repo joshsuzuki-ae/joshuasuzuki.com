@@ -22,8 +22,11 @@ export function pagesOf(sections) {
   const prot = back.find((x) => x.id === "protection");
   // A protection miss is part of the decision: its fix shows up front,
   // unless the calls over the table already give it.
-  const fix = prot && prot.urgent ? (prot.notes || []).filter((n) => !(reads && reads.calls && /^Call .+ before the snap to buy time\.$/.test(n))) : [];
-  const alert = fix.length ? { id: "alert", title: prot.title, verdict: prot.verdict, stats: [], notes: fix } : null;
+  const advice = prot ? (prot.urgent ? prot.notes : prot.advice) || [] : [];
+  const fix = advice.filter((n) => !(reads && reads.calls && / before the snap to buy time\.$/.test(n)));
+  // A pocket that held earns no praise over the cost of holding it.
+  const verdict = prot && prot.verdict && (prot.urgent || prot.verdict.tone !== "good") ? prot.verdict : null;
+  const alert = fix.length ? { id: "alert", title: prot.title, verdict, stats: [], notes: fix } : null;
   if (!reads) {
     if (!front.length) return [{ id: "defense", label: "Defense", lead: back.slice(0, 1), side: back.slice(1) }];
     return [{ id: "read", label: "Your play", lead: front, side: back }];
@@ -35,7 +38,7 @@ export function pagesOf(sections) {
   const below = !!alert && reads.hasOdds && front.length > 0 && right + tall(alert) * 0.7 < left + tall(alert) - 1;
   const pages = [{ id: "read", label: "Reads", lead: alert && !below ? [...front, alert] : front, side: below ? [reads, alert] : [reads] }];
   if (back.length) {
-    const flag = prot && prot.verdict && prot.verdict.tone === "bad" ? "bad" : defense && defense.disguised ? "warn" : "";
+    const flag = prot && prot.verdict && prot.verdict.tone === "bad" ? "bad" : (defense && defense.disguised) || advice.length ? "warn" : "";
     pages.push({ id: "defense", label: "Defense", name: defense ? defense.name : "", flag, lead: back.slice(0, 1), side: back.slice(1) });
   }
   return pages;

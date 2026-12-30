@@ -63,7 +63,7 @@ test("decision and timing open the breakdown beside the reads; the defense has i
     }
     const prot = find(b, "protection");
     const alert = all.find((x) => x.id === "alert");
-    const fix = prot && prot.urgent ? prot.notes.filter((n) => !(find(b, "reads").calls && /^Call /.test(n))) : [];
+    const fix = prot ? (prot.urgent ? prot.notes : prot.advice || []).filter((n) => !(find(b, "reads").calls && / before the snap to buy time\.$/.test(n))) : [];
     assert.equal(!!alert, fix.length > 0, `${where}: a protection miss shows up front`);
     if (alert) {
       alerts++;
@@ -133,11 +133,12 @@ test("common notes and every coverage get shorter and stay sound", async () => {
 
 test("a depth past the actual gain is labeled as the read's typical depth", async () => {
   const { M, W, played } = await setup();
-  const c = { kind: "complete", two: false, throw: true, yards: 20, s: { los: 33, catchInfo: { P: { x: 0, y: 52 } } }, ti: { aim: { x: 0, y: 51.8 } } };
+  const c = { kind: "complete", two: false, throw: true, yards: 20, s: { los: 33, catchInfo: { P: { x: 0, y: 52 } } }, ti: { aim: { x: 0, y: 51.8 } }, g: { why: "A dime: 25 yards in the air." }, row: { air: 25 } };
   const d = W.gradedDepth(c, "Right read, with anticipation: 25 yd in the air.");
   assert.deepEqual(d, { graded: 25, caught: 19 });
-  assert.equal(W.gradedDepth(c, "Right read: 20 yd in the air."), null);
-  assert.equal(W.gradedDepth(c, "Right read: 12 yd in the air."), null);
+  const at = (n) => ({ ...c, g: { why: `A dime: ${n} yards in the air.` }, row: { air: n } });
+  assert.equal(W.gradedDepth(at(20), "Right read: 20 yd in the air."), null);
+  assert.equal(W.gradedDepth(at(12), "Right read: 12 yd in the air."), null);
   assert.equal(W.gradedDepth({ ...c, kind: "incomplete" }, "25 yd in the air."), null);
   assert.equal(W.gradedDepth({ ...c, two: true }, "25 yd in the air."), null);
   assert.deepEqual(W.gradedDepth({ ...c, s: {} }, "25 yd in the air."), { graded: 25, caught: null });
@@ -145,10 +146,15 @@ test("a depth past the actual gain is labeled as the read's typical depth", asyn
   assert.equal(W.depthWords("18 yd in the air.", { graded: 18 }), "Graded as an 18-yd throw.");
   assert.equal(W.depthWords("Late.", null), "Late.");
 
+  let labeled = 0;
   for (const { state, entry } of played) {
     if (entry.result.kind !== "complete" || !state.throwInfo || state.throwInfo.throwaway) continue;
+    const f = M.facts(state, entry);
+    const man = M.manOf(state, state.throwInfo.targetId);
+    if (!f.row || f.moving || (man && man.route && f.row.route !== man.route.name)) continue;
     const gain = Math.max(2, Math.round(entry.result.yards) - 6);
-    const e = { ...entry, twoPt: false, result: { ...entry.result, yards: gain, td: false }, grade: { ...entry.grade, why: `A dime: ${gain + 8} yards in the air.` } };
+    const everyThrow = entry.grade.everyThrow.map((x) => (x === f.row ? { ...x, air: gain + 8 } : x));
+    const e = { ...entry, twoPt: false, result: { ...entry.result, yards: gain, td: false }, grade: { ...entry.grade, everyThrow, why: `A dime: ${gain + 8} yards in the air.` } };
     const r = M.reasonOf(state, e);
     const b = M.breakdownOf(state, e);
     for (const t of strings(b)) sound(t, r.full);
@@ -158,8 +164,10 @@ test("a depth past the actual gain is labeled as the read's typical depth", asyn
     if (!new RegExp(`\\b${gain + 8} yd in the air`).test(r.full)) continue;
     const stat = (l) => dec.stats.find((x) => x.label === l);
     assert.equal(stat("Typical depth").value, `${gain + 8} yd`);
+    labeled++;
     if (stat("Caught at")) assert.ok(parseInt(stat("Caught at").value, 10) <= gain);
   }
+  assert.ok(labeled > 10, `${labeled} labeled`);
 });
 
 test("the man thrown to is in the table and an answer under calls leads it", async () => {
