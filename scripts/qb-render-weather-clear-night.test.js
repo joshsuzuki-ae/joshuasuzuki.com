@@ -33,10 +33,15 @@ test("clear night draws its own sky and air in every venue", async () => {
     assert.ok(luma(L.skyLook.zenith) < luma(L.skyLook.mid) && luma(L.skyLook.mid) < luma(L.skyLook.horizon), what);
     assert.equal(L.skyLook.pic, base.skyLook.pic, what);
     assert.deepEqual(L.inputs, base.inputs, what);
-    assert.ok(Math.abs(luma(L.stands) / luma(base.stands) - 1) <= 0.25, what);
+    // Every venue shares the shaders of lit materials, so a change of
+    // stadium compiles none anew. Only the sky may be tuned.
+    assert.equal(body, air.airBody(base), what);
+    assert.deepEqual(L.stands, base.stands, what);
+    assert.equal(L.led, base.led, what);
     assert.ok(L.flare.beam > 0, what);
     const W = inputs.createWeatherInputs(spec.specFor(L, "night"));
     assert.ok(W.lit && !JSON.stringify(spec.rigFor(L, W)).includes("null"), what);
+    assert.deepEqual(spec.rigFor(L, W), spec.rigFor(base, inputs.createWeatherInputs(spec.specFor(base, "night"))), what);
   }
 });
 

@@ -8,7 +8,7 @@ import { clearSky, clearAir } from "./clear-night-sky.js";
 const DEG = Math.PI / 180;
 // A color scaled by k and tinted by t, for tuning one venue.
 const by = (c, k, t = [1, 1, 1]) => c.map((v, i) => +(v * k * t[i]).toFixed(4));
-const WARM = [1.08, 1, 0.9], COOL = [0.94, 1, 1.08], TEAL = [0.93, 1.03, 1.04];
+const WARM = [1.08, 1, 0.9], COOL = [0.94, 1, 1.08];
 
 const STANDS = [1.92, 1.94, 2.14], AIR = [0.006, 0.007, 0.0105], GLOW = [0.044, 0.052, 0.082];
 
@@ -38,17 +38,16 @@ const NIGHT = {
   vis: { tint: [0.002, 0.003, 0.007], amt: 0.66 },
   post: { bloom: 0.3, vignette: 0.4, clarity: 0.36 },
   grade: { contrast: 0.44, vib: 0.2, sat: 1.06, green: 0.36, olive: 0.02, teal: 0.07, shadow: [-0.014, -0.002, 0.027], high: [0.012, 0.008, 0] },
+  // Only the sky differs by venue. `stands`, `led` and `air` are written
+  // into the shaders of every lit material, so tuning them here would
+  // compile those anew at each change of stadium.
   venues: {
-    // The ring roof already glows.
-    halo: { stands: by(STANDS, 0.92), air: { glow: by(AIR, 0.8) }, led: 0.75 },
-    // Dark stands under deep roofs.
-    span: { stands: by(STANDS, 1.15, TEAL), air: { glow: by(AIR, 1.1, TEAL) } },
     // Open to the river and the town beyond.
-    open: { stands: by(STANDS, 1.1), skyLook: { city: [0.07, 0.037, 0.018], cityFall: 8, cityYaw: 90, glow: by(GLOW, 0.8), rim: 0.28, fall: 4.2, cloud: 0.55 } },
+    open: { skyLook: { city: [0.07, 0.037, 0.018], cityFall: 8, cityYaw: 90, glow: by(GLOW, 0.8), rim: 0.28, fall: 4.2, cloud: 0.55 } },
     // Thin mountain air: a deeper sky, less town, more stars.
     DEN: { skyLook: { city: [0.03, 0.022, 0.022], cityFall: 7, glow: by(GLOW, 0.72, COOL), wisp: 0.4, stars: 0.25, mid: [0.003, 0.008, 0.036] } },
     // Warmer light on old stone.
-    heritage: { stands: by(STANDS, 1, WARM), air: { glow: by(AIR, 1, WARM) }, skyLook: { glow: by(GLOW, 0.95, WARM) } },
+    heritage: { skyLook: { glow: by(GLOW, 0.95, WARM) } },
   },
 };
 
