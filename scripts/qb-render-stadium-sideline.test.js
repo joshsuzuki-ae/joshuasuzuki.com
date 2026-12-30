@@ -562,7 +562,8 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   scrub();
   L.paused = true; F.run(0.5);
   assert.ok(Math.abs(k.it.y - seen[120]) < 0.01);
-  Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: 30, ball: [26, 26, 1], t: 0, length: 0 });
+  Object.assign(L, { replay: false, paused: false, cut: true, length: 0, won: TD }); F.show(7); F.run(0.5);
+  Object.assign(L, { won: null, cut: true, phase: "presnap", los: 30, ball: [26, 26, 1], t: 0 });
   s.setSnap({ los: 30, togo: 10, down: 1, ballX: 26 });
   const obs = s.obstacles();
   F.tick();
@@ -571,6 +572,12 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   for (const { c } of s.carts) for (let d = 0; d <= c.len; d += 0.5) {
     assert.ok(obs.some((o) => o.x === c.x && Math.abs(o.y - c.y - d) < o.r), "part of the cart's track is left open");
   }
+  // The next play's replay keeps time with it.
+  F.run(0.5);
+  for (let i = 0; i < 210; i++) { F.show(i / 30); F.tick(); seen[i] = k.it.y; }
+  assert.ok(seen[150] > seen[90] + 3);
+  F.show(7); F.run(0.5);
+  scrub();
   s.dispose();
 });
 

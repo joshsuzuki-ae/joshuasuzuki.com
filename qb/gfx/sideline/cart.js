@@ -27,6 +27,9 @@ export function cutCart(c, t) {
   c.path.length = n; c.v = (a - b) * RATE; c.goal = a; c.going = abs(c.v) > 0.05;
 }
 
+// Moves the whole path `by` seconds along the clock.
+export function shiftCart(c, by) { c.k0 += Math.round(by * RATE); }
+
 export function cartAt(c, t) {
   const P = c.path, q = clamp(t * RATE - c.k0, 0, P.length - 1), i = floor(q), j = min(P.length - 1, i + 1);
   return P[i] + (P[j] - P[i]) * (q - i);

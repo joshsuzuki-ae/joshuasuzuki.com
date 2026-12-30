@@ -11,7 +11,7 @@ import { createWatch } from "./watch.js";
 import { restOf, homeOf } from "./gait.js";
 import { createSkinBatch, casterGeometry, RIG, RUNS } from "./skin.js";
 import { createShade, bodyCaster, limb } from "./shade.js";
-import { createCart, cartHome, parkCart, cutCart, driveCart, cartAt } from "./cart.js";
+import { createCart, cartHome, parkCart, cutCart, shiftCart, driveCart, cartAt } from "./cart.js";
 import { contactMaterial, createTable, peopleMaterial, propMaterial } from "./materials.js";
 
 export { loadSideline } from "./load.js";
@@ -209,7 +209,8 @@ export function createSideline({ light, theme, snap, loaded }) {
   contact.renderOrder = 1; // over the turf's blended blades
   for (const k of carts) roll(k, k.c.s);
   // `edge` is how far the carts have driven, in play `drove`. Back from a
-  // replay to that play's end, they carry on from `edge`, `ahead` of the clock.
+  // replay to that play's end, they carry on from `edge`, `ahead` of the
+  // clock until the play is over.
   let edge = -1e9, wasReplay = false, wasPhase = "", drove = 0, ahead = 0;
   const drive = () => {
     let t = S.replay ? S.clock : S.clock + ahead;
@@ -218,6 +219,9 @@ export function createSideline({ light, theme, snap, loaded }) {
       t = S.clock; ahead = 0;
       if (t < edge && S.dead && id && id === drove) { ahead = edge - t; t = edge; }
       else if (t < edge) { for (const k of carts) cutCart(k.c, t); edge = t; }
+    } else if (ahead && !S.replay && id !== drove) {
+      for (const k of carts) shiftCart(k.c, -ahead);
+      t = edge = S.clock; ahead = 0;
     }
     const next = !S.replay && S.phase === "presnap" && (wasReplay || wasPhase !== "presnap");
     wasReplay = S.replay; wasPhase = S.phase;
