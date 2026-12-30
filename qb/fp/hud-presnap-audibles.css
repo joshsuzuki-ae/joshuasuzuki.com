@@ -1,118 +1,186 @@
-/* The audible menu. */
+/* The audible menu. The frame it shares with the Adjust drawer is in
+   hud-presnap-drawer.css; every rule here stays inside .ps-menu. */
 
-/* Audibles. */
-body.fp .fp-stage .ps-menu {
+body.fp .fp-stage .ps-menu.ps-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0;
 }
 
-body.fp .fp-stage .ps-menu .ps-head {
+body.fp .fp-stage .ps-menu.ps-panel .ps-head {
   grid-column: 1 / -1;
+  gap: 8px;
+  min-height: 30px;
+  padding: 1px 3px 0 12px;
+  border-bottom: 0;
 }
 
-body.fp .fp-stage .ps-price {
+body.fp .fp-stage .ps-menu.ps-panel .ps-head h2 {
+  flex: none;
+  font-size: 17px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-price {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
   margin-right: auto;
   color: var(--hud-text-2);
-  font: 500 13.5px / 1.2 var(--hud-body);
+  font: 500 13px / 1.15 var(--hud-body);
+  white-space: nowrap;
 }
 
-body.fp .fp-stage .ps-price .hud-ico {
-  width: 15px;
-  height: 15px;
+body.fp .fp-stage .ps-menu.ps-panel .ps-price .hud-ico {
+  width: 14px;
+  height: 14px;
   color: var(--hud-text-3);
 }
 
-body.fp .fp-stage .ps-price.warn,
-body.fp .fp-stage .ps-price.warn .hud-ico {
+body.fp .fp-stage .ps-menu.ps-panel .ps-price.warn {
+  color: var(--hud-warn);
+  white-space: normal;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-price.warn .ps-cost {
+  background: var(--hud-warn-soft);
   color: var(--hud-warn);
 }
 
-body.fp .fp-stage .ps-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--hud-text-3);
-  font: 700 var(--hud-t-xs) / 1 var(--hud-display);
-  letter-spacing: var(--hud-track-wide);
-  text-transform: uppercase;
-}
-
-body.fp .fp-stage .ps-hint kbd:last-of-type {
-  margin-right: 4px;
-}
-
-body.fp.touch .fp-stage .ps-hint {
+body.fp .fp-stage .ps-menu.ps-panel .ps-price.warn .hud-ico,
+body.fp .fp-stage .ps-menu.ps-panel .ps-cost-brief {
   display: none;
 }
 
-body.fp .fp-stage .ps-auds {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 6px;
+body.fp .fp-stage .ps-menu.ps-panel .ps-x {
+  flex: none;
+  gap: 4px;
+  height: 26px;
+  padding: 0 5px;
 }
 
-body.fp .fp-stage .ps-panel .ps-aud {
+/* Keys. */
+body.fp .fp-stage .ps-menu.ps-panel .ps-hint {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  color: var(--hud-text-2);
+  font: 700 13px / 1 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-caps {
+  display: inline-flex;
+  gap: 3px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-hint kbd {
+  min-width: 22px;
+  height: 22px;
+  border-color: var(--hud-line-3);
+  background: var(--hud-raised-2);
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-hint kbd.ps-arrow {
+  padding: 0;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-arrow .hud-ico {
+  width: 15px;
+  height: 15px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-arrow path {
+  stroke-width: 2.8;
+}
+
+body.fp.touch .fp-stage .ps-menu.ps-panel .ps-hint {
+  display: none;
+}
+
+@media (hover: none) {
+  body.fp .fp-stage .ps-menu.ps-panel .ps-hint {
+    display: none;
+  }
+}
+
+/* Rows. */
+body.fp .fp-stage .ps-menu.ps-panel .ps-auds {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 2px 5px 6px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-auds .ps-note {
+  padding: 8px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud {
   position: relative;
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   grid-template-areas: "n t c";
   align-content: center;
   align-items: center;
-  gap: 4px 12px;
-  min-height: 37px;
-  padding: 3px 10px;
+  gap: 2px 9px;
+  min-height: 30px;
+  padding: 2px 6px 2px 8px;
   border-radius: var(--hud-r);
   background: transparent;
 }
 
-body.fp .fp-stage .ps-panel .ps-aud.at {
-  background: var(--hud-raised-2);
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.at {
+  background: var(--hud-raised-3);
   box-shadow: inset 3px 0 0 var(--hud-accent);
 }
 
-body.fp .fp-stage .ps-n {
+body.fp .fp-stage .ps-menu.ps-panel .ps-n {
+  grid-area: n;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 25px;
+  width: 22px;
+  height: 22px;
   box-sizing: border-box;
   border: 1px solid var(--hud-line-2);
   border-bottom-width: 2px;
-  border-radius: var(--hud-r);
+  border-radius: var(--hud-r-sm);
   background: var(--hud-raised);
   color: var(--hud-text);
-  font: 800 16px / 1 var(--hud-display);
+  font: 800 15px / 1 var(--hud-display);
 }
 
-body.fp .fp-stage .ps-aud.at .ps-n {
-  border-color: var(--hud-text);
-  background: var(--hud-text);
-  color: var(--hud-ink);
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.at .ps-n {
+  border-color: var(--hud-accent);
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
 }
 
 /* Name and kind share a line; a kind with no room drops out of sight. */
-body.fp .fp-stage .ps-what {
+body.fp .fp-stage .ps-menu.ps-panel .ps-what {
   grid-area: t;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 8px 8px;
   min-width: 0;
-  height: 24px;
+  height: 22px;
   overflow: hidden;
 }
 
-body.fp .fp-stage .ps-n { grid-area: n; }
-body.fp .fp-stage .ps-code { grid-area: c; }
-
-body.fp .fp-stage .ps-panel .ps-aud b {
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud b {
   grid-area: t;
   flex: none;
   max-width: 100%;
@@ -120,130 +188,304 @@ body.fp .fp-stage .ps-panel .ps-aud b {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  color: var(--hud-text);
-  font: 800 22px / 24px var(--hud-display);
+  color: var(--hud-text-2);
+  font: 800 20px / 22px var(--hud-display);
   letter-spacing: var(--hud-track-tight);
   text-transform: uppercase;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-body.fp .fp-stage .ps-panel .ps-aud.long b {
-  font-size: 20px;
-  letter-spacing: 0.01em;
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.at b {
+  color: var(--hud-text);
 }
 
-body.fp .fp-stage .ps-kind {
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.long b {
+  font-size: 17px;
+  letter-spacing: 0;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.wrap .ps-what {
+  height: auto;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.wrap b {
+  font-size: 16px;
+  line-height: 16px;
+  letter-spacing: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.wrap .ps-kind {
+  display: none;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-kind {
   grid-area: k;
-  color: var(--hud-text-2);
-  font: 500 13.5px / 1 var(--hud-body);
+  color: var(--hud-text-3);
+  font: 500 13px / 1 var(--hud-body);
   white-space: nowrap;
 }
 
-body.fp .fp-stage .ps-code {
-  padding: 4px 8px;
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.at .ps-kind {
+  color: var(--hud-text-2);
+}
+
+body.fp .fp-stage .ps-menu.ps-panel .ps-code {
+  grid-area: c;
+  padding: 3px 6px;
   border: 1px solid var(--hud-line-2);
   border-radius: var(--hud-r-sm);
   color: var(--hud-text-2);
-  font: 700 15px / 1 var(--hud-display);
-  letter-spacing: 0.1em;
+  font: 700 14px / 1 var(--hud-display);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-body.fp .fp-stage .ps-aud.at .ps-code {
+body.fp .fp-stage .ps-menu.ps-panel .ps-aud.at .ps-code {
   border-color: var(--hud-line-3);
+  background: var(--hud-raised);
   color: var(--hud-text);
 }
 
-body.fp .fp-stage .ps-preview {
+body.fp .fp-stage .ps-menu.ps-panel .ps-preview {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 7px 8px 7px 2px;
+  align-items: center;
+  padding: 2px 6px 6px 1px;
 }
 
-body.fp .fp-stage .ps-view {
+body.fp .fp-stage .ps-menu.ps-panel .ps-view {
   overflow: hidden;
   border-radius: var(--hud-r);
   box-shadow: 0 0 0 1px var(--hud-line-2);
 }
 
-body.fp .fp-stage .ps-thumb {
+body.fp .fp-stage .ps-menu.ps-panel .ps-thumb {
+  grid-area: v;
   overflow: hidden;
   border-radius: var(--hud-r-sm);
   box-shadow: 0 0 0 1px var(--hud-line);
 }
 
-body.fp.touch .fp-stage .ps-n {
-  display: none;
-}
-
-body.fp.touch .fp-stage .ps-panel .ps-aud {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "t c";
-  padding-left: 14px;
-}
-
-body.fp .fp-stage .ps-menu:not([data-shape="wide"]) {
+body.fp .fp-stage .ps-menu.ps-panel.empty[data-shape="wide"] {
   grid-template-columns: minmax(0, 1fr);
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-auds {
-  gap: 3px;
-  padding: 5px;
+/* Touch. */
+body.fp.touch .fp-stage .ps-menu.ps-panel .ps-n {
+  display: none;
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-aud {
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "n t t v" "n c k v";
-  gap: 1px 8px;
-  padding: 2px 4px 2px 12px;
-  background: var(--hud-raised);
+body.fp.touch .fp-stage .ps-menu.ps-panel .ps-aud {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "t c";
+  min-height: 44px;
+  padding-left: 12px;
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-aud:hover {
-  background: var(--hud-raised-2);
+body.fp.touch .fp-stage .ps-menu.ps-panel .ps-x {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-what {
+body.fp.touch .fp-stage .ps-menu.ps-panel[data-shape="wide"] .ps-head {
+  padding-right: 0;
+}
+
+/* Phones: title, cost and Close in a rail beside the rows. */
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) {
+  grid-template-columns: 66px minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas: "title rows" "price rows" "close rows";
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-head {
   display: contents;
 }
 
-body.fp.touch .fp-stage .ps-panel:not([data-shape="wide"]) .ps-aud {
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-head h2 {
+  grid-area: title;
+  justify-self: center;
+  padding: 12px 0 0;
+  font-size: 16px;
+  line-height: 16px;
+  letter-spacing: 0;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-price {
+  grid-area: price;
+  flex-direction: column;
+  align-self: start;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 5px 0;
+  font-size: 12px;
+  line-height: 1.15;
+  text-align: center;
+  white-space: normal;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-cost-note {
+  display: none;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-cost-brief {
+  display: block;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-x {
+  grid-area: close;
+  place-self: end center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  position: relative;
+  isolation: isolate;
+  margin: 0 0 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--hud-text);
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-x::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  z-index: -1;
+  border-radius: var(--hud-r);
+  background: var(--hud-raised-2);
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-x kbd {
+  display: none;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-x .hud-ico {
+  width: 18px;
+  height: 18px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-auds {
+  grid-area: rows;
+  gap: 2px;
+  padding: 4px 4px 4px 0;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "n t t v" "n c k v";
+  gap: 1px 7px;
+  min-height: 44px;
+  padding: 2px 3px 2px 10px;
+  background: var(--hud-raised);
+}
+
+body.fp.touch .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "t t v" "c k v";
+  padding-left: 10px;
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-code {
-  padding: 2px 6px;
-  font-size: 14px;
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-what {
+  display: contents;
 }
 
-body.fp .fp-stage .ps-panel:not([data-shape="wide"]) .ps-aud b {
-  font-size: 20px;
-  line-height: 22px;
-}
-
-body.fp .fp-stage .ps-thumb {
-  grid-area: v;
-}
-
-body.fp .fp-stage .ps-panel[data-shape="short"] .ps-auds {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 5px;
-}
-
-body.fp .fp-stage .ps-panel[data-shape="short"] .ps-aud {
-  min-height: 46px;
-  padding-top: 2px;
-  padding-bottom: 2px;
-  row-gap: 1px;
-}
-
-body.fp .fp-stage .ps-panel[data-shape="short"] .ps-aud b {
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud b {
+  color: var(--hud-text);
   font-size: 19px;
   line-height: 20px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud.long b {
+  font-size: 16px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud.wrap b {
+  font-size: 15px;
+  line-height: 15px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-code {
+  padding: 1px 5px;
+  font-size: 14px;
+  letter-spacing: 0.07em;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-kind {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--hud-text-2);
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+/* A finger needs no highlight; a keyboard in a small window does. */
+body.fp.touch .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud.at {
+  background: var(--hud-raised);
+  box-shadow: none;
+}
+
+body.fp.touch .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud.at .ps-code {
+  border-color: var(--hud-line-2);
+  background: transparent;
+  color: var(--hud-text-2);
+}
+
+body.fp.touch .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud:active,
+body.fp:not(.touch) .fp-stage .ps-menu.ps-panel:not([data-shape="wide"]) .ps-aud.at {
+  background: var(--hud-raised-3);
+}
+
+/* Sideways phones: two by two. */
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-head h2 {
+  padding-top: 7px;
+  font-size: 15px;
+  line-height: 15px;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-price {
+  flex-direction: row;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 4px 0;
+  white-space: nowrap;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-price:not(.warn) .ps-cost-brief {
+  display: none;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-price .ps-cost {
+  padding: 2px 4px;
+}
+
+/* Late, the warning takes the title's place so the menu keeps its height. */
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"]:has(.ps-price.warn) .ps-head h2 {
+  display: none;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-price.warn {
+  grid-row: 1 / 3;
+  flex-flow: row wrap;
+  gap: 2px 4px;
+  padding: 5px 5px 0;
+  line-height: 1.1;
+  white-space: normal;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-x {
+  margin: 0;
+}
+
+body.fp .fp-stage .ps-menu.ps-panel[data-shape="short"] .ps-auds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }

@@ -1,0 +1,18 @@
+{"version": 1, "sprites": {"ball": {"url": "ball.mp3", "sr": 44100, "marker": 0.05, "bytes": 38788, "ch": 1}}, "clips": {
+  "kick.1": {"sprite": "ball", "s": 0.13, "d": 0.158, "hit": 0.0026, "gain": 1.0},
+  "kick.2": {"sprite": "ball", "s": 0.368, "d": 0.1313, "hit": 0.0028, "gain": 1.0},
+  "kick.3": {"sprite": "ball", "s": 0.5793, "d": 0.166, "hit": 0.0026, "gain": 1.0},
+  "kick.4": {"sprite": "ball", "s": 0.8254, "d": 0.1517, "hit": 0.0028, "gain": 1.0},
+  "punt.1": {"sprite": "ball", "s": 1.057, "d": 0.1719, "hit": 0.0036, "gain": 1.7},
+  "punt.2": {"sprite": "ball", "s": 1.3089, "d": 0.1577, "hit": 0.0032, "gain": 1.7},
+  "punt.3": {"sprite": "ball", "s": 1.5466, "d": 0.1637, "hit": 0.0037, "gain": 1.7},
+  "punt.4": {"sprite": "ball", "s": 1.7903, "d": 0.1548, "hit": 0.0037, "gain": 1.7},
+  "bounce.1": {"sprite": "ball", "s": 2.0251, "d": 0.1556, "hit": 0.005, "gain": 0.8},
+  "bounce.2": {"sprite": "ball", "s": 2.2608, "d": 0.1605, "hit": 0.005, "gain": 0.8},
+  "bounce.3": {"sprite": "ball", "s": 2.5013, "d": 0.1657, "hit": 0.005, "gain": 0.8},
+  "bounce.4": {"sprite": "ball", "s": 2.747, "d": 0.182, "hit": 0.005, "gain": 0.8},
+  "bounce.5": {"sprite": "ball", "s": 3.009, "d": 0.1585, "hit": 0.005, "gain": 0.8},
+  "bounceSoft.1": {"sprite": "ball", "s": 3.2476, "d": 0.1364, "hit": 0.005},
+  "bounceSoft.2": {"sprite": "ball", "s": 3.464, "d": 0.1406, "hit": 0.005},
+  "bounceSoft.3": {"sprite": "ball", "s": 3.6846, "d": 0.1259, "hit": 0.005}
+}}
