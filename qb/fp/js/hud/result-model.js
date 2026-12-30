@@ -245,7 +245,9 @@ const WORTH = /^(?:A dime: (\d+) yards? in the air|Through the sticks in the air
 // the play agrees with them.
 function worthWords(m, c, st) {
   const [, deep, sticks, mid, short, under, how = ""] = m;
-  const n = Number(deep || sticks || mid || 0);
+  const keyed = Number(deep || sticks || mid || 0);
+  // The key's depth is typical for the read; a yard or two past the actual gain reads as a mistake.
+  const n = c.kind === "complete" && c.yards > 0 && keyed > c.yards && keyed - c.yards <= 3 ? c.yards : keyed;
   const head = [readWord(c, st.sound), timingWord(c, how, st.beat)].filter(Boolean).join(", ");
   const togo = num(c.s.togo) ? c.s.togo : Infinity;
   const goalToGo = num(c.s.los) && c.s.los + togo >= GOAL_OPP;
@@ -986,7 +988,7 @@ export function toolOf(label) {
   let tone = "";
   const detail = [];
   if ((m = /^Timeout \((\d+)\)$/.exec(name))) [group, name] = ["clock", "Timeout"], detail.push(`${m[1]} left`);
-  else if ((m = /^Tempo: (.+)$/.exec(name))) [group, name] = ["clock", m[1]], detail.push("Tempo");
+  else if ((m = /^Tempo: (.+)$/.exec(name))) [group, name] = ["clock", "Tempo"], detail.push(m[1] === "Hurry" ? "Hurry-up" : m[1]);
   else if ((m = /^(\d+)-yd FG(?: \((\d+%)\))?$/.exec(name))) [group, name] = ["kick", `${m[1]}-yd FG`], m[2] && detail.push(m[2]);
   else if (name === "Punt") group = "kick";
   else if (name === "Spike" || name === "Kneel") group = "clock";

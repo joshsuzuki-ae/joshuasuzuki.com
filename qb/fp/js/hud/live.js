@@ -274,9 +274,20 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     }
   }
 
+  // Whether the result bar offers the choice a prompt asks for.
+  const offered = () => !!stage.querySelector("[data-all22]:not([hidden]) .rs-root.choosing");
+
   function placeToast(from = null) {
     if (toast.hidden) return placed.delete("toast");
-    if (toast.classList.contains("waits") && banner.hidden && !settling()) toast.classList.remove("waits");
+    if (toast.classList.contains("waits") && banner.hidden && !settling()) {
+      if (offered()) {
+        toast.hidden = true;
+        layout.rects.delete("toast");
+        hush();
+        return null;
+      }
+      toast.classList.remove("waits");
+    }
     const obs = fixed();
     for (const n of ["radio", "banner"]) if (placed.has(n)) obs.push(placed.get(n));
     const z = scale();
@@ -462,7 +473,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   // Fills the toast and returns how long it should stay, or 0 to show nothing.
   function say(text, ms, kind) {
     let t = toastOf(text, kind);
-    if (!t) return 0;
+    if (!t || (t.waits && offered())) return 0;
     const now = clock.now();
     const prev = !toast.hidden ? cur : null;
     // The caption says the same in its own header.

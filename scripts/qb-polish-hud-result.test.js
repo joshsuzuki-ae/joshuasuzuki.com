@@ -141,6 +141,8 @@ test("the reason qualifies a grade that points away from the outcome", async () 
   assert.match(r.link, /^A rare pick/);
   r = M.reasonOf({ ...s, togo: 7 }, as({ kind: "complete", yards: 8 }, { play: 0, why: "6 yards in the air, short of the sticks." }, { firstDown: true }));
   assert.ok(!/short of the sticks/.test(r.text), r.text);
+  r = M.reasonOf(s, as({ kind: "complete", yards: 10 }, { play: 0.5, why: "Through the sticks in the air: 11 yards." }, { firstDown: true }));
+  assert.match(r.text, /10 yd in the air, past the sticks/);
   r = M.reasonOf(s, as({ kind: "complete", yards: 5 }, { play: -0.5, why: "Late." }));
   assert.match(r.text, /late/i);
   assert.equal(r.tag, "Graded on the read");
@@ -332,7 +334,7 @@ test("a Situation's buttons read as a name over its detail", async () => {
   assert.deepEqual(M.toolOf("47-yd FG (83%) · -13s"), { group: "kick", name: "47-yd FG", detail: "83% · -13s", tone: "" });
   assert.deepEqual(M.toolOf("Spike · -2s"), { group: "clock", name: "Spike", detail: "-2s", tone: "" });
   assert.deepEqual(M.toolOf("Timeout (2)"), { group: "clock", name: "Timeout", detail: "2 left", tone: "" });
-  assert.deepEqual(M.toolOf("Tempo: Hurry"), { group: "clock", name: "Hurry", detail: "Tempo", tone: "" });
+  assert.deepEqual(M.toolOf("Tempo: Hurry"), { group: "clock", name: "Tempo", detail: "Hurry-up", tone: "" });
   assert.deepEqual(M.toolOf("Punt · expires"), { group: "kick", name: "Punt", detail: "Clock expires", tone: "bad" });
   assert.equal(M.toolOf("40-yd FG · 2MW").detail, "To 2:00 warning");
   assert.equal(M.toolOf("Kneel · ices it").tone, "good");
