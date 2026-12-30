@@ -103,6 +103,11 @@ const NIGHT_SNOW = {
 
 export const looks = { "night-rain": NIGHT_RAIN, "night-snow": NIGHT_SNOW };
 
+// Every venue shares these looks' shaders: air.glow, air.far, stands and
+// led go in as uniforms (venue-uniforms.js). Only skyLook and flare may
+// still differ in code, and hazeCol is a uniform already.
+export const shared = true;
+
 // Optional GLSL of these looks' own. Return null to keep the shared code.
 // sky(L, K): { pars, body, after } for sky.js. `body` replaces the shared
 //   body and sets vec3 c from vec3 d; up, hz, st, deck, tone, scud (and cu,

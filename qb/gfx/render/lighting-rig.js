@@ -72,6 +72,8 @@ export function resolveRig(look) {
     rim: Math.max(0, num(F && F.rim, 1)),
     spill: (F && rgb(F.spill)) || [0, 0, 0],
     shadows: stadiumShadow || !F ? 0 : Math.max(0, num(F.shadows, 1)),
+    // Spill that varies by venue goes in as a uniform, so programs are shared.
+    ...(F && F.sharedSpill ? { sharedSpill: true } : {}),
   };
   const rig = {
     apply: !hand, hand, given: !!look.rig,
@@ -117,6 +119,7 @@ export function rigUniforms(rig, U, { ambient = 1, around = 0.8 } = {}) {
     // key light three.js hands out, w: scale of its environment light.
     uGxRMix: v4(ambient, around, 1, 1),
   };
+  if (rig.floods.sharedSpill) M.uGxRSpill = { value: new THREE.Vector3(...rig.floods.spill.map((c) => +glf(c * (1 / Math.PI)))) };
   if (rig.floods.shadows > 0) Object.assign(M, crossUniforms(rig));
   if (rig.bridge) Object.assign(M, { uGxRCross: rig.bridge.tWxShade, uGxRBox: rig.bridge.uWxShadeBox, uGxRShare: rig.bridge.uWxShadeMix });
   return M;
@@ -181,12 +184,12 @@ vec3 gxFloods(vec3 w, vec3 n) {
 }` : `vec3 gxBankDir(int i, vec3 w) { return vec3(0.0, 0.0, 1.0); }
 vec3 gxBankCol(int i, vec3 w) { return vec3(0.0); }
 vec3 gxFloods(vec3 w, vec3 n) { return vec3(0.0); }`}
-${luma(F.spill) > 0 ? `vec3 gxSpill(vec3 w, vec3 n) {
+${luma(F.spill) > 0 ? `${F.sharedSpill ? "uniform vec3 uGxRSpill;\n" : ""}vec3 gxSpill(vec3 w, vec3 n) {
   vec2 q = w.xy - ${C};
   float swell = 0.86 + 0.14 * sin(atan(q.y * 0.6, q.x + 1e-4) * 9.0 + 1.0);
   float inside = 1.0 - smoothstep(${glf(B.depth * 0.88)}, ${glf(B.depth * 1.14)}, length(max(abs(q) - vec2(${glf(B.hw)}, ${glf(B.hl)}), 0.0)));
   float face = clamp(dot(n, normalize(vec3(-q * vec2(1.0, 0.5), 30.0))) * 0.6 + 0.45, 0.0, 1.0);
-  return ${glv(F.spill, 1 / Math.PI)} * (swell * face * mix(1.15, 0.62, smoothstep(4.0, ${glf(B.top)}, w.z)) * mix(0.15, 1.0, inside));
+  return ${F.sharedSpill ? "uGxRSpill" : glv(F.spill, 1 / Math.PI)} * (swell * face * mix(1.15, 0.62, smoothstep(4.0, ${glf(B.top)}, w.z)) * mix(0.15, 1.0, inside));
 }` : "vec3 gxSpill(vec3 w, vec3 n) { return vec3(0.0); }"}
 vec3 gxLit(vec3 albedo, vec3 w, vec3 n, float vis, float ao) {
   return albedo * (gxKey(w, n, vis) + gxFloods(w, n) * mix(0.5, 1.0, ao) + (gxAmbient(w, n) + gxBounce(w, n) + gxSpill(w, n)) * ao);

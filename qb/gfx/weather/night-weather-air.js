@@ -23,7 +23,8 @@ const CORNER = "vec2(0.838, 0.545)";
 //   aloft            share of the glow left for a camera above the field
 //   veil             how much of what lies behind the glow hides
 //   far              light added to scenery well beyond the bowl
-export function wetAir(L, { num, v3 }) {
+// With K.shared, glow and far come in as uniforms (venue-uniforms.js).
+export function wetAir(L, { num, v3, shared }) {
   const A = L.air;
   if (!A || !A.glow) return null;
   const most = A.most ?? 0.8, [rx, ry] = A.reach || [95, 135];
@@ -65,8 +66,8 @@ export function wetAir(L, { num, v3 }) {
     // QB1's vision cone stays clear of it.
     g *= uVis.w > 0.5 ? 0.25 : 1.0;
     keep = (1.0 - f) * (1.0 - min(g * ${num(A.veil ?? 0.2)}, 0.6));
-    add = uHazeCol * f + ${v3(A.glow)} * g;${A.far ? `
-    add += ${v3(A.far)} * clamp((length(w.xy - ${mid}) - 300.0) / 200.0, 0.0, 1.0);` : ""}
+    add = uHazeCol * f + ${shared ? "uWxAirGlow" : v3(A.glow)} * g;${A.far || shared ? `
+    add += ${shared ? "uWxAirFar" : v3(A.far)} * clamp((length(w.xy - ${mid}) - 300.0) / 200.0, 0.0, 1.0);` : ""}
   }
   return col * keep + add;`;
   return { body };

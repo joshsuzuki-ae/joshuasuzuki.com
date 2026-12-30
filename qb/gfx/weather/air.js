@@ -1,14 +1,15 @@
 // The air between the eye and what it sees: haze that gathers with
 // distance, thins with height, and lights up toward the sun or the
-// floodlight banks. Everything here is constant, since the shared GLSL
-// declares no uniforms of this folder's.
+// floodlight banks. Everything here is constant but what a look tunes to
+// each venue, which comes in as uniforms (venue-uniforms.js).
 import { num, v3, wrap } from "./glsl.js";
+import { sharesGlsl, withVenue } from "./venue-uniforms.js";
 import { BANKS, groupOf } from "./looks.js";
 import { dirOf } from "./spec.js";
 
 export function airBody(L) {
   const A = L.air || {}, S = L.skyLook;
-  const G = groupOf(L), own = (G.air && G.air(L, { BANKS, dirOf, num, v3 })) || {};
+  const G = groupOf(L), own = (G.air && G.air(L, { BANKS, dirOf, num, v3, shared: sharesGlsl(L) })) || {};
   if (own.body) return own.body;
   const start = num(A.start ?? 22);
   // Mean density along the ray when haze thins with height.
@@ -39,6 +40,6 @@ export function airBody(L) {
   return mix(col, air, f);`;
 }
 
-export const withAir = (src, L) => wrap(src, "gxAir", airBody(L));
+export const withAir = (src, L) => withVenue(wrap(src, "gxAir", airBody(L)), L);
 // Under a rig the rig's own air stands in should gxAir ever change shape.
-export const withAirIf = (src, L) => (/vec3\s+gxAir\s*\(\s*vec3\s+col\s*,\s*vec3\s+w\s*\)/.test(src) ? withAir(src, L) : src);
+export const withAirIf = (src, L) => (/vec3\s+gxAir\s*\(\s*vec3\s+col\s*,\s*vec3\s+w\s*\)/.test(src) ? withAir(src, L) : withVenue(src, L));
