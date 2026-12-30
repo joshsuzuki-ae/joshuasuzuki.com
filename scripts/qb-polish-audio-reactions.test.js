@@ -21,7 +21,8 @@ test("the reactions pack keeps the shape of the takes it replaces", () => {
   assert.ok(sp.bytes <= 1_300_000 && sp.ch === 1 && sp.sr >= 32000);
   const mine = byGroup(ix);
   const old = byGroup(bankIndex);
-  for (const g of ["react.ooh", "react.groan"]) assert.ok(mine[g], g);
+  assert.ok(mine["react.ooh"]);
+  assert.ok(!mine["react.groan"], "groans keep the old takes");
   const first = Object.values(ix.clips).sort((a, b) => a.s - b.s)[0];
   assert.ok(first.s + first.d > 4, "a long clip leads the sprite");
   for (const [g, takes] of Object.entries(mine)) {

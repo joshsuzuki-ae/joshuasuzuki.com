@@ -29,26 +29,20 @@ FIN = 0.06  # fade in, seconds
 
 # Sources (Freesound ids).
 MISS, EXCITED, GOAL, WAVES = 829452, 829453, 829455, 829456  # 29,546 people in an open stadium
-MISS3, MISS_B, OOH3, OOH_LONG = 237674, 237675, 237682, 237683  # near misses in another stadium
+MISS_B, OOH3 = 237675, 237682  # near misses in another stadium
 GOAL_B = 237679
 FREEKICK = 196464  # a near miss from a free kick
-OUTRAGE = 577098  # a large arena crowd upset at a missed call
 
 # How far the loudest 3 s sat under the loudest moment in the old takes.
 # Each tail is ridden down just far enough to carry the same energy.
-BODY = {"react.td": -0.9, "react.big": -2.5, "react.cheer": -3.8, "react.ooh": -5.2, "react.groan": -4.3}
+BODY = {"react.td": -0.9, "react.big": -2.5, "react.cheer": -3.8, "react.ooh": -5.2}
 
 
-def take(key, t, d, r=1.0, hpf=90, fall=0.0):
-    """`d` seconds of a recording from `t`, matched on its loudest moment.
-    `fall` lets the pitch drift down by that fraction over the clip."""
+def take(key, t, d, hpf=90):
+    """`d` seconds of a recording from `t`, matched on its loudest moment."""
     lead, n = 0.15, int(round(d * 100)) * (SR // 100)
-    x = dsp.hp(lib.cut(key, SR, t, d * r * (1 + fall) + lead + 0.1, pre=lead), SR, hpf)
+    x = dsp.hp(lib.cut(key, SR, t, d + lead + 0.1, pre=lead), SR, hpf)
     x = x[int(lead * SR):]
-    if fall:
-        x = dsp.glide(x, r * (1 + fall / 2), r * (1 - fall / 2), n)
-    elif r != 1.0:
-        x = dsp.rate(x, r)
     x = dsp.fit(x, n)
     return x * dsp.undb(-20 - dsp.max_loudness(x, SR))
 
@@ -126,7 +120,7 @@ PLAN = {
     "react.big": ((0.35, 1.8, 1.2, 3), [(WAVES, 109.95, 4.4), (EXCITED, 53.0, 4.2), (EXCITED, 34.45, 4.0)]),
     "react.cheer": ((0.3, 1.2, 0.8, 3), [(GOAL_B, 0.9, 2.6), (EXCITED, 22.3, 2.8)]),
     "react.ooh": ((0.3, 0.9, 0.7, 0), [(MISS_B, 3.65, 2.3), (OOH3, 6.15, 2.4), (FREEKICK, 5.85, 2.2)]),
-    "react.groan": ((0.35, 1.1, 1.0, 2), [(MISS3, 36.15, 3.0), (OOH_LONG, 4.3, 3.3), (OUTRAGE, 11.25, 2.9)]),
+    # Groans stay the old bank's: the real ones found sat too close to cheers.
 }
 RISES = [(MISS, 50.8), (EXCITED, 50.95), (MISS, 28.2)]
 
@@ -148,11 +142,7 @@ def build(bank):
     for group, ((attack, hold, fout, lift), takes) in PLAN.items():
         bank.group(group)
         for key, t, d in takes:
-            if group == "react.groan":
-                # A letdown sinks: a slight downward drift and a softer top.
-                x = dsp.shelf(take(key, t, d, 0.96, fall=0.05), SR, 2000, -3, "high")
-            else:
-                x = take(key, t, d)
+            x = take(key, t, d)
             add(group, fit_body(x, BODY[group], attack, hold, fout, lift=lift), fout=fout)
 
     bank.group("react.rise")
