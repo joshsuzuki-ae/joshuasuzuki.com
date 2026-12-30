@@ -5603,6 +5603,8 @@ export function createApart() {
       pairShift.clear();
     },
     joltResets: () => jumpResets,
+    // What it carries from frame to frame, for tape-kept.js to keep.
+    carried: () => ({ off, glides, moved, jolts, shiftedByPair, pairShift, room: (make) => (make ? (room ||= createFreeRoom()).mem : room && room.mem) }),
   };
 }
 

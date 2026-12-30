@@ -11,6 +11,7 @@ import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { spacingDt } from "./tape-scrub.js";
+import { rememberApart } from "./tape-kept.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createHelmetHold } from "./helmet-hold.js";
 import { unturned } from "./helmet-turn.js";
@@ -859,7 +860,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let cone = null;
   let coneOf = null;
   const meshEase = createMeshEase();
-  const apart = createApart();
+  const apart = rememberApart(createApart());
   const roundQb = createRoundQb();
   // (After the whistle a man who was going round the quarterback starts
   // from where that had him.)
@@ -1360,6 +1361,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       separatePresnapDefense(list, figScale, s.los, { offsets: presnapOff, dt, cut: cut || !!view.huddle, active: presnap && !view.huddle });
       const spaceDt = spacingDt(play, playDt);
       roundQb.update(list, play, { scale: figScale, dt: spaceDt, lead: pLead, cut, eyes: frame.eyes });
+      apart.frame(play, pLead, frame.eyes, figScale, dt);
       apart.update(list, figScale, dt, cut, !presnap, spaceDt);
     } else if (presnapOff.size) {
       presnapOff.clear();

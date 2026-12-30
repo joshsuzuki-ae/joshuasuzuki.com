@@ -9,7 +9,8 @@ import { createDriver } from "../qb/gfx/anim/driver.js";
 import { tapeEase } from "../qb/gfx/anim/ease.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
 import { resolveTheme } from "../qb/js/render/teams.js";
-import { createCatchEase, createApart, momentOf, catchEased } from "../qb/js/gameday/motion.js";
+import { createCatchEase, createApart, createMotion, momentOf, catchEased, aheadX, aheadY } from "../qb/js/gameday/motion.js";
+import { rememberApart } from "../qb/js/gameday/tape-kept.js";
 import { scrubbable, spacingDt } from "../qb/js/gameday/tape-scrub.js";
 import { DT, PHASES, PLAYS_OF, played } from "./qb-camera-plays.js";
 
@@ -144,4 +145,97 @@ test("the new renderer draws the catcher in the same place however the moment is
   same(c - 9);
   same(c + 2);
   same(c + 3, true);
+});
+
+// The standard renderer's spacing over a tape, driven as scene.js drives it.
+function spacer(P, { apart = rememberApart(createApart()), round = null, qb1 = false } = {}) {
+  const overlay = createStateOverlay(), motion = createMotion();
+  let last = null, now = 1;
+  return (x, { paused = false, cut = false, eyes } = {}) => {
+    const tape = show(P, x, { paused }), lead = tape.fraction * DT;
+    const play = momentOf(qb1 ? P.s : replayViewState(P.s, tape, overlay), tape);
+    now += DT;
+    cut = cut || last === null || x < last;
+    const dt = cut ? 0 : Math.min(0.1, (x - last) * DT);
+    last = x;
+    const ctx = { state: play, lead, huddle: false, fallers: null, deadFor: 0, replay: true, snap: cut, eyes, eyesUp: 0, alone: false, playDt: dt, gentleTurns: true };
+    const list = [...P.s.offense, ...P.s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead), fixed: p.id === eyes }));
+    const spaceDt = spacingDt(play, dt);
+    if (round) {
+      if (round.frame) round.frame(play, lead, eyes, 1, DT);
+      round.update(list, play, { scale: 1, dt: spaceDt, lead, cut, eyes });
+    } else {
+      if (apart.frame) apart.frame(play, lead, eyes, 1, DT);
+      apart.update(list, 1, DT, cut, true, spaceDt);
+    }
+    return list.map((it) => [it.x - aheadX(it.p, lead), it.y - aheadY(it.p, lead)]);
+  };
+}
+const gap = (a, b) => Math.max(...a.map((v, i) => Math.hypot(v[0] - b[i][0], v[1] - b[i][1])));
+
+function playThrough(at, n, by = 1) {
+  const seen = [];
+  for (let x = 0; x <= n; x += by) seen.push(at(x));
+  return seen;
+}
+
+// The step at which settling afresh differs most from playing there.
+function worstStep(P, seen, make) {
+  let worst = [0, 0];
+  for (let x = 20; x < seen.length - 20; x += 10) {
+    const g = gap(make()(x), seen[x]);
+    if (g > worst[0]) worst = [g, x];
+  }
+  return worst;
+}
+
+test("spacing sought back to a played step is what was drawn there", () => {
+  const P = SACK, n = Math.min(200, P.frames.length - 1);
+  const plain = playThrough(spacer(P, { apart: createApart() }), n);
+  const at = spacer(P), seen = playThrough(at, n);
+  seen.forEach((s, x) => assert.equal(gap(s, plain[x]), 0, `first pass unchanged at ${x}`));
+  const [was, x] = worstStep(P, seen, () => spacer(P, { apart: createApart() }));
+  assert.ok(was > 0.1, `settling afresh differs (${was})`);
+  const held = { paused: true };
+  assert.ok(gap(at(x, held), seen[x]) < 1e-5, "sought back");
+  assert.ok(gap(at(x, held), seen[x]) < 1e-5, "held");
+  assert.ok(gap(at(x + 15, held), seen[x + 15]) < 1e-5, "sought forward");
+  for (let i = x + 15; i >= x - 10; i--) assert.ok(gap(at(i, held), seen[i]) < 1e-5, `dragged back to ${i}`);
+  for (let i = x - 10; i <= x; i++) assert.ok(gap(at(i, held), seen[i]) < 1e-5, `dragged on to ${i}`);
+  assert.ok(gap(at(x, { paused: true, cut: true }), seen[x]) < 1e-5, "cut on the same moment");
+  let prev = seen[x];
+  for (let i = x + 1; i <= x + 20; i++) {
+    const now = at(i);
+    assert.ok(gap(now, prev) < 0.2, `no hop playing on at ${i}`);
+    assert.ok(gap(now, seen[i]) < 0.1, `plays on as before at ${i}`);
+    prev = now;
+  }
+  const mid = at(x - 5.5, held);
+  const want = seen[x - 6].map((v, i) => [(v[0] + seen[x - 5][i][0]) / 2, (v[1] + seen[x - 5][i][1]) / 2]);
+  assert.ok(gap(mid, want) < 0.02, "between two kept steps");
+  // From the helmet nothing was kept, so it settles as it did.
+  const eyes = P.s.qb.id;
+  assert.ok(gap(at(x, { paused: true, cut: true, eyes }), spacer(P, { apart: createApart() })(x, { eyes })) < 0.05);
+  assert.match(src("js/gameday/scene.js"), /rememberApart\(createApart\(\)\)[\s\S]*apart\.frame\(play, pLead, frame\.eyes, figScale, dt\);\n\s*apart\.update\(/);
+});
+
+test("spacing on a step never played, and on QB1's tape, is as it was", () => {
+  const run = (at, path = [150, 151, 152, 60, 61, 100, 101]) => path.map((x) => at(x, { paused: true }));
+  const a = run(spacer(SACK)), b = run(spacer(SACK, { apart: createApart() }));
+  a.forEach((s, i) => assert.equal(gap(s, b[i]), 0));
+  const path = [...Array(100).keys(), 60, 61, 90];
+  const c = run(spacer(SACK, { qb1: true })), d = run(spacer(SACK, { apart: createApart(), qb1: true }));
+  c.forEach((s, i) => assert.equal(gap(s, d[i]), 0));
+});
+
+test("the new renderer spaces players alike however the moment is reached", () => {
+  const P = SACK, overlay = createStateOverlay(), d = createDriver(clips, theme, false, false);
+  let now = 1;
+  const at = (x, paused = false, cut = false) => {
+    const tape = show(P, x, { paused });
+    now += DT;
+    return d.update({ state: replayViewState(P.s, tape, overlay), theme, now, lead: 0, replay: true, tape, cut }).list.map((it) => [it.x, it.y]);
+  };
+  const seen = playThrough((x) => at(x, false, x === 0), 150);
+  for (const x of [60, 120, 90, 140, 30]) assert.ok(gap(at(x, true), seen[x]) < 1e-4, `step ${x}`);
 });
