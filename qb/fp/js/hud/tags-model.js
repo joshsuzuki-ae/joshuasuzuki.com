@@ -97,9 +97,6 @@ export function holdWords(lob) {
   return { kind: "bullet", word: "BULLET", next: "LOB" };
 }
 
-export const LOB_MS = Object.freeze({ quick: 200, standard: 260, relaxed: 360 });
-export const lobMs = (setting, fallback = 260) => (Number.isFinite(setting) && setting > 0 ? setting : LOB_MS[setting] || fallback);
-
 // The throw just made, while it is worth showing. A press the engine turned
 // down shows nothing.
 export function thrown(s, pill, now) {
