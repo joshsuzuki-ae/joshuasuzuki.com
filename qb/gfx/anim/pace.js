@@ -22,6 +22,7 @@
 // is posed 10 to 20 times a second, near or far and at 30 fps too, and
 // drawn gliding between poses (idle.js). The snap, the break of the huddle,
 // a call or any move of his own hands him back at once.
+import { hypot2, hypot3 } from "../../js/gameday/hypot.js";
 import { copy, newPose } from "./skeleton.js";
 import { readIntent, FREE } from "./intent.js";
 import { bridge, createBridgeMemo } from "./bridge.js";
@@ -126,9 +127,9 @@ export function createPace(core, { lean = false } = {}) {
   function aim(l) {
     V.on = !!(l && l.fwd && l.fov > 0 && l.aspect > 0);
     if (!V.on) return;
-    const f = l.fwd, fl = Math.hypot(f[0], f[1], f[2]) || 1;
+    const f = l.fwd, fl = hypot3(f[0], f[1], f[2]) || 1;
     V.x = l.x; V.y = l.y; V.z = l.z; V.fx = f[0] / fl; V.fy = f[1] / fl; V.fz = f[2] / fl;
-    const rl = Math.hypot(V.fx, V.fy);
+    const rl = hypot2(V.fx, V.fy);
     if (rl < 0.05) { V.on = false; return; } // looking straight down
     V.rx = V.fy / rl; V.ry = -V.fx / rl;
     V.ux = V.ry * V.fz; V.uy = -V.rx * V.fz; V.uz = V.rx * V.fy - V.ry * V.fx;
@@ -138,14 +139,14 @@ export function createPace(core, { lean = false } = {}) {
   const srcX = (m, it) => { const c = huddle && huddler(m); return c ? c.gx : it.x; };
   const srcY = (m, it) => { const c = huddle && huddler(m); return c ? c.gy : it.y; };
   const mine = (m, it) => it.headless || m.eyes || it.p === play.qb || it.p.pos === "QB" || (holder && holder.id === it.p.id);
-  const nearEye = (x, y, r) => eyed && Math.hypot(x - eyeX, y - eyeY) < r * Math.max(1, scale);
+  const nearEye = (x, y, r) => eyed && hypot2(x - eyeX, y - eyeY) < r * Math.max(1, scale);
   // Near where a pass comes down, or under its flight.
   function nearPass(x, y) {
     if (!air) return false;
     const k = Math.max(1, scale);
     if (Math.abs(x - bx) < 9.5 * k && Math.abs(y - by) < 9.5 * k) return true;
     const ux = bx - ax, uy = by - ay, l = ux * ux + uy * uy || 1, t = Math.max(0, Math.min(1, ((x - ax) * ux + (y - ay) * uy) / l));
-    return Math.hypot(x - ax - ux * t, y - ay - uy * t) < 4 * k;
+    return hypot2(x - ax - ux * t, y - ay - uy * t) < 4 * k;
   }
 
   // Seconds between poses for a free player; 0 for every frame.
@@ -157,8 +158,8 @@ export function createPace(core, { lean = false } = {}) {
     if (huddle && !huddler(m)) return 0;
     const x = srcX(m, it) + (S.fx - S.sx), y = srcY(m, it) + (S.fy - S.sy), k = Math.max(1, scale);
     if (nearEye(x, y, NEAR) || nearPass(x, y)) return 0;
-    if (chased && Math.hypot(x - hx, y - hy) < 5 * k) return 0;
-    const dx = x - V.x, dy = y - V.y, dz = k - V.z, d = Math.hypot(dx, dy, dz);
+    if (chased && hypot2(x - hx, y - hy) < 5 * k) return 0;
+    const dx = x - V.x, dy = y - V.y, dz = k - V.z, d = hypot3(dx, dy, dz);
     if (d < NEAR * k) return 0;
     const z = dx * V.fx + dy * V.fy + dz * V.fz, r = Math.abs(dx * V.rx + dy * V.ry), u = Math.abs(dx * V.ux + dy * V.uy + dz * V.uz);
     const room = 2.5 * k;
@@ -197,7 +198,7 @@ export function createPace(core, { lean = false } = {}) {
     if (Math.abs(p.x - G.px) + Math.abs(p.y - G.py) > 1e-3 || Math.abs(it.x - G.ix) + Math.abs(it.y - G.iy) > 0.08) return false;
     if (Math.abs(faceOf(it) - G.face) > 0.01 || Math.abs((q.look || 0) - G.look) > 0.05 || Math.abs((q.chest || 0) - G.chest) > 0.05) return false;
     const k = Math.max(1, scale), x = m.frame.x, y = m.frame.y;
-    return !nearEye(x, y, CLOSE) && !(V.on && V.z < 4 * k && Math.hypot(x - V.x, y - V.y) < CLOSE * k);
+    return !nearEye(x, y, CLOSE) && !(V.on && V.z < 4 * k && hypot2(x - V.x, y - V.y) < CLOSE * k);
   }
   // Whether what he was last posed as is standing about.
   function stands(m, S) {
@@ -216,7 +217,7 @@ export function createPace(core, { lean = false } = {}) {
     }
     let near = 1;
     if (V.on) {
-      const k = Math.max(1, scale), d = (Math.hypot(m.frame.x - V.x, m.frame.y - V.y, k - V.z) * V.k) / k;
+      const k = Math.max(1, scale), d = (hypot3(m.frame.x - V.x, m.frame.y - V.y, k - V.z) * V.k) / k;
       near = Math.max(0.8, Math.min(1.3, d / 10));
     }
     return gapFor(G, near, ahead);
@@ -231,7 +232,7 @@ export function createPace(core, { lean = false } = {}) {
       if (idling(G)) return S.may && waits(G, dt) ? IDLE : 0;
       if (S.may && stands(m, S)) return 0;
     }
-    if (Math.hypot(it.x - m.it.x, it.y - m.it.y) > 0.6 * Math.max(1, scale)) return 0;
+    if (hypot2(it.x - m.it.x, it.y - m.it.y) > 0.6 * Math.max(1, scale)) return 0;
     if (owns(m)) {
       if (S.hidden < 0.05 || m.grip.on > 0 || m.intent.down || it.pose.kind === "down" || (m.catcher && m.catcher.mode) || it.p.id === target || (m.qb && m.qb.on) || m.offX || m.offZ) return 0;
       return may(S, HIDDEN, HIDDEN) ? HIDE : 0;
@@ -359,7 +360,7 @@ export function createPace(core, { lean = false } = {}) {
         return S.J;
       }
       if (pace.lean && go && S.J && !S.J.release && it.pose.kind !== "down" && S.jowed + 2 * (ctx.playDt || 0) <= HIDDEN + 1e-4 && S.jwall + 2 * wall <= HIDDEN + 1e-4 &&
-        Math.hypot(it.x - S.jx, it.y - S.jy) < 0.8 && !nearEye(it.x, it.y, 5) && (S.plan ? (it.pose.kind || "stand") === S.jkind : spareJ(m, it, S)) && !cap.down(it.p.id)) {
+        hypot2(it.x - S.jx, it.y - S.jy) < 0.8 && !nearEye(it.x, it.y, 5) && (S.plan ? (it.pose.kind || "stand") === S.jkind : spareJ(m, it, S)) && !cap.down(it.p.id)) {
         const dx = it.x - S.jx, dy = it.y - S.jy;
         if (dx || dy) { shift(S.J, dx, dy); S.jx = it.x; S.jy = it.y; }
         putArms(S);
