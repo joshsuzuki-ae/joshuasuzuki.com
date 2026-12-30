@@ -156,6 +156,8 @@ const CASES = {
   ucearly: { formation: "ucDoubles", acts: [{ at: 0.05, type: "throw" }], until: 1.2 },
   fake: { formation: "ucDoubles", concept: "paBoot", until: 1.6 },
   fake2: { concept: "paShot", until: 1.6 },
+  fake3: { formation: "gunTrips", concept: "paShot", until: 1.4 },
+  fake4: { formation: "iPro", concept: "yankee", until: 1.5 },
   run: { acts: [{ at: 1.4, type: "escape", dir: 1 }, { at: 1.9, type: "run" }], until: 2.8 },
   runw: { acts: [{ at: 1.4, type: "escape", dir: -1 }, { at: 1.6, hold: true }, { at: 1.9, type: "run" }], until: 2.4 },
   free: { free: true, acts: [{ at: 1, type: "move", x: 1, y: 0 }, { at: 1.5, type: "move", x: 0, y: 1 }], until: 3.3 },
@@ -296,7 +298,7 @@ test("the shotgun catch and the under-center take differ", () => {
   assert.ok(U.rows[0].stand && U.rows[0].arms && dist(U.rows[0].drawn, U.rows[0].at) < 1e-9);
   assert.ok(worst(U, (r) => r.t > 0.4 && r.t < 0.6).ball < 0.02);
   const thumbs = moment({}, 0.3, ({ s, h }) => [fingers(s, h, "l").thumb[3].q, fingers(s, h, "r").thumb[3].q, h.ball.size]);
-  assert.ok(dist(thumbs[0], thumbs[1]) < thumbs[2] * 0.6, "thumbs together behind the ball");
+  assert.ok(dist(thumbs[0], thumbs[1]) < thumbs[2] * 0.15, "thumbs together behind the ball");
 });
 
 test("set in the pocket the ball holds still, whichever way he turns", () => {
@@ -433,6 +435,22 @@ test("the far copy and the drawn bodies hold it too", () => {
     assert.ok(dist(d.hands[1], h.arms[1].wrist) < 1e-9 && dist(d.ball, h.ball.at) < 1e-9);
     return true;
   });
+});
+
+test("a play fake tips the ball out and brings it back; looking down shows more of it", () => {
+  const P = run("fake4"), out = at(P, 0.8), back = at(P, 1.45);
+  assert.equal(out.tag, "fake");
+  assert.ok(out.nose[1] > back.nose[1] + 0.3 && out.arms.every((a) => a.on === 1));
+  const s = snapOf(), lens = lensOf();
+  for (let i = 0; i < 110; i++) M.E.step(s, DT);
+  const seen = (p) => {
+    Object.assign(lens.v, { f: [0, Math.cos(p), -Math.sin(p)], u: [0, Math.sin(p), Math.cos(p)] });
+    const h = M.H.createHelmetHold().begin({ state: s, eyes: s.qb.id, lead: 0 }, lens, "pocket");
+    h.fit({ ...bodyOf(s), eye: [0, 0, 1.8] });
+    return lens.screen(h.ball.at)[1];
+  };
+  assert.ok(Math.abs(seen(0.15) - seen(0.07)) < 1e-9, "small nods leave it be");
+  assert.ok(seen(0.35) > seen(0.07) + 0.1 && seen(0.35) < -0.5);
 });
 
 test("the steps keep the cadence of the camera's shake", () => {

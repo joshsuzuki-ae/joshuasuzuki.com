@@ -94,8 +94,8 @@ export const POSES = {
     { ...THROW, s: -0.3, th: 40, tilt: 0, elbow: [0.7, -0.2, -1] },
     { ...GUIDE, s: -0.05, th: 245, tilt: 0, spread: 1.5, elbow: [-0.7, -0.2, -1] }),
   // Play-action: both hands reach the ball out low.
-  fake: pose([0.12, -0.8, 0.53], [0.3, -0.54, 0.56], [0.3, 0.3, -0.9], [0.75, 0.5, 0.42],
-    { ...THROW, elbow: [0.6, 0, -1] }, { ...GUIDE, elbow: [-0.6, 0, -1] }),
+  fake: pose([0.14, -0.84, 0.54], [0.3, -0.56, 0.56], [0, 0.6, -0.8], [0.75, 0.5, 0.42],
+    { ...THROW, tilt: 20, elbow: [0.6, 0, -1] }, { ...GUIDE, tilt: 0, elbow: [-0.6, 0, -1] }),
   // Both hands bring it right, up and back, the nose kicking back.
   load: pose([0.36, -0.68, 0.5], [0.4, -0.44, 0.5], [0.35, -0.08, -0.93], [0.72, 0.68, 0.3],
     { ...THROW, elbow: [0.4, -0.2, -1] }, { ...GUIDE, elbow: [-0.4, -0.1, -1] }),
@@ -162,9 +162,13 @@ export function offShell(pt, at, o, L) {
 
 // The frame of a camera. view: { at, f, r, u, half, aspect }.
 export function frameOf(view) {
-  const y = alongBy(mul(view.f, CR), view.u, SR);
-  const z = alongBy(mul(view.u, CR), view.f, -SR);
   const tall = clamp((1.25 - view.aspect) / 0.7);
+  // Looking well down, the hold stays part of the way with the body.
+  const nod = Math.asin(clamp(-view.f[2], -1, 1)) - 0.2;
+  const lift = nod > 0 ? 0.12 * Math.tanh((0.9 * nod) / 0.12) * (1 - 0.5 * tall) : 0;
+  const c = lift ? Math.cos(REST + lift) : CR, s = lift ? Math.sin(REST + lift) : SR;
+  const y = alongBy(mul(view.f, c), view.u, s);
+  const z = alongBy(mul(view.u, c), view.f, -s);
   const zoom = clamp(view.half / WIDE, 0.8, 2);
   // (An upright picture has the whole of it nearer and smaller alike, so
   // the forearms reach out of its lower edge.)
@@ -298,11 +302,12 @@ export function holdPhase(s, lead = 0, kind = "") {
   if (!d.mesh && held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
   const left = leftAt(s, t);
   if (left !== null) return { ...base, kind: "scramble", since: t - left };
-  if (d.fake && t < fakeEnd(d, T) + 0.3) return { ...base, kind: "fake", since: t };
+  if (d.fake && t < fakeEnd(d, T) + 0.35) return { ...base, kind: "fake", since: t };
   if (t < (d.setTime || 0)) return { ...base, kind: "drop", since: held };
   return { ...base, kind: "pocket", since: t - (d.setTime || 0) };
 }
-const fakeEnd = (d, T) => Math.max(d.fake, T + 0.45);
+// (Under center the back comes from further off and passes later.)
+const fakeEnd = (d, T) => Math.max(d.fake + (T <= SNAP_TIME.center ? 0.2 : 0), T + 0.45);
 
 // ------------------------------------------------------------ the poses
 
@@ -332,14 +337,19 @@ function carryAt(s, t, T, under, mv) {
   p = turned(p, [0, 1, 0], 0.04 * sway * live);
   if (d.fake && !d.mesh) {
     const end = fakeEnd(d, T);
-    const k = span(t, T + 0.05, T + 0.32) * (1 - span(t, end - 0.05, end + 0.3));
+    const k = span(t, T + 0.05, T + 0.32) * (1 - span(t, end - 0.05, end + 0.25));
     if (k > 0) {
-      // Out toward the side the back comes from.
+      // Out toward the side the back comes from, or the side he opens to.
       const rb = s.byRole && s.byRole.rb;
-      const way = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 1.5, -1, 1) : 0;
-      const out = turned(shifted(POSES.fake, (way < 0 ? 0.16 : 0.1) * way, 0), [0, 0, 1], -0.2 * way);
+      const off = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 1.5, -1, 1) : 0;
+      const way = Math.abs(off) > 0.2 ? off : s.bootSide ? -s.bootSide : s.dir || 1;
+      const ride = 0.04 * span(t, T + 0.3, end);
+      const out = turned(shifted(POSES.fake, (way < 0 ? 0.22 + ride : 0.08 + ride) * way, 0), [0, 0, 1], -0.25 * way);
       p = mixPose(p, out, k);
     }
+    // And back in to the belly before it comes up.
+    const back = span(t, end, end + 0.15) * (1 - span(t, end + 0.15, end + 0.35));
+    if (back > 0) p = shifted(p, 0, -0.08 * back, -0.03 * back);
   }
   if (d.mesh) return p;
   if (under) {
