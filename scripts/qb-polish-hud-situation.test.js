@@ -132,7 +132,8 @@ test("every Situation's card reads cleanly from the first snap to the last", () 
   assert.ok(seen.needs.size > 8);
 });
 
-test("what is still needed keeps the main game's reckoning at every margin", () => {
+test("what is still needed keeps the main game's reckoning on a try and where it fits the goal", () => {
+  let kept = 0;
   for (const sit of SITUATIONS) {
     const game = begin(sit, { clock: 100 });
     const s = game.sitGame.series;
@@ -145,6 +146,10 @@ test("what is still needed keeps the main game's reckoning at every margin", () 
         const mine = needOf(game);
         const theirs = needNow(game.situation, s, two);
         clean(mine.text, `${sit.id} at ${margin}`, 20);
+        // The rest is judged against the goal in qb-polish-hud-need.test.js.
+        const { kind, tryChoice } = sit.goal;
+        if (!pending && (kind === "score_half" || (margin <= 0 && (kind !== "tie_or_win" || (!tryChoice && margin < -7))))) continue;
+        kept++;
         assert.equal(mine.text.replace(/\D/g, ""), theirs.text.replace(/\D/g, ""), `${theirs.text} -> ${mine.text}`);
         assert.equal(/TD/.test(mine.text), /TD/.test(theirs.text));
         assert.equal(/FG/.test(mine.text), /FG/.test(theirs.text));
@@ -152,6 +157,7 @@ test("what is still needed keeps the main game's reckoning at every margin", () 
       }
     }
   }
+  assert.ok(kept > SITUATIONS.length * 86, `states kept: ${kept}`);
 });
 
 test("the card's details: a safety, halftime, an ungraded day and no passes", () => {
