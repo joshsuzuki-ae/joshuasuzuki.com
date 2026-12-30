@@ -142,3 +142,14 @@ export function holdForFlag(pp, r) {
   pp.replayAt = Math.max(pp.replayAt, pp.elapsed + FLAG_READ);
   return true;
 }
+
+// The stretch of turf a replay's film camera keeps in view for a called-back
+// play: the penalty's yards behind the line, which yardage.js marks once the
+// play is over. After a long run the camera stays with the runner.
+export const MARK_REACH = 22; // yards from the runner back to the new spot
+export function penaltyMark(s, { x, y, t, who }) {
+  const cost = s.result.yards;
+  if (!calledBack(s.result) || !(cost < 0)) return null;
+  const from = clamp(s.los, 0, 100), to = clamp(s.los + cost, 0, 100);
+  return y - to <= MARK_REACH ? { from, to, x, t, who, back: true } : null;
+}

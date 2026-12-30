@@ -235,7 +235,7 @@ export function bakeFilm(play, shape) {
     const mk = play.mark;
     if (mk && t >= mk.t - 0.4) {
       const done = t >= play.end - 1e-6 || i === N - 1;
-      const to = done ? mk.to : clamp(play.kind === "sack" ? Math.min(P.y, mk.from) : P.y, 0, 100);
+      const to = done || mk.back ? mk.to : clamp(play.kind === "sack" ? Math.min(P.y, mk.from) : P.y, 0, 100);
       const x = done ? mk.x : clamp(P.x, 2, FIELD_WIDTH - 2);
       // A short gain is held whole. Of a long one the last stretch is held,
       // so the man with the ball stays large and near the middle.

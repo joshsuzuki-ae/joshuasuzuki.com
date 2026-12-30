@@ -7,7 +7,7 @@
 // 1 air, 2 after the catch, 3 dead). Frame i is at (i + 1) / 60 seconds.
 // The taped ball is (0, 0, 0) while held and stays where it was caught.
 import { CENTER_X, FIELD_WIDTH } from "../../../js/sim/field.js";
-import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { asPlayed, calledBack, penaltyMark } from "../../../js/gameday/screen-picture.js";
 import { NO_YARDAGE_KINDS } from "../yardage.js";
 import { freeTakeoff } from "./free-scramble-tape.js";
 
@@ -307,7 +307,7 @@ export function readPlay(s, frames) {
     const who = r.kind === "sack" || r.kind === "scramble" ? qb : carrier >= 0 ? carrier : qb;
     const start = r.kind === "sack" ? 0 : caught ? arrive : handed ? handoff : takeoff >= 0 ? takeoff : dead;
     mark = { from: clamp(s.los, 0, 100), to: clamp(s.los + r.yards, 0, 100), x: clamp(px(who, last), 2, FIELD_WIDTH - 2), t: sec(start), who };
-  }
+  } else if (caught && calledBack(s.result)) mark = penaltyMark(s, { x: clamp(px(carrier, last), 2, FIELD_WIDTH - 2), y: py(carrier, last), t: sec(arrive), who: carrier });
 
   // Receivers in the order he reads them.
   const reads = [];
