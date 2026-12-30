@@ -22,6 +22,7 @@
 // in through `game`, which anim/ball.js fills in.
 import { length, sub, mix, pose, ballistic } from "./flight.js";
 import { seedOf, roughness, throwStyle } from "./spiral.js";
+import { arcLift, liftArc } from "./lift.js";
 
 // The same as js/sim/field.js.
 export const GRAVITY = 10.73;
@@ -42,7 +43,8 @@ export const TINTS = { bullet: 0xffffff, touch: 0xfff6e4, lob: 0xffeed2 };
 export const gapOf = (a, b) => length(sub(a, b));
 export const midOf = (h) => mix(h.hands[0], h.hands[1], 0.5);
 export const hasArc = (b) => !!(b && b.T > 0 && b.from && b.target);
-export const arcOf = (b) => ballistic({ from: [b.from.x, b.from.y, game.ballHeightAt(b, 0)], to: [b.target.x, b.target.y, game.ballHeightAt(b, b.T)], T: b.T, vz0: b.vz0, g: GRAVITY });
+// scale: how large the players are drawn (lift.js).
+export const arcOf = (b, scale = 1) => liftArc(ballistic({ from: [b.from.x, b.from.y, game.ballHeightAt(b, 0)], to: [b.target.x, b.target.y, game.ballHeightAt(b, b.T)], T: b.T, vz0: b.vz0, g: GRAVITY }), arcLift(b, scale, game.ballHeightAt));
 export const seedFor = (b) => seedOf(b.releaseT || 0, b.from ? b.from.x : 0, b.from ? b.from.y : 0, b.target ? b.target.x : 0, b.target ? b.target.y : 0, b.T || 0);
 
 export function styleFor(s, b, lag) {

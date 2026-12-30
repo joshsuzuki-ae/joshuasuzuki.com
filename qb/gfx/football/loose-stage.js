@@ -24,13 +24,14 @@ export function createLoose() {
           const key = seedFor(src);
           if (!fall || fall.key !== key) {
             const ball = hasArc(b) ? b : src;
-            const arc = arcOf(ball), why = tail ? tail.why || "" : (r && r.why) || "";
+            const arc = arcOf(ball, scale), why = tail ? tail.why || "" : (r && r.why) || "";
             const hit = clamp(missT - src.releaseT, 0, src.T);
             const flip = !!(s.byId && isFlip(s)), lag = flip ? 0 : releaseLag(src);
             const mine = shot && shot.id === src.releaseT ? shot : null;
             const st = mine ? mine.st : styleFor(s, ball, lag);
             const phase = mine ? mine.phase : 0;
             const v = arc.vel(hit), start = [src.x, src.y, Math.max(0.12, src.z || 0)];
+            if (arc.lift) start[2] += arc.lift.at(hit);
             const ref = deadBall({ ball: src, result: { why }, t: missT }, 6);
             const size = LENGTH * (eyesId !== null ? scale * 1.25 : ballK);
             const p0 = flightPose(st, v, Math.max(0, hit - lag), src.T - lag, phase);
