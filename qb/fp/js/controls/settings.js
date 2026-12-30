@@ -4,14 +4,16 @@
 // unless asked for: a trackpad makes one by accident too easily. Kept apart
 // from the rest of first person's settings.
 
+import { withOptions, withLobHold } from "./parts.js";
+
 export const CONTROLS_STORE = "qb-fp:controls:v1";
 
 const times = (v) => `${v.toFixed(1)}×`;
 const pick = (...pairs) => pairs.map(([value, label]) => ({ value, label }));
 
-export const LOB_HOLD = Object.freeze({ quick: 200, standard: 260, relaxed: 360 });
+export const LOB_HOLD = Object.freeze(withLobHold({ quick: 200, standard: 260, relaxed: 360 }));
 
-export const OPTIONS = Object.freeze([
+export const OPTIONS = Object.freeze(withOptions([
   { id: "sensitivity", kind: "range", label: "Look sensitivity", hint: "How far the view turns for the same movement.", default: 1, min: 0.5, max: 2, step: 0.1, format: times, device: "all", stops: [0.6, 0.8, 1, 1.3, 1.6, 2] },
   { id: "invertY", kind: "toggle", label: "Invert look", hint: "Moving up looks down.", default: false, device: "all" },
   { id: "lobHold", kind: "choice", label: "Hold for a lob", hint: "How long to hold before a throw becomes a lob.", default: "standard", choices: pick(["quick", "Quick"], ["standard", "Standard"], ["relaxed", "Relaxed"]), device: "all" },
@@ -21,9 +23,10 @@ export const OPTIONS = Object.freeze([
   { id: "touchStick", kind: "toggle", label: "Movement stick", hint: "A stick in the corner for moving in the pocket.", default: true, device: "touch" },
   { id: "moveRelative", kind: "choice", label: "Forward moves me", hint: "Whether forward means downfield or wherever you are looking.", default: "field", choices: pick(["field", "Downfield"], ["view", "Where I look"]), device: "all" },
   { id: "openingTurn", kind: "toggle", label: "Auto-turn toward play at snap", hint: "On quick throws the view turns toward the play at the snap.", default: true, device: "all" },
-]);
+]));
 
 const BY_ID = new Map(OPTIONS.map((o) => [o.id, o]));
+const listed = (o, device) => (device === "all" || o.device === "all" || o.device === device) && (!o.shown || !!o.shown());
 
 // A value fit for the option, or undefined when it can't be made one.
 export function cleanValue(id, value) {
@@ -90,7 +93,7 @@ export function createControlSettings(storage = null) {
       return () => listeners.delete(fn);
     },
     list(device = "all") {
-      return OPTIONS.filter((o) => device === "all" || o.device === "all" || o.device === device).map(({ stops, ...o }) => ({
+      return OPTIONS.filter((o) => listed(o, device)).map(({ stops, shown, ...o }) => ({
         ...o,
         value: values[o.id],
         ...(o.choices ? { choices: o.choices.map((c) => ({ ...c })) } : {}),
@@ -98,13 +101,14 @@ export function createControlSettings(storage = null) {
     },
     // The same settings in the shape of the older settings sheet: one row of choices each.
     legacy(device = "all") {
-      return OPTIONS.filter((o) => device === "all" || o.device === "all" || o.device === device).map((o) => {
+      return OPTIONS.filter((o) => listed(o, device)).map((o) => {
         const now = values[o.id];
         const set = (v) => api.set(o.id, v);
         if (o.kind === "toggle") return { label: o.label, value: now ? "on" : "off", options: [["on", "On"], ["off", "Off"]], set };
         if (o.kind === "choice") return { label: o.label, value: now, options: o.choices.map((c) => [c.value, c.label]), set };
-        const stops = o.stops.includes(now) ? o.stops : [...o.stops, now].sort((a, b) => a - b);
-        return { label: o.label, value: String(now), options: stops.map((v) => [String(v), o.format(v)]), set };
+        const all = o.stops || [o.min, o.default, o.max].filter((v, i, a) => a.indexOf(v) === i);
+        const stops = all.includes(now) ? all : [...all, now].sort((a, b) => a - b);
+        return { label: o.label, value: String(now), options: stops.map((v) => [String(v), o.format ? o.format(v) : String(v)]), set };
       });
     },
   };

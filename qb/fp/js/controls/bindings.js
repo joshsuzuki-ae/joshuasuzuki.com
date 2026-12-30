@@ -1,5 +1,6 @@
 // Every binding, as data for a controls sheet. `keys` are keycaps and
 // `gesture` is what the mouse or a finger does; either may be empty.
+import { withBindings, withLegacy } from "./parts.js";
 
 const row = (id, action, keys = [], gesture = "", hint = "") => ({ id, keys, gesture, action, hint });
 
@@ -122,7 +123,7 @@ function touch(v) {
 }
 
 export function bindingsFor(device = "desktop", values = {}) {
-  return device === "touch" ? touch(values) : desktop(values);
+  return withBindings(device, values, device === "touch" ? touch(values) : desktop(values));
 }
 
 // The same, folded into the older sheet's three short groups. Each line
@@ -166,6 +167,9 @@ const FOLDED = [
   ]],
 ];
 export function legacyBindings(device, values = {}) {
+  return withLegacy(device, values, folded(device, values));
+}
+function folded(device, values) {
   const rows = bindingsFor(device, values).flatMap((g) => g.rows);
   if (device === "touch") return rows.map((r) => [r.gesture, r.action]);
   const byId = new Map(rows.map((r) => [r.id, r]));

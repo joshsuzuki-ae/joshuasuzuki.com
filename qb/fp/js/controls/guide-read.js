@@ -92,6 +92,7 @@ export function createReader(ctx) {
 
       o.device = app.touch ? "touch" : "desktop";
       o.source = app.lookSource;
+      o.pad = app.inputDevice === "gamepad";
       o.cam = view && view.mode === "sky" ? "sky" : "helmet";
       o.upright = !!app.touch && h > 0 && (0.95 - w / h) / 0.4 > 0.5;
       o.cramped = h <= 520 || (w < h && h < 800);
