@@ -249,3 +249,12 @@ test("faces do not depend on the camera, and a full squad lets go of absent men"
   assert.equal(freed, 4 * d.men.length - all.length);
   assert.equal(new Set(all.map((me) => me.row)).size, all.length);
 });
+
+test("the committed pack holds every piece that builds into it", () => {
+  const { head } = src, has = (k) => head.mats.some((m) => m[k]);
+  assert.ok(Object.values(head.bodies).some((b) => b.builds), "builds");
+  assert.ok(head.pants && has("pants"), "pants");
+  assert.ok(head.arms && head.arms.band && has("arms"), "arms");
+  assert.ok(head.deform, "deform");
+  assert.ok(has("gearKit"), "gear");
+});
