@@ -5,6 +5,10 @@
 .fp:has(> .overlay:not([hidden]) > .qm) .fp-helmet { visibility: hidden; }
 .fp:has(> .overlay:not([hidden]) > .qm:not([data-drawn])) .fp-stage { background: var(--ds-bg); }
 
+/* Where the backdrop goes. Nothing drawn reads these, so they stay on the root. */
+@property --aim-x { syntax: "*"; inherits: false; }
+@property --aim-y { syntax: "*"; inherits: false; }
+
 .overlay .tv.qm {
   --u: clamp(0.74px, min(100vw / 1440, 100vh / 900), 1.3px);
   --aim-x: 0;

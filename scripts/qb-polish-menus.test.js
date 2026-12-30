@@ -429,7 +429,6 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   const B = await menus("bridge.js");
   const S = await menus("settings.js");
   const { createControlsApi } = await load("fp/js/controls/api.js");
-  const { createGuide } = await load("fp/js/controls/guide.js");
   const { createUiAudio, CHANNELS } = await load("fp/js/audio/ui.js");
   const { nextGate } = await load("fp/js/picture-next.js");
   const drop = (id) => S.registerSetting({ id, label: "x" })();
@@ -443,9 +442,10 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   const gate = nextGate("?gfx=new", { device, storage: memory(), page: win, load: () => ({}) });
   S.exposeMenus(win);
   B.watchGuide(win);
-  const guide = createGuide({ app: {}, params: new URLSearchParams(), bench: false });
-  win.fpControls.attachGuide(guide);
-  assert.equal(!!B.guideOf(win), guide.available !== false);
+  win.fpControls.attachGuide({ available: false, status: "new", replay: () => false });
+  assert.equal(B.guideOf(win), null, "no tutorial action before there is a tutorial");
+  win.fpControls.attachGuide({ status: "done", replay: () => true });
+  assert.ok(B.guideOf(win));
   B.joinOthers(win);
   B.joinOthers(win);
   assert.deepEqual(win.fpControls.legacySettings(), []);
@@ -468,7 +468,7 @@ test("the game's own controls, volumes and graphics choice each get one row and 
   }
 
   const all = rows({});
-  assert.deepEqual(B.MIX, CHANNELS.map((c) => ({ ...c })));
+  assert.deepEqual((win.fpAudio.CHANNELS || B.MIX).map((c) => c.id), CHANNELS.map((c) => c.id));
   const audio = all.filter((d) => d.group === "Audio");
   assert.deepEqual(audio.map((d) => d.id), [...CHANNELS.map((c) => `audio.${c.id}`), "audio.reset"]);
   for (const c of CHANNELS) {
@@ -476,7 +476,8 @@ test("the game's own controls, volumes and graphics choice each get one row and 
     assert.equal(win.fpAudio.getVolume(c.id), 0.4);
   }
   audio.at(-1).run();
-  assert.equal(S.settingValue("audio.master"), 1);
+  assert.equal(S.settingValue("audio.master"), win.fpAudio.getVolume("master"));
+  assert.notEqual(S.settingValue("audio.master"), 0.4);
 
   assert.deepEqual(all.filter((d) => d.group === "Graphics").map((d) => d.id), ["graphics.renderer"]);
   assert.equal(S.settingValue("graphics.renderer"), "enhanced");

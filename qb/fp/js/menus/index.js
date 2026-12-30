@@ -55,8 +55,9 @@ export { backdropCam };
 
 // ------------------------------------------------------------ the game's own settings
 
+const SOUND_HINT = "All game sound on or off.";
 const OWN = {
-  Sound: { id: "sound", group: "Audio", order: 10, type: "toggle", hint: () => (window.fpAudio && window.fpAudio.status === "failed" ? "Sound couldn't load. The game will try again." : "All game sound on or off."), about: "Turns every sound in the game on or off: the coordinator's call, the crowd, the hits and the menus." },
+  Sound: { id: "sound", group: "Audio", order: 10, type: "toggle", calm: SOUND_HINT, hint: () => (window.fpAudio && window.fpAudio.status === "failed" ? "Sound couldn't load. The game will try again." : SOUND_HINT), about: "Turns every sound in the game on or off: the coordinator's call, the crowd, the hits and the menus." },
   Camera: { id: "camera", group: "Game", order: 10, hint: "Where each snap starts.", about: "Helmet puts you behind the quarterback's eyes. Film cam looks down from behind the offense. You can switch at any time during a game." },
   "Broadcast lines": { id: "lines", group: "Game", order: 20, hint: "The lines of scrimmage and to gain on the turf.", about: "Draws the line of scrimmage and the first-down line on the field. Film cam always shows them." },
   Helmet: { id: "helmet", group: "Game", order: 30, hint: "The facemask at the edge of your view.", about: "Shows the inside of the helmet and its facemask around the view, or clears it away." },
@@ -103,18 +104,17 @@ export function createMenus(host) {
       if (s.id === "home") host.preview(null);
       // Anything over the first screen is a sheet to the game's own keys.
       host.sheet(shell.depth > 1 || shell.root.dataset.kind === "alone" ? () => shell.back() : null);
-      aimAt(s);
-      host.aim();
+      if (aimAt(s)) host.aim();
     },
   });
 
   // The formation goes in the open part of the start menu's window.
   function aimAt(s) {
     const root = shell.root;
-    if (!s.window || !root) return;
+    if (!s.window || !root) return false;
     const r = s.window.getBoundingClientRect();
     const all = root.getBoundingClientRect();
-    if (!r.width || !all.width) return;
+    if (!r.width || !all.width) return false;
     const fx = parseFloat(getComputedStyle(s.window).getPropertyValue("--fx")) || 0.5;
     // Midway between what sits at the top of the window and what sits at its foot.
     const [above, below] = s.between;
@@ -122,12 +122,12 @@ export function createMenus(host) {
     root.style.setProperty("--aim-x", ((r.left - all.left + r.width * fx) / all.width - 0.5).toFixed(3));
     root.style.setProperty("--aim-y", ((y / all.height - 0.5) || 0.001).toFixed(3));
     zoom = Math.max(0.45, Math.min(1, r.width / all.width));
+    return true;
   }
   let zoom = 1;
   const reaim = () => {
     if (!shell.top || !shell.top.window) return;
-    aimAt(shell.top);
-    host.aim();
+    if (aimAt(shell.top)) host.aim();
   };
   window.addEventListener("resize", reaim);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(reaim);

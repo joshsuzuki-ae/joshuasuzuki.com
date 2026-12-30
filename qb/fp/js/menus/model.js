@@ -348,11 +348,11 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
   const sit = g.mode === "situation";
   const n = g.snaps.length;
   const name = book && PLAYBOOKS[book] ? PLAYBOOKS[book].displayName : "";
-  const lost = sit ? "Your progress in this situation will be lost." : n ? `The ${plural(n, "snap")} you've played will be cleared.` : "The snap in progress will be dropped.";
+  const lost = sit ? "Your progress in this situation will be lost." : n ? `The ${n === 1 ? "snap" : plural(n, "snap")} you've played will be cleared.` : "The snap in progress will be dropped.";
   const kept = n === 1 ? "Your first snap is" : `Your ${n} snaps are`;
   const ask = (title, say, yes, danger = true) => ({ title, say, yes, no: "Keep playing", danger });
   if (pending && !sit && (what === "quit" || what === "main" || what === "switch")) {
-    const wait = `This snap is still being graded and won't count if you leave now.${n ? ` The ${plural(n, "snap")} before it ${n === 1 ? "is" : "are"} saved.` : ""}`;
+    const wait = `This snap is still being graded and won't count if you leave now.${n ? ` The ${n === 1 ? "snap" : plural(n, "snap")} before it ${n === 1 ? "is" : "are"} saved.` : ""}`;
     if (what === "quit") return ask("Quit to the main menu?", wait, "Quit to menu");
     return what === "main" ? ask("Leave for the main game?", wait, "Go to main game") : ask(`Leave for ${to}?`, wait, "Leave and play");
   }
@@ -380,7 +380,7 @@ export function leaveAsk(g, what, { dateKey, book = null, to = "", pending = fal
 export function discardAsk(state, book = null) {
   const p = state.progress;
   if (!p) return null;
-  const lost = `The ${plural(p.played, "snap")} you played with ${p.bookName} will be cleared.`;
+  const lost = `The ${p.played === 1 ? "snap" : plural(p.played, "snap")} you played with ${p.bookName} will be cleared.`;
   if (book && PLAYBOOKS[book]) return { title: `Start over with ${PLAYBOOKS[book].displayName}?`, say: lost, yes: "Start over", no: "Cancel", danger: true };
   return { title: "Start today's five over?", say: lost, yes: "Start over", no: "Cancel", danger: true };
 }

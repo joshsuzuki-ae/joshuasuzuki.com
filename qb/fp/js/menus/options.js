@@ -132,7 +132,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     const hint = hintOf(def, ctx);
     const about = def.about || (gfx(def) ? GFX_ABOUT : "");
     const news = about && typeof def.hint === "function" ? def.hint(ctx) : "";
-    const fresh = news && news !== about && news !== GFX_HINT;
+    const fresh = news && news !== about && news !== GFX_HINT && news !== def.calm;
     side.replaceChildren(over(def.group), h("h2", { text: def.label }), h("p", { text: about || hint || "" }), ...(fresh ? [h("p", { class: "qm-set-news", text: news })] : []));
   };
 
