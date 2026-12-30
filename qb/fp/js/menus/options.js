@@ -358,6 +358,27 @@ const KNOWN = {
       };
     },
   },
+  "head-turn": {
+    values: ["full", "reduced", "off"],
+    says: {
+      full: "You turn away from the defense to sell the fake, then come round.",
+      reduced: "A smaller, gentler turn through the fake.",
+      off: "Your eyes stay downfield through the fake.",
+    },
+    draw: (v) => {
+      const a = { full: 150, reduced: 75 }[v] || 0, x = 240, y = 160, r = 50;
+      const arc = (deg) => { const p = polar(x, y, r, deg); return `M${x} ${y - r}A${r} ${r} 0 0 1 ${n1(p[0])} ${n1(p[1])}`; };
+      const from = polar(x, y, r, a - 16), to = polar(x, y, r, a + 6);
+      return {
+        art: stage(board(76), [196, 218, 240, 262, 284].map((m) => man(m, 92, "st-man", 7)), [207, 273].map((m) => foe(m, 60)), [110, 370].map((m) => foe(m, 44)),
+          a ? wedge("st-cone", x, y, 92, 0, 26) : null, wedge("st-cone-hot", x, y, 92, a, 26),
+          a < 150 ? P("st-ghost", arc(150)) : null,
+          a ? [P("st-hot", arc(a - 10)), arrow("st-gold", from[0], from[1], to[0], to[1], 15)] : null,
+          man(x - 44, 222, "st-man", 9), man(x, y, "st-me", 13)),
+        note: val("camera", "helmet") === "sky" ? "This turns the helmet view. Each snap now starts in film cam." : "",
+      };
+    },
+  },
   quality: {
     values: ["auto", "high", "medium", "low"],
     says: { auto: "Detail moves up and down to keep play smooth.", high: "Holds the most detail.", medium: "Holds a balance of detail and speed.", low: "Holds the lightest detail for the fastest frames." },
@@ -851,7 +872,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     }
     const listed = !!(more && more.classList.contains("st-opts") && k);
     // Where the list of options already says it all, the summary is left out.
-    const full = listed && (gfx(def) || ["camera", "camera-shake", "helmet", "quality", "lines"].includes(def.id)) ? "" : about || (pic.say ? "" : hint);
+    const full = listed && (gfx(def) || ["camera", "camera-shake", "head-turn", "helmet", "quality", "lines"].includes(def.id)) ? "" : about || (pic.say ? "" : hint);
     const bind = k && bindingFor(k.bind, ctx.touch);
     const keys = bind ? [].concat(bind.keys || []).slice(0, 4) : [];
     const or = keys.length && bind.gesture ? h("span", { class: "st-or", text: "or" }) : null;
@@ -925,7 +946,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     dropRows();
     const g = groups.find((x) => x.name === at);
     items = g ? g.items : [];
-    const roomy = items.length > 0 && items.length <= (g.name === "Game" ? 6 : 5);
+    const roomy = items.length > 0 && items.length <= (g.name === "Game" ? 7 : 5);
     // Several rows dimmed for one reason share a single notice.
     const dimmable = items.filter((d) => d.dim);
     const shared = dimmable.length > 1 && new Set(dimmable.map((d) => dimWhy(d, ctx))).size === 1;
@@ -942,6 +963,7 @@ export function settingsScreen({ ctx, back, kicker, group = null }) {
     }
     list.dataset.size = !roomy ? "long" : items.length <= 2 ? "few" : "short";
     list.toggleAttribute("data-full", roomy && items.length >= 5);
+    list.toggleAttribute("data-seven", roomy && items.length >= 7);
     list.replaceChildren(...kids);
     box.scrollTop = 0;
     telling = null;
