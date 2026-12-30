@@ -3,6 +3,7 @@
 import { readColor } from "../../../js/render/read-colors.js";
 import { angleDiff, checkdownBack, eligible, inVisionCone } from "../view.js";
 import { besideTag, createTagLayout, edgeOf, layoutTags, resetTagLayout, steady, DIM, EDGE, LAYOUT } from "./tags-layout.js";
+import { passes } from "./tags-touch.js";
 
 // Sizes in unscaled pixels. A chip is a cell for the read number and a cell
 // for the letter; at an edge a chevron joins them.
@@ -129,9 +130,32 @@ export function chipClass({ sky, on, side, far, hold, lob, tucked, readTag }) {
   return c;
 }
 
+// The first other tag a line from x0, y0 to x1, y1 runs behind.
+function behind(it, others, x0, y0, x1, y1, m) {
+  for (let i = 0; i < others.length; i++) {
+    const u = others[i];
+    if (u !== it && !u.tucked && passes(x0, y0, x1, y1, u.cx, u.cy, u.w / 2 + m, u.h / 2 + m)) return u;
+  }
+  return null;
+}
+
+// How far along a line (0 to 1) it first meets another tag.
+function reachOf(it, others, x0, y0, x1, y1, m) {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 7; i++) {
+    const t = (lo + hi) / 2;
+    if (behind(it, others, x0, y0, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, m)) hi = t;
+    else lo = t;
+  }
+  return lo;
+}
+
 // How a tag points at its man. `tip` slides the pointer along the tag's
-// underside; further off, `line` runs from the tag to the helmet.
-export function leaderOf(it, k, out = {}) {
+// underside; further off, `line` runs from the tag to the helmet. Given the
+// `others` on screen the line leaves from wherever it has a clear run, or
+// stops short of the tag in its way.
+export function leaderOf(it, k, out = {}, others = null) {
   const hw = it.w / 2;
   const hh = it.h / 2;
   const dx = it.x - it.cx;
@@ -154,8 +178,25 @@ export function leaderOf(it, k, out = {}) {
   }
   const ex = it.x;
   const ey = it.y - (sy === it.cy + hh ? 3 * k : 0);
-  const len = Math.hypot(ex - sx, ey - sy);
+  let len = Math.hypot(ex - sx, ey - sy);
   if (len < 6 * k) return out;
+  if (others && behind(it, others, sx, sy, ex, ey, 0)) {
+    const m = 2 * k;
+    let found = false;
+    for (let i = 0; i < 5 && !found; i++) {
+      const x = i === 0 ? it.cx : it.cx + (i % 2 ? -1 : 1) * (i < 3 ? hw - inset : hw);
+      const y = i < 3 ? it.cy + (it.y < it.cy ? -hh : hh) : it.cy;
+      if (behind(it, others, x, y, ex, ey, m)) continue;
+      sx = x;
+      sy = y;
+      found = true;
+    }
+    len = Math.hypot(ex - sx, ey - sy);
+    if (!found) {
+      len *= reachOf(it, others, sx, sy, ex, ey, m);
+      if (len < 8 * k) return out;
+    }
+  }
   out.line = true;
   out.x = sx;
   out.y = sy;
@@ -417,7 +458,8 @@ export function endFrame(B) {
     const far = f.screen(f.cam.x + Math.cos(f.cam.yaw) * 30, f.cam.y + Math.sin(f.cam.yaw) * 30, f.cam.z);
     const level = (far ? far.y : f.h / 2) - (z.lift + z.h / 2) * k;
     // Cues wait in the open above the row the tags are in. A thumb's chips
-    // stack up from that row, so they have a short way in and out.
+    // stack up from that row on a wide screen, so they have a short way in
+    // and out; tags-touch.js raises them on an upright one.
     o.level = f.touch ? level : level - (z.h + z.gap) * 2.6 * k;
   } else o.level = f.h / 2;
   layoutTags(B.L, B.items, B.box, f.avoid, B.dt, o);
