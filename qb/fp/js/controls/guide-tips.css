@@ -1,0 +1,4 @@
+/* Further tips on the guide's card. */
+body.fp .fp-stage .fp-guide.fpg-tip .fpg-pips {
+  display: none;
+}

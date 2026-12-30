@@ -4,7 +4,7 @@ import { AIM, GUARD, pickTarget, centeredTarget, cycleOrder, cycleTarget, yawToS
 import { LOOK, steerMouse, edgeTurn, steerThumb, steerKeys, restLook } from "./look.js";
 import { keepEarly, earlyNow, turnMove } from "./moves.js";
 import { LOB_HOLD } from "./settings.js";
-import { LOOK_LIMIT, anchorMouseLook, eligible, halfAcross } from "../view.js";
+import { LOOK_LIMIT, clamp, anchorMouseLook, eligible, halfAcross } from "../view.js";
 
 // Panels over the field: the pointer on its way to one leaves the head alone.
 export const OVER_UI = ".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay, [data-fp-ui], [data-controls-block], [data-play], [data-bottom], [data-panel], [data-all22]";
@@ -31,7 +31,12 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     dock: null,
     blurred: false,
     said: -Infinity,
+    drive: null, // a movement vector from another device
   };
+  // Hooks of the further parts (host.js), once the page has attached them.
+  const ask = (k, ...a) => (api.hooks && api.hooks.has(k) ? api.hooks.first(k, ...a) : undefined);
+  const pass = (k, ...a) => (api.hooks && api.hooks.has(k) ? api.hooks.chain(k, ...a) : undefined);
+  const has = (k) => !!api.hooks && api.hooks.has(k);
   const feel = () => ({ gain: values.sensitivity, invert: values.invertY, grab: values.dragStyle === "grab" });
   // Event stamps run on the page's clock; a stepped capture runs on its own.
   const stamp = (ev) => (manual() || !ev || !Number.isFinite(ev.timeStamp) ? now() : ev.timeStamp);
@@ -41,13 +46,15 @@ export function createInput({ app, view, values, now, manual = () => false }) {
 
   const api = {
     st,
+    hooks: null,
+    ask,
     guard,
     stamp,
     lobMs: (fallback) => (values.lobHold === "standard" ? fallback : LOB_HOLD[values.lobHold] || fallback),
 
     // After a change of settings: the charge on a held tag keeps time with the hold, and the head stays put.
     syncHold(el) {
-      const ms = values.lobHold === "standard" ? "" : `${LOB_HOLD[values.lobHold]}ms`;
+      const ms = values.lobHold === "standard" || !LOB_HOLD[values.lobHold] ? "" : `${LOB_HOLD[values.lobHold]}ms`;
       if (ms) el.style.setProperty("--fp-lob-ms", ms);
       else el.style.removeProperty("--fp-lob-ms");
       el.classList.toggle("fp-lob-timed", !!ms);
@@ -55,7 +62,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     reset() {
-      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0 });
+      Object.assign(st, { chip: null, lit: null, by: "", cycled: null, cycledFrom: null, order: null, chose: null, picked: null, early: null, taken: 0, drive: null });
       ramp.t = 0;
     },
 
@@ -113,6 +120,15 @@ export function createInput({ app, view, values, now, manual = () => false }) {
           return false;
         }
       }
+      const own = ask("steer", nx, ny, dx, dy);
+      if (own !== undefined) {
+        if (own && app.ease) {
+          app.ease = null;
+          st.taken = 0;
+        }
+        if (own) api.letGo();
+        return own;
+      }
       const near = !!pickTarget(app.visibleTargets, st.x, st.y);
       const ok = steerMouse(m, app.look, nx, ny, dx, dy, { ...feel(), nearTarget: near, live: !!s && s.phase === "live", dock: st.dock, x: st.x, y: st.y });
       if (ok && app.ease) {
@@ -123,16 +139,25 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       return ok;
     },
     thumb(dx, dy) {
-      steerThumb(app.look, dx, dy, feel());
+      if (!ask("thumb", dx, dy)) steerThumb(app.look, dx, dy, feel());
       api.letGo();
     },
+    turn(dYaw, dPitch = 0) {
+      const look = app.look;
+      const before = look.yaw;
+      look.yaw = clamp(look.yaw + dYaw, -LOOK_LIMIT, LOOK_LIMIT);
+      if (dPitch) look.pitch = clamp(look.pitch + dPitch, -0.28, 0.28);
+      if (look.yaw !== before) api.letGo();
+    },
     keys(dt) {
+      if (ask("look", dt)) return;
       const before = app.look.yaw;
       steerKeys(app.look, app.held, ramp, dt, feel());
       if (app.look.yaw !== before) api.letGo();
     },
     // True while a pointer at the edge is turning him.
     edge(dt) {
+      if (ask("look", dt)) return true;
       if (app.lookSource !== "mouse" || view.mode !== "helmet" || !st.over || st.chip || app.drawer || app.menu) return false;
       if (Math.abs(app.mouseLook.nx) <= LOOK.edge || st.by === "pointer") return false;
       // Up by the scorebug and the menu button, the pointer is on its way there.
@@ -206,6 +231,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
           }
         }
       }
+      if (has("choose")) ({ id, by } = pass("choose", s, { held, aimed }, { id, by }));
       st.lit = id;
       st.by = by;
       return id;
@@ -231,9 +257,24 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
     // The man an open-field click throws to.
     away(x, y) {
-      if (values.clickAway === "near" || api.nearDock(x, y) || !app.aimId) return null;
-      return markOf(app.aimId);
+      const mark = values.clickAway === "near" || api.nearDock(x, y) || !app.aimId ? null : markOf(app.aimId);
+      const to = has("away") ? pass("away", x, y, mark) : mark;
+      if (!to && has("miss")) api.hooks.all("miss", x, y);
+      return to;
     },
+    // The man Space throws to with nobody lit, and what it says without one.
+    fallback: (s, id) => (has("fallback") ? pass("fallback", s, id) : id),
+    noTarget: (s, text) => (has("noTarget") ? pass("noTarget", s, text) : text),
+    // A throw made at once on a press, "none" for no throw, or undefined to charge.
+    press: (id, ev, thumb) => ask("press", id, ev, thumb),
+    charging(rec, ev, thumb) {
+      if (has("hold")) api.hooks.all("hold", rec, ev, thumb);
+    },
+    dragged: (args, was) => (has("drag") ? pass("drag", args, was) : was),
+    chip: (x, y, hit) => (has("chip") ? pass("chip", x, y, hit) : hit),
+    tapped: (marks, x, y, floor, hit) => (has("tapped") ? pass("tapped", marks, x, y, floor, hit) : hit),
+    mike: (s, x, y, men, id) => (has("mike") ? pass("mike", s, x, y, men, id) : id),
+    rightClick: (ev, where) => !!ask("rightClick", ev, where),
     cycle(s, way, aspect) {
       if (!st.cycled || !st.order) st.order = cycleOrder(s);
       const p = cycleTarget(s, st.cycled || app.aimId, way, st.order);
@@ -258,9 +299,11 @@ export function createInput({ app, view, values, now, manual = () => false }) {
     },
 
     // ---- feet
-    move(v, s) {
-      if (values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner) return v;
-      return turnMove(v, app.look.yaw);
+    move(v, s, from = "") {
+      let out = !v.x && !v.y && st.drive ? st.drive : v;
+      if (out === st.drive) from = "drive";
+      if (!(values.moveRelative !== "view" || view.mode !== "helmet" || !s || s.qbRunner)) out = turnMove(out, app.look.yaw);
+      return has("move") ? pass("move", out, s, from) : out;
     },
     // The key that picked in the choice does nothing more by itself. A second
     // key across it, pressed with it, makes the pair a diagonal.
@@ -274,6 +317,10 @@ export function createInput({ app, view, values, now, manual = () => false }) {
       st.picked = null;
     },
     lifted(dir = null) {
+      if (dir === null) {
+        st.drive = null;
+        if (has("release")) api.hooks.all("release");
+      }
       if (st.picked && (dir === null || dir === st.picked.dir)) st.picked = null;
     },
     later(kind, s) {
