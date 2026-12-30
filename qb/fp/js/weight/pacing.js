@@ -130,10 +130,11 @@ export function createPacing(host) {
     if (pad || needed()) return wake();
     beating = true;
     tally.beats++;
-    try { host.frame(now() + offset); } finally { beating = false; }
-    if (!asleep) return;
-    if (needed()) wake();
-    else arm();
+    try { host.frame(now() + offset); } finally {
+      beating = false;
+      if (asleep && needed()) wake();
+      else if (asleep) arm();
+    }
   }
   // After a timer of the game's: wake if it left something to do.
   function check() {
@@ -144,7 +145,6 @@ export function createPacing(host) {
 
   for (const key of ["paused", "state", "preview", "game"]) watch(app, key, () => { loadMs = 0; wake(); });
   watch(ui, "dirty", (v) => { if (v) { wake(); calm.press(); } });
-
 
   const opts = { capture: true, passive: true };
   const onPress = () => { calm.press(); wake(); };
@@ -270,7 +270,7 @@ export function createPacing(host) {
       const r = cap.refresh;
       const hz = r.ms ? `${Math.round(1000 / r.ms)} Hz` : "? Hz";
       const shown = asleep ? "idle" : every === 0 ? "still" : `${Math.round(1000 / (r.frame * every))} fps drawn`;
-      return `pacing ${shown} of ${hz}${calm.out.where ? `  ${calm.out.where}${calm.out.why ? ` (${calm.out.why})` : ""}` : ""}`;
+      return `pacing ${shown} of ${hz}${calm.out.where ? `  ${calm.out.where}${calm.out.why ? ` ${calm.out.why}` : ""}` : ""}`;
     },
     state: () => ({ mode, asleep, hz: cap.refresh.ms ? 1000 / cap.refresh.ms : 0, divisor: cap.refresh.divisor, every, rate: calm.out.rate, where: calm.out.where, why: calm.out.why, resting: over.off, at: stamp, ...tally }),
   };

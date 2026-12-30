@@ -14,8 +14,8 @@ export const CALM = Object.freeze({
   feet: 1.0, // yd/s a player moves before the snap
   pointer: 6, // px of pointer travel that counts
   kick: 5, // s at full rate past a kick's landing
-  still: 2, // s a paused replay goes on drawing before it holds its picture
   alone: 60, // s without input before a looping replay stops at its end
+  still: 2, // s a paused replay left alone goes on drawing before it holds its picture
 });
 
 const FULL = "full", LOW = "calm", STILL = "still";
@@ -62,7 +62,7 @@ export function createCalm(host) {
     return turn > CALM.turn || go > most || zoom > CALM.zoom;
   }
 
-  const markOf = (s) => (s.events ? s.events.length : 0) * 1000 + (s.huts || 0) * 100 + (s.hardCounts || 0) * 10 + (s.queuedHuts || 0);
+  const markOf = (s) => (s.events ? s.events.length : 0) * 1000 + (s.callsMade ? s.callsMade.length : 0) * 100 + (s.huts || 0) * 30 + (s.hardCounts || 0) * 10 + (s.queuedHuts || 0) + (s.shifts || 0);
 
   function remember(s) {
     was.x = view.x; was.y = view.y; was.z = view.z; was.yaw = view.yaw; was.pitch = view.pitch; was.fov = view.fov; was.mode = view.mode;
@@ -110,7 +110,7 @@ export function createCalm(host) {
         return say(FULL, "new");
       }
       hot = Math.max(0, hot - dt);
-      const stir = (why, t = CALM.after) => { hot = Math.max(hot, t); out.why = why; return why; };
+      const stir = (why, t = CALM.after) => { hot = Math.max(hot, t); return why; };
       let why = "";
 
       if (at === "play" || at === "jog") {
@@ -159,7 +159,8 @@ export function createCalm(host) {
       }
       remember(s);
       if (why || hot > 0) return say(FULL, why || out.why);
-      return say(quiet >= CALM.still ? STILL : LOW);
+      // Left alone on a held frame, the picture holds too.
+      return say(quiet >= CALM.still && alone >= CALM.alone ? STILL : LOW);
     },
     // The next frame is judged afresh.
     reset() { of = null; where = ""; loop = null; },
