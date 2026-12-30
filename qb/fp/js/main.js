@@ -1571,15 +1571,16 @@ function warmDaily() {
   flow.warmBooks(dateKey, (day) => hasShippedForDate(day));
 }
 
+let warmOwed = false;
 // Moves `dateKey` on when the day has turned, and returns today.
 function rollDay() {
   const now = dailyClock.today();
   if (now === dateKey) return dateKey;
   dateKey = now;
   daySync.pull();
-  const warmed = dailyWarmed;
+  warmOwed = warmOwed || dailyWarmed;
   dailyWarmed = false;
-  if (warmed && !(app.game && !app.game.over)) warmDaily();
+  if (warmOwed && !(app.game && !app.game.over)) warmDaily();
   if (!app.game && !app.state && pictureReady && overlayName !== "loading") showPreview();
   return dateKey;
 }
@@ -3805,7 +3806,7 @@ function menuLead() {
 function showMenu() {
   rollDay();
   daySync.pull();
-  if (app.game && !isSituation()) warmDaily();
+  if ((app.game && !isSituation()) || (!app.game && warmOwed)) warmDaily();
   previewSituation(null);
   menus.menu();
 }
@@ -3934,6 +3935,9 @@ const menus = tv.createMenus({
   deepLink: params.get("situation"),
   autoStart: params.has("autostart") || params.has("bench"),
 });
+
+dailyClock.watch(() => menus.follow());
+daySync.watch(() => menus.follow());
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
 // a minus play, a danger play, and a snap with nothing to grade (a called run).
@@ -5004,9 +5008,6 @@ async function ensurePicture(loadingText = "Setting the field…") {
   await paintProbed();
   return initPicture({ preview: false });
 }
-
-dailyClock.watch(() => menus.follow());
-daySync.watch(() => menus.follow());
 
 const sitParam = params.get("situation");
 if (sitParam) {

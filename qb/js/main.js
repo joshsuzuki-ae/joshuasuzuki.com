@@ -324,7 +324,7 @@ async function newGame(opts = {}) {
 let resumeWait = null;
 function saveResume() {
   const g = app.game;
-  if (!g || g.mode !== "daily" || (g.options.dateKey || dateKey) !== dateKey) return;
+  if (!g || g.mode !== "daily" || (g.options.dateKey || dateKey) !== dailyClock.today()) return;
   const kept = keepDaily(g);
   if (kept) prefs.resume = kept;
   else delete prefs.resume;
