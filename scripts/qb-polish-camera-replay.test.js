@@ -374,9 +374,10 @@ test("the broadcast angle comes and goes with the new renderer", () => {
   assert.equal(R.cam.lines, null);
   assert.equal(R.cam.extra.art, null, "the yardage mark stays off the broadcast picture");
   assert.equal(R.cam.extra.coach, true);
+  assert.equal(R.cam.extra.bare, true, "and so does the landing ring");
   R.cam.lines = true;
   R.tick();
-  assert.ok(!("art" in R.cam.extra) && !("coach" in R.cam.extra), "lines asked for bring it back");
+  assert.ok(!("art" in R.cam.extra) && !("coach" in R.cam.extra) && !("bare" in R.cam.extra), "lines asked for bring it back");
   assert.equal(R.cam.extra.lens, false);
   R.cam.lines = false;
   R.tick();
@@ -513,15 +514,24 @@ test("the glide says so from its first frame, so the players carry on through th
   assert.equal(glidesIn(w.R.view), false, "leaving clears it");
 
   // Broadcast chosen before its edit is ready: the cut takes the camera too.
-  const cut = { ready: false, failed: false, work() {}, shotAt: () => "", at: () => ({}) };
+  let worked = 0;
+  const cut = { ready: false, failed: false, work() { worked++; }, shotAt: () => "", at: () => ({}) };
   const b = open({ picture: { size: { w: 1280, h: 720 }, isNew: true, building: false, world: { world: { fpReplay: () => cut } } } });
   assert.equal(b.frame(), true);
+  b.frame();
+  assert.equal(worked, 0, "the edit is not built ahead during the glide");
   b.carry.cut(true);
   replayAngles.select("broadcast");
   assert.equal(b.R.cam.casting, true);
   assert.equal(b.frame(), false);
+  assert.equal(worked, 1, "choosing it starts the build at once");
   assert.equal(b.R.cam.glides, false);
   assert.equal(b.carry.cut(false), true);
+  worked = 0;
+  const g = open({ picture: { size: { w: 1280, h: 720 }, isNew: true, building: false, world: { world: { fpReplay: () => cut } } } });
+  g.frame();
+  for (let i = 0; i < 200 && g.R.cam.glides; i++) g.frame();
+  assert.equal(worked, 1, "once the glide lands the edit is built ahead");
 
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /carryOn\.frame\(s, app, [^,]*!replayCam\.casting[^,]*, replayCam\.on \? replayCam\.glides : glidesIn\(view\)\);/);

@@ -182,8 +182,9 @@ export function connectReplay(game) {
   const focus = [0, 0];
   const extra = { focus: undefined, hideNearPost: false, lens: undefined };
   // The broadcast angle shows the play bare, as QB1's broadcast replay does:
-  // no yardage mark, eye wedge or pocket clock unless lines are asked for.
-  const bare = { focus, hideNearPost: false, lens: undefined, art: null, coach: true };
+  // no yardage mark, eye wedge, pocket clock or landing ring unless lines
+  // are asked for.
+  const bare = { focus, hideNearPost: false, lens: undefined, art: null, coach: true, bare: true };
 
   let play = null;
   let of = null; // { s, first, n, result }
@@ -365,7 +366,9 @@ export function connectReplay(game) {
     }
     game.room(size, fresh || began, room);
     const want = { aspect: size.w / Math.max(1, size.h), under: room.under, over: room.over, side: room.side, calm: !!game.calm() };
-    if (hasCast && !director.cut.ready) {
+    // Built ahead only while no glide is under way, so that move stays even.
+    const ahead = hasCast && !director.cut.ready && !cast && (fresh || !!glide);
+    if (hasCast && !director.cut.ready && !ahead) {
       director.cut.work(cast ? 6 : 2, want);
       if (director.cut.failed) game.refresh();
     }
@@ -434,6 +437,10 @@ export function connectReplay(game) {
         extra.focus = focus;
         extra.lens = false;
       } else extra.focus = undefined;
+    }
+    if (ahead && !glide) {
+      director.cut.work(2, want);
+      if (director.cut.failed) game.refresh();
     }
     markGlide(view, !!glide);
     before.s = null;

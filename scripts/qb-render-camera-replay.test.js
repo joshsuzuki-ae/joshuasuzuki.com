@@ -16,6 +16,7 @@ import { createReplay, readTape, analyze } from "../qb/gfx/camera/replay.js";
 import { createClearance } from "../qb/gfx/camera/clearance.js";
 import { outsideWall } from "../qb/gfx/camera/geom.js";
 import { createFpReplay, openArea, SHORTEST } from "../qb/gfx/camera/fp-replay.js";
+import { readFrame, drawArt } from "../qb/gfx/overlay/plan.js";
 import { SHORTEST_SHOT } from "../qb/gfx/camera/fp-edit.js";
 
 const DT = 1 / 60;
@@ -237,4 +238,17 @@ test("the game reaches the director through the world", () => {
   assert.equal(view.mode, "sky");
   assert.equal(app.loopReplay.i, 100);
   assert.ok(rc.extra.focus.every(Number.isFinite) && rc.extra.lens !== undefined);
+});
+
+test("a bare broadcast frame leaves the landing ring off the turf", () => {
+  const P = PLAYS[0];
+  const state = { ...P.s, phase: "air", ball: { ...P.s.ball, state: "air", throwaway: false, target: { x: 20, y: 60 } } };
+  const rings = (frame) => {
+    let n = 0;
+    const art = new Proxy({}, { get: (_, k) => (k === "cue" ? undefined : () => { n++; }) });
+    drawArt(art, readFrame({ state, replay: true, coach: true, lines: false, ...frame }));
+    return n;
+  };
+  assert.ok(rings({}) > 0);
+  assert.equal(rings({ bare: true }), 0);
 });
