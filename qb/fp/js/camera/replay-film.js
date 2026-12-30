@@ -4,10 +4,12 @@
 //
 // It opens on the whole formation, follows it as the routes develop, and
 // once the ball is thrown (or handed off, or carried out of the pocket)
-// closes gently on the ball and whoever has it. Every moment is solved so
+// closes gently on the ball and whoever has it, holds a steady line across
+// the field through his cuts and comes to rest as the tape ends. Every moment is solved so
 // that what matters sits inside the part of the picture the replay bar and
 // the side panel leave open.
 import { CENTER_X, FIELD_WIDTH, DOWNFIELD, BODY, clamp, lerp, smooth, smoother, tanHalf, fovOf, openArea, blur, envelope, sampleAt, grid } from "./replay-tape.js";
+import { steady, settle, sampleTo } from "./film-settle.js";
 
 // fov in degrees, pitch in radians down. Distances are yards.
 export const FILM_CAM = Object.freeze({
@@ -27,6 +29,9 @@ export const FILM_CAM = Object.freeze({
   move: 1.7, // seconds the close-in takes
   back: -36, // furthest back it stands
   top: 46, // and highest
+  slack: 0.3, // share of the half width a cutback may carry him off his place
+  settle: 4, // seconds over which the path is eased to a stop
+  gain: 4, // most ground it gains early to stop where it would have
 });
 
 // How far outside the inner wall of the stands (x, y) is.
@@ -277,6 +282,7 @@ export function bakeFilm(play, shape) {
     need[i] = Math.max(nearestCap, subF[i] - tight[i].closest());
   }
   const tightS = envelope(need, 0.55 * G.hz);
+  const slack = G.make();
   for (let i = 0; i < N; i++) {
     const t = G.t(i);
     const fw = refF - wideS[i];
@@ -288,6 +294,7 @@ export function bakeFilm(play, shape) {
     // benches, so a catch on the sideline sits off center with the field
     // beside it.
     const reach = Math.max(0, spanR * tightS[i] - C.edge);
+    slack[i] = C.slack * spanR * tightS[i];
     const ax = reach >= CENTER_X ? CENTER_X : clamp(lerp(mid, P.x, C.lean), reach, FIELD_WIDTH - reach);
     place(tight[i], ft, ax, P.y, -0.12, b);
     const w = go === Infinity ? 0 : smoother((t - goFrom) / move);
@@ -319,9 +326,9 @@ export function bakeFilm(play, shape) {
       Ds = bs.map((v) => -v);
     }
   } else {
-    Rs = blur(R, 0.42 * G.hz);
-    Vs = blur(V, 0.42 * G.hz);
-    Ds = blur(D, 0.5 * G.hz);
+    // A narrow picture has to follow the flight itself.
+    const from = go === Infinity ? -1 : Math.ceil(G.at(play.thrown ? lerp(goFrom, Math.max(goFrom, play.arrive - 0.6), narrow) : goFrom));
+    [Rs, Vs, Ds] = settle([blur(steady(R, from, slack, G.hz), 0.42 * G.hz), blur(V, 0.42 * G.hz), blur(D, 0.5 * G.hz)], G.hz, C.settle, C.gain);
   }
 
   // Smoothing cuts corners. Pull back just enough that the subject, the
@@ -331,6 +338,7 @@ export function bakeFilm(play, shape) {
     if (t < 0.05 || (go === Infinity && !calm)) return i === 0 || go === Infinity ? first : null;
     return t >= go ? must[i] : null;
   };
+  let pulled = false;
   for (let pass = 0; pass < 2; pass++) {
     const pull = G.make();
     let any = false;
@@ -357,6 +365,7 @@ export function bakeFilm(play, shape) {
       }
     }
     if (!any) break;
+    pulled = true;
     const ps = envelope(pull, (calm ? 1.0 : 0.4) * G.hz);
     for (let i = 0; i < N; i++) {
       Ds[i] -= ps[i];
@@ -364,6 +373,9 @@ export function bakeFilm(play, shape) {
       Vs[i] -= cU * ps[i];
     }
   }
+
+  // What the pull back moved comes to rest with the rest.
+  if (pulled && !calm) [Rs, Vs, Ds] = settle([Rs, Vs, Ds], G.hz, C.settle / 2, C.gain / 2);
 
   // ---- Into the world, clear of the stands.
   const X = G.make();
@@ -402,22 +414,24 @@ export function bakeFilm(play, shape) {
     fx[i] = x + cR * depth;
     fy[i] = y + (k.cp + cU * k.sp) * depth;
   }
-  const Ls = blur(L, 2);
+  const Ls = calm ? blur(L, 2) : settle([blur(L, 2)], G.hz, C.settle / 2)[0];
+
+  const read = calm ? sampleAt : sampleTo;
 
   return {
     fov,
     // Writes the camera at `t` seconds into `out`.
     at(t, out = {}) {
       const g = G.at(t);
-      out.x = sampleAt(X, g);
-      out.y = sampleAt(Y, g);
-      out.z = sampleAt(Z, g);
+      out.x = read(X, g);
+      out.y = read(Y, g);
+      out.z = read(Z, g);
       out.yaw = DOWNFIELD;
       out.pitch = -pitch;
       out.roll = 0;
-      out.fov = fovOf(Math.exp(sampleAt(Ls, g)));
-      out.fx = sampleAt(fx, g);
-      out.fy = sampleAt(fy, g);
+      out.fov = fovOf(Math.exp(read(Ls, g)));
+      out.fx = read(fx, g);
+      out.fy = read(fy, g);
       return out;
     },
   };
