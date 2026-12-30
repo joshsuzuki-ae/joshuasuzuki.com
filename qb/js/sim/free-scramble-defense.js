@@ -145,11 +145,19 @@ export const DEFEND = {
   // Screens. Every route is short or a block, so once he takes off the
   // defense leaves the screen and rallies to him.
   scrRead: 0.2,
+  scrInside: 0.4, // extra seconds while he is still inside the pocket
   scrMax: 4,
   scrRange: 20,
   scrRun: 0.5,
   scrPace: 1.04,
   scrBurst: 0.5,
+  // A screen off a deep drift has pulled the rush in after him, so fewer
+  // come and later.
+  scrDeep: 8, // yards of drop from which a screen is that kind
+  scrDeepRead: 0.5,
+  scrDeepMax: 3,
+  scrDeepRun: 0.8,
+  scrDeepBurst: 0.2,
   scrHold: 0.6, // seconds a screen block still holds once he has taken off
   scrAgain: 1, // seconds before a blocker can take that man again
   fitNext: 0.1, // seconds between one of them coming and the next
@@ -339,7 +347,7 @@ export function freeDefenseTick(state, dt) {
   if (state.optionKeep || state.drop.run || state.drop.option) return;
   let D = f.def;
   const h = f.home || { x: 0, y: 0 };
-  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fit: state.drop.boot ? "boot" : state.screen ? "scr" : null, fitAt: null, held: {} };
+  if (!D) D = f.def = { awake: null, x0: qb.x - h.x, y0: qb.y - h.y, px: qb.x - h.x, py: qb.y - h.y, path: 0, still: 0, escape: false, cutAny: false, side: 0, flow: 0, calm: 0, runAt: null, escapes: 0, men: {}, drill: null, frame: null, planAt: 0, edge: null, cut: null, long: 0, flee: 0, rode: false, sneak: false, low: false, forced: false, tvx: 0, tvy: 0, juke: 0, ax: 0, ay: 0, rodeX: 0, rodeY: 0, fake: 0, fakeAt: -9, fakeX: 0, angle: 0, ripe: 0, sunk: 0, sink: 0, aid: false, fit: fitKind(state), fitAt: null, held: {} };
   if (state.phase !== "live" || state.ball.state !== "held") return;
   const t = state.t;
   const left = !!(state.scramble || state.tucked || state.qbRunner);
@@ -905,7 +913,7 @@ function readCover(state, D) {
   const age = t - D.awake;
   const late = clamp(((D.runAt ?? t) - DEFEND.lateFrom) / DEFEND.lateOver, 0, 1);
   const quick = lerp(1, DEFEND.lateRead, late) * (D.sneak ? DEFEND.sneakRead : 1) * (D.fit ? fitOf(D).run : 1);
-  if (D.fit === "scr") loosen(state, D);
+  if (D.fit && D.fit !== "boot") loosen(state, D);
 
   for (const d of state.defense) {
     if (!isCover(d)) continue;
@@ -1044,10 +1052,19 @@ function readCover(state, D) {
   }
 }
 
-// The knobs for the kind of play he is running out of.
-const fitOf = (D) => D.fit === "boot"
-  ? { read: DEFEND.bootRead, man: DEFEND.bootMan, most: DEFEND.bootMax, range: DEFEND.bootRange, run: DEFEND.bootRun, pace: DEFEND.bootPace, burst: DEFEND.bootBurst }
-  : { read: DEFEND.scrRead, man: 0, most: DEFEND.scrMax, range: DEFEND.scrRange, run: DEFEND.scrRun, pace: DEFEND.scrPace, burst: DEFEND.scrBurst };
+// Plays the defense rallies on: boots, screens, and screens off a deep drift.
+function fitKind(state) {
+  if (state.drop.boot) return "boot";
+  if (!state.screen) return null;
+  return state.drop.setDepth >= DEFEND.scrDeep ? "deep" : "scr";
+}
+
+// The knobs for that kind of play.
+function fitOf(D) {
+  if (D.fit === "boot") return { read: DEFEND.bootRead, man: DEFEND.bootMan, most: DEFEND.bootMax, range: DEFEND.bootRange, run: DEFEND.bootRun, pace: DEFEND.bootPace, burst: DEFEND.bootBurst };
+  if (D.fit === "deep") return { read: DEFEND.scrDeepRead, man: 0, most: DEFEND.scrDeepMax, range: DEFEND.scrRange, run: DEFEND.scrDeepRun, pace: DEFEND.runPace, burst: DEFEND.scrDeepBurst };
+  return { read: DEFEND.scrRead, man: 0, most: DEFEND.scrMax, range: DEFEND.scrRange, run: DEFEND.scrRun, pace: DEFEND.scrPace, burst: DEFEND.scrBurst };
+}
 
 // The defenders nearest where he will cross come down to meet him: on a
 // boot while he attacks the line, on a screen once he has broken out.
@@ -1057,7 +1074,7 @@ function readFit(state, D, depth) {
   const t = state.t;
   const boot = D.fit === "boot";
   if (D.fitAt === null) {
-    if (f.threat !== null || !boot) D.fitAt = t;
+    if (f.threat !== null || (!boot && (state.scramble || t - D.awake >= DEFEND.scrInside))) D.fitAt = t;
     else return;
   } else if (boot && f.threat === null) {
     D.fitAt = null;
