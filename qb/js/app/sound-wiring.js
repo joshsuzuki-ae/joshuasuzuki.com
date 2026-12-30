@@ -1,4 +1,5 @@
 import { EV } from "./game-events.js";
+import { asPlayed } from "../gameday/screen-picture.js";
 
 // Connects game events to the audio engine (qb/js/audio/engine.js, through
 // the createAudio wrapper): the coordinator's radio call, the QB at the line,
@@ -268,7 +269,8 @@ export function wireSound(events, audio, { catchOnYac = false, getState = null, 
     const kind = d.td ? "td" : gain ? (d.yards >= 20 ? "bigPlay" : d.firstDown ? "firstDown" : d.yards > 0 ? "complete" : "incomplete") : REACT[d.kind];
     if (catchOnYac && !d.td && (ran || d.kind === "int" || d.kind === "run")) {
       const s = getState && getState();
-      if (!(s && s.result && s.result.oob)) fx("hit");
+      const ended = s && s.result && asPlayed(s.result);
+      if (!(ended && (ended.oob || (ended.td && ended !== s.result)))) fx("hit");
     }
     blow(kind === "td" || kind === "bigPlay" || kind === "int" || kind === "sack" || kind === "penaltyOffense");
     if (kind && !(penalized && d.kind === "penalty")) cheerNow(kind, { offenseHome: home });

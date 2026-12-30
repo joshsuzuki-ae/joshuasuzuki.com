@@ -81,22 +81,28 @@ export function flagAt(s, phase = s && s.phase, t = s && s.t) {
   return { x: spot.x + spot.out * 1.2 * left, y: spot.y, out: spot.out, size: 0.55 + 0.45 * (1 - left), ring: clamp(age / RINGS, 0, 1) };
 }
 
-// The cloth's outline in yards: a knotted end and a tail fanned out from
-// it, lying at a slant. Larger than life so that it reads from the pocket.
+// The cloth's outline in yards: a weighted knot, the cloth gathered into
+// it and spread out behind in two folds, lying at a slant. Larger than
+// life so that it reads from the pocket.
 export function flagShape(f, scale = 1) {
-  const k = 1.25 * f.size * clamp(scale, 1, 2);
+  const k = 1.15 * f.size * clamp(scale, 1, 1.6);
   const a = f.out > 0 ? 2.75 : 0.39;
   const ux = Math.cos(a), uy = Math.sin(a);
   const at = (u, v) => ({ x: f.x + (ux * u - uy * v) * k, y: f.y + (uy * u + ux * v) * k });
   return {
     k,
-    knot: { ...at(-0.55, 0), r: 0.2 * k },
-    neck: [at(-0.5, 0), at(-0.15, 0.02)],
-    neckW: 0.16 * k,
-    tail: [at(-0.2, 0), at(0.25, 0.08), at(0.7, -0.02)],
-    tailW: 0.56 * k,
-    fold: [at(0.0, -0.08), at(0.3, 0.0), at(0.58, -0.1)],
-    foldW: 0.1 * k,
+    knot: { ...at(-0.56, 0), r: 0.17 * k },
+    neck: [at(0.05, 0), at(-0.5, 0)], // runs into the knot
+    neckLen: 0.55 * k,
+    neckHalf: 0.3 * k,
+    tail: [at(-0.12, 0), at(0.62, 0.06)],
+    tailLen: 0.74 * k,
+    tailW: 0.62 * k,
+    flap: [at(0.2, 0.1), at(0.66, 0.2)],
+    flapLen: 0.47 * k,
+    flapW: 0.4 * k,
+    fold: [at(-0.3, 0.01), at(0.1, 0.1), at(0.5, 0.04)],
+    foldW: 0.07 * k,
   };
 }
 
@@ -104,13 +110,19 @@ export function flagShape(f, scale = 1) {
 export function drawFlag(art, s, scale = 1) {
   const f = flagAt(s);
   if (!f) return false;
-  const g = flagShape(f, scale), C = FLAG_CLOTH, edge = 0.12 * g.k;
+  const g = flagShape(f, scale), C = FLAG_CLOTH, edge = 0.1 * g.k;
+  const longer = ([p, q], by) => {
+    const L = Math.hypot(q.x - p.x, q.y - p.y), dx = ((q.x - p.x) / L) * by, dy = ((q.y - p.y) / L) * by;
+    return [{ x: p.x - dx, y: p.y - dy }, { x: q.x + dx, y: q.y + dy }];
+  };
   if (f.ring < 1) art.ring(f.x, f.y, (0.8 + 1.6 * f.ring) * g.k, 0.12 * g.k, C.color, 0.8 * (1 - f.ring), 28);
-  art.line(g.tail, C.ink, g.tailW + edge, 0.55);
-  art.line(g.neck, C.ink, g.neckW + edge, 0.55);
+  art.line(longer(g.tail, edge / 2), C.ink, g.tailW + edge, 0.55);
+  art.line(longer(g.flap, edge / 2), C.ink, g.flapW + edge, 0.55);
+  art.line(longer(g.neck, edge / 2), C.ink, 0.1 * g.k, 0.55, null, g.neckLen + edge);
   art.disc(g.knot.x, g.knot.y, g.knot.r + edge / 2, C.ink, 0.55, 14);
+  art.line(g.neck, C.color, 0.1 * g.k, 1, null, g.neckLen);
   art.line(g.tail, C.color, g.tailW, 1);
-  art.line(g.neck, C.color, g.neckW, 1);
+  art.line(g.flap, C.fold, g.flapW, 1);
   art.line(g.fold, C.fold, g.foldW, 0.9);
   art.disc(g.knot.x, g.knot.y, g.knot.r, C.knot, 1, 14);
   return true;
