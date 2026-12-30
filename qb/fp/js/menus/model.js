@@ -128,7 +128,9 @@ export function snapRow(x, i = 0) {
   const g = x.grade || {};
   const { tier: t, text, label } = gradeOf(g);
   const told = x.told || snapWords(x);
-  return { n: i + 1, tier: t, grade: text, play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome: told.outcome, label, why: told.reason };
+  // (A snap saved before these words were kept has no reason to give.)
+  const why = x.told || g.why || (g.notes && g.notes[0]) ? told.reason : "";
+  return { n: i + 1, tier: t, grade: text, play: x.called || x.concept || `Snap ${i + 1}`, coverage: x.coverage || g.coverage || "", outcome: told.outcome, label, why };
 }
 
 export function statLine(s = {}) {
