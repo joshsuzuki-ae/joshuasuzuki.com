@@ -652,6 +652,44 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
   let kept = new Map(), run = null, cur = null, hist = [], gap = DT, slots = new Map(), bodies = new Map(), lastT = null;
   const none = () => { slots = new Map(); bodies = new Map(); return slots; };
   const give = (m) => { slots = m; bodies = new Map([...m].map(([id, x]) => [id, x.body])); return m; };
+  // ---- Falls carried on a little at a time, for a game that asks for it
+  // with paceFall(). Nothing here runs for any other game.
+  let paced = null; // { key, state, spot }
+  const menOf = (s) => [...s.offense, ...s.defense];
+  const spotOf = (s) => menOf(s).map((p) => [p.x, p.y]);
+  // Whether the men still stand where the whistle found them.
+  const atSpot = (P) => menOf(P.state).every((p, i) => Math.abs(p.x - P.spot[i][0]) + Math.abs(p.y - P.spot[i][1]) < 0.05);
+  // Records on to `until`, at most `most` ticks in this call.
+  const carry = (c, until, most, read = null) => {
+    const P = c.pace, d = c.dir, s = P.state, end = s.t + 2.8;
+    const to = Math.min(end, until, d.time + most * DT);
+    if (to <= d.time + 1e-6 || !atSpot(P)) return;
+    const poseOf = (id, o = {}) => {
+      if (o.ago) return null;
+      let Q = read ? read(id) : null;
+      if (Q) { Q = Q.clone(); c.kept.set(id, Q); return Q; }
+      return o.prior ? null : c.kept.get(id) || null;
+    };
+    d.update(DT, s, poseOf, { t: to, blind: !read });
+  };
+  // Stands in for finish() on a paced play once a frame showing its fall
+  // (`mine`) has come. Other drawn frames wait; anyone reading the fall
+  // back without a frame gets the rest at once.
+  const paceOn = (c, P, t, f, read, mine) => {
+    const d = c.dir, s = P.state;
+    if (!c.pace) {
+      if (!mine || (c.done && !c.unseen)) return;
+      c.pace = P; c.done = true; c.unseen = false;
+      if (!c.kept) c.kept = new Map();
+    }
+    if (d.time >= s.t + 2.8 - 1e-6) return;
+    if (mine) {
+      // A few ticks ahead of what is shown, and a little more each frame.
+      const want = Math.max(t + 4 * DT, d.time + 2 * DT), fresh = d.recording.deadAt === null;
+      carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, t - d.time > -0.15 ? read : null);
+    } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
+    else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);
+  };
   // Carries a skipped fall through to the ground.
   const finish = (c) => {
     const d = c.dir, s = c.state;
@@ -669,6 +707,14 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     get recording() { return cur ? cur.dir.recording : null; },
     // The recording of any earlier play of this session.
     recordingOf: (s) => (plays.get(s.offense) || { dir: {} }).dir.recording || null,
+    // Lets this finished play's fall be recorded as a replay shows it,
+    // also when its whistle was never seen live. Call while the men stand
+    // where the whistle found them. Frames showing it carry `frame.pacedFall`.
+    paceFall(s) {
+      if (!s) { paced = null; return; }
+      if (paced && paced.key === s.offense) return;
+      paced = s.phase === "dead" && findTackle(s) ? { key: s.offense, state: s, spot: spotOf(s) } : null;
+    },
     update(f, read, drawn = null) {
       const s = f.state, key = s.offense, scale = f.scale || 1, replay = f.replay || !!s.tape;
       let t = f.t ?? s.t + (s.phase === "dead" ? f.deadFor || 0 : Math.min(f.lead || 0, 0.05));
@@ -676,8 +722,16 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       if (replay) {
         // A tape may be played over a copy; fall back on the latest play.
         if (!c && cur && cur.seed === snapSeed(s)) c = cur;
+        const P = paced && paced.key === key ? paced : null, mine = !!P && !!f.frame && !!f.frame.pacedFall && s.phase === "dead";
+        // Never followed live, or left far behind: begin at the whistle.
+        if (mine && (!c || c.state.offense !== key || c.scale !== scale || (!c.kept && !c.pace && P.state.t - c.dir.time > 0.25))) {
+          if (c && c.state.offense === key) c.dir.reset();
+          c = cur = { seed: snapSeed(s), scale, state: P.state, dir: createDirector(approach, { memory, ...opts, scale, clock: true }) };
+          plays.set(key, c);
+        }
         if (!c || c.scale !== scale) return none();
         c.away = true;
+        if (P && s.phase === "dead" && c.state.offense === key) paceOn(c, P, t, f, read, mine);
         if (s.phase === "dead") { finish(c); if (c.unseen) return none(); }
         lastT = null; hist = [];
         if (f.cut || !run || run.dir !== c.dir || t < run.t - 1e-6 || t - run.t > 0.1) kept = new Map();
@@ -696,7 +750,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       }
       // Back from a replay to a finished play: show it as recorded. If the
       // replay had frozen it early, the bodies stay where they came down.
-      if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { finish(c); if (c.unseen) return none(); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
+      if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { if (c.pace) carry(c, t + 4 * DT, 1e9); finish(c); if (c.unseen) return none(); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
       if (!c || c.scale !== scale) {
         if (c) c.dir.reset();
         c = { seed: snapSeed(s), scale, state: s, dir: createDirector(approach, { memory, ...opts, scale, clock: true }) };
@@ -735,6 +789,6 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       lastT = t;
       return give(c.dir.slots);
     },
-    reset() { if (cur) { cur.dir.reset(); plays.delete(cur.state.offense); } cur = null; hist = []; lastT = null; none(); },
+    reset() { if (cur) { cur.dir.reset(); plays.delete(cur.state.offense); } cur = null; paced = null; hist = []; lastT = null; none(); },
   };
 }
