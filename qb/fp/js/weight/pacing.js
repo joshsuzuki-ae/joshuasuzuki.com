@@ -5,7 +5,8 @@
 // needs a frame wakes the loop, and a slow heartbeat covers the rest.
 // Under a lighter weight, calm moments show about 30 frames a second. The
 // game and its input go on ticking at their usual rate; the frames between
-// leave out the camera, the labels, the HUD and the drawing.
+// leave out the camera, the labels, the HUD and the drawing. A replay
+// left alone comes to rest, and the loop rests with it.
 //
 // ?fps=off turns all of it off, ?fps=cap keeps only the cap and the idle
 // stop, ?fps=on turns it on under ?bench, where it is otherwise off.
@@ -61,7 +62,7 @@ export function createPacing(host) {
       next: () => raf(host.frame),
       gap: (g) => g,
       draws: (s, k, dt) => true,
-      done() {}, wake() {}, check() {}, stop() {},
+      done() {}, wake() {}, check() {}, stop() {}, scrubbed() {},
       text: () => "",
       state: () => ({ mode }),
     };
@@ -85,12 +86,15 @@ export function createPacing(host) {
   };
   pad = hasPad();
 
+  // Whether a replay at rest holds its picture.
+  const resting = () => every === 0 && !!host.weight && host.weight.lean && !host.dirty() && calm.holds();
+
   // Whether a frame is needed now.
   function needed() {
     if (ui.dirty) return true;
     if (host.lost()) return false;
     if (host.waiting()) return true;
-    if (app.state && !app.paused) return true;
+    if (app.state && !app.paused) return !resting();
     const p = host.picture();
     if (!p) return false;
     if (p.building) return true;
@@ -160,7 +164,7 @@ export function createPacing(host) {
     if (doc.hidden) { if (asleep) arm(); } else wake();
   });
   if (host.overlay && win.MutationObserver) new win.MutationObserver(wake).observe(host.overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
-  if (host.weight && host.weight.on) host.weight.on(() => { calm.reset(); wake(); });
+  if (host.weight && host.weight.on) host.weight.on(() => { if (!host.weight.lean) calm.release(); calm.reset(); wake(); });
 
   let synthetic = false;
   if (host.meter) {
@@ -175,6 +179,8 @@ export function createPacing(host) {
     get still() { return every === 0; },
     wake,
     check,
+    // The replay's timeline was taken hold of, or `byKey` stepped along.
+    scrubbed(byKey = false) { if (byKey) calm.jog(); else calm.grab(); wake(); },
     stop() {
       stopped = true;
       asleep = false;
@@ -207,8 +213,9 @@ export function createPacing(host) {
         woken = false;
         g = Math.min(g, cap.refresh.frame);
         avg = 0;
-        calm.reset();
-        thinned = drewThin = false;
+        if (every === 0 && calm.rested) thinned = true;
+        else { calm.reset(); thinned = false; }
+        drewThin = false;
       } else if (g > 0 && g < 250) avg = avg ? avg + (g - avg) * 0.1 : g;
       over.see(g, cap.refresh.frame, drewThin);
       guard.hush(synthetic || thinned);
@@ -265,7 +272,7 @@ export function createPacing(host) {
         if (pl && !pl.ready) loadMs = pl.error ? IDLE.load : loadMs + gapNow;
         else loadMs = 0;
       } else loadMs = 0;
-      if (pad || needed() || (judged && !app.paused)) { idleFrames = idleMs = 0; return; }
+      if (pad || needed()) { idleFrames = idleMs = 0; return; }
       idleFrames++;
       idleMs += gapNow;
       if (idleFrames >= IDLE.frames && idleMs >= IDLE.ms) sleep();
@@ -277,7 +284,7 @@ export function createPacing(host) {
       const shown = asleep ? "idle" : every === 0 ? "still" : `${Math.round(1000 / (r.frame * every))} fps drawn`;
       return `pacing ${shown} of ${hz}${calm.out.where ? `  ${calm.out.where}${calm.out.why ? ` ${calm.out.why}` : ""}` : ""}`;
     },
-    state: () => ({ mode, asleep, hz: cap.refresh.ms ? 1000 / cap.refresh.ms : 0, divisor: cap.refresh.divisor, every, rate: calm.out.rate, where: calm.out.where, why: calm.out.why, resting: over.off, at: stamp, ...tally }),
+    state: () => ({ mode, asleep, hz: cap.refresh.ms ? 1000 / cap.refresh.ms : 0, divisor: cap.refresh.divisor, every, rate: calm.out.rate, where: calm.out.where, why: calm.out.why, resting: over.off, rested: calm.rested, at: stamp, ...tally }),
   };
   return api;
 }

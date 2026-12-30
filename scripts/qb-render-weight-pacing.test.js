@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { capDivisor, calmDivisor, createCap, createRefresh } from "../qb/fp/js/weight/refresh.js";
 import { CALM, createCalm } from "../qb/fp/js/weight/calm.js";
+import { LINGER } from "../qb/fp/js/weight/linger.js";
 import { guardGovernor, createOverrun, GUARD } from "../qb/fp/js/weight/guard.js";
 import { createPacing, pacingMode, IDLE } from "../qb/fp/js/weight/pacing.js";
 import { createGovernor, createMeter } from "../qb/fp/js/perf.js";
@@ -67,7 +68,12 @@ function game() {
   const app = { state: s, look: { yaw: 0, pitch: 0 }, held: {}, wasd: {}, frames: new Array(300), loopReplay: null, cut: false, paused: false, preview: null, game: {} };
   const view = { x: 0, y: 0, z: 1.8, yaw: 1.5, pitch: 0, fov: 70, mode: "helmet", snapped: false };
   const o = { s, app, view, busy: false, glide: false, kick: null, drive: false };
-  o.flow = { toggleLoopPause(v) { app.loopReplay.paused = v; return v; } };
+  o.flow = { toggleLoopPause(v) {
+    const lp = app.loopReplay;
+    lp.paused = v;
+    if (!v && lp.i >= app.frames.length - 1) { lp.i = 0; lp.hold = 0; }
+    return v;
+  } };
   o.host = { app, view, flow: o.flow, busy: () => o.busy, gliding: () => o.glide, kick: () => o.kick, driving: () => o.drive };
   o.calm = createCalm(o.host);
   o.run = (sec, k = 1, each = null) => {
@@ -81,7 +87,8 @@ function game() {
     const lp = app.loopReplay;
     if (lp.paused) return;
     if (lp.hold > 0) { if ((lp.hold -= DT) <= 0) { lp.hold = 0; lp.i = 0; } return; }
-    if ((lp.i += lp.speed) >= 299) { lp.i = 299; lp.hold = 0.55; }
+    const end = app.frames.length - 1;
+    if ((lp.i += lp.speed) >= end) { lp.i = end; lp.hold = 0.55; }
   };
   return o;
 }
@@ -165,7 +172,7 @@ test("the line wakes at once for anything that moves, and settles again", () => 
   assert.equal(g.calm.judge(s, 1, DT).rate, "full", "the snap's first frame");
 });
 
-test("a replay runs calm, answers scrubbing, and rests when left alone", () => {
+test("a replay runs calm and answers scrubbing", () => {
   const g = game();
   const lp = g.replay();
   g.glide = true;
@@ -177,16 +184,97 @@ test("a replay runs calm, answers scrubbing, and rests when left alone", () => {
   assert.equal(g.run(6).rate, "calm", "a paused replay the player studies goes on drawing");
   lp.i += 10;
   assert.equal(g.run(DT).rate, "full");
-  assert.equal(g.run(CALM.alone + 1).rate, "still");
+  assert.equal(g.run(LINGER.alone + 1).rate, "still");
   g.calm.press();
+  lp.speed = 0.5;
   assert.equal(g.run(DT).rate, "full");
+  assert.equal(lp.paused, true, "a pause the player made stays");
+});
 
-  lp.paused = false;
-  g.run(CALM.alone - 2, 1, g.roll);
-  assert.equal(lp.paused, false);
-  assert.equal(g.run(12, 1, g.roll).rate, "still");
+// Plays a replay until it rests. Returns the seconds that took.
+function linger(g, most = 120) {
+  for (let i = 1; i <= most * 60; i++) {
+    g.run(DT, 1, g.roll);
+    if (g.app.loopReplay.paused) return i / 60;
+  }
+  return Infinity;
+}
+
+test("a replay left alone finishes its loop and rests on the last frame", () => {
+  const g = game();
+  const lp = g.replay();
+  lp.i = 299; lp.hold = 1.1; // as many replays open
+  g.run(20, 1, g.roll);
+  g.calm.press();
+  const took = linger(g);
+  assert.ok(took >= LINGER.alone && took < LINGER.alone + 6, `rested after ${took}`);
+  assert.equal(lp.i, 299);
+  assert.equal(g.run(CALM.still + 0.1).rate, "still");
+  assert.equal(g.calm.holds(), true);
+  g.calm.press();
+  assert.equal(g.calm.holds(), false);
+  g.run(DT);
+  assert.equal(lp.paused, true, "a press elsewhere leaves it held");
+  assert.equal(g.run(CALM.still + 0.5).rate, "still");
+
+  // Two whole loops at least, however long they are.
+  const long = game();
+  long.app.frames = new Array(20 * 60);
+  const l2 = long.replay();
+  l2.i = 20 * 60 - 1; l2.hold = 1.1;
+  near(linger(long), 1.1 + 2 * 20.55, 0.3, "the end of the second loop");
+});
+
+test("the replay's controls play a rested replay again", () => {
+  const g = game();
+  const lp = g.replay();
+  const rest = () => { assert.ok(linger(g) < 60); g.run(2); assert.equal(g.calm.rested, true); };
+  const plays = (what) => { assert.equal(lp.paused, false, what); assert.equal(g.calm.rested, false, what); };
+  rest();
+  g.flow.toggleLoopPause(false);
+  assert.equal(g.run(DT).rate, "full");
+  plays("play");
+  rest();
+  lp.speed = 0.5;
+  g.run(DT);
+  plays("speed");
+  assert.equal(lp.i, 0);
+  lp.speed = 1;
+  rest();
+  g.view.mode = "helmet";
+  g.run(DT);
+  plays("camera");
+  rest();
+  g.busy = true; lp.i = 100; lp.hold = 0;
+  g.run(2);
+  assert.equal(lp.paused, true, "held while dragged");
+  g.busy = false;
+  g.run(DT);
+  plays("timeline");
+  assert.equal(lp.i, 100);
+  rest();
+  g.calm.grab(); lp.i = 50; lp.hold = 0;
+  assert.equal(g.calm.holds(), false);
+  g.run(DT);
+  plays("a click on the timeline between two frames");
+  assert.equal(lp.i, 50);
+  rest();
+  g.calm.jog();
+  g.run(0.5);
   assert.equal(lp.paused, true);
-  assert.equal(lp.i, 299, "on the play's last moment");
+  g.run(LINGER.step);
+  plays("a step past the end");
+  rest();
+  lp.i = 280; lp.hold = 0;
+  g.run(0.5);
+  lp.i = 260;
+  g.run(0.5);
+  assert.equal(lp.paused, true, "steps by key may follow one another");
+  g.run(LINGER.step);
+  plays("steps");
+  rest();
+  g.calm.release();
+  plays("full weight");
 });
 
 test("a kick on the sideline is drawn in full", () => {
@@ -236,6 +324,7 @@ function page({ mode = "on", lean = true, hz = 60, governor = createGovernor(), 
     else if (g.app.paused) { if (o.dirty) { o.dirty = false; o.drawn++; } }
     else {
       o.time += dt;
+      if (o.each) o.each();
       if (pacing.draws(s, 1, dt, o.dirty)) { o.dirty = false; o.drawn++; o.dts.push(pacing.dt); }
     }
     o.meter.add(gap, 1);
@@ -368,6 +457,42 @@ test("calm moments skip showing only, and hand the time on", () => {
     assert.deepEqual(p.count(DT), { ticks: 1, drawn: 1 });
     assert.deepEqual(p.count(1), { ticks: 60, drawn: 60 });
   }
+});
+
+test("the loop sleeps with a rested replay and wakes to any press", () => {
+  const p = page();
+  const lp = p.replay();
+  p.each = p.roll;
+  p.go(40);
+  assert.equal(lp.paused, true);
+  assert.equal(p.pacing.asleep, true);
+  assert.equal(p.count(2).drawn, 0);
+  p.fire("keydown");
+  assert.equal(p.pacing.asleep, false);
+  assert.ok(p.count(0.5).drawn > 0);
+  p.go(3);
+  assert.equal(p.pacing.asleep, true);
+  assert.equal(lp.paused, true);
+  p.dirty = true;
+  p.go(0.3);
+  assert.equal(p.dirty, false, "a redraw nobody announced");
+  p.go(3);
+  assert.equal(p.pacing.asleep, true);
+  p.fire("pointerdown");
+  p.flow.toggleLoopPause(false);
+  p.go(1);
+  assert.deepEqual(p.count(1), { ticks: 60, drawn: 30 });
+  p.go(40);
+  assert.equal(p.pacing.asleep, true);
+  p.weight.set(false);
+  assert.equal(lp.paused, false);
+  assert.equal(p.pacing.asleep, false);
+
+  const q = page({ lean: false });
+  const lq = q.replay();
+  q.each = q.roll;
+  q.go(45);
+  assert.equal(lq.paused, false, "never under full weight");
 });
 
 test("on a 120 Hz screen play runs at 60 and calm moments draw 30", () => {

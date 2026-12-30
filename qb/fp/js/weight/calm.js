@@ -1,5 +1,6 @@
 // Which moments of a game may be drawn at a calmer rate. Reads the game
 // and changes nothing in it but the pause of a replay left alone. No DOM.
+import { createLinger, LINGER } from "./linger.js";
 
 export const CALM = Object.freeze({
   settle: 0.1, // s at full rate as a new snap or replay comes on screen
@@ -15,8 +16,7 @@ export const CALM = Object.freeze({
   feet: 1.0, // yd/s a player moves before the snap
   pointer: 6, // px of pointer travel that counts
   kick: 5, // s at full rate past a kick's landing
-  alone: 60, // s without input before a looping replay stops at its end
-  still: 2, // s a paused replay left alone goes on drawing before it holds its picture
+  still: 1, // s a paused replay left alone goes on drawing before it holds its picture
 });
 
 const FULL = "full", LOW = "calm", STILL = "still";
@@ -35,15 +35,19 @@ function moving(team) {
   return false;
 }
 
-// `host`: { app, view, flow, busy(), gliding(s), kick(), driving() }
+// `host`: { app, view, flow, busy(), gliding(s), kick(), driving(), angle() }
 //   busy()     a throw is held or the replay is being dragged
 //   gliding(s) the camera is gliding into the replay
 //   kick()     the kick last started on the sideline ({ react } ms) or null
 //   driving()  another device steers his feet
+//   angle()    the replay's camera
 export function createCalm(host) {
   const { app, view } = host;
   let of = null, where = "", hot = 0, looked = 0, quiet = 0, alone = 0, kickLeft = 0, kickSeen = null;
-  let pressed = false, nudged = false, travel = 0, loop = null, rolled = false, fast = false;
+  let pressed = false, nudged = false, travel = 0, loop = null, fast = false;
+  const linger = host.flow ? createLinger(host.flow) : null;
+  const angleNow = () => (host.angle ? host.angle() : view.mode);
+  const heldNow = () => !!(host.busy && host.busy());
   const was = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 0, mode: "", ly: 0, lp: 0, mark: 0, i: 0, paused: false, speed: 1, call: null, concept: null };
   const out = { rate: FULL, where: "", why: "", now: false };
 
@@ -114,7 +118,8 @@ export function createCalm(host) {
         hot = CALM.settle;
         looked = quiet = 0;
         alone = 0;
-        rolled = fast = false;
+        fast = false;
+        if (lp && linger) linger.tick(lp, (app.frames ? app.frames.length : 0) - 1, dt, alone, angleNow(), heldNow());
         keepPose();
         remember(s);
         return say(FULL, "new");
@@ -166,22 +171,30 @@ export function createCalm(host) {
         if (lp.i < was.i) now = true;
 
         const end = (app.frames ? app.frames.length : 0) - 1;
-        if (!lp.paused && !(lp.hold > 0) && lp.i < end) rolled = true;
-        // Left alone, the replay comes to rest on the play's last moment.
-        if (rolled && !lp.paused && alone >= CALM.alone && lp.hold > 0 && lp.hold <= 0.1 && lp.i >= end && host.flow) {
-          host.flow.toggleLoopPause(true);
-          rolled = false;
-          why = stir("alone", 0.1);
+        if (linger && linger.tick(lp, end, dt, alone, angleNow(), heldNow())) {
+          if (lp.paused) now = true;
+          else { alone = 0; why = stir("scrub", CALM.scrub); }
         }
-        if (lp.paused && !why && hot <= 0) quiet += dt;
+        if (lp.paused && !why && hot <= 0 && !now) quiet += dt;
         else quiet = 0;
       }
       remember(s);
       if (why || hot > 0) return say(FULL, why || out.why);
       // Left alone on a held frame, the picture holds too.
-      return say(quiet >= CALM.still && alone >= CALM.alone && !now ? STILL : LOW, "", now);
+      return say(quiet >= CALM.still && ((linger && linger.rested) || alone >= LINGER.alone) ? STILL : LOW, "", now);
     },
+    // Whether a picture held still may stay so.
+    holds() {
+      if (out.rate !== STILL || pressed || nudged || app.cut || app.replay || app.state !== of || view.mode !== was.mode) return false;
+      return !!linger && linger.same(app.loopReplay, angleNow(), heldNow());
+    },
+    get rested() { return !!linger && linger.rested && !!loop && loop === app.loopReplay; },
+    // The replay's timeline was taken hold of, or stepped along by key.
+    grab() { if (linger) linger.grab(); },
+    jog() { if (linger) linger.jog(); },
+    // The lighter weight is off: a rested replay plays on.
+    release() { if (linger) linger.release(app.loopReplay); },
     // The next frame is judged afresh.
-    reset() { of = null; where = ""; loop = null; },
+    reset() { of = null; where = ""; loop = null; out.rate = FULL; },
   };
 }

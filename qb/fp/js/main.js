@@ -2240,7 +2240,11 @@ const resultHud = hudResult.createResultHud({
   keysFree: () => !!app.state && !app.paused && overlay.hidden && !lostLayer && !closeSheet,
   active: () => postPlayAll22Active(),
   speed: () => replaySpeed,
-  dragging: (on) => (on === undefined ? all22Dragging : (all22Dragging = on)),
+  dragging: (on) => {
+    if (on === undefined) return all22Dragging;
+    if (on) pacing.scrubbed();
+    return (all22Dragging = on);
+  },
   toggleBreakdown: () => toggleBreakdown(),
   toggleSpeed: () => toggleReplaySpeed(),
   primary: () => primary(),
@@ -2386,6 +2390,7 @@ function scrubBy(sec) {
   if (!lt) return;
   flow.toggleLoopPause(true);
   flow.setLoopTime(clamp(lt.t - DT + sec, 0, lt.duration));
+  pacing.scrubbed(true);
   hudResult.cue("scrub");
   previewDirty = true;
   syncAll22Scrubber();
@@ -4688,7 +4693,7 @@ const pacing = createPacing({
   mode: pacingMode(params.get("fps"), !!bench), app, view, flow, clock, ui, overlay, weight, governor, meter, frame,
   picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
   busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: () => replayCam.glides || glidesIn(view),
-  kick: () => sitKickSeen, driving: () => !!input.st.drive,
+  kick: () => sitKickSeen, driving: () => !!input.st.drive, angle: () => (replayCam.casting ? "cast" : view.mode),
 });
 wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
 // `paint` false advances the game without drawing (scripted runs).
