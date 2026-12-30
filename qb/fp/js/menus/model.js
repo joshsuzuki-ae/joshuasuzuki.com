@@ -12,7 +12,9 @@ import { hasDailyPlan } from "../../../js/sim/daily-plan.js";
 import { TEAMS, PLAYBOOK_TEAMS, teamByCode } from "../../../js/render/teams.js";
 import { ALL, GROUPS, byId, teamLook } from "../situation-words.js";
 import { gfxFlag } from "../../../js/gameday/gfx-gate.js";
-import { outcomeOf, gradeOf, reasonOf } from "../hud/result-model.js";
+import { outcomeOf, gradeOf, reasonOf, screenSummary } from "../hud/result-model.js";
+import { SNAP_OPTIONS } from "../options.js";
+import { LEGAL, legalScreen } from "../hud/screen-path.js";
 import { savedDailyFor, snapshotDaily } from "../resume.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -118,7 +120,7 @@ export const toneOf = (grade) => (grade === null ? "even" : grade >= 70 ? "good"
 // itself, where it is still at hand.
 export function snapWords(x, s = null) {
   const o = x.result && x.result.kind ? outcomeOf(s, x) : null;
-  return { outcome: o ? [o.title, o.yards].filter(Boolean).join(" ") : "", reason: x.grade ? reasonOf(s, x).text : "" };
+  return { outcome: o ? [o.title, o.yards].filter(Boolean).join(" ") : "", reason: x.grade ? screenSummary(s, x) || reasonOf(s, x).text : "" };
 }
 
 // Keeps those words on a snap just recorded, for the menus and a resumed Daily.
@@ -240,7 +242,15 @@ export const bookCards = (pool = "daily") => PLAYBOOK_ORDER.map((id) => bookCard
 export const DIAGRAM = { half: 24, back: 9, ahead: 21 };
 // The routes and the outlet as the game calls them (game.js snapSetup).
 export const bookRoutes = (concept, form) => calledRoutes(concept, form, { protection: CONCEPTS[concept].checkRelease ? "check" : null });
-export function bookDiagram(id, i = 0, pool = "daily") {
+// Whether screens are played under the pass interference rule: as the game
+// under way has it, or as a new one would.
+export function screenRulesFor(info = null) {
+  const s = info && info.inGame && info.app && info.app.state;
+  if (s && s.setup) return !!s.setup.screenRules;
+  const o = info && info.inGame && info.game && info.game.options && info.game.options.snapOptions;
+  return !!(o || SNAP_OPTIONS).screenRules;
+}
+export function bookDiagram(id, i = 0, pool = "daily", rules = screenRulesFor()) {
   const p = bookPlays(id, pool)[i];
   const form = p.formations[0];
   const c = CONCEPTS[p.concept];
@@ -283,9 +293,11 @@ export function bookDiagram(id, i = 0, pool = "daily") {
       return { ...man, kind: "run", lead: p.type === "run", route: [o, { x: 0.5, y: -3 }, { x: wide, y: 5 }] };
     }
     const side = Math.abs(m.x - CENTER_X) < 0.6 ? m.side || 1 : m.x < CENTER_X ? -1 : 1;
-    const path = buildRoutePath(key, side, m.x, los);
+    const legal = legalScreen(rules, c.family, key);
+    const path = legal ? buildRoutePath(key, side, m.x, los, LEGAL) : buildRoutePath(key, side, m.x, los);
     if (path.block) return { ...man, kind: "block", route: [o, { x: o.x, y: Math.min(-0.4, o.y + 1.8) }] };
     const most = def.depth === "deep" ? 40 : def.depth === "mid" ? 26 : 15;
+    if (legal) man.legal = key;
     return { ...man, kind: path.stalk ? "block" : path.check ? "check" : "route", route: cut([o, ...path.pts.map((q) => at(q.x, q.y))], most) };
   });
 }

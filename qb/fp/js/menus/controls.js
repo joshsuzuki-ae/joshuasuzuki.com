@@ -6,7 +6,8 @@ import { h, svg, icon, key, button, tabs, frame, scroller, scrollKeys, chip } fr
 import { controlsFor } from "./settings.js";
 import { cue } from "./bridge.js";
 import { focusOn } from "./nav.js";
-import { dailyState } from "./model.js";
+import { dailyState, screenRulesFor } from "./model.js";
+import { withScreenHelp } from "../hud/screen-card-model.js";
 import { LESSONS, loadProgress, guideGate, playedBefore } from "../controls/guide-steps.js";
 
 // ------------------------------------------------------------ reading the bindings
@@ -278,7 +279,7 @@ function row(r, device) {
   return h("li", {}, h("span", { class: "qm-ctl-do" }, h("span", { text: r.action }), r.hint ? h("small", { text: r.hint }) : null), h("span", { class: "qm-ctl-keys" }, g, r.keys.map((k) => key(k, true))));
 }
 
-const ABOUT = { basics: "All you need for your first snap", pocket: "After the snap", line: "Before the snap", replay: "Replay and breakdown", situations: "Clock and special teams" };
+const ABOUT = { basics: "All you need for your first snap", pocket: "After the snap", line: "Before the snap", replay: "Replay and breakdown", situations: "Clock and special teams", screens: "Pass interference" };
 
 const list = (rows, device) => h("ul", { class: "ctl-list" }, rows.map((r) => row(r, device)));
 
@@ -399,7 +400,7 @@ export function controlsScreen({ keys, touch, onTouch, back, kicker, guide = nul
   }
 
   function fill(keep = false) {
-    const groups = controlsFor(device, device === "touch" ? touch : keys);
+    const groups = withScreenHelp(controlsFor(device, device === "touch" ? touch : keys), screenRulesFor(info), info && info.inGame && info.game ? info.game.mode : "");
     const next = device + JSON.stringify(groups);
     if (keep && next === sig) return;
     sig = next;

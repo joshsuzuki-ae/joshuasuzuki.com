@@ -1,7 +1,8 @@
 // The wait before a game, and the sheet a long wait puts up.
 import { h, svg, icon, key, button, wearVars, mark, legend, pips, timeouts, level, fieldStrip, teamTag } from "./kit.js";
 import { loadProgress } from "./bridge.js";
-import { bookCard, dateText, gameState, matchup, situationGroups } from "./model.js";
+import { bookCard, dateText, gameState, matchup, situationGroups, screenRulesFor } from "./model.js";
+import { SCREEN_TIP } from "../hud/screen-card-model.js";
 
 // ------------------------------------------------------------ tips
 
@@ -129,7 +130,8 @@ const mixIn = (lists) => {
 };
 
 // The tips for a device and a kind of game, the most fitting first.
-export function tipsFor({ touch = false, kind = "", situation = null, stick = true } = {}) {
+export function tipsFor({ touch = false, kind = "", situation = null, stick = true, screens = screenRulesFor() } = {}) {
+  const shared = screens ? [...SHARED, SCREEN_TIP] : SHARED;
   const dev = touch ? "touch" : "keys";
   const of = (set) => [...(set[dev] || []), ...(set.any || [])];
   const general = touch ? [...TOUCH.slice(0, 3), ...(stick ? MOVING.stick : MOVING.bare), ...TOUCH.slice(3)] : KEYS;
@@ -138,10 +140,10 @@ export function tipsFor({ touch = false, kind = "", situation = null, stick = tr
     const kick = !!situation && /field goal/i.test(situation.need || "");
     const none = !!situation && situation.ours === 0;
     const own = group === "run-out" ? of(HOLD).filter((t) => !(situation.theirs === 0 && t[0] === "One more first down")) : [...(kick ? of(KICK) : []), ...(group === "comeback" ? of(COMEBACK) : []), ...of(CHASE)].filter((t) => !(none && t[0] === "Stop the clock"));
-    return [...own.slice(0, 3), ...mixIn([general, own.slice(3), SHARED]).filter((t) => !own.slice(0, 3).some((o) => o[0] === t[0]))];
+    return [...own.slice(0, 3), ...mixIn([general, own.slice(3), shared]).filter((t) => !own.slice(0, 3).some((o) => o[0] === t[0]))];
   }
-  if (kind === "daily") return mixIn([general, of(DAILY), SHARED]);
-  return mixIn([general, SHARED]);
+  if (kind === "daily") return mixIn([general, of(DAILY), shared]);
+  return mixIn([general, shared]);
 }
 
 // ------------------------------------------------------------ what is coming

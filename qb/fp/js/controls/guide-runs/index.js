@@ -6,6 +6,7 @@
 // (See ../guide-tips.js and ../guide-kit.js.)
 import { CONCEPTS } from "../../../../js/sim/offense.js";
 import { cap, how, snapAct } from "../guide-kit.js";
+import { RULE_TIP, ruledScreen, ruleAbout } from "../guide-screen.js";
 
 const PACK = "runs";
 export const TUNING = Object.freeze({
@@ -16,13 +17,18 @@ export const TUNING = Object.freeze({
 });
 
 // Plays met seldom enough that the first meeting shouldn't be passed over.
-const RARE = new Set(["run", "rpo", "boot", "screen"]);
-const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, playaction: 2 };
+const RARE = new Set(["run", "rpo", "boot", "screen", RULE_TIP]);
+const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, [RULE_TIP]: 5, playaction: 2 };
 const BLOCKS = new Set(["block", "stalk", "mesh"]);
 
 // What is special about the play called, from the call alone. Null for an
 // ordinary pass or a play these words wouldn't fit.
 export function specialOf(s) {
+  const p = callOf(s);
+  return p && p.id === "screen" && ruledScreen(s) ? { ...p, ruled: true } : p;
+}
+
+function callOf(s) {
   const d = s && s.drop;
   if (!d || !s.dropKey) return null;
   if (d.run) return { id: "run", called: !s.killed && !s.audibled };
@@ -68,6 +74,8 @@ function lessonFor(p, core) {
 // The words about the play itself: eyebrow, icon, title, text for a card of
 // its own, and `how` for the row of a card that also teaches the throw.
 function about(p) {
+  if (p.id === RULE_TIP) return ruleAbout(p.kind, true);
+  if (p.ruled) return ruleAbout(p.kind);
   switch (p.id) {
     case "run":
       return { eyebrow: "Run play", icon: "run", title: "This one's a run", text: "Just snap it. You hand off automatically and your back runs." };
@@ -117,7 +125,10 @@ export function copyFor(p, o, lesson = null) {
     }
     return card;
   }
-  if (!lesson) return card;
+  if (!lesson) {
+    if (a.aside) card.aside = a.aside;
+    return card;
+  }
   card.act = snapAct(o);
   card.text = a.lead || a.short;
   card.rows = [throwRow(c, a.how)];
@@ -136,6 +147,13 @@ export function create(ctx) {
   let quiet = 0;
   let up = null; // the card on screen: { sig, lesson, age, line, huddleOnly, worded }
 
+  // The play to explain: the rule alone for a player who knows screens.
+  const topic = (t) => {
+    const p = specialOf(app.state);
+    if (!p || !p.ruled || open(p.id, t)) return p;
+    return { ...p, id: RULE_TIP };
+  };
+
   const wording = (o) => [o.device, o.source === "keys", o.pad, o.stickMode, o.reads, o.phase, o.stage === "call" || o.stage === "recall", o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary].join("|");
 
   return {
@@ -146,12 +164,14 @@ export function create(ctx) {
         up = null;
       }
       quiet = o.phase === "line" && !t.core && !o.busy ? quiet + t.dt : 0;
+      // The first screen's card carried the rule too.
+      if (up && up.ruled && up.age >= 1.5 && !t.known(RULE_TIP)) t.learn(RULE_TIP);
       // A throw on a run-pass option: he knows how it works.
       if (o.thrown && o.play && o.play.kind === "rpo" && !t.known("rpo")) t.learn("rpo");
     },
     offer(o, t) {
       if (!isPre(o) || o.busy || o.armed || o.stage === "recall") return null;
-      const p = specialOf(app.state);
+      const p = topic(t);
       if (!p || !open(p.id, t)) return null;
       const lesson = lessonFor(p, t.core);
       if (t.core && !lesson) return null;
@@ -168,12 +188,13 @@ export function create(ctx) {
         if (!lesson && !inCall) return null;
         urgent = true;
       }
-      up = { sig: sigOf(p), lesson, age: 0, line: 0, huddleOnly: urgent && !lesson, worded: wording(o) };
+      up = { sig: sigOf(p), ruled: p.id === "screen" && !!p.ruled, lesson, age: 0, line: 0, huddleOnly: urgent && !lesson, worded: wording(o) };
       return { id: p.id, copy: copyFor(p, o, lesson), rank: RANK[p.id], hold: 60, over: !!lesson, urgent, free: RARE.has(p.id) || !!lesson };
     },
     keep(tip, o, t) {
       if (!up) return null;
-      const p = specialOf(app.state);
+      const now = specialOf(app.state);
+      const p = now && tip.id === RULE_TIP ? { ...now, id: RULE_TIP } : now;
       if (sigOf(p) !== up.sig) return null;
       up.age += t.dt;
       if (o.phase === "line") up.line += t.dt;

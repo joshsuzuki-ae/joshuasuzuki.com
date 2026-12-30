@@ -346,3 +346,57 @@ body.fp .fp-stage .rs-l-main .rs-yds { font-size: var(--hud-t-lg); }
 @media (prefers-reduced-motion: reduce) {
   body.fp .fp-stage :is(.fp-all22.rs-slab.enter, .rs-lower.enter, .fp-all22.rs-slab .rs-grade.grading) { animation: none; }
 }
+
+/* ------------------------------------------------------------ flagged screens */
+body.fp .fp-stage .rs-flag-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--hud-r-sm);
+  background: var(--hud-accent);
+  color: var(--hud-accent-ink);
+  font-size: 18px;
+}
+body.fp .fp-stage .rs-what.warn,
+body.fp .fp-stage .rs-l-main strong.warn { color: var(--hud-accent); }
+body.fp .fp-stage .rs-flagged .rs-link i,
+body.fp .fp-stage .rs-flag-coach i { background: var(--hud-accent); }
+body.fp .fp-stage .rs-flag-coach i { display: inline-block; width: 5px; height: 11px; margin: 0 8px 0 2px; transform: skewX(var(--hud-slant)); vertical-align: -1px; }
+body.fp .fp-stage :is(.rs-flag-back, .rs-flag-why, .rs-flag-coach) { display: block; }
+body.fp .fp-stage .rs-flag-back { margin-bottom: 3px; }
+body.fp .fp-stage .rs-flag-back b,
+body.fp .fp-stage .rs-l-flag > b {
+  margin-right: 6px;
+  color: var(--hud-accent);
+  font: 700 var(--hud-t-md) / 1.2 var(--hud-display);
+  letter-spacing: var(--hud-track);
+  text-transform: uppercase;
+}
+body.fp .fp-stage .rs-flag-coach { margin-top: 3px; color: var(--hud-text-2); font-size: var(--hud-t-sm); }
+
+body.fp .fp-stage .rs-lower.rs-l-flagged { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; max-width: min(560px, calc(100% - 2 * var(--hud-edge))); padding: 10px 0 10px var(--hud-s4); }
+body.fp .fp-stage .rs-l-flagged .rs-l-main { grid-area: 1 / 1; }
+body.fp .fp-stage .rs-l-flagged .rs-l-grade { grid-area: 1 / 2 / 3 / 3; margin: -10px 0; }
+body.fp .fp-stage .rs-l-flagged .rs-flag-mark { width: 22px; height: 22px; font-size: 14px; }
+body.fp .fp-stage .rs-l-flag { grid-area: 2 / 1; display: flex; flex-direction: column; gap: 3px; padding-right: 6px; font: 500 var(--hud-t-sm) / 1.3 var(--hud-body); text-wrap: pretty; }
+body.fp .fp-stage .rs-l-flag .coach { color: var(--hud-text-2); }
+
+@media (max-width: 720px) {
+  body.fp .fp-stage .rs-flag-mark { width: 22px; height: 22px; font-size: 14px; }
+  body.fp .fp-stage .rs-flag-back { margin-bottom: 2px; }
+  body.fp .fp-stage .rs-flag-back b { display: block; font-size: var(--hud-t-sm); }
+  body.fp .fp-stage .rs-flag-coach { margin-top: 2px; font-size: inherit; }
+  body.fp .fp-stage .rs-lower.rs-l-flagged { grid-template-columns: minmax(0, 1fr); padding: 8px 0 0; }
+  body.fp .fp-stage .rs-l-flag { padding: 0 var(--hud-s3); }
+  body.fp .fp-stage .rs-l-flagged .rs-l-grade { grid-area: 3 / 1; margin: 0; }
+}
+@media (max-height: 520px) and (min-width: 600px) {
+  body.fp .fp-stage .rs-flag-mark { width: 18px; height: 18px; font-size: 12px; }
+  body.fp .fp-stage :is(.rs-flag-back, .rs-flag-why, .rs-flag-coach) { display: inline; margin: 0; font-size: inherit; }
+  body.fp .fp-stage .rs-flag-back b { display: inline; font-size: 13px; margin-right: 2px; }
+  body.fp .fp-stage .rs-lower.rs-l-flagged { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 6px 0 6px var(--hud-s3); }
+  body.fp .fp-stage .rs-l-flagged .rs-l-grade { grid-area: 1 / 2 / 3 / 3; margin: -6px 0; }
+  body.fp .fp-stage .rs-l-flag { gap: 1px; padding: 0 6px 0 0; font-size: 12px; line-height: 1.2; }
+}
