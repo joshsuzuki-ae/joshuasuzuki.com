@@ -606,8 +606,16 @@ function climbStep(state, f, up, dt) {
     const l = c.lag;
     const d = hypot(l.x, l.y);
     const close = Math.min(Math.sqrt(2 * FREE.regainAccel * 0.8 * d), d / dt);
-    const ex = (d > 1e-6 ? (-l.x / d) * close : 0) - l.vx;
-    const ey = (d > 1e-6 ? (-l.y / d) * close : 0) - l.vy;
+    let wx = h.vx - (d > 1e-6 ? (l.x / d) * close : 0);
+    let wy = h.vy - (d > 1e-6 ? (l.y / d) * close : 0);
+    const sp = hypot(wx, wy);
+    const top = Math.max(FREE.regain, hypot(h.vx, h.vy));
+    if (sp > top) {
+      wx *= top / sp;
+      wy *= top / sp;
+    }
+    const ex = wx - h.vx - l.vx;
+    const ey = wy - h.vy - l.vy;
     const e = hypot(ex, ey);
     const most = FREE.regainPlant * dt;
     const w = e > most ? most / e : 1;
