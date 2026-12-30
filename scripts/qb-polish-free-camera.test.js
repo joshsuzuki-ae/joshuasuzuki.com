@@ -184,6 +184,18 @@ test("however early the drop ends, the gap to his eyes closes smoothly", () => {
     assert.ok(m.extra < (gap + 0.2) * BREAK.pace + 2, `no jump: ${m.extra}`);
     assert.ok(Math.abs(P.shown[1] - P.me[1]) < 0.02);
   }
+  // His body in the picture already, the view goes on with him at once.
+  const late = snap(UNDER);
+  const L = camera();
+  L.view.snapped = false;
+  late.t = 0.6;
+  heldBack(L.view, late, late.qb.y, late.qb.y + 0.1);
+  startFree(late);
+  late.free.broke = late.t += DT;
+  late.qbSet = true;
+  L.ctx.eye = [late.qb.x, late.qb.y + 0.17, 1.8];
+  const on = letGo(L.view, late, L.ctx, { x: late.qb.x, y: L.ctx.eye[1] }).y;
+  assert.ok(Math.abs(L.ctx.eye[1] - on - 0.1 * Math.exp(-DT * BREAK.pace)) < 1e-6, `no held frame: ${L.ctx.eye[1] - on}`);
   // A drop nobody steered out of is left as it was.
   const s = snap(UNDER);
   const { view, ctx } = camera();

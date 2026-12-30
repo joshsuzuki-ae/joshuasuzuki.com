@@ -11,7 +11,8 @@ import { clamp, smooth, tanOf, trackSet } from "./track.js";
 // where the view waits, the view stays there for the frame his body comes
 // back into the picture. The page then closes that gap itself (app.eyeOff
 // in main.js). Whatever gap is left after that is closed here at the same
-// pace. `wait` is the longest the view holds for the world to answer.
+// pace. `wait` is the longest the view holds for the world to answer. If
+// his body was in the picture already, there is nothing to wait for.
 export const BREAK = Object.freeze({ pace: 10, wait: 0.1, least: 0.01, most: 3 });
 const breaks = new WeakMap();
 
@@ -26,7 +27,10 @@ function brokeOut(s) {
 // is held, `was` where his eyes would have had it.
 export function heldBack(view, s, y, was) {
   if (!freeOn(s) || !s.offense) return;
-  breaks.set(view, { of: s.offense, y, held: was - y > BREAK.least, at: null, eye: null, gap: 0, t: s.t });
+  const b = breaks.get(view);
+  // Whether the page hides his body (hideQb in main.js).
+  const hid = b && b.of === s.offense && b.hid ? y < s.qb.y - 0.05 : s.t < 0.1 && y < s.qb.y - 0.25;
+  breaks.set(view, { of: s.offense, y, was, hid, held: was - y > BREAK.least, at: null, eye: null, gap: 0, t: s.t });
 }
 
 // Called each frame it is not. Moves `out` back by what is left of the gap.
@@ -41,11 +45,15 @@ export function letGo(view, s, ctx, out) {
   const eye = ctx.eye;
   if (b.at === null) {
     if (!brokeOut(s) || !(out.y - b.y > BREAK.least) || out.y - b.y > BREAK.most) return drop();
-    b.at = b.t = s.t;
-    b.eye = eye ? [eye[0], eye[1], eye[2]] : null;
-    b.gap = -1;
-    out.y = b.y;
-    return out;
+    b.at = s.t;
+    if (eye && !b.hid) b.gap = clamp(b.was - b.y, 0, BREAK.most);
+    else {
+      b.t = s.t;
+      b.eye = eye ? [eye[0], eye[1], eye[2]] : null;
+      b.gap = -1;
+      out.y = b.y;
+      return out;
+    }
   }
   if (b.gap < 0) {
     // The world has yet to say where his eyes are.
