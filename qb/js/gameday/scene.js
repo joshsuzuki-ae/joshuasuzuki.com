@@ -1386,7 +1386,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     let standIn = null;
     if (frame.helmet) {
       let mine = list.find((it) => it.p.id === frame.eyes) || null;
-      if (!mine && hide && hide.has(frame.eyes)) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
+      if (!mine && hide && hide.has(frame.eyes) && skinned) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
       if (mine && !mine.hideBody) hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut, standIn: !!standIn });
       else helmetHold.begin(ctx, null, "");
       if (standIn && hold) list.push(standIn);
