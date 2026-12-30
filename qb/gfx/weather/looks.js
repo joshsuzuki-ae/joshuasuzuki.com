@@ -50,7 +50,7 @@ const NIGHT_RAIN = {
   air: { start: 20, beams: 1.2, height: 0 },
   exposure: 0.9, glow: 1.15, onPlayers: 0.56,
   flare: { core: 1, halo: 1.5, streak: 0.8, beam: 1.5 },
-  drops: { col: [1.3, 1.38, 1.55], alpha: 0.55, veil: [0.3, 0.34, 0.42, 0.12] },
+  drops: { col: [1.0, 1.08, 1.25], alpha: 0.57, veil: [0.3, 0.34, 0.42, 0.12] },
   sheen: 1.4,
   vis: { tint: NIGHT.vis.tint, amt: 0.68 },
   post: { ...NIGHT.post, bloom: 0.32 },
@@ -96,7 +96,7 @@ const RAIN = {
   skyLook: { pic: "storm", zenith: [0.3, 0.34, 0.41], horizon: [0.55, 0.6, 0.67], warm: [0.62, 0.65, 0.7], glow: [0.12, 0.125, 0.13], cloud: 1, contrast: 1.15, cloudCol: [0.26, 0.29, 0.34], dark: [0.86, 0.93, 1.06], bright: [1.05, 1.03, 1.0], ground: [0.04, 0.06, 0.035], scud: 0.35, rise: 0.6, mistTop: 0.14 },
   haze: 0.003, hazeCol: [0.36, 0.4, 0.47], hazeGlow: 0,
   air: { start: 22, beams: 0, height: 90, scatter: 0.25 },
-  drops: { col: [1.15, 1.2, 1.3], alpha: 0.55, veil: [0.5, 0.55, 0.63, 0.2] },
+  drops: { col: [1.1, 1.15, 1.25], alpha: 0.6, veil: [0.5, 0.55, 0.63, 0.2] },
   sheen: 1.4,
   grade: { contrast: 0.42, vib: 0.18, sat: 1.04, green: 0.22, olive: 0.03, teal: 0.04, shadow: [-0.01, 0.0, 0.016], high: [0.0, 0.002, 0.008] },
 };
@@ -132,7 +132,7 @@ const DUSK_RAIN = {
   skyLook: { pic: "storm", turn: 0.3, sunYaw: 120 * DEG, sunElev: 8 * DEG, zenith: [0.11, 0.14, 0.23], horizon: [0.3, 0.3, 0.38], warm: [0.75, 0.45, 0.3], glow: [0.35, 0.18, 0.08], band: [0.3, 0.14, 0.06], bandFall: 5, cloud: 1, contrast: 1.2, cloudCol: [0.13, 0.14, 0.2], dark: [0.85, 0.92, 1.1], bright: [1.12, 1.0, 0.9], ground: [0.03, 0.04, 0.025], scud: 0.3, rise: 0.55, mistTop: 0.1 },
   haze: 0.003, hazeCol: [0.24, 0.24, 0.3],
   air: { start: 22, beams: 0.3, height: 90, scatter: 0.5 },
-  drops: { col: [1.0, 1.0, 1.1], alpha: 0.55, veil: [0.36, 0.35, 0.42, 0.18] },
+  drops: { col: [0.95, 0.95, 1.05], alpha: 0.5, veil: [0.36, 0.35, 0.42, 0.18] },
   post: { bloom: 0.2, vignette: 0.36, clarity: 0.38 },
   grade: { ...RAIN.grade, shadow: [-0.012, -0.002, 0.022], high: [0.02, 0.008, -0.01] },
 };
