@@ -19,8 +19,10 @@ const M = {};
 const DT = 1 / 60, DEG = 180 / Math.PI;
 test.before(async () => {
   const files = { H: "js/gameday/helmet-hold.js", S: "js/gameday/skinned.js", D: "js/gameday/bodies.js", B: "js/gameday/ball.js", Mo: "js/gameday/motion.js",
-    T: "js/gameday/vendor/three.module.min.js", E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "gfx/football/index.js", Tm: "js/render/teams.js", Sh: "fp/js/camera/shake.js" };
+    T: "js/gameday/vendor/three.module.min.js", E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "gfx/football/index.js", Tm: "js/render/teams.js", Sh: "fp/js/camera/shake.js",
+    RT: "fp/js/camera/replay-tape.js", RH: "fp/js/camera/replay-helmet.js", TH: "fp/js/camera/teach-helmet.js" };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
+  M.CP = await import(pathToFileURL(path.join(__dirname, "qb-camera-plays.js")).href);
   const mat = () => new M.T.MeshBasicMaterial();
   M.model = M.S.parseModel(bytes("js/gameday/assets/player.bin"));
   M.sk = M.S.createSkinned({ model: M.model, capacity: 2, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
@@ -74,9 +76,10 @@ function bodyOf(s) {
 
 // Plays a snap as the scene draws it. acts: [{ at, type, ... }] or
 // { at, hold: true|false }. Returns a row a frame.
-function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, ...call } = {}) {
+function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each = null, hide = 0, bob, ...call } = {}) {
   const s = snapOf(call);
   const hh = M.H.createHelmetHold(), mo = M.Mo.createMotion(), lens = lensOf(view, yaw);
+  lens.bob = bob;
   const todo = acts.map((a) => ({ ...a }));
   const rows = [];
   let steer = null;
@@ -120,7 +123,7 @@ function play({ acts = [], until = 3, view = "desk", yaw = 0, body = null, each 
     rows.push(row);
     if (each) each({ s, h, lens, row, info, item, ctx, hh });
   }
-  return { s, rows, lens };
+  return { s, rows, lens, hh, mo };
 }
 const at = (P, t) => P.rows.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
 const tags = (P) => P.rows.map((r) => r.tag).filter((t, i, a) => t !== a[i - 1]);
@@ -201,7 +204,7 @@ test("only the view from the quarterback's own helmet in this renderer has the h
   assert.equal(hh.begin({ ...ctx, eyes: undefined }, lens, "pocket"), null);
   assert.equal(hh.begin({ ...ctx, eyes: s.receivers[0].id }, lens, "pocket"), null);
   assert.equal(hh.begin({ ...ctx, huddle: true }, lens, "pocket"), null);
-  for (const f of ["helmet-hold.js", "helmet-gait.js"]) assert.doesNotMatch(fs.readFileSync(path.join(qbDir, "js/gameday", f), "utf8"), /Math\.random|\.rng|defense/);
+  for (const f of ["helmet-hold.js", "helmet-gait.js"]) assert.doesNotMatch(fs.readFileSync(path.join(qbDir, "js/gameday", f), "utf8"), /Math\.random|\brng\b|defense/);
 });
 
 test("the eye, look and chest are where they were", () => {
@@ -451,7 +454,7 @@ test("handoffs, the mesh and shovels keep his own arms", () => {
   assert.ok(up.length && up.every((r) => r.w === 1 && dist(r.drawn, r.at) < 1e-6));
 });
 
-test("pause, slow motion and replays", () => {
+test("pause and slow motion", () => {
   const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf();
   for (let i = 0; i < 50; i++) M.E.step(s, DT);
   const body = { ...bodyOf(s), eye: [s.qb.x, s.qb.y, 1.8] };
@@ -463,19 +466,40 @@ test("pause, slow motion and replays", () => {
   assert.ok(dist(a, draw(hh)) < 1e-12, "paused");
   const b = draw(hh, { lead: DT / 4 });
   assert.ok(dist(a, b) > 0 && dist(a, b) < 0.02, "between steps");
-  lens.windup = null;
-  M.E.command(s, { type: "throw", id: target(s), throwType: "bullet" });
-  while (s.phase === "live") M.E.step(s, DT);
-  const tape = (t, phase) => M.Mo.momentOf(s, { step: Math.round(t / DT) - 1, phase });
-  const one = M.H.createHelmetHold(), two = M.H.createHelmetHold();
-  const late = tape(s.t + 0.05, "air"), early = tape(0.5, "live");
-  const x = draw(one, { state: late, replay: true });
-  draw(two, { state: early, replay: true });
-  assert.ok(dist(x, draw(two, { state: late, replay: true })) < 1e-9, "the same however it is reached");
-  assert.ok(dist(draw(one, { state: early, replay: true }), draw(two, { state: early, replay: true })) < 1e-9, "scrubbed back");
 });
 
-// The same snap played back off the tape, up to `until`.
+test("helmet replays and the teach tape hide his body and show no hold", () => {
+  for (const formation of ["ucDoubles", "gunDoubles"]) {
+    const s = snapOf({ formation }), frames = [], lens = lensOf();
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      if (i === 80) M.E.command(s, { type: "throw", id: target(s), throwType: "bullet" });
+      M.E.step(s, DT);
+      M.CP.record(s, frames);
+      if (i === 10) {
+        lens.v.at = [s.qb.x, s.qb.y, 1.8];
+        const live = M.H.createHelmetHold().standIn({ state: s, eyes: s.qb.id, lead: 0 }, lens, M.uni);
+        assert.equal(!!live, formation === "ucDoubles", "live, arms stand in for a hidden body under center");
+      }
+    }
+    assert.ok(s.throwInfo && s.phase === "dead");
+    const filmed = M.RT.readPlay(s, frames), shape = M.CP.SHAPES[0];
+    for (const cam of [M.RH.bakeHelmet(filmed, shape), M.TH.bakeTeachHelmet(filmed, [], shape)]) {
+      const hh = M.H.createHelmetHold();
+      for (let i = 0; i * DT < s.throwInfo.t + 0.5; i += 3) {
+        const t = i * DT, c = cam.at(t), hide = cam.hide(t, new Set());
+        assert.ok(hide.has(s.qb.id), `${formation} ${t.toFixed(2)} hides his body`);
+        lens.v.at = [c.x, c.y, c.z];
+        const m = M.Mo.momentOf(s, { step: i, phase: t < s.throwInfo.t ? "live" : "air" });
+        // As the scene does with a hidden body: arms alone, or none.
+        for (const ctx of [{ state: m, replay: true }, { state: m }, { state: Object.assign(Object.create(m), { tape: false }), replay: true }])
+          assert.equal(hh.standIn({ eyes: s.qb.id, lead: 0, ...ctx }, lens, M.uni), null, `${formation} ${t.toFixed(2)}`);
+      }
+    }
+  }
+});
+
+// A play those cameras cannot film is replayed from the live camera, with
+// his body drawn. The same snap played back off the tape, up to `until`.
 function replayed(P, until) {
   const s = P.s, hh = M.H.createHelmetHold(), lens = lensOf(), body = { ...bodyOf(s), eye: [0, 0, 1.8] };
   return { s, rows: P.rows.filter((r) => r.t <= until).map((r) => {
@@ -487,7 +511,23 @@ function replayed(P, until) {
   }) };
 }
 
-test("a replay of an early throw winds up from the catch, as it did live", () => {
+test("a replay that keeps his body draws a moment the same however it is reached", () => {
+  const s = snapOf(), lens = lensOf();
+  for (let i = 0; i < 50; i++) M.E.step(s, DT);
+  const body = { ...bodyOf(s), eye: [s.qb.x, s.qb.y, 1.8] };
+  const draw = (H, state) => { const h = H.begin({ state, eyes: s.qb.id, lead: 0, replay: true }, lens, "pocket"); h.fit(body); return [...h.ball.at]; };
+  M.E.command(s, { type: "throw", id: target(s), throwType: "bullet" });
+  while (s.phase === "live") M.E.step(s, DT);
+  const tape = (t, phase) => M.Mo.momentOf(s, { step: Math.round(t / DT) - 1, phase });
+  const one = M.H.createHelmetHold(), two = M.H.createHelmetHold();
+  const late = tape(s.t + 0.05, "air"), early = tape(0.5, "live");
+  const x = draw(one, late);
+  draw(two, early);
+  assert.ok(dist(x, draw(two, late)) < 1e-9, "the same however it is reached");
+  assert.ok(dist(draw(one, early), draw(two, early)) < 1e-9, "scrubbed back");
+});
+
+test("a replay that keeps his body winds an early throw up from the catch, as it did live", () => {
   for (const k of ["early", "ucearly"]) {
     const P = run(k), ti = P.s.throwInfo, R = replayed(P, ti.t + 0.15);
     assert.ok(ti.commandT < M.B.snapDuration(P.s) && ti.t > M.B.snapDuration(P.s));
@@ -500,7 +540,7 @@ test("a replay of an early throw winds up from the catch, as it did live", () =>
   }
 });
 
-test("a replay winds a queued lob up as a lob", () => {
+test("a replay that keeps his body winds a queued lob up as a lob", () => {
   const last = (throwType) => {
     const P = play({ formation: "ucDoubles", acts: [{ at: 0.05, type: "throw", throwType }], until: 0.8 }), R = replayed(P, P.s.throwInfo.t + 0.1);
     const i = R.rows.findIndex((r) => r.tag === "throw");
@@ -615,4 +655,104 @@ test("the bob keeps time with the camera's shake", () => {
     const r = sum((u, v) => u * v) / Math.sqrt(sum((u) => u * u) * sum((u, v) => v * v));
     assert.ok(r > 0.8, `${concept} correlation ${r.toFixed(2)}`);
   }
+});
+
+test("a throw that goes after all while he tucks it starts from the tuck", () => {
+  for (const view of ["desk", "phone"]) for (const after of [0.05, 0.15, 0.4]) {
+    const P = play({ view, acts: [{ at: 1.6, hold: true }, { at: 1.75, type: "run" }, { at: 1.75 + after, type: "throw" }], until: 2.6 });
+    const i = P.rows.findIndex((r) => r.tag === "throw"), a = P.rows[i - 1], b = P.rows[i], name = `${view} ${after}`;
+    assert.equal(a.tag, "run");
+    assert.ok(dist(a.at, b.at) < 0.01 && dist(a.drawn, b.drawn) < 0.01, `${name} ball`);
+    for (const k of [0, 1]) assert.ok(dist(a.arms[k].at, b.arms[k].at) < 0.01 && M.V.angleBetween(a.arms[k].along, b.arms[k].along) * DEG < 3, `${name} hand ${k}`);
+    const w = worst(P, (r) => r.tag === "throw");
+    assert.ok(w.hand < 0.16 && w.turn < 45, `${name} ${w.hand.toFixed(3)} ${w.turn.toFixed(0)}`);
+    assert.ok(P.rows.filter((r) => r.tag === "throw" && r.t - P.s.ball.releaseT < M.Mo.releaseLag(P.s.ball)).every((r) => dist(r.drawn, r.at) < 1e-6));
+  }
+});
+
+test("coming back from the film view, the ball is in his grip at once", () => {
+  for (const away of [4, 40]) {
+    const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), ball = M.B.createBall((o) => new M.T.MeshStandardMaterial(o)), body = bodyOf(s);
+    for (let i = 0; i < 100 + away + 12; i++) {
+      for (const d of s.defense) d.down = 99;
+      M.E.step(s, DT);
+      const inside = i < 100 || i >= 100 + away, eye = [s.qb.x, s.qb.y, 1.8];
+      const h = hh.begin({ state: s, eyes: s.qb.id, lead: 0 }, inside ? lens : null, "pocket");
+      if (h) h.fit({ ...body, eye });
+      M.cam.position.set(...(inside ? eye : [s.qb.x, s.qb.y - 12, 12]));
+      ball.update(s, h ? h.ball.at : [s.qb.x, s.qb.y + 0.4, 1.4], 1, M.cam, s.qb.facing, 0, 0, null, { qbHeld: true, inEyes: inside, hold: h && h.ball });
+      if (i < 100 + away) continue;
+      const nose = new M.T.Vector3(0, 1, 0).applyQuaternion(ball.group.children[0].quaternion).toArray();
+      assert.ok(Math.abs(M.V.dot(nose, h.ball.pose.nose)) > 0.9999, `frame ${i - 100 - away} after ${away} away`);
+    }
+    if (ball.dispose) ball.dispose();
+  }
+});
+
+test("at the whistle on a run the hold is lowered out of view over 0.2 s", () => {
+  const ended = (view) => {
+    const P = play({ view, acts: [{ at: 1.2, type: "run" }], until: 2.2 });
+    Object.assign(P.s, { phase: "dead", result: { kind: "scramble", yards: 2, t: P.s.t } });
+    return P;
+  };
+  for (const view of ["desk", "phone", "wide"]) {
+    const { s, rows, lens, hh, mo } = ended(view), last = rows.at(-1), eye = [s.qb.x, s.qb.y, 1.8];
+    assert.equal(last.tag, "run");
+    const ctx = (deadFor) => ({ state: s, eyes: s.qb.id, lead: 0, deadFor });
+    let was = last.at;
+    const seen = [];
+    for (let i = 0; i * DT < M.H.HOLD.lower - 1e-6; i++) {
+      const h = hh.begin(ctx(i * DT), lens, "down");
+      assert.equal(h.tag, "lower");
+      if (i === 3) {
+        // His arms alone are drawn; his hidden body is reported as before.
+        const item = { p: s.qb, pose: mo.pose(s.qb, ctx(i * DT), DT), uni: M.uni, near: true, headless: true, hideBody: true };
+        const bare = { ...M.sk.update([item], 1).get(s.qb.id) }, bones = Array.from(partsOf(M.sk, M.model, s.qb.id).matrices);
+        assert.ok(!partsOf(M.sk, M.model, s.qb.id).shows.whole);
+        const info = M.sk.update([{ ...item, hold: h }], 1).get(s.qb.id), P = partsOf(M.sk, M.model, s.qb.id);
+        assert.ok(P.shows.whole && !P.shows.far && P.whole.geometry.index.count < M.model.index.length / 2);
+        assert.deepEqual(Array.from(P.matrices), bones);
+        for (const k of ["eye", "look", "chest", "ball"]) assert.ok(dist(info[k], bare[k]) < 1e-9, k);
+        M.sk.update([item], 1);
+        assert.ok(!partsOf(M.sk, M.model, s.qb.id).shows.whole);
+      }
+      h.fit({ ...bodyOf(s), eye });
+      const o = M.ball.update(s, h.ball.at, 1, M.cam, s.qb.facing, 0, i * DT, null, { qbHeld: true, inEyes: true, hold: h.ball });
+      assert.ok(o && dist([o.x, o.y, o.z], h.ball.at) < 1e-9, "the ball stays in the hand");
+      const now = lens.local(h.ball.at);
+      if (i === 0) assert.ok(dist(now, was) < 1e-9, "starts where it was");
+      else assert.ok(now[2] < was[2] && was[2] - now[2] < 0.08, `${view} step ${i}`);
+      was = now;
+      seen.push(shown(lens, h.ball));
+      if ((i + 1) * DT > M.H.HOLD.lower - 1e-6) for (const a of h.arms) for (const p of [a.at, a.wrist, a.elbow]) assert.ok(lens.local(p)[1] <= 0 || lens.screen(p)[1] < -1, `${view} arm left in view`);
+    }
+    assert.ok(seen[0] > 0.6 && seen[4] > 0 && seen.at(-1) === 0, `${view} ${seen.map((v) => v.toFixed(1))}`);
+    assert.equal(hh.begin(ctx(M.H.HOLD.lower), lens, "down"), null);
+    assert.equal(hh.begin(ctx(0.1), lens, "down"), null, "and stays gone");
+    assert.equal(M.ball.update(s, eye, 1, M.cam, s.qb.facing, 0, 0.2, null, { qbHeld: true, inEyes: true, hold: null }), null);
+  }
+  // Not across a cut, in a replay, or with nothing held before.
+  const A = ended("desk"), ctx = { state: A.s, eyes: A.s.qb.id, lead: 0, deadFor: 0 };
+  assert.equal(M.H.createHelmetHold().begin(ctx, A.lens, "down"), null);
+  assert.equal(A.hh.begin(ctx, A.lens, "down", { cut: true }), null);
+  const B = ended("desk");
+  assert.equal(B.hh.begin({ ...ctx, state: B.s, replay: true }, B.lens, "carry"), null);
+});
+
+test("the bob with his steps scales with the camera shake setting", () => {
+  const c = { free: true, acts: [{ at: 1, type: "move", x: 1, y: 0 }, { at: 2, type: "throw" }], until: 2.3 };
+  const [full, one, some, none] = [undefined, 1, 0.45, 0].map((bob) => play({ ...c, bob }).rows);
+  let most = 0;
+  full.forEach((r, i) => {
+    assert.ok(dist(r.at, one[i].at) === 0, "full unless told");
+    if (r.tag !== "scramble") return;
+    const d = dist(r.at, none[i].at);
+    most = Math.max(most, d);
+    assert.ok(Math.abs(dist(some[i].at, none[i].at) - 0.45 * d) < 1e-6);
+  });
+  assert.ok(most > 0.005 && most < 0.03, `bob ${most}`);
+  const i = none.findIndex((r) => r.tag === "throw");
+  assert.ok(dist(none[i - 1].at, none[i].at) < 0.01, "the swing starts from the steadied carry");
+  const src = fs.readFileSync(path.join(qbDir, "js/gameday/world.js"), "utf8");
+  assert.match(src, /lens\.bob = Number\.isFinite\(frame\.handBob\)/);
 });

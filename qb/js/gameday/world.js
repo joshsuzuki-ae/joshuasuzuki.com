@@ -79,7 +79,7 @@ export function createWorld(canvas, opts = {}) {
   let steadyAt = 0;
   // Where the camera will be once it is carried with his eyes, for the
   // hands and the ball he sees from there (helmet-hold.js).
-  const lens = { windup: null, view: null, at: [0, 0, 0], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1], half: 0.65, aspect: 1 };
+  const lens = { windup: null, bob: 1, view: null, at: [0, 0, 0], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1], half: 0.65, aspect: 1 };
 
   return {
     // A perspective camera set up for this world (z up). Aim it with
@@ -142,6 +142,7 @@ export function createWorld(canvas, opts = {}) {
     //            and run with, his eye is steadied over his body
     //   windup   { id, lob } while a throw is being held, so the hands
     //            seen from his helmet start back
+    //   handBob  0..1: how much those hands bob with his steps (default 1)
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -197,6 +198,7 @@ export function createWorld(canvas, opts = {}) {
         lens.half = Math.tan((camera.fov * Math.PI) / 360);
         lens.aspect = camera.aspect;
         lens.windup = frame.windup || null;
+        lens.bob = Number.isFinite(frame.handBob) ? frame.handBob : 1;
         lens.view = (eye) => {
           const c = [camera.position.x, camera.position.y];
           const to = eye && seat && seat.id === frame.eyes ? carried(c, seat.eye, steadyOf(eye), frame) : null;
