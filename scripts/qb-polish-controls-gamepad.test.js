@@ -150,6 +150,7 @@ test("buttons that closed the scramble choice rest a moment, and LT held from be
   const { createCarry, FEEL } = await ctl("gamepad/pad.js");
   const c = createCarry();
   c.change("", "line", false, false, 0);
+  assert.equal(c.lob(false), false);
   assert.equal(c.lob(true), false);
   c.change("line", "idle", true, true, 100);
   c.change("idle", "pass", true, true, 200);

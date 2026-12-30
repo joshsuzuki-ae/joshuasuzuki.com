@@ -151,6 +151,7 @@ export function createCarry() {
   let picked = "";
   let closed = -Infinity;
   let early = false;
+  let before = false;
   return {
     // A button pressed in the choice.
     pick(b) {
@@ -160,12 +161,13 @@ export function createCarry() {
     change(was, m, same, live, now) {
       closed = same && was === "choose" ? now : -Infinity;
       if (m === "choose") picked = "";
+      before = !live;
       if (!same || !live) early = true;
     },
     rests: (b, now) => now - closed < FEEL.after && (b === "B" || b === picked),
     // Whether LT, held or not, makes the throw a lob.
     lob(held) {
-      if (!held) early = false;
+      if (!held && !before) early = false;
       return held && !early;
     },
   };
