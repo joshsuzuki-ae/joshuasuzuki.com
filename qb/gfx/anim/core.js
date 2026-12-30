@@ -639,6 +639,9 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       else if (f.contactReplay !== undefined) shown = !!f.contactReplay;
       else if (s !== field && field && s.offense === field.offense && (s === again || (F.ctx && F.ctx.replay))) { again = s; shown = true; }
     }
+    // Back from a replay to the field after the whistle. A replay's own
+    // aftermath plays straight on from its tape, so it is no exit.
+    const back = !!F.ctx && F.ctx.replay && !shown && !d.tape && d.play.phase === "dead" && f.contactReplay === undefined && f.fallers === undefined;
     Object.assign(F, { play: d.play, ctx: d.ctx, holder: d.holder, dt, cut: d.cut, scale, ballK: f.ballScale || scale,
       frame: f, tape: d.tape, rewound: d.rewound, shift: d.shift, items: d.list, eye: old ? old.eye : null, lens: cam, windup: f.windup || null, contact: slot });
     if (hooks.frame.length) over.call("frame", F, dt, d.cut);
@@ -655,6 +658,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
       m.old = it === eyeMan ? old : null;
       // Back in view: nothing from before he left carries over.
       if (m.tick < tick - 1) m.fresh = true;
+      if (back && m.anim && m.anim.started) m.anim.body.back = true;
       step(m, it, dt, d.cut, m.old);
       list.push(m);
     }

@@ -77,6 +77,7 @@ export function createPost(rig) {
     rig, fk: makeFK(), pose: makePose(),
     sdx: S(), sdz: S(), keep: S(0.8), warp: S(), tiltX: S(), tiltZ: S(), sink: S(), splay: S(),
     drop: S(), fk2: makeFK(), age: 9, ease: 0,
+    back: false, rx: 0, ry: 0,
     feet: [0, 1].map(() => ({ on: false, grip: false, wx: 0, wy: 0, seen: false, o: new Float64Array(3), ov: new Float64Array(3), since: 1, half: 0.08, extra: 0, cl: 0,
       step: -1, dur: 0.25, sx: 0, sy: 0, sh: 0, lift: 0, qx: 0, qy: 0, qh: 0, vx: 0, vz: 0,
       ankle: createFollow(), knee: createFollow() })),
@@ -88,6 +89,10 @@ export const toWorldX = (a, x, z) => a.x + (z * a.cos - x * a.sin) * a.scale;
 export const toWorldY = (a, x, z) => a.y + (z * a.sin + x * a.cos) * a.scale;
 
 const tg = new Float64Array(6), fqs = [new Float64Array(4), new Float64Array(4)], R = new Float64Array(4), was = new Float64Array(12), aim = new Float64Array(4), keepQ = new Float64Array(12);
+
+// Rig units the root moves on leaving a replay (`body.back`, set by
+// core.js) for the legs to start over where he now stands.
+const SET_DOWN = 0.1;
 
 // a: the animator. its `ctl` holds what the selector asks of these layers.
 export function postProcess(body, a, src, dt, opt) {
@@ -102,6 +107,13 @@ export function postProcess(body, a, src, dt, opt) {
   body.age = (jumped ? 0 : body.age) + dt;
   // Feet whose history was dropped (a hidden stride set anew) start over.
   for (let s = 0; s < 2; s++) if (!body.feet[s].seen) body.feet[s].ankle.n = body.feet[s].knee.n = 0;
+  // Out of a replay the root is set down elsewhere on the field. Knees and
+  // ankles go with it at once, so that jump is never taken for speed.
+  if (body.back && dt > 0) {
+    body.back = false;
+    if (Math.hypot(a.x - body.rx, a.y - body.ry) / a.scale > SET_DOWN) for (let s = 0; s < 2; s++) body.feet[s].ankle.n = body.feet[s].knee.n = 0;
+  }
+  body.rx = a.x; body.ry = a.y;
   for (let s = 0; s < 2; s++) {
     const o = rig.legs[s].ft;
     tg[s * 3] = SF[o * 3]; tg[s * 3 + 1] = SF[o * 3 + 1]; tg[s * 3 + 2] = SF[o * 3 + 2];
