@@ -27,13 +27,16 @@ import { createWatch } from "./fight/watch.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
 // that enlarged figures still meet without overlapping.
-export function rescale(P, k, out = P.clone()) {
+export function rescale(P, k, out) {
   const m = (v) => [v[0] * k, v[1] * k, v[2] * k];
-  if (out !== P) out.copy(P);
-  out.k *= k; out.root = m(out.root); out.p = out.p.map(m);
+  if (out === undefined) out = P.twin();
+  else if (out !== P) out.copy(P);
+  out.k *= k; out.root = m(out.root);
+  for (let i = 0; i < out.p.length; i++) out.p[i] = m(out.p[i]);
   return out;
 }
 
+const NONE = {};
 const gapOf = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 function nearest(p, [a, b]) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
@@ -50,7 +53,11 @@ const PASSED = 2, TURN = 3.5;
 const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
 
 // Lays one recorded entry over the pose a man would have.
-export function compose(e, base, out = new Pose((e.pose || base).build), way = e.way) {
+export function compose(e, base, out, way = e.way) {
+  if (out === undefined) {
+    if (!e.edit && (e.w >= 0.999 || !base)) { const Q = e.pose.twin(); return e.aside ? Q.shift(e.aside) : Q; }
+    out = new Pose((e.pose || base).build);
+  }
   const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : blendPose(out, base, e.pose, e.w, null, way);
   return e.aside ? P.shift(e.aside) : P;
 }
@@ -61,7 +68,7 @@ function slotOf(id, e, P) {
     mix: e.edit ? e.edit.w : e.mix ?? e.w,
     kind: e.kind, role: e.role, partner: e.partner, clip: e.clip || null, edit: e.edit || null,
     keepBall: e.role === "carrier",
-    body: P ? bodyOf(P, { kind: e.kind, role: e.role, partner: e.partner }) : null,
+    body: P ? bodyOf(P, null, e) : null,
   };
 }
 
@@ -108,11 +115,13 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     }
     slots.set(id, slotOf(id, e, P));
   }
-  if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
+  if (kept) for (const id of kept.keys()) if (!slots.has(id) && !slots.has(id.replace(/\|(under|gap)$/, ""))) kept.delete(id);
   return slots;
 }
 
-export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false } = {}) {
+export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false, fresh = false } = {}) {
+  // `fresh`: every pose `poseOf` gives is the director's to keep.
+  const mine = (P) => (fresh ? P : P.clone());
   const rested = new Map();
   const pairs = new Map(), last = new Map(), shown = new Map(), before = new Map(), loose = new Map(), edits = new Map(), live = new Map();
   let out = new Map(), slots = new Map(), bodies = new Map();
@@ -138,11 +147,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // The man's own pose this frame, in world yards.
   function raw(id) {
     if (!get) return null;
-    if (!frame.has(id)) { const P = get(id, {}); frame.set(id, P ? P.clone() : null); }
+    if (!frame.has(id)) { const P = get(id, NONE); frame.set(id, P ? mine(P) : null); }
     return frame.get(id);
   }
-  const own = (id, o = {}) => {
-    if (o.prior || o.ago) { const P = get && get(id, o); return P ? rescale(P, 1 / scale) : null; }
+  const own = (id, o = NONE) => {
+    if (o.prior || o.ago) { const P = get && get(id, o); return P ? (fresh && scale === 1 ? P : rescale(P, 1 / scale)) : null; }
     const P = raw(id);
     return P && scale !== 1 ? rescale(P, 1 / scale) : P;
   };
@@ -190,7 +199,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // Where a man was seen as contact takes him over, and a step before.
   function entry(p, block) {
     const S = shown.get(p.id);
-    if (S) return { now: S.clone(), was: (before.get(p.id) || S).clone(), late: true };
+    if (S) return { now: S.twin(), was: (before.get(p.id) || S).twin(), late: true };
     const e = edits.get(p.id), prior = !block;
     const o = { prior };
     let now = own(p.id, o);
@@ -217,22 +226,22 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (watch && E.some((e) => e && !e.late)) E.forEach((e, i) => {
       if (!e || !e.late || !watch.has(two[i].id)) return;
       const d = clampLen([e.now.p[1][0] - e.was.p[1][0], e.now.p[1][1] - e.was.p[1][1], 0], 0.12);
-      E[i] = { now: e.now.clone().shift(d), was: e.now, late: false };
+      E[i] = { now: e.now.twin().shift(d), was: e.now, late: false };
     });
     const [A, Bm] = two.map(inp);
     const spec = {
       kind, builds: two.map(build), seed: hash(`${seed}|${snap}|${key}|${tick}`), clips, a: A, b: Bm,
       enter: has || one ? E.map((e) => e && e.now) : null,
-      enterWas: (has || one) && E.some((e) => e && e.was) ? E.map((e, i) => e && (e.was || e.now.clone().shift([-(i ? Bm : A).vx * DT, -(i ? Bm : A).vy * DT, 0]))) : null,
+      enterWas: (has || one) && E.some((e) => e && e.was) ? E.map((e, i) => e && (e.was || e.now.twin().shift([-(i ? Bm : A).vx * DT, -(i ? Bm : A).vy * DT, 0]))) : null,
       enterLate: (has || one) && E.every((e) => !e || e.late),
     };
     // The pose a step before each man's first.
     const pre = between ? two.map((p, i) => {
       const S = shown.get(p.id), P = spec.enter && spec.enter[i];
-      if (S) return { P: S.clone(), older: (before.get(p.id) || S).clone() };
+      if (S) return { P: S.twin(), older: (before.get(p.id) || S).twin() };
       if (!P) return null;
-      if (spec.enterLate) return { P: P.clone(), sync: drawnAt === null ? null : { from: drawnAt, at: tick - 1, rows: [P.clone()] } };
-      return spec.enterWas && spec.enterWas[i] ? { P: spec.enterWas[i].clone() } : null;
+      if (spec.enterLate) return { P: P.twin(), sync: drawnAt === null ? null : { from: drawnAt, at: tick - 1, rows: [P.twin()] } };
+      return spec.enterWas && spec.enterWas[i] ? { P: spec.enterWas[i].twin() } : null;
     }) : null;
     for (const [k, o] of [...pairs]) if (two.includes(o.a) || two.includes(o.b)) drop(k, o, two);
     for (const p of two) { if (watch) watch.forget(p.id); loose.delete(p.id); edits.delete(p.id); live.delete(p.id); shown.delete(p.id); before.delete(p.id); }
@@ -272,16 +281,16 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       shown.delete(p.id); live.delete(p.id);
       const was = before.get(p.id) || P;
       before.delete(p.id);
-      if (watch && i === 0 && P && o.kind === "block" && !(taken && taken.includes(p)) && watch.after(o, P.clone(), !taken && o.eased && o.c.share === 0, !taken)) return;
+      if (watch && i === 0 && P && o.kind === "block" && !(taken && taken.includes(p)) && watch.after(o, P.twin(), !taken && o.eased && o.c.share === 0, !taken)) return;
       // The man left behind by a broken pair eases back from where he was.
-      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.clone(), was: was.clone(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4, steady: {}, knees: true }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner } });
+      if (P && taken && !taken.includes(p)) loose.set(p.id, { P: P.twin(), was: was.twin(), from: man(p), t: 0, ease: createInertia(0.35, { ends: true, maxLin: 4, steady: {}, knees: true }), meta: { key: `let${tick}`, kind: "release", role: o.meta[i].role, partner: o.meta[i].partner } });
     });
     o.c.dispose(); pairs.delete(k);
   }
 
   function keep(id, P, kept, meta, share, mix = share, under = null) {
     const old = live.get(id);
-    live.set(id, { P: P.clone(), was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix });
+    live.set(id, { P: P.twin(), of: P, was: old && old.meta === meta ? old.P : null, older: ahead && old ? old.was : null, meta, mix });
     const tr = recording.pose(tick, id, meta, world(kept), share, between && get ? () => under || own(id) : null);
     tr.holds = meta.kind === "tackle" || meta.kind === "sack";
   }
@@ -302,7 +311,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     const P = L.ease.apply(new Pose(B0.build), B0);
     shown.set(id, P);
     // Recorded as the frozen pose travelling with him.
-    keep(id, P, L.P.clone().shift([m.x - L.from.x, m.y - L.from.y, 0]), L.meta, smooth(1 - L.t / dur), undefined, B0);
+    keep(id, P, L.P.twin().shift([m.x - L.from.x, m.y - L.from.y, 0]), L.meta, smooth(1 - L.t / dur), undefined, B0);
     if (between && !live.get(id).was) { live.get(id).was = L.P; live.get(id).older = L.was; }
   }
 
@@ -340,7 +349,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     return A;
   }
   function think() {
-    for (const e of edits.values()) Object.assign(e, { goal: 0, join: 0, ox: 0, oy: 0, best: -1 });
+    for (const e of edits.values()) { e.goal = 0; e.join = 0; e.ox = 0; e.oy = 0; e.best = -1; }
     const c = anticipation ? carrierOf(s) : null;
     if (c && !busy(c.id)) {
       // Every likely tackler gathers himself; the carrier braces for the worst.
@@ -377,7 +386,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const L = e.aside && live.get(id), held = L && !L.edit;
       if (ww < 0.005 && Math.hypot(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); if (!held) live.delete(id); continue; }
       e.now = { role: e.role, w: ww, reach: e.role === "rush" ? 0.85 * ww : 0, tx, ty, tz: e.tz, dx, dy };
-      if (held) { L.P.shift([dx, dy, 0]); recording.aside(id, dx * scale, dy * scale); continue; }
+      if (held) { L.of = null; L.P.shift([dx, dy, 0]); recording.aside(id, dx * scale, dy * scale); continue; }
       live.set(id, { edit: e.now, meta: e.meta });
       recording.edit(tick, id, e.meta, scaleEdit(e.now, scale));
     }
@@ -533,7 +542,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         fall = start(`${t.a.id}|${t.b.id}|down`, t.kind, t.a, t.b);
       }
     }
-    for (const [id, P] of shown) before.set(id, P.clone());
+    for (const [id, P] of shown) {
+      const e = live.get(id);
+      before.set(id, e && e.of === P ? e.P : P.twin());
+    }
     // A defender knocked down is out of his block at once.
     if (extras) for (const [k, o] of [...pairs]) if (o.kind === "block" && o.b.down > 0) drop(k, o, []);
     for (const [id, L] of loose) stepLoose(id, L);
@@ -544,7 +556,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const into = exit && watch && o.kind === "block" && o.c.kept && exit[0] && exit[1] ? watch.exitFor(o) : null;
       if (into) exit = [into, exit[1]];
       if (watch) o.eased = !!into;
-      if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].clone()) : null;
+      if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
       const c = o.c;
       c.step(man(o.a), man(o.b), exit);
       o.n++;
@@ -588,7 +600,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         P = world(g >= 0 || !e.older ? blendPose(new Pose(e.P.build), e.was, e.P, sat(g)) : blendPose(new Pose(e.P.build), e.older, e.was, sat(1 + g)));
       }
       else P = world(e.was && f < 0.999 ? blendPose(new Pose(e.P.build), e.was, e.P, f) : e.P);
-      const slot = slotOf(id, { ...e.meta, pose: e.edit ? null : P, edit: e.edit && scaleEdit(e.edit, scale), w: 1, mix: e.mix }, P);
+      const M = e.meta, slot = slotOf(id, { kind: M.kind, role: M.role, partner: M.partner, clip: M.clip, pose: e.edit ? null : P, edit: e.edit && scaleEdit(e.edit, scale), w: 1, mix: e.mix }, P);
       out.set(id, P); slots.set(id, slot); bodies.set(id, slot.body);
     }
   }
@@ -648,10 +660,11 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
 // A finished play picked up again after a replay goes on from where its
 // fall had got to, even if the caller's `deadFor` starts over.
 export function createSession(approach, { fade = 0, ...opts } = {}) {
-  const plays = new WeakMap(), memory = {};
+  const plays = new WeakMap(), memory = {}, fresh = !!opts.fresh;
+  const mine = (P) => (fresh ? P : P.clone());
   let kept = new Map(), run = null, cur = null, hist = [], gap = DT, slots = new Map(), bodies = new Map(), lastT = null;
   const none = () => { slots = new Map(); bodies = new Map(); return slots; };
-  const give = (m) => { slots = m; bodies = new Map([...m].map(([id, x]) => [id, x.body])); return m; };
+  const give = (m) => { slots = m; bodies = new Map(); for (const [id, x] of m) bodies.set(id, x.body); return m; };
   // ---- Falls carried on a little at a time, for a game that asks for it
   // with paceFall(). Nothing here runs for any other game.
   let paced = null; // { key, state, spot }
@@ -667,7 +680,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     const poseOf = (id, o = {}) => {
       if (o.ago) return null;
       let Q = read ? read(id) : null;
-      if (Q) { Q = Q.clone(); c.kept.set(id, Q); return Q; }
+      if (Q) { Q = mine(Q); c.kept.set(id, Q); return Q; }
       return o.prior ? null : c.kept.get(id) || null;
     };
     d.update(DT, s, poseOf, { t: to, blind: !read, look });
@@ -761,8 +774,8 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       }
       cur = c;
       if (f.cut) hist = [];
-      const seen = new Map(), own = (id) => { if (!seen.has(id)) { const P = read(id); seen.set(id, P ? P.clone() : null); } return seen.get(id); };
-      const back = (id, i) => (hist[i] && hist[i].get(id)) || null;
+      const seen = new Map(), own = (id) => { if (!seen.has(id)) { const P = read(id); seen.set(id, P ? mine(P) : null); } return seen.get(id); };
+      const back = (id, i) => { const P = (hist[i] && hist[i].get(id)) || null; return P && fresh && !P.p ? P.get() : P; };
       // Remembered poses a display frame apart are respaced to one step.
       const apart = (P, Q, k) => (!P || !Q || Math.abs(k - DT) < 1e-3 || !(k > 1e-3) ? Q : blendPose(new Pose(P.build), P, Q, Math.min(3, DT / k)));
       const poseOf = (id, o = {}) => {
@@ -779,7 +792,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       // Who could be hit on the next frame.
       const who = s.phase === "yac" ? s.byId[s.carrier] : s.phase === "live" ? s.qb : s.phase === "air" && s.throwInfo ? s.byId[s.throwInfo.targetId] : null;
       if (lastT === null || t > lastT + 1e-6) {
-        const h = new Map(), note = (id) => { const P = seen.has(id) ? seen.get(id) : read(id, true); if (P) h.set(id, seen.has(id) ? P : P.clone()); };
+        const h = new Map(), note = (id) => { const P = seen.has(id) ? seen.get(id) : read(id, true); if (P) h.set(id, seen.has(id) ? P : mine(P)); };
         for (const id of seen.keys()) note(id);
         if (who) for (const p of who.side === "D" ? [who, ...s.offense] : [who, ...s.defense]) if (!h.has(p.id) && gapOf(p, who) <= 4 * scale) note(p.id);
         // And blockers about to meet a man.

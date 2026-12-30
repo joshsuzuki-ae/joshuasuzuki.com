@@ -5,7 +5,10 @@
 import { slotFactory } from "./pairs/slot.js";
 import { BONES, NB } from "./pairs/rig.js";
 import { poseFit } from "./fit.js";
-import { get4, put4, qm, qi, qs } from "./vec.js";
+import { put4 } from "./vec.js";
+import { v4, get4To, qmTo, qiTo, qsTo } from "./scratch.js";
+
+const tb = v4(), tr = v4(), tc = v4(), round = new Float32Array(NB * 4);
 
 const REST = BONES.flatMap((b) => b.at);
 
@@ -19,7 +22,7 @@ export async function loadContact(opts) {
 export function fitContact(slot) {
   const fits = new Map(), seen = new Map();
   let view = null;
-  const fitOf = (sk) => { if (!fits.has(sk)) fits.set(sk, poseFit(REST, sk)); return fits.get(sk); };
+  const fitOf = (sk) => { let F = fits.get(sk); if (F === undefined) fits.set(sk, (F = poseFit(REST, sk))); return F; };
   const there = (m) => {
     const F = m && fitOf(m.sk);
     if (!F) {
@@ -53,7 +56,7 @@ export function fitContact(slot) {
     });
     return o;
   };
-  const get = (id) => { if (!seen.has(id)) seen.set(id, there(view.peek ? view.peek(id) : view.get(id))); return seen.get(id); };
+  const get = (id) => { let o = seen.get(id); if (o === undefined) seen.set(id, (o = there(view.peek ? view.peek(id) : view.get(id)))); return o; };
   return {
     get pairs() { return slot.pairs; },
     get bodies() { return slot.bodies; },
@@ -75,11 +78,11 @@ export function fitContact(slot) {
         // Near his own pose, carry over only the change, so that what the
         // fit loses does not show as he is taken or let go.
         if (!(k < 1)) continue;
-        const round = Array.from(seen.get(id).base.q);
+        round.set(seen.get(id).base.q);
         F.into(round);
         for (let i = 8; i < NB * 4 - 4; i += 4) {
-          const b = get4(m.base.q, i), r = get4(q, i);
-          put4(q, i, qs(qm(b, qm(qi(get4(round, i)), r)), r, k));
+          const b = get4To(tb, m.base.q, i), r = get4To(tr, q, i);
+          put4(q, i, qsTo(tb, qmTo(tb, b, qmTo(tc, qiTo(tc, get4To(tc, round, i)), r)), r, k));
         }
       }
       seen.clear(); view = null;

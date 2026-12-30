@@ -75,13 +75,16 @@ const dup2 = (a) => (a.length === 2 ? [a[0], a[1]] : a.slice());
 
 export class Pose {
   // `from`: a pose to copy, whose arrays take the place of the blank ones.
-  constructor(build = "receiver", scale = 1, from = null) {
+  constructor(build = "receiver", scale = 1, from = null, same = false) {
     if (from) {
       this.build = from.build; this.k = from.k; this.mass = from.mass;
-      const p = (this.p = new Array(NB)), q = (this.q = new Array(NB));
-      for (let i = 0; i < NB; i++) { p[i] = dup(from.p[i]); q[i] = dup(from.q[i]); }
+      if (same) { this.p = from.p.slice(); this.q = from.q.slice(); }
+      else {
+        const p = (this.p = new Array(NB)), q = (this.q = new Array(NB));
+        for (let i = 0; i < NB; i++) { p[i] = dup(from.p[i]); q[i] = dup(from.q[i]); }
+      }
       this.root = dup(from.root); this.yaw = from.yaw;
-      this.grip = from.grip.map((g) => (g ? dup(g) : null));
+      this.grip = from.grip.map((g) => (g ? (same ? g : dup(g)) : null));
       this.planted = dup2(from.planted); this.curl = dup2(from.curl);
       return;
     }
@@ -114,6 +117,18 @@ export class Pose {
     return this;
   }
   clone() { return new Pose(this.build, 1, this); }
+  // Copies for use inside this folder, where a bone's arrays are replaced
+  // and never written over, except by a clip sampler (`inPlace`).
+  twin() { return new Pose(this.build, 1, this, !this.inPlace); }
+  take(o) {
+    if (o.inPlace) return this.copy(o);
+    this.build = o.build; this.k = o.k; this.mass = o.mass;
+    for (let i = 0; i < NB; i++) { this.p[i] = o.p[i]; this.q[i] = o.q[i]; }
+    this.root = dup(o.root); this.yaw = o.yaw;
+    this.grip = dup2(o.grip);
+    this.planted = dup2(o.planted); this.curl = dup2(o.curl);
+    return this;
+  }
   shift(d) { for (let i = 0; i < NB; i++) this.p[i] = add(this.p[i], d); this.root = add(this.root, d); this.grip = this.grip.map((g) => (g ? add(g, d) : null)); return this; }
 }
 

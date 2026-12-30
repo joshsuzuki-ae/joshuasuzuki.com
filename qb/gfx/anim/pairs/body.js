@@ -68,12 +68,12 @@ export function overlap(c1, c2) {
   return { depth: c1.r + c2.r - l, n: l > 1e-6 ? mul(d, 1 / l) : [0, 0, 1], p, q, s, t };
 }
 // The same without the normal, in an object the next call writes over.
-const NOW = { depth: 0.5, p: v3(), q: v3(), s: 0.5, t: 0.5 };
+const NOW = { depth: 0.5, l: 0.5, p: v3(), q: v3(), s: 0.5, t: 0.5 };
 export function overlapNow(c1, c2) {
   segSegTo(ST, c1.a, c1.b, c2.a, c2.b);
   NOW.s = ST[0]; NOW.t = ST[1];
   const d = subTo(t1, mixTo(NOW.p, c1.a, c1.b, NOW.s), mixTo(NOW.q, c2.a, c2.b, NOW.t));
-  NOW.depth = c1.r + c2.r - len(d);
+  NOW.l = len(d); NOW.depth = c1.r + c2.r - NOW.l;
   return NOW;
 }
 

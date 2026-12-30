@@ -3,6 +3,7 @@
 // carries no block history, so this is what replays and scrubbing read.
 import { Pose, B, NB, SIDES, toLocal, fromLocal, blendPose, fwdOf, blendWay } from "./rig.js";
 import { lerp, smoother } from "./math.js";
+import { own3 } from "./scratch.js";
 
 const HZ = 60, ROW = NB * 4 + 9;
 const INTO = 24, MIDWAY = 9; // ticks a takeover may be eased in over, and halfway
@@ -11,17 +12,23 @@ const TAIL = 24; // ticks given to an ending that was cut short
 const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
 
 // Where a body is drawn, in world yards.
-export function bodyOf(P, o = {}) {
-  const feet = SIDES.map((S) => P.p[S.foot].slice());
-  const head = P.at(B.head, [0, 0.06, 0.04]), pelvis = P.p[1].slice();
-  const pts = [head, pelvis, ...feet, ...SIDES.map((S) => P.p[S.hand])];
+const HEAD_AT = [0, 0.06, 0.04], CHEST_AT = [0, 0.2, 0], SL = SIDES[0], SR = SIDES[1];
+const flat = (p, c) => Math.hypot(p[0] - c[0], p[1] - c[1]);
+// `e`, if given, lends its kind, role and partner.
+export function bodyOf(P, o = null, e = null) {
+  const l = own3(P.p[SL.foot]), rt = own3(P.p[SR.foot]);
+  const head = P.at(B.head, HEAD_AT), pelvis = own3(P.p[1]);
   let r = 0;
-  for (const p of pts) r = Math.max(r, Math.hypot(p[0] - pelvis[0], p[1] - pelvis[1]));
-  return {
-    x: pelvis[0], y: pelvis[1], yaw: P.yaw, head, pelvis, feet, hands: SIDES.map((S) => P.at(S.hand, S.palmAt)),
-    chest: P.at(B.spine_03, [0, 0.2, 0]), look: fwdOf(P.q[B.head]), ball: P.p[B.socket_ball].slice(),
-    radius: r + 0.15 * P.k, down: pelvis[2] < 0.55 * P.k, ...o,
+  r = Math.max(r, flat(head, pelvis)); r = Math.max(r, flat(pelvis, pelvis));
+  r = Math.max(r, flat(l, pelvis)); r = Math.max(r, flat(rt, pelvis));
+  r = Math.max(r, flat(P.p[SL.hand], pelvis)); r = Math.max(r, flat(P.p[SR.hand], pelvis));
+  const b = {
+    x: pelvis[0], y: pelvis[1], yaw: P.yaw, head, pelvis, feet: [l, rt], hands: [P.at(SL.hand, SL.palmAt), P.at(SR.hand, SR.palmAt)],
+    chest: P.at(B.spine_03, CHEST_AT), look: fwdOf(P.q[B.head]), ball: own3(P.p[B.socket_ball]),
+    radius: r + 0.15 * P.k, down: pelvis[2] < 0.55 * P.k,
   };
+  if (e) { b.kind = e.kind; b.role = e.role; b.partner = e.partner; }
+  return o ? Object.assign(b, o) : b;
 }
 // The flat [head x, y, hips x, y, feet x, y, ...] of men on the ground that
 // after-whistle code walks others round.
@@ -53,9 +60,13 @@ export function createRecording(scale = 1) {
   };
   const cache = new Map();
   const buf = (tr) => { let c = cache.get(tr); if (!c) cache.set(tr, (c = { a: new Pose(tr.build), b: new Pose(tr.build) })); return c; };
+  const D = { rot: new Float32Array(NB * 4), pelvis: [0.5, 0.5, 0.5], socket: [0.5, 0.5, 0.5] }, at0 = [0.5, 0.5, 0];
   const decode = (tr, row, P) => {
     P.k = tr.k;
-    fromLocal(P, { rot: row.subarray(0, NB * 4), pelvis: [row[112], row[113], row[114]], socket: [row[115], row[116], row[117]] }, [row[118], row[119], 0], row[120]);
+    for (let i = 0; i < NB * 4; i++) D.rot[i] = row[i];
+    for (let i = 0; i < 3; i++) { D.pelvis[i] = row[112 + i]; D.socket[i] = row[115 + i]; }
+    at0[0] = row[118]; at0[1] = row[119];
+    fromLocal(P, D, at0, row[120]);
     return P;
   };
   return {
@@ -70,7 +81,7 @@ export function createRecording(scale = 1) {
       tr.build = P.build; tr.k = P.k;
       toLocal(P, L);
       const row = new Float32Array(ROW + 1);
-      row.set(L.rot); row.set(L.pelvis, 112); row.set(L.socket, 115); row.set([L.x, L.y, L.yaw, share], 118);
+      row.set(L.rot); row.set(L.pelvis, 112); row.set(L.socket, 115); row[118] = L.x; row[119] = L.y; row[120] = L.yaw; row[121] = share;
       if (under) {
         const age = tick - tr.since, U = (age === 0 || age === MIDWAY) && j < INTO ? under() : null;
         if (U) tr.wayIn = blendWay(U, P);
