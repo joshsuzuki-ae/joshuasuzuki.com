@@ -4,7 +4,8 @@
 import { PERIMETER, at, normalAt, EAST, NORTH, WEST, SOUTH, bays, grow } from "./bowl.js";
 import { K, mix, smooth, clamp, add, lerp } from "./kit.js";
 import { tier, scale, grey, bankAt, M, SCREEN } from "./parts.js";
-import { sideSpan, endSpan, WOOD, MEMBRANE, lowerBowl, walk, deckOver, scenery, boxTruss } from "./common.js";
+import { sideSpan, endSpan, WOOD, MEMBRANE, lowerBowl, walk, deckOver, boxTruss } from "./common.js";
+import { backdrop } from "./backdrop.js";
 import { ribbonBand, rib, girderAlong, flowRim, pier, prow, colonnade, arcSign, array, apron, sail } from "./forms.js";
 import { aspect } from "./signs.js";
 
@@ -185,7 +186,7 @@ export function* build(S, v) {
       use(P.trim); F.box(-7, 7, 1.0, 2.2, zz - 3.2, zz - 2.6, { rear: true });
     }
   }
-  scenery(S, v.scenery, Math.PI / 2 + 0.25, { water: v.water });
+  backdrop(S, v);
   return { top: 52, depth: 68 };
 }
 

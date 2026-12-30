@@ -10,7 +10,8 @@ import { K, add, sub, cross, norm, lerp, mix, clamp, smooth, UP, DOWN } from "./
 import { tier, bankAt, M, grey, dye } from "./parts.js";
 import { hold } from "./dye.js";
 import { SIGN } from "./signs.js";
-import { PI, sideSpan, endSpan, endT, lowerBowl, walk, plaza, bezel, crest, flagRow, scenery, parapet, sweptRim, boxTruss, house, boardWing } from "./common.js";
+import { PI, sideSpan, endSpan, endT, lowerBowl, walk, plaza, bezel, crest, flagRow, parapet, sweptRim, boxTruss, house, boardWing } from "./common.js";
+import { backdrop } from "./backdrop.js";
 
 export const sceneryKind = "city";
 
@@ -677,15 +678,6 @@ function south(S, W, z, a, b) {
   bridge(S, W, F, E, z, 24, 1);
 }
 
-// What stands beyond the open south end, tall enough to clear the rim.
-function beyond(S, v) {
-  const to = -PI / 2;
-  scenery(S, v.scenery, to + 0.25, { water: v.water });
-  if (v.scenery === "city") S.skyline(to - 0.15, 330, { n: 22, spread: 0.6, h: 230 });
-  else if (v.scenery === "peaks") S.hills(to - 1.1, to + 1.1, 560, 260, { c: [0.24, 0.2, 0.19], peaks: 6, n: 80, snow: true });
-  else if (v.scenery === "trees" || v.scenery === "hills") { S.hills(to - 1.2, to + 1.2, 520, 150, { c: [0.1, 0.13, 0.07], n: 60 }); S.skyline(to + 0.3, 420, { n: 14, spread: 0.3, h: 190 }); }
-}
-
 export function* build(S, v) {
   const { T, P, use } = S;
   const W = works(S);
@@ -710,6 +702,6 @@ export function* build(S, v) {
     (end > 0 ? north : south)(S, W, z, a, b);
     yield;
   }
-  beyond(S, v);
+  backdrop(S, v);
   return { top: 54, depth: 66 };
 }
