@@ -8,6 +8,9 @@
 //   at(t, shape, dt, cut, out)   the camera there, as { x, y, z, yaw,
 //                     pitch, roll, fov, fx, fy, cut, shot, hideNearPost, lens }
 //   hide(t, set)      men left out of the shot
+//   tail              seconds the last shot runs on past the tape's end,
+//                     for which `t` may go that far past it (fp-after.js)
+//   after()           what to draw then: a fresh object each time
 //
 // t counts from the first frame. `shape` is { aspect, under, over, side,
 // calm }: the shares of the picture the interface covers. The director
@@ -15,6 +18,8 @@
 // of the picture, so opening a panel moves the framing and keeps the shots.
 import { replayJob, readTape } from "./replay.js";
 import { forwardEdit, candidates, lean, CROWD } from "./fp-edit.js";
+import { afterOptions, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
+import { stageFor } from "./venue.js";
 import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, blur, postBlocks } from "./geom.js";
 
 const HZ = 60, FIT = 15;
@@ -61,7 +66,8 @@ function seat(yaw, pitch, r, u, out) {
 }
 
 // Fits one shot to a shape of picture.
-function fit(shot, tape, A, baked, sh) {
+function fit(S, tape, A, baked, sh) {
+  const { shot, clock, tail } = S;
   const a = openArea(sh), aspect = sh.aspect;
   const fw = a.right - a.left, fh = a.bottom - a.top;
   // Where the open part's middle lies, in half-heights and half-widths.
@@ -75,12 +81,13 @@ function fit(shot, tape, A, baked, sh) {
   const L = (2 * (a.left + padX) - 1) * aspect, R = (2 * (a.right - padX) - 1) * aspect;
   const T = 1 - 2 * (a.top + padY), B = 1 - 2 * (a.bottom - padY);
 
-  const N = Math.max(2, Math.ceil(shot.dur * FIT)), du = shot.dur / N;
+  const len = clock ? clock(shot.dur) : shot.dur;
+  const N = Math.max(2, Math.ceil(len * FIT)), du = len / N;
   const e = {}, c = {}, o = {}, k = {};
   const cams = [], pts = [];
   const thrown = A.relT !== null && A.kind !== "away";
   for (let i = 0; i <= N; i++) {
-    const u = i * du, t = shot.t0 + u;
+    const u = i * du, t = shot.t0 + (clock ? clock.back(u) : u);
     cams.push(read(shot, u, e, {}));
     // Before the throw a wide shot is about the quarterback.
     const id = shot.beat === "wide" && thrown && t < A.relT ? A.qb : shot.subject;
@@ -89,6 +96,7 @@ function fit(shot, tape, A, baked, sh) {
       const b = tape.B(t);
       if (b.air && (shot.beat === "wide" || Math.hypot(b.x - p.x, b.y - p.y, b.z - 1.5) < 6)) list.push([b.x, b.y, b.z]);
     }
+    if (S.last) endPoints(list, shot, tape, A, t, { tail, stopped: !!clock && i === N });
     pts.push(list);
   }
   // Slopes of the points from camera i turned by (dy, dp).
@@ -136,6 +144,7 @@ function fit(shot, tape, A, baked, sh) {
     DP[i] = k.pitch - cams[i].pitch + pu[i] - pd[i];
   }
   return (u, out) => {
+    if (clock) u = clock(u);
     read(shot, u, e, c);
     const x = clamp(u / du, 0, N);
     out.x = c.x; out.y = c.y; out.z = c.z;
@@ -188,6 +197,18 @@ function longness(c, aspect) {
 
 let recent = [];
 
+// The edit, with its last beat ended as fp-after.js has it.
+function ended(edit, o) {
+  return (tape, A, kit) => {
+    const tail = tailFor(tape, A, o);
+    edit(tape, A, kit, { tail });
+    const E = kit.beats, last = E[E.length - 1];
+    if (!last) return;
+    last.last = true;
+    E[E.length - 1] = endBeat(last, tape, A, kit, { ...o, tail }) || last;
+  };
+}
+
 // world: { staging }. Returns null when the tape is too short to cut.
 export function createFpReplay(world, s, frames, { calm = false, clock = () => performance.now(), job = replayJob } = {}) {
   if (!s || !s.qb || !s.result || !frames || frames.length < SHORTEST) return null;
@@ -206,16 +227,19 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
   function* build(sh) {
     baked = shotAspect(sh);
     const st = (world && world.staging) || { sun: null, clear: null };
+    const stage = stageFor(world, s);
     const r = yield* job(s, frames, {
-      sun: st.sun ?? null, clear: st.clear || null, aspect: baked, aftermath: false, steady: calm, recent,
-      whistle: true, edit: forwardEdit({ calm }), cands: candidates, lean, split: true,
+      sun: st.sun ?? null, clear: (stage && stage.clear) || st.clear || null, stage, aspect: baked, aftermath: false, ...afterOptions(world, s, frames, { calm }), steady: calm, recent,
+      whistle: true, edit: ended(forwardEdit({ calm, aspect: baked }), { calm }), cands: candidates,
+      lean: (c, beat, tp) => lean(c, beat, tp) + (beat.last ? endLean(c, beat, tp) : 0), split: true,
     });
     if (!r || !r.shots.length) return null;
-    tape = readTape(s, frames);
+    tape = r.tape || readTape(s, frames);
     const list = [];
-    for (const sh2 of r.shots) {
+    for (const [i, sh2] of r.shots.entries()) {
       yield;
-      list.push({ shot: sh2, ...traits(sh2, tape), glass: lensOf(sh2) });
+      const last = i === r.shots.length - 1, tail = last && sh2.of ? sh2.of.tail || 0 : 0;
+      list.push({ shot: sh2, last, tail, clock: last ? endClock(sh2, { calm, tail, tape, A: r.play }) : null, ...traits(sh2, tape), glass: lensOf(sh2) });
     }
     shots = list;
     return r;
@@ -235,7 +259,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     let f = fits.get(key);
     if (!f) {
       const made = [], own = { ...sh, calm };
-      f = (i, u, out) => (made[i] ||= fit(shots[i].shot, tape, replay.play, baked, own))(u, out);
+      f = (i, u, out) => (made[i] ||= fit(shots[i], tape, replay.play, baked, own))(u, out);
       if (fits.size > 6) fits.delete(fits.keys().next().value);
       fits.set(key, f);
     }
@@ -254,6 +278,11 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     get ready() { return !!replay; },
     get failed() { return failed; },
     get built() { return replay; },
+    get tail() { return replay ? shots[shots.length - 1].tail : 0; },
+    after() {
+      const S = replay && shots[shots.length - 1];
+      return S && S.tail > 0 ? afterFrame(world, s, tape, S.shot) : null;
+    },
     work(ms, sh = { aspect: 16 / 9, under: 0.2, over: 0.08 }) {
       if (replay || failed) return;
       try {
@@ -294,7 +323,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
       if (from) mix(from(i, u, A), now(i, u, B), smoother(k), out);
       else now(i, u, out);
 
-      const f = S.shot.focusAt(u);
+      const f = S.shot.focusAt(S.clock ? S.clock(u) : u);
       out.fx = f[0]; out.fy = f[1];
       out.cut = index >= 0 && i !== index;
       out.shot = S.shot.label;

@@ -139,7 +139,7 @@ test("the edit runs forward through the whole tape and keeps its subject in the 
       shots.forEach((s, i) => {
         if (i) assert.ok(Math.abs(s.t0 - shots[i - 1].t1) < 1e-6, "no gap and no repeat");
         if (shots.length > 1) assert.ok(s.dur >= SHORTEST_SHOT - 1e-3);
-        assert.ok(Math.abs(s.dur - (s.t1 - s.t0)) < 0.02, "at the tape's own speed");
+        assert.ok(Math.abs(s.dur - (s.t1 - s.t0) - (i === shots.length - 1 ? d.tail : 0)) < 0.02, "at the tape's own speed");
       });
       for (const sh of [shape, { ...shape, side: 0.3 }]) {
         let cuts = 0;

@@ -4026,6 +4026,7 @@ const replayCam = connectReplay({
   changed: () => ((previewDirty = true), syncCamButton(), refreshAll()),
   refresh: refreshAll,
   lines: () => linesShown("helmet", prefs.lines, linesOverride),
+  caption: tapeCaption,
 });
 window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();

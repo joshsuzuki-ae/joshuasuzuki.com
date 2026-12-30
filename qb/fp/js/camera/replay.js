@@ -6,10 +6,17 @@
 // change in the room the interface leaves (the side panel opening) eases
 // from one baked path to another, and a play watched from the live film
 // camera glides from there into the replay's held end spot.
-import { HZ, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, fits, readPlay } from "./replay-tape.js";
+import { HZ, clamp, smoother, fits, readPlay } from "./replay-tape.js";
 import { bakeFilm } from "./replay-film.js";
 import { bakeHelmet, restoreShifts } from "./replay-helmet.js";
 import { markGlide } from "./carry-on.js";
+import { KEYS, copy, mix, between } from "./replay-mix.js";
+import { glideIn, mayGlide, glideOn, noteSpeed } from "./glide-in.js";
+import { createAfter } from "./replay-after.js";
+import { createTeach } from "./teach.js";
+import { venueOf } from "./venue.js";
+
+export { GLIDE_IN, glideIn } from "./glide-in.js";
 
 const ANGLES = Object.freeze({
   all22: Object.freeze({ id: "all22", label: "All-22", title: "See the whole field from high behind the offense" }),
@@ -23,11 +30,6 @@ const NONE = Object.freeze([]);
 const EASE = 0.55; // seconds a change of room takes
 const SAME = 0.006; // a change of room smaller than this is ignored
 const JUMP = 0.3; // seconds of tape skipped in one frame that count as a cut
-// The glide in from the live film camera: seconds, yards a second at its
-// fastest, seconds the end spot stays up after it, and the furthest move
-// and largest change of size it will make.
-export const GLIDE_IN = Object.freeze({ time: 0.8, most: 1.3, pace: 22, rest: 0.35, far: 26, zoom: 2.2, tip: 0.2 });
-
 let host = null;
 let own = false;
 const subs = new Set();
@@ -83,47 +85,6 @@ export const replayAngles = {
   },
 };
 
-const KEYS = ["x", "y", "z", "yaw", "pitch", "roll", "fov"];
-function copy(from, to) {
-  for (const k of KEYS) to[k] = from[k];
-  return to;
-}
-function mix(a, b, k, out) {
-  out.x = lerp(a.x, b.x, k);
-  out.y = lerp(a.y, b.y, k);
-  out.z = lerp(a.z, b.z, k);
-  out.yaw = a.yaw + wrap(b.yaw - a.yaw) * k;
-  out.pitch = lerp(a.pitch, b.pitch, k);
-  out.roll = lerp(a.roll, b.roll, k);
-  out.fov = fovOf(Math.exp(lerp(Math.log(tanHalf(a.fov)), Math.log(tanHalf(b.fov)), k)));
-  for (const f of ["fx", "fy"]) if (b[f] !== undefined) out[f] = a[f] === undefined ? b[f] : lerp(a[f], b[f], k);
-  return out;
-}
-// How large a yard at (x, y) looks to camera c.
-const scaleAt = (c, x, y) => 1 / (Math.max(1, Math.hypot(x - c.x, y - c.y, 1 - c.z)) * tanHalf(c.fov));
-
-// The glide from the live film camera `a` to the replay's `b`, or null when
-// the two are different shots and should be cut between.
-export function glideIn(a, b, x, y) {
-  const G = GLIDE_IN;
-  const far = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-  const zoom = scaleAt(b, x, y) / scaleAt(a, x, y);
-  if (!(far < G.far) || Math.abs(a.pitch - b.pitch) > G.tip || Math.abs(wrap(a.yaw - b.yaw)) > 0.1 || !(zoom < G.zoom && zoom > 1 / G.zoom)) return null;
-  return { from: copy(a, {}), T: clamp((1.6 * far) / G.pace, G.time, G.most), t: 0 };
-}
-// Sets off promptly, with the bar coming up, and settles gently.
-const arrive = (k) => {
-  const c = clamp(k, 0, 1);
-  return smooth(1 - (1 - c) ** 1.25);
-};
-
-// A path part of the way between two others.
-function between(a, b, k) {
-  const A = {};
-  const B = {};
-  return { at: (t, out) => mix(a.at(t, A), b.at(t, B), k, out) };
-}
-
 // How far an entrance animation has the element off its resting place.
 function slid(el) {
   if (!el || typeof getComputedStyle !== "function") return [0, 0];
@@ -172,7 +133,8 @@ export function roomOf({ clearOf, sideRoom, bar, panel, stage, sync }) {
 // `game`: { app, view, active(s), picture(), calm(), room(size, fresh, out),
 //   settle() brings the interface up to date, changed() after a switch,
 //   refresh() asks for the interface to be rebuilt, lines() whether the
-//   player has asked for lines on the grass }.
+//   player has asked for lines on the grass, caption: the teach tape's
+//   caption element }.
 export function connectReplay(game) {
   const { app, view } = game;
   const room = { under: 0, over: 0, side: 0 };
@@ -204,7 +166,10 @@ export function connectReplay(game) {
   let told = "";
   let shot = "";
   let glide = null;
-  const before = { s: null, cam: {}, fx: 0, fy: 0 }; // the live film camera, last seen
+  const before = { s: null, cam: {}, fx: 0, fy: 0, speed: {} }; // the live film camera, last seen
+  const after = createAfter();
+  let teaching = false;
+  let untaught = null; // a teach tape its camera failed on
 
   function load(s) {
     const f = app.frames;
@@ -300,10 +265,11 @@ export function connectReplay(game) {
   // ---- Baked paths.
   function bake(id, sh) {
     const q = (v) => Math.round(v * 500);
-    const key = `${id}|${q(sh.aspect)}|${q(sh.under)}|${q(sh.over)}|${q(sh.side)}|${sh.calm}`;
+    const venue = venueOf(game.picture());
+    const key = `${id}|${q(sh.aspect)}|${q(sh.under)}|${q(sh.over)}|${q(sh.side)}|${sh.calm}|${venue ? venue.kind : ""}`;
     let p = cache.get(key);
     if (!p) {
-      p = (id === "helmet" ? bakeHelmet : bakeFilm)(play, sh);
+      p = (id === "helmet" ? bakeHelmet : bakeFilm)(play, venue ? { ...sh, venue } : sh);
       if (cache.size > 8) cache.delete(cache.keys().next().value);
       cache.set(key, p);
     }
@@ -311,7 +277,14 @@ export function connectReplay(game) {
   }
   const differs = (a, b) => Math.abs(a.aspect - b.aspect) > 0.002 || Math.abs(a.under - b.under) > SAME || Math.abs(a.over - b.over) > SAME || Math.abs(a.side - b.side) > SAME || a.calm !== b.calm;
 
+  const teach = createTeach(game, load);
   function leave() {
+    after.leave();
+    if (teaching) {
+      teaching = false;
+      teach.leave();
+      view.snapped = true;
+    }
     if (on) {
       on = false;
       shown = null;
@@ -328,10 +301,25 @@ export function connectReplay(game) {
 
   // Places `view` for this frame. False leaves the frame to view.js.
   function update(s, dt) {
+    if (s && app.replay && app.replay !== untaught && s.phase === "dead" && !app.sitSnap && !app.sideline) {
+      if (!teaching) {
+        leave();
+        before.s = null;
+      }
+      try {
+        if (teach.update(s, dt)) return (teaching = true);
+        if (teaching) untaught = app.replay;
+      } catch (e) {
+        console.warn(e);
+        untaught = app.replay;
+        teaching = true;
+      }
+    }
     if (!s || s.phase !== "dead" || app.replay || !game.active(s) || !load(s)) {
       leave();
       before.s = null;
       if (s && !app.replay && view.mode === "sky" && !app.sitSnap && !app.sideline && !view.snapped && view.z > 5) {
+        noteSpeed(before, view, before.s === s, dt);
         before.s = s;
         copy(view, before.cam);
         // Where the world centres its shadows for that camera (focusFor() in picture-next.js).
@@ -387,7 +375,8 @@ export function connectReplay(game) {
     if (glide && (cut || cast || angle !== "all22" || jumped || Math.abs(t - was) > 1e-6 || (lp && !(lp.hold > 0)) || want.calm)) glide = null;
 
     if (angle === "broadcast") {
-      const c = director.cut.at(t, want, dt, cut || (jumped && !(lp && lp.paused)), pose);
+      const late = after.follow(app, director.cut, lp, play, dt, !fresh && shown === "broadcast");
+      const c = director.cut.at(t + late, want, dt, cut || (jumped && !(lp && lp.paused)), pose);
       if (c.cut) app.cut = true;
       shot = c.shot || "";
       focus[0] = c.fx;
@@ -398,6 +387,7 @@ export function connectReplay(game) {
       path = null;
       from = null;
     } else {
+      after.drop(app);
       shot = "";
       if (!path || cut) {
         path = bake(angle, want);
@@ -422,14 +412,11 @@ export function connectReplay(game) {
       }
       if (from) mix(from.at(t, A), path.at(t, B), smoother(k), pose);
       else path.at(t, pose);
-      if (fresh && angle === "all22" && !want.calm && before.s === s && t > play.len - 0.25 && !(lp && (lp.paused || !(lp.hold > 0)))) {
-        glide = glideIn(before.cam, pose, play.px(play.subject, play.last), play.py(play.subject, play.last));
+      if (fresh && angle === "all22" && before.s === s && mayGlide(play, t, lp, want)) {
+        glide = glideIn(before.cam, pose, play.px(play.subject, play.last), play.py(play.subject, play.last), { before, play, shape: want });
         if (glide) Object.assign(glide.from, { fx: before.fx, fy: before.fy });
-      } else if (glide) glide.t += Math.max(0, dt);
-      // The end spot stays up long enough to be seen once the glide lands.
-      if (glide && lp && lp.hold > 0) lp.hold = Math.max(lp.hold, glide.T - glide.t + GLIDE_IN.rest);
-      if (glide && glide.t >= glide.T) glide = null;
-      if (glide) mix(glide.from, pose, arrive(glide.t / glide.T), pose);
+      }
+      if (glide && !glideOn(glide, pose, lp, dt, fresh)) glide = null;
       extra.hideNearPost = false;
       extra.lens = undefined;
       if (angle === "all22") {
@@ -447,6 +434,7 @@ export function connectReplay(game) {
     before.s = null;
     if (!fresh && angle !== shown) app.cut = true;
     shown = angle;
+    after.seen(lp, play);
     for (const key of KEYS) if (!Number.isFinite(pose[key])) throw new Error(`replay camera ${key} is ${pose[key]}`);
     copy(pose, view);
     view.snapped = false;
@@ -477,31 +465,37 @@ export function connectReplay(game) {
     update: guarded,
     leave,
     get on() {
-      return on;
+      return on || teaching;
     },
     // Whether the camera is gliding in from the live film camera.
     get glides() {
       return on && !!glide;
     },
     get extra() {
+      if (teaching) return teach.extra;
       if (!on) return undefined;
       if (shown !== "broadcast") return extra;
       if (castLines ?? !!(game.lines && game.lines())) {
         // Lines asked for stay sharp.
         extra.lens = false;
-        return extra;
+        return after.extra(extra, true);
       }
       bare.hideNearPost = extra.hideNearPost;
       bare.lens = extra.lens;
-      return bare;
+      return after.extra(bare, false);
     },
     // The camera to draw with.
     aim(cam) {
+      if (teaching) return teach.aim(cam);
       if (!on) return false;
       copy(pose, cam);
       return true;
     },
     hide(into) {
+      if (teaching) {
+        teach.hide(into);
+        return true;
+      }
       if (!on) return false;
       into.clear();
       if (shown === "helmet" && path) path.hide(t, into);

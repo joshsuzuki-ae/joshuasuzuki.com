@@ -395,13 +395,15 @@ test("the broadcast angle comes and goes with the new renderer", () => {
   assert.ok(!("art" in R.cam.extra), "All-22 keeps the yardage mark");
 });
 
-test("the page connects the angles and leaves the teach tape alone", () => {
+test("the page connects the angles and offers none on the teach tape", () => {
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /window\.fpReplayAngles = replayAngles;/);
   assert.match(main, /if \(!replayCam\.update\(s, [^)]*\) && !app\.sitSnap && !app\.sideline\) updateView\(/);
   const R = rig();
   R.app.replay = {};
-  assert.equal(R.cam.update(R.app.state, DT), false);
+  R.cam.update(R.app.state, DT);
+  assert.equal(replayAngles.available, false);
+  assert.equal(R.cam.glides, false);
 });
 
 test("a play watched from the live film camera glides into the held end spot", () => {

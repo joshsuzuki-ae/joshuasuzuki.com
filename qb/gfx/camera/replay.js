@@ -218,8 +218,9 @@ export const SHOTS = {
 const wobble = (t, s) => (Math.sin(t * 1.7 + s) * 0.6 + Math.sin(t * 3.1 + s * 2.3) * 0.3 + Math.sin(t * 0.7 + s * 0.7) * 0.5);
 
 function bake(tape, A, beat, kind, side, v, opt) {
-  const def = SHOTS[kind], aspect = opt.aspect;
-  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, opt.aftermath ? beat.hold : 0);
+  let def = SHOTS[kind];
+  const aspect = opt.aspect;
+  const tm = timing(beat.t0, beat.t1, beat.key, beat.fast, beat.slow, beat.width, beat.tail || (opt.aftermath ? beat.hold : 0));
   const N = Math.max(2, Math.ceil(tm.dur * BAKE)), du = tm.dur / N;
   const keyT = beat.key ?? (beat.t0 + beat.t1) / 2;
   const key = tape.P(beat.subject, keyT);
@@ -231,7 +232,11 @@ function bake(tape, A, beat, kind, side, v, opt) {
   // `turn` puts the eye on the chosen side of the field.
   const t1v = dirv(line + 1.2);
   const ctx = { A, beat: beat.type, side, v, key, mid, line, run, turn: Math.sign(t1v[0]) === side ? 1 : -1 };
-  const S = def.make(ctx);
+  let S = def.make(ctx);
+  if (opt.stage && opt.stage.shot) {
+    const fit = opt.stage.shot(kind, S, { ...ctx, tape, kind, t0: beat.t0, t1: beat.t1, of: beat, aspect }, def);
+    if (fit) { S = fit.S || S; def = fit.def || def; }
+  }
 
   const T = [], subs = [];
   for (let i = 0; i <= N; i++) {
@@ -258,7 +263,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
     let ylo = 0, yhi = 0, plo = 0, phi = 0;
     for (const p of q.pts) { const dy = wrap(yw(p) - y0), dp = pt(p) - p0; ylo = Math.min(ylo, dy); yhi = Math.max(yhi, dy); plo = Math.min(plo, dp); phi = Math.max(phi, dp); }
     const dist = Math.hypot(ax - e[0], ay - e[1], az - e[2]);
-    const bias = beat.type === "wide" ? 0.5 : 0.35, yc = y0 + (ylo + yhi) * bias, pc = p0 + (plo + phi) * bias;
+    const bias = beat.bias ?? (beat.type === "wide" ? 0.5 : 0.35), yc = y0 + (ylo + yhi) * bias, pc = p0 + (plo + phi) * bias;
     Y[i] = i ? Y[i - 1] + wrap(yc - Y[i - 1]) : yc; Pt[i] = pc; D[i] = dist;
     const need = Math.max(Math.tan(Math.min(1.2, (yhi - ylo) / 2)) / aspect, Math.tan(Math.min(1.2, (phi - plo) / 2))) / margin;
     const size = ((S.half * (beat.scale || 1) * (beat.type === "wide" ? 1 + (tape.scale - 1) * 0.5 : tape.scale)) * (S.push ? lerp(1.08, S.push, k) : 1) * port) / Math.max(3, dist);
@@ -337,7 +342,7 @@ export function judge(tape, A, shot, beat, opt) {
     const pose = shot.poseAt(u);
     basis(pose, opt.aspect, b);
     const all = tape.everyone(t), p = all[tape.idx.get(beat.subject)];
-    vis += w * ((pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
+    vis += w * (t < beat.seenFrom ? 1 : (pointIn(b, p.x, p.y, 0.2) ? 0.5 : 0) + (pointIn(b, p.x, p.y, 1.9 * k) ? 0.5 : 0));
     let o = occlusion(b.x, b.y, b.z, p.x, p.y, all, p.id, k, skip);
     // Prefer seeing both men of a pair side by side.
     if (beat.other && m >= 6) hidden += w * occlusion(b.x, b.y, b.z, p.x, p.y, [all[tape.idx.get(beat.other)]], p.id, k);
@@ -346,7 +351,7 @@ export function judge(tape, A, shot, beat, opt) {
     const ball = tape.B(t);
     if (ball.air && beat.ball) {
       if (blocked(b.x, b.y, b.z, ball.x, ball.y, ball.z, all, null, k, skip, 1)) o = Math.max(o, 0.6);
-      if ((beat.type === "wide" || (m >= 6 && beat.type === "catch" && Math.hypot(ball.x - p.x, ball.y - p.y) < 5)) && !pointIn(b, ball.x, ball.y, ball.z)) lost += w;
+      if ((beat.type === "wide" || beat.holdsBall || (m >= 6 && beat.type === "catch" && Math.hypot(ball.x - p.x, ball.y - p.y) < 5)) && !pointIn(b, ball.x, ball.y, ball.z)) lost += w;
     }
     occ += w * o; worst = Math.max(worst, o * (w > 1 ? 1 : 0.6));
     size += w * sizeOf(b, p.x, p.y, BODY * k);
@@ -580,7 +585,7 @@ function edits(tape, A, style, edit = null) {
   const wide = { broadcast: 1, skycam: 0.95, reverse: 0.7, endzone: 0.65 };
   // `hold`: seconds of play shown past the whistle.
   const add = (o) => { o.t0 = clamp(o.t0, S0, end); o.t1 = clamp(o.t1, S0, end); if (o.hold && o.t1 < end - 1e-6) o.hold = 0; if (o.t1 - o.t0 > 0.25) E.push({ fast: 1, slow: 1, width: 0.5, hold: 0, ...o }); };
-  if (edit) { edit(tape, A, { add, one, whole, body, qbF, wide }); return E; }
+  if (edit) { edit(tape, A, { add, one, whole, body, qbF, wide, beats: E }); return E; }
 
   if (style === "single" || A.kind === "away" || (A.relT === null && A.kind !== "sack" && A.runT === null)) {
     const from = Math.max(S0, (A.relT ?? A.keyT) - 1.5);
@@ -655,11 +660,16 @@ function withFall(tape, A, E, style) {
 //            (see analyze()).
 //   edit     (tape, A, kit) => void, a host's own beats in place of the
 //            director's. kit.add(beat) takes the beats edits() makes, and
-//            `ease` to slow the operator down; kit.one, kit.whole, kit.body
-//            and kit.qbF frame them. kit.wide is the usual wide preference.
+//            `ease` to slow the operator down, `bias` for how far the aim
+//            goes to the middle of what is framed, `holdsBall` to count a
+//            ball out of frame, `seenFrom`, the tape second from which the
+//            subject has to be in view, and `tail`, seconds run on past the tape's
+//            end without `aftermath`; kit.one, kit.whole, kit.body and
+//            kit.qbF frame them. kit.wide is the usual wide preference.
 //   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
 //   lean     (shot, beat, tape) => added to a candidate's score.
 //   split    yield between placing a candidate and judging it.
+//   stage    how cameras fit the venue (venue.js).
 export function createReplay(s, frames, o = {}) {
   const job = replayJob(s, frames, o);
   for (;;) { const r = job.next(); if (r.done) return r.value; }
@@ -668,11 +678,12 @@ function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
   if (s.result && s.result.oob) opt.aftermath = false;
+  if (opt.stage && opt.stage.clear) opt.clear = opt.stage.clear;
   const tape = readTape(s, frames, opt), A = analyze(tape, opt);
   let beats = edits(tape, A, opt.style, opt.edit);
   if (!beats.length) beats = edits(tape, A, "single");
   if (!beats.length) return null;
-  withFall(tape, A, beats, opt.style);
+  if (!opt.edit) withFall(tape, A, beats, opt.style);
   return { opt, tape, A, beats };
 }
 // The same build a shot at a time, so a game can spread it over several
@@ -687,7 +698,8 @@ function* shoot(s, planned) {
   yield;
   const shots = [];
   // Home side: the sunlit left side unless the action hugs the right.
-  const home = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;
+  const lit = opt.sun !== null && Math.cos(opt.sun) > 0 ? 1 : -1;
+  const home = opt.stage && opt.stage.home ? opt.stage.home(lit, tape, A) : lit;
   let prev = null, clock = 0;
   for (const beat of beats) {
     const kinds = Object.entries(beat.prefer).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
@@ -696,6 +708,7 @@ function* shoot(s, planned) {
     else if (opt.style !== "directed") cands = [[kinds[0], home, 1]];
     else if (opt.cands) cands = opt.cands(beat, kinds, home);
     else for (const k of kinds) for (const side of k === "all22" ? [home] : [home, -home]) for (const v of ["broadcast", "all22"].includes(k) ? [1] : [0, 2]) cands.push([k, side, v]);
+    if (opt.stage && opt.stage.cands && !opt.force) { const fit = opt.stage.cands(cands, beat, kinds, home); if (fit && fit.length) cands = fit; }
     let best = null;
     for (const [k, side, v] of cands) {
       const sh = bake(tape, A, beat, k, side, v, opt);
@@ -705,6 +718,8 @@ function* shoot(s, planned) {
       const off = sideOf(sh.j.view) * home > 0;
       sh.score = rate(sh.j, beat, k, prev, opt) - (off ? 0.15 : 0);
       if (opt.lean) { sh.lean = opt.lean(sh, beat, tape); sh.score += sh.lean; }
+      if (opt.stage && opt.stage.lean) { const more = opt.stage.lean(sh, beat, tape); sh.lean = (sh.lean || 0) + more; sh.score += more; }
+      if (opt.edit) sh.of = beat;
       if (!best || sh.score > best.score) best = sh;
       yield;
     }
@@ -725,7 +740,7 @@ function* shoot(s, planned) {
   out.view = { state: s, replay: true, tape: out.tape };
   let lastIndex = -1;
   return {
-    story: A.story, play: A, shots, duration: clock,
+    story: A.story, play: A, shots, duration: clock, ...(opt.edit ? { tape } : null),
     // Worth cutting away for between downs: a score, a turnover, a sack or a big gain.
     notable: A.td || A.kind === "int" || A.kind === "sack" || A.yards >= 15,
     sample(time) {
