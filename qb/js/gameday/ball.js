@@ -314,6 +314,10 @@ export function createBall(material) {
             Object.assign(shot, { hold: false, late: null, t0: 0, s0: shot.own, grip: 0, gripAt: null, path: null, wind: lag > 0 && since < lag });
             heldSize = shot.s0;
             glide.cancel();
+            if (hand && lag > 0 && since >= lag) {
+              const off = sub([hand[0], hand[1], hand[2] - 0.025], shot.arc.at(0));
+              shot.path = drawnPath(shot.arc, { lag, offset: length(off) > 5 ? [0, 0, 0] : off, over: (b.T - lag) * 0.6 });
+            }
           }
           if (hold && hold.rel && (!shot || shot.id !== b.releaseT)) {
             const arc = arcOf(b);

@@ -537,7 +537,7 @@ test("leaving the helmet view mid-throw gives back the plain flight", () => {
     assert.ok(dist(plain[0].at, mine[0].at) > 0.1);
     mine.forEach((r, i) => {
       if (r.inside) return;
-      assert.ok(dist(r.at, plain[i].at) < 0.05, `${r.since.toFixed(2)} is ${dist(r.at, plain[i].at).toFixed(3)} off`);
+      assert.ok(dist(r.at, plain[i].at) < 0.01, `${r.since.toFixed(2)} is ${dist(r.at, plain[i].at).toFixed(3)} off`);
       assert.ok(Math.abs(r.size - plain[i].size) < 0.002, `${r.since.toFixed(2)} size ${r.size.toFixed(3)}`);
     });
   }
