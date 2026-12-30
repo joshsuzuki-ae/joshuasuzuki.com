@@ -6,14 +6,19 @@ export const CALM = Object.freeze({
   settle: 0.1, // s at full rate as a new snap or replay comes on screen
   after: 0.35, // s at full rate after the player looks around or moves
   press: 0.12, // s at full rate after a key, a click or a call at the line
-  tail: 0.15, // s at full rate after pre-snap movement ends
+  tail: 0.15, // s at full rate after fast camera movement ends
   scrub: 0.4, // s at full rate after the replay is paused, scrubbed or re-angled
   look: 0.004, // rad of head turn, gathered over a moment, that counts as looking
   turn: 0.6, // rad/s of camera turn that counts as fast (drift and sway stay under)
   move: 1.5, // yd/s of camera travel in the helmet
   glide: 0.25, // share of its height per second for a camera up high
   zoom: 10, // degrees/s
-  feet: 1.0, // yd/s a player moves before the snap
+  feet: 1.0, // yd/s a player moves before the snap to count at all
+  sweep: 0.5, // rad/s a player crosses the picture before the snap to be drawn in full
+  ease: 0.7, // share of that which keeps him drawn in full
+  pass: 0.25, // s at full rate after he has crossed
+  edge: 0.15, // rad beyond the picture's side that still counts
+  arrive: 0.6, // s after reaching the line in which the camera's settling is calm
   pointer: 6, // px of pointer travel that counts
   kick: 5, // s at full rate past a kick's landing
   still: 1, // s a paused replay left alone goes on drawing before it holds its picture
@@ -25,30 +30,47 @@ const any = (o) => !!o && !!(o.left || o.right || o.up || o.down);
 const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const before = (at) => at === "huddle" || at === "jog" || at === "line";
 
-function moving(team) {
+const LENS = Math.tan((64 * Math.PI) / 360); // the lens `sweep` is measured through
+
+// Whether a player of `team` crosses the picture faster than `most` rad/s.
+// Slow, far off and out of sight don't count. Running at the camera counts
+// half, as it moves him less across the screen.
+function sweeps(team, view, half, lens, most) {
   if (!team) return false;
-  const most = CALM.feet * CALM.feet;
+  const sky = view.mode === "sky";
+  const least = CALM.feet * CALM.feet;
   for (let i = 0; i < team.length; i++) {
     const p = team[i];
-    if ((p.vx || 0) ** 2 + (p.vy || 0) ** 2 > most) return true;
+    const vx = p.vx || 0, vy = p.vy || 0, v2 = vx * vx + vy * vy;
+    if (v2 < least) continue;
+    const dx = p.x - view.x, dy = p.y - view.y;
+    const flat = Math.max(0.5, Math.hypot(dx, dy));
+    const far = Math.max(1, sky ? Math.hypot(flat, view.z) : flat);
+    if ((Math.sqrt(v2) / far) * lens <= most) continue;
+    if (!sky && Math.abs(angle(Math.atan2(dy, dx) - view.yaw)) > half + CALM.edge) continue;
+    const across = Math.abs(vx * dy - vy * dx) / flat;
+    const along = Math.abs(vx * dx + vy * dy) / flat;
+    if ((Math.hypot(across, 0.5 * along) / far) * lens > most) return true;
   }
   return false;
 }
 
-// `host`: { app, view, flow, busy(), gliding(s), kick(), driving(), angle() }
+// `host`: { app, view, flow, busy(), gliding(s), kick(), driving(), angle(), aspect() }
 //   busy()     a throw is held or the replay is being dragged
 //   gliding(s) the camera is gliding into the replay
 //   kick()     the kick last started on the sideline ({ react } ms) or null
 //   driving()  another device steers his feet
 //   angle()    the replay's camera
+//   aspect()   the picture's width over its height
 export function createCalm(host) {
   const { app, view } = host;
   let of = null, where = "", hot = 0, looked = 0, quiet = 0, alone = 0, kickLeft = 0, kickSeen = null;
   let pressed = false, nudged = false, travel = 0, loop = null, fast = false;
+  let passing = 0, arriving = 0, jumped = false;
   const linger = host.flow ? createLinger(host.flow) : null;
   const angleNow = () => (host.angle ? host.angle() : view.mode);
   const heldNow = () => !!(host.busy && host.busy());
-  const was = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 0, mode: "", ly: 0, lp: 0, mark: 0, i: 0, paused: false, speed: 1, call: null, concept: null };
+  const was = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 0, mode: "", ly: 0, lp: 0, mark: 0, told: 0, i: 0, paused: false, speed: 1, call: null, concept: null };
   const out = { rate: FULL, where: "", why: "", now: false };
 
   function moment(s, k) {
@@ -58,16 +80,34 @@ export function createCalm(host) {
     if (s.phase === "dead" && app.loopReplay && !app.postPlay) return "replay";
     return "play";
   }
+  function crossing(s) {
+    const aspect = (host.aspect && host.aspect()) || 16 / 9;
+    const t = Math.tan(((view.fov || 64) * Math.PI) / 360);
+    const half = Math.atan(t * Math.max(0.5, aspect));
+    const lens = LENS / Math.max(0.2, t);
+    const most = passing > 0 ? CALM.sweep * CALM.ease : CALM.sweep;
+    return sweeps(s.offense, view, half, lens, most) || sweeps(s.defense, view, half, lens, most);
+  }
 
   function camera(dt) {
     const turn = Math.hypot(angle(view.yaw - was.yaw), view.pitch - was.pitch) / dt;
     const go = Math.hypot(view.x - was.x, view.y - was.y, view.z - was.z) / dt;
     const zoom = Math.abs(view.fov - was.fov) / dt;
     const most = view.mode === "sky" ? Math.max(CALM.move, CALM.glide * Math.max(4, view.z)) : CALM.move;
+    if (arriving > 0 && view.mode !== "sky") return turn > CALM.turn;
     return turn > CALM.turn || go > most || zoom > CALM.zoom;
   }
 
-  const markOf = (s) => (s.events ? s.events.length : 0) * 1000 + (s.callsMade ? s.callsMade.length : 0) * 100 + (s.huts || 0) * 30 + (s.hardCounts || 0) * 10 + (s.queuedHuts || 0) + (s.shifts || 0);
+  const markOf = (s) => (s.callsMade ? s.callsMade.length : 0) * 100 + (s.huts || 0) * 30 + (s.hardCounts || 0) * 10 + (s.queuedHuts || 0) + ((app.keying && app.keying.huts) || 0) + (s.shifts || 0);
+  const told = (s) => (s.events ? s.events.length : 0);
+  // Whether anything was logged but the note that a motion is over, which
+  // asks nothing of the picture.
+  function news(s) {
+    const n = told(s);
+    if (n < was.told) return true;
+    for (let i = was.told; i < n; i++) if (!s.events[i] || s.events[i].kind !== "motion") return true;
+    return false;
+  }
 
   function keepPose() {
     was.x = view.x; was.y = view.y; was.z = view.z; was.yaw = view.yaw; was.pitch = view.pitch; was.fov = view.fov;
@@ -75,7 +115,7 @@ export function createCalm(host) {
   function remember(s) {
     was.mode = view.mode;
     was.ly = app.look.yaw; was.lp = app.look.pitch;
-    was.mark = markOf(s); was.call = s.call; was.concept = s.concept;
+    was.mark = markOf(s); was.told = told(s); was.call = s.call; was.concept = s.concept;
     const lp = app.loopReplay;
     if (lp) { was.i = lp.i; was.paused = !!lp.paused; was.speed = lp.speed; }
   }
@@ -118,13 +158,16 @@ export function createCalm(host) {
         hot = CALM.settle;
         looked = quiet = 0;
         alone = 0;
-        fast = false;
+        fast = jumped = false;
+        passing = arriving = 0;
         if (lp && linger) linger.tick(lp, (app.frames ? app.frames.length : 0) - 1, dt, alone, angleNow(), heldNow());
         keepPose();
         remember(s);
         return say(FULL, "new");
       }
       let now = at !== where || nudge || !!asked || !!app.cut;
+      if (at === "line" && where !== "line") { arriving = CALM.arrive; jumped = true; fast = false; }
+      else arriving = Math.max(0, arriving - dt);
       where = at;
       hot = Math.max(0, hot - dt);
       const stir = (why, t = CALM.after) => { hot = Math.max(hot, t); return why; };
@@ -136,10 +179,12 @@ export function createCalm(host) {
         return say(FULL, at);
       }
       if (camDt > 0) {
-        fast = camera(camDt);
+        fast = !jumped && camera(camDt);
+        jumped = false;
         keepPose();
       }
-      if (view.mode !== was.mode || view.snapped) {
+      // The sideline has a camera of its own and leaves this one as it is.
+      if (at !== "sideline" && (view.mode !== was.mode || view.snapped)) {
         fast = false;
         keepPose();
         why = stir("cut", at === "replay" ? CALM.scrub : CALM.settle);
@@ -150,15 +195,13 @@ export function createCalm(host) {
         if (looked > CALM.look || any(app.held)) why = stir("look");
         if (press) now = true;
         if (at === "line") {
-          if (s.motion && !s.motion.done) why = stir("motion", CALM.tail);
-          else if (s.realign && s.realign.active) why = stir("realign", CALM.tail);
-          else if (moving(s.offense) || moving(s.defense)) why = stir("players", CALM.tail);
+          passing = crossing(s) ? CALM.pass : Math.max(0, passing - dt);
+          if (passing > 0) why = stir(s.motion && !s.motion.done ? "motion" : s.realign && s.realign.active ? "realign" : "players", 0);
           else if (any(app.wasd) || (host.driving && host.driving())) why = stir("move");
           else if (pointed && view.mode === "sky") why = stir("point");
           else if (fast) why = stir("camera", CALM.tail);
-          else if (s.queuedHuts || (app.keying && app.keying.huts)) why = stir("hut", CALM.press);
           else if (press) why = stir("press", CALM.press);
-          else if (markOf(s) !== was.mark || s.call !== was.call || s.concept !== was.concept) why = stir("call", CALM.press);
+          else if (s.call !== was.call || s.concept !== was.concept || markOf(s) !== was.mark || news(s)) why = stir("call", CALM.press);
         }
       } else if (at === "sideline") {
         if (kickLeft > 0) why = stir("kick");

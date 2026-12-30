@@ -69,7 +69,8 @@ export function createPacing(host) {
   }
 
   const cap = createCap();
-  const calm = createCalm(host);
+  const aspect = () => { const p = host.picture(), z = p && p.size; return z && z.w > 1 && z.h > 1 ? z.w / z.h : 0; };
+  const calm = createCalm({ aspect, ...host });
   const over = createOverrun();
   const guard = guardGovernor(host.governor, () => { const p = host.picture(); return !!(p && p.isNew); });
 

@@ -64,7 +64,7 @@ test("the screen's rate survives long frames and follows a move to another scree
 
 // ---- moments
 function game() {
-  const s = { phase: "presnap", events: [], callsMade: [], offense: [{ vx: 0, vy: 0 }], defense: [{ vx: 0, vy: 0 }] };
+  const s = { phase: "presnap", events: [], callsMade: [], offense: [{ x: 0, y: 4, vx: 0, vy: 0 }], defense: [{ x: 0, y: 8, vx: 0, vy: 0 }] };
   const app = { state: s, look: { yaw: 0, pitch: 0 }, held: {}, wasd: {}, frames: new Array(300), loopReplay: null, cut: false, paused: false, preview: null, game: {} };
   const view = { x: 0, y: 0, z: 1.8, yaw: 1.5, pitch: 0, fov: 70, mode: "helmet", snapped: false };
   const o = { s, app, view, busy: false, glide: false, kick: null, drive: false };
@@ -145,11 +145,11 @@ test("the line wakes at once for anything that moves, and settles again", () => 
     wasd: [() => (app.wasd.up = true), () => (app.wasd.up = false)],
     drive: [() => (g.drive = true), () => (g.drive = false)],
     held: [() => (g.busy = true), () => (g.busy = false)],
-    motion: [() => (s.motion = { done: false }), () => (s.motion.done = true)],
-    realign: [() => (s.realign = { active: true }), () => (s.realign.active = false)],
+    motion: [() => { s.motion = { done: false }; s.offense[0].vx = 8; }, () => { s.motion.done = true; s.offense[0].vx = 0; }],
+    realign: [() => { s.realign = { active: true }; s.defense[0].vx = 8; }, () => { s.realign.active = false; s.defense[0].vx = 0; }],
     hut: [() => (s.queuedHuts = 1), () => (s.queuedHuts = 0)],
     call: [() => s.callsMade.push({}), () => {}],
-    players: [() => (s.defense[0].vx = 3), () => (s.defense[0].vx = 0)],
+    players: [() => (s.defense[0].vx = 6), () => (s.defense[0].vx = 0)],
     cut: [() => (view.snapped = true), () => (view.snapped = false)],
   };
   for (const [name, [on, off]] of Object.entries(stirs)) {
@@ -170,6 +170,54 @@ test("the line wakes at once for anything that moves, and settles again", () => 
   app.cut = false;
   s.phase = "live";
   assert.equal(g.calm.judge(s, 1, DT).rate, "full", "the snap's first frame");
+});
+
+test("only pre-snap movement that crosses the picture quickly is drawn in full", () => {
+  const g = game();
+  const { s, view } = g;
+  view.yaw = Math.PI / 2; view.fov = 64;
+  g.run(1);
+  s.motion = { done: false };
+  s.realign = { active: true };
+  const man = (o) => { Object.assign(s.defense[0], { x: 0, y: 10, vx: 0, vy: 0 }, o); return g.run(0.5).rate; };
+  assert.equal(man({ vx: 3 }), "calm", "a jog ten yards off");
+  assert.equal(man({ y: 20, vx: 8 }), "calm", "a sprint far off");
+  assert.equal(man({ vy: -6 }), "calm", "running straight at him");
+  assert.equal(man({ x: 4, y: -3, vx: 9 }), "calm", "behind him");
+  assert.equal(man({ y: 4, vx: 9 }), "full", "jet motion across his face");
+  assert.equal(man({ y: 10, vx: 4 }), "full", "held on a little slower");
+  assert.equal(man({ y: 10, vx: 2 }), "calm");
+  assert.equal(man({ y: 10, vx: 4 }), "calm", "not begun again for that");
+  assert.equal(man({ x: 6, y: 0, vy: 9 }), "calm", "beside him");
+  view.yaw = 0;
+  assert.equal(g.run(DT).rate, "full", "until he looks that way");
+  view.yaw = Math.PI / 2;
+  man({});
+  s.motion.done = true;
+  s.events.push({ kind: "motion" });
+  assert.equal(g.run(DT).rate, "calm", "the note that motion ended");
+  s.queuedHuts = 1;
+  assert.equal(g.run(DT).rate, "full");
+  assert.equal(g.run(0.5).rate, "calm", "a hut waiting on motion");
+  s.phase = "live";
+  assert.equal(g.calm.judge(s, 1, DT).rate, "full");
+
+  // From the film camera, high over the field.
+  const f = game();
+  Object.assign(f.view, { mode: "sky", y: -27, z: 21, fov: 50 });
+  f.run(1);
+  Object.assign(f.s.offense[0], { x: 0, y: 3, vx: 9 });
+  assert.equal(f.run(0.5).rate, "calm");
+});
+
+test("settling at the line after the walk out stays calm", () => {
+  const g = game();
+  g.run(1, 0.5, () => (g.view.y += 5 / 60));
+  assert.equal(g.calm.judge(g.s, 1, DT, false, 0).rate, "calm", "between drawn frames");
+  g.view.y += 1;
+  assert.equal(g.run(0.5, 1, () => (g.view.fov += 0.3)).rate, "calm");
+  g.run(0.5);
+  assert.equal(g.run(0.1, 1, () => (g.view.y += 0.1)).rate, "full", "later travel counts");
 });
 
 test("a replay runs calm and answers scrubbing", () => {
@@ -281,6 +329,7 @@ test("a kick on the sideline is drawn in full", () => {
   const g = game();
   g.s.phase = "dead";
   g.app.sideline = {};
+  g.view.snapped = true; // as the game leaves it there
   assert.equal(g.run(2).rate, "calm");
   g.kick = { react: 2000 };
   assert.equal(g.run(4).rate, "full");
