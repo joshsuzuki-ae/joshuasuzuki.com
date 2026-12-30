@@ -15,7 +15,7 @@ import { stepGrip, setSocket } from "../grip.js";
 import { mix, norm, qs } from "../vec.js";
 import { createView, trackView, guessView, followView } from "./eyes/view.js";
 import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
-import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength, fingersOf } from "./eyes/motion.js";
+import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength, fingersOf, clearEdge } from "./eyes/motion.js";
 import { createGait, createWeight } from "./eyes/gait.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
@@ -325,8 +325,12 @@ export default function create() {
     lay.floor = K.floor;
     // A guessed camera may sit a little lower than the eye.
     lay.pad = V.seen ? 0.2 : 0.45;
+    // So may one that has yet to settle on the eye after a cut.
+    if (V.seen && !gone) lay.pad += Math.min(0.3, (2 * V.stray) / (m.frame.k * f.L));
     // Winding up, the shoulders keep further under the picture.
     if (V.seen) lay.pad += 0.1 * (mode === "throw" ? smooth(0, 0.4, cock0) * (1 - smooth(0, 0.15, since)) : gone ? 0 : smooth(0, 0.4, S.cock));
+    // Arms stretched out for a mesh or a shovel have less room to give.
+    if (V.seen) clearEdge(K, V, lay, gone ? 1 - smooth(0, 0.15, since) : 1, 1 - Math.max(S.ride, S.gather, 0.5 * smooth(0, 0.4, gone ? cock0 : S.cock)));
     // Hands reaching out after a ball draw the pads toward the picture.
     if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);

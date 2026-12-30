@@ -1,9 +1,9 @@
 // Builds the layout of ball and hands for one moment.
 import { add, sub, mad, mix, norm, qm, qi, qs, qv, qa, frame, LEFT, UP, FWD } from "../../vec.js";
-import { clamp, lerp, smooth } from "../../locomotion/math.js";
+import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { extent, gripOf, handOf, mixLayout, copyLayout, newLayout } from "./rig.js";
 import { REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
-import { across } from "./view.js";
+import { across, REST_PITCH } from "./view.js";
 import { HOLDS, READY, onBody, adapt, turnHold, letGo } from "./body.js";
 import { GRIPS, laceFor } from "./hold.js";
 import { createWeight } from "./gait.js";
@@ -24,6 +24,18 @@ export function frameFor(K, V, f, size) {
   K.floor[1] = Math.cos(a); K.floor[2] = -Math.sin(a);
   restEdge(K);
   return K;
+}
+
+// Keeps the shoulders under the picture's lower edge. While the hands
+// trail a turn of the head that edge lies askew to them, and looking down
+// or turning takes more room to spare. `k` and `room` run 0..1.
+export function clearEdge(K, V, lay, k = 1, room = 1) {
+  const off = wrap(V.yaw - V.face) * k, fl = K.floor;
+  lay.floor = [fl[2] * Math.sin(off), fl[1], fl[2] * Math.cos(off)];
+  const down = smooth(0.06, 0.18, REST_PITCH - V.pitch), trail = smooth(0.02, 0.12, Math.abs(off));
+  // An upright phone has less reach to spare.
+  lay.pad += k * room * lerp(1, 0.4, K.tall) * (0.08 * down + trail * (0.1 + 0.04 * down));
+  return lay;
 }
 
 // A larger ball is carried further off, so it covers no more.

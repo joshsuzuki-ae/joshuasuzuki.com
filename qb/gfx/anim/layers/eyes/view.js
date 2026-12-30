@@ -11,7 +11,7 @@ export const REST_FOV = 66;
 
 export function createView() {
   return {
-    steady: createSteadyEye(), steadyAt: 0, was: [0, 0, 0], has: false, of: null, away: false, outside: false, age: 0,
+    steady: createSteadyEye(), steadyAt: 0, was: [0, 0, 0], has: false, of: null, away: false, outside: false, age: 0, stray: 0,
     at: [0, 0, 0], yaw: Math.PI / 2, pitch: REST_PITCH, fov: REST_FOV, aspect: 16 / 9, seen: false,
     // What the hands follow.
     face: Math.PI / 2, trunk: Math.PI / 2, tilt: REST_PITCH, turn: 0, tv: Math.tan((REST_FOV * DEG) / 2),
@@ -39,7 +39,7 @@ export function trackView(V, F, cut = false, dt = 0) {
   // `away`: he comes back into view without a cut, as when his drop from
   // under center reaches the camera.
   if (cut || !named) V.away = false;
-  V.outside = false;
+  V.outside = false; V.stray = 0;
   if (!F.eye || !named) { V.has = false; V.seen = false; V.away = named && !cut; return; }
   reported(V, F, id, eye);
   V.age = cut || !V.has || V.of !== id ? 0 : V.age + dt;
@@ -50,7 +50,7 @@ export function trackView(V, F, cut = false, dt = 0) {
     // camera along with the eye and leaves any other where it is.
     let dx = L.x - eye[0], dy = L.y - eye[1];
     if (V.has && V.of === id && Math.hypot(L.x - V.was[0], L.y - V.was[1]) <= seatedWithin(F.frame, SEATED)) { dx = L.x - V.was[0]; dy = L.y - V.was[1]; }
-    else if (cut && Math.hypot(dx, dy) <= SEATED) dx = dy = 0; // the next frame seats it
+    else if (cut && Math.hypot(dx, dy) <= SEATED) { V.stray = Math.hypot(dx, dy); dx = dy = 0; } // the next frame seats it
     const dz = L.z - eye[2];
     // Once seated it may stray further before the hands let go of it.
     const slack = V.seen ? 1.4 : 1;

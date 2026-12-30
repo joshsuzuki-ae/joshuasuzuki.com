@@ -210,6 +210,22 @@ test("holds sit on a real body and keep natural wrists in the picture", () => {
   }
 });
 
+test("the shoulders stay under the picture looking down or trailing a turn of the head", () => {
+  for (const pitch of [PITCH, -0.19, -0.35]) for (const off of [-0.16, 0, 0.16]) {
+    if (pitch === PITCH && !off) continue;
+    const V = Object.assign(M.view.createView(), { fov: FOV, aspect: 16 / 9, pitch, seen: true });
+    M.view.followView(V, 0, true, 0);
+    V.yaw += off;
+    const K = M.mo.frameFor(M.mo.createFrame(), V, f, size), lay = carry(K);
+    lay.pad = 0.2;
+    M.mo.clearEdge(K, V, lay);
+    M.rig.solve(R, lay, size, [0, 0, 0], 0, -0.9 * off, src, srcFk, true);
+    const edge = M.vec.qv(M.vec.qa(M.vec.UP, off), K.floor);
+    assert.ok(R.short < 0.01);
+    for (const s of sk.sides) assert.ok(M.vec.dot(M.sk.P(R.fk, s.arm.a), edge) < -0.24 * f.L, `shoulder near the edge at pitch ${pitch}, turned ${off}`);
+  }
+});
+
 test("no hold jumps on its way into another", () => {
   const K = frame();
   const sweep = (what, at, secs) => {
