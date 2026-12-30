@@ -7,18 +7,18 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { CONCEPTS, DROPS, dropFor } from "../qb/js/sim/offense.js";
 import { FIELD_WIDTH, END_LINE_OWN } from "../qb/js/sim/field.js";
 import { angleDiff } from "../qb/js/sim/geom.js";
-import { FREE, freeOn, freeFrom, freeReady, startFree, freeMove, freeBrake, freeTrack, onBootPath } from "../qb/js/sim/free-scramble.js";
+import { FREE, freeOn, freeFrom, freeReady, startFree, freeMove, freeBrake, freeTrack, freePulls, onBootPath } from "../qb/js/sim/free-scramble.js";
 
 const UP = Math.PI / 2;
 
-function snap(more = {}, { rush = false } = {}) {
+function snap(more = {}, { rush = false, pull = true } = {}) {
   const s = createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, scramble: true, freeScramble: true, ...more });
   command(s, { type: "snap" });
   if (!rush) {
     for (const d of s.defense) d.down = 99;
     s.rushers = [];
   }
-  if (s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
+  if (pull && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
   return s;
 }
 const speed = (s) => Math.hypot(s.qb.vx, s.qb.vy);
@@ -90,11 +90,31 @@ test("nothing changes until he is steered", () => {
 test("speed, build-up and direction", () => {
   const fwd = ramp(set({}, true), 0, 1);
   within(fwd.top, 7.3, 7.6, "forward");
-  within(fwd.t90, 0.4, 0.7, "t90");
+  within(fwd.t90, 0.35, 0.45, "t90");
   const side = ramp(set({}, true), 1, 0);
-  within(side.top, fwd.top * 0.93, fwd.top, "sideways");
+  within(side.top, 6.95, 7.25, "sideways");
   const back = ramp(set({}, true), 0, -1);
-  within(back.top, 5.5, side.top - 0.5, "back");
+  within(back.top, 5.65, 5.95, "back");
+});
+
+test("without a pace it is a key that builds; with one, a stick that applies at once", () => {
+  const key = go(set({}, true), 1, 0, 0.15);
+  assert.equal(key.free.effort, 0);
+  within(speed(key), 3.3, 3.4, "a key's first moments");
+  go(key, 1, 0, 0.12);
+  within(key.free.effort, 0.3, 0.7, "building");
+  go(key, 1, 0, 0.15);
+  assert.equal(key.free.effort, 1);
+  for (const pace of [0.25, 0.5, 1]) {
+    const s = go(set({}, true), 1, 0, DT, pace);
+    assert.equal(s.free.effort, pace);
+  }
+  within(ramp(set({}, true), 1, 0, 1).t90, 0.2, 0.33, "stick t90");
+  // Off schedule a key starts again at once.
+  const o = stop(go(set({}, true), 1, 0, 1), 0.6);
+  assert.ok(o.scramble);
+  go(o, 1, 0, 0.15);
+  assert.equal(o.free.effort, 1);
 });
 
 test("a tap is a pocket step, and taps in a row stay steps", () => {
@@ -105,13 +125,17 @@ test("a tap is a pocket step, and taps in a row stay steps", () => {
       go(s, x, y, sec);
       assert.equal(s.free.gait, "step");
       stop(s);
-      within(far(s, o), 0.6, 1.2, `tap ${sec} s toward ${x},${y}`);
+      within(far(s, o), 0.6, 0.8, `tap ${sec} s toward ${x},${y}`);
       assert.equal(s.free.gait, "set");
       assert.equal(s.free.runAt, null);
       assert.equal(s.platform, "set");
       assert.ok(!s.scramble);
     }
   }
+  const long = set();
+  const from = at(long);
+  stop(go(long, 1, 0, 0.2));
+  within(far(long, from), 0.8, 1.1, "a 0.2 s tap");
   const s = set();
   for (let i = 0; i < 4; i++) {
     go(s, i % 2 ? -1 : 1, 0, 0.13);
@@ -138,7 +162,7 @@ test("braking is short and cuts cost a little", () => {
   let o = at(s);
   stop(s, 0.45);
   assert.equal(speed(s), 0);
-  within(far(s, o), 0.6, 1.5, "stopping distance");
+  within(far(s, o), 0.8, 1.25, "stopping distance");
 
   s = go(set({}, true), 1, 0, 1.2);
   o = at(s);
@@ -169,36 +193,154 @@ test("a runner has his full speed, across the line or tucked", () => {
   go(t, 0, 1, 1);
   assert.ok(t.scramble, "a tuck takes the play off schedule");
   within(speed(t), 7.95, 8.05, "tucked");
+  go(t, 0, -1, 1.2, 0);
+  within(speed(t), 7.95, 8.05, "any push runs as a runner");
 });
+
+const deg = (a) => [Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)];
 
 test("the line is crossed on purpose", () => {
   // Letting go just short of it.
-  let s = go(set(), 0, 1, 3, undefined, (q) => q.qb.y > q.los - 0.6);
-  stop(s);
-  assert.ok(!s.qbRunner && s.qb.y <= s.los + 0.3);
-  // A shallow angle slides along behind it.
-  s = set();
-  s.qb.x -= 4;
-  go(s, 1, 0, 0.1, 1);
-  s.qb.y = s.los - 2;
-  go(s, 0.96, 0.28, 1.2, 1);
+  for (const short of [1, 0.5, 0.1, -0.1]) {
+    const s = go(set(), 0, 1, 3, undefined, (q) => q.qb.y > q.los - short);
+    stop(s);
+    assert.ok(!s.qbRunner && s.qb.y <= s.los + 0.21, `let go ${short} short`);
+  }
+  // A shallow angle slides along behind it, on a stick or a key.
+  for (const pace of [1, undefined]) {
+    const s = set();
+    s.qb.x -= 4;
+    go(s, 1, 0, 0.1, pace);
+    s.qb.y = s.los - 2;
+    go(s, ...deg(22.5), 1.2, pace);
+    assert.ok(!s.qbRunner);
+    within(s.qb.y - s.los, -0.9, -0.4, "slides behind the line");
+    assert.ok(s.qb.vx > 6);
+  }
+  // Turning shallow at full speed toward it.
+  let s = go(set(), 0, 1, 3, 1, (q) => q.qb.y > q.los - 0.8);
+  go(s, ...deg(22.5), 0.8, 1);
   assert.ok(!s.qbRunner);
-  assert.ok(s.qb.vx > 6);
   // A light push stops short; a firm one goes through.
-  go(s, 0, 1, 1, 0);
-  assert.ok(!s.qbRunner);
-  go(s, 0, 1, 1, 1);
-  assert.ok(s.qbRunner);
-  // A throw waiting to come out is not lost to the line.
-  s = go(set({ playerEyes: true }), 0, 1, 3, undefined, (q) => q.qb.y > q.los - 0.3);
-  command(s, { type: "look", x: s.qb.x - 10, y: s.qb.y + 2 });
-  wait(s, 0.05);
-  const r = s.receivers.slice().sort((a, b) => b.x - a.x)[0];
-  s.qbEyes.angle = Math.PI;
+  for (const pace of [0, 0.25]) {
+    s = set();
+    go(s, 0, 1, DT, pace);
+    s.qb.y = s.los - 2;
+    go(s, 0, 1, 1.5, pace);
+    assert.ok(!s.qbRunner);
+    within(s.qb.y - s.los, -0.9, -0.5, `push ${pace}`);
+    go(s, 0, 1, 1, 0.5);
+    assert.ok(s.qbRunner);
+  }
+  // A committed run meets no wall.
+  for (const [x, y] of [[0, 1], [1, 1], deg(30)]) {
+    s = set();
+    s.qb.x -= 12;
+    go(s, x, y, DT);
+    s.qb.y = s.los - 3;
+    let last = 0;
+    let slowed = false;
+    go(s, x, y, 2, undefined, (q) => {
+      if (speed(q) < last - 0.01) slowed = true;
+      last = speed(q);
+      return q.qbRunner;
+    });
+    assert.ok(s.qbRunner && !slowed, `through at ${x},${y}`);
+  }
+});
+
+// Press throw at the man furthest from where he looks, so that it waits.
+function queue(s) {
+  const off = (r) => Math.abs(angleDiff(s.qbEyes.angle, Math.atan2(r.y - s.qb.y, r.x - s.qb.x)));
+  const r = s.receivers.filter((q) => q.y > s.los).sort((a, b) => off(b) - off(a))[0];
+  s.qbEyes.angle = Math.atan2(r.y - s.qb.y, r.x - s.qb.x) + (r.x > s.qb.x ? 2 : -2);
   assert.ok(command(s, { type: "throw", id: r.id, throwType: "bullet" }));
-  wait(s, 1);
+  assert.ok(s.throwQueue);
+}
+function held(s) {
+  let ticks = 0;
+  wait(s, 1, (q) => {
+    if (!q.throwQueue) return true;
+    ticks++;
+    assert.ok(q.qb.y <= q.los + 0.2 + 1e-6 && !q.qbRunner, `held at ${q.qb.y - q.los}`);
+    return false;
+  });
   assert.ok(s.throwInfo, "the ball came out");
   assert.ok(!s.qbRunner);
+  return ticks;
+}
+
+test("a queued throw holds him behind the line", () => {
+  const charging = (x, y, short) => go(set({ playerEyes: true }), x, y, 3, 1, (q) => q.qb.y > q.los - short);
+  for (const short of [0.8, 0.3, 0, -0.1]) {
+    const s = charging(0, 1, short);
+    queue(s);
+    assert.ok(held(s) > 5);
+  }
+  // Sideways he goes on.
+  let s = charging(1, 1, 0);
+  queue(s);
+  const x = s.qb.x;
+  wait(s, 0.1);
+  assert.ok(s.throwQueue && s.qb.vx > 4 && s.qb.x > x + 0.4);
+  held(s);
+  // Letting go, and tucked.
+  s = charging(0, 1, 0);
+  queue(s);
+  steer(s, 0, 0);
+  held(s);
+  s = charging(0, 1, 0.5);
+  command(s, { type: "run" });
+  queue(s);
+  held(s);
+  // Driven on its own.
+  s = charging(0, 1, 0);
+  queue(s);
+  s.qb.y = s.los + 0.15;
+  freeMove(s, { x: 0, y: 1, manual: true }, DT);
+  assert.ok(s.qb.y + s.qb.vy * DT <= s.los + 0.2 + 1e-6);
+  s.qb.vy = 7;
+  freeBrake(s, DT);
+  assert.ok(s.qb.y + s.qb.vy * DT <= s.los + 0.2 + 1e-6);
+});
+
+test("steering held through an RPO's mesh pulls the ball", () => {
+  for (const key of ["rpo", "shovel"]) {
+    const call = CALLS.get(key);
+    const mesh = DROPS[key].mesh;
+    let s = snap(call, { pull: false });
+    wait(s, 0.2);
+    assert.ok(!freePulls(s));
+    // Let go before the window: handed off.
+    go(s, 1, 0, 0.03);
+    stop(s, 1);
+    assert.equal(s.result.kind, "run");
+    assert.equal(s.steered, undefined);
+
+    s = snap(call, { pull: false });
+    wait(s, 0.3);
+    assert.ok(freePulls(s) && !freeReady(s));
+    go(s, 1, 0, 0.1);
+    assert.ok(s.pullRequested && !s.free);
+    stop(s, mesh);
+    assert.ok(s.qbPulled && s.phase === "live" && !freePulls(s));
+    assert.equal(s.free, undefined);
+
+    // Held on, he goes once the mesh is over.
+    s = snap(call, { pull: false });
+    wait(s, 0.3);
+    go(s, 1, 0, mesh + 0.3);
+    assert.ok(s.qbPulled && s.free && s.qb.vx > 5);
+
+    s = snap({ ...call, freeScramble: false }, { pull: false });
+    wait(s, 0.3);
+    assert.ok(!freePulls(s));
+    go(s, 1, 0, 1);
+    assert.equal(s.result.kind, "run");
+  }
+  const s = snap(CALLS.get("handoff"));
+  wait(s, 0.3);
+  assert.ok(!freePulls(s));
 });
 
 test("every drop is covered and control opens on time", () => {
@@ -233,6 +375,28 @@ test("a tap in any drop shifts it and lets it finish", () => {
     assert.ok(u.qbDrift < 0.05, key);
     assert.equal(u.free.runAt, null, key);
   }
+});
+
+test("only a committed run ends the drop", () => {
+  const dropping = () => wait(snap({ formation: "ucDoubles" }), 3, freeReady);
+  // A key ends it once its effort reaches a half.
+  let s = go(dropping(), 1, 0, 0.22);
+  assert.ok(s.free.ride && !s.qbSet);
+  assert.equal(s.free.gait, "step");
+  assert.ok(s.free.go && s.free.carry.vx > 3 && Math.abs(s.free.carry.vy) < 1e-9);
+  const t0 = s.free.since;
+  go(s, 1, 0, 1, undefined, (q) => q.qbSet);
+  within(s.t - t0, 0.24, 0.32, "a held key breaks out");
+  go(s, 1, 0, 2, undefined, (q) => !!q.scramble);
+  within(s.decidedAt - t0, -0.05, 0.1, "committed when the key went down");
+  // A firm stick at once.
+  s = go(dropping(), 1, 0, DT, 1);
+  assert.ok(s.qbSet && !s.free.ride);
+  // A light one after a yard and a half.
+  s = go(dropping(), 1, 0, 0.3, 0);
+  assert.ok(s.free.ride);
+  go(s, 1, 0, 1, 0, (q) => q.qbSet);
+  within(s.qb.x - s.ballX, 1.5, 1.8, "stepped out of the drop");
 });
 
 test("breaking out of any drop early leaves sound state", () => {
@@ -439,6 +603,22 @@ test("a boot steered along its path stays on schedule", () => {
     go(s, side, 0, 2, undefined, out);
     assert.equal(s.scramble.dir, side);
   }
+  // A light step with the roll, or forward, keeps it; one against it ends it.
+  const rolling = () => {
+    const q = snap(call);
+    return wait(q, 4, (w) => w.t > w.drop.setTime + 0.2);
+  };
+  const plain = wait(rolling(), 1.12);
+  for (const [dx, dy] of [[1, 0], [0, 1]]) {
+    const q = rolling();
+    stop(go(q, dx * q.bootSide, dy, 0.12));
+    assert.ok(q.free.ride && !q.bootPlanted);
+    assert.equal(q.platform, "moving");
+    within((q.qb.x - plain.qb.x) * q.bootSide * dx + (q.qb.y - plain.qb.y) * dy, 0.55, 0.8, "over the roll");
+    assert.equal(q.free.gait, "set");
+  }
+  const back = stop(go(rolling(), 0, -1, 0.12));
+  assert.ok(back.bootPlanted && speed(back) === 0);
   // Against the boot, the pocket ends where it always does.
   const s = snap(call);
   wait(s, 3, freeReady);

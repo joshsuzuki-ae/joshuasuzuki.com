@@ -4370,7 +4370,7 @@ function updateFreeQb(state, dt) {
         freePlant(state);
         f.body.coast = true;
       }
-    } else if (!state.qbSet || f.ride) {
+    } else if (!state.qbSet || f.ride || (manual && freeRiding(state))) {
       const wasSet = state.qbSet;
       const riding = freeRiding(state);
       if (riding && freeRide(state, manual, dt)) {
