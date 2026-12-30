@@ -113,7 +113,12 @@ export function createReader(ctx) {
       o.huts = huts;
       o.count = s.snapCount || 1;
       o.armed = pre && huts > 0 && huts >= o.count;
-      o.reading = pre && !sit && !(app.scenario && app.scenario.analysis) && !app.keying;
+      // The play is still being worked out: the snap's first key, or the one
+      // made again after a call at the line. The dock waits on the same.
+      o.rereading = pre && !!app.keying;
+      o.reading = pre && ((!sit && !(app.scenario && app.scenario.analysis)) || o.rereading);
+      // A snap pressed during that wait is kept and fired after it.
+      o.queued = o.rereading && o.armed;
 
       o.t = s.t || 0;
       o.holding = !!(s.ball && s.ball.state === "held");
@@ -137,6 +142,8 @@ export function createReader(ctx) {
       }
       o.grade = grade;
       o.labels = labels;
+      // Whether the result bar is on screen; null where nothing says.
+      o.barUp = labels && typeof labels.bar === "boolean" ? labels.bar : null;
       o.reads = s.reads ? s.reads.length : 0;
       return o;
     },

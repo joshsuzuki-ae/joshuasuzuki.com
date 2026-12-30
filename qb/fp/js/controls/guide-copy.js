@@ -2,12 +2,14 @@
 // few words at a time. An input is { keys } (keycaps; "left" and "right" are
 // drawn arrows), { gesture, label } or { button } (a button on screen).
 
+import { gradeHeadline, gradeName, gradeShown, gradeLesson, GRADE_SCALE } from "./guide-grade.js";
+
 const keys = (...k) => ({ keys: k });
 const gesture = (g, label) => ({ gesture: g, label });
 const button = (b) => ({ button: b });
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
 
-const LABEL = { call: "The call", look: "Looking", snap: "The snap", throw: "Throwing", grade: "Your grade", lob: "Two throws", move: "Moving" };
+const LABEL = { call: "The call", look: "Looking", snap: "The snap", throw: "Throwing", grade: "Decision grade", lob: "Two throws", move: "Moving" };
 
 function how(o) {
   const touch = o.device === "touch";
@@ -37,8 +39,11 @@ function go(o, c, fallback, text, point = "primary", more = "") {
 function snapAct(o, c, pre) {
   if (pre === "walk") return { input: null, text: "Heading to the line…" };
   if (pre === "huddle") return go(o, c, "To the line", "Go to the line");
-  if (o.reading) return { input: null, text: "Getting the play ready…" };
-  if (o.armed) return { input: null, text: "Snapping once everyone is set" };
+  // The button's name can trail the game by a moment.
+  const waits = !!(o.labels && o.labels.wait);
+  if (o.queued) return { input: null, text: "Snapping once the play is ready" };
+  if (o.reading || (waits && !o.armed && /read/i.test(o.labels.primary || ""))) return { input: null, text: "Getting the play ready…" };
+  if (o.armed || waits) return { input: null, text: "Snapping once everyone is set" };
   if (o.huts > 0) return go(o, c, "Snap", "Once more to snap", "primary", "once more");
   if (o.count === 2) return go(o, c, "Hut", "Twice to snap the ball", "primary", "twice");
   return go(o, c, "Snap", o.first || o.clock < 8 ? "Snap the ball" : "Snap when ready", "primary", o.first ? "" : "when ready");
@@ -134,10 +139,22 @@ function cardCopy(v, o, c) {
     }
     case "grade": {
       const g = v.grade;
+      const l = o.labels || {};
+      const bar = l.grade || null;
+      // Every name here is the one on the result bar.
       let act;
-      if (o.sitHold || o.sitNext) act = c.touch ? { lead: "Tap", input: button("Breakdown"), text: "", point: "breakdown" } : { input: keys("B"), text: "See the details", point: "breakdown" };
-      else act = go(o, c, o.over ? "See your day" : "Next Snap", o.over ? "See your results" : "Next play", "next");
-      return { icon: "grade", title: g.headline, text: g.line, aside: g.basis, grade: g, act };
+      if (o.sitHold || o.sitNext || (l.bar && !l.primary)) {
+        const more = l.breakdown || "Breakdown";
+        act = c.touch ? { lead: "Tap", input: button(more), text: "", point: "breakdown" } : { input: keys("B"), text: more, point: "breakdown" };
+      } else {
+        const next = l.primary || (o.over ? (o.situation ? "Final whistle" : "See your day") : "Next Snap");
+        act = go(o, c, next, next, "next");
+      }
+      const name = (bar && bar.word) || g.name || gradeName(g.value);
+      const grade = { ...g, name, shown: (bar && bar.text) || g.shown || gradeShown(g.value), scale: GRADE_SCALE.map((t) => ({ ...t, name: t.tone === g.tone ? name : t.name, on: t.tone === g.tone })) };
+      // The bar gives this play's reason; the card says how the scale works.
+      const text = bar && bar.why ? gradeLesson(g, bar.why) : g.line;
+      return { icon: "grade", eyebrow: (bar && bar.name) || LABEL.grade, title: gradeHeadline(g.value, name), text, grade, act };
     }
     default:
       return null;
@@ -168,5 +185,5 @@ export function copyKey(v, o) {
   if (!v) return "";
   const l = o.labels || {};
   const play = o.play || {};
-  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.clock < 8, o.over, o.sitHold, o.sitNext, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card].join("|");
+  return [v.id, v.mode, v.pre, v.cue, v.what, v.special, v.retry, v.first, v.grade && v.grade.id + v.grade.value, o.device, o.source === "keys", o.cam, o.stickMode, o.upright, o.huts, o.count, o.armed, o.reading, o.queued, o.clock < 8, o.over, o.sitHold, o.sitNext, o.canClimb, o.reads, play.kind, play.setTime < 0.8, l.primary, l.card, l.wait, l.bar, l.breakdown, o.situation, l.grade && `${l.grade.name}/${l.grade.text}/${l.grade.word}/${l.grade.why}`].join("|");
 }
