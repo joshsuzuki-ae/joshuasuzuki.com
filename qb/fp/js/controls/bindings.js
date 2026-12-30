@@ -56,7 +56,7 @@ function desktop(v) {
       id: "replay",
       title: "After the play",
       rows: [
-        row("breakdown", "Breakdown", ["B"], "", "↑ ↓ or Page Up and Page Down scroll it"),
+        row("breakdown", "Breakdown", ["B"], "", "↑ ↓ or Page Up and Page Down scroll it, Esc closes it"),
         row("pause", "Pause or play the replay", ["P"]),
         row("scrub", "Scrub the replay", ["←", "→"]),
         row("restart", "Replay from the start", ["Home"]),
