@@ -15,7 +15,7 @@ import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, 
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
-import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
+import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeDrillPredict, freeEscaped, freeRunTackle } from "./free-scramble-defense.js";
 import { freeThrow } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -3830,6 +3830,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   // Scramble drill: he has left his route and is working to a spot in the
   // QB's vision (see receiverStep), so that's where the ball has to go.
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
+    const drilled = state.free ? freeDrillPredict(state, r, T) : null;
+    if (drilled) return drilled;
     const tgt = (state.free && freeDrillTarget(state, r)) || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
     const vmax = r.attrs.speed * 0.9;
     let x = r.x;
@@ -4689,11 +4691,11 @@ function receiverStep(state, r, dt) {
     }
   }
   if (r.status === "blocking") return;
+  if (state.free && state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && freeReceiver(state, r, dt)) return;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.route.sideline) r.route.sideline = null;
   if (keepInside(state, r, dt)) return;
   const route = r.route;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
-    if (state.free && freeReceiver(state, r, dt)) return;
     const tgt = (state.free && freeDrillTarget(state, r)) || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
     r.faceTarget = null;
     steer(r, tgt.x, tgt.y, dt, { arrive: true, speedFrac: 0.9 });
@@ -5184,7 +5186,7 @@ function defenderStep(state, d, dt) {
   if (state.los >= 80 && d.vy > 0) d.vy = Math.min(d.vy, Math.sqrt(2 * d.attrs.decel * Math.max(0, END_LINE_OPP - 0.6 - d.y)));
 }
 
-const FREE_KIT = { pursue, tackleAttempt, log };
+const FREE_KIT = { pursue, tackleAttempt, log, coverageStep };
 
 // Take a pursuit angle: run to where the carrier will be, not where he is.
 function pursue(state, d, carrier, dt) {
@@ -5231,6 +5233,12 @@ function checkSack(state) {
   if (state.ball.state !== "held") return;
   const qb = state.qb;
   if (state.qbRunner) {
+    const hit = state.free ? freeRunTackle(state, FREE_KIT) : undefined;
+    if (hit !== undefined) {
+      if (hit && hit.oob) endPlay(state, { kind: "scramble", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true, by: hit.by.id });
+      else if (hit) tackleRunner(state, qb, hit.by, true);
+      return;
+    }
     for (const d of state.defense) {
       if (d.down > 0 || hypot(d.x - qb.x, d.y - qb.y) > 0.9) continue;
       if (tackleAttempt(state, qb, d)) return tackleRunner(state, qb, d, true);
@@ -5251,6 +5259,7 @@ function checkSack(state) {
     if (!r.missed && qsp > 3 && state.rng.chance(state.free ? freeMiss(state, r) : 0.28)) {
       r.missed = true;
       r.down = 0.5;
+      if (state.free) freeEscaped(state);
       log(state, "escape", "Made him miss!");
       continue;
     }

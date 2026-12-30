@@ -1,6 +1,7 @@
 import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
+import { freePressure } from "./free-scramble-defense.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -438,6 +439,8 @@ export function blockStep(state, b, dt) {
 // gets home, and from which side.
 export function pressureRead(state) {
   const qb = state.qb;
+  const chased = state.free ? freePressure(state, null) : null;
+  if (chased) return chased;
   let best = Infinity;
   let from = null;
   for (const r of state.rushers) {
