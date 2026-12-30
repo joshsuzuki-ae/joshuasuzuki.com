@@ -760,6 +760,10 @@ export function renderPlayCard(diagram, { onExpand, onHear, expanded = false, w,
   return el;
 }
 
+// Each string's advance per em, read off the page once.
+const EMS = new Map();
+export const forgetCardWidths = () => EMS.clear();
+
 // Widths read off a card on the page, in its own pixels whatever the zoom
 // or the scale of an animation. Null while the card has no layout.
 function readHead(c) {
@@ -769,11 +773,13 @@ function readHead(c) {
   const k = outer / head.offsetWidth;
   const wide = (n) => n.getBoundingClientRect().width / k;
   const room = wide(title);
-  const gap = spec.long ? 5 : 7;
-  for (const n of c.kids) n.style.flex = "none";
-  const used = c.kids.reduce((sum, n) => sum + wide(n), 0) + gap * (c.kids.length - 1);
-  for (const n of c.kids) n.removeAttribute("style");
-  if (used <= room) return { fits: true };
+  // The name gives way first, so a whole name means the line fits.
+  const last = c.kids[c.kids.length - 1].getBoundingClientRect();
+  const name = c.kids[0];
+  const text = document.createRange();
+  text.selectNodeContents(name);
+  const over = (text.getBoundingClientRect().width - name.getBoundingClientRect().width) / k;
+  if (over <= 0.01 && (last.right - title.getBoundingClientRect().right) / k <= 0.01) return { fits: true };
   let bare = room;
   if (c.label.length) {
     const was = wide(hear);
@@ -781,21 +787,23 @@ function readHead(c) {
     bare = room + was - wide(hear);
     hear.append(...c.label);
   }
-  // Each string's advance per em, read once at a large size.
-  const ems = new Map();
-  const probe = h("b", { style: { position: "absolute", visibility: "hidden", fontSize: "100px", letterSpacing: "0px" } });
-  title.append(probe);
-  const measure = (text, px, track = 0, weight = 800) => {
-    const key = `${weight}|${text}`;
-    if (!ems.has(key)) {
-      probe.textContent = text;
-      probe.style.fontWeight = String(weight);
-      const got = wide(probe) / 100;
-      ems.set(key, got || textWidth(text, 1, 0, weight));
-    }
-    return (ems.get(key) + String(text).length * track) * px;
+  const want = [[spec.title, 800], ...spec.tags.flatMap((t) => [[tagWord(t, true), 700], [tagWord(t, false), 700]])];
+  const probes = new Map();
+  for (const [str, weight] of want) {
+    const key = `${weight}|${str}`;
+    if (EMS.has(key) || probes.has(key)) continue;
+    probes.set(key, h("b", { text: str, style: { position: "absolute", visibility: "hidden", fontSize: "100px", fontWeight: String(weight), letterSpacing: "0px" } }));
+  }
+  if (probes.size) {
+    title.append(...probes.values());
+    for (const [key, probe] of probes) EMS.set(key, wide(probe) / 100);
+    for (const probe of probes.values()) probe.remove();
+  }
+  const measure = (str, px, track = 0, weight = 800) => {
+    const em = EMS.get(`${weight}|${str}`);
+    return em ? (em + String(str).length * track) * px : textWidth(str, px, track, weight);
   };
-  return { fits: false, room, bare, width: head.offsetWidth, measure, done: () => probe.remove() };
+  return { fits: false, room, bare, width: head.offsetWidth, measure };
 }
 
 // Gives the name and every tag of a card on the page room to be read. A
@@ -815,7 +823,6 @@ export function fitPlayCard(el, { touch = false } = {}) {
   }
   const seen = readHead(c);
   const plan = planHead(spec, { touch, seen: seen || {} });
-  if (seen && seen.done) seen.done();
   c.plan = plan;
   if (plan.plain) return plan;
 
