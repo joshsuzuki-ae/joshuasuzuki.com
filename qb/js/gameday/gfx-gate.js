@@ -238,6 +238,15 @@ export function createGate({ flag = null, byDefault = GFX_DEFAULT, load = loadWo
       }
       return mod;
     },
+    // Starts fetching the entry module before any game is chosen, if
+    // this device and these settings would get the new renderer. For a
+    // host that will ask for a world shortly whatever the game.
+    early({ quality = "auto" } = {}) {
+      if (!asked || gate.choose(ANY_THEME, { quality }).renderer !== "new") return false;
+      // (A failure here reaches whoever asks for the module next.)
+      gate.load().catch(() => {});
+      return true;
+    },
     // Waits for a world being built.
     wait(promise) {
       if (!patient || gate.forced) return withTimeout(promise, timeoutMs);
@@ -289,6 +298,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
   let quit = null, size = null, rung = 0, newLevel = 0, lost = null, gone = false, turn = 0, building = null, cut = false;
   const game = { theme: null, snap: null, seen: null };
   let owed = false; // "enhanced" was chosen while the quality was low
+  let since = 0, shown = 0, pending = false; // for `progress`
   const rechoose = () => {
     owed = false;
     if (quit) quit();
@@ -356,6 +366,7 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       () => { if (mine === turn && building === p) building = null; return choice; },
       (e) => { if (mine === turn) fall("load-failed", e); return choice; },
     );
+    if (!building) { since = performance.now(); shown = 0; }
     building = p;
     return p;
   }
@@ -385,6 +396,22 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
     get renderer() { return kind; },
     get choice() { return choice; },
     get building() { return !!building; },
+    // How far the new renderer's load has come: { stage, share } with
+    // share from 0 to 1, never going back, or null when nothing loads.
+    get progress() {
+      if (gone || kind !== "new") return null;
+      const w = cur && cur.world, own = (w && w.progress) || null;
+      if (!building && !own) { shown = 0; return null; }
+      let p = own;
+      if (!w) p = { stage: "code", share: 0.09 * (1 - Math.exp((since - performance.now()) / 1500)) };
+      else if (!p) {
+        // Asked again for the world in hand, or a world that tells nothing.
+        if (!shown) return null;
+        p = pending ? { stage: "assets", share: shown } : { stage: "ready", share: 1 };
+      }
+      shown = Math.max(shown, 0.001, Math.min(1, p.share || 0));
+      return { stage: p.stage, share: shown };
+    },
     get world() { return cur ? cur.world : null; },
     // Decides for a new game and gets that renderer ready for it. `snap`
     // is the state of a snap in it, when known.
@@ -401,7 +428,8 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       game.theme = t;
       game.snap = snap;
       if (!cur) return building;
-      return wait(Promise.resolve().then(() => cur.world.prepare(t, snap)), turn);
+      pending = true;
+      return wait(Promise.resolve().then(() => { pending = false; return cur.world.prepare(t, snap); }), turn);
     },
     // Settles when what change() started is over.
     settled: () => building || Promise.resolve(choice),
@@ -421,7 +449,12 @@ export function createSwitchingWorld(canvas, { gate, mount, options = () => ({})
       if (frame.state) game.seen = frame.state;
       const w = cur.world;
       if (cut) {
-        if (cur.which === "new" && !w.isReady) return w.error ? (fall("draw-failed", w.error), empty()) : empty();
+        if (cur.which === "new" && !w.isReady) {
+          if (w.error) fall("draw-failed", w.error);
+          // The build dresses its players ahead of time from this snap.
+          else if (w.seat && frame.state) w.seat(frame.state);
+          return empty();
+        }
         cut = false;
         frame = { ...frame, cut: true };
       }

@@ -3,15 +3,13 @@
 // assets; prepare(theme, snap), or the first draw(), builds the world for
 // that theme. draw() returns nothing until the build is done.
 import { THREE, CENTER_X } from "./shared.js";
-import { loadAssets, loadSky } from "./assets.js";
+import { loadAssets, withoutSky } from "./assets.js";
 import { createLighting } from "./lighting.js";
 import { createPipeline } from "./pipeline.js";
 import { resolveLook, lookName } from "./looks/index.js";
 import { buildKey, spotOf, createFollower, boardFrame, crowdCheer, createStore, createHolder, disposeTree, texturesIn, watchShaders } from "./follow.js";
 import { recordedFall } from "./fall.js";
 import { readBody, progressed, loadProgress } from "./progress.js";
-import { loadModels } from "../anim/body.js";
-import { parseGlb } from "../anim/gltf.js";
 import { createTurf, sharedTurfMaps, WEAR } from "../turf/turf.js";
 import { createStadium, BOWL } from "./stadium.js";
 import { createCrowd, loadCrowdAssets } from "./crowd.js";
@@ -20,43 +18,29 @@ import { crewSpots, crewDown } from "../sideline/layout.js";
 import { createClearance } from "../camera/clearance.js";
 import { createOverlay } from "../overlay/index.js";
 import { createPlayers, loadPlayers } from "../anim/players.js";
-import { BUILDS } from "../anim/core.js";
 import { carried } from "../../js/gameday/world.js";
 import { createSteadyEye } from "../../js/gameday/interpolate.js";
 import { wonBy } from "../../js/gameday/motion.js";
 import { isSoftwareRenderer } from "../../js/gameday/policy.js";
+import { createStages } from "./progress.js";
+import { createSlicer, settleShaders, STOPPED } from "../perf/pace.js";
+import { playerModels, createSkies, fetchLook } from "../perf/load.js";
+import { enterWorld, createProgramKeeper, materialsIn, freeMarkedGeometry, texturesFor, uploadAll, freeLate, sharedIn, modelsOf } from "../perf/memory.js";
 
 export { THREE, WEAR };
 
-// No change between these recompiles a shader.
+// No change between these recompiles a shader. `samples` stays the same
+// throughout: a new count makes some GPUs rebuild every pipeline, which
+// held the picture for a third of a second.
 export const LEVELS = [
-  { scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10, turf: "high" },
-  { scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6, turf: "medium" },
-  { scale: 0.7, samples: 2, ao: false, bloom: true, shadow: 1024, near: 3, turf: "low" },
+  { level: 0, scale: 1, samples: 4, ao: true, bloom: true, shadow: 2048, near: 10, turf: "high" },
+  { level: 1, scale: 0.85, samples: 4, ao: true, bloom: true, shadow: 2048, near: 6, turf: "medium" },
+  { level: 2, scale: 0.7, samples: 4, ao: false, bloom: true, shadow: 1024, near: 3, turf: "low" },
 ];
 
-// Named here so the bundler can place them.
-const models = () => Object.fromEntries(Object.keys(BUILDS).map((n) => [n, {
-  url: new URL(`./assets/characters/${n}.glb`, import.meta.url).href,
-  low: new URL(`../anim/assets/${n}_lod1.glb`, import.meta.url).href,
-  skinSet: "characters",
-}]));
-
-// Fetched here so that each piece arriving counts as progress. As
-// loadModels() does, a build may go without its lighter model.
-function fetchModels() {
-  const read = async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: ${res.status}`);
-    return parseGlb(await readBody(res));
-  };
-  return Object.fromEntries(Object.entries(models()).map(([n, m]) => {
-    const low = read(m.low).catch(() => null);
-    return [n, { ...m, url: read(m.url), low }];
-  }));
-}
-
 export { loadProgress };
+
+const hasPlayers = (s) => !!(s && s.offense && s.qb);
 
 const crewOf = (s) => `${crewDown(s)}:${crewSpots(s).map((p) => p[1]).join(",")}`;
 const gpuOf = (gl) => { const e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ""; };
@@ -85,19 +69,22 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   const options = { cheerCrowd, precipitation };
   let W = 1, H = 1, ratio = 1, level = 0, last = {}, lost = null, gone = false, wearing = wear, ready = null, seated = null;
 
-  const counted = (load) => async () => { const got = await load(); progressed(); return got; };
+  const life = enterWorld(), stages = createStages(), shared = new Map();
+  let arrived = 0;
+  const note = (data, inside = data) => {
+    const found = life.note(data, inside);
+    if (!gone) shared.set(data, found);
+    return data;
+  };
+  const counted = (load, inside) => async () => { const got = await withoutSky(load); progressed(); arrived++; return note(got, inside ? inside(got) : got); };
   const store = createStore({
     assets: counted(() => loadAssets(aniso)),
-    players: counted(() => loadPlayers(false, anim.models || anim.data ? anim : { ...anim, data: loadModels(fetchModels()) })),
+    players: counted(() => loadPlayers(false, anim.models || anim.data ? anim : { ...anim, data: playerModels({ readBody, progressed }) }), modelsOf),
     crowd: counted(() => loadCrowdAssets()),
     sideline: counted(() => loadSideline()),
   });
   store.all().catch(() => {});
-  const skies = new Map();
-  const skyFor = (href) => {
-    if (!skies.has(href)) skies.set(href, loadSky(href).catch((e) => { skies.delete(href); throw e; }));
-    return skies.get(href);
-  };
+  const skies = createSkies();
 
   const onContextLost = (e) => { e.preventDefault(); if (!gone && lost) lost(); };
   canvas.addEventListener("webglcontextlost", onContextLost);
@@ -119,7 +106,10 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
 
   const lens = new THREE.PerspectiveCamera(60, 1.6, 0.1, 1200);
   lens.up.set(0, 0, 1);
-  function compile(meshes) {
+  // What the build under way does when capture() asks it to compile.
+  let warming = null;
+  const compile = (meshes) => (warming ? warming(meshes) : compileNow(meshes));
+  function compileNow(meshes) {
     if (!meshes.length) return null;
     if (renderer.extensions.has("KHR_parallel_shader_compile")) return pipe.compile(meshes, lens, scene);
     const some = new THREE.Object3D();
@@ -136,64 +126,105 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
     return out;
   };
 
-  // Keeps one old material per program alive across a rebuild, so its
-  // compiled program is still there for the new one.
-  let held = [];
-  function holdPrograms() {
-    const before = held, keys = new Set();
-    held = [];
-    scene.traverse((o) => {
-      for (const m of [].concat(o.material || [])) {
-        const k = `${m.type}:${m.customProgramCacheKey()}:${!!o.isSkinnedMesh}:${!!o.isInstancedMesh}`;
-        if (keys.has(k) || !renderer.properties.get(m).currentProgram) continue;
-        keys.add(k);
-        held.push(m);
-        const free = m.dispose.bind(m);
-        m.dispose = () => { m.dispose = free; };
+  // Starts on the programs a few materials at a time, so the page can
+  // answer in between. `begun()` hears once all have started.
+  async function compileAll(meshes, rest, alive, begun) {
+    const jobs = [], seen = new Set();
+    let batch = [], first = true;
+    const flush = async () => {
+      if (!batch.length || !alive()) return;
+      let job;
+      if (first || !renderer.extensions.has("KHR_parallel_shader_compile")) job = compileNow(batch);
+      else {
+        // (The pipeline's own passes started with the first.)
+        const these = batch, some = new THREE.Object3D(), was = renderer.getRenderTarget();
+        some.traverse = (fn) => these.forEach(fn);
+        renderer.setRenderTarget(pipe.target);
+        try { job = renderer.compileAsync(some, lens, scene); } finally { renderer.setRenderTarget(was); }
       }
-    });
-    return () => before.forEach((m) => m.dispose());
+      first = false;
+      if (job) { job.catch?.(() => {}); jobs.push(job); }
+      batch = [];
+      seen.clear();
+      progressed();
+      await rest();
+    };
+    try {
+      for (const o of meshes) {
+        batch.push(o);
+        for (const m of [].concat(o.material || [])) seen.add(m);
+        if (seen.size >= 6) await flush();
+      }
+      await flush();
+    } finally { begun(); }
+    return Promise.all(jobs);
   }
 
+  // Keeps compiled programs alive across a rebuild, so they are still
+  // there for the new one.
+  const programs = createProgramKeeper(renderer), ownedBy = new WeakMap();
+
   async function build(key, { theme: t, snap: s }, alive) {
-    const maps = sharedTurfMaps(8).ready;
+    stages.begin("assets");
+    stages.creep("assets", 2500);
+    const turfShared = sharedTurfMaps(8);
+    life.note(turfShared, null);
+    const maps = Promise.resolve(turfShared.ready).then((m) => { arrived++; return note(m); });
     maps.catch(() => {});
-    const [[assets, loaded, crowdData, sidelineData, turfMaps], found] = await Promise.all([store.all().then(async (a) => [...a, await maps]), resolveLook(pinned, t)]);
-    let look = found;
-    progressed();
-    const own = look.load ? await look.load({ aniso, theme: t }) : null;
+    const looking = fetchLook(resolveLook(pinned, t), { aniso, theme: t, skies }).then((f) => { arrived++; if (f.own) life.note(f.own, f.own, true); return f; });
+    const [[assets, loaded, crowdData, sidelineData, turfMaps], found] = await Promise.all([store.all().then(async (a) => [...a, await maps]), looking]);
+    let look = found.look;
+    const own = found.own;
     progressed();
     if (!alive()) return null;
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     if (look.setup) look = { ...look, ...(await look.setup({ renderer, scene, settings: pipe.settings, theme: t, loaded: own, aniso, options })) };
-    const sky = look.skyMap && look.skyMap.url ? await skyFor(String(look.skyMap.url)) : assets.sky;
+    const sky = await (look === found.look ? found.sky : skies.get(look));
     progressed();
     if (!alive()) return null;
     const lit = { ...assets, sky };
     pipe.restyle({ ...look.pipe, exposure: look.exposure }, look.grade);
     size();
+    stages.at("build");
+    const rest = createSlicer(20, alive);
 
     const spot = spotOf(s);
     const b = { theme: t, look, spot, assets: lit, frame: { seat: null, steady: createSteadyEye(), steadyAt: 0, cone: null, coneAt: 0, cheer: 0, cheerAt: null, ms: 0, fresh: true } };
     const undo = [];
     b.free = () => { for (const fn of undo.reverse()) fn(); undo.length = 0; };
+    let warmed = null;
     try {
       b.light = createLighting(renderer, scene, lit, look);
       undo.push(() => b.light.dispose());
       const light = b.light;
       b.turf = createTurf({ light, assets: lit, theme: t, aniso, maps: turfMaps, bounds: { w: BOWL.hw * 2 + 4, h: BOWL.hl * 2 + 4 }, wear: wearing ?? look.wear ?? "light" });
       undo.push(() => b.turf.dispose());
+      stages.at("build", 0.3);
+      await rest();
       b.stadium = createStadium({ light, assets: lit, theme: t, snap: spot });
       undo.push(() => b.stadium.dispose());
+      stages.at("build", 0.55);
+      await rest();
       b.crowd = createCrowd({ light, assets: lit, seats: b.stadium.seats, theme: t, density: dense, data: crowdData });
       undo.push(() => b.crowd.dispose());
+      stages.at("build", 0.65);
+      await rest();
       b.sideline = createSideline({ light, theme: t, snap: spot, loaded: sidelineData });
       undo.push(() => b.sideline.dispose());
+      stages.at("build", 0.8);
+      await rest();
       const owned = new Set();
       const std = (p, o) => { const m = light.std(p, o); owned.add(m); return m; };
       b.players = createPlayers({ light: { ...light, std, shade: (m, o) => (owned.add(m), light.shade(m, o)) }, theme: t, loaded, aniso });
+      const kept = new Set(), keptGeometry = [];
+      const ownFound = own ? sharedIn(own) : null;
+      for (const d of [assets, loaded, crowdData, sidelineData, turfMaps, own]) {
+        const f = d && (d === own ? ownFound : shared.get(d));
+        if (f) { for (const x of f.textures) kept.add(x); keptGeometry.push(...f.geometry); }
+      }
       undo.push(() => {
-        const keep = texturesIn(loaded.anim.data);
+        // (Read again: a squad may add shared textures to its data.)
+        const keep = texturesIn(modelsOf(loaded), new Set([...kept, ...keptGeometry]));
         disposeTree(b.players.group, keep);
         for (const m of owned) { if (m.map && !keep.has(m.map)) m.map.dispose(); m.dispose(); }
       });
@@ -206,8 +237,9 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
           undo.push(() => { b.extra.group?.removeFromParent(); b.extra.dispose?.(); });
         }
       }
-      if (!alive()) throw new Error("cancelled");
+      await rest();
       light.finish(scene);
+      freeMarkedGeometry(scene, keptGeometry);
       const hidden = (b.extra && b.extra.hide) || [];
       b.bake = () => {
         const was = hidden.map((h) => h.visible);
@@ -216,32 +248,68 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
         hidden.forEach((h, i) => (h.visible = was[i]));
       };
       b.bake();
+      progressed();
+      await rest();
       light.follow(CENTER_X, spot.los);
       lens.position.set(CENTER_X, spot.los - 12, 6);
       lens.lookAt(CENTER_X, spot.los + 10, 0);
       lens.updateMatrixWorld(true);
       // Dress the players now, so their programs compile with the rest.
-      if (s && s.offense && s.qb) b.players.update({ state: s, theme: t, now: 0, cut: true, scale: 1 }, lens, pipe.target.height);
+      const dress = hasPlayers(s) ? s : hasPlayers(seated) ? seated : null;
+      if (dress) b.players.update({ state: dress, theme: t, now: 0, cut: true, scale: 1 }, lens, pipe.target.height);
+      freeMarkedGeometry(b.players.group);
+      stages.at("shaders");
+      stages.creep("shaders", 1500);
+      await rest();
+      const materials = () => materialsIn(scene, new Set(owned));
+      ownedBy.set(b, materials);
+      // Programs compile and textures go up side by side, in slices.
+      // Inside capture() nothing may throw, or its first probe stays behind.
+      const warm = (meshes = meshesIn(scene)) => (warmed ||= (async () => {
+        const calm = createSlicer(20);
+        let begun;
+        const started = new Promise((r) => (begun = r));
+        const compiled = compileAll(meshes, calm, alive, begun);
+        compiled.catch(() => {});
+        await started;
+        if (alive()) {
+          const sets = [light.U, light.more, look.hook && look.hook.uniforms, ...[b.turf, b.stadium, b.crowd, b.sideline, b.players, b.extra].map((p) => p && p.uniforms)];
+          // Without a snap to dress, the players' maps go up all the same.
+          const ahead = dress ? [] : (shared.get(loaded) || { textures: [] }).textures;
+          const list = texturesFor(renderer, materials(), sets, [sky, ...kept], ahead);
+          await uploadAll(renderer, list, () => (alive() ? calm() : Promise.reject(STOPPED)), (k) => stages.at("shaders", 0.1 + 0.5 * k), kept).catch((e) => { if (e !== STOPPED) throw e; });
+        }
+        await compiled;
+        await calm();
+      })());
+      warming = warm;
       b.turf.quality(0);
       const hide = [b.players.group, ...hidden];
       progressed();
       await light.capture(hide, [CENTER_X, spot.los], () => compile(meshesIn(scene)));
       progressed();
+      warming = null;
+      if (alive() || warmed) await warm();
+      await settleShaders(renderer, rest, stages);
       if (!alive()) throw new Error("cancelled");
       b.clear = createClearance(b.sideline.obstacles());
       b.follow = createFollower(spot, crewOf);
       overlay ||= createOverlay({ renderer });
       built = b;
       grade(b);
-      if (s && s.offense && s.qb) {
-        // One unseen frame uploads textures and makes the shadow programs.
-        b.sideline.update(0, lens);
-        pipe.render(scene, lens, overlay.draw);
-      }
+      // One unseen frame uploads geometry and makes the shadow programs.
+      b.sideline.update(0, lens);
+      pipe.render(scene, lens, overlay.draw);
+      // With no snap yet the next frame may be a while off.
+      if (!dress) { renderer.setRenderTarget(null); renderer.clear(); }
+      freeLate(renderer, materials(), kept);
+      stages.at("ready", 1);
       shaders.settle();
       return b;
     } catch (e) {
       if (built === b) built = null;
+      warming = null;
+      if (warmed) await warmed.catch(() => {});
       b.free();
       scene.clear();
       throw e;
@@ -250,15 +318,25 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   const holder = createHolder({
     build,
     free(b) {
-      const release = gone ? () => {} : holdPrograms();
+      const release = gone ? () => {} : programs.hold(ownedBy.get(b)());
       built = null;
       b.free();
       release();
     },
   });
+  const track = (p) => {
+    if (p && p !== ready && !holder.state.ready) {
+      stages.begin("assets");
+      const over = () => { if (ready === p) stages.end(); };
+      p.then(over, over);
+    }
+    return (ready = p);
+  };
+  const seat = (s) => { if (s && !gone && (hasPlayers(s) || !hasPlayers(seated))) seated = s; };
   const prepare = (t, s = null) => {
-    seated = s || seated;
-    return (ready = holder.need(buildKey(t, lookName(pinned, t)), { theme: t, snap: s || seated }));
+    if (gone) return Promise.resolve(null);
+    seat(s);
+    return track(holder.need(buildKey(t, lookName(pinned, t)), { theme: t, snap: s || seated }));
   };
   const quiet = (p) => { if (p) p.catch(() => {}); return p; };
   if (theme) quiet(prepare(theme, snap));
@@ -276,7 +354,15 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
   return {
     get ready() { return ready; },
     prepare,
+    // A snap about to be drawn, for a build that began without one.
+    seat,
     get isReady() { return !!built; },
+    // { stage, share } while a build is under way, else null.
+    get progress() {
+      const p = stages.now;
+      if (p && p.stage === "assets") { stages.at("assets", Math.min(0.9, arrived / 6)); return stages.now; }
+      return p;
+    },
     get error() { return holder.state.error; },
     levels: LEVELS.length,
     scene, renderer, settings: pipe.settings,
@@ -379,7 +465,7 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       return { x: camera.position.x + (v.x - camera.position.x) * t, y: camera.position.y + (v.y - camera.position.y) * t };
     },
     onLost(fn) { lost = fn; },
-    retryPlayers() { quiet((ready = holder.retry())); },
+    retryPlayers() { quiet(track(holder.retry())); },
     stats() {
       const L = LEVELS[level];
       return {
@@ -395,16 +481,26 @@ export function createWorld(canvas, { theme, snap, look: pinned, strict = false,
       gone = true;
       const end = () => {
         if (overlay) overlay.dispose();
-        held.forEach((m) => m.dispose());
-        held = [];
+        overlay = null;
+        programs.clear();
         pipe.dispose();
         const dead = renderer.getContext().isContextLost();
         renderer.dispose();
         if (!dead) renderer.forceContextLoss();
       };
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       const waiting = holder.close();
       // An unfinished build finds out it is unwanted at its next step.
       end();
+      // Whoever still holds this object holds none of its assets.
+      ready = seated = lost = built = null;
+      stages.end();
+      scene.clear();
+      scene.environment = null;
+      store.drop();
+      skies.clear();
+      shared.clear();
+      life.leave();
       return waiting;
     },
   };
