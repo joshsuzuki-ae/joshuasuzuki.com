@@ -158,7 +158,7 @@ export function eyesLine(w, s, mouse, grade = null) {
       ? "Throw away from him."
       : kept
         ? `Your max protect kept ${kept.label} in to block, so ${kept.route} was not there to hold him with: throw away from him.`
-        : `Put your eyes on ${first ? route(first) : "a dig or a deep cross under him"} ${s.drop.fake ? "through the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.`;
+        : `Put your eyes on ${first ? route(first) : "a dig or a deep cross under him"} ${s.drop.fake ? "right after the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.`;
     const how = stared ? (mouse ? `You stared ${route(to)} down, so the safety never left it` : `Your eyes were on ${route(to)}, so the safety never left it`) : `Your eyes gave the safety nothing to jump, so he never left ${route(to)}`;
     return {
       kind: "over",
