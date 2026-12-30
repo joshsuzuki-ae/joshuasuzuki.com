@@ -88,6 +88,16 @@ export function createTapeView(host) {
     if (ev.pointerType === "mouse") ev.stopPropagation();
   });
 
+  // The strip's height on the stage, for what sits above it (the yardage
+  // readout on short screens). Measured only when the strip changes size.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(([e]) => {
+      const box = e.borderBoxSize && e.borderBoxSize[0];
+      const tall = Math.ceil(box ? box.blockSize : e.contentRect.height);
+      if (tall > 0 && tapeEl.parentElement) tapeEl.parentElement.style.setProperty("--rs-tape-h", `${tall}px`);
+    }).observe(tapeEl, { box: "border-box" });
+  }
+
   function openTape() {
     if (!app.replay) return false;
     const s = app.state;

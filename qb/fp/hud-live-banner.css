@@ -361,7 +361,8 @@ body.fp:not(:has(.tv, .fp-final)) .fp-stage:has(.fp-play.wide:not([hidden])) > .
 
   body.fp .fp-stage:has(.tape-caption:not([hidden])) .fp-yardage.hud-yd {
     top: auto;
-    bottom: calc(var(--fp-bot, 44px) + 20px);
+    /* Just over the strip: its own offset from the bottom plus its height. */
+    bottom: calc(max(min(var(--rs-bottom, 6px), var(--hud-s3)), env(safe-area-inset-bottom)) + var(--rs-tape-h, 104px) + var(--hud-s2));
   }
 
   .hud-yd-track {
