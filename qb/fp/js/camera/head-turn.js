@@ -187,13 +187,14 @@ function cutShort(s, ctx) {
   if (s.phase === "dead") return s.throwInfo ? "throw" : "down";
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held" || s.throwQueue || ctx.holding || ctx.asked === "away") return "throw";
   if (ctx.asked === "choose" || (ctx.pace > 0 && ctx.pace < 0.95)) return "choose";
-  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.climbs || s.bootPlanted || (ctx.asked && ctx.asked !== "steer")) return "move";
+  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.climbs || (ctx.asked && ctx.asked !== "steer")) return "move";
   const mv = s.moveInput, steered = !!mv && !!mv.manual && !!(mv.x || mv.y);
   // Going with a boot's roll is the boot. Movement tied to the view can't
   // be read while the view is turned.
   const along = steered && ctx.asked !== "steer" && !!s.drop.boot && !!s.bootSide && mv.x * s.bootSide > 0 && mv.y >= -0.2;
   if (along) return "";
   const f = s.free;
+  if (s.bootPlanted) return "move";
   if (f && (f.broke != null || Number.isFinite(f.firstBroke))) return "move";
   return steered && !s.blind && s.t >= s.drop.fake ? "move" : "";
 }

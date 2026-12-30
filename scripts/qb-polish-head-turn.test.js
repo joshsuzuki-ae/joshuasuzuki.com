@@ -98,7 +98,7 @@ test("steering waits for the fake, and going with a boot's roll keeps the turn",
   r.go(0.2);
   assert.equal(r.h.why, "move");
   const boot = { drop: { fake: 0.75, setTime: 2, boot: true }, bootSide: 1 };
-  assert.equal(rig(out(), { ...boot, moveInput: { x: 1, y: 0.3, manual: true }, free: { broke: 0.9 } }).go(1).h.why, "");
+  assert.equal(rig(out(), { ...boot, moveInput: { x: 1, y: 0.3, manual: true }, free: { broke: 0.9 }, bootPlanted: true }).go(1).h.why, "");
   assert.equal(rig(out(), { ...boot, moveInput: { x: -1, y: 0, manual: true } }).go(1).h.why, "move");
   assert.equal(rig(out(), { ...boot, moveInput: { x: 1, y: 0, manual: true } }, { turn: "full", asked: "steer" }).go(1).h.why, "move");
 });
@@ -188,6 +188,20 @@ test("an early throw and a scramble in play bring the head home", () => {
     }
     assert.ok(cut === "throw" || cut === "move", cut);
   }
+});
+
+test("running with the boot in play keeps the turn", () => {
+  const s = snap(...BOOT);
+  const h = createTurn(out());
+  const c = camera("helmet", { turn: "full" });
+  for (let i = 0; i < 90; i++) {
+    if (s.t > 0.4) command(s, { type: "move", x: s.bootSide, y: 0, manual: true });
+    step(s);
+    v.updateView(c.view, s, see(c.ctx, s), DT);
+    stepTurn(h, c.view, s, c.ctx, DT, false);
+  }
+  assert.ok(s.free && s.free.broke != null);
+  assert.equal(h.why, "");
 });
 
 test("film cam and plays without a fake are left alone", () => {
