@@ -6,7 +6,8 @@ import { h, svg, icon, key, button, tabs, frame, scroller, scrollKeys, chip } fr
 import { controlsFor } from "./settings.js";
 import { cue } from "./bridge.js";
 import { focusOn } from "./nav.js";
-import { LESSONS, loadProgress, guideGate } from "../controls/guide-steps.js";
+import { dailyState } from "./model.js";
+import { LESSONS, loadProgress, guideGate, playedBefore } from "../controls/guide-steps.js";
 
 // ------------------------------------------------------------ reading the bindings
 
@@ -58,7 +59,7 @@ function cardOf(k, r, device) {
     hint = "";
   }
   if (hint) notes.push(cap(hint));
-  const named = device === "touch" && k.kind === "snap" ? (r.gesture.match(/^(?:tap|press)\s+(?:the\s+)?([A-Za-z]{2,8})(?:\s+button)?$/i) || [])[1] || "" : "";
+  const named = device === "touch" && k.kind === "snap" ? (r.gesture.match(/^(?:tap|press)\s+(?:the\s+)?([A-Za-z]{2,8})(?:\s+or\s+[A-Za-z]{2,8})?(?:\s+button)?$/i) || [])[1] || "" : "";
   return { kind: k.kind, name: k.name, lead, notes, alt, altWords, keys: r.gesture ? [] : r.keys, gesture: r.gesture, glyph: gestureKind(r.gesture, device), named, row: r };
 }
 
@@ -80,52 +81,86 @@ export function essentials(groups, device = "keys") {
   return cards.length >= 2 ? { hero: g.id, cards, rest } : none;
 }
 
+// When a tutorial asked for now begins. `start`: "now" before a snap,
+// "next" during or after one, "daily" or "resume" from outside a game.
+const WHEN = { now: "It starts right away.", next: "It starts on your next snap.", daily: "It opens today's Daily.", resume: "It picks up your saved Daily." };
+const STOCK = /^(how to play|replay tutorial)$/i;
+
 // What the tutorial's card says. `status` is the guide's own, where known.
-export function guideCard({ label = "", status = "", returning = false, learned = null, inGame = false } = {}) {
-  const again = /replay|restart|again/i.test(label);
+// A label of the menus' own choosing is kept as given.
+export function guideCard({ label = "", status = "", returning = false, learned = null, inGame = false, start = "", say = "" } = {}) {
+  const again = /replay|restart|again|over/i.test(label);
+  const carryOn = /resume|continue|carry on|keep going/i.test(label);
   let state = ["new", "active", "done", "skipped"].includes(status) ? status : again ? "again" : "new";
   if (state === "new" && again) state = "again";
   const total = LESSONS.length;
   const count = Array.isArray(learned) ? LESSONS.filter((l) => learned.includes(l)).length : 0;
-  const when = inGame ? "It starts on your next snap." : "You'll play it out on the field.";
-  const card = { state, primary: true, chip: "Tutorial", tone: "", title: "Learn on the field", say: inGame ? `Short lessons you play through. ${when}` : "Short lessons you play through on the field.", done: -1, total };
+  const when = WHEN[start] || (inGame ? "It starts on your next snap." : "You'll play it out on the field.");
+  const card = { state, label, primary: true, chip: "Tutorial", tone: "", title: "Learn on the field", say: `Short lessons you play through. ${when}`, done: -1, total, tell: start === "next" };
   switch (state) {
     case "new":
-      if (!returning) Object.assign(card, { chip: "New here?", tone: "hot", say: `Learn each move by doing it. ${inGame ? when : "Short lessons over a few snaps."}` });
+      if (!returning) Object.assign(card, { chip: "New here?", tone: "hot", say: `Learn each move by doing it. ${when}` });
       break;
-    case "active":
-      Object.assign(card, { chip: "In progress", tone: "hot", title: "Tutorial running", say: count ? `${count} of ${total} lessons learned. Starting over goes back to the first.` : "Starting over goes back to the first lesson.", primary: false, done: Array.isArray(learned) ? count : -1 });
+    case "active": {
+      const sofar = count ? `${count} of ${total} lessons learned. ` : "";
+      let then = inGame ? "Go back to keep playing, or start over." : "Start over from the first lesson.";
+      if (carryOn) then = `Carry on where you left off. ${when}`;
+      else if (start === "next") then = "Starting over begins on your next snap.";
+      else if (start === "daily" || start === "resume") then = `Start over in ${start === "resume" ? "your saved" : "today's"} Daily.`;
+      Object.assign(card, { chip: "In progress", tone: "hot", title: inGame ? "Tutorial running" : "Tutorial under way", say: sofar + then, primary: carryOn, done: count || -1, tell: true });
+      if (STOCK.test(label)) card.label = "Restart tutorial";
       break;
+    }
     case "done":
-      Object.assign(card, { chip: "Completed", tone: "good", title: "You know the basics", say: inGame ? `Go through the lessons again. ${when}` : "Go through the lessons again any time.", primary: false, done: total });
+      Object.assign(card, { chip: "Completed", tone: "good", title: "You know the basics", say: `Go through the lessons again. ${when}`, primary: false, done: total });
       break;
     case "skipped":
-      Object.assign(card, { chip: "Skipped", title: "Pick up the basics", say: inGame ? `Go through the lessons from the start. ${when}` : "Go through the lessons from the start any time.", primary: false, done: Array.isArray(learned) && count ? count : -1 });
+      Object.assign(card, { chip: "Skipped", title: "Pick up the basics", say: `${carryOn ? "Carry on where you left off." : "Go through the lessons from the start."} ${when}`, primary: false, done: count || -1 });
       break;
     default:
-      Object.assign(card, { title: "Brush up on the basics", say: inGame ? `Go through the lessons again. ${when}` : "Go through the lessons again any time.", primary: false });
+      Object.assign(card, { title: "Brush up on the basics", say: `Go through the lessons again. ${when}`, primary: false });
   }
+  if (typeof say === "string" && say) Object.assign(card, { say, tell: true });
   return card;
+}
+
+function startOf(info) {
+  if (!info) return "";
+  if (info.inGame) {
+    const app = info.app;
+    const s = app && app.state;
+    if (!s) return "";
+    const g = info.game;
+    const aside = app.sitSnap || app.sideline || (g && g.mode === "situation" && (g.recap || g.specialResult));
+    return s.phase === "presnap" && !aside ? "now" : "next";
+  }
+  try {
+    return info.prefs && dailyState(info.prefs, info.dateKey, info.book).status === "resume" ? "resume" : "daily";
+  } catch {
+    return "daily";
+  }
 }
 
 function guideNow(guide, info) {
   const own = globalThis.fpControls && globalThis.fpControls.guide;
-  let status = guide.status || "";
-  let learned = null;
-  let returning = false;
-  if (!status && own && typeof own.status === "string") {
-    status = own.status;
-    let fresh = false;
+  let status = guide.status || (own && typeof own.status === "string" ? own.status : "");
+  let learned = Array.isArray(guide.learned) ? guide.learned : null;
+  let returning = guide.returning === true;
+  if (status) {
     try {
-      fresh = guideGate({ params: new URLSearchParams(location.search) }).fresh;
+      const fresh = guideGate({ params: new URLSearchParams(location.search) }).fresh;
       const p = loadProgress(globalThis.localStorage);
-      returning = !fresh && p.returning === true;
-      if (p.status === status || (status === "active" && !fresh)) learned = p.learned;
+      if (!fresh) {
+        if (guide.returning === undefined) returning = p.returning === true || (p.status === "new" && playedBefore(info && info.prefs));
+        // After a reload the guide may call saved progress new until the next snap.
+        if (!guide.status && status === "new" && p.status === "active") status = "active";
+      }
+      if (!learned && p.status === status) learned = p.learned;
     } catch {
-      learned = null;
+      /* storage shut off: go by the status alone */
     }
   }
-  return guideCard({ label: String(guide.label || ""), status, returning, learned, inGame: !!(info && info.inGame) });
+  return guideCard({ label: String(guide.label || ""), status, returning, learned, inGame: !!(info && info.inGame), start: startOf(info), say: guide.say || guide.hint || "" });
 }
 
 // ------------------------------------------------------------ drawing
@@ -237,7 +272,7 @@ function card(c, device) {
 
 function row(r, device) {
   const g = r.gesture ? h("span", { class: "qm-gesture" }, glyph(device, gestureKind(r.gesture, device)), r.gesture) : null;
-  return h("li", {}, h("span", { class: "qm-ctl-do" }, r.action, r.hint ? h("small", { text: r.hint }) : null), h("span", { class: "qm-ctl-keys" }, g, r.keys.map((k) => key(k, true))));
+  return h("li", {}, h("span", { class: "qm-ctl-do" }, h("span", { text: r.action }), r.hint ? h("small", { text: r.hint }) : null), h("span", { class: "qm-ctl-keys" }, g, r.keys.map((k) => key(k, true))));
 }
 
 const ABOUT = { basics: "All you need for your first snap", pocket: "After the snap", line: "Before the snap", replay: "Replay and breakdown", situations: "Clock and special teams" };
@@ -275,8 +310,8 @@ function viewOf(groups, device) {
 function guideView(guide, info) {
   const c = guideNow(guide, info);
   const meter = c.done >= 0 ? h("span", { class: "ctl-meter", role: "img", "aria-label": `${c.done} of ${c.total} lessons` }, LESSONS.map((_, i) => h("i", { class: i < c.done ? "on" : "" }))) : null;
-  const btn = button({ label: guide.label, kind: c.primary ? "primary" : "", glyph: c.primary ? "play" : "restart", nav: "guide", sound: "start", go: guide.go });
-  const el = h("aside", { class: "ctl-guide", "data-state": c.state, "data-lead": c.primary ? "" : null, "aria-label": "Tutorial" }, h("div", { class: "ctl-guide-words" }, h("div", { class: "ctl-guide-top" }, chip(c.chip, c.tone), meter), h("h2", { text: c.title }), h("p", { text: c.say })), btn);
+  const btn = button({ label: c.label, kind: c.primary ? "primary" : "", glyph: c.primary ? "play" : "restart", nav: "guide", sound: "start", go: guide.go });
+  const el = h("aside", { class: "ctl-guide", "data-state": c.state, "data-lead": c.primary ? "" : null, "data-tell": c.tell ? "" : null, "aria-label": "Tutorial" }, h("div", { class: "ctl-guide-words" }, h("div", { class: "ctl-guide-top" }, chip(c.chip, c.tone), meter), h("h2", { text: c.title }), h("p", { text: c.say })), btn);
   return { el, btn, lead: c.primary };
 }
 

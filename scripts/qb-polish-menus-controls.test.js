@@ -53,6 +53,18 @@ test("the tutorial's card follows where the player is with it", async () => {
   assert.equal(guideCard({ label: "Replay tutorial", status: "active", learned: ["call", "look"] }).done, 2);
   assert.equal(guideCard({ label: "Replay tutorial" }).state, "again");
   assert.notEqual(guideCard({ status: "new", inGame: true }).say, fresh.say);
+  assert.match(guideCard({ status: "done", inGame: true, start: "next" }).say, /next snap/);
+  assert.match(guideCard({ status: "new", start: "daily" }).say, /Daily/);
+});
+
+test("a tutorial under way offers to restart, unless the menus chose their own words", async () => {
+  const { guideCard } = await load("menus/controls.js");
+  for (const label of ["How to play", "Replay tutorial"]) assert.equal(guideCard({ label, status: "active" }).label, "Restart tutorial");
+  assert.equal(guideCard({ label: "How to play", status: "new" }).label, "How to play");
+  assert.equal(guideCard({ label: "Replay tutorial", status: "done" }).label, "Replay tutorial");
+  const on = guideCard({ label: "Continue tutorial", status: "active", say: "Back to lesson three." });
+  assert.equal(on.label, "Continue tutorial");
+  assert.equal(on.say, "Back to lesson three.");
 });
 
 test("the controls styles stay inside the controls screen", () => {

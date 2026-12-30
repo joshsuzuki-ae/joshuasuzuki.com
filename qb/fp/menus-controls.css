@@ -158,8 +158,10 @@
   .qm .qm-controls .qm-ctl-acts [data-nav="tune"] .qm-btn-label { display: none; }
   .qm .qm-controls .ctl-guide[data-lead] { grid-template-columns: minmax(0, 1fr); }
   .qm .qm-controls .ctl-guide[data-lead] .qm-btn { width: 100%; min-height: 44px; font-size: 20px; }
-  .qm .qm-controls .ctl-guide:not([data-lead]) p { display: none; }
-  .qm .qm-controls .ctl-guide:not([data-lead]) .ctl-meter { display: none; }
+  .qm .qm-controls .ctl-guide:not([data-lead], [data-tell]) p { display: none; }
+  .qm .qm-controls .ctl-guide[data-tell]:not([data-lead]) { grid-template-columns: minmax(0, 1fr); }
+  .qm .qm-controls .ctl-guide[data-tell]:not([data-lead]) .qm-btn { width: 100%; }
+  .qm .qm-controls .ctl-guide:not([data-lead], [data-tell]) .ctl-meter { display: none; }
   .qm .qm-controls .ctl-guide:not([data-lead]) h2 { font-size: 19px; }
   .qm .qm-controls .ctl-guide:not([data-lead]) .qm-btn { padding: 0 10px; font-size: 15px; letter-spacing: 0.03em; }
   .qm .qm-controls .ctl-guide:not([data-lead]) .qm-icon { display: none; }
@@ -168,7 +170,8 @@
   .qm .qm-controls .qm-body { gap: 6px; }
   .qm .qm-controls .ctl-go { min-height: 40px; }
   .qm .qm-controls .qm-ctl-acts [data-nav="tune"] { width: 40px; min-height: 40px; padding: 0; }
-  .qm .qm-controls .ctl-guide[data-lead] { grid-template-columns: minmax(0, 1fr) auto; }
+  .qm .qm-controls .ctl-guide[data-lead], .qm .qm-controls .ctl-guide[data-tell]:not([data-lead]) { grid-template-columns: minmax(0, 1fr) auto; }
+  .qm .qm-controls .ctl-guide[data-tell]:not([data-lead]) .qm-btn { width: auto; }
   .qm .qm-controls .ctl-guide[data-lead] .qm-btn { width: auto; min-height: 42px; font-size: 18px; }
   .qm .qm-controls .ctl-guide { padding: 8px 14px; }
   .qm .qm-controls .ctl-cards li:last-child:nth-child(odd) { grid-column: 1 / -1; }
