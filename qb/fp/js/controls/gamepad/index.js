@@ -44,6 +44,10 @@ export function create(host) {
   let tucking = false;
   let scrubAt = 0;
   let drawIn = 0;
+  let placeIn = 0;
+  let settle = 0; // looks left while the HUD settles into a new moment
+  let laid = -1;
+  let byTag = {};
   let mouse = 0;
   let map = MAPS.idle;
 
@@ -96,7 +100,7 @@ export function create(host) {
   }
   function onResize() {
     if (view) view.resize();
-    drawIn = 0;
+    drawIn = placeIn = 0;
   }
 
   function setActive(v) {
@@ -344,9 +348,16 @@ export function create(host) {
     }
     if (base === "hold" && offered && !choosing()) leave();
     const next = roaming && BETWEEN.has(base) ? "focus" : base;
-    if (next !== mode) drawIn = 0;
+    if (next !== mode) {
+      drawIn = 0;
+      settle = 4;
+    }
     mode = next;
     map = mode === "pass" ? passMap(slots, can, give) : mode === "focus" ? { ...MAPS[base], ...MAPS.focus } : MAPS[mode];
+    if (mode === "pass") {
+      byTag = {};
+      for (const t of slots) if (t) byTag[t.tag] = glyph(t.button);
+    }
     return mode;
   }
 
@@ -404,6 +415,8 @@ export function create(host) {
       const el = inMenu();
       view.ring(el && el.matches(FOCUSABLE) && !el.hasAttribute("data-scroll") ? el : null);
     } else view.ring(roaming ? focus : null);
+    if (mode === "pass" || mode === "choose") view.tags(byTag);
+    placeIn -= dt;
     drawIn -= dt;
     if (drawIn > 0) return;
     drawIn = 0.15;
@@ -417,13 +430,19 @@ export function create(host) {
     const rows = legendFor(mode, { sit, slots, lob: reader.held("LT"), run: can.run, plant: can.plant, slide: can.slide });
     if (mode === "pass" && s && !(s.setup && s.setup.scramble)) rows.splice(rows.findIndex((r) => r[1] === "Move"), 1);
     const fresh = view.show(rows);
-    view.place(fresh);
-    view.caps(stage, capFor);
-    if (mode === "pass" || mode === "choose") {
-      const by = {};
-      for (const t of slots) if (t) by[t.tag] = glyph(t.button);
-      view.tags(by);
+    // Measuring the HUD costs a layout: only when it or the legend changed,
+    // while a new moment settles, and now and then besides.
+    const L = host.hudLayout;
+    if (L && L.stale && L.measure) L.measure();
+    const moved = !!L && L.version !== laid;
+    if (fresh) settle = Math.max(settle, 2);
+    if (fresh || moved || settle > 0 || placeIn <= 0) {
+      if (settle > 0) settle--;
+      placeIn = 1;
+      view.place(fresh);
+      laid = L ? L.version : -1;
     }
+    view.caps(stage, capFor);
   }
 
   function tick(dt) {
