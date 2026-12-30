@@ -36,7 +36,7 @@ const TOUCH = [
   ["Lob it over the top", "Hold a receiver's tag, then let go, to drop the ball in over a defender."],
   ["Find the man off screen", "Tap the tag at the edge of the screen to throw to a receiver out of view."],
   ["Call off a lob", "Holding a tag and changed your mind? Drag away to cancel the throw."],
-  ["Escape the rush", "Tap Scramble, then Step up, Left or Right to roll out, or Run to take off."],
+  ["Escape the rush", "Tap Scramble, then pick a way out of the pocket or Run to take off."],
   ["Live for the next down", "Tap Throw away under pressure. That grades better than a sack or a forced throw."],
   ["Adjust at the line", "Tap Adjust before the snap for protection, audibles and calls."],
   ["Study the play", "Tap the play card before the snap for a bigger look at the routes."],
