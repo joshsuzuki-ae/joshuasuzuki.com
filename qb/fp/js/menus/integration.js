@@ -88,6 +88,10 @@ export function integrate(api) {
         told = now.sig;
       } else if (built.get(s).sig !== now.sig) moved();
     },
+    // Screens that word the offer themselves get the tutorial's state too.
+    offer(act, g) {
+      return g.status ? { ...act, status: g.status } : act;
+    },
     // The game was left for the start menu.
     left() {},
     // The tutorial is about to start; `inGame` says whether one is running.

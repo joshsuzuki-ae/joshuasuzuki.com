@@ -52,10 +52,10 @@ test("a tutorial left part way on an earlier visit still counts as under way", a
   assert.deepEqual([B.guideOf(win).status, B.guideOf(win).label], ["active", "Restart tutorial"]);
   steps.skip();
   assert.equal(B.guideOf(win).status, "skipped");
-  for (const [search, on] of [["?guide=1", true], ["?guide=0", false]]) {
-    const v = await visit(search, on);
-    assert.equal(v.B.guideOf(v.win).status, "new", search);
-  }
+  const forced = await visit("?guide=1");
+  assert.equal(forced.B.guideOf(forced.win).status, "new", "a forced fresh start ignores saved progress");
+  const off = await visit("?guide=0", false);
+  assert.equal(off.B.guideOf(off.win).status, off.steps.status, "a guide switched off is taken at its word");
   const junk = await page();
   junk.win.localStorage.setItem(G.GUIDE_STORE, "{");
   junk.win.fpControls.attachGuide({ status: "new", owns: true, replay: () => true });
@@ -76,6 +76,10 @@ test("the start menu is built again when the tutorial arrives or changes", async
   const heard = [];
   t.after(S.onSettingChange((id) => heard.push(id)));
   const settle = () => new Promise((r) => setImmediate(r));
+
+  const go = () => {};
+  assert.deepEqual(api.offer({ label: "Restart tutorial", go }, { status: "active" }), { label: "Restart tutorial", go, status: "active" });
+  assert.deepEqual(api.offer({ label: "Tour", go }, { status: "" }), { label: "Tour", go });
 
   win.fpControls.attachGuide(null);
   show("home");
