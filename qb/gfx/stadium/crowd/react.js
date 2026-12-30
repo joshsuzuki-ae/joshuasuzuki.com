@@ -13,6 +13,9 @@ const UP = 2.5, DOWN = 0.45;
 const CALM_PACE = 2.0;
 export const CALM_SPREAD = 0.45; // share of each spectator's delay kept
 export const BIG = 0.7;    // the least a calm crowd gets up for
+// Seconds a calm crowd has been rising by the last frame of a replay, as
+// counted at CALM_PACE. Short plays make up for a shorter start.
+const HEAD_START = 0.7, QUICKEST = 1.8;
 
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const running = (p) => p === "live" || p === "air" || p === "yac";
@@ -90,11 +93,11 @@ export function createMood() {
     get still() { return still; },
     settle(v) { fill(v); still = v.every((x) => x <= 0); },
     // Advances to `now`. Returns whether the history changed.
-    step(now, want, cut = false, pace = 1) {
+    step(now, want, cut = false, pace = 1, reset = false) {
       const gap = at === null ? 0 : now - at;
       const first = at === null;
       at = now;
-      if (first || gap < -0.01 || gap > 1.5 || (cut && want.some((v, c) => Math.abs(v - level[c]) > 0.5))) { this.settle(want); return true; }
+      if (first || reset || gap < -0.01 || gap > 1.5 || (cut && want.some((v, c) => Math.abs(v - level[c]) > 0.5))) { this.settle(want); return true; }
       const dt = Math.min(Math.max(gap, 0), 0.25) * pace;
       if (dt === 0) return false;
       if (still && want[0] <= 0 && want[1] <= 0 && want[2] <= 0 && want[3] <= 0) return false;
@@ -195,14 +198,18 @@ export function createReactions() {
   };
 
   // A replay holds its last frame for half a second and whoever watches
-  // it knows how it ends, so there the crowd starts a moment early, once
-  // the ball is in someone's hands or a sack is closing in.
-  const lead = () => {
+  // it knows how it ends, so there the crowd starts a moment early. A calm
+  // crowd does so for every big play, even one decided as the ball lands;
+  // others wait until the ball is in someone's hands or a sack closes in.
+  const lead = (calm = V.calm) => {
     const p = play, o = p.outcome;
     if (!o || !o.side || p.len <= 0) return 0;
+    if (calm) return Math.min(0.6, p.len * 0.3);
     const from = p.yacAt >= 0 ? p.yacAt : o.kind === "sack" ? 0 : p.runAt;
     return from >= 0 ? clamp(p.len - from - 0.1, 0, Math.min(0.6, p.len * 0.3)) : 0;
   };
+
+  const quick = () => { const l = lead(true); return l > 0 ? clamp(HEAD_START / l, 1, QUICKEST) : 1; };
 
   const wantAt = (at, out) => {
     const p = play, o = p.outcome, from = p.len >= 0 ? p.len - lead() : Infinity;
@@ -253,7 +260,8 @@ export function createReactions() {
       // Back from a replay, a reaction that ran its course stays over.
       if (play && phase === "dead" && L.won && play.past > (L.since || 0) + 0.5) moodOf({ ...L, since: play.past }, L.cheer, want);
       else moodOf(L, L.cheer, want);
-      mood.step(L.now, want, !!L.cut, pace);
+      // Leaving a replay for the next play leaves its reaction behind.
+      mood.step(L.now, want, !!L.cut, pace, left && (phase === "presnap" || (!!L.calm && phase !== "dead")));
       S.at = play ? (play.len >= 0 ? play.len + play.past : t) : 0;
       const k = !on || L.cut ? 1 : Math.min(1, dt * 2.5);
       S.ball[0] += (b[0] - S.ball[0]) * k; S.ball[1] += (b[1] - S.ball[1]) * k;
@@ -261,7 +269,7 @@ export function createReactions() {
       const dead = phase === "dead";
       if (!play || (entered && (phase === "presnap" || !same)) || (L.length > 0 && play.tape > 0 && Math.abs(L.length - play.tape) > 0.05)) {
         begin(L, false); t = given; base = S.clock - given;
-      } else if (entered) base = S.clock - (dead && was === "dead" && play.len >= 0 ? play.len + Math.max(given - play.len, play.past - lead(), 0) : given);
+      } else if (entered) base = S.clock - (dead && was === "dead" && play.len >= 0 ? play.len + Math.max(given - play.len, play.past - lead(!!L.calm), 0) : given);
       if (entered) { shownAt = NaN; roared = L.cheer || 0; cheer = dead ? 0 : roared; }
       if (L.length > 0) {
         play.tape = L.length;
@@ -277,7 +285,7 @@ export function createReactions() {
         if (!play.live && !blank && (play.n === 0 || t >= play.n / RATE - 0.2)) play.end = b[1];
         if (!play.told && !blank && (play.n > 0 || b[1] > 99.5 || b[1] < play.los - 0.5)) tell(guessOutcome(play), false);
         const own = Math.max(0, t - play.len);
-        if (entered && was === "dead" && play.past > 0) { carry = Math.max(0, play.past - lead() - own); after = own + carry; }
+        if (entered && was === "dead" && play.past > 0) { carry = Math.max(0, play.past / (L.calm ? quick() : 1) - lead(!!L.calm) - own); after = own + carry; }
         else if (jump || was !== "dead") { carry = 0; after = own; }
         else if (!L.paused) {
           // Past the end of the tape the crowd carries on.
@@ -301,7 +309,7 @@ export function createReactions() {
       const at = dead ? play.len + after : t;
       S.at = at;
       S.clock = base + at;
-      if (at !== shownAt || version !== shownVersion) { mood.show(at, wantAt, L.now, pace); shownAt = at; shownVersion = version; }
+      if (at !== shownAt || version !== shownVersion) { mood.show(at, wantAt, L.now, L.calm ? pace * quick() : pace); shownAt = at; shownVersion = version; }
       if (play.n > 1) {
         // Heads follow a little behind the ball.
         const k = Math.min(play.n - 1, Math.max(0, at * RATE - 1)), R = play.rec;

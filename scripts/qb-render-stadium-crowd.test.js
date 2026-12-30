@@ -360,6 +360,120 @@ test("a calm crowd is up by the last frame of a replay", () => {
   assert.ok(td > 0.45, `touchdown ${td}`);
 });
 
+// Share of one side of the dressed crowd that is up, or dismayed.
+function shareOf(R, away = false, glum = false) {
+  let n = 0, up = 0;
+  each(dressed, (i) => {
+    if (!!(dressed.flag[i] & FLAG.away) !== away) return;
+    const b = dressed.rows[i * 16 + 11], byte = (k) => ((b >> (8 * k)) & 255) / 255;
+    n++;
+    if (react.progressOf(R.mood.hist, (away ? 1 : 0) + (glum ? 2 : 0), byte(glum ? 2 : 0), byte(1), R.mood.phase, true) > 0.5) up++;
+  });
+  return up / n;
+}
+
+// A calm crowd that watched a play live and is shown its replay.
+function replayed(outcome, { len = 4, air = 1.5, yac = len, road = false, dead = 0 } = {}) {
+  const R = react.createReactions();
+  let now = 10;
+  const at = (t) => ({ t, phase: t >= len ? "dead" : t >= yac ? "yac" : t >= air ? "air" : "live", ball: [CENTER_X, 40 + Math.min(t, len) * 8, 1] });
+  const frame = (o) => R.watch({ ...state({ camera: null, calm: true, road }), now: (now += 0.05), ...o });
+  frame({});
+  for (let t = 0; t < len - 1e-6; t += 0.05) {
+    frame({ ...at(t), outcome: t >= yac && outcome.kind === "int" ? outcome : null });
+    assert.ok(R.mood.still, `live play stays still at ${t}`);
+  }
+  for (let i = 0; i < dead * 20; i++) frame({ ...at(len), won: outcome, outcome, since: i * 0.05 });
+  const tape = (t, o = {}) => frame({ ...at(t), replay: true, length: len, outcome: dead ? null : outcome, ...o });
+  const jump = (t) => tape(t, { paused: true, cut: true, dt: 0 });
+  tape(len, { cut: true, dt: 0 });
+  return { R, frame, tape, jump };
+}
+
+test("a play decided at the catch gets as clear a reaction as one with a run after it", () => {
+  const plays = [
+    [{ side: "O", size: 1, kind: "td", home: true }, false, 0.55],
+    [{ side: "O", size: 1, kind: "td", home: false }, true, 0.65],
+    [{ side: "D", size: 1, kind: "int", home: false }, false, 0.65],
+    [{ side: "D", size: 1, kind: "int", home: true }, true, 0.55],
+    [{ side: "O", size: 0.75, kind: "complete", home: true }, false, 0.25],
+    [{ side: "O", size: 0.75, kind: "complete", home: false }, true, 0.4],
+  ];
+  for (const [o, road, least] of plays) {
+    const end = (opt) => { const { R, jump } = replayed(o, { road, ...opt }); jump(4); return shareOf(R, !o.home); };
+    const ran = end({ yac: 2.5 }), what = `${o.kind} ${o.home ? "home" : "away"}`;
+    for (const yac of [4, 3.9]) {
+      const { R, tape, jump } = replayed(o, { road, yac });
+      jump(2);
+      assert.ok(R.mood.still, `${what}: at rest mid-play`);
+      jump(3.2);
+      assert.ok(R.mood.still, `${what}: at rest until the last part of the flight`);
+      jump(4);
+      const up = shareOf(R, !o.home);
+      assert.ok(up > least, `${what}: ${up} up at the end`);
+      assert.ok(Math.abs(up - ran) < 0.02, `${what}: ${up} against ${ran} after a run`);
+      assert.ok(shareOf(R, o.home, true) > 0.1, `${what}: the other side slumps`);
+      const scrubbed = [...R.mood.hist, R.mood.phase];
+      jump(3.7);
+      const part = [...R.mood.hist, R.mood.phase];
+      for (let i = 0; i <= 74; i++) tape(i / 20);
+      assert.deepEqual([...R.mood.hist, R.mood.phase], part, `${what}: played and scrubbed agree`);
+      jump(4);
+      assert.deepEqual([...R.mood.hist, R.mood.phase], scrubbed);
+    }
+  }
+  // A quick interception has less room and still shows.
+  const { R, jump } = replayed({ side: "D", size: 1, kind: "int", home: true }, { len: 1.5, air: 0.4, road: true });
+  jump(0.75);
+  assert.ok(R.mood.still);
+  jump(1.5);
+  assert.ok(shareOf(R) > 0.5, `quick play ${shareOf(R)}`);
+  // An ordinary catch moves nobody.
+  const dull = replayed({ side: "O", size: 0.4, kind: "complete", home: true });
+  dull.jump(4);
+  assert.ok(dull.R.mood.still);
+});
+
+test("sacks keep at least the reaction they had", () => {
+  for (const len of [1.5, 2.5, 4]) for (const home of [true, false]) {
+    const won = { side: "D", size: 0.7, kind: "sack", home };
+    const { R, jump } = replayed(won, { len, air: len, road: home });
+    jump(len);
+    // What the same crowd showed with the earlier head start and pace.
+    const from = len - Math.min(0.6, len * 0.3), old = { mood: react.createMood() };
+    old.mood.show(len, (t, out) => react.moodOf({ calm: true, won: t >= from ? won : null, since: t - from }, 0, out), 0, 2);
+    assert.ok(shareOf(R, !home) >= shareOf(old, !home), `sack of ${len}s`);
+  }
+});
+
+test("leaving a replay for the next snap settles the crowd at once", () => {
+  for (const cut of [true, false]) for (const kind of ["sack", "complete"]) {
+    const won = { side: kind === "sack" ? "D" : "O", size: kind === "sack" ? 0.7 : 0.75, kind, home: true };
+    const { R, frame, jump } = replayed(won, { road: kind === "sack", dead: 1 });
+    jump(4);
+    assert.ok(shareOf(R) > 0.15);
+    frame({ cut, los: 60 });
+    assert.ok(R.mood.still, `${kind} cut ${cut}`);
+    assert.deepEqual(R.mood.level, [0, 0, 0, 0]);
+  }
+  // Coming back to the same whistle keeps the reaction.
+  const won = { side: "O", size: 0.75, kind: "complete", home: true };
+  const { R, frame, jump } = replayed(won, { dead: 1 });
+  jump(4);
+  frame({ phase: "dead", t: 4, won, outcome: won, since: 1 });
+  assert.ok(shareOf(R) > 0.2);
+});
+
+test("the shade behind spectators takes one pass, and dismayed standers have a seat to drop into", () => {
+  const c = crowd.createCrowd({ light, seats: seats.slice(0, 400), theme, data });
+  const m = c.mesh.children.find((x) => x.material.userData.gxTag === "crowd-shade").material;
+  assert.equal(m.forceSinglePass, true);
+  assert.equal(m.side, THREE.DoubleSide);
+  assert.equal(dress.POSES, 3, "the shader finds a stander's seat one figure back");
+  for (let i = 0; i < dressed.n; i++) if (dressed.kind[i]) assert.ok(dressed.idle[i] % 3 < 2);
+  c.dispose();
+});
+
 test("a replay never seen live reads its outcome from the link or the ball", () => {
   const run = (outcome, y) => {
     const R = react.createReactions();

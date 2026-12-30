@@ -296,10 +296,13 @@ void main(){
     }
     int vb; float across;
     int va = crView(abs(rel) + jit, tilt + jit * 0.5, vb, across);
-    float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, k) : step(0.5, k), w = 0.0;
-    int fa = k > 0.5 ? act : idle, fb = fa;
+    // Dismayed standers drop back into their seats.
+    bool sits = glum > 0.0 && k <= 0.0 && !free_ && idle % 3 == 1;
+    float go = sits ? glum : k; int to = sits ? idle - 1 : act;
+    float pose = uFrom.w > 0.5 ? smoothstep(0.35, 0.65, go) : step(0.5, go), w = 0.0;
+    int fa = go > 0.5 ? to : idle, fb = fa;
     bool posing = pose > 0.0 && pose < 1.0;
-    if (posing) { fa = idle; fb = act; w = pose; if (across > 0.5) va = vb; vb = va; }
+    if (posing) { fa = idle; fb = to; w = pose; if (across > 0.5) va = vb; vb = va; }
     else if (vb != va) {
       // The same two layers carry one angle over into the next.
       if (uFrom.w > 0.5 && across > 0.02 && across < 0.98) w = across;
@@ -310,12 +313,12 @@ void main(){
     vec4 figA = crTab(${S.figsAt} + fa), figB = figA;
     bool two = w > 0.002;
     if (two) { B = crLayer(cb, side, own); figB = crTab(${S.figsAt} + fb); }
-    if (k > 0.0 && k < 1.0) {
-      vec4 fi = crTab(${S.figsAt} + idle), fc = crTab(${S.figsAt} + act);
-      float h0 = crHead(fi, A), h1 = crHead(fc, A), h = mix(h0, h1, k);
+    if (go > 0.0 && go < 1.0) {
+      vec4 fi = crTab(${S.figsAt} + idle), fc = crTab(${S.figsAt} + to);
+      float h0 = crHead(fi, A), h1 = crHead(fc, A), h = mix(h0, h1, go);
       A.map = crMap(fa == idle ? h0 : h1, h);
       if (posing) B.map = crMap(h1, h);
-      else if (two) { float g0 = crHead(fi, B), g1 = crHead(fc, B); B.map = crMap(fb == idle ? g0 : g1, mix(g0, g1, k)); }
+      else if (two) { float g0 = crHead(fi, B), g1 = crHead(fc, B); B.map = crMap(fb == idle ? g0 : g1, mix(g0, g1, go)); }
     }
     vec4 box = crBox(A);
     if (two) { vec4 o = crBox(B); box = vec4(min(box.xy, o.xy), max(box.zw, o.zw)); }
@@ -364,13 +367,27 @@ void main(){
       vec2 to = uBall.xy - at.xy;
       float aim = clamp(crWrap(atan(to.y, to.x) - yaw), -0.8, 0.8) * uBall.w;
       float glance = sin(t * 0.23 + ph) * sin(t * 0.37 + ph * 1.7) * uMood.w;
-      m.x += (aim * 0.03 + glance * 0.022) * g.w;
+      m.x += (aim * 0.03 + glance * 0.022) * g.w * (1.0 - glum);
     }
     vec3 lean = vec3(0.0);
+    float dim = 1.0;
     if (glum > 0.0) {
-      float bend = smoothstep(fig.y - 0.5, fig.x, q.y) * glum;
-      m.y -= bend * 0.1 + g.w * glum * 0.05;
-      lean = vec3(cos(yaw), sin(yaw), 0.0) * (bend * 0.14 * r);
+      // Hunched over from the hips, shoulders drawn in, head hung and
+      // tipped a little to one side. Those already leaning go less far.
+      vec3 ahead3 = vec3(cos(yaw), sin(yaw), 0.0);
+      float ct = cos(A.vw.y), neck = crHead(fig, A) - (fig.x - fig.y) * ct;
+      float vary = fract(seed * 31.3), amt = glum * (0.85 + 0.25 * vary);
+      float bend = smoothstep(neck - 0.55 * ct, neck + 0.02, q.y) * amt;
+      float bow = smoothstep(neck - 0.08, neck + 0.2 * ct, q.y) * amt;
+      float tip = clamp((q.y - neck) / (0.45 * ct), 0.0, 1.2) * amt;
+      float reach = (bend * 0.16 + bow * 0.07) * (1.0 - clamp(fig.w * 2.2, 0.0, 0.55));
+      float face = abs(dot(ahead3, tc));
+      m.y -= (bend * 0.1 + bow * 0.065 + tip * 0.04 * face) * cos(tl);
+      m.x -= q.x * 0.08 * bend * face;
+      m.x += (vary < 0.5 ? -1.0 : 1.0) * (0.015 + 0.04 * fract(seed * 57.1)) * (bow * 0.5 + tip) * face;
+      lean = ahead3 * reach;
+      // A hung face falls into shade.
+      dim = 1.0 - 0.16 * clamp(bow * (1.0 - 0.6 * tip), 0.0, 1.0) * face * r;
     }
     vec2 s2 = q + m;
     // Keep backs out of the step behind.
@@ -406,7 +423,7 @@ void main(){
     vHead = vec4(crCalm(crCol(c1.w), avg * 0.7, calm), far);
     vTrim = vec4(crCalm(crCol(c2.x), avg, clamp(calm * 1.4 + 0.1, 0.0, 0.9)), line);
     vL = vec4(dot(dir, right), dot(dir, upv), dot(dir, toward), open);
-    vKey = vec4(key, A.flip); vAmb = vec4(amb, B.flip);
+    vKey = vec4(key * dim, A.flip); vAmb = vec4(amb * dim, B.flip);
     vUp.xyz = vec3(right.z, upv.z, toward.z);
   }
   vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
