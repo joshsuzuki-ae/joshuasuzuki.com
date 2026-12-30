@@ -3574,7 +3574,9 @@ const THUMB_CONTROLS = [
   ["Film / Helmet", "Switch cameras"],
   ["Tap the field", "Skip the huddle, or slide"],
   ["Adjust", "Mike, slide, audible, kill"],
-  ["Scramble", "Step up, get out or run"],
+  ["Drag the stick", "Short drag steps, longer drag scrambles"],
+  ["Scramble", "Assisted scramble: step up, get out or run"],
+  ["Run", "Tuck it once out of the pocket"],
   ["Tap the play card", "Enlarge it"],
 ];
 
@@ -3598,18 +3600,18 @@ const KEY_CONTROLS = [
     ],
   ],
   [
-    "Pocket & tape",
+    "In play & tape",
     [
       [["Click", "Hold"], "Bullet / Lob on receiver tag"],
       [["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"],
       [["Space"], "Throw to eyes (Shift: lob) / Slide"],
-      [["W", "A", "S", "D"], "Move in pocket & scramble"],
-      [["←", "→"], "Look around in the pocket"],
+      [["W", "A", "S", "D"], "Tap to step, hold to scramble"],
+      [["←", "→"], "Look around after the snap"],
       [["G", "T"], "Give / Throw away (or right-click)"],
-      [["E"], "Slow-mo scramble choice / Slide"],
-      [["↑", "←", "→"], "In the choice: climb or escape"],
-      [["↓", "↑"], "Set feet or Slide / Tuck & run"],
-      [["R"], "Tuck & run · Start/stop Teach Tape"],
+      [["E"], "Assisted scramble / Tuck once out / Slide"],
+      [["↑", "←", "→"], "Assisted: climb or escape"],
+      [["↓", "↑"], "Set feet or Slide / Assisted run"],
+      [["R"], "Assisted run · Start/stop Teach Tape"],
       [["P", "←", "→", "H"], "Replay: pause / scrub / half speed"],
       [["B"], "Breakdown"],
     ],
@@ -4573,7 +4575,7 @@ function firstHints(s) {
   } else if (!app.touch && !prefs.keysShown) {
     prefs.keysShown = true;
     savePrefs();
-    showBark("Mouse to look, WASD to move. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
+    showBark("Mouse to look, WASD to move and scramble. Click a receiver to throw, hold to lob. Press ? for keys.", 6000);
   }
 }
 
