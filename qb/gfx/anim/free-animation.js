@@ -3,7 +3,7 @@
 // the field, his stride lengthens and his feet follow a cut. Throws on the
 // run are shaped by how the throw sits against the run. Everything is read
 // from positions, velocities and timestamps.
-import { scrambling, freeSince, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess } from "../../js/gameday/free-animation.js";
+import { scrambling, freeSince, freeThrown, freeDecel, freeRun, freeEyes, freeOpen, freeHips, freeThrowShape, freeThrowGuess, freeNotice, freeWatch } from "../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "./locomotion/math.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -12,13 +12,13 @@ const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const about = (a) => DOWNFIELD + wrap(a - DOWNFIELD);
 
 // Whether the throw of this play was made after he broke out.
-export const freeThrown = (s, ti = s.throwInfo) => !!(s.free && ti && ti.t >= freeSince(s.free) - 1e-6);
+export { freeThrown };
 
 // This frame's state for him, or null while he has not broken out.
 export function freeQb(C, m, F, dt, init, vx, vy) {
   const s = F.play;
   if (init) C.free = null;
-    if (!s.free || !scrambling(s) || C.mode === "stance" || (s.throwInfo && C.mode === "after" && !freeThrown(s))) { C.free = null; return null; }
+  if (!s.free || !scrambling(s) || C.mode === "stance" || (s.throwInfo && C.mode === "after" && !freeThrown(s))) { C.free = null; return null; }
   const Z = (C.free ||= { side: 0, dir: DOWNFIELD, run: 0, vx, vy, hip: 0, chest: 0, lx: 0, ly: 0, cad: 0, duty: 0, dur: 0, h: 0, far: 0.46, g: 0 });
   const v = hyp(vx, vy) / C.k;
   Z.vx = vx; Z.vy = vy;
@@ -192,7 +192,7 @@ export function freePath(s, ti, at, rec) {
     if (g > 0.3 && least > g) { vx *= least / g; vy *= least / g; }
     else if (g <= 0.3 && s.scramble) vx = (s.scramble.dir || 1) * 5;
   }
-  const sp = hyp(vx, vy), dec = ((s.qb.attrs && s.qb.attrs.decel) || 13) * 0.96;
+  const sp = hyp(vx, vy), dec = freeDecel(s) * 0.96;
   return (t) => {
     const e = t - ti.t;
     if (e < 0) return [at.x + vx * e, at.y + vy * e, vx, vy];
@@ -229,3 +229,32 @@ export const freeArc = (u) => { const a = Math.sin(Math.PI * Math.pow(u, 0.75));
 // Where a swinging foot is between lift-off and landing. It leaves the
 // turf before it travels and arrives before it settles.
 export const freeGlide = (u, g) => lerp(ease(u), ease((u - 0.04) / 0.9), g);
+
+// ---- The rest of the field.
+
+// 0..1: how much a defender `gap` yards off treats a scrambling
+// quarterback who still has the ball up as a man to chase.
+export function freeChase(s, gap, closing) {
+  const n = freeNotice(s);
+  if (n <= 0) return 0;
+  const near = 1 - smooth(6, 14, gap);
+  return n * near * smooth(1.5, 4, closing);
+}
+
+// What a player minds while the quarterback scrambles, eased in and out.
+// `o` is { w, to, side }. Returns how far to turn from `watch`, radians.
+export const createFreeMind = () => ({ w: 0, to: 0, side: 0, turn: 0 });
+export function freeMind(o, s, p, watch, dt, fresh, notice = freeNotice(s)) {
+  const W = notice > 0 ? freeWatch(s, p, watch, notice) : null;
+  const want = W ? W.w : 0;
+  if (W) o.to = W.to;
+  o.w = fresh ? want : clamp(want, o.w - dt / 0.4, o.w + dt / 0.35);
+  if (o.w <= 0) { o.side = 0; o.turn = 0; return 0; }
+  let to = wrap(o.to - watch);
+  if (o.side && to * o.side < -2.5) to += o.side * 2 * Math.PI;
+  else if (Math.abs(to) > 0.4) o.side = Math.sign(to);
+  const goal = to * smooth(0, 1, o.w);
+  // Changing sides goes round the front at a pace a body manages.
+  o.turn = fresh ? goal : o.turn + clamp(goal - o.turn, -7 * dt, 7 * dt);
+  return o.turn;
+}

@@ -4,6 +4,8 @@
 // showed. Nothing applies before `state.free` exists or before he breaks
 // out of his drop.
 
+import { FREE } from "../sim/free-scramble.js";
+
 const DOWNFIELD = Math.PI / 2;
 const TAU = Math.PI * 2;
 const hyp = Math.hypot;
@@ -15,8 +17,15 @@ const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t
 // shift the drop marks that as `broke`; otherwise it is his first steer.
 export const freeSince = (f) => (f.broke === undefined ? f.since : f.broke === null ? Infinity : f.broke);
 
+// Whether he was out of his drop when he threw. A step that only shifted
+// the drop until the throw itself leaves that throw as it was.
+export const freeThrown = (s, ti = s.throwInfo) => !!(s.free && ti && (s.free.broke === undefined ? ti.t >= s.free.since - 1e-6 : ti.t > freeSince(s.free) + 1e-6));
+
 // Whether the player has taken the quarterback out of his drop by now.
-export const scrambling = (s) => !!(s && s.free && s.phase !== "presnap" && s.t >= freeSince(s.free) - 1e-6);
+export const scrambling = (s) => !!(s && s.free && s.phase !== "presnap" && s.t >= freeSince(s.free) - 1e-6 && !(s.throwInfo && s.free.broke !== undefined && !freeThrown(s)));
+
+// How hard he brakes once he has thrown.
+export const freeDecel = (s, p = s.qb) => (s.free && s.free.broke !== undefined && FREE.brake > 0 ? FREE.brake : (p.attrs && p.attrs.decel) || 13);
 
 // Whether he has become a runner by now. On a tape the flags may be the
 // end of the play's, so the times decide.
@@ -120,7 +129,7 @@ export function freeThrowGuess(s, p, at) {
     return [vx + (mx - vx) * w, vy + (my - vy) * w];
   }
   if (r < 0 && v > 0.3) {
-    const decel = (p.attrs && p.attrs.decel) || 13, was = Math.min(9, v - decel * r);
+    const decel = freeDecel(s, p), was = Math.min(9, v - decel * r);
     return [(vx / v) * was, (vy / v) * was];
   }
   return [vx, vy];
@@ -160,8 +169,10 @@ export function freeWatch(s, p, watch, notice) {
   // A receiver still running his route flat out glances back only now and then.
   const beat = ((p.num || 0) * 0.37 + ((p.home && p.home.x) || 0) * 0.11) % 1;
   const glance = smooth(0.55, 0.8, 0.5 + 0.5 * Math.sin((s.t - freeSince(s.free)) * 2.6 + beat * TAU));
+  // Once the scramble drill is on he keeps finding the ball.
+  const drill = s.scramble && Number.isFinite(s.scramble.t0) ? smooth(0.2, 0.7, s.t - s.scramble.t0) : 0;
   const settled = 1 - smooth(4, 7.5, v);
-  const w = notice * Math.max(settled, 0.55 * glance);
+  const w = notice * Math.max(settled, 0.55 * glance, 0.7 * drill);
   return w > 0.01 ? { to, w, off } : null;
 }
 
@@ -211,7 +222,10 @@ export function createFreeRoom() {
             }
             if (!o) mem.set(m.p.id, (o = { x: 0, y: 0, side: 0 }));
             if (runs) {
-              if (!o.side || Math.abs(lat) > 0.5 * need) o.side = lat < 0 ? -1 : 1;
+              // Already moved aside, he stays on that side through a cut.
+              const held = hyp(o.x, o.y) > 0.1 * scale;
+              if (held) { const now = -o.x * uy + o.y * ux; if (Math.abs(now) > 0.05 * scale) o.side = now < 0 ? -1 : 1; }
+              else if (!o.side || Math.abs(lat) > 0.5 * need) o.side = lat < 0 ? -1 : 1;
               const reach = need + Math.min(2.2, v * 0.3) * scale;
               const near = along > 0 ? 1 - smooth(need * 0.6, reach, along) : 1 - smooth(need * 0.8, need * 1.8, -along);
               const push = Math.max(0, need - lat * o.side) * near;
@@ -221,8 +235,10 @@ export function createFreeRoom() {
             dx += gx; dy += gy;
             const e = hyp(dx, dy);
             if (e < need) {
-              const nx = e > 1e-3 ? dx / e : 1, ny = e > 1e-3 ? dy / e : 0;
-              gx += nx * (need - e); gy += ny * (need - e);
+              const was = hyp(o.x, o.y), keep = was > 0.1 * scale && e < 0.5 * need;
+              const nx = keep ? o.x / was : e > 1e-3 ? dx / e : 1, ny = keep ? o.y / was : e > 1e-3 ? dy / e : 0;
+              const b = dx * nx + dy * ny, out = keep ? -b + Math.sqrt(Math.max(0, b * b + need * need - e * e)) : need - e;
+              gx += nx * out; gy += ny * out;
             }
           }
         }
@@ -241,7 +257,7 @@ export function createFreeRoom() {
 // Where a throw goes, as a heading from where he threw it.
 export function freeAim(s, p = s.qb) {
   const ti = s.throwInfo, b = s.ball || {};
-  if (ti && s.t >= ti.t - 1e-6) {
+  if (ti && (s.t >= ti.t - 1e-6 || s.phase === "air")) {
     const to = ti.aim || b.target || (s.byId && s.byId[ti.targetId]), at = ti.qb || b.from || p;
     return to ? Math.atan2(to.y - at.y, to.x - at.x) : null;
   }
@@ -271,8 +287,8 @@ export function steerFree(B, s, p, vx, vy, face, dt, cut, lead = 0) {
   else if (cut) B.dir = face;
   B.run = freeRun(B.v);
   B.since = s.t - freeSince(s.free);
-  const thrown = !!ti && s.t >= ti.t - 1e-6 && !s.carrier;
-  const since = thrown ? s.t - ti.t + lead : -1;
+  const thrown = !!ti && (s.t >= ti.t - 1e-6 || s.phase === "air") && !s.carrier;
+  const since = thrown ? Math.max(0, s.t - ti.t + lead) : -1;
   B.t = since;
   let eyes = freeEyes(s, p);
   B.rate = 10;

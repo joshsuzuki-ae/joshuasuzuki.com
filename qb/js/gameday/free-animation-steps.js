@@ -13,7 +13,7 @@ const UPPER = [1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 20, 21];
 const TOE = 0.32;
 
 const foot = (i) => ({ i, x: 0, y: 0, z: 0, yaw: 0, pitch: TOE, heel: 0, sw: null, down: 0 });
-export const createFreeSteps = () => ({ feet: [foot(0), foot(1)], on: false, z: 0.95, last: 1, rest: 0, v: 0, vx: 0, vy: 0, twist: 0, throwing: false, off: new Float32Array(66), fade: 1, over: 0.2, kind: "", was: new Float32Array(66), has: false, face: 0, hip: 0, hipV: 0, gap: 1, aim: 0, turned: false, look: null, stride: 0 });
+export const createFreeSteps = () => ({ feet: [foot(0), foot(1)], on: false, z: 0.95, last: 1, rest: 0, v: 0, vx: 0, vy: 0, twist: 0, throwing: false, off: new Float32Array(66), fade: 1, over: 0.2, kind: "", was: new Float32Array(66), has: false, face: 0, hip: 0, hipV: 0, gap: 1, aim: 0, turned: false, look: null, stride: 0, ox: 0, oy: 0, settle: 1 });
 
 // Where foot `i` belongs under a man at (x, y) facing `face`.
 function home(i, x, y, face, k, run, out) {
@@ -39,6 +39,7 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
   const v = hyp(vx, vy) / k;
   if (cut || !S.on) {
     S.on = true; S.v = v; S.vx = vx; S.vy = vy; S.rest = 0; S.gap = 1;
+    S.ox = cut ? 0 : J.pelvis[0] - x; S.oy = cut ? 0 : J.pelvis[1] - y; S.settle = cut ? 1 : 0;
     S.z = J.pelvis[2] / k;
     S.hip = cut ? face : Math.atan2(J.hipRight[0], -J.hipRight[1]); S.hipV = 0;
     const run = smooth(2, 4.5, v);
@@ -67,6 +68,7 @@ export function stepFree(S, J, x, y, vx, vy, face, k, dt, cut) {
       return S;
     }
   }
+  S.settle = Math.min(1, S.settle + dt / 0.3);
   const e = 1 - Math.exp(-dt * 22);
   S.v += (v - S.v) * e; S.vx += (vx - S.vx) * e; S.vy += (vy - S.vy) * e;
   const run = smooth(2, 4.5, S.v), moving = v > 0.7;
@@ -175,8 +177,11 @@ export function legsFree(S, J) {
   const k = J.k, c = Math.cos(S.hip), s = Math.sin(S.hip);
   J.hipRight = [s, -c, 0];
   const d = S.z * k - J.pelvis[2];
-  for (const a of [J.pelvis, J.chest, J.neck, J.head]) shift(a, d);
-  for (const A of J.arms) { shift(A.sh, d); shift(A.elbow, d); shift(A.hand, d); }
+  // Wherever the drop had his hips, they come over the spot he is on.
+  const left = 1 - smooth(0, 1, S.settle), ox = S.ox * left, oy = S.oy * left;
+  const move = (a) => { a[0] += ox; a[1] += oy; shift(a, d); };
+  for (const a of [J.pelvis, J.chest, J.neck, J.head]) move(a);
+  for (const A of J.arms) { move(A.sh); move(A.elbow); move(A.hand); }
   const l1 = DIM.thigh * k, l2 = DIM.shin * k;
   for (const F of S.feet) {
     const L = J.legs[F.i], side = F.i ? -1 : 1;
@@ -327,7 +332,7 @@ export function throwFree(S, P, B, face, build, t, dt, cut) {
   S.throwing = true;
   const own = yawOf(P, 14, 18);
   // No trunk twists much past a quarter turn.
-  const raw = own + S.aim + trim, held = clamp(raw, -1.45, 1.2);
+  const raw = own + S.aim + trim, held = clamp(raw, -1.2, 1.1);
   turnUpper(P, held - own);
   S.twist = held; S.turned = true;
   const [lf, lr] = body(B.lean[0] * 0.7, B.lean[1] * 0.7);

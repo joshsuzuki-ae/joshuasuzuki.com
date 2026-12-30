@@ -2,7 +2,7 @@ import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.j
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
 import { DIM, hashId, basePose, buildOf } from "./rig.js";
-import { scrambling, freeSince, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest } from "./free-animation.js";
+import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoom, createFreeBody, steerFree, freeChest } from "./free-animation.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -62,6 +62,8 @@ export function momentOf(state, tape) {
   // came out when the mesh ended.
   const qb = state.qb;
   m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || Math.hypot(qb.vx || 0, qb.vy || 0) > 4.5);
+  // Rounding can put a live step at the very moment of the throw.
+  if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = { id: ti.targetId, t0: ti.commandT ?? ti.t };
   // Scrambling freely he runs at that pace with the ball still up.
   if (phase === "live" && state.free && t >= freeSince(state.free) - 1e-6 && Number.isFinite(state.crossedAt)) m.qbRunner = !!state.qbRunner && t >= state.crossedAt - 1e-6;
   m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
@@ -6100,6 +6102,14 @@ export function createMotion() {
         } else if (ctx.eyes !== p.id && !(r.cur && (r.cur.engaged || r.cur.handTarget || r.cur.beaten))) {
           minds = freeWatch(S, p, want, freeNotice(S));
           if (minds && p.side === "D") want += angleDiff(minds.to, want) * minds.w * (sp > 1.2 ? 0.6 : 0.8);
+          else if (minds && sp < 4.5) {
+            // A receiver who has slowed opens his hips back toward him.
+            let to = angleDiff(minds.to, want);
+            const had = angleDiff(r.face, want);
+            if (Math.abs(had) > 0.3 && to * had < 0 && Math.abs(to) > 2.2) to += Math.sign(had) * 2 * Math.PI;
+            const most = 1.8 - 1.4 * smooth(clamp((sp - 1.5) / 3, 0, 1));
+            want += clamp(to * 0.7, -most, most) * minds.w * (1 - smooth(clamp((sp - 3.5) / 1, 0, 1)));
+          }
         }
       }
       if (!free && r.free) r.free = null;
