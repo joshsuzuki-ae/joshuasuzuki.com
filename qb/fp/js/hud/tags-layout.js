@@ -1,3 +1,4 @@
+import { layoutTouch } from "./tags-touch.js";
 // Where the tags over players go, frame after frame. No DOM here, so it runs
 // under Node.
 //
@@ -13,9 +14,7 @@
 // toward that place at a capped speed, as an offset from home, so a tag
 // still moves with the picture exactly.
 //
-// Under a thumb the chips also glide to and from the edges. There a chip
-// avoids any place it would have to cross another to reach, and bends around
-// one that is in its way.
+// Under a thumb (`sticky`) the chips are laid out by tags-touch.js instead.
 
 export const LAYOUT = Object.freeze({
   gap: 6, // between two tags
@@ -32,8 +31,6 @@ export const LAYOUT = Object.freeze({
   ahead: 0.2,  // seconds of approach a tag makes room for
   lower: 3, // how much lower a tag must be to take precedence
   cross: 100, // what climbing past another tag costs
-  through: 200, // what gliding through another chip costs
-  detour: 0.4, // seconds a chip spends bending around others in one move
 });
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -68,6 +65,8 @@ export function createTagLayout(options = {}) {
 export function resetTagLayout(L) {
   L.tags.clear();
   L.n = 0;
+  L.touch = null;
+  L.hudWas = null;
 }
 
 function take(L, l, t, r, b, kind, T = null) {
@@ -145,63 +144,12 @@ function crossing(L, T) {
   let n = 0;
   for (let i = L.hud; i < L.n; i++) {
     const q = L.taken[i];
-    if (q.kind !== TAG && !(L.sticky && q.kind === COL)) continue;
+    if (q.kind !== TAG) continue;
     const qx = (q.l + q.r) / 2;
     const qy = (q.t + q.b) / 2;
     if (Math.abs(qx - L.at.x) > 80 * L.k || Math.abs(qy - L.at.y) > 130 * L.k) continue;
     const was = T.cy - (q.T ? q.T.cy : qy);
     if (Math.abs(was) > 10 * L.k && was * (L.at.y - qy) < 0) n++;
-  }
-  return n;
-}
-
-// Whether the straight way from x0, y0 to x1, y1 passes through a box.
-function passes(x0, y0, x1, y1, cx, cy, hw, hh) {
-  let t0 = 0;
-  let t1 = 1;
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  if (Math.abs(dx) < 1e-6) {
-    if (Math.abs(x0 - cx) >= hw) return false;
-  } else {
-    const a = (cx - hw - x0) / dx;
-    const b = (cx + hw - x0) / dx;
-    t0 = Math.max(t0, Math.min(a, b));
-    t1 = Math.min(t1, Math.max(a, b));
-    if (t0 >= t1) return false;
-  }
-  if (Math.abs(dy) < 1e-6) return Math.abs(y0 - cy) < hh;
-  const a = (cy - hh - y0) / dy;
-  const b = (cy + hh - y0) / dy;
-  return Math.max(t0, Math.min(a, b)) < Math.min(t1, Math.max(a, b));
-}
-
-// How many other chips T would glide through on its way to x, y. Brushing
-// past one doesn't count, nor does leaving one it already covers.
-function through(L, T, x, y) {
-  const x0 = T.cx;
-  const y0 = T.cy;
-  if (Math.hypot(x - x0, y - y0) < T.hh) return 0;
-  const brush = 20 * L.k;
-  let n = 0;
-  for (let i = L.hud; i < L.n; i++) {
-    const q = L.taken[i];
-    if (q.kind !== COL) continue;
-    const qx = (q.l + q.r) / 2;
-    const qy = (q.t + q.b) / 2;
-    const hw = (q.r - q.l) / 2 + T.hw - brush;
-    const hh = (q.b - q.t) / 2 + T.hh - brush;
-    if (Math.abs(x0 - qx) < hw && Math.abs(y0 - qy) < hh) continue;
-    if (passes(x0, y0, x, y, qx, qy, hw, hh)) n++;
-  }
-  // Those in view, whether or not they have taken their places yet.
-  for (let i = 0; i < L.order.length; i++) {
-    const U = L.order[i];
-    if (U === T || U.side || U.fresh) continue;
-    const hw = U.hw + T.hw - brush;
-    const hh = U.hh + T.hh - brush;
-    if (Math.abs(x0 - U.cx) < hw && Math.abs(y0 - U.cy) < hh) continue;
-    if (passes(x0, y0, x, y, U.cx, U.cy, hw, hh)) n++;
   }
   return n;
 }
@@ -218,7 +166,6 @@ function costOf(L, T, way, early = false) {
   if (W.dx && L.at.by === TAG) d = Math.max(d, T.hw * 2) + T.hw * 2;
   let c = d * W.k + W.c * L.k;
   if (T.placed || (T.wasSide && !T.fresh && T.slides)) c += crossing(L, T) * L.o.cross * L.k;
-  if (L.sticky && !T.fresh) c += through(L, T, L.at.x, L.at.y) * L.o.through * L.k;
   const px = T.kx;
   const py = T.ky;
   if (T.placed && T.way) {
@@ -318,18 +265,6 @@ function placeOne(L, T, box, dt, fresh) {
         return;
       }
       if (ok) now = costOf(L, T, T.way);
-      // When that way suddenly leads much further off, look again at once.
-      if (ok && L.sticky && !T.hold && Math.hypot(L.at.x - T.hx - T.kx, L.at.y - T.hy - T.ky) > T.hh * 2.5 && Math.hypot(L.at.x - T.hx, L.at.y - T.hy) > Math.hypot(T.kx, T.ky)) {
-        const x = L.at.x;
-        const y = L.at.y;
-        const w = choose(L, T, box, T.way, true);
-        if (w > 0 && L.cost < now * 0.6 && now - L.cost > 24 * L.k) {
-          settleOn(L, T, w, L.at.x, L.at.y);
-          return;
-        }
-        L.at.x = x;
-        L.at.y = y;
-      }
     }
     if (ok) {
       const x = L.at.x;
@@ -391,16 +326,10 @@ function placeOne(L, T, box, dt, fresh) {
   settleOn(L, T, w, L.at.x, L.at.y);
 }
 
-const nearer = (a, b) => a.near - b.near;
 const earlier = (a, b) => a.seq - b.seq;
-// Chips leaving a column together take their places from the lowest up, as
-// they were drawn, so they don't cross on the way in.
-const lowestFirst = (a, b) => (a.enters && b.enters ? b.cy - a.cy || a.seq - b.seq : a.seq - b.seq);
-
 // The men past one edge, in a column down it in the order given. The column
 // starts at `level` and slides as one to the nearest stretch the HUD leaves.
-// A sticky column above `level` fills upward, the nearest man lowest.
-function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
+function placeColumn(L, list, side, box, level, extra, above, rows) {
   const n = list.length;
   if (!n) return;
   let hw = 0;
@@ -445,35 +374,6 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
       return;
     }
   }
-  const upward = sticky && above;
-  if (sticky) {
-    // Under a thumb a chip that is there stays there; one arriving takes the
-    // free place nearest where it left the picture.
-    if (upward) list.sort(nearer);
-    const base = L.n;
-    let ok = true;
-    for (const T of list) {
-      T.kept = !T.fresh && T.wasSide === side && T.ey >= top - 0.01 && T.ey <= bottom + 0.01 && !hit(L, x, T.ey, hw, ch, 0, 0);
-      if (T.kept) put(T, T.ey);
-    }
-    let next = upward ? clamp(level, top, bottom) : want;
-    for (const T of list) {
-      if (T.kept) continue;
-      // Arriving later it takes the nearest free place to where it left,
-      // no more than a row below the column's foot, and on the side of the
-      // others it was already on.
-      const from = T.fresh ? next : above ? Math.min(T.cy, level + pitch) : T.cy;
-      const y = freeInColumn(L, x, clamp(from, top, bottom), hw, ch, top, bottom, above, T.fresh ? NaN : T.cy);
-      if (y === null) {
-        ok = false;
-        break;
-      }
-      put(T, y);
-      next = upward ? y - pitch : y + pitch;
-    }
-    if (ok) return;
-    L.n = base;
-  }
   const span = (n - 1) * pitch;
   const fits = (y0) => y0 >= top - 0.01 && y0 + span <= bottom + 0.01 && !hit(L, x, y0 + span / 2, hw, ch + span / 2, 0, 0);
   let start = null;
@@ -493,7 +393,7 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
     }
   }
   if (start !== null) {
-    for (let i = 0; i < n; i++) put(list[i], start + (upward ? n - 1 - i : i) * pitch);
+    for (let i = 0; i < n; i++) put(list[i], start + i * pitch);
     return;
   }
   // No one stretch holds them all: one after another around what is there.
@@ -506,35 +406,17 @@ function placeColumn(L, list, side, box, level, extra, sticky, above, rows) {
   }
 }
 
-// What it costs a chip coming from height `was` to climb past the chips in
-// the column on its way to y.
-function pastColumn(L, x, was, y, hw) {
-  let c = 0;
-  for (let i = L.hud; i < L.n; i++) {
-    const q = L.taken[i];
-    if (q.kind !== COL || x + hw <= q.l || x - hw >= q.r) continue;
-    const qy = (q.t + q.b) / 2;
-    if ((qy - was) * (qy - y) < 0) c += L.o.through * L.k;
-  }
-  return c;
-}
-
-function freeInColumn(L, x, want, hw, hh, top, bottom, up = false, was = NaN) {
-  const comes = !Number.isNaN(was);
+function freeInColumn(L, x, want, hw, hh, top, bottom) {
   let best = null;
   let bd = Infinity;
-  if (!hit(L, x, want, hw, hh, 0, 0)) {
-    bd = comes ? pastColumn(L, x, was, want, hw) : 0;
-    if (!bd) return want;
-    best = want;
-  }
+  if (!hit(L, x, want, hw, hh, 0, 0)) return want;
   for (let i = 0; i < L.n; i++) {
     const q = L.taken[i];
     if (x + hw <= q.l || x - hw >= q.r) continue;
     for (let s = 0; s < 2; s++) {
       const y = s ? q.t - hh : q.b + hh;
       if (y < top - 0.01 || y > bottom + 0.01) continue;
-      const d = Math.abs(y - want) * (up && y > want ? 2 : 1) + (s ? 0.5 : 0) + (comes ? pastColumn(L, x, was, y, hw) : 0);
+      const d = Math.abs(y - want) + (s ? 0.5 : 0);
       if (d < bd && !hit(L, x, y, hw, hh, 0, 0)) {
         bd = d;
         best = y;
@@ -547,7 +429,7 @@ function freeInColumn(L, x, want, hw, hh, top, bottom, up = false, was = NaN) {
 function tagFor(L, id) {
   let T = L.tags.get(id);
   if (!T) {
-    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false, from: 0, slid: 0, enters: false, bent: 0, turn: 0, bx: 0, by: 0 };
+    T = { id, hw: 0, hh: 0, hx: 0, hy: 0, gx: 0, gy: 0, kx: 0, ky: 0, ox: 0, oy: 0, cx: 0, cy: 0, fx: 0, fy: 0, ey: 0, way: 0, since: 0, want: 0, side: 0, wasSide: 0, placed: false, seen: -9, hold: false, loose: false, kept: false, fresh: true, vx: 0, vy: 0, row: 0, near: 0, seq: 0, it: null, slides: true, sliding: false, from: 0, slid: 0 };
     L.tags.set(id, T);
   }
   return T;
@@ -559,20 +441,12 @@ const resting = (T) => !T.side && !T.fresh && !T.wasSide && T.way === 0 && !T.ho
 function rank(L, items) {
   const order = L.order;
   order.length = 0;
-  const first = L.seq;
-  let enter = 0;
   for (let i = 0; i < items.length; i++) {
     const T = L.tags.get(items[i].id);
-    T.enters = L.sticky && !T.side && !T.fresh && !!T.wasSide;
-    if (T.enters) enter++;
     if (!T.side && (T.fresh || T.wasSide)) T.seq = ++L.seq;
     order.push(T);
   }
-  if (enter > 1 && enter === L.seq - first) {
-    order.sort(lowestFirst);
-    let seq = first;
-    for (let i = 0; i < order.length; i++) if (order[i].enters) order[i].seq = ++seq;
-  } else order.sort(earlier);
+  order.sort(earlier);
   const lower = L.o.lower * L.k;
   for (let j = 1; j < order.length; j++) {
     const U = order[j];
@@ -623,77 +497,32 @@ function around(L, T, x, y) {
   return wall;
 }
 
-// How deep a chip drawn at x, y sinks into the others or the HUD.
-function sunk(L, T, x, y) {
-  const give = 8 * L.k;
-  let s = 0;
-  for (let i = 0; i < L.order.length; i++) {
-    const U = L.order[i];
-    if (U === T) continue;
-    const w = T.hw + U.hw - give - Math.abs(U.cx - x);
-    const h = T.hh + U.hh - give - Math.abs(U.cy - y);
-    if (w > 0 && h > 0) s += Math.min(w, h);
+// Whether a piece of the HUD has just opened over a tag drawn at x, y.
+function openedOver(L, T, x, y) {
+  if (!L.opened || T.loose) return false;
+  const hw = T.hw - L.g - 2;
+  const hh = T.hh - L.g - 2;
+  const under = (q) => x - hw < q.r && x + hw > q.l && y - hh < q.b && y + hh > q.t;
+  for (let i = 0; i < L.hud; i++) {
+    if (!under(L.taken[i])) continue;
+    for (const q of L.opened) if (under(q)) return false;
+    return true;
   }
-  if (T.loose) return s;
+  return false;
+}
+
+// Note the HUD's pieces, and keep last frame's when they have changed.
+function watchHud(L) {
+  let sig = L.hud;
   for (let i = 0; i < L.hud; i++) {
     const q = L.taken[i];
-    const w = Math.min(x + T.hw, q.r) - Math.max(x - T.hw, q.l);
-    const h = Math.min(y + T.hh, q.b) - Math.max(y - T.hh, q.t);
-    if (w > 0 && h > 0) s += Math.min(w, h);
+    sig = (sig * 31 + Math.round(q.l) * 7 + Math.round(q.t) * 13 + Math.round(q.r) * 3 + Math.round(q.b)) % 1e9;
   }
-  return s;
-}
-
-// Turns off the straight way, gentlest first: [cos, sin, which side].
-const TURNS = [0.6, -0.6, 1.1, -1.1, 1.57, -1.57].map((a) => [Math.cos(a), Math.sin(a), Math.sign(a)]);
-
-function unbend(T) {
-  T.bent = T.turn = T.bx = T.by = 0;
-}
-
-// When the way ahead runs into another chip, step off to the side of it.
-// Once it has set off one way it doesn't double back, so it never shivers.
-function bend(L, T, ex, ey, d, by) {
-  const x = T.hx + T.ox;
-  const y = T.hy + T.oy;
-  const ux = ex / d;
-  const uy = ey / d;
-  const look = 20 * L.k;
-  const ahead = Math.min(d, Math.max(by, look));
-  const now = sunk(L, T, x, y) + 0.01;
-  if (sunk(L, T, x + ux * ahead, y + uy * ahead) <= now) return false;
-  const I = L.inner;
-  let best = -Infinity;
-  let bx = 0;
-  let bv = 0;
-  let turn = 0;
-  for (let i = 0; i < TURNS.length; i++) {
-    const c = TURNS[i][0];
-    const s = TURNS[i][1];
-    const side = TURNS[i][2];
-    const vx = ux * c - uy * s;
-    const vy = ux * s + uy * c;
-    if (T.turn && vx * T.bx + vy * T.by < -0.2) continue;
-    const nx = x + vx * by;
-    const ny = y + vy * by;
-    if (nx < I.left + T.hw - 0.01 || nx > I.right - T.hw + 0.01 || ny < I.top + T.hh - 0.01 || ny > I.bottom - T.hh + 0.01) continue;
-    const p = sunk(L, T, x + vx * look, y + vy * look);
-    if (p > now) continue;
-    const score = c - p - (T.turn && side !== T.turn ? 0.8 : 0);
-    if (score > best) {
-      best = score;
-      bx = vx;
-      bv = vy;
-      turn = side;
-    }
-  }
-  if (!turn) return false;
-  T.turn = turn;
-  T.bx = bx;
-  T.by = bv;
-  T.ox += bx * by;
-  T.oy += bv * by;
-  return true;
+  L.opened = null;
+  if (L.hudWas && sig === L.hudSig) return;
+  L.opened = L.hudWas || null;
+  L.hudSig = sig;
+  L.hudWas = L.taken.slice(0, L.hud).map((q) => ({ l: q.l, t: q.t, r: q.r, b: q.b }));
 }
 
 // Lay out one frame.
@@ -706,8 +535,10 @@ function bend(L, T, ex, ey, d, by) {
 //   avoid  rects { left, top, right, bottom } of the HUD.
 //   dt     seconds since the last frame.
 //   opts   { level, above, rows, edgeGap, sticky, scale, gap }
-// Each item gets cx, cy (its center as drawn) and gx, gy (where it is going).
+// Each item gets cx, cy (its center as drawn) and gx, gy (where it is going),
+// and under a thumb `hop`, which counts the times it was handed off.
 export function layoutTags(L, items, box, avoid, dt, opts = {}) {
+  if (opts.sticky) return layoutTouch(L, items, box, avoid, dt, opts, tagFor, take);
   const o = L.o;
   const k = opts.scale || 1;
   const gap = (opts.gap ?? o.gap) * k;
@@ -727,14 +558,15 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
     }
   }
   L.hud = L.n;
+  watchHud(L);
   const left = L.cols.l;
   const right = L.cols.r;
   left.length = right.length = 0;
   // Boxes are grown by half the gap, and the bounds with them.
-  const g = gap / 2;
+  const g = (L.g = gap / 2);
   const inner = L.inner;
   L.k = k;
-  L.sticky = !!opts.sticky;
+  L.sticky = false;
   inner.left = box.left - g;
   inner.top = box.top - g;
   inner.right = box.right + g;
@@ -770,8 +602,8 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
   }
   const level = opts.level ?? (box.top + box.bottom) / 2;
   const extra = Math.max(0, (opts.edgeGap ?? o.gap) * k - gap) / 2;
-  placeColumn(L, left, -1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
-  placeColumn(L, right, 1, inner, level, extra, !!opts.sticky, !!opts.above, opts.rows || 0);
+  placeColumn(L, left, -1, inner, level, extra, !!opts.above, opts.rows || 0);
+  placeColumn(L, right, 1, inner, level, extra, !!opts.above, opts.rows || 0);
   const order = rank(L, items);
   for (let i = 0; i < order.length; i++) {
     const T = order[i];
@@ -801,12 +633,6 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
       T.kx = T.gx - T.hx;
       T.ky = T.gy - T.hy;
       take(L, T.gx - T.hw, T.gy - T.hh, T.gx + T.hw, T.gy + T.hh, TAG, T);
-      // A chip still on its way also holds the place it is drawn in.
-      if (L.sticky && !T.fresh && !moved && Math.hypot(T.ox - T.kx, T.oy - T.ky) > T.hh / 2) {
-        const x = T.hx + T.ox;
-        const y = T.hy + T.oy;
-        take(L, x - T.hw, y - T.hh, x + T.hw, y + T.hh, TAG, T);
-      }
     }
     const tx = T.gx - T.hx;
     const ty = T.gy - T.hy;
@@ -814,7 +640,6 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
       T.ox = tx;
       T.oy = ty;
       T.sliding = false;
-      unbend(T);
     } else {
       // A column's place is fixed on screen, so its offset carries the move.
       if (T.side || moved) {
@@ -826,12 +651,16 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
         T.sliding = true;
         T.from = T.wasSide;
         T.slid = 0;
-        unbend(T);
       }
       const ex = tx - T.ox;
       const ey = ty - T.oy;
       const d = Math.hypot(ex, ey);
-      if (d > 0) {
+      if (d > 6 && !T.hold && openedOver(L, T, T.hx + T.ox, T.hy + T.oy)) {
+        // Out from under a panel that opened over it at once.
+        T.ox = tx;
+        T.oy = ty;
+        T.sliding = false;
+      } else if (d > 0) {
         const hurry = !T.sliding && !T.side && d > 2 && covers(L, T, T.hx + T.ox, T.hy + T.oy);
         const speed = T.sliding ? o.slide : hurry ? o.hurry : o.speed;
         const ease = T.sliding ? 0.09 : hurry ? 0.04 : o.ease;
@@ -842,15 +671,12 @@ export function layoutTags(L, items, box, avoid, dt, opts = {}) {
         if (wall) {
           // Out of the column first, then along past it.
           T.ox += Math.sign(wall) * Math.min(Math.abs(wall), by);
-        } else if (L.sticky && d > 4 && T.bent < o.detour && bend(L, T, ex, ey, d, by)) {
-          T.bent += step;
         } else {
           T.ox += (ex / d) * by;
           T.oy += (ey / d) * by;
           if (by >= d) T.sliding = false;
         }
       } else T.sliding = false;
-      if (d <= 4 && T.turn) unbend(T);
     }
     T.placed = true;
     T.cx = clamp(T.hx + T.ox, inner.left + T.hw, Math.max(inner.left + T.hw, inner.right - T.hw));

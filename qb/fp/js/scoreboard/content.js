@@ -2,18 +2,12 @@
 // clock, down and spot as the score bug, in the same order.
 import { clockText, spotText, downText } from "../../../js/sim/series.js";
 import { teamByCode } from "../../../js/render/teams.js";
-import { liveBoard, boardTeam, downWords, spotWords } from "../../../js/gameday/scoreboard.js";
+import { liveBoard, boardTeam, downWords } from "../../../js/gameday/scoreboard.js";
+import { newsOf } from "./news.js";
+import { dailySpot } from "./spot.js";
 
-const OVER = {
-  downs: ["TURNOVER ON DOWNS", "bad"],
-  td: ["TOUCHDOWN", "good"],
-  fg: ["FIELD GOAL GOOD", "good"],
-  fgMiss: ["FIELD GOAL MISSED", "bad"],
-  punt: ["PUNT", ""],
-  int: ["INTERCEPTION", "bad"],
-  fumble: ["FUMBLE", "bad"],
-  safety: ["SAFETY", "bad"],
-};
+export { newsOf };
+
 const LOST = new Set(["downs", "int", "fumble", "safety", "punt", "fgMiss"]);
 
 const up = (s) => String(s ?? "").toUpperCase();
@@ -35,14 +29,6 @@ function teamsOf(game, theme) {
   const mine = (fits && (theme.road ? theme.away : theme.home)) || teamByCode(sit.offense);
   const theirs = (fits && (theme.road ? theme.home : theme.away)) || teamByCode(sit.defense);
   return [mine, theirs];
-}
-
-export function newsOf(game, ser) {
-  if (game.pendingTwoPt) return ["2-PT TRY", ""];
-  if (ser.pendingTry) return ["TOUCHDOWN", "good"];
-  if (!ser.over) return ["", ""];
-  if (ser.over.kind === "clock") return [ser.quarter === 2 && !ser.over.final ? "HALFTIME" : "FINAL", ""];
-  return OVER[ser.over.kind] || ["DRIVE OVER", ""];
 }
 
 // `elapsed`: seconds of a play under way (clock.js). `news` and `tone`
@@ -81,7 +67,7 @@ export function dailyBoard(sc, s, theme) {
     quarter: up(sc.quarter),
     clock: String(sc.clock || ""),
     down: downWords(s.down, s.togo, s.los),
-    spot: spotWords(s.los),
+    spot: dailySpot(s.los),
     los: s.los,
     togo: s.togo,
   });

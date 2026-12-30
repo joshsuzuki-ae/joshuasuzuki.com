@@ -143,3 +143,14 @@ export function boundsOf(s) {
   if (Number.isFinite(line) && line < 100) { if ((r.yards || 0) >= s.togo) lo = Math.max(lo, line); else hi = Math.min(hi, line); }
   return { lo, hi };
 }
+
+// How far an engaged rusher is winning his rep, 0..1: a quick win shows
+// from the start, and any win shows as it comes due.
+export function oddsOf(s, b) {
+  const r = b.rush;
+  if (!r || r.phase !== "engaged") return 0.5;
+  if (!Number.isFinite(r.winT)) return 0.15;
+  const base = Math.min(0.8, Math.max(0.15, 0.5 + (2.9 - r.winT) * 0.35)), due = shedIn(s, b);
+  const near = Math.min(1, Math.max(0, 1 - (due - 0.4) / 1.6));
+  return base + (1 - base) * near;
+}

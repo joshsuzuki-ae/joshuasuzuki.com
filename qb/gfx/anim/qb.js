@@ -12,6 +12,10 @@ import { add, sub, mul, mad, mix, len, norm, perp, put3, put4, get3, get4, ID, q
 import { BALL, createGrip, stepGrip, hold, clearChest } from "./grip.js";
 import { FREE } from "./intent.js";
 import { fakeMate, fakePlan, drawnAt } from "./avoid.js";
+import { readArms, mixArms } from "./layers/passer/hands.js";
+import { planOf } from "./layers/passer/plan.js";
+import { stepCast, beneath, over, leftover, castFeet } from "./layers/passer/cast.js";
+import { castArms, gatherAt } from "./layers/passer/arms.js";
 import { pickThrow, throwBody, throwArm, START, COCK } from "./qb-throw.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -78,8 +82,8 @@ export function createQb(m, lib) {
 
 function sinceThrow(s, ctx) {
   const ti = s.throwInfo;
-  if (!ti || s.phase === "live" || s.phase === "presnap" || s.t < ti.t) return -1;
-  return s.t - ti.t + playLead(ctx) + (s.phase === "dead" && !ctx.replay ? ctx.deadFor || 0 : 0);
+  if (!ti || s.phase === "live" || s.phase === "presnap" || s.t < ti.t - (s.tape ? 1e-6 : 0)) return -1;
+  return Math.max(0, s.t - ti.t) + playLead(ctx) + (s.phase === "dead" && !ctx.replay ? ctx.deadFor || 0 : 0);
 }
 
 // Kinds a later game might give the same moments.
@@ -94,6 +98,11 @@ const keeps = (k) => own(k) || (!FREE.has(k) && k !== "block" && k !== "clap" &&
 function modeOf(C, m, F) {
   const I = m.intent, s = F.play, q = m.it.pose;
   let k = I.kind;
+  // On a tape he leaves a mesh ride in time to wind up.
+  if ((k === "ride" || k === "mesh") && s.tape && s.phase === "live" && s.drop && s.drop.mesh && !s.drop.run && !s.drop.shovel && s.throwInfo) {
+    const P = planOf(s, m.seed, m.frame.k);
+    if (P && s.t >= P.take) k = "pocket";
+  }
   // A fake the game may one day draw as a ride.
   if (k === "ride" && s.drop && s.drop.fake && !s.drop.mesh && !s.drop.run && !s.drop.rpo && !s.drop.option && !s.drop.shovel && s.phase === "live") k = "fake";
   if (I.eyes || I.down || I.rising > 0 || Math.abs(q.fall || 0) > 0.05 || THEIRS.has(k) || F.ctx.huddle) return "";
@@ -103,7 +112,11 @@ function modeOf(C, m, F) {
     if (s.ball.state !== "held" || s.carrier || s.qbRunner || !keeps(k)) return "";
     // Up to a handoff he waits with the source that will show the mesh.
     const d = s.drop || {};
-    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && !s.throwQueue && s.t < (d.shovel || d.mesh)))) return "";
+    if (d.mesh && (d.run || (!(s.qbPulled && !old(s, F)) && !s.throwQueue && s.t < (d.shovel || d.mesh)))) {
+      // On a tape he comes out of the mesh in time to wind up.
+      const P = s.tape && !d.run && !d.shovel ? planOf(s, m.seed, m.frame.k) : null;
+      if (!P || s.t < P.take) return "";
+    }
     const r = s.throwQueue && s.byId[s.throwQueue.id];
     if (r && (k === "load" || !OWN.has(k))) return r.routeKey !== "shovel" ? "load" : "";
     return "pocket";
@@ -115,7 +128,7 @@ function modeOf(C, m, F) {
   if (I.ball.on > 0 || !FREE.has(k) || I.bow > 0 || I.over) return "";
   // Walks off once the play is over and the follow-through has run out.
   if (s.phase === "dead" && since > 0.75 && ((k !== "stand" && k !== "wait") || I.speed > 1.2)) return "";
-  if (!mine) return since < 0.5 || (m.cut && s.phase !== "dead") ? "after" : "";
+  if (!mine) return since < (s.tape ? 1.3 : 0.5) || (m.cut && s.phase !== "dead") ? "after" : "";
   return "after";
 }
 
@@ -130,7 +143,11 @@ export function stepQb(C, m, F, dt, cut, off = false) {
   else if (mode && !C.on) { C.on = C.fresh = C.enter = true; C.th = null; stopPass(C, 0); copy(C.was, m.base); Object.assign(C.wasF, m.before); C.took = null;
     // Out of a mesh ride at once, carrying off what differs from the pose shown.
     const d = F.play.drop;
-    if (d && d.mesh && d.rpo && C.fade <= 0 && !(m.owned > 0.05) && !(m.leaving > 0)) { copy(C.was, m.prev); C.took = { t: 0, held: m.grip.on > 0 }; C.fade = C.w = 1; }
+    if (d && d.mesh && (d.rpo || F.play.tape) && C.fade <= 0 && !(m.owned > 0.05) && !(m.leaving > 0)) {
+      copy(C.was, m.prev); C.took = { t: 0, held: m.grip.on > 0, over: 0.22 }; C.fade = C.w = 1;
+      const P = F.play.tape ? planOf(F.play, m.seed, m.frame.k) : null;
+      if (P) { C.took.over = clamp(P.rel - F.play.t - 0.1, 0.22, 0.32); C.took.calm = true; }
+    }
   }
 }
 function stopPass(C, spent) { const T = C.pass; T.on = T.gone = false; T.w = 0; T.spent = spent; T.t = 0; T.kind = ""; }
@@ -160,7 +177,7 @@ export function applyQb(C, m, F, dt) {
   else mixOver(C, m);
 }
 function carryOn(C, m, dt) {
-  const K = C.took, o = C.pose, over = 0.22;
+  const K = C.took, o = C.pose, over = K.over || 0.22;
   if (!K.q) {
     rebase(C.was, C.wasF, m.frame);
     K.q = []; K.p = sub(get3(C.was.p, 0), get3(o.p, 0)); K.s = sub(get3(C.was.s, 0), get3(o.s, 0));
@@ -182,6 +199,7 @@ function leave(C, m) {
 
 function mixOver(C, m) {
   const { sk, base, fk } = m, w = C.w, g = fkOf(sk, C.pose, C.fk), A = copy(C.tmp, base);
+  const under = m.intent.down ? null : readArms(sk, base, fk);
   const below = sk.sides.map((S) => [P(fk, S.foot), Q(fk, S.foot), Q(fk, S.toe), P(fk, S.leg.b), P(fk, S.leg.a)]);
   blend(base, A, C.pose, w);
   const a = get4(A.q, 4), b = get4(C.pose.q, 4), ya = yawOf(a), d = wrap(yawOf(b) - ya);
@@ -195,6 +213,7 @@ function mixOver(C, m) {
     const hint = qv(Q(fk, 1), [S.sg * 0.2, 0, 1]);
     setLeg(sk, base, fk, i, t, mad(mix(norm(pa, hint), norm(pb, hint), w), norm(perp(hint, n), hint), 0.4), qs(B[1], Q(g, S.foot), w), qs(B[2], Q(g, S.toe), w), 0.006);
   }
+  if (under) mixArms(sk, base, fk, under, readArms(sk, C.pose, g), w);
 }
 
 // ---- Reading the play.
@@ -214,13 +233,13 @@ function lookGoal(C, m, F) {
 
 function reset(C, m, F) {
   const s = F.play, sk = m.sk, f = m.frame, d = s.drop || {};
-  C.underC = snapDuration(s) < 0.2;
+  C.snap = snapDuration(s); C.underC = C.snap < 0.2;
   C.clock = (m.seed % 100) * 0.137 + (s.t || 0);
   C.vx = m.intent.vx; C.vy = m.intent.vy; C.ax = C.ay = 0;
   C.lastLift = -1; C.sinceLift = 9; C.rest = 0; C.chop = 0.4; C.n = 0; C.gait = 0; C.side = 0; C.ending = 0; C.closing = false; C.way = "";
   C.depth = d.setDepth ? Math.max(0, d.setDepth - (C.underC ? 0.9 : 5)) : 3;
   C.aim = undefined; C.fakeTo = DOWNFIELD - 2.2; C.fakeSide = 0; C.near = 0; C.fakeDone = false; C.met = null; C.swing = 0;
-  C.grip = createGrip(); C.low = createGrip(); stepGrip(C.low, "belly", 1, 1, 0, true); C.arms = [null, null]; C.built = false; C.loose = 0; C.fixing = false; C.bob = 0; C.jump = false; C.sock = { s: Array.from(sk.socket), q: Array.from(ID) }; C.sink = 0;
+  C.grip = createGrip(); C.low = createGrip(); stepGrip(C.low, "belly", 1, 1, 0, true); C.arms = [null, null]; C.built = false; C.loose = 0; C.fixing = false; C.bob = 0; C.jump = false; C.sock = { s: Array.from(sk.socket), q: Array.from(ID) }; C.sink = 0; C.rest2 = null; C.jumpT = 0; C.jumpH = 0; C.jumpAt = 0; C.deep = 0;
   if (C.enter) {
     const g = fkOf(sk, C.was, makeFK());
     C.seedFrom = { hip: C.wasF.face + yawOf(Q(g, 1)), chest: C.wasF.face + yawOf(Q(g, 4)), head: C.wasF.face + yawOf(Q(g, 6)), feet: sk.sides.map((S) => toWorld(C.wasF, P(g, S.foot))) };
@@ -251,13 +270,14 @@ function recall(s, t) {
 }
 
 // When he begins to turn for a fake.
-const span0 = (s, plan) => Math.max(snapDuration(s) * 0.8, plan.t - 0.72);
+const span0 = (s, plan) => Math.max(snapDuration(s) * 0.9, plan.t - 0.72);
 
 // ---- Thinking: where everything wants to be.
 function think(C, m, F, dt, ahead) {
   const I = m.intent, s = F.play, f = m.frame, k = f.k, sk = m.sk, d = s.drop || {};
   if (C.fresh) reset(C, m, F);
   const init = C.fresh; C.fresh = false;
+  beneath(C);
   const mode = C.mode, t = (s.t || 0) + playLead(F.ctx) - ahead;
   const X = f.x - I.vx * ahead, Y = f.y - I.vy * ahead;
   C.clock += dt;
@@ -318,7 +338,8 @@ function think(C, m, F, dt, ahead) {
     C.fakeDone = kept.done; C.side = kept.side; C.closing = kept.closing; C.way = kept.way;
   }
 
-  const ready = ease2(C.ready, mode !== "stance" && (C.underC ? t > 0.06 : snapT > -0.08) ? 1 : 0, C.underC ? 0.09 : 0.08);
+  // The ball stays where it was caught until it has arrived.
+  const ready = ease2(C.ready, mode !== "stance" && (C.underC ? t > 0.08 : snapT > -0.03) ? 1 : 0, C.underC ? 0.09 : 0.08);
   const watch = ease2(C.watch, mode === "after" ? 1 : 0, 0.25);
 
   // Where he looks. The simulated eyes sweep wide early in a drop.
@@ -378,9 +399,12 @@ function think(C, m, F, dt, ahead) {
     }
     const op = dropping ? smooth(C.underC ? 0 : 0.04, C.underC ? 0.15 : 0.2, t) : ready;
     if (op < 1) { hipG = lerp(DOWNFIELD, hipG, op); chestG = lerp(DOWNFIELD, chestG, op); }
+    // His chest stays square to the snap until it is in his hands.
+    const sq = 1 - smooth(C.snap - 0.08, C.snap + 0.14, t);
+    if (sq > 0) { chestG = lerp(chestG, DOWNFIELD, 0.85 * sq); hipG = lerp(hipG, DOWNFIELD, 0.35 * sq); }
     if (fk_ > 0.01 && !kept) {
       hipG = lerp(hipG, C.fakeTo, fk_);
-      chestG = lerp(chestG, C.fakeTo + clamp(C.fakeSide * 0.5, -0.4, 0.4), fk_);
+      chestG = lerp(chestG, C.fakeTo + clamp(C.fakeSide * 0.5, -0.4, 0.4), fk_ * (1 - 0.7 * sq));
     }
   }
   if (mode === "after") C.ending = Math.max(0, C.ending - dt / 0.4);
@@ -420,7 +444,7 @@ function think(C, m, F, dt, ahead) {
   const turned = (S, g, hl, rate) => (still ? (set(S, g), g) : follow(S, g, hl, rate, dt));
 
   // Hip rhythm.
-  const th = C.th;
+  const cast = C.th && C.th.full ? C.th : null, th = cast ? null : C.th;
   chestG += (sw[2] * 1.5) * live;
   let hip, chest;
   const T = th ? throwBody(th.S, th.t) : null;
@@ -470,6 +494,8 @@ function think(C, m, F, dt, ahead) {
     const g = off(th.aim, 0, T.drive * k * (1 - ease((th.t - th.S.hold) / 1.4)) * (1 - 0.8 * moving)), ke = ease(th.e);
     ox = lerp(ox, g[0], ke); oy = lerp(oy, g[1], ke);
   }
+  const lo = leftover(C, dt);
+  if (lo) { ox += lo[0]; oy += lo[1]; }
   ease2(C.ox, ox, th && !th.done ? 0.06 : 0.1);
   ease2(C.oy, oy, th && !th.done ? 0.06 : 0.1);
 
@@ -483,6 +509,7 @@ function think(C, m, F, dt, ahead) {
   if (mode === "after") { const b = s.ball; nod = s.phase === "air" && b.z ? -clamp(Math.atan2((b.z - 2) , Math.max(6, hyp(b.x - X, b.y - Y))), 0, 0.4) : 0.05; }
   ease2(C.nod, nod, 0.12);
   if (!old(s, F) && s.offense && C.want && C.w >= 1 && (s.phase === "live" || s.phase === "air" || s.phase === "yac")) remember(C, s, t, init);
+  if (cast) over(C, m, cast, dt, init);
   feet(C, m, dt, init);
 }
 
@@ -538,6 +565,10 @@ function stepPass(C, m, F, dt, init, ahead, v) {
   const s = F.play, f = m.frame, P_ = C.pass;
   let th = C.th;
   const since = C.mode === "after" ? sinceThrow(s, F.ctx) - ahead : -1;
+  if (stepCast(C, m, F, dt, init, ahead, v, since, leadOf)) return;
+  // A throw called early on a tape waits for its own windup.
+  if (C.mode === "load" && s.tape && !C.th && planOf(s, m.seed, f.k)) return;
+  th = C.th;
   if (C.mode === "load") {
     const q = s.throwQueue, known = old(s, F) && s.throwInfo && s.throwInfo.targetId === q.id ? s.throwInfo : null;
     const r = s.byId[q.id] && ((known && known.aim) || leadOf(s.byId[q.id], f, q));
@@ -647,7 +678,8 @@ function track(S, g, th, key, dt, rate, acc) {
 // ---- Feet, planted in the world.
 // Where foot i wants to stand when the hips are at (X, Y): [x, y, yaw].
 function home(C, i, k, X, Y) {
-  const sg = i ? -1 : 1, hip = C.hipOut, th = C.th, S = C.S, past = C.mode === "after" && (!th || th.done || th.t > 0.1);
+  // A throw held on past its usual length leaves his feet to his gait.
+  const sg = i ? -1 : 1, hip = C.hipOut, th = C.th && C.th.full && !C.th.P && !C.th.gone && C.th.held > 0.4 ? null : C.th, S = C.S, past = C.mode === "after" && (!th || th.done || th.t > 0.1);
   let o, yaw;
   if (C.mode === "stance") {
     o = C.underC ? off(DOWNFIELD, sg * 0.22, sg * 0.04) : off(DOWNFIELD, sg * 0.23, sg * 0.08);
@@ -684,7 +716,7 @@ function lift(C, ft, dur, h, to = null) {
 
 function feet(C, m, dt, init) {
   const k = m.frame.k, v = C.v, A = C.feet, BX = C.X + C.ox.x, BY = C.Y + C.oy.x;
-  const th = C.th && !C.th.done ? C.th : null, casting = !!th && th.S.name !== "run";
+  const th = C.th && !C.th.done && !C.th.quit ? C.th : null, waits = !!th && !!th.full && !th.P && !th.gone, casting = !!th && th.S.name !== "run";
   const spd = hyp(C.vx, C.vy) || 1e-3, ux = C.vx / spd, uy = C.vy / spd;
   const l = off(C.hipOut, 1, 0), crossG = smooth(0.5, 0.85, Math.abs(ux * l[0] + uy * l[1])) * smooth(2.4, 3.8, v) * (1 - ease(C.ending)) * (th && th.gone ? 0 : 1);
   C.crossK = init ? crossG : C.crossK + (crossG - C.crossK) * damp(0.08, dt);
@@ -697,6 +729,8 @@ function feet(C, m, dt, init) {
     }
     if (th && th.gone && th.t > 0) th.strided = th.through = true;
   }
+  if (th && th.full && castFeet(C, m, th, dt, init)) return;
+  for (const ft of A) { ft.px = ft.x; ft.py = ft.y; }
   C.sinceLift += dt; C.rest += dt;
   // Steps a second, and how far each foot carries him.
   const cad = clamp(2.9 + 0.5 * v, 3, 5.6), cyc = 2 / cad, reach = lerp(0.42, 0.62, smooth(2, 5, v));
@@ -723,7 +757,7 @@ function feet(C, m, dt, init) {
       }
     } else if (th.t > 0.14 && S.through === 0) th.through = true;
   }
-  const held = casting && v < 1.3 && th.t < Math.min(th.S.hold, 0.55);
+  const held = casting && !waits && v < 1.3 && th.t < Math.min(th.S.hold, 0.55);
 
   const swinging = A[0].sw || A[1].sw;
   if (dt > 0) {
@@ -732,11 +766,17 @@ function feet(C, m, dt, init) {
       // Whichever foot is left far behind goes first.
       if (!A[1 - i].sw && G[1 - i].lag > G[i].lag + 0.4 * k && (C.t > 0.4 || C.n)) i = 1 - i;
       const ahead = ((A[0].x - BX) * ux + (A[0].y - BY) * uy) / k;
-      const stay = !!th && (th.gone ? th.t < 0.13 && (ahead > -0.45 || (v < 2.8 && G[0].out < 0.68)) : v < 2.8 && ahead > -0.45);
+      const stay = !!th && !(waits && th.held > 0.4) && (th.full ? th.t > -0.18 && th.t < 0.13 && (ahead > -0.4 || (v < 2.6 && G[0].out < 0.62)) : th.gone ? th.t < 0.13 && (ahead > -0.45 || (v < 2.8 && G[0].out < 0.68)) : v < 2.8 && ahead > -0.45);
       if (i === 0 && stay) i = 1;
+      // Knowing when he throws, he times his steps to land the front foot just before.
+      const timed = !!th && !!th.full && !!th.P && v < 4.5 && th.t < -0.2 && th.t > -0.38 && !A[0].sw && C.sinceLift > 0.12 && (!A[1].sw || A[1].sw.u > 0.55);
+      if (timed) i = 0;
       const ft = A[i], o = A[1 - i], due = (1 / cad) * 0.8, lg = G[i].lag;
       const free = !o.sw || (stay && i === 1) || (duty < 0.5 && o.sw.u > 1 - (0.5 - duty) / (1 - duty) - 0.05);
-      if (!ft.sw && !(stay && !i) && ((free && C.sinceLift > due && (lg > half * 0.7 || (C.sinceLift > due * 1.6 && lg > -0.05 * k))) || (stay && i && ft.down > 0.1 && lg > 0.05 * k) || (lg > Math.max(half, 0.2 * k) + 0.1 * k && (!o.sw || o.sw.u > 0.25)) || (!C.n && C.t < 0.6) || (!C.gait && free && lg > 0.1 * k))) {
+      if (timed) {
+        lift(C, ft, clamp(-th.t - 0.08, 0.19, 0.28), lerp(0.07, 0.16, smooth(1.5, 5.5, v)));
+        C.gait = 1;
+      } else if (!ft.sw && !(stay && !i) && ((free && C.sinceLift > due && (lg > half * 0.7 || (C.sinceLift > due * 1.6 && lg > -0.05 * k))) || (stay && i && ft.down > 0.1 && lg > 0.05 * k) || (lg > Math.max(half, 0.2 * k) + 0.1 * k && (!o.sw || o.sw.u > 0.25)) || (!C.n && C.t < 0.6) || (!C.gait && free && lg > 0.1 * k))) {
         lift(C, ft, clamp(cyc * (1 - duty), 0.21, 0.27), lerp(0.07, 0.16, smooth(1.5, 5.5, v)));
         C.gait = 1;
       }
@@ -768,7 +808,7 @@ function feet(C, m, dt, init) {
     const S = ft.sw;
     if (S) {
       // Bring the front foot down for the release.
-      if (th && th.gone && ft.i === 0 && th.t < 0 && v > 0.8 && !S.hurry) S.hurry = v < 3 ? clamp(((1 - S.u) * S.dur) / Math.max(-th.t, 0.1), 1, 1.4) : 1;
+      if (th && (th.gone || (th.full && th.P && th.t > -0.25 && v < 3)) && ft.i === 0 && th.t < 0 && v > 0.8 && !S.hurry) S.hurry = v < 3 ? clamp(((1 - S.u) * S.dur) / Math.max(-th.t, 0.1), 1, 1.4) : 1;
       S.rate = (S.rate || 1) + ((S.hurry || 1) - (S.rate || 1)) * damp(0.03, dt);
       S.u = Math.min(1, S.u + (dt / S.dur) * S.rate);
       const rem = ((1 - S.u) * S.dur) / S.rate;
@@ -780,7 +820,7 @@ function feet(C, m, dt, init) {
           g = home(C, ft.i, k, NX, NY);
           let a = half * smooth(0.4, 1.0, v) * clamp(brake, 0.4, 1.2) * (1 - 0.5 * ease(C.ending) * (1 - smooth(2.5, 4, v))) * (1 - 0.12 * C.crossK);
           // The front foot reaches out to brake through a moving throw.
-          if (S.brace === undefined) S.brace = th && ft.i === 0 && th.t < 0.05 && v > 0.8 ? clamp(v * 0.1, 0.12, 0.3) * k : 0;
+          if (S.brace === undefined) S.brace = th && !(waits && th.held > 0.4) && !(th.full && th.t < -0.42) && ft.i === 0 && th.t < 0.05 && v > 0.8 ? clamp(v * 0.1, 0.12, 0.3) * k : 0;
           if (S.brace) {
             g[0] = lerp(g[0], NX, 0.6); g[1] = lerp(g[1], NY, 0.6);
             a = Math.max(a, S.brace);
@@ -819,7 +859,7 @@ function feet(C, m, dt, init) {
     ft.down += dt;
     let heel = C.mode === "stance" ? 0 : C.mode === "after" && !th ? 0.02 : 0.1;
     if (walking && !(plant && !ft.i)) heel += 0.45 * smooth(0, 0.35, G[ft.i].lag / k);
-    if (casting && !ft.i && th.t < 0.5) heel = 0.1 * (1 - ease(th.e * 2));
+    if (casting && !waits && !ft.i && th.t < 0.5) heel = 0.1 * (1 - ease(th.e * 2));
     if (casting && ft.i === 1) heel = Math.max(heel, 0.5 * ease((th.t + 0.1) / 0.2) * (1 - ease(th.t / 0.5 - 0.6)));
     ft.heel = init ? heel : ft.heel + (heel - ft.heel) * damp(0.04, dt);
     // A planted foot pivots on its ball only as far as it must.
@@ -830,6 +870,7 @@ function feet(C, m, dt, init) {
       const b = off(ft.yaw, 0, toe); ft.x += a[0] - b[0]; ft.y += a[1] - b[1];
     }
   }
+  if (dt > 0) for (const ft of A) { ft.vx = (ft.x - ft.px) / dt; ft.vy = (ft.y - ft.py) / dt; }
   C.swing += (clamp(sw * 1.5, -1, 1) - C.swing) * damp(0.05, dt);
   C.bob += (Math.min(bob, 1) - 0.5 - C.bob) * damp(0.04, dt);
 }
@@ -844,14 +885,15 @@ function build(C, m, F, dt) {
   const yaw = (a) => qa(UP, wrap(a - f.face));
   const hipY = wrap(C.hipOut - f.face), tw = clamp(wrap(C.chestOut - C.hipOut), -1.25, 1.25);
   const l = toLocal({ x: 0, y: 0, face: f.face, k: 1 }, [C.lx.x, C.ly.x, 0]);
-  const th = C.th && !C.th.done ? C.th : null, T = th && throwBody(th.S, th.t);
+  const th = C.th && !C.th.done ? C.th : null, cast = th && th.full ? th : null, T = cast ? cast.T : th && throwBody(th.S, th.t);
 
   // Feet in rig space.
   const feetAt = C.feet.map((ft, i) => {
     const S = sk.sides[i], flat = toLocal(f, [ft.x, ft.y, 0]), yq = yaw(ft.yaw), fq = qm(yq, qa(LEFT, ft.heel));
     flat[1] = S.ankle + ft.lift;
     const toe = add(flat, qv(yq, S.toeOff));
-    return { a: sub(toe, qv(fq, S.toeOff)), fq, tq: ft.sw ? qm(yq, qa(LEFT, ft.heel * 0.7)) : yq };
+    const bend = ft.sw ? (ft.sw.cast ? 0.7 * Math.sin(Math.PI * ft.sw.u) : 0.7) : 0;
+    return { a: sub(toe, qv(fq, S.toeOff)), fq, tq: bend ? qm(yq, qa(LEFT, ft.heel * bend)) : yq };
   });
 
   // Hips and trunk.
@@ -862,12 +904,14 @@ function build(C, m, F, dt) {
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], ft = C.feet[i], hp = add(pel, qv(pq, get3(sk.rest, S.leg.a * 3))), a = feetAt[i].a;
     const d = hyp(a[0] - hp[0], a[2] - hp[2]), R = reach * 0.975, top = a[1] + Math.sqrt(Math.max(0.2, R * R - d * d)) - hp[1];
-    const w = ft.sw ? clamp(1 - Math.sin(Math.PI * ft.sw.u) * 1.6, 0, 1) : 1;
+    const w = ft.sw ? (ft.sw.cast ? 1 - 0.7 * Math.sin(Math.PI * ft.sw.u) : clamp(1 - Math.sin(Math.PI * ft.sw.u) * 1.6, 0, 1)) : 1;
     need = Math.min(need, lerp(h, top, w));
   }
-  const drop = clamp(h - need, 0, lerp(0.07, 0.1, 1 - C.run.x));
+  const gw = cast ? cast.gw : 0;
+  C.deep = first ? gw : C.deep + clamp(gw - C.deep, -dt / 0.4, dt / 0.2);
+  const drop = clamp(h - need, 0, lerp(lerp(0.07, 0.1, 1 - C.run.x), 0.16, C.deep));
   C.sink = first ? drop : C.sink + (drop - C.sink) * damp(drop > C.sink ? 0.025 : 0.06, dt);
-  h = Math.max(0.83 * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
+  h = Math.max((0.83 - 0.04 * C.deep) * H0 - 0.06 * (C.underC ? 1 - C.ready.x : 0), h - C.sink);
   put3(o.p, 0, [pel[0], h, pel[2]]); put4(o.q, 4, pq);
   o.c[0] = C.feet[0].sw ? 0 : 1; o.c[1] = C.feet[1].sw ? 0 : 1;
   fkOf(sk, o, g);
@@ -880,8 +924,8 @@ function build(C, m, F, dt) {
   const hq = qm(qa(UP, hipY + tw + hd), qa(LEFT, C.nod.x));
   put(5, qs(cq, hq, 0.5)); put(6, hq);
   // Shoulders ride up a little with a raised arm.
-  const lift1 = th ? ease((th.t + 0.2) / 0.15) * (1 - ease((th.t - 0.08) / 0.25)) * ease(th.armE) : 0;
-  put4(o.q, 17 * 4, qa(FWD, -0.12 * lift1));
+  const lift1 = cast ? (cast.lift ?? ease((cast.u + 0.3) / 0.2) * (1 - ease((cast.u - 0.08) / 0.25))) * cast.w : th ? ease((th.t + 0.2) / 0.15) * (1 - ease((th.t - 0.08) / 0.25)) * ease(th.armE) : 0;
+  put4(o.q, 17 * 4, qa(FWD, (cast ? -0.16 : -0.12) * lift1));
   for (const b of [7, 8, 17, 18, 12, 22]) place(sk, o, g, b);
 
   // Legs.
@@ -892,7 +936,10 @@ function build(C, m, F, dt) {
     const d = sub(a, hp), n = len(d), max = reach * 0.992;
     if (n > max && !ft.sw) {
       // Too far to stand on: the foot is pulled in rather than floating.
-      const r0 = hyp(d[0], d[2]) || 1, q = Math.sqrt(Math.max(0, max * max - d[1] * d[1])) / r0;
+      const r0 = hyp(d[0], d[2]) || 1;
+      let q = Math.sqrt(Math.max(0, max * max - d[1] * d[1])) / r0;
+      // Through a throw it is drawn in over a few frames.
+      if (cast && !first) q = Math.max(q, 1 - (3 * dt) / r0);
       a = [hp[0] + d[0] * q, a[1], hp[2] + d[2] * q];
       const w0 = toWorld(f, A.a), w1 = toWorld(f, a); ft.x += w1[0] - w0[0]; ft.y += w1[1] - w0[1];
     }
@@ -903,6 +950,8 @@ function build(C, m, F, dt) {
     const sep = (p, q) => (((p[0] - q[0]) * lw[0] + (p[1] - q[1]) * lw[1]) * S.sg) / f.k;
     const over = smooth(0.05, -0.2, Math.min(sep([P0.x, P0.y], [P1.x, P1.y]), (sep(end(P0), end(P1)) + sep([P0.x, P0.y], [P1.x, P1.y])) / 2));
     if (over > 0) k += (i ? -0.55 : -0.35) * over;
+    // The back knee drives in toward the target.
+    if (i && gw > 0) k += 0.45 * gw * smooth(-0.22, 0.05, cast.fu) * (1 - smooth(0.15, 0.45, cast.fu));
     legs.push({ hp, a, dir: norm(sub(a, hp), [0, -1, 0]), k: wrap(k), soft });
   }
   const poleOf = (L, k) => { const p = [Math.sin(k - f.face), 0.15, Math.cos(k - f.face)]; return norm(perp(p, L.dir), p); };
@@ -954,18 +1003,27 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
   const after = C.mode === "after";
 
   // The hold.
-  const style = ready < 0.4 && C.underC ? "both" : "pocket", show = ease(clamp(C.show.x * 1.1, 0, 1));
+  // Share of the snap gone by. The hands close on where it will arrive.
+  const come = C.mode === "stance" ? 0 : after ? 9 : C.t / C.snap;
+  const style = ready < 0.4 && C.underC ? "both" : ready < 0.3 ? "hands" : "pocket", show = ease(clamp(C.show.x * 1.1, 0, 1));
   C.faking = show > 0.4 && !th;
   if (first && after) stepGrip(C.grip, "pocket", 1, 1, dt, true);
   stepGrip(C.grip, after ? "pocket" : style, 1, 1, dt, first);
   const t = C.clock, held = G([-0.1 + 0.01 * Math.sin(t * 1.7), -0.01 + 0.012 * Math.sin(t * 3.1) - 0.02 * C.run.x + 0.012 * C.bob * C.run.x, 0.3 + deep]);
-  let c = G(C.underC ? [0, -0.5, 0.26] : [0, -0.4, 0.34]);
+  let c = G(C.underC ? [0, -0.5, 0.26] : [0, -0.38, 0.36]);
+  if (ready < 1) {
+    // On his midline, whichever way he has begun to turn.
+    const sq = 1 - smooth(0, 0.6, ready), at = toLocal(f, [f.x, f.y + (C.underC ? 0.08 : 0.4) * f.k, 0]);
+    c = mix(c, [lerp(c[0], at[0], 0.8), c[1], lerp(c[2], at[2], 0.5)], sq);
+  }
   c = mix(c, held, ease(ready));
   c = mix(c, G([C.fakeSide * 0.16, -0.44 + 0.06 * (1 - C.near), 0.44 + 0.1 * C.near]), show);
+  const cast = th && th.full ? th : null;
+  if (cast) c = mix(c, G(gatherAt(sk, deep)), T.gather * cast.w);
   c = clearChest(sk, g, c, size);
   const poles = [V([0.55, -0.8, 0.1]), V([-0.45, -0.85, -0.1])];
   let A, sock;
-  if (!after || (th && th.armE < 1) || (!th && C.loose < 1)) {
+  if (!after || (cast ? T.part * cast.w < 1 && T.settle <= 0 : th && th.armE < 1) || (!th && C.loose < 1)) {
     const lay = (grip, at) => {
       const r = hold(sk, o, g, grip, at, size, fq, poles, { w: 1, room: 0.4 });
       const H = [armOf(sk, g, 0), armOf(sk, g, 1)], inv = qi(H[1].q);
@@ -976,8 +1034,8 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
     const a0 = show < 1 ? lay(C.grip, c) : null, a1 = show > 0 ? lay(C.low, c) : null, lo = smooth(0.2, 1, show);
     if (a0 && a1) { A = [0, 1].map((i) => mixArm(a0.H[i], a1.H[i], lo)); sock = { s: mix(a0.s, a1.s, lo), q: qs(a0.q, a1.q, lo) }; }
     else { const a = a0 || a1; A = a.H; sock = { s: a.s, q: a.q }; }
-    if (ready < 1) {
-      const open = 1 - smooth(0.0, 0.35, ready);
+    const open = C.underC ? 1 - smooth(0.0, 0.35, ready) : 1 - smooth(0.2, 0.7, come);
+    if (open > 0) {
       for (let i = 0; i < 2; i++) {
         const S = sk.sides[i], sg = S.sg;
         const st = C.underC ? { p: V([sg * -0.19, -0.51, 0.16]), e: V([sg * 0.8, -0.3, -0.5]), q: handQ(S, V([-sg * 0.15, -0.85, 0.5]), V([0, -0.3, -1])) }
@@ -999,7 +1057,22 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
   else if (C.loose > 0) A = [0, 1].map((i) => mixArm(A[i], slack(i), ease(C.loose)));
 
   const S1 = sk.sides[1];
-  if (th) {
+  if (cast) {
+    const fit = Math.max(size, 0.6 * size + 0.12);
+    const hold2 = { s: mad(mad(mul(S1.fwd, 0.31 * fit), S1.palm, 0.265 * fit), S1.thumb, 0.07 * fit), q: socketQ(norm(mad(mul(S1.fwd, 0.8), S1.palm, 0.6)), mul(S1.thumb, -1)) };
+    const w = T.part * cast.w, ww = glide(w);
+    if (w > 0) {
+      const B = castArms(sk, g, cast, qa(UP, wrap(cast.aim - f.face)), fq, L, hold2);
+      hold2.q = B[2].q;
+      for (let i = 0; i < 2; i++) {
+        const S = sk.sides[i], base = T.settle > 0 || !sock ? slack(i) : A[i];
+        const bow = i && T.settle <= 0 ? V([-0.12, 0.02, 0.0]) : V([S.sg * 0.06, 0, 0.05]);
+        A[i] = mixArm(base, B[i], w * (1 - T.settle), bow);
+      }
+    }
+    sock = sock && ww < 1 ? { s: mix(sock.s, hold2.s, ww), q: qs(sock.q, hold2.q, ww) } : hold2;
+    if (T.settle > 0) C.loose = 1;
+  } else if (th) {
     const aq = qa(UP, wrap(th.aim - f.face + (th.rf ?? 0))), R = (v) => qv(aq, v);
     const w = ease(th.armE) * (1 - T.settle), fit = Math.max(size, 0.6 * size + 0.12);
     const hold2 = { s: mad(mad(mul(S1.fwd, 0.31 * fit), S1.palm, 0.265 * fit), S1.thumb, 0.07 * fit), q: socketQ(norm(mad(mul(S1.fwd, 0.8), S1.palm, 0.6)), mul(S1.thumb, -1)) };
@@ -1034,18 +1107,25 @@ function arms(C, m, F, dt, first, cq, up4, th, T) {
 
   // Carry over whatever a break in the plan would jump.
   const inv4 = qi(up4);
+  if (C.jump) { C.jumpH = C.jumpT; C.jumpT = 0; C.jumpAt = 0; }
+  let kept = 0, drift = 0;
+  if (C.jumpH) {
+    C.jumpAt += dt; const x = Math.min(1, C.jumpAt / C.jumpH); kept = 1 - ease(x); drift = C.jumpAt * (1 - x) * (1 - x);
+    if (kept <= 0) { C.jumpH = 0; for (const M of C.arms) if (M) M.dp = null; }
+  }
   for (let i = 0; i < 2; i++) {
     const S = sk.sides[i], sh = P(g, S.arm.a), M = C.arms[i];
     let p = qv(inv4, A[i].p), e = qv(inv4, A[i].e), q = qm(inv4, A[i].q);
-    if (M && C.jump) { M.dp = sub(M.p, p); M.de = sub(M.e, e); M.dq = qm(M.q, qi(q)); }
-    if (M && M.dp) {
+    if (M && C.jump) { M.dp = sub(M.p, p); M.de = sub(M.e, e); M.dq = qm(M.q, qi(q)); M.dv = M.v || [0, 0, 0]; }
+    if (M && M.dp && C.jumpH) { p = mad(mad(p, M.dp, kept), M.dv, drift); e = norm(mad(e, M.de, kept), e); q = qm(qs(ID, M.dq, kept), q); }
+    else if (M && M.dp) {
       const k = 1 - damp(0.06, dt); M.dp = mul(M.dp, k); M.de = mul(M.de, k); M.dq = qs(ID, M.dq, k);
       p = add(p, M.dp); e = norm(add(e, M.de), e); q = qm(M.dq, q);
     }
     const n = norm(p, [0, -1, 0]);
     e = norm(perp(e, n), norm(perp([S.sg * 0.5, -0.5, -0.7], n)));
     if (M) e = norm(perp(within(norm(perp(M.e, n), e), e, 22 * dt), n), e);
-    C.arms[i] = { p, e, q, dp: M && M.dp, de: M && M.de, dq: M && M.dq };
+    C.arms[i] = { p, e, q, dp: M && M.dp, de: M && M.de, dq: M && M.dq, dv: M && M.dv, v: cast && M && dt > 0 ? mul(sub(p, M.p), 1 / dt) : null };
     const hq = qm(up4, q);
     const curl = lerp(C.underC ? 0.2 : -0.05, i || C.loose < 0.5 ? -0.06 : 0.35, ready) + (after ? 0.3 * ease(th ? (th.t - 0.3) / 0.5 : 1) : 0);
     const sol = setArm(sk, o, g, i, add(sh, qv(up4, p)), qv(up4, e), { hand: hq, curl, soft: 0.012 });
@@ -1063,15 +1143,30 @@ export function holdQb(C, m, dt, size, below) {
   C.size = size;
   const { sk, pose, fk, grip, intent: I } = m, own = m.owned * (m.mask ? m.mask[18] : 1), w = C.w * (1 - own);
   if (w <= 0) return below();
-  const s = get3(pose.s, 0), q = get4(pose.q, 108), th = C.th, swing = I.ball.on;
+  const s = get3(pose.s, 0), q = get4(pose.q, 108), th = C.th;
+  let swing = I.ball.on;
+  // Closed by seven tenths of the snap, so the ball has a settled socket to fly to.
+  const early = C.want && C.mode !== "stance" && C.mode !== "after" && C.t < C.snap + 0.05;
+  if (early && C.t > Math.min(C.snap * 0.55, C.snap * 0.7 - 0.07)) swing = 1;
   const style = !C.want ? I.ball.style : C.faking ? "belly" : C.grip.style;
   if (w >= 1) {
-    stepGrip(grip, swing ? style : "", swing, th ? 0 : 1, dt, m.cut || !!C.took);
+    stepGrip(grip, swing ? style : "", swing, th && !(th.full && th.T.part * th.w < 0.3) ? 0 : 1, dt, m.cut || !!C.took);
+    if (early && swing && grip.on < 1) grip.on = Math.max(grip.on, clamp((C.t / C.snap - 0.4) / 0.28, 0, 1));
     if (grip.on <= 0) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); }
   } else {
     const ids = [8, 9, 10, 11, 16, 18, 19, 20, 21, 26], keep = ids.map((b) => pose.q.slice(b * 4, b * 4 + 4));
+    const mine = I.down || own > 0 ? null : readArms(sk, pose, fk);
     below();
     const two = grip.on > 0;
+    if (mine) {
+      const theirs = readArms(sk, pose, fk);
+      ids.forEach((b, j) => pose.q.set(qs(get4(pose.q, b * 4), keep[j], w), b * 4));
+      fkOf(sk, pose, fk);
+      // m.base already holds the mix; this adds what the hold beneath did.
+      mixArms(sk, pose, fk, theirs, mine, w);
+      if (!two) { put3(pose.s, 0, sk.socket); put4(pose.q, 108, ID); }
+      return;
+    }
     ids.forEach((b, j) => pose.q.set(qs(get4(pose.q, b * 4), keep[j], w), b * 4));
     put3(pose.s, 0, two ? mix(get3(pose.s, 0), s, w) : sk.socket); put4(pose.q, 108, two ? qs(get4(pose.q, 108), q, w) : ID);
   }

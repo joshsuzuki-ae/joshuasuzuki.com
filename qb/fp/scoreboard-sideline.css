@@ -1,0 +1,568 @@
+/* The sideline view's card and layout (js/scoreboard/card.js, sideline.js). */
+.fp .fp-stage > .fp-sideline-card {
+  gap: 6px;
+  padding: 14px 20px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-panel);
+  box-shadow: var(--ds-sheen), var(--ds-shadow-lg);
+}
+
+.fp .fp-stage > .fp-sideline-card .sit-sl-tag {
+  font: 700 var(--ds-text-sm) / 1.1 var(--ds-font-display);
+  letter-spacing: var(--ds-track);
+  color: var(--ds-text-faint);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="good"] .sit-sl-tag {
+  color: var(--ds-success);
+}
+
+.fp .fp-stage > .fp-sideline-card[data-tone="bad"] .sit-sl-tag {
+  color: var(--ds-danger);
+}
+
+.fp .fp-stage > .fp-sideline-card p {
+  font: var(--ds-weight-strong) var(--ds-text-md) / 1.35 var(--ds-font-body);
+  color: var(--ds-text);
+  text-wrap: balance;
+}
+
+/* The last line is where things stand now. */
+.fp .fp-stage > .fp-sideline-card p:not(:last-child) {
+  font-weight: var(--ds-weight-body);
+  color: var(--ds-text-muted);
+}
+
+/* Banner and card stand together under the stadium's far screen. */
+.fp .fp-stage.sideline.sb-placed > .banner {
+  inset: 0;
+  justify-items: center;
+  padding: var(--sb-top) 12px 0;
+}
+
+.fp .fp-stage.sideline.sb-placed > .banner .big {
+  /* Set aside what the HUD's own placement left on it. */
+  --hud-bx: 0px;
+  --hud-bw: auto;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+  top: var(--sb-card);
+}
+
+@media (max-height: 520px) {
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card {
+    width: min(520px, calc(100vw - 32px));
+    padding: 8px 14px 9px;
+    gap: 3px;
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card .sit-sl-tag {
+    font-size: var(--ds-text-xs);
+  }
+
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card p {
+    font-size: var(--ds-text-sm);
+    line-height: 1.25;
+  }
+}
+
+/* ------------------------------------------------------------ the structured card */
+.fp .fp-stage > .fp-sideline-card:has(> .sl-card) {
+  --sl-face: "Scoreboard Figures", var(--ds-font-display);
+  --sl-pad: 16px;
+  --sl-row: 8px;
+  --sl-title: 22px;
+  --sl-fig: 20px;
+  display: block;
+  width: min(560px, calc(100vw - 24px));
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  color: var(--ds-text);
+  font: var(--ds-weight-body) var(--ds-text-sm) / 1.25 var(--ds-font-body);
+}
+
+.fp .sl-card {
+  display: grid;
+  animation: sl-in var(--ds-slow) var(--ds-ease) both;
+}
+
+.fp .sl-card i {
+  font-style: normal;
+}
+
+.fp .sl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px var(--sl-pad) 6px;
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-fill);
+}
+
+.fp .sl-head .sit-sl-tag {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.fp .sl-stand {
+  font: 700 var(--ds-text-sm) / 1.1 var(--sl-face);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+}
+
+.fp .sl-drives {
+  display: grid;
+}
+
+.fp .sl-drive {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 156px 58px;
+  align-items: center;
+  gap: 12px;
+  padding: var(--sl-row) var(--sl-pad);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--sl-team) 38%, transparent), transparent 46%);
+  box-shadow: inset 3px 0 0 var(--sl-edge);
+}
+
+.fp .sl-drive + .sl-drive {
+  border-top: 1px solid var(--ds-border);
+}
+
+.fp .sl-team {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--sl-team);
+  box-shadow: inset 0 -3px 0 var(--sl-edge);
+  font: 800 var(--ds-text-md) / 1 var(--ds-font-display);
+  letter-spacing: 0.04em;
+}
+
+.fp .sl-what {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fp .sl-title {
+  font: 800 var(--sl-title) / 1 var(--sl-face);
+  letter-spacing: var(--ds-track-tight);
+  text-transform: uppercase;
+}
+
+.fp .sl-detail {
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.fp .sl-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 4px;
+  text-align: center;
+}
+
+.fp .sl-stat {
+  display: grid;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.fp .sl-stat:last-child {
+  grid-column: 3;
+}
+
+.fp .sl-stat b {
+  font: 700 var(--sl-fig) / 1 var(--sl-face);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp .sl-stat i {
+  font: 700 var(--ds-text-xs) / 1 var(--ds-font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ds-text-faint);
+}
+
+.fp .sl-pts {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  justify-self: end;
+  min-width: 44px;
+  padding: 5px 6px 4px;
+  border-radius: var(--ds-radius-sm);
+  white-space: nowrap;
+}
+
+.fp .sl-pts b {
+  font: 800 var(--sl-fig) / 1 var(--sl-face);
+}
+
+.fp .sl-pts i {
+  font: 700 var(--ds-text-xs) / 1 var(--ds-font-display);
+  letter-spacing: 0.04em;
+}
+
+.fp .sl-pts[data-tone="good"] {
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.fp .sl-pts[data-tone="bad"] {
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.fp .sl-pts:has(i) {
+  margin-left: -14px;
+}
+
+.fp .sl-next {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "where side";
+  align-items: center;
+  gap: 6px 24px;
+  padding: 9px var(--sl-pad) 10px;
+  border-top: 1px solid var(--ds-border-strong);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.fp .sl-where {
+  grid-area: where;
+  display: grid;
+  gap: 5px;
+}
+
+.fp .sl-label {
+  font: 700 var(--ds-text-xs) / 1 var(--ds-font-display);
+  letter-spacing: var(--ds-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ds-text-faint);
+}
+
+.fp .sl-how {
+  color: var(--ds-text-muted);
+  letter-spacing: 0.06em;
+}
+
+.fp .sl-spot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 800 var(--sl-title) / 1 var(--sl-face);
+  letter-spacing: var(--ds-track-tight);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.fp .sl-next[data-side="us"] .sl-down {
+  padding: 3px 7px 2px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-accent);
+  color: var(--ds-accent-ink);
+  font-size: 0.86em;
+}
+
+.fp .sl-yard {
+  color: var(--ds-text);
+}
+
+.fp .sl-note {
+  grid-area: side;
+  justify-self: end;
+  text-align: right;
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.fp .sl-field {
+  --sl-ez: 14px;
+  grid-area: side;
+  position: relative;
+  height: 14px;
+  margin: 0 var(--sl-ez);
+  background:
+    linear-gradient(90deg, transparent calc(50% - 0.5px), var(--ds-border-max) calc(50% - 0.5px) calc(50% + 0.5px), transparent 0),
+    repeating-linear-gradient(90deg, var(--ds-border-strong) 0 1px, transparent 1px 10%),
+    rgba(61, 160, 100, 0.2);
+}
+
+.fp .sl-field::before,
+.fp .sl-field::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--sl-ez);
+  background: var(--ds-fill-3);
+}
+
+.fp .sl-field::before {
+  right: 100%;
+  border-radius: 3px 0 0 3px;
+}
+
+.fp .sl-field::after {
+  left: 100%;
+  border-radius: 0 3px 3px 0;
+}
+
+.fp .sl-gain {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--sl-at);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--sl-edge) 55%, transparent));
+  transform-origin: left;
+  animation: sl-grow var(--ds-enter) var(--ds-ease) 120ms both;
+}
+
+.fp .sl-field[data-side="them"] .sl-gain {
+  inset: 0 0 0 auto;
+  width: calc(100% - var(--sl-at));
+  background: linear-gradient(270deg, transparent, color-mix(in srgb, var(--sl-edge) 55%, transparent));
+  transform-origin: right;
+}
+
+.fp .sl-ball {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: var(--sl-at);
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 1px;
+  background: var(--ds-accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  transform: skewX(var(--ds-slant));
+}
+
+.fp .sl-field[data-side="them"] .sl-ball {
+  background: var(--ds-text);
+}
+
+/* One drive: the same row, given more air. */
+.fp .sl-card[data-rows="1"] {
+  --sl-row: 12px;
+  --sl-title: 24px;
+  --sl-fig: 24px;
+}
+
+.fp .sl-card[data-rows="1"] .sl-drive {
+  grid-template-columns: 48px minmax(0, 1fr) 168px auto;
+}
+
+.fp .sl-card[data-rows="1"] .sl-team {
+  height: 36px;
+}
+
+.fp .sl-card[data-rows="1"] .sl-pts:empty {
+  display: none;
+}
+
+.fp .sl-card[data-rows="1"] .sl-drive:has(.sl-pts:empty) {
+  grid-template-columns: 48px minmax(0, 1fr) 168px;
+}
+
+/* Tighter, where the window leaves less room (sideline.js). */
+.fp .fp-stage > .fp-sideline-card[data-sl-fit] {
+  --sl-pad: 14px;
+}
+
+.fp .fp-sideline-card[data-sl-fit] .sl-card {
+  --sl-row: 6px;
+  --sl-title: 20px;
+  --sl-fig: 18px;
+}
+
+.fp .fp-sideline-card[data-sl-fit] .sl-head {
+  padding-block: 6px;
+}
+
+.fp .fp-sideline-card[data-sl-fit] .sl-next {
+  padding-block: 7px;
+}
+
+.fp .fp-sideline-card[data-sl-fit="tight"] .sl-detail,
+.fp .fp-sideline-card[data-sl-fit="tight"] .sl-note {
+  display: none;
+}
+
+/* Phones held upright: figures go under the result. */
+@media (max-width: 600px) {
+  .fp .fp-stage > .fp-sideline-card:has(> .sl-card) {
+    --sl-pad: 12px;
+    --sl-row: 9px;
+  }
+
+  .fp .sl-card,
+  .fp .sl-card[data-rows="1"] {
+    --sl-title: 20px;
+    --sl-fig: 17px;
+  }
+
+  .fp .fp-sideline-card .sl-card .sl-drive,
+  .fp .fp-sideline-card .sl-card[data-rows] .sl-drive:has(.sl-pts) {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    grid-template-areas: "team what pts" "team stats stats";
+    gap: 6px 10px;
+  }
+
+  .fp .sl-team { grid-area: team; align-self: start; }
+  .fp .sl-what { grid-area: what; }
+  .fp .sl-pts { grid-area: pts; align-self: start; margin-left: 0; }
+  .fp .sl-pts:empty { display: none; }
+
+  .fp .sl-stats {
+    grid-area: stats;
+    display: flex;
+    gap: 14px;
+  }
+
+  .fp .sl-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+
+  .fp .sl-next {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "where side";
+    gap: 9px 10px;
+  }
+
+  .fp .sl-next:has(.sl-field) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "where" "side";
+  }
+}
+
+/* Short windows: drives and what comes next side by side. */
+@media (max-height: 520px) and (min-width: 601px) {
+  .fp .fp-stage > .fp-sideline-card:has(> .sl-card),
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card:has(> .sl-card) {
+    --sl-pad: 10px;
+    width: min(760px, calc(100vw - 32px));
+    padding: 0;
+  }
+
+  .fp .fp-stage > .fp-sideline-card:has(> .sl-card[data-rows="1"]),
+  .fp .fp-stage.sideline.sb-placed > .fp-sideline-card:has(> .sl-card[data-rows="1"]) {
+    width: min(540px, calc(100vw - 32px));
+  }
+
+  .fp .fp-sideline-card .sl-card,
+  .fp .fp-sideline-card .sl-card[data-rows] {
+    --sl-title: 18px;
+    --sl-fig: 16px;
+    grid-template-columns: minmax(0, 1fr) 190px;
+  }
+
+  .fp .fp-sideline-card .sl-head {
+    grid-column: 1 / -1;
+    padding-block: 4px;
+  }
+
+  .fp .sl-head .sl-stand {
+    font-size: var(--ds-text-xs);
+  }
+
+  .fp .sl-drives {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .fp .fp-sideline-card .sl-card[data-rows] .sl-drive,
+  .fp .fp-sideline-card .sl-card[data-rows] .sl-drive:has(.sl-pts) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "team what pts" "stats stats stats";
+    align-content: center;
+    gap: 6px 8px;
+    padding: 8px var(--sl-pad) 8px 12px;
+  }
+
+  .fp .sl-drive + .sl-drive {
+    border-top: 0;
+    border-left: 1px solid var(--ds-border);
+  }
+
+  .fp .fp-sideline-card .sl-card[data-rows] .sl-team {
+    grid-area: team;
+    width: 36px;
+    height: 26px;
+    font-size: var(--ds-text-sm);
+  }
+
+  .fp .sl-what { grid-area: what; gap: 2px; }
+  .fp .sl-detail { font-size: var(--ds-text-xs); }
+  .fp .sl-pts { grid-area: pts; min-width: 0; margin: 0; padding: 3px 5px 2px; }
+  .fp .sl-pts:empty { display: none; }
+  .fp .sl-stats { grid-area: stats; display: flex; gap: 12px; }
+  .fp .sl-stat { display: flex; align-items: baseline; gap: 3px; }
+
+  .fp .fp-sideline-card .sl-next {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "where" "side";
+    align-content: center;
+    gap: 5px;
+    padding: 8px 12px;
+    border-top: 0;
+    border-left: 1px solid var(--ds-border-strong);
+  }
+
+  .fp .sl-where { gap: 4px; }
+  .fp .sl-label { white-space: normal; line-height: 1.15; }
+  .fp .sl-note { justify-self: start; text-align: left; font-size: var(--ds-text-xs); line-height: 1.15; }
+  .fp .sl-field { --sl-ez: 10px; height: 10px; margin-top: 2px; }
+
+  .fp .fp-sideline-card[data-sl-fit] .sl-card[data-rows] .sl-drive:has(.sl-pts) {
+    padding-block: 5px;
+    row-gap: 4px;
+  }
+
+  .fp .fp-sideline-card[data-sl-fit] .sl-head {
+    padding-block: 3px;
+  }
+
+  .fp .fp-sideline-card[data-sl-fit] .sl-next {
+    padding-block: 5px;
+  }
+
+  .fp .fp-sideline-card[data-sl-fit] .sl-field {
+    display: none;
+  }
+}
+
+@keyframes sl-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes sl-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp .sl-card,
+  .fp .sl-gain {
+    animation: none;
+  }
+}

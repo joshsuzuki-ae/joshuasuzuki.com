@@ -463,6 +463,18 @@ body.fp .fp-stage .fp-marks .fp-tag-line.on {
   opacity: 1;
 }
 
+/* The trace a handed-off chip leaves for a moment. */
+body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag-ghost,
+body.fp .fp-stage .fp-marks .fp-tag-ghost .fp-tag-face {
+  pointer-events: none;
+  transition: none;
+  animation: none;
+}
+
+body.fp.touch .fp-stage .fp-marks .fp-mark.fp-tag.fp-target.fp-tag-ghost::before {
+  content: none;
+}
+
 @keyframes fp-tag-in {
   from {
     opacity: 0.3;
@@ -480,5 +492,8 @@ body.fp .fp-stage .fp-marks .fp-tag-line.on {
   body.fp .fp-stage .fp-marks .fp-tag-face {
     animation: none;
     transition: none;
+  }
+  body.fp .fp-stage .fp-marks .fp-mark.fp-tag.fp-tag-ghost {
+    display: none;
   }
 }

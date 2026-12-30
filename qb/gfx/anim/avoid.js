@@ -1,6 +1,7 @@
 // Steers a teammate round the quarterback when the simulation runs him
 // through the drop. He sees the crossing coming, picks one side for the
-// whole of it and eases back once past. Only the drawn teammate moves: the
+// whole of it and eases back once past, or cuts straight back in where a
+// teammate stands just beyond. Only the drawn teammate moves: the
 // quarterback, the line and anyone meeting him at an intended mesh stay.
 // Room the game has already given counts toward it, so only what is
 // still missing is added.
@@ -24,6 +25,11 @@ const GIVEN = 0.08; // yards aside the game must have moved him for that side to
 const YIELD = 0.15; // and for a side already taken the other way to be given up
 const TIE = 0.12; // nearer dead on than this either way is about as far
 const FLOOR = 0.75; // closest he comes to the quarterback to spare someone else
+// Cutting back in behind the quarterback, clear of whoever stands beyond.
+const TUCK = 4, TGRIP = 45; // yards a second in at most, and how quickly that speed changes
+const CLEAR = 0.62; // yards kept from a lineman there
+const GUARD = 0.73; // and from the quarterback while doing it
+const AHEAD = 0.05, LAG = 0.06; // seconds looked on for the speed to take; seconds given to get going
 const H = 0.05, N = 20; // look ahead in steps of this many seconds
 const FAR_N = 60; // and to foresee a fake
 let steps = N;
@@ -295,6 +301,55 @@ function choose(e, men, list, it, qb, gx, gy, room, scale) {
   e.nx = nx * k; e.ny = ny * k;
 }
 
+// How far out he may be now (LANE.now) and AHEAD seconds on (LANE.then)
+// and still come in at `rate` before he reaches a teammate standing past
+// step `from`. Infinity when `all` yards out clears everyone there.
+const LANE = { now: Infinity, then: Infinity };
+function lane(list, men, it, qb, e, got, all, from, rate, scale) {
+  LANE.now = LANE.then = Infinity;
+  const x0 = e.nx * (e.against - got) - e.tx, y0 = e.ny * (e.against - got) - e.ty;
+  for (const o of list) {
+    if (o === it || o === qb || o.p.side !== "O" || Math.abs(o.x - it.x) > 8 * scale || Math.abs(o.y - it.y) > 8 * scale) continue;
+    const m = o.avoid ? null : men.get(o.p.id), bx = o.x - it.x + (m ? m.nx * m.x : 0) + x0, by = o.y - it.y + (m ? m.ny * m.x : 0) + y0;
+    const want = (WIDE.has(o.p.pos) ? CLEAR : CLEAR * 0.85) * scale, vx = o.p.vx || 0, vy = o.p.vy || 0;
+    for (let i = from; i <= Math.min(N, from + 12); i++) {
+      const t = i * H, h = 0.4 * (1 - Math.exp(-t / 0.4)), ox = bx + vx * h - M[i * 2] + M[0], oy = by + vy * h - M[i * 2 + 1] + M[1];
+      // No more room is asked for than his own way has.
+      const gap = Math.min(want, Math.hypot(ox - e.nx * got, oy - e.ny * got) - 0.03 * scale);
+      if (gap <= 0 || Math.hypot(ox - e.nx * all, oy - e.ny * all) >= gap) continue;
+      const along = ox * e.nx + oy * e.ny, across = oy * e.nx - ox * e.ny;
+      const most = Math.max(got, along - Math.sqrt(Math.max(0, gap * gap - across * across)));
+      LANE.now = Math.min(LANE.now, most + rate * Math.max(0, t - LAG));
+      LANE.then = Math.min(LANE.then, most + rate * Math.max(0, t - LAG - AHEAD));
+    }
+  }
+  return LANE;
+}
+// The least he may be out `ahead` seconds from now to clear the
+// quarterback, going half by the way foreseen and half by how they move.
+// Enlarged figures take longer to pass and are given a little more.
+function guard(e, got, rvx, rvy, ahead, scale) {
+  const room = (GUARD + 0.06 * Math.max(0, scale - 1)) * scale;
+  let g = 0;
+  for (let i = 0; i <= 12; i++) {
+    const t = ahead + i * 0.025, u = t / H, a = Math.floor(u) * 2, w = u - Math.floor(u), k = 0.5 * (1 - t / 0.4);
+    const x = lerp(R[a], R[a + 2], w) + got * e.nx, y = lerp(R[a + 1], R[a + 3], w) + got * e.ny;
+    const n = need(lerp(x, D[0] + rvx * t, k), lerp(y, D[1] + rvy * t, k), e.nx, e.ny, room);
+    if (n > 0) g = Math.max(g, n + got);
+  }
+  return g;
+}
+// Brings e.x in after a `to` that is itself coming in at `ff`.
+function tuckIn(e, to, ff, most, grip, dt) {
+  const n = Math.ceil(dt * 60 - 1e-6), h = dt / n, m = grip * h;
+  for (let i = 0; i < n; i++) {
+    const w = Math.max(clamp(ff + (to - e.x) * 20, -most, 0), -Math.sqrt(2 * grip * e.x));
+    e.v += clamp(w - e.v, -m, m);
+    e.x += e.v * h;
+    if (e.x <= 0) { e.x = 0; e.v = 0; }
+  }
+}
+
 // Speed at which he can still pull up gently in `l` yards.
 const stopping = (l, grip) => Math.min(l * 10, Math.sqrt(grip * l));
 // Eases e.x after `to` without sudden starts or stops or running past it.
@@ -347,7 +402,7 @@ function recall(F, t) {
   }
   return out;
 }
-const entry = () => ({ nx: 0, ny: 0, x: 0, v: 0, w: 0, got: 0, against: 0, tx: 0, ty: 0, on: false, fake: false, left: false });
+const entry = () => ({ nx: 0, ny: 0, x: 0, v: 0, w: 0, got: 0, against: 0, tx: 0, ty: 0, on: false, fake: false, left: false, tuck: false, cut: false });
 
 // Returns update(list, ctx, scale, wall, cut), called once a frame after
 // the game's own spacing.
@@ -395,7 +450,7 @@ export function createAvoid() {
       let e = men.get(p.id);
       if (!e && (!open || MESH.has(p.routeKey) || Math.abs(it.x - qb.x) > 12 || Math.abs(it.y - qb.y) > 12)) { if (seen.size) seen.delete(p.id); continue; }
       const busy = !open || busyWith(it, s, !live) || !!(e && (e.left || e.yields));
-      let to = 0, tight = false;
+      let to = 0, tight = false, brisk = 0, ff = 0;
       const was = e ? e.x : 0;
       if (!busy) {
         // Gain in speed since the last frame.
@@ -443,13 +498,31 @@ export function createAvoid() {
               if (!tight && e.x > 0.05 * scale && hits(e.x)) tight = true;
             }
           }
+          // A teammate just past the quarterback: once level with him he
+          // cuts back in behind, as close as the quarterback allows.
+          if (e.tuck || sp > 3) {
+            const rvx = (p.vx || 0) - (s.qb.vx || 0), rvy = (p.vy || 0) - (s.qb.vy || 0), r2 = rvx * rvx + rvy * rvy, tc = r2 > 1 ? -(D[0] * rvx + D[1] * rvy) / r2 : 9;
+            const rate = clamp(sp * 0.7, QUICK, TUCK) * scale;
+            if (e.cut && tc > 0.3) e.tuck = e.cut = false;
+            const full = Math.min(got + far, Math.max(e.x + got, due(R, e.nx, e.ny, room, scale, true)));
+            if (e.tuck || full > got + 0.1 * scale) {
+              const L = lane(list, men, it, qb, e, got, full, nearest(R).i, rate * 0.8, scale);
+              if (L.now < Infinity) e.tuck = true;
+              if (e.tuck && tc < 0.035 - dt) e.cut = true;
+              const most = e.cut ? Math.max(guard(e, got, rvx, rvy, 0, scale), L.now) : Infinity;
+              if (most < all || most < e.x + got) {
+                all = Math.min(all, most); brisk = rate;
+                ff = Math.min(0, (Math.max(guard(e, got, rvx, rvy, AHEAD, scale), L.then) - most) / AHEAD);
+              }
+            }
+          }
           // The whole move, the game's share with this, is what is eased,
           // so a push from the game comes straight off and never adds up.
           const d = got - e.got; let whole = e.x + e.got;
           if (d < 0) whole = Math.max(e.x + got, Math.min(whole + Math.min(0, d + 8 * scale * dt), all));
           e.got = got; e.x = Math.max(0, whole - got); to = clamp(all - got, 0, far);
           if (!e.x && !to) e.v = 0;
-          else if (d && (to - e.x) * e.v >= 0) e.v = Math.sign(e.v) * Math.min(Math.abs(e.v), stopping(Math.abs(to - e.x), GRIP * scale));
+          else if (d && !brisk && (to - e.x) * e.v >= 0) e.v = Math.sign(e.v) * Math.min(Math.abs(e.v), stopping(Math.abs(to - e.x), GRIP * scale));
           // Round him: done once well apart with nothing left to give.
           if (!to && e.x < 0.01 * scale && Math.hypot(D[0], D[1]) > 2 * room && nearest(D).d >= room) { men.delete(p.id); continue; }
         }
@@ -459,7 +532,8 @@ export function createAvoid() {
       else {
         const hurries = (busy && open) || (tight && to < e.x);
         const give = e.yields && open ? 2 : 1;
-        follow(e, to, (to > e.x ? OUT : hurries ? QUICK : BACK) * scale * give, GRIP * scale * (hurries ? 1.4 : 1) * give, dt);
+        if (brisk && (to < e.x || (ff < 0 && to - e.x < 0.05 * scale))) tuckIn(e, to, ff, brisk, TGRIP * scale, dt);
+        else follow(e, to, (to > e.x ? OUT : hurries ? QUICK : BACK) * scale * give, GRIP * scale * (hurries ? 1.4 : 1) * give, dt);
         // Legs follow what was netted only where the game's legs had it.
         e.w = it.joltV && e.on ? clamp((e.x - was) / dt, -2 * OUT * scale, 2 * OUT * scale) : e.v;
       }

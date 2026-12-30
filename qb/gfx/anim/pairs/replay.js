@@ -6,6 +6,7 @@ import { lerp, smoother } from "./math.js";
 
 const HZ = 60, ROW = NB * 4 + 9;
 const INTO = 24, MIDWAY = 9; // ticks a takeover may be eased in over, and halfway
+const NONE = [0, 0];
 const TAIL = 24; // ticks given to an ending that was cut short
 const FIELDS = ["w", "tx", "ty", "tz", "reach", "dx", "dy"];
 
@@ -81,6 +82,12 @@ export function createRecording(scale = 1) {
       tr.rows.push(row); tr.n++;
       return tr;
     },
+    // Holds the pose just recorded for `id`, and whatever it is blended
+    // with, `dx, dy` off its spot.
+    aside(id, dx, dy) {
+      const tr = open.get(id);
+      if (tr && !tr.edit && tr.n) (tr.aside ||= [])[tr.n - 1] = [dx, dy];
+    },
     edit(tick, id, meta, e) {
       const tr = begin(id, meta, tick);
       tr.edit = e.role; tr.kind = meta.kind; tr.partner = meta.partner;
@@ -128,6 +135,13 @@ export function createRecording(scale = 1) {
           o.pose = g ? blendPose(c.a, c.a, decode(tr, C, c.b), g) : c.a;
           o.w = lerp(A[ROW], C[ROW], g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
+          if (tr.aside) {
+            // Carries on into whatever follows, an edit included.
+            const P0 = tr.aside[j] || NONE;
+            const P1 = (!end ? tr.aside[j + 1] : !next ? P0 : next.edit ? [next.rows[0][5], next.rows[0][6]] : next.aside && next.aside[0]) || NONE;
+            const h = end && !next ? 0 : f;
+            if (P0 !== NONE || P1 !== NONE) o.aside = [lerp(P0[0], P1[0], h) * tail, lerp(P0[1], P1[1], h) * tail, 0];
+          }
           if (lone) o.w *= 1 - f;
           if (tr.over && x - tr.from < cross) {
             const u = tr.over, Z = u.rows[u.n - 1];
