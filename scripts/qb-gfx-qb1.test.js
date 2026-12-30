@@ -436,8 +436,12 @@ async function inPage(key, search, o, fn) {
     for (const [k, d] of Object.entries(keep)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
   }
 }
-test("without the flag, with another value, and for a game that lends nothing, look.js never asks for the new renderer", async () => {
-  const off = (await load("js/gameday/policy.js")).GFX_DEFAULT ? "?look=gameday&gfx=1" : "?look=gameday";
+// How a page asks for the new renderer: with no flag once it is the default.
+const byDefault = async () => (await load("js/gameday/policy.js")).GFX_DEFAULT;
+const asking = async () => ((await byDefault()) ? "?look=gameday" : "?look=gameday&gfx=new");
+
+test("where it is not asked for, and for a game that lends nothing, look.js never asks for the new renderer", async () => {
+  const off = (await byDefault()) ? "?look=gameday&gfx=1" : "?look=gameday";
   for (const [i, [search, hc]] of [[off, false], ["?look=gameday&gfx=old", false], ["?look=gameday&gfx=new", true], ["?look=gameday", true]].entries()) {
     await inPage(`__gfxOff${i}`, search, { hc }, async ({ look, fake, frame }) => {
       assert.equal(frame(), "current");
@@ -450,10 +454,11 @@ test("without the flag, with another value, and for a game that lends nothing, l
 });
 
 test("look.js: losing the new renderer's context brings today's, and losing that brings 2D", async () => {
-  await inPage("__gfxLost", "?look=gameday&gfx=new", {}, async ({ look, fake, frame, stage, cam, P }) => {
+  await inPage("__gfxLost", await asking(), {}, async ({ look, fake, frame, stage, cam, P }) => {
     frame();
     assert.equal(fake.asked, 1);
     assert.equal(look.lookState().stats.renderer, "new");
+    assert.equal(look.lookState().stats.why, (await byDefault()) ? "default" : "flag");
     assert.equal(fake.today, undefined);
     assert.ok(look.CREDITS.length > 2);
     // Clicks land on the turf under them.
@@ -475,6 +480,7 @@ test("look.js: a page under ?gfx=new that starts in 2D boots, and leaving 3D lat
     ["?gfx=new", { prefs: { lookFell: Date.now() } }],
     ["?gfx=new", { gpu: null }],
     ["?gfx=new", { gpu: "Google SwiftShader" }],
+    ...((await byDefault()) ? [["", { gpu: "Google SwiftShader" }], ["", { prefs: { look: "classic" } }]] : []),
   ];
   for (const [i, [search, o]] of starts.entries()) {
     await inPage(`__gfx2d${i}`, search, o, async ({ look, fake, frame, page, wait }) => {
@@ -521,7 +527,7 @@ test("look.js: turning 3D on again after the new renderer failed draws with toda
 
 test("look.js: a new renderer that cannot start or draw gives way to today's, then 2D", async () => {
   for (const o of [{ refuse: true }, { boom: true }]) {
-    await inPage(`__gfxFail${Object.keys(o)[0]}`, "?look=gameday&gfx=new", o, async ({ look, fake, frame, wait }) => {
+    await inPage(`__gfxFail${Object.keys(o)[0]}`, await asking(), o, async ({ look, fake, frame, wait }) => {
       frame();
       await wait();
       frame();
