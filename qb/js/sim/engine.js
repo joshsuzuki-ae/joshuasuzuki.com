@@ -4362,7 +4362,7 @@ function updateFreeQb(state, dt) {
       state.setPoint = freeBreak(state, input, dt);
       if (state.bootPlanted && !input.sprint) {
         freePlant(state);
-        f.feet.coast = true;
+        f.body.coast = true;
       }
     } else if (!state.qbSet || f.ride) {
       const wasSet = state.qbSet;
@@ -4371,7 +4371,7 @@ function updateFreeQb(state, dt) {
         if (!wasSet && t >= state.drop.setTime) {
           state.qbSet = true;
           state.platform = "set";
-          state.setPoint = { x: f.ride.g.x, y: f.ride.g.y };
+          state.setPoint = { x: qb.x - f.ride.ox, y: qb.y - f.ride.oy };
           log(state, "set", "Top of the drop.");
           if (!state.drop.boot) freeSettle(state);
         } else if (wasSet) {

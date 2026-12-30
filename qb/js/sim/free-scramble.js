@@ -24,7 +24,7 @@
 //            steering has taken him is the distance from here
 //   own      { vx, vy }: the part of his velocity that is his own steering
 //   boot     { side, y } on a boot: the side it rolls to and its depth
-//   feet, trail, face   this file's own bookkeeping
+//   body, trail, face   this file's own bookkeeping
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 import { OL_SPACING } from "./field.js";
@@ -76,10 +76,10 @@ export const FREE = {
   // Off schedule.
   box: 2 * OL_SPACING + 0.9 + 1.2, // yards either side of the ball
   deep: 4, // yards behind his drop
-  bootWide: 13, // a boot's own ground: yards out its side
-  bootDeep: 3, // and behind its depth
+  bootWide: 14, // a boot's own ground: yards out its side
+  bootDeep: 4, // and behind its depth
   // Commitment.
-  commitMax: 2, // the furthest back (s) a commitment is dated
+  commitMax: 1.5, // the furthest back (s) a commitment is dated
   commitGap: 0.45, // seconds without gaining ground that end a move
   commitBack: 0.8, // yards given back that end one
   commitNear: 0.25, // the rush counts this long (s) either side of it
@@ -93,10 +93,10 @@ export const FREE = {
   // Facing.
   twist: 0.9, // most radians his body turns off his eyes
   faceRate: 7, // rad/s
-  // The line. Input shallower than `guardCos` (its downfield share) or a
-  // stick push of `guardPace` or less slides along `guardAt` yards behind it.
-  guardCos: 0.5,
+  // The line. A stick push of `guardPace` or less, or input shallower than
+  // `guardCos` (its downfield share), slides along `guardAt` yards behind it.
   guardPace: 0.25,
+  guardCos: 0.35,
   guardAt: 0.6,
   climb: 0.5, // share of attrs.speed in an assisted climb
 };
@@ -171,7 +171,7 @@ export function startFree(state) {
     own: { vx: 0, vy: 0 },
     boot: boot ? { side: state.bootSide, y: state.dropTarget.y } : null,
     face: clamp(angleDiff(UP, qb.facing ?? UP), -1.4, 1.4),
-    feet: {
+    body: {
       built: 0, // 0..1, the effort built up, kept through a short gap
       clock: 0, // seconds toward the build
       gap: 1, // seconds since input
@@ -187,6 +187,7 @@ export function startFree(state) {
       hard: false,
       gx: 0,
       gy: 0,
+      goAt: 0,
       carryAt: -1,
       rub: 0,
       assist: false,
@@ -240,7 +241,7 @@ function readInput(mv) {
 // Returns false when he breaks out of the drop instead.
 export function freeRide(state, mv, dt) {
   const f = startFree(state);
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   if (!f.ride) f.ride = { g: ghostOf(qb), ox: 0, oy: 0, vx: 0, vy: 0 };
   const r = f.ride;
@@ -292,7 +293,7 @@ export function freeRide(state, mv, dt) {
 // The drop he rode has ended: his feet are his own from here.
 export function freeSettle(state, thrown = false) {
   const f = state.free;
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   const r = f.ride;
   f.ride = null;
@@ -344,7 +345,7 @@ export function freeBreak(state, mv, dt) {
   f.home.y = qb.y;
   f.ride = null;
   f.broke = state.t;
-  f.feet.fresh = true;
+  f.body.fresh = true;
   f.trail = [{ t: state.t, x: qb.x, y: qb.y, r: rushNow(state) }];
   return { x: spot.x, y: spot.y };
 }
@@ -357,7 +358,7 @@ function wayShare(uy, runner) {
 }
 
 function press(f, mv, dt) {
-  const k = f.feet;
+  const k = f.body;
   if (k.gap > 0 || k.assist) k.tap = 0;
   k.tap += dt;
   k.assist = false;
@@ -369,7 +370,7 @@ function press(f, mv, dt) {
 const tapping = (state, k) => k.tap > 0 && k.tap < FREE.minHold - 1e-9 && k.gap === 0 && !state.throwQueue && state.phase === "live";
 
 function letGo(f, dt) {
-  const k = f.feet;
+  const k = f.body;
   f.held = 0;
   k.tap = 0;
   k.cut = 0;
@@ -380,7 +381,7 @@ function letGo(f, dt) {
 }
 
 function buildUp(state, f, sp, dt) {
-  const k = f.feet;
+  const k = f.body;
   const legs = legsOf(state.qb);
   const quick = isRunner(state) || !!state.scramble;
   const resumed = k.gap > 0;
@@ -510,9 +511,11 @@ function capAt(state, limit, dt) {
   if (qb.vy * dt > room) qb.vy = room / dt;
 }
 
-// A throw waiting to come out keeps him behind the line.
+// A throw waiting to come out keeps him behind the line. Only the step that
+// would cross is held, so a throw let go on the way in (free-scramble-throw.js)
+// still sees him coming.
 function holdLine(state, dt) {
-  if (state.throwQueue) capAt(state, LINE - 0.1, dt);
+  if (state.throwQueue) capAt(state, LINE - 0.01, dt);
 }
 
 // Ease the downfield part of his pace away before `limit`.
@@ -524,19 +527,27 @@ function easeTo(state, limit, dt) {
   if (qb.vy > most) qb.vy = Math.max(most, qb.vy - FREE.cut * dt);
 }
 
+// `go`: when his present run began. It follows the ground he is gaining,
+// so wandering about the pocket first doesn't age it.
 function trackGo(state, f, ux, uy) {
-  const k = f.feet;
+  const k = f.body;
   if (!f.go || ux * k.gx + uy * k.gy < -0.2) {
     f.go = rushNow(state);
     k.gx = ux;
     k.gy = uy;
+    k.goAt = state.t;
     return;
   }
-  const gx = lerp(k.gx, ux, 0.04);
-  const gy = lerp(k.gy, uy, 0.04);
+  const gx = lerp(k.gx, ux, 0.08);
+  const gy = lerp(k.gy, uy, 0.08);
   const n = hypot(gx, gy) || 1;
   k.gx = gx / n;
   k.gy = gy / n;
+  if (!state.scramble && state.t - k.goAt >= 0.1 - 1e-6 && state.t - f.go.t > 0.3) {
+    k.goAt = state.t;
+    const c = freeCommit(state, k.gx, k.gy);
+    if (c.t > f.go.t + 0.2 && c.t < state.t - 0.1) f.go = c;
+  }
 }
 
 // One steered step. `mv.pace` (0..1, 1 when left out) is how hard he is pushed.
@@ -551,7 +562,7 @@ export function freeMove(state, mv, dt) {
 }
 
 function stride(state, f, dt) {
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   const legs = legsOf(qb);
   const runner = isRunner(state);
@@ -562,8 +573,8 @@ function stride(state, f, dt) {
   // A pocket step is the same pace every way.
   f.top = legs * share * lerp(1, wayShare(k.uy, runner), e);
   const want = f.top * brush(state, k, e, dt);
-  // A shallow angle or a light push slides along behind the line.
-  const guard = !runner && k.uy > 0 && (k.uy < FREE.guardCos || (k.named && k.pace <= FREE.guardPace));
+  // A light or very shallow push of a stick slides along behind the line.
+  const guard = !runner && k.named && k.uy > 0 && (k.uy < FREE.guardCos || k.pace <= FREE.guardPace);
   if (guard) {
     const room = Math.max(0, state.los - FREE.guardAt - qb.y);
     const most = Math.sqrt(2 * FREE.brake * 0.7 * room);
@@ -585,7 +596,7 @@ function stride(state, f, dt) {
 // takes when let go as a runner, on the same feet.
 export function freeAssist(state, mv, dt) {
   const f = startFree(state);
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   const legs = legsOf(qb);
   const { ux, uy } = readInput(mv);
@@ -614,7 +625,7 @@ export function freeAssist(state, mv, dt) {
 
 export function freeBrake(state, dt) {
   const f = state.free;
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   f.held = 0;
   if (tapping(state, k)) {
@@ -645,10 +656,10 @@ export function freeBrake(state, dt) {
 // Stop at once on a plant: no tap is carried on.
 export function freePlant(state) {
   const f = state.free;
-  f.feet.tap = 0;
-  f.feet.fresh = false;
-  f.feet.gap = Math.max(f.feet.gap, 1);
-  f.feet.built = 0;
+  f.body.tap = 0;
+  f.body.fresh = false;
+  f.body.gap = Math.max(f.body.gap, 1);
+  f.body.built = 0;
   if (f.ride) {
     f.ride = null;
     f.broke = state.t;
@@ -743,14 +754,14 @@ export function freeLeave(state, ax, ay) {
   }
   const c = freeCommit(state, ax, ay);
   // An assisted escape or run is decided when it was called for.
-  if ((f.feet.assist || state.tucked) && Number.isFinite(state.decidedAt) && state.t - state.decidedAt <= FREE.commitMax) c.t = Math.min(c.t, state.decidedAt);
+  if ((f.body.assist || state.tucked) && Number.isFinite(state.decidedAt) && state.t - state.decidedAt <= FREE.commitMax) c.t = Math.min(c.t, state.decidedAt);
   f.left = c;
   return c;
 }
 
 function trackCarry(state, f, vx, vy, dt) {
   const c = f.carry;
-  const k = f.feet;
+  const k = f.body;
   const sp = hypot(vx, vy);
   if (sp >= c.speed) {
     c.vx = vx;
@@ -787,7 +798,7 @@ function trackCarry(state, f, vx, vy, dt) {
 // the play off schedule, else 0.
 export function freeTrack(state, mv, dt) {
   const f = state.free;
-  const k = f.feet;
+  const k = f.body;
   const qb = state.qb;
   // Only his own pace counts, not the drop's.
   const vx = f.ride ? f.ride.vx : k.coast ? 0 : qb.vx;
@@ -845,7 +856,7 @@ export function freeFace(state, dt) {
   const look = eyes && Number.isFinite(eyes.x) ? angleDiff(UP, atan2(eyes.y - qb.y, eyes.x - qb.x)) : 0;
   const aim = clamp(look, -1.6, 1.6);
   let want = aim;
-  if (sp > 1 && !state.throwQueue && !f.feet.coast) {
+  if (sp > 1 && !state.throwQueue && !f.body.coast) {
     const rel = angleDiff(UP, atan2(qb.vy, qb.vx));
     // Straight back he stays square to the field.
     const w = clamp((sp - 3.6) / 2.6, 0, 1) * clamp((2.9 - Math.abs(rel)) / 0.7, 0, 1);
