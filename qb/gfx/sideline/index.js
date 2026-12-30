@@ -208,10 +208,17 @@ export function createSideline({ light, theme, snap, loaded }) {
   contact.name = "sideline contact";
   contact.renderOrder = 1; // over the turf's blended blades
   for (const k of carts) roll(k, k.c.s);
-  let edge = -1e9, wasReplay = false, wasPhase = "";
+  // `edge` is how far the carts have driven, in play `drove`. Back from a
+  // replay to that play's end, they carry on from `edge`, `ahead` of the clock.
+  let edge = -1e9, wasReplay = false, wasPhase = "", drove = 0, ahead = 0;
   const drive = () => {
-    const t = S.clock;
-    if (wasReplay && !S.replay && t < edge) { for (const k of carts) cutCart(k.c, t); edge = t; }
+    let t = S.replay ? S.clock : S.clock + ahead;
+    const id = S.play ? S.play.id : 0;
+    if (wasReplay && !S.replay) {
+      t = S.clock; ahead = 0;
+      if (t < edge && S.dead && id && id === drove) { ahead = edge - t; t = edge; }
+      else if (t < edge) { for (const k of carts) cutCart(k.c, t); edge = t; }
+    }
     const next = !S.replay && S.phase === "presnap" && (wasReplay || wasPhase !== "presnap");
     wasReplay = S.replay; wasPhase = S.phase;
     for (const k of carts) {
@@ -221,7 +228,7 @@ export function createSideline({ light, theme, snap, loaded }) {
       else if (next) { c.goal = home; c.going = true; }
       roll(k, t >= edge ? driveCart(c, t, S) : (c.s = cartAt(c, t)));
     }
-    if (t > edge || (next && S.jump)) edge = t;
+    if (t >= edge || (next && S.jump)) { edge = t; drove = id; }
   };
 
   // ---- choosing what to draw
@@ -335,7 +342,7 @@ export function createSideline({ light, theme, snap, loaded }) {
 
   // Those who stay put throw their shade into the stadium's bake.
   if (!shade.relit) {
-    const still = new THREE.Mesh(casterGeometry(men.filter((it) => !it.caster)), new THREE.MeshBasicMaterial());
+    const still = new THREE.Mesh(casterGeometry(men.filter((it) => !it.caster && !it.cart)), new THREE.MeshBasicMaterial());
     still.name = "sideline people (baked shade)";
     still.layers.set(BAKED_SHADOW);
     still.onBeforeRender = (r, s, c) => select(c, false);
@@ -402,9 +409,9 @@ export function createSideline({ light, theme, snap, loaded }) {
         const b = it.model.box, h = (it.z || 0) + b[5], w = b[3] - b[0], d = b[4] - b[1];
         if (h < 0.6) continue;
         if (it.cart) {
-          // The stretch a cart is likely to cover on this play.
-          const c = it.cart.c, home = cartHome(c, spot.los), a = Math.max(0, home - 2), b = Math.min(c.len, home + 12);
-          for (let u = a; u <= b + 0.01; u += 1.75) out.push({ x: c.x, y: c.y + u, r: 1.3, h: h + 0.1 });
+          // The whole of a cart's track, end to end.
+          const c = it.cart.c, n = Math.max(1, Math.ceil(c.len / 1.75));
+          for (let i = 0; i <= n; i++) out.push({ x: c.x, y: c.y + (c.len * i) / n, r: 1.3, h: h + 0.1 });
           continue;
         }
         const long = Math.max(w, d), r = Math.max(0.3, Math.min(w, d) / 2), n = Math.min(6, Math.max(1, Math.round(long / (r * 1.6))));

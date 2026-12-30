@@ -11,10 +11,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const load = (file) => import(pathToFileURL(path.join(root, "qb", file)).href);
-const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs, gait, watch, react, colors] = await Promise.all(
+const [shared, lighting, teams, side, rig, skin, motion, shade, layout, looks, inputs, gait, watch, react, colors, cart] = await Promise.all(
   ["gfx/render/shared.js", "gfx/render/lighting.js", "js/render/teams.js", "gfx/sideline/index.js", "gfx/sideline/rig.js", "gfx/sideline/skin.js",
     "gfx/sideline/motion.js", "gfx/sideline/shade.js", "gfx/sideline/layout.js", "gfx/render/looks/index.js", "gfx/weather/inputs.js",
-    "gfx/sideline/gait.js", "gfx/sideline/watch.js", "gfx/sideline/react.js", "gfx/sideline/colors.js"].map(load),
+    "gfx/sideline/gait.js", "gfx/sideline/watch.js", "gfx/sideline/react.js", "gfx/sideline/colors.js", "gfx/sideline/cart.js"].map(load),
 );
 const { THREE, BAKED_SHADOW } = shared;
 
@@ -495,12 +495,14 @@ test("people walk, follow the ball and take sides", async () => {
   const coach = roamers.find((it) => it.lane.role === "coach"), c0 = coach.y, to = Math.round(c0 - 10);
   Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: to, ball: [26, to - 4, 1], t: 0, length: 0 });
   // The best of several, so one busy moment on the machine is forgiven.
+  // Each retry moves the crew again.
   let best = Infinity;
   for (let i = 0; i < 5 && best >= 50; i++) {
     const t0 = performance.now();
-    s.setSnap({ los: to, togo: 10, down: 1, ballX: 26 });
+    s.setSnap({ los: to + (i % 2 ? 6 : 0), togo: 10, down: 1 + (i % 2), ballX: 26 });
     best = Math.min(best, performance.now() - t0);
   }
+  s.setSnap({ los: to, togo: 10, down: 1, ballX: 26 });
   assert.ok(best < 50, `setSnap took ${best} ms`);
   const obs = s.obstacles();
   for (let y = to; y <= c0; y += 1) assert.ok(obs.some((o) => Math.hypot(o.x - coach.x, o.y - y) < o.r + 1), "the coach's way is left open");
@@ -527,6 +529,10 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   const k = s.carts[0], P = s.group.getObjectByName("sideline props").geometry.attributes.position.array;
   const under = s.group.getObjectByName("sideline contact").geometry.attributes.position.array;
   const vy = () => P[k.it.first * 3 + 1] - k.it.y, qy = () => under[k.it.quad * 3 + 1] - k.it.y;
+  const baked = s.group.getObjectByName("sideline people (baked shade)").geometry.attributes.position.array;
+  for (const { c } of s.carts) for (let i = 0; i < baked.length; i += 3) {
+    assert.ok(Math.abs(baked[i] - c.x) > 1 || baked[i + 1] < c.y - 1 || baked[i + 1] > c.y + c.len + 1, "an operator's shade is baked on the track");
+  }
   F.run(1);
   const y0 = k.it.y, v0 = vy(), q0 = qy(), seen = [];
   let last = y0;
@@ -541,11 +547,19 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   assert.ok(Math.abs(bones(w)[k.rider.bone + rig.B.plant * 12 + 7] - (k.it.y + k.off)) < 1e-3, "the operator stayed behind");
   assert.ok(Math.abs(k.caster.y - k.it.y) < 1e-6 && k.caster.n > 5);
   F.show(7); L.won = TD; F.run(1);
-  Object.assign(L, { won: null, replay: true, cut: true, length: 7 });
-  for (const i of [150, 90, 180, 120]) {
-    L.cut = true; F.show(i / 30); F.tick();
-    assert.ok(Math.abs(k.it.y - seen[i]) < 0.01, `scrubbed to ${i}: ${k.it.y} for ${seen[i]}`);
-  }
+  const end = k.it.y;
+  const scrub = () => {
+    Object.assign(L, { won: null, replay: true, cut: true, length: 7 });
+    for (const i of [150, 90, 180, 120]) {
+      L.cut = true; F.show(i / 30); F.tick();
+      assert.ok(Math.abs(k.it.y - seen[i]) < 0.01, `scrubbed to ${i}: ${k.it.y} for ${seen[i]}`);
+    }
+  };
+  scrub();
+  // Out of the replay part way, back to where the play ended.
+  Object.assign(L, { replay: false, cut: true, length: 0, won: TD }); F.show(7); F.run(0.5);
+  assert.ok(Math.abs(k.it.y - end) < 0.01, `left the replay at ${k.it.y} for ${end}`);
+  scrub();
   L.paused = true; F.run(0.5);
   assert.ok(Math.abs(k.it.y - seen[120]) < 0.01);
   Object.assign(L, { replay: false, paused: false, cut: true, phase: "presnap", los: 30, ball: [26, 26, 1], t: 0, length: 0 });
@@ -554,7 +568,41 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   F.tick();
   assert.ok(k.it.y < y0);
   for (let d = 0; d < 10; d++) assert.ok(obs.some((o) => Math.hypot(o.x - k.it.x, o.y - k.it.y - d) < o.r), "the cart's way is left open");
+  for (const { c } of s.carts) for (let d = 0; d <= c.len; d += 0.5) {
+    assert.ok(obs.some((o) => o.x === c.x && Math.abs(o.y - c.y - d) < o.r), "part of the cart's track is left open");
+  }
   s.dispose();
+});
+
+test("camera carts wait out the dropback, never back up at a throw and stop at the whistle", () => {
+  // Yards driven at each frame of a play from the 30, and after its whistle.
+  const drive = (len, at) => {
+    const w = watch.createWatch(), c = cart.createCart({ x: -7, y: 75, len: 24 });
+    const F = feed(w.watch, null, true), L = F.L, path = [];
+    Object.assign(L, { los: 30, ball: [26, 25, 1] });
+    F.tick();
+    const s0 = cart.cartHome(c, 30);
+    cart.parkCart(c, s0, w.state.clock);
+    const tick = (t) => { [L.phase, L.ball[1]] = at(t); L.t = Math.min(t, len); F.tick(); return cart.driveCart(c, w.state.clock, w.state) - s0; };
+    for (let i = 0; i < len * 30; i++) path.push(tick(i / 30));
+    let rest = 0;
+    for (let i = 0; i < 90; i++) rest = tick(len + i / 30);
+    return { path, rest };
+  };
+  const drop = (t) => ["live", 25 - Math.min(3, t * 2)];
+  const sack = drive(3, (t) => (t < 3 ? drop(t) : ["dead", 22]));
+  assert.ok(sack.path.every((d) => d === 0) && sack.rest === 0, "the cart crept on a sack");
+  for (const speed of [10, 20]) {
+    const air = 22 / speed, len = 2.2 + air;
+    const { path, rest } = drive(len, (t) => (t < 2.2 ? drop(t) : t < len ? ["air", 22 + (t - 2.2) * speed] : ["dead", 44]));
+    for (let i = 1; i < path.length; i++) assert.ok(path[i] >= path[i - 1] - 1e-9, `the cart backed up at ${i / 30} s`);
+    const moved = path[path.length - 1];
+    assert.ok(moved > 3, `the cart moved ${moved}`);
+    assert.ok(rest - moved < 1.8, `the cart coasted ${rest - moved}`);
+  }
+  // An interception run back takes the cart with it.
+  const pick = drive(7, (t) => (t < 2 ? drop(t) : t < 3.5 ? ["air", 22 + (t - 2) * 16] : t < 7 ? ["yac", 46 - (t - 3.5) * 7] : ["dead", 21.5]));
+  assert.ok(pick.path[pick.path.length - 1] < Math.max(...pick.path) - 4, "the cart ignored the return");
 });
 
 test("runs of vertex numbers cover a full view", () => {
