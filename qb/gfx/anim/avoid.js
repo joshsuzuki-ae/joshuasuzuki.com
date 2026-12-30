@@ -407,30 +407,53 @@ function recall(F, t) {
 }
 const entry = () => ({ nx: 0, ny: 0, x: 0, v: 0, w: 0, got: 0, against: 0, tx: 0, ty: 0, on: false, fake: false, left: false, tuck: false, cut: false });
 
+const copy = (M) => new Map([...M].map(([id, e]) => [id, { ...e }]));
+const ONSET = 0.1; // seconds into a tape that still count as playing it from the snap
+const JOIN = 0.1; // how far past where its record stopped it may be carried on
+
 // Returns update(list, ctx, scale, wall, cut), called once a frame after
-// the game's own spacing.
+// the game's own spacing. With `ctx.keepsTape`, a tape of a play never
+// shown live from outside keeps what its first playing from the snap
+// showed, so that every later look at those moments agrees.
 export function createAvoid() {
   const men = new Map(), seen = new Map(), tapes = [];
   let of = null, mode = "";
+  let laying = null; // the tape's own record being added to
   const recOf = (o) => tapes.find((r) => r.of === o);
   const reset = () => { men.clear(); seen.clear(); };
   function update(list, ctx, scale, wall, cut) {
-    const s = ctx.state, live = !ctx.replay && !s.tape, dt = Math.min(0.1, animDt(ctx, wall) || 0), lead = playLead(ctx), now = (s.t || 0) + lead;
+    const s = ctx.state, live = !ctx.replay && !s.tape, lead = playLead(ctx), now = (s.t || 0) + lead;
+    let dt = Math.min(0.1, animDt(ctx, wall) || 0);
     const how = s.tape ? "tape" : ctx.replay ? "replay" : "live";
-    if (!s.qb || !s.offense || ctx.eyes != null || ctx.huddle) { reset(); of = null; return; }
-    if (s.phase === "presnap") { reset(); of = s.offense; mode = how; return; }
-    const dead = s.phase === "dead", fresh = !!cut || of !== s.offense || how !== mode;
+    if (!s.qb || !s.offense || ctx.eyes != null || ctx.huddle) { reset(); of = null; laying = null; return; }
+    if (s.phase === "presnap") { reset(); of = s.offense; mode = how; laying = null; return; }
+    const dead = s.phase === "dead";
+    let fresh = !!cut || of !== s.offense || how !== mode;
     if (fresh) reset();
     of = s.offense; mode = how;
-    if (dead && live) { const r = recOf(s.offense); if (r && !cut && s.t - r.end < 0.1) r.whole = true; }
+    if (dead && live) { const r = recOf(s.offense); if (r && !r.tail && !cut && s.t - r.end < 0.1) r.whole = true; }
+    if (laying && (fresh || laying.scale !== scale || now < laying.end - 1e-6)) laying = null;
     if (dead && cut) return;
     let qb = null;
     for (const it of list) if (it.p.id === s.qb.id) { qb = it; break; }
     const qx = qb ? qb.x - aheadX(qb.p, lead) : 0, qy = qb ? qb.y - aheadY(qb.p, lead) : 0;
     const far = FAR * scale, show = (it, e) => place(it, ctx, e.nx * e.x, e.ny * e.x, e.nx * e.w, e.ny * e.w);
 
-    const rec = s.tape ? recOf(s.offense) : null;
-    if (rec && !dead && qb && rec.scale === scale && now >= rec.start - 0.02 && now <= rec.end + (rec.whole ? 0.1 : 0.02)) {
+    let rec = s.tape ? recOf(s.offense) : null;
+    if (rec && rec.tail && rec.scale !== scale) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
+    if (s.tape && ctx.keepsTape && !laying && !dead && qb) {
+      if (!rec && fresh && now <= ONSET) {
+        tapes.unshift((rec = laying = { of: s.offense, at: [], start: now, end: -1, idle: -1, whole: false, scale, tail: null }));
+        if (tapes.length > 3) tapes.pop();
+      } else if (rec && rec.tail && now > rec.end + 1e-6 && now - rec.end <= JOIN + 1e-3) {
+        // Played on past where it stopped: carry on from there.
+        reset();
+        for (const [id, e] of copy(rec.tail.men)) men.set(id, e);
+        for (const [id, g] of copy(rec.tail.seen)) seen.set(id, g);
+        laying = rec; fresh = false; dt = Math.min(0.1, now - rec.end);
+      }
+    }
+    if (rec && !laying && !dead && qb && rec.scale === scale && now >= rec.start - 0.02 && now <= rec.end + (rec.whole ? 0.1 : 0.02)) {
       reset();
       if (!rec.at.length || now < rec.at[0].t - 0.02) return;
       const shown = recall(rec.at, now);
@@ -443,7 +466,7 @@ export function createAvoid() {
       return;
     }
     const open = !!qb && !dead && qb.pose.kind !== "down";
-    if (!open && !men.size) { if (live && !dead) keep(s, now, scale); return; }
+    if (!open && !men.size) { if (live && !dead) keep(s, now, scale); else if (laying && !dead) lay(now); return; }
     if (!fresh && dt <= 0) { for (const it of list) { const e = men.get(it.p.id); if (e) show(it, e); } return; }
     const mate = fakeMate(s), plan = mate && open && !(s.free && scrambling(s)) ? fakePlan(s, ctx) : null;
     let looked = false;
@@ -544,12 +567,21 @@ export function createAvoid() {
       show(it, e);
     }
     if (live && !dead) keep(s, now, scale);
+    else if (laying && !dead) lay(now);
+  }
+  function lay(t) {
+    if (t <= laying.end + 1e-6) return;
+    note(laying, t);
+    laying.tail = { men: copy(men), seen: copy(seen) };
   }
   function keep(s, t, scale) {
     let rec = recOf(s.offense);
-    if (rec && (t < rec.end - 0.05 || rec.scale !== scale)) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
+    if (rec && (rec.tail || t < rec.end - 0.05 || rec.scale !== scale)) { tapes.splice(tapes.indexOf(rec), 1); rec = null; }
     if (!rec) { tapes.unshift((rec = { of: s.offense, at: [], start: t, end: -1, idle: -1, whole: false, scale })); if (tapes.length > 3) tapes.pop(); }
     if (t <= rec.end + 1e-6) return;
+    note(rec, t);
+  }
+  function note(rec, t) {
     rec.end = t;
     let shown = null;
     for (const [id, e] of men) if (e.x > 0) (shown ||= new Map()).set(id, [e.nx, e.ny, e.x, e.w]);

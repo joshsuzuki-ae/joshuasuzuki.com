@@ -43,6 +43,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     if (s.phase === "dead" && !frame.replay && !tail) { if (fl.deadAt === null) { fl.deadAt = now; fl.set = whoFalls(s); } }
     else { fl.deadAt = null; fl.set = null; }
     const ctx = { state: play, lead, huddle: !!frame.huddle, fallers: frame.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!frame.replay, snap: !!frame.cut, eyes: frame.eyes, eyesUp: frame.eyesUp || 0, alone: eyeGuard.alone(), driven: true };
+    if (tape && frame.steadyEye) ctx.keepsTape = true;
     if (vis) ctx.unseen = (p) => seen(vis.v, p.x, p.y) < 0.2;
     if (frame.fallers !== undefined) { ctx.fallers = frame.fallers; ctx.deadFor = frame.deadFor || 0; }
     const first = drawnAt === null;
