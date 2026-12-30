@@ -4883,7 +4883,7 @@ function frame(now, paint = true) {
     viewCtx.calm = reduceMotion.matches;
     viewCtx.shake = shakeSetting.level();
     viewCtx.turn = turnSetting.level();
-    viewCtx.asked = turnAsked(input.st, ctl, s);
+    viewCtx.asked = turnAsked(input.st, ctl, s, app.pocket.mode === "choose");
     viewCtx.pace = app.pocket.scale;
     viewCtx.holding = !!holdThrow && !holdThrow.fired;
     viewCtx.aspect = picture.size.w / picture.size.h;

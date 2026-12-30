@@ -181,22 +181,21 @@ function broke(h, e) {
 }
 
 // What cuts the turn short, or "". `ctx.asked` is a press kept for later
-// ("away", "run", "scramble"), or "steer" when movement follows the view.
+// ("away", "run", "scramble"), "choose" in the scramble choice, or "steer"
+// when movement follows the view.
 function cutShort(s, ctx) {
   if (s.phase === "dead") return s.throwInfo ? "throw" : "down";
   if (s.phase !== "live" || !s.ball || s.ball.state !== "held" || s.throwQueue || ctx.holding || ctx.asked === "away") return "throw";
-  if (ctx.pace > 0 && ctx.pace < 0.95) return "choose";
-  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || (ctx.asked && ctx.asked !== "steer")) return "move";
+  if (ctx.asked === "choose" || (ctx.pace > 0 && ctx.pace < 0.95)) return "choose";
+  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.climbs || s.bootPlanted || (ctx.asked && ctx.asked !== "steer")) return "move";
+  const mv = s.moveInput, steered = !!mv && !!mv.manual && !!(mv.x || mv.y);
+  // Going with a boot's roll is the boot. Movement tied to the view can't
+  // be read while the view is turned.
+  const along = steered && ctx.asked !== "steer" && !!s.drop.boot && !!s.bootSide && mv.x * s.bootSide > 0 && mv.y >= -0.2;
+  if (along) return "";
   const f = s.free;
   if (f && (f.broke != null || Number.isFinite(f.firstBroke))) return "move";
-  const mv = s.moveInput;
-  if (mv && mv.manual && (mv.x || mv.y) && !s.blind && s.t >= s.drop.fake) {
-    // Movement tied to the view can't be read while the view is turned.
-    if (ctx.asked === "steer") return "move";
-    // Going with a boot's roll is the boot.
-    if (!(s.drop.boot && s.bootSide && mv.x * s.bootSide > 0 && mv.y >= -0.2)) return "move";
-  }
-  return "";
+  return steered && !s.blind && s.t >= s.drop.fake ? "move" : "";
 }
 
 function settleAt(m, t) {

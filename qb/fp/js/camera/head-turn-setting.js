@@ -29,7 +29,8 @@ export function createTurnSetting({ calm = null, asked = null } = {}) {
 }
 
 // What the player has asked for that the play hasn't taken yet.
-export function turnAsked(st, values, s) {
+export function turnAsked(st, values, s, choosing = false) {
+  if (choosing) return "choose";
   if (st.early && st.early.of === s) return st.early.kind;
   return values.moveRelative === "view" ? "steer" : "";
 }
