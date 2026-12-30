@@ -8,6 +8,10 @@ export const part = "tags";
 
 const LINE = 100; // length of a leader as styled
 const PROMPT_AFTER_MS = 70;
+const HOP_MS = 140; // a handed-off chip fading in
+const GHOST_MS = 120; // and the trace it leaves fading out
+const HOP_IN = [{ opacity: 0.4 }, { opacity: 1 }];
+const GHOST_OUT = [{ opacity: 0.7 }, { opacity: 0 }];
 
 function el(tag, cls, ...kids) {
   const e = document.createElement(tag);
@@ -78,6 +82,8 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   let holdAt = 0;
   let holdFor = hold;
   let live = false;
+  let drawn = [];
+  const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 
   if (document.fonts && document.fonts.addEventListener) {
     document.fonts.addEventListener("loadingdone", () => {
@@ -158,8 +164,36 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
     d.e.toggleAttribute("data-dark", darkInk(c));
   }
 
+  // A chip handed off to a new place fades in there, and a trace of it fades
+  // out where it was, unless another chip has taken that place.
+  function handOff(d, it, cls) {
+    if (!d.face.animate || (still && still.matches) || it.tucked) return;
+    if (d.fade) d.fade.cancel();
+    d.fade = d.face.animate(HOP_IN, { duration: HOP_MS, easing: "ease-out" });
+    for (let i = 0; i < drawn.length; i++) {
+      const u = drawn[i];
+      if (Math.abs(u.cx - d.cx) < (u.w + d.w) / 2 && Math.abs(u.cy - d.cy) < (u.h + d.h) / 2) return;
+    }
+    if (d.ghost) d.ghost.remove();
+    const g = (d.ghost = el("span", `${cls} fp-tag-ghost`, d.face.cloneNode(true)));
+    g.style.cssText = d.e.style.cssText;
+    g.toggleAttribute("data-dark", d.e.hasAttribute("data-dark"));
+    lines.append(g);
+    const a = g.animate(GHOST_OUT, { duration: GHOST_MS, easing: "ease-in", fill: "forwards" });
+    a.onfinish = a.oncancel = () => {
+      g.remove();
+      if (d.ghost === g) d.ghost = null;
+    };
+  }
+
   function place(d, it) {
     const k = B.k;
+    const hop = it.hop || 0;
+    if (hop > d.hop && d.seen === B.frame - 1 && !d.e.hidden) handOff(d, it, d.was);
+    d.hop = hop;
+    d.was = d.e.className;
+    d.cx = it.cx;
+    d.cy = it.cy;
     const w = it.w / k;
     const h = it.h / k;
     if (d.w !== w || d.h !== h) {
@@ -181,7 +215,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   }
 
   function point(d, it, tone) {
-    leaderOf(it, B.k, lead);
+    leaderOf(it, B.k, lead, drawn);
     const t = lead.line || it.side ? null : Math.round(lead.tip / B.k);
     if (d.t !== t) {
       d.t = t;
@@ -211,6 +245,10 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
   function hide(d) {
     show(d.e, false);
     if (d.line) reveal(d.line, false);
+    if (d.ghost) {
+      d.ghost.remove();
+      d.ghost = null;
+    }
   }
 
   function drawChip(d, it, cls) {
@@ -289,7 +327,7 @@ export function createTags({ root, els, layout, hold = 260, thumbHold = 260 }) {
         addThrown(B);
         addLineMarks(B);
       }
-      const items = endFrame(B);
+      const items = (drawn = endFrame(B));
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
         if (it.kind === "chip") {
