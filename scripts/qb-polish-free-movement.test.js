@@ -678,6 +678,12 @@ test("carry lingers briefly after he lets go", () => {
   assert.equal(s.free.carry.speed, 0);
   assert.equal(s.free.effort, 0);
   assert.equal(s.free.held, 0);
+  // A cut just before letting go doesn't spend the hold.
+  const c = go(set({}, true), 1, 0, 1.2);
+  go(c, 0, 1, 0.08);
+  assert.ok(speed(c) < v - 0.5);
+  stop(c, 0.15);
+  within(c.free.carry.speed, v - 1, v, "carry after a cut");
   // The drop's own pace is not carried.
   const d = snap({ formation: "ucDoubles" });
   wait(d, 3, freeReady);

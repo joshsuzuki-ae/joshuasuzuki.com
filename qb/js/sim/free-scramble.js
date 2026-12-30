@@ -82,7 +82,7 @@ export const FREE = {
   commitBack: 0.8, // yards given back that end one
   commitNear: 0.25, // the rush counts this long (s) either side of it
   // Carry.
-  carryHold: 0.1, // seconds it holds after he slows
+  carryHold: 0.1, // seconds it holds after he lets go or eases off
   fade: 14, // then yd/s per second it fades
   // Brushing through his own blockers.
   room: 0.8, // yards from one at which contact starts
@@ -806,6 +806,8 @@ function trackCarry(state, f, vx, vy, dt) {
     k.carryAt = state.t;
     return;
   }
+  // Through a cut he is still running: the hold starts when he lets go.
+  if (f.top > c.speed * 0.75 && sp > c.speed * 0.5 && state.t - k.carryAt <= FREE.carryHold + dt) k.carryAt = state.t;
   const next = state.t - k.carryAt > FREE.carryHold ? Math.max(sp, c.speed - FREE.fade * dt) : c.speed;
   let ux = c.vx / c.speed;
   let uy = c.vy / c.speed;
