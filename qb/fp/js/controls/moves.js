@@ -11,7 +11,7 @@ export const KEEP_FROM = 0.25; // the engine takes a keep from here on
 export function feetSoon(s) {
   if (!s || s.phase !== "live" || !s.ball || s.ball.state !== "held" || !s.setup || !s.setup.scramble || !s.drop) return false;
   if (s.qbRunner || s.tucked || s.drop.option || s.drop.run || s.throwQueue) return false;
-  // (Before an RPO's mesh only a throw keeps the ball.)
+  // (Before an RPO's mesh a throw, or steering held through it, keeps the ball.)
   if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) return false;
   const can = pocketMoves(s);
   return !can.climb && !can.escape && !can.run;

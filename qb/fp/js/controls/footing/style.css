@@ -1,1 +1,43 @@
 /* Moving in the pocket and running. */
+
+/* The line is near: a thin bar along the bottom edge and two quiet words. */
+.fp-line-cue {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fp-line-cue[hidden] {
+  display: none;
+}
+
+.fp-line-cue i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--ds-accent, #ffc83d) 25%, var(--ds-accent, #ffc83d) 75%, transparent);
+}
+
+.fp-line-cue span {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: var(--ds-radius, 6px);
+  background: var(--ds-glass-soft, rgba(12, 14, 19, 0.62));
+  color: var(--ds-text, #f5f6f8);
+  font: 600 13px / 1.1 var(--ds-font-display, system-ui, sans-serif);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.fp-stage.grown .fp-line-cue span {
+  font-size: calc(13px * var(--z, 1));
+}
