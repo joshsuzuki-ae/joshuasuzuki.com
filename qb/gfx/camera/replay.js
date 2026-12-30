@@ -82,20 +82,45 @@ export function readTape(s, frames, { aftermath = false, fall = null, scale = 1 
   return { s, all, idx, n, last, scale, len: (last + 1) / HZ, t0: 1 / HZ, at, phase, P, B, everyone, frames, fell, hold: fell.length ? fallHold(fall) : 0 };
 }
 
-// What happened and when.
-export function analyze(tape) {
+// For a tape that runs on past the whistle: when play stopped, when the
+// thrown ball came down, and who carried it.
+function whistleOf(tape) {
+  const { s, frames, n, last } = tape, o = n * SLOTS, r = s.result || {};
+  const at = (i) => (i + 1) / HZ, has = (id) => (id && tape.idx.has(id) && id !== s.qb.id ? id : null);
+  let dead = last;
+  if (frames[last][o + 4] === 3) while (dead > 0 && frames[dead - 1][o + 4] === 3) dead--;
+  const air = frames.findIndex((f) => f[o + 4] === 1);
+  let land = null;
+  if (air >= 0) { let i = air; while (i < last && frames[i][o + 4] === 1) i++; land = at(i); }
+  const carrier = has(s.carrier) || (r.kind === "complete" ? has(r.catcher) : r.kind === "int" ? has(r.by) : r.kind === "run" ? has(s.byRole && s.byRole.rb && s.byRole.rb.id) : null);
+  let run = null, runner = null;
+  if (air < 0 && r.kind === "scramble") {
+    const t = [s.tucked, s.crossedAt, s.scramble && s.scramble.t0].filter((v) => Number.isFinite(v) && v > 0);
+    let i = t.length ? Math.min(...t) * HZ - 1 : frames.findIndex((f) => f[tape.idx.get(s.qb.id) * SLOTS + 1] > s.los);
+    if (i < 0) i = dead * 0.4;
+    run = at(clamp(Math.round(i), 0, dead)); runner = s.qb.id;
+  } else if (air < 0 && carrier && Number.isFinite(s.handoffT)) run = clamp(s.handoffT, tape.t0, at(dead));
+  return { end: at(dead), land, carrier: carrier || runner, run };
+}
+
+// What happened and when. With `whistle`, a tape that runs on past the
+// whistle is read up to it: A.end stays the tape's end and A.whistle is
+// when play stopped.
+export function analyze(tape, { whistle = false } = {}) {
   const { s, frames, n, P } = tape, o = n * SLOTS;
   const r = s.result || {}, ti = s.throwInfo;
   const first = (ph) => { const k = TAPE_PHASES.indexOf(ph); const i = frames.findIndex((f) => f[o + 4] === k); return i < 0 ? null : (i + 1) / HZ; };
-  const end = tape.len;
+  const W = whistle ? whistleOf(tape) : null;
+  const end = W ? W.end : tape.len, carrier = W ? W.carrier : s.carrier;
   const A = { kind: ti && ti.throwaway ? "away" : r.kind || "other", qb: s.qb.id, start: tape.t0, end, yards: r.yards || 0, td: !!r.td };
   const nearest = (list, x, y, t, not) => { let b = null, bd = 1e9; for (const p of list) { if (p.id === not) continue; const q = P(p.id, t), d = Math.hypot(q.x - x, q.y - y); if (d < bd) { bd = d; b = p.id; } } return { id: b, d: bd }; };
   const has = (id) => (id && tape.idx.has(id) ? id : null);
   A.airT = first("air"); A.runT = first("yac");
+  if (W && A.runT === null) A.runT = W.run;
   if (ti && A.airT !== null) {
-    A.relT = ti.t;
+    A.relT = W ? clamp(ti.t, A.airT - 2 / HZ, A.airT) : ti.t;
     A.from = P(A.qb, A.relT);
-    A.keyT = A.runT ?? end;
+    A.keyT = A.runT ?? (W ? W.land : end);
     A.T = Math.max(0.1, A.keyT - A.relT);
     const b = tape.B(Math.max(A.airT, A.keyT - 1 / HZ));
     A.to = (s.ball && s.ball.target) || b;
@@ -104,14 +129,16 @@ export function analyze(tape) {
     A.heading = Math.atan2(A.to.y - A.from.y, A.to.x - A.from.x);
     A.apex = (s.ball && s.ball.apex) || 3;
     A.target = has(ti.targetId);
-    A.subject = A.kind === "away" ? A.qb : has(s.carrier) || A.target || has(r.by) || A.qb;
-    if (A.kind === "int") { A.subject = has(s.carrier) || has(r.by) || nearest(s.defense, A.to.x, A.to.y, A.keyT).id; A.other = A.target; }
+    A.subject = A.kind === "away" ? A.qb : has(carrier) || A.target || has(r.by) || A.qb;
+    if (W && A.kind !== "away" && A.subject === A.qb) A.subject = nearest(s.offense, A.to.x, A.to.y, A.keyT, A.qb).id || A.qb;
+    if (A.kind === "int") { A.subject = has(carrier) || has(r.by) || nearest(s.defense, A.to.x, A.to.y, A.keyT).id; A.other = A.target; }
     else if (A.target) { const q = P(A.subject, A.keyT), m = nearest(s.defense, q.x, q.y, A.keyT); A.other = m.d < 5 ? m.id : null; A.sep = m.d; }
+    if (W && A.kind === "incomplete" && has(r.by) && r.by !== A.subject) { A.other = r.by; const q = P(A.subject, A.keyT), m = P(r.by, A.keyT); A.sep = Math.hypot(q.x - m.x, q.y - m.y); }
     if (A.kind === "away") { A.keyT = A.relT + 0.2; }
   } else {
     A.from = P(A.qb, 0);
     A.relT = null;
-    if (A.runT !== null && has(s.carrier)) { A.kind = A.kind === "other" ? "run" : A.kind; A.subject = s.carrier; A.keyT = A.runT; }
+    if (A.runT !== null && has(carrier)) { A.kind = A.kind === "other" ? "run" : A.kind; A.subject = carrier; A.keyT = A.runT; }
     else { A.subject = A.qb; A.keyT = end; A.other = has(r.by) && r.by !== A.qb ? r.by : null; }
     A.to = P(A.subject, A.keyT);
     const opp = A.other ? P(A.other, Math.max(0, end - 0.6)) : null;
@@ -121,7 +148,8 @@ export function analyze(tape) {
   A.runFor = A.runT !== null ? end - A.runT : 0;
   A.stop = P(A.subject, end);
   if (A.runT !== null) A.tackler = has(r.by) || nearest(s.defense, A.stop.x, A.stop.y, end).id;
-  if (A.kind === "run") { A.other = A.tackler; A.heading = Math.atan2(A.stop.y - A.to.y, A.stop.x - A.to.x); }
+  if (A.kind === "run" || (W && A.relT === null && A.runT !== null)) { A.other = A.tackler; A.heading = Math.atan2(A.stop.y - A.to.y, A.stop.x - A.to.x); }
+  if (W) { A.whistle = end; A.landT = W.land; A.end = tape.len; }
   A.story = A.kind === "complete" ? (A.td ? "touchdown" : A.air >= 18 ? "deep" : A.runFor > 1.8 ? "yac" : "short") : A.kind === "incomplete" && A.sep < 2 ? "breakup" : A.kind;
   return A;
 }
@@ -236,7 +264,7 @@ function bake(tape, A, beat, kind, side, v, opt) {
     const size = ((S.half * (beat.scale || 1) * (beat.type === "wide" ? 1 + (tape.scale - 1) * 0.5 : tape.scale)) * (S.push ? lerp(1.08, S.push, k) : 1) * port) / Math.max(3, dist);
     W[i] = Math.log(Math.max(need, size, tanHalf(4)));
   }
-  const sg = def.sigma;
+  const sg = def.sigma * (beat.ease || 1);
   const Ex = [0, 1, 2].map((j) => sm(E.map((e) => e[j]), 0.3));
   // Smoothing can cut a corner: lift the whole shot clear of it.
   if (opt.clear && !def.fixed) {
@@ -481,7 +509,7 @@ function reopen(shots, [first, beat], best, home, opt) {
     const prev = { kind: a.kind, j: a.j, sideOf: sideOf(a.j.view) };
     let b = null, score = -Infinity;
     for (const sh of tried) {
-      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0);
+      const v = rate(sh.j, beat, sh.kind, prev, opt) - (sideOf(sh.j.view) * home > 0 ? 0.15 : 0) + (sh.lean || 0);
       if (v > score) { score = v; b = sh; }
     }
     if (a.score + score > most && !crossed(prev.sideOf, b) && heldCost(b.j) <= heldCost(best.j)) { most = a.score + score; pick = { a, b, score, sideOf: prev.sideOf }; }
@@ -498,7 +526,7 @@ function reopen(shots, [first, beat], best, home, opt) {
 function lying(pts, p, pad = 0.45) {
   for (const [x, y, z] of p.body) pts.push([x, y, 0], [x, y, z + 0.3], [x + pad, y, z], [x - pad, y, z], [x, y + pad, z], [x, y - pad, z]);
 }
-function edits(tape, A, style) {
+function edits(tape, A, style, edit = null) {
   const { P, fell } = tape, Z = tape.scale || 1, late = (t) => t - tape.len;
   const holds = (id) => fell.includes(id);
   const body = (pts, id, t, pad = 0.7) => { const p = P(id, t); if (p.body) { lying(pts, p, Math.max(0.45, pad - 0.25)); return p; } pts.push([p.x, p.y, 0], [p.x, p.y, BODY * Z], [p.x + pad * Z, p.y, Z], [p.x - pad * Z, p.y, Z], [p.x, p.y + pad * Z, Z], [p.x, p.y - pad * Z, Z]); return p; };
@@ -552,6 +580,7 @@ function edits(tape, A, style) {
   const wide = { broadcast: 1, skycam: 0.95, reverse: 0.7, endzone: 0.65 };
   // `hold`: seconds of play shown past the whistle.
   const add = (o) => { o.t0 = clamp(o.t0, S0, end); o.t1 = clamp(o.t1, S0, end); if (o.hold && o.t1 < end - 1e-6) o.hold = 0; if (o.t1 - o.t0 > 0.25) E.push({ fast: 1, slow: 1, width: 0.5, hold: 0, ...o }); };
+  if (edit) { edit(tape, A, { add, one, whole, body, qbF, wide }); return E; }
 
   if (style === "single" || A.kind === "away" || (A.relT === null && A.kind !== "sack" && A.runT === null)) {
     const from = Math.max(S0, (A.relT ?? A.keyT) - 1.5);
@@ -622,6 +651,15 @@ function withFall(tape, A, E, style) {
 //            at(id, seconds past the whistle) gives { x, y, down, pts }
 //            with head, hips and feet in pts; `still` is when they rest.
 //            The last shot then runs until they have.
+//   whistle  read the moments off a tape that runs on past the whistle
+//            (see analyze()).
+//   edit     (tape, A, kit) => void, a host's own beats in place of the
+//            director's. kit.add(beat) takes the beats edits() makes, and
+//            `ease` to slow the operator down; kit.one, kit.whole, kit.body
+//            and kit.qbF frame them. kit.wide is the usual wide preference.
+//   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
+//   lean     (shot, beat, tape) => added to a candidate's score.
+//   split    yield between placing a candidate and judging it.
 export function createReplay(s, frames, o = {}) {
   const job = replayJob(s, frames, o);
   for (;;) { const r = job.next(); if (r.done) return r.value; }
@@ -630,8 +668,8 @@ function planReplay(s, frames, o) {
   if (!frames || frames.length < 2) return null;
   const opt = { aspect: 16 / 9, style: "directed", sun: 212 * DEG, aftermath: true, scale: 1, ...o };
   if (s.result && s.result.oob) opt.aftermath = false;
-  const tape = readTape(s, frames, opt), A = analyze(tape);
-  let beats = edits(tape, A, opt.style);
+  const tape = readTape(s, frames, opt), A = analyze(tape, opt);
+  let beats = edits(tape, A, opt.style, opt.edit);
   if (!beats.length) beats = edits(tape, A, "single");
   if (!beats.length) return null;
   withFall(tape, A, beats, opt.style);
@@ -656,14 +694,17 @@ function* shoot(s, planned) {
     let cands = [];
     if (opt.force) cands = [[opt.force, home, 1]];
     else if (opt.style !== "directed") cands = [[kinds[0], home, 1]];
+    else if (opt.cands) cands = opt.cands(beat, kinds, home);
     else for (const k of kinds) for (const side of k === "all22" ? [home] : [home, -home]) for (const v of ["broadcast", "all22"].includes(k) ? [1] : [0, 2]) cands.push([k, side, v]);
     let best = null;
     for (const [k, side, v] of cands) {
       const sh = bake(tape, A, beat, k, side, v, opt);
+      if (opt.split) yield;
       sh.j = judge(tape, A, sh, beat, opt);
       (beat.tried ||= []).push(sh);
       const off = sideOf(sh.j.view) * home > 0;
       sh.score = rate(sh.j, beat, k, prev, opt) - (off ? 0.15 : 0);
+      if (opt.lean) { sh.lean = opt.lean(sh, beat, tape); sh.score += sh.lean; }
       if (!best || sh.score > best.score) best = sh;
       yield;
     }
