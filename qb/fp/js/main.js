@@ -4996,6 +4996,7 @@ function frame(now, paint = true) {
   }
   more.tick(dtReal);
   if (!rest) guide.tick(drawDt);
+  else if (pacing.still) guide.tick(Math.min(0.25, gap / 1000)); // its cards still time out over a held picture
   syncAudio();
   if (!clips.due && playersReady()) clipsDue();
   meter.add(gap, performance.now() - t0);

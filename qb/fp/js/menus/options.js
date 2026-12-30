@@ -381,7 +381,7 @@ const KNOWN = {
   },
   quality: {
     values: ["auto", "high", "medium", "low"],
-    says: { auto: "Lighter on your device. Detail moves up and down to keep play smooth.", high: "Holds the most detail and the fullest motion. Asks more of your device.", medium: "Holds a balance of detail and speed.", low: "Holds the lightest detail for the fastest frames." },
+    says: { auto: "Lighter on your device. Detail moves up and down to keep play smooth.", high: "Holds the most detail and the fullest motion. Asks more of your device.", medium: "Holds a balance of detail and speed, with calmer motion between plays.", low: "Holds the lightest detail for the fastest frames." },
     tiles: { auto: "Adapts live", high: "Most detail", medium: "Balanced", low: "Fastest" },
     draw: (v) => {
       const k = DETAIL[v] || 3;

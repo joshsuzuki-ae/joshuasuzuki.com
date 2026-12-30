@@ -229,7 +229,7 @@ export function createPace(core, { lean = false } = {}) {
 
   function plan(m, it, S) {
     S.may = false;
-    if (!pace.lean || !go || m.fresh || m.cut || S.wary > 0 || catching(S.idle) || mine(m, it)) return 0;
+    if (!pace.lean || !go || m.fresh || m.cut || S.wary > 0 || catching(S.idle) || (easing(S.idle) && !idling(S.idle)) || mine(m, it)) return 0;
     if (calm) {
       const G = S.idle || (S.idle = createIdle(m.sk));
       S.may = unmoved(m, it, S, G);
@@ -241,8 +241,8 @@ export function createPace(core, { lean = false } = {}) {
       if (S.hidden < 0.05 || m.grip.on > 0 || m.intent.down || it.pose.kind === "down" || (m.catcher && m.catcher.mode) || it.p.id === target || (m.qb && m.qb.on) || m.offX || m.offZ) return 0;
       return may(S, HIDDEN, HIDDEN) ? HIDE : 0;
     }
-    const gap = every(m, it, S);
-    return gap > 0 && may(S, gap, STEP) ? REST : 0;
+    // One frame at most is skipped: `midway` shares a step over two.
+    return every(m, it, S) > 0 && may(S, 0, STEP) ? REST : 0;
   }
 
   // Whether the source figure may wait a frame though he is posed.

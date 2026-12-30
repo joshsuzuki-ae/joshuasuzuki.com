@@ -236,6 +236,22 @@ test("distant runners are thinned in live play and near ones are not", () => {
   sane(b);
 });
 
+test("on a 90 Hz screen a thinned runner skips one frame at most", () => {
+  const b = show(true, 0.1);
+  b.frame(0);
+  while (b.s.phase === "presnap") b.run(1 / 60);
+  let was = new Set();
+  for (let i = 0; i < 135; i++) {
+    b.play.tick();
+    const men = b.frame(1 / 90).men, tick = Math.max(...men.map((m) => m.tick));
+    const now = new Set(men.filter((m) => m.tick === tick && m.pace.mode === 1));
+    for (const m of now) assert.ok(!was.has(m), `${m.id} skipped two frames`);
+    was = now;
+  }
+  assert.ok(b.count("rest") > 0);
+  sane(b);
+});
+
 test("kept bones match what three.js works out", () => {
   const { THREE } = M.shared;
   const squad = M.squad.createPackedSquad({ light: { look: {}, U: {}, shade: (m) => m, std: (p) => new THREE.MeshStandardMaterial(p) }, theme: env.theme, data });
