@@ -3,16 +3,17 @@
 // `c` and what a stage returns are described in stage.js.
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
 import { rollAt, rateAt } from "./spiral.js";
-import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
+import { createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
+import { turningTake, createTurnAim, createRound, roundAngle, roundSnap, clearOfEye } from "./snap-turn.js";
 
 export function createHands() {
-  const take = createTake(), aim = createAim();
+  const take = turningTake(), aim = createAim(), turned = createTurnAim();
   let snap = null;
   const hold = { flip: false, roll: 0, ref: null, face: Math.PI / 2 };
 
   return {
-    reset() { take.cancel(); aim.reset(); snap = null; },
+    reset() { take.cancel(); aim.reset(); turned.reset(); snap = null; },
     cut() { take.cancel(); },
     hidden() { snap = null; },
     clear() { snap = null; },
@@ -29,15 +30,18 @@ export function createHands() {
       if (!snap) {
         const seen = last && !broken && (last.stage === "set" || last.stage === "spot");
         snap = { from: seen ? last.at : [spot.x, spot.y, spot.z], pose: seen ? last.pose : SET, size: seen ? last.size : full, flip: null };
-        aim.reset();
+        aim.reset(); turned.reset();
         // Aim near the middle of him until the hands have come together.
         const rel = sub(target, anchor);
         aim.step([rel[0] * 0.5, rel[1], rel[2]], 0, 0);
       }
-      const to = along(anchor, aim.step(sub(target, anchor), k, dt, false), 1);
+      const to = along(anchor, turned.step(c, aim, sub(target, anchor), anchor, k, dt), 1);
       const own = inEyes;
       const chest = own ? along([anchor[0], anchor[1], Math.max(1.2, view.at[2] - 0.36)], unit([snap.from[0] - anchor[0], snap.from[1] - anchor[1], 0], [0, 1, 0]), 0.5) : null;
-      const at = own ? eyesSnapPoint(snap.from, chest, to, k, T, GRAVITY) : snapPoint(snap.from, to, k, T, false, GRAVITY);
+      let at = own ? eyesSnapPoint(snap.from, chest, to, k, T, GRAVITY) : snapPoint(snap.from, to, k, T, false, GRAVITY);
+      const round = own && turned.on ? roundAngle((snap.round ||= createRound()), view.at, chest, to, c.f.headTurn ? c.f.headTurn.yaw : 0) : 0;
+      const bent = (u) => roundSnap(view.at, round, to, u, (q, w) => eyesSnapPoint(snap.from, chest, q, w, T, GRAVITY), c.f.headTurn ? c.f.headTurn.yaw : 0);
+      if (round) at = bent(k);
       const vel = snapVel(snap.from, chest || to, k, T, false);
       // The end that was behind leads it back.
       const back = unit([-vel[0], -vel[1], -vel[2]], [0, 1, 0]);
@@ -65,7 +69,7 @@ export function createHands() {
       const held = hi.ballSize || full * 0.72;
       // Coming at the eye it keeps its size until it is close.
       const size = own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
-      o.snapping = true; o.vel = own ? eyesSnapVel(snap.from, chest, to, k, T, GRAVITY) : vel; o.grip = smooth((k - 0.85) / 0.15); o.eyes = inEyes ? smooth((k - 0.5) / 0.5) : 0;
+      o.snapping = true; o.vel = round ? sub(bent(Math.min(1, k + 0.02)), bent(Math.max(0, k - 0.02))).map((x) => x / (0.04 * T)) : own ? eyesSnapVel(snap.from, chest, to, k, T, GRAVITY) : vel; o.grip = smooth((k - 0.85) / 0.15); o.eyes = inEyes ? smooth((k - 0.5) / 0.5) : 0;
       return { stage: "snap", out: { at, pose, size } };
     },
 
@@ -83,6 +87,7 @@ export function createHands() {
     hold(c, stage, arrive) {
       const { b, holder, who, hi, fresh, last, inEyes, dt, now, full, o } = c;
       const carried = b.state === "carried";
+      take.see(c);
       const changed = !fresh && last.stage !== stage;
       const face = Number.isFinite(holder.facing) ? holder.facing : Math.PI / 2;
       if (fresh || changed || inEyes) hold.face = face;
@@ -181,6 +186,7 @@ export function createHands() {
       const off = sub(from, arc.at(0));
       const keep = length(off) > (eyesThrow ? 5 : 2.5 * c.scale) ? [0, 0, 0] : off;
       shot.path = drawnPath(arc, { lag, offset: keep, over: span * (eyesThrow ? 0.6 : 0.8) });
+      if (eyesThrow) shot.path = clearOfEye(c, shot.path);
       if (!shot.wound || shot.unfinished) return { over: Math.min(shot.wound ? 0.08 : 0.14, 0.6 * span), place: false };
       return null;
     },

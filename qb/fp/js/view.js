@@ -9,6 +9,8 @@ import { markGlide } from "./camera/carry-on.js";
 import { heldBack, letGo, seat, keepInFilm, ridesWith } from "./camera/free-scramble.js";
 import { createFeel, feelBefore, feelAfter, feelOn, handOff } from "./camera/feel.js";
 import { dropShake } from "./camera/shake.js";
+import { dropTurn, turning, turnTold } from "./camera/head-turn.js";
+import { laneOn, laneSide, clearLane } from "./camera/head-turn-lane.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
@@ -1255,15 +1257,22 @@ export function cameraOf(view, time, out, aspect = 0, still = false) {
   return out;
 }
 
-// Whether cameraOf() is adding shake now.
+// Whether cameraOf() is adding shake or a turn of the head now.
 export function shaking(view) {
   const f = feels.get(view);
-  return !!(f && f.body && f.body.live && view.mode !== "sky");
+  return !!(f && ((f.body && f.body.live) || turning(f.turn)) && view.mode !== "sky");
 }
 // For frames another camera places the view in.
 export function stopShake(view) {
   const f = feels.get(view);
-  if (f) dropShake(f.body);
+  if (f) { dropShake(f.body); dropTurn(f.turn); }
+}
+// The host of a turn under way, from its first frame, or null.
+export const turnHost = (view) => { const f = feels.get(view); return f && f.turn && f.turn.live && view.mode !== "sky" ? f.turn : null; };
+// The turn of the head on a play fake (camera/head-turn.js), or undefined.
+export function headTurn(view) {
+  const f = feels.get(view);
+  return f && view.mode !== "sky" ? turnTold(f.turn) : undefined;
 }
 
 // Which side of his view a bearing is on, for the pressure cue: -1 left,
@@ -1486,7 +1495,8 @@ const LENS_FREE_FADE_R = 2.0;
 const LENS_FREE_CAP = 0.85;
 const LENS_SHIFT_RATE = 9.5;
 
-function pickNearLensSide(s, p, px, py, dx) {
+function pickNearLensSide(s, p, px, py, dx, lane) {
+  if (lane) return laneSide(s, p, lane);
   if (Math.abs(p.vx || 0) > 0.15) return p.vx > 0 ? 1 : -1;
   if (Math.abs(dx) > 0.05) return dx > 0 ? 1 : -1;
   if (p.block && p.block.rusherId && s.byId && s.byId[p.block.rusherId]) {
@@ -1520,8 +1530,9 @@ function pickNearLensSide(s, p, px, py, dx) {
 // from slicing across the helmet lens while the QB is hidden from eyeGuard.
 // Tightly scoped to RB/FB on play-action fakes so handoffs, routes, and pass
 // protection blockers stay true to the simulation.
-export function clearNearLens(s, cam, mem, lead = 0, dt = 1 / 60) {
+export function clearNearLens(s, cam, mem, lead = 0, dt = 1 / 60, turn) {
   if (!s || !cam || !s.offense || !s.drop || !(s.drop.fake > 0)) return null;
+  if (laneOn(mem, s, turn)) return clearLane(s, cam, mem, lead, dt, pickNearLensSide);
   let shifts = null;
   for (const p of s.offense) {
     if (p === s.qb || (p.pos !== "RB" && p.pos !== "FB") || p.id === s.carrier) continue;
@@ -1569,7 +1580,10 @@ export function clearNearLens(s, cam, mem, lead = 0, dt = 1 / 60) {
 
 export function restoreNearLens(shifts) {
   if (!shifts) return;
-  for (let i = 0; i < shifts.length; i++) shifts[i][0].x = shifts[i][1];
+  for (let i = 0; i < shifts.length; i++) {
+    shifts[i][0].x = shifts[i][1];
+    if (shifts[i].length > 2) shifts[i][0].y = shifts[i][2];
+  }
 }
 
 

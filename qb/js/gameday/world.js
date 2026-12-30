@@ -143,6 +143,8 @@ export function createWorld(canvas, opts = {}) {
     //   windup   { id, lob } while a throw is being held, so the hands
     //            seen from his helmet start back
     //   handBob  0..1: how much those hands bob with his steps (default 1)
+    //   headTurn { on, yaw, speed, side, way, t, fake, kind, cut } while the
+    //            camera is turned off his look on a play fake (helmet-turn.js)
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -199,6 +201,7 @@ export function createWorld(canvas, opts = {}) {
         lens.aspect = camera.aspect;
         lens.windup = frame.windup || null;
         lens.bob = Number.isFinite(frame.handBob) ? frame.handBob : 1;
+        lens.headTurn = frame.headTurn;
         lens.view = (eye) => {
           const c = [camera.position.x, camera.position.y];
           const to = eye && seat && seat.id === frame.eyes ? carried(c, seat.eye, steadyOf(eye), frame) : null;

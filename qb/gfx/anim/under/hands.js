@@ -20,6 +20,7 @@ import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
+import { createTurnedFake } from "./turned.js";
 import { foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
@@ -103,9 +104,11 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     stepGrip(man.grip, "eyes", 0, 1, 0, true);
     man.grip.eyes = fingers();
     const plain = BALL * (f.ballScale || scale) * 0.6 * eyesBall, grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
+    const fake = fakeOf(s);
     return {
+      turned: createTurnedFake(fake, TAKE.hit, TAKE.pull),
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
-      fake: fakeOf(s), mesh: meshed(s.drop || {}), el: -1, plain, grown, size: plain * grown,
+      fake, mesh: meshed(s.drop || {}), el: -1, plain, grown, size: plain * grown,
       face: 0, tilt: 0, tv: 0, seen: false, seat: null, steadyAt: 0,
       back: -1, u: 0, g: 0, guard: 1, coming: true, y: null, climb: 9, flip: null, roll: null, spin: null, hurried: false, flight: null, out: null,
     };
@@ -163,6 +166,8 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         c = spot(V, spline([[H, meet], [TAKE.pull, PULL.at], [TAKE.up, GATHER.at]], el, v0));
         h = blend(first, hold(V, PULL, c), ease((el - H) / (TAKE.pull + 0.04 - H)));
         h = blend(h, hold(V, GATHER, c), ease((el - TAKE.pull + 0.06) / (TAKE.up - TAKE.pull + 0.06)));
+      } else if (T.turned.on && T.turned.whole) {
+        ({ h, c } = T.turned.hold(V, el, meet, first, { f, size, spot, hold, blend, spline, v0 }));
       } else {
         const O = OFFER[F.way || 1], stick = O.at[0] < 0 ? V.tall : 0;
         const wide = lerp(0.35, 1, Math.abs(Math.sin(T.face))) * lerp(1, 0.8, V.tall) * lerp(1, 0.75, stick), y = O.at[1] + 0.12 * stick;
@@ -177,6 +182,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
         h = blend(first, hold(V, BELLY, c), ease((el - H) / (seatAt + 0.06 - H)));
         h = blend(h, hold(V, O, c), offer);
         h = blend(h, hold(V, GATHER, c), ease((el - F.home + 0.08) / (F.up - F.home + 0.08)));
+        if (T.turned.on) { const j = T.turned.hold(V, el, meet, first, { f, size, spot, hold, blend, spline, v0 }); h = T.turned.joined(f, { ...h, c }, { ...j.h, c: j.c }, size); c = h.c; }
       }
       // A little life with the steps.
       const sp = Math.hypot(s.qb.vx || 0, s.qb.vy || 0), w = smooth(0.5, 4, sp) * smooth(H, H + 0.3, el);
@@ -231,6 +237,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const pitch = Math.atan2(lens.fwd[2], flat), tv = Math.tan((clamp(lens.fov || 66, 30, 110) * Math.PI) / 360);
     const aspect = lens.aspect > 0.1 ? lens.aspect : 16 / 9;
     const tilt = clamp(REST + (pitch - REST) * 0.85, -0.6, 0.4);
+    T.turned.step(T, f, d, s, at, yaw, dt, scrambling(s));
     if (!T.seen) { T.face = yaw; T.tilt = tilt; T.tv = tv; T.seen = true; }
     else {
       T.face += wrap(yaw - T.face) * damp(0.02, dt);
@@ -245,7 +252,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       wide: Math.min(1, (aspect / (16 / 9)) * lerp(1.3, 1, smooth(0.5, 1.7, aspect))),
       lean: wrap(Math.atan2(s.los - at[1], s.ballX - at[0]) - T.face),
     };
-    if (T.lean === undefined) T.lean = V.lean;
+    if (T.lean === undefined) T.lean = T.turned.on ? T.turned.lean(s, at, T.face) : V.lean;
     V.lean = T.lean;
 
     // A carry that draws the ball larger or smaller than foreseen is met
@@ -282,7 +289,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const A = seen(mine.c), G = seen(goal.c);
       const climb = T.y === null ? 9 : dt > 0 ? (G[1] - T.y) / dt : T.climb;
       T.y = G[1]; T.climb = T.back > 0 ? lerp(T.climb, climb, damp(0.04, dt)) : climb;
-      const ready = el > TAKE.hit + 0.04 && (!F || el >= F.home - 0.06);
+      const ready = el > TAKE.hit + 0.04 && (!F || (T.turned.on ? T.turned.ready(el) : el >= F.home - 0.06));
       // A hold still on its way up from under the picture is met up in it.
       if (T.coming && (G[1] > A[1] - 0.02 || T.back > 0.55 || (G[1] > -1.3 && T.climb < 1.2))) T.coming = false;
       if (T.hurried && !holding) {
@@ -368,10 +375,12 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       clear[2] = L.from[2] + 0.64;
       const a = sub(clear, L.from), span = TAKE.hit - CLEAR, V = c.view, A = inView(V, clear), B = inView(V, to);
       const v1 = mul(add([a[0], a[1], a[2] * 0.4], mul(sub(to, clear), 0.3)), 1.1 / CLEAR);
+      const round = take.turned.on ? take.turned.path(V, clear, to) : null;
       // Out from under the center, then straight into the hands as seen.
       const path = (t) => {
         if (t < CLEAR) return curve(L.from, mul([a[0], a[1], a[2] * 0.2], 1.2), clear, mul(v1, CLEAR), clamp(t / CLEAR, 0, 1));
         const u = clamp((t - CLEAR) / span, 0, 1), e = u * (1.25 - 0.25 * u);
+        if (round) return round(u, e);
         if (A[2] < 0.1 || B[2] < 0.1) return air.mix(clear, to, e);
         const z = 1 / lerp(1 / A[2], 1 / B[2], e);
         return fromView(V, E, V.half, lerp(A[0], B[0], e), lerp(A[1], B[1], e) + 0.04 * Math.sin(Math.PI * u), z);

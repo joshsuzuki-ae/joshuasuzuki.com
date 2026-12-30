@@ -35,7 +35,10 @@ import { createPicture, LEVELS, CREDITS as WORLD_CREDITS } from "./picture.js";
 import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor, createNextPicture } from "./picture-next.js";
 import { createShakeSetting } from "./camera/shake-setting.js";
 import { createStill } from "./camera/shake-still.js";
-import { createView, updateView, ballAhead, cameraOf, stopShake, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { laneOn, laneKeeps, laneHides } from "./camera/head-turn-lane.js";
+import { createTurnSetting, turnAsked } from "./camera/head-turn-setting.js";
+import { createTurnTags } from "./camera/head-turn-tags.js";
+import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
@@ -332,6 +335,7 @@ const shakeSetting = createShakeSetting({ calm: reduceMotion, asked: params.get(
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
 const ctl = controls.settings.values;
+const turnSetting = createTurnSetting({ calm: reduceMotion, asked: params.get("turn") });
 const input = createInput({ app, view, values: ctl, now: clock.now, manual: () => clock.manual });
 input.syncHold(stage);
 controls.onChange(() => input.syncHold(stage));
@@ -1686,7 +1690,7 @@ function throwTo(id, throwType = "bullet") {
 }
 
 function holdTargetRect(rec) {
-  const el = holdTargetEl(rec);
+  const el = turnTags.held(rec) || holdTargetEl(rec);
   if (!el || !el.isConnected || el.hidden) return null;
   return el.getBoundingClientRect();
 }
@@ -2635,7 +2639,7 @@ function tickHud() {
 // watch it.
 function tickPressure(s) {
   const felt = s.phase === "live" && s.ball.state === "held" && !app.replay && view.mode === "helmet" && s.pressure.ttc < 1.5;
-  liveHud.pressure(s.pressure.ttc, felt ? angleDiff(view.yaw, s.pressure.angle) : null);
+  liveHud.pressure(s.pressure.ttc, felt ? angleDiff(view.yaw + (headTurn(view)?.yaw || 0), s.pressure.angle) : null);
   const pp = app.postPlay;
   if (pp && pp.state === s && !pp.announced && s.phase === "dead") {
     pp.announced = true;
@@ -3249,7 +3253,7 @@ stage.addEventListener("pointermove", (ev) => {
   pointerAt.x = ev.clientX;
   pointerAt.y = ev.clientY;
   const over = (sel) => !!(ev.target && ev.target.closest && ev.target.closest(sel));
-  const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
+  const chip = turnTags.on ? turnTags.under(ev) : ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
   const onUi = !chip && (over(OVER_UI) || (ev.target !== canvas && !marksEl.contains(ev.target) && over("button, input, select, a")));
   input.point(ev.clientX - r.left, ev.clientY - r.top, !onUi, chip ? chip.dataset.targetId : null);
   if (onUi) {
@@ -3301,7 +3305,9 @@ function lookAtSnap(s) {
 }
 
 // Floating receiver throw chips: short click/tap = bullet, ~190 ms hold = lob.
-marksEl.addEventListener("pointerdown", (ev) => {
+marksEl.addEventListener("pointerdown", pressTag);
+function pressTag(ev) {
+  if (turnTags.takes && turnTags.press(ev, pressTag, pressCanvas, true)) return;
   const chip = ev.target && ev.target.closest ? ev.target.closest(".fp-target[data-target-id]") : null;
   if (!chip) return;
   if (!byThumb(ev) && rightPress(ev)) {
@@ -3322,7 +3328,7 @@ marksEl.addEventListener("pointerdown", (ev) => {
     if (lit) return beginHoldThrow(lit.id, lit.el, ev);
   }
   beginHoldThrow(chip.dataset.targetId, chip, ev);
-});
+}
 
 // A tag reached from the keyboard, or by assistive tech, throws when activated.
 marksEl.addEventListener("click", (ev) => {
@@ -3345,7 +3351,9 @@ window.addEventListener("pointercancel", (ev) => {
 // Direct canvas clicks: right-click points Mike at the line or throws away
 // live; left-click/hold near a visible receiver chip (or aimed receiver) fires
 // bullet/lob, or advances huddle/run-film/slide/sideline.
-onCanvas("pointerdown", (ev) => {
+onCanvas("pointerdown", pressCanvas);
+function pressCanvas(ev) {
+  if (turnTags.takes && turnTags.press(ev, pressTag, pressCanvas, false)) return;
   if (byThumb(ev)) return pressField(ev);
   if (uiInput.echo(ev)) return;
   const s = app.state;
@@ -3403,7 +3411,7 @@ onCanvas("pointerdown", (ev) => {
       if (aimed && beginHoldThrow(aimed.id, aimed.el, ev) && holdThrow) holdThrow.open = true;
     }
   }
-});
+}
 
 // The defender under the pointer who can be pointed as the Mike.
 function mikeUnder(s, ev) {
@@ -4444,7 +4452,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     }
   }
   if (helmet && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && (!!app.postPlay || incompletionTailActive(s)) && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
-    for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
+    for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && laneHides(nearLensMem, p, cam)) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
   if (filmed) replayCam.hide(hidden);
@@ -4453,12 +4461,13 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
-  if (wasCut || s.phase !== "live") nearLensMem.clear();
+  if (wasCut || (s.phase !== "live" && (replay || !laneKeeps(nearLensMem, s)))) nearLensMem.clear();
   const filmShifts = filmed ? replayCam.shift(drawState) : null;
-  const nearShifts = !filmed && !replay && helmet && !picture.isNew && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
+  const turned = !filmed && !preview && !replay ? headTurn(view) : undefined;
+  const nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
@@ -4494,7 +4503,9 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   }
   app.qbHidden = hideQb;
   stillCam.release();
+  turnTags.hold(cam, picture, labels && !filmed && !preview && !replay);
   placeMarks(labels ? s : null, out.players);
+  turnTags.release();
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
 }
@@ -4513,6 +4524,7 @@ function chipsFor(s, w, h) {
 }
 const tags = hudTags.createTags({ root: marksEl, els: targetEls, layout: hudLayout, hold: LOB_HOLD_MS, thumbHold: THUMB_LOB_HOLD_MS });
 const tagFrame = { screen: (x, y, z) => picture.screen(x, y, z) };
+const turnTags = createTurnTags({ view, tags, frame: tagFrame, still: stillCam, app, input, els: targetEls, root: marksEl, canvas: () => canvas, thumbs, chips, holding: () => holdThrow });
 const blockers = [];
 const occluded = (pt) => blockers.some((b) => b.depth < pt.depth - 1.2 && Math.abs(b.x - pt.x) < 34 && Math.abs(b.y - pt.y) < 64);
 function placeMarks(s, players) {
@@ -4532,7 +4544,7 @@ function placeMarks(s, players) {
           if (p === s.qb || eligible(s, p)) continue;
           const at = players.get(p.id);
           if (!at) continue;
-          const hd = picture.screen(at.head[0], at.head[1], at.head[2] - 0.35);
+          const hd = tagFrame.screen(at.head[0], at.head[1], at.head[2] - 0.35);
           if (hd && hd.depth < 14) blockers.push(hd);
         }
       }
@@ -4552,8 +4564,8 @@ function placeMarks(s, players) {
     let body = null;
     if (!t.side && !sky) {
       const at = t.at;
-      const bodyTop = picture.screen(at.head[0], at.head[1], at.head[2] + 0.08);
-      const bodyBot = picture.screen(at.head[0], at.head[1], Math.max(0.35, at.head[2] - 1.35));
+      const bodyTop = tagFrame.screen(at.head[0], at.head[1], at.head[2] + 0.08);
+      const bodyBot = tagFrame.screen(at.head[0], at.head[1], Math.max(0.35, at.head[2] - 1.35));
       if (bodyTop && bodyBot && bodyBot.y > bodyTop.y) {
         const bodyH = bodyBot.y - bodyTop.y;
         body = { x: (bodyTop.x + bodyBot.x) * 0.5, top: bodyTop.y - 12, bottom: bodyBot.y + 12, halfW: clamp(bodyH * 0.34, 22, 54) };
@@ -4592,6 +4604,7 @@ fpSound.attach({
   covered: () => !overlay.hidden || pendingCloseOverlay || !!lostLayer || app.paused,
   menuOpen: () => !overlay.hidden,
   loadingScreen: () => !overlay.hidden && (overlayName === "loading" || overlayName === "slow"),
+  turned: () => headTurn(view)?.yaw || 0,
   lobArmed: () => !!(holdThrow && holdThrow.lob && !holdThrow.fired),
   setSound: (on) => setSound(on),
   grade: (g) => gameGrade(g),
@@ -4831,6 +4844,7 @@ function frame(now, paint = true) {
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
     viewCtx.shake = "off";
+    viewCtx.turn = "off";
     updateView(view, app.preview, viewCtx, 0);
     // The first time, the game's own view is drawn too, under the turned one:
     // what only that shows would otherwise hold up the first frames after Play.
@@ -4879,6 +4893,8 @@ function frame(now, paint = true) {
     if (!isReplaying) ballAhead(s, ahead, viewCtx.ball);
     viewCtx.calm = reduceMotion.matches;
     viewCtx.shake = shakeSetting.level();
+    viewCtx.turn = FAKE_TURN.on ? "off" : turnSetting.level();
+    viewCtx.asked = turnAsked(input.st, ctl, s, app.pocket.mode === "choose");
     viewCtx.pace = app.pocket.scale;
     viewCtx.holding = !!holdThrow && !holdThrow.fired;
     viewCtx.aspect = picture.size.w / picture.size.h;

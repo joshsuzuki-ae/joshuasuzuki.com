@@ -158,7 +158,7 @@ function begin(h, s, view) {
   clear(h);
 }
 
-const fromOf = (s, view, p) => (p ? wrap(Math.atan2(p.y - s.qb.y, p.x - s.qb.x) - view.yaw) : 0);
+const fromOf = (s, view, p, turned = 0) => (p ? wrap(Math.atan2(p.y - s.qb.y, p.x - s.qb.x) - view.yaw - turned) : 0);
 
 function nearest(s) {
   let best = null, d = Infinity;
@@ -206,7 +206,8 @@ function gather(h, s, view, phase, man) {
 }
 
 // Once a frame, after the view has moved. `cut` is a jump to a new shot.
-export function stepShake(h, view, s, ctx, dt, cut) {
+// `turned` is how far head-turn.js has the drawn head off the view.
+export function stepShake(h, view, s, ctx, dt, cut, turned = 0) {
   if (h.broken) return;
   const want = SHAKE_LEVELS[ctx.shake] || 0;
   const usable = view.mode !== "sky" && !!s.qb && !ctx.taped && !ctx.film && !(ctx.under > 0);
@@ -264,7 +265,7 @@ export function stepShake(h, view, s, ctx, dt, cut) {
     vx *= w;
     vy *= w;
   }
-  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
+  const cy = Math.cos(view.yaw + turned), sy = Math.sin(view.yaw + turned);
   i.speed = Math.hypot(vx, vy);
   i.ahead = vx * cy + vy * sy;
   i.right = vx * sy - vy * cy;
@@ -295,9 +296,9 @@ export function stepShake(h, view, s, ctx, dt, cut) {
   i.byHand = !ctx.softLook && (i.canThrow || phase === "line");
   const P = s.pressure;
   i.pressure = i.canThrow && P && Number.isFinite(P.ttc) ? 1 - smooth((P.ttc - 0.1) / 1.4) : 0;
-  i.pressureFrom = P && P.rusherId ? wrap(P.angle - view.yaw) : 0;
+  i.pressureFrom = P && P.rusherId ? wrap(P.angle - view.yaw - turned) : 0;
   i.near = Number.isFinite(d) ? d : 99;
-  i.nearFrom = fromOf(s, view, man);
+  i.nearFrom = fromOf(s, view, man, turned);
   i.drop = s.phase === "presnap" ? 0 : s.qbSet || !s.drop ? 1 : clamp(s.t / Math.max(0.1, s.drop.setTime || 1), 0, 1);
   i.eye = view.z;
   i.fov = view.fov;

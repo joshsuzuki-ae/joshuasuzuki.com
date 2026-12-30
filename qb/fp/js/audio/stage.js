@@ -193,7 +193,7 @@ export function createStage(mixer, hosted, raw, { log = () => {}, live = () => t
     ear.x = view.x;
     ear.y = view.y;
     ear.z = view.z || 1.9;
-    ear.yaw = view.yaw;
+    ear.yaw = view.yaw + (game.turned ? game.turned() : 0);
     ear.inside = view.mode === "helmet" && !app.sideline;
   }
 
