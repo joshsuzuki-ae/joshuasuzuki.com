@@ -2,6 +2,7 @@ import { Pose, SIDES, clipPose, leftOf, upOf, fwdOf } from "../../rig.js";
 import { SHAPES, capsules, overlap } from "../../body.js";
 import { ANKLE, setTrunk, readFig } from "../../poser.js";
 import { add, sub, mul, madd, cross, len, dist, mix, norm, clamp, lerp, sat, smooth, wrap, lerpA, dir, qm, qi, qa, qrot, slerp, reject, clampLen } from "../../math.js";
+import { v3, set3, normTo, mixTo, maddTo, qrotTo } from "../../scratch.js";
 
 export const DT = 1 / 60;
 export const G = 10.73; // yd/s^2
@@ -33,20 +34,28 @@ export const comb = (A, l, u, f) => [A.L[0] * l + A.U[0] * u + A.F[0] * f, A.L[1
 // A point on the surface of a man's trunk: `h` is height in rest units
 // (1.1 hips .. 1.7 pads), `ang` the angle around from his front toward his left.
 export function onTrunk(P, h, ang, lift = 0) {
-  const S = SHAPES[P.build];
-  const hs = [1.13, S[1].a[1] + 1.311, 1.5, 1.68];
+  const o = onTrunkNow(P, h, ang, lift);
+  return { p: [o.p[0], o.p[1], o.p[2]], n: [o.n[0], o.n[1], o.n[2]] };
+}
+const ON = { p: v3(), n: v3() }, HS = [1.13, 1.4, 1.5, 1.68], ap = v3(), an = v3(), cp = v3(), cn = v3();
+function onCap(P, c, h, hh, cx, cz, p, n) {
+  const half = c.b[0], zc = c.a[2];
+  // Elliptic-ish cross section.
+  const rx = half + c.r, rz = c.r;
+  const dx = rx * cx, dz = rz * cz;
+  P.atTo(p, c.bone, set3(p, dx, c.a[1] + (h - hh), zc + dz));
+  qrotTo(n, P.q[c.bone], normTo(n, set3(n, cx / rx, 0, cz / rz)));
+}
+// The same in an object the next call writes over.
+export function onTrunkNow(P, h, ang, lift = 0) {
+  const S = SHAPES[P.build], hs = HS;
+  hs[1] = S[1].a[1] + 1.311;
   let i = 0; while (i < 2 && h > hs[i + 1]) i++;
-  const t = sat((h - hs[i]) / (hs[i + 1] - hs[i]));
-  const one = (c, hh) => {
-    const half = c.b[0], zc = c.a[2], cx = Math.sin(ang), cz = Math.cos(ang);
-    // Elliptic-ish cross section.
-    const rx = half + c.r, rz = c.r;
-    const dx = rx * cx, dz = rz * cz;
-    return { bone: c.bone, p: [dx, c.a[1] + (h - hh), zc + dz], n: norm([cx / rx, 0, cz / rz]) };
-  };
-  const A = one(S[i], hs[i]), C = one(S[i + 1], hs[i + 1]);
-  const n = norm(mix(qrot(P.q[A.bone], A.n), qrot(P.q[C.bone], C.n), t));
-  return { p: madd(mix(P.at(A.bone, A.p), P.at(C.bone, C.p), t), n, lift), n };
+  const t = sat((h - hs[i]) / (hs[i + 1] - hs[i])), cx = Math.sin(ang), cz = Math.cos(ang);
+  onCap(P, S[i], h, hs[i], cx, cz, ap, an); onCap(P, S[i + 1], h, hs[i + 1], cx, cz, cp, cn);
+  normTo(ON.n, mixTo(ON.n, an, cn, t));
+  maddTo(ON.p, mixTo(ON.p, ap, cp, t), ON.n, lift);
+  return ON;
 }
 // Angle around P's trunk of a world direction.
 export function trunkAngle(P, d, bone = 4) { const l = qrot(qi(P.q[bone]), d); return Math.atan2(l[0], l[2]); }

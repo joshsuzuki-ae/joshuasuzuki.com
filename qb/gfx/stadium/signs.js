@@ -6,6 +6,7 @@ import { THREE } from "../render/shared.js";
 import { colorsOf } from "./paint.js";
 import { palette, face, mix, al, hold, on, L, INK } from "./sign-kit.js";
 import { art } from "./sign-art.js";
+import { packable } from "../textures/marks.js";
 
 const W0 = 2048, H0 = 1280;
 // name: [x, y, w, h, count, per row]
@@ -395,5 +396,5 @@ export function createSigns(theme, look, aniso = 4) {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
   const P = palette(theme);
   t.userData.sign = [hold(P.M, 0.1), P.T];
-  return t;
+  return packable(t, "signs");
 }

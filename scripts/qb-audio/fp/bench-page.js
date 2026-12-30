@@ -155,7 +155,7 @@ function advance(p, { a, app, flow, view, ev, EV }, t, dt) {
   if (!flow.loopTape) Object.assign(view, { x: s.qb.x, y: s.qb.y });
 }
 
-export async function setup({ shared }) {
+export async function setup({ shared, light = true, lean = false }) {
   const fp = shared ? null : { createFpSound, createUiAudio };
   window.render = async ({ len, steps, solo, game, play }) => {
     const p = play ? await realPlay(play) : null;
@@ -173,7 +173,7 @@ export async function setup({ shared }) {
     let ui = null;
     if (fp) {
       ui = fp.createUiAudio({ store: null, target: null });
-      sound = fp.createFpSound({ context: ctx, ui });
+      sound = fp.createFpSound({ context: ctx, ui, light, weight: { lean, on: () => () => {} } });
       a = sound.audio;
       wireSound(events, a, sound.wiring);
       sound.attach({ app, view, flow, events, covered: () => env.covered, menuOpen: () => env.menu, loadingScreen: () => false, lobArmed: () => false, atEnd: () => env.end, nextRenderer: () => !!(game && game.next) });
@@ -256,6 +256,6 @@ export async function setup({ shared }) {
     const u = new Uint8Array(o.buffer);
     let s = "";
     for (let j = 0; j < u.length; j += 0x8000) s += String.fromCharCode.apply(null, u.subarray(j, j + 0x8000));
-    return { pcm: btoa(s), step: +step.toFixed(3), clipped, log: sound ? sound.log : [], memory: sound ? sound.stage.bank.memory() : 0 };
+    return { pcm: btoa(s), step: +step.toFixed(3), clipped, log: sound ? sound.log : [], memory: sound ? sound.stage.bank.memory() : 0, voice: sound ? sound.voices.memory().decoded : 0 };
   };
 }

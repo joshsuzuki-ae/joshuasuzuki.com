@@ -87,6 +87,9 @@ body.fp .fp-stage > .radio.hud-radio[data-radio].cut .hud-radio-note {
 .hud-wave i:nth-child(3) { animation-delay: -0.35s; }
 .hud-wave i:nth-child(4) { animation-delay: -0.1s; }
 
+/* Out of sight, the bars hold still. */
+.hud-radio:is(.hud-away, [data-wait]) .hud-wave i { animation-play-state: paused; }
+
 body.fp .fp-stage > .radio.hud-radio[data-radio].done .hud-wave i {
   animation: none;
   transform: scaleY(0.25);
@@ -145,6 +148,13 @@ body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw {
   margin: 0;
   color: #a9b0bb;
   transition: color 120ms linear, background-color 120ms linear;
+}
+
+/* Under the lighter weight words light up at once: each fade repaints the
+   caption on every frame it lasts. */
+body.fp .fp-stage[data-lean] > .radio.hud-radio[data-radio] .radio-text .rw,
+body.fp .fp-stage[data-lean] .hud-cg-label {
+  transition: none;
 }
 
 body.fp .fp-stage > .radio.hud-radio[data-radio] .radio-text .rw.said {

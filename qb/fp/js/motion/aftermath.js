@@ -120,6 +120,8 @@ export function createAftermath(game) {
   }
 
   return {
+    // Whether a fall is playing out on the replay's last frame.
+    get on() { return !!on && !off && on.real * pace(on.lp) < on.len; },
     // Once a frame, before the picture is drawn. `game` is { app, view,
     // picture(), carryOn, calm() }; `s` the snap's own state, `tape` what
     // the replay shows or null, `dt` seconds since the last frame.

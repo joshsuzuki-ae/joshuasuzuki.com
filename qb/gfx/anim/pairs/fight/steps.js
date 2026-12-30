@@ -2,6 +2,7 @@
 // of a few steps between braced holds.
 import { BONES, SIDES, upright } from "../rig.js";
 import { clamp, lerp, sat, smooth, wrap, lerpA, dir, qa, qm, qrot, clampLen } from "../math.js";
+import { hypot2 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60;
 
@@ -41,7 +42,7 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
 
   // o: { back, wide, heel, reach (hip positions), others: [[x,y,r]], drag, urgent, free }
   st.update = (base, vel, yaw, o) => {
-    const sp = Math.hypot(vel[0], vel[1]);
+    const sp = hypot2(vel[0], vel[1]);
     const hurry = sat((sp - 1) / 2.5), d0 = lerp(clamp(dur * (o.tempo || 1), quick, slowest), roam ? 0.17 : 0.19, hurry);
     const run = roam ? sat((sp - 1.2) / 2.5) : 0, reach = (0.72 + 0.5 * run) * k;
     const limit = 0.62 * k;
@@ -56,7 +57,7 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
       u = clamp(u, -(0.44 + 0.12 * run) * k, (0.4 + 0.12 * run) * k); v = clamp(v, (roam ? 0.08 : 0.1) * k, (roam ? width * o.wide + 0.07 + 0.2 * run : Math.max(o.wide < 0.9 ? 0.3 : 0.42, width * o.wide + 0.12)) * k);
       g = [c[0] + F[0] * u + L[0] * v * f.S.sg, c[1] + F[1] * u + L[1] * v * f.S.sg, floor];
       for (const n of o.others) {
-        const dx = g[0] - n[0], dy = g[1] - n[1], d = Math.hypot(dx, dy);
+        const dx = g[0] - n[0], dy = g[1] - n[1], d = hypot2(dx, dy);
         if (d < n[2] && d > 1e-4) {
           // Give way mostly toward one's own side of the spot.
           const push = roam ? Math.min(n[2] - d, 0.12) : n[2] - d; g[0] += (dx / d) * push; g[1] += (dy / d) * push;
@@ -64,7 +65,7 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
       }
       return g;
     };
-    const errs = feet.map((f) => { if (f.t < 1) return -1; const g = home(f, ahead(0.06), yaw, o.back, o.wide); return Math.hypot(g[0] - f.at[0], g[1] - f.at[1]) + Math.abs(wrap(yaw - f.yaw)) * 0.12; });
+    const errs = feet.map((f) => { if (f.t < 1) return -1; const g = home(f, ahead(0.06), yaw, o.back, o.wide); return hypot2(g[0] - f.at[0], g[1] - f.at[1]) + Math.abs(wrap(yaw - f.yaw)) * 0.12; });
     // One foot stays down unless the body outruns it or a foot is stranded.
     const far = Math.max(...errs), busy = feet.some((f) => f.t < (roam ? lerp(lerp(0.95, 0.35, sat((sp - 1) / 2.2)), 0.25, sat((far - 0.28 * k) / 0.25)) : lerp(lerp(0.95, 0.42, hurry), 0.45, sat((far - (crisp ? 0.3 : 0.38) * k) / 0.2))));
     if (!busy) {
@@ -86,7 +87,7 @@ export function createSteps(P, R, { width = 0.21, stagger = 0.1, lead = 1, dur =
         const strain = Math.min(1, errs[i] / 0.4);
         f.from = f.at.slice(); f.fy = f.yaw; f.t = 0;
         { const w0 = land(f, d0), d = clampLen([w0[0] - f.at[0], w0[1] - f.at[1], 0], reach); f.to = [f.at[0] + d[0], f.at[1] + d[1], floor]; }
-        const len = Math.hypot(f.to[0] - f.at[0], f.to[1] - f.at[1]);
+        const len = hypot2(f.to[0] - f.at[0], f.to[1] - f.at[1]);
         // Longer steps take longer, so no step jerks.
         f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.2) * (1 - 0.15 * strain), 0.1 + len * 0.26), 0.19, 0.37);
         if (crisp) f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.16) * (1 - 0.1 * strain), 0.12 + len * lerp(0.24, 0.18 - 0.06 * run, hurry)), 0.19 - 0.02 * run, 0.34);

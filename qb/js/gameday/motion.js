@@ -1,3 +1,5 @@
+import { hypot2, hypot3, set3 } from "./legacy-math.js";
+import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
 import { buildRoutePath } from "../sim/routes.js";
@@ -14,11 +16,16 @@ import { scrambling, freeSince, freeThrown, freeNotice, freeWatch, createFreeRoo
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (t) => t * t * (3 - 2 * t);
-const NUM = ["pelvisF", "pelvisZ", "pitch", "roll", "twist", "headPitch", "headYaw", "fall"];
+const sane = (a, or) => (Number.isFinite(a) ? a : or);
+const easeBy = (dt, rate) => 1 - Math.exp(-dt * rate);
+const STAYS = [0, 0];
 const A = DIM.ankleZ;
 
+const FULL_TURN = Math.PI * 2;
 function angleDiff(a, b) {
-  let d = (a - b) % (Math.PI * 2);
+  let d = a - b;
+  // (Within one turn the remainder is d itself.)
+  if (!(d < FULL_TURN && d > -FULL_TURN)) d %= FULL_TURN;
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
@@ -26,13 +33,17 @@ function angleDiff(a, b) {
 
 // A point in the world as [forward, right] in a player's body space, for a
 // body facing `face`.
-function toBody(p, x, y, face = p.facing) {
+function toBody(p, x, y, face = p.facing, out = [0, 0]) {
   const dx = x - p.x;
   const dy = y - p.y;
   const c = Math.cos(face);
   const s = Math.sin(face);
-  return [dx * c + dy * s, dx * s - dy * c];
+  out[0] = dx * c + dy * s; out[1] = dx * s - dy * c;
+  return out;
 }
+// toBody() for callers that take the two numbers at once.
+const BODY = [0.5, 0.5], NO_MAN = [9, 0];
+const inBody = (p, x, y, face) => toBody(p, x, y, face, BODY);
 
 // The teach tape hands the picture the finished play with every player put
 // back where he was at one recorded step. What the play was doing at that
@@ -61,7 +72,7 @@ export function momentOf(state, tape) {
   // when he is running, or past the line. A ball he pulled from the mesh
   // came out when the mesh ended.
   const qb = state.qb;
-  m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || Math.hypot(qb.vx || 0, qb.vy || 0) > 4.5);
+  m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || hypot2(qb.vx || 0, qb.vy || 0) > 4.5);
   // Rounding can put a live step at the very moment of the throw.
   if (!m.throwQueue && phase === "live" && state.free && ti && ti.targetId && t >= ti.t && freeThrown(state, ti)) m.throwQueue = { id: ti.targetId, t0: ti.commandT ?? ti.t };
   // Scrambling freely he runs at that pace with the ball still up.
@@ -78,7 +89,7 @@ function nearestFoe(p, state, reach, only = null, ahead = false) {
   let bd = reach;
   for (const d of p.side === "O" ? state.defense : state.offense) {
     if (d.down > 0 || (only && !only[d.pos]) || (ahead && d.y < p.y - 0.4)) continue;
-    const dd = Math.hypot(d.x - p.x, d.y - p.y);
+    const dd = hypot2(d.x - p.x, d.y - p.y);
     if (dd < bd) {
       bd = dd;
       best = d;
@@ -113,7 +124,7 @@ function blockMan(p, state) {
   if (leading(p, state)) {
     // (The tape puts back the man he had at each step.)
     const d = p.screenBlock.engaged && state.byId[p.screenBlock.engaged];
-    return d && Math.hypot(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
+    return d && hypot2(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
   }
   const d = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
   // A lineman who let his rusher go for a screen keeps no record of him: on
@@ -197,15 +208,15 @@ function shedOf(state, r, replay, readonly = false) {
     const t0 = state.t - (BY.floor - (stopped ? b.down : 0));
     if (!rec || Math.abs(rec.t0 - t0) > 0.05) {
       const q = state.qb;
-      const d = Math.hypot(q.x - r.x, q.y - r.y) || 1;
+      const d = hypot2(q.x - r.x, q.y - r.y) || 1;
       // (The side to the left of his way to the quarterback is 1.)
       const outside = (-(q.y - r.y) / d) * (Math.sign(r.x - state.ballX) || 1) > 0 ? 1 : -1;
       // (An inside man goes by the shoulder away from the nearest other
       // blocker within `room` yards; with none, his and his blocker's names
       // give it.)
-      let [near, across] = [BY.room, 0];
+      let near = BY.room, across = 0;
       for (const o of state.offense) {
-        const far = Math.hypot(o.x - r.x, o.y - r.y);
+        const far = hypot2(o.x - r.x, o.y - r.y);
         if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
       }
       const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
@@ -232,7 +243,7 @@ function sideStep(state, r, rec, all = false, lead = 0) {
   const by = b ? aheadY(b, lead) : 0;
   const qx = aheadX(q, lead);
   const qy = aheadY(q, lead);
-  const d = Math.hypot(qx - rx, qy - ry) || 1;
+  const d = hypot2(qx - rx, qy - ry) || 1;
   const on = b ? ((rx - bx) * (qx - rx) + (ry - by) * (qy - ry)) / d : 9;
   const since = state.t + lead - rec.t0;
   return (all ? +(since > 0) : smooth(clamp(since / BY.into, 0, 1))) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
@@ -252,7 +263,7 @@ function freed(state, r, replay, readonly = false, lead = 0) {
   const ry = aheadY(r, lead);
   const qx = aheadX(q, lead);
   const qy = aheadY(q, lead);
-  const d = rec ? Math.hypot(qx - rx, qy - ry) : 0;
+  const d = rec ? hypot2(qx - rx, qy - ry) : 0;
   if (d < 1e-3) return null;
   const to = [(qx - rx) / d, (qy - ry) / d];
   const yields = smooth(clamp((d - BY.clear) / BY.fade, 0, 1));
@@ -275,7 +286,7 @@ function givesWay(state, r, all = false, replay = false, readonly = false, lead 
   const ry = aheadY(r, lead);
   const qx = aheadX(q, lead);
   const qy = aheadY(q, lead);
-  const d = rec ? Math.hypot(qx - rx, qy - ry) : 0;
+  const d = rec ? hypot2(qx - rx, qy - ry) : 0;
   if (d < 1e-3) return null;
   // (Hard by the quarterback the rusher takes less of a step, or none: the
   // blocker gives what he doesn't.)
@@ -394,8 +405,8 @@ function squaresTo(p, state, replay, within = BY.turns) {
     const won = r.down > 0 ? null : freed(state, r, replay);
     if (!won && !(!own && !(r.down > 0) && state.phase === "live" && helpsOn(p, r))) continue;
     const by = won && won.by;
-    const [x, y] = [r.x + (by ? by[0] : 0), r.y + (by ? by[1] : 0)];
-    const d = Math.hypot(x - p.x, y - p.y);
+    const x = r.x + (by ? by[0] : 0), y = r.y + (by ? by[1] : 0);
+    const d = hypot2(x - p.x, y - p.y);
     if (d < near || (!best && won && won.beat === p.id)) [best, near] = [{ id: r.id, x, y, free: true }, Math.min(d, near)];
   }
   return best || own;
@@ -417,10 +428,10 @@ function squareTo(p, d, state) {
   const b = (state.carrier && state.byId[state.carrier]) || state.ball;
   const mx = d.x - p.x;
   const my = d.y - p.y;
-  const ml = Math.hypot(mx, my);
+  const ml = hypot2(mx, my);
   const ax = d.x - (b && Number.isFinite(b.x) ? b.x : NaN);
   const ay = d.y - (b && Number.isFinite(b.y) ? b.y : NaN);
-  const al = Math.hypot(ax, ay);
+  const al = hypot2(ax, ay);
   if (!(al > 1) || ml < 1e-3) return Math.atan2(my, mx);
   // 1 when he is between the ball and his man, -1 when his man is between.
   const side = (ax * mx + ay * my) / (al * ml);
@@ -454,7 +465,7 @@ const gave = (state) => state.phase === "dead" && !!state.rpoGave && !state.carr
 // quarterback has it out for him over his last few steps.
 function meshWith(state) {
   const b = riding(state) || gave(state) ? meshBack(state) : null;
-  return b && Math.hypot(state.qb.x - b.x, state.qb.y - b.y) < (state.drop.run ? 3.2 : 2.2) ? b : null;
+  return b && hypot2(state.qb.x - b.x, state.qb.y - b.y) < (state.drop.run ? 3.2 : 2.2) ? b : null;
 }
 
 // Where a dead play's fumble or takeaway happened: an explicit spot if the
@@ -488,7 +499,7 @@ export function takerOf(state) {
   let best = null;
   let bd = Infinity;
   for (const d of state.defense) {
-    const dd = Math.hypot(d.x - spot[0], d.y - spot[1]);
+    const dd = hypot2(d.x - spot[0], d.y - spot[1]);
     if (dd < bd) [best, bd] = [d, dd];
   }
   return best;
@@ -560,7 +571,7 @@ export function whoFalls(state) {
   let best = null;
   let bd = 1.6;
   for (const d of c.side === "O" ? state.defense : state.offense) {
-    const dd = Math.hypot(d.x - c.x, d.y - c.y);
+    const dd = hypot2(d.x - c.x, d.y - c.y);
     if (dd < bd) {
       bd = dd;
       best = d;
@@ -586,7 +597,7 @@ export function tackleEase(state, fallers, deadFor) {
     if (!d || d === c || d.side === c.side) continue;
     const dx = c.x - d.x;
     const dy = c.y - d.y;
-    const gap = Math.hypot(dx, dy);
+    const gap = hypot2(dx, dy);
     if (gap < 0.9 || gap > 3) return null;
     // (In a fifth of a second, or longer from further off: he closes at no
     // more than a sprinter's nine yards a second.)
@@ -655,10 +666,10 @@ export function tacklePlan(state, fallers) {
     const dvy = d.vy || 0;
     const cvx = c.vx || 0;
     const cvy = c.vy || 0;
-    const sd = Math.hypot(dvx, dvy);
-    const sc = Math.hypot(cvx, cvy);
+    const sd = hypot2(dvx, dvy);
+    const sc = hypot2(cvx, cvy);
     // He comes at the man; on top of him already, the way he was running.
-    const from = Math.hypot(gx, gy) > 0.3 ? Math.atan2(gy, gx) : sd > 1 ? Math.atan2(dvy, dvx) : d.facing;
+    const from = hypot2(gx, gy) > 0.3 ? Math.atan2(gy, gx) : sd > 1 ? Math.atan2(dvy, dvx) : d.facing;
     // He goes the way he is hit, carried on by as much of his own way as
     // isn't straight back into the man who hit him: a runner caught from
     // behind goes down forward, one hit from the side goes forward and
@@ -777,7 +788,7 @@ export function createMeshEase() {
       if (k < 0.01) return null;
       const dx = state.qb.x - b.x;
       const dy = state.qb.y - b.y;
-      const l = Math.hypot(dx, dy) || 1;
+      const l = hypot2(dx, dy) || 1;
       // No closer than two men standing side by side.
       const step = Math.min(0.45, Math.max(0, l - 0.95)) * k;
       out.id = b.id;
@@ -814,8 +825,7 @@ export function drawnFlight(ball, el) {
 
 // How near two players' middles can be (yards): half of each man's width,
 // and linemen are wider.
-const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
-const girth = (p) => (LINEMAN[p.pos] ? 0.45 : 0.31);
+const girth = (p) => (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" ? 0.45 : 0.31);
 const bodiesApart = (a, b) => girth(a) + girth(b);
 
 // After the whistle. The simulation stops everyone dead where he is. Drawn,
@@ -1177,7 +1187,7 @@ export function createAfter() {
       if (inWay[i + 3] === p.id) continue;
       const dx = inWay[i] - x;
       const dy = inWay[i + 1] - y;
-      const d = Math.hypot(dx, dy);
+      const d = hypot2(dx, dy);
       const touch = touchOf(p, i, scale);
       const reach = touch + inWay[i + 2] + lead;
       // (A man behind him is not in his way.)
@@ -1187,13 +1197,13 @@ export function createAfter() {
       // hand for everyone, so two men walking at each other part. (Of a
       // man on the ground, the side his middle is not on.)
       const [sx, sy] = inWay[i + 3] === "" ? [inWay[i + 5] - x, inWay[i + 6] - y] : [dx, dy];
-      const other = shy && inWay[i + 3] !== "" ? (ux * (shy[1] - y) - uy * (shy[0] - x) > 0 ? 1 : -1) : (ux * sy - uy * sx) / (Math.hypot(sx, sy) || 1) < ROUND_HIM.ahead ? -1 : 1;
+      const other = shy && inWay[i + 3] !== "" ? (ux * (shy[1] - y) - uy * (shy[0] - x) > 0 ? 1 : -1) : (ux * sy - uy * sx) / (hypot2(sx, sy) || 1) < ROUND_HIM.ahead ? -1 : 1;
       const side = other * (inWay[i + 3] === "" ? 1 : hand);
       ax += (uy * side * ROUND_HIM.veers - (dx / d) * ROUND_HIM.backs) * w;
       ay += (-ux * side * ROUND_HIM.veers - (dy / d) * ROUND_HIM.backs) * w;
       most = Math.max(most, w);
     }
-    const n = Math.hypot(ax, ay);
+    const n = hypot2(ax, ay);
     [bent[0], bent[1], bent[2]] = n > 1e-3 ? [ax / n, ay / n, most] : [ux, uy, most];
     return bent;
   }
@@ -1208,7 +1218,7 @@ export function createAfter() {
       if (inWay[i + 3] === p.id || (ground && inWay[i + 3] !== "")) continue;
       const dx = inWay[i] - x;
       const dy = inWay[i + 1] - y;
-      const d = Math.hypot(dx, dy);
+      const d = hypot2(dx, dy);
       if (d >= (ground ? OFF_HIM : touchOf(p, i, scale)) + ROUND_HIM.touch || d < 1e-3) continue;
       most = Math.max(most, (hx * dx + hy * dy) / d);
     }
@@ -1253,7 +1263,7 @@ export function createAfter() {
         const min = bodiesApart(all[i], all[j]) * scale;
         const dx = all[j].x + b.x - all[i].x - a.x;
         const dy = all[j].y + b.y - all[i].y - a.y;
-        const d = Math.hypot(dx, dy);
+        const d = hypot2(dx, dy);
         if (d >= min) continue;
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
@@ -1273,7 +1283,7 @@ export function createAfter() {
     for (const p of all) {
       const r = of(p);
       if (!r || r.fixed || !(r.px || r.py)) continue;
-      const far = Math.hypot(r.px, r.py);
+      const far = hypot2(r.px, r.py);
       const k = far > most ? most / far : 1;
       r.x += r.px * k;
       r.y += r.py * k;
@@ -1294,7 +1304,7 @@ export function createAfter() {
         const t = len > 1e-6 ? clamp(((x - bodies[j]) * sx + (y - bodies[j + 1]) * sy) / len, 0, 1) : 0;
         const dx = x - bodies[j] - sx * t;
         const dy = y - bodies[j + 1] - sy * t;
-        const d = Math.hypot(dx, dy);
+        const d = hypot2(dx, dy);
         const min = ROUND_HIM.off * scale;
         if (d >= min) continue;
         // (Standing on the very line of him: off it to one side.)
@@ -1310,7 +1320,7 @@ export function createAfter() {
     for (let j = 0; j + 1 < bodies.length; j += 2) {
       const dx = x - bodies[j];
       const dy = y - bodies[j + 1];
-      const d = Math.hypot(dx, dy);
+      const d = hypot2(dx, dy);
       if (d >= OFF_HIM || d < 1e-3) continue;
       r.px += (dx / d) * (OFF_HIM - d);
       r.py += (dy / d) * (OFF_HIM - d);
@@ -1336,10 +1346,10 @@ export function createAfter() {
       for (let j = i + 1; j < all.length; j++) {
         const b = recs.get(all[j].id);
         if ((!a && !b) || (down && down(all[j].id))) continue;
-        const min = Math.min(bodiesApart(all[i], all[j]) * scale, Math.hypot(all[j].x - all[i].x, all[j].y - all[i].y));
+        const min = Math.min(bodiesApart(all[i], all[j]) * scale, hypot2(all[j].x - all[i].x, all[j].y - all[i].y));
         const dx = all[j].x + (b ? b.x : 0) - all[i].x - (a ? a.x : 0);
         const dy = all[j].y + (b ? b.y : 0) - all[i].y - (a ? a.y : 0);
-        const d = Math.hypot(dx, dy);
+        const d = hypot2(dx, dy);
         if (d >= min) continue;
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
@@ -1361,7 +1371,7 @@ export function createAfter() {
     for (const p of all) {
       const r = recs.get(p.id);
       if (!r || !(r.px || r.py)) continue;
-      const far = Math.hypot(r.px, r.py);
+      const far = hypot2(r.px, r.py);
       const room = most * clamp((EASE.patience[1] - (r.t || 0)) / (EASE.patience[1] - EASE.patience[0]), 0, 1);
       const k = far > room ? room / far : 1;
       r.x += r.px * k;
@@ -1405,7 +1415,7 @@ export function createAfter() {
   // is his own whenever he comes to clap.)
   const beat = (r, deadFor) => deadFor + (r.phase || 0);
   function begin(r, acts, deadFor) {
-    [r.mode, r.acts, r.step] = ["react", acts, 0];
+    r.mode = "react"; r.acts = acts; r.step = 0;
     take(r, deadFor);
   }
   function take(r, deadFor) {
@@ -1413,7 +1423,7 @@ export function createAfter() {
     (r.did = r.did || []).push(r.act);
     r.beat = beat(r, deadFor);
     r.from = r.act === "clap" ? r.beat : 0;
-    [r.since, r.acted, r.began] = [r.from, 0, deadFor];
+    r.since = r.from; r.acted = 0; r.began = deadFor;
     if (LOOKS[r.act]) [r.waiting, r.kept] = [false, false];
   }
   // When a man `since` seconds into the arms-up take, of which he does
@@ -1424,9 +1434,9 @@ export function createAfter() {
   // quarterback is, both in front of him.
   function inLine(state, ax, ay, bx, by) {
     const v = state.qb;
-    if (!v || Math.hypot(ax - bx, ay - by) > SCORE.deep) return false;
-    const [ux, uy, wx, wy] = [ax - v.x, ay - v.y, bx - v.x, by - v.y];
-    const [da, db] = [Math.hypot(ux, uy), Math.hypot(wx, wy)];
+    if (!v || hypot2(ax - bx, ay - by) > SCORE.deep) return false;
+    const ux = ax - v.x, uy = ay - v.y, wx = bx - v.x, wy = by - v.y;
+    const da = hypot2(ux, uy), db = hypot2(wx, wy);
     if (da < 1 || db < 1 || ux * wx + uy * wy <= 0) return false;
     return (Math.abs(ux * wy - uy * wx) / (da * db)) * Math.min(da, db) < SCORE.line;
   }
@@ -1439,15 +1449,15 @@ export function createAfter() {
     const look = LOOKS[act[0]];
     if (!look) return false;
     const mine = look === "wide" ? wide(0, act[1], r.tempo || 1) : null;
-    const [x, y] = [p.x + r.x, p.y + r.y];
+    const x = p.x + r.x, y = p.y + r.y;
     for (const q of p.side === "O" ? state.offense : state.defense) {
       const o = q === p ? null : recs.get(q.id);
       if (!o) continue;
-      const [qx, qy] = [q.x + o.x, q.y + o.y];
-      const far = Math.hypot(qx - x, qy - y);
+      const qx = q.x + o.x, qy = q.y + o.y;
+      const far = hypot2(qx - x, qy - y);
       // (The man who scored has yet to begin: beside him, or by where he
       // is coming back in to.)
-      if (q.id === r.hero && o.mode !== "react" && (o.mode === "walk" ? Math.hypot(o.to[0] - x, o.to[1] - y) : far) < SCORE.beside) return true;
+      if (q.id === r.hero && o.mode !== "react" && (o.mode === "walk" ? hypot2(o.to[0] - x, o.to[1] - y) : far) < SCORE.beside) return true;
       if (o.mode !== "react" || LOOKS[o.act] !== look) continue;
       const lined = inLine(state, x, y, qx, qy);
       if (!mine) {
@@ -1466,8 +1476,8 @@ export function createAfter() {
     if (!LOOKS[r.act] || !r.hero || r.ball) return false;
     const o = recs.get(r.hero);
     if (!o || !o.ball || o.mode !== "react" || LOOKS[o.act] !== LOOKS[r.act] || o.began <= r.began) return false;
-    const [x, y, hx, hy] = [p.x + r.x, p.y + r.y, state.byId[r.hero].x + o.x, state.byId[r.hero].y + o.y];
-    return Math.hypot(hx - x, hy - y) < (LOOKS[r.act] === "wide" ? SCORE.beside : SCORE.next) || inLine(state, x, y, hx, hy);
+    const x = p.x + r.x, y = p.y + r.y, hx = state.byId[r.hero].x + o.x, hy = state.byId[r.hero].y + o.y;
+    return hypot2(hx - x, hy - y) < (LOOKS[r.act] === "wide" ? SCORE.beside : SCORE.next) || inLine(state, x, y, hx, hy);
   }
   // Whether he has had his turn: he has been showing something for
   // `turn[0]` seconds, and a man by him is clapping while he waits to
@@ -1478,15 +1488,15 @@ export function createAfter() {
     // (Not with his arms out, or about to go out again: they were
     // dropped a tenth of a second after he had flung them.)
     if (r.act === "celebrate" && !(r.since > SCORE.wide[0][1] + 0.1 && r.since < SCORE.wide[1][0] - 0.4)) return false;
-    const [x, y] = [p.x + r.x, p.y + r.y];
+    const x = p.x + r.x, y = p.y + r.y;
     for (const q of p.side === "O" ? state.offense : state.defense) {
       const o = q === p ? null : recs.get(q.id);
       if (!o || o.mode !== "react" || !o.waiting || o.act !== "clap") continue;
       // (It is what he is showing that the man is waiting for.)
       const wants = o.acts[o.step + 1];
       if (!wants || LOOKS[wants[0]] !== LOOKS[r.act]) continue;
-      const [qx, qy] = [q.x + o.x, q.y + o.y];
-      if (Math.hypot(qx - x, qy - y) < SCORE.next || inLine(state, x, y, qx, qy)) return true;
+      const qx = q.x + o.x, qy = q.y + o.y;
+      if (hypot2(qx - x, qy - y) < SCORE.next || inLine(state, x, y, qx, qy)) return true;
     }
     return false;
   }
@@ -1495,7 +1505,7 @@ export function createAfter() {
   // ago: two men who get to the scorer together used to put their hands
   // over their heads a tenth of a second apart.
   function justBegun(state, p, r, deadFor) {
-    const [x, y] = [p.x + r.x, p.y + r.y];
+    const x = p.x + r.x, y = p.y + r.y;
     for (const q of p.side === "O" ? state.offense : state.defense) {
       const o = q === p ? null : recs.get(q.id);
       if (!o || o.mode !== "react") continue;
@@ -1503,8 +1513,8 @@ export function createAfter() {
       // doesn't begin just before he goes on to his next thing.)
       const soon = o.ball && o.acts[o.step + 1] && o.acts[o.step][1] - (o.since - o.from) < SCORE.starts[0];
       if (!soon && (!LOOKS[o.act] || deadFor - o.began >= SCORE.starts[0])) continue;
-      const [qx, qy] = [q.x + o.x, q.y + o.y];
-      if (Math.hypot(qx - x, qy - y) < SCORE.starts[1] || inLine(state, x, y, qx, qy)) return true;
+      const qx = q.x + o.x, qy = q.y + o.y;
+      if (hypot2(qx - x, qy - y) < SCORE.starts[1] || inLine(state, x, y, qx, qy)) return true;
     }
     return false;
   }
@@ -1581,7 +1591,7 @@ export function createAfter() {
       const o = q === p ? null : recs.get(q.id);
       if (!o || o.hero !== r.hero || !o.spot) continue;
       const [qx, qy] = o.mode === "walk" ? o.to : [q.x + o.x, q.y + o.y];
-      if (Math.hypot(qx - x, qy - y) < SCORE.ring[1] * 0.75) return true;
+      if (hypot2(qx - x, qy - y) < SCORE.ring[1] * 0.75) return true;
     }
     return false;
   }
@@ -1595,18 +1605,18 @@ export function createAfter() {
   // a tackle's chest a yard from his eyes.)
   function roundHim(x, y, to, mid, ring) {
     const lane = ring + SCORE.ring[6];
-    const [here, there] = [Math.atan2(y - mid[1], x - mid[0]), Math.atan2(to[1] - mid[1], to[0] - mid[0])];
+    const here = Math.atan2(y - mid[1], x - mid[0]), there = Math.atan2(to[1] - mid[1], to[0] - mid[0]);
     const turn = angleDiff(there, here);
     if (Math.abs(turn) < SCORE.ring[8]) return to;
-    const [ex, ey] = [mid[0] - x, mid[1] - y];
-    const d = Math.hypot(ex, ey);
+    const ex = mid[0] - x, ey = mid[1] - y;
+    const d = hypot2(ex, ey);
     if (d <= lane + 0.3) {
       // (In the lane, or inside it: along it toward his place.)
       const a = here + clamp(turn, -0.6, 0.6);
       return [mid[0] + Math.cos(a) * lane, mid[1] + Math.sin(a) * lane];
     }
     // (Further off: to the lane, on the side his place is.)
-    const [dx, dy] = [to[0] - x, to[1] - y];
+    const dx = to[0] - x, dy = to[1] - y;
     const a = Math.atan2(ey, ex) + (ex * dy - ey * dx >= 0 ? 1 : -1) * Math.asin(lane / d);
     const reach = Math.max(0.5, Math.sqrt(d * d - lane * lane));
     return [x + Math.cos(a) * reach, y + Math.sin(a) * reach];
@@ -1628,13 +1638,13 @@ export function createAfter() {
   function pulledUp(p, r) {
     const here = [p.x + r.x, p.y + r.y];
     const spot = inField(here);
-    const [dx, dy] = [spot[0] - r.ring[0], spot[1] - r.ring[1]];
+    const dx = spot[0] - r.ring[0], dy = spot[1] - r.ring[1];
     const moved = new Set();
     for (const o of recs.values()) {
       if (o.hero === p.id && o.arrives && o.to) o.to = [o.to[0] + dx, o.to[1] + dy];
       if (o.crowd && o.crowd[3] === p.id && !moved.has(o.crowd)) {
         moved.add(o.crowd);
-        [o.crowd[0], o.crowd[1]] = [o.crowd[0] + dx, o.crowd[1] + dy];
+        o.crowd[0] = o.crowd[0] + dx; o.crowd[1] = o.crowd[1] + dy;
       }
     }
     if (outside(here[0], here[1])) [r.next, r.to, r.jog, r.arrives, r.back] = ["walk", spot, true, r.acts, true];
@@ -1648,8 +1658,8 @@ export function createAfter() {
   function clearOf(p, r) {
     if (!r.crowd) return true;
     const [cx, cy, ring] = r.crowd;
-    const [dx, dy] = [p.x + r.x - cx, p.y + r.y - cy];
-    return Math.abs(dx) >= ring + SCORE.clear[0] || Math.hypot(dx, dy) >= ring + SCORE.clear[1];
+    const dx = p.x + r.x - cx, dy = p.y + r.y - cy;
+    return Math.abs(dx) >= ring + SCORE.clear[0] || hypot2(dx, dy) >= ring + SCORE.clear[1];
   }
   // A man of the other side stood among them (inside where they stand,
   // or half a yard from it): the place outside them on the side they
@@ -1662,25 +1672,25 @@ export function createAfter() {
   // man beaten for it, who had stopped with his hand to his head on the
   // way of a linebacker coming from twenty yards off.)
   function inTheirWay(state, p, r) {
-    const [x, y] = [p.x + r.x, p.y + r.y];
+    const x = p.x + r.x, y = p.y + r.y;
     for (const q of p.side === "O" ? state.defense : state.offense) {
       const o = recs.get(q.id);
       if (!o || !o.hero || !o.arrives || !o.to || o.mode === "react") continue;
-      const [ax, ay] = [q.x + o.x, q.y + o.y];
-      const [dx, dy] = [o.to[0] - ax, o.to[1] - ay];
-      const len = Math.hypot(dx, dy);
+      const ax = q.x + o.x, ay = q.y + o.y;
+      const dx = o.to[0] - ax, dy = o.to[1] - ay;
+      const len = hypot2(dx, dy);
       const t = len > 0.01 ? clamp(((x - ax) * dx + (y - ay) * dy) / (len * len), 0, 1) : 0;
       // (Not a man beside him who is setting off the other way, with
       // him behind: the quarterback who threw it away had the rushers at
       // his elbow, all of them off to the man who took it, and walked off
       // himself.)
-      if (t > 0 && Math.hypot(ax + dx * t - x, ay + dy * t - y) < SCORE.clear[3]) return true;
+      if (t > 0 && hypot2(ax + dx * t - x, ay + dy * t - y) < SCORE.clear[3]) return true;
       // (Or of the way he is going now, for the next `clear[6]` seconds:
       // round the men round the scorer, he doesn't come by the straight
       // line.)
-      const sp = Math.hypot(o.vx, o.vy);
+      const sp = hypot2(o.vx, o.vy);
       const t2 = sp > 1 ? clamp(((x - ax) * o.vx + (y - ay) * o.vy) / (sp * sp), 0, SCORE.clear[6]) : 0;
-      if (t2 > 0 && Math.hypot(ax + o.vx * t2 - x, ay + o.vy * t2 - y) < SCORE.clear[3]) return true;
+      if (t2 > 0 && hypot2(ax + o.vx * t2 - x, ay + o.vy * t2 - y) < SCORE.clear[3]) return true;
     }
     return false;
   }
@@ -1693,14 +1703,14 @@ export function createAfter() {
   // is going by: that one was held up there the next frame, and he had
   // his hand to his head for that frame and went on.)
   function byOne(state, p, r, any = false) {
-    const [x, y] = [p.x + r.x, p.y + r.y];
+    const x = p.x + r.x, y = p.y + r.y;
     for (const q of p.side === "O" ? state.defense : state.offense) {
       const o = recs.get(q.id);
       if (!o || o.mode === "down" || (o.mode === "coast" && !any)) continue;
       // (Where he is, if he is standing there, and where he is going to
       // stand.)
-      const by = (qx, qy) => Math.abs(qx - x) < SCORE.clear[4] && Math.hypot(qx - x, qy - y) < SCORE.clear[5];
-      if ((any || o.mode !== "walk" || Math.hypot(o.vx, o.vy) < 0.5) && by(q.x + o.x, q.y + o.y)) return true;
+      const by = (qx, qy) => Math.abs(qx - x) < SCORE.clear[4] && hypot2(qx - x, qy - y) < SCORE.clear[5];
+      if ((any || o.mode !== "walk" || hypot2(o.vx, o.vy) < 0.5) && by(q.x + o.x, q.y + o.y)) return true;
       if (o.mode === "walk" && o.arrives && o.to && by(o.to[0], o.to[1])) return true;
     }
     return false;
@@ -1711,7 +1721,7 @@ export function createAfter() {
   function wayOut(p, r) {
     if (!r.crowd) return null;
     const [cx, cy, ring, , open] = r.crowd;
-    if (Math.hypot(p.x + r.x - cx, p.y + r.y - cy) >= ring + 0.5) return null;
+    if (hypot2(p.x + r.x - cx, p.y + r.y - cy) >= ring + 0.5) return null;
     const most = ring + SCORE.ring[1];
     return [clamp(cx + Math.cos(open) * most, 0.5, FIELD_WIDTH - 0.5), clamp(cy + Math.sin(open) * most, END_LINE_OWN + 0.5, END_LINE_OPP - 0.5)];
   }
@@ -1724,11 +1734,11 @@ export function createAfter() {
   function past(p, r) {
     const [cx, cy, ring] = r.crowd;
     const keep = ring + SCORE.ring[1];
-    const [x, y] = [p.x + r.x, p.y + r.y];
-    const [dx, dy] = [r.to[0] - x, r.to[1] - y];
-    const far = Math.hypot(dx, dy);
-    const [ex, ey] = [cx - x, cy - y];
-    const d = Math.hypot(ex, ey);
+    const x = p.x + r.x, y = p.y + r.y;
+    const dx = r.to[0] - x, dy = r.to[1] - y;
+    const far = hypot2(dx, dy);
+    const ex = cx - x, ey = cy - y;
+    const d = hypot2(ex, ey);
     if (d < ring + 0.5 || far < 0.01) return r.to;
     const along = (ex * dx + ey * dy) / far;
     // (How far to the left of his way their middle is.)
@@ -1747,7 +1757,7 @@ export function createAfter() {
   }
   // How far inside the berth of a scorer the camera sits in he is (yards;
   // none, or not one of the men who keep it: 0 or less).
-  const inBerth = (p, r, more = 0) => (r.berth ? SCORE.berth[0] + more - Math.hypot(p.x + r.x - r.berth[0], p.y + r.y - r.berth[1]) : -1);
+  const inBerth = (p, r, more = 0) => (r.berth ? SCORE.berth[0] + more - hypot2(p.x + r.x - r.berth[0], p.y + r.y - r.berth[1]) : -1);
   // Where a man of the other side heads for on his way to `to`, to keep
   // that berth (SCORE.berth): straight out of it when he is inside, by the
   // side he is on; round it, by the side he is on, when it is between him
@@ -1755,11 +1765,11 @@ export function createAfter() {
   function clearOfHim(p, r, to) {
     if (!r.berth) return to;
     const [cx, cy] = r.berth;
-    const [x, y] = [p.x + r.x, p.y + r.y];
-    const [ex, ey] = [cx - x, cy - y];
-    const d = Math.hypot(ex, ey);
-    const [dx, dy] = [to[0] - x, to[1] - y];
-    const far = Math.hypot(dx, dy);
+    const x = p.x + r.x, y = p.y + r.y;
+    const ex = cx - x, ey = cy - y;
+    const d = hypot2(ex, ey);
+    const dx = to[0] - x, dy = to[1] - y;
+    const far = hypot2(dx, dy);
     if (d < SCORE.berth[0]) {
       // (On top of him, the way he was going.)
       const [ux, uy] = d > 0.05 ? [-ex / d, -ey / d] : far > 0.01 ? [dx / far, dy / far] : [1, 0];
@@ -1822,7 +1832,7 @@ export function createAfter() {
     const phase = () => (((nth++ * SCORE.claps[2]) % SCORE.claps[1]) / SCORE.claps[1]) * SCORE.claps[0];
     // Where a man will have pulled up, from how fast he is going.
     const stops = (p) => {
-      const sp = Math.hypot(p.vx || 0, p.vy || 0);
+      const sp = hypot2(p.vx || 0, p.vy || 0);
       return [p.x + ((p.vx || 0) * sp) / (2 * EASE.slows), p.y + ((p.vy || 0) * sp) / (2 * EASE.slows)];
     };
     // Where the man they come to will be: where he will have pulled up,
@@ -1842,7 +1852,7 @@ export function createAfter() {
     // His teammates near by come to him: each to a place on an arc round
     // him, on the side they come from (so nobody is sent out of the back
     // of the end zone), in the order they stand round him, so no two cross.
-    const near = hero && at ? winners.filter((p) => p !== hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.joins) : [];
+    const near = hero && at ? winners.filter((p) => p !== hero && hypot2(p.x - at[0], p.y - at[1]) < SCORE.joins) : [];
     // (The room a man has on it is for a man drawn life size: drawn
     // bigger he has that much more. And the ring is no further out than
     // `ring[5]`, so that all of them are by him: nine or ten men come to
@@ -1867,20 +1877,20 @@ export function createAfter() {
       // and never so much that they have less room for it. `side` is how
       // far round from `cam` a man comes from, one way or the other.
       const q = state.qb;
-      const apart = won === "O" && q && q !== hero && Math.hypot(q.x - at[0], q.y - at[1]) > SCORE.flank[1] ? angleDiff(Math.atan2(q.y - at[1], q.x - at[0]), down) : 0;
+      const apart = won === "O" && q && q !== hero && hypot2(q.x - at[0], q.y - at[1]) > SCORE.flank[1] ? angleDiff(Math.atan2(q.y - at[1], q.x - at[0]), down) : 0;
       // (Inside the field's lines, or no nearer a line than he is himself:
       // men stand level with a scorer who has stopped on the end line.)
       const inside = (a) => {
-        const [x, y] = [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius];
+        const x = at[0] + Math.cos(a) * radius, y = at[1] + Math.sin(a) * radius;
         const within = (v, here, low, high) => v > Math.min(low + SCORE.flank[2], here - 1e-6) && v < Math.max(high - SCORE.flank[2], here + 1e-6);
         return within(x, at[0], 0, FIELD_WIDTH) && within(y, at[1], END_LINE_OWN, END_LINE_OPP);
       };
       // (`ends`: how far round him each side of `cam` can go inside the
       // field's lines, as far as a man's room short of the gap again;
       // `holds`: how many men that is.)
-      let [cam, gap, ends, holds] = [down, 0, [-1, -1], [0, 0]];
+      let cam = down, gap = 0, ends = [-1, -1], holds = [0, 0];
       const fits = (wide, a) => {
-        [cam, gap] = [a, wide];
+        cam = a; gap = wide;
         ends = [-1, 1].map((way) => {
           let far = -1;
           for (let b = gap; b <= 2 * Math.PI - gap - step + 1e-9 && inside(cam + way * b); b += 0.05) far = b;
@@ -1907,7 +1917,7 @@ export function createAfter() {
       // round to the other.
       const sides = [near.filter((p) => side.get(p.id) < 0).reverse(), near.filter((p) => side.get(p.id) >= 0)];
       for (const n of [0, 1]) {
-        const [here, there] = [sides[n], sides[1 - n]];
+        const here = sides[n], there = sides[1 - n];
         while (here.length < holds[n] && (there.length > holds[1 - n] || (here.length === 0 && there.length > 1))) {
           // (Round the front of him, or round the back when the man
           // furthest round is nearer the back than the nearest is the front.)
@@ -1949,7 +1959,7 @@ export function createAfter() {
       if (flanked) {
         near.sort((a, b) => angleDiff(places.get(a.id), cam) - angleDiff(places.get(b.id), cam) || order(a, b));
         near.forEach((p, i) => {
-          const [a, b] = [angleDiff(places.get(p.id), cam), i + 1 < near.length ? angleDiff(places.get(near[i + 1].id), cam) : angleDiff(places.get(near[0].id), cam) + 2 * Math.PI];
+          const a = angleDiff(places.get(p.id), cam), b = i + 1 < near.length ? angleDiff(places.get(near[i + 1].id), cam) : angleDiff(places.get(near[0].id), cam) + 2 * Math.PI;
           if (b - a > wide) [wide, open] = [b - a, cam + (a + b) / 2];
         });
       } else {
@@ -1963,7 +1973,7 @@ export function createAfter() {
       near.forEach((p, i) => {
         const a = places.get(p.id);
         // (Running, and not backing up: he runs on to him without stopping.)
-        const sp2 = Math.hypot(p.vx || 0, p.vy || 0);
+        const sp2 = hypot2(p.vx || 0, p.vy || 0);
         const runs = sp2 > 2 && (p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) / sp2 > 0.5;
         roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], spot: [Math.cos(a) * radius, Math.sin(a) * radius], jog: true, runs, arrives: seen(ARRIVES[i % ARRIVES.length]), own: own(p), phase: phase(), tempo: paced(p), hero: hero.id, wait: settles(p) });
       });
@@ -1985,8 +1995,8 @@ export function createAfter() {
     // The other side: toward its own sideline, straight across.
     const edge = (p) => (p.side === home ? SCORE.inside : FIELD_WIDTH - SCORE.inside);
     let beaten = null;
-    if (hero) for (const p of losers) if (!beaten || Math.hypot(p.x - hero.x, p.y - hero.y) < Math.hypot(beaten.x - hero.x, beaten.y - hero.y)) beaten = p;
-    if (beaten && Math.hypot(beaten.x - hero.x, beaten.y - hero.y) > 7) beaten = null;
+    if (hero) for (const p of losers) if (!beaten || hypot2(p.x - hero.x, p.y - hero.y) < hypot2(beaten.x - hero.x, beaten.y - hero.y)) beaten = p;
+    if (beaten && hypot2(beaten.x - hero.x, beaten.y - hero.y) > 7) beaten = null;
     // (Where the scorer's teammates are coming to stand, for the men of
     // the other side: see clearOf, past and wayOut.)
     const crowd = hero && at && near.length ? [at[0], at[1], radius, hero.id, open] : null;
@@ -1997,7 +2007,7 @@ export function createAfter() {
       const to = [edge(p), clamp(p.y, SCORE.among[0], SCORE.among[1])];
       const sulks = p === beaten ? SCORE.sulks[0] : won === "D" && p === state.qb ? SCORE.sulks[1] : 0;
       // (The men round him are the first to turn away.)
-      const leaves = hero && at && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.round ? SCORE.settles : SCORE.leaves;
+      const leaves = hero && at && hypot2(p.x - at[0], p.y - at[1]) < SCORE.round ? SCORE.settles : SCORE.leaves;
       roles.set(p.id, sulks ? { next: "react", acts: [["dejected"]], sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0], crowd, berth } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]), soon: SCORE.settles[0] + frac(p, 9) * (SCORE.settles[1] - SCORE.settles[0]), crowd, berth });
     }
     return roles;
@@ -2042,12 +2052,12 @@ export function createAfter() {
             const initV = fell && plan && plan.carry && (p.id === plan.tackler || p.id === plan.carrier) ? [plan.carry.wx * plan.carry.v0 * scale, plan.carry.wy * plan.carry.v0 * scale] : fell ? [0, 0] : [p.vx || 0, p.vy || 0];
             const r = { x: ax + (gl ? gl[0] * opts.dt : 0), y: ay + (gl ? gl[1] * opts.dt : 0), ax, ay, gl: gl ? [gl[0], gl[1]] : null, vx: initV[0], vy: initV[1], carried: [0, 0], mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
             if (ask && ask.stays && ask.stays.has(p.id)) {
-              [r.stays, r.fixed] = [true, true];
+              r.stays = true; r.fixed = true;
               if (fell && !plan && ask.alone) r.alone = ask.alone(p, buildOf(p).h || 1, slides(state));
             }
             // (After a touchdown or a takeaway he has something else to do.)
             if (roles && roles.has(p.id)) Object.assign(r, roles.get(p.id));
-            if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(Math.hypot(r.vx, r.vy), SCORE.jog * r.pace)];
+            if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(hypot2(r.vx, r.vy), SCORE.jog * r.pace)];
             recs.set(p.id, r);
           }
         }
@@ -2081,33 +2091,33 @@ export function createAfter() {
           // from where that leaves him.)
           const sh = opts.shoved && opts.shoved.find((e) => e.id === p.id);
           if (sh && (opts.deadFor < 1.2 || r.stays)) {
-            [r.x, r.y, r.vx, r.vy, r.mode] = [sh.dx + r.ax, sh.dy + r.ay, sh.vx, sh.vy, "wait"];
+            r.x = sh.dx + r.ax; r.y = sh.dy + r.ay; r.vx = sh.vx; r.vy = sh.vy; r.mode = "wait";
             continue;
           }
           // (Told a frame late that he went down: he is down, whether he
           // was running on or had been stopped at once by the man on him.)
           if (r.mode !== "down" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.carried, r.mode] = [r.ax, r.ay, 0, 0, [0, 0], "down"];
           if (r.gl) {
-            const was = Math.hypot(r.gl[0], r.gl[1]);
+            const was = hypot2(r.gl[0], r.gl[1]);
             const k = was < 1e-6 ? 0 : Math.max(0, was - STEPS_ASIDE[1] * dt) / was;
-            [r.gl[0], r.gl[1]] = [r.gl[0] * k, r.gl[1] * k];
-            [r.x, r.y] = [r.x + r.gl[0] * dt, r.y + r.gl[1] * dt];
+            r.gl[0] = r.gl[0] * k; r.gl[1] = r.gl[1] * k;
+            r.x = r.x + r.gl[0] * dt; r.y = r.y + r.gl[1] * dt;
             if (!k) r.gl = null;
           }
-          const sp = Math.hypot(r.vx, r.vy);
+          const sp = hypot2(r.vx, r.vy);
           if (r.mode === "down") {
             const plan = tacklePlan(state, opts.fallers);
             if (plan && (p.id === plan.tackler || p.id === plan.carrier) && !r.carriedDone) {
               const c = tackleCarry(plan, p.id, opts.deadFor || 0, scale);
               r.x += c.dx - r.carried[0];
               r.y += c.dy - r.carried[1];
-              [r.carried[0], r.carried[1]] = [c.dx, c.dy];
-              [r.vx, r.vy] = [c.vx, c.vy];
+              r.carried[0] = c.dx; r.carried[1] = c.dy;
+              r.vx = c.vx; r.vy = c.vy;
             } else if (r.alone) {
               const c = r.alone.at(opts.deadFor || 0, scale);
               r.x += c.dx - r.carried[0];
               r.y += c.dy - r.carried[1];
-              [r.carried[0], r.carried[1]] = [c.dx, c.dy];
+              r.carried[0] = c.dx; r.carried[1] = c.dy;
             } else [r.vx, r.vy] = [0, 0];
             // (Down until he has been seen down and is up again; with
             // nobody to say, for as long as getting up takes.)
@@ -2118,15 +2128,15 @@ export function createAfter() {
             // front of him, and pulls up sooner for one.
             let now = 0;
             if (sp > 0.2) {
-              let [ux, uy] = [r.vx / sp, r.vy / sp];
+              let ux = r.vx / sp, uy = r.vy / sp;
               // (The berth of a scorer the camera sits in: he turns aside
               // for it, and pulls up as hard as for a man in front of him.)
               let shies = 0;
               if (r.berth) {
                 const sees = (sp * sp) / (2 * EASE.slows) + SCORE.berth[3];
                 const to = clearOfHim(p, r, [p.x + r.x + ux * sees, p.y + r.y + uy * sees]);
-                const [tx, ty] = [to[0] - p.x - r.x, to[1] - p.y - r.y];
-                const n = Math.hypot(tx, ty);
+                const tx = to[0] - p.x - r.x, ty = to[1] - p.y - r.y;
+                const n = hypot2(tx, ty);
                 if (n > 1e-3 && (tx * ux + ty * uy) / n < 0.999) [ux, uy, shies] = [tx / n, ty / n, 1];
               }
               const far = sp * ROUND_HIM.sees;
@@ -2136,12 +2146,12 @@ export function createAfter() {
               if (crowd > way[2]) [way[0], way[1], way[2]] = [bx, by, crowd];
               now = Math.max(0, sp - EASE.slows * (1 + ROUND_HIM.brakes * Math.max(way[2], shies)) * dt);
               const to = turned(r, sp, way, dt);
-              const [hx, hy] = [Math.cos(to), Math.sin(to)];
+              const hx = Math.cos(to), hy = Math.sin(to);
               now *= 1 - into(p, r, hx, hy, scale);
               // (Pulled up, he is stopped: not moved a last step with no
               // speed to show for it.)
               if (now >= 0.2) {
-                [r.vx, r.vy] = [hx * now, hy * now];
+                r.vx = hx * now; r.vy = hy * now;
                 r.x += r.vx * dt;
                 r.y += r.vy * dt;
               }
@@ -2153,7 +2163,7 @@ export function createAfter() {
             }
             if (now < 0.2) [r.vx, r.vy, r.mode] = [0, 0, "wait"];
           } else if (r.mode === "wait") {
-            [r.vx, r.vy] = [0, 0];
+            r.vx = 0; r.vy = 0;
             if (r.ring) pulledUp(p, r);
             if (r.stays) continue;
             // (How long he stands first is counted from when the picture
@@ -2177,7 +2187,7 @@ export function createAfter() {
             // up; stopped short of it, he had a man of the other side
             // standing by him for two seconds while his teammates came
             // round the two of them.)
-            if (r.soon !== undefined && r.crowd && Math.hypot(p.x + r.x - r.crowd[0], p.y + r.y - r.crowd[1]) < SCORE.round) [r.wait, r.soon] = [Math.min(r.wait, r.soon), undefined];
+            if (r.soon !== undefined && r.crowd && hypot2(p.x + r.x - r.crowd[0], p.y + r.y - r.crowd[1]) < SCORE.round) [r.wait, r.soon] = [Math.min(r.wait, r.soon), undefined];
             // (A man about to stand with a hand to his head waits to see
             // where the scorer pulls up.)
             const scorer = r.crowd && r.next === "react" ? recs.get(r.crowd[3]) : null;
@@ -2197,7 +2207,7 @@ export function createAfter() {
                 begin(r, [["clap", SCORE.meanwhile], ...r.acts], opts.deadFor);
                 // (kept: from his first beginning; he takes the first
                 // turn there is, with no moment's clapping to finish.)
-                [r.waiting, r.kept] = [true, true];
+                r.waiting = true; r.kept = true;
               }
             }
           } else if (r.mode === "react") {
@@ -2214,7 +2224,7 @@ export function createAfter() {
             if (r.sulks && (r.acted >= r.sulks || (r.crowd && (inTheirWay(state, p, r) || byOne(state, p, r))))) {
               // (Stopped on his way off: he goes on; at once, if one of
               // them is coming his way, or to stand by him.)
-              [r.mode, r.act, r.arrives, r.away] = ["walk", null, null, false];
+              r.mode = "walk"; r.act = null; r.arrives = null; r.away = false;
             } else if (r.ball) {
               // (The man with the ball goes on to his next thing whoever
               // is showing it: the men by him give way to him.)
@@ -2228,21 +2238,21 @@ export function createAfter() {
             // (A man coming to the scorer comes to where the scorer is.)
             const mid = r.spot && r.arrives ? middle(state, r.hero) : null;
             if (mid) r.to = [mid[0] + r.spot[0], mid[1] + r.spot[1]];
-            const aim = clearOfHim(p, r, r.crowd && (!r.arrives || r.away) ? past(p, r) : mid ? roundHim(p.x + r.x, p.y + r.y, r.to, mid, Math.hypot(r.spot[0], r.spot[1])) : r.to);
+            const aim = clearOfHim(p, r, r.crowd && (!r.arrives || r.away) ? past(p, r) : mid ? roundHim(p.x + r.x, p.y + r.y, r.to, mid, hypot2(r.spot[0], r.spot[1])) : r.to);
             const tx = aim[0] - (p.x + r.x);
             const ty = aim[1] - (p.y + r.y);
-            const far = Math.hypot(tx, ty);
+            const far = hypot2(tx, ty);
             // (A man come to join another reacts when he gets there, or
             // from where he is when a man standing in his place has held
             // him up a step or two short of it.)
             if (r.away && r.arrives && opts.deadFor > SCORE.clear[2]) {
               // (Not clear of them by now, he doesn't stop: a hand to his
               // head four seconds after the play is over is an afterthought.)
-              [r.arrives, r.sulks, r.away] = [null, 0, false];
+              r.arrives = null; r.sulks = 0; r.away = false;
             } else if (r.away && r.arrives && clearOfThem(state, p, r) && inBerth(p, r, r.crowd ? SCORE.berth[1] : SCORE.berth[4]) <= 0 && mayBegin(state, p, r, r.arrives, opts.deadFor)) {
               // (Turned away and clear of them: he stops with his hand to
               // his head.)
-              [r.vx, r.vy, r.s, r.held, r.away] = [0, 0, 0, 0, false];
+              r.vx = 0; r.vy = 0; r.s = 0; r.held = 0; r.away = false;
               react(state, p, r, r.arrives, opts.deadFor);
             } else if (r.away && r.arrives && (r.held || 0) > SCORE.held[1]) {
               // (Turning away from them, and held up: he goes on without
@@ -2252,11 +2262,11 @@ export function createAfter() {
               [r.to, r.then, r.arrives, r.sulks, r.held, r.out, r.away] = [gap || r.to, gap ? r.to : null, null, 0, 0, true, false];
             } else if (far < 0.25 && !r.arrives && r.then) {
               // (Out from among them: on to where he was going.)
-              [r.to, r.then] = [r.then, null];
+              r.to = r.then; r.then = null;
             } else if ((cheers ? far < EASE.gets && sp <= EASE.settles[0] * 1.5 : far < 0.25) || (r.held || 0) > SCORE.held[1]) {
               // (After a score, at a walking step when he gets there:
               // faster, he goes by and comes back to it.)
-              [r.vx, r.vy, r.s] = [0, 0, 0];
+              r.vx = 0; r.vy = 0; r.s = 0;
               // (A man come to the scorer waits for him to pull up: his
               // place is round where the scorer is expected to, and
               // stopped short of it the scorer had him five yards off,
@@ -2268,13 +2278,13 @@ export function createAfter() {
               // another man's place. A man a yard from him at the
               // whistle, with his place on the far side, stood where he
               // was.)
-              const from = mid && !yet ? Math.hypot(p.x + r.x - mid[0], p.y + r.y - mid[1]) : 9;
+              const from = mid && !yet ? hypot2(p.x + r.x - mid[0], p.y + r.y - mid[1]) : 9;
               if (yet) r.held = 0;
               else if (from < SCORE.ring[4] && !r.backed) {
-                const reach = Math.hypot(r.spot[0], r.spot[1]);
+                const reach = hypot2(r.spot[0], r.spot[1]);
                 const here = Math.atan2(p.y + r.y - mid[1], p.x + r.x - mid[0]);
                 const free = [0, 0.5, -0.5, 1, -1, 1.5, -1.5].find((turn) => !taken(state, p, r, mid[0] + Math.cos(here + turn) * reach, mid[1] + Math.sin(here + turn) * reach)) || 0;
-                [r.spot, r.backed, r.held] = [[Math.cos(here + free) * reach, Math.sin(here + free) * reach], true, 0];
+                r.spot = [Math.cos(here + free) * reach, Math.sin(here + free) * reach]; r.backed = true; r.held = 0;
               } else if (!r.arrives) [r.mode, r.held] = ["there", 0];
               else if (mayBegin(state, p, r, r.arrives, opts.deadFor)) {
                 r.held = 0;
@@ -2285,7 +2295,7 @@ export function createAfter() {
               // round anyone between him and where he is going.
               // (By the scorer, a man coming to him goes round the others
               // on the side away from him.)
-              const shy = mid && Math.hypot(p.x + r.x - mid[0], p.y + r.y - mid[1]) < Math.hypot(r.spot[0], r.spot[1]) + SCORE.ring[7] ? mid : null;
+              const shy = mid && hypot2(p.x + r.x - mid[0], p.y + r.y - mid[1]) < hypot2(r.spot[0], r.spot[1]) + SCORE.ring[7] ? mid : null;
               const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near), 0, r.hand || 1, shy);
               const pace = r.jog ? SCORE.jog : r.away ? SCORE.away : far > EASE.far ? EASE.jog : EASE.walk;
               // (His place behind him or beside him, he takes it at a
@@ -2304,18 +2314,18 @@ export function createAfter() {
               // second sidling out from beside the scorer.)
               const want = Math.max(Math.min(pace * r.pace, slowed) * (1 - ROUND_HIM.slows * way[2]), cheers ? EASE.settles[0] * EASE.settles[2] : 0);
               const to = turned(r, sp, way, dt, cheers && sp < EASE.ahead[1] ? EASE.ahead[2] : 1);
-              let [hx, hy] = [Math.cos(to), Math.sin(to)];
+              let hx = Math.cos(to), hy = Math.sin(to);
               // (At the edge of the berth of a scorer the camera sits in,
               // nothing turns him into it: not a man he is going round,
               // nor how fast he can turn. As much of his way as is toward
               // the scorer he doesn't go.)
               if (inBerth(p, r, SCORE.berth[1] / 2) > 0) {
-                const [ex, ey] = [r.berth[0] - p.x - r.x, r.berth[1] - p.y - r.y];
-                const d = Math.hypot(ex, ey) || 1;
+                const ex = r.berth[0] - p.x - r.x, ey = r.berth[1] - p.y - r.y;
+                const d = hypot2(ex, ey) || 1;
                 const toward = (hx * ex + hy * ey) / d;
                 if (toward > 0) {
-                  [hx, hy] = [hx - (ex / d) * toward, hy - (ey / d) * toward];
-                  const n = Math.hypot(hx, hy);
+                  hx = hx - (ex / d) * toward; hy = hy - (ey / d) * toward;
+                  const n = hypot2(hx, hy);
                   [hx, hy] = n > 0.05 ? [hx / n, hy / n] : [-ex / d, -ey / d];
                 }
               }
@@ -2325,7 +2335,7 @@ export function createAfter() {
               const hit = into(p, r, hx, hy, scale);
               const now = r.s * (1 - hit);
               const him = r.hero ? recs.get(r.hero) : null;
-              const by = him ? Math.hypot(state.byId[r.hero].x + him.x - p.x - r.x, state.byId[r.hero].y + him.y - p.y - r.y) : Infinity;
+              const by = him ? hypot2(state.byId[r.hero].x + him.x - p.x - r.x, state.byId[r.hero].y + him.y - p.y - r.y) : Infinity;
               // (A scorer on his way back into the field doesn't react
               // out of it, whoever is in his way: he goes round.)
               const out = r.back && outside(p.x + r.x, p.y + r.y);
@@ -2335,7 +2345,7 @@ export function createAfter() {
               // further out than `held[2]` yards beyond the ring he is
               // slower to give it up, `held[3]` of the pace: he tries the
               // other hand first.)
-              const short = r.spot && by > Math.hypot(r.spot[0], r.spot[1]) + SCORE.held[2] ? SCORE.held[3] : 1;
+              const short = r.spot && by > hypot2(r.spot[0], r.spot[1]) + SCORE.held[2] ? SCORE.held[3] : 1;
               r.held = r.arrives && !out && (r.away || (him ? by < SCORE.beside : far < SCORE.held[0])) && now < 0.5 ? (r.held || 0) + dt * short : 0;
               // Kept standing by a man in his way, he tries the other hand
               // (and has his own again a second after he is clear). Two men
@@ -2348,7 +2358,7 @@ export function createAfter() {
               r.stood = hit > ROUND_HIM.stands[0] ? (r.stood || 0) + dt : 0;
               r.clear = hit > 0 ? 0 : (r.clear || 0) + dt;
               if (r.stood > ROUND_HIM.stands[1] + ((hashId(p.id) % 5) / 4) * (ROUND_HIM.stands[2] - ROUND_HIM.stands[1])) {
-                [r.hand, r.stood] = [-(r.hand || 1), 0];
+                r.hand = -(r.hand || 1); r.stood = 0;
                 // (Kept standing among the men come to the scorer, a man
                 // of the other side goes out by the side they leave open.)
                 const gap = r.out || r.arrives ? null : wayOut(p, r);
@@ -2374,13 +2384,13 @@ export function createAfter() {
         for (const p of all) {
           const r = recs.get(p.id);
           if (!r) continue;
-          const far = Math.hypot(r.x, r.y);
+          const far = hypot2(r.x, r.y);
           if (far < 0.05) {
             recs.delete(p.id);
             continue;
           }
           if (down && down(p.id)) {
-            [r.vx, r.vy] = [0, 0];
+            r.vx = 0; r.vy = 0;
             continue;
           }
           // He walks in from near by and runs in from far off, picking up
@@ -2394,8 +2404,8 @@ export function createAfter() {
           const left = Math.min(far, opts.huddle ? far : most);
           const want = opts.huddle ? clamp(left * 1.2, EASE.comesIn[0], EASE.comesIn[1]) : clamp(left / EASE.late[0], EASE.comesIn[0], EASE.late[1]);
           r.s = opts.huddle ? Math.min(want, r.s + EASE.hurries * dt) : Math.max(want, r.s);
-          const now = Math.hypot(r.x, r.y);
-          let [ux, uy] = [-r.x / now, -r.y / now];
+          const now = hypot2(r.x, r.y);
+          let ux = -r.x / now, uy = -r.y / now;
           let held = 0;
           if (opts.huddle) {
             // On his way he goes round whoever is in it. The last few
@@ -2411,9 +2421,9 @@ export function createAfter() {
             // yards a second, and going round from a walker's yard off he
             // ran on to a man standing in his way, stopped dead and
             // squeezed by.)
-            const way = k > 0 ? round(p, p.x + r.x, p.y + r.y, ux, uy, scale, k, Math.max(0, Math.hypot(r.vx, r.vy) - EASE.walk) * ROUND_HIM.sees) : [ux, uy];
-            const to = turned(r, Math.hypot(r.vx, r.vy), way, dt, Math.max(1, (EASE.straight[0] / left) ** 2));
-            [ux, uy] = [Math.cos(to), Math.sin(to)];
+            const way = k > 0 ? round(p, p.x + r.x, p.y + r.y, ux, uy, scale, k, Math.max(0, hypot2(r.vx, r.vy) - EASE.walk) * ROUND_HIM.sees) : [ux, uy];
+            const to = turned(r, hypot2(r.vx, r.vy), way, dt, Math.max(1, (EASE.straight[0] / left) ** 2));
+            ux = Math.cos(to); uy = Math.sin(to);
             if (k > 0) held = into(p, r, ux, uy, scale) * k;
             // (Nor on to a man on the ground, however near his place is:
             // he waits by him until he is up. A man whose place was where
@@ -2452,7 +2462,7 @@ export function createAfter() {
       for (const p of all) {
         const at = spots.get(p.id);
         if (!at) continue;
-        far += Math.hypot(at[0] - p.x, at[1] - p.y);
+        far += hypot2(at[0] - p.x, at[1] - p.y);
         n++;
       }
       if (!n || far / n > EASE.carries) return false;
@@ -2462,7 +2472,7 @@ export function createAfter() {
         if (!at) continue;
         const x = at[0] - p.x;
         const y = at[1] - p.y;
-        const off = Math.hypot(x, y);
+        const off = hypot2(x, y);
         if (off > 0.05) recs.set(p.id, { x, y, vx: 0, vy: 0, s: Math.max(EASE.turnsIn, -((at[3] || 0) * x + (at[4] || 0) * y) / off) });
       }
       return true;
@@ -2479,9 +2489,9 @@ export function createAfter() {
     get(id) {
       const r = recs.get(id);
       if (!r) return null;
-      [out.dx, out.dy, out.vx, out.vy] = [r.x, r.y, r.vx, r.vy];
+      out.dx = r.x; out.dy = r.y; out.vx = r.vx; out.vy = r.vy;
       out.keeps = r.mode === "coast";
-      out.easy = r.mode !== "coast" && Math.hypot(r.vx, r.vy) < EASE.jog;
+      out.easy = r.mode !== "coast" && hypot2(r.vx, r.vy) < EASE.jog;
       // (goes: after a score he is walking to a place, and turns to the
       // way he goes from his first step, with feet that step from the
       // first of it. He used to turn once he was going a yard and a half
@@ -2565,12 +2575,12 @@ export function createBefore() {
       f.y0 = f.y - back[1];
       f.was = f.up;
     }
-    [r.bx0, r.by0] = [r.bx, r.by];
-    const far = Math.max(Math.hypot(r.bx, r.by), ...r.at.map((f, i) => (swings[i] ? Math.hypot(f.x0, f.y0) / 2 : 0)));
+    r.bx0 = r.bx; r.by0 = r.by;
+    const far = Math.max(hypot2(r.bx, r.by), ...r.at.map((f, i) => (swings[i] ? hypot2(f.x0, f.y0) / 2 : 0)));
     // (A step that comes while he is on one, when two ticks are closer
     // than a step takes: he goes straight on with it, and a foot in the
     // air comes down from where it is.)
-    [r.begun, r.t, r.takes, r.strides] = [now, now + (r.stepping ? 0 : r.late), STEP.takes, swings[0] && swings[1] ? Math.max(1, Math.ceil(far / STEP.stride - 1e-9)) : 1];
+    r.begun = now; r.t = now + (r.stepping ? 0 : r.late); r.takes = STEP.takes; r.strides = swings[0] && swings[1] ? Math.max(1, Math.ceil(far / STEP.stride - 1e-9)) : 1;
     r.swings = swings;
     // (The foot on the side he is going leads: his right if that is to
     // his right.)
@@ -2605,8 +2615,8 @@ export function createBefore() {
         if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }, { x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }], t: now, begun: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d, def).h, late: ((hashId(d.id) % 8) / 7) * STEP.late }));
         // (A pose's yards are of his size.)
         const size = (opts.scale || 1) * r.tall;
-        const far = Math.hypot(d.x - r.x, d.y - r.y);
-        const still = Math.hypot(d.vx || 0, d.vy || 0) < 0.01;
+        const far = hypot2(d.x - r.x, d.y - r.y);
+        const still = hypot2(d.vx || 0, d.vy || 0) < 0.01;
         if (presnap && far > STEP.least && far <= STEP.most && still) {
           // A step: he stands still in the simulation, and is somewhere
           // else than he was.
@@ -2621,20 +2631,20 @@ export function createBefore() {
             begin(r, d, now, back, [i === 0, i === 1]);
           }
         } else if (far > STEP.most) {
-          [r.bx, r.by, r.takes] = [0, 0, 0];
+          r.bx = 0; r.by = 0; r.takes = 0;
           for (const f of r.at) [f.x, f.y] = [0, 0];
         } else if (presnap && still && !r.stepping && now - r.t > STEP.settles + STEP.takes) {
           // (A foot left behind: he brings it up.)
-          const i = Math.hypot(r.at[0].x, r.at[0].y) > Math.hypot(r.at[1].x, r.at[1].y) ? 0 : 1;
-          if (Math.hypot(r.at[i].x, r.at[i].y) > 0.03) begin(r, d, now, [0, 0], [i === 0, i === 1]);
+          const i = hypot2(r.at[0].x, r.at[0].y) > hypot2(r.at[1].x, r.at[1].y) ? 0 : 1;
+          if (hypot2(r.at[i].x, r.at[i].y) > 0.03) begin(r, d, now, [0, 0], [i === 0, i === 1]);
         }
-        [r.x, r.y] = [d.x, d.y];
+        r.x = d.x; r.y = d.y;
         const u = r.takes ? clamp((now - r.t) / r.takes, 0, 1) : 1;
         r.stepping = u < 1;
         // (After the snap his feet are his play's: a foot left behind is
         // forgotten once the step is done.)
-        if (!presnap && !r.stepping) for (const f of r.at) [f.x0, f.y0] = [0, 0];
-        [r.bx, r.by] = [r.bx0 * (1 - smooth(u)), r.by0 * (1 - smooth(u))];
+        if (!presnap && !r.stepping) { r.at[0].x0 = r.at[0].y0 = r.at[1].x0 = r.at[1].y0 = 0; }
+        r.bx = r.bx0 * (1 - smooth(u)); r.by = r.by0 * (1 - smooth(u));
         // Each foot: how far through its swing, and through all its swings.
         const one = r.swings[0] !== r.swings[1];
         const stride = Math.min(r.strides - 1, Math.floor(u * r.strides));
@@ -2643,14 +2653,15 @@ export function createBefore() {
           const f = r.at[i];
           const a = !r.swings[i] ? 0 : one ? clamp((v - STEP.alone[0]) / (STEP.alone[1] - STEP.alone[0]), 0, 1) : i === r.foot ? clamp(v / STEP.lead, 0, 1) : clamp((v - 1 + STEP.lead) / STEP.lead, 0, 1);
           const k = r.swings[i] ? 1 - (stride + smooth(a)) / r.strides : 1;
-          [f.x, f.y] = u < 1 || !r.swings[i] ? [f.x0 * k, f.y0 * k] : [0, 0];
-          const up = clamp(STEP.lifts[0] + (Math.hypot(f.x0, f.y0) / r.strides) * 0.1, STEP.lifts[0], STEP.lifts[1]);
+          const kept = u < 1 || !r.swings[i];
+          f.x = kept ? f.x0 * k : 0; f.y = kept ? f.y0 * k : 0;
+          const up = clamp(STEP.lifts[0] + (hypot2(f.x0, f.y0) / r.strides) * 0.1, STEP.lifts[0], STEP.lifts[1]);
           f.up = Math.max(r.stepping && r.swings[i] ? up * Math.sin(Math.PI * a) : 0, f.was * (1 - clamp((now - r.begun) / STEP.down, 0, 1)));
           r.feet[i][2] = f.up / size;
         }
-        if (presnap) r.sways = comes * (1 - smooth(clamp((Math.hypot(d.vx || 0, d.vy || 0) - SWAY.still[0]) / (SWAY.still[1] - SWAY.still[0]), 0, 1)));
+        if (presnap) r.sways = comes * (1 - smooth(clamp((hypot2(d.vx || 0, d.vy || 0) - SWAY.still[0]) / (SWAY.still[1] - SWAY.still[0]), 0, 1)));
         const sway = Math.sin(now * SWAY.pace + d.id.length) * SWAY.far * r.sways * stays;
-        [r.dx, r.dy] = [r.bx + sway, r.by];
+        r.dx = r.bx + sway; r.dy = r.by;
         r.swayed[0] = sway / size;
         // (Each foot against his body, which sways over it.)
         for (let i = 0; i < 2; i++) {
@@ -2671,14 +2682,15 @@ export function createBefore() {
 // steps. face: the way he is drawn facing.
 const SET = { three: 1, lb: 1, db: 1 };
 function planted(o, led, face) {
-  const [c, s] = [Math.cos(face), Math.sin(face)];
+  const c = Math.cos(face), s = Math.sin(face);
   for (let i = 0; i < 2; i++) {
-    const [x, y, up] = led.feet[i];
+    const F = led.feet[i], x = F[0], y = F[1], up = F[2];
     o.feet[i][0] += x * c + y * s;
     o.feet[i][1] += x * s - y * c;
     o.feet[i][2] += up;
   }
-  for (const h of o.hands) {
+  for (let i = 0; i < 2; i++) {
+    const h = o.hands[i];
     if (h[2] > 0.2) continue;
     h[0] -= led.swayed[0] * c + led.swayed[1] * s;
     h[1] -= led.swayed[0] * s - led.swayed[1] * c;
@@ -2715,7 +2727,7 @@ export function shoveEase(state, deadFor) {
   const line = edge < 0 ? 0 : FIELD_WIDTH;
   // Across: eased out and in, taking as long as it takes at that speed.
   const far = Math.max(0, (line + edge * OVER - c.x) * edge);
-  const most = clamp(0.9 * Math.hypot(c.vx || 0, c.vy || 0), ACROSS[0], ACROSS[1]);
+  const most = clamp(0.9 * hypot2(c.vx || 0, c.vy || 0), ACROSS[0], ACROSS[1]);
   const T = clamp((far * 1.5) / most, 0.5, 1);
   const u = clamp(deadFor / T, 0, 1);
   const k = smooth(u);
@@ -2804,7 +2816,7 @@ const LINE_OR_BACK = { OL: 1, TE: 1, FB: 1, RB: 1 };
 // him, unless the ball carrier is close enough that he is in on the tackle.
 function fighting(p, state) {
   const c = state.byId[state.carrier];
-  if (c && Math.hypot(c.x - p.x, c.y - p.y) < 2.2) return null;
+  if (c && hypot2(c.x - p.x, c.y - p.y) < 2.2) return null;
   const b = nearestFoe(p, state, 1.25, LINE);
   return b && b.id !== state.carrier ? b : null;
 }
@@ -2818,8 +2830,8 @@ function selling(p, state) {
 // A blocker (a back, most often) on the run to where he will block, with
 // nobody near him yet: he is drawn running, not sliding along in his set.
 function onTheWay(p, man) {
-  const sp = Math.hypot(p.vx || 0, p.vy || 0);
-  return p.pos !== "OL" && sp > 4.5 && !(man && Math.hypot(man.x - p.x, man.y - p.y) < 2.5);
+  const sp = hypot2(p.vx || 0, p.vy || 0);
+  return p.pos !== "OL" && sp > 4.5 && !(man && hypot2(man.x - p.x, man.y - p.y) < 2.5);
 }
 
 // In pass protection: all through the drop, and after the throw only for as
@@ -2833,9 +2845,9 @@ function protecting(p, state) {
     // the man he was given is still on him and he hasn't set off after the
     // ball (a pair still locked up is pulling to a stop).
     const man = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
-    if (!man || Math.hypot(man.x - p.x, man.y - p.y) > 1.4) return false;
+    if (!man || hypot2(man.x - p.x, man.y - p.y) > 1.4) return false;
     const to = state.ball.target || state.ball;
-    const l = Math.hypot(to.x - p.x, to.y - p.y) || 1;
+    const l = hypot2(to.x - p.x, to.y - p.y) || 1;
     return ((p.vx || 0) * (to.x - p.x) + (p.vy || 0) * (to.y - p.y)) / l < 0.45;
   }
   const d = blockMan(p, state);
@@ -2868,7 +2880,7 @@ function wantFace(p, state, was, replay) {
   // runs and looks back for it. At the whistle he stays as he was.
   const ti = state.throwInfo;
   if (ti && ti.targetId === p.id && !ti.throwaway && (phase === "air" || phase === "dead") && state.ball.T && state.ball.from) {
-    const w = clamp((5.5 - Math.hypot(p.vx || 0, p.vy || 0)) / 2, 0, 1);
+    const w = clamp((5.5 - hypot2(p.vx || 0, p.vy || 0)) / 2, 0, 1);
     if (w > 0) {
       const to = phase === "air" ? Math.atan2(state.ball.from.y - p.y, state.ball.from.x - p.x) : was;
       return p.facing + angleDiff(to, p.facing) * w;
@@ -2880,13 +2892,13 @@ function wantFace(p, state, was, replay) {
     if (!LINE[p.pos] || p.id === state.carrier) return p.facing;
     const d = blockMan(p, state);
     if (d) return Math.atan2(d.y - p.y, d.x - p.x);
-    return Math.hypot(p.vx || 0, p.vy || 0) > 1 ? Math.atan2(p.vy, p.vx) : was;
+    return hypot2(p.vx || 0, p.vy || 0) > 1 ? Math.atan2(p.vy, p.vx) : was;
   }
   if (leading(p, state)) {
     if (phase === "dead") return was;
     const d = blockMan(p, state);
     if (d) return squareTo(p, d, state);
-    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    const sp = hypot2(p.vx || 0, p.vy || 0);
     const sc = state.screen;
     const drifting = sc && sc.releasedAt != null && state.t - sc.releasedAt < 0.6 && (p.vy || 0) < -0.3 * sp;
     return sp > 1.5 && !drifting ? p.facing : was;
@@ -2901,13 +2913,13 @@ function wantFace(p, state, was, replay) {
   if (!protecting(p, state)) {
     // He faces the way he jogs, once he is going that way: as the ball
     // leaves he may still be giving ground, and doesn't turn round for it.
-    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    const sp = hypot2(p.vx || 0, p.vy || 0);
     return sp > 1 && (p.vy || 0) > -0.3 * sp ? Math.atan2(p.vy, p.vx) : was;
   }
   const man = squaresTo(p, state, replay);
-  if (onTheWay(p, man)) return (p.vy || 0) > -0.3 * Math.hypot(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
+  if (onTheWay(p, man)) return (p.vy || 0) > -0.3 * hypot2(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
   if (man) {
-    const d = Math.hypot(man.x - p.x, man.y - p.y);
+    const d = hypot2(man.x - p.x, man.y - p.y);
     // (A free rusher by him he turns to wherever he is; the man he has,
     // not once that man is behind him.)
     if (man.free || (d < 7 && man.y > p.y - 1.5)) return Math.atan2(man.y - p.y, man.x - p.x);
@@ -2923,12 +2935,12 @@ function reachFor(o, f, r, z, reach, spread = 0.09) {
   let df = f - cf;
   let dr = r;
   let dz = z - cz;
-  const d = Math.hypot(df, dr, dz) || 1;
+  const d = hypot3(df, dr, dz) || 1;
   const k = Math.min(1, reach / d);
   df *= k;
   dr *= k;
   dz *= k;
-  o.hands = [[cf + df, dr - spread, cz + dz], [cf + df, dr + spread, cz + dz]];
+  setPair(o.hands, cf + df, dr - spread, cz + dz, cf + df, dr + spread, cz + dz);
 }
 
 function manJitter(seed, slot) {
@@ -2939,15 +2951,17 @@ function manJitter(seed, slot) {
   return ((x >>> 0) / 0xffffffff) * 2 - 1;
 }
 
-function pair(side, a, b) {
-  return side > 0 ? [b, a] : [a, b];
+function pairInto(P, side, a, b, c, d, e, f) {
+  if (side > 0) setPair(P, d, e, f, a, b, c);
+  else setPair(P, a, b, c, d, e, f);
 }
 
 function twistHands(o) {
   if (!o.twist) return;
   const c = Math.cos(o.twist);
   const s = Math.sin(o.twist);
-  for (const h of o.hands) {
+  for (let i = 0; i < 2; i++) {
+    const h = o.hands[i];
     const f = h[0] - o.pelvisF;
     h[0] = o.pelvisF + f * c + h[1] * s;
     h[1] = -f * s + h[1] * c;
@@ -2973,8 +2987,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.kind = "huddleQb";
       o.pelvisZ = 0.95;
       o.pitch = 0.34;
-      o.feet = [[0.02, -0.17, A], [-0.02, 0.17, A]];
-      o.hands = [[0.3, -0.12, 0.98], [0.3, 0.12, 0.98]];
+      setPair(o.feet, 0.02, -0.17, A, -0.02, 0.17, A);
+      setPair(o.hands, 0.3, -0.12, 0.98, 0.3, 0.12, 0.98);
       o.grip = "both";
     } else {
       // Bent at the waist, hands on the knees.
@@ -2983,8 +2997,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.9;
       o.pitch = 0.78;
       o.headPitch = -0.5;
-      o.feet = [[0, -0.2, A], [0, 0.2, A]];
-      o.hands = [[0.16, -0.2, 0.58], [0.16, 0.2, 0.58]];
+      setPair(o.feet, 0, -0.2, A, 0, 0.2, A);
+      setPair(o.hands, 0.16, -0.2, 0.58, 0.16, 0.2, 0.58);
     }
     return;
   }
@@ -2992,8 +3006,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     // The defense waits on the call: standing tall, hands on hips.
     o.kind = "wait";
     o.pitch = 0.05;
-    o.feet = [[0.02, -0.16, A], [-0.02, 0.16, A]];
-    o.hands = [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]];
+    setPair(o.feet, 0.02, -0.16, A, -0.02, 0.16, A);
+    setPair(o.hands, 0.05, -0.2, 1.06, 0.05, 0.2, 1.06);
     return;
   }
   // Small man-to-man differences seeded from his id.
@@ -3013,8 +3027,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.pelvisZ = 0.84 + j0 * 0.01;
     o.pitch = 0.64 + j1 * 0.03;
     o.headPitch = -0.54;
-    o.feet = [[0.04, -0.2, A], [-0.06, 0.2, A]];
-    o.hands = [[0.38, -0.04, 0.74], [0.38, 0.04, 0.72]];
+    setPair(o.feet, 0.04, -0.2, A, -0.06, 0.2, A);
+    setPair(o.hands, 0.38, -0.04, 0.74, 0.38, 0.04, 0.72);
     o.grip = "both";
     return;
   }
@@ -3025,8 +3039,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.pelvisZ = 0.97 + j0 * 0.01;
     o.pitch = 0.11 + j1 * 0.025;
     o.headPitch = -0.06;
-    o.feet = [[0.06, -0.17, A], [-0.06, 0.17, A]];
-    o.hands = [[0.24, -0.13, 0.97], [0.24, 0.13, 0.97]];
+    setPair(o.feet, 0.06, -0.17, A, -0.06, 0.17, A);
+    setPair(o.hands, 0.24, -0.13, 0.97, 0.24, 0.13, 0.97);
     o.grip = "both";
     return;
   }
@@ -3038,8 +3052,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.63 + j0 * 0.008;
       o.pitch = 1.44 + j1 * 0.025;
       o.headPitch = -1.06;
-      o.feet = [[-0.24 + j2 * 0.02, -0.29, A], [-0.31 + j3 * 0.02, 0.29, A]];
-      o.hands = [[0.18, -0.21, 0.42], [0.34, 0.09, 0.13]];
+      setPair(o.feet, -0.24 + j2 * 0.02, -0.29, A, -0.31 + j3 * 0.02, 0.29, A);
+      setPair(o.hands, 0.18, -0.21, 0.42, 0.34, 0.09, 0.13);
       return;
     }
     if (p.label === "LT" || p.label === "RT") {
@@ -3049,8 +3063,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.81 + j0 * 0.015;
       o.pitch = 0.82 + j1 * 0.04;
       o.headPitch = -0.64;
-      o.feet = pair(inSide, [0.08 + j2 * 0.02, inSide * (0.23 + j3 * 0.015), A], [-0.28 + j3 * 0.025, out * (0.24 + j2 * 0.015), A]);
-      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.62 + j1 * 0.015], [0.11, out * 0.24, 0.61 + j0 * 0.015]);
+      pairInto(o.feet, inSide, 0.08 + j2 * 0.02, inSide * (0.23 + j3 * 0.015), A, -0.28 + j3 * 0.025, out * (0.24 + j2 * 0.015), A);
+      pairInto(o.hands, inSide, 0.19, inSide * 0.22, 0.62 + j1 * 0.015, 0.11, out * 0.24, 0.61 + j0 * 0.015);
       return;
     }
     // Guard: low wide three-point stance, flat back, outside hand planted on turf.
@@ -3059,8 +3073,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.pelvisZ = 0.635 + j0 * 0.008;
     o.pitch = 1.42 + j1 * 0.025;
     o.headPitch = -1.05;
-    o.feet = pair(inSide, [-0.18 + j2 * 0.02, inSide * (0.26 + j3 * 0.015), A], [-0.36 + j3 * 0.02, out * (0.27 + j2 * 0.015), A]);
-    o.hands = pair(out, [0.31 + j2 * 0.015, out * 0.22, 0.11], [0.18, inSide * 0.21, 0.42 + j1 * 0.015]);
+    pairInto(o.feet, inSide, -0.18 + j2 * 0.02, inSide * (0.26 + j3 * 0.015), A, -0.36 + j3 * 0.02, out * (0.27 + j2 * 0.015), A);
+    pairInto(o.hands, out, 0.31 + j2 * 0.015, out * 0.22, 0.11, 0.18, inSide * 0.21, 0.42 + j1 * 0.015);
     return;
   }
   if ((p.pos === "RB" || p.pos === "FB") && Math.abs(p.x - state.ballX) <= 3.5) {
@@ -3071,8 +3085,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.635 + j0 * 0.008;
       o.pitch = 1.41 + j1 * 0.025;
       o.headPitch = -1.04;
-      o.feet = [[-0.18 + j2 * 0.02, -0.21, A], [-0.36 + j3 * 0.02, 0.21, A]];
-      o.hands = [[0.2, -0.19, 0.42], [0.33, 0.17, 0.11]];
+      setPair(o.feet, -0.18 + j2 * 0.02, -0.21, A, -0.36 + j3 * 0.02, 0.21, A);
+      setPair(o.hands, 0.2, -0.19, 0.42, 0.33, 0.17, 0.11);
       return;
     }
     o.kind = "rb";
@@ -3082,24 +3096,24 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.83 + j0 * 0.015;
       o.pitch = 0.62 + j1 * 0.04;
       o.headPitch = -0.48;
-      o.feet = [[-0.04 + j2 * 0.02, -0.25, A], [0.04 + j3 * 0.02, 0.25, A]];
-      o.hands = [[0.18, -0.22, 0.67], [0.18, 0.22, 0.67]];
+      setPair(o.feet, -0.04 + j2 * 0.02, -0.25, A, 0.04 + j3 * 0.02, 0.25, A);
+      setPair(o.hands, 0.18, -0.22, 0.67, 0.18, 0.22, 0.67);
     } else if (p.y <= state.los - 6) {
       // Deep singleback / tailback: taller relaxed two-point.
       o.pelvisF = -0.06;
       o.pelvisZ = 0.9 + j0 * 0.015;
       o.pitch = 0.36 + j1 * 0.04;
       o.headPitch = -0.26;
-      o.feet = [[0.05 + j2 * 0.02, -0.21, A], [-0.05 + j3 * 0.02, 0.21, A]];
-      o.hands = [[0.16, -0.23, 0.82], [0.16, 0.23, 0.82]];
+      setPair(o.feet, 0.05 + j2 * 0.02, -0.21, A, -0.05 + j3 * 0.02, 0.21, A);
+      setPair(o.hands, 0.16, -0.23, 0.82, 0.16, 0.23, 0.82);
     } else {
       // Shotgun offset back: wide balanced two-point.
       o.pelvisF = -0.08;
       o.pelvisZ = 0.86 + j0 * 0.015;
       o.pitch = 0.5 + j1 * 0.04;
       o.headPitch = -0.38;
-      o.feet = [[0.04 + j2 * 0.02, -0.25, A], [-0.04 + j3 * 0.02, 0.25, A]];
-      o.hands = [[0.17, -0.23, 0.74], [0.17, 0.23, 0.74]];
+      setPair(o.feet, 0.04 + j2 * 0.02, -0.25, A, -0.04 + j3 * 0.02, 0.25, A);
+      setPair(o.hands, 0.17, -0.23, 0.74, 0.17, 0.23, 0.74);
     }
     return;
   }
@@ -3113,8 +3127,8 @@ function stance(o, p, state, huddle, isQb, seed) {
         o.pelvisZ = 0.635 + j0 * 0.008;
         o.pitch = 1.41 + j1 * 0.025;
         o.headPitch = -1.04;
-        o.feet = pair(inSide, [-0.16 + j2 * 0.02, inSide * 0.23, A], [-0.36 + j3 * 0.02, out * 0.24, A]);
-        o.hands = pair(out, [0.32, out * 0.2, 0.11], [0.19, inSide * 0.2, 0.42]);
+        pairInto(o.feet, inSide, -0.16 + j2 * 0.02, inSide * 0.23, A, -0.36 + j3 * 0.02, out * 0.24, A);
+        pairInto(o.hands, out, 0.32, out * 0.2, 0.11, 0.19, inSide * 0.2, 0.42);
         return;
       }
       // Inline TE in shotgun: coiled two-point crouch next to the tackle.
@@ -3123,8 +3137,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.82 + j0 * 0.015;
       o.pitch = 0.8 + j1 * 0.04;
       o.headPitch = -0.62;
-      o.feet = pair(inSide, [0.1 + j2 * 0.02, inSide * 0.22, A], [-0.26 + j3 * 0.02, out * 0.23, A]);
-      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.65], [0.11, out * 0.23, 0.65]);
+      pairInto(o.feet, inSide, 0.1 + j2 * 0.02, inSide * 0.22, A, -0.26 + j3 * 0.02, out * 0.23, A);
+      pairInto(o.hands, inSide, 0.19, inSide * 0.22, 0.65, 0.11, out * 0.23, 0.65);
       return;
     }
     if (dx < 6) {
@@ -3134,8 +3148,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.84 + j0 * 0.015;
       o.pitch = 0.72 + j1 * 0.04;
       o.headPitch = -0.56;
-      o.feet = pair(inSide, [0.12 + j2 * 0.02, inSide * 0.21, A], [-0.22 + j3 * 0.02, out * 0.22, A]);
-      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.69], [0.11, out * 0.23, 0.69]);
+      pairInto(o.feet, inSide, 0.12 + j2 * 0.02, inSide * 0.21, A, -0.22 + j3 * 0.02, out * 0.22, A);
+      pairInto(o.hands, inSide, 0.19, inSide * 0.22, 0.69, 0.11, out * 0.23, 0.69);
       return;
     }
     // Split / slot / bunch TE: upright staggered receiver stance.
@@ -3145,8 +3159,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.pitch = 0.4 + j1 * 0.04;
     o.headPitch = -0.3;
     o.headYaw = inSide * (0.28 + j2 * 0.06);
-    o.feet = pair(inSide, [0.22 + j2 * 0.02, inSide * 0.14, A], [-0.22 + j3 * 0.02, out * 0.15, A]);
-    o.hands = pair(inSide, [0.24, inSide * 0.22, 0.88], [0.06, out * 0.25, 0.9]);
+    pairInto(o.feet, inSide, 0.22 + j2 * 0.02, inSide * 0.14, A, -0.22 + j3 * 0.02, out * 0.15, A);
+    pairInto(o.hands, inSide, 0.24, inSide * 0.22, 0.88, 0.06, out * 0.25, 0.9);
     return;
   }
   if (p.side === "O") {
@@ -3159,16 +3173,16 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pitch = 0.56 + j1 * 0.05;
       o.headPitch = -0.44;
       o.headYaw = inSide * (0.48 + j2 * 0.07);
-      o.feet = pair(inSide, [0.3 + j2 * 0.025, inSide * 0.11, A], [-0.32 + j3 * 0.025, out * 0.12, A]);
-      o.hands = pair(inSide, [0.31, inSide * 0.2, 0.84 + j1 * 0.02], [0.06, out * 0.25, 0.88 + j0 * 0.02]);
+      pairInto(o.feet, inSide, 0.3 + j2 * 0.025, inSide * 0.11, A, -0.32 + j3 * 0.025, out * 0.12, A);
+      pairInto(o.hands, inSide, 0.31, inSide * 0.2, 0.84 + j1 * 0.02, 0.06, out * 0.25, 0.88 + j0 * 0.02);
     } else {
       o.pelvisF = 0.01;
       o.pelvisZ = 0.92 + j0 * 0.018;
       o.pitch = 0.36 + j1 * 0.05;
       o.headPitch = -0.26;
       o.headYaw = inSide * (0.3 + j2 * 0.06);
-      o.feet = pair(inSide, [0.23 + j2 * 0.02, inSide * 0.12, A], [-0.22 + j3 * 0.02, out * 0.13, A]);
-      o.hands = pair(inSide, [0.24, inSide * 0.21, 0.89 + j1 * 0.02], [0.06, out * 0.25, 0.92 + j0 * 0.02]);
+      pairInto(o.feet, inSide, 0.23 + j2 * 0.02, inSide * 0.12, A, -0.22 + j3 * 0.02, out * 0.13, A);
+      pairInto(o.hands, inSide, 0.24, inSide * 0.21, 0.89 + j1 * 0.02, 0.06, out * 0.25, 0.92 + j0 * 0.02);
     }
     return;
   }
@@ -3181,14 +3195,14 @@ function stance(o, p, state, huddle, isQb, seed) {
       // Nose tackle: four-point bear stance, flat coiled back, both hands planted on turf.
       o.pitch = 1.45 + j1 * 0.025;
       o.headPitch = -1.08;
-      o.feet = [[-0.31 + j2 * 0.02, -0.26, A], [-0.34 + j3 * 0.02, 0.26, A]];
-      o.hands = [[0.33 + j2 * 0.015, -0.22, 0.1], [0.33 + j3 * 0.015, 0.22, 0.1]];
+      setPair(o.feet, -0.31 + j2 * 0.02, -0.26, A, -0.34 + j3 * 0.02, 0.26, A);
+      setPair(o.hands, 0.33 + j2 * 0.015, -0.22, 0.1, 0.33 + j3 * 0.015, 0.22, 0.1);
     } else {
       // 3-tech defensive tackle: heavy low three-point, outside hand down.
       o.pitch = 1.43 + j1 * 0.025;
       o.headPitch = -1.06;
-      o.feet = pair(inSide, [-0.22 + j2 * 0.02, inSide * 0.24, A], [-0.4 + j3 * 0.02, out * 0.26, A]);
-      o.hands = pair(out, [0.33 + j2 * 0.015, out * 0.21, 0.1], [0.22, inSide * 0.22, 0.44 + j1 * 0.015]);
+      pairInto(o.feet, inSide, -0.22 + j2 * 0.02, inSide * 0.24, A, -0.4 + j3 * 0.02, out * 0.26, A);
+      pairInto(o.hands, out, 0.33 + j2 * 0.015, out * 0.21, 0.1, 0.22, inSide * 0.22, 0.44 + j1 * 0.015);
     }
     return;
   }
@@ -3209,8 +3223,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pitch = 1.45 + j1 * 0.025;
       o.headPitch = -1.1;
       o.headYaw = inSide * (0.16 + j2 * 0.05);
-      o.feet = pair(inSide, [-0.14 + j2 * 0.02, inSide * 0.22, A], [-0.44 + j3 * 0.02, out * 0.24, A]);
-      o.hands = pair(inSide, [0.34 + j2 * 0.015, inSide * 0.2, 0.1], [0.21, out * 0.22, 0.45 + j1 * 0.015]);
+      pairInto(o.feet, inSide, -0.14 + j2 * 0.02, inSide * 0.22, A, -0.44 + j3 * 0.02, out * 0.24, A);
+      pairInto(o.hands, inSide, 0.34 + j2 * 0.015, inSide * 0.2, 0.1, 0.21, out * 0.22, 0.45 + j1 * 0.015);
     } else {
       // Stand-up two-point edge stalk: coiled crouch, inside foot forward, wide loose arms.
       o.kind = "lb";
@@ -3220,8 +3234,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.headPitch = -0.52;
       o.twist = -inSide * (0.18 + j2 * 0.05);
       o.headYaw = inSide * (0.14 + j3 * 0.05);
-      o.feet = pair(inSide, [0.24 + j2 * 0.02, inSide * 0.19, A], [-0.28 + j3 * 0.02, out * 0.21, A]);
-      o.hands = pair(inSide, [0.27, inSide * 0.28, 0.72 + j1 * 0.02], [0.12, out * 0.31, 0.76 + j0 * 0.02]);
+      pairInto(o.feet, inSide, 0.24 + j2 * 0.02, inSide * 0.19, A, -0.28 + j3 * 0.02, out * 0.21, A);
+      pairInto(o.hands, inSide, 0.27, inSide * 0.28, 0.72 + j1 * 0.02, 0.12, out * 0.31, 0.76 + j0 * 0.02);
       twistHands(o);
     }
     return;
@@ -3234,16 +3248,16 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pelvisZ = 0.95 + j0 * 0.015;
       o.pitch = 0.24 + j1 * 0.04;
       o.headPitch = -0.18;
-      o.feet = [[-0.02 + j2 * 0.02, -0.23, A], [0.02 + j3 * 0.02, 0.23, A]];
-      o.hands = [[0.18, -0.29, 0.94 + j1 * 0.015], [0.18, 0.29, 0.94 + j0 * 0.015]];
+      setPair(o.feet, -0.02 + j2 * 0.02, -0.23, A, 0.02 + j3 * 0.02, 0.23, A);
+      setPair(o.hands, 0.18, -0.29, 0.94 + j1 * 0.015, 0.18, 0.29, 0.94 + j0 * 0.015);
     } else {
       // Off-ball linebacker: upright, wide feet, loose arms hanging off the thighs.
       o.pelvisF = -0.04;
       o.pelvisZ = 0.93 + j0 * 0.015;
       o.pitch = 0.3 + j1 * 0.04;
       o.headPitch = -0.22;
-      o.feet = [[-0.03 + j2 * 0.025, -(0.27 + j3 * 0.015), A], [0.03 + j3 * 0.025, 0.27 + j2 * 0.015, A]];
-      o.hands = [[0.16, -0.32, 0.89 + j1 * 0.018], [0.16, 0.32, 0.89 + j0 * 0.018]];
+      setPair(o.feet, -0.03 + j2 * 0.025, -(0.27 + j3 * 0.015), A, 0.03 + j3 * 0.025, 0.27 + j2 * 0.015, A);
+      setPair(o.hands, 0.16, -0.32, 0.89 + j1 * 0.018, 0.16, 0.32, 0.89 + j0 * 0.018);
     }
     return;
   }
@@ -3258,8 +3272,8 @@ function stance(o, p, state, huddle, isQb, seed) {
       o.pitch = 0.12 + j1 * 0.03;
       o.headPitch = -0.08;
       if (Math.abs(p.x - state.ballX) > 4) o.twist = -inSide * (0.12 + j2 * 0.04);
-      o.feet = [[0.04 + j2 * 0.02, -0.17, A], [-0.04 + j3 * 0.02, 0.17, A]];
-      o.hands = [[0.12, -0.28, 0.95 + j1 * 0.015], [0.12, 0.28, 0.95 + j0 * 0.015]];
+      setPair(o.feet, 0.04 + j2 * 0.02, -0.17, A, -0.04 + j3 * 0.02, 0.17, A);
+      setPair(o.hands, 0.12, -0.28, 0.95 + j1 * 0.015, 0.12, 0.28, 0.95 + j0 * 0.015);
       twistHands(o);
     } else {
       // Box or walked-down safety: athletic upright flex, slightly wider base.
@@ -3271,8 +3285,8 @@ function stance(o, p, state, huddle, isQb, seed) {
         o.twist = -inSide * (0.18 + j2 * 0.05);
         o.headYaw = inSide * (0.1 + j3 * 0.04);
       }
-      o.feet = [[0.08 + j2 * 0.02, -0.21, A], [-0.08 + j3 * 0.02, 0.21, A]];
-      o.hands = [[0.16, -0.29, 0.89 + j1 * 0.015], [0.16, 0.29, 0.89 + j0 * 0.015]];
+      setPair(o.feet, 0.08 + j2 * 0.02, -0.21, A, -0.08 + j3 * 0.02, 0.21, A);
+      setPair(o.hands, 0.16, -0.29, 0.89 + j1 * 0.015, 0.16, 0.29, 0.89 + j0 * 0.015);
       twistHands(o);
     }
     return;
@@ -3283,8 +3297,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.pelvisZ = 0.91 + j0 * 0.015;
     o.pitch = 0.34 + j1 * 0.04;
     o.headPitch = -0.26;
-    o.feet = pair(inSide, [0.12 + j2 * 0.02, inSide * 0.16, A], [-0.14 + j3 * 0.02, out * 0.17, A]);
-    o.hands = [[0.2, -0.23, 0.87 + j1 * 0.015], [0.2, 0.23, 0.87 + j0 * 0.015]];
+    pairInto(o.feet, inSide, 0.12 + j2 * 0.02, inSide * 0.16, A, -0.14 + j3 * 0.02, out * 0.17, A);
+    setPair(o.hands, 0.2, -0.23, 0.87 + j1 * 0.015, 0.2, 0.23, 0.87 + j0 * 0.015);
   } else {
     // Off corner or slot defender: nearly upright, open-hipped inward toward the ball.
     o.pelvisF = -0.02;
@@ -3293,8 +3307,8 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.headPitch = -0.16;
     o.twist = -inSide * (0.62 + j2 * 0.07);
     o.headYaw = inSide * (0.34 + j3 * 0.06);
-    o.feet = pair(out, [0.2 + j2 * 0.02, out * 0.16, A], [-0.22 + j3 * 0.02, inSide * 0.17, A]);
-    o.hands = [[0.14, -0.27, 0.92 + j1 * 0.015], [0.14, 0.27, 0.92 + j0 * 0.015]];
+    pairInto(o.feet, out, 0.2 + j2 * 0.02, out * 0.16, A, -0.22 + j3 * 0.02, inSide * 0.17, A);
+    setPair(o.hands, 0.14, -0.27, 0.92 + j1 * 0.015, 0.14, 0.27, 0.92 + j0 * 0.015);
     twistHands(o);
   }
 }
@@ -3324,28 +3338,30 @@ function stride(o, r, speed) {
     const up = Math.max(0, Math.cos(phs));
     // The recovering foot lifts and the knee drives through; backward and
     // sideways the feet stay close to the turf.
-    const lift = low ? up * 0.07 * Math.min(1, n * 3) : Math.pow(up, 0.8) * (0.06 + 0.42 * n) * Math.min(1, n * 3);
+    const lift = low ? up * 0.07 * Math.min(1, n * 3) : (up === 0 ? 0 : Math.pow(up, 0.8)) * (0.06 + 0.42 * n) * Math.min(1, n * 3);
     const f = sF * swing * amp * (back ? 0.75 : 1.15) - (!low ? lift * 0.22 : 0);
     const w = side ? 0.2 : 0.12 - 0.03 * n;
     const rr = s * w + sR * swing * amp * (side ? 0.55 : 1.0);
-    o.feet[i] = [f, side ? s * Math.max(0.07, Math.abs(rr)) : rr, A + lift];
+    set3(o.feet[i], f, side ? s * Math.max(0.07, Math.abs(rr)) : rr, A + lift);
     const u = -swing * Math.min(1, 0.25 + n);
-    if (back) o.hands[i] = [0.16 + 0.07 * u, s * 0.24, 1.1 + 0.05 * u];
-    else if (side) o.hands[i] = [0.24, s * 0.3, 1.02];
+    if (back) set3(o.hands[i], 0.16 + 0.07 * u, s * 0.24, 1.1 + 0.05 * u);
+    else if (side) set3(o.hands[i], 0.24, s * 0.3, 1.02);
     // Elbows near ninety degrees, hands pumping cheek to hip.
-    else o.hands[i] = [0.1 + 0.3 * u, s * (0.27 - 0.07 * Math.max(0, u)), 1.02 + 0.2 * Math.min(1, n * 1.6) + 0.24 * u * Math.min(1, n * 1.6)];
+    else set3(o.hands[i], 0.1 + 0.3 * u, s * (0.27 - 0.07 * Math.max(0, u)), 1.02 + 0.2 * Math.min(1, n * 1.6) + 0.24 * u * Math.min(1, n * 1.6));
   }
   if (amp < 0.04) {
     // Standing between plays, or set and waiting.
     o.pelvisZ = 0.96;
     o.pitch = 0.16;
-    o.feet = [[0.05, -0.17, A], [-0.05, 0.17, A]];
-    o.hands = [[0.12, -0.24, 0.96], [0.12, 0.24, 0.96]];
+    setPair(o.feet, 0.05, -0.17, A, -0.05, 0.17, A);
+    setPair(o.hands, 0.12, -0.24, 0.96, 0.12, 0.24, 0.96);
   }
   return n;
 }
 
-function target(p, ctx, r, now) {
+// The target pose() eases toward and then drops.
+const AIMED = createTarget();
+function target(p, ctx, r, now, keeps = true) {
   const { state, huddle } = ctx;
   const face = r.face;
   const phase = state.phase;
@@ -3353,7 +3369,7 @@ function target(p, ctx, r, now) {
   const isQb = p === state.qb;
   const seed = hashId(p.id);
   const ball = state.ball;
-  const o = basePose();
+  const o = keeps ? basePose() : resetTarget(AIMED);
   o.rate = 10;
   o.limbRate = 14;
   o.rise = 1;
@@ -3388,7 +3404,7 @@ function target(p, ctx, r, now) {
     o.fall = (o.back ? -1 : 1) * 1.47 * k;
     o.pelvisZ = 0.97;
     o.pitch = o.back ? -0.1 : 0.2 + 0.25 * k;
-    o.feet = [[-0.08, -0.15, A], [-0.14, 0.15, A]];
+    setPair(o.feet, -0.08, -0.15, A, -0.14, 0.15, A);
     // The tackler wraps him up; the man going down gets his hands out.
     o.hands = hitter ? [[0.5, -0.1, 1.02], [0.5, 0.1, 1.02]] : o.back ? [[0.2, -0.34, 1.3], [0.2, 0.34, 1.3]] : [[0.42, -0.2, 1.38 - 0.5 * k], [0.36, 0.14, 1.2]];
     o.rate = 30;
@@ -3408,7 +3424,7 @@ function target(p, ctx, r, now) {
     if (ctx.deadFor < t.up) return o;
     // On his feet again: he stands, and goes where the picture takes him.
     r.up = true;
-    return target(p, ctx, r, now);
+    return target(p, ctx, r, now, keeps);
   }
 
   if (presnap && r.sp < 0.6) {
@@ -3462,11 +3478,11 @@ function target(p, ctx, r, now) {
       const hasBall = took ? took === p : state.carrier === p.id;
       cheer(o, r.act, r.since, hasBall ? 0 : seed & 1, OWN[r.mine % OWN.length], hasBall);
     } else if (r.act === "celebrate") {
-      o.hands = [[0.1, -0.36, 2.0], [0.1, 0.36, 2.0]];
+      setPair(o.hands, 0.1, -0.36, 2.0, 0.1, 0.36, 2.0);
       o.headPitch = -0.1;
-    } else if (r.act === "clap") o.hands = [[0.3, -0.05, 1.3], [0.3, 0.05, 1.3]];
+    } else if (r.act === "clap") setPair(o.hands, 0.3, -0.05, 1.3, 0.3, 0.05, 1.3);
     else {
-      o.hands = [[0.12, -0.12, 1.72], [0.06, 0.3, 0.98]];
+      setPair(o.hands, 0.12, -0.12, 1.72, 0.06, 0.3, 0.98);
       o.headPitch = 0.4;
     }
     return o;
@@ -3502,7 +3518,7 @@ function target(p, ctx, r, now) {
   if (back && p === back) {
     // The mesh, his side of it: square to the line, a pocket of arms over
     // the ball, ready to take it or to carry out the fake.
-    const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
+    const [qf, qr] = inBody(p, state.qb.x, state.qb.y, face);
     const side = qr < 0 ? -1 : 1;
     o.kind = "mesh";
     o.twist = 0;
@@ -3511,7 +3527,7 @@ function target(p, ctx, r, now) {
       o.pelvisZ = 0.9;
       o.pitch = 0.3;
       o.roll = 0;
-      o.feet = [[0.14, -0.16, A], [-0.14, 0.16, A]];
+      setPair(o.feet, 0.14, -0.16, A, -0.14, 0.16, A);
     } else {
       // Coming downhill for it: he keeps running, over the ball.
       o.pitch = Math.max(o.pitch, 0.3);
@@ -3529,18 +3545,18 @@ function target(p, ctx, r, now) {
   if (isQb && ride && back) {
     // The ride: the ball out in the back's belly at his belt, both hands on
     // it, weight toward him, eyes on the man he is reading.
-    const [bf, br] = toBody(p, back.x, back.y, face);
+    const [bf, br] = inBody(p, back.x, back.y, face);
     const key = state.conflictId ? state.byId[state.conflictId] : null;
     o.kind = "ride";
     o.pelvisZ = 0.93;
     o.pitch = 0.2;
     o.roll = 0;
-    o.feet = [[0.12, -0.2, A], [-0.1, 0.2, A]];
+    setPair(o.feet, 0.12, -0.2, A, -0.1, 0.2, A);
     const to = state.qbPulled && state.throwQueue ? state.byId[state.throwQueue.id] : null;
     if (to) {
       // Pulled, and about to flip it: the ball at his own belt, turning to
       // the man coming across.
-      const [tf, tr] = toBody(p, to.x, to.y, face);
+      const [tf, tr] = inBody(p, to.x, to.y, face);
       o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.4, -0.5, 0.5);
       reachFor(o, Math.max(0.2, tf), tr, 1.04, 0.3, 0.05);
       // (From his own helmet it comes up to where he carries it in the
@@ -3558,7 +3574,7 @@ function target(p, ctx, r, now) {
     // The flip: no wind-up. Both hands push the ball out from his belt to
     // the man crossing in front of him and follow it, palms up.
     const r = state.byId[ti.targetId];
-    const [tf, tr] = toBody(p, ball.target ? ball.target.x : r.x, ball.target ? ball.target.y : r.y, face);
+    const [tf, tr] = inBody(p, ball.target ? ball.target.x : r.x, ball.target ? ball.target.y : r.y, face);
     const k = smooth(clamp(since / 0.1, 0, 1));
     const f = smooth(clamp((since - 0.1) / 0.3, 0, 1));
     o.kind = "flip";
@@ -3566,7 +3582,7 @@ function target(p, ctx, r, now) {
     o.pitch = 0.2 + 0.12 * k - 0.1 * f;
     o.roll = 0;
     o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.5, -0.6, 0.6);
-    o.feet = [[0.2, -0.17, A], [-0.14, 0.18, A]];
+    setPair(o.feet, 0.2, -0.17, A, -0.14, 0.18, A);
     reachFor(o, tf, tr, 1.06 + 0.16 * k - 0.1 * f, 0.34 + 0.34 * k - 0.2 * f, 0.07);
     // Seen from his own helmet a push from the belt stays under the bottom
     // of the picture. For the man the camera sits in it comes up through
@@ -3602,7 +3618,7 @@ function target(p, ctx, r, now) {
     o.twist = -0.75;
     o.roll = 0;
     o.feet = [[0.22, -0.14, A], [-0.2, 0.16, A]];
-    o.hands = [[0.28, -0.1, 1.3], [-0.12, 0.26, 1.74]];
+    setPair(o.hands, 0.28, -0.1, 1.3, -0.12, 0.26, 1.74);
     if (legs) o.feet = legs;
     o.rate = 24;
     o.limbRate = 26;
@@ -3639,21 +3655,21 @@ function target(p, ctx, r, now) {
       // of the picture, and he looked to be holding nothing.)
       const bz = ez + clamp(ctx.eyesUp || 0, 0, HELMET.up) - HELMET.down - low;
       o.twist = -0.16;
-      o.hands = [[ef + HELMET.out + 0.01, -0.09, bz - 0.035], [ef + HELMET.out - 0.01, 0.09, bz - 0.005]];
+      setPair(o.hands, ef + HELMET.out + 0.01, -0.09, bz - 0.035, ef + HELMET.out - 0.01, 0.09, bz - 0.005);
     }
     if (n < 0.08) {
-      o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
+      setPair(o.feet, 0.16, -0.15, A, -0.14, 0.17, A);
       o.pelvisZ = POCKET_HIPS + 0.012 * Math.sin(beat * 9);
     }
     if (r.free) freeCarry(o, r.free, face);
   } else if (carrying) {
     // Ball tucked high and tight; the other arm keeps pumping.
     o.kind = "carry";
-    o.hands[1] = [0.16, 0.19, 1.16];
+    set3(o.hands[1], 0.16, 0.19, 1.16);
     if (r.free) freeTuck(o, r, r.free, face, n);
     if (!isQb && runPlaying(state) && state.t - (state.yacStart ?? -9) < 0.3) {
       // Just handed it: both arms closed over the ball for his first steps.
-      o.hands = [[0.2, -0.06, 1.1], [0.2, 0.08, 1.04]];
+      setPair(o.hands, 0.2, -0.06, 1.1, 0.2, 0.08, 1.04);
       o.grip = "both";
       o.pitch = Math.max(o.pitch, 0.28);
       o.tuck = 1 - smooth(clamp((state.t + playLead(ctx) - state.yacStart - 0.15) / 0.15, 0, 1));
@@ -3665,14 +3681,14 @@ function target(p, ctx, r, now) {
     }
   } else if (ball.state === "air" && ti && !ti.throwaway && ball.T) {
     const tta = ball.T - (state.t - ball.releaseT) - playLead(ctx);
-    const [bf, br] = toBody(p, ball.x, ball.y, face);
-    const bd = Math.hypot(bf, br);
+    const [bf, br] = inBody(p, ball.x, ball.y, face);
+    const bd = hypot2(bf, br);
     if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
       // The catch: eyes to the ball, hands to it, off the ground for a high one.
       const k = smooth(clamp(1 - (tta - 0.04) / 0.42, 0, 1));
       const bz = clamp(ball.z || 1.5, 0.5, 2.9);
       const jump = clamp(bz - 2.05, 0, 0.4) * k;
-      const run = o.hands;
+      const run = [o.hands[0].slice(), o.hands[1].slice()];
       o.kind = "catch";
       o.pelvisZ += jump;
       o.feet[0][2] += jump;
@@ -3691,7 +3707,7 @@ function target(p, ctx, r, now) {
       // showed.
       const k = smooth(clamp(1 - tta / 0.3, 0, 1));
       const bz = clamp(ball.z || 1.5, 0.8, 2.6);
-      o.hands[1] = [o.hands[1][0] + (Math.max(0.1, bf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (br * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k];
+      set3(o.hands[1], o.hands[1][0] + (Math.max(0.1, bf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (br * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k);
       o.headPitch = -0.2 * k;
       o.reach = k;
     }
@@ -3726,7 +3742,7 @@ function target(p, ctx, r, now) {
       o.pitch = drives ? 0.46 : 0.34;
       o.headPitch = -0.2;
       o.twist = 0;
-      if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
+      if (n < 0.1) setPair(o.feet, 0.12, -0.24, A, -0.16, 0.24, A);
       const man = drives ? blockMan(p, state) : squaresTo(p, state, ctx.replay);
       // (beaten: the man going by him, and gives: how far to the other
       // side he is drawn, for the picture's easing apart; givesAll, how
@@ -3737,8 +3753,8 @@ function target(p, ctx, r, now) {
       o.pivots = !!(man && man.free);
       // (His shoulders may be turned to the man ahead of his hips: he
       // reaches from them.)
-      const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look, r.chest ?? null)[0]) : [9, 0];
-      const md = Math.hypot(mf, mr);
+      const [mf, mr] = man ? inBody(p, man.x, man.y, face + twistOf(r.look, r.chest ?? null)) : NO_MAN;
+      const md = hypot2(mf, mr);
       const locked = !!(man && !man.free && (drives || leads || (p.block && p.block.engaged) || state.tape));
       const strikeFar = !man || man.free ? 1.25 : locked || p.vy > 0.5 ? 1.55 : 1.25;
       const frontMin = locked ? 0.15 : 0.22;
@@ -3749,7 +3765,7 @@ function target(p, ctx, r, now) {
         reachFor(o, mf, mr, 1.26, punch + drive, 0.13);
         o.engaged = true;
         o.handTarget = { id: man.id, role: drives ? "runBlock" : "block" };
-      } else o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      } else setPair(o.hands, 0.34, -0.18, 1.16, 0.34, 0.18, 1.16);
       if (r.jolt && r.jolt.role === "block" && !o.beaten) {
         const u = joltCurve(r.jolt.t, JOLT.rise, JOLT.blockFall) * r.jolt.amp;
         if (u > 1e-4) {
@@ -3761,8 +3777,8 @@ function target(p, ctx, r, now) {
       }
     } else if (fights) {
       // Taking on a run block: low, hands on the blocker, eyes for the ball.
-      const [mf, mr] = toBody(p, fights.x, fights.y, face);
-      const md = Math.hypot(mf, mr);
+      const [mf, mr] = inBody(p, fights.x, fights.y, face);
+      const md = hypot2(mf, mr);
       const c = state.byId[state.carrier];
       o.kind = "rush";
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
@@ -3773,7 +3789,7 @@ function target(p, ctx, r, now) {
         reachFor(o, mf, mr, 1.24, punch, 0.13);
         o.engaged = true;
         o.handTarget = { id: fights.id, role: "fight" };
-      } else o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      } else setPair(o.hands, 0.34, -0.18, 1.16, 0.34, 0.18, 1.16);
       if (c) o.headYaw = clamp(-angleDiff(Math.atan2(c.y - p.y, c.x - p.x), face), -1, 1);
     } else if (playOn && p.rush) {
       // The rush: low and forward, hands on the blocker, then sprinting free
@@ -3796,17 +3812,17 @@ function target(p, ctx, r, now) {
       let airRise = false;
       if (o.airFree && o.airBeat) {
         const beatB = state.byId && state.byId[o.airBeat];
-        const rawRB = beatB ? Math.hypot(p.x - beatB.x, p.y - beatB.y) : 9;
+        const rawRB = beatB ? hypot2(p.x - beatB.x, p.y - beatB.y) : 9;
         if (rawRB < 1.05) {
           let minRaw3 = 9;
           for (const q of state.offense) {
             if (q === beatB || q.down > 0) continue;
-            const d3 = Math.hypot(p.x - q.x, p.y - q.y);
+            const d3 = hypot2(p.x - q.x, p.y - q.y);
             if (d3 < minRaw3) minRaw3 = d3;
           }
           for (const q of state.defense) {
             if (q === p || q.down > 0) continue;
-            const d3 = Math.hypot(p.x - q.x, p.y - q.y);
+            const d3 = hypot2(p.x - q.x, p.y - q.y);
             if (d3 < minRaw3) minRaw3 = d3;
           }
           airRise = minRaw3 >= 0.55 && rawRB < minRaw3;
@@ -3820,10 +3836,10 @@ function target(p, ctx, r, now) {
       const free = p.rush.phase === "free" || !!o.freed;
       // (The tape doesn't keep who had him: it is the blocker on him.)
       const man = free ? null : p.rush.blockerId ? state.byId[p.rush.blockerId] : state.tape ? nearestFoe(p, state, 1.5, LINE_OR_BACK) : null;
-      const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
-      const md = Math.hypot(mf, mr);
-      const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
-      const qd = Math.hypot(qf, qr);
+      const [mf, mr] = man ? inBody(p, man.x, man.y, face) : NO_MAN;
+      const md = hypot2(mf, mr);
+      const [qf, qr] = inBody(p, state.qb.x, state.qb.y, face);
+      const qd = hypot2(qf, qr);
       const locked = p.rush.phase === "engaged" || !!state.tape;
       if (man && md < (locked ? 1.65 : 1.25) && mf > (locked ? 0.15 : 0.22)) {
         const punch = 0.34 + 0.16 * smooth(clamp((1.45 - md) / 0.4, 0, 1));
@@ -3834,14 +3850,14 @@ function target(p, ctx, r, now) {
         const qReach = 0.36 + 0.22 * smooth(clamp((1.8 - qd) / 0.75, 0, 1));
         reachFor(o, qf, qr, 1.42, qReach, 0.19);
         o.handTarget = { id: state.qb.id, role: "sackReach" };
-      } else if (n <= 0.08) o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      } else if (n <= 0.08) setPair(o.hands, 0.34, -0.18, 1.16, 0.34, 0.18, 1.16);
       else {
         // Carry the upright run arm-swing forward and down with the low rush
         // lean (pitch >= 0.5, pelvisZ <= 0.88) so drawn fallback rushers pump
         // tucked beside their ribs instead of colliding with their shoulders.
         const df = Math.max(0, Math.sin(o.pitch) - 0.22) * 0.56;
         const dz = Math.min(0, (o.pelvisZ - 0.94) - (1 - Math.cos(o.pitch)) * 0.45);
-        o.hands = o.hands.map(([hx, hy, hz]) => [hx + df, hy, hz + dz]);
+        for (let i = 0; i < 2; i++) { const h = o.hands[i]; h[0] += df; h[2] += dz; }
       }
       if (r.jolt && r.jolt.role === "rush" && !free) {
         const u = joltCurve(r.jolt.t, JOLT.rise, JOLT.rushFall) * r.jolt.amp;
@@ -3881,7 +3897,7 @@ export const aheadY = (p, lead) => p.y + (p.vy || 0) * lead;
 // The catch. The simulation makes it at the ball: in one step the receiver
 // is put on it, up to a couple of yards from where his body was, and
 // state.catchFrom says where that was. hopOf is how far he was moved.
-const hopOf = (state) => (state.catchFrom && state.catchPoint ? Math.hypot(state.catchPoint.x - state.catchFrom.x, state.catchPoint.y - state.catchFrom.y) : 0);
+const hopOf = (state) => (state.catchFrom && state.catchPoint ? hypot2(state.catchPoint.x - state.catchFrom.x, state.catchPoint.y - state.catchFrom.y) : 0);
 
 // For one player's pose: the length of that hop on the frame it shows (he
 // was by where his body stood on the last frame and is by the ball on this
@@ -3891,7 +3907,7 @@ function catchHop(state, p, was) {
   const cf = state.catchFrom;
   const hop = hopOf(state);
   if (hop < 0.2 || cf.id !== p.id) return 0;
-  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.6;
+  const near = (a, b) => hypot2(a.x - b.x, a.y - b.y) < 0.6;
   return near(was, cf) && near(p, state.catchPoint) ? hop : 0;
 }
 
@@ -3974,28 +3990,30 @@ export function createCatchEase() {
 // picture. list: [{ p, x, y }]; x and y are moved. A man marked `fixed`
 // (the player the camera sits in) stays where he is put, and the other man
 // gives all the room.
+// (On the ground: not a blocker the simulation has stopped a moment
+// while the man who beat him goes by, who is on his feet. BY.)
+const lies = (it) => it.p.down > 0 && !(it.pose && it.pose.beaten);
+const freedOf = (it) => (it.pose && it.pose.freed) || null;
+const yields = (it, to) => (freedOf(it) && to.p.pos !== "QB" && !freedOf(to) ? freedOf(it).yields : 1);
 export function separate(list, scale = 1) {
-  // (On the ground: not a blocker the simulation has stopped a moment
-  // while the man who beat him goes by, who is on his feet. BY.)
-  const lies = (it) => it.p.down > 0 && !(it.pose && it.pose.beaten);
-  const freedOf = (it) => (it.pose && it.pose.freed) || null;
-  const yields = (it, to) => (freedOf(it) && to.p.pos !== "QB" && !freedOf(to) ? freedOf(it).yields : 1);
-  for (const it of list) it.parted = null;
+  for (let i = 0; i < list.length; i++) list[i].parted = null;
+  // No two men further apart than this touch.
+  const widest = Math.max(0.45 + 0.45, BY.brush) * scale, beyond = widest * widest;
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       if (lies(a)) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (lies(b)) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= beyond || lies(b)) continue;
         // (Between a rusher and the man he has beaten it is the blocker who
         // gives the room; and going by him he brushes by nearer than two
         // men stand.)
         const by = freedOf(a) && freedOf(a).beat === b.p.id ? a : freedOf(b) && freedOf(b).beat === a.p.id ? b : null;
         const min = (by && freedOf(by).by ? BY.brush : bodiesApart(a.p, b.p)) * scale;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d2 = dx * dx + dy * dy;
         if (d2 >= min * min) continue;
         const d = Math.sqrt(d2);
         // Two players on exactly the same spot part across the field.
@@ -4009,7 +4027,7 @@ export function separate(list, scale = 1) {
         // does: neither goes before the other, and two of them are not
         // drawn in one body. The quarterback himself he gives room as
         // anyone does.)
-        const [wa, wb] = [yields(a, b), yields(b, a)];
+        const wa = yields(a, b), wb = yields(b, a);
         const both = wa + wb;
         const given = Math.min(1, both) * gap;
         const back = a.fixed || by === a ? 0 : b.fixed || by === b ? gap : both === 2 ? gap * 0.5 : both > 1e-6 ? (given * wa) / both : 0;
@@ -4062,11 +4080,11 @@ export function glideAhead(glide, t, dt = 1 / 60) {
 // and comes back, as a man does, rather than halting. back: [x, y, most],
 // no faster than most yards a second the way x, y points.)
 function stepAside(o, g, dx, dy, top, dt, back = null) {
-  const far = Math.hypot(dx, dy);
+  const far = hypot2(dx, dy);
   const slows = STEPS_ASIDE[1] * dt;
   const s = Math.sqrt(2 * STEPS_ASIDE[1] * far + (slows / 2) ** 2) - slows / 2;
   let [tx, ty] = far > 1e-9 ? [(dx / far) * s, (dy / far) * s] : [0, 0];
-  const sp = Math.hypot(tx, ty);
+  const sp = hypot2(tx, ty);
   if (sp > top) [tx, ty] = [(tx / sp) * top, (ty / sp) * top];
   const by = back ? tx * back[0] + ty * back[1] - back[2] : 0;
   if (by > 0) [tx, ty] = [tx - by * back[0], ty - by * back[1]];
@@ -4075,23 +4093,23 @@ function stepAside(o, g, dx, dy, top, dt, back = null) {
   // sub-60Hz slow-motion step, evaluate the clamped brake/turn vector at the
   // 60 Hz reference step and scale by dt * 60 so braking stays step-size
   // invariant without altering dt >= 1/60.)
-  let [ex, ey] = [tx - g[0], ty - g[1]];
-  const v = Math.hypot(g[0], g[1]);
+  let ex = tx - g[0], ey = ty - g[1];
+  const v = hypot2(g[0], g[1]);
   const along = v > 1e-9 ? (ex * g[0] + ey * g[1]) / v : 0;
   const dtRef = 1 / 60;
   if (dt < dtRef - 1e-9) {
     const slowsRef = STEPS_ASIDE[1] * dtRef;
     const a = STEPS_ASIDE[0] * dt;
     if (along < -slowsRef) [ex, ey] = [ex - ((along + slowsRef) * g[0]) / v, ey - ((along + slowsRef) * g[1]) / v];
-    const dv = Math.hypot(ex, ey);
+    const dv = hypot2(ex, ey);
     const k = dv > a ? a / dv : 1;
-    let [gx, gy] = [ex * k, ey * k];
+    let gx = ex * k, gy = ey * k;
     const gAlong = v > 1e-9 ? (gx * g[0] + gy * g[1]) / v : 0;
     if (gAlong < -slows) [gx, gy] = [gx - ((gAlong + slows) * g[0]) / v, gy - ((gAlong + slows) * g[1]) / v];
     [g[0], g[1]] = [g[0] + gx, g[1] + gy];
   } else {
     if (along < -slows) [ex, ey] = [ex - ((along + slows) * g[0]) / v, ey - ((along + slows) * g[1]) / v];
-    const [dv, a] = [Math.hypot(ex, ey), STEPS_ASIDE[0] * dt];
+    const dv = hypot2(ex, ey), a = STEPS_ASIDE[0] * dt;
     const k = dv > a ? a / dv : 1;
     [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
   }
@@ -4201,6 +4219,7 @@ export function createApart() {
   const seen = new Set();
   const byId = new Map();
   let jumpResets = 0;
+  const WAS = [0.5, 0.5];
   let room = null;
   return {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
@@ -4271,9 +4290,11 @@ export function createApart() {
         shiftedByPair.clear();
         pairShift.clear();
       }
-      seen.clear();
+      // (Who has been seen is asked only for pairs, and to drop men gone.)
+      let track = !!pairOfBlocker;
+      if (track) seen.clear();
       for (const it of list) {
-        seen.add(it.p.id);
+        if (track) seen.add(it.p.id);
         let o = off.get(it.p.id);
         const wx = it.x - it.ox;
         const wy = it.y - it.oy;
@@ -4293,16 +4314,16 @@ export function createApart() {
         const near = steps ? clamp(liveFreed.yields * 2 - 1, 0, 1) : 1;
         // (Stepping aside, he goes to where he will be put once his man has
         // stepped, not to how far that has come: all.)
-        const all = !steps && going && it.pose.gives && it.pose.givesAll ? [(it.pose.givesAll[0] - it.pose.gives[0]) * scale, (it.pose.givesAll[1] - it.pose.gives[1]) * scale] : [0, 0];
+        const all = !steps && going && it.pose.gives && it.pose.givesAll ? [(it.pose.givesAll[0] - it.pose.gives[0]) * scale, (it.pose.givesAll[1] - it.pose.gives[1]) * scale] : STAYS;
         // (No further than all he gives: he slows into it.)
         const reach = (BY.gives + BY.far) * scale;
-        const fits = going && Math.hypot(wx + all[0], wy + all[1]) > reach ? reach / Math.hypot(wx + all[0], wy + all[1]) : 1;
-        const [ax, ay] = [(wx + all[0]) * fits, (wy + all[1]) * fits];
+        const fits = going && hypot2(wx + all[0], wy + all[1]) > reach ? reach / hypot2(wx + all[0], wy + all[1]) : 1;
+        const ax = (wx + all[0]) * fits, ay = (wy + all[1]) * fits;
         // (The blocker steps aside as fast, while the simulation has him
         // stopped or nearly: running after his man, he is eased as anyone
         // is, and coming back to where he is, slower: STEPS_ASIDE.)
-        const aside = !steps && going && o && Math.hypot(ax, ay) > Math.hypot(o[0], o[1]) && Math.hypot(it.p.vx || 0, it.p.vy || 0) < BY.stands;
-        const away = !steps && going && it.pose.givesAll ? Math.hypot(it.pose.givesAll[0], it.pose.givesAll[1]) : 0;
+        const aside = !steps && going && o && hypot2(ax, ay) > hypot2(o[0], o[1]) && hypot2(it.p.vx || 0, it.p.vy || 0) < BY.stands;
+        const away = !steps && going && it.pose.givesAll ? hypot2(it.pose.givesAll[0], it.pose.givesAll[1]) : 0;
         // Only cap return speed when -givesAll actually points into the rusher
         // who beat him; if the rusher has crossed onto the gives side, let the
         // blocker clear away from him instead of throttling into his path.
@@ -4321,10 +4342,10 @@ export function createApart() {
           }
           if (!back && freeR.pose && freeR.pose.freed && !freeR.pose.airFree) {
             const pairMin = bodiesApart(freeR.p, it.p) * scale;
-            const curD = Math.hypot(bx - rx, by - ry);
+            const curD = hypot2(bx - rx, by - ry);
             const tx0 = it.ox + (going ? ax : wx);
             const ty0 = it.oy + (going ? ay : wy);
-            const tgtD = Math.hypot(tx0 - rx, ty0 - ry);
+            const tgtD = hypot2(tx0 - rx, ty0 - ry);
             if (curD < Math.min(pairMin * 0.95, 0.58 * scale) || (tgtD > curD + 0.05 && curD < Math.min(pairMin, 0.64 * scale))) {
               // Do not accelerate into a third player's body.
               let crowds3 = false;
@@ -4335,8 +4356,8 @@ export function createApart() {
                 const oo = seen.has(other.p.id) ? null : off.get(other.p.id);
                 const ox = seen.has(other.p.id) ? other.x : other.ox + (oo ? oo[0] : 0);
                 const oy = seen.has(other.p.id) ? other.y : other.oy + (oo ? oo[1] : 0);
-                const dNow = Math.hypot(bx - ox, by - oy);
-                const dTgt = Math.hypot(tx0 - ox, ty0 - oy);
+                const dNow = hypot2(bx - ox, by - oy);
+                const dTgt = hypot2(tx0 - ox, ty0 - oy);
                 if (dTgt < Math.min(dNow, guard3) - 1e-4) {
                   crowds3 = true;
                   break;
@@ -4350,19 +4371,20 @@ export function createApart() {
           }
         }
         const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside || urgentLive ? BY.rate : EASES_APART) * eDt;
-        const was = o && !cut ? [o[0], o[1]] : null;
+        const was = o && !cut ? WAS : null;
+        if (was) { was[0] = o[0]; was[1] = o[1]; }
         // (A man first drawn on this frame starts where he should be.)
         const top = steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate * STEPS_ASIDE[2] : urgentLive ? BY.rate : EASES_APART;
-        let g = glides.get(it.p.id) || null;
+        let g = (glides.size && glides.get(it.p.id)) || null;
         let aim = null;
         if (!o || cut) {
           if (!o) off.set(it.p.id, (o = [0, 0]));
-          [o[0], o[1]] = [wx, wy];
+          o[0] = wx; o[1] = wy;
           glides.delete(it.p.id);
           g = null;
         } else if (going || g) {
           if (!g) glides.set(it.p.id, (g = [...(moved.get(it.p.id) || [0, 0])]));
-          let [tx, ty] = [ax, ay];
+          let tx = ax, ty = ay;
           if (liveFreed) {
             const [ux, uy] = liveFreed.to;
             const toward = tx * ux + ty * uy;
@@ -4370,7 +4392,7 @@ export function createApart() {
             if (toward > room) [tx, ty] = [tx - (toward - room) * ux, ty - (toward - room) * uy];
           }
           if (steps) {
-            const far = Math.hypot(tx, ty);
+            const far = hypot2(tx, ty);
             const cap = BY.most * scale;
             if (far > cap) [tx, ty] = [(tx * cap) / far, (ty * cap) / far];
           }
@@ -4379,7 +4401,7 @@ export function createApart() {
           if ((aside || steps) && was && eDt > 0) {
             const sdx = o[0] - was[0];
             const sdy = o[1] - was[1];
-            const sl = Math.hypot(sdx, sdy);
+            const sl = hypot2(sdx, sdy);
             const cap = (aside ? top : BY.rate) * eDt;
             if (sl > cap) {
               const k = cap / sl;
@@ -4389,13 +4411,13 @@ export function createApart() {
               g[1] = (o[1] - was[1]) / eDt;
             }
           }
-          if (liveFreed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && Math.hypot(g[0], g[1]) <= STEPS_ASIDE[1] * eDt + 1e-6) [o[0], o[1]] = [0, 0];
+          if (liveFreed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && hypot2(g[0], g[1]) <= STEPS_ASIDE[1] * eDt + 1e-6) [o[0], o[1]] = [0, 0];
         } else {
-          const far = Math.hypot(wx - o[0], wy - o[1]);
+          const far = hypot2(wx - o[0], wy - o[1]);
           const k = far > most ? most / far : 1;
           o[0] += (wx - o[0]) * k;
           o[1] += (wy - o[1]) * k;
-          const psAir = pairShift.get(it.p.id);
+          const psAir = pairShift.size ? pairShift.get(it.p.id) : undefined;
           if (psAir) {
             if (k >= 1 - 1e-6) pairShift.delete(it.p.id);
             else {
@@ -4428,7 +4450,7 @@ export function createApart() {
                 const dn = sdx * ux + sdy * uy;
                 const tx = sdx - dn * ux;
                 const ty = sdy - dn * uy;
-                const tl = Math.hypot(tx, ty);
+                const tl = hypot2(tx, ty);
                 const maxT = Math.sqrt(Math.max(0, lim * lim - dn * dn));
                 if (tl > maxT && tl > 1e-9) {
                   const s = maxT / tl;
@@ -4441,8 +4463,8 @@ export function createApart() {
         }
         // (Nor more than `most` yards from where he is: likewise.)
         if (steps) {
-          const far = Math.hypot(o[0], o[1]);
-          const cap = Math.max(BY.most * scale, was ? Math.hypot(was[0], was[1]) - most / 2 : 0);
+          const far = hypot2(o[0], o[1]);
+          const cap = Math.max(BY.most * scale, was ? hypot2(was[0], was[1]) - most / 2 : 0);
           if (far > cap) [o[0], o[1]] = [(o[0] * cap) / far, (o[1] * cap) / far];
         }
         // Prevent Step-1 unwind of an air pair-clearance offset from pulling a
@@ -4452,7 +4474,7 @@ export function createApart() {
           if (pr) {
             const rvx = it.ox - pr[0];
             const rvy = it.oy - pr[1];
-            const rs = Math.hypot(rvx, rvy);
+            const rs = hypot2(rvx, rvy);
             if (rs > Math.min(0.025, 1.5 * eDt)) {
               const rux = rvx / rs;
               const ruy = rvy / rs;
@@ -4466,17 +4488,21 @@ export function createApart() {
             }
           }
         }
-        if (shiftedByPair.has(it.p.id) && Math.hypot(o[0] - wx, o[1] - wy) < 0.02) {
+        if (shiftedByPair.size && shiftedByPair.has(it.p.id) && hypot2(o[0] - wx, o[1] - wy) < 0.02) {
           shiftedByPair.delete(it.p.id);
           pairShift.delete(it.p.id);
         }
-        if (was && eDt > 0) moved.set(it.p.id, [(o[0] - was[0]) / eDt, (o[1] - was[1]) / eDt]);
+        if (was && eDt > 0) {
+          const m = moved.get(it.p.id);
+          if (m) { m[0] = (o[0] - was[0]) / eDt; m[1] = (o[1] - was[1]) / eDt; }
+          else moved.set(it.p.id, [(o[0] - was[0]) / eDt, (o[1] - was[1]) / eDt]);
+        }
         if (it.glide) it.glide = null;
         if (g) {
           if (was && eDt > 0) [g[0], g[1]] = moved.get(it.p.id);
           // (For the picture's feet: where he is going yet, and how.)
           if (going && !steps) it.glide = { v: [g[0], g[1]], to: [aim[0] - o[0], aim[1] - o[1]], top, back };
-          else if (!going && Math.hypot(g[0], g[1]) < 1e-3 && Math.hypot(aim[0] - o[0], aim[1] - o[1]) < 1e-4) glides.delete(it.p.id);
+          else if (!going && hypot2(g[0], g[1]) < 1e-3 && hypot2(aim[0] - o[0], aim[1] - o[1]) < 1e-4) glides.delete(it.p.id);
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
@@ -4495,7 +4521,7 @@ export function createApart() {
           const nx = cx + dx;
           const ny = cy + dy;
           if (nx * nx + ny * ny <= cap * cap + 1e-12) return [dx, dy];
-          const stepL = Math.hypot(dx, dy);
+          const stepL = hypot2(dx, dy);
           if (stepL < 1e-12) return [0, 0];
           const ex = dx / stepL;
           const ey = dy / stepL;
@@ -4505,7 +4531,7 @@ export function createApart() {
           const cn = cx * ex + cy * ey;
           const tx = cx - cn * ex;
           const ty = cy - cn * ey;
-          const tl = Math.hypot(tx, ty);
+          const tl = hypot2(tx, ty);
           const maxT = Math.sqrt(Math.max(0, cap * cap - vn * vn));
           const s = tl > maxT && tl > 1e-9 ? maxT / tl : 1;
           return [vn * ex + tx * s - cx, vn * ey + ty * s - cy];
@@ -4518,7 +4544,7 @@ export function createApart() {
           if (!pr) return null;
           const vx = it.ox - pr[0];
           const vy = it.oy - pr[1];
-          const vs = Math.hypot(vx, vy);
+          const vs = hypot2(vx, vy);
           return vs > minRawVs ? [vx / vs, vy / vs] : null;
         };
         const nonBack = (dirX, dirY, v, prefX, prefY) => {
@@ -4527,7 +4553,7 @@ export function createApart() {
           if (dot >= 0) return [dirX, dirY];
           let px = dirX - dot * v[0];
           let py = dirY - dot * v[1];
-          let pl = Math.hypot(px, py);
+          let pl = hypot2(px, py);
           if (pl < 0.25) {
             px = -v[1];
             py = v[0];
@@ -4541,7 +4567,7 @@ export function createApart() {
         };
         const applyDelta = (it, dx, dy) => {
           const o = off.get(it.p.id);
-          const dLen = Math.hypot(dx, dy);
+          const dLen = hypot2(dx, dy);
           if (!(dLen > 1e-9) || !o) return;
           o[0] += dx;
           o[1] += dy;
@@ -4572,7 +4598,7 @@ export function createApart() {
           const ry = fx;
           const vx = it.p.vx || 0;
           const vy = it.p.vy || 0;
-          const sp = Math.hypot(vx, vy);
+          const sp = hypot2(vx, vy);
           const dF = sp > 0.25 ? (vx * fx + vy * fy) / sp : 0;
           const dR = sp > 0.25 ? (vx * rx + vy * ry) / sp : 0;
           const k = pose.kind;
@@ -4620,7 +4646,7 @@ export function createApart() {
             let min3B = Infinity;
             for (const other of list) {
               if (other === bIt || other === rIt || (other.pose && other.pose.kind === "down")) continue;
-              const d3 = Math.hypot(bIt.x - other.x, bIt.y - other.y);
+              const d3 = hypot2(bIt.x - other.x, bIt.y - other.y);
               if (d3 < min3B) min3B = d3;
             }
             if (isAir) {
@@ -4639,7 +4665,7 @@ export function createApart() {
         const thirdClear = (who, other) => {
           const dx = other.x - who.x;
           const dy = other.y - who.y;
-          const d = Math.hypot(dx, dy) || 1;
+          const d = hypot2(dx, dy) || 1;
           const ux = dx / d;
           const uy = dy / d;
           const bA = buildOf(who.p);
@@ -4663,7 +4689,7 @@ export function createApart() {
             if (pair) {
               const pdx = pair[1].x - pair[0].x;
               const pdy = pair[1].y - pair[0].y;
-              const pd = Math.hypot(pdx, pdy) || 1;
+              const pd = hypot2(pdx, pdy) || 1;
               return freePairFloor(pair[0], pair[1], pdx / pd, pdy / pd);
             }
           }
@@ -4672,7 +4698,7 @@ export function createApart() {
         // Scale (dx, dy) back along its own ray so trimming around third players
         // never invents a backward component against an air player's stride.
         const rayTrimFromOthers = (it, dx, dy, skipId, minClear, onlyFixed = false, predict = false) => {
-          const stepL = Math.hypot(dx, dy);
+          const stepL = hypot2(dx, dy);
           if (!(stepL > 1e-9)) return [0, 0];
           const ux = dx / stepL;
           const uy = dy / stepL;
@@ -4680,10 +4706,10 @@ export function createApart() {
           const trimAgainst = (ox, oy, guard) => {
             const rx0 = it.x - ox;
             const ry0 = it.y - oy;
-            const d0 = Math.hypot(rx0, ry0);
+            const d0 = hypot2(rx0, ry0);
             if (d0 > guard + maxT + 0.05) return;
             const floorR = Math.min(d0, guard);
-            const dNext = Math.hypot(rx0 + ux * maxT, ry0 + uy * maxT);
+            const dNext = hypot2(rx0 + ux * maxT, ry0 + uy * maxT);
             if (dNext >= floorR - 1e-4) return;
             const bDot = rx0 * ux + ry0 * uy;
             if (bDot < 0) {
@@ -4705,11 +4731,11 @@ export function createApart() {
             if (predict) {
               const rvx = (other.p.vx || 0) - (it.p.vx || 0);
               const rvy = (other.p.vy || 0) - (it.p.vy || 0);
-              const rsp = Math.hypot(rvx, rvy);
+              const rsp = hypot2(rvx, rvy);
               if (rsp > 0.6) {
                 const rx0 = it.x - other.x;
                 const ry0 = it.y - other.y;
-                const d0 = Math.hypot(rx0, ry0);
+                const d0 = hypot2(rx0, ry0);
                 if (d0 < 1.35 * scale && rx0 * rvx + ry0 * rvy > 0) {
                   const taus = predict === 2 ? [0.025, 0.08, 0.16] : [0.08, 0.16];
                   for (const tau of taus) {
@@ -4728,7 +4754,7 @@ export function createApart() {
           if (!pr) return [dx, dy];
           const rvx = who.ox - pr[0];
           const rvy = who.oy - pr[1];
-          const rs = Math.hypot(rvx, rvy);
+          const rs = hypot2(rvx, rvy);
           if (!(rs > minRawVs)) return [dx, dy];
           const vx = rvx / rs;
           const vy = rvy / rs;
@@ -4746,7 +4772,7 @@ export function createApart() {
           const bCap = isLive ? bCapLive : rCap;
           const dx = bIt.x - rIt.x;
           const dy = bIt.y - rIt.y;
-          const d = Math.hypot(dx, dy);
+          const d = hypot2(dx, dy);
           const ro0 = prevOff.get(rIt.p.id);
           const bo0 = prevOff.get(bIt.p.id);
           let ux = 0;
@@ -4759,7 +4785,7 @@ export function createApart() {
           if (ro0 && bo0) {
             const pdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
             const pdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
-            const pd = Math.hypot(pdx, pdy);
+            const pd = hypot2(pdx, pdy);
             if (pd > 1e-3 && (d <= 1e-3 || ux * (pdx / pd) + uy * (pdy / pd) < 0)) {
               const pux = pdx / pd;
               const puy = pdy / pd;
@@ -4784,8 +4810,8 @@ export function createApart() {
             let rMin3 = Infinity;
             for (const other of list) {
               if (other === bIt || other === rIt || (other.pose && other.pose.kind === "down")) continue;
-              const db3 = Math.hypot(bIt.x - other.x, bIt.y - other.y);
-              const dr3 = Math.hypot(rIt.x - other.x, rIt.y - other.y);
+              const db3 = hypot2(bIt.x - other.x, bIt.y - other.y);
+              const dr3 = hypot2(rIt.x - other.x, rIt.y - other.y);
               if (db3 < bMin3) bMin3 = db3;
               if (dr3 < rMin3) rMin3 = dr3;
             }
@@ -4808,13 +4834,13 @@ export function createApart() {
                 return rayTrimFromOthers(bIt, tx, ty, rIt.p.id, min3Guard, false, pred);
               };
               const ga = bIt.pose && bIt.pose.givesAll;
-              const gLen = ga ? Math.hypot(ga[0], ga[1]) : 0;
+              const gLen = ga ? hypot2(ga[0], ga[1]) : 0;
               const gUx = gLen > 0.05 ? ga[0] / gLen : 0;
               const gUy = gLen > 0.05 ? ga[1] / gLen : 0;
               const [candX, candY] = trimLive(ux * need, uy * need);
               let best = [candX, candY];
-              let bestD = Math.hypot(dx + candX, dy + candY);
-              let bestDev = Math.hypot(candX, candY);
+              let bestD = hypot2(dx + candX, dy + candY);
+              let bestDev = hypot2(candX, candY);
               if (bestD < floor - 1e-4 && bo && bo0) {
                 const s1x = bo[0] - bo0[0];
                 const s1y = bo[1] - bo0[1];
@@ -4825,7 +4851,7 @@ export function createApart() {
                 const rvyP = (rIt.p.vy || 0) - (bIt.p.vy || 0);
                 const pairScore = (cx2, cy2, nd0) => {
                   if (!useLook || nd0 >= floor - 1e-4) return nd0;
-                  const nd1 = Math.hypot(dx + cx2 - rvxP * 0.05, dy + cy2 - rvyP * 0.05);
+                  const nd1 = hypot2(dx + cx2 - rvxP * 0.05, dy + cy2 - rvyP * 0.05);
                   return Math.min(nd0, nd1);
                 };
                 let bestScore = pairScore(candX, candY, bestD);
@@ -4833,10 +4859,10 @@ export function createApart() {
                   const tryStep = (sx2, sy2) => {
                     const [cx2, cy2] = trimLive(sx2, sy2, predLive);
                     if (enforceGives && (s1x + cx2) * gUx + (s1y + cy2) * gUy < -1e-4) return;
-                    const dev = Math.hypot(cx2, cy2);
+                    const dev = hypot2(cx2, cy2);
                     const maxDev = scale >= 1.4 ? Math.max(need * 3, 0.12) : Math.max(need * 3, Math.min(0.22, 2 * bCap + 0.01));
                     if (dev > maxDev) return;
-                    const nd = Math.hypot(dx + cx2, dy + cy2);
+                    const nd = hypot2(dx + cx2, dy + cy2);
                     const sc = pairScore(cx2, cy2, nd);
                     const clearsNow = bestD >= floor - 1e-4;
                     const clearsCand = nd >= floor - 1e-4;
@@ -4861,7 +4887,7 @@ export function createApart() {
                   }
                   const c0x = bIt.ox + bo0[0] - rIt.x;
                   const c0y = bIt.oy + bo0[1] - rIt.y;
-                  const c0d = Math.hypot(c0x, c0y);
+                  const c0d = hypot2(c0x, c0y);
                   if (c0d > 1e-4 && c0d < floor + bCap && c0d > Math.abs(floor - bCap)) {
                     const a = (bCap * bCap - floor * floor + c0d * c0d) / (2 * c0d);
                     const h = Math.sqrt(Math.max(0, bCap * bCap - a * a));
@@ -4886,15 +4912,15 @@ export function createApart() {
               const isLeanOnly = d >= baseAirFloor - 1e-4;
               const bv = rawDir(bIt);
               const rv = rawDir(rIt);
-              const rSp = Math.hypot(rIt.p.vx || 0, rIt.p.vy || 0);
-              const bSp = Math.hypot(bIt.p.vx || 0, bIt.p.vy || 0);
+              const rSp = hypot2(rIt.p.vx || 0, rIt.p.vy || 0);
+              const bSp = hypot2(bIt.p.vx || 0, bIt.p.vy || 0);
               let bxDir = ux;
               let byDir = uy;
               if (rv && rSp > 1.5 && bSp < rSp * 0.6 && ux * rv[0] + uy * rv[1] > 0.35) {
                 const dot = ux * rv[0] + uy * rv[1];
                 let px = ux - dot * rv[0];
                 let py = uy - dot * rv[1];
-                let pl = Math.hypot(px, py);
+                let pl = hypot2(px, py);
                 if (pl < 0.25) {
                   px = -rv[1];
                   py = rv[0];
@@ -4917,8 +4943,8 @@ export function createApart() {
                 const C = d * d - floor * floor;
                 const t = (-B + Math.sqrt(Math.max(0, B * B - 4 * a * C))) / (2 * a);
                 if (!(t > 0)) return null;
-                const rSlide = ro && ro0 ? Math.hypot(ro[0] + erx * rs * t - ro0[0], ro[1] + ery * rs * t - ro0[1]) : rs * t;
-                const bSlide = bo && bo0 ? Math.hypot(bo[0] + ebx * bs * t - bo0[0], bo[1] + eby * bs * t - bo0[1]) : bs * t;
+                const rSlide = ro && ro0 ? hypot2(ro[0] + erx * rs * t - ro0[0], ro[1] + ery * rs * t - ro0[1]) : rs * t;
+                const bSlide = bo && bo0 ? hypot2(bo[0] + ebx * bs * t - bo0[0], bo[1] + eby * bs * t - bo0[1]) : bs * t;
                 return { t, bs, rs, rSlide, bSlide, maxStep: Math.max(bs * t, rs * t) };
               };
               const maxCompact = (floor - d) * 1.6 + 0.08;
@@ -4959,11 +4985,11 @@ export function createApart() {
                 const refDy = sign > 0 ? dy - rDy : dy + bDy;
                 let bestX = curX;
                 let bestY = curY;
-                const initD = Math.hypot(refDx + sign * curX, refDy + sign * curY);
+                const initD = hypot2(refDx + sign * curX, refDy + sign * curY);
                 let bestD = initD;
                 if (bestD >= target - 1e-4) return [bestX, bestY];
-                let bestDev = Math.hypot(curX, curY);
-                const maxOff = Math.max(Math.hypot(o[0], o[1]), target * 1.15);
+                let bestDev = hypot2(curX, curY);
+                const maxOff = Math.max(hypot2(o[0], o[1]), target * 1.15);
                 const s1x = o[0] - o0[0];
                 const s1y = o[1] - o0[1];
                 const tryStep = (sx2, sy2) => {
@@ -4973,12 +4999,12 @@ export function createApart() {
                   [cx2, cy2] = capStep(o, o0, cx2, cy2, cap);
                   [cx2, cy2] = rayTrimFromOthers(who, cx2, cy2, skipId, trimGuard, false, true);
                   if (noSlow && vDir && cx2 * vDir[0] + cy2 * vDir[1] < -1e-4) return;
-                  if (Math.hypot(o[0] + cx2, o[1] + cy2) > maxOff + 1e-4) return;
-                  const nd = Math.hypot(refDx + sign * cx2, refDy + sign * cy2);
-                  const dev = Math.hypot(cx2, cy2);
+                  if (hypot2(o[0] + cx2, o[1] + cy2) > maxOff + 1e-4) return;
+                  const nd = hypot2(refDx + sign * cx2, refDy + sign * cy2);
+                  const dev = hypot2(cx2, cy2);
                   const clearsNow = bestD >= target - 1e-4;
                   const clearsCand = nd >= target - 1e-4;
-                  if (!clearsCand && nd - initD < 0.5 * Math.hypot(cx2 - curX, cy2 - curY)) return;
+                  if (!clearsCand && nd - initD < 0.5 * hypot2(cx2 - curX, cy2 - curY)) return;
                   const better = clearsCand && clearsNow
                     ? dev < bestDev - 1e-4
                     : clearsCand && !clearsNow
@@ -5000,7 +5026,7 @@ export function createApart() {
                 }
                 const c0x = sign * (refDx - sign * s1x);
                 const c0y = sign * (refDy - sign * s1y);
-                const c0d = Math.hypot(c0x, c0y);
+                const c0d = hypot2(c0x, c0y);
                 if (c0d > 1e-4 && c0d < target + cap && c0d > Math.abs(target - cap)) {
                   const a = (cap * cap - target * target + c0d * c0d) / (2 * c0d);
                   const h = Math.sqrt(Math.max(0, cap * cap - a * a));
@@ -5020,7 +5046,7 @@ export function createApart() {
               const airNear = Math.min(floor, baseAirFloor, (pDt > 1 / 60 + 1e-4 ? 0.48 : 0.44) * scale);
               const airSearchTargetB = Math.min(floor, baseAirFloor);
               if (!isLeanOnly && bo && bo0 && bShare > 0) {
-                const adB = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
+                const adB = hypot2(dx + bDx - rDx, dy + bDy - rDy);
                 if (adB < airNear - 1e-4) {
                   [bDx, bDy] = searchAir(bIt, bo, bo0, rIt.p.id, bCap, bv, 1, bDx, bDy, airSearchTargetB, false);
                 }
@@ -5028,7 +5054,7 @@ export function createApart() {
               if (!rIt.fixed && ro && ro0) {
                 const adx = dx + bDx - rDx;
                 const ady = dy + bDy - rDy;
-                const ad = Math.hypot(adx, ady);
+                const ad = hypot2(adx, ady);
                 const wantFloor = isLeanOnly ? floor : Math.max(baseAirFloor, Math.min(floor, 0.66 * scale));
                 if (ad < wantFloor - 1e-4) {
                   let [ex2, ey2] = rShare > 0 ? [erx, ery] : nonBack(-ux, -uy, rv, -ux, -uy);
@@ -5055,7 +5081,7 @@ export function createApart() {
                   rDy += exDy;
                   if (!isLeanOnly) {
                     const airSearchTargetR = Math.min(wantFloor, baseAirFloor);
-                    const adR = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
+                    const adR = hypot2(dx + bDx - rDx, dy + bDy - rDy);
                     if (adR < Math.min(wantFloor, airNear) - 1e-4) {
                       [rDx, rDy] = searchAir(rIt, ro, ro0, bIt.p.id, rCap, rv, -1, rDx, rDy, airSearchTargetR, true);
                     }
@@ -5063,14 +5089,14 @@ export function createApart() {
                 }
               }
             }
-            if (Math.hypot(bDx, bDy) > 1e-4) {
+            if (hypot2(bDx, bDy) > 1e-4) {
               shiftedByPair.add(bIt.p.id);
               const ps = pairShift.get(bIt.p.id) || [0, 0];
               ps[0] += bDx;
               ps[1] += bDy;
               pairShift.set(bIt.p.id, ps);
             }
-            if (Math.hypot(rDx, rDy) > 1e-4) shiftedByPair.add(rIt.p.id);
+            if (hypot2(rDx, rDy) > 1e-4) shiftedByPair.add(rIt.p.id);
             applyDelta(bIt, bDx, bDy);
             applyDelta(rIt, rDx, rDy);
         };
@@ -5088,7 +5114,7 @@ export function createApart() {
             if (bIt.fixed) continue;
             const isLive = !(rIt.pose && rIt.pose.airFree);
             const ps = pairShift.get(bIt.p.id);
-            const psLen = ps ? Math.hypot(ps[0], ps[1]) : 0;
+            const psLen = ps ? hypot2(ps[0], ps[1]) : 0;
             if (psLen <= (isLive ? 1e-4 : 0.08)) continue;
             const bo = off.get(bIt.p.id);
             const bo0 = prevOff.get(bIt.p.id);
@@ -5102,7 +5128,7 @@ export function createApart() {
               if (other === bIt || other === rIt || (other.pose && other.pose.kind === "down")) continue;
               const rx = bIt.x - other.x;
               const ry = bIt.y - other.y;
-              const d = Math.hypot(rx, ry);
+              const d = hypot2(rx, ry);
               const guard = thirdClear(bIt, other);
               if (d >= guard) continue;
               const ax = d > 1e-3 ? rx / d : px;
@@ -5115,7 +5141,7 @@ export function createApart() {
                 const k = 0.35 - dotP;
                 const cx = ax + px * k;
                 const cy = ay + py * k;
-                const cl = Math.hypot(cx, cy);
+                const cl = hypot2(cx, cy);
                 if (!(cl > 1e-4)) continue;
                 ux = cx / cl;
                 uy = cy / cl;
@@ -5132,13 +5158,13 @@ export function createApart() {
             if (!bestMove) continue;
             const [ux, uy, stepLen] = bestMove;
             const trimPairFloor = (dx, dy) => {
-              const sL = Math.hypot(dx, dy);
+              const sL = hypot2(dx, dy);
               if (!(sL > 1e-9)) return [0, 0];
               const rx0 = bIt.x - rIt.x;
               const ry0 = bIt.y - rIt.y;
-              const d0 = Math.hypot(rx0, ry0);
+              const d0 = hypot2(rx0, ry0);
               const floorR = Math.min(d0, Math.max(0.51, 0.505 * scale));
-              if (Math.hypot(rx0 + dx, ry0 + dy) >= floorR - 1e-4) return [dx, dy];
+              if (hypot2(rx0 + dx, ry0 + dy) >= floorR - 1e-4) return [dx, dy];
               const ux0 = dx / sL;
               const uy0 = dy / sL;
               const bDot = rx0 * ux0 + ry0 * uy0;
@@ -5154,11 +5180,11 @@ export function createApart() {
             [tx, ty] = capStep(bo, bo0, tx, ty, bCap);
             [tx, ty] = rayTrimFromOthers(bIt, tx, ty, skipPair, 0, false, false);
             if (skipPair) [tx, ty] = trimPairFloor(tx, ty);
-            if (Math.hypot(tx, ty) > 1e-4) {
+            if (hypot2(tx, ty) > 1e-4) {
               applyDelta(bIt, tx, ty);
               ps[0] += tx;
               ps[1] += ty;
-              if (Math.hypot(ps[0], ps[1]) <= 1e-4) pairShift.delete(bIt.p.id);
+              if (hypot2(ps[0], ps[1]) <= 1e-4) pairShift.delete(bIt.p.id);
             }
           }
         };
@@ -5213,13 +5239,13 @@ export function createApart() {
             const s1R = step1Snaps.get(rIt.p.id);
             const s1B = step1Snaps.get(bIt.p.id);
             if (!ro0 || !bo0 || !s1R || !s1B || !s1R.o || !s1B.o) continue;
-            const postD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
+            const postD = hypot2(bIt.x - rIt.x, bIt.y - rIt.y);
             const hdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
             const hdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
-            const hd = Math.hypot(hdx, hdy);
+            const hd = hypot2(hdx, hdy);
             const s1dx = s1B.x - s1R.x;
             const s1dy = s1B.y - s1R.y;
-            const s1d = Math.hypot(s1dx, s1dy);
+            const s1d = hypot2(s1dx, s1dy);
             let ux = 0;
             let uy = 0;
             if (hd > 1e-3) {
@@ -5254,7 +5280,7 @@ export function createApart() {
               if (dox * o0[0] + doy * o0[1] >= -1e-9) return;
               const inward = -(dox * ax + doy * ay);
               if (inward <= 1e-9) return;
-              const curD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
+              const curD = hypot2(bIt.x - rIt.x, bIt.y - rIt.y);
               if (curD >= clear - 1e-4) return;
               let push = Math.min(inward, clear - curD);
               if (push <= 1e-9) return;
@@ -5273,7 +5299,7 @@ export function createApart() {
               if (!isLive && who === rIt) [tx, ty] = clampNonBack(who, o, o0, tx, ty);
               [tx, ty] = capStep(o, o0, tx, ty, cap);
               [tx, ty] = rayTrimFromOthers(who, tx, ty, partner.p.id, 0, false, predG);
-              if (Math.hypot(tx, ty) > 1e-6) {
+              if (hypot2(tx, ty) > 1e-6) {
                 applyDelta(who, tx, ty);
                 movedAny = true;
                 if (who === bIt) {
@@ -5291,7 +5317,7 @@ export function createApart() {
               continue;
             }
             enforcePair(rIt, bIt);
-            const retryD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
+            const retryD = hypot2(bIt.x - rIt.x, bIt.y - rIt.y);
             if (retryD <= postD + 1e-4) {
               restoreMember(rIt, afterR);
               restoreMember(bIt, afterB);
@@ -5338,10 +5364,10 @@ export function createApart() {
             jolts.set(id, c);
             continue;
           }
-          if (Math.hypot(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * pDt)) {
-            [c.pos[0], c.pos[1]] = [tx, ty];
-            [c.vel[0], c.vel[1]] = [it.p.vx || 0, it.p.vy || 0];
-            [c.tx, c.ty, c.ox, c.oy, c.active, c.t, c.wasEng] = [tx, ty, it.ox, it.oy, false, 0, eng];
+          if (hypot2(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * pDt)) {
+            c.pos[0] = tx; c.pos[1] = ty;
+            c.vel[0] = it.p.vx || 0; c.vel[1] = it.p.vy || 0;
+            c.tx = tx; c.ty = ty; c.ox = it.ox; c.oy = it.oy; c.active = false; c.t = 0; c.wasEng = eng;
             jumpResets++;
             continue;
           }
@@ -5405,7 +5431,7 @@ export function createApart() {
                 c.pos[1] = eyT + nry;
                 c.vel[0] = c.vTx - 12 * nrx;
                 c.vel[1] = c.vTy - 12 * nry;
-                if (Math.hypot(nrx, nry) < 0.003) {
+                if (hypot2(nrx, nry) < 0.003) {
                   c.pos[0] = exT;
                   c.pos[1] = eyT;
                   c.vel[0] = c.vTx;
@@ -5423,7 +5449,7 @@ export function createApart() {
               const ey = c.pos[1] - sy;
               let ax = -2 * z * w * (c.vel[0] - c.vTx) - w * w * ex;
               let ay = -2 * z * w * (c.vel[1] - c.vTy) - w * w * ey;
-              const am = Math.hypot(ax, ay);
+              const am = hypot2(ax, ay);
               if (am > accCap) {
                 ax *= accCap / am;
                 ay *= accCap / am;
@@ -5432,8 +5458,8 @@ export function createApart() {
               c.vel[1] += ay * h;
               c.pos[0] += c.vel[0] * h;
               c.pos[1] += c.vel[1] * h;
-              const dErr = Math.hypot(exT - c.pos[0], eyT - c.pos[1]);
-              const vErr = Math.hypot(c.vTx - c.vel[0], c.vTy - c.vel[1]);
+              const dErr = hypot2(exT - c.pos[0], eyT - c.pos[1]);
+              const vErr = hypot2(c.vTx - c.vel[0], c.vTy - c.vel[1]);
               if ((dErr < 0.003 && (vErr < 0.1 || finishing)) || (finishing && dErr < 0.008 && vErr < 0.25)) {
                 c.pos[0] = exT;
                 c.pos[1] = eyT;
@@ -5453,13 +5479,13 @@ export function createApart() {
               const bTy = subSlow ? bC.ty : bC.ty0 + bC.vTy * t1;
               const rTx = subSlow ? c.tx : c.tx0 + c.vTx * t1;
               const rTy = subSlow ? c.ty : c.ty0 + c.vTy * t1;
-              const dTarget = Math.hypot(bTx - rTx, bTy - rTy);
+              const dTarget = hypot2(bTx - rTx, bTy - rTy);
               const dMin = Math.min(dTarget, JOLT.minPair * scale);
               const bPx = bC.active ? bC.pos[0] : bTx;
               const bPy = bC.active ? bC.pos[1] : bTy;
               const dx = bPx - c.pos[0];
               const dy = bPy - c.pos[1];
-              const d = Math.hypot(dx, dy);
+              const d = hypot2(dx, dy);
               if (d > 1e-6 && d < dMin) {
                 const push = Math.min(dMin - d, 0.025 * (h * 60));
                 const ux = dx / d;
@@ -5503,7 +5529,7 @@ export function createApart() {
                 const aTy = subSlow ? aC.ty : aC.ty0 + aC.vTy * t1;
                 const bTx = subSlow ? bC.tx : bC.tx0 + bC.vTx * t1;
                 const bTy = subSlow ? bC.ty : bC.ty0 + bC.vTy * t1;
-                const dTarget = Math.hypot(bTx - aTx, bTy - aTy);
+                const dTarget = hypot2(bTx - aTx, bTy - aTy);
                 const dMin = Math.min(dTarget, 0.98 * scale);
                 const aPx = aC.active ? aC.pos[0] : aTx;
                 const aPy = aC.active ? aC.pos[1] : aTy;
@@ -5511,14 +5537,14 @@ export function createApart() {
                 const bPy = bC.active ? bC.pos[1] : bTy;
                 const dx = bPx - aPx;
                 const dy = bPy - aPy;
-                const d = Math.hypot(dx, dy);
+                const d = hypot2(dx, dy);
                 if (d > 1e-6 && d < dMin && dTarget > d + 1e-4) {
                   const k = clamp((dMin - d) / (dTarget - d), 0, 0.5);
                   const ux = dx / d;
                   const uy = dy / d;
                   if (aC.active) {
                     const lx = aTx - aC.pos[0], ly = aTy - aC.pos[1];
-                    const ll = Math.hypot(lx, ly);
+                    const ll = hypot2(lx, ly);
                     const ak = ll * k > nonPairStep && ll > 1e-6 ? nonPairStep / ll : k;
                     aC.pos[0] += lx * ak;
                     aC.pos[1] += ly * ak;
@@ -5530,7 +5556,7 @@ export function createApart() {
                   }
                   if (bC.active) {
                     const lx = bTx - bC.pos[0], ly = bTy - bC.pos[1];
-                    const ll = Math.hypot(lx, ly);
+                    const ll = hypot2(lx, ly);
                     const bk = ll * k > nonPairStep && ll > 1e-6 ? nonPairStep / ll : k;
                     bC.pos[0] += lx * bk;
                     bC.pos[1] += ly * bk;
@@ -5567,6 +5593,13 @@ export function createApart() {
           pr[0] = it.ox;
           pr[1] = it.oy;
         } else prevRaw.set(it.p.id, [it.ox, it.oy]);
+      }
+      if (!track) {
+        // Every man in the list has an offset now: with no more offsets
+        // than men, and no man twice, nobody has gone.
+        if (off.size === list.length && drawn.size === list.length && prevRaw.size === list.length && !glides.size && !jolts.size && !shiftedByPair.size && !pairShift.size && moved.size === list.length) return;
+        seen.clear();
+        for (const it of list) seen.add(it.p.id);
       }
       for (const id of off.keys()) if (!seen.has(id)) off.delete(id);
       for (const id of drawn.keys()) if (!seen.has(id)) drawn.delete(id);
@@ -5667,9 +5700,9 @@ function laneBy(state, p) {
     // Caught in jet motion: across in front of him from far enough off to
     // get there, else behind him. He is at full speed, so the bend is long.
     const way = route.side;
-    let [ux, uy] = [pts[0].x - home.x, (pts[0].y - home.y) * 1.6];
-    const l = Math.hypot(ux, uy) || 1;
-    [ux, uy] = [ux / l, uy / l];
+    let ux = pts[0].x - home.x, uy = (pts[0].y - home.y) * 1.6;
+    const l = hypot2(ux, uy) || 1;
+    ux = ux / l; uy = uy / l;
     const sg = (ux < 0 ? -1 : 1) * (-hx * way > 2.3 ? 1 : -1);
     return { ux, uy, nx: -uy * sg, ny: ux * sg, long: 1.5 };
   }
@@ -5677,8 +5710,8 @@ function laneBy(state, p) {
     // Lined up wide of him: across in front of him, upfield of the spot.
     let ux = pts[0].x - home.x;
     let uy = (pts[0].y - home.y) * 1.6;
-    const l = Math.hypot(ux, uy) || 1;
-    [ux, uy] = [ux / l, uy / l];
+    const l = hypot2(ux, uy) || 1;
+    ux = ux / l; uy = uy / l;
     const sg = ux < 0 ? -1 : 1;
     return { ux, uy, nx: -uy * sg, ny: ux * sg };
   }
@@ -5772,7 +5805,7 @@ export function createRoundQb() {
         let all = on;
         // (The man who caught it comes back at his own pace.)
         if (aimed && state.carrier === p.id) all = own || q.down > 0 ? 0 : 1;
-        const inside = Math.hypot(dx, dy) < far && all > 0;
+        const inside = hypot2(dx, dy) < far && all > 0;
         if (!L) {
           if (!inside) continue;
           lanes.set(p.id, (L = { ...laneBy(state, p), dx: 0, dy: 0, v: 0, turn: 0 }));
@@ -5791,13 +5824,13 @@ export function createRoundQb() {
         // (He comes back onto his line only as he runs: slowed or stopped,
         // and left behind by the drop, he eases back.)
         if (!cut && was > want && (k >= 1 || (fading && !(p.down > 0) && (aimed || (state.carrier !== p.id && on > 0))))) {
-          const sp = Math.hypot(pvx, pvy);
+          const sp = hypot2(pvx, pvy);
           const pace = (aimed ? keeps < 1 : on < 1) ? Math.max(2.5 * room, 0.6 * sp) : Math.max(ROUND_QB.home[0] * room, (ROUND_QB.home[1] + ROUND_QB.home[2] * sp) * sp) + 3 * Math.max(0, was - want - 0.3 * room); // (hurrying a little once far behind)
           off = Math.max(want, was - pace * el);
         }
         let mx = L.nx * off - L.dx;
         let my = L.ny * off - L.dy;
-        const step = Math.hypot(mx, my);
+        const step = hypot2(mx, my);
         const rate = ROUND_QB.rate + (ROUND_QB.steered[1] - ROUND_QB.rate) * Math.min(1, 4 * steer);
         const most = cut ? Infinity : rate * room * el;
         if (step > most) {
@@ -5819,7 +5852,7 @@ export function createRoundQb() {
           if (gone && Math.abs(L.v) < 0.05) L.v = 0;
           const vx = pvx + L.nx * L.v;
           const vy = pvy + L.ny * L.v;
-          const sp = Math.hypot(pvx, pvy);
+          const sp = hypot2(pvx, pvy);
           const kind = it.pose.kind;
           let turn = 0;
           if (kind === "run" && sp > 1) {
@@ -5922,10 +5955,10 @@ const LIMB = { hand: 20, arm: 36, foot: 22 };
 const LOWERS = [12, 9];
 // `at` moved `k` of the way to `to`, and no further than `most`.
 function toward(at, to, k, most) {
-  const d = [(to[0] - at[0]) * k, (to[1] - at[1]) * k, (to[2] - at[2]) * k];
-  const far = Math.hypot(d[0], d[1], d[2]);
+  const d0 = (to[0] - at[0]) * k, d1 = (to[1] - at[1]) * k, d2 = (to[2] - at[2]) * k;
+  const far = hypot3(d0, d1, d2);
   const f = far > most ? most / far : 1;
-  for (let j = 0; j < 3; j++) at[j] += d[j] * f;
+  at[0] += d0 * f; at[1] += d1 * f; at[2] += d2 * f;
 }
 
 // The fastest a man is drawn turning on his feet (radians a second).
@@ -5975,7 +6008,8 @@ function hipsFor(r, look, travel, sp) {
   let hips = look;
   let way = null;
   let least = Infinity;
-  for (const a of WAYS) {
+  for (let i = 0; i < WAYS.length; i++) {
+    const a = WAYS[i];
     const same = r.way === a;
     const most = a === 0 ? Infinity : (a === Math.PI ? BACKWARD : SIDEWAYS) + (same ? KEEPS[0] : 0);
     if (sp > most) continue;
@@ -6003,6 +6037,14 @@ const ROUND = [0.5, 0.7, 1.05];
 export function overShoulder(look, chest = null) {
   const twist = chest === null ? clamp(look * ROUND[0], -ROUND[1], ROUND[1]) : chest;
   return [twist, clamp(look - twist, -ROUND[2], ROUND[2])];
+}
+// Its shoulders' share alone.
+const twistOf = (look, chest = null) => (chest === null ? clamp(look * ROUND[0], -ROUND[1], ROUND[1]) : chest);
+// The look laid on top of a pose's own twist and head (r.own).
+function looking(o, r, twist, yaw) {
+  o.twist = r.own[0] + twist;
+  o.headYaw = clamp(r.own[1] - twist - yaw, -1.75, 1.75);
+  return o;
 }
 // How far round he looks was eased from where it was round his hips, a
 // tenth of a second behind. But his hips turn at up to 14 radians a second
@@ -6053,10 +6095,9 @@ export function createMotion() {
       const py = p.y + (on ? on.dy : 0);
       const vx = on ? on.vx : p.vx || 0;
       const vy = on ? on.vy : p.vy || 0;
-      const sp = Math.hypot(vx, vy);
+      const sp = hypot2(vx, vy);
       // (A facing the simulation hasn't got, which is not a number, never
-      // reaches the picture: he stays as he was.)
-      const sane = (a, or) => (Number.isFinite(a) ? a : or);
+      // reaches the picture: he stays as he was. sane().)
       if (!r) {
         // (A man carried over into the next snap starts facing the way he
         // was drawn facing, and turns from there: ctx.from, id to
@@ -6075,12 +6116,12 @@ export function createMotion() {
       else if (clocked || r.beatAt !== undefined) r.beatAt = (r.beatAt ?? r.t) + dt;
       // The step the simulation puts a receiver on the ball is not ground
       // he ran: it doesn't count as a stride, or as a cut to a new shot.
-      const moved = Math.max(0, Math.hypot(px - r.x, py - r.y) - catchHop(ctx.state, p, r));
+      const moved = Math.max(0, hypot2(px - r.x, py - r.y) - catchHop(ctx.state, p, r));
       const jump = moved > 1.5;
-      const e = (rate) => 1 - Math.exp(-dt * rate);
       r.on = !!on;
       // (How he is reacting after a score, and for how long: createAfter.)
-      [r.act, r.since, r.beat, r.mine, r.low] = on && on.act ? [on.act, on.since || 0, on.beat || 0, on.own || 0, false] : [null, 0, 0, 0, !!(on && on.low)];
+      if (on && on.act) { r.act = on.act; r.since = on.since || 0; r.beat = on.beat || 0; r.mine = on.own || 0; r.low = false; }
+      else { r.act = null; r.since = 0; r.beat = 0; r.mine = 0; r.low = !!(on && on.low); }
       // (walks: walked to a place after a score. captured.js.)
       r.walks = !!(on && on.goes);
       const baseFace = ctx.snap ? sane(p.facing, Math.PI / 2) : r.face;
@@ -6145,7 +6186,7 @@ export function createMotion() {
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
-          if (r.way !== null) [looks, want] = [want, r.face];
+          if (r.way !== null) { looks = want; want = r.face; }
         } else if (sp > 1.2) {
           looks = want;
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
@@ -6163,7 +6204,7 @@ export function createMotion() {
       if (p.side === "O" && !on && r.cur && r.cur.sets && (ctx.state.phase === "live" || ctx.state.phase === "air")) {
         const w = squaresTo(p, ctx.state, ctx.replay, BY.sees);
         const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay, false, ctx.lead || 0) : null;
-        const g = (by && givesWay(ctx.state, by, true, ctx.replay, false, ctx.lead || 0)) || [0, 0];
+        const g = (by && givesWay(ctx.state, by, true, ctx.replay, false, ctx.lead || 0)) || STAYS;
         if (jump || ctx.snap) r.gave = by ? { at: [g[0], g[1]], v: [0, 0] } : null;
         else if (by || r.gave) {
           if (!r.gave) r.gave = { at: [0, 0], v: [0, 0] };
@@ -6277,7 +6318,7 @@ export function createMotion() {
         }
       } else {
         const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
-        r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
+        r.face += clamp(swing * easeBy(dt, (want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
         if (dt > 0 || !clocked) r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
       }
       // Track trench contact onset for the trunk impact jolt (carry-in on the
@@ -6293,7 +6334,7 @@ export function createMotion() {
           if (roleJolt === "rush") amp = clamp(r.sp / 5.5, 0.35, 1.15);
           else {
             const rm = p.block.rusherId ? st.byId[p.block.rusherId] : null;
-            const vIn = rm ? Math.hypot((rm.vx || 0) - (p.vx || 0), (rm.vy || 0) - (p.vy || 0)) : 5;
+            const vIn = rm ? hypot2((rm.vx || 0) - (p.vx || 0), (rm.vy || 0) - (p.vy || 0)) : 5;
             amp = clamp(vIn / 5.5, 0.45, 1.15);
           }
           r.jolt = { role: roleJolt, t: 0, amp };
@@ -6320,19 +6361,20 @@ export function createMotion() {
         held = clamp(r.look + (other ? -1 : 1) * (goes - angleDiff(r.face, faced)), -Math.PI, Math.PI);
       }
       r.watch = looks;
-      r.look = jump || ctx.snap ? round : held + (round - held) * e(10);
-      r.sp += (sp - r.sp) * (jump ? 1 : e(14));
+      r.look = jump || ctx.snap ? round : held + (round - held) * easeBy(dt, 10);
+      r.sp += (sp - r.sp) * (jump ? 1 : easeBy(dt, 14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);
         const s = Math.sin(r.face);
         const f = (vx * c + vy * s) / sp;
         const rt = (vx * s - vy * c) / sp;
-        r.sF += (f - r.sF) * (jump ? 1 : e(12));
-        r.sR += (rt - r.sR) * (jump ? 1 : e(12));
+        const e12 = jump ? 1 : easeBy(dt, 12);
+        r.sF += (f - r.sF) * e12;
+        r.sR += (rt - r.sR) * e12;
       }
       if (dt > 0) {
         const w = clamp(angleDiff(r.face, r.facing) / dt, -8, 8);
-        r.turn += (-w - r.turn) * e(8);
+        r.turn += (-w - r.turn) * easeBy(dt, 8);
       }
       // One full cycle (two steps) covers more ground the faster he goes.
       if (!jump) r.ph += (moved / ((r.sF < -0.35 ? 0.72 : 1) * (1.0 + 0.38 * r.sp))) * Math.PI * 2;
@@ -6344,7 +6386,7 @@ export function createMotion() {
       // (Whether he took the snap from under center: his hands come up
       // from there.)
       if (ctx.state.phase === "presnap") r.under = p === ctx.state.qb && p.y > ctx.state.los - 2.2;
-      const T = target(p, ctx, r, now);
+      const T = target(p, ctx, r, now, !r.cur || !!ctx.snap || jump);
       if (ctx.state.phase === "presnap") r.stanced = (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || p.pos === "TE") && (T.kind === "three" || T.kind === "two");
       T.walks = r.walks;
       T.face = r.face;
@@ -6352,7 +6394,8 @@ export function createMotion() {
       // Looking round: shoulders and head turned from his hips. (On the
       // ground he doesn't: it goes out of him as he goes down, as fast as
       // the rest of him does, and comes back as he gets up.)
-      r.lying = jump || ctx.snap || !r.cur ? (T.kind === "down" ? 1 : 0) : r.lying + ((T.kind === "down" ? 1 : 0) - r.lying) * e(T.rate);
+      const a = easeBy(dt, T.rate);
+      r.lying = jump || ctx.snap || !r.cur ? (T.kind === "down" ? 1 : 0) : r.lying + ((T.kind === "down" ? 1 : 0) - r.lying) * a;
       T.look = r.look * (1 - r.lying);
       // A man who has been beaten turns to run after his man with his head
       // on him: his hips turn as fast as a man turns (BY.pivots) and his
@@ -6362,7 +6405,7 @@ export function createMotion() {
       // turn no faster than his hips may; his head takes the rest. Once he
       // is no longer beaten it goes back as it was, as fast, and is let go.
       if (T.beaten || r.chest != null) {
-        const wants = overShoulder(T.look)[0];
+        const wants = twistOf(T.look);
         const was = r.chest ?? r.twisted ?? wants;
         const hips = angleDiff(r.face, faced);
         const cDt = ctx.state.phase !== "dead" && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
@@ -6375,7 +6418,7 @@ export function createMotion() {
       if (free) {
         const wants = freeChest(free, T.look);
         if (free.fresh !== false && !jump && !ctx.snap && r.twisted !== undefined) { free.chest = r.twisted; free.fresh = false; }
-        free.chest = jump || ctx.snap || free.fresh !== false ? wants : free.chest + clamp((wants - free.chest) * e(free.aim !== null ? 30 : 14), -16 * dt, 16 * dt);
+        free.chest = jump || ctx.snap || free.fresh !== false ? wants : free.chest + clamp((wants - free.chest) * easeBy(dt, free.aim !== null ? 30 : 14), -16 * dt, 16 * dt);
         free.fresh = false;
         T.chest = free.chest;
         T.free = free;
@@ -6388,13 +6431,14 @@ export function createMotion() {
       if (free) r.freeChest = free.chest;
       if (st.free && p === st.qb && !on && st.phase === "live" && scrambling(st) && !meshWith(st) && T.kind !== "down") T.room = true;
       if (helmet !== null) T.helmet = true;
-      const [twist, yaw] = overShoulder(T.look, T.chest);
+      const twist = twistOf(T.look, T.chest), yaw = clamp(T.look - twist, -ROUND[2], ROUND[2]);
       r.twisted = twist;
       if (twist) {
         // His arms go round with his shoulders.
         const c = Math.cos(twist);
         const s = Math.sin(twist);
-        for (const h of T.hands) {
+        for (let i = 0; i < 2; i++) {
+          const h = T.hands[i];
           const f = h[0] - T.pelvisF;
           h[0] = T.pelvisF + f * c + h[1] * s;
           h[1] = -f * s + h[1] * c;
@@ -6404,25 +6448,19 @@ export function createMotion() {
       // are eased with the rest of it. The look is not eased again: it is
       // where his head is already. A pose's head is turned from his hips,
       // not from his shoulders.)
-      const looking = (o) => {
-        o.twist = r.own[0] + twist;
-        o.headYaw = clamp(r.own[1] - twist - yaw, -1.75, 1.75);
-        return o;
-      };
       const c = r.cur;
       if (!c || ctx.snap || jump) {
-        r.own = [T.twist, T.headYaw];
+        r.own[0] = T.twist; r.own[1] = T.headYaw;
         r.handV[0][0] = r.handV[0][1] = r.handV[0][2] = 0;
         r.handV[1][0] = r.handV[1][1] = r.handV[1][2] = 0;
         r.cur = T;
-        return looking(T);
+        return looking(T, r, twist, yaw);
       }
-      const a = e(T.rate);
-      const b = e(T.limbRate);
+      const b = easeBy(dt, T.limbRate);
       r.own[0] += (T.twist - r.own[0]) * a;
       r.own[1] += (T.headYaw - r.own[1]) * a;
-      for (const k of NUM) if (k !== "twist" && k !== "headYaw") c[k] += (T[k] - c[k]) * a;
-      looking(c);
+      c.pelvisF += (T.pelvisF - c.pelvisF) * a; c.pelvisZ += (T.pelvisZ - c.pelvisZ) * a; c.pitch += (T.pitch - c.pitch) * a; c.roll += (T.roll - c.roll) * a; c.headPitch += (T.headPitch - c.headPitch) * a; c.fall += (T.fall - c.fall) * a;
+      looking(c, r, twist, yaw);
       // (However quickly a pose asks for them, a hand or a foot goes no
       // faster than a man's does: a defender's hand to a ball arriving was
       // up in one frame.)
@@ -6432,7 +6470,7 @@ export function createMotion() {
       // running it was down in four frames, a punch downward. Not the
       // hand of a man who has taken it: that goes to the ball.)
       const lowers = (c.reach || 0) > (T.reach || 0) + 1e-6 && ctx.state.carrier !== p.id;
-      const slow = lowers ? Math.min(b, e(LOWERS[0])) : b;
+      const slow = lowers ? Math.min(b, easeBy(dt, LOWERS[0])) : b;
       const dampHands = (T.kind === "block" || T.kind === "rush") && dt > 0 && !lowers;
       for (let i = 0; i < 2; i++) {
         toward(c.feet[i], T.feet[i], b, LIMB.foot * dt);

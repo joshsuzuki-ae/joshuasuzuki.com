@@ -154,7 +154,7 @@ export default function make() {
         P.feet.x.fill(0); P.feet.y.fill(0); P.feet.any = false; P.feet.had = NaN; P.feet.fresh = true; P.feet.sw.fill(0);
         for (const k of KEYS) { P[k].x = 0; P[k].v = 0; }
       }
-      const h = step;
+      const h = dt > step ? dt : step;
       const took = !cut && m.owned > 0 ? m.took : null;
       const edit = took && m.over && took.kind === "anticipate" && took.role === "rush" ? m.mix : 0;
       const was = Math.max(P.drive.x, P.gather.x, P.reach.x);
@@ -235,7 +235,7 @@ export default function make() {
       o.close = clamp(P.close.x, 0, 1); o.side = P.side || P.pref; o.rush = P.rush;
       o.to = wrap(P.to - m.frame.face);
       o.beat = F.play.t * 9 + m.seed;
-      shape(m, o, P.feet, step, m.cut);
+      shape(m, o, P.feet, dt > step ? dt : step, m.cut);
     },
   };
 }

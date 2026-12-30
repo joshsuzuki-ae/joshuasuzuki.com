@@ -1325,7 +1325,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);
   for (const own of ["recordSnap", "advanceFlow", "createFlow", "gradeSnap", "step("]) assert.ok(!src["main.js"].includes(own), `main.js runs its own ${own}`);
   // The flow keys the snaps under first person's options, on the clock it is given, and says how far past the last step the picture is.
-  assert.match(src["main.js"], /oracle: createOracle\(\),/, "the oracle goes to the flow as it is");
+  assert.match(src["main.js"], /oracle: createOracle\(\{ onDemand: true \}\),/, "the oracle goes to the flow as it is");
   assert.match(src["main.js"], /gameOptions: \{ snapOptions \}/);
   assert.match(src["main.js"], /\n  clock,\n/, "the flow runs on first person's clock");
   assert.match(src["main.js"], /flow\.lead/);
@@ -1348,7 +1348,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias, \.\.\.\(weight \? \{ weight \} : \{\}\) \}\)/);
   assert.match(src["main.js"], /const small = Math\.min\(window\.innerWidth, window\.innerHeight\) < 600;/, "phone-size check matches QB1 (short side under 600)");
   assert.match(src["main.js"], /antialias: aaParam !== null \? aaParam !== "0" : \(window\.devicePixelRatio \|\| 1\) < 2,/, "antialiasing turns off on dense screens (dpr >= 2) unless ?aa is set");
   assert.match(src["main.js"], /small,\n\s*sidelines: true,/, "first person takes phone small savings while keeping sideline benches and people");
@@ -2015,7 +2015,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.equal(keyIsHere({ game: { mode: "situation" }, scenario: { analysis: null } }, { keyPending: () => false }), true, "Situations snapping stays non-blocking while Daily keeps first-key guard");
   assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
-  assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
+  assert.match(mainSrc, /updateSituationClockHud\(scoreboard\.clockCell\(\), app\.game, panel, liveElapsed\)/, "tickHud syncs both scorebug and side-card clock");
   assert.match(mainSrc, /scoreboard\.show\(parts, sitMode && \(\(bug\) => updateSituationClockHud\(bug, app\.game, panel, sitLiveElapsed\(s\)\)\)\);/, "a refreshed scorebug keeps the live clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
@@ -3446,7 +3446,7 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
 
   assert.match(picSrc, /small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false/, "first person opts into calmCrowd/vibrant, keeps sidelines on by default, and skips standing-crowd textures it never shows");
-  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
+  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias, \.\.\.\(weight \? \{ weight \} : \{\}\) \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 2px;/, "first person applies squared broadcast scorebug/clockbug styling");

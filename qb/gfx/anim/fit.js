@@ -3,6 +3,9 @@
 import { B, BONES, NB, PARENT, createSkeleton } from "./skeleton.js";
 import { STRIDE, groupClips } from "./locomotion/library.js";
 import { get3, get4, put4, dot, norm, ID, qi, qm, qv, between } from "./vec.js";
+import { v4, get4To, qmTo } from "./scratch.js";
+
+const tq = v4();
 
 // The child each bone points at.
 const NEXT = { upperarm_l: "lowerarm_l", lowerarm_l: "hand_l", upperarm_r: "lowerarm_r", lowerarm_r: "hand_r", thigh_l: "calf_l", calf_l: "foot_l", thigh_r: "calf_r", calf_r: "foot_r" };
@@ -17,7 +20,7 @@ export function poseFit(src, sk) {
   const from = createSkeleton(src), { C, pre } = turns(src, sk, from), back = C.map(qi), front = pre.map(qi);
   const live = [];
   for (let i = 1; i < NB; i++) if (Math.abs(C[i][3]) < 0.99999 || Math.abs(pre[i][3]) < 0.99999) live.push(i);
-  const swap = (a, b) => (q) => { for (const i of live) put4(q, i * 4, qm(a[i], qm(get4(q, i * 4), b[i]))); };
+  const swap = (a, b) => (q) => { for (const i of live) put4(q, i * 4, qmTo(tq, a[i], qmTo(tq, get4To(tq, q, i * 4), b[i]))); };
   return { k: legs(sk.rig) / legs(from.rig), into: swap(pre, C), out: swap(front, back), socketIn: (v) => qv(pre[27], v), socketOut: (v) => qv(front[27], v) };
 }
 

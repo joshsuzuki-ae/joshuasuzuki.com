@@ -47,9 +47,9 @@ function point(camera, c) {
 // players: "drawn" and motion: "eased" hold the players the world falls back
 // to (drawn in code, moved by eased poses), to compare them with. `world`
 // is given only by picture-next.js.
-export function createPicture(canvas, { antialias = true, small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false, world = null } = {}) {
+export function createPicture(canvas, { antialias = true, small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false, world = null, weight = null } = {}) {
   try {
-    world ||= createWorld(canvas, { antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias });
+    world ||= createWorld(canvas, { antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias, ...(weight ? { weight } : {}) });
   } catch {
     return null;
   }

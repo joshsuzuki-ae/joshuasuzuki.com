@@ -16,6 +16,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
 import { createSteadyEye, seatedWithin } from "./interpolate.js";
+import { restScene } from "./weight-rest.js";
 
 export { THREE };
 // The credit lines the players' model and motion ask for: a game that
@@ -63,11 +64,12 @@ export function carried(at, was, now, frame = null) {
 export function createWorld(canvas, opts = {}) {
   const small = !!opts.small;
   const sidelines = opts.sidelines === undefined ? !small : !!opts.sidelines;
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles, precipitation: opts.precipitation !== false });
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false, finePoles: !!opts.finePoles, precipitation: opts.precipitation !== false, weight: opts.weight || null });
   let W = 1;
   let H = 1;
   let lost = null;
   let disposed = false;
+  if (opts.weight) restScene(scene, canvas, opts.weight);
   canvas.addEventListener("webglcontextlost", (ev) => {
     ev.preventDefault();
     if (!disposed && lost) lost();

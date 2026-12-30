@@ -1,9 +1,7 @@
 // Small DOM helpers the result pieces share.
 import { h } from "../../../js/ui/dom.js";
 
-export const setText = (el, t) => {
-  if (el.textContent !== t) el.textContent = t;
-};
+export { setText } from "./text.js";
 export const setAttr = (el, k, v) => {
   if (el.getAttribute(k) !== v) el.setAttribute(k, v);
 };

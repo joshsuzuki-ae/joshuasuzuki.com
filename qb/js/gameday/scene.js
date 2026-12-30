@@ -18,6 +18,7 @@ import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
 import { createInterpolator, createAngleTrack } from "./interpolate.js";
 import { atmosphereFor } from "./atmosphere.js";
+import { createSlim } from "./weight-scene.js";
 
 // The Gameday scene: the field, the stadium, the 22, the ball and the art on
 // the turf, lit for the kickoff and the weather. It knows nothing about where
@@ -702,7 +703,7 @@ export function createPlayerAssets({
 // catch, the default) or "eased" (poses eased together, always). Both
 // defaults load a file each (assets/); until it arrives, and if it can't be
 // had, the players are drawn in code and move by eased poses.
-export function createScene({ canvas, antialias = true, small = false, sidelines = !small, strict = false, players = "skinned", motion: moves = "captured", calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false, precipitation = false }) {
+export function createScene({ canvas, antialias = true, small = false, sidelines = !small, strict = false, players = "skinned", motion: moves = "captured", calmCrowd = false, vibrant = false, cheerCrowd = true, finePoles = false, precipitation = false, weight = null }) {
   const bodyShadowsOn = bodyShadowsAsked(globalThis.location ? globalThis.location.search : "");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -713,6 +714,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   renderer.debug.checkShaderErrors = false;
   const scene = new THREE.Scene();
   const U = visionUniforms();
+  // (weight-scene.js: First Person's lighter scene.)
+  const slim = weight ? createSlim(weight, renderer) : null;
   const std = (o) => patchVision(new THREE.MeshStandardMaterial(o), U);
 
   // The field.
@@ -738,6 +741,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   fieldTex.onUpdate = () => {
     fieldCanvas.width = fieldCanvas.height = 0;
   };
+  if (slim) slim.field({ tex: fieldTex, canvas: fieldCanvas, mat: fieldMat, size: fieldSize });
 
   // Scrimmage and the line to gain, laid on the turf like the TV lines.
   const lineGeo = new THREE.PlaneGeometry(1, 1);
@@ -812,7 +816,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const helmetOpts = vibrant ? VIBRANT_HELMET : HELMET;
   const stripeOpts = vibrant ? { roughness: 0.22, metalness: 0.04, envMapIntensity: 0.95 } : { roughness: 0.3, metalness: 0 };
   const maskOpts = vibrant ? { roughness: 0.35, metalness: 0.42 } : { roughness: 0.45, metalness: 0.3 };
-  const bodies = createBodies({
+  let bodies = createBodies({
     capacity: 22,
     numbers: true,
     shadows: true,
@@ -829,7 +833,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   });
   scene.add(bodies.group);
   // (Their bodies are one mesh, the one that isn't painted by an image.)
-  const drawnBody = bodies.group.children.find((o) => o.isMesh && !o.isInstancedMesh && o.material.vertexColors);
+  let drawnBody = bodies.group.children.find((o) => o.isMesh && !o.isInstancedMesh && o.material.vertexColors);
   const ghostHelmet = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide });
   const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: ghostHelmet, skin: ghostHelmet, shoe: ghostHelmet } });
   ghosts.group.renderOrder = 4;
@@ -924,6 +928,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
           ...gearMaterials,
         },
         numbers: plates,
+        store: slim && slim.held,
       });
       skinned.group.visible = false;
       skinned.gearShadows(rung.gear);
@@ -949,7 +954,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let drawnAs = "drawn";
   let playersMs = 0;
 
-  const ball = createBall(std);
+  const ball = createBall(slim ? slim.ball(std) : std);
   scene.add(ball.group);
   const art = createTurfArt();
   scene.add(art.mesh);
@@ -979,7 +984,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
   scene.fog = new THREE.Fog(0xffffff, 170, 900);
 
-  const stadium = createStadium({ scene, renderer, small, sidelines, calmCrowd, vibrant, cheerCrowd, finePoles });
+  const stadium = createStadium({ scene, renderer, small, sidelines, calmCrowd, vibrant, cheerCrowd, finePoles, slim: slim && slim.stadium });
   const falling = precipitation ? createFalling(small ? FALLS / 2 : FALLS) : null;
   if (falling) scene.add(falling.mesh);
   let atm = null;
@@ -1000,6 +1005,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       l.visible = !!cfg;
       l.castShadow = !!cfg && casts;
       drawShadow(l, l.castShadow && drawn ? rung.shadow : 0);
+      if (slim) slim.shadow(l, l.castShadow && drawn ? rung.shadow : 0);
       if (!cfg) return;
       l.color.set(cfg.color);
       l.intensity = cfg.intensity;
@@ -1048,7 +1054,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       applyLights();
     }
     stadium.setTheme(theme, atm);
-    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}`;
+    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}${slim ? slim.fieldTag() : ""}`;
     if (fk !== fieldKey) {
       [fieldCanvas.width, fieldCanvas.height] = fieldSize;
       fieldKey = fk;
@@ -1056,7 +1062,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       turfU.uGrassA.value.set(pal.a);
       turfU.uGrassB.value.set(pal.b);
       turfU.uLine.value.set(pal.line);
-      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
+      (slim ? slim.paintField : paintField)(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
       fieldTex.needsUpdate = true;
     }
     const nk = `${theme.offense.jersey}|${theme.offense.number}|${theme.offense.outline}|${theme.defense.jersey}|${theme.defense.number}|${theme.defense.outline}`;
@@ -1104,6 +1110,13 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     renderer.setPixelRatio(dpr * rung.scale);
     renderer.setSize(W, H, false);
   }
+  const rungNow = (k) => (slim ? slim.rung(rungFor(k, small), k, dpr) : rungFor(k, small));
+  if (slim)
+    slim.on(() => {
+      rung = rungNow(rungIndex);
+      applySize();
+      applyLights();
+    });
 
   // frame: { state, view, now, figScale, focus: [x, y] the camera's ground
   // target, camera }, and optionally: ballScale (the ball beyond true size,
@@ -1455,6 +1468,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       // (Out of the scene, the bodies drawn in code have nothing compiled
       // for them that they won't be there to use.)
       if (drawnAs === "drawn") scene.remove(bodies.group);
+      if (slim && drawnAs === "drawn") [bodies, drawnBody] = [slim.drop(bodies), null];
       drawnAs = rung.players;
     }
     numberSheet(drawnAs === "drawn");
@@ -1675,13 +1689,14 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       W = w;
       H = h;
       dpr = r;
+      if (slim) rung = rungNow(rungIndex);
       applySize();
     },
     setQuality(i) {
       const k = Math.max(0, Math.min(RUNGS.length - 1, i | 0));
       if (k === rungIndex) return;
       rungIndex = k;
-      rung = rungFor(k, small);
+      rung = rungNow(k);
       applySize();
       applyLights();
       stadium.setDetail(rung.sidelines);
@@ -1703,6 +1718,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
         rung: rungIndex,
         scale: rung.scale,
         shadow: rung.shadow,
+        ...(slim ? { weight: slim.stats() } : {}),
         playersMs,
         players: { as: drawnAs, near: drawnAs === "drawn" ? 0 : skinned.drawn.near, motion: captured ? "captured" : "eased", ...loading },
       };
@@ -1717,6 +1733,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     },
     dispose() {
       playerAssets.dispose();
+      if (slim) slim.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

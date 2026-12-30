@@ -70,6 +70,14 @@ export function tagAt(list, x, y, { k = 1, touch = false, cycled = false, order 
   return best;
 }
 
+// How far up the page's order a tag's element stands. Tags sit in a
+// carrier of their own (hud/tags-carrier.js).
+export function rankIn(root, e) {
+  if (!e || !root.children) return 1e4;
+  const up = e.parentNode;
+  return Array.prototype.indexOf.call(root.children, up && up !== root && up.parentNode === root ? up : e);
+}
+
 // The box around a man's body, as main.js works it out for a mark.
 export function bodyOf(at, screen) {
   const top = screen(at.head[0], at.head[1], at.head[2] + 0.08);
@@ -97,10 +105,7 @@ export function createTurnInput(page, T) {
   let origin = { left: 0, top: 0 };
 
   const measure = () => { origin = root.getBoundingClientRect(); return origin; };
-  const rankOf = (id) => {
-    const e = els.get(id);
-    return e && root.children ? Array.prototype.indexOf.call(root.children, e) : 1e4;
-  };
+  const rankOf = (id) => rankIn(root, els.get(id));
 
   // What stands in for the element of a tag on one board.
   function elFor(id, drawn) {

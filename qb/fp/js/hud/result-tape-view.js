@@ -4,7 +4,8 @@ import { h, kbd, clear } from "../../../js/ui/dom.js";
 import { cue, icon } from "./kit.js";
 import { tapeCaption, holdFor, closingBeat } from "./result-tape-model.js";
 import { createTapeControl, BEAT_HOLD_MS } from "./result-tape.js";
-import { transport } from "./result-transport.js";
+import { transport, glides } from "./result-transport.js";
+import { thins } from "./transport-lean.js";
 
 export function createTapeView(host) {
   const { app, flow, tapeEl, dt } = host;
@@ -55,6 +56,7 @@ export function createTapeView(host) {
   const tPrev = act(() => tape.prev(), "tab");
   const deckT = transport({
     what: "tape",
+    lean: thins(host),
     dataset: { range: { all22Range: "" } },
     onToggle: tToggle,
     onRestart: tRestart,
@@ -142,8 +144,8 @@ export function createTapeView(host) {
   }
 
   function syncTape() {
-    if (!tape.active) return;
-    deckT.draw(tape.t, Math.max(dt, tape.duration), tape.paused ? "play" : "pause", false);
+    if (!tape.active) return deckT.track.rest();
+    deckT.draw(tape.t, Math.max(dt, tape.duration), tape.paused ? "play" : "pause", false, !tape.paused && !tape.holding && glides(host) ? tape.speed : 0);
     deckT.pace(tape.speed, tape.speed !== 0.5);
     const k = tape.beat;
     if (tRoot.classList.contains("between") === tape.holding) tRoot.classList.toggle("between", !tape.holding);

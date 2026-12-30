@@ -86,6 +86,9 @@ export function createAmbience(mixer, bank, { dice = Math.random, log = () => {}
     get weather() {
       return now;
     },
+    get on() {
+      return !!(loops.rain || loops.wind);
+    },
     // Follows the game; null for no weather.
     follow(game, theme) {
       const weather = game && game.weather;
