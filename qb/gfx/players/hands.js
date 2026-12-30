@@ -22,10 +22,12 @@ const POSES = {
   open: { t: [52, 20, -10, 0, -4, 0], f: [[17, 0, 6], [2, -2, 5], [-13, 0, 6], [-28, 2, 8]] },
   fist: { t: [-39, 34, -92, 0, 24, 1], f: [[-3, 72, 92], [-3, 72, 94], [-3, 74, 94], [-2, 76, 94]] },
   hold: { t: [36, 22, -12, 2, 14, 0], f: [[12, 18, 22], [1, 18, 23], [-13, 20, 23], [-27, 23, 23]] },
+  // Waiting for a snap: spread, the thumb out and the fingers softly curled.
+  wait: { t: [54, 20, -10, 0, 2, 0], f: [[16, 12, 26], [2, 12, 28], [-13, 14, 30], [-27, 16, 30]] },
 };
 const TIP = 0.58; // bend at the last joint for each degree at the middle one
 const flat = (p, k = 1) => Float64Array.from([...p.t, ...p.f.flatMap(([s, a, b]) => [s, a * k, b * k])]);
-const REST = flat(POSES.rest), OPEN = flat(POSES.open), HOLD = flat(POSES.hold);
+const REST = flat(POSES.rest), OPEN = flat(POSES.open), HOLD = flat(POSES.hold), WAIT = flat(POSES.wait);
 const NP = REST.length;
 
 // ------------------------------------------------------------ the ball
@@ -485,12 +487,17 @@ function drift(V, b) {
   const flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
   return Math.hypot(ball.x - V[0], ball.y - V[1], ball.z - V[2]) + 8 * Math.hypot(b.n[0] * flip - V[3], b.n[1] * flip - V[4], b.n[2] * flip - V[5]) + Math.abs(b.L - V[6]);
 }
-// Moves hand H on by dt. free: [open, fist]. b: { c, n, L, hold, eyes } or null.
+// Takes up the authored fit `b` asks of hand H.
+function ownOf(H, b) {
+  const own = (b && b.fit) || null;
+  if (b && own !== (H.own || null)) { H.own = own; H.stale = true; H.refit = true; }
+  return own;
+}
+// Moves hand H on by dt. free: [open, fist, wait]. b: { c, n, L, hold, eyes } or null.
 // avoid: spheres of the other hand in this hand's frame.
 export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
   const { rig, S, p } = H;
-  const own = (b && b.fit) || null;
-  if (b && own !== (H.own || null)) { H.own = own; H.stale = true; H.refit = true; }
+  const own = ownOf(H, b);
   const target = b ? reach(H, b.c, b.n, b.L, b.hold) : 0;
   const ease = (r) => (snap ? 1 : 1 - Math.exp(-dt * r));
   // `quick` lets go of a ball in a few frames.
@@ -543,7 +550,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     H.fitted = true;
   } else if (H.on === 0) { H.fitted = false; H.off[0] = H.off[1] = H.off[2] = 0; }
 
-  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), k = ease(H.on > 0.5 ? 50 : 16);
+  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), wait = free[2] || 0, k = ease(H.on > 0.5 ? 50 : 16);
   // No joint turns faster than a finger can.
   const most = snap ? 1e9 : 300 * Math.max(0, dt);
   let diff = 0;
@@ -551,6 +558,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     // The thumb crosses over once the fingers have curled.
     const f = j < 6 ? fist * fist * (0.4 + 0.6 * fist) : fist;
     let v = REST[j] + (OPEN[j] - REST[j]) * open + (S.fist[j] - REST[j]) * f;
+    if (wait > 0) v += (WAIT[j] - v) * wait;
     if (H.on > 0) v += (H.fit[j] - v) * H.on;
     const lim = j === 5 ? most / 50 : most, d = clamp((v - p[j]) * k, -lim, lim);
     p[j] += d; diff += Math.abs(d) * (j === 5 ? 50 : 1);
@@ -623,6 +631,7 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
       if (dot(d, d) < (b.L * 0.5 + 0.4) ** 2) {
         invs[i] = qi(turn[i]);
         mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes, fit: b.fit ? b.fit[i] : null };
+        ownOf(hands[i], mines[i]);
       }
     }
   }

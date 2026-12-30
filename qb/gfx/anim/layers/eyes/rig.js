@@ -29,9 +29,9 @@ const newHand = () => ({ on: 1, out: v3(1, 0, 0), along: v3(0, 0, 1), slide: 0, 
 // forward), leans forward and rolls. `low` (0..1) hangs the throwing
 // forearm from the wrist along `hang` and moves the shoulders to suit.
 // `out` (0..1) lets it leave by the side edge instead. `show`: radians the
-// drawn ball is rolled inside the hands. None is carried by mixLayout or
-// copyLayout.
-export const newLayout = () => ({ show: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
+// drawn ball is rolled inside the hands. `wait`: how far the free hands
+// cup for a snap. None is carried by mixLayout or copyLayout.
+export const newLayout = () => ({ show: 0, wait: 0, c: v3(), nose: v3(0, 0, 1), lace: v3(0, 1, 0), hands: [newHand(), newHand()], body: v3(), twist: 0, lean: 0, roll: 0, floor: v3(0, 1, 0), pad: 0.2, low: 0, hang: v3(0.4, 1, 0.3), out: 0 });
 
 const HN = ["on", "slide", "gap", "curl", "pull", "bend", "reach", "side"], HD = ["out", "along", "fwd", "palm", "pole", "seat"];
 const HELD = new Set(["slide", "gap", "reach", "side"]);
@@ -64,11 +64,12 @@ export function mixLayout(o, a, b, t) {
   }
   return o;
 }
-// Sets how far the throwing hand has moved on the ball from `a` to `b`.
-export function regrip(o, a, b, t) {
-  const H = o.hands[1], A = a.hands[1], C = b.hands[1];
+// Sets how far hand `i` (the throwing hand unless told) has moved on the
+// ball from `a` to `b`. `up` may lead with its place along the ball.
+export function regrip(o, a, b, t, i = 1, up = t) {
+  const H = o.hands[i], A = a.hands[i], C = b.hands[i];
   const ia = qi(ballFrame(a.nose, a.lace)), ib = qi(ballFrame(b.nose, b.lace)), q = ballFrame(o.nose, o.lace);
-  for (const k of HELD) H[k] = lerp(A[k], C[k], t);
+  for (const k of HELD) H[k] = lerp(A[k], C[k], k === "slide" ? up : t);
   onBallInto(H.out, A.out, ia, C.out, ib, q, t); onBallInto(H.along, A.along, ia, C.along, ib, q, t);
   onBallInto(H.seat, A.seat, ia, C.seat, ib, q, t);
 }
@@ -82,12 +83,6 @@ export function copyLayout(o, a) {
     set(H.at, A.at); H.fit = A.fit;
   }
   return o;
-}
-
-// Half the football's extent along unit direction `u`.
-export function extent(nose, u, size) {
-  const c = dot(nose, u), a = 0.5 * size * c;
-  return Math.sqrt(a * a + (GIRTH * size) ** 2 * Math.max(0, 1 - c * c));
 }
 
 // Measures of one skeleton that the layout is built from.

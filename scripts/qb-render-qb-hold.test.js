@@ -15,7 +15,7 @@ const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return
 
 const DT = 1 / 60, DEG = 180 / Math.PI, WIDE = 16 / 9, PITCH = -0.07, FOV = 66;
 const ASKED = 0.18; // the length the game asks for the ball in his hands
-const S0 = { t: 2, snap: 0.3, under: false, set: 1.3, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, bob: 0, rock: 0, roam: 0, drift: 0, came: -1 };
+const S0 = { t: 2, snap: 0.3, under: false, set: 1.3, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, bob: 0, rock: 0, roam: 0, drift: 0 };
 let M, V, head, sk, f, size, R, src, srcFk;
 
 test.before(async () => {
@@ -108,7 +108,11 @@ test("no authored grip sinks its fingers in the ball", () => eachRig((rig, kind,
     assert.ok(deep < 1 * rig.size, `${what} ${name} ${i}: ${deep.toFixed(2)} cm in the ball`);
   }
   const tuck = fingers(rig, kind, P.TUCK.r, 1);
-  assert.ok(Math.min(tuck.J[1][3][1], tuck.J[2][3][1]) < -0.42, `${what}: the tuck's fingers stop short of the tip`);
+  // The first two fingers hook over the tip and come down its far side.
+  for (const i of [1, 2]) {
+    const top = Math.min(...tuck.J[i].map((p) => p[1]));
+    assert.ok(top < -0.44 && tuck.J[i][3][1] > top + 0.03, `${what}: the tuck's finger ${i} is not hooked over the tip`);
+  }
 }));
 
 test("carried upright right of centre, tail up, laces away, the off hand lower", () => {
@@ -135,7 +139,7 @@ test("one grip from the drop through the windup and into the swing", () => {
   };
   for (let t = 0.8; t < 2; t += 0.05) same(lay({ t, bob: Math.sin(t * 20), rock: Math.cos(t * 10), sway: [0.05, -0.02, 0.03] }, K), `drop ${t}`);
   for (const drift of [-1, 0, 1]) same(lay({ roam: 1, guard: 0.7, drift }, K), `roam ${drift}`);
-  same(lay({ under: true, snap: 0.1, came: 0.5, t: 0.9 }, K), "under center");
+  same(lay({ under: true, snap: 0.1, t: 0.9 }, K), "under center");
   same(lay({ ride: 0.5 }, K), "mesh");
   for (const lob of [0, 0.5, 1]) {
     for (let c = 0; c <= 1; c += 0.1) same(lay({ cock: c, lob }, K), `cock ${c}`);
@@ -152,6 +156,9 @@ test("both hands load the throw, the off hand waits in front, and the release is
     assert.ok(half.c[0] < rest.c[0] - 0.05, "taken back in both hands");
     assert.equal(full.hands[0].on, 0);
     assert.ok(full.hands[0].at[0] > 0 && full.hands[0].at[2] > 0.4, "the off hand waits in front");
+    // Let down, it comes straight back to the ball.
+    const home = hand(rest, 0).wrist, back = hand(lay({ cock: 0.5, down: 1, lob }, K), 0).wrist;
+    assert.ok(V.dist(back, V.mix(full.hands[0].at, home, 0.5)) < 0.03, "straight back");
     const T = M.mo.throwOf(lob), o = M.rig.newLayout();
     let was = null;
     for (let i = 0; i <= 24; i++) {
@@ -180,10 +187,45 @@ test("a shotgun snap is met with fingers up and thumbs together; under center it
     const c = hand(met, i);
     assert.ok(c.fwd[1] > 0.6 && V.dot(thumbOf(i, c), toEye(met)) > 0.6, "thumbs behind the ball");
   }
-  const under = lay({ under: true, snap: 0.1, came: 0.5, t: 0.8 }, K);
+  assert.ok(wait.wait === 1 && lay({}, K).wait === 0, "the fingers wait softly curled");
+  assert.ok(V.dot(met.nose, toEye(met)) < -0.95, "caught end-on");
+  const under = lay({ under: true, snap: 0.1, t: 0.12 }, K);
   assert.ok(under.hands.every((H) => H.on === 1 && H.gap === 0));
-  assert.ok(under.hands[1].seat[1] > 0.3 && under.hands[0].seat[1] < -0.3, "throwing hand over, the other under");
+  assert.ok(under.hands[1].seat[0] < -0.7 && under.hands[0].seat[0] > 0.7, "a hand either side");
   assert.ok(angle(under.nose, met.nose) > 45);
+  // By the time his body is back in view it is in the carry.
+  assert.ok(lay({ under: true, snap: 0.1, t: 0.55 }, K).nose[1] < -0.9);
+});
+
+// How far apart the two thumbs lie in the picture, in hundredths of half
+// its height.
+function thumbGap(rig, kind, K, l) {
+  const q = M.C.ballFrame(l.nose, l.lace);
+  const [A, B] = [0, 1].map((i) => {
+    const H = l.hands[i], g = { ...H, out: inBall(l, H.out), along: inBall(l, H.along), seat: inBall(l, H.seat) };
+    return fingers(rig, kind, g, i).J[0].slice(1).map((p) => { const s = see(K, V.mad(l.c, V.qv(q, p), size)); return [s[0] * K.aspect * 100, s[1] * 100]; });
+  });
+  const off = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  };
+  let gap = Infinity;
+  for (const [X, Y] of [[A, B], [B, A]]) for (let i = 0; i < 2; i++) for (let u = 0; u <= 1; u += 0.1) {
+    const p = [X[i][0] + (X[i + 1][0] - X[i][0]) * u, X[i][1] + (X[i + 1][1] - X[i][1]) * u];
+    for (let j = 0; j < 2; j++) gap = Math.min(gap, off(p, Y[j], Y[j + 1]));
+  }
+  return gap;
+}
+
+test("the thumbs stay clear of each other through the gather and in the carry", () => {
+  const rig = M.H.handRig(Object.values(head.grips)[0]);
+  for (const [K, least] of [[frame(), 5], [frame(390 / 844, PITCH, 96), 3]]) {
+    for (let since = 0.04; since < 0.5; since += 0.03) {
+      const gap = thumbGap(rig, "hand", K, lay({ t: S0.snap + since }, K));
+      assert.ok(gap > least, `thumbs ${gap.toFixed(1)} apart ${since.toFixed(2)} s after the catch at ${K.aspect.toFixed(2)}`);
+    }
+    assert.ok(thumbGap(rig, "hand", K, lay({}, K)) > least * 1.6, "a gap between the thumbs in the carry");
+  }
 });
 
 test("scrambling carries the ball the way he runs, upright in both hands; tucked, in one", () => {
@@ -196,15 +238,22 @@ test("scrambling carries the ball the way he runs, upright in both hands; tucked
   }
   const tuck = lay({ tuck: 1, bob: -1 }, K);
   assert.ok(tuck.hands[0].on === 0 && tuck.hands[1].on === 1);
-  assert.ok(tuck.hands[1].along[1] > 0.5, "fingers up over the tip");
+  assert.ok(tuck.hands[1].along[1] > 0.4 && tuck.hands[1].along[0] > 0.5, "fingers up and in over the tip");
   assert.ok(shown(K, tuck) > 0.45, `${shown(K, tuck)} of the tucked ball shows`);
+  assert.ok(see(K, tuck.c)[0] > see(K, lay({}, K).c)[0] + 0.15, "tucked toward the right ribs");
+  const sway = see(K, lay({ tuck: 1, rock: 1 }, K).c)[0] - see(K, lay({ tuck: 1, rock: -1 }, K).c)[0];
+  assert.ok(Math.abs(sway) < 0.01, `the tuck sways ${sway}`);
+  // The hand is up on the tip before the ball has got there.
+  const [a, b] = [M.P.GRIP.slide, M.P.TUCK.r.slide];
+  assert.ok((lay({ tuck: 0.4 }, K).hands[1].slide - a) / (b - a) > 0.8);
 });
 
 test("transitions run smoothly and every hold is in reach, clear of the eye and the shoulders", () => {
   const K = frame();
   const runs = {
     snap: (u) => ({ t: 0.1 + u * 0.8 }),
-    under: (u) => ({ under: true, snap: 0.1, came: 0.5, t: 0.5 + u }),
+    under: (u) => ({ under: true, snap: 0.1, t: 0.1 + u }),
+    cancel: (u) => ({ cock: 1 - u, down: 1, lob: 1 }),
     tuck: (u) => ({ tuck: u }),
     mesh: (u) => ({ ride: u }),
     meshLeft: (u) => ({ ride: u, side: -1 }),
@@ -224,7 +273,7 @@ test("transitions run smoothly and every hold is in reach, clear of the eye and 
       was = now;
     }
   }
-  const holds = [{}, { t: 0.36 }, { t: 0.5 }, { tuck: 1 }, { ride: 1, feed: 1 }, { ride: 1, feed: 1, side: -1 }, { gather: 1, push: 1 }, { cock: 1 }, { cock: 1, lob: 1 }, { roam: 1, drift: 1 }, { roam: 1, drift: -1 }, { under: true, snap: 0.1, came: 0.5, t: 0.8 }];
+  const holds = [{}, { t: 0.36 }, { t: 0.5 }, { tuck: 1 }, { ride: 1, feed: 1 }, { ride: 1, feed: 1, side: -1 }, { gather: 1, push: 1 }, { cock: 1 }, { cock: 1, lob: 1 }, { roam: 1, drift: 1 }, { roam: 1, drift: -1 }, { under: true, snap: 0.1, t: 0.8 }];
   for (const [aspect, fov] of [[WIDE, 66], [1.6, 66], [4 / 3, 66], [844 / 390, 60], [390 / 844, 96]]) for (const pitch of [PITCH, -0.35]) {
     const F = frame(aspect, pitch, fov);
     for (const o of holds) {

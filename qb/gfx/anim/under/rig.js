@@ -6,6 +6,7 @@ import { B, NB, P, Q, setQ, setArm, handQ, socketQ, fkOf, newPose, makeFK, copy,
 import { add, sub, mul, mad, mix, dot, cross, len, norm, perp, put3, put4, get3, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../vec.js";
 import { clamp, lerp, smooth } from "../locomotion/math.js";
 import { setSocket } from "../grip.js";
+import { placeOn } from "../layers/eyes/clutch.js";
 
 const GIRTH = 0.305;
 const girthAt = (x) => GIRTH * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) * 2), 1.95)), 0.72);
@@ -17,7 +18,7 @@ export function fitOf(sk) {
   const S = sk.sides[1], L = S.arm.lu + S.arm.ll, w = (i) => get3(sk.rig.world, i * 3);
   const mid = mix(w(B.upperarm_l), w(B.upperarm_r), 0.5), neck = w(B.neck_01), eye = add(w(B.head), sk.head.eye);
   const drop = Math.max(eye[1] - mid[1], neck[1] - mid[1] + 0.2 * L) + 0.13 * L;
-  return { sk, L, lu: S.arm.lu, ll: S.arm.ll, mid, half: Math.abs(w(B.upperarm_l)[0] - mid[0]), palm: S.palmLen, home: [0, -drop, -0.12 * L], pad: 0.24 * L };
+  return { sk, L, lu: S.arm.lu, ll: S.arm.ll, mid, half: Math.abs(w(B.upperarm_l)[0] - mid[0]), palm: S.palmLen, knuckle: len(get3(sk.rest, S.fingers * 3)) * 0.98, home: [0, -drop, -0.12 * L], pad: 0.24 * L };
 }
 
 // A hold: { c, nose, lace, hands: [{ at, q, pole, curl }], mid, chest }.
@@ -32,6 +33,11 @@ export function keyHold(f, k, c, size, turn, open = 0) {
   const D = (v) => qv(turn, v);
   const nose = D(k.nose), lace = square(nose, D(k.lace));
   const hands = [k.l, k.r].map((g, i) => {
+    if (g.held) {
+      const h = placeOn(f.knuckle, { ...g, out: D(g.out), along: D(g.along), seat: D(g.seat) }, i, [0, 0, 0], nose, size, 0, {});
+      const q = handQ(f.sk.sides[i], h.fwd, h.palm);
+      return { at: palmOf(f, i, h.wrist, q), q, hang: D(k.hang[i]), pole: null, curl: k.curl[i] };
+    }
     const o = square(nose, D(g.out)), d = square(o, D(g.along));
     const deep = girthAt(g.slide) * size * 0.95 + 0.22 * f.palm;
     let at = mad(mad(mul(nose, g.slide * size), o, deep), d, (1 - g.back) * f.palm), dir = d;

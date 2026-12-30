@@ -1,17 +1,17 @@
-// What a carry may tell the drawn fingers and ball beyond its pose: a
-// larger ball, a hold laid out hand by hand, laces that must stay under
-// the fingers. Each is read where the eyes layer leaves it, on the body
-// (`hold`) or on its grip (`grip.eyes`), and eased in with the hand-over.
+// What the carry tells the drawn fingers and ball beyond its pose: a
+// larger ball, fingers laid out hand by hand, laces that must stay under
+// them. It is read off the grip (`grip.eyes`, layers/eyes.js) and eased
+// in with the hand-over.
 import { EYES } from "../core.js";
 import createEyes from "../layers/eyes.js";
+import { CARRY } from "../layers/eyes/poses.js";
 import { createGrip } from "../grip.js";
 import { createIntent } from "../intent.js";
 import { newPose, makeFK, fkOf } from "../skeleton.js";
-import { clamp, lerp } from "../locomotion/math.js";
+import { clamp } from "../locomotion/math.js";
 
 const sane = (x) => (Number.isFinite(x) && x > 0.5 && x < 2 ? x : 1);
 const told = (m) => (m && m.layer === "eyes" && m.grip && m.grip.eyes) || null;
-const worn = (m) => (m && m.layer === "eyes" && m.hold && m.hold.w > 0 ? m.hold : null);
 
 // How much larger than the core's own ball the carry draws it.
 export const growOf = (m) => (told(m) ? sane(told(m).grow) : 1);
@@ -46,26 +46,17 @@ export function foreseen({ builds, theme, opts, man, f, d, size }) {
   }
 }
 
-const pair = (a) => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite);
+// The carry's own fingers, closed on the ball from the snap on, so that
+// nothing switches on the way over. The ball's size is already grown.
+export const fingers = () => ({ on: [1, 1], fit: [CARRY.l.fit, CARRY.r.fit], grow: 1, show: 0, locked: true });
 
-// Gives the stand-in's body and grip what the carry tells, `g` of the way
-// in. Its own fingers take over halfway, while the hands are moving. The
-// roll off the socket is already in the stand-in's pose.
-export function pass(man, grip, real, g, holding) {
-  const keep = holding ? 1 - g : 0;
-  const firm = (a) => (pair(a) ? a.map((x) => clamp(Math.max(x, keep), 0, 1)) : a);
-  const D = worn(real);
-  if (D) man.hold = g < 0.5 && holding ? null : { ...D, on: firm(D.on) };
+// Gives the stand-in's grip what the carry tells, `g` of the way in. A
+// hand the carry lets go of keeps holding with fingers of its own until
+// halfway. The roll off the socket is already in the stand-in's pose.
+export function pass(grip, real, g, holding) {
   const E = told(real);
   if (!E) return;
-  const o = { ...E };
-  if (E.locked) o.show = 0;
-  if (pair(E.on)) o.on = firm(E.on);
-  if (pair(E.hold)) o.hold = firm(E.hold);
-  if (pair(E.loose)) o.loose = E.loose.map((x) => lerp(0, x, g));
-  if (g < 0.5) {
-    if (Array.isArray(E.fit)) o.fit = E.fit.map(() => null);
-    if (Array.isArray(E.grips)) { o.grips = E.grips.map(() => null); if (pair(E.hold)) o.hold = [1, 1]; }
-  }
-  grip.eyes = o;
+  const keep = holding ? 1 - g : 0, on = E.on || [1, 1];
+  const fit = Array.isArray(E.fit) && g < 0.5 ? E.fit.map((x, i) => (on[i] < 0.5 ? null : x)) : E.fit;
+  grip.eyes = { ...E, on: on.map((x) => clamp(Math.max(x, keep), 0, 1)), fit, show: 0, wait: 0 };
 }

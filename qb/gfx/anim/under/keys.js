@@ -4,23 +4,26 @@
 // once the ball stands up. Places are [across, up, deep]: across in half
 // picture heights to the right, up in half picture heights, deep in arm
 // lengths.
-import { add, mul, mad, cross, norm, perp } from "../vec.js";
+import { add, mul, mad, cross, norm, perp, qv } from "../vec.js";
+import { CARRY } from "../layers/eyes/poses.js";
+import { ballFrame, facing } from "../layers/eyes/clutch.js";
 
 const RAD = Math.PI / 180;
 
 // The grip, kept in the ball's own frame. `round` is degrees from the
 // laces toward nose x lace; `tip` leans the fingers toward the tail.
 // `slide` is along the nose in ball lengths, `back` how far the wrist
-// sits behind the contact in palm lengths.
+// sits behind the contact in palm lengths. The laces lie where the
+// carry (layers/eyes/poses.js) has them, so they need not roll over.
 export const GRIP = {
-  r: { round: 80, tip: 0.3, slide: -0.16, back: 1.45 },
-  l: { round: 278, tip: 0.35, slide: 0.05, back: 1.4 },
+  r: { round: 64, tip: 0.3, slide: -0.16, back: 1.45 },
+  l: { round: 262, tip: 0.35, slide: 0.05, back: 1.4 },
 };
 const grip = (r, l = {}) => ({ r: { ...GRIP.r, ...r }, l: { ...GRIP.l, ...l } });
 // The same grip with the hands drawn back, so more leather shows.
 const TAKING = grip({ tip: 0.75, back: 1.68, slide: -0.12 });
 const DRAWING = grip({ tip: 0.7, back: 1.75 }, { tip: 0.5, back: 1.6 });
-const OFFERING = grip({ tip: 0.8, back: 1.95, slide: -0.15 }, { round: 240, tip: 0.7, back: 1.9, slide: 0.15 });
+const OFFERING = grip({ tip: 0.8, back: 1.95, slide: -0.15 }, { round: 224, tip: 0.7, back: 1.9, slide: 0.15 });
 
 const around = (deg) => [0, Math.cos(deg * RAD), Math.sin(deg * RAD)];
 
@@ -57,11 +60,17 @@ export const PULL = key({
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
 
-// On its way up to the chest, where whatever carry follows takes it over.
-export const GATHER = key({
-  at: [0.3, -0.9, 0.95],
-  nose: [-0.22, -0.8, 0.56], over: [-0.9, -0.1, -0.38],
-  twist: -0.2,
+// On its way up to the chest, in the carry's own grip and near its
+// attitude, turned a little with his shoulders as on the drop.
+function carried(k) {
+  const att = facing(k.nose, CARRY.r, k.over), q = ballFrame(att.nose, att.lace);
+  const hand = (g) => ({ ...g, out: qv(q, g.out), along: qv(q, g.along), seat: qv(q, g.seat), held: true });
+  return { ...key({ ...k, curl: CARRY.curl }), ...att, r: hand(CARRY.r), l: hand(CARRY.l) };
+}
+export const GATHER = carried({
+  at: [0.32, -0.9, 1.05],
+  nose: [-0.21, -0.96, 0.14], over: [-0.92, 0, -0.38],
+  hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });
 
 // Held at the belly before and after a fake.
@@ -75,7 +84,7 @@ export const BELLY = key({
 // broadside between the hands.
 export const OFFER = {
   1: key({
-    at: [0.88, -0.85, 1.0], grip: grip({ tip: 0.7, back: 2.1, slide: -0.08 }, { round: 258, tip: 0.7, back: 1.9, slide: 0.15 }),
+    at: [0.88, -0.85, 1.0], grip: grip({ tip: 0.7, back: 2.1, slide: -0.08 }, { round: 242, tip: 0.7, back: 1.9, slide: 0.15 }),
     nose: [-0.32, -0.93, 0.17], over: [-0.85, 0.28, 0.45],
     hang: [[0.75, -0.62, -0.25], [0.05, -0.9, -0.42]], twist: -0.5, lean: 0.2,
   }),

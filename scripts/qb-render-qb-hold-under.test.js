@@ -22,7 +22,8 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js", pack: "gfx/players/pack.js",
     plays: "../scripts/gfx-preview/plays.js", engine: "js/sim/engine.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", grip: "gfx/anim/grip.js", ball: "gfx/anim/ball.js",
-    handling: "gfx/football/handling.js", seen: "gfx/football/snap-eyes.js", under: "gfx/anim/under/hands.js", rig: "gfx/anim/under/rig.js" };
+    handling: "gfx/football/handling.js", seen: "gfx/football/snap-eyes.js", under: "gfx/anim/under/hands.js", rig: "gfx/anim/under/rig.js",
+    keys: "gfx/anim/under/keys.js", poses: "gfx/anim/layers/eyes/poses.js", clutch: "gfx/anim/layers/eyes/clutch.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   const h = (await M.pack.readPack(bytes("gfx/players/assets/players.bin"))).head, models = {};
   for (const [n, r] of Object.entries(h.rigs)) models[n] = { bones: h.bones, prims: [], extras: r.extras || {}, calibration: r.calibration };
@@ -298,4 +299,52 @@ test("the squad draws the stand-in without a shadow and carries its fingers over
     if (was && !q.shown.underHands) { over = true; assert.ok(me.of === q.man); }
   }
   assert.ok(over);
+});
+
+test("the hands arrive in the carry's grip, upright, with the same fingers and the laces in place", () => {
+  const V = M.vec;
+  // Where the laces lie from the line between the hands.
+  const laces = (i) => { const n = i.ballPose.nose; return (V.angleAbout(V.norm(V.perp(i.ballPose.lace, n)), V.norm(V.perp(V.sub(i.hands[1], i.hands[0]), n)), n) * 180) / Math.PI; };
+  for (const c of [drop(), camera(FAKE).run(2)]) {
+    const end = handed(c), last = c.frames[end];
+    assert.ok(end > 0);
+    for (const q of held(c)) {
+      assert.ok(q.told.fit[0] === last.told.fit[0] && q.told.fit[1] === last.told.fit[1], `fingers switched at ${q.t}`);
+      if (q.real) assert.ok(q.real.ballPose.nose[2] < -0.85, `the carry leans over at ${q.t}`);
+    }
+    const first = c.frames.find((q) => q.o && q.real);
+    assert.ok(Math.abs(laces(first.info) - laces(last.real)) < 25, `laces roll ${laces(first.info) - laces(last.real)}`);
+  }
+  // Once gathered, the stand-in holds it as the carry does.
+  const f = M.rig.fitOf(drop().last.man.sk), { GATHER } = M.keys, h = M.rig.keyHold(f, GATHER, [0, 0, 0], 0.2, [0, 0, 0, 1]);
+  const q = M.clutch.ballFrame(h.nose, h.lace);
+  for (const [i, g] of [[0, M.poses.CARRY.l], [1, M.poses.CARRY.r]]) {
+    const o = M.clutch.placeOn(f.knuckle, { ...g, out: V.qv(q, g.out), along: V.qv(q, g.along), seat: V.qv(q, g.seat) }, i, [0, 0, 0], h.nose, 0.2, 0, {});
+    assert.ok(dist(h.hands[i].at, V.mad(o.wrist, o.fwd, f.palm)) < 1e-6);
+  }
+});
+
+test("the stand-in draws the ball at the real carry's size from the start", () => {
+  for (const c of [drop(), camera(FAKE, { more: { scale: 1.14, ballScale: 1.14 } }).run(2)]) {
+    const early = c.at(0.3), late = c.last;
+    assert.ok(early.o && early.hidden && !late.o);
+    const real = late.real.ballSize * late.told.grow;
+    assert.ok(Math.abs(late.told.grow - M.poses.GROW) < 1e-6 && late.told.grow > 1);
+    assert.ok(Math.abs(early.ball.size - real) < 1e-6, `${early.ball.size} against ${real}`);
+    assert.ok(Math.abs(late.ball.size - real) < 1e-6);
+    for (const q of held(c)) assert.ok(Math.abs(q.ball.size - real) < 1e-6, `resized at ${q.t}`);
+  }
+});
+
+test("a fault in drawing the stand-in's ball turns the stand-in off and leaves the frame whole", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const c = camera().run(0.3), { d, o, view } = c.last;
+  const f = { state: c.s, theme, now: c.now, eyes: c.id, steadyEye: true, hide: new Set([c.id]) };
+  const fault = { s: c.s, b: c.s.ball, who: c.id, last: { stage: "snap" } }, hands = { hold() { throw new Error("fault"); } };
+  assert.equal(o.d.underHands.ball(fault, hands), null);
+  assert.match(String(c.under.error), /fault/);
+  assert.ok(!c.under.active);
+  assert.equal(o.d.underHands.ball(fault, hands), null);
+  assert.equal(c.under.step(f, d, { x: c.cam[0], y: c.cam[1], z: c.cam[2], fwd: [0, 1, 0], fov: 78, aspect: 1.7 }), null);
+  M.ball.createBallMotion({ eyesBall: c.core.eyesBall }).step(f, o.d, view);
 });

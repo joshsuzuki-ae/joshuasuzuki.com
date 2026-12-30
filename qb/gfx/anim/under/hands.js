@@ -20,7 +20,7 @@ import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
-import { foreseen, growOf, lockedOf, showOf, pass } from "./carry.js";
+import { foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
 import { fitOf, keyHold, mixHold, rollOf, flip, sideOf, seat, spaceOf, readHold, createBody, pose, reportOf } from "./rig.js";
 
 // Seconds after the snap at which the ball reaches the hands, is pulled
@@ -101,6 +101,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     const it = { p: qb, uni: (mate && mate.uni) || theme.offense, cold: !!(mate && mate.cold), pose: { kind: "pocket" }, x: qb.x, y: qb.y, v: null, headless: true, fixed: true, hideBody: false, tall: 1e6, near: true };
     const man = { id: qb.id, build: b.name, sk: b.sk, splay: b.splay, it, intent, frame: { x: 0, y: 0, face: Math.PI / 2, k }, pose: R.pose, fk: R.fk, grip: createGrip(), tick: 0, cut: true, dt: 0, size: 0, layer: "eyes", eyes: true };
     stepGrip(man.grip, "eyes", 0, 1, 0, true);
+    man.grip.eyes = fingers();
     const plain = BALL * (f.ballScale || scale) * 0.6 * eyesBall, grown = foreseen({ builds, theme, opts, man, f, d, size: plain });
     return {
       of: s.offense, id: qb.id, k, f: fitOf(b.sk), R, man, it, intent, grip: man.grip, own: man.frame,
@@ -323,7 +324,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const grip = Object.assign(T.grip, real.grip);
       grip.on = el < TAKE.hit ? smooth(TAKE.hit - 0.04, TAKE.hit + 0.03, el) : holding ? Math.max(real.grip.on, 1 - g) : real.grip.on;
       Object.assign(man, real, { pose: T.R.pose, fk: T.R.fk, grip, intent: g < 0.5 ? T.intent : real.intent });
-      pass(man, grip, real, g, holding);
+      pass(grip, real, g, holding);
       shown = showOf(real) * g;
     }
     // anim/ball.js may grow the ball by what the grip tells it.
@@ -338,7 +339,10 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
       const X = spaceOf(frame, at, yaw);
       meet = toWorld(frame, X.from(authored(V, TAKE.hit, s).c));
     }
-    const hook = { ball: (c, hands) => drawBall(take, c, hands, rep, meet) };
+    const hook = { ball: (c, hands) => {
+      if (broken) return null;
+      try { return drawBall(take, c, hands, rep, meet); } catch (err) { return fail(err); }
+    } };
     T.out = (d) => {
       const men = real ? d.men.map((m) => (m === real ? man : m)) : [...d.men, man];
       const all = new Map(d.info);
@@ -382,12 +386,13 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
     return last && last.stage === "snap" ? hands.hold(c, `hold:${c.who}`, () => ({ take: null, entry: null })) : null;
   }
 
+  function fail(err) {
+    broken = err; T = null;
+    console.warn("[anim] under-center hands failed and are off:", err);
+    return null;
+  }
   function safe(f, d, lens) {
-    try { return step(f, d, lens); } catch (err) {
-      broken = err; T = null;
-      console.warn("[anim] under-center hands failed and are off:", err);
-      return null;
-    }
+    try { return step(f, d, lens); } catch (err) { return fail(err); }
   }
 
   return {

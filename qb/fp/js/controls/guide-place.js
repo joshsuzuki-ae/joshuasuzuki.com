@@ -20,7 +20,8 @@ export const isShort = (w, h) => h <= 520 && w > h;
 
 // Where the hands hold the ball in the helmet view. It is framed in half
 // picture heights, drawn in toward the middle on narrower screens and
-// lifted on upright ones (qb/gfx/anim/layers/eyes).
+// lifted on upright ones (qb/gfx/anim/layers/eyes). It takes in both
+// hands and the way the ball goes with him on the run.
 export function heldZone(w, h) {
   const ease = (a, b, x) => {
     const t = clamp((x - a) / (b - a), 0, 1);
@@ -30,8 +31,8 @@ export function heldZone(w, h) {
   const aspect = w / Math.max(1, h);
   const across = Math.min(1, (aspect / (16 / 9)) * (1.3 - 0.3 * ease(0.5, 1.7, aspect)));
   const lift = ease(0.95, 0.55, aspect);
-  const cx = w / 2 + 0.22 * across * u;
-  return { left: cx - (0.28 - 0.08 * lift) * u, right: cx + 0.32 * u, top: h * (0.82 - 0.07 * lift), bottom: h };
+  const cx = w / 2 + 0.32 * across * u;
+  return { left: cx - (0.28 + 0.1 * across - 0.08 * lift) * u, right: cx + (0.56 - 0.26 * lift) * u, top: h * (0.82 - 0.07 * lift), bottom: h };
 }
 
 // How wide a cue `ch` tall may be on the bottom edge left of the held ball.

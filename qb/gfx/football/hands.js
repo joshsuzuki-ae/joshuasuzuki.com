@@ -1,7 +1,7 @@
 // The ball in the quarterback's hands: taking a long snap, how a held
 // ball sits in the grip, and the wind-up and release.
 // `c` and what a stage returns are described in stage.js.
-import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
+import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, angleBetween, pose as poseOf, flipped, endToward, blendPose, drawnPath, spinSign } from "./flight.js";
 import { rollAt, rateAt } from "./spiral.js";
 import { createTake, createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, LENGTH, SET, gapOf, midOf, plainPose } from "./stage.js";
@@ -56,6 +56,11 @@ export function createHands() {
           const nose = blendPose(pose, want, smooth((k - 0.7) / 0.3) * 0.4).nose;
           pose = { nose, lace: carry(pose.lace, pose.nose, nose) };
         }
+      }
+      // From his own eyes it is already end-on as it lands.
+      if (own && hi.ballPose && c.seenGrip && c.seenGrip.locked && k > 0.6) {
+        const nose = swing(pose.nose, endToward(hi.ballPose, pose.nose).nose, smooth((k - 0.6) / 0.4) * 0.85);
+        pose = { nose, lace: square(nose, carry(pose.lace, pose.nose, nose)) };
       }
       const held = hi.ballSize || full * 0.72;
       // Coming at the eye it keeps its size until it is close.
@@ -145,7 +150,8 @@ export function createHands() {
       if (shot.locked && passer && passer.ballPose) {
         // From his own eyes the ball stays in the grip, the same end
         // leading, and comes fully onto the line as it leaves.
-        const p = poseOf(passer.ballPose.nose, passer.ballPose.lace);
+        const sock = poseOf(passer.ballPose.nose, passer.ballPose.lace), show = c.seenGrip && c.seenGrip.locked ? c.seenGrip.show : 0;
+        const p = show ? { nose: sock.nose, lace: turn(sock.lace, sock.nose, show) } : sock;
         shot.phase = angleAbout(steady0.lace, carry(p.lace, p.nose, steady0.nose), steady0.nose) - rollAt(st, 0);
         shot.unfinished = true;
         o.rate = 0; o.grip = 1; o.eyes = eyesThrow ? 1 : 0;
