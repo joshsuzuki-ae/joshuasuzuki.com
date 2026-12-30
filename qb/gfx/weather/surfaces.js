@@ -2,15 +2,9 @@
 // stadium and what stands along the sideline.
 import { CENTER_X, MID_Y } from "../render/shared.js";
 import { num, v3, swap, wrap } from "./glsl.js";
-import { BANKS } from "./looks.js";
-import { dirOf } from "./spec.js";
 import { withAir } from "./air.js";
-
-const poolGlsl = (L) => L.pool ? `
-float wxPool(vec2 p){
-  vec2 q = (p - ${Q}) / vec2(34.0, 68.0);
-  return 1.0 - ${num(L.pool)} * smoothstep(0.55, 1.45, length(q));
-}` : "float wxPool(vec2 p){ return 1.0; }";
+import { lightPlayer, lightProp } from "./surfaces-flood.js";
+import { spill, lightCrowd } from "./surfaces-stands.js";
 
 const SNOW_COL = "vec3(0.6, 0.62, 0.66)";
 const Q = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`;
@@ -20,41 +14,6 @@ const Q = `vec2(${num(CENTER_X)}, ${num(MID_Y)})`;
 // throws no hard shadow.
 export function sharedGlsl(src, L) {
   return withAir(wrap(src, "gxBaked", "return 1.0;"), L);
-}
-
-// Floodlight spilling over the stands. `p` is a point in them.
-const spill = (L) => `float wxSpill(vec3 p){
-  vec2 q = p.xy - ${Q};
-  // Dimmer higher up and further out, with slow swells along the rows.
-  float swell = 0.86 + 0.14 * sin(atan(q.y * 0.6, q.x) * 9.0 + 1.0);
-  return ${num(L.crowd)} * swell * mix(1.2, 0.42, smoothstep(8.0, 46.0, p.z));
-}`;
-
-// The other three banks on a standing surface, as diffuse and one glint.
-function banksDecl(L, player) {
-  return `
-// The other floodlight banks.
-void wxBank(vec3 D, float k, vec3 N, vec3 alb, vec3 V, float nv, float occ, float r, inout vec3 dif, inout vec3 spe){
-  vec3 c = ${v3(L.sunColor)} * (k * 0.3183 * occ);
-  float nl = dot(N, D);
-  dif += alb * c * saturate((nl + 0.15) / 1.15);
-  float a = max(r * r, 0.03), nh = saturate(dot(N, normalize(D + V)));
-  float t = 1.0 / (nh * nh * (a * a - 1.0) + 1.0);
-  spe += c * (min(a * a * t * t, 60.0) * (0.03 + 0.5 * pow(1.0 - nv, 5.0)) * saturate(nl * 4.0));
-${player ? `  spe += c * (0.12 + 0.88 * alb) * (pow(1.0 - nv, 3.5) * saturate(nl * 1.4) * saturate(0.3 - dot(D, V)) * ${num(1.4 * L.rim)});` : ""}
-}
-`;
-}
-function banksUse(L, k, occ, gloss = "1.0") {
-  return `{
-  vec3 wV = normalize(cameraPosition - vGxW);
-  float wnv = saturate(dot(gwn, wV));
-  float wpool = wxPool(vGxW.xy);
-  vec3 wAlb = material.diffuseContribution, wD = vec3(0.0), wS = vec3(0.0);
-${BANKS.slice(1).map((B, i) => `  wxBank(${v3(dirOf(B))}, ${num(L.banks[i] * k)}, gwn, wAlb, wV, wnv, ${occ} * wpool, material.roughness, wD, wS);`).join("\n")}
-  reflectedLight.directDiffuse = reflectedLight.directDiffuse * wpool + wD;
-  reflectedLight.directSpecular = reflectedLight.directSpecular * wpool + wS * ${gloss};
-}`;
 }
 
 const add = (a, b) => `${a || ""}\n${b}`;
@@ -96,15 +55,7 @@ export function dress(o, L, rigged = false) {
     const occ = gear && tag !== "gear-low" ? "mix(0.5, 1.0, gxAo)" : people ? "mix(0.35, 1.0, gxAo)" : tag === "skin-pbr" ? "(0.8 - 0.5 * vIn)" : "0.85";
     if (rigged) {
       if (ball) n.gloss = 0.6;
-    } else if (L.night) {
-      pars.push(poolGlsl(L), banksDecl(L, true));
-      light.push(banksUse(L, L.onPlayers ?? 1, occ, ball ? "0.6" : skin ? "0.6" : L.rain ? "1.15" : "1.0"));
-      // A breath of fill keeps dark uniforms apart from dark stands.
-      light.push(`reflectedLight.indirectDiffuse += (material.diffuseContribution * 0.5 + 0.006) * ${v3(L.sunColor, L.lift ?? 0.12)};`);
-    } else {
-      // Form on an overcast day: brighter from above, darker below.
-      light.push(`{ float wu = gwn.z; reflectedLight.indirectDiffuse *= mix(0.82, 1.12, saturate(wu * 0.5 + 0.5)); }`);
-    }
+    } else lightPlayer(L, { tag, gear, people, ball, skin, occ }, pars, light);
     if (L.rain && gear) light.push("reflectedLight.indirectSpecular *= 1.0 + 0.3 * saturate(vSurf.w);");
     n.fPars = add(n.fPars, pars.join("\n"));
     put("light", light.join("\n"));
@@ -157,10 +108,7 @@ export function dress(o, L, rigged = false) {
       winter(n, L, "(1.0 - step(0.01, vSurf.y)) * smoothstep(0.2, 0.7, sao) * step(vGxW.z, 6.0)", "nonPerturbedNormal", "svar * 2.0 + 0.5", true);
       if (L.night) n.light = swap(o.light, "sc * vSurf.y * 4.0;", "sc * vSurf.y * 3.0;");
     }
-    if (L.night && !rigged) {
-      pars.push(poolGlsl(L), banksDecl(L, false));
-      light.push(banksUse(L, 1, "mix(0.3, 1.0, gxAo)"));
-    }
+    if (L.night && !rigged) lightProp(L, tag, pars, light);
   }
   if (pars.length) n.fPars = add(n.fPars, pars.join("\n"));
   if (light.length) put("light", light.join("\n"));
@@ -186,12 +134,7 @@ function winter(n, L, open, N, grain, inView = false) {
 export function rawGlsl(tag, vert, frag, L) {
   let v = vert, f = frag;
   if (tag === "crowd") {
-    if (L.night) {
-      v = swap(v, "void main(){", `${spill(L)}\nvoid main(){`);
-      v = swap(v, "float shade = gxBaked(mid + vec3(0.0, 0.0, 0.3), vec3(0.0));", "float shade = wxSpill(mid);");
-      v = swap(v, "vL = vec3(dot(uSunDir, right) * flip, uSunDir.z, dot(uSunDir, toCam));", "vL = normalize(vec3(0.25 * flip, 0.75, 0.6));");
-      f = swap(f, "vec3 direct = uSunCol * vF.x", `vec3 direct = ${v3(L.stands, 1.25)} * (0.35 + 0.65 * vP.a) * vF.x`);
-    }
+    if (L.night) [v, f] = lightCrowd(v, f, L);
     if (L.rain) f = swap(f, "vec3 c = alb * ao * (direct + amb);", "vec3 c = alb * ao * (direct + amb) * 0.85;");
     if (L.snow) f = swap(f, "vec3 c = alb * ao * (direct + amb);", `// Snow on seats and shoulders.
       alb = mix(alb, ${SNOW_COL}, clamp(m.b * k, 0.0, 1.0) * 0.6 + max(n.y, 0.0) * 0.25 * (1.0 - 0.5 * far));

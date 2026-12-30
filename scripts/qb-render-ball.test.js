@@ -221,6 +221,8 @@ test("under center with the quarterback hidden the snap leaves through the botto
   assert.ok(height(seen[seen.length - 1].at) < -1, "gone below it");
   R.hide.clear();
   o = R.step();
+  assert.ok(height(o.at) < -1, "comes back up from under the picture");
+  o = R.run(0.2);
   assert.ok(dist(o.at, R.qbHand()) < 1e-9);
 });
 
