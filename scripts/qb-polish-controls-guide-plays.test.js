@@ -82,13 +82,13 @@ function situation(id, book, seed) {
 }
 
 // The guide as guide.js runs it, over real snaps.
-function rig({ seen = {}, learned = null, touch = false, only = "", w = 1440, h = 900 } = {}) {
+function rig({ seen = {}, learned = null, tries = {}, touch = false, only = "", w = 1440, h = 900 } = {}) {
   const app = { state: null, game: null, scenario: null, look: { yaw: 0 }, pocket: { mode: "play" }, touch, lookSource: touch ? "touch" : "mouse" };
   const ctx = { app, view: { mode: "helmet" }, params: new URLSearchParams(only ? `tips=${only}` : "") };
   const reader = M.R.createReader(ctx);
   const storage = memory(seen);
   const tips = M.T.createTips({ ctx, storage, only, packs: { runs: M.runs, pocket: M.pocket } });
-  const steps = learned ? M.ST.createSteps({ progress: { status: "active", learned, tries: {}, snaps: 1, sideways: true } }) : null;
+  const steps = learned ? M.ST.createSteps({ progress: { status: "active", learned, tries, snaps: 1, sideways: true } }) : null;
   const r = {
     app,
     tips,
@@ -146,6 +146,7 @@ function rig({ seen = {}, learned = null, touch = false, only = "", w = 1440, h 
   return r;
 }
 
+const keycaps = (c) => JSON.stringify(c).includes('"keys"');
 const PLAYS = { zoneRun: "run", rpoSlants: "rpo", shovel: "rpo", paBoot: "boot", rbScreen: "screen", teScreen: "screen", bubbleScreen: "screen", burnerPost: "playaction" };
 
 test("each special play gets its card once, before the snap", () => {
@@ -203,11 +204,19 @@ test("during the lessons the card stands in for the lesson's and keeps its contr
   assert.equal(rpo.begin(scenario("rpoSlants")), "runs:rpo");
   assert.equal(rpo.core.special, "rpo");
 
-  const lob = rig({ learned: [...first, "throw", "grade"] });
-  assert.equal(lob.begin(scenario("rbScreen")), "runs:screen");
-  assert.deepEqual(lob.shown.copy.rows.map((x) => x.head), ["Bullet", "Lob"]);
-  const pa = rig({ learned: [...first, "throw", "grade"] });
-  assert.equal(pa.begin(scenario("burnerPost")), null, "a common play leaves the lob lesson alone");
+  for (const concept of ["rbScreen", "teScreen", "bubbleScreen", "paBoot", "burnerPost"]) {
+    const lob = rig({ learned: [...first, "throw", "grade"] });
+    lob.begin(scenario(concept));
+    assert.equal(lob.wait(3), null, `${concept} leaves the lob lesson alone`);
+    assert.equal(lob.core.id, "lob");
+    assert.deepEqual(lob.storage.seen(), {}, "and keeps its tip for later");
+  }
+  for (const concept of ["teScreen", "bubbleScreen"]) {
+    const move = rig({ learned: [...first, "throw", "grade", "lob"], tries: { move: 1 } });
+    move.begin(scenario(concept));
+    assert.equal(move.wait(3), null, `${concept} leaves the move lesson alone`);
+    assert.equal(move.core.id, "move");
+  }
 
   const look = rig({ learned: ["call"] });
   assert.equal(look.begin(scenario("paBoot")), null, "looking around comes first");
@@ -338,8 +347,15 @@ test("after a sack: throw it away, and after another: run", () => {
   assert.equal(r.live(1.5), null, "said once");
   r.end();
   assert.equal(r.wait(1), "pocket:tuck");
-  assert.deepEqual(r.shown.copy.rows[0].input, { keys: ["R"] });
+  assert.ok(!keycaps(r.shown.copy), "R starts the teach tape here");
   r.wait(2);
+  r.begin(scenario("dagger"));
+  assert.equal(r.wait(2), null);
+  r.snap();
+  assert.equal(r.live(1.5), "pocket:tuck", "the key follows in play");
+  assert.deepEqual(r.shown.copy.input, { keys: ["R"] });
+  r.end();
+  assert.equal(r.wait(2), null);
   r.sack();
   assert.equal(r.wait(2), null);
 
@@ -451,11 +467,111 @@ test("in a Situation the advice suits the down and the clock", () => {
   M.SER.applyPlay(got.game.sitGame.series, r.s.result);
   r.end();
   assert.equal(r.wait(1), "pocket:away");
+  assert.ok(!keycaps(r.shown.copy), "T switches the tempo here");
   // Moved on unread, with the clock running: it waits for the play.
   r.begin(got.sc, { game: got.game });
   assert.equal(r.wait(1), null);
   r.snap();
   assert.equal(r.live(0.3), "pocket:away");
+
+  // Read without its key, the key follows in play.
+  const k = rig();
+  k.begin(got.sc, { game: got.game });
+  k.snap();
+  k.end();
+  assert.equal(k.wait(3), "pocket:away");
+  k.begin(got.sc, { game: got.game });
+  k.snap();
+  assert.equal(k.live(0.8), "pocket:away");
+  assert.deepEqual(k.shown.copy.input, { keys: ["T"] });
+  k.begin(got.sc, { game: got.game });
+  k.snap();
+  assert.equal(k.live(0.8), null, "once");
+});
+
+test("a key left off a card follows in play, even in a later game", () => {
+  const r = rig({ seen: { "pocket:away": 1 } });
+  r.sack();
+  assert.equal(r.wait(3), "pocket:tuck");
+  const later = rig({ seen: r.storage.seen() });
+  later.begin(scenario("zoneRun"));
+  later.snap();
+  assert.equal(later.live(0.5), null, "not on a run");
+  later.begin(scenario("dagger"));
+  later.snap();
+  assert.equal(later.live(1.5), "pocket:tuck");
+
+  for (const sec of [1, 3]) {
+    const got = rig({ seen: { "pocket:away": 1 } });
+    got.sack();
+    assert.equal(got.wait(sec), "pocket:tuck");
+    assert.ok(got.tips.dismiss());
+    assert.equal(got.storage.seen()["pocket:tuck"], 0.5);
+    got.begin(scenario("dagger"));
+    got.snap();
+    assert.equal(got.live(1.5), "pocket:tuck", "\"Got it\" keeps the promised key");
+    assert.ok(got.tips.dismiss());
+    got.begin(scenario("dagger"));
+    got.snap();
+    assert.equal(got.live(1.5), null, "the key itself can be waved off for good");
+  }
+
+  // Read before the snap, where R replays the call: the key comes on that snap.
+  const pre = rig({ seen: { "pocket:away": 1 } });
+  pre.sack();
+  assert.equal(pre.begin(scenario("dagger")), "pocket:tuck");
+  assert.ok(!keycaps(pre.shown.copy));
+  pre.wait(2);
+  pre.snap();
+  assert.equal(pre.live(1.5), "pocket:tuck");
+  assert.deepEqual(pre.shown.copy.input, { keys: ["R"] });
+});
+
+test("advice glimpsed before the snap comes back in play on that snap", () => {
+  const r = rig();
+  r.sack();
+  assert.equal(r.begin(scenario("dagger")), "pocket:away");
+  r.wait(0.5);
+  r.snap();
+  assert.equal(r.live(0.8), "pocket:away");
+  assert.equal(r.shown.copy.mode, "live");
+  assert.equal(r.storage.seen()["pocket:away"], 1);
+
+  const read = rig();
+  read.sack();
+  read.begin(scenario("dagger"));
+  read.wait(2);
+  read.snap();
+  assert.equal(read.live(0.8), null, "read in full, it stays away");
+
+  for (const only of ["", "away"]) {
+    const off = rig({ only });
+    off.sack();
+    assert.equal(off.begin(scenario("dagger")), "pocket:away");
+    assert.ok(off.tips.dismiss());
+    off.snap();
+    assert.equal(off.live(0.8), null, "waved off");
+  }
+});
+
+test("on touch the tuck card names the button that play offers", () => {
+  for (const [concept, want] of [["paBoot", "Run"], ["dagger", "Scramble"]]) {
+    const r = rig({ touch: true, seen: { "pocket:away": 1, "runs:boot": 1 } });
+    r.sack();
+    assert.equal(r.wait(1), "pocket:tuck");
+    assert.deepEqual(r.shown.copy.rows[0].input, { button: "Scramble" });
+    assert.equal(r.begin(scenario(concept)), "pocket:tuck");
+    assert.deepEqual(r.shown.copy.rows[0].input, { button: want }, concept);
+
+    // Read after the sack, before the next play is known.
+    const read = rig({ touch: true, seen: { "pocket:away": 1, "runs:boot": 1 } });
+    read.sack();
+    assert.equal(read.wait(3), "pocket:tuck");
+    read.begin(scenario(concept));
+    read.snap();
+    assert.equal(read.live(1.8), concept === "paBoot" ? "pocket:tuck" : null, concept);
+    if (read.shown) assert.equal(read.shown.copy.title, "Tap Run to take off");
+  }
 });
 
 test("after a delay of game", () => {
@@ -511,15 +627,22 @@ test("the words are short, calm in play and fit the device", () => {
   };
   for (const o of devices) {
     for (const p of plays) {
-      const lessons = p.id === "run" ? ["snap"] : p.id === "rpo" ? ["snap", "throw"] : p.id === "playaction" ? ["throw"] : ["throw", "lob", "move"];
+      const lessons = p.id === "run" ? ["snap"] : p.id === "rpo" ? ["snap", "throw"] : ["throw"];
       for (const l of [null, ...lessons]) sound(M.runs.copyFor(p, o, l), o);
     }
     for (const id of ["away", "tuck", "delay"]) {
-      for (const phase of ["post", "huddle", "line"]) for (const later of [false, true]) sound(M.pocket.cardFor(id, { ...o, phase }, { later }), o);
+      for (const phase of ["post", "huddle", "line"]) for (const later of [false, true]) for (const situation of [false, true]) for (const boot of [false, true]) {
+        const c = M.pocket.cardFor(id, { ...o, phase, situation }, { later, boot });
+        sound(c, o);
+        // Outside live play these keys do something else.
+        const taken = ["R", ...(situation ? ["T", "O", "X", "N", "G", "U"] : []), ...(phase === "post" ? ["B", "P", "H"] : [])];
+        for (const row of c.rows || []) for (const k of (row.input && row.input.keys) || []) assert.ok(!taken.includes(k), `${id} shows ${k} at ${phase}`);
+      }
       if (id !== "delay") for (const choosing of [false, true]) for (const st of [null, s]) sound(M.pocket.liveFor(id, { ...o, choosing }, st), o);
     }
   }
   assert.ok(M.runs.copyFor({ id: "rpo" }, devices[2]).rows[0].input.keys, "keys for a gamepad");
+  assert.match(M.runs.copyFor({ id: "screen", kind: "bubble" }, devices[0]).text, /within a second/);
 });
 
 test("the packs only read the call and the play", () => {
