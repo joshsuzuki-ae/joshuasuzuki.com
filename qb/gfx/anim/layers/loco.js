@@ -4,6 +4,7 @@ import { clamp, wrap, smooth, qaxis, damp, qrot } from "../locomotion/math.js";
 import { forwardBone, rotateGlobal } from "../locomotion/rig.js";
 import { createSteerInput } from "../locomotion/steer.js";
 import { createBreakHint, routeBreak } from "../route.js";
+import { createFreeMind, freeMind } from "../free-animation.js";
 
 const LINE = new Set(["OL", "DL", "EDGE", "QB"]);
 const HEAVY = { TE: 1, FB: 1, LB: 0.8, RB: 0.5, S: 0.3, WR: 0.1, CB: 0 };
@@ -51,6 +52,23 @@ export default function create() {
       // What he watches: where the simulation looks, for a defender.
       let watch = cover && Number.isFinite(p.facing) ? p.facing : game;
       if (dead) watch = fresh ? game + (m.it.pose.look || 0) : o.watch;
+      // A freely scrambled quarterback draws defenders' eyes, and a
+      // receiver who has slowed turns back toward him.
+      let minds = 0;
+      if (s.free && !dead) {
+        const mind = (o.mind ||= createFreeMind());
+        const turn = freeMind(mind, s, p, watch, dt, fresh);
+        if (mind.w > 0) {
+          minds = smooth(0, 1, mind.w);
+          if (cover) watch += turn;
+          else {
+            const v = I.speed / m.frame.k, most = 2.4 - 2.0 * smooth(1.5, 5, v);
+            const slow = 1 - smooth(4, 7, v);
+            inp.face += clamp(turn * 0.8, -most, most) * slow * (1 - o.give);
+            watch += turn;
+          }
+        }
+      }
       o.watch = T.watch = watch;
 
       // Hand him back to the game's facing wherever another body meets his.
@@ -82,7 +100,7 @@ export default function create() {
 
       // Shoulders and head stay on what he watches.
       const S = a.steer;
-      const own = cover ? 1 - T.give : S.live && !S.own ? 1 - T.give : 0;
+      const own = cover ? 1 - T.give : S.live && !S.own ? 1 - T.give : minds ? minds * (1 - T.give) : 0;
       o.look = fresh ? own : toward(o.look, own, dt / 0.25, dt / 0.2);
       if (o.look <= 0) { o.side = 0; o.chest = I.chest; o.head = I.look; o.cv = 0; o.hv = 0; return; }
       o.snap = fresh && !a.started;

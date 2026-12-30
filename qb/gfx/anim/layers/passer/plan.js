@@ -6,6 +6,8 @@ import { snapDuration } from "../../../../js/gameday/ball.js";
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { pickThrow } from "../../qb-throw.js";
 import { fakePlan } from "../../avoid.js";
+import { freeThrown, freePath, freeStyle } from "../../free-animation.js";
+import { freeThrowShape, freeSure } from "../../../../js/gameday/free-animation.js";
 import { shapeOf, before, after, BEGIN, PLANT } from "./stroke.js";
 
 const hyp = Math.hypot;
@@ -47,6 +49,10 @@ function seen(r, t) {
 function pathOf(s, ti, r, at) {
   const d = s.drop || {}, dec = ((s.qb.attrs && s.qb.attrs.decel) || 13) * 0.96;
   const rec = seen(r, ti.t);
+  if (s.free && freeThrown(s, ti)) {
+    const guess = freePath(s, ti, at, rec);
+    return { known: !!rec, at: (t) => seen(r, t) || guess(t) };
+  }
   let vx = 0, vy = 0;
   if (rec) { vx = rec[2]; vy = rec[3]; }
   else if (ti.platform === "moving") {
@@ -79,7 +85,13 @@ export function planOf(s, seed, k) {
   if (!s.tape || !ti || !Number.isFinite(ti.t) || isFlip(s)) return null;
   let r = trackOf(s);
   if (!r && s.offense) { tracks.unshift((r = { of: s.offense, at: [], plan: null })); if (tracks.length > 4) tracks.pop(); }
-  if (r && r.plan && r.plan.ti === ti && r.plan.k === k) return r.plan;
+  if (r && r.plan && r.plan.ti === ti && r.plan.k === k) {
+    // A guessed path of a scramble is guessed again as the throw nears.
+    const O = r.plan;
+    if (!O.guessed || O.used) return O;
+    const near = Math.abs(ti.t - s.t);
+    if (near > 0.8 || (near > Math.abs(ti.t - O.guessedAt) - 0.05 && !(near <= 0.8 && Math.abs(ti.t - O.guessedAt) > 0.8))) return O;
+  }
   const P = makePlan(s, ti, r, seed, k);
   if (r) r.plan = P;
   return P;
@@ -98,6 +110,7 @@ function makePlan(s, ti, r, seed, k) {
   const snap = snapDuration(s);
   let free = snap < 0.2 ? 0.2 : snap + 0.02, take = 0;
   const fake = d.fake ? fakePlan(s) : null;
+  const ran = !!s.free && freeThrown(s, ti);
   if (fake) free = Math.max(free, Math.min(fake.t + 0.16, rel - 0.3));
   if (d.mesh) {
     // Out of the mesh early enough to show a windup.
@@ -117,7 +130,9 @@ function makePlan(s, ti, r, seed, k) {
   S = shapeOf(S, amp * (1 - 0.3 * toss));
   S.coil *= 1 - 0.15 * wide;
   if (toss > 0) { S.turn *= 1 - 0.5 * toss; S.span *= 1 - 0.15 * toss; S.drive *= 1 - 0.6 * toss; S.through *= 1 - toss; }
+  if (ran) S = freeStyle(S, freeThrowShape(v0[2], v0[3], aim, ti.run, freeSure(ti)));
   const P = { ti, k, at: [at.x, at.y], lag, rel, W, u0, from: rel - W, take, aim, S, path };
+  if (ran && !path.known && !(ti.run && Number.isFinite(ti.run.vx) && freeSure(ti))) { P.guessed = true; P.guessedAt = s.t; }
 
   // Footwork is laid out when he is near where he will stop in time to stride.
   const rest = path.at(ti.t + 0.8);

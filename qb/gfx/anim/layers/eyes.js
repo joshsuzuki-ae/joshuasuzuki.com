@@ -6,6 +6,7 @@
 // Handoffs and shovels are its own too. Falls keep the motion underneath.
 import { releaseLag, playLead, isFlip } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
+import { scrambling, freeSince, freeRunner, freeRun } from "../../../js/gameday/free-animation.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { B, P, Q, fkOf, blend, toLocal, copy } from "../skeleton.js";
 import { stepGrip, setSocket } from "../grip.js";
@@ -109,7 +110,7 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0 };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1 };
   const lay = newLayout(), from = newLayout();
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
   let held = 0, grace = 0, size0 = 0, firm = 0, swung = false, cock0 = 0, wait = 0, off = 0, fromT = 0, heldT = 0, carryOn = false, of = null;
@@ -126,11 +127,13 @@ export default function create() {
     S.lean = 0;
     if (t < S.snap + 0.6 && Number.isFinite(s.ballX + s.los) && s.los - I.y > 1) S.lean = clamp(wrap(Math.atan2(s.los - I.y, s.ballX - I.x) - V.face), -0.8, 0.8);
     S.set = d.setTime > 0 && !d.boot ? d.setTime : 0;
+    const broke = s.free && scrambling(s) ? freeSince(s.free) : -1;
+    S.broke = broke;
     const ease = (x, to, half) => (cut ? to : x + (to - x) * damp(half, dt));
 
     // Footwork. The stride runs on the play's clock.
     const sp = I.speed;
-    S.gait = ease(S.gait, smooth(0.4, 5, sp), 0.08);
+    S.gait = ease(S.gait, broke >= 0 ? smooth(0.4, 5, sp) + 0.4 * smooth(4.5, 7.5, sp) : smooth(0.4, 5, sp), 0.08);
     S.stride = t * 2 * Math.PI * 1.7;
     const c = Math.cos(V.face), n = Math.sin(V.face);
     const left = -I.vx * n + I.vy * c, fwd = I.vx * c + I.vy * n;
@@ -147,12 +150,13 @@ export default function create() {
     if (live || cut) {
       const tucked = past(s, s.tucked), scr = !!s.scramble && past(s, s.scramble.t0 ?? true);
       // A tape takes any fast move for a run, the drop included.
-      const running = s.tape ? s.qbRunner && !s.tucked && (I.y > s.los || (I.vy > 2 && t > (d.setTime || 0))) : s.qbRunner || I.kind === "carry";
+      const running = broke >= 0 ? freeRunner(s) || (!s.tape && I.kind === "carry") : s.tape ? s.qbRunner && !s.tucked && (I.y > s.los || (I.vy > 2 && t > (d.setTime || 0))) : s.qbRunner || I.kind === "carry";
       const tuck = live && (tucked || running) ? 1 : 0;
-      const guard = live && !tuck && (scr || (!s.tape && s.escapeDir)) ? 1 : 0;
+      const guard = live && !tuck && (scr || (!s.tape && s.escapeDir)) ? 1 : broke >= 0 && live && !tuck ? 0.7 * freeRun(sp) : 0;
       const kept = s.tape && s.optionKeep && s.scramble && Number.isFinite(s.scramble.t0) ? s.scramble.t0 : -1;
       if (kept >= 0) S.tuck = live ? smooth(kept, kept + 0.3, t) : 0;
       else if (s.tape && tucked && typeof s.tucked === "number") S.tuck = smooth(s.tucked, s.tucked + 0.3, t);
+      else if (broke >= 0 && s.tape && Number.isFinite(s.crossedAt)) S.tuck = live ? smooth(s.crossedAt, s.crossedAt + 0.3, t) : 0;
       // A tape marks no moment he took off, so once tucked there he stays so.
       else if (s.tape && !cut) S.tuck = Math.max(S.tuck, clamp(S.tuck + (tuck * dt) / 0.3, 0, 1));
       else S.tuck = cut ? tuck : clamp(S.tuck + ((tuck ? 1 : -1) * dt) / 0.3, 0, 1);
