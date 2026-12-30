@@ -88,3 +88,7 @@ body.fp .fp-stage .rs-sit.compact .rs-sit-facts { justify-content: flex-start; }
   body.fp .fp-stage .rs-sit-grade b { font-size: var(--hud-t-lg); }
   body.fp .fp-stage .fp-side.rs-panel .rs-body + .rs-sit { margin: -2px var(--hud-s2) var(--hud-s2); }
 }
+
+/* The sideline card after an extra point steps aside under a teach tape too.
+   It keeps its box, so whatever places it still measures its true height. */
+body.fp .fp-stage.sideline:has(> .tape-caption:not([hidden])) > .fp-sideline-card { visibility: hidden; }
