@@ -1793,13 +1793,8 @@ function openAudibles() {
   if (!atTheLine(s) || s.audibled) return;
   closeDrawer();
   if (app.menu) return closeMenu();
-  const book = s.book && s.book.id;
-  const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
-  s.audibles.forEach((k, i) => {
-    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(book, k) || "?" }), h("small", { text: conceptLabel(s, k) })));
-  });
-  app.menu = h("div", { class: "menu fp-menu" }, items);
-  stage.append(app.menu);
+  app.menu = presnapHud.audibles(s, { name: conceptLabel, pick: pickAudible, close: closeMenu });
+  refreshAll();
 }
 
 function pickAudible(i) {
@@ -1810,14 +1805,18 @@ function pickAudible(i) {
 }
 
 function closeMenu() {
-  if (app.menu) app.menu.remove();
+  if (!app.menu) return;
+  const el = app.menu;
   app.menu = null;
+  presnapHud.unmount(el);
+  refreshAll();
 }
 
 function closeDrawer() {
-  if (app.drawerEl) app.drawerEl.remove();
+  const el = app.drawerEl;
   app.drawerEl = null;
   app.drawer = null;
+  if (el) presnapHud.unmount(el);
 }
 
 function toggleDrawer(kind) {
@@ -1835,38 +1834,28 @@ function toggleDrawer(kind) {
 }
 
 function renderDrawer() {
-  if (app.drawerEl) {
-    app.drawerEl.remove();
-    app.drawerEl = null;
-  }
   const s = app.state;
-  if (!app.drawer || !atTheLine(s)) {
-    app.drawer = null;
-    return;
-  }
-  const c = protectionCalls(s);
-  const kw = killWord(s.book && s.book.id);
-  const protItems = [
-    h("div", { class: "fp-drawer-label" }, h("span", { text: `Protection · Mike ${c.mike}` }), h("small", { text: c.by === "you" ? "your call" : "center's call" })),
-    btn("Point Mike", null, () => { pointMike(); renderDrawer(); }),
-    btn("Slide Lion ◀", null, () => { setSlide(-1); renderDrawer(); }, s.slide < 0 ? "on" : ""),
-    btn("Slide Ram ▶", null, () => { setSlide(1); renderDrawer(); }, s.slide > 0 ? "on" : ""),
-    btn(s.maxProtect ? "Base protect" : "Max protect", null, () => { act({ type: "maxProtect" }); renderDrawer(); }, s.maxProtect ? "on" : ""),
-  ];
-  const callItems = [h("div", { class: "fp-drawer-label" }, h("span", { text: "Line calls" }))];
-  if (!s.audibled) callItems.push(btn("Audible", null, () => openAudibles()));
-  if (!s.headsetCut && !s.killed) callItems.push(btn(`“${kw}”`, null, () => { act({ type: "kill" }); closeDrawer(); }));
-  if (!s.silent) callItems.push(btn("Hard count", null, () => { act({ type: "hardCount" }); renderDrawer(); }));
-  callItems.push(btn("Dummy call", null, () => { act({ type: "dummy" }); renderDrawer(); }));
-  callItems.push(btn("Hear call", null, () => hearCall()));
-
-  app.drawerEl = h(
-    "div",
-    { class: "fp-drawer", dataset: { drawer: app.drawer } },
-    h("div", { class: "fp-drawer-sec" }, protItems),
-    h("div", { class: "fp-drawer-sec" }, callItems)
-  );
-  stage.append(app.drawerEl);
+  if (!app.drawer || !atTheLine(s)) return closeDrawer();
+  if (app.drawerEl) return presnapHud.update(s);
+  const then = (fn) => (v) => {
+    fn(v);
+    renderDrawer();
+  };
+  app.drawerEl = presnapHud.drawer(s, {
+    mike: then(pointMike),
+    slide: then(setSlide),
+    protect: then(() => act({ type: "maxProtect" })),
+    audible: () => openAudibles(),
+    kill: () => {
+      act({ type: "kill" });
+      closeDrawer();
+      refreshAll();
+    },
+    hardCount: then(() => act({ type: "hardCount" })),
+    dummy: then(() => act({ type: "dummy" })),
+    hear: () => hearCall(),
+    close: () => toggleDrawer("adjust"),
+  });
 }
 
 // ---------------------------------------------------------------- play card
@@ -1880,34 +1869,32 @@ function playCardKey(s) {
   return `${s.setup && s.setup.seed}|${s.concept}|${s.killed ? 1 : 0}|${s.audibled || ""}|${s.maxProtect ? 1 : 0}|${s.headsetCut ? 1 : 0}|${s.slide}|${m}|${call}`;
 }
 
+const presnapHud = hudPresnap.createPresnap({
+  app,
+  stage,
+  actions,
+  bottom: bottomEl,
+  play: playEl,
+  layout: hudLayout,
+  clear: clearOf,
+  scale: () => hudScale,
+  card: playCard,
+  diagram: (s) => playDiagram(s, app.scenario),
+  sync: () => syncPlayCard(),
+  refresh: () => refreshAll(),
+  dismiss: () => {
+    closeDrawer();
+    closeMenu();
+    refreshAll();
+  },
+  hear: () => hearCall(),
+});
+
 function syncPlayCard() {
   const s = app.state;
-  const open = playCard.isOpen(s);
-  playEl.hidden = !open;
-  const pb = actions.querySelector("[data-play-btn]");
-  if (pb) {
-    pb.classList.toggle("on", open);
-    pb.setAttribute("aria-pressed", String(open));
-  }
-  if (!open) return;
-  const expanded = playCard.expanded;
-  const hear = !app.huddle;
-  const key = `${playCardKey(s)}|${expanded ? 1 : 0}|${hear ? 1 : 0}`;
-  if (key === playKey && playEl.firstChild) return;
-  playKey = key;
-  playEl.classList.toggle("wide", expanded);
-  clear(playEl).append(
-    renderPlayCard(playDiagram(s, app.scenario), {
-      onClose: closePlayCard,
-      onExpand: () => {
-        playCard.expand(!playCard.expanded);
-        syncPlayCard();
-      },
-      onHear: hear ? hearCall : null,
-      expanded,
-      size: expanded ? 1.1 : 1.35,
-    })
-  );
+  if (!playKey) presnapHud.invalidate();
+  playKey = s && s.phase === "presnap" ? playCardKey(s) : "";
+  presnapHud.syncCard(s, playKey);
 }
 
 // The call once more, for a mouse or a thumb: the same replay as R, which keeps to the radio's cutoff.
@@ -1929,11 +1916,6 @@ function holdPlayCard(on) {
   const s = app.state;
   if (on && (!s || s.phase !== "presnap")) return;
   playCard.hold(on);
-  syncPlayCard();
-}
-
-function closePlayCard() {
-  if (!playCard.close()) return;
   syncPlayCard();
 }
 
@@ -2319,24 +2301,24 @@ function refreshActions() {
   const out = [camBtn()].filter(Boolean);
   const sit = isSituation();
   const hold = situationHold();
+  let runoff = null;
   const liveDock = s.phase === "live" && !hold && !app.runFilm && !app.replay && !app.sitSnap && !app.postPlay;
   bottomEl.classList.toggle("fp-live", liveDock);
   bottomEl.classList.remove("has-primary");
   if (app.sitSnap || app.postPlay || incompletionTailActive(s) || postPlayAll22Active(s)) {
-    clear(actions);
+    presnapHud.show([]);
     return;
   }
   if (s.phase === "dead" && app.lastEntry && app.replay) {
     out.push(btn("Stop tape", null, () => stopTeachTape(), "primary"));
-    clear(actions).append(...out);
+    presnapHud.show(out);
     return;
   }
   if (hold) {
     out.length = 0; // (on his own sideline there is one camera)
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools) out.push(...tools);
+    out.push(...presnapHud.tools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }));
     if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", null, () => flow.startReplay()));
-    clear(actions).append(...out);
+    presnapHud.show(out, { hold: true });
     return;
   }
   if (s.phase === "presnap" && app.huddle) {
@@ -2396,25 +2378,15 @@ function refreshActions() {
     const done = app.game.over || (sit && app.game.sitGame.over);
     const info = sit ? sitCtrl.availableActions() : null;
     const nr = info && !done ? info.nextRunoff : null;
-    const nextLabel = done
-      ? sit
-        ? "Final whistle"
-        : "See your day"
-      : nr
-        ? nr.hitsTwoMin
-          ? "Next Snap · 2MW"
-          : nr.expires
-            ? "Next Snap · expires!"
-            : `Next Snap · -${nr.seconds}s`
-        : "Next Snap";
+    runoff = nr;
+    const nextLabel = done ? (sit ? "Final whistle" : "See your day") : "Next Snap";
     const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
     out.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "" : "primary"));
   }
   if (sit && s.phase === "presnap") {
-    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools) out.push(...tools);
+    out.push(...presnapHud.tools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }));
   }
-  clear(actions).append(...out);
+  presnapHud.show(out, { live: liveDock, runoff });
   if (app.drawer) renderDrawer();
 }
 
