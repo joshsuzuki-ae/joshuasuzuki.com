@@ -113,6 +113,8 @@ function frame(m, d, pole, e2, e3) {
 // and numbers.version changes when the sheet has been painted again.
 export function createSkinned(opts) {
   const { model } = opts;
+  // (weight-buffers.js: keeps what is drawn on the graphics card alone.)
+  const store = opts.store || null;
   const cap = opts.capacity || 22;
   const H = model.head;
   const nb = H.bones.length;
@@ -389,6 +391,7 @@ export function createSkinned(opts) {
   if (opts.materials.stripe && opts.materials.stripe !== opts.materials.helmet) shadeHelmet(opts.materials.stripe, true);
   shadeNumbers(opts.numbers.material);
   base.setIndex(new THREE.BufferAttribute(model.index, 1));
+  if (store) for (const name in base.attributes) base.setAttribute(name, store.fixed(base.attributes[name]));
 
   // The number plates' triangles.
   const PU = H.plate.u;
@@ -735,7 +738,10 @@ export function createSkinned(opts) {
     // (A long session meets many teams: builds nobody is wearing go.)
     if (shapes.size >= cap * 3) {
       const worn = new Set(places.map((pl) => pl.shape));
-      for (const [k, old] of shapes) if (!worn.has(k)) shapes.delete(k);
+      for (const [k, old] of shapes) if (!worn.has(k)) {
+        shapes.delete(k);
+        if (store) [old.body, old.bodyNor].forEach(store.drop);
+      }
     }
     const wide = 1 + (b.w - 1) * 0.65;
     const deep = 1 + (b.d - 1) * 0.55;
@@ -921,6 +927,7 @@ export function createSkinned(opts) {
       () => {
         sh.far = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, 0, model.far.zone, farCollar);
         sh.farNor = recomputeNormals(sh.far, model.far.index, farWeld, model.far.nor, farWeights.sj, model.far.zone, model.far.verts);
+        if (store) [sh.body, sh.bodyNor] = [store.fixed(sh.body), store.fixed(sh.bodyNor)];
       },
     ];
     shapes.set(key, sh);
@@ -1013,6 +1020,16 @@ export function createSkinned(opts) {
     aSurf: new THREE.BufferAttribute(each(surfOf(model.far)), 4),
     aTrim: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
   };
+  // With `store`, each attribute becomes a buffer of its own; `fixed` names
+  // those never written again.
+  const toStore = (attrs, verts, runs, fixed) => {
+    if (!store) return;
+    for (const [name, a] of Object.entries(attrs)) {
+      const pack = name === "color" || name === "aBandCol" || name === "aTrim";
+      attrs[name] = fixed.includes(name) ? store.fixed(a) : store.runs(name, a.array.constructor, a.itemSize, verts, runs, { normalized: a.normalized, pack });
+    }
+  };
+  toStore(farAttrs, FAR_V, cap, ["skinIndex", "skinWeight", "aAlong", "aSurf"]);
   const farBodies = crowd(farAttrs, farIndex, opts.materials.body);
   farBodies.name = "far bodies";
   farBodies.receiveShadow = !!opts.shadows;
@@ -1054,6 +1071,7 @@ export function createSkinned(opts) {
 
   // Uploads one player's part of an attribute everyone shares.
   const touch = (a, n) => {
+    if (a.isGLBufferAttribute) return store.send(a, n);
     const per = a.array.length / cap;
     a.addUpdateRange(n * per, per);
     a.needsUpdate = true;
@@ -1094,13 +1112,14 @@ export function createSkinned(opts) {
     const geo = new THREE.BufferGeometry();
     for (const name of ["skinIndex", "skinWeight", "aAlong", "aSurf"]) geo.setAttribute(name, base.attributes[name]);
     geo.setIndex(base.index);
-    const color = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
-    const band = new THREE.BufferAttribute(new Float32Array(H.verts * 2), 2);
-    const bandCol = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    const own = (name, n) => (store ? store.runs(name, Float32Array, n, H.verts, 1, { pack: n === 3 }) : new THREE.BufferAttribute(new Float32Array(H.verts * n), n));
+    const color = own("color", 3);
+    const band = own("aBand", 2);
+    const bandCol = own("aBandCol", 3);
     geo.setAttribute("color", color);
     geo.setAttribute("aBand", band);
     geo.setAttribute("aBandCol", bandCol);
-    const trim = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    const trim = own("aTrim", 3);
     geo.setAttribute("aTrim", trim);
     const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
     mesh.name = "whole body";
@@ -1244,6 +1263,7 @@ export function createSkinned(opts) {
   // Dresses his far copy and his numbers, in his place.
   function paint(pl, it, b, sh) {
     const n = pl.n;
+    const f = store ? 0 : n;
     Object.assign(pl.look, { id: it.p.id, num: it.p.num, side: it.p.side, cold: !!it.cold, version: opts.numbers.version });
     for (const f of LOOK) pl.look[f] = it.uni[f];
     for (const f of BUILD) pl.look[f] = b[f];
@@ -1251,10 +1271,10 @@ export function createSkinned(opts) {
     pl.dressed++;
     pl.gear = gearOf(it.p, it.uni, { cold: it.cold });
     it.dress = dressOf(it.p, it.uni, { cold: it.cold });
-    farAttrs.position.array.set(sh.far, n * FAR_V * 3);
-    farAttrs.normal.array.set(sh.farNor, n * FAR_V * 3);
-    wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V);
-    trimOn(it, model.far, farAttrs.aTrim.array, n * FAR_V);
+    farAttrs.position.array.set(sh.far, f * FAR_V * 3);
+    farAttrs.normal.array.set(sh.farNor, f * FAR_V * 3);
+    wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, f * FAR_V);
+    trimOn(it, model.far, farAttrs.aTrim.array, f * FAR_V);
     for (const name of ["position", "normal", "color", "aBand", "aBandCol", "aTrim"]) touch(farAttrs[name], n);
     plateAttrs.position.array.set(sh.plate.pos, n * PLATE_V * 3);
     plateAttrs.normal.array.set(sh.plate.nor, n * PLATE_V * 3);
@@ -1277,10 +1297,13 @@ export function createSkinned(opts) {
     near.mesh.geometry.setAttribute("normal", sh.bodyNor);
     wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0);
     trimOn(it, model, near.trim.array, 0);
-    near.trim.needsUpdate = true;
-    near.color.needsUpdate = true;
-    near.band.needsUpdate = true;
-    near.bandCol.needsUpdate = true;
+    if (store) for (const a of [near.trim, near.color, near.band, near.bandCol]) store.send(a);
+    else {
+      near.trim.needsUpdate = true;
+      near.color.needsUpdate = true;
+      near.band.needsUpdate = true;
+      near.bandCol.needsUpdate = true;
+    }
     near.dressed = pl.dressed;
   }
 

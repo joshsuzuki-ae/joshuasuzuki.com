@@ -11,4 +11,4 @@ export * from "./shape.js";
 export * from "./flight.js";
 export { makeSkin, LEATHER, LACE_COLOR } from "./skin.js";
 export { createHandover } from "./handover.js";
-export { createFootball, createTrail, footballGeometry, FOOTBALL_LENGTH } from "./model.js";
+export { createFootball, forgetSkins, createTrail, footballGeometry, FOOTBALL_LENGTH } from "./model.js";
