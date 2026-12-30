@@ -311,7 +311,7 @@ test("on the frame after switching to film cam the marks read the same", () => {
     const read = (R) => { R.c.view.mode = "sky"; return R.still.marks(R.app.visibleTargets, R.picture, R.still.lens(R.picture), R.players).map((t) => [t.id, t.x, t.y]); };
     const a = read(A), b = read(B);
     assert.ok(a.length);
-    a.forEach((t, i) => { assert.equal(t[0], b[i][0]); assert.ok(Math.hypot(t[1] - b[i][1], t[2] - b[i][2]) < 4, `${shake}: ${t} / ${b[i]}`); });
+    a.forEach((t, i) => { assert.equal(t[0], b[i][0]); assert.ok(Math.hypot(t[1] - b[i][1], t[2] - b[i][2]) < 0.01, `${shake}: ${t} / ${b[i]}`); });
     assert.equal(v.turnHost(A.c.view), null);
     A.turn.hold(A.c.cam, A.picture, true);
     assert.ok(!A.turn.on);
@@ -359,8 +359,16 @@ test("a sweeping tag starts no thumb hold, and a drag still turns the view", () 
   run(s, [A], 0.1);
   assert.equal(v.turnHost(A.c.view).why, "");
   until(s, [A], () => A.turn.state.thumbs === "drawn");
+  const P = A.turn.phase;
+  assert.ok(P.back && P.far < TURN_TAGS.thumbTake && P.far > TURN_TAGS.take, `taps count again ${P.far / DEG}° from home`);
+  assert.equal(A.turn.state.clicks, "unseen");
+  assert.ok(A.turn.state.trail.length > 1);
   const d = A.drawn.find((t) => !t.side) || A.drawn[0];
   assert.equal(A.press(d.cx, d.cy).id, d.id);
+  run(s, [A], 0.1);
+  assert.equal(v.turnHost(A.c.view).why, "throw");
+  const held = A.drawn.find((t) => t.id === d.id), r = A.turn.held(A.hold).getBoundingClientRect();
+  assert.ok(Math.abs(r.left + r.width / 2 - held.cx) < 0.5, "the hold follows the drawn tag");
 });
 
 test("a small glance leaves thumbs alone", () => {

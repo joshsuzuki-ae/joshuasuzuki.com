@@ -30,6 +30,8 @@ export const TURN_TAGS = Object.freeze({
   takeSlow: 120 * DEG, // if the head turns slower than this (radians a second)
   takeSure: 5 * DEG, // or from here at any speed
   thumbLeave: 4 * DEG, // until here a thumb's tap still counts
+  thumbTake: 30 * DEG, // from here home, the field in view again, taps go to the drawn tags
+  thumbShare: 0.6, // or from this share of a smaller turn
   glance: 20 * DEG, // a turn no further than this leaves thumbs alone
   round: 60 * DEG, // on a full turn round, cues face the way on from here
   enter: 24, // pixels inside the edge at which a man is back in view
@@ -128,7 +130,7 @@ export function foreseeMan(s, p, at, cam, T) {
 // Where the turn stands. `left` is how far the head still is from where
 // the turn ends, unwrapped and + to the left.
 export function createPhase(plan = null) {
-  return { plan, t: 0, left: 0, far: 0, gone: 0, tilt: 0, peak: plan ? plan.peak : 0, low: 0, away: false, back: false, round: false, locked: false, took: false, settle: 1, speed: 0, hush: 0, due: Infinity, eta: 1, size: 1, cut: false };
+  return { plan, t: 0, left: 0, far: 0, gone: 0, tilt: 0, peak: plan ? plan.peak : 0, low: 0, away: false, back: false, round: false, locked: false, took: false, taps: false, settle: 1, speed: 0, hush: 0, due: Infinity, eta: 1, tight: 0, size: 1, cut: false };
 }
 
 export function stepPhase(P, h, dt) {
@@ -157,7 +159,7 @@ export function stepPhase(P, h, dt) {
     if ((P.peak > 6 * DEG && P.far < P.peak - clamp(P.peak * 0.14, 4 * DEG, 20 * DEG)) || (h.t > fake + 0.4 && P.far < 8 * DEG)) { P.back = true; P.low = P.far; }
   } else {
     P.low = Math.min(P.low, P.far);
-    if (P.far > P.low + 12 * DEG) P.back = P.locked = P.took = false;
+    if (P.far > P.low + 12 * DEG) P.back = P.locked = P.took = P.taps = false;
   }
   P.eta = h.home ? P.due : F ? Math.max(0, F.T - h.t) : P.back ? clamp(P.far / Math.max(P.speed, 2) + 0.15, 0, 1.2) : clamp(fake + 0.8 - h.t, 0.4, 1.6);
   const off = Math.max(P.far, P.tilt * 2);
@@ -173,6 +175,8 @@ export function stepPhase(P, h, dt) {
     if (off < lock || due < 0.07) P.locked = true;
   } else P.settle = 1 - smooth(off / (K.settle * 0.6));
   if (P.locked) P.settle = 1;
+  // A model may end sooner than foreseen once the head is home.
+  if (P.locked && P.far < 1.2 * DEG) P.tight = Math.min(1, P.tight + dt / 0.1);
   const hush = smooth((P.speed - K.calm) / (K.fast - K.calm)) * (P.back ? 1 - P.settle : 1);
   P.hush += (hush - P.hush) * ease(dt, hush > P.hush ? 25 : 12);
   if (P.hush < 0.01 && hush === 0) P.hush = 0;
@@ -665,9 +669,14 @@ export function createTurnTags(page) {
     }
     T.clicks = P.took ? "drawn" : "unseen";
     const glance = !!P.plan && !P.plan.end && P.peak <= K.glance;
-    T.thumbs = P.took || (glance && P.away) ? "drawn" : !P.back && P.gone < K.thumbLeave && P.tilt < K.thumbLeave ? "unseen" : "none";
+    // A tap ignored is a throw lost, so thumbs have the drawn tags back as
+    // soon as the field is in view again.
+    const reach = P.round ? K.thumbTake : Math.min(K.thumbTake, P.peak * K.thumbShare);
+    if (P.back && P.far < reach) P.taps = true;
+    T.thumbs = P.took || P.taps || (glance && P.away) ? "drawn" : !P.back && P.gone < K.thumbLeave && P.tilt < K.thumbLeave ? "unseen" : "none";
     T.marks = [];
-    if (T.thumbs === "drawn" || T.clicks === "drawn" || f.hold) {
+    // (Where they were just before counts too, as it does for any moving tag.)
+    if (T.thumbs === "drawn" || T.clicks === "drawn" || f.hold || (T.touch && P.back && P.far < reach * 1.5)) {
       for (const d of out) {
         if (d.kind !== "chip" || d.cue || d.tucked) continue;
         T.marks.push({ id: d.id, label: d.label, x: d.cx, y: d.cy, el: I.elFor(d.id, true), body: !d.side && d.at ? bodyOf(d.at, seen) : null });
@@ -699,6 +708,10 @@ export function createTurnTags(page) {
       if (same || (glides && dist < (T.touch ? 48 : 600) && !(w.side && d.side))) { d.ox = fx; d.oy = fy; }
       else { d.ox = ox; d.oy = oy; if (T.touch) d.hop++; }
     } else if (d.uhopped && P.settle > 0.5) { d.ox = ox; d.oy = oy; d.hop++; }
+    // Once locked, whatever the unseen board moves its tag by is followed
+    // at once, and only what was left over eases away.
+    if (P.locked && same && w.mode === "own" && d.gx0 !== undefined) { d.ox += ox - d.gx0; d.oy += oy - d.gy0; }
+    d.gx0 = ox; d.gy0 = oy;
     const ex = ox - d.ox, ey = oy - d.oy;
     const dist = Math.hypot(ex, ey);
     if (dist > 0) {
@@ -708,7 +721,7 @@ export function createTurnTags(page) {
         let by = Math.min(dist, Math.max(dist * ease(dt, rate), 80 * k * dt));
         if (!P.locked) by = Math.min(by, 1000 * k * dt);
         // Whatever is left goes before the head stops.
-        else by = P.due <= 0.04 || (!P.plan && P.far < 0.4 * DEG) ? dist : Math.max(by, dist * clamp(dt / Math.max(dt, Math.min(P.due, 0.1) - 0.02), 0, 1));
+        else by = P.due <= 0.04 || P.tight >= 1 || (!P.plan && P.far < 0.4 * DEG) ? dist : Math.max(by, dist * clamp(dt / Math.max(dt, Math.min(P.due - 0.02, 0.08, 0.1 * (1 - P.tight) + dt)), 0, 1));
         d.ox += (ex / dist) * by; d.oy += (ey / dist) * by;
       }
     }

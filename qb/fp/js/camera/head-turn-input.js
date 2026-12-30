@@ -11,7 +11,8 @@
 //           thumb taps what it sees, and a touch meant to drag the view
 //           round would otherwise land on an unseen tag and cut the turn
 //           short. A miss costs nothing and the drag still turns him. Before
-//           the head leaves and near the end of the way home taps work.
+//           the head leaves taps work as ever, and once the field is back
+//           in view on the way home they go to the tags as drawn.
 //
 // A hold begun before the turn keeps the tag it began on.
 
