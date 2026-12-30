@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { THREE } from "../qb/gfx/render/shared.js";
 import { isFreed, uploadAll, freeLate } from "../qb/gfx/perf/memory.js";
 import { hooks } from "../qb/gfx/perf/memory-hooks.js";
+import { warmBuild } from "../qb/gfx/perf/stalls.js";
 import { createWeight, FULL } from "../qb/js/gameday/weight.js";
 import { KINDS, packable, markOf } from "../qb/gfx/textures/marks.js";
 import { MODES, modeOf, runCodes, tritsOf, quintsOf, colorLevels, weightLevels, blockMode } from "../qb/gfx/textures/astc.js";
@@ -268,10 +269,21 @@ test("First Person's worlds compress and QB1's do not", async () => {
   await H.loaded(b, job);
   await H.part("turf", b, job);
   await H.part("stadium", b, job);
+  await H.compiled(b, job);
   H.ready();
   assert.ok(a.isCompressedTexture && signs.isCompressedTexture);
   assert.equal(b.textures.packed.length, 2);
   H.dispose();
+});
+
+test("a build waits for compression only before its textures go up", async () => {
+  const order = [], r = fakeRenderer();
+  const up = r.initTexture; r.initTexture = (t) => { order.push("up"); up(t); };
+  const world = { renderer: r, shared: new Map(), stages: { at() {} }, compiler: { overlay() {}, all: async (m, rest, alive, begun) => { order.push("compile"); begun(); } } };
+  const b = { light: {}, look: {}, assets: {} };
+  const job = { alive: () => true, data: {}, dress: {}, kept: new Set([data()]), materials: () => [], packing: new Promise((res) => setTimeout(() => { order.push("packed"); res(); }, 10)) };
+  await warmBuild(world, b, job, []);
+  assert.deepEqual(order, ["compile", "packed", "up"]);
 });
 
 test("every kind has a loader that marks it", () => {

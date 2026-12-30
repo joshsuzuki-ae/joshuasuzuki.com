@@ -4,7 +4,7 @@
 import { VERTEX, HALVE, COPY, TABLE_W, encoderFor } from "./glsl.js";
 
 const ACROSS = 512; // blocks across the target
-const BATCH = ACROSS * 256; // blocks read back at once (2 MiB)
+const BATCH = ACROSS * 256; // blocks drawn at once (2 MiB)
 const DONE = 0x91b1; // COMPLETION_STATUS_KHR
 
 export const levelsOf = (w, h) => {
@@ -25,7 +25,7 @@ const clearErrors = (gl) => { for (let i = 0; i < 8 && gl.getError() !== gl.NO_E
 export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {}) {
   const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const programs = new Map();
-  let vao = null, fbo = null, target = null, pbo = null, dead = false;
+  let vao = null, fbo = null, target = null, dead = false;
 
   // Every stretch of GL work goes through here.
   const use = (fn) => {
@@ -72,7 +72,6 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
     fbo = gl.createFramebuffer();
     target = texture();
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, ACROSS, BATCH / ACROSS);
-    pbo = gl.createBuffer();
   });
 
   const start = (key, make) => {
@@ -153,9 +152,7 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
     return t;
   }
 
-  async function settle() {
-    const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+  async function settle(f) {
     try {
       for (let n = 0; ; n++) {
         await pause(n < 4 ? 0 : 2);
@@ -169,6 +166,7 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
   }
 
   // Encodes one image. Resolves to [{ data, width, height }] per level.
+  // Several may be under way at once.
   //   o: { kind, ch, mips, srgb, weight: [r, g, b, a], good }
   async function encode(src, { kind, ch, mips = true, srgb = false, weight = [1, 1, 1, 1], good = 48 }) {
     const P = await ready(program(kind, ch)), H = await ready(start("halve", () => ({ src: HALVE })));
@@ -176,38 +174,46 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
     let total = 0;
     const runs = levels.map((l) => { const n = l.across * l.down, r = { ...l, from: total, n }; total += n; return r; });
     const all = new Uint8Array(Math.ceil(total / ACROSS) * ACROSS * 16);
-    const t = use(() => upload(src, levels, srgb, H));
+    let pbo = null;
     try {
-      for (let at = 0; at < total; at += BATCH) {
-        const count = Math.min(BATCH, total - at), rows = Math.ceil(count / ACROSS);
-        use(() => {
+      // Every batch is queued before any is waited for.
+      const fence = use(() => {
+        const t = upload(src, levels, srgb, H);
+        try {
           const u = bind(P);
           gl.bindTexture(gl.TEXTURE_2D, t);
           into(target, 0, ACROSS, BATCH / ACROSS);
           gl.uniform1i(u.uAcross, ACROSS); gl.uniform4fv(u.uW, weight); gl.uniform1f(u.uGood, good);
-          gl.enable(gl.SCISSOR_TEST);
-          runs.forEach((r, i) => {
-            const a = Math.max(r.from, at) - at, b = Math.min(r.from + r.n, at + count) - at;
-            if (b <= a) return;
-            const y0 = Math.floor(a / ACROSS), y1 = Math.ceil(b / ACROSS);
-            gl.scissor(0, y0, ACROSS, y1 - y0);
-            gl.uniform1i(u.uLevel, i); gl.uniform2i(u.uSize, r.width, r.height);
-            gl.uniform3i(u.uRun, r.from - at, r.across, r.n);
-            gl.drawArrays(gl.TRIANGLES, 0, 3);
-          });
-          gl.disable(gl.SCISSOR_TEST);
+          pbo = gl.createBuffer();
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-          gl.bufferData(gl.PIXEL_PACK_BUFFER, rows * ACROSS * 16, gl.STREAM_READ);
-          gl.readPixels(0, 0, ACROSS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
-        });
-        await settle();
-        use(() => {
-          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all, at * 16, rows * ACROSS * 16);
-        });
-        tick();
-      }
-    } finally { gl.deleteTexture(t); }
+          gl.bufferData(gl.PIXEL_PACK_BUFFER, all.length, gl.STREAM_READ);
+          for (let at = 0; at < total; at += BATCH) {
+            const count = Math.min(BATCH, total - at), rows = Math.ceil(count / ACROSS);
+            gl.enable(gl.SCISSOR_TEST);
+            runs.forEach((r, i) => {
+              const a = Math.max(r.from, at) - at, b = Math.min(r.from + r.n, at + count) - at;
+              if (b <= a) return;
+              const y0 = Math.floor(a / ACROSS), y1 = Math.ceil(b / ACROSS);
+              gl.scissor(0, y0, ACROSS, y1 - y0);
+              gl.uniform1i(u.uLevel, i); gl.uniform2i(u.uSize, r.width, r.height);
+              gl.uniform3i(u.uRun, r.from - at, r.across, r.n);
+              gl.drawArrays(gl.TRIANGLES, 0, 3);
+            });
+            gl.disable(gl.SCISSOR_TEST);
+            gl.readPixels(0, 0, ACROSS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, at * 16);
+          }
+        } finally { gl.deleteTexture(t); }
+        const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        return f;
+      });
+      await settle(fence);
+      use(() => {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all);
+      });
+      tick();
+    } finally { if (pbo) gl.deleteBuffer(pbo); }
     if (gl.isContextLost()) throw new Error("textures: context gone");
     return runs.map((r) => ({ data: all.subarray(r.from * 16, (r.from + r.n) * 16), width: r.width, height: r.height }));
   }
@@ -243,7 +249,7 @@ export function createEncoder(gl, { around = (fn) => fn(), tick = () => {} } = {
       dead = true;
       for (const P of programs.values()) { gl.deleteProgram(P.p); if (P.tab) gl.deleteTexture(P.tab); }
       programs.clear();
-      gl.deleteTexture(target); gl.deleteBuffer(pbo); gl.deleteFramebuffer(fbo); gl.deleteVertexArray(vao);
+      gl.deleteTexture(target); gl.deleteFramebuffer(fbo); gl.deleteVertexArray(vao);
     },
   };
 }

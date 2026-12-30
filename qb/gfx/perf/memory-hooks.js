@@ -17,14 +17,18 @@ export function hooks(world, make = createPacker) {
   // Each set of assets is compressed as it arrives.
   for (const k of STORED) world.store.get(k).then((d) => packer.pack(held(d))).catch(() => {});
   return {
-    async loaded(b, job) {
+    // The build goes on meanwhile and waits for `job.packing` only once
+    // its programs are compiling, before textures go up (stalls.js).
+    loaded(b, job) {
       b.textures = packer.report;
-      await packer.pack(STORED.flatMap((k) => [...held(job.data[k])]));
+      job.packing = packer.pack(STORED.flatMap((k) => [...held(job.data[k])]));
     },
     // What one build paints for itself.
-    async part(name, b, job) {
-      if (name === "stadium") await packer.pack(markedIn(b.stadium.group), job.alive);
+    part(name, b, job) {
+      if (name === "stadium") job.packing = Promise.all([job.packing, packer.pack(markedIn(b.stadium.group), job.alive)]);
     },
+    // In case nothing was compiled ahead.
+    compiled(b, job) { return job.packing; },
     ready() { packer.rest(); },
     failed() { packer.rest(); },
     dispose() { packer.dispose(); },

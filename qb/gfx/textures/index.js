@@ -131,8 +131,8 @@ export function adopt(t, kind, levels, { width, height, depth }) {
 
 export async function encodeAll(enc, src, o) {
   if (src.depth === 1) return enc.encode(src, o);
-  const per = src.width * src.height * src.channels, layers = [];
-  for (let i = 0; i < src.depth; i++) layers.push(await enc.encode({ ...src, data: src.data.subarray(i * per, (i + 1) * per) }, o));
+  const per = src.width * src.height * src.channels;
+  const layers = await Promise.all(Array.from({ length: src.depth }, (_, i) => enc.encode({ ...src, data: src.data.subarray(i * per, (i + 1) * per) }, o)));
   return layers[0].map((l, i) => {
     const data = new Uint8Array(l.data.length * src.depth);
     layers.forEach((L, k) => data.set(L[i].data, k * l.data.length));
