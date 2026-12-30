@@ -1,7 +1,10 @@
 // Where a Situation stands, for the card shown while choosing the try and
 // the strip under the breakdown. Pure: reads the game and runs under Node.
-// What is still needed is the main game's reckoning (ui/situations-ui.js).
+// What is still needed is the main game's reckoning (ui/situations-ui.js),
+// corrected where that misses the goal. It asks for the same as needLive in
+// menus/model.js, so keep the two in step.
 import { needNow } from "../../../js/ui/situations-ui.js";
+import { clockRegime } from "../../../js/sim/series.js";
 import { gameGrade } from "../../../js/sim/game.js";
 import { passerRating, bandOf } from "../../../js/sim/grading.js";
 import { byId } from "../situation-words.js";
@@ -15,9 +18,38 @@ const NEED = {
 };
 const NEED_TONE = { "run-out": "good", "two-minute": "warn", comeback: "info" };
 
+// The score it takes to make up `short` points. Where no two-point try is
+// offered a touchdown is worth 7.
+function scoresFor(goal, short, kind) {
+  const most = goal.tryChoice ? 8 : 7;
+  if (short > 2 * most) return { text: "Three scores", kind: "comeback" };
+  if (short > most) return { text: "Two scores", kind: "comeback" };
+  return { text: short === 8 ? "Need TD + 2" : short > 3 ? "Need TD" : "Need FG", kind };
+}
+
+// What is needed off a try. The opening score is reckoned the same way.
+function needLive(sit, s) {
+  const goal = sit.goal || {};
+  const margin = s.us - s.them;
+  const kind = sit.category === "run-out" ? "two-minute" : sit.category;
+  if (goal.kind === "score_half") {
+    // Points scored and given up since the start, as evaluateSituation counts them.
+    const from = sit.start || s;
+    const short = Math.max(goal.targetPoints ?? 3, s.them - from.them) - (s.us - from.us);
+    return short <= 0 ? { text: "Target met", kind: "run-out" } : scoresFor(goal, short, "two-minute");
+  }
+  const regime = clockRegime({ ...s, over: null }, sit.goal);
+  if (margin > 0 || (s.quarter === 2 && regime.mode === "hurry")) return needNow(sit, s);
+  // A tie doesn't clear these.
+  if (goal.kind === "win" || goal.kind === "hold_lead") return scoresFor(goal, 1 - margin, kind);
+  if (goal.tryChoice === false && margin < -7) return scoresFor(goal, -margin, kind);
+  return needNow(sit, s);
+}
+
 export function needOf(game) {
   const s = game.sitGame.series;
-  const need = needNow(game.situation, s, !!game.pendingTwoPt);
+  const live = s && Number.isFinite(s.us) && Number.isFinite(s.them) && !s.pendingTry;
+  const need = live ? needLive(game.situation, s) : needNow(game.situation, s, !!game.pendingTwoPt);
   return { text: NEED[need.text] || String(need.text || ""), tone: NEED_TONE[need.kind] || "" };
 }
 
