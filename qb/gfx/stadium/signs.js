@@ -33,9 +33,16 @@ export function signUV(name, i = 0, s0 = 0, s1 = 1) {
 export function ribbonRun(k, next) {
   const out = [], add = (w, uv) => out.push({ share: w, uv });
   const words = (n, i) => add(n / 3, signUV("ribbon", i % 2 ? 3 : 0, 0.012, n / 3 - 0.012));
+  // Whole chevrons from ribbon 7, 36 px apart from x = 24; a sliver
+  // shows plain ground.
+  const iw = 1019, u = (x) => (x - 2.5) / iw;
   const marks = (w) => {
-    const n = Math.ceil(w / 0.24);
-    for (let j = 0; j < n; j++) add(w / n, signUV("ribbon", 7, 0, (w / n) * 0.9));
+    const n = Math.floor((w * iw) / 36 + 0.3);
+    if (!n) { add(w, signUV("ribbon", 7, 0, Math.min(w, u(27)))); return; }
+    for (let left = n; left > 0; left -= 6) {
+      const c = Math.min(6, left);
+      add((w * c) / n, signUV("ribbon", 7, u(24), u(24 + 36 * c)));
+    }
   };
   const whole = Math.round(k);
   if (whole >= 1 && k / whole > 0.82 && k / whole < 1.25) for (let j = 0; j < whole; j++) add(1, signUV("ribbon", next()));

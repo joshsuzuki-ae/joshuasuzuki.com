@@ -434,15 +434,17 @@ export function layout(snap, rnd, clubs = {}) {
   // The far end line faces the gameplay camera, so it is the busier one.
   line(5.5, 23.5, 113.4, 9, 1);
   line(30, 48, 113.4, 8, 1);
-  // Two waiting further back, talking.
+  // Two waiting further back, talking, side by side as the field sees them.
   const chat = (x, y) => {
-    const a = R() * 3, A = [x - Math.cos(a) * 0.65, y - Math.sin(a) * 0.65], B = [x + Math.cos(a) * 0.65, y + Math.sin(a) * 0.65];
+    const a = jit(0.5) + (R() < 0.5 ? PI : 0), A = [x - Math.cos(a) * 0.7, y - Math.sin(a) * 0.7], B = [x + Math.cos(a) * 0.7, y + Math.sin(a) * 0.7];
     if (!free(...A, 1) || !free(...B, 1)) return;
     shooter(...A, "f_check", face(...A, ...B)); shooter(...B, "f_wait2", face(...B, ...A) + 0.3);
   };
-  chat(R() < 0.5 ? 10 + R() * 12 : 36 + R() * 10, 117.8);
-  // One stands well back with a long lens.
-  shooter(8 + R() * 14, 117.4 + R() * 0.8, pick(["f_stand", "f_up"]));
+  const cx = R() < 0.5 ? 10 + R() * 12 : 36 + R() * 10;
+  chat(cx, 117.8);
+  // One stands well back with a long lens, clear of the pair.
+  const lx = 8 + R() * 14;
+  shooter(Math.abs(lx - cx) < 4 ? (cx > 15 ? cx - 5 : cx + 5) : lx, 117.4 + R() * 0.8, pick(["f_stand", "f_up"]));
   line(12, 22, -14.6, 2, -1); line(32, 43, -14.8, 2, -1);
   knot(X(-1, 5.6), 95.5 + jit(1), 2, [-1, 0]);
   knot(X(1, 5.6), 95.5 + jit(1), 1 + (R() < 0.5 ? 1 : 0), [1, 0]);
