@@ -178,6 +178,11 @@ export default function make() {
         if (C.hand <= 0 || C.arm < 0) C.arm = near;
         const sg = C.arm ? -1 : 1;
         hand *= smooth(-0.7, -0.3, Math.min(rel * sg, rel2 * sg));
+        // Only where the hand can land on him. Once on, it holds a little further.
+        if (hand > 0) {
+          const slack = C.hand > 0.5 ? 0.1 : 0;
+          hand *= 1 - smooth(1.1 + slack, 1.3 + slack, stretch(C, m, o, reach, ax - dx, az - dz));
+        }
         if (!air) {
           eyes = (1 - smooth(2.0, 3.2, far * Math.min(k, 1.3))) * (1 - smooth(2.3, 2.9, off)) * (1 - smooth(5, 9, rv)) * late * busy;
           // Running with him counts for more than drifting past him.
@@ -237,6 +242,8 @@ export default function make() {
     const cx = Math.cos(chest), cz = Math.sin(chest); // left = (cx, -cz), forward = (cz, cx)
     if (hw <= 0) C.held = false;
     else if (o && o !== m) spot(C, m, o, dt, cx, cz, reach, smooth(0.02, 0.3, hand));
+    // Wrists turn once the hands are out of the stance.
+    const wrist = smooth(0.25, 0.5, t);
     for (let i = 0; i < 2; i++) {
       const r = rd * 0.9, h = i === C.arm && C.held ? hw : 0;
       const mem = C.arms[i];
@@ -273,7 +280,7 @@ export default function make() {
       }
       const x = g[sh] + (cx * out * sg + cz * fw) * reach, y = g[sh + 1] + up * reach, z = g[sh + 2] + (-cz * out * sg + cx * fw) * reach;
       vset(guide, cx * 0.75 * sg + cz * 0.25, -0.6, -cz * 0.75 * sg + cx * 0.25);
-      carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35 - 0.25 * u, Math.max(h, r), mem, guide, dt);
+      carryArm(sk, P, fk, i, x, y, z, pole, fing, palm, 0.35 - 0.25 * u, Math.max(h, r), mem, guide, dt, wrist);
     }
     seat(sk, P, fk);
   }
@@ -304,6 +311,20 @@ function elbow(o, u, f) {
 // How well a man `far` off and `off` radians round from his chest can be
 // reached: not so near that the arm folds up, nor behind him.
 const room = (far, off, span) => smooth(span * 0.3, span * 0.48, far) * (1 - smooth(span * 1.15, span * 1.45, far)) * (1 - smooth(1.9, 2.35, off));
+
+// How far, in arm lengths, the other man's near side is from the shoulder
+// of the arm reaching, now or a moment on.
+function stretch(C, m, o, reach, ax, az) {
+  const g = m.fk.gp, sh = m.sk.sides[C.arm].arm.a * 3, ok = o.sk, sc = o.frame.k / m.frame.k;
+  from(T, o.frame, o.fk, 4, m.frame);
+  const x = T[0] - g[sh], z = T[2] - g[sh + 2], y = clamp(T[1] - g[sh + 1], -0.5 * reach, 0.1 * reach);
+  const d = Math.sqrt(x * x + z * z) || 1e-3, nx = x / d, nz = z / d;
+  const oy = -Math.atan2(o.fk.gp[26] - o.fk.gp[56], o.fk.gp[24] - o.fk.gp[54]) + o.frame.face - m.frame.face;
+  const ofx = Math.sin(oy), ofz = Math.cos(oy), deep = (ok.chest.front + ok.chest.back) / 2;
+  const ea = (nx * ofx + nz * ofz) / deep, ec = (nx * ofz - nz * ofx) / ok.chest.half, rad = sc / Math.sqrt(ea * ea + ec * ec);
+  const h0 = Math.max(0, d - rad), h1 = Math.max(0, Math.sqrt((x + ax) * (x + ax) + (z + az) * (z + az)) - rad), h = Math.max(h0, h1);
+  return Math.sqrt(h * h + y * y) / reach;
+}
 
 // The spot on the other man's side that faces this shoulder, kept as an
 // offset from the shoulder (left, up, forward of his chest) and inside

@@ -111,3 +111,45 @@ test("a defender coming back to coverage mid-play eases in", () => {
   sane(c, d);
   assert.ok(m.coverage.on > 0.5, `${m.coverage.on}`);
 });
+
+test("a hand carried part way never flips over in one frame", async () => {
+  const { carryArm, createArm } = await load("gfx/anim/layers/cover/pose.js");
+  const { forward } = await load("gfx/anim/locomotion/rig.js");
+  const c = make(), P = snap();
+  while (P.state.phase === "presnap" || P.state.t < 0.5) P.tick();
+  const m = c.update({ state: P.state, theme: env.theme, now: 1, lead: 0, cut: true }).men.find((x) => x.coverage);
+  const S = m.sk.sides[0], h = S.hand * 4, sh = S.arm.a * 3, reach = S.arm.lu + S.arm.ll;
+  const rest = Float32Array.from(m.pose.q);
+  const back = () => { m.pose.q.set(rest); forward(m.sk.rig, m.pose, m.fk); };
+  back();
+  const g = m.fk.gp, at = [g[sh] + 0.2 * reach, g[sh + 1] - 0.3 * reach, g[sh + 2] + 0.55 * reach];
+  let worst = 0;
+  for (const [dir, tilt] of [[1, 0], [-1, 0], [1, 1.2]]) {
+    const mem = createArm();
+    let was = null;
+    for (let i = 0; i < 240; i++) {
+      // The asked-for hand rolls steadily past half a turn.
+      const a = dir * (i / 240) * 2 * Math.PI;
+      back();
+      carryArm(m.sk, m.pose, m.fk, 0, ...at, [0.6, -0.8, -0.4], [Math.sin(tilt) * Math.cos(a), Math.sin(tilt) * Math.sin(a), Math.cos(tilt)], [Math.cos(a), Math.sin(a), 0], 0.3, 0.5, mem, [0.7, -0.6, 0.2], 1 / 60);
+      const q = Array.from(m.fk.gq.slice(h, h + 4));
+      if (was) worst = Math.max(worst, 2 * Math.acos(Math.min(1, Math.abs(q[0] * was[0] + q[1] * was[1] + q[2] * was[2] + q[3] * was[3]))));
+      was = q;
+    }
+  }
+  assert.ok(worst < 1, `${(worst * 180) / Math.PI} degrees in one frame`);
+});
+
+test("a defender trailing just out of reach keeps his arms in", () => {
+  const day = JSON.parse(fs.readFileSync(path.join(qb, "data/first-snaps/2027-02-05.json"), "utf8"));
+  const c = make(), P = plays.createPlay(day, { book: "johnson", pick: "hold", pre: 0.05 });
+  let held = 0, d;
+  for (let i = 0; i < 500 && P.state.phase !== "dead"; i++) {
+    P.tick();
+    d = c.update({ state: P.state, theme: env.theme, now: 1 + i / 60, lead: 0, cut: i === 0 });
+    const m = d.men.find((x) => x.id === "d_FS");
+    if (m && m.coverage && m.coverage.hand > 0.8) held++;
+  }
+  sane(c, d);
+  assert.equal(held, 0);
+});
