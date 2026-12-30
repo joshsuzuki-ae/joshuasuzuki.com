@@ -12,6 +12,7 @@ const OPENS = 6; // steps into the tape that still count as its start
 const SETTLES = 120; // steps after which a run begun mid-tape is as good as one from the start
 const LONGEST = 3600; // steps kept at most
 const DUST = 1e-3; // steps
+const VIEWS = 4; // views kept of one play; First Person draws three
 
 export const mix = (a, b, k) => a + (b - a) * k;
 
@@ -70,8 +71,12 @@ export function createTapeMemory(kind) {
         index = new Map([...play.offense, ...play.defense].map((p, i) => [p.id, i]));
       }
       const who = eyes ?? null;
-      let v = views.find((w) => w.who === who && w.scale === scale);
-      if (!v) { views.push((v = { who, scale, at: [] })); if (views.length > 4) views.shift(); }
+      // The helmet replay moves men off the lens and the teach tape's
+      // helmet view does not, so each keeps its own. From outside, both
+      // tapes place everyone alike and share.
+      const teach = who !== null && play.teachTape === true;
+      let v = views.find((w) => w.who === who && w.teach === teach && w.scale === scale);
+      if (!v) { views.push((v = { who, teach, scale, at: [] })); if (views.length > VIEWS) views.shift(); }
       if (v !== view) { view = v; last = NaN; }
       at = Math.round(play.t / DT) - 1 + lead / DT;
       held = !!play.tapeHeld;

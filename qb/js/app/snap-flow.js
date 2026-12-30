@@ -1420,7 +1420,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const step = Math.min(Math.floor(rp.i), app.frames.length - 1);
       const fraction = step < app.frames.length - 1 ? rp.i - Math.floor(rp.i) : 0;
       const f = app.frames[step];
-      return withCatch({ t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil });
+      return withCatch({ t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil, teach: true });
     },
     get loopTape() {
       const lp = app.loopReplay;
