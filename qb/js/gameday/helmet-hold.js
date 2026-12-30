@@ -21,8 +21,7 @@ import { releaseLag, isFlip, ballHolder } from "./motion.js";
 import { scrambling, freeRunner, freeSince } from "./free-animation.js";
 import { snapDuration, SNAP_TIME } from "./ball.js";
 import { basePose } from "./rig.js";
-import { cadence, weight, createGait, stepGait } from "./helmet-gait.js";
-export { cadence };
+import { weight, createGait, stepGait } from "./helmet-gait.js";
 
 const RAD = Math.PI / 180;
 const REST = 0.07;
@@ -63,10 +62,10 @@ const ELBOW_R = [0.15, -0.2, -1], ELBOW_L = [-0.6, -0.2, -1];
 
 // The throwing grip: knuckles on the upper outer side, ring and little
 // fingers across the laces.
-export const THROW = grip(-0.36, 44, 28, { curl: 0.55, spread: 1.15, thumb: 0.6, open: 1, lift: 0.2, roll: 0.15, elbow: ELBOW_R });
+const THROW = grip(-0.36, 44, 28, { curl: 0.55, spread: 1.15, thumb: 0.6, open: 1, lift: 0.2, roll: 0.15, elbow: ELBOW_R });
 // The guide hand opposite and lower, lighter, its fingers spread and
 // short of the laces.
-export const GUIDE = grip(-0.04, 258, 18, { curl: 0.35, spread: 1.6, thumb: 0.4, open: 0.3, lift: 0.2, roll: 0.15, off: 0.005, elbow: ELBOW_L });
+const GUIDE = grip(-0.04, 258, 18, { curl: 0.35, spread: 1.6, thumb: 0.4, open: 0.3, lift: 0.2, roll: 0.15, off: 0.005, elbow: ELBOW_L });
 
 // at: [across, up, depth], across and up as shares of the half width and
 // half height of the picture. tall: the same in an upright picture.
@@ -82,7 +81,7 @@ function rolled(p, deg) {
 const CATCH_R = grip(-0.28, 90, -52, { curl: 0.32, spread: 1.5, thumb: 0.2, open: 0.4, lift: 0.3, elbow: [0.7, 0, -1] });
 const CATCH_L = grip(-0.28, 270, -52, { curl: 0.32, spread: 1.5, thumb: 0.2, open: 0.4, lift: 0.3, elbow: [-0.7, 0, -1] });
 
-export const POSES = {
+const POSES = {
   // Nearly upright, tail on top, laces away from the chest and to the right.
   carry: pose([0.2, -0.855, 0.555], [0.32, -0.62, 0.53], [0.2, 0.1, -0.97], [0.65, 0.75, 0.25]),
   // The shotgun catch: end on, thumbs together behind it, fingers up. It
@@ -146,7 +145,7 @@ const shifted = (p, dx, dy, dz = 0) => ({ ...p, at: [p.at[0] + dx, p.at[1] + dy,
 const turned = (p, axis, a) => (a ? { ...p, nose: turn(p.nose, axis, a), lace: turn(p.lace, axis, a) } : p);
 
 // The radius of the shell at `s` on a ball `L` long.
-export const shell = (s, L) => profile(clamp(s, -1, 1) * 0.5) * L;
+const shell = (s, L) => profile(clamp(s, -1, 1) * 0.5) * L;
 // The outline from the middle to a tip, looked up many times a frame.
 const STEPS = 128;
 const OUTLINE = new Float64Array(STEPS + 2), SQUARE = new Float64Array(STEPS + 2);
@@ -156,7 +155,7 @@ for (let i = 0; i <= STEPS + 1; i++) {
   SQUARE[i] = 1 / Math.hypot(1, slope(y));
 }
 // How far outside the shell a point lies (negative inside).
-export function offShell(pt, at, o, L) {
+function offShell(pt, at, o, L) {
   const n = o.nose;
   const dx = pt[0] - at[0], dy = pt[1] - at[1], dz = pt[2] - at[2];
   const y = dx * n[0] + dy * n[1] + dz * n[2];
@@ -169,7 +168,7 @@ export function offShell(pt, at, o, L) {
 }
 
 // The frame of a camera. view: { at, f, r, u, half, aspect }.
-export function frameOf(view) {
+function frameOf(view) {
   const tall = clamp((1.25 - view.aspect) / 0.7);
   // Looking well down, the hold stays part of the way with the body.
   const nod = Math.asin(clamp(-view.f[2], -1, 1)) - 0.2;
@@ -198,7 +197,7 @@ const upright = (F, G) => (F.tall > 0 ? { ...G, tilt: G.tilt + 14 * F.tall * (1 
 const sizeIn = (F) => lerp(1 + 0.5 * (F.zoom - 1), 0.98, F.tall) * F.near;
 
 // A hand on the ball. H: { skin } of the drawn hand. The hand's `at` is its knuckles.
-export function onBall(c, o, L, g, side, H) {
+function onBall(c, o, L, g, side, H) {
   const n = o.nose, l = o.lace, p = cross(n, l);
   const th = g.th * RAD, ct = Math.cos(th), st = Math.sin(th);
   const rad = alongBy(mul(l, ct), p, st);
@@ -280,7 +279,7 @@ function meshes(s, t) {
 // What he is doing with the ball `lead` seconds past the state's clock.
 // kind: snap, catch, take, fake, drop, pocket, scramble, run, windup,
 // throw. null: the body's own arms show.
-export function holdPhase(s, lead = 0, kind = "") {
+function holdPhase(s, lead = 0, kind = "") {
   const qb = s && s.qb, b = s && s.ball;
   if (!qb || !b || !s.drop || s.phase === "presnap" || s.phase === "dead") return null;
   if (kind === "ride" || kind === "flip" || kind === "down") return null;
@@ -303,9 +302,9 @@ export function holdPhase(s, lead = 0, kind = "") {
   const held = Math.max(0, t - T);
   const ran = ranAt(s, t);
   if (ran !== null) return { kind: "run", t, since: ran < 0 ? null : t - ran, held, T, under };
-  if (d.run) return { kind: "run", t, since: held, held, T, under };
   const base = { t, held, T, under };
-  if (q) return { ...base, kind: "windup", since: Math.max(0, t - (q.t0 ?? t)) };
+  // (A throw called before the snap arrives winds up from the catch.)
+  if (q) return { ...base, kind: "windup", since: clamp(t - (q.t0 ?? t), 0, held) };
   if (!d.mesh && held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
   const left = leftAt(s, t);
   if (left !== null) return { ...base, kind: "scramble", since: t - left };
@@ -385,7 +384,7 @@ function launch(b) {
 
 // Two bones from `sh` to `wrist`, the elbow toward `hint`. A wrist out of
 // reach draws the shoulder after it, so the hand is always where asked.
-export function reachArm(sh, wrist, la, lb, hint) {
+function reachArm(sh, wrist, la, lb, hint) {
   let d = sub(wrist, sh);
   let far = length(d);
   const most = (la + lb) * 0.94, least = Math.abs(la - lb) + 0.35 * Math.min(la, lb);
@@ -452,7 +451,9 @@ export function createHelmetHold() {
       if (tape) M.wind = q ? clamp(ph.since / HOLD.wind) : 0;
       else if (q || pressing) M.wind = Math.max(clamp(M.wind + step / HOLD.wind), q && fresh ? clamp(ph.since / HOLD.wind) : 0);
       else M.wind = clamp(M.wind - step / HOLD.unwind);
-      const lob = (q && s.throwQueue.throwType === "lob") || (pressing && lens.windup.lob) ? 1 : 0;
+      // (A replay knows the kind of throw only from the throw itself.)
+      const type = q ? s.throwQueue.throwType ?? (s.tape && s.throwInfo ? s.throwInfo.type : null) : null;
+      const lob = type === "lob" || (pressing && lens.windup.lob) ? 1 : 0;
       if (fresh || tape) M.lob = lob;
       else if (q || pressing) M.lob = clamp(M.lob + (lob ? 1 : -1) * step * 5);
       if (pressing && M.wind > 0) ph = { ...ph, kind: "windup", since: M.wind * HOLD.wind };
@@ -468,7 +469,7 @@ export function createHelmetHold() {
       const ti = s.throwInfo;
       if (M.shot !== ti.t || tape) {
         const seen = !fresh && !tape && M.last && M.was !== "throw" && M.was !== "";
-        const queued = clamp((ti.t - (ti.commandT ?? ti.t)) / HOLD.wind);
+        const queued = clamp((ti.t - Math.max(ti.commandT ?? ti.t, snapDuration(s))) / HOLD.wind);
         M.from = { wind: seen ? M.wind : queued, mv: moved(M) };
         if (!seen) M.lob = s.ball.type === "lob" ? 1 : 0;
         M.shot = ti.t;

@@ -308,12 +308,23 @@ export function createBall(material) {
         } else {
           const since = clamp(state.t - b.releaseT + lead, 0, b.T);
           const lag = hand && !flip ? releaseLag(b) : 0;
+          // Cut out of his helmet mid-throw: from here it flies as it
+          // would have from his own hand.
+          if (shot && shot.hold && shot.id === b.releaseT && !hold && !inEyes) {
+            Object.assign(shot, { hold: false, late: null, t0: 0, s0: shot.own, grip: 0, gripAt: null, path: null, wind: lag > 0 && since < lag });
+            heldSize = shot.s0;
+            glide.cancel();
+            if (hand && lag > 0 && since >= lag) {
+              const off = sub([hand[0], hand[1], hand[2] - 0.025], shot.arc.at(0));
+              shot.path = drawnPath(shot.arc, { lag, offset: length(off) > 5 ? [0, 0, 0] : off, over: (b.T - lag) * 0.6 });
+            }
+          }
           if (hold && hold.rel && (!shot || shot.id !== b.releaseT)) {
             const arc = arcOf(b);
             const n = unit(arc.vel(0));
-            shot = { id: b.releaseT, arc, lag, style: SPIRALS[b.type] || SPIRALS.bullet, from: hold.pose, t0: since, phase: angleAbout(restLace(n), carry(hold.end.lace, hold.end.nose, n), n), path: null, s0: hold.size, grip: since, gripAt: hold.at, seen: true, wind: lag > 0 && since < lag, hold: true };
-            // (Thrown straight out of the mesh, before these hands had it.)
-            // (It comes over in step with the arms, from where they come from.)
+            shot = { id: b.releaseT, arc, lag, style: SPIRALS[b.type] || SPIRALS.bullet, from: hold.pose, t0: since, phase: angleAbout(restLace(n), carry(hold.end.lace, hold.end.nose, n), n), path: null, s0: hold.size, grip: since, gripAt: hold.at, seen: true, wind: lag > 0 && since < lag, hold: true, own: LENGTH * scale * 0.6 };
+            // (Thrown straight out of the mesh, before these hands had it,
+            // it comes over in step with the arms.)
             if (hold.w < 1 && !fresh && last.state === "held") shot.late = { from: { at: mix(hold.at, last.at, 1 / (1 - hold.w)), pose: endToward(last.pose, hold.pose.nose), size: last.size }, w: hold.w };
             heldSize = hold.size;
             fromEyes = true;

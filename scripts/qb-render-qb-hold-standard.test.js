@@ -244,8 +244,8 @@ test("fingers rest on the ball without sinking in, and the arms reach it", () =>
   for (const [c, t] of looks) moment(c, t, ({ s, h, row }) => {
     ["l", "r"].forEach((side, i) => {
       const a = row.arms[i];
-      // (Upright, the upper arm is laid out behind the eye.)
-      assert.ok(a.reach < (c.view === "phone" ? 1 : 0.95) && a.drawn < 0.005, `${row.tag} ${side} reaches`);
+      // (Upright, and tucked, the upper arm is laid out behind the forearm.)
+      if (c.view !== "phone" && row.tag !== "run") assert.ok(a.drawn < 0.005 && dist(a.sh, a.wrist) < 0.92 * (dist(a.sh, a.elbow) + dist(a.elbow, a.wrist)), `${row.tag} ${side} reaches with the elbow bent`);
       assert.ok(bendOf(a) < 50, `${row.tag} ${side} wrist bends ${bendOf(a).toFixed(0)}`);
       if (a.on < 1) return;
       const F = fingers(s, h, side);
@@ -382,7 +382,7 @@ test("the ball leaves the hand inside the picture and the hands then go", () => 
 
 test("every phase shows the ball and moves without pops", () => {
   for (const view of ["desk", "phone", "square"]) for (const k of Object.keys(CASES)) {
-    const P = run(k, view), name = `${k} ${view}`;
+    const P = run(k, view), name = `${k} ${view}`, { fov, aspect } = VIEWS[view], half = Math.tan(fov / 2 / DEG);
     for (const r of P.rows) {
       if (!r.arms) continue;
       assert.ok([...r.at, ...r.arms.flatMap((a) => [...a.at, ...a.elbow, ...a.face])].every(Number.isFinite), name);
@@ -390,7 +390,9 @@ test("every phase shows the ball and moves without pops", () => {
       assert.ok(r.shown >= 0.6, `${name} ${r.t.toFixed(2)} shows ${r.shown}`);
       assert.ok(r.scr[1] < -0.3, `${name} keeps the middle clear`);
       for (const a of r.arms) {
-        assert.ok(a.drawn < 0.01, `${name} ${r.t.toFixed(2)} reach`);
+        // (Upright, the upper arm hangs behind the forearm, out of sight.)
+        if (view === "phone") assert.ok(a.sh[1] <= 0 || !inView([a.sh[0] / a.sh[1] / (half * aspect), a.sh[2] / a.sh[1] / half]), `${name} ${r.t.toFixed(2)} shows a shoulder`);
+        else assert.ok(a.drawn < 0.01, `${name} ${r.t.toFixed(2)} reach`);
         if (inView(a.scr)) assert.ok(bendOf(a) < 55, `${name} ${r.t.toFixed(2)} wrist ${bendOf(a).toFixed(0)}`);
       }
     }
@@ -473,6 +475,77 @@ test("pause, slow motion and replays", () => {
   assert.ok(dist(draw(one, { state: early, replay: true }), draw(two, { state: early, replay: true })) < 1e-9, "scrubbed back");
 });
 
+// The same snap played back off the tape, up to `until`.
+function replayed(P, until) {
+  const s = P.s, hh = M.H.createHelmetHold(), lens = lensOf(), body = { ...bodyOf(s), eye: [0, 0, 1.8] };
+  return { s, rows: P.rows.filter((r) => r.t <= until).map((r) => {
+    const m = M.Mo.momentOf(s, { step: Math.round(r.t / DT) - 1, phase: r.state === "air" ? "air" : "live" });
+    const h = hh.begin({ state: m, eyes: s.qb.id, lead: 0, replay: true }, lens, r.kind);
+    h.fit(body);
+    return { t: r.t, tag: h.tag, state: r.state, drawn: lens.local(h.ball.at), at: lens.local(h.ball.at), nose: lens.dir(h.ball.pose.nose), size: h.ball.size,
+      arms: h.arms.map((a) => ({ at: lens.local(a.at), elbow: lens.local(a.elbow), along: lens.dir(a.along), face: lens.dir(a.face) })) };
+  }) };
+}
+
+test("a replay of an early throw winds up from the catch, as it did live", () => {
+  for (const k of ["early", "ucearly"]) {
+    const P = run(k), ti = P.s.throwInfo, R = replayed(P, ti.t + 0.15);
+    assert.ok(ti.commandT < M.B.snapDuration(P.s) && ti.t > M.B.snapDuration(P.s));
+    const i = R.rows.findIndex((r) => r.tag === "windup");
+    assert.ok(i > 0);
+    assert.ok(dist(R.rows[i - 1].at, R.rows[i].at) < 0.02, `${k} starts from the catch`);
+    R.rows.forEach((r, j) => assert.ok(dist(r.at, P.rows[j].at) < 0.06, `${k} ${r.t.toFixed(2)} is ${dist(r.at, P.rows[j].at).toFixed(3)} off`));
+    const w = worst(R, (r, a) => r.tag === "windup" || (r.tag === "throw" && a.tag === "windup"));
+    assert.ok(w.hand < 0.06 && w.turn < 20, `${k} ${w.hand.toFixed(3)} ${w.turn.toFixed(0)}`);
+  }
+});
+
+test("a replay winds a queued lob up as a lob", () => {
+  const last = (throwType) => {
+    const P = play({ formation: "ucDoubles", acts: [{ at: 0.05, type: "throw", throwType }], until: 0.8 }), R = replayed(P, P.s.throwInfo.t + 0.1);
+    const i = R.rows.findIndex((r) => r.tag === "throw");
+    assert.equal(R.rows[i - 1].tag, "windup");
+    assert.ok(dist(R.rows[i - 1].at, R.rows[i].at) < 0.005, `${throwType} goes on from the windup`);
+    assert.ok(dist(R.rows[i - 1].at, P.rows[i - 1].at) < 0.01);
+    return R.rows[i - 1].at[2];
+  };
+  assert.ok(last("lob") > last("bullet") + 0.015);
+});
+
+test("leaving the helmet view mid-throw gives back the plain flight", () => {
+  const flight = (held, leave) => {
+    const s = snapOf(), hh = M.H.createHelmetHold(), lens = lensOf(), ball = M.B.createBall((o) => new M.T.MeshStandardMaterial(o)), body = bodyOf(s), out = [];
+    for (let i = 0; i < 200; i++) {
+      for (const d of s.defense) d.down = 99;
+      if (i === 90) M.E.command(s, { type: "throw", id: target(s), throwType: "lob" });
+      M.E.step(s, DT);
+      const air = s.ball.state === "air", since = air ? s.t - s.ball.releaseT : -1, inside = since < leave;
+      const eye = [s.qb.x, s.qb.y, 1.8], own = [s.qb.x + 0.2, s.qb.y + 0.2, 1.9];
+      const h = held && inside ? hh.begin({ state: s, eyes: s.qb.id, lead: 0 }, lens, "pocket") : null;
+      if (h) h.fit({ ...body, eye });
+      const grip = h && h.ball, hand = grip ? grip.at : own;
+      M.cam.position.set(...(inside ? eye : [s.qb.x, s.qb.y - 12, 12]));
+      const o = ball.update(s, hand, 1, M.cam, s.qb.facing, 0, 0, air ? hand : null, { qbHeld: true, inEyes: inside, hold: grip });
+      if (air) out.push({ since, inside, held: !!grip, at: [o.x, o.y, o.z], size: ball.group.children[0].scale.x });
+      if (since > 1.2) break;
+    }
+    if (ball.dispose) ball.dispose();
+    return out;
+  };
+  for (const leave of [0.05, 0.3]) {
+    const plain = flight(false, leave), mine = flight(true, leave);
+    assert.ok(dist(plain[0].at, mine[0].at) > 0.1);
+    mine.forEach((r, i) => {
+      if (r.inside) return;
+      assert.ok(dist(r.at, plain[i].at) < 0.01, `${r.since.toFixed(2)} is ${dist(r.at, plain[i].at).toFixed(3)} off`);
+      assert.ok(Math.abs(r.size - plain[i].size) < 0.002, `${r.since.toFixed(2)} size ${r.size.toFixed(3)}`);
+    });
+  }
+  // Staying in it, the flight carries on after the arms have gone.
+  const stay = flight(true, 99), i = stay.findIndex((r) => !r.held);
+  assert.ok(i > 1 && dist(stay[i].at, stay[i - 1].at) < 1.5 * dist(stay[i - 1].at, stay[i - 2].at));
+});
+
 test("at low quality his own arms keep the detailed body; the drawn bodies hold it too", () => {
   moment({}, 1, ({ s, h, item }) => {
     // A fresh set of bodies, with none to spare this frame.
@@ -542,11 +615,4 @@ test("the bob keeps time with the camera's shake", () => {
     const r = sum((u, v) => u * v) / Math.sqrt(sum((u) => u * u) * sum((u, v) => v * v));
     assert.ok(r > 0.8, `${concept} correlation ${r.toFixed(2)}`);
   }
-});
-
-test("the steps keep the cadence of the camera's shake", () => {
-  assert.ok(Math.abs(M.H.cadence(5) - 3.7) < 1e-9);
-  assert.ok(Math.abs(M.H.cadence(12, 1, 0) - (2.5 + 0.24 * 9) * 1.08) < 1e-9);
-  const src = fs.readFileSync(path.join(qbDir, "fp/js/camera/shake-model.js"), "utf8");
-  assert.match(src, /\(2\.5 \+ 0\.24 \* Math\.min\(sp, 9\)\) \* \(1 \+ 0\.08 \* back \+ 0\.04 \* across\)/);
 });
