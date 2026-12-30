@@ -1,4 +1,204 @@
-// Tips for runs, RPOs, options and other special plays (see ../guide-tips.js and ../guide-kit.js).
-export function create(ctx) {
+// Tips for the plays that aren't a plain dropback pass: called runs, run-pass
+// options, bootlegs, screens and deep play action. Each is explained once,
+// before the snap, the first time it is called. While the guide's lessons
+// run, the same card stands in for the lesson's card and keeps its controls.
+// (See ../guide-tips.js and ../guide-kit.js.)
+import { CONCEPTS } from "../../../../js/sim/offense.js";
+import { cap, how, snapAct } from "../guide-kit.js";
+
+const PACK = "runs";
+export const TUNING = Object.freeze({
+  hold: 8, // seconds a card of its own stays
+  atLine: 5, // ...and at least this long at the line when it began in the huddle
+  quiet: 1.4, // seconds the lessons must have been quiet at the line
+  deep: 2, // shortest drop that counts as deep play action
+});
+
+// Plays met seldom enough that the first meeting shouldn't be passed over.
+const RARE = new Set(["run", "rpo", "boot", "screen"]);
+const RANK = { run: 6, rpo: 6, boot: 5, screen: 5, playaction: 2 };
+const BLOCKS = new Set(["block", "stalk", "mesh"]);
+
+// What is special about the play called, from the call alone. Null for an
+// ordinary pass or a play these words wouldn't fit.
+export function specialOf(s) {
+  const d = s && s.drop;
+  if (!d || !s.dropKey) return null;
+  if (d.run) return { id: "run", called: !s.killed && !s.audibled };
+  if (d.option || s.noPass) return null;
+  const reads = s.reads || [];
+  if (!reads.length) return null;
+  const c = s.playDef || CONCEPTS[s.concept] || {};
+  const man = (r) => (s.byId && s.byId[r.id]) || null;
+  if (d.rpo) {
+    if (!(d.mesh < 1)) return null;
+    return { id: "rpo", shovel: !!d.shovel };
+  }
+  if (d.boot) {
+    const side = c.bootSide ? Math.sign(c.bootSide * s.dir) : 0;
+    return side && d.fake ? { id: "boot", side } : null;
+  }
+  if (c.family === "screen") {
+    const p = reads.length === 1 ? man(reads[0]) : null;
+    if (!p) return null;
+    const others = (s.offense || []).some((q) => q !== p && q.pos !== "OL" && q.pos !== "QB" && q.routeKey && !BLOCKS.has(q.routeKey));
+    if (others) return null;
+    if (p.routeKey === "bubble" && !c.olRelease) return { id: "screen", kind: "bubble" };
+    if (p.routeKey !== "screen") return null;
+    if (p.pos === "RB") return { id: "screen", kind: "back" };
+    if (p.pos === "TE") return { id: "screen", kind: "end" };
+    return null;
+  }
+  if (d.fake && d.setTime >= TUNING.deep && c.family === "playaction" && !c.trick) return { id: "playaction" };
   return null;
+}
+
+const sigOf = (p) => (p ? Object.values(p).join("|") : "");
+
+// The lesson of the guide's whose card this tip may stand in for.
+function lessonFor(p, core) {
+  if (!p || !core || core.mode !== "card") return null;
+  if (p.id === "run") return core.id === "snap" && core.special === "run" ? "snap" : null;
+  if (p.id === "rpo") return core.id === "throw" || (core.id === "snap" && core.special === "rpo") ? core.id : null;
+  if (core.id === "throw") return "throw";
+  if (p.id === "playaction") return null;
+  return core.id === "lob" || core.id === "move" ? core.id : null;
+}
+
+// The words about the play itself: eyebrow, icon, title, text for a card of
+// its own, and `how` for the row of a card that also teaches the throw.
+function about(p) {
+  switch (p.id) {
+    case "run":
+      return { eyebrow: "Run play", icon: "run", title: "This one's a run", text: "Just snap it. You hand off automatically and your back runs." };
+    case "rpo":
+      return p.shovel
+        ? { eyebrow: "Shovel option", icon: "swap", title: "Flip it or hand off", text: "Your target crosses underneath. Decide in under a second.", short: "Decide in under a second.", how: "him at once. Otherwise you hand off." }
+        : { eyebrow: "Run-pass option", icon: "swap", title: "Pass fast or hand off", text: "You get under a second, so pick before you snap.", short: "You get under a second.", how: "a receiver at once. Otherwise you hand off." };
+    case "boot": {
+      const way = p.side < 0 ? "left" : "right";
+      return { eyebrow: "Bootleg", icon: way, title: `You'll roll out ${way}`, text: "After a fake handoff you roll outside on your own. Throw on the move.", how: "a receiver on the move", short: "You roll outside on your own." };
+    }
+    case "screen":
+      if (p.kind === "bubble") return { eyebrow: "Quick screen", icon: "bolt", title: "Get this screen out fast", text: "One receiver takes a short pass outside. Throw right after the snap.", how: "him right after the snap", lead: "One receiver takes a short pass outside.", short: "Throw to him right after the snap." };
+      if (p.kind === "end") return { eyebrow: "Screen pass", icon: "shield", title: "Let the screen set up", text: "Your tight end slips out behind the line. Throw as soon as he's out.", how: "your tight end as he slips out", lead: "He waits a moment behind the line.", short: "Throw as your tight end slips out." };
+      return { eyebrow: "Screen pass", icon: "shield", title: "Let the rush come", text: "Your line lets rushers by on purpose. Throw to your back as he slips out.", how: "your back as he slips out", lead: "Your line lets rushers by on purpose.", short: "Throw to your back as he slips out." };
+    default:
+      return { eyebrow: "Play action", icon: "clock", title: "Be patient on this one", text: "You fake a handoff first. These routes take over two seconds to develop.", how: "a receiver after two seconds", lead: "You fake a handoff first." };
+  }
+}
+
+// "Click" + "a receiver ...", "Tap" + "a receiver's tag ...", [1-4] + "Throw to a receiver ...".
+function throwRow(c, what) {
+  if (c.kb) return { input: c.press, text: `Throw to ${what}` };
+  if (c.touch) {
+    const m = what.match(/^(a receiver|your tight end|your back|him)(.*)$/);
+    const who = m[1] === "him" ? "His tag" : `${cap(m[1])}'s tag`;
+    return { input: c.press, text: who + m[2] };
+  }
+  return { input: c.press, text: cap(what) };
+}
+
+// `lesson`: the guide's lesson this card stands in for, or null.
+export function copyFor(p, o, lesson = null) {
+  const c = how(o);
+  const a = about(p);
+  const card = { mode: "card", eyebrow: a.eyebrow, icon: a.icon, title: a.title, text: a.text };
+  if (p.id === "run") {
+    if (p.called) card.aside = "Called runs aren't graded.";
+    card.act = snapAct(o);
+    return card;
+  }
+  if (p.id === "rpo") {
+    card.rows = [throwRow(c, a.how)];
+    if (lesson) {
+      card.text = a.short;
+      card.act = snapAct(o);
+    }
+    return card;
+  }
+  if (!lesson) return card;
+  card.act = snapAct(o);
+  if (lesson === "throw") {
+    card.text = a.lead || a.short;
+    card.rows = [throwRow(c, a.how)];
+  } else if (lesson === "lob") {
+    card.text = a.short;
+    card.rows = [
+      { input: c.press, icon: "bolt", head: "Bullet", text: "Fast and flat" },
+      { input: c.hold, icon: "arc", head: "Lob", text: c.touch ? "Hold his tag, then let go" : "High arc over defenders" },
+    ];
+  } else {
+    card.text = a.short;
+    card.rows = [{ input: c.move, text: c.touch && !c.stick ? "If defenders close in, pick a direction" : c.stick ? "If defenders close in, drag briefly" : "If defenders close in, take a quick step" }];
+  }
+  return card;
+}
+
+const isPre = (o) => o.phase === "huddle" || o.phase === "line";
+
+export function create(ctx) {
+  const app = (ctx && ctx.app) || {};
+  const asked = (ctx && ctx.params && ctx.params.get && ctx.params.get("tips")) || "";
+  const forced = asked && asked !== "0" && asked !== "off" ? asked : "";
+  const open = (id, t) => (forced ? forced === PACK || forced === id || forced === `${PACK}:${id}` : t.seen(id) < 1);
+
+  let key = 0;
+  let quiet = 0;
+  let up = null; // the card on screen: { sig, lesson, age, line, huddleOnly, worded }
+
+  const wording = (o) => [o.device, o.source === "keys", o.pad, o.stickMode, o.reads, o.phase, o.stage === "call" || o.stage === "recall", o.reading, o.armed, o.huts > 0, o.count, o.clock < 8, o.labels && o.labels.primary].join("|");
+
+  return {
+    watch(o, t) {
+      if (o.key !== key) {
+        key = o.key;
+        quiet = 0;
+        up = null;
+      }
+      quiet = o.phase === "line" && !t.core && !o.busy ? quiet + t.dt : 0;
+      // A throw on a run-pass option: he knows how it works.
+      if (o.thrown && o.play && o.play.kind === "rpo" && !t.known("rpo")) t.learn("rpo");
+    },
+    offer(o, t) {
+      if (!isPre(o) || o.busy || o.armed || o.stage === "recall") return null;
+      const p = specialOf(app.state);
+      if (!p || !open(p.id, t)) return null;
+      const lesson = lessonFor(p, t.core);
+      if (t.core && !lesson) return null;
+      const inCall = o.phase === "huddle" && (o.stage === "call" || o.stage === "relay") && !o.cramped;
+      if (!lesson) {
+        if (t.learning ? quiet < TUNING.quiet : o.phase === "huddle" && !inCall) return null;
+      }
+      // A Situation's clock holds through the huddle, and a card that only
+      // replaces the guide's own costs no time. On a called run the ball
+      // goes by itself, so that one may be explained there.
+      let urgent = false;
+      if (o.urgent) {
+        if (p.id !== "run" && p.id !== "rpo") return null;
+        if (!lesson && !inCall) return null;
+        urgent = true;
+      }
+      up = { sig: sigOf(p), lesson, age: 0, line: 0, huddleOnly: urgent && !lesson, worded: wording(o) };
+      return { id: p.id, copy: copyFor(p, o, lesson), rank: RANK[p.id], hold: 60, over: !!lesson, urgent, free: RARE.has(p.id) || !!lesson };
+    },
+    keep(tip, o, t) {
+      if (!up) return null;
+      const p = specialOf(app.state);
+      if (sigOf(p) !== up.sig) return null;
+      up.age += t.dt;
+      if (o.phase === "line") up.line += t.dt;
+      if (up.lesson) {
+        if (lessonFor(p, t.core) !== up.lesson) return null;
+      } else {
+        if (up.huddleOnly && o.phase === "line") return null;
+        if (up.age >= TUNING.hold && (o.phase === "huddle" ? up.huddleOnly : up.line >= TUNING.atLine)) return null;
+        if (o.armed || o.stage === "recall") return null;
+      }
+      const w = wording(o);
+      if (w === up.worded) return undefined;
+      up.worded = w;
+      return copyFor(p, o, up.lesson);
+    },
+  };
 }

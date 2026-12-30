@@ -94,6 +94,7 @@ export function loadBallLook(opts) {
     const tex = await fillLater(tick);
     return { tex, shape, onWorldGone() { loading = null; dropTextures(); dropShape(); } };
   })();
+  loading.catch(() => { loading = null; });
   return loading.then((d) => ({ ...d, aniso }));
 }
 
@@ -182,14 +183,15 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
     if (freed) return;
     freed = true;
     grain.dispose(); hide.dispose();
-    geo.dispose();
   };
-  mat.addEventListener("dispose", free);
+  // On the geometry, which a world frees with its players: a listener on
+  // the material would keep its shader from being reused by the next world.
+  geo.addEventListener("dispose", free);
   const ready = tex ? Promise.resolve() : fillLater().then((t) => {
     if (freed) return;
     grain.image.data = t.grain.data; grain.needsUpdate = true;
     hide.image.data = t.hide.data; hide.needsUpdate = true;
-  });
+  }, () => {});
 
   const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4();
   let quality = 0, eye = null;
@@ -302,6 +304,7 @@ export function createBallLook(THREE, { light, wx, data, aniso = (data && data.a
       if (quality >= 2) blur.hide();
     },
     dispose() {
+      geo.dispose();
       free();
       mat.dispose();
       trail.dispose();
