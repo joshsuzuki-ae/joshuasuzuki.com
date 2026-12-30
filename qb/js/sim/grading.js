@@ -8,7 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
-import { screenCap, screenFeedback } from "./screen-rules.js";
+import { screenCap, screenFeedback, SCREEN_WORDS } from "./screen-rules.js";
 import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
 export { readWorth };
@@ -41,21 +41,29 @@ function screenGrade(state, call) {
     // (The yards it gained don't count.)
     g.notes = g.notes.filter((n) => !/^(Touchdown!|Moves the chains|On schedule|No gain\.|Loss of |Gain of |Short of the sticks)/.test(n));
   } else g = gradePlay(state);
+  const picked = r.kind === "int";
+  // (No praise or other advice beside the foul.)
+  if (!picked) g.notes = g.notes.filter((n) => !/^(Hot throw against pressure|Rhythm:|Anticipation:|Right read|Right to throw|Right time to leave|No good answer was there)/.test(n) && !/^(Audible|Kill call) paid off| was the open man at release\.$/.test(n)).map((n) => n.replace(/ (Throw it past the line to gain\.|Find a throwing lane: slide a step before you throw\.|Move him with your eyes\.|Stay in and finish the progression\.)$/, "").replace("; nothing more you could do.", "."));
   const { cap, why } = screenCap(call);
   const was = g.play;
   if (was !== null) {
-    if (was >= cap) {
-      g.play = cap;
+    // (The risk is the reason whatever else was wrong, unless it was picked.)
+    if (was >= cap || !picked) {
+      const v = Math.min(was, cap);
+      g.play = v;
       g.why = why;
-      g.tier = tierOf(cap);
+      g.tier = tierOf(v);
       if (g.checks.feet) Object.assign(g.checks.feet, { fault: null, cost: 0 });
-      g.film = filmRoom(state, { value: cap }, g.checks);
+      g.film = filmRoom(state, { value: v }, g.checks);
     }
     if (flagged) g.label = "Flag";
-    else if (was >= cap && g.label !== "Pick") g.label = TIER_LABEL[g.tier];
+    else if (!picked) g.label = TIER_LABEL[g.tier];
   }
+  g.gradedAsRead = null;
+  if (!picked || /^Right read|, on the move\.$/.test(g.release || "")) g.release = SCREEN_WORDS.release;
   g.checks.screen = { ...call, cap, was };
-  g.notes.unshift(...screenFeedback(state, call, r));
+  // (A play that stands leads with its result.)
+  g.notes.splice(flagged ? 0 : 1, 0, ...screenFeedback(state, call, r));
   return g;
 }
 
