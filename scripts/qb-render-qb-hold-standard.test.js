@@ -19,7 +19,7 @@ const M = {};
 const DT = 1 / 60, DEG = 180 / Math.PI;
 test.before(async () => {
   const files = { H: "js/gameday/helmet-hold.js", S: "js/gameday/skinned.js", D: "js/gameday/bodies.js", B: "js/gameday/ball.js", Mo: "js/gameday/motion.js",
-    T: "js/gameday/vendor/three.module.min.js", E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "gfx/football/index.js", Tm: "js/render/teams.js" };
+    T: "js/gameday/vendor/three.module.min.js", E: "js/sim/engine.js", K: "js/sim/knobs.js", O: "fp/js/options.js", V: "gfx/football/index.js", Tm: "js/render/teams.js", Sh: "fp/js/camera/shake.js" };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const mat = () => new M.T.MeshBasicMaterial();
   M.model = M.S.parseModel(bytes("js/gameday/assets/player.bin"));
@@ -201,8 +201,7 @@ test("only the view from the quarterback's own helmet in this renderer has the h
   assert.equal(hh.begin({ ...ctx, eyes: undefined }, lens, "pocket"), null);
   assert.equal(hh.begin({ ...ctx, eyes: s.receivers[0].id }, lens, "pocket"), null);
   assert.equal(hh.begin({ ...ctx, huddle: true }, lens, "pocket"), null);
-  const src = fs.readFileSync(path.join(qbDir, "js/gameday/helmet-hold.js"), "utf8");
-  assert.doesNotMatch(src, /Math\.random|\.rng|defense/);
+  for (const f of ["helmet-hold.js", "helmet-gait.js"]) assert.doesNotMatch(fs.readFileSync(path.join(qbDir, "js/gameday", f), "utf8"), /Math\.random|\.rng|defense/);
 });
 
 test("the eye, look and chest are where they were", () => {
@@ -226,7 +225,7 @@ test("the carry stands nearly upright, tail up, laces away under the right finge
     assert.ok(nose[2] < -0.9, "the end that leads in flight points down");
     assert.ok(M.V.dot(lace, M.V.unit(row.at)) > 0.4, "laces face away from the eye");
     assert.ok(row.scr[0] > 0.1 && row.scr[1] < -0.6, "right of center and low");
-    assert.ok(row.shown > 0.7);
+    assert.ok(row.shown > 0.7 && row.shown < 0.85, "about four fifths of it shows");
     const R = fingers(s, h, "r"), L = fingers(s, h, "l");
     assert.ok(R.middle[0].s < -0.2, "right hand on the upper half");
     assert.ok(L.middle[0].s > R.middle[0].s + 0.25, "left hand lower");
@@ -235,6 +234,7 @@ test("the carry stands nearly upright, tail up, laces away under the right finge
     assert.ok(R.index[3].s < R.pinky[3].s - 0.4, "index finger nearest the tail");
     for (const F of [R, L]) assert.ok(lens.local(F.thumb[3].q)[1] < row.at[1], "thumbs on the near side");
     assert.ok(L.middle[0].gap > R.middle[0].gap, "the guide hand is lighter");
+    for (const F of [R, L]) for (const fn of ["index", "middle", "ring", "thumb"]) assert.ok(inView(lens.screen(F[fn][2].q)), `${fn} reads`);
     return true;
   });
 });
@@ -339,6 +339,32 @@ test("tucking or crossing the line eases into a one-handed carry in view", () =>
   }
 });
 
+test("tucked, the fingers hook over the top tip and the forearm lies along the outside", () => {
+  for (const view of ["desk", "phone"]) moment({ ...CASES.run, view }, 2.4, ({ s, h, lens, row }) => {
+    const F = fingers(s, h, "r"), a = row.arms[1];
+    for (const fn of ["middle", "ring"]) {
+      const [k, , j, tip] = F[fn].map((f) => M.V.sub(lens.local(f.q), row.at));
+      assert.ok(F[fn][2].s < -0.9, `${view} ${fn} over the tip`);
+      assert.ok(k[0] > 0 && tip[0] < -0.02 && tip[2] < j[2], `${view} ${fn} hooks down the far side`);
+    }
+    const fore = M.V.unit(M.V.sub(a.elbow, a.wrist));
+    assert.ok(M.V.angleBetween(fore, lens.dir(h.ball.pose.nose)) * DEG < 25, `${view} forearm along the ball`);
+    assert.ok(a.wrist[0] > row.at[0] + 0.03, `${view} on its outside`);
+    const gap = h.gap(M.V.mix(h.arms[1].wrist, h.arms[1].elbow, 0.25));
+    assert.ok(gap > 0.01 && gap < 0.05, `${view} forearm ${gap.toFixed(3)} off the ball`);
+    return true;
+  });
+});
+
+test("the swing keeps toward the right edge", () => {
+  for (const [view, least] of [["desk", 0.65], ["phone", 0.5]]) {
+    const P = play({ view, acts: [{ at: 1.5, hold: true, lob: true }, { at: 1.8, type: "throw", throwType: "lob" }], until: 2 }), lag = M.Mo.releaseLag(P.s.ball);
+    assert.equal(P.s.ball.type, "lob");
+    const swing = P.rows.filter((r) => r.tag === "throw" && r.t - P.s.ball.releaseT <= lag + 1e-6);
+    for (const r of swing.slice(swing.length >> 1)) assert.ok(r.scr[0] > least && inView(r.scr), `${view} ${r.scr[0].toFixed(2)}`);
+  }
+});
+
 test("the ball leaves the hand inside the picture and the hands then go", () => {
   for (const view of ["desk", "phone"]) {
     const P = run("gun", view), lag = M.Mo.releaseLag(P.s.ball), t0 = P.s.ball.releaseT;
@@ -386,6 +412,21 @@ test("on an upright phone the hold stays clear of the joystick", () => {
   }
 });
 
+test("on an upright phone the forearms keep a natural length and end out of view", () => {
+  const ratio = (a) => dist(a.wrist, a.elbow) / dist(a.at, a.wrist);
+  assert.ok(ratio(at(run("gun", "phone"), 1.5).arms[1]) < 2.6, "hardly stretched");
+  for (const k of ["gun", "uc", "fake2", "free", "freet", "run"]) {
+    const P = run(k, "phone"), { fov, aspect } = VIEWS.phone, half = Math.tan(fov / 2 / DEG);
+    for (const r of P.rows) {
+      if (!holding(r)) continue;
+      for (const a of r.arms) {
+        const e = a.elbow;
+        assert.ok(e[1] <= 0 || !inView([e[0] / e[1] / (half * aspect), e[2] / e[1] / half]), `${k} ${r.t.toFixed(2)} shows an elbow`);
+      }
+    }
+  }
+});
+
 test("handoffs, the mesh and shovels keep his own arms", () => {
   const shovel = (s) => s.receivers.find((r) => r.routeKey === "shovel").id;
   assert.deepEqual(tags(play({ concept: "zoneRun", until: 1.5 })), [""]);
@@ -399,6 +440,11 @@ test("handoffs, the mesh and shovels keep his own arms", () => {
   // On the body too, the ball comes over from his own hands.
   const B = play({ ...CASES.rpo, until: 1, body: M.sk });
   assert.ok(worst(B, (r) => r.t > 0.6).ball < 0.08);
+  // Thrown straight out of the mesh, the ball is in the hand by the time
+  // the swing shows.
+  const Q = run("rpot"), lag = M.Mo.releaseLag(Q.s.ball);
+  const up = Q.rows.filter((r) => r.tag === "throw" && r.t - Q.s.ball.releaseT > 0.6 * lag && r.t - Q.s.ball.releaseT < lag);
+  assert.ok(up.length && up.every((r) => r.w === 1 && dist(r.drawn, r.at) < 1e-6));
 });
 
 test("pause, slow motion and replays", () => {
@@ -425,13 +471,25 @@ test("pause, slow motion and replays", () => {
   assert.ok(dist(draw(one, { state: early, replay: true }), draw(two, { state: early, replay: true })) < 1e-9, "scrubbed back");
 });
 
-test("the far copy and the drawn bodies hold it too", () => {
+test("at low quality his own arms keep the detailed body; the drawn bodies hold it too", () => {
   moment({}, 1, ({ s, h, item }) => {
-    const info = M.sk.update([{ ...item, near: false }], 1).get(s.qb.id);
+    // A fresh set of bodies, with none to spare this frame.
+    const mat = () => new M.T.MeshBasicMaterial();
+    const low = M.S.createSkinned({ model: M.model, capacity: 2, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+    const other = { ...item, p: s.receivers[0], headless: false, hold: null, near: false };
+    const info = low.update([{ ...item, near: false, spare: true }, other], 1, 0).get(s.qb.id);
     assert.ok(dist(info.ball, h.ball.at) < 1e-9);
-    const P = partsOf(M.sk, M.model, s.qb.id);
+    const P = partsOf(low, M.model, s.qb.id);
+    assert.ok(P.shows.whole && !P.shows.far && !P.shows.number);
+    assert.ok(partsOf(low, M.model, other.p.id).shows.far, "everyone else keeps the far copy");
     assert.ok(dist(P.bone("hand_r"), h.arms[1].wrist) < 1e-3);
-    assert.ok(dist(P.bone("pelvis"), h.under) < 1e-3, "its trunk is out of the view");
+    const faces = P.whole.geometry.index.count;
+    assert.ok(faces > 3000 && faces < M.model.index.length / 2, "only his arms are drawn");
+    const i = M.model.head.bones.findIndex((b) => b.name === "pelvis"), [x, y, z] = M.model.head.bones[i].p;
+    const m = P.whole.skeleton.boneMatrices.subarray(i * 16, i * 16 + 16);
+    assert.ok(dist([m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]], h.under) < 1e-3, "its trunk is out of the view");
+    low.update([{ ...item, hold: null }], 1);
+    assert.equal(P.whole.geometry.index.count, M.model.index.length, "and the whole of him again after");
     const d = M.bd.update([item], 1).get(s.qb.id);
     assert.ok(dist(d.hands[1], h.arms[1].wrist) < 1e-9 && dist(d.ball, h.ball.at) < 1e-9);
     return true;
@@ -452,6 +510,36 @@ test("a play fake tips the ball out and brings it back; looking down shows more 
   };
   assert.ok(Math.abs(seen(0.15) - seen(0.07)) < 1e-9, "small nods leave it be");
   assert.ok(seen(0.35) > seen(0.07) + 0.1 && seen(0.35) < -0.5);
+});
+
+test("the bob keeps time with the camera's shake", () => {
+  for (const concept of ["verts", "drive"]) {
+    const s = M.E.createSnap({ seed: 11, knobs: M.K.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept, kill: "drive", coverage: "cover3", ...M.O.SNAP_OPTIONS, playerEyes: false, auto: true, freeScramble: true });
+    M.E.command(s, { type: "set" });
+    const shake = M.Sh.createShake(), view = { mode: "helmet", yaw: Math.PI / 2, pitch: -0.07, z: 1.8, fov: 66 }, ctx = { shake: "full" };
+    const hh = M.H.createHelmetHold(), lens = lensOf(), body = { ...bodyOf(snapOf()), eye: [0, 0, 1.8] };
+    for (let i = 0; i < 5; i++) {
+      M.Sh.stepShake(shake, view, s, ctx, DT, i === 0);
+      hh.begin({ state: s, eyes: s.qb.id, lead: 0 }, lens, "");
+    }
+    M.E.command(s, { type: "snap" });
+    const ball = [], head = [];
+    for (let i = 0; i < 220; i++) {
+      for (const d of s.defense) d.down = 99;
+      if (i >= 60 && i % 10 === 0) M.E.command(s, { type: "move", x: 1, y: 0, manual: true, pace: 1 });
+      M.E.step(s, DT);
+      M.Sh.stepShake(shake, view, s, ctx, DT, false);
+      const h = hh.begin({ state: s, eyes: s.qb.id, lead: 0 }, lens, "pocket");
+      h.fit(body);
+      if (i > 100) { ball.push(lens.screen(h.ball.at)[1]); head.push(-shake.raw.pitch); }
+    }
+    // (The ball rises as the head dips.) Each less its drift over a third
+    // of a second.
+    const quick = (x) => x.map((v, i) => { const w = x.slice(Math.max(0, i - 8), i + 9); return v - w.reduce((a, b) => a + b, 0) / w.length; });
+    const a = quick(ball), b = quick(head), sum = (f) => a.reduce((t, v, i) => t + f(v, b[i]), 0);
+    const r = sum((u, v) => u * v) / Math.sqrt(sum((u) => u * u) * sum((u, v) => v * v));
+    assert.ok(r > 0.8, `${concept} correlation ${r.toFixed(2)}`);
+  }
 });
 
 test("the steps keep the cadence of the camera's shake", () => {

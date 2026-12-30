@@ -313,7 +313,8 @@ export function createBall(material) {
             const n = unit(arc.vel(0));
             shot = { id: b.releaseT, arc, lag, style: SPIRALS[b.type] || SPIRALS.bullet, from: hold.pose, t0: since, phase: angleAbout(restLace(n), carry(hold.end.lace, hold.end.nose, n), n), path: null, s0: hold.size, grip: since, gripAt: hold.at, seen: true, wind: lag > 0 && since < lag, hold: true };
             // (Thrown straight out of the mesh, before these hands had it.)
-            if (hold.w < 1 && !fresh && last.state === "held") shot.late = { from: { at: last.at, pose: endToward(last.pose, hold.pose.nose), size: last.size }, w: hold.w };
+            // (It comes over in step with the arms, from where they come from.)
+            if (hold.w < 1 && !fresh && last.state === "held") shot.late = { from: { at: mix(hold.at, last.at, 1 / (1 - hold.w)), pose: endToward(last.pose, hold.pose.nose), size: last.size }, w: hold.w };
             heldSize = hold.size;
             fromEyes = true;
             glide.cancel();
@@ -363,7 +364,7 @@ export function createBall(material) {
             pose = shot.hold && hold ? hold.pose : blendPose(shot.from, pose, ease((since - shot.t0) / Math.max(1e-3, lag - shot.t0)));
             if (shot.late && hold) {
               const k = clamp((hold.w - shot.late.w) / Math.max(1e-3, 1 - shot.late.w), 0, 1);
-              at = mix(shot.late.from.at, at, k);
+              at = mix(shot.late.from.at, at, hold.w);
               pose = blendPose(shot.late.from.pose, pose, k);
             }
           } else {

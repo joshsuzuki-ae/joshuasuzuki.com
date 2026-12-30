@@ -1476,7 +1476,6 @@ export function createSkinned(opts) {
 
   // His arms as helmet-hold.js has them, `w` of the way from his own.
   let holding = null;
-  let coarse = false;
   const heldAt = new Array(nb).fill(null);
   const long = new Array(nb).fill(null);
   for (const h of held) {
@@ -1534,15 +1533,14 @@ export function createSkinned(opts) {
     L.arm[0].to.copy(d);
     L.arm[0].pole.copy(pole);
     L.arm[1].to.copy(d2);
-    // The forearm turns most of the way with the hand (all the way on the
-    // far copy, whose few long faces would shear at the wrist).
+    // The forearm turns most of the way with the hand.
     hq.setFromRotationMatrix(frame(tm, d2, pole, e2, e3)).multiply(L.arm[1].inv);
     hv.copy(Hd.palmOut).applyQuaternion(hq);
     hw.copy(Hd.palmOut).applyQuaternion(Hd.q);
     hv.addScaledVector(d2, -hv.dot(d2)).normalize();
     hw.addScaledVector(d2, -hw.dot(d2)).normalize();
     const twist = Math.atan2(t1.crossVectors(hv, hw).dot(d2), hv.dot(hw));
-    L.arm[1].pole.copy(pole).applyAxisAngle(d2, twist * (coarse ? 1 : 0.75));
+    L.arm[1].pole.copy(pole).applyAxisAngle(d2, twist * 0.75);
   }
   // While his arms are drawn for the view from his helmet, the rest of him
   // is drawn down out of that view, each shoulder to where its arm hangs.
@@ -1559,6 +1557,16 @@ export function createSkinned(opts) {
       hv.multiplyScalar(1 / k).lerp(sits[i], 1 - w);
       write(out, i * 16, turn[i], size[i] * g, k, hv, bp[i]);
     }
+  }
+  // The faces of his arms alone, for a rung that draws everyone else from
+  // the far copy.
+  let armsOnly = null;
+  function armFaces() {
+    if (armsOnly) return armsOnly;
+    const on = (v) => { for (let j = 0; j < 4; j++) if (nearWeights.sw[v * 4 + j] && ofArm[nearWeights.sj[v * 4 + j]]) return true; return false; };
+    const keep = [];
+    for (let i = 0; i < model.index.length; i += 3) if (on(model.index[i]) || on(model.index[i + 1]) || on(model.index[i + 2])) keep.push(model.index[i], model.index[i + 1], model.index[i + 2]);
+    return (armsOnly = new THREE.BufferAttribute(new model.index.constructor(keep), 1));
   }
   // Draws a written bone out along `dir` about the point `p`.
   function stretch(out, o, dir, by, p, k) {
@@ -1640,7 +1648,6 @@ export function createSkinned(opts) {
   // place. fingers: whether his hands are close enough to see them bend.
   function pose(out, J, k, fingers, headless, hold = null) {
     holding = null;
-    coarse = !fingers;
     // What each aimed bone points along, and the line that fixes its roll.
     headR.crossVectors(fw, up).normalize();
     trunk.pelvis.to.fromArray(J.spine);
@@ -1767,9 +1774,12 @@ export function createSkinned(opts) {
       if (!wearing(pl, it, b)) paint(pl, it, b, wholeShape(b));
       // One body in the picture; the far copy alone in the shadow pass.
       const hideBody = !!(it.headless && (it.hideBody || it.pose.kind === "down"));
-      let near = !!it.near && !hideBody;
+      // His own arms, seen from his helmet, are always the whole body's:
+      // the far copy's few long faces tear this close to the eye.
+      const own = !!it.hold && !!it.headless && !hideBody;
+      let near = (!!it.near || own) && !hideBody;
       if (near && !(pl.near && pl.near.dressed === pl.dressed)) {
-        if (builds-- > 0) {
+        if (own || builds-- > 0) {
           if (!pl.near) nearBody(pl);
           paintNear(pl, it, wholeShape(b));
         } else near = false;
@@ -1790,13 +1800,12 @@ export function createSkinned(opts) {
       fw.fromArray(J.headFwd);
       pose(pl.bones, J, k, near, !!it.headless, it.hold && it.headless && !hideBody ? it.hold : null);
       if (it.standIn) show.shade[pl.n] = 0;
-      // The far copy's bones are its shadow's as well: its trunk goes only
-      // where no shadow is drawn from them.
-      const tucked = holding && (near || it.standIn || it.unshaded || !shades);
+      const tucked = holding && near;
       if (tucked) show.number[pl.n] = 0;
-      if (tucked && !near) tuckTrunk(pl.bones, k);
       if (near) {
         pl.near.mesh.visible = true;
+        const faces = tucked && it.spare && holding.w >= 1 ? armFaces() : base.index;
+        if (pl.near.mesh.geometry.index !== faces) pl.near.mesh.geometry.setIndex(faces);
         pl.near.mesh.skeleton.boneMatrices.set(pl.bones);
         if (tucked) tuckTrunk(pl.near.mesh.skeleton.boneMatrices, k);
         pl.near.mesh.skeleton.boneTexture.needsUpdate = true;

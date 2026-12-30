@@ -1384,13 +1384,12 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // his body out of sight under center, his arms alone are drawn there.
     let hold = null;
     let standIn = null;
+    let mine = null;
     if (frame.helmet) {
-      let mine = list.find((it) => it.p.id === frame.eyes) || null;
+      mine = list.find((it) => it.p.id === frame.eyes) || null;
       if (!mine && hide && hide.has(frame.eyes) && skinned) standIn = mine = helmetHold.standIn(ctx, frame.helmet, theme.offense, built(s.qb, theme.offense), cold);
       if (mine && !mine.hideBody) hold = mine.hold = helmetHold.begin(ctx, frame.helmet, mine.pose.kind, { cut, standIn: !!standIn });
       else helmetHold.begin(ctx, null, "");
-      // (His far copy throws his shadow too, where there is one.)
-      if (hold) mine.unshaded = !rung.shadow;
       if (standIn && hold) list.push(standIn);
       else standIn = null;
     }
@@ -1425,6 +1424,15 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     }
     wasNear.clear();
     for (const it of list) if (it.near) wasNear.add(it.p.id);
+    // His own arms are drawn in full on every rung, made ready before the snap.
+    const ownArms = frame.helmet && skinned && !ctx.driven && !ctx.huddle && s.qb && frame.eyes === s.qb.id;
+    if (ownArms && mine) {
+      mine.soon = true;
+      if (hold) {
+        mine.near = true;
+        mine.spare = !rung.near;
+      }
+    }
     if (skinned && !fitted) {
       // (Before the first picture there is nothing to hold up: a page that
       // waits for the character to show anything gets him in its first.)
@@ -1462,6 +1470,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;
     if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = draw();
     if (fitted && !running && drawnAs === "skinned") skinned.prepare(list, READY_MS);
+    if (ownArms && fitted && !running && !mine) skinned.prepare(list.concat({ p: s.qb, uni: theme.offense, cold, build: built(s.qb, theme.offense), soon: true }), READY_MS);
+    else if (ownArms && fitted && !running && drawnAs === "far") skinned.prepare([mine], READY_MS);
     playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 
