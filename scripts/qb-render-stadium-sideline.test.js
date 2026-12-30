@@ -532,7 +532,7 @@ test("camera carts roll with the play and repeat it in replays", async () => {
   let last = y0;
   for (let i = 0; i < 210; i++) {
     F.show(i / 30); F.tick();
-    assert.ok(Math.abs(k.it.y - last) < 0.3, "the cart jumps");
+    assert.ok(Math.abs(k.it.y - last) < 0.35, "the cart jumps");
     last = seen[i] = k.it.y;
   }
   assert.ok(k.it.y > y0 + 5, `the cart moved ${k.it.y - y0}`);

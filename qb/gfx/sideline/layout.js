@@ -138,13 +138,14 @@ export function layout(snap, rnd, clubs = {}) {
   // Their stretches are kept clear before anyone else is placed.
   const crewLook = () => ({ kind: "media", n: Math.floor(R() * 1000) });
   roamer("f_video", "camera", 6, 119.5, 24, 119.5, -PI / 2, crewLook(), 0.6);
-  roamer("f_video", "camera", X(-1, 4.0), 72, X(-1, 4.0), 90, 0, crewLook(), 0.3);
+  roamer("f_video", "camera", X(-1, 3.9), 72, X(-1, 3.9), 90, 0, crewLook(), 0.3);
   roamer("f_video", "camera", X(1, 4.8), 8, X(1, 4.8), 28.5, PI, crewLook(), 0.7);
-  roamer("f_video", "camera", X(1, 4.8), 71.5, X(1, 4.8), 92.5, PI, crewLook(), 0.4);
+  roamer("f_video", "camera", X(1, 4.6), 71.5, X(1, 4.6), 90, PI, crewLook(), 0.4);
 
-  // Camera carts roll along tracks of their own beyond the team areas.
+  // Camera carts roll along tracks of their own beyond the team areas,
+  // where the quarterback sees them.
   const track = (side, off, y0, y1) => { const l = { role: "cart", x: X(side, off), y: y0, dx: 0, dy: 1, len: y1 - y0, face: toField(side), wide: 2.3, s: 0 }; lanes.push(l); return l; };
-  const tracks = [track(-1, 7.6, 80, 99), track(1, 8.4, 0, 20)];
+  const tracks = [track(-1, 7.2, 75, 99), track(1, 7.9, 82, 101)];
 
   let homeGap = -1;
   for (const side of [-1, 1]) {
@@ -189,7 +190,7 @@ export function layout(snap, rnd, clubs = {}) {
     const turnAt = Math.floor(R() * 3), by = BENCHES[turnAt].y + jit(1.5);
     lane(side < 0 ? "s_bottle" : pick(["s_stand", "s_bottle", "s_hips"]), "drift", BENCHES[turnAt].off - 2.1, by - 4.5, by + 4.5, "staff", 0.3 + R() * 0.4);
     const drifter = pick(["p_bare", "p_stand", "p_hips", "p_pads", "p_carry2"]);
-    const [d0, d1] = side < 0 ? [13, 27] : [73.5, 86.5];
+    const [d0, d1] = side < 0 ? [13, 27] : [6, 19.5];
     lane(drifter, "drift", side < 0 ? 6.2 : 6.6, d0, d1, "player", 0.3 + R() * 0.4, { k: size(drifter) });
 
     // ---- equipment
@@ -300,7 +301,7 @@ export function layout(snap, rnd, clubs = {}) {
       else near(who, off, y, "player", yaw, { watch: false }, 1, 2);
     }
     stand("s_clip", 8.6, Y(30.4), "staff", fwd + jit(0.5), { force: true });
-    near(D.staff(), 8.4, Y(74.4), "staff", undefined, undefined, 1, 2);
+    near(D.staff(), side < 0 ? 10.4 : 8.4, Y(side < 0 ? 79 : 74.4), "staff", undefined, undefined, 1, 2);
     near(D.staff(), 10.6, Y(22 + 3.2), "staff", undefined, undefined, 1, 2.5);
 
     // ---- reserve players: a crowd near the ball, a few smaller knots and
@@ -354,6 +355,7 @@ export function layout(snap, rnd, clubs = {}) {
     taken.push([hy2, 1]);
     huddle(6.6, hy2, [[D.talk(), "player"], [listener(), "player"]], 3);
     group(spotFor(0.5, 2.5), 1, R() < 0.4, R() * 2, 0.5);
+    group(spotFor(1.2, 1), side < 0 ? 2 : 4, R() < 0.4, 0.4 + R(), 1.6);
     // A couple more stand in the gaps between the benches.
     for (let i = 0; i < 2; i++) {
       const y = (BENCHES[i].y + BENCHES[i + 1].y) / 2 + jit(1.5);
@@ -361,7 +363,7 @@ export function layout(snap, rnd, clubs = {}) {
     }
 
     // A kicker and a receiver stretch past the end of the bench area.
-    const wy = (side < 0 ? 19 : 80) + jit(3), woff = side < 0 ? 8.2 : 8.6;
+    const wy = (side < 0 ? 19 : 12) + jit(3), woff = side < 0 ? 8.2 : 9.2;
     near("p_lunge", woff, wy, "player", fwd + T(1.3 + jit(0.4)), { room: 0.5 }, 1.4, 4);
     near(pick(["p_knees", "p_knees3", "p_ready"]), woff + 0.8, wy + T(3.4), "player", fwd + T(-0.8 + jit(0.5)), undefined, 1.2, 4);
 
@@ -382,7 +384,7 @@ export function layout(snap, rnd, clubs = {}) {
     return p;
   };
   for (const l of tracks) cart(l.x, l.y, l.face, l);
-  tripod(X(-1, 7.5), 105); tripod(X(1, 9), 90);
+  tripod(X(-1, 7.5), 105); tripod(X(1, 7.5), 106.5);
 
   cart(31.5, 119.5, -PI / 2);
   prop("case_g", 34, 120.2, 0.3, 2);
@@ -456,8 +458,8 @@ export function layout(snap, rnd, clubs = {}) {
   const lx = 8 + R() * 14;
   shooter(Math.abs(lx - cx) < 4 ? (cx > 15 ? cx - 5 : cx + 5) : lx, 117.4 + R() * 0.8, pick(["f_stand", "f_up"]));
   line(12, 22, -14.6, 2, -1); line(32, 43, -14.8, 2, -1);
-  knot(X(-1, 3.9), 95.5 + jit(1), 2, [-1, 0]);
-  knot(X(1, 5.6), 95.5 + jit(1), 1 + (R() < 0.5 ? 1 : 0), [1, 0]);
+  knot(X(-1, 3.4), 95.5 + jit(1), 2, [-1, 0]);
+  knot(X(1, 4.0), 95.5 + jit(1), 1 + (R() < 0.5 ? 1 : 0), [1, 0]);
   knot(X(-1, 5.2), 6 + jit(1.5), 1, [-1, 0]);
   man("f_help", X(-1, 10.6), 86, face(X(-1, 10.6), 86, bx, los), crewLook());
   prop("case_g", X(-1, 11), 87.4, 0.3, 2);

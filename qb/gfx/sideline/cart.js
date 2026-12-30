@@ -4,10 +4,10 @@
 import { clamp } from "./noise.js";
 
 const { abs, max, min, floor, sqrt } = Math;
-const RATE = 20, KEEP = 150 * RATE, TOP = 7, PULL = 3.2;
+const RATE = 20, KEEP = 150 * RATE, TOP = 8, PULL = 5.5;
 
 export function createCart(track) {
-  return { x: track.x, y: track.y, len: track.len, k0: 0, path: [], v: 0, goal: 0, going: false, s: 0, from: 0, id: 0 };
+  return { x: track.x, y: track.y, len: track.len, pace: track.x < 0 ? 0.6 : 0.5, k0: 0, path: [], v: 0, goal: 0, going: false, s: 0, from: 0, id: 0 };
 }
 
 // Where a cart waits for a snap. The whole field is folded onto the
@@ -37,17 +37,19 @@ function steer(c, S) {
   if (p && p.id !== c.id) { c.id = p.id; c.from = here; }
   let want = c.goal, top = TOP;
   if (S.live && p) {
-    const gain = S.focus[1] - p.los;
-    // Off with the throw or the run; a drop in the pocket is let be.
+    const gain = S.ball[1] - p.los;
+    // Creeps ahead from the snap, then goes with the throw or the run.
+    const creep = min(2.5, max(0, S.t - 0.3) * 1.5);
     if (S.phase === "air" || S.phase === "yac" || gain > 1.5) {
-      const lead = clamp(S.speed, -8, 10) * 0.35;
-      want = c.from + clamp(gain + lead, -8, 45) * 0.55;
-    }
+      const lead = clamp(S.speed, -6, 8) * 0.3;
+      want = c.from + max(gain > -2 ? creep : -9, clamp(gain + lead, -8, 45) * c.pace + 1.5);
+    } else want = c.from + creep;
   } else if (!p) { want = cartHome(c, S.los); top = 3.5; }
+  else if (S.dead) want = here + clamp(c.goal - here, -Math.max(0, -c.v) * 0.6, Math.max(0, c.v) * 0.6); // eases to a stop
   want = clamp(want, 0, c.len);
-  if (c.going || abs(want - here) > 1) { c.goal = want; c.going = true; }
+  if (c.going || abs(want - here) > (S.live ? 0.3 : 1)) { c.goal = want; c.going = true; }
   const gap = c.goal - here;
-  const aim = c.going ? Math.sign(gap) * min(top, sqrt(2 * PULL * 0.8 * abs(gap)), abs(gap) * 3) : 0;
+  const aim = c.going ? Math.sign(gap) * min(top, sqrt(2 * PULL * 0.8 * abs(gap)), abs(gap) * 4) : 0;
   c.v += clamp(aim - c.v, -PULL / RATE, PULL / RATE);
   let s = here + c.v / RATE;
   if (s <= 0 || s >= c.len) { s = clamp(s, 0, c.len); c.v = 0; }
