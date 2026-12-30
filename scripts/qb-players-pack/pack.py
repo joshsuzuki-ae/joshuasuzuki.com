@@ -5,7 +5,7 @@ from PIL import Image
 import scipy.sparse as sp
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
-import digits
+import digits, hooks
 from rig import prig
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,11 +16,12 @@ HAIR0 = 0.06  # facial hair is stored at this gray; the shader recolors it
 LUM = np.array([0.2126, 0.7152, 0.0722])
 
 K_GEAR, K_JERSEY, K_SOCK, K_SKIN, K_ARM, K_COLOR, K_HAIR = range(7)
-DRIVERS = ['none', 'bulk', 'belly', 'thigh', 'hip_l', 'hip_r', 'knee_l', 'knee_r', 'arm_l', 'arm_r',
-           'open_l', 'fist_l', 'grip_l', 'eyes_l', 'open_r', 'fist_r', 'grip_r', 'eyes_r', 'tuck_l', 'tuck_r']
+DRIVERS = ['none', 'bulk', 'belly', 'thigh', 'hip_l', 'hip_r', 'knee_l', 'knee_r', 'arm_l', 'arm_r']
 CLOTH = re.compile(r'^(jersey|trim|pants|socks|sleeves|towel)')
 NOCAST = {'eyes', 'brows', 'metal', 'hardware', 'facemask', 'visor', 'mouthguard', 'laces'}
 MAXM = 5
+PER_VERTEX = ('P', 'N', 'UV', 'D', 'seat', 'fing')
+FINGERS = 254  # a vertex moved by finger bones keeps their weights in one entry of the morph table
 
 def lin(a): return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
 def srgb(c):
@@ -41,7 +42,7 @@ def rs(a, w, h):
 class Src:
     def __init__(self, path=None, name=None):
         self.name = name or os.path.basename(path)
-        self.cache = {}
+        self.cache = {}; self.mats = {}; self.prims = []; self.ims = []; self.ex = {}
         if path:
             self.mats, self.prims, self.ims, self.ex = prig.read(path)
             g = prig.Glb(path)
@@ -53,6 +54,32 @@ class Src:
         if i < 0: return None
         if i not in self.cache: self.cache[i] = img(self.ims[i])
         return self.cache[i]
+    def image(self, a):
+        """Adds an image (float array, 0..1, sRGB for color) and returns its index."""
+        i = max([len(self.ims) - 1, *self.cache]) + 1; self.cache[i] = np.asarray(a, np.float32); return i
+
+def material(src, name, slot=None, base=None, nrm=None, orm=None, mask=None, trims=None, rough=1.0, metal=0.0, col=(1, 1, 1), **ex):
+    """Adds a material to src. Maps are float arrays or indices from src.image()."""
+    ix = lambda a: a if isinstance(a, (int, np.integer)) else src.image(a)
+    pbr = dict(baseColorFactor=[*map(float, col), 1.0], roughnessFactor=rough, metallicFactor=metal)
+    m = dict(name=name, pbrMetallicRoughness=pbr, extras=dict(slot=slot or name.split('@')[0], **ex))
+    if base is not None: pbr['baseColorTexture'] = dict(index=int(ix(base)))
+    if orm is not None: pbr['metallicRoughnessTexture'] = dict(index=int(ix(orm)))
+    if nrm is not None: m['normalTexture'] = dict(index=int(ix(nrm)))
+    if mask is not None: m['extras'].update(mask=int(ix(mask)), trims=trims or {})
+    src.mats[name] = m; return name
+
+def prim(mat, P, I, D, UV=None, N=None, part='body', **kw):
+    """A new primitive. D: dense (n, 28) bone weights. Missing mid and far lists are generated."""
+    P = np.asarray(P, float); I = np.asarray(I, int).reshape(-1, 3)
+    p = dict(mat=mat, P=P, N=vnormals(P, I) if N is None else N, UV=UV, D=np.asarray(D, np.float32), I=I, mid=None, far=None, part=part)
+    p.update(kw); return prep(p)
+
+def weights_from(prims, P, k=8):
+    """Bone weights at points P taken from the nearest points of other primitives."""
+    Q = np.concatenate([p['P'] for p in prims]); D = np.concatenate([p['D'] for p in prims])
+    dist, nn = cKDTree(Q).query(P, k=k); w = 1 / (dist + 0.01) ** 2; w /= w.sum(1, keepdims=True)
+    return (D[nn] * w[..., None]).sum(1)
 
 def prep(p):
     p['P'] = np.asarray(p['P'], np.float64); p['N'] = np.asarray(p['N'], np.float64)
@@ -74,7 +101,7 @@ def sub(p, sel, **kw):
     used = np.unique(np.concatenate([v.ravel() for v in L.values() if v is not None]))
     remap = -np.ones(len(p['P']), int); remap[used] = np.arange(len(used))
     q = dict(p); q.update({k: (None if v is None else remap[v]) for k, v in L.items()})
-    for k in ('P', 'N', 'UV', 'D', 'seat'):
+    for k in PER_VERTEX:
         if k in p: q[k] = p[k][used]
     q['attrs'] = {k: v[used] for k, v in p['attrs'].items()}
     q['morphs'] = {k: (a[used], None if b is None else b[used]) for k, (a, b) in p['morphs'].items()}
@@ -139,6 +166,9 @@ def wsum(D, names): return sum(D[:, rig.id[n]] for n in names)
 
 def shape_morphs(P, D, k=1.0):
     """Procedural bulk, belly and thigh deltas."""
+    return hooks.chain('shapes', plain_shapes(P, D, k), P, D, k)
+
+def plain_shapes(P, D, k=1.0):
     x, y, z = P.T
     trunk = wsum(D, ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'clavicle_l', 'clavicle_r', 'root'])
     pads = wsum(D, ['pad_l', 'pad_r'])
@@ -244,9 +274,10 @@ def split(q, cls):
     o = 0; LL = []
     for k in L2: LL.append(inv[o:o + k.size].reshape(-1, 3)); o += k.size
     v = keys // 2; r = dict(q)
-    for k in ('P', 'N', 'UV', 'D', 'sway', 'aux', 'mat'):
+    for k in ('P', 'N', 'UV', 'D', 'sway', 'aux', 'mat', 'fing'):
         if k in q: r[k] = q[k][v]
     r['morphs'] = {k: (a[v], None if b is None else b[v]) for k, (a, b) in q['morphs'].items()}
+    if 'x' in q: r['x'] = {k: a[v] for k, a in q['x'].items()}
     r['L'] = LL; r['_v'] = v; r['_k'] = (keys % 2).astype(bool); return r
 
 def split_hair(L, Ln, h, c):
@@ -274,6 +305,19 @@ class Pack:
         self.white = self.tile(Tile('gear', np.dstack([np.full((16, 16), .5), np.full((16, 16), .5), np.ones((16, 16))]),
                                     np.dstack([np.ones((16, 16)), np.full((16, 16), .5), np.zeros((16, 16)), np.zeros((16, 16))]), 16))
         self.white.plain = True
+        self.maps = {}; self.attrs = {}; self.drivers = DRIVERS + [d for d in dict.fromkeys(hooks.listed('DRIVERS')) if d not in DRIVERS]
+        self.maxm = hooks.most('MAXM', MAXM); self.sources = {}
+        self.attrs.update(hooks.merged('ATTRS'))
+    def add_map(self, name, a, raw=False, quality=88, **kw):
+        """An extra texture, pack.maps[name] at run time. a: float (h, w[, c]) in 0..1, or uint8 when raw.
+        raw keeps exact bytes (1, 2 or 4 channels); otherwise it goes as WebP (alpha is dropped). kw: repeat, srgb, aniso."""
+        a = np.asarray(a)
+        if raw:
+            a = a if a.dtype == np.uint8 else (np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)
+            self.maps[name] = (a, dict(blob=name, array=[a.shape[1], a.shape[0], 1 if a.ndim == 2 else a.shape[2]], **kw))
+        else:
+            b = io.BytesIO(); Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)).convert('RGB').save(b, 'WEBP', quality=quality, method=5)
+            self.maps[name] = (b.getvalue(), dict(blob=name, mime='image/webp', size=[a.shape[1], a.shape[0]], **kw))
     def tile(self, t): self.tiles.append(t); return t
     def mat(self, **m):
         k = json.dumps(m, sort_keys=True)
@@ -283,7 +327,12 @@ class Pack:
     def add(self, src, prefix, size=1024, skin=512, eye=128, faces=None, number=None, auto_morph=0, bump=1.0, skin_bump=1.0,
             opts=None, rename=None, skin_mean=None, face_set=None):
         """Adds every primitive of src as pieces '<prefix>/<part>'."""
-        opts = opts or {}
+        opts = dict(opts or {})
+        kw = dict(size=size, skin=skin, eye=eye, faces=faces, number=number, auto_morph=auto_morph, bump=bump, skin_bump=skin_bump,
+                  opts=opts, rename=rename, skin_mean=skin_mean, face_set=face_set)
+        self.sources[prefix] = src
+        hooks.call('source', src, prefix, kw, self)
+        size, skin, eye, faces, number, auto_morph, bump, skin_bump, opts, rename, skin_mean, face_set = (kw[k] for k in ('size', 'skin', 'eye', 'faces', 'number', 'auto_morph', 'bump', 'skin_bump', 'opts', 'rename', 'skin_mean', 'face_set'))
         prims = [p for p in src.prims if len(p['I']) or (p.get('mid') is not None and len(p['mid']))]
         # generate missing LODs
         need = [p for p in prims if p.get('mid') is None or p.get('far') is None]
@@ -317,14 +366,16 @@ class Pack:
             if f['slot'] == 'skin': key = ('skin', f['base'], f['nrm'], f['orm'], bool(faces) and p['part'] == 'body')
             elif f['slot'] in ('eyes', 'brows') or f['ex'].get('truecolor'): key = ('color', f['base'], f['nrm'], f['orm'])
             elif f['base'] is None and f['nrm'] is None and f['orm'] is None and f['mask'] is None: continue
-            else: key = ('gear',)
+            else: key = ('gear', f['ex']['tile']) if f['ex'].get('tile') else ('gear',)
             groups.setdefault(key, []).append(i)
         chan = {}  # prim -> list of (src channel, slot)
         face_tiles = []
         for key, idx in groups.items():
             U = uvs(idx)
-            if key[0] == 'gear' and opts.get('gear_share') in self.shared:
-                t, chans, mets = self.shared[opts['gear_share']]
+            own = key[0] == 'gear' and len(key) > 1
+            gshare = key[1] if own else opts.get('gear_share')
+            if key[0] == 'gear' and gshare in self.shared:
+                t, chans, mets = self.shared[gshare]
                 for i in idx:
                     tile_of[i] = t; chan[i] = chans.get(prims[i]['mat'], []); I_[i]['metal'] = mets.get(prims[i]['mat'], 0.0)
                 continue
@@ -336,7 +387,7 @@ class Pack:
             if sk in self.shared:
                 for i in idx: tile_of[i] = self.shared[sk]
                 continue
-            crop = bbox(U) if opts.get('crop', True) else (0, 0, 1, 1)
+            crop = bbox(U) if own or opts.get('crop', True) else (0, 0, 1, 1)
             if key[0] == 'gear':
                 pick = lambda k: max([I_[i][k] for i in idx if I_[i][k] is not None], key=lambda v: sum(I_[i][k] == v for i in idx), default=None)
                 base, nrm, orm, mask = pick('base'), pick('nrm'), pick('orm'), pick('mask')
@@ -382,11 +433,15 @@ class Pack:
                     for i in ii: chan[i] = [s for _, s in ch]
                     filled |= c
                 A = np.dstack([Nn, np.sqrt(np.clip(shade, 0, 1))]); Bt = np.dstack([ao, ro, mm])
-                if 'gear_fix' in opts: A, Bt = opts['gear_fix'](A, Bt, src, prims, I_, idx)
-                t = self.tile(Tile('gear', A, Bt, size, crop))
+                if 'gear_fix' in opts and not own: A, Bt = opts['gear_fix'](A, Bt, src, prims, I_, idx)
+                c = hooks.ctx(src=src, prefix=prefix, prims=prims, info=I_, idx=idx, chan=chan, tile=key[1] if own else None, pack=self,
+                              size=I_[idx[0]]['ex'].get('tileSize', size) if own else size, crop=crop,
+                              mask=lambda f: cover(uvs([i for i in idx if f(prims[i], I_[i])]), W, H))
+                A, Bt = hooks.pair('gear', A, Bt, c)
+                t = self.tile(Tile('gear', A, Bt, c.size, c.crop)); t.of = prefix
                 for i in idx: tile_of[i] = t
-                if opts.get('gear_share'):
-                    self.shared[opts['gear_share']] = (t, {prims[i]['mat']: chan.get(i, []) for i in idx}, {prims[i]['mat']: I_[i]['metal'] for i in idx})
+                if gshare:
+                    self.shared[gshare] = (t, {prims[i]['mat']: chan.get(i, []) for i in idx}, {prims[i]['mat']: I_[i]['metal'] for i in idx})
             else:
                 base, nrm, orm = key[1:4]; f = I_[idx[0]]
                 variants = (opts.get('all_faces') or faces) if (key[0] == 'skin' and key[4]) else [None]
@@ -421,7 +476,9 @@ class Pack:
                     if opts.get('dilate_skin', True): A = dilate(A, cd); Bt = dilate(Bt, cd)
                     sz = skin if key[0] == 'skin' else eye
                     sz = opts.get('skin_sizes', {}).get(prims[idx[0]]['part'], sz)
-                    made.append(self.tile(Tile('color', A, Bt, sz, crop)))
+                    hc_ = hooks.ctx(src=src, prefix=prefix, prims=prims, info=I_, idx=idx, kind=key[0], face=v, covered=c, pack=self, size=sz, crop=crop)
+                    A, Bt = hooks.pair('skin', A, Bt, hc_)
+                    t = self.tile(Tile('color', A, Bt, hc_.size, hc_.crop)); t.of = prefix; made.append(t)
                 for i in idx: tile_of[i] = made[0]
                 if sk: self.shared[sk] = made[0]
                 if variants[0] is not None:
@@ -483,14 +540,17 @@ class Pack:
                      face=bool(f.get('face')), faces=face_names, cast=slot not in NOCAST and not part.startswith('hair') and part not in ('visor', 'mouthguard'),
                      inside=not opts.get('outside') and not (part.startswith('hand_') and any(o['part'] == 'fp' + part for o in prims)))
             if part.startswith('fphand'): q['cast'] = False
+            if 'fing' in p: q['fing'] = p['fing']; q['fbase'] = 15 if part.endswith('_r') else 0
             if m['kind'] == K_JERSEY:
-                q = self.number_uv(q, p, number)
+                q = hooks.first('number_uv', q, p, number, src, prefix) or self.number_uv(q, p, number)
             elif m['kind'] == K_SOCK:
                 aux[:, 0] = (P[:, 1] - sy[0]) / (sy[1] - sy[0])
             elif m['kind'] in (K_SKIN, K_COLOR):
                 x, y, z = P.T
                 cav = ss(1.76, 1.86, y) * (1 - ss(0.14, 0.2, np.abs(x))) * (0.55 + 0.45 * np.maximum(ss(1.88, 2.0, y), ss(0.17, 0.1, z)))
                 aux[:, 0] = cav * opts.get('cavity', 1.0)
+            c = hooks.ctx(src=src, prefix=prefix, p=p, info=f, part=part, slot=slot, mat=m, pack=self, prims=prims, opts=opts, number=number)
+            m = c.mat = hooks.chain('mat', m, c)
             q['mat'] = np.full(len(q['P']), self.mat(**m))
             if m['kind'] == K_SKIN and opts.get('arms', True):
                 armw = wsum(D, [f'{b}_{s}' for b in ('upperarm', 'lowerarm', 'hand', 'fingers', 'pad') for s in 'lr'])
@@ -506,8 +566,10 @@ class Pack:
                     q['aux'] = np.where(k[:, None], a2[v], aux[v]); q['mat'] = np.where(k, mats[v], q['mat'])
             if m['kind'] == K_GEAR and slot == 'gloves' and part in ('glove_l', 'glove_r'):
                 q['mat'][:] = self.mat(**{**m, 'side': part[-1]})
+            q = hooks.chain('prim', q, c)
             if slot == 'visor': part = 'visor'
             out.setdefault(part, []).append(q)
+        hooks.call('added', out, src, prefix, self)
         for part, qs in out.items(): self.pieces[f'{prefix}/{part}'] = qs
         return dict(parts=list(out), faces=face_tiles, prefix=prefix)
 
@@ -551,6 +613,7 @@ class Pack:
             t.box = (x0, y0, x1, y1)
 
     def write(self, path, meta, width=4096, bscale=0.5, qa=88, qb=88, scale=1.0, fmt='WEBP', most=0):
+        hooks.call('tiles', self)
         height = self.fit(width, scale, most)
         for t in self.tiles:
             x0, y0, x1, y1 = t.box
@@ -574,7 +637,8 @@ class Pack:
         # geometry
         assert len(self.mats) < 256, len(self.mats)
         V = {k: [] for k in ('P', 'N', 'UV', 'J', 'W', 'info', 'aux', 'mo')}
-        idx = []; morph = []; nv = ni = nm = 0; pieces = {}
+        idx = []; morph = []; fing = []; nv = ni = nm = 0; pieces = {}
+        DRV, MAXM_ = self.drivers, self.maxm; X = {k: [] for k in self.attrs}
         for name, qs in self.pieces.items():
             L = [[], [], [], [], []]
             for q in qs:
@@ -588,45 +652,61 @@ class Pack:
                     if np.abs(a).max() < 1e-5: return np.zeros_like(a)
                     return vnormals(q['P'] + a, q['L'][0]) - vnormals(q['P'], q['L'][0])
                 fm = [f for f in q['faces'] if f and f in q['morphs']]
-                if fm:
+                if 'fing' in q:
+                    Fw = q['fing']; o = np.argsort(-Fw, 1)[:, :3]; w = np.take_along_axis(Fw, o, 1)
+                    w[w < 0.01] = 0; w /= np.maximum(w.sum(1, keepdims=True), 1); o = np.where(w > 0, o, o[:, :1]) + q['fbase']
+                    act = w[:, 0] > 0.02
+                    E = np.c_[o[act], w[act, 0], w[act, 1:], np.zeros((act.sum(), 2))]
+                    mo[act] = nm + np.arange(act.sum()); cnt[act] = FINGERS; morph.append(E.astype(np.float32)); nm += act.sum()
+                    fing.append(np.ones(act.sum(), bool))
+                elif fm:
                     E = np.zeros((n, len(q['faces']), 8), np.float32)
                     for j, f in enumerate(q['faces']):
                         if f in q['morphs']:
                             a, b = q['morphs'][f]; E[:, j, :3] = a; E[:, j, 4:7] = dn(a, b)
                     act = np.abs(E[..., :3]).max((1, 2)) > 1.5e-4; k = len(q['faces'])
                     E[..., 4:7] = np.round(E[..., 4:7] * 256) / 256
-                    mo[act] = nm + np.arange(act.sum()) * k; cnt[act] = 255; morph.append(E[act].reshape(-1, 8)); nm += act.sum() * k
+                    mo[act] = nm + np.arange(act.sum()) * k; cnt[act] = 255; morph.append(E[act].reshape(-1, 8)); nm += act.sum() * k; fing.append(np.zeros(act.sum() * k, bool))
                 else:
-                    ds = [(DRIVERS.index(k), a, dn(a, b)) for k, (a, b) in q['morphs'].items() if k in DRIVERS and np.abs(a).max() > 2e-4]
+                    ds = [(DRV.index(k), a, dn(a, b)) for k, (a, b) in q['morphs'].items() if k in DRV and np.abs(a).max() > 2e-4]
                     if ds:
                         mag = np.stack([np.linalg.norm(a, axis=1) for _, a, _ in ds], 1)
-                        order = np.argsort(-mag, 1)[:, :MAXM]
+                        order = np.argsort(-mag, 1)[:, :MAXM_]
                         E = []
                         for v in range(n):
                             sel = [j for j in order[v] if mag[v, j] > 3e-4]
                             if not sel: continue
                             mo[v] = nm; cnt[v] = len(sel); nm += len(sel)
                             for j in sel: E.append([*ds[j][1][v], ds[j][0], *ds[j][2][v], 0])
-                        if E: morph.append(np.array(E, np.float32))
+                        if E: morph.append(np.array(E, np.float32)); fing.append(np.zeros(len(E), bool))
                 V['P'].append(q['P']); V['N'].append(unit(q['N'])); V['UV'].append(uv); V['J'].append(J); V['W'].append(W)
                 V['info'].append(np.c_[q['mat'], np.full(n, 1 if q['face'] else 0), np.round(np.clip(q['sway'], 0, 1) * 255), cnt])
                 V['aux'].append(q['aux']); V['mo'].append(mo)
-                fp = name.split('/')[1].startswith('fphand')
-                for l in range(3):
-                    if not fp: L[l].append(q['L'][l] + nv)
+                for k, (sz, _) in self.attrs.items():
+                    a = q.get('x', {}).get(k); X[k].append(np.zeros((n, sz)) if a is None else np.asarray(a, float).reshape(n, sz))
+                none = np.zeros((0, 3), int)
+                fp = name.split('/')[1].startswith('fphand') or q.get('only_inside', False)
+                LL = [none if fp else q['L'][l] for l in range(3)]
                 # from inside: without head and neck
                 gone = wsum(q['D'], ['neck_01', 'head']) > 0.4
-                if q.get('inside', True): L[3].append(q['L'][0][~gone[q['L'][0]].any(1)] + nv)
-                if q['cast']: L[4].append((q['L'][2] if len(q['L'][2]) else q['L'][1]) + nv)
+                LL.append(q['L'][0][~gone[q['L'][0]].any(1)] if q.get('inside', True) else none)
+                LL.append((q['L'][2] if len(q['L'][2]) else q['L'][1]) if q['cast'] else none)
+                LL = hooks.chain('levels', LL, q, name, self)
+                for l in range(5): L[l].append(np.asarray(LL[l], int).reshape(-1, 3) + nv)
                 nv += n
             rec = []
             for l in L:
                 a = np.concatenate(l).ravel() if l else np.zeros(0, int); idx.append(a); rec += [ni, len(a)]; ni += len(a)
             pieces[name] = dict(r=rec, m=sorted({int(x) for q in qs for x in np.unique(q['mat'])}),
-                                d=sorted({k for q in qs for k, (a, _) in q['morphs'].items() if k in DRIVERS and np.abs(a).max() > 2e-4}))
+                                d=sorted({k for q in qs for k, (a, _) in q['morphs'].items() if k in DRV and np.abs(a).max() > 2e-4}))
         C = {k: np.concatenate(v) for k, v in V.items()}
         idx = np.concatenate(idx).astype(np.uint32)
         M = np.concatenate(morph) if morph else np.zeros((1, 8), np.float32)
+        isf = np.concatenate(fing) if fing else np.zeros(1, bool)
+        # Finger weights go last, in one run.
+        order = np.argsort(isf, kind='stable'); moved = np.empty(len(order), np.int32); moved[order] = np.arange(len(order))
+        M, isf = M[order], isf[order]
+        C['mo'] = np.where(C['mo'] >= 0, moved[np.maximum(C['mo'], 0)], -1)
         geo = bytearray(); arrs = {}
         def put(k, a, t):
             while len(geo) % 4: geo.append(0)
@@ -640,11 +720,33 @@ class Pack:
         put('info', C['info'], 'u1')
         put('aux', np.round(np.clip(C['aux'] / 4, -1, 1) * 32767), '<i2')
         put('morphAt', C['mo'], '<i4')
-        ms = max(float(np.abs(M[:, :3]).max()), 1e-3)
+        ms = max(float(np.abs(M[~isf, :3]).max(initial=0)), 1e-3)
         Mq = np.c_[np.round(M[:, :3] / ms * 32767), M[:, 3], np.round(np.clip(M[:, 4:7] / 2, -1, 1) * 32767)]
+        # finger bones, then their weights
+        Mq[isf, :3] = M[isf, :3]; Mq[isf, 3:6] = np.round(M[isf, 3:6] * 255); Mq[isf, 6] = 0
         put('morph', Mq, '<i2')
         put('index', idx, '<u4')
-        sd = digits.encode(digits.atlas()); put('digits', sd, 'u1')
+        dg = dict(w=digits.CW * 5, h=digits.CH * 2, cols=5, rows=2, aspect=digits.W, pad=digits.PAD, range=digits.RANGE)
+        dg.update(getattr(digits, 'HEAD', {}))
+        sd = digits.encode(digits.atlas()); dg['h'], dg['w'] = sd.shape[:2]; put('digits', sd, 'u1')
+        more = {}
+        if self.attrs:
+            more['attrs'] = {}
+            for k, (sz, t) in self.attrs.items():
+                a = np.concatenate(X[k]) if X[k] else np.zeros((0, sz))
+                if t == 'u1': put('x_' + k, np.round(np.clip(a, 0, 1) * 255), 'u1'); more['attrs'][k] = ['x_' + k, sz, 1]
+                elif t == 'i1': put('x_' + k, np.round(np.clip(a, -1, 1) * 127), 'i1'); more['attrs'][k] = ['x_' + k, sz, 1]
+                elif t == 'u2': put('x_' + k, np.round(np.clip(a, 0, 1) * 65535), '<u2'); more['attrs'][k] = ['x_' + k, sz, 1]
+                elif t == 'i2': put('x_' + k, np.round(np.clip(a, -1, 1) * 32767), '<i2'); more['attrs'][k] = ['x_' + k, sz, 1]
+                elif t == 'byte': put('x_' + k, np.round(np.clip(a, 0, 255)), 'u1'); more['attrs'][k] = ['x_' + k, sz, 0]
+                else: put('x_' + k, a, '<f4'); more['attrs'][k] = ['x_' + k, sz, 0]
+        if self.maps:
+            more['maps'] = {}
+            for k, (a, d) in self.maps.items():
+                if 'array' in d: put('map_' + k, a, 'u1'); d = {**d, 'blob': 'map_' + k}
+                else: blobs[k] = a
+                more['maps'][k] = d
+        if MAXM_ != MAXM: more['maxMorphs'] = MAXM_
         blobs['geo'] = gzip.compress(bytes(geo), 9, mtime=0)
 
         def resolve(o):
@@ -653,11 +755,12 @@ class Pack:
             if isinstance(o, (list, tuple)): return [resolve(v) for v in o]
             if isinstance(o, np.generic): return o.item()
             return o
-        head = dict(version=1, mime='image/webp' if fmt == 'WEBP' else 'image/jpeg', size=[width, height], bsize=[bw, bh], verts=nv, lo=lo.tolist(), hi=hi.tolist(), arrays=arrs, morphScale=ms,
-                    drivers=DRIVERS, mats=self.mats, pieces=pieces, skinMean=SKIN_MEAN.tolist(), hair0=HAIR0,
-                    digits=dict(w=digits.CW * 5, h=digits.CH * 2, cols=5, rows=2, aspect=digits.W, pad=digits.PAD, range=digits.RANGE),
+        head = dict(version=1, mime='image/webp' if fmt == 'WEBP' else 'image/jpeg', size=[width, height], bsize=[bw, bh], verts=nv, lo=lo.tolist(), hi=hi.tolist(), arrays=arrs, morphScale=ms, fingersAt=int((~isf).sum()),
+                    drivers=DRV, mats=self.mats, pieces=pieces, skinMean=SKIN_MEAN.tolist(), hair0=HAIR0,
+                    digits=dg, **more,
                     bones=[dict(name=n, parent=p, at=[round(float(v), 6) for v in rig.local[i]]) for i, (n, p) in enumerate(zip(rig.names, rig.parent))],
                     **resolve(meta))
+        hooks.call('head', head, self)
         off = 0; head['blobs'] = {}
         for k, b in blobs.items(): head['blobs'][k] = [off, len(b)]; off += len(b)
         js = json.dumps(head, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4)
@@ -665,6 +768,6 @@ class Pack:
         with open(path, 'wb') as f:
             f.write(b'QBPK' + struct.pack('<I', len(js)) + js)
             for b in blobs.values(): f.write(b)
-        gpu = (width * height * 4 + bw * bh * 4) * 4 / 3 / 2 ** 20
+        gpu = (width * height * 4 + bw * bh * 4 + sum(4 * (d.get('array') or d['size'])[0] * (d.get('array') or d['size'])[1] for _, d in self.maps.values())) * 4 / 3 / 2 ** 20
         print(f'{path}: {os.path.getsize(path) / 2 ** 20:.2f} MB', {k: f'{len(b) / 1e3:.0f}k' for k, b in blobs.items()},
               f'atlas {width}x{height} tex {gpu:.0f} MB, verts {nv}, morphs {nm}, mats {len(self.mats)}')

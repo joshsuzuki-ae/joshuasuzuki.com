@@ -18,7 +18,7 @@ let src, pack, data, theme, core, play;
 
 test.before(async () => {
   const files = {
-    pack: "gfx/players/pack.js", dress: "gfx/players/dress.js", mat: "gfx/players/material.js", squad: "gfx/players/squad.js",
+    pack: "gfx/players/pack.js", dress: "gfx/players/dress.js", mat: "gfx/players/material.js", squad: "gfx/players/squad.js", hands: "gfx/players/hands.js", grip: "gfx/players/grip.js",
     body: "gfx/anim/body.js", core: "gfx/anim/core.js", skel: "gfx/anim/skeleton.js", shared: "gfx/render/shared.js",
     weather: "gfx/weather/inputs.js", teams: "js/render/teams.js", looks: "js/gameday/looks.js", cap: "js/gameday/captured.js",
     plays: "../scripts/gfx-preview/plays.js",
@@ -52,14 +52,16 @@ test("the pack is whole and inside its budgets", () => {
   for (const [k, w] of [["pos", 3], ["nor", 4], ["uv", 2], ["joints", 4], ["weights", 4], ["info", 4], ["aux", 4], ["morphAt", 1]]) assert.equal(A[k].length, n * w, k);
   assert.deepEqual(head.bones.map((b) => b.name), M.skel.BONES);
   assert.deepEqual(head.bones.map((b) => b.parent), [...M.skel.PARENT]);
-  assert.ok(head.drivers.length <= 20 && head.mats.length < 256);
+  assert.ok(head.drivers.length <= 64 && head.mats.length < 256);
+  const most = head.maxMorphs || 5;
   const entries = A.morph.length / 7;
   for (let i = 0; i < n; i++) {
     const o = i * 4;
     if (A.weights[o] + A.weights[o + 1] + A.weights[o + 2] + A.weights[o + 3] !== 255) assert.fail(`weights of ${i}`);
     if (A.joints[o] >= M.skel.NB || A.info[o] >= head.mats.length) assert.fail(`vertex ${i}`);
     const c = A.info[o + 3];
-    if (c && (A.morphAt[i] < 0 || A.morphAt[i] + (c === 255 ? 1 : c) > entries || (c > 5 && c !== 255))) assert.fail(`shapes of ${i}`);
+    if (c && (A.morphAt[i] < 0 || A.morphAt[i] + (c >= 254 ? 1 : c) > entries || (c > most && c < 254))) assert.fail(`shapes of ${i}`);
+    if (c === 254 && (A.morphAt[i] < head.fingersAt || A.morph[A.morphAt[i] * 7] >= 30)) assert.fail(`fingers of ${i}`);
   }
   for (let i = 0; i < A.index.length; i++) if (A.index[i] >= n) assert.fail(`index ${i}`);
   for (const [k, p] of Object.entries(head.pieces)) {
@@ -163,13 +165,27 @@ test("one material serves every player and answers the weather", () => {
 test("hands close on the ball and open to block", () => {
   const d = core.update({ state: play.state, theme, now: 1, cut: true });
   const man = d.men[0];
-  const as = (intent, grip, i = 1, tucks = false) => M.squad.handShape({ ...man, intent: { hands: {}, ...intent }, grip: { on: 0, tuck: 0, ...grip } }, i, [0, 0, 0, 0, 0], tucks);
-  assert.equal(as({}, { on: 1, tuck: 1 })[2], 1);
-  assert.equal(as({}, { on: 1, tuck: 0 }, 0)[2], 0, "the free hand");
-  assert.equal(as({ eyes: true }, { on: 1, tuck: 1 })[3], 1);
-  assert.equal(as({}, { on: 1, tuck: 0 }, 1, true)[4], 1);
-  const block = as({ hands: { press: 1 } }, {});
+  const as = (intent) => M.grip.handShape({ ...man, intent: { hands: {}, ...intent } }, 1);
+  const block = as({ hands: { press: 1 } });
   assert.ok(block[0] > 0.5 && block[1] < 0.3);
+  assert.ok(as({ speed: 7 })[1] > 0.5, "a runner's hands close");
+
+  const G = Object.values(src.head.grips);
+  assert.ok(G.length >= 1, "finger rigs");
+  for (const g of G) {
+    const rig = M.hands.handRig(g);
+    for (const kind of Object.keys(g.surf)) for (const i of [0, 1]) {
+      const H = M.hands.createHand(rig, i, kind);
+      const b = { c: [0, rig.knuckle * 0.9, H.S.face + 6], n: [1, 0, 0], L: 28, hold: 1 };
+      M.hands.stepHand(H, [0, 0], b, 0.03, true);
+      assert.ok(H.on > 0.8, `${kind} ${i} holds a ball in its palm`);
+      const out = new Float32Array(M.hands.FINGER_TEXELS * 4);
+      M.hands.writeHand(H, out, 0);
+      assert.ok(out.every(Number.isFinite));
+      for (let k = 0; k < 30; k++) M.hands.stepHand(H, [0, 0], { ...b, c: [0, 10, 60] }, 0.03, false);
+      assert.equal(H.on, 0, "lets go of a ball out of reach");
+    }
+  }
 });
 
 test("the squad draws each man once and spends less at lower quality", () => {
@@ -192,6 +208,7 @@ test("the squad draws each man once and spends less at lower quality", () => {
     const me = squad.men.get(man.id);
     assert.ok(Math.abs(me.root.scale.x - man.frame.k) < 1e-6);
     assert.ok([...me.u.uPlDrive.value].every(Number.isFinite));
+    assert.ok(me.grip && !me.grip.pair.fresh, "fingers are posed before they are drawn");
   }
   squad.update(d.men.slice(1));
   assert.equal(squad.men.get(d.men[0].id).root.visible, false);
