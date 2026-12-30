@@ -367,7 +367,7 @@ test("the pre-snap HUD keeps its hooks and styles through the shared tokens", ()
   assert.match(main, /presnapHud\.show\(out/);
   assert.match(main, /presnapHud\.syncCard\(s, playKey\)/);
   for (const [, name] of view.matchAll(/icon\("(\w+)"\)/g)) assert.ok(ICON_NAMES.includes(name), `icon ${name}`);
-  for (const src of [view, model]) assert.doesNotMatch(src, /\.rng\b|import\(|https?:|Madden|\bPFF\b|\bEA\b/);
+  for (const src of [view, model]) assert.doesNotMatch(src, /\.[r]ng\b|import\(|https?:|Madden|\bPFF\b|\bEA\b/);
   assert.doesNotMatch(css, /backdrop-filter|#[0-9a-f]{3,8}\b|rgba?\(/i, "colors come from tokens");
   for (const [, t] of css.matchAll(/var\((--hud-[\w-]+)/g)) assert.ok(tokens.includes(`${t}:`), `${t} is defined`);
   for (const [, t] of css.matchAll(/transition: ([^;]+);/g)) if (t !== "none") for (const part of t.split(",")) assert.match(part.trim(), /^(transform|opacity|translate)\b/);
