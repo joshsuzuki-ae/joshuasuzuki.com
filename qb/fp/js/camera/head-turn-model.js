@@ -34,7 +34,7 @@ export const STYLES = {
     // Fastest speed home, least and most seconds.
     hurry: { throw: [600, 0.22, 0.58], move: [500, 0.26, 0.66], choose: [540, 0.25, 0.6], down: [460, 0.3, 0.7], off: [500, 0.26, 0.66] },
     curves: {
-      "center.boot": curve(3, [[0.02, 0, 0, 0], [0.24, 56, -2, 345], [0.5, 145, -5.5, 320], [0.74, 202, -6, 200], [0.98, 270, -3.5, 320], [1.24, 330, -1, 160], [1.44, 353, -0.2, 65], [1.68, 360, 0, 0]], { opens: "fake", roll: 1.2, fov: 0.08 }),
+      "center.boot": curve(3, [[0.02, 0, 0, 0], [0.24, 58, -2, 360], [0.5, 148, -5.5, 300], [0.78, 198, -6, 170], [1.04, 268, -3.5, 340], [1.32, 331, -1, 160], [1.52, 354, -0.2, 60], [1.76, 360, 0, 0]], { opens: "fake", roll: 1.2, fov: 0.08 }),
       "center.deep": curve(3, [[0.04, 0, 0, 0], [0.26, 52, -2, 330], [0.56, 146, -6, 270], [0.8, 160, -6.5, 0], [1.06, 118, -4.5, -320], [1.36, 32, -1, -230], [1.68, 0, 0, 0]], { roll: 1.2, fov: 0.08 }),
       "center.long": curve(3, [[0.06, 0, 0, 0], [0.3, 54, -2, 320], [0.64, 150, -6, 220], [0.98, 162, -6.5, 0], [1.26, 118, -4.5, -310], [1.58, 32, -1, -220], [1.9, 0, 0, 0]], { roll: 1.2, fov: 0.08 }),
       "center.quick": curve(2, [[0.02, 0, 0, 0], [0.18, 36, -2, 340], [0.42, 92, -4.5, 0], [0.62, 58, -2.5, -320], [0.8, 16, -0.7, -140], [1.02, 0, 0, 0]], { opens: "read", roll: 0.8, fov: 0.06 }),
@@ -181,7 +181,8 @@ export function planTurn(play, style = STYLE) {
     out += lean;
     ret += -lean + clamp((b - 1) * 0.3, 0, 0.08);
     // The same turn crosses a narrow picture faster.
-    ret += 0.16 * up;
+    out += 0.06 * up;
+    ret += 0.06 * up;
   } else {
     size = lerp(1, 0.7, up);
     if (extra < 0) size *= clamp(1 + extra, 0.7, 1);
@@ -198,7 +199,20 @@ export function planTurn(play, style = STYLE) {
   const lay = (ys) => hermite(ts, ys, carried(K, ts, ys));
 
   let path;
-  if (spin) path = lay(plain.map((y, i) => (i <= L ? lerp(from, peak, y / A) : lerp(peak, 360 + from, (y - A) / (360 - A)))));
+  if (spin) {
+    path = lay(plain.map((y, i) => (i <= L ? lerp(from, peak, y / A) : lerp(peak, 360 + from, (y - A) / (360 - A)))));
+    if (up > 0) {
+      // On a narrow picture, an evener turn.
+      const own = path, T = (end - t0) * 0.92;
+      const even = (t) => {
+        const u = clamp((t - t0) / T, 0, 1), a = 0.15, b = 0.35, c = 1 - (a + b) / 2;
+        const g = (x) => x * x * x * (1 - x / 2);
+        const d = u < a ? a * g(u / a) : u < 1 - b ? u - a / 2 : c - b * g((1 - u) / b);
+        return from + (360 * d) / c;
+      };
+      path = (t) => lerp(own(t), even(t), 0.85 * up);
+    }
+  }
   else {
     const fit = (k) => {
       const F = A * k;
@@ -219,7 +233,7 @@ export function planTurn(play, style = STYLE) {
   return {
     style: name, stance, kind, way, spin, from, keep, up, start: t0, leave, end, peak, path, most,
     far: spin ? 360 : peak - from,
-    rides: spin ? 0 : 1 - smooth((A - 35) / 30),
+    rides: spin ? 0 : name === "gentle" ? 1 : 1 - smooth((A - 35) / 30),
     pitch: hermite(ts, ps, slopes(ts, ps)),
     home: spin ? 360 : 0,
     top: fastest(path, t0, end),
@@ -230,7 +244,7 @@ export function planTurn(play, style = STYLE) {
     taken: (t) => smooth((t - t0) / (0.7 * out)),
     // How far the look has been handed back.
     given: (t) => (t <= leave ? 0 : t >= end ? 1 : clamp(spin ? (shape(t) - A) / (360 - A) : 1 - shape(t) / A, 0, 1)),
-    along: (t) => (spin ? clamp(shape(t) / 360, 0, 1) : 0),
+    along: (t) => (spin ? clamp((path(t) - from) / 360, 0, 1) : 0),
   };
 }
 
@@ -250,13 +264,13 @@ function hurryPeak(e, v, T) {
 }
 
 export function createModel(style = STYLE) {
-  let P = null, was = 0, hand = 0, shown = 0, auto = 0, drift = 0, clock = 0, pace = 1, lag = 0, share = 1, v = 0, drawn = 0;
+  let P = null, was = 0, hand = 0, shown = 0, auto = 0, drift = 0, give = 0, clock = 0, pace = 1, lag = 0, share = 1, v = 0, drawn = 0;
   return {
     begin(play) {
       if (!play || !KINDS[play.kind]) return false;
       P = planTurn(play, style);
       was = drawn = P.from;
-      hand = shown = auto = drift = clock = lag = v = 0;
+      hand = shown = auto = drift = give = clock = lag = v = 0;
       pace = 1;
       share = P.look;
       return true;
@@ -280,13 +294,15 @@ export function createModel(style = STYLE) {
       was = look;
       share += ((eased ? P.soft : P.look) - share) * ease(dt, 12);
       drift += (auto - drift) * ease(dt, 7);
+      // A glance gives way where the game already turns that way.
+      give += (clamp(auto / Math.max(8, 0.7 * P.far), 0, 1) - give) * ease(dt, 14);
 
       // Pace the way home by how much of it the moved look leaves.
-      const owed = hand - shown + (1 - P.soft) * (1 - P.rides) * auto;
+      const owed = hand - shown + (P.spin ? 0.5 : (1 - P.soft) * (1 - P.rides)) * auto;
       if (clock > P.leave - 0.15) {
         const rest = P.spin ? 360 + P.from - P.peak : Math.max(10, P.far);
         const now = Math.max(0.4 * rest, P.spin ? rest + owed : rest - owed);
-        const want = clamp(rest / now, 0.85, P.up > 0.5 ? 1 : 1.15);
+        const want = clamp(rest / now, P.spin ? 0.92 : 0.85, P.up > 0.5 ? 1 : 1.15);
         pace += (want - pace) * ease(dt, 6);
       }
       const adv = dt * (pace < 1 ? lerp(pace, 1, smooth((lag - P.slack + 0.08) / 0.08)) : pace);
@@ -302,16 +318,16 @@ export function createModel(style = STYLE) {
       // The game's swing bends the path smoothly toward where it ends.
       let theirs;
       if (P.spin) {
-        const k = Math.max(given, 0.5 * smooth(P.along(t) / 0.6));
-        theirs = P.soft * auto + (1 - P.soft) * lerp(drift * k, auto, given);
+        // Spread over the whole spin, a little more of it early when it
+        // shortens the spin.
+        const a = P.along(t), k = lerp(a, Math.sqrt(a), 0.5 * smooth(-drift / 40));
+        theirs = lerp(drift * k, auto, given);
       } else {
         // With the turn it would add speed; against it, it would add to
-        // the way home. A small glance just rides on it.
+        // the way home. A small glance rides on it.
         const k = lerp(0.75, 0.15, smooth((drift + 15) / 30));
         const bent = P.soft * auto + (1 - P.soft) * lerp(drift * k, auto, given);
-        // Where the game already turns that way, a glance gives way to it.
-        const give = clamp(drift / Math.max(10, P.far), 0, 0.8) * (P.path(t) - P.from);
-        theirs = lerp(bent, auto - give, P.rides);
+        theirs = lerp(bent, auto - give * (P.path(t) - P.from), P.rides);
       }
       const y = P.path(t) + mine + theirs;
       if (dt > 0) v = (y - drawn) / dt;
@@ -323,7 +339,7 @@ export function createModel(style = STYLE) {
       const off = y - look;
       out.yaw = (P.way * y - kept * raw) * DEG;
       // Cut short early in a spin, turning back is the shorter way.
-      out.home = P.spin && off + 0.15 * v < 175 ? 0 : P.way * P.home * DEG;
+      out.home = P.spin && off + 0.1 * v < 180 ? 0 : P.way * P.home * DEG;
       out.pitch = P.pitch(t) * DEG;
       if (P.roll) {
         const s = t - 0.08;
