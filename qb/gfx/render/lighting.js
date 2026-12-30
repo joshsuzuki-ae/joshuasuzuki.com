@@ -310,7 +310,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const each = (name) => ext.filter((x) => x[name]).map((x) => x[name].bind(x));
   const [xShade, xKey, xLit, xPost, xEdit, xFinish, xCast, xFrame, xFree] = ["shade", "key", "lit", "post", "edit", "finish", "cast", "frame", "dispose"].map(each);
   const gather = (list, o, role, tag, by = "\n") => list.map((fn) => fn(o, role, tag)).filter(Boolean).join(by);
-  const extra = (open ? OPEN_PARS : lifted ? LEAN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "") + each("pars").join("\n");
+  const extra = (open ? OPEN_PARS : lifted ? LEAN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "") + ext.map((x) => x.pars).filter(Boolean).join("\n");
   // Programs are shared by cache key, so a look with GLSL of its own needs its own.
   const made = keyOf(`${glsl}${extra}${rig.softness}`);
   const hookKey = look.hook ? `|#${hook.key ?? ++hooked}${rig.apply || ext.length ? `|${made}` : ""}` : `|#${made}`;

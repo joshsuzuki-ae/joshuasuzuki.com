@@ -87,7 +87,7 @@ test("a deferred bake waits for its programs even when warm() takes the same job
 test("hooks share one set of uniforms, keep their object and may retune", async () => {
   const m = await mods;
   const u = { value: 1 };
-  const a = () => ({ uniforms: { uA: u } });
+  const a = () => ({ uniforms: { uA: u }, pars: "uniform float uA;" });
   const b = ({ T, U }) => {
     T.rim = 3; U.uGxForm.value.x = 2;
     return { tag: "seen", edit(sh) { sh.seen = this.tag; } };
@@ -102,6 +102,7 @@ test("hooks share one set of uniforms, keep their object and may retune", async 
   const sh = shaderOf(m, raw);
   assert.equal(sh.seen, "seen");
   assert.equal(sh.uniforms.uA, u);
+  assert.match(shaderOf(m, light.std({}, { tag: "a" })).fragmentShader, /uniform float uA;/);
 });
 
 test("looks under one hook key share programs only with the same GLSL", async () => {
