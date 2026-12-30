@@ -59,12 +59,12 @@ const CHASE = {
   keys: [
     ["Stop the clock", "Call a timeout after a play that ends in bounds.", ["O"]],
     ["Spike it", "A spike costs a down and stops a running clock.", ["X"]],
-    ["Pick up the tempo", "Switch to hurry-up to save seconds between plays.", ["T"]],
+    ["Mind the tempo", "Hurry-up saves seconds between plays. This key switches between hurry-up and the huddle.", ["T"]],
   ],
   touch: [
     ["Stop the clock", "Tap Timeout after a play that ends in bounds."],
     ["Spike it", "Tap Spike to give up a down and stop a running clock."],
-    ["Pick up the tempo", "Tap Tempo to switch to hurry-up and save seconds between plays."],
+    ["Mind the tempo", "Hurry-up saves seconds between plays. Tap Tempo to switch between hurry-up and the huddle."],
   ],
   any: [
     ["Use the sideline", "Late in either half, getting out of bounds stops the clock."],
@@ -122,7 +122,7 @@ export function tipsFor({ touch = false, kind = "", situation = null } = {}) {
     const group = situation && situation.group;
     const kick = !!situation && /field goal/i.test(situation.need || "");
     const none = !!situation && situation.ours === 0;
-    const own = group === "run-out" ? of(HOLD) : [...(kick ? of(KICK) : []), ...(group === "comeback" ? of(COMEBACK) : []), ...of(CHASE)].filter((t) => !(none && t[0] === "Stop the clock"));
+    const own = group === "run-out" ? of(HOLD).filter((t) => !(situation.theirs === 0 && t[0] === "One more first down")) : [...(kick ? of(KICK) : []), ...(group === "comeback" ? of(COMEBACK) : []), ...of(CHASE)].filter((t) => !(none && t[0] === "Stop the clock"));
     return [...own.slice(0, 3), ...mixIn([general, own.slice(3), SHARED]).filter((t) => !own.slice(0, 3).some((o) => o[0] === t[0]))];
   }
   if (kind === "daily") return mixIn([general, of(DAILY), SHARED]);
@@ -168,7 +168,7 @@ function bookOf(id) {
       id,
       safely(() => {
         const b = bookCard(id);
-        return { name: b.name, style: b.style, say: b.say, plays: b.plays.length };
+        return { name: b.name };
       })
     );
   }
@@ -200,7 +200,7 @@ export function loadFacts({ text = "", about = null, info = null, fromMenu = fal
   if (card) {
     const moved = live && live.kind === "situation";
     facts.board = moved
-      ? { us: live.us.points, them: live.them.points, clock: live.clock, period: live.period, down: live.down, ball: live.ball, los: live.los, ours: live.ours, theirs: live.theirs, need: live.us.points === card.us.points && live.them.points === card.them.points ? card.need : "" }
+      ? { us: live.us.points, them: live.them.points, clock: live.clock, period: live.period, down: live.down, ball: live.ball, los: live.los, ours: live.ours, theirs: live.theirs, need: live.need !== card.need ? live.need || "" : live.us.points === card.us.points && live.them.points === card.them.points ? card.need : "" }
       : { us: card.us && card.us.points, them: card.them && card.them.points, clock: card.clock, period: card.period, down: card.down, ball: card.ball, los: card.los, ours: card.ours, theirs: card.theirs, need: card.need };
   }
   if (info && kind === "daily") {
@@ -265,8 +265,9 @@ function middle(f) {
   return h("div", { class: "ld-vs" }, h("span", { text: (f.m && f.m.joiner) || "vs" }));
 }
 
-const cloud = () => svg("svg", { class: "qm-icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: "M7 18a4.5 4.5 0 01-.5-9A6 6 0 0118 10.5 3.8 3.8 0 0117.5 18z" }));
-const fact = (glyph, label, value) => (value ? h("div", { class: "ld-fact" }, glyph ? icon(glyph) : cloud(), h("div", {}, h("span", { text: label }), h("b", { text: value }))) : null);
+// A clear sky.
+const clearSky = () => svg("svg", { class: "qm-icon", viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: "M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9zM18.5 15v5M16 17.5h5" }));
+const fact = (glyph, label, value) => (value ? h("div", { class: "ld-fact" }, glyph ? icon(glyph) : clearSky(), h("div", {}, h("span", { text: label }), h("b", { text: value }))) : null);
 
 function below(f) {
   if (f.board) {
@@ -474,19 +475,23 @@ export function loadingView({ text, about, picture = null, info = null }) {
     if (c.goneAt === null) c.goneAt = now();
   };
   let seen = false;
+  const see = () => {
+    if (seen || !el.isConnected) return;
+    seen = true;
+    if (typeof MutationObserver === "function" && el.parentNode && el.parentNode.parentNode) {
+      watch = new MutationObserver(() => !el.isConnected && stop());
+      watch.observe(el.parentNode.parentNode, { childList: true });
+    }
+  };
+  // (The caller puts it on the page straight after.)
+  if (typeof queueMicrotask === "function") queueMicrotask(see);
   const tick = () => {
     if (!el.isConnected) {
       if (seen || now() - t0 > 2000) return stop();
       timer = setTimeout(tick, 100);
       return;
     }
-    if (!seen) {
-      seen = true;
-      if (typeof MutationObserver === "function" && el.parentNode && el.parentNode.parentNode) {
-        watch = new MutationObserver(() => !el.isConnected && stop());
-        watch.observe(el.parentNode.parentNode, { childList: true });
-      }
-    }
+    see();
     follow();
     const tch = touchNow();
     if (tch !== touch) {
@@ -508,11 +513,22 @@ export function loadingView({ text, about, picture = null, info = null }) {
 let known = () => null;
 export const knowFor = (info) => (known = info);
 
+// The wait this sheet interrupts, if one was just up.
+const interrupted = () => !!chain && (chain.el.isConnected || (chain.goneAt !== null && now() - chain.goneAt < CHAIN_MS) || (!!chain.slow && chain.slow.isConnected));
+
 function slowBand() {
   const info = safely(() => known());
-  let m = chain && chain.facts && chain.facts.m;
-  let what = chain && chain.facts && chain.facts.about ? chain.facts.about.title : "";
-  if (!m && info && info.inGame && info.game && info.theme) m = safely(() => matchup(info.theme, info.game.weather));
+  const f = interrupted() ? chain.facts : null;
+  let m = f && f.m;
+  let what = f && f.about ? f.about.title : "";
+  // (A sheet can also come up in the middle of play.)
+  if (!m && info && info.inGame && info.game) {
+    const g = safely(() => gameState(info.game, info.theme, info.dateKey));
+    if (g) {
+      m = g.kind === "situation" ? { us: g.us, them: g.them } : g.match;
+      what = what || g.title;
+    } else if (info.theme) m = safely(() => matchup(info.theme, info.game.weather));
+  }
   if (m && !(m.us && m.them)) m = null;
   const half = (t, s) => h("div", { class: `ld-band-${s}`, vars: t ? wearVars(t) : null }, t ? h("b", { text: t.code || t.city || "" }) : null);
   return { m, what, el: h("div", { class: "ld-band", "aria-hidden": "true", "data-bare": m ? null : "" }, half(m && m.us, "a"), half(m && m.them, "b"), h("span", { class: "ld-band-icon" }, icon("clock"))) };
@@ -534,7 +550,7 @@ export function slowSheet(title, close, ...body) {
     shut,
     legend([[["←", "→"], "Move"], ["Enter", "Select"], ["Esc", "Close"]])
   );
-  if (chain) {
+  if (interrupted()) {
     chain.slow = el;
     if (chain.goneAt === null) chain.goneAt = now();
   }
