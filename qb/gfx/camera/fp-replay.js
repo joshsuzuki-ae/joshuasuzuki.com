@@ -21,7 +21,7 @@ import { forwardEdit, candidates, lean, CROWD } from "./fp-edit.js";
 import { afterOptions, tailFor, endBeat, endLean, endClock, endPoints, afterFrame } from "./fp-after.js";
 import { stageFor } from "./venue.js";
 import { operate, samples, bodyOf, steadyLens } from "./fp-edit-frame.js";
-import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, blur, postBlocks } from "./geom.js";
+import { MID_X, BODY, clamp, lerp, smooth, smoother, wrap, tanHalf, fovOf, orient, basis, blur, postBlocks } from "./geom.js";
 
 const HZ = 60, FIT = 15;
 export const SHORTEST = 45; // frames of tape
@@ -128,6 +128,16 @@ function refit(S, tape, A, { grow, L, R, T, B }) {
   return at;
 }
 
+// How far to tilt up at each sample so the subject sinks by `share` of the
+// half height, never so far that his feet leave the open picture.
+function lowered(spans, TV, h, B, share, sg) {
+  const room = Float64Array.from(spans, (s, i) => {
+    const tv = TV[i], under = Math.atan(s.b) - Math.atan(B * tv);
+    return -Math.max(0, Math.min(Math.atan(share * h * tv), under - Math.atan(0.14 * h * tv)));
+  });
+  return blur(widen(room, sg * 1.6), sg).map((v) => -v);
+}
+
 // Fits one shot to a shape of picture.
 function fit(S, tape, A, baked, sh) {
   const { shot, clock, tail } = S;
@@ -204,11 +214,15 @@ function fit(S, tape, A, baked, sh) {
   }
   const [yl, yr, pu, pd] = turns.map((v) => envelope(v, sg));
   const DY = new Float64Array(N + 1), DP = new Float64Array(N + 1), TV = new Float64Array(N + 1);
+  // A shot placed for the venue seats its subject lower, in the room
+  // under his feet, to show what stands behind him.
+  const drop = shot.drop > 0 ? lowered(spans, Float64Array.from(lens, (v) => Math.min(WIDEST, Math.exp(v))), (T - B) / 2, B, shot.drop, sg) : null;
   for (let i = 0; i <= N; i++) {
     const tv = (TV[i] = Math.min(WIDEST, Math.exp(lens[i])));
     seat(cams[i].yaw, cams[i].pitch, cx * aspect * tv, cy * tv, k);
     DY[i] = k.yaw - cams[i].yaw + yl[i] - yr[i];
     DP[i] = k.pitch - cams[i].pitch + pu[i] - pd[i];
+    if (drop) DP[i] -= drop[i];
   }
   return (u, out) => {
     if (clock) u = clock(u);
@@ -220,6 +234,28 @@ function fit(S, tape, A, baked, sh) {
     out.roll = 0;
     out.fov = fovOf(glide(TV, x));
     return out;
+  };
+}
+
+// How a candidate will look once fitted to `sh`, for the venue to judge.
+function preview(shot, beat, tape, A, baked, sh) {
+  const last = !!beat.last, tail = last ? beat.tail || 0 : 0, c = {}, pose = {};
+  const was = shot.of;
+  shot.of = beat;
+  let at;
+  try {
+    const clock = last ? endClock(shot, { calm: !!sh.calm, tail, tape, A }) : null;
+    at = fit({ shot, last, tail, clock }, tape, A, baked, sh);
+  } finally { if (was === undefined) delete shot.of; else shot.of = was; }
+  const a = openArea(sh), mx = 0.02 * (a.right - a.left), my = 0.02 * (a.bottom - a.top);
+  const area = { left: a.left + mx, right: a.right - mx, top: a.top + my, bottom: a.bottom - my };
+  return (u, b) => {
+    at(u, c);
+    const cp = Math.cos(c.pitch);
+    pose.x = c.x; pose.y = c.y; pose.z = c.z; pose.fov = c.fov;
+    pose.lx = c.x + Math.cos(c.yaw) * cp; pose.ly = c.y + Math.sin(c.yaw) * cp; pose.lz = c.z + Math.sin(c.pitch);
+    basis(pose, sh.aspect, b);
+    return area;
   };
 }
 
@@ -295,6 +331,7 @@ export function createFpReplay(world, s, frames, { calm = false, clock = () => p
     baked = shotAspect(sh);
     const st = (world && world.staging) || { sun: null, clear: null };
     const stage = stageFor(world, s);
+    if (stage && stage.fitWith) { const own = { ...sh, calm }; stage.fitWith((shot, beat, tp, a) => preview(shot, beat, tp, a, baked, own)); }
     const r = yield* job(s, frames, {
       sun: st.sun ?? null, clear: (stage && stage.clear) || st.clear || null, stage, aspect: baked, aftermath: false, ...afterOptions(world, s, frames, { calm }), steady: calm, recent,
       whistle: true, edit: ended(forwardEdit({ calm, aspect: baked }), { calm }), cands: candidates,

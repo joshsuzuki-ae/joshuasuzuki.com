@@ -484,9 +484,13 @@ test("in a Situation the advice suits the down and the clock", () => {
   k.snap();
   assert.equal(k.live(0.8), "pocket:away");
   assert.deepEqual(k.shown.copy.input, { keys: ["T"] });
+  // Too brief to read, it comes again.
   k.begin(got.sc, { game: got.game });
   k.snap();
-  assert.equal(k.live(0.8), null, "once");
+  assert.equal(k.live(1.8), "pocket:away");
+  k.begin(got.sc, { game: got.game });
+  k.snap();
+  assert.equal(k.live(0.8), null, "once read");
 });
 
 test("a key left off a card follows in play, even in a later game", () => {
@@ -570,7 +574,7 @@ test("on touch the tuck card names the button that play offers", () => {
     read.begin(scenario(concept));
     read.snap();
     assert.equal(read.live(1.8), concept === "paBoot" ? "pocket:tuck" : null, concept);
-    if (read.shown) assert.equal(read.shown.copy.title, "Tap Run to take off");
+    if (read.shown) assert.equal(read.shown.copy.title, "You can tap Run");
   }
 });
 

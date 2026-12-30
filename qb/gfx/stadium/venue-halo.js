@@ -946,15 +946,15 @@ export function* build(S, v) {
   const outer = (t) => Math.max(Rf.backD(t) + 0.5, UB.dB(t) + 2);
   use(P.floor); band(S, stations(EAST, EAST + PERIMETER, 58, 6), (t) => [UB.dB(t) + 1, UB.zT(t) - 1.5], (t) => [outer(t), UB.zT(t) - 1.5], UP);
 
-  // Clerestory over the sides.
+  // Clerestory over the sides. What hangs from the roof throws no shadow.
   for (const c of [EAST, WEST]) {
     const [ga, gb] = sideSpan(c, 36), gts = stations(ga, gb, 64.5, 8);
     glassRun(S, gts, 64.5, (t) => UB.zT(t) - 1.5, (t) => Rf.zB(t));
     for (let k = -3; k <= 3; k++) {
       if (!k) continue;
       const t = tOfQ(qOf(c) + k * 22 + 11 * Math.sign(k)), p = Rf.P(t, 0.72);
-      if (Math.abs(k) === 2) S.speakers(T.frame(p, normalAt(t)), 0, 0, p[2] - 4, 4);
-      else S.banner(T.frame(p, normalAt(t)), 0, 0, p[2] - 4, 7.5, k + 3 + (c === WEST ? 2 : 0), 4);
+      if (Math.abs(k) === 2) S.speakers(T.frame(p, normalAt(t)), 0, 0, p[2] - 4, 4, SOFT);
+      else S.banner(T.frame(p, normalAt(t)), 0, 0, p[2] - 4, 7.5, k + 3 + (c === WEST ? 2 : 0), 4, SOFT);
     }
   }
 
@@ -998,10 +998,11 @@ export function* build(S, v) {
     const fork = at(t, dF - 2, mix(zF, Rf.zAt(t, dF), big ? 0.5 : 0.35));
     tree(S, at(t, dF, zF), fork, [roof.rib(i, 0.55, -2.5), roof.rib(i + 2, 0.55, -2.5), roof.rib(i, 0.2, -2.5), roof.rib(i + 2, 0.2, -2.5)], { r: big ? 1.7 : 1.3, o: SOFT });
   }
+  // Like the roof they hang from, the banks throw no shadow.
   for (let i = 0; i < 4; i++) {
     const k = bankAt(i, 22), d = Rf.edge(k.t) + 1.5, zz = Rf.zF(k.t) - roof.thick(k.t) - 2.6;
-    const F = S.mainBank(i, at(k.t, d, zz), { w: 12, h: 3.6, body: PEARL });
-    use(BONE); for (const s of [-4, 4]) F.bar([s, 0.5, zz + 1.6], [s, 0.5, zz + 3.4], 0.2, 5);
+    const F = S.mainBank(i, at(k.t, d, zz), { w: 12, h: 3.6, body: PEARL, cast: false });
+    use(BONE, SOFT); for (const s of [-4, 4]) F.bar([s, 0.5, zz + 1.6], [s, 0.5, zz + 3.4], 0.2, 5);
   }
   yield;
   backdrop(S, v);

@@ -416,10 +416,11 @@ export function frameCanvas() {
   el.setAttribute("aria-hidden", "true");
   const ctx = el.getContext("2d");
   if (!ctx) return null;
-  let timer = 0;
-  return {
+  let timer = 0, shape = null;
+  const frame = {
     el,
     paint(s) {
+      shape = s;
       clearTimeout(timer);
       const steps = frameSteps(s);
       function paintFrameSlice() {
@@ -438,4 +439,7 @@ export function frameCanvas() {
       timer = setTimeout(paintFrameSlice, 0);
     },
   };
+  // A GPU reset hands the canvas back blank.
+  el.addEventListener("contextrestored", () => shape && frame.paint(shape));
+  return frame;
 }

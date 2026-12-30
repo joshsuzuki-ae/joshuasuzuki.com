@@ -325,6 +325,31 @@ function bakeWith(play, beats, shape, fov) {
     }
   }
 
+  // A thrown-away ball has no receiver to frame at the release. The beat
+  // after the throw takes in the whole arc, moving only as far as it must,
+  // so one eased move keeps the ball in view.
+  if (play.away) {
+    const n = keys.findIndex((k, m) => m > 0 && k.t0 > play.release + 0.1 && keys[m - 1].t1 < play.arrive);
+    if (n > 0) {
+      const a = keys[n - 1], b = keys[n];
+      const S = set().merge(b.S);
+      for (let t = Math.max(play.release, a.t1); t < Math.min(play.arrive, b.t0); t += 3 / HZ) {
+        play.ball(t, B);
+        if (B.air) S.add(B.x, B.y, B.z + 0.5);
+      }
+      if (!holds(S, b.fr)) {
+        const c = camOf(b.fr);
+        const f = Math.min(c.f, S.closest() - 0.5);
+        const back = c.f - f;
+        S.box(f, box);
+        b.fr = frOf(clamp(c.r - cR * back, box.rLo, box.rHi), clamp(c.u - cU * back, box.uLo, box.uHi), f);
+      }
+      b.bare = b.S;
+      b.S = S;
+      b.arc = true;
+    }
+  }
+
   // ---- What must stay in view between and after the beats.
   const lastKey = keys[keys.length - 1];
   const thrown = play.thrown;
@@ -345,7 +370,7 @@ function bakeWith(play, beats, shape, fov) {
     play.at(sub, t, Q);
     return 1 - smooth((Math.hypot(Q.x - qx0, Q.y - qy0) - reach) / 16);
   };
-  function mustAt(t) {
+  function mustAt(t, arc = true) {
     const S = set();
     play.at(play.qb, t, Q);
     const qx = Q.x, qy = Q.y;
@@ -354,10 +379,10 @@ function bakeWith(play, beats, shape, fov) {
     const keep = keepAfter(t);
     if (keep >= 1) S.body(qx, qy, 0.6, 0.4);
     else if (keep > 0) S.add(lerp(P.x, qx, keep), lerp(P.y, qy, keep), 0);
-    if (thrown && !play.away) {
-      if (t >= play.release - 0.5) S.body(P.x, P.y, 0.6, 0.4);
-      if (B.air) S.add(B.x, B.y, B.z + 0.3);
-    } else if (!thrown && sub !== play.qb) S.body(P.x, P.y, 0.6, 0.4);
+    if (thrown) {
+      if (!play.away && t >= play.release - 0.5) S.body(P.x, P.y, 0.6, 0.4);
+      if (B.air && (arc || !play.away)) S.add(B.x, B.y, B.z + 0.3);
+    } else if (sub !== play.qb) S.body(P.x, P.y, 0.6, 0.4);
     return S;
   }
 
@@ -387,11 +412,17 @@ function bakeWith(play, beats, shape, fov) {
   // far off the look.
   let still = false;
   if (calm) {
-    const all = set();
-    for (const k of keys) all.merge(k.S);
-    for (let i = 0; i < N; i += 2) all.merge(mustAt(G.t(i)));
-    all.merge(mustAt(play.len));
-    if (depthOf(all) < wide * 1.5) {
+    const whole = (arc) => {
+      const S = set();
+      for (const k of keys) S.merge(arc ? k.S : k.bare || k.S);
+      for (let i = 0; i < N; i += 2) S.merge(mustAt(G.t(i), arc));
+      return S.merge(mustAt(play.len, arc));
+    };
+    const all = whole(true);
+    const depth = depthOf(all);
+    // A tape that would hold still but for a thrown-away arc may stand a
+    // little further off to keep still.
+    if (depth < wide * 1.5 || (play.away && depth < wide * 1.9 && depthOf(whole(false)) < wide * 1.5)) {
       const fr = frame(all, { min: wide, seat: -0.2 });
       for (const k of keys) k.fr = fr;
       still = true;
@@ -402,7 +433,7 @@ function bakeWith(play, beats, shape, fov) {
   for (let n = 1; n < keys.length; n++) {
     const a = keys[n - 1], b = keys[n];
     const gap = b.t0 - a.t1;
-    const flight = b.kind === "catch";
+    const flight = b.kind === "catch" || b.arc;
     const len = flight || calm ? gap : Math.min(gap, C.move);
     // Leave and arrive at rest, with a few frames to spare for a beat the
     // flow reaches a frame late.
@@ -410,9 +441,28 @@ function bakeWith(play, beats, shape, fov) {
     b.m0 = b.t0 - len + (len === gap ? spare : 0);
     b.m1 = b.t0 - spare;
   }
+  // Under a thrown-away arc the camera backs off ahead of the ball, only as
+  // early as it takes to keep it in view.
+  const arcBlend = (a, b, k, lead) => {
+    const fr = blend(a, b, smoother(k));
+    fr.d = Math.exp(lerp(Math.log(a.d), Math.log(b.d), smoother(1 - Math.pow(1 - clamp(k, 0, 1), lead))));
+    return fr;
+  };
+  for (let n = 1; n < keys.length && !still; n++) {
+    const a = keys[n - 1], b = keys[n];
+    if (!b.arc || b.fr.d <= a.fr.d) continue;
+    const len = Math.max(1e-3, b.m1 - b.m0);
+    const sets = [];
+    for (let t = Math.max(play.release, b.m0); t < Math.min(play.arrive, b.m1); t += 3 / HZ) sets.push([(t - b.m0) / len, mustAt(t)]);
+    for (let lead = 1; lead < 2.25; lead += 0.1) {
+      b.lead = lead;
+      if (sets.every(([k, S]) => holds(S, arcBlend(a.fr, b.fr, k, lead)))) break;
+    }
+  }
   const base = (t) => {
     for (let n = 1; n < keys.length; n++) {
       const b = keys[n];
+      if (t < b.t0 && b.lead > 1) return arcBlend(keys[n - 1].fr, b.fr, (t - b.m0) / Math.max(1e-3, b.m1 - b.m0), b.lead);
       if (t < b.t0) return blend(keys[n - 1].fr, b.fr, smoother((t - b.m0) / Math.max(1e-3, b.m1 - b.m0)));
     }
     return lastKey.fr;

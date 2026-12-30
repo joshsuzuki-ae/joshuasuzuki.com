@@ -10,6 +10,7 @@ import { venueOf } from "./venue.js";
 import { teachBeats, learnMarks } from "./teach-beats.js";
 import { bakeTeach } from "./teach-path.js";
 import { bakeTeachHelmet } from "./teach-helmet.js";
+import { postCrosses } from "./teach-post.js";
 import { createTeachRoom } from "./teach-room.js";
 
 const EASE = 0.6; // seconds a change of room takes
@@ -23,7 +24,7 @@ export function createTeach(game, load) {
   const pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60, fx: 0, fy: 0 };
   const A = {}, B = {};
   const focus = [0, 0];
-  const extra = { focus, lens: false };
+  const extra = { focus, lens: false, hideNearPost: false };
   const host = { under: 0, over: 0, side: 0 };
   const measured = createTeachRoom(game.caption);
 
@@ -34,6 +35,7 @@ export function createTeach(game, load) {
   let cache = new Map();
   let path = null, shape = null, shown = null, from = null, k = 1, t = 0, tele = null;
   let under = 0, over = 0, w = 0, h = 0;
+  let post = null; // whether the near goal post is left out of this tape
 
   function bake(angle, sh) {
     const q = (v) => Math.round(v * 500);
@@ -50,7 +52,7 @@ export function createTeach(game, load) {
   }
 
   function leave() {
-    tape = path = from = shown = tele = null;
+    tape = path = from = shown = tele = post = null;
     k = 1;
   }
 
@@ -128,6 +130,12 @@ export function createTeach(game, load) {
     }
     if (from) mix(from.at(t, A), path.at(t, B), smoother(k), pose);
     else path.at(t, pose);
+    if (angle === "sky") {
+      // Decided once for the tape. Only a new size, or room measured before
+      // the tape gets going, decides again.
+      if (!post || post.w !== w || post.h !== h || (t < 0.1 && path !== post.path)) post = { path, w, h, hide: postCrosses(play, beats, path.at, shape) };
+      extra.hideNearPost = post.hide;
+    }
     if (!fresh && angle !== shown) app.cut = true;
     shown = angle;
     for (const key of KEYS) if (!Number.isFinite(pose[key])) throw new Error(`teach camera ${key} is ${pose[key]}`);

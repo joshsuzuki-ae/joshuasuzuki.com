@@ -73,8 +73,17 @@ export function predict(a, t, out = fut) {
 
 function update(a, inp, dt) {
   dt = clamp(dt, 0, 0.05);
-  a.ahead = inp.ahead || null; a.route = a.opt.route === false ? null : inp.route || null; a.flags = inp.flags || 0;
   if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
+  // A frame in which no time passes, as when a handoff is pressed and the
+  // run's film starts on the same instant: he stays as he was. Nothing is
+  // decided here, since a change of clip needs a step of time to ease in.
+  if (a.started && !(dt > 0) && !a.inertia.fresh && (a.body.feet[0].seen || !a.opt.lock)) {
+    a.dx = inp.x - a.x; a.dy = inp.y - a.y; a.x = inp.x; a.y = inp.y;
+    a.heading = a.face.x; a.cos = Math.cos(a.heading); a.sin = Math.sin(a.heading);
+    a.jump = 0; a.dt = 0;
+    return a;
+  }
+  a.ahead = inp.ahead || null; a.route = a.opt.route === false ? null : inp.route || null; a.flags = inp.flags || 0;
   const vxIn = inp.vx || 0, vyIn = inp.vy || 0;
   const S = inp.steer && inp.steer.on && !(a.flags & 24) ? inp.steer : null;
   if (!a.started) {
@@ -99,7 +108,9 @@ function update(a, inp, dt) {
   }
   // Acceleration straight from the input, quicker to read than `along`.
   const raw0 = Math.hypot(vxIn, vyIn);
-  a.surge = a.started && dt > 0 ? a.surge + (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt) : 0; a.raw0 = raw0;
+  if (!a.started) a.surge = 0;
+  else if (dt > 0) a.surge += (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt);
+  a.raw0 = raw0;
   a.pvx = a.vx; a.pvy = a.vy;
   a.dx = inp.x - a.x; a.dy = inp.y - a.y;
   a.x = inp.x; a.y = inp.y; if (!S) a.faceGoal = inp.face; a.time += dt;

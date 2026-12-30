@@ -625,7 +625,7 @@ test("calls, relays and lines wait for their clips", async (t) => {
   const n = heard("coach").length;
   assert.ok(n > 1);
   assert.equal(heard("coach")[0].offset, 0.02);
-  assert.ok(Math.abs((await h.duration) - a.callDuration(CALL, { down: 1, togo: 10 }) - 0.05) < 1e-6);
+  assert.ok(Math.abs((await h.duration) - a.callDuration(CALL, { down: 1, togo: 10 })) < 1e-6, "words decoded under the squelch add no delay");
   // Cached now: the same call starts at once.
   assert.equal(typeof a.playCall(CALL, { down: 1, togo: 10 }).duration, "number");
   assert.equal(heard("coach").length, 2 * n);
