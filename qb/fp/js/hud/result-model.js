@@ -4,7 +4,7 @@
 // this only words and arranges them so they sit beside the outcome.
 import { tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
-import { num, cap, low, stop, bare, sec, gradeText, yardsText, sentences, clean, manOf, routeName, GAINS, resultOf, isAway, isThrow, converted } from "./result-words.js";
+import { num, cap, low, stop, bare, sec, gradeText, yardsText, sentences, clean, manOf, routeName, jersey, GAINS, resultOf, isAway, isThrow, converted } from "./result-words.js";
 export * from "./result-words.js";
 export * from "./result-breakdown-model.js";
 export * from "./result-tape-model.js";
@@ -144,6 +144,8 @@ const FAULTS = {
   "into a defender": () => "into a defender",
 };
 
+const BETTER = "a better read was there";
+
 function faults(text, c) {
   const parts = text.toLowerCase().split(", ");
   return parts.every((p) => FAULTS[p]) ? parts.map((p) => FAULTS[p](c)) : null;
@@ -186,8 +188,10 @@ function worthWords(m, c, st) {
   if (under) depth = "short throw";
   // The key's depth can pass the goal line, where a gain stops.
   else if (toGoal > 0 && (n >= toGoal || (c.r.td && n > c.yards))) {
-    const scored = c.kind === "complete" && c.converted;
+    // A first down converts too; only a score was caught in the end zone.
+    const scored = c.kind === "complete" && (c.two ? c.converted : !!c.r.td);
     if (scored) depth = aim === null || aim >= toGoal - 0.5 ? "caught in the end zone" : `${Math.max(1, Math.round(aim))} yd in the air`;
+    else if (c.kind === "complete" && !c.two && aim !== null && aim >= 1 && aim < toGoal - 0.5) depth = `${Math.max(1, Math.min(Math.round(aim), c.yards))} yd in the air`;
     else depth = c.kind === "complete" ? "thrown toward the end zone" : "throw to the end zone";
   } else if (sticks && !c.two && !goalToGo && n >= Math.round(togo) - 1) {
     if (c.kind === "complete" && c.converted) depth = `${n} yd in the air, past the sticks`;
@@ -238,8 +242,11 @@ function reword(line, c, st) {
         if (c.row && num(c.row.idealT) && f[0] !== "late") return `${cap(f[0])} (his moment was ${sec(c.row.idealT)})`;
         if (pastBeat(c) >= 0.15) return `${pastBeat(c).toFixed(1)} s past the last beat`;
       }
-      const said = cap(f.join(", "));
-      return m[2] && m[2] !== "picked" ? `${said}, and a defender got to it` : said;
+      // "A better read was there" is a clause of its own: the throw's faults lead.
+      const better = f.length > 1 && f.includes(BETTER);
+      const said = cap(better ? `${f.filter((x) => x !== BETTER).join(", ")}, and ${BETTER}` : f.join(", "));
+      if (!m[2] || m[2] === "picked") return said;
+      return better ? `${said}. A defender got to it` : `${said}, and a defender got to it`;
     }
     if ((m = /^(\S+) was the open man then(?:: (picked|a defender got to it))?$/.exec(t))) {
       const man = (c.s.offense || []).find((p) => p.label === m[1]);
@@ -253,7 +260,10 @@ function reword(line, c, st) {
   if ((m = /^A throw there is (caught|a success) (\d+)% of the time, against (\d+)% on his beat$/.exec(t))) return `${m[2]}% vs ${m[3]}% ${m[1] === "caught" ? "catch rate" : "success"} on his beat`;
   if ((m = /^A throw there gains (-?\d+) yards?, against (-?\d+) on his beat$/.exec(t))) return `${m[1]} vs ${m[2]} yd on his beat`;
   if ((m = /^He got away with it(?:; (.+))?$/.exec(t))) return (st.escaped = m[1] || true), "";
-  if ((m = /^Thrown( to \S+)? before he was on time \(from ([\d.]+) s\)(?:: the expected play)?$/.exec(t))) return `Too early${m[1] || ""} (on time from ${sec(Number(m[2]))})`;
+  if ((m = /^Thrown( to \S+)? before he was on time \(from ([\d.]+) s\)(?:: the expected play)?$/.exec(t))) return `${/: the expected play$/.test(t) ? "Early" : "Too early"}${m[1] || ""} (on time from ${sec(Number(m[2]))})`;
+  if ((m = /^His first beat was too early as well: the throw is a beat later, at ([\d.]+) s$/.exec(t))) return `His moment was ${sec(Number(m[1]))}`;
+  if ((m = /^His first beat was too early as well: (\d+)% of throws there are picked$/.exec(t))) return `${m[1]}% of throws on his first beat are picked`;
+  if (t === "His first beat was too early as well, and a defender got to it") return "His first beat was too early too, and a defender got to it";
   if ((m = /^(A sound read, )?[Bb]etween the beats, a shade before he came clear(?:: the expected play)?$/.exec(t))) return `${m[1] ? "Sound read" : "Right man"}, a shade early`;
   if ((m = /^The answer key studied no throw to (\S+): the expected play$/.exec(t))) return `No study of a throw to ${m[1]}`;
 
@@ -270,6 +280,16 @@ function reword(line, c, st) {
   if (t === "The sack costs nothing") return "Nothing better was there";
   if ((m = /^(No good answer.*?): the sack costs nothing$/.exec(t))) return m[1];
   if (t === "The call at the line would have picked him up") return "A protection call would have picked him up";
+  if (t === "A rusher came free and the hot throw was there") {
+    const rv = c.s.protectionReview;
+    const free = rv && Array.isArray(rv.free) ? rv.free : [];
+    const who = free.length === 1 && /^No\. \d+$/.test(jersey(c.s, free[0])) ? jersey(c.s, free[0]) : free.length > 1 ? `${free.length} rushers` : "A rusher";
+    return `${who} came free: missed the hot throw`;
+  }
+  if ((m = /^(\S+) was the answer$/.exec(t))) {
+    const b = c.g.best;
+    return `${m[1]} was the answer${b && b.simulated && !b.none && String(b.label) === m[1] && num(b.t) && b.t > 0 ? ` at ${sec(b.t)}` : ""}`;
+  }
 
   // Scrambles, throwaways, runs, flags.
   if (/^(?:.*: )?[Mm]ade a play with his legs: (?:a touchdown run|the (?:touchdown|first down))$/.test(t)) {
@@ -334,6 +354,8 @@ function explain(why, c, st) {
     else out.push(cap(st.extra.join(", ")));
   }
   if (st.held && out.length > 1 && st.worth) out[1] = `Then a ${low(out[1])}`;
+  // A throwaway and the answer it passed up read as one line, as a hold does.
+  if (out.length > 1 && /^(Threw it away with time|Left a clean pocket too soon)$/.test(out[0]) && /^\S+ was the answer/.test(out[1])) out.splice(0, 2, `${out[0]}: ${out[1]}`);
   if (!out.length && st.escaped && st.escaped !== true) out.push(cap(st.escaped)), (st.escaped = true);
   if (!out.length && (st.sound || st.beat)) out.push([readWord(c, st.sound), timingWord(c, "", st.beat)].filter(Boolean).join(", "));
   // A plus that came from the call at the line alone leads with the call.
@@ -405,8 +427,9 @@ function linkOf(id, c, st, said) {
       return { text: FATE[c.r.why] ? `${FATE[c.r.why]}, but ${same}` : cap(same), covers: MISS_NOTE };
     }
     case "pick":
-      if ((m = find(PICK_RISK))) return { text: m[1] === "0" ? `A rare pick on that read. ${basis}, not the interception.` : `Only ${m[1]}% pick risk, so it's graded on the decision.`, covers: PICK_RISK };
-      return { text: `${basis}, not the interception.`, covers: null };
+      // What was graded and no more: excusing the pick would argue with a
+      // reason that faults the throw.
+      return { text: `${basis}, not the interception.`, covers: find(PICK_RISK) ? PICK_RISK : null };
     case "gain-minus":
       if (st.escaped) return { text: st.escaped === true ? "You got away with it." : `You got away with it. ${stop(cap(st.escaped))}`, covers: null };
       return { text: `${basis}, not the ${c.throw ? "catch" : "yards"}.`, covers: null };
