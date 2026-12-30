@@ -1,5 +1,6 @@
 // The finish of signs and screens, and how the stadium's lights answer a play.
 import { THREE } from "../render/shared.js";
+import { editLast } from "../render/lighting.js";
 import { weatherInputs } from "../weather/inputs.js";
 import { HELP, MID, nightLight } from "./glsl.js";
 import { KINDS } from "./sign-art.js";
@@ -75,6 +76,13 @@ vec3 sgLife(sampler2D tx, vec3 c, vec2 uv, vec2 dx, vec2 dy, float ph, inout flo
   return c;
 }`;
 
+// The share of a weather look's haze left on the live board, so the
+// score keeps its contrast through snow and rain.
+export const BOARD_HAZE = 0.4;
+// Lighting lays its haze on in this one statement, with or without `o.air`.
+const AIR = "outgoingLight = gxAir(outgoingLight, vGxW);";
+export const thinHaze = (src) => src.replace(AIR, () => `{ vec3 sgClear = outgoingLight; ${AIR} outgoingLight = mix(sgClear, outgoingLight, ${BOARD_HAZE.toFixed(2)}); }`);
+
 // Everything printed or shown on a screen, the live board included.
 // aEx: x mode (0 printed, 1 video, 2 ribbon, 3 lit sign, 4 cloth, 5 live board), y gain, z phase, w occlusion.
 export function signMaterial(light, map, { U, live, venue }) {
@@ -82,7 +90,7 @@ export function signMaterial(light, map, { U, live, venue }) {
   let mood = moods.get(U.uSt.value);
   if (!mood) moods.set(U.uSt.value, (mood = new THREE.Vector4(0, 1, 0, 0)));
   const [a, b] = (map.userData && map.userData.sign) || ["#1d3557", "#c8c8c8"];
-  return light.std({ map, roughness: 0.6 }, {
+  const m = light.std({ map, roughness: 0.6 }, {
     tag: "stadium-signs", weather: "own", role: "stands", vision: false,
     uniforms: { ...U, ...wx.uniforms, uSg: { value: live ? new THREE.Vector4() : mood }, uSgK: { value: Math.max(0, KINDS.indexOf(venue && venue.kind)) }, uSgA: { value: new THREE.Color(a) }, uSgB: { value: new THREE.Color(b) } },
     vPars: "attribute vec4 aEx; attribute vec2 aLoc; varying vec4 vEx; varying vec2 vL;",
@@ -121,6 +129,9 @@ uniform vec3 uAccent; uniform vec4 uSt; varying vec4 vEx; varying vec2 vL; vec3 
     light: wx.lit ? `if (stMode > 0.5 && stMode < 3.5) { reflectedLight.directSpecular = vec3(0.0); reflectedLight.directDiffuse = vec3(0.0); reflectedLight.indirectSpecular *= 0.3; }
   else { ${nightLight(wx, "(0.4 + 0.6 * vEx.w)")} }` : `if (stMode > 0.5 && stMode < 3.5) reflectedLight.indirectSpecular *= 0.5;`,
   });
+  // Only looks that bring air of their own; windy days keep the clear air.
+  if (live && wx.relit) editLast(m, "thin-haze", thinHaze);
+  return m;
 }
 
 // Fills uSt for a frame: x seconds, y how strongly the stadium answers a
