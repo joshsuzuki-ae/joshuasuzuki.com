@@ -382,6 +382,8 @@ test("missed tackles are believable", () => {
     d.y = s.qb.y + dy;
     return freeMiss(s, d);
   };
+  assert.ok(D.grace > 0 && at(0, 0.8) <= DEFEND.graceMax, "a fresh break earns some grace");
+  D.grace = 0;
   const front = at(0.8, 0);
   const side = at(0, 0.8);
   const back = at(-0.8, 0);
@@ -539,4 +541,38 @@ test("an assisted run after a tap is read as one", () => {
   wait(s, 0.5);
   assert.equal(chasing(s).length, 0, "coverage doesn't jump the early tuck");
   assert.equal(go(set({}, { quiet: true }), 1, 0, 2, 1, awake).free.def.aid, false);
+});
+
+test("an escape from pressure makes chasers miss for a while", () => {
+  const s = tuned({ pressed: 99 }, () => go(set({}, { quiet: true }), 1, 0.3, 2, 1, awake));
+  const D = s.free.def;
+  assert.ok(D.escape && D.grace > 0.8);
+  const d = cover(s)[0];
+  Object.assign(d, { x: s.qb.x, y: s.qb.y + 0.8 });
+  const first = freeMiss(s, d);
+  assert.ok(first > DEFEND.missMax && first <= DEFEND.graceMax);
+  D.escapes = 1;
+  assert.ok(freeMiss(s, d) < first);
+  D.escapes = 0;
+  // It is spent after a while, and fleeing deep earns none.
+  D.awake -= DEFEND.graceFor + DEFEND.graceFade + 0.1;
+  wait(s, DT);
+  assert.equal(D.grace, 0);
+  const deep = tuned({ pressed: 99 }, () => go(go(set({}, { quiet: true }), 0, -1, 3, 1, (w) => w.setPoint.y - w.qb.y > 5), 1, 0, 0.2, 1));
+  assert.equal(deep.free.def.grace, 0);
+});
+
+test("a break out of the drop from under center gets some grace", () => {
+  const s = go(wait(snap({ formation: "ucDoubles" }, { quiet: true }), 2, freeReady), 1, 0.2, 2, 1, awake);
+  assert.ok(s.free.def.dropOut && s.free.def.grace > 0.5);
+  assert.equal(go(set({}, { quiet: true }), 1, 0, 2, 1, awake).free.def.dropOut, false);
+});
+
+test("on a screen an assisted move after a tap is met a little later", () => {
+  const s = stop(go(wait(snap({ concept: "rbScreen" }, { quiet: true }), 1.4), 1, 0, 0.12), 0.3);
+  assert.ok(command(s, { type: "run" }));
+  wait(s, 1, awake);
+  assert.ok(s.free.def.aid);
+  wait(s, DEFEND.graceAid * 0.8);
+  assert.equal(chasing(s).length, 0);
 });
