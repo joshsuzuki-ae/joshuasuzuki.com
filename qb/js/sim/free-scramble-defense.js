@@ -280,7 +280,7 @@ export const DEFEND = {
   // Breakaway runs. Now and then the defense fits a run poorly: coverage is
   // late off its routes, pursuers take flat angles and tacklers tend to
   // miss. Never on a boot, a screen or a sneak. Every other run is fitted
-  // a little tighter, so the ordinary gain holds.
+  // tighter, so the ordinary gain holds.
   bust: 0.06, // chance a run is one of these
   bustRead: 2, // extra seconds before coverage comes
   bustPace: 0.9, // share of their pace pursuers have
@@ -289,8 +289,10 @@ export const DEFEND = {
   bustKeep: 0.95, // share of that kept for each miss already made
   bustFor: 21, // yards past the line from which they recover
   bustOver: 5, // and over how many more they have fully
-  tightRead: 0.7, // share of the recognition an ordinary run takes
-  tightBurst: 0.06, // extra share of acceleration its pursuers have
+  tightRead: 0.3, // share of the recognition an ordinary run takes
+  tightBurst: 0.3, // extra share of acceleration its pursuers have
+  tightPace: 1.05, // times their pace
+  tightMiss: 0.6, // share of the missed tackles left on it
 
   // Tackling.
   reach: 0.85,
@@ -901,6 +903,7 @@ function chase(state, D, d, dt, { pace = 1, edge = false, cut = false, over = fa
   if (fit) pace = Math.max(pace, fit.pace);
   const bust = run ? busted(state, D) : 0;
   if (bust > 0) pace *= lerp(1, DEFEND.bustPace, bust);
+  else if (run && !D.bust && !D.fit) pace *= DEFEND.tightPace;
   let frac = Math.min(DEFEND.boostMax, pace + urgency(state, D));
   const close = Math.max(DEFEND.fleeClose * D.flee, DEFEND.longClose * D.long);
   if (close > 0 && g > 1e-6) {
@@ -1888,6 +1891,7 @@ function runTackle(state, kit) {
       if (closing) continue;
       make = DEFEND.diveMake;
     } else continue;
+    if (!D.bust && !D.fit && g <= DEFEND.runReach) make = 1 - (1 - make) * DEFEND.tightMiss;
     const bust = busted(state, D);
     if (bust > 0) {
       let slipBy = DEFEND.bustMiss * bust;
