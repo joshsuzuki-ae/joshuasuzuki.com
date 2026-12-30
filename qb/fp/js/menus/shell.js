@@ -16,7 +16,7 @@ function codeOf(ev) {
   return code.replace(/^NumpadEnter$/, "Enter");
 }
 
-export function createShell({ overlay, open, close, blocked = () => false, help = null, wake = () => {}, onChange = () => {} }) {
+export function createShell({ overlay, open, close, blocked = () => false, help = null, wake = () => {}, onChange = () => {}, key = null }) {
   const stack = [];
   let root = null;
   let layer = null;
@@ -227,6 +227,7 @@ export function createShell({ overlay, open, close, blocked = () => false, help 
         if (!ev.repeat) shell.back();
         return true;
       }
+      if (!ask && key && key(ev, code, s)) return true;
       if (!ask && s.keys && s.keys(ev, code, inside ? at : null)) return true;
       if (!ask && s.tab && (code === "KeyQ" || code === "KeyE" || code === "PageUp" || code === "PageDown")) {
         ev.preventDefault();

@@ -3717,6 +3717,7 @@ const menus = tv.createMenus({
   blocked: () => !!lostLayer,
   wake: () => audio.enabled && audio.unlock(),
   aim: () => aimPreview(),
+  rebuild: () => !app.state && pictureReady && showPreview(),
   settings,
   previewGame: () => previewGame(),
   themeFor,

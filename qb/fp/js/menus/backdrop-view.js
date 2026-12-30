@@ -24,8 +24,9 @@ export function aimBackdrop(root, s) {
   return Math.max(0.45, Math.min(1, r.width / all.width));
 }
 
-// `redraw()` has the still frame drawn again. `info()` is what the menus know.
-export function createBackdrop({ redraw, info }) {
+// `redraw()` has the still frame drawn again, `rebuild()` lines the formation
+// up again from backdropSpot(). `info()` is what the menus know.
+export function createBackdrop({ redraw, rebuild, info }) {
   let part = 1;
   return {
     // True when the camera has to move.

@@ -108,6 +108,7 @@ export function createMenus(host) {
     blocked: () => host.blocked(),
     help: () => api.help(),
     wake: () => host.wake(),
+    key: (ev, code, s) => !!beside && !!beside.key && beside.key(ev, code, s),
     onChange: (s) => {
       if (!s) {
         backdrop.shown(null, null);
@@ -125,7 +126,7 @@ export function createMenus(host) {
 
   // What any screen may read about the game around it. Read only.
   const info = () => ({ app, game: app.game || null, prefs, dateKey, theme: app.theme || null, touch: !!app.touch, inGame: !!live(), book: host.book(), href, picture: host.picture() });
-  const backdrop = createBackdrop({ redraw: () => host.aim(), info });
+  const backdrop = createBackdrop({ redraw: () => host.aim(), rebuild: () => host.rebuild && host.rebuild(), info });
   let beside = null;
   const aimAt = (s) => backdrop.aim(shell.root, s);
   const reaim = () => {
@@ -146,7 +147,7 @@ export function createMenus(host) {
       registerSetting({ id: "credits", group: "Game", order: 95, type: "action", label: "Credits", hint: "Who made the assets this game is built with.", button: "View", when: () => !shell.has("home"), run: () => api.open("credits") });
     }
   }
-  exposeMenus(window, { guide: registerGuide, open: (what) => api.open(what) });
+  const exposed = exposeMenus(window, { guide: registerGuide, open: (what, arg) => api.open(what, arg) });
   watchGuide(window);
 
   const dress = (m) => (root) => {
@@ -156,7 +157,7 @@ export function createMenus(host) {
     }
     root.toggleAttribute("data-drawn", drawnOnce || !!app.state);
   };
-  const ask = (q, yes) => shell.ask(q, yes, askView);
+  const ask = (q, yes) => shell.ask(q && { info: info(), ...q }, yes, askView);
   // Asks before `what` ends the game in progress. A snap just finished counts first.
   function askLeave(what, more, yes) {
     const was = live();
@@ -179,7 +180,7 @@ export function createMenus(host) {
   function startDaily({ fresh = false } = {}) {
     const st = state();
     const run = () => {
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today() };
+      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
       host.daily({ fresh });
     };
     const g = live();
@@ -195,7 +196,7 @@ export function createMenus(host) {
     const c = situationCard(sit.id);
     const run = () => {
       const m = today();
-      coming = c ? { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: m.kickoff, sky: m.sky } } : null;
+      coming = c ? { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: m.kickoff, sky: m.sky }, kind: "situation", situation: c } : null;
       host.situation(sit);
     };
     const g = live();
@@ -235,6 +236,7 @@ export function createMenus(host) {
   function guide() {
     const g = guideOf(window);
     if (!g) return;
+    if (beside.start && beside.start(g, { inGame: !!live(), state: state(), ask, daily: (o = {}) => startDaily(o) })) return;
     const begin = () => {
       beside.guide(!!live());
       if (g.replay()) return true;
@@ -248,7 +250,7 @@ export function createMenus(host) {
     const st = state();
     const run = () => {
       if (!begin()) return;
-      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today() };
+      coming = { over: `Daily No. ${st.number}`, title: "Today's five", match: today(), kind: "daily" };
       host.daily({ fresh: false });
     };
     if (st.status === "other") return ask(discardAsk(st, host.book()), run);
@@ -256,7 +258,9 @@ export function createMenus(host) {
   }
   const guideAct = () => {
     const g = guideOf(window);
-    return g ? { label: g.label, go: guide } : null;
+    if (!g) return null;
+    const act = { label: g.label, go: guide };
+    return beside.offer ? beside.offer(act, g) : act;
   };
 
   function pickBook(id) {
@@ -267,10 +271,10 @@ export function createMenus(host) {
         host.setBook(id);
         if (g.mode === "situation") {
           const c = situationCard(g.situation.id);
-          coming = c ? { over: c.event, title: c.name, match: matchup(app.theme, g.weather) } : null;
+          coming = c ? { over: c.event, title: c.name, match: matchup(app.theme, g.weather), kind: "situation", situation: c } : null;
           host.situation(g.situation);
         } else {
-          coming = { over: `Daily No. ${state().number}`, title: "Today's five", match: today() };
+          coming = { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" };
           host.daily({ fresh: true });
         }
       });
@@ -294,7 +298,7 @@ export function createMenus(host) {
     },
     watch: (fn) => onSettingChange(fn),
   };
-  const common = () => ({ sound, href, toMain, open: (what) => api.open(what), info: info() });
+  const common = () => ({ sound, href, toMain, open: (what, arg) => api.open(what, arg), info: info() });
 
   function home() {
     const st = state();
@@ -312,6 +316,7 @@ export function createMenus(host) {
       featured: all[(st.number * 7) % all.length],
       situations: all,
       guide: guideAct(),
+      ask,
       playSituation: (id) => {
         const c = all.find((x) => x.id === id);
         if (c) startSituation(c.sit);
@@ -352,6 +357,7 @@ export function createMenus(host) {
       daily: () => startDaily(),
       dailyNote: !st ? "" : st.progress ? `Snap ${st.progress.snap} of ${st.progress.total}` : st.result ? `Graded ${st.result.text}` : "",
       guide: guideAct(),
+      ask,
       back: () => host.close(),
     });
   }
@@ -361,6 +367,7 @@ export function createMenus(host) {
     controls: () =>
       controlsScreen({
         info: info(),
+        open: (what, arg) => api.open(what, arg),
         keys: host.keys,
         touch: host.thumbs,
         onTouch: !!app.touch,
@@ -375,6 +382,7 @@ export function createMenus(host) {
       const p = state().progress;
       return playbookScreen({
         info: info(),
+        open: (what, arg) => api.open(what, arg),
         current: g ? g.options.playbook : host.book(),
         pick: pickBook,
         back,
@@ -387,7 +395,9 @@ export function createMenus(host) {
       const g = live();
       return situationsScreen({
         info: info(),
-        featured,
+        open: (what, arg) => api.open(what, arg),
+        featured: opts.at || featured,
+        at: opts.at || null,
         play: (sit) => startSituation(sit),
         back: opts.back || back,
         kicker: kicker() || `${situationCount} real finishes`,
@@ -435,14 +445,17 @@ export function createMenus(host) {
     dailyFinal(g, share) {
       coming = null;
       ended = g;
-      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share, info: info(), situations: () => api.open("situations") }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
+      shell.show(dailyFinalScreen(dailyFinal(g, dateKey), { again: () => startDaily({ fresh: true }), menu: leave, href, share, info: info(), situations: () => api.open("situations"), open: (what, arg) => api.open(what, arg) }), { kind: "final", dress: dress(matchup(app.theme, g.weather)) });
     },
 
     situationFinal(g) {
       coming = null;
       ended = g;
       shell.show(
-        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: leave, href, info: info() }),
+        situationFinalScreen(situationFinal(g), { again: () => startSituation(g.situation), another: () => api.open("situations"), daily: () => startDaily(), menu: leave, href, info: info(), open: (what, arg) => api.open(what, arg), next: (id) => {
+            const c = situationCard(id);
+            if (c) startSituation(c.sit);
+          } }),
         { kind: "final", dress: dress(matchup(app.theme, g.weather)) }
       );
     },
@@ -464,11 +477,11 @@ export function createMenus(host) {
       const g = app.game;
       if (g && !g.over) {
         const c = g.mode === "situation" && g.situation ? situationCard(g.situation.id) : null;
-        return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: matchup(app.theme, g.weather) };
+        return { over: c ? c.event : `Daily No. ${state().number}`, title: c ? c.name : "Today's five", match: matchup(app.theme, g.weather), kind: c ? "situation" : "daily", situation: c };
       }
       const c = host.deepLink && !app.game ? situationCard(host.deepLink) : null;
-      if (c) return { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "" } };
-      return host.autoStart && !app.game ? { over: `Daily No. ${state().number}`, title: "Today's five", match: today() } : null;
+      if (c) return { over: c.event, title: c.name, match: { us: c.us, them: c.them, joiner: "vs", kickoff: "", sky: "" }, kind: "situation", situation: c };
+      return host.autoStart && !app.game ? { over: `Daily No. ${state().number}`, title: "Today's five", match: today(), kind: "daily" } : null;
     },
 
     // The backdrop's camera. Once it has drawn, the stand-in behind the menu goes.
@@ -480,7 +493,7 @@ export function createMenus(host) {
       return backdrop.cam(cam, s, aim, aspect);
     },
   };
-  beside = integrate({ shell, host, info, open: (what, arg) => api.open(what, arg), guide });
+  beside = integrate({ shell, host, info, open: (what, arg) => api.open(what, arg), guide, ask, ready, exposed, refresh: () => shell.top && shell.top.id === "home" && shell.swap(home()) });
   knowFor(info);
   menus = api;
   return api;
