@@ -6,6 +6,8 @@ import { readBody, progressed } from "../render/progress.js";
 import { parseGlb } from "./glb.js";
 import { buildSkins, limbSlots } from "./skin.js";
 import { addPoses } from "./poses.js";
+import { packable } from "../textures/marks.js";
+import { readOnce } from "../textures/once.js";
 
 const url = (name) => new URL(`./assets/${name}`, import.meta.url).href;
 
@@ -29,10 +31,12 @@ async function image(name, srgb = false, aniso = 4) {
   return t;
 }
 
+const read = (name, fn) => readOnce(url(name), fn, () => image(name).then((t) => { t.dispose(); return t.image; }));
+
 // Eight tiling layers, two across. No camera comes close enough to need
 // more than 256 texels a tile.
-function layers(t) {
-  const img = t.image, k = Math.min(1, 512 / img.width), n = (img.width * k) / 2, rows = img.height / (img.width / 2);
+function layers(img) {
+  const k = Math.min(1, 512 / img.width), n = (img.width * k) / 2, rows = img.height / (img.width / 2);
   const cv = document.createElement("canvas");
   cv.width = img.width * k; cv.height = img.height * k;
   const g = cv.getContext("2d", { willReadFrequently: true });
@@ -47,7 +51,6 @@ function layers(t) {
   a.generateMipmaps = true;
   a.anisotropy = 4;
   a.needsUpdate = true;
-  t.dispose();
   return a;
 }
 
@@ -87,8 +90,8 @@ function plain(n, [u, v]) {
 
 // The people's atlas keeps its mix and shade at full size in two channels;
 // the faint red of skin and lips rides along in a quarter-size one.
-function clothMaps(t) {
-  const img = t.image, cv = document.createElement("canvas");
+function clothMaps(img) {
+  const cv = document.createElement("canvas");
   cv.width = img.width; cv.height = img.height;
   const g = cv.getContext("2d", { willReadFrequently: true });
   g.drawImage(img, 0, 0);
@@ -101,7 +104,6 @@ function clothMaps(t) {
   const tint = packChannels(small, [2], false);
   cloth.anisotropy = 4;
   cv.width = cv.height = small.width = small.height = 0;
-  t.dispose();
   return { cloth, tint };
 }
 
@@ -137,9 +139,10 @@ function readPeople(g) {
 
 export async function loadSideline() {
   const [props, people, decals, surfaces, shadows, cloth] = await Promise.all([
-    glb("props.bin"), glb("people.bin"), image("decals.webp", true), image("surfaces.jpg"), image("shadows.png").then(({ image }) => Object.assign(packChannels(image, [0], false), { anisotropy: 2 })), image("people.webp"),
+    glb("props.bin"), glb("people.bin"), image("decals.webp", true), read("surfaces.jpg", layers), read("shadows.png", (img) => Object.assign(packChannels(img, [0], false), { anisotropy: 2 })), read("people.webp", clothMaps),
   ]);
-  const maps = { decals, surfaces: layers(surfaces), shadows, ...clothMaps(cloth) };
+  const maps = { decals, surfaces, shadows, ...cloth };
   for (const t of Object.values(maps)) t.userData.freeAfterUpload = true;
+  packable(maps.decals, "decals"); packable(maps.surfaces, "props"); packable(maps.cloth, "cloth");
   return { ...readProps(props), ...readPeople(people), maps };
 }
