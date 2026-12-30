@@ -154,7 +154,7 @@ function turnHold(o, q) {
 }
 
 function cockOf(K, T, o) {
-  keyed(K, T.cock, o, -0.25 * K.tall);
+  keyed(K, T.cock, o, -0.35 * K.tall);
   const H = o.hands[0];
   set(H.out, CARRY.l.out); set(H.along, CARRY.l.along); H.slide = CARRY.l.slide; H.gap = 0; H.back = CARRY.l.back ?? 1;
   H.at[1] += lift(K) * K.tv * K.L * 0.5;
@@ -187,10 +187,11 @@ export const throwLength = (T) => T.after[T.after.length - 1][0];
 function released(K, T, o, aim) {
   const R = T.let;
   set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(T.cock.lace, o.nose), UP));
-  spot(K, R.at, o.c, -0.12 * K.tall, -0.25 * K.tall * R.at[1]);
+  spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1]);
   hold(o.hands[1], R.r, norm(R.pole), R.curl);
   loose(K, o.hands[0], T.off, REST.pole[0], 0.4, 0);
   trunk(o, R);
+  set(o.hang, R.hang);
   return o;
 }
 
@@ -214,6 +215,7 @@ function path(ts, ps, t) {
 }
 
 const R0 = newLayout(), H0 = {}, H1 = {};
+const SETTLE = 0.14; // least seconds the forearm takes to settle under the wrist
 // `from` is the layout the swing left; `since` seconds after the
 // simulation threw; the ball leaves at `lag`. `cock` is how far back it
 // was. `aim` is the way the ball flies, in view space.
@@ -234,6 +236,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     Lh.on = 0; set(Lh.at, mix(H0.wrist, R0.hands[0].at, w * 0.8));
     set(Lh.fwd, mixDir(H0.fwd, R0.hands[0].fwd, w)); set(Lh.palm, mixDir(H0.palm, R0.hands[0].palm, w));
     Lh.pull = lerp(from.hands[0].pull, 0, w);
+    o.low = smooth(0, Math.max(lag, SETTLE), since); set(o.hang, R0.hang);
     return o;
   }
   const s = since - lag, end = throwLength(T);
@@ -261,7 +264,8 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   const k = smooth(0, end * 0.35, s), back = smooth(end * 0.6, end + 0.3, s);
   set(H.pole, mixDir(R0.hands[1].pole, norm(T.end.pole), k));
   H.pull = 1 - back;
-  o.low = smooth(0, 0.12, s) * (1 - back);
+  o.low = smooth(0, Math.max(lag, SETTLE), since) * (1 - back);
+  set(o.hang, mix(R0.hang, T.end.hang, k));
   set(o.body, mix(mix(R0.body, T.end.body, k), [0, 0, 0], back));
   o.twist = lerp(lerp(R0.twist, T.end.twist, k), 0, back);
   o.lean = lerp(lerp(R0.lean, T.end.lean, k), 0.1, back);

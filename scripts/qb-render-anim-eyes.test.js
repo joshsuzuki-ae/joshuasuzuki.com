@@ -18,7 +18,7 @@ const DT = 1 / 60, PITCH = -0.07, FOV = 66;
 
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
-    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js" };
+    motion: "js/gameday/motion.js", ball: "js/gameday/ball.js", engine: "js/sim/engine.js", plays: "../scripts/gfx-preview/plays.js", eyes: "gfx/anim/layers/eyes.js", view: "gfx/anim/layers/eyes/view.js", sk: "gfx/anim/skeleton.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
   theme = M.themes.resolveTheme({ playbook: "reid", seedKey: "eyes", kickoff: "day", weather: { kind: "clear" } });
@@ -112,15 +112,19 @@ function throwOf(type, o) {
   assert.ok(M.engine.command(s, { type: "throw", id: play.plan.id, throwType: type }));
   c.run((q) => q.phase === "air");
   const lag = M.motion.releaseLag(s.ball);
-  let rel = null, shown = 0, high = -9, inner = 9;
+  let rel = null, shown = 0, high = -9, inner = 9, flare = 9;
   c.run((q) => q.t > q.throwInfo.t + 1.2 || q.phase !== "air", undefined, () => {
     const since = s.t - s.ball.releaseT;
     if (since < lag) assert.ok(c.man.grip.on > 0 && c.info.ballPose, "held until the release");
     else if (!rel) rel = c.see(c.info.ball);
     const h = c.see(c.info.hands[1]);
     if (since >= lag && inView(h)) { shown += DT; high = Math.max(high, h[1]); if (h[1] > -0.6) inner = Math.min(inner, h[0]); }
+    if (since > lag + 0.05 && inView(h)) {
+      const A = c.man.sk.sides[1].arm, far = (b) => dist(M.sk.toWorld(c.man.frame, M.sk.P(c.man.fk, b)), [c.eye[0], c.eye[1], c.lens.z]);
+      flare = Math.min(flare, far(A.b) / far(A.c));
+    }
   });
-  return { rel, shown, high, inner, c };
+  return { rel, shown, high, inner, flare, c };
 }
 
 test("the ball leaves the hand inside the picture, a lob higher and longer than a bullet", () => {
@@ -128,6 +132,7 @@ test("the ball leaves the hand inside the picture, a lob higher and longer than 
   for (const r of [b, l]) {
     assert.ok(inView(r.rel, 0.9) && r.rel[0] > 0.2, `released at ${r.rel}`);
     assert.ok(r.shown > 0.1, `follow-through ${r.shown}`);
+    assert.ok(r.flare > 0.85 && r.flare < 9, `the elbow stays nearly as far off as the wrist: ${r.flare}`);
   }
   assert.ok(l.rel[1] > b.rel[1] + 0.15);
   assert.ok(l.shown > b.shown);
