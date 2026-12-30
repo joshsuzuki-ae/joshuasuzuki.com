@@ -63,3 +63,18 @@ export async function askReady(renderer, materials, alive) {
     }
   } catch { /* Left to the first draw, which reports it. */ }
 }
+
+// Resolves once the GPU has done what was queued so far. Otherwise the
+// next upload in the first frame holds the page until then.
+export async function drained(renderer, alive, most = 3000) {
+  if (!parallel(renderer)) return;
+  const gl = renderer.getContext();
+  if (!gl.fenceSync) return;
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  const until = performance.now() + most;
+  try {
+    while (alive() && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED && performance.now() < until) await nap(5);
+  } finally { gl.deleteSync(fence); }
+}

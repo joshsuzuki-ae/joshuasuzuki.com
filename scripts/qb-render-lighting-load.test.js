@@ -130,3 +130,17 @@ test("every variant of a material is waited for, and only compiled programs are 
   await loading.askReady(fakeRenderer({ info: { programs: [fast] } }), null, () => true);
   assert.deepEqual(asked, ["fast"]);
 });
+
+test("waiting for the GPU leaves the page free and gives up in time", async () => {
+  const { loading } = await mods;
+  let done = false, freed = 0;
+  const gl = { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, UNSIGNALED: 3, fenceSync: () => ({}), flush() {}, getSyncParameter: () => (done ? 4 : 3), deleteSync: () => freed++ };
+  const r = fakeRenderer({ isWebGLRenderer: true, compileAsync() {}, extensions: { has: () => true }, getContext: () => gl });
+  setTimeout(() => (done = true), 15);
+  await loading.drained(r, () => true);
+  assert.equal(done, true);
+  done = false;
+  await loading.drained(r, () => true, 20);
+  await loading.drained(r, () => false);
+  assert.equal(freed, 3);
+});
