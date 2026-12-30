@@ -1,8 +1,10 @@
 // Falling rain. Drops wrap inside boxes that follow the camera and are
 // lit by the scene's own light. Streaks are soft and uneven, quieter over
-// the field of play.
+// the field of play. Raised and long-lens cameras hand over to the drops
+// of rain-high-drops.js.
 // A drop's place `p` must not follow the zoom, nor `reach` the camera.
 import { THREE } from "../render/shared.js";
+import { RAISED, createHighRain } from "./rain-high-drops.js";
 import { SHARE, SHARES, boxGlsl, quads, litGlsl, carry, fallUniforms, fallMesh } from "./fall-kit.js";
 
 const COUNT = 10000;
@@ -82,6 +84,8 @@ export function createRain(L, noise = null) {
         // Boxes cross-fade, and outer ones thin out so the far field stays readable.
         a *= smoothstep(-0.6, 0.0, up) * (1.0 - smoothstep(2.2, 3.0, up));
         a *= 1.0 - 0.2 * clamp(up - 0.2, 0.0, 1.0) - 0.35 * clamp(up - 1.2, 0.0, 1.0);
+        // Raised and long-lens cameras draw mostly their own drops.
+        a *= 1.0 - mix(0.5, 0.8, smoothstep(1.2, 3.0, lens)) * ${RAISED};
         vCol = lit;
         vDrop = vec4(position.xy, a, r4);
         gl_Position = a > 0.002 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
@@ -99,11 +103,13 @@ export function createRain(L, noise = null) {
         gl_FragColor = vec4(vCol, min(vDrop.z * s, 1.0));
       }`,
   });
+  const mesh = fallMesh(g, mat, U), high = createHighRain(L, U, mesh.onBeforeRender);
+  mesh.add(high.mesh);
   return {
-    mesh: fallMesh(g, mat, U), uniforms: U,
+    mesh, uniforms: U,
     move: carry(U, 0.4),
-    quality(level) { g.setDrawRange(0, Math.round(COUNT * (SHARE[level] ?? 1)) * 6); },
-    dispose() { g.dispose(); mat.dispose(); },
+    quality(level) { g.setDrawRange(0, Math.round(COUNT * (SHARE[level] ?? 1)) * 6); high.quality(level); },
+    dispose() { g.dispose(); mat.dispose(); high.dispose(); },
   };
 }
 
