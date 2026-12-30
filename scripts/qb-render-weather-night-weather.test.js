@@ -69,7 +69,9 @@ test("venue tuning stays moderate and reaches the build", async () => {
     // The turf keeps what it baked for the look, whichever venue comes next.
     assert.deepEqual(L.inputs, base.inputs, what);
     const out = await index.weatherLook(name).setup({ theme });
-    assert.ok(out.hook.key.includes(L.tuned), what);
+    // It goes in as uniforms, so every venue shares one program key.
+    assert.equal(out.hook.key, `wx-${name}`, what);
+    assert.deepEqual(out.hook.uniforms.uWxAirGlow.value.toArray(), L.air.glow, what);
     assert.equal(out.exposure, L.exposure);
   }
 });

@@ -7,6 +7,7 @@ import * as lighting from "../render/lighting.js";
 import { shadowTarget } from "../render/lighting-shadows.js";
 import { BANKS, weatherFor, fieldsFor, groupOf } from "./looks.js";
 import { forVenue } from "./venues.js";
+import { sharesGlsl, venueUniforms, shareCloth } from "./venue-uniforms.js";
 import { EFFECTS, createEffects } from "./effects.js";
 import { wrap, swap, num } from "./glsl.js";
 import { skyFields, createWindClouds, loadClouds, flatSky, createSkyDrift } from "./sky.js";
@@ -71,7 +72,8 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
   const cloth = createCloth();
   const rigged = !!L.relit && (lighting.LIGHT_VERSION || 1) >= 2;
   const W = createWeatherInputs({ ...specFor(L, name), rigged });
-  const uniforms = { ...(under.uniforms || {}), ...cloth.U, ...W.uniforms };
+  const shared = sharesGlsl(L);
+  const uniforms = { ...(under.uniforms || {}), ...cloth.U, ...W.uniforms, ...(shared ? venueUniforms(L) : {}) };
   let reads = !rigged; // whether anything reads this folder's cross shadows
   Object.assign(uniforms, { tWxN: { value: null }, tWxSky: { value: clouds || flatSky() }, uWxProbe: { value: 1 }, uWxSky: { value: new THREE.Vector4(0, 0, 0, clouds ? 1 : 0) } });
   if (L.relit && !rigged) Object.assign(uniforms, {
@@ -84,7 +86,7 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
   let shell = null;
   const bodies = new WeakMap(), made = new Map(), own = new WeakSet();
   const hook = {
-    key: `wx-${name}${L.tuned ? `@${L.tuned}` : ""}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
+    key: `wx-${name}${L.tuned && !shared ? `@${L.tuned}` : ""}${base.hook ? `|${under.key ?? ++unnamed}` : ""}`,
     uniforms,
     glsl: (src) => {
       const g = under.glsl ? under.glsl(src) : src;
@@ -215,7 +217,7 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
       ? st.flags.map((f) => ({ root: f.at, len: f.len ?? 2.4, tall: f.tall ?? 1.6, col: f.color || [0.6, 0.6, 0.6], trim: f.trim, kind: f.kind || "flag" }))
       : main ? findFlags(main.geometry) : [];
     if (found.length) {
-      const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }, flagOptions(cloth.U, L, st)));
+      const flags = new THREE.Mesh(flagGeometry(found), light.std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }, shareCloth(flagOptions(cloth.U, L, st), L)));
       flags.frustumCulled = false;
       flags.name = "flags";
       group.add(flags);
@@ -250,5 +252,8 @@ function prepare(L, { precipitation = true }, base, name, clouds) {
     };
   }
   if (!L.relit) return { hook, build, weather: W };
-  return rigged ? { hook, build, weather: W, rig: rigFor(L, W) } : { hook, build, weather: W };
+  if (!rigged) return { hook, build, weather: W };
+  const rig = rigFor(L, W);
+  if (shared && rig.floods) rig.floods = { ...rig.floods, sharedSpill: true };
+  return { hook, build, weather: W, rig };
 }
