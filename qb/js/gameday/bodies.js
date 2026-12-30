@@ -758,8 +758,9 @@ export function createBodies(opts) {
       if (it.hold && it.headless && !hideBody) {
         const er = 0.15 * k * (0.97 + b.w * 0.03);
         const ef = norm(J.headFwd);
-        hold = it.hold.fit({ eye: [J.head[0] + ef[0] * er * 0.55, J.head[1] + ef[1] * er * 0.55, J.head[2] + ef[2] * er * 0.55 + er * 0.1], shoulders: [J.arms[0].sh, J.arms[1].sh], upper: DIM.upperArm * k, fore: DIM.foreArm * k, wrist: 0.1 * k, finger: 0.08 * k, skin: 0.014 * k, fit: 1.25 });
+        hold = it.hold.fit({ eye: [J.head[0] + ef[0] * er * 0.55, J.head[1] + ef[1] * er * 0.55, J.head[2] + ef[2] * er * 0.55 + er * 0.1], upper: DIM.upperArm * k, fore: DIM.foreArm * k, wrist: 0.1 * k, skin: 0.014 * k, fit: 1.25 });
         if (hold) {
+          hold.ball.own = ballInHands(J, spec);
           const to = (a, c) => [a[0] + (c[0] - a[0]) * hold.w, a[1] + (c[1] - a[1]) * hold.w, a[2] + (c[2] - a[2]) * hold.w];
           arms = J.arms.map((A, s) => ({ sh: to(A.sh, hold.arms[s].sh), elbow: to(A.elbow, hold.arms[s].elbow), hand: to(A.hand, hold.arms[s].wrist) }));
         }

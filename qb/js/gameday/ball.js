@@ -3,7 +3,7 @@ import { GRAVITY } from "../sim/field.js";
 import { FORMATIONS } from "../sim/offense.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { isFlip, deadBall, releaseLag, catchEased, catchBent, ballHolder } from "./motion.js";
-import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
+import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, flipped, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
 
 // The football in the Gameday world. This file reads the play (where the
 // ball is, whose hands have it, how it was thrown) and hands that to the
@@ -206,6 +206,7 @@ export function createBall(material) {
       const who = !sn && b.state !== "dead" && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
       const whoId = who ? who.id : null;
       let entry = null; // how to come into this stage from the last
+      let over = null; // the hold it is partway into
 
       if (sn) {
         at = [sn.x, sn.y, sn.z];
@@ -225,12 +226,16 @@ export function createBall(material) {
             pose = { nose: lifted.nose, lace: turn(lifted.lace, lifted.nose, spinSign() * spun(SPIRALS.snap, sn.el)) };
             rate = spinSign() * spinRate(SPIRALS.snap, sn.el);
           }
-          if (hold) {
+          if (hold && sn.under) {
+            at = hold.at;
+            size = hold.size;
+            pose = hold.pose;
+          } else if (hold) {
             // It comes into his hands at the size and angle they take it.
             size = LENGTH * scale + (hold.size - LENGTH * scale) * ease((sn.k - 0.5) / 0.5);
             const settle = ease((sn.k - 0.6) / 0.4);
             if (settle > 0) {
-              pose = blendPose(endToward(pose, hold.pose.nose), hold.pose, settle);
+              pose = blendPose(pose, hold.pose, settle);
               rate *= 1 - settle;
             }
           }
@@ -307,6 +312,8 @@ export function createBall(material) {
             const arc = arcOf(b);
             const n = unit(arc.vel(0));
             shot = { id: b.releaseT, arc, lag, style: SPIRALS[b.type] || SPIRALS.bullet, from: hold.pose, t0: since, phase: angleAbout(restLace(n), carry(hold.end.lace, hold.end.nose, n), n), path: null, s0: hold.size, grip: since, gripAt: hold.at, seen: true, wind: lag > 0 && since < lag, hold: true };
+            // (Thrown straight out of the mesh, before these hands had it.)
+            if (hold.w < 1 && !fresh && last.state === "held") shot.late = { from: { at: last.at, pose: endToward(last.pose, hold.pose.nose), size: last.size }, w: hold.w };
             heldSize = hold.size;
             fromEyes = true;
             glide.cancel();
@@ -354,6 +361,11 @@ export function createBall(material) {
             shot.gripAt = gripAt;
             // Through the forward swing the nose comes round onto the line.
             pose = shot.hold && hold ? hold.pose : blendPose(shot.from, pose, ease((since - shot.t0) / Math.max(1e-3, lag - shot.t0)));
+            if (shot.late && hold) {
+              const k = clamp((hold.w - shot.late.w) / Math.max(1e-3, 1 - shot.late.w), 0, 1);
+              at = mix(shot.late.from.at, at, k);
+              pose = blendPose(shot.late.from.pose, pose, k);
+            }
           } else {
             const p = path.at(since);
             at = [p[0], p[1], Math.max(0.12, p[2])];
@@ -369,6 +381,7 @@ export function createBall(material) {
             const full = Math.max(heldSize, LENGTH * scale);
             size = heldSize + (full - heldSize) * ease((away - EYES_GROW[0]) / (EYES_GROW[1] - EYES_GROW[0]));
           }
+          if (shot.late && !path && hold) size = shot.late.from.size + (size - shot.late.from.size) * clamp((hold.w - shot.late.w) / Math.max(1e-3, 1 - shot.late.w), 0, 1);
           if (path && !flip) trail = { path, since, t, style: shot.style, speed: length(v) };
         }
       } else if (held) {
@@ -403,12 +416,14 @@ export function createBall(material) {
         }
         if (inEyes) grip = 0;
         else if (grip) pose = { nose: pose.nose, lace: turn(pose.lace, pose.nose, grip) };
-        if (hold) {
-          const w = hold.w;
-          at = w >= 1 ? hold.at : mix(at, hold.at, w);
-          size += (hold.size - size) * w;
-          pose = w >= 1 ? hold.pose : blendPose(endToward(pose, hold.pose.nose), hold.pose, w);
+        if (hold && hold.w >= 1) {
+          at = hold.at;
+          size = hold.size;
+          pose = hold.pose;
           if (last.key === "snap") entry = null;
+        } else if (hold) {
+          if (hold.own) at = [hold.own[0], hold.own[1], hold.own[2] - 0.025];
+          over = hold;
         }
       }
       const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
@@ -433,6 +448,11 @@ export function createBall(material) {
         glide.start(now, last, shown, { over: TURN, place: false });
       }
       shown = glide.apply(now, shown);
+      if (over) {
+        // (His own arms hold it nose up and these hold it tail up: the
+        // same end stays on top all the way over.)
+        shown = { at: mix(shown.at, over.at, over.w), size: shown.size + (over.size - shown.size) * over.w, pose: blendPose(flipped(shown.pose), over.pose, over.w) };
+      }
 
       if (!flying && inEyes) heldSize = shown.size;
       // (Blur holds still with the play on a held frame.)

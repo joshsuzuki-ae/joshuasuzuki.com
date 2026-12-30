@@ -13,7 +13,7 @@
 // the laces toward nose x lace. The right hand's fingers wrap toward
 // smaller `th` and the left hand's toward larger, which puts both index
 // fingers nearest the tail.
-import { unit, sub, mix, along as alongBy, dot, cross, length, clamp, smooth, square, turn, swing, blendPose, spiralNose, SPIRALS, pose as poseOf } from "../../gfx/football/flight.js";
+import { unit, sub, mix, along as alongBy, dot, cross, length, clamp, smooth, square, turn, blendPose, spiralNose, SPIRALS, pose as poseOf } from "../../gfx/football/flight.js";
 import { profile, slope } from "../../gfx/football/shape.js";
 import { GRAVITY } from "../sim/field.js";
 import { ballHeightAt } from "../sim/ball.js";
@@ -33,17 +33,17 @@ const span = (t, a, b) => smooth((t - a) / (b - a));
 
 // Sizes (yards) and times (seconds).
 export const HOLD = {
-  length: 0.225, // the ball as drawn in a 66 degree view
-  arm: 0.8, // the share of full size the arms are drawn at
+  length: 0.22, // the ball as drawn in a 66 degree view
+  arm: 0.78, // the share of full size the arms are drawn at
   long: 1.45, // and how much longer they are drawn
   give: 0.1, // the catch gives back toward the chest
   found: 0.38, // the laces are found after a shotgun catch
   seat: 0.16, // under center: the ball reaches the belly
-  risen: 0.56, // and is up in the carry
-  wind: 0.24, // the whole windup
-  unwind: 0.22,
+  risen: 0.52, // and is up in the carry
+  wind: 0.22, // the whole windup
+  unwind: 0.25,
   tuck: 0.25,
-  follow: 0.28, // the follow-through after release
+  follow: 0.26, // the follow-through after release
   away: 0.5, // the arms have left the picture
   handBack: 0.2, // handing over to the body's own arms
 };
@@ -53,13 +53,14 @@ export const HOLD = {
 // off the ball. off: air under the knuckles. curl, spread, thumb: fingers.
 // elbow: the way the elbow points.
 const grip = (s, th, tilt, o = {}) => ({ s, th, tilt, lift: 0.22, roll: 0.1, off: 0, curl: 0.5, spread: 1, thumb: 0.5, open: 0.8, elbow: [0.5, -0.1, -1], ...o });
-const ELBOW_R = [0.6, -0.2, -1], ELBOW_L = [-0.6, -0.2, -1];
+const ELBOW_R = [0.15, -0.2, -1], ELBOW_L = [-0.6, -0.2, -1];
 
 // The throwing grip: knuckles on the upper outer side, ring and little
 // fingers across the laces.
-export const THROW = grip(-0.3, 52, 14, { curl: 0.55, spread: 1.1, thumb: 0.6, open: 1, lift: 0.3, roll: 0.15, elbow: ELBOW_R });
-// The guide hand opposite, lighter, its fingers short of the laces.
-export const GUIDE = grip(-0.02, 262, 40, { curl: 0.4, spread: 1.5, thumb: 0.5, open: 0.6, lift: 0.3, roll: 0.15, elbow: ELBOW_L });
+export const THROW = grip(-0.36, 44, 28, { curl: 0.55, spread: 1.15, thumb: 0.6, open: 1, lift: 0.2, roll: 0.15, elbow: ELBOW_R });
+// The guide hand opposite and lower, lighter, its fingers spread and
+// short of the laces.
+export const GUIDE = grip(0.04, 258, 18, { curl: 0.35, spread: 1.6, thumb: 0.4, open: 0.3, lift: 0.2, roll: 0.15, off: 0.005, elbow: ELBOW_L });
 
 // at: [across, up, depth], across and up as shares of the half width and
 // half height of the picture. tall: the same in an upright picture.
@@ -67,45 +68,56 @@ function pose(at, tall, nose, lace, R = THROW, L = GUIDE) {
   const o = poseOf(nose, lace);
   return { at, tall, nose: o.nose, lace: o.lace, R, L };
 }
+// The ball turned `deg` about its own axis inside the same two hands.
+function rolled(p, deg) {
+  return { ...p, lace: turn(p.lace, p.nose, deg * RAD), R: { ...p.R, th: p.R.th - deg }, L: { ...p.L, th: p.L.th - deg } };
+}
 
-const CATCH_R = grip(-0.45, 105, -55, { curl: 0.32, spread: 1.5, thumb: 0.2, lift: 0.3, elbow: [0.7, 0, -1] });
-const CATCH_L = grip(-0.45, 255, -55, { curl: 0.32, spread: 1.5, thumb: 0.2, lift: 0.3, elbow: [-0.7, 0, -1] });
+const CATCH_R = grip(-0.28, 90, -52, { curl: 0.32, spread: 1.5, thumb: 0.2, open: 0.4, lift: 0.3, elbow: [0.7, 0, -1] });
+const CATCH_L = grip(-0.28, 270, -52, { curl: 0.32, spread: 1.5, thumb: 0.2, open: 0.4, lift: 0.3, elbow: [-0.7, 0, -1] });
 
 export const POSES = {
-  // Tail up and leaning a little back, laces away and to the right.
-  carry: pose([0.25, -0.8, 0.5], [0.28, -0.6, 0.5], [0.1, 0.32, -0.94], [0.72, 0.66, 0.3]),
-  // The shotgun catch: end on, the far tip to become the nose.
-  catch: pose([0.06, -0.68, 0.56], [0.08, -0.54, 0.56], [0.05, 0.95, -0.3], [0.05, 0.3, 0.95], CATCH_R, CATCH_L),
-  give: pose([0.12, -0.76, 0.49], [0.14, -0.62, 0.49], [0.08, 0.82, -0.57], [0.35, 0.5, 0.8],
-    grip(-0.4, 90, -30, { curl: 0.45, spread: 1.3, thumb: 0.4, elbow: [0.65, -0.1, -1] }),
-    grip(-0.36, 255, -28, { curl: 0.38, spread: 1.4, thumb: 0.35, elbow: [-0.65, -0.05, -1] })),
+  // Nearly upright, tail on top, laces away from the chest and to the right.
+  carry: pose([0.2, -0.78, 0.53], [0.32, -0.47, 0.53], [0.2, 0.1, -0.97], [0.65, 0.75, 0.25]),
+  // The shotgun catch: end on, thumbs together behind it, fingers up. It
+  // arrives turned off the laces, which the gather finds.
+  catch: rolled(pose([0.06, -0.66, 0.56], [0.26, -0.43, 0.56], [0.25, 0.9, -0.35], [0.05, 0.35, 0.93], CATCH_R, CATCH_L), -70),
+  give: rolled(pose([0.12, -0.72, 0.49], [0.3, -0.49, 0.49], [0.22, 0.8, -0.56], [0.35, 0.5, 0.8],
+    grip(-0.3, 78, -25, { curl: 0.45, spread: 1.3, thumb: 0.4, open: 0.6, lift: 0.25, elbow: [0.6, -0.1, -1] }),
+    grip(-0.2, 270, -28, { curl: 0.38, spread: 1.6, thumb: 0.35, open: 0.4, lift: 0.25, elbow: [-0.65, -0.05, -1] })), -50),
   // Under center: right hand on top palm down, left hand folded under.
-  take: pose([0.05, -0.8, 0.54], [0.05, -0.68, 0.54], [0.45, 0.88, -0.12], [0.2, 0.05, 1],
-    grip(-0.2, 25, -55, { curl: 0.5, spread: 1.4, thumb: 0.4, open: 0.6, elbow: [0.9, -0.2, -0.8] }),
-    grip(-0.1, 225, -50, { curl: 0.5, spread: 1.3, thumb: 0.4, open: 0.6, elbow: [-0.9, -0.2, -1] })),
-  seat: pose([0.14, -0.88, 0.47], [0.16, -0.74, 0.47], [0.25, 0.78, -0.57], [0.55, 0.45, 0.7],
-    grip(-0.25, 42, -20, { curl: 0.5, spread: 1.2, thumb: 0.45, elbow: [0.7, -0.2, -1] }),
-    grip(-0.14, 238, -15, { curl: 0.42, spread: 1.3, thumb: 0.4, elbow: [-0.7, -0.2, -1] })),
+  take: pose([0.05, -0.76, 0.56], [0.24, -0.52, 0.56], [0.6, 0.6, -0.5], [0.3, 0.1, 0.95],
+    grip(-0.1, 45, -30, { curl: 0.5, spread: 1.4, thumb: 0.4, open: 0.6, elbow: [0.9, -0.2, -0.8] }),
+    grip(-0.25, 240, 10, { curl: 0.5, spread: 1.3, thumb: 0.4, open: 0.6, elbow: [-0.9, -0.2, -1] })),
+  seat: pose([0.12, -0.88, 0.48], [0.3, -0.58, 0.48], [0.45, 0.6, -0.66], [0.55, 0.45, 0.7],
+    { ...THROW, s: -0.3, th: 40, tilt: 0, elbow: [0.7, -0.2, -1] },
+    { ...GUIDE, s: -0.05, th: 245, tilt: 0, spread: 1.5, elbow: [-0.7, -0.2, -1] }),
   // Play-action: both hands reach the ball out low.
-  fake: pose([0.05, -0.78, 0.62], [0.05, -0.7, 0.62], [0.15, 0.9, -0.4], [0.7, 0.25, 0.65],
-    grip(-0.3, 75, -15, { curl: 0.5, spread: 1.2, thumb: 0.5, elbow: [0.6, 0, -1] }),
-    grip(-0.25, 255, -15, { curl: 0.4, spread: 1.3, thumb: 0.4, elbow: [-0.6, 0, -1] })),
+  fake: pose([0.12, -0.8, 0.56], [0.3, -0.54, 0.56], [0.3, 0.3, -0.9], [0.75, 0.5, 0.42],
+    { ...THROW, elbow: [0.6, 0, -1] }, { ...GUIDE, elbow: [-0.6, 0, -1] }),
   // Both hands bring it right, up and back, the nose kicking back.
-  load: pose([0.4, -0.68, 0.46], [0.4, -0.52, 0.46], [0.22, 0.12, -0.97], [0.8, 0.58, 0.25],
-    { ...THROW, elbow: [0.8, -0.1, -0.8] }, { ...GUIDE, elbow: [-0.4, -0.1, -1] }),
-  // Parted: the nose comes round toward the target.
-  part: pose([0.5, -0.54, 0.47], [0.48, -0.42, 0.47], [0.15, 0.6, -0.78], [0.97, 0.1, 0.25], { ...THROW, tilt: -5, elbow: [0.7, 0, -1] }),
-  // Cocked beside the head, the hand behind and under, nose toward the target.
-  cock: pose([0.58, -0.4, 0.48], [0.52, -0.3, 0.48], [0.1, 0.98, 0.15], [0.95, -0.05, 0.15], { ...THROW, s: -0.38, tilt: -38, elbow: [0.4, 0.1, -1] }),
+  load: pose([0.36, -0.68, 0.5], [0.4, -0.44, 0.5], [0.35, -0.08, -0.93], [0.72, 0.68, 0.3],
+    { ...THROW, elbow: [0.4, -0.2, -1] }, { ...GUIDE, elbow: [-0.4, -0.1, -1] }),
+  // Parted and held back beside the shoulder, in the same grip.
+  cock: pose([0.5, -0.58, 0.49], [0.45, -0.4, 0.49], [0.35, 0.42, -0.84], [0.93, 0.08, 0.36], { ...THROW, elbow: [0.4, -0.1, -1] }),
   // High and tight: top tip up, right hand over it, forearm outside.
-  tuck: pose([0.4, -0.86, 0.46], [0.42, -0.68, 0.46], [0.3, -0.4, -0.86], [0.8, -0.45, 0.5],
-    grip(-0.68, 0, 82, { curl: 0.85, spread: 1.3, thumb: 0.6, lift: -0.12, off: 0.004, elbow: [0.6, -0.3, -1] })),
+  tuck: pose([0.4, -0.8, 0.48], [0.42, -0.56, 0.48], [0.28, -0.28, -0.92], [1, -0.1, 0.3],
+    grip(-0.72, 44, 68, { curl: 0.85, spread: 1.4, thumb: 0.6, lift: -0.05, off: 0.004, elbow: [0.2, 0, -1] })),
 };
+// Coming over the top on the way to the release.
+const OVER = poseOf([0.15, 0.9, -0.4], [0.95, 0.05, 0.35]);
 // Where the ball leaves the hand.
-const RELEASE = { bullet: [[0.48, -0.02, 0.56], [0.45, 0.0, 0.56]], touch: [[0.47, 0.04, 0.56], [0.43, 0.05, 0.56]], lob: [[0.45, 0.12, 0.55], [0.4, 0.1, 0.55]] };
+const RELEASE = { bullet: [[0.5, 0.22, 0.56], [0.4, 0.1, 0.56]], touch: [[0.49, 0.27, 0.56], [0.38, 0.14, 0.56]], lob: [[0.47, 0.34, 0.55], [0.36, 0.2, 0.55]] };
+// In the fastest part of the swing the hand turns a little about its
+// knuckles, so the wrist stays natural.
+const LET_GO = { ...THROW, s: -0.36, tilt: -36, elbow: [0.3, 0.2, -1] };
 
 // Where the arms hang from in this frame.
 const SHOULDERS = [[-0.15, 0.02, -0.3], [0.24, -0.08, -0.3]];
+// The throwing shoulder comes up and through with the throw.
+const THROWN = [0.26, 0.02, -0.24];
+// The same in an upright picture, which sees further down.
+const TALL_SHOULDERS = [[-0.12, -0.05, -0.55], [0.2, -0.1, -0.55]];
 
 const KEYS = ["s", "th", "tilt", "lift", "roll", "off", "curl", "spread", "thumb", "open"];
 function mixGrip(a, b, k) {
@@ -121,22 +133,30 @@ function mixPose(a, b, k) {
   const o = blendPose(a, b, k);
   return { at: mix(a.at, b.at, k), tall: mix(a.tall, b.tall, k), nose: o.nose, lace: o.lace, R: mixGrip(a.R, b.R, k), L: mixGrip(a.L, b.L, k) };
 }
-const shifted = (p, dx, dy, dz = 0) => ({ ...p, at: [p.at[0] + dx, p.at[1] + dy, p.at[2] + dz], tall: [p.tall[0] + dx * 1.2, p.tall[1] + dy * 0.6, p.tall[2] + dz] });
+const shifted = (p, dx, dy, dz = 0) => ({ ...p, at: [p.at[0] + dx, p.at[1] + dy, p.at[2] + dz], tall: [p.tall[0] + dx * (dx < 0 ? 0.4 : 0.8), p.tall[1] + dy * 0.6, p.tall[2] + dz] });
 const turned = (p, axis, a) => (a ? { ...p, nose: turn(p.nose, axis, a), lace: turn(p.lace, axis, a) } : p);
 
 // The radius of the shell at `s` on a ball `L` long.
 export const shell = (s, L) => profile(clamp(s, -1, 1) * 0.5) * L;
+// The outline from the middle to a tip, looked up many times a frame.
+const STEPS = 128;
+const OUTLINE = new Float64Array(STEPS + 2), SQUARE = new Float64Array(STEPS + 2);
+for (let i = 0; i <= STEPS + 1; i++) {
+  const y = Math.min(1, i / STEPS) * 0.5;
+  OUTLINE[i] = profile(y);
+  SQUARE[i] = 1 / Math.hypot(1, slope(y));
+}
 // How far outside the shell a point lies (negative inside).
 export function offShell(pt, at, o, L) {
-  const d = sub(pt, at);
-  const y = dot(d, o.nose);
-  const r = length(alongBy(d, o.nose, -y));
-  const s = y / (L * 0.5);
-  const over = Math.abs(y) - L * 0.5;
-  if (over >= 0) return Math.hypot(over, r);
-  const k = slope(s * 0.5);
-  const d0 = (r - shell(s, L)) / Math.hypot(1, k);
-  return d0 > 0 ? Math.min(d0, Math.hypot(over, r)) : d0;
+  const n = o.nose;
+  const dx = pt[0] - at[0], dy = pt[1] - at[1], dz = pt[2] - at[2];
+  const y = dx * n[0] + dy * n[1] + dz * n[2];
+  const r = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - y * y));
+  const half = L * 0.5, ay = Math.abs(y), over = ay - half;
+  if (over >= 0) return Math.sqrt(over * over + r * r);
+  const u = (ay / half) * STEPS, i = u | 0, f = u - i;
+  const d0 = (r - (OUTLINE[i] + (OUTLINE[i + 1] - OUTLINE[i]) * f) * L) * (SQUARE[i] + (SQUARE[i + 1] - SQUARE[i]) * f);
+  return d0 > 0 ? Math.min(d0, Math.sqrt(over * over + r * r)) : d0;
 }
 
 // The frame of a camera. view: { at, f, r, u, half, aspect }.
@@ -145,25 +165,27 @@ export function frameOf(view) {
   const z = alongBy(mul(view.u, CR), view.f, -SR);
   const tall = clamp((1.25 - view.aspect) / 0.7);
   const zoom = clamp(view.half / WIDE, 0.8, 2);
-  return { at: view.at, x: view.r, y, z, half: view.half, wide: view.half * view.aspect, tall, zoom };
+  // (An upright picture has the whole of it nearer and smaller alike, so
+  // the forearms reach out of its lower edge.)
+  return { at: view.at, x: view.r, y, z, half: view.half, wide: view.half * view.aspect, tall, zoom, near: lerp(1, 0.8, tall) };
 }
 const dirOut = (F, v) => [0, 1, 2].map((i) => F.x[i] * v[0] + F.y[i] * v[1] + F.z[i] * v[2]);
 const out = (F, v) => add(F.at, dirOut(F, v));
 const dirIn = (F, v) => [dot(v, F.x), dot(v, F.y), dot(v, F.z)];
-const into = (F, v) => dirIn(F, sub(v, F.at));
 
 // A place in the picture, in the frame.
 function place(F, at, tall = at) {
   const a = F.tall > 0 ? mix(at, tall, F.tall) : at;
-  const d = a[2];
+  const d = a[2] * F.near;
   const cx = a[0] * F.wide * d, cy = a[1] * F.half * d;
   return [cx, d * CR + cy * SR, cy * CR - d * SR];
 }
+// (In an upright picture the throwing wrist hangs a little lower.)
+const upright = (F, G) => (F.tall > 0 ? { ...G, tilt: G.tilt + 14 * F.tall } : G);
 // In a wider view everything is drawn a little larger.
-const sizeIn = (F) => lerp(1 + 0.5 * (F.zoom - 1), 1.15, F.tall);
+const sizeIn = (F) => lerp(1 + 0.5 * (F.zoom - 1), 0.98, F.tall) * F.near;
 
-// A hand on the ball. H: { wrist, finger, skin } of the drawn hand, wrist
-// being from the wrist to the knuckles. The hand's `at` is its knuckles.
+// A hand on the ball. H: { skin } of the drawn hand. The hand's `at` is its knuckles.
 export function onBall(c, o, L, g, side, H) {
   const n = o.nose, l = o.lace, p = cross(n, l);
   const th = g.th * RAD, ct = Math.cos(th), st = Math.sin(th);
@@ -181,15 +203,37 @@ export function onBall(c, o, L, g, side, H) {
   const at = alongBy(alongBy(alongBy(c, n, g.s * L * 0.5), rad, shell(g.s, L)), nrm, H.skin + g.off);
   return { at, along, face, curl: g.curl, spread: g.spread, thumb: g.thumb, open: g.open, elbow: g.elbow, on: 1 - clamp((g.off - 0.005) / 0.03) };
 }
-function free(at, along, face, elbow, curl = 0.3, spread = 0.8, thumb = 0.3) {
+function free(at, along, face, elbow, curl = 0.3, spread = 0.8, thumb = 0.3, open = -0.3) {
   const a = unit(along);
-  return { at, along: a, face: square(a, unit(face)), curl, spread, thumb, open: 0.3, elbow, on: 0 };
+  return { at, along: a, face: square(a, unit(face)), curl, spread, thumb, open, elbow, on: 0 };
+}
+// The turn of a hand as a quaternion [x, y, z, w].
+function turnOf(h) {
+  const x = h.along, y = h.face, z = cross(x, y);
+  const m00 = x[0], m11 = y[1], m22 = z[2], tr = m00 + m11 + m22;
+  if (tr > 0) { const k = 0.5 / Math.sqrt(tr + 1); return [(y[2] - z[1]) * k, (z[0] - x[2]) * k, (x[1] - y[0]) * k, 0.25 / k]; }
+  if (m00 > m11 && m00 > m22) { const k = 2 * Math.sqrt(1 + m00 - m11 - m22); return [0.25 * k, (y[0] + x[1]) / k, (z[0] + x[2]) / k, (y[2] - z[1]) / k]; }
+  if (m11 > m22) { const k = 2 * Math.sqrt(1 + m11 - m00 - m22); return [(y[0] + x[1]) / k, 0.25 * k, (z[1] + y[2]) / k, (z[0] - x[2]) / k]; }
+  const k = 2 * Math.sqrt(1 + m22 - m00 - m11);
+  return [(z[0] + x[2]) / k, (z[1] + y[2]) / k, 0.25 * k, (x[1] - y[0]) / k];
+}
+// Between two hands' turns, the shortest way round.
+function mixTurn(a, b, k) {
+  const p = turnOf(a);
+  let q = turnOf(b);
+  let c = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3];
+  if (c < 0) { q = q.map((v) => -v); c = -c; }
+  const ang = Math.acos(Math.min(1, c)), sn = Math.sin(ang);
+  const wa = sn > 1e-4 ? Math.sin((1 - k) * ang) / sn : 1 - k, wb = sn > 1e-4 ? Math.sin(k * ang) / sn : k;
+  const r = p.map((v, i) => v * wa + q[i] * wb), n = Math.hypot(...r);
+  const [x, y, z, w] = r.map((v) => v / n);
+  return { along: [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)], face: [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)] };
 }
 function mixHand(a, b, k) {
   if (k <= 0) return a;
   if (k >= 1) return b;
-  const along = swing(a.along, b.along, k);
-  return { at: mix(a.at, b.at, k), along, face: square(along, mix(a.face, b.face, k)), curl: lerp(a.curl, b.curl, k), spread: lerp(a.spread, b.spread, k), thumb: lerp(a.thumb, b.thumb, k), open: lerp(a.open, b.open, k), elbow: mix(a.elbow, b.elbow, k), on: lerp(a.on, b.on, k) * (1 - clamp(k * 3)) };
+  const { along, face } = mixTurn(a, b, k);
+  return { at: mix(a.at, b.at, k), along, face, curl: lerp(a.curl, b.curl, k), spread: lerp(a.spread, b.spread, k), thumb: lerp(a.thumb, b.thumb, k), open: lerp(a.open, b.open, k), elbow: mix(a.elbow, b.elbow, k), on: lerp(a.on, b.on, k) * (1 - clamp(k * 3)) };
 }
 
 // ------------------------------------------------------------ the moment
@@ -211,7 +255,8 @@ function leftAt(s, t) {
   if (s.free && scrambling(s)) at = Math.min(at, freeSince(s.free));
   return Number.isFinite(at) ? at : null;
 }
-// Whether the play has him riding the mesh with a back.
+// Whether the play has him riding the mesh with a back. His own arms take
+// the snap there, since the ball goes straight into the back's belly.
 function meshes(s, t) {
   const d = s.drop;
   if (!d || !d.mesh || !(d.rpo || d.option)) return false;
@@ -230,7 +275,7 @@ export function holdPhase(s, lead = 0, kind = "") {
   const t = (s.t || 0) + lead;
   const ti = s.throwInfo;
   if (b.state === "air") {
-    if (!ti || !b.T || !b.from || !b.target || isFlip(s) || !Number.isFinite(b.releaseT)) return null;
+    if (!ti || !b.T || !b.from || !b.target || (s.byId && isFlip(s)) || !Number.isFinite(b.releaseT)) return null;
     const since = Math.max(0, t - b.releaseT), lag = releaseLag(b);
     if (since > lag + HOLD.away + HOLD.handBack) return null;
     return { kind: "throw", t, since, lag };
@@ -239,70 +284,81 @@ export function holdPhase(s, lead = 0, kind = "") {
   if (s.byId && ballHolder(s) !== qb) return null;
   const T = snapDuration(s), under = T <= SNAP_TIME.center;
   const d = s.drop;
-  if (d.run && d.mesh) return null;
-  if (t < T) return { kind: under ? "take" : "snap", t, since: t, T, under, flying: true };
-  const held = t - T;
+  if (meshes(s, t)) return null;
+  const q = s.throwQueue;
+  if (q && isShovel(s, q.id)) return null;
+  if (t < T && !d.mesh) return { kind: under ? "take" : "snap", t, since: t, T, under, flying: true };
+  const held = Math.max(0, t - T);
   const ran = ranAt(s, t);
   if (ran !== null) return { kind: "run", t, since: ran < 0 ? null : t - ran, held, T, under };
   if (d.run) return { kind: "run", t, since: held, held, T, under };
-  if (meshes(s, t) && held > 0.1) return null;
-  const q = s.throwQueue;
-  if (q && (d.shovel || isShovel(s, q.id))) return null;
   const base = { t, held, T, under };
   if (q) return { ...base, kind: "windup", since: Math.max(0, t - (q.t0 ?? t)) };
-  if (held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
+  if (!d.mesh && held < (under ? HOLD.risen : HOLD.found)) return { ...base, kind: under ? "take" : "catch", since: held };
   const left = leftAt(s, t);
   if (left !== null) return { ...base, kind: "scramble", since: t - left };
-  if (d.fake && t < d.fake + 0.3) return { ...base, kind: "fake", since: t };
+  if (d.fake && t < fakeEnd(d, T) + 0.3) return { ...base, kind: "fake", since: t };
   if (t < (d.setTime || 0)) return { ...base, kind: "drop", since: held };
   return { ...base, kind: "pocket", since: t - (d.setTime || 0) };
 }
+const fakeEnd = (d, T) => Math.max(d.fake, T + 0.45);
 
 // ------------------------------------------------------------ the poses
 
+// Steps a second at `speed` yards a second, as the camera's own steps
+// count them. `back` and `across`: shares of his way.
+export const cadence = (speed, back = 0, across = 0) => (2.5 + 0.24 * Math.min(speed, 9)) * (1 + 0.08 * back + 0.04 * across);
+// How heavily he steps.
+const weight = (speed, back = 0) => (0.3 + 0.14 * back) * smooth((speed - 0.3) / 2) + (0.7 - 0.24 * back) * clamp((speed - 2) / 6) ** 0.85;
+
 // The carry with both hands, at `t`, before any windup or tuck.
+// mv: { side, gait (steps taken), step (their weight) }.
 function carryAt(s, t, T, under, mv) {
   const d = s.drop, held = t - T;
   const set = d.setTime || 1.2;
-  // Steps: about three a second.
-  const step = t * Math.PI * 3.1;
   const dropping = span(t, T, T + 0.3) * (1 - span(t, set - 0.15, set + 0.2));
   const left = leftAt(s, t);
-  const moving = smooth((mv.speed - 1.2) / 3.5);
   const loose = left !== null ? span(t, left, left + 0.3) : d.boot ? dropping : 0;
-  const live = Math.max(dropping * 0.8, moving * (left !== null || t > set ? 1 : 0.6));
-  const side = clamp(mv.side / 6, -1, 1) * Math.max(loose, moving * 0.6);
+  const live = Math.min(1, mv.step * 1.6);
+  const side = clamp(mv.side / 6, -1, 1) * Math.max(loose, 0.5 * live * (1 - dropping));
+  // One bob a step and one sway a stride, both hands as one.
+  const sway = Math.sin(mv.gait * Math.PI), bob = Math.sin(mv.gait * Math.PI * 2);
   let p = shifted(POSES.carry,
-    0.035 * Math.sin(step) * live + 0.1 * side + 0.03 * dropping,
-    -0.05 * dropping - 0.035 * Math.abs(Math.cos(step)) * live + 0.03 * loose * moving,
+    0.022 * sway * live + 0.1 * side + 0.03 * dropping,
+    -0.03 * dropping - 0.02 * bob * live + 0.04 * loose,
     -0.02 * loose);
-  p = turned(p, [0, 0, 1], -0.35 * side - 0.12 * dropping);
-  p = turned(p, [0, 1, 0], 0.05 * Math.sin(step) * live);
+  p = turned(p, [0, 0, 1], -0.3 * side - 0.1 * dropping);
+  p = turned(p, [0, 1, 0], 0.04 * sway * live);
   if (d.fake && !d.mesh) {
-    const end = Math.max(d.fake, T + 0.4);
-    const k = span(t, T + 0.02, T + 0.3) * (1 - span(t, end - 0.05, end + 0.3));
+    const end = fakeEnd(d, T);
+    const k = span(t, T + 0.05, T + 0.32) * (1 - span(t, end - 0.05, end + 0.3));
     if (k > 0) {
+      // Out toward the side the back comes from.
       const rb = s.byRole && s.byRole.rb;
-      const way = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 2, -1, 1) : 0;
-      p = mixPose(p, shifted(POSES.fake, 0.3 * way, 0), k);
+      const way = rb && rb.home && s.qbStart ? clamp((rb.home.x - s.qbStart.x) / 1.5, -1, 1) : 0;
+      const out = turned(shifted(POSES.fake, 0.16 * way, 0), [0, 0, 1], -0.2 * way);
+      p = mixPose(p, out, k);
     }
   }
+  if (d.mesh) return p;
   if (under) {
-    const rise = d.fake ? 0.3 : HOLD.risen;
+    const rise = d.fake ? 0.34 : HOLD.risen;
     if (held < HOLD.seat) return mixPose(POSES.take, POSES.seat, span(held, 0, HOLD.seat));
     return mixPose(POSES.seat, p, span(held, HOLD.seat, rise));
   }
   if (held < HOLD.give) return mixPose(POSES.catch, POSES.give, 1 - (1 - clamp(held / HOLD.give)) ** 2);
-  return mixPose(POSES.give, p, span(held, HOLD.give * 0.8, HOLD.found));
+  return mixPose(POSES.give, p, span(held, HOLD.give, HOLD.found));
 }
 
+// The share of the windup at which the hands part.
+const PART = 0.5;
 // The windup from `p`, w from 0 to 1.
 function windAt(p, w, lob) {
-  const cock = lob ? shifted(POSES.cock, 0, 0.08) : POSES.cock;
   if (w <= 0) return p;
-  if (w < 0.45) return mixPose(p, POSES.load, span(w, 0, 0.45));
-  if (w < 0.72) return mixPose(POSES.load, POSES.part, (w - 0.45) / 0.27);
-  return mixPose(POSES.part, cock, 1 - (1 - clamp((w - 0.72) / 0.28)) ** 2);
+  if (w < PART) return mixPose(p, POSES.load, smooth(w / PART) * 0.6 + (w / PART) * 0.4);
+  const cock = lob ? shifted(POSES.cock, 0, 0.08 * lob) : POSES.cock;
+  const k = clamp((w - PART) / (1 - PART));
+  return mixPose(POSES.load, cock, k * (1.5 - 0.5 * k));
 }
 
 // The way the ball sets off.
@@ -332,15 +388,14 @@ export function reachArm(sh, wrist, la, lb, hint) {
 
 // ------------------------------------------------------------ the holder
 
+const still = () => ({ of: null, t: -1, wind: 0, lob: 0, w: 0, side: 0, gait: 0, step: 0, going: false, ran: null, from: null, shot: null, last: null, was: "" });
+const moved = (M) => ({ side: M.side, gait: M.gait, step: M.step });
+
 // One per scene. begin() once a frame, then the body calls fit().
 export function createHelmetHold() {
-  const M = { of: null, t: -1, wind: 0, lob: 0, w: 0, side: 0, speed: 0, ran: null, from: null, shot: null, last: null, was: "" };
+  const M = still();
   const hold = { tag: "", fit, ball: null, arms: null, w: 0, gap: (pt) => offShell(pt, hold.ball.at, hold.ball.pose, hold.ball.size) };
   let now = null;
-
-  function reset(of) {
-    Object.assign(M, { of, t: -1, wind: 0, lob: 0, w: 0, side: 0, speed: 0, ran: null, from: null, shot: null, last: null, was: "" });
-  }
 
   // ctx: the scene's. lens: { view(eye), windup }. Returns the hold to put
   // on his item, or null.
@@ -354,44 +409,55 @@ export function createHelmetHold() {
     const t = (s.t || 0) + lead;
     const of = s.offense || s;
     const fresh = cut || M.of !== of || t < M.t - 1e-4 || t - M.t > 0.3 || s.phase === "presnap";
-    if (fresh) reset(of);
+    if (fresh) Object.assign(M, still(), { of });
     const step = fresh ? 0 : Math.max(0, t - M.t);
     M.t = t;
     let ph = holdPhase(s, lead, kind);
-    if (ph && ph.kind === "windup" && lens.windup && isShovel(s, lens.windup.id)) ph = null;
     const tape = !!s.tape || !!ctx.replay;
 
-    // How fast and which way he moves, across the view.
+    // How fast and which way he moves, across the view, and his steps.
     const v0 = lens.view(null);
-    const vx = s.qb.vx || 0, vy = s.qb.vy || 0;
-    const side = vx * v0.r[0] + vy * v0.r[1], speed = Math.hypot(vx, vy);
-    const ease = fresh || tape ? 1 : 1 - Math.exp(-step * 9);
-    M.side += (side - M.side) * ease;
-    M.speed += (speed - M.speed) * ease;
+    const vx = s.qb.vx || 0, vy = s.qb.vy || 0, speed = Math.hypot(vx, vy);
+    const side = vx * v0.r[0] + vy * v0.r[1];
+    const ahead = vx * v0.f[0] + vy * v0.f[1];
+    const back = speed > 0.3 ? smooth(-ahead / speed) : 0, across = speed > 0.3 ? Math.abs(side) / speed : 0;
+    const rate = cadence(speed, back, across), heavy = weight(speed, back);
+    if (fresh || tape) {
+      Object.assign(M, { side, gait: t * 3.2, step: heavy, going: speed > 0.6 });
+    } else {
+      const ease = 1 - Math.exp(-step * 9);
+      M.side += (side - M.side) * ease;
+      if (!M.going && speed > 0.6) { M.going = true; if (M.step < 0.05) M.gait = 0; }
+      else if (M.going && speed < 0.5) M.going = false;
+      if (M.going || M.step > 0.01) M.gait += rate * step;
+      M.step += (heavy - M.step) * (1 - Math.exp(-step * 12));
+    }
 
     if (ph && ph.kind !== "throw") {
       const q = ph.kind === "windup";
-      const pressing = !q && !tape && !!lens.windup && !ph.flying && ph.kind !== "run" && !isShovel(s, lens.windup.id) && !s.drop.shovel;
+      const pressing = !q && !tape && !!lens.windup && !ph.flying && ph.kind !== "run" && !isShovel(s, lens.windup.id);
       if (tape) M.wind = q ? clamp(ph.since / HOLD.wind) : 0;
-      else if (q || pressing) M.wind = Math.max(clamp(M.wind + step / HOLD.wind), q ? clamp(ph.since / HOLD.wind) * (fresh ? 1 : 0) : 0);
+      else if (q || pressing) M.wind = Math.max(clamp(M.wind + step / HOLD.wind), q && fresh ? clamp(ph.since / HOLD.wind) : 0);
       else M.wind = clamp(M.wind - step / HOLD.unwind);
       const lob = (q && s.throwQueue.throwType === "lob") || (pressing && lens.windup.lob) ? 1 : 0;
-      M.lob = fresh || tape ? lob : clamp(M.lob + (lob ? 1 : -1) * step * 5);
+      if (fresh || tape) M.lob = lob;
+      else if (q || pressing) M.lob = clamp(M.lob + (lob ? 1 : -1) * step * 5);
       if (pressing && M.wind > 0) ph = { ...ph, kind: "windup", since: M.wind * HOLD.wind };
       if (ph.kind === "run") {
-        if (ph.since === null) {
-          if (M.ran === null) M.ran = fresh || tape ? t - 1 : t;
-          ph = { ...ph, since: t - M.ran };
-        }
+        // (Timed from when he first took off, whatever marks it later.)
+        const from = ph.since !== null ? t - ph.since : fresh || tape ? t - 1 : t;
+        M.ran = M.ran === null || tape ? from : Math.min(M.ran, from);
+        ph = { ...ph, since: t - M.ran };
       } else M.ran = null;
       M.from = null;
       M.shot = null;
     } else if (ph) {
       const ti = s.throwInfo;
       if (M.shot !== ti.t || tape) {
-        const seen = !fresh && !tape && M.last && M.was !== "throw";
+        const seen = !fresh && !tape && M.last && M.was !== "throw" && M.was !== "";
         const queued = clamp((ti.t - (ti.commandT ?? ti.t)) / HOLD.wind);
-        M.from = { wind: seen ? M.wind : queued, mv: seen ? { side: M.side, speed: M.speed } : { side, speed } };
+        M.from = { wind: seen ? M.wind : queued, mv: moved(M) };
+        if (!seen) M.lob = s.ball.type === "lob" ? 1 : 0;
         M.shot = ti.t;
       }
     } else {
@@ -400,15 +466,14 @@ export function createHelmetHold() {
     }
 
     // Handing over between this hold and his own arms.
-    let want = ph ? 1 : 0;
-    if (ph && ph.flying) want = ph.under ? 1 : span(ph.since, 0, ph.T * 0.75);
-    if (ph && ph.kind === "throw") want = 1 - span(ph.since - ph.lag, HOLD.away, HOLD.away + HOLD.handBack);
-    const timed = !ph ? false : ph.flying || ph.kind === "throw";
-    if (fresh || tape || standIn || (timed && !(ph.kind === "throw" && M.w < 1 && ph.since < ph.lag))) M.w = want;
+    const want = !ph ? 0 : ph.kind === "throw" ? 1 - span(ph.since - ph.lag, HOLD.away, HOLD.away + HOLD.handBack) : 1;
+    const timed = !!ph && (ph.flying || (ph.kind === "throw" && (M.w >= 1 || ph.since >= ph.lag)));
+    if (fresh || tape || standIn || timed) M.w = want;
+    // (Thrown straight out of the mesh, these hands have it by the release.)
+    else if (ph && ph.kind === "throw") M.w = Math.min(1, M.w + ((1 - M.w) * step) / Math.max(step, ph.lag - ph.since + step, 1e-6));
     else M.w = want > M.w ? Math.min(want, M.w + step / HOLD.handBack) : Math.max(want, M.w - step / HOLD.handBack);
     if (!ph && (s.phase === "dead" || s.phase === "presnap" || kind === "down")) M.w = 0;
-    if (M.w <= 0 && !ph) { M.last = null; M.was = ""; return null; }
-    if (!ph && !M.last) return null;
+    if (!ph && (M.w <= 0 || !M.last)) { M.last = null; M.was = ""; M.w = 0; return null; }
     M.was = ph ? ph.kind : "";
     now = { s, ph, lens, standIn, w: smooth(M.w) };
     hold.w = now.w;
@@ -420,48 +485,48 @@ export function createHelmetHold() {
   function solveHold(F, H, L) {
     const { s, ph } = now;
     const T = snapDuration(s), under = T <= SNAP_TIME.center;
-    const mv = { side: M.side, speed: M.speed };
     const both = (p) => {
       const c = place(F, p.at, p.tall);
-      return { c, o: { nose: p.nose, lace: p.lace }, R: onBall(c, p, L, p.R, 1, H), L: onBall(c, p, L, p.L, 0, H) };
+      return { c, o: { nose: p.nose, lace: p.lace }, R: onBall(c, p, L, upright(F, p.R), 1, H), L: onBall(c, p, L, p.L, 0, H) };
     };
     // The guide hand left in front once the hands part.
-    const guideFree = () => free(place(F, [0.08, -0.8, 0.5], [-0.1, -0.62, 0.5]), [0.35, 0.6, 0.7], [0.7, 0.5, -0.4], [-0.6, 0, -1], 0.28, 1.1, 0.3);
+    const guideFree = () => free(place(F, [-0.08, -0.86, 0.5], [-0.1, -0.58, 0.5]), [0.35, 0.7, 0.6], [0.85, 0.05, -0.5], [-0.6, 0, -1], 0.35, 0.8, 0.6);
     const wound = (p, w, lob) => {
       const r = both(windAt(p, w, lob));
-      if (w > 0.45) {
+      if (w > PART) {
         const lc = place(F, POSES.load.at, POSES.load.tall);
         const was = onBall(lc, POSES.load, L, POSES.load.L, 0, H);
-        const k = span(w, 0.45, 0.85);
-        r.L = mixHand(mixHand(r.L, was, span(w, 0.45, 0.6)), guideFree(), k);
+        r.L = mixHand(was, guideFree(), clamp((w - PART) / (1 - PART)) * 0.5 + 0.5 * span(w, PART, 1));
       }
       return r;
     };
 
     if (ph.flying) {
-      const p = under ? POSES.take : POSES.catch;
-      const r = both(p);
       const k = clamp(ph.since / ph.T);
-      // Open hands waiting, closing as it arrives.
-      const open = (under ? 0.03 : 0.05) * (1 - span(k, 0.7, 1));
-      const g = (G) => ({ ...G, off: open, curl: lerp(0.12, G.curl, span(k, 0.75, 1)), spread: 1.6 });
-      r.R = onBall(r.c, p, L, g(p.R), 1, H);
-      r.L = onBall(r.c, p, L, g(p.L), 0, H);
+      // Under center it comes up from below already in his hands.
+      if (under) return both(shifted(POSES.take, 0, -0.4 * (1 - k) ** 2));
+      const p = POSES.catch;
+      const r = both(p);
+      // Open hands come up to wait for it and close as it arrives.
+      const shut = span(k, 0.72, 1), rise = 1 - (1 - clamp(k / 0.6)) ** 2;
+      const c = add(r.c, [0, -0.05 * (1 - rise) * (L / HOLD.length), -0.3 * (1 - rise) * (L / HOLD.length)]);
+      const g = (G) => ({ ...G, off: 0.045 * (1 - shut), curl: lerp(0.12, G.curl, shut), spread: lerp(1.7, G.spread, shut) });
+      r.R = onBall(c, p, L, g(upright(F, p.R)), 1, H);
+      r.L = onBall(c, p, L, g(p.L), 0, H);
       return r;
     }
     if (ph.kind === "throw") return throwAt(F, H, L, T, under, wound, guideFree);
 
-    const p = carryAt(s, ph.t, T, under, mv);
+    const p = carryAt(s, ph.t, T, under, M);
     if (ph.kind === "run") {
       const k = span(ph.since, 0, HOLD.tuck);
-      const step = ph.t * Math.PI * 3.2;
-      const go = smooth((mv.speed - 1) / 4);
-      const sw = Math.sin(step) * go;
-      const tk = shifted(POSES.tuck, 0, 0.012 * sw);
-      const r = both(mixPose(p, tk, k));
-      // The free arm swings.
-      const pump = free(place(F, [-0.42 + 0.05 * sw, -1.12 + 0.3 * sw, 0.42 + 0.06 * sw], [-0.55 + 0.06 * sw, -0.95 + 0.2 * sw, 0.42 + 0.06 * sw]),
-        [0.35, 0.8, 0.45 + 0.3 * sw], [0.9, -0.3, -0.2], [-0.4, -0.6, -1], 0.45, 0.5, 0.5);
+      const sw = Math.sin(M.gait * Math.PI) * Math.min(1, M.step * 1.3);
+      // (Tucking out of a windup comes straight from where that had it.)
+      const r = both(mixPose(windAt(p, M.wind, M.lob), shifted(POSES.tuck, 0, 0.008 * sw), k));
+      if (M.wind > PART) r.L = wound(p, M.wind, M.lob).L;
+      // The free arm swings, the hand relaxed.
+      const pump = free(place(F, [-0.4 + 0.06 * sw, -1.05 + 0.32 * sw, 0.44 + 0.06 * sw], [-0.22 + 0.05 * sw, -0.82 + 0.24 * sw, 0.44 + 0.06 * sw]),
+        [0.35, 0.8, 0.45 + 0.3 * sw], [0.9, -0.3, -0.2], [-0.4, -0.6, -1], 0.4, 0.6, 0.4);
       r.L = mixHand(r.L, pump, k);
       return r;
     }
@@ -470,52 +535,56 @@ export function createHelmetHold() {
 
   function throwAt(F, H, L, T, under, wound, guideFree) {
     const { s, ph } = now;
-    const b = s.ball, ti = s.throwInfo;
+    const b = s.ball;
     const type = RELEASE[b.type] ? b.type : "bullet";
-    const lob = type === "lob" ? 1 : 0;
     const p0 = carryAt(s, b.releaseT, T, under, M.from.mv);
     const w0 = M.from.wind;
     const vel = launch(b);
     const fly = dirIn(F, spiralNose(SPIRALS[type] || SPIRALS.bullet, vel, 0, b.T - ph.lag));
-    // Seen out in front of him, the nose leaves a little under its line of
-    // flight and comes onto it once clear of the hand. Laces out to the
-    // right, the hand under and behind.
-    const nose = unit([clamp(fly[0], -0.5, 0.5) * 0.6, Math.max(0.6, fly[1]), clamp(fly[2], -0.1, 0.7) * 0.6]);
-    const end = poseOf(nose, [1, 0, 0.15]);
     const rel = place(F, RELEASE[type][0], RELEASE[type][1]);
-    const RG = { ...THROW, s: -0.38, tilt: -40, elbow: [0.3, 0.2, -1] };
+    // Seen out in front of him, the nose points on downfield and up, and
+    // comes onto its line of flight once clear of the hand. Laces out to
+    // the right, the hand under and behind.
+    const nose = unit([clamp(fly[0], -0.5, 0.5) * 0.6 + 0.3 * rel[0], Math.max(0.6, fly[1]), clamp(fly[2], -0.1, 0.7) * 0.7 + 0.35]);
+    const end = poseOf(nose, [1, 0, 0.5]);
     const tuckL = free(place(F, [-0.5, -1.5, 0.3], [-0.6, -1.4, 0.3]), [0.5, 0.6, 0.6], [0.6, -0.2, 0.6], [-0.6, -0.5, -1], 0.5, 0.6, 0.5);
     const k = clamp(ph.since / Math.max(ph.lag, 1e-3));
     // Whatever of the windup is left is done in the first part.
-    const pre = 0.55 * (1 - w0);
+    const pre = 0.5 * (1 - w0);
     const start = wound(p0, w0, M.lob);
     let r;
+    let up = 0;
     if (k < pre) {
       r = wound(p0, lerp(w0, 1, k / pre), M.lob);
     } else {
       const top = windAt(p0, 1, M.lob);
       const u = clamp((k - pre) / (1 - pre));
-      const e = u * u * (1.6 - 0.6 * u);
+      const e = u * (0.6 + 0.4 * u);
       const c0 = place(F, top.at, top.tall);
-      const mid = alongBy(mix(c0, rel, 0.5), [0.3, 0, 1], 0.06);
+      const mid = alongBy(mix(c0, rel, 0.5), [1, 0, 0.3], 0.07);
       const c = mix(mix(c0, mid, e), mix(mid, rel, e), e);
-      const o = blendPose(top, end, smooth(u));
-      r = { c, o, R: onBall(c, o, L, mixGrip(top.R, RG, u), 1, H), L: start.L };
+      const o = u < 0.5 ? blendPose(top, OVER, u * 2) : blendPose(OVER, end, u * 2 - 1);
+      r = { c, o, R: onBall(c, o, L, mixGrip(upright(F, top.R), LET_GO, smooth(u)), 1, H), L: start.L };
+      up = smooth(u);
     }
-    r.L = mixHand(w0 > 0.45 ? start.L : mixHand(start.L, guideFree(), span(k, 0, 0.6)), tuckL, span(ph.since, ph.lag * 0.5, ph.lag + 0.18));
+    r.up = up;
+    const from = w0 > PART ? start.L : mixHand(start.L, guideFree(), span(k, 0, 0.6));
+    r.L = mixHand(from, tuckL, span(ph.since, ph.lag * 0.5, ph.lag + 0.16));
     r.rel = rel;
     r.end = end;
     const after = ph.since - ph.lag;
     if (after > 0) {
       const f = clamp(after / HOLD.follow);
       const e = 1 - (1 - f) ** 2;
-      const R0 = onBall(rel, end, L, RG, 1, H);
-      const mid = place(F, [0.4, -0.3, 0.6], [0.35, -0.25, 0.6]);
-      const low = place(F, [0.0, -1.3, 0.48], [-0.1, -1.2, 0.48]);
+      const R0 = onBall(rel, end, L, LET_GO, 1, H);
+      const mid = place(F, [0.44, -0.15, 0.64], [0.38, -0.15, 0.64]);
+      const low = place(F, [0.18, -1.3, 0.56], [0.05, -1.25, 0.56]);
       const at = mix(mix(R0.at, mid, e), mix(mid, low, e), e);
-      // Thumb turns down, palm out.
-      const fin = free(at, [-0.5, 0.8, -0.3], [0.6, 0.55, 0.5], [0.8, -0.2, -0.8], 0.3, 0.9, 0.3);
-      r.R = { ...mixHand({ ...R0, curl: 0.3 }, fin, span(f, 0, 0.7)), at, on: 0 };
+      // The wrist flexes and the forearm turns over: thumb down, palm out.
+      const through = free(at, [-0.1, 0.8, 0.5], [-0.2, 0.5, -0.8], [0.4, -0.5, -1], 0.3, 0.9, 0.4, -0.8);
+      const fin = free(at, [-0.3, 0.85, -0.45], [0.9, 0.2, -0.3], [0.4, -0.5, -1], 0.35, 0.8, 0.4, -0.8);
+      const h = f < 0.3 ? mixHand({ ...R0, curl: 0.3 }, through, f / 0.3) : mixHand(through, fin, clamp((f - 0.3) / 0.4));
+      r.R = { ...h, at, on: 0 };
       const gone = span(after, HOLD.follow, HOLD.away);
       if (gone > 0) r.R = { ...r.R, at: add(r.R.at, [0.1 * gone, -0.1 * gone, -0.3 * gone]) };
       r.c = rel;
@@ -524,33 +593,45 @@ export function createHelmetHold() {
     return r;
   }
 
-  // body: { eye, shoulders: [l, r], upper, fore, wrist, finger, skin } in
-  // yards at full size. Returns the arms in the world.
+  // body: { eye, upper, fore, wrist, skin } in yards at full size.
+  // Returns the arms in the world.
   function fit(body) {
     if (!now) return null;
     const F = frameOf(now.lens.view(now.standIn ? null : body.eye));
     const z = sizeIn(F);
     const L = HOLD.length * z;
     const g = HOLD.arm * z * (body.fit || 1);
-    const H = { wrist: body.wrist * g, finger: body.finger * g, skin: body.skin * g };
+    const H = { wrist: body.wrist * g, skin: body.skin * g };
     let r;
     if (now.ph) { r = solveHold(F, H, L); M.last = r; }
     else r = M.last;
     const long = body.long ? HOLD.long : 1;
-    const la = body.upper * g * long, lb = body.fore * g * long;
+    const la = body.upper * g * long, lb = body.fore * g * long * (1 + 0.6 * F.tall);
     const arms = [r.L, r.R].map((h, i) => {
       const wrist = alongBy(h.at, h.along, -H.wrist);
-      const root = mul(SHOULDERS[i], z);
+      const up = i ? r.up || 0 : 0;
+      const home = F.tall > 0 ? mix(SHOULDERS[i], TALL_SHOULDERS[i], F.tall) : SHOULDERS[i];
+      const root = mul(up ? mix(home, THROWN, up * (1 - 0.6 * F.tall)) : home, z);
       // The elbow swings part of the way behind the hand, so the wrist
       // bends no further than a wrist does.
-      const hint = add(unit(h.elbow), mul(h.along, -0.6));
-      const a = reachArm(root, wrist, la, lb, hint);
+      const down = F.tall > 0 ? mix(unit(h.elbow), [i ? 0 : -0.2, -0.2, -1], 0.5 * F.tall) : unit(h.elbow);
+      const hint = add(down, mul(h.along, -0.45 * (1 - 0.3 * F.tall) - 0.55 * up));
+      let a = reachArm(root, wrist, la, lb, hint);
+      if (F.tall > 0) {
+        // In an upright picture the forearm drops steeply out of the lower
+        // edge and the upper arm stays behind the eye.
+        const drop = unit([clamp(-0.6 * h.along[0], -0.45, 0.45) + (i ? 0.1 : -0.1), -0.3 - 0.3 * Math.max(0, h.along[1]), -1]);
+        const elbow = alongBy(wrist, drop, lb);
+        const sh = alongBy(elbow, unit([(i ? 0.1 : -0.1), -1, -0.6]), la);
+        a = { sh: mix(a.sh, sh, F.tall), elbow: mix(a.elbow, elbow, F.tall), wrist, reach: lerp(a.reach, length(sub(wrist, sh)) / (la + lb), F.tall), drawn: length(sub(a.sh, root)) * (1 - F.tall) };
+      }
       return { sh: out(F, a.sh), elbow: out(F, a.elbow), wrist: out(F, a.wrist), at: out(F, h.at), along: dirOut(F, h.along), face: dirOut(F, h.face),
-        curl: h.curl, spread: h.spread, thumb: h.thumb, open: h.open, on: h.on, reach: a.reach, drawn: length(sub(a.sh, root)) };
+        curl: h.curl, spread: h.spread, thumb: h.thumb, open: h.open, on: h.on, reach: a.reach, drawn: a.drawn ?? length(sub(a.sh, root)) };
     });
     const o = { nose: dirOut(F, r.o.nose), lace: dirOut(F, r.o.lace) };
     const ph = now.ph;
     hold.arms = arms;
+    hold.under = out(F, [0, -0.3, -1.2]);
     hold.scale = g;
     hold.ball = { at: out(F, r.c), pose: o, size: L, w: now.w, kind: ph ? ph.kind : "out",
       rel: r.rel ? out(F, r.rel) : null, end: r.end ? { nose: dirOut(F, r.end.nose), lace: dirOut(F, r.end.lace) } : null };
@@ -560,7 +641,7 @@ export function createHelmetHold() {
   // Arms alone under the camera while the game keeps his body out of sight.
   function standIn(ctx, lens, uni, build, cold) {
     const s = ctx.state;
-    if (!lens || ctx.driven || ctx.replay || s.tape || ctx.huddle || !s.qb || ctx.eyes !== s.qb.id || s.phase !== "live") return null;
+    if (!lens || ctx.driven || ctx.huddle || !s.qb || ctx.eyes !== s.qb.id || s.phase !== "live") return null;
     if (snapDuration(s) > SNAP_TIME.center) return null;
     const v = lens.view(null);
     if (Math.hypot(v.at[0] - s.qb.x, v.at[1] - s.qb.y) > 4) return null;

@@ -223,7 +223,7 @@ export function createSkinned(opts) {
     finger[t].fan = V3().crossVectors(tf, open).normalize().applyQuaternion(bi[t]);
     finger[t].fanBy = 0.7;
     const L = limb[side];
-    return { side, inv: new THREE.Quaternion().setFromRotationMatrix(m).invert(), palmOut, along, wrist: hand.distanceTo(bp[L.iPalm]), fingers: bp[L.iPalm].distanceTo(bp[B(`middle_04_leaf_${s}`)]), fore: bp[B(`lowerarm_${s}`)].distanceTo(hand), iSh: B(`upperarm_${s}`), iEl: B(`lowerarm_${s}`), q: new THREE.Quaternion(), on: null };
+    return { side, inv: new THREE.Quaternion().setFromRotationMatrix(m).invert(), palmOut, wrist: hand.distanceTo(bp[L.iPalm]), fore: bp[B(`lowerarm_${s}`)].distanceTo(hand), iSh: B(`upperarm_${s}`), iEl: B(`lowerarm_${s}`), q: new THREE.Quaternion(), on: null };
   });
   const inArm = H.bones.map((b) => /^(lowerarm|hand|thumb|index|middle|ring|pinky)_/.test(b.name));
   const iPelvis = B("pelvis");
@@ -1491,8 +1491,7 @@ export function createSkinned(opts) {
     const hr = helmetR * k;
     hc.copy(headLocal).applyQuaternion(qw[iHead]).add(pw[iHead]).multiplyScalar(k);
     const L = limb[1], Hd = held[1];
-    const shoulders = held.map((h) => put([0, 0, 0], hv.copy(lp[h.iSh]).applyQuaternion(qw[parent[h.iSh]]).add(pw[parent[h.iSh]]).multiplyScalar(k)));
-    holding = hold.fit({ eye: [hc.x + fw.x * hr * 0.55, hc.y + fw.y * hr * 0.55, hc.z + fw.z * hr * 0.55 + hr * 0.1], shoulders, upper: L.upperLen * k, fore: Hd.fore * k, wrist: Hd.wrist * k, finger: Hd.fingers * k, skin: 0.016 * k, long: true });
+    holding = hold.fit({ eye: [hc.x + fw.x * hr * 0.55, hc.y + fw.y * hr * 0.55, hc.z + fw.z * hr * 0.55 + hr * 0.1], upper: L.upperLen * k, fore: Hd.fore * k, wrist: Hd.wrist * k, skin: 0.016 * k, long: true });
   }
   function heldArm(side, from, J, k) {
     const L = limb[side], Hd = held[side], A = holding.arms[side], w = holding.w;
@@ -1502,6 +1501,7 @@ export function createSkinned(opts) {
       arm(L, from, J, k);
       const el = d.clone().multiplyScalar(L.upperLen).add(from);
       const wr = d2.clone().multiplyScalar(Hd.fore).add(el);
+      Hd.own = put(Hd.own || [0, 0, 0], d2.clone().multiplyScalar(L.foreLen).add(el).multiplyScalar(k));
       const q = new THREE.Quaternion().setFromRotationMatrix(frame(tm, L.arm[1].to, L.arm[1].pole, e2, e3)).multiply(L.arm[1].inv);
       own = { sh: from.clone(), el, wr, q };
     }
@@ -1542,6 +1542,22 @@ export function createSkinned(opts) {
     const twist = Math.atan2(t1.crossVectors(hv, hw).dot(d2), hv.dot(hw));
     L.arm[1].pole.copy(pole).applyAxisAngle(d2, twist * 0.75);
   }
+  // While his arms are drawn for the view from his helmet, the rest of him
+  // is drawn down out of that view, each shoulder to where its arm hangs.
+  const ofArm = H.bones.map((b, i) => inArm[i] || /^upperarm/.test(b.name));
+  const clavOf = H.bones.map((b) => (/^clavicle_l/.test(b.name) ? 0 : /^clavicle_r/.test(b.name) ? 1 : -1));
+  function tuckTrunk(out, k) {
+    const w = holding.w;
+    const g = 1 + (0.02 - 1) * w;
+    for (let i = 0; i < nb; i++) {
+      if (ofArm[i]) continue;
+      const c = clavOf[i];
+      if (c >= 0) hv.fromArray(holding.arms[c].sh);
+      else hv.fromArray(holding.under);
+      hv.multiplyScalar(1 / k).lerp(sits[i], 1 - w);
+      write(out, i * 16, turn[i], size[i] * g, k, hv, bp[i]);
+    }
+  }
   // Draws a written bone out along `dir` about the point `p`.
   function stretch(out, o, dir, by, p, k) {
     const e = by - 1;
@@ -1554,37 +1570,48 @@ export function createSkinned(opts) {
     }
   }
   // How far the end of a finger bone stands off the ball with the bone bent
-  // `a`, less the thickness of the finger.
-  const tip = V3();
+  // `a`, less the thickness of the finger. `reachOf` sets up the bone: its
+  // end turns about `bendAx` from `bend0` toward `bend1`, off the point `bendC`.
   const tipAt = [0, 0, 0];
-  function tipGap(i, f, a, scale, k, pad) {
-    tip.copy(f.next).multiplyScalar(scale).applyQuaternion(hq.copy(qw[i]).multiply(qf.setFromAxisAngle(f.axis, a))).add(sits[i]);
-    tipAt[0] = tip.x * k;
-    tipAt[1] = tip.y * k;
-    tipAt[2] = tip.z * k;
-    return holding.gap(tipAt) - pad;
+  const bendAx = V3(), bendC = V3(), bend0 = V3(), bend1 = V3();
+  let tipPad = 0;
+  function reachOf(i, f, scale, k, pad) {
+    bendAx.copy(f.axis).applyQuaternion(qw[i]);
+    bend0.copy(f.next).multiplyScalar(scale * k).applyQuaternion(qw[i]);
+    bendC.copy(bendAx).multiplyScalar(bendAx.dot(bend0));
+    bend0.sub(bendC);
+    bend1.crossVectors(bendAx, bend0);
+    bendC.addScaledVector(sits[i], k);
+    tipPad = pad;
+  }
+  function tipGap(a) {
+    const co = Math.cos(a), si = Math.sin(a);
+    tipAt[0] = bendC.x + bend0.x * co + bend1.x * si;
+    tipAt[1] = bendC.y + bend0.y * co + bend1.y * si;
+    tipAt[2] = bendC.z + bend0.z * co + bend1.z * si;
+    return holding.gap(tipAt) - tipPad;
   }
   // The bend that lays the end of the bone on the ball.
   function wrapBend(i, f, scale, k) {
-    const pad = (f.joint === 2 ? 0.008 : 0.011) * scale * k;
-    const lo = f.thumb ? -0.5 : f.joint === 0 ? -0.6 : -0.3;
+    reachOf(i, f, scale, k, (f.joint === 2 ? 0.008 : f.thumb && f.joint === 0 ? 0.022 : 0.011) * scale * k);
+    const lo = f.thumb ? (f.joint === 0 ? -0.9 : -0.6) : f.joint === 0 ? -0.6 : -0.3;
     const hi = f.thumb ? 0.6 : f.joint === 0 ? 1.0 : 1.2;
     let a = lo;
-    let ga = tipGap(i, f, a, scale, k, pad);
+    let ga = tipGap(a);
     if (ga <= 0) return lo;
     let best = a, least = ga;
     const N = 6;
     for (let n = 1; n <= N; n++) {
       let b = lo + ((hi - lo) * n) / N;
-      const gb = tipGap(i, f, b, scale, k, pad);
+      const gb = tipGap(b);
       if (gb <= 0) {
         let g1 = gb;
-        for (let m = 0; m < 4; m++) {
-          const c = a + ((b - a) * ga) / (ga - g1);
-          const gc = tipGap(i, f, c, scale, k, pad);
-          if (gc > 0) { a = c; ga = gc; } else { b = c; g1 = gc; }
+        for (let m = 0; m < 3; m++) {
+          const mid = a + ((b - a) * ga) / (ga - g1);
+          const gc = tipGap(mid);
+          if (gc > 0) { a = mid; ga = gc; } else { b = mid; g1 = gc; }
         }
-        return (a + b) / 2;
+        return a + ((b - a) * ga) / (ga - g1);
       }
       if (gb < least) { least = gb; best = b; }
       a = b;
@@ -1760,9 +1787,13 @@ export function createSkinned(opts) {
       fw.fromArray(J.headFwd);
       pose(pl.bones, J, k, near, !!it.headless, it.hold && it.headless && !hideBody ? it.hold : null);
       if (it.standIn) show.shade[pl.n] = 0;
+      const tucked = holding && (near || it.standIn);
+      if (tucked) show.number[pl.n] = 0;
+      if (tucked && !near) tuckTrunk(pl.bones, k);
       if (near) {
         pl.near.mesh.visible = true;
         pl.near.mesh.skeleton.boneMatrices.set(pl.bones);
+        if (tucked) tuckTrunk(pl.near.mesh.skeleton.boneMatrices, k);
         pl.near.mesh.skeleton.boneTexture.needsUpdate = true;
       }
 
@@ -1789,7 +1820,7 @@ export function createSkinned(opts) {
         painted = true;
       }
 
-      if (!hideBody) {
+      if (!hideBody && !tucked) {
         hung.p = p;
         hung.b = b;
         hung.uni = it.uni;
@@ -1815,6 +1846,12 @@ export function createSkinned(opts) {
       inHands.arms[0].hand = hands[0];
       inHands.arms[1].hand = hands[1];
       inHands.k = k;
+      if (holding && holding.w < 1) {
+        // Where his own hands would have the ball, to come from.
+        inHands.arms[0].hand = held[0].own;
+        inHands.arms[1].hand = held[1].own;
+        holding.ball.own = ballInHands(inHands, it.pose);
+      }
       info.set(p.id, {
         head: [hc.x, hc.y, hc.z + hr * 1.25],
         eye: [hc.x + fw.x * hr * 0.55, hc.y + fw.y * hr * 0.55, hc.z + fw.z * hr * 0.55 + hr * 0.1],
