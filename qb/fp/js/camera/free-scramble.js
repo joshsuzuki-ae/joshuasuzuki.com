@@ -114,9 +114,9 @@ export function keepInFilm(s, ctx, out, floor = -Infinity) {
   if (ridesWith(s, ctx)) {
     // How fast that carries the camera, for the chase to take over.
     const h = 0.05;
-    const on = place({ x: out.x, y: out.y, z: out.z, pitch: out.pitch, fov: out.fov }, ctx, x + (s.qb.vx || 0) * h, y + (s.qb.vy || 0) * h, w, floor);
+    const was = place({ x: out.x, y: out.y, z: out.z, pitch: out.pitch, fov: out.fov }, ctx, x - (s.qb.vx || 0) * h, y - (s.qb.vy || 0) * h, w, floor);
     place(out, ctx, x, y, w, floor);
-    if (s.offense) rides.set(s.offense, { t, x: out.x, y: out.y, vx: (on.x - out.x) / h, vy: (on.y - out.y) / h });
+    if (s.offense) rides.set(s.offense, { t, x: out.x, y: out.y, vx: (out.x - was.x) / h, vy: (out.y - was.y) / h });
     return out;
   }
   return place(out, ctx, x, y, w, floor);
