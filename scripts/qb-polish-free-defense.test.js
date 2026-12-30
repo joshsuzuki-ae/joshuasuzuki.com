@@ -1,0 +1,377 @@
+// How the defense and the receivers answer a freely steered quarterback
+// (qb/js/sim/free-scramble-defense.js and its hooks in qb/js/sim/engine.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSnap, command, step, DT, predictRoute } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { CONCEPTS, dropFor } from "../qb/js/sim/offense.js";
+import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
+import { freeReady } from "../qb/js/sim/free-scramble.js";
+import { DEFEND, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freePressure } from "../qb/js/sim/free-scramble-defense.js";
+
+// `quiet` puts the rush on the ground, so that the rest can be watched.
+function snap(more = {}, { quiet = false } = {}) {
+  const s = createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, scramble: true, freeScramble: true, ...more });
+  command(s, { type: "snap" });
+  if (quiet) for (const r of s.rushers) r.down = 99;
+  return s;
+}
+const steer = (s, x, y, pace) => command(s, pace === undefined ? { type: "move", x, y, manual: true } : { type: "move", x, y, manual: true, pace });
+function wait(s, sec, until = () => false) {
+  for (let i = 0; i < Math.round(sec / DT) && s.phase === "live" && !until(s); i++) step(s);
+  return s;
+}
+function go(s, x, y, sec, pace, until) {
+  steer(s, x, y, pace);
+  return wait(s, sec, until);
+}
+const stop = (s, sec = 0.5) => go(s, 0, 0, sec);
+const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const awake = (s) => !!s.free && !!s.free.def && s.free.def.awake !== null;
+const off = (s) => s.qb.x - s.ballX;
+const depth = (s) => s.los - s.qb.y;
+const set = (more, o) => {
+  const s = snap(more, o);
+  return wait(s, s.drop.setTime + 0.2);
+};
+const cover = (s) => s.defense.filter((d) => !d.rush && d.ai.assign);
+const men = (s) => s.free.def.men;
+const chasing = (s) => cover(s).filter((d) => men(s)[d.id] && men(s)[d.id].chase !== null);
+const out = (s) => !!s.scramble;
+const tuned = (over, fn) => {
+  const was = { ...DEFEND };
+  Object.assign(DEFEND, over);
+  try {
+    return fn();
+  } finally {
+    Object.assign(DEFEND, was);
+  }
+};
+
+test("the hooks do nothing before he is steered", () => {
+  const s = set();
+  assert.equal(s.free, undefined);
+  const r = s.rushers[0];
+  assert.equal(freeRush(s, r, DT), false);
+  assert.equal(freeCover(s, cover(s)[0], DT, {}), false);
+  assert.equal(freeBlock(s, s.blockers[0], DT), false);
+  assert.equal(freeReceiver(s, s.receivers[0], DT), false);
+  assert.equal(freeDrillTarget(s, s.receivers[0], 1), null);
+  assert.equal(freeTackler(s), null);
+  assert.equal(freeTackler(s, {}), undefined);
+  assert.equal(freeMiss(s, r), 0.28);
+  assert.equal(freePressure(s, null), null);
+});
+
+test("pocket steps leave the defense asleep", () => {
+  for (const formation of ["gunDoubles", "ucDoubles"]) {
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const s = set({ formation }, { quiet: true });
+      stop(go(s, x, y, 0.15), 0.2);
+      stop(go(s, x, y, 0.12), 0.4);
+      assert.ok(s.free.def, "the defense is watching");
+      assert.ok(!awake(s), `${formation} two taps ${x},${y}`);
+      assert.equal(freeRush(s, s.rushers[0], DT), false);
+      assert.equal(freePressure(s, null), null);
+      assert.equal(s.free.threat, null);
+    }
+    // A tap during the drop, and shuffling back and forth.
+    const s = snap({ formation }, { quiet: true });
+    wait(s, 2, freeReady);
+    stop(go(s, 1, 0, 0.12), 1);
+    for (let i = 0; i < 4; i++) stop(go(s, i % 2 ? -1 : 1, 0, 0.3, 0), 0.1);
+    assert.ok(!awake(s), `${formation} shuffling`);
+    // The engine's own climb after a step is pocket footwork too.
+    const c = stop(go(set({ formation }, { quiet: true }), 1, 0, 0.12), 0.3);
+    assert.ok(command(c, { type: "climb" }));
+    wait(c, 0.8);
+    assert.ok(!awake(c), `${formation} climb`);
+  }
+});
+
+test("a break out of the pocket wakes the defense before he has left it", () => {
+  const s = go(set({}, { quiet: true }), 1, 0, 2, 1, awake);
+  assert.ok(awake(s));
+  assert.ok(!s.scramble);
+  assert.equal(s.free.def.side, 1);
+  // Settled again inside the pocket, it stands down.
+  stop(s, 1.2);
+  assert.ok(!s.scramble);
+  assert.ok(!awake(s));
+});
+
+test("under pressure a step one way and a run back the other wakes them sooner", () => {
+  const wake = (pressed) =>
+    tuned({ pressed }, () => {
+      const s = go(set({}, { quiet: true }), -1, 0, 0.3, 1);
+      const t0 = s.t;
+      go(s, 1, 0, 2, 1, awake);
+      assert.ok(awake(s) && !s.scramble);
+      return s.t - t0;
+    });
+  assert.ok(wake(99) < wake(-1) - 0.1);
+});
+
+test("at any pace the defense reads where he is and where he is going", () => {
+  const q = { quiet: true };
+  // Walking out.
+  const s = go(set({}, q), 1, 0, 3, 0, awake);
+  assert.ok(awake(s) && !s.scramble, "walk out");
+  assert.ok(Math.hypot(s.qb.vx, s.qb.vy) < DEFEND.wakeSpeed);
+  assert.equal(s.free.def.side, 1);
+  // Tapping out, with pauses between.
+  const t = set({}, q);
+  for (let i = 0; i < 12 && !awake(t); i++) {
+    go(t, -1, 0, 0.15, undefined, awake);
+    if (!awake(t)) stop(t, 0.3);
+  }
+  assert.ok(awake(t) && !t.scramble, "taps out");
+  assert.equal(t.free.def.side, -1);
+  // Walking up to the line and walking back.
+  const u = go(set({}, q), 0, 1, 3, 0, awake);
+  assert.ok(awake(u) && depth(u) > 1, "walk up");
+  const b = go(set({}, q), 0, -1, 3, 0, awake);
+  assert.ok(awake(b) && !b.scramble, "walk back");
+  // Heading back in from out wide is no break.
+  const wakeAt = DEFEND.driftOut;
+  tuned({ driftOut: 99 }, () => {
+    const w = stop(go(set({}, q), 1, 0, 3, 0, (z) => off(z) > 3.4));
+    DEFEND.driftOut = wakeAt;
+    go(w, -1, 0, 0.4, 0);
+    assert.ok(!awake(w), "coming back in");
+  });
+});
+
+test("the edge rusher sheds his block and keeps contain", () => {
+  for (const pace of [1, 0]) {
+    const s = go(set(), 1, 0, 3, pace, awake);
+    assert.ok(awake(s));
+    const D = s.free.def;
+    assert.equal(D.escape, false);
+    const edge = s.byId[D.edge];
+    assert.ok(edge && edge.x > s.ballX, "the contain man is on his side");
+    const b = s.byId[edge.rush.blockerId];
+    const was = edge.rush.phase;
+    wait(s, 1.2, () => edge.rush.phase === "free");
+    assert.equal(edge.rush.phase, "free");
+    if (b) assert.equal(b.block.engaged, false);
+    if (was === "engaged") assert.ok(edge.rush.engagedT >= edge.rush.winT - 1e-6);
+    assert.ok(D.cutAny, "he came off early");
+    // That early shed doesn't pass for pressure that drove him out.
+    wait(s, 2, out);
+    if (s.scramble) assert.equal(s.free.left.pressure, "clean");
+  }
+  // The rest come off their blocks too, each after a beat.
+  const s = go(set(), 1, -0.2, 3, 1, out);
+  const times = Object.values(men(s)).map((m) => m.on);
+  assert.ok(new Set(times).size > 3, "recognition varies");
+  wait(s, 2.5);
+  assert.ok(s.phase !== "live" || s.rushers.every((r) => r.rush.phase === "free"));
+});
+
+test("fleeing and dodging are run down", () => {
+  const held = (seed, fn) => {
+    const s = snap({ seed });
+    wait(s, 10, fn);
+    return s.t;
+  };
+  const flee = (s) => {
+    if (freeReady(s)) steer(s, 0, -1);
+  };
+  const dodge = (s) => {
+    if (s.pressure.ttc > 1.2 && !s.free) return;
+    const r = s.rushers.reduce((a, b) => (gap(a, s.qb) < gap(b, s.qb) ? a : b));
+    const dx = s.qb.x - r.x;
+    const dy = Math.min(s.qb.y - r.y, 0.2);
+    steer(s, Math.abs(off(s)) > 15 ? -Math.sign(off(s)) : dx || 1, depth(s) > 16 ? 0 : dy);
+  };
+  let a = 0;
+  let f = 0;
+  let d = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    a += held(seed);
+    f += held(seed, flee);
+    d += held(seed, dodge);
+  }
+  assert.ok((f - a) / 6 < 2, `fleeing adds ${(f - a) / 6}`);
+  assert.ok((d - a) / 6 < 2.2, `dodging adds ${(d - a) / 6}`);
+  // Deep behind his drop the chase stays on him whichever way he cuts.
+  const s = go(set({}, { quiet: true }), 0, -1, 3, 1, (z) => z.setPoint.y - z.qb.y > 9);
+  go(s, 1, 0, 0.6, 1);
+  assert.ok(s.free.def.flee > 0.3);
+});
+
+test("leaving a boot's roll wakes the defense, and following it doesn't", () => {
+  const concept = Object.keys(CONCEPTS).find((k) => dropFor(k, "ucDoubles") === "paBoot");
+  const boot = () => wait(snap({ concept, formation: "ucDoubles" }, { quiet: true }), 3, freeReady);
+  const s = boot();
+  go(s, s.bootSide, 0, 2, 1, (z) => off(z) * z.bootSide > 9);
+  assert.ok(!awake(s));
+  const b = boot();
+  go(b, 0, -1, 3, 1, awake);
+  assert.ok(awake(b) && !b.scramble);
+});
+
+test("attacking the line raises the threat and brings defenders up", () => {
+  const s = go(set({}, { quiet: true }), 1, 0, 3, 1, (z) => off(z) > 8);
+  assert.equal(s.free.threat, null);
+  go(s, 0.3, 1, 2, 1, (z) => z.free.threat !== null);
+  assert.ok(s.free.threat !== null && !s.qbRunner);
+  go(s, 0.3, 1, 2, 1, (z) => chasing(z).length > 0 || depth(z) < 1.5);
+  assert.ok(chasing(s).length > 0, "a defender triggers");
+  assert.ok(chasing(s).length <= DEFEND.trigMax + 1);
+  // Pulling up clears it.
+  go(s, 0, -1, 1, 1);
+  assert.equal(s.free.threat, null);
+});
+
+test("a coverage defender can bring him down behind the line", () => {
+  tuned({ miss: 0, missSide: 0, missMax: 0 }, () => {
+    const s = go(set({}, { quiet: true }), 1, 0, 3, 1, out);
+    const d = cover(s)[0];
+    d.x = s.qb.x + 0.4;
+    d.y = s.qb.y;
+    assert.equal(freeTackler(s), d);
+    step(s);
+    assert.equal(s.result.kind, "sack");
+    assert.equal(s.result.by, d.id);
+  });
+});
+
+test("zones drift with him and man defenders stay on their men", () => {
+  const q = { quiet: true };
+  const mean = (ds) => ds.reduce((a, d) => a + d.x, 0) / ds.length;
+  const roll = (dir) => {
+    const s = go(set({}, q), dir, 0, 3, 1, (z) => Math.abs(off(z)) > 11);
+    return stop(s, 1.5);
+  };
+  const right = roll(1);
+  const left = roll(-1);
+  assert.ok(mean(cover(right)) - mean(cover(left)) > 6, `drift ${mean(cover(right)) - mean(cover(left))}`);
+
+  const s = go(set({ coverage: "cover1" }, q), 1, 0, 3, 1, (z) => off(z) > 10);
+  stop(s, 1.5);
+  const pairs = cover(s).filter((d) => d.ai.assign.t === "man" && men(s)[d.id].chase === null).map((d) => [d, s.byId[d.ai.assign.targetId]]).filter(([, r]) => r && r.status !== "blocking");
+  assert.ok(pairs.length >= 2);
+  const avg = pairs.reduce((a, [d, r]) => a + gap(d, r), 0) / pairs.length;
+  assert.ok(avg < 4, `man gap ${avg}`);
+});
+
+test("receivers spread through his vision and go where the lead expects", () => {
+  for (const coverage of ["cover3", "cover1"]) {
+    const s = go(set({ coverage }, { quiet: true }), 1, 0, 3, 1, (z) => off(z) > 9);
+    stop(s, 1);
+    const recs = s.receivers.filter((r) => freeDrillTarget(s, r));
+    assert.ok(recs.length >= 3);
+    const spots = recs.map((r) => freeDrillTarget(s, r));
+    for (let i = 0; i < spots.length; i++) {
+      assert.ok(spots[i].y > s.los);
+      for (let j = i + 1; j < spots.length; j++) assert.ok(gap(spots[i], spots[j]) > 3, "spots apart");
+    }
+    assert.ok(spots.reduce((a, p) => a + p.x, 0) / spots.length > s.ballX + 3, "toward his side");
+    const guess = recs.map((r) => predictRoute(r, 0.5, s));
+    wait(s, 0.5);
+    const err = recs.reduce((a, r, i) => a + gap(r, guess[i]), 0) / recs.length;
+    assert.ok(err < 1, `${coverage} lead error ${err}`);
+  }
+});
+
+test("the drill keeps a deep man, who climbs on while he has room", () => {
+  const drill = (more) => {
+    const s = go(set(more, { quiet: true }), 1, 0, 3, 1, (z) => off(z) > 9);
+    stop(s, 0.5);
+    const D = s.free.def.drill;
+    const id = Object.keys(D).find((k) => D[k].slot === 0);
+    return { s, r: s.byId[id], rail: D[id] };
+  };
+  for (const concept of ["verts", "smash", "mesh"]) {
+    const { s, r, rail } = drill({ concept });
+    assert.ok(r && r.pos !== "RB", `${concept} has a deep man`);
+    assert.ok(rail.y - s.los >= 20);
+    wait(s, 2);
+    assert.ok(r.y - s.los > 19, `${concept} deep man at ${r.y - s.los}`);
+  }
+  // With room he keeps climbing, and the lead knows where to.
+  tuned({ railRoom: -1 }, () => {
+    const { s, r, rail } = drill({ concept: "smash" });
+    assert.ok(rail.climbs);
+    const y0 = rail.y;
+    const guess = predictRoute(r, 1.5, s);
+    wait(s, 1.5);
+    assert.ok(rail.y > y0 + 3);
+    assert.ok(gap(r, guess) < 1.5, `lead error ${gap(r, guess)}`);
+    wait(s, 1.5);
+    assert.ok(r.y - s.los > DEFEND.rail + 4);
+  });
+  // Capped, he stays at the rail's depth.
+  tuned({ railRoom: 99 }, () => {
+    const { s, rail } = drill({ concept: "smash" });
+    assert.ok(!rail.climbs);
+    wait(s, 2);
+    assert.ok(Math.abs(rail.y - s.los - DEFEND.rail) < 0.5);
+  });
+  // Near the goal line he stays in the end zone.
+  const { s, r } = drill({ los: 85 });
+  wait(s, 2);
+  assert.ok(r.y < END_LINE_OPP);
+});
+
+test("missed tackles are believable", () => {
+  const s = go(set({}, { quiet: true }), 1, 0, 3, 1, out);
+  const D = s.free.def;
+  const d = cover(s)[0];
+  const at = (dx, dy) => {
+    d.x = s.qb.x + dx;
+    d.y = s.qb.y + dy;
+    return freeMiss(s, d);
+  };
+  const front = at(0.8, 0);
+  const side = at(0, 0.8);
+  const back = at(-0.8, 0);
+  assert.ok(side > front && front > back && back > 0);
+  assert.ok(side <= DEFEND.missMax);
+  D.escapes = 1;
+  assert.ok(at(0, 0.8) < side);
+  D.escapes = 0;
+  D.long = 1;
+  assert.ok(at(0, 0.8) < side);
+});
+
+test("a running quarterback is pursued and tackled", () => {
+  let total = 0;
+  let n = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const s = set({ seed, coverage: seed % 2 ? "cover3" : "cover1" }, { quiet: true });
+    go(s, 1, 0, 3, 1, (z) => off(z) > 8);
+    go(s, 0.5, 1, 3, 1, (z) => z.qbRunner);
+    if (!s.qbRunner) continue;
+    go(s, 0, 1, 1.5, 1);
+    if (s.phase === "live") assert.ok(chasing(s).length >= cover(s).length - 1, "everyone pursues");
+    wait(s, 10);
+    assert.equal(s.result.kind, "scramble");
+    total += s.result.yards;
+    n++;
+  }
+  assert.ok(n >= 5);
+  assert.ok(total / n > 2 && total / n < 20, `yards a run ${total / n}`);
+});
+
+test("a sneak from under center is met at once", () => {
+  let sacks = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const s = wait(snap({ seed, formation: "ucDoubles" }), 2, freeReady);
+    go(s, 0, 1, 1, 1, awake);
+    assert.ok(awake(s) && depth(s) > 0.3);
+    wait(s, 10);
+    if (s.result.kind === "sack" || s.result.yards < 6) sacks++;
+  }
+  assert.ok(sacks >= 4, `${sacks} of 6 stopped`);
+});
+
+test("what the defense knows is plain data", () => {
+  const s = go(set(), 1, 0, 3, 1, out);
+  wait(s, 0.5);
+  const D = s.free.def;
+  assert.deepEqual(structuredClone(D), D);
+  for (const v of Object.values(DEFEND)) assert.ok(Number.isFinite(v));
+});

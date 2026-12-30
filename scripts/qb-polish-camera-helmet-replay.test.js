@@ -17,9 +17,12 @@ const goOf = (p) => (p.thrown ? p.release : p.handed ? p.handoff : Infinity);
 const watched = PLAYS.filter(({ play }) => goOf(play) < Infinity && !play.away && play.subject !== play.qb);
 const thrown = watched.filter(({ play }) => play.thrown && play.flight > 8);
 
-// A play kept in his hands, with one move made at `at` seconds.
+// A play kept in his hands, with one move made at `at` seconds. It is
+// played with the pocket movement these crossings were found under, so
+// tuning the free scramble doesn't move them.
 function kept(date, book, at, move) {
   const s = snap(date, book);
+  s.setup = { ...s.setup, freeScramble: false };
   command(s, { type: "set" });
   for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
     command(s, { type: "hut" });
