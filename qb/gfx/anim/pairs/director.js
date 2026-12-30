@@ -51,9 +51,8 @@ const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
 
 // Lays one recorded entry over the pose a man would have.
 export function compose(e, base, out = new Pose((e.pose || base).build), way = e.way) {
-  if (e.edit) return applyEdit(out, base, e.edit);
-  if (e.w >= 0.999 || !base) return out.copy(e.pose);
-  return blendPose(out, base, e.pose, e.w, null, way);
+  const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : blendPose(out, base, e.pose, e.w, null, way);
+  return e.aside ? P.shift(e.aside) : P;
 }
 
 function slotOf(id, e, P) {
@@ -96,8 +95,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
     if (kept && B0 && way) way.track = e.from;
-    const P = compose(e, B0, undefined, way);
-    slots.set(id, slotOf(id, e, e.aside ? P.shift(e.aside) : P));
+    slots.set(id, slotOf(id, e, compose(e, B0, undefined, way)));
   }
   if (kept) for (const id of [...kept.keys()]) if (!slots.has(id.replace("|under", ""))) kept.delete(id);
   return slots;
