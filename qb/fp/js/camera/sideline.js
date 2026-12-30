@@ -7,9 +7,11 @@
 // The drift is mostly a glide sideways and in toward the screen, with the
 // aim held on the screen: the near turf slides past and the screen itself
 // moves by a percent or two of the picture, so a banner placed under it
-// once stays under it. No DOM or WebGL here.
+// once stays under it. In a stadium that names its venue, sideline-venue.js
+// picks the spot, the lens and the move. No DOM or WebGL here.
 
 import { chainSpots, CHAINS } from "../../../js/gameday/sideline.js";
+import { venueIn, standIn, frameVenue, moveIn } from "./sideline-venue.js";
 
 const DEG = Math.PI / 180;
 const CENTER_X = 160 / 6;
@@ -165,17 +167,31 @@ export function steadyScreens(world) {
 // Shares of the slide and the push to try, the fullest first.
 const MOVES = [[1, 1], [1, 0.5], [1.3, 0], [1.2, -0.6], [0.8, 0], [0.5, 0.5], [0.5, 0], [0.25, 0]];
 
+const KIT = { boardBox, SEAT };
+
 // One sideline camera for the page. `aim(cam, key, dt, opts)` adjusts `cam`
 // in place. `key` names the view being shown (app.sideline). `opts`: the
 // picture's `aspect` and `height`, `now` in seconds, `calm` to hold still,
 // `world`, the new renderer's, or null, and `spot` ({ los, togo }) of the ball.
 export function createSidelineDrift() {
   const rest = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
-  const st = { key: null, t: 0, at: "", spot: "", mx: 0, my: 0, seat: { x: 0.5, y: 0.3 }, seen: -Infinity };
+  const st = { key: null, t: 0, at: "", spot: "", mx: 0, my: 0, lift: DRIFT.lift, zoom: DRIFT.zoom, seat: { x: 0.5, y: 0.3 }, seen: -Infinity };
   const now = { x: 0, y: 0 };
 
   function plan(cam, board, world, aspect, height, spot) {
     Object.assign(rest, { x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch, roll: 0, fov: cam.fov });
+    const venue = world && venueIn(world);
+    if (venue) {
+      const clear = world.staging && world.staging.clear;
+      const things = (clear && clear.things) || [];
+      Object.assign(rest, standIn(venue, cam, board, things));
+      frameVenue(venue, rest, board, aspect, height, KIT);
+      seatOf(rest, aspect, board.at[0], board.at[1], board.at[2] - board.h / 2, st.seat);
+      Object.assign(st, moveIn(venue, rest, board, things));
+      return;
+    }
+    st.lift = DRIFT.lift;
+    st.zoom = DRIFT.zoom;
     frameBoard(rest, board, aspect, height, !world);
     seatOf(rest, aspect, board.at[0], board.at[1], board.at[2] - board.h / 2, st.seat);
     // In toward the middle of the field, where nothing stands.
@@ -212,7 +228,7 @@ export function createSidelineDrift() {
       if (world && !world.board) world = null;
       const board = world ? world.board : STANDARD_BOARD;
       const [bx, by, bz] = board.at;
-      const spot = `${cam.x.toFixed(2)}|${cam.y.toFixed(2)}|${cam.z}|${world ? 1 : 0}|${bx}|${by}|${bz}|${board.w}|${board.h}`;
+      const spot = `${cam.x.toFixed(2)}|${cam.y.toFixed(2)}|${cam.z}|${world ? 1 : 0}|${bx}|${by}|${bz}|${board.w}|${board.h}${(world && world.parts && world.parts.stadium && world.parts.stadium.venue) || ""}`;
       const at = `${spot}|${aspect.toFixed(3)}|${Math.round(height)}`;
       // The next card from the same spot carries the move on.
       if (spot !== st.spot || (key !== st.key && !(clock - st.seen < 0.5 && clock >= st.seen))) {
@@ -231,7 +247,7 @@ export function createSidelineDrift() {
       const k = calm || !steadyScreens(world) ? 0 : driftAt(st.t);
       cam.x = rest.x + st.mx * k;
       cam.y = rest.y + st.my * k;
-      cam.z = rest.z + DRIFT.lift * k;
+      cam.z = rest.z + st.lift * k;
       cam.roll = 0;
       cam.yaw = rest.yaw;
       cam.pitch = rest.pitch;
@@ -239,7 +255,7 @@ export function createSidelineDrift() {
         cam.fov = rest.fov;
         return cam;
       }
-      const t = tanOf(rest.fov) * (1 - DRIFT.zoom * k);
+      const t = tanOf(rest.fov) * (1 - st.zoom * k);
       cam.fov = fovOf(t);
       // Hold the screen's lower edge where it sat, give or take a little.
       const inward = rest.x < CENTER_X ? 1 : -1;

@@ -56,7 +56,7 @@ function desktop(v) {
       id: "replay",
       title: "After the play",
       rows: [
-        row("breakdown", "Breakdown", ["B"], "", "↑ ↓ or Page Up and Page Down scroll it"),
+        row("breakdown", "Breakdown", ["B"], "", "Q and E switch its tabs, ↑ ↓ scroll it, Esc closes it"),
         row("pause", "Pause or play the replay", ["P"]),
         row("scrub", "Scrub the replay", ["←", "→"]),
         row("restart", "Replay from the start", ["Home"]),
@@ -115,7 +115,7 @@ function touch(v) {
       title: "At the line",
       rows: [
         row("skip", "Skip the huddle", [], "Tap the field"),
-        row("card", "Enlarge the play card", [], "Tap the play card", "Card shows or hides it"),
+        row("card", "Enlarge the play card", [], "Tap the play card", "Card or Play card shows or hides it"),
         row("adjust", "Protection, audibles and calls", [], "Tap Adjust"),
       ],
     },

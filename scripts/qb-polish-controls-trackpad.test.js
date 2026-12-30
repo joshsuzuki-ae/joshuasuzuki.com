@@ -186,6 +186,11 @@ test("a head turned out from under the pointer is picked up where it is", async 
     const q = at(15);
     assert.ok(L.steerMouse(m, look, q.nx, 0.2, 2, 0, { gain, live: true, x: q.x, y: 500 }));
     assert.ok(Math.abs(look.yaw + 0.5) < 0.03, `${gain} left: ${look.yaw}`);
+    // The head stayed put while the pointer moved away, as in the film view.
+    const was = look.yaw;
+    const r = at(900);
+    assert.ok(L.steerMouse(m, look, r.nx, 0.2, 2, 0, { gain, x: r.x, y: 500 }));
+    assert.ok(Math.abs(look.yaw - was) < 0.03, `${gain} astray: ${look.yaw}`);
   }
   // An undisturbed path maps exactly as before.
   const a = v.createMouseLook();

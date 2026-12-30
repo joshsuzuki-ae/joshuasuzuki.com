@@ -11,7 +11,7 @@ test("the controls list names the keys and buttons the game uses", async () => {
   const d = rows("desktop");
   assert.ok(d.get("throwKey").keys.includes("F"));
   assert.match(d.get("audible").hint, /preview/);
-  assert.match(d.get("breakdown").hint, /scroll/);
+  assert.match(d.get("breakdown").hint, /scroll it, Esc closes/);
   assert.match(d.get("tape").hint, /Esc stops/);
   const t = rows("touch");
   assert.match(t.get("snap").gesture, /Hut/);

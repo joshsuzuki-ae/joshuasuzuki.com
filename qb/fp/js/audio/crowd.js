@@ -3,6 +3,7 @@
 import { crowdTarget } from "../../../js/audio/plan.js";
 import { db, glide } from "./mixer.js";
 import { createBed } from "./crowd-bed.js";
+import { sizeOf } from "./reactions-scale.js";
 
 export { bedLevels } from "./crowd-bed.js";
 
@@ -29,6 +30,13 @@ const shot = (clip, gain = 1, delay = 0) => ({ clip, gain, delay });
 // Returns { shots, swell, hold, weight }. A shot's `or` is the group played
 // when the bank lacks `clip`.
 export function reactionTo(kind, x = {}) {
+  const r = answer(kind, x);
+  const size = sizeOf(kind, x);
+  if (size !== 1) r.shots = r.shots.map((sh) => ({ ...sh, gain: sh.gain * size }));
+  return r;
+}
+
+function answer(kind, x) {
   const home = !!x.offenseHome;
   const big = (x.down || 1) >= 3;
   const r = (shots, swell, weight, hold = 1.5) => ({ shots, swell, weight, hold });

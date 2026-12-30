@@ -25,7 +25,7 @@ const taken = (f) => f.fallers !== undefined || f.contactReplay !== undefined ||
 export function createAftermath(core) {
   const kept = { state: null, id: 0, dt: 0, last: 0, onward: false };
   let news = null, run = null, clock = null, armed = null, slotWas = null;
-  let live = null; // { of, at }: when the live aftermath of a play began
+  let live = null; // { of, s, at }: when the live aftermath of a play began
 
   function arm(s) {
     const slot = core.contact || null;
@@ -65,7 +65,10 @@ export function createAftermath(core) {
       if (!fits) {
         const was = run;
         run = null; clock = now;
-        if (s && !f.replay && !f.tape && s.phase === "dead" && !taken(f)) { if (!live || live.of !== s.offense || live.s !== s) live = { of: s.offense, s, at: now }; }
+        if (s && !f.replay && !f.tape && s.phase === "dead" && !taken(f)) {
+          if (!live || live.of !== s.offense || live.s !== s) live = { of: s.offense, s, at: now, down: s.down, togo: s.togo, los: s.los };
+          else { live.down = s.down; live.togo = s.togo; live.los = s.los; }
+        }
         else live = null;
         return was && !f.cut ? { ...f, cut: true } : f;
       }
@@ -75,9 +78,10 @@ export function createAftermath(core) {
         const of = n.state;
         // Straight on from the live picture with no cut: carry on from there,
         // with contact still recording live.
-        const on = n.onward && !f.cut && live && live.s === of && clock !== null;
+        const on = n.onward && !f.cut && live && live.of === of.offense && clock !== null;
+        // A situation draws the dead ball through a copy of the state.
         run = on
-          ? { id: n.id, on: true, state: of, fallers: whoFalls(of), t: clock - live.at, now: clock }
+          ? { id: n.id, on: true, state: live.s === of ? of : { ...of, down: live.down, togo: live.togo, los: live.los }, fallers: whoFalls(of), t: clock - live.at, now: clock }
           : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: clock === null ? now : clock };
         live = null;
         if (on || !f.cut) { run.t += step; run.now += step; }

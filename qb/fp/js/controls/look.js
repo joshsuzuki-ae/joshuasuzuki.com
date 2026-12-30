@@ -12,6 +12,7 @@ export const LOOK = Object.freeze({
   dockReach: 150, // pixels around the live buttons where heading for them holds the head
   dockPad: 28,
   adrift: 0.03, // radians the head may be off its mapping before it is picked up afresh
+  astray: 0.01, // across the picture the pointer may be from where it last steered
 });
 
 // The yaw for a pointer `nx` across, turned `gain` times as fast about the anchor.
@@ -72,20 +73,21 @@ function cameFrom(nx, dx, x) {
 
 // Where the pointer itself last left the head and its mapping.
 function leave(m, look) {
-  m.left = { yaw: look.yaw, ax: m.ax, ayaw: m.ayaw };
+  m.left = { nx: m.nx, yaw: look.yaw, ax: m.ax, ayaw: m.ayaw };
 }
 
 // An automatic turn pins the mapping where the pointer last steered, which
 // may be far from where it rests (on the Snap button, say). The next touch
 // of the pointer would throw the head across that distance, so a head found
 // off its mapping is pinned again where the pointer comes from. What the
-// pointer itself left at an edge is not such a turn.
+// pointer itself left at an edge is not such a turn. A pointer that went
+// elsewhere without steering (in the film view, say) picks the head up too.
 function catchUp(m, look, nx, dx, x, gain) {
   if (m.held) return;
-  const l = m.left;
-  if (l && l.yaw === look.yaw && l.ax === m.ax && l.ayaw === m.ayaw) return;
   const from = cameFrom(nx, dx, x);
   if (from === null) return;
+  const l = m.left;
+  if (l && l.yaw === look.yaw && l.ax === m.ax && l.ayaw === m.ayaw && Math.abs(from - l.nx) < LOOK.astray) return;
   if (Math.abs(clamp(gainedYaw(m, from, gain), -LOOK_LIMIT, LOOK_LIMIT) - look.yaw) > LOOK.adrift) anchorMouseLook(m, from, look.yaw);
 }
 

@@ -169,7 +169,7 @@ export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}
           const st = styleFor(s, b, seen ? lag : 0);
           // Joined partway through a throw from his own eyes.
           if (!seen && passer && eyesId === qb.id) fromEyes = true;
-          shot = { id: b.releaseT, arc: arcOf(b), lag, st, seen, phase: 0, path: null, bend: [0, 0, 0], eyes: fromEyes, bent: null, wound: false };
+          shot = { id: b.releaseT, arc: arcOf(b, scale), lag, st, seen, phase: 0, path: null, bend: [0, 0, 0], eyes: fromEyes, bent: null, wound: false };
           if (!(flip && swap.begin(c, shot, { since, passer, flip }))) hands.begin(c, shot, { since, passer, flip });
           settle.cancel();
         }

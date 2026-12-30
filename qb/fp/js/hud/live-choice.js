@@ -42,7 +42,7 @@ export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, 
   }
 
   // ------------------------------------------------------------ frame and rush
-  createFrame(helmet);
+  const frame = createFrame(helmet).el;
   const rush = createRush();
   const glows = {};
   for (const k of ["left", "right", "back"]) {
@@ -50,7 +50,7 @@ export function createChoice(placer, { els, clock, onCancelChoice, stage, calm, 
     const arc = rushMark();
     edges[k].classList.add("hud-rush");
     edges[k].append(glow, arc);
-    helmet.after(edges[k]);
+    frame.after(edges[k]);
     glows[k] = { el: edges[k], v: "", at: "" };
   }
   let urgent = false;

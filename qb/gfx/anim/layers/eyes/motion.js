@@ -4,12 +4,13 @@ import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { extent, gripOf, handOf, mixLayout, copyLayout, newLayout } from "./rig.js";
 import { CARRY, CATCH, TUCK, REST, THROWS, SHOVEL, PUSHES } from "./poses.js";
 import { across } from "./view.js";
+import { restEdge, restAt, underEdge } from "./rest.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
 // The picture the layout is framed in. `tall` runs to 1 on an upright phone.
 export function createFrame() {
-  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], L: 0.6, size: 0.18, tall: 0, f: null };
+  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], edge: [0, 1, 0], L: 0.6, size: 0.18, tall: 0, f: null };
 }
 export function frameFor(K, V, f, size) {
   K.tall = smooth(0.95, 0.55, V.aspect);
@@ -18,6 +19,7 @@ export function frameFor(K, V, f, size) {
   // The lower edge of the picture itself.
   const a = V.pitch - Math.atan(Math.tan((V.fov * Math.PI) / 360));
   K.floor[1] = Math.cos(a); K.floor[2] = -Math.sin(a);
+  restEdge(K);
   return K;
 }
 
@@ -295,13 +297,10 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
   const Lh = o.hands[0];
   handOf(K.f, from, 0, K.size, H1);
   const fin = smooth(0, 0.12, s);
-  set(Lh.at, mix(mix(H1.wrist, R0.hands[0].at, 0.8), spot(K, REST.l.at), fin));
+  set(Lh.at, mix(mix(H1.wrist, R0.hands[0].at, 0.8), spot(K, T.off.down), fin));
   if (back > 0) {
-    set(Lh.fwd, mixDir(Lh.fwd, REST.l.fwd, back)); set(Lh.palm, mixDir(Lh.palm, REST.l.palm, back));
     Lh.curl = lerp(Lh.curl, 0.3, back);
-    set(H.at, mix(H.at, spot(K, REST.r.at), back));
-    set(H.fwd, mixDir(H.fwd, REST.r.fwd, back)); set(H.palm, mixDir(H.palm, REST.r.palm, back));
-    set(H.pole, mixDir(H.pole, REST.pole[1], back));
+    settle(K, Lh, 0, back); settle(K, H, 1, back);
   }
   return o;
 }
@@ -315,7 +314,7 @@ export function pushing(K, kind, from, since, shift, o) {
   const k = smooth(0, 0.12, s), back = smooth(end * 0.55, end + 0.3, s);
   copyLayout(o, from);
   for (let i = 0; i < 2; i++) {
-    const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), sx = i ? 1 : -1, rest = i ? REST.r : REST.l;
+    const H = o.hands[i], g = handOf(K.f, from, i, K.size, P0[i]), sx = i ? 1 : -1;
     const flipX = (v) => (i ? v : [-v[0], v[1], v[2]]);
     const ts = [0], ps = [g.wrist];
     for (const [at, p] of T.after) {
@@ -331,23 +330,29 @@ export function pushing(K, kind, from, since, shift, o) {
     H.curl = lerp(lerp(from.hands[i].curl, T.curl, k), 0.3, back);
     H.pull = lerp(from.hands[i].pull, 1, k) * (1 - back); H.bend = lerp(from.hands[i].bend, 0.8, back);
     set(H.pole, mixDir(from.hands[i].pole, SHOVEL.pole[i], k));
-    if (back > 0) {
-      set(H.at, mix(H.at, spot(K, rest.at), back));
-      set(H.fwd, mixDir(H.fwd, rest.fwd, back)); set(H.palm, mixDir(H.palm, rest.palm, back));
-      set(H.pole, mixDir(H.pole, REST.pole[i], back));
-    }
+    if (back > 0) settle(K, H, i, back);
   }
   set(o.body, mix(from.body, [0, 0, 0], back));
   o.twist = lerp(from.twist, 0, back); o.lean = lerp(lerp(from.lean, T.lean, k), 0.1, back); o.roll = lerp(from.roll, 0, back);
   return o;
 }
 
+// Eases a hand down to where it rests.
+function settle(K, H, i, k) {
+  const g = i ? REST.r : REST.l;
+  set(H.at, mix(H.at, restAt(K, i), k));
+  set(H.fwd, mixDir(H.fwd, underEdge(K, g.fwd), k)); set(H.palm, mixDir(H.palm, underEdge(K, g.palm), k));
+  set(H.pole, mixDir(H.pole, REST.pole[i], k));
+}
+
 // Arms at his sides after the throw, swinging a little if he moves.
 export function resting(K, S, o) {
-  const sw = Math.sin(S.stride) * 0.15 * S.gait;
-  loose(K, o.hands[0], REST.l, REST.pole[0], 0.3, 0);
-  loose(K, o.hands[1], REST.r, REST.pole[1], 0.3, 0);
-  o.hands[0].at[2] += sw * K.L; o.hands[1].at[2] -= sw * K.L;
+  const sw = Math.sin(S.stride) * 0.12 * S.gait;
+  for (let i = 0; i < 2; i++) {
+    const H = o.hands[i], g = i ? REST.r : REST.l;
+    H.on = 0; restAt(K, i, i ? -sw : sw, H.at); underEdge(K, g.fwd, H.fwd); underEdge(K, g.palm, H.palm);
+    set(H.pole, REST.pole[i]); H.curl = 0.3; H.pull = 0; H.bend = 0.8;
+  }
   set(o.c, o.hands[1].at); set(o.nose, [0, 0, 1]); set(o.lace, [0, 1, 0]);
   set(o.body, [0, 0, 0]); o.twist = 0; o.lean = 0.1; o.roll = 0;
   return o;
