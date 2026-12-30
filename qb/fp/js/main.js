@@ -5,6 +5,7 @@
 // full call. This file is what is first person's own: its inputs, its HUD
 // and its frame loop.
 import { DT, command, mikeCandidates } from "../../js/sim/engine.js";
+import { asPlayed, calledBack, holdForFlag } from "../../js/gameday/screen-picture.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
@@ -72,6 +73,7 @@ import { loadVerdicts, shippedDailies, startAtOnce, firstSnapFor, keyIsHere, sna
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
 import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
+import { screenPractice, practiceGuideParams } from "./screen-practice.js";
 import { createInterfaceInput } from "./interface/input.js";
 import { createLayout } from "./hud/kit.js";
 
@@ -88,6 +90,7 @@ import * as hudLive from "./hud/live.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
+const practice = screenPractice(params);
 const stage = $("[data-stage]");
 let canvas = $("[data-canvas]");
 // What listens on the canvas moves with it when a lost picture gets a new one.
@@ -693,7 +696,7 @@ function enterPostPlayAll22(s) {
 // to t=0 on cutover (crucial on sacks and fast plays that cut right to All-22).
 function holdReplayEnd(s) {
   const lp = app.loopReplay;
-  const r = s && s.result;
+  const r = s && asPlayed(s.result);
   if (!lp || !r || !app.frames.length) return;
   if (r.kind !== "complete" && r.kind !== "run" && r.kind !== "scramble" && r.kind !== "sack") return;
   flow.setLoopTime(lp.duration);
@@ -781,12 +784,13 @@ function tickPostPlay(s, dtReal, now) {
     return;
   }
   pp.elapsed += dtReal;
-  const r = s.result;
+  const r = asPlayed(s.result);
   if (!pp.hitPlayed && pp.elapsed >= 0.12 && r && !r.td && !r.oob && (r.kind === "complete" || r.kind === "int" || r.kind === "run" || (r.kind === "scramble" && r.by))) {
     pp.hitPlayed = true;
     if (audio.enabled) audio.sfx("hit");
   }
   if (!pp.settled && pp.elapsed >= pp.whistleAt) {
+    holdForFlag(pp, s.result);
     settlePostPlay(pp);
     refreshAll();
   }
@@ -975,6 +979,7 @@ const sitCtrl = createSituationsController({
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
       const opts = { belowBoard: text === "Delay of game" };
+      if (text === "2-Pt Failed" && app.state && calledBack(app.state.result)) opts.state = app.state;
       playBanner = false;
       showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;
@@ -1074,6 +1079,7 @@ function buildSitSnapState(kind, base, series) {
     ball: { state: "held", x: bx, y: los - 0.5, z: 0.16, target: null, throwaway: false },
     result: null,
     throwInfo: null,
+    screen: null,
   };
 }
 
@@ -1430,7 +1436,7 @@ function triggerSitAdvance({ onside = false } = {}) {
     suppressSitBarkAudio = false;
     suppressSitBannerAudio = false;
   }
-  if (!step) return null;
+  if (!step || step.kind === "practice") return step;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
       sitKick("onside");
@@ -4011,7 +4017,7 @@ const menus = tv.createMenus({
   about: BRAND.description,
   preview: (sit) => previewSituation(sit),
   picker: () => showSituationPicker(),
-  deepLink: params.get("situation"),
+  deepLink: practice ? practice.id : params.get("situation"),
   autoStart: params.has("autostart") || params.has("bench"),
 });
 
@@ -4663,7 +4669,7 @@ const guide = createGuide({
   flow,
   stage,
   overlay,
-  params,
+  params: practiceGuideParams(params),
   prefs,
   clock,
   clearOf,
@@ -4684,7 +4690,7 @@ const guide = createGuide({
 controls.attachGuide(guide);
 // Once each, the first time he is at the line.
 function firstHints(s) {
-  if (guide.owns) return;
+  if (guide.owns || (app.game && app.game.practice)) return;
   if (!atTheLine(s) || s.noPass || bench || !radio.hidden) return;
   const upright = app.touch && uprightness(aspectNow()) > 0.5;
   if (app.touch && !prefs.thumbsShown) {
@@ -4854,7 +4860,7 @@ function frame(now, paint = true) {
       }
       if (was === "air" && (s.phase === "yac" || (s.phase === "dead" && s.result && (s.result.kind === "complete" || s.result.kind === "int")))) {
         if (audio.enabled) audio.sfx("catch");
-      }
+      } else if (was === "air" && s.phase === "dead" && calledBack(s.result) && audio.enabled) audio.sfx("catch");
       if (s.phase !== "presnap") playCard.close();
       if (s.phase === "dead") {
         app.deadAt = now;
@@ -5138,7 +5144,7 @@ async function ensurePicture(loadingText = "Setting the field…") {
   return initPicture({ preview: false });
 }
 
-const sitParam = params.get("situation");
+const sitParam = practice || params.get("situation");
 if (sitParam) {
   showLoading("Setting the field…");
   paintProbed().then(() => {

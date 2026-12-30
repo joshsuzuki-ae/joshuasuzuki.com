@@ -476,7 +476,7 @@ function snapItem(x, i, ctx) {
   const raw = ctx && ctx.snaps[i];
   const where = snapWhere(raw);
   const r = (raw && raw.result) || {};
-  const mood = !raw ? null : raw.twoPt ? (raw.twoPt.good ? "good" : "bad") : r.td ? "good" : r.kind === "int" || r.turnover ? "bad" : null;
+  const mood = !raw ? null : raw.twoPt ? (raw.twoPt.good ? "good" : "bad") : r.td ? "good" : r.kind === "int" || r.kind === "penalty" || r.turnover ? "bad" : null;
   const sub = [where, x.coverage ? `vs ${x.coverage}` : ""].filter(Boolean).join(" · ");
   const label = x.label && !x.outcome.toLowerCase().startsWith(x.label.toLowerCase()) ? x.label : "";
   return h(

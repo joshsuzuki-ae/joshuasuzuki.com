@@ -8,6 +8,7 @@ import { createPlacer } from "./live-kit.js";
 import { createRadio } from "./live-radio.js";
 import { createBanner } from "./live-banner.js";
 import { createChoice } from "./live-choice.js";
+import { createScreenCue } from "./screen-cue.js";
 
 export { bannerOf, bannerPlan, bannerHold, dimeHold, earlyBanner, BANNER_MIN } from "./live-banner-words.js";
 export { createBoardWatch } from "./live-board.js";
@@ -25,16 +26,18 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     layout,
     scale,
     flush,
-    idle: () => toast.hidden && radio.hidden && banner.hidden && choice.hidden,
+    idle: () => toast.hidden && radio.hidden && banner.hidden && choice.hidden && !flagCue.up(),
     order() {
       moves.placeChoice();
       big.placeBanner();
       talk.placeRadio();
+      flagCue.place();
       placeToast();
     },
   });
   const { placed, edge, fixed, size, put, topOf, appear } = placer;
-  const { arrange, follow } = placer;
+  const { arrange } = placer;
+  const follow = () => (flagCue.sync() ? arrange() : placer.follow());
 
   const dodge = createBoardDodge();
   let home = ""; // the kind of view the toast was placed for
@@ -179,6 +182,7 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
   const talk = createRadio(placer, { els, clock, snapped, stage, calm, board, app });
   const big = createBanner(placer, { els, stage, clock, calm, board, onBanner, app });
   const moves = createChoice(placer, { els, clock, onCancelChoice, stage, calm, app });
+  const flagCue = createScreenCue(placer, { stage, app, calm, choice });
 
   // ------------------------------------------------------------ toasts
   toast.classList.add("hud-toast");
@@ -192,6 +196,8 @@ export function createLiveHud({ stage, layout, scale, clock, calm, els, onCancel
     const { shown: shownBanner, at: bannerAt, ends: bannerEnds } = big.last();
     let t = toastOf(text, kind);
     if (!t || (t.waits && offered())) return 0;
+    // The live cue already shows the flag.
+    if (t.about === "flag" && (flagCue.sync() || flagCue.up())) return (arrange(), 0);
     const now = clock.now();
     const prev = !toast.hidden ? cur : null;
     // The caption says the same in its own header.

@@ -95,6 +95,14 @@ function finalPlay(clockCtx, infos = []) {
   return infos.every((info) => info.noNextSnap || info.playsNeeded === 0);
 }
 
+// Whether throwing it away here gives the ball or the game away.
+export function noThrowaway(state) {
+  const c = state && state.clockCtx;
+  if (!c || !c.series) return false;
+  const mode = clockRegime(c.series, c.goal).mode;
+  return mode === "run-out" || (mode === "hurry" && finalPlay(c));
+}
+
 function reliableIcer(rd, info) {
   return !!(info && info.icesGame && (1 - (rd.comp ?? 0)) < RUN_OUT_HIGH_STOP);
 }

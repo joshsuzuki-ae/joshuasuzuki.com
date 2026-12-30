@@ -5,6 +5,8 @@
 // It plays on the hold the All-22 replay opens with and each time the loop
 // runs off the end of the tape. Scrubbing there shows the tape.
 
+import { asPlayed } from "../../../js/gameday/screen-picture.js";
+
 // The longest the end of the tape is held for a fall, in real seconds.
 export const LONGEST = 1.5;
 // In slow motion, enough to see the man reach the ground.
@@ -12,7 +14,7 @@ export const LANDS = 1.0, LONGEST_SLOW = 2;
 
 const KINDS = new Set(["sack", "complete", "scramble", "run"]);
 const ends = (s) => {
-  const r = s && s.phase === "dead" ? s.result : null;
+  const r = s && s.phase === "dead" ? asPlayed(s.result) : null;
   return !!r && KINDS.has(r.kind) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
 };
 const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);

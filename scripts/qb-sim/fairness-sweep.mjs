@@ -35,7 +35,7 @@ const books = process.env.BOOKS ? process.env.BOOKS.split(",") : PLAYBOOK_ORDER;
 const [fy, fm, fd] = from.split("-").map(Number);
 const dates = Array.from({ length: days }, (_, i) => new Date(Date.UTC(fy, fm - 1, fd) + i * 86400000).toISOString().slice(0, 10));
 // First person's snap options (app/snap-flow.js passes these with playerEyes off for its keys).
-const FIRST_PERSON = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, playerEyes: false };
+const FIRST_PERSON = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
 const snapOptions = process.env.OPTIONS === "firstPerson" ? FIRST_PERSON : null;
 
 const total = { snaps: 0, keyed: 0, clear: 0, failed: 0, replaced: 0 };

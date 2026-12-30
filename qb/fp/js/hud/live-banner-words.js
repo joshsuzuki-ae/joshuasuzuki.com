@@ -1,5 +1,6 @@
 // What a banner and the yardage readout say.
 import { clean } from "./live-text.js";
+import { FLAG_BANNER, flaggedScreen, isFlagBanner, flagBanner, flagDetail } from "./screen-cue-model.js";
 
 const B = (kind, tone, title, detail = "") => ({ kind, tone, title, detail });
 
@@ -29,6 +30,7 @@ export function bannerOf(raw, tone = "") {
   const text = clean(raw);
   const fg = /^(\d+)-yd FG (GOOD!|Missed)$/i.exec(text);
   if (fg) return /good/i.test(fg[2]) ? B("fg", "good", "Field goal good", `${fg[1]} yds`) : B("fg", "bad", "Field goal missed", `${fg[1]} yds`);
+  if (isFlagBanner(text)) return flagBanner();
   const known = BANNERS[text.toLowerCase()];
   if (known) return B(known[0], known[1], known[2]);
   return B("other", tone === "bad" ? "bad" : tone === "good" ? "good" : "info", text);
@@ -40,6 +42,7 @@ export function earlyBanner(s, { twoPt = false } = {}) {
   if (!r || twoPt) return null;
   if (r.td && r.kind !== "int") return "Touchdown";
   if (r.kind === "int") return "Picked";
+  if (flaggedScreen(r)) return FLAG_BANNER;
   return null;
 }
 
@@ -81,6 +84,8 @@ export function bannerDetail(b, s) {
     const man = who(s.throwInfo && s.throwInfo.targetId);
     return man ? `Intended for ${man}` : "";
   }
+  if (b.kind === "flag") return flagDetail(r) || b.detail;
+  if (b.kind === "two" && flaggedScreen(r)) return "Flag: pass interference";
   return b.detail;
 }
 

@@ -1,6 +1,7 @@
 // Where the picture carries everyone in the seconds after the whistle, so
 // the last shot of the broadcast replay can be aimed there ahead of time.
 import { createAfter, whoFalls, wonBy, downedWith, takerOf, slides, tacklePlan, tackleEase, shoveEase, FALL, FALL_BACK } from "../../js/gameday/motion.js";
+import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { readFall } from "../render/fall.js";
 import { BODY, clamp, lerp, smooth } from "./geom.js";
 
@@ -86,8 +87,8 @@ export function castOf(s, f) {
   const e = endState(s, f), fallers = whoFalls(e), won = wonBy(e);
   const man = won === "D" ? takerOf(e) || downedWith(e) : downedWith(e) || (e.result.fumble ? e.byId[e.result.recoveredBy || e.result.recoverer || e.result.by] : null);
   const hero = man && e.byId[man.id] ? man.id : null;
-  const plan = tacklePlan(e, fallers);
-  const mate = plan ? plan.tackler : e.result.oob && e.byId[e.result.by] && e.result.by !== hero ? e.result.by : null;
+  const plan = tacklePlan(e, fallers), ran = asPlayed(e.result);
+  const mate = plan ? plan.tackler : ran.oob && e.byId[ran.by] && ran.by !== hero ? ran.by : null;
   return { e, fallers, won, hero, mate, plan };
 }
 

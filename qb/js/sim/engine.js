@@ -17,6 +17,7 @@ import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeR
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
 import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeRally } from "./free-scramble-defense.js";
+import { screenRulesOn, isScreenRoute, startScreenRules, screenManStep, screenManAhead, screenLead, onTimeScreen, screenThrow, screenContact, judgeScreen, enforceScreen, screenRiskNow, screenCarry, screenBand } from "./screen-rules.js";
 import { freeThrow, ridesRoll, trackFeet, pressThrow, freeGraded, offSchedule } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -3221,6 +3222,7 @@ function snap(state) {
     if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
     let routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
     if (wantsClockStop(state)) routeMod = { ...(routeMod || {}), stopClock: true };
+    if (screenRulesOn(state) && isScreenRoute(key) && !mod && (state.playDef || CONCEPTS[state.concept] || {}).family === "screen") routeMod = { ...(routeMod || {}), legal: true };
     p.route = routeMod ? buildRoutePath(key, side, p.x, state.los, routeMod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
@@ -3701,15 +3703,17 @@ function throwTo(state, cmd) {
   reseedForThrow(state, cmd.id);
   let aim;
   let targetId = cmd.id || null;
+  const maxY = state.screen && state.screen.rules && cmd.id ? screenThrow(state, cmd.id, screenSafe(state, cmd.id, cmd.commandT ?? state.t)) : null;
   if (cmd.id) {
     const r = state.byId[cmd.id];
     if (!r) return false;
     // (Free scrambling leads for the ball that will leave his hand.)
-    aim = leadPoint(state, r, state.free && state.pressure.level === "hurried" && runFor(state, r, r, "bullet") ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
+    aim = leadPoint(state, r, state.pressure.level === "hurried" && ((state.free && runFor(state, r, r, "bullet")) || (r.route && r.route.legal)) ? "bullet" : cmd.type2 || cmd.throwType || "bullet");
     if (cmd.offset) {
       aim.x += cmd.offset.x;
       aim.y += cmd.offset.y;
     }
+    if (maxY != null) aim.y = Math.min(aim.y, maxY);
   } else {
     aim = { x: cmd.x, y: cmd.y };
     let best = 3.5;
@@ -3762,7 +3766,7 @@ function throwTo(state, cmd) {
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
   const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
-  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run }, state.rng);
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   state.phase = "air";
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;
@@ -3829,7 +3833,7 @@ function freeLead(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
-  const settled = r.status === "settled";
+  const settled = r.status === "settled" && !(r.route && r.route.legal);
   const hit = state.rushers.some((d) => hypot(d.x - qb.x, d.y - qb.y) < 1.25);
   let run = runFor(state, r, r, typeKey);
   for (let i = 0; i < 6; i++) {
@@ -3857,7 +3861,7 @@ export function leadPoint(state, r, typeKey) {
   const qb = state.qb;
   let px = r.x;
   let py = r.y;
-  const settled = r.status === "settled";
+  const settled = r.status === "settled" && !(r.route && r.route.legal);
   const arm = state.knobs.arm;
   for (let i = 0; i < 4; i++) {
     const d = hypot(px - qb.x, py - qb.y);
@@ -3880,6 +3884,16 @@ export function leadPoint(state, r, typeKey) {
 
 // Predict a route runner's position `T` seconds ahead along his path.
 export function predictRoute(r, T, state, { thrown = false } = {}) {
+  if (r.route && r.route.legal) {
+    const at = screenManAhead(state, r, T, thrown);
+    if (at) return at;
+    // (In the scramble drill a late throw leads him no farther.)
+    if (thrown) return screenLead(r, predictPath(r, T, state, thrown));
+  }
+  return predictPath(r, T, state, thrown);
+}
+
+function predictPath(r, T, state, thrown) {
   // Scramble drill: he has left his route and is working to a spot in the
   // QB's vision (see receiverStep), so that's where the ball has to go.
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
@@ -4223,6 +4237,7 @@ export function step(state, dt = DT) {
       steer(back, m.x, m.y, dt, { arrive: false, speedFrac: 0.8 });
     }
     if (state.screen) screenStep(state, null, dt);
+    if (state.screen && state.screen.rules) screenContact(state);
     for (const d of state.defense) {
       defenderStep(state, d, dt);
       // Hip flip: a zone defender who stops facing the QB has committed.
@@ -4863,6 +4878,7 @@ function receiverStep(state, r, dt) {
     }
   }
   if (r.status === "blocking") return;
+  if (r.route && r.route.legal && screenManStep(state, r, dt)) return;
   if (state.free && state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && freeReceiver(state, r, dt)) return;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.route.sideline) r.route.sideline = null;
   if (keepInside(state, r, dt)) return;
@@ -5075,6 +5091,7 @@ function setupScreen(state) {
   // it read it and come downhill before the throw, sooner the more run they
   // expect (screenRead).
   if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
+  if (screenRulesOn(state) && isScreenRoute(target.route.key) && !target.routeMod) startScreenRules(state, target);
 }
 
 function screenStep(state, carrier, dt) {
@@ -5473,9 +5490,28 @@ function rightReadOnTime(state) {
   return keepsWorth(state, an, best, ti.commandT ?? ti.t);
 }
 
+// setup.screenRules: a screen pressed while he holds behind the line, or
+// anywhere the key still gives that read its worth, never risks a flag.
+function screenSafe(state, id, t) {
+  if (onTimeScreen(state, id, t)) return true;
+  const an = keyFits(state) ? state.analysis : null;
+  const rd = an && an.reads.find((x) => x.id === id);
+  return !!rd && keepsWorth(state, an, rd, t);
+}
+
+// What a throw to the screen man pressed now would risk: { id, risk, zone }
+// with zone "legal", "grey" or "clear", or null when there is nothing to judge.
+export function screenCue(state) {
+  const R = state.screen && state.screen.rules;
+  if (!R || state.phase !== "live" || state.ball.state !== "held" || state.qbRunner) return null;
+  if (screenSafe(state, R.id, state.t)) return { id: R.id, risk: 0, zone: "legal" };
+  return { id: R.id, ...screenRiskNow(state, leadPoint(state, state.byId[R.id], autoThrowType(state, state.byId[R.id]))) };
+}
+
 function airStep(state, dt) {
   const contest = inFlightContest(state, state.rng);
   if (contest) {
+    if (state.screen && state.screen.rules) judgeScreen(state, false, null);
     if (contest.kind === "int" && !rightReadOnTime(state)) {
       const d = state.byId[contest.by];
       startYac(state, d, { kind: "int", by: d.id, sep: 0 });
@@ -5489,6 +5525,10 @@ function airStep(state, dt) {
   if (ballStep(state, dt) !== "arrived") return;
   const res = resolveCatch(state, state.rng);
   state.catchInfo = res;
+  if (state.screen && state.screen.rules) {
+    const call = judgeScreen(state, res.kind === "complete", res.rec ? res.rec.id : null);
+    if (call && call.flag) log(state, "flag", "Flag down: offensive pass interference.");
+  }
   if (res.kind === "complete") {
     const r = res.rec;
     const b = state.ball;
@@ -5504,6 +5544,8 @@ function airStep(state, dt) {
     if (stepOutCatch) {
       const outDir = r.x < FIELD_WIDTH / 2 ? -1 : 1;
       if (r.vx * outDir < 5.0) r.vx = outDir * 5.0;
+    } else if (state.screen && state.screen.rules && screenCarry(state, r)) {
+      // (Turned upfield with it.)
     } else if (leadDot < -0.4) {
       r.vx *= 0.35;
       r.vy *= 0.35;
@@ -5670,6 +5712,7 @@ function tackleRunner(state, c, by, isQb) {
 
 function endPlay(state, result) {
   if (state.phase === "dead") return;
+  if (state.screen && state.screen.rules) result = enforceScreen(state, result);
   state.phase = "dead";
   // Every result carries a real number of yards.
   const yards = Number.isFinite(result.yards) ? result.yards : 0;

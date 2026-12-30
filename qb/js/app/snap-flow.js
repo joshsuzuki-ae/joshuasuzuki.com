@@ -76,6 +76,10 @@ const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, har
 export function scoreGoalLine(s) {
   if (!s || s.phase !== "dead" || !s.result) return;
   const r = s.result;
+  // The catch a flag took back is told as it would have counted.
+  if (r.kind === "penalty" && r.calledBack && !r.calledBack.td && s.los + r.calledBack.yards >= GOAL_OPP - 1e-9) {
+    Object.assign(r.calledBack, { td: true, yards: Math.round((GOAL_OPP - s.los) * 10) / 10 });
+  }
   if (r.turnover || r.fumble) return;
   if (r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run") return;
   if (!Number.isFinite(r.yards) || s.los + r.yards < GOAL_OPP - 1e-9) return;
@@ -526,6 +530,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const rk = res.kind;
       const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.play, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
       events.emit(EV.WHISTLE, { phase: "dead" });
+      // An accepted foul (screen-rules.js): the snap is used and graded.
+      const flagged = rk === "penalty";
+      if (flagged) events.emit(EV.PENALTY, { ...detail, foul: res.why || "", by: res.by || null });
       const specific = res.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[rk];
       if (specific) events.emit(specific, detail);
       events.emit(EV.RESULT, detail);
@@ -533,8 +540,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
       // The big word is what happened on the field. A dime that wasn't caught keeps its grade on the lower third and the
       // card, and gets no banner, like any other incompletion.
-      const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
-      if (!app.scenario.isTwoPt && big) ui.banner(big, rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
+      const big = flagged ? "Flag: Pass interference" : res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
+      if (!app.scenario.isTwoPt && big) ui.banner(big, flagged || rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
       ui.dots();

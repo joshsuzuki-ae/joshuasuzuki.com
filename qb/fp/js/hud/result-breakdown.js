@@ -9,7 +9,7 @@ export { chip } from "./result-kit.js";
 export { situationCard } from "./result-situation-card.js";
 export { pagesOf, pageFor } from "./breakdown-pages.js";
 
-const ICON = { decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", alert: "shield", notes: "info" };
+const ICON = { screen: "flag", decision: "target", timing: "clock", reads: "route", defense: "eye", protection: "shield", alert: "shield", notes: "info" };
 const man = (who) => h("b", { class: "rs-man", text: who });
 const worth = (r) => (r.worth ? h("span", { class: "rs-answer-worth hud-num", dataset: { tier: r.tier }, title: "What this throw grades", text: r.worth }) : null);
 const calls = (t) => (t ? h("div", { class: "rs-answer-calls", title: "The call before the snap" }, icon("shield"), h("span", { text: t })) : null);
@@ -136,8 +136,9 @@ function page(p, i, tabbed) {
   const table = p.side.find((x) => x.id === "reads");
   // The read's verdict leads the first column when the table was holding it.
   const carried = table && (table.verdict || table.schedule) ? table : null;
-  const lead = p.lead.map((x, k) => section(x, k === 0 && x.id !== "alert" ? carried : null));
-  if (carried && (!p.lead.length || p.lead[0].id === "alert")) lead.unshift(section({ id: "decision", title: "Decision", verdict: carried.verdict, schedule: carried.schedule, stats: [], notes: [] }));
+  const first = p.lead[0] && p.lead[0].id === "screen" ? 1 : 0;
+  const lead = p.lead.map((x, k) => section(x, k === first && x.id !== "alert" ? carried : null));
+  if (carried && (!p.lead[first] || p.lead[first].id === "alert")) lead.splice(first, 0, section({ id: "decision", title: "Decision", verdict: carried.verdict, schedule: carried.schedule, stats: [], notes: [] }));
   const side = p.side.map((x) => section(x === table ? { ...x, verdict: null, schedule: "" } : x));
   const kind = table ? (table.hasOdds ? "table" : "list") : side.length ? "pair" : "solo";
   return h(
@@ -234,7 +235,7 @@ export function createPanel(host) {
 
   function breakdown(s, entry) {
     if (cardFor !== entry) {
-      const model = breakdownOf(s, entry, { eyes: host.eyes(s) });
+      const model = breakdownOf(s, entry, { eyes: host.eyes(s), mode: app && app.game ? app.game.mode : "" });
       cardFor = entry;
       at = 0;
       card = breakdownBody(model);

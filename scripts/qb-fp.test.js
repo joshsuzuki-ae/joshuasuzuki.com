@@ -18,7 +18,7 @@ const RESULT_FILES = { "result.js": ["result.js", "result-transport.js", "result
 const resultSrc = (file) => (RESULT_FILES[file] || [file]).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "hud", f), "utf8")).join("\n");
 const sim = (file) => load(`js/sim/${file}`);
 
-const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true };
+const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true };
 
 async function daily(snapOptions = OPTIONS) {
   const [{ createGame, startSnap, nextScenario }, { KNOBS }] = await Promise.all([sim("game.js"), sim("knobs.js")]);
@@ -995,7 +995,7 @@ async function fixtureFirstOf(dateKey, book) {
 test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
   const [fk, opt, { SIM_ID }, verdicts, { pack }] = await Promise.all([fp("first-key.js"), fp("options.js"), load("js/app/sim-id.js"), import(pathToFileURL(path.join(ROOT, "scripts", "qb-fp-first-verdicts.mjs")).href), load("js/app/first-snaps.js")]);
   assert.deepEqual({ ...opt.SNAP_OPTIONS }, OPTIONS, "the options first person plays under");
-  assert.equal(opt.optionsMark(), "freeScramble=true,fullCall=true,playerEyes=false,protectionCalls=true,scramble=true");
+  assert.equal(opt.optionsMark(), "freeScramble=true,fullCall=true,playerEyes=false,protectionCalls=true,scramble=true,screenRules=true");
   assert.equal(opt.optionsMark({ ...OPTIONS, playerEyes: true }), opt.optionsMark(), "the key is the engine's read whoever works the eyes: one set of verdicts");
   assert.notEqual(opt.optionsMark({ ...OPTIONS, scramble: false }), opt.optionsMark());
 
@@ -1299,7 +1299,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
-  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "incompletion-tail.js", "line.js", "main.js", "options.js", "perf.js", "picture-next.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "screen-practice.js", "situation-words.js", "view.js", "yardage.js"], "no renderer, game flow or cards of its own");
   // Folders hold the modules of each part of the interface; the same rules hold there.
   const src = Object.fromEntries(fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
@@ -1319,7 +1319,7 @@ test("first person draws with the shared world and keeps no football of its own"
   // same look is the same command on every engine.
   assert.match(src["main.js"], /import \{ cos, sin \} from "\.\.\/\.\.\/js\/sim\/math\.js";/);
   assert.ok(!/type: "look"[^\n]*Math\./.test(src["main.js"]), "no look command from the engine's own math");
-  assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true, freeScramble: true \}\)/);
+  assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true \}\)/);
   // The game flow and the cards are the main game's.
   assert.match(src["main.js"], /createSnapFlow\(/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);

@@ -1,6 +1,7 @@
 // Reads how a play ended and deals each man on his feet a part in it.
 // Other men are found only among those drawn.
 import { MOVES } from "./moves.js";
+import { calledBack } from "../../../../js/gameday/screen-picture.js";
 import { dice, pick, clamp } from "./kin.js";
 
 const GAINING = new Set(["complete", "run", "scramble", "sack"]);
@@ -10,7 +11,7 @@ const BEATEN = new Set(["broken up", "contested", "tipped", "batted at the line"
 export const isBig = (pos) => pos === "OL" || pos === "DL" || pos === "EDGE";
 
 // What kind of ending this was.
-//   kind: score | takeaway | first | stop | miss | gain | none
+//   kind: score | takeaway | first | stop | miss | gain | flag | none
 //   won: "O", "D" or ""; heat: 0..1 how much it matters.
 export function readOutcome(s) {
   const r = s.result, o = { kind: "none", won: "", heat: 0, yards: 0, why: "", late: false, big: false, sack: false, away: false, drop: false, missed: false, beaten: false };
@@ -29,6 +30,7 @@ export function readOutcome(s) {
     o.heat = o.away ? 0.15 : clamp(0.5 + (o.late ? 0.3 : 0) + (o.drop || o.beaten ? 0.15 : 0), 0, 1);
     return o;
   }
+  if (calledBack(r)) { const was = r.calledBack; o.kind = "flag"; o.won = "D"; o.heat = was.td || was.yards >= togo ? 0.85 : 0.6; return o; }
   if (!GAINING.has(r.kind)) return o;
   if (r.kind !== "sack" && yards >= togo && yards > 0) { o.kind = "first"; o.won = "O"; o.big = yards >= 20; o.heat = clamp(0.6 + (o.late ? 0.2 : 0) + (o.big ? 0.2 : 0), 0, 1); return o; }
   o.sack = r.kind === "sack";
@@ -202,6 +204,7 @@ export function castScene(F) {
     const man = o.kind === "takeaway" ? held || carrier || foe : carrier || held;
     if (man) { x = man.x; y = man.y; }
     if (o.kind === "takeaway") { hero = man; goat = find(ti && ti.targetId) || nearest(all, "O", x, y, (c) => !c.qb); }
+    else if (o.kind === "flag") { goat = foe || man; hero = find(r.penalty && r.penalty.on) || nearest(all, "D", x, y); }
     else if (o.won === "D") { hero = foe || nearest(all, "D", x, y); goat = man; }
     else { hero = man; goat = foe || nearest(all, "D", x, y); }
   }
@@ -323,6 +326,16 @@ export function castScene(F) {
           c.role = "goat"; c.mood = o.away ? "calm" : "sore"; c.face = "keep"; c.look = "spot";
           if (!o.away) take(o.drop ? [MOVES.shrug, MOVES.headHands, MOVES.skyward, MOVES.plead] : o.missed ? [MOVES.chop, MOVES.slap, MOVES.headHands, MOVES.skyward, MOVES.thighs] : [MOVES.headHand, MOVES.chop, MOVES.skyward, MOVES.shrug]);
         } else if (!o.away && joins(0.0 + 0.45 * o.heat)) { c.mood = "glum"; c.face = "keep"; c.look = "none"; take(moving ? SETS.glumRun : glum); }
+      }
+    } else if (o.kind === "flag") {
+      // A play called back: the offense pleads, the defense waves it off.
+      if (won) {
+        if (c === hero) { c.role = "hero"; c.mood = "glad"; take([MOVES.noWay, MOVES.wag, MOVES.pump]); }
+        else if (joins(0.1 + 0.3 * o.heat)) { c.mood = "mild"; take(u(4) < 0.5 ? [MOVES.noWay, MOVES.wave, MOVES.clap] : mild); }
+      } else {
+        c.face = "keep"; c.look = "none";
+        if (c === goat || c === carrier || c.qb) { c.role = "goat"; c.mood = "sore"; c.turns = 1; c.more = SETS.glumMore; take(moving ? SETS.soreRun : SETS.robbed); }
+        else if (joins(0.15 + 0.4 * o.heat)) { c.mood = "glum"; take(moving ? SETS.glumRun : u(4) < 0.5 ? SETS.ask : glum); }
       }
     } else if (o.kind === "gain") {
       if (won) {
