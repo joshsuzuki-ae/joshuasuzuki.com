@@ -1,8 +1,9 @@
 // What the open venue looks out on: a river city, mountains or country.
 // Everything beyond the walls goes in S.far, which casts no shadow.
-import { CENTER_X, MID_Y, mix3 } from "../render/shared.js";
-import { PERIMETER, at } from "./bowl.js";
+import { CENTER_X, MID_Y, mix3, dice } from "../render/shared.js";
+import { PERIMETER, at, outside } from "./bowl.js";
 import { K, mix, clamp, smooth, add, sub, cross, norm, dot, lerp, dist, UP, DOWN } from "./kit.js";
+import { F } from "./backdrop-shade.js";
 
 const PI = Math.PI, DEG = PI / 180;
 const k3 = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
@@ -33,8 +34,17 @@ const W3 = (x, y, z = 0) => [CENTER_X + x, MID_Y + y, z];
 // A point seen `deg` degrees right of straight ahead from the quarterback, `r` yards off.
 const EYE = 10;
 const seen = (deg, r) => [Math.sin(deg * DEG) * r, EYE + Math.cos(deg * DEG) * r];
-// The finishes without the kit's extra haze: distance alone softens them.
-const ROCK = K.stone, MATTE = { rough: 0.95 };
+// A point `deg` degrees right of north and `r` yards from midfield.
+const polar = (deg, r, z = 0) => W3(Math.sin(deg * DEG) * r, Math.cos(deg * DEG) * r, z);
+// Scenery's own numbers, seeded from the shape alone so that edits to a
+// venue never move it.
+function stream(v) {
+  const s = `${v.kind}|${v.scenery}|${v.water ? 1 : 0}|${v.variant || 0}`;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return dice(h >>> 0);
+}
+const ROCK = F.rock, MATTE = { rough: 0.95 };
 const AIR = [0.3, 0.38, 0.5];
 
 function hash2(x, y) { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -119,7 +129,7 @@ const focused = (u, a1, core = 42, share = 0.72) => {
 };
 
 // Rolling hills around the horizon. Bearings in degrees right of north.
-function range(G, { a0, a1, r, depth, h, peaks = [], rough = 0.5, seed = 1, ni = 100, nj = 8, col, kind = K.hill, base = 0.6, taper = 0.12, tex = 1, o }) {
+function range(G, { a0, a1, r, depth, h, peaks = [], rough = 0.5, seed = 1, ni = 100, nj = 8, col, kind = K.hill, base = 0.6, taper = 0.12, tex = 1, o, turn = 0, lift = 0 }) {
   const crest = (a) => {
     let z = base * (0.6 + 0.8 * fbm(a * 0.05 + seed * 7, seed));
     for (const [pa, ph, pw] of peaks) z = Math.max(z, ph * smooth(0, 1, 1 - Math.abs(a - pa) / pw));
@@ -131,16 +141,16 @@ function range(G, { a0, a1, r, depth, h, peaks = [], rough = 0.5, seed = 1, ni =
     const prof = smooth(0, 1, s < c ? s / c : 1 - ((s - c) / (1 - c)) * 0.7);
     const spur = fbm(arc / (depth * 0.5) + seed * 11, s * 1.5 + seed, 3) - 0.5;
     const rr = r - depth * (1 - s) + (fbm(a * 0.05 + seed, 8.1) - 0.5) * depth * 0.5;
-    return W3(Math.sin(a * DEG) * rr, Math.cos(a * DEG) * rr, Math.max(0.05, crest(a)) * h * env * prof * (1 + rough * spur * 1.6) - 3);
+    return polar(a + turn, rr, Math.max(0.05, crest(a)) * h * env * prof * (1 + rough * spur * 1.6) - 3);
   };
-  land(G, ni, nj, (u, s) => pos(spread(u, a0, a1), s), col, { kind, tex, o });
+  land(G, ni, nj, (u, s) => pos(spread(u, a0, a1), s), col, { kind, tex, o, lift });
   return pos;
 }
 
 // A range of mountains built from ridges: each summit sends spurs down
 // toward the field, and the ground falls away from the nearest ridge.
 // peaks: [[deg, height 0..1, half width in degrees], ...]
-function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, col, facet = 0.45, saddle = 0.5, slope = 1.1, tex = 0.08, lift = 0.12, o = MATTE }) {
+function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, col, facet = 0.45, saddle = 0.5, slope = 1.1, tex = 0.08, lift = 0.12, o = MATTE, turn = 0, core = 42, crag = 1, kind }) {
   const rnd = (k) => hash2(k * 7 + seed * 131, seed * 17 + k);
   const X = (a) => a * DEG * r;
   const segs = [];
@@ -151,7 +161,7 @@ function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, co
     let p = A;
     const len = Math.hypot(Bq[0] - A[0], Bq[1] - A[1]) || 1, nx = -(Bq[1] - A[1]) / len, ny = (Bq[0] - A[0]) / len;
     for (let i = 1; i <= n; i++) {
-      const u = i / n, w = i < n ? (rnd(key++) - 0.5) * len * 0.22 : 0, dz = i < n ? (rnd(key++) - 0.4) * h * jag : 0;
+      const u = i / n, w = i < n ? (rnd(key++) - 0.5) * len * 0.22 : 0, dz = i < n ? (rnd(key++) - 0.4) * h * jag * crag : 0;
       const q = [mix(A[0], Bq[0], u) + nx * w, mix(A[1], Bq[1], u) + ny * w, mix(A[2], Bq[2], u) + dz];
       seg(...p, ...q, k); p = q;
     }
@@ -205,18 +215,19 @@ function massif(G, { a0, a1, r, depth, h, peaks, seed = 1, ni = 160, nj = 16, co
     let z = height(x + (fbm(x / 80 + seed, y / 80, 2) - 0.5) * 30, y);
     const q = Math.min(1, (z / h) * 3);
     // Gullies running down the fall line, and crags.
-    z += (ridged(x / 40 + seed * 3 + y / 140, y / 90 + seed, 3) - 0.42) * h * 0.15 * q;
-    z += (noise(x / 13 + seed, y / 13) - 0.5) * h * 0.035 * q;
+    z += (ridged(x / 40 + seed * 3 + y / 140, y / 90 + seed, 3) - 0.42) * h * 0.15 * q * crag;
+    z += (noise(x / 13 + seed, y / 13) - 0.5) * h * 0.035 * q * crag;
     z *= env * smooth(0, 0.1, s) * (1 - 0.6 * smooth(0.85, 1, s));
     const rr = r - depth + y;
-    return W3(Math.sin(a * DEG) * rr, Math.cos(a * DEG) * rr, Math.max(0, z) - 4);
+    return polar(a + turn, rr, Math.max(0, z) - 4);
   };
-  land(G, ni, nj, (u, s) => pos(focused(u, a1), s), (p, n, hol) => col(p, n, p[2] / h, hol), { facet, tex, o, lift });
+  land(G, ni, nj, (u, s) => pos(focused(u, a1, core), s), (p, n, hol) => col(p, n, p[2] / h, hol), { facet, tex, o, lift, kind });
   return pos;
 }
 
 export function* vista(S, v) {
   const kind = v.scenery || "city", flip = v.variant ? -1 : 1;
+  S = { ...S, rnd: stream(v) };
   if (v.water) riverView(S, kind, flip);
   else if (kind === "peaks") yield* mountainView(S, flip);
   else countryView(S, kind, flip);
@@ -226,7 +237,7 @@ export function* vista(S, v) {
 
 const SNOW = [0.8, 0.84, 0.92];
 // Rock, forest and snow by height and slope; snow lingers in the gullies.
-function alpine({ rock, wood, snowAt = 9, treeAt = 0.4, air = 0, kind = ROCK, leaf = K.leaf, ice = K.paint, meadow }) {
+function alpine({ rock, wood, snowAt = 9, treeAt = 0.4, air = 0, kind = ROCK, leaf = F.wood, ice = F.plain, meadow }) {
   return (p, n, f, hol) => {
     const q = fbm(p[0] / 50, p[1] / 50 + p[2] / 70, 3), q2 = noise(p[0] / 10, p[2] / 8 + p[1] / 10);
     const gully = clamp(hol / 6, -1, 1);
@@ -253,7 +264,7 @@ function* mountainRanges(S, flip, { r0 = 0, k = 1 } = {}) {
   // The farthest, bluest wall.
   massif(G, { a0: -100, a1: 100, r: 680 + r0 * 0.6, depth: 200, h: 215 * k, seed: 3, ni: 150, nj: 12, facet: 0.4, saddle: 0.55, o: null, lift: 0.2,
     peaks: pk([[-80, 0.7, 16], [-55, 0.85, 14], [-34, 0.95, 12], [-13, 0.85, 11], [2, 0.9, 12], [14, 0.95, 10], [36, 1.0, 13], [60, 0.8, 14], [85, 0.7, 14]]),
-    col: alpine({ rock: [0.12, 0.14, 0.2], wood: [0.05, 0.07, 0.1], snowAt: 0.55, treeAt: 0.3, kind: K.hill, leaf: K.hill, ice: K.hill }) });
+    col: alpine({ rock: [0.12, 0.14, 0.2], wood: [0.05, 0.07, 0.1], snowAt: 0.55, treeAt: 0.3, kind: ROCK, leaf: F.wood, ice: F.plain }) });
   yield;
   // The main range, its two great summits either side of the board.
   massif(G, { a0: -105, a1: 105, r: 520 + r0, depth: 190, h: 160 * k, seed: 8, ni: 210, nj: 22, saddle: 0.45, slope: 1.2,
@@ -272,7 +283,7 @@ function* mountainView(S, flip) {
   const fore = yield* mountainRanges(S, flip);
   yield;
   // Near foothills with meadows and stands of pine.
-  const near = range(G, { a0: -120, a1: 120, r: 270, depth: 120, h: 30, seed: 12, ni: 120, nj: 8, base: 0.6, rough: 0.6, kind: K.hedge, tex: 0.25, o: MATTE,
+  const near = range(G, { a0: -120, a1: 120, r: 270, depth: 120, h: 30, seed: 12, ni: 120, nj: 8, base: 0.6, rough: 0.6, kind: F.wood, o: MATTE,
     peaks: [[-40 * flip, 1.2, 22], [36 * flip, 1.1, 20], [4 * flip, 0.8, 14], [80, 1, 20], [-80, 1, 20]],
     col: wooded([0.045, 0.08, 0.03], [0.17, 0.15, 0.06]) });
   for (let i = 0; i < 600; i++) {
@@ -292,13 +303,13 @@ function* mountainView(S, flip) {
     const a = ca * flip + (rnd() - 0.5) * 10, p = near(a, cs + (rnd() - 0.5) * 0.2);
     lodge(G, add(p, DOWN, 0.5), 6 + rnd() * 6, 4 + rnd() * 4, -a * DEG + (rnd() - 0.5), i);
   }
-  for (const s of [-1, 1]) S.treeline(PI / 2 + s * 0.75 - 0.3, PI / 2 + s * 0.75 + 0.3, 150, 10, { kind: "pine", c: [0.035, 0.07, 0.04] });
-  S.hills(-PI, 0, 650, 90, { c: [0.16, 0.16, 0.17], peaks: 6, n: 60, snow: true });
+  for (const s of [-1, 1]) for (let i = 0; i < 16; i++) farTree(G, polar(s * 43 + (rnd() - 0.5) * 34, 160 + rnd() * 50, -1), 14 + rnd() * 12, PINE[i % 3], true);
+  range(G, { a0: -90, a1: 90, turn: 180, r: 680, depth: 200, h: 90, seed: 7, ni: 60, nj: 6, col: wooded([0.1, 0.11, 0.13], [0.16, 0.16, 0.17]) });
 }
 
 function lodge(G, p, w, h, yaw, i) {
   const c = [[0.26, 0.16, 0.1], [0.34, 0.28, 0.22], [0.2, 0.12, 0.08]][i % 3];
-  block3(G, p, w, w * 0.7, -4, h, yaw, c, K.tower);
+  block3(G, p, w, w * 0.7, -4, h, yaw, c, F.wall, { fin: { extra: 1 } });
   gable(G, p, w * 1.12, w * 0.82, h, h * 0.6, yaw, i % 4 ? [0.14, 0.08, 0.06] : [0.1, 0.12, 0.12]);
   const f = [Math.cos(yaw), Math.sin(yaw), 0], o = [f[1], -f[0], 0];
   for (const k of [-0.25, 0.25]) if ((i + (k > 0)) % 3) nightLight(G, add(add(add(p, f, k * w), o, w * 0.35 + 0.8), UP, h * 0.55), 1.8, 1.6, k3(c, 0.5));
@@ -323,9 +334,10 @@ function apron(G, c, bank) {
 // ---- Distant buildings -------------------------------------------------------------------
 
 // An upright prism over an outline in plan, optionally tapering to `k` at the top.
-// `skin` = { c, n, upright, share } splits each face into strips that
-// alternate plain wall with bands of windows, for contrast in daylight.
-function prism(G, c, outline, z0, z1, { k = 1, top = true, ao = 1, uv, skin, base } = {}) {
+// `skin` = { c, upright, pat } dresses the walls in windows, for contrast
+// in daylight, under a plain roof.
+function prism(G, c, outline, z0, z1, { k = 1, top = true, ao = 1, uv, skin } = {}) {
+  if (skin) G.use(skin.c, F.wall, { extra: skin.pat ?? (skin.upright ? 0.25 : 0.5) });
   let u = c[0] * 0.1;
   const n = outline.length, lo = outline.map(([x, y]) => [c[0] + x, c[1] + y, c[2] + z0]), hi = outline.map(([x, y]) => [c[0] + x * k, c[1] + y * k, c[2] + z1]);
   for (let i = 0; i < n; i++) {
@@ -334,28 +346,21 @@ function prism(G, c, outline, z0, z1, { k = 1, top = true, ao = 1, uv, skin, bas
     // Skip faces turned well away from the field.
     if (dot(norm(hint), norm([CENTER_X - lo[i][0], MID_Y - lo[i][1], 0])) > -0.45) {
       if (skin) {
-        const P = (s, t) => lerp(lerp(lo[i], lo[j], s), lerp(hi[i], hi[j], s), t);
-        const m = Math.max(1, Math.round((skin.upright ? w : z1 - z0) / skin.n));
-        for (let q = 0; q < m; q++) for (const [f0, f1, plain] of [[q / m, (q + skin.share) / m, true], [(q + skin.share) / m, (q + 1) / m, false]]) {
-          if (plain) G.use(skin.c, K.paint, MATTE); else G.use(base, K.tower);
-          const [s0, s1, t0, t1] = skin.upright ? [f0, f1, 0, 1] : [0, 1, f0, f1];
-          const A0 = mix(ao, 1, t0), A1 = mix(ao, 1, t1);
-          const Q = [P(s0, t0), P(s1, t0), P(s1, t1), P(s0, t1)];
-          let N = norm(cross(sub(Q[2], Q[0]), sub(Q[3], Q[1])));
-          const flip = dot(N, hint) < 0;
-          if (flip) N = k3(N, -1);
-          // Lean the normal skyward so walls facing the field take some sun.
-          N = norm([N[0], N[1], N[2] + 0.5]);
-          const T4 = [[u + w * s0, mix(z0, z1, t0), A0], [u + w * s1, mix(z0, z1, t0), A0], [u + w * s1, mix(z0, z1, t1), A1], [u + w * s0, mix(z0, z1, t1), A1]];
-          const i0 = G.count;
-          Q.forEach((p, e) => G.vert(p, N, ...T4[e]));
-          if (flip) G.quadI(i0, i0 + 3, i0 + 2, i0 + 1); else G.quadI(i0, i0 + 1, i0 + 2, i0 + 3);
-        }
+        const Q = [lo[i], lo[j], hi[j], hi[i]];
+        let N = norm(cross(sub(Q[2], Q[0]), sub(Q[3], Q[1])));
+        const flip = dot(N, hint) < 0;
+        if (flip) N = k3(N, -1);
+        // Lean the normal skyward so walls facing the field take some sun.
+        N = norm([N[0], N[1], N[2] + 0.5]);
+        const T4 = [[u, z0, ao], [u + w, z0, ao], [u + w, z1, 1], [u, z1, 1]];
+        const i0 = G.count;
+        Q.forEach((p, e) => G.vert(p, N, ...T4[e]));
+        if (flip) G.quadI(i0, i0 + 3, i0 + 2, i0 + 1); else G.quadI(i0, i0 + 1, i0 + 2, i0 + 3);
       } else G.face(lo[i], lo[j], hi[j], hi[i], hint, { uv: uv || [u, z0, u + w, z1], ao: [ao, ao, 1, 1] });
     }
     u += w;
   }
-  if (skin) G.use(skin.c, K.paint, MATTE);
+  if (skin) G.use(k3(skin.c, 0.8), F.plain, MATTE);
   if (top && k > 0.05) G.poly(hi, UP);
   return hi;
 }
@@ -365,8 +370,8 @@ const rect = (w, d, yaw, ch = 0) => {
   return pts.map(([x, y]) => [x * cs - y * sn, x * sn + y * cs]);
 };
 const ngon = (r, n, yaw = 0) => Array.from({ length: n }, (_, i) => { const a = yaw + (i / n) * 2 * PI; return [Math.cos(a) * r, Math.sin(a) * r]; });
-function block3(G, c, w, d, z0, z1, yaw, col, kind = K.tower, o) { G.use(col, kind); return prism(G, c, rect(w, d, yaw), z0, z1, o && { base: col, ...o }); }
-function gable(G, c, w, d, z, h, yaw, col, kind = K.paint) {
+function block3(G, c, w, d, z0, z1, yaw, col, kind = K.tower, o) { G.use(col, kind, o && o.fin); return prism(G, c, rect(w, d, yaw), z0, z1, o); }
+function gable(G, c, w, d, z, h, yaw, col, kind = F.plain) {
   const q = rect(w, d, yaw).map(([x, y]) => [c[0] + x, c[1] + y, c[2] + z]);
   const r0 = add(lerp(q[0], q[3], 0.5), UP, h), r1 = add(lerp(q[1], q[2], 0.5), UP, h);
   G.use(col, kind);
@@ -375,50 +380,33 @@ function gable(G, c, w, d, z, h, yaw, col, kind = K.paint) {
 }
 
 
-// The kit's window hash, so a panel can be given one window that lights at night.
-function windowHash(x, y) {
-  const f = Math.fround, fr = (v) => f(v - Math.floor(v));
-  let a = fr(f(x * f(0.1031))), b = fr(f(y * f(0.1031))), c = a;
-  const d = f(f(f(a * f(b + f(33.33))) + f(b * f(c + f(33.33)))) + f(c * f(a + f(33.33))));
-  a = f(a + d); b = f(b + d); c = f(c + d);
-  return fr(f(f(a + b) * c));
-}
-// Texture coordinates of a single window that lights after dark.
-const LIT = new Map();
-function litUV(p) {
-  const gx = Math.floor(p[0] / 30), gy = Math.floor(p[1] / 30), key = gx * 4096 + gy;
-  let r = LIT.get(key);
-  if (!r) {
-    let i = 0;
-    while (i < 40 && windowHash(gx + i, gy + 1) < 0.75) i++;
-    const u = (i + 0.5) * 3.2, v = 1.55 * 4.2;
-    LIT.set(key, (r = [u, v, u + 0.01, v + 0.01]));
-  }
-  return r;
-}
+// A finish that glows only after dark: tint 0 warm, 0.5 white, 1 red.
+const glowAt = (k = 0.5, tint = 0) => ({ extra: k, rough: tint });
 // A small panel facing the field that glows warm only at night.
-function nightLight(G, p, w, h = w, c = [0.2, 0.2, 0.2]) {
+function nightLight(G, p, w, h = w, c = [0.2, 0.2, 0.2], k = 0.5, tint = 0) {
   const n = norm([CENTER_X - p[0], MID_Y - p[1], 0]), t = [-n[1] * w / 2, n[0] * w / 2, 0];
-  G.use(c, K.tower);
+  G.use(c, F.lamp, glowAt(k, tint));
   const q = (s, z) => [p[0] + t[0] * s, p[1] + t[1] * s, p[2] + z * h / 2];
-  G.face(q(-1, -1), q(1, -1), q(1, 1), q(-1, 1), n, { uv: litUV(p) });
+  G.face(q(-1, -1), q(1, -1), q(1, 1), q(-1, 1), n);
 }
 
-const TOWERS = [[0.02, 0.045, 0.09], [0.34, 0.2, 0.08], [0.03, 0.033, 0.04], [0.28, 0.07, 0.03], [0.02, 0.08, 0.08], [0.42, 0.35, 0.26], [0.13, 0.07, 0.035], [0.07, 0.11, 0.17]];
+const TOWERS = [[0.03, 0.07, 0.14], [0.36, 0.22, 0.09], [0.05, 0.055, 0.065], [0.3, 0.09, 0.04], [0.03, 0.12, 0.12], [0.44, 0.37, 0.28], [0.2, 0.12, 0.07], [0.1, 0.15, 0.22]];
 
-// A skyscraper with a crown of its own. Strips of plain wall between the
-// windows hold their color in the haze; `rich` towers carry more detail.
+// A skyscraper with a crown of its own. Dark colors wear glass, light
+// ones piers or bands of wall; `rich` towers carry more detail.
 function tower(G, c, w, h, style, col, yaw, rich = false) {
-  const far = clamp((Math.hypot(c[0] - CENTER_X, c[1] - MID_Y) - 250) / 450);
-  const air = (cc) => mix3(cc, AIR, 0.12 * far);
-  const d = w * 0.8, trim = air(k3(col, 1.35)), dark = air(k3(col, 0.6));
-  const st = style % 7;
-  const flat = st === 1 || st === 2 || st === 5;
-  const skin = { c: air(col), n: (flat ? 8.4 : 6.4) * (rich ? 1 : 1.7), upright: !flat, share: 0.58 };
-  const body = (o, z0, z1, opt) => { G.use(col, K.tower); return prism(G, c, o, z0, z1, { ao: z0 < 1 ? 0.6 : 1, skin, base: col, ...opt }); };
-  const cap = (o, z0, z1, opt, cc = trim) => { G.use(cc, K.paint, MATTE); return prism(G, c, o, z0, z1, opt); };
-  const lit = (o, z0, z1, opt = {}) => { G.use(k3(col, 1.1), K.tower); return prism(G, c, o, z0, z1, { ...opt, uv: litUV(c) }); };
-  const spire = (z, len, r = w * 0.06) => { G.use(air([0.45, 0.45, 0.47]), K.paint, MATTE); G.bar(add(c, UP, z), add(c, UP, z + len), Math.max(0.8, r), 4, 0.2); };
+  const d = w * 0.8, trim = k3(col, 1.35), dark = k3(col, 0.6);
+  const st = style % 7, pick = hash2(c[0] | 0, c[1] | 0);
+  const flat = st === 1 || st === 2 || st === 5, glassy = col[0] + col[1] + col[2] < 0.36 && st !== 3 && st !== 4;
+  const pat = glassy ? 0.75 : st === 3 || st === 4 ? 0.25 : pick < 0.2 ? 0 : pick > 0.85 ? 1 : flat ? 0.5 : 0.25;
+  const skin = { c: col, pat };
+  const body = (o, z0, z1, opt) => prism(G, c, o, z0, z1, { ao: z0 < 1 ? 0.6 : 1, skin, ...opt });
+  const cap = (o, z0, z1, opt, cc = trim) => { G.use(cc, F.plain, MATTE); return prism(G, c, o, z0, z1, opt); };
+  const lit = (o, z0, z1, opt = {}) => { G.use(k3(col, 1.1), F.lamp, glowAt(0.22, glassy ? 0.5 : 0)); return prism(G, c, o, z0, z1, opt); };
+  const spire = (z, len, r = w * 0.06) => {
+    G.use([0.45, 0.45, 0.47], F.plain, MATTE); G.bar(add(c, UP, z), add(c, UP, z + len), Math.max(0.8, r), 4, 0.2);
+    if (rich) nightLight(G, add(c, UP, z + len), 2.4, 2.4, [0.3, 0.05, 0.04], 1, 1);
+  };
   const bands = (o, z0, z1, step, cc = dark) => {
     if (!rich) return;
     const g = o.map(([x, y]) => { const l = Math.hypot(x, y); return [x + (x / l) * 1.0, y + (y / l) * 1.0]; });
@@ -439,7 +427,7 @@ function tower(G, c, w, h, style, col, yaw, rich = false) {
       const o = rect(w * 1.15, d * 0.8, yaw);
       body(o, 0, h * 0.9, { top: false });
       bands(o, h * 0.45, h * 0.85, h * 0.3, trim);
-      G.use(trim, K.paint, { rough: 0.4 });
+      G.use(trim, F.plain, { rough: 0.4 });
       const lo = o.map(([x, y]) => [c[0] + x, c[1] + y, c[2] + h * 0.9]), hi = lo.map((p, i) => add(p, UP, i === 1 || i === 2 ? h * 0.16 : h * 0.02));
       for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; G.face(lo[i], lo[j], hi[j], hi[i], [(o[i][0] + o[j][0]) / 2, (o[i][1] + o[j][1]) / 2, 0]); }
       G.face(...hi, UP);
@@ -460,8 +448,8 @@ function tower(G, c, w, h, style, col, yaw, rich = false) {
       cap(o, h * 0.89, h * 1.1, { k: 0.06 }, dark);
       for (const [x, y] of rect(w * 0.95, w * 0.95, yaw)) {
         const q = [c[0] + x * 0.85, c[1] + y * 0.85, c[2]], oq = rect(w * 0.28, w * 0.28, yaw);
-        G.use(col, K.tower); prism(G, q, oq, 0, h * 0.74, { skin, base: col });
-        G.use(dark, K.paint, MATTE); prism(G, q, oq, h * 0.74, h * 0.87, { k: 0.05 });
+        prism(G, q, oq, 0, h * 0.74, { skin });
+        G.use(dark, F.plain, MATTE); prism(G, q, oq, h * 0.74, h * 0.87, { k: 0.05 });
       }
       spire(h * 1.08, h * 0.1, 0.8);
       break;
@@ -470,7 +458,7 @@ function tower(G, c, w, h, style, col, yaw, rich = false) {
       const o = rect(w, w, yaw, w * 0.15);
       body(o, 0, h * 0.9, { k: 0.72 });
       cap(rect(w * 0.76, w * 0.76, yaw, w * 0.1), h * 0.9, h * 0.92);
-      cap(rect(w * 0.72, w * 0.72, yaw, w * 0.1), h * 0.92, h * 1.1, { k: 0.05 }, air([0.1, 0.26, 0.2]));
+      cap(rect(w * 0.72, w * 0.72, yaw, w * 0.1), h * 0.92, h * 1.1, { k: 0.05 }, [0.1, 0.26, 0.2]);
       spire(h * 1.08, h * 0.08, 0.8);
       break;
     }
@@ -478,9 +466,9 @@ function tower(G, c, w, h, style, col, yaw, rich = false) {
       const o = rect(w * 1.3, d * 0.7, yaw);
       body(o, 0, h * 0.7); bands(o, h * 0.25, h * 0.7, h * 0.15);
       const q = [c[0] + Math.cos(yaw) * w * 0.25, c[1] + Math.sin(yaw) * w * 0.25, c[2]];
-      G.use(col, K.tower); prism(G, q, rect(w * 0.8, d * 0.72, yaw), h * 0.7, h, { skin, base: col });
+      prism(G, q, rect(w * 0.8, d * 0.72, yaw), h * 0.7, h, { skin });
       cap(rect(w * 1.33, d * 0.76, yaw), h * 0.7, h * 0.72);
-      G.use(trim, K.paint, MATTE); prism(G, q, rect(w * 0.5, d * 0.5, yaw), h, h * 1.05);
+      G.use(trim, F.plain, MATTE); prism(G, q, rect(w * 0.5, d * 0.5, yaw), h, h * 1.05);
       break;
     }
     default: { // Plain block with a cornice and plant room.
@@ -518,17 +506,34 @@ function riverView(S, kind, flip) {
       G.face(lim(a, f0(a), z0), lim(b, f0(b), z0), lim(b, f1(b), z1), lim(a, f1(a), z1), f0 === f1 ? [0, -1, 0] : UP);
     }
   };
-  strip((x) => Math.min(nearB(x) - 1, -150), nearB, GZ, GZ, [0.12, 0.12, 0.1]);
+  // Near shore, kept out from under the field.
+  G.use([0.12, 0.12, 0.1], K.hill);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const a = xs[i], b = xs[i + 1], y0 = (x) => Math.min(nearB(x) - 1, -150);
+    const edge = (x, k) => mix(y0(x), nearB(x), k / 8);
+    for (let k = 0; k < 8; k++) {
+      const m = W3((a + b) / 2, (edge(a, k) + edge(a, k + 1)) / 2);
+      if (outside(m[0], m[1]) < 25) continue;
+      G.face(lim(a, edge(a, k), GZ), lim(b, edge(b, k), GZ), lim(b, edge(b, k + 1), GZ), lim(a, edge(a, k + 1), GZ), UP);
+    }
+  }
   strip(nearB, (x) => farB(x) + 2, WZ, WZ, [0.015, 0.06, 0.12], K.water);
 
   // Far shore: quay, promenade, then ground climbing to a bluff.
-  const QZ = 5;
+  const QZ = 8;
   const rise = (x, s) => {
     const q = x * flip, bluff = city ? 24 : kind === "palms" ? 12 : 60;
     return QZ + bluff * smooth(50, 240, s) * (0.7 + 0.6 * fbm(q / 200, 4.4)) + 30 * smooth(250, 600, s) * fbm(q / 150, s / 150);
   };
-  strip(farB, farB, WZ - 1, QZ, [0.28, 0.26, 0.23], K.stone);
-  strip(farB, (x) => farB(x) + 12, QZ, QZ, [0.3, 0.28, 0.25], K.paint, MATTE);
+  strip(farB, farB, WZ - 1, 2.5, [0.1, 0.1, 0.1], F.plain);
+  strip(farB, farB, 2.5, QZ, [0.42, 0.39, 0.34], F.plain);
+  strip(farB, (x) => farB(x) + 12, QZ, QZ, [0.3, 0.28, 0.25], F.plain, MATTE);
+  // Piers reaching out from the quay.
+  for (let x = -360; x <= 360; x += 90) {
+    const cx = x + 30, yaw = Math.atan2(farB(cx + 5) - farB(cx - 5), 10);
+    block3(G, W3(cx, farB(cx) - 14, WZ), 9, 34, -1, 4, yaw, [0.3, 0.24, 0.18], F.plain);
+    nightLight(G, W3(cx, farB(cx) - 32, 6), 2.4, 2.4, [0.4, 0.4, 0.4], 0.8);
+  }
   land(G, 56, 10, (u, s) => { const x = mix(-820, 820, u), dd = 12 + s * s * 700; return lim(x, farB(x) + dd, rise(x, dd)); },
     city ? wooded([0.09, 0.11, 0.07], [0.15, 0.14, 0.12]) : wooded([0.06, 0.1, 0.04], [0.14, 0.14, 0.06]));
   const onFar = (x, dd, dz = -1) => W3(x, farB(x) + dd, rise(x, dd) + dz);
@@ -557,24 +562,24 @@ function riverView(S, kind, flip) {
     if (Math.abs(cx - hallX) < 48 || offB(cx, farB(cx) + 28) < 30) continue;
     const yaw = yawAt(cx), h = (city ? 18 : 10) + rnd() * (city ? 18 : 8);
     const p = onFar(cx, 28), col = BRICKS[i % 5];
-    block3(G, p, w, 18, -6, h, yaw, col, K.tower, { skin: { c: mix3(col, AIR, 0.04), n: 7, upright: i % 2 === 0, share: 0.6 } });
+    block3(G, p, w, 18, -6, h, yaw, col, K.tower, { skin: { c: col, pat: i % 2 ? 1 : 0.25 } });
     if (i % 3 === 0) gable(G, p, w + 1, 19, h, 7, yaw, [0.12, 0.13, 0.14]);
-    else { block3(G, p, w + 1.6, 19.8, h, h + 1.8, yaw, [0.42, 0.39, 0.34], K.paint); if (i % 3 === 1) block3(G, p, w * 0.5, 11, h, h + 8, yaw, BRICKS[(i + 2) % 5]); }
+    else { block3(G, p, w + 1.6, 19.8, h, h + 1.8, yaw, [0.42, 0.39, 0.34], F.plain); if (i % 3 === 1) block3(G, p, w * 0.5, 11, h, h + 8, yaw, BRICKS[(i + 2) % 5]); }
   }
   for (let x = -500; x < 500; x += 12 + rnd() * 10) {
     farTree(G, W3(x, farB(x) + 8, QZ), 9 + rnd() * 4, LEAVES[(rnd() * 5) | 0], false, 5);
-    nightLight(G, W3(x + 6, farB(x + 6) - 1, QZ - 1.2), 2.2, 1.4, [0.3, 0.28, 0.25]);
+    nightLight(G, W3(x + 6, farB(x + 6) - 1, QZ - 1.2), 2.2, 1.4, [0.42, 0.39, 0.34], 0.7);
   }
   // A domed hall on the point.
   {
     const p = onFar(hallX, 34, 0), yaw = yawAt(hallX), stone = [0.46, 0.41, 0.34];
-    block3(G, p, 56, 28, -6, 22, yaw, stone, K.tower, { skin: { c: stone, n: 7, upright: true, share: 0.5 } });
-    block3(G, p, 58, 30, 22, 24.5, yaw, stone, K.paint);
-    G.use(stone, K.tower); prism(G, p, ngon(12, 12), 24, 38, { skin: { c: stone, n: 6, upright: true, share: 0.5 }, base: stone });
-    G.use(stone, K.paint, MATTE); prism(G, p, ngon(13, 12), 38, 40);
-    G.use([0.1, 0.26, 0.2], K.paint, { rough: 0.6 });
+    block3(G, p, 56, 28, -6, 22, yaw, stone, K.tower, { skin: { c: stone, pat: 0.25 } });
+    block3(G, p, 58, 30, 22, 24.5, yaw, stone, F.plain);
+    prism(G, p, ngon(12, 12), 24, 38, { skin: { c: stone, pat: 0.25 } });
+    G.use(stone, F.plain, MATTE); prism(G, p, ngon(13, 12), 38, 40);
+    G.use([0.1, 0.26, 0.2], F.plain, { rough: 0.6 });
     for (let k = 1; k <= 5; k++) { const a0 = ((k - 1) / 5) * 1.5, a1 = (k / 5) * 1.5; prism(G, p, ngon(12.5 * Math.cos(a0), 12), 40 + 15 * Math.sin(a0), 40 + 15 * Math.sin(a1), { k: Math.cos(a1) / Math.cos(a0) }); }
-    G.use([0.6, 0.45, 0.2], K.paint, MATTE); G.bar(add(p, UP, 54), add(p, UP, 66), 1.3, 5, 0.3);
+    G.use([0.6, 0.45, 0.2], F.plain, MATTE); G.bar(add(p, UP, 54), add(p, UP, 66), 1.3, 5, 0.3);
   }
 
   const stand = (a, r, back = 60) => {
@@ -595,14 +600,14 @@ function riverView(S, kind, flip) {
       tower(G, p, 22 + rnd() * 16, h, [6, 5, 1, 6, 0, 2, 4][i % 7], k3(TOWERS[(rnd() * 8) | 0], 0.8 + rnd() * 0.4), -0.7 + (rnd() < 0.5 ? 0 : 0.25), i % 4 === 0);
     }
     range(G, { a0: -100, a1: 100, r: 860, depth: 180, h: 110, seed: 4, ni: 80, nj: 6, base: 0.7, rough: 0.4, col: wooded([0.07, 0.1, 0.06], [0.12, 0.12, 0.08]) });
-    S.skyline(-PI / 2, 420, { n: 14, spread: 0.9, h: 70 });
+    for (let i = 0; i < 14; i++) tower(G, polar(180 + (rnd() - 0.5) * 100, 420 + rnd() * 160, -1), 20 + rnd() * 16, 25 + rnd() * 45, [6, 5, 1][i % 3], TOWERS[i % 8], -0.7);
   } else if (kind === "peaks") {
     const it = mountainRanges(S, flip, { r0: 220, k: 1.35 });
     while (!it.next().done);
     for (let i = 0; i < 200; i++) { const x = (rnd() - 0.5) * 900, dd = 50 + rnd() * 200; farTree(G, onFar(x, dd), 12 + rnd() * 10, PINE[i % 3], true, 5); }
   } else {
     const palm = kind === "palms";
-    range(G, { a0: -110, a1: 110, r: 760, depth: 220, h: kind === "hills" ? 170 : palm ? 60 : 120, seed: 6, ni: 90, nj: 8, base: 0.7, rough: 0.5, kind: K.hedge, tex: 0.2, o: MATTE, col: wooded([0.05, 0.09, 0.05], [0.13, 0.13, 0.07], 0.25) });
+    range(G, { a0: -110, a1: 110, r: 760, depth: 220, h: kind === "hills" ? 170 : palm ? 60 : 120, seed: 6, ni: 90, nj: 8, base: 0.7, rough: 0.5, kind: F.wood, o: MATTE, col: wooded([0.05, 0.09, 0.05], [0.13, 0.13, 0.07], 0.25) });
     for (let i = 0; i < 500; i++) {
       const x = (rnd() - 0.5) * 800, dd = 50 + rnd() * 240, p = onFar(x, dd);
       if (Math.hypot(p[0] - CENTER_X, p[1] - MID_Y) > 860) continue;
@@ -621,7 +626,7 @@ function riverView(S, kind, flip) {
   // Boats.
   riverboat(G, W3(...seen(22 * flip, 250), WZ), -0.25 * flip);
   barge(G, W3(...seen(-20 * flip, 300), WZ), 0.5 * flip);
-  for (const [a, r, s] of [[-10, 200, 1], [12, 215, 1.1], [-22, 215, 1.0], [28, 220, 1.1], [4, 300, 1], [-30, 260, 1]]) sailboat(G, W3(...seen(a * flip, r), WZ), s * 1.2, rnd() * 3);
+  for (const [a, r, s] of [[-10, 200, 1], [12, 215, 1.1], [-22, 215, 1.0], [28, 220, 1.1], [4, 300, 1], [-30, 260, 1], [18, 280, 1.2], [-14, 250, 1.1], [34, 250, 1.2]]) sailboat(G, W3(...seen(a * flip, r), WZ), s * 1.5, rnd() * 3);
   // Trees along the near shore, off to the sides.
   for (let i = 0; i < 40; i++) { const x = (i % 2 ? 1 : -1) * (120 + rnd() * 250); farTree(G, W3(x, nearB(x) - 8 - rnd() * 20, -1), 12 + rnd() * 8, LEAVES[i % 5]); }
 }
@@ -745,9 +750,9 @@ function countryView(S, kind, flip) {
   S.ground([0.06, 0.09, 0.04]);
   const tall = kind === "hills" ? 1.6 : palm ? 0.6 : 1;
   range(G, { a0: -120, a1: 120, r: 700, depth: 240, h: 120 * tall, seed: 2, ni: 100, nj: 8, base: 0.65, rough: 0.5, col: wooded([0.06, 0.09, 0.08], [0.12, 0.13, 0.09], 0.15) });
-  const mid = range(G, { a0: -120, a1: 120, r: 460, depth: 200, h: (city ? 50 : 64) * tall, seed: 9, ni: 120, nj: 10, base: 0.6, rough: 0.6, kind: K.hedge, tex: 0.2, o: MATTE,
+  const mid = range(G, { a0: -120, a1: 120, r: 460, depth: 200, h: (city ? 50 : 64) * tall, seed: 9, ni: 120, nj: 10, base: 0.6, rough: 0.6, kind: F.wood, o: MATTE,
     peaks: [[-28 * flip, 1.15, 22], [26 * flip, 1.05, 20]], col: wooded([0.035, 0.07, 0.03], [0.13, 0.13, 0.05], 0.1) });
-  const fore = city ? null : range(G, { a0: -110, a1: 110, r: 290, depth: 130, h: 26 * tall, seed: 14, ni: 100, nj: 8, base: 0.6, rough: 0.5, kind: K.hedge, tex: 0.25, o: MATTE,
+  const fore = city ? null : range(G, { a0: -110, a1: 110, r: 290, depth: 130, h: 26 * tall, seed: 14, ni: 100, nj: 8, base: 0.6, rough: 0.5, kind: F.wood, o: MATTE,
     peaks: [[-34 * flip, 1.2, 20], [30 * flip, 1.0, 18]], col: wooded([0.04, 0.075, 0.03], [0.15, 0.14, 0.06]) });
   if (city) {
     for (const [a, r, w, h, st, ci] of [[24, 330, 30, 120, 0, 1], [31, 300, 26, 90, 4, 0], [-25, 320, 28, 100, 2, 4], [8, 360, 30, 130, 3, 7], [-31, 280, 24, 70, 5, 3]]) tower(G, W3(...seen(a * flip, r), -1), w, h, st, TOWERS[ci], -0.7, true);
@@ -771,5 +776,8 @@ function countryView(S, kind, flip) {
     const a = ca * flip + (rnd() - 0.5) * 10;
     lodge(G, add(fore(a, cs + (rnd() - 0.5) * 0.2), DOWN, 0.5), 7 + rnd() * 6, 5 + rnd() * 4, -a * DEG + (rnd() - 0.5), i);
   }
-  S.hills(-PI, 0, 650, 70, { c: [0.1, 0.12, 0.07], n: 50 });
+  range(G, { a0: -90, a1: 90, turn: 180, r: 680, depth: 200, h: 70, seed: 7, ni: 50, nj: 6, col: wooded([0.08, 0.1, 0.06], [0.12, 0.13, 0.07]) });
 }
+
+// The builders the other venues' views share (backdrop.js).
+export { k3, polar, stream, fbm, land, farTree, LEAVES, AUTUMN, PINE, range, massif, alpine, wooded, lodge, prism, ngon, block3, gable, nightLight, glowAt, TOWERS, BRICKS, tower, riverboat, barge, sailboat };

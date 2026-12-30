@@ -1032,19 +1032,20 @@ export function* build(S, v) {
       pennant(F.P(0, 4.4, top), { pole: 5.5, len: 7, k: s > 0 ? 1 : 0 });
     }
     const F = T.frameAt(c, dR);
-    const back = 13, zb = zc + 5.4;
+    // The strip sits high enough on its base to clear the fans' heads.
+    const back = 13, zs = zc + 1.5, zb = zs + 5.4;
     // Stone base with a live strip.
-    use(WALL2); F.box(-half, half, 0, back, 0, zc + 1.8, { bot: false, top: false, rear: true });
+    use(WALL2); F.box(-half, half, 0, back, 0, zs + 1.8, { bot: false, top: false, rear: true });
     const lw = 22.4, lh = lw / 8;
     use(DRESS);
-    F.opening(-half, half, zc + 1.8, zb, -lw / 2 - 0.3, lw / 2 + 0.3, zc + 2.0, zc + 2.6 + lh, 0, 0.3, (x0, x1, y, z0, z1) => {
+    F.opening(-half, half, zs + 1.8, zb, -lw / 2 - 0.3, lw / 2 + 0.3, zs + 2.0, zs + 2.6 + lh, 0, 0.3, (x0, x1, y, z0, z1) => {
       use(IRONP); F.opening(x0, x1, z0, z1, x0 + 0.3, x1 - 0.3, z0 + 0.3, z1 - 0.3, y, 0.15, S.board(F, "strip"));
     });
-    use(WALL2); F.box(-half, half, 0, back, zc + 1.8, zb, { front: false, bot: false, top: false, rear: true });
+    use(WALL2); F.box(-half, half, 0, back, zs + 1.8, zb, { front: false, bot: false, top: false, rear: true });
     for (const s of [-1, 1]) {
-      use(WALL); F.box(s * 13, s * 22, -0.5, 0, zc + 2.4, zc + 4.8, { front: false });
+      use(WALL); F.box(s * 13, s * 22, -0.5, 0, zs + 2.4, zs + 4.8, { front: false });
       const [x0, x1] = s > 0 ? [13, 22] : [-22, -13];
-      F.opening(x0, x1, zc + 2.4, zc + 4.8, x0 + 0.5, x1 - 0.5, zc + 2.8, zc + 4.4, -0.5, 0.3, S.solid(F, IVY));
+      F.opening(x0, x1, zs + 2.4, zs + 4.8, x0 + 0.5, x1 - 0.5, zs + 2.8, zs + 4.4, -0.5, 0.3, S.solid(F, IVY));
     }
     use(P.floor); F.top(-half, half, 0, back, zb);
 

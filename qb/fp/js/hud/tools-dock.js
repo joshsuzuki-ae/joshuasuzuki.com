@@ -17,9 +17,14 @@ const TOOL_RUN = {
   tempo: (c) => c.toggleTempo(),
 };
 
+export const TOOLS_NAME = "Clock and special teams";
+
+// A detail too long for a narrow button.
+export const toolClass = (t) => ((t.sub || "").length > 12 ? "tl-long" : "");
+
 // The tools as dock items.
 export function dockTools(ctrl, opts) {
-  return situationTools(ctrl.availableActions(), opts).map((t) => ({ ...t, id: `sit-${t.id}`, keys: t.key ? [t.key] : [], run: () => TOOL_RUN[t.id](ctrl), sit: t.id }));
+  return situationTools(ctrl.availableActions(), opts).map((t) => ({ ...t, id: `sit-${t.id}`, keys: t.key ? [t.key] : [], run: () => TOOL_RUN[t.id](ctrl), sit: t.id, cls: t.group === "tool" ? toolClass(t) : "" }));
 }
 
 // Timeout pips and anything else only a tool's button carries.
@@ -33,7 +38,7 @@ export function paintTool(rec, it) {
 }
 
 // The strip the clock tools stand in.
-export const toolStrip = (els) => h("div", { class: "ps-tools", "data-n": String(Math.min(els.length, 6)), role: "group", "aria-label": "Clock and special teams" }, els);
+export const toolStrip = (els) => h("div", { class: "ps-tools", "data-n": String(Math.min(els.length, 6)), role: "group", "aria-label": TOOLS_NAME }, els);
 
 // Called after every refresh of a dock that carries tools or choices.
 // bar: the `.ps-bar`; at: { mode, shape, main, extra, touch }.

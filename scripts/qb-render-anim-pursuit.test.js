@@ -64,6 +64,9 @@ test("a chaser drives from afar, gathers in front and reaches from behind", () =
   assert.ok(behind.reach > 0.9 && behind.gather === 0 && behind.close > 0);
   const side = read(2.5, 0, 6, 6, 0, 7);
   assert.ok(side.reach > 0.9 && side.gather === 0);
+  // Trailing out of reach and gaining nothing, he keeps both arms pumping.
+  const trail = read(0.5, 3.4, 0, 8, 0, 8.2);
+  assert.ok(trail.reach === 0 && trail.drive > 0.9);
   const idle = read(0, -18, 0, 0, 0, 7);
   assert.equal(idle.drive + idle.gather + idle.reach, 0);
 });

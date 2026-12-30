@@ -22,6 +22,19 @@ export function hold(c, lo, hi = lo, sat = 1) {
   for (let i = 0; i < 12; i++) { col.setHSL(h, S, (a + b) / 2, SRGB); if (lum() < want) a = (a + b) / 2; else b = (a + b) / 2; }
   return hex();
 }
+// Reds and oranges.
+const warm = (c) => { const { h, s } = hslOf(c); return s > 0.5 && chroma(c) > 0.3 && (h > 0.9 || h < 0.1); };
+// `hold` turns reds and oranges pink and salmon, so these brighten at
+// full strength, leaning a little toward amber, with a touch of white.
+function vivid(c, lo = 0.42, white = 0.09) {
+  if (L(c) >= lo) return c;
+  const { h, s } = hslOf(c), h0 = h > 0.5 ? h - 1 : h, turn = h0 < 0.02 ? 0.04 : 0.025;
+  const at = (k) => { col.setHSL((h0 + turn * k + 1) % 1, Math.max(s, 0.95), 0.5 + white * k, SRGB); return lum(); };
+  let a = 0, b = 1;
+  if (at(1) > lo) for (let i = 0; i < 10; i++) { if (at((a + b) / 2) < lo) a = (a + b) / 2; else b = (a + b) / 2; }
+  at(b);
+  return hex();
+}
 const apart = (a, b) => { const d = Math.abs(hslOf(a).h - hslOf(b).h); return Math.min(d, 1 - d) > 0.04; };
 
 export const INK = "#0c0f14";
@@ -44,9 +57,12 @@ export function palette(theme) {
   let V = norm(aw.primary, "#555b66");
   if (L(V) > 0.24 && aw.secondary && L(norm(aw.secondary)) < 0.05) V = norm(aw.secondary);
   V = chroma(V) < 0.12 ? "#3a3f48" : hold(V, 0.05, 0.19);
-  if (mono && !grey && L(Q) < 0.1) A = hold(P, 0.42, 0.42, 0.9);
+  const own = mono && !grey && L(Q) < 0.1, hot = warm(own ? P : A);
+  // Red type over a red ground needs more lift than red over blue.
+  const T = hot ? vivid(own ? P : A, 0.42, own ? 0.15 : 0.09) : null;
+  if (own) A = hot ? vivid(P, 0.23) : hold(P, 0.42, 0.42, 0.9);
   return {
-    M, D, S: mix(D, M, 0.5), H: hold(M, L(M) * 1.7), A: hold(A, 0.2, 0.6), T: hold(A, 0.42, 0.72), V };
+    M, D, S: mix(D, M, 0.5), H: hold(M, L(M) * 1.7), A: hot ? vivid(A, 0.2) : hold(A, 0.2, 0.6), T: T || hold(A, 0.42, 0.72), V };
 }
 
 const SERIF = "Georgia, 'Times New Roman', 'Liberation Serif', serif";
