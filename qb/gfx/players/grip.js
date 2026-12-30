@@ -46,7 +46,7 @@ export function findBall(group) {
 }
 
 const LOOSE = /^(fly|air|fall|loose|rest|spike|spot|set)$/;
-const fk = makeFK(), ball = { c: [0, 0, 0], n: [0, 0, 1], L: 0.3, hold: [0, 0] }, at = [null, null], turn = [null, null];
+const fk = makeFK(), ball = { c: [0, 0, 0], n: [0, 0, 1], L: 0.3, hold: [0, 0], eyes: false }, at = [null, null], turn = [null, null];
 
 // Notes this frame's pose. Returns whether the fingers should move.
 export function noteGrip(g, man, dt, snap, near) {
@@ -80,6 +80,7 @@ export function stepGrip(g, mesh, out, o, seat) {
     }
     // Either hand closes on a ball that lies in it.
     ball.hold[0] = ball.hold[1] = on;
+    ball.eyes = !!man.intent.eyes;
     if (on > 0 && ball.L > 0.05) b = ball;
   }
   const wrote = stepPair(g.pair, at, turn, g.free, b, g.dt, g.snap, out, o);

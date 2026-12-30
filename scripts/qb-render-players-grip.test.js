@@ -80,3 +80,38 @@ test("two hands on the small ball both hold it", () => each((rig, kind, what) =>
     assert.ok(Math.hypot(...h.off) < 6 * rig.size, `${what}: hand moved ${Math.hypot(...h.off).toFixed(1)} cm`);
   }
 }));
+
+// How deep the deepest finger joint of a posed hand lies in the ball.
+function sunk(h, b) {
+  const J = pose(h);
+  H.placeBall(b.c.map((v, i) => v + h.off[i]), b.n, b.L);
+  let deep = 0;
+  for (let i = 1; i <= 4; i++) for (let k = 1; k <= 3; k++) {
+    const j = i * 12 + k * 3;
+    deep = Math.max(deep, h.S.rad[i * 3 + k - 1] - H.ballGap(J[j], J[j + 1], J[j + 2]));
+  }
+  return deep;
+}
+
+test("a grip taken while the ball settles ends up as good as a fresh one", () => each((rig, kind, what) => {
+  const k = rig.size, mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  // A shotgun snap arriving from beyond the fingertips, turning and shrinking.
+  for (const [x, frames] of [[-6, 12], [0, 12], [-3, 16]]) {
+    const at = (f) => {
+      const e = 1 - (1 - Math.min(1, f / frames)) ** 3;
+      return { c: mix([x, 23, 5.5], [-0.4, 10.4, 6.7], e).map((v) => v * k), n: unit(mix([-0.55, 0.81, -0.2], [-0.3, 0.95, 0.13], e)), L: (17.9 - 1.5 * e) * k, hold: 1, eyes: true };
+    };
+    const h = H.createHand(rig, 1, kind), fresh = H.createHand(rig, 1, kind);
+    let prev = Array.from(h.p);
+    for (let f = 0; f <= 42; f++) {
+      H.stepHand(h, [0.5, 0], at(f), 1 / 60, false);
+      for (let j = 0; j < prev.length; j++) assert.ok(Math.abs(h.p[j] - prev[j]) < 6, `${what}: joint ${j} jumped at frame ${f}`);
+      prev = Array.from(h.p);
+    }
+    H.stepHand(fresh, [0.5, 0], at(42), 1 / 60, true);
+    assert.ok(h.on > 0.99, what);
+    const was = sunk(fresh, at(42)), now = sunk(h, at(42));
+    assert.ok(now < was + 0.5 * k, `${what}: a finger lies ${now.toFixed(1)} cm in the ball, ${was.toFixed(1)} cm when fitted afresh`);
+    for (let j = 0; j < prev.length; j++) assert.ok(Math.abs(h.p[j] - fresh.p[j]) < 15, `${what}: joint ${j} is ${h.p[j].toFixed(0)}, ${fresh.p[j].toFixed(0)} when fitted afresh`);
+  }
+}));

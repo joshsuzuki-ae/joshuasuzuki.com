@@ -173,10 +173,11 @@ const Jt = new Float64Array(12), Tp = new Float64Array(6);
 // Where along each chain the fit looks: bone and share of it.
 const PK = [0, 0, 1, 1, 2, 2], PT = [0.6, 1, 0.5, 1, 0.4, 0.72];
 let others = null, nOthers = 0; // spheres of the other hand: x, y, z, r
+let sunk = 0; // how deep the chain last costed lies in the ball
 // What the search is fitting. small: 1 for the small ball seen from
 // inside the head, 0 for a full-size one. both: whether the other hand
 // holds it too. pull1, arc: weights that follow from `small`.
-const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0 };
+const job = { rig: null, S: null, i: 0, o: 0, was: null, stay: 0, a0: 0, b0: 0, s0: 0, small: 0, both: 0, fan: 0, wide: 1, pull1: 0, arc: 0, ta: 0, te: 0, tb: 0, tw: 0, root: 0, web: 1, side: 0, tie: 1, lean: 0, mend: false, stuck: 0, gave: false };
 
 function chainCost(rad, i, from, pull, give) {
   let pen = 0, worst = 0, tip = 1e9, mid = 1e9, base = 0, hit = 0;
@@ -193,6 +194,7 @@ function chainCost(rad, i, from, pull, give) {
       if (q < rr * rr) { const h = rr - Math.sqrt(q); hit += h * h; }
     }
   }
+  sunk = worst;
   // Past a few centimeters the pull fades, so a finger out of reach stays easy.
   // The whole length is drawn in, so a finger lies on the ball and does not arch over it.
   const g = Math.max(tip, 0), m = Math.max(mid, 0);
@@ -248,6 +250,34 @@ function fingerCost() {
   if (was) c += job.stay * (0.5 * sq((a - was[o + 1]) / 10) + 0.5 * sq((b - was[o + 2]) / 10) + 0.6 * sq((s - was[o]) / 6));
   return c;
 }
+
+// A fit carried on from frame to frame can leave a finger on the wrong
+// side of the ball, where small steps only lead further in. Such a finger
+// is searched for afresh. One that is still inside afterwards (a bit in
+// `job.stuck`) is left alone until the ball has moved on in the hand.
+function rescue(i, keep, cost, lim, search) {
+  const bit = 1 << i, deep = 0.6 * job.rig.size;
+  if (!keep) {
+    search(); descend(cost, lim, 8, 1);
+    if (job.mend) { cost(); if (sunk > deep) job.stuck |= bit; }
+    return;
+  }
+  descend(cost, lim, 4, 1);
+  if (!job.mend || job.stuck & bit) return;
+  cost();
+  if (sunk <= deep) return;
+  const A = cur[0], B = cur[1], C = cur[2], was = best, stay = job.stay;
+  job.stay = 0.4; best = cost();
+  search(); descend(cost, lim, 8, 1);
+  job.stay = stay; best = cost();
+  // Only a clearly better hold is worth the move.
+  if (best > was - 10) { cur[0] = A; cur[1] = B; cur[2] = C; best = was; }
+  cost();
+  if (sunk > deep) { job.stuck |= bit; job.gave = true; }
+}
+const searchFinger = () => { for (let a = -10; a <= 70; a += 16) for (let b = 6; b <= 70; b += 16) offer(fingerCost, a, b, job.s0); };
+const searchThumb = () => { for (let a = -8; a <= TLIM[3]; a += 14) for (let e = TLIM[0]; e <= 70; e += 14) offer(thumbCost, e, a, job.tb); };
+
 function fitFinger(i, keep, out, near) {
   const o = 3 + i * 3, was = job.was, small = job.small;
   job.i = i; job.o = o;
@@ -258,8 +288,7 @@ function fitFinger(i, keep, out, near) {
   FLIM[4] = job.s0 - 3.5; FLIM[5] = job.s0 + 3.5;
   best = 1e18;
   if (was) offer(fingerCost, was[o + 1], was[o + 2], clamp(was[o], FLIM[4], FLIM[5]));
-  if (!keep) for (let a = -10; a <= 70; a += 16) for (let b = 6; b <= 70; b += 16) offer(fingerCost, a, b, job.s0);
-  descend(fingerCost, FLIM, keep ? 4 : 8, 1);
+  rescue(i, keep, fingerCost, FLIM, searchFinger);
   out[o] = cur[2]; out[o + 1] = cur[0]; out[o + 2] = cur[1];
 }
 
@@ -336,12 +365,13 @@ function fitThumb(keep, out) {
   job.tw = keep ? twistFor(rig, was[1], was[0]) : twistFor(rig, job.te, job.ta);
   best = 1e18;
   if (was) offer(thumbCost, clamp(was[1], TLIM[0], TLIM[1]), Math.min(was[0], TLIM[3]), Math.min(was[4], TLIM[5]));
-  if (keep) descend(thumbCost, TLIM, 4, 1);
+  if (keep) rescue(0, true, thumbCost, TLIM, searchThumb);
   else {
-    for (let a = -8; a <= TLIM[3]; a += 14) for (let e = TLIM[0]; e <= 70; e += 14) offer(thumbCost, e, a, job.tb);
+    searchThumb();
     descend(thumbCost, TLIM, 8, 4);
     job.tw = twistFor(rig, cur[0], cur[1]); best = thumbCost();
     descend(thumbCost, TLIM, 4, 1);
+    if (job.mend) { thumbCost(); if (sunk > 0.6 * rig.size) job.stuck |= 1; }
   }
   setThumb(out, cur[0], cur[1], cur[2]);
 }
@@ -364,7 +394,7 @@ export function createHand(rig, i, kind) {
   const S = rig.surf[kind] || rig.surf.hand || rig.surf.glove;
   return {
     rig, S, i, p: Float64Array.from(REST), fit: Float64Array.from(HOLD), want: Float64Array.from(HOLD),
-    on: 0, off: [0, 0, 0], fitted: false, seen: new Float64Array(7), stale: true, both: 0, room: 0, fan: 0, J: new Float64Array(60),
+    on: 0, off: [0, 0, 0], fitted: false, seen: new Float64Array(7), from: new Float64Array(7), stuck: 0, stuckAt: new Float64Array(7), stale: true, both: 0, room: 0, fan: 0, J: new Float64Array(60),
   };
 }
 
@@ -424,7 +454,12 @@ function seatFor(H, out) {
 }
 
 const shift = [0, 0, 0];
-// Moves hand H on by dt. free: [open, fist]. b: { c, n, L, hold } or null.
+// How far the ball has moved in the hand since V was noted.
+function drift(V, b) {
+  const flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
+  return Math.hypot(ball.x - V[0], ball.y - V[1], ball.z - V[2]) + 8 * Math.hypot(b.n[0] * flip - V[3], b.n[1] * flip - V[4], b.n[2] * flip - V[5]) + Math.abs(b.L - V[6]);
+}
+// Moves hand H on by dt. free: [open, fist]. b: { c, n, L, hold, eyes } or null.
 // avoid: spheres of the other hand in this hand's frame.
 export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
   const { rig, S, p } = H;
@@ -437,13 +472,18 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
     seatFor(H, shift);
     if (avoid) for (let m = 0; m < count * 4; m += 4) { avoid[m] += shift[0]; avoid[m + 1] += shift[1]; avoid[m + 2] += shift[2]; }
     const V = H.seen, flip = V[3] * b.n[0] + V[4] * b.n[1] + V[5] * b.n[2] < 0 ? -1 : 1;
-    const moved = Math.hypot(ball.x - V[0], ball.y - V[1], ball.z - V[2]) + 8 * Math.hypot(b.n[0] * flip - V[3], b.n[1] * flip - V[4], b.n[2] * flip - V[5]) + Math.abs(b.L - V[6]);
-    const held = H.fitted && !snap, keep = held && moved < 6;
+    const moved = drift(V, b), small = smallness(rig, b.L), mend = b.eyes ?? small > 0.9;
+    // Seen from inside the head, a grip taken while the ball was still
+    // settling is searched for afresh once the ball has come to rest
+    // somewhere else in the hand.
+    const held = H.fitted && !snap;
+    const anew = mend && held && moved < 12 * Math.max(dt, 1 / 120) && drift(H.from, b) > 3;
+    const keep = held && moved < 6 && !anew;
     if (!keep || moved > 0.08 || H.stale) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
       const W = H.want, nb = [0, 0], by = (i) => { nb[0] = W[4 + i * 3]; nb[1] = W[5 + i * 3]; return nb; };
-      const small = smallness(rig, b.L);
       job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = H.both;
+      job.mend = mend; job.gave = false; job.stuck = keep && H.stuck && drift(H.stuckAt, b) < 2 ? H.stuck : 0;
       // A hand already on the ball leans toward the grip it has.
       job.was = held ? W.slice() : null; job.stay = keep ? 1 : 0.4;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
@@ -455,10 +495,14 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       fitThumb(keep, W);
       nOthers = 0; job.was = null;
       V.set([ball.x, ball.y, ball.z, b.n[0] * flip, b.n[1] * flip, b.n[2] * flip, b.L]);
+      if (!keep) H.from.set(V);
+      H.stuck = job.stuck;
+      if (job.stuck && (!keep || job.gave)) H.stuckAt.set(V);
       H.stale = keep && moved > 0.5;
     }
     // A held grip follows the ball closely; the limit below takes the edge off.
-    const k = held ? ease(40) : 1, ko = held ? ease(32) : 1;
+    // While the fingers have barely begun to close, their target can change outright.
+    const k = !held ? 1 : mend ? lerp(1, ease(40), smooth(0.2, 0.6, H.on)) : ease(40), ko = held ? ease(32) : 1;
     for (let j = 0; j < NP; j++) H.fit[j] += (H.want[j] - H.fit[j]) * k;
     for (let j = 0; j < 3; j++) H.off[j] += (shift[j] - H.off[j]) * ko;
     H.fitted = true;
@@ -531,7 +575,7 @@ const avoid = new Float64Array(4 * 24), mines = [null, null], invs = [ID, ID];
 
 // Steps both hands of one man and writes their bones. at, turn: each
 // wrist's place and rotation in rig space. free: [open, fist] per hand.
-// b: { c, n, L, hold: [l, r] } in rig space, or null. Returns whether
+// b: { c, n, L, hold: [l, r], eyes } in rig space, or null. Returns whether
 // anything was written.
 export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
   const { rig, hands } = pair;
@@ -543,7 +587,7 @@ export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
       const d = sub(b.c, at[i]);
       if (dot(d, d) < (b.L * 0.5 + 0.4) ** 2) {
         invs[i] = qi(turn[i]);
-        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i] };
+        mines[i] = { c: toHand(rig, i, qv(invs[i], d)), n: toHand(rig, i, qv(invs[i], b.n), 1), L: b.L * CM, hold: b.hold[i], eyes: b.eyes };
       }
     }
   }
