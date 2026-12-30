@@ -257,7 +257,7 @@ export function createModel() {
 
       out.on = on;
       out.look = P.look;
-      out.home = P.round && x < FEEL.commit * DEG ? 0 : way * P.home;
+      out.home = P.round && x - P.l0 < FEEL.commit * DEG ? 0 : way * P.home;
       out.yaw = drawn - (1 - held) * i.look;
       // Eyes drop to the mesh and are level again before the receivers show.
       const low = P.round ? smooth(ga * 1.1) * (1 - smooth(gb * 1.8)) : smooth(ga) * (1 - smooth(gb * 1.6));

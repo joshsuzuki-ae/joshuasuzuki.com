@@ -194,6 +194,14 @@ test("an early throw or scramble comes home promptly without overshoot", () => {
   }
 });
 
+test("an early throw after looking aside at the snap takes the nearer way home", () => {
+  for (const deg of [-74, -30, 30, 74]) for (let cut = 0.3; cut < 1.3; cut += 0.05) {
+    const r = run("boot", "center", { look: deg * DEG, cut });
+    const after = r.rows.filter((x) => x.t >= cut);
+    assert.ok(after.every((x) => Math.abs(x.v) < 620 * DEG), `${deg} at ${cut.toFixed(2)}: ${(r.top / DEG).toFixed(0)} deg/s`);
+  }
+});
+
 test("the path does not depend on the frame rate", () => {
   for (const kind of ["boot", "deep"]) {
     const a = run(kind, "center", { hz: 30 }), b = run(kind, "center", { hz: 120 });

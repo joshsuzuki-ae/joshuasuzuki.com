@@ -910,7 +910,8 @@ export function createTurnTags(page) {
       still.laidFrom(cam);
       for (const k of KEYS) c[k] = cam[k];
       held = c;
-      plain = frame.screen;
+      // (Still its own when placing the last frame's marks threw.)
+      if (frame.screen !== screen) plain = frame.screen;
       frame.screen = screen;
     },
     release,

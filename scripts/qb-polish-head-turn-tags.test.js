@@ -623,6 +623,16 @@ test("the ear turns with the drawn head", async (t) => {
   assert.equal(sound.stage.field.ear.yaw, Math.PI / 2 + 2);
 });
 
+test("a frame that failed while placing marks leaves the next ones whole", () => {
+  const s = snap(...BOOT);
+  const A = rig(s, { make: outAndBack() });
+  until(s, [A], () => away(A));
+  A.turn.hold(A.c.cam, A.picture, true);
+  run(s, [A], 2);
+  assert.ok(!A.turn.on);
+  assert.equal(A.frame.screen, A.picture.screen);
+});
+
 test("main.js wires the unseen board in", () => {
   const src = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(src, /turnTags\.hold\(cam, picture,[^\n]*\n\s*placeMarks\([^\n]*\n\s*turnTags\.release\(\)/);
