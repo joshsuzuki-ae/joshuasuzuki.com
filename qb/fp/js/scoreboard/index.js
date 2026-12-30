@@ -7,10 +7,12 @@ import { createSidelinePlacer } from "./sideline.js";
 import { cardParts } from "./card.js";
 import { createEvents } from "./events.js";
 import { stateParts, stateShown, stateTick, stateWatched } from "./states.js";
+import { createMomentStrip, stripWatched } from "../daily-moment/strip.js";
 
 export function createScoreboard({ app, stage, bar, bug, clock, banner, card, refit, tick }) {
-  const live = createLiveClock(), feed = createBoardFeed(), watch = createWatch(stateWatched), scored = createScoreWatch(), events = createEvents();
+  const live = createLiveClock(), feed = createBoardFeed(), watch = createWatch((a) => [...stateWatched(a), ...stripWatched(a)]), scored = createScoreWatch(), events = createEvents();
   const fit = createFitter({ bar, bug, clock });
+  const strip = createMomentStrip({ app, stage, bar, bug });
   const placer = createSidelinePlacer({ stage, banner, card });
   const sit = () => !!(app.game && app.game.mode === "situation");
   const elapsed = (s = app.state) => (sit() ? live.read(app, s) : null);
@@ -21,7 +23,7 @@ export function createScoreboard({ app, stage, bar, bug, clock, banner, card, re
     const sec = ser ? Math.ceil((e === null ? ser.clock : Math.max(0, ser.clock - e)) - 1e-9) : null;
     if (sec !== ticked) { ticked = sec; if (tick) { tick(); splitClock(bug.querySelector("[data-sit-clock]")); stateTick(bug, app); } }
   };
-  const again = () => { fit(true); if (refit) refit(); };
+  const again = () => { fit(true); strip.fit(); if (refit) refit(); };
   if (typeof window !== "undefined") {
     window.addEventListener("resize", () => requestAnimationFrame(again));
     // The figures' own face, asked for before the first snap needs it.
@@ -38,6 +40,7 @@ export function createScoreboard({ app, stage, bar, bug, clock, banner, card, re
       for (const i of scored(app.game)) liftScore(bug.children[i]);
       stateShown(bug, app);
       watch.seen(app);
+      strip.show();
       if (!app.sideline) placer.clear();
       else if (placer.shown) placer.shown(app);
     },

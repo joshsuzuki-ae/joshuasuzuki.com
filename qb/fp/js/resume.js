@@ -1,5 +1,6 @@
 // Mid-Daily progress persistence for first person: reload mid-game and pick up
 // on the snap you were on, with dots, stats and end-of-day ceiling intact.
+import { keptMoment } from "../../js/ui/daily-moment.js";
 import { passerRating } from "../../js/sim/grading.js";
 
 function cleanSnap(sn) {
@@ -10,6 +11,7 @@ function cleanSnap(sn) {
     concept: sn.concept || "",
     ...(sn.called ? { called: String(sn.called) } : {}),
     ...(told ? { told } : {}),
+    ...keptMoment(sn),
     coverage: sn.coverage || sn.grade.coverage || "",
     firstDown: !!sn.firstDown,
     result: {

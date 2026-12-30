@@ -11,6 +11,7 @@ import { downLabel } from "../../../js/sim/field.js";
 import { FORMATIONS } from "../../../js/sim/offense.js";
 import { snapPlayName } from "../../../js/app/snap-flow.js";
 import { playDiagram } from "../play-card.js";
+import { momentEyebrow, momentLine } from "../daily-moment/menu.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const one = (v) => v.toFixed(1);
@@ -187,12 +188,12 @@ function callBlock(call) {
   );
 }
 
-function snapTile({ label, down, ball, los, togo, us, them, clock = "", call, cls = "" }) {
+function snapTile({ label, down, ball, los, togo, us, them, clock = "", call, cls = "", moment = null }) {
   const spot = num(los) !== null;
   if (!spot && !call) return null;
   return tile(
     `pz-snap ${cls}`.trim(),
-    spot ? h("div", { class: "pz-snap-head" }, h("div", {}, eyebrow(label), h("p", { class: "pz-down" }, h("b", { text: down }), h("span", { text: ball }))), clock ? h("p", { class: "pz-clock" }, icon("clock"), h("span", { text: clock })) : null) : null,
+    spot ? h("div", { class: "pz-snap-head" }, h("div", {}, momentEyebrow(eyebrow(label), moment), h("p", { class: "pz-down" }, h("b", { text: down }), h("span", { text: ball }))), clock ? h("p", { class: "pz-clock" }, icon("clock"), h("span", { text: clock })) : null) : null,
     spot ? field(los, togo, us, them) : null,
     callBlock(call)
   );
@@ -244,7 +245,7 @@ function snapRows(list, { most = Infinity, open = 0, next = false, raw = [] } = 
       { "data-tier": x.tier },
       h("span", { class: "pz-n", text: String(x.n) }),
       grade(x.grade, x.tier),
-      h("span", { class: "pz-what" }, h("b", { text: x.play }), sub ? h("small", { text: sub }) : null),
+      h("span", { class: "pz-what" }, momentLine(r), h("b", { text: x.play }), sub ? h("small", { text: sub }) : null),
       h("span", { class: "pz-out" }, h("b", { text: x.outcome }), x.label ? h("small", { text: x.label }) : null)
     );
   });
@@ -256,7 +257,7 @@ function snapRows(list, { most = Infinity, open = 0, next = false, raw = [] } = 
 }
 
 // The five snaps side by side once the day is over.
-function snapStrip(list) {
+function snapStrip(list, raw = []) {
   return h(
     "ol",
     { class: "pz-strip" },
@@ -265,7 +266,7 @@ function snapStrip(list) {
         "li",
         { "data-tier": x.tier },
         h("span", { class: "pz-strip-top" }, h("span", { class: "pz-n", text: `Snap ${x.n}` }), grade(x.grade, x.tier)),
-        h("span", { class: "pz-what" }, h("b", { text: x.play }), x.coverage ? h("small", { text: `vs ${x.coverage}` }) : null),
+        h("span", { class: "pz-what" }, momentLine(raw[x.n - 1]), h("b", { text: x.play }), x.coverage ? h("small", { text: `vs ${x.coverage}` }) : null),
         h("span", { class: "pz-out" }, h("b", { text: x.outcome }), x.label ? h("small", { text: x.label }) : null)
       )
     )
@@ -273,10 +274,10 @@ function snapStrip(list) {
 }
 
 // The snap just played, while its replay runs.
-function lastTile(x, open, total) {
+function lastTile(x, open, total, raw = null) {
   return tile(
     "pz-snap pz-last",
-    eyebrow(`Last snap · ${x.n} of ${total}`),
+    momentEyebrow(eyebrow(`Last snap · ${x.n} of ${total}`), raw),
     h("div", { class: "pz-last-top", "data-tier": x.tier }, grade(x.grade, x.tier), h("span", { class: "pz-out" }, h("b", { text: x.outcome }), x.label ? h("small", { text: x.label }) : null)),
     h("span", { class: "pz-what" }, h("b", { text: x.play }), x.coverage ? h("small", { text: `vs ${x.coverage}` }) : null),
     x.why ? h("p", { class: "pz-say", text: x.why }) : null,
@@ -288,7 +289,7 @@ function lastTile(x, open, total) {
 
 function dailyNow(g, x) {
   const m = g.match;
-  const snap = (cls, label) => snapTile({ label, down: g.down, ball: g.ball, los: g.down ? g.los : null, togo: x.togo, us: m && m.us, them: m && m.them, clock: snapClock(x.scenario, m), call: x.call, cls });
+  const snap = (cls, label) => snapTile({ label, down: g.down, ball: g.ball, los: g.down ? g.los : null, togo: x.togo, us: m && m.us, them: m && m.them, clock: snapClock(x.scenario, m), call: x.call, cls, moment: x.scenario });
   const marks = pips(g.marks, spoken(g.marks));
 
   if (g.done) {
@@ -300,7 +301,7 @@ function dailyNow(g, x) {
         h("div", { class: "pz-final-score" }, gradeFigure(g.grade ?? "–", g.band || "Not graded", g.tone, x.kept ? "Replay grade" : "Day grade"), ceilingMeter(x.ceil, true))
       ),
       stats(g.stats),
-      h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapStrip(g.snaps)),
+      h("div", { class: "pz-block" }, h("h3", { class: "qm-section", text: "Snap by snap" }), snapStrip(g.snaps, x.raw)),
     ];
   }
 
@@ -317,7 +318,7 @@ function dailyNow(g, x) {
   const now = snap("", "This snap");
   const open = Math.max(0, g.total - g.played);
   const last = !now && x.counted && (x.when === "dead" || x.when === "replay");
-  const side = now || (x.when === "grading" ? tile("pz-snap pz-wait", eyebrow("Grading"), h("p", { class: "pz-down" }, h("b", { text: "Grade on its way" })), h("p", { class: "pz-say", text: "Resume to see how this snap was graded." })) : last ? lastTile(g.snaps[g.snaps.length - 1], open, g.total) : null);
+  const side = now || (x.when === "grading" ? tile("pz-snap pz-wait", eyebrow("Grading"), h("p", { class: "pz-down" }, h("b", { text: "Grade on its way" })), h("p", { class: "pz-say", text: "Resume to see how this snap was graded." })) : last ? lastTile(g.snaps[g.snaps.length - 1], open, g.total, x.raw[g.snaps.length - 1]) : null);
   return [
     h(
       "div",
