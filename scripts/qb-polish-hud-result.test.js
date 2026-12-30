@@ -212,7 +212,7 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
     if (Array.isArray(g.everyThrow) && g.everyThrow.length) assert.ok(sec("reads").rows.length >= g.everyThrow.length);
     if (g.timeToThrow > 0) assert.ok(sec("timing") || sec("decision").stats.some((x) => x.label === "Release" || x.label === "You pressed"));
     const r = M.reasonOf(s, e);
-    if (r.full !== r.text) assert.equal(`${r.text} ${sec("decision").why}`, r.full, "only what the slab cut");
+    if (r.full !== r.text) assert.equal(`${r.text} ${sec("decision").why.replace(/[Gg]raded as an? (\d+)-yd throw/, "$1 yd in the air")}`, r.full, "only what the slab cut");
     else if (sec("decision")) assert.equal(sec("decision").why, "");
     if (r.link) assert.ok(!sec("decision") || !sec("decision").basis);
     for (const x of [sec("timing"), sec("decision")].filter(Boolean)) {
@@ -224,12 +224,12 @@ test("the breakdown says each thing once and keeps what the old card held", asyn
       assert.equal(sec("protection").stats[0].value, String(rv.rushers));
       const text = sec("defense") ? sec("defense").text : "";
       if (rv.rushers !== 6) assert.ok(!/Six rushers/.test(text), text);
-      if (rv.rushers < 6) assert.ok(!/six or more come/.test(text), text);
-      if (rv.rushers !== 5) assert.ok(!/five come|Five-man/.test(text), text);
+      if (rv.rushers < 6) assert.ok(!/six or more (come|rush)/.test(text), text);
+      if (rv.rushers !== 5) assert.ok(!/five (come|rush)|Five-man/.test(text), text);
     }
-    const cols = view.columnsOf(b.sections);
-    assert.equal(cols[0], 0);
-    assert.deepEqual(view.bandsOf(b.sections).flat(), b.sections, "the bands keep the order");
+    const pages = view.pagesOf(b.sections);
+    assert.ok(["decision", "timing"].includes(pages[0].lead[0].id), "the decision and timing come first");
+    assert.deepEqual(pages.flatMap((x) => [...x.lead, ...x.side]).filter((x) => x.id !== "alert").map((x) => x.id).sort(), [...ids].sort(), "every section is on one page");
   }
   assert.equal(M.tidy("🏈 Thrown"), "Thrown");
   const p = played.find((x) => x.entry.result.kind === "complete");
