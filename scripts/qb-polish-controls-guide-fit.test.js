@@ -351,3 +351,16 @@ test("on a phone held sideways a lesson waits for the radio caption", async () =
   assert.ok(at.left >= 375 && at.left + 240 <= 667 && at.top + 34 <= 56);
   assert.equal(rowSpot({ w: 844, cw: 320, ch: 34, hard, inset, gap: 10 }), null);
 });
+
+test("a flat card shares its line fairly or puts the rows under the text", async () => {
+  const { shareLine } = await ctl("guide-place.js");
+  // A short text gives way to a long row.
+  const w = shareLine(360, 150, 280, 60);
+  assert.ok(w >= 150 / 2 && 360 - w - 60 >= 280 / 2, `${w}`);
+  // Neither takes more than one line needs while the other wraps.
+  assert.ok(shareLine(500, 100, 500, 60) <= 102);
+  // Too much for one line: the rows go under the text.
+  assert.equal(shareLine(350, 270, 280, 105), null);
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "controls.css"), "utf8");
+  assert.match(css, /\.fpg-flat\.fpg-stack [^{]*\.fpg-rows \{[^}]*order: 4;[^}]*flex: 1 1 100%/);
+});

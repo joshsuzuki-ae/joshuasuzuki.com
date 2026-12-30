@@ -2,7 +2,7 @@
 // it points at. Only the Skip button takes the pointer.
 import { h, clear } from "../../../js/ui/dom.js";
 import { icon as hudIcon, ICON_NAMES } from "../hud/kit.js";
-import { placeCard, stripRooms, rowSpot, isShort } from "./guide-place.js";
+import { placeCard, stripRooms, rowSpot, shareLine, isShort } from "./guide-place.js";
 
 let svgNs = null;
 function svg(tag, attrs, ...kids) {
@@ -360,6 +360,46 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
   function unfit() {
     card.classList.remove("fpg-tight", "fpg-tighter", "fpg-wide", "fpg-flat");
     card.style.width = "";
+    unshare();
+  }
+
+  function unshare() {
+    card.classList.remove("fpg-stack");
+    const t = body.querySelector(".fpg-text");
+    if (t) t.style.flex = "";
+  }
+
+  // Text and rows share the line beside the title while each fits in two
+  // lines there. Otherwise the rows go under it.
+  function share() {
+    if (!cramped()) return;
+    const t = body.querySelector(".fpg-text");
+    const rows = body.querySelector(".fpg-rows");
+    const what = rows.querySelector(".fpg-what");
+    if (t && what && !rows.classList.contains("two")) {
+      const room = t.offsetWidth + rows.offsetWidth;
+      const fixed = rows.offsetWidth - what.offsetWidth;
+      const one = (el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        return [...r.getClientRects()].reduce((n, q) => n + q.width, 0) / (scale() || 1);
+      };
+      const w = shareLine(room, one(t), one(what), fixed);
+      if (w) {
+        t.style.flex = `0 0 ${w}px`;
+        if (!cramped()) return;
+        t.style.flex = "";
+      }
+    }
+    card.classList.add("fpg-stack");
+  }
+
+  // How the text and the rows' words run when they share one line.
+  function cramped() {
+    return [...body.querySelectorAll(".fpg-text, .fpg-what")].map((el) => {
+      const st = getComputedStyle(el);
+      return Math.round(el.offsetHeight / (parseFloat(st.lineHeight) || parseFloat(st.fontSize) * 1.2 || 16));
+    }).some((n) => n > 2);
   }
 
   function layout(fresh) {
@@ -432,10 +472,13 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
       const rooms = stripRooms({ w: W, h: H, hard, near, scene, inset, gap, z }).filter((r) => r.width >= 300 * z);
       card.classList.add("fpg-wide");
       const shape = (r, fit) => {
-        card.classList.toggle("fpg-flat", r.width >= 600 * z);
+        const flat = r.width >= 600 * z;
+        card.classList.toggle("fpg-flat", flat);
         card.classList.toggle("fpg-tight", fit > 0);
         card.classList.toggle("fpg-tighter", fit > 1);
+        unshare();
         card.style.width = `${Math.floor(r.width / z)}px`;
+        if (flat && copy.text && copy.rows && copy.rows.length) share();
         return sized().h;
       };
       // The room that ends highest; a tighter fit only when none will do.
@@ -460,6 +503,10 @@ export function createGuideView({ stage, onSkip, scale = () => 1, layout: shared
     let spot = null;
     if (again) unfit();
     if (!again && anchor && anchor.strip) {
+      if (copy.text && copy.rows && copy.rows.length && card.classList.contains("fpg-flat")) {
+        unshare();
+        share();
+      }
       sized();
       const top = anchor.up ? anchor.y - size.h : anchor.y;
       const box = { left: anchor.x, top, right: anchor.x + size.w, bottom: top + size.h };

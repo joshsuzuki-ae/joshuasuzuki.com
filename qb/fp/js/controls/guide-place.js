@@ -81,6 +81,18 @@ export function stripRooms({ w, h, hard = [], near = null, scene = "pre", inset,
   return out;
 }
 
+// The width a flat card's text takes beside its row, so that each runs to
+// two lines at most. `room` is what they share, `text` and `row` are their
+// widths on one line, `fixed` is what the row's control takes. Null when
+// they can't share it.
+export function shareLine(room, text, row, fixed) {
+  const a = text / 1.8;
+  const b = fixed + row / 1.8;
+  if (a + b > room) return null;
+  const w = a + ((room - a - b) * text) / (text + row || 1);
+  return Math.round(Math.max(Math.min(w, text + 2), room - (fixed + row + 2)));
+}
+
 // Where a one-line cue fits in the score's own row, over the radio caption
 // under it. Null when it doesn't.
 export function rowSpot({ w, cw, ch, hard = [], inset, gap = 8 }) {
