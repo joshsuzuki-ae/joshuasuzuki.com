@@ -22,8 +22,7 @@ export const LIGHT_VERSION = 2;
 
 // Late afternoon. Levels are in the sky's own units: open sky puts 1 on
 // level ground. `yaw` is the compass bearing the sun comes from (radians
-// from +x toward +y). It comes from behind the offense's left shoulder,
-// so the stands downfield are lit and shadows fall ahead and to the right.
+// from +x toward +y). The daylight looks in looks/ set their own.
 export const LOOK = {
   yaw: (222 * Math.PI) / 180,
   elev: (44 * Math.PI) / 180,
@@ -218,13 +217,14 @@ function skyFor(look) {
 // cloth, post, air, vertexLight and ownFloods (see lighting-shade.js).
 // `extend` on a look, like dayExt, nightExt, crossExt and venueExt, is a
 // function ({ renderer, scene, assets, look, rig, T, U, dir, sunCol, skyAvg })
-// returning null or any of:
+// that may change `T` and returns null or any of (hand-lit looks skip it):
 //   uniforms          more shared uniforms
 //   pars              GLSL declarations for every shaded material
 //   shade(o, m)       changed options for shade(), after the look's hook
 //   key(o, role, tag) GLSL factor on the key light
 //   lit(o, role, tag) GLSL after shade()'s own lighting
-//   post(o, role, tag) GLSL editing outgoingLight
+//   post(o, role, tag) GLSL editing outgoingLight. Turf replaces the span
+//                     that holds `key` and `lit`, so reach it through this.
 //   edit(sh, tag, m)  last edit of every shaded or tagged material
 //   finish(root)      called by finish()
 //   cast(elev, scene, cam)  elevation the stadium casts from
@@ -297,14 +297,22 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   if (cross) { more.uGxRCross.value = cross.texture; more.uGxRBox.value = cross.box; cross.draw([]); }
   Object.assign(U, more, hook.uniforms);
   const ctx = { renderer, scene, assets, look, rig, T, U, dir, sunCol, skyAvg };
+  const tuned0 = { ...T };
   const ext = rig.apply ? [rig.given ? nightExt : dayExt, crossed ? crossExt : null, venueExt, ...[].concat(look.extend || [])].map((make) => make && make(ctx)).filter(Boolean) : [];
-  for (const x of ext) Object.assign(U, x.uniforms || {});
-  const each = (name) => ext.filter((x) => x[name]).map((x) => x[name]);
+  if (Object.keys(T).some((k) => T[k] !== tuned0[k])) {
+    // Only what `T` changed, so values written straight to `U` stay.
+    const now = tuneUniforms(T), then = tuneUniforms(tuned0);
+    for (const u in now) for (const c of "xyzw") if (now[u].value[c] !== then[u].value[c]) U[u].value[c] = now[u].value[c];
+  }
+  const xU = Object.assign({}, ...ext.map((x) => x.uniforms || {}));
+  Object.assign(U, xU);
+  const each = (name) => ext.filter((x) => x[name]).map((x) => x[name].bind(x));
   const [xShade, xKey, xLit, xPost, xEdit, xFinish, xCast, xFrame, xFree] = ["shade", "key", "lit", "post", "edit", "finish", "cast", "frame", "dispose"].map(each);
   const gather = (list, o, role, tag, by = "\n") => list.map((fn) => fn(o, role, tag)).filter(Boolean).join(by);
   const extra = (open ? OPEN_PARS : lifted ? LEAN_PARS : EXTRA_PARS) + rigGlsl(rig, { local: !open, cross: crossed ? "uGxGround" : "uGxRCross" }) + (rig.apply ? SHADE_PARS + bankPars(rig) : "") + each("pars").join("\n");
   // Programs are shared by cache key, so a look with GLSL of its own needs its own.
-  const hookKey = look.hook ? `|#${hook.key ?? ++hooked}${ext.length ? `|${keyOf(extra)}` : ""}` : `|#${keyOf(`${glsl}${extra}${rig.softness}`)}`;
+  const made = keyOf(`${glsl}${extra}${rig.softness}`);
+  const hookKey = look.hook ? `|#${hook.key ?? ++hooked}${rig.apply || ext.length ? `|${made}` : ""}` : `|#${made}`;
 
   const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(...look.sunColor, THREE.LinearSRGBColorSpace), look.sun);
   sun.castShadow = true;
@@ -390,11 +398,13 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   const shaded = new Map();
   let late = null;
   function shade(material, o = {}) {
-    const asked = ROLES.includes(o.role);
-    o = { ...o, role: roleOf(o) };
+    const given = roleOf(o);
+    let asked = ROLES.includes(o.role);
+    o = { ...o, role: given };
     if (hook.shade) o = hook.shade(o, material) || o;
     for (const fn of xShade) o = fn(o, material) || o;
     const role = roleOf(o);
+    if (role !== given) asked = true;
     if (hook.edit || xEdit.length) shaded.set(material, o.tag || (o.player ? "player" : "plain"));
     const tag = o.tag || (o.player ? "player" : "plain");
     const before = material.onBeforeCompile;
@@ -411,7 +421,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     const out = `${post ? `${post}\n` : ""}outgoingLight = ${o.air === false ? seen : `gxAir(${seen}, vGxW)`};\n#include <opaque_fragment>`;
     const body = o.player || (asked && (role === "player" || role === "ball"));
     const live = body ? nearGlsl : softGlsl;
-    const mine = rig.apply ? `|${keyOf(key + lit + post + out + (o.vertexLight ? "v" : ""))}` : "";
+    const mine = rig.apply ? `|${keyOf(key + lit + post + out + (o.vertexLight ? "v" : "") + (body ? "b" : ""))}` : "";
     material.onBeforeCompile = (sh, r) => {
       before.call(material, sh, r);
       Object.assign(sh.uniforms, U, o.uniforms || {});
@@ -466,7 +476,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     if (rawStands(tag, m.fragmentShader) === null) return;
     editLast(m, "gx-stands", (src) => rawStands(tag, src) ?? src);
     const before = m.onBeforeCompile;
-    m.onBeforeCompile = (sh, r) => { before.call(m, sh, r); for (const u of tuned) sh.uniforms[u] = U[u]; for (const x of ext) Object.assign(sh.uniforms, x.uniforms || {}); };
+    m.onBeforeCompile = (sh, r) => { before.call(m, sh, r); for (const u of tuned) sh.uniforms[u] = U[u]; Object.assign(sh.uniforms, xU); };
     m.needsUpdate = true;
   }
   function finish(root) {
@@ -481,7 +491,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
         before.call(m, sh, r);
         Object.assign(sh.uniforms, hook.uniforms || {});
         if (hook.edit) hook.edit(sh, tag, m);
-        for (const x of ext) if (x.edit) { Object.assign(sh.uniforms, x.uniforms || {}); x.edit(sh, tag, m); }
+        Object.assign(sh.uniforms, xU);
+        for (const fn of xEdit) fn(sh, tag, m);
       };
       m.customProgramCacheKey = () => `${key}|hooked${hookKey}`;
       m.needsUpdate = true;
@@ -495,6 +506,8 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
 
   // The stadium's shade. The map is fitted to the stadium the first time.
   let caster = null, measured = null, owed = null, gone = false;
+  // A world frees its renderer before this light is disposed.
+  const lost = () => gone || !!(renderer.getContext && renderer.getContext().isContextLost?.());
   const casterMat = () => shared(renderer, "caster", () => new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
   const clear = new THREE.Scene();
   const kept = dome(false);
@@ -503,8 +516,11 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
   let early = [];
   if (parallel(renderer)) {
     if (ground) {
-      const probe = new THREE.Mesh(new THREE.BufferGeometry(), casterMat());
+      // three.js keys programs on the attributes present, so the stand-in
+      // has those of a caster.
+      const probe = new THREE.Mesh(new THREE.PlaneGeometry(), casterMat());
       warmUp(renderer, probe, cam);
+      probe.geometry.dispose();
       early = [probe.material, ...ground.warm()];
     }
     if (cross) cross.warm();
@@ -528,6 +544,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       if (held) U.uBaked.value = baked.depthTexture;
       // Still compiling: capture() draws it once it is ready, with the
       // same things shown and hidden.
+      if (kitFor(renderer).kept && parallel(renderer)) warmCasters();
       if (kitFor(renderer).kept && compiling(renderer, early)) {
         owed = [];
         scene.traverse((o) => owed.push([o, o.visible]));
@@ -536,6 +553,22 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     }
     owed = null;
     drawBake();
+  }
+  // Starts compiling each variant of the caster's program the bake draws.
+  function warmCasters() {
+    const seen = new Set(), one = new THREE.Object3D();
+    let at = null;
+    one.traverse = (fn) => fn(at);
+    scene.traverseVisible((o) => {
+      const g = o.geometry;
+      if (!o.isMesh || !g || !g.attributes || !o.layers.test(cam.layers) || !o.material) return;
+      const kind = [!!g.attributes.position, !!g.attributes.normal, !!o.isInstancedMesh, !!o.instanceColor, !!o.isBatchedMesh, !!o.isSkinnedMesh, !!(g.morphAttributes && g.morphAttributes.position)].join();
+      if (seen.has(kind)) return;
+      seen.add(kind);
+      const own = o.material;
+      o.material = caster; at = o;
+      try { warmUp(renderer, one, cam, scene); } finally { o.material = own; at = null; }
+    });
   }
   function payOwed() {
     if (!owed) return;
@@ -579,15 +612,17 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
     // Keep the probe over sunlit turf so the bounce does not depend on
     // which yard line the play starts on.
     let spot = at;
+    // Taken first, since `warm` may take the same jobs for itself.
+    const ahead = warmed(renderer);
     const warming = warm ? warm() : null;
     if (blank) warmShadows(renderer, scene, cam);
-    const ahead = warmed(renderer);
-    if (ahead) await ahead;
-    if (gone) return;
+    const later = warmed(renderer);
+    if (ahead || later) await Promise.all([ahead, later]);
+    if (lost()) return;
     payOwed();
     if (ground) {
       if (measured) await measured;
-      if (gone) return;
+      if (lost()) return;
       if (ground.around(at[0], at[1]) < 0.9) {
         let best = -1;
         for (let y = 10; y <= 90; y += 10) for (let x = -15; x <= 15; x += 5) {
@@ -598,7 +633,7 @@ export function createLighting(renderer, scene, assets, look = LOOK) {
       U.uGxAmb.value.x = ground.around(spot[0], spot[1]);
     }
     if (warming) await warming;
-    if (gone) return;
+    if (lost()) return;
     if (!first) { first = skyOnly(); scene.environment = first.texture; }
     const was = hide.map((h) => h.visible);
     for (const h of hide) h.visible = false;
