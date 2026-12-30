@@ -8,6 +8,7 @@ import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
+import { screenCap, screenFeedback } from "./screen-rules.js";
 import { THROW, freeGraded, pressed, offSchedule as freeOff, commitment, ranInto, climbed, circled, dodgeAt, dodgeHeld, cutShort, fledAt, brokeAt } from "./free-scramble-throw.js";
 
 export { readWorth };
@@ -19,6 +20,46 @@ export { readWorth };
 // dropped ball keeps its grade and a dropped pick is still a danger play.
 // `play` is null on a called handoff (nothing of his to grade).
 export function gradeSnap(state) {
+  const call = state.throwInfo && state.throwInfo.screen;
+  return call && call.zone !== "legal" ? screenGrade(state, call) : gradePlay(state);
+}
+
+// setup.screenRules: a screen thrown past the line while receivers block
+// downfield. The throw is graded as any throw is, on the play as it ran, and
+// then held to what that risk allows, flag or no flag.
+function screenGrade(state, call) {
+  const r = state.result;
+  const flagged = r.kind === "penalty";
+  let g;
+  if (flagged) {
+    state.result = { ...r.calledBack, t: r.t, timeToThrow: r.timeToThrow };
+    try {
+      g = gradePlay(state);
+    } finally {
+      state.result = r;
+    }
+    // (The yards it gained don't count.)
+    g.notes = g.notes.filter((n) => !/^(Touchdown!|Moves the chains|On schedule|No gain\.|Loss of |Gain of |Short of the sticks)/.test(n));
+  } else g = gradePlay(state);
+  const { cap, why } = screenCap(call);
+  const was = g.play;
+  if (was !== null) {
+    if (was >= cap) {
+      g.play = cap;
+      g.why = why;
+      g.tier = tierOf(cap);
+      if (g.checks.feet) Object.assign(g.checks.feet, { fault: null, cost: 0 });
+      g.film = filmRoom(state, { value: cap }, g.checks);
+    }
+    if (flagged) g.label = "Flag";
+    else if (was >= cap && g.label !== "Pick") g.label = TIER_LABEL[g.tier];
+  }
+  g.checks.screen = { ...call, cap, was };
+  g.notes.unshift(...screenFeedback(state, call, r));
+  return g;
+}
+
+function gradePlay(state) {
   const r = state.result;
   const family = COVERAGES[state.coverageKey].family;
   const concept = CONCEPTS[state.concept];
@@ -230,7 +271,7 @@ export function gradeSnap(state) {
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
     return done(r.td ? "Touchdown" : "Handoff", { kind: optionRead ? "give" : "handoff", optionRead });
   }
-  // The only flag in the game: the QB let the play clock run out.
+  // The only flag in QB1: the QB let the play clock run out.
   if (r.kind === "delay") {
     notes.unshift(r.note);
     return done("Flag", { kind: "delay" });

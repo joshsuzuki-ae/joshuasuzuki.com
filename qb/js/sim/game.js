@@ -505,7 +505,8 @@ export function recordSnap(game, scenario, state) {
   const r = state.result;
   const s = game.stats;
   if (!(scenario && scenario.isTwoPt)) {
-    if (state.throwInfo) s.att += 1;
+    // (A pass wiped out by a flag is no attempt.)
+    if (state.throwInfo && r.kind !== "penalty") s.att += 1;
     if (r.kind === "complete") {
       s.comp += 1;
       s.yds += r.yards;

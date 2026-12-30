@@ -64,6 +64,13 @@ export const ROUTES = {
   block: { name: "Pass pro", pts: [], depth: "block", block: true },
 };
 
+// The same screens under setup.screenRules (screen-rules.js): run and caught
+// behind the line of scrimmage.
+const LEGAL_SCREENS = {
+  bubble: [{ o: 1.5, d: -2 }, { o: 3.5, d: -2.2 }, { o: 6, d: -1.6, stop: true }],
+  screen: [{ o: 2.5, d: -1.8 }, { o: 6, d: -1.6, stop: true }],
+};
+
 export const HOT_ROUTE_OPTIONS = ["slant", "quickOut", "fade", "hitch"];
 
 // Routes whose break/stop depth can be adjusted (in yards from LOS) and still
@@ -195,7 +202,7 @@ const JET_FLAT_PTS = [{ o: 4, d: 0.5 }, { o: 8.5, d: 2.2 }, { o: 16, d: 3 }];
 // overrides release side (-1 left, +1 right), or stretches a jet-snapped flat.
 export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
   const baseDef = ROUTES[routeKey] || ROUTES.go;
-  const def = routeKey === "flat" && mod && mod.jet ? { ...baseDef, pts: JET_FLAT_PTS } : baseDef;
+  const def = routeKey === "flat" && mod && mod.jet ? { ...baseDef, pts: JET_FLAT_PTS } : mod && mod.legal && LEGAL_SCREENS[routeKey] ? { ...baseDef, pts: LEGAL_SCREENS[routeKey] } : baseDef;
   const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : side;
   const spec = mod && Number.isFinite(mod.depth) ? ROUTE_DEPTH[routeKey] || null : null;
   const customDepth = spec ? clamp(mod.depth, spec.min, spec.max) : null;

@@ -237,6 +237,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
       if (res.yards >= successYards(setup) || res.td) succ++;
       if (res.yards >= 20) big++;
     } else if (res.kind === "int") ints++;
+    else if (res.kind === "penalty") yards += res.yards;
   }
   const n = variants;
   out.out = outs / n;
@@ -303,7 +304,10 @@ export function analyzeSnap(setup, opts = {}) {
     // On a drop with no hitches the last beat is the set: one hitch past it
     // is still a beat.
     const lastBeat = Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH));
-    const last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
+    let last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
+    // (Under setup.screenRules, early enough that he holds behind the line through all of it.)
+    const rules = scan.screen && scan.screen.rules;
+    if (rules && rules.id === rd.id) last = Math.min(last, rules.lastKey);
     for (const c of curve) {
       if (c.t > sackT - 0.25 || c.t >= before || c.t > last) break;
       if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
