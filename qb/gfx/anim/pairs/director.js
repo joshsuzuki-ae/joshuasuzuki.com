@@ -686,8 +686,9 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
     if (mine) {
       // A few ticks ahead of what is shown, and a little more each frame.
       const want = Math.max(t + 4 * DT, d.time + 2 * DT), fresh = d.recording.deadAt === null;
-      const sees = t - d.time > -0.15;
       // With `look`, blockers in their set let go of it as they do live.
+      // They need it for the whole of that ease, however far ahead this is.
+      const sees = t - d.time > -0.15 || d.time - s.t < 0.6;
       carry(c, fresh ? Math.max(want, s.t + 4 * DT) : want, fresh ? 24 : 12, sees ? read : null, sees ? f.look || null : null);
     } else if (!f.frame) carry(c, s.t + 2.8, 1e9);
     else if (!f.state.tape) carry(c, t + 4 * DT, 1e9);

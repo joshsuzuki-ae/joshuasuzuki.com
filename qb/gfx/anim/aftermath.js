@@ -79,7 +79,7 @@ export function createAftermath(core) {
         // Straight on from the live picture with no cut: carry on from there,
         // with contact still recording live.
         const on = n.onward && !f.cut && live && live.of === of.offense && clock !== null;
-        // A situation draws the dead ball through a copy it reuses for the tape.
+        // A situation draws the dead ball through a copy of the state.
         run = on
           ? { id: n.id, on: true, state: live.s === of ? of : { ...of, down: live.down, togo: live.togo, los: live.los }, fallers: whoFalls(of), t: clock - live.at, now: clock }
           : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: clock === null ? now : clock };
