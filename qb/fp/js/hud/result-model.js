@@ -474,7 +474,7 @@ function linkOf(id, c, st, said) {
       return { text: FATE[c.r.why] ? `${FATE[c.r.why]}, but ${same}` : cap(same), covers: MISS_NOTE };
     }
     case "pick":
-      if ((m = find(PICK_RISK))) return { text: `${m[1] === "0" ? "No" : `Only ${m[1]}%`} pick risk, so it's graded on the decision.`, covers: PICK_RISK };
+      if ((m = find(PICK_RISK))) return { text: m[1] === "0" ? `A rare pick on that read. ${basis}, not the interception.` : `Only ${m[1]}% pick risk, so it's graded on the decision.`, covers: PICK_RISK };
       return { text: `${basis}, not the interception.`, covers: null };
     case "gain-minus":
       if (st.escaped) return { text: st.escaped === true ? "You got away with it." : `You got away with it. ${stop(cap(st.escaped))}`, covers: null };
