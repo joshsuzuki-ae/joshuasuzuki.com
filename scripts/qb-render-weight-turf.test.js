@@ -207,16 +207,19 @@ test("the GPU stamps the blotches the CPU would paint", async () => {
   gpu.paint(scene, 26, 40, true);
   assert.equal(shown, s.texture, "the unseen first frame leaves it alone");
 
-  const list = [player(26, 40), player(27, 41, 0.3), player(45.5, 40)];
+  const list = [player(26, 40), player(27, 41, 0.3), player(45.5, 40)], hdr = new THREE.WebGLRenderTarget(4, 4);
+  for (const c of [cpu, gpu]) c.set([player(26, 39)], 1);
+  cpu.paint(scene, 26, 40, true); gpu.paint(scene, 26, 40, true, hdr);
+  r.drawn.length = 0;
   for (const c of [cpu, gpu]) c.set(list, 1);
   cpu.paint(scene, 26, 40, true);
-  const hdr = new THREE.WebGLRenderTarget(4, 4);
   gpu.paint(scene, 26, 40, true, hdr);
   assert.equal(r.target, hdr, "the frame's own target is bound again");
   assert.equal(r.autoClear, true);
   assert.deepEqual(r.drawn, [s.target]);
   assert.ok(s.count > 8);
   assert.deepEqual(gpu.box.toArray(), cpu.box.toArray());
+  assert.ok(cpu.liveMap.image.data.some((v) => v > 0));
   assert.deepEqual(gpu.liveMap.image.data, cpu.liveMap.image.data, "footprints are the same");
   const geo = r.last.children[0].geometry, mat = r.last.children[0].material;
   assert.equal(geo.instanceCount, s.count);
