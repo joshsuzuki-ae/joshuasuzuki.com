@@ -15,7 +15,7 @@ import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, 
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { hypot, atan2, cos, sin } from "./math.js";
 import { freeOn, freeReady, startFree, freeMove, freeBrake, freeTrack } from "./free-scramble.js";
-import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss, freeDrillPredict, freeEscaped, freeRunTackle } from "./free-scramble-defense.js";
+import { freeDefenseTick, freeRush, freeCover, freeBlock, freeReceiver, freeDrillTarget, freeTackler, freeMiss } from "./free-scramble-defense.js";
 import { freeThrow } from "./free-scramble-throw.js";
 
 export const DT = 1 / 60;
@@ -3830,9 +3830,9 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   // Scramble drill: he has left his route and is working to a spot in the
   // QB's vision (see receiverStep), so that's where the ball has to go.
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
-    const drilled = state.free ? freeDrillPredict(state, r, T) : null;
-    if (drilled) return drilled;
-    const tgt = (state.free && freeDrillTarget(state, r)) || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const drill = state.free ? freeDrillTarget(state, r, T) : null;
+    if (drill && drill.at) return drill.at;
+    const tgt = drill || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
     const vmax = r.attrs.speed * 0.9;
     let x = r.x;
     let y = r.y;
@@ -5233,7 +5233,7 @@ function checkSack(state) {
   if (state.ball.state !== "held") return;
   const qb = state.qb;
   if (state.qbRunner) {
-    const hit = state.free ? freeRunTackle(state, FREE_KIT) : undefined;
+    const hit = state.free ? freeTackler(state, FREE_KIT) : undefined;
     if (hit !== undefined) {
       if (hit && hit.oob) endPlay(state, { kind: "scramble", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true, by: hit.by.id });
       else if (hit) tackleRunner(state, qb, hit.by, true);
@@ -5259,7 +5259,6 @@ function checkSack(state) {
     if (!r.missed && qsp > 3 && state.rng.chance(state.free ? freeMiss(state, r) : 0.28)) {
       r.missed = true;
       r.down = 0.5;
-      if (state.free) freeEscaped(state);
       log(state, "escape", "Made him miss!");
       continue;
     }
