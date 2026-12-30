@@ -151,7 +151,8 @@ const KINDS = [
   ["Points before the half", "Q2", 110, 50, [-7, 7], true],
   ["Two-minute drill", "Q4", 115, 50, [-7, -1], true],
   ["Seal the win", "Q4", 210, 90, [1, 7], false],
-  ["Two-score comeback", "Q4", 720, 360, [-17, -10], false],
+  ["Two-score comeback", "Q4", 720, 360, [-16, -10], false],
+  ["Three-score comeback", "Q4", 720, 360, [-17, -17], false],
   ["Go-ahead drive", "Q4", 420, 180, [-6, 0], false],
 ];
 
@@ -178,6 +179,8 @@ test("the draw's own plans read well", { skip: !planner && "no planner in this t
     if (!plan) continue;
     for (const { moment, situation } of plan.slots) {
       const w = wellFormed({ ...situation, moment });
+      if (/^Two-score/.test(w.label)) assert.ok(situation.score >= -16 && situation.score <= -9, w.text);
+      if (/^Three-score/.test(w.label)) assert.ok(situation.score < -16, w.text);
       if (situation.stopClock) assert.equal(w.hurry, true, w.text);
       else if (secsOf(situation.clock) > 120) assert.equal(w.hurry, false, w.text);
       n++;

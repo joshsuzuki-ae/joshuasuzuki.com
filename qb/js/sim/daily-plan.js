@@ -2,7 +2,7 @@ import { createRng } from "./rng.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X } from "./field.js";
 import { FORMATIONS } from "./offense.js";
 import { isValidNflScore } from "./scores.js";
-import { MOMENTS, MOMENT_IDS, SLOT_WINDOWS } from "./daily-moments.js";
+import { MOMENTS, MOMENT_IDS, SLOT_WINDOWS, momentLabelFor } from "./daily-moments.js";
 import { dailyPlays, dailyPlay, playFits, groupCap, dailyKills, RARE_RUN_CREDIBILITY } from "./daily-plays.js";
 
 // The plan of a Daily: five moments of one game, the same for every book,
@@ -606,7 +606,7 @@ function planFor(dateKey, bookId) {
     slots: sits.map(({ id, ...situation }, k) => {
       const c = days[i][k];
       if (c.play.rare) situation.runCredibility = RARE_RUN_CREDIBILITY;
-      return { moment: { id, label: MOMENTS[id].label }, situation, concept: c.concept, formation: c.formation, dir: c.dir, kill: c.kill, reserves: reserves[k] };
+      return { moment: { id, label: momentLabelFor(id, situation.score) }, situation, concept: c.concept, formation: c.formation, dir: c.dir, kill: c.kill, reserves: reserves[k] };
     }),
   };
 }

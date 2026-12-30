@@ -56,8 +56,10 @@ test("the pools and moments are well formed", () => {
   assert.ok(MOMENT_IDS.filter((id) => MOMENTS[id].slots.includes(4)).length >= 4, "four finales");
   for (const id of MOMENT_IDS) {
     assert.match(id, /^[a-z][A-Za-z]*$/);
-    assert.match(MOMENTS[id].label, /^[A-Z][a-z -]*$/);
-    assert.ok(MOMENTS[id].label.length <= 24, MOMENTS[id].label);
+    for (const label of [MOMENTS[id].label, ...(MOMENTS[id].deeper ? [MOMENTS[id].deeper[1]] : [])]) {
+      assert.match(label, /^[A-Z][a-z -]*$/);
+      assert.ok(label.length <= 24, label);
+    }
     // The Daily doesn't grade the clock.
     for (const tip of MOMENTS[id].tips || []) assert.doesNotMatch(tip, /clock|sideline|out of bounds|ends it/i);
   }
@@ -107,7 +109,8 @@ test("a year of plans: nothing repeats within a day or from one day to the next,
         assert.ok(dailyKills(book, s.concept, s.formation).includes(s.kill));
         assert.ok(s.dir === 1 || s.dir === -1);
         if (plays[k].rare) assert.ok(k >= 1 && k <= 3 && slotReserves(plan, k).length, `${where}: rare play in the middle with a reserve`);
-        assert.deepEqual(s.moment, { id: s.moment.id, label: MOMENTS[s.moment.id].label });
+        const threeScores = s.moment.id === "comeback" && s.situation.score < -16;
+        assert.deepEqual(s.moment, { id: s.moment.id, label: threeScores ? "Three-score comeback" : MOMENTS[s.moment.id].label });
         const shared = plans[PLAYBOOK_ORDER[0]][i].slots[k];
         assert.equal(s.moment.id, shared.moment.id);
         for (const f of SHARED) assert.equal(s.situation[f], shared.situation[f], `${where}: ${f} shared`);

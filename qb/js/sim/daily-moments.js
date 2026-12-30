@@ -8,6 +8,7 @@
 //   at       [earliest, latest] game time in seconds since kickoff, when it
 //            has a time of its own; otherwise the slot's window
 //   margin   our points less theirs
+//   deeper   [margin, label]: another label when further behind than that
 //   run      runCredibility range
 //   lean     leanCoverage options (defense.js), applied in tendencies()
 //   prefer   weights on play types, and on `deep`, `sideline` and `gun`
@@ -107,7 +108,8 @@ export const MOMENTS = {
     tips: ["A first down here goes a long way. They'll be selling out to stop us."],
   },
   comeback: {
-    label: "Two-score comeback", slots: [4], at: [at(4, 12), at(4, 6)],
+    // (A touchdown and two is 8, so 17 down takes a third score.)
+    label: "Two-score comeback", deeper: [-16, "Three-score comeback"], slots: [4], at: [at(4, 12), at(4, 6)],
     downs: [FIRST(2), [2, 6, 10, 1], [3, 4, 10, 1]], los: [20, 65], margin: [-17, -10], run: [0.25, 0.5],
     lean: { runRead: 0.25, hitDeep: true }, prefer: { dropback: 2, pa: 0.6, gun: 1.5 }, worth: 0.46,
   },
@@ -119,6 +121,11 @@ export const MOMENTS = {
 };
 
 export const MOMENT_IDS = Object.keys(MOMENTS);
+
+export const momentLabelFor = (id, margin) => {
+  const { label, deeper } = MOMENTS[id];
+  return deeper && margin < deeper[0] ? deeper[1] : label;
+};
 
 export const momentOf = (sit) => {
   const id = sit && sit.moment && sit.moment.id;
