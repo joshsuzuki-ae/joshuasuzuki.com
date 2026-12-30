@@ -1,6 +1,7 @@
 // The 28-bone skeleton of the characters drop. Rig space: yards, +Y up,
 // +Z forward, +X to the player's left. The rest pose has identity rotations.
 import { qmul, qinvmul, qrot, qfromto } from "./math.js";
+import { hypot3 } from "./hypot.js";
 
 export const BONES = ["root", "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
   "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "fingers_l", "thigh_l", "calf_l", "foot_l", "ball_l", "pad_l",
@@ -14,7 +15,7 @@ export const mirrorOf = (i) => {
   return n.endsWith("_l") ? B[n.slice(0, -2) + "_r"] : n.endsWith("_r") ? B[n.slice(0, -2) + "_l"] : i;
 };
 
-const len3 = (a, i) => Math.hypot(a[i], a[i + 1], a[i + 2]);
+const len3 = (a, i) => hypot3(a[i], a[i + 1], a[i + 2]);
 
 // rest: Float32Array(NB*3) of parent-relative offsets.
 export function makeRig(rest) {
@@ -91,7 +92,7 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, b
   if (fq) { foot[0] = fq[0]; foot[1] = fq[1]; foot[2] = fq[2]; foot[3] = fq[3]; } else for (let k = 0; k < 4; k++) foot[k] = gq[ft * 4 + k];
   // Old hip->ankle.
   let ox = ax - hx, oy = ay - hy, oz = az - hz;
-  const od = Math.hypot(ox, oy, oz) || 1e-6;
+  const od = hypot3(ox, oy, oz) || 1e-6;
   ox /= od; oy /= od; oz /= od;
   // Pole: knee's offset from that line, steadied by the thigh's own forward.
   qrot(tv, 0, gq, th * 4, 0, 0, 1);
@@ -102,11 +103,11 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, b
   px += tv[0] * mix; py += tv[1] * mix; pz += tv[2] * mix;
   d = px * ox + py * oy + pz * oz;
   px -= ox * d; py -= oy * d; pz -= oz * d;
-  let l = Math.hypot(px, py, pz) || 1;
+  let l = hypot3(px, py, pz) || 1;
   px /= l; py /= l; pz /= l;
   // New direction.
   let nx = tx - hx, ny = ty - hy, nz = tz - hz;
-  let nd = Math.hypot(nx, ny, nz) || 1e-6;
+  let nd = hypot3(nx, ny, nz) || 1e-6;
   nx /= nd; ny /= nd; nz /= nd;
   // Soft limit so the knee never snaps straight.
   const max = (l1 + l2) * 0.995, soft = Math.max(max - 0.03, Math.min(od, max - 0.004));
@@ -121,17 +122,17 @@ export function solveLeg(rig, pose, fk, leg, tx, ty, tz, twist = 0, fq = null, b
   }
   d = qx * nx + qy * ny + qz * nz;
   qx -= nx * d; qy -= ny * d; qz -= nz * d;
-  l = Math.hypot(qx, qy, qz) || 1;
+  l = hypot3(qx, qy, qz) || 1;
   qx /= l; qy /= l; qz /= l;
   if (bend && bend[3] > 0) {
     let bx = bend[0] - hx, by = bend[1] - hy, bz = bend[2] - hz;
     d = bx * nx + by * ny + bz * nz;
     bx -= nx * d; by -= ny * d; bz -= nz * d;
-    l = Math.hypot(bx, by, bz);
+    l = hypot3(bx, by, bz);
     if (l > 1e-3) {
       const w = bend[3] * Math.min(1, l / 0.08);
       bx = qx + (bx / l - qx) * w; by = qy + (by / l - qy) * w; bz = qz + (bz / l - qz) * w;
-      l = Math.hypot(bx, by, bz);
+      l = hypot3(bx, by, bz);
       if (l > 1e-3) { qx = bx / l; qy = by / l; qz = bz / l; }
     }
   }

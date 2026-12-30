@@ -1,5 +1,6 @@
 // Quaternion and vector helpers over flat arrays (x, y, z, w), safe when
 // the output aliases an input.
+import { hypot2 } from "./hypot.js";
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -80,8 +81,8 @@ export function qlog(o, oi, q, qi) {
 export function qfromto(o, oi, ax, ay, az, bx, by, bz) {
   const d = ax * bx + ay * by + az * bz;
   if (d < -0.99999) {
-    let x = -az, y = 0, z = ax, l = Math.hypot(x, z);
-    if (l < 1e-3) { x = 0; y = az; z = -ay; l = Math.hypot(y, z); }
+    let x = -az, y = 0, z = ax, l = hypot2(x, z);
+    if (l < 1e-3) { x = 0; y = az; z = -ay; l = hypot2(y, z); }
     o[oi] = x / l; o[oi + 1] = y / l; o[oi + 2] = z / l; o[oi + 3] = 0;
     return;
   }

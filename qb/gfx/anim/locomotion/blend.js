@@ -5,6 +5,7 @@ import { clamp, smooth, wrap, damp, spring, qnlerp } from "./math.js";
 import { sample, clipSpeed, channel, phaseAt, leftFootBack, syncTime, dutyOf } from "./library.js";
 import { makePose, makeFK, forwardLegs, UPPER, NB } from "./rig.js";
 import { cutTo, idleFor, predict, rand } from "./animator.js";
+import { hypot2 } from "./hypot.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const H = Math.PI / 2, SECTORS = [0, H, -H, Math.PI], NAMES = ["run", "shuffle", "shuffle", "backpedal"];
@@ -241,7 +242,7 @@ export function createBlend(a) {
   function foresee(span) {
     predict(a, span, f2); predict(a, span - 0.1, f1);
     const dx = f2[0] - f1[0], dy = f2[1] - f1[1];
-    look.v = (Math.hypot(dx, dy) * 10) / a.scale;
+    look.v = (hypot2(dx, dy) * 10) / a.scale;
     return look;
   }
 
@@ -287,7 +288,7 @@ export function createBlend(a) {
     recentT += dt;
     if (!frame++ || v < 1.5) { recent.fill(dir); recentT = 0; }
     else if (recentT >= 0.05 - 1e-6) { recentT = Math.max(0, Math.min(recentT - 0.05, 0.05)); recentAt = (recentAt + 1) % recent.length; recent[recentAt] = dir; }
-    const s = Math.max(0.3, Math.hypot(a.vx, a.vy)), lat = (a.vx * a.ay - a.vy * a.ax) / s, load = Math.hypot(a.ax, a.ay);
+    const s = Math.max(0.3, hypot2(a.vx, a.vy)), lat = (a.vx * a.ay - a.vy * a.ax) / s, load = hypot2(a.ax, a.ay);
     const on = v > 2.6 && load > 12 && Math.abs(lat) > 6 && Math.abs(a.turnRate) > (a.along < -4 ? 1.7 : 2.1) && lat * a.turnRate > 0, side = lat < 0 ? -1 : 1;
     if (on && side === st.hardSide) st.hard += dt; else { st.hard = on ? dt : 0; st.hardSide = side; }
     // Turned since the bend began.
@@ -340,11 +341,11 @@ export function createBlend(a) {
       const now = Math.atan2(a.vy, a.vx);
       predict(a, 0.5, f1); const x1 = f1[0], y1 = f1[1]; predict(a, 0.6, f2);
       const sw = wrap(Math.atan2(f2[1] - y1, f2[0] - x1) - now), side = sw < 0 ? -1 : 1;
-      const fast = Math.hypot(f2[0] - x1, f2[1] - y1) * 10 / a.scale;
+      const fast = hypot2(f2[0] - x1, f2[1] - y1) * 10 / a.scale;
       predict(a, 0.25, f1); const x0 = f1[0], y0 = f1[1]; predict(a, 0.35, f2);
-      const near = wrap(Math.atan2(f2[1] - y0, f2[0] - x0) - now), soon = Math.hypot(f2[0] - x0, f2[1] - y0) * 10 / a.scale;
+      const near = wrap(Math.atan2(f2[1] - y0, f2[0] - x0) - now), soon = hypot2(f2[0] - x0, f2[1] - y0) * 10 / a.scale;
       // Load and turning rate over the next 0.3 s separate a break from a sweep.
-      const load = Math.hypot(Math.cos(near) * soon - v, Math.sin(near) * soon) / 0.3;
+      const load = hypot2(Math.cos(near) * soon - v, Math.sin(near) * soon) / 0.3;
       if (fast < 2.5 || Math.abs(sw) < 0.8 || Math.abs(near) < 0.6 || near * sw <= 0 || load < 13) return false;
       const done = st.hardSide === side ? st.back : 0;
       if (done && st.prior > 0.6) return false;

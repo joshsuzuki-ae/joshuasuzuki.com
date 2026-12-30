@@ -9,6 +9,7 @@ import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
 import { arcLift } from "../../../football/lift.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const shared = new WeakMap();
 
@@ -55,7 +56,7 @@ function begin(f, F, s, b) {
   f.id = s.throwInfo.targetId || b.targetId || "";
   f.flip = isFlip(s);
   f.T = b.T; f.fx = b.from.x; f.fy = b.from.y; f.tx = b.target.x; f.ty = b.target.y;
-  f.len = Math.max(0.1, Math.hypot(f.tx - f.fx, f.ty - f.fy));
+  f.len = Math.max(0.1, hypot2(f.tx - f.fx, f.ty - f.fy));
   f.ux = (f.tx - f.fx) / f.len; f.uy = (f.ty - f.fy) / f.len;
   // How far the throw strayed from where it was meant to go.
   const aim = b.aim || b.target, ex = f.tx - aim.x, ey = f.ty - aim.y;
@@ -154,14 +155,14 @@ function scout(f, F) {
   if (f.rec && f.recT !== F.play.t) { arrival(f, F.play, f.rec.p, f.recAt); f.recT = F.play.t; }
   // A teammate nearer the spot than the man it was meant for.
   f.other = "";
-  const rd = f.rec ? Math.hypot(f.recAt.x - f.tx, f.recAt.y - f.ty) : 99;
+  const rd = f.rec ? hypot2(f.recAt.x - f.tx, f.recAt.y - f.ty) : 99;
   if (rd > 1 && left < 0.8) {
     let od = rd - 0.3;
     for (let i = 0; i < L.length; i++) {
       const it = L[i], p = it.p;
       if (p.side !== "O" || it === f.rec || p === F.play.qb || !p.route || p.status === "blocking" || p.route.stalk || p.screenBlock) continue;
       if (Math.abs(it.x - f.tx) > 8 || Math.abs(it.y - f.ty) > 8) continue;
-      const d = Math.hypot(it.x + (p.vx || 0) * left * 0.75 - f.tx, it.y + (p.vy || 0) * left * 0.75 - f.ty);
+      const d = hypot2(it.x + (p.vx || 0) * left * 0.75 - f.tx, it.y + (p.vy || 0) * left * 0.75 - f.ty);
       if (d < od && d < 1.6) { od = d; f.other = p.id; }
     }
   }
@@ -170,7 +171,7 @@ function scout(f, F) {
 // Share of the bend into the receiver's hands a defender will take.
 function rivalOf(f, F) {
   const L = F.items, left = f.left, k = f.scale, x = f.tx + f.bx, y = f.ty + f.by;
-  const off = (it, w) => Math.hypot(it.x + paceX(it) * left * w - x, it.y + paceY(it) * left * w - y) / k;
+  const off = (it, w) => hypot2(it.x + paceX(it) * left * w - x, it.y + paceY(it) * left * w - y) / k;
   let his = 1.4;
   for (let i = 0; i < L.length; i++) {
     const it = L[i], p = it.p;
@@ -183,16 +184,16 @@ function rivalOf(f, F) {
 // How near a defender will come to where the ball comes down.
 const probe = { x: 0, y: 0, vx: 0, vy: 0, face: 0 };
 export function closesIn(f, s, it) {
-  const p = it.p, d = Math.hypot(f.tx - p.x, f.ty - p.y);
+  const p = it.p, d = hypot2(f.tx - p.x, f.ty - p.y);
   if (d > 1.5 + f.left * 11) return d - f.left * 11;
   if (p.faceTarget || ((p.vx || 0) * (f.tx - p.x) + (p.vy || 0) * (f.ty - p.y)) < 0.5 * d) return closes(it, f.tx, f.ty, f.left);
   arrival(f, s, p, probe, true);
-  return Math.hypot(f.tx - probe.x, f.ty - probe.y);
+  return hypot2(f.tx - probe.x, f.ty - probe.y);
 }
 
 // How near a defender will be to (x, y) in `left` seconds.
 function closes(it, x, y, left) {
-  const p = it.p, vx = p.vx || 0, vy = p.vy || 0, dx = x - it.x, dy = y - it.y, d = Math.hypot(dx, dy);
+  const p = it.p, vx = p.vx || 0, vy = p.vy || 0, dx = x - it.x, dy = y - it.y, d = hypot2(dx, dy);
   if (d < 1e-4) return 0;
   const toward = (vx * dx + vy * dy) / d;
   const gain = toward > 0 ? Math.min(d, (toward + 2.5 * left) * left) : toward * left * 0.5;
@@ -284,7 +285,7 @@ export function laneAt(f, x, y, vx, vy, reach, over = 0.5) {
   }
   for (t += t0; t <= t1; t += DT) {
     const e = t - f.now, k = (t - DT) / f.T;
-    if (Math.hypot(f.fx + (f.tx - f.fx) * k - x - vx * e, f.fy + (f.ty - f.fy) * k - y - vy * e) > 0.96) return 0;
+    if (hypot2(f.fx + (f.tx - f.fx) * k - x - vx * e, f.fy + (f.ty - f.fy) * k - y - vy * e) > 0.96) return 0;
     // (`reach` is in true yards, so a lifted ball is read against the body.)
     const z = f.lift ? (ballHeightAt(f.b, t - DT) + f.lift.at(t - DT)) / f.lift.scale : ballHeightAt(f.b, t - DT);
     if (z >= 0.4 && z <= reach) return t;
@@ -316,7 +317,7 @@ export function arrival(f, s, p, out, def = false) {
     i += k; e += h;
     if (def) steer(ghost, f.tx, f.ty, h, CLOSE);
     else if (e > 0.12) {
-      const need = Math.hypot(bx - ghost.x, by - ghost.y) / Math.max(0.05, f.T - e);
+      const need = hypot2(bx - ghost.x, by - ghost.y) / Math.max(0.05, f.T - e);
       steer(ghost, bx, by, h, need > A.speed * 1.05 ? THROUGH : ARRIVE);
     }
     integrate(ghost, h);

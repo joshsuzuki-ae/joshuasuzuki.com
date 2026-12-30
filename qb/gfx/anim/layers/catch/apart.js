@@ -9,6 +9,7 @@
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 import { sizeOf } from "./body.js";
 import { arrival, itemOf } from "./flight.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const ROOM = 1.42; // between chests, in half widths of the two trunks
 const LATER = 1.5; // and once the ball has come down
@@ -51,7 +52,7 @@ function chestOff(m) {
   const g = m.fk.gp, f = m.frame, c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k;
   const X = (g[24] + g[54]) / 2, Z = (g[26] + g[56]) / 2;
   off[0] = Z * c - X * s; off[1] = Z * s + X * c;
-  const n = Math.hypot(off[0], off[1]), most = 0.35 * f.k;
+  const n = hypot2(off[0], off[1]), most = 0.35 * f.k;
   if (n > most) { off[0] *= most / n; off[1] *= most / n; }
   return off;
 }
@@ -81,7 +82,7 @@ function clear(dx, dy, ax, ay, R) {
 // Moves Q by (px, py) as far as his reach to the ball allows. What he
 // cannot give straight away from it he gives round it, toward `side`.
 function place(Q, px, py, bx, by, k, side) {
-  const rx = Q.x - bx, ry = Q.y - by, r = Math.hypot(rx, ry), h = Q.hold;
+  const rx = Q.x - bx, ry = Q.y - by, r = hypot2(rx, ry), h = Q.hold;
   if (r > 0.05 && h > 0.01) {
     const ux = rx / r, uy = ry / r;
     let out = px * ux + py * uy, t = -px * uy + py * ux;
@@ -94,7 +95,7 @@ function place(Q, px, py, bx, by, k, side) {
     t = clamp(t, -wide, wide);
     px = ux * out - uy * t; py = uy * out + ux * t;
   }
-  const n = Math.hypot(px, py), lim = lerp(MOST, 0.36, h) * k;
+  const n = hypot2(px, py), lim = lerp(MOST, 0.36, h) * k;
   if (n > lim) { px *= lim / n; py *= lim / n; }
   Q.px = px; Q.py = py;
 }
@@ -116,7 +117,7 @@ function part(R, bx, by, fx, fy, left, k, hx, hy, dt, fixed) {
   // one behind the other.
   const soon = smooth(0.6, 0.2, left);
   let lx = lerp(nx, dx, 0.4 + 0.6 * soon) + 0.7 * (P1.ux - P2.ux), ly = lerp(ny, dy, 0.4 + 0.6 * soon) + 0.7 * (P1.uy - P2.uy);
-  const mx = (P1.x + P2.x) / 2 - bx, my = (P1.y + P2.y) / 2 - by, mr = Math.hypot(mx, my);
+  const mx = (P1.x + P2.x) / 2 - bx, my = (P1.y + P2.y) / 2 - by, mr = hypot2(mx, my);
   let side = 1;
   if (mr > 0.05) {
     const qx = -my / mr, qy = mx / mr, along = hx || hy ? hx * qx + hy * qy : lx * qx + ly * qy;
@@ -125,11 +126,11 @@ function part(R, bx, by, fx, fy, left, k, hx, hy, dt, fixed) {
     lx += qx * bias; ly += qy * bias;
   }
   lx -= fy * 0.03; ly += fx * 0.03;
-  let l = Math.hypot(lx, ly) || 1, ax = lx / l, ay = ly / l;
+  let l = hypot2(lx, ly) || 1, ax = lx / l, ay = ly / l;
   if (hx || hy) {
     // Hold to the side taken.
     if (fixed || ax * hx + ay * hy < 0.3) { ax = hx; ay = hy; }
-    else { const e = damp(0.1, dt); ax = hx + (ax - hx) * e; ay = hy + (ay - hy) * e; l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l; }
+    else { const e = damp(0.1, dt); ax = hx + (ax - hx) * e; ay = hy + (ay - hy) * e; l = hypot2(ax, ay) || 1; ax /= l; ay /= l; }
   }
   const need = Math.min(Math.max(clear(dx, dy, ax, ay, R) * lead, clear(nx, ny, ax, ay, R)), 1.1 * k);
   sol.ax = ax; sol.ay = ay; sol.need = need;
@@ -165,7 +166,7 @@ const ghost = { x: 0, y: 0, vx: 0, vy: 0, face: 0 };
 // Adds a push to the sum without doubling what is already there.
 const sum = [0, 0];
 function join(px, py) {
-  const n = Math.hypot(px, py);
+  const n = hypot2(px, py);
   if (n < 1e-5) return;
   const have = (sum[0] * px + sum[1] * py) / n;
   if (have < n) { const a = (n - Math.max(0, have)) / n; sum[0] += px * a; sum[1] += py * a; }
@@ -233,9 +234,9 @@ export function stepApart(C, m, F, f, dt, cut) {
         arrival(f, s, it.p, ghost, def);
         he.ux = ghost.x; he.uy = ghost.y; he.ramp = A.ramp; he.arm = me.arm;
         // He will stand about an arm's reach short of it, facing the passer.
-        const far = Math.hypot(f.meet[0] - ghost.x, f.meet[1] - ghost.y), back = 0.7 * he.arm;
+        const far = hypot2(f.meet[0] - ghost.x, f.meet[1] - ghost.y), back = 0.7 * he.arm;
         let gx = f.meet[0] + f.ux * back - ghost.x, gy = f.meet[1] + f.uy * back - ghost.y;
-        const gl = Math.hypot(gx, gy), cap = (def ? 0.4 : 0.6) * k;
+        const gl = hypot2(gx, gy), cap = (def ? 0.4 : 0.6) * k;
         if (gl > cap) { gx *= cap / gl; gy *= cap / gl; }
         he.gx = gx; he.gy = gy; he.x = ghost.x + gx; he.y = ghost.y + gy;
         he.nx = it.x + gx * A.ramp + ovx * h; he.ny = it.y + gy * A.ramp + ovy * h;
@@ -260,11 +261,11 @@ export function stepApart(C, m, F, f, dt, cut) {
       const ex = dx + rvx * h, ey = dy + rvy * h;
       if (dx * dx + dy * dy >= R * R && ex * ex + ey * ey >= R * R) continue;
       let lx = 0.7 * (I.x - it.x) + dx - f.uy * 0.03 * sg, ly = 0.7 * (I.y - it.y) + dy + f.ux * 0.03 * sg;
-      let l = Math.hypot(lx, ly) || 1;
+      let l = hypot2(lx, ly) || 1;
       ax = lx / l; ay = ly / l;
       if (held) {
         if (ax * A.ax + ay * A.ay < 0.3) { ax = A.ax; ay = A.ay; }
-        else { const e = damp(0.15, dt); ax = A.ax + (ax - A.ax) * e; ay = A.ay + (ay - A.ay) * e; l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l; }
+        else { const e = damp(0.15, dt); ax = A.ax + (ax - A.ax) * e; ay = A.ay + (ay - A.ay) * e; l = hypot2(ax, ay) || 1; ax /= l; ay /= l; }
       }
       need = Math.min(Math.max(clear(dx, dy, ax, ay, R), clear(ex, ey, ax, ay, R)), 1.1 * k);
       // What the other already gives counts.
@@ -276,7 +277,7 @@ export function stepApart(C, m, F, f, dt, cut) {
   }
   if (best > 0) { A.give = cut || A.on < 0.01 ? bgive : A.give + (bgive - A.give) * damp(0.08, dt); A.id = bid; A.ax = bax; A.ay = bay; }
   let tx = sum[0], ty = sum[1];
-  const n = Math.hypot(tx, ty), most = (going && n > 0 ? lerp(MOST, 0.36, holdOf(C, m, f, k) * (cut ? 0.75 : 1)) : MOST) * k;
+  const n = hypot2(tx, ty), most = (going && n > 0 ? lerp(MOST, 0.36, holdOf(C, m, f, k) * (cut ? 0.75 : 1)) : MOST) * k;
   if (n > most) { tx *= most / n; ty *= most / n; }
   // Just after it comes down, what he gave on the way holds a moment.
   if (!going && C.t < 0.12 && w > 0) {
@@ -290,20 +291,20 @@ export function stepApart(C, m, F, f, dt, cut) {
   if (!tx && !ty && !A.x && !A.y) { if (A.on < 0.01) { A.on = 0; A.id = ""; A.ax = A.ay = 0; } return; }
   if (!(dt > 0)) return;
   // Out briskly, back gently, gathering and shedding speed gradually.
-  const out = Math.hypot(tx, ty) > Math.hypot(A.x, A.y);
+  const out = hypot2(tx, ty) > hypot2(A.x, A.y);
   const pull = out ? (going ? lerp(14, 20, smooth(0.4, 0.1, C.left)) : 14) : 8;
   const lim = (out ? 3 : 1.8) * k + 0.15 * I.speed, grip = 40 * k;
   const steps = Math.ceil(dt / 0.02), h = dt / steps;
   for (let i = 0; i < steps; i++) {
-    const ex = tx - A.x, ey = ty - A.y, e = Math.hypot(ex, ey);
+    const ex = tx - A.x, ey = ty - A.y, e = hypot2(ex, ey);
     // No faster than he can still stop from.
     const want = Math.min(e * pull, lim, Math.sqrt(1.6 * grip * e)), q = e > 1e-6 ? want / e : 0;
     let dvx = ex * q - A.vx, dvy = ey * q - A.vy;
-    const dv = Math.hypot(dvx, dvy), most = grip * h;
+    const dv = hypot2(dvx, dvy), most = grip * h;
     if (dv > most) { dvx *= most / dv; dvy *= most / dv; }
     A.vx += dvx; A.vy += dvy; A.x += A.vx * h; A.y += A.vy * h;
   }
-  if (!tx && !ty && Math.hypot(A.x, A.y) < 0.005 && Math.hypot(A.vx, A.vy) < 0.15) A.x = A.y = A.vx = A.vy = 0;
+  if (!tx && !ty && hypot2(A.x, A.y) < 0.005 && hypot2(A.vx, A.vy) < 0.15) A.x = A.y = A.vx = A.vy = 0;
 }
 
 // Whether a correction still holds him off his spot.
@@ -314,7 +315,7 @@ export const apartOn = (A) => A.x !== 0 || A.y !== 0;
 export function shedRate(C) {
   const A = C.apart;
   if (A.on < 0.05 || A.took) return 0;
-  const n = Math.hypot(C.ox, C.oy);
+  const n = hypot2(C.ox, C.oy);
   if (n < 1e-3) return 0;
   return A.on * clamp(-(C.ox * A.ax + C.oy * A.ay) / n, 0, 1);
 }

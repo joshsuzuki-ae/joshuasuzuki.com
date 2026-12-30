@@ -4,6 +4,7 @@ import { at } from "../../skeleton.js";
 import { clamp, lerp, wrap, smooth, damp } from "../../locomotion/math.js";
 import { chestYaw, lookAt } from "./body.js";
 import { looseAt } from "./drawn.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const TURN = 2 * Math.PI;
 const AHEAD = 0.5; // seconds after the miss his turn is laid out for
@@ -42,7 +43,7 @@ function pace(W, m, F) {
   W.tail = !!tail && s.phase === "dead" && (tail.active || !!F.ctx.replay);
   if (W.tail && F.ctx.replay && !it.v) { W.vx = it.p.vx || 0; W.vy = it.p.vy || 0; }
   else { W.vx = I.vx; W.vy = I.vy; }
-  W.sp = Math.hypot(W.vx, W.vy);
+  W.sp = hypot2(W.vx, W.vy);
 }
 
 // Seconds' worth of his present speed he covers between `t` and AHEAD.
@@ -79,7 +80,7 @@ function bearing(C, m, F, f) {
   }
   let dx = bx - I.x - C.ox - W.vx * go, dy = by - I.y - C.oy - W.vy * go;
   // Down at his feet, it is still the way the ball was going.
-  const push = Math.max(0, 1 - Math.hypot(dx, dy));
+  const push = Math.max(0, 1 - hypot2(dx, dy));
   dx += f.ux * push; dy += f.uy * push;
   return Math.atan2(dy, dx);
 }
@@ -161,7 +162,7 @@ export function lookAfter(C, m, tgt, k, dt) {
   if (!W.going) {
     // Early on, and with the ball under his chin, the eyes go where the
     // body is headed.
-    const lead = Math.max(smooth(0.9, 0.3, Math.hypot(dx, dz)), 0.6 * (1 - smooth(0.05, 0.3, C.t)));
+    const lead = Math.max(smooth(0.9, 0.3, hypot2(dx, dz)), 0.6 * (1 - smooth(0.05, 0.3, C.t)));
     g = left + wrap(raw - left) * (1 - lead);
     if (W.gset && Math.abs(g - W.g) > 3) g = W.g + wrap(g - W.g);
   } else {
@@ -175,7 +176,7 @@ export function lookAfter(C, m, tgt, k, dt) {
 // Head while the ball is on its way: over the shoulder his body opens to.
 export function lookAhead(C, m, tgt, k, dt) {
   const W = C.follow, { sk, fk } = m, c = chestYaw(fk), eye = at(fk, 6, sk.head.eye);
-  const dx = tgt[0] - eye[0], dz = tgt[2] - eye[2], far = Math.hypot(dx, dz);
+  const dx = tgt[0] - eye[0], dz = tgt[2] - eye[2], far = hypot2(dx, dz);
   // The way his chest is going to come round.
   const open = C.off + C.pull;
   let way = Math.abs(open) > 1.2 ? Math.sign(open) : 0;

@@ -4,6 +4,7 @@ import { clamp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, shape } from "./pursuit/body.js";
 import { freeNotice, freeLeft } from "../../../js/gameday/free-animation.js";
 import { freeChase } from "../free-animation.js";
+import { hypot2 } from "../locomotion/hypot.js";
 
 const S = () => ({ x: 0, v: 0 });
 const FAR = 30; // yards off beyond which a chaser runs as he did
@@ -41,8 +42,8 @@ export function carriedFor(s, holder, y) {
 // to the carrier; velocities in yards a second. Fills o.{drive, gather,
 // reach, close}.
 export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
-  const gap = Math.hypot(rx, ry) || 1e-3, ux = rx / gap, uy = ry / gap;
-  const v = Math.hypot(vx, vy), cv = Math.hypot(cvx, cvy);
+  const gap = hypot2(rx, ry) || 1e-3, ux = rx / gap, uy = ry / gap;
+  const v = hypot2(vx, vy), cv = hypot2(cvx, cvy);
   const closing = (vx - cvx) * ux + (vy - cvy) * uy;
   const left = Math.max(0, gap - 0.9), eta = left / Math.max(closing, 2);
   // +1 square in the carrier's path, -1 on his heels. A carrier standing
@@ -53,7 +54,7 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
   // Whether their paths meet.
   const wx = vx - cvx, wy = vy - cvy, w2 = wx * wx + wy * wy;
   const tc = w2 > 1e-3 ? clamp((wx * rx + wy * ry) / w2, 0, 1.5) : 0;
-  const miss = Math.hypot(rx - wx * tc, ry - wy * tc);
+  const miss = hypot2(rx - wx * tc, ry - wy * tc);
   const meets = 1 - smooth(2.5, 5, miss);
 
   const soon = Math.max((1 - smooth(0.4, 1.0, eta)) * smooth(0.5, 3, closing) * meets * (1 - smooth(11, 15, gap)), 1 - smooth(3, 6, gap));
@@ -178,13 +179,13 @@ export default function make() {
         w = freeOf(m, F, cut) * smooth(0, 0.3, since);
         readChase(goal, rx, ry, I.vx, I.vy, cvx, cvy);
         if (loose) {
-          const gap = Math.hypot(rx, ry) || 1e-3;
+          const gap = hypot2(rx, ry) || 1e-3;
           w *= 0.7 * freeChase(F.play, gap, ((I.vx - cvx) * rx + (I.vy - cvy) * ry) / gap);
           goal.reach *= 0.5;
         }
         // Near the first-person eye, arms stay in.
         if (F.eye) {
-          const e = Math.hypot(F.eye[0] - I.x, F.eye[1] - I.y) / (F.scale || 1);
+          const e = hypot2(F.eye[0] - I.x, F.eye[1] - I.y) / (F.scale || 1);
           const k = 0.4 + 0.6 * smooth(1, 2.5, e);
           goal.gather *= k; goal.reach *= k;
         }
@@ -200,7 +201,7 @@ export default function make() {
         goal.gather *= 1 - smooth(1.3, 2.2, Math.abs(rel));
         // A grab that finds nothing is given up, until he is on the carrier
         // or a fresh chance comes.
-        const near = 1 - smooth(1.2, 1.8, Math.hypot(rx, ry));
+        const near = 1 - smooth(1.2, 1.8, hypot2(rx, ry));
         if (P.spent) {
           P.out = goal.reach < 0.2 ? P.out - h : Math.max(P.out, 0.6);
           if (P.out <= 0) { P.spent = false; P.out = 0; }
@@ -213,7 +214,7 @@ export default function make() {
           goal.reach = kept;
         }
         ease(P.close, goal.close, 0.06, 0.12, h, snap);
-        ease(P.look, w * Math.max(goal.drive, goal.gather, goal.reach) * (1 - smooth(10, 20, Math.hypot(rx, ry))) * 0.7, 0.1, 0.15, h, snap);
+        ease(P.look, w * Math.max(goal.drive, goal.gather, goal.reach) * (1 - smooth(10, 20, hypot2(rx, ry))) * 0.7, 0.1, 0.15, h, snap);
       } else ease(P.look, 0, 0.1, 0.15, h, snap);
       const out = live ? 0.12 : 0.16;
       ease(P.drive, goal.drive * w, 0.12, out, h, snap);

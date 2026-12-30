@@ -2,6 +2,7 @@
 // Other men are found only among those drawn.
 import { MOVES } from "./moves.js";
 import { dice, pick, clamp } from "./kin.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const GAINING = new Set(["complete", "run", "scramble", "sack"]);
 const MISSED = new Set(["off target", "overthrown", "uncatchable", "out of bounds"]);
@@ -106,7 +107,7 @@ export function seedOf(s) {
 }
 export function idSeed(id) { let h = 7; const t = String(id); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0; return (h % 9973) + 1; }
 
-const dist = (a, x, y) => Math.hypot(a.x - x, a.y - y);
+const dist = (a, x, y) => hypot2(a.x - x, a.y - y);
 
 // Picks from `set` the move least like what men near him are doing.
 // others: [{ x, y, side, move }].
@@ -152,7 +153,7 @@ function part(F, it, seed, holder) {
   return {
     id: p.id, side: p.side, pos: p.pos, x: it.x, y: it.y, qb: p === s.qb || !!(s.qb && p.id === s.qb.id), big: isBig(p.pos),
     eyes: !!it.headless, fell: it.pose.kind === "down" || !!F.down(p.id) || !!(fallers && fallers.has(p.id)),
-    ball: p.id === holder, speed: Math.hypot(it.v ? it.v[0] : p.vx || 0, it.v ? it.v[1] : p.vy || 0),
+    ball: p.id === holder, speed: hypot2(it.v ? it.v[0] : p.vx || 0, it.v ? it.v[1] : p.vy || 0),
     seed: (seed ^ Math.imul(idSeed(p.id), 2654435761)) | 0, rank: 9, set: null,
     role: "by", mood: "calm", delay: 0.2, move: null, more: null, turns: 0, face: "spot", aim: Math.PI / 2, aimUp: 0.1, look: "spot", far: 0,
   };
@@ -238,7 +239,7 @@ export function castScene(F) {
       // From the quarterback's eye, the one nobody stands in front of.
       let cost = c.far;
       if (eye) {
-        const dx = c.x - eye[0], dy = c.y - eye[1], d = Math.hypot(dx, dy) || 1;
+        const dx = c.x - eye[0], dy = c.y - eye[1], d = hypot2(dx, dy) || 1;
         cost = d;
         for (const q of all) {
           if (q === c || q.eyes) continue;
@@ -256,7 +257,7 @@ export function castScene(F) {
     const u = (k) => dice(c.seed, k);
     const won = o.won === c.side, lost = o.won && !won;
     const moving = c.speed > 4.5;
-    const back = !!eye && Math.hypot(c.x - eye[0], c.y - eye[1]) < 30 && c.side === "O";
+    const back = !!eye && hypot2(c.x - eye[0], c.y - eye[1]) < 30 && c.side === "O";
     const opt = { moving, ball: c.ball, still: c.qb };
     const take = (set, k = 1) => { c.set = set; c.move = choose(set, u(k), c, up, opt); };
     const lead = c === hero || c === goat;

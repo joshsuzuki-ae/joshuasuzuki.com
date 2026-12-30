@@ -7,6 +7,7 @@ import { createInertia, transition, applyInertia, createPost, postProcess, copyP
 import { createBlend } from "./blend.js";
 import { createSteer, resetSteer, steer } from "./steer.js";
 import { createEffort, resetEffort, stepEffort } from "./effort.js";
+import { hypot2 } from "./hypot.js";
 
 export const FLAG = { ENGAGED: 1, BALL: 2, STANCE_LOW: 8, STANCE_WR: 16, POCKET: 32 };
 
@@ -59,7 +60,7 @@ export function predict(a, t, out = fut) {
   if (a.ahead) { a.ahead(t, out); return out; }
   // Extrapolate with fading acceleration and turn rate.
   const K = a.burst ? 0.9 : a.along < 0 ? 0.3 : 0.35, n = 6, h = t / n;
-  let sp = Math.hypot(a.vx, a.vy), dir = Math.atan2(a.vy, a.vx), x = a.x, y = a.y;
+  let sp = hypot2(a.vx, a.vy), dir = Math.atan2(a.vy, a.vx), x = a.x, y = a.y;
   const acc = a.burst ? Math.max(8, a.along) : clamp(a.along, -12, 10), w = clamp(a.turnRate, -4, 4) * smooth(1.5, 4, sp);
   for (let i = 0; i < n; i++) {
     const e = Math.exp(-(i + 0.5) * h / K);
@@ -73,7 +74,7 @@ export function predict(a, t, out = fut) {
 
 function update(a, inp, dt) {
   dt = clamp(dt, 0, 0.05);
-  if (a.started && Math.hypot(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
+  if (a.started && hypot2(inp.x - a.x, inp.y - a.y) > 2.5) a.started = false;
   // A frame in which no time passes, as when a handoff is pressed and the
   // run's film starts on the same instant: he stays as he was. Nothing is
   // decided here, since a change of clip needs a step of time to ease in.
@@ -96,25 +97,25 @@ function update(a, inp, dt) {
   let mvx = vxIn, mvy = vyIn;
   if (a.started && dt > 0) {
     const dx = (inp.x - a.x) / dt, dy = (inp.y - a.y) / dt;
-    if (Math.hypot(dx - vxIn, dy - vyIn) < 6) { mvx = lerp3(vxIn, dx); mvy = lerp3(vyIn, dy); }
+    if (hypot2(dx - vxIn, dy - vyIn) < 6) { mvx = lerp3(vxIn, dx); mvy = lerp3(vyIn, dy); }
     const k = damp(0.02, dt);
     a.vx += (mvx - a.vx) * k; a.vy += (mvy - a.vy) * k;
     const ka = damp(0.05, dt);
     a.ax += ((a.vx - a.pvx) / dt - a.ax) * ka; a.ay += ((a.vy - a.pvy) / dt - a.ay) * ka;
-    const dir = Math.atan2(a.vy, a.vx), sp0 = Math.hypot(a.vx, a.vy);
+    const dir = Math.atan2(a.vy, a.vx), sp0 = hypot2(a.vx, a.vy);
     a.turnRate += ((sp0 > 1.5 ? clamp(wrap(dir - a.pdir) / dt, -8, 8) : 0) - a.turnRate) * damp(0.06, dt);
     a.pdir = dir;
     if (!S) a.goalRate += (clamp(wrap(inp.face - a.faceGoal) / dt, -8, 8) - a.goalRate) * damp(0.06, dt);
   }
   // Acceleration straight from the input, quicker to read than `along`.
-  const raw0 = Math.hypot(vxIn, vyIn);
+  const raw0 = hypot2(vxIn, vyIn);
   if (!a.started) a.surge = 0;
   else if (dt > 0) a.surge += (clamp((raw0 - a.raw0) / dt / a.scale, -20, 20) - a.surge) * damp(0.03, dt);
   a.raw0 = raw0;
   a.pvx = a.vx; a.pvy = a.vy;
   a.dx = inp.x - a.x; a.dy = inp.y - a.y;
   a.x = inp.x; a.y = inp.y; if (!S) a.faceGoal = inp.face; a.time += dt;
-  a.speed = Math.hypot(a.vx, a.vy) / a.scale;
+  a.speed = hypot2(a.vx, a.vy) / a.scale;
 
   // Facing: a rate-limited spring, quicker at speed.
   const prevH = a.face.x;

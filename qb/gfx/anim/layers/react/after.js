@@ -3,6 +3,7 @@
 import { clamp, ramp, wrap, damp } from "./kin.js";
 import { SETS, choose, castScene, joinScene, restSet, fitsBall } from "./cast.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 // The old reactions, which this replaces.
 const OLD = new Set(["celebrate", "clap", "pump", "over", "up", "dejected"]);
@@ -202,7 +203,7 @@ function next(W, A, m) {
 
 // Where he turns and looks.
 function direct(W, A, m, F) {
-  const c = A.part, f = m.frame, dx = W.sx - f.x, dy = W.sy - f.y, far = Math.hypot(dx, dy), to = Math.atan2(dy, dx);
+  const c = A.part, f = m.frame, dx = W.sx - f.x, dy = W.sy - f.y, far = hypot2(dx, dy), to = Math.atan2(dy, dx);
   const jit = (A.crowd - 0.5) * 0.7, mv = A.move;
   let goal = A.goal, how = c.face;
   if (A.resting && (how === "aim" || how === "qb" || how === "crowd")) how = "keep";
@@ -313,7 +314,7 @@ export function poseAfter(W, m, F, dt, pose) {
   // Hands on the hips or clapping belong to a walk, and arms stay in near
   // the quarterback's eye.
   let arms = A.move.easy ? 1 - ramp(2.2, 3.8, A.pace) : 1;
-  if (F.eye) arms *= ramp(1.3, 2.4, Math.hypot(F.eye[0] - m.frame.x, F.eye[1] - m.frame.y) / (F.scale || 1));
+  if (F.eye) arms *= ramp(1.3, 2.4, hypot2(F.eye[0] - m.frame.x, F.eye[1] - m.frame.y) / (F.scale || 1));
   A.arms = A.snap ? arms : toward(A.arms, arms, 0.4, 0.25, dt);
   // Once the throw's own feet are gone and he has walked off, his stance
   // is this layer's.

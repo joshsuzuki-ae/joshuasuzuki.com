@@ -6,6 +6,7 @@ import { norm } from "../vec.js";
 import { clamp, lerp, wrap, smooth, damp, spring } from "../locomotion/math.js";
 import { chestYaw } from "./catch/body.js";
 import { bendTrunk, strideOf, tuck, freeArm } from "./carry/pose.js";
+import { hypot2 } from "../locomotion/hypot.js";
 
 const IN = 0.3, OUT = 0.45; // seconds to take him and to let him go
 const FREE = new Set(["", "catch", "shoved", "shed"]);
@@ -37,13 +38,13 @@ function carries(m, F) {
 // How pressing tackler `it` is for carrier `c`, 0..1, from the gap between
 // them and how soon it closes. `k` is the size the figures are drawn at.
 export function pressing(c, it, k = 1) {
-  const dx = it.x - c.x, dy = it.y - c.y, gap = Math.hypot(dx, dy), body = 0.8 * k;
+  const dx = it.x - c.x, dy = it.y - c.y, gap = hypot2(dx, dy), body = 0.8 * k;
   if (gap > 6 + body || gap < 1e-3) return 0;
   const vx = (c.vx || 0) - (it.p.vx || 0), vy = (c.vy || 0) - (it.p.vy || 0);
   const close = (vx * dx + vy * dy) / gap;
   let soon = 0;
   if (close > 0.5) {
-    const v2 = vx * vx + vy * vy, tc = (vx * dx + vy * dy) / v2, miss = Math.hypot(dx - vx * tc, dy - vy * tc) / k;
+    const v2 = vx * vx + vy * vy, tc = (vx * dx + vy * dy) / v2, miss = hypot2(dx - vx * tc, dy - vy * tc) / k;
     soon = smooth(0.65, 0.3, Math.max(0, gap - body) / close) * smooth(1.9, 1, miss) * smooth(0.8, 2.5, close);
   }
   return Math.max(soon, smooth(1.9, 1.2, gap - (body - 0.8)) * smooth(-3, 0.5, close));
@@ -65,7 +66,7 @@ export function read(R, m, F, dt, cut) {
   const I = m.intent, k = F.scale || 1, face = m.frame.face + R.yaw;
   me.x = m.frame.x; me.y = m.frame.y; me.vx = I.vx; me.vy = I.vy;
   const offOf = (it) => wrap(Math.atan2(it.y - me.y, it.x - me.x) - face);
-  const farOf = (it) => Math.min(4, Math.hypot(it.x - me.x, it.y - me.y) / m.frame.k);
+  const farOf = (it) => Math.min(4, hypot2(it.x - me.x, it.y - me.y) / m.frame.k);
   let foe = null, best = 0, mine = null, kept = 0, busy = false, still = false;
   for (const it of F.items) {
     const p = it.p;

@@ -5,6 +5,7 @@ import { clamp, lerp, smooth, wrap, damp, spring } from "../../locomotion/math.j
 import { makeFK, newPose } from "../../skeleton.js";
 import { PX, PY, PZ, YAW, TWIST, LEAN, ARCH, SIDE, ROLL, LOOK, NOD, TILT, SHRUG, REACH, SINK, DROP, F0, FN, FX, FZ, LIFT, FYAW, HEEL, TOE, KNEE, DOWN, A0, AN, HX, EX, DX, NX, GRIP, CURL, PIN, newSpec, pose, placeArms, arm, finish } from "./body.js";
 import { jit, liven } from "./roles.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 // How each kind of get-off carries the body. Heights and lengths in yards
 // of a standard body, angles in radians, times in seconds.
@@ -114,18 +115,18 @@ export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
   G.x = x; G.y = y;
   G.h += wrap(face + S.plan[YAW] - G.h) * (dt > 0 ? damp(0.08, dt) : 0);
   const A = G.feet[0], C = G.feet[1];
-  const rx = gx - x, ry = gy - y, left = Math.hypot(rx, ry) / k, sp = Math.hypot(G.vx, G.vy) / k;
+  const rx = gx - x, ry = gy - y, left = hypot2(rx, ry) / k, sp = hypot2(G.vx, G.vy) / k;
   G.idleFor = left > 0.01 || sp > 0.1 ? 0 : G.idleFor + dt;
   const quick = left > 0.3 || sp > 1;
   if ((!A.on && !C.on) || (quick && (A.on ? A.t : C.t) > 0.55)) {
     // How far each foot is from where it will stand at the end.
-    const mx = left > 0.01 ? rx : G.vx, my = left > 0.01 ? ry : G.vy, ml = Math.hypot(mx, my) || 1;
+    const mx = left > 0.01 ? rx : G.vx, my = left > 0.01 ? ry : G.vy, ml = hypot2(mx, my) || 1;
     let best = -1, be = (G.idleFor > 0.5 ? 0.06 : 0.11) * u, bs = -1e9;
     for (let i = 0; i < 2; i++) {
       const f = G.feet[i];
       if (f.on) continue;
       const ex = wX(G, f.hx, f.hz) + rx - f.x, ey = wY(G, f.hx, f.hz) + ry - f.y;
-      const e = Math.hypot(ex, ey) / k + Math.abs(wrap(G.h + f.hyaw - f.yaw)) * 0.2;
+      const e = hypot2(ex, ey) / k + Math.abs(wrap(G.h + f.hyaw - f.yaw)) * 0.2;
       if (e <= be) continue;
       // The foot on the side he goes leads; a foot left behind comes next.
       const sc = e + ((ex * mx + ey * my) / ml / k) * 0.5 + (i === G.last ? -0.15 : 0);
@@ -137,7 +138,7 @@ export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
       const most = 0.42 * u;
       if (left > most) { tx *= most / left; ty *= most / left; }
       else if (left <= 0.01) { tx = G.vx * 0.1; ty = G.vy * 0.1; }
-      const far = Math.hypot(wX(G, f.hx, f.hz) + tx - f.x, wY(G, f.hx, f.hz) + ty - f.y) / k;
+      const far = hypot2(wX(G, f.hx, f.hz) + tx - f.x, wY(G, f.hx, f.hz) + ty - f.y) / k;
       f.ox = tx - rx; f.oy = ty - ry;
       lift(f, wX(G, f.hx, f.hz) + tx, wY(G, f.hx, f.hz) + ty, G.h + f.hyaw, f.hheel, quick ? 0.15 : 0.24, clamp(0.03 + far * 0.15, 0.04, 0.1) * u, 0);
       G.last = best;
@@ -153,7 +154,7 @@ export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
       swingFoot(G, f, dt);
     } else {
       // Never left further behind than the leg reaches.
-      const ex = f.x - wX(G, f.hx, f.hz), ey = f.y - wY(G, f.hx, f.hz), l = Math.hypot(ex, ey), most = 0.4 * u * k;
+      const ex = f.x - wX(G, f.hx, f.hz), ey = f.y - wY(G, f.hx, f.hz), l = hypot2(ex, ey), most = 0.4 * u * k;
       if (l > most) { f.x -= ex * (1 - most / l); f.y -= ey * (1 - most / l); }
     }
     moved = Math.max(moved, f.lift);
@@ -170,7 +171,7 @@ export function wait(G, x, y, face, clock, dt, gx = x, gy = y) {
     if (!s[o + PIN]) continue;
     const P = S.plan, yaw = P[YAW], c = Math.cos(yaw), n = Math.sin(yaw), px = S.pins[i * 3], pz = S.pins[i * 3 + 2];
     const bx = px * c - pz * n, bz = pz * c + px * n, tx = wX(G, bx, bz), ty = wY(G, bx, bz);
-    const far = Math.hypot(tx - G.pinW[i * 3], ty - G.pinW[i * 3 + 1]) / G.k;
+    const far = hypot2(tx - G.pinW[i * 3], ty - G.pinW[i * 3 + 1]) / G.k;
     if (S.role === "center" || far > 0.03 * u || moved > 0) {
       const k = S.role === "center" ? 1 : damp(0.06, dt);
       G.pinW[i * 3] += (tx - G.pinW[i * 3]) * k; G.pinW[i * 3 + 1] += (ty - G.pinW[i * 3 + 1]) * k;
@@ -236,10 +237,10 @@ function stepTarget(G, i, left) {
   let ay = G.vy * ahead + (G.v > 0.05 ? (G.vy / (G.v * G.k)) * 0.5 * G.acc * G.k * left * left : 0);
   // The first step reaches further than the slow start of the root asks.
   if (f.lead > 0 && G.v > 0.02) {
-    const sp = G.v * G.k, want = f.lead * u * G.k, have = Math.hypot(ax, ay);
+    const sp = G.v * G.k, want = f.lead * u * G.k, have = hypot2(ax, ay);
     if (have < want) { ax = (G.vx / sp) * want; ay = (G.vy / sp) * want; }
   }
-  const most = (M.stride * 1.5 + 0.22) * u * G.k, l = Math.hypot(ax, ay);
+  const most = (M.stride * 1.5 + 0.22) * u * G.k, l = hypot2(ax, ay);
   if (l > most) { ax *= most / l; ay *= most / l; }
   // Feet land under where the body will face.
   const h = G.h + clamp(G.hv * left, -0.5, 0.5), c = Math.cos(h), n = Math.sin(h);
@@ -310,9 +311,9 @@ function gait(G, dt) {
     const f = G.feet[i], o = G.feet[1 - i];
     if (f.on) continue;
     homeOf(G, i, hm);
-    const ex = bX(G, f.x, f.y) - hm[0], ez = bZ(G, f.x, f.y) - hm[1], far = Math.hypot(ex, ez);
+    const ex = bX(G, f.x, f.y) - hm[0], ez = bZ(G, f.x, f.y) - hm[1], far = hypot2(ex, ez);
     // A leg near the end of its reach comes up whatever the other does.
-    const spent = o.on && o.t > 0.4 && Math.hypot(bX(G, f.x, f.y) - G.spec[PX], bZ(G, f.x, f.y) - G.spec[PZ]) > 0.62 * u;
+    const spent = o.on && o.t > 0.4 && hypot2(bX(G, f.x, f.y) - G.spec[PX], bZ(G, f.x, f.y) - G.spec[PZ]) > 0.62 * u;
     if (o.on && !spent && !(flying && o.t > 0.75)) continue;
     if (spent) { best = i; break; }
     const behind = -(ex * dx + ez * dz);
@@ -328,7 +329,7 @@ function gait(G, dt) {
   for (let i = 0; i < 2; i++) {
     const f = G.feet[i];
     if (f.on) continue;
-    const ex = bX(G, f.x, f.y) - G.spec[PX], ez = bZ(G, f.x, f.y) - G.spec[PZ], l = Math.hypot(ex, ez), most = 0.72 * u;
+    const ex = bX(G, f.x, f.y) - G.spec[PX], ez = bZ(G, f.x, f.y) - G.spec[PZ], l = hypot2(ex, ez), most = 0.72 * u;
     if (l > most) { const q = (1 - most / l) * G.k, c = Math.cos(G.h), n = Math.sin(G.h); f.x -= (ez * c - ex * n) * q; f.y -= (ez * n + ex * c) * q; }
   }
   // A planted foot rolls up onto its toes as the body passes over it.
@@ -382,7 +383,7 @@ export function drive(G, x, y, vx, vy, face, t, dt) {
   G.t = t; G.x = x; G.y = y;
   const v0 = G.v, kv = dt > 0 ? damp(0.02, dt) : 1;
   G.vx += (vx - G.vx) * kv; G.vy += (vy - G.vy) * kv;
-  G.v = Math.hypot(G.vx, G.vy) / G.k;
+  G.v = hypot2(G.vx, G.vy) / G.k;
   if (dt > 0) G.acc += (clamp((G.v - v0) / dt, -10, 10) - G.acc) * damp(0.06, dt);
   const tt = Math.max(0, t - G.delay);
 

@@ -5,6 +5,7 @@ import { clamp, ramp, wrap, damp } from "./kin.js";
 import { MOVES } from "./moves.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const AFTER = 1.2; // the get-off is over by now
 const TRAIL = 3.2; // yards a second he may drift after the play
@@ -38,7 +39,7 @@ function crowded(F, p, x, y, r) {
   const items = F.items;
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    if (it.p.side !== p.side && Math.abs(it.x - x) < r && Math.abs(it.y - y) < r && Math.hypot(it.x - x, it.y - y) < r) return true;
+    if (it.p.side !== p.side && Math.abs(it.x - x) < r && Math.abs(it.y - y) < r && hypot2(it.x - x, it.y - y) < r) return true;
   }
   return false;
 }
@@ -55,7 +56,7 @@ function idle(W, m, F, sp, on) {
   if (s.phase === "yac") {
     // Taken up as contact lets him go.
     if (s.carrier === p.id || held > (on ? 0.7 : 0.4)) return false;
-    const far = Math.hypot(W.x - I.x, W.y - I.y);
+    const far = hypot2(W.x - I.x, W.y - I.y);
     if (p.side === "D" || W.side !== "O") return slow && far > 10;
     if (far < (on ? 3 : 4)) return false;
     if (slow) return true;
@@ -69,7 +70,7 @@ function idle(W, m, F, sp, on) {
   if (s.phase === "air") {
     if (b.targetId === p.id || (s.throwInfo && s.throwInfo.targetId === p.id)) return false;
     const t = b.target || b.aim;
-    if (t && Math.hypot(t.x - I.x, t.y - I.y) < (p.side === "D" ? 8 : 5)) return false;
+    if (t && hypot2(t.x - I.x, t.y - I.y) < (p.side === "D" ? 8 : 5)) return false;
   } else if (s.throwQueue && s.throwQueue.id === p.id) return false;
   return true;
 }
@@ -131,7 +132,7 @@ export function intentIdle(W, m, F, dt, cut) {
 export function poseIdle(W, m, F, dt, pose) {
   const A = m.react;
   if (!A || A.mode !== "live") return;
-  const f = m.frame, c = A.part, dx = W.x - f.x, dy = W.y - f.y, far = Math.hypot(dx, dy), to = Math.atan2(dy, dx);
+  const f = m.frame, c = A.part, dx = W.x - f.x, dy = W.y - f.y, far = hypot2(dx, dy), to = Math.atan2(dy, dx);
   c.x = f.x; c.y = f.y;
   if (!A.on) {
     if (A.stillFor < A.wait) return;
@@ -167,7 +168,7 @@ export function poseIdle(W, m, F, dt, pose) {
   A.w = toward(A.w, A.free ? 1 : 0, 0.35, 0.22, dt);
   A.stand = toward(A.stand, A.free && A.still ? 1 : 0, 0.35, 0.22, dt);
   let arms = A.move.easy && !A.still ? 1 - ramp(2.4, 3.8, A.pace) : 1;
-  if (F.eye) arms *= ramp(1.3, 2.4, Math.hypot(F.eye[0] - f.x, F.eye[1] - f.y) / (F.scale || 1));
+  if (F.eye) arms *= ramp(1.3, 2.4, hypot2(F.eye[0] - f.x, F.eye[1] - f.y) / (F.scale || 1));
   A.arms = A.w <= 0.1 ? arms : toward(A.arms, arms, 0.4, 0.25, dt);
   draw(A, m, pose, dt);
   if (A.w > 0.3) m.layer = "react";

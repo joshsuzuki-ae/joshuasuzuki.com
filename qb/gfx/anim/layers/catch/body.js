@@ -4,6 +4,7 @@ import { P, Q, at, setQ, place, fkOf, setArm, setLeg, handQ } from "../../skelet
 import { add, sub, mul, mad, mix, len, norm, perp, cross, qi, qm, qv, qa, qs, between, within, angleAbout, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, wrap, smooth, qnlerp } from "../../locomotion/math.js";
 import { yawOf } from "../../twist.js";
+import { hypot2, hypot3 } from "../../locomotion/hypot.js";
 
 export const ARM = [[7, 8, 9, 10, 11, 16], [17, 18, 19, 20, 21, 26]];
 export const midOf = (fk) => { const g = fk.gp; return [(g[24] + g[54]) / 2, (g[25] + g[55]) / 2, (g[26] + g[56]) / 2]; };
@@ -118,7 +119,7 @@ export function lookAt(sk, fk, target, st, k, side, over = 2.3, given = NaN, mos
   let yaw = given === given ? given : wrap(Math.atan2(d[0], d[2]) - c);
   if (side && yaw * side < -over) yaw += side * 2 * Math.PI;
   yaw = clamp(yaw, -1.25, 1.25);
-  const pitch = clamp(-Math.atan2(d[1], Math.max(0.25, Math.hypot(d[0], d[2]))), -0.6, 0.7);
+  const pitch = clamp(-Math.atan2(d[1], Math.max(0.25, hypot2(d[0], d[2]))), -0.6, 0.7);
   st.yaw += clamp((yaw - st.yaw) * k, -most, most); st.pitch += (pitch - st.pitch) * k;
 }
 export function layHead(sk, pose, fk, st, w) {
@@ -219,7 +220,7 @@ export function clearBody(sk, c, size, give = 0) {
   }
   // Helmet.
   const hy = z.neck, R = z.head + r * (1 - 0.4 * give) + 0.02;
-  const dx = x, dy = y - hy, dz = f - 0.03, n = Math.hypot(dx, dy, dz);
+  const dx = x, dy = y - hy, dz = f - 0.03, n = hypot3(dx, dy, dz);
   if (n < R) {
     // Out the front and to the side it is on.
     const dir = norm([dx * 1.2, dy * 0.5, Math.max(dz, 0) + R * 0.6], FWD);

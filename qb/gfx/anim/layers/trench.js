@@ -12,6 +12,7 @@ import { jit } from "./stance/roles.js";
 import { bodyOf } from "./stance/body.js";
 import { OPEN } from "./stance/getoff.js";
 import { createShape, shape, chestYaw, leanOf, strideOf } from "./trench/shape.js";
+import { hypot2 } from "../locomotion/hypot.js";
 
 const NONE = 0, BLOCK = 1, RUSH = 2;
 const HEAVY = { OL: 1, DL: 1, EDGE: 0.9, TE: 0.9, FB: 0.9, LB: 0.75, RB: 0.6, S: 0.45, WR: 0.4, CB: 0.4 };
@@ -247,8 +248,8 @@ export default function create() {
     } else o.ahead = OPEN;
     // Stay out of the first-person eye.
     let clear = 1;
-    if (F.eye) clear = smooth(1.2, 2.6, Math.hypot(F.eye[0] - x, F.eye[1] - y) / k);
-    if (m.it.lane) clear *= 1 - 0.6 * smooth(0, 0.3, Math.hypot(m.it.lane[0], m.it.lane[1]));
+    if (F.eye) clear = smooth(1.2, 2.6, hypot2(F.eye[0] - x, F.eye[1] - y) / k);
+    if (m.it.lane) clear *= 1 - 0.6 * smooth(0, 0.3, hypot2(m.it.lane[0], m.it.lane[1]));
 
     if (o.on || fresh) {
       const big = lerp(0.7, 1, hv);
@@ -267,7 +268,7 @@ export default function create() {
         bank = bend * 0.6;
         // Well behind a play that has gone on, he eases up.
         if (cSeen && !runs) {
-          const gone = smooth(8, 16, Math.hypot(cx - x, cy - y));
+          const gone = smooth(8, 16, hypot2(cx - x, cy - y));
           lean -= 0.12 * gone; sink -= 0.03 * gone; guard *= 1 - 0.6 * gone;
         }
       } else {

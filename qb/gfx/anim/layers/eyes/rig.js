@@ -4,6 +4,7 @@ import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi
 import { GIRTH, ballFrame, placeOn } from "./clutch.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
+import { hypot3 } from "../../locomotion/hypot.js";
 
 export { GIRTH }; // a football's radius over its length
 
@@ -11,7 +12,7 @@ const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 const into = (o, a, b, t) => { o[0] = a[0] + (b[0] - a[0]) * t; o[1] = a[1] + (b[1] - a[1]) * t; o[2] = a[2] + (b[2] - a[2]) * t; return o; };
 function dirInto(o, a, b, t) {
-  let x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t, l = Math.hypot(x, y, z);
+  let x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t, l = hypot3(x, y, z);
   if (l < 1e-4) return set(o, t < 0.5 ? a : b);
   o[0] = x / l; o[1] = y / l; o[2] = z / l;
   return o;

@@ -12,6 +12,7 @@ import { arrival } from "./flight.js";
 import { BENDS, paceX, paceY } from "./drawn.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
+import { hypot2, hypot3 } from "../../locomotion/hypot.js";
 
 const TUCK = 0.24; // seconds from both hands into the carry
 const MISS = 0.75; // seconds a missed attempt lasts
@@ -66,7 +67,7 @@ function predict(C, m, F, f) {
   // What he is drawn off his place by, apart from the lead between steps.
   const ld = F.ctx.lead || 0, ex = I.x - p.x - (p.vx || 0) * ld, ey = I.y - p.y - (p.vy || 0) * ld;
   if (C.def || f.rec !== m.it) {
-    const left = C.left, dx = C.meet[0] - I.x, dy = C.meet[1] - I.y, d = Math.hypot(dx, dy) || 1e-3;
+    const left = C.left, dx = C.meet[0] - I.x, dy = C.meet[1] - I.y, d = hypot2(dx, dy) || 1e-3;
     if (C.def && !C.lane && !p.faceTarget && left > 0 && (C.chases || (I.vx * dx + I.vy * dy) / d > 0.5)) {
       C.chases = true;
       if (C.predAt !== s.t) { arrival(f, s, p, o, true); C.predAt = s.t; C.px = o.x; C.py = o.y; }
@@ -85,7 +86,7 @@ function predict(C, m, F, f) {
   o.vx = r.vx; o.vy = r.vy; o.face = r.face;
   // Where he is drawn on the first frame that shows the catch: one more
   // step on, slowed as the simulation slows a man who has just caught it.
-  const sp = Math.hypot(r.vx, r.vy) + 0.01, ahead = ((f.tx - r.x) * r.vx + (f.ty - r.y) * r.vy) / sp;
+  const sp = hypot2(r.vx, r.vy) + 0.01, ahead = ((f.tx - r.x) * r.vx + (f.ty - r.y) * r.vy) / sp;
   const keep = ahead < -0.4 ? 0.35 : Math.abs(r.vx) > 1.5 * Math.abs(r.vy) ? 0.6 : 1;
   const on = (DT + clamp(f.shown - f.settle, 0, 0.05)) * keep;
   o.x = r.x + ex + r.vx * on; o.y = r.y + ey + r.vy * on;
@@ -98,7 +99,7 @@ function predict(C, m, F, f) {
 
 function read(C, m, F, f) {
   const sk = m.sk, z = sizeOf(sk), k = m.frame.k, o = C.pred, g = C.g, I = m.intent;
-  const sp = Math.hypot(o.vx, o.vy), now = I.speed;
+  const sp = hypot2(o.vx, o.vy), now = I.speed;
   const src = Math.atan2(f.fy - C.meet[1], f.fx - C.meet[0]);
   let line;
   if (C.def) line = I.face;
@@ -110,7 +111,7 @@ function read(C, m, F, f) {
   }
   C.line = line; C.src = src;
   const dx = C.meet[0] - o.x, dy = C.meet[1] - o.y;
-  C.far = Math.hypot(dx, dy);
+  C.far = hypot2(dx, dy);
   const rx = Math.cos(line), ry = Math.sin(line);
   g.up = (C.meet[2] / k - z.usual) / z.arm;
   g.along = f.along; g.lead = dx * rx + dy * ry;
@@ -130,9 +131,9 @@ function pick(C, m, F, f) {
     let inside = true;
     if (rec && !C.lane) {
       // Will he be under it first, or in front of the receiver?
-      const r = f.recAt, rd = Math.hypot(r.x - f.tx, r.y - f.ty), md = Math.hypot(C.pred.x - f.tx, C.pred.y - f.ty);
+      const r = f.recAt, rd = hypot2(r.x - f.tx, r.y - f.ty), md = hypot2(C.pred.x - f.tx, C.pred.y - f.ty);
       const ahead = -((C.pred.x - r.x) * f.ux + (C.pred.y - r.y) * f.uy);
-      const now = Math.hypot(rec.x - f.tx, rec.y - f.ty) - Math.hypot(m.it.x - f.tx, m.it.y - f.ty);
+      const now = hypot2(rec.x - f.tx, rec.y - f.ty) - hypot2(m.it.x - f.tx, m.it.y - f.ty);
       const edge = (rd - md) * 1.5 + 0.5 * ahead + 0.25 * clamp(now, -3, 3) - Math.max(0, md - 0.7) * 1.5 + 0.3;
       inside = edge > (C.fresh ? 0 : C.style === "swat" ? 0.3 : -0.3);
     }
@@ -213,16 +214,16 @@ function going(C, m, F, f, dt, cut) {
     if (C.left < (C.def ? 0.32 : 0.4) || C.hands > (C.def ? 0.2 : 0.1)) C.locked = true;
   } else {
     const o = C.pred;
-    C.far = Math.hypot(C.meet[0] - o.x, C.meet[1] - o.y);
+    C.far = hypot2(C.meet[0] - o.x, C.meet[1] - o.y);
     if (!C.def) {
       // Follow his line as it bends, without swinging round.
-      const sp = Math.hypot(o.vx, o.vy), run = I.speed > 2.5 ? Math.atan2(I.vy, I.vx) : C.line;
+      const sp = hypot2(o.vx, o.vy), run = I.speed > 2.5 ? Math.atan2(I.vy, I.vx) : C.line;
       const goal = run + wrap(C.src - run) * clamp((5.5 - Math.max(sp, I.speed * 0.8)) / 2, 0, 1);
       C.line = wrap(C.line + clamp(wrap(goal - C.line), -3 * dt, 3 * dt));
     } else {
       C.line = wrap(C.line + clamp(wrap(I.face - C.line), -4 * dt, 4 * dt));
       // Slowing under the ball, he can still come further round.
-      if (C.left > 0.32) C.g.speed = Math.max(Math.hypot(o.vx, o.vy), I.speed * 0.8);
+      if (C.left > 0.32) C.g.speed = Math.max(hypot2(o.vx, o.vy), I.speed * 0.8);
     }
   }
   const S = C.S, left = C.left;
@@ -280,16 +281,16 @@ function going(C, m, F, f, dt, cut) {
     let dz = (S.draw || 0) * sc;
     // A ball already low or high needs less.
     if (dz < 0) dz *= 1 - smooth(0.3, 0.8, -C.g.up); else dz *= 1 - smooth(0.5, 0.9, C.g.up);
-    const n0 = Math.hypot(gx, gy) || 1e-6, take = Math.min(n0 * (back ? 0.6 : lerp(0.3, 0.6, stretch)), 0.28 * sc) / n0;
+    const n0 = hypot2(gx, gy) || 1e-6, take = Math.min(n0 * (back ? 0.6 : lerp(0.3, 0.6, stretch)), 0.28 * sc) / n0;
     let bx = -gx * take * room, by = -gy * take * room, bz = dz * room;
-    const bl = Math.hypot(bx, by, bz), bm = 0.38 * sc;
+    const bl = hypot3(bx, by, bz), bm = 0.38 * sc;
     if (bl > bm) { bx *= bm / bl; by *= bm / bl; bz *= bm / bl; }
     const e = snap && cut ? 1 : damp(0.08, dt) * (1 - 0.8 * smooth(0.25, 0.1, left));
     C.draw[0] += (bx - C.draw[0]) * e; C.draw[1] += (by - C.draw[1]) * e; C.draw[2] += (bz - C.draw[2]) * e;
     gx += C.draw[0]; gy += C.draw[1];
     for (let i = 0; i < 3; i++) C.meet[i] += C.draw[i];
   }
-  const n = Math.hypot(gx, gy);
+  const n = hypot2(gx, gy);
   if (n > cap) { gx *= cap / n; gy *= cap / n; }
   C.apart.gx = gx; C.apart.gy = gy;
   const placeW = lerp(1 - smooth(lead(C, 0.1), lead(C, C.def ? 0.7 : 1.0), left), 1, quick);
@@ -299,7 +300,7 @@ function going(C, m, F, f, dt, cut) {
   else {
     const e = damp(left < 0.25 ? 0.035 : 0.08, dt);
     let mx = (gx - C.ox) * e, my = (gy - C.oy) * e;
-    const lim = (2.2 + 0.25 * I.speed + 0.8 * stretch) * dt * lerp(1, 1.4 + 0.5 * stretch, quick), l = Math.hypot(mx, my);
+    const lim = (2.2 + 0.25 * I.speed + 0.8 * stretch) * dt * lerp(1, 1.4 + 0.5 * stretch, quick), l = hypot2(mx, my);
     if (l > lim) { mx *= lim / l; my *= lim / l; }
     C.ox += mx; C.oy += my;
   }
@@ -419,7 +420,7 @@ function after(C, m, F, f, dt) {
     C.turned = wrap(C.face - I.face);
   }
   // And drift back onto his spot as he runs.
-  const n = Math.hypot(C.ox, C.oy);
+  const n = hypot2(C.ox, C.oy);
   const shed = n > 0 ? shedRate(C) : 0;
   if (n > 0 && (t > 0.12 || shed > 0)) {
     const pace = C.stays ? 0 : ((0.25 + 0.18 * I.speed) * smooth(0.12, 0.4, t) * (ok ? 1 : 2.5) + 0.6 * shed * smooth(0, 0.2, t)) * dt;
@@ -459,7 +460,7 @@ export function resume(C, m, F, f) {
     C.g.lead = dx * Math.cos(C.line) + dy * Math.sin(C.line);
   }
   C.g.foe = 99;
-  for (const it of F.items) if (it.p.side === "D" && !it.p.rush) C.g.foe = Math.min(C.g.foe, Math.hypot(it.x - f.meet[0], it.y - f.meet[1]) - f.since * 4);
+  for (const it of F.items) if (it.p.side === "D" && !it.p.rush) C.g.foe = Math.min(C.g.foe, hypot2(it.x - f.meet[0], it.y - f.meet[1]) - f.since * 4);
   pick(C, m, F, f);
   C.locked = true; C.fresh = false; C.rebuilt = true;
   C.mode = "held"; C.t = f.since; C.hands = 1; C.hands0 = 1; C.two0 = 1; C.one = -1; C.two = 1;
@@ -666,7 +667,7 @@ function fit(sk, c, size, two, one, give = 0, more = 0, room = 0) {
 // Nor are they folded up into a shoulder: near the line of the shoulders
 // they are held out in front of it.
 function offShoulder(z, c, room) {
-  const R = room * z.arm, d = Math.hypot(Math.max(0, Math.abs(c[0]) - z.half), c[1]) / (R * 1.25);
+  const R = room * z.arm, d = hypot2(Math.max(0, Math.abs(c[0]) - z.half), c[1]) / (R * 1.25);
   if (d >= 1) return c;
   const least = lerp(-0.25 * z.arm, R, 1 - smooth(0.35, 1, d));
   return c[2] < least ? [c[0], c[1], least] : c;
@@ -729,11 +730,11 @@ function avoid(C, m, F, c, dt) {
   if (o) {
     const z = sizeOf(o.sk), b = toLocal(m.frame, toWorld(o.frame, midOf(o.fk)));
     const inY = (1 - smooth(b[1] - 0.05, b[1] + 0.15, c[1])) * smooth(b[1] - 0.9, b[1] - 0.7, c[1]);
-    const dx = c[0] - b[0], dz = c[2] - b[2], d = Math.hypot(dx, dz), R = z.wide + 0.06;
+    const dx = c[0] - b[0], dz = c[2] - b[2], d = hypot2(dx, dz), R = z.wide + 0.06;
     if (d < R && inY > 0) {
       // Round the outside, toward his own side.
-      const me = midOf(m.fk), ax = me[0] - b[0], az = me[2] - b[2], an = Math.hypot(ax, az) || 1;
-      const nx = dx / (d || 1) + (0.8 * ax) / an, nz = dz / (d || 1) + (0.8 * az) / an, nn = Math.hypot(nx, nz) || 1;
+      const me = midOf(m.fk), ax = me[0] - b[0], az = me[2] - b[2], an = hypot2(ax, az) || 1;
+      const nx = dx / (d || 1) + (0.8 * ax) / an, nz = dz / (d || 1) + (0.8 * az) / an, nn = hypot2(nx, nz) || 1;
       push = mul([b[0] + (nx / nn) * R - c[0], 0, b[2] + (nz / nn) * R - c[2]], inY);
       const l = len(push);
       if (l > 0.3) push = mul(push, 0.3 / l);
@@ -753,7 +754,7 @@ function poseReach(C, m, F, f, dt, pose) {
     raw[1] -= C.rise;
     // Out of reach of both hands, the near one goes alone.
     if (C.style !== "swat" && (C.left > 0.05 || m.cut)) {
-      const far = Math.hypot(raw[0], raw[2]) / A, side = Math.abs(raw[0]) / A;
+      const far = hypot2(raw[0], raw[2]) / A, side = Math.abs(raw[0]) / A;
       // A ball in front of him and near enough to catch gets both.
       const able = C.def ? 0 : 1 - smooth(1.7, 2.1, C.far);
       const solo = smooth(1.2 + 0.25 * able, 1.55 + 0.3 * able, far) * smooth(0.3 + 0.3 * able, 0.7 + 0.4 * able, side + (1 - able) * Math.max(0, raw[2] - 0.9 * A) / A)

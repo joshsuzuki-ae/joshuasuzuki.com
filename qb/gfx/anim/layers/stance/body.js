@@ -4,6 +4,7 @@
 // works on flat arrays, so posing a player allocates nothing.
 import { clamp, wrap, qmul, qinvmul, qrot, qnlerp, qaxis, qfromto, qbasis } from "../../locomotion/math.js";
 import { NB, PARENT, forward, forwardBone } from "../../locomotion/rig.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 // ---- Layout of a description.
 // Trunk.
@@ -395,7 +396,7 @@ export function mixOver(B, o, fk, top, topFk, w, wl = w, wa = w, carry = null, h
       } else {
         tx = A[e] + (C[e] - A[e]) * k; ty = A[e + 1] + (C[e + 1] - A[e + 1]) * k; tz = A[e + 2] + (C[e + 2] - A[e + 2]) * k;
         // A foot that has to travel steps over.
-        const far = Math.hypot(A[e] - C[e], A[e + 2] - C[e + 2]);
+        const far = hypot2(A[e] - C[e], A[e + 2] - C[e + 2]);
         ty += Math.min(0.07 * B.u, far * 0.3) * Math.sin(Math.PI * k);
       }
       bendOf(B, 0, i, isArm, b0); bendOf(B, 1, i, isArm, b1);

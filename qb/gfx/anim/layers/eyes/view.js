@@ -3,6 +3,7 @@
 // from the camera, +X left, +Y up, +Z the way the hands face.
 import { createSteadyEye, seatedWithin } from "../../../../js/gameday/interpolate.js";
 import { clamp, lerp, smooth, wrap, damp } from "../../locomotion/math.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const SEATED = 0.2; // as carried() in js/gameday/world.js
 const DEG = Math.PI / 180;
@@ -49,14 +50,14 @@ export function trackView(V, F, cut = false, dt = 0) {
     // Where this frame will be drawn from: the world carries a seated
     // camera along with the eye and leaves any other where it is.
     let dx = L.x - eye[0], dy = L.y - eye[1];
-    if (V.has && V.of === id && Math.hypot(L.x - V.was[0], L.y - V.was[1]) <= seatedWithin(F.frame, SEATED)) { dx = L.x - V.was[0]; dy = L.y - V.was[1]; }
-    else if (cut && Math.hypot(dx, dy) <= SEATED) dx = dy = 0; // the next frame seats it
+    if (V.has && V.of === id && hypot2(L.x - V.was[0], L.y - V.was[1]) <= seatedWithin(F.frame, SEATED)) { dx = L.x - V.was[0]; dy = L.y - V.was[1]; }
+    else if (cut && hypot2(dx, dy) <= SEATED) dx = dy = 0; // the next frame seats it
     const dz = L.z - eye[2];
     // Once seated it may stray further before the hands let go of it.
     const slack = V.seen ? 1.4 : 1;
-    if (Math.hypot(dx, dy) <= 0.6 * k * slack && dz > -0.5 * k * slack && dz < 1.9 * k * slack) {
+    if (hypot2(dx, dy) <= 0.6 * k * slack && dz > -0.5 * k * slack && dz < 1.9 * k * slack) {
       V.at[0] += dx; V.at[1] += dy; V.at[2] = L.z;
-      const flat = Math.hypot(L.fwd[0], L.fwd[1]);
+      const flat = hypot2(L.fwd[0], L.fwd[1]);
       if (flat > 1e-3) V.yaw = Math.atan2(L.fwd[1], L.fwd[0]);
       V.pitch = Math.atan2(L.fwd[2], flat);
       V.aspect = L.aspect > 0.1 ? L.aspect : 16 / 9;

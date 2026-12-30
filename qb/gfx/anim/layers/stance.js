@@ -14,6 +14,7 @@ import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
 import { createBody, settle, wait, launch, switchTo, drive, draw, sepOf, OPEN } from "./stance/getoff.js";
 import { matchStart, createCarry, carryFrom, carryOn } from "./stance/handover.js";
+import { hypot2 } from "../locomotion/hypot.js";
 
 const OFF = 0, PRE = 1, GO = 2, DONE = 3;
 const END = 1.3; // nobody is still getting off after this
@@ -110,7 +111,7 @@ export default function create() {
     if (C.role === "center") {
       // The spot a replay starts the snap from.
       let bx = s.ballX, by = s.los - 0.055;
-      if (Math.hypot(bx - x, by - y) > 0.9 * Math.max(1, k)) { bx = x + Math.cos(face) * 0.33 * k; by = y + Math.sin(face) * 0.33 * k; }
+      if (hypot2(bx - x, by - y) > 0.9 * Math.max(1, k)) { bx = x + Math.cos(face) * 0.33 * k; by = y + Math.sin(face) * 0.33 * k; }
       const dx = bx - x, dy = by - y, c = Math.cos(face), n = Math.sin(face);
       env.ball = [(-dx * n + dy * c) / k, 0.15 / k, (dx * c + dy * n) / k, (BALL * (F.ballK || 1)) / k];
       P.cx = x; P.cy = y;
@@ -353,7 +354,7 @@ export default function create() {
       let sx = spot[0], sy = spot[1];
       if (!R.known) {
         const tr = p.trail && p.trail[0];
-        if (tr && tr.t < 0.05 && Math.hypot(tr.vx, tr.vy) > 0.8) return;
+        if (tr && tr.t < 0.05 && hypot2(tr.vx, tr.vy) > 0.8) return;
         if (t < 0.06 && I.speed > 1.2) return;
         // Right at the snap he stood where he is drawn; remember it.
         if (t < 0.06) { sx = I.x - I.vx * t * 0.5; sy = I.y - I.vy * t * 0.5; }
@@ -363,8 +364,8 @@ export default function create() {
       let x = R.known ? R.x : sx, y = R.known ? R.y : sy;
       if (!R.known && t < 0.06) { R.known = true; R.sx = R.x = sx; R.sy = R.y = sy; R.face = face; R.role = C.role; R.kind = C.kind; R.inside = C.inside; }
       if (t < 0.06) {
-        if (Math.hypot(I.x - x, I.y - y) < 1) { x = I.x - I.vx * t * 0.5; y = I.y - I.vy * t * 0.5; }
-      } else if (Math.hypot(I.x - x, I.y - y) > 1 + 8 * t) return;
+        if (hypot2(I.x - x, I.y - y) < 1) { x = I.x - I.vx * t * 0.5; y = I.y - I.vy * t * 0.5; }
+      } else if (hypot2(I.x - x, I.y - y) > 1 + 8 * t) return;
       const S = stanceFor(P, m, F, C, x, y, face);
       settle(G, S, x, y, face);
       wait(G, x, y, face, mem.seen ? mem.clock : 0, 0);
@@ -442,8 +443,8 @@ export default function create() {
       // it draws a back in to the quarterback or keeps blockers apart. The
       // body eases after that and the feet step there.
       const ex = x - (G.x + P.lagX) - vx * dt, ey = y - (G.y + P.lagY) - vy * dt;
-      if (Math.hypot(ex, ey) < 0.3 * G.k) { P.lagX += ex; P.lagY += ey; }
-      const l = Math.hypot(P.lagX, P.lagY), most = 0.25 * G.k;
+      if (hypot2(ex, ey) < 0.3 * G.k) { P.lagX += ex; P.lagY += ey; }
+      const l = hypot2(P.lagX, P.lagY), most = 0.25 * G.k;
       if (l > most) { P.lagX *= most / l; P.lagY *= most / l; }
       const f = damp(0.05, dt), mx = P.lagX * f, my = P.lagY * f;
       P.lagX -= mx; P.lagY -= my;
@@ -522,13 +523,13 @@ export default function create() {
     if (P && P.pocket > 0 && P.m === m) {
       // His hips open the way he goes ahead of his chest, so he runs to
       // the ball and doesn't shuffle there.
-      const v = Math.hypot(inp.vx, inp.vy) / P.G.k;
+      const v = hypot2(inp.vx, inp.vy) / P.G.k;
       if (v > 0.05) inp.face += clamp(wrap(Math.atan2(inp.vy, inp.vx) - inp.face), -0.9, 0.9) * smooth(0.05, 0.5, v) * (m.intent.why === "mesh" ? 1 : ease(P.pocket));
     }
     if (!P || P.state !== GO || P.m !== m || !P.under) return;
     const a = m.anim, G = P.G, S = P.S;
     // Out of a cut at the snap, start from a stance too.
-    if (!a.started && Math.hypot(inp.vx, inp.vy) / G.k < 0.5) inp.flags |= S.low ? FLAG.STANCE_LOW : FLAG.STANCE_WR;
+    if (!a.started && hypot2(inp.vx, inp.vy) / G.k < 0.5) inp.flags |= S.low ? FLAG.STANCE_LOW : FLAG.STANCE_WR;
     if (G.mode === "rush") inp.sink = Math.max(inp.sink, 0.08 * (1 - smooth(0.5, 1, t)));
   }
 

@@ -6,6 +6,7 @@ import { clamp } from "../../locomotion/math.js";
 import { sample, channel } from "../../locomotion/library.js";
 import { makePose, makeFK, forwardLegs } from "../../locomotion/rig.js";
 import { createPost } from "../../locomotion/post.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const probe = { pose: makePose(), fk: makeFK() };
 const known = new WeakMap();
@@ -99,12 +100,12 @@ export function carryOn(C, sk, under, pose, f, left, dt, u) {
       const dx = C.at[i * 2] - f.x, dy = C.at[i * 2 + 1] - f.y;
       const ox = -dx * n + dy * c - ux, oz = dx * c + dy * n - uz;
       C.off[o] = ox; C.off[o + 2] = oz;
-      if (!down || left < 0.65 || Math.hypot(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
+      if (!down || left < 0.65 || hypot2(ox, oz) > 0.4 * u) { C.held[i] = false; C.span[i] = Math.max(0.05, left); }
     }
     // Worked off mostly in the air, and all of it by the end.
     if (!C.held[i]) C.r[i] = clamp(Math.min(C.r[i] - dt * (down ? 1.5 : 5), left / C.span[i]), 0, 1);
     const r = C.r[i];
-    const k = r * r * (3 - 2 * r), far = Math.hypot(C.off[o], C.off[o + 2]);
+    const k = r * r * (3 - 2 * r), far = hypot2(C.off[o], C.off[o + 2]);
     C.out[o] = C.off[o] * k; C.out[o + 2] = C.off[o + 2] * k;
     C.out[o + 1] = C.off[o + 1] * k + Math.min(0.08 * u, far * 0.3) * Math.sin(Math.PI * k);
   }

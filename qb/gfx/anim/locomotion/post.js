@@ -4,6 +4,7 @@ import { clamp, smooth, damp, qmul, qmulinv, qrot, qaxis, qexp, qlog, decay, spr
 import { createFollow, follow, settleFollow } from "./steady.js";
 import { shapeUpper } from "./effort.js";
 import { makePose, makeFK, forwardBones, forwardLegs, forwardBone, solveLeg, rotateGlobal } from "./rig.js";
+import { hypot2, hypot3 } from "./hypot.js";
 
 export const copyPose = (o, a) => { o.q.set(a.q); o.p.set(a.p); o.c[0] = a.c[0]; o.c[1] = a.c[1]; return o; };
 const tq = new Float64Array(4), tr = new Float64Array(4), tv = new Float64Array(3);
@@ -111,7 +112,7 @@ export function postProcess(body, a, src, dt, opt) {
   // ankles go with it at once, so that jump is never taken for speed.
   if (body.back && dt > 0) {
     body.back = false;
-    if (Math.hypot(a.x - body.rx, a.y - body.ry) / a.scale > SET_DOWN) for (let s = 0; s < 2; s++) body.feet[s].ankle.n = body.feet[s].knee.n = 0;
+    if (hypot2(a.x - body.rx, a.y - body.ry) / a.scale > SET_DOWN) for (let s = 0; s < 2; s++) body.feet[s].ankle.n = body.feet[s].knee.n = 0;
   }
   body.rx = a.x; body.ry = a.y;
   for (let s = 0; s < 2; s++) {
@@ -173,7 +174,7 @@ export function postProcess(body, a, src, dt, opt) {
     for (let k = 0; k < 3; k++) { qaxis(R, 0, 0, 1, 0, -warp * SPINE_W[k] * keep); rotateGlobal(P, fk, SPINE[k], R); if (k < 2) forwardBone(rig, P.q, fk, SPINE[k]); }
   }
   // Whole-body tilt about the ground under the hips.
-  const tilt = Math.hypot(tx, tz);
+  const tilt = hypot2(tx, tz);
   if (tilt > 1e-4) {
     qexp(R, 0, tz * 0.6, 0, -tx * 0.6);
     qrot(tv, 0, R, 0, P.p[0], P.p[1], P.p[2]);
@@ -216,21 +217,21 @@ export function postProcess(body, a, src, dt, opt) {
           // Continue from where the foot was heading.
           o[0] = -ex * a.sin + ez * a.cos + F.vx * dt - x; o[2] = ex * a.cos + ez * a.sin + F.vz * dt - z; o[1] = F.qh - up;
           ov.fill(0); F.step = -1;
-          F.half = 0.06 + 0.15 * Math.min(Math.hypot(o[0], o[2]), 0.5);
+          F.half = 0.06 + 0.15 * Math.min(hypot2(o[0], o[2]), 0.5);
         }
         if (con) {
           if (F.on) F.grip = false;
           else if (F.step < 0) plant(F, a, x + o[0], z + o[2], false);
-        } else if (!F.on && F.step < 0 && F.since + dt > 0.06 && up + o[1] < 0.03 && (Math.hypot(o[0], o[2]) > 0.02 || body.age < 0.5)) {
+        } else if (!F.on && F.step < 0 && F.since + dt > 0.06 && up + o[1] < 0.03 && (hypot2(o[0], o[2]) > 0.02 || body.age < 0.5)) {
           // A displaced foot resting on the turf holds until it is lifted.
           plant(F, a, x + o[0], z + o[2], true);
         }
         F.since += dt;
         if (F.on) {
           ex = (F.wx - a.x) / sc; ez = (F.wy - a.y) / sc;
-          const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z, err = Math.hypot(mx, mz);
+          const mx = -ex * a.sin + ez * a.cos - x, mz = ex * a.cos + ez * a.sin - z, err = hypot2(mx, mz);
           // A clip switch can leave an offset past the cap; it is worked off, never cut short in one frame.
-          const cap = Math.max(0.6, Math.hypot(o[0], o[2])), kk = err > cap ? cap / err : 1, h = L.th * 3, reach = Math.hypot(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
+          const cap = Math.max(0.6, hypot2(o[0], o[2])), kk = err > cap ? cap / err : 1, h = L.th * 3, reach = hypot2(x + mx - tv[0] - gp[h], z + mz - tv[2] - gp[h + 2]);
           // A moving body carries a larger offset through to the next swing.
           const mv = smooth(0.3, 1.5, a.speed);
           const far = (reach > 0.6 + 0.1 * mv + 0.02 * Math.min(8, a.speed) && err > 0.12) || err > 0.26 + 0.12 * mv + 0.012 * a.speed;
@@ -273,7 +274,7 @@ export function postProcess(body, a, src, dt, opt) {
       F.seen = true; F.qx = wx; F.qy = wy; F.qh = hgt + F.lift;
       if (opt.clear) {
         // Off by default: lift any free foot that moves over the turf.
-        const cl = F.on ? 0 : 0.06 * smooth(0.5, 3, Math.hypot(F.vx, F.vz) * sc);
+        const cl = F.on ? 0 : 0.06 * smooth(0.5, 3, hypot2(F.vx, F.vz) * sc);
         F.cl += (cl - F.cl) * damp(F.on ? 0.015 : 0.03, dt);
       }
       y = floor + Math.max(hgt, F.cl) + F.lift;
@@ -287,7 +288,7 @@ export function postProcess(body, a, src, dt, opt) {
   forwardBone(rig, P.q, fk, rig.legs[0].th); forwardBone(rig, P.q, fk, rig.legs[1].th);
   for (let s = 0; s < 2; s++) {
     const L = rig.legs[s], h = L.th * 3, r = L.reach * 0.975;
-    const hz = Math.hypot(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]);
+    const hz = hypot2(tg[s * 3] - gp[h], tg[s * 3 + 2] - gp[h + 2]);
     const w = clamp(body.feet[s].on ? 1 : src.c[s], 0, 1);
     need = Math.max(need, (gp[h + 1] - tg[s * 3 + 1] - Math.sqrt(Math.max(0.1, r * r - hz * hz))) * w);
   }
@@ -309,7 +310,7 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
   let busy = body.age < EASE_FOR;
   for (let s = 0; s < 2; s++) {
     const F = body.feet[s];
-    const off = Math.hypot(F.o[0], F.o[2]);
+    const off = hypot2(F.o[0], F.o[2]);
     if (F.step >= 0 || off > (F.since < 0.15 ? 0.1 : 0.18)) busy = true;
   }
   if (Math.abs(a.face.v) > 5) busy = true;
@@ -321,7 +322,7 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
     const L = rig.legs[s], F = body.feet[s], A = F.ankle, K = F.knee, o = s * 3, w = s * 6;
     let x = tg[o], y = tg[o + 1], z = tg[o + 2];
     // Bring the target within reach first, so the follower sees where the ankle can go.
-    const h = L.th * 3, far = Math.hypot(x - gp[h], y - gp[h + 1], z - gp[h + 2]), most = L.reach * (0.995 - 0.005 * body.ease);
+    const h = L.th * 3, far = hypot3(x - gp[h], y - gp[h + 1], z - gp[h + 2]), most = L.reach * (0.995 - 0.005 * body.ease);
     if (far > most) { const k = most / far; x = gp[h] + (x - gp[h]) * k; y = gp[h + 1] + (y - gp[h + 1]) * k; z = gp[h + 2] + (z - gp[h + 2]) * k; }
     let gx = 0, gy = 0, gz = 0;
     if (jumped) {
@@ -335,7 +336,7 @@ function steadyLegs(body, a, P, fk, dt, jumped, c, s_) {
       const ex = A.p[0] - ox, ey = A.p[1] - oy;
       x = -ex * si + ey * co; z = ex * co + ey * si;
       // Held back from where it belongs, it skims clear of the turf.
-      const lag = Math.hypot(x - tg[o], z - tg[o + 2]);
+      const lag = hypot2(x - tg[o], z - tg[o + 2]);
       const low = Math.min(y, L.ankleH) + (F.on ? 0 : 0.05 * smooth(0.03, 0.12, lag) * smooth(2, 5, a.speed));
       y = Math.max(A.p[2], Math.min(low, A.p[2] + 1.5 * dt), Math.min(y, L.ankleH));
       if (dt > 0 && y !== A.p[2]) settleFollow(A, A.p[0], A.p[1], y, dt);

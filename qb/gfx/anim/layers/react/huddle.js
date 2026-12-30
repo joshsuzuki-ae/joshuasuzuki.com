@@ -6,6 +6,7 @@ import { clamp, ramp, damp, wrap, dice } from "./kin.js";
 import { MOVES } from "./moves.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 const UP = Math.PI / 2;
 // How the games time the break: each man covers his way in this share of it.
@@ -33,7 +34,7 @@ function member(H, it) {
     ox: 0, oy: 0, shed: 1, ex: 0, ey: 0, bx: 0, by: 0, delay: 0, d2: 0, span: SPAN, hold: 0, mid: 0.5, t0: 0, tT: 0.3, swing: 0, u: 0, u2: 0, moved: false, there: false, lost: false,
     gx: p.x, gy: p.y, vx: 0, vy: 0, depth: 0, lat: 0, nl: 0, nd: 0, back: false, move: null, turn: 1, way: UP, step: false, wait: 0 };
   if (p.side === "O" && h && Number.isFinite(h.x) && Number.isFinite(h.y)) {
-    c.x1 = h.x; c.y1 = h.y; c.D = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
+    c.x1 = h.x; c.y1 = h.y; c.D = hypot2(c.x1 - c.x0, c.y1 - c.y0);
     if (c.D > 1e-3) c.dir = Math.atan2(c.y1 - c.y0, c.x1 - c.x0);
   }
   H.by.set(c.id, c); H.all.push(c);
@@ -63,7 +64,7 @@ function gather(H, F) {
     for (const c of H.all) if (c.side === "O") { c.lost = true; c.moved = true; }
   } else if (Q && n) {
     // How far ahead of him the eye sits.
-    if (F.eye) H.fwd = clamp(Math.hypot(F.eye[0] - Q.x, F.eye[1] - Q.y), 0, 0.6);
+    if (F.eye) H.fwd = clamp(hypot2(F.eye[0] - Q.x, F.eye[1] - Q.y), 0, 0.6);
     lay(H, s);
   }
 
@@ -80,7 +81,7 @@ function gather(H, F) {
 function lay(H, s) {
   const Q = H.qb, off = H.off, k = H.scale;
   let ux = H.cx - Q.x, uy = H.cy - Q.y;
-  const far = Math.hypot(ux, uy);
+  const far = hypot2(ux, uy);
   if (far < 0.3) return;
   ux /= far; uy /= far;
   // Lateral runs to the caller's right.
@@ -89,7 +90,7 @@ function lay(H, s) {
   for (const c of off) {
     const dx = c.x - Q.x, dy = c.y - Q.y;
     c.depth = dx * ux + dy * uy; c.lat = dx * rx + dy * ry;
-    spread = Math.max(spread, Math.hypot(c.x - H.cx, c.y - H.cy));
+    spread = Math.max(spread, hypot2(c.x - H.cx, c.y - H.cy));
   }
   const tight = spread < 4.5;
   // Which of the games' timetables this is.
@@ -111,7 +112,7 @@ function lay(H, s) {
   const grow = clamp(1 + (k - 1) * 0.7, 1, 1.5), most = 1.1 * Math.max(1, k);
   const put = (c, lat, depth) => {
     let ox = Q.x + ux * depth + rx * lat - c.x0, oy = Q.y + uy * depth + ry * lat - c.y0;
-    const l = Math.hypot(ox, oy);
+    const l = hypot2(ox, oy);
     if (l > most) { ox *= most / l; oy *= most / l; }
     c.ox = ox; c.oy = oy; c.x = c.x0 + ox; c.y = c.y0 + oy;
     const dx = c.x - Q.x, dy = c.y - Q.y;
@@ -273,7 +274,7 @@ const TRIES = 8 * SPANS.length;
 // Scores his way: higher the more room he leaves.
 let nearest = 0, meet = 0;
 function nearness(H, c, lim, floor, fast, room) {
-  const Q = H.qb, end = Math.hypot(c.x1 - Q.x1, c.y1 - Q.y1), spare = Math.max(0, room - end), dt = H.jog / N, far = STRAY * Math.max(1, H.scale), f = Math.min(1, 0.04 / dt);
+  const Q = H.qb, end = hypot2(c.x1 - Q.x1, c.y1 - Q.y1), spare = Math.max(0, room - end), dt = H.jog / N, far = STRAY * Math.max(1, H.scale), f = Math.min(1, 0.04 / dt);
   let low = Infinity, top = 0, px = 0, py = 0;
   for (let i = 0; i <= N; i++) {
     const k = i / N;
@@ -372,7 +373,7 @@ export function stepHuddle(H, F, dt, cut) {
     if (p.side !== "O") continue;
     const c = H.by.get(p.id);
     if (!c) continue;
-    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    const sp = hypot2(p.vx || 0, p.vy || 0);
     if (sp > 0) any = true;
     if (!c.lost && c.D > 0.05) {
       const dx = c.x1 - c.x0, dy = c.y1 - c.y0, e = ((p.x - c.x0) * dx + (p.y - c.y0) * dy) / (c.D * c.D);
@@ -445,11 +446,11 @@ function place(H, c, p) {
     const keep = c.lost ? 0 : 1 - ramp(0, 1, H.since);
     c.gx = p.x + c.ox * keep; c.gy = p.y + c.oy * keep;
     c.vx = (p.vx || 0) * f; c.vy = (p.vy || 0) * f;
-    const sp = Math.hypot(c.vx, c.vy);
+    const sp = hypot2(c.vx, c.vy);
     if (c.lost) {
       if (sp > 0.3) { c.dir = c.way = Math.atan2(c.vy, c.vx); c.moved = true; c.there = false; }
       else if (H.since > 0.2) c.there = true;
-      const left = Math.hypot(c.x1 - p.x, c.y1 - p.y);
+      const left = hypot2(c.x1 - p.x, c.y1 - p.y);
       c.u2 = c.there ? 1 : clamp(1 - left / 8, 0.3, 0.95);
     } else { c.moved = true; c.there = H.since > 0.4; c.u2 = c.there ? 1 : 0.5; }
     return;
@@ -520,7 +521,7 @@ export function intentHuddle(H, m, F, dt, cut) {
   }
   if (I.down || (m.layer && m.layer !== "loco") || (c.side !== "O" && I.speed > 0.6)) { if (A && A.mode) clearActor(A); return; }
   if (!A || A.mode !== "huddle" || A.h !== c) A = enter(H, m, c, cut);
-  const sp = Math.hypot(c.vx, c.vy);
+  const sp = hypot2(c.vx, c.vy);
 
   if (c.side === "O") {
     I.x = c.gx; I.y = c.gy; I.vx = c.vx; I.vy = c.vy; I.speed = sp;
@@ -553,7 +554,7 @@ export function locoHuddle(H, m, inp, dt) {
   // Locomotion's own turning is too slow for a huddle breaking.
   const a = m.anim;
   if (a.started && a.face) { a.face.x += wrap(A.face - a.face.x); a.face.v = 0; a.faceGoal = A.face; a.goalRate = 0; }
-  let sp = Math.hypot(inp.vx, inp.vy);
+  let sp = hypot2(inp.vx, inp.vy);
   if (a.started && sp > 0) {
     // The game slides wide receivers across faster than anyone runs. The
     // legs keep to a sprint, and leave the start's clip before it lags.
@@ -564,7 +565,7 @@ export function locoHuddle(H, m, inp, dt) {
       inp.vx *= r; inp.vy *= r; sp *= r;
       // Locomotion eases its speed toward a mix of this and the measured
       // motion; set it so that it lands where the capped speed leads.
-      const dx = (inp.x - a.x) / dt, dy = (inp.y - a.y) / dt, mix = Math.hypot(dx - inp.vx, dy - inp.vy) < 6 ? 0.5 : 0;
+      const dx = (inp.x - a.x) / dt, dy = (inp.y - a.y) / dt, mix = hypot2(dx - inp.vx, dy - inp.vy) < 6 ? 0.5 : 0;
       const e = damp(0.02, dt), g = e / (1 - e);
       a.vx = (a.vx + (inp.vx - a.vx) * e) / (1 - e) - (inp.vx + mix * (dx - inp.vx)) * g;
       a.vy = (a.vy + (inp.vy - a.vy) * e) / (1 - e) - (inp.vy + mix * (dy - inp.vy)) * g;
@@ -593,7 +594,7 @@ export function poseHuddle(H, m, F, dt, pose) {
     return;
   }
   A.w = toward(A.w, 1, 0.3, 0.3, dt);
-  const sp = (A.sp = Math.hypot(c.vx, c.vy) / k);
+  const sp = (A.sp = hypot2(c.vx, c.vy) / k);
   let arms = 1;
   if (c.side === "O") {
     const toQ = Math.atan2(H.qy - c.gy, H.qx - c.gx);
@@ -625,7 +626,7 @@ export function poseHuddle(H, m, F, dt, pose) {
       A.B.amp = 1 - 0.5 * ramp(3, 7, sp);
     }
     if (F.eye) {
-      const d = Math.hypot(F.eye[0] - c.gx, F.eye[1] - c.gy) / k;
+      const d = hypot2(F.eye[0] - c.gx, F.eye[1] - c.gy) / k;
       arms = ramp(1.1, 2, d);
       // Beside him, eyes front.
       if (H.broke && d < 2.5) A.lookW *= ramp(1.2, 2.5, d);

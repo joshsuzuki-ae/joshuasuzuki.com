@@ -16,6 +16,7 @@ import { createRig, fitOf, solve, newLayout } from "./eyes/rig.js";
 import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwOf, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
+import { hypot2 } from "../locomotion/hypot.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
 const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
@@ -134,7 +135,7 @@ export default function create() {
     const s = F.play, q = s && s.qb;
     if (!q || F.ctx.eyes === undefined || F.ctx.eyes === null) return;
     const live = s.phase === "live" && !!s.ball && s.ball.state === "held";
-    const vx = live ? q.vx || 0 : 0, vy = live ? q.vy || 0 : 0, sp = Math.hypot(vx, vy);
+    const vx = live ? q.vx || 0 : 0, vy = live ? q.vy || 0 : 0, sp = hypot2(vx, vy);
     const c = Math.cos(V.yaw), n = Math.sin(V.yaw), ahead = vx * c + vy * n, right = vx * n - vy * c;
     if (s.tape || F.tape) { stepsAt(G, s.t, sp, ahead); G.of = null; return; }
     const of = s.offense || s, t = s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx);

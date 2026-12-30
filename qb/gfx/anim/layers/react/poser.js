@@ -1,6 +1,7 @@
 // Builds a pose from a few numbers: how a man stands, bends and holds his
 // hands. Every length comes from his skeleton, so another sculpt fits.
 import { clamp, lerp, ease, ramp, damp, wrap, q4, v3, qcopy, qput, qmul, qrel, qrot, qunrot, qaxis, qypr, qmix, qfromto, qframe, yawOf, vnorm, vset, vmix, vperp, fk1, setG, getG, getP, atG, limb } from "./kin.js";
+import { hypot2 } from "../../locomotion/hypot.js";
 
 // ---- Body channels. Lengths are shares of his leg; angles radians.
 // Sideways ones count toward the leading hand.
@@ -346,7 +347,7 @@ function stepFeet(B, sk, f, dt, snap) {
     const F = B.feet[i];
     homeOf(home, B, c, sk, i, f, B.yaw);
     if (snap) { F.x = home[0]; F.y = home[1]; F.yaw = home[2]; F.u = -1; F.lift = 0; continue; }
-    const dx = home[0] - F.x, dy = home[1] - F.y, off = Math.hypot(dx, dy) / L, turn = wrap(home[2] - F.yaw);
+    const dx = home[0] - F.x, dy = home[1] - F.y, off = hypot2(dx, dy) / L, turn = wrap(home[2] - F.yaw);
     if (F.u >= 0) {
       F.u = Math.min(1, F.u + dt / F.dur);
       const e = ease(F.u);
@@ -540,7 +541,7 @@ export function poseBody(B, S, sk, pose, fk, f, dt, snap) {
       vnorm(baseKnee[i], 0, 0, 1);
       if (B.keepFeet) vset(kneeP[i], baseKnee[i][0], baseKnee[i][1], baseKnee[i][2]);
       else {
-        const far = Math.hypot(T[0] - b[0], T[2] - b[2]);
+        const far = hypot2(T[0] - b[0], T[2] - b[2]);
         vmix(T, b, T, st);
         T[1] += Math.min(0.06, far * 0.3) * Math.sin(Math.PI * st);
         vnorm(vmix(kneeP[i], baseKnee[i], t1, st), 0, 0, 1);
