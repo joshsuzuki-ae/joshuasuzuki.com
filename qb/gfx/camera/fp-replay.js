@@ -130,10 +130,10 @@ function refit(S, tape, A, { grow, L, R, T, B }) {
 
 // How far to tilt up at each sample so the subject sinks by `share` of the
 // half height, never so far that his feet leave the open picture.
-function lowered(spans, TV, cy, B, share, sg) {
+function lowered(spans, TV, h, B, share, sg) {
   const room = Float64Array.from(spans, (s, i) => {
-    const tv = TV[i], under = Math.atan(s.b + cy * tv) - Math.atan(B * tv);
-    return -Math.max(0, Math.min(Math.atan(share * tv), under - Math.atan(0.08 * tv)));
+    const tv = TV[i], under = Math.atan(s.b) - Math.atan(B * tv);
+    return -Math.max(0, Math.min(Math.atan(share * h * tv), under - Math.atan(0.14 * h * tv)));
   });
   return blur(widen(room, sg * 1.6), sg).map((v) => -v);
 }
@@ -216,7 +216,7 @@ function fit(S, tape, A, baked, sh) {
   const DY = new Float64Array(N + 1), DP = new Float64Array(N + 1), TV = new Float64Array(N + 1);
   // A shot placed for the venue seats its subject lower, in the room
   // under his feet, to show what stands behind him.
-  const drop = shot.drop > 0 ? lowered(spans, Float64Array.from(lens, (v) => Math.min(WIDEST, Math.exp(v))), cy, B, shot.drop, sg) : null;
+  const drop = shot.drop > 0 ? lowered(spans, Float64Array.from(lens, (v) => Math.min(WIDEST, Math.exp(v))), (T - B) / 2, B, shot.drop, sg) : null;
   for (let i = 0; i <= N; i++) {
     const tv = (TV[i] = Math.min(WIDEST, Math.exp(lens[i])));
     seat(cams[i].yaw, cams[i].pitch, cx * aspect * tv, cy * tv, k);

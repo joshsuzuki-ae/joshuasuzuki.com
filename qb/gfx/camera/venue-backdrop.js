@@ -13,40 +13,42 @@ const off = (a, b) => { const d = Math.abs(a - b) % TAU; return d > Math.PI ? TA
 // [bearing°, half width°, weight, from z, to z]. 90° is the north end.
 // `roof` is how far built structure rises over the top seats, `open` the
 // stretches where the outside shows over low seats, `seat` the top of the
-// seats where none are known, `views` the bearings worth looking along.
+// seats where none are known, `board` how much a screen filling the view
+// counts against it, `full` the share of the frame that shows it in
+// full, `views` the bearings worth looking along, best first.
 const KINDS = {
   open: {
-    name: "open", roof: 14, seat: 42, open: [[90, 28, 6, 70]],
-    marks: [[90, 30, 1, 5, 55], [0, 40, 0.25, 15, 55], [180, 40, 0.15, 15, 55]],
-    views: [90, 78, 102, 66, 114],
+    name: "open", full: 0.28, roof: 14, seat: 42, open: [[90, 28, 6, 70]],
+    marks: [[90, 28, 1, 5, 55], [0, 40, 0.25, 15, 55], [180, 40, 0.15, 15, 55]],
+    views: [90, 80, 100, 70, 110, 60, 120],
   },
   mast: {
     name: "mast", roof: 16, seat: 42, open: [],
     marks: [[10, 45, 1, 22, 78], [90, 22, 0.8, 20, 72], [180, 40, 0.5, 25, 70], [270, 20, 0.3, 20, 70]],
-    views: [55, 40, 70, 25, 85, 10],
+    views: [62, 72, 52, 82, 42, 94, 30],
   },
   span: {
-    name: "span", roof: 22, seat: 50, open: [],
+    name: "span", board: 0.7, roof: 22, seat: 50, open: [],
     marks: [[90, 28, 1, 15, 78], [0, 50, 0.75, 30, 80], [180, 50, 0.6, 30, 80], [270, 25, 0.4, 15, 60]],
-    views: [90, 72, 108, 55, 125],
+    views: [84, 96, 70, 110, 56, 124, 42],
   },
   halo: {
-    name: "halo", roof: 16, seat: 48, open: [],
+    name: "halo", board: 0.4, roof: 16, seat: 48, open: [],
     marks: [[90, 32, 1, 18, 80], [270, 30, 0.75, 18, 80], [0, 55, 0.55, 30, 68], [180, 55, 0.45, 30, 68]],
-    views: [90, 75, 105, 60, 120],
+    views: [84, 96, 70, 110, 56, 124, 44],
   },
   heritage: {
-    name: "heritage", roof: 16, seat: 38, open: [],
+    name: "heritage", board: 0.6, roof: 16, seat: 38, open: [],
     marks: [[90, 35, 1, 12, 72], [0, 50, 0.7, 15, 62], [180, 50, 0.6, 15, 62], [270, 30, 0.6, 12, 72]],
-    views: [90, 72, 108, 55, 35],
+    views: [86, 74, 100, 62, 112, 48],
   },
   cauldron: {
     name: "cauldron", roof: 18, seat: 48, open: [],
     marks: [[90, 28, 0.85, 20, 66], [0, 55, 1, 25, 72], [180, 55, 0.8, 25, 72], [270, 25, 0.5, 20, 62]],
-    views: [60, 45, 75, 120, 30, 90],
+    views: [64, 50, 78, 36, 116, 92, 130],
   },
 };
-const ANY = { name: "", roof: 14, seat: 44, open: [], marks: [[90, 40, 0.8, 18, 65], [0, 50, 0.6, 20, 65], [180, 50, 0.5, 20, 65]], views: [80, 100, 60, 120] };
+const ANY = { name: "", roof: 14, seat: 44, open: [], marks: [[90, 40, 0.8, 18, 65], [0, 50, 0.6, 20, 65], [180, 50, 0.5, 20, 65]], views: [80, 100, 64, 116] };
 
 const SCREENS = [{ at: [MID_X, 160, 38], w: 40, h: 20 }, { at: [MID_X, -60, 38], w: 40, h: 20 }];
 const BANKS = [212, -32, 146, 34].map((a) => ({ at: [MID_X + Math.cos(a * DEG) * 80, MID_Y + Math.sin(a * DEG) * 80, 62] }));
@@ -107,6 +109,8 @@ function read(st) {
       if (v > mark[k]) { mark[k] = v; lo[k] = z0; hi[k] = z1; }
     }
     if (gap && real) mark[k] *= 0.4 + 0.6 * out[k];
+    // Arches, glass and towers rise well over low end seats.
+    else if (!gap && mark[k] > 0.5) roof[k] = Math.max(roof[k], hi[k]);
   }
 
   const screens = (Array.isArray(st.screens) && st.screens.some(placed) ? st.screens.filter(placed) : SCREENS).slice(0, 4)
@@ -150,26 +154,27 @@ function read(st) {
     return most;
   }
 
-  return { kind: K.name, views: K.views.map((v) => v * DEG), top, roof, mark, lo, hi, out, dark, screens, banks, cast, onScreen, onBank, real };
+  return { kind: K.name, board: K.board ?? 1, full: K.full ?? 0.4, views: K.views.map((v) => v * DEG), top, roof, mark, lo, hi, out, dark, screens, banks, cast, onScreen, onBank, real };
 }
 
-const GX = [-0.75, -0.25, 0.25, 0.75], GY = [-0.5, 0, 0.4, 0.8];
+const GX = [-0.8, -0.4, 0, 0.4, 0.8], GY = [-0.5, -0.1, 0.25, 0.55, 0.85];
 
 // Reads the backdrop of a view from e toward yaw and `up` (radians above
 // level), `tv` the tangent of its half height. `L` is the light:
-// { sun, elev, night }. Returns shares of the frame and one `score`.
-//   sig    how much of the venue's signature shows
-//   built  share of stands and structure
+// { sun, elev, night }. Returns shares of the frame:
+//   sig    how much of the venue's signature shows, 0 to 1
+//   built  share of stands, structure and scenery
 //   sky    share of empty sky
 //   board  share of bright screen
-//   glare  subject or ball against a screen, a bank or the sun
+//   dark   how shaded the stands in view are
+//   lit    how far the sun falls on them, -1 to 1
 export function look(V, L, ex, ey, ez, yaw, up, tv, aspect, o = {}) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cu = Math.cos(up), su = Math.sin(up);
   let sig = 0, built = 0, sky = 0, board = 0, dark = 0, lit = 0;
   const th = tv * aspect;
-  for (let j = 0; j < 4; j++) {
+  for (let j = 0; j < 5; j++) {
     const v = GY[j] * tv, fz = su + cu * v, ff = cu - su * v;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const r = GX[i] * th, dx = cy * ff + sy * r, dy = sy * ff - cy * r;
       const h = V.cast(ex, ey, ez, dx, dy, fz);
       if (h.what === 0) continue;
@@ -181,15 +186,15 @@ export function look(V, L, ex, ey, ez, yaw, up, tv, aspect, o = {}) {
       const m = V.mark[k];
       if (m > 0) {
         // The lower stands under a signature carry a little of it.
-        const z = h.z, band = z >= V.lo[k] ? (z <= V.hi[k] ? 1 : 0.5) : 0.35 * smooth((z - V.lo[k] * 0.3) / (V.lo[k] * 0.7 + 1e-6));
+        const z = h.z, band = z >= V.lo[k] ? (z <= V.hi[k] ? 1 : 0.5) : 0.5 * smooth((z - V.lo[k] * 0.2) / (V.lo[k] * 0.8 + 1e-6));
         sig += m * band;
       }
       if (L.sun !== null) lit += -Math.cos((k / N) * TAU - L.sun);
     }
   }
-  const n = 16;
-  o.sig = Math.min(1, sig / (n * 0.45));
-  o.built = built / n; o.sky = sky / n; o.board = board / n;
+  const n = 25;
+  o.sig = Math.min(1, sig / (n * V.full));
+  o.built = built / n; o.sky = sky / n; o.board = board / n; o.tall = aspect < 1.3;
   o.dark = built ? dark / built : 0;
   o.lit = built ? lit / built : 0;
   return o;
@@ -224,7 +229,9 @@ export function lightOf(world) {
 export function worth(V, L, o, yaw) {
   let w = o.sig + o.built * 0.25;
   w -= Math.max(0, o.sky - 0.25) * 1.2;
-  w -= Math.max(0, o.board - (L.night ? 0.1 : 0.25)) * (L.night ? 1.5 : 0.8);
+  // A tall picture leaves a screen little else beside it.
+  if (o.tall) w -= Math.max(0, o.board - 0.08) * 3 * Math.max(0.6, V.board);
+  else w -= Math.max(0, o.board - (L.night ? 0.15 : 0.25)) * (L.night ? 1.2 : 0.8) * V.board;
   w -= o.dark * 0.4 * o.built;
   if (L.sun !== null) {
     const into = smooth((Math.cos(yaw - L.sun) - 0.5) / 0.4);

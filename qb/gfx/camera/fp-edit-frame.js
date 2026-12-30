@@ -187,14 +187,13 @@ export function operate(F, view, o) {
   for (let i = 0; i < n; i++) {
     const m = M[i], b = Bl[i], tv = Math.exp(L[i]);
     const hy = Math.atan(tv * view.h), hx = Math.atan(tv * view.w) / CS[i];
-    const wy = within(0, m.l, m.r, hx), wp = within(o.drop ? AP[i] - o.drop * hy : AP[i], m.t, m.b, hy);
+    const wy = within(0, m.l, m.r, hx), wp = within(AP[i], m.t, m.b, hy);
     if (!b) { Y[i] = ref[i] + wy; P[i] = wp; continue; }
     const k = from === 0 ? 1 : smooth((F[i].t - (tFrom - take)) / take);
     const g = lerp(edge, 1, smooth(1 - (o.key - F[i].t) / 0.5));
     const gx = lerp(hx, hx * g, 0.6), gy = lerp(hy, hy * g, 0.6);
     const y = axis(m.l, m.r, b.l, b.r, gx, wy, k);
     let p = axis(m.t, m.b, b.t, b.b, gy, wp, k);
-    if (o.drop && k > 0) p = lerp(p, within(wp, Math.min(m.t, b.t), Math.max(m.b, b.b), gy), k);
     if (U[i] && k < 1) {
       // Keep turf under a high ball.
       const low = within(Math.max(p, (b.t + U[i].b) / 2), b.t, b.b, hy * 0.7);
@@ -302,7 +301,6 @@ export function operator(C) {
     const view = { w: 0.86 * aspect, h: 0.84, mw: 0.92 * aspect, mh: 0.9 };
     const o = { ...C.how, du, key: C.key, must: beat.seenFrom ?? C.must, sigma: sg * (C.how.sigma ?? 1) };
     if (beat.bias !== undefined && beat.bias !== null) o.lean = clamp(1 - beat.bias * 1.4, 0, 1);
-    if (S.drop > 0) o.drop = S.drop;
     const r = operate(F, view, o);
     r.nom = Float64Array.from(F, (f) => f.nom);
     r.du = du; r.N = N; r.o = o; r.carry = C;
