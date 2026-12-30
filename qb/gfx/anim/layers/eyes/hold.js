@@ -13,8 +13,10 @@
 //   reach  palm lengths from the wrist to that spot
 //   side   palm lengths the spot lies toward the thumb
 //   fingers  what the drawn fingers do (players/hands.js): `air` under the
-//          palm in cm, `spread` of each finger, `thumb` [out, up, bend, root]
-import { add, mul, mad, cross, dot, norm, perp, qv, qa } from "../../vec.js";
+//          palm in cm, `spread` of each finger, `thumb` [out, up, bend,
+//          root] and how `firm`ly it keeps to that, and for a light touch
+//          the `bend` the fingers prefer and how hard they `pull` in
+import { add, mul, mad, cross, norm, perp, qv, qa } from "../../vec.js";
 import { girthAt } from "./rig.js";
 
 const DEG = Math.PI / 180;
@@ -37,7 +39,7 @@ const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 // Lays grip `g` on hand H of a layout whose ball is turned by `q`
 // (frame(nose, lace)). `f` is fitOf(skeleton).
 export function take(H, g, q, f, size) {
-  H.on = 1; H.fit = 1; H.gap = 0; H.slide = g.at; H.back = g.reach;
+  H.on = 1;
   set(H.out, qv(q, g.out)); set(H.along, qv(q, g.along));
   // From the ball's middle to the wrist, in the hand's own axes.
   const p = mad(mul(N, g.at * size), g.rad, g.girth * size);
@@ -56,32 +58,19 @@ export function laceFor(g, nose, out) {
   return qv(qa(n, -g.round * DEG), r);
 }
 
-// A grip taken from how the hand lies on a ball held with `nose` and
-// `lace`: `out` toward the palm and `along` the fingers, all in one frame.
-// `round` fixes where the palm sits instead, and so where the laces go.
-export function gripAs(i, nose, lace, out, along, g) {
-  const n = norm(nose), o = norm(out), r = norm(perp(o, n), norm(perp([1, 0, 0], n), [0, 0, 1]));
-  const l = norm(perp(lace || [0, 1, 0], n), norm(perp([1, 0, 0], n), [0, 0, 1])), w = cross(n, l);
-  const round = g.round ?? Math.atan2(dot(r, w), dot(r, l)) / DEG;
-  const t = Math.asin(Math.max(-1, Math.min(1, dot(o, n))));
-  const a = norm(perp(along, o)), wrap = i ? cross(r, n) : cross(n, r);
-  const skew = Math.atan2(-dot(a, n) / Math.max(0.2, Math.cos(t)), dot(a, wrap)) / DEG;
-  return grip(i, { at: 0, reach: 1.5, side: 0, ...g, round, tilt: t / DEG, skew });
-}
-
 export const FINGERS = {
-  pass: { air: 0.6, spread: [8, 0, -8, -16], thumb: [50, 40, 15, 0.2] },
-  light: { air: 0.3, spread: [9, 1, -7, -15], thumb: [30, 40, 15, 0.4] },
-  cup: { air: 0.1, spread: [12, 2, -8, -18], thumb: [55, 30, 10, 0] },
-  clamp: { air: 0, spread: [5, 0, -5, -10], thumb: [45, 40, 16, 0.3] },
+  pass: { air: 0.8, spread: [3, -1, -5, -9], thumb: [50, 62, 28, 0.8], firm: 3 },
+  light: { air: 0.8, spread: [9, 0, -9, -18], thumb: [70, 42, 32, 0.6], bend: [18, 26], pull: 0.85, firm: 3 },
+  cup: { air: 0.3, spread: [10, 1, -8, -16], thumb: [60, 40, 20, 0.5], firm: 3 },
+  clamp: { air: 0.2, spread: [6, 0, -6, -12], thumb: [50, 45, 20, 0.5], firm: 3 },
 };
 
 export const GRIPS = {
   // The throwing grip. The ball drawn here is smaller than life beside
   // the hand, so the fingers share more of it: forefinger near the tail,
-  // middle, ring and little fingers across the laces, thumb opposite.
-  pass: grip(1, { at: -0.11, round: 66, skew: 25, tilt: -10, reach: 1.5, side: 0, fingers: FINGERS.pass }),
+  // ring and little fingers across the laces, thumb opposite.
+  pass: grip(1, { at: -0.18, round: 68, skew: 12, tilt: -6, reach: 1.26, side: 0, fingers: FINGERS.pass }),
   // The off hand steadies it lightly from the other side, a little lower
   // and with its fingers short of the laces.
-  off: grip(0, { at: 0.1, round: 268, skew: 15, tilt: 8, reach: 1.7, side: 0, fingers: FINGERS.light }),
+  off: grip(0, { at: 0.15, round: 282, skew: 28, tilt: 10, reach: 1.75, side: 0, fingers: FINGERS.light }),
 };

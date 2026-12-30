@@ -165,8 +165,10 @@ export function createGait() {
         begin(s, t);
         if (cut && !pre) {
           // Joined partway: take up a stride from the clock.
-          const sp = Math.hypot(s.qb.vx || 0, s.qb.vy || 0);
+          const sp = Math.hypot(m.vx, m.vy);
           if (sp > 0.6 && s.phase === "live") {
+            const cy = Math.cos(yaw), sy = Math.sin(yaw);
+            m.wa = clamp((m.vx * cy + m.vy * sy) / 6, -1, 1); m.wr = clamp((m.vx * sy - m.vy * cy) / 6, -1, 1);
             const steps = t * cadenceAt(sp), whole = Math.floor(steps);
             for (let j = 0; j <= Math.min(whole, 60); j++) footfall();
             m.going = true; m.gait = steps - whole; m.skew = m.skewTo;

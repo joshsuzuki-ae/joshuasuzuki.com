@@ -113,7 +113,7 @@ function readyAt(s, t) {
 
 export default function create() {
   const V = createView(), K = createFrame();
-  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, weight: null };
+  const S = { t: 0, snap: 0.3, under: false, set: 0, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, back: 0, weight: null };
   const lay = newLayout(), from = newLayout();
   const gait = createGait(), W0 = createWeight(), own = fingersOf(lay);
   let R = null, who = null, mode = "", last = "", w = 0, fresh = true;
@@ -253,7 +253,7 @@ export default function create() {
     // next, which may come without a cut. Left over, a windup would hold
     // the hands up in the picture before the snap.
     if (mode === "ready") {
-      S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = 0;
+      S.back = S.cock = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = 0;
       held = grace = wait = 0;
     }
     // Through the snap and the throw the hands keep close to the picture.
@@ -353,7 +353,9 @@ export default function create() {
       const s = F.play, id = F.ctx.eyes;
       if (!s || ((id === undefined || id === null) && !gait.on())) return;
       const L = F.lens, yaw = V.seen ? V.yaw : L && L.fwd ? Math.atan2(L.fwd[1], L.fwd[0]) : V.yaw;
-      gait.step(s, yaw, s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx), dt, cut, !!F.windup);
+      // A dragged tape takes its stride from the moment shown.
+      const tape = F.tape, seek = cut || (!!tape && !!F.shift && !!(tape.paused || F.shift < 0 || !dt));
+      gait.step(s, yaw, s.phase === "presnap" ? 0 : (s.t || 0) + playLead(F.ctx), dt, seek, !!F.windup);
     },
     intent(m, F, dt, cut) {
       if (!m.intent.eyes) return;
@@ -365,7 +367,11 @@ export default function create() {
       if (carryOn) cut = false;
       if (cut || who !== m) reset(m);
       of = s.offense; mode = next;
-      if (cut) { S.rise = V.away && mode === "hold" && F.play.t > snapDuration(F.play) ? 0 : 1; V.away = false; }
+      if (cut) {
+        S.rise = V.away && mode === "hold" && F.play.t > snapDuration(F.play) ? 0 : 1; V.away = false;
+        // Under center the body may first show partway into the drop.
+        S.back = S.rise === 0 && s.t < 1.2 ? s.t : 0;
+      }
       if (mode || w > 0) m.layer = "eyes";
     },
     hold(m, F, dt, size, below) {

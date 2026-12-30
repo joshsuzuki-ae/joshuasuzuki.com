@@ -146,10 +146,11 @@ export function createHands() {
       // Too short a wind-up finishes turning just out of the hand.
       const share = clamp(lag / 0.09, 0.5, 1);
       const w = shot.wind.step(passer && passer.ballPose ? passer.ballPose : shot.from, steady0, share * (0.4 * u + 0.6 * smooth(u)), c.dt);
-      shot.unfinished = share < 1;
-      shot.phase = w.phase;
+      const firm = shot.wind.firm;
+      shot.unfinished = share < 1 || firm;
+      shot.phase = firm ? w.phase - rollAt(st, 0) : w.phase;
       o.rate = rateAt(st, t); o.grip = 1; o.eyes = eyesThrow ? 1 : 0;
-      return { stage: "wind", out: { at: hand, pose: { nose: w.pose.nose, lace: turn(w.pose.lace, w.pose.nose, rollAt(st, t)) }, size: shot.s0 } };
+      return { stage: "wind", out: { at: hand, pose: { nose: w.pose.nose, lace: firm ? w.pose.lace : turn(w.pose.lace, w.pose.nose, rollAt(st, t)) }, size: shot.s0 } };
     },
 
     // Leaving the hand ({ since, hand, passer, steady0, eyesThrow, span }):

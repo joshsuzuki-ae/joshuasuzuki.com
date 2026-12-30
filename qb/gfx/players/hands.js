@@ -243,7 +243,7 @@ const spreadOf = (i, fan) => (job.grip ? job.grip.spread[i - 1] + fan : -6 + (HO
 function fingerCost() {
   const a = cur[0], b = cur[1], s = cur[2], { rig, S, i, o, was } = job;
   fingerJoints(rig, i, s, a, b, Jt);
-  let c = chainCost(S.rad, i, 0, 1, 0.4 * rig.size);
+  let c = chainCost(S.rad, i, 0, job.grip && job.grip.pull || 1, 0.4 * rig.size);
   c += job.tie * (0.5 * sq((a - job.a0) / 20) + 0.7 * sq((b - job.b0) / 20)) + 1.5 * sq((s - job.s0) / 10);
   // One even arc, loosely enough for the whole finger to lie on the ball.
   c += job.arc * sq((b - 0.95 * a - 7) / 20);
@@ -288,7 +288,12 @@ function fitFinger(i, keep, out, near) {
   if (near) { job.a0 += (near[0] - job.a0) * 0.7; job.b0 += (near[1] - job.b0) * 0.7; }
   let play = 3.5;
   // An authored grip keeps its own spread and lets each finger find its bend.
-  if (job.grip) { job.tie = 0.6; play = 2; }
+  if (job.grip) {
+    job.tie = 0.6; play = 2;
+    // A light touch keeps the fingers straighter.
+    const bend = job.grip.bend;
+    if (bend) { job.a0 = bend[0]; job.b0 = bend[1] + (i - 1) * 1.5; job.tie = 1.5; }
+  }
   FLIM[4] = job.s0 - play; FLIM[5] = job.s0 + play;
   best = 1e18;
   if (was) offer(fingerCost, was[o + 1], was[o + 2], clamp(was[o], FLIM[4], FLIM[5]));
@@ -336,7 +341,8 @@ function thumbCost() {
   setThumb(Tp, e, a, b);
   thumbJoints(rig, Tp, 0, Jt);
   let c = chainCost(S.rad, 0, 2, 1, 0.5 * rig.size);
-  c += lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + lerp(0.5, 1.2, small) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20);
+  const hold = job.grip && job.grip.firm || 1;
+  c += hold * (lerp(1, 1.8, job.lean) * sq((a - job.ta) / 20) + lerp(0.5, 1.2, small) * sq((e - job.te) / 20) + 0.7 * sq((b - job.tb) / 20));
   // Leave a web of space between thumb and forefinger.
   c += 3 * job.web * sq((Math.max(0, 26 - a) * (1 - smooth(30, 60, e))) / 10);
   if (was) c += job.stay * (0.6 * sq((a - was[0]) / 10) + 0.6 * sq((e - was[1]) / 10) + 0.5 * sq((b - was[4]) / 10));
@@ -516,6 +522,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       H.relaid = false;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
       job.pull1 = lerp(0.4, 0.6, small); job.arc = lerp(0.8, 0.6, small);
+      if (grip && grip.bend) job.pull1 = 0;
       H.fan = grip ? 0 : fanFor(H.fan, keep);
       job.fan = grip ? 0 : H.fan + (H.i ? 0 : 6 * small * H.both * H.room);
       fitFinger(2, keep, W, null); fitFinger(3, keep, W, by(2));
@@ -604,8 +611,8 @@ const avoid = new Float64Array(4 * 24), mines = [null, null], invs = [ID, ID];
 // Steps both hands of one man and writes their bones. at, turn: each
 // wrist's place and rotation in rig space. free: [open, fist] per hand.
 // b: { c, n, L, hold: [l, r], eyes, grips } in rig space, or null. `grips`
-// (optional, per hand) lays an authored hold: { air, spread[4], thumb[4] }. Returns whether
-// anything was written.
+// (optional, per hand) lays an authored hold: { air, spread[4], thumb[4],
+// bend[2], pull, firm }. Returns whether anything was written.
 export function stepPair(pair, at, turn, free, b, dt, snap, out, o) {
   const { rig, hands } = pair;
   snap ||= pair.fresh;
