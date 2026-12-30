@@ -53,7 +53,7 @@ import { keyCode, throwCode, ownsEnter } from "./controls/keys.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
 import * as tv from "./menus/index.js";
-import { byId as situationWords, teamLook } from "./situation-words.js";
+import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
