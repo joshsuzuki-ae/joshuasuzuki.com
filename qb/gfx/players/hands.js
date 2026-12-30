@@ -320,9 +320,8 @@ function twistFor(rig, e, a) {
 }
 function fitThumb(keep, out) {
   const { rig, was, small } = job;
-  // On a small ball the thumb comes round onto its face; the throwing
-  // hand's thumb reaches further along the ball.
-  // Held in the throwing hand alone, it keeps nearer its usual line.
+  // On a small ball the thumb comes round onto its face. Held in the
+  // throwing hand alone, it keeps nearer its usual line.
   const right = job.side === 1, along = small * smooth(0.5, 0.8, Math.abs(ball.ay)) * (right ? lerp(0.3, 1, job.both) : 1);
   // Held by its end, the thumb stays in under the ball.
   const end = smooth(0.4, 0.6, Math.abs(ball.az));
@@ -444,7 +443,7 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       others = avoid; nOthers = avoid ? count * 4 : 0;
       const W = H.want, nb = [0, 0], by = (i) => { nb[0] = W[4 + i * 3]; nb[1] = W[5 + i * 3]; return nb; };
       const small = smallness(rig, b.L);
-      job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = H.both; 
+      job.rig = rig; job.S = S; job.side = H.i; job.small = small; job.both = H.both;
       // A hand already on the ball leans toward the grip it has.
       job.was = held ? W.slice() : null; job.stay = keep ? 1 : 0.4;
       job.wide = lerp(lerp(1.22, 1.08, H.both), 1.1, small);
@@ -458,13 +457,14 @@ export function stepHand(H, free, b, dt, snap, avoid = null, count = 0) {
       V.set([ball.x, ball.y, ball.z, b.n[0] * flip, b.n[1] * flip, b.n[2] * flip, b.L]);
       H.stale = keep && moved > 0.5;
     }
-    const k = held ? ease(24) : 1, ko = held ? ease(32) : 1;
+    // A held grip follows the ball closely; the limit below takes the edge off.
+    const k = held ? ease(40) : 1, ko = held ? ease(32) : 1;
     for (let j = 0; j < NP; j++) H.fit[j] += (H.want[j] - H.fit[j]) * k;
     for (let j = 0; j < 3; j++) H.off[j] += (shift[j] - H.off[j]) * ko;
     H.fitted = true;
   } else if (H.on === 0) { H.fitted = false; H.off[0] = H.off[1] = H.off[2] = 0; }
 
-  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), k = ease(H.on > 0.5 ? 36 : 16);
+  const open = clamp(free[0], 0, 1), fist = clamp(free[1], 0, 1), k = ease(H.on > 0.5 ? 50 : 16);
   // No joint turns faster than a finger can.
   const most = snap ? 1e9 : 300 * Math.max(0, dt);
   let diff = 0;
