@@ -1,4 +1,5 @@
 import { GOAL_OPP, FIELD_WIDTH } from "../../js/sim/field.js";
+import { flaggedScreen, flagDown } from "./hud/screen-cue-model.js";
 
 // Play outcomes that never show yardage or a field gain mark.
 export const NO_YARDAGE_KINDS = Object.freeze(new Set(["incomplete", "int", "delay", "penalty", "spike", "kneel"]));
@@ -209,6 +210,11 @@ function liveCarrierResult(s, { spotY, x, kind, isTwoPt, isSituation, showMark }
   });
 }
 
+// A screen run out under a flag: the yards count up, and none is promised.
+function underFlag(yd) {
+  return { ...yd, tag: "FLAG", tone: "neutral", td: false, firstDown: false, flag: true, mark: yd.mark && makeMark(yd.mark.fromY, yd.mark.toY, yd.mark.x, "neutral") };
+}
+
 // Compute the current First Person yardage HUD + 3D field gain mark state for
 // live play, post-play follow-through, All-22 replay, and Teach Tape.
 // Returns null whenever yardage should not be displayed (pre-snap, dropback,
@@ -231,9 +237,20 @@ export function yardageState(
   if (!s || sitSnap || sideline || s.phase === "presnap") return null;
 
   const r = (entry && entry.result) || s.result || null;
-  if (r && (NO_YARDAGE_KINDS.has(r.kind) || r.penalty || r.spike)) return null;
-
   const twoPt = !!(isTwoPt || (entry && entry.twoPt));
+
+  // Offensive pass interference on a screen ends at the penalty's yards.
+  if (flaggedScreen(r) && Number.isFinite(r.yards)) {
+    const ds = view || s;
+    const running = replay && tape && !(frameCount > 0 ? tape.step >= frameCount - 1 : ds.phase === "dead");
+    if (running) {
+      const c = ds.phase === "yac" && s.byId && s.byId[s.carrier || r.catcher];
+      return c && c.side === "O" ? underFlag(liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: true })) : null;
+    }
+    if (s.phase !== "dead") return null;
+    return { ...finalResult(s, { ...r, td: false }, { entry, isTwoPt: twoPt, isSituation, showMark: !twoPt }), tag: "PENALTY", tone: "loss", flag: true };
+  }
+  if (r && (NO_YARDAGE_KINDS.has(r.kind) || r.penalty || r.spike)) return null;
 
   // Replay (All-22 loop replay or Teach Tape): both the big number and the 3D
   // field gain mark track the active replay timestamp and move with the slider.
@@ -265,7 +282,8 @@ export function yardageState(
       if (ds.phase !== "yac") return null;
       const c = (s.carrier && s.byId && s.byId[s.carrier]) || (r.catcher && s.byId && s.byId[r.catcher]);
       if (!c || c.side !== "O") return null;
-      return liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: true });
+      const yd = liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: true });
+      return r.declined ? underFlag(yd) : yd;
     }
 
     if (r.kind === "scramble") {
@@ -300,7 +318,8 @@ export function yardageState(
     if (s.catchKind === "int") return null;
     const c = s.carrier && s.byId && s.byId[s.carrier];
     if (!c || c.side !== "O") return null;
-    return liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: false });
+    const yd = liveCarrierResult(s, { spotY: c.y, x: c.x, kind: "complete", isTwoPt: twoPt, isSituation, showMark: false });
+    return flagDown(s) ? underFlag(yd) : yd;
   }
 
   // Live QB takeoff (tucked to run, read-option keep, or crossed the LOS).

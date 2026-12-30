@@ -5,7 +5,9 @@
 import { tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
 import { num, cap, low, stop, bare, sec, gradeText, yardsText, sentences, clean, manOf, routeName, jersey, GAINS, resultOf, isAway, isThrow, converted } from "./result-words.js";
+import { isScreenFlag, screenOutcome, screenReason } from "./screen-card-model.js";
 export * from "./result-words.js";
+export * from "./screen-card-model.js";
 export * from "./result-breakdown-model.js";
 export * from "./result-tape-model.js";
 export * from "./result-transport-model.js";
@@ -26,13 +28,14 @@ function kindWord(s, r) {
 
 // { kind, title, yards, target, tags: [{ text, tone }], tone }
 // `over`: how a situation's drive ended on this play (series.over), if it did.
-export function outcomeOf(s, entry, { over = null } = {}) {
+export function outcomeOf(s, entry, { over = null, mode = "" } = {}) {
   const r = resultOf(s, entry);
   if (!r) return { kind: "none", title: over ? "Time expired" : "Play over", yards: "", target: "", tags: [], tone: "" };
   if (r.kind === "run" && s && s.run && s.runAwaitingFilm && !entry) return { kind: "run", title: "Run", yards: "", target: "", tags: [], tone: "" };
   const tags = [];
   const tag = (text, tone = "") => text && tags.push({ text, tone });
-  const word = kindWord(s, r);
+  const flag = screenOutcome(s, entry, { over, mode });
+  const word = flag && flag.title ? flag.title : kindWord(s, r);
   const two = entry && entry.twoPt;
   const gain = GAINS.has(r.kind);
   const y = num(r.yards) ? r.yards : 0;
@@ -52,6 +55,10 @@ export function outcomeOf(s, entry, { over = null } = {}) {
     if (r.kind !== "complete") tag(word);
   } else if (r.kind === "int" || r.kind === "sack" || r.kind === "delay" || (gain && Math.round(y) < 0)) tone = "bad";
 
+  if (flag && flag.title) {
+    if (!two) tone = flag.tone;
+    tag(flag.tag.text, flag.tag.tone);
+  } else if (flag) tag(flag.tag.text, flag.tag.tone);
   if (r.kind === "incomplete") tag(MISS[r.why]);
   if (r.kind === "sack" && r.fumble) tag(r.turnover ? "Fumble lost" : "Ball recovered", r.turnover ? "bad" : "");
   if (r.oob && gain && !r.td) tag("Out of bounds");
@@ -62,6 +69,7 @@ export function outcomeOf(s, entry, { over = null } = {}) {
   const ti = s && s.throwInfo;
   const tgt = ti && !ti.throwaway && isThrow(s, r) ? manOf(s, ti.targetId) : null;
   const yards = r.kind === "incomplete" || r.kind === "int" || two || !num(r.yards) ? "" : yardsText(r.yards);
+  if (flag && flag.title) return { kind: r.kind, title, yards: flag.yards, target: "", tags, tone, flag: true };
   return { kind: r.kind, title, yards, target: tgt && tgt.label ? String(tgt.label) : "", tags, tone };
 }
 
@@ -104,7 +112,7 @@ export function facts(s, entry) {
     row,
     kind: r.kind,
     play: num(g.play) ? g.play : null,
-    throw: isThrow(s, r),
+    throw: isThrow(s, r) || isScreenFlag(r),
     gain: GAINS.has(r.kind),
     yards: num(r.yards) ? Math.round(r.yards) : 0,
     converted: converted(entry, r),
@@ -491,13 +499,20 @@ const MISS_NOTE = /^(?:(?:Right read, on time|The best of what was left, on time
 // { id, tag, text, full, link }: `tag` qualifies the grade against the
 // outcome, `text` is the slab's one line, `full` everything the grade gave
 // and `link` what ties a grade to an outcome that points the other way.
-export function reasonOf(s, entry) {
-  return reasoned(s, entry).reason;
+export function reasonOf(s, entry, opts) {
+  return reasoned(s, entry, opts).reason;
 }
 
-export function reasoned(s, entry) {
+// `opts`: { mode, over } for a flagged screen (screen-card-model.js).
+export function reasoned(s, entry, opts) {
   const g = entry && entry.grade;
   if (!g) return { reason: { id: "", tag: "", text: "", full: "", link: "" }, covers: null };
+  const plain = plainReason(s, entry, g);
+  const screen = screenReason(s, entry, plain.reason, opts);
+  return screen ? { reason: screen, covers: null } : plain;
+}
+
+function plainReason(s, entry, g) {
   const c = facts(s, entry);
   let q = c.play === null ? null : QUALIFIERS.find((x) => x.when(c)) || null;
   if (q && CLOCK_FAULT.test(g.why || "")) q = { id: "clock", tag: "Graded on the clock" };

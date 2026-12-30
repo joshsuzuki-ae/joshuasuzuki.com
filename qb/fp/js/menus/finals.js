@@ -7,7 +7,7 @@ import { focusOn, reveal } from "./nav.js";
 import { dailyFinal, finalActs, history, matchup, playGrade, plural, toneOf, tier, downWords, spotWords, situationCount } from "./model.js";
 import { BANDS, TIER_LABEL, tierOf } from "../../../js/sim/grading.js";
 import { dailyNumber } from "../../../js/sim/game.js";
-import { outcomeOf, reasonOf, breakdownOf, tidy } from "../hud/result-model.js";
+import { outcomeOf, reasonOf, breakdownOf, tidy, screenMore } from "../hud/result-model.js";
 import { momentCard, momentTag } from "../daily-moment/menu.js";
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -59,7 +59,7 @@ function seen(x) {
   const g = x.grade || {};
   const sc = x.scenario || {};
   const hit = list(g.film).find((r) => r && r.thrown);
-  const id = hit ? hit.id : x.result && x.result.kind === "complete" ? x.result.catcher : null;
+  const id = hit ? hit.id : x.result && (x.result.kind === "complete" || x.result.kind === "penalty") ? x.result.catcher : null;
   const row = id && list(g.everyThrow).find((r) => r && r.id === id);
   const label = (hit && hit.label) || (row && row.label) || "";
   const moving = /on the move/.test(str(g.why)) || list(g.notes).some((n) => LEFT_POCKET.test(str(n)));
@@ -83,6 +83,7 @@ export function snapDetail(x) {
     const reason = reasonOf(s, entry);
     const out = outcomeOf(s, entry);
     const { sections } = breakdownOf(s, entry);
+    const flag = screenMore(s, entry);
     const tags = [];
     const facts = [];
     const notes = [];
@@ -116,11 +117,11 @@ export function snapDetail(x) {
         if (sec.disguised) tag({ text: "Disguised", tone: "warn" });
         key = sec.key;
       }
-      list(sec.notes).forEach(note);
+      list(flag && sec.id === "screen" ? flag.notes : sec.notes).forEach(note);
     }
-    for (const t of out.tags) tag(t);
+    for (const t of out.tags) if (!flag || t.tone !== "warn") tag(t);
     if (!reason.link && !tags.length && !facts.length && !answer && !notes.length && !reads.length && !key) return null;
-    return { link: reason.link || "", tags, facts: facts.slice(0, 4), answer, notes: notes.slice(0, 3), reads: reads.slice(0, 5), key };
+    return { link: (flag ? flag.link : reason.link) || "", tags, facts: facts.slice(0, 4), answer, notes: notes.slice(0, 3), reads: reads.slice(0, 5), key };
   });
 }
 

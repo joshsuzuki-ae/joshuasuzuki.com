@@ -5,6 +5,7 @@
 
 import * as bar from "../hud/result-model.js";
 import { feetLine } from "./guide-free.js";
+import { ruleLine } from "./guide-screen.js";
 
 export const gradeText = (v) => `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(1)}`;
 
@@ -81,6 +82,8 @@ function factsOf(g, result) {
     run: kind === "run",
     missed: kind === "incomplete",
     goal: !!(result && result.goal),
+    foul: (result && result.why) || "",
+    declined: !!(result && result.declined),
   };
 }
 
@@ -161,7 +164,9 @@ export const GRADE_BASIS = {
 export function explainGrade(g, result) {
   if (!g || typeof g.play !== "number" || !Number.isFinite(g.play)) return null;
   const f = factsOf(g, result);
-  const [id, , line] = feetLine(f) || GRADE_LINES.find(([, holds]) => holds(f));
+  const rule = ruleLine(f);
+  if (rule) f.studied = false;
+  const [id, , line] = rule || feetLine(f) || GRADE_LINES.find(([, holds]) => holds(f));
   const said = id === "deep-missed" || id === "good-missed";
   return {
     id,

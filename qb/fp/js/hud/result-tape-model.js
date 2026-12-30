@@ -2,7 +2,7 @@
 import { COVERAGES } from "../../../js/sim/defense.js";
 import { num, cap, stop, sec, sentences, clean, manOf, resultOf, isThrow } from "./result-words.js";
 import { blurbFor, rushOf } from "./result-breakdown-model.js";
-import { outcomeOf, reasonOf } from "./result-model.js";
+import { outcomeOf, reasonOf, screenTape } from "./result-model.js";
 import { coverWords, shorten, eyesWords, glance, reasonWords } from "./tape-words.js";
 
 const CLOSING = { sack: "Sack", scramble: "Whistle" };
@@ -62,6 +62,8 @@ export function tapeCaption(beat, s, entry, eyes = null) {
       text = text && why && !/^Dropped/.test(text) ? `${text} ${why}` : why || text;
     }
     text = glance(text);
+    const flag = screenTape(s, entry);
+    if (flag) ({ text, aside } = flag);
   } else if (beat.closing && entry) {
     head = headOf(outcomeOf(s, entry));
     const why = reasonOf(s, entry);

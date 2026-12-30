@@ -11,6 +11,7 @@ import { snapPlayName } from "../../js/app/snap-flow.js";
 import { readColor } from "../../js/render/read-colors.js";
 import { h, kbd } from "../../js/ui/dom.js";
 import { svg as svgEl, icon } from "./hud/kit.js";
+import { LEGAL, legalScreen, ruledPlay, behindLine } from "./hud/screen-path.js";
 import { headSpec, planHead, tagWord, textWidth } from "./hud/card-head.js";
 
 const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
@@ -128,6 +129,7 @@ export function playDiagram(state, scenario = null) {
 
   const m = state.motion && !state.motion.done && !state.motion.settle ? state.motion : null;
   const skills = [];
+  const ruled = ruledPlay(state);
   const outlet = state.offense.find((p) => {
     const def = ROUTES[p.routeKey || "checkdown"] || ROUTES.go;
     return (p.pos === "RB" || p.pos === "FB") && !def.block;
@@ -146,7 +148,8 @@ export function playDiagram(state, scenario = null) {
     }
     const jetOnFly = lead.length > 0 && type === "jet" && key !== "block" && key !== "flat";
     const def = ROUTES[key] || ROUTES.go;
-    const rp = buildRoutePath(key, side, startX, state.los);
+    const legal = !p.routeMod && legalScreen(ruled, "screen", key);
+    const rp = legal ? buildRoutePath(key, side, startX, state.los, LEGAL) : buildRoutePath(key, side, startX, state.los);
     let kind = "route";
     let pts = [];
     if (def.mesh) {
@@ -177,7 +180,9 @@ export function playDiagram(state, scenario = null) {
     // What his tag will carry in play: his read number, or C for the checkdown back.
     const badge = readNum ? String(readNum) : open && p === outlet ? "C" : "";
     const color = readNum ? readColor(readNum) : badge ? CHECK_COLOR : open ? OTHER_COLOR : BLOCK_COLOR;
-    skills.push({ id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind, readNum, badge, color });
+    const skill = { id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind, readNum, badge, color };
+    if (legal) skill.legal = key;
+    skills.push(skill);
   }
   skills.sort((a, b) => a.x - b.x);
 
@@ -381,6 +386,8 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
     // A large card gives the routes the extra room.
     low = clamp(rows * row + 6 * u, Math.min(H * 0.3, Math.max(H * 0.25, 62)), H * 0.52);
     low = Math.max(low, Math.min(rows * row + 4, H * 0.6));
+    // Room under the front row for a screen kept behind the line.
+    if (diagram.skills.some((sk) => sk.legal)) low = Math.max(low, Math.min(H * 0.5, 2.6 * row));
   }
   const losY = H - low;
   const side = mini ? 6 : 12 * u + edge;
@@ -480,6 +487,9 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
         const len = mini ? 6 : n.hh + 8 * u;
         const lean = clamp((bx - o.x) * 0.12, -6 * u, 6 * u);
         pts = [{ x: o.x, y: o.y }, { x: o.x + lean, y: o.y - len }];
+      } else if (sk.legal) {
+        const boxes = mini ? [] : [lineBox, qb, ...nodes.filter((q) => q !== n)];
+        pts = behindLine([{ x: o.x, y: o.y }, ...pts.slice(1)], { los: losY, air: mini ? 3 : M.badge + 3, run: mini ? 10 : n.hw + 24 * u, dip: sk.legal === "bubble" ? (mini ? 2 : 9 * u) : 0, left: edge + 6, right: W - edge - 6, bottom: H - edge - (mini ? 2 : M.badge), boxes, room: mini || !sk.badge ? 0 : M.badge + 6 * u, own: n.hw });
       } else {
         pts = follow(pts, ox, oy, reach).map((p) => ({ x: clamp(p.x, edge + 3, W - edge - 3), y: clamp(p.y, edge + 3, H - edge - 3) }));
         pts = tidy(pts, 1.5);
@@ -528,13 +538,14 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
         }
       }
       const tip = { x: end.x, y: end.y, hw: 4 * u, hh: 4 * u };
+      if (n.sk.legal) ang = end.x < n.route[0].x ? Math.PI : 0;
       for (const far of [0, 0.7, 1.5]) {
         for (const [turn, pref] of [[0, 0], [0.8, 3], [-0.8, 3], [1.57, 5], [-1.57, 5], [2.3, 12], [-2.3, 12]]) {
           const dir = ang + turn;
           const dist = b / Math.max(Math.abs(Math.cos(dir)), Math.abs(Math.sin(dir))) + 6 * u + far * b;
           const rx = from.x + Math.cos(dir) * dist;
           const ry = from.y + Math.sin(dir) * dist;
-          const c = { x: clamp(rx, b + edge, W - b - edge), y: clamp(ry, b + edge, H - b - edge), hw: b, hh: b };
+          const c = { x: clamp(rx, b + edge, W - b - edge), y: clamp(ry, n.sk.legal ? losY + b + 1 : b + edge, H - b - edge), hw: b, hh: b };
           if (taken.some((o) => hits(c, o, gap - 0.5))) continue;
           let k = pref + far * 14 + Math.hypot(c.x - rx, c.y - ry) * 2 + (hits(c, tip, 1) ? 30 : 0);
           for (const o of nodes) {
@@ -555,7 +566,7 @@ export function layoutCardMarkers(diagram, size = 1, opts = {}) {
         }
         if (best && cost < 16) break;
       }
-      if (!best) best = { ...freeSpot({ x: end.x, y: end.y, hw: b, hh: b }, taken, W, H, gap, edge), hw: b, hh: b };
+      if (!best) best = { ...freeSpot({ x: end.x, y: end.y, hw: b, hh: b }, taken, W, H, gap, edge, n.sk.legal ? { minY: losY + b } : undefined), hw: b, hh: b };
       const badge = { ...best, r: b, text: n.sk.badge, n: n.sk.readNum, color: n.sk.color, sk: n.sk, end };
       badges.push(badge);
       taken.push(badge);

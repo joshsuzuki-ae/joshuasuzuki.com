@@ -264,3 +264,9 @@ body.fp .fp-stage .rs-read-head > .rs-open-head { text-align: right; }
   body.fp .fp-stage :is(.fp-side.rs-panel, .fp-side.rs-panel.rs-panel, .bd-page) { animation: none; }
   body.fp .fp-stage .bd-tab::after { transition: none; }
 }
+
+/* A flagged screen's figures stay with their own notes. */
+@media (max-width: 720px) and (min-height: 521px), (max-width: 599px) {
+  body.fp .fp-stage .bd-table .bd-lead > .bd-sec.bd-screen { display: flex; flex-direction: column; flex: 1 0 100%; gap: 6px; }
+  body.fp .fp-stage .bd-table .bd-lead > .bd-sec.bd-screen > .bd-in { display: flex; flex-direction: column; gap: 6px; }
+}

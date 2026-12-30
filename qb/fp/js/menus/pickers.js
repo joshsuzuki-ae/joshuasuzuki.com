@@ -4,7 +4,8 @@ import { h, svg, icon, button, setLabel, wear, wearVars, over, chip, frame, scro
 import { along, focusOn, reveal } from "./nav.js";
 import { cue } from "./bridge.js";
 import { books } from "./parts.js";
-import { bookPlays, bookDiagram, bookRoutes, DIAGRAM, plural } from "./model.js";
+import { bookPlays, bookDiagram, bookRoutes, screenRulesFor, DIAGRAM, plural } from "./model.js";
+import { behindLine } from "../hud/screen-path.js";
 import { PLAYBOOKS, formationWord } from "../../../js/sim/playbooks.js";
 import { CONCEPTS, FORMATIONS, MOTION_WORD, alignFormation } from "../../../js/sim/offense.js";
 import { ROUTES, routeLabel } from "../../../js/sim/routes.js";
@@ -220,8 +221,8 @@ const sigKept = new Map();
 export const listed = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 // Everything the diagram and its notes say about play `i` of a book.
-export function playFacts(id, i, pool = "daily") {
-  const k = `${pool}:${id}:${i}`;
+export function playFacts(id, i, pool = "daily", rules = screenRulesFor()) {
+  const k = `${pool}:${id}:${i}${rules ? ":rules" : ""}`;
   if (plays.has(k)) return plays.get(k);
   const book = PLAYBOOKS[id];
   const p = bookPlays(id, pool)[i];
@@ -233,7 +234,7 @@ export function playFacts(id, i, pool = "daily") {
   let routes = {};
   let outlet = null;
   try {
-    men = bookDiagram(id, i, pool);
+    men = bookDiagram(id, i, pool, rules);
     roles = alignFormation(form, 1, CENTER_X, 40, { condensed: !!p.condensed });
     ({ routes, outlet } = bookRoutes(p.concept, form));
   } catch (e) {
@@ -254,7 +255,7 @@ export function playFacts(id, i, pool = "daily") {
     let y = fy(m.y);
     if (m.role === "qb") y = Math.max(y, fy(-2.9));
     if (m.role === "skill") y = Math.max(y, fy(-1.8));
-    return { label: m.label, role: m.role, kind, read, lead: isRun ? m.kind === "run" : read === 1, route: key ? routeLabel(key) : "", x, y, ox: fx(m.x), oy: fy(m.y), pts: m.route.map((q) => ({ x: fx(q.x), y: fy(q.y) })) };
+    return { label: m.label, role: m.role, kind, read, lead: isRun ? m.kind === "run" : read === 1, route: key ? routeLabel(key) : "", x, y, ox: fx(m.x), oy: fy(m.y), pts: m.route.map((q) => ({ x: fx(q.x), y: fy(q.y) })), ...(m.legal ? { legal: m.legal } : null) };
   });
 
   const skill = drawn.filter((m) => m.role === "skill");
@@ -292,6 +293,9 @@ export function playFacts(id, i, pool = "daily") {
       const q = qb[0] || { x: FIELD.w / 2, y: fy(-3) };
       const mesh = { x: Math.max(q.x + 26, m.x + 10), y: Math.min(q.y + 6, m.y - 12) };
       m.pts = [m.pts[0], mesh, { x: Math.max(end.x, mesh.x + 16), y: Math.min(end.y, fy(6)) }];
+    } else if (m.legal) {
+      const boxes = [...skill.filter((o) => o !== m).map((o) => ({ x: o.x, y: o.y, hw: FIELD.r, hh: FIELD.r })), { x: FIELD.w / 2, y: fy(-0.8), hw: 36, hh: 8 }, ...qb.map((q) => ({ x: q.x, y: q.y, hw: 12, hh: 12 }))];
+      m.pts = behindLine(m.pts, { los: fy(0), air: 20, run: FIELD.r + 44, dip: m.legal === "bubble" ? 16 : 0, left: 24, right: FIELD.w - 24, bottom: FIELD.h - 16, boxes, room: 18, own: FIELD.r });
     } else {
       // A route shifted with its man eases back onto its own path.
       const dx = m.x - m.ox;
@@ -307,6 +311,7 @@ export function playFacts(id, i, pool = "daily") {
     const b = m.pts[m.pts.length - 1];
     const a = m.pts[m.pts.length - 2];
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    if (m.legal) return { m, x: b.x + Math.sign(b.x - a.x || 1) * 18, y: b.y };
     // A route that comes back toward the line takes its number above the break.
     if (b.y > a.y + 2) {
       const crest = m.pts.reduce((u, q) => (q.y < u.y ? q : u));
@@ -331,7 +336,7 @@ export function playFacts(id, i, pool = "daily") {
     spots.forEach(keep);
     apart(spots, 29, skill.map((m) => ({ x: m.x, y: m.y, gap: FIELD.r + 15 })));
   }
-  spots.forEach((s) => (keep(s), (s.m.mark = { x: s.x, y: s.y })));
+  spots.forEach((s) => (keep(s), (s.m.mark = { x: s.x, y: s.m.legal ? Math.max(s.y, fy(0) + 15) : s.y })));
 
   const word = formationWord(id, form);
   const more = pool === "daily" || (book.mechanics && book.mechanics.includes("windowDressing")) ? p.formations.slice(1).map((x) => formationWord(id, x)) : [];
@@ -468,7 +473,8 @@ function keyArt(kind) {
 
 // `pick(id)` takes the book. `saved(id)` is a word for a book with progress kept.
 // `pool`: which of the book's lists of plays (model.js poolFor).
-export function playbookScreen({ current, pick, back, kicker, pool = "daily", note = "", saved = () => "" }) {
+export function playbookScreen({ current, pick, back, kicker, pool = "daily", note = "", saved = () => "", info = null }) {
+  const rules = screenRulesFor(info);
   const all = books(pool);
   const mine = all.find((b) => b.id === current) || null;
   let at = mine || all[0];
@@ -483,7 +489,7 @@ export function playbookScreen({ current, pick, back, kicker, pool = "daily", no
     const s = sig[b.id];
     return button(
       { cls: "qm-book pb-card", nav: `book-${b.id}`, sound: null, vars: { ...wearVars(b.look), "--pb-i": String(i) }, "data-book": b.id, onfocus: () => show(b), go: () => show(b, { sound: true }), ondblclick: () => take() },
-      h("span", { class: "pb-card-bg", "aria-hidden": "true" }, b.plays.length ? sketch(playFacts(b.id, 0, pool)) : null),
+      h("span", { class: "pb-card-bg", "aria-hidden": "true" }, b.plays.length ? sketch(playFacts(b.id, 0, pool, rules)) : null),
       h("span", { class: "pb-card-edge", "aria-hidden": "true" }),
       h("span", { class: "qm-book-words pb-card-words" }, h("b", { text: b.short }), h("small", {}, b.style, b.id === current ? h("span", { class: "qm-book-on pb-card-on", title: "Installed" }, icon("check"), h("span", { class: "qm-sr", text: ", installed" })) : null), kept ? h("em", { class: "pb-card-kept", text: kept }) : null),
       h("span", { class: "pb-card-sig" }, h("b", { text: s.value }), h("span", { text: s.label }))
@@ -540,7 +546,7 @@ export function playbookScreen({ current, pick, back, kicker, pool = "daily", no
   function drawPlay() {
     const p = order[play];
     if (!p) return;
-    const f = playFacts(at.id, p.i, pool);
+    const f = playFacts(at.id, p.i, pool, rules);
     artName.textContent = p.name;
     const form = f.shape ? `${p.formation} (${f.shape})` : p.formation;
     artKind.textContent = [p.kind, form, f.personnel ? `${f.personnel} personnel` : "", ...f.tags].filter(Boolean).join(" · ");
