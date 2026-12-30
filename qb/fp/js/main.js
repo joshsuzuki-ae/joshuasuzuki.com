@@ -2093,6 +2093,14 @@ const resultHud = hudResult.createResultHud({
   redraw: () => (previewDirty = true),
   refresh: () => refreshAll(),
   quiet: () => clearBark(),
+  layout: hudLayout,
+  scale: () => hudScale,
+  drive: () => sitUiCtrl,
+  setSpeed: (v) => {
+    replaySpeed = v;
+    if (app.loopReplay) app.loopReplay.speed = v;
+    syncAll22Scrubber();
+  },
   scrubbed: () => {
     previewDirty = true;
     const st = app.state;
@@ -2273,7 +2281,7 @@ function refreshAll22Bar() {
     slow: grading && !!app.gradeWait.long,
     open: !!app.breakdownOpen,
     over: hold && hold.series ? hold.series.over : null,
-    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout) },
+    next: hold ? null : { label, sub, quiet: !!(nr && nr.expires && info && info.timeout), runoff: nr, done },
     tools: sit && !grading ? situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS }) : null,
   });
 }
@@ -2492,6 +2500,7 @@ const liveHud = hudLive.createLiveHud({
   settling: () => !!app.postPlay || ui.dirty,
   flush: () => app.state && flushUI(),
   snapped: () => !!app.state && app.state.phase !== "presnap",
+  app,
   board: hudLive.createBoardWatch({
     picture: () => picture,
     camera: (c, aspect) => (app.sideline || app.sitSnap || (view.mode !== "helmet" && !panel.hidden) ? null : cameraOf(view, 0, c, aspect)),
