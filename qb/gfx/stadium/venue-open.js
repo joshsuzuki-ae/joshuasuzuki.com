@@ -7,7 +7,7 @@ import { PERIMETER, ARC, at, corner, from, normalAt, EAST, NORTH, WEST, SOUTH, b
 import { K, mix, clamp, smooth, add, sub, cross, norm, dot, lerp, dist, UP, DOWN, inward, outward, along, back } from "./kit.js";
 import { tier, grey, dye, M } from "./parts.js";
 import { SIGN, aspect, signUV } from "./signs.js";
-import { MEMBRANE, walk, deckOver, boardWing, plinth, bezel, crest, house, hangBanks, endT, curve } from "./common.js";
+import { MEMBRANE, walk, deckOver, boardWing, plinth, bezel, crest, house, hangBanks, curve } from "./common.js";
 import { ribbonBand, arcSign } from "./forms.js";
 import { vista } from "./backdrop-open.js";
 
@@ -142,18 +142,29 @@ function loft(S, ts, prof, mats) {
 }
 const steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => mix(a, b, i / n));
 
-// A walk across the lower bowl between rows r0 and r1, with a lit band
-// along the wall that holds up the rows behind it.
-function crossWalk(S, L, a, b, r0, r1, { TRIM, PAINT }) {
+// A walk across a sideline stand. The rows behind it stand on a taller
+// wall that carries a lit band, and climb back to the same concourse.
+function crossWalk(S, L, c, { TRIM, PAINT }) {
   const { T, use, P } = S;
-  L.holes.push({ t0: a, t1: b, r0, r1 });
-  const d0 = L.d(r0), d1 = L.d(r1), z0 = L.z(r0 - 1), z1 = L.z(r1 - 1);
-  use(P.floor); T.strip(a, b, d0, z0, d1, z0, { ao: [1, 0.7] });
-  S.band(a, b, d1, z0, z1, 0.22, 0.1, (p, q, d, lo, hi) => S.ribbon(p, q, d, lo, hi, { game: false, gain: 0.7, pick: (i) => [0, 3, 5, 8][i % 4] }), P.dark);
-  use(TRIM); T.block(a, b, d0, d0 + 0.3, z0, z0 + 0.35);
-  S.arcRail(a, b, d0 + 0.15, z0 + 0.35, 0.75, 1);
-  for (const [t, dir] of [[a, 1], [b, -1]]) { use(CONC); T.side(t, dir, [[d0, z0], [d1, z0], [d1, z1 + 0.6], [d0, z0 + 0.6]]); }
-  use(PAINT); for (const t of [a, b]) S.B.bar(at(t, d0, z0 + 0.6), at(t, d1, z1 + 0.6), 0.12, 4);
+  const a = c - 50, b = c + 50, r0 = 11, r1 = 14;
+  L.holes.push({ t0: a, t1: b, r0, r1: L.rows });
+  const d0 = L.d(r0), d1 = L.d(r1), z0 = L.z(r0 - 1), z1 = z0 + 3.3, zE = L.z(L.rows);
+  const rows = L.rows - r1, rise = (zE - z1) / (rows - 1);
+  const L2 = tier({ d0: d1, z0: z1, rows, rise });
+  const dW = d1 - 0.4;
+  use(P.floor); T.strip(a, b, d0, z0, dW, z0, { ao: [1, 0.7] });
+  use(CONC); T.wall(a, b, dW, z0, z1 - 1.7);
+  S.band(a, b, dW, z1 - 1.7, z1, 0.2, 0.12, (p, q, d, lo, hi) => S.ribbon(p, q, d, lo, hi, { game: false, gain: 0.85, pick: (i) => (i % 2 ? 7 : 1) }), TRIM);
+  use(TRIM); T.strip(a, b, dW, z1, d1, z1);
+  S.arcRail(a, b, d1 - 0.2, z1, 1.0, 2);
+  [-31.25, -18.75, 18.75, 31.25].forEach((k, i) => S.portal(L2, c + k, 1, { cap: TRIM, label: i + 1 }));
+  S.seating(L2, a, b, { w: 12.5, portals: 0, club: (s) => s.k > 1 && s.k < s.n - 2 });
+  for (const [t, dir] of [[a, 1], [b, -1]]) {
+    use(CONC); T.side(t, dir, [[d0, z0], [dW, z0], [dW, z1], [d0, z0 + 0.8]]);
+    T.side(t, -dir, [[dW, L.z(r1) - 1], [L.dEnd, zE - 1], [L.dEnd, zE + 1], [dW, z1 + 1]]);
+    T.side(t, dir, [[dW, z1 - 0.5], [L.dEnd, zE - 0.5], [L.dEnd, zE + 1], [dW, z1 + 1]]);
+    use(PAINT); S.B.bar(at(t, dW, z1 + 1), at(t, L.dEnd, zE + 1), 0.15, 4);
+  }
 }
 
 // ---- The bowl -------------------------------------------------------------------
@@ -170,21 +181,17 @@ export function* build(S, v) {
   const kit = { PAINT, TRIM, BODY, BODY_F };
 
   // The horseshoe runs from the north-west tip round the south to the north-east tip.
-  const TIP = 14, CUT = 58;
+  const TIP = 14, CUT = 52;
   const h0 = corner(3, TIP), h1 = corner(1, TIP) + PERIMETER;
   const s0 = corner(5, CUT), s1 = corner(7, CUT);
 
   // ---- Lower bowl ----
   const L = tier({ rows: 29, z0: 2.2, rise: 0.46 });
   [[5, 0], [7, 1]].forEach(([leg, i]) => S.tunnel(L, corner(leg, 48), { style: "chamfer", body: CONC_L, trim: TRIM, ring: i ? [grey(0.08), K.panel] : TRIM, label: i ? SIGN.visitors : SIGN.home }));
-  // A walk across each sideline stand, portals opening onto it.
-  for (const c of [WEST, EAST + PERIMETER]) {
-    for (const k of [-3, -1, 1, 3]) S.portal(L, c + k * 12.5, 17, { cap: TRIM, label: k + 4 });
-    crossWalk(S, L, c - 50, c + 50, 14, 17, kit);
-  }
-  S.seating(L, h0, h1, { club: (s) => (s.leg === 0 || s.leg === 4) && s.k > 2 && s.k < s.n - 3, portals: 2, w: 12.5, tint: (s) => (s.curved && s.k % 2 ? P.seat2 : null) });
+  for (const c of [WEST, EAST + PERIMETER]) crossWalk(S, L, c, kit);
+  S.seating(L, h0, h1, { club: (s) => (s.leg === 0 || s.leg === 4) && s.k > 1 && s.k < s.n - 2, portals: 2, w: 12.5, tint: (s) => (s.curved && s.k % 2 ? P.seat2 : null) });
   // The middle of the north end is left open behind a low wall.
-  const GAP = 21, o0 = NORTH - GAP, o1 = NORTH + GAP;
+  const GAP = 18, o0 = NORTH - GAP, o1 = NORTH + GAP;
   S.fieldWall(L, o1, o0 + PERIMETER, { cap: CONC_L, railStyle: 1 });
   const cD = L.dEnd + 3.2, z = walk(S, L, h0, h1, cD);
 
@@ -220,21 +227,19 @@ export function* build(S, v) {
   const roof = roofPlan(h0, h1, backD + 5, U.zEnd);
   const suiteO = { floors: 3, fh: FH, lip: 1.7, slab: CONC_L, pier: RUST_D, pierW: 0.4, ceil: SOFFIT, people: true, accent: TRIM, bay: 9 };
   for (const [a, b, tipFirst] of [[h0, s0, true], [s1, h1, false]]) {
-    const mid = tipFirst ? WEST : EAST + PERIMETER, cw = 13;
-    for (const [p, q] of [[a, mid - cw], [mid + cw, b]]) {
-      S.suites(p, q, cD, z, suiteO);
-      // Concrete buttresses every third bay.
-      bays(p, q, cD, 27).forEach((s, i) => {
-        if (!i) return;
-        const w = 0.7 / grow(s.a + 0.01, cD);
-        use(CONC); T.block(s.a - w, s.a + w, cD - 2.3, cD, z, zS, { cell: 6 });
-        use(RUST); T.block(s.a - w * 0.4, s.a + w * 0.4, cD - 2.9, cD - 2.3, z + 0.8, zS - 0.6, { cell: 6, bot: true });
-      });
-    }
+    const mid = tipFirst ? WEST : EAST + PERIMETER;
+    S.suites(a, b, cD, z, suiteO);
+    // Concrete buttresses every third bay.
+    bays(a, b, cD, 27).forEach((q, i) => {
+      if (!i) return;
+      const w = 0.7 / grow(q.a + 0.01, cD);
+      use(CONC); T.block(q.a - w, q.a + w, cD - 2.3, cD, z, zS, { cell: 6 });
+      use(RUST); T.block(q.a - w * 0.4, q.a + w * 0.4, cD - 2.9, cD - 2.3, z + 0.8, zS - 0.6, { cell: 6, bot: true });
+    });
     use(P.floor); T.deck(a, b, cD, meet, zS);
     const tip = tipFirst ? a : b, inner = tipFirst ? b : a;
     const D = S.upperDeck(U, a, b, { meet, base: zS, lipM: TRIM, cheek: CONC_L, soffit: SOFFIT, flankM: RUST_F, backH: 0, w: 15, portals: 3, portalRow: 9, underM: [RUST_D[0], K.slat], tint: (s) => (s.curved ? (s.k % 2 ? P.seat2 : null) : s.k === 0 || s.k === s.n - 1 ? P.seat2 : null) });
-    clubhouse(S, mid, cw, { cD, z, zS, D, i: tipFirst ? 0 : 1 }, kit);
+    marquee(S, mid, { cD, z, D, i: tipFirst ? 0 : 1 }, kit);
     walk(S, U, a, b, backD);
     backOf(S, a, b, backD, U.z(U.rows), roof, kit, mid);
     for (const [t, dir] of [[a, -1], [b, 1]]) { use(CONC); T.sideBox(t, dir, cD - 1.7, meet, z - 1, zS, 6); }
@@ -285,30 +290,21 @@ function overlook(S, N, a, b, dEnd, { TRIM, PAINT }) {
   }
 }
 
-// A clubhouse at midfield that steps out of the suite floors, under a
-// marquee on the deck's front carrying the venue's name.
-function clubhouse(S, c, hw, { cD, z, zS, D, i }, { PAINT, TRIM, BODY, BODY_F }) {
+// A marquee over midfield on the deck's front, carrying the venue's name
+// under a low swept cap.
+function marquee(S, c, { cD, z, D, i }, { PAINT, TRIM, BODY }) {
   const { use, P } = S;
   const F = S.T.frameAt(c, cD);
-  // Two tall floors of glass behind deep fins.
-  const y = -2.6, fh = 3.0;
-  use(CONC); F.box(-hw, hw, y, 3.4, z - 0.5, D.zb, { front: false, bot: false });
-  for (let f = 0; f < 2; f++) for (let k = 0; k < 4; k++) {
-    const x0 = -hw + (k * hw) / 2, z0 = z - 0.5 + f * (fh + 0.3);
-    use(CONC_L); F.opening(x0, x0 + hw / 2, z0, z0 + fh + 0.3, x0 + 0.35, x0 + hw / 2 - 0.35, z0 + 0.8, z0 + fh + 0.1, y, 0.6, S.pane(F, f ? 0 : 2));
-  }
-  use(BODY_F); F.front(-hw, hw, y, z + 6.1, D.zb + 0.5);
-  use(RUST); for (let k = 0; k <= 4; k++) { const x = -hw + (k * hw) / 2; F.box(x - 0.4, x + 0.4, y - 1.0, y, z - 0.5, D.zb - 0.4, { bot: false }); }
-  // The marquee stands proud of the ribbon.
   const fy = D.fd - cD - 1.3, h = 2.5, w = h * 16;
   const R = S.housing(F, 0, fy, fy + 1.4, D.zb + 0.25, h, [[w, S.sign(F, "crest", i, M.video, 1)]], { lip: 0.4, deep: 0.2, body: BODY });
-  use(TRIM); F.box(R.x0 - 0.3, R.x1 + 0.3, fy - 0.4, fy + 1.4, R.z1, R.z1 + 0.5, { rear: true });
   use(P.accent); F.box(R.x0, R.x1, fy - 0.2, fy + 1.2, R.z0 - 0.3, R.z0);
-  use(PAINT);
+  const capZ = (x) => { const u = Math.abs(x) / (R.x1 + 4); return R.z1 + 0.4 + 0.8 * (1 - u * u) - 0.7 * smooth(0.8, 1, u); };
+  ribbonBand(S, F, steps(-1, 1, 12).map((u) => [u * (R.x1 + 4), capZ(u * (R.x1 + 4))]), { w: (u) => 0.5 + 0.5 * Math.sin(u * PI), deep: 2.2, y: fy + 0.5, m: RUST, face: TRIM, edge: RUST_D, raw: true, bevel: 0.15 });
+  use(RUST_F); F.slab([[-R.x1, R.z1], [R.x1, R.z1], ...steps(R.x1, -R.x1, 8).map((x) => [x, capZ(x)])], fy + 0.3, fy + 1.2, { rear: true });
   for (const s of [-1, 1]) {
-    F.slab([[s * R.x1, R.z0 - 0.3], [s * (R.x1 + 5), R.z0 + 1.2], [s * (R.x1 + 5), R.z1 - 0.6], [s * R.x1, R.z1 + 0.5]], fy + 0.2, fy + 1.4, { rear: true });
-    // Raking struts from the clubhouse up to the marquee.
-    spar(S.B, [F.P(s * (hw - 0.4), y - 0.5, z + 2), F.P(s * (hw + 3), fy + 0.8, R.z0)], 0.7, 0.8, { side: F.H(1, 0) });
+    use(TRIM); F.box(s * R.x1, s * (R.x1 + 0.7), fy - 0.3, fy + 1.4, R.z0 - 0.3, capZ(R.x1), { rear: true });
+    // Raking struts from the concourse up to the marquee.
+    use(PAINT); spar(S.B, [F.P(s * 13, -1.8, z), F.P(s * 16, fy + 0.8, R.z0)], 0.7, 0.8, { side: F.H(1, 0) });
   }
 }
 
@@ -397,6 +393,12 @@ function buildRoof(S, R, { PAINT, TRIM, BODY }) {
       B.face(l0, l1, o(c, 0, -2.0), o(a, 0, -2.0), DOWN, { uv: [0, 0, Math.max(1, Math.round(dist(l0, l1) / 1.2)), 1] });
       use(IRON); B.face(l0, l1, Pt(c, u2, 0.1), Pt(a, u2, 0.1), outward(a));
       use(IRON); B.face(Pt(a, 0), Pt(c, 0), Pt(c, 0, TH), Pt(a, 0, TH), outward(a));
+      if (daylit) B.face(Pt(a, 0.8), Pt(c, 0.8), Pt(c, 0.8, TH), Pt(a, 0.8, TH), outward(a));
+    }
+    if (daylit) for (const [e, dir] of [[b.a, 1], [b.b, -1]]) {
+      if (Math.abs(from(e - dir * 4, SOUTH)) < 50) continue;
+      use(IRON);
+      for (let k = 0; k < 4; k++) B.face(Pt(e, US[k]), Pt(e, US[k + 1]), Pt(e, US[k + 1], TH), Pt(e, US[k], TH), dir > 0 ? along(e) : back(e));
     }
     if (bi % 3 === 1) { const c = Pt(m, 0.97, -2.2); S.lamps.push({ at: c, aim: norm(sub([CENTER_X, MID_Y, 0], c)), w: 4, h: 1.2, cols: 4, rows: 1, power: 0.4, draw: "glare" }); }
     // Purlins, banners and speakers.
@@ -573,10 +575,10 @@ function southEnd(S, a, b, { cD, z, backD, roof }, kit) {
   use(CONC_D); F.box(-28.6, 28.6, -4.2, 6, z, z + 1.8, { bot: false, rear: true });
   plinth(S, RB, z + 1.8, { half: 28, y: -3.5, deep: 9, body: CONC, cap: CONC_L, strip: 26, gap: 0.5, post: RUST_S, side: (H, k) => (k % 2 ? S.solid(H, [RUST_C, K.slat, { extra: 1 }]) : S.pane(H, 2)) });
   const cr = crest(S, RB, { w: 38, i: 1, up: 0.3, body: IRON });
-  const zA = cr.z1 + 1.0, AH = 33;
+  const zA = cr.z1 + 1.0, AH = 31.5;
   const bow = (x) => Math.max(0, 1 - (x / AH) ** 2), archZ = (x) => zA + 1.0 + 5.5 * bow(x);
   for (const s of [-1, 1]) {
-    const W = boardWing(S, RB, s, { turn: 0.3, h: 15, i: 2, body: RUST });
+    const W = boardWing(S, RB, s, { turn: 0.3, h: 13, i: 2, body: RUST });
     use(CONC); W.G.box(W.x0, W.x1, 0.8, 5, z, W.z0, { top: false, bot: false, rear: true, front: false });
     W.G.opening(W.x0, W.x1, z, W.z0, W.x0 + 1, W.x1 - 1, z + 11, W.z0 - 1, 0.8, 0.4, S.solid(W.G, [RUST_C, K.slat, { extra: 1 }]));
     use(BODY_F); W.G.box(W.x0, W.x1, 0.8, 5, W.z1, E.z1, { bot: false, rear: true });
@@ -600,7 +602,7 @@ function southEnd(S, a, b, { cD, z, backD, roof }, kit) {
 
 // ---- North board on its piers -----------------------------------------------------------
 
-function northBoard(S, { PAINT, TRIM }) {
+function northBoard(S, { PAINT, TRIM, BODY }) {
   const { B, use, P } = S;
   const R = S.mainScreen(1, { lip: 0.8, body: IRON, thick: 4 });
   const F = R.F, E = bezel(S, R, { m: RUST, line: TRIM, out: 0.9 });
@@ -623,9 +625,9 @@ function northBoard(S, { PAINT, TRIM }) {
     const fx = s * 17.5, kx = s * 16.5, kz = 15.5;
     use(CONC); F.box(fx - 2.4, fx + 2.4, -0.5, 9, -1, 1.6, { bot: false, rear: true, bevel: 0.4 });
     use(CONC_L); F.box(fx - 1.9, fx + 1.9, 0, 8.5, 1.6, 2.2, { bot: false, rear: true });
-    ribbonBand(S, F, [[fx, 1.5], [s * 17.1, 8], [kx, kz + 0.6]], { w: (u) => mix(3.0, 2.1, u), deep: (u) => mix(4.2, 3.2, u), y: 2.8, m: RUST, face: RUST_S, edge: RUST_D, n: 4, bevel: 0.35 });
-    ribbonBand(S, F, [[kx, kz - 1], [s * 15.2, kz + 3.6], [s * 12, g0 - 1.6], [s * 7, g0 + 0.3]], { w: (u) => mix(1.9, 1.0, u), deep: 2.6, y: 2.8, m: RUST, face: RUST_S, edge: RUST_D, n: 5 });
-    ribbonBand(S, F, [[kx, kz - 1], [s * 18.2, kz + 4], [s * 21.6, g0 + 0.5], [s * half, E.z0 + 6], [s * half, E.z1 - 4], [s * (half - 0.4), zc + 0.8]], { w: (u) => mix(2.0, 1.1, u), deep: (u) => mix(2.8, 2.2, u), y: 2.8, m: RUST, face: PAINT, edge: RUST_D, n: 5 });
+    ribbonBand(S, F, [[fx, 1.5], [s * 17.1, 8], [kx, kz + 0.6]], { w: (u) => mix(3.4, 2.5, u), deep: 3.6, y: 2.8, m: RUST, face: RUST_S, edge: RUST_D, n: 4, bevel: 0.35 });
+    ribbonBand(S, F, [[kx, kz - 1], [s * 15.2, kz + 3.6], [s * 12, g0 - 1.6], [s * 7, g0 + 0.3]], { w: (u) => mix(2.1, 1.2, u), deep: 2.6, y: 2.8, m: RUST, face: RUST_S, edge: RUST_D, n: 5 });
+    ribbonBand(S, F, [[kx, kz - 1], [s * 18.2, kz + 4], [s * 21.6, g0 + 0.5], [s * half, E.z0 + 6], [s * half, E.z1 - 4], [s * (half - 0.4), zc + 0.8]], { w: (u) => mix(2.3, 1.3, u), deep: (u) => mix(3.0, 2.2, u), y: 2.8, m: RUST, face: PAINT, edge: RUST_D, n: 5 });
     // A raking strut behind, and a light web inside the fork.
     use(RUST_S); spar(B, [F.P(fx, 7.6, 1.8), F.P(kx, 4.2, kz)], 1.2, 1.4, { side: F.H(1, 0) });
     use(IRON);
@@ -633,8 +635,15 @@ function northBoard(S, { PAINT, TRIM }) {
     F.bar([s * 19.6, 2.8, g0 - 3.2], [s * 16.5, 2.8, g0], 0.16, 4);
     F.bar([kx, 2.8, kz], [s * 16.5, 2.8, g0], 0.16, 4);
     // A painted strip up the pier.
-    use(P.accent); F.beam([fx, 0.62, 4], [s * 16.75, 1.05, kz - 2], 0.35, 0.2, { up: F.H(0, 1) });
+    use(P.accent); F.beam([s * 17.35, 0.95, 4], [s * 16.75, 0.95, kz - 2], 0.4, 0.3, { up: F.H(0, 1) });
     for (const zz of [E.z0 + 5, E.z1 - 5]) { use(IRON); F.box(s * (E.x1 - 0.2), s * half, 2.2, 3.4, zz - 0.4, zz + 0.4, { rear: true }); }
+    // A compact sign high on each arm, above the view.
+    const sh = 8, sw = sh * aspect("wing"), mx = s * (half + sw / 2 + 0.6), sz = E.z1 - sh - 1;
+    const W = S.housing(F, mx, 0.2, 1.4, sz, sh, [[sw, S.sign(F, "wing", s > 0 ? 1 : 0)]], { lip: 0.4, deep: 0.25, body: BODY });
+    use(TRIM); F.box(W.x0 - 0.2, W.x1 + 0.2, -0.2, 1.6, W.z1, W.z1 + 0.5, { rear: true });
+    use(P.accent); F.box(W.x0, W.x1, -0.1, 0.8, W.z0 - 0.35, W.z0);
+    use(RUST_S); spar(B, [F.P(s * half, 2.8, W.z0 - 5), F.P(mx + s * 1.5, 2.8, W.z0 + 0.5), F.P(mx + s * 1.5, 2.8, W.z1 - 1), F.P(s * half, 2.8, W.z1 + 2.5)], 0.8, 0.9, { side: F.H(0, 1) });
+    use(IRON); for (const zz of [W.z0 + 1.5, W.z1 - 1.5]) F.box(s * half, mx + s * 1.5, 1.4, 2.8, zz - 0.3, zz + 0.3, { rear: true });
     // Floodlights over the crown's shoulders.
     const lx = s * 16.5, lz = arch((lx + half) / (2 * half)) + 0.4;
     use(IRON); F.box(lx - 0.25, lx + 0.25, 2.2, 2.8, lz - 1.5, lz + 1.4, { top: false, bot: false });
