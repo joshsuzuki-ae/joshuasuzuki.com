@@ -1,4 +1,5 @@
 // The Situation tools before the snap.
+import { kneel, runoff } from "../../../js/sim/series.js";
 import { wantsTwo, wantsOnside } from "../../../js/ui/situations-ui.js";
 import { costText } from "./presnap-shared.js";
 
@@ -16,6 +17,26 @@ const afterTry = (s, pts) => {
   const m = s.us + pts - s.them;
   return m === 0 ? "Ties it" : m > 0 ? `Up ${m}` : `Down ${-m}`;
 };
+
+// Whether pressing Kneel on fourth down hands the ball over. Plays it out on
+// a copy as the controller's doKneel does: running the play clock down first
+// can stop at the two-minute warning or end the half before the snap.
+export function kneelGivesAway(s) {
+  if (!s || !(s.down >= 4)) return false;
+  const c = { ...s, plays: [], deadBallTimeout: { ...s.deadBallTimeout } };
+  if (c.running && c.playClock > 2) {
+    const pre = runoff(c, c.playClock - 2);
+    if (pre === "twoMinute" || c.over) return false;
+  }
+  kneel(c);
+  return !!c.over && (c.over.kind === "downs" || c.over.kind === "safety");
+}
+
+function kneelWords(info) {
+  if (info.canKneelOut) return { sub: "Wins it", tone: "good", title: "Kneel to run out the clock and win" };
+  if (kneelGivesAway(info.series)) return { sub: "Loses ball", title: "Kneeling on fourth down gives the ball away" };
+  return { sub: "Burn clock", title: "Take a knee to run clock" };
+}
 
 // The same choices as QB1's situationClockTools, in First Person's words.
 // `run` names the controller call; `group` is "main" for the choices that
@@ -55,7 +76,7 @@ export function situationTools(info, { phase, tempoKey = "T" } = {}) {
     out.push(tool("spike", "Spike", "X", { sub: r.text || "Stop clock", tone: r.tone, title: `Spike the ball to stop the clock${r.long ? `. ${r.long}` : ""}` }));
   }
   if (info.kneelOffered) {
-    out.push(tool("kneel", "Kneel", "N", info.canKneelOut ? { sub: "Wins it", tone: "good", title: "Kneel to run out the clock and win" } : { sub: "Burn clock", title: "Take a knee to run clock" }));
+    out.push(tool("kneel", "Kneel", "N", kneelWords(info)));
   }
   const kr = info.kickRunoff;
   const k = runoffWords(kr);
