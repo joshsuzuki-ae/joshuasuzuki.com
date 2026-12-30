@@ -10,6 +10,9 @@ import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
+import { spacingDt } from "./tape-scrub.js";
+import { rememberApart } from "./tape-kept.js";
+import { rememberRoundQb } from "./tape-kept-round.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createHelmetHold } from "./helmet-hold.js";
 import { unturned } from "./helmet-turn.js";
@@ -858,8 +861,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
   let cone = null;
   let coneOf = null;
   const meshEase = createMeshEase();
-  const apart = createApart();
-  const roundQb = createRoundQb();
+  const apart = rememberApart(createApart());
+  const roundQb = rememberRoundQb(createRoundQb());
   // (After the whistle a man who was going round the quarterback starts
   // from where that had him.)
   const apartOrRound = {
@@ -1357,8 +1360,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     // where he was drawn eased to: createAfter.)
     if (!loose) {
       separatePresnapDefense(list, figScale, s.los, { offsets: presnapOff, dt, cut: cut || !!view.huddle, active: presnap && !view.huddle });
-      roundQb.update(list, play, { scale: figScale, dt: playDt, lead: pLead, cut, eyes: frame.eyes });
-      apart.update(list, figScale, dt, cut, !presnap, playDt);
+      const spaceDt = spacingDt(play, playDt);
+      roundQb.frame(play, pLead, frame.eyes, figScale, dt);
+      roundQb.update(list, play, { scale: figScale, dt: spaceDt, lead: pLead, cut, eyes: frame.eyes });
+      apart.frame(play, pLead, frame.eyes, figScale, dt);
+      apart.update(list, figScale, dt, cut, !presnap, spaceDt);
     } else if (presnapOff.size) {
       presnapOff.clear();
     }
