@@ -191,7 +191,7 @@ export const DEFEND = {
   runPace: 1,
   lateFrom: 2.6, // seconds into the play after which a run is read sooner
   lateOver: 1.5,
-  lateRead: 0.55, // share of the recognition left by then
+  lateRead: 0.6, // share of the recognition left by then
   lateRange: 6, // extra yards from which defenders trigger by then
   overTop: 0.35, // extra lead a deep pursuer keeps
   breakdown: 4, // yards inside which a pursuer meeting him gathers
