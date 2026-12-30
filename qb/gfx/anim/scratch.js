@@ -1,7 +1,6 @@
 // The helpers of vec.js writing into an array given first, so that work
 // done every frame makes no garbage. Results are the same to the last bit.
 // The output may be one of the inputs, except in `withinTo`.
-import { qbasis } from "./locomotion/math.js";
 
 const ID = [0, 0, 0, 1], UP = [0, 1, 0], LEFT = [1, 0, 0], FWD = [0, 0, 1];
 
@@ -80,7 +79,21 @@ export function frameTo(o, y, x) {
   }
   const l = Math.sqrt(X * X + Y * Y + Z * Z);
   if (l > 1e-9) { X /= l; Y /= l; Z /= l; } else { X = 0; Y = 1; Z = 0; }
-  qbasis(o, 0, X, Y, Z, yx, yy, yz, Y * yz - Z * yy, Z * yx - X * yz, X * yy - Y * yx);
+  // qbasis() of locomotion/math.js, written out so nine numbers are not boxed.
+  const zx = Y * yz - Z * yy, zy = Z * yx - X * yz, zz = X * yy - Y * yx, tr = X + yy + zz;
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1);
+    o[3] = 0.25 / s; o[0] = (yz - zy) * s; o[1] = (zx - Z) * s; o[2] = (Y - yx) * s;
+  } else if (X > yy && X > zz) {
+    const s = 2 * Math.sqrt(1 + X - yy - zz);
+    o[3] = (yz - zy) / s; o[0] = 0.25 * s; o[1] = (yx + Y) / s; o[2] = (zx + Z) / s;
+  } else if (yy > zz) {
+    const s = 2 * Math.sqrt(1 + yy - X - zz);
+    o[3] = (zx - Z) / s; o[0] = (yx + Y) / s; o[1] = 0.25 * s; o[2] = (zy + yz) / s;
+  } else {
+    const s = 2 * Math.sqrt(1 + zz - X - yy);
+    o[3] = (Y - yx) / s; o[0] = (zx + Z) / s; o[1] = (zy + yz) / s; o[2] = 0.25 * s;
+  }
   return o;
 }
 export function angleAbout(a, b, n) {

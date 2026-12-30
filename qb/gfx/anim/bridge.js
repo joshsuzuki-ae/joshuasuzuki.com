@@ -5,6 +5,7 @@ import { put3, put4, ID, UP, LEFT, FWD, sub as subNew, mad as madNew, cross as c
 // Working vectors last for one call of bridge().
 import { rewind, v3, v4, qmTo, vec, add, sub, mul, mad, mix, cross, norm, perp, get3, P, qi, qm, qv, qa, qs, frame, within, copy3, mixTo, madTo, qsTo } from "./scratch.js";
 import { clamp, smooth } from "./locomotion/math.js";
+import { hypot2 } from "../../js/gameday/hypot.js";
 
 // Where the first-person eye and shoulders of the body motion.js was tuned
 // on sit, in its own units: forward, up.
@@ -38,15 +39,20 @@ const target = [v3(), v3()], pole = [v3(), v3()], chestMid = v3(), chestQ = v4()
 const result = { fk: fk2, chestMid, poles: pole, targets: target, chestQ };
 const armOpts = { palm: true, hand: hq, curl: 0.3 };
 
+// The frame and scale of the call under way.
+const K = { c: 0.5, s: 0.5, x: 0.5, y: 0.5, k: 0.5, top: 0.5, Gx: 0.5, Gy: 0.5, gx: 0.5, gy: 0.5 };
+const D = (v) => vec(-v[0] * K.s + v[1] * K.c, v[2], v[0] * K.c + v[1] * K.s);
+const W = (v) => { const dx = (v[0] - K.x) / K.k, dy = (v[1] - K.y) / K.k; return vec(-dx * K.s + dy * K.c, v[2] / K.k, dx * K.c + dy * K.s); };
+// Source figure scaled onto this skeleton about its own ground spot.
+const M = (v) => { const dx = K.gx + (v[0] - K.Gx) * K.top, dy = K.gy + (v[1] - K.Gy) * K.top; return vec(-dx * K.s + dy * K.c, v[2] * K.top, dx * K.c + dy * K.s); };
+const rz = (J, i) => J.legs[i].ankle[2] / J.k;
+
 export function bridge(sk, out, J, F, memo, ctx = NONE) {
   rewind();
-  const c = Math.cos(F.face), s = Math.sin(F.face);
-  const D = (v) => vec(-v[0] * s + v[1] * c, v[2], v[0] * c + v[1] * s);
-  const W = (v) => { const dx = (v[0] - F.x) / F.k, dy = (v[1] - F.y) / F.k; return vec(-dx * s + dy * c, v[2] / F.k, dx * c + dy * s); };
-  // Source figure scaled onto this skeleton about its own ground spot.
-  const top = sk.fit / J.k;
-  const Gx = ctx.about ? ctx.about[0] : F.x, Gy = ctx.about ? ctx.about[1] : F.y, gx = (Gx - F.x) / F.k, gy = (Gy - F.y) / F.k;
-  const M = (v) => { const dx = gx + (v[0] - Gx) * top, dy = gy + (v[1] - Gy) * top; return vec(-dx * s + dy * c, v[2] * top, dx * c + dy * s); };
+  K.c = Math.cos(F.face); K.s = Math.sin(F.face); K.x = F.x; K.y = F.y; K.k = F.k;
+  const top = K.top = sk.fit / J.k;
+  const Gx = K.Gx = ctx.about ? ctx.about[0] : F.x, Gy = K.Gy = ctx.about ? ctx.about[1] : F.y;
+  K.gx = (Gx - F.x) / F.k; K.gy = (Gy - F.y) / F.k;
   const fk = fk2, q = out.q;
   for (let i = 0; i < q.length; i += 4) { q[i] = q[i + 1] = q[i + 2] = 0; q[i + 3] = 1; }
   put3(out.s, 0, sk.socket);
@@ -73,8 +79,7 @@ export function bridge(sk, out, J, F, memo, ctx = NONE) {
     const off = qv(pelQ, get3(sk.rest, S.leg.a * 3));
     L.S = S; L.g = g; L.u = u; L.t = add(off, add(mul(u, S.leg.lu), mul(v, S.leg.ll)));
   }
-  const rz = (i) => J.legs[i].ankle[2] / J.k;
-  const floor = Math.min(rz(0), rz(1));
+  const floor = Math.min(rz(J, 0), rz(J, 1));
   let pel = M(J.pelvis);
   const A0 = sk.sides[0].ankle;
   // Lowest foot at the height the source has it, above the rest height.
@@ -106,8 +111,8 @@ export function bridge(sk, out, J, F, memo, ctx = NONE) {
     const L = legs[i];
     let t = add(pel, L.t);
     if (!eyes) {
-      const m = M(L.g.ankle), pinW = 1 - smooth(0.03, 0.25, rz(i) - 0.085);
-      t = mix(t, mad(vec(m[0], A0 + Math.max(-0.03, rz(i) - 0.085) * sk.fit, m[2]), qv(pelQ, LEFT), L.S.sg * spread * 0.5), pinW * ground);
+      const m = M(L.g.ankle), pinW = 1 - smooth(0.03, 0.25, rz(J, i) - 0.085);
+      t = mix(t, mad(vec(m[0], A0 + Math.max(-0.03, rz(J, i) - 0.085) * sk.fit, m[2]), qv(pelQ, LEFT), L.S.sg * spread * 0.5), pinW * ground);
     }
     t[1] = Math.max(t[1], A0 * 0.75);
     tg[i] = t;
@@ -138,7 +143,7 @@ export function bridge(sk, out, J, F, memo, ctx = NONE) {
     const near = 1 - smooth(0.01, 0.06, tg[i][1] - A0);
     if (near > 0) {
       const fw = qv(fq, FWD); const side = norm(cross(UP, fw), qv(fq, LEFT));
-      const pitch = Math.atan2(-fw[1], Math.hypot(fw[0], fw[2]));
+      const pitch = Math.atan2(-fw[1], hypot2(fw[0], fw[2]));
       const lvl = frame(UP, side), kept = pitch > 0 ? pitch * smooth(0.08, 0.3, pitch) : pitch * 0.5;
       const flat = qm(qa(side, kept), lvl);
       fq = qs(fq, flat, near * ground); tq = qs(tq, kept > 0 ? lvl : flat, near * ground);

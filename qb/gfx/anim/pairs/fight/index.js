@@ -25,6 +25,7 @@ import { spanOf, spotSpan, shove } from "../space.js";
 import { createSteps } from "./steps.js";
 import * as MV from "./moves.js";
 import { pickStyles } from "./styles.js";
+import { hypot2, hypot3 } from "../../../../js/gameday/hypot.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
 export const MOVES = { bull: MV.BULL, swim: MV.SWIM, rip: MV.RIP, speed: MV.SPEED, long: MV.LONG, club: MV.CLUB, duel: MV.DUEL, tug: MV.TUG, stone: MV.STONE, break: { ...MV.BREAK, dur: 0.9 }, drive: MV.driveMove(0, 1), push: MV.driveMove(1, 1) };
@@ -64,7 +65,7 @@ function crowding(A, B, F, hm) {
     if (rx + ry - o.l < -0.3) return;
     // Solve along F directly, so that a touch from above cannot flip.
     const d = T_.subTo(CD, o.q, o.p), al = dot(d, F), R = rx + ry;
-    const off = Math.hypot(d[0] - F[0] * al, d[1] - F[1] * al, d[2]);
+    const off = hypot3(d[0] - F[0] * al, d[1] - F[1] * al, d[2]);
     if (off < R) need = Math.max(need, Math.sqrt(R * R - off * off) - al);
   };
   for (const x of A.trunk) for (const y of B.trunk) look(x, y, x.r, y.r);
@@ -240,14 +241,14 @@ export function fight(spec) {
     // Keep holding on past `hold` while handing back would merge the two.
     holds(more, E) {
       if (spec.urgent && spec.urgent()) return false;
-      const U = spanOf(E[0]), V = spanOf(E[1]), g = Math.hypot(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
+      const U = spanOf(E[0]), V = spanOf(E[1]), g = hypot2(E[0].p[1][0] - E[1].p[1][0], E[0].p[1][1] - E[1].p[1][1]);
       if (out !== "shed") return more < 0.3 && !!shove(U, V);
       return more < 1 && (g < size || !!shove(U, V, 0, 0, 0.08) || (g < 1.5 * size && dot(sub(E[1].p[1], E[0].p[1]), parting()) < 0.5 * size));
     },
     step(A, Bm, outcome) {
       const inp = [A, Bm];
       if (outcome && !out) leave(A, Bm, outcome);
-      const dx = Bm.x - A.x, dy = Bm.y - A.y, gap = Math.hypot(dx, dy);
+      const dx = Bm.x - A.x, dy = Bm.y - A.y, gap = hypot2(dx, dy);
       const mx = (A.x + Bm.x) / 2, my = (A.y + Bm.y) / 2;
       const v = clampLen([(A.vx + Bm.vx) / 2, (A.vy + Bm.vy) / 2, 0], 4);
       const raw = gap > 0.25 ? Math.atan2(dy, dx) : first ? A.yaw : C.axis.x;
@@ -275,7 +276,7 @@ export function fight(spec) {
       let squeeze = 0;
       const push = [[0, 0], [0, 0]];
       for (const n of around) {
-        const rx = n.x - C.x.x, ry = n.y - C.y.x, d = Math.hypot(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
+        const rx = n.x - C.x.x, ry = n.y - C.y.x, d = hypot2(rx, ry) || 1, room = 1.5 + (n.r || 0.4);
         if (!out && d <= room) squeeze = Math.max(squeeze, 1 - sat((d - 0.9) / (room - 0.9)));
         for (const m of men) {
           if (!m.span) continue;
@@ -385,7 +386,7 @@ export function fight(spec) {
       else if (won && Math.abs(d + 0.25 * sv) < 0.3) way = won;
       else if (spec.around && Math.abs(d + 0.25 * sv) < 0.3) {
         let lean = 0;
-        for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = Math.hypot(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
+        for (const n of spec.around()) { const rx = n.x - Bm.x, ry = n.y - Bm.y, e = hypot2(rx, ry); if (e < 2.5) lean -= ((rx * L[0] + ry * L[1]) / (e || 1)) * (2.5 - e); }
         if (Math.abs(lean) > 0.3) way = Math.sign(lean);
       }
       aside = [L[0] * way, L[1] * way, 0];
@@ -425,7 +426,7 @@ export function fight(spec) {
   function parting() {
     const U = spanOf(poses[0]), V = spanOf(poses[1]), d = norm([V.a[0] + V.b[0] - U.a[0] - U.b[0], V.a[1] + V.b[1] - U.a[1] - U.b[1], 0], dir(C.axis.x));
     if (!aside) return d;
-    const al = dot(d, aside), far = Math.hypot(poses[1].p[1][0] - poses[0].p[1][0], poses[1].p[1][1] - poses[0].p[1][1]);
+    const al = dot(d, aside), far = hypot2(poses[1].p[1][0] - poses[0].p[1][0], poses[1].p[1][1] - poses[0].p[1][1]);
     return norm(madd(d, aside, Math.max(0, 0.7 - al) * (1 - ramp(far, 1.5, 2.2))), aside);
   }
   function figures(figs, F, inp, around, sh, side, def, T) {
@@ -500,7 +501,7 @@ export function fight(spec) {
       // Lower the hips rather than drag a foot.
       let drop = 0;
       for (const S of SIDES) {
-        const h = P.p[S.leg.a], a = g.feet[S.i].at, max = (S.leg.lu + S.leg.ll) * P.k * 0.95, hd = Math.min(max * 0.97, Math.hypot(a[0] - h[0], a[1] - h[1]));
+        const h = P.p[S.leg.a], a = g.feet[S.i].at, max = (S.leg.lu + S.leg.ll) * P.k * 0.95, hd = Math.min(max * 0.97, hypot2(a[0] - h[0], a[1] - h[1]));
         drop = Math.max(drop, h[2] - a[2] - Math.sqrt(max * max - hd * hd));
       }
       to(m.base, Math.min(drop, 0.08), 24);
@@ -541,7 +542,7 @@ export function fight(spec) {
           const loose = sat(back * 7);
           at = T_.madd(T_.madd(T_.madd(e.p, fw, away < 0 ? -away : -back), UP, up * (0.25 + 0.6 * loose)), lat, Math.max(0, wideH - 0.06) * loose + Math.max(0, wideH - 0.14) + (pass ? 0.5 * Math.max(0, wideH) * loose : 0));
           // Overstretched, take hold nearer the point of his shoulder.
-          const over = Math.hypot(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
+          const over = hypot3(at[0] - so[0], at[1] - so[1], at[2] - so[2]) - reach * 0.9;
           if (over > 0) at = T_.mix(at, T_.add(e.p, T_.clampLen(T_.sub(T_.madd(o.P.p[os.arm.a], fw, -o.r.u), e.p), over * 1.5)), 1 - loose);
           n = T_.norm(T_.madd(T_.mul(e.n, -1), fw, 0.3));
           fd = T_.norm(T_.reject(T_.madd(T_.madd(UP, fw, 0.45), lat, -0.15), n));

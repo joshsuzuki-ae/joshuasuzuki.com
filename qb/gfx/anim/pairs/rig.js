@@ -72,10 +72,11 @@ export const fwdOf = (q) => qrot(q, Z1);
 const PARENT = BONES.map((b) => b.parent);
 const dup = (a) => (a.length === 3 ? [a[0], a[1], a[2]] : a.length === 4 ? [a[0], a[1], a[2], a[3]] : a.slice());
 const dup2 = (a) => (a.length === 2 ? [a[0], a[1]] : a.slice());
+const BLANK3 = [0, 0, 0], BLANK4 = [0, 0, 0, 1];
 
 export class Pose {
   // `from`: a pose to copy, whose arrays take the place of the blank ones.
-  constructor(build = "receiver", scale = 1, from = null, same = false) {
+  constructor(build = "receiver", scale = 1, from = null, same = false, blank = false) {
     if (from) {
       this.build = from.build; this.k = from.k; this.mass = from.mass;
       if (same) { this.p = from.p.slice(); this.q = from.q.slice(); }
@@ -92,8 +93,8 @@ export class Pose {
     this.build = BUILDS[build] ? build : "receiver";
     this.k = b.scale * scale;
     this.mass = b.mass;
-    this.p = BONES.map(() => [0, 0, 0]);
-    this.q = BONES.map(() => [0, 0, 0, 1]);
+    const p = (this.p = new Array(NB)), q = (this.q = new Array(NB));
+    for (let i = 0; i < NB; i++) { p[i] = blank ? BLANK3 : [0, 0, 0]; q[i] = blank ? BLANK4 : [0, 0, 0, 1]; }
     // Ground spot the feet are measured from, and the facing.
     this.root = [0, 0, 0];
     this.yaw = 0;
@@ -166,9 +167,9 @@ export const followWay = (way) => ({ ...way, of: way, held: false, from: way.fro
 function guided(way, i, a, b, t) {
   const A = near(a, way.from[i]), Z = near(b, way.to[i]), d = qdot(A, Z);
   if (way.of) { way.from[i] = A; if (d >= -0.9) way.to[i] = Z; }
-  if (d < -0.9) return slerp(a, b, t);
+  if (d < -0.9) return slerpTo(q1, a, b, t);
   const s = smooth((0.5 - d) / 0.5);
-  if (!s) return slerp(A, Z, t, 1);
+  if (!s) return slerpTo(q1, A, Z, t, 1);
   // Far apart, pass by way of the middle that was settled on.
   const V = way.via[i], m = qnOf(q3, A[0] + Z[0] + s * V[0], A[1] + Z[1] + s * V[1], A[2] + Z[2] + s * V[2], A[3] + Z[3] + s * V[3]);
   return slerp(slerpTo(q1, A, m, t, 1), slerpTo(q2, m, Z, t, 1), t, 1);
@@ -280,6 +281,9 @@ export function finish(pose) {
   if (pose.socket) { pose.p[B.socket_ball] = pose.at(B.hand_r, pose.socket.p); pose.q[B.socket_ball] = qm(pose.q[B.hand_r], pose.socket.q); }
   else { pose.place(B.socket_ball); pose.q[B.socket_ball] = pose.q[B.hand_r]; }
 }
+
+// A pose about to be filled in whole.
+export const blankPose = (build = "receiver") => new Pose(build, 1, null, false, true);
 
 // ---- three.js output. The root object sits at `root`, turned by
 // yaw + PI/2 about z, scaled by k, with a child tilted +PI/2 about x

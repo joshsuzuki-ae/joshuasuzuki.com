@@ -16,7 +16,7 @@
 // time, `s.t + (o.deadFor || 0)` or `o.t`, where `o` is update()'s fourth
 // argument.
 import { createContact, DT } from "./index.js";
-import { Pose, blendPose, followWay, fwdOf } from "./rig.js";
+import { Pose, blankPose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
 import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay, oddsOf } from "./sim-adapter.js";
@@ -24,6 +24,7 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
+import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
 // that enlarged figures still meet without overlapping.
@@ -37,7 +38,7 @@ export function rescale(P, k, out) {
 }
 
 const NONE = {};
-const gapOf = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+const gapOf = (p, q) => hypot2(p.x - q.x, p.y - q.y);
 function nearest(p, [a, b]) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
   const u = l > 1e-9 ? sat(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l) : 0;
@@ -56,7 +57,7 @@ const SLIP = 45; // ticks over which an off-grid takeover rejoins the grid
 export function compose(e, base, out, way = e.way) {
   if (out === undefined) {
     if (!e.edit && (e.w >= 0.999 || !base)) { const Q = e.pose.twin(); return e.aside ? Q.shift(e.aside) : Q; }
-    out = new Pose((e.pose || base).build);
+    out = blankPose((e.pose || base).build);
   }
   const P = e.edit ? applyEdit(out, base, e.edit) : e.w >= 0.999 || !base ? out.copy(e.pose) : blendPose(out, base, e.pose, e.w, null, way);
   return e.aside ? P.shift(e.aside) : P;
@@ -87,13 +88,13 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
   for (const [id, e] of recording.at(t, true, fade * 60)) {
     const share = e.w, into = fade && e.pose && e.age < fade ? smoother(e.age / fade) : 1;
     e.w *= into;
-    let B0 = poseOf && (e.edit || e.w < 0.999) ? poseOf(id, {}) : null;
+    let B0 = poseOf && (e.edit || e.w < 0.999) ? poseOf(id, NONE) : null;
     if (e.edit && !B0) continue;
     // Start from what was on him before: a reach, or a block half let go.
     if (B0 && e.over) {
       // It has to be gone by the end of the fade even where the new pose is itself fading out.
       const u = e.over, left = 1 - smoother((e.age / fade - 0.3) / 0.65);
-      if (u.edit) { for (const k of ["w", "reach", "dx", "dy"]) u.edit[k] *= left; B0 = applyEdit(new Pose(B0.build), B0, u.edit); }
+      if (u.edit) { for (const k of ["w", "reach", "dx", "dy"]) u.edit[k] *= left; B0 = applyEdit(blankPose(B0.build), B0, u.edit); }
       else {
         // It keeps turning the way it was turning while it was on top.
         const key = `${id}|under`, held = kept && kept.get(id);
@@ -165,7 +166,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const P = get ? own(id) : null, S = P ? spanOf(P) : null, e = S && edits.get(id);
       // A helper tips in toward his man.
       if (e && e.now && e.role === "rush" && e.now.w > 0) {
-        const dx = e.tx - S.a[0], dy = e.ty - S.a[1], l = (0.22 * e.now.w * P.k) / (Math.hypot(dx, dy) || 1);
+        const dx = e.tx - S.a[0], dy = e.ty - S.a[1], l = (0.22 * e.now.w * P.k) / (hypot2(dx, dy) || 1);
         S.b = [S.b[0] + dx * l, S.b[1] + dy * l, 0];
       }
       spans.set(id, S);
@@ -338,7 +339,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     spring(A.gone, A.passed ? 1 : 0, 10, DT);
     if (!P) return A;
     const x = P.p[1][0] / scale + dx, y = P.p[1][1] / scale + dy, f = fwdOf(P.q[4]), face = Math.atan2(f[1], f[0]);
-    const off = wrap(Math.atan2(e.ty - y, e.tx - x) - face), far = Math.hypot(e.tx - x, e.ty - y);
+    const off = wrap(Math.atan2(e.ty - y, e.tx - x) - face), far = hypot2(e.tx - x, e.ty - y);
     if (A.off === null) { A.off = off; A.far = far; }
     if (Math.abs(off) > PASSED) A.passed = true;
     if (!A.passed) A.off += clamp((off - A.off) * 0.3, -TURN * DT, TURN * DT);
@@ -384,7 +385,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
       // Still coming out of a block or a set: that pose is moved with him.
       const L = e.aside && live.get(id), held = L && !L.edit;
-      if (ww < 0.005 && Math.hypot(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); if (!held) live.delete(id); continue; }
+      if (ww < 0.005 && hypot4(dx, dy, gx, gy) < 0.005 && !e.goal && !e.join) { edits.delete(id); if (!held) live.delete(id); continue; }
       e.now = { role: e.role, w: ww, reach: e.role === "rush" ? 0.85 * ww : 0, tx, ty, tz: e.tz, dx, dy };
       if (held) { L.of = null; L.P.shift([dx, dy, 0]); recording.aside(id, dx * scale, dy * scale); continue; }
       live.set(id, { edit: e.now, meta: e.meta });
@@ -403,7 +404,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (o.c.outcome) continue;
       if (watch && (o.help = watch.helps(o))) { o.helper = null; continue; }
       const A = man(o.a), D = man(o.b);
-      const ok = (p, r) => !!p && !used.has(p.id) && !(watch && watch.covers(p)) && isSpare(s, p) && free(p.id, o.b.id) && !busy(p.id) && !loose.has(p.id) && gapOf(man(p), D) < r && facing(man(p), D) && Math.hypot(p.vx || 0, p.vy || 0) < 3;
+      const ok = (p, r) => !!p && !used.has(p.id) && !(watch && watch.covers(p)) && isSpare(s, p) && free(p.id, o.b.id) && !busy(p.id) && !loose.has(p.id) && gapOf(man(p), D) < r && facing(man(p), D) && hypot2(p.vx || 0, p.vy || 0) < 3;
       if (!ok(o.helper, 1.8)) o.helper = s.offense.filter((p) => ok(p, 1.4)).sort((p, q) => gapOf(p, o.b) - gapOf(q, o.b))[0] || null;
       if (!o.helper) continue;
       const H = man(o.helper), R = o.c.poses[1].p[4];
@@ -446,7 +447,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
     for (const [id, q] of push) {
       const [dx, dy] = clampLen([q.x, q.y, 0], 0.35), e = edits.get(id);
-      if (e && e.best >= 0) { e.ox += dx; e.oy += dy; e.join *= 1 - 0.5 * ramp(Math.hypot(q.x, q.y), 0.2, 0.5); } else want(id, "rush", "space", q.who, q.at, { dx, dy });
+      if (e && e.best >= 0) { e.ox += dx; e.oy += dy; e.join *= 1 - 0.5 * ramp(hypot2(q.x, q.y), 0.2, 0.5); } else want(id, "rush", "space", q.who, q.at, { dx, dy });
     }
   }
 
@@ -469,10 +470,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const held = busy(p.id) || loose.has(p.id) || (watch && watch.has(p.id));
       if (held && !(early && shown.has(p.id) && going(p.id) && look(p.id))) continue;
       const M = man(p);
-      if (Math.hypot(M.x - mid[0], M.y - mid[1]) > 8) continue;
+      if (hypot2(M.x - mid[0], M.y - mid[1]) > 8) continue;
       // Where he is being walked to underneath, or is drawn on his way out.
       const H = held && shown.get(p.id), B0 = H || raw(p.id), at = H ? [H.p[1][0], H.p[1][1]] : B0 ? [B0.p[1][0] / scale, B0.p[1][1] / scale] : [M.x, M.y];
-      if (Math.hypot(at[0] - mid[0], at[1] - mid[1]) > 5.5) continue;
+      if (hypot2(at[0] - mid[0], at[1] - mid[1]) > 5.5) continue;
       const second = p === fall.second;
       let g = at, join = 0;
       // Each man goes round on the side he came from, or the one his own
@@ -481,15 +482,15 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         let ux = at[0] - mid[0], uy = at[1] - mid[1];
         const R = H && raw(p.id);
         if (R) {
-          const l0 = Math.hypot(ux, uy) || 1;
+          const l0 = hypot2(ux, uy) || 1;
           ux = ux / l0 + 4 * (R.p[1][0] / scale - at[0]); uy = uy / l0 + 4 * (R.p[1][1] / scale - at[1]);
         }
-        const l = Math.hypot(ux, uy);
+        const l = hypot2(ux, uy);
         sides.set(p.id, l > 0.05 ? [ux / l, uy / l] : [1, 0]);
       }
       const U = sides.get(p.id);
       if (second) {
-        const off = (L) => { const c = nearest(at, L); return Math.hypot(at[0] - c[0], at[1] - c[1]); };
+        const off = (L) => { const c = nearest(at, L); return hypot2(at[0] - c[0], at[1] - c[1]); };
         const q = nearest(at, off(lying[0]) <= off(lying[1]) ? lying[0] : lying[1]), d = off([q, q]) || 1;
         // Only a lean in: this shift does not move his legs.
         const go = Math.min(0.2, Math.max(0, d - clear - 0.1)) * ramp(t, 0, 0.8) * (1 - ramp(t, 1.4, 2.8));
@@ -498,15 +499,15 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
       const now = t < 1.2 ? [...lying, ...c.core.poses.map(span)] : lying;
       for (let i = 0; i < 4; i++) for (const L of now) {
-        const q = nearest(g, L), dx = g[0] - q[0], dy = g[1] - q[1], d = Math.hypot(dx, dy);
+        const q = nearest(g, L), dx = g[0] - q[0], dy = g[1] - q[1], d = hypot2(dx, dy);
         if (d >= clear) continue;
         let ux = (d > 1e-3 ? dx / d : 0) + U[0] * 0.5, uy = (d > 1e-3 ? dy / d : 0) + U[1] * 0.5;
         if (ux * U[0] + uy * U[1] < -0.2 && d < 0.4) { ux = U[0]; uy = U[1]; }
-        const l = Math.hypot(ux, uy) || 1, r = Math.min(0.5, clear - d);
+        const l = hypot2(ux, uy) || 1, r = Math.min(0.5, clear - d);
         g = [g[0] + (ux / l) * r, g[1] + (uy / l) * r];
       }
       const dx = g[0] - at[0], dy = g[1] - at[1];
-      if (Math.hypot(dx, dy) < 0.01 && join <= 0) continue;
+      if (hypot2(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
       if (held) edits.get(p.id).aside = true;
@@ -538,7 +539,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const t = findTackle(s);
       if (t) {
         // Keep the momentum they had just before the whistle.
-        for (const p of [t.a, t.b]) { const m = man(p), o = last.get(p.id); if (o && Math.hypot(m.vx, m.vy) > Math.hypot(o.vx, o.vy)) last.set(p.id, m); }
+        for (const p of [t.a, t.b]) { const m = man(p), o = last.get(p.id); if (o && hypot2(m.vx, m.vy) > hypot2(o.vx, o.vy)) last.set(p.id, m); }
         fall = start(`${t.a.id}|${t.b.id}|down`, t.kind, t.a, t.b);
       }
     }
@@ -583,7 +584,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function synced({ from, at, rows }, x) {
     const u = x - from, j = Math.min(rows.length - 1, Math.max(0, u + (at - from) * smooth(u / SLIP)));
     const i = Math.min(rows.length - 2, Math.floor(j));
-    return blendPose(new Pose(rows[0].build), rows[i], rows[i + 1], j - i);
+    return blendPose(blankPose(rows[0].build), rows[i], rows[i + 1], j - i);
   }
 
   function show(f) {
@@ -777,7 +778,7 @@ export function createSession(approach, { fade = 0, ...opts } = {}) {
       const seen = new Map(), own = (id) => { if (!seen.has(id)) { const P = read(id); seen.set(id, P ? mine(P) : null); } return seen.get(id); };
       const back = (id, i) => { const P = (hist[i] && hist[i].get(id)) || null; return P && fresh && !P.p ? P.get() : P; };
       // Remembered poses a display frame apart are respaced to one step.
-      const apart = (P, Q, k) => (!P || !Q || Math.abs(k - DT) < 1e-3 || !(k > 1e-3) ? Q : blendPose(new Pose(P.build), P, Q, Math.min(3, DT / k)));
+      const apart = (P, Q, k) => (!P || !Q || Math.abs(k - DT) < 1e-3 || !(k > 1e-3) ? Q : blendPose(blankPose(P.build), P, Q, Math.min(3, DT / k)));
       const poseOf = (id, o = {}) => {
         if (o.prior) {
           const i = o.ago ? 1 : 0, D = drawn && hist[i] ? drawn(id, i) : null; o.final = !!D;

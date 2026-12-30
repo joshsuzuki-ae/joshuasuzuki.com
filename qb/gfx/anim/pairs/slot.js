@@ -16,7 +16,7 @@
 import { createSession, rescale } from "./director.js";
 import { lyingPoints } from "./replay.js";
 import { buildOf } from "./sim-adapter.js";
-import { Pose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
+import { blankPose, BONES, BUILDS, toLocal, fromLocal } from "./rig.js";
 import { APPROACHES, DEFAULT, init } from "./approaches/index.js";
 
 // The carrier's ball arm while he only braces, left to the layer.
@@ -67,7 +67,7 @@ const IN = { rot: null, pelvis: null, socket: null }, AT = [0.5, 0.5, 0];
 const buildFor = (m) => (BUILDS[m.build] ? m.build : buildOf(m.it ? m.it.p : {}));
 const read = (m, pose = m.base, f = m.frame) => {
   // Other builds are read on the nearest of these.
-  const P = new Pose(buildFor(m));
+  const P = blankPose(buildFor(m));
   P.k = f.k;
   IN.rot = pose.q; IN.pelvis = pose.p; IN.socket = pose.s; AT[0] = f.x; AT[1] = f.y;
   return fromLocal(P, IN, AT, f.face);
@@ -81,7 +81,7 @@ class Later {
     this.P = null;
   }
   get() {
-    if (!this.P) { const P = (this.P = new Pose(this.build)); P.k = this.k; AT[0] = this.x; AT[1] = this.y; fromLocal(P, this, AT, this.face); }
+    if (!this.P) { const P = (this.P = blankPose(this.build)); P.k = this.k; AT[0] = this.x; AT[1] = this.y; fromLocal(P, this, AT, this.face); }
     return this.P;
   }
 }
