@@ -79,7 +79,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   const inside = eyes.size ?? EYES.size, inBall = eyes.ball ?? EYES.ball;
   const passes = new Map();
   const passFor = (sk) => { if (!passes.has(sk)) passes.set(sk, fitThrow(sk, passer === true ? undefined : passer)); return createThrow(sk, passes.get(sk)); };
-  const driver = createDriver(clips, theme, clear, true, () => men);
+  const driver = createDriver(clips, theme, clear);
   const men = new Map(), info = new Map();
   const tmp = makeFK();
   const F = { play: null, ctx: null, holder: null, dt: 0, cut: false, made: driver.captured.made, down: driver.captured.down };

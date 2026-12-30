@@ -1,7 +1,5 @@
 import { hypot2, hypot3, unit3, unitInto, square3, set3, v3, apartSegs } from "./legacy-math.js";
 import { DIM, solve, solveInto, buildOf, hashId, basePose } from "./rig.js";
-import { LATER, createFrames, createWaiting, made as madeNow, wait, waited, unpack, oweHands, waitingOf, rewind, done, forget, settleNear, stateOf, keepRaw, mendArms } from "./captured-later.js";
-import { createClocks, keyOf } from "./captured-clocks.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { FIGHT, createFight, stepFight, fighting, rockBody, chopSpot, clearOf, nextChop, chopDue, snapKey } from "./player-fight.js";
 import { createFreeSteps, stepFree, legsFree, throwFree, trunkFree, easeFree, seedFree, keepFree, levelFree } from "./free-animation-steps.js";
@@ -771,7 +769,6 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
       const to = [hips[0] + gx + u * cw - v * sw + lx * lead, hips[1] + gy + u * sw + v * cw + ly * lead];
       if (chopping) {
         const hx = hips[0] + wentX + gx, hy = hips[1] + wentY + gy;
-        if (near && near.wake) near.wake(to[0], to[1], 2.5 * k);
         if (near) clearOf(to, [L.hip[0] + gx, L.hip[1] + gy], near, fight.id, k);
         // Within his own stance: not far toward his man, out to the side
         // or behind him.
@@ -1380,13 +1377,15 @@ function snapOf(state) {
   return SNAP.key;
 }
 
-// Kinds whose joints may wait (captured-later.js): nothing of them depends
-// on another man or on the ball.
-const WAITS = { run: 1, stand: 1, backpedal: 1, shuffle: 1, carry: 1, wait: 1, rush: 1, celebrate: 1, clap: 1, dejected: 1, up: 1, over: 1, pump: 1, huddle: 1, three: 1, two: 1, rb: 1, wr: 1, lb: 1, db: 1 };
+// "free:fwd" and the like, made once.
+const KEYS = {};
+for (const b of ["held", "still", "free"]) {
+  KEYS[b] = {};
+  for (const g of ["fwd", "back", "backLow", "side", "sideOther"]) KEYS[b][g] = `${b}:${g}`;
+}
+const keyOf = (base, g) => KEYS[base][g] || `${base}:${g}`;
 
-// `later`: { may(it, ctx) } when the caller reads most figures only now and
-// then (captured-later.js). Without it every figure is made at once.
-export function createCaptured(lib, later = null) {
+export function createCaptured(lib) {
   const { clips, sample } = lib;
   const recs = new Map();
   const A = new Float32Array(N * 3);
@@ -1499,110 +1498,7 @@ export function createCaptured(lib, later = null) {
   // Where every man's legs were last drawn, for fighting feet to avoid.
   const legsOf = new Map(), nearby = [];
   let legsAt = 0;
-  // Whether this call of joints() makes a frame that waited.
-  let catching = false;
-  const clocks = later ? createClocks(clips, { REACTS, CHEERS, SHIFTS, FIXED, HELD, STILL, CLOSE, TRENCH_MEN, ARM_BY, STOPS, COASTS, BANKS, BOW, BOWS, THREE_RISE, SLIVER, CADENCE, BLEND, TAKE_CROSS, TAKE_SWITCH, QUICK, TURNS_TO }) : null;
-  const waiting = later ? new Map() : null, frames = later ? createFrames((seq) => { for (const S of waiting.values()) if (S.n && S.list[0].G.seq < seq) wake(S); }) : null;
-  const counts = { made: 0, waited: 0, woken: 0, caught: 0, cut: 0 };
-
-  // Whether nothing this frame does to him depends on another man, on the
-  // ball or on where his hands and feet have been.
-  function mayWait(it, ctx, now, r) {
-    const p = it.p, q = it.pose, s = ctx.state;
-    if (!r.has || r.down || r.rise >= 0 || r.free || r.feet || r.reached || r.met || r.lets || r.dropped || r.stood || r.fought || r.level) return false;
-    if (!WAITS[q.kind] || q.handTarget || q.engaged || q.beaten || q.free || q.helmet || it.glide || !it.build || q.face == null || ctx.snap || ctx.eyes === p.id || p === s.qb || p.pos === "QB") return false;
-    const dx = it.x - r.x, dy = it.y - r.y;
-    if (dx * dx + dy * dy > 2.2) return false;
-    if (s.catchFrom && s.catchFrom.id === p.id && s.carrier === p.id && s.t - s.catchFrom.t < TUCK[1] + 0.05) return false;
-    const F = r.fight;
-    if (!F && CLOSE[q.kind]) return false;
-    if (F) {
-      if (F.w > 0 || F.up > 0 || F.idle > 0 || F.snap !== snapOf(s)) return false;
-      if (ctx.replay && !ctx.huddle && s.phase !== "presnap") {
-        const ran = s.t + playLead(ctx) - r.seen;
-        if (ran < -0.03 || ran > Math.max(0, now - r.t) + 0.06) return false;
-      }
-    }
-    return true;
-  }
-
-  // Makes the frames a man has waiting.
-  function wake(S) {
-    const n = S.n;
-    counts.woken++; counts.caught += n;
-    if (S.dropped) counts.cut++;
-    rewind(S);
-    // Hands let go of a man before the frames kept are taken as back.
-    const H = S.dropped ? handState.get(S.id) : null;
-    if (H) for (const a of H.arms) a.active = a.wasEng = false;
-    let J = null;
-    for (let i = 0; i < n; i++) {
-      const R = S.list[i], G = R.G;
-      G.ctx.playDt = R.playDt;
-      catching = true;
-      const it = unpack(S, R);
-      J = it.J = step1(it, G.ctx, R.now, R.scale);
-      catching = false;
-      if (i === n - 1) keepRaw(S, J);
-      if (G.hands) {
-        // (Frames let go may have given him a hand state.)
-        if (S.owedRush && !handState.has(S.id)) handState.set(S.id, newHands(G.handsAt));
-        S.owedRush = false;
-        if (R.rush || handState.has(S.id)) handsLater(it, G);
-        else if (G.live) noteHands(it, G.handsAt);
-      }
-    }
-    if (S.heldAt >= 0) {
-      const was = lastHands.get(S.id);
-      if (was && !handState.has(S.id)) was.t = S.heldAt;
-      S.heldAt = -1;
-    }
-    const o = legsOf.get(S.id);
-    if (o) keepLegs(legsOf, nearby, S.id, J, o.t);
-    done(S, J);
-  }
-  const wakeId = (id) => { const S = waiting.get(id); if (S && S.n) wake(S); };
-
   function joints(it, ctx, now, scale) {
-    if (!later) return step1(it, ctx, now, scale);
-    const id = it.p.id;
-    let S = waiting.get(id);
-    if (S !== undefined && LATER.on && (now - S.awake >= LATER.stays || now < S.awake) && S.n < LATER.limit && mayWait(it, ctx, now, S.r) && later.may(it, ctx)) {
-      const R = wait(S, it, frames.of(ctx, now), ctx, now, scale);
-      R.rush = it.pose.kind === "rush" && !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
-      const C = clocks(S.r, it, ctx, now, scale);
-      if (now !== legsAt) ageLegs(now);
-      let o = legsOf.get(id);
-      if (!o) legsOf.set(id, (o = { id, x: 0, y: 0, t: now, legs: [[0, 0, 0, 0], [0, 0, 0, 0]] })), nearby.push(o);
-      o.x = it.x; o.y = it.y; o.t = now;
-      counts.waited++;
-      return waited(S, R, C.dt, C.cf, C.sf, C.clean);
-    }
-    if (S && S.n) {
-      // A cut keeps nothing of the frames before it, unless he goes down.
-      if (ctx.snap && it.pose.kind !== "down") { forget(S); S.r.ends = null; S.r.plant = null; }
-      else wake(S);
-    }
-    const J = step1(it, ctx, now, scale);
-    counts.made++;
-    if (!S) waiting.set(id, (S = createWaiting(it.p, recs.get(id), wake)));
-    madeNow(S, J, S.r.x, S.r.y, (it.pose.face ?? it.p.facing) + (it.bend || 0), it.pose.pelvisZ);
-    return J;
-  }
-
-  if (later) nearby.wake = (x, y, d) => {
-    for (let i = 0; i < nearby.length; i++) { const o = nearby[i]; if (Math.abs(o.x - x) < d && Math.abs(o.y - y) < d) wakeId(o.id); }
-  };
-  function ageLegs(now) {
-    legsAt = now;
-    for (let i = nearby.length - 1; i >= 0; i--) {
-      if (Math.abs(now - nearby[i].t) <= 0.3) continue;
-      legsOf.delete(nearby[i].id);
-      nearby.splice(i, 1);
-    }
-  }
-
-  function step1(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
     const build = it.build || (it.build = buildOf(p, it.uni));
@@ -2043,7 +1939,7 @@ export function createCaptured(lib, later = null) {
         // has: his own upper body on the recorded legs. A free pass rusher
         // keeps his rush torso and eases his arms smoothly into the sprint.
         if (HELD[kind]) wear(L, P, 0, 1, kind === "rush" ? r.hold : 1);
-        else if ((Math.abs(pose.look || 0) > 0.01 || pose.chest != null)) lookRound(L, pose.look || 0, pose.chest ?? null);
+        else if (Math.abs(pose.look || 0) > 0.01 || pose.chest != null) lookRound(L, pose.look || 0, pose.chest ?? null);
         if (kind === "pocket") {
           // A quarterback with the ball keeps one height, dropping, set and
           // hitching. The takes were walked upright, their hips a sixth of
@@ -2396,7 +2292,6 @@ export function createCaptured(lib, later = null) {
       const engaged = !!(up && pose.engaged && ht && ht.role !== "sackReach");
       const at = fight.at || (fight.at = [0, 0, 0, 0, 0, 0, 0, 0, 0]);
       at[0] = J.pelvis[0]; at[1] = J.pelvis[1]; at[2] = J.head[0]; at[3] = J.head[1]; at[4] = J.head[2]; at[5] = cf; at[6] = sf; at[7] = vx; at[8] = vy;
-      if (engaged && waiting) wakeId(ht.id);
       const foe = engaged && recs.get(ht.id) && recs.get(ht.id).fight ? recs.get(ht.id).fight.at : null;
       let gap = 1, heads = 0.4, squarely = 1, ax = cf, ay = sf;
       if (foe) {
@@ -2466,10 +2361,15 @@ export function createCaptured(lib, later = null) {
         r.faceWas = face; r.drawn = J; r.drawnX = x; r.drawnY = y;
       }
     if (plainly) { r.fought = r.shown; drawnOf(J, r.shown.now); r.shown.face = face; r.shown.k = k; }
-    if (!catching) {
-      if (now !== legsAt) ageLegs(now);
-      keepLegs(legsOf, nearby, p.id, J, now);
+    if (now !== legsAt) {
+      legsAt = now;
+      for (let i = nearby.length - 1; i >= 0; i--) {
+        if (Math.abs(now - nearby[i].t) <= 0.3) continue;
+        legsOf.delete(nearby[i].id);
+        nearby.splice(i, 1);
+      }
     }
+    keepLegs(legsOf, nearby, p.id, J, now);
     if (!rel) return J;
     J.release = rel;
     // (From the next frame he is put there. That step is not ground his
@@ -2500,63 +2400,13 @@ export function createCaptured(lib, later = null) {
   // Where each man's hands were from his shoulders on the last frame, for
   // one whose hands are first placed mid-play.
   const lastHands = new Map();
-  const solo = [null];
-  const newHands = (t) => ({
-    t,
-    arms: [
-      { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
-      { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
-    ],
-  });
-  function handsLater(it, G) {
-    solo[0] = it;
-    G.ctx.playDt = G.handsDt;
-    placeHands(solo, G.ctx, G.handsAt, true);
-    solo[0] = null;
-  }
-  // Figures handed back from an earlier frame (captured-later.js). Those
-  // whose hands are placed are made now and take this pass as any other.
-  function handedBack(list, now, live) {
-    for (let i = 0; i < list.length; i++) {
-      const it = list[i], S = it.J ? stateOf(it.J) : undefined;
-      if (S === undefined || !S.given || S.at === now) continue;
-      if (S.n) {
-        const q = it.pose;
-        if (!handState.has(S.id) && !(live && q && CLOSE[q.kind]) && !(q && q.handTarget)) { if (live) S.heldAt = now; continue; }
-        wake(S);
-      }
-      mendArms(S);
-    }
-  }
-  // Figures that wait and that this frame's hands would read are made
-  // first. A rusher with nobody near has nothing to keep his hands off.
-  function handsAhead(list, live) {
-    if (!live) return;
-    for (let i = 0; i < list.length; i++) {
-      const it = list[i];
-      if (!it.J || !it.pose) continue;
-      const ht = it.pose.handTarget, line = CLOSE[it.pose.kind];
-      if (ht) { wakeId(it.p.id); wakeId(ht.id); }
-      if (!line) continue;
-      for (let j = 0; j < list.length; j++) {
-        const o = list[j];
-        if (o === it || !o.J) continue;
-        const dx = o.x - it.x, dy = o.y - it.y;
-        if (dx * dx + dy * dy > 2.56 || isDown(o.p.id) || o.pose.kind === "down") continue;
-        wakeId(o.p.id);
-        wakeId(it.p.id);
-      }
-    }
-  }
-  function placeHands(list, ctx, now, alone = false) {
+  function placeHands(list, ctx, now) {
     if (!list || !list.length) return;
     if (ctx.snap) {
       handState.clear();
       lastHands.clear();
     }
     const live = !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
-    const waits = waiting !== null && !alone;
-    if (waits) { handedBack(list, now, live); handsAhead(list, live); }
     byId.clear();
     capsCache.clear();
     if (live) for (let i = 0; i < list.length; i++) {
@@ -2575,7 +2425,13 @@ export function createCaptured(lib, later = null) {
     const stateOf = (id) => {
       let st = handState.get(id);
       if (!st) {
-        st = newHands(now);
+        st = {
+          t: now,
+          arms: [
+            { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
+            { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
+          ],
+        };
         handState.set(id, st);
         // (Coming into a block from a run, his hands set off from where
         // they were, not from the man.)
@@ -3035,17 +2891,13 @@ export function createCaptured(lib, later = null) {
     blockers.length = 0;
     rushers.length = 0;
     rest.length = 0;
-    let owed = null;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       if (!it.J) continue;
       const role = it.pose && it.pose.handTarget ? it.pose.handTarget.role : "";
       if (role === "block" || role === "runBlock") blockers.push(it);
       else if (role === "rush" || role === "fight" || role === "sackReach") rushers.push(it);
-      else if (waits && waitingOf(it.J)) {
-        const S = waitingOf(it.J), G = S.list[S.n - 1].G;
-        if (S.at === now && G !== owed) { oweHands(G, now, ctx.playDt); G.live = live; owed = G; }
-      } else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
+      else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
     }
     for (let i = 0; i < blockers.length; i++) processOne(blockers[i], false);
     for (let i = 0; i < rushers.length; i++) processOne(rushers[i], true);
@@ -3054,23 +2906,19 @@ export function createCaptured(lib, later = null) {
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         if (!it.J || handState.has(it.p.id)) continue;
-        if (waits && waitingOf(it.J)) continue;
-        noteHands(it, now);
+        let was = lastHands.get(it.p.id);
+        if (!was) lastHands.set(it.p.id, (was = { t: 0, rel: [[0, 0, 0], [0, 0, 0]], el: [[0, 0, 0], [0, 0, 0]] }));
+        was.t = now;
+        for (let h = 0; h < 2; h++) {
+          const a = it.J.arms[h];
+          subInto(was.rel[h], a.hand, a.sh);
+          subInto(was.el[h], a.elbow, a.sh);
+        }
       }
     if (onPlayClock(ctx)) {
       keepArms(blockers);
       keepArms(rushers);
       keepArms(rest);
-    }
-  }
-  function noteHands(it, now) {
-    let was = lastHands.get(it.p.id);
-    if (!was) lastHands.set(it.p.id, (was = { t: 0, rel: [[0, 0, 0], [0, 0, 0]], el: [[0, 0, 0], [0, 0, 0]] }));
-    was.t = now;
-    for (let h = 0; h < 2; h++) {
-      const a = it.J.arms[h];
-      subInto(was.rel[h], a.hand, a.sh);
-      subInto(was.el[h], a.elbow, a.sh);
     }
   }
   function keepArms(group) {
@@ -3099,7 +2947,7 @@ export function createCaptured(lib, later = null) {
     const r = recs.get(id), F = r ? r.fight : null;
     return F && fighting(F) ? F.trunk.pitch : 0;
   };
-  return { joints, placeHands, ...(later ? { counts, settle: wakeId } : null), surge: surgeOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
+  return { joints, placeHands, surge: surgeOf, made: (id) => { const r = recs.get(id); return r ? r.key : ""; }, down: isDown, slid: (id) => { const r = recs.get(id); return (r && r.slid) || NOWHERE; } };
 }
 
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
@@ -3598,7 +3446,7 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
       for (let i = 0; i < targetArmCaps.length; i++) {
         const cap = targetArmCaps[i];
         if (apartSegs(elbow, h0, cap[0], cap[1], 0, 0, cap[2] + rFore + 0.03)) continue;
-          const pF = cap[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, cap[0], cap[1], 0, 0));
+        const pF = cap[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, cap[0], cap[1], 0, 0));
         if (pF > foreArmPen) foreArmPen = pF;
       }
     }
@@ -3885,7 +3733,6 @@ export function createEyeGuard() {
         // yard from there, one who slid three, and a man on his feet again
         // after going down is put a step from where he was in one frame,
         // with no part of him moving.)
-        settleNear(it.J, eye[0], eye[1], was.has(it.p.id) ? Infinity : LENS.reach + 1);
         const dx = it.J.pelvis[0] - eye[0], dy = it.J.pelvis[1] - eye[1];
         const far = hypot2(dx, dy);
         nearest = Math.min(nearest, far);

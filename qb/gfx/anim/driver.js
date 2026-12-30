@@ -9,7 +9,6 @@ import { tapeEase } from "./ease.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
 import { createAvoid } from "./avoid.js";
 import { createLanes } from "./lanes.js";
-import { createLater } from "./legacy.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -21,14 +20,12 @@ const DUST = 1e-6;
 const undust = (dt) => (dt > DUST ? dt : 0);
 const NONE = [];
 
-// `men`: gives the core's players (legacy.js); their source figures are
-// then made only when read.
-export function createDriver(clips, theme, clear = true, avoid = true, men = null) {
+export function createDriver(clips, theme, clear = true, avoid = true) {
   const around = clear && avoid ? createAvoid() : null;
   const aside = createClear(), lanes = createLanes();
   // After the whistle a man going round the camera starts from there.
   const spaced = { get(id) { const a = apart.get(id), o = lanes.get(id); return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a; }, gliding: (id) => apart.gliding(id) };
-  const captured = createCaptured(clips, men ? createLater(men) : null);
+  const captured = createCaptured(clips);
   const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = createApart(), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
