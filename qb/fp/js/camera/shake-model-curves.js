@@ -75,66 +75,59 @@ const twice = (keys, k = 1, late = 0.5, flip = 1) => {
   return out;
 };
 
-// The measured stride of a runner at full speed: the mean of ten strides,
-// 4.5 footfalls a second, from the low point of one footfall.
-const RUN_PITCH = [-20.0, -17.8, -12.8, -5.7, 2.4, 10.4, 17.0, 21.1, 22.2, 20.1, 15.3, 8.5, 0.5, -7.6, -14.4, -19.0, -20.6, -19.1, -14.9, -8.6, -1.2, 6.1, 12.3, 16.4, 17.8, 16.4, 12.4, 6.3, -1.0, -8.5, -14.9, -19.0];
-const RUN_ROLL = [1.0, -2.0, -4.8, -7.4, -9.7, -11.6, -13.0, -13.8, -14.1, -13.9, -13.2, -12.0, -10.5, -8.6, -6.4, -3.8, -1.0, 2.0, 4.8, 7.4, 9.7, 11.6, 13.0, 13.8, 14.1, 13.9, 13.2, 12.0, 10.5, 8.6, 6.4, 3.8];
-const RUN_YAW = [-1.3, -2.4, -3.4, -4.0, -4.5, -4.7, -5.0, -5.2, -5.2, -5.0, -4.4, -3.6, -2.6, -1.7, -0.8, 0.2, 1.3, 2.4, 3.4, 4.0, 4.5, 4.7, 5.0, 5.2, 5.2, 5.0, 4.4, 3.6, 2.6, 1.7, 0.8, -0.2];
-// A quarterback carries his head a little quieter than that runner. The
-// low point is drawn in a touch so each landing reads.
-const RUN_GAIN = 0.85;
-const firm = (v, top) => {
-  const x = v / top;
-  return (x < 0 ? -Math.pow(-x, 1.25) * 1.12 : Math.pow(x, 0.92) * 0.94) * top * RUN_GAIN;
-};
+// The measured stride of a runner at full speed: the mean of ten strides
+// at 4.5 footfalls a second, from the low point of one footfall, kept to
+// its first few harmonics. Roll runs a quarter stride off the pitch.
+const RUN_PITCH = [-27.6, -23.6, -12.9, 1.2, 14.7, 23.9, 26.6, 22.6, 12.8, -0.3, -13.6, -23.4, -27.1, -23.2, -12.9, 0.9, 14.2, 23.5, 26.5, 22.7, 13.0, -0.3, -13.8, -23.9];
+const RUN_ROLL = [0.0, -3.9, -7.5, -10.6, -13.0, -14.7, -15.3, -15.0, -13.6, -11.3, -8.1, -4.4, -0.3, 3.9, 7.8, 11.1, 13.6, 15.1, 15.6, 15.0, 13.3, 10.8, 7.6, 3.9];
+const RUN_YAW = [-2.9, -5.2, -7.2, -8.6, -9.5, -9.8, -9.4, -8.3, -6.7, -4.6, -2.2, 0.3, 2.9, 5.2, 7.2, 8.6, 9.5, 9.8, 9.4, 8.3, 6.7, 4.6, 2.2, -0.3];
+// Our narrower lens shows the same angle larger, and a quarterback carries
+// his head a little quieter than that runner.
+const RUN_GAIN = 0.52;
 const scaled = (t, k) => ({ table: t.map((v) => v * k) });
 
 export const STRIDES = Object.freeze({
   run: stride(4.2, 8, {
-    pitch: { table: RUN_PITCH.map((v) => firm(v, 21)) },
+    pitch: scaled(RUN_PITCH, RUN_GAIN),
     roll: scaled(RUN_ROLL, RUN_GAIN),
-    yaw: scaled(RUN_YAW, 0.6),
+    yaw: scaled(RUN_YAW, 0.3),
     // The drawn eye already bobs and sways with the animated head, so the
     // strides add little travel of their own.
-    up: { table: RUN_PITCH.map((_, k) => RUN_PITCH[(k + 2) % 32] * 0.5) },
-  }, { pitch: -3, up: -5 }),
+    up: scaled(RUN_PITCH, 0.2),
+  }, { pitch: -2 }),
 
   // Short, quick steps straight back on the balls of the feet: a tap, a
   // light float, the chin held level.
   backpedal: stride(3.6, 2.6, {
-    pitch: twice([0, -6.5, 0.07, -3.2, 0.2, 2.6, 0.32, 3.4, 0.43, 0.6], 0.85),
-    up: twice([0, -9, 0.08, -6, 0.26, 6, 0.4, 2], 0.85),
-    roll: [0.08, -4.6, 0.3, -3.2, 0.58, 4.2, 0.8, 3.0],
-    yaw: [0.05, -1.4, 0.55, 1.4],
-  }, { pitch: 1.5, up: -6 }),
+    pitch: twice([0, -7, 0.1, -3.5, 0.24, 4, 0.34, 4.2, 0.44, 0], 0.88),
+    up: twice([0, -7, 0.26, 5], 0.88),
+    roll: [0.1, -5, 0.3, -3.6, 0.6, 4.6, 0.8, 3.4],
+  }, { pitch: 1, up: -4 }),
 
   // The crossover drop of a right-handed passer: a long reach with the
   // right foot, then the left crosses over it. Hips open to the right.
   drop: stride(3.5, 5.2, {
-    pitch: [0.03, -11, 0.12, -5, 0.3, 6.5, 0.44, 3.5, 0.58, -7, 0.66, -3.5, 0.8, 5, 0.93, 1],
-    up: [0.02, -12, 0.28, 8, 0.57, -8, 0.8, 6],
-    roll: [0.1, -10, 0.32, -7, 0.64, 6, 0.84, 3],
-    yaw: [0.08, -3.6, 0.34, -2.2, 0.62, 2.4, 0.86, 1],
-  }, { roll: -3, yaw: -1.5, up: -8, pitch: 1 }),
+    pitch: [0.03, -11, 0.14, -5, 0.3, 7.5, 0.45, 4, 0.58, -7.5, 0.68, -3.5, 0.81, 5.5, 0.93, 0.5],
+    up: [0.02, -9, 0.28, 6, 0.57, -6, 0.8, 5],
+    roll: [0.1, -10, 0.32, -7, 0.64, 6.5, 0.84, 3.5],
+    yaw: [0.1, -1.6, 0.62, 1.2],
+  }, { roll: -2.5, up: -5, pitch: 1 }),
 
   // Shuffling to the right: the lead foot reaches, the trail foot closes
   // up under him. Low and gliding, the eyes kept quiet.
-  shuffle: stride(4.4, 2.8, {
-    pitch: [0.04, -3.0, 0.24, 1.4, 0.46, -2.0, 0.66, 1.0, 0.88, 0.6],
-    up: [0.03, -6, 0.24, 3, 0.46, -4, 0.7, 2],
-    right: [0.06, -5, 0.26, 6, 0.48, 1, 0.7, 3],
+  shuffle: stride(4.2, 2.8, {
+    pitch: [0.04, -3.2, 0.24, 1.8, 0.46, -2.2, 0.7, 1.4],
+    up: [0.03, -5, 0.24, 3, 0.46, -3, 0.7, 2],
+    right: [0.06, -4, 0.26, 5, 0.48, 1, 0.7, 2.5],
     roll: [0.08, 1.5, 0.26, -3.6, 0.5, -0.8, 0.7, -2.4],
-    yaw: [0.26, -1.0, 0.7, 0.6],
-  }, { roll: -2.5, up: -6 }),
+  }, { roll: -3, up: -4 }),
 
   // Climbing the pocket: compact steps forward, weight over the toes.
   climb: stride(3.6, 3, {
-    pitch: twice([0, -3.4, 0.1, -1.6, 0.28, 1.8, 0.42, 0.4], 0.8),
-    up: twice([0, -6, 0.26, 4], 0.8),
-    ahead: twice([0, -3, 0.25, 4]),
-    roll: [0.1, -2.8, 0.6, 2.4],
-    right: [0.1, 4, 0.6, -4],
-  }, { pitch: -1.5, up: -6 }),
+    pitch: twice([0, -3.6, 0.12, -1.6, 0.28, 2.4, 0.42, 0.5], 0.85),
+    up: twice([0, -5, 0.26, 3.5], 0.85),
+    roll: [0.1, -3, 0.6, 2.6],
+  }, { pitch: -1.2, up: -4 }),
 });
 
 // Adds stride `S` at `u` (0..1) into `acc`. `side` -1 mirrors it.
@@ -168,91 +161,94 @@ export function addClip(acc, C, t, g, k = 1) {
   for (let c = 0; c < 6; c++) acc[c] += (T[a + c] + (T[a + 6 + c] - T[a + c]) * f) * g[c] * k;
 }
 
+// One push and its return: out to `peak` in `rise` seconds, then home
+// over `back`, swinging `over` of the peak past rest on the way.
+const pulse = (peak, rise, back, over = 0) => (over > 0
+  ? [rise, peak, rise + back * 0.5, -peak * over, rise + back * 0.8, -peak * over * 0.35]
+  : [rise, peak, rise + back * 0.4, peak * 0.4, rise + back * 0.75, peak * 0.1]);
+
 // Clips marked "to the right" are mirrored for the left.
 export const CLIPS = Object.freeze({
   // The ball hits his hands and he sinks to push off.
-  snap: clip(0.42, { pitch: [0.07, -5, 0.22, 1.2], up: [0.1, -12, 0.28, 2] }),
+  snap: clip(0.5, { pitch: pulse(-9, 0.16, 0.34), up: pulse(-8, 0.16, 0.34) }),
 
   // Top of the drop: the back foot digs in, his weight rides over it, then
-  // rocks forward onto the front foot and sets.
-  plant: clip(0.62, {
-    up: [0.09, -16, 0.26, 3, 0.4, -3],
-    pitch: [0.08, 5, 0.24, -7.5, 0.4, 1.5],
-    roll: [0.1, -6, 0.3, 2.5],
-    yaw: [0.1, -2, 0.3, 1.2],
+  // comes down over his feet and sets.
+  plant: clip(0.5, {
+    pitch: [0.06, 2.5, 0.18, -8, 0.34, -2],
+    roll: pulse(-5, 0.12, 0.38),
+    up: pulse(-10, 0.14, 0.36),
   }),
 
   // A hitch: one crisp gather forward.
-  hitch: clip(0.46, { up: [0.08, -10, 0.2, 4, 0.32, -5], pitch: [0.1, -4.5, 0.26, 1.8, 0.36, -1], ahead: [0.16, 10, 0.34, -2] }),
+  hitch: clip(0.42, { pitch: pulse(-5, 0.12, 0.3), up: pulse(-7, 0.1, 0.32), ahead: pulse(6, 0.16, 0.26) }),
 
   // Pushing off forward. `push` and `pushSide` are mixed by direction.
-  push: clip(0.6, { pitch: [0.12, -12, 0.3, -6, 0.46, 1.5], ahead: [0.16, 12], up: [0.1, -20, 0.32, 5] }),
-  pushBack: clip(0.5, { pitch: [0.12, 6, 0.32, -1.5], ahead: [0.14, -10], up: [0.1, -14, 0.3, 3] }),
-  pushSide: clip(0.6, { roll: [0.14, -16, 0.34, -7, 0.48, 1.5], right: [0.16, 12], yaw: [0.16, -3], up: [0.1, -18, 0.32, 4], pitch: [0.12, -5, 0.34, 1] }),
+  push: clip(0.55, { pitch: pulse(-15, 0.16, 0.39), up: pulse(-12, 0.14, 0.4) }),
+  pushBack: clip(0.5, { pitch: pulse(7, 0.14, 0.36), up: pulse(-10, 0.12, 0.38) }),
+  pushSide: clip(0.55, { roll: pulse(-18, 0.16, 0.39), pitch: pulse(-8, 0.14, 0.4), right: pulse(8, 0.16, 0.39), up: pulse(-12, 0.14, 0.4) }),
 
   // Pulling up from a run forward: the chest carries on, the knees take it.
-  stop: clip(0.62, { pitch: [0.1, -15, 0.3, 4, 0.46, -1.2], ahead: [0.12, 16, 0.34, -4], up: [0.12, -26, 0.34, 4, 0.48, -3] }),
-  stopSide: clip(0.6, { roll: [0.11, -16, 0.32, 4, 0.47, -1], right: [0.12, 14, 0.34, -3], up: [0.12, -22, 0.34, 3], pitch: [0.12, -5, 0.32, 1.5] }),
+  stop: clip(0.55, { pitch: pulse(-16, 0.12, 0.43, 0.15), ahead: pulse(10, 0.12, 0.4), up: pulse(-16, 0.14, 0.4) }),
+  stopSide: clip(0.55, { roll: pulse(-18, 0.12, 0.43, 0.15), right: pulse(10, 0.12, 0.4), up: pulse(-14, 0.14, 0.4), pitch: pulse(-6, 0.14, 0.4) }),
 
   // Cutting to the right: load the left foot, drop the hips, throw the
-  // shoulders right and drive out of it.
-  cut: clip(0.62, {
-    roll: [0.05, 4, 0.17, -30, 0.32, -17, 0.48, 3],
-    up: [0.1, -30, 0.24, -16, 0.4, 6],
-    pitch: [0.1, -13, 0.3, 3, 0.45, -1],
-    yaw: [0.18, -7, 0.4, 1.5],
-    right: [0.06, -6, 0.24, 16],
+  // shoulders right and come back level with one small swing past.
+  cut: clip(0.65, {
+    roll: [0.18, -40, 0.28, -24, 0.4, 7, 0.52, 2],
+    pitch: pulse(-7, 0.14, 0.45),
+    up: pulse(-12, 0.14, 0.45),
+    yaw: pulse(-5, 0.2, 0.4),
   }),
 
   // Tucking the ball as he becomes a runner.
-  tuck: clip(0.4, { pitch: [0.1, -8, 0.26, 2], up: [0.1, -12, 0.26, 3], roll: [0.12, -6] }),
+  tuck: clip(0.4, { pitch: pulse(-7, 0.12, 0.28), roll: pulse(-5, 0.12, 0.28) }),
 
   // Right-handed throw: the shoulders come through to the left and the
   // head follows the ball down and over the front foot.
-  throw: clip(0.62, {
-    pitch: [0.05, 2.5, 0.17, -13, 0.36, -4, 0.5, 0.8],
-    yaw: [0.16, 6, 0.38, 2],
-    roll: [0.18, 11, 0.4, 2],
-    ahead: [0.16, 22, 0.4, 5],
-    up: [0.18, -16, 0.42, 2],
-    right: [0.18, -8],
+  throw: clip(0.55, {
+    pitch: [0.05, 2, 0.17, -14, 0.34, -4],
+    yaw: pulse(5, 0.17, 0.38),
+    roll: pulse(10, 0.18, 0.37),
+    ahead: pulse(14, 0.17, 0.38),
+    up: pulse(-10, 0.18, 0.37),
   }),
 
-  // Struck from the left: head and shoulders go right.
-  knock: clip(0.34, {
-    roll: [0.05, -40, 0.16, 9, 0.26, -2],
-    yaw: [0.05, -18, 0.17, 4],
-    pitch: [0.05, -20, 0.16, 6, 0.26, -1.5],
-    right: [0.06, 26, 0.2, -4],
-    up: [0.07, -22, 0.2, 4],
+  // Struck from the left: head and shoulders go right and come straight
+  // back. The timing is that of a measured hit.
+  knock: clip(0.36, {
+    roll: pulse(-50, 0.07, 0.29, 0.08),
+    yaw: pulse(-24, 0.1, 0.26),
+    pitch: pulse(26, 0.07, 0.29, 0.08),
+    right: pulse(16, 0.07, 0.29),
   }),
-  // Struck from in front: the chin comes up, then he folds.
-  knockFront: clip(0.34, { pitch: [0.05, 22, 0.17, -10, 0.27, 2], ahead: [0.06, -26, 0.2, 5] }),
+  // Struck from in front: the chin comes up.
+  knockFront: clip(0.36, { pitch: pulse(22, 0.07, 0.29, 0.08), ahead: pulse(-16, 0.07, 0.29) }),
 
-  // Running through an arm tackle from the left: shrugged off, a stumble
-  // step, and back over his feet.
-  shrug: clip(0.6, {
-    roll: [0.06, -42, 0.2, 14, 0.34, -12, 0.48, 3],
-    yaw: [0.07, -16, 0.22, 6, 0.38, -2],
-    pitch: [0.07, -22, 0.2, 6, 0.32, -12, 0.46, 2],
-    up: [0.08, -30, 0.2, -6, 0.32, -20],
-    right: [0.08, 28, 0.3, 6],
+  // Running through an arm tackle from the left: shrugged off to the
+  // right, dipping as he pulls free, with one soft rebound.
+  shrug: clip(0.5, {
+    roll: pulse(-50, 0.08, 0.42, 0.15),
+    yaw: pulse(-18, 0.1, 0.4),
+    pitch: pulse(-22, 0.12, 0.38),
+    up: pulse(-18, 0.14, 0.36),
+    right: pulse(16, 0.08, 0.4),
   }),
 
   // Slipping a rusher on the left: dip away to the right and come up.
   slip: clip(0.55, {
-    roll: [0.1, -30, 0.28, 8, 0.42, -2],
-    yaw: [0.12, -8, 0.3, 2],
-    pitch: [0.1, -12, 0.28, 4],
-    up: [0.1, -26, 0.3, 5],
-    right: [0.12, 24, 0.34, -3],
+    roll: pulse(-30, 0.12, 0.43, 0.15),
+    pitch: pulse(-12, 0.12, 0.4),
+    yaw: pulse(-4, 0.14, 0.4),
+    up: pulse(-14, 0.12, 0.4),
+    right: pulse(12, 0.14, 0.4),
   }),
 
-  slide: clip(0.7, { up: [0.2, -50, 0.45, -20], pitch: [0.14, 18, 0.36, -6], ahead: [0.2, -20] }),
-  score: clip(0.8, { pitch: [0.25, 14, 0.55, -3], up: [0.25, 16] }),
+  slide: clip(0.6, { up: pulse(-40, 0.2, 0.4), pitch: pulse(-24, 0.16, 0.44) }),
+  score: clip(0.8, { pitch: pulse(14, 0.25, 0.55), up: pulse(12, 0.25, 0.55) }),
 
-  // Set in the pocket: a small shift of weight, to the right.
-  shift: clip(0.7, { roll: [0.22, -2.6, 0.46, 0.5], right: [0.24, 5], up: [0.16, -5, 0.4, 1], pitch: [0.18, -1.6, 0.42, 0.6] }),
+  // Standing set: a shift of weight to the right foot.
+  shift: clip(0.7, { roll: pulse(-1.8, 0.24, 0.46), right: pulse(3, 0.26, 0.44), pitch: pulse(-1.2, 0.2, 0.5) }),
   // And a pat of the ball.
-  pat: clip(0.4, { pitch: [0.1, -2.2, 0.24, 0.7], up: [0.1, -4, 0.24, 1] }),
+  pat: clip(0.4, { pitch: pulse(-1.5, 0.12, 0.28), up: pulse(-3, 0.12, 0.28) }),
 });

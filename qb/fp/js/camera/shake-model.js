@@ -6,9 +6,9 @@ import { clamp, ease, smooth, tanOf } from "./track.js";
 import { LANES, RIGHT, UP, YAW, PITCH, ROLL, STRIDES, CLIPS, addStride, addClip } from "./shake-model-curves.js";
 
 // Gentle lean of each phase on what the motion itself asks for.
-const WEIGHT = { line: 0, drop: 1.1, pocket: 0.85, scramble: 1, run: 1, watch: 0, down: 0, over: 0 };
+const WEIGHT = { line: 0, drop: 1.1, pocket: 0.9, scramble: 1, run: 1, watch: 0, down: 0, over: 0 };
 // What is left of a full run while he can still throw.
-const AIMING = 0.8;
+const AIMING = 0.75;
 // The host's bounds (shake.js), kept a little inside.
 const AIM = [0.04, 0.04, 0.06, 0.02, 0.03, 0.035];
 const FREE = [0.06, 0.06, 0.1, 0.08, 0.09, 0.1];
@@ -19,9 +19,16 @@ const FEET = 0, IDLE = 1, KNOCK = 2;
 
 // How big the strides are at a given speed.
 const slowSize = (v) => smooth((v - 0.3) / 1.7) * (0.85 + 0.15 * smooth((v - 2) / 2));
-const runSize = (v) => 0.55 + 0.45 * smooth((v - 4) / 4) + 0.1 * smooth((v - 8) / 2);
+const runSize = (v) => 0.6 + 0.4 * smooth((v - 4) / 4) + 0.08 * smooth((v - 8) / 2);
+// How hard a push-off reads, from the speed it is heading for.
+const pushSize = (i, v, along) => {
+  const lean = i.phase === "pocket" ? -0.3 : i.phase === "drop" ? 0 : 0.4;
+  return 0.22 + 0.78 * smooth((v + 0.12 * clamp(along, 0, 12) + lean - 3.4) / 1.8);
+};
+// How hard a cut reads, from the acceleration across his path.
+const cutSize = (a) => smooth((a - 5) / 7);
 
-const rate = (G, v) => G.rate * clamp(0.72 + 0.28 * (v / G.pace), 0.7, 1.15);
+const rate = (G, v) => G.rate * clamp(0.72 + 0.28 * (v / G.pace), 0.7, 1.12);
 
 // Passes small values and bends large ones under `most`.
 function bound(v, most) {
@@ -45,7 +52,7 @@ export function createModel() {
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
   };
 
-  // `side` mirrors a clip keyed to the right; `turn` scales its rotations
+  // `side` mirrors a clip keyed to the right; `across` scales its motion
   // across, for contact that is more in front than beside.
   function fire(clip, gain, side = 1, across = 1, kind = FEET) {
     if (!(gain > 0.02)) return null;
@@ -75,16 +82,28 @@ export function createModel() {
   function reset(seed = 1) {
     for (const s of slots) s.clip = null;
     Object.assign(m, {
-      seed: seed | 0, fresh: true, u: 0.1, size: 0, fast: 0, deep: 0, w: 0, calm: 1, room: 0,
+      seed: seed | 0, fresh: true, u: 0.1, size: 0, fast: 0, deep: 0, w: 0, calm: 1, room: 0, aimYaw: 1,
       fwd: 0, back: 0, lat: 0, side: 1, lean: 0, nod: 0, brace: 0, braceSide: 0,
-      v1: 1, v0: 1, r1: 1, r0: 1, foot: 0, steps: 0, duck: 1, duckFor: 0, ids: 0, cut: null, cutId: 0,
-      moving: false, top: 0, topA: 0, topR: 0, quiet: 0, cutWait: 0, cutSide: 0, planted: 9,
-      ha: 0, hr: 0, peak: 0, owed: 0, owedG: 0, idle: 0.8, idleSide: 1, idles: 0, dropW: 0, lens: 1,
+      v1: 1, v0: 1, r1: 1, r0: 1, foot: 0, steps: 0, duck: 1, duckFor: 0, ids: 0,
+      cut: null, cutId: 0, cutWait: 0, cutSide: 0, cutFrom: 0, bend: 0,
+      pushA: null, pushAId: 0, pushB: null, pushBId: 0, pushed: 9, pushMost: 0, low: 0,
+      moving: false, top: 0, topA: 0, topR: 0, quiet: 0, planted: 9, due: 0,
+      peak: 0, owed: 0, owedG: 0, idle: 0.8, idleSide: 1, idles: 0, dropW: 0, lens: 1,
     });
     m.idleSide = dice(0, 0) < 0.5 ? -1 : 1;
     m.mirror = dice(0, 1) < 0.5 ? -1 : 1;
   }
   reset(1);
+
+  const held = (s, id) => (s && s.clip && s.id === id ? s : null);
+  // A move that starts before its size is known grows into it.
+  function grow(s, size) {
+    if (s && s.t < 0.3 && size > s.want) s.want = size;
+  }
+  function start(s, size) {
+    if (s) s.amp = s.want = size;
+    return s ? s.id : 0;
+  }
 
   // Contact from `from` (+ to the left) throws him the other way.
   function contact(clip, strength, from, front) {
@@ -97,33 +116,32 @@ export function createModel() {
     if (front && Math.abs(ahead) > 0.3) fire(CLIPS.knockFront, strength * front * Math.abs(ahead) * (ahead > 0 ? 1 : -0.6), 1, 1, KNOCK);
   }
 
+  function plant(top) {
+    const g = clamp(0.5 + top / 7, 0, 1.15) * smooth((top - 0.5) / 1);
+    m.due = 0;
+    if (g <= 0.15 || m.planted < 0.4) return;
+    if (m.topA < -0.3 * Math.hypot(m.topA, m.topR)) fire(CLIPS.plant, g);
+    else settle(g * 0.8);
+    m.duckFor = 0.25; m.planted = 0; m.moving = false; m.top = m.peak = 0; m.owed = 0; m.quiet = 0.1; m.idle = 0.9;
+  }
+
   function onEvent(e, i) {
     const k = e.strength > 0 ? e.strength : 1;
     const from = Number.isFinite(e.from) ? e.from : 0;
     switch (e.kind) {
       case "snap": fire(CLIPS.snap, 1); m.quiet = 0.5; break;
-      case "plant": {
-        // Only a stop is a plant: a rollout carries on through it.
-        const top = Math.max(m.peak, i.speed);
-        const along = i.speed > 0.3 ? (i.push * i.ahead + i.pushRight * i.right) / i.speed : -10;
-        const slowing = Math.max(smooth((0.85 - i.speed / Math.max(top, 0.1)) / 0.3), along < -6 ? smooth((5 - i.speed) / 2) : 0);
-        const g = clamp(0.35 + top / 5, 0, 1.25) * smooth(top / 1.5) * slowing;
-        if (g > 0.15 && m.planted > 0.4) {
-          if (m.topA < -0.3 * Math.hypot(m.topA, m.topR)) fire(CLIPS.plant, g);
-          else settle(g * 0.8);
-          m.planted = 0; m.moving = false; m.top = m.peak = 0; m.owed = 0; m.quiet = 0.4; m.idle = 0.75;
-        }
-        break;
-      }
+      // Only a stop is a plant: a rollout carries on through it. The stop
+      // may come a moment after the word.
+      case "plant": if (m.owed > 0 || !m.moving) plant(Math.max(m.peak, i.speed)); else m.due = 0.4; break;
       case "hitch": fire(CLIPS.hitch, 1); m.quiet = 0.6; m.moving = true; m.top = 0; break;
-      case "climb": fire(CLIPS.push, 0.35); m.quiet = 0.25; break;
+      case "climb": fire(CLIPS.push, 0.3); m.quiet = 0.25; break;
       case "go": m.quiet = 0; break;
       case "cross": fire(CLIPS.tuck, 0.8); break;
       case "throw": release(FEET); release(IDLE); fire(CLIPS.throw, 0.35 + 0.65 * k, 1, 1, KNOCK); break;
-      case "hit": contact(CLIPS.knock, 1.1 * k, from, 0.8); break;
-      case "tackle": contact(CLIPS.knock, 0.75 * k, from, 0.4); break;
+      case "hit": contact(CLIPS.knock, 1.0 * k, from, 0.8); break;
+      case "tackle": contact(CLIPS.knock, 0.9 * k, from, 0.4); break;
       case "break": contact(CLIPS.shrug, 1.1 * k, from, 0); m.cutWait = 0.5; break;
-      case "evade": contact(CLIPS.slip, 1.3 * k, from, 0); m.cutWait = 0.5; break;
+      case "evade": contact(CLIPS.slip, (1.1 + 0.5 * m.fast) * k, from, 0); m.cutWait = 0.5; break;
       case "slide": release(FEET); fire(CLIPS.slide, 1, 1, 1, KNOCK); break;
       case "score": release(FEET); fire(CLIPS.score, 1, 1, 1, KNOCK); break;
       case "out": release(FEET); fire(CLIPS.stop, 0.6 * clamp(m.top / 7, 0.3, 1), 1, 1, KNOCK); break;
@@ -140,30 +158,43 @@ export function createModel() {
     if (Math.abs(r) > 0.3) fire(CLIPS.stopSide, g * Math.abs(r), r > 0 ? 1 : -1);
   }
 
-  function watchFeet(i, h, live) {
+  function pushOff(i, v, along) {
+    const a = i.ahead / v, r = i.right / v, size = pushSize(i, v, along);
+    m.pushA = a > 0.3 ? fire(CLIPS.push, a) : a < -0.3 ? fire(CLIPS.pushBack, -a) : null;
+    m.pushB = Math.abs(r) > 0.3 ? fire(CLIPS.pushSide, Math.abs(r), r > 0 ? 1 : -1) : null;
+    m.pushAId = start(m.pushA, size);
+    m.pushBId = start(m.pushB, size);
+    m.pushed = 0;
+    m.pushMost = size;
+    m.cutWait = Math.max(m.cutWait, 0.3);
+  }
+
+  function watchFeet(i, h, live, along, across) {
     const v = i.speed;
-    m.quiet -= h; m.cutWait -= h; m.planted += h;
-    if (!live) { m.moving = false; m.top = m.peak = m.owed = 0; return; }
-    const along = v > 0.3 ? (i.push * i.ahead + i.pushRight * i.right) / v : 0;
+    m.quiet -= h; m.cutWait -= h; m.planted += h; m.pushed += h;
+    if (!live) { m.moving = false; m.top = m.peak = m.owed = m.due = 0; return; }
     m.peak = v > m.peak ? v : m.peak - (m.peak - v) * ease(h, 0.8);
+    if (m.pushed < 0.3) {
+      const size = pushSize(i, v, along);
+      if (size > m.pushMost) m.pushMost = size;
+      grow(held(m.pushA, m.pushAId), size);
+      grow(held(m.pushB, m.pushBId), size);
+    }
+    if (m.due > 0) {
+      m.due -= h;
+      if (v < 0.7 * m.peak || (along < -6 && v < 0.9 * m.peak)) { plant(m.peak); return; }
+    }
     if (m.owed > 0) {
       m.owed -= h;
-      if (m.owed <= 0) { settle(m.owedG); m.planted = 0; m.idle = 0.75; }
+      if (m.owed <= 0) { settle(m.owedG); m.planted = 0; m.idle = 0.9; }
     }
     if (!m.moving) {
       if (v > 1.1 && along > 1.5) {
         if (m.planted < 0.5) release(FEET);
         release(IDLE);
         m.moving = true; m.owed = 0; m.peak = v; m.top = v; m.topA = i.ahead; m.topR = i.right;
-        m.ha = i.ahead / v; m.hr = i.right / v;
-        if (m.quiet <= 0) {
-          const g = i.phase === "pocket" ? 0.22 : i.phase === "drop" ? 0.4 : 0.8;
-          const a = i.ahead / v, r = i.right / v;
-          if (a > 0.3) fire(CLIPS.push, g * a);
-          else if (a < -0.3) fire(CLIPS.pushBack, g * -a);
-          if (Math.abs(r) > 0.3) fire(CLIPS.pushSide, g * Math.abs(r), r > 0 ? 1 : -1);
-          m.cutWait = 0.35;
-        }
+        m.low = 0; m.cutFrom = 0;
+        if (m.quiet <= 0) pushOff(i, v, along);
       }
       return;
     }
@@ -172,41 +203,43 @@ export function createModel() {
     if (v < Math.max(0.9, m.top * 0.45) && along < 0.5) {
       m.moving = false;
       if (m.quiet <= 0 && m.top > 1.5) {
-        const g = clamp((m.top - 1) / 6, 0.2, 1.1) * (i.phase === "pocket" ? 0.7 : 1);
+        const g = clamp((m.top - 1) / 6, 0.2, 1.1);
         // Inside a drop its own plant is usually on its way.
         if (i.phase === "drop") { m.owed = 0.3; m.owedG = g * 0.7; }
-        else { settle(g); m.planted = 0; m.idle = 0.75; }
+        else { settle(g); m.planted = 0; m.idle = 0.9; }
       }
       m.top = 0;
       return;
     }
-    // A cut: his heading swings away from where it was a moment ago.
-    if (v > 0.5) {
-      const a = i.ahead / v, r = i.right / v;
-      const swing = m.ha * r - m.hr * a; // + turning to the right
-      const k = ease(h, 3);
-      m.ha += (a - m.ha) * k; m.hr += (r - m.hr) * k;
-      const n = Math.hypot(m.ha, m.hr) || 1;
-      m.ha /= n; m.hr /= n;
-      // The move starts as soon as he begins to turn and takes its size
-      // from how far the turn goes, so a slight bend stays slight.
-      const load = swing * smooth((v - 3) / 3);
-      const side = load > 0 ? 1 : -1, size = smooth((Math.abs(load) - 0.1) / 0.3) * (i.canThrow ? 0.7 : 0.9);
-      const C = m.cut && m.cut.clip && m.cut.id === m.cutId ? m.cut : null;
-      if (C && side === m.cutSide) {
-        if (C.t < 0.3 && size > C.want) C.want = size;
-        if (C.want > 0.4 && C.t < 0.2) m.duckFor = Math.max(m.duckFor, 0.05);
-      } else if (m.cutWait <= 0 && Math.abs(load) > 0.12) {
-        if (C) C.out = true;
-        m.cut = fire(CLIPS.cut, 1, side);
-        m.cutId = m.cut.id; m.cut.amp = m.cut.want = size;
-        m.cutSide = side;
-      }
+    // Taking off out of a walk, or out of a start that looked like one.
+    if (m.pushed > 0.3 && (m.pushed > 0.6 || m.pushMost < 0.5)) {
+      m.low = Math.min(v, m.low + (v - m.low) * ease(h, 1.5));
+      if (m.quiet <= 0 && m.low < 3.4 && v - m.low > 1.2 && v > 3.8 && along > 5 && i.ahead > -0.5 * v) pushOff(i, v, along);
+    } else if (m.pushed > 0.3) m.low = v;
+
+    // A cut: hard acceleration across his path, which running downfield
+    // is `pushRight`. One move for each bend; gentle bends stay level.
+    const a = m.bend, mag = Math.abs(a), side = a > 0 ? 1 : -1;
+    const size = cutSize(mag) * smooth((v - 3) / 3) * (i.canThrow ? 0.5 : 0.9);
+    if (m.cutFrom && (a * m.cutFrom < 2.5)) m.cutFrom = 0;
+    const C = held(m.cut, m.cutId);
+    if (C && side === m.cutSide) {
+      grow(C, size);
+      if (C.want > 0.4 && C.t < 0.2) m.duckFor = Math.max(m.duckFor, 0.05);
+    }
+    if (!m.cutFrom && m.cutWait <= 0 && mag > 6 && v > 3.5 && across * side > 0) {
+      if (C) C.out = true;
+      m.cut = fire(CLIPS.cut, 1, side);
+      m.cutId = start(m.cut, size);
+      m.cutSide = m.cutFrom = side;
     }
   }
 
   function advance(i, h, live) {
     const v = live ? i.speed : 0;
+    const across = v > 1 ? (i.pushRight * i.ahead - i.push * i.right) / v : 0;
+    const along = v > 0.3 ? (i.push * i.ahead + i.pushRight * i.right) / v : 0;
+    m.bend += (across - m.bend) * ease(h, 20);
 
     // Which way he goes, held while he slows to a stop.
     if (v > 0.4) {
@@ -236,7 +269,7 @@ export function createModel() {
     const wClimb = fwd * (1 - m.fast), wShuffle = side * (1 - 0.9 * m.fast);
     const wDrop = back * m.deep, wPedal = back * (1 - m.deep);
     const size = live ? slowSize(v) * (1 - run) + runSize(v) * run * smooth(v / 2) : 0;
-    m.size += (size - m.size) * ease(h, size > m.size ? 14 : live ? 9 : 16);
+    m.size += (size - m.size) * ease(h, size > m.size ? 10 : live ? 8 : 16);
 
     // Cadence.
     const S = STRIDES;
@@ -251,42 +284,41 @@ export function createModel() {
       if (foot !== m.foot) {
         m.foot = foot;
         m.steps++;
-        m.v0 = m.v1; m.v1 = 0.92 + 0.16 * dice(1, m.steps);
+        m.v0 = m.v1; m.v1 = 0.93 + 0.14 * dice(1, m.steps);
         m.r0 = m.r1; m.r1 = 0.97 + 0.06 * dice(2, m.steps);
       }
     } else { m.u = 0.36; m.foot = 0; }
 
-    m.calm += ((i.holding ? 0.45 : 1) - m.calm) * ease(h, 10);
-    // The stride gives way for a moment under a cut or a knock.
+    m.calm += ((i.holding ? 0.5 : 1) - m.calm) * ease(h, 10);
+    // The stride gives way a little under a cut or a knock.
     m.duckFor -= h;
-    m.duck += ((m.duckFor > 0 ? 0.6 : 1) - m.duck) * ease(h, m.duckFor > 0 ? 20 : 8);
+    m.duck += ((m.duckFor > 0 ? (m.planted < 0.3 ? 0.35 : 0.7) : 1) - m.duck) * ease(h, m.duckFor > 0 ? 20 : 8);
     const g = m.size * m.w * m.calm * vary * m.duck;
     acc.fill(0);
     addStride(acc, S.run, m.u, g * run, m.mirror);
     addStride(acc, S.climb, m.u, g * wClimb);
     addStride(acc, S.shuffle, m.u, g * wShuffle, clamp(m.lat * 2.5, -1, 1));
-    addStride(acc, S.drop, m.u, g * wDrop * (0.8 + 0.3 * smooth((v - 3) / 3)));
+    addStride(acc, S.drop, m.u, g * wDrop * (0.85 + 0.3 * smooth((v - 3) / 3)));
     addStride(acc, S.backpedal, m.u, g * wPedal);
 
-    // Held posture: into a bend, over his toes as he gathers speed.
-    const across = v > 1 ? (i.pushRight * i.ahead - i.push * i.right) / v : 0;
-    const along = v > 1 ? (i.push * i.ahead + i.pushRight * i.right) / v : 0;
-    const leanTo = live ? -clamp(across / 10, -1, 1) * 0.01 * m.fast * (0.4 + 0.6 * fwd) - clamp(i.right / 7, -1, 1) * 0.008 * m.fast : 0;
-    const nodTo = live ? -clamp(along / 9, 0, 1) * 0.008 * fwd * smooth(v / 5) : 0;
-    m.lean += (leanTo * (i.canThrow ? 0.8 : 1) - m.lean) * ease(h, live ? 7 : 12);
+    // Held posture: a little into a long bend, over his toes as he gathers
+    // speed.
+    const bend = Math.sign(m.bend) * smooth((Math.abs(m.bend) - 3) / 8);
+    const leanTo = live ? -bend * 0.008 * m.fast * (i.canThrow ? 0.6 : 1) : 0;
+    const nodTo = live ? -clamp(along / 9, 0, 1) * 0.005 * fwd * smooth(v / 5) : 0;
+    m.lean += (leanTo - m.lean) * ease(h, live ? 7 : 12);
     m.nod += (nodTo - m.nod) * ease(h, live ? 6 : 12);
     acc[ROLL] += m.lean * m.calm;
     acc[PITCH] += m.nod * m.calm;
 
-    // A rusher closing: he sinks a little and edges away.
+    // A rusher closing: he sinks a little and edges away, then holds.
     const braceTo = i.canThrow ? smooth((i.pressure - 0.4) / 0.6) * (1 - m.fast) : 0;
     m.brace += (braceTo - m.brace) * ease(h, braceTo > m.brace ? 5 : 8);
     if (braceTo > 0) m.braceSide += (Math.sin(i.pressureFrom) - m.braceSide) * ease(h, 4);
-    acc[UP] -= 0.012 * m.brace * m.calm;
-    acc[ROLL] -= 0.003 * m.brace * m.braceSide * m.calm;
-    acc[PITCH] -= 0.0015 * m.brace * m.calm;
+    acc[UP] -= 0.008 * m.brace * m.calm;
+    acc[ROLL] -= 0.004 * m.brace * m.braceSide * m.calm;
 
-    watchFeet(i, h, live);
+    watchFeet(i, h, live, along, across);
 
     // Standing set: now and then a shift of weight, stillness between.
     if (live && !m.moving && v < 0.4 && i.canThrow) {
@@ -296,7 +328,7 @@ export function createModel() {
         const k = 0.85 + 0.3 * dice(3, m.idles);
         if (m.idles % 3 === 2) fire(CLIPS.pat, k, 1, 1, IDLE);
         else { fire(CLIPS.shift, k, m.idleSide, 1, IDLE); m.idleSide = -m.idleSide; }
-        m.idle = 0.8 + 0.5 * dice(4, m.idles);
+        m.idle = 1.1 + 0.7 * dice(4, m.idles);
       }
     }
 
@@ -307,8 +339,11 @@ export function createModel() {
       if (s.out) s.fade *= Math.exp(-h * 14);
       if (s.amp < s.want) s.amp += (s.want - s.amp) * ease(h, 25);
       if (s.t >= s.clip.len || s.fade < 0.01) s.clip = null;
-      else addClip(acc, s.clip, s.t, s.g, s.fade * s.amp * (s.kind === IDLE ? m.calm : 1));
+      else addClip(acc, s.clip, s.t, s.g, s.fade * s.amp * (s.kind === KNOCK ? 1 : m.calm));
     }
+    // Yaw sway disturbs aiming.
+    m.aimYaw += ((i.canThrow ? 0.5 : 0.9) - m.aimYaw) * ease(h, 10);
+    acc[YAW] *= m.aimYaw;
   }
 
   function step(i, out) {
@@ -322,9 +357,9 @@ export function createModel() {
       m.fresh = false;
       m.room = room; m.lens = lens;
       m.w = WEIGHT[i.phase] ?? 0;
+      m.aimYaw = i.canThrow ? 0.5 : 1;
       if (live && i.speed > 1.1) {
-        m.moving = true; m.top = m.peak = i.speed; m.topA = i.ahead; m.topR = i.right;
-        m.ha = i.ahead / i.speed; m.hr = i.right / i.speed;
+        m.moving = true; m.top = m.peak = m.low = i.speed; m.topA = i.ahead; m.topR = i.right;
       }
     }
     m.room = room > m.room ? (aim ? m.room + (room - m.room) * ease(dt, 8) : room) : room;
